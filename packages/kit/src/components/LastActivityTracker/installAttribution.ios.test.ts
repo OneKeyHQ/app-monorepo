@@ -4,6 +4,7 @@ const mockClearPending = jest.fn(async () => {});
 const mockPost = jest.fn();
 const mockGetClient = jest.fn(async () => ({ post: mockPost }));
 const mockReportAttribution = jest.fn();
+const mockLogAppleAdsAttribution = jest.fn();
 const mockWhenInitialized = jest.fn(async () => {});
 const mockReadInviteCode = jest.fn(async (): Promise<unknown> => null);
 const mockReportAppleAdsInstallAttribution = jest.fn(
@@ -48,6 +49,7 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
     app: {
       install: {
+        appleAdsAttribution: mockLogAppleAdsAttribution,
         reportAppClipInstallAttribution: mockReportAttribution,
       },
     },

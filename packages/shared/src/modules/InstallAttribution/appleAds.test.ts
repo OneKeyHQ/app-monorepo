@@ -1,10 +1,12 @@
 import { ReactNativeDeviceUtils } from '@onekeyfe/react-native-device-utils';
 
 import { appApiClient } from '../../appApiClient/appApiClient';
+import { defaultLogger } from '../../logger/logger';
 import appStorage from '../../storage/appStorage';
 import { travelModeManager } from '../../travelMode';
 
 import {
+  getAppleAdsAttributionDebugInfo,
   reportAppleAdsInstallAttribution,
   resetAppleAdsAttributionSessionForTest,
 } from './appleAds';
@@ -23,6 +25,16 @@ jest.mock('../../appApiClient/appApiClient', () => ({
   },
 }));
 
+jest.mock('../../logger/logger', () => ({
+  defaultLogger: {
+    app: {
+      install: {
+        appleAdsAttribution: jest.fn(),
+      },
+    },
+  },
+}));
+
 jest.mock('../../storage/appStorage', () => ({
   __esModule: true,
   default: {
@@ -38,6 +50,10 @@ jest.mock('../../travelMode', () => ({
 }));
 
 const getRawDataClientMock = jest.mocked(appApiClient.getRawDataClient);
+const logAppleAdsMock = jest.spyOn(
+  defaultLogger.app.install,
+  'appleAdsAttribution',
+);
 const getReportedMock = jest.mocked(appStorage.getItem);
 const markReportedMock = jest.mocked(appStorage.setItem);
 const isMaskingDataSyncMock = jest.mocked(travelModeManager.isMaskingDataSync);
@@ -90,6 +106,36 @@ describe('Apple Ads install attribution', () => {
       'install_attr_apple_ads_v1',
       '1',
     );
+    expect(logAppleAdsMock).toHaveBeenCalledWith(
+      expect.objectContaining({ step: 'start', session: 'ready' }),
+    );
+    expect(logAppleAdsMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        step: 'request_token',
+        installer: 'appStore',
+        installedAt: installationTimeMs,
+      }),
+    );
+    expect(logAppleAdsMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        step: 'exchange_start',
+        installer: 'appStore',
+        installedAt: installationTimeMs,
+        tokenLength: 'QXBwbGVBdHRyaWJ1dGlvbkRhdGE='.length,
+      }),
+    );
+    expect(logAppleAdsMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        step: 'handled',
+        code: 0,
+        installer: 'appStore',
+        installedAt: installationTimeMs,
+      }),
+    );
+    // Raw attribution tokens must never be logged to local diagnostics.
+    expect(JSON.stringify(logAppleAdsMock.mock.calls)).not.toContain(
+      'QXBwbGVBdHRyaWJ1dGlvbkRhdGE=',
+    );
 
     // Subsequent foreground calls short-circuit without hitting storage again.
     await reportAppleAdsInstallAttribution(
@@ -102,9 +148,9 @@ describe('Apple Ads install attribution', () => {
   it('skips safely on older OTA native hosts missing DeviceUtils methods', async () => {
     (
       ReactNativeDeviceUtils as unknown as {
-        getInstallerPackageNameAsync?: unknown;
+        getAppleAdsAttributionToken?: unknown;
       }
-    ).getInstallerPackageNameAsync = undefined;
+    ).getAppleAdsAttributionToken = undefined;
     try {
       await reportAppleAdsInstallAttribution(
         'https://utility.onekey.so',
@@ -117,14 +163,18 @@ describe('Apple Ads install attribution', () => {
     } finally {
       (
         ReactNativeDeviceUtils as unknown as {
-          getInstallerPackageNameAsync?: unknown;
+          getAppleAdsAttributionToken?: unknown;
         }
-      ).getInstallerPackageNameAsync = getInstallerPackageNameAsyncMock;
+      ).getAppleAdsAttributionToken = getAttributionTokenMock;
     }
 
     expect(getReportedMock).not.toHaveBeenCalled();
     expect(postMock).not.toHaveBeenCalled();
     expect(markReportedMock).not.toHaveBeenCalled();
+    expect(logAppleAdsMock).toHaveBeenCalledWith({
+      step: 'skip',
+      reason: 'unsupported_native',
+    });
   });
 
   it('skips when Travel Mode is masking persistence', async () => {
@@ -312,7 +362,7 @@ describe('Apple Ads install attribution', () => {
   });
 
   it.each(['testFlight', 'other', 'unknown'] as const)(
-    'skips an installation from %s before fetching a token',
+    'proceeds without gating on installer %s and records installer in local logs',
     async (installer) => {
       getInstallerPackageNameAsyncMock.mockResolvedValueOnce(installer);
 
@@ -321,38 +371,54 @@ describe('Apple Ads install attribution', () => {
         'inst-1',
       );
 
-      expect(getInstallationTimeMock).not.toHaveBeenCalled();
-      expect(getAttributionTokenMock).not.toHaveBeenCalled();
-      expect(postMock).not.toHaveBeenCalled();
-      expect(markReportedMock).not.toHaveBeenCalled();
+      expect(getInstallationTimeMock).toHaveBeenCalledTimes(1);
+      expect(getAttributionTokenMock).toHaveBeenCalledTimes(1);
+      expect(postMock).toHaveBeenCalledTimes(1);
+      expect(markReportedMock).toHaveBeenCalledWith(
+        'install_attr_apple_ads_v1',
+        '1',
+      );
+      expect(logAppleAdsMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          step: 'handled',
+          installer,
+        }),
+      );
     },
   );
 
-  it('caches terminal non-App-Store installers in-session while allowing unknown to retry', async () => {
-    getInstallerPackageNameAsyncMock.mockResolvedValueOnce('testFlight');
-    await reportAppleAdsInstallAttribution(
-      'https://utility.onekey.so',
-      'inst-1',
+  it('continues when best-effort installer lookup fails', async () => {
+    getInstallerPackageNameAsyncMock.mockRejectedValueOnce(
+      new Error('StoreKit unavailable'),
     );
-    await reportAppleAdsInstallAttribution(
-      'https://utility.onekey.so',
-      'inst-1',
-    );
-    expect(getInstallerPackageNameAsyncMock).toHaveBeenCalledTimes(1);
 
-    resetAppleAdsAttributionSessionForTest();
-    getInstallerPackageNameAsyncMock
-      .mockResolvedValueOnce('unknown')
-      .mockResolvedValueOnce('appStore');
-    await expect(
-      reportAppleAdsInstallAttribution('https://utility.onekey.so', 'inst-1'),
-    ).resolves.toBe('retry');
     await reportAppleAdsInstallAttribution(
       'https://utility.onekey.so',
       'inst-1',
     );
-    expect(getInstallerPackageNameAsyncMock).toHaveBeenCalledTimes(3);
+
     expect(postMock).toHaveBeenCalledTimes(1);
+    expect(logAppleAdsMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        step: 'handled',
+        installer: 'error',
+      }),
+    );
+  });
+
+  it('returns debug info including token and metadata for dev settings', async () => {
+    getInstallerPackageNameAsyncMock.mockResolvedValueOnce('testFlight');
+    getInstallationTimeMock.mockResolvedValueOnce(installationTimeMs + 0.5);
+    getReportedMock.mockResolvedValueOnce('1');
+
+    const info = await getAppleAdsAttributionDebugInfo();
+
+    expect(info).toEqual({
+      token: 'QXBwbGVBdHRyaWJ1dGlvbkRhdGE=',
+      installedAt: installationTimeMs,
+      installer: 'testFlight',
+      reported: true,
+    });
   });
 
   it('reuses the installation ID and timestamp when retrying across UTC dates', async () => {

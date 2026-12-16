@@ -79,6 +79,11 @@ const LastActivityTracker = () => {
             instanceId,
           ).catch(logInstallAttributionError);
         };
+      } else if (!isCancelled && platformEnv.isNativeIOS) {
+        defaultLogger.app.install.appleAdsAttribution({
+          step: 'skip',
+          reason: 'non_ios_store',
+        });
       }
       void reportInstallAttribution(appleAdsEndpoint, instanceId).catch(
         logInstallAttributionError,

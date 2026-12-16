@@ -7,8 +7,11 @@ import {
 } from '../../../types/endpoint';
 import { appApiClient } from '../../appApiClient/appApiClient';
 import { OneKeyLocalError } from '../../errors';
+import { defaultLogger } from '../../logger/logger';
 import appStorage from '../../storage/appStorage';
 import { travelModeManager } from '../../travelMode';
+
+import type { IAppleAdsAttributionLogParams } from '../../logger/scopes/app/scenes/install';
 
 const REPORTED_STORAGE_KEY = 'install_attr_apple_ads_v1';
 const MAX_INSTALL_AGE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -21,6 +24,13 @@ type IAppleAdsAttributionResponse = {
   delivery: 'server';
 };
 
+export type IAppleAdsAttributionDebugInfo = {
+  token?: string;
+  installedAt?: number;
+  installer?: string;
+  reported: boolean;
+};
+
 // Only an explicit token rejection allows one refresh on foreground.
 let session: 'ready' | 'tokenRejected' | 'settled' = 'ready';
 
@@ -28,13 +38,32 @@ export function resetAppleAdsAttributionSessionForTest(): void {
   session = 'ready';
 }
 
+function logAppleAdsStep(params: IAppleAdsAttributionLogParams): void {
+  defaultLogger.app.install.appleAdsAttribution(params);
+}
+
+function getErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 function hasNativeAppleAdsSupport(): boolean {
   return (
-    typeof ReactNativeDeviceUtils?.getInstallerPackageNameAsync ===
-      'function' &&
     typeof ReactNativeDeviceUtils?.getInstallationTime === 'function' &&
     typeof ReactNativeDeviceUtils?.getAppleAdsAttributionToken === 'function'
   );
+}
+
+async function readInstallerBestEffort(): Promise<string | undefined> {
+  if (
+    typeof ReactNativeDeviceUtils?.getInstallerPackageNameAsync !== 'function'
+  ) {
+    return undefined;
+  }
+  try {
+    return await ReactNativeDeviceUtils.getInstallerPackageNameAsync();
+  } catch {
+    return 'error';
+  }
 }
 
 async function markAttributionHandled(): Promise<void> {
@@ -45,54 +74,127 @@ function isRecentInstall(installedAt: number): boolean {
   return Date.now() - installedAt <= MAX_INSTALL_AGE_MS;
 }
 
+export async function getAppleAdsAttributionDebugInfo(): Promise<IAppleAdsAttributionDebugInfo> {
+  if (!hasNativeAppleAdsSupport()) {
+    throw new OneKeyLocalError(
+      'Native DeviceUtils does not support Apple Ads attribution',
+    );
+  }
+
+  const [installer, installedAtRaw, reportedValue, token] = await Promise.all([
+    readInstallerBestEffort(),
+    ReactNativeDeviceUtils.getInstallationTime().catch(() => undefined),
+    appStorage.getItem(REPORTED_STORAGE_KEY).catch(() => null),
+    ReactNativeDeviceUtils.getAppleAdsAttributionToken(),
+  ]);
+
+  const installedAt =
+    typeof installedAtRaw === 'number' && Number.isFinite(installedAtRaw)
+      ? Math.trunc(installedAtRaw)
+      : undefined;
+
+  return {
+    token: token || undefined,
+    installedAt,
+    installer,
+    reported: Boolean(reportedValue),
+  };
+}
+
 export async function reportAppleAdsInstallAttribution(
   utilityEndpoint: string,
   installationId: string,
 ): Promise<'retry' | undefined> {
-  if (session === 'settled' || travelModeManager.isMaskingDataSync()) {
+  if (session === 'settled') {
+    return;
+  }
+
+  logAppleAdsStep({ step: 'start', session });
+
+  if (travelModeManager.isMaskingDataSync()) {
+    logAppleAdsStep({ step: 'skip', reason: 'travel_mode' });
     return;
   }
 
   if (!hasNativeAppleAdsSupport()) {
+    logAppleAdsStep({ step: 'skip', reason: 'unsupported_native' });
     session = 'settled';
     return;
   }
 
   if (await appStorage.getItem(REPORTED_STORAGE_KEY)) {
+    logAppleAdsStep({ step: 'skip', reason: 'already_handled' });
     session = 'settled';
     return;
   }
 
-  const installer = await ReactNativeDeviceUtils.getInstallerPackageNameAsync();
-  if (installer !== 'appStore') {
-    if (installer === 'testFlight' || installer === 'other') {
-      session = 'settled';
-      return;
-    }
-    return 'retry';
-  }
+  const installer = await readInstallerBestEffort();
 
   const installedAt = Math.trunc(
     await ReactNativeDeviceUtils.getInstallationTime(),
   );
   if (!Number.isSafeInteger(installedAt) || installedAt <= 0) {
+    logAppleAdsStep({
+      step: 'error',
+      reason: 'invalid_installed_at',
+      installer,
+      installedAt,
+    });
     throw new OneKeyLocalError('Apple Ads installation time is invalid');
   }
   if (installedAt > Date.now() + MAX_FUTURE_INSTALL_SKEW_MS) {
+    logAppleAdsStep({
+      step: 'skip',
+      reason: 'future_installed_at',
+      installer,
+      installedAt,
+    });
     session = 'settled';
     return;
   }
   if (!isRecentInstall(installedAt)) {
+    logAppleAdsStep({
+      step: 'skip',
+      reason: 'install_too_old',
+      installer,
+      installedAt,
+    });
     await markAttributionHandled();
     session = 'settled';
     return;
   }
 
-  const attributionToken =
-    await ReactNativeDeviceUtils.getAppleAdsAttributionToken();
+  logAppleAdsStep({ step: 'request_token', installer, installedAt });
+  let attributionToken: string | undefined;
+  try {
+    attributionToken =
+      await ReactNativeDeviceUtils.getAppleAdsAttributionToken();
+  } catch (error) {
+    logAppleAdsStep({
+      step: 'error',
+      reason: 'token_request_failed',
+      installer,
+      installedAt,
+      error: getErrorMessage(error),
+    });
+    throw error;
+  }
   if (!attributionToken) {
+    logAppleAdsStep({
+      step: 'error',
+      reason: 'empty_token',
+      installer,
+      installedAt,
+    });
     throw new OneKeyLocalError('Apple Ads attribution token is empty');
   }
+
+  logAppleAdsStep({
+    step: 'exchange_start',
+    installer,
+    installedAt,
+    tokenLength: attributionToken.length,
+  });
 
   const client = await appApiClient.getRawDataClient({
     endpoint: utilityEndpoint,
@@ -114,22 +216,56 @@ export async function reportAppleAdsInstallAttribution(
       ) {
         return error.response;
       }
+      logAppleAdsStep({
+        step: 'error',
+        reason: 'exchange_request_failed',
+        installer,
+        installedAt,
+        error: getErrorMessage(error),
+      });
       throw error;
     });
   const code = response.data?.code;
   if (code === 400 || code === INVALID_APPLE_ADS_TOKEN_CODE) {
     if (code === INVALID_APPLE_ADS_TOKEN_CODE && session === 'ready') {
+      logAppleAdsStep({
+        step: 'retry',
+        reason: 'token_rejected',
+        code,
+        installer,
+        installedAt,
+      });
       session = 'tokenRejected';
       return 'retry';
     }
+    logAppleAdsStep({
+      step: 'skip',
+      reason:
+        code === INVALID_APPLE_ADS_TOKEN_CODE
+          ? 'token_rejected_limit'
+          : 'permanent_400',
+      code,
+      installer,
+      installedAt,
+    });
     session = 'settled';
     return;
   }
   const result = response.data?.data;
   // Legacy responses do not confirm that Utility has taken over event delivery.
   if (result?.handled !== true || result.delivery !== 'server') {
+    logAppleAdsStep({
+      step: 'error',
+      reason: 'incomplete_exchange',
+      code,
+      handled: result?.handled,
+      delivery: result?.delivery,
+      installer,
+      installedAt,
+    });
     throw new OneKeyLocalError('Apple Ads attribution exchange is incomplete');
   }
   await markAttributionHandled();
   session = 'settled';
+  logAppleAdsStep({ step: 'handled', code, installer, installedAt });
 }

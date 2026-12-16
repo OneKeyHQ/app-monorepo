@@ -35,6 +35,19 @@ export type IAppClipInstallAttributionParams = IInstallAttributionParams & {
   shortLinkVersion?: number;
 };
 
+export type IAppleAdsAttributionLogParams = {
+  step: string;
+  code?: number;
+  delivery?: string;
+  error?: string;
+  handled?: boolean;
+  installedAt?: number;
+  installer?: string;
+  reason?: string;
+  session?: string;
+  tokenLength?: number;
+};
+
 export class InstallScene extends BaseScene {
   override _emitLog(
     methodName: string,
@@ -87,6 +100,11 @@ export class InstallScene extends BaseScene {
     params: IAppClipInstallAttributionParams,
   ): Promise<void> {
     return this.installAttribution(params) as unknown as Promise<void>;
+  }
+
+  @LogToLocal({ level: 'info' })
+  public appleAdsAttribution(params: IAppleAdsAttributionLogParams) {
+    return params;
   }
 
   @LogToLocal({ level: 'error' })

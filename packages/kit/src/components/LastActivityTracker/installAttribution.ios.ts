@@ -358,11 +358,25 @@ function reportAppleAdsAttribution(
   utilityEndpoint: string,
   installationId: string,
 ): ReturnType<typeof reportAppleAdsInstallAttribution> {
-  if (
-    !platformEnv.isNativeIOSStore ||
-    !platformEnv.isNativeMainThread ||
-    platformEnv.isE2E
-  ) {
+  if (!platformEnv.isNativeIOSStore) {
+    defaultLogger.app.install.appleAdsAttribution({
+      step: 'skip',
+      reason: 'non_ios_store',
+    });
+    return Promise.resolve(undefined);
+  }
+  if (!platformEnv.isNativeMainThread) {
+    defaultLogger.app.install.appleAdsAttribution({
+      step: 'skip',
+      reason: 'non_main_thread',
+    });
+    return Promise.resolve(undefined);
+  }
+  if (platformEnv.isE2E) {
+    defaultLogger.app.install.appleAdsAttribution({
+      step: 'skip',
+      reason: 'e2e',
+    });
     return Promise.resolve(undefined);
   }
   reportAppleAdsAttributionTask ??= {

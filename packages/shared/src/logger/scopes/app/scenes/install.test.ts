@@ -59,4 +59,26 @@ describe('install attribution diagnostics', () => {
       [expect.objectContaining({ type: 'server' })],
     );
   });
+
+  it('logs Apple Ads diagnostic steps to local logs only', () => {
+    const scene = new InstallScene();
+    const emit = jest
+      .spyOn(BaseScene.prototype, '_emitLog')
+      .mockResolvedValue(undefined);
+    const params = {
+      step: 'exchange_start',
+      installer: 'testFlight',
+      installedAt: 1_757_318_400_000,
+      tokenLength: 28,
+    };
+
+    scene.appleAdsAttribution(params);
+
+    expect(emit).toHaveBeenCalledTimes(1);
+    expect(emit).toHaveBeenCalledWith(
+      'appleAdsAttribution',
+      [params],
+      [expect.objectContaining({ type: 'local' })],
+    );
+  });
 });
