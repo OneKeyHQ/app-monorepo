@@ -1,3 +1,5 @@
+import platformEnv from '../platformEnv';
+
 import type { AxiosRequestConfig, AxiosStatic } from 'axios';
 
 const mockLogLines: string[] = [];
@@ -305,5 +307,72 @@ describe('the request log of the lookup by contract address', () => {
       `fetch:GET:${SWAP_ENDPOINT}${NETWORKS_PATH}:400, requestId: request-1, responseCode: 0, errorMessage: `,
       `axios:get:${NETWORKS_PATH}:400, requestId: request-1, responseCode: 4000, errorMessage: bad request`,
     ]);
+  });
+
+  // A development build on desktop and mobile also prints a timing line for
+  // each request.
+  describe('in the timing line of a development build', () => {
+    const wasDesktop = platformEnv.isDesktop;
+    const timingLines = () =>
+      jest
+        .mocked(console.log)
+        .mock.calls.map((args) => args.map(String).join(' '))
+        .filter((line) => line.includes('axios.response'));
+
+    beforeEach(() => {
+      platformEnv.isDesktop = true;
+      jest.mocked(console.log).mockClear();
+    });
+
+    afterEach(() => {
+      platformEnv.isDesktop = wasDesktop;
+    });
+
+    it.each([
+      ['an error status', 400, {}],
+      ['an error code', 200, { autoHandleError: false }],
+    ])(
+      'holds no code of a service that repeats the contract, with %s',
+      async (_, status, config) => {
+        await requestLogOf({
+          path: TOKEN_DETAIL_PATH,
+          params: LOOKUP_PARAMS,
+          fetch: answerWith(status, ANSWER_REPEATING_THE_CONTRACT),
+          config,
+        });
+
+        const lines = timingLines();
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toContain(`"statusCode":${status}`);
+        expect(lines[0]).not.toContain('responseCode');
+        expect(lines[0]).not.toContain('errorCode');
+        expect(lines[0].toLowerCase()).not.toContain(HEX_64);
+      },
+    );
+
+    it('keeps a number code of the lookup', async () => {
+      await requestLogOf({
+        path: TOKEN_DETAIL_PATH,
+        params: LOOKUP_PARAMS,
+        fetch: answerWith(200, { code: 0, data: [] }),
+      });
+
+      expect(timingLines()).toEqual([
+        expect.stringContaining('"statusCode":200,"responseCode":0}'),
+      ]);
+    });
+
+    it('keeps the codes of another endpoint as before', async () => {
+      await requestLogOf({
+        path: NETWORKS_PATH,
+        fetch: answerWith(400, { code: 'BAD_REQUEST', message: 'bad request' }),
+      });
+
+      expect(timingLines()).toEqual([
+        expect.stringContaining(
+          '"statusCode":400,"responseCode":"BAD_REQUEST","errorCode":"ERR_BAD_REQUEST"}',
+        ),
+      ]);
+    });
   });
 });
