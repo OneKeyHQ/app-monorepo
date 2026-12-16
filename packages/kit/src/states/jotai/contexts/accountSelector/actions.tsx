@@ -171,7 +171,6 @@ import type {
   IAccountSelectorUpdateMeta,
   ISelectedAccountsAtomMap,
 } from './atoms';
-import type { IConfirmAccountSelectEnding } from './confirmAccountSelectRequests';
 import type {
   IAutoDeriveSyncOutcome,
   IAutoSelectOutcome,
@@ -3176,7 +3175,6 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
       let phase = 'validate-wallet';
       let stateOutcome: ESelectionUpdateOutcome | undefined;
       let transitionId: number | undefined;
-      let confirmEnding: IConfirmAccountSelectEnding = 'dropped';
       try {
         let wallet: IDBWallet | undefined;
         try {
@@ -3427,6 +3425,10 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
             selectedAccountUpdatedAt: get(accountSelectorUpdateMetaAtom())[num]
               ?.updatedAt,
           });
+          // The save went through, so the selection is in storage even if a
+          // newer request makes this one resolve false right below. An older
+          // request whose write this one voided relies on that.
+          confirmRequest.markSaved();
         }
 
         if (!confirmRequest.isLatest()) {
@@ -3456,21 +3458,20 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
             transitionId,
           });
         }
-        confirmEnding = 'confirmed';
         return true;
       } catch (error) {
         // A newer selection voided this write. When that selection, or one
-        // after it, settles the outcome on its own, resolve false like every
-        // other superseded path instead of making the caller report an error
-        // for a pick the newer request saved (OK-69471). Both conditions are
-        // required. A newer request that is merely pending proves nothing: the
-        // one that voided this write can itself be superseded before it
-        // commits, and the last one can fail validation without taking the
-        // selection over, so wait for how they end. Any other error is a real
-        // failure of the selection that is still in memory.
+        // after it, saved, resolve false like every other superseded path
+        // instead of making the caller report an error for a pick that is in
+        // storage (OK-69471). Both conditions are required. A newer request
+        // that is merely pending proves nothing: the one that voided this
+        // write can itself be superseded before it commits, and the last one
+        // can fail validation without taking the selection over, so wait for
+        // a newer save. Any other error is a real failure of the selection
+        // that is still in memory.
         const supersededByNewerRequest =
           isStaleSelectionIntentError(error) &&
-          (await confirmRequest.hasNewerSettled());
+          (await confirmRequest.hasNewerSaved());
         if (perfEnabled) {
           defaultLogger.accountSelector.perf.trace('accountSelectResult', {
             accountKind: indexedAccount ? 'indexed' : 'others',
@@ -3510,10 +3511,9 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
             walletKind: describeWalletKind(walletId),
           });
         }
-        confirmEnding = 'rejected';
         throw error;
       } finally {
-        confirmRequest.end(confirmEnding);
+        confirmRequest.end();
       }
     },
   );

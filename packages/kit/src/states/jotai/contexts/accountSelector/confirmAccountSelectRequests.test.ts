@@ -24,100 +24,105 @@ describe('ConfirmAccountSelectRequests', () => {
     const requests = new ConfirmAccountSelectRequests();
     const first = requests.begin('home__0');
     const second = requests.begin('home__0');
-    second.end('dropped');
+    second.end();
 
     expect(first.isLatest()).toBe(false);
     expect(requests.begin('home__0').id).toBeGreaterThan(second.id);
   });
 
-  it('reports no newer settled request when no newer request started', async () => {
+  it('reports no newer save when no newer request started', async () => {
     const requests = new ConfirmAccountSelectRequests();
-    requests.begin('home__0').end('confirmed');
+    const earlier = requests.begin('home__0');
+    earlier.markSaved();
+    earlier.end();
     const latest = requests.begin('home__0');
 
-    await expect(latest.hasNewerSettled()).resolves.toBe(false);
+    await expect(latest.hasNewerSaved()).resolves.toBe(false);
   });
 
-  it('counts a newer request that settled before the older one asked', async () => {
+  it('waits for a newer request and counts its save', async () => {
     const requests = new ConfirmAccountSelectRequests();
     const first = requests.begin('home__0');
-    requests.begin('home__0').end('confirmed');
+    const second = requests.begin('home__0');
+    const saved = first.hasNewerSaved();
+    second.markSaved();
+    second.end();
 
-    await expect(first.hasNewerSettled()).resolves.toBe(true);
+    await expect(saved).resolves.toBe(true);
   });
 
-  it.each(['confirmed', 'rejected'] as const)(
-    'waits for a newer request and counts it as settled when it %s',
-    async (ending) => {
-      const requests = new ConfirmAccountSelectRequests();
-      const first = requests.begin('home__0');
-      const second = requests.begin('home__0');
-      const settled = first.hasNewerSettled();
-      second.end(ending);
+  it('counts a newer save without waiting for that request to end', async () => {
+    // The newer request saved and is then held up, or superseded and about
+    // to resolve false. Its write is in storage either way.
+    const requests = new ConfirmAccountSelectRequests();
+    const first = requests.begin('home__0');
+    requests.begin('home__0').markSaved();
 
-      await expect(settled).resolves.toBe(true);
-    },
-  );
+    await expect(first.hasNewerSaved()).resolves.toBe(true);
+  });
 
-  it('does not count newer requests that were only dropped', async () => {
+  it('does not count newer requests that ended without saving', async () => {
     const requests = new ConfirmAccountSelectRequests();
     const first = requests.begin('home__0');
     const second = requests.begin('home__0');
     const third = requests.begin('home__0');
-    const settled = first.hasNewerSettled();
-    second.end('dropped');
-    third.end('dropped');
+    const saved = first.hasNewerSaved();
+    second.end();
+    third.end();
 
-    await expect(settled).resolves.toBe(false);
+    await expect(saved).resolves.toBe(false);
   });
 
   it('keeps waiting for a request that started during the wait', async () => {
     const requests = new ConfirmAccountSelectRequests();
     const first = requests.begin('home__0');
     const second = requests.begin('home__0');
-    const settled = first.hasNewerSettled();
+    const saved = first.hasNewerSaved();
     const third = requests.begin('home__0');
-    second.end('dropped');
-    // Let the first wait observe the dropped request before the third ends.
+    second.end();
+    // Let the first wait observe the ended request before the third saves.
     await Promise.resolve();
     await Promise.resolve();
-    third.end('confirmed');
+    third.markSaved();
+    third.end();
 
-    await expect(settled).resolves.toBe(true);
+    await expect(saved).resolves.toBe(true);
   });
 
-  it.each(['confirmed', 'rejected'] as const)(
-    'remembers a newer request that %s before the request in between was dropped',
-    async (ending) => {
-      const requests = new ConfirmAccountSelectRequests();
-      const first = requests.begin('home__0');
-      const second = requests.begin('home__0');
-      const settled = first.hasNewerSettled();
-      const third = requests.begin('home__0');
-      third.end(ending);
-      second.end('dropped');
-
-      await expect(settled).resolves.toBe(true);
-    },
-  );
-
-  it('forgets settled requests once nothing older is running', async () => {
+  it('remembers a newer save after that request ended, while the one in between is still running', async () => {
     const requests = new ConfirmAccountSelectRequests();
-    requests.begin('home__0').end('confirmed');
-    const next = requests.begin('home__0');
-    requests.begin('swap__0').end('confirmed');
+    const first = requests.begin('home__0');
+    const second = requests.begin('home__0');
+    const saved = first.hasNewerSaved();
+    const third = requests.begin('home__0');
+    third.markSaved();
+    third.end();
+    second.end();
 
-    await expect(next.hasNewerSettled()).resolves.toBe(false);
+    await expect(saved).resolves.toBe(true);
   });
 
-  it('ignores older requests and other keys', async () => {
+  it('forgets saves once no request of the key is running', async () => {
+    const requests = new ConfirmAccountSelectRequests();
+    const earlier = requests.begin('home__0');
+    earlier.markSaved();
+    earlier.end();
+    const next = requests.begin('home__0');
+    const swap = requests.begin('swap__0');
+    swap.markSaved();
+    swap.end();
+
+    await expect(next.hasNewerSaved()).resolves.toBe(false);
+  });
+
+  it('ignores saves of older requests and other keys', async () => {
     const requests = new ConfirmAccountSelectRequests();
     const first = requests.begin('home__0');
     const second = requests.begin('home__0');
     const swap = requests.begin('swap__0');
-    first.end('confirmed');
-    swap.end('confirmed');
+    first.markSaved();
+    swap.markSaved();
 
-    await expect(second.hasNewerSettled()).resolves.toBe(false);
+    await expect(second.hasNewerSaved()).resolves.toBe(false);
   });
 });
