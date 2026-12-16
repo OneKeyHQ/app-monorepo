@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 
 import type { KitProvider as IKitProvider } from '@onekeyhq/kit';
 
+import { isTrayRenderer } from './isTrayRenderer';
 import {
   flushDesktopWatchdogBreadcrumbs,
   installDesktopWatchdog,
@@ -122,9 +123,7 @@ if (process.env.NODE_ENV !== 'production') {
   });
 }
 
-const isTrayPanel =
-  typeof globalThis.location !== 'undefined' &&
-  new URLSearchParams(globalThis.location.search).get('render') === 'tray';
+const isTrayPanel = isTrayRenderer();
 
 if (isTrayPanel && typeof globalThis.document !== 'undefined') {
   // Remove the splash before React mounts.

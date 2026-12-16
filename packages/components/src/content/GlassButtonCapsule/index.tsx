@@ -6,6 +6,6 @@ import type { PropsWithChildren } from 'react';
 // this stays a zero-impact passthrough everywhere else.
 export function GlassButtonCapsule({
   children,
-}: PropsWithChildren<{ circular?: boolean }>) {
+}: PropsWithChildren<{ circular?: boolean; flush?: boolean }>) {
   return <>{children}</>;
 }

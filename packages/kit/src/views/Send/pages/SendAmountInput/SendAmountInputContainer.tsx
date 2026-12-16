@@ -5025,7 +5025,9 @@ function SendAmountInputContainer({
   }, []);
   const keypadMaxDecimals = useMemo(() => {
     if (isIntegerAmount) return 0;
-    if (isUseFiat) return 2;
+    // A worth takes any precision, as the system keyboard let it; it becomes the token's amount at the token's own
+    // decimals. The display currency can be a crypto (BTC), where cents would be far too coarse (OK-69343).
+    if (isUseFiat) return undefined;
     const tokenDecimals = tokenDetails?.info.decimals ?? 8;
     if (isLightningNetwork && lnUnit === ELightningUnit.BTC) {
       return chainValueUtils.getLightningAmountDecimals({

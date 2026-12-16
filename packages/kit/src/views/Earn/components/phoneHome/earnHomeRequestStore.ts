@@ -60,10 +60,10 @@ export function useEarnHomeLoansTabRequest(): number | undefined {
   return useSyncExternalStore(subscribe, readLoansAt, readLoansAt);
 }
 
-// The requests a home has answered (a link's Loans tab, kind or token), by
+// The requests a home has answered (a link's tab, kind or token), by
 // kind and time, for the runtime's life: the home's layout mounts again as a
 // window crosses the phone width, and must not answer one twice
-type IEarnHomeRequestKind = 'loans' | 'category' | 'open';
+type IEarnHomeRequestKind = 'loans' | 'category' | 'open' | 'home';
 const answeredRequests = new Set<string>();
 
 export function isEarnHomeRequestAnswered(
