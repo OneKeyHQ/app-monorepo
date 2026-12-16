@@ -155,7 +155,10 @@ jest.mock(
 );
 jest.mock(
   '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketStockList/utils',
-  () => ({ parseMarketStockNumber: () => undefined }),
+  () => ({
+    isMarketStockAlwaysOpen: () => false,
+    parseMarketStockNumber: () => undefined,
+  }),
 );
 jest.mock(
   '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketTokenList/hooks/useMarketHomeTokenListWebSocket',

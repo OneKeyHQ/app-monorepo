@@ -22,8 +22,12 @@ import {
   useWatchListV2Actions,
 } from '@onekeyhq/kit/src/states/jotai/contexts/marketV2';
 import { formatMarketStockListingLines } from '@onekeyhq/kit/src/utils/marketStockListingLines';
+import { MarketStockAlwaysOpenIcon } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketStockList/MarketStockAlwaysOpenIcon';
 import { MarketStockStar } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketStockList/MarketStockStar';
-import { parseMarketStockNumber } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketStockList/utils';
+import {
+  isMarketStockAlwaysOpen,
+  parseMarketStockNumber,
+} from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketStockList/utils';
 import { applyMarketTokenListLiveOverrides } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketTokenList/hooks/useMarketHomeTokenListWebSocket';
 import { useMarketTokenList } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketTokenList/hooks/useMarketTokenList';
 import {
@@ -881,6 +885,9 @@ export const MobileSelectorStockRow = memo(
         symbol={item.symbol}
         // The company name leads; the ticker follows the market tags below.
         title={lines.title}
+        titleBadges={
+          isMarketStockAlwaysOpen(item) ? <MarketStockAlwaysOpenIcon /> : null
+        }
         subtitle={
           <StockSubtitle tags={item.tags} name={lines.subtitle ?? ''} />
         }
