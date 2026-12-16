@@ -1,6 +1,4 @@
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import type { ISupportedSymbol } from '@onekeyhq/shared/types/earn';
 import { ECheckAmountActionType } from '@onekeyhq/shared/types/staking';
@@ -11,6 +9,8 @@ import {
   warmManagePageData,
 } from '../../../Staking/pages/ManagePosition/hooks/useManagePage';
 import { resolveStakeTokenAddress } from '../../../Staking/utils/utils';
+import { isEarnOwnerGuardedAccount } from '../../hooks/earnOwnerGuard';
+import { isEarnWideDesktopDesign } from '../../hooks/useEarnLayout';
 
 import {
   buildEmptyAmountFirstFrameKey,
@@ -37,11 +37,12 @@ type IWarmFormParams = {
 // and Use as Collateral), which its form also stands in place when it opens
 // with an amount, until its own answer
 export function warmEarnDepositFormData(params: IWarmFormParams) {
+  // On desktop the catalog already describes the candidates. Only the
+  // selected form knows its owner, allowance and current preview amount.
+  if (isEarnWideDesktopDesign()) return;
   const { networkId, symbol, provider: providerName, vault, type } = params;
   const { accountId, marketAddress, reserveAddress } = params;
-  const canWarmAccountData = !(
-    platformEnv.isDesktop && accountUtils.isExternalAccount({ accountId })
-  );
+  const canWarmAccountData = !isEarnOwnerGuardedAccount(accountId);
   if (
     canWarmAccountData &&
     type === EManagePositionType.Supply &&
@@ -87,6 +88,7 @@ export function warmEarnDepositFormData(params: IWarmFormParams) {
   }).then((data) => {
     const accountAddress = data?.earnAccount?.accountAddress;
     if (
+      isEarnWideDesktopDesign() ||
       !accountAddress ||
       (type && type !== EManagePositionType.Staking) ||
       !earnUtils.supportsEmptyStakeConfirmation(providerName)

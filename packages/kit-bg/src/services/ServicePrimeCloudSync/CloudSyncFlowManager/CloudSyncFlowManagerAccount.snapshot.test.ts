@@ -14,8 +14,10 @@ import cloudSyncItemBuilder from '../cloudSyncItemBuilder';
 import { withPublicAccountCreationContext } from '../publicAccountCreationContext';
 import {
   getPublicAccountSnapshotId,
+  normalizePublicAccountSnapshot,
   publicAccountSnapshotToAccount,
 } from '../publicAccountSnapshot';
+import { publicAccountAllChainFixtures } from '../publicAccountSnapshot.allChains.test-utils';
 import {
   PUBLIC_ACCOUNT_TEST_XFP,
   publicAccountTestSnapshot,
@@ -26,6 +28,7 @@ import { CloudSyncFlowManagerAccount } from './CloudSyncFlowManagerAccount';
 
 import type { IBackgroundApi } from '../../../apis/IBackgroundApi';
 import type {
+  IDBAccount,
   IDBCloudSyncItem,
   IDBSetAccountNameParams,
   IDBWallet,
@@ -1214,4 +1217,88 @@ describe('public account snapshot Cloud scene integration', () => {
       );
     }
   });
+
+  test.each(['lightning', 'tlightning'] as const)(
+    'skips %s accounts in isSupportSync and silently acknowledges legacy remote snapshots in syncToScene',
+    async (impl) => {
+      const h = harness();
+      const fixture = (await publicAccountAllChainFixtures()).find(
+        (entry) => entry.impl === impl,
+      );
+      if (!fixture) throw new OneKeyLocalError(`Missing ${impl} fixture`);
+      const account: IDBAccount = {
+        ...fixture.account,
+        id: fixture.account.id.replace(/^hw-[^-]+/, h.wallet.id),
+        indexedAccountId: `${h.wallet.id}--0`,
+      };
+      expect(
+        await h.manager.isSupportSync({
+          targetId: account.id,
+          dataType: EPrimeCloudSyncDataType.Account,
+          account,
+          wallet: h.wallet,
+        }),
+      ).toBe(false);
+
+      const legacySnapshot = normalizePublicAccountSnapshot({
+        schema: 'onekey-public-account',
+        version: 2,
+        capabilities: ['account-copy-v2'],
+        wallet: {
+          kind: 'hardware',
+          xfp: PUBLIC_ACCOUNT_TEST_XFP,
+          hidden: false,
+        },
+        account: {
+          impl: fixture.account.impl,
+          type: fixture.account.type,
+          networkId: fixture.networkId,
+          coinType: fixture.account.coinType,
+          path: fixture.account.path,
+          pathIndex: fixture.account.pathIndex,
+          template: fixture.account.template,
+          name: fixture.account.name,
+          address: fixture.account.address,
+          pub: fixture.account.pub || '',
+          relPath: fixture.account.relPath,
+          addresses:
+            'addresses' in fixture.account
+              ? fixture.account.addresses
+              : undefined,
+          networks: fixture.account.networks,
+          createAtNetwork: fixture.account.createAtNetwork,
+        },
+      });
+      const item = await encryptedItem(
+        h.manager,
+        legacySnapshot,
+        getPublicAccountSnapshotId(legacySnapshot),
+      );
+      item.localSceneUpdated = false;
+      h.pool.set(item.id, { ...item });
+
+      await h.manager.syncToScene({
+        syncCredential: credential,
+        items: [item],
+      });
+
+      expect(importPublicAccountSnapshots).not.toHaveBeenCalled();
+      expect(h.pool.get(item.id)?.localSceneUpdated).toBe(true);
+      expect(h.pool.get(item.id)?.data).toBe(item.data);
+      expect(
+        h.bg.servicePrimeCloudSync.publishPublicAccountSnapshotStatus,
+      ).toHaveBeenCalledWith(
+        expect.objectContaining({
+          counts: expect.objectContaining({
+            needsUpdate: 0,
+            rejected: 0,
+            pending: 0,
+            added: 0,
+            deleted: 0,
+          }),
+          updates: [{ id: item.id, issue: undefined }],
+        }),
+      );
+    },
+  );
 });

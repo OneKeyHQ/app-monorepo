@@ -7,7 +7,6 @@ import { useReducedMotion } from 'react-native-reanimated';
 
 import {
   Accordion,
-  Badge,
   Button,
   SizableText,
   Skeleton,
@@ -31,6 +30,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { useWarmOffersDeposit } from '../../pages/EarnRouter/useWarmOffersDeposit';
+import { getEarnYearlyEstimate } from '../../utils/availableAssetsUtils';
 import {
   LIST_HIDDEN_STYLE,
   getListHeightTransition,
@@ -130,8 +130,25 @@ export function OfferRate({
   // unit after it, as the phone's lists write it
   showsUnit?: boolean;
 }) {
+  if (offer.catalogOffer) {
+    const { aprInfo, rate } = offer.catalogOffer;
+    if (!aprInfo && !rate) return <SizableText size={size}>—</SizableText>;
+    return (
+      <AprText
+        hideSuffix={!showsUnit}
+        size={size}
+        asset={{
+          aprInfo,
+          aprWithoutFee: rate?.value ?? '',
+          rewardUnit: rate?.kind === 'apr' ? 'APR' : 'APY',
+        }}
+      />
+    );
+  }
   if (offer.kind === 'lending') {
-    const rate = `${new BigNumber(offer.offer.apy).toFixed(2)}%`;
+    const apy = new BigNumber(offer.offer.apy);
+    // A rate the server sent malformed reads as none, never as NaN%
+    const rate = apy.isFinite() ? `${apy.toFixed(2)}%` : '–';
     return showsUnit ? (
       <EarnAprSuffixText size={size} text={rate} fallbackUnit="APY" />
     ) : (
@@ -151,11 +168,6 @@ export function OfferRate({
     />
   );
 }
-
-// The rate shown is the best offer's, so its badge (a bonus, and why the
-// rate is green) is too, as the offer cards and the Earn table show it
-const getOfferBadge = (offer: IEarnDesktopHoldOffer | undefined) =>
-  offer?.kind === 'protocol' ? offer.item.provider.badges?.[0] : undefined;
 
 // A phone's width: the rate's column in every row, so the balances keep one
 // edge. A badge takes a line of its own under the rate's, where the widest
@@ -179,16 +191,22 @@ function YearlyLine({ row }: { row: IEarnDesktopHoldRow }) {
   const [{ currencyMap }] = useCurrencyPersistAtom();
   const [{ currencyInfo }] = useSettingsPersistAtom();
   const [{ hideValue: isHidden }] = useSettingsValuePersistAtom();
-  const yearlyUsd = new BigNumber(row.fiatValueUsd)
-    .times(best.apr)
-    .div(100)
-    .toFixed();
+  const yearlyAmount =
+    row.recommendation?.item.annualEarningsFiatValue ??
+    getEarnYearlyEstimate({
+      fiatValue: row.fiatValueUsd,
+      apr: best.apr,
+    });
+  // No balance or no rate: nothing a year, so no line
+  if (yearlyAmount === undefined) {
+    return null;
+  }
   // Under a cent the value formatter writes "< 0.01", a bound already, so no
   // "≈" goes in front. Hidden, every line keeps it, or its absence would tell
   const yearly = new BigNumber(
     convertFiat({
-      value: yearlyUsd,
-      sourceCurrency: USD_CURRENCY_ID,
+      value: yearlyAmount,
+      sourceCurrency: row.recommendation?.currency ?? USD_CURRENCY_ID,
       targetCurrency: currencyInfo.id,
       currencyMap,
     }),
@@ -206,7 +224,7 @@ function YearlyLine({ row }: { row: IEarnDesktopHoldRow }) {
         size="$bodySm"
         color="$textSubdued"
         formatter="value"
-        sourceCurrency={USD_CURRENCY_ID}
+        sourceCurrency={row.recommendation?.currency ?? USD_CURRENCY_ID}
         numberOfLines={1}
         y={
           isHidden
@@ -214,7 +232,7 @@ function YearlyLine({ row }: { row: IEarnDesktopHoldRow }) {
             : undefined
         }
       >
-        {yearlyUsd}
+        {yearlyAmount}
       </Currency>
       <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
         {earnCopy.aYear}
@@ -239,10 +257,10 @@ function RowBalance({ row }: { row: IEarnDesktopHoldRow }) {
         size="$bodySm"
         color="$textSubdued"
         formatter="value"
-        sourceCurrency={USD_CURRENCY_ID}
+        sourceCurrency={row.recommendation?.currency ?? USD_CURRENCY_ID}
         numberOfLines={1}
       >
-        {row.fiatValueUsd}
+        {row.recommendation?.item.balanceFiatValue ?? row.fiatValueUsd}
       </Currency>
     </>
   );
@@ -310,29 +328,23 @@ function BasicHoldRow({
   );
   const [best] = row.offers;
   const symbol = row.token.symbol;
-  const badge = getOfferBadge(best);
+  // The rate shown is the best offer's, so its badge (a bonus, and why the
+  // rate is green) is too, as the offer cards and the Earn table show it
   const badges =
     best?.kind === 'protocol' ? best.item.provider.badges : undefined;
-  const badgeElement = platformEnv.isDesktop
-    ? renderEarnBonusMark(badges)
-    : badge && (
-        <Badge badgeType={badge.badgeType} badgeSize="sm" flexShrink={0}>
-          <Badge.Text>{badge.tag}</Badge.Text>
-        </Badge>
-      );
+  const badgeElement = renderEarnBonusMark(badges);
   const symbolText = (
     <SizableText size="$bodyLgMedium" numberOfLines={1} flexShrink={1}>
       {symbol}
     </SizableText>
   );
-  const fixedLine = best?.isFixedRate ? (
-    <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
-      {intl.formatMessage({ id: ETranslations.defi_fixed_rate })}
-    </SizableText>
-  ) : null;
   const rateDetails = best ? (
     <>
-      <OfferRate offer={best} />
+      {row.recommendation ? (
+        <AprText hideSuffix size="$bodyLgMedium" asset={row.asset} />
+      ) : (
+        <OfferRate offer={best} />
+      )}
       <YearlyLine row={row} />
     </>
   ) : (
@@ -340,7 +352,7 @@ function BasicHoldRow({
       —
     </SizableText>
   );
-  const tokenImageUri = getHoldRowImageUri(row, Boolean(platformEnv.isDesktop));
+  const tokenImageUri = getHoldRowImageUri(row);
   return (
     <EarnDesktopSurfaceProvider value={surface}>
       <XStack
@@ -357,7 +369,11 @@ function BasicHoldRow({
         bg={surface}
         transition={colorTransition}
         animateOnly={ANIMATE_ONLY_BG_COLOR}
-        cursor={row.offersUnavailable ? undefined : 'pointer'}
+        cursor={
+          !platformEnv.isNativeAndroid && !row.offersUnavailable
+            ? 'pointer'
+            : undefined
+        }
         userSelect="none"
         onPress={row.offersUnavailable ? undefined : onPress}
         // Reached by Tab, Enter comes next: as the pointer resting on it
@@ -373,13 +389,11 @@ function BasicHoldRow({
               {/* No chain on the token: the row is the token on every
                   network, and the next column names them */}
               <SurfaceToken size="md" tokenImageUri={tokenImageUri} />
-              <YStack flex={1} minWidth={0}>
-                <XStack ai="center" gap="$1.5" minWidth={0}>
-                  {symbolText}
-                  {badgeElement}
-                </XStack>
-                {fixedLine}
-              </YStack>
+              {/* The symbol alone, no line under it (D100) */}
+              <XStack flex={1} ai="center" gap="$2" minWidth={0}>
+                {symbolText}
+                {badgeElement}
+              </XStack>
             </AssetColumn>
             <XStack {...COLUMNS.network} ai="center">
               <SurfaceNetworkLogos
@@ -410,7 +424,8 @@ function BasicHoldRow({
                 onPressIn={handleButtonPressIn}
                 onPress={onPress}
               >
-                {intl.formatMessage({ id: ETranslations.earn_title })}
+                {/* The one word of every way in: the window it opens (12-11) */}
+                {intl.formatMessage({ id: ETranslations.earn_deposit })}
               </Button>
             </XStack>
           </>
@@ -441,7 +456,7 @@ function BasicHoldRow({
                 rate is green */}
             <YStack ai="flex-end" flexShrink={0} minWidth={NARROW_RATE_WIDTH}>
               {rateDetails}
-              {badgeElement ? <XStack mt="$1.5">{badgeElement}</XStack> : null}
+              {badgeElement ? <XStack mt="$1">{badgeElement}</XStack> : null}
             </YStack>
           </>
         )}
@@ -473,18 +488,13 @@ function HeaderLabel({
   );
 }
 
-// The column labels, on the page over the tiles' content
-function HoldLabels({ hideAssetLabel = false }: { hideAssetLabel?: boolean }) {
+// The column labels, on the page over the tiles' content. The token's
+// column has none: the symbols name themselves (D100)
+function HoldLabels() {
   const intl = useIntl();
   return (
     <XStack h="$8" ai="center" gap={ROW_GAP} px={TILE_PX} mt="$3">
-      <AssetColumn>
-        <XStack opacity={hideAssetLabel ? 0 : 1}>
-          <HeaderLabel>
-            {intl.formatMessage({ id: ETranslations.global_asset })}
-          </HeaderLabel>
-        </XStack>
-      </AssetColumn>
+      <Stack {...COLUMNS.asset} />
       <Stack {...COLUMNS.network}>
         <HeaderLabel>
           {intl.formatMessage({ id: ETranslations.global_network })}
@@ -591,9 +601,7 @@ function BasicEarnDesktopHoldCard({
       key={row.key}
       row={row}
       isWide={isWide}
-      spreadNetworks={Boolean(
-        platformEnv.isDesktop && variant === 'section' && media.gtLg,
-      )}
+      spreadNetworks={variant === 'section' && media.gtLg}
       onOpenRow={onOpenRow}
       onWarmRow={handleWarmRow}
     />
@@ -631,12 +639,11 @@ function BasicEarnDesktopHoldCard({
       <SizableText size="$headingXl">
         {intl.formatMessage({ id: ETranslations.earns_on_your_holding__title })}
       </SizableText>
-      {isWide ? <HoldLabels hideAssetLabel={platformEnv.isDesktop} /> : null}
+      {isWide ? <HoldLabels /> : null}
       <YStack gap="$2" mt={isWide ? '$1' : '$3'}>
         {rows.slice(0, ROW_LIMIT).map(renderRow)}
       </YStack>
-      {/* The rest unfold under the first rows as the deposit modal's lists
-          do, and fade as they fold */}
+      {/* The rest unfold under the first rows, and fade as they fold */}
       {moreCount > 0 ? (
         <Accordion
           type="single"
@@ -731,8 +738,7 @@ export function EarnDesktopHoldCardSkeleton({
   const isWide = media.gtMd && variant !== 'phone';
   const surfaces = useEarnDesktopSurfaces();
   const isPhone = variant === 'phone';
-  const isDesktopSection =
-    platformEnv.isDesktop && isWide && variant === 'section';
+  const isSection = variant === 'section';
   let rowCount = ROW_LIMIT;
   if (isPhone) {
     rowCount = PHONE_ROW_LIMIT;
@@ -742,12 +748,7 @@ export function EarnDesktopHoldCardSkeleton({
     skeletonRowsTop = '$3';
   }
   let title: ReactNode = (
-    <SkeletonLine
-      height={28}
-      width={200}
-      barHeight={20}
-      radius={isDesktopSection ? 10 : undefined}
-    />
+    <SkeletonLine height={28} width={200} barHeight={20} radius={10} />
   );
   if (isPhone) {
     // The phone section title's row
@@ -767,29 +768,29 @@ export function EarnDesktopHoldCardSkeleton({
           <AssetColumn>
             <Skeleton
               w={40}
-              h={isDesktopSection ? 10 : 12}
-              {...(isDesktopSection ? { radius: 5 } : { borderRadius: '$2' })}
+              h={isSection ? 10 : 12}
+              {...(isSection ? { radius: 5 } : { borderRadius: '$2' })}
             />
           </AssetColumn>
           <Stack {...COLUMNS.network}>
             <Skeleton
               w={52}
-              h={isDesktopSection ? 10 : 12}
-              {...(isDesktopSection ? { radius: 5 } : { borderRadius: '$2' })}
+              h={isSection ? 10 : 12}
+              {...(isSection ? { radius: 5 } : { borderRadius: '$2' })}
             />
           </Stack>
           <Stack {...COLUMNS.balance}>
             <Skeleton
               w={84}
-              h={isDesktopSection ? 10 : 12}
-              {...(isDesktopSection ? { radius: 5 } : { borderRadius: '$2' })}
+              h={isSection ? 10 : 12}
+              {...(isSection ? { radius: 5 } : { borderRadius: '$2' })}
             />
           </Stack>
           <Stack {...COLUMNS.apr}>
             <Skeleton
               w={52}
-              h={isDesktopSection ? 10 : 12}
-              {...(isDesktopSection ? { radius: 5 } : { borderRadius: '$2' })}
+              h={isSection ? 10 : 12}
+              {...(isSection ? { radius: 5 } : { borderRadius: '$2' })}
             />
           </Stack>
           <Stack w={ACTION_WIDTH} flexShrink={0} />
@@ -802,7 +803,7 @@ export function EarnDesktopHoldCardSkeleton({
         px={isPhone ? '$pagePadding' : undefined}
       >
         {Array.from({ length: rowCount }).map((_, index) =>
-          isDesktopSection ? (
+          isSection ? (
             <Skeleton key={index} h={ROW_HEIGHT} radius={12} />
           ) : (
             <XStack
@@ -821,7 +822,8 @@ export function EarnDesktopHoldCardSkeleton({
                     <Skeleton w="$8" h="$8" radius="round" />
                     <Skeleton w={56} h={16} borderRadius="$2" />
                   </AssetColumn>
-                  {/* Two network logos' outline, inside their rings */}
+                  {/* Two network logos' outline, inside their rings: the
+                      2 px ring SurfaceNetworkLogos draws, as Token's badge */}
                   <XStack {...COLUMNS.network} ai="center" pl="$0.5">
                     <Skeleton w={38} h={20} borderRadius="$full" />
                   </XStack>
@@ -840,6 +842,7 @@ export function EarnDesktopHoldCardSkeleton({
                   <Skeleton w="$8" h="$8" radius="round" />
                   <YStack flex={1} minWidth={0}>
                     <SkeletonLine height={24} width={48} barHeight={16} />
+                    {/* Inside the logos' 2 px ring, as above */}
                     <YStack h={NARROW_SECOND_LINE_HEIGHT} jc="center" pl="$0.5">
                       <Skeleton w={28} h={14} borderRadius="$full" />
                     </YStack>
@@ -858,11 +861,7 @@ export function EarnDesktopHoldCardSkeleton({
       </YStack>
       {variant === 'section' ? (
         <XStack h={44} ai="center" pl="$4">
-          <Skeleton
-            w={88}
-            h={isDesktopSection ? 12 : 14}
-            {...(isDesktopSection ? { radius: 6 } : { borderRadius: '$2' })}
-          />
+          <Skeleton w={88} h={12} radius={6} />
         </XStack>
       ) : null}
     </YStack>

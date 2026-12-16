@@ -13,12 +13,10 @@ export type IBorrowApprovalScope = {
 };
 type IApprovalController = {
   getTask: () => IEarnWorkflowTask<IEarnTaskScope>;
-  recordRecovery: (params: {
-    stepId: string;
-    attemptId: string;
-    txid: string;
-    status: 'confirmed' | 'failed';
-  }) => boolean;
+};
+type IApprovalReservation = {
+  accountId: string;
+  controller: IApprovalController;
 };
 
 function keyOf(scope: IBorrowApprovalScope) {
@@ -33,12 +31,47 @@ function keyOf(scope: IBorrowApprovalScope) {
   ]);
 }
 
-/** Runtime-local reservations retain the task itself, not a copy of its status. */
+/**
+ * One live approval per token at a time. Approve and its reset set an
+ * absolute allowance, so sending either again cannot move funds: only an
+ * approval still open or being confirmed holds the token. One that ended,
+ * or whose outcome the app lost track of, holds nothing.
+ */
 export function createBorrowApprovalTaskRegistry() {
   const registry = createEarnTaskReservationRegistry<
     string,
-    { accountId: string; controller: IApprovalController }
+    IApprovalReservation
   >();
+  const isSettled = (reservation: IApprovalReservation) => {
+    const task = reservation.controller.getTask();
+    if (
+      task.steps.some(
+        (step) => step.kind === 'approve' && step.status.type === 'succeeded',
+      )
+    )
+      return true;
+    const status = task.steps[task.currentStepIndex]?.status;
+    return (
+      status?.type === 'unknown' ||
+      status?.type === 'cancelled' ||
+      status?.type === 'failed'
+    );
+  };
+  // A reset stays the current step until it succeeds
+  const hasPendingReset = (reservation: IApprovalReservation) => {
+    const task = reservation.controller.getTask();
+    const step = task.steps[task.currentStepIndex];
+    return (
+      step?.kind === 'resetApproval' &&
+      step.status.type !== 'cancelled' &&
+      step.status.type !== 'failed'
+    );
+  };
+  const settle = (key: string) => {
+    const entry = registry.find(key);
+    if (entry && isSettled(entry.controller))
+      registry.release(key, entry.token);
+  };
   const owned = (scope: IBorrowApprovalScope, token: symbol) => {
     const entry = registry.find(keyOf(scope));
     return Boolean(
@@ -49,7 +82,9 @@ export function createBorrowApprovalTaskRegistry() {
   };
   return {
     find: (scope: IBorrowApprovalScope) => {
-      const entry = registry.find(keyOf(scope));
+      const key = keyOf(scope);
+      settle(key);
+      const entry = registry.find(key);
       if (!entry) return undefined;
       if (entry.controller.accountId !== scope.accountId)
         return { type: 'conflict' as const };
@@ -59,26 +94,25 @@ export function createBorrowApprovalTaskRegistry() {
         controller: entry.controller.controller,
       };
     },
-    reserve: (scope: IBorrowApprovalScope, controller: IApprovalController) =>
-      controller.getTask().identity.accountId === scope.accountId
-        ? registry.reserve(keyOf(scope), {
-            accountId: scope.accountId,
-            controller,
-          })
-        : undefined,
+    reserve: (scope: IBorrowApprovalScope, controller: IApprovalController) => {
+      if (controller.getTask().identity.accountId !== scope.accountId)
+        return undefined;
+      const key = keyOf(scope);
+      settle(key);
+      return registry.reserve(key, {
+        accountId: scope.accountId,
+        controller,
+      });
+    },
     release: (scope: IBorrowApprovalScope, token: symbol) =>
       owned(scope, token) && registry.release(keyOf(scope), token),
-    acquireRecovery: (scope: IBorrowApprovalScope, token: symbol) =>
-      owned(scope, token)
-        ? registry.acquireRecovery(keyOf(scope), token)
-        : undefined,
-    releaseRecovery: (
-      scope: IBorrowApprovalScope,
-      token: symbol,
-      lease: symbol,
-    ) =>
-      owned(scope, token) &&
-      registry.releaseRecovery(keyOf(scope), token, lease),
+    /** Whether the open approval is a reset to zero that may still land. */
+    isResetPending: (scope: IBorrowApprovalScope) => {
+      const key = keyOf(scope);
+      settle(key);
+      const entry = registry.find(key);
+      return Boolean(entry && hasPendingReset(entry.controller));
+    },
   };
 }
 

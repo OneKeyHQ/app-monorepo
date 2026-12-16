@@ -869,12 +869,13 @@ class ServiceAccountSelector extends ServiceBase {
 
     // others singleton wallet
     if (accountUtils.isOthersWallet({ walletId })) {
-      let { accounts } = await serviceAccount.getSingletonAccountsOfWallet({
+      const { accounts } = await serviceAccount.getSingletonAccountsOfWallet({
         walletId: walletId as any,
         activeNetworkId: othersNetworkId,
       });
+      let visibleAccounts = accounts;
       if (linkedNetworkId && !keepAllOtherAccounts) {
-        accounts = accounts
+        visibleAccounts = accounts
           .filter((account) => {
             try {
               return accountUtils.isAccountCompatibleWithNetwork({
@@ -887,13 +888,28 @@ class ServiceAccountSelector extends ServiceBase {
           })
           .filter(Boolean);
       }
-      return [
-        buildAccountsData({
-          accounts,
-          walletId,
-          title: '',
-        }),
-      ];
+      const section = buildAccountsData({
+        accounts: visibleAccounts,
+        walletId,
+        title: '',
+      });
+      if (
+        walletId === WALLET_TYPE_EXTERNAL &&
+        linkedNetworkId &&
+        accounts.length > 0 &&
+        visibleAccounts.length === 0
+      ) {
+        const network = await this.backgroundApi.serviceNetwork.getNetworkSafe({
+          networkId: linkedNetworkId,
+        });
+        section.emptyText = network?.name
+          ? appLocale.intl.formatMessage(
+              { id: ETranslations.no_network_account__msg },
+              { network: network.name },
+            )
+          : appLocale.intl.formatMessage({ id: ETranslations.no_account });
+      }
+      return [section];
     }
 
     // hd hw accounts

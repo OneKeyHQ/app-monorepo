@@ -17,6 +17,7 @@ import { createEarnWorkflowTaskController } from '../../tasks/earnWorkflowTaskCo
 import { createEarnWorkflowTask } from '../../tasks/earnWorkflowTaskState';
 import { createLateEarnOrderRecorder } from '../../tasks/lateEarnOrderRecorder';
 
+import { assertLidoWithdrawPermit } from './withdrawPermit';
 import { getLidoWithdrawSteps } from './withdrawPlan';
 
 import type { IEarnTaskScope } from '../../tasks/earnTaskPlan';
@@ -196,6 +197,14 @@ export function createLidoWithdrawFragment<
             const isSignCurrent = () => current() && !signal.aborted;
             if (!(await verifyAccount(account.address, isSignCurrent)))
               return { type: 'cancelled' };
+            assertLidoWithdrawPermit({
+              message,
+              deadline,
+              accountAddress: account.address,
+              networkId,
+              tokenAddress: snapshot.inputTokenAddress,
+              amount: snapshot.amount,
+            });
             const signature = (await services.signMessage({
               accountId,
               networkId,
@@ -293,10 +302,11 @@ export function createLidoWithdrawFragment<
           isNavigationCurrent: isActionCurrent,
           onBeforeSend: async () => {
             const isSendOwnerCurrent = () => isSendCurrent?.() ?? true;
+            // False only once the form has moved on
             if (
               !(await verifyAccount(permit.accountAddress, isSendOwnerCurrent))
             )
-              throw new OneKeyLocalError(expiredMessage);
+              throw callbacks.close();
             callbacks.onSendObserved();
           },
           onSuccess: callbacks.onSuccess,
@@ -325,8 +335,15 @@ export function createLidoWithdrawFragment<
             }
           },
           onFail: onFail ? callbacks.onFail : undefined,
-          onConfirmationFail: callbacks.onFail,
-          onSafePreSendFail,
+          // A failed attempt leaves the confirmation open for another
+          onConfirmationFail: (error) => {
+            callbacks.onSendBlocked();
+            onFail?.(error);
+          },
+          onSafePreSendFail: (error) => {
+            callbacks.onSendBlocked();
+            (onSafePreSendFail ?? onFail)?.(error);
+          },
           onCancel: callbacks.onCancel,
         });
       },
@@ -337,8 +354,6 @@ export function createLidoWithdrawFragment<
         const tx = data[data.length - 1];
         return tx?.signedTx?.txid?.trim() || tx?.decodedTx?.txid?.trim();
       },
-      failureCertainty: () => 'unknown',
-      cancellationCertainty: () => 'unknown',
     });
     navigationOutcome = confirmation.navigation.then(
       () => ({ type: 'resolved' as const }),

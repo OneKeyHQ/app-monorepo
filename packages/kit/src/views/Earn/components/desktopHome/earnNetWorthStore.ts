@@ -17,8 +17,6 @@ type IHomeNetWorth = {
   value?: string;
   /** The estimated earnings of a day, as the home states them under it */
   earnings24h?: string;
-  /** What the total grows by in a day: the earnings less the loans' interest */
-  change24h?: number;
 };
 
 let current: IHomeNetWorth | undefined;
@@ -37,15 +35,19 @@ export function getHomeNetWorthAccountKey({
   accountId,
   indexedAccountId,
   accountMarketsScope,
+  desktopReads = false,
 }: {
   accountId?: string;
   indexedAccountId?: string;
   accountMarketsScope: string;
+  desktopReads?: boolean;
 }) {
-  if (accountId && accountUtils.isExternalAccount({ accountId })) {
-    return accountMarketsScope;
-  }
-  return indexedAccountId || accountId || '';
+  const owner =
+    accountId && accountUtils.isExternalAccount({ accountId })
+      ? accountMarketsScope
+      : indexedAccountId || accountId || '';
+  // A retained page can change readers on resize before Home publishes again.
+  return desktopReads && owner ? JSON.stringify(['desktop', owner]) : owner;
 }
 
 export function clearHomeNetWorth(accountKey: string, currencyId: string) {
@@ -60,8 +62,7 @@ export function publishHomeNetWorth(next: IHomeNetWorth) {
     current?.accountKey === next.accountKey &&
     current.currencyId === next.currencyId &&
     current.value === next.value &&
-    current.earnings24h === next.earnings24h &&
-    current.change24h === next.change24h
+    current.earnings24h === next.earnings24h
   ) {
     return;
   }

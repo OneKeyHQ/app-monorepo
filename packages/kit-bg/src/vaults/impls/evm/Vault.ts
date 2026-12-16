@@ -122,7 +122,7 @@ import { KeyringImported } from './KeyringImported';
 import { KeyringQr } from './KeyringQr';
 import { KeyringWatching } from './KeyringWatching';
 import { ClientEvm } from './sdkEvm/ClientEvm';
-import { EvmApiProvider } from './sdkEvm/EvmApiProvider';
+import { EVMMethodIds, EvmApiProvider } from './sdkEvm/EvmApiProvider';
 
 import type { IKeyringMap } from '../../base/VaultBase';
 import type {
@@ -725,6 +725,13 @@ export default class Vault extends VaultBase {
 
         // native token transfer
         if (tokenInfo.isNative) {
+          // The data is sent as is, so refuse anything a node cannot decode
+          // rather than passing it on or dropping the user's message.
+          if (hexData && !hexUtils.isHexBytesString(hexData)) {
+            throw new OneKeyLocalError(
+              'buildEncodedTx ERROR: transferInfo.hexData is not a valid hex string',
+            );
+          }
           return {
             from,
             to,
@@ -735,7 +742,7 @@ export default class Vault extends VaultBase {
               }),
             ),
             // only attach custom hex data to native token transfer
-            data: hexData && hexUtils.isHexString(hexData) ? hexData : '0x',
+            data: hexData || '0x',
           };
         }
 
@@ -1201,6 +1208,69 @@ export default class Vault extends VaultBase {
     return Promise.resolve(tx);
   }
 
+  // An approval's Wallet balance choice: the token contract's balanceOf for the signer, straight from the chain rather than
+  // the parser's or the token API's figure, in the decimals the allowance is encoded with (_updateTokenApproveInfo), so
+  // picking it approves exactly what's held. Nothing unless the request is the account's own approval of a token whose
+  // allowance can be edited.
+  override async getTokenApproveBalanceOnChain({
+    encodedTx,
+  }: {
+    encodedTx: IEncodedTxEvm;
+  }): Promise<string | undefined> {
+    // A network the user added has only its own RPC to read from and nothing to check that against: no choice there
+    if (
+      await this.backgroundApi.serviceNetwork.isCustomNetwork({
+        networkId: this.networkId,
+      })
+    ) {
+      return undefined;
+    }
+    const owner = await this.getAccountAddress();
+    if (
+      !encodedTx.to ||
+      !owner ||
+      encodedTx.from?.toLowerCase() !== owner.toLowerCase()
+    ) {
+      return undefined;
+    }
+    const action = await this._buildTxActionFromContract({ encodedTx });
+    const tokenApprove =
+      action?.type === EDecodedTxActionType.TOKEN_APPROVE
+        ? action.tokenApprove
+        : undefined;
+    if (
+      !tokenApprove ||
+      tokenApprove.disableAllowanceEditing ||
+      tokenRebaseUtils.isScalingBalanceMultiplier(
+        tokenApprove.balanceMultiplier,
+      )
+    ) {
+      return undefined;
+    }
+    const data = `${EVMMethodIds.balanceOf}${defaultAbiCoder
+      .encode(['address'], [owner])
+      .slice(2)}`;
+    const [raw] =
+      await this.backgroundApi.serviceAccountProfile.sendProxyRequest<string>({
+        isJsonRpc: true,
+        networkId: this.networkId,
+        body: [
+          {
+            route: 'rpc',
+            params: {
+              method: 'eth_call',
+              params: [{ to: encodedTx.to, data }, 'latest'],
+            },
+          },
+        ],
+      });
+    const balance = new BigNumber(raw);
+    if (!balance.isFinite() || balance.isNegative()) {
+      return undefined;
+    }
+    return balance.shiftedBy(-tokenApprove.decimals).toFixed();
+  }
+
   async _updateTokenApproveInfo(params: {
     encodedTx: IEncodedTxEvm;
     tokenApproveInfo: ITokenApproveInfo;
@@ -1629,11 +1699,17 @@ export default class Vault extends VaultBase {
 
     const nativeTx = await parseToNativeTx({ encodedTx });
 
-    // try using value=0 to calculate native transfer gas limit to avoid maximum transfer failure.
+    // A native transfer is estimated with a placeholder value, because the
+    // value of a max send plus its fee exceeds the balance. The placeholder is
+    // one wei, not zero: a zero-value call is a different transaction, which a
+    // recipient contract can revert on (a deposit forwarder that sweeps its
+    // balance) and which some chains price lower than a value transfer.
     if (checkIsEvmNativeTransfer({ tx: nativeTx })) {
-      transferValue =
+      const keepsZeroValue =
+        nativeTx.value.isZero() &&
         // the estimated limit will be insufficient when value is 0x0 on filecoin evm
-        this.networkId === getNetworkIdsMap().fevm ? '0x1' : '0x0';
+        this.networkId !== getNetworkIdsMap().fevm;
+      transferValue = keepsZeroValue ? '0x0' : '0x1';
     }
 
     // The access list adds intrinsic gas and changes execution gas, so the
@@ -2021,7 +2097,6 @@ export default class Vault extends VaultBase {
     const selfPaidQuote = {
       ...quote,
       payer: 'user' as const,
-      megafuelEligible: undefined,
       gasAccountEligible: false,
       gasAccountQuote: undefined,
       gasAccountScenarioReason: undefined,

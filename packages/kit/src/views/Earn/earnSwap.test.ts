@@ -8,6 +8,7 @@ import type { IFetchSwapQuoteParams } from '@onekeyhq/shared/types/swap/types';
 import {
   EProtocolOfExchange,
   ESwapQuoteKind,
+  ESwapQuoteSource,
   ESwapTabSwitchType,
   EWrappedType,
 } from '@onekeyhq/shared/types/swap/types';
@@ -121,6 +122,7 @@ describe('Earn swap wrap quote', () => {
     if (!request?.quoteRequestId)
       throw new OneKeyLocalError('Missing quote id');
     expect(request.cancelOnGlobalStop).toBe(false);
+    expect(request.source).toBe(ESwapQuoteSource.EARN);
     emit('another-session', { data: [wrapQuote()] });
     emit(request.quoteRequestId, { errorMessage: 'another provider failed' });
     emit(request.quoteRequestId, {

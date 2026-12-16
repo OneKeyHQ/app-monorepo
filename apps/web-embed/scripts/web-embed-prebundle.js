@@ -27,7 +27,8 @@ const {
 const execFileAsync = promisify(execFile);
 const REPO_ROOT = path.resolve(__dirname, '../../..');
 const WEB_EMBED_ROOT = path.resolve(__dirname, '..');
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
+const TREE_DIGEST_FORMAT = 'onekey-tree-digest-v2';
 const RELEASE_SCHEMA_VERSION = 1;
 const OCI_ARTIFACT_TYPE = 'application/vnd.onekey.web-embed-prebundle.v1';
 const OCI_MANIFEST_MEDIA_TYPE = 'application/vnd.oci.image.manifest.v1+json';
@@ -52,9 +53,11 @@ const TRUSTED_ROOT_PATH = path.join(
   REPO_ROOT,
   'apps/mobile/bundle-registry/metro-dev-prebundle-trusted-root.jsonl',
 );
-const INPUT_PATHS = [
+const ICON_INPUT_PATHS = [
   'packages/components/svg',
   'development/onekey-icons',
+];
+const INPUT_PATHS = [
   'apps/ext/src/assets/preload-html-head.js',
   'apps/web-embed/babel.config.js',
   'apps/web-embed/index.js',
@@ -64,6 +67,20 @@ const INPUT_PATHS = [
   'apps/web-embed/sentry.js',
   'packages/shared/src/web/index.html.ejs',
 ];
+const BINARY_EXTENSIONS = new Set([
+  '.bin',
+  '.gif',
+  '.gz',
+  '.ico',
+  '.jpeg',
+  '.jpg',
+  '.png',
+  '.ttf',
+  '.wasm',
+  '.webp',
+  '.woff',
+  '.woff2',
+]);
 const EXCLUDED_DIRECTORY_NAMES = new Set([
   '.cache',
   '.tamagui',
@@ -439,6 +456,7 @@ function getWebEmbedInputDescriptor({
   const visited = new Set();
   const externalPackages = new Map();
   const packageRoots = new Map();
+  let includedIconInputs = false;
   while (pending.length > 0) {
     const filePath = pending.pop();
     if (!visited.has(filePath)) {
@@ -451,6 +469,17 @@ function getWebEmbedInputDescriptor({
       ) {
         const specifiers = parseModuleSpecifiers(filePath, snapshot);
         for (const specifier of specifiers) {
+          if (specifier === '#onekey-icon-assets' && !includedIconInputs) {
+            includedIconInputs = true;
+            for (const iconFile of listFiles(
+              ICON_INPUT_PATHS,
+              root,
+              snapshot,
+            )) {
+              repoFiles.add(iconFile);
+              snapshot?.fileDependencies.add(iconFile);
+            }
+          }
           let resolved;
           try {
             resolved = resolveWebEmbedSpecifier(
@@ -540,23 +569,53 @@ function getWebEmbedInputDescriptor({
   };
 }
 
-function hashFiles(absolutePaths, root = REPO_ROOT) {
+function normalizeFileContent(filePath, content) {
+  if (
+    BINARY_EXTENSIONS.has(path.extname(filePath).toLowerCase()) ||
+    content.includes(0)
+  ) {
+    return content;
+  }
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(content);
+    return Buffer.from(text.replaceAll('\r\n', '\n'));
+  } catch {
+    return content;
+  }
+}
+
+function hashFiles(
+  absolutePaths,
+  root = REPO_ROOT,
+  { normalizeLineEndings = false } = {},
+) {
   const hash = crypto.createHash('sha256');
+  hash.update(`${TREE_DIGEST_FORMAT}\0${String(absolutePaths.length)}\0`);
   for (const absolutePath of absolutePaths) {
     const stat = fs.lstatSync(absolutePath);
     const relativePath = path
       .relative(root, absolutePath)
       .split(path.sep)
       .join('/');
-    hash.update(relativePath);
-    hash.update('\0');
+    const pathBytes = Buffer.from(relativePath, 'utf8');
+    let mode;
+    let payload;
     if (stat.isSymbolicLink()) {
-      hash.update('symlink\0');
-      hash.update(fs.readlinkSync(absolutePath));
+      mode = 'symlink';
+      payload = Buffer.from(fs.readlinkSync(absolutePath), 'utf8');
     } else {
-      hash.update(stat.mode & 0o111 ? 'executable\0' : 'file\0');
-      hash.update(fs.readFileSync(absolutePath));
+      mode = stat.mode & 0o111 ? 'executable' : 'file';
+      const content = fs.readFileSync(absolutePath);
+      payload = normalizeLineEndings
+        ? normalizeFileContent(absolutePath, content)
+        : content;
     }
+    hash.update(
+      `${String(pathBytes.length)}:${mode}:${String(payload.length)}\0`,
+    );
+    hash.update(pathBytes);
+    hash.update('\0');
+    hash.update(payload);
     hash.update('\0');
   }
   return hash.digest('hex');
@@ -610,11 +669,17 @@ function getInputKey(options = {}) {
       root,
       snapshot,
     });
-    hash.update(hashFiles(descriptor.files, root));
+    hash.update(
+      hashFiles(descriptor.files, root, { normalizeLineEndings: true }),
+    );
     hash.update('\0');
     hash.update(JSON.stringify(descriptor.packages));
   } else {
-    hash.update(hashFiles(listFiles(inputPaths, root), root));
+    hash.update(
+      hashFiles(listFiles(inputPaths, root), root, {
+        normalizeLineEndings: true,
+      }),
+    );
   }
   const inputKey = hash.digest('hex');
   if (snapshot) writeInputCache({ cachePath, cacheKey, inputKey, snapshot });

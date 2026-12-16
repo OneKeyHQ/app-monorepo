@@ -19,7 +19,7 @@ import type { IEarnDesktopTileRow } from './desktopHome/earnDesktopHome.utils';
 
 const mockRetryAccount = jest.fn();
 const mockHandleAction = jest.fn();
-let mockDesktopLayout = false;
+let mockDesktopDesign = true;
 let mockInitialAccountResolutionFailed = true;
 let mockAccountId = 'account';
 let mockPendingOnRefresh: (() => void | Promise<void>) | undefined;
@@ -72,8 +72,6 @@ jest.mock('@onekeyhq/components', () => {
         { disabled: disabled || loading, onClick: onPress },
         children,
       ),
-    Divider: Placeholder,
-    Empty: Placeholder,
     SizableText: Box,
     Skeleton: Placeholder,
     Spinner: () =>
@@ -109,10 +107,17 @@ jest.mock('@onekeyhq/components', () => {
         children,
       ),
     YStack: Box,
-    useMedia: () => ({ gtSm: mockDesktopLayout, gtMd: true }),
+    useMedia: () => ({ gtMd: true }),
     getSharedButtonStyles: () => ({ sharedFrameStyles: { bg: '$bg' } }),
   };
 });
+
+jest.mock('../hooks/useEarnLayout', () => ({
+  ...jest.requireActual<typeof import('../hooks/useEarnLayout')>(
+    '../hooks/useEarnLayout',
+  ),
+  useIsEarnDesktopDesign: () => mockDesktopDesign,
+}));
 
 jest.mock('react-native-reanimated', () => ({ useReducedMotion: () => true }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
@@ -139,15 +144,9 @@ jest.mock('./desktopHome/earnDesktopWarm', () => ({
 
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isNative: false, isDesktop: true, isRuntimeBrowser: true },
+  default: { isNative: false, isRuntimeBrowser: true },
 }));
-jest.mock('@onekeyhq/kit/src/components/ListView/TableList', () => ({}));
 jest.mock('@onekeyhq/kit/src/components/Token', () => ({ Token: () => null }));
-jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
-  __esModule: true,
-  default: jest.fn(),
-}));
-jest.mock('../../../components/Currency', () => ({}));
 jest.mock('../../../states/jotai/contexts/accountSelector', () => ({
   useActiveAccount: () => ({
     activeAccount: {
@@ -163,12 +162,9 @@ jest.mock('../../Staking/components/ProtocolDetails/EarnText', () => {
       ReactModule.createElement('span', null, text.text),
   };
 });
-jest.mock('../../Staking/components/ProtocolDetails/EarnTooltip', () => ({}));
-jest.mock('../../Staking/components/StakingActivityIndicator', () => ({}));
 jest.mock('../../Staking/utils/utils', () => ({
   buildLocalTxStatusSyncId: () => 'tag',
 }));
-jest.mock('../earnUtils', () => ({}));
 jest.mock('../hooks/usePortfolioAction', () => {
   const ReactModule = jest.requireActual<typeof import('react')>('react');
   return {
@@ -265,6 +261,8 @@ const makeRewardRow = (symbol: string): IEarnDesktopTileRow => ({
 describe('portfolio action account resolution', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    // The desktop home's reward pills show at the desktop design's widths
+    mockDesktopDesign = true;
     mockAccountId = 'account';
     mockInitialAccountResolutionFailed = true;
     mockPendingOnRefresh = undefined;
@@ -327,7 +325,7 @@ describe('portfolio action account resolution', () => {
   it.each([false, true])(
     'retries failed account resolution without starting an action (desktop=%s)',
     (desktop) => {
-      mockDesktopLayout = desktop;
+      mockDesktopDesign = desktop;
       const onBeforeAction = jest.fn();
       render(
         <WrappedActionButton

@@ -3,7 +3,13 @@
 
 import type { ReactNode } from 'react';
 
-import { act, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import { createChart } from 'lightweight-charts';
 
 import type { IMarketTokenChart } from '@onekeyhq/shared/types/market';
@@ -246,6 +252,47 @@ describe('LightweightChart', () => {
     animationFrameCallbacks.clear();
     pendingCallbacks.forEach(([id, callback]) => callback(id));
   }
+
+  it('reports a single scrub from the chart surface until release, cancellation or unmount', () => {
+    const onScrubChange = jest.fn();
+    const view = render(
+      <LightweightChart
+        data={[
+          [1, 10],
+          [2, 20],
+        ]}
+        height={240}
+        onScrubChange={onScrubChange}
+      />,
+    );
+    const surface = view.container.firstElementChild!.firstElementChild!;
+    const pointer = (type: string, pointerId = 1) =>
+      Object.assign(new MouseEvent(type, { bubbles: true, button: 0 }), {
+        isPrimary: pointerId === 1,
+        pointerId,
+      });
+    fireEvent(surface, pointer('pointerdown'));
+    fireEvent(document.body, pointer('pointerup', 2));
+    fireEvent(surface, pointer('pointerdown'));
+    expect(onScrubChange.mock.calls).toEqual([[true]]);
+    fireEvent(document.body, pointer('pointerup'));
+    fireEvent(surface, pointer('pointerdown'));
+    fireEvent(document.body, pointer('pointercancel'));
+    fireEvent(surface, pointer('pointerdown'));
+    fireEvent(surface, pointer('pointerleave'));
+    fireEvent(surface, pointer('pointerdown'));
+    view.unmount();
+    expect(onScrubChange.mock.calls).toEqual([
+      [true],
+      [false],
+      [true],
+      [false],
+      [true],
+      [false],
+      [true],
+      [false],
+    ]);
+  });
 
   it('normalizes alpha hex colors for the chart runtime', () => {
     expect(getChartColorWithAlpha('#008f4acf', 0.82)).toBe(

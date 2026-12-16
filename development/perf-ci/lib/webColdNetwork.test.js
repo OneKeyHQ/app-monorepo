@@ -26,6 +26,19 @@ function tempFixturePath() {
 }
 
 describe('web cold network fixtures', () => {
+  test('replays and records the market config for the cold browser time zone', () => {
+    const store = createFixtureStore(readFixtureFile(DEFAULT_FIXTURE_PATH));
+    const request = {
+      method: 'GET',
+      url: 'https://utility.onekeycn.com/utility/v2/market/basic-config?configVersion=2&timeZone=Asia%2FShanghai',
+    };
+    expect(recordRefusal(request)).toBeNull();
+    expect(store.lookup(request).entry?.status).toBe(200);
+    expect(
+      recordRefusal({ ...request, url: `${request.url}&accountId=private` }),
+    ).toBe('query parameter not allowed for this endpoint');
+  });
+
   test('covers the homepage highlight quote prefetch with recordable fixtures', () => {
     const file = readFixtureFile(
       path.join(__dirname, '..', 'fixtures', 'web-cold-api.json'),
@@ -179,6 +192,39 @@ describe('web cold network fixtures', () => {
 
     expect(store.lookup(request).entry?.json.code).toBe(0);
     expect(recordRefusal(request)).toBeNull();
+  });
+
+  test('replays only public Earn directory and loan preview queries on startup', () => {
+    const store = createFixtureStore(readFixtureFile(DEFAULT_FIXTURE_PATH));
+    const base = 'https://earn.onekeycn.com/earn/v1';
+    const catalog = { method: 'GET', url: `${base}/earn-catalog` };
+    const loans = {
+      method: 'GET',
+      url: `${base}/borrow/loan-pairs?borrowAssetTypes=stable&sortBy=netApy50Ltv&sortOrder=desc&page=1&limit=20`,
+    };
+    for (const request of [catalog, loans]) {
+      expect(recordRefusal(request)).toBeNull();
+      expect(store.lookup(request).entry).toMatchObject({
+        status: 200,
+        scenarios: ['defi'],
+        json: { code: 0 },
+      });
+    }
+    const assets = store.lookup(catalog).entry.json.data.items;
+    expect(assets.some((asset) => asset.offers.length > 0)).toBe(true);
+    const pairs = store.lookup(loans).entry.json.data.items;
+    expect(pairs).toHaveLength(20);
+    expect(pairs[0].pairId).toEqual(expect.any(String));
+    for (const url of [
+      `${catalog.url}?accountAddress=private`,
+      `${loans.url}&supplyTokenIds=private`,
+      `${loans.url}&keyword=private`,
+      loans.url.replace('stable', 'private'),
+    ]) {
+      const request = { method: 'GET', url };
+      expect(recordRefusal(request)).toMatch(/not allowed/);
+      expect(store.lookup(request).entry).toBeNull();
+    }
   });
 
   test('replays the public DeFi startup requests and market reserves', () => {

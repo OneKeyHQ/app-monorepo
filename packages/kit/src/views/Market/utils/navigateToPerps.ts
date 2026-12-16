@@ -2,7 +2,9 @@ import { Semaphore } from 'async-mutex';
 
 import { Toast, rootNavigationRef, switchTabAsync } from '@onekeyhq/components';
 import type useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
+import { preloadModalNavigator } from '@onekeyhq/kit/src/routes/LazyRootNavigators';
 import { isPerpsSimpleModeEnabled } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/utils/perpsTradingUiMode';
+import { MobilePerpSimpleMarketPage } from '@onekeyhq/kit/src/views/Perp/router/simplePerpPages';
 import { WEBVIEW_PERP_TRADE_INITIAL_WAIT_MS } from '@onekeyhq/shared/src/consts/perp';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
@@ -30,46 +32,50 @@ import type { IntlShape } from 'react-intl';
 // A request ID alone cannot prevent an older RPC from overwriting a newer one.
 const perpsNavigationMutex = new Semaphore(1);
 
-function waitForPerpsEntryRoute({
-  closingSelectorKey,
-  isCurrentNavigation,
-  isCurrentRequest,
-}: {
-  closingSelectorKey: string;
-  isCurrentNavigation: () => boolean;
-  isCurrentRequest: () => boolean;
-}): Promise<boolean> {
+function getTabLocation() {
+  const root = rootNavigationRef.current?.getRootState();
+  const top = root?.routes[root.index ?? 0];
+  const main =
+    top?.name === ERootRoutes.Main
+      ? top
+      : root?.routes.find((route) => route.name === ERootRoutes.Main);
+  const tabs = main?.state;
+  return { top, main, tab: tabs?.routes[tabs.index ?? 0]?.name };
+}
+
+type IPerpsRouteWaitResult = 'ready' | 'cancelled' | 'timeout';
+
+function waitForPerpsRoute(
+  isReady: () => boolean,
+  stillLeaving: () => boolean,
+): Promise<IPerpsRouteWaitResult> {
   return new Promise((resolve) => {
     let finished = false;
     const cleanup: {
       unsubscribe?: () => void;
       timeout?: ReturnType<typeof setTimeout>;
     } = {};
-    const finish = (ready: boolean) => {
+    const finish = (result: IPerpsRouteWaitResult) => {
       if (finished) return;
       finished = true;
       cleanup.unsubscribe?.();
       clearTimeout(cleanup.timeout);
-      resolve(ready);
+      resolve(result);
     };
-    const check = () => {
-      if (!isCurrentRequest()) {
-        finish(false);
-      } else if (isCurrentNavigation()) {
-        finish(true);
-      } else if (
-        rootNavigationRef.current?.getCurrentRoute()?.key !== closingSelectorKey
-      ) {
-        finish(false);
+    const check = (atDeadline = false) => {
+      if (isReady()) {
+        finish('ready');
+      } else if (!stillLeaving()) {
+        finish('cancelled');
+      } else if (atDeadline) {
+        finish('timeout');
       }
     };
-    // The selector can remain focused after popStack. Observe its actual exit
-    // before validating the captured detail or writing a background target.
-    cleanup.unsubscribe = rootNavigationRef.current?.addListener(
-      'state',
-      check,
+    cleanup.unsubscribe = rootNavigationRef.current?.addListener('state', () =>
+      check(),
     );
-    cleanup.timeout = setTimeout(() => finish(false), 1500);
+    // A new request can supersede this one without a navigation event.
+    cleanup.timeout = setTimeout(() => check(true), 1500);
     check();
   });
 }
@@ -83,9 +89,9 @@ export async function navigateToPerps({
   isCurrentRequest,
   isCurrentNavigation,
   navigation,
+  isSplitView,
   source,
   perpTabShowWeb,
-  gtMd,
   intl,
 }: {
   coin: string | undefined;
@@ -96,28 +102,47 @@ export async function navigateToPerps({
   isCurrentRequest: () => boolean;
   isCurrentNavigation: () => boolean;
   navigation: ReturnType<typeof useAppNavigation>;
+  isSplitView: () => boolean;
   source?: EPerpPageEnterSource;
   perpTabShowWeb: boolean | undefined;
-  gtMd: boolean;
   intl: IntlShape;
 }) {
+  const targetTab = perpTabShowWeb
+    ? ETabRoutes.WebviewPerpTrade
+    : ETabRoutes.Perp;
+  const logTimeout = (stage: 'selector' | 'easy-tab') => {
+    if (isCurrentRequest()) {
+      defaultLogger.app.error.log(
+        `Perps route timeout stage=${stage} targetTab=${targetTab} splitView=${isSplitView()}`,
+      );
+    }
+  };
   if (closingSelectorKey) {
-    const ready = await waitForPerpsEntryRoute({
-      closingSelectorKey,
+    // popStack can return while the selector still owns focus.
+    const result = await waitForPerpsRoute(
       isCurrentNavigation,
-      isCurrentRequest,
-    });
-    if (!ready) return;
+      () =>
+        isCurrentRequest() &&
+        rootNavigationRef.current?.getCurrentRoute()?.key ===
+          closingSelectorKey,
+    );
+    if (result === 'timeout') logTimeout('selector');
+    if (result !== 'ready') return;
   }
   return perpsNavigationMutex.runExclusive(async () => {
     if (!isCurrentNavigation()) return;
-    const targetTab = perpTabShowWeb
-      ? ETabRoutes.WebviewPerpTrade
-      : ETabRoutes.Perp;
     if (!coin) {
       setPerpPageEnterSource(source ?? EPerpPageEnterSource.MarketList);
       await switchTabAsync(targetTab, { shouldContinue: isCurrentRequest });
       return isCurrentRequest();
+    }
+    const simpleMode = !perpTabShowWeb && (await isPerpsSimpleModeEnabled());
+    if (!isCurrentNavigation()) return;
+    if (simpleMode) {
+      // Both the modal navigator and its screen are lazy on first entry.
+      // Warm them during target preparation without blocking navigation.
+      if (!isSplitView()) void preloadModalNavigator().catch(() => undefined);
+      void MobilePerpSimpleMarketPage.preload().catch(() => undefined);
     }
     // Prepare the target before mounting the tab. Web Perps requires this
     // target; native Perps can fall back to changing the active asset below.
@@ -220,6 +245,8 @@ export async function navigateToPerps({
         navigationCommitted = true;
         return true;
       }
+      // A modal detail can cover the source tab until switchTab pops it.
+      const origin = simpleMode ? getTabLocation() : undefined;
       if (dismissOverlays) {
         await switchTabAsync(targetTab, {
           shouldContinue: isCurrentRequest,
@@ -230,17 +257,56 @@ export async function navigateToPerps({
       }
       navigationCommitted = true;
       const isCurrentTarget = () => {
-        const root = rootNavigationRef.current?.getRootState();
-        const top = root?.routes[root.index ?? 0];
-        const tabs = top?.state;
-        // Lazy tab mounting replaces the focused leaf key, but preserves the
-        // selected tab. A different tab or an overlay cancels this entry.
+        const { top, tab } = getTabLocation();
         return (
           isCurrentRequest() &&
           top?.name === ERootRoutes.Main &&
-          tabs?.routes[tabs.index ?? 0]?.name === targetTab
+          (!origin?.main || top.key === origin.main.key) &&
+          tab === targetTab
         );
       };
+      // The focused Simple detail owns the switch and cancels it on blur.
+      // Avoid a competing switch and three background calls before it opens.
+      if (simpleMode) {
+        // Popping the entry modal can expose Main before its tabs mount.
+        // A different modal or a user-selected tab cancels the request.
+        if (!isCurrentTarget()) {
+          const result = await waitForPerpsRoute(isCurrentTarget, () => {
+            if (!isCurrentRequest() || !origin) return false;
+            const { top, main, tab } = getTabLocation();
+            if (!main || main.key !== origin.main?.key) return false;
+            if (top?.name === ERootRoutes.Main)
+              return !tab || tab === origin.tab;
+            return (
+              !!top?.key && top.key === origin.top?.key && isCurrentNavigation()
+            );
+          });
+          if (result === 'timeout') logTimeout('easy-tab');
+          if (result !== 'ready' || !isCurrentTarget()) {
+            await clearPreparedTarget();
+            return;
+          }
+        }
+        const details = {
+          screen: EModalPerpRoutes.MobilePerpSimpleMarket,
+          params: { coin },
+        } as const;
+        if (isSplitView()) {
+          rootNavigationRef.current?.navigate(ERootRoutes.Main, {
+            screen: ETabRoutes.Perp,
+            params: { ...details, initial: false },
+          });
+        } else if (dismissOverlays) {
+          // Search and notification overlays have already left the stack.
+          rootNavigationRef.current?.navigate(ERootRoutes.Modal, {
+            screen: EModalRoutes.PerpModal,
+            params: details,
+          });
+        } else {
+          navigation.pushModal(EModalRoutes.PerpModal, details);
+        }
+        return true;
+      }
       if (!proxy) return;
       const { capturePerpsInstrumentChangeGuard } =
         await import('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/actions');
@@ -275,22 +341,6 @@ export async function navigateToPerps({
         coin,
       });
       if (!isCurrentTarget()) return;
-      if (await isPerpsSimpleModeEnabled(gtMd)) {
-        if (!isCurrentTarget() || !isInstrumentCurrent()) return;
-        const details = {
-          screen: EModalPerpRoutes.MobilePerpSimpleMarket,
-          params: { coin },
-        } as const;
-        if (dismissOverlays) {
-          // Search and notification overlays have already left the stack.
-          rootNavigationRef.current?.navigate(ERootRoutes.Modal, {
-            screen: EModalRoutes.PerpModal,
-            params: details,
-          });
-        } else {
-          navigation.pushModal(EModalRoutes.PerpModal, details);
-        }
-      }
       return true;
     } catch (error) {
       Toast.error({

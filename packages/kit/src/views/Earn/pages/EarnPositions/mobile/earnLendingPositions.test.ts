@@ -13,6 +13,7 @@ import type {
 
 import {
   buildLendingMarketSummary,
+  filterHomeLendingSupplies,
   getPortfolioEarnings24h,
   isLendingPendingHistoryAvailable,
   lendingPendingAccountTargets,
@@ -296,6 +297,98 @@ describe('withLendingMarketPositions', () => {
     expect(added.earn.healthFactorDetail).toBeUndefined();
   });
 
+  describe('when the API reports a position of one market', () => {
+    const AAVE_PRIME: IBorrowMarketItem = {
+      ...AAVE_CORE,
+      name: 'Aave Prime Market',
+      marketAddress: '0x4e033931ad43597d96d6bcc25c280717730b58b1',
+    };
+    const reportedCore = position({
+      networkId: 'evm--1',
+      chain: 'evm',
+      protocol: 'aave',
+      protocolName: 'Aave',
+      category: 'lending',
+      groupId: 'aave:core:eth',
+      name: 'Aave ETH',
+      assets: [token({ symbol: 'ETH', amount: '0.001214', price: 2340 })],
+      debts: [token({ symbol: 'cbBTC', amount: '0.00001847', price: 80_000 })],
+      // The market's address as a server may write it, in mixed case
+      earn: { vault: '0x87870Bca3F3fD6335C3F4ce8392D69350B4fA4E2' },
+    });
+    const api: IEarnPortfolioPositionsResponse = {
+      ...EMPTY,
+      positions: { 'evm--1': [reportedCore] },
+    };
+    const symbols = (assets: Array<{ symbol: string }>) =>
+      assets.map((asset) => asset.symbol);
+
+    it("still adds another market's supply and loan of the same provider", () => {
+      const merged = withLendingMarketPositions({
+        response: api,
+        entries: [loan, { ...loan, market: AAVE_PRIME }],
+      });
+      const supplies = filterHomeLendingSupplies(
+        [reportedCore],
+        [loan, { ...loan, market: AAVE_PRIME }],
+      );
+      expect(
+        supplies.map((entry) =>
+          entry.reserves?.supplied?.assets.map((asset) => asset.token.symbol),
+        ),
+      ).toEqual([['DAI'], ['ETH', 'DAI']]);
+      const [, core, prime] = merged.positions['evm--1'];
+      expect(symbols(core.assets)).toEqual(['DAI']);
+      expect(core.debts).toEqual([]);
+      expect(symbols(prime.assets)).toEqual(['ETH', 'DAI']);
+      expect(symbols(prime.debts)).toEqual(['cbBTC']);
+    });
+
+    it("leaves another account's rows in, and the account's own out", () => {
+      const bound = { ...loan, accountId: 'id' };
+      const [, other] = withLendingMarketPositions({
+        response: api,
+        entries: [
+          {
+            ...bound,
+            accountAddress: '0x00000000000000000000000000000000000000aa',
+          },
+        ],
+      }).positions['evm--1'];
+      expect(symbols(other.assets)).toEqual(['ETH', 'DAI']);
+      expect(symbols(other.debts)).toEqual(['cbBTC']);
+      const [, own] = withLendingMarketPositions({
+        response: api,
+        entries: [{ ...bound, accountAddress: reportedCore.owner }],
+      }).positions['evm--1'];
+      expect(symbols(own.assets)).toEqual(['DAI']);
+      expect(own.debts).toEqual([]);
+    });
+
+    it("estimates the other market's supply in the 24h earnings", () => {
+      const reported = {
+        ...reportedCore,
+        earn: {
+          ...reportedCore.earn,
+          investment: { totalFiatValue: '2.84', earnings24hFiatValue: '0.05' },
+        },
+      };
+      const coreSupply = reserves({ supplied: [['ETH', '1', '3500']] });
+      coreSupply.supplied.assets[0].apyDetail = { apy: '100' };
+      const primeSupply = reserves({ supplied: [['ETH', '1', '3500']] });
+      primeSupply.supplied.assets[0].apyDetail = { apy: '3.65' };
+      expect(
+        getPortfolioEarnings24h(
+          { ...EMPTY, positions: { 'evm--1': [reported] } },
+          [
+            { market: AAVE_CORE, reserves: coreSupply },
+            { market: AAVE_PRIME, reserves: primeSupply },
+          ],
+        ),
+      ).toBe('0.4');
+    });
+  });
+
   it('counts each investment once per owner and adds only supply missing from the positions API', () => {
     const deposit = position({
       networkId: 'evm--1',
@@ -344,13 +437,22 @@ describe('withLendingMarketPositions', () => {
     };
     const entry = { ...loan, reserves: otherSupply };
     expect(getPortfolioEarnings24h(response, [entry])).toBe('0.19');
+    // What the loan costs in a day comes off (the user, 11-30: earnings
+    // count the interest paid on debt; QA 047)
+    otherSupply.borrowed.assets[0].apyDetail = { apy: '3.65' };
+    expect(getPortfolioEarnings24h(response, [entry])).toBe('0.18');
+    otherSupply.borrowed.assets[0].apyDetail = { apy: '' };
+    // A supply at no stated rate earns nothing known: it does not leave the
+    // whole estimate unknown (QA 046)
     otherSupply.supplied.assets[1].apyDetail.apy = '';
-    expect(getPortfolioEarnings24h(response, [entry])).toBeUndefined();
+    expect(getPortfolioEarnings24h(response, [entry])).toBe('0.18');
     expect(
       getPortfolioEarnings24h(response, [
         { ...entry, accountIdentityUnverified: true },
       ]),
     ).toBeUndefined();
+    // A vault the server could not read fails that vault, not the estimate
+    // of every other position (QA 046, 052)
     expect(
       getPortfolioEarnings24h(
         {
@@ -359,7 +461,7 @@ describe('withLendingMarketPositions', () => {
         },
         [],
       ),
-    ).toBeUndefined();
+    ).toBe('0.18');
     expect(
       getPortfolioEarnings24h(
         {
@@ -955,6 +1057,11 @@ describe("a market's rows read from the market (demo 11-03)", () => {
     ).toEqual([undefined, undefined, undefined]);
   });
 
+  it('hangs no switch under a read-only supply, which acts on nothing', () => {
+    const [row] = rowsOf(cardOf([entry()]), 'supplied');
+    expect(lendingCollateralOf({ ...row, isReadOnly: true })).toBeUndefined();
+  });
+
   it("finds the card a Your loans card opens, by the market's key", () => {
     const { protocols } = viewOf([entry()]);
     expect(
@@ -993,5 +1100,56 @@ describe('lendingEModeLabelOf', () => {
     ).toBeUndefined();
     expect(lendingEModeLabelOf(null, 'Off')).toBeUndefined();
     expect(lendingEModeLabelOf(undefined, 'Off')).toBeUndefined();
+  });
+});
+
+it('retains one reward-only card after the final withdrawal with no new balance', () => {
+  const source = {
+    provider: AAVE_CORE.provider,
+    networkId: AAVE_CORE.networkId,
+    accountAddress: '0xabc',
+    marketAddresses: [AAVE_CORE.marketAddress, '0xsecond'],
+    rewards: {
+      title: { text: 'Rewards' },
+      description: { text: '$1.23' },
+      button: {
+        type: 'rewardsDetails' as const,
+        text: { text: 'Claim' },
+        disabled: false,
+        data: {
+          rewardsDetail: {
+            claimable: [
+              {
+                items: [
+                  {
+                    id: 'merit',
+                    title: { text: '1 ARB' },
+                    token: borrowToken('ARB'),
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      },
+    },
+  };
+  const entries = source.marketAddresses.map((marketAddress) => ({
+    market: { ...AAVE_CORE, marketAddress },
+    accountId: 'id',
+    accountAddress: source.accountAddress,
+    reserves: reserves({ supplied: [] }),
+  }));
+  const response = withLendingMarketPositions({
+    response: EMPTY,
+    entries,
+    getRewards: () => source,
+  });
+  const view = buildEarnPortfolioView({ response, translate });
+  expect(view.totalValue).toBe(0);
+  expect(view.protocols[0].positions).toHaveLength(1);
+  expect(lendingMarketOf(view.protocols[0].positions[0])).toMatchObject({
+    market: AAVE_CORE,
+    accountId: 'id',
   });
 });

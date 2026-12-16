@@ -295,12 +295,12 @@ function PerpsRewardPageWrapper() {
       .finally(() => setIsTabLoading(false));
   }, [fetchCurrentTab]);
 
+  const { items: rewardItems } = pagination;
   // Client-side sorting as a fallback in case the API doesn't sort correctly
   const sortedRecords = useMemo(() => {
-    const { items } = pagination;
-    if (items.length === 0) return items;
+    if (rewardItems.length === 0) return rewardItems;
 
-    return items.toSorted((a, b) => {
+    return rewardItems.toSorted((a, b) => {
       let valA: number;
       let valB: number;
 
@@ -331,7 +331,7 @@ function PerpsRewardPageWrapper() {
 
       return sortOrder === 'desc' ? valB - valA : valA - valB;
     });
-  }, [pagination.items, sortBy, sortOrder]);
+  }, [rewardItems, sortBy, sortOrder]);
 
   // Max date for DatePicker (today)
   const maxDate = useMemo(() => new Date(), []);

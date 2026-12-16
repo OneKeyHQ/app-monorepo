@@ -1,6 +1,7 @@
 ---
 name: 1k-perf-optimizer
-description: "Diagnose and optimize OneKey iOS startup and Wallet Home performance using timing metrics, call counts, profiling, and regression baselines."
+description: Diagnose and optimize iOS startup and Wallet Home perf via timing metrics, call counts, profiling, and baselines.
+disable-model-invocation: true
 ---
 
 # Performance Optimizer
@@ -187,7 +188,7 @@ Based on analysis, make **ONE** targeted change per iteration:
 Use the performance utilities in `packages/shared/src/performance/`:
 
 ```typescript
-import { perfMark } from '@onekeyhq/shared/src/performance/perfMark';
+import { perfMark } from '@onekeyhq/shared/src/performance/mark';
 
 // Add mark at a specific point
 perfMark('MyComponent:operation:start');
@@ -255,7 +256,7 @@ Fill in the Summary section:
 - `development/perf-ci/thresholds/ios.release.json` - Release mode thresholds
 
 **Performance Utilities:**
-- `packages/shared/src/performance/perfMark.ts` - Performance marking utility
+- `packages/shared/src/performance/mark.ts` - Performance marking utility
 
 ## References
 

@@ -1,12 +1,13 @@
 import { useIntl } from 'react-intl';
 
 import { Icon, SizableText, XStack } from '@onekeyhq/components';
+import type { IMarketPerpsColumnMode } from '@onekeyhq/kit/src/components/MarketPerpsTokenListItem';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import { MarketTestIDs } from '../testIDs';
 
 export type IBannerDetailSortType = 'asc' | 'desc';
-export type IBannerDetailColumnMode = 'compact' | 'two' | 'three';
+export type IBannerDetailColumnMode = IMarketPerpsColumnMode;
 
 export function resolveBannerDetailColumnMode(
   width: number,
@@ -68,6 +69,18 @@ export function BannerDetailListColumnHeader({
         >
           {intl.formatMessage({ id: ETranslations.global_price })}
         </SizableText>
+        {columnMode === 'three' ? (
+          <SizableText
+            flex={1}
+            textAlign="right"
+            color="$textSubdued"
+            size="$bodySmMedium"
+          >
+            {intl.formatMessage({
+              id: ETranslations.market_stock_volume__title,
+            })}
+          </SizableText>
+        ) : null}
         <XStack
           flex={1}
           jc="flex-end"
@@ -90,18 +103,6 @@ export function BannerDetailListColumnHeader({
           </SizableText>
           <Icon name={changeSortIconName} color="$iconSubdued" size="$4" />
         </XStack>
-        {columnMode === 'three' ? (
-          <SizableText
-            flex={1}
-            textAlign="right"
-            color="$textSubdued"
-            size="$bodySmMedium"
-          >
-            {intl.formatMessage({
-              id: ETranslations.market_stock_volume__title,
-            })}
-          </SizableText>
-        ) : null}
       </XStack>
     );
   }

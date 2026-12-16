@@ -9,17 +9,15 @@ const DAY_SECONDS = 24 * 60 * 60;
 export type ISimpleChartPerformance = {
   coin: string;
   range: IMobileSimpleChartRange;
+  isLoading?: boolean;
   change?: string;
   changePercent?: number;
 };
 
-export function getSimpleChartPerformance(
-  data: IMarketTokenChart,
-  price = data[data.length - 1]?.[1],
-) {
+export function getSimpleChartPerformance(data: IMarketTokenChart) {
   if (data.length < 2) return undefined;
   const first = new BigNumber(data[0][1]);
-  const last = new BigNumber(price);
+  const last = new BigNumber(data[data.length - 1][1]);
   if (!first.isFinite() || !last.isFinite() || first.lte(0) || last.lte(0)) {
     return undefined;
   }

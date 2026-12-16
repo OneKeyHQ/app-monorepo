@@ -76,7 +76,9 @@ describe('trading labels', () => {
         pending === 'cancel' ? 1 : 0.5,
       );
       const pendingHits = hitRegions.filter((hit) => hit.id === 'order-0');
-      expect(pendingHits).toHaveLength(2);
+      // Its line, its label and its cancel button.
+      expect(pendingHits).toHaveLength(3);
+      expect(pendingHits.filter((hit) => hit.isLine)).toHaveLength(1);
       expect(pendingHits.every((hit) => hit.disabled)).toBe(true);
       expect(pendingHits.find((hit) => hit.action === 'cancel')).toMatchObject({
         loadingColor: pending === 'cancel' ? '#00aa00' : undefined,

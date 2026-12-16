@@ -33,7 +33,9 @@ import {
   Toast,
   XStack,
   YStack,
+  useIsKeyboardShown,
 } from '@onekeyhq/components';
+import type { IButtonProps } from '@onekeyhq/components';
 import {
   ANIMATE_ONLY_HEIGHT,
   ANIMATE_ONLY_OPACITY,
@@ -41,6 +43,12 @@ import {
 } from '@onekeyhq/components/src/utils/animationConstants';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import type { IAmountInputFormItemProps } from '@onekeyhq/kit/src/components/AmountInput';
+import {
+  AmountKeypad,
+  AmountKeypadPanel,
+  AmountKeypadShortcut,
+  AmountRejectShake,
+} from '@onekeyhq/kit/src/components/AmountKeypad';
 import {
   PercentageStageOnKeyboard,
   calcPercentBalance,
@@ -62,9 +70,33 @@ import {
 import { waitForTxFinalStatus } from '@onekeyhq/kit/src/utils/waitForTxFinalStatus';
 import { useEarnDesktopHomeCopy } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopHomeCopy';
 import { EarnAprSuffixText } from '@onekeyhq/kit/src/views/Earn/components/EarnAprSuffixText';
+import {
+  EarnFeeShortReason,
+  EarnWaysFundingValue,
+  EarnWaysRow,
+  buildEarnBalanceNeed,
+  ceilEarnWayAmount,
+  getEarnWaysSecondaryAction,
+  resolveEarnFeeRowState,
+  shouldEstimateEarnFee,
+  showsEarnFeeRow,
+  useEarnFeeShortReason,
+  useEarnFeeShortfall,
+  useEarnWays,
+} from '@onekeyhq/kit/src/views/Earn/components/EarnWaysRow';
+import { useEarnWaysNeed } from '@onekeyhq/kit/src/views/Earn/components/EarnWaysRow/useEarnWaysNeed';
 import { ProtocolListContent } from '@onekeyhq/kit/src/views/Earn/components/showProtocolListDialog';
+import { useIsEarnPhoneSheet } from '@onekeyhq/kit/src/views/Earn/earnPhoneRollout';
+import { isEarnOwnerGuardedAccount } from '@onekeyhq/kit/src/views/Earn/hooks/earnOwnerGuard';
+import {
+  isEarnDesktopDesignPlatform,
+  useIsEarnDesktopDesign,
+} from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import { useEarnSelectorRevision } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnSelectorRevision';
+import { useReportEarnFormRunning } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnFormRunning';
+import { usePublishEarnOfferPreview } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/EarnOfferPreview';
 import { getEarnProtocol } from '@onekeyhq/kit/src/views/Earn/protocols';
+import { isEarnSignatureReusable } from '@onekeyhq/kit/src/views/Earn/tasks/earnSignatureExpiry';
 import {
   getTaskAccountAddress,
   isTaskAccountAddress,
@@ -125,22 +157,28 @@ import {
   countDecimalPlaces,
   getStakeTransactionConfirmationAction,
   getTypedAmountValue,
+  isEarnSuccessCode,
   isInvalidAmount,
   normalizeEarnActionAmountScope,
+  readEarnCheckAmountResponse,
   resolveStakeSubmissionConfirmation,
   shouldShowStakingSummaryCard,
   validateWrapStake,
 } from '../../utils/utils';
 import { BtcFeeRateInput } from '../BtcFeeRateInput';
 import { CalculationListItem } from '../CalculationList';
-import { EarnFormFooter } from '../EarnFormFooter';
+import {
+  EARN_FOOT_ROW_INSET,
+  EarnFormFooter,
+  useIsEarnActionInline,
+} from '../EarnFormFooter';
 import { showEarnRiskWarningDialog } from '../EarnRiskWarningDialog';
 import {
   EstimateNetworkFee,
   useShowStakeEstimateGasAlert,
   waitForStakeEstimateGasAlert,
 } from '../EstimateNetworkFee';
-import { NativeFeeTopUp } from '../EstimateNetworkFee/NativeFeeTopUp';
+import { useEarnFeeSponsored } from '../EstimateNetworkFee/useEarnFeeSponsored';
 import {
   type IManagePageV2ReceiveInputConfig,
   ManagePageV2ReceiveInput,
@@ -170,6 +208,7 @@ import {
 } from '../StakeProgress';
 import {
   StakingAmountInput,
+  useEarnAmountBoxCarry,
   useOnBlurAmountValue,
 } from '../StakingAmountInput';
 import { StakingAmountResultLine } from '../StakingAmountResultLine';
@@ -179,6 +218,7 @@ import { formatStakingDistanceToNowStrict } from '../utils';
 
 import {
   EarnFormCompactContext,
+  EarnFormFold,
   EarnFormRow,
   EarnFormSummary,
   EarnFormSummaryPart,
@@ -187,12 +227,12 @@ import {
   buildRewardsOutcome,
   buildRowKeys,
   splitPendleRewardRows,
+  withoutPendleDateRows,
 } from './EarnFormSummary';
 import { ProtocolSwitchRow } from './ProtocolSwitchRow';
 import { hasStakingRewardsSummary } from './StakingConfirmationSummary';
 import { useEarnRewardTokens } from './useEarnRewardTokens';
 
-import type { IEarnConfirmWordId } from './earnConfirmWord';
 import type { IEarnOutcome } from './EarnFormSummary';
 import type {
   IDepositTask,
@@ -211,6 +251,10 @@ import type {
   IManagePositionProtocolSwitchConfig,
 } from '../../pages/ManagePosition/components/ManagePositionContent';
 import type { FontSizeTokens } from 'tamagui';
+
+// How long a form that just took another protocol's place keeps its amount
+// box looking in use while what it still reads comes in
+const AMOUNT_BOX_SETTLE_MS = 3000;
 
 function ClosingDepositLine() {
   const [closed, setClosed] = useState(false);
@@ -598,9 +642,11 @@ type IUniversalStakeProps = {
   // Setup transactions must settle before deposit is quoted and submitted.
   preparationPolicy?: 'confirm-setup-before-deposit';
   footerActionOverride?: IManagePositionFooterAction;
-  confirmWordIdWhileLoading?: IEarnConfirmWordId;
   autoSubmitKey?: number;
   completedFunding?: { kind: 'bridge' | 'swap'; actionLabel: string };
+  // Pays with what a funding step brought (Pay with), on every platform: its
+  // confirmation is single-use, so a retry goes through onConfirm again
+  isFundedDeposit?: boolean;
   isAutoSubmitCurrent?: () => boolean;
   onAutoSubmit?: () => void;
   protocolSwitchConfig?: IManagePositionProtocolSwitchConfig;
@@ -631,6 +677,15 @@ type IUniversalStakeProps = {
   onQuoteRefreshingChange?: (loading: boolean) => void;
   pendleSlippage?: number;
   retainedTask?: IRetainedDepositTask | null;
+};
+
+// The validator message signed for a Stakefish deposit, with the provider's
+// expiry for it (STK-10)
+type IStakefishPermit = {
+  signature: string;
+  message: string;
+  accountAddress: string;
+  expiredAt?: string;
 };
 
 export function UniversalStake({
@@ -666,9 +721,9 @@ export function UniversalStake({
   actionGuard,
   preparationPolicy: configuredPreparationPolicy,
   footerActionOverride,
-  confirmWordIdWhileLoading,
   autoSubmitKey,
   completedFunding,
+  isFundedDeposit,
   isAutoSubmitCurrent,
   onAutoSubmit,
   protocolSwitchConfig,
@@ -702,11 +757,19 @@ export function UniversalStake({
   const intl = useIntl();
   const earnCopy = useEarnDesktopHomeCopy();
   const isCompact = useContext(EarnFormCompactContext);
+  const isEarnDesktopDesign = useIsEarnDesktopDesign();
+  const isEarnPhoneSheet = useIsEarnPhoneSheet();
+  // The phone panel's Details give way to the keyboard, so the year's
+  // earnings stay in view over the lifted button (P491)
+  const isKeyboardShown = useIsKeyboardShown();
+  const hidesDetailsForKeyboard =
+    isEarnPhoneSheet && isCompact && isKeyboardShown;
   const navigation = useAppNavigation();
   const { handleOpenWebSite } = useBrowserAction().current;
   const showEstimateGasAlert = useShowStakeEstimateGasAlert();
-  const externalAmount =
-    platformEnv.isDesktop && accountUtils.isExternalAccount({ accountId });
+  // Per-address drafts are part of the desktop design's draft identity; native
+  // keeps one form draft until the phone design can be verified on devices
+  const externalAmount = isEarnOwnerGuardedAccount(accountId);
   const earnAccount = protocolInfo?.earnAccount;
   const draftAddress =
     externalAmount &&
@@ -741,23 +804,15 @@ export function UniversalStake({
   const typedAmountValue =
     retainedTask?.task.identity.amount ?? editableAmountValue;
   const amountValue = getTypedAmountValue(typedAmountValue);
-  const isRawPrecisionOverflow = Boolean(
-    platformEnv.isDesktop &&
-    decimals !== undefined &&
-    countDecimalPlaces(typedAmountValue) > decimals,
-  );
-  const isAmountPrecisionExceeded = Boolean(
-    platformEnv.isDesktop &&
-    decimals !== undefined &&
-    countDecimalPlaces(amountValue) > decimals,
-  );
+  const isRawPrecisionOverflow =
+    decimals !== undefined && countDecimalPlaces(typedAmountValue) > decimals;
+  const isAmountPrecisionExceeded =
+    decimals !== undefined && countDecimalPlaces(amountValue) > decimals;
   const isAmountPrecisionInvalid = isAmountPrecisionExceeded && !retainedTask;
   const precisionScope = useCommittedEarnScopeGuard(
     String(isAmountPrecisionExceeded),
   );
-  const reviewPrecisionScope = useCommittedEarnScopeGuard(
-    platformEnv.isDesktop ? String(decimals) : 'non-desktop',
-  );
+  const reviewPrecisionScope = useCommittedEarnScopeGuard(String(decimals));
   const isRetainedTask = Boolean(retainedTask);
   const transactionConfirmationAmountRef = useRef(amountValue);
   const [approving, setApproving] = useState<boolean>(false);
@@ -916,14 +971,18 @@ export function UniversalStake({
     ongoingValidator?.select?.options,
   ]);
   const requiresValidatorSignature = validatorStake.mode === 'create';
-  const stakefishPermitSignatureRef = useRef<string | undefined>(undefined);
-  const stakefishPermitMessageRef = useRef<string | undefined>(undefined);
-  const stakefishPermitAddressRef = useRef<string | undefined>(undefined);
+  const stakefishPermitRef = useRef<IStakefishPermit | undefined>(undefined);
+  // Another try sends the kept message again only while the provider still
+  // takes it
+  const readStakefishPermit = useCallback(() => {
+    const kept = stakefishPermitRef.current;
+    if (kept && !isEarnSignatureReusable(kept.expiredAt, Date.now()))
+      stakefishPermitRef.current = undefined;
+    return stakefishPermitRef.current;
+  }, []);
 
   useEffect(() => {
-    stakefishPermitSignatureRef.current = undefined;
-    stakefishPermitMessageRef.current = undefined;
-    stakefishPermitAddressRef.current = undefined;
+    stakefishPermitRef.current = undefined;
   }, [
     accountId,
     amountValue,
@@ -1037,8 +1096,18 @@ export function UniversalStake({
     usePermitApprove: usePermit2Approve,
   });
   const isPreparationStep = isWrapStake || confirmationAction === 'approve';
+  // A permit is consumed by the deposit, but signing it is still a setup
+  // step. Keep the preview gate separate from fee and submission actions.
+  const awaitingApproval =
+    isEarnDesktopDesign &&
+    useApprove &&
+    (shouldApprove ||
+      approving ||
+      loadingAllowance ||
+      (Boolean(approveTarget.token && !approveTarget.token.isNative) &&
+        !allowanceAvailable));
   const isPreparationQuoteDeferred = Boolean(
-    preparationPolicy && isPreparationStep,
+    awaitingApproval || (preparationPolicy && isPreparationStep),
   );
   const estimateFeeScope = useCommittedEarnScopeGuard(
     JSON.stringify([
@@ -1084,7 +1153,7 @@ export function UniversalStake({
     fee?: IEarnEstimateFeeResp;
   }>();
   const hideYieldPreview = Boolean(
-    preparationPolicy && (isPreparationStep || shouldApprove),
+    isPreparationQuoteDeferred || (preparationPolicy && shouldApprove),
   );
 
   const [transactionConfirmation, setTransactionConfirmation] = useState<
@@ -1220,6 +1289,11 @@ export function UniversalStake({
 
   const debouncedFetchTransactionConfirmation = useDebouncedCallback(
     async (amount?: string) => {
+      if (
+        isEarnDesktopDesign &&
+        transactionConfirmationScopeRef.current.isPreparationQuoteDeferred
+      )
+        return;
       const fetchConfirmation = fetchTransactionConfirmation;
       const generation = transactionConfirmationScopeRef.current.generation;
       const isCurrentRequest = () =>
@@ -1258,10 +1332,18 @@ export function UniversalStake({
   useEffect(() => {
     // Switching ETH/WETH can keep the same amount, but the old quote describes a different action.
     transactionConfirmationDataScopeRef.current = undefined;
+    if (awaitingApproval) {
+      setDisplayQuote(undefined);
+      setFailedQuote(undefined);
+    }
     setTransactionConfirmation(undefined);
     setTransactionConfirmationLoading(false);
     setTransactionConfirmationSettled(false);
-  }, [fetchTransactionConfirmation, isPreparationQuoteDeferred]);
+  }, [
+    awaitingApproval,
+    fetchTransactionConfirmation,
+    isPreparationQuoteDeferred,
+  ]);
 
   const protocolVault = shouldSendProtocolVault
     ? protocolInfo?.vault || ''
@@ -1385,29 +1467,6 @@ export function UniversalStake({
     },
     350,
   );
-
-  useLayoutEffect(() => {
-    estimateFeeRequestIdRef.current += 1;
-    setEstimateFeeResp(undefined);
-    debouncedFetchEstimateFeeResp.cancel();
-    const amount = new BigNumber(amountValue);
-    if (
-      !isRetainedTask &&
-      !isAmountPrecisionInvalid &&
-      amount.isFinite() &&
-      amount.gt(0)
-    ) {
-      void debouncedFetchEstimateFeeResp(amountValue);
-    }
-    return () => debouncedFetchEstimateFeeResp.cancel();
-  }, [
-    estimateFeeScope,
-    preparationPolicy,
-    amountValue,
-    debouncedFetchEstimateFeeResp,
-    isRetainedTask,
-    isAmountPrecisionInvalid,
-  ]);
 
   const checkEstimateGasAlert = useCallback(
     async (
@@ -1586,8 +1645,10 @@ export function UniversalStake({
     if (shouldShowPostWrapApproveStep) {
       return ETranslations.global_approve;
     }
+    // A market's stake is a purchase (Pendle's PT): "Buy", as its page and
+    // its position say, not the trade behind it (12-11)
     return stakePresentation.action === 'swap'
-      ? ETranslations.global_swap
+      ? ETranslations.global_buy
       : undefined;
   }, [stakePresentation.action, shouldShowPostWrapApproveStep]);
 
@@ -1650,6 +1711,7 @@ export function UniversalStake({
   const { quoteRefreshing, handleLocalRefreshQuote } = useQuoteRefresh({
     enabled:
       stakePresentation.quoteRefresh === 'periodic' &&
+      !awaitingApproval &&
       !isRetainedTask &&
       !isAmountPrecisionInvalid,
     refreshKey,
@@ -1710,11 +1772,8 @@ export function UniversalStake({
   const [checkHandoffKey, setCheckHandoffKey] = useState(autoSubmitKey);
   const [handoffCheckEpoch, setHandoffCheckEpoch] = useState(0);
   const isHandoffTaskActive = Boolean(activeDepositTask);
-  const suspendHandoffFormCheck = Boolean(
-    platformEnv.isDesktop &&
-    checkHandoffKey !== undefined &&
-    isHandoffTaskActive,
-  );
+  const suspendHandoffFormCheck =
+    checkHandoffKey !== undefined && isHandoffTaskActive;
   const [settledHandoffCheck, setSettledHandoffCheck] = useState<{
     key: number;
     amount: string;
@@ -1731,15 +1790,11 @@ export function UniversalStake({
     failedHandoffCheckRef.current = failedHandoffCheck;
   }, [failedHandoffCheck]);
   const failedAutoSubmitKeyRef = useRef<number | undefined>(undefined);
-  if (
-    platformEnv.isDesktop &&
-    autoSubmitKey !== undefined &&
-    autoSubmitKey !== checkHandoffKey
-  ) {
+  if (autoSubmitKey !== undefined && autoSubmitKey !== checkHandoffKey) {
     setCheckHandoffKey(autoSubmitKey);
   }
   const handoffCheckScope = useCommittedEarnScopeGuard(
-    platformEnv.isDesktop && checkHandoffKey !== undefined
+    checkHandoffKey !== undefined
       ? JSON.stringify([
           checkHandoffKey,
           accountId,
@@ -1757,7 +1812,7 @@ export function UniversalStake({
           isAmountPrecisionInvalid,
           amountValue,
         ])
-      : 'non-desktop',
+      : 'no-handoff',
   );
   const activeHandoffCheckScope = suspendHandoffFormCheck
     ? undefined
@@ -1767,8 +1822,7 @@ export function UniversalStake({
     checkAmountRequestIdRef.current += 1;
   }, [isAmountPrecisionInvalid]);
   useLayoutEffect(() => {
-    if (!platformEnv.isDesktop || checkHandoffKey === undefined)
-      return undefined;
+    if (checkHandoffKey === undefined) return undefined;
     checkAmountRequestIdRef.current += 1;
     setSettledHandoffCheck(undefined);
     setFailedHandoffCheck(undefined);
@@ -1815,7 +1869,6 @@ export function UniversalStake({
         slippage: pendleSlippage,
         stakeType: deposit?.stakeType ?? stakeType,
       });
-      if (!platformEnv.isDesktop) return response;
       const message: unknown = response.message;
       return {
         ...response,
@@ -1860,11 +1913,10 @@ export function UniversalStake({
       if (new BigNumber(amount).isLessThanOrEqualTo(0)) {
         return;
       }
-      if (
-        platformEnv.isDesktop &&
-        handoffKey !== undefined &&
-        getCurrentDepositTaskHandle()
-      ) {
+      if (handoffKey !== undefined && getCurrentDepositTaskHandle()) {
+        if (requestId === checkAmountRequestIdRef.current) {
+          updateCheckAmountLoading(false);
+        }
         return;
       }
       updateCheckAmountLoading(true);
@@ -1872,24 +1924,20 @@ export function UniversalStake({
         const response = await requestCheckAmount(amount, identity);
         if (
           requestId !== checkAmountRequestIdRef.current ||
-          (platformEnv.isDesktop &&
-            handoffKey !== undefined &&
+          (handoffKey !== undefined &&
             (!handoffScope.isCurrent() || getCurrentDepositTaskHandle()))
         ) {
           return;
         }
 
-        const responseCode: unknown = response.code;
-        const isSuccessfulResponse = platformEnv.isDesktop
-          ? responseCode === 0 || responseCode === '0'
-          : Number(responseCode) === 0;
-        if (isSuccessfulResponse) {
+        const verdict = readEarnCheckAmountResponse(response);
+        if (verdict.passed) {
           updateAmountValidation({
             message: '',
-            alerts: response.data?.alerts || [],
+            alerts: verdict.alerts,
           });
           setCheckedAmount({ amount, requestId });
-          if (platformEnv.isDesktop && handoffKey !== undefined) {
+          if (handoffKey !== undefined) {
             setSettledHandoffCheck({
               key: handoffKey,
               amount,
@@ -1898,16 +1946,12 @@ export function UniversalStake({
             setFailedHandoffCheck(undefined);
           }
         } else {
-          let message = response.message;
-          if (
-            platformEnv.isDesktop &&
-            (typeof message !== 'string' || !message.trim())
-          ) {
-            message = intl.formatMessage({
+          const message =
+            response.message ||
+            intl.formatMessage({
               id: ETranslations.global_an_error_occurred,
             });
-          }
-          if (platformEnv.isDesktop && handoffKey !== undefined) {
+          if (handoffKey !== undefined) {
             failedAutoSubmitKeyRef.current = handoffKey;
             setFailedHandoffCheck({
               key: handoffKey,
@@ -1915,17 +1959,11 @@ export function UniversalStake({
               scope: handoffScope,
               message,
             });
-            updateAmountValidation({ message, alerts: [], failed: true });
-          } else {
-            updateAmountValidation({
-              message,
-              alerts: [],
-              failed: Boolean(platformEnv.isDesktop),
-            });
           }
+          updateAmountValidation({ message, alerts: [], failed: true });
         }
       } catch (error) {
-        if (platformEnv.isDesktop && handoffKey !== undefined) {
+        if (handoffKey !== undefined) {
           if (
             requestId === checkAmountRequestIdRef.current &&
             handoffScope.isCurrent() &&
@@ -1945,6 +1983,17 @@ export function UniversalStake({
           }
           return;
         }
+        // A check that could not run leaves this amount unchecked: the button
+        // stays off with a message rather than keeping the last amount's result
+        if (requestId === checkAmountRequestIdRef.current) {
+          updateAmountValidation({
+            message: intl.formatMessage({
+              id: ETranslations.global_an_error_occurred,
+            }),
+            alerts: [],
+            failed: true,
+          });
+        }
         if (!preparationPolicy || !isWrapStake) throw error;
         if (requestId === checkAmountRequestIdRef.current) {
           errorToastUtils.toastIfError(error);
@@ -1963,6 +2012,9 @@ export function UniversalStake({
     checkAmount.cancel();
     checkAmountRequestIdRef.current += 1;
     const requestId = checkAmountRequestIdRef.current;
+    // A verdict holds only for what it was asked: another validator, slippage
+    // or deposit type with the same amount waits for its own
+    setCheckedAmount((current) => (current ? undefined : current));
     const amount = amountValue || '0';
     const cleanup = () => {
       checkAmount.cancel();
@@ -1972,8 +2024,7 @@ export function UniversalStake({
     };
 
     if (isRetainedTask) {
-      if (platformEnv.isDesktop && checkHandoffKey !== undefined)
-        setSettledHandoffCheck(undefined);
+      if (checkHandoffKey !== undefined) setSettledHandoffCheck(undefined);
       updateAmountValidation({ message: '', alerts: [] });
       updateCheckAmountLoading(false);
       return cleanup;
@@ -1986,7 +2037,7 @@ export function UniversalStake({
     if (!activeHandoffCheckScope) return cleanup;
 
     if (isAmountPrecisionInvalid || isInvalidAmount(amount)) {
-      if (platformEnv.isDesktop && checkHandoffKey !== undefined)
+      if (checkHandoffKey !== undefined)
         setSettledHandoffCheck({
           key: checkHandoffKey,
           amount,
@@ -1997,7 +2048,7 @@ export function UniversalStake({
     }
 
     if (new BigNumber(amount).isLessThanOrEqualTo(0)) {
-      if (platformEnv.isDesktop && checkHandoffKey !== undefined)
+      if (checkHandoffKey !== undefined)
         setSettledHandoffCheck({
           key: checkHandoffKey,
           amount,
@@ -2008,6 +2059,9 @@ export function UniversalStake({
       return cleanup;
     }
 
+    // The button waits for this amount's check from the keystroke on, not
+    // from when the debounce fires
+    updateCheckAmountLoading(true);
     void checkAmount({
       amount,
       identity: validatorIdentity,
@@ -2035,7 +2089,7 @@ export function UniversalStake({
     Boolean(getStartAmount(initialAmount, decimals)),
   );
   const amountAccountScope = JSON.stringify([accountId, networkId, draftKey]);
-  const desktopAmountSeedRef = useRef<{
+  const amountSeedRef = useRef<{
     handoffKey: number | undefined;
     accountScope: string;
     pendingAmount?: string;
@@ -2044,19 +2098,18 @@ export function UniversalStake({
     accountScope: amountAccountScope,
   });
   useLayoutEffect(() => {
-    if (!platformEnv.isDesktop) return;
-    const current = desktopAmountSeedRef.current;
+    const current = amountSeedRef.current;
     const accountScope = amountAccountScope;
     const newHandoff =
       autoSubmitKey !== undefined && current.handoffKey !== autoSubmitKey;
     if (newHandoff) {
-      desktopAmountSeedRef.current = {
+      amountSeedRef.current = {
         handoffKey: autoSubmitKey,
         accountScope,
       };
       isInitialAmountAppliedRef.current = false;
     } else if (current.accountScope !== accountScope) {
-      desktopAmountSeedRef.current = {
+      amountSeedRef.current = {
         handoffKey: current.handoffKey,
         accountScope,
       };
@@ -2069,7 +2122,6 @@ export function UniversalStake({
   const autoSubmittedKeyRef = useRef<number | undefined>(undefined);
   const cancelAutoSubmitForEdit = useCallback(() => {
     if (
-      !platformEnv.isDesktop ||
       autoSubmitKey === undefined ||
       autoSubmittedKeyRef.current === autoSubmitKey
     )
@@ -2089,12 +2141,10 @@ export function UniversalStake({
         return false;
       if (isUserEdit) {
         userEditRevisionRef.current += 1;
-        if (platformEnv.isDesktop) {
-          isInitialAmountAppliedRef.current = true;
-          desktopAmountSeedRef.current.pendingAmount = undefined;
-          if (text === '' && typedAmountValue === '')
-            setEmptyEditRevision((revision) => revision + 1);
-        }
+        isInitialAmountAppliedRef.current = true;
+        amountSeedRef.current.pendingAmount = undefined;
+        if (text === '' && typedAmountValue === '')
+          setEmptyEditRevision((revision) => revision + 1);
         cancelAutoSubmitForEdit();
       }
       const value = fillLeadingZero(text);
@@ -2177,20 +2227,14 @@ export function UniversalStake({
     ) {
       return;
     }
-    if (platformEnv.isDesktop) {
-      const startAmount = getStartAmount(initialAmount, decimals);
-      if (startAmount) {
-        if (!onChangeAmountValue(startAmount)) return;
-        if (getTypedAmountValue(startAmount) !== amountValue) {
-          desktopAmountSeedRef.current.pendingAmount =
-            getTypedAmountValue(startAmount);
-        }
+    const startAmount = getStartAmount(initialAmount, decimals);
+    if (startAmount) {
+      if (!onChangeAmountValue(startAmount)) return;
+      if (getTypedAmountValue(startAmount) !== amountValue) {
+        amountSeedRef.current.pendingAmount = getTypedAmountValue(startAmount);
       }
-      isInitialAmountAppliedRef.current = true;
-      return;
     }
     isInitialAmountAppliedRef.current = true;
-    onChangeAmountValue(initialAmount);
   }, [
     amountValue,
     decimals,
@@ -2309,6 +2353,12 @@ export function UniversalStake({
     [balance, decimals, onUserChangeAmountValue, onMax],
   );
 
+  // Bumped to shake the amount when the keypad refuses a key
+  const [amountRejectTick, setAmountRejectTick] = useState(0);
+  const handleAmountReject = useCallback(() => {
+    setAmountRejectTick((tick) => tick + 1);
+  }, []);
+
   const currentValue = useMemo<string | undefined>(() => {
     if (Number(amountValue) > 0 && Number(tokenInfo?.price) > 0) {
       const amountValueBn = new BigNumber(amountValue);
@@ -2332,16 +2382,37 @@ export function UniversalStake({
 
   const isCheckAmountMessageError =
     amountValue?.length > 0 && (!!checkAmountMessage || !!checkAmountFailed);
-  const isHandoffCheckPending = Boolean(
-    platformEnv.isDesktop &&
+  // An amount the form will not send (over the balance, refused by the check,
+  // or finer than the token) has no fee: its row shows a dash (WAYS-06)
+  const canEstimateFee =
+    !isRetainedTask &&
+    shouldEstimateEarnFee({
+      amount: amountValue,
+      isInsufficientBalance,
+      isAmountInvalid: isAmountPrecisionInvalid || isCheckAmountMessageError,
+    });
+  useLayoutEffect(() => {
+    estimateFeeRequestIdRef.current += 1;
+    setEstimateFeeResp(undefined);
+    debouncedFetchEstimateFeeResp.cancel();
+    if (canEstimateFee) {
+      void debouncedFetchEstimateFeeResp(amountValue);
+    }
+    return () => debouncedFetchEstimateFeeResp.cancel();
+  }, [
+    estimateFeeScope,
+    preparationPolicy,
+    amountValue,
+    debouncedFetchEstimateFeeResp,
+    canEstimateFee,
+  ]);
+  const isHandoffCheckPending =
     !isRetainedTask &&
     checkHandoffKey !== undefined &&
     (settledHandoffCheck?.key !== checkHandoffKey ||
       settledHandoffCheck.amount !== (amountValue || '0') ||
-      settledHandoffCheck.scope !== handoffCheckScope),
-  );
+      settledHandoffCheck.scope !== handoffCheckScope);
   const currentHandoffCheckFailure =
-    platformEnv.isDesktop &&
     !isRetainedTask &&
     !suspendHandoffFormCheck &&
     failedHandoffCheck &&
@@ -2379,6 +2450,70 @@ export function UniversalStake({
     submitting,
   ]);
 
+  // The Earn window keeps what the box shows for the next protocol's loading
+  // form. Loaded, this form's box looks in use while its own asset is still
+  // read, with the balance it had if it shows the same token: it doesn't dim
+  // and lose its chips a second time (QA 054)
+  const amountBoxTitle =
+    inputTitle || intl.formatMessage({ id: ETranslations.earn_deposit });
+  const amountBoxToken = {
+    selectedTokenImageUri: tokenImageUri,
+    selectedTokenImageLoading: tokenImageLoading,
+    selectedTokenSymbol: tokenSymbol,
+    selectedNetworkImageUri: networkLogoURI,
+    ...tokenSelectorTriggerProps,
+  };
+  const amountBoxCarry = useEarnAmountBoxCarry(
+    !isStakeAssetLoading &&
+      !balanceLoading &&
+      amountBoxToken.selectedTokenSymbol
+      ? {
+          title: amountBoxTitle,
+          tokenSymbol: amountBoxToken.selectedTokenSymbol,
+          tokenImageUri: amountBoxToken.selectedTokenImageUri,
+          networkImageUri: amountBoxToken.selectedNetworkImageUri,
+          hasTokenPicker: Boolean(
+            amountBoxToken.onPress || amountBoxToken.popover?.content,
+          ),
+          fiatValue: currentValue,
+          currency: currencySymbol,
+          balance,
+        }
+      : undefined,
+  );
+  const carriedAmountBox = amountBoxCarry?.box.current;
+  // What still comes in after the form lands (its asset, the asset's
+  // approval) takes a second or so; a box still waiting after that takes its
+  // disabled look, as one that can't be used does
+  const [isAmountBoxSettling, setIsAmountBoxSettling] = useState(() =>
+    Boolean(carriedAmountBox),
+  );
+  useEffect(() => {
+    if (!isAmountBoxSettling) return undefined;
+    const timer = setTimeout(
+      () => setIsAmountBoxSettling(false),
+      AMOUNT_BOX_SETTLE_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [isAmountBoxSettling]);
+  const holdsAmountBoxLook =
+    isAmountBoxSettling &&
+    amountInputDisabled &&
+    !isStakingCapFull &&
+    !submitting &&
+    !activeDepositTask;
+  const isOwnBalanceLoading =
+    Boolean(balanceLoading) ||
+    Boolean(isStakeAssetLoading) ||
+    (Boolean(footerActionOverride?.loading) && !offerSwitch);
+  const carriedBalance =
+    holdsAmountBoxLook &&
+    isOwnBalanceLoading &&
+    carriedAmountBox?.tokenSymbol === amountBoxToken.selectedTokenSymbol &&
+    carriedAmountBox?.networkImageUri === amountBoxToken.selectedNetworkImageUri
+      ? carriedAmountBox?.balance
+      : undefined;
+
   const approvalReady = earnUtils.isEarnApprovalReady({
     networkId,
     tokenIsNative: approveTarget.token?.isNative,
@@ -2396,12 +2531,19 @@ export function UniversalStake({
       isCheckAmountMessageError ||
       checkAmountAlerts.length > 0 ||
       isStakingCapFull ||
-      checkAmountLoading
+      checkAmountLoading ||
+      // Only the amount on screen, once checked, can be sent
+      (!isRetainedTask &&
+        !suspendHandoffFormCheck &&
+        checkedAmount?.amount !== amountValue)
     );
   }, [
     approvalReady,
     isAmountPrecisionInvalid,
     isHandoffCheckPending,
+    isRetainedTask,
+    suspendHandoffFormCheck,
+    checkedAmount?.amount,
     amountValue,
     isCheckAmountMessageError,
     checkAmountAlerts.length,
@@ -2584,6 +2726,7 @@ export function UniversalStake({
           ? actionSymbol
           : (protocolInfo?.symbol ?? actionSymbol),
         vault: protocolInfo?.vault,
+        ...(protocolInfo?.fromDepositCatalog && { fromDepositCatalog: true }),
         action: 'stake',
         tokenAddress: target.token.address,
         spenderAddress: target.spenderAddress,
@@ -2608,6 +2751,7 @@ export function UniversalStake({
       approveTarget.networkId,
       networkId,
       protocolInfo?.symbol,
+      protocolInfo?.fromDepositCatalog,
       protocolInfo?.vault,
       providerName,
       taskAccountAddress,
@@ -2722,7 +2866,7 @@ export function UniversalStake({
 
   const getReceiptOutcome = useCallback(
     (quote?: IStakeTransactionConfirmation) => {
-      if (!platformEnv.isDesktop || !quote) return undefined;
+      if (!isEarnDesktopDesignPlatform() || !quote) return undefined;
       const projected = getStakeOutcome({
         confirmation: quote,
         isMarket: stakePresentation.transactionLayout === 'market',
@@ -2753,10 +2897,7 @@ export function UniversalStake({
       );
       if (signal.aborted || !isCurrent()) return { type: 'cancelled' };
       const alerts = validation.data?.alerts || [];
-      const code: unknown = validation.code;
-      const valid = platformEnv.isDesktop
-        ? code === 0 || code === '0'
-        : String(code) === '0';
+      const valid = isEarnSuccessCode(validation.code);
       if (!valid || alerts.length > 0) {
         updateAmountValidation({
           message: valid
@@ -2766,7 +2907,7 @@ export function UniversalStake({
                 id: ETranslations.global_an_error_occurred,
               }),
           alerts,
-          failed: Boolean(platformEnv.isDesktop && !valid),
+          failed: !valid,
         });
         return { type: 'cancelled' };
       }
@@ -2853,9 +2994,7 @@ export function UniversalStake({
     setAmountValue('');
     updateAmountValidation({ message: '', alerts: [] });
     // Reset stakefish permit signature and message
-    stakefishPermitSignatureRef.current = undefined;
-    stakefishPermitMessageRef.current = undefined;
-    stakefishPermitAddressRef.current = undefined;
+    stakefishPermitRef.current = undefined;
   }, [setAmountValue, updateAmountValidation]);
 
   const submitStake = useCallback(
@@ -2870,13 +3009,11 @@ export function UniversalStake({
     ) => {
       const isCurrent = isApprovalCurrent ?? approvalScopeGuard.capture();
       const isPrecisionCurrent = precisionScope.capture();
-      const isReviewPrecisionCurrent = platformEnv.isDesktop
-        ? reviewPrecisionScope.capture()
-        : undefined;
+      const isReviewPrecisionCurrent = reviewPrecisionScope.capture();
       const isSubmissionCurrent = () =>
         isCurrent() &&
         isPrecisionCurrent() &&
-        (isReviewPrecisionCurrent?.() ?? true) &&
+        isReviewPrecisionCurrent() &&
         !resetActionStateRef.current.isAmountPrecisionExceeded;
       if (!isSubmissionCurrent()) return;
       if (!approvalReady)
@@ -2946,9 +3083,7 @@ export function UniversalStake({
                       id: ETranslations.global_an_error_occurred,
                     })),
               alerts: validation.alerts,
-              failed: Boolean(
-                platformEnv.isDesktop && validation.alerts.length === 0,
-              ),
+              failed: validation.alerts.length === 0,
             });
             return;
           }
@@ -3017,7 +3152,7 @@ export function UniversalStake({
       // of the gate inside useUniversalStake — that one only covers the transaction
       // itself, and once accepted this call resolves immediately. Only create-new
       // validator stakes sign, so a top up never reaches this dialog.
-      if (requiresValidatorSignature && !stakefishPermitSignatureRef.current) {
+      if (requiresValidatorSignature && !readStakefishPermit()) {
         const riskAcceptedBeforeSigning = await showEarnRiskWarningDialog({
           provider: providerName,
           symbol: actionSymbol,
@@ -3045,8 +3180,8 @@ export function UniversalStake({
         finalUnsignedMessage =
           signedPermit?.unsignedMessage ?? permit2DataRef.current;
       } else if (requiresValidatorSignature) {
-        finalPermitSignature = stakefishPermitSignatureRef.current;
-        finalMessage = stakefishPermitMessageRef.current;
+        finalPermitSignature = stakefishPermitRef.current?.signature;
+        finalMessage = stakefishPermitRef.current?.message;
       }
 
       const permitSignatureParams = finalPermitSignature
@@ -3073,6 +3208,7 @@ export function UniversalStake({
         setSubmitting(true);
         let taskSettled = false;
         let attemptHandle: IDepositTaskHandle | undefined;
+        let attemptPermit: IStakefishPermit | undefined;
         const canRecoverDepositRecording = recordingOwnerGuard.isCurrent;
         const handleInterruptedWrap = (task?: IDepositTask) => {
           if (!isWrapStake || !isCurrent()) return;
@@ -3087,7 +3223,7 @@ export function UniversalStake({
               id:
                 interruption === 'submitted'
                   ? ETranslations.feedback_transaction_submitted
-                  : ETranslations.global_unknown,
+                  : ETranslations.global_an_error_occurred,
             }),
             message: postWrapApproveTarget?.token?.symbol
               ? `${intl.formatMessage({ id: ETranslations.global_wallet_balance })}: ${postWrapApproveTarget.token.symbol}`
@@ -3125,22 +3261,20 @@ export function UniversalStake({
                     isResultCurrent: recordingOwnerGuard.capture(),
                     sign: async (accountAddress) => {
                       if (!isSubmissionCurrent()) return undefined;
+                      const kept = readStakefishPermit();
                       if (
-                        stakefishPermitSignatureRef.current &&
-                        stakefishPermitMessageRef.current &&
-                        stakefishPermitAddressRef.current &&
+                        kept &&
                         isTaskAccountAddress(
-                          {
-                            networkId,
-                            accountAddress: stakefishPermitAddressRef.current,
-                          },
+                          { networkId, accountAddress: kept.accountAddress },
                           accountAddress,
                         )
-                      )
+                      ) {
+                        attemptPermit = kept;
                         return {
-                          signature: stakefishPermitSignatureRef.current,
-                          message: stakefishPermitMessageRef.current,
+                          signature: kept.signature,
+                          message: kept.message,
                         };
+                      }
                       setApproving(true);
                       try {
                         const signed = await signPersonalMessage({
@@ -3156,9 +3290,8 @@ export function UniversalStake({
                           throw new OneKeyLocalError(
                             'Stakefish action expired',
                           );
-                        stakefishPermitSignatureRef.current = signed.signature;
-                        stakefishPermitMessageRef.current = signed.message;
-                        stakefishPermitAddressRef.current = accountAddress;
+                        attemptPermit = { ...signed, accountAddress };
+                        stakefishPermitRef.current = attemptPermit;
                         return signed;
                       } catch (error) {
                         if (isCurrent())
@@ -3284,6 +3417,10 @@ export function UniversalStake({
             onQuoteReset?.();
           }
         } catch (error) {
+          // The provider may have refused the message the build carried: the
+          // next try signs again
+          if (attemptPermit && stakefishPermitRef.current === attemptPermit)
+            stakefishPermitRef.current = undefined;
           if (
             attemptHandle &&
             !clearTaskBeforeAnySend(attemptHandle) &&
@@ -3370,6 +3507,7 @@ export function UniversalStake({
       requiresCurrentStakeQuote,
       selectedValidator,
       requiresValidatorSignature,
+      readStakefishPermit,
       signPersonalMessage,
       networkId,
       accountId,
@@ -3426,10 +3564,10 @@ export function UniversalStake({
     async (resumeTaskState?: IDepositTaskState) => {
       // Suspense reconnects the same desktop form. A different committed scope
       // has its own guard even when the user later returns to this account.
-      const isCurrent = platformEnv.isDesktop
+      const isCurrent = isEarnDesktopDesignPlatform()
         ? () => approvalScopeGuard.isCurrent() && isAccountSelectionCurrent()
         : approvalScopeGuard.capture();
-      const isPrecisionCurrent = platformEnv.isDesktop
+      const isPrecisionCurrent = isEarnDesktopDesignPlatform()
         ? precisionScope.isCurrent
         : precisionScope.capture();
       const isSendAttemptCurrent = () => isCurrent() && isPrecisionCurrent();
@@ -3627,6 +3765,91 @@ export function UniversalStake({
     ],
   );
 
+  // Starts a kept task's state over through the page's onConfirm: a retained
+  // task, or a funded deposit whose single-use confirmation is spent
+  const resumeDepositTaskState = useCallback(
+    async (state: IDepositTaskState, onRecovered?: () => void) => {
+      if (!onConfirm) return;
+      const current = state.getTask();
+      if (!current.steps.some((step) => step.kind === 'wrap')) {
+        await startDirectDepositTask(state);
+        return;
+      }
+      const wrappedToken = postWrapApproveTarget?.token;
+      const isCurrent = approvalScopeGuard.capture();
+      if (
+        !isCurrent() ||
+        !isWrapStake ||
+        !wrappedToken ||
+        submissionLockRef.current
+      )
+        return;
+      submissionLockRef.current = true;
+      setSubmitting(true);
+      try {
+        await onConfirm(
+          {
+            amount: current.identity.amount,
+            stakeType: 'wrap',
+            taskMode: 'deposit',
+            taskAccountAddress,
+            resumeTaskState: state,
+            beforeDepositTaskSend: (step, signal) =>
+              verifyDepositTaskSend(isCurrent, step, signal),
+            canSendDepositTask: (step) => canSendDepositTask(isCurrent, step),
+            prepareWrappedDeposit: preparationPolicy
+              ? (signal) =>
+                  prepareDepositTask(signal, isCurrent, wrappedToken.address)
+              : undefined,
+            onDepositTaskReady,
+            onDepositTaskChange,
+            canRecoverDepositRecording: recordingOwnerGuard.isCurrent,
+            onDepositTaskSettled: async (taskId, txid) => {
+              if (
+                isCurrent() &&
+                (await finishRecordingTask(taskId, txid, isCurrent)) &&
+                recordingOwnerGuard.isCurrent()
+              ) {
+                setAmountValue('');
+                updateAmountValidation({ message: '', alerts: [] });
+                onQuoteReset?.();
+                onRecovered?.();
+              }
+            },
+          },
+          isCurrent,
+        );
+      } catch (error) {
+        if (isCurrent()) {
+          errorToastUtils.toastIfError(error);
+          errorToastUtils.showToastOfError(error);
+        }
+      } finally {
+        submissionLockRef.current = false;
+        setSubmitting(false);
+      }
+    },
+    [
+      onConfirm,
+      startDirectDepositTask,
+      postWrapApproveTarget,
+      approvalScopeGuard,
+      isWrapStake,
+      taskAccountAddress,
+      verifyDepositTaskSend,
+      canSendDepositTask,
+      prepareDepositTask,
+      preparationPolicy,
+      onDepositTaskReady,
+      onDepositTaskChange,
+      recordingOwnerGuard,
+      finishRecordingTask,
+      setAmountValue,
+      updateAmountValidation,
+      onQuoteReset,
+    ],
+  );
+
   const resumeRetainedDepositTask = useCallback(async () => {
     const state = getRetainedTaskState();
     if (
@@ -3664,84 +3887,12 @@ export function UniversalStake({
       }
       return;
     }
-    if (!onConfirm) return;
-    if (!current.steps.some((step) => step.kind === 'wrap')) {
-      await startDirectDepositTask(state);
-      return;
-    }
-    const wrappedToken = postWrapApproveTarget?.token;
-    const isCurrent = approvalScopeGuard.capture();
-    if (
-      !isCurrent() ||
-      !isWrapStake ||
-      !wrappedToken ||
-      submissionLockRef.current
-    )
-      return;
-    submissionLockRef.current = true;
-    setSubmitting(true);
-    try {
-      await onConfirm(
-        {
-          amount: current.identity.amount,
-          stakeType: 'wrap',
-          taskMode: 'deposit',
-          taskAccountAddress,
-          resumeTaskState: state,
-          beforeDepositTaskSend: (step, signal) =>
-            verifyDepositTaskSend(isCurrent, step, signal),
-          canSendDepositTask: (step) => canSendDepositTask(isCurrent, step),
-          prepareWrappedDeposit: preparationPolicy
-            ? (signal) =>
-                prepareDepositTask(signal, isCurrent, wrappedToken.address)
-            : undefined,
-          onDepositTaskReady,
-          onDepositTaskChange,
-          canRecoverDepositRecording: recordingOwnerGuard.isCurrent,
-          onDepositTaskSettled: async (taskId, txid) => {
-            if (
-              isCurrent() &&
-              (await finishRecordingTask(taskId, txid, isCurrent)) &&
-              recordingOwnerGuard.isCurrent()
-            ) {
-              setAmountValue('');
-              updateAmountValidation({ message: '', alerts: [] });
-              onQuoteReset?.();
-              onTaskRecoveryComplete?.();
-            }
-          },
-        },
-        isCurrent,
-      );
-    } catch (error) {
-      if (isCurrent()) {
-        errorToastUtils.toastIfError(error);
-        errorToastUtils.showToastOfError(error);
-      }
-    } finally {
-      submissionLockRef.current = false;
-      setSubmitting(false);
-    }
+    await resumeDepositTaskState(state, onTaskRecoveryComplete);
   }, [
     getRetainedTaskState,
     retainedTask,
-    onConfirm,
-    startDirectDepositTask,
-    postWrapApproveTarget,
-    approvalScopeGuard,
-    isWrapStake,
-    taskAccountAddress,
-    verifyDepositTaskSend,
-    canSendDepositTask,
-    prepareDepositTask,
-    preparationPolicy,
-    onDepositTaskReady,
-    onDepositTaskChange,
     recordingOwnerGuard,
-    finishRecordingTask,
-    setAmountValue,
-    updateAmountValidation,
-    onQuoteReset,
+    resumeDepositTaskState,
     onTaskRecoveryComplete,
   ]);
 
@@ -4150,8 +4301,6 @@ export function UniversalStake({
                 existing.kind === 'owned' &&
                 step?.kind === 'deposit' &&
                 step.status.type === 'unknown' &&
-                step.status.txid &&
-                !step.status.txidConflict &&
                 step.attemptId
               ) {
                 const lease = permitStakeWorkflowRegistry.acquireRecovery(
@@ -4581,7 +4730,8 @@ export function UniversalStake({
   // During approve/submit flow, don't show expired refresh — the transaction is in progress.
   // After swap completes, onQuoteReset will restart the countdown.
   const isTransacting = approving || submitting;
-  const effectiveShowExpiredRefresh = showExpiredRefresh && !isTransacting;
+  const effectiveShowExpiredRefresh =
+    showExpiredRefresh && !isTransacting && !awaitingApproval;
 
   const accordionContent = useMemo(() => {
     const items: ReactElement[] = [];
@@ -4614,22 +4764,6 @@ export function UniversalStake({
         </CalculationListItem>,
       );
     }
-    if (estimateFeeResp) {
-      items.push(
-        <EstimateNetworkFee
-          key="network-fee"
-          isVisible
-          estimateFeeResp={estimateFeeResp}
-          onPress={() => {
-            showEstimateGasAlert({
-              daysConsumed: daysSpent,
-              estFiatValue: estimateFeeResp.feeFiatValue,
-            });
-          }}
-        />,
-      );
-    }
-
     if (stakePresentation.feeInput === 'utxo' && estimateFeeUTXO) {
       items.push(
         <BtcFeeRateInput
@@ -4642,15 +4776,12 @@ export function UniversalStake({
     return items;
   }, [
     amountValue,
-    daysSpent,
-    estimateFeeResp,
     estimateFeeUTXO,
     isPendleLikeLayout,
     isPreparationQuoteDeferred,
     onFeeRateChange,
     pendleAccordionItems,
     stakePresentation.feeInput,
-    showEstimateGasAlert,
     transactionConfirmation?.receive,
   ]);
   const isAccordionTriggerDisabled = !amountValue;
@@ -4686,12 +4817,19 @@ export function UniversalStake({
       return true;
     return !['waiting', 'ready', 'preparing'].includes(step.status.type);
   });
+  // A window that keeps its form short leaves the steps to its button
+  // ("Approve and Deposit") until the press, as its lending form and its
+  // bridge do (11-10): the path says nothing the button doesn't, until a
+  // step runs
+  const hasStartedSetup =
+    approving || Boolean(showStakeProgressRef.current[amountValue]);
   const showsSetupProgress =
     !activeDepositTask &&
     isPositiveAmount &&
     (isWrapStake ||
       (useApprove &&
-        (shouldApprove || showStakeProgressRef.current[amountValue])));
+        (shouldApprove || showStakeProgressRef.current[amountValue]))) &&
+    (!isCompact || hasStartedSetup);
   const isShowStakeProgress =
     Boolean(hasVisibleTaskSetup) ||
     showsSetupProgress ||
@@ -4719,18 +4857,14 @@ export function UniversalStake({
     (depositTaskStatus?.type === 'ready' ||
       depositTaskStatus?.type === 'cancelled' ||
       depositTaskStatus?.type === 'failed' ||
-      (depositTaskStatus?.type === 'unknown' &&
-        depositTaskStatus.txid &&
-        !depositTaskStatus.txidConflict) ||
+      depositTaskStatus?.type === 'unknown' ||
       depositTaskStatus?.type === 'confirming' ||
       depositTaskStatus?.type === 'verifying'),
   );
   const depositTaskCanQuery =
     (!isRecoveryOnly || canResumeRetainedTask) &&
     Boolean(
-      (depositTaskStatus?.type === 'unknown' &&
-        depositTaskStatus.txid &&
-        !depositTaskStatus.txidConflict) ||
+      depositTaskStatus?.type === 'unknown' ||
       (isRecoveryOnly &&
         (depositTaskStatus?.type === 'confirming' ||
           depositTaskStatus?.type === 'verifying')),
@@ -4753,6 +4887,10 @@ export function UniversalStake({
         depositTaskStatus?.type === 'confirming' ||
         depositTaskStatus?.type === 'verifying')) ||
     depositRecording?.status === 'pending',
+  );
+  // The Earn window holds its offers still while this form runs a deposit
+  useReportEarnFormRunning(
+    submitting || approving || Boolean(activeDepositTask),
   );
   const stakeProgressCurrentStep = useMemo(() => {
     if (activeDepositTask && isWrapStake) {
@@ -4928,7 +5066,7 @@ export function UniversalStake({
       return fundingAction;
     }
     if (
-      platformEnv.isDesktop &&
+      isEarnDesktopDesignPlatform() &&
       activeDepositTask &&
       depositTaskLoading &&
       !isWrapStake
@@ -4947,32 +5085,33 @@ export function UniversalStake({
       return intl.formatMessage({
         id:
           stakePresentation.action === 'swap'
-            ? ETranslations.global_swap
-            : ETranslations.global_continue,
+            ? ETranslations.global_buy
+            : ETranslations.earn_deposit,
       });
     }
     if (shouldApprove) {
-      // One tap covers both steps when the deposit follows the approve on its
-      // own: a Permit2 signature, or a protocol that submits the deposit itself
-      // (OK-66931).
-      return intl.formatMessage(
-        {
-          id:
-            usePermit2Approve || isProtocolExecutedStake
-              ? ETranslations.earn_approve_deposit
-              : ETranslations.global_approve,
-        },
-        { amount: amountValue, symbol: tokenInfo?.token.symbol || '' },
-      );
+      // The button names what one press runs: a wrapped stake approves alone;
+      // every other deposit follows its approval in the same press (a Permit2
+      // signature, a protocol that submits it itself, OK-66931, or the direct
+      // approve-then-deposit task)
+      if (isWrapStake) {
+        return intl.formatMessage({ id: ETranslations.global_approve });
+      }
+      return stakePresentation.action === 'swap'
+        ? earnCopy.approveAnd(
+            intl.formatMessage({ id: ETranslations.global_buy }),
+          )
+        : intl.formatMessage({ id: ETranslations.earn_approve_deposit });
     }
     return intl.formatMessage({
       id:
         stakePresentation.action === 'swap'
-          ? ETranslations.global_swap
+          ? ETranslations.global_buy
           : ETranslations.earn_deposit,
     });
   }, [
     activeDepositTask,
+    earnCopy,
     depositRecordingCanFinish,
     depositRecording?.status,
     isRecoveryOnly,
@@ -4992,10 +5131,6 @@ export function UniversalStake({
     intl,
     isWrapStake,
     wrapStakeLabel,
-    usePermit2Approve,
-    isProtocolExecutedStake,
-    amountValue,
-    tokenInfo?.token.symbol,
     stakePresentation.action,
   ]);
 
@@ -5074,6 +5209,12 @@ export function UniversalStake({
           depositTaskStatus?.type === 'cancelled' ||
           depositTaskStatus?.type === 'failed'
         ) {
+          // A funded deposit's confirmation releases its funding once closed:
+          // the page reserves it again, for the same task, on onConfirm
+          if (isFundedDeposit && handle.taskState) {
+            void resumeDepositTaskState(handle.taskState);
+            return;
+          }
           void handle.retry().then(() => {
             if (
               !clearTaskAfterCancel(handle) &&
@@ -5109,6 +5250,8 @@ export function UniversalStake({
     depositTaskStatus,
     canResumeRetainedTask,
     resumeRetainedDepositTask,
+    isFundedDeposit,
+    resumeDepositTaskState,
     effectiveShowExpiredRefresh,
     preparationPolicy,
     useApprove,
@@ -5151,11 +5294,17 @@ export function UniversalStake({
   const runConfirmOnPress = useCallback(() => {
     if (!submissionLockRef.current) return confirmOnPress();
   }, [confirmOnPress]);
-  let baseConfirmLoading =
-    loadingAllowance || approving || submitting || checkAmountLoading;
+  // The spinner is for what the press started. A read the form makes on its
+  // own (the allowance, the amount's check) keeps the button from being
+  // pressed and leaves its look alone: with nothing typed the button blinked
+  // into a spinner at each such read, twice as a protocol's form came in
+  // (QA 054)
+  let baseConfirmLoading = approving || submitting;
   let baseConfirmDisabled = Boolean(
     isDisabled ||
     isDisable ||
+    loadingAllowance ||
+    checkAmountLoading ||
     (preparationPolicy && useApprove && !allowanceAvailable),
   );
   if (activeDepositTask) {
@@ -5172,7 +5321,45 @@ export function UniversalStake({
     baseConfirmLoading = quoteRefreshing;
     baseConfirmDisabled = isAmountPrecisionInvalid;
   }
+  const footerOverride =
+    isRecoveryOnly ||
+    depositRecordingCanRetry ||
+    depositRecordingCanFinish ||
+    (depositTaskCanQuery && footerActionOverride?.allowStatusQuery)
+      ? undefined
+      : footerActionOverride;
+  const footerGuard =
+    isRecoveryOnly ||
+    depositTaskCanQuery ||
+    depositRecordingCanRetry ||
+    depositRecordingCanFinish
+      ? undefined
+      : actionGuard;
+  // The amount on screen is fine as far as the form can tell, and what the
+  // button waits for is on its way (the amount's check, the allowance): it
+  // keeps its look through that, as the withdraw form's does (QA 050)
+  const amountToCheck = BigNumber(amountValue);
+  const isCheckingAmount = Boolean(
+    !activeDepositTask &&
+    !effectiveShowExpiredRefresh &&
+    !isDisabled &&
+    !approving &&
+    !submitting &&
+    approvalReady &&
+    !isAmountPrecisionInvalid &&
+    amountToCheck.isFinite() &&
+    amountToCheck.gt(0) &&
+    !isInsufficientBalance &&
+    !isStakingCapFull &&
+    (checkAmountLoading ||
+      isHandoffCheckPending ||
+      loadingAllowance ||
+      (!isRetainedTask &&
+        !suspendHandoffFormCheck &&
+        checkedAmount?.amount !== amountValue)),
+  );
   const guardedAction = useEarnActionGuard({
+    isChecking: isCheckingAmount,
     action: {
       text: onConfirmText,
       onPress: runConfirmOnPress,
@@ -5190,25 +5377,25 @@ export function UniversalStake({
           !depositRecordingCanFinish),
       ),
     },
-    override:
-      isRecoveryOnly ||
-      depositRecordingCanRetry ||
-      depositRecordingCanFinish ||
-      (depositTaskCanQuery && footerActionOverride?.allowStatusQuery)
-        ? undefined
-        : footerActionOverride,
-    guard:
-      isRecoveryOnly ||
-      depositTaskCanQuery ||
-      depositRecordingCanRetry ||
-      depositRecordingCanFinish
-        ? undefined
-        : actionGuard,
+    override: footerOverride,
+    guard: footerGuard,
     identity: actionIdentity,
   });
-  const loadingConfirmText = confirmWordIdWhileLoading
-    ? intl.formatMessage({ id: confirmWordIdWhileLoading })
-    : '';
+  // The button doesn't act on a typed amount: a deposit underway (its
+  // status, retry or finish), or the page's or a guard's own action
+  const isAmountFreeAction = Boolean(
+    activeDepositTask || footerOverride || footerGuard?.action,
+  );
+  // While the asset loads, the word the form shows idle
+  let loadingConfirmText = wrapStakeLabel;
+  if (!isWrapStake) {
+    loadingConfirmText = intl.formatMessage({
+      id:
+        stakePresentation.action === 'swap'
+          ? ETranslations.global_buy
+          : ETranslations.earn_deposit,
+    });
+  }
   const effectiveOnConfirmText =
     isStakeAssetLoading &&
     !depositTaskCanQuery &&
@@ -5221,12 +5408,93 @@ export function UniversalStake({
       return guardedAction.onPress();
     }
   }, [guardedAction, recoveryActionGuard, recoveryBlocked]);
-  const effectiveConfirmLoading = Boolean(
-    (isStakeAssetLoading &&
-      !depositRecordingCanRetry &&
-      !depositRecordingCanFinish) ||
-    guardedAction.loading,
+  const scopedDisplayFee =
+    displayFee?.scope === feeDisplayScopeKey ? displayFee : undefined;
+  const shownFee =
+    (isPositiveAmount || isEmptiedHolding) && !isAmountPrecisionInvalid
+      ? scopedDisplayFee?.fee
+      : undefined;
+  const isFeeUpdating = Boolean(
+    isPositiveAmount &&
+    !isAmountPrecisionInvalid &&
+    !isRetainedTask &&
+    scopedDisplayFee?.amount !== amountValue,
   );
+  // "OneKey Sponsored" in the fee's place when every transaction the press
+  // signs is sponsored (WAYS-05)
+  const isFeeSponsored = useEarnFeeSponsored({
+    accountId,
+    networkId,
+    sponsor: isFeeUpdating ? undefined : shownFee?.sponsor,
+    needsApproval: Boolean(
+      (useApprove && shouldApprove && !usePermit2Approve) || isWrapStake,
+    ),
+  });
+  // What is short, the amount's token or the fee's coin, and the ways to
+  // bring it (WAYS-01, P483, P499): shown on the desktop design and when the
+  // phone sheet phase is active; legacy mobile/small-screen keeps TradeOrBuy.
+  const usesWaysDesign = isEarnDesktopDesign || isEarnPhoneSheet;
+  const canUseWays =
+    usesWaysDesign &&
+    !isRetainedTask &&
+    !activeDepositTask &&
+    !isDisabled &&
+    !footerActionOverride;
+  const feeShortfall = useEarnFeeShortfall({
+    accountId: canUseWays ? accountId : undefined,
+    networkId: canUseWays ? networkId : undefined,
+    feePayerAddress: canUseWays ? scopedDisplayFee?.feePayerAddress : undefined,
+    feeFiatValue: isFeeUpdating ? undefined : shownFee?.feeFiatValue,
+    // A deposit of the network's coin spends it besides the fee
+    reservedNativeAmount: tokenInfo?.token.isNative ? amountValue : undefined,
+    isSponsored: isFeeSponsored,
+    enabled: canUseWays && canEstimateFee && !isFeeUpdating,
+  });
+  const feeShortReason = useEarnFeeShortReason(feeShortfall.feeShortfall);
+  const stakeToken = tokenInfo?.token;
+  const balanceNeed = useMemo(
+    () =>
+      stakeToken
+        ? buildEarnBalanceNeed({
+            token: stakeToken,
+            networkId,
+            accountId,
+            walletId: accountUtils.getWalletIdFromAccountId({ accountId }),
+            amount: isPositiveAmount ? amountValue : '0',
+            balance,
+          })
+        : undefined,
+    [accountId, amountValue, balance, isPositiveAmount, networkId, stakeToken],
+  );
+  const wayPick = useEarnWaysNeed({
+    balanceNeed,
+    feeNeed: feeShortfall.need,
+    isFeeShort: feeShortfall.isFeeShort,
+  });
+  // No way fixes an amount the vault can't take: more decimals than its
+  // token's, or a vault already full
+  const vaultRefusesAmount = isAmountPrecisionInvalid || isStakingCapFull;
+  const ways = useEarnWays({
+    need: canUseWays && !vaultRefusesAmount ? wayPick.need : undefined,
+    purpose: wayPick.purpose,
+    // The modal's footer draws Receive beside Buy; the page's has one button
+    pairOutsideWays: Boolean(isInModalContext),
+    refresh:
+      wayPick.purpose === 'balance' ? onRefreshBalance : feeShortfall.refresh,
+    isCurrent: () =>
+      approvalScopeGuard.isCurrent() && isAccountSelectionCurrent(),
+    verifyCurrent: actionGuard?.verifyBeforeAction,
+    enabled: canUseWays,
+  });
+  // While the ways have the button it runs the way picked, and says so. A
+  // press already running, or a recovery to settle first, keeps the form's
+  const waysButton =
+    canUseWays && ways.active && !submitting && !approving && !recoveryBlocked
+      ? ways.button
+      : undefined;
+  const isFeeShort = canUseWays && feeShortfall.isFeeShort;
+  // The token's own read holds the button the same way: off, not spinning
+  const effectiveConfirmLoading = Boolean(guardedAction.loading);
   const effectiveConfirmDisabled = Boolean(
     recoveryBlocked ||
     submitting ||
@@ -5237,8 +5505,31 @@ export function UniversalStake({
       !depositTaskCanQuery &&
       !depositRecordingCanRetry &&
       !depositRecordingCanFinish) ||
-    guardedAction.disabled,
+    guardedAction.disabled ||
+    // The fee can't be paid: the ways run instead, or nothing
+    isFeeShort,
   );
+  const isActionInline = useIsEarnActionInline(Boolean(isInModalContext));
+  // On native the modal's form types its amount on the in-app keypad
+  // (Send's keypad zone) instead of the system keyboard; a form whose
+  // button stands inline keeps the system keyboard
+  const isInAppKeypad = platformEnv.isNative && !isActionInline;
+  const showsWaysRow = canUseWays && ways.visible;
+  const confirmText = waysButton?.label ?? effectiveOnConfirmText;
+  const confirmButtonProps: IButtonProps = waysButton
+    ? {
+        onPress: () => {
+          void ways.run();
+        },
+        loading: waysButton.loading,
+        disabled: waysButton.disabled,
+        ...(waysButton.icon ? { icon: waysButton.icon } : null),
+      }
+    : {
+        onPress: effectiveConfirmOnPress,
+        loading: effectiveConfirmLoading,
+        disabled: effectiveConfirmDisabled,
+      };
 
   useEffect(() => {
     if (
@@ -5247,10 +5538,7 @@ export function UniversalStake({
     ) {
       return;
     }
-    if (
-      platformEnv.isDesktop &&
-      failedAutoSubmitKeyRef.current === autoSubmitKey
-    ) {
+    if (failedAutoSubmitKeyRef.current === autoSubmitKey) {
       autoSubmittedKeyRef.current = autoSubmitKey;
       onAutoSubmit?.();
       return;
@@ -5260,12 +5548,10 @@ export function UniversalStake({
       onAutoSubmit?.();
       return;
     }
-    if (platformEnv.isDesktop) {
-      const pendingAmount = desktopAmountSeedRef.current.pendingAmount;
-      if (pendingAmount !== undefined) {
-        if (pendingAmount !== amountValue) return;
-        desktopAmountSeedRef.current.pendingAmount = undefined;
-      }
+    const pendingAmount = amountSeedRef.current.pendingAmount;
+    if (pendingAmount !== undefined) {
+      if (pendingAmount !== amountValue) return;
+      amountSeedRef.current.pendingAmount = undefined;
     }
     if (
       isInitialAmountAppliedRef.current &&
@@ -5293,8 +5579,7 @@ export function UniversalStake({
     autoSubmittedKeyRef.current = autoSubmitKey;
     const editRevision = userEditRevisionRef.current;
     onAutoSubmit?.();
-    if (platformEnv.isDesktop && userEditRevisionRef.current !== editRevision)
-      return;
+    if (userEditRevisionRef.current !== editRevision) return;
     if (isAutoSubmitCurrent && !isAutoSubmitCurrent()) return;
     void effectiveConfirmOnPress();
   }, [
@@ -5316,10 +5601,13 @@ export function UniversalStake({
 
   const footerContent = (
     <YStack bg="$bgApp" gap="$5">
-      {isShowStakeProgress ? <Stack>{stakeProgress}</Stack> : null}
+      {isShowStakeProgress && !waysButton ? (
+        <Stack>{stakeProgress}</Stack>
+      ) : null}
+      {showsWaysRow ? <EarnWaysRow ways={ways} /> : null}
       <Page.FooterActions
         p={0}
-        onConfirmText={effectiveOnConfirmText}
+        onConfirmText={confirmText}
         buttonContainerProps={{
           $gtMd: {
             ml: '0',
@@ -5327,9 +5615,7 @@ export function UniversalStake({
           w: '100%',
         }}
         confirmButtonProps={{
-          onPress: effectiveConfirmOnPress,
-          loading: effectiveConfirmLoading,
-          disabled: effectiveConfirmDisabled,
+          ...confirmButtonProps,
           w: '100%',
         }}
       />
@@ -5341,7 +5627,12 @@ export function UniversalStake({
     if (usePendleSummaryLayout) {
       return (
         <PendleSummarySection
-          rewardRows={pendleRewardRows}
+          // In the window the maturity date is the strip's under the form
+          rewardRows={
+            isCompact
+              ? withoutPendleDateRows(pendleRewardRows)
+              : pendleRewardRows
+          }
           tipText={pendleTipText}
           loading={quoteLoading}
         />
@@ -5469,6 +5760,7 @@ export function UniversalStake({
     hasSummarySection,
     usePendleSummaryLayout,
     pendleRewardRows,
+    isCompact,
     pendleTipText,
     transactionConfirmation,
     quoteLoading,
@@ -5484,7 +5776,11 @@ export function UniversalStake({
   });
 
   let tradeOrBuyContent: ReactElement | null = null;
-  if (!hideTradeOrBuy && stakePresentation.transactionLayout !== 'market') {
+  if (
+    !usesWaysDesign &&
+    !hideTradeOrBuy &&
+    stakePresentation.transactionLayout !== 'market'
+  ) {
     tradeOrBuyContent = isStakeAssetLoading ? (
       <XStack h="$8" />
     ) : (
@@ -5532,6 +5828,9 @@ export function UniversalStake({
     (!protocolSwitchConfig || shouldReserveCompactSummary) &&
     !isDisabled &&
     isPositiveAmount &&
+    !isAmountPrecisionInvalid &&
+    // A retained task's view asks for neither a quote nor a fee
+    !isRetainedTask &&
     !transactionConfirmationSettled;
 
   const summaryLoadingContent = useMemo(() => {
@@ -5577,12 +5876,24 @@ export function UniversalStake({
   const hasFailedCurrentQuote =
     failedQuote?.fetchConfirmation === fetchTransactionConfirmation &&
     failedQuote.amount === amountValue;
+  const activePreview =
+    isEarnDesktopDesign &&
+    !hideYieldPreview &&
+    !hasFailedCurrentQuote &&
+    shownQuoteScope?.amount === amountValue
+      ? shownConfirmation
+      : undefined;
+  usePublishEarnOfferPreview(activePreview);
   const hasSummaryValues =
     (isPositiveAmount || isEmptiedHolding) &&
     Boolean(shownConfirmation) &&
     !hasFailedCurrentQuote;
+  // An amount with more decimals than the token has is never quoted or
+  // estimated: its figures are not on their way
   const isSummaryUpdating = Boolean(
     !isPreparationQuoteDeferred &&
+    !isAmountPrecisionInvalid &&
+    !isRetainedTask &&
     ((isEmptiedHolding && !shownConfirmation) ||
       (isPositiveAmount &&
         !hasFailedCurrentQuote &&
@@ -5608,6 +5919,7 @@ export function UniversalStake({
     providerName: providerName ?? '',
     symbol: actionSymbol,
     vault: protocolInfo?.vault,
+    preview: isEarnDesktopDesign ? (activePreview ?? null) : undefined,
     enabled: !isPendleLikeLayout && !hideYieldPreview,
   });
   const outcome = hideYieldPreview
@@ -5625,26 +5937,111 @@ export function UniversalStake({
     isPendleLikeLayout &&
     !pendleSummaryRows.detailRows.length &&
     !pendleDetailRows.length;
-  const scopedDisplayFee =
-    displayFee?.scope === feeDisplayScopeKey ? displayFee : undefined;
-  const shownFee =
-    isPositiveAmount || isEmptiedHolding ? scopedDisplayFee?.fee : undefined;
-  const isFeeUpdating = Boolean(
-    isPositiveAmount && scopedDisplayFee?.amount !== amountValue,
+  const feeRowState = resolveEarnFeeRowState({
+    canEstimate: canEstimateFee,
+    isLoading: isFeeUpdating,
+    feeFiatValue: shownFee?.feeFiatValue,
+    isSponsored: isFeeSponsored,
+    isFunding: canUseWays && ways.phase === 'funding' && ways.purpose === 'fee',
+    isFeeShort,
+  });
+  // What stands in for the fee: why it can't be paid, the way bringing its
+  // coin, or a dash for an amount that won't be sent
+  let feeStandIn: ReactNode;
+  if (feeRowState === 'short') {
+    feeStandIn = <EarnFeeShortReason>{feeShortReason}</EarnFeeShortReason>;
+  } else if (feeRowState === 'funding') {
+    feeStandIn = <EarnWaysFundingValue ways={ways} />;
+  } else if (feeRowState === 'dash') {
+    feeStandIn = (
+      <SizableText size="$bodyMdMedium" color="$textSubdued">
+        –
+      </SizableText>
+    );
+  }
+  const sponsoredFeeText = (
+    <SizableText size="$bodyMdMedium" color="$textSuccess">
+      {intl.formatMessage({ id: ETranslations.wallet_onekey_sponsored__title })}
+    </SizableText>
   );
-  const nativeFeeTopUp = (
-    <NativeFeeTopUp
-      accountId={accountId}
-      networkId={networkId}
-      feePayerAddress={scopedDisplayFee?.feePayerAddress}
-      feeFiatValue={
-        isPositiveAmount && !isFeeUpdating && !isRetainedTask
-          ? scopedDisplayFee?.fee?.feeFiatValue
-          : undefined
-      }
-      inFooter={platformEnv.isDesktop && isInModalContext}
-    />
-  );
+  // The Earn window pins the fee to the foot, over the ways and the button
+  // (GLOBAL-03)
+  const pinsFeeToFoot =
+    isCompact &&
+    Boolean(isInModalContext) &&
+    stakePresentation.transactionLayout !== 'market';
+  let feeRow: ReactElement | undefined;
+  if (preparationPolicy && estimateFeeResp) {
+    feeRow = (
+      <EstimateNetworkFee
+        key="network-fee"
+        isVisible
+        estimateFeeResp={estimateFeeResp}
+        value={feeStandIn}
+        isSponsored={feeRowState === 'sponsored'}
+        onPress={() =>
+          showEstimateGasAlert({
+            daysConsumed: daysSpent,
+            estFiatValue: estimateFeeResp.feeFiatValue,
+          })
+        }
+      />
+    );
+  } else if (!usePermit2Approve) {
+    // A dash is the row's own look without a value
+    let feeValue: ReactNode = feeRowState === 'dash' ? undefined : feeStandIn;
+    if (feeRowState === 'sponsored') {
+      feeValue = sponsoredFeeText;
+    } else if (
+      feeRowState === 'amount' &&
+      shownFee &&
+      Number(shownFee.feeFiatValue) > 0
+    ) {
+      const feeText = (
+        <NumberSizeableText
+          size="$bodyMdMedium"
+          formatter="value"
+          formatterOptions={{ currency: currencySymbol }}
+        >
+          {shownFee.feeFiatValue}
+        </NumberSizeableText>
+      );
+      // The wide desktop design's fee is plain text (WAYS-08): the loss check
+      // runs on submit. The phone and narrow (< 768 px) layouts keep the dialog
+      feeValue = isEarnDesktopDesign ? (
+        feeText
+      ) : (
+        <XStack
+          ai="center"
+          cursor="pointer"
+          onPress={() =>
+            showEstimateGasAlert({
+              daysConsumed: daysSpent,
+              estFiatValue: shownFee.feeFiatValue,
+            })
+          }
+        >
+          {feeText}
+          <Icon
+            name="ChevronRightSmallOutline"
+            size="$5"
+            color="$iconSubdued"
+          />
+        </XStack>
+      );
+    }
+    feeRow = (
+      <EarnFormRow
+        key="network-fee"
+        testID="earn-stake-network-fee"
+        label={intl.formatMessage({
+          id: ETranslations.global_est_network_fee,
+        })}
+        isLoading={feeRowState === 'loading'}
+        value={feeValue}
+      />
+    );
+  }
   if (isPendleLikeLayout) {
     if (isPendleRowsReserved) {
       earnCopy.pendleRowTitles.forEach((title) => {
@@ -5691,59 +6088,17 @@ export function UniversalStake({
         />,
       );
     }
-    if (preparationPolicy && estimateFeeResp) {
-      formSummaryRows.push(
-        <EstimateNetworkFee
-          key="network-fee"
-          isVisible
-          estimateFeeResp={estimateFeeResp}
-          onPress={() =>
-            showEstimateGasAlert({
-              daysConsumed: daysSpent,
-              estFiatValue: estimateFeeResp.feeFiatValue,
-            })
-          }
-        />,
-      );
-    } else if (!usePermit2Approve) {
-      formSummaryRows.push(
-        <EarnFormRow
-          key="network-fee"
-          label={intl.formatMessage({
-            id: ETranslations.global_est_network_fee,
-          })}
-          isLoading={isFeeUpdating}
-          value={
-            shownFee && Number(shownFee.feeFiatValue) > 0 ? (
-              <XStack
-                ai="center"
-                cursor="pointer"
-                onPress={() =>
-                  showEstimateGasAlert({
-                    daysConsumed: daysSpent,
-                    estFiatValue: shownFee.feeFiatValue,
-                  })
-                }
-              >
-                <NumberSizeableText
-                  size="$bodyMdMedium"
-                  formatter="value"
-                  formatterOptions={{ currency: currencySymbol }}
-                >
-                  {shownFee.feeFiatValue}
-                </NumberSizeableText>
-                <Icon
-                  name="ChevronRightSmallOutline"
-                  size="$5"
-                  color="$iconSubdued"
-                />
-              </XStack>
-            ) : undefined
-          }
-        />,
-      );
-    }
+    if (feeRow && !pinsFeeToFoot) formSummaryRows.push(feeRow);
   }
+  const footFeeRow = pinsFeeToFoot && !isPendleLikeLayout ? feeRow : undefined;
+  // Over the window's button the row is there while it has something to show
+  const showsFootFee = showsEarnFeeRow({
+    state: feeRowState,
+    feeFiatValue: (preparationPolicy && estimateFeeResp
+      ? estimateFeeResp
+      : shownFee
+    )?.feeFiatValue,
+  });
   const formSummary = (
     <EarnFormSummary
       outcome={outcome}
@@ -5782,29 +6137,42 @@ export function UniversalStake({
     if (isAmountPrecisionInvalid) {
       amountErrorText = precisionErrorText;
     } else if (isInsufficientBalance) {
-      amountErrorText = intl.formatMessage({
-        id: ETranslations.earn_insufficient_balance,
-      });
+      // How much is missing, which says the balance is short too, rounded
+      // up as the ways' button says it
+      amountErrorText = intl.formatMessage(
+        { id: ETranslations.defi_emode_amount_short__desc },
+        {
+          short: `${numberFormat(
+            ceilEarnWayAmount(
+              new BigNumber(amountValue).minus(balance),
+              decimals,
+            ),
+            { formatter: 'balance' },
+          )} ${tokenSymbol ?? ''}`.trim(),
+        },
+      );
     } else if (isCheckAmountMessageError) {
       amountErrorText = checkAmountMessage;
     }
   }
-  const showInlineCheckAmountError = Boolean(
-    platformEnv.isDesktop &&
+  const canShowInlineAmountError =
+    isEarnDesktopDesign &&
     stakePresentation.transactionLayout === 'standard' &&
     !showReceiveInput &&
-    !currentHandoffCheckFailure &&
+    !currentHandoffCheckFailure;
+  // The desktop design says a precision error in the same line (WAYS-06)
+  const showInlinePrecisionError = Boolean(
+    canShowInlineAmountError && isAmountPrecisionInvalid && amountErrorText,
+  );
+  const showInlineCheckAmountError = Boolean(
+    canShowInlineAmountError &&
     !isAmountPrecisionInvalid &&
     !isInsufficientBalance &&
     isCheckAmountMessageError &&
     amountErrorText,
   );
   const showInlineBalanceError = Boolean(
-    platformEnv.isDesktop &&
-    stakePresentation.transactionLayout === 'standard' &&
-    !showReceiveInput &&
-    !currentHandoffCheckFailure &&
-    !isAmountPrecisionInvalid &&
+    canShowInlineAmountError &&
     !isRetainedTask &&
     !amountInputDisabled &&
     !balanceLoading &&
@@ -5820,67 +6188,116 @@ export function UniversalStake({
       amountErrorText?.trim().toLowerCase(),
   );
 
+  const amountBox = (
+    <Stack
+      position="relative"
+      opacity={amountInputDisabled && !holdsAmountBoxLook ? 0.7 : 1}
+    >
+      <StakingAmountInput
+        title={amountBoxTitle}
+        disabled={amountInputDisabled}
+        holdsLook={holdsAmountBoxLook}
+        hasError={
+          isAmountPrecisionInvalid ||
+          isInsufficientBalance ||
+          isCheckAmountMessageError
+        }
+        value={typedAmountValue}
+        onChange={onUserChangeAmountValue}
+        onBlur={onBlurAmountValue}
+        tokenSelectorTriggerProps={{
+          ...amountBoxToken,
+          disabled: amountInputDisabled || tokenSelectorTriggerProps?.disabled,
+          showDisabledChevron:
+            holdsAmountBoxLook ||
+            tokenSelectorTriggerProps?.showDisabledChevron,
+        }}
+        balanceProps={{
+          value: carriedBalance ?? balance,
+          onPress: onMax,
+          // During a protocol switch the on-screen balance still belongs
+          // to the previous protocol/network — show the built-in balance
+          // skeleton instead of a stale value that jumps on load. The
+          // same token's balance is the same one: it stays
+          loading: carriedBalance === undefined && isOwnBalanceLoading,
+        }}
+        inputProps={{
+          placeholder: '0',
+          autoFocus: !amountInputDisabled,
+        }}
+        valueProps={{
+          value: currentValue,
+          currency: currencySymbol,
+        }}
+        enableMaxAmount
+        usePercentageKeyboardAccessory
+        onAmountFocusChange={onAmountFocusChange}
+        onSelectPercentageStage={onSelectPercentageStage}
+        bottomContent={amountBoxBottom}
+        boxTestID={amountBoxTestID}
+        onRefreshBalance={onRefreshBalance}
+        inAppKeypad={isInAppKeypad}
+      />
+      {amountInputDisabled ? (
+        <Stack position="absolute" w="100%" h="100%" zIndex={1} />
+      ) : null}
+    </Stack>
+  );
+
+  // Send's keypad zone under the form: the quick amounts (100% is Max)
+  // until there's an amount, then the button in their place. A button that
+  // doesn't act on an amount takes the slot from the start.
+  const keypadZone = isInAppKeypad
+    ? (action: ReactNode) => (
+        <AmountKeypadPanel
+          showAction={Number(typedAmountValue) > 0 || isAmountFreeAction}
+          action={action}
+          shortcuts={[25, 50, 100].map((stage) => (
+            <AmountKeypadShortcut
+              key={stage}
+              testID={`earn-amount-shortcut-${stage}`}
+              disabled={amountInputDisabled || !(Number(balance) > 0)}
+              onPress={() => onSelectPercentageStage(stage)}
+            >
+              {`${stage}%`}
+            </AmountKeypadShortcut>
+          ))}
+        >
+          <AmountKeypad
+            testID="earn-amount-keypad"
+            value={typedAmountValue ?? ''}
+            onChange={onUserChangeAmountValue}
+            maxDecimals={decimals}
+            onReject={handleAmountReject}
+            disabled={amountInputDisabled}
+            accessibilityAnnouncement={`${typedAmountValue || '0'} ${
+              tokenSymbol ?? ''
+            }`}
+          />
+        </AmountKeypadPanel>
+      )
+    : undefined;
+
   return (
     <StakingFormWrapper>
       <Stack position="relative">
         <YStack gap="$2">
-          <Stack position="relative" opacity={amountInputDisabled ? 0.7 : 1}>
-            <StakingAmountInput
-              title={
-                inputTitle ||
-                intl.formatMessage({ id: ETranslations.earn_deposit })
-              }
-              disabled={amountInputDisabled}
-              hasError={
-                isAmountPrecisionInvalid ||
-                isInsufficientBalance ||
-                isCheckAmountMessageError
-              }
-              value={typedAmountValue}
-              onChange={onUserChangeAmountValue}
-              onBlur={onBlurAmountValue}
-              tokenSelectorTriggerProps={{
-                selectedTokenImageUri: tokenImageUri,
-                selectedTokenImageLoading: tokenImageLoading,
-                selectedTokenSymbol: tokenSymbol,
-                selectedNetworkImageUri: networkLogoURI,
-                ...tokenSelectorTriggerProps,
-                disabled:
-                  amountInputDisabled || tokenSelectorTriggerProps?.disabled,
-              }}
-              balanceProps={{
-                value: balance,
-                onPress: onMax,
-                // During a protocol switch the on-screen balance still belongs
-                // to the previous protocol/network — show the built-in balance
-                // skeleton instead of a stale value that jumps on load.
-                loading:
-                  Boolean(balanceLoading) ||
-                  Boolean(isStakeAssetLoading) ||
-                  (Boolean(footerActionOverride?.loading) && !offerSwitch),
-              }}
-              inputProps={{
-                placeholder: '0',
-                autoFocus: !amountInputDisabled,
-              }}
-              valueProps={{
-                value: currentValue,
-                currency: currencySymbol,
-              }}
-              enableMaxAmount
-              usePercentageKeyboardAccessory
-              onAmountFocusChange={onAmountFocusChange}
-              onSelectPercentageStage={onSelectPercentageStage}
-              bottomContent={amountBoxBottom}
-              boxTestID={amountBoxTestID}
-              onRefreshBalance={onRefreshBalance}
-            />
-            {amountInputDisabled ? (
-              <Stack position="absolute" w="100%" h="100%" zIndex={1} />
-            ) : null}
-          </Stack>
-          {showInlineCheckAmountError || showInlineBalanceError ? (
-            <SizableText px="$3.5" size="$bodyMd" color="$textCritical">
+          {isInAppKeypad ? (
+            <AmountRejectShake trigger={amountRejectTick}>
+              {amountBox}
+            </AmountRejectShake>
+          ) : (
+            amountBox
+          )}
+          {showInlineCheckAmountError ||
+          showInlineBalanceError ||
+          showInlinePrecisionError ? (
+            <SizableText
+              testID="earn-inline-amount-error"
+              px="$3.5"
+              size="$bodyMd"
+              color="$textCritical"
+            >
               {amountErrorText}
             </SizableText>
           ) : null}
@@ -5964,8 +6381,13 @@ export function UniversalStake({
         ) : null}
         {!currentHandoffCheckFailure &&
         (isAmountPrecisionInvalid || isCheckAmountMessageError) &&
+        !showInlinePrecisionError &&
         !showInlineCheckAmountError &&
         !isDuplicateBalanceCheckError &&
+        // The line under the box says the balance is short; the server's
+        // word on the same amount ("Deposit balance insufficient") would
+        // say it twice
+        !(showInlineBalanceError && !isAmountPrecisionInvalid) &&
         !(isPendleLikeLayout && showReceiveInput) ? (
           <Notice
             type="critical"
@@ -6048,6 +6470,9 @@ export function UniversalStake({
       (!protocolSwitchConfig || summaryCardHasBodyContent) ? (
         <YStack
           p="$3.5"
+          // Its rule takes its own width off the sides, so the rows inside
+          // stand on the form's line: the amount box's 14 px inset
+          px={14 - StyleSheet.hairlineWidth}
           // The larger top padding exists to breathe above the summary heading
           // (est. rewards / APY / validator). When the card only holds the
           // trade-or-buy row (trending entry), keep the padding symmetric.
@@ -6178,6 +6603,22 @@ export function UniversalStake({
                       gap="$2.5"
                     >
                       {accordionContent}
+                      {Number(amountValue) > 0 &&
+                      !isPendleLikeLayout &&
+                      estimateFeeResp ? (
+                        <EstimateNetworkFee
+                          isVisible
+                          estimateFeeResp={estimateFeeResp}
+                          value={feeStandIn}
+                          isSponsored={feeRowState === 'sponsored'}
+                          onPress={() => {
+                            showEstimateGasAlert({
+                              daysConsumed: daysSpent,
+                              estFiatValue: estimateFeeResp.feeFiatValue,
+                            });
+                          }}
+                        />
+                      ) : null}
                     </Accordion.Content>
                   </Accordion.HeightAnimator>
                 </Accordion.Item>
@@ -6210,21 +6651,48 @@ export function UniversalStake({
           })}
         />
       ) : null}
-      {platformEnv.isDesktop && isInModalContext ? null : nativeFeeTopUp}
+      {stakePresentation.transactionLayout !== 'market' &&
+      isCompact &&
+      !hidesDetailsForKeyboard ? (
+        <EarnFormSummaryPart part="details">{formSummary}</EarnFormSummaryPart>
+      ) : null}
       {beforeFooter}
       {isInModalContext ? (
         <EarnFormFooter
           isInModalContext
-          extraContent={platformEnv.isDesktop ? nativeFeeTopUp : undefined}
-          progress={isShowStakeProgress ? stakeProgress : null}
-          confirmText={effectiveOnConfirmText}
-          confirmButtonProps={{
-            onPress: effectiveConfirmOnPress,
-            loading: effectiveConfirmLoading,
-            disabled: effectiveConfirmDisabled,
-          }}
+          secondaryAction={
+            waysButton ? getEarnWaysSecondaryAction(ways) : undefined
+          }
+          extraContent={
+            footFeeRow || showsWaysRow ? (
+              <YStack>
+                {footFeeRow ? (
+                  // In line with the rows over it and the words in the amount
+                  // box (their 14 px inset), as every Earn form's fee row
+                  <EarnFormFold shows={showsFootFee}>
+                    <YStack px={isActionInline ? '$3.5' : EARN_FOOT_ROW_INSET}>
+                      {footFeeRow}
+                    </YStack>
+                  </EarnFormFold>
+                ) : null}
+                {showsWaysRow ? (
+                  <EarnWaysRow
+                    ways={ways}
+                    pt={footFeeRow && showsFootFee ? '$4' : undefined}
+                    pb={isActionInline ? '$3' : undefined}
+                    px={isActionInline ? undefined : '$5'}
+                  />
+                ) : null}
+              </YStack>
+            ) : undefined
+          }
+          // While the ways have the button it runs a way, not these steps
+          progress={isShowStakeProgress && !waysButton ? stakeProgress : null}
+          confirmText={confirmText}
+          confirmButtonProps={confirmButtonProps}
+          keypadZone={keypadZone}
           keyboardStage={
-            platformEnv.isNativeIOSPhone ? null : (
+            isInAppKeypad || platformEnv.isNativeIOSPhone ? null : (
               <PercentageStageOnKeyboard
                 isAmountFocused={isAmountFocused && !amountInputDisabled}
                 onSelectPercentageStage={
@@ -6252,9 +6720,6 @@ export function UniversalStake({
           ) : null}
         </>
       )}
-      {stakePresentation.transactionLayout !== 'market' && isCompact ? (
-        <EarnFormSummaryPart part="details">{formSummary}</EarnFormSummaryPart>
-      ) : null}
     </StakingFormWrapper>
   );
 }

@@ -81,7 +81,7 @@ jest.mock('@onekeyhq/components', () => {
 });
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isDesktop: true, isNative: false, isRuntimeBrowser: true },
+  default: { isNative: false, isRuntimeBrowser: true },
 }));
 jest.mock('@onekeyhq/shared/src/utils/openUrlUtils', () => ({
   openUrlExternal: (url: string) => {
@@ -114,7 +114,6 @@ beforeEach(() => {
   mockDialogShow.mockClear();
   mockOpenUrl.mockClear();
   mockSetAccepted.mockClear();
-  platformEnv.isDesktop = true;
   platformEnv.isNative = false;
 });
 
@@ -177,8 +176,7 @@ it('records consent only after desktop confirmation', async () => {
   expect(mockSetAccepted).toHaveBeenCalledWith(true);
 });
 
-it('preserves checkbox click behavior outside desktop', async () => {
-  platformEnv.isDesktop = false;
+it('preserves checkbox click behavior on native', async () => {
   platformEnv.isNative = true;
   void showEarnRiskWarningDialog({
     provider: 'test',

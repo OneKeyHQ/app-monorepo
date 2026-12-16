@@ -10,8 +10,10 @@ function commentFields() {
               databaseId
               body
               author {
+                __typename
                 login
               }
+              authorAssociation
               createdAt`;
 }
 

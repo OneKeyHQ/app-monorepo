@@ -14,6 +14,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
+// oxlint-disable-next-line no-restricted-imports -- Test creates isolated Jotai atoms for store fixtures.
 import { atom, getDefaultStore } from 'jotai';
 
 jest.mock('react-native', () => ({
@@ -399,8 +400,8 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IPerpsRecallProgress } from '@onekeyhq/shared/src/referralCode/recall';
 
 import {
-  PerpsActivityCenterContent,
   PerpsActivityCenterAction,
+  PerpsActivityCenterContent,
 } from '../../views/Perp/components/PerpsActivityCenterAction';
 import { PerpsRecallBanner } from '../../views/Perp/components/PerpsRecallBanner';
 import {

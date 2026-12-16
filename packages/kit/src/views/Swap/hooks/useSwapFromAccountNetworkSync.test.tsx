@@ -21,6 +21,12 @@ let mockNetworkId = 'evm--1';
 let mockFocusListener: (focused: boolean, hiddenByModal: boolean) => void;
 const mockUpdateNetwork = jest.fn<Promise<void>, [INetworkUpdate]>();
 const mockSetSettings = jest.fn();
+const mockSetRecipientEnabled = (value: boolean) => {
+  mockSetSettings((prev: { swapToAnotherAccountSwitchOn: boolean }) => ({
+    ...prev,
+    swapToAnotherAccountSwitchOn: value,
+  }));
+};
 const mockSetRecipient = jest.fn();
 let mockResetRecipient = false;
 let mockAccount: IAccountSelectorActiveAccountInfo;
@@ -63,6 +69,7 @@ jest.mock('../../../states/jotai/contexts/swap/atoms', () => ({
   useSwapFromTokenAmountAtom: () => [{ value: '', isInput: false }],
   useSwapToTokenAmountAtom: () => [{ value: '', isInput: false }],
   useSwapSelectedTokensColdStartContextAtom: () => [mockContext],
+  useSwapToAnotherAccountSwitch: () => [false, mockSetRecipientEnabled],
   useSwapToAnotherAccountAddressAtom: () => [{}, mockSetRecipient],
   useSwapProviderSupportReceiveAddressAtom: () => [true],
 }));

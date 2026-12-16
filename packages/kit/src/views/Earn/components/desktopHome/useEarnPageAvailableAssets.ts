@@ -1,20 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 
-import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
-import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import {
   useEarnActions,
   useEarnAssetRequestsAtom,
   useEarnAtom,
-  useEarnLoadingStatesAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/earn';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IEarnAvailableAsset } from '@onekeyhq/shared/types/earn';
 import { EAvailableAssetsTypeEnum } from '@onekeyhq/shared/types/earn';
 
 import { mergeSimpleEarnWithStakingAssets } from '../../utils/availableAssetsUtils';
 
 import { useContentStable } from './useContentStable';
+import { useDesktopCatalog } from './useDesktopCatalog';
 
 type IEarnCatalogState = 'loading' | 'unavailable' | 'ready';
 export type IEarnTableCatalogStates = Record<
@@ -41,15 +38,15 @@ const LIST_TYPES = [
 
 const STABLE_TYPE = EAvailableAssetsTypeEnum.StableCoins;
 
-export function useDesktopStableAssetList() {
+export function useDesktopStableAssetList({ enabled = true } = {}) {
   const actions = useEarnActions();
   const [{ availableAssetsByType, isMounted }] = useEarnAtom();
   const [requests] = useEarnAssetRequestsAtom();
   useEffect(() => {
-    if (isMounted) {
+    if (enabled && isMounted) {
       void actions.current.readDesktopAssetCategory(STABLE_TYPE, 'initial');
     }
-  }, [actions, isMounted]);
+  }, [actions, enabled, isMounted]);
   const retryStableList = useCallback(async () => {
     await actions.current.readDesktopAssetCategory(STABLE_TYPE, 'retry');
   }, [actions]);
@@ -60,24 +57,10 @@ export function useDesktopStableAssetList() {
   };
 }
 
-function useLegacyStableAssetList() {
-  const { result: assets, run } = usePromiseResult(
-    () =>
-      backgroundApiProxy.serviceStaking.getAvailableAssets({
-        type: STABLE_TYPE,
-      }),
-    [],
-    { undefinedResultIfError: true },
-  );
-  return { assets, hasStableListError: false, retryStableList: run };
-}
-
-const useStableAssets = platformEnv.isDesktop
-  ? useDesktopStableAssetList
-  : useLegacyStableAssetList;
-
-export function useEarnStableAssetList() {
-  const { assets, hasStableListError, retryStableList } = useStableAssets();
+/** The stablecoin list, read once the Earn store is in (every platform) */
+export function useEarnStableAssetList({ enabled = true } = {}) {
+  const { assets, hasStableListError, retryStableList } =
+    useDesktopStableAssetList({ enabled });
   const stableSymbols = useMemo(
     () => new Set((assets ?? []).map((asset) => asset.symbol.toUpperCase())),
     [assets],
@@ -97,17 +80,27 @@ export function useEarnStableAssetList() {
  * the lists itself
  */
 export function useEarnPageAvailableAssets({
-  isHome = false,
   enabled = true,
+  desktopCatalog = false,
 } = {}) {
+  const catalog = useDesktopCatalog({ enabled: enabled && desktopCatalog });
+  const projected = useMemo(
+    () => ({
+      trendingAssets: catalog.rows
+        .filter((row) => row.item.productType === 'flexible')
+        .map((row) => row.asset),
+      fixedRateAssets: catalog.rows
+        .filter((row) => row.item.productType === 'fixed')
+        .map((row) => row.asset),
+    }),
+    [catalog.rows],
+  );
   const actions = useEarnActions();
   const [{ availableAssetsByType: atomAssetsByType, isMounted }] =
     useEarnAtom();
   const availableAssetsByType = useContentStable(
     atomAssetsByType ?? EMPTY_ASSETS_BY_TYPE,
   );
-  const [loadingStates] = useEarnLoadingStatesAtom();
-
   const [requests] = useEarnAssetRequestsAtom();
   const retryAssets = useCallback(async () => {
     await Promise.all(
@@ -116,44 +109,14 @@ export function useEarnPageAvailableAssets({
       ),
     );
   }, [actions]);
-  const askedRef = useRef(false);
+  // Read once the store is in: a list answered before it would be dropped
+  // and wait for good
   useEffect(() => {
-    if (platformEnv.isDesktop) {
-      if (enabled && isMounted) {
-        LIST_TYPES.forEach((type) => {
-          void actions.current.readDesktopAssetCategory(type, 'initial');
-        });
-      }
-      return;
-    }
-    if (isHome || askedRef.current) {
-      return;
-    }
-    askedRef.current = true;
+    if (desktopCatalog || !enabled || !isMounted) return;
     LIST_TYPES.forEach((type) => {
-      if (
-        availableAssetsByType[type] ||
-        loadingStates[`availableAssets-${type}`]
-      ) {
-        return;
-      }
-      actions.current.setLoadingState(`availableAssets-${type}`, true);
-      void backgroundApiProxy.serviceStaking
-        .getAvailableAssets({ type })
-        .catch(() => [] as IEarnAvailableAsset[])
-        .then((assets) => {
-          actions.current.updateAvailableAssetsByType(type, assets);
-          actions.current.setLoadingState(`availableAssets-${type}`, false);
-        });
+      void actions.current.readDesktopAssetCategory(type, 'initial');
     });
-  }, [
-    actions,
-    availableAssetsByType,
-    enabled,
-    isHome,
-    isMounted,
-    loadingStates,
-  ]);
+  }, [actions, desktopCatalog, enabled, isMounted]);
 
   const trendingAssets = useMemo(
     () =>
@@ -168,29 +131,20 @@ export function useEarnPageAvailableAssets({
     availableAssetsByType[EAvailableAssetsTypeEnum.FixedRate] ?? EMPTY_ASSETS;
   // A list not yet in counts as loading, so nothing reads it as empty
   const isWaiting = (type: EAvailableAssetsTypeEnum) =>
-    platformEnv.isDesktop
-      ? availableAssetsByType[type] === undefined && !requests[type]?.failed
-      : Boolean(loadingStates[`availableAssets-${type}`]) ||
-        !availableAssetsByType[type];
+    availableAssetsByType[type] === undefined && !requests[type]?.failed;
   const trendingLoading =
     isWaiting(EAvailableAssetsTypeEnum.SimpleEarn) ||
-    (Boolean(platformEnv.isDesktop) &&
-      isWaiting(EAvailableAssetsTypeEnum.Staking));
+    isWaiting(EAvailableAssetsTypeEnum.Staking);
   const fixedRateLoading = isWaiting(EAvailableAssetsTypeEnum.FixedRate);
-  const hasAssetError =
-    Boolean(platformEnv.isDesktop) &&
-    LIST_TYPES.some((type) => requests[type]?.failed);
+  const hasAssetError = LIST_TYPES.some((type) => requests[type]?.failed);
   const isMissing = (type: EAvailableAssetsTypeEnum) =>
     Boolean(
       requests[type]?.failed && availableAssetsByType[type] === undefined,
     );
   const missingTrending =
-    Boolean(platformEnv.isDesktop) &&
-    (isMissing(EAvailableAssetsTypeEnum.SimpleEarn) ||
-      isMissing(EAvailableAssetsTypeEnum.Staking));
-  const missingFixed =
-    Boolean(platformEnv.isDesktop) &&
-    isMissing(EAvailableAssetsTypeEnum.FixedRate);
+    isMissing(EAvailableAssetsTypeEnum.SimpleEarn) ||
+    isMissing(EAvailableAssetsTypeEnum.Staking);
+  const missingFixed = isMissing(EAvailableAssetsTypeEnum.FixedRate);
   const hasMissingAssetError = missingTrending || missingFixed;
   const isRetryingAssets =
     hasAssetError &&
@@ -199,9 +153,6 @@ export function useEarnPageAvailableAssets({
     );
   const tableStates = useMemo<IEarnTableCatalogStates>(() => {
     const trending = getCatalogState(trendingLoading, missingTrending);
-    if (!platformEnv.isDesktop) {
-      return { all: trending, trending, fixedIncome: trending };
-    }
     return {
       all: getCatalogState(
         trendingLoading || fixedRateLoading,
@@ -211,7 +162,26 @@ export function useEarnPageAvailableAssets({
       fixedIncome: getCatalogState(fixedRateLoading, missingFixed),
     };
   }, [fixedRateLoading, missingFixed, missingTrending, trendingLoading]);
+  if (desktopCatalog) {
+    const state = getCatalogState(
+      catalog.isLoading && !catalog.rows.length,
+      catalog.failed,
+    );
+    return {
+      ...projected,
+      catalogRows: catalog.rows,
+      isAssetsLoading: state === 'loading',
+      trendingLoading: state === 'loading',
+      fixedRateLoading: state === 'loading',
+      hasAssetError: catalog.failed,
+      hasMissingAssetError: catalog.failed,
+      isRetryingAssets: catalog.failed && catalog.isLoading,
+      tableStates: { all: state, trending: state, fixedIncome: state },
+      retryAssets: catalog.retry,
+    };
+  }
   return {
+    catalogRows: undefined,
     trendingAssets,
     fixedRateAssets,
     isAssetsLoading: LIST_TYPES.some(isWaiting),

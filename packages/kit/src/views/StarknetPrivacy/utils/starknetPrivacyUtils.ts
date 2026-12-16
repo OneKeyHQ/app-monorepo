@@ -12,7 +12,10 @@ import {
   type IStrk20AccountPrivacyState,
   type IStrk20PrivateBalances,
 } from '@onekeyhq/shared/types/starknetPrivacy';
-import type { IDecodedTxExtraInfo } from '@onekeyhq/shared/types/tx';
+import type {
+  IDecodedTx,
+  IDecodedTxExtraInfo,
+} from '@onekeyhq/shared/types/tx';
 
 import type { IntlShape } from 'react-intl';
 
@@ -83,6 +86,23 @@ export function getStarknetPrivacyAmountError({
  * confirm screen's only source of display data for the block; the encodedTx
  * carries the build-time payload (proof, proofFacts, ...), not this.
  */
+// A private transfer's two ends as the wallet reads it with the account's keys: the transfer's own, then its action's,
+// then the signer that sent it. Never the public signer that carried a receipt in its place.
+export function getStarknetPrivateTransferEnds(
+  decodedTx: IDecodedTx | undefined,
+) {
+  const transfer = decodedTx?.actions[0]?.assetTransfer;
+  const send = transfer?.sends?.[0];
+  const receive = transfer?.receives?.[0];
+  const primary = send ?? receive;
+  return {
+    primary,
+    isReceive: !send && Boolean(receive),
+    from: primary?.from ?? transfer?.from ?? decodedTx?.signer,
+    to: primary?.to ?? transfer?.to,
+  };
+}
+
 export function readStarknetPrivacyBlock(
   extraInfo: IDecodedTxExtraInfo | null | undefined,
 ): IDecodedTxPrivacyStarknet | undefined {

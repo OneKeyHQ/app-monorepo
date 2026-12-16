@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 
 import { spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
@@ -43,6 +43,10 @@ const mockApplyPatches = jest.fn((patches: readonly RowPatch[]) => {
   if (!mockSnapshot) return;
   mockSnapshot = applyRowPatches(mockSnapshot, patches);
 });
+const mockSetActionAnchorState = jest.fn();
+let mockSwapState: { disabled: boolean; disabledReason?: string } = {
+  disabled: false,
+};
 let mockHomeFiatMap: Record<string, ITokenFiat | undefined> = {};
 let mockCurrencyId = 'usd';
 const mockCurrencyMap = { usd: { unit: '$' }, eur: { unit: '€' } };
@@ -123,12 +127,17 @@ jest.mock('@onekeyfe/react-native-native-list', () => {
           listSidecar?: ReactNode;
           listExpandedContent?: ReactNode;
           listStructureToggle?: ReactNode;
-          onRowAction: (event: { actionKey: string; rowKey: string }) => void;
+          onRowAction: (event: {
+            actionKey: string;
+            rowKey: string;
+            anchor?: Record<string, unknown>;
+          }) => void;
         },
         ref,
       ) => {
         React.useImperativeHandle(ref, () => ({
           applyPatches: mockApplyPatches,
+          setActionAnchorState: mockSetActionAnchorState,
         }));
         mockSnapshotProps.push(snapshot);
         mockListSidecar = listSidecar;
@@ -167,6 +176,29 @@ jest.mock('@onekeyfe/react-native-native-list', () => {
                     'swap',
                   )
                 : null,
+              row.type === 'dataRow' &&
+                row.trailing?.[0]?.kind === 'button' &&
+                row.trailing[0].hoverActionKey
+                ? React.createElement(
+                    'button',
+                    {
+                      'data-testid': `swap-hover-${row.key}`,
+                      onClick: () =>
+                        onRowAction({
+                          actionKey: 'swap-disabled-reason',
+                          rowKey: row.key,
+                          anchor: {
+                            token: 'anchor-1',
+                            windowRect: { x: 10, y: 20, width: 60, height: 28 },
+                            source: 'trailingAccessory',
+                            generation: 1,
+                            layoutDirection: 'ltr',
+                          },
+                        }),
+                    },
+                    'swap hover',
+                  )
+                : null,
             ),
           ),
         );
@@ -180,8 +212,20 @@ jest.mock('@onekeyhq/components', () => {
   const Container = ({ children }: { children?: ReactNode }) =>
     React.createElement('div', null, children);
   return {
+    LazyTooltip: ({ renderContent }: { renderContent: ReactNode }) =>
+      React.createElement(
+        'div',
+        { 'data-testid': 'row-tooltip' },
+        renderContent,
+      ),
     SizableText: Container,
-    Stack: Container,
+    Stack: ({
+      children,
+      ref,
+    }: {
+      children?: ReactNode;
+      ref?: Ref<HTMLDivElement>;
+    }) => React.createElement('div', { ref }, children),
     useMedia: () => ({ gtMd: mockGtMd }),
     useTheme: () => ({
       ...mockComponentTheme,
@@ -248,13 +292,14 @@ jest.mock('./TokenActionsView', () => ({
     token: IAccountToken;
     nativeActionState?: (state: {
       disabled: boolean;
+      disabledReason?: string;
       onPress: () => void;
     }) => void;
   }) {
     const React = jest.requireActual<typeof import('react')>('react');
     React.useEffect(() => {
       nativeActionState?.({
-        disabled: false,
+        ...mockSwapState,
         onPress: () => {
           mockSwap(token.$key);
         },
@@ -287,6 +332,7 @@ const arbToken: IAccountToken = {
   address: '0xarb',
 };
 
+// Validates as a development build does; returns what a production build keeps.
 function validateInstalledSnapshot(snapshot: NativeListSnapshot) {
   const validatorUrl = pathToFileURL(
     join(
@@ -302,13 +348,14 @@ function validateInstalledSnapshot(snapshot: NativeListSnapshot) {
     [
       '--input-type=module',
       '-e',
-      'import { readFileSync } from "node:fs"; globalThis.__DEV__ = true; const { validateSnapshot } = await import(process.argv[1]); validateSnapshot(JSON.parse(readFileSync(0, "utf8")));',
+      'import { readFileSync } from "node:fs"; const { validateSnapshot } = await import(process.argv[1]); const snapshot = JSON.parse(readFileSync(0, "utf8")); globalThis.__DEV__ = true; validateSnapshot(snapshot); globalThis.__DEV__ = false; process.stdout.write(JSON.stringify(validateSnapshot(snapshot)));',
       validatorUrl,
     ],
     { input: JSON.stringify(snapshot), encoding: 'utf8' },
   );
   expect(result.stderr).toBe('');
   expect(result.status).toBe(0);
+  return JSON.parse(result.stdout) as NativeListSnapshot;
 }
 
 it('keeps the passive Web balance badge safe through normalization and row reuse', () => {
@@ -1177,6 +1224,89 @@ it('publishes Home cell values into separate table columns and routes the Swap a
   }
 });
 
+function renderHomeSwapRow() {
+  return render(
+    <NativeTokenSelectorList
+      rows={[ethToken]}
+      networkId="evm--1"
+      ownerKey="owner-A"
+      crossNetworkGroupingActive={false}
+      zeroFillMissingFiat={false}
+      showProcessingState={false}
+      isSearching={false}
+      currentNetworkName="Ethereum"
+      empty={<div />}
+      homeCellSeam
+      tableLayout
+      withPrice
+      withSwapAction
+    />,
+  );
+}
+
+it.each([
+  { isNative: false, hoverActionKey: 'swap-disabled-reason' },
+  { isNative: true, hoverActionKey: undefined },
+])(
+  'anchors the reason a Swap button is disabled for hover only (native: $isNative)',
+  ({ isNative, hoverActionKey }) => {
+    const wasNative = platformEnv.isNative;
+    platformEnv.isNative = isNative;
+    mockSwapState = { disabled: true, disabledReason: 'No Swap on Algorand' };
+    mockSwap.mockClear();
+    mockSetActionAnchorState.mockClear();
+    try {
+      const { getByTestId, queryByTestId } = renderHomeSwapRow();
+      const snapshot = getMockSnapshot();
+      const first = snapshot?.rows[0];
+      const button = first?.type === 'dataRow' ? first.trailing?.[0] : null;
+      expect(button).toMatchObject({ kind: 'button', disabled: true });
+      expect(button?.kind === 'button' ? button.hoverActionKey : null).toBe(
+        hoverActionKey,
+      );
+      if (snapshot) {
+        const shipped = validateInstalledSnapshot(snapshot).rows[0];
+        const shippedButton =
+          shipped?.type === 'dataRow' ? shipped.trailing?.[0] : null;
+        expect(
+          shippedButton?.kind === 'button'
+            ? shippedButton.hoverActionKey
+            : null,
+        ).toBe(hoverActionKey);
+      }
+
+      fireEvent.click(getByTestId(`swap-${ethToken.$key}`));
+      expect(mockSwap).not.toHaveBeenCalled();
+      expect(queryByTestId('row-tooltip')).toBeNull();
+      const hover = queryByTestId(`swap-hover-${ethToken.$key}`);
+      expect(Boolean(hover)).toBe(!isNative);
+      if (hover) {
+        fireEvent.click(hover);
+        expect(getByTestId('row-tooltip').textContent).toBe(
+          'No Swap on Algorand',
+        );
+        expect(mockSetActionAnchorState).toHaveBeenCalledWith({
+          token: 'anchor-1',
+          open: true,
+        });
+      }
+    } finally {
+      mockSwapState = { disabled: false };
+      platformEnv.isNative = wasNative;
+    }
+  },
+);
+
+it('leaves an enabled Swap button without a hover anchor', () => {
+  renderHomeSwapRow();
+  const first = getMockSnapshot()?.rows[0];
+  const button = first?.type === 'dataRow' ? first.trailing?.[0] : null;
+  expect(button).toMatchObject({ kind: 'button', disabled: false });
+  expect(button?.kind === 'button' ? button.hoverActionKey : null).toBe(
+    undefined,
+  );
+});
+
 it('ends the wide Web Home row on the holdings, value first', () => {
   mockHomeFiatMap = {
     [ethToken.$key]: {
@@ -1652,6 +1782,62 @@ it('invalidates selector rows for owner, presentation, and processing changes', 
     mockCurrencyId = 'usd';
     mockIntl = { formatMessage: ({ id }: { id: string }) => id };
     mockTheme = { ...mockTheme, background: '#FFFFFF' };
+  }
+});
+
+it('lays the processing spinner beside the balance instead of stacking it (OK-68429)', () => {
+  const fiat = {
+    [ethToken.$key]: {
+      balanceParsed: '1',
+      fiatValue: '1',
+      currency: 'usd',
+    } as ITokenFiat,
+  };
+  const props = {
+    rows: [ethToken, arbToken],
+    networkId: 'evm--1',
+    crossNetworkGroupingActive: false,
+    zeroFillMissingFiat: true,
+    showProcessingState: true,
+    isTokenSelector: true,
+    isSearching: false,
+    currentNetworkName: 'Ethereum',
+    empty: <div />,
+    tokenListMap: fiat,
+  };
+  mockProcessingTokenState = { isProcessing: true, token: ethToken };
+  try {
+    const { rerender } = render(<NativeTokenSelectorList {...props} />);
+    validateInstalledSnapshot(mockSnapshot!);
+    const processing = mockSnapshot?.rows.find(
+      (row) => row.key === ethToken.$key,
+    );
+    expect(processing?.type).toBe('identity');
+    if (processing?.type === 'identity') {
+      expect(processing.trailing?.map((item) => item.kind)).toEqual([
+        'valuePair',
+        'spinner',
+      ]);
+      // The two-line balance already fills the row, so a stacked spinner
+      // lands on the fiat line.
+      expect(processing.style?.trailingDirection).toBe('horizontal');
+    }
+    const other = mockSnapshot?.rows.find((row) => row.key === arbToken.$key);
+    expect(other?.type).toBe('identity');
+    if (other?.type === 'identity') {
+      expect(other.style?.trailingDirection).toBeUndefined();
+    }
+
+    mockProcessingTokenState = { isProcessing: false, token: null };
+    rerender(<NativeTokenSelectorList {...props} />);
+    const idle = mockSnapshot?.rows.find((row) => row.key === ethToken.$key);
+    expect(idle?.type).toBe('identity');
+    if (idle?.type === 'identity') {
+      expect(idle.trailing?.map((item) => item.kind)).toEqual(['valuePair']);
+      expect(idle.style?.trailingDirection).toBeUndefined();
+    }
+  } finally {
+    mockProcessingTokenState = { isProcessing: false, token: null };
   }
 });
 

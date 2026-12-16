@@ -1,4 +1,4 @@
-import type { ReactNode, SetStateAction } from 'react';
+import type { ReactElement, ReactNode, SetStateAction } from 'react';
 import {
   useCallback,
   useContext,
@@ -16,11 +16,15 @@ import { useIntl } from 'react-intl';
 import {
   HeightTransition,
   Notice,
+  NumberSizeableText,
   SizableText,
+  Stack,
   Toast,
   YStack,
   useDeepCompareEffect,
+  useIsKeyboardShown,
 } from '@onekeyhq/components';
+import type { IKeyOfIcons } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import type { IAmountInputFormItemProps } from '@onekeyhq/kit/src/components/AmountInput';
 import { PercentageStageOnKeyboard } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard';
@@ -38,7 +42,7 @@ import {
 import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
 import type { IOneKeyError } from '@onekeyhq/shared/src/errors/types/errorTypes';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
@@ -49,11 +53,16 @@ import type {
   IStakeTransactionConfirmation,
 } from '@onekeyhq/shared/types/staking';
 import type { IFetchQuoteResult } from '@onekeyhq/shared/types/swap/types';
+import type { IToken } from '@onekeyhq/shared/types/token';
 import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
 
 import { EarnLendingSummary } from '../../../Borrow/components/ManagePosition/modules/InfoDisplaySection/EarnLendingSummary';
-import { useBorrowMarketLabel } from '../../../Borrow/hooks/useBorrowMarketLabel';
-import { EarnFormFooter } from '../../../Staking/components/EarnFormFooter';
+import {
+  EARN_FOOT_ROW_INSET,
+  EarnFormActionPlacementContext,
+  EarnFormFooter,
+  useIsEarnActionInline,
+} from '../../../Staking/components/EarnFormFooter';
 import { EarnText } from '../../../Staking/components/ProtocolDetails/EarnText';
 import { usePendleTransactionDetails } from '../../../Staking/components/ProtocolDetails/PendleSharedComponents';
 import {
@@ -62,6 +71,7 @@ import {
 } from '../../../Staking/components/StakeProgress';
 import {
   StakingAmountInput,
+  useEarnAmountBoxCarry,
   useOnBlurAmountValue,
 } from '../../../Staking/components/StakingAmountInput';
 import { StakingAmountResultLine } from '../../../Staking/components/StakingAmountResultLine';
@@ -69,11 +79,11 @@ import StakingFormWrapper from '../../../Staking/components/StakingFormWrapper';
 import {
   EARN_BUTTON_LOOK_TRANSITION,
   EarnFormCompactContext,
+  EarnFormFold,
   EarnFormOffersInlineContext,
   EarnFormRow,
   EarnFormSummary,
   EarnFormSummaryPart,
-  EarnFormSwitchingContext,
   buildOutcomeValueFromText,
   buildRewardNoteRows,
   buildRewardsOutcome,
@@ -88,6 +98,28 @@ import {
 } from '../../../Staking/utils/utils';
 import { useEarnDesktopHomeCopy } from '../../components/desktopHome/earnDesktopHomeCopy';
 import { buildKeyboardPressProps } from '../../components/desktopHome/earnDesktopPressable';
+import {
+  EarnFeeShortReason,
+  EarnWaysFundingValue,
+  EarnWaysRow,
+  buildEarnBalanceNeed,
+  buildEarnTransferNeed,
+  formatEarnWayAmount,
+  getEarnWaysSecondaryAction,
+  isEarnTransferSent,
+  resolveEarnFeeRowState,
+  shouldEstimateEarnFee,
+  showsEarnFeeRow,
+  useEarnFeeShortReason,
+  useEarnFeeShortfall,
+  useEarnWays,
+} from '../../components/EarnWaysRow';
+import { useEarnWaysNeed } from '../../components/EarnWaysRow/useEarnWaysNeed';
+import { useIsEarnPhoneSheet } from '../../earnPhoneRollout';
+import {
+  isEarnDesktopDesignPlatform,
+  useIsEarnDesktopDesign,
+} from '../../hooks/useEarnLayout';
 import { normalizeTaskAccountAddress } from '../../tasks/taskAddress';
 
 import {
@@ -96,33 +128,37 @@ import {
   keepFirstFrame,
   readFirstFrame,
 } from './earnFirstFrameCache';
+import { useReportEarnFormRunning } from './earnFormRunning';
 import {
+  EarnFundingUnavailableError,
   getEarnFunding,
+  isEarnFundingActive,
   refreshEarnFunding,
   releaseEarnFunding,
   reserveEarnFunding,
   useEarnFunding,
 } from './earnFundingRegistry';
+import { usePublishEarnOfferPreview } from './EarnOfferPreview';
 import {
   EARN_ROUTER_SWAP_IDLE,
   buildEarnSwapToken,
+  canVerifyEarnSwapOutput,
   earnRouterSwapReducer,
+  getEarnBridgeStepAmount,
   getEarnSwapDepositAmount,
+  getEarnSwapFee,
   getEarnSwapPayMax,
   keepPendleMarketRows,
 } from './earnRouter.utils';
-import {
-  type IPickedPayOwner,
-  showUnquantifiedSwap,
-} from './EarnRouterPayWith';
+import { type IPickedPayOwner } from './EarnRouterPayWith';
 import {
   EarnSwapError,
   confirmEarnSwap,
   fetchEarnSwapQuote,
   finishUnquantifiedEarnSwap,
   prepareEarnSwap,
-  readDeliveredSwapAmount,
   readEarnSwapBalance,
+  readEarnSwapCredit,
   reconcileEarnSwapFunding,
   waitForEarnSwap,
   waitForEarnSwapBalance,
@@ -132,6 +168,7 @@ import {
   persistEarnSwapHistory,
 } from './earnRouterSwapHistory';
 import { readEarnSwapAccountAddress } from './earnSwapAccountAddress';
+import { sendEarnTransfer } from './earnTransferSend';
 
 import type {
   IEarnRouterPayToken,
@@ -144,6 +181,7 @@ import type {
 } from './earnRouterSwap';
 import type { IEarnOutcome } from '../../../Staking/components/UniversalStake/EarnFormSummary';
 import type { IManagePositionFooterAction } from '../../../Staking/pages/ManagePosition/components/ManagePositionContent';
+import type { IEarnWaysSendTransfer } from '../../components/EarnWaysRow';
 
 // The result line rounds down for display, unless this would hide a positive amount.
 const DISPLAY_DECIMALS = 6;
@@ -156,7 +194,8 @@ const SUMMARY_DEBOUNCE_MS = 350;
 const DEPOSIT_LINE_MS = 200;
 // Typing settles before the swap service is asked
 const QUOTE_DEBOUNCE_MS = 500;
-const DESKTOP_QUOTE_FRESHNESS_MS = 15_000;
+// A shown quote goes stale after this long, or sooner if the quote says so
+const QUOTE_FRESHNESS_MS = 15_000;
 // How long after the box moved off an amount its figures can be taken back
 const TAKE_BACK_MS = 3000;
 
@@ -537,14 +576,13 @@ type IQuoteState = {
   reason?: IEarnSwapReason;
 };
 
-function getDesktopQuoteDeadline(quote: IFetchQuoteResult) {
-  if (!platformEnv.isDesktop) return undefined;
+function getQuoteDeadline(quote: IFetchQuoteResult) {
   const seconds = quote.expiredTime;
-  let duration = DESKTOP_QUOTE_FRESHNESS_MS;
+  let duration = QUOTE_FRESHNESS_MS;
   if (seconds !== undefined) {
     duration =
       Number.isFinite(seconds) && seconds > 0
-        ? Math.min(seconds * 1000, DESKTOP_QUOTE_FRESHNESS_MS)
+        ? Math.min(seconds * 1000, QUOTE_FRESHNESS_MS)
         : 0;
   }
   return Date.now() + duration;
@@ -555,9 +593,10 @@ const NO_QUOTE: IQuoteState = { amount: '', isLoading: false };
 const SWAP_ERROR_MESSAGE: Record<IEarnSwapReason, ETranslations | undefined> = {
   noRoute: ETranslations.swap_page_alert_no_provider_supports_trade,
   unsupported: ETranslations.swap_page_alert_no_provider_supports_trade,
+  expired: ETranslations.global_try_again,
   failed: ETranslations.swap_page_toast_swap_failed,
   cancelled: undefined,
-  unknown: ETranslations.global_unknown,
+  unknown: ETranslations.global_an_error_occurred,
 };
 
 export type IEarnRouterSwapDepositToken = {
@@ -596,6 +635,7 @@ export function EarnRouterSwapDepositForm({
   onOpenPayWithFromKeyboard,
   onSwapped,
   beforeSwap,
+  beforeTransfer,
   footerActionOverride,
   isInModalContext,
   protocolSwitch,
@@ -610,6 +650,9 @@ export function EarnRouterSwapDepositForm({
   revealsDepositLine,
   externalOwner,
   requiresExternalOwner,
+  payTokens,
+  onBridgeLanded,
+  onTransferHold,
 }: {
   // The deposit's account and network: where the swap's tokens land
   accountId: string;
@@ -652,6 +695,12 @@ export function EarnRouterSwapDepositForm({
    * stops the press
    */
   beforeSwap?: (expectedAmount: string) => Promise<boolean>;
+  /**
+   * The same before a whole payment across (or a swap of its own) is sent
+   * from this form: the money is checked against the provider before it
+   * moves (12-11)
+   */
+  beforeTransfer?: (expectedAmount: string) => Promise<boolean>;
   /** The guide's preview: the press goes there and nothing is sent */
   footerActionOverride?: IManagePositionFooterAction;
   // In a modal the action goes in the page footer, as the deposit form's does
@@ -682,9 +731,28 @@ export function EarnRouterSwapDepositForm({
   amountBoxTestID?: string;
   // The paying token's balance read again: Swap's refresh at a zero balance
   onRefreshBalance?: () => Promise<unknown> | void;
+  // Pay with's held balances: what the ways row can bring a short amount or
+  // fee in from (a bridge of the same token, a swap of another)
+  payTokens?: IEarnRouterPayToken[];
+  /**
+   * Pay with is on another network: the whole amount went across first (two
+   * steps, #312; 12-10) and landed. Pay with should take the money there,
+   * where the offer's own form deposits what came
+   */
+  onBridgeLanded?: (landedAmount: string) => void;
+  /**
+   * The token a whole payment across pays with while it is out, then
+   * undefined: Pay with holds it, whatever its balance or the default now,
+   * so the form stays to hand over what lands (12-10)
+   */
+  onTransferHold?: (payToken: IEarnRouterPayToken | undefined) => void;
 }) {
   const intl = useIntl();
   const copy = useEarnDesktopHomeCopy();
+  const isWide = useIsEarnDesktopDesign();
+  const isPhoneSheet = useIsEarnPhoneSheet();
+  // The phone panel's Details give way to the keyboard (P491)
+  const isKeyboardShown = useIsKeyboardShown();
   const [{ currencyInfo }] = useSettingsPersistAtom();
   const [{ currencyMap }] = useCurrencyPersistAtom();
   // The paying side: Pay with's token's network and account, else the
@@ -906,12 +974,42 @@ export function EarnRouterSwapDepositForm({
     JSON.stringify([fundingKey, ownerScope]),
   );
   const retainedFunding = useEarnFunding(fundingKey);
+  // Recovery can run after the local confirmation closes without unlocking the scope.
+  const staleClaimUuid =
+    retainedFunding?.status === 'unknown' &&
+    fundingKey &&
+    !isEarnFundingActive(fundingKey)
+      ? retainedFunding.swapTxUuid
+      : undefined;
+  useEffect(() => {
+    if (!fundingKey || !staleClaimUuid) return;
+    void backgroundApiProxy.serviceStaking
+      .recoverEarnSwapFunding(fundingKey)
+      .catch(() => undefined);
+  }, [fundingKey, staleClaimUuid]);
+  // New combined orders only where the swap's own receipt proves what it
+  // delivered: no bridge, and an ERC-20 output on an EVM network. Any other
+  // would end after the swap with an unknown amount, before the deposit
+  const isFundingRouteAvailable =
+    !isBridge &&
+    canVerifyEarnSwapOutput({ payNetworkId: fromNetworkId, token: toToken });
   const isSwappable =
     supportsSwapFunding &&
-    !isBridge &&
+    isFundingRouteAvailable &&
     !tokenRebaseUtils.isScalingBalanceMultiplier(
       payToken.token.balanceMultiplier,
     );
+  // With no combined order across networks, the bridge is a step of its own:
+  // the ways row runs it for what the offer's network lacks, then the offer's
+  // own form deposits (PHONE-BUILD-PLAN Phase 1, the two-step table). Where
+  // the protocol runs the deposit itself (Unitas), no combined order can
+  // follow a swap on its own network either: Swap brings its token in the
+  // same way first, and the deposit is the next press (12-10)
+  const isBridgeStep =
+    isBridge ||
+    (!supportsSwapFunding &&
+      isFundingRouteAvailable &&
+      (isEarnDesktopDesignPlatform() || isPhoneSheet));
 
   // USD to the currency the app shows
   const toFiat = useCallback(
@@ -927,7 +1025,11 @@ export function EarnRouterSwapDepositForm({
 
   const amountValue = new BigNumber(amount);
   const hasAmount = amountValue.isFinite() && amountValue.gt(0);
-  const isInsufficient = hasAmount && amountValue.gt(payToken.amount);
+  // A whole payment on its way across (12-10) took Pay with's balance down
+  // itself: what was sent isn't short
+  const [isTransferHeld, setTransferHeld] = useState(false);
+  const isInsufficient =
+    hasAmount && amountValue.gt(payToken.amount) && !isTransferHeld;
   const isIdle = flow.status === 'idle';
 
   // What the swap service quotes for the amount, asked again as it changes.
@@ -949,9 +1051,11 @@ export function EarnRouterSwapDepositForm({
       { quote: IFetchQuoteResult; at: number; expiresAt?: number }
     >(),
   );
+  // The bridge step is quoted for its line, what lands (12-10); its press
+  // opens Swap, which quotes the route it runs
   const canQuote =
     hasAmount &&
-    isSwappable &&
+    (isSwappable || (isBridgeStep && (!isBridge || Boolean(toAccount)))) &&
     ownerReady &&
     (!requiresExternalOwner || Boolean(account && landingAccount));
   // Asked for the tokens and the amount, not for the token objects: a
@@ -1013,7 +1117,6 @@ export function EarnRouterSwapDepositForm({
       return;
     }
     if (
-      platformEnv.isDesktop &&
       shown.scope === quoteScope &&
       shown.amount === amount &&
       shown.attempt === previewAttempt &&
@@ -1057,18 +1160,7 @@ export function EarnRouterSwapDepositForm({
         account,
         toAccount,
         signal: controller.signal,
-        distinguishQuoteErrors: platformEnv.isDesktop,
-        onBest: platformEnv.isDesktop
-          ? undefined
-          : (quote) => {
-              if (isCurrent())
-                setQuoteState({
-                  scope: quoteScope,
-                  amount,
-                  quote,
-                  isLoading: true,
-                });
-            },
+        distinguishQuoteErrors: true,
       })
         .then((quote) => {
           if (!isCurrent()) return;
@@ -1076,16 +1168,15 @@ export function EarnRouterSwapDepositForm({
             scope: quoteScope,
             amount,
             quote,
-            expiresAt: getDesktopQuoteDeadline(quote),
+            expiresAt: getQuoteDeadline(quote),
             attempt: previewAttempt,
             isLoading: false,
           });
         })
         .catch((error: unknown) => {
           if (!isCurrent()) return;
-          let reason: IEarnSwapReason = 'noRoute';
-          if (error instanceof EarnSwapError) reason = error.reason;
-          else if (platformEnv.isDesktop) reason = 'unknown';
+          const reason: IEarnSwapReason =
+            error instanceof EarnSwapError ? error.reason : 'unknown';
           setQuoteState({
             scope: quoteScope,
             amount,
@@ -1278,16 +1369,6 @@ export function EarnRouterSwapDepositForm({
     isOwnerCurrent: isQuoteOwnerCurrent,
     allowSharedCache: !requiresExternalOwner,
   });
-  // A lending market's name, for the line that says the supply backs its
-  // loans
-  const lendingMarketLabel = useBorrowMarketLabel({
-    networkId,
-    marketAddress:
-      summaryRequest?.kind === 'lending'
-        ? summaryRequest.marketAddress
-        : undefined,
-    enabled: summaryRequest?.kind === 'lending',
-  });
   // An answer shows when it is for this amount's estimate, or is the one on
   // screen (dimmed while the next is worked out). One for an earlier
   // estimate that was never on screen (it came in after the amount
@@ -1376,7 +1457,22 @@ export function EarnRouterSwapDepositForm({
   );
 
   const runRef = useRef<AbortController | undefined>(undefined);
-  useEffect(() => () => runRef.current?.abort(), [fundingKey]);
+  // A run belongs to the funding scope it started in (accounts, tokens,
+  // provider, external owner). Once that changes it stops and the form is
+  // idle again: its own later steps keep to the scope they captured
+  const runScope = JSON.stringify([fundingKey, ownerScope]);
+  useEffect(
+    () => () => {
+      const run = runRef.current;
+      if (!run) return;
+      // A press in the next scope starts its own run; the registry keeps a
+      // funding still held by this one from starting twice
+      runRef.current = undefined;
+      run.abort();
+      dispatch({ type: 'stop' });
+    },
+    [runScope],
+  );
   useEffect(() => {
     if (runRef.current && isPaymentIntentCurrent?.() === false) {
       runRef.current.abort();
@@ -1404,17 +1500,22 @@ export function EarnRouterSwapDepositForm({
       fundingIsCurrent() &&
       (isPaymentIntentCurrent?.() ?? true) &&
       (!requiresExternalOwner || Boolean(externalOwner?.isCurrent()));
-    let existing: Awaited<ReturnType<typeof refreshEarnFunding>>;
-    try {
-      existing = await refreshEarnFunding(fundingKey);
-    } catch {
-      if (isCurrent()) {
-        Toast.error({
-          title: intl.formatMessage({ id: ETranslations.global_unknown }),
-        });
-      }
-      if (runRef.current === run) runRef.current = undefined;
-      return;
+    // The claim before the send reads storage again, so a read that fails
+    // here goes on with what is on screen
+    let existing = await refreshEarnFunding(fundingKey).catch(() =>
+      getEarnFunding(fundingKey),
+    );
+    if (
+      existing?.status === 'unknown' &&
+      existing.swapTxUuid &&
+      !isEarnFundingActive(fundingKey)
+    ) {
+      // A send whose result was lost: found by its uuid, it is the pending
+      // swap it is, and nothing new is sent
+      existing = await backgroundApiProxy.serviceStaking
+        .recoverEarnSwapFunding(fundingKey)
+        .then(() => refreshEarnFunding(fundingKey))
+        .catch(() => existing);
     }
     if (!isCurrent() || run.signal.aborted) {
       if (runRef.current === run) runRef.current = undefined;
@@ -1431,36 +1532,31 @@ export function EarnRouterSwapDepositForm({
             current.receivedAmount === existing.receivedAmount
           );
         };
-        const verifiedAmount = await readDeliveredSwapAmount({
+
+        // Do not resume an old service-only amount without verifying the credit.
+        const evidence = await readEarnSwapCredit({
           txId: existing.txId,
           sender: account,
           receiver: landingAccount,
           token: toToken,
         });
         if (!canContinue()) return;
-        if (
-          !verifiedAmount ||
-          new BigNumber(existing.receivedAmount).gt(verifiedAmount)
-        ) {
-          showUnquantifiedSwap(intl, canContinue, () =>
-            finishUnquantifiedEarnSwap({
-              scope: fundingKey,
-              txId: existing.txId,
-              account,
-              receiver: landingAccount,
-              expectedStatus: 'funded',
-              isCurrent: canContinue,
-            }),
-          );
-          return;
-        }
+        if (!evidence && isFundingRouteAvailable)
+          throw new EarnSwapError('unknown');
         const available = await readEarnSwapBalance({
           token: toToken,
           account: landingAccount,
         });
         if (!canContinue()) return;
+        let receivedAmount = '0';
+        if (evidence?.type === 'credit')
+          receivedAmount = BigNumber.min(
+            existing.receivedAmount,
+            evidence.amount,
+          ).toFixed();
+
         const deposit = getEarnSwapDepositAmount({
-          receivedAmount: existing.receivedAmount,
+          receivedAmount,
           balanceAfter: available,
           decimals: depositToken.inputDecimals ?? depositToken.decimals,
         });
@@ -1472,17 +1568,24 @@ export function EarnRouterSwapDepositForm({
             fundingTxId: existing.txId,
             funding: { kind: isBridge ? 'bridge' : 'swap', actionLabel },
           });
-        } else {
-          Toast.error({
-            title: intl.formatMessage({
-              id: ETranslations.earn_pending_transactions_data_out_of_sync,
-            }),
+        } else if (available !== undefined) {
+          // Nothing to carry on with: the swap's tokens have left the wallet, or
+          // its receipt shows it brought none
+          await finishUnquantifiedEarnSwap({
+            scope: fundingKey,
+            txId: existing.txId,
+            account,
+            receiver: landingAccount,
+            expectedStatus: 'funded',
+            isCurrent: canContinue,
           });
         }
       } catch {
         if (isCurrent()) {
           Toast.error({
-            title: intl.formatMessage({ id: ETranslations.global_unknown }),
+            title: intl.formatMessage({
+              id: ETranslations.global_an_error_occurred,
+            }),
           });
         }
       } finally {
@@ -1490,9 +1593,10 @@ export function EarnRouterSwapDepositForm({
       }
       return;
     }
-    // A destination transaction can batch multiple orders. Existing bridge
-    // records can still be reconciled above without starting another bridge.
-    if (existing || !supportsSwapFunding || isBridge) {
+    // A destination transaction can batch multiple orders, and some outputs
+    // can't be proven. Existing records can still be reconciled above
+    // without starting another such order.
+    if (existing || !supportsSwapFunding || !isFundingRouteAvailable) {
       if (runRef.current === run) runRef.current = undefined;
       return;
     }
@@ -1522,11 +1626,10 @@ export function EarnRouterSwapDepositForm({
         scope: quoteScope,
         amount,
         quote: freshQuote,
-        expiresAt: getDesktopQuoteDeadline(freshQuote),
+        expiresAt: getQuoteDeadline(freshQuote),
         attempt: previewAttempt,
         isLoading: false,
       };
-      if (!platformEnv.isDesktop) setQuoteState(freshPreview);
       const mayProceed =
         !beforeSwap ||
         (await beforeSwap(
@@ -1547,7 +1650,7 @@ export function EarnRouterSwapDepositForm({
         toAccount,
       });
       assertCurrent();
-      if (platformEnv.isDesktop) setQuoteState(freshPreview);
+      setQuoteState(freshPreview);
       dispatch({ type: 'confirm' });
       let monitor: Promise<void> | undefined;
       const swapRecovery = createEarnSwapRecovery({ prepared, currencyInfo });
@@ -1577,16 +1680,16 @@ export function EarnRouterSwapDepositForm({
               signal,
             });
             if (!receivedAmount) {
+              // Landed with no amount to carry on with: its tokens are in
+              // the wallet, for the deposit form to take as any balance
+              await finishUnquantifiedEarnSwap({
+                scope: fundingKey,
+                txId,
+                account,
+                receiver: landingAccount,
+                isCurrent,
+              });
               if (isCurrent()) dispatch({ type: 'stop' });
-              showUnquantifiedSwap(intl, isCurrent, () =>
-                finishUnquantifiedEarnSwap({
-                  scope: fundingKey,
-                  txId,
-                  account,
-                  receiver: landingAccount,
-                  isCurrent,
-                }),
-              );
               return;
             }
             const balanceAfter = await waitForEarnSwapBalance({
@@ -1652,7 +1755,9 @@ export function EarnRouterSwapDepositForm({
           if (isCurrent()) {
             dispatch({ type: 'stop' });
             Toast.error({
-              title: intl.formatMessage({ id: ETranslations.global_unknown }),
+              title: intl.formatMessage({
+                id: ETranslations.global_an_error_occurred,
+              }),
             });
           }
           return;
@@ -1666,7 +1771,23 @@ export function EarnRouterSwapDepositForm({
       if ((error as IOneKeyError | undefined)?.autoToast) {
         return;
       }
-      const reason = error instanceof EarnSwapError ? error.reason : 'failed';
+      if (error instanceof EarnFundingUnavailableError) {
+        // A swap of this deposit is already on its way: the form shows it
+        void refreshEarnFunding(fundingKey).catch(() => undefined);
+        return;
+      }
+      const reason: IEarnSwapReason =
+        error instanceof EarnSwapError ? error.reason : 'failed';
+      if (reason === 'expired') {
+        // The route lapsed while the wallet held it (a slow hardware
+        // confirm): its quote with it, so the button asks for a fresh one
+        const expiresAt = Date.now();
+        setQuoteState((state) =>
+          state.scope === quoteScope && state.amount === amount
+            ? { ...state, expiresAt }
+            : state,
+        );
+      }
       const messageId = SWAP_ERROR_MESSAGE[reason];
       if (messageId) {
         Toast.error({
@@ -1694,6 +1815,7 @@ export function EarnRouterSwapDepositForm({
     fundingKey,
     fundingScope,
     isBridge,
+    isFundingRouteAvailable,
     isPaymentIntentCurrent,
     externalOwner,
     requiresExternalOwner,
@@ -1740,7 +1862,6 @@ export function EarnRouterSwapDepositForm({
         (current?.status !== 'submitted' &&
           !(
             current?.status === 'unknown' &&
-            !current.txIdConflict &&
             current.swapTxUuid &&
             current.swapRecovery
           ))
@@ -1752,13 +1873,13 @@ export function EarnRouterSwapDepositForm({
         toToken,
         account,
         toAccount,
-        onUnquantified: (finish) =>
-          showUnquantifiedSwap(intl, isCurrent, finish),
       });
     } catch {
       if (isCurrent())
         Toast.error({
-          title: intl.formatMessage({ id: ETranslations.global_unknown }),
+          title: intl.formatMessage({
+            id: ETranslations.global_an_error_occurred,
+          }),
         });
     } finally {
       reconcileRef.current.delete(fundingKey);
@@ -1774,9 +1895,312 @@ export function EarnRouterSwapDepositForm({
     toAccount,
     toToken,
   ]);
+  // Short of the amount, or of the swap's network fee: the ways to bring the
+  // rest in, over the button that runs them (WAYS-01, WAYS-02). Every
+  // non-native layout has them; the phone's come with its own forms
+  const formActionPlacement = useContext(EarnFormActionPlacementContext);
+  const isActionInline = useIsEarnActionInline(Boolean(isInModalContext));
+  // The fee of the step the button runs (the swap), as the window's supply
+  // form shows its own over the button (D233)
+  const showsFeeRow = isWide && typeof formActionPlacement === 'number';
+  const canUseWays =
+    (isEarnDesktopDesignPlatform() || isPhoneSheet) &&
+    isIdle &&
+    (isSwappable || isBridgeStep) &&
+    !isDisabled &&
+    !retainedFunding &&
+    !footerActionOverride;
+  const swapFee = quote ? getEarnSwapFee(quote) : undefined;
+  const swapFeeValue = swapFee === undefined ? undefined : String(swapFee);
+  // A swap the service marks gas-free costs a OneKey wallet nothing, as the
+  // Swap page shows it; never short then
+  const isSwapFeeFree =
+    Boolean(quote?.fee?.isFreeNetworkFee) &&
+    !accountUtils.isExternalAccount({ accountId: fromAccountId });
+  const canEstimateFee =
+    isSwappable &&
+    shouldEstimateEarnFee({
+      amount: hasAmount ? amount : undefined,
+      isInsufficientBalance: isInsufficient,
+    });
+  // Read only where the fee row shows: the payer's coin balance is asked
+  // for nowhere else
+  const checksFee = canUseWays && showsFeeRow;
+  const feeShortfall = useEarnFeeShortfall({
+    accountId: checksFee ? account?.accountId : undefined,
+    networkId: checksFee ? account?.networkId : undefined,
+    feePayerAddress: checksFee ? account?.address : undefined,
+    feeFiatValue: swapFeeValue,
+    // Paid in the network's coin, the amount comes out of it too
+    reservedNativeAmount: payToken.token.isNative ? amount : undefined,
+    isSponsored: isSwapFeeFree,
+    enabled: checksFee && canEstimateFee,
+  });
+  const feeShortReason = useEarnFeeShortReason(feeShortfall.feeShortfall);
+  // Pay with on another network pays the whole amount (12-10): all of it
+  // goes across to the offer's token there, whatever that network holds
+  // already, then the offer's own form deposits what landed. The need is
+  // on the offer's network, the typed amount in its token's units
+  const landingToken = useMemo<IToken>(
+    () => ({
+      address: depositToken.address,
+      decimals: depositToken.decimals,
+      isNative: depositToken.isNative,
+      symbol: depositToken.symbol,
+      name: depositToken.name ?? depositToken.symbol,
+      logoURI: depositToken.logoURI,
+    }),
+    [
+      depositToken.address,
+      depositToken.decimals,
+      depositToken.isNative,
+      depositToken.logoURI,
+      depositToken.name,
+      depositToken.symbol,
+    ],
+  );
+  const landedBalance =
+    payTokens?.find((item) => item.isDepositToken)?.amount ?? '0';
+  const bridgeStepAmount = isBridgeStep
+    ? getEarnBridgeStepAmount({
+        amount,
+        paySymbol: payToken.token.symbol,
+        payPriceUsd: payToken.priceUsd,
+        depositSymbol: depositToken.symbol,
+        depositPriceUsd: depositToken.priceUsd,
+      })
+    : undefined;
+  // Pay with's token holds the amount: the payment goes across. Short of
+  // it, that token comes in first, on its own network (P443). Short by this
+  // very payment, sent before the window closed, it stays on it (12-10)
+  const isTransfer =
+    isBridgeStep &&
+    (!isInsufficient ||
+      (hasAmount &&
+        isEarnTransferSent({
+          need: { networkId, accountId, token: landingToken },
+          source: payToken,
+          fromAmount: amount,
+        })));
+  const balanceNeed = useMemo(() => {
+    if (isTransfer) {
+      return bridgeStepAmount
+        ? buildEarnTransferNeed({
+            token: landingToken,
+            networkId,
+            accountId,
+            walletId: accountUtils.getWalletIdFromAccountId({ accountId }),
+            priceUsd: depositToken.priceUsd,
+            amount: bridgeStepAmount,
+            balance: landedBalance,
+          })
+        : undefined;
+    }
+    return account
+      ? buildEarnBalanceNeed({
+          token: payToken.token,
+          networkId: account.networkId,
+          accountId: account.accountId,
+          walletId: accountUtils.getWalletIdFromAccountId({
+            accountId: account.accountId,
+          }),
+          priceUsd: payToken.priceUsd,
+          amount: hasAmount ? amount : '0',
+          balance: payToken.amount,
+        })
+      : undefined;
+  }, [
+    account,
+    accountId,
+    amount,
+    bridgeStepAmount,
+    depositToken.priceUsd,
+    hasAmount,
+    isTransfer,
+    landedBalance,
+    landingToken,
+    networkId,
+    payToken.amount,
+    payToken.priceUsd,
+    payToken.token,
+  ]);
+  // Not the deposit token: Pay with pays with it directly, where a swap to
+  // the paying token would only be swapped back. The payment across brings
+  // in what Pay with picked
+  const waySources = useMemo(
+    () =>
+      isTransfer
+        ? [payToken]
+        : (payTokens ?? [payToken]).filter((item) => !item.isDepositToken),
+    [isTransfer, payToken, payTokens],
+  );
+  const wayPick = useEarnWaysNeed({
+    balanceNeed,
+    feeNeed: feeShortfall.need,
+    isFeeShort: feeShortfall.isFeeShort,
+  });
+  // Exactly what was typed, from what Pay with picked
+  const transfer = useMemo(
+    () =>
+      isTransfer && hasAmount
+        ? { source: payToken, fromAmount: amount }
+        : undefined,
+    [amount, hasAmount, isTransfer, payToken],
+  );
+  // The whole payment, sent from this form (12-11, sendEarnTransfer): the
+  // press goes to the wallet's own confirmation, with no Swap page between
+  const beforeTransferRef = useRef(beforeTransfer);
+  beforeTransferRef.current = beforeTransfer;
+  const sendTransfer = useCallback<IEarnWaysSendTransfer>(
+    async (way, { onBroadcast }) => {
+      const sendAmount = way.fromAmount;
+      if (!account || !sendAmount || (isBridge && !toAccount)) return false;
+      const isSendCurrent = () =>
+        (isPaymentIntentCurrent?.() ?? true) &&
+        (!requiresExternalOwner || Boolean(externalOwner?.isCurrent()));
+      try {
+        return await sendEarnTransfer({
+          amount: sendAmount,
+          fromToken,
+          toToken,
+          account,
+          toAccount,
+          currencyInfo,
+          navigateToConfirm: navigationToTxConfirm,
+          isCurrent: isSendCurrent,
+          beforeSend: beforeTransferRef.current,
+          // What the wallet is asked to confirm is what the form shows: the
+          // fresh quote takes the place of the one on screen, which may be
+          // a while old
+          onQuote: (freshQuote) => {
+            if (sendAmount === amount)
+              setQuoteState({
+                scope: quoteScope,
+                amount: sendAmount,
+                quote: freshQuote,
+                expiresAt: getQuoteDeadline(freshQuote),
+                attempt: previewAttempt,
+                isLoading: false,
+              });
+          },
+          onBroadcast,
+        });
+      } catch (error: unknown) {
+        if (!isSendCurrent()) return false;
+        // Errors the swap service raised have shown their own toast
+        if ((error as IOneKeyError | undefined)?.autoToast) return false;
+        const reason =
+          error instanceof EarnSwapError ? error.reason : 'unknown';
+        const messageId = SWAP_ERROR_MESSAGE[reason];
+        if (messageId)
+          Toast.error({ title: intl.formatMessage({ id: messageId }) });
+        return false;
+      }
+    },
+    [
+      account,
+      amount,
+      externalOwner,
+      fromToken,
+      intl,
+      isBridge,
+      isPaymentIntentCurrent,
+      currencyInfo,
+      navigationToTxConfirm,
+      previewAttempt,
+      quoteScope,
+      requiresExternalOwner,
+      toAccount,
+      toToken,
+    ],
+  );
+  const ways = useEarnWays({
+    need: canUseWays ? wayPick.need : undefined,
+    purpose: wayPick.purpose,
+    sources: waySources,
+    pairOutsideWays: true,
+    transfer: wayPick.purpose === 'balance' ? transfer : undefined,
+    sendTransfer,
+    refresh:
+      wayPick.purpose === 'balance' ? onRefreshBalance : feeShortfall.refresh,
+    isCurrent: () =>
+      (isPaymentIntentCurrent?.() ?? true) &&
+      (!requiresExternalOwner || Boolean(externalOwner?.isCurrent())),
+    verifyCurrent: requiresExternalOwner
+      ? externalOwner?.verifyCurrent
+      : undefined,
+    enabled: canUseWays,
+  });
+  // While the ways have the button it runs the way picked, and says so
+  const waysButton = canUseWays && ways.active ? ways.button : undefined;
+  const isFeeShort = checksFee && feeShortfall.isFeeShort;
+  // The payment on its way, or landed: Pay with and the amount hold still
+  const isTransferRunning =
+    isTransfer && (ways.phase === 'funding' || ways.phase === 'added');
+  const onTransferHoldRef = useRef(onTransferHold);
+  onTransferHoldRef.current = onTransferHold;
+  const heldPayTokenRef = useRef(payToken);
+  heldPayTokenRef.current = payToken;
+  useEffect(() => {
+    setTransferHeld(isTransferRunning);
+    onTransferHoldRef.current?.(
+      isTransferRunning ? heldPayTokenRef.current : undefined,
+    );
+  }, [isTransferRunning]);
+  // A form gone (another offer, the window closed) lets go of it
+  useEffect(() => () => onTransferHoldRef.current?.(undefined), []);
+  const onBridgeLandedRef = useRef(onBridgeLanded);
+  onBridgeLandedRef.current = onBridgeLanded;
+  // What the payment brought, from its landing until Pay with takes it
+  const [landedAmount, setLandedAmount] = useState<string>();
+  useEffect(() => {
+    if (isTransfer && ways.phase === 'added' && ways.landed)
+      setLandedAmount(ways.landed);
+  }, [isTransfer, ways.landed, ways.phase]);
+  // Once it has shown as added, Pay with takes the money on the offer's
+  // network with what came: no more than was sent, in the deposit's
+  // decimals (the two-step table)
+  useEffect(() => {
+    if (!landedAmount || ways.phase === 'added') return;
+    setLandedAmount(undefined);
+    if (isPaymentIntentCurrent?.() === false) return;
+    const sent = new BigNumber(bridgeStepAmount ?? '');
+    let next = new BigNumber(landedAmount);
+    if (sent.isFinite() && sent.gt(0) && next.gt(sent)) next = sent;
+    next = next.decimalPlaces(depositDecimals, BigNumber.ROUND_DOWN);
+    if (next.gt(0)) onBridgeLandedRef.current?.(next.toFixed());
+  }, [
+    bridgeStepAmount,
+    depositDecimals,
+    isPaymentIntentCurrent,
+    landedAmount,
+    ways.phase,
+  ]);
+  // Landed, until Pay with takes it: the button stays as added
+  const isHandingOver = Boolean(landedAmount) && ways.phase !== 'added';
   const isBusy = !isIdle || isReconciling;
+  // The window around the form holds still meanwhile
+  useReportEarnFormRunning(isBusy);
   // Nothing to change while the swap runs, or while the provider is off
-  const isLocked = isBusy || Boolean(isDisabled) || Boolean(retainedFunding);
+  const isLocked =
+    isBusy || Boolean(isDisabled) || Boolean(retainedFunding) || isTransferHeld;
+  // The Earn window keeps what the box shows for the next protocol's loading
+  // form (QA 054)
+  const payBoxTitle = intl.formatMessage({ id: ETranslations.global_pay });
+  useEarnAmountBoxCarry(
+    isLocked
+      ? undefined
+      : {
+          title: payBoxTitle,
+          tokenSymbol: payToken.token.symbol,
+          tokenImageUri: payToken.token.logoURI,
+          networkImageUri: network?.logoURI,
+          hasTokenPicker: true,
+          fiatValue: payFiat,
+          currency: currencyInfo.symbol,
+          balance: payToken.amount,
+        },
+  );
   // Pendle's line (the PT bought) comes with its own quote, after the swap's:
   // the button waits for it, as a vault's waits for its line, so it never
   // lights up beside a placeholder. An answer without a figure (an amount
@@ -1882,36 +2306,28 @@ export function EarnRouterSwapDepositForm({
     }
     effectiveFooterOverride?.onPress();
   }, [depositAmount, effectiveFooterOverride, onAmountChange]);
-  // Picked another protocol a moment ago: this form is the one being left
-  const isSwitchingOffer = useContext(EarnFormSwitchingContext);
   const listsOffersInline = useContext(EarnFormOffersInlineContext);
   const isCompact = useContext(EarnFormCompactContext);
   const canResume =
     isIdle && retainedFunding?.status === 'funded' && !isDisabled;
   const canReconcile =
     isIdle &&
-    (retainedFunding?.status === 'submitted' ||
-      Boolean(
-        retainedFunding?.status === 'unknown' &&
-        !retainedFunding.txIdConflict &&
-        retainedFunding.swapTxUuid &&
-        retainedFunding.swapRecovery,
-      ));
+    (retainedFunding?.status === 'submitted' || Boolean(staleClaimUuid));
+  // The whole payment asks for its own quote as it goes (sendEarnTransfer),
+  // and the wallet's confirmation shows that one: a preview run out (15 s)
+  // doesn't hold its press for a refresh that changes nothing it confirms
+  // (12-11). A preview that failed is still asked for again
+  const sendsOwnQuote = isTransfer && ways.phase === 'idle';
   const showsRefreshQuote =
-    platformEnv.isDesktop &&
     isIdle &&
     canQuote &&
     !retainedFunding &&
     !overridesState &&
-    (isQuoteExpired ||
+    ((isQuoteExpired && !sendsOwnQuote) ||
       isRefreshingQuote ||
       (quoteState.amount === amount && quoteState.reason === 'unknown'));
   const canRefreshQuote =
-    showsRefreshQuote &&
-    !isInsufficient &&
-    !isDisabled &&
-    !isSwitchingOffer &&
-    !isRefreshingQuote;
+    showsRefreshQuote && !isInsufficient && !isDisabled && !isRefreshingQuote;
   const retryPreview = () => {
     if (
       !quoteScopeGuard.isCurrent() ||
@@ -1945,26 +2361,68 @@ export function EarnRouterSwapDepositForm({
     }
     return handlePress();
   };
+  let isConfirmDisabled =
+    isPaymentSelectionBlocked ||
+    (overridesState
+      ? Boolean(effectiveFooterOverride.disabled) || isBusy
+      : isBusy ||
+        // The swap's own fee can't be paid: the fee's ways, or nothing
+        isFeeShort ||
+        (showsRefreshQuote
+          ? !canRefreshQuote
+          : !canStart && !canResume && !canReconcile));
+  // The whole payment goes from the ways once what it brings is quoted and
+  // its figures are in, as a swap's press waits for them; a quote run out,
+  // or failed, is asked for again first
+  const isTransferIdle =
+    isTransfer && ways.phase === 'idle' && Boolean(waysButton);
+  const runsWays =
+    Boolean(waysButton) && !(isTransferIdle && showsRefreshQuote);
+  const canTransfer =
+    hasAmount &&
+    Boolean(depositAmount) &&
+    !isPendleLineComing &&
+    !isPendleLineMissing &&
+    !isSummaryComing;
+  if (runsWays && waysButton) {
+    isConfirmDisabled =
+      Boolean(isPaymentSelectionBlocked) ||
+      waysButton.disabled ||
+      (isTransferIdle && !canTransfer);
+  }
+  if (isHandingOver) isConfirmDisabled = true;
+  let confirmIcon: IKeyOfIcons | undefined;
+  if (isHandingOver) confirmIcon = 'CheckLargeOutline';
+  else if (runsWays) confirmIcon = waysButton?.icon;
   const confirmButtonProps = {
     testID: 'earn-router-swap-deposit',
-    onPress: isSwitchingOffer ? undefined : onConfirmPress,
-    loading: effectiveFooterOverride
-      ? Boolean(effectiveFooterOverride.loading)
-      : isBusy || isRefreshingQuote,
-    disabled:
-      isPaymentSelectionBlocked ||
-      (overridesState
-        ? Boolean(effectiveFooterOverride.disabled) || isBusy
-        : isBusy ||
-          (showsRefreshQuote
-            ? !canRefreshQuote
-            : !canStart && !canResume && !canReconcile)),
+    onPress: runsWays
+      ? () => {
+          void ways.run();
+        }
+      : onConfirmPress,
+    loading:
+      (runsWays ? waysButton?.loading : undefined) ??
+      (effectiveFooterOverride
+        ? Boolean(effectiveFooterOverride.loading)
+        : isBusy || isRefreshingQuote),
+    disabled: isConfirmDisabled,
+    ...(confirmIcon ? { icon: confirmIcon } : null),
     ...EARN_BUTTON_LOOK_TRANSITION,
   };
-  // While another protocol loads, the button waits under its own words
-  let confirmText = isBridge
-    ? intl.formatMessage({ id: ETranslations.global_not_available })
-    : copy.swapAnd(actionLabel);
+  // While another protocol loads, the button waits under its own words. A
+  // route Earn can't run says so. The bridge step names both its steps, as
+  // a swap's press does
+  let confirmText = copy.swapAnd(actionLabel);
+  if (isBridgeStep) {
+    confirmText = isBridge
+      ? copy.bridgeAnd(actionLabel)
+      : copy.swapAnd(actionLabel);
+  } else if (!isFundingRouteAvailable) {
+    confirmText = intl.formatMessage({
+      id: ETranslations.global_not_available,
+    });
+  }
   if (overridesState && !effectiveFooterOverride.isSwitchWait) {
     confirmText = effectiveFooterOverride.text;
   }
@@ -1978,12 +2436,24 @@ export function EarnRouterSwapDepositForm({
       id: ETranslations.swap_page_button_refresh_quotes,
     });
   }
+  // While the payment runs or lands the ways say where it is
+  if (runsWays && waysButton && !isTransferIdle) {
+    confirmText = waysButton.label;
+  }
+  if (isHandingOver) {
+    confirmText = intl.formatMessage({ id: ETranslations.added });
+  }
   // The steps the press runs, from the start: the swap (or the bridge)
-  // marked as the one it begins with, then spinning while it runs
+  // marked as the one it begins with, then spinning while it runs. The
+  // payment across is done once it lands
+  const isTransferLanded =
+    isHandingOver || (isTransfer && ways.phase === 'added');
   const progress = (
     <StakeProgress
       currentStep={
-        canResume ? EStakeProgressStep.deposit : getProgressStep(flow)
+        canResume || isTransferLanded
+          ? EStakeProgressStep.deposit
+          : getProgressStep(flow)
       }
       step1Label={intl.formatMessage({
         id: isBridge
@@ -1991,7 +2461,7 @@ export function EarnRouterSwapDepositForm({
           : ETranslations.global_swap,
       })}
       step2Label={actionLabel}
-      isRunning={isBusy}
+      isRunning={isBusy || (isTransfer && ways.phase === 'funding')}
     />
   );
 
@@ -2001,9 +2471,15 @@ export function EarnRouterSwapDepositForm({
   // provider's rate. With nothing typed the rows keep their places with a
   // dash
   const stakingSummary = depositSummary.staking;
+  const activePreview =
+    isWide && !isDisabled && !depositSummary.isStakingFailed && isSummaryCurrent
+      ? stakingSummary
+      : undefined;
+  usePublishEarnOfferPreview(activePreview);
   const isPendle = summaryRequest?.kind === 'pendle';
   // The tokens a vault's rewards come in, a line each from the first frame
   const offerRewardTokens = useEarnRewardTokens({
+    preview: isWide ? (activePreview ?? null) : undefined,
     networkId,
     providerName: summaryRequest?.provider ?? '',
     symbol: summaryRequest?.kind === 'staking' ? summaryRequest.symbol : '',
@@ -2125,11 +2601,20 @@ export function EarnRouterSwapDepositForm({
   }
   const isHoldingLendingDashes =
     isEmptySettling && lendingShowedDashesRef.current;
+  const renderFormSummary = (outcome: IEarnOutcome, rows: ReactElement[]) =>
+    isDisabled ? null : (
+      <EarnFormSummary
+        outcome={outcome}
+        isLoading={isSummaryLoading}
+        isDimmed={isHoldingSettledSummary}
+        rows={rows}
+        detailsReady={!isSummaryPlaceholder}
+      />
+    );
   let summary: ReactNode;
   if (summaryRequest?.kind === 'lending') {
     summary = isDisabled ? null : (
       <EarnLendingSummary
-        loanMarketLabel={lendingMarketLabel}
         amountValue={shownDeposit}
         tokenSymbol={depositToken.symbol}
         price={depositToken.priceUsd}
@@ -2214,15 +2699,7 @@ export function EarnRouterSwapDepositForm({
             tooltip={row.tooltip}
           />
         ));
-    summary = isDisabled ? null : (
-      <EarnFormSummary
-        outcome={outcome}
-        isLoading={isSummaryLoading}
-        isDimmed={isHoldingSettledSummary}
-        rows={rows}
-        detailsReady={platformEnv.isDesktop ? !isSummaryPlaceholder : undefined}
-      />
-    );
+    summary = renderFormSummary(outcome, rows);
   } else {
     const outcome: IEarnOutcome =
       summaryRequest?.kind === 'staking'
@@ -2277,15 +2754,7 @@ export function EarnRouterSwapDepositForm({
           ]
         : []),
     ];
-    summary = isDisabled ? null : (
-      <EarnFormSummary
-        outcome={outcome}
-        isLoading={isSummaryLoading}
-        isDimmed={isHoldingSettledSummary}
-        rows={rows}
-        detailsReady={platformEnv.isDesktop ? !isSummaryPlaceholder : undefined}
-      />
-    );
+    summary = renderFormSummary(outcome, rows);
   }
 
   // The line under the box: the swap's estimate once quoted (the last one,
@@ -2324,7 +2793,7 @@ export function EarnRouterSwapDepositForm({
   // and opening it again) and closes once a quote comes; emptied, it stays
   // its moment as figures do (keys while the box has no amount keep it)
   const routeAlertShownRef = useRef(false);
-  const routeAlertMessageRef = useRef(
+  const routeAlertMessageRef = useRef<ETranslations>(
     ETranslations.swap_page_alert_no_provider_supports_trade,
   );
   const isRouteAlertEmptiedRef = useRef(false);
@@ -2360,17 +2829,23 @@ export function EarnRouterSwapDepositForm({
     canQuote &&
     !quoteState.quote &&
     (quoteState.isLoading || quoteState.amount !== amount);
+  // The bridge step's quote is for its line: without one there is no route
+  // to run either
   const showsRouteAlert =
     !isInsufficient &&
     (hasNoRoute ||
-      (hasAmount && !isSwappable) ||
+      (hasAmount && !isSwappable && !isBridgeStep) ||
       (routeAlertShownRef.current &&
         (isNextQuoteComing || isRouteAlertEmptiedRef.current)));
-  if (hasAmount && (!supportsSwapFunding || isBridge)) {
+  if (
+    hasAmount &&
+    !isBridgeStep &&
+    (!supportsSwapFunding || !isFundingRouteAvailable)
+  ) {
     routeAlertMessageRef.current = ETranslations.global_not_available;
-  } else if (hasNoRoute || (hasAmount && !isSwappable)) {
+  } else if (hasNoRoute || (hasAmount && !isSwappable && !isBridgeStep)) {
     routeAlertMessageRef.current =
-      platformEnv.isDesktop && quoteState.reason === 'unknown'
+      quoteState.reason === 'unknown'
         ? ETranslations.global_an_error_occurred
         : ETranslations.swap_page_alert_no_provider_supports_trade;
   }
@@ -2378,12 +2853,11 @@ export function EarnRouterSwapDepositForm({
   // There as the form mounts, it shows at once (decided once: the height
   // transition lays its content out by it)
   const [routeAlertFromStart] = useState(showsRouteAlert);
+  const routeAlertMessage = routeAlertMessageRef.current;
   const routeAlert = (
     <Notice
       type="warning"
-      title={intl.formatMessage({
-        id: routeAlertMessageRef.current,
-      })}
+      title={intl.formatMessage({ id: routeAlertMessage })}
     />
   );
 
@@ -2399,13 +2873,22 @@ export function EarnRouterSwapDepositForm({
         {isInsufficient ? (
           <SizableText
             testID="earn-amount-error"
+            // In line with the amount box's words (its 14 px inset)
             px="$3.5"
             size="$bodyMd"
             color="$textCritical"
           >
-            {intl.formatMessage({
-              id: ETranslations.earn_insufficient_balance,
-            })}
+            {/* How much is missing, which says the balance is short too,
+                rounded up as the ways' button says it */}
+            {intl.formatMessage(
+              { id: ETranslations.defi_emode_amount_short__desc },
+              {
+                short: formatEarnWayAmount(
+                  amountValue.minus(payToken.amount),
+                  payToken.token,
+                ),
+              },
+            )}
           </SizableText>
         ) : (
           <StakingAmountResultLine
@@ -2426,30 +2909,110 @@ export function EarnRouterSwapDepositForm({
     </HeightTransition>
   );
 
-  const showFundingNotice = platformEnv.isDesktop
-    ? isIdle &&
-      (retainedFunding?.status === 'unknown' ||
-        retainedFunding?.status === 'submitted')
-    : retainedFunding && retainedFunding.status !== 'funded';
+  // The swap's fee over the button: a dash until there is an amount to send,
+  // why it can't be paid, or the balance a way is bringing its coin from
+  let feeRow: ReactNode;
+  // The row is there while it has something to show
+  let showsFootFee = false;
+  const isTransferOut = isTransfer && ways.phase === 'funding';
+  if (showsFeeRow) {
+    // The payment across shows its quote's fee; Swap, which sends it, checks
+    // the coin for it (12-10)
+    const showsTransferFee =
+      isTransfer &&
+      shouldEstimateEarnFee({
+        amount: hasAmount ? amount : undefined,
+        isInsufficientBalance: isInsufficient,
+      });
+    const feeRowState = resolveEarnFeeRowState({
+      canEstimate: canEstimateFee || showsTransferFee,
+      isLoading: isQuoting || isRefreshingQuote,
+      feeFiatValue: swapFeeValue,
+      isSponsored: isSwapFeeFree,
+      isFunding: ways.phase === 'funding' && ways.purpose === 'fee',
+      isFeeShort,
+    });
+    let feeValue: ReactNode;
+    if (feeRowState === 'amount' && swapFeeValue) {
+      feeValue = (
+        <NumberSizeableText
+          size="$bodyMdMedium"
+          formatter="value"
+          formatterOptions={{ currency: currencyInfo.symbol }}
+        >
+          {swapFeeValue}
+        </NumberSizeableText>
+      );
+    } else if (feeRowState === 'sponsored') {
+      feeValue = (
+        <SizableText size="$bodyMdMedium" color="$textSuccess">
+          {intl.formatMessage({ id: ETranslations.prime_status_free })}
+        </SizableText>
+      );
+    } else if (feeRowState === 'short') {
+      feeValue = <EarnFeeShortReason>{feeShortReason}</EarnFeeShortReason>;
+    } else if (feeRowState === 'funding') {
+      feeValue = <EarnWaysFundingValue ways={ways} />;
+    }
+    showsFootFee =
+      isTransferOut ||
+      showsEarnFeeRow({ state: feeRowState, feeFiatValue: swapFeeValue });
+    feeRow = (
+      // In line with the rows over it and the words in the amount box (their
+      // 14 px inset), as every Earn form's fee row
+      <EarnFormFold shows={showsFootFee}>
+        <Stack
+          px={isActionInline ? '$3.5' : EARN_FOOT_ROW_INSET}
+          testID="earn-swap-network-fee"
+        >
+          {isTransferOut ? (
+            // The payment is out: its row says where it comes from and how
+            // long its order gives it, in the fee's place until it lands
+            <EarnFormRow
+              testID="earn-transfer-wait"
+              label={intl.formatMessage({
+                id: isBridge
+                  ? ETranslations.swap_page_bridge
+                  : ETranslations.global_swap,
+              })}
+              value={<EarnWaysFundingValue ways={ways} />}
+            />
+          ) : (
+            <EarnFormRow
+              label={intl.formatMessage({
+                id: ETranslations.global_est_network_fee,
+              })}
+              isLoading={feeRowState === 'loading'}
+              value={feeValue}
+            />
+          )}
+        </Stack>
+      </EarnFormFold>
+    );
+  }
+  // The payment across has its one way, Pay with's pick: no row to pick in
+  const showsWaysRow = canUseWays && ways.visible && !isTransfer;
+  // Pending: a swap on its way, or one this runtime still has in the wallet
+  const showFundingNotice =
+    isIdle &&
+    (retainedFunding?.status === 'submitted' ||
+      retainedFunding?.status === 'unknown');
   return (
     <StakingFormWrapper>
       <YStack>
         {showFundingNotice ? (
           <Notice
             testID="earn-router-funding-notice"
-            mb={platformEnv.isDesktop ? '$3' : undefined}
+            mb={isWide ? '$3' : undefined}
             type="warning"
-            title={intl.formatMessage({
-              id: platformEnv.isDesktop
-                ? ETranslations.global_pending
-                : ETranslations.earn_pending_transactions_data_out_of_sync,
-            })}
+            title={intl.formatMessage({ id: ETranslations.global_pending })}
           />
         ) : null}
         <StakingAmountInput
-          title={copy.payWith}
+          // What is paid: the deposit is the line under it (12-10)
+          title={payBoxTitle}
           disabled={isLocked}
-          keepControlsVisible={Boolean(platformEnv.isDesktop && isBusy)}
+          keepControlsVisible={isWide && isBusy}
           hasError={isInsufficient}
           value={typedAmount}
           onChange={onChangeAmount}
@@ -2459,7 +3022,7 @@ export function EarnRouterSwapDepositForm({
             selectedTokenSymbol: payToken.token.symbol,
             selectedNetworkImageUri: network?.logoURI,
             disabled: isLocked,
-            showDisabledChevron: Boolean(platformEnv.isDesktop && isBusy),
+            showDisabledChevron: isWide && isBusy,
             onPress: onOpenPayWith,
             ...buildKeyboardPressProps(
               isLocked
@@ -2515,12 +3078,42 @@ export function EarnRouterSwapDepositForm({
       )}
       <EarnFormFooter
         isInModalContext={Boolean(isInModalContext)}
-        animateProgress={!(platformEnv.isDesktop && isCompact)}
+        secondaryAction={
+          waysButton
+            ? getEarnWaysSecondaryAction(ways, {
+                disabled: Boolean(isPaymentSelectionBlocked),
+              })
+            : undefined
+        }
+        extraContent={
+          feeRow || showsWaysRow ? (
+            <YStack>
+              {feeRow}
+              {showsWaysRow ? (
+                <EarnWaysRow
+                  ways={ways}
+                  pt={feeRow && showsFootFee ? '$4' : undefined}
+                  pb={isActionInline ? '$3' : undefined}
+                  px={isActionInline ? undefined : '$5'}
+                />
+              ) : null}
+            </YStack>
+          ) : undefined
+        }
+        animateProgress={!(isWide && isCompact)}
         // Compact, the button names the steps; the tracker comes with the
-        // press, and stays where a step after the first is still to run
+        // press, and stays where a step after the first is still to run.
+        // While the ways have the button it runs a way, not these steps;
+        // the payment across is those steps' first (12-10)
         progress={
-          (!isBridge || isBusy) &&
-          (!isCompact || isBusy || getProgressStep(flow) > 1)
+          (isTransfer
+            ? Boolean(waysButton) || isHandingOver
+            : !waysButton && (isFundingRouteAvailable || isBusy)) &&
+          (!isCompact ||
+            isBusy ||
+            isTransferRunning ||
+            isHandingOver ||
+            getProgressStep(flow) > 1)
             ? progress
             : undefined
         }
@@ -2535,7 +3128,7 @@ export function EarnRouterSwapDepositForm({
           />
         }
       />
-      {isCompact && summary ? (
+      {isCompact && summary && !(isPhoneSheet && isKeyboardShown) ? (
         <EarnFormSummaryPart part="details">{summary}</EarnFormSummaryPart>
       ) : null}
     </StakingFormWrapper>

@@ -199,3 +199,80 @@ it.each([false, true])(
     ).toBe(isNative ? 'on-drag' : 'none');
   },
 );
+
+it('preserves user recommendation selection across equivalent config refreshes', () => {
+  const { rerender } = render(<SelectorWatchlistRecommendations />);
+  fireEvent.click(screen.getByRole('button', { name: 'T1' }));
+  expect(screen.getAllByRole('button', { pressed: true })).toHaveLength(7);
+
+  mockRecommendedTokens = mockTokens.map((token, index) => ({
+    ...token,
+    name: `Refreshed Token ${index}`,
+    symbol: `R${index}`,
+    logo: `https://example.com/logo-${index}.png`,
+  }));
+  rerender(<SelectorWatchlistRecommendations />);
+  expect(screen.getAllByRole('button', { pressed: true })).toHaveLength(7);
+
+  mockRecommendedTokens = [
+    ...mockTokens.slice(0, 7),
+    {
+      chainId: 'evm--1',
+      contractAddress: '0x99',
+      isNative: false,
+      name: 'Token 99',
+      symbol: 'T99',
+    },
+  ];
+  rerender(<SelectorWatchlistRecommendations />);
+  expect(screen.getAllByRole('button', { pressed: true })).toHaveLength(8);
+});
+
+it.each([
+  {
+    field: 'assetId',
+    patch: { assetId: 'ethereum' },
+  },
+  {
+    field: 'stockId',
+    patch: { stockId: 'AAPL' },
+  },
+  {
+    field: 'isNative',
+    patch: { isNative: true },
+  },
+])(
+  'resets recommendation selection when $field changes for the same chain/address',
+  ({ patch }) => {
+    const { rerender } = render(<SelectorWatchlistRecommendations />);
+    fireEvent.click(screen.getByRole('button', { name: 'T1' }));
+    expect(screen.getAllByRole('button', { pressed: true })).toHaveLength(7);
+
+    mockRecommendedTokens = mockTokens.map((token, index) =>
+      index === 1 ? { ...token, ...patch } : { ...token },
+    );
+    rerender(<SelectorWatchlistRecommendations />);
+    expect(screen.getAllByRole('button', { pressed: true })).toHaveLength(8);
+  },
+);
+
+it('preserves deselections when a listing keeps its effective identity across refreshes', () => {
+  mockRecommendedTokens = mockTokens.map((token, index) =>
+    index === 2 ? { ...token, stockId: 'AAPL' } : { ...token },
+  );
+  const { rerender } = render(<SelectorWatchlistRecommendations />);
+  fireEvent.click(screen.getByRole('button', { name: 'T1' }));
+  expect(screen.getAllByRole('button', { pressed: true })).toHaveLength(7);
+
+  mockRecommendedTokens = mockRecommendedTokens.map((token, index) => {
+    if (index === 0) {
+      return { ...token, isNative: true };
+    }
+    if (index === 2) {
+      return { ...token, assetId: 'apple', isNative: true };
+    }
+    return { ...token };
+  });
+  rerender(<SelectorWatchlistRecommendations />);
+  expect(screen.getAllByRole('button', { pressed: true })).toHaveLength(7);
+});

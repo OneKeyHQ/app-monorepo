@@ -59,7 +59,9 @@ const isSameSymbol = (a: string, b: string) =>
 export const isSameAssetPickAsset = (a: IEarnAssetPick, b: IEarnAssetPick) =>
   a.kind === 'class'
     ? b.kind === 'class' && a.assetClass === b.assetClass
-    : b.kind === 'token' && isSameSymbol(a.symbol, b.symbol);
+    : b.kind === 'token' &&
+      isSameSymbol(a.symbol, b.symbol) &&
+      (!a.assetId || !b.assetId || a.assetId === b.assetId);
 
 /** The same token or kind on the same network, or both on every network */
 export const isSameAssetPick = (a: IEarnAssetPick, b: IEarnAssetPick) =>
@@ -295,7 +297,8 @@ export function listAssetPickNetworks({
 } {
   const members = tokens.filter((token) =>
     pick.kind === 'token'
-      ? isSameSymbol(token.symbol, pick.symbol)
+      ? isSameSymbol(token.symbol, pick.symbol) &&
+        (!pick.assetId || token.assetId === pick.assetId)
       : token.type === pick.assetClass,
   );
   return {
@@ -383,6 +386,30 @@ export const isAddressKeyword = (keyword: string) => {
   const value = keyword.trim();
   return EVM_ADDRESS.test(value) || BASE58_ADDRESS.test(value);
 };
+
+export type IEarnAssetSelectEmpty =
+  | 'noTokens'
+  | 'noLoan'
+  | 'noEarnOnNetwork'
+  | 'noEarnAnywhere';
+
+// What a search that finds nothing says, in one title, the same in every
+// selector and on every platform (D453, D454, P452-P454): a pasted address
+// names what it has no offer in, anything else found no token
+export function getAssetSelectEmpty({
+  keyword,
+  purpose,
+  hasNetwork,
+}: {
+  keyword: string;
+  purpose: IEarnAssetSelectPurpose;
+  // One network picked in the selector
+  hasNetwork: boolean;
+}): IEarnAssetSelectEmpty {
+  if (!isAddressKeyword(keyword)) return 'noTokens';
+  if (purpose !== 'earn') return 'noLoan';
+  return hasNetwork ? 'noEarnOnNetwork' : 'noEarnAnywhere';
+}
 
 export type IEarnAssetSearchToken = {
   token: IEarnAssetSelectToken;

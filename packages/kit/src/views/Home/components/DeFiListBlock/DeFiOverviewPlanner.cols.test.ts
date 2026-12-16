@@ -65,15 +65,15 @@ describe('buildDeFiOverviewRenderCells with cols', () => {
     expect(cells[14]).toMatchObject({ kind: 'more', extraCount: 6 });
   });
 
-  it('emits 17 protocols + 1 More when length > 18 collapsed (cols=6)', () => {
+  it('emits 8 protocols + 1 More when length > 9 collapsed (cols=3)', () => {
     const cells = buildDeFiOverviewRenderCells({
       rankedProtocols: makeRanked(25),
       protocolMap: makeMap(25),
       isExpanded: false,
-      cols: 6,
+      cols: 3,
     });
-    expect(cells).toHaveLength(18);
-    expect(cells[17]).toMatchObject({ kind: 'more', extraCount: 8 });
+    expect(cells).toHaveLength(9);
+    expect(cells[8]).toMatchObject({ kind: 'more', extraCount: 17 });
   });
 
   it('emits all + Less when expanded and length > cellsLimit', () => {
@@ -81,7 +81,7 @@ describe('buildDeFiOverviewRenderCells with cols', () => {
       rankedProtocols: makeRanked(25),
       protocolMap: makeMap(25),
       isExpanded: true,
-      cols: 6,
+      cols: 3,
     });
     expect(cells).toHaveLength(26);
     expect(cells[25]).toMatchObject({ kind: 'less' });
@@ -104,7 +104,7 @@ describe('buildDeFiOverviewRenderCells with cols', () => {
         rankedProtocols: [],
         protocolMap: {},
         isExpanded: false,
-        cols: 6,
+        cols: 3,
       }),
     ).toEqual([]);
   });
@@ -136,11 +136,11 @@ describe('buildDeFiOverviewRenderCells with cols', () => {
       getOverviewCollapsedProtocolLimit({ cols: 5, protocolCount: 16 }),
     ).toBe(14);
     expect(
-      getOverviewCollapsedProtocolLimit({ cols: 6, protocolCount: 18 }),
-    ).toBe(18);
+      getOverviewCollapsedProtocolLimit({ cols: 3, protocolCount: 9 }),
+    ).toBe(9);
     expect(
-      getOverviewCollapsedProtocolLimit({ cols: 6, protocolCount: 19 }),
-    ).toBe(17);
+      getOverviewCollapsedProtocolLimit({ cols: 3, protocolCount: 10 }),
+    ).toBe(8);
   });
 });
 

@@ -1,6 +1,6 @@
 import { devOnlyData } from '@onekeyhq/shared/src/utils/devModeUtils';
 import type {
-  ENotificationPushTopicTypes,
+  INotificationBadgeIconDiagnostics,
   INotificationPermissionDetail,
   INotificationPermissionRecoveryActionResult,
   INotificationPermissionRecoveryResult,
@@ -8,8 +8,8 @@ import type {
   INotificationPushMessageInfo,
   INotificationPushRegisterParams,
   INotificationSetBadgeParams,
-  INotificationShowParams,
 } from '@onekeyhq/shared/types/notification';
+import { ENotificationPushMessageAckAction } from '@onekeyhq/shared/types/notification';
 
 import { BaseScene } from '../../../base/baseScene';
 import { LogToConsole, LogToLocal } from '../../../base/decorators';
@@ -39,7 +39,7 @@ export class CommonScene extends BaseScene {
   @LogToLocal()
   registerClient(
     params: INotificationPushRegisterParams,
-    apiResult: any,
+    apiResult: unknown,
     instanceId: string,
   ) {
     const { client, syncAccounts, syncMethod } = params;
@@ -49,7 +49,6 @@ export class CommonScene extends BaseScene {
         socketId: client.socketId,
         syncMethod,
         syncAccountsCount: syncAccounts?.length,
-        firstAccountAddress: syncAccounts?.[0]?.accountAddress,
         instanceId,
       },
       devOnlyData(apiResult),
@@ -58,20 +57,15 @@ export class CommonScene extends BaseScene {
 
   @LogToConsole()
   ackNotificationMessage(
-    params: INotificationPushMessageAckParams,
-    apiResult: any,
-    ackBy: 'webSocket' | 'http' | 'unknown',
+    { action }: Pick<INotificationPushMessageAckParams, 'action'>,
+    ackBy: 'webSocket' | 'http',
   ) {
-    return [
-      {
-        msgId: params.msgId,
-        action: params.action,
-        title: params.remotePushMessageInfo?.title,
-        content: params.remotePushMessageInfo?.content,
-      },
+    return {
+      action: Object.values(ENotificationPushMessageAckAction).includes(action)
+        ? action
+        : undefined,
       ackBy,
-      devOnlyData(apiResult),
-    ];
+    };
   }
 
   @LogToConsole()
@@ -84,39 +78,51 @@ export class CommonScene extends BaseScene {
   }
 
   @LogToLocal()
-  notificationClicked({
-    notificationId,
-    title,
-    content,
-    params,
-    eventSource,
-  }: {
-    eventSource: 'coldStartByNotification' | 'notificationClick' | undefined;
-    notificationId: string | undefined;
-    title: string | undefined;
-    content: string | undefined;
-    params: INotificationShowParams | undefined;
-  }) {
-    return [
-      eventSource,
-      notificationId,
-      title,
-      content,
-      devOnlyData(params),
-      devOnlyData(params?.remotePushMessageInfo?.extras?.params),
-    ];
+  notificationClicked(
+    source: 'launch' | 'expo' | 'jpush' | 'provider' | 'foreground',
+    stage:
+      | 'providerInitFailed'
+      | 'merged'
+      | 'preparationFailed'
+      | 'pending'
+      | 'wakeFailed'
+      | 'versionCheckFailed'
+      | 'confirmed'
+      | 'discarded'
+      | 'deliveryFailed'
+      | 'retry'
+      | 'retryExhausted'
+      | 'ackFailed'
+      | 'removeFailed',
+  ) {
+    return { source, stage };
   }
 
   @LogToConsole()
-  notificationReceived(params: {
-    notificationId: string | undefined;
-    title: string | undefined;
-    content: string | undefined;
-    topic: ENotificationPushTopicTypes | undefined;
-    messageInfo: INotificationPushMessageInfo | undefined;
-  }) {
-    const { notificationId, title, content, topic, messageInfo } = params;
-    return [messageInfo?.pushSource, notificationId, title, content, topic];
+  notificationReceived(source: INotificationPushMessageInfo['pushSource']) {
+    return {
+      source: source === 'jpush' || source === 'websocket' ? source : 'unknown',
+    };
+  }
+
+  @LogToLocal()
+  notificationCleanupFailed(stage: 'cancelScheduled' | 'dismissPresented') {
+    return { stage };
+  }
+
+  @LogToLocal()
+  perpsSubscriptionRecoveryFailed(
+    stage: 'checkEligibility' | 'readDisabledCount' | 'recover',
+  ) {
+    return { stage };
+  }
+
+  @LogToLocal()
+  pushBadgeIconSelected({
+    source,
+    fallbackReason,
+  }: INotificationBadgeIconDiagnostics) {
+    return { source, fallbackReason };
   }
 
   @LogToLocal()

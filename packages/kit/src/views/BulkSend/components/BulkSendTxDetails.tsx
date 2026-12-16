@@ -36,6 +36,8 @@ import type { IToken } from '@onekeyhq/shared/types/token';
 
 import { filterNumericInput } from '../utils';
 
+import { useBulkSendAmountKeypadField } from './BulkSendAmountKeypad/bulkSendAmountKeypadStore';
+
 const INPUT_WIDTH = 130;
 const INITIAL_BATCH = 20;
 const BATCH_SIZE = 50;
@@ -174,6 +176,12 @@ function TransferListItemBase({
     () => [{ label: tokenSymbol }],
     [tokenSymbol],
   );
+  const amountKeypadField = useBulkSendAmountKeypadField({
+    id: `recipient-${indices?.join('-') ?? address}`,
+    value: amount,
+    onChange: handleAmountChange,
+    disabled: !editMode,
+  });
 
   const renderAmount = () => {
     if (editMode) {
@@ -193,6 +201,7 @@ function TransferListItemBase({
           ) : null}
           <Input
             testID="bulk-send-render-amount-input"
+            {...amountKeypadField}
             width={INPUT_WIDTH}
             value={amount}
             onChangeText={handleAmountChange}

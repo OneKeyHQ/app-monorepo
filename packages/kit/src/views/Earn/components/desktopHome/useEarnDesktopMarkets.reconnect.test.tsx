@@ -3,7 +3,7 @@
 import * as React from 'react';
 import type { ReactNode } from 'react';
 
-import { act, render, waitFor } from '@testing-library/react';
+import { act, render, renderHook, waitFor } from '@testing-library/react';
 
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IBorrowMarketItem } from '@onekeyhq/shared/types/staking';
@@ -60,6 +60,36 @@ const market: IBorrowMarketItem = {
   network: { networkId: 'evm--1', name: 'Ethereum', logoURI: '' },
 };
 
+it('loads public markets on narrowing without waiting for the next poll', async () => {
+  const wasNative = platformEnv.isNative;
+  platformEnv.isNative = false;
+  mockFetch.mockResolvedValue([market]);
+  mockReserves.mockClear().mockResolvedValue({
+    supply: { assets: [] },
+    borrowed: { assets: [] },
+  });
+  try {
+    const view = renderHook(
+      ({ wide }) =>
+        useEarnDesktopMarkets({
+          isActive: true,
+          useStrictDesktop: true,
+          enabled: !wide,
+        }),
+      { initialProps: { wide: true } },
+    );
+    await waitFor(() => expect(view.result.current.isListReady).toBe(true));
+    expect(mockReserves).not.toHaveBeenCalled();
+    view.rerender({ wide: false });
+    await waitFor(() => expect(view.result.current.isLoaded).toBe(true));
+    expect(mockReserves).toHaveBeenCalledTimes(1);
+    expect(view.result.current.isPublicMarketCurrent(market)).toBe(true);
+    view.unmount();
+  } finally {
+    platformEnv.isNative = wasNative;
+  }
+});
+
 // React 19 exposes Activity at runtime, ahead of the installed React types.
 const Activity = (
   React as typeof React & {
@@ -71,8 +101,8 @@ const Activity = (
 ).Activity;
 
 it('refreshes reserves after a retained desktop surface reconnects effects', async () => {
-  const wasDesktop = platformEnv.isDesktop;
-  platformEnv.isDesktop = true;
+  const wasNative = platformEnv.isNative;
+  platformEnv.isNative = false;
   mockFetch.mockResolvedValue([market]);
   mockReserves.mockResolvedValue({
     supply: { assets: [] },
@@ -113,6 +143,6 @@ it('refreshes reserves after a retained desktop surface reconnects effects', asy
     expect(resultRef.current?.markets).toHaveLength(1);
     view.unmount();
   } finally {
-    platformEnv.isDesktop = wasDesktop;
+    platformEnv.isNative = wasNative;
   }
 });

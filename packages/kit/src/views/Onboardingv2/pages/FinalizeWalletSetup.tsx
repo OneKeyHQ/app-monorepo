@@ -1467,6 +1467,7 @@ function FinalizeWalletSetupPage({
   }, [isReadyActionVisible, setupError]);
 
   const enterWalletTransitionProps = {
+    collapsable: platformEnv.isNativeAndroid ? false : undefined,
     opacity: isReadyActionVisible ? 1 : 0,
     pointerEvents: isReadyActionVisible ? ('auto' as const) : ('none' as const),
     ...(!platformEnv.isNative && {

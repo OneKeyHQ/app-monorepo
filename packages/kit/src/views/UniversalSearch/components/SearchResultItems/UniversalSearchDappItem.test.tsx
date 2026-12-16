@@ -3,11 +3,13 @@
 import { act, fireEvent, render } from '@testing-library/react';
 
 import { SEARCH_ITEM_ID } from '@onekeyhq/shared/src/consts/discovery';
+import { EEnterMethod } from '@onekeyhq/shared/src/logger/scopes/discovery/scenes/dapp';
+import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
 import {
   EUniversalSearchSource,
   EUniversalSearchType,
+  type IUniversalSearchDapp,
 } from '@onekeyhq/shared/types/search';
-import type { IUniversalSearchDapp } from '@onekeyhq/shared/types/search';
 
 import { UniversalSearchDappItem } from './UniversalSearchDappItem';
 
@@ -19,8 +21,8 @@ yarn jest packages/kit/src/views/UniversalSearch/components/SearchResultItems/Un
 const TEST_MNEMONIC =
   'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 
-const mockAddIntoRecentSearchList = jest.fn();
 const mockHandleWebSite = jest.fn();
+const mockAddIntoRecentSearchList = jest.fn();
 const mockUniversalSearchClick = jest.fn();
 const mockIsWalletSecretSearchInput = jest.fn(
   async (input: string) => input === TEST_MNEMONIC,
@@ -29,15 +31,22 @@ const mockIsWalletSecretSearchInput = jest.fn(
 jest.mock('react-native', () => ({
   StyleSheet: { hairlineWidth: 1 },
 }));
+
 jest.mock('@onekeyhq/components', () => ({
   Icon: () => null,
   Image: Object.assign(() => null, { Fallback: () => null }),
 }));
-jest.mock('@onekeyhq/kit/src/components/ListItem', () => ({
-  ListItem: ({ onPress }: { onPress: () => void }) => (
-    <button type="button" aria-label="result" onClick={onPress} />
-  ),
-}));
+
+jest.mock('@onekeyhq/kit/src/components/ListItem', () => {
+  const ReactModule = jest.requireActual<typeof import('react')>('react');
+  const ListItem = ({ onPress }: { onPress?: () => void }) =>
+    ReactModule.createElement('button', {
+      'data-testid': 'dapp-result',
+      onClick: onPress,
+    });
+  return { ListItem };
+});
+
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
@@ -47,14 +56,19 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
     },
   },
 }));
+
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/universalSearch', () => ({
   useUniversalSearchActions: () => ({
-    current: { addIntoRecentSearchList: mockAddIntoRecentSearchList },
+    current: {
+      addIntoRecentSearchList: mockAddIntoRecentSearchList,
+    },
   }),
 }));
+
 jest.mock('../../../Discovery/hooks/useWebSiteHandler', () => ({
   useWebSiteHandler: () => mockHandleWebSite,
 }));
+
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
     universalSearch: {
@@ -67,29 +81,40 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   },
 }));
 
-const dappPayload = {
-  name: 'Uniswap',
-  url: 'https://app.uniswap.org',
-  logo: '',
-  description: '',
-  networkIds: [],
-  tags: [],
-};
-const webSearchItem = {
-  type: EUniversalSearchType.Dapp,
-  payload: { ...dappPayload, dappId: SEARCH_ITEM_ID, name: 'Search' },
-} as IUniversalSearchDapp;
-const dappItem = {
-  type: EUniversalSearchType.Dapp,
-  payload: { ...dappPayload, dappId: 'uniswap' },
-} as IUniversalSearchDapp;
+function buildGoogleSearchItem(input: string): IUniversalSearchDapp {
+  return {
+    type: EUniversalSearchType.Dapp,
+    payload: {
+      dappId: SEARCH_ITEM_ID,
+      name: `Search "${input}"`,
+      url: uriUtils.buildGoogleSearchUrl(input),
+      logo: '',
+      description: '',
+      networkIds: [],
+      tags: [],
+    },
+  };
+}
 
-// Presses the row, then lets the check and both delayed steps run.
-async function pressRow(
+const dappItem: IUniversalSearchDapp = {
+  type: EUniversalSearchType.Dapp,
+  payload: {
+    dappId: 'uniswap',
+    name: 'Uniswap',
+    url: 'https://app.uniswap.org',
+    logo: '',
+    description: '',
+    networkIds: [],
+    tags: [],
+  },
+};
+
+// Presses the row, then lets the credential check and both delayed steps run.
+async function pressItem(
   item: IUniversalSearchDapp,
   getSearchInput: () => string,
 ) {
-  const { getByLabelText } = render(
+  const { getByTestId, unmount } = render(
     <UniversalSearchDappItem
       item={item}
       getSearchInput={getSearchInput}
@@ -97,21 +122,77 @@ async function pressRow(
     />,
   );
   await act(async () => {
-    fireEvent.click(getByLabelText('result'));
+    fireEvent.click(getByTestId('dapp-result'));
     await Promise.resolve();
     await Promise.resolve();
-    jest.advanceTimersByTime(200);
+    jest.runAllTimers();
   });
+  unmount();
 }
 
 describe('UniversalSearchDappItem', () => {
   beforeEach(() => {
-    jest.clearAllMocks();
     jest.useFakeTimers();
+    jest.clearAllMocks();
   });
 
   afterEach(() => {
     jest.useRealTimers();
+  });
+
+  it.each([
+    'baidu.com',
+    'www.baidu.com',
+    'https://baidu.com',
+    'https://www.baidu.com',
+    'googl.com',
+    'safe.global',
+    'http://baidu.com/path?x=1&y=2#top',
+    'baidu',
+    '百度',
+    'baidu 是什么',
+    'how to use baidu',
+    'btc price',
+    'a.b',
+    'node.js',
+    'localhost',
+    'localhost:3000',
+    '127.0.0.1:8080',
+    '6.6.6.6',
+    '@#$%',
+    'abcd1234喊腻😂',
+    '比'.repeat(300),
+  ])(
+    'opens a Google results page for the search item with input %p',
+    async (input) => {
+      await pressItem(buildGoogleSearchItem(input), () => input);
+
+      const expectedUrl = `https://www.google.com/search?q=${encodeURIComponent(
+        input,
+      )}`;
+      expect(mockHandleWebSite).toHaveBeenCalledTimes(1);
+      expect(mockHandleWebSite).toHaveBeenCalledWith({
+        dApp: undefined,
+        webSite: { title: 'Google', url: expectedUrl },
+        enterMethod: EEnterMethod.search,
+      });
+      // The browser validates the URL again before opening it; a search URL
+      // must survive that step unchanged instead of becoming the typed site.
+      expect(uriUtils.validateUrl(expectedUrl)).toBe(expectedUrl);
+    },
+  );
+
+  it('uses the latest input when it changed after results were built', async () => {
+    await pressItem(buildGoogleSearchItem('baidu'), () => 'baidu.com');
+
+    expect(mockHandleWebSite).toHaveBeenCalledWith(
+      expect.objectContaining({
+        webSite: {
+          title: 'Google',
+          url: 'https://www.google.com/search?q=baidu.com',
+        },
+      }),
+    );
   });
 
   it('searches the web for the text in the field at the press, not a later edit', async () => {
@@ -120,7 +201,7 @@ describe('UniversalSearchDappItem', () => {
       .mockReturnValue(TEST_MNEMONIC)
       .mockReturnValueOnce('uniswap fees');
 
-    await pressRow(webSearchItem, getSearchInput);
+    await pressItem(buildGoogleSearchItem('uniswap'), getSearchInput);
 
     expect(getSearchInput).toHaveBeenCalledTimes(1);
     expect(mockIsWalletSecretSearchInput).toHaveBeenCalledWith('uniswap fees');
@@ -129,7 +210,10 @@ describe('UniversalSearchDappItem', () => {
     );
     expect(mockHandleWebSite).toHaveBeenCalledWith(
       expect.objectContaining({
-        webSite: { title: 'Google', url: 'uniswap fees' },
+        webSite: {
+          title: 'Google',
+          url: uriUtils.buildGoogleSearchUrl('uniswap fees'),
+        },
       }),
     );
     expect(mockAddIntoRecentSearchList).toHaveBeenCalledWith(
@@ -140,7 +224,7 @@ describe('UniversalSearchDappItem', () => {
   });
 
   it('does nothing when the web search text is a wallet credential', async () => {
-    await pressRow(webSearchItem, () => TEST_MNEMONIC);
+    await pressItem(buildGoogleSearchItem('abandon'), () => TEST_MNEMONIC);
 
     expect(mockIsWalletSecretSearchInput).toHaveBeenCalledWith(TEST_MNEMONIC);
     expect(mockUniversalSearchClick).not.toHaveBeenCalled();
@@ -148,13 +232,32 @@ describe('UniversalSearchDappItem', () => {
     expect(mockAddIntoRecentSearchList).not.toHaveBeenCalled();
   });
 
+  it('still opens the dApp itself for a regular dApp result', async () => {
+    const baiduItem: IUniversalSearchDapp = {
+      type: EUniversalSearchType.Dapp,
+      payload: {
+        dappId: 'baidu',
+        name: 'Baidu',
+        url: 'https://baidu.com',
+        logo: '',
+        description: '',
+        networkIds: [],
+        tags: [],
+      },
+    };
+    await pressItem(baiduItem, () => 'baidu');
+
+    expect(mockHandleWebSite).toHaveBeenCalledWith({
+      dApp: baiduItem.payload,
+      webSite: undefined,
+      enterMethod: EEnterMethod.search,
+    });
+  });
+
   it('opens a dApp row without the check', async () => {
-    await pressRow(dappItem, () => 'uniswap');
+    await pressItem(dappItem, () => 'uniswap');
 
     expect(mockIsWalletSecretSearchInput).not.toHaveBeenCalled();
-    expect(mockHandleWebSite).toHaveBeenCalledWith(
-      expect.objectContaining({ dApp: dappItem.payload, webSite: undefined }),
-    );
     expect(mockAddIntoRecentSearchList).toHaveBeenCalledTimes(1);
   });
 });

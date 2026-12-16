@@ -1,7 +1,11 @@
 import { useIntl } from 'react-intl';
 import Svg, { Circle, G, Path, Rect, Text } from 'react-native-svg';
 
+import { Icon, YStack } from '@onekeyhq/components';
+import { BRAND_FONT_NATIVE_FAMILY } from '@onekeyhq/components/src/hocs/Provider/fonts/brandFont';
+import { webFontFamily } from '@onekeyhq/components/src/utils/webFontFamily';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 // Fixed artwork colors keep these illustrative controls separate from live orders.
 const colors = {
@@ -14,6 +18,13 @@ const colors = {
   chart: '#2DBF68',
   bid: '#EDF1EE',
   ask: '#FCE8E8',
+};
+
+const nativeLabelFonts = {
+  '400': BRAND_FONT_NATIVE_FAMILY.regular,
+  '500': BRAND_FONT_NATIVE_FAMILY.medium,
+  '600': BRAND_FONT_NATIVE_FAMILY.semibold,
+  '700': BRAND_FONT_NATIVE_FAMILY.bold,
 };
 
 function Label({
@@ -30,14 +41,17 @@ function Label({
   children: string;
   size?: number;
   fill?: string;
-  weight?: '400' | '500' | '600' | '700';
+  weight?: keyof typeof nativeLabelFonts;
   anchor?: 'start' | 'middle' | 'end';
 }) {
   return (
     <Text
       x={x}
       y={y}
-      fontFamily="Arial"
+      fontFamily={
+        platformEnv.isNative ? nativeLabelFonts[weight] : webFontFamily
+      }
+      fontFeatureSettings="'tnum'"
       fontSize={size}
       fontWeight={weight}
       textAnchor={anchor}
@@ -75,10 +89,10 @@ function Header({ simple }: { simple: boolean }) {
       <Label x={187} y={132} size={64} weight="700">
         BTC
       </Label>
-      <Chevron x={342} y={112} />
+      <Chevron x={362} y={112} />
       {simple ? (
-        <Label x={940} y={132} size={66} weight="700" anchor="end">
-          64,265
+        <Label x={940} y={132} size={60} weight="600" anchor="end">
+          84,265
         </Label>
       ) : (
         <G transform="translate(896 82) scale(2.3)">
@@ -197,12 +211,12 @@ function ProContent() {
         {intl.formatMessage({ id: ETranslations.perps_order_book })}
       </Label>
       {[
-        { price: '64,284', y: 330, width: 325, ask: true },
-        { price: '64,278', y: 405, width: 285, ask: true },
-        { price: '64,267', y: 480, width: 245, ask: true },
-        { price: '64,264', y: 680, width: 245, ask: false },
-        { price: '64,253', y: 775, width: 285, ask: false },
-        { price: '64,241', y: 870, width: 325, ask: false },
+        { price: '84,284', y: 330, width: 325, ask: true },
+        { price: '84,278', y: 405, width: 285, ask: true },
+        { price: '84,267', y: 480, width: 245, ask: true },
+        { price: '84,264', y: 680, width: 245, ask: false },
+        { price: '84,253', y: 775, width: 285, ask: false },
+        { price: '84,241', y: 870, width: 325, ask: false },
       ].map(({ price, y, width, ask }) => (
         <G key={price}>
           <Rect
@@ -217,14 +231,15 @@ function ProContent() {
             x={66}
             y={y + 42}
             size={36}
+            weight="500"
             fill={ask ? colors.red : '#23822B'}
           >
             {price}
           </Label>
         </G>
       ))}
-      <Label x={60} y={620} size={62} weight="700">
-        64,265
+      <Label x={60} y={620} size={62} weight="600">
+        84,265
       </Label>
       <Rect
         x={415}
@@ -266,15 +281,14 @@ function ProContent() {
       {[
         {
           label: intl.formatMessage({ id: ETranslations.perp_orderbook_price }),
-          value: '64,265',
+          price: '84,265',
           y: 424,
         },
         {
           label: intl.formatMessage({ id: ETranslations.perp_orderbook_size }),
-          value: '100 USD',
           y: 518,
         },
-      ].map(({ label, value, y }) => (
+      ].map(({ label, price, y }) => (
         <G key={label}>
           <Rect
             x={415}
@@ -287,9 +301,20 @@ function ProContent() {
           <Label x={443} y={y + 50} fill={colors.muted} weight="400">
             {label}
           </Label>
-          <Label x={922} y={y + 50} anchor="end">
-            {value}
-          </Label>
+          {price ? (
+            <Label x={922} y={y + 50} weight="500" anchor="end">
+              {price}
+            </Label>
+          ) : (
+            <Rect
+              x={806}
+              y={y + 28}
+              width={116}
+              height={18}
+              rx={9}
+              fill={colors.control}
+            />
+          )}
         </G>
       ))}
       <Rect
@@ -319,7 +344,14 @@ function ProContent() {
         stroke={colors.chart}
         strokeWidth={3}
       />
-      <Label x={554} y={693} size={30} fill={colors.muted} anchor="middle">
+      <Label
+        x={554}
+        y={693}
+        size={30}
+        weight="500"
+        fill={colors.muted}
+        anchor="middle"
+      >
         25%
       </Label>
       <Action x={415} y={730} width={535} side="Long" />
@@ -331,25 +363,44 @@ function ProContent() {
 export function TradingModeIllustration({ mode }: { mode: 'simple' | 'pro' }) {
   const simple = mode === 'simple';
   return (
-    <Svg
-      width="100%"
-      height="100%"
-      viewBox="0 0 1000 1000"
-      accessible={false}
-      pointerEvents="none"
-    >
-      <Rect
-        x={1.5}
-        y={1.5}
-        width={997}
-        height={997}
-        rx={62.5}
-        fill="#FFFFFF"
-        stroke="#E5E7EB"
-        strokeWidth={3}
+    <YStack height="100%" aspectRatio={1120 / 1140} alignItems="center">
+      <Svg
+        width="100%"
+        height="100%"
+        viewBox="0 0 1120 1140"
+        accessible={false}
+        pointerEvents="none"
+      >
+        {/* Crop the portrait handset below the controls to keep the preview legible. */}
+        <G fill="#73787E">
+          <Rect x={47} y={294} width={14} height={77} rx={6} />
+          <Rect x={47} y={396} width={14} height={116} rx={6} />
+          <Rect x={1059} y={340} width={14} height={165} rx={6} />
+        </G>
+        <Rect
+          x={56}
+          y={60}
+          width={1008}
+          height={2100}
+          rx={142}
+          fill="#26292D"
+          stroke="#82888E"
+          strokeWidth={7}
+        />
+        <Rect x={78} y={82} width={964} height={2056} rx={120} fill="#FFFFFF" />
+        <G transform="translate(78 173) scale(0.964)">
+          <Header simple={simple} />
+          {simple ? <EasyContent /> : <ProContent />}
+        </G>
+      </Svg>
+      <Icon
+        name="OnekeyBrandingPillIllus"
+        position="absolute"
+        top="10%"
+        height="5%"
+        width="auto"
+        aspectRatio={70 / 22}
       />
-      <Header simple={simple} />
-      {simple ? <EasyContent /> : <ProContent />}
-    </Svg>
+    </YStack>
   );
 }

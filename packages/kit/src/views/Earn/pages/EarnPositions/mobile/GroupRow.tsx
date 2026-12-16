@@ -16,16 +16,17 @@ import type { IYStackProps } from '@onekeyhq/components';
 import { ANIMATE_ONLY_OPACITY } from '@onekeyhq/components/src/utils/animationConstants';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { PendingIndicator } from '@onekeyhq/kit/src/views/Staking/components/StakingActivityIndicator';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { ANIMATE_ONLY_BG_COLOR } from '../../../components/desktopHome/earnDesktopColorEase';
 import { buildKeyboardPressProps } from '../../../components/desktopHome/earnDesktopPressable';
+import { useIsEarnDesktopDesign } from '../../../hooks/useEarnLayout';
 import {
   LIST_HIDDEN_STYLE,
   getListHeightTransition,
   getListRowMotion,
 } from '../../../utils/earnListMotion';
 
+import { usePortfolioPhoneDesign } from './portfolioPhoneDesign';
 import { usePortfolioTableLayout } from './portfolioTableLayout';
 
 /**
@@ -147,6 +148,14 @@ function GroupFold({
   );
 }
 
+/** A header's flash: lit over 150 ms, let go over 450 ms (D383) */
+function flashTransitionOf(isHighlighted: boolean, reduceMotion: boolean) {
+  if (reduceMotion) {
+    return undefined;
+  }
+  return isHighlighted ? 'quick' : 'slow';
+}
+
 /** The chevron turns with the fold instead of flipping */
 function FoldChevron({
   expanded,
@@ -214,6 +223,7 @@ function GroupCard({
   const [isHovered, setIsHovered] = useState(false);
   const reduceMotion = useReducedMotion();
   const { hasToggled, toggle } = useFoldToggle(onToggle);
+  const isEarnDesktopDesign = useIsEarnDesktopDesign();
   return (
     <YStack
       ref={(node) => anchorRef?.(node as unknown as HTMLElement | null)}
@@ -221,8 +231,8 @@ function GroupCard({
       borderRadius="$3"
       borderCurve="continuous"
       overflow="hidden"
-      bg={platformEnv.isDesktop ? '$bgSubdued' : '$bgApp'}
-      borderWidth={platformEnv.isDesktop ? 0 : StyleSheet.hairlineWidth}
+      bg={isEarnDesktopDesign ? '$bgSubdued' : '$bgApp'}
+      borderWidth={isEarnDesktopDesign ? 0 : StyleSheet.hairlineWidth}
       borderColor="$border"
       $theme-dark={{ borderColor: '$borderSubdued' }}
     >
@@ -232,7 +242,8 @@ function GroupCard({
         px="$5"
         py="$3"
         bg={isHighlighted ? '$gray3' : '$bgSubdued'}
-        transition={reduceMotion ? undefined : 'quick'}
+        // Lit quickly and let go slowly (D383); at once under reduced motion
+        transition={flashTransitionOf(isHighlighted, reduceMotion)}
         animateOnly={ANIMATE_ONLY_BG_COLOR}
         cursor="pointer"
         userSelect="none"
@@ -305,6 +316,7 @@ function GroupCard({
  */
 export function GroupRow(props: IGroupRowProps) {
   const isTableLayout = usePortfolioTableLayout();
+  const isPhoneDesign = usePortfolioPhoneDesign();
   const {
     name,
     logoURI,
@@ -330,12 +342,13 @@ export function GroupRow(props: IGroupRowProps) {
         ai="center"
         jc="space-between"
         gap="$3"
-        minHeight={44}
+        // The phone design's group row (P150)
+        minHeight={isPhoneDesign ? 60 : 44}
         px="$5"
         // Lit for a moment where a request scrolled the page to it, as the
         // wide layout's card header is
         bg={isHighlighted ? '$gray3' : '$transparent'}
-        transition={reduceMotion ? undefined : 'quick'}
+        transition={flashTransitionOf(isHighlighted, reduceMotion)}
         animateOnly={ANIMATE_ONLY_BG_COLOR}
         cursor="pointer"
         userSelect="none"

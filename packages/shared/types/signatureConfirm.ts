@@ -73,6 +73,9 @@ export interface IDisplayComponentAddress {
     displayType: IBadgeType;
     icon?: IKeyOfIcons;
     iconURL?: string;
+    // The tag is why the request needs confirmation (a suspicious recipient). Hints such as a first transfer, warnings
+    // too, never carry it, so the page can tell which tag is the risk.
+    isRiskReason?: boolean;
   }[];
   isNavigable?: boolean;
   networkId?: string;
@@ -144,6 +147,10 @@ export interface IDisplayComponentInternalAssets {
   isSmallSize?: boolean;
   transferDirection?: ETransferDirection;
   NFTType?: ENFTType;
+  // The asset as the app's decoder read it from the signed request, so a line can be matched with the server's line for
+  // the same asset: its token address (a coin may have none), and whether it is the network's coin.
+  tokenIdOnNetwork?: string;
+  isNative?: boolean;
 }
 
 export interface IDisplayComponentApprove {

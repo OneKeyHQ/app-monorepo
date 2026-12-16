@@ -17,6 +17,10 @@ import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useAppRoute } from '@onekeyhq/kit/src/hooks/useAppRoute';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useEarnActions } from '@onekeyhq/kit/src/states/jotai/contexts/earn/actions';
+import {
+  getEarnAnalyticsLayout,
+  useIsEarnDesktopDesign,
+} from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import { getEarnProtocol } from '@onekeyhq/kit/src/views/Earn/protocols';
 import type { IEarnStakeConfirmParams } from '@onekeyhq/kit/src/views/Staking/earnDepositTask/types';
 import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms/jotaiContextStoreMap';
@@ -81,6 +85,7 @@ function BasicStakePage() {
     onSuccess,
   } = route.params;
   const providerName = protocolInfo?.provider || '';
+  const isEarnDesktopDesign = useIsEarnDesktopDesign();
   const retainedOwnerKey = getDepositTaskOwnerKey({
     accountId,
     accountAddress: protocolInfo?.earnAccount?.accountAddress,
@@ -139,7 +144,6 @@ function BasicStakePage() {
     vault: protocolInfo?.vault,
     nativeWrapSelectedRef,
   });
-
   const selectableStakeAssets = useMemo(() => {
     return stakeAssetsList?.scopeKey === stakeAssetsScopeKey &&
       stakeAssetsList.isCurrentScope()
@@ -310,6 +314,11 @@ function BasicStakePage() {
     stakeAssetsList.status === 'error',
   );
   const isStakeAssetReady =
+    earnProtocol.supportsStakeAsset({
+      networkId,
+      vault: protocolInfo?.vault,
+      token: effectiveStakeTokenInfo?.token,
+    }) &&
     (stakeType !== 'wrap' ||
       Boolean(
         wrappedStakeAsset &&
@@ -622,6 +631,7 @@ function BasicStakePage() {
           defaultLogger.staking.page.staking({
             token,
             stakingProtocol: providerName,
+            layout: getEarnAnalyticsLayout(isEarnDesktopDesign),
           });
           onSuccess?.();
         },
@@ -649,6 +659,7 @@ function BasicStakePage() {
       wrappedStakeAsset,
       approveSpenderAddress,
       trackSubmittedTransaction,
+      isEarnDesktopDesign,
     ],
   );
 

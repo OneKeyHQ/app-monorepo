@@ -20,6 +20,7 @@ import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
 import {
   LOAN_LTV_STEP,
   LOAN_LTV_STEP_LARGE,
+  isLoanLtvOverCap,
   snapLoanLtv,
   stepLoanLtv,
 } from './loanRouter.utils';
@@ -34,6 +35,7 @@ const HIT_HEIGHT = 26;
 // layout keeps the bar's own height
 const HIT_REACH = 8;
 const WALL_HEIGHT = 14;
+const WALL_WIDTH = 2;
 const CAP_ROW_HEIGHT = 18;
 // The track runs the block's full width, level with the figures above; the
 // thumb's center stops half a thumb from each end
@@ -344,7 +346,7 @@ export function LoanLtvBar({
   } else if (isInert && bar && !bar.isPreview) {
     used = bar.used;
   }
-  const overCap = live?.cap !== undefined && shown > live.cap + 1e-9;
+  const overCap = isLoanLtvOverCap(shown, live?.cap);
   const isAtCap =
     live?.cap !== undefined && !overCap && Math.abs(shown - live.cap) < AT_CAP;
   const loanColor = overCap ? fill.critical : fill[tone];
@@ -502,10 +504,11 @@ export function LoanLtvBar({
               position: 'absolute',
               top: '50%',
               left: posAt(live.cap),
-              width: 2,
+              width: WALL_WIDTH,
               height: WALL_HEIGHT,
               marginTop: -WALL_HEIGHT / 2,
-              marginLeft: -1,
+              // Centered on Max LTV, as the thumb is on its value
+              marginLeft: -WALL_WIDTH / 2,
               borderRadius: 1,
               background: surfaces.wall,
               transition: `left ${GLIDE}`,

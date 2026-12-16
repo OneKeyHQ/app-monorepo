@@ -292,8 +292,14 @@ it('paints late data into the same native canvas and applies subsequent resizing
 
 it('reports scrub selection and releases it on gesture completion and unmount', () => {
   const onHover = jest.fn();
+  const onScrubChange = jest.fn();
   const { unmount } = render(
-    <LightweightChart data={chartData} height={280} onHover={onHover} />,
+    <LightweightChart
+      data={chartData}
+      height={280}
+      onHover={onHover}
+      onScrubChange={onScrubChange}
+    />,
   );
   act(() => mockGestureHandlers.start({ x: 2, y: 80 }));
   flush();
@@ -311,6 +317,7 @@ it('reports scrub selection and releases it on gesture completion and unmount', 
   act(() => mockGestureHandlers.start({ x: 2, y: 80 }));
   flush();
   unmount();
+  expect(onScrubChange.mock.calls).toEqual([[true], [false], [true], [false]]);
   expect(onHover).toHaveBeenLastCalledWith({});
 });
 

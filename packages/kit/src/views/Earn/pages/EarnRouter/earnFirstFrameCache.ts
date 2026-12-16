@@ -88,6 +88,15 @@ export const buildOffersFirstFrameKey = ({
 }) =>
   `offers:${accountId ?? ''}:${allNetworks ? '*' : networkId}:${symbol.toLowerCase()}`;
 
+// Keep account-specific candidates out of the mobile and single-network cache.
+export function catalogFrameKey(
+  scope: string,
+  symbol: string,
+  offerKey: string,
+) {
+  return JSON.stringify(['catalog', scope, symbol.toLowerCase(), offerKey]);
+}
+
 export const buildManagePageFirstFrameKey = (requestKey: string) =>
   `manage:${requestKey}`;
 
@@ -120,23 +129,6 @@ export const buildWaysOutFirstFrameKey = ({
   networkId: string;
   providerName: string;
 }) => `unstake-ways:${networkId}:${providerName.toLowerCase()}`;
-
-// The word on an offer's deposit button before an amount ("Deposit",
-// "Continue"), as its form last showed it
-export const buildConfirmWordFirstFrameKey = ({
-  networkId,
-  providerName,
-  symbol,
-  vault,
-}: {
-  networkId: string;
-  providerName: string;
-  symbol: string;
-  vault?: string;
-}) =>
-  `confirm-word:${networkId}:${providerName.toLowerCase()}:${symbol.toLowerCase()}:${(
-    vault ?? ''
-  ).toLowerCase()}`;
 
 // The tokens an offer pays its rewards in, from its rates' breakdown: the
 // same for every account, so the details page's own read fills it too

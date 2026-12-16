@@ -56,6 +56,9 @@ jest.mock('@onekeyhq/components', () => {
   return {
     Dialog: { show: jest.fn() },
     Divider: () => null,
+    HeightTransition: ({ children }: { children?: React.ReactNode }) => (
+      <div>{children}</div>
+    ),
     Icon: () => null,
     SizableText: Text,
     XStack: Box,
@@ -74,7 +77,7 @@ jest.mock('@onekeyhq/kit/src/components/Token/tokenSize', () => ({
 jest.mock('../../../components/desktopHome/useEarnDesktopSurfaces', () => ({}));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isDesktop: true, isRuntimeBrowser: true },
+  default: { isNative: false, isRuntimeBrowser: true },
 }));
 jest.mock('@onekeyhq/shared/src/utils/openUrlUtils', () => ({
   openUrlExternal: jest.fn(),
@@ -92,7 +95,6 @@ it('opens a real EarnText URL through the existing parser when activated by keyb
   render(
     <IntlProvider locale="en" messages={messages}>
       <ProtocolTipsSection
-        filled
         protocolTips={{
           tips: [
             {

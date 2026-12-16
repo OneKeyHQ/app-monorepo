@@ -110,6 +110,7 @@ export function PerpsMobileModeSelector() {
     dialogRef.current = Dialog.show({
       title: intl.formatMessage({ id: ETranslations.perp_simple_mode__title }),
       showFooter: false,
+      boundedSheetLayout: true,
       contentContainerProps: { px: '$0', pb: '$2' },
       renderContent: (
         <PerpsProviderMirror>

@@ -1,9 +1,8 @@
-import { useEffect, useState } from 'react';
+import { createContext, useContext, useEffect, useState } from 'react';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import {
   buildRewardTokensFirstFrameKey,
-  keepFirstFrame,
   readFirstFrame,
   warmFirstFrame,
 } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnFirstFrameCache';
@@ -68,14 +67,23 @@ export function readRewardTokens(target: IRewardTokensTarget) {
   return tokens?.length ? tokens : undefined;
 }
 
-// The details page has read the offer already
-export function keepRewardTokens(
+export interface IEarnRewardTokensSnapshot {
+  key: string;
+  tokens: string[];
+}
+
+export const EarnRewardTokensContext = createContext<
+  IEarnRewardTokensSnapshot | undefined
+>(undefined);
+
+export function buildEarnRewardTokensSnapshot(
   target: IRewardTokensTarget,
   detail?: Pick<IStakeEarnDetail, 'apyDetail'>,
-) {
-  if (detail) {
-    keepFirstFrame(buildKey(target), readRewardTokensFromDetail(detail));
+): IEarnRewardTokensSnapshot | undefined {
+  if (!detail) {
+    return undefined;
   }
+  return { key: buildKey(target), tokens: readRewardTokensFromDetail(detail) };
 }
 
 export function warmRewardTokens(target: IRewardTokensTarget) {
@@ -98,16 +106,23 @@ export function warmRewardTokens(target: IRewardTokensTarget) {
  */
 export function useEarnRewardTokens({
   enabled = true,
+  preview,
   ...target
-}: IRewardTokensTarget & { enabled?: boolean }) {
+}: IRewardTokensTarget & {
+  enabled?: boolean;
+  // null means this form owns a preview, but it has no answer yet.
+  preview?: Pick<IStakeEarnDetail, 'apyDetail'> | null;
+}) {
   const key = buildKey(target);
+  const readDetail = enabled && preview === undefined;
+  const detailSnapshot = useContext(EarnRewardTokensContext);
   const { networkId, providerName, symbol, vault } = target;
   const [read, setRead] = useState<{ key: string; tokens?: string[] }>(() => ({
     key,
     tokens: readFirstFrame<string[]>(key, { orOlder: true }),
   }));
   useEffect(() => {
-    if (!enabled || !providerName || !symbol) {
+    if (!readDetail || !providerName || !symbol) {
       return undefined;
     }
     let cancelled = false;
@@ -121,10 +136,17 @@ export function useEarnRewardTokens({
     return () => {
       cancelled = true;
     };
-  }, [enabled, key, networkId, providerName, symbol, vault]);
-  const tokens =
+  }, [readDetail, key, networkId, providerName, symbol, vault]);
+  if (preview !== undefined) {
+    const previewTokens =
+      enabled && preview ? readRewardTokensFromDetail(preview) : undefined;
+    return previewTokens?.length ? previewTokens : undefined;
+  }
+  const cachedTokens =
     read.key === key
       ? read.tokens
       : readFirstFrame<string[]>(key, { orOlder: true });
+  const tokens =
+    detailSnapshot?.key === key ? detailSnapshot.tokens : cachedTokens;
   return enabled && tokens?.length ? tokens : undefined;
 }

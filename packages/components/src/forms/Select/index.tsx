@@ -186,7 +186,7 @@ function SelectItem({
         testID={testID}
         accessibilityLabel={labelComponent ? label : undefined}
         alignItems="center"
-        cursor={disabled ? 'not-allowed' : undefined}
+        cursor={!platformEnv.isNative && disabled ? 'not-allowed' : undefined}
       >
         {leading ? (
           <Stack alignContent="center" justifyContent="center" pr="$3">
@@ -280,6 +280,7 @@ function SelectContent() {
     usingPercentSnapPoints: usingPercentSnapPointsFromContext,
     offset,
     searchable,
+    fitSearchableSheet,
     searchPlaceholder,
   } = useContext(SelectContext);
   const isSelectingRef = useRef(false);
@@ -367,6 +368,10 @@ function SelectContent() {
     hasPopoverTrigger: Boolean(popoverTrigger),
     isExpandedWindow,
   });
+  const [searchSheetContentHeight, setSearchSheetContentHeight] =
+    useState<number>();
+  const measureSearchSheet =
+    !platformEnv.isNative && isSearchSheet && fitSearchableSheet;
   const renderContentVersion = waitForChangeBeforeClose
     ? `${String(isOpen)}-${String((value as ISelectItem)?.value ?? value)}`
     : isOpen;
@@ -384,6 +389,9 @@ function SelectContent() {
             extraData={value}
             searchPlaceholder={searchPlaceholder}
             isSheet={isSearchSheet}
+            onSheetContentHeightChange={
+              measureSearchSheet ? setSearchSheetContentHeight : undefined
+            }
           />
         );
       }
@@ -419,7 +427,7 @@ function SelectContent() {
     // the sheet closes. isSearchSheet still updates so a resize that swaps the
     // open web panel and sheet does not keep the previous search layout.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [renderContentVersion, isSearchSheet],
+    [renderContentVersion, isSearchSheet, measureSearchSheet],
   );
 
   const usingPercentSnapPoints =
@@ -459,6 +467,9 @@ function SelectContent() {
       keepChildrenMounted={platformEnv.isNative ? false : 'lazy'}
       mountNativePortalBeforeOpen
       sheetProps={mergedSheetProps}
+      sheetContentHeight={
+        measureSearchSheet ? searchSheetContentHeight : undefined
+      }
       sheetContentScrollable={!searchable || Boolean(sections)}
       floatingPanelProps={mergedFloatingPanelProps}
       placement={placement}
@@ -492,6 +503,7 @@ function SelectFrame<
     usingPercentSnapPoints,
     waitForChangeBeforeClose,
     searchable,
+    fitSearchableSheet,
     searchPlaceholder,
   } = props;
   const [isOpenInternal, setIsOpenInternal] = useState(false);
@@ -530,6 +542,7 @@ function SelectFrame<
       usingPercentSnapPoints,
       waitForChangeBeforeClose,
       searchable,
+      fitSearchableSheet,
       searchPlaceholder,
     }),
     [
@@ -550,6 +563,7 @@ function SelectFrame<
       usingPercentSnapPoints,
       waitForChangeBeforeClose,
       searchable,
+      fitSearchableSheet,
       searchPlaceholder,
     ],
   );

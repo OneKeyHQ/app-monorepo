@@ -965,6 +965,28 @@ it('uses the send owner after confirmation handoff even if the form aborts', asy
   expect(() => confirmation?.onBeforeSend?.()).not.toThrow();
 });
 
+// STK-02: the send of a failure whose outcome is unknown may be out
+it('takes a Confirm pressed again after a failed attempt', async () => {
+  const { params } = setup('retry-open');
+  const onFail = jest.fn();
+  let confirmation: Parameters<IParams['navigate']>[0] | undefined;
+  await runStakefishWithdrawTask({
+    ...params,
+    isExitBroadcast: () => false,
+    onFail,
+    navigate: async (value) => {
+      confirmation = value;
+    },
+  });
+  await confirmation?.onBeforeSend?.();
+  const failure = new OneKeyLocalError('RPC timeout');
+  confirmation?.onConfirmationFail?.(failure);
+  expect(onFail).toHaveBeenCalledWith(failure);
+  await expect(
+    Promise.resolve().then(() => confirmation?.onBeforeSend?.()),
+  ).resolves.toBeUndefined();
+});
+
 it.each(['prepare', 'navigate'] as const)(
   'propagates a %s failure without starting another request',
   async (stage) => {

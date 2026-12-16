@@ -695,6 +695,25 @@ describe('validateUrl trailing slash handling', () => {
   });
 });
 
+describe('validateUrl long URLs', () => {
+  test('keeps a Google search URL for a long non-ASCII query', () => {
+    const searchUrl = buildGoogleSearchUrl('比'.repeat(300));
+    expect(searchUrl.length).toBeGreaterThan(2084);
+    expect(validateUrl(searchUrl)).toBe(searchUrl);
+  });
+
+  test('opens a long https URL instead of searching for it', () => {
+    const longUrl = `https://example.com/search?${'a=1&'.repeat(600)}`;
+    expect(longUrl.length).toBeGreaterThan(2084);
+    expect(validateUrl(longUrl)).toBe(longUrl);
+  });
+
+  test('still searches long text that is not a URL', () => {
+    const text = '比'.repeat(300);
+    expect(validateUrl(text)).toBe(buildGoogleSearchUrl(text));
+  });
+});
+
 describe('containsPunycode', () => {
   test('detects unicode hostnames (Hermes keeps unicode, V8 normalizes to xn--)', () => {
     // xn-- prefixed domains
@@ -707,6 +726,91 @@ describe('containsPunycode', () => {
   test('returns false for plain ASCII domains', () => {
     expect(containsPunycode('https://google.com')).toBe(false);
     expect(containsPunycode('https://example.co.uk')).toBe(false);
+  });
+});
+
+describe('sanitizeWebsiteEntryForTelemetry', () => {
+  const WEB_SEARCH = {
+    dappDomain: 'www.google.com/search',
+    dappName: 'www.google.com/search',
+  };
+
+  test.each([
+    // Universal search's web search row: the typed text is the URL.
+    ['abandon ability able about above absent', 'Google'],
+    // The address bar: the typed text is both the URL and the title. A
+    // private-key-shaped input, the public secp256k1 test value 1.
+    [
+      '0000000000000000000000000000000000000000000000000000000000000001',
+      '0000000000000000000000000000000000000000000000000000000000000001',
+    ],
+    // The Discovery search action: a search URL titled with the query.
+    [buildGoogleSearchUrl('my seed words'), 'my seed words'],
+    // A results page reopened from history, with `q` after other parameters.
+    [
+      'https://www.google.com/search?client=safari&q=abandon+ability',
+      'abandon ability - Google Search',
+    ],
+  ])('keeps the search text of %p out', (url, title) => {
+    expect(uriUtils.sanitizeWebsiteEntryForTelemetry({ url, title })).toEqual(
+      WEB_SEARCH,
+    );
+  });
+
+  test('keeps the domain and title of a site or dApp', () => {
+    expect(
+      uriUtils.sanitizeWebsiteEntryForTelemetry({
+        url: 'https://app.uniswap.org/#/swap?token=secret',
+        title: 'Uniswap',
+      }),
+    ).toEqual({ dappDomain: 'app.uniswap.org', dappName: 'Uniswap' });
+    expect(
+      uriUtils.sanitizeWebsiteEntryForTelemetry({
+        url: 'app.uniswap.org/pools?code=xyz',
+        title: 'app.uniswap.org/pools?code=xyz',
+      }),
+    ).toEqual({
+      dappDomain: 'app.uniswap.org/pools',
+      dappName: 'app.uniswap.org/pools',
+    });
+    expect(
+      uriUtils.sanitizeWebsiteEntryForTelemetry({
+        url: 'http://localhost:3000/app?session=1',
+        title: 'Local dApp',
+      }),
+    ).toEqual({ dappDomain: 'localhost:3000/app', dappName: 'Local dApp' });
+  });
+});
+
+describe('stripWebSearchQuery', () => {
+  test.each([
+    [
+      'https://www.google.com/search?q=abandon+ability',
+      'https://www.google.com/search',
+    ],
+    [
+      'https://www.google.com/search?client=safari&q=abandon+ability',
+      'https://www.google.com/search',
+    ],
+    // Google repeats the typed text in `oq`, and a fragment can hold it too.
+    [
+      'https://google.com/search?q=abandon+ability&oq=abandon+abil#q=abandon',
+      'https://google.com/search',
+    ],
+  ])('drops the query and fragment of the results URL %p', (url, stripped) => {
+    expect(uriUtils.stripWebSearchQuery(url)).toBe(stripped);
+  });
+
+  test.each([
+    'https://app.uniswap.org/swap?chain=mainnet#/tokens',
+    'https://www.google.com/',
+    'https://www.google.com/search',
+    'https://www.google.com/maps?q=berlin',
+    'https://example.org/search?q=abandon+ability',
+    'abandon ability',
+    '',
+  ])('returns %p unchanged', (url) => {
+    expect(uriUtils.stripWebSearchQuery(url)).toBe(url);
   });
 });
 
@@ -773,5 +877,61 @@ describe('sanitizeUrlForTelemetry & sanitizeTextForTelemetry', () => {
         'localhost:3000?token=secret',
       ),
     ).toBe('localhost:3000');
+  });
+});
+
+describe('sanitizeUrlForRequestLog', () => {
+  const PLACEHOLDER = '<redacted-url>';
+
+  test.each([
+    // An absolute http(s) URL: origin and path.
+    ['https://rpc.example.com/v1/main', 'https://rpc.example.com/v1/main'],
+    ['https://rpc.example.com/v1?key=k#f', 'https://rpc.example.com/v1'],
+    ['https://user:pass@rpc.example.com/v1', 'https://rpc.example.com/v1'],
+    ['https://user@rpc.example.com/v1', 'https://rpc.example.com/v1'],
+    ['https://:pass@rpc.example.com/v1', 'https://rpc.example.com/v1'],
+    ['http://user:pass@127.0.0.1:8545/v1?k=1#f', 'http://127.0.0.1:8545/v1'],
+    ['https://user:pass@[::1]:8545/v1', 'https://[::1]:8545/v1'],
+    ['https://user:p%40ss@rpc.example.com/v1', 'https://rpc.example.com/v1'],
+    ['https://user:pass@rpc.example.com', 'https://rpc.example.com/'],
+    ['HTTPS://User:Pass@RPC.Example.com:443/V1', 'https://rpc.example.com/V1'],
+    // Spellings the URL parser reads as the same kind of URL.
+    ['  https://user:pass@rpc.example.com/v1  ', 'https://rpc.example.com/v1'],
+    ['https:/user:pass@rpc.example.com/v1', 'https://rpc.example.com/v1'],
+    ['https:user:pass@rpc.example.com/v1', 'https://rpc.example.com/v1'],
+    ['https:\\\\user:pass@rpc.example.com\\v1', 'https://rpc.example.com/v1'],
+    ['ht\ttps://user:pass@rpc.example.com/v1', 'https://rpc.example.com/v1'],
+    // A relative path: up to its query.
+    ['/wallet/v1/account?address=a#f', '/wallet/v1/account'],
+    ['/wallet/v1/account', '/wallet/v1/account'],
+    ['/', '/'],
+    ['', ''],
+    ['?address=a', ''],
+    ['#f', ''],
+    // Anything else: nothing of the text.
+    ['https://user:pass@[rpc.example.com/v1', PLACEHOLDER],
+    ['https://user:pa/ss@rpc.example.com/v1', PLACEHOLDER],
+    ['//user:pass@rpc.example.com/v1', PLACEHOLDER],
+    ['/\\user:pass@rpc.example.com/v1', PLACEHOLDER],
+    ['\\\\user:pass@rpc.example.com/v1', PLACEHOLDER],
+    ['/\t/user:pass@rpc.example.com/v1', PLACEHOLDER],
+    ['/\n\\user:pass@rpc.example.com/v1', PLACEHOLDER],
+    ['\t//user:pass@rpc.example.com/v1', PLACEHOLDER],
+    ['user:pass@rpc.example.com/v1', PLACEHOLDER],
+    ['user@rpc.example.com/v1', PLACEHOLDER],
+    ['rpc.example.com/v1', PLACEHOLDER],
+    ['localhost:8545/v1?k=1', PLACEHOLDER],
+    ['ftp://user:pass@rpc.example.com/v1', PLACEHOLDER],
+    ['wss://user:pass@rpc.example.com/v1', PLACEHOLDER],
+    ['mailto:user@rpc.example.com', PLACEHOLDER],
+    // A local resource: its scheme.
+    ['data:text/plain,user:pass@rpc.example.com/v1', 'data:'],
+    ['DATA:text/plain;base64,c2VjcmV0', 'data:'],
+    ['blob:https://user:pass@rpc.example.com/0000-0000', 'blob:'],
+    ['file:///Users/name/Documents/backup.json', 'file:'],
+    ['chrome-extension://extension-id/static/a.wasm?v=1', 'chrome-extension:'],
+    ['moz-extension://extension-id/static/a.wasm', 'moz-extension:'],
+  ])('logs %j as %j', (url, logged) => {
+    expect(uriUtils.sanitizeUrlForRequestLog(url)).toBe(logged);
   });
 });

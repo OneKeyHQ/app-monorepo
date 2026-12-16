@@ -17,8 +17,10 @@ import android.graphics.Bitmap;
 import android.widget.RemoteViews;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.text.DateFormat;
 import java.text.NumberFormat;
+import java.text.SimpleDateFormat;
 import java.util.Arrays;
 import java.util.Currency;
 import java.util.Date;
@@ -62,7 +64,7 @@ public class MarketWidgetProvider extends AppWidgetProvider {
         if (REFRESH.equals(intent.getAction())) {
             MarketWidgetLog.event("provider.refresh_broadcast");
             renderAll(context);
-            MarketWidgetRefreshService.schedule(context);
+            MarketWidgetRefreshService.scheduleManual(context);
         }
     }
 
@@ -152,14 +154,23 @@ public class MarketWidgetProvider extends AppWidgetProvider {
             ? R.mipmap.ic_launcher_travel : R.drawable.market_widget_logo);
         views.setContentDescription(R.id.market_widget_brand, configuration.privacyMasked ? null : "OneKey");
         boolean hot = MarketWidgetStore.HOT.equals(MarketWidgetStore.source(context, id));
-        views.setTextViewText(R.id.market_widget_title, textContext.getString(MarketWidgetStore.hasManualSelection(context, id)
-            ? (single ? R.string.market_widget_single_title : R.string.market_widget_watchlist_title)
-            : (hot ? R.string.market_widget_source_hot : R.string.market_widget_source_watchlist)));
+        // The single card has no title: its header carries only the brand and edit, like the list.
+        if (!single) views.setTextViewText(R.id.market_widget_title, textContext.getString(
+            MarketWidgetStore.hasManualSelection(context, id) ? R.string.market_widget_watchlist_title
+                : hot ? R.string.market_widget_source_hot : R.string.market_widget_source_watchlist));
         views.setContentDescription(R.id.market_widget_configure, textContext.getString(R.string.market_widget_configure));
         Intent configure = configureIntent(context, id);
         PendingIntent configureIntent = PendingIntent.getActivity(context, id, configure,
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         views.setOnClickPendingIntent(R.id.market_widget_configure, configureIntent);
+        views.setViewVisibility(R.id.market_widget_refresh, configuration.privacyMasked ? View.GONE : View.VISIBLE);
+        views.setContentDescription(R.id.market_widget_refresh, textContext.getString(R.string.market_widget_refresh));
+        Intent refresh = new Intent(context, single ? MarketSingleWidgetProvider.class : MarketWatchlistWidgetProvider.class)
+            .setAction(REFRESH)
+            .setData(Uri.parse("onekey-widget-refresh://widget/" + id));
+        PendingIntent refreshIntent = PendingIntent.getBroadcast(context, id, refresh,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        views.setOnClickPendingIntent(R.id.market_widget_refresh, refreshIntent);
         int emptyText = !configuration.valid ? R.string.market_widget_configuration_error
             : configuration.privacyMasked ? R.string.market_widget_private
             : hot ? R.string.market_widget_hot_unavailable : R.string.market_widget_watchlist_empty;
@@ -176,6 +187,7 @@ public class MarketWidgetProvider extends AppWidgetProvider {
         int[] charts = {R.id.market_widget_chart_1, R.id.market_widget_chart_2, R.id.market_widget_chart_3};
         Locale locale = Locale.forLanguageTag(configuration.locale);
         String status = "";
+        long lastRefreshAt = 0;
         for (int index = 0; index < (single ? 1 : 3); index++) {
             views.setViewVisibility(rows[index], index < assets.size() ? View.VISIBLE : View.GONE);
             if (!single && index > 0) views.setViewVisibility(index == 1
@@ -190,7 +202,10 @@ public class MarketWidgetProvider extends AppWidgetProvider {
             views.setTextViewText(symbols[index], symbol);
             if (!single) views.setTextViewText(identities[index], closed
                 ? textContext.getString(R.string.market_widget_market_closed) : name);
-            else if (closed) views.setTextViewText(R.id.market_widget_title, textContext.getString(R.string.market_widget_market_closed));
+            else {
+                views.setTextViewText(R.id.market_widget_closed, textContext.getString(R.string.market_widget_market_closed));
+                views.setViewVisibility(R.id.market_widget_closed, closed ? View.VISIBLE : View.GONE);
+            }
             views.setTextViewText(prices[index], quote == null ? "—" : price(quote.price, locale));
             Bitmap icon = MarketWidgetImages.cached(context, asset);
             if (icon == null) views.setImageViewResource(icons[index], R.drawable.market_widget_token_placeholder);
@@ -213,6 +228,7 @@ public class MarketWidgetProvider extends AppWidgetProvider {
             if (!single) {
                 MarketWidgetData.History history = MarketWidgetStore.history(context, asset);
                 if (history != null && System.currentTimeMillis() - history.fetchedAt > STALE_AFTER_MS) history = null;
+                if (history != null && !"stock".equals(asset.kind)) history = history.withLivePrice(quote);
                 views.setImageViewBitmap(charts[index], MarketWidgetImages.chart(history, color,
                     context.getResources().getDisplayMetrics().density));
                 views.setContentDescription(charts[index], textContext.getString("stock".equals(asset.kind)
@@ -222,6 +238,7 @@ public class MarketWidgetProvider extends AppWidgetProvider {
             if (quote == null) {
                 status = textContext.getString(R.string.market_widget_unavailable);
             } else {
+                lastRefreshAt = Math.max(lastRefreshAt, quote.fetchedAt);
                 boolean stale = MarketWidgetStore.failed(context, asset)
                     || System.currentTimeMillis() - quote.fetchedAt > STALE_AFTER_MS;
                 String date = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT, locale)
@@ -241,21 +258,59 @@ public class MarketWidgetProvider extends AppWidgetProvider {
             views.setOnClickPendingIntent(rows[index], PendingIntent.getActivity(context, id * 3 + index, open,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
         }
+        // Both cards report when they last refreshed; a closed stock's trade time can be hours old.
+        boolean showUpdated = !configuration.privacyMasked && lastRefreshAt > 0;
+        views.setTextViewText(R.id.market_widget_updated, showUpdated
+            ? refreshTimeFormat(context, locale, single, lastRefreshAt).format(new Date(lastRefreshAt)) : "");
+        views.setViewVisibility(R.id.market_widget_updated, showUpdated ? View.VISIBLE : View.GONE);
         views.setTextViewText(R.id.market_widget_status, status);
         views.setViewVisibility(R.id.market_widget_status, status.isEmpty() ? View.GONE : View.VISIBLE);
         AppWidgetManager manager = AppWidgetManager.getInstance(context);
         manager.updateAppWidget(id, single
-            ? singleSizedViews(views, manager.getAppWidgetOptions(id)) : views);
+            ? singleSizedViews(context, views, manager.getAppWidgetOptions(id)) : views);
         MarketWidgetLog.event("render.submitted", "widgetId", id, "kind", single ? "single" : "list",
             "slotCount", assets.size(), "hasStatus", !status.isEmpty(), "privacyMasked", configuration.privacyMasked);
+    }
+
+    static SimpleDateFormat refreshTimeFormat(Context context, Locale locale, boolean compact, long at) {
+        // Compact month/day and time that follow the locale and the device 12/24-hour setting.
+        // The narrow single card shows only the time for today's refreshes and only the date
+        // for older ones, so the header fits.
+        boolean hour24 = android.text.format.DateFormat.is24HourFormat(context);
+        String skeleton = compact
+            ? (android.text.format.DateUtils.isToday(at) ? (hour24 ? "Hm" : "hm") : "Md")
+            : hour24 ? "MdHm" : "Mdhm";
+        return new SimpleDateFormat(android.text.format.DateFormat.getBestDateTimePattern(locale, skeleton), locale);
     }
 
     static float singleCardHeight(float width, float height) {
         return Math.min(height, width * 8f / 7f);
     }
 
-    private static RemoteViews singleSizedViews(RemoteViews views, Bundle options) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return views;
+    /**
+     * The symbol's maximum width on a single card of the given width: what is left after the
+     * padding, the edit button and room for the daily change, which grows with the font scale.
+     * The floor grows with the font scale so the ticker keeps at least one character and the
+     * ellipsis; the change then shrinks its text into the rest.
+     */
+    static float singleSymbolMaxWidth(float cardWidthDp, float fontScale) {
+        float scale = Math.max(1f, fontScale);
+        float content = cardWidthDp - 32f - 28f - 4f;
+        return Math.max(Math.max(28f, 16f * scale), Math.min(68f, content - 40f * scale));
+    }
+
+    private static void applySingleWidth(Context context, RemoteViews views, float cardWidthDp) {
+        float density = context.getResources().getDisplayMetrics().density;
+        float fontScale = context.getResources().getConfiguration().fontScale;
+        views.setInt(R.id.market_widget_symbol_1, "setMaxWidth",
+            Math.round(singleSymbolMaxWidth(cardWidthDp, fontScale) * density));
+    }
+
+    private static RemoteViews singleSizedViews(Context context, RemoteViews views, Bundle options) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            applySingleWidth(context, views, options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 140));
+            return views;
+        }
         List<SizeF> sizes = options.getParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES);
         if (sizes == null || sizes.isEmpty()) {
             // Older launchers only expose the portrait and landscape bounds.
@@ -273,9 +328,11 @@ public class MarketWidgetProvider extends AppWidgetProvider {
             sized.setViewLayoutHeight(R.id.market_widget_root,
                 singleCardHeight(size.getWidth(), size.getHeight()),
                 TypedValue.COMPLEX_UNIT_DIP);
+            applySingleWidth(context, sized, size.getWidth());
             layouts.put(size, sized);
             if (layouts.size() == 16) break;
         }
+        if (layouts.isEmpty()) applySingleWidth(context, views, 140);
         return layouts.isEmpty() ? views : new RemoteViews(layouts);
     }
 
@@ -289,8 +346,12 @@ public class MarketWidgetProvider extends AppWidgetProvider {
         NumberFormat format = includeCurrency
             ? NumberFormat.getCurrencyInstance(locale) : NumberFormat.getNumberInstance(locale);
         if (includeCurrency) format.setCurrency(Currency.getInstance("USD"));
-        format.setMinimumFractionDigits(2);
-        int decimals = displayed.compareTo(BigDecimal.ONE) >= 0 || displayed.signum() == 0 ? 2
+        // Mirrors the App's `formatPrice`: two fixed decimals from 1 up; below 1, the leading
+        // zero decimals plus four significant digits, rounded half up, trailing zeros dropped.
+        boolean wholeOrZero = displayed.compareTo(BigDecimal.ONE) >= 0 || displayed.signum() == 0;
+        format.setRoundingMode(RoundingMode.HALF_UP);
+        format.setMinimumFractionDigits(wholeOrZero ? 2 : 0);
+        int decimals = wholeOrZero ? 2
             : Math.min(12, Math.max(2, displayed.scale() - displayed.precision() + 4));
         format.setMaximumFractionDigits(decimals);
         return (belowMinimum ? "<" : "") + format.format(displayed);

@@ -31,21 +31,61 @@ describe('local shell artifact cache', () => {
     };
     fs.writeFileSync(options.artifactPath, 'complete shell archive');
   });
-  afterEach(() => fs.rmSync(directory, { recursive: true, force: true }));
+  afterEach(() => {
+    jest.restoreAllMocks();
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
 
-  function writeShellInputFixture(platform) {
+  function writeShellInputFixture(...platforms) {
     expect(spawnSync('git', ['init', '-q', directory]).status).toBe(0);
     const files = new Set([
-      'apps/mobile/scripts/build-mobile-dev-shell.js',
       'apps/mobile/scripts/mobile-dev-shell-resource.js',
       ...devVendorConfig.shellInputFiles.shared,
-      ...devVendorConfig.shellInputFiles[platform],
+      ...platforms.flatMap(
+        (platform) => devVendorConfig.shellInputFiles[platform],
+      ),
     ]);
     for (const relativePath of files) {
       const file = path.join(directory, relativePath);
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, 'native build input');
+      if (relativePath === 'apps/mobile/package.json') {
+        fs.writeFileSync(
+          file,
+          JSON.stringify({
+            name: '@onekeyhq/mobile',
+            dependencies: { 'react-native': '0.88.0' },
+          }),
+        );
+      } else {
+        fs.writeFileSync(file, 'native build input');
+      }
     }
+    jest.replaceProperty(devVendorConfig, 'nativeContractDependencies', {
+      shared: ['react-native'],
+      android: [],
+      ios: [],
+    });
+    jest.replaceProperty(devVendorConfig, 'nativeShellLockfileBuildSeeds', []);
+    fs.writeFileSync(
+      path.join(directory, 'package.json'),
+      JSON.stringify({ name: 'repo' }),
+    );
+    fs.writeFileSync(
+      path.join(directory, 'yarn.lock'),
+      [
+        '"repo@workspace:.":',
+        '  resolution: "repo@workspace:."',
+        '"@onekeyhq/mobile@workspace:apps/mobile":',
+        '  resolution: "@onekeyhq/mobile@workspace:apps/mobile"',
+        '  dependencies:',
+        '    react-native: "npm:0.88.0"',
+        '"react-native@npm:0.88.0":',
+        '  version: 0.88.0',
+        '  resolution: "react-native@npm:0.88.0"',
+        '  checksum: 10/deadbeef',
+        '',
+      ].join('\n'),
+    );
   }
 
   it('keeps a complete validated package independent of the build output', async () => {
@@ -80,6 +120,75 @@ describe('local shell artifact cache', () => {
     expect(getShellCompatibility(inputs).shellInputKey).toBe(
       after.shellInputKey,
     );
+  });
+
+  it.each([
+    ['apps/mobile/scripts/build-ios-dev-shell.js', false],
+    ['apps/mobile/scripts/install-ios-dev-shell-pods.js', false],
+    ['apps/mobile/scripts/repair-ios-trunk-spec.py', false],
+    ['apps/mobile/scripts/build-mobile-dev-shell.js', true],
+    ['apps/mobile/scripts/mobile-dev-shell-build-utils.js', true],
+  ])(
+    'scopes exact input keys after editing %s',
+    (relativePath, affectsAndroid) => {
+      writeShellInputFixture('ios', 'android');
+      const inputs = { nativeContractKey: 'a'.repeat(64), repoRoot: directory };
+      const snapshot = (platform) => ({
+        digest: getBuildDigest(platform, { repoRoot: directory }),
+        ...getShellCompatibility({ ...inputs, platform }),
+      });
+      const ios = snapshot('ios');
+      const android = snapshot('android');
+      fs.appendFileSync(
+        path.join(directory, relativePath),
+        '\nchanged build input',
+      );
+      const iosAfter = snapshot('ios');
+      const androidAfter = snapshot('android');
+      expect(iosAfter.nativeContractKey).toBe(ios.nativeContractKey);
+      expect(iosAfter.digest).not.toBe(ios.digest);
+      expect(iosAfter.exactTag).not.toBe(ios.exactTag);
+      if (affectsAndroid) {
+        expect(androidAfter.nativeContractKey).toBe(android.nativeContractKey);
+        expect(androidAfter.digest).not.toBe(android.digest);
+        expect(androidAfter.exactTag).not.toBe(android.exactTag);
+      } else {
+        expect(androidAfter).toEqual(android);
+      }
+    },
+  );
+
+  it('keeps the Android receipt valid after iOS builder changes and invalidates both after shared changes', async () => {
+    const android = {
+      ...options,
+      compatibility: {
+        ...options.compatibility,
+        platform: 'android',
+        artifactFile: 'OneKeyWallet-DevShell-android-arm64-v8a.apk',
+      },
+    };
+    await cacheLocalShellBuild(options);
+    await cacheLocalShellBuild(android);
+    const cachedAndroid = await readLocalShellCache(android);
+    expect(cachedAndroid?.source).toBe('local-cache');
+    expect((await readLocalShellCache(options))?.source).toBe('local-cache');
+
+    const scripts = path.resolve(__dirname, '..');
+    const changed = new Set([path.join(scripts, 'build-ios-dev-shell.js')]);
+    const readFileSync = fs.readFileSync;
+    jest
+      .spyOn(fs, 'readFileSync')
+      .mockImplementation((file, ...args) =>
+        changed.has(file)
+          ? Buffer.from('changed build input')
+          : readFileSync(file, ...args),
+      );
+    expect(await readLocalShellCache(options)).toBeUndefined();
+    expect(await readLocalShellCache(android)).toEqual(cachedAndroid);
+    changed.clear();
+    changed.add(path.join(scripts, 'mobile-dev-shell-build-utils.js'));
+    expect(await readLocalShellCache(options)).toBeUndefined();
+    expect(await readLocalShellCache(android)).toBeUndefined();
   });
 
   it.each([

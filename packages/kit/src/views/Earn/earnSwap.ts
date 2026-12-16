@@ -24,6 +24,7 @@ import type {
 import {
   EProtocolOfExchange,
   ESwapQuoteKind,
+  ESwapQuoteSource,
   ESwapTabSwitchType,
   EWrappedType,
 } from '@onekeyhq/shared/types/swap/types';
@@ -31,7 +32,7 @@ import type { IToken } from '@onekeyhq/shared/types/token';
 
 export type IEarnSwapQuoteConfig = Omit<
   IFetchSwapQuoteParams,
-  'quoteRequestId' | 'cancelOnGlobalStop' | 'protocol' | 'kind'
+  'quoteRequestId' | 'cancelOnGlobalStop' | 'protocol' | 'kind' | 'source'
 > & {
   accountId: string;
   userAddress: string;
@@ -218,6 +219,7 @@ export function fetchEarnSwapQuote({
     void backgroundApiProxy.serviceSwap
       .fetchQuotesEvents({
         ...request,
+        source: ESwapQuoteSource.EARN,
         quoteRequestId,
         cancelOnGlobalStop: false,
       })

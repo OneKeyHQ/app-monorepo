@@ -533,6 +533,21 @@ export class PrimeLoginHandedOffToExtExpandTabError extends PrimeLoginDialogCanc
   readonly isHandedOffToExtExpandTab = true;
 }
 
+// The free use login dialog was left through its "Get Prime" link: a cancel
+// for every caller, and the free-trial gate opens the Prime dashboard.
+export class PrimeLoginDialogViewPrimeError extends PrimeLoginDialogCancelError {
+  constructor(props?: IOneKeyError | string) {
+    super(
+      normalizeErrorProps(props, {
+        defaultMessage: 'PrimeLoginDialogViewPrimeError',
+        defaultKey: ETranslations.global_cancel,
+      }),
+    );
+  }
+
+  readonly isViewPrime = true;
+}
+
 export class PrimeSendEmailOTPCancelError extends OneKeyAppError {
   constructor(props?: IOneKeyError | string) {
     super(

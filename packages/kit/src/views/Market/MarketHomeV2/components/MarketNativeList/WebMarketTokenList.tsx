@@ -3,7 +3,6 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -26,8 +25,10 @@ import { useScrollContentRegistration } from '@onekeyhq/components/src/composite
 import type { IDragEndParamsWithItem } from '@onekeyhq/components/src/layouts/SortableListView/types';
 import { useAppPagerPage } from '@onekeyhq/kit/src/components/AppPager/useAppPagerPage';
 import { getNativeListTokenFallback } from '@onekeyhq/kit/src/components/Token/nativeListTokenFallback';
+import { useNativeListSnapshot } from '@onekeyhq/kit/src/hooks/useNativeListSnapshot';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
 import { useMarketWatchListV2Atom } from '@onekeyhq/kit/src/states/jotai/contexts/marketV2';
+import { formatMarketStockListingLines } from '@onekeyhq/kit/src/utils/marketStockListingLines';
 import { getCopyableMarketTokenAddress } from '@onekeyhq/kit/src/views/Market/utils/marketContractAddress';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -52,7 +53,10 @@ import {
   parseMarketStockNumber,
 } from '../MarketStockList/utils';
 import { getTokenAgeLabel } from '../MarketTokenList/hooks/useMarketTokenColumns/tokenAgeLabel';
-import { getMarketWatchlistRowKind } from '../MarketTokenList/utils/marketWatchlistRowKind';
+import {
+  getMarketWatchlistRowKind,
+  getStockListingLines,
+} from '../MarketTokenList/utils/marketWatchlistRowKind';
 import {
   marketTokenKey,
   toMarketRowKey,
@@ -408,6 +412,12 @@ export function WebMarketTokenList({
       theme: nativeTheme,
       rows: data.map<MarketRow>((item) => {
         const stock = stockRows?.get(item.id);
+        const stockRowLines = stock
+          ? formatMarketStockListingLines({
+              name: stock.name,
+              ticker: stock.symbol,
+            })
+          : undefined;
         const asset = assetRows?.get(item.id);
         const perp = perpRows?.get(item.id);
         const ageLabel = hasTokenAge
@@ -526,9 +536,13 @@ export function WebMarketTokenList({
                   }),
                 });
             }
+            // Stock listings lead with the company name; the ticker sits
+            // under it, matching the Stocks list.
+            const stockLines = getStockListingLines(item);
             let subtitle: string | undefined = item.name;
             if (kind === 'token') subtitle = item.name?.trim();
             else if (kind === 'perps') subtitle = item.perpsSubtitle;
+            else if (stockLines) subtitle = stockLines.subtitle;
             const address =
               kind === 'token' && copyableAddress
                 ? accountUtils.shortenAddress({
@@ -594,7 +608,8 @@ export function WebMarketTokenList({
               },
               title: {
                 text:
-                  kind === 'asset' ? item.symbol.toUpperCase() : item.symbol,
+                  stockLines?.title ??
+                  (kind === 'asset' ? item.symbol.toUpperCase() : item.symbol),
               },
               lineGap: kind === 'perps' ? 4 : 0,
               badges,
@@ -855,7 +870,7 @@ export function WebMarketTokenList({
               ],
             };
           }
-          if (stock && key === 'company')
+          if (stock && stockRowLines && key === 'company')
             return {
               key,
               kind: 'asset',
@@ -874,11 +889,17 @@ export function WebMarketTokenList({
                   theme.iconSubdued.val,
                 ),
               },
-              title: { text: stock.symbol },
+              // The company name leads; the ticker sits under it.
+              title: { text: stockRowLines.title },
               lineGap: 0,
-              secondary: [
-                { text: stock.name, style: { fontSize: 14, lineHeight: 20 } },
-              ],
+              secondary: stockRowLines.subtitle
+                ? [
+                    {
+                      text: stockRowLines.subtitle,
+                      style: { fontSize: 14, lineHeight: 20 },
+                    },
+                  ]
+                : [],
               secondaryBadges: stock.tags?.filter(Boolean).map((tag) => ({
                 key: tag,
                 text: tag,
@@ -1204,28 +1225,11 @@ export function WebMarketTokenList({
       theme.neutral2Dark.val,
     ],
   );
-  const [baseSnapshot, setBaseSnapshot] = useState(snapshot);
-  const appliedRef = useRef<
-    { base: NativeListSnapshot; latest: NativeListSnapshot } | undefined
-  >(undefined);
-  const previous =
-    appliedRef.current?.base === baseSnapshot
-      ? appliedRef.current.latest
-      : baseSnapshot;
-  const patches = useMemo(
-    () => buildMarketNativeRowPatches(previous, snapshot),
-    [previous, snapshot],
-  );
-  if (patches === undefined && baseSnapshot !== snapshot)
-    setBaseSnapshot(snapshot);
-  useLayoutEffect(() => {
-    if (!listRef.current) {
-      appliedRef.current = undefined;
-      return;
-    }
-    if (patches?.length) listRef.current.applyPatches(patches);
-    appliedRef.current = { base: baseSnapshot, latest: snapshot };
-  }, [patches, snapshot, baseSnapshot]);
+  const baseSnapshot = useNativeListSnapshot({
+    snapshot,
+    listRef,
+    planPatches: buildMarketNativeRowPatches,
+  });
   const handleAction = useCallback(
     (event: RowActionEvent) => {
       const index = data.findIndex(

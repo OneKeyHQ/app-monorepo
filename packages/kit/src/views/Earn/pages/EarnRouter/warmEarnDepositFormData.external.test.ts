@@ -9,10 +9,16 @@ const mockManagePage = jest.fn(async () => ({
   earnAccount: { accountAddress: '0xowner' },
 }));
 const mockBorrowConfirmation = jest.fn(async () => ({}));
+const mockLayout = { wide: false };
+
+jest.mock('../../hooks/useEarnLayout', () => ({
+  isEarnDesktopDesignPlatform: () => !platformEnv.isNative,
+  isEarnWideDesktopDesign: () => mockLayout.wide && !platformEnv.isNative,
+}));
 
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isDesktop: true },
+  default: { isNative: false, isDesktop: true },
 }));
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
@@ -52,17 +58,47 @@ beforeEach(() => {
   mockStakeConfirmation.mockClear();
   mockManagePage.mockClear();
   mockBorrowConfirmation.mockClear();
-  platformEnv.isDesktop = true;
+  platformEnv.isNative = false;
+  mockLayout.wide = false;
 });
 
-it('does not prewarm lending confirmation under an unverified desktop external account ID', () => {
+it('waits for the selected desktop form instead of warming details and zero quotes', async () => {
+  mockLayout.wide = true;
+  warmEarnDepositFormData({ ...params, accountId: 'account-1' });
+  warmEarnDepositFormData({
+    ...params,
+    accountId: 'account-1',
+    provider: 'Bitway',
+    type: EManagePositionType.Staking,
+  });
+  await Promise.resolve();
+  expect(mockManagePage).not.toHaveBeenCalled();
+  expect(mockWarmRewards).not.toHaveBeenCalled();
+  expect(mockStakeConfirmation).not.toHaveBeenCalled();
+  expect(mockBorrowConfirmation).not.toHaveBeenCalled();
+});
+
+it('drops a pending zero quote after switching from narrow layout to desktop', async () => {
+  warmEarnDepositFormData({
+    ...params,
+    accountId: 'account-1',
+    provider: 'Spark',
+    type: EManagePositionType.Staking,
+  });
+  expect(mockManagePage).toHaveBeenCalledTimes(1);
+  mockLayout.wide = true;
+  await Promise.resolve();
+  expect(mockStakeConfirmation).not.toHaveBeenCalled();
+});
+
+it('does not prewarm lending confirmation under an unverified external account ID off native', () => {
   warmEarnDepositFormData(params);
   expect(mockBorrowConfirmation).not.toHaveBeenCalled();
 });
 
-it('keeps prewarming for an internal account and for other platforms', () => {
+it('keeps prewarming for an internal account and on native', () => {
   warmEarnDepositFormData({ ...params, accountId: 'account-1' });
-  platformEnv.isDesktop = false;
+  platformEnv.isNative = true;
   warmEarnDepositFormData(params);
   expect(mockBorrowConfirmation).toHaveBeenCalledTimes(2);
 });

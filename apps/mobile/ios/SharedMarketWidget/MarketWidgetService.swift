@@ -472,17 +472,18 @@ actor MarketWidgetService {
     let end = floor(now.timeIntervalSince1970)
     let start = end - Double(simpleDayWindow(for: asset))
     let firstAllowed = asset.kind == .asset ? start : start - MarketWidgetQuote.simpleDayBucketSeconds
+    // Exclude still-open 5m buckets so stale/incomplete tail candles never enter the chart cache.
+    let lastClosed = end - MarketWidgetQuote.simpleDayBucketSeconds
     var timestamps = Set<Double>()
     let points = values.compactMap { point -> MarketWidgetChartPoint? in
       guard let close = point.c.value, let number = Double(close), number.isFinite, number > 0,
             point.t.isFinite, point.t >= firstAllowed,
-            point.t <= end, timestamps.insert(point.t).inserted else { return nil }
+            point.t <= lastClosed, timestamps.insert(point.t).inserted else { return nil }
       return .init(timestamp: point.t, value: number)
     }.sorted { $0.timestamp < $1.timestamp }
     guard points.count >= 2 else { throw MarketWidgetError.invalidResponse }
-    guard points.count > 96 else { return points }
     // Keep both ends, including the exact opening price used for the day change.
-    return (0..<96).map { points[$0 * (points.count - 1) / 95] }
+    return MarketWidgetQuote.cappedPlotPoints(points)
   }
 
   static func decodeTrending(_ data: Data, fetchedAt: Date) throws -> MarketWidgetCatalog {
@@ -604,7 +605,7 @@ actor MarketWidgetService {
     let prices = payload.sparkline?.compactMap { $0.value.flatMap(Double.init) } ?? []
     let validSamples = (2...10_000).contains(prices.count)
       && prices.count == payload.sparkline?.count && prices.allSatisfy { $0.isFinite && $0 > 0 }
-    let count = min(prices.count, 96)
+    let count = min(prices.count, MarketWidgetQuote.maxPlotPoints)
     let samples = validSamples ? (0..<count).map { prices[$0 * (prices.count - 1) / (count - 1)] } : nil
     let formatter = ISO8601DateFormatter()
     formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]

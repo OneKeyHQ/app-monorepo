@@ -1,12 +1,12 @@
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalRoutes } from '@onekeyhq/shared/src/routes';
 import { EModalNotificationsRoutes } from '@onekeyhq/shared/src/routes/notifications';
-import { EModalSettingRoutes } from '@onekeyhq/shared/src/routes/setting';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import {
   ENotificationPermission,
   ENotificationPermissionRecoverySource,
   type INotificationPermissionDetail,
+  type INotificationPushSettingsPatch,
 } from '@onekeyhq/shared/types/notification';
 
 import backgroundApiProxy from '../background/instance/backgroundApiProxy';
@@ -134,10 +134,20 @@ export async function canSendOsNotificationTest(): Promise<boolean> {
   return recovered?.permission === ENotificationPermission.granted;
 }
 
+// The category switch a feature's pushes depend on.
+export type INotificationFeatureCategory = Exclude<
+  keyof INotificationPushSettingsPatch,
+  'pushEnabled'
+>;
+
 // Notifications are considered "fully enabled" only when the OneKey master
 // switch (pushEnabled) is on AND the system permission is granted. Either one
 // missing means the user could silently miss feature push alerts.
-export async function isNotificationFullyEnabled(): Promise<boolean> {
+export async function isNotificationFullyEnabled({
+  category,
+}: {
+  category?: INotificationFeatureCategory;
+} = {}): Promise<boolean> {
   // Web dapp mode has no push capability; mirror NotificationEnableAlert and skip.
   if (platformEnv.isWebDappMode) {
     return true;
@@ -145,6 +155,9 @@ export async function isNotificationFullyEnabled(): Promise<boolean> {
   const serverSettings =
     await backgroundApiProxy.serviceNotification.fetchServerNotificationSettingsWithCache();
   if (!serverSettings?.pushEnabled) {
+    return false;
+  }
+  if (category && serverSettings[category] === false) {
     return false;
   }
   // The desktop provider cannot resolve the real OS permission (neither the
@@ -171,10 +184,13 @@ export async function isNotificationFullyEnabled(): Promise<boolean> {
 // rejection or interrupt the caller's feature flow.
 export async function enableNotificationsBestEffort({
   navigation,
+  category,
   stayOnCurrentPage = false,
   shouldContinue = () => true,
 }: {
   navigation: IAppNavigation;
+  // Also turned on, so the feature's pushes are not left disabled.
+  category?: INotificationFeatureCategory;
   stayOnCurrentPage?: boolean;
   shouldContinue?: () => boolean;
 }): Promise<void> {
@@ -185,36 +201,19 @@ export async function enableNotificationsBestEffort({
     if (!shouldContinue()) {
       return;
     }
-    // `/notification/v1/config/update` replaces the entire config object
-    // (NotificationsSettings always submits `{ ...currentSettings, ...part }`),
-    // so we may only merge-submit when we already hold a complete server
-    // settings object. When it is missing or empty (new user / empty server
-    // config), spreading it would POST a bare `{ pushEnabled: true }` and
-    // silently wipe other notification defaults (account activity, price
-    // alerts, etc.). In that case mirror NotificationEnableAlert and route
-    // to the notification SETTINGS page: it owns the master-switch
-    // semantics for an empty config and chains into the OS-permission
-    // guide on its own, whereas the guide page alone only requests the OS
-    // permission and never enables the server-side pushEnabled switch.
-    const hasServerSettings =
-      !!serverSettings && Object.keys(serverSettings).length > 0;
-    if (!hasServerSettings) {
-      if (stayOnCurrentPage) {
-        // A gift remains claimed even when notification setup must be deferred.
-        return;
-      }
-      await timerUtils.wait(300);
-      navigation.pushModal(EModalRoutes.SettingModal, {
-        screen: EModalSettingRoutes.SettingNotifications,
-      });
-      return;
+    // The server takes a partial write and starts an empty config with
+    // every category on, so only the switches that are off are sent, even
+    // before the client is registered.
+    const patch: INotificationPushSettingsPatch = {};
+    if (!serverSettings?.pushEnabled) {
+      patch.pushEnabled = true;
     }
-    if (!serverSettings.pushEnabled) {
+    if (category && serverSettings?.[category] === false) {
+      patch[category] = true;
+    }
+    if (Object.keys(patch).length > 0) {
       await backgroundApiProxy.serviceNotification.updateServerNotificationSettings(
-        {
-          ...serverSettings,
-          pushEnabled: true,
-        },
+        patch,
       );
     }
     if (!shouldContinue()) {

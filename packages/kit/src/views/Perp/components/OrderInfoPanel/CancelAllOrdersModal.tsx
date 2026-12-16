@@ -3,7 +3,13 @@ import { useCallback, useMemo, useState } from 'react';
 import { isNil } from 'lodash';
 import { useIntl } from 'react-intl';
 
-import { Button, Dialog, SizableText, YStack } from '@onekeyhq/components';
+import {
+  Button,
+  Dialog,
+  SizableText,
+  Toast,
+  YStack,
+} from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import {
   useHyperliquidActions,
@@ -93,6 +99,16 @@ function CancelAllOrdersContent({
   const handleConfirm = useCallback(async () => {
     if (isSubmitting || !canSubmit) return;
 
+    const expectedSigner = actions.current.getOrderSigner();
+    if (!expectedSigner || !effectiveScopedAccountAddress) {
+      Toast.error({
+        title: intl.formatMessage({
+          id: ETranslations.active_trading_account_changed__msg,
+        }),
+      });
+      return;
+    }
+
     setIsSubmitting(true);
     try {
       await ensureTradingEnabled();
@@ -120,7 +136,11 @@ function CancelAllOrdersContent({
         return;
       }
 
-      await actions.current.cancelOrder({ orders: ordersToCancel });
+      await actions.current.cancelOrder({
+        orders: ordersToCancel,
+        expectedAccountAddress: effectiveScopedAccountAddress,
+        expectedSigner,
+      });
       onClose?.();
     } catch (error) {
       console.error('Cancel all orders failed:', error);
@@ -130,7 +150,9 @@ function CancelAllOrdersContent({
   }, [
     actions,
     canSubmit,
+    effectiveScopedAccountAddress,
     ensureTradingEnabled,
+    intl,
     isSubmitting,
     onClose,
     ordersToProcess,

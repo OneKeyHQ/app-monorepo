@@ -439,10 +439,82 @@ describe('Home native history financial display parity', () => {
     expect(result.row.amounts).toHaveLength(2);
     expect(result.row.amounts[1].text).toContain('0.01');
   });
+  it.each([
+    { tableLayout: true, utxoNetAmount: '1.10000568' },
+    { tableLayout: false, utxoNetAmount: '1.10000568' },
+    { tableLayout: true, utxoNetAmount: undefined },
+    { tableLayout: false, utxoNetAmount: undefined },
+  ])(
+    'shows the BTC private-send payment after change and fee ($tableLayout, $utxoNetAmount)',
+    ({ tableLayout, utxoNetAmount }) => {
+      const tx = history(
+        [{ ...transfer('303.70841663'), isOwn: true }],
+        [{ ...transfer('302.60841095'), isOwn: true }],
+      );
+      tx.isLocalCreated = false;
+      tx.decodedTx.isFinal = true;
+      tx.decodedTx.nativeAmount = '1.10000568';
+      tx.decodedTx.utxoNetAmount = utxoNetAmount;
+      tx.decodedTx.totalFeeInNative = '0.00000568';
+      if (tx.decodedTx.payload) {
+        tx.decodedTx.payload.type = EOnChainHistoryTxType.PrivateSend;
+      }
+
+      const { amounts } = row(tx, tableLayout);
+      expect(amounts[0].text).toBe('-1.1 BTC');
+      expect(amounts[0].secondaryText ?? amounts[1]?.text).toBe('$2.20');
+    },
+  );
   it('isolates malformed transaction rows instead of crashing the entire native list', () => {
     const tx = history([], []);
     tx.decodedTx.actions = [];
     expect(row(tx).disabled).toBe(true);
+  });
+});
+
+describe('Home history stacked amounts', () => {
+  const stackedRow = (tx: IAccountHistoryTx, isNative: boolean) => {
+    const wasNative = platformEnv.isNative;
+    platformEnv.isNative = isNative;
+    try {
+      return row(tx, false, false);
+    } finally {
+      platformEnv.isNative = wasNative;
+    }
+  };
+  const stackedAmounts = (tx: IAccountHistoryTx, isNative: boolean) =>
+    stackedRow(tx, isNative).amounts;
+  it('gives native amount lines the explicit heights of the text beside them', () => {
+    const tx = history([], [transfer('1')]);
+    expect(stackedRow(tx, true).style).toMatchObject({
+      primaryAmount: { lineHeight: 24 },
+      secondaryAmount: { lineHeight: 20 },
+    });
+    expect(stackedRow(tx, false).style).not.toHaveProperty('primaryAmount');
+    expect(stackedRow(tx, false).style).not.toHaveProperty('secondaryAmount');
+  });
+  it.each([
+    ['a receive and its fiat value', history([], [transfer('1')])],
+    [
+      'both sides of a swap',
+      history(
+        [transfer('2')],
+        [{ ...transfer('1'), tokenIdOnNetwork: 'eth', symbol: 'ETH' }],
+      ),
+    ],
+  ])('keeps %s on one native amount entry', (_, tx) => {
+    const web = stackedAmounts(tx, false);
+    expect(web).toEqual([
+      expect.objectContaining({ key: 'primary' }),
+      expect.objectContaining({ key: 'secondary', tone: 'secondary' }),
+    ]);
+    expect(stackedAmounts(tx, true)).toEqual([
+      {
+        ...web[0],
+        secondaryText: web[1].text,
+        secondaryTextSegments: web[1].textSegments,
+      },
+    ]);
   });
 });
 

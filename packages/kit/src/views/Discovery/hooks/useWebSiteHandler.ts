@@ -64,8 +64,7 @@ export const useWebSiteHandler = () => {
         }
 
         defaultLogger.discovery.dapp.enterDapp({
-          dappDomain: uriUtils.sanitizeUrlForTelemetry(url),
-          dappName: uriUtils.sanitizeTextForTelemetry(title, url),
+          ...uriUtils.sanitizeWebsiteEntryForTelemetry({ url, title }),
           enterMethod,
         });
       };

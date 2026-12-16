@@ -102,6 +102,8 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => {
     borrowBuildRepayWithCollateralTransaction: jest.fn(),
     borrowBuildSetupLutTransaction: jest.fn(),
     borrowBuildSupplyTransaction: jest.fn(),
+    borrowSwitchCheckEMode: jest.fn(),
+    getBorrowTransactionConfirmation: jest.fn(),
     updateEarnOrder: jest.fn(),
     updateOrderStatusByTxId: jest.fn(),
     waitForSolTxFinalized: jest.fn(),
@@ -149,11 +151,16 @@ import { act, renderHook, waitFor } from '@testing-library/react-native';
 import { Toast } from '@onekeyhq/components';
 import { showDeFiActionTxConfirmDialog } from '@onekeyhq/kit/src/components/DeFi/DeFiActionTxConfirmResult';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { BeforeSendAbortError } from '@onekeyhq/shared/src/errors/BeforeSendAbortError';
+import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EEarnLabels } from '@onekeyhq/shared/types/staking';
 
 import {
   useUniversalBorrowRepay,
   useUniversalBorrowRepayWithCollateral,
+  useUniversalBorrowSetCollateral,
+  useUniversalBorrowSetEMode,
   useUniversalBorrowSupply,
   useUniversalBorrowWithdraw,
 } from './useUniversalBorrowHooks';
@@ -163,6 +170,10 @@ import {
 // Instead, spy on the Toast object's error method directly — the object
 // itself is a plain mutable const, only the module re-export is read-only.
 const toastErrorSpy = jest.spyOn(Toast, 'error').mockImplementation(jest.fn());
+// A OneKey error's failure toast goes through the global error toast
+const showToastOfErrorSpy = jest
+  .spyOn(errorToastUtils, 'showToastOfError')
+  .mockImplementation(jest.fn());
 
 const signatureConfirmMock = (globalThis as any)
   .__borrowSignatureConfirmMock as {
@@ -180,6 +191,8 @@ const backgroundMock = (globalThis as any).__borrowBackgroundMock as {
     updateOrderStatusByTxId: jest.Mock;
     waitForSolTxFinalized: jest.Mock;
     borrowBuildSupplyTransaction: jest.Mock;
+    borrowSwitchCheckEMode: jest.Mock;
+    getBorrowTransactionConfirmation: jest.Mock;
   };
 };
 
@@ -189,6 +202,7 @@ type ITestBorrowConfirm = {
   onFail: (error: Error) => void;
   onSuccess: (data: unknown[]) => void;
   onSafePreSendFail?: (error: Error) => void;
+  onConfirmationFail?: (error: Error) => void;
   onLateBroadcastAccepted: (fact: {
     uuid: string;
     accountId: string;
@@ -218,6 +232,7 @@ describe('useUniversalBorrowRepayWithCollateral', () => {
     backgroundMock.serviceStaking.updateOrderStatusByTxId.mockReset();
     backgroundMock.serviceStaking.waitForSolTxFinalized.mockReset();
     toastErrorSpy.mockClear();
+    showToastOfErrorSpy.mockClear();
   });
 
   it('rebuilds a LUT after an unsigned build failure', async () => {
@@ -254,7 +269,7 @@ describe('useUniversalBorrowRepayWithCollateral', () => {
   });
 
   it.each(['setup', 'repay'] as const)(
-    'allows a new %s confirmation after a verified pre-broadcast failure',
+    'takes another Confirm on the %s confirmation after a failed attempt, and opens a new one once it is closed',
     async (step) => {
       backgroundMock.serviceStaking.borrowBuildSetupLutTransaction.mockResolvedValue(
         {
@@ -273,10 +288,16 @@ describe('useUniversalBorrowRepayWithCollateral', () => {
           async ({
             onBeforeSend,
             onSafePreSendFail,
-            onFail,
+            onConfirmationFail,
+            onCancel,
           }: ITestBorrowConfirm) => {
+            // A wrong password, then an RPC error: the page stays open and
+            // its Confirm sends again
             await onBeforeSend();
-            (onSafePreSendFail ?? onFail)(new Error('local signing cancelled'));
+            onSafePreSendFail?.(new Error('Wrong password'));
+            await onBeforeSend();
+            onConfirmationFail?.(new Error('RPC error'));
+            onCancel();
           },
         )
         .mockImplementationOnce(async ({ onCancel }: ITestBorrowConfirm) =>
@@ -308,14 +329,14 @@ describe('useUniversalBorrowRepayWithCollateral', () => {
   );
 
   it.each([
-    ['synced', true],
-    ['notTracked', true],
-    ['localFailed', false],
-    ['remoteUnknown', false],
-    ['existingOrder', false],
+    'synced',
+    'notTracked',
+    'localFailed',
+    'remoteUnknown',
+    'existingOrder',
   ] as const)(
-    'releases a late repay for a new intent only after %s recording',
-    async (recording, canContinue) => {
+    'starts a new intent from a fresh quote after a late repay, whatever its recording (%s)',
+    async (recording) => {
       backgroundMock.serviceStaking.borrowBuildRepayWithCollateralTransaction.mockResolvedValue(
         {
           tx: '{}',
@@ -382,7 +403,7 @@ describe('useUniversalBorrowRepayWithCollateral', () => {
         expect(await result.current({ ...params, amount: '2' })).toBe(false);
       });
       expect(signatureConfirmMock.navigationToTxConfirm).toHaveBeenCalledTimes(
-        canContinue ? 2 : 1,
+        2,
       );
       expect(backgroundMock.serviceStaking.addEarnOrder).toHaveBeenCalledTimes(
         {
@@ -397,24 +418,12 @@ describe('useUniversalBorrowRepayWithCollateral', () => {
   );
 
   it.each([
-    ['matching terminal order', {}, 'finalized', true, true],
-    ['different transaction', { txId: 'different' }, 'finalized', true, false],
-    [
-      'different account order',
-      { orderId: 'different' },
-      'finalized',
-      true,
-      false,
-    ],
-    ['different network', { networkId: 'sol--102' }, 'finalized', true, false],
-    ['different provider', { provider: 'other' }, 'finalized', true, false],
-    ['different action', { action: 'borrow' }, 'finalized', true, false],
-    ['pending server order', { status: 'pending' }, 'finalized', true, false],
-    ['unfinalized transaction', {}, 'timeout', true, false],
-    ['replaced local attempt', {}, 'finalized', false, false],
-  ])(
-    'recovers an unknown late repay only with %s',
-    async (_label, override, finality, updateResult, canContinue) => {
+    ['a finalized repay', 'finalized'],
+    ['a finalized failure', 'failed'],
+    ['an unfinalized repay', 'timeout'],
+  ] as const)(
+    'reads an unknown late repay recording from the chain alone, and holds no new intent for it: %s',
+    async (label, finality) => {
       backgroundMock.serviceStaking.borrowBuildRepayWithCollateralTransaction.mockResolvedValue(
         { tx: '{}', orderId: 'repay-original' },
       );
@@ -424,18 +433,6 @@ describe('useUniversalBorrowRepayWithCollateral', () => {
       });
       backgroundMock.serviceStaking.waitForSolTxFinalized.mockResolvedValue(
         finality,
-      );
-      backgroundMock.serviceStaking.getEarnOrderDetail.mockResolvedValue({
-        orderId: 'repay-original',
-        networkId: 'sol--101',
-        provider: 'kamino',
-        action: 'repayWithColl',
-        txId: 'repay-tx',
-        status: 'success',
-        ...override,
-      });
-      backgroundMock.serviceStaking.updateOrderStatusByTxId.mockResolvedValue(
-        updateResult,
       );
       let late: ITestBorrowConfirm['onLateBroadcastAccepted'] | undefined;
       signatureConfirmMock.navigationToTxConfirm
@@ -453,7 +450,7 @@ describe('useUniversalBorrowRepayWithCollateral', () => {
         .mockImplementationOnce(async ({ onCancel }: ITestBorrowConfirm) =>
           onCancel(),
         );
-      const accountId = `remote-recovery-${_label}`;
+      const accountId = `remote-recovery-${label}`;
       const { result } = renderHook(() =>
         useUniversalBorrowRepayWithCollateral({
           networkId: 'sol--101',
@@ -479,23 +476,86 @@ describe('useUniversalBorrowRepayWithCollateral', () => {
         expect(await result.current({ ...params, amount: '2' })).toBe(false);
       });
       expect(signatureConfirmMock.navigationToTxConfirm).toHaveBeenCalledTimes(
-        canContinue ? 2 : 1,
+        2,
       );
       expect(backgroundMock.serviceStaking.addEarnOrder).toHaveBeenCalledTimes(
         1,
       );
-      if (canContinue)
-        expect(
-          backgroundMock.serviceStaking.updateOrderStatusByTxId,
-        ).toHaveBeenCalledWith(
-          expect.objectContaining({
-            currentTxId: 'repay-tx',
-            expectedOrderId: 'repay-original',
-            expectedRecordAttemptId: expect.any(String),
-          }),
-        );
+      expect(
+        backgroundMock.serviceStaking.waitForSolTxFinalized,
+      ).toHaveBeenCalledWith(
+        expect.objectContaining({
+          networkId: 'sol--101',
+          txId: 'repay-tx',
+          maxAttempts: 1,
+          requireFinalizedFailure: true,
+        }),
+      );
+      // MANAGE-06: neither the server's order detail nor its action name
+      // decides; the local order stays pending for history to report it
+      expect(
+        backgroundMock.serviceStaking.getEarnOrderDetail,
+      ).not.toHaveBeenCalled();
+      expect(
+        backgroundMock.serviceStaking.updateOrderStatusByTxId,
+      ).not.toHaveBeenCalled();
     },
   );
+
+  it('lets the next collateral repay through while an unsynced repay is still on its way', async () => {
+    backgroundMock.serviceStaking.borrowBuildRepayWithCollateralTransaction.mockResolvedValue(
+      { tx: '{}', orderId: 'unsynced-repay' },
+    );
+    // The order POST reports a retryable result: the server may not have it
+    backgroundMock.serviceStaking.addEarnOrder.mockResolvedValue({
+      localStatus: 'saved',
+      remoteStatus: 'pending',
+    });
+    backgroundMock.serviceStaking.waitForSolTxFinalized.mockResolvedValue(
+      'timeout',
+    );
+    signatureConfirmMock.navigationToTxConfirm
+      .mockImplementationOnce(
+        async ({ onBeforeSend, onSuccess }: ITestBorrowConfirm) => {
+          await onBeforeSend();
+          onSuccess([
+            {
+              signedTx: { txid: 'unsynced-tx' },
+              decodedTx: { txid: 'unsynced-tx', status: 'Pending' },
+            },
+          ]);
+        },
+      )
+      .mockImplementationOnce(async ({ onCancel }: ITestBorrowConfirm) =>
+        onCancel(),
+      );
+    const { result } = renderHook(() =>
+      useUniversalBorrowRepayWithCollateral({
+        networkId: 'sol--101',
+        accountId: 'unsynced-repay-account',
+      }),
+    );
+    const params = {
+      amount: '1',
+      provider: 'kamino',
+      marketAddress: 'market',
+      reserveAddress: 'reserve',
+      collateralReserveAddress: 'collateral',
+      needsSetupLut: false,
+    };
+    const toastMessage = jest
+      .spyOn(Toast, 'message')
+      .mockImplementation(jest.fn());
+    toastMessage.mockClear();
+    await act(async () => {
+      await result.current(params);
+      expect(await result.current({ ...params, amount: '2' })).toBe(false);
+    });
+    // Not final yet, and no "Pending" answer: the new intent opens
+    expect(signatureConfirmMock.navigationToTxConfirm).toHaveBeenCalledTimes(2);
+    expect(toastMessage).not.toHaveBeenCalled();
+    toastMessage.mockRestore();
+  });
 
   it.each([false, true])(
     'retries the original late repay order before a new route (different market=%s)',
@@ -589,17 +649,6 @@ describe('useUniversalBorrowRepayWithCollateral', () => {
     backgroundMock.serviceStaking.waitForSolTxFinalized.mockResolvedValue(
       'finalized',
     );
-    backgroundMock.serviceStaking.getEarnOrderDetail.mockResolvedValue({
-      orderId: 'normal-repay',
-      networkId: 'sol--101',
-      provider: 'kamino',
-      action: 'repayWithColl',
-      txId: 'normal-tx',
-      status: 'success',
-    });
-    backgroundMock.serviceStaking.updateOrderStatusByTxId.mockResolvedValue(
-      true,
-    );
     signatureConfirmMock.navigationToTxConfirm
       .mockImplementationOnce(
         async ({ onBeforeSend, onSuccess }: ITestBorrowConfirm) => {
@@ -637,12 +686,7 @@ describe('useUniversalBorrowRepayWithCollateral', () => {
     expect(backgroundMock.serviceStaking.addEarnOrder).toHaveBeenCalledTimes(1);
     expect(
       backgroundMock.serviceStaking.getEarnOrderDetail,
-    ).toHaveBeenCalledWith(
-      expect.objectContaining({
-        orderId: 'normal-repay',
-        expectedAccountAddress: 'test-account-address',
-      }),
-    );
+    ).not.toHaveBeenCalled();
   });
 
   it.each([false, true])(
@@ -800,7 +844,7 @@ describe('useUniversalBorrowRepayWithCollateral', () => {
     expect(signatureConfirmMock.navigationToTxConfirm).toHaveBeenCalledTimes(2);
   });
 
-  it('keeps a late repay locked while its verified order recording is in flight', async () => {
+  it('does not hold a new intent while the order of a late repay is being recorded', async () => {
     backgroundMock.serviceStaking.borrowBuildRepayWithCollateralTransaction.mockResolvedValue(
       {
         tx: '{}',
@@ -865,12 +909,11 @@ describe('useUniversalBorrowRepayWithCollateral', () => {
       await Promise.resolve();
       expect(await result.current({ ...params, amount: '2' })).toBe(false);
       expect(signatureConfirmMock.navigationToTxConfirm).toHaveBeenCalledTimes(
-        1,
+        2,
       );
       expect(finishRecording).toBeDefined();
       finishRecording?.({ localStatus: 'saved', remoteStatus: 'synced' });
       await recording;
-      expect(await result.current({ ...params, amount: '2' })).toBe(false);
     });
     expect(signatureConfirmMock.navigationToTxConfirm).toHaveBeenCalledTimes(2);
     expect(backgroundMock.serviceStaking.addEarnOrder).toHaveBeenCalledTimes(1);
@@ -1049,6 +1092,7 @@ describe('useUniversalBorrowRepayWithCollateral', () => {
     });
     expect(backgroundMock.serviceStaking.addEarnOrder).toHaveBeenCalledTimes(1);
     expect(toastErrorSpy).not.toHaveBeenCalled();
+    expect(showToastOfErrorSpy).not.toHaveBeenCalled();
   });
 
   it('keeps the repay confirm summary aligned with the fresh quote after setup LUT', async () => {
@@ -1354,6 +1398,7 @@ describe('useUniversalBorrowRepayWithCollateral', () => {
       slippageBps: undefined,
     });
     expect(toastErrorSpy).not.toHaveBeenCalled();
+    expect(showToastOfErrorSpy).not.toHaveBeenCalled();
   });
 
   it('continues a finalized setup without an order id without updating a local order', async () => {
@@ -1655,19 +1700,20 @@ describe('useUniversalBorrowRepayWithCollateral', () => {
     ).toHaveBeenLastCalledWith(expect.objectContaining({ amount: '2' }));
   });
 
-  it('does not inspect another account owner’s LUT task for the same address', async () => {
+  it('lets another account id of the same address start over what the first left behind', async () => {
     backgroundMock.serviceStaking.borrowBuildSetupLutTransaction.mockResolvedValue(
       { tx: '{}', orderId: 'setup-order-id' },
     );
-    let setup:
-      | { onBeforeSend: () => Promise<void>; onCancel: () => void }
-      | undefined;
+    const setups: {
+      onBeforeSend: () => Promise<void>;
+      onCancel: () => void;
+    }[] = [];
     signatureConfirmMock.navigationToTxConfirm.mockImplementation(
       async (params: {
         onBeforeSend: () => Promise<void>;
         onCancel: () => void;
       }) => {
-        setup = params;
+        setups.push(params);
       },
     );
     const params = {
@@ -1693,39 +1739,35 @@ describe('useUniversalBorrowRepayWithCollateral', () => {
     act(() => {
       running = first.result.current(params);
     });
-    await waitFor(() => expect(setup).toBeDefined());
+    await waitFor(() => expect(setups).toHaveLength(1));
     await act(async () => {
-      await setup?.onBeforeSend();
-      setup?.onCancel();
+      await setups[0].onBeforeSend();
+      setups[0].onCancel();
       expect(await running).toBe(false);
     });
     first.unmount();
-    const controller = (
-      globalThis as typeof globalThis & {
-        __borrowLastLutController?: { getTask: () => unknown };
-      }
-    ).__borrowLastLutController;
-    expect(controller).toBeDefined();
-    if (!controller) return;
-    const getTask = jest.spyOn(controller, 'getTask');
     const other = renderHook(() =>
       useUniversalBorrowRepayWithCollateral({
         networkId: 'sol--101',
         accountId: 'account-b',
       }),
     );
-    await act(async () =>
-      expect(await other.result.current({ ...params, amount: '2' })).toBe(
-        false,
-      ),
-    );
-    expect(getTask).not.toHaveBeenCalled();
+    let next: Promise<boolean> | undefined;
+    act(() => {
+      next = other.result.current({ ...params, amount: '2' });
+    });
+    // Not answered "Pending": its own setup opens
+    await waitFor(() => expect(setups).toHaveLength(2));
     expect(
       backgroundMock.serviceStaking.borrowBuildSetupLutTransaction,
-    ).toHaveBeenCalledTimes(1);
+    ).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      setups[1].onCancel();
+      expect(await next).toBe(false);
+    });
   });
 
-  it('does not rebuild while setup is uncertain, then records its late hash and resumes with a fresh intent', async () => {
+  it('records the late hash of a closed setup, and resumes with a fresh intent', async () => {
     backgroundMock.serviceStaking.borrowBuildSetupLutTransaction.mockResolvedValue(
       { tx: '{}', orderId: 'setup-order-id' },
     );
@@ -1789,15 +1831,7 @@ describe('useUniversalBorrowRepayWithCollateral', () => {
       setup?.onCancel();
       expect(await first).toBe(false);
     });
-    await act(async () => {
-      expect(await result.current({ ...params, amount: '2' })).toBe(false);
-    });
-    expect(
-      backgroundMock.serviceStaking.borrowBuildSetupLutTransaction,
-    ).toHaveBeenCalledTimes(1);
-    expect(
-      backgroundMock.serviceStaking.getBorrowRepayWithCollateralQuote,
-    ).not.toHaveBeenCalled();
+    // The send went out after all
     await act(async () => {
       setup?.onSuccess([
         {
@@ -1883,7 +1917,7 @@ describe('useUniversalBorrowRepayWithCollateral', () => {
   });
 
   it.each([false, true])(
-    'only switches to direct repayment after setup cancellation if send was not observed (sent=%s)',
+    'switches to direct repayment once the setup confirmation is closed (send started=%s)',
     async (sent) => {
       backgroundMock.serviceStaking.borrowBuildSetupLutTransaction.mockResolvedValue(
         { tx: '{}', orderId: 'setup-order' },
@@ -1935,30 +1969,20 @@ describe('useUniversalBorrowRepayWithCollateral', () => {
           needsSetupLut: false,
         });
       });
-      if (sent) {
-        await act(async () => expect(await second).toBe(false));
-        expect(confirmations).toHaveLength(1);
-        expect(
-          backgroundMock.serviceStaking
-            .borrowBuildRepayWithCollateralTransaction,
-        ).not.toHaveBeenCalled();
-      } else {
-        await waitFor(() => expect(confirmations).toHaveLength(2));
-        expect(
-          backgroundMock.serviceStaking
-            .borrowBuildRepayWithCollateralTransaction,
-        ).toHaveBeenCalledTimes(1);
-        await expect(confirmations[0].onBeforeSend()).rejects.toThrow();
-        await act(async () => {
-          confirmations[1].onCancel();
-          expect(await second).toBe(false);
-        });
-      }
+      await waitFor(() => expect(confirmations).toHaveLength(2));
+      expect(
+        backgroundMock.serviceStaking.borrowBuildRepayWithCollateralTransaction,
+      ).toHaveBeenCalledTimes(1);
+      await expect(confirmations[0].onBeforeSend()).rejects.toThrow();
+      await act(async () => {
+        confirmations[1].onCancel();
+        expect(await second).toBe(false);
+      });
     },
   );
 
   it.each(['late-success'] as const)(
-    'keeps the existing setup reservation for %s after cancellation',
+    'lets another collateral route open its own setup after a %s of a closed one',
     async (scenario) => {
       backgroundMock.serviceStaking.borrowBuildSetupLutTransaction.mockResolvedValue(
         { tx: '{}', orderId: 'setup-order-id' },
@@ -2019,32 +2043,37 @@ describe('useUniversalBorrowRepayWithCollateral', () => {
           ).toHaveBeenCalledTimes(1),
         );
       }
-      await act(async () => {
-        expect(
-          await result.current({
-            ...params,
-            collateralReserveAddress: 'collateral-b',
-            needsSetupLut: true,
-          }),
-        ).toBe(false);
+      confirmation = undefined;
+      let second: Promise<boolean> | undefined;
+      act(() => {
+        second = result.current({
+          ...params,
+          collateralReserveAddress: 'collateral-b',
+          needsSetupLut: true,
+        });
       });
+      await waitFor(() => expect(confirmation).toBeDefined());
       expect(
         backgroundMock.serviceStaking.borrowBuildSetupLutTransaction,
-      ).toHaveBeenCalledTimes(1);
+      ).toHaveBeenCalledTimes(2);
+      expect(
+        backgroundMock.serviceStaking.borrowBuildSetupLutTransaction,
+      ).toHaveBeenLastCalledWith(
+        expect.objectContaining({ collateralReserveAddress: 'collateral-b' }),
+      );
+      await act(async () => {
+        confirmation?.onCancel();
+        expect(await second).toBe(false);
+      });
       expect(
         backgroundMock.serviceStaking.borrowBuildRepayWithCollateralTransaction,
       ).not.toHaveBeenCalled();
     },
   );
 
-  it.each([
-    { remoteStatus: 'synced', finality: 'finalized' },
-    { remoteStatus: 'synced', finality: 'failed' },
-    { remoteStatus: 'failed', finality: 'finalized' },
-    { remoteStatus: 'failed', finality: 'failed' },
-  ])(
-    'holds a different collateral route until setup is $finality when order sync is $remoteStatus',
-    async ({ remoteStatus, finality }) => {
+  it.each(['synced', 'failed'])(
+    'lets a different collateral route start while a setup is not final yet (order sync %s)',
+    async (remoteStatus) => {
       backgroundMock.serviceStaking.borrowBuildSetupLutTransaction.mockResolvedValue(
         { tx: '{}', orderId: 'setup-order-id' },
       );
@@ -2052,10 +2081,9 @@ describe('useUniversalBorrowRepayWithCollateral', () => {
         localStatus: 'saved',
         remoteStatus,
       });
-      backgroundMock.serviceStaking.waitForSolTxFinalized
-        .mockResolvedValueOnce('timeout')
-        .mockResolvedValueOnce('timeout')
-        .mockResolvedValue(finality);
+      backgroundMock.serviceStaking.waitForSolTxFinalized.mockResolvedValue(
+        'timeout',
+      );
       backgroundMock.serviceStaking.getBorrowRepayWithCollateralQuote.mockResolvedValue(
         { routeKey: 'fresh-route', swapIn: '1' },
       );
@@ -2114,26 +2142,12 @@ describe('useUniversalBorrowRepayWithCollateral', () => {
       });
       expect(
         backgroundMock.serviceStaking.borrowBuildSetupLutTransaction,
-      ).toHaveBeenCalledTimes(1);
-      await act(async () => {
-        expect(
-          await result.current({
-            ...params,
-            collateralReserveAddress: 'collateral-b',
-          }),
-        ).toBe(false);
-      });
-      expect(
-        backgroundMock.serviceStaking.borrowBuildSetupLutTransaction,
       ).toHaveBeenCalledTimes(2);
       expect(
         backgroundMock.serviceStaking.borrowBuildSetupLutTransaction,
       ).toHaveBeenLastCalledWith(
         expect.objectContaining({ collateralReserveAddress: 'collateral-b' }),
       );
-      expect(
-        backgroundMock.serviceStaking.borrowBuildRepayWithCollateralTransaction,
-      ).toHaveBeenCalledTimes(finality === 'failed' ? 1 : 2);
     },
   );
 
@@ -2208,8 +2222,8 @@ describe('useUniversalBorrowRepayWithCollateral', () => {
     ).toHaveBeenCalledTimes(2);
   });
 
-  it.each(['cancelled', 'completed', 'unknown'] as const)(
-    'switches collateral after failed setup order sync only when the repay is resolved (%s)',
+  it.each(['cancelled', 'completed', 'failed'] as const)(
+    'switches collateral after a failed setup order sync, whatever became of the repay (%s)',
     async (repayOutcome) => {
       backgroundMock.serviceStaking.borrowBuildSetupLutTransaction.mockResolvedValue(
         { tx: '{}', orderId: 'setup-order-id' },
@@ -2232,13 +2246,13 @@ describe('useUniversalBorrowRepayWithCollateral', () => {
           onBeforeSend,
           onSuccess,
           onCancel,
-          onFail,
+          onConfirmationFail,
         }: {
           stakingInfo?: { orderId?: string };
           onBeforeSend: () => Promise<void>;
           onSuccess: (data: unknown[]) => void;
           onCancel: () => void;
-          onFail: (error: Error) => void;
+          onConfirmationFail?: (error: Error) => void;
         }) => {
           const isRepay = stakingInfo?.orderId === 'repay-order-id';
           if (isRepay && repayOutcome === 'cancelled') {
@@ -2246,8 +2260,10 @@ describe('useUniversalBorrowRepayWithCollateral', () => {
             return;
           }
           await onBeforeSend();
-          if (isRepay && repayOutcome === 'unknown') {
-            onFail(new Error('Broadcast response lost'));
+          if (isRepay && repayOutcome === 'failed') {
+            // A failed send, whose page is then closed
+            onConfirmationFail?.(new Error('Broadcast response lost'));
+            onCancel();
             return;
           }
           const txid = isRepay ? 'repay-tx-id' : 'setup-tx-id';
@@ -2291,7 +2307,7 @@ describe('useUniversalBorrowRepayWithCollateral', () => {
       ).toHaveBeenCalledTimes(1);
       expect(
         backgroundMock.serviceStaking.getBorrowRepayWithCollateralQuote,
-      ).toHaveBeenCalledTimes(repayOutcome === 'unknown' ? 1 : 2);
+      ).toHaveBeenCalledTimes(2);
       expect(
         backgroundMock.serviceStaking.waitForSolTxFinalized,
       ).toHaveBeenCalledTimes(1);
@@ -2303,20 +2319,17 @@ describe('useUniversalBorrowRepayWithCollateral', () => {
           }),
         ).toBe(repayOutcome === 'completed');
       });
-      const canSwitch = repayOutcome !== 'unknown';
       expect(
         backgroundMock.serviceStaking.borrowBuildSetupLutTransaction,
-      ).toHaveBeenCalledTimes(canSwitch ? 2 : 1);
+      ).toHaveBeenCalledTimes(2);
       expect(
         backgroundMock.serviceStaking.borrowBuildSetupLutTransaction,
       ).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          collateralReserveAddress: canSwitch ? 'collateral-b' : 'collateral-a',
-        }),
+        expect.objectContaining({ collateralReserveAddress: 'collateral-b' }),
       );
       expect(
         backgroundMock.serviceStaking.borrowBuildRepayWithCollateralTransaction,
-      ).toHaveBeenCalledTimes(canSwitch ? 3 : 1);
+      ).toHaveBeenCalledTimes(3);
     },
   );
 
@@ -2678,7 +2691,7 @@ describe('useUniversalBorrowRepayWithCollateral', () => {
     });
   });
 
-  it('rejects a stale form intent before the confirmation sends', async () => {
+  it('closes the confirmation of a stale form intent before it sends', async () => {
     backgroundMock.serviceStaking.borrowBuildRepayWithCollateralTransaction.mockResolvedValue(
       { tx: '{}', orderId: 'repay-order' },
     );
@@ -2714,9 +2727,7 @@ describe('useUniversalBorrowRepayWithCollateral', () => {
     });
     await waitFor(() => expect(beforeSend).toBeDefined());
     formCurrent = false;
-    await expect(beforeSend?.()).rejects.toThrow(
-      'Borrow transaction confirmation expired',
-    );
+    await expect(beforeSend?.()).rejects.toBeInstanceOf(BeforeSendAbortError);
     await act(async () => {
       cancel?.();
       expect(await operation).toBe(false);
@@ -3306,7 +3317,7 @@ describe('one-time DeFi risk disclaimer gate (OK-59196)', () => {
     expect(fundingGuard.onSafeCancel).not.toHaveBeenCalled();
   });
 
-  it('releases an unsubmitted funding claim when the external owner changes during pre-send', async () => {
+  it('closes the page and frees an unsubmitted funding claim when the external owner changes during pre-send', async () => {
     const getConfirmation = captureSupplyConfirmation();
     mockEnsureRiskAccepted.mockResolvedValue(true);
     backgroundMock.serviceStaking.borrowBuildSupplyTransaction.mockResolvedValue(
@@ -3346,11 +3357,23 @@ describe('one-time DeFi risk disclaimer gate (OK-59196)', () => {
       expect(fundingGuard.beforeSend).toHaveBeenCalledTimes(1),
     );
     current = false;
+    let closing: unknown;
     await act(async () => {
       pendingClaim.resolve();
-      await expect(sending).rejects.toThrow();
+      closing = await sending?.then(
+        () => undefined,
+        (error: unknown) => error,
+      );
     });
-    expect(fundingGuard.onSafeCancel).toHaveBeenCalledTimes(1);
+    const closed = closing;
+    if (!(closed instanceof BeforeSendAbortError))
+      throw new OneKeyLocalError('The confirmation did not close');
+    await act(async () => {
+      expect(closed.onAbort()).toBe(true);
+    });
+    await waitFor(() =>
+      expect(fundingGuard.onSafeCancel).toHaveBeenCalledTimes(1),
+    );
     expect(fundingGuard.onAccepted).not.toHaveBeenCalled();
   });
 
@@ -3401,7 +3424,7 @@ describe('one-time DeFi risk disclaimer gate (OK-59196)', () => {
     expect(onSuccess).not.toHaveBeenCalled();
   });
 
-  it('releases funding after a verified local signing cancellation and allows another supply', async () => {
+  it('keeps the funding claim through a failed attempt, frees it when the page closes, and allows another supply', async () => {
     const getConfirmation = captureSupplyConfirmation();
     mockEnsureRiskAccepted.mockResolvedValue(true);
     backgroundMock.serviceStaking.borrowBuildSupplyTransaction.mockResolvedValue(
@@ -3432,9 +3455,18 @@ describe('one-time DeFi risk disclaimer gate (OK-59196)', () => {
     await act(async () => {
       await confirmation.onBeforeSend();
       expect(confirmation.onSafePreSendFail).toBeDefined();
-      confirmation.onSafePreSendFail?.(new Error('signing cancelled'));
+      confirmation.onSafePreSendFail?.(new Error('Wrong password'));
     });
-    expect(fundingGuard.onSafeCancel).toHaveBeenCalledTimes(1);
+    // The page is still open: its Confirm sends again
+    expect(fundingGuard.onSafeCancel).not.toHaveBeenCalled();
+    await act(async () => {
+      await confirmation.onBeforeSend();
+      confirmation.onSafePreSendFail?.(new Error('Wrong password'));
+      confirmation.onCancel();
+    });
+    await waitFor(() =>
+      expect(fundingGuard.onSafeCancel).toHaveBeenCalledTimes(1),
+    );
     expect(fundingGuard.onAccepted).not.toHaveBeenCalled();
     await act(async () => {
       await result.current(params);
@@ -3442,7 +3474,7 @@ describe('one-time DeFi risk disclaimer gate (OK-59196)', () => {
     expect(signatureConfirmMock.navigationToTxConfirm).toHaveBeenCalledTimes(2);
   });
 
-  it('does not release an uncertain earlier send when a repeated send is rejected safely', async () => {
+  it('takes another Confirm after a send that may be out, and records the accepted transaction', async () => {
     const getConfirmation = captureSupplyConfirmation();
     mockEnsureRiskAccepted.mockResolvedValue(true);
     backgroundMock.serviceStaking.borrowBuildSupplyTransaction.mockResolvedValue(
@@ -3471,21 +3503,59 @@ describe('one-time DeFi risk disclaimer gate (OK-59196)', () => {
     const confirmation = getConfirmation();
     await act(async () => {
       await confirmation.onBeforeSend();
-      confirmation.onConfirmationFail(new Error('broadcast outcome unknown'));
-      await expect(confirmation.onBeforeSend()).rejects.toThrow();
-      confirmation.onSafePreSendFail?.(new Error('repeated send blocked'));
+      confirmation.onConfirmationFail(new Error('RPC timeout'));
+      await confirmation.onBeforeSend();
       await confirmation.onSuccess([
         {
-          signedTx: { txid: 'late-supply' },
-          decodedTx: { txid: 'late-supply' },
+          signedTx: { txid: 'supply-tx' },
+          decodedTx: { txid: 'supply-tx' },
         },
       ]);
     });
     expect(fundingGuard.onSafeCancel).not.toHaveBeenCalled();
-    expect(fundingGuard.onAccepted).toHaveBeenCalledWith('late-supply');
+    expect(fundingGuard.onAccepted).toHaveBeenCalledWith('supply-tx');
   });
 
-  it('waits for an in-flight funding claim before releasing on cancellation', async () => {
+  it('does not free the funding of a send that may be out when its page closes', async () => {
+    const getConfirmation = captureSupplyConfirmation();
+    mockEnsureRiskAccepted.mockResolvedValue(true);
+    backgroundMock.serviceStaking.borrowBuildSupplyTransaction.mockResolvedValue(
+      { tx: '{}', orderId: 'supply-order' },
+    );
+    const fundingGuard = {
+      beforeSend: jest.fn(async () => undefined),
+      onAccepted: jest.fn(async () => undefined),
+      onSafeCancel: jest.fn(async () => undefined),
+      onUncertain: jest.fn(async () => undefined),
+    };
+    const { result } = renderHook(() =>
+      useUniversalBorrowSupply({
+        networkId: 'evm--1',
+        accountId: 'hd-1--m/44',
+      }),
+    );
+    await act(async () => {
+      await result.current({
+        amount: '1',
+        provider: 'aave',
+        marketAddress: 'market',
+        reserveAddress: 'reserve',
+        fundingGuard,
+      });
+    });
+    const confirmation = getConfirmation();
+    await act(async () => {
+      await confirmation.onBeforeSend();
+      confirmation.onConfirmationFail(new Error('RPC timeout'));
+      confirmation.onCancel();
+    });
+    await waitFor(() =>
+      expect(fundingGuard.onUncertain).toHaveBeenCalledTimes(1),
+    );
+    expect(fundingGuard.onSafeCancel).not.toHaveBeenCalled();
+  });
+
+  it('waits for a funding claim under way before freeing it when the page closes', async () => {
     const getConfirmation = captureSupplyConfirmation();
     mockEnsureRiskAccepted.mockResolvedValue(true);
     backgroundMock.serviceStaking.borrowBuildSupplyTransaction.mockResolvedValue(
@@ -3534,9 +3604,11 @@ describe('one-time DeFi risk disclaimer gate (OK-59196)', () => {
     expect(fundingGuard.onSafeCancel).not.toHaveBeenCalled();
     await act(async () => {
       resolveClaim?.();
-      await expect(sending).rejects.toThrow('Borrow confirmation cancelled');
+      await expect(sending).rejects.toBeInstanceOf(BeforeSendAbortError);
     });
-    expect(fundingGuard.onSafeCancel).toHaveBeenCalledTimes(1);
+    await waitFor(() =>
+      expect(fundingGuard.onSafeCancel).toHaveBeenCalledTimes(1),
+    );
     expect(fundingGuard.onAccepted).not.toHaveBeenCalled();
   });
 
@@ -3640,5 +3712,138 @@ describe('rejected disclaimer stays observable to the caller', () => {
     ]) {
       expect(callback).not.toHaveBeenCalled();
     }
+  });
+});
+
+// The failed checks before a borrow transaction show the Earn error toast:
+// Support and Copy for a server error, Failed for anything else, nothing
+// where a toast was already shown (ERROR-TOAST-BORROW-HOOKS)
+describe('failed borrow checks show the Earn error toast', () => {
+  beforeEach(() => {
+    mockEnsureRiskAccepted.mockReset();
+    mockEnsureRiskAccepted.mockResolvedValue(true);
+    backgroundMock.serviceAccount.getAccountAddressForApi
+      .mockReset()
+      .mockResolvedValue('test-account-address');
+    signatureConfirmMock.navigationToTxConfirm.mockReset();
+    backgroundMock.serviceStaking.borrowSwitchCheckEMode.mockReset();
+    backgroundMock.serviceStaking.getBorrowTransactionConfirmation.mockReset();
+    toastErrorSpy.mockClear();
+    showToastOfErrorSpy.mockClear();
+  });
+
+  const checkEMode = async (error: unknown) => {
+    backgroundMock.serviceStaking.borrowSwitchCheckEMode.mockRejectedValue(
+      error,
+    );
+    const { result } = renderHook(() =>
+      useUniversalBorrowSetEMode({
+        networkId: 'evm--1',
+        accountId: 'hd-1--m/44',
+      }),
+    );
+    let rejection: unknown;
+    await act(async () => {
+      await result
+        .current({
+          provider: 'aave',
+          marketAddress: 'market-address',
+          eModeId: 1,
+        })
+        .catch((reason: unknown) => {
+          rejection = reason;
+        });
+    });
+    expect(rejection).toBe(error);
+    expect(signatureConfirmMock.navigationToTxConfirm).not.toHaveBeenCalled();
+  };
+
+  it('names a failed E-Mode check Failed, not by its raw message', async () => {
+    await checkEMode(new Error('socket hang up'));
+    expect(toastErrorSpy).toHaveBeenCalledTimes(1);
+    expect(toastErrorSpy).toHaveBeenCalledWith({
+      title: ETranslations.global_failed,
+    });
+    expect(showToastOfErrorSpy).not.toHaveBeenCalled();
+  });
+
+  it('shows a server error left to the auto toast once, through the global toast', async () => {
+    const error = new OneKeyLocalError({
+      message: 'E-Mode is unavailable',
+      autoToast: true,
+    });
+    await checkEMode(error);
+    expect(showToastOfErrorSpy).toHaveBeenCalledTimes(1);
+    expect(showToastOfErrorSpy).toHaveBeenCalledWith(error);
+    expect(toastErrorSpy).not.toHaveBeenCalled();
+  });
+
+  it('adds no toast where one was already shown', async () => {
+    await checkEMode(
+      Object.assign(new OneKeyLocalError('E-Mode is unavailable'), {
+        $$autoToastErrorTriggered: true,
+      }),
+    );
+    expect(showToastOfErrorSpy).not.toHaveBeenCalled();
+    expect(toastErrorSpy).not.toHaveBeenCalled();
+  });
+
+  it('toasts a failed collateral check and still rejects', async () => {
+    const error = new Error('timeout');
+    backgroundMock.serviceStaking.getBorrowTransactionConfirmation.mockRejectedValue(
+      error,
+    );
+    const { result } = renderHook(() =>
+      useUniversalBorrowSetCollateral({
+        networkId: 'evm--1',
+        accountId: 'hd-1--m/44',
+        accountAddress: 'test-account-address',
+      }),
+    );
+    let rejection: unknown;
+    await act(async () => {
+      await result
+        .current({
+          provider: 'aave',
+          marketAddress: 'market-address',
+          reserveAddress: 'reserve-address',
+          useAsCollateral: true,
+        })
+        .catch((reason: unknown) => {
+          rejection = reason;
+        });
+    });
+    expect(rejection).toBe(error);
+    expect(toastErrorSpy).toHaveBeenCalledTimes(1);
+    expect(toastErrorSpy).toHaveBeenCalledWith({
+      title: ETranslations.global_failed,
+    });
+    expect(signatureConfirmMock.navigationToTxConfirm).not.toHaveBeenCalled();
+  });
+
+  it('toasts a repay with collateral that cannot start, and reports it', async () => {
+    const onFail = jest.fn();
+    const { result } = renderHook(() =>
+      useUniversalBorrowRepayWithCollateral({
+        networkId: 'sol--101',
+        accountId: 'hd-1--m/44',
+      }),
+    );
+    let started: boolean | undefined;
+    await act(async () => {
+      started = await result.current({
+        amount: '1',
+        provider: 'kamino',
+        marketAddress: 'market-address',
+        reserveAddress: 'reserve-address',
+        onFail,
+      });
+    });
+    expect(started).toBe(false);
+    expect(onFail).toHaveBeenCalledTimes(1);
+    const [error] = onFail.mock.calls[0] as [Error];
+    expect(error).toBeInstanceOf(OneKeyLocalError);
+    expect(showToastOfErrorSpy).toHaveBeenCalledWith(error);
+    expect(toastErrorSpy).not.toHaveBeenCalled();
   });
 });

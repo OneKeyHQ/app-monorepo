@@ -179,6 +179,8 @@ function TokenDesktopLayoutBase({
   onChartSwitch,
   onEnterChartFullscreen,
   InformationTabsComponent,
+  accountAddress,
+  informationTabsScrollHost,
 }: {
   active?: boolean;
   marketTradingView: ReactNode;
@@ -200,6 +202,8 @@ function TokenDesktopLayoutBase({
   onChartSwitch: () => void;
   onEnterChartFullscreen: () => void;
   InformationTabsComponent: ComponentType<IDesktopInformationTabsProps>;
+  accountAddress?: string;
+  informationTabsScrollHost: HTMLElement | null;
 }) {
   return (
     <YStack
@@ -270,6 +274,8 @@ function TokenDesktopLayoutBase({
 
           <Stack minHeight={MARKET_DETAIL_TABS_MIN_HEIGHT}>
             <InformationTabsComponent
+              accountAddress={accountAddress}
+              scrollHost={informationTabsScrollHost}
               portfolioData={portfolioData}
               isRefreshing={isRefreshing}
               isPortfolioPending={isPortfolioPending}

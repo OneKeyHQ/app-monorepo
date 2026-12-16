@@ -50,6 +50,11 @@ export type IPerpsDepositTokenRouteItem = {
   logoURI?: string;
 };
 
+export type IPerpPortfolioParams = {
+  initialChartType?: 'accountValue' | 'pnl' | 'funding';
+  initialTimePeriod?: 'day' | 'week' | 'month' | 'allTime';
+};
+
 export type IPerpHistoryTab = 'Trades' | 'Twap' | 'Funding' | 'Account';
 
 export type IMobilePerpMarketTab = 'orderbook' | 'info' | 'funding';
@@ -124,10 +129,6 @@ export type IModalPerpParamList = {
     analyticsEntrySource?: TPerpDepositEntrySource;
   };
   [EModalPerpRoutes.PerpsInviteeRewardModal]: undefined;
-  [EModalPerpRoutes.MobilePortfolioPage]:
-    | {
-        initialChartType?: 'accountValue' | 'pnl' | 'funding';
-      }
-    | undefined;
+  [EModalPerpRoutes.MobilePortfolioPage]: IPerpPortfolioParams | undefined;
   [EModalPerpRoutes.PerpGuidePage]: undefined;
 };

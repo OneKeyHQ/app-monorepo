@@ -24,14 +24,18 @@ import { useDeviceTimeZone } from '@onekeyhq/kit/src/hooks/useDeviceTimeZone';
 import useFormatDate from '@onekeyhq/kit/src/hooks/useFormatDate';
 import { useInterval } from '@onekeyhq/kit/src/hooks/useInterval';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
+
+import { isEarnDesktopDesignPlatform } from '../../../hooks/useEarnLayout';
 
 import {
+  DESKTOP_APY_RANGES,
   buildChartHistory,
   buildChartHistoryWithGaps,
   buildDesktopApyRange,
   didDesktopRangeMembershipChange,
+  getDesktopApyRangesWithLine,
   getLatestTimestamp,
+  pickDesktopApyRange,
 } from './ApyChart.utils';
 
 import type {
@@ -58,11 +62,54 @@ interface IApyChartProps {
   secondaryLineColor?: string;
   desktopRange?: IDesktopApyRange;
   onDesktopRangeChange?: (range: IDesktopApyRange) => void;
+  /** The series is the server's cut of desktopRange (B16): drawn as sent */
+  desktopRangeCutByServer?: boolean;
+  /** The ranges the server sent fewer than two points for (B16) */
+  desktopRangesWithoutLine?: readonly IDesktopApyRange[];
   isError?: boolean;
   onRetry?: () => void;
 }
 
 const APY_CHART_HEIGHT = 200;
+
+function ApyHoverRow({
+  testID,
+  label,
+  apy,
+  isDesktopPopover,
+}: {
+  testID: string;
+  label: string;
+  apy: number;
+  isDesktopPopover: boolean;
+}) {
+  return (
+    <XStack
+      testID={testID}
+      jc="space-between"
+      ai="center"
+      width="100%"
+      gap={isDesktopPopover ? '$4' : undefined}
+    >
+      <SizableText
+        size="$bodySmMedium"
+        color="$textSubdued"
+        numberOfLines={isDesktopPopover ? 1 : undefined}
+        flexShrink={isDesktopPopover ? 1 : undefined}
+        minWidth={isDesktopPopover ? 0 : undefined}
+      >
+        {label}
+      </SizableText>
+      <SizableText
+        size="$bodySmMedium"
+        color="$text"
+        flexShrink={isDesktopPopover ? 0 : undefined}
+      >
+        {apy.toFixed(2)}%
+      </SizableText>
+    </XStack>
+  );
+}
 
 const ApyChartComponent = ({
   apyHistory,
@@ -73,8 +120,10 @@ const ApyChartComponent = ({
   secondaryApyLabel,
   secondaryLineColor = '#0177E5',
   controlsPlacement = 'top',
-  desktopRange,
+  desktopRange: requestedDesktopRange,
   onDesktopRangeChange,
+  desktopRangeCutByServer,
+  desktopRangesWithoutLine,
   isError,
   onRetry,
 }: IApyChartProps) => {
@@ -91,16 +140,43 @@ const ApyChartComponent = ({
     showChartControls ? '1h' : 'max',
   );
   const [rangeNow, setRangeNow] = useState(() => Date.now());
+  // A range with fewer than two points has no line to draw, so it is not
+  // offered (B16), and a page left on one shows the nearest range with a line
+  const serverRangesWithoutLineKey = desktopRangesWithoutLine?.join(',') ?? '';
+  const rangesWithoutLine = useMemo<IDesktopApyRange[]>(() => {
+    if (!requestedDesktopRange) return [];
+    const withLine =
+      desktopRangeCutByServer || !apyHistory
+        ? DESKTOP_APY_RANGES
+        : getDesktopApyRangesWithLine({ primary: apyHistory, now: rangeNow });
+    const serverRangesWithoutLine = serverRangesWithoutLineKey.split(',');
+    return DESKTOP_APY_RANGES.filter(
+      (range) =>
+        !withLine.includes(range) || serverRangesWithoutLine.includes(range),
+    );
+  }, [
+    apyHistory,
+    desktopRangeCutByServer,
+    rangeNow,
+    requestedDesktopRange,
+    serverRangesWithoutLineKey,
+  ]);
+  const desktopRange =
+    requestedDesktopRange &&
+    pickDesktopApyRange(requestedDesktopRange, rangesWithoutLine);
   const updateDesktopRangeTime = useCallback(() => {
     if (!desktopRange) return;
     const nextNow = Date.now();
+    // Every range: its own points decide whether it is offered
     setRangeNow((previousNow) =>
-      didDesktopRangeMembershipChange({
-        histories: [apyHistory, underlyingApyHistory],
-        range: desktopRange,
-        previousNow,
-        nextNow,
-      })
+      DESKTOP_APY_RANGES.some((range) =>
+        didDesktopRangeMembershipChange({
+          histories: [apyHistory, underlyingApyHistory],
+          range,
+          previousNow,
+          nextNow,
+        }),
+      )
         ? nextNow
         : previousNow,
     );
@@ -162,7 +238,7 @@ const ApyChartComponent = ({
     }) => {
       if (
         time &&
-        (price || (platformEnv.isDesktop && price === 0)) &&
+        (price || price === 0) &&
         x !== undefined &&
         y !== undefined
       ) {
@@ -180,11 +256,15 @@ const ApyChartComponent = ({
     [],
   );
 
+  // The desktop design's pointer hover card sizes to its rows, stays inside
+  // the chart and clears off the line; native keeps its fixed card
+  const isDesktopPopover = isEarnDesktopDesignPlatform();
+
   // Calculate popover position - switch side at midpoint
   const popoverPosition = useMemo(() => {
     if (!hoverData || !containerWidth) return null;
 
-    const popoverWidth = platformEnv.isDesktop ? desktopPopoverSize.width : 144;
+    const popoverWidth = isDesktopPopover ? desktopPopoverSize.width : 144;
     const OFFSET = 10;
     const EDGE_PADDING = 16;
     const isLeftHalf = hoverData.x < containerWidth / 2;
@@ -204,14 +284,14 @@ const ApyChartComponent = ({
     return {
       left: clampedActualLeft - translateXValue,
       translateXValue,
-      top: platformEnv.isDesktop
+      top: isDesktopPopover
         ? Math.min(
             Math.max(10, hoverData.y - 70),
             Math.max(10, APY_CHART_HEIGHT - desktopPopoverSize.height - 10),
           )
         : Math.max(10, hoverData.y - 70),
     };
-  }, [hoverData, containerWidth, desktopPopoverSize]);
+  }, [hoverData, containerWidth, desktopPopoverSize, isDesktopPopover]);
 
   const formatPopoverDate = useCallback(
     (timestamp: number) => {
@@ -257,9 +337,16 @@ const ApyChartComponent = ({
             secondary: underlyingApyHistory,
             range: desktopRange,
             now: rangeNow,
+            cutByServer: desktopRangeCutByServer,
           })
         : undefined,
-    [apyHistory, desktopRange, rangeNow, underlyingApyHistory],
+    [
+      apyHistory,
+      desktopRange,
+      desktopRangeCutByServer,
+      rangeNow,
+      underlyingApyHistory,
+    ],
   );
   useEffect(() => {
     if (desktopRange) setHoverData(null);
@@ -332,30 +419,31 @@ const ApyChartComponent = ({
   );
 
   const desktopRangeOptions = useMemo(
-    () => [
-      {
-        label: intl.formatMessage({ id: ETranslations.market_1w }),
-        value: '1w',
-      },
-      {
-        label: intl.formatMessage({ id: ETranslations.market_1m }),
-        value: '1m',
-      },
-      {
-        label: intl.formatMessage({ id: ETranslations.market_3m }),
-        value: '3m',
-      },
-      {
-        label: intl.formatMessage({ id: ETranslations.market_1y }),
-        value: '1y',
-      },
-    ],
-    [intl],
+    () =>
+      [
+        {
+          label: intl.formatMessage({ id: ETranslations.market_1w }),
+          value: '1w' as const,
+        },
+        {
+          label: intl.formatMessage({ id: ETranslations.market_1m }),
+          value: '1m' as const,
+        },
+        {
+          label: intl.formatMessage({ id: ETranslations.market_3m }),
+          value: '3m' as const,
+        },
+        {
+          label: intl.formatMessage({ id: ETranslations.market_1y }),
+          value: '1y' as const,
+        },
+      ].filter(({ value }) => !rangesWithoutLine.includes(value)),
+    [intl, rangesWithoutLine],
   );
 
   const isControlsAtBottom = controlsPlacement === 'bottom';
   const controls =
-    showChartControls || desktopRange ? (
+    showChartControls || (desktopRange && desktopRangeOptions.length > 0) ? (
       <YStack gap="$2">
         <XStack ai="center" gap="$3" minHeight={44}>
           {isControlsAtBottom ? null : <XStack flex={1} />}
@@ -388,7 +476,7 @@ const ApyChartComponent = ({
             activeBackgroundColor="$bgActive"
             activeTextColor="$text"
             segmentControlItemStyleProps={
-              platformEnv.isDesktop && desktopRange ? { px: '$4' } : undefined
+              desktopRange ? { px: '$4' } : undefined
             }
           />
         </XStack>
@@ -417,20 +505,27 @@ const ApyChartComponent = ({
       </YStack>
     ) : null;
 
-  if (isError && platformEnv.isDesktop) {
+  if (isError) {
+    // The range stays at hand: another range may read where this one failed
     return (
-      <YStack height={APY_CHART_HEIGHT} ai="center" jc="center" gap="$3">
-        <SizableText color="$textSubdued">
-          {intl.formatMessage({ id: ETranslations.global_an_error_occurred })}
-        </SizableText>
-        <Button
-          testID="earn-apy-history-retry"
-          size="small"
-          variant="secondary"
-          onPress={onRetry}
-        >
-          {intl.formatMessage({ id: ETranslations.global_retry })}
-        </Button>
+      <YStack gap="$2">
+        {isControlsAtBottom ? null : controls}
+        <YStack height={APY_CHART_HEIGHT} ai="center" jc="center" gap="$3">
+          <SizableText color="$textSubdued">
+            {intl.formatMessage({
+              id: ETranslations.global_an_error_occurred,
+            })}
+          </SizableText>
+          <Button
+            testID="earn-apy-history-retry"
+            size="small"
+            variant="secondary"
+            onPress={onRetry}
+          >
+            {intl.formatMessage({ id: ETranslations.global_retry })}
+          </Button>
+        </YStack>
+        {isControlsAtBottom ? controls : null}
       </YStack>
     );
   }
@@ -522,14 +617,12 @@ const ApyChartComponent = ({
               shadowRadius={8}
               zIndex={9999}
               pointerEvents="none"
-              width={platformEnv.isDesktop ? 'auto' : 144}
+              width={isDesktopPopover ? 'auto' : 144}
               maxWidth={
-                platformEnv.isDesktop
-                  ? Math.max(0, containerWidth - 32)
-                  : undefined
+                isDesktopPopover ? Math.max(0, containerWidth - 32) : undefined
               }
               onLayout={
-                platformEnv.isDesktop
+                isDesktopPopover
                   ? (event) => {
                       const { width, height } = event.nativeEvent.layout;
                       if (
@@ -557,55 +650,19 @@ const ApyChartComponent = ({
                 >
                   {formatPopoverDate(hoverData.time)}
                 </SizableText>
-                <XStack
+                <ApyHoverRow
                   testID="earn-apy-hover-primary-row"
-                  jc="space-between"
-                  ai="center"
-                  width="100%"
-                  gap={platformEnv.isDesktop ? '$4' : undefined}
-                >
-                  <SizableText
-                    size="$bodySmMedium"
-                    color="$textSubdued"
-                    numberOfLines={platformEnv.isDesktop ? 1 : undefined}
-                    flexShrink={platformEnv.isDesktop ? 1 : undefined}
-                    minWidth={platformEnv.isDesktop ? 0 : undefined}
-                  >
-                    {resolvedPrimaryLabel}
-                  </SizableText>
-                  <SizableText
-                    size="$bodySmMedium"
-                    color="$text"
-                    flexShrink={platformEnv.isDesktop ? 0 : undefined}
-                  >
-                    {hoverData.apy.toFixed(2)}%
-                  </SizableText>
-                </XStack>
+                  label={resolvedPrimaryLabel}
+                  apy={hoverData.apy}
+                  isDesktopPopover={isDesktopPopover}
+                />
                 {isSecondaryVisible && hoverData.secondaryApy !== undefined ? (
-                  <XStack
+                  <ApyHoverRow
                     testID="earn-apy-hover-secondary-row"
-                    jc="space-between"
-                    ai="center"
-                    width="100%"
-                    gap={platformEnv.isDesktop ? '$4' : undefined}
-                  >
-                    <SizableText
-                      size="$bodySmMedium"
-                      color="$textSubdued"
-                      numberOfLines={platformEnv.isDesktop ? 1 : undefined}
-                      flexShrink={platformEnv.isDesktop ? 1 : undefined}
-                      minWidth={platformEnv.isDesktop ? 0 : undefined}
-                    >
-                      {resolvedSecondaryLabel}
-                    </SizableText>
-                    <SizableText
-                      size="$bodySmMedium"
-                      color="$text"
-                      flexShrink={platformEnv.isDesktop ? 0 : undefined}
-                    >
-                      {hoverData.secondaryApy.toFixed(2)}%
-                    </SizableText>
-                  </XStack>
+                    label={resolvedSecondaryLabel}
+                    apy={hoverData.secondaryApy}
+                    isDesktopPopover={isDesktopPopover}
+                  />
                 ) : null}
               </YStack>
             </YStack>
@@ -618,7 +675,7 @@ const ApyChartComponent = ({
             }
             secondaryLineColor={secondaryLineColor}
             secondaryLineWidth={2}
-            clearHoverWhenPrimaryMissing={platformEnv.isDesktop}
+            clearHoverWhenPrimaryMissing={isDesktopPopover}
             height={APY_CHART_HEIGHT}
             onHover={handleHover}
             lineColor="#008347D6"

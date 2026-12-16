@@ -75,6 +75,15 @@ export const WithAction: Story = {
   },
 };
 
+// Where a short title should keep the whole line to itself.
+export const WithActionKeptUnder: Story = {
+  args: {
+    type: 'warning',
+    title: '0.33880113 XMR needs verifying',
+    action: { primary: 'Verify', onPrimaryPress: fn(), placement: 'under' },
+  },
+};
+
 export const WithTwoActions: Story = {
   args: {
     type: 'warning',

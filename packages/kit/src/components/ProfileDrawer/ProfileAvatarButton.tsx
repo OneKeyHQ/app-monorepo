@@ -9,7 +9,7 @@ import {
 } from '../MoreActionButton';
 import { OneKeyIdAvatar } from '../OneKeyIdAvatar';
 
-import { PROFILE_AVATAR_SIZE, ProfileAvatarFrame } from './ProfileAvatarFrame';
+import { ProfileAvatarFrame, getProfileAvatarSize } from './ProfileAvatarFrame';
 import { useProfileDrawerMarks } from './useProfileDrawerMarks';
 
 import type { IProfileDrawerAvatarReason } from './profileDrawerMarks';
@@ -33,7 +33,7 @@ function ProfileAvatarWithDot() {
   ].join(', ');
   return (
     <ProfileAvatarFrame label={label} dot={avatarReasons.length > 0}>
-      <OneKeyIdAvatar size={PROFILE_AVATAR_SIZE} showSocialBadge={false} />
+      <OneKeyIdAvatar size={getProfileAvatarSize()} showSocialBadge={false} />
     </ProfileAvatarFrame>
   );
 }

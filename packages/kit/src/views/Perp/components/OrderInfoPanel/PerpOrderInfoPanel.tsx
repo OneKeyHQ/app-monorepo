@@ -13,6 +13,7 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { EdgeArrowScrollView } from '@onekeyhq/kit/src/components/EdgeArrowScrollView';
 import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import {
   usePerpsActiveOpenOrdersAtom,
@@ -32,6 +33,7 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { isSpotInstrument } from '@onekeyhq/shared/src/utils/perpsUtils';
 
 import { usePerpsAccountScopedActiveTwapOrders } from '../../hooks/usePerpsAccountScopedActiveTwapOrders';
@@ -41,7 +43,6 @@ import { useTradeHistoryFilters } from '../../hooks/useTradeHistoryFilters';
 import { useVisibleSpotHoldingsCount } from '../../hooks/useVisibleSpotHoldingsCount';
 import { isHyperLiquidUnifiedAccountMode } from '../../utils';
 import { getPerpsAccountScopedListData } from '../../utils/accountScopedData';
-import { PerpScrollableTabBar } from '../PerpScrollableTabBar';
 
 import { FundingHistoryFilterToolbar } from './Components/FundingHistoryFilterToolbar';
 import { HideSmallSpotHoldingsCheckbox } from './Components/HideSmallSpotHoldingsCheckbox';
@@ -111,6 +112,7 @@ function DesktopHoldingsTabCount({
     <SizableText
       size="$bodyMdMedium"
       color={isHighlighted ? '$text' : '$textSubdued'}
+      userSelect={platformEnv.isNative ? undefined : 'none'}
     >
       {`(${holdingsCount})`}
     </SizableText>
@@ -201,6 +203,7 @@ function TabBarItem({
         <SizableText
           size="$bodyMdMedium"
           color={isHighlighted ? '$text' : '$textSubdued'}
+          userSelect={platformEnv.isNative ? undefined : 'none'}
         >
           {displayTitle}
         </SizableText>
@@ -357,7 +360,7 @@ function PerpOrderInfoPanel() {
       >
         {/* Scroll instead of clipping when the pane is narrower than the tab
             list (OK-61160). */}
-        <PerpScrollableTabBar
+        <EdgeArrowScrollView
           testID="perp-info-panel-tabs-scroll"
           horizontal
           contentContainerStyle={{ px: '$4', gap: '$7' }}
@@ -374,7 +377,7 @@ function PerpOrderInfoPanel() {
               onPress={handleTabPress}
             />
           ))}
-        </PerpScrollableTabBar>
+        </EdgeArrowScrollView>
         {activeTab === 'Balances' ? (
           <XStack mr="$4" alignItems="center">
             <HideSmallSpotHoldingsCheckbox />

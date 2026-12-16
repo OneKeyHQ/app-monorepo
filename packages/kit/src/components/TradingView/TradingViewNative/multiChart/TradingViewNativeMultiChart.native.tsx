@@ -1,4 +1,10 @@
-import { TRADING_VIEW_NATIVE_MULTI_CHART_MAIN_PANEL_ID } from './multiChartLayout';
+import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
+import type { ITradingViewNativeMultiChartLayout } from '@onekeyhq/shared/types/tradingViewNative';
+
+import {
+  TRADING_VIEW_NATIVE_MULTI_CHART_MAIN_PANEL_ID,
+  normalizeTradingViewNativeMultiChartLayout,
+} from './multiChartLayout';
 
 import type { ITradingViewNativeMultiChartProps } from './TradingViewNativeMultiChart.types';
 
@@ -25,4 +31,24 @@ export function TradingViewNativeMultiChart({
       void onSelectPanel(source).catch(() => false);
     },
   });
+}
+
+/**
+ * Saves another split view in place of the saved one, e.g. an opened chart
+ * layout's. Without a grid there is nothing on its way to drop.
+ */
+export function replaceTradingViewNativeMultiChartLayout({
+  layout,
+  onLayoutChange,
+}: {
+  layout: ITradingViewNativeMultiChartLayout;
+  layoutKey?: string;
+  onLayoutChange: ITradingViewNativeMultiChartProps['onLayoutChange'];
+}) {
+  return onLayoutChange((current) => ({
+    ...normalizeTradingViewNativeMultiChartLayout(layout),
+    revision:
+      (normalizeTradingViewNativeMultiChartLayout(current).revision ?? 0) + 1,
+    writeId: generateUUID(),
+  }));
 }

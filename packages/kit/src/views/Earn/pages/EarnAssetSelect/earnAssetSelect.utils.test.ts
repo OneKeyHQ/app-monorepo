@@ -2,6 +2,7 @@ import {
   buildAssetSelectGroups,
   buildAssetSelectView,
   getAssetSearchRecovery,
+  getAssetSelectEmpty,
   getAssetSelectOpening,
   isAddressKeyword,
   isInAssetPick,
@@ -324,6 +325,21 @@ describe('picks with a network (11-05)', () => {
     expect(
       scopeAssetSelectContract(original, BASE.id, '0xbbb').balance,
     ).toBeUndefined();
+  });
+
+  it('keeps same-symbol catalog networks distinct across asset IDs', () => {
+    const native = { kind: 'token' as const, symbol: 'ETH', assetId: 'native' };
+    const bridged = { ...native, assetId: 'bridged' };
+    expect(isSameAssetPick(native, bridged)).toBe(false);
+    const { networks } = listAssetPickNetworks({
+      pick: bridged,
+      purpose: 'earn',
+      tokens: [
+        token('ETH', { assetId: native.assetId, networks: [BASE] }),
+        token('ETH', { assetId: bridged.assetId, networks: [ARBITRUM] }),
+      ],
+    });
+    expect(networks.map((network) => network.id)).toEqual([ARBITRUM.id]);
   });
 
   it('checks only the selected contract, even for a same-network namesake', () => {
@@ -781,5 +797,48 @@ describe('recovering a search over an incomplete market catalog', () => {
         searching: true,
       }),
     ).toBeUndefined();
+  });
+});
+
+describe('an empty search, the same in every selector (TOKENS-02, P0R-15)', () => {
+  const address = '0x1234567890abcdef1234567890abcdef12345678';
+  it.each(['earn', 'loanSupply', 'loanBorrow'] as const)(
+    'finds no token for words in %s',
+    (purpose) => {
+      expect(
+        getAssetSelectEmpty({ keyword: 'zzq', purpose, hasNetwork: true }),
+      ).toBe('noTokens');
+    },
+  );
+
+  it('names what a pasted address has no offer in', () => {
+    expect(
+      getAssetSelectEmpty({
+        keyword: address,
+        purpose: 'loanSupply',
+        hasNetwork: false,
+      }),
+    ).toBe('noLoan');
+    expect(
+      getAssetSelectEmpty({
+        keyword: ` ${address} `,
+        purpose: 'loanBorrow',
+        hasNetwork: true,
+      }),
+    ).toBe('noLoan');
+    expect(
+      getAssetSelectEmpty({
+        keyword: address,
+        purpose: 'earn',
+        hasNetwork: true,
+      }),
+    ).toBe('noEarnOnNetwork');
+    expect(
+      getAssetSelectEmpty({
+        keyword: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+        purpose: 'earn',
+        hasNetwork: false,
+      }),
+    ).toBe('noEarnAnywhere');
   });
 });

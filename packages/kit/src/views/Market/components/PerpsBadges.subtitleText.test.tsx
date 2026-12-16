@@ -54,6 +54,10 @@ jest.mock('@onekeyhq/kit/src/hooks/useFormatDate', () => ({
   default: () => ({ formatDate: () => '' }),
 }));
 
+jest.mock('@onekeyhq/kit/src/hooks/useUSMarketTradingHours', () => ({
+  useUSMarketTradingHours: () => ({ tradingHours: undefined }),
+}));
+
 jest.mock('@onekeyhq/kit/src/hooks/useUSMarketStatus', () => ({
   useUSMarketStatus: () => undefined,
 }));

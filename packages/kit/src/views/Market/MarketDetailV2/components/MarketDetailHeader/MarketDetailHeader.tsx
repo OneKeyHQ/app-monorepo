@@ -31,6 +31,7 @@ import { Token } from '@onekeyhq/kit/src/components/Token';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useNetworkLogoUri } from '@onekeyhq/kit/src/hooks/useNetworkLogoUri';
 import { useTabContainerWidth } from '@onekeyhq/kit/src/hooks/useTabContainerWidth';
+import { formatMarketStockListingLines } from '@onekeyhq/kit/src/utils/marketStockListingLines';
 import { getCopyableMarketTokenAddress } from '@onekeyhq/kit/src/views/Market/utils/marketContractAddress';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -260,6 +261,16 @@ export function MarketDetailHeader({
         routeTokenPreview?.tokenImageUris ??
         previewLogoUrls),
   });
+  // A stock leads with the company name over the ticker, like the Stocks list.
+  const stockTitleLines =
+    detailKind === 'stock'
+      ? formatMarketStockListingLines({
+          name: headerSubtitle,
+          ticker: headerIdentity.symbol,
+        })
+      : undefined;
+  const headerTitle = stockTitleLines?.title ?? headerIdentity.symbol;
+  if (stockTitleLines) headerSubtitle = stockTitleLines.subtitle;
 
   const customHeaderLeft = useMemo(
     () => (
@@ -326,11 +337,11 @@ export function MarketDetailHeader({
               onPress: onPressTokenSelector,
               hoverStyle: { opacity: 0.8 },
               pressStyle: { opacity: 0.6 },
-              cursor: 'pointer',
+              cursor: platformEnv.isNativeAndroid ? undefined : 'pointer',
             })}
           >
             <SizableText size="$headingLg" numberOfLines={1} flexShrink={1}>
-              {headerIdentity.symbol}
+              {headerTitle}
             </SizableText>
             {detailKind === 'trending' && tokenDetail?.communityRecognized ? (
               <TokenTagsPopover
@@ -425,6 +436,7 @@ export function MarketDetailHeader({
       headerIdentity.logoUrl,
       headerIdentity.logoUrls,
       headerIdentity.symbol,
+      headerTitle,
       detailKind,
       headerSubtitle,
       tokenAgeLabel,
@@ -492,6 +504,7 @@ export function MarketDetailHeader({
             glassBarItem(
               <HeaderIconButton
                 icon={starChecked ? 'StarSolid' : 'StarOutline'}
+                iconProps={starChecked ? { color: '$iconActive' } : undefined}
                 onPress={handleStarNative}
               />,
             ),
@@ -575,6 +588,7 @@ export function MarketDetailHeader({
               {showFavoriteButton ? (
                 <HeaderIconButton
                   icon={starChecked ? 'StarSolid' : 'StarOutline'}
+                  iconProps={starChecked ? { color: '$iconActive' } : undefined}
                   onPress={handleStarNative}
                   borderWidth={0}
                   hitSlop={4}
@@ -652,7 +666,7 @@ export function MarketDetailHeader({
                     onPress: onPressTokenSelector,
                     hoverStyle: { opacity: 0.8 },
                     pressStyle: { opacity: 0.6 },
-                    cursor: 'pointer',
+                    cursor: platformEnv.isNativeAndroid ? undefined : 'pointer',
                   })}
                 >
                   <SizableText size="$headingLg" numberOfLines={1}>

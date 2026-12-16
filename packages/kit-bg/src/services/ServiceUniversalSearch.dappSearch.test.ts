@@ -70,6 +70,8 @@ describe('ServiceUniversalSearch dApp search', () => {
   // search with it.
   test.each([
     ['recovery phrase', TEST_MNEMONIC],
+    // Filler words that pass TON's own check, not the BIP39 checksum.
+    ['TON recovery phrase', `${Array(23).fill('abandon').join(' ')} clean`],
     ['private key', TEST_HEX_KEY],
   ])('offers no web-search row for a %s', async (_, input) => {
     const { service } = createService();

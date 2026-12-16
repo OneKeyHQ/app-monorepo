@@ -13,18 +13,27 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import {
   type IEarnPortfolioReadFailures,
+  type IEarnPortfolioReadScope,
   useEarnPortfolioPositionsAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/earn';
 import { useCommittedEarnScopeGuard } from '@onekeyhq/kit/src/views/Staking/hooks/useCommittedEarnScopeGuard';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import {
+  EAppEventBusNames,
+  appEventBus,
+} from '@onekeyhq/shared/src/eventBus/appEventBus';
+import { stableStringify } from '@onekeyhq/shared/src/utils/stringUtils';
+import type { IEarnAvailableAssetV2 } from '@onekeyhq/shared/types/earn';
 import type { IEarnPortfolioPositionsResponse } from '@onekeyhq/shared/types/earn/portfolioPositions';
 
 import { useEarnAccountKey } from '../../../hooks/useEarnAccountKey';
+import { isEarnDesktopDesignPlatform } from '../../../hooks/useEarnLayout';
+import { normalizeTaskAccountAddress } from '../../../tasks/taskAddress';
 import { earnPortfolioAccountScope } from '../../../utils/portfolioAccountScope';
 
 import {
   EMPTY_POSITIONS_RESPONSE,
+  type IPositionsRequest,
   buildPositionsRequests,
   getReadOnlyPortfolioPositions,
   keepFailedVaultPositions,
@@ -34,6 +43,149 @@ import {
 import type { IRefreshOptions } from '../../../hooks/useEarnPortfolio';
 
 const EMPTY_CACHE: Record<string, IEarnPortfolioPositionsResponse> = {};
+const POSITION_REOPEN_FRESH_MS = 20_000;
+const EMPTY_POSITION_ASSETS: IEarnAvailableAssetV2[] = [];
+
+type IPositionCache = ReturnType<typeof useEarnPortfolioPositionsAtom>[0];
+type IPositionRead = {
+  accountScope: string;
+  request: IPositionsRequest;
+  settlementRevision: number;
+  reusable: boolean;
+  promise: Promise<IEarnPortfolioPositionsResponse>;
+};
+type IPositionReads = Map<string, IPositionRead>;
+const readsByCache = new WeakMap<IPositionCache, IPositionReads>();
+const verifiedResponses = new WeakMap<
+  IEarnPortfolioPositionsResponse,
+  { key: string; read: IPositionRead; readAt: number }
+>();
+let settlementRevision = 0;
+let observingSettlements = false;
+
+function observePositionSettlements() {
+  if (observingSettlements) return;
+  observingSettlements = true;
+  const invalidate = () => {
+    settlementRevision += 1;
+  };
+  // A transaction can settle while the Portfolio route is closed.
+  appEventBus.on(EAppEventBusNames.LocalPendingTxConfirmed, invalidate);
+  appEventBus.on(EAppEventBusNames.EarnServerOrderSettled, invalidate);
+}
+
+function readsFor(cache: IPositionCache): IPositionReads {
+  let reads = readsByCache.get(cache);
+  if (!reads) {
+    reads = new Map();
+    readsByCache.set(cache, reads);
+  }
+  return reads;
+}
+
+// Keep only the latest wallet's discovery with its read registry. A failed
+// discovery is never a successful empty inventory.
+async function discoverPositions(accountId: string, indexedAccountId: string) {
+  const [assets, accounts] = await Promise.all([
+    backgroundApiProxy.serviceStaking.getAvailableAssetsV2(),
+    backgroundApiProxy.serviceStaking.getEarnAvailableAccountsParams({
+      ...(isEarnDesktopDesignPlatform() && { requireComplete: true }),
+      accountId,
+      networkId: getNetworkIdsMap().onekeyall,
+      indexedAccountId,
+    }),
+  ]);
+  return { assets, accounts };
+}
+type IDiscovery = {
+  key: string;
+  revision: number;
+  readAt: number;
+  promise: ReturnType<typeof discoverPositions>;
+};
+const discoveries = new WeakMap<IPositionReads, IDiscovery>();
+
+function discoverSharedPositions(
+  reads: IPositionReads,
+  key: string,
+  accountId: string,
+  indexedAccountId: string,
+  reuse: boolean,
+  retryFailed: boolean,
+) {
+  const prior = discoveries.get(reads);
+  if (
+    reuse &&
+    prior?.key === key &&
+    prior.revision === settlementRevision &&
+    (retryFailed || Date.now() - prior.readAt < POSITION_REOPEN_FRESH_MS)
+  )
+    return prior.promise;
+  const promise = discoverPositions(accountId, indexedAccountId);
+  discoveries.set(reads, {
+    key,
+    revision: settlementRevision,
+    readAt: Date.now(),
+    promise,
+  });
+  void promise.catch(() => {
+    if (discoveries.get(reads)?.promise === promise) discoveries.delete(reads);
+  });
+  return promise;
+}
+
+function carryReads(previous: IPositionCache, next: IPositionCache) {
+  readsByCache.set(next, readsFor(previous));
+  return next;
+}
+
+function isReusableRead(read: IPositionRead) {
+  return read.reusable && read.settlementRevision === settlementRevision;
+}
+
+function positionReadKey(accountScope: string, request: IPositionsRequest) {
+  return stableStringify([
+    accountScope,
+    request.accountId,
+    request.networkId,
+    request.provider,
+    request.accountAddress,
+    request.publicKey,
+    // ServiceStaking always requests the ledger-inclusive projection.
+    true,
+  ]);
+}
+
+function readPositionScope({
+  accountScope,
+  reads,
+  key,
+  request,
+  reusePending,
+}: {
+  accountScope: string;
+  reads: IPositionReads;
+  key: string;
+  request: IPositionsRequest;
+  reusePending: boolean;
+}) {
+  const previous = reads.get(key);
+  if (reusePending && previous && isReusableRead(previous)) return previous;
+  if (previous) previous.reusable = false;
+  const read: IPositionRead = {
+    accountScope,
+    request,
+    settlementRevision,
+    reusable: true,
+    promise: backgroundApiProxy.serviceStaking
+      .getPortfolioPositions(request)
+      .finally(() => {
+        if (reads.get(key) === read) reads.delete(key);
+      }),
+  };
+  reads.set(key, read);
+  return read;
+}
 
 function seedFailures(
   cached: Record<string, IEarnPortfolioPositionsResponse>,
@@ -64,44 +216,86 @@ function seedFailures(
   };
 }
 
+// The read of the account failed when its scopes could not be found or a
+// whole scope's request failed. A vault the server could not read inside an
+// answered scope fails that vault alone: its last rows stay, read-only
+// (getReadOnlyPortfolioPositions), and the page states what it read. One
+// such vault used to fail the page of an account with nothing in it (QA 052)
 function hasFailures(failures: ReturnType<typeof seedFailures>) {
   return (
     failures.discovery ||
-    Array.from(failures.scopes.values()).some((entry) => entry.failure)
+    Array.from(failures.scopes.values()).some(
+      (entry) => entry.failure === 'scope',
+    )
   );
 }
 
 /**
  * Every position of the active wallet across its earn accounts, fetched one
  * (account, network, provider) scope at a time so the page fills in as the
- * scopes land. The last responses stay in the Earn context per account, so
- * the page opens on what it showed last time and refreshes behind it. A
- * scope that fails keeps what it showed before; a full refresh drops scopes
+ * scopes land. The last responses stay in the Earn context per account.
+ * Desktop can reuse a recent complete response after rediscovering its scope.
+ * A scope that fails keeps what it showed before; a full refresh drops scopes
  * the wallet no longer holds on. `refresh({ provider })` fetches only that
  * provider again, which is what a settled claim / stake asks for.
  */
-export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
+export function useEarnPortfolioPositions({
+  isActive,
+  sharedCurrency,
+}: {
+  isActive: boolean;
+  /** Wide Home and Portfolio share the ledger-inclusive, fiat-valued view. */
+  sharedCurrency?: string;
+}) {
   const { activeAccount } = useActiveAccount({ num: 0 });
   const { account, indexedAccount } = activeAccount;
   const accountId = account?.id ?? '';
   const indexedAccountId =
     account?.indexedAccountId || indexedAccount?.id || '';
-  const accountKey = earnPortfolioAccountScope({ account, indexedAccountId });
-  const accountScope = useCommittedEarnScopeGuard(accountKey);
-  const earnAccountKey = useEarnAccountKey();
+  const owner = earnPortfolioAccountScope({ account, indexedAccountId });
+  const shared = sharedCurrency !== undefined;
+  const accountKey = shared ? stableStringify([owner, sharedCurrency]) : owner;
+  const [discovered, setDiscovered] = useState<{
+    accountKey: string;
+    requests: IPositionsRequest[];
+    assets: IEarnAvailableAssetV2[];
+  }>();
+  // Retire this page's queued reads on blur without cancelling a sibling's
+  // request for the same account. The shared cache key stays independent.
+  const paused = shared && !isActive;
+  const accountScope = useCommittedEarnScopeGuard(
+    paused ? stableStringify(['paused', accountKey]) : accountKey,
+  );
+  const walletKey = useEarnAccountKey();
+  const earnAccountKey =
+    shared && walletKey
+      ? stableStringify([walletKey, sharedCurrency])
+      : walletKey;
   const [cache, setCache] = useEarnPortfolioPositionsAtom();
+  const cacheRef = useRef(cache);
   const bucket = earnAccountKey ? cache[earnAccountKey] : undefined;
   const cached =
     bucket?.accountScope === accountKey ? bucket.scopes : EMPTY_CACHE;
   const cachedFailures =
     bucket?.accountScope === accountKey ? bucket.failures : undefined;
+  // A sibling can publish one scope while others are still in flight.
+  const pendingSeed =
+    Object.keys(cached).length === 0 ||
+    Boolean(
+      shared &&
+      bucket?.accountScope === accountKey &&
+      bucket.requestedScopes?.some(({ key }) => !cached[key]),
+    );
   // Read by the account-switch effect only; the cache must not re-run it.
   const cachedRef = useRef(cached);
+  const pendingSeedRef = useRef(pendingSeed);
   const cachedFailuresRef = useRef(cachedFailures);
   useLayoutEffect(() => {
+    cacheRef.current = cache;
     cachedRef.current = cached;
+    pendingSeedRef.current = pendingSeed;
     cachedFailuresRef.current = cachedFailures;
-  }, [cached, cachedFailures]);
+  }, [cache, cached, cachedFailures, pendingSeed]);
 
   const resultsRef = useRef(
     new Map<string, IEarnPortfolioPositionsResponse>(Object.entries(cached)),
@@ -120,14 +314,10 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
     accountKey: string;
     results: Record<string, IEarnPortfolioPositionsResponse>;
   }>(() => ({ accountKey, results: cached }));
-  const [isLoadingState, setIsLoadingState] = useState(
-    Object.keys(cached).length === 0,
-  );
+  const [isLoadingState, setIsLoadingState] = useState(pendingSeed);
   const isSeeded = resultsState.accountKey === accountKey;
   const results = isSeeded ? resultsState.results : cached;
-  const isLoading = isSeeded
-    ? isLoadingState
-    : Object.keys(cached).length === 0;
+  const isLoading = isSeeded ? isLoadingState : pendingSeed;
   const hasError =
     failureState.accountKey === accountKey
       ? failureState.hasError
@@ -151,44 +341,51 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
   const shownSeqRef = useRef(new Map<string, number>());
   const loadedAccountKeyRef = useRef<string | undefined>(undefined);
 
-  const publishFailures = useCallback(() => {
-    const failures = failuresRef.current;
-    const savedFailures = {
-      discovery: failures.discovery,
-      scopes: Array.from(failures.scopes.entries())
-        .filter(([, entry]) => entry.failure === 'scope')
-        .map(([key]) => key),
-    };
-    const hasCurrentFailure = hasFailures(failures);
-    setFailureState({
-      accountKey,
-      failures: savedFailures,
-      hasError: hasCurrentFailure,
-    });
-    if (earnAccountKey) {
-      const byScope = Object.fromEntries(resultsRef.current);
-      setCache((prev) => {
-        if (!accountScope.isCurrent()) return prev;
-        if (
-          !hasCurrentFailure &&
-          Object.keys(byScope).length === 0 &&
-          prev[earnAccountKey]?.accountScope !== accountKey
-        )
-          return prev;
-        return {
-          ...prev,
-          [earnAccountKey]: {
-            accountScope: accountKey,
-            scopes:
-              prev[earnAccountKey]?.accountScope === accountKey
-                ? prev[earnAccountKey].scopes
-                : byScope,
-            failures: savedFailures,
-          },
-        };
+  const publishFailures = useCallback(
+    (requestedScopes?: IEarnPortfolioReadScope[]) => {
+      const failures = failuresRef.current;
+      const savedFailures = {
+        discovery: failures.discovery,
+        scopes: Array.from(failures.scopes.entries())
+          .filter(([, entry]) => entry.failure === 'scope')
+          .map(([key]) => key),
+      };
+      const hasCurrentFailure = hasFailures(failures);
+      setFailureState({
+        accountKey,
+        failures: savedFailures,
+        hasError: hasCurrentFailure,
       });
-    }
-  }, [accountKey, accountScope, earnAccountKey, setCache]);
+      if (earnAccountKey) {
+        const byScope = Object.fromEntries(resultsRef.current);
+        setCache((prev) => {
+          if (!accountScope.isCurrent()) return prev;
+          const current =
+            prev[earnAccountKey]?.accountScope === accountKey
+              ? prev[earnAccountKey]
+              : undefined;
+          if (
+            !hasCurrentFailure &&
+            !requestedScopes &&
+            Object.keys(byScope).length === 0 &&
+            !current
+          )
+            return prev;
+          return carryReads(prev, {
+            ...prev,
+            [earnAccountKey]: {
+              ...current,
+              ...(requestedScopes && { requestedScopes }),
+              accountScope: accountKey,
+              scopes: current?.scopes ?? byScope,
+              failures: savedFailures,
+            },
+          });
+        });
+      }
+    },
+    [accountKey, accountScope, earnAccountKey, setCache],
+  );
 
   const publish = useCallback(() => {
     const byScope = Object.fromEntries(resultsRef.current);
@@ -196,31 +393,55 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
     if (earnAccountKey) {
       setCache((prev) =>
         accountScope.isCurrent()
-          ? {
+          ? carryReads(prev, {
               ...prev,
               [earnAccountKey]: {
+                ...(prev[earnAccountKey]?.accountScope === accountKey
+                  ? prev[earnAccountKey]
+                  : undefined),
                 accountScope: accountKey,
                 scopes: byScope,
-                failures:
-                  prev[earnAccountKey]?.accountScope === accountKey
-                    ? prev[earnAccountKey].failures
-                    : undefined,
               },
-            }
+            })
           : prev,
       );
     }
   }, [accountKey, accountScope, earnAccountKey, setCache]);
 
-  const refresh = useCallback(
-    async (options?: IRefreshOptions & { failedOnly?: boolean }) => {
-      if (!isActive || !accountScope.isCurrent()) {
+  const refreshPositions = useCallback(
+    async (
+      options?: IRefreshOptions & { failedOnly?: boolean },
+      automatic = false,
+    ) => {
+      if (paused || !accountScope.isCurrent()) {
         return;
       }
       const isPartial = Boolean(options?.provider || options?.networkId);
       const retryFailedScopes =
         options?.failedOnly && !isPartial && !failuresRef.current.discovery;
       const fullRead = !isPartial && !retryFailedScopes;
+      const desktopPositions = isEarnDesktopDesignPlatform();
+      const canReuse = automatic && desktopPositions;
+      const reads = readsFor(cacheRef.current);
+      if (desktopPositions && !automatic) {
+        const matches = (read: IPositionRead) =>
+          read.accountScope === accountKey &&
+          (!options?.provider || options.provider === read.request.provider) &&
+          (!options?.networkId ||
+            options.networkId === read.request.networkId) &&
+          (!retryFailedScopes ||
+            failuresRef.current.scopes.get(read.request.key)?.failure);
+        for (const read of reads.values()) {
+          if (matches(read)) read.reusable = false;
+        }
+        for (const response of resultsRef.current.values()) {
+          const record = verifiedResponses.get(response);
+          if (record && matches(record.read))
+            verifiedResponses.delete(response);
+        }
+      }
+      if (!isActive) return;
+      if (desktopPositions) observePositionSettlements();
       if (fullRead) {
         requestIdRef.current += 1;
       }
@@ -259,15 +480,16 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
           >
         >;
         try {
-          [assets, accounts] = await Promise.all([
-            backgroundApiProxy.serviceStaking.getAvailableAssetsV2(),
-            backgroundApiProxy.serviceStaking.getEarnAvailableAccountsParams({
-              ...(platformEnv.isDesktop && { requireComplete: true }),
-              accountId,
-              networkId: getNetworkIdsMap().onekeyall,
-              indexedAccountId,
-            }),
-          ]);
+          ({ assets, accounts } = await (shared
+            ? discoverSharedPositions(
+                reads,
+                accountKey,
+                accountId,
+                indexedAccountId,
+                automatic || isPartial || Boolean(retryFailedScopes),
+                Boolean(retryFailedScopes),
+              )
+            : discoverPositions(accountId, indexedAccountId)));
         } catch {
           // The asset list or the accounts could not be read: keep what the
           // page shows; the next refresh retries.
@@ -301,8 +523,17 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
           accountId,
           assets,
           accounts,
+          includeAirdrops: shared,
         });
         if (!isPartial && discoverySeq >= membershipRef.current.seq) {
+          if (shared) {
+            setDiscovered({ accountKey, requests, assets });
+            if (
+              fullRead &&
+              requests.some(({ key }) => !resultsRef.current.has(key))
+            )
+              setIsLoadingState(true);
+          }
           const previous = membershipRef.current;
           const wanted = new Map(
             requests.map(
@@ -335,7 +566,15 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
               scopeDiscoverySeqRef.current.delete(key);
             }
           });
-          publishFailures();
+          publishFailures(
+            shared
+              ? requests.map(({ key, networkId, provider }) => ({
+                  key,
+                  networkId,
+                  provider,
+                }))
+              : undefined,
+          );
           // A scope the wallet no longer holds on leaves the page and the
           // cache now, not only once some other scope happens to land.
           if (pruned) {
@@ -382,13 +621,37 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
                   discoverySeq,
                 ),
               );
+              let read: IPositionRead | undefined;
               try {
-                const response =
-                  await backgroundApiProxy.serviceStaking.getPortfolioPositions(
+                const key = positionReadKey(accountKey, request);
+                const cachedResponse = resultsRef.current.get(request.key);
+                const verified =
+                  cachedResponse && verifiedResponses.get(cachedResponse);
+                if (
+                  canReuse &&
+                  verified?.key === key &&
+                  isReusableRead(verified.read) &&
+                  !failuresRef.current.scopes.get(request.key)?.failure &&
+                  Date.now() - verified.readAt < POSITION_REOPEN_FRESH_MS
+                ) {
+                  return;
+                }
+                read = desktopPositions
+                  ? readPositionScope({
+                      accountScope: accountKey,
+                      reads,
+                      key,
+                      request,
+                      reusePending: canReuse,
+                    })
+                  : undefined;
+                const response = await (read?.promise ??
+                  backgroundApiProxy.serviceStaking.getPortfolioPositions(
                     request,
-                  );
+                  ));
                 if (
                   isScopeStale(request.key) ||
+                  (shared && read && !read.reusable) ||
                   (shownSeqRef.current.get(request.key) ?? 0) > seq
                 ) {
                   return;
@@ -407,14 +670,17 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
                 // A vault whose read failed inside the scope keeps what it
                 // showed before; the vaults that read update.
                 const previous = resultsRef.current.get(request.key);
+                if (read && !response.errors.length && isReusableRead(read)) {
+                  verifiedResponses.set(response, {
+                    key,
+                    read,
+                    readAt: Date.now(),
+                  });
+                }
                 resultsRef.current.set(
                   request.key,
                   previous
-                    ? keepFailedVaultPositions({
-                        previous,
-                        response,
-                        keepVaultSnapshot: Boolean(platformEnv.isDesktop),
-                      })
+                    ? keepFailedVaultPositions({ previous, response })
                     : response,
                 );
                 publish();
@@ -425,6 +691,7 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
                 );
                 if (
                   !isScopeStale(request.key) &&
+                  (!shared || !read || read.reusable) &&
                   (!previousFailure || previousFailure.seq <= seq)
                 ) {
                   failuresRef.current.scopes.set(request.key, {
@@ -448,7 +715,10 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
     },
     [
       isActive,
+      shared,
+      paused,
       accountId,
+      accountKey,
       indexedAccountId,
       accountScope,
       publish,
@@ -456,13 +726,31 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
     ],
   );
 
-  const refreshRef = useRef(refresh);
+  const refresh = useCallback(
+    (options?: IRefreshOptions & { failedOnly?: boolean }) =>
+      refreshPositions(options),
+    [refreshPositions],
+  );
+  const refreshAutomatically = useCallback(
+    () => refreshPositions(undefined, true),
+    [refreshPositions],
+  );
+
+  const refreshRef = useRef(refreshAutomatically);
   useLayoutEffect(() => {
-    refreshRef.current = refresh;
-  }, [refresh]);
+    refreshRef.current = refreshAutomatically;
+  }, [refreshAutomatically]);
   useLayoutEffect(() => {
-    if (!isActive || loadedAccountKeyRef.current === accountKey) return;
+    if (!isActive) {
+      if (shared) loadedAccountKeyRef.current = undefined;
+      return;
+    }
+    if (loadedAccountKeyRef.current === accountKey) return;
+    const previousAccountKey = loadedAccountKeyRef.current;
     loadedAccountKeyRef.current = accountKey;
+    for (const read of readsFor(cacheRef.current).values()) {
+      if (read.accountScope === previousAccountKey) read.reusable = false;
+    }
     // A reveal can refresh during layout, so seed before any B-account read.
     const seed = cachedRef.current;
     resultsRef.current = new Map(Object.entries(seed));
@@ -473,10 +761,12 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
     membershipRef.current = { seq: 0, since: new Map() };
     hasCompleteRead.current = false;
     setResultsState({ accountKey, results: seed });
-    setIsLoadingState(Object.keys(seed).length === 0);
-  }, [accountKey, isActive, publishFailures]);
+    setIsLoadingState(pendingSeedRef.current);
+  }, [accountKey, isActive, shared, publishFailures]);
   const passiveConnectedRef = useRef(false);
-  const lastPassiveRefreshRef = useRef<typeof refresh | undefined>(undefined);
+  const lastPassiveRefreshRef = useRef<typeof refreshAutomatically | undefined>(
+    undefined,
+  );
   const wasHiddenRef = useRef(false);
   useLayoutEffect(() => {
     if (
@@ -505,9 +795,9 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
     if (!isActive) {
       return;
     }
-    lastPassiveRefreshRef.current = refresh;
-    void refresh();
-  }, [accountKey, isActive, refresh]);
+    lastPassiveRefreshRef.current = refreshAutomatically;
+    void refreshAutomatically();
+  }, [accountKey, isActive, refreshAutomatically]);
 
   useEffect(
     () => () => {
@@ -533,5 +823,42 @@ export function useEarnPortfolioPositions({ isActive }: { isActive: boolean }) {
     [results, failures],
   );
 
-  return { response, readOnlyPositions, isLoading, hasError, refresh };
+  const discovery =
+    discovered?.accountKey === accountKey ? discovered : undefined;
+  const hasIncompletePrincipal = useMemo(
+    () =>
+      Boolean(
+        shared &&
+        discovery?.requests.some(({ key, provider, networkId }) =>
+          results[key]?.errors.some((error) =>
+            discovery.assets.some(
+              (asset) =>
+                asset.type === 'normal' &&
+                asset.networkId === networkId &&
+                asset.provider.toLowerCase() === provider.toLowerCase() &&
+                asset.symbol?.toLowerCase() === error.symbol.toLowerCase() &&
+                (!asset.vault ||
+                  !error.vault ||
+                  normalizeTaskAccountAddress(networkId, asset.vault) ===
+                    normalizeTaskAccountAddress(networkId, error.vault)),
+            ),
+          ),
+        ),
+      ),
+    [shared, discovery, results],
+  );
+  return {
+    response,
+    hasIncompletePrincipal,
+    readOnlyPositions,
+    isLoading,
+    hasError,
+    refresh,
+    failures,
+    results,
+    requests: discovery?.requests,
+    positionAssets: shared
+      ? (discovery?.assets ?? EMPTY_POSITION_ASSETS)
+      : undefined,
+  };
 }
