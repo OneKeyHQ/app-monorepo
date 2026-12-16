@@ -30,6 +30,7 @@ import {
   useHistoryFilterConditions,
   useHistoryFilterDerived,
 } from './HistoryFilterContext';
+import { matchesHistoryFilterToken } from './historyFilterUtils';
 import { focusHistoryFilterChip } from './useHistoryFilterLine';
 import {
   limitedHistoryStart,
@@ -433,11 +434,11 @@ function TokenMenu({ closePopover }: { closePopover: () => void }) {
   const filter = useHistoryFilterConditions();
   const { tokens } = useHistoryFilterDerived();
   const [query, setQuery] = useState('');
-  const q = query.trim().toLowerCase();
+  const q = query.trim();
   const rows = useMemo(
     () =>
       (q
-        ? tokens.filter((t) => t.symbol.toLowerCase().includes(q))
+        ? tokens.filter((t) => matchesHistoryFilterToken(t, q))
         : tokens
       ).slice(0, HISTORY_FILTER_MAX_TOKEN_ROWS),
     [q, tokens],

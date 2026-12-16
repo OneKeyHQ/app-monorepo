@@ -141,6 +141,16 @@ function SwitchHomeAccountContainer(props: ISwitchHomeAccountButtonProps) {
   );
 }
 
+// A long account or contact name ends in an ellipsis inside its badge rather than running past the row (OK-69408): the
+// badge already stops at the row's width, but its text didn't shrink with it.
+function NameBadgeText({ children }: { children: string }) {
+  return (
+    <Badge.Text flexShrink={1} userSelect="none">
+      {children}
+    </Badge.Text>
+  );
+}
+
 function AddressInfo(props: IProps) {
   const {
     accountId,
@@ -182,18 +192,20 @@ function AddressInfo(props: IProps) {
 
     const badge = (
       <Badge badgeType="success" badgeSize="sm">
-        {addressQueryResult.walletAccountName}
+        <NameBadgeText>{addressQueryResult.walletAccountName}</NameBadgeText>
       </Badge>
     );
 
     if (allowClickAccountNameSwitch) {
       return (
-        <SwitchHomeAccountContainer
-          walletAccountName={addressQueryResult.walletAccountName}
-          accountId={addressQueryResult?.walletAccountId}
-        >
-          {badge}
-        </SwitchHomeAccountContainer>
+        <Stack maxWidth="100%">
+          <SwitchHomeAccountContainer
+            walletAccountName={addressQueryResult.walletAccountName}
+            accountId={addressQueryResult?.walletAccountId}
+          >
+            {badge}
+          </SwitchHomeAccountContainer>
+        </Stack>
       );
     }
 
@@ -204,7 +216,7 @@ function AddressInfo(props: IProps) {
     if (!addressQueryResult?.addressBookName) return null;
     return (
       <Badge badgeType="success" badgeSize="sm">
-        {addressQueryResult.addressBookName}
+        <NameBadgeText>{addressQueryResult.addressBookName}</NameBadgeText>
       </Badge>
     );
   };
@@ -229,7 +241,8 @@ function AddressInfo(props: IProps) {
   );
 
   return withWrapper ? (
-    <XStack gap="$2" flex={1} flexWrap="wrap">
+    // Capped at the row's width, so a badge's long name can end in an ellipsis instead of running past the row.
+    <XStack gap="$2" flex={1} flexWrap="wrap" maxWidth="100%">
       {content}
     </XStack>
   ) : (

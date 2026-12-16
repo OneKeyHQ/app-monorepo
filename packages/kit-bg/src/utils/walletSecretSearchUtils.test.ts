@@ -21,7 +21,7 @@ jest.mock('@noble/hashes/pbkdf2', () => {
 yarn jest packages/kit-bg/src/utils/walletSecretSearchUtils.test.ts
 */
 
-// cspell:ignore yprv zprv tprv uprv vprv zpub Ltpv Mtpv dgpv Ltub dgub nsec npub suiprivkey
+// cspell:ignore yprv zprv tprv uprv vprv zpub Ltpv Mtpv dgpv Ltub dgub nsec npub suiprivkey wpkh
 
 // Public test vectors only: the BIP39 reference phrases, and the secp256k1
 // private key 1 in each format.
@@ -110,6 +110,19 @@ const NOSTR_PUBLIC_KEY =
 // Key 1 as Sui wallets export it: Bech32 of the ed25519 flag and the key.
 const SUI_KEY =
   'suiprivkey1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqz82yw0d';
+// Key 1 as a Dash WIF (version byte 0xcc), and the Dash address of key 1.
+const DASH_WIF = '7qYrzJZWqnyCWMYswFcqaRJypGdVceudXPSxmZKsngN7fyo7aAV';
+const DASH_WIF_COMPRESSED =
+  'XBHddvWWiMu3nZhhpTXBQWJMmdz5JNKJD85b9fgKAckCT2coW3Y4';
+const DASH_ADDRESS = 'XmN7PQYWKn5MJFna5fRYgP6mxT2F7xpekE';
+
+const groupsOf = (text: string, size: number) =>
+  text.match(new RegExp(`.{${size}}`, 'g')) ?? [];
+// The full-width form of every ASCII character, as some keyboards type it.
+const toFullWidth = (text: string) =>
+  text.replace(/[!-~]/g, (char) =>
+    String.fromCharCode(char.charCodeAt(0) + 0xfe_e0),
+  );
 
 describe('isWalletSecretSearchInput', () => {
   it.each([
@@ -156,6 +169,45 @@ describe('isWalletSecretSearchInput', () => {
       TON_PHRASE.split(' ')
         .map((word, index) => `${index + 1}. ${word}`)
         .join('\n'),
+    ],
+    [
+      'phrase numbered on one line',
+      MNEMONIC_12.split(' ')
+        .map((word, index) => `${index + 1}. ${word}`)
+        .join(' '),
+    ],
+    [
+      'phrase numbered with parentheses',
+      MNEMONIC_12_OTHER.split(' ')
+        .map((word, index) => `${index + 1}) ${word}`)
+        .join('\n'),
+    ],
+    [
+      'phrase as a list with dashes',
+      MNEMONIC_12.split(' ')
+        .map((word) => `- ${word}`)
+        .join('\n'),
+    ],
+    [
+      'phrase with bullets',
+      MNEMONIC_12_OTHER.split(' ')
+        .map((word) => `\u2022 ${word}`)
+        .join(' '),
+    ],
+    [
+      'phrase in mixed case',
+      MNEMONIC_12_OTHER.split(' ')
+        .map((word, index) =>
+          index % 2
+            ? word.toUpperCase()
+            : `${word[0].toUpperCase()}${word.slice(1)}`,
+        )
+        .join(' '),
+    ],
+    ['phrase in full-width letters', toFullWidth(MNEMONIC_12_OTHER)],
+    [
+      'phrase with a zero-width joiner in a word',
+      MNEMONIC_12.replace('about', 'ab\u200dout'),
     ],
   ])('withholds a %s', (_, input) => {
     expect(isWalletSecretSearchInput(input)).toBe(true);
@@ -282,6 +334,46 @@ describe('isWalletSecretSearchInput', () => {
     ['key after a zero-width space', `privateKey:​${HEX_KEY}`],
     ['key after a label and an underscore', `PRIVATE_KEY_${HEX_KEY}`],
     ['WIF key after a pipe', `key|${WIF_COMPRESSED}`],
+    ['Cardano extended private key in upper case', CARDANO_XPRV.toUpperCase()],
+    ['Dash WIF key', DASH_WIF],
+    ['compressed Dash WIF key', DASH_WIF_COMPRESSED],
+    // Several labels in a row, and labels with digits, `_` or `.` in them.
+    ['key after two labels', `wallet:privateKey:${HEX_KEY_0X}`],
+    ['key after a numbered label', `key_1:${HEX_KEY_0X}`],
+    ['WIF key after a numbered label', `PRIVATE_KEY_2:${WIF_COMPRESSED}`],
+    ['key after a dotted numbered label', `wallet.0:${HEX_KEY}`],
+    // A key in a path, such as an output descriptor.
+    ['BTC extended private key in a descriptor', `wpkh(${XPRV}/84h/0h/0h/0/*)`],
+    ['WIF key after a slash', `keys/${WIF_COMPRESSED}`],
+    // Hex written in groups.
+    ['key in bytes with colons', groupsOf(HEX_KEY, 2).join(':')],
+    ['key in bytes with spaces', groupsOf(HEX_KEY_0X.slice(2), 2).join(' ')],
+    ['key in groups of four', `0x${groupsOf(HEX_KEY, 4).join(' ')}`],
+    [
+      'key as a list of bytes',
+      `{${groupsOf(HEX_KEY, 2)
+        .map((byte) => `0x${byte}`)
+        .join(', ')}}`,
+    ],
+    ['128 hex key in groups of eight', groupsOf(HEX_128, 8).join(' ')],
+    ['key in halves on two lines', groupsOf(HEX_KEY, 32).join('\n')],
+    ['key in bytes after a label', `key: ${groupsOf(HEX_KEY, 2).join(':')}`],
+    // Read in a plain form: full-width characters, invisible characters.
+    ['key in full-width characters', toFullWidth(HEX_KEY_0X)],
+    ['WIF key in full-width characters', toFullWidth(WIF_COMPRESSED)],
+    [
+      'key with a zero-width space in it',
+      `${HEX_KEY_0X.slice(0, 30)}\u200b${HEX_KEY_0X.slice(30)}`,
+    ],
+    [
+      'WIF key with a soft hyphen in it',
+      `${WIF_COMPRESSED.slice(0, 20)}\u00ad${WIF_COMPRESSED.slice(20)}`,
+    ],
+    ['key after a byte order mark', `\ufeff${HEX_KEY}`],
+    [
+      'key after a numbered label and a full-width colon',
+      `key_1\uff1a${HEX_KEY}`,
+    ],
   ])('withholds a %s', (_, input) => {
     expect(isWalletSecretSearchInput(input)).toBe(true);
   });
@@ -411,6 +503,31 @@ describe('isWalletSecretSearchInput', () => {
       `ed25519:${base58OfBytes(32, 0xff)}.`,
     ],
     ['a question in another script', '比特币价格？'],
+    ['a Dash address', DASH_ADDRESS],
+    [
+      'a Dash WIF key with one character changed',
+      `${DASH_WIF_COMPRESSED.slice(0, -1)}5`,
+    ],
+    [
+      'a CAIP account id',
+      'eip155:1:0x63ac73816EeB38514DaE6c46008baf55f1c59C9e',
+    ],
+    ['an Aptos CAIP account id', `aptos:1:0x${'0'.repeat(63)}1`],
+    ['a TON raw address after a label', `ton:0:${HEX_KEY}`],
+    ['a full IPv6 address', '2001:0db8:85a3:0000:0000:8a2e:0370:7334'],
+    ['a time with seconds', '12:30:45'],
+    ['a date and a time', '2026-12-16 12:30:45'],
+    ['words that are hex', 'dead beef cafe babe face fade'],
+    ['a list of numbers', '10, 20, 30, 40, 50'],
+    // 33 bytes: a public key, also when printed in bytes.
+    ['a public key in bytes', groupsOf(`02${HEX_KEY}`, 2).join(':')],
+    [
+      'an uncompressed public key in bytes',
+      groupsOf(`04${HEX_128}`, 2).join(':'),
+    ],
+    ['an IBC denom after a label', `denom:ibc/${HEX_KEY.toUpperCase()}`],
+    ['a factory denom', 'factory/osmo1abc/uatom'],
+    ['a Dash address in full-width characters', toFullWidth(DASH_ADDRESS)],
   ])('searches %s', (_, input) => {
     expect(isWalletSecretSearchInput(input)).toBe(false);
   });
@@ -583,6 +700,104 @@ describe('isWalletSecretSearchInput', () => {
     });
   });
 
+  // Every label form and separator around every key format, and around public
+  // values. The key matrix was also run on 79bcfef896: everything it withheld
+  // is still withheld.
+  describe('label and separator matrix', () => {
+    const LABELS = [
+      '',
+      'key',
+      'privateKey',
+      'PRIVATE_KEY',
+      'key1',
+      'key_1',
+      'KEY_2',
+      'wallet.key',
+      'wallet.0',
+      'account_1.key',
+      'private-key',
+      'key-1',
+      'wallet:privateKey',
+      'a.b_c-d:e',
+      '"privateKey"',
+      "'key'",
+    ];
+    const SEPARATORS: [string, string][] = [
+      [':', ''],
+      [': ', ''],
+      [' :', ''],
+      [' : ', ''],
+      ['=', ''],
+      [' = ', ''],
+      [':"', '"'],
+      ['="', '"'],
+      [": '", "'"],
+      ['\uff1a', ''],
+      [' ', ''],
+      ['\n', ''],
+      ['\t', ''],
+      [': ', '.'],
+      ['=', ','],
+      [' ', '!'],
+    ];
+    const inMatrix = (value: string) =>
+      LABELS.flatMap((label) =>
+        SEPARATORS.map(([open, close]) => `${label}${open}${value}${close}`),
+      );
+
+    it.each([
+      ['a hex', HEX_KEY],
+      ['a 0x hex', HEX_KEY_0X],
+      ['a 0X hex', `0X${HEX_KEY}`],
+      ['a WIF', WIF_UNCOMPRESSED],
+      ['a compressed WIF', WIF_COMPRESSED],
+      ['a Litecoin WIF', LITECOIN_WIF_COMPRESSED],
+      ['a Dogecoin WIF', DOGECOIN_WIF],
+      ['a testnet WIF', TESTNET_WIF_COMPRESSED],
+      ['a Dash WIF', DASH_WIF_COMPRESSED],
+      ['a 128 hex', HEX_128],
+      ['an extended private', XPRV],
+      ['a Cardano extended private', CARDANO_XPRV],
+      ['an XRP', XRP_KEY],
+      ['a Stellar', STELLAR_SEED],
+      ['a Filecoin', FILECOIN_KEY],
+      ['a Solana', SOLANA_KEY],
+      ['a NEAR', `ed25519:${SOLANA_KEY}`],
+      ['an AIP-80', AIP80_ED25519_KEY],
+      ['an AIP-80 secp256k1', AIP80_SECP256K1_KEY],
+      ['a Nostr', NOSTR_KEY],
+      ['a Sui', SUI_KEY],
+    ])('withholds %s key after every label and separator', (_, key) => {
+      expect(
+        inMatrix(key).filter((input) => !isWalletSecretSearchInput(input)),
+      ).toEqual([]);
+    });
+
+    it.each([
+      ['an EVM address', '0x63ac73816EeB38514DaE6c46008baf55f1c59C9e'],
+      ['a BTC address', 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4'],
+      ['a Litecoin address', LITECOIN_ADDRESS],
+      ['a Dash address', DASH_ADDRESS],
+      ['a Solana address', 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'],
+      ['a TON raw address', `0:${HEX_KEY}`],
+      ['a TON masterchain raw address', `-1:${HEX_KEY}`],
+      [
+        'a Sui coin type',
+        '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC',
+      ],
+      ['an IBC denom', `ibc/${HEX_KEY.toUpperCase()}`],
+      ['an extended public key', XPUB],
+      ['a Nostr public key', NOSTR_PUBLIC_KEY],
+      ['a NEAR public key', `ed25519:${base58OfBytes(32, 0xff)}`],
+      ['a Stellar account id', `G${'A'.repeat(55)}`],
+      ['a Tron address', 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t'],
+    ])('searches %s after every label and separator', (_, value) => {
+      expect(
+        inMatrix(value).filter((input) => isWalletSecretSearchInput(input)),
+      ).toEqual([]);
+    });
+  });
+
   describe('allowHex64', () => {
     it.each([
       ['raw hex', HEX_KEY],
@@ -591,6 +806,7 @@ describe('isWalletSecretSearchInput', () => {
       // The address of the APT fungible asset, 0xa, in its long form.
       ['plain Aptos address', `0x${'0'.repeat(63)}a`],
       ['hex string after a label and a colon', `contract:${HEX_KEY_0X}`],
+      ['hex string in bytes', groupsOf(HEX_KEY, 2).join(':')],
     ])('lets a %s string through', (_, input) => {
       expect(isWalletSecretSearchInput(input, { allowHex64: true })).toBe(
         false,
@@ -616,6 +832,8 @@ describe('isWalletSecretSearchInput', () => {
       ['Nostr private key', NOSTR_KEY],
       ['WIF key after a label and a colon', `key:${WIF_COMPRESSED}`],
       ['Sui private key', SUI_KEY],
+      ['Dash WIF key', DASH_WIF_COMPRESSED],
+      ['WIF key in a descriptor', `pkh(${WIF_COMPRESSED})`],
     ])('still withholds a %s', (_, input) => {
       expect(isWalletSecretSearchInput(input, { allowHex64: true })).toBe(true);
     });
