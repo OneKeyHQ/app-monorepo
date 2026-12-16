@@ -1,5 +1,6 @@
 import bs58check from 'bs58check';
 
+import { isWasmRuntimeError } from '@onekeyhq/core/src/utils/privacyChainWorkerClient';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors/errors/localError';
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 
@@ -34,7 +35,7 @@ export async function inspectTransaction(
 ): Promise<IZcashInspectedTransaction> {
   const keys = await getKeys();
   return JSON.parse(
-    keys.inspectTransaction(stringUtils.stableStringify(params)),
+    await keys.inspectTransaction(stringUtils.stableStringify(params)),
   ) as IZcashInspectedTransaction;
 }
 
@@ -52,7 +53,7 @@ export async function getTransactionPolicy({
   }
   const keys = await getKeys();
   return JSON.parse(
-    keys.transactionPolicy(targetHeight),
+    await keys.transactionPolicy(targetHeight),
   ) as IZcashTransactionPolicy;
 }
 
@@ -80,7 +81,7 @@ export async function deriveAccountKeys(
   const orchardSk = zcashHexToBytes(params.orchardSkHex);
   let ufvk: string;
   try {
-    ufvk = keys.ufvkFromAccountKeys(
+    ufvk = await keys.ufvkFromAccountKeys(
       params.network,
       orchardSk,
       params.accountXpub,
@@ -94,8 +95,12 @@ export async function deriveAccountKeys(
 
   // Unified address omits Sapling (wallet can't spend it - would strand
   // funds) and transparent (would link transparent/shielded activity).
-  const unifiedAddress = keys.unifiedAddress(params.network, ufvk, 'orchard');
-  const transparentAddress = keys.transparentAddressFromUfvk(
+  const unifiedAddress = await keys.unifiedAddress(
+    params.network,
+    ufvk,
+    'orchard',
+  );
+  const transparentAddress = await keys.transparentAddressFromUfvk(
     params.network,
     ufvk,
   );
@@ -114,7 +119,7 @@ export async function deriveAccount(
     const rt = await getRuntime();
     chainTip = await rt.chainTipAt(lightwalletdUrl);
   } catch (error) {
-    if (error instanceof WebAssembly.RuntimeError) throw error;
+    if (isWasmRuntimeError(error)) throw error;
     // Offline, or no wallet runtime: null is a documented outcome, not a
     // failure - caller already handles null when picking a birthday.
     chainTip = null;
@@ -128,8 +133,12 @@ export async function deriveAddressFromUfvk(
 ): Promise<IZcashDeriveAddressFromUfvkResult> {
   const keys = await getKeys();
   return {
-    unifiedAddress: keys.unifiedAddress(params.network, params.ufvk, 'orchard'),
-    transparentAddress: keys.transparentAddressFromUfvk(
+    unifiedAddress: await keys.unifiedAddress(
+      params.network,
+      params.ufvk,
+      'orchard',
+    ),
+    transparentAddress: await keys.transparentAddressFromUfvk(
       params.network,
       params.ufvk,
     ),
@@ -148,7 +157,7 @@ export async function deriveTransparentXpubFromUfvk(
 ): Promise<{ xpub: string }> {
   const keys = await getKeys();
   const accountKey = Buffer.from(
-    keys.transparentAccountPubKeyFromUfvk(params.network, params.ufvk),
+    await keys.transparentAccountPubKeyFromUfvk(params.network, params.ufvk),
     'hex',
   );
   if (accountKey.length !== 65) {
@@ -172,11 +181,11 @@ export async function signPczt(
   const pczt = zcashHexToBytes(params.pcztHex);
   const reviewJson = stringUtils.stableStringify(params.review);
   // Verify the review before any key is used.
-  keys.pcztVerifyReview(pczt, reviewJson);
+  await keys.pcztVerifyReview(pczt, reviewJson);
   const orchardSk = zcashHexToBytes(params.orchardSkHex);
   const accountXprvBytes = zcashHexToBytes(params.accountXprvHex);
   try {
-    const signed = keys.pcztSignWithAccountKeys(
+    const signed = await keys.pcztSignWithAccountKeys(
       params.network,
       orchardSk,
       bs58check.encode(accountXprvBytes),
@@ -203,7 +212,7 @@ export async function redactPcztForHardwareSigner(params: {
   const keys = await getKeys();
   return {
     pcztHex: bytesToHex(
-      keys.pcztRedactForHardwareSigner(zcashHexToBytes(params.pcztHex)),
+      await keys.pcztRedactForHardwareSigner(zcashHexToBytes(params.pcztHex)),
     ),
   };
 }
@@ -213,7 +222,7 @@ export async function verifyPcztReview(params: {
   review: IZcashPcztReviewRequest;
 }): Promise<void> {
   const keys = await getKeys();
-  keys.pcztVerifyReview(
+  await keys.pcztVerifyReview(
     zcashHexToBytes(params.pcztHex),
     stringUtils.stableStringify(params.review),
   );
@@ -224,7 +233,9 @@ export async function parseTransparentTransactions(
 ): Promise<IZcashParsedTransparentTransaction[]> {
   const keys = await getKeys();
   return JSON.parse(
-    keys.parseTransparentTransactions(stringUtils.stableStringify(params)),
+    await keys.parseTransparentTransactions(
+      stringUtils.stableStringify(params),
+    ),
   ) as IZcashParsedTransparentTransaction[];
 }
 
@@ -233,7 +244,7 @@ export async function quoteTransparentTx(
 ): Promise<IZcashTransparentTxQuote> {
   const keys = await getKeys();
   return JSON.parse(
-    keys.transparentTxQuote(stringUtils.stableStringify(params)),
+    await keys.transparentTxQuote(stringUtils.stableStringify(params)),
   ) as IZcashTransparentTxQuote;
 }
 
@@ -243,19 +254,24 @@ async function buildStatelessShielding({
   sign,
 }: {
   request: IZcashTransparentTxRequest;
-  create: () => Uint8Array;
-  sign: (original: Uint8Array, proved: Uint8Array) => Uint8Array;
+  create: () => Uint8Array | Promise<Uint8Array>;
+  sign: (
+    original: Uint8Array,
+    proved: Uint8Array,
+  ) => Uint8Array | Promise<Uint8Array>;
 }): Promise<IZcashTransparentTxBuildResult> {
   const quote = await quoteTransparentTx(request);
   // Load only the computation module: getRuntime() would initialize OPFS.
   const runtime = await getRuntimeWasm();
-  const original = create();
+  const original = await create();
   let proved: Uint8Array | undefined;
   let signed: Uint8Array | undefined;
   try {
-    proved = runtime.pcztProveAtHeight(request.targetHeight, original);
-    signed = sign(original, proved);
-    const extracted = JSON.parse(runtime.pcztExtractStateless(signed)) as {
+    proved = await runtime.pcztProveAtHeight(request.targetHeight, original);
+    signed = await sign(original, proved);
+    const extracted = JSON.parse(
+      await runtime.pcztExtractStateless(signed),
+    ) as {
       rawTx: string;
       txid: string;
     };
@@ -306,7 +322,7 @@ export async function buildTransparentTxWithAccountXprv(
       });
     }
     return JSON.parse(
-      keys.transparentTxBuildWithAccountXprv(
+      await keys.transparentTxBuildWithAccountXprv(
         stringUtils.stableStringify(request),
         bs58check.encode(accountXprvBytes),
       ),
@@ -320,7 +336,7 @@ export async function createTransparentHardwarePczt(
   params: IZcashTransparentHardwareCreateParams,
 ): Promise<{ pcztHex: string }> {
   const keys = await getKeys();
-  const pczt = keys.transparentTxCreateWithAccountXpub(
+  const pczt = await keys.transparentTxCreateWithAccountXpub(
     stringUtils.stableStringify(params.request),
     params.accountXpub,
     params.seedFingerprintHex,
@@ -343,7 +359,7 @@ export async function finalizeTransparentHardwarePczt(
   let combined: Uint8Array | undefined;
   let proved: Uint8Array | undefined;
   try {
-    combined = keys.transparentTxCombineHardwareSigned(
+    combined = await keys.transparentTxCombineHardwareSigned(
       stringUtils.stableStringify(params.request),
       params.accountXpub,
       original,
@@ -351,8 +367,13 @@ export async function finalizeTransparentHardwarePczt(
       params.ufvk,
     );
     const runtime = await getRuntimeWasm();
-    proved = runtime.pcztProveAtHeight(params.request.targetHeight, combined);
-    const extracted = JSON.parse(runtime.pcztExtractStateless(proved)) as {
+    proved = await runtime.pcztProveAtHeight(
+      params.request.targetHeight,
+      combined,
+    );
+    const extracted = JSON.parse(
+      await runtime.pcztExtractStateless(proved),
+    ) as {
       rawTx: string;
       txid: string;
     };

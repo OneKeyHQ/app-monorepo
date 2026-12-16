@@ -11,6 +11,7 @@ module.exports = {
   asarUnpack: [
     '**/node_modules/@stoprocent/noble/**/*',
     '**/node_modules/@stoprocent/bluetooth-hci-socket/**',
+    '**/node_modules/@onekeyfe/electron-privacy-chain/prebuilds/**/*.node',
   ],
 
   nsis: {

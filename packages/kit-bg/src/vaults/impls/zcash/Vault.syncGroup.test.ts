@@ -633,3 +633,76 @@ it('does not call an account caught up when its status cannot be read', async ()
   });
   expect(result).toMatchObject({ synced: true, caughtUpAccountIds: [] });
 });
+
+it('clears scanExcludedFromHeight when queueLocalWalletRescanFrom returns NOT_SYNCED on an empty DB', async () => {
+  const clearZcashScanExcluded = jest.fn(async () => undefined);
+  const notSynced = Object.assign(new Error('NOT_SYNCED'), {
+    code: 'NOT_SYNCED',
+  });
+  const queueLocalWalletRescanFrom = jest.fn(async () => {
+    throw notSynced;
+  });
+  const syncWallet = jest.fn(async () => ({
+    stateChanged: true,
+    chainTip: 3_500_000,
+    fullyScanned: 2_810_000,
+    backfillRemaining: true,
+  }));
+  const vault = Object.assign(Object.create(Vault.prototype) as Vault, {
+    backgroundApi: {
+      servicePrivacyChain: { isLocalWalletScanAllowed: async () => true },
+      simpleDb: {
+        privacyChainState: {
+          isAccountDeletionPending: async () => false,
+          getZcashPrivacyModeState: async () => ({
+            intent: 'on',
+            scanExcludedFromHeight: 3_400_000,
+          }),
+          clearZcashScanExcluded,
+        },
+      },
+    },
+    listLocalWalletAccounts: async () => ({
+      accounts: [
+        {
+          accountId: 'resumed-after-migration',
+          runtimeKey: ZCASH_NETWORK_MAIN,
+          accountRuntimeKey: 'resumed-vk',
+          syncEnabled: true,
+        },
+      ],
+    }),
+    zcashHasAccountViewingKey: async () => true,
+    zcashResumePendingRescans: async () => undefined,
+    zcashPrepareAccounts: async () => [
+      {
+        accountId: 'resumed-after-migration',
+        account: { ufvk: 'resumed-vk' },
+      },
+    ],
+    queueLocalWalletRescanFrom,
+    zcashGetApi: async () => ({
+      syncWallet,
+      getSyncProgress: async () => ({
+        isBackfillComplete: false,
+        chainTip: 3_500_000,
+      }),
+    }),
+  });
+
+  const result = await vault.getLocalWalletCapability().syncGroup({
+    accountIds: ['resumed-after-migration'],
+    chainTip: 3_500_000,
+  });
+
+  expect(result).toMatchObject({ synced: true });
+  expect(queueLocalWalletRescanFrom).toHaveBeenCalledWith({
+    accountId: 'resumed-after-migration',
+    fromHeight: 3_400_000,
+  });
+  expect(syncWallet).toHaveBeenCalledTimes(1);
+  expect(clearZcashScanExcluded).toHaveBeenCalledWith({
+    accountId: 'resumed-after-migration',
+    expectedFromHeight: 3_400_000,
+  });
+});

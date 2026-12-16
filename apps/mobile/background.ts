@@ -81,6 +81,10 @@ async function initializeBackgroundRuntime() {
     `native storage prepared in ${Date.now() - storagePreparationStart}ms (+${Date.now() - bgEntryStart}ms)`,
   );
 
+  const { initMobilePrivacyChainNative } =
+    require('./src/backgroundThread/privacyChainNative') as typeof import('./src/backgroundThread/privacyChainNative');
+  await initMobilePrivacyChainNative(bgEntryLog);
+
   const { travelModeManager } =
     require('@onekeyhq/shared/src/travelMode') as typeof import('@onekeyhq/shared/src/travelMode');
   const { completeTravelModeRuntimeLaunchAcknowledgement } =

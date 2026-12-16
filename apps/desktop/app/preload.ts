@@ -12,6 +12,7 @@ import type { IFetchStreamRequest } from '@onekeyhq/shared/types/fetchStream';
 
 import { ipcMessageKeys } from './config';
 import { createNativeQrScannerBridge } from './libs/nativeQrScannerPreload';
+import { createNativePrivacyChainBridge } from './libs/privacyChainPreload';
 
 import type { EBleDisconnectReason } from '@onekeyfe/hd-shared';
 import type { NobleBleAPI } from '@onekeyfe/hd-transport-electron';
@@ -188,6 +189,11 @@ const desktopApi = {
     ? undefined
     : createNativeQrScannerBridge({
         platform: platformInfo?.platform,
+        isMainFrame: Boolean(platformInfo),
+      }),
+  privacyChain: isTrayWindow
+    ? undefined
+    : createNativePrivacyChainBridge({
         isMainFrame: Boolean(platformInfo),
       }),
   on: (channel: string, func: (...args: any[]) => any) => {

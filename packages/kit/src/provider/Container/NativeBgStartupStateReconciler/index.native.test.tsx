@@ -17,6 +17,10 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
     getAtomStates: jest.fn(),
+    serviceApp: {
+      setPrivacyChainVisibility: jest.fn(),
+      flushAvailabilitySnapshotOnHidden: jest.fn(),
+    },
   },
 }));
 
@@ -97,6 +101,10 @@ describe('NativeBgStartupStateReconciler', () => {
       await jest.advanceTimersByTimeAsync(NATIVE_BG_STARTUP_RECONCILE_DELAY_MS);
     });
     expect(mockedGetAtomStates).toHaveBeenCalledTimes(1);
+    expect(
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      backgroundApiProxy.serviceApp.setPrivacyChainVisibility,
+    ).toHaveBeenCalledWith(true);
   });
 
   it('skips reconciliation when the native background thread is disabled', async () => {

@@ -22,14 +22,16 @@ const account: IZcashWalletAccount = {
 
 describe('scan limits in carrier builds', () => {
   it.each([
-    ['app', 50],
-    ['web-embed', 50],
-    ['desktop', 500],
-    ['web', 500],
-    ['ext', 500],
+    ['app', false, 50],
+    ['app', true, 250],
+    ['web-embed', false, 50],
+    ['desktop', true, 500],
+    ['desktop', false, 500],
+    ['web', false, 500],
+    ['ext', false, 500],
   ])(
-    'passes the %s build limit to every scan lane',
-    async (platform, limit) => {
+    'passes the %s build limit (native=%s) to every scan lane',
+    async (platform, useNativeBridge, limit) => {
       const previousPlatform = process.env.ONEKEY_PLATFORM;
       process.env.ONEKEY_PLATFORM = String(platform);
       try {
@@ -37,6 +39,7 @@ describe('scan limits in carrier builds', () => {
           const { withWallet } = await import('./carrier');
           const { syncWallet } = await import('./wallet');
           const rt = {
+            ...(useNativeBridge ? { isNativeBridge: true as const } : {}),
             listAccounts: () => JSON.stringify(['uuid']),
             accountBalance: jest.fn(),
             accountSyncStatus: () => JSON.stringify({ isComplete: false }),

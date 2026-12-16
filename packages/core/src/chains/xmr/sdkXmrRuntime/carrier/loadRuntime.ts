@@ -1,6 +1,9 @@
 /** Loads the Monero wasm runtime as this process's API. Scanning is CPU-bound, so run it inside a Worker. */
 
-import { runPrivacyChainWorkerOperation } from '@onekeyhq/core/src/utils/privacyChainWorkerClient';
+import {
+  isWasmRuntimeError,
+  runPrivacyChainWorkerOperation,
+} from '@onekeyhq/core/src/utils/privacyChainWorkerClient';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors/errors/localError';
 
 import { XMR_RUNTIME_METHODS, coerceXmrU64Args } from '../methods';
@@ -64,7 +67,7 @@ async function importRuntimeModule(): Promise<IXmrRuntimeApi> {
     await api.init();
     storageError = undefined;
   } catch (error) {
-    if (error instanceof WebAssembly.RuntimeError) throw error;
+    if (isWasmRuntimeError(error)) throw error;
     storageError = error;
   }
   // A stale Worker still releasing its handles is transient, so retry here.
@@ -75,7 +78,7 @@ async function importRuntimeModule(): Promise<IXmrRuntimeApi> {
         await api.init();
         storageError = undefined;
       } catch (error) {
-        if (error instanceof WebAssembly.RuntimeError) throw error;
+        if (isWasmRuntimeError(error)) throw error;
         storageError = error;
         // Keep a runtime error's JSON message whole: callers read its code (STORAGE_UNSUPPORTED).
         if (readXmrRuntimeError(error)) {

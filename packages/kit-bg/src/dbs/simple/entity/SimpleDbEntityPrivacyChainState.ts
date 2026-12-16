@@ -199,7 +199,11 @@ const walletRecordSchema = z.object({
 export type IPrivacyChainWalletRecord = z.infer<typeof walletRecordSchema>;
 
 export interface IPrivacyChainStateDB {
-  device?: { allowCellularSync?: boolean };
+  device?: {
+    allowCellularSync?: boolean;
+    // Set once after migrating legacy OPFS WASM scan state to native SQLite WAL.
+    nativeStorageMigrated?: boolean;
+  };
   // Chains the user paused as a whole (the sync light); a pause outlasts a restart.
   pausedNetworkIds?: string[];
   // Networks whose scan database an app reset failed to delete; retried on the next launch and reset.
@@ -620,7 +624,18 @@ export class SimpleDbEntityPrivacyChainState extends SimpleDbEntityBase<IPrivacy
 
   async setAllowCellularSync({ allow }: { allow: boolean }): Promise<void> {
     await this.update((state) => {
-      state.device = { allowCellularSync: allow };
+      state.device = { ...state.device, allowCellularSync: allow };
+    });
+  }
+
+  async getNativeStorageMigrated(): Promise<boolean> {
+    const raw = await this.getRawData();
+    return raw?.device?.nativeStorageMigrated === true;
+  }
+
+  async markNativeStorageMigrated(): Promise<void> {
+    await this.update((state) => {
+      state.device = { ...state.device, nativeStorageMigrated: true };
     });
   }
 
@@ -1481,6 +1496,29 @@ export class SimpleDbEntityPrivacyChainState extends SimpleDbEntityBase<IPrivacy
           zcash: { ...zcash, scanExcludedFromHeight: undefined },
         },
       });
+    });
+  }
+
+  async clearZcashScanExcludedAccounts({
+    accountIds,
+  }: {
+    accountIds: string[];
+  }): Promise<void> {
+    if (accountIds.length === 0) return;
+    await this.update((state) => {
+      for (const accountId of uniq(accountIds)) {
+        const record = readAccount(state, accountId);
+        const zcash = record?.chain?.zcash;
+        if (record && zcash && zcash.scanExcludedFromHeight !== undefined) {
+          writeAccount(state, accountId, {
+            ...record,
+            chain: {
+              ...record.chain,
+              zcash: { ...zcash, scanExcludedFromHeight: undefined },
+            },
+          });
+        }
+      }
     });
   }
 

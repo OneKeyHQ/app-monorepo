@@ -1,3 +1,5 @@
+import { getZcashSyncProfile } from '@onekeyhq/shared/src/config/zcash';
+import type { IZcashSyncProfile } from '@onekeyhq/shared/src/config/zcash';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { ZCASH_CURRENT_SHIELDED_POOL } from '../constants';
@@ -28,18 +30,30 @@ export const FALLBACK_CHANGE_POOL = ZCASH_CURRENT_SHIELDED_POOL;
 // mainnet); this TTL just covers a long-running desktop session.
 export const SUBTREE_ROOTS_TTL_MS = 6 * 60 * 60 * 1000;
 
-// PRODUCT. One call holds the wallet lease (stales UI reads during backfill);
-// native/web-embed use a smaller batch since decoded blocks amplify mobile WebView memory.
-export const BLOCKS_PER_BATCH =
-  platformEnv.isNative || platformEnv.isWebEmbed ? 50 : 500;
+// PRODUCT. Platform-specific sync pacing lives in `@onekeyhq/shared/src/config/zcash`
+// (`ZCASH_SYNC_PROFILES`); legacy non-native mobile/web-embed WASM keeps the 50-block memory cap.
+export function getZcashRuntimeSyncProfile(
+  useNativeBridge: boolean,
+): IZcashSyncProfile {
+  const profile = getZcashSyncProfile({ useNativeBridge });
+  if (!useNativeBridge && (platformEnv.isNative || platformEnv.isWebEmbed)) {
+    return {
+      ...profile,
+      blocksPerBatch: 50,
+    };
+  }
+  return profile;
+}
 
-// PRODUCT. Batches per syncWallet call; bounds how long one call holds the
-// carrier before returning control (progress/cancel).
-export const BATCHES_PER_CALL = 8;
+const DEFAULT_SYNC_PROFILE = getZcashRuntimeSyncProfile(
+  Boolean(platformEnv.isDesktop || platformEnv.isNative),
+);
 
-// PRODUCT. Wall-clock backstop for one syncWallet pass, since a batch count
-// alone can't bound cost (density varies); the pass returns early and the next poll continues.
-export const SYNC_TIME_BUDGET_MS = 1500;
+export const BLOCKS_PER_BATCH = DEFAULT_SYNC_PROFILE.blocksPerBatch;
+
+export const BATCHES_PER_CALL = DEFAULT_SYNC_PROFILE.batchesPerCall;
+
+export const SYNC_TIME_BUDGET_MS = DEFAULT_SYNC_PROFILE.timeBudgetMs;
 
 // A resolved-promise await continues in a microtask (before paint/input);
 // setTimeout(0) is what actually yields to the event loop.

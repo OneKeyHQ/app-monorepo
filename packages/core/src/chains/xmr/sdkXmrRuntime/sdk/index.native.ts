@@ -1,16 +1,9 @@
-import { ensureWebembedApiProxyAvailable } from '@onekeyhq/shared/src/utils/assertUtils';
-
-import { createXmrRuntimeProxy } from './proxy';
+import { getXmrNativeRuntimeApi } from '../carrier/nativeRuntime';
 
 import type { IXmrRuntimeApi } from '..';
 
-// iOS and Android: the Hermes background cannot run wasm, so calls go to the
-// web-embed WebView, which hosts the shared Worker. The single-threaded
-// runtime needs no cross-origin isolation.
-const api = createXmrRuntimeProxy(
-  () => ensureWebembedApiProxyAvailable().chainXmr,
-);
-
+// iOS and Android: direct Nitro C++ bridge to the native Rust Monero actor
+// (WAL SQLite + native TLS HTTP), eliminating the hidden web-embed WebView and WASM.
 export async function getXmrRuntimeApiForCarrier(): Promise<IXmrRuntimeApi> {
-  return api;
+  return getXmrNativeRuntimeApi();
 }

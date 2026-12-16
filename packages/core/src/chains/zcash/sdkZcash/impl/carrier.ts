@@ -1,11 +1,19 @@
-import { runPrivacyChainWorkerOperation } from '@onekeyhq/core/src/utils/privacyChainWorkerClient';
+import { getPrivacyChainNativeBridge } from '@onekeyhq/core/src/utils/privacyChainNativeBridge';
+import {
+  isWasmRuntimeError,
+  runPrivacyChainWorkerOperation,
+} from '@onekeyhq/core/src/utils/privacyChainWorkerClient';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors/errors/localError';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
-import { isZcashAccountImportCheckpointError } from '../runtimeError';
+import {
+  isZcashAccountImportCheckpointError,
+  isZcashRuntimeError,
+} from '../runtimeError';
 
-import { wrapKeysModuleWithStackCleanup } from './keysMemory';
+import { loadZcashKeysModule, loadZcashRuntimeModule } from './loadModules';
 
+import type { IZcashKeysBinding, IZcashRuntimeBinding } from './nativeAdapter';
 import type {
   IZcashDatabaseDiagnostics,
   IZcashNetwork,
@@ -14,8 +22,8 @@ import type {
 
 // Low-level utility only: one database open at a time, bounded scan steps, no scheduling of its own.
 
-type IRuntimeModule = typeof import('@onekeyfe/zcash-runtime');
-type IKeysModule = typeof import('@onekeyfe/zcash-keys');
+type IRuntimeModule = IZcashRuntimeBinding;
+type IKeysModule = IZcashKeysBinding;
 
 let runtimeWasmPromise: Promise<IRuntimeModule> | undefined;
 let runtimePromise: Promise<IRuntimeModule> | undefined;
@@ -107,13 +115,7 @@ export function withWalletLease<T>(operation: () => Promise<T>): Promise<T> {
 
 export async function getRuntimeWasm(): Promise<IRuntimeModule> {
   if (!runtimeWasmPromise) {
-    runtimeWasmPromise = (async () => {
-      const mod = await import(
-        /* webpackMode: "eager" */ '@onekeyfe/zcash-runtime'
-      );
-      await mod.default();
-      return mod;
-    })().catch((error) => {
+    runtimeWasmPromise = loadZcashRuntimeModule().catch((error) => {
       runtimeWasmPromise = undefined;
       throw error;
     });
@@ -148,7 +150,7 @@ export function tryReadOnlyHandle(account: IZcashWalletAccount): {
     throw new OneKeyLocalError('zcash worker: storage failed');
   }
   const rt = loadedRuntime;
-  if (!rt) {
+  if (!rt || rt.isNativeBridge) {
     return null;
   }
   if (openDbName !== walletDbName(account)) {
@@ -156,7 +158,11 @@ export function tryReadOnlyHandle(account: IZcashWalletAccount): {
   }
   // Deliberately skips setLightwalletdUrl: rewriting that shared setting mid-scan would change where the scan downloads from.
   try {
-    const existing = JSON.parse(rt.accountByUfvk(account.ufvk)) as {
+    const raw = rt.accountByUfvk(account.ufvk);
+    if (typeof raw !== 'string') {
+      return null;
+    }
+    const existing = JSON.parse(raw) as {
       uuid: string;
     } | null;
     if (!existing) {
@@ -164,7 +170,7 @@ export function tryReadOnlyHandle(account: IZcashWalletAccount): {
     }
     return { rt, accountUuid: existing.uuid };
   } catch (error) {
-    if (error instanceof WebAssembly.RuntimeError) throw error;
+    if (isWasmRuntimeError(error)) throw error;
     // DB is busy mid-await from an async op; let the caller join the lease instead of a false WALLET_NOT_OPEN.
     return null;
   }
@@ -172,13 +178,7 @@ export function tryReadOnlyHandle(account: IZcashWalletAccount): {
 
 export async function getKeys(): Promise<IKeysModule> {
   if (!keysPromise) {
-    keysPromise = (async () => {
-      const mod = await import(
-        /* webpackMode: "eager" */ '@onekeyfe/zcash-keys'
-      );
-      const instance = await mod.default();
-      return wrapKeysModuleWithStackCleanup(mod, instance);
-    })().catch((e) => {
+    keysPromise = loadZcashKeysModule().catch((e) => {
       keysPromise = undefined;
       throw e;
     });
@@ -188,8 +188,31 @@ export async function getKeys(): Promise<IKeysModule> {
 
 // One database per network; every account across every wallet shares it (scanning trial-decrypts for all keys in one pass).
 // Safe to mix seeds: note selection is account-scoped and the db holds viewing keys only, never spending keys.
-function getDatabaseLocation(): IZcashDatabaseDiagnostics['location'] {
+function getDatabaseLocation(
+  isNativeBridge?: boolean,
+): IZcashDatabaseDiagnostics['location'] {
   const origin = globalThis.location?.origin || null;
+  if (isNativeBridge) {
+    const isDesktopNative =
+      getPrivacyChainNativeBridge()?.kind === 'desktop-utility' ||
+      platformEnv.isDesktop;
+    if (isDesktopNative) {
+      return {
+        carrier: 'desktop-utility-process',
+        origin: null,
+        description:
+          'Native SQLite WAL in Electron userData/onekey-privacy-chains',
+        exactPhysicalPathAvailable: false,
+      };
+    }
+    return {
+      carrier: 'mobile-native-nitro',
+      origin: null,
+      description:
+        'Native SQLite WAL in OS app data directory (onekey-privacy-chains)',
+      exactPhysicalPathAvailable: false,
+    };
+  }
   if (platformEnv.isDesktop) {
     return {
       carrier: 'desktop-sdk-runtime',
@@ -281,10 +304,12 @@ export async function diagnoseWalletDatabase({
     getBrowserStorageDiagnostics(),
   ]);
   const base = {
-    backend: 'sqlite-wasm-opfs-sahpool' as const,
+    backend: rt.isNativeBridge
+      ? ('sqlite-native-wal' as const)
+      : ('sqlite-wasm-opfs-sahpool' as const),
     databaseName,
     databaseExists,
-    location: getDatabaseLocation(),
+    location: getDatabaseLocation(rt.isNativeBridge),
     browserStorage,
   };
 
@@ -305,7 +330,9 @@ export async function diagnoseWalletDatabase({
   }
 
   const existing = account
-    ? (JSON.parse(rt.accountByUfvk(account.ufvk)) as { uuid: string } | null)
+    ? (JSON.parse(await rt.accountByUfvk(account.ufvk)) as {
+        uuid: string;
+      } | null)
     : null;
   return {
     ...base,
@@ -314,14 +341,14 @@ export async function diagnoseWalletDatabase({
     accountScanState:
       account && existing
         ? (JSON.parse(
-            rt.accountSyncStatus(existing.uuid),
+            await rt.accountSyncStatus(existing.uuid),
           ) as IZcashDatabaseDiagnostics['accountScanState'])
         : null,
     health: JSON.parse(
-      rt.diagDatabaseHealth(),
+      await rt.diagDatabaseHealth(),
     ) as IZcashDatabaseDiagnostics['health'],
     storageStats: JSON.parse(
-      rt.storageStats(),
+      await rt.storageStats(),
     ) as IZcashDatabaseDiagnostics['storageStats'],
   };
 }
@@ -360,10 +387,10 @@ export async function withWallet(
   const dbName = walletDbName(account);
   // Pinned to the configured endpoint (default or custom RPC); no automatic failover.
   selectEndpoint(account.lightwalletdUrl);
-  rt.setLightwalletdUrl(account.lightwalletdUrl);
+  await rt.setLightwalletdUrl(account.lightwalletdUrl);
 
   // Match by UFVK, not uuid: the runtime's uuid is not stable across a purge, so it can't be cached.
-  const existing = JSON.parse(rt.accountByUfvk(account.ufvk)) as {
+  const existing = JSON.parse(await rt.accountByUfvk(account.ufvk)) as {
     uuid: string;
   } | null;
   if (existing) {
@@ -437,6 +464,17 @@ export function forgetOpenWallet(network: IZcashNetwork): void {
   registrationRetries.delete(walletDbNameForNetwork(network));
 }
 
+// Clears cached openDbName when a native actor cancellation/reset closed the DB
+// handle underneath JS so the very next leased call reopens it transparently.
+export function clearOpenWalletIfDisconnected(error: unknown): void {
+  if (
+    isZcashRuntimeError(error, 'WALLET_NOT_OPEN') ||
+    isZcashRuntimeError(error, 'OPERATION_CANCELLED')
+  ) {
+    openDbName = undefined;
+  }
+}
+
 // Last-resort recovery for a wedged carrier: swaps in a fresh lease so new calls stop queueing behind it.
 // The abandoned call keeps running; if it wedged holding the busy flag, opens throw WALLET_BUSY until reload.
 export function resetCarrierState(): void {
@@ -490,10 +528,13 @@ export async function installZcashHostFetch(
   fetcher: typeof fetch,
 ): Promise<void> {
   const mod = await getRuntimeWasm();
+  if (mod.isNativeBridge) {
+    return;
+  }
   if (typeof mod.setRequestHandler !== 'function') {
     throw new OneKeyLocalError(
       'zcash runtime lacks the host network transport; rebuild the runtime',
     );
   }
-  mod.setRequestHandler(fetcher);
+  await mod.setRequestHandler(fetcher);
 }

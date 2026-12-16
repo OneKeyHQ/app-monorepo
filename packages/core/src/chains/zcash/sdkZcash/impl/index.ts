@@ -1,4 +1,9 @@
+import { resetPrivacyChainNativeRuntime } from '@onekeyhq/core/src/utils/privacyChainNativeBridge';
+
+import { isZcashRuntimeError } from '../runtimeError';
+
 import {
+  clearOpenWalletIfDisconnected,
   diagnoseWalletDatabase,
   getKeys,
   getRuntime,
@@ -63,14 +68,14 @@ import type {
 async function capabilities(): Promise<IZcashCapabilities> {
   const rt = await getRuntime();
   const keys = await getKeys();
-  const r = JSON.parse(rt.capabilities()) as {
+  const r = JSON.parse(await rt.capabilities()) as {
     prove: { orchard: boolean; sapling: boolean; ironwood: boolean };
     scan: boolean;
     balance: boolean;
     history: boolean;
     notes: Record<string, string>;
   };
-  const k = JSON.parse(keys.keysCapabilities()) as {
+  const k = JSON.parse(await keys.keysCapabilities()) as {
     sign: {
       orchard: boolean;
       sapling: boolean;
@@ -107,7 +112,10 @@ function leased<A extends unknown[], R>(
       try {
         return await fn(...args);
       } catch (e) {
-        noteNetworkOutcome(e);
+        clearOpenWalletIfDisconnected(e);
+        if (!isZcashRuntimeError(e, 'OPERATION_CANCELLED')) {
+          noteNetworkOutcome(e);
+        }
         throw e;
       }
     });
@@ -130,6 +138,7 @@ function rememberLastRead(key: string, result: unknown): void {
 async function resetCarrier(): Promise<void> {
   lastReadResults.clear();
   resetCarrierState();
+  await resetPrivacyChainNativeRuntime('zcash-runtime');
 }
 
 // Reads never wait for a scan: these are synchronous local SQLite calls that can run atomically in

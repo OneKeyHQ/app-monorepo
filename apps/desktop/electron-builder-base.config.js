@@ -15,6 +15,9 @@ const baseElectronBuilderConfig = {
   'productName': 'OneKey',
   'copyright': 'Copyright © ${author}',
   'asar': true,
+  'asarUnpack': [
+    '**/node_modules/@onekeyfe/electron-privacy-chain/prebuilds/**/*.node',
+  ],
   'electronLanguages': getElectronLanguages(),
   'buildVersion': process.env.BUILD_NUMBER,
   'directories': {

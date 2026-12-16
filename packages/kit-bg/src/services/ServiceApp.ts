@@ -251,6 +251,17 @@ class ServiceApp extends ServiceBase {
     flushAvailabilitySnapshotOnHidden();
   }
 
+  /** Relayed by the main runtime so native privacy-chain actors pause/resume & refresh proxy. */
+  @backgroundMethod()
+  async setPrivacyChainVisibility(visible: boolean) {
+    const { setPrivacyChainNativeVisibility } =
+      await import('@onekeyhq/core/src/utils/privacyChainNativeBridge');
+    await setPrivacyChainNativeVisibility(visible);
+    if (visible) {
+      void this.backgroundApi.servicePrivacyChain?.wakeLocalWalletSync?.();
+    }
+  }
+
   @backgroundMethod()
   async restartApp(opts: { mode?: EAppRestartMode; reason?: string } = {}) {
     // restartApp() MUST be called from background in Ext, UI reload will close

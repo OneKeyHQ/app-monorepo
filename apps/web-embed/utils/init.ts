@@ -86,7 +86,53 @@ export const initAnalytics = () => {
   });
 };
 
+const LEGACY_PRIVACY_OPFS_CLEANED_KEY = 'onekey:legacy-privacy-opfs-cleaned';
+const LEGACY_PRIVACY_OPFS_DIRS = ['.onekey-zcash-opfs', '.onekey-xmr-opfs'];
+
+// One-time best-effort reclamation of old WASM OPFS scan databases on Mobile
+// WebView after Zcash and Monero moved to the native Nitro runtime.
+const cleanupLegacyPrivacyChainOpfs = () => {
+  try {
+    if (
+      typeof globalThis.localStorage !== 'undefined' &&
+      globalThis.localStorage.getItem(LEGACY_PRIVACY_OPFS_CLEANED_KEY) === '1'
+    ) {
+      return;
+    }
+  } catch {
+    // Ignore storage access errors in restricted WebView contexts.
+  }
+
+  const storage = globalThis.navigator?.storage;
+  if (!storage || typeof storage.getDirectory !== 'function') {
+    return;
+  }
+
+  void (async () => {
+    try {
+      const root = (await storage.getDirectory()) as {
+        removeEntry?: (
+          name: string,
+          options?: { recursive?: boolean },
+        ) => Promise<void>;
+      };
+      if (typeof root?.removeEntry === 'function') {
+        for (const dirName of LEGACY_PRIVACY_OPFS_DIRS) {
+          // eslint-disable-next-line no-await-in-loop
+          await root
+            .removeEntry(dirName, { recursive: true })
+            .catch(() => undefined);
+        }
+      }
+      globalThis.localStorage?.setItem(LEGACY_PRIVACY_OPFS_CLEANED_KEY, '1');
+    } catch {
+      // Best-effort cleanup; safe to retry on a future WebView mount.
+    }
+  })();
+};
+
 export const init = () => {
   initRequestHelper();
   initAnalytics();
+  cleanupLegacyPrivacyChainOpfs();
 };

@@ -156,6 +156,7 @@ buildDesktopMain({
   },
   external: [
     'electron',
+    '@onekeyfe/electron-privacy-chain',
     '@stoprocent/noble',
     '@stoprocent/bluetooth-hci-socket',
     'bufferutil',

@@ -403,6 +403,18 @@ type IWorkerRuntimeState = {
 
 let workerRuntimeState: IWorkerRuntimeState | undefined;
 
+/**
+ * Safe check for `WebAssembly.RuntimeError` that never throws `ReferenceError`
+ * on Hermes (iOS/Android `bg` runtime), where `globalThis.WebAssembly` is undefined.
+ */
+export function isWasmRuntimeError(error: unknown): boolean {
+  return (
+    typeof WebAssembly !== 'undefined' &&
+    typeof WebAssembly.RuntimeError === 'function' &&
+    error instanceof WebAssembly.RuntimeError
+  );
+}
+
 export async function runPrivacyChainWorkerOperation<T>(
   operation: () => T | Promise<T>,
 ): Promise<T> {
@@ -416,7 +428,7 @@ export async function runPrivacyChainWorkerOperation<T>(
   try {
     return await operation();
   } catch (error) {
-    if (current && error instanceof WebAssembly.RuntimeError) {
+    if (current && isWasmRuntimeError(error)) {
       // Latch before an internal execution queue can release its next call.
       current.trapped = true;
     }
@@ -523,7 +535,7 @@ export function servePrivacyChainWorker<TApi extends object>(options: {
           workerRestartReason: runtimeState.trapped ? 'trapped' : undefined,
         });
       } catch (e) {
-        runtimeState.trapped ||= e instanceof WebAssembly.RuntimeError;
+        runtimeState.trapped ||= isWasmRuntimeError(e);
         scope.postMessage({
           id,
           ok: false,

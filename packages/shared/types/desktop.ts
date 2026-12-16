@@ -1,4 +1,5 @@
 import type { IDesktopApiGlobal } from './desktopApiPlatformInfo';
+import type { IDesktopPrivacyChainApi } from './desktopPrivacyChain';
 import type { IDesktopQrScanner } from './desktopQrScanner';
 import type { IFetchStreamRequester } from './fetchStream';
 import type { ILocaleSymbol } from '../src/locale';
@@ -68,6 +69,7 @@ export type INobleBleApi = {
 
 export type IDesktopApiLegacy = IDesktopApiGlobal & {
   qrScanner?: IDesktopQrScanner;
+  privacyChain?: IDesktopPrivacyChainApi;
   // Older binaries omit this capability and cannot consume UA bridge headers.
   supportsCustomUserAgent?: boolean;
   on: (

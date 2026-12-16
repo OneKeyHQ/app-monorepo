@@ -149,6 +149,7 @@ const nativeContractDependencies = {
     '@onekeyfe/react-native-perf-memory',
     '@onekeyfe/react-native-perf-stats',
     '@onekeyfe/react-native-perp-depth-bar',
+    '@onekeyfe/react-native-privacy-chain',
     '@onekeyfe/react-native-qr-scanner',
     '@onekeyfe/react-native-range-downloader',
     '@onekeyfe/react-native-scroll-guard',

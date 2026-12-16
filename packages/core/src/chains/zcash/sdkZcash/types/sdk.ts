@@ -241,7 +241,7 @@ export type IZcashSyncProgress = {
 };
 
 export type IZcashDatabaseDiagnostics = {
-  backend: 'sqlite-wasm-opfs-sahpool';
+  backend: 'sqlite-wasm-opfs-sahpool' | 'sqlite-native-wal';
   databaseName: string;
   databaseExists: boolean;
   openedAndMigrated: boolean;
@@ -255,6 +255,8 @@ export type IZcashDatabaseDiagnostics = {
   } | null;
   location: {
     carrier:
+      | 'desktop-utility-process'
+      | 'mobile-native-nitro'
       | 'desktop-sdk-runtime'
       | 'extension-offscreen'
       | 'extension-background'

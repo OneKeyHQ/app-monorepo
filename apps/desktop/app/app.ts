@@ -133,6 +133,7 @@ import {
 } from './libs/networkThrottle';
 import { openExternalUrl } from './libs/openExternalUrl';
 import { createPrimeStripeRequestMonitor } from './libs/primeStripeRequestMonitor';
+import { installNativePrivacyChain } from './libs/privacyChainHost';
 import {
   PROTOCOL,
   clearProtocolHandlerIfNeeded,
@@ -929,6 +930,10 @@ async function createMainWindowImpl(opts?: { isSoftRestart?: boolean }) {
   });
 
   installNativeQrScanner(
+    browserWindow,
+    globalThis.$desktopMainAppFunctions.isTrustedMainWindowSender,
+  );
+  installNativePrivacyChain(
     browserWindow,
     globalThis.$desktopMainAppFunctions.isTrustedMainWindowSender,
   );

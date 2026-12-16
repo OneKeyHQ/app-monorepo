@@ -217,8 +217,10 @@ const baseResolve = ({
   createBaseResolveOptions({
     basePath,
     enableSentryMinimalCompat,
-    // Web ships no Zcash/Monero (web-embed does).
-    excludeChainRuntimes: platform === 'web',
+    // Web, Desktop (napi-rs utilityProcess), and Mobile web-embed (Nitro C++ native)
+    // do not bundle Zcash/Monero WASM. Extension MV3 retains WASM runtimes.
+    excludeChainRuntimes:
+      platform === 'web' || platform === 'desktop' || platform === 'web-embed',
     extensions: createResolveExtensions({ platform, configName }),
   });
 

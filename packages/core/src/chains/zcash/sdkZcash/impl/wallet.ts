@@ -1,5 +1,6 @@
 /* cspell:ignore Ufvks */
 
+import { isWasmRuntimeError } from '@onekeyhq/core/src/utils/privacyChainWorkerClient';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors/errors/localError';
 
 import {
@@ -23,14 +24,12 @@ import {
 } from './carrier';
 import {
   ALLOW_ZERO_CONF_SHIELDING,
-  BATCHES_PER_CALL,
-  BLOCKS_PER_BATCH,
   RUNTIME_HISTORY_PAGE,
   SCAN_YIELD_MS,
   SUBTREE_ROOTS_TTL_MS,
-  SYNC_TIME_BUDGET_MS,
   TRUSTED_CONFIRMATIONS,
   UNTRUSTED_CONFIRMATIONS,
+  getZcashRuntimeSyncProfile,
 } from './policy';
 
 import type {
@@ -133,6 +132,15 @@ export function canonicalizeZcashWalletAccounts(
   return Array.from(canonical.values());
 }
 
+function assertSyncString(value: string | Promise<string>): string {
+  if (typeof value !== 'string') {
+    throw new OneKeyLocalError(
+      'zcash: synchronous read path requires a synchronous runtime handle',
+    );
+  }
+  return value;
+}
+
 // Host owns the account set; an orphaned runtime account (lost host record)
 // would otherwise be trial-decrypted forever with no way to remove it.
 // The opener matches by key (it may predate labels); the rest by label.
@@ -145,14 +153,19 @@ async function purgeAccountsUnknownToHost(
     (JSON.parse(found) as { uuid: string } | null)?.uuid;
   let knownUuids: Set<string>;
   try {
+    const byUfvk = await Promise.all(
+      known.ufvks.map((ufvk) => Promise.resolve(rt.accountByUfvk(ufvk))),
+    );
+    const byLabel = await Promise.all(
+      known.labels.map((label) => Promise.resolve(rt.accountByName(label))),
+    );
     knownUuids = new Set(
-      [
-        ...known.ufvks.map((ufvk) => lookup(rt.accountByUfvk(ufvk))),
-        ...known.labels.map((label) => lookup(rt.accountByName(label))),
-      ].filter((uuid): uuid is string => !!uuid),
+      [...byUfvk.map(lookup), ...byLabel.map(lookup)].filter(
+        (uuid): uuid is string => !!uuid,
+      ),
     );
   } catch (e) {
-    if (e instanceof WebAssembly.RuntimeError) throw e;
+    if (isWasmRuntimeError(e)) throw e;
     // A label the runtime finds twice cannot say which account to keep.
     console.error(
       '[zcash] orphan purge skipped: an account label is ambiguous',
@@ -162,7 +175,7 @@ async function purgeAccountsUnknownToHost(
     );
     return false;
   }
-  const all = JSON.parse(rt.listAccounts()) as string[];
+  const all = JSON.parse(await rt.listAccounts()) as string[];
   const unknown = all.filter((candidate) => !knownUuids.has(candidate));
   let complete = true;
   for (const uuid of unknown) {
@@ -170,7 +183,7 @@ async function purgeAccountsUnknownToHost(
       // eslint-disable-next-line no-await-in-loop
       await rt.removeAccount(uuid);
     } catch (e) {
-      if (e instanceof WebAssembly.RuntimeError) throw e;
+      if (isWasmRuntimeError(e)) throw e;
       // Retried on the next orphan cleanup pass.
       complete = false;
       console.error('[zcash] purge of unknown runtime account failed', {
@@ -225,7 +238,7 @@ function readScanMark(rt: Awaited<ReturnType<typeof withWallet>>['rt']): {
   fullyScanned: number | null;
 } {
   try {
-    const peek = JSON.parse(rt.syncPeek()) as {
+    const peek = JSON.parse(assertSyncString(rt.syncPeek())) as {
       chainTip?: number | null;
       fullyScannedHeight?: number | null;
     };
@@ -236,10 +249,49 @@ function readScanMark(rt: Awaited<ReturnType<typeof withWallet>>['rt']): {
       };
     }
     // Older runtimes expose scan heights only through the balance summary.
-    const accounts = JSON.parse(rt.listAccounts()) as string[];
+    const accounts = JSON.parse(
+      assertSyncString(rt.listAccounts()),
+    ) as string[];
     if (!accounts.length) return { chainTip: null, fullyScanned: null };
     const b = JSON.parse(
-      rt.accountBalance(
+      assertSyncString(
+        rt.accountBalance(
+          accounts[0],
+          TRUSTED_CONFIRMATIONS,
+          UNTRUSTED_CONFIRMATIONS,
+          ALLOW_ZERO_CONF_SHIELDING,
+        ),
+      ),
+    ) as IRuntimeBalance;
+    return { chainTip: b.chainTip, fullyScanned: b.fullyScannedHeight };
+  } catch (error) {
+    if (isWasmRuntimeError(error)) throw error;
+    // Before the first scan there is no summary at all; that is not an error.
+    return { chainTip: null, fullyScanned: null };
+  }
+}
+
+async function readScanMarkAsync(
+  rt: Awaited<ReturnType<typeof withWallet>>['rt'],
+): Promise<{
+  chainTip: number | null;
+  fullyScanned: number | null;
+}> {
+  try {
+    const peek = JSON.parse(await rt.syncPeek()) as {
+      chainTip?: number | null;
+      fullyScannedHeight?: number | null;
+    };
+    if (peek.fullyScannedHeight !== undefined) {
+      return {
+        chainTip: peek.chainTip ?? null,
+        fullyScanned: peek.fullyScannedHeight,
+      };
+    }
+    const accounts = JSON.parse(await rt.listAccounts()) as string[];
+    if (!accounts.length) return { chainTip: null, fullyScanned: null };
+    const b = JSON.parse(
+      await rt.accountBalance(
         accounts[0],
         TRUSTED_CONFIRMATIONS,
         UNTRUSTED_CONFIRMATIONS,
@@ -248,8 +300,7 @@ function readScanMark(rt: Awaited<ReturnType<typeof withWallet>>['rt']): {
     ) as IRuntimeBalance;
     return { chainTip: b.chainTip, fullyScanned: b.fullyScannedHeight };
   } catch (error) {
-    if (error instanceof WebAssembly.RuntimeError) throw error;
-    // Before the first scan there is no summary at all; that is not an error.
+    if (isWasmRuntimeError(error)) throw error;
     return { chainTip: null, fullyScanned: null };
   }
 }
@@ -308,17 +359,17 @@ export async function syncWallet(
   }
   const { rt } = await withWallet(account);
 
-  const before = readScanMark(rt);
+  const before = await readScanMarkAsync(rt);
 
   // Idle fast path: a local syncPeek plus one chainTip call skip the synchronous prepare/step work that blocks the UI thread.
-  const queued = JSON.parse(rt.syncPeek()) as { totalBlocks: number };
+  const queued = JSON.parse(await rt.syncPeek()) as { totalBlocks: number };
   let liveTip: number | null = options?.chainTip ?? null;
   if (liveTip === null) {
     const t = Date.now();
     try {
       liveTip = await rt.chainTip();
     } catch (e) {
-      if (e instanceof WebAssembly.RuntimeError) throw e;
+      if (isWasmRuntimeError(e)) throw e;
       recordOutcome(e);
       // Offline: fall through and let the real sync path report the failure.
     }
@@ -365,19 +416,20 @@ export async function syncWallet(
     'openAdjacent',
     'historic',
   ] as const;
-  let budget = BATCHES_PER_CALL;
+  const syncProfile = getZcashRuntimeSyncProfile(rt.isNativeBridge === true);
+  let budget = syncProfile.batchesPerCall;
   const cap = options.maxBlocksPerBatch;
   const blocksPerBatch =
     typeof cap === 'number' && Number.isSafeInteger(cap) && cap > 0
-      ? Math.min(BLOCKS_PER_BATCH, cap)
-      : BLOCKS_PER_BATCH;
+      ? Math.min(syncProfile.blocksPerBatch, cap)
+      : syncProfile.blocksPerBatch;
 
   // Set once a reorg rewinds the DB, to stop this pass — remaining lanes would run against a plan that no longer matches the database.
   let reorgRewoundTo: number | null = null;
 
   // Wall clock, not batch count: block density varies, and the budget is what stops a dense chain from monopolizing the thread.
   const scanStartedAt = Date.now();
-  const deadline = scanStartedAt + SYNC_TIME_BUDGET_MS;
+  const deadline = scanStartedAt + syncProfile.timeBudgetMs;
 
   for (const lane of LANES) {
     if (reorgRewoundTo !== null) break;
@@ -401,7 +453,7 @@ export async function syncWallet(
         }
         // Destructive by design: everything above this height came from the abandoned chain.
         // The runtime may roll back further than requested; trust its return value, not the request.
-        reorgRewoundTo = rt.rewindTo(rewindHeight);
+        reorgRewoundTo = await rt.rewindTo(rewindHeight);
         break;
       }
       budget -= 1;
@@ -428,16 +480,16 @@ export async function syncWallet(
     backfillRemaining = true;
   }
 
-  const after = readScanMark(rt);
+  const after = await readScanMarkAsync(rt);
 
   // fullyScanned alone can't tell if THIS account's birthday range was ever queued — an account
   // registered at the tip can report "caught up" while it never scanned its own history.
   let queuedAfter: number | null = null;
   try {
-    const peek = JSON.parse(rt.syncPeek()) as { totalBlocks: number };
+    const peek = JSON.parse(await rt.syncPeek()) as { totalBlocks: number };
     queuedAfter = peek.totalBlocks;
   } catch (e) {
-    if (e instanceof WebAssembly.RuntimeError) throw e;
+    if (isWasmRuntimeError(e)) throw e;
     console.error('[zcash] scan queue unavailable', e);
   }
   // Queue length is the truth about remaining work; the historic lane alone can report done while a rescan still has queued blocks.
@@ -472,7 +524,7 @@ export async function queueRescanFrom(
   params: { fromHeight: number },
 ): Promise<{ queued: boolean; fromHeight: number; toHeight: number }> {
   const { rt } = await withWallet(account);
-  return JSON.parse(rt.queueRescanFrom(params.fromHeight)) as {
+  return JSON.parse(await rt.queueRescanFrom(params.fromHeight)) as {
     queued: boolean;
     fromHeight: number;
     toHeight: number;
@@ -488,34 +540,26 @@ export async function rescanWallet(
   const fromHeight =
     account.birthdayHeight ??
     (
-      JSON.parse(rt.accountSyncStatus(accountUuid)) as {
+      JSON.parse(await rt.accountSyncStatus(accountUuid)) as {
         birthdayHeight: number;
       }
     ).birthdayHeight;
   await rt.rescanAccount(accountUuid, fromHeight);
 }
 
-// Pure synchronous read, split out so the lock-free fast path and the leased path share one body.
-export function readSyncProgress(
-  rt: Awaited<ReturnType<typeof withWallet>>['rt'],
-  accountUuid: string,
-): IZcashSyncProgress {
-  const status = JSON.parse(rt.accountSyncStatus(accountUuid)) as {
-    birthdayHeight: number;
-    chainTip: number | null;
-    fullyScannedHeight?: number | null;
-    scannedToHeight: number | null;
-    remainingBlocks: number;
-    isComplete: boolean;
-  };
-  const mark =
-    status.fullyScannedHeight !== undefined
-      ? {
-          chainTip: status.chainTip,
-          fullyScanned: status.fullyScannedHeight,
-        }
-      : readScanMark(rt);
+type IRuntimeSyncStatus = {
+  birthdayHeight: number;
+  chainTip: number | null;
+  fullyScannedHeight?: number | null;
+  scannedToHeight: number | null;
+  remainingBlocks: number;
+  isComplete: boolean;
+};
 
+function formatSyncProgress(
+  status: IRuntimeSyncStatus,
+  mark: { chainTip: number | null; fullyScanned: number | null },
+): IZcashSyncProgress {
   const birthdayHeight = status.birthdayHeight;
   const chainTip = status.chainTip ?? mark.chainTip;
 
@@ -554,38 +598,45 @@ export function readSyncProgress(
   };
 }
 
+// Pure synchronous read, split out so the lock-free fast path and the leased path share one body.
+export function readSyncProgress(
+  rt: Awaited<ReturnType<typeof withWallet>>['rt'],
+  accountUuid: string,
+): IZcashSyncProgress {
+  const status = JSON.parse(
+    assertSyncString(rt.accountSyncStatus(accountUuid)),
+  ) as IRuntimeSyncStatus;
+  const mark =
+    status.fullyScannedHeight !== undefined
+      ? {
+          chainTip: status.chainTip,
+          fullyScanned: status.fullyScannedHeight,
+        }
+      : readScanMark(rt);
+  return formatSyncProgress(status, mark);
+}
+
 export async function getSyncProgress(
   account: IZcashWalletAccount,
 ): Promise<IZcashSyncProgress> {
   const { rt, accountUuid } = await withWallet(account);
-  return readSyncProgress(rt, accountUuid);
+  const status = JSON.parse(
+    await rt.accountSyncStatus(accountUuid),
+  ) as IRuntimeSyncStatus;
+  const mark =
+    status.fullyScannedHeight !== undefined
+      ? {
+          chainTip: status.chainTip,
+          fullyScanned: status.fullyScannedHeight,
+        }
+      : await readScanMarkAsync(rt);
+  return formatSyncProgress(status, mark);
 }
 
-// Pure synchronous read (see readSyncProgress above).
-export function readBalance(
-  rt: Awaited<ReturnType<typeof withWallet>>['rt'],
-  accountUuid: string,
+function formatBalance(
+  raw: IRuntimeBalance,
+  isComplete: boolean,
 ): IZcashBalance {
-  // NOT_SYNCED must remain unavailable; it is not evidence of an empty wallet.
-  const raw = JSON.parse(
-    rt.accountBalance(
-      accountUuid,
-      TRUSTED_CONFIRMATIONS,
-      UNTRUSTED_CONFIRMATIONS,
-      ALLOW_ZERO_CONF_SHIELDING,
-    ),
-  ) as IRuntimeBalance;
-  let isComplete = false;
-  try {
-    const status = JSON.parse(rt.accountSyncStatus(accountUuid)) as {
-      isComplete: boolean;
-    };
-    isComplete = status.isComplete === true;
-  } catch (error) {
-    if (error instanceof WebAssembly.RuntimeError) throw error;
-    // The amounts already read are useful, but cannot be presented as totals.
-  }
-
   // Dust change still belongs to the user, so it counts toward what is shown;
   // note selection skips it, so it never counts toward spendable.
   const poolTotal = (pool: IRuntimeBalancePool) =>
@@ -630,11 +681,130 @@ export function readBalance(
   };
 }
 
+// Pure synchronous read (see readSyncProgress above).
+export function readBalance(
+  rt: Awaited<ReturnType<typeof withWallet>>['rt'],
+  accountUuid: string,
+): IZcashBalance {
+  // NOT_SYNCED must remain unavailable; it is not evidence of an empty wallet.
+  const raw = JSON.parse(
+    assertSyncString(
+      rt.accountBalance(
+        accountUuid,
+        TRUSTED_CONFIRMATIONS,
+        UNTRUSTED_CONFIRMATIONS,
+        ALLOW_ZERO_CONF_SHIELDING,
+      ),
+    ),
+  ) as IRuntimeBalance;
+  let isComplete = false;
+  try {
+    const status = JSON.parse(
+      assertSyncString(rt.accountSyncStatus(accountUuid)),
+    ) as {
+      isComplete: boolean;
+    };
+    isComplete = status.isComplete === true;
+  } catch (error) {
+    if (isWasmRuntimeError(error)) throw error;
+    // The amounts already read are useful, but cannot be presented as totals.
+  }
+  return formatBalance(raw, isComplete);
+}
+
 export async function getBalance(
   account: IZcashWalletAccount,
 ): Promise<IZcashBalance> {
   const { rt, accountUuid } = await withWallet(account);
-  return readBalance(rt, accountUuid);
+  const raw = JSON.parse(
+    await rt.accountBalance(
+      accountUuid,
+      TRUSTED_CONFIRMATIONS,
+      UNTRUSTED_CONFIRMATIONS,
+      ALLOW_ZERO_CONF_SHIELDING,
+    ),
+  ) as IRuntimeBalance;
+  let isComplete = false;
+  try {
+    const status = JSON.parse(await rt.accountSyncStatus(accountUuid)) as {
+      isComplete: boolean;
+    };
+    isComplete = status.isComplete === true;
+  } catch (error) {
+    if (isWasmRuntimeError(error)) throw error;
+  }
+  return formatBalance(raw, isComplete);
+}
+
+function formatHistoryItem(
+  r: IRuntimeHistoryRow,
+  selfTransferValueZat?: bigint,
+): IZcashHistoryItem {
+  const delta = BigInt(r.balanceDeltaZat ?? 0);
+  const spent = BigInt(r.totalSpentZat ?? 0);
+  const received = BigInt(r.totalReceivedZat ?? 0);
+  const feeKnown = r.feeZat !== null;
+  const external = spent - received - BigInt(r.feeZat ?? 0);
+
+  // Internal move (shield / pool-to-pool / own transparent): decided from output ownership, not
+  // spent-received-fee — with the fee unknown that difference equals the fee and mislabels it as a send.
+  const isInternalMove =
+    r.isShielding || (spent > 0n && r.externalOutputCount === 0);
+  let txType: 'received' | 'sent' | 'shielded';
+  let valueZat: bigint;
+  if (isInternalMove) {
+    txType = 'shielded';
+    // What arrived in the destination pool; `received` would also count the change note left behind in the source pool.
+    const arrived = Object.values(r.perPoolBalanceDeltaZat ?? {})
+      .map((v) => BigInt(v))
+      .filter((v) => v > 0n)
+      .reduce((sum, v) => sum + v, 0n);
+    valueZat = arrived > 0n ? arrived : (selfTransferValueZat ?? 0n);
+  } else if (spent > 0n) {
+    txType = 'sent';
+    // After a rescan the fee can be unknown; fall back to the raw delta rather than claim a fee-excluded figure that would be wrong.
+    valueZat = feeKnown ? -external : delta;
+  } else {
+    txType = 'received';
+    valueZat = received > 0n ? received : delta;
+  }
+
+  return {
+    txid: r.txid,
+    minedHeight: r.minedHeight,
+    timestamp: r.blockTime,
+    valueZat: valueZat.toString(),
+    fee: r.feeZat === null ? null : String(r.feeZat),
+    pending: r.minedHeight === null && !r.expiredUnmined && !r.rejected,
+    expired: r.expiredUnmined || (r.minedHeight === null && !!r.rejected),
+    txType,
+    recipient: r.recipient ?? null,
+    poolIds: Array.isArray(r.poolIds)
+      ? r.poolIds.filter(Number.isSafeInteger)
+      : [],
+    perPoolBalanceDeltaZat: r.perPoolBalanceDeltaZat ?? {},
+  };
+}
+
+function needsSelfTransferOutputs(r: IRuntimeHistoryRow): boolean {
+  const spent = BigInt(r.totalSpentZat ?? 0);
+  const isInternalMove =
+    r.isShielding || (spent > 0n && r.externalOutputCount === 0);
+  if (!isInternalMove) return false;
+  const arrived = Object.values(r.perPoolBalanceDeltaZat ?? {})
+    .map((v) => BigInt(v))
+    .filter((v) => v > 0n)
+    .reduce((sum, v) => sum + v, 0n);
+  return arrived <= 0n;
+}
+
+function sumNonChangeOutputs(outputsJson: string): bigint {
+  const outputs = JSON.parse(outputsJson) as {
+    received: { valueZat: number; isChange: boolean }[];
+  };
+  return outputs.received
+    .filter((output) => !output.isChange)
+    .reduce((sum, output) => sum + BigInt(output.valueZat), 0n);
 }
 
 // Pure synchronous read (see readSyncProgress); the paging loop must stay synchronous too, or an
@@ -653,7 +823,9 @@ export function readHistory(
   for (let fetched = 0; fetched < want;) {
     const pageSize = Math.min(RUNTIME_HISTORY_PAGE, want - fetched);
     const page = JSON.parse(
-      rt.transactionHistory(accountUuid, pageSize, baseOffset + fetched),
+      assertSyncString(
+        rt.transactionHistory(accountUuid, pageSize, baseOffset + fetched),
+      ),
     ) as IRuntimeHistoryRow[];
     rows.push(...page);
     fetched += page.length;
@@ -661,64 +833,13 @@ export function readHistory(
     if (page.length < pageSize) break;
   }
 
-  // Displayed amount is not the balance delta: a shield/self-transfer's delta is just minus the fee, and a
-  // send's delta folds the fee in, disagreeing with the quote the user confirmed — classified from directional sums instead.
   return rows.map((r) => {
-    const delta = BigInt(r.balanceDeltaZat ?? 0);
-    const spent = BigInt(r.totalSpentZat ?? 0);
-    const received = BigInt(r.totalReceivedZat ?? 0);
-    const feeKnown = r.feeZat !== null;
-    const external = spent - received - BigInt(r.feeZat ?? 0);
-
-    // Internal move (shield / pool-to-pool / own transparent): decided from output ownership, not
-    // spent-received-fee — with the fee unknown that difference equals the fee and mislabels it as a send.
-    const isInternalMove =
-      r.isShielding || (spent > 0n && r.externalOutputCount === 0);
-    let txType: 'received' | 'sent' | 'shielded';
-    let valueZat: bigint;
-    if (isInternalMove) {
-      txType = 'shielded';
-      // What arrived in the destination pool; `received` would also count the change note left behind in the source pool.
-      const arrived = Object.values(r.perPoolBalanceDeltaZat ?? {})
-        .map((v) => BigInt(v))
-        .filter((v) => v > 0n)
-        .reduce((sum, v) => sum + v, 0n);
-      if (arrived > 0n) {
-        valueZat = arrived;
-      } else {
-        // A same-pool self-payment has no positive pool delta. Read its own
-        // payment outputs instead of counting the change as a payment too.
-        const outputs = JSON.parse(
-          rt.transactionOutputs(accountUuid, r.txid),
-        ) as { received: { valueZat: number; isChange: boolean }[] };
-        valueZat = outputs.received
-          .filter((output) => !output.isChange)
-          .reduce((sum, output) => sum + BigInt(output.valueZat), 0n);
-      }
-    } else if (spent > 0n) {
-      txType = 'sent';
-      // After a rescan the fee can be unknown; fall back to the raw delta rather than claim a fee-excluded figure that would be wrong.
-      valueZat = feeKnown ? -external : delta;
-    } else {
-      txType = 'received';
-      valueZat = received > 0n ? received : delta;
-    }
-
-    return {
-      txid: r.txid,
-      minedHeight: r.minedHeight,
-      timestamp: r.blockTime,
-      valueZat: valueZat.toString(),
-      fee: r.feeZat === null ? null : String(r.feeZat),
-      pending: r.minedHeight === null && !r.expiredUnmined && !r.rejected,
-      expired: r.expiredUnmined || (r.minedHeight === null && !!r.rejected),
-      txType,
-      recipient: r.recipient ?? null,
-      poolIds: Array.isArray(r.poolIds)
-        ? r.poolIds.filter(Number.isSafeInteger)
-        : [],
-      perPoolBalanceDeltaZat: r.perPoolBalanceDeltaZat ?? {},
-    };
+    const selfValue = needsSelfTransferOutputs(r)
+      ? sumNonChangeOutputs(
+          assertSyncString(rt.transactionOutputs(accountUuid, r.txid)),
+        )
+      : undefined;
+    return formatHistoryItem(r, selfValue);
   });
 }
 
@@ -727,7 +848,32 @@ export async function getHistory(
   pagination?: { limit?: number; offset?: number },
 ): Promise<IZcashHistoryItem[]> {
   const { rt, accountUuid } = await withWallet(account);
-  return readHistory(rt, accountUuid, pagination);
+  const want = pagination?.limit ?? 50;
+  const baseOffset = pagination?.offset ?? 0;
+  const rows: IRuntimeHistoryRow[] = [];
+
+  for (let fetched = 0; fetched < want;) {
+    const pageSize = Math.min(RUNTIME_HISTORY_PAGE, want - fetched);
+    // eslint-disable-next-line no-await-in-loop
+    const page = JSON.parse(
+      await rt.transactionHistory(accountUuid, pageSize, baseOffset + fetched),
+    ) as IRuntimeHistoryRow[];
+    rows.push(...page);
+    fetched += page.length;
+    if (page.length < pageSize) break;
+  }
+
+  const items: IZcashHistoryItem[] = [];
+  for (const r of rows) {
+    const selfValue = needsSelfTransferOutputs(r)
+      ? sumNonChangeOutputs(
+          // eslint-disable-next-line no-await-in-loop
+          await rt.transactionOutputs(accountUuid, r.txid),
+        )
+      : undefined;
+    items.push(formatHistoryItem(r, selfValue));
+  }
+  return items;
 }
 
 export async function getTxDetails(
@@ -736,7 +882,7 @@ export async function getTxDetails(
 ): Promise<IZcashTxDetails> {
   const { rt, accountUuid } = await withWallet(account);
   const outputs = JSON.parse(
-    rt.transactionOutputs(accountUuid, params.txid),
+    await rt.transactionOutputs(accountUuid, params.txid),
   ) as {
     spent: { valueZat: number; poolName: string; address: string | null }[];
     received: {
@@ -757,7 +903,7 @@ export async function getTxDetails(
   };
 
   const summary = JSON.parse(
-    rt.transactionDetails(accountUuid, params.txid),
+    await rt.transactionDetails(accountUuid, params.txid),
   ) as { feeZat: number | null } | null;
 
   return {
@@ -806,18 +952,20 @@ export async function purgeWallet({
   label: string;
 }): Promise<{ removed: boolean }> {
   const rt = await openWalletDatabase(network);
-  const found = JSON.parse(rt.accountByName(label)) as { uuid: string } | null;
+  const found = JSON.parse(await rt.accountByName(label)) as {
+    uuid: string;
+  } | null;
   if (found) {
     await rt.removeAccount(found.uuid);
   }
   forgetWalletRegistrationFailures(network);
 
-  const remaining = JSON.parse(rt.listAccounts()) as string[];
+  const remaining = JSON.parse(await rt.listAccounts()) as string[];
   if (remaining.length > 0) return { removed: !!found };
 
   // Last one out deletes the file: close and clear the carrier's cached handle first, or the next call
   // reuses a handle to deleted bytes. WALLET_BUSY propagates rather than deleting an open database.
-  rt.closeWallet();
+  await rt.closeWallet();
   forgetOpenWallet(network);
   // A re-created database starts without subtree roots; the freshness mark must be cleared with the file.
   const dbName = walletDbNameForNetwork(network);

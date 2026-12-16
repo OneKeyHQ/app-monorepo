@@ -32,7 +32,7 @@ export async function prewarmPczt(params: {
   targetHeight: number;
 }): Promise<void> {
   const rt = await getRuntimeWasm();
-  rt.prewarmPczt(params.network, params.targetHeight);
+  await rt.prewarmPczt(params.network, params.targetHeight);
 }
 
 // Required order: create -> prove -> sign (only place spend keys exist)
@@ -72,12 +72,12 @@ function zcashParamError(
 async function assertCanSpend(): Promise<void> {
   const rt = await getRuntime();
   const keys = await getKeys();
-  const prove = JSON.parse(rt.capabilities()) as {
+  const prove = JSON.parse(await rt.capabilities()) as {
     prove: { orchard: boolean; ironwood: boolean };
     notes: Record<string, string>;
   };
   const sign = (
-    JSON.parse(keys.keysCapabilities()) as {
+    JSON.parse(await keys.keysCapabilities()) as {
       sign: { orchard: boolean; ironwood: boolean };
     }
   ).sign;
@@ -113,7 +113,7 @@ export async function quotePczt(
   // Same proposal path as createPczt but stops before building, so the
   // quoted fee is the fee actually paid; repeat quoting is free.
   const quote = JSON.parse(
-    rt.pcztQuote(
+    await rt.pcztQuote(
       accountUuid,
       params.toAddress,
       toZatoshi(params.valueZat),
@@ -144,7 +144,7 @@ export async function createPczt(
   await assertCanSpend();
   const { rt, accountUuid } = await withWallet(account);
   const created = JSON.parse(
-    rt.pcztCreate(
+    await rt.pcztCreate(
       accountUuid,
       params.toAddress,
       toZatoshi(params.valueZat),
@@ -166,7 +166,7 @@ export async function provePczt(
   params: { pcztHex: string },
 ): Promise<{ pcztHex: string }> {
   const { rt } = await withWallet(account);
-  const proved = rt.pcztProve(zcashHexToBytes(params.pcztHex));
+  const proved = await rt.pcztProve(zcashHexToBytes(params.pcztHex));
   return { pcztHex: bytesToHex(proved) };
 }
 
@@ -174,7 +174,7 @@ export async function combinePczt(
   params: IZcashCombinePcztParams,
 ): Promise<{ pcztHex: string }> {
   const rt = await getRuntime();
-  const combined = rt.pcztCombine(
+  const combined = await rt.pcztCombine(
     zcashHexToBytes(params.originalPcztHex),
     zcashHexToBytes(params.signedPcztHex),
   );
@@ -209,7 +209,7 @@ export async function getPendingBroadcasts(
   account: IZcashWalletAccount,
 ): Promise<string[]> {
   const { rt, accountUuid } = await withWallet(account);
-  return JSON.parse(rt.pendingBroadcastTxids(accountUuid)) as string[];
+  return JSON.parse(await rt.pendingBroadcastTxids(accountUuid)) as string[];
 }
 
 function bytesToHex(bytes: Uint8Array): string {

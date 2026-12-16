@@ -2,6 +2,7 @@ import { Mutex } from 'async-mutex';
 import { uniq } from 'lodash';
 
 import type { IEncodedTx } from '@onekeyhq/core/src/types';
+import { hasPrivacyChainNativeBridge } from '@onekeyhq/core/src/utils/privacyChainNativeBridge';
 import {
   backgroundClass,
   backgroundMethod,
@@ -204,6 +205,45 @@ const PRIVACY_CHAIN_ORPHAN_CLEANUP_TIMEOUT_MS = 30_000;
 // A send page left open keeps its chain at foreground pace no longer than this.
 const PRIVACY_CHAIN_SEND_SYNC_HOT_MS = 10 * 60 * 1000;
 
+const LEGACY_PRIVACY_CHAIN_OPFS_DIRS = [
+  '.onekey-zcash-opfs',
+  '.onekey-xmr-opfs',
+] as const;
+
+async function cleanupLegacyPrivacyChainOpfsDirectories(): Promise<void> {
+  const storage = (
+    globalThis as {
+      navigator?: {
+        storage?: {
+          getDirectory?: () => Promise<{
+            removeEntry?: (
+              name: string,
+              options?: { recursive?: boolean },
+            ) => Promise<void>;
+          }>;
+        };
+      };
+    }
+  ).navigator?.storage;
+  if (typeof storage?.getDirectory !== 'function') {
+    return;
+  }
+  try {
+    const root = await storage.getDirectory();
+    if (typeof root?.removeEntry !== 'function') {
+      return;
+    }
+    for (const dirName of LEGACY_PRIVACY_CHAIN_OPFS_DIRS) {
+      // eslint-disable-next-line no-await-in-loop
+      await root
+        .removeEntry(dirName, { recursive: true })
+        .catch(() => undefined);
+    }
+  } catch {
+    // Best-effort cleanup of orphaned legacy OPFS storage.
+  }
+}
+
 // What one lifecycle event acts on. 'accounts': `accountIds` only;
 // 'network': also everything filed under `networkId`; 'app': every network.
 type ILocalWalletLifecycleTarget = {
@@ -318,6 +358,7 @@ class ServicePrivacyChain extends ServiceBase {
         await this.loadChainPauses();
         await this.isPrivacySyncOnCellularAllowed().catch(() => false);
         await this.gcRemovedAccounts();
+        await this.migrateToNativeStorageIfNeeded();
         // Not awaited: a slow runtime load must not hold up init.
         this.pendingLocalDataDropRetry = this.retryPendingLocalDataDrop()
           .catch(() => undefined)
@@ -339,6 +380,64 @@ class ServicePrivacyChain extends ServiceBase {
       await this.initPromise;
     } finally {
       this.initPromise = undefined;
+    }
+  }
+
+  // One-time idempotent migration when upgrading from legacy OPFS WASM to
+  // native SQLite WAL: rotates epochs and clears stale OPFS display caches so
+  // accounts cleanly rescan from saved birthdays/viewing keys without flashing
+  // stale balances or hitting obsolete Zcash exclusion cursors.
+  private async migrateToNativeStorageIfNeeded(): Promise<void> {
+    if (!hasPrivacyChainNativeBridge()) {
+      return;
+    }
+    const stateDb = this.backgroundApi.simpleDb.privacyChainState;
+    try {
+      if (await stateDb.getNativeStorageMigrated()) {
+        return;
+      }
+      const networkIds = await this.getKnownLocalWalletNetworkIds();
+      const accountsByNetwork = new Map<string, string[]>();
+      const allAccountIds: string[] = [];
+      for (const networkId of networkIds) {
+        // eslint-disable-next-line no-await-in-loop
+        const accountIds =
+          (await stateDb.listScanDataAccountIds({ networkId })) ?? [];
+        if (accountIds.length > 0) {
+          accountsByNetwork.set(networkId, accountIds);
+          allAccountIds.push(...accountIds);
+        }
+      }
+      if (allAccountIds.length > 0) {
+        const uniqueAccountIds = uniq(allAccountIds);
+        await stateDb.rotateAccountEpochs({ accountIds: uniqueAccountIds });
+        await stateDb.clearZcashScanExcludedAccounts({
+          accountIds: uniqueAccountIds,
+        });
+        await removeLastLocalWalletBalances({
+          backgroundApi: this.backgroundApi,
+          accountIds: uniqueAccountIds,
+        });
+        for (const [networkId, accountIds] of accountsByNetwork) {
+          forgetLocalWalletDisplayReads({ networkId });
+          // eslint-disable-next-line no-await-in-loop
+          const capability = await this.requireAccountCapability(
+            networkId,
+          ).catch(() => undefined);
+          // eslint-disable-next-line no-await-in-loop
+          await capability?.forgetMemoryCaches?.({ accountIds });
+        }
+        console.info(
+          '[privacy-chain] migrated local wallet state from OPFS to native SQLite',
+          { accounts: uniqueAccountIds.length },
+        );
+      }
+      void cleanupLegacyPrivacyChainOpfsDirectories();
+      await stateDb.markNativeStorageMigrated();
+    } catch (error) {
+      console.error('[privacy-chain] native storage migration failed', {
+        ...describePrivacyChainError(error),
+      });
     }
   }
 
@@ -2680,39 +2779,48 @@ class ServicePrivacyChain extends ServiceBase {
           // A pass can fail while publishing after its tip was recorded. Keep that tip eligible
           // for the retry without overwriting any concurrent refresh invalidation.
           this.runtimeSyncState.delete(candidate.runtimeStateKey);
-          // The watchdog abandons the await, not the operation; the losing promise is quarantined
-          // below.
-          const isWatchdogTimeout = isLocalWalletRuntimeTimeoutError(e);
-          if (!isWatchdogTimeout) {
-            // Timeouts are held back by quarantine instead.
-            this.recordSyncFailure(candidate.runtimeStateKey);
-          }
-          // Quarantine before publishing the error: a failed atom write must not leave a writer
-          // that is still running eligible for the retry.
-          if (isWatchdogTimeout) {
-            const stuckSync = syncPromise;
-            if (!stuckSync) {
-              throw e;
+          // Host-initiated cancellations (e.g. app backgrounded or OS memory warning)
+          // are intentional pauses, not sync failures: yield quietly without backoff
+          // or flashing a red sync-error banner.
+          if (
+            (e as { code?: unknown } | null)?.code === 'OPERATION_CANCELLED'
+          ) {
+            continueDelayMs = this.getBackfillRestMs(candidate);
+          } else {
+            // The watchdog abandons the await, not the operation; the losing promise is quarantined
+            // below.
+            const isWatchdogTimeout = isLocalWalletRuntimeTimeoutError(e);
+            if (!isWatchdogTimeout) {
+              // Timeouts are held back by quarantine instead.
+              this.recordSyncFailure(candidate.runtimeStateKey);
             }
-            this.quarantineStuckSync(candidate, stuckSync);
+            // Quarantine before publishing the error: a failed atom write must not leave a writer
+            // that is still running eligible for the retry.
+            if (isWatchdogTimeout) {
+              const stuckSync = syncPromise;
+              if (!stuckSync) {
+                throw e;
+              }
+              this.quarantineStuckSync(candidate, stuckSync);
+            }
+            this.reportFirstSyncFailure({
+              networkId: candidate.networkId,
+              accountIds: candidate.accountIds,
+              error: e,
+            });
+            await this.noteStorageUnsupported(candidate.networkId, e);
+            await this.publishSyncError(
+              candidate.networkId,
+              getLocalWalletSyncErrorKind(e),
+            );
+            // `message` is an opaque code; `operation`/`detail` name the failing call.
+            console.error('[privacy-chain] background sync failed', {
+              networkId: candidate.networkId,
+              accountIds: candidate.accountIds,
+              reason: candidate.reason,
+              ...describePrivacyChainError(e),
+            });
           }
-          this.reportFirstSyncFailure({
-            networkId: candidate.networkId,
-            accountIds: candidate.accountIds,
-            error: e,
-          });
-          await this.noteStorageUnsupported(candidate.networkId, e);
-          await this.publishSyncError(
-            candidate.networkId,
-            getLocalWalletSyncErrorKind(e),
-          );
-          // `message` is an opaque code; `operation`/`detail` name the failing call.
-          console.error('[privacy-chain] background sync failed', {
-            networkId: candidate.networkId,
-            accountIds: candidate.accountIds,
-            reason: candidate.reason,
-            ...describePrivacyChainError(e),
-          });
         } finally {
           cancelWatchdog?.();
         }

@@ -1,14 +1,16 @@
 import { readXmrRuntimeError } from '@onekeyhq/core/src/chains/xmr/sdkXmrRuntime';
 import { parseXmrTransaction } from '@onekeyhq/core/src/chains/xmr/transactionReview';
 import {
+  hasPrivacyChainNativeBridge,
+  resetPrivacyChainNativeRuntime,
+} from '@onekeyhq/core/src/utils/privacyChainNativeBridge';
+import {
   XMR_DECIMALS,
   XMR_EARLIEST_SCAN_HEIGHT,
   XMR_SEND_MAX_BLOCKS_LEFT,
-  XMR_SYNC_EXPECTED_STEP_MS,
-  XMR_SYNC_STEP_BLOCKS,
-  XMR_SYNC_TURN_BUDGET_MS,
   XMR_SYNC_WATCHDOG_MS,
   XMR_TARGET_BLOCK_SECONDS,
+  getXmrSyncProfile,
 } from '@onekeyhq/shared/src/config/xmr';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
@@ -46,6 +48,7 @@ import {
   getXmrRuntimeUuid,
   isXmrRuntimeBusy,
   readXmrStaleFirst,
+  resetXmrRuntimeSession,
 } from './runtime';
 
 import type Vault from './Vault';
@@ -521,15 +524,21 @@ export function buildXmrLocalWalletCapability(
     });
   };
 
+  const syncProfile = getXmrSyncProfile({
+    useNativeBridge: hasPrivacyChainNativeBridge(),
+  });
   const syncPolicy: ILocalWalletSyncPolicy = {
     maxSyncDurationMs: XMR_SYNC_WATCHDOG_MS,
     turn: {
-      stepBlocks: XMR_SYNC_STEP_BLOCKS,
-      expectedStepMs: XMR_SYNC_EXPECTED_STEP_MS,
-      budgetMs: XMR_SYNC_TURN_BUDGET_MS,
+      stepBlocks: syncProfile.stepBlocks,
+      expectedStepMs: syncProfile.expectedStepMs,
+      budgetMs: syncProfile.budgetMs,
     },
-    foregroundBackfillDelayMs: 250,
-    backgroundBackfillDelayMs: { desktop: 1500, default: 5000 },
+    foregroundBackfillDelayMs: syncProfile.foregroundBackfillDelayMs,
+    backgroundBackfillDelayMs: {
+      desktop: syncProfile.backgroundBackfillDelayMs,
+      default: syncProfile.backgroundBackfillDelayMs,
+    },
     sendMaxBlocksLeft: XMR_SEND_MAX_BLOCKS_LEFT,
   };
 
@@ -1048,6 +1057,11 @@ export function buildXmrLocalWalletCapability(
     syncCompletionIsAuthoritative: true,
 
     async recoverFromTimeout() {
+      if (hasPrivacyChainNativeBridge()) {
+        await resetPrivacyChainNativeRuntime('monero-runtime');
+        resetXmrRuntimeSession();
+        return true;
+      }
       return false;
     },
 

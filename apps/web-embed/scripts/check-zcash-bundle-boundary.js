@@ -1,14 +1,16 @@
 /* eslint-disable onekey/no-raw-error */
-// Mobile web-embed must carry both zcash runtimes (keys and wallet); the gzip budget catches bloat.
+// Mobile Zcash and Monero now run natively via @onekeyfe/react-native-privacy-chain (Nitro C++).
+// This guard verifies that none of the Zcash/Monero WASM runtimes leak back into mobile web-embed OTA bundles.
 const fs = require('fs');
 const path = require('path');
-const zlib = require('zlib');
 
 const buildDir = path.resolve(__dirname, '../web-build');
-// The self-contained Worker contains both modules; count shared assets once.
-const maxRuntimeGzipBytes = 7.1 * 1000 * 1000;
-const keysMarkers = ['onekey_zcash_keys', 'UnifiedSpendingKey'];
-const walletMarkers = ['__onekeyZcashSdkStateV2', 'onekey_zcash_runtime'];
+const forbiddenMarkers = [
+  'onekey_zcash_keys',
+  'onekey_zcash_runtime',
+  'onekey_monero_runtime',
+  '__onekeyZcashSdkStateV2',
+];
 
 function collectJavaScriptFiles(directoryPath) {
   return fs
@@ -22,51 +24,33 @@ function collectJavaScriptFiles(directoryPath) {
     });
 }
 
-function includesAny(source, markers) {
-  return markers.some((marker) => source.includes(marker));
-}
-
-function gzipTotal(files) {
-  return files.reduce(
-    (total, { source }) =>
-      total +
-      zlib.gzipSync(source, { level: zlib.constants.Z_BEST_COMPRESSION })
-        .length,
-    0,
-  );
-}
-
 function checkZcashBundleBoundary() {
   const javaScriptFiles = collectJavaScriptFiles(buildDir);
-  const entries = javaScriptFiles.map((filePath) => ({
-    filePath,
-    source: fs.readFileSync(filePath),
-  }));
+  const violations = [];
 
-  const keysFiles = entries.filter(({ source }) =>
-    includesAny(source, keysMarkers),
-  );
-  if (keysFiles.length === 0) {
-    throw new Error('Zcash keys runtime is missing from mobile web-embed.');
+  for (const filePath of javaScriptFiles) {
+    const source = fs.readFileSync(filePath);
+    for (const marker of forbiddenMarkers) {
+      if (source.includes(marker)) {
+        violations.push({
+          file: path.relative(buildDir, filePath),
+          marker,
+        });
+      }
+    }
   }
-  const walletFiles = entries.filter(({ source }) =>
-    includesAny(source, walletMarkers),
-  );
-  if (walletFiles.length === 0) {
+
+  if (violations.length > 0) {
+    const summary = violations
+      .map((v) => `${v.file} (matched "${v.marker}")`)
+      .join(', ');
     throw new Error(
-      'Zcash wallet runtime is missing from mobile web-embed; on-device scanning would silently break.',
+      `Forbidden privacy-chain WASM runtime leaked into mobile web-embed: ${summary}`,
     );
   }
 
-  const runtimeFiles = [...new Set([...keysFiles, ...walletFiles])];
-  const runtimeGzipBytes = gzipTotal(runtimeFiles);
-  if (runtimeGzipBytes > maxRuntimeGzipBytes) {
-    throw new Error(
-      `Zcash runtime exceeds the ${maxRuntimeGzipBytes}-byte gzip budget: ${runtimeGzipBytes} bytes.`,
-    );
-  }
   console.log(
-    `Verified mobile Zcash bundle: keys and wallet present, ${runtimeGzipBytes} unique gzip bytes.`,
+    `Verified mobile web-embed excludes Zcash/Monero WASM runtimes across ${javaScriptFiles.length} JS files.`,
   );
 }
 

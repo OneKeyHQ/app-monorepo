@@ -9,6 +9,11 @@ import type {
   IZcashWalletAccount,
 } from '@onekeyhq/core/src/chains/zcash/sdkZcash/types/sdk';
 import { isSameZcashOrchardRecipient } from '@onekeyhq/core/src/chains/zcash/sdkZcash/unifiedAddress';
+import {
+  hasPrivacyChainNativeBridge,
+  resetPrivacyChainNativeRuntime,
+} from '@onekeyhq/core/src/utils/privacyChainNativeBridge';
+import { getZcashSyncProfile } from '@onekeyhq/shared/src/config/zcash';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import {
   EAppEventBusNames,
@@ -234,6 +239,9 @@ export async function zcashPurgeRuntimeOrphans(
 }
 
 export function getLocalWalletCapability(vault: Vault): ILocalWalletCapability {
+  const syncProfile = getZcashSyncProfile({
+    useNativeBridge: hasPrivacyChainNativeBridge(),
+  });
   return {
     reviewTransaction: (encodedTx) => {
       const tx = parseZcashTransaction(encodedTx);
@@ -246,10 +254,10 @@ export function getLocalWalletCapability(vault: Vault): ILocalWalletCapability {
     },
     syncPolicy: {
       maxSyncDurationMs: timerUtils.getTimeDurationMs({ minute: 5 }),
-      foregroundBackfillDelayMs: 500,
+      foregroundBackfillDelayMs: syncProfile.foregroundBackfillDelayMs,
       backgroundBackfillDelayMs: {
-        desktop: timerUtils.getTimeDurationMs({ seconds: 5 }),
-        default: timerUtils.getTimeDurationMs({ seconds: 30 }),
+        desktop: syncProfile.backgroundBackfillDelayMs,
+        default: syncProfile.backgroundBackfillDelayMs,
       },
       // Ledger Live's shielded send: sync before, then 8 syncs 90 s apart.
       sendSync: {
@@ -872,6 +880,11 @@ export async function recoverLocalWalletFromTimeout(
   vault: Vault,
   options?: { remountCarrier?: boolean },
 ): Promise<boolean> {
+  if (hasPrivacyChainNativeBridge()) {
+    await resetPrivacyChainNativeRuntime('zcash-runtime');
+    await vault.resetLocalWalletCarrier();
+    return true;
+  }
   if (platformEnv.isNative) {
     // The WebView is shared across chains (XMR, secret, ...); restart only this Worker before remounting the whole thing.
     let resetTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1237,7 +1250,13 @@ export async function syncLocalWalletGroupImpl(
         await vault.queueLocalWalletRescanFrom(excluded);
         queuedExcludedRescans.push(excluded);
       } catch (error) {
-        if (readZcashRuntimeError(error)?.code !== 'ACCOUNT_NOT_FOUND') {
+        const code = readZcashRuntimeError(error)?.code;
+        if (code === 'NOT_SYNCED') {
+          // An empty DB (e.g. after OPFS -> native SQLite migration or storage reset) has no
+          // scanned chain height yet; scanning from birthdayHeight already covers excluded.fromHeight,
+          // so clear the obsolete exclusion cursor once this sync pass succeeds.
+          queuedExcludedRescans.push(excluded);
+        } else if (code !== 'ACCOUNT_NOT_FOUND') {
           throw error;
         }
       }

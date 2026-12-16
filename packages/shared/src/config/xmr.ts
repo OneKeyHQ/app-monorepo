@@ -1,3 +1,5 @@
+import platformEnv from '../platformEnv';
+
 /** Monero targets one block every two minutes. */
 export const XMR_TARGET_BLOCK_SECONDS = 120;
 
@@ -57,11 +59,80 @@ export const XMR_DEFAULT_FEE_PRIORITY = 'normal';
  */
 export const XMR_HISTORY_PAGE_SIZE = 500;
 
+export type IXmrSyncProfileTarget = 'desktop' | 'mobile' | 'extension';
+
+export type IXmrSyncProfile = {
+  stepBlocks: number;
+  expectedStepMs: number;
+  budgetMs: number;
+  foregroundBackfillDelayMs: number;
+  backgroundBackfillDelayMs: number;
+};
+
+/**
+ * Single source of truth for Monero sync pacing across platforms.
+ * - `desktop` & `mobile`: native Rust runtime (WAL SQLite + dedicated actor thread).
+ * - `extension`: browser MV3 WASM + OPFS.
+ */
+export const XMR_SYNC_PROFILES: Record<IXmrSyncProfileTarget, IXmrSyncProfile> =
+  {
+    desktop: {
+      stepBlocks: 1000,
+      expectedStepMs: 10_000,
+      budgetMs: 30_000,
+      foregroundBackfillDelayMs: 150,
+      backgroundBackfillDelayMs: 1500,
+    },
+    mobile: {
+      stepBlocks: 500,
+      expectedStepMs: 10_000,
+      budgetMs: 20_000,
+      foregroundBackfillDelayMs: 250,
+      backgroundBackfillDelayMs: 5000,
+    },
+    extension: {
+      stepBlocks: 1000,
+      expectedStepMs: 10_000,
+      budgetMs: 30_000,
+      foregroundBackfillDelayMs: 250,
+      backgroundBackfillDelayMs: 5000,
+    },
+  };
+
+export function resolveXmrSyncProfileTarget(options?: {
+  useNativeBridge?: boolean;
+  isDesktop?: boolean;
+  isNative?: boolean;
+}): IXmrSyncProfileTarget {
+  const isDesktop = options?.isDesktop ?? platformEnv.isDesktop;
+  const isNative = options?.isNative ?? platformEnv.isNative;
+  const useNativeBridge = options?.useNativeBridge ?? (isDesktop || isNative);
+  if (!useNativeBridge) {
+    return 'extension';
+  }
+  if (isDesktop) {
+    return 'desktop';
+  }
+  if (isNative) {
+    return 'mobile';
+  }
+  return 'extension';
+}
+
+export function getXmrSyncProfile(options?: {
+  useNativeBridge?: boolean;
+  isDesktop?: boolean;
+  isNative?: boolean;
+}): IXmrSyncProfile {
+  return XMR_SYNC_PROFILES[resolveXmrSyncProfileTarget(options)];
+}
+
 /**
  * The runtime sizes each `get_blocks.bin` step (10-1000 blocks). The turn budget caps new steps so
  * Monero does not starve Zcash; the watchdog only catches a stuck turn.
  */
-export const XMR_SYNC_STEP_BLOCKS = 1000;
-export const XMR_SYNC_EXPECTED_STEP_MS = 10_000;
-export const XMR_SYNC_TURN_BUDGET_MS = 30_000;
+export const XMR_SYNC_STEP_BLOCKS = XMR_SYNC_PROFILES.extension.stepBlocks;
+export const XMR_SYNC_EXPECTED_STEP_MS =
+  XMR_SYNC_PROFILES.extension.expectedStepMs;
+export const XMR_SYNC_TURN_BUDGET_MS = XMR_SYNC_PROFILES.extension.budgetMs;
 export const XMR_SYNC_WATCHDOG_MS = 10 * 60 * 1000;
