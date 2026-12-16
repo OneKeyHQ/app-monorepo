@@ -251,6 +251,21 @@ describe('batch address validation of search text', () => {
     });
   });
 
+  it.each([
+    ['labelled private key', `PRIVATE_KEY=${TEST_HEX_KEY}`],
+    ['private key and other text', `${TEST_HEX_KEY} note`],
+  ])(
+    'keeps a %s off the server although an account link supplies it',
+    async (_, accountAddress) => {
+      const context = setupBatch();
+      await ServiceValidator.prototype.validateAddressBatch.call(
+        context as unknown as ServiceValidator,
+        { networkIdList, accountAddress, allowHex64Address: true },
+      );
+      expect(context.serverBatchValidateAddress).not.toHaveBeenCalled();
+    },
+  );
+
   it('keeps a recovery phrase off the server whatever the caller allows', async () => {
     const context = setupBatch();
     await ServiceValidator.prototype.validateAddressBatch.call(

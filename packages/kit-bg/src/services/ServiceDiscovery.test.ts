@@ -367,6 +367,10 @@ describe('ServiceDiscovery dApp search', () => {
 
   it.each([
     ['recovery phrase', TEST_MNEMONIC],
+    [
+      'recovery phrase with zero-width spaces between its words',
+      TEST_MNEMONIC.split(' ').join('\u200B'),
+    ],
     ['private key', TEST_HEX_KEY],
     ['Filecoin exported BLS key', TEST_FILECOIN_BLS_KEY],
   ])('does not send a %s', async (_, keyword) => {

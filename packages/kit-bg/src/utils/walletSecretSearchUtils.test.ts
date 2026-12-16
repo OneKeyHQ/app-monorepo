@@ -21,7 +21,7 @@ jest.mock('@noble/hashes/pbkdf2', () => {
 yarn jest packages/kit-bg/src/utils/walletSecretSearchUtils.test.ts
 */
 
-// cspell:ignore yprv zprv tprv uprv vprv zpub Ltpv Mtpv dgpv Ltub dgub nsec npub suiprivkey wpkh
+// cspell:ignore yprv zprv tprv uprv vprv zpub Ltpv Mtpv dgpv Ltub dgub nsec npub suiprivkey wpkh eykt Kvdp
 
 // Public test vectors only: the BIP39 reference phrases, and the secp256k1
 // private key 1 in each format.
@@ -209,6 +209,19 @@ describe('isWalletSecretSearchInput', () => {
       'phrase with a zero-width joiner in a word',
       MNEMONIC_12.replace('about', 'ab\u200dout'),
     ],
+    // Invisible characters between the words.
+    [
+      'phrase with zero-width spaces between its words',
+      MNEMONIC_12.split(' ').join('\u200b'),
+    ],
+    [
+      'phrase with word joiners between its words',
+      MNEMONIC_12_OTHER.split(' ').join('\u2060'),
+    ],
+    [
+      'phrase with soft hyphens between its words',
+      MNEMONIC_24.split(' ').join('\u00ad'),
+    ],
   ])('withholds a %s', (_, input) => {
     expect(isWalletSecretSearchInput(input)).toBe(true);
   });
@@ -374,6 +387,18 @@ describe('isWalletSecretSearchInput', () => {
       'key after a numbered label and a full-width colon',
       `key_1\uff1a${HEX_KEY}`,
     ],
+    ['key after a word and a zero-width space', `key\u200b${HEX_KEY}`],
+    ['key after a word and a byte order mark', `key\ufeff${HEX_KEY}`],
+    // A hyphen or a colon next to a key, and an address before one.
+    ['key after a hyphenated label', `private-key-${HEX_KEY}`],
+    ['0x key after a numbered hyphenated label', `key-1-${HEX_KEY_0X}`],
+    ['WIF key after a hyphenated label', `btc-wif-${WIF_COMPRESSED}`],
+    ['key and a colon', `${HEX_KEY_0X}:`],
+    [
+      'key after an address and a colon',
+      `0x63ac73816EeB38514DaE6c46008baf55f1c59C9e:${HEX_KEY_0X}`,
+    ],
+    ['XRP key in a path', `keys/${XRP_KEY}`],
   ])('withholds a %s', (_, input) => {
     expect(isWalletSecretSearchInput(input)).toBe(true);
   });
@@ -701,8 +726,8 @@ describe('isWalletSecretSearchInput', () => {
   });
 
   // Every label form and separator around every key format, and around public
-  // values. The key matrix was also run on 79bcfef896: everything it withheld
-  // is still withheld.
+  // values. The key and phrase matrices were also run on 79bcfef896,
+  // 0ec5f3d811 and f5bb61dc27: everything those withheld is still withheld.
   describe('label and separator matrix', () => {
     const LABELS = [
       '',
@@ -721,6 +746,11 @@ describe('isWalletSecretSearchInput', () => {
       'a.b_c-d:e',
       '"privateKey"',
       "'key'",
+      // Invisible characters inside a label.
+      'private\u200bKey',
+      'PRIVATE\u00ad_KEY',
+      'key\u2060_1',
+      '\ufeffkey',
     ];
     const SEPARATORS: [string, string][] = [
       [':', ''],
@@ -739,10 +769,30 @@ describe('isWalletSecretSearchInput', () => {
       [': ', '.'],
       ['=', ','],
       [' ', '!'],
+      [' - ', ''],
+      [' ', ':'],
+      [': ', '-'],
     ];
-    const inMatrix = (value: string) =>
+    // A hyphen or an invisible character between a label and a key. Public
+    // values are not read with these: a word joined to a value reads as a
+    // label (`key-0:…` before a TON raw address), as it did before.
+    const KEY_ONLY_SEPARATORS: [string, string][] = [
+      ['-', ''],
+      ['\u200b', ''],
+      [':\u200b', ''],
+      [' \u200b', ''],
+      ['\u200c', ''],
+      ['\u2060', ''],
+      ['\ufeff', ''],
+      ['\u00ad', ''],
+      ['\u200e', ''],
+    ];
+    const inMatrix = (
+      value: string,
+      separators: [string, string][] = SEPARATORS,
+    ) =>
       LABELS.flatMap((label) =>
-        SEPARATORS.map(([open, close]) => `${label}${open}${value}${close}`),
+        separators.map(([open, close]) => `${label}${open}${value}${close}`),
       );
 
     it.each([
@@ -769,9 +819,45 @@ describe('isWalletSecretSearchInput', () => {
       ['a Sui', SUI_KEY],
     ])('withholds %s key after every label and separator', (_, key) => {
       expect(
-        inMatrix(key).filter((input) => !isWalletSecretSearchInput(input)),
+        inMatrix(key, [...SEPARATORS, ...KEY_ONLY_SEPARATORS]).filter(
+          (input) => !isWalletSecretSearchInput(input),
+        ),
       ).toEqual([]);
     });
+
+    const WORD_SEPARATORS = [
+      ' ',
+      '\n',
+      '\u3000',
+      '\u200b',
+      '\u200c',
+      '\u200d',
+      '\u2060',
+      '\ufeff',
+      '\u00ad',
+      '\u200e',
+      ' \u200b',
+      '\u200b\n',
+    ];
+    const PHRASE_LABELS = ['', 'seed: ', 'mnemonic=', 'seed\u200b: ', '1. '];
+    it.each([
+      ['a BIP39', MNEMONIC_12],
+      ['a 24-word BIP39', MNEMONIC_24],
+      ['a TON', TON_PHRASE],
+      ['an Algorand', ALGORAND_PHRASE],
+    ])(
+      'withholds %s phrase with every word separator and label',
+      (_, phrase) => {
+        const inputs = PHRASE_LABELS.flatMap((label) =>
+          WORD_SEPARATORS.map(
+            (separator) => `${label}${phrase.split(' ').join(separator)}`,
+          ),
+        );
+        expect(
+          inputs.filter((input) => !isWalletSecretSearchInput(input)),
+        ).toEqual([]);
+      },
+    );
 
     it.each([
       ['an EVM address', '0x63ac73816EeB38514DaE6c46008baf55f1c59C9e'],
@@ -795,6 +881,105 @@ describe('isWalletSecretSearchInput', () => {
       expect(
         inMatrix(value).filter((input) => isWalletSecretSearchInput(input)),
       ).toEqual([]);
+    });
+  });
+
+  // Public values that stay searchable, kept against the rules that read
+  // labels, hex in groups and invisible characters. Also run on 79bcfef896,
+  // 0ec5f3d811 and f5bb61dc27.
+  describe('public values', () => {
+    const TX_HASH = `0x${'9f'.repeat(32)}`;
+    const SIGNATURE = base58OfBytes(64, 0x11);
+    const PAGE_ID = 'a1'.repeat(16);
+    const BLOCK_ID = 'b2'.repeat(16);
+    const VIEW_ID = 'c3'.repeat(16);
+    const EVM_ADDRESS = '0x63ac73816EeB38514DaE6c46008baf55f1c59C9e';
+    const EVM_ADDRESS_2 = '0xdAC17F958D2ee523a2206206994597C13D831ec7';
+    const SOLANA_ADDRESS = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+    const BTC_ADDRESS = 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4';
+
+    it.each([
+      // Explorer links with transaction hashes and signatures.
+      ['an Etherscan transaction link', `https://etherscan.io/tx/${TX_HASH}`],
+      [
+        'an Aptos explorer transaction link',
+        `https://explorer.aptoslabs.com/txn/${TX_HASH}?network=mainnet`,
+      ],
+      [
+        'a mempool transaction link',
+        `https://mempool.space/tx/${TX_HASH.slice(2)}`,
+      ],
+      [
+        'a Tronscan transaction link',
+        `https://tronscan.org/#/transaction/${TX_HASH.slice(2)}`,
+      ],
+      ['a Solscan transaction link', `https://solscan.io/tx/${SIGNATURE}`],
+      [
+        'a Solana explorer link with a cluster',
+        `https://explorer.solana.com/tx/${SIGNATURE}?cluster=devnet`,
+      ],
+      // Links with two or more hex ids.
+      [
+        'a Notion block link',
+        `https://www.notion.so/Team-Page-${PAGE_ID}#${BLOCK_ID}`,
+      ],
+      [
+        'a Notion link without a scheme',
+        `notion.so/team/Page-${PAGE_ID}#${BLOCK_ID}`,
+      ],
+      [
+        'a Notion database view link',
+        `https://www.notion.so/${PAGE_ID}?v=${VIEW_ID}&p=${BLOCK_ID}`,
+      ],
+      [
+        'a link with two ids in its path',
+        `https://app.example.com/${PAGE_ID}/${BLOCK_ID}`,
+      ],
+      ['two ids in a query string', `page=${PAGE_ID}&block=${BLOCK_ID}`],
+      [
+        'a GitHub compare link',
+        `https://github.com/OneKeyHQ/app-monorepo/compare/${'d4'.repeat(20)}...${'e5'.repeat(20)}`,
+      ],
+      // CAIP ids.
+      ['a CAIP-10 account id', `eip155:1:${EVM_ADDRESS}`],
+      ['a CAIP-19 asset id', `eip155:1/erc20:${EVM_ADDRESS_2}`],
+      ['a CAIP-2 Bitcoin chain id', 'bip122:000000000019d6689c085ae165831e93'],
+      [
+        'a CAIP-10 Solana account id',
+        `solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp:${SOLANA_ADDRESS}`,
+      ],
+      // TON raw addresses.
+      ['a TON raw address', `0:${TX_HASH.slice(2)}`],
+      ['a TON masterchain raw address', `-1:${TX_HASH.slice(2)}`],
+      ['a TON raw address after a network', `ton:-1:${TX_HASH.slice(2)}`],
+      // Move types.
+      ['a Sui coin type', '0x2::sui::SUI'],
+      ['a Sui coin type with a long address', `${TX_HASH}::usdc::USDC`],
+      ['an Aptos coin type', '0x1::aptos_coin::AptosCoin'],
+      ['an Aptos coin type with a long address', `${TX_HASH}::coin::T`],
+      // Addresses and address pairs.
+      ['an EVM address', EVM_ADDRESS],
+      ['an EVM address and a colon', `${EVM_ADDRESS}:`],
+      ['two EVM addresses with a colon', `${EVM_ADDRESS}:${EVM_ADDRESS_2}`],
+      ['two EVM addresses with a hyphen', `${EVM_ADDRESS}-${EVM_ADDRESS_2}`],
+      ['two EVM addresses with a comma', `${EVM_ADDRESS},${EVM_ADDRESS_2}`],
+      ['two BTC addresses with a colon', `${BTC_ADDRESS}:${BTC_ADDRESS}`],
+      [
+        'a Solana address after a hyphenated label',
+        `sol-address-${SOLANA_ADDRESS}`,
+      ],
+      ['a Dash address after a hyphenated label', `dash-${DASH_ADDRESS}`],
+      // IPv6, dates, times and ids.
+      ['an IPv6 address', '2001:0db8:85a3:0000:0000:8a2e:0370:7334'],
+      ['a short IPv6 address', 'fe80::1ff:fe23:4567:890a'],
+      ['an IPv6 address with a port', '[2001:db8::1]:8080'],
+      ['the IPv6 loopback', '::1'],
+      ['a date', '2026-12-16'],
+      ['a date and time', '2026-12-16T06:30:00Z'],
+      ['a time', '06:30:00'],
+      ['a UUID', '123e4567-e89b-12d3-a456-426614174000'],
+    ])('searches %s', (_, input) => {
+      expect(isWalletSecretSearchInput(input)).toBe(false);
     });
   });
 
@@ -843,6 +1028,7 @@ describe('isWalletSecretSearchInput', () => {
     it.each([
       ['Cardano asset unit in that form', CARDANO_UNIT_IN_XRP_KEY_FORM],
       ['unit in upper case', CARDANO_UNIT_IN_XRP_KEY_FORM.toUpperCase()],
+      ['unit in a path', `assets/${CARDANO_UNIT_IN_XRP_KEY_FORM}`],
     ])('lets a %s through', (_, input) => {
       expect(isWalletSecretSearchInput(input, { allowXrpKeyForm: true })).toBe(
         false,

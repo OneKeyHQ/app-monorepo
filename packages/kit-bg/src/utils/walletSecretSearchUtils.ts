@@ -176,24 +176,30 @@ function isLink(text: string): boolean {
   }
 }
 
-// The label a colon ends: a word that starts with a letter (`privateKey:`),
-// or nothing, which is what is left of a quoted label ("privateKey":0x…). A
-// colon after anything else, or a double one, is part of a public value: a
-// TON raw address (0:…, -1:…), a Sui or Aptos type (0x…::module::NAME).
-const LABEL_BEFORE_COLON = /^(?:[A-Za-z][\w.-]*)?:(?!:)/;
+// The label before a key: a word and a hyphen (`private-key-`, `key-1-`), a
+// word that starts with a letter and a colon (`privateKey:`), an 0x address
+// and a colon (`0x…:` and its key), or nothing before a colon, which is what
+// is left of a quoted label ("privateKey":0x…). A colon after anything else,
+// or a double one, is part of a public value: a TON raw address (0:…, -1:…),
+// a Sui or Aptos type (0x…::module::NAME). A label is short, so a long word is
+// not read again from each hyphen.
+const LABEL_BEFORE_KEY =
+  /^(?:(?:[A-Za-z][\w.-]{0,63}|0x[0-9a-f]{1,64})?:(?!:)|[A-Za-z0-9][\w.]{0,63}-)/i;
 
-// `KEY:value` is read after the colon, and after each colon of several labels
-// in a row (`wallet:privateKey:…`).
+// `KEY:value` is read after the label, and after each label of several in a
+// row (`wallet:privateKey:…`). A colon or hyphen at either end of a key is not
+// part of it (`0x…:`).
 function isPrivateKeyAfterLabels(
   piece: string,
   allowed: IAllowedKeyForms,
 ): boolean {
-  let rest = piece;
+  let rest = piece.replace(/[:-]+$/, '');
   for (;;) {
+    rest = rest.replace(/^[:-]+/, '');
     if (isPrivateKey(rest, allowed)) {
       return true;
     }
-    const label = LABEL_BEFORE_COLON.exec(rest);
+    const label = LABEL_BEFORE_KEY.exec(rest);
     if (label === null) {
       return false;
     }
@@ -202,13 +208,13 @@ function isPrivateKeyAfterLabels(
 }
 
 const SPLITS_FURTHER = /[.?#@!$&*+=%_~/]/;
-// In a path (…/…) 32-byte hex can be public (ibc/…), any other key is not.
-const PUBLIC_HEX_FORMS: IAllowedKeyForms = { hex64: true, xrpKeyForm: true };
 
 // A part is read whole first, so a label keeps its `_`, `.` or digits
 // (`key_1:…`, `wallet.0:…`). A part that is no link is then also read split at
 // LINK_CHARACTERS (`KEY=value`, a key and a full stop) and at `/`.
 function containsPrivateKey(part: string, allowed: IAllowedKeyForms): boolean {
+  // In a path (…/…) 32-byte hex can be public (ibc/…), any other key is not.
+  const inPath: IAllowedKeyForms = { ...allowed, hex64: true };
   if (isPrivateKeyAfterLabels(part, allowed)) {
     return true;
   }
@@ -223,9 +229,7 @@ function containsPrivateKey(part: string, allowed: IAllowedKeyForms): boolean {
         (piece.includes('/') &&
           piece
             .split('/')
-            .some((segment) =>
-              isPrivateKeyAfterLabels(segment, PUBLIC_HEX_FORMS),
-            )),
+            .some((segment) => isPrivateKeyAfterLabels(segment, inPath))),
     );
 }
 
@@ -233,8 +237,9 @@ function containsPrivateKey(part: string, allowed: IAllowedKeyForms): boolean {
 // `0x00, 0x01, …`, or in two halves on two lines. A run of groups of one length
 // (2 to 32 hex) is read as one string, so words and numbers that happen to be
 // hex do not join up, and a longer value printed in bytes (a public key) is not
-// read in pieces.
-const HEX_GROUP_SEPARATORS = /[^0-9a-z]+/i;
+// read in pieces. Link characters end a run: a link holds ids side by side (a
+// Notion page and block) that are no key.
+const HEX_GROUP_SEPARATORS = /[^0-9a-z/]+/i;
 const HEX_GROUP = /^[0-9a-f]{2,32}$/i;
 function containsGroupedHexKey(
   text: string,
@@ -243,6 +248,7 @@ function containsGroupedHexKey(
   let run = '';
   let groupLength = 0;
   const groups = text
+    .replace(/[/?#&=@]+/g, ' / ')
     .split(HEX_GROUP_SEPARATORS)
     .map((group) => group.replace(/^0x/i, ''));
   return [...groups, ''].some((group) => {
@@ -267,16 +273,21 @@ const INVISIBLE_FORMAT_CHARACTERS =
   /[\u00AD\u0600-\u0605\u061C\u06DD\u070F\u0890\u0891\u08E2\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u206F\uFEFF\uFFF9-\uFFFB]|\uDB40[\uDC01\uDC20-\uDC7F]/g;
 
 // For the checks only: full-width and other compatibility forms read as plain
-// letters, digits and punctuation, and invisible characters inside a key or a
-// phrase are ignored. The search text itself is not changed.
-function normalizeForChecks(input: string): string {
+// letters, digits and punctuation. Text with invisible characters is read
+// twice: without them, for one inside a key or a word, and with a space for
+// each, for one between words or before a key. The search text itself is not
+// changed.
+function getTextsToCheck(input: string): string[] {
   let text = input;
   try {
     text = input.normalize('NFKC');
   } catch {
     // Read as typed.
   }
-  return text.replace(INVISIBLE_FORMAT_CHARACTERS, '');
+  const joined = text.replace(INVISIBLE_FORMAT_CHARACTERS, '');
+  return joined === text
+    ? [text]
+    : [joined, text.replace(INVISIBLE_FORMAT_CHARACTERS, ' ')];
 }
 
 // The place of each word on the BIP39 list, built on first use.
@@ -451,12 +462,12 @@ export function isWalletSecretSearchInput(
     hex64: options?.allowHex64 === true,
     xrpKeyForm: options?.allowXrpKeyForm === true,
   };
-  const text = normalizeForChecks(input);
-  return (
-    text
-      .split(KEY_SEPARATORS)
-      .some((part) => containsPrivateKey(part, allowed)) ||
-    containsGroupedHexKey(text, allowed) ||
-    containsMnemonic(text)
+  return getTextsToCheck(input).some(
+    (text) =>
+      text
+        .split(KEY_SEPARATORS)
+        .some((part) => containsPrivateKey(part, allowed)) ||
+      containsGroupedHexKey(text, allowed) ||
+      containsMnemonic(text),
   );
 }
