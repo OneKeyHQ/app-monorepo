@@ -195,6 +195,26 @@ describe('useIntroRuns', () => {
     expect(result.current.replay).toBe(2);
   });
 
+  it('follows whichever of the pointer and the keyboard moved last', () => {
+    const { result } = renderRuns('swap', false);
+    act(() => result.current.setHoveredFeature(0));
+    wait(FEATURE_SETTLE_MS);
+
+    // The pointer rests there while the keyboard goes through the others.
+    act(() => result.current.setFocusedFeature(1));
+    wait(FEATURE_SETTLE_MS);
+    expect(result.current.settledFeature).toBe(1);
+    act(() => result.current.setFocusedFeature(undefined));
+    act(() => result.current.setFocusedFeature(2));
+    wait(FEATURE_SETTLE_MS);
+    expect(result.current.settledFeature).toBe(2);
+
+    // Out of the cells, it leaves the one the pointer is still on.
+    act(() => result.current.setFocusedFeature(undefined));
+    wait(FEATURE_SETTLE_MS);
+    expect(result.current.settledFeature).toBe(0);
+  });
+
   it('lets the feature go at once for a new run', () => {
     const { result } = renderRuns('swap', false);
     const pointAtFeatureAndLeave = () => {

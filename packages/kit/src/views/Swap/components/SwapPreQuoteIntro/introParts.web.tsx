@@ -84,10 +84,30 @@ export function useIntroRuns(card: 'swap' | 'twap', playsFirst: boolean) {
   // first run that does not play counts as ended.
   const [endedRun, setEndedRun] = useState(autoPlay ? -1 : 0);
   const playing = !reduced && endedRun !== replay;
-  // Apart, so leaving a feature with one does not let go of the other's.
-  const [hoveredFeature, setHoveredFeature] = useState<number | undefined>();
-  const [focusedFeature, setFocusedFeature] = useState<number | undefined>();
-  const pointedFeature = hoveredFeature ?? focusedFeature;
+  // The pointer's and the keyboard's apart, so leaving a feature with one does
+  // not let go of the other's. Between two, the one that moved last counts.
+  const [{ hovered, focused, byKeyboard }, setPointed] = useState<{
+    hovered?: number;
+    focused?: number;
+    byKeyboard: boolean;
+  }>({ byKeyboard: false });
+  const pointedFeature = byKeyboard
+    ? (focused ?? hovered)
+    : (hovered ?? focused);
+  const setHoveredFeature = useCallback((index: number | undefined) => {
+    setPointed((previous) => ({
+      ...previous,
+      hovered: index,
+      byKeyboard: false,
+    }));
+  }, []);
+  const setFocusedFeature = useCallback((index: number | undefined) => {
+    setPointed((previous) => ({
+      ...previous,
+      focused: index,
+      byKeyboard: true,
+    }));
+  }, []);
   // The feature the demo is held at.
   const [settledFeature, setSettledFeature] = useState<number | undefined>();
   // A new run lets the feature go in the same update, so the stage goes straight
