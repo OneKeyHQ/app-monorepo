@@ -33,6 +33,7 @@ import {
   parseBorrowReservesPayload,
 } from '@onekeyhq/shared/src/utils/borrowMarketsResponse';
 import {
+  LRUCache,
   memoizee,
   shareAsyncRead,
 } from '@onekeyhq/shared/src/utils/cacheUtils';
@@ -54,12 +55,27 @@ import type {
   IEarnPageBannerListItem,
   ISupportedSymbol,
 } from '@onekeyhq/shared/types/earn';
+import { parseBorrowRewardsBatch } from '@onekeyhq/shared/types/earn/borrowRewardsBatch';
+import {
+  parseEarnCatalog,
+  parseEarnHoldings,
+} from '@onekeyhq/shared/types/earn/desktopCatalog';
+import type {
+  IEarnCatalog,
+  IEarnCatalogOffer,
+  IEarnHoldingResponse,
+} from '@onekeyhq/shared/types/earn/desktopCatalog';
 import { getEarnNetworkIds } from '@onekeyhq/shared/types/earn/earnProvider.constants';
 import { EARN_FUNDING_MAX_REPLACEMENTS } from '@onekeyhq/shared/types/earn/funding';
 import type {
   IEarnFundingChange,
   IEarnFundingReplaceTx,
 } from '@onekeyhq/shared/types/earn/funding';
+import { parseEarnLoanPairs } from '@onekeyhq/shared/types/earn/loanPairs';
+import type {
+  IEarnLoanPairs,
+  IEarnLoanPairsParams,
+} from '@onekeyhq/shared/types/earn/loanPairs';
 import type {
   IEarnEarningsRequest,
   IEarnEarningsResponse,
@@ -335,6 +351,41 @@ function normalizeEarnAddress(networkId: string, address: string) {
   return networkUtils.isEvmNetwork({ networkId })
     ? address.toLowerCase()
     : address;
+}
+
+function toEarnBatchAccounts(
+  resolved: { networkId: string; accountAddress: string }[],
+) {
+  const unique = new Map<string, { impl: string; accountAddress: string }>();
+  for (const account of resolved) {
+    const impl = networkUtils.getNetworkImpl({
+      networkId: account.networkId,
+    });
+    const accountAddress = normalizeEarnAddress(
+      account.networkId,
+      account.accountAddress,
+    );
+    unique.set(`${impl}:${accountAddress}`, { impl, accountAddress });
+  }
+  return [...unique.values()];
+}
+
+function catalogVaultKey(
+  endpoint: string,
+  route: {
+    provider: string;
+    networkId: string;
+    symbol: string;
+    vault?: string;
+  },
+) {
+  return stringUtils.stableStringify([
+    endpoint,
+    route.networkId,
+    route.provider.toLowerCase(),
+    route.symbol,
+    normalizeEarnAddress(route.networkId, route.vault ?? ''),
+  ]);
 }
 
 // Known fields only (the server rejects unknown ones), EVM addresses and the
@@ -1364,6 +1415,7 @@ class ServiceStaking extends ServiceBase {
       message,
       effectiveApy,
       validatorPublicKey,
+      fromDepositCatalog,
       expectedAccountAddress,
       ...rest
     } = params;
@@ -1389,7 +1441,14 @@ class ServiceStaking extends ServiceBase {
       providerName: provider,
     });
     const registeredProtocol = await this._getValidatedEarnProtocol(
-      { networkId, accountId, provider, symbol, vault: protocolVault },
+      {
+        networkId,
+        accountId,
+        provider,
+        symbol,
+        vault: protocolVault,
+        fromDepositCatalog,
+      },
       'deposit',
     );
 
@@ -1782,13 +1841,15 @@ class ServiceStaking extends ServiceBase {
       vault?: string;
       accountId?: string;
       indexedAccountId?: string;
+      fromDepositCatalog?: boolean;
     },
     intent: 'position' | 'deposit',
   ) {
-    if (
-      !earnUtils.shouldSendEarnProtocolVault({ providerName: params.provider })
-    )
-      return undefined;
+    const usesVault = earnUtils.shouldSendEarnProtocolVault({
+      providerName: params.provider,
+    });
+    const catalogDeposit = intent === 'deposit' && params.fromDepositCatalog;
+    if (!usesVault && !catalogDeposit) return undefined;
     const protocols = await this.getProtocolList({
       symbol: params.symbol,
       accountId: params.accountId,
@@ -1797,6 +1858,8 @@ class ServiceStaking extends ServiceBase {
       filterNetworkId: params.networkId,
       includeWithdrawOnly: true,
       skipStakingConfigFilter: intent === 'position',
+      // Registration can close between rendering, approval and stake construction.
+      ...(catalogDeposit && { skipCache: true, throwOnReadError: true }),
     });
     const protocol = earnUtils.findEarnProtocol({
       protocols,
@@ -1811,12 +1874,14 @@ class ServiceStaking extends ServiceBase {
     ) {
       throw new OneKeyLocalError('Earn protocol is unavailable');
     }
-    return protocol;
+    // A non-vault registration only verifies eligibility. Never adopt its vault.
+    return usesVault ? protocol : undefined;
   }
 
   /** Re-read authoritative approval metadata at the Earn signing boundary. */
   @backgroundMethod()
   async assertEarnApproval(params: {
+    fromDepositCatalog?: boolean;
     networkId: string;
     accountId: string;
     provider: string;
@@ -2061,6 +2126,33 @@ class ServiceStaking extends ServiceBase {
     return withCheckedEarnDetailFields(result as unknown as IStakeEarnDetail);
   }
 
+  // Only remember vault identities from server responses. An offer brought
+  // in by the UI cannot register a vault or authorize any transaction.
+  private readonly catalogVaults = new LRUCache<string, string>({
+    max: 512,
+    ttl: timerUtils.getTimeDurationMs({ minute: 5 }),
+  });
+
+  private rememberEarnCatalogOffers(
+    offers: readonly IEarnCatalogOffer[],
+    endpoint?: string,
+  ) {
+    if (!endpoint) return;
+    offers.forEach((offer) => {
+      if (offer.kind !== 'protocol' || !offer.vault) return;
+      const key = catalogVaultKey(endpoint, offer);
+      const canDeposit =
+        offer.disable === undefined
+          ? Boolean(offer.actionType)
+          : !offer.disable;
+      if (canDeposit && offer.actions.includes('deposit')) {
+        this.catalogVaults.set(key, offer.vault);
+      } else {
+        this.catalogVaults.delete(key);
+      }
+    });
+  }
+
   @backgroundMethod()
   async getManagePage(params: {
     networkId: string;
@@ -2071,13 +2163,19 @@ class ServiceStaking extends ServiceBase {
     publicKey?: string;
     accountId: string;
     shareInFlight?: boolean;
+    fromDepositCatalog?: boolean;
   }) {
-    const registeredProtocol = await this._getValidatedEarnProtocol(
-      params,
-      'position',
-    );
-    const protocolVault = registeredProtocol?.provider.vault ?? params.vault;
     const client = await this.getClient(EServiceEndpointEnum.Earn);
+    const endpoint = client.defaults?.baseURL;
+    const cachedVault =
+      params.fromDepositCatalog && params.vault && endpoint
+        ? this.catalogVaults.get(catalogVaultKey(endpoint, params))
+        : undefined;
+    const protocolVault =
+      cachedVault ??
+      (await this._getValidatedEarnProtocol(params, 'position'))?.provider
+        .vault ??
+      params.vault;
     const requestParams: {
       networkId: string;
       provider: string;
@@ -2322,6 +2420,7 @@ class ServiceStaking extends ServiceBase {
     includeWithdrawOnly?: boolean;
     requestId?: string;
     throwOnReadError?: boolean;
+    skipCache?: boolean;
   }) {
     const accountNetworkId = params.networkId ?? params.filterNetworkId;
     let accountAddress: string | undefined;
@@ -2344,12 +2443,12 @@ class ServiceStaking extends ServiceBase {
       requestId: params.requestId,
     });
     try {
-      if (controller) {
+      if (controller || params.skipCache) {
         allItems = await this._fetchProtocolList({
           symbol: params.symbol,
           type: params.type,
           accountAddress,
-          signal: controller.signal,
+          signal: controller?.signal,
         });
       } else {
         allItems = await this._getProtocolList({
@@ -3451,6 +3550,10 @@ class ServiceStaking extends ServiceBase {
   async clearAvailableAssetsCache() {
     void this._getAvailableAssets.clear();
     this.availableAssetsV2Reads.clear();
+    this.catalogReads.clear();
+    this.catalogVaults.clear();
+    this.holdingReads.clear();
+    this.borrowLoanPairReads.clear();
   }
 
   @backgroundMethod()
@@ -3527,6 +3630,91 @@ class ServiceStaking extends ServiceBase {
     string,
     ISharedAsyncRead<IEarnManagePageResponse>
   >();
+
+  private catalogReads = new Map<string, ISharedAsyncRead<IEarnCatalog>>();
+  private holdingReads = new Map<
+    string,
+    ISharedAsyncRead<IEarnHoldingResponse>
+  >();
+
+  @backgroundMethod()
+  async getEarnCatalog({
+    networkIds = [],
+    refresh,
+  }: { networkIds?: string[]; refresh?: boolean } = {}) {
+    const client = await this.getClient(EServiceEndpointEnum.Earn);
+    const networks = [...new Set(networkIds)].toSorted();
+    const key = await this.getSharedEarnReadKey(
+      client.defaults.baseURL,
+      networks,
+    );
+    if (refresh) this.catalogReads.delete(key);
+    return shareAsyncRead(
+      this.catalogReads,
+      key,
+      async () => {
+        const resp = await client.get<{ data: unknown }>(
+          '/earn/v1/earn-catalog',
+          {
+            params: networks.length ? { networkIds: networks } : undefined,
+            paramsSerializer: { indexes: null },
+          },
+        );
+        const data = parseEarnCatalog(resp.data.data);
+        this.rememberEarnCatalogOffers(
+          data.items.flatMap((item) => item.offers),
+          client.defaults?.baseURL,
+        );
+        return data;
+      },
+      () => 20_000,
+    );
+  }
+
+  @backgroundMethod()
+  async getHoldingEarn(params: {
+    accountId: string;
+    indexedAccountId?: string;
+    networkId: string;
+    refresh?: boolean;
+  }) {
+    const { accountId, indexedAccountId, networkId, refresh } = params;
+    const resolved = await this.getEarnAvailableAccountsParams({
+      accountId,
+      indexedAccountId,
+      networkId,
+      requireComplete: true,
+    });
+    const accounts = toEarnBatchAccounts(resolved);
+    if (!accounts.length) return { currency: '', items: [] };
+    // Splitting an account set would change the server's cross-chain yield threshold.
+    if (accounts.length > 50)
+      throw new OneKeyLocalError('Too many accounts for holding earn');
+    const client = await this.getClient(EServiceEndpointEnum.Earn);
+    const key = await this.getSharedEarnReadKey(client.defaults.baseURL, [
+      accountId,
+      indexedAccountId,
+      accounts,
+    ]);
+    if (refresh) this.holdingReads.delete(key);
+    return shareAsyncRead(
+      this.holdingReads,
+      key,
+      async () => {
+        const resp = await client.post<{ data: unknown }>(
+          '/earn/v1/holding-earn',
+          { accounts },
+        );
+        const data = parseEarnHoldings(resp.data.data);
+        this.rememberEarnCatalogOffers(
+          data.items.flatMap((item) => item.protocols),
+          client.defaults?.baseURL,
+        );
+        return data;
+      },
+      () => 20_000,
+    );
+  }
 
   private availableAssetsV2Reads = new Map<
     string,
@@ -5152,6 +5340,40 @@ class ServiceStaking extends ServiceBase {
     return response.data.data;
   }
 
+  private borrowLoanPairReads = new Map<
+    string,
+    ISharedAsyncRead<IEarnLoanPairs>
+  >();
+
+  @backgroundMethod()
+  async getBorrowLoanPairs({
+    refreshGeneration = 0,
+    ...params
+  }: IEarnLoanPairsParams & { refreshGeneration?: number }) {
+    const client = await this.getClient(EServiceEndpointEnum.Earn);
+    // The preview and the list both refresh. Deleting a shared entry here
+    // would cancel reuse between them, so scope each read to the same refresh.
+    const key = await this.getSharedEarnReadKey(client.defaults?.baseURL, [
+      refreshGeneration,
+      params,
+    ]);
+    return shareAsyncRead(
+      this.borrowLoanPairReads,
+      key,
+      async () => {
+        const response = await client.get<unknown>(
+          '/earn/v1/borrow/loan-pairs',
+          {
+            params,
+            paramsSerializer: { indexes: null },
+          },
+        );
+        return parseEarnLoanPairs(response.data);
+      },
+      () => EARN_DISPLAY_NAVIGATION_REUSE_MS,
+    );
+  }
+
   _getBorrowMarkets = memoizee(
     async () => {
       const client = await this.getClient(EServiceEndpointEnum.Earn);
@@ -5650,6 +5872,37 @@ class ServiceStaking extends ServiceBase {
     return loadBorrowActionServiceUtils()
       .then((utils) => utils.getBorrowEstimateFee(this, params))
       .then((fee) => (fee ? withParsedEarnSponsor(fee) : fee));
+  }
+
+  @backgroundMethod()
+  async getBorrowRewardsBatch({
+    accountId,
+    indexedAccountId,
+  }: {
+    accountId: string;
+    indexedAccountId?: string;
+  }) {
+    const resolved = await this.getEarnAvailableAccountsParams({
+      accountId,
+      indexedAccountId,
+      networkId: getNetworkIdsMap().onekeyall,
+      requireComplete: true,
+    });
+    const accounts = toEarnBatchAccounts(resolved);
+    if (!accounts.length) return { items: [], errors: [] };
+    const client = await this.getClient(EServiceEndpointEnum.Earn);
+    const batches = [];
+    for (let offset = 0; offset < accounts.length; offset += 200) {
+      const response = await client.post<{ data: unknown }>(
+        '/earn/v1/borrow/rewards/batch',
+        { accounts: accounts.slice(offset, offset + 200) },
+      );
+      batches.push(parseBorrowRewardsBatch(response.data.data));
+    }
+    return {
+      items: batches.flatMap((batch) => batch.items),
+      errors: batches.flatMap((batch) => batch.errors),
+    };
   }
 
   @backgroundMethod()

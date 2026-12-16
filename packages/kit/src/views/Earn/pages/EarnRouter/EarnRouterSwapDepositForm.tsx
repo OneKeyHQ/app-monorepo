@@ -138,6 +138,7 @@ import {
   reserveEarnFunding,
   useEarnFunding,
 } from './earnFundingRegistry';
+import { usePublishEarnOfferPreview } from './EarnOfferPreview';
 import {
   EARN_ROUTER_SWAP_IDLE,
   buildEarnSwapToken,
@@ -2470,9 +2471,15 @@ export function EarnRouterSwapDepositForm({
   // provider's rate. With nothing typed the rows keep their places with a
   // dash
   const stakingSummary = depositSummary.staking;
+  const activePreview =
+    isWide && !isDisabled && !depositSummary.isStakingFailed && isSummaryCurrent
+      ? stakingSummary
+      : undefined;
+  usePublishEarnOfferPreview(activePreview);
   const isPendle = summaryRequest?.kind === 'pendle';
   // The tokens a vault's rewards come in, a line each from the first frame
   const offerRewardTokens = useEarnRewardTokens({
+    preview: isWide ? (activePreview ?? null) : undefined,
     networkId,
     providerName: summaryRequest?.provider ?? '',
     symbol: summaryRequest?.kind === 'staking' ? summaryRequest.symbol : '',
