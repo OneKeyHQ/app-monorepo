@@ -92,7 +92,20 @@ archive under `apps/mobile/out-dir-bundle/dev-shell/local-cache`. The next launc
 checks its native shell key, build/signing inputs, size, and SHA-256 before trying
 remote resources. A valid hit skips CocoaPods, Xcode/Gradle, and packaging. Missing,
 modified, or obsolete archives follow the normal restore/build path. Explicit
-`--shell local` still requests a build; native build intermediates remain reusable.
+`--shell local` still requests a build.
+
+Local iOS Simulator builds use `~/Library/Caches/OneKey/ios-dev-shell` for
+Xcode caches. If the checkout is on a different volume from the home directory,
+the launcher creates a unique temporary directory under `DerivedData/` there
+so the asset compiler can write generated symbols. It removes that directory
+after packaging or on failure. Same-volume and CI builds keep `ios/outputs`.
+
+On Xcode 27 or later, local Simulator builds share the compiler cache at
+`CompilationCache.noindex` under that root across worktrees. Set
+`ONEKEY_IOS_CAS_DIR` to the same absolute directory in each checkout to
+store it on another volume. Use `ONEKEY_IOS_CAS_DIAGNOSTICS=1` to log cache
+hits and misses or `ONEKEY_IOS_CAS=0` to skip the launcher’s cache settings.
+The compiler cache is separate from the shell archive and survives `yarn clean`.
 
 WebEmbed checks `web-build` against its canonical build or verified restore receipt
 before downloading. Matching source inputs and output-tree digests skip both the
