@@ -18,7 +18,6 @@ import android.widget.RemoteViews;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.text.DateFormat;
 import java.text.NumberFormat;
 import java.text.SimpleDateFormat;
 import java.util.Arrays;
@@ -241,7 +240,7 @@ public class MarketWidgetProvider extends AppWidgetProvider {
                 lastRefreshAt = Math.max(lastRefreshAt, quote.fetchedAt);
                 boolean stale = MarketWidgetStore.failed(context, asset)
                     || System.currentTimeMillis() - quote.fetchedAt > STALE_AFTER_MS;
-                String date = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT, locale)
+                String date = cachedTimeFormat(locale, android.text.format.DateFormat.is24HourFormat(context))
                     .format(new Date("stock".equals(asset.kind) && quote.priceUpdatedAt > 0
                         ? quote.priceUpdatedAt : quote.fetchedAt));
                 if (stale) status = textContext.getString(R.string.market_widget_cached_at, date);
@@ -262,7 +261,9 @@ public class MarketWidgetProvider extends AppWidgetProvider {
         boolean showUpdated = !configuration.privacyMasked && lastRefreshAt > 0;
         views.setTextViewText(R.id.market_widget_updated, showUpdated
             ? refreshTimeFormat(context, locale, single, lastRefreshAt).format(new Date(lastRefreshAt)) : "");
-        views.setViewVisibility(R.id.market_widget_updated, showUpdated ? View.VISIBLE : View.GONE);
+        // On the single card the time also fills the header, so it stays in the layout when hidden.
+        views.setViewVisibility(R.id.market_widget_updated, showUpdated ? View.VISIBLE
+            : single ? View.INVISIBLE : View.GONE);
         views.setTextViewText(R.id.market_widget_status, status);
         views.setViewVisibility(R.id.market_widget_status, status.isEmpty() ? View.GONE : View.VISIBLE);
         AppWidgetManager manager = AppWidgetManager.getInstance(context);
@@ -283,19 +284,27 @@ public class MarketWidgetProvider extends AppWidgetProvider {
         return new SimpleDateFormat(android.text.format.DateFormat.getBestDateTimePattern(locale, skeleton), locale);
     }
 
+    // Full date and time for the cached-quote notice, in the locale's order with the device's
+    // 12/24-hour setting, like the header time.
+    static SimpleDateFormat cachedTimeFormat(Locale locale, boolean hour24) {
+        String skeleton = hour24 ? "yMdHm" : "yMdhm";
+        return new SimpleDateFormat(android.text.format.DateFormat.getBestDateTimePattern(locale, skeleton), locale);
+    }
+
     static float singleCardHeight(float width, float height) {
         return Math.min(height, width * 8f / 7f);
     }
 
     /**
      * The symbol's maximum width on a single card of the given width: what is left after the
-     * padding, the edit button and room for the daily change, which grows with the font scale.
+     * padding and room for the daily change, which grows with the font scale (edit sits in the header).
      * The floor grows with the font scale so the ticker keeps at least one character and the
      * ellipsis; the change then shrinks its text into the rest.
      */
     static float singleSymbolMaxWidth(float cardWidthDp, float fontScale) {
         float scale = Math.max(1f, fontScale);
-        float content = cardWidthDp - 32f - 28f - 4f;
+        // Card padding, then the change's 4dp margin and its minimum text room.
+        float content = cardWidthDp - 32f - 4f;
         return Math.max(Math.max(28f, 16f * scale), Math.min(68f, content - 40f * scale));
     }
 
