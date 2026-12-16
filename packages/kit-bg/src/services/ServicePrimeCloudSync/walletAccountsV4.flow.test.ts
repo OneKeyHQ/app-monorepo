@@ -783,8 +783,8 @@ describe('wallet-accounts-v4 integration', () => {
     });
 
     expect(
-      fakeService.syncManagers.account.buildWalletAccountsV4SyncItemForWallet,
-    ).not.toHaveBeenCalled();
+      fakeService.syncManagers.account.isEligibleWalletForV4Sync,
+    ).toHaveBeenCalledTimes(1);
     expect(cleanupSpy).toHaveBeenCalledTimes(1);
   });
 });

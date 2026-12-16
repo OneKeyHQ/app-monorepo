@@ -4187,10 +4187,12 @@ class ServicePrimeCloudSync extends ServiceBase {
   private async backfillHardwareAccountSnapshots({
     syncCredential,
     isCurrent,
+    withWriteLock,
   }: {
     syncCredential: ICloudSyncCredential;
     isCurrent: () => boolean;
     onlyMissingQrWallets?: boolean;
+    withWriteLock?: <T>(fn: () => Promise<T>) => Promise<T>;
   }) {
     // Ensure every locally present HD / HW / QR wallet has a deterministic
     // wallet-accounts-v4 aggregate item in the local sync pool so:
@@ -4209,6 +4211,7 @@ class ServicePrimeCloudSync extends ServiceBase {
       await this.cleanupLegacyScatteredLocalPoolItems({
         syncCredential,
         isCurrent,
+        withWriteLock,
       });
       return;
     }
@@ -4338,14 +4341,6 @@ class ServicePrimeCloudSync extends ServiceBase {
       for (const wallet of walletsMissingV4) {
         if (!isCurrent()) return;
         const keyInfo = getWalletAccountsV4KeyInfoForWallet(wallet);
-        if (
-          !(await this.syncManagers.account.isEligibleWalletForV4Sync(
-            wallet,
-            byDevice,
-          ))
-        ) {
-          continue;
-        }
         const v4Item =
           await this.syncManagers.account.buildWalletAccountsV4SyncItemForWallet(
             {
@@ -4369,7 +4364,13 @@ class ServicePrimeCloudSync extends ServiceBase {
           );
         if (v4Item) {
           items.push(v4Item);
-        } else if (keyInfo) {
+        } else if (
+          keyInfo &&
+          (await this.syncManagers.account.isEligibleWalletForV4Sync(
+            wallet,
+            byDevice,
+          ))
+        ) {
           failedV4WalletMatchKeys.add(keyInfo.walletMatchKey);
         }
       }
@@ -4385,12 +4386,18 @@ class ServicePrimeCloudSync extends ServiceBase {
     }
 
     if (items.length && isCurrent()) {
-      await this.writeCloudSyncPoolInBatches({
-        items,
-        skipUpdate: true,
-        skipUploadToServer: true,
-        isCurrent,
-      });
+      const writeItems = () =>
+        this.writeCloudSyncPoolInBatches({
+          items,
+          skipUpdate: true,
+          skipUploadToServer: true,
+          isCurrent,
+        });
+      if (withWriteLock) {
+        await withWriteLock(writeItems);
+      } else {
+        await writeItems();
+      }
     }
 
     if (!isCurrent()) return;
@@ -4403,6 +4410,7 @@ class ServicePrimeCloudSync extends ServiceBase {
       await this.cleanupLegacyScatteredLocalPoolItems({
         syncCredential,
         isCurrent,
+        withWriteLock,
       });
     }
   }
@@ -4410,9 +4418,11 @@ class ServicePrimeCloudSync extends ServiceBase {
   private async cleanupLegacyScatteredLocalPoolItems({
     syncCredential,
     isCurrent,
+    withWriteLock,
   }: {
     syncCredential: ICloudSyncCredential;
     isCurrent: () => boolean;
+    withWriteLock?: <T>(fn: () => Promise<T>) => Promise<T>;
   }) {
     const db = this.backgroundApi?.localDb ?? localDb;
     if (typeof db.removeCloudSyncPoolItems !== 'function') return;
@@ -4457,9 +4467,15 @@ class ServicePrimeCloudSync extends ServiceBase {
       }
     }
     if (!obsoleteKeys.length || !isCurrent()) return;
-    await db
-      .removeCloudSyncPoolItems({ keys: obsoleteKeys })
-      .catch((error) => errorUtils.autoPrintErrorIgnore(error));
+    const removeObsolete = () =>
+      db
+        .removeCloudSyncPoolItems({ keys: obsoleteKeys })
+        .catch((error) => errorUtils.autoPrintErrorIgnore(error));
+    if (withWriteLock) {
+      await withWriteLock(removeObsolete);
+    } else {
+      await removeObsolete();
+    }
   }
 
   /**
@@ -5860,16 +5876,18 @@ class ServicePrimeCloudSync extends ServiceBase {
       }
       // TODO remove pwdHash not matched items
       if (credential && isCurrent()) {
-        await this.backgroundApi.serviceKeylessCloudSync.runWithCloudSyncKeyLock(
-          async () => {
-            if (!isCurrent()) return;
-            await this.assertSyncCredentialUnchanged(credential);
-            await this.backfillHardwareAccountSnapshots({
-              syncCredential: credential,
-              isCurrent,
-            });
-          },
-        );
+        await this.backfillHardwareAccountSnapshots({
+          syncCredential: credential,
+          isCurrent,
+          withWriteLock: (fn) =>
+            this.backgroundApi.serviceKeylessCloudSync.runWithCloudSyncKeyLock(
+              async () => {
+                if (!isCurrent()) return undefined as never;
+                await this.assertSyncCredentialUnchanged(credential);
+                return fn();
+              },
+            ),
+        });
         if (!isCurrent()) return false;
         const refreshed = await this.getAllLocalSyncItems();
         localItems = pwdHash

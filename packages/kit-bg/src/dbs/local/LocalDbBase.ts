@@ -5217,15 +5217,24 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
       }
     }
 
-    if (
-      syncItemsInfo &&
-      (syncItemsInfo.newSyncItems.length > 1 ||
-        syncItemsInfo.existingSyncItems.length > 1)
-    ) {
-      const syncCredential = await syncManager
-        .getSyncCredential()
-        .catch(() => undefined);
-      if (syncItemsInfo.newSyncItems.length > 1) {
+    const hasMultiV4New =
+      Boolean(syncItemsInfo) &&
+      syncItemsInfo.newSyncItems.length > 1 &&
+      syncItemsInfo.newSyncItems.some((item) =>
+        isWalletAccountsV4SyncItem(item),
+      );
+    const hasMultiV4Existing =
+      Boolean(syncItemsInfo) &&
+      syncItemsInfo.existingSyncItems.length > 1 &&
+      syncItemsInfo.existingSyncItems.some((item) =>
+        isWalletAccountsV4SyncItem(item),
+      );
+    if (syncItemsInfo && (hasMultiV4New || hasMultiV4Existing)) {
+      const syncCredential =
+        typeof syncManager.getSyncCredential === 'function'
+          ? await syncManager.getSyncCredential().catch(() => undefined)
+          : undefined;
+      if (hasMultiV4New) {
         syncItemsInfo.newSyncItems = await coalesceWalletAccountsV4Items({
           items: syncItemsInfo.newSyncItems,
           syncCredential,
@@ -5234,7 +5243,7 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
             cloudSyncItemBuilder.buildSyncItemFromRawDataJson(p),
         });
       }
-      if (syncItemsInfo.existingSyncItems.length > 1) {
+      if (hasMultiV4Existing) {
         syncItemsInfo.existingSyncItems = await coalesceWalletAccountsV4Items({
           items: syncItemsInfo.existingSyncItems,
           syncCredential,
