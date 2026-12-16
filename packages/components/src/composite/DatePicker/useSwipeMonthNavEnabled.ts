@@ -2,8 +2,6 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { useMedia } from '../../hooks';
 
-export { SWIPE_PAGER_OFFSETS } from './utils';
-
 /**
  * Rehookify calendar slot indexes produced by SWIPE_PAGER_OFFSETS.
  * Keep in sync with SWIPE_PAGER_OFFSETS in ./utils.
