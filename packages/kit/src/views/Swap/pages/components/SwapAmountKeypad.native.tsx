@@ -9,6 +9,7 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
   Easing,
   useAnimatedStyle,
@@ -51,6 +52,11 @@ const QUICK_STAGES = [25, 50, 75, 100] as const;
 // whatever page or sheet it serves
 const WINDOW_BOTTOM_INSET = initialWindowMetrics?.insets.bottom ?? 0;
 const NO_WINDOW_OFFSET = { x: 0, y: 0 };
+// Android mounts the overlay outside the app's root view, where no gesture
+// handler root reaches: the keys' tap gestures (react-native-gesture-handler)
+// then never fire, so the panel brings its own root there (as the native
+// Dialog does). Sized to the panel, so it takes no touches beside it.
+const GESTURE_ROOT_FIT_STYLE = { flexGrow: 0, flexShrink: 1 } as const;
 
 const styles = StyleSheet.create({
   panel: {
@@ -86,6 +92,15 @@ function useIpadShortcutBarCover() {
     return () => subscriptions.forEach((subscription) => subscription.remove());
   }, []);
   return cover;
+}
+
+function KeypadGestureRoot({ children }: { children: ReactNode }) {
+  if (!platformEnv.isNativeAndroid) return children;
+  return (
+    <GestureHandlerRootView style={GESTURE_ROOT_FIT_STYLE}>
+      {children}
+    </GestureHandlerRootView>
+  );
 }
 
 type ISwapAmountKeypadPanelProps = Omit<ISwapAmountKeypadProps, 'token'> & {
@@ -171,40 +186,42 @@ function SwapAmountKeypadPanel({
             panelStyle,
           ]}
         >
-          <YStack bg="$bgApp" pb={bottomInset}>
-            {/* The quick amounts stay while the page's button is in view
+          <KeypadGestureRoot>
+            <YStack bg="$bgApp" pb={bottomInset}>
+              {/* The quick amounts stay while the page's button is in view
                 above the keys, and give way to a copy of it where the keys
                 would cover it */}
-            <AmountKeypadPanel
-              compact
-              showAction={Boolean(slotAction)}
-              action={<YStack px="$5">{slotAction}</YStack>}
-              shortcuts={QUICK_STAGES.map((stage) => (
-                <AmountKeypadShortcut
-                  key={stage}
-                  compact
-                  testID={SwapTestIDs.amountShortcut(stage)}
-                  disabled={stagesDisabled}
-                  onPress={() => onSelectStage?.(stage)}
-                >
-                  {`${stage}%`}
-                </AmountKeypadShortcut>
-              ))}
-            >
-              <AmountKeypad
-                testID={SwapTestIDs.amountKeypad}
-                size={rowHeight}
-                value={value}
-                onChange={onChange}
-                maxDecimals={maxDecimals}
-                onReject={onReject}
-                disabled={disabled}
-                accessibilityAnnouncement={`${value || '0'} ${
-                  tokenSymbol ?? ''
-                }`}
-              />
-            </AmountKeypadPanel>
-          </YStack>
+              <AmountKeypadPanel
+                compact
+                showAction={Boolean(slotAction)}
+                action={<YStack px="$5">{slotAction}</YStack>}
+                shortcuts={QUICK_STAGES.map((stage) => (
+                  <AmountKeypadShortcut
+                    key={stage}
+                    compact
+                    testID={SwapTestIDs.amountShortcut(stage)}
+                    disabled={stagesDisabled}
+                    onPress={() => onSelectStage?.(stage)}
+                  >
+                    {`${stage}%`}
+                  </AmountKeypadShortcut>
+                ))}
+              >
+                <AmountKeypad
+                  testID={SwapTestIDs.amountKeypad}
+                  size={rowHeight}
+                  value={value}
+                  onChange={onChange}
+                  maxDecimals={maxDecimals}
+                  onReject={onReject}
+                  disabled={disabled}
+                  accessibilityAnnouncement={`${value || '0'} ${
+                    tokenSymbol ?? ''
+                  }`}
+                />
+              </AmountKeypadPanel>
+            </YStack>
+          </KeypadGestureRoot>
         </Animated.View>
       </View>
     </OverlayView>
