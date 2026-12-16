@@ -306,6 +306,12 @@ function createSubmittedFactReporter({
   };
 }
 
+export type IServerDepositReceipt = {
+  status: 'submitted' | 'success';
+  networkId: string;
+  txId?: string;
+};
+
 /**
  * Server-executed order (OK-61790, Unitas): the stake / unstake response
  * carries `tx: null` and an orderId. The order stays tracked server side when
@@ -313,7 +319,7 @@ function createSubmittedFactReporter({
  */
 const handleServerExecutedOrder = async ({
   orderId,
-  useServerOrderReceipt = false,
+  depositReceipt,
   networkId,
   accountId,
   intl,
@@ -325,7 +331,7 @@ const handleServerExecutedOrder = async ({
   vault,
 }: {
   orderId: string;
-  useServerOrderReceipt?: boolean;
+  depositReceipt?: 'earn' | 'dialog';
   networkId: string;
   accountId: string;
   intl: IntlShape;
@@ -333,7 +339,10 @@ const handleServerExecutedOrder = async ({
   vault?: string;
   isCurrent?: () => boolean;
   isResultCurrent?: () => boolean;
-  onSuccess?: (data: ISendTxOnSuccessData[], receiptShown: boolean) => void;
+  onSuccess?: (
+    data: ISendTxOnSuccessData[],
+    receipt?: IServerDepositReceipt,
+  ) => void;
   onFail?: IModalSendParamList['SendConfirm']['onFail'];
 }) => {
   const trackDetachedOrder = () => {
@@ -356,13 +365,25 @@ const handleServerExecutedOrder = async ({
     trackDetachedOrder();
     return false;
   }
-  const order = await showServerExecutedOrderDialog(
-    { orderId, networkId, accountId },
-    { hideOrderId: useServerOrderReceipt },
-  );
+  const scope = { orderId, networkId, accountId };
+  const depositScope =
+    depositReceipt === 'earn' ? { provider, vault } : undefined;
+  const order = depositReceipt
+    ? await showServerExecutedOrderDialog(scope, {
+        hideOrderId: true,
+        depositScope,
+      })
+    : await showServerExecutedOrderDialog(scope);
   const isResultStillCurrent = isResultCurrent ?? isCurrent;
   if (isResultStillCurrent && !isResultStillCurrent()) {
-    trackDetachedOrder();
+    // The deposit dialog's broadcast wait already refreshes its original owner.
+    if (
+      !depositScope ||
+      !order?.txId ||
+      order.status === 'success' ||
+      order.status === 'failed'
+    )
+      trackDetachedOrder();
     return false;
   }
   if (order?.status === 'failed') {
@@ -378,9 +399,15 @@ const handleServerExecutedOrder = async ({
   // even before it has a hash (the dialog can close before the first poll):
   // the form resets while the order is followed in the background (STK-04)
   if (order?.status !== 'success' && !order?.txId) trackDetachedOrder();
-  await Promise.resolve(
-    onSuccess?.([], useServerOrderReceipt && order?.status === 'success'),
-  );
+  const receipt: IServerDepositReceipt | undefined =
+    depositScope && (order?.status === 'success' || order?.txId)
+      ? {
+          status: order.status === 'success' ? 'success' : 'submitted',
+          networkId,
+          txId: order.txId,
+        }
+      : undefined;
+  await Promise.resolve(onSuccess?.([], receipt));
   return true;
 };
 
@@ -576,7 +603,7 @@ export function useUniversalStake({
       inputToken,
       postWrapApproveSpenderAddress,
       stakingInfo,
-      useServerOrderReceipt,
+      depositReceipt,
       onSubmitted,
       onSuccess,
       onFail,
@@ -633,11 +660,11 @@ export function useUniversalStake({
       inputToken?: IToken;
       postWrapApproveSpenderAddress?: string;
       stakingInfo?: IStakingInfo;
-      useServerOrderReceipt?: boolean;
+      depositReceipt?: 'earn' | 'dialog';
       onSubmitted?: (txid: string) => void | Promise<void>;
       onSuccess?: (
         data: ISendTxOnSuccessData[],
-        receipt?: { serverReceiptShown: true },
+        receipt?: IServerDepositReceipt,
       ) => void;
       onFail?: IModalSendParamList['SendConfirm']['onFail'];
       isActionCurrent?: () => boolean;
@@ -697,17 +724,15 @@ export function useUniversalStake({
       const reportSubmitted = (txid: string) => submittedFacts.report(txid);
       const notifyStakeSuccess = async (
         data: ISendTxOnSuccessData[],
-        serverReceiptShown = false,
+        receipt?: IServerDepositReceipt,
       ) => {
         if (
           (fundingGuard && !(await submittedFacts.wait(data, true))) ||
           !isResultOwnerCurrent()
         )
           return;
-        if (serverReceiptShown) {
-          await Promise.resolve(
-            onSuccess?.(data, { serverReceiptShown: true }),
-          );
+        if (receipt) {
+          await Promise.resolve(onSuccess?.(data, receipt));
         } else {
           await Promise.resolve(onSuccess?.(data));
         }
@@ -1650,7 +1675,7 @@ export function useUniversalStake({
           if (typeof prepared.serverOrderId === 'string') {
             serverStakeResult = await handleServerExecutedOrder({
               orderId: prepared.serverOrderId,
-              useServerOrderReceipt,
+              depositReceipt,
               networkId,
               accountId,
               provider,
@@ -1658,9 +1683,9 @@ export function useUniversalStake({
               intl,
               isCurrent: () => isOperationCurrent(),
               isResultCurrent: () => isResultOwnerCurrent(),
-              onSuccess: async (data, receiptShown) => {
+              onSuccess: async (data, receipt) => {
                 if (isResultOwnerCurrent()) {
-                  await notifyStakeSuccess(data, receiptShown);
+                  await notifyStakeSuccess(data, receipt);
                 }
               },
               onFail,

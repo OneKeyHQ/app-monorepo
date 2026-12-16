@@ -731,9 +731,9 @@ const ManagePositionPage = () => {
   const wasWideBeforeDoneRef = useRef(false);
   const showDepositDone = useCallback(
     (info: IEarnDepositDoneInfo, isReceiptCurrent: () => boolean) => {
-      // The provider already showed the final receipt. Finish in place for
-      // the guide, or close the deposit window as its Done button would.
-      if (info.serverReceiptShown) {
+      // Done on the broadcast dialog already acknowledged submission.
+      // Settled deposits use this window's detailed receipt and portfolio link.
+      if (info.serverReceipt?.status === 'submitted') {
         if (!isGuideWindow && isReceiptCurrent()) navigation.pop();
         return;
       }
@@ -787,7 +787,7 @@ const ManagePositionPage = () => {
       showDepositDone(
         {
           amount,
-          serverReceiptShown: info?.serverReceiptShown,
+          serverReceipt: info?.serverReceipt,
           symbol: info?.symbol || symbol,
           target: positionOffer
             ? getOfferTarget(positionOffer)

@@ -53,7 +53,7 @@ const mockShowOrder = jest.fn<
       }
     | undefined
   >,
-  [unknown]
+  [unknown, unknown?]
 >();
 const mockBuildInternal = jest.fn<Promise<unknown>, unknown[]>();
 const mockRiskAccepted = jest.fn(async () => true);
@@ -92,7 +92,8 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   },
 }));
 jest.mock('../components/ServerExecutedOrderDialog', () => ({
-  showServerExecutedOrderDialog: (scope: unknown) => mockShowOrder(scope),
+  showServerExecutedOrderDialog: (...args: [unknown, unknown?]) =>
+    mockShowOrder(...args),
 }));
 jest.mock('../components/ClaimConversionDialog', () => ({
   runClaimConversion: (...params: [unknown]) => mockConversion(...params),
@@ -209,29 +210,40 @@ it.each([
 );
 
 it.each([
-  { status: 'success' as const, shown: true },
-  { status: 'pending' as const, shown: false },
-  { status: 'failed' as const, shown: false },
-])(
-  'only reports a completed deposit receipt after success ($status)',
-  async ({ status, shown }) => {
-    mockShowOrder.mockResolvedValueOnce({ status });
+  { status: 'success', txId: '0xdeposit' },
+  { status: 'pending', txId: '0xdeposit' },
+  { status: 'created', txId: '0xdeposit' },
+  { status: 'pending', txId: undefined },
+  { status: 'failed', txId: undefined },
+] as const)(
+  'distinguishes settled and dismissed deposits ($status / $txId)',
+  async ({ status, txId }) => {
+    mockShowOrder.mockResolvedValueOnce({ status, txId });
     mockBuildStake.mockResolvedValue({ tx: null, orderId: 'order-a' });
     const onSuccess = jest.fn();
     const onFail = jest.fn();
     const { result } = renderHook(() => useUniversalStake(account));
     const started = await result.current({
       ...stake,
-      useServerOrderReceipt: true,
+      depositReceipt: 'earn',
       onSuccess,
       onFail,
     });
+    expect(mockShowOrder).toHaveBeenCalledWith(
+      { ...account, orderId: 'order-a' },
+      { hideOrderId: true, depositScope: expectedTracking.refreshScope },
+    );
     expect(started).toBe(status !== 'failed');
     if (status === 'failed') {
       expect(onFail).toHaveBeenCalledTimes(1);
       expect(onSuccess).not.toHaveBeenCalled();
-    } else if (shown) {
-      expect(onSuccess).toHaveBeenCalledWith([], { serverReceiptShown: true });
+    } else if (txId) {
+      expect(onSuccess).toHaveBeenCalledWith([], {
+        status: status === 'success' ? 'success' : 'submitted',
+        networkId: account.networkId,
+        txId,
+      });
+      expect(mockWaitForOrder).not.toHaveBeenCalled();
     } else {
       expect(onSuccess).toHaveBeenCalledWith([]);
       expect(mockWaitForOrder).toHaveBeenCalledWith(expectedTracking);
@@ -272,6 +284,28 @@ it('tracks a server stake if the account changes while its dialog is open', asyn
   pendingDialog.resolve(undefined);
   await expect(operation).resolves.toBe(false);
   expect(mockWaitForOrder).toHaveBeenCalledWith(expectedTracking);
+  expect(onSuccess).not.toHaveBeenCalled();
+});
+
+it('keeps a dismissed broadcast on the original deposit poll after switching accounts', async () => {
+  const pending = deferred<{ status: 'pending'; txId: string }>();
+  mockBuildStake.mockResolvedValue({ tx: null, orderId: 'order-a' });
+  mockShowOrder.mockReturnValueOnce(pending.promise);
+  const onSuccess = jest.fn();
+  const { result, rerender } = renderHook(
+    ({ accountId }) => useUniversalStake({ ...account, accountId }),
+    { initialProps: { accountId: account.accountId } },
+  );
+  const operation = result.current({
+    ...stake,
+    depositReceipt: 'earn',
+    onSuccess,
+  });
+  await waitFor(() => expect(mockShowOrder).toHaveBeenCalledTimes(1));
+  rerender({ accountId: 'account-b' });
+  pending.resolve({ status: 'pending', txId: '0xdeposit' });
+  await expect(operation).resolves.toBe(false);
+  expect(mockWaitForOrder).not.toHaveBeenCalled();
   expect(onSuccess).not.toHaveBeenCalled();
 });
 

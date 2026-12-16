@@ -129,6 +129,66 @@ it('omits the order number from a deposit receipt and still tracks the order', a
   await expect(closed).resolves.toMatchObject({ status: 'success' });
 });
 
+const depositScope = { provider: 'unitas', vault: 'vault-a' };
+it.each([true, false])(
+  'hands off success without showing another receipt (early broadcast %s)',
+  async (early) => {
+    const final = Promise.withResolvers<IEarnServerOrderWaitResult>();
+    if (early)
+      mockWait.mockResolvedValueOnce({ status: 'submitted', order: submitted });
+    mockWait.mockReturnValueOnce(final.promise);
+    const closed = showServerExecutedOrderDialog(scope, {
+      depositScope,
+      hideOrderId: true,
+    });
+    await act(async () =>
+      final.resolve({
+        status: 'success',
+        order: {
+          ...submitted,
+          status: 'success',
+          txId: early ? undefined : submitted.txId,
+        },
+      }),
+    );
+    expect(screen.queryByText('Done')).toBeNull();
+    await expect(closed).resolves.toMatchObject({
+      status: 'success',
+      txId: submitted.txId,
+    });
+    expect(mockWait).toHaveBeenCalledTimes(early ? 2 : 1);
+  },
+);
+
+it.each(['success', 'failed'] as const)(
+  'continues tracking a broadcast after Done without reopening on %s',
+  async (status) => {
+    const final = Promise.withResolvers<IEarnServerOrderWaitResult>();
+    mockWait
+      .mockResolvedValueOnce({ status: 'submitted', order: submitted })
+      .mockReturnValueOnce(final.promise);
+    const closed = showServerExecutedOrderDialog(scope, {
+      depositScope,
+      hideOrderId: true,
+    });
+    await act(async () => Promise.resolve());
+    expect(mockWait).toHaveBeenLastCalledWith(
+      expect.objectContaining({ ...scope, refreshScope: depositScope }),
+    );
+    fireEvent.click(screen.getByText('Done'));
+    await expect(closed).resolves.toMatchObject({
+      status: 'pending',
+      txId: submitted.txId,
+    });
+    await act(async () =>
+      final.resolve({ status, order: { ...submitted, status } }),
+    );
+    expect(mockShow).toHaveBeenCalledTimes(1);
+    expect(mockWait).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText('Done')).toBeNull();
+  },
+);
+
 it.each([{ orderId: 'different-order' }, { networkId: 'evm--1' }])(
   'ignores a receipt outside the requested scope (%o)',
   async (change) => {

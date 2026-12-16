@@ -93,12 +93,15 @@ import type { IManagePositionFooterAction } from './ManagePositionContent';
 import type { IManagePageV2ReceiveInputConfig } from '../../../components/ManagePageV2ReceiveInput';
 import type { IEarnOutcome } from '../../../components/UniversalStake/EarnFormSummary';
 import type { IUniversalWithdrawWorkflowHandoff } from '../../../earnWithdrawTask/types';
-import type { IUniversalWithdrawResult } from '../../../hooks/useUniversalHooks';
+import type {
+  IServerDepositReceipt,
+  IUniversalWithdrawResult,
+} from '../../../hooks/useUniversalHooks';
 
 // What a withdrawal took, for whoever opened the form
 export type IWithdrawSuccessInfo = {
   amount?: string;
-  serverReceiptShown?: boolean;
+  serverReceipt?: IServerDepositReceipt;
   receiptOutcome?: IEarnOutcome;
   // The token, for a deposit's done view
   symbol?: string;

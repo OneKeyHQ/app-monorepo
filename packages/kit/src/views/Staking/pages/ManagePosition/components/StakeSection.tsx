@@ -180,6 +180,7 @@ const StakeSectionContent = ({
   protocolInfo,
   isDisabled,
   onSuccess,
+  hasDepositReceipt,
   onTaskRecoveryComplete,
   onLegacyApprovalCleared,
   isLegacyApprovalBlocked,
@@ -216,6 +217,7 @@ const StakeSectionContent = ({
   protocolInfo?: IProtocolInfo;
   isDisabled?: boolean;
   onSuccess?: (info?: IWithdrawSuccessInfo) => void;
+  hasDepositReceipt?: boolean;
   onTaskRecoveryComplete?: () => void;
   onLegacyApprovalCleared?: () => void;
   isLegacyApprovalBlocked?: boolean;
@@ -2054,9 +2056,13 @@ const StakeSectionContent = ({
 
       let submittedOutcome = receiptOutcome;
       try {
+        const desktopReceipt = hasDepositReceipt ? 'earn' : 'dialog';
         const started = await handleStake({
           isActionCurrent: isCurrentPaymentAction,
-          useServerOrderReceipt: protocolExecutesStake && isEarnDesktopDesign,
+          depositReceipt:
+            protocolExecutesStake && isEarnDesktopDesign
+              ? desktopReceipt
+              : undefined,
           amount,
           approveType,
           permitSignature,
@@ -2172,7 +2178,7 @@ const StakeSectionContent = ({
           onSuccess: (_data, receipt) => {
             if (!(isSendCurrent?.() ?? true)) return;
             onSuccess?.({
-              serverReceiptShown: receipt?.serverReceiptShown,
+              serverReceipt: receipt,
               amount,
               receiptOutcome: submittedOutcome,
               symbol: token?.symbol,
@@ -2222,6 +2228,7 @@ const StakeSectionContent = ({
       trackSubmittedTransaction,
       prepareFundingContinuation,
       isEarnDesktopDesign,
+      hasDepositReceipt,
       protocolExecutesStake,
     ],
   );

@@ -4,10 +4,15 @@ import type { ReactNode } from 'react';
 
 import { fireEvent, render, screen, within } from '@testing-library/react';
 
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { EarnDepositDone } from './EarnDepositDone';
 
+const mockExplorer = jest.fn<void, [unknown]>();
+jest.mock('@onekeyhq/kit/src/utils/explorerUtils', () => ({
+  openTransactionDetailsUrl: (args: unknown) => mockExplorer(args),
+}));
 let mockIsDesktopDesign = true;
 
 jest.mock('react-intl', () => ({
@@ -40,6 +45,17 @@ jest.mock('@onekeyhq/components', () => {
     </div>
   );
   return {
+    Button: ({
+      children,
+      onPress,
+    }: {
+      children: ReactNode;
+      onPress: () => void;
+    }) => (
+      <button type="button" onClick={onPress}>
+        {children}
+      </button>
+    ),
     XStack: Box,
     YStack: Box,
     SizableText: Box,
@@ -100,11 +116,55 @@ beforeEach(() => {
   platformEnv.isNative = false;
 });
 
+it('shows one successful Unitas deposit with its details, explorer and portfolio actions', () => {
+  const portfolio = jest.fn();
+  const done = jest.fn();
+  render(
+    <EarnDepositDone
+      info={{
+        ...info,
+        target: 'Unitas',
+        serverReceipt: {
+          status: 'success',
+          networkId: 'evm--1',
+          txId: '0xdeposit',
+        },
+      }}
+      onPortfolio={portfolio}
+      onDone={done}
+    />,
+  );
+  expect(
+    screen.getByText(ETranslations.swap_review_transaction_succeeded),
+  ).toBeTruthy();
+  expect(
+    screen.queryByText(ETranslations.feedback_transaction_submitted),
+  ).toBeNull();
+  expect(
+    screen.getByRole('group', { name: '1.9727 USDC to Unitas' }),
+  ).toBeTruthy();
+  fireEvent.click(
+    screen.getByText(ETranslations.swap_history_detail_view_in_browser),
+  );
+  expect(mockExplorer).toHaveBeenCalledWith({
+    networkId: 'evm--1',
+    txid: '0xdeposit',
+    openInExternal: true,
+  });
+  fireEvent.click(screen.getByText('portfolio'));
+  fireEvent.click(screen.getByText('done'));
+  expect(portfolio).toHaveBeenCalledTimes(1);
+  expect(done).toHaveBeenCalledTimes(1);
+});
+
 it('shows the desktop receipt and retains the supplied outcome and actions', () => {
   mockIsDesktopDesign = true;
   const portfolio = jest.fn();
   const done = jest.fn();
   render(<EarnDepositDone info={info} onPortfolio={portfolio} onDone={done} />);
+  expect(
+    screen.getByText(ETranslations.feedback_transaction_submitted),
+  ).toBeTruthy();
   const row = screen.getByRole('group', {
     name: '1.9727 USDC to Morpho Pangolins USDC',
   });
