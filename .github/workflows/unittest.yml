@@ -31,7 +31,7 @@ on:
 # Cancel a currently running workflow from the same PR/branch/tag
 # when a new workflow is triggered
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ inputs.max_workers || 'default' }}-${{ inputs.collect_coverage == true && 'cov' || 'nocov' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ inputs.max_workers || 'default' }}-${{ (github.event_name == 'schedule' || inputs.collect_coverage == true) && 'cov' || 'nocov' }}
   cancel-in-progress: true
 
 env:
@@ -266,3 +266,4 @@ jobs:
     uses: ./.github/workflows/ci-failure-issue.yml
     with:
       check: unittest
+      jest_shard_total: ${{ (github.event_name == 'schedule' || inputs.collect_coverage == true) && '6' || '3' }}
