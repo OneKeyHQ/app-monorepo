@@ -42,21 +42,18 @@ export function useIsMarketDetailAboveTabBar() {
   return isListShown && !isListPageOpen;
 }
 
-export type IMarketSideListContext = {
-  // Opens a banner page over the list, and closes the detail beside it.
-  openListPage: (params: IMarketListPageParams) => void;
-};
-
-// Set inside the list page beside a detail.
+// Set inside the list page beside a detail: opens a banner page over the list,
+// and closes the detail beside it.
 export const MarketSideListContext = createContext<
-  IMarketSideListContext | undefined
+  ((params: IMarketListPageParams) => void) | undefined
 >(undefined);
 
-export const useMarketSideList = () => useContext(MarketSideListContext);
+export const useMarketSideListPageOpener = () =>
+  useContext(MarketSideListContext);
 
 // Opening a token in the list beside a detail replaces that detail instead of
 // stacking another one.
 export function useMarketSideListOptions<T extends object>(options?: T) {
-  const isInSideList = Boolean(useMarketSideList());
+  const isInSideList = Boolean(useMarketSideListPageOpener());
   return isInSideList ? { ...options, replaceCurrentDetail: true } : options;
 }

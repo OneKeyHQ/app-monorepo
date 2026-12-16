@@ -198,6 +198,7 @@ jest.mock('@onekeyhq/components', () => {
       right: 0,
     }),
     useShare: () => ({ shareText: mockShareText }),
+    useTabContainerWidth: () => mockContainerWidth ?? mockWidth,
   };
 });
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
@@ -232,9 +233,6 @@ jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useNetworkLogoUri', () => ({
   useNetworkLogoUri: () => undefined,
-}));
-jest.mock('@onekeyhq/kit/src/hooks/useTabContainerWidth', () => ({
-  useTabContainerWidth: () => mockContainerWidth ?? mockWidth,
 }));
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {

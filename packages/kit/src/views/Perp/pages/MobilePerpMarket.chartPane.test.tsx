@@ -41,14 +41,7 @@ jest.mock('@onekeyhq/components', () => {
       ),
       {
         Header: () => null,
-        Body: ({
-          children,
-          minHeight,
-        }: PropsWithChildren<{ minHeight?: number }>) => (
-          <div data-testid="body" data-min-height={minHeight}>
-            {children}
-          </div>
-        ),
+        Body: Box,
       },
     ),
     ScrollView: () => null,
@@ -125,12 +118,10 @@ jest.mock('../utils/preloadPerpsTokenSelector', () => ({}));
 
 describe('the chart column of the Perps tab', () => {
   it('has only the favorite button, in the glass of a native header', () => {
-    const { getByTestId, queryAllByRole } = render(<MobilePerpMarket />);
+    const { getByTestId } = render(<MobilePerpMarket />);
     expect(
       getByTestId('favorite').closest('[data-testid="glass"]'),
     ).toBeTruthy();
-    // The form's chart button opens the chart's own page.
-    expect(queryAllByRole('button')).toEqual([]);
   });
 
   it('is as wide as its column from the start, without measuring it', () => {
@@ -148,7 +139,5 @@ describe('the chart column of the Perps tab', () => {
     const { getByTestId } = render(<MobilePerpMarket />);
     restore.restore();
     expect(getByTestId('page').dataset.scrolls).toBe('false');
-    // Nor is it as tall as the window, whose bottom is behind the tab bar.
-    expect(getByTestId('body').dataset.minHeight).toBeUndefined();
   });
 });

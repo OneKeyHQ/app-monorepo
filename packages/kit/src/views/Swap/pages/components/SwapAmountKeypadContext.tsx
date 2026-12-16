@@ -36,14 +36,16 @@ export type ISwapAmountKeypadState = {
   slotActive: boolean;
 };
 
+const EMPTY_STATE: ISwapAmountKeypadState = {
+  slotAction: null,
+  slotWanted: false,
+  slotActive: false,
+};
+
 // One per page, so a page left open behind another (the Trade tab under a
 // Swap modal) never feeds the keypad in front.
 export function createSwapAmountKeypadStore() {
-  let state: ISwapAmountKeypadState = {
-    slotAction: null,
-    slotWanted: false,
-    slotActive: false,
-  };
+  let state = EMPTY_STATE;
   const listeners = new Set<() => void>();
   let raised = false;
   let payCardTouchStamp: number | undefined;
@@ -145,11 +147,6 @@ export function useSwapUsesAmountKeypad() {
 }
 
 const subscribeNothing = () => () => {};
-const EMPTY_STATE: ISwapAmountKeypadState = {
-  slotAction: null,
-  slotWanted: false,
-  slotActive: false,
-};
 
 // `select` returns a part of the state as it is stored (not a new object),
 // so an unrelated change doesn't render the caller

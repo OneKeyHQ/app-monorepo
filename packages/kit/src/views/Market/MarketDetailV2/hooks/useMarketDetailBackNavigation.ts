@@ -154,12 +154,7 @@ export function useMarketDetailBackNavigation() {
     reactNavigation.dispatch(
       CommonActions.reset({
         index: 0,
-        routes: [
-          {
-            name: action.name,
-            ...(action.params ? { params: action.params } : {}),
-          },
-        ],
+        routes: [{ name: ETabMarketRoutes.TabMarket }],
       }),
     );
   }, [params, route.key, reactNavigation, navigation]);

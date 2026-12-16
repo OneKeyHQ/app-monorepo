@@ -222,8 +222,8 @@ function SwapAmountKeypadPanel({
 // Swap's pay amount keypad, in place of the system keyboard: mounted from
 // the app's root overlay host, so it covers the tab bar as the system
 // keyboard does, and slid up while the amount holds the focus. Its rows are
-// 64pt while the page's button stays clear of them, shortened (down to 48pt)
-// as they would cover it; where even that isn't enough (short phones), the
+// 64pt while the page's button stays clear of them, shortened (down to 48pt,
+// or 40pt on a tablet) as they would cover it; where even that isn't enough (short phones), the
 // quick amounts give way to a copy of the button, as on the send page.
 // Rendered in the page itself is only a hidden overlay, whose native host
 // reports how far a native sheet around the page sits from the window's

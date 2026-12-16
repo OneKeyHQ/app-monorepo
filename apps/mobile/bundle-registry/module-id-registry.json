@@ -28369,6 +28369,7 @@
     "packages/kit/src/views/Swap/components/SwapHistoryTxViewInBrowser.tsx": 8976,
     "packages/kit/src/views/Swap/components/SwapNetworkToggleGroup.tsx": 6697,
     "packages/kit/src/views/Swap/components/SwapOrderProgress.tsx": 8608,
+    "packages/kit/src/views/Swap/components/SwapOrderTabsPanel.tsx": 16764,
     "packages/kit/src/views/Swap/components/SwapOrderTypeSelect.tsx": 13174,
     "packages/kit/src/views/Swap/components/SwapPercentageStageBadge.tsx": 12757,
     "packages/kit/src/views/Swap/components/SwapPopularTokenGroup.tsx": 12943,

@@ -495,7 +495,7 @@ it('keeps the header button of the modal', () => {
   expect(pressBackKey).toBeUndefined();
 });
 
-it('shows the new chart at the top when the split pane reuses the detail route', () => {
+it('shows the new chart at the top when the column reuses the detail route', () => {
   const view = render(<PerpSimpleMarket />);
   const previous = view.getByTestId('perps-simple-market-scroll');
   previous.scrollTop = 500;
@@ -647,7 +647,7 @@ it('holds the displayed quote and both changes until the scrub ends', () => {
   }
 });
 
-it('honors repeated split entries for the same coin without resetting manual tabs on quotes', () => {
+it('honors repeated entries for the same coin without resetting manual tabs on quotes', () => {
   try {
     hasMarketOrders = true;
     positions = [positionItem];

@@ -30,8 +30,7 @@ const TABLET_PANE = {
   topInset: SWAP_HEADER_ROW_HEIGHT + SWAP_HEADER_CONTENT_GAP,
 };
 // Pro mode has no pane for the header to make room for.
-const TABLET_PRO_PANE = { ...TABLET_PANE, topInset: 0 };
-const HIDDEN_PRO_PANE = { ...TABLET_PRO_PANE, isHidden: true };
+const HIDDEN_PRO_PANE = { isHidden: true, isEven: true, topInset: 0 };
 export const HIDDEN_PANE = { ...HIDDEN_PRO_PANE, maxPageWidth: 840 };
 
 const FOLDABLE_PANE_TABS = new Set([
@@ -54,9 +53,7 @@ function getSwapFormPane({
   if (isFoldable) {
     return FOLDABLE_PANE_TABS.has(swapTypeSwitch) ? FOLDABLE_PANE : undefined;
   }
-  if (focusSwapPro) {
-    return isTwoColumnWindow ? TABLET_PRO_PANE : HIDDEN_PRO_PANE;
-  }
+  if (focusSwapPro) return HIDDEN_PRO_PANE;
   return isTwoColumnWindow ? TABLET_PANE : HIDDEN_PANE;
 }
 

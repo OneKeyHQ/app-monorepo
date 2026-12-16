@@ -79,13 +79,12 @@ describe('useToMarketBannerDetail', () => {
 
   it('opens the banner page in the list column beside a detail', () => {
     const openListPage = jest.fn();
-    const sideList = { openListPage };
     const banner = makeBanner();
     const { result } = renderHook(() => useToMarketBannerDetail(), {
       wrapper: ({ children }: PropsWithChildren) =>
         createElement(
           MarketSideListContext.Provider,
-          { value: sideList },
+          { value: openListPage },
           children,
         ),
     });

@@ -23,6 +23,7 @@ import {
   useMedia,
   useSafeAreaInsets,
   useShare,
+  useTabContainerWidth,
   useTabSceneWindow,
 } from '@onekeyhq/components';
 import { AccountSelectorTriggerHome } from '@onekeyhq/kit/src/components/AccountSelector';
@@ -31,7 +32,6 @@ import { FOLDABLE_IPHONE_TITLE_ITEM_WIDTH } from '@onekeyhq/kit/src/components/T
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useNetworkLogoUri } from '@onekeyhq/kit/src/hooks/useNetworkLogoUri';
-import { useTabContainerWidth } from '@onekeyhq/kit/src/hooks/useTabContainerWidth';
 import { formatMarketStockListingLines } from '@onekeyhq/kit/src/utils/marketStockListingLines';
 import { getCopyableMarketTokenAddress } from '@onekeyhq/kit/src/views/Market/utils/marketContractAddress';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -571,8 +571,9 @@ export function MarketDetailHeader({
 
   // Drive the back button through useMarketDetailBackNavigation so the
   // detail-specific routing (Search → Discovery, single-route stacks
-  // resetting to Market home, SwapPro return) keeps working under iOS 26's native bar. Keep this as a native bar item so
-  // UIKit does not expose a React custom-view frame during pop transitions.
+  // resetting to Market home, SwapPro return) keeps working under iOS 26's
+  // native bar. Keep this as a native bar item so UIKit does not expose a
+  // React custom-view frame during pop transitions.
   const buildNativeHeaderLeftItems = useCallback(
     (): NativeStackHeaderItem[] => [
       {

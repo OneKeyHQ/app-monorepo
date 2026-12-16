@@ -135,29 +135,23 @@ export function NavigationContainer(props: IBasicNavigationContainerProps) {
   );
 }
 
-const getActiveTabFromRef = (
-  ref: typeof rootNavigationRef,
-): string | undefined => {
-  const s = ref.current?.getRootState();
+const getActiveTab = (): string | undefined => {
+  const s = rootNavigationRef.current?.getRootState();
   if (!s) return undefined;
   const main = s.routes?.find((r) => r.name === ERootRoutes.Main);
   const idx = main?.state?.index ?? 0;
   return main?.state?.routes?.[idx]?.name;
 };
 
-const hasOverlayAboveMain = (ref: typeof rootNavigationRef): boolean => {
-  const s = ref.current?.getRootState();
+const hasOverlayAboveMain = (): boolean => {
+  const s = rootNavigationRef.current?.getRootState();
   if (!s) return false;
   const topRoute = s.routes?.[s.index ?? 0];
   return topRoute?.name !== ERootRoutes.Main;
 };
 
-export const willTabFocusTransition = (
-  route: ETabRoutes,
-  navigationRef: typeof rootNavigationRef = rootNavigationRef,
-): boolean =>
-  hasOverlayAboveMain(navigationRef) ||
-  getActiveTabFromRef(navigationRef) !== route;
+export const willTabFocusTransition = (route: ETabRoutes): boolean =>
+  hasOverlayAboveMain() || getActiveTab() !== route;
 
 /**
  * @deprecated
@@ -172,8 +166,8 @@ export const switchTab = <T extends ETabRoutes>(
     ? NavigatorScreenParams<ITabStackParamList[T]>
     : undefined,
 ) => {
-  const rootActiveTab = getActiveTabFromRef(rootNavigationRef);
-  const rootHasOverlay = hasOverlayAboveMain(rootNavigationRef);
+  const rootActiveTab = getActiveTab();
+  const rootHasOverlay = hasOverlayAboveMain();
 
   defaultLogger.app.router.switchTab(route);
 
@@ -251,8 +245,8 @@ export const switchTabAsync = async <T extends ETabRoutes>(
       : undefined;
   },
 ): Promise<void> => {
-  const rootActiveTab = getActiveTabFromRef(rootNavigationRef);
-  const rootHasOverlay = hasOverlayAboveMain(rootNavigationRef);
+  const rootActiveTab = getActiveTab();
+  const rootHasOverlay = hasOverlayAboveMain();
 
   defaultLogger.app.router.switchTab(route);
 
@@ -588,7 +582,7 @@ export const navigateFromOverlayToTab = async (options: {
  * above Main is dismissed first, matching the previous behavior.
  */
 export const popToTabRootScreen = async () => {
-  if (hasOverlayAboveMain(rootNavigationRef)) {
+  if (hasOverlayAboveMain()) {
     resetAboveMainRoute();
     await timerUtils.wait(100);
   }

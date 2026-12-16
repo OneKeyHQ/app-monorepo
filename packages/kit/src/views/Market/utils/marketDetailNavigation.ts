@@ -204,7 +204,7 @@ export type IMarketDetailBackAction =
   // Market tab to its list, then return to Swap. Deeper stacks just pop and
   // the detail page's beforeRemove listener does the switch.
   | { type: 'resetAndSwitchSwap' }
-  | { type: 'reset'; name: string; params?: Record<string, unknown> };
+  | { type: 'reset' };
 
 type INavigationLike = {
   dispatch: (action: object) => void;
@@ -258,16 +258,6 @@ export function canReuseMarketDetailRoute(
         (currentName === ETabMarketRoutes.MarketStockDetail &&
           nextName === ETabMarketRoutes.MarketDetailV2)))
   );
-}
-
-export function getMarketListRootName() {
-  return ETabMarketRoutes.TabMarket;
-}
-
-export function getNativeMarketListResetParams():
-  | Record<string, unknown>
-  | undefined {
-  return undefined;
 }
 
 export function buildReplacedMarketDetailParams(
@@ -330,8 +320,7 @@ function getMarketTabStackScore(stack: INavigationStateNode) {
   if (routes.some((route) => isReplaceableMarketDetailRouteName(route.name))) {
     return 3;
   }
-  const listRootName = getMarketListRootName();
-  if (routes.some((route) => route.name === listRootName)) {
+  if (routes.some((route) => route.name === ETabMarketRoutes.TabMarket)) {
     return 2;
   }
   return 1;
@@ -577,7 +566,7 @@ type IResetRoute = {
 
 function toResetRoute(route: INavigationRouteNode): IResetRoute {
   return {
-    name: route.name ?? getMarketListRootName(),
+    name: route.name ?? ETabMarketRoutes.TabMarket,
     ...(route.key ? { key: route.key } : {}),
     ...(route.params ? { params: route.params } : {}),
   };
@@ -594,7 +583,7 @@ function getPreservedHostRoutes(stack: INavigationStateNode): IResetRoute[] {
   if (preserved.length) {
     return preserved;
   }
-  return [toResetRoute({ name: getMarketListRootName() })];
+  return [toResetRoute({ name: ETabMarketRoutes.TabMarket })];
 }
 
 function canUpdateCurrentDetailInPlace(
@@ -735,15 +724,6 @@ export function replaceFocusedMarketDetailRoute({
   return true;
 }
 
-function buildNativeListResetAction(): IMarketDetailBackAction {
-  const params = getNativeMarketListResetParams();
-  return {
-    type: 'reset',
-    name: ETabMarketRoutes.TabMarket,
-    ...(params ? { params } : {}),
-  };
-}
-
 function resolveEntryBackAction({
   isNative,
   from,
@@ -755,7 +735,7 @@ function resolveEntryBackAction({
 }): IMarketDetailBackAction | undefined {
   if (isNative && from === EEnterWay.Search) {
     if (!routes?.length || routes.length <= 1) {
-      return buildNativeListResetAction();
+      return { type: 'reset' };
     }
     return { type: 'popAndSwitchMarket' };
   }
@@ -772,11 +752,6 @@ function resolveEntryBackAction({
   return undefined;
 }
 
-/**
- * Runs once after the next paint, so a tab switch commits before the Market
- * stack changes underneath it. Frames pause in a hidden window, so a short
- * timeout makes sure the step still happens.
- */
 /**
  * Whether a params change only consumed the one-shot `initialSection` request.
  * That is not a new entry: entry analytics and the Swap trip carry on.
@@ -877,6 +852,11 @@ export function isSwapStockTripEnded(routeKey: string) {
   return endedSwapStockTripRouteKeys.has(routeKey);
 }
 
+/**
+ * Runs once after the next paint, so a tab switch commits before the Market
+ * stack changes underneath it. Frames pause in a hidden window, so a short
+ * timeout makes sure the step still happens.
+ */
 export function runAfterNextFrame(callback: () => void) {
   let done = false;
   const run = () => {
@@ -904,11 +884,8 @@ export function resolveMarketDetailBackAction({
     return fromAction;
   }
 
-  const listRootName = ETabMarketRoutes.TabMarket;
   if (!routes?.length || routes.length <= 1) {
-    return isNative
-      ? buildNativeListResetAction()
-      : { type: 'reset', name: listRootName };
+    return { type: 'reset' };
   }
 
   const currentIndex = index ?? routes.length - 1;

@@ -218,7 +218,10 @@ interface ISwapStockDesktopContainerProps {
   pane?: ISwapFormPane;
 }
 
-type ISwapStockMobileContainerProps = ISwapStockDesktopContainerProps & {
+type ISwapStockMobileContainerProps = Omit<
+  ISwapStockDesktopContainerProps,
+  'embedded' | 'stockTradeHeader'
+> & {
   marketStockTrade?: boolean;
 };
 
@@ -1690,7 +1693,6 @@ export function SwapStockDesktopContainer(
 
 function SwapStockMobileContent(props: ISwapStockMobileContainerProps) {
   const {
-    embedded,
     marketStockTrade,
     pageType,
     storeName,
@@ -1708,7 +1710,6 @@ function SwapStockMobileContent(props: ISwapStockMobileContainerProps) {
     alerts,
     supportNetworksList,
     stockTradeConfig,
-    stockTradeHeader,
     showThirdPartyNotice,
     pane,
   } = props;
@@ -1774,13 +1775,7 @@ function SwapStockMobileContent(props: ISwapStockMobileContainerProps) {
       onSelectRecentTokenPairs={handleSelectRecentStockTokenPairs}
       compact
       stockTradeConfig={stockTradeConfig}
-      stockTradeHeader={
-        embedded ? (
-          stockTradeHeader
-        ) : (
-          <SwapStockVariantSelector hasMarketPanel={false} />
-        )
-      }
+      stockTradeHeader={<SwapStockVariantSelector hasMarketPanel={false} />}
     />
   );
 
@@ -1828,7 +1823,7 @@ function SwapStockMobileContent(props: ISwapStockMobileContainerProps) {
       // puts away
       onScrollBeginDrag={amountKeypadStore?.handleScrollBeginDrag}
     >
-      {embedded || pane?.topInset ? null : tips}
+      {pane?.topInset ? null : tips}
       <YStack
         testID={SwapTestIDs.stockMobileContainer}
         // pt $1 + the header pill's py $1 puts the stock symbol at the same
@@ -1849,7 +1844,7 @@ function SwapStockMobileContent(props: ISwapStockMobileContainerProps) {
         {pane?.isHidden ? (
           <SwapStockMobileHeader tradeModalSettings={tradeModalSettings} />
         ) : null}
-        {pane && !embedded ? (
+        {pane ? (
           // One wrapping row decides the layout, so it is right in the very
           // frame the screen changes: a state read back from onLayout lands
           // several frames late and the ticket would jump. The two columns
@@ -1901,13 +1896,11 @@ function SwapStockMobileContent(props: ISwapStockMobileContainerProps) {
           </XStack>
         ) : (
           <>
-            {embedded ? null : (
-              <SwapStockMobileHeader tradeModalSettings={tradeModalSettings} />
-            )}
+            <SwapStockMobileHeader tradeModalSettings={tradeModalSettings} />
             {stockTradeTicket}
           </>
         )}
-        {embedded || isDesktopModalPage ? null : (
+        {isDesktopModalPage ? null : (
           <SwapStockMobilePositions
             networks={supportNetworksList}
             storeName={storeName}

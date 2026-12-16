@@ -60,15 +60,8 @@ import { useMarketDetailBackNavigation } from '../MarketDetailV2/hooks/useMarket
 import { useMarketDetailTabBarVisibility } from '../MarketDetailV2/hooks/useMarketDetailTabBarVisibility';
 import { useToDetailPage } from '../MarketHomeV2/components/MarketTokenList/hooks/useToMarketDetailPage';
 import { MarketTokenListBase } from '../MarketHomeV2/components/MarketTokenList/MarketTokenListBase';
-import {
-  getStockPeRatioValue,
-  marketTokenKey,
-  shouldUseStockMetadataColumnsForTokens,
-} from '../MarketHomeV2/components/MarketTokenList/utils/tokenListHelpers';
-import {
-  COMPACT_SPOT_HIDDEN_DESKTOP_COLUMNS,
-  MARKET_FIXED_24H_RANGE,
-} from '../MarketHomeV2/utils';
+import { marketTokenKey } from '../MarketHomeV2/components/MarketTokenList/utils/tokenListHelpers';
+import { MARKET_FIXED_24H_RANGE } from '../MarketHomeV2/utils';
 import { marketSelectedRowKeyStore } from '../MarketTabLayout/marketTabLayoutState';
 import { MarketWatchListProviderMirrorV2 } from '../MarketWatchListProviderMirrorV2';
 import { MarketTestIDs } from '../testIDs';
@@ -95,9 +88,6 @@ type IMarketBannerDetailRouteParams = RouteProp<
   ITabMarketParamList & IModalMarketParamList,
   ETabMarketRoutes.MarketBannerDetail | EModalMarketRoutes.MarketBannerDetail
 >;
-
-// Stock metadata uses the liquidity column for volume, so only token lists hide it.
-const BANNER_DETAIL_HIDDEN_DESKTOP_COLUMNS = ['liquidity'] as const;
 
 const TAB_LAYOUT_HEADER_PADDING = 16;
 const TAB_LAYOUT_HEADER_BUTTON_SIZE = 44;
@@ -235,7 +225,7 @@ function MarketBannerDetailContent({
 
   const isWebDesktop = (platformEnv.isWeb || platformEnv.isDesktop) && gtMd;
   // Non-native wide layouts (web, Electron, extension expanded tab) mirror
-  // the home page's DesktopLayout; the native tablet keeps the legacy table.
+  // the home page's DesktopLayout.
   const isDesktopTable = gtMd && !platformEnv.isNative;
   const {
     changeSortType,
@@ -245,21 +235,6 @@ function MarketBannerDetailContent({
     stockItems,
     tickerIsLoading,
   } = useMarketBannerDetail({ tokenListId, isPerps, isStock, isIndex });
-  const useStockColumns = shouldUseStockMetadataColumnsForTokens(
-    listResult.data,
-    { forceStockMetadataColumns: isStock },
-  );
-  const hiddenDesktopColumns = useMemo(() => {
-    if (!useStockColumns) return BANNER_DETAIL_HIDDEN_DESKTOP_COLUMNS;
-    const hasPeRatio = listResult.data.some(
-      (item) => getStockPeRatioValue(item) !== undefined,
-    );
-    // The turnover column renders P/E in stock metadata mode.
-    return hasPeRatio
-      ? COMPACT_SPOT_HIDDEN_DESKTOP_COLUMNS
-      : ([...COMPACT_SPOT_HIDDEN_DESKTOP_COLUMNS, 'turnover'] as const);
-  }, [listResult.data, useStockColumns]);
-
   const renderHeaderLeft = useCallback(
     () => <NavBackButton onPress={handleBackPress} />,
     [handleBackPress],
@@ -445,7 +420,7 @@ function MarketBannerDetailContent({
     });
     // Narrow layouts use the mobile home lists' rows: the desktop table's
     // intrinsic width would overflow the viewport.
-    if (platformEnv.isNative || !gtMd) {
+    if (!isDesktopTable) {
       const isListLoading = tickerIsLoading !== false;
       if (isStock) {
         return (
@@ -470,65 +445,41 @@ function MarketBannerDetailContent({
       );
     }
 
-    if (isDesktopTable) {
-      if (isStock) {
-        return (
-          <YStack flex={1} width="100%">
-            <BannerDetailStockTable
-              items={stockItems}
-              isLoading={Boolean(tickerIsLoading)}
-              onItemPress={
-                isIndex ? handleIndexItemPress : handleStockItemPress
-              }
-            />
-          </YStack>
-        );
-      }
+    if (isStock) {
       return (
-        <YStack px="$3" flex={1}>
-          <MarketTokenListBase
-            result={{
-              ...listResult,
-              // Desktop sorts in memory through the trending header; the
-              // persisted 24h-change sort belongs to the mobile list.
-              currentSortBy: undefined,
-              currentSortType: undefined,
-            }}
-            onItemPress={onItemPress}
-            clientSort
-            // The banner endpoint carries no `firstTradeTime`.
-            hideTokenAge
-            watchlistFrom={EWatchlistFrom.BannerList}
-            copyFrom={ECopyFrom.BannerList}
-            desktopColumnVariant="trending"
-            timeRange={MARKET_FIXED_24H_RANGE}
+        <YStack flex={1} width="100%">
+          <BannerDetailStockTable
+            items={stockItems}
+            isLoading={Boolean(tickerIsLoading)}
+            onItemPress={isIndex ? handleIndexItemPress : handleStockItemPress}
           />
         </YStack>
       );
     }
-
-    const tokenList = (
-      <MarketTokenListBase
-        result={listResult}
-        onItemPress={onItemPress}
-        hideTokenAge
-        clientSort
-        watchlistFrom={EWatchlistFrom.BannerList}
-        copyFrom={ECopyFrom.BannerList}
-        change24hColumnTitle={change24hColumnTitle}
-        showStockSubtitle={useStockColumns ? 'auto' : true}
-        forceStockMetadataColumns={useStockColumns}
-        hiddenDesktopColumns={hiddenDesktopColumns}
-      />
+    return (
+      <YStack px="$3" flex={1}>
+        <MarketTokenListBase
+          result={{
+            ...listResult,
+            // Desktop sorts in memory through the trending header; the
+            // persisted 24h-change sort belongs to the mobile list.
+            currentSortBy: undefined,
+            currentSortType: undefined,
+          }}
+          onItemPress={onItemPress}
+          clientSort
+          // The banner endpoint carries no `firstTradeTime`.
+          hideTokenAge
+          watchlistFrom={EWatchlistFrom.BannerList}
+          copyFrom={ECopyFrom.BannerList}
+          desktopColumnVariant="trending"
+          timeRange={MARKET_FIXED_24H_RANGE}
+        />
+      </YStack>
     );
-    // Native tablet: the legacy table, without the web scroller.
-    return tokenList;
   }, [
-    useStockColumns,
-    hiddenDesktopColumns,
     listResult,
     onItemPress,
-    gtMd,
     isDesktopTable,
     isStock,
     isIndex,

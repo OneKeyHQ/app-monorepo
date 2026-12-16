@@ -174,7 +174,6 @@ export function EarnPhoneHomePage({
   model,
   isActive,
   banner,
-  wrapTop,
   faqList,
   isFaqLoading,
   isRefreshing,
@@ -195,8 +194,6 @@ export function EarnPhoneHomePage({
   isActive: boolean;
   /** The banner block under the hero */
   banner: ReactNode;
-  /** Native: the hero and the banner inside the header's swipe wrapper */
-  wrapTop?: (top: ReactElement) => ReactElement;
   faqList: Array<{ question: string; answer: string }>;
   isFaqLoading: boolean;
   isRefreshing?: boolean;
@@ -628,7 +625,7 @@ export function EarnPhoneHomePage({
   // list stays full width, so a drag anywhere scrolls it
   const header = (
     <EarnPhoneContent>
-      {wrapTop ? wrapTop(top) : top}
+      {top}
       {holdingSection || hasHoldError ? (
         <YStack pb={EARN_SECTION_GAP} gap="$3">
           {holdingSection}

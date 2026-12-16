@@ -102,14 +102,6 @@ const styles = StyleSheet.create({
     left: 0,
     zIndex: 3,
   },
-  webPageRootLayer: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    zIndex: 3,
-  },
   // Under the iPhone bottom bar, behind the WebView (whose scroll view draws
   // past its frame there): the page's bottom color shows where the page has
   // no more content to draw (its end, or a short or app-like page). Only the
@@ -398,7 +390,6 @@ function MobileBrowser() {
     const listener = async (event: {
       tab: ETranslations;
       openUrl?: boolean;
-      showWebPage?: boolean;
       switchType?: IExploreTabSwitchType;
     }) => {
       defaultLogger.market.navigation.discoveryTabSwitchReceived({
@@ -406,7 +397,6 @@ function MobileBrowser() {
         switchType: event.switchType,
         displayHomePage,
         openUrl: event.openUrl,
-        showWebPage: event.showWebPage,
       });
       if (event.tab === ETranslations.global_market) {
         markMarketHomeEntry(EMarketHomeEntrySource.Discovery);
@@ -424,9 +414,6 @@ function MobileBrowser() {
           dismissWebviewKeyboard(activeTabId ?? undefined);
         }
         setDisplayHomePage(true);
-      }
-      if (event.tab === ETranslations.global_browser && event.showWebPage) {
-        setDisplayHomePage(false);
       }
 
       await backgroundApiProxy.serviceSetting.setSelectedBrowserTab(event.tab);
@@ -469,11 +456,7 @@ function MobileBrowser() {
     [tabs, handleScroll, isBrowserWebPageVisible],
   );
 
-  useNotifyTabBarDisplay(
-    !!activeTabId &&
-      !displayHomePage &&
-      selectedHeaderTab === ETranslations.global_browser,
-  );
+  useNotifyTabBarDisplay(!!activeTabId && isBrowserWebPageVisible);
 
   // Read through refs so the chrome callbacks (and the memoized header/bar)
   // stay stable while tabs update.
@@ -640,7 +623,6 @@ function MobileBrowser() {
               }
               defaultTab={earnTab}
               tabsRef={earnTabsRef}
-              useSwipePager
             />
           }
           browserContent={
@@ -677,7 +659,7 @@ function MobileBrowser() {
               isBrowserWebPageVisible ? 'auto' : 'no-hide-descendants'
             }
             style={[
-              styles.webPageRootLayer,
+              styles.webPageLayer,
               webPageShiftStyle,
               isBrowserWebPageVisible
                 ? styles.iosWebPageRootLayerVisible

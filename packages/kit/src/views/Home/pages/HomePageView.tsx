@@ -29,6 +29,7 @@ import {
   useNetInfo,
   useSafeAreaInsets,
   useScrollContentTabBarOffset,
+  useTabContainerWidth,
   useTabSceneWindow,
   useTheme,
 } from '@onekeyhq/components';
@@ -37,7 +38,6 @@ import { fs, s } from '@onekeyhq/components/src/utils/scale';
 import { webFontFamily } from '@onekeyhq/components/src/utils/webFontFamily';
 import { useAppPager } from '@onekeyhq/kit/src/components/AppPager/context';
 import type { IAppPagerRef } from '@onekeyhq/kit/src/components/AppPager/types';
-import { useTabContainerWidth } from '@onekeyhq/kit/src/hooks/useTabContainerWidth';
 import { getNetworksSupportBulkRevokeApproval } from '@onekeyhq/shared/src/config/presetNetworks';
 import {
   WALLET_TYPE_HD,

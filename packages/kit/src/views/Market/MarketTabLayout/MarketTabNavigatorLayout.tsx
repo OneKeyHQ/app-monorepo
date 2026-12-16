@@ -144,11 +144,9 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
 
   const topKey = topRoute.key;
   const selectedRow = marketSelectedRowKeyStore.useSelection();
-  const sideListContext = useMemo(
-    () => ({
-      openListPage: (params: IMarketListPageParams) =>
-        setRoutes((routes) => openMarketListPage(routes, params)),
-    }),
+  const openListPage = useCallback(
+    (params: IMarketListPageParams) =>
+      setRoutes((routes) => openMarketListPage(routes, params)),
     [setRoutes],
   );
   const isLeavingColumns = useIsLeavingColumns({
@@ -272,7 +270,7 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
         accessibilityElementsHidden={!isInFront}
       >
         <MarketSideListContext.Provider
-          value={isBesideDetail ? sideListContext : undefined}
+          value={isBesideDetail ? openListPage : undefined}
         >
           <SelectedMarketRowContext.Provider
             value={isBesideDetail ? selectedRow.key : undefined}

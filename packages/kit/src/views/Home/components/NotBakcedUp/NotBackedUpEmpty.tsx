@@ -22,8 +22,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { EHomeTab } from '@onekeyhq/shared/types';
 
-const TABLET_BUTTONS_WIDTH = { w: 280 } as const;
-const BUTTONS_WIDTH = { w: '100%', $gtMd: { w: 280 } } as const;
+const WIDE_BUTTONS = { w: 280 } as const;
 
 function NotBackedUp() {
   const intl = useIntl();
@@ -123,7 +122,9 @@ function NotBackedUp() {
         gap="$4"
         // A tablet's media queries never reach `$gtMd`, so it needs the width
         // directly.
-        {...(isTabletWindow ? TABLET_BUTTONS_WIDTH : BUTTONS_WIDTH)}
+        {...(isTabletWindow
+          ? WIDE_BUTTONS
+          : { w: '100%', $gtMd: WIDE_BUTTONS })}
       >
         <Button
           variant="primary"

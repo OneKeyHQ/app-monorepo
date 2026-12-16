@@ -9,13 +9,13 @@ import {
 } from '@onekeyhq/shared/src/routes';
 import type { IMarketBannerItem } from '@onekeyhq/shared/types/marketV2';
 
-import { useMarketSideList } from '../../../MarketTabLayout/MarketTwoColumnContext';
+import { useMarketSideListPageOpener } from '../../../MarketTabLayout/MarketTwoColumnContext';
 import { isMarketIndexQuoteBanner } from '../../../utils/marketBannerUtils';
 
 export function useToMarketBannerDetail() {
   const navigation =
     useAppNavigation<IPageNavigationProp<ITabMarketParamList>>();
-  const openListPage = useMarketSideList()?.openListPage;
+  const openListPage = useMarketSideListPageOpener();
 
   const toMarketBannerDetail = useCallback(
     (item: IMarketBannerItem) => {

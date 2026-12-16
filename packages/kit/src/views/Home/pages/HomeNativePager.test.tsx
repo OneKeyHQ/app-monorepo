@@ -788,6 +788,7 @@ describe('HomePageView complete header authority', () => {
       );
       const components = new Proxy(
         {
+          useTabContainerWidth: () => mockWindowDimensions.width,
           Stack: ({
             children,
             ...props
@@ -855,9 +856,6 @@ describe('HomePageView complete header authority', () => {
             locale,
             formatMessage: ({ id }: { id: string }) => id,
           }),
-        },
-        '@onekeyhq/kit/src/hooks/useTabContainerWidth': {
-          useTabContainerWidth: () => mockWindowDimensions.width,
         },
         '@onekeyhq/shared/src/config/presetNetworks': {
           getNetworksSupportBulkRevokeApproval: () => ({}),
@@ -1022,7 +1020,6 @@ describe('HomePageView complete header authority', () => {
         '@onekeyhq/components',
         '@onekeyhq/components/src/composite/TabBar',
         '@onekeyhq/components/src/utils/scale',
-        '@onekeyhq/kit/src/hooks/useTabContainerWidth',
         '@onekeyhq/shared/src/config/presetNetworks',
         '@onekeyhq/shared/src/consts/dbConsts',
         '@onekeyhq/shared/src/eventBus/appEventBus',

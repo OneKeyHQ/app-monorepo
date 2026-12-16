@@ -318,7 +318,7 @@ export const TradingViewChartControls = memo(
     const [isWideMobileIntervalArea, setIsWideMobileIntervalArea] =
       useState(false);
     // The interval area fills the space beside the trailing tools, so its width
-    // tracks the pane rather than the device: a tablet split-view pane or a
+    // tracks the pane rather than the device: a tablet column or a
     // full-width tablet window reaches the wide threshold, a phone does not.
     const handleMobileIntervalAreaLayout = useCallback(
       (event: LayoutChangeEvent) => {

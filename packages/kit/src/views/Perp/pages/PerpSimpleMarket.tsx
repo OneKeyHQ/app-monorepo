@@ -934,7 +934,8 @@ function SimpleMarketContent({ route }: { route: ISimpleMarketRoute }) {
   );
 }
 export default function PerpSimpleMarket() {
-  // The split navigator reuses the route. Each coin starts at its own chart.
+  // The column beside the list reuses the route. Each coin starts at its own
+  // chart.
   const route = useRoute<ISimpleMarketRoute>();
   return (
     <PerpsAccountSelectorProviderMirror>

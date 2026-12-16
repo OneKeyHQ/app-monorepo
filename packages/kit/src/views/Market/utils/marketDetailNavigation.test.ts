@@ -20,7 +20,6 @@ import {
   finishMarketDetailTabBarTransition,
   getCurrentMarketStockDetailId,
   getCurrentMarketStockDetailRoute,
-  getNativeMarketListResetParams,
   openOrReplaceMarketDetailRoute,
   prepareMarketDetailTabBarTransition,
   replaceFocusedMarketDetailRoute,
@@ -1747,12 +1746,7 @@ describe('marketDetailNavigation', () => {
         routes: [{ name: 'MarketDetailV2' }],
         index: 0,
       }),
-    ).toEqual({
-      type: 'reset',
-      name: 'TabMarket',
-      params: getNativeMarketListResetParams(),
-    });
-    expect(getNativeMarketListResetParams()).toBeUndefined();
+    ).toEqual({ type: 'reset' });
   });
 
   it('keeps search-entry native back switching to Market', () => {
@@ -1774,11 +1768,7 @@ describe('marketDetailNavigation', () => {
         routes: [{ name: 'MarketDetailV2' }],
         index: 0,
       }),
-    ).toEqual({
-      type: 'reset',
-      name: 'TabMarket',
-      params: getNativeMarketListResetParams(),
-    });
+    ).toEqual({ type: 'reset' });
   });
 });
 
