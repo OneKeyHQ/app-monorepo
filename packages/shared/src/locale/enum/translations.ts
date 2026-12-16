@@ -2612,6 +2612,7 @@ export enum ETranslations {
   high_to_low__action = 'high_to_low__action',
   history_notification_receiver_label = 'history.notification_receiver_label',
   history_switch_account_dialog_title = 'history.switch_account_dialog_title',
+  history_filter_clear__action = 'history_filter_clear__action',
   history_filter_empty_since__msg = 'history_filter_empty_since__msg',
   history_filter_last_3_months__title = 'history_filter_last_3_months__title',
   history_filter_last_7_days__title = 'history_filter_last_7_days__title',
