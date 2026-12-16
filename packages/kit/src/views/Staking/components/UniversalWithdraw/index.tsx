@@ -478,7 +478,7 @@ export function UniversalWithdraw({
   const price = Number(tokenPrice) > 0 ? tokenPrice : '0';
   const [loading, setLoading] = useState<boolean>(false);
   const withdrawAllRef = useRef(false);
-  const [isWithdrawAll, setIsWithdrawAll] = useState(false);
+  const [isMaxSelected, setIsMaxSelected] = useState(false);
   const shouldUseLiveBalanceForMax = maxWithdrawAmountMode !== 'fixed';
   const isCancelWithdrawal = initialWithdrawType === 'cancel';
   const requiresConfirmedWithdrawal = Boolean(withdrawalSafetyPolicy);
@@ -497,6 +497,26 @@ export function UniversalWithdraw({
     isCancelWithdrawal ? '0' : (initialAmount ?? ''),
   );
   const amountValue = getTypedAmountValue(typedAmountValue);
+  const remainingLessThanMinAmountWarning = useMemo(() => {
+    const minimum = new BigNumber(minAmount);
+    const amount = new BigNumber(amountValue);
+    const remaining = new BigNumber(balance).minus(amount);
+    return (
+      minimum.gt(0) &&
+      amount.gte(minimum) &&
+      remaining.gt(0) &&
+      remaining.lt(minimum)
+    );
+  }, [minAmount, amountValue, balance]);
+  // USDai quotes read the exact shares, even when the build uses withdrawAll.
+  // Keep the typed amount so a balance change can undo the full redemption.
+  const redeemAllShares =
+    remainingLessThanMinAmountWarning &&
+    amountUnit === 'shares' &&
+    areWithdrawAssetsReady &&
+    !isCancelWithdrawal &&
+    earnProtocol.getWithdrawShareSource() === 'vault';
+  const isWithdrawAll = isMaxSelected || redeemAllShares;
   const [isEmptyHold, setIsEmptyHold] = useState(false);
   useEffect(() => {
     if (!isEmptyHold) return undefined;
@@ -504,12 +524,13 @@ export function UniversalWithdraw({
     return () => clearTimeout(timer);
   }, [isEmptyHold, typedAmountValue]);
   const amountForRequest = useMemo(() => {
+    if (redeemAllShares) return new BigNumber(balance).toFixed();
     if (maxWithdrawAmountMode !== 'fixed' || isInvalidAmount(amountValue)) {
       return amountValue;
     }
     const amount = new BigNumber(amountValue);
     return amount.isFinite() ? amount.toFixed() : amountValue;
-  }, [amountValue, maxWithdrawAmountMode]);
+  }, [amountValue, balance, maxWithdrawAmountMode, redeemAllShares]);
   const [selectedWithdrawPathIndex, setSelectedWithdrawPathIndex] = useState(0);
   const [claimRefreshKey, setClaimRefreshKey] = useState(0);
   // Tracks the withdraw type the user explicitly picked in the path selector.
@@ -1820,7 +1841,7 @@ export function UniversalWithdraw({
     setIgnoreAllowanceCheck(false);
     setPendingEthenaCooldownUnstake(false);
     withdrawAllRef.current = false;
-    setIsWithdrawAll(false);
+    setIsMaxSelected(false);
   }, [isCancelWithdrawal]);
 
   const handleSelectWithdrawPath = useCallback(
@@ -1982,7 +2003,9 @@ export function UniversalWithdraw({
           (isActionCurrent?.() ?? true);
         const started = await onConfirm?.({
           amount: isCancelWithdrawal ? '0' : amountForRequest,
-          withdrawAll: withdrawAllRef.current && shouldUseLiveBalanceForMax,
+          withdrawAll:
+            (withdrawAllRef.current || redeemAllShares) &&
+            shouldUseLiveBalanceForMax,
           isTaskIntentCurrent,
           effectiveApy: transactionConfirmation?.effectiveApy,
           withdrawType: selectedWithdrawType,
@@ -2066,6 +2089,7 @@ export function UniversalWithdraw({
       selectedWithdrawType,
       selectedWayReceiveAmount,
       isCancelWithdrawal,
+      redeemAllShares,
       shouldUseLiveBalanceForMax,
     ],
   );
@@ -2526,7 +2550,7 @@ export function UniversalWithdraw({
   const { quoteRefreshing, handleLocalRefreshQuote } = useQuoteRefresh({
     enabled: enableQuoteRefresh,
     refreshKey,
-    amountValue,
+    amountValue: amountForRequest,
     fetchTransactionConfirmation,
     setTransactionConfirmation,
     onQuoteReset,
@@ -2556,7 +2580,7 @@ export function UniversalWithdraw({
           setWithdrawProgressStep(EStakeProgressStep.approve);
           setIsEmptyHold(true);
           setAmountValue('');
-          setIsWithdrawAll(false);
+          setIsMaxSelected(false);
           withdrawAllRef.current = false;
         }
         return;
@@ -2569,7 +2593,7 @@ export function UniversalWithdraw({
       if (isOverflowDecimals) {
         setAmountValue((oldValue) => oldValue);
       } else {
-        if (value !== amountValue || isMax !== isWithdrawAll) {
+        if (value !== amountValue || isMax !== isMaxSelected) {
           sendScopeGuard.invalidate();
         }
         setIgnoreAllowanceCheck(false);
@@ -2579,9 +2603,9 @@ export function UniversalWithdraw({
         setAmountValue(value);
       }
       withdrawAllRef.current = !!isMax;
-      setIsWithdrawAll(!!isMax);
+      setIsMaxSelected(!!isMax);
     },
-    [decimals, isCancelWithdrawal, amountValue, isWithdrawAll, sendScopeGuard],
+    [decimals, isCancelWithdrawal, amountValue, isMaxSelected, sendScopeGuard],
   );
 
   const currentValue = useMemo<string | undefined>(() => {
@@ -2591,22 +2615,6 @@ export function UniversalWithdraw({
     return undefined;
   }, [amountValue, price]);
 
-  const remainingLessThanMinAmountWarning = useMemo<boolean>(() => {
-    if (Number(minAmount) > 0) {
-      const minAmountBN = new BigNumber(Number(minAmount));
-      const amountValueBN = new BigNumber(amountValue);
-      const balanceBN = new BigNumber(balance);
-      if (minAmountBN.gt(0) && amountValueBN.gt(0) && balanceBN.gte(0)) {
-        return (
-          amountValueBN.gt(0) &&
-          amountValueBN.gte(minAmountBN) &&
-          balanceBN.minus(amountValueBN).gt(0) &&
-          balanceBN.minus(amountValueBN).lt(minAmountBN)
-        );
-      }
-    }
-    return false;
-  }, [minAmount, amountValue, balance]);
   const onBlurAmountValue = useOnBlurAmountValue(
     typedAmountValue,
     setAmountValue,

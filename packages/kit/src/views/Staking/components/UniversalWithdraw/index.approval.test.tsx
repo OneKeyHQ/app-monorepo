@@ -5083,6 +5083,89 @@ describe('UniversalWithdraw share approval continuation', () => {
     const footerButton = (screen: ReturnType<typeof render>) =>
       within(screen.getByTestId('form-footer')).getByRole('button');
 
+    const usdAiProps: IProps = {
+      ...props,
+      providerName: 'usdai',
+      networkId: 'evm--42161',
+      requestSymbol: 'USDai',
+      tokenSymbol: 'sUSDai',
+      decimals: 18,
+      minAmount: '1',
+      initialAmount: '1.1',
+      balance: '1.6925',
+      approveTarget: undefined,
+      withdrawalSafetyPolicy: undefined,
+      showSingleWithdrawPath: false,
+      transactionInputTokenAddress: props.protocolVault,
+      protocolInfo: {
+        stakeTag: '',
+        providerDetail: { name: 'USDai', logoURI: '' },
+        vault: '0xvault',
+        provider: 'usdai',
+        networkId: 'evm--42161',
+        symbol: 'USDai',
+        withdrawApprove: undefined,
+      },
+    };
+
+    it('uses the full USDai balance for the warning, checks, quote and submission', async () => {
+      const screen = render(<UniversalWithdraw {...usdAiProps} />);
+      expect(screen.getByTestId('earn-withdraw-min-amount')).toBeTruthy();
+      const button = footerButton(screen);
+      await waitFor(() => expect(button.hasAttribute('disabled')).toBe(false), {
+        timeout: 5000,
+      });
+      const full = { amount: '1.6925', withdrawAll: true };
+      expect(mockCheckAmount).toHaveBeenLastCalledWith(
+        expect.objectContaining(full),
+      );
+      expect(mockQuote).toHaveBeenLastCalledWith(
+        expect.objectContaining({ amount: full.amount }),
+      );
+      fireEvent.click(button);
+      await waitFor(() =>
+        expect(mockConfirm).toHaveBeenCalledWith(expect.objectContaining(full)),
+      );
+    });
+
+    it('recomputes the USDai remainder at share precision when the balance changes', async () => {
+      const screen = render(
+        <UniversalWithdraw {...usdAiProps} balance="2.099999999999999999" />,
+      );
+      await waitFor(
+        () =>
+          expect(mockCheckAmount).toHaveBeenCalledWith(
+            expect.objectContaining({
+              amount: '2.099999999999999999',
+              withdrawAll: true,
+            }),
+          ),
+        { timeout: 5000 },
+      );
+      screen.rerender(<UniversalWithdraw {...usdAiProps} balance="2.1" />);
+      expect(screen.queryByTestId('earn-withdraw-min-amount')).toBeNull();
+      await waitFor(() => {
+        expect(mockCheckAmount).toHaveBeenLastCalledWith(
+          expect.objectContaining({ amount: '1.1', withdrawAll: false }),
+        );
+        expect(mockQuote).toHaveBeenLastCalledWith(
+          expect.objectContaining({ amount: '1.1' }),
+        );
+      });
+    });
+
+    it('does not increase a below-minimum USDai input to a full redemption', async () => {
+      const screen = render(
+        <UniversalWithdraw {...usdAiProps} initialAmount="0.99" />,
+      );
+      expect(screen.queryByTestId('earn-withdraw-min-amount')).toBeNull();
+      await waitFor(() =>
+        expect(mockCheckAmount).toHaveBeenCalledWith(
+          expect.objectContaining({ amount: '0.99', withdrawAll: false }),
+        ),
+      );
+    });
+
     // WD-08: the way picked says what the done view starts from
     it("hands the picked way's You receive to the withdrawal", async () => {
       mockQuote.mockResolvedValue(quoteTwoWays());
