@@ -406,8 +406,10 @@ export function StakingAmountInput({
       if (platformEnv.isNativeAndroid) {
         onAmountFocusChangeRef.current?.(inputId, false);
       }
-      // Let go only while the window is away: the keypad stays up for it
-      if (!awayFromWindowRef.current) onKeypadFocusChangeRef.current?.(false);
+      // Letting go only while the window is away is no blur to the form: the
+      // keypad stays up, and the amount isn't tidied mid-typing (1.0 → 1)
+      if (awayFromWindowRef.current) return;
+      onKeypadFocusChangeRef.current?.(false);
       onBlur?.(e as any);
     },
     [inputId, onBlur],

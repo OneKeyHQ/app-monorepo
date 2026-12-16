@@ -104,6 +104,7 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
 function renderAmount(props: {
   inAppKeypad?: boolean;
   onKeypadFocusChange?: (focused: boolean) => void;
+  onBlur?: () => void;
 }) {
   return render(
     <StakingAmountInput
@@ -160,6 +161,29 @@ describe('StakingAmountInput on the in-app keypad', () => {
     fireEvent.blur(input);
     // Once back, a blur lowers it again
     expect(onKeypadFocusChange).toHaveBeenLastCalledWith(false);
+  });
+
+  // The form tidies the amount on blur (1.0 → 1): the window's blur would turn
+  // a 1.0 being typed into 1, and the 5 typed after coming back into 15
+  it("keeps the window's blur from the form so the amount stays as typed", () => {
+    const onBlur = jest.fn();
+    const view = renderAmount({
+      inAppKeypad: true,
+      onKeypadFocusChange: jest.fn(),
+      onBlur,
+    });
+    const input = view.getByTestId('amount-input');
+    fireEvent.focus(input);
+    mockCurrentlyFocusedInput.mockReturnValue(mockField);
+
+    act(() => emitAppState('blur'));
+    fireEvent.blur(input);
+    expect(onBlur).not.toHaveBeenCalled();
+
+    act(() => emitAppState('focus'));
+    fireEvent.focus(input);
+    fireEvent.blur(input);
+    expect(onBlur).toHaveBeenCalledTimes(1);
   });
 
   it('leaves a field the window left without focus alone', () => {
