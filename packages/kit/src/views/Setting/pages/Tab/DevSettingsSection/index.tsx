@@ -1521,7 +1521,7 @@ const BaseDevSettingsSection = () => {
                       <SearchFilterItem keywords="DeviceToken 设备令牌">
                         <DeviceToken />
                       </SearchFilterItem>
-                      <SearchFilterItem keywords="AppleAds Apple Ads Attribution Token AdServices 广告归因">
+                      <SearchFilterItem keywords="Apple Ads Attribution Token">
                         <AppleAdsToken />
                       </SearchFilterItem>
                       {platformEnv.isDesktop ? (
