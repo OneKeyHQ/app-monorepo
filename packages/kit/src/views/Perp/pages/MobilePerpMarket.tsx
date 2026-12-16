@@ -519,7 +519,7 @@ function MobilePerpMarket({
   const usesInPageHeader = Boolean(inPageHeaderGeometry);
   // Android native tabs measure the inline SUB page by intrinsic content, so
   // its flex-only chart needs an explicit viewport bound to avoid collapsing.
-  // The chart column has its own height, which ends above the tab bar.
+  // The chart column doesn't: it has a height, which ends above the tab bar.
   const splitDetailPageMinHeight =
     isSplitDetailActive && !isChartPane && platformEnv.isNativeAndroid
       ? windowHeight
@@ -885,7 +885,8 @@ function MobilePerpMarket({
 
   return (
     <Page
-      scrollEnabled={pageScrollContainerEnabled}
+      // The chart column has a height for its chart to fill.
+      scrollEnabled={pageScrollContainerEnabled && !isChartPane}
       scrollProps={pageScrollProps}
     >
       {pageHeader}
@@ -957,7 +958,7 @@ function MobilePerpMarket({
                     flex={1}
                     overflow="hidden"
                     pb={
-                      platformEnv.isNativeAndroid
+                      platformEnv.isNativeAndroid && !isChartPane
                         ? Math.max(
                             safeAreaBottom,
                             ANDROID_SPLIT_CHART_MIN_BOTTOM_PADDING,

@@ -30,17 +30,27 @@ jest.mock('@onekeyhq/components', () => {
       <div data-testid="glass">{children}</div>
     ),
     Icon: () => null,
-    Page: Object.assign(Box, {
-      Header: () => null,
-      Body: ({
+    Page: Object.assign(
+      ({
         children,
-        minHeight,
-      }: PropsWithChildren<{ minHeight?: number }>) => (
-        <div data-testid="body" data-min-height={minHeight}>
+        scrollEnabled,
+      }: PropsWithChildren<{ scrollEnabled?: boolean }>) => (
+        <div data-testid="page" data-scrolls={scrollEnabled}>
           {children}
         </div>
       ),
-    }),
+      {
+        Header: () => null,
+        Body: ({
+          children,
+          minHeight,
+        }: PropsWithChildren<{ minHeight?: number }>) => (
+          <div data-testid="body" data-min-height={minHeight}>
+            {children}
+          </div>
+        ),
+      },
+    ),
     ScrollView: () => null,
     SizableText: Box,
     XStack: Box,
@@ -132,10 +142,14 @@ describe('the chart column of the Perps tab', () => {
     ]);
   });
 
-  it('is as tall as its column on Android, not as the window behind the tab bar', () => {
+  // A page that scrolls is as tall as its content, and the chart fills what is
+  // left of the column: in a scrolling page that is nothing.
+  it('fills its column on Android instead of scrolling past it', () => {
     const restore = jest.replaceProperty(platformEnv, 'isNativeAndroid', true);
     const { getByTestId } = render(<MobilePerpMarket />);
     restore.restore();
+    expect(getByTestId('page').dataset.scrolls).toBe('false');
+    // Nor is it as tall as the window, whose bottom is behind the tab bar.
     expect(getByTestId('body').dataset.minHeight).toBeUndefined();
   });
 });
