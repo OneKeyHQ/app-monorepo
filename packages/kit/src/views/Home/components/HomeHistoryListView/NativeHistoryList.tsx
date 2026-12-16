@@ -114,84 +114,6 @@ function readCachedHistoryNetworkData(networkRequestIdentity: string) {
   );
 }
 
-// The names an address goes by (address book, wallet accounts), kept the same way for the next mount's first frame:
-// after a filter change its rows showed bare addresses until the names were read again (OK-69560). Each mount still
-// reads them. Only names found are kept, and past the limit the least recently read go first, so a long session
-// doesn't keep every address it showed.
-const HISTORY_ADDRESS_LABEL_LIMIT = 200;
-const historyAddressLabelCache = new Map<string, string>();
-// Reads land out of order, as for the network data above: one that started earlier never replaces the latest that came
-// back for its address, whether that found a name or none. An address is tracked only while its reads are out.
-const historyAddressLabelReads = new Map<
-  string,
-  { out: number; latest: number }
->();
-let historyAddressLabelReadCount = 0;
-// Names also change while no list is mounted (an address-book entry edited in Settings), so the kept ones are dropped
-// for as long as the app runs, and a read that started before the last drop stays out of the cache.
-let historyAddressLabelDroppedAt = 0;
-let historyAddressLabelDropRegistered = false;
-
-function registerHistoryAddressLabelDrop() {
-  if (historyAddressLabelDropRegistered) return;
-  historyAddressLabelDropRegistered = true;
-  const drop = () => {
-    historyAddressLabelCache.clear();
-    historyAddressLabelDroppedAt = historyAddressLabelReadCount;
-  };
-  appEventBus.on(EAppEventBusNames.WalletUpdate, drop);
-  appEventBus.on(EAppEventBusNames.AccountUpdate, drop);
-  appEventBus.on(EAppEventBusNames.AddressBookUpdate, drop);
-}
-
-function startHistoryAddressLabelRead(key: string) {
-  historyAddressLabelReadCount += 1;
-  const reads = historyAddressLabelReads.get(key) ?? { out: 0, latest: 0 };
-  reads.out += 1;
-  historyAddressLabelReads.set(key, reads);
-  return historyAddressLabelReadCount;
-}
-
-// `found` is left out for a read that failed, which changes nothing kept.
-function settleHistoryAddressLabelRead(
-  key: string,
-  readStart: number,
-  found?: { label?: string },
-) {
-  const reads = historyAddressLabelReads.get(key);
-  if (!reads) return;
-  if (
-    found &&
-    readStart > reads.latest &&
-    readStart > historyAddressLabelDroppedAt
-  ) {
-    reads.latest = readStart;
-    // Set again at the end, so the limit lets the least recently read go first.
-    historyAddressLabelCache.delete(key);
-    if (found.label) {
-      historyAddressLabelCache.set(key, found.label);
-      if (historyAddressLabelCache.size > HISTORY_ADDRESS_LABEL_LIMIT) {
-        const [oldest] = historyAddressLabelCache.keys();
-        historyAddressLabelCache.delete(oldest);
-      }
-    }
-  }
-  reads.out -= 1;
-  if (!reads.out) historyAddressLabelReads.delete(key);
-}
-
-function readCachedHistoryAddressLabels(addressRequestIdentity: string) {
-  const { targets } = JSON.parse(addressRequestIdentity) as {
-    targets: [string, unknown][];
-  };
-  return Object.fromEntries(
-    targets.flatMap(([key]) => {
-      const label = historyAddressLabelCache.get(key);
-      return label ? [[key, label] as const] : [];
-    }),
-  );
-}
-
 type IPendingActions = {
   actions: FooterAction[];
   onAction: (event: RowActionEvent) => void;
@@ -629,7 +551,7 @@ export function NativeHistoryList(
     targets: addressTargets.toSorted(([a], [b]) => a.localeCompare(b)),
   });
   const addressCacheRef = useRef(new Map<string, string | undefined>());
-  const { result: readLabels, run: refreshLabels } =
+  const { result: localLabels, run: refreshLabels } =
     usePromiseResult(async () => {
       const { targets } = JSON.parse(addressRequestIdentity) as {
         targets: [string, { networkId: string; address: string }][];
@@ -639,43 +561,20 @@ export function NativeHistoryList(
         targets
           .filter(([key]) => !cache.has(key))
           .map(([key, target]) => async () => {
-            const readStart = startHistoryAddressLabelRead(key);
-            let found: { label?: string } | undefined;
-            try {
-              const result =
-                await backgroundApiProxy.serviceAccountProfile.queryAddress({
-                  ...target,
-                  enableAddressBook: true,
-                  enableWalletName: true,
-                  skipValidateAddress: true,
-                });
-              const label = result.addressBookName || result.walletAccountName;
-              cache.set(key, label);
-              found = { label };
-            } finally {
-              settleHistoryAddressLabelRead(key, readStart, found);
-            }
+            const result =
+              await backgroundApiProxy.serviceAccountProfile.queryAddress({
+                ...target,
+                enableAddressBook: true,
+                enableWalletName: true,
+                skipValidateAddress: true,
+              });
+            cache.set(key, result.addressBookName || result.walletAccountName);
           }),
         { concurrency: 4, continueOnError: true },
       );
-      // A read that failed leaves its address out, so a name kept from an earlier mount stays.
-      return Object.fromEntries(
-        targets.flatMap(([key]) =>
-          cache.has(key) ? [[key, cache.get(key)] as const] : [],
-        ),
-      );
+      return Object.fromEntries(targets.map(([key]) => [key, cache.get(key)]));
     }, [addressRequestIdentity]);
-  // This mount's reads win once they are in, also where a name was dropped.
-  const localLabels = useMemo(
-    () => ({
-      ...readCachedHistoryAddressLabels(addressRequestIdentity),
-      ...readLabels,
-    }),
-    [addressRequestIdentity, readLabels],
-  );
   useEffect(() => {
-    // Ahead of this list's own refresh, so the drop comes first on each change.
-    registerHistoryAddressLabelDrop();
     const update = async () => {
       addressCacheRef.current = new Map();
       await backgroundApiProxy.serviceAccount.clearAccountNameFromAddressCache();

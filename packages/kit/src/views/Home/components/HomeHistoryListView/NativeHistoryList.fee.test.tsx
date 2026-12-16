@@ -34,20 +34,9 @@ let mockRowModel: {
   descriptionPrefix: string;
   row: { key: string; type: string; description?: string };
 };
-// Set to give each row its own address (and address key) instead of the shared model.
-let mockRowModelOf:
-  | ((history: IAccountHistoryTx) => typeof mockRowModel)
-  | undefined;
 const mockBuildHistoryActivityRow = jest.fn(
-  (params: {
-    hideValue: boolean;
-    tableLayout?: boolean;
-    isUTXO?: boolean;
-    history?: IAccountHistoryTx;
-  }) =>
-    params.history && mockRowModelOf
-      ? mockRowModelOf(params.history)
-      : mockRowModel,
+  (_params: { hideValue: boolean; tableLayout?: boolean; isUTXO?: boolean }) =>
+    mockRowModel,
 );
 const mockGetVaultSettings = jest.fn<
   Promise<{ hideFeeInfoInHistoryList: boolean; isUtxo?: boolean }>,
@@ -57,12 +46,6 @@ const mockGetNativeToken = jest.fn<
   Promise<{ symbol: string } | null>,
   unknown[]
 >();
-const mockQueryAddress = jest.fn<
-  Promise<{ addressBookName?: string; walletAccountName?: string }>,
-  unknown[]
->();
-let mockAddressKey = 'test-address';
-const mockEventHandlers = new Map<string, Set<() => unknown>>();
 
 jest.mock('@onekeyfe/react-native-native-list', () => ({
   NativeList: ({
@@ -129,10 +112,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
     serviceToken: {
       getNativeToken: (...args: unknown[]) => mockGetNativeToken(...args),
     },
-    serviceAccountProfile: {
-      queryAddress: (...args: unknown[]) => mockQueryAddress(...args),
-    },
-    serviceAccount: { clearAccountNameFromAddressCache: async () => {} },
+    serviceAccountProfile: { queryAddress: async () => ({}) },
   },
 }));
 jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
@@ -187,21 +167,8 @@ jest.mock('@onekeyhq/kit/src/hooks/useReplaceTx', () => ({
   useReplaceTx: () => ({ canReplaceTx: mockCanReplaceTx, canCancelTx: true }),
 }));
 jest.mock('@onekeyhq/shared/src/eventBus/appEventBus', () => ({
-  EAppEventBusNames: {
-    WalletUpdate: 'WalletUpdate',
-    AccountUpdate: 'AccountUpdate',
-    AddressBookUpdate: 'AddressBookUpdate',
-  },
-  appEventBus: {
-    on(name: string, handler: () => unknown) {
-      const handlers = mockEventHandlers.get(name) ?? new Set();
-      handlers.add(handler);
-      mockEventHandlers.set(name, handlers);
-    },
-    off(name: string, handler: () => unknown) {
-      mockEventHandlers.get(name)?.delete(handler);
-    },
-  },
+  EAppEventBusNames: {},
+  appEventBus: { on() {}, off() {} },
 }));
 jest.mock('@onekeyhq/shared/src/utils/dateUtils', () => ({
   formatDate: () => 'Date',
@@ -211,16 +178,14 @@ jest.mock('@onekeyhq/shared/src/utils/networkUtils', () => ({
   default: { getLocalNetworkInfo: () => ({ logoURI: 'test-logo' }) },
 }));
 jest.mock('@onekeyhq/shared/src/utils/promiseUtils', () => ({
-  // As the lists call it, with continueOnError: a failed task doesn't fail the rest.
   promiseAllSettledEnhanced: async (tasks: (() => Promise<unknown>)[]) =>
-    Promise.allSettled(tasks.map((task) => task())),
+    Promise.all(tasks.map((task) => task())),
 }));
 jest.mock('@onekeyhq/shared/src/walletConnect/constant', () => ({
   TX_RISKY_LEVEL_SPAM: 3,
 }));
 jest.mock('@onekeyhq/shared/src/utils/historyUtils', () => ({
-  buildAddressMapInfoKey: ({ address }: { address: string }) =>
-    mockRowModelOf ? `key:${address}` : mockAddressKey,
+  buildAddressMapInfoKey: () => 'test-address',
   getFilteredHistoryBySearchKey: ({
     history,
   }: {
@@ -273,9 +238,6 @@ beforeEach(() => {
   mockBuildHistoryActivityRow.mockClear();
   mockGetVaultSettings.mockResolvedValue({ hideFeeInfoInHistoryList: false });
   mockGetNativeToken.mockReset().mockResolvedValue({ symbol: 'FIL' });
-  mockQueryAddress.mockReset().mockResolvedValue({});
-  mockAddressKey = 'test-address';
-  mockRowModelOf = undefined;
 });
 
 const history = {
@@ -576,319 +538,6 @@ it('draws UTXO rows as UTXO from the first frame of a filter remount', async () 
     />,
   );
   expect(mockBuildHistoryActivityRow.mock.calls[0]?.[0].isUTXO).toBe(true);
-});
-
-// OK-69560: after a filter change the rows showed bare addresses until the names were read again.
-describe('address names across a filter remount', () => {
-  const description = () =>
-    (
-      mockSnapshot.rows.find((row) => row.type === 'activity') as {
-        description?: string;
-      }
-    ).description;
-  const remount = () =>
-    render(
-      <NativeHistoryList
-        {...baseProps}
-        key="filtered"
-        frozenTopIdentityKey="test-owner|filter:receive"
-      />,
-    );
-  beforeEach(() => {
-    mockRowModel = {
-      address: 'bc1q-payee',
-      descriptionPrefix: '18:49 • ',
-      row: {
-        key: 'test-tx',
-        type: 'activity',
-        description: '18:49 • bc1q…payee',
-      },
-    };
-    mockQueryAddress.mockResolvedValue({ addressBookName: 'Payee' });
-  });
-
-  it('draws the names an earlier mount read on the first frame', async () => {
-    mockAddressKey = 'label-remount';
-    const first = render(<NativeHistoryList {...baseProps} />);
-    await act(async () => {});
-    expect(description()).toBe('18:49 • Payee');
-    first.unmount();
-
-    mockQueryAddress.mockImplementation(() => new Promise(() => {}));
-    remount();
-    expect(description()).toBe('18:49 • Payee');
-  });
-
-  it('reads the names again on a new mount', async () => {
-    mockAddressKey = 'label-revalidate';
-    const first = render(<NativeHistoryList {...baseProps} />);
-    await act(async () => {});
-    first.unmount();
-
-    mockQueryAddress.mockResolvedValue({ addressBookName: 'Renamed' });
-    remount();
-    expect(description()).toBe('18:49 • Payee');
-    await act(async () => {});
-    expect(description()).toBe('18:49 • Renamed');
-  });
-
-  const emitAddressBookUpdate = () =>
-    act(() => {
-      (mockEventHandlers.get('AddressBookUpdate') ?? new Set()).forEach(
-        (handler) => {
-          void handler();
-        },
-      );
-    });
-
-  // Copilot review on #15268: an edit made while no list listens must not leave the old name for the next mount.
-  it('drops the kept names that change while no list is mounted', async () => {
-    mockAddressKey = 'label-unmounted';
-    const first = render(<NativeHistoryList {...baseProps} />);
-    await act(async () => {});
-    expect(description()).toBe('18:49 • Payee');
-    first.unmount();
-
-    emitAddressBookUpdate();
-    mockQueryAddress.mockImplementation(() => new Promise(() => {}));
-    remount();
-    expect(description()).toBe('18:49 • bc1q…payee');
-  });
-
-  it('keeps a name read before a change out of the kept names', async () => {
-    mockAddressKey = 'label-in-flight';
-    let resolveStale: (value: { addressBookName?: string }) => void = () => {};
-    mockQueryAddress
-      .mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            resolveStale = resolve;
-          }),
-      )
-      .mockImplementation(() => new Promise(() => {}));
-    const first = render(<NativeHistoryList {...baseProps} />);
-    await act(async () => {});
-    emitAddressBookUpdate();
-    await act(async () => {
-      resolveStale({ addressBookName: 'Old name' });
-    });
-    first.unmount();
-
-    remount();
-    expect(description()).toBe('18:49 • bc1q…payee');
-  });
-
-  // Copilot review on #15268: two reads of one address can land out of order (two lists mounted at once).
-  it('keeps the newer name when an older read lands last', async () => {
-    mockAddressKey = 'label-out-of-order';
-    const resolvers: ((value: { addressBookName?: string }) => void)[] = [];
-    mockQueryAddress.mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          resolvers.push(resolve);
-        }),
-    );
-    const older = render(<NativeHistoryList {...baseProps} />);
-    await act(async () => {});
-    const newer = render(
-      <NativeHistoryList
-        {...baseProps}
-        frozenTopIdentityKey="test-owner|filter:send"
-      />,
-    );
-    await act(async () => {});
-    expect(resolvers).toHaveLength(2);
-    await act(async () => {
-      resolvers[1]({ addressBookName: 'New name' });
-    });
-    await act(async () => {
-      resolvers[0]({ addressBookName: 'Old name' });
-    });
-    older.unmount();
-    newer.unmount();
-
-    mockQueryAddress.mockImplementation(() => new Promise(() => {}));
-    remount();
-    expect(description()).toBe('18:49 • New name');
-  });
-
-  // Review on #15268: browsing many counterparties must not grow the kept names without end.
-  describe('within a limit', () => {
-    const rowsOf = (ids: string[]) =>
-      ids.map((id) => ({ ...history, id }) as IAccountHistoryTx);
-    const descriptionOf = (key: string) =>
-      (
-        mockSnapshot.rows.find((row) => row.key === key) as {
-          description?: string;
-        }
-      ).description;
-    beforeEach(() => {
-      mockRowModelOf = (row) => ({
-        address: row.id,
-        descriptionPrefix: '',
-        row: { key: row.id, type: 'activity', description: 'bare' },
-      });
-      mockQueryAddress.mockImplementation(async (...args: unknown[]) => {
-        const { address } = args[0] as { address: string };
-        return address.startsWith('unnamed')
-          ? {}
-          : { addressBookName: address };
-      });
-    });
-
-    it('keeps the 200 most recently read names', async () => {
-      const ids = Array.from({ length: 201 }, (_, i) => `name-${i}`);
-      const first = render(
-        <NativeHistoryList {...baseProps} data={rowsOf(ids)} />,
-      );
-      await act(async () => {});
-      first.unmount();
-
-      mockQueryAddress.mockImplementation(() => new Promise(() => {}));
-      render(
-        <NativeHistoryList
-          {...baseProps}
-          data={rowsOf(ids)}
-          key="filtered"
-          frozenTopIdentityKey="test-owner|filter:limit"
-        />,
-      );
-      const named = ids.filter((id) => descriptionOf(id) === id);
-      expect(named).toHaveLength(200);
-    });
-
-    it('keeps no room for addresses without a name', async () => {
-      const first = render(
-        <NativeHistoryList {...baseProps} data={rowsOf(['named-once'])} />,
-      );
-      await act(async () => {});
-      first.unmount();
-      const unnamed = Array.from({ length: 200 }, (_, i) => `unnamed-${i}`);
-      const second = render(
-        <NativeHistoryList
-          {...baseProps}
-          data={rowsOf(unnamed)}
-          key="unnamed"
-          frozenTopIdentityKey="test-owner|filter:unnamed"
-        />,
-      );
-      await act(async () => {});
-      second.unmount();
-
-      mockQueryAddress.mockImplementation(() => new Promise(() => {}));
-      render(
-        <NativeHistoryList
-          {...baseProps}
-          data={rowsOf(['named-once'])}
-          key="named"
-          frozenTopIdentityKey="test-owner|filter:named"
-        />,
-      );
-      expect(descriptionOf('named-once')).toBe('named-once');
-    });
-  });
-
-  // Copilot review on #15268: a newer read that finds no name, landing first, still outranks an older one with a name.
-  it('keeps no name when a newer read finds none before an older one lands', async () => {
-    mockAddressKey = 'label-newer-empty';
-    const resolvers: ((value: { addressBookName?: string }) => void)[] = [];
-    mockQueryAddress.mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          resolvers.push(resolve);
-        }),
-    );
-    const older = render(<NativeHistoryList {...baseProps} />);
-    await act(async () => {});
-    const newer = render(
-      <NativeHistoryList
-        {...baseProps}
-        frozenTopIdentityKey="test-owner|filter:send"
-      />,
-    );
-    await act(async () => {});
-    expect(resolvers).toHaveLength(2);
-    await act(async () => {
-      resolvers[1]({});
-    });
-    await act(async () => {
-      resolvers[0]({ addressBookName: 'Old name' });
-    });
-    older.unmount();
-    newer.unmount();
-
-    mockQueryAddress.mockImplementation(() => new Promise(() => {}));
-    remount();
-    expect(description()).toBe('18:49 • bc1q…payee');
-  });
-
-  it('keeps the newer name when two reads land in order', async () => {
-    mockAddressKey = 'label-in-order';
-    const resolvers: ((value: { addressBookName?: string }) => void)[] = [];
-    mockQueryAddress.mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          resolvers.push(resolve);
-        }),
-    );
-    const older = render(<NativeHistoryList {...baseProps} />);
-    await act(async () => {});
-    const newer = render(
-      <NativeHistoryList
-        {...baseProps}
-        frozenTopIdentityKey="test-owner|filter:send"
-      />,
-    );
-    await act(async () => {});
-    await act(async () => {
-      resolvers[0]({ addressBookName: 'Old name' });
-    });
-    await act(async () => {
-      resolvers[1]({ addressBookName: 'New name' });
-    });
-    older.unmount();
-    newer.unmount();
-
-    mockQueryAddress.mockImplementation(() => new Promise(() => {}));
-    remount();
-    expect(description()).toBe('18:49 • New name');
-  });
-
-  // Copilot review on #15268: a failed read must not hide the name kept from an earlier mount.
-  it('keeps a kept name when the new mount cannot read it', async () => {
-    mockAddressKey = 'label-read-fails';
-    const first = render(<NativeHistoryList {...baseProps} />);
-    await act(async () => {});
-    expect(description()).toBe('18:49 • Payee');
-    first.unmount();
-
-    mockQueryAddress.mockRejectedValue(new Error('offline'));
-    remount();
-    await act(async () => {});
-    expect(description()).toBe('18:49 • Payee');
-  });
-
-  it('forgets a name the address book no longer has', async () => {
-    mockAddressKey = 'label-removed';
-    const first = render(<NativeHistoryList {...baseProps} />);
-    await act(async () => {});
-    expect(description()).toBe('18:49 • Payee');
-
-    mockQueryAddress.mockResolvedValue({});
-    await act(async () => {
-      await Promise.all(
-        [...(mockEventHandlers.get('AddressBookUpdate') ?? [])].map((handler) =>
-          handler(),
-        ),
-      );
-    });
-    expect(description()).toBe('18:49 • bc1q…payee');
-    first.unmount();
-
-    mockQueryAddress.mockImplementation(() => new Promise(() => {}));
-    remount();
-    expect(description()).toBe('18:49 • bc1q…payee');
-  });
 });
 
 function feeTableProps(accountId: string) {
