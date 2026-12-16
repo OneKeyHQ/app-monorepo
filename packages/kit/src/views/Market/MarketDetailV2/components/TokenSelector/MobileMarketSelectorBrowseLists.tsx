@@ -407,6 +407,11 @@ const MobileSelectorTokenRow = memo(
             name={stockLines?.subtitle ?? ''}
           />
         );
+        titleBadges = isMarketStockAlwaysOpen({
+          variants: item.stockVariants,
+        }) ? (
+          <MarketStockAlwaysOpenIcon />
+        ) : null;
         break;
       case 'perps':
         // A favorited perp reads by its alias, if any; the leverage and DEX

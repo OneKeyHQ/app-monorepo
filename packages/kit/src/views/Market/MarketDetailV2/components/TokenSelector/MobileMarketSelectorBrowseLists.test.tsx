@@ -27,6 +27,7 @@ const mockRefetch = jest.fn(() => Promise.resolve());
 let mockListState: { isError: boolean } = { isError: false };
 const mockLoadMore = jest.fn(() => Promise.resolve());
 let mockBrowseData: IMarketToken[] = [];
+const mockIsMarketStockAlwaysOpen = jest.fn((..._args: unknown[]) => false);
 let mockIsLoadMoreError = false;
 let mockWatchlistCount = 0;
 let mockIsMounted = true;
@@ -156,9 +157,14 @@ jest.mock(
 jest.mock(
   '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketStockList/utils',
   () => ({
-    isMarketStockAlwaysOpen: () => false,
+    isMarketStockAlwaysOpen: (...args: unknown[]) =>
+      mockIsMarketStockAlwaysOpen(...args),
     parseMarketStockNumber: () => undefined,
   }),
+);
+jest.mock(
+  '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketStockList/MarketStockAlwaysOpenIcon',
+  () => ({ MarketStockAlwaysOpenIcon: () => <span aria-label="24/7" /> }),
 );
 jest.mock(
   '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketTokenList/hooks/useMarketHomeTokenListWebSocket',
@@ -999,6 +1005,40 @@ describe('mobile Favorites categories', () => {
       expect(onItemPress).toHaveBeenCalledWith(
         mockBrowseData.find((item) => item.symbol === expected[0]),
       );
+    },
+  );
+
+  it.each([
+    [true, 1],
+    [false, 0],
+  ] as const)(
+    'marks a favorited stock listing as 24/7 when the rule says %s',
+    (alwaysOpen, iconCount) => {
+      mockIsMarketStockAlwaysOpen.mockReturnValue(alwaysOpen);
+      const stockVariants = [{ tokenId: 'bstock', issuer: 'bstock' }];
+      mockBrowseData = [
+        {
+          ...searchToken,
+          id: 'stock:AAPL',
+          symbol: 'AAPL',
+          stockId: 'AAPL',
+          networkId: '',
+          address: '',
+          stockVariants,
+        },
+      ];
+      mockWatchlistCount = mockBrowseData.length;
+      render(
+        <MobileSelectorWatchlistList
+          watchlistFilter="stocks"
+          onItemPress={jest.fn()}
+        />,
+      );
+      expect(screen.queryAllByLabelText('24/7')).toHaveLength(iconCount);
+      expect(mockIsMarketStockAlwaysOpen).toHaveBeenCalledWith({
+        variants: stockVariants,
+      });
+      mockIsMarketStockAlwaysOpen.mockReturnValue(false);
     },
   );
 
