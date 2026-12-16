@@ -211,7 +211,7 @@ interface ISwapStockDesktopContainerProps {
   stockTradeHeader?: ReactNode;
   stockTradeIdentityLoading?: boolean;
   stockTradeToken?: ISwapToken;
-  // Devices whose screen can become wide (a foldable, an iPad): when the row is
+  // Devices whose screen can become wide (a foldable, a tablet): when the row is
   // wide enough, the price chart sits beside the trade ticket, as on desktop,
   // and the positions span the page below both.
   pane?: ISwapFormPane;
@@ -1791,7 +1791,7 @@ function SwapStockMobileContent(props: ISwapStockMobileContainerProps) {
   const tips = (
     <SwapTipsContainer pageType={pageType} maxWidth={pane?.maxPageWidth} />
   );
-  // An iPad has the ticket first, where the other trade tabs have their form, so
+  // A tablet has the ticket first, where the other trade tabs have their form, so
   // switching tabs never moves the form.
   const isTicketFirst = !!pane?.isEven;
   const ticketColumn = pane ? (

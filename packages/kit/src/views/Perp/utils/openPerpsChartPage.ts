@@ -90,7 +90,7 @@ export async function openPerpsChartPage({
   await timerUtils.wait(TAB_SWITCH_SETTLE_MS);
   if (getIsSplitDetailActive()) return;
   if (getIsInPageTwoColumn()) {
-    // iPad landscape: the professional mode already shows the chart beside the
+    // A tablet in landscape: the professional mode already shows the chart beside the
     // form. The simple mode shows a pair, which is never a spot one.
     if (instrument.mode === 'perp' && (await isPerpsSimpleModeEnabled())) {
       openPerpPairBesideList({ coin });

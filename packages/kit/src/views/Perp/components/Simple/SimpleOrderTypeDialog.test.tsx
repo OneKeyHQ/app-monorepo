@@ -13,6 +13,7 @@ let content: ReactNode;
 let pressKey: (key: string) => void;
 let keysHaveDecimal: boolean | undefined;
 let keysSize: string | undefined;
+let isTabletWindow = false;
 let windowHeight = 874;
 let inputProps:
   | { showSoftInputOnFocus?: boolean; disableKeyboardShortcuts?: boolean }
@@ -72,6 +73,7 @@ const mocks = {
     useWindowDimensions: () => ({ width: 1133, height: windowHeight }),
   },
   '@onekeyhq/components': {
+    useIsTabletWindow: () => isTabletWindow,
     Button: Box,
     Input: ({
       value,
@@ -128,7 +130,7 @@ const mocks = {
   },
   '@onekeyhq/shared/src/platformEnv': {
     __esModule: true,
-    default: { isNative: true, isNativeAndroid: false, isNativeIOSPad: false },
+    default: { isNative: true, isNativeAndroid: false },
   },
   '@onekeyhq/kit/src/components/AmountKeypad': {
     AmountKeypadKeys: ({
@@ -296,7 +298,7 @@ it.each([
   ['a taller iPad window', true, 834, 'default'],
   ['a phone', false, 667, 'default'],
 ])('fits the keys of %s', (_, isPad, height, size) => {
-  mocks['@onekeyhq/shared/src/platformEnv'].default.isNativeIOSPad = isPad;
+  isTabletWindow = isPad;
   windowHeight = height;
   showSimpleOrderTypeDialog(
     {
@@ -313,7 +315,7 @@ it.each([
 });
 
 afterEach(() => {
-  mocks['@onekeyhq/shared/src/platformEnv'].default.isNativeIOSPad = false;
+  isTabletWindow = false;
   windowHeight = 874;
   mocks['@onekeyhq/shared/src/platformEnv'].default.isNativeAndroid = false;
 });

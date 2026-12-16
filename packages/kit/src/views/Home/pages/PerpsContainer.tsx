@@ -340,7 +340,7 @@ function useOpenPerpAsset() {
             }
             return;
           }
-          // iPad landscape: the Perps tab already shows the chart beside the
+          // A tablet in landscape: the Perps tab already shows the chart beside the
           // form, so no chart page is pushed over it.
           if (platformEnv.isNative && openMarket && !getIsInPageTwoColumn()) {
             // Only complete the delayed stack push while still on the Perps tab.

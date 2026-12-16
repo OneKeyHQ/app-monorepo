@@ -742,6 +742,14 @@ describe('marketDetailNavigation', () => {
       expect(isTabBarHiddenByRequest()).toBe(false);
     });
 
+    // The bar stays there, and the detail never takes the request over.
+    it('keeps the tab bar for a detail that opens beside its list', () => {
+      mockIsInPageTwoColumn = true;
+      prepareMarketDetailTabBarTransition();
+      mockIsInPageTwoColumn = false;
+      expect(isTabBarHiddenByRequest()).toBe(false);
+    });
+
     it('does not hide the tab bar before navigation is ready', () => {
       mockRootNavigationCurrent = undefined;
       prepareMarketDetailTabBarTransition();

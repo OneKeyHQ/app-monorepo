@@ -27,7 +27,6 @@ jest.mock('./MarketDetailV2LoadingFallback', () => ({
 function loadMarketBannerDetailRoute(env: {
   isNative: boolean;
   isNativeIOS26Plus?: boolean;
-  isNativeIOSPad?: boolean;
 }) {
   let bannerRoute: { name: string; headerShown?: boolean } | undefined;
   jest.isolateModules(() => {
@@ -56,11 +55,6 @@ describe('marketRouters MarketBannerDetail headerShown', () => {
       expected: false,
     },
     {
-      name: 'iOS 26+ iPad, where the tab layout draws the page',
-      env: { isNative: true, isNativeIOS26Plus: true, isNativeIOSPad: true },
-      expected: false,
-    },
-    {
       name: 'web / desktop',
       env: { isNative: false, isNativeIOS26Plus: false },
       expected: true,
@@ -76,11 +70,15 @@ const DETAIL_ROUTES = [
   ETabMarketRoutes.MarketNativeDetail,
 ];
 
-function resolveDetailOptions(routeName: string, isTwoColumn: boolean) {
+function resolveOptions(
+  routeName: string,
+  { isTablet = true, isTwoColumn = false },
+) {
   let resolved: unknown;
   jest.isolateModules(() => {
     jest.doMock('@onekeyhq/components', () => ({
       getIsInPageTwoColumn: () => isTwoColumn,
+      isNativeTablet: () => isTablet,
     }));
     const { marketRouters } = require('./router') as typeof import('./router');
     const options = marketRouters.find(
@@ -105,7 +103,7 @@ describe('marketRouters detail push animation', () => {
   it.each(DETAIL_ROUTES)(
     'leaves sliding %s in beside the list to the tab layout',
     (routeName) => {
-      expect(resolveDetailOptions(routeName, true)).toEqual({
+      expect(resolveOptions(routeName, { isTwoColumn: true })).toEqual({
         animation: 'none',
       });
     },
@@ -114,7 +112,7 @@ describe('marketRouters detail push animation', () => {
   it.each(DETAIL_ROUTES)(
     'keeps the native push for %s in one column',
     (routeName) => {
-      expect(resolveDetailOptions(routeName, false)).toEqual({});
+      expect(resolveOptions(routeName, { isTwoColumn: false })).toEqual({});
     },
   );
 });
@@ -123,33 +121,15 @@ describe.each([
   ETabMarketRoutes.TabMarket,
   ETabMarketRoutes.MarketBannerDetail,
 ])('marketRouters %s', (routeName) => {
-  it.each([
-    {
-      name: 'lets the list below show through on iPad',
-      env: { isNative: true, isNativeIOSPad: true },
-      expected: {
-        animation: 'none',
-        contentStyle: { backgroundColor: 'transparent' },
-      },
-    },
-    {
-      name: 'keeps the default options elsewhere',
-      env: { isNative: true, isNativeIOSPad: false },
-      expected: undefined,
-    },
-  ])('$name', ({ env, expected }) => {
-    let options: unknown;
-    jest.isolateModules(() => {
-      jest.doMock('@onekeyhq/shared/src/platformEnv', () => ({
-        __esModule: true,
-        default: env,
-      }));
-      const { marketRouters } =
-        require('./router') as typeof import('./router');
-      options = marketRouters.find(
-        (route) => route.name === routeName,
-      )?.options;
+  it('lets the list below show through on a tablet, with no header over it', () => {
+    expect(resolveOptions(routeName, { isTablet: true })).toEqual({
+      animation: 'none',
+      headerShown: false,
+      contentStyle: { backgroundColor: 'transparent' },
     });
-    expect(options).toEqual(expected);
+  });
+
+  it('keeps the default options elsewhere', () => {
+    expect(resolveOptions(routeName, { isTablet: false })).toEqual({});
   });
 });

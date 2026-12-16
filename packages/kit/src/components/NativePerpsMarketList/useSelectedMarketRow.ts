@@ -4,7 +4,7 @@ import { useTheme } from '@onekeyhq/components';
 
 import type { IResponsiveMarketRow } from './marketNativeListRows';
 
-// In the iPad list beside a detail, the row of that detail stays highlighted.
+// In the list beside a detail, the row of that detail stays highlighted.
 export function useSelectedMarketRow(
   rows: IResponsiveMarketRow[],
   selectedKey: string | undefined,

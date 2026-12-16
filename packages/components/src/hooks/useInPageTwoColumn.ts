@@ -3,15 +3,29 @@ import { createContext, useContext } from 'react';
 import { Dimensions } from 'react-native';
 
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { isTransientWindowRotationActive } from '@onekeyhq/shared/src/utils/transientWindowRotation';
 
+import { isNativeTablet } from './useIsTablet';
+import { getOverlayWidthClass } from './useOverlayWidthClass';
 import { useTabSceneWindow } from './useTabSceneWindow';
+
+// A tablet's window with room for more than a phone's page. A narrow one, such
+// as a folded foldable's, keeps the phone's layouts.
+export function getIsTabletWindow(width: number) {
+  return isNativeTablet() && getOverlayWidthClass(width) !== 'compact';
+}
+
+export function useIsTabletWindow() {
+  return getIsTabletWindow(useTabSceneWindow().width);
+}
 
 // Narrowest landscape window that puts Trade, Perps and Market details
 // beside a second column (iPad Pro 9.7" landscape is 1024pt).
 const IN_PAGE_TWO_COLUMN_MIN_WIDTH = 1000;
-// The narrowest iPad held upright (iPad mini), which still gives each half the
-// width of a phone.
-const IN_PAGE_PHONE_WIDE_COLUMNS_MIN_WIDTH = 744;
+// The narrowest windows that still give each half the width of a phone: an iPad
+// mini held upright, and on Android an unfolded foldable (673dp).
+const IPAD_PHONE_WIDE_COLUMNS_MIN_WIDTH = 744;
+const ANDROID_PHONE_WIDE_COLUMNS_MIN_WIDTH = 672;
 
 export type IInPageTwoColumnOptions = {
   // For pages whose halves both work at the width of a phone: they split in
@@ -19,17 +33,26 @@ export type IInPageTwoColumnOptions = {
   allowPhoneWideColumns?: boolean;
 };
 
-// Only iPads split pages into two columns. Other pages read like a phone in a
-// portrait window on every iPad, including a 13" iPad Pro that is 1032pt wide
-// upright.
+// Only iPads, Android tablets and Android foldable phones split pages into two
+// columns. Other pages read like a phone in a portrait window on all of them,
+// including a 13" iPad Pro that is 1032pt wide upright.
 function isInPageTwoColumnWindow(
   { width, height }: { width: number; height: number },
   { allowPhoneWideColumns }: IInPageTwoColumnOptions = {},
 ): boolean {
-  if (!platformEnv.isNativeIOSPad) return false;
-  return allowPhoneWideColumns
-    ? width >= IN_PAGE_PHONE_WIDE_COLUMNS_MIN_WIDTH
-    : width > height && width >= IN_PAGE_TWO_COLUMN_MIN_WIDTH;
+  if (!isNativeTablet()) return false;
+  // Android's chart full screen turns the window; the page under it stays
+  // upright.
+  const isUpright = width <= height || isTransientWindowRotationActive();
+  if (!allowPhoneWideColumns) {
+    return !isUpright && width >= IN_PAGE_TWO_COLUMN_MIN_WIDTH;
+  }
+  return (
+    (isUpright ? Math.min(width, height) : width) >=
+    (platformEnv.isNativeAndroid
+      ? ANDROID_PHONE_WIDE_COLUMNS_MIN_WIDTH
+      : IPAD_PHONE_WIDE_COLUMNS_MIN_WIDTH)
+  );
 }
 
 // Follows the window, not the device orientation: Split View, Slide Over and

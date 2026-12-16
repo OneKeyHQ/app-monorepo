@@ -25,7 +25,7 @@ export type ISwapAmountKeypadState = {
   // The page's column on screen, which the keypad spans
   paneX?: number;
   paneWidth?: number;
-  // The pane beside the form (an iPad in landscape): a button that has to move
+  // The pane beside the form (a tablet in landscape): a button that has to move
   // over the keys stays over the form's column
   slotPane?: ISwapFormPane;
   slotAction: ReactNode;

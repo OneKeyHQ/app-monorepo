@@ -58,11 +58,13 @@ describe('split activity inside an in-page two-column layout', () => {
     expect(result.current).toBe(false);
   });
 
-  it('stays inactive once the window is too narrow for two columns', () => {
+  // An Android tablet or foldable is not in the legacy split view by itself.
+  it('does not depend on the legacy split view', () => {
     mockedUseIsSplitView.mockReturnValue(false);
-    const { result } = renderHook(() => useIsSplitMainActive(), {
-      wrapper: inPane('primary'),
-    });
-    expect(result.current).toBe(false);
+    const { result } = renderHook(
+      () => [useIsSplitMainActive(), useIsSplitDetailActive()],
+      { wrapper: inPane('primary') },
+    );
+    expect(result.current).toEqual([true, false]);
   });
 });

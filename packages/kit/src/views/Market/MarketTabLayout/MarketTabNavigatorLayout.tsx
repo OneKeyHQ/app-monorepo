@@ -70,7 +70,7 @@ const styles = StyleSheet.create({
   screens: { position: 'absolute', top: 0, bottom: 0 },
 });
 
-// iPad only. The list pages (the market home and the banner pages opened from
+// Tablets only. The list pages (the market home and the banner pages opened from
 // it) lie below the tab's native screens, where their own screens are empty.
 // So each list stays through everything that opens over it or beside it, and
 // through a rotation. A token detail opened from a full-width list slides in
@@ -318,6 +318,7 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
                   windowWidth={windowWidth}
                   left={left}
                   isCovered={route !== frontRoute}
+                  isTopPage={route.key === topKey}
                   onLeavingChange={(isLeaving) =>
                     setLeavingPageKey(isLeaving ? route.key : undefined)
                   }

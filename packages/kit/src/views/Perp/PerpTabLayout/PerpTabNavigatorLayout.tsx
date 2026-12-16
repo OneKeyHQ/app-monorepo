@@ -45,7 +45,7 @@ const styles = StyleSheet.create({
   screens: { flex: 1, overflow: 'hidden' },
 });
 
-// iPad only. In the simple mode the home has the window until a pair is opened.
+// Tablets only. In the simple mode the home has the window until a pair is opened.
 // In landscape there are two columns then: the home on the left, and the stack
 // with the pair's pages on the right. The home lies below the stack, whose own
 // first screen is empty. So the home stays through every page opened beside it

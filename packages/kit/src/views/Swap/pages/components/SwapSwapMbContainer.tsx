@@ -93,7 +93,7 @@ interface ISwapSwapMbContainerProps {
   isWrapped?: boolean;
   /** A swap opened for one job has no Limit to switch to. */
   hideOrderTypeSelect?: boolean;
-  // Devices whose screen can become wide (a foldable, an iPad): when the row is
+  // Devices whose screen can become wide (a foldable, a tablet): when the row is
   // wide enough, the quote providers sit beside the form instead of behind a
   // modal and the positions list spans the page below both.
   pane?: ISwapFormPane;

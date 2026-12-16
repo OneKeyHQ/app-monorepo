@@ -555,7 +555,7 @@ function BaseMarketHome({ isInTabLayout }: { isInTabLayout?: boolean }) {
   );
 }
 
-// On iPad the Market tab's layout renders it below the tab's screens, so the
+// On a tablet the Market tab's layout renders it below the tab's screens, so the
 // same list stays when a detail opens beside it.
 export function MarketHomeV2({ isInTabLayout }: { isInTabLayout?: boolean }) {
   markMarketPerf('market-home-render');

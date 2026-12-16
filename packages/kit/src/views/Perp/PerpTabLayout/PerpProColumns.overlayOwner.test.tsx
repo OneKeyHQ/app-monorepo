@@ -14,7 +14,7 @@ import { act, render } from '@testing-library/react';
 
 import { ERootRoutes, ETabRoutes } from '@onekeyhq/shared/src/routes';
 
-import { PerpProColumns } from './PerpProColumns.ios';
+import { PerpProColumns } from './PerpProColumns.native';
 
 import type { NavigationProp, ParamListBase } from '@react-navigation/native';
 

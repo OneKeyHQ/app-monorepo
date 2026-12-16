@@ -35,7 +35,7 @@ interface ITwapSchedulePreviewProps {
   numberOfParts: number;
   intervalSeconds: number;
   // No border or side padding: the title and rows line up with the page's
-  // columns and the title sits level with the page's tabs (an iPad in
+  // columns and the title sits level with the page's tabs (a tablet in
   // landscape).
   borderless?: boolean;
 }

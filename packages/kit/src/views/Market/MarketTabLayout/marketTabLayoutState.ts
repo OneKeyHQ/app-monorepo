@@ -13,7 +13,7 @@ import {
   createInPageStore,
 } from '../../../components/InPageTwoColumn/createInPageStore';
 
-// The list and the detail are both phone pages, so an iPad held upright shows
+// The list and the detail are both phone pages, so a tablet held upright shows
 // them side by side like one in landscape.
 export const MARKET_TWO_COLUMN_OPTIONS: IInPageTwoColumnOptions = {
   allowPhoneWideColumns: true,

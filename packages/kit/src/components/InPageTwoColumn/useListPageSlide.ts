@@ -11,6 +11,8 @@ import {
   withTiming,
 } from 'react-native-reanimated';
 
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+
 import { useSteppedMotion } from './useSteppedMotion';
 
 import type { View } from 'react-native';
@@ -99,7 +101,8 @@ export function useListPageSlide({
   const edgeSwipe = useMemo(
     () =>
       Gesture.Pan()
-        .enabled(!isClosing && !isCovered)
+        // On Android the edge belongs to the system's own back gesture.
+        .enabled(!isClosing && !isCovered && !platformEnv.isNativeAndroid)
         .hitSlop({ left: 0, width: EDGE_SWIPE_WIDTH })
         .activeOffsetX(10)
         .failOffsetY([-10, 10])

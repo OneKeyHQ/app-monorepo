@@ -2,10 +2,9 @@
 
 import { act, renderHook } from '@testing-library/react';
 
-const mockPlatformEnv = { isNativeIOSPad: true };
-jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
-  __esModule: true,
-  default: mockPlatformEnv,
+let mockIsTabletWindow = true;
+jest.mock('@onekeyhq/components', () => ({
+  useIsTabletWindow: () => mockIsTabletWindow,
 }));
 
 type ISizeRequest = {
@@ -33,19 +32,19 @@ const fail = (uri: string) => act(async () => mockRequests.get(uri)?.reject());
 
 describe('useBannerFrame', () => {
   beforeEach(() => {
-    mockPlatformEnv.isNativeIOSPad = true;
+    mockIsTabletWindow = true;
     mockGetSize.mockClear();
     mockRequests.clear();
   });
 
   it('leaves phones and desktop alone without measuring anything', () => {
-    mockPlatformEnv.isNativeIOSPad = false;
+    mockIsTabletWindow = false;
     const { result } = renderHook(() => useBannerFrame(['phone.png']));
     expect(result.current).toEqual({ isMeasuring: false, frame: undefined });
     expect(mockGetSize).not.toHaveBeenCalled();
   });
 
-  it('gives iPad a frame with the ratio of the image', async () => {
+  it('gives a tablet a frame with the ratio of the image', async () => {
     const { result } = renderHook(() => useBannerFrame(['wide.png']));
     expect(result.current).toEqual({
       isMeasuring: true,

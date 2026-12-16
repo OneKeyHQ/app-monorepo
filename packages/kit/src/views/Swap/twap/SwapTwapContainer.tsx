@@ -101,7 +101,7 @@ interface ISwapTwapContainerProps {
   hideSwapTips?: boolean;
   autoFocusFromInput?: boolean;
   showThirdPartyNotice?: boolean;
-  // A landscape iPad shows the schedule preview or the orders beside the
+  // A landscape tablet shows the schedule preview or the orders beside the
   // form, as desktop does, laid out like the swap form's provider panel.
   pane?: ISwapFormPane;
 }

@@ -61,12 +61,12 @@ describe('shouldShowSwapTokenSelectorNetworkColumn', () => {
   const base = {
     supportsDesktopSelector: false,
     gtMd: false,
-    isNativeIOSPad: false,
+    isTablet: false,
     isSwapStockSelectTarget: false,
     sheetWidthClass: undefined,
     windowWidthClass: 'expanded',
   } as const;
-  const pad = { ...base, isNativeIOSPad: true } as const;
+  const pad = { ...base, isTablet: true } as const;
   const desktop = { ...base, supportsDesktopSelector: true } as const;
 
   it('follows the width of an iPad sheet, not its window', () => {

@@ -94,6 +94,7 @@ jest.mock(
 );
 
 jest.mock('@onekeyhq/components', () => ({
+  getIsInPageTwoColumn: () => false,
   Toast: { error: jest.fn() },
   ESplitViewType: {
     UNKNOWN: 'UNKNOWN',

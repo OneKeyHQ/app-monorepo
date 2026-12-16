@@ -30,6 +30,7 @@ import {
   Toast,
   XStack,
   YStack,
+  isNativeTablet,
   runAfterActionListClose,
   useClipboard,
   useIPadModalPageWidth,
@@ -511,7 +512,7 @@ const SwapTokenSelectPage = ({
   const useDesktopTokenSelector = shouldShowSwapTokenSelectorNetworkColumn({
     supportsDesktopSelector: SUPPORTS_DESKTOP_TOKEN_SELECTOR,
     gtMd,
-    isNativeIOSPad: Boolean(platformEnv.isNativeIOSPad),
+    isTablet: isNativeTablet(),
     isSwapStockSelectTarget,
     sheetWidthClass,
     windowWidthClass,

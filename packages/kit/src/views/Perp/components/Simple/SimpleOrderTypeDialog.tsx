@@ -11,6 +11,7 @@ import {
   SizableText,
   XStack,
   YStack,
+  useIsTabletWindow,
 } from '@onekeyhq/components';
 import { AmountKeypadKeys } from '@onekeyhq/kit/src/components/AmountKeypad';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -29,9 +30,9 @@ import type { TextInputSelectionChangeEvent } from 'react-native';
 
 export type ISimpleOrderType = { type: 'market' | 'limit'; price: string };
 
-// Below this an iPad in landscape has no room for the full-height keys: their
+// Below this a tablet in landscape has no room for the full-height keys: their
 // last row would start out behind the dialog's buttons.
-const PAD_FULL_KEYS_MIN_WINDOW_HEIGHT = 820;
+const TABLET_FULL_KEYS_MIN_WINDOW_HEIGHT = 820;
 
 type IProps = {
   value: ISimpleOrderType;
@@ -50,8 +51,9 @@ function OrderTypeContent({
 }: IProps) {
   const intl = useIntl();
   const { height: windowHeight } = useWindowDimensions();
+  const isTabletWindow = useIsTabletWindow();
   const keySize =
-    platformEnv.isNativeIOSPad && windowHeight < PAD_FULL_KEYS_MIN_WINDOW_HEIGHT
+    isTabletWindow && windowHeight < TABLET_FULL_KEYS_MIN_WINDOW_HEIGHT
       ? 'compact'
       : 'default';
   const { midPrice = '' } = useTradingPrice({ perpCoin: coin });

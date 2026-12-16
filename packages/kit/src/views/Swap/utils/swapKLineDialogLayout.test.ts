@@ -1,21 +1,9 @@
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
-
 import { getSwapKLineDialogLayout } from './swapKLineDialogLayout';
 
-jest.mock('@onekeyhq/components/src/hooks/useOverlayWidthClass', () =>
-  jest.requireActual(
-    '../../../../../components/src/hooks/useOverlayWidthClass',
-  ),
-);
-
-const mockPlatformEnv = platformEnv as { isNativeIOSPad?: boolean };
-const originalIsPad = mockPlatformEnv.isNativeIOSPad;
-beforeEach(() => {
-  mockPlatformEnv.isNativeIOSPad = true;
-});
-afterEach(() => {
-  mockPlatformEnv.isNativeIOSPad = originalIsPad;
-});
+let mockIsTabletWindow = true;
+jest.mock('@onekeyhq/components', () => ({
+  getIsTabletWindow: () => mockIsTabletWindow,
+}));
 
 describe('getSwapKLineDialogLayout', () => {
   it.each([
@@ -36,14 +24,8 @@ describe('getSwapKLineDialogLayout', () => {
     ).toBe(470);
   });
 
-  it('keeps the phone sheet in a window narrower than 640', () => {
-    expect(
-      getSwapKLineDialogLayout({ width: 639, height: 1158 }),
-    ).toBeUndefined();
-  });
-
-  it('changes nothing on other devices', () => {
-    mockPlatformEnv.isNativeIOSPad = false;
+  it('keeps the usual dialog in any other window', () => {
+    mockIsTabletWindow = false;
     expect(
       getSwapKLineDialogLayout({ width: 1158, height: 756 }),
     ).toBeUndefined();

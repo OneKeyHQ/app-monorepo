@@ -1,4 +1,3 @@
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
 
 // The detail a trade tab shows beside its form: the providers (Swap, Bridge),
@@ -6,13 +5,13 @@ import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
 // orders (TWAP).
 export type ISwapFormPane = {
   // Stays mounted but wraps under the form with no height, so the form fills
-  // the row and turning an iPad upright never swaps the form's parent.
+  // the row and turning a tablet upright never swaps the form's parent.
   isHidden: boolean;
-  // Shares the row evenly with the form (iPad). A foldable iPhone's form keeps
-  // its folded-screen width instead, so unfolding never resizes it.
+  // Shares the row evenly with the form (tablets). A foldable's form keeps its
+  // folded-screen width instead, so unfolding never resizes it.
   isEven: boolean;
   // The page's header sits above the form only, this tall, so the pane starts
-  // at the top of the page, level with the tabs (an iPad in landscape).
+  // at the top of the page, level with the tabs (a tablet in landscape).
   topInset: number;
   // Widest the page's one column grows, page padding included: on an upright
   // 13-inch iPad the amounts and the main button stay a comfortable reach apart.
@@ -25,14 +24,14 @@ const SWAP_HEADER_CONTENT_GAP = 8;
 
 // Constants, so a container given one does not render again for it.
 const FOLDABLE_PANE = { isHidden: false, isEven: false, topInset: 0 };
-const IPAD_PANE = {
+const TABLET_PANE = {
   isHidden: false,
   isEven: true,
   topInset: SWAP_HEADER_ROW_HEIGHT + SWAP_HEADER_CONTENT_GAP,
 };
 // Pro mode has no pane for the header to make room for.
-const IPAD_PRO_PANE = { ...IPAD_PANE, topInset: 0 };
-const HIDDEN_PRO_PANE = { ...IPAD_PRO_PANE, isHidden: true };
+const TABLET_PRO_PANE = { ...TABLET_PANE, topInset: 0 };
+const HIDDEN_PRO_PANE = { ...TABLET_PRO_PANE, isHidden: true };
 export const HIDDEN_PANE = { ...HIDDEN_PRO_PANE, maxPageWidth: 840 };
 
 const FOLDABLE_PANE_TABS = new Set([
@@ -42,30 +41,33 @@ const FOLDABLE_PANE_TABS = new Set([
 ]);
 
 function getSwapFormPane({
+  isFoldable,
   isTwoColumnWindow,
   swapTypeSwitch,
   focusSwapPro,
 }: {
+  isFoldable: boolean;
   isTwoColumnWindow: boolean;
   swapTypeSwitch: ESwapTabSwitchType;
   focusSwapPro: boolean;
 }): ISwapFormPane | undefined {
-  if (platformEnv.isNativeIOSPad) {
-    if (focusSwapPro) {
-      return isTwoColumnWindow ? IPAD_PRO_PANE : HIDDEN_PRO_PANE;
-    }
-    return isTwoColumnWindow ? IPAD_PANE : HIDDEN_PANE;
+  if (isFoldable) {
+    return FOLDABLE_PANE_TABS.has(swapTypeSwitch) ? FOLDABLE_PANE : undefined;
   }
-  return FOLDABLE_PANE_TABS.has(swapTypeSwitch) ? FOLDABLE_PANE : undefined;
+  if (focusSwapPro) {
+    return isTwoColumnWindow ? TABLET_PRO_PANE : HIDDEN_PRO_PANE;
+  }
+  return isTwoColumnWindow ? TABLET_PANE : HIDDEN_PANE;
 }
 
 export function getSwapTradePaneLayout({
-  isFoldableIPhone,
+  isTablet,
   isStandalonePage,
   foldablePhoneWidth,
   ...page
 }: Parameters<typeof getSwapFormPane>[0] & {
-  isFoldableIPhone: boolean;
+  // An Android foldable can be both.
+  isTablet: boolean;
   // Not a modal, not a panel embedded in a Market detail page.
   isStandalonePage: boolean;
   // A foldable turned upright: wider than the cap, too narrow for two panes.
@@ -73,8 +75,7 @@ export function getSwapTradePaneLayout({
 }) {
   // The page keeps one wrapper in every posture, so turning or folding the
   // device never remounts the form.
-  const usesPaneWrapper =
-    isStandalonePage && (!!platformEnv.isNativeIOSPad || isFoldableIPhone);
+  const usesPaneWrapper = isStandalonePage && (isTablet || page.isFoldable);
   const pane = usesPaneWrapper ? getSwapFormPane(page) : undefined;
   return {
     usesPaneWrapper,

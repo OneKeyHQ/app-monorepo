@@ -3,10 +3,13 @@
 import { renderHook } from '@testing-library/react';
 
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { acquireTransientWindowRotation } from '@onekeyhq/shared/src/utils/transientWindowRotation';
 
 import {
   getIsInPageTwoColumn,
+  getIsTabletWindow,
   useIsInPageTwoColumn,
+  useIsTabletWindow,
 } from './useInPageTwoColumn';
 
 let mockWindow = { width: 0, height: 0 };
@@ -19,64 +22,92 @@ jest.mock('react-native', () => ({
 }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isNativeIOSPad: false },
+  default: { isNativeAndroid: false },
 }));
+let mockIsTablet = false;
+jest.mock('./useIsTablet', () => ({ isNativeTablet: () => mockIsTablet }));
 
-type IWindow = { isIPad: boolean; width: number; height: number };
-const setWindow = ({ isIPad, ...window }: IWindow) => {
-  platformEnv.isNativeIOSPad = isIPad;
-  mockWindow = window;
+type IDevice = 'iPad' | 'android' | 'phone';
+const setDevice = (device: IDevice, width: number, height: number) => {
+  mockIsTablet = device !== 'phone';
+  platformEnv.isNativeAndroid = device === 'android';
+  mockWindow = { width, height };
 };
 
 describe('useIsInPageTwoColumn', () => {
-  it.each([
-    [{ isIPad: true, width: 1158, height: 756 }, true], // iPad mini landscape
-    [{ isIPad: true, width: 756, height: 1158 }, false], // iPad mini portrait
-    [{ isIPad: true, width: 1032, height: 1376 }, false], // 13" iPad Pro portrait
-    [{ isIPad: true, width: 1000, height: 700 }, true],
-    [{ isIPad: true, width: 999, height: 700 }, false], // narrow Stage Manager window
-    [{ isIPad: false, width: 1200, height: 800 }, false], // Android tablet / foldable
-  ])('%o → %s', (args, expected) => {
-    setWindow(args);
+  it.each<[string, IDevice, number, number, boolean]>([
+    ['iPad mini landscape', 'iPad', 1158, 756, true],
+    ['iPad mini portrait', 'iPad', 756, 1158, false],
+    ['13" iPad Pro portrait', 'iPad', 1032, 1376, false],
+    ['the narrowest landscape', 'iPad', 1000, 700, true],
+    ['a narrow Stage Manager window', 'iPad', 999, 700, false],
+    ['Android tablet landscape', 'android', 1280, 800, true],
+    ['Android tablet portrait', 'android', 800, 1280, false],
+    ['unfolded foldable', 'android', 841, 673, false],
+    ['phone', 'phone', 1200, 800, false],
+  ])('%s (%s %ix%i) → %s', (_, device, width, height, expected) => {
+    setDevice(device, width, height);
     expect(renderHook(() => useIsInPageTwoColumn()).result.current).toBe(
       expected,
     );
   });
 
-  it.each([
-    [{ isIPad: true, width: 1158, height: 756 }, true], // iPad mini landscape
-    [{ isIPad: true, width: 756, height: 1158 }, true], // iPad mini portrait
-    [{ isIPad: true, width: 744, height: 1133 }, true], // the narrowest iPad
-    [{ isIPad: true, width: 743, height: 1133 }, false], // Split View / Stage Manager
-    [{ isIPad: true, width: 743, height: 600 }, false],
-    [{ isIPad: false, width: 800, height: 1200 }, false], // Android tablet
-  ])('with phone-wide columns %o → %s', (args, expected) => {
-    setWindow(args);
-    const { result } = renderHook(() =>
-      useIsInPageTwoColumn({ allowPhoneWideColumns: true }),
-    );
-    expect(result.current).toBe(expected);
-  });
-});
-
-describe('getIsInPageTwoColumn', () => {
-  it.each([
-    [true, 1158, 756, true], // iPad mini landscape
-    [true, 756, 1158, false], // iPad mini portrait
-    [false, 1200, 800, false], // Android tablet
+  it.each<[string, IDevice, number, number, boolean]>([
+    ['iPad mini landscape', 'iPad', 1158, 756, true],
+    ['iPad mini portrait', 'iPad', 756, 1158, true],
+    ['the narrowest iPad', 'iPad', 744, 1133, true],
+    ['Split View / Stage Manager', 'iPad', 743, 1133, false],
+    ['a low Stage Manager window', 'iPad', 743, 600, false],
+    ['Android tablet portrait', 'android', 800, 1280, true],
+    ['unfolded foldable', 'android', 673, 841, true],
+    ['folded foldable', 'android', 411, 960, false],
+    ['phone', 'phone', 800, 1200, false],
   ])(
-    'isNativeIOSPad=%s window %ix%i → %s',
-    (isNativeIOSPad, width, height, expected) => {
-      platformEnv.isNativeIOSPad = isNativeIOSPad;
-      mockWindow = { width, height };
-      expect(getIsInPageTwoColumn()).toBe(expected);
+    'with phone-wide columns: %s (%s %ix%i) → %s',
+    (_, device, width, height, expected) => {
+      setDevice(device, width, height);
+      const { result } = renderHook(() =>
+        useIsInPageTwoColumn({ allowPhoneWideColumns: true }),
+      );
+      expect(result.current).toBe(expected);
     },
   );
 
-  it('splits an upright iPad only for pages that fit phone-wide columns', () => {
-    platformEnv.isNativeIOSPad = true;
-    mockWindow = { width: 756, height: 1158 };
+  // Android's chart full screen turns the window over a page that stays upright.
+  it.each<[string, number, number, object | undefined]>([
+    ['a tablet', 1280, 800, undefined],
+    ['a folded foldable', 960, 411, { allowPhoneWideColumns: true }],
+  ])(
+    'keeps one column under a chart that turned %s',
+    (_, width, height, options) => {
+      setDevice('android', width, height);
+      const release = acquireTransientWindowRotation();
+      const { result } = renderHook(() => useIsInPageTwoColumn(options));
+      expect(result.current).toBe(false);
+      expect(getIsInPageTwoColumn(options)).toBe(false);
+      release();
+    },
+  );
+});
+
+describe('getIsInPageTwoColumn', () => {
+  it('splits an upright tablet only for pages that fit phone-wide columns', () => {
+    setDevice('iPad', 756, 1158);
     expect(getIsInPageTwoColumn()).toBe(false);
     expect(getIsInPageTwoColumn({ allowPhoneWideColumns: true })).toBe(true);
+  });
+});
+
+describe('getIsTabletWindow', () => {
+  it.each<[string, IDevice, number, boolean]>([
+    ['iPad mini', 'iPad', 756, true],
+    ['a narrow iPad window', 'iPad', 639, false],
+    ['unfolded foldable', 'android', 673, true],
+    ['folded foldable', 'android', 411, false],
+    ['foldable iPhone', 'phone', 951, false],
+  ])('%s (%s %i) → %s', (_, device, width, expected) => {
+    setDevice(device, width, 800);
+    expect(getIsTabletWindow(width)).toBe(expected);
+    expect(renderHook(() => useIsTabletWindow()).result.current).toBe(expected);
   });
 });

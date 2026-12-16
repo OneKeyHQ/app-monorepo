@@ -19,7 +19,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { initialWindowMetrics } from 'react-native-safe-area-context';
 
-import { XStack, YStack } from '@onekeyhq/components';
+import { XStack, YStack, getIsTabletWindow } from '@onekeyhq/components';
 import { mountImperativeOverlay } from '@onekeyhq/components/src/shared/imperativeOverlayMount';
 import type { IImperativeOverlayMountHandle } from '@onekeyhq/components/src/shared/imperativeOverlayMount';
 import {
@@ -241,7 +241,7 @@ export function SwapAmountKeypad({
   const handleRef = useRef<IImperativeOverlayMountHandle | undefined>(
     undefined,
   );
-  const { height } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const fit = useSwapAmountKeypadSelector(store, (state) => state);
 
   useEffect(() => {
@@ -269,9 +269,9 @@ export function SwapAmountKeypad({
     windowOffsetY: windowOffset.y,
     slotRoom: AMOUNT_KEYPAD_SLOT_ROOM.compact,
     bottomInset: WINDOW_BOTTOM_INSET,
-    // An iPad's keys span its wide window, so its rows may get shorter
+    // A tablet's keys span its wide window, so its rows may get shorter
     // before the page's button has to move over them
-    minRowHeight: platformEnv.isNativeIOSPad
+    minRowHeight: getIsTabletWindow(width)
       ? AMOUNT_KEYPAD_MIN_ROW_HEIGHT
       : undefined,
   });

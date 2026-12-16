@@ -2,6 +2,8 @@
 
 import { act, renderHook } from '@testing-library/react';
 
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+
 import { useListPageSlide } from './useListPageSlide';
 
 import type { SharedValue } from 'react-native-reanimated';
@@ -175,6 +177,13 @@ describe('useListPageSlide', () => {
     expect(left.value).toBe(1);
     expect(getOffset()).toBe(WINDOW_WIDTH);
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves the edge to Android's own back gesture", () => {
+    const restore = jest.replaceProperty(platformEnv, 'isNativeAndroid', true);
+    const { getSwipe } = setup();
+    restore.restore();
+    expect(getSwipe().isEnabled).toBe(false);
   });
 
   it('follows the finger of an edge swipe', () => {

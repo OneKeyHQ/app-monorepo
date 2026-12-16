@@ -4,6 +4,7 @@ import Animated from 'react-native-reanimated';
 
 import { Stack } from '@onekeyhq/components';
 
+import { useInPageBackHandler } from '../../../components/InPageTwoColumn/useInPageBackHandler';
 import { useListPageSlide } from '../../../components/InPageTwoColumn/useListPageSlide';
 import { LazyLoadPage } from '../../../components/LazyLoadPage';
 
@@ -30,12 +31,16 @@ const styles = StyleSheet.create({
 // A banner page over the market home (see MarketTabNavigatorLayout).
 export function MarketListPageLayer({
   params,
+  isTopPage,
   ...slide
 }: {
   params: IMarketListPage['params'];
+  // No detail is open over the page or beside it.
+  isTopPage: boolean;
 } & Parameters<typeof useListPageSlide>[0]) {
   const { isClosing, closePage, pageRef, pageStyle, edgeSwipe } =
     useListPageSlide(slide);
+  useInPageBackHandler(isTopPage ? closePage : undefined);
 
   return (
     <GestureDetector gesture={edgeSwipe}>

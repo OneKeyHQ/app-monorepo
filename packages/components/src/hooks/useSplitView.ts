@@ -47,12 +47,13 @@ export function useSplitSubView() {
 // (landscape on iPad, spanning on dual-screen). Use to hide UI that should
 // not appear in the detail pane of the split view, while still showing it in
 // portrait/single-pane mode where the same screen acts as the full UI.
-// The secondary column of an in-page two-column layout counts as well.
+// The secondary column of an in-page two-column layout counts as well: its page
+// has a pane only while there are two.
 export function useIsSplitDetailActive() {
   const isSubView = useSplitSubView();
   const pane = useInPagePane();
   const isLandscape = useIsSplitView();
-  return (isSubView || pane === 'secondary') && isLandscape;
+  return pane === 'secondary' || (isSubView && isLandscape);
 }
 
 // Symmetric counterpart to useIsSplitDetailActive: true when the current
@@ -64,5 +65,5 @@ export function useIsSplitMainActive() {
   const isMainView = useSplitMainView();
   const pane = useInPagePane();
   const isLandscape = useIsSplitView();
-  return (isMainView || pane === 'primary') && isLandscape;
+  return pane === 'primary' || (isMainView && isLandscape);
 }

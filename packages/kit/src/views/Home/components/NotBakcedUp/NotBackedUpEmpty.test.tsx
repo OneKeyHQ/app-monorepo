@@ -2,14 +2,15 @@
 
 import { render } from '@testing-library/react';
 
-const mockPlatformEnv = { isNativeIOSPad: false };
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: mockPlatformEnv,
+  default: {},
 }));
 
+let mockIsTabletWindow = false;
 const mockStack = jest.fn((_props: Record<string, unknown>) => undefined);
 jest.mock('@onekeyhq/components', () => ({
+  useIsTabletWindow: () => mockIsTabletWindow,
   Button: ({ children }: { children: React.ReactNode }) => (
     <button type="button">{children}</button>
   ),
@@ -51,8 +52,8 @@ const NotBackedUpEmpty = (
   require('./NotBackedUpEmpty') as typeof import('./NotBackedUpEmpty')
 ).default;
 
-const buttonsStack = ({ isIPad }: { isIPad: boolean }) => {
-  mockPlatformEnv.isNativeIOSPad = isIPad;
+const buttonsStack = ({ isTablet }: { isTablet: boolean }) => {
+  mockIsTabletWindow = isTablet;
   render(<NotBackedUpEmpty />);
   return mockStack.mock.calls.find(([props]) => props.gap === '$4')?.[0];
 };
@@ -61,13 +62,13 @@ describe('NotBackedUpEmpty', () => {
   beforeEach(() => mockStack.mockClear());
 
   it('fills a phone and narrows on a wide desktop window', () => {
-    expect(buttonsStack({ isIPad: false })).toMatchObject({
+    expect(buttonsStack({ isTablet: false })).toMatchObject({
       w: '100%',
       $gtMd: { w: 280 },
     });
   });
 
-  it('keeps the buttons narrow on iPad, where $gtMd never matches', () => {
-    expect(buttonsStack({ isIPad: true })).toMatchObject({ w: 280 });
+  it('keeps the buttons narrow on a tablet, where $gtMd never matches', () => {
+    expect(buttonsStack({ isTablet: true })).toMatchObject({ w: 280 });
   });
 });

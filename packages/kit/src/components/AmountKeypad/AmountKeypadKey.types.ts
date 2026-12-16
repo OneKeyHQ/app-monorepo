@@ -10,7 +10,7 @@ export const AMOUNT_KEYPAD_KEY_HEIGHT = {
   compact: 48,
 } as const;
 
-// Shortest a fitted row may get: only a keypad spanning a wide iPad window
+// Shortest a fitted row may get: only a keypad spanning a wide tablet window
 // goes below the compact size, to keep clear of the page's button above it
 export const AMOUNT_KEYPAD_MIN_ROW_HEIGHT = 40;
 

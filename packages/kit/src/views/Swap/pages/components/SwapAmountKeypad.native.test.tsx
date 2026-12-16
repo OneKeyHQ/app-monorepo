@@ -20,7 +20,6 @@ const mockPlatform = {
   isNative: true,
   isNativeAndroid: false,
   isNativeIOS: true,
-  isNativeIOSPad: true,
 };
 
 // iPad mini in landscape
@@ -65,6 +64,7 @@ jest.mock('@onekeyfe/react-native-native-overlay', () => ({
 }));
 // Jest maps every path under the package to this one mock
 jest.mock('@onekeyhq/components', () => ({
+  getIsTabletWindow: () => true,
   mountImperativeOverlay: () => ({
     update: (node: ReactNode) => mockShowInOverlay?.(node),
     destroy: jest.fn(),
@@ -209,7 +209,6 @@ test.each([
 ])('gives the keys their own gesture root: %s %s', (_, isAndroid) => {
   mockPlatform.isNativeAndroid = isAndroid;
   mockPlatform.isNativeIOS = !isAndroid;
-  mockPlatform.isNativeIOSPad = !isAndroid;
   render(
     <>
       <OverlayHost />

@@ -5,11 +5,14 @@ import type {
   IStackNavigationOptions,
   ITabSubNavigatorConfig,
 } from '@onekeyhq/components';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ETabRoutes } from '@onekeyhq/shared/src/routes';
 import type { IModalPerpParamList } from '@onekeyhq/shared/src/routes/perp';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 
+import {
+  createListScreen,
+  getListScreenOptions,
+} from '../../../components/InPageTwoColumn/listScreen';
 import {
   LazyLoadPage,
   LazyLoadRootTabPage,
@@ -47,17 +50,12 @@ export const PagePerp = LazyLoadRootTabPage(
   createElement(RootTabLoadingFallback, { tabRoute: ETabRoutes.Perp }),
 );
 
-// On iPad the tab's layout shows the simple mode's home below these screens
-// (see PerpTabNavigatorLayout), so its own screen stays empty.
-function PadPerpScreen() {
+// The tab's layout draws the home of the simple mode only.
+function TabletPerpScreen() {
   return usePerpsSavedTradingUiMode() === 'simple'
     ? null
     : createElement(PerpProColumns, null, createElement(PagePerp));
 }
-const homeScreenOptions: IStackNavigationOptions | undefined =
-  platformEnv.isNativeIOSPad
-    ? { contentStyle: { backgroundColor: 'transparent' } }
-    : undefined;
 // As in the modal stack below.
 const orderScreenOptions: IStackNavigationOptions = { gestureEnabled: false };
 
@@ -117,9 +115,8 @@ export const perpRouters: ITabSubNavigatorConfig<any, any>[] = [
   {
     rewrite: '/',
     name: ETabRoutes.Perp,
-    component: platformEnv.isNativeIOSPad ? PadPerpScreen : PagePerp,
-    headerShown: !platformEnv.isNativeIOSPad,
-    options: homeScreenOptions,
+    component: createListScreen(PagePerp, TabletPerpScreen),
+    options: getListScreenOptions,
   },
   {
     name: EModalPerpRoutes.MobilePerpSimpleMarket,

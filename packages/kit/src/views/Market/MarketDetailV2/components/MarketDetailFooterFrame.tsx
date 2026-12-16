@@ -16,9 +16,9 @@ import {
 import { useInPageTabBarSpace } from '@onekeyhq/kit/src/components/InPageTwoColumn/useInPageTabBarSpace';
 import { useSteppedMotion } from '@onekeyhq/kit/src/components/InPageTwoColumn/useSteppedMotion';
 import {
-  IPAD_ACTION_BAR_MAX_WIDTH,
-  getIPadActionBarWidthProps,
-} from '@onekeyhq/kit/src/utils/iPadActionBarWidth';
+  TABLET_ACTION_BAR_MAX_WIDTH,
+  getTabletActionBarWidthProps,
+} from '@onekeyhq/kit/src/utils/tabletActionBarWidth';
 
 import {
   useIsMarketDetailAboveTabBar,
@@ -65,7 +65,7 @@ function TwoColumnFooter({
   const drop = bottomInset - (bottom || MIN_BOTTOM_INSET);
   const width = besideListWidth - HORIZONTAL_PADDING * 2;
   const wideWidth = Math.min(
-    IPAD_ACTION_BAR_MAX_WIDTH,
+    TABLET_ACTION_BAR_MAX_WIDTH,
     fullWidth - HORIZONTAL_PADDING * 2,
   );
   const shift = (fullWidth - wideWidth) / 2 - HORIZONTAL_PADDING;
@@ -134,7 +134,7 @@ function OneColumnFooter({
       >
         <YStack
           testID="market-detail-footer-content"
-          {...getIPadActionBarWidthProps()}
+          {...getTabletActionBarWidthProps()}
         >
           {children}
         </YStack>

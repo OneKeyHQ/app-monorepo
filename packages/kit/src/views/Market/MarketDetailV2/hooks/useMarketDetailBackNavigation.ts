@@ -7,12 +7,14 @@ import {
 } from '@react-navigation/native';
 
 import { switchTab, useSplitSubView } from '@onekeyhq/components';
+import { useInPageBackHandler } from '@onekeyhq/kit/src/components/InPageTwoColumn/useInPageBackHandler';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import useListenTabFocusState from '@onekeyhq/kit/src/hooks/useListenTabFocusState';
 import { EEnterWay } from '@onekeyhq/shared/src/logger/scopes/dex';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ETabMarketRoutes, ETabRoutes } from '@onekeyhq/shared/src/routes';
 
+import { marketChartFullscreenStore } from '../../MarketTabLayout/marketTabLayoutState';
 import { useMarketTwoColumn } from '../../MarketTabLayout/MarketTwoColumnContext';
 import {
   isInitialSectionConsumed,
@@ -174,6 +176,11 @@ export function useMarketDetailBackNavigation() {
     }
     goBack();
   }, [closePage, goBack, params, route.key]);
+  // The chart's full screen takes the key itself: it stops the detail's removal.
+  const isChartFullscreen = marketChartFullscreenStore.useIsFullscreen();
+  useInPageBackHandler(
+    closePage && !isChartFullscreen ? handleBackPress : undefined,
+  );
 
   return { handleBackPress };
 }

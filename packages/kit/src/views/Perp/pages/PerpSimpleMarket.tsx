@@ -33,6 +33,7 @@ import {
   useTabSceneWindow,
   useTheme,
 } from '@onekeyhq/components';
+import { useInPageBackHandler } from '@onekeyhq/kit/src/components/InPageTwoColumn/useInPageBackHandler';
 import { useInPageTabBarSpace } from '@onekeyhq/kit/src/components/InPageTwoColumn/useInPageTabBarSpace';
 import { RollingNumberText } from '@onekeyhq/kit/src/components/RollingNumberText';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
@@ -732,6 +733,7 @@ function SimpleMarketContent({ route }: { route: ISimpleMarketRoute }) {
   const navigation = useAppNavigation();
   const { isBesideList, close: closePair } =
     useContext(PerpSimplePairContext) ?? {};
+  useInPageBackHandler(closePair);
   const focused = useIsFocused();
   const { width } = useTabSceneWindow();
   const [instrument] = useActiveTradeInstrumentAtom();

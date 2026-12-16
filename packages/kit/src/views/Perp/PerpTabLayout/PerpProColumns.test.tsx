@@ -7,7 +7,7 @@ import { act, render, screen } from '@testing-library/react';
 
 import { InPagePaneContext } from '@onekeyhq/components';
 
-import { PerpProColumns } from './PerpProColumns.ios';
+import { PerpProColumns } from './PerpProColumns.native';
 import { PerpTabInFrontContext } from './perpTabLayoutState';
 
 let mockIsTwoColumn = true;

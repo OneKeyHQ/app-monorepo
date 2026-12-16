@@ -86,7 +86,7 @@ export function useIsPerpTabInFront() {
   return useSyncExternalStore(subscribeToRootState, getIsPerpTabInFront);
 }
 
-// False in the professional mode of the iPad while another tab is in front: the
+// False in the professional mode of a tablet while another tab is in front: the
 // chart then stays as it is, without live prices, and catches up on return.
 export const PerpTabInFrontContext = createContext(true);
 

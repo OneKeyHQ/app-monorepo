@@ -24,6 +24,7 @@ import {
   Toast,
   XStack,
   YStack,
+  isNativeTablet,
   rootNavigationRef,
   useInModalDialog,
   useInTabDialog,
@@ -107,6 +108,7 @@ import { dismissKeyboard } from '@onekeyhq/shared/src/keyboard';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { EEnterWay } from '@onekeyhq/shared/src/logger/scopes/dex';
+import { isDualScreenDevice } from '@onekeyhq/shared/src/modules/DualScreenInfo';
 import { isFoldableIPhone } from '@onekeyhq/shared/src/modules/DualScreenInfo/isFoldableIPhone';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
@@ -2370,14 +2372,15 @@ const SwapMainLoad = ({
   // window size: while a foldable folds or unfolds the two disagree for a few
   // frames.
   const [foldablePhoneWidth, setFoldablePhoneWidth] = useState(false);
-  // The media driver keeps iPhones and iPads on phone breakpoints, so no
-  // $gtMd layout ever applies on an unfolded iPhone or a landscape iPad and
+  // The media driver keeps phones and tablets on phone breakpoints, so no
+  // $gtMd layout ever applies on an unfolded foldable or a landscape tablet and
   // the form would stretch the amount and the token selector to opposite
   // edges. Those screens get two panes instead: the form, and beside it the
   // tab's own detail. Embedded panels are sized by their host.
   const isTwoColumnWindow = useIsInPageTwoColumn();
   const { usesPaneWrapper, pane, capSinglePane } = getSwapTradePaneLayout({
-    isFoldableIPhone: isFoldableIPhone(),
+    isTablet: isNativeTablet(),
+    isFoldable: isFoldableIPhone() || isDualScreenDevice(),
     isTwoColumnWindow,
     isStandalonePage:
       pageType !== EPageType.modal &&
@@ -2781,7 +2784,7 @@ const SwapMainLoad = ({
       // Laid out like the trade row below it, so beside a pane the header
       // ends where the form does. Without a pane the spacer wraps under the
       // header with no height and the header spans the page; it keeps its
-      // parent either way, so turning the iPad never remounts it.
+      // parent either way, so turning the tablet never remounts it.
       return (
         <XStack
           flexWrap="wrap"

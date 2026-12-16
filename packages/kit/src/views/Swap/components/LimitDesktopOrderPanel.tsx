@@ -19,7 +19,7 @@ type ILimitPanelTab = 'open' | 'history';
 interface ILimitDesktopOrderPanelProps {
   onOpenOrdersClick: (item: IFetchLimitOrderRes) => void;
   // No border or padding: the tabs and orders line up with the page's
-  // columns and the tabs sit level with the page's own (an iPad in landscape).
+  // columns and the tabs sit level with the page's own (a tablet in landscape).
   borderless?: boolean;
 }
 

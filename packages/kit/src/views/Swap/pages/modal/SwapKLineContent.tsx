@@ -1343,7 +1343,7 @@ export function SwapKLineContentWithProvider({
 }: {
   storeName: EJotaiContextStoreNames;
   variant?: 'dialog' | 'modal';
-  // The content height of the large dialog an iPad opens.
+  // The content height of the large dialog a tablet opens.
   largeDialogHeight?: number;
 }) {
   return (

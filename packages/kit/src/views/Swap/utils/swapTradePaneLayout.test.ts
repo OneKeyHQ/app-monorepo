@@ -1,13 +1,6 @@
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
 
 import { getSwapTradePaneLayout } from './swapTradePaneLayout';
-
-const mockPlatformEnv = platformEnv as { isNativeIOSPad?: boolean };
-const originalIsPad = mockPlatformEnv.isNativeIOSPad;
-afterEach(() => {
-  mockPlatformEnv.isNativeIOSPad = originalIsPad;
-});
 
 const IPAD_TABS = [
   ESwapTabSwitchType.SWAP,
@@ -22,9 +15,9 @@ function getLayout(
   swapTypeSwitch: ESwapTabSwitchType,
   options?: Partial<Parameters<typeof getSwapTradePaneLayout>[0]>,
 ) {
-  mockPlatformEnv.isNativeIOSPad = device.startsWith('iPad');
   return getSwapTradePaneLayout({
-    isFoldableIPhone: device === 'foldable',
+    isTablet: device.startsWith('iPad'),
+    isFoldable: device === 'foldable',
     isTwoColumnWindow: device === 'iPadLandscape',
     isStandalonePage: true,
     foldablePhoneWidth: false,
@@ -88,7 +81,7 @@ describe('getSwapTradePaneLayout', () => {
     ESwapTabSwitchType.BRIDGE,
     ESwapTabSwitchType.STOCK,
   ])(
-    'foldable iPhone %s keeps the form at its folded width, under a full header',
+    'foldable %s keeps the form at its folded width, under a full header',
     (swapTypeSwitch) => {
       expect(getLayout('foldable', swapTypeSwitch)).toEqual({
         usesPaneWrapper: true,
@@ -99,7 +92,7 @@ describe('getSwapTradePaneLayout', () => {
   );
 
   it.each([ESwapTabSwitchType.LIMIT, ESwapTabSwitchType.TWAP])(
-    'foldable iPhone %s has no second pane and is capped',
+    'foldable %s has no second pane and is capped',
     (swapTypeSwitch) => {
       expect(getLayout('foldable', swapTypeSwitch)).toEqual({
         usesPaneWrapper: true,
@@ -109,7 +102,7 @@ describe('getSwapTradePaneLayout', () => {
     },
   );
 
-  it('foldable iPhone upright (phone width) is not capped', () => {
+  it('foldable upright (phone width) is not capped', () => {
     expect(
       getLayout('foldable', ESwapTabSwitchType.LIMIT, {
         foldablePhoneWidth: true,
@@ -126,6 +119,13 @@ describe('getSwapTradePaneLayout', () => {
       pane: undefined,
       capSinglePane: false,
     });
+  });
+
+  // Android counts an unfolded foldable as a tablet as well.
+  it('lays an Android foldable out as a foldable iPhone', () => {
+    expect(
+      getLayout('foldable', ESwapTabSwitchType.SWAP, { isTablet: true }),
+    ).toEqual(getLayout('foldable', ESwapTabSwitchType.SWAP));
   });
 
   it('gives a page the same pane on every render', () => {

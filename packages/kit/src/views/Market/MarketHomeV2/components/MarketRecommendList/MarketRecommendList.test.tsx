@@ -6,7 +6,8 @@ import { render, screen } from '@testing-library/react';
 
 import { MarketRecommendList } from './MarketRecommendList';
 
-const mockPlatformEnv = { isNative: true, isNativeIOSPad: false };
+const mockPlatformEnv = { isNative: true };
+let mockIsTablet = false;
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
   get default() {
@@ -43,6 +44,7 @@ jest.mock('@onekeyhq/components', () => {
     </div>
   );
   return {
+    isNativeTablet: () => mockIsTablet,
     XStack: Container,
     YStack: Container,
     Button: ({ testID }: { testID: string }) => (
@@ -58,13 +60,13 @@ const tokens = ['BTC', 'ETH'].map((symbol) => ({
   name: symbol,
   symbol,
 }));
-const renderList = ({ isIPad }: { isIPad: boolean }) => {
-  mockPlatformEnv.isNativeIOSPad = isIPad;
+const renderList = ({ isTablet }: { isTablet: boolean }) => {
+  mockIsTablet = isTablet;
   return render(<MarketRecommendList recommendedTokens={tokens} />).container;
 };
 
-it('keeps the cards and the Add button at the desktop width on iPad, where $gtMd never matches', () => {
-  const block = renderList({ isIPad: true }).querySelector(
+it('keeps the cards and the Add button at the desktop width on a tablet, where $gtMd never matches', () => {
+  const block = renderList({ isTablet: true }).querySelector(
     '[data-max-width="480"]',
   );
   expect(block?.contains(screen.getByText('BTC'))).toBe(true);
@@ -74,7 +76,7 @@ it('keeps the cards and the Add button at the desktop width on iPad, where $gtMd
 });
 
 it('fills a phone and narrows on a wide desktop window', () => {
-  const container = renderList({ isIPad: false });
+  const container = renderList({ isTablet: false });
   expect(container.querySelector('[data-max-width]')).toBeNull();
   expect(container.querySelector('[data-wide-max-width="480"]')).not.toBeNull();
 });

@@ -21,6 +21,8 @@ const mockDispatch = jest.fn();
 const ROUTE_KEY = 'market-stock-detail-1';
 let mockTabFocusCallback: ((isFocus: boolean) => void) | undefined;
 let mockClosePage: jest.Mock | undefined;
+let mockIsChartFullscreen = false;
+let mockBackKey: (() => void) | undefined;
 
 jest.mock('@react-navigation/native', () => ({
   CommonActions: {
@@ -60,6 +62,17 @@ jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
 jest.mock('../../MarketTabLayout/MarketTwoColumnContext', () => ({
   useMarketTwoColumn: () => ({ closePage: mockClosePage }),
 }));
+jest.mock('../../MarketTabLayout/marketTabLayoutState', () => ({
+  marketChartFullscreenStore: { useIsFullscreen: () => mockIsChartFullscreen },
+}));
+jest.mock(
+  '@onekeyhq/kit/src/components/InPageTwoColumn/useInPageBackHandler',
+  () => ({
+    useInPageBackHandler: (goBack: typeof mockBackKey) => {
+      mockBackKey = goBack;
+    },
+  }),
+);
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
   default: { isNative: false },
@@ -104,6 +117,26 @@ describe('useMarketDetailBackNavigation over the iPad market home', () => {
     const leave = mockClosePage?.mock.calls[0][0] as () => void;
     leave();
     expect(mockDispatch).toHaveBeenCalledTimes(1);
+  });
+
+  it("slides out on Android's back key as well", () => {
+    setSwapStockTripEnded(ROUTE_KEY, true);
+    renderHook(() => useMarketDetailBackNavigation());
+    mockBackKey?.();
+    expect(mockClosePage).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the back key to the full screen of the chart', () => {
+    mockIsChartFullscreen = true;
+    renderHook(() => useMarketDetailBackNavigation());
+    mockIsChartFullscreen = false;
+    expect(mockBackKey).toBeUndefined();
+  });
+
+  it('leaves the back key to the stack for a page that does not slide', () => {
+    mockClosePage = undefined;
+    renderHook(() => useMarketDetailBackNavigation());
+    expect(mockBackKey).toBeUndefined();
   });
 
   it('returns to Swap without sliding', () => {

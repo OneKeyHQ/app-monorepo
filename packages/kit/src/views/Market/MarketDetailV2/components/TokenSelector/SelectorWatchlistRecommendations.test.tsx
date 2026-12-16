@@ -89,6 +89,7 @@ jest.mock('@onekeyhq/components', () => {
     <div>{children}</div>
   );
   return {
+    isNativeTablet: () => false,
     YStack: Container,
     XStack: Container,
     ScrollView: ({

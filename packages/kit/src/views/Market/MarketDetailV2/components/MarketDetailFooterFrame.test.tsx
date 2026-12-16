@@ -18,6 +18,7 @@ const DETAIL_WIDTH = 600;
 const PADDING = 20;
 
 let mockIsTabBarVisible = true;
+let mockIsTablet = true;
 
 jest.mock('@onekeyhq/components', () => {
   const Box = ({
@@ -30,6 +31,7 @@ jest.mock('@onekeyhq/components', () => {
     </div>
   );
   return {
+    isNativeTablet: () => mockIsTablet,
     Divider: () => null,
     Stack: Box,
     YStack: Box,
@@ -83,13 +85,6 @@ jest.mock(
     };
   },
 );
-const mockPlatformEnv = { isNativeIOSPad: true };
-jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
-  __esModule: true,
-  get default() {
-    return mockPlatformEnv;
-  },
-}));
 
 type IContext = ComponentProps<typeof MarketTwoColumnContext.Provider>['value'];
 const noop = () => {};
@@ -156,7 +151,7 @@ const motionAt = (value: number) => ({
 });
 
 beforeEach(() => {
-  mockPlatformEnv.isNativeIOSPad = true;
+  mockIsTablet = true;
   mockIsTabBarVisible = true;
 });
 
@@ -247,7 +242,7 @@ it('moves down with the tab bar as a page opens beside it', () => {
   expect(readButtons().bottom).toBe(SAFE_AREA_BOTTOM);
 });
 
-it('keeps the plain footer in one column, at a readable width on an iPad', () => {
+it('keeps the plain footer in one column, at a readable width on a tablet', () => {
   const { unmount } = renderFooter(oneColumn);
   expect(screen.queryByTestId('market-detail-footer-moved')).toBeNull();
   expect(readProps('market-detail-footer-content')).toEqual({
@@ -256,7 +251,7 @@ it('keeps the plain footer in one column, at a readable width on an iPad', () =>
     alignSelf: 'center',
   });
   unmount();
-  mockPlatformEnv.isNativeIOSPad = false;
+  mockIsTablet = false;
   renderFooter(oneColumn);
   expect(readProps('market-detail-footer-content')).toEqual({});
 });

@@ -46,9 +46,11 @@ const payToken: ISwapToken = {
   isNative: true,
 };
 
+let mockIsTablet = false;
 jest.mock('@onekeyhq/components', () => {
   const Container = ({ children }: PropsWithChildren) => <>{children}</>;
   return {
+    isNativeTablet: () => mockIsTablet,
     Button: ({
       children,
       disabled,
@@ -133,7 +135,7 @@ jest.mock(
 );
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isNative: true, isWeb: false, isNativeIOSPad: false },
+  default: { isNative: true, isWeb: false },
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   ...jest.requireActual<
@@ -375,8 +377,8 @@ describe('Market mobile Buy / Sell modal entry', () => {
     },
   );
 
-  it('keeps the position line and the buttons at one readable width on iPad', () => {
-    jest.replaceProperty(platformEnv, 'isNativeIOSPad', true);
+  it('keeps the position line and the buttons at one readable width on a tablet', () => {
+    mockIsTablet = true;
     const { container } = render(<SwapPanel swapToken={token} mobileLayout />);
     const content = container.querySelector('[data-max-width="640"]');
     expect(
@@ -403,7 +405,7 @@ describe('Market mobile Buy / Sell modal entry', () => {
     jest.clearAllMocks();
     jest.replaceProperty(platformEnv, 'isNative', true);
     jest.replaceProperty(platformEnv, 'isWeb', false);
-    jest.replaceProperty(platformEnv, 'isNativeIOSPad', false);
+    mockIsTablet = false;
     mockActiveAccount = {};
     mockSpeedConfigReady = true;
   });

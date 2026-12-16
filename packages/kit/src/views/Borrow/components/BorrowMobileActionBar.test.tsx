@@ -4,21 +4,21 @@ import type { ReactNode } from 'react';
 
 import { render, screen } from '@testing-library/react';
 
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
-
 import { BorrowTestIDs } from '../testIDs';
 
 import { BorrowMobileActionBar } from './BorrowMobileActionBar';
 
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isNative: true, isNativeIOSPad: false },
+  default: { isNative: true },
 }));
 jest.mock('react-native', () => ({ StyleSheet: { hairlineWidth: 1 } }));
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
+let mockIsTablet = false;
 jest.mock('@onekeyhq/components', () => ({
+  isNativeTablet: () => mockIsTablet,
   Button: ({ testID }: { testID: string }) => (
     <button type="button" data-testid={testID} aria-label={testID} />
   ),
@@ -40,14 +40,14 @@ jest.mock('@onekeyhq/components', () => ({
 }));
 
 const noop = () => {};
-const renderBar = ({ isIPad }: { isIPad: boolean }) => {
-  jest.replaceProperty(platformEnv, 'isNativeIOSPad', isIPad);
+const renderBar = ({ isTablet }: { isTablet: boolean }) => {
+  mockIsTablet = isTablet;
   return render(<BorrowMobileActionBar onSupply={noop} onBorrow={noop} />)
     .container;
 };
 
-it('keeps Supply and Borrow together at a readable width on iPad', () => {
-  const container = renderBar({ isIPad: true });
+it('keeps Supply and Borrow together at a readable width on a tablet', () => {
+  const container = renderBar({ isTablet: true });
   const actions = container.querySelector('[data-max-width="640"]');
   expect(
     actions?.contains(screen.getByTestId(BorrowTestIDs.mobileSupplyBtn)),
@@ -61,6 +61,6 @@ it('keeps Supply and Borrow together at a readable width on iPad', () => {
 });
 
 it('fills a phone with the two buttons', () => {
-  const container = renderBar({ isIPad: false });
+  const container = renderBar({ isTablet: false });
   expect(container.querySelector('[data-max-width]')).toBeNull();
 });

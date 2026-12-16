@@ -82,7 +82,7 @@ function PerpCandleChartButtonMobile() {
   const isBesideChart = useInPagePane() === 'primary';
 
   const onPressCandleChart = useCallback(() => {
-    // iPad landscape: the page covers the form and the chart beside it.
+    // A tablet in landscape: the page covers the form and the chart beside it.
     if (isSplitMainActive && !isBesideChart) return;
     navigation.push(EModalPerpRoutes.MobilePerpMarket);
   }, [isBesideChart, isSplitMainActive, navigation]);

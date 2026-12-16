@@ -4,6 +4,8 @@ import type { PropsWithChildren } from 'react';
 
 import { render } from '@testing-library/react';
 
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+
 import MobilePerpMarket from './MobilePerpMarket';
 
 jest.mock('react-native', () => ({
@@ -26,7 +28,17 @@ jest.mock('@onekeyhq/components', () => {
       <div data-testid="glass">{children}</div>
     ),
     Icon: () => null,
-    Page: Object.assign(Box, { Header: () => null, Body: Box }),
+    Page: Object.assign(Box, {
+      Header: () => null,
+      Body: ({
+        children,
+        minHeight,
+      }: PropsWithChildren<{ minHeight?: number }>) => (
+        <div data-testid="body" data-min-height={minHeight}>
+          {children}
+        </div>
+      ),
+    }),
     ScrollView: () => null,
     SizableText: Box,
     XStack: Box,
@@ -100,7 +112,7 @@ jest.mock('../utils/mobileLayoutTrace', () => ({
 }));
 jest.mock('../utils/preloadPerpsTokenSelector', () => ({}));
 
-describe('the chart column of the iPad Perps tab', () => {
+describe('the chart column of the Perps tab', () => {
   it('has only the favorite button, in the glass of a native header', () => {
     const { getByTestId, queryAllByRole } = render(
       <MobilePerpMarket columnWidth={686} />,
@@ -110,5 +122,12 @@ describe('the chart column of the iPad Perps tab', () => {
     ).toBeTruthy();
     // The form's chart button opens the chart's own page.
     expect(queryAllByRole('button')).toEqual([]);
+  });
+
+  it('is as tall as its column on Android, not as the window behind the tab bar', () => {
+    const restore = jest.replaceProperty(platformEnv, 'isNativeAndroid', true);
+    const { getByTestId } = render(<MobilePerpMarket columnWidth={686} />);
+    restore.restore();
+    expect(getByTestId('body').dataset.minHeight).toBeUndefined();
   });
 });

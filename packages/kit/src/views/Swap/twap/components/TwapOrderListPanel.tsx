@@ -419,7 +419,7 @@ export const TwapDesktopOrderPanel = memo(function TwapDesktopOrderPanel({
   warningsByOrderId?: Record<string, ITwapNextPartWarning | undefined>;
   onOrderPress: (order: ISwapTwapLocalOrder) => void;
   defaultTab?: ITwapOrderPanelTab;
-  // Beside the form on a landscape iPad. No border or padding: the tabs and
+  // Beside the form on a landscape tablet. No border or padding: the tabs and
   // orders line up with the page's columns and the tabs sit level with the
   // page's own. It takes the height of its slot instead of its own bounds.
   borderless?: boolean;

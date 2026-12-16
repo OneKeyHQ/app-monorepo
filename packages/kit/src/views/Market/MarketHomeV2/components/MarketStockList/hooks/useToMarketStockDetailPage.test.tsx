@@ -98,6 +98,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
 }));
 
 jest.mock('@onekeyhq/components', () => ({
+  getIsInPageTwoColumn: () => false,
   ESplitViewType: { UNKNOWN: 'UNKNOWN' },
   rootNavigationRef: {
     current: {

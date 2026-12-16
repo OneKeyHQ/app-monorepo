@@ -5,7 +5,7 @@ import {
 } from '@react-navigation/native';
 import { isEqual, omit } from 'lodash';
 
-import { rootNavigationRef } from '@onekeyhq/components';
+import { getIsInPageTwoColumn, rootNavigationRef } from '@onekeyhq/components';
 import { EEnterWay } from '@onekeyhq/shared/src/logger/scopes/dex';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type {
@@ -26,6 +26,7 @@ import {
 
 import {
   MARKET_DETAIL_V2_ROUTE_NAMES,
+  MARKET_TWO_COLUMN_OPTIONS,
   highlightRowOfDetail,
   isMarketDetailBesideList,
 } from '../MarketTabLayout/marketTabLayoutState';
@@ -106,7 +107,11 @@ export function prepareMarketDetailTabBarTransition() {
   // hide has to land in the same commit as the navigation. iOS sizes scenes
   // from the container bounds regardless of tab bar visibility and has not
   // been measured for this, so it keeps releasing the tab bar on focus.
-  if (!platformEnv.isNativeAndroid) {
+  // Beside the list the tab bar stays, or goes with the page of that list.
+  if (
+    !platformEnv.isNativeAndroid ||
+    getIsInPageTwoColumn(MARKET_TWO_COLUMN_OPTIONS)
+  ) {
     return;
   }
 

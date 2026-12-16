@@ -33,7 +33,7 @@ export type IBannerDetailNativeRows<T> = {
   getBadgeInfo?: (item: T) => { token?: IMarketToken; dexLabel?: string };
 };
 
-// The banner's rows on iPad, where the list's width is animated as a detail
+// The banner's rows on a tablet, where the list's width is animated as a detail
 // slides in beside it. Laying out React rows on every frame of that cannot keep
 // up, so these are the native rows of the market home.
 export function BannerDetailNativeList<T>({

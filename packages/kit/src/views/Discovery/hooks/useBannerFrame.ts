@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 
 import { Image } from 'react-native';
 
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { useIsTabletWindow } from '@onekeyhq/components';
 
 const FRAME_WIDTH = 360;
 const DEFAULT_RATIO = 3;
@@ -39,12 +39,12 @@ function getFrame(ratios: number[]) {
 }
 
 /**
- * Size of the Discovery banner on iPad, where the tablet breakpoints stretched
- * it across the landscape page and cropped the images. Other platforms get no
- * frame and keep their own sizing.
+ * Size of the Discovery banner on a tablet, where the breakpoints stretched it
+ * across the page and cropped the images. Other windows get no frame and keep
+ * their own sizing.
  */
 export function useBannerFrame(urls: string[]) {
-  const isPad = !!platformEnv.isNativeIOSPad;
+  const isTabletWindow = useIsTabletWindow();
   const key = urls.join('\n');
   const [measured, setMeasured] = useState<{ key: string; ratios: number[] }>();
 
@@ -54,7 +54,7 @@ export function useBannerFrame(urls: string[]) {
   const areAllKnown = knownRatios.length === urls.length;
 
   useEffect(() => {
-    if (!isPad || areAllKnown) return undefined;
+    if (!isTabletWindow || areAllKnown) return undefined;
     let isActive = true;
     void Promise.all(key.split('\n').map(measureRatio)).then((ratios) => {
       if (isActive) setMeasured({ key, ratios });
@@ -62,9 +62,9 @@ export function useBannerFrame(urls: string[]) {
     return () => {
       isActive = false;
     };
-  }, [areAllKnown, isPad, key]);
+  }, [areAllKnown, isTabletWindow, key]);
 
-  if (!isPad) return { isMeasuring: false, frame: undefined };
+  if (!isTabletWindow) return { isMeasuring: false, frame: undefined };
   if (areAllKnown) return { isMeasuring: false, frame: getFrame(knownRatios) };
   if (measured?.key === key) {
     return { isMeasuring: false, frame: getFrame(measured.ratios) };

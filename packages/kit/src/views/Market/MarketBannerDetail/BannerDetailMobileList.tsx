@@ -61,7 +61,7 @@ export function BannerDetailMobileList<T>({
   const { changeField, hidesCompactVolume, renderRow } = kind;
   const intl = useIntl();
   const tabBarHeight = useTabBarHeight();
-  // Set in the iPad tab's layout only.
+  // Set in a tablet's tab layout only.
   const settledWidth = useContext(MarketListWidthContext);
   const [listWidth, setListWidth] = useState(0);
   const columnMode = resolveBannerDetailColumnMode(settledWidth ?? listWidth);

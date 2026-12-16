@@ -78,7 +78,7 @@ interface ISwapProviderListPanelProps {
   // and label size so the two columns line up.
   compact?: boolean;
   // Compact, with no border or side padding: the panel's title and cards
-  // line up with the page's columns (an iPad in landscape).
+  // line up with the page's columns (a tablet in landscape).
   borderless?: boolean;
 }
 

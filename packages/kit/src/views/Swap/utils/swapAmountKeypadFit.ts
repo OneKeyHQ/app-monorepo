@@ -8,7 +8,7 @@ const BUTTON_GAP = 8;
 // window, while a button measured in JS inside a native sheet (a Swap opened
 // from a token) comes out relative to the sheet, so the sheet's window offset
 // is added back first. Rows stay 64pt while the button is clear of them and
-// shorten (to 48pt, or 40pt on an iPad) as they would cover it; past that
+// shorten (to 48pt, or 40pt on a tablet) as they would cover it; past that
 // the keys cover it at any height.
 export function fitSwapAmountKeypad({
   windowHeight,

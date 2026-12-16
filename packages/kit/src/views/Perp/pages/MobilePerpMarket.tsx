@@ -509,7 +509,7 @@ function MobilePerpMarket({
   }, [navigation, prewarmTokenSelectorImages]);
 
   const isSplitDetailActive = useIsSplitDetailActive();
-  // The iPad landscape chart column beside the Perps form.
+  // A tablet's landscape chart column beside the Perps form.
   const isChartPane = useInPagePane() === 'secondary';
   const { height: windowHeight } = useTabSceneWindow();
   const { top: safeAreaTop, bottom: safeAreaBottom } = useSafeAreaInsets();
@@ -517,8 +517,9 @@ function MobilePerpMarket({
   const usesInPageHeader = Boolean(inPageHeaderGeometry);
   // Android native tabs measure the inline SUB page by intrinsic content, so
   // its flex-only chart needs an explicit viewport bound to avoid collapsing.
+  // The chart column has its own height, which ends above the tab bar.
   const splitDetailPageMinHeight =
-    isSplitDetailActive && platformEnv.isNativeAndroid
+    isSplitDetailActive && !isChartPane && platformEnv.isNativeAndroid
       ? windowHeight
       : undefined;
   const useIntrinsicPagerHeight =

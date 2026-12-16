@@ -76,7 +76,11 @@ jest.mock('../../../components/LazyLoadPage', () => ({
 jest.mock('../MarketHomeV2/components/MarketHomeLoadingFallback', () => ({
   MarketHomeLoadingFallback: () => null,
 }));
-jest.mock('./MarketListPageLayer', () => ({ MarketListPageLayer: () => null }));
+jest.mock('./MarketListPageLayer', () => ({
+  MarketListPageLayer: ({ isTopPage }: { isTopPage: boolean }) => (
+    <div data-testid="topic-page" data-is-top={isTopPage} />
+  ),
+}));
 
 const home = { key: 'home', name: ETabMarketRoutes.TabMarket };
 const banner = { key: 'banner', name: ETabMarketRoutes.MarketBannerDetail };
@@ -173,6 +177,13 @@ describe('MarketTabNavigatorLayout', () => {
     expect(screen.getByTestId('market-tab-list').dataset.pointerEvents).toBe(
       pointerEvents,
     );
+  });
+
+  it("gives Android's back key to the detail beside a topic page first", () => {
+    const { show } = setup([home, banner, detail]);
+    expect(screen.getByTestId('topic-page').dataset.isTop).toBe('false');
+    show([home, banner]);
+    expect(screen.getByTestId('topic-page').dataset.isTop).toBe('true');
   });
 
   it('brings the leaving detail back for a tap on its own row', () => {

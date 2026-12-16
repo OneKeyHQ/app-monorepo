@@ -135,6 +135,7 @@ const renderChart = jest.fn(
   ),
 );
 
+let pressBackKey: (() => void) | undefined;
 const mocks = {
   '@nktkas/hyperliquid': perpsTestSdkModule,
   '@onekeyhq/kit-bg/src/services/ServiceHyperLiquid/hyperLiquidApiClients': {
@@ -155,6 +156,11 @@ const mocks = {
     useOverlayPageScope: () => ({}),
     OverlayPageHostScope: Mirror,
     OverlayPageOwnerScope: Mirror,
+  },
+  '@onekeyhq/kit/src/components/InPageTwoColumn/useInPageBackHandler': {
+    useInPageBackHandler: (goBack?: () => void) => {
+      pressBackKey = goBack;
+    },
   },
   '@onekeyhq/components': {
     useTabSceneWindow: () => ({ width: 390, height: 844 }),
@@ -478,12 +484,15 @@ it.each([
     );
     fireEvent.click(view.getByRole('button', { name }));
     expect(close).toHaveBeenCalledTimes(1);
+    pressBackKey?.();
+    expect(close).toHaveBeenCalledTimes(2);
   },
 );
 
 it('keeps the header button of the modal', () => {
   const view = render(<PerpSimpleMarket />);
   expect(view.queryByRole('button', { name: /close|back/ })).toBeNull();
+  expect(pressBackKey).toBeUndefined();
 });
 
 it('shows the new chart at the top when the split pane reuses the detail route', () => {
