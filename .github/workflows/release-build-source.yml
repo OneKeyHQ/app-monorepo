@@ -136,9 +136,29 @@ jobs:
               if (upgradeBranch) {
                 upgradeTestBuildNumber = upgradeBranch[1];
                 const runDate = typeof upstream.created_at === 'string' &&
-                  upstream.created_at.slice(0, 10).replaceAll('-', '');
-                if (runDate !== upgradeTestBuildNumber.slice(0, 8)) {
+                  /^(\d{4}-\d{2}-\d{2})T/u.exec(upstream.created_at)?.[1];
+                if (!runDate || runDate.replaceAll('-', '') !== upgradeTestBuildNumber.slice(0, 8)) {
                   throw new Error('Mobile upgrade test build number date must match the upstream run UTC date.');
+                }
+                if (wantsStore) {
+                  // Recompute the full UTC day's allocation, including runs from before the branch check existed.
+                  const runs = await github.paginate(github.rest.actions.listWorkflowRuns, {
+                    ...repo, workflow_id: workflowFile, created: runDate, per_page: 100,
+                  });
+                  const { id, run_number: runNumber } = upstream;
+                  const runNumbers = runs.map((run) => run.run_number);
+                  if (runs.length >= 1000 || !Number.isSafeInteger(runNumber) || runNumber < 1 ||
+                      runNumbers.some((number) => !Number.isSafeInteger(number) || number < 1) ||
+                      new Set(runNumbers).size !== runs.length ||
+                      !runs.some((run) => run.id === id && run.run_number === runNumber)) {
+                    throw new Error('Could not verify the daily allocation for the mobile upgrade run.');
+                  }
+                  const firstRun = Math.min(...runNumbers);
+                  const sequence = runNumber - firstRun + 1;
+                  if (!Number.isInteger(sequence) || sequence < 1 || sequence > 99 ||
+                      upgradeTestBuildNumber.slice(8) !== String(sequence).padStart(2, '0')) {
+                    throw new Error('Mobile upgrade build number does not match the allocated daily build number.');
+                  }
                 }
               }
 

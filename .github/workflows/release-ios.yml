@@ -10,12 +10,12 @@ on:
   workflow_dispatch:
     inputs:
       ONEKEY_ALLOW_SKIP_GPG_VERIFICATION:
-        description: "Allow skipping GPG verification for bundle updates (default: false)"
+        description: 'Allow skipping GPG verification for bundle updates (default: false)'
         required: false
         type: boolean
         default: false
       ENABLE_STARTUP_PROFILE:
-        description: "Build with ONEKEY_STARTUP_PROFILE=1 (forces qa-internal-startup-profile, no store submit, skips simulator). See skill 1k-startup-profile."
+        description: 'Build with ONEKEY_STARTUP_PROFILE=1 (forces qa-internal-startup-profile, no store submit, skips simulator). See skill 1k-startup-profile.'
         required: false
         type: boolean
         default: false
@@ -271,11 +271,13 @@ jobs:
         run: node ../../../.yarn/releases/yarn-4.18.1.cjs install --immutable
 
       - name: Build on EAS
+        shell: bash
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
           MOBILE_RELEASE_SOURCE: ${{ needs.source.outputs.source_kind }}
           MOBILE_STORE_ELIGIBLE: ${{ needs.source.outputs.mobile_store_eligible }}
           UPGRADE_TEST_BUILD_NUMBER: ${{ needs.source.outputs.upgrade_test_build_number }}
+          IS_WORKFLOW_RUN: ${{ github.event_name == 'workflow_run' && needs.source.outputs.source_kind == 'daily' && needs.source.outputs.mobile_store_eligible == 'true' }}
           ASC_API_KEY: ${{ secrets.ASC_API_KEY }}
           CREDENTIALS_JSON: ${{ secrets.CREDENTIALS_JSON }}
           DIST_CERT_P12: ${{ secrets.DIST_CERT_P12 }}
@@ -289,7 +291,13 @@ jobs:
           APPSTORE_APP_CLIP_PROFILE: ${{ secrets.APPSTORE_APP_CLIP_PROFILE }}
           APPSTORE_MARKET_WIDGET_PROFILE: ${{ secrets.APPSTORE_MARKET_WIDGET_PROFILE }}
           APPSTORE_LIVE_ACTIVITY_PROFILE: ${{ secrets.APPSTORE_LIVE_ACTIVITY_PROFILE }}
-        run: bash .github/scripts/mobile-release.sh ios
+        run: |
+          # Pinned daily commits can still use the legacy store switch.
+          if [[ ! "${WORKFLOW_BUILD_NUMBER:-}" =~ ^20[0-9]{6}(0[1-9]|[1-9][0-9])$ ||
+                "${BUILD_NUMBER:-}" != "$WORKFLOW_BUILD_NUMBER" ]]; then
+            export IS_WORKFLOW_RUN=false
+          fi
+          exec bash .github/scripts/mobile-release.sh ios
 
       - name: Clean up signing credentials
         if: always()

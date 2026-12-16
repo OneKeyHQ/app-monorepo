@@ -110,13 +110,19 @@ jobs:
 
           min_run_today=""
           for _ in 1 2 3; do
-            min_run_today=$(gh api \
-              "repos/${GITHUB_REPOSITORY}/actions/workflows/daily-build.yml/runs?created=${TODAY}&per_page=100" \
-              --jq "if any(.workflow_runs[]; .run_number == ${GITHUB_RUN_NUMBER}) then ([.workflow_runs[] | select(.run_number <= ${GITHUB_RUN_NUMBER}) | .run_number] | min // empty) else empty end" \
-              2>/dev/null || true)
-            if [[ "$min_run_today" =~ ^[0-9]+$ ]]; then
+            # Include earlier pages so later runs cannot shift a rerun's allocation.
+            # Filtered searches cap at 1000 results. Require a complete day.
+            if min_run_today=$(gh api --paginate --slurp \
+              "repos/${GITHUB_REPOSITORY}/actions/workflows/daily-build.yml/runs?created=${TODAY}&per_page=100" |
+              jq -r --argjson id "$GITHUB_RUN_ID" --argjson number "$GITHUB_RUN_NUMBER" '
+                ([.[].workflow_runs[]] | unique_by(.run_number)) as $runs |
+                if ($runs | length) < 1000 and all(.[]; .total_count == ($runs | length)) and
+                   any($runs[]; .id == $id and .run_number == $number)
+                then [$runs[].run_number | select(. <= $number)] | min
+                else empty end') && [[ "$min_run_today" =~ ^[0-9]+$ ]]; then
               break
             fi
+            min_run_today=""
             sleep 2
           done
           if ! [[ "$min_run_today" =~ ^[0-9]+$ ]]; then
@@ -132,10 +138,11 @@ jobs:
 
           run_number=$(printf "%02d" "$daily_seq")
           build_number="${DATE}${run_number}"
-          # An upgrade branch can point directly at a default-branch commit.
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch &&
-                "$GITHUB_REF" =~ ^refs/heads/v9906\.17\.2-(${DATE}(0[1-9]|[1-9][0-9]))$ ]]; then
-            build_number="${BASH_REMATCH[1]}"
+          if [[ "$GITHUB_REF" == refs/heads/[vV]9906.17.2-* &&
+                ( "$GITHUB_EVENT_NAME" != workflow_dispatch ||
+                  "$GITHUB_REF" != "refs/heads/v9906.17.2-${build_number}" ) ]]; then
+            echo "::error::Mobile upgrade branch must match the allocated daily build number ${build_number} (v9906.17.2-${build_number}) on a manual run."
+            exit 1
           fi
           printf '$%s=%s\n' build_number "$build_number"
           echo "BUILD_NUMBER=$build_number" >> "$GITHUB_ENV"
@@ -175,7 +182,17 @@ jobs:
           ONEKEY_ALLOW_SKIP_GPG_VERIFICATION: ${{ github.event.inputs.ONEKEY_ALLOW_SKIP_GPG_VERIFICATION || 'false' }}
         run: |
           set -euo pipefail
+          upload=false
+          if [[ "$GITHUB_REPOSITORY" == OneKeyHQ/app-monorepo &&
+                "$GITHUB_REF_PROTECTED" == true &&
+                "$GITHUB_REF" == "refs/heads/${SOURCE_REF_NAME}" ]]; then
+            case "$GITHUB_REF" in
+              refs/heads/x|refs/heads/release/?*|refs/heads/hotfix/?*) upload=true ;;
+            esac
+          fi
 
+          # Privileged uploads run the workflow from the same protected release ref.
+          # The receiver rechecks the ref and the pinned commit before using credentials.
           gh api --method POST "repos/${GITHUB_REPOSITORY}/actions/workflows/release-desktop-all.yml/dispatches" \
             -f "ref=${SOURCE_REF_NAME}" \
             -f "inputs[source_ref_name]=${SOURCE_REF_NAME}" \
@@ -185,8 +202,8 @@ jobs:
             -f "inputs[build_bundle_version]=${BUILD_BUNDLE_VERSION}" \
             -f "inputs[ONEKEY_ALLOW_SKIP_GPG_VERIFICATION]=${ONEKEY_ALLOW_SKIP_GPG_VERIFICATION}" \
             -f "inputs[notify_release]=true" \
-            -f "inputs[upload_mas_to_testflight]=true" \
-            -f "inputs[upload_snap_to_store]=true"
+            -f "inputs[upload_mas_to_testflight]=${upload}" \
+            -f "inputs[upload_snap_to_store]=${upload}"
 
       # - name: Clone Build History Branch
       #   uses: actions/checkout@v4
