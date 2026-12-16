@@ -1167,7 +1167,9 @@ function PerpSigningManagementAccountContent({
     [backDisabled, goBack, intl, showBack, title],
   );
 
-  const lockedMode = pending ? selected : undefined;
+  let lockedMode: IPerpsSigningMode | undefined;
+  if (pending) lockedMode = selected;
+  else if (accountUtils.isExternalAccount({ accountId })) lockedMode = 'agent';
   const segmentOptions = useMemo(
     () =>
       OPTIONS.map((option) => ({

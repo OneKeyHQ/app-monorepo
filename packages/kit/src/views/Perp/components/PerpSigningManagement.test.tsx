@@ -178,10 +178,21 @@ jest.mock('@onekeyhq/components', () => {
       />
     ),
     Toast: { success: jest.fn() },
-    SegmentControl: ({ onChange }: { onChange: (value: string) => void }) => (
+    SegmentControl: ({
+      onChange,
+      options,
+    }: {
+      onChange: (value: string) => void;
+      options: { value: string; disabled?: boolean }[];
+    }) => (
       <>
         {['main', 'agent'].map((mode) => (
-          <button type="button" key={mode} onClick={() => onChange(mode)}>
+          <button
+            type="button"
+            key={mode}
+            disabled={options.find((o) => o.value === mode)?.disabled}
+            onClick={() => onChange(mode)}
+          >
             {mode}
           </button>
         ))}
@@ -925,6 +936,15 @@ describe('Perps trading signer dialog', () => {
     fireEvent.click(screen.getByTestId('perp-signing-all-agents'));
     expect(screen.getByTestId('perp-signing-revoke-all')).toBeTruthy();
     expect(screen.getByText(/0x111/)).toBeTruthy();
+  });
+
+  it('locks an external wallet to the agent tab', async () => {
+    mockAccountId = 'external--60--0xabc';
+    await act(async () => {
+      open();
+    });
+    expect(screen.getByText('main').hasAttribute('disabled')).toBe(true);
+    expect(screen.getByText('agent').hasAttribute('disabled')).toBe(false);
   });
 
   it('only manages agents on the agent tab and offers switching back from main', async () => {

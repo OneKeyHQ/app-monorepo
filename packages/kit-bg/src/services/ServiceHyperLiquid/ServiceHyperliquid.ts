@@ -4316,14 +4316,30 @@ export default class ServiceHyperliquid extends ServiceBase {
 
       const { signingModeByAddress } = await perpsUserConfigPersistAtom.get();
       if (!isCurrent()) return;
+      // External wallets reject the fixed L1 chainId, so they always use an
+      // agent. Saving it is one-way: the same address in a OneKey wallet then
+      // stays on agent until the user switches it back.
+      const { accountId } = selectedAccount;
+      const isExternal =
+        accountId && accountUtils.isExternalAccount({ accountId });
       const savedMode = signingModeByAddress?.[accountAddress] ?? 'agent';
-      const mode = signing?.mode ?? savedMode;
-      switching = mode !== savedMode;
+      const activeMode = isExternal ? 'agent' : savedMode;
+      if (accountId && activeMode !== savedMode) {
+        await this.persistSigningMode(
+          { accountId, accountAddress, mode: activeMode },
+          checkSeq,
+        );
+        if (!isCurrent()) return;
+      }
+      const mode = signing?.mode ?? activeMode;
+      switching = mode !== activeMode;
       // An ordinary enable confirmation must never change the saved signer.
-      if (switching && signing?.requireCurrentMode) {
+      if (switching && (isExternal || signing?.requireCurrentMode)) {
         throw new OneKeyLocalError(
           appLocale.intl.formatMessage({
-            id: ETranslations.active_trading_account_changed__msg,
+            id: isExternal
+              ? ETranslations.perp_trade_button_account_unsupported
+              : ETranslations.active_trading_account_changed__msg,
           }),
         );
       }
@@ -4424,7 +4440,7 @@ export default class ServiceHyperliquid extends ServiceBase {
             await previousApproval.catch(() => undefined);
             if (!isCurrent()) return;
           }
-          if (approvalExchange || switching || refreshAgentOnly) {
+          if (approvalExchange || mode !== savedMode || refreshAgentOnly) {
             void this.fetchExtraAgentsWithCache.delete({
               user: accountAddress,
             });
