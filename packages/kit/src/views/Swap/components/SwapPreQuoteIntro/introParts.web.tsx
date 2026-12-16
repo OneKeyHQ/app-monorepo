@@ -1,6 +1,7 @@
 // Parts shared by the pre-quote intro cards: the demo's runs, the product
 // features and their cells, and the replay control.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -148,6 +149,8 @@ export function useIntroRuns(card: 'swap' | 'twap', playsFirst: boolean) {
 export interface IIntroFeature {
   icon: IKeyOfIcons;
   title: string;
+  // A full sentence that says what the title means. It takes the title's place,
+  // so it has to make sense without it.
   desc: string;
 }
 
@@ -167,7 +170,7 @@ export function useTwapFeatures(): IIntroFeature[] {
     {
       icon: 'ClockTimeHistorySolid',
       title: intl.formatMessage({
-        id: ETranslations.swap_twap_intro_step_pace__title,
+        id: ETranslations.swap_twap_intro_feature_schedule__title,
       }),
       desc: intl.formatMessage({
         id: ETranslations.swap_twap_intro_feature_schedule__desc,
@@ -319,23 +322,59 @@ export function FeatureMark({
   );
 }
 
+const TEXT_OUT_MS = 80;
+const TEXT_IN_MS = 180;
+
+// One of a cell's two texts. They share a grid area, so the cell is always as
+// tall as the taller one needs and does not move as they change places. The old
+// one is gone before the new one comes in: two texts fading through each other
+// cannot be read.
+function CellText({
+  shown,
+  children,
+}: {
+  shown: boolean;
+  children: ReactNode;
+}) {
+  const reduced = usePrefersReducedMotion();
+  const fade = shown
+    ? `opacity ${TEXT_IN_MS}ms ease-out ${TEXT_OUT_MS}ms`
+    : `opacity ${TEXT_OUT_MS}ms ease-out`;
+  return (
+    <div
+      style={{
+        gridArea: '1 / 1',
+        minWidth: 0,
+        opacity: shown ? 1 : 0,
+        transition: reduced ? undefined : fade,
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
 // The row under the demo: a cell per feature, in the order the demo tells them.
-// The one it is at lights up, and pointing at one holds the demo there. Inside
-// the card's frame they take the light fill the form's fields have, as the
-// stage does.
+// The one it is at lights up, and pointing at one holds the demo there. A cell
+// shows only its title until the demo is held at it; then its sentence takes
+// the title's place. Inside the card's frame they take the light fill the
+// form's fields have, as the stage does.
 export function FeatureCells({
   features,
   activeFeature,
+  explainedFeature,
   onHoverFeature,
 }: {
   features: IIntroFeature[];
   activeFeature: number;
+  explainedFeature: number | undefined;
   onHoverFeature: (index: number | undefined) => void;
 }) {
   return (
     <XStack gap="$2">
       {features.map((feature, index) => {
         const active = activeFeature === index;
+        const explained = explainedFeature === index;
         return (
           <YStack
             key={feature.icon}
@@ -357,24 +396,26 @@ export function FeatureCells({
             {/* Positioned, so the content paints over the fills. */}
             <YStack
               position="relative"
+              flex={1}
+              justifyContent="space-between"
               gap="$1.5"
               testID={`swap-intro-feature-${index}`}
             >
               <FeatureMark icon={feature.icon} active={active} />
-              <YStack>
-                {/* The lines that the narrowest windows need in some
-                    languages. */}
-                <SizableText size="$bodyMdMedium" numberOfLines={2}>
-                  {feature.title}
-                </SizableText>
-                <SizableText
-                  size="$bodySm"
-                  color="$textSubdued"
-                  numberOfLines={4}
-                >
-                  {feature.desc}
-                </SizableText>
-              </YStack>
+              {/* The lines that the narrowest windows need in some
+                  languages. */}
+              <div style={{ display: 'grid', alignItems: 'end' }}>
+                <CellText shown={!explained}>
+                  <SizableText size="$bodyMdMedium" numberOfLines={2}>
+                    {feature.title}
+                  </SizableText>
+                </CellText>
+                <CellText shown={explained}>
+                  <SizableText size="$bodySm" numberOfLines={4}>
+                    {feature.desc}
+                  </SizableText>
+                </CellText>
+              </div>
             </YStack>
           </YStack>
         );

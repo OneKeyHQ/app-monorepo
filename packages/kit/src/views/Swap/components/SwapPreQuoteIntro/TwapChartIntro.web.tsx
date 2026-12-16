@@ -1152,6 +1152,7 @@ export function TwapChartIntro({
       <FeatureCells
         features={features}
         activeFeature={hoveredFeature ?? phase}
+        explainedFeature={settledFeature}
         onHoverFeature={setHoveredFeature}
       />
     </YStack>

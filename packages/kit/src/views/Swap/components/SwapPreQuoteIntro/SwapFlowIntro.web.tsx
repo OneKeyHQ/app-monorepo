@@ -822,6 +822,7 @@ export function SwapFlowIntro({ autoPlay: playsFirst }: IPreQuoteIntroProps) {
       <FeatureCells
         features={features}
         activeFeature={hoveredFeature ?? phase}
+        explainedFeature={settledFeature}
         onHoverFeature={setHoveredFeature}
       />
     </YStack>
