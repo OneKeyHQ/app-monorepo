@@ -458,7 +458,7 @@ export const TwapDesktopOrderPanel = memo(function TwapDesktopOrderPanel({
       flex={borderless ? 1 : undefined}
       minHeight={362}
       maxHeight={borderless ? undefined : 654}
-      elevationAndroid="$1"
+      elevationAndroid={borderless ? undefined : '$1'}
       $platform-web={SWAP_DESKTOP_CARD_SHADOW_WEB_STYLE}
       style={borderless ? undefined : SWAP_DESKTOP_CARD_SHADOW_NATIVE_STYLE}
     >

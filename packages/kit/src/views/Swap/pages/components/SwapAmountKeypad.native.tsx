@@ -23,6 +23,7 @@ import { XStack, YStack, getIsTabletWindow } from '@onekeyhq/components';
 import { mountImperativeOverlay } from '@onekeyhq/components/src/shared/imperativeOverlayMount';
 import type { IImperativeOverlayMountHandle } from '@onekeyhq/components/src/shared/imperativeOverlayMount';
 import {
+  AMOUNT_KEYPAD_BOTTOM_ROOM,
   AMOUNT_KEYPAD_MIN_ROW_HEIGHT,
   AMOUNT_KEYPAD_SLOT_ROOM,
   AmountKeypad,
@@ -268,7 +269,7 @@ export function SwapAmountKeypad({
     actionBottom: fit.actionBottom,
     windowOffsetY: windowOffset.y,
     slotRoom: AMOUNT_KEYPAD_SLOT_ROOM.compact,
-    bottomInset: WINDOW_BOTTOM_INSET,
+    bottomInset: WINDOW_BOTTOM_INSET + AMOUNT_KEYPAD_BOTTOM_ROOM,
     // A tablet's keys span its wide window, so its rows may get shorter
     // before the page's button has to move over them
     minRowHeight: getIsTabletWindow(width)

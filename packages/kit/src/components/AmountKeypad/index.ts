@@ -1,4 +1,5 @@
 export {
+  AMOUNT_KEYPAD_BOTTOM_ROOM,
   AmountKeypad,
   AmountKeypadKeys,
   useAmountKeypadFit,

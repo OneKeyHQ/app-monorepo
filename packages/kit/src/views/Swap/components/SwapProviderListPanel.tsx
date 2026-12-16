@@ -812,7 +812,7 @@ const SwapProviderListPanel = ({
       borderRadius="$6"
       borderWidth={borderless ? 0 : 1}
       borderColor="$borderSubdued"
-      elevationAndroid="$1"
+      elevationAndroid={compact ? undefined : '$1'}
       $platform-web={{
         ...SWAP_DESKTOP_CARD_SHADOW_WEB_STYLE,
         // Limit max height to viewport height minus some spacing

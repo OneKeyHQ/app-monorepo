@@ -133,7 +133,7 @@ export const TwapSchedulePreviewCard = memo(function TwapSchedulePreviewCard(
       borderColor="$borderSubdued"
       maxHeight={654}
       overflow="hidden"
-      elevationAndroid="$1"
+      elevationAndroid={props.borderless ? undefined : '$1'}
       $platform-web={SWAP_DESKTOP_CARD_SHADOW_WEB_STYLE}
       style={
         props.borderless ? undefined : SWAP_DESKTOP_CARD_SHADOW_NATIVE_STYLE

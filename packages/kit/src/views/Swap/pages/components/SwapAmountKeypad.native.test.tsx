@@ -91,6 +91,9 @@ jest.mock('./SwapTwoPane', () => ({
 jest.mock('@onekeyhq/kit/src/components/AmountKeypad', () => ({
   AMOUNT_KEYPAD_MIN_ROW_HEIGHT: 40,
   AMOUNT_KEYPAD_SLOT_ROOM: { compact: 64 },
+  get AMOUNT_KEYPAD_BOTTOM_ROOM() {
+    return mockPlatform.isNativeAndroid ? 12 : 0;
+  },
   AmountKeypad: ({ size }: { size: number }) => (
     <div data-testid="keys" data-row-height={size} />
   ),
@@ -222,4 +225,27 @@ test.each([
   );
   const root = screen.queryByTestId('keypad-gesture-root');
   expect(Boolean(root?.contains(screen.getByTestId('keys')))).toBe(isAndroid);
+});
+
+// Android keeps room under the last row of keys. The rows make up for it, or
+// the keypad comes up over the bottom of the page's button.
+test('leaves the page button clear of the taller Android keypad', () => {
+  mockPlatform.isNativeAndroid = true;
+  const store = createSwapAmountKeypadStore();
+  store.setState({ actionBottom: 478, paneX: 0, paneWidth: 1158 });
+  render(
+    <>
+      <OverlayHost />
+      <SwapAmountKeypadContext.Provider value={store}>
+        <SwapAmountKeypad
+          visible
+          value=""
+          onChange={jest.fn()}
+          onReject={jest.fn()}
+        />
+      </SwapAmountKeypadContext.Provider>
+    </>,
+  );
+  // 174pt left for four rows, against 186pt on an iPad
+  expect(screen.getByTestId('keys').dataset.rowHeight).toBe('43');
 });
