@@ -1668,32 +1668,96 @@ describe('buildSignatureConfirmPageModel', () => {
       tags: [],
       highlight: true,
     });
-    const { hero, recipients } = page(
+    const components: IDisplayComponent[] = [
+      {
+        type: EParseTxComponentType.Address,
+        role: EParseTxComponentRole.Account,
+        label: 'Account address',
+        address: 'MAddressTheSignerIsNot',
+        tags: [],
+      },
+      amount('0.01'),
+      amount('0.02'),
+      to('ltc1qfirst'),
+      to('ltc1qsecond'),
+    ];
+    const local: Partial<ISignatureConfirmPageInput> = {
+      isLocalParsed: true,
+      parseType: 'send',
+      networkId: 'ltc--0',
+      accountAddress: 'MOwnAccount',
+      origin: undefined,
+      toAddress: undefined,
+      hasTxData: false,
+    };
+    const { hero, recipients } = page(components, local);
+    expect(hero).toEqual(['−0.03 LTC']);
+    expect(recipients).toEqual(['ltc1qf… 0.01 LTC', 'ltc1qs… 0.02 LTC']);
+    // A server row kept beside the app's own reading for the address it flags can carry the account's name too. It is
+    // no payee and takes no amount: counted as one, it left the amounts apart from their addresses.
+    const withServerRow = page(
       [
+        ...components,
         {
           type: EParseTxComponentType.Address,
           role: EParseTxComponentRole.Account,
-          label: 'Account address',
-          address: 'MAddressTheSignerIsNot',
+          label: 'Address',
+          address: 'ltc1qflaggedbytheserver',
           tags: [],
         },
-        amount('0.01'),
-        amount('0.02'),
-        to('ltc1qfirst'),
-        to('ltc1qsecond'),
       ],
-      {
-        isLocalParsed: true,
-        parseType: 'send',
-        networkId: 'ltc--0',
-        accountAddress: 'MOwnAccount',
-        origin: undefined,
-        toAddress: undefined,
-        hasTxData: false,
-      },
+      local,
     );
-    expect(hero).toEqual(['−0.03 LTC']);
-    expect(recipients).toEqual(['ltc1qf… 0.01 LTC', 'ltc1qs… 0.02 LTC']);
+    expect(withServerRow.hero).toEqual(['−0.03 LTC']);
+    expect(withServerRow.recipients).toEqual([
+      'ltc1qf… 0.01 LTC',
+      'ltc1qs… 0.02 LTC',
+    ]);
+  });
+
+  it('takes one row of a server reply as the account, by the name the server gives it: who is paid still shows', () => {
+    const sent: IDisplayComponent = {
+      type: EParseTxComponentType.InternalAssets,
+      label: 'Asset',
+      name: 'Ether',
+      icon: '',
+      symbol: 'ETH',
+      amount: '',
+      amountParsed: '1',
+      networkId: 'evm--1',
+      isNFT: false,
+      transferDirection: ETransferDirection.Out,
+    };
+    const named = (address: string) =>
+      addressComponent(address, {
+        role: EParseTxComponentRole.Account,
+        label: 'Account',
+      });
+    const to = (address: string) => addressComponent(address, { label: 'To' });
+    const server: Partial<ISignatureConfirmPageInput> = {
+      isLocalParsed: false,
+      parseType: 'send',
+      toAddress: OTHER,
+      hasTxData: false,
+    };
+    // The reply's own account row is left out, as the page's From row stands for it.
+    expect(page([named(OWN), sent, to(OTHER)], server).rows).toEqual([
+      'network',
+      'fee',
+      'from',
+      'recipient 0x7099…',
+    ]);
+    // Named the account at an address the signer is not, that row alone is left out. An address after it is shown
+    // even where it is the signer's own, so a mistaken name can hide no more than the row that carries it.
+    expect(
+      page([named(CONTRACT), sent, to(OWN), to(OTHER)], server).rows,
+    ).toEqual([
+      'network',
+      'fee',
+      'from',
+      'recipient 0xf39F…',
+      'recipient 0x7099…',
+    ]);
   });
 
   it('keeps a Bitcoin signature that commits each input to its own payout out of the bulk layout', () => {
