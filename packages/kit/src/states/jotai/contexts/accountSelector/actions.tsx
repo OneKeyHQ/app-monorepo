@@ -129,6 +129,7 @@ import {
   defaultSelectedAccount,
   selectedAccountsAtom,
 } from './atoms';
+import { ConfirmAccountSelectRequests } from './confirmAccountSelectRequests';
 import { shouldDeriveCardanoForWalletSession } from './hardwareWalletSessionUtils';
 import {
   EAccountSelectOutcome,
@@ -232,6 +233,45 @@ const STORAGE_SIDE_EFFECT_STALE_OUTCOMES = new Set([
   'stale-after-global-derive',
   'stale-after-write',
   'stale-before-event',
+]);
+
+// Rejections raised because the background refused a write whose selection
+// intent had been replaced. Kept by identity so that every caller awaiting the
+// same save, joined or not, can tell this outcome from a real storage failure.
+const staleSelectionIntentErrors = new WeakSet<object>();
+
+function createStaleSelectionIntentError() {
+  const error = new OneKeyLocalError(
+    'Account selector selection intent is stale',
+  );
+  staleSelectionIntentErrors.add(error);
+  return error;
+}
+
+function isStaleSelectionIntentError(error: unknown) {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    staleSelectionIntentErrors.has(error)
+  );
+}
+
+// saveToStorage outcomes where storage has handled the selection: found
+// already stored, completed by an earlier save of the same revision, or past
+// the primary write. The last group includes the saves whose side effects
+// went stale afterwards, because the primary record stays written. Every
+// other outcome is a skip or a stale drop before the write, for example a
+// queued save that finds the selection has moved on or storage not ready, so
+// resolving alone proves nothing.
+const SELECTION_HANDLED_BY_STORAGE_OUTCOMES = new Set([
+  EStorageSaveOutcome.NoopAlreadySaved,
+  EStorageSaveOutcome.Persisted,
+  EStorageSaveOutcome.ProcessedNonpersistent,
+  EStorageSaveOutcome.ReplayedSideEffects,
+  EStorageSaveOutcome.SkipCompletedRevision,
+  EStorageSaveOutcome.StaleAfterGlobalDerive,
+  EStorageSaveOutcome.StaleAfterWrite,
+  EStorageSaveOutcome.StaleBeforeEvent,
 ]);
 
 // Declares whether a raw selection write also advances updateMeta.updatedAt.
@@ -3028,13 +3068,9 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
     },
   );
 
-  // Keyed by scene + selector num so concurrent selections in different
-  // scenes cannot cancel each other.
-  confirmAccountSelectLatestRequestIdMap = new Map<string, number>();
+  confirmAccountSelectRequests = new ConfirmAccountSelectRequests();
 
   storeScopeIdSequence = 0;
-
-  confirmAccountSelectRequestSequence = 0;
 
   confirmAccountSelect = contextAtomMethod(
     async (
@@ -3084,7 +3120,6 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
       }
 
       const requestContextData = get(accountSelectorContextDataAtom());
-      const confirmRequestId = (this.confirmAccountSelectRequestSequence += 1);
       // The bucket is resolved once per store and then reused for the store's
       // whole lifetime. Scene identity only exists after AccountSelectorEffects
       // mounts, so re-deriving the key on every call would put requests sent
@@ -3108,6 +3143,7 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
       // rejected it and which UI asked. No toast: this layer must not reach for
       // locale strings (onekey/no-app-locale-main-thread), and the caller that
       // wants to surface it owns the wording.
+      let loggedRejection: Error | undefined;
       const rejectAccountSelect = (outcome: string) => {
         const rejectedWalletId = accountUtils.getWalletIdFromAccountId({
           accountId: indexedAccount?.id || othersWalletAccount?.id || '',
@@ -3124,14 +3160,16 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
           throwOnError &&
           (outcome === 'wallet-check-error' || outcome === 'unavailable-wallet')
         ) {
-          throw new OneKeyLocalError(`Account selection rejected: ${outcome}`);
+          loggedRejection = new OneKeyLocalError(
+            `Account selection rejected: ${outcome}`,
+          );
+          throw loggedRejection;
         }
         return false;
       };
-      this.confirmAccountSelectLatestRequestIdMap.set(
-        confirmRequestKey,
-        confirmRequestId,
-      );
+      const confirmRequest =
+        this.confirmAccountSelectRequests.begin(confirmRequestKey);
+      const confirmRequestId = confirmRequest.id;
       const perfEnabled = isAccountSelectorPerfDebugEnabled();
       const accountSelectStartedAt = perfEnabled
         ? getAccountSelectorPerfTimestamp()
@@ -3196,10 +3234,7 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
           }
           return rejectAccountSelect('unavailable-wallet');
         }
-        if (
-          this.confirmAccountSelectLatestRequestIdMap.get(confirmRequestKey) !==
-          confirmRequestId
-        ) {
+        if (!confirmRequest.isLatest()) {
           if (perfEnabled) {
             defaultLogger.accountSelector.perf.trace('accountSelectResult', {
               accountKind: indexedAccount ? 'indexed' : 'others',
@@ -3273,10 +3308,7 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
         // A newer selection may have started while the fallback query was in
         // flight; committing this stale result would overwrite the user's
         // latest choice, so drop it.
-        if (
-          this.confirmAccountSelectLatestRequestIdMap.get(confirmRequestKey) !==
-          confirmRequestId
-        ) {
+        if (!confirmRequest.isLatest()) {
           if (perfEnabled) {
             defaultLogger.accountSelector.perf.trace('accountSelectResult', {
               accountKind: indexedAccount ? 'indexed' : 'others',
@@ -3303,10 +3335,7 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
           parentOperationId: accountSelectOperationId,
           recordSelectionIntent: true,
           reason,
-          shouldCommit: () =>
-            this.confirmAccountSelectLatestRequestIdMap.get(
-              confirmRequestKey,
-            ) === confirmRequestId,
+          shouldCommit: confirmRequest.isLatest,
           builder: (v) => ({
             ...v,
             networkId: resolvedNetworkId || v.networkId,
@@ -3356,10 +3385,7 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
         });
         await this.flushRecentAccountSelectorSelectionCacheNowIfNeeded();
 
-        if (
-          this.confirmAccountSelectLatestRequestIdMap.get(confirmRequestKey) !==
-          confirmRequestId
-        ) {
+        if (!confirmRequest.isLatest()) {
           if (perfEnabled) {
             defaultLogger.accountSelector.perf.trace('accountSelectResult', {
               accountKind: indexedAccount ? 'indexed' : 'others',
@@ -3407,7 +3433,7 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
           //    close modal. The AddressInput selector listener bails out once
           //    the selector is closed, so emitting after the close would be lost.
           phase = 'storage';
-          await this.saveToStorage.call(set, {
+          const saveOutcome = await this.saveToStorage.call(set, {
             selectedAccount,
             sceneName: sceneInfo.sceneName,
             sceneUrl: sceneInfo.sceneUrl,
@@ -3417,12 +3443,15 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
             selectedAccountUpdatedAt: get(accountSelectorUpdateMetaAtom())[num]
               ?.updatedAt,
           });
+          // Storage has the selection even if a newer request makes this
+          // one resolve false right below. An older request whose write this
+          // one voided relies on that.
+          if (SELECTION_HANDLED_BY_STORAGE_OUTCOMES.has(saveOutcome)) {
+            confirmRequest.markSettled();
+          }
         }
 
-        if (
-          this.confirmAccountSelectLatestRequestIdMap.get(confirmRequestKey) !==
-          confirmRequestId
-        ) {
+        if (!confirmRequest.isLatest()) {
           return rejectAccountSelect('stale-superseded-request');
         }
 
@@ -3449,8 +3478,23 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
             transitionId,
           });
         }
+        // A confirm settles the selection for older requests whatever its
+        // save reported: its caller goes on as confirmed.
+        confirmRequest.markSettled();
         return true;
       } catch (error) {
+        // A newer selection voided this write. When that selection, or one
+        // after it, was handled by storage or confirmed, resolve false like
+        // every other superseded path instead of making the caller report an
+        // error for a pick that is settled (OK-69471). Both conditions are
+        // required. A newer request that is merely pending proves nothing:
+        // the one that voided this write can itself be superseded before it
+        // commits, and the last one can fail validation without taking the
+        // selection over, so wait for one of them to settle. Any other error
+        // is a real failure of the selection that is still in memory.
+        const supersededByNewerRequest =
+          isStaleSelectionIntentError(error) &&
+          (await confirmRequest.hasNewerSettled());
         if (perfEnabled) {
           defaultLogger.accountSelector.perf.trace('accountSelectResult', {
             accountKind: indexedAccount ? 'indexed' : 'others',
@@ -3458,7 +3502,9 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
             fallbackOutcome,
             num,
             operationId: accountSelectOperationId,
-            outcome: EAccountSelectOutcome.Error,
+            outcome: supersededByNewerRequest
+              ? EAccountSelectOutcome.StaleAfterCommit
+              : EAccountSelectOutcome.Error,
             phase,
             reason,
             requestId: confirmRequestId,
@@ -3469,14 +3515,28 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
             transitionId,
           });
         }
+        if (supersededByNewerRequest) {
+          return rejectAccountSelect('stale-superseded-request');
+        }
+        // Callers turn this rejection into a generic toast, so this entry is
+        // the only record of what actually failed and in which phase. A
+        // rejection thrown by rejectAccountSelect is already on record there.
+        if (error !== loggedRejection) {
+          const failure = error as Error | undefined;
+          defaultLogger.accountSelector.failure.accountSelectFailed({
+            entry,
+            errorMessage: failure?.message,
+            errorName: failure?.name,
+            num,
+            phase,
+            reason,
+            sceneName: requestContextData?.sceneName,
+            walletKind: describeWalletKind(walletId),
+          });
+        }
         throw error;
       } finally {
-        if (
-          this.confirmAccountSelectLatestRequestIdMap.get(confirmRequestKey) ===
-          confirmRequestId
-        ) {
-          this.confirmAccountSelectLatestRequestIdMap.delete(confirmRequestKey);
-        }
+        confirmRequest.end();
       }
     },
   );
@@ -5468,6 +5528,7 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
       {
         operationId: number | undefined;
         promise: Promise<EStorageSaveOutcome>;
+        selectionIntentEpoch: number | undefined;
         trigger: string;
       }
     >
@@ -5531,7 +5592,38 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
       const existingInflight = this.saveToStorageInflightMap
         .get(payload.selectedAccount)
         ?.get(inflightScopeKey);
-      if (existingInflight) {
+      // Two explicit selections of one account (a double press) share the
+      // selection and the revision but not the intent epoch. Recording the
+      // newer intent has already voided the older write in the background, so
+      // joining it would hand the newer caller the older caller's stale
+      // rejection and nothing would persist the selection (OK-69471). Run a
+      // save of its own instead; mutexSaveToStorage queues it behind the older
+      // one. Automated saves carry no epoch and keep joining either way; an
+      // explicit save that joins one is handled below.
+      const inflightIntentSuperseded =
+        existingInflight?.selectionIntentEpoch !== undefined &&
+        payload.selectionIntentEpoch !== undefined &&
+        existingInflight.selectionIntentEpoch !== payload.selectionIntentEpoch;
+      // The canonical home-sync source policy currently contains Home/0 and
+      // Swap/0. Home never enters the sync branch below, so only Swap/0 needs
+      // an eager epoch capture. Keeping this off every other selector save
+      // avoids adding a background round-trip to Discover and modal scenes.
+      const maySyncToHome =
+        payload.sceneName === EAccountSelectorSceneName.swap &&
+        payload.num === 0;
+      const captureHomeWriteIntentEpoch = (): Promise<number | undefined> =>
+        maySyncToHome
+          ? backgroundApiProxy.simpleDb.accountSelector.getSelectedAccountWriteIntentEpoch(
+              {
+                sceneName: EAccountSelectorSceneName.home,
+                num: 0,
+              },
+            )
+          : Promise.resolve(undefined);
+      let capturedHomeWriteIntentEpochPromise:
+        | Promise<number | undefined>
+        | undefined;
+      if (existingInflight && !inflightIntentSuperseded) {
         if (perfEnabled) {
           defaultLogger.accountSelector.perf.trace(
             'selectionStorageCoalesced',
@@ -5545,27 +5637,42 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
             },
           );
         }
-        return existingInflight.promise;
+        if (
+          payload.selectionIntentEpoch === undefined ||
+          existingInflight.selectionIntentEpoch !== undefined
+        ) {
+          return existingInflight.promise;
+        }
+        // An explicit selection is joining an automated save. That save has no
+        // epoch of its own: the background stamps the write when it arrives,
+        // and the intent this caller has just recorded is newer and voids it.
+        // Its stale rejection says nothing about this selection, so run a save
+        // with the caller's own epoch instead of failing the confirm. Joining
+        // stays the default because the automated write normally lands, and a
+        // second write queued behind it would carry an epoch that the
+        // automated write has already moved past.
+        //
+        // The Home epoch that authorizes a Swap to Home sync belongs to the
+        // moment this save was requested. Capture it before waiting, so a Home
+        // choice made while the joined save is pending still wins over the
+        // retry. The no-op handler only keeps an unused capture from
+        // surfacing as an unhandled rejection when the joined save succeeds.
+        capturedHomeWriteIntentEpochPromise = captureHomeWriteIntentEpoch();
+        void capturedHomeWriteIntentEpochPromise.catch(() => undefined);
+        try {
+          return await existingInflight.promise;
+        } catch (error) {
+          if (!isStaleSelectionIntentError(error)) {
+            throw error;
+          }
+        }
       }
       const requestedAt = perfEnabled ? getAccountSelectorPerfTimestamp() : 0;
       const operationId = perfEnabled
         ? getNextAccountSelectorPerfOperationId()
         : undefined;
-      // The canonical home-sync source policy currently contains Home/0 and
-      // Swap/0. Home never enters the sync branch below, so only Swap/0 needs
-      // an eager epoch capture. Keeping this off every other selector save
-      // avoids adding a background round-trip to Discover and modal scenes.
-      const maySyncToHome =
-        payload.sceneName === EAccountSelectorSceneName.swap &&
-        payload.num === 0;
-      const homeWriteIntentEpochPromise = maySyncToHome
-        ? backgroundApiProxy.simpleDb.accountSelector.getSelectedAccountWriteIntentEpoch(
-            {
-              sceneName: EAccountSelectorSceneName.home,
-              num: 0,
-            },
-          )
-        : Promise.resolve(undefined);
+      const homeWriteIntentEpochPromise =
+        capturedHomeWriteIntentEpochPromise ?? captureHomeWriteIntentEpoch();
       let storageRevisionHandled = false;
       const saveTask = (async () => {
         const homeWriteIntentEpoch = await homeWriteIntentEpochPromise;
@@ -6017,9 +6124,7 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
             throw error;
           });
         if (selectionIntentRejected) {
-          throw new OneKeyLocalError(
-            'Account selector selection intent is stale',
-          );
+          throw createStaleSelectionIntentError();
         }
         return storageOutcome;
       })();
@@ -6036,6 +6141,7 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
       inflightByScope.set(inflightScopeKey, {
         operationId,
         promise: saveTask,
+        selectionIntentEpoch: payload.selectionIntentEpoch,
         trigger: payload.trigger || 'unspecified',
       });
       try {
