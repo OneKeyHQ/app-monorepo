@@ -18,6 +18,7 @@ import {
   getHistoryFilterCategory,
   historyFilterTokenKey,
   isHistoryFilterActive,
+  matchesHistoryFilterToken,
 } from './historyFilterUtils';
 
 jest.mock('@onekeyhq/kit/src/components/AddressInfo', () => ({}));
@@ -385,5 +386,19 @@ describe('isHistoryFilterActive', () => {
         category: 'swap',
       }),
     ).toBe(true);
+  });
+});
+
+describe('matchesHistoryFilterToken', () => {
+  const ethOnArbitrum = { symbol: 'ETH', networkName: 'Arbitrum One' };
+
+  // OK-69409
+  it('matches the network name as well as the symbol', () => {
+    expect(matchesHistoryFilterToken(ethOnArbitrum, 'Arbitrum')).toBe(true);
+    expect(matchesHistoryFilterToken(ethOnArbitrum, 'eth')).toBe(true);
+    expect(matchesHistoryFilterToken(ethOnArbitrum, 'eth arb')).toBe(true);
+    expect(matchesHistoryFilterToken(ethOnArbitrum, 'usdc arb')).toBe(false);
+    expect(matchesHistoryFilterToken({ symbol: 'ETH' }, 'arb')).toBe(false);
+    expect(matchesHistoryFilterToken(ethOnArbitrum, '  ')).toBe(true);
   });
 });

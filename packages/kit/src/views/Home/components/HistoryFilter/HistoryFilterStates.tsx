@@ -145,7 +145,9 @@ export function HistoryFilterEmpty({
                   filter.clearConditions();
                 }}
               >
-                {intl.formatMessage({ id: ETranslations.global_clear })}
+                {intl.formatMessage({
+                  id: ETranslations.history_filter_clear__action,
+                })}
               </Button>
             ) : null}
           </XStack>

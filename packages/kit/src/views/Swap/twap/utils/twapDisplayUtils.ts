@@ -531,10 +531,9 @@ export function resolveTwapEffectiveOrderState(
   );
   return {
     singleOrderHash: order.id,
-    active: true,
-    status: order.cancelTxId
-      ? ESwapTwapOrderStatus.CANCELLED
-      : ESwapTwapOrderStatus.OPEN,
+    // A broadcast cancel is pending until the indexed order confirms it.
+    active: null,
+    status: ESwapTwapOrderStatus.OPEN,
     numberOfParts: order.numberOfParts,
     timeBetweenParts: order.timeBetweenParts,
     filledParts: 0,

@@ -185,6 +185,21 @@ export function getFilteredHistoryBySearchKey({
   return filteredHistory;
 }
 
+// Native asset symbols the history list has already read, by network, so a detail opened from it can write its fee
+// with a unit on the first frame instead of waiting on the same lookup again (OK-69449).
+const historyNativeSymbolCache = new Map<string, string>();
+
+export function setHistoryNativeSymbol(
+  networkId: string,
+  symbol: string | undefined,
+) {
+  if (networkId && symbol) historyNativeSymbolCache.set(networkId, symbol);
+}
+
+export function getHistoryNativeSymbol(networkId: string) {
+  return historyNativeSymbolCache.get(networkId);
+}
+
 export function getHistoryTxDetailInfo({
   txDetails,
   historyTx,
