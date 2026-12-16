@@ -199,7 +199,6 @@ export function WebOpenInAppBanner({ placement }: IWebOpenInAppBannerProps) {
       variant="tertiary"
       size="small"
       icon="CrossedSmallOutline"
-      title={intl.formatMessage({ id: ETranslations.global_close })}
       aria-label={intl.formatMessage({ id: ETranslations.global_close })}
       hotKey
       onPress={handleDismiss}
