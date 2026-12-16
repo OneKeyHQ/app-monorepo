@@ -90,12 +90,14 @@ export async function openPerpsChartPage({
   await timerUtils.wait(TAB_SWITCH_SETTLE_MS);
   if (getIsSplitDetailActive()) return;
   if (getIsInPageTwoColumn()) {
-    // A tablet in landscape: the professional mode already shows the chart beside the
-    // form. The simple mode shows a pair, which is never a spot one.
-    if (instrument.mode === 'perp' && (await isPerpsSimpleModeEnabled())) {
+    // A tablet in landscape. The professional mode already shows the chart
+    // beside the form. The simple mode shows a pair, which is never a spot one:
+    // that one's chart opens over the list.
+    if (!(await isPerpsSimpleModeEnabled())) return;
+    if (instrument.mode === 'perp') {
       openPerpPairBesideList({ coin });
+      return;
     }
-    return;
   }
   rootNavigationRef.current?.navigate(ERootRoutes.Main, {
     screen: ETabRoutes.Perp,

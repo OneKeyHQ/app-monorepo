@@ -390,8 +390,8 @@ function MobileTokenSelectorModal({
 }) {
   usePerpTokenSelectorOpenAnalytics();
   const { bottom } = useSafeAreaInsets();
-  // On a tablet in landscape the pair and order pages open this one inside the tab,
-  // under a translucent header and over the tab bar.
+  // On a tablet in landscape the pair and order pages open this one inside the
+  // tab, under a translucent header and over the tab bar.
   const isOverlayPage = useIsOverlayPage();
   const headerHeight = useHeaderHeight();
   const headerInset =

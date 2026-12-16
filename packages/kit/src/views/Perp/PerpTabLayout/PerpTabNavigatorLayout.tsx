@@ -45,11 +45,11 @@ const styles = StyleSheet.create({
   screens: { flex: 1, overflow: 'hidden' },
 });
 
-// Tablets only. In the simple mode the home has the window until a pair is opened.
-// In landscape there are two columns then: the home on the left, and the stack
-// with the pair's pages on the right. The home lies below the stack, whose own
-// first screen is empty. So the home stays through every page opened beside it
-// and through a rotation. Under a modal with a pair, the pair is the modal's.
+// Tablets only. In the simple mode the home has the window until a pair is
+// opened. In landscape there are two columns then: the home on the left, and the
+// stack with the pair's pages on the right. The home lies below the stack, whose
+// own first screen is empty. So the home stays through every page opened beside
+// it and through a rotation. Under a modal with a pair, the pair is the modal's.
 // The professional mode's columns are in its home screen (see PerpProColumns).
 export const PerpTabNavigatorLayout: ITabStackNavigatorLayout = ({
   state,

@@ -222,10 +222,13 @@ describe('openPerpsChartPage', () => {
         },
       ],
     ]);
-    // The simple mode has no spot pairs.
-    mockNavigate.mockClear();
+  });
+
+  it('opens the chart of a spot pair, which the simple mode has no column for', async () => {
+    mockIsInPageTwoColumn = true;
+    mockIsSimpleMode = true;
     await open('@107');
-    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(mockNavigate.mock.calls).toEqual([chartPage]);
   });
 
   it('is no page entry on the Perps tab', async () => {

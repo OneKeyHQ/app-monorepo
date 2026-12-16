@@ -790,7 +790,6 @@ const SwapKLineHeaderButton = ({
           <SwapKLineContentWithProvider
             storeName={swapStoreName}
             variant="dialog"
-            largeDialogHeight={layout?.contentHeight}
           />
         ),
       });

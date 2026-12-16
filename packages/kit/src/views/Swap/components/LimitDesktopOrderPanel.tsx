@@ -18,8 +18,9 @@ type ILimitPanelTab = 'open' | 'history';
 
 interface ILimitDesktopOrderPanelProps {
   onOpenOrdersClick: (item: IFetchLimitOrderRes) => void;
-  // No border or padding: the tabs and orders line up with the page's
-  // columns and the tabs sit level with the page's own (a tablet in landscape).
+  // Beside the form on a landscape tablet. No border or padding: the tabs and
+  // orders line up with the page's columns and the tabs sit level with the
+  // page's own. It takes the height of its slot instead of its own bounds.
   borderless?: boolean;
 }
 
@@ -87,8 +88,9 @@ function LimitDesktopOrderPanel({
       borderRadius="$5"
       borderWidth={borderless ? 0 : 1}
       borderColor="$borderSubdued"
+      flex={borderless ? 1 : undefined}
       minHeight={362}
-      maxHeight={654}
+      maxHeight={borderless ? undefined : 654}
       elevationAndroid="$1"
       $platform-web={SWAP_DESKTOP_CARD_SHADOW_WEB_STYLE}
       style={borderless ? undefined : SWAP_DESKTOP_CARD_SHADOW_NATIVE_STYLE}

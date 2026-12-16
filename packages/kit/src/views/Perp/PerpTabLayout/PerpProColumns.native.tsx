@@ -49,9 +49,9 @@ const PerpChartColumn = memo(function PerpChartColumn({
   );
 });
 
-// Tablets only: the home of the professional mode. In landscape the current pair's
-// chart stands beside the trade form. Other pages, such as the chart's own, open
-// over both.
+// Tablets only: the home of the professional mode. In landscape the current
+// pair's chart stands beside the trade form. Other pages, such as the chart's
+// own, open over both.
 export function PerpProColumns({ children }: { children: ReactNode }) {
   const isTwoColumn = useIsInPageTwoColumn();
   const isInFront = useIsPerpTabInFront();

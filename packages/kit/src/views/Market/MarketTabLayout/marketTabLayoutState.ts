@@ -103,15 +103,15 @@ export function closeMarketDetail(
   return routes.filter(({ name }) => LIST_ROUTES.has(name));
 }
 
-// Closing a list page closes the detail beside it as well.
+// Closing a list page closes the detail beside it as well. A page that has left
+// the stack by the time its slide ends closes nothing.
 export function closeMarketListPage(
   routes: IMarketStackRoute[],
   key: string,
 ): IMarketStackRoute[] {
-  const kept = routes.slice(
-    0,
-    routes.findIndex((route) => route.key === key),
-  );
+  const index = routes.findIndex((route) => route.key === key);
+  if (index < 0) return routes;
+  const kept = routes.slice(0, index);
   return kept.length ? kept : [{ name: ETabMarketRoutes.TabMarket }];
 }
 

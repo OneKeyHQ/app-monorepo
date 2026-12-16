@@ -174,6 +174,13 @@ describe('topic pages in the left column', () => {
     ).toEqual([home, banner]);
   });
 
+  it('leaves the stack alone once the page is gone from it', () => {
+    expect(closeMarketListPage([home, detail], banner.key)).toEqual([
+      home,
+      detail,
+    ]);
+  });
+
   it('leads to the market home when that was never shown', () => {
     expect(closeMarketListPage([banner], banner.key)).toEqual([
       { name: ETabMarketRoutes.TabMarket },

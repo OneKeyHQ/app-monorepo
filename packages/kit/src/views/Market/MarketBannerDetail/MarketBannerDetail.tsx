@@ -645,8 +645,8 @@ function MarketBannerDetailContent({
   );
 }
 
-// On a tablet the Market tab's layout renders the page below the tab's screens, so
-// it stays when a detail opens beside it.
+// On a tablet the Market tab's layout renders the page below the tab's screens,
+// so it stays when a detail opens beside it.
 export function MarketBannerDetailPage({
   params,
   hidesTabBar,

@@ -9,6 +9,7 @@ import {
 } from 'react';
 
 import { useIntl } from 'react-intl';
+import { useWindowDimensions } from 'react-native';
 
 import {
   Dialog,
@@ -22,7 +23,6 @@ import {
   YStack,
   useMedia,
 } from '@onekeyhq/components';
-import { useOverlayWidthClass } from '@onekeyhq/components/src/hooks/useOverlayWidthClass';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import {
@@ -53,6 +53,7 @@ import { ESwapDirectionType } from '@onekeyhq/shared/types/swap/types';
 import type { IFetchTokenDetailItem } from '@onekeyhq/shared/types/token';
 
 import { SwapTestIDs } from '../../testIDs';
+import { getSwapKLineDialogLayout } from '../../utils/swapKLineDialogLayout';
 import { SwapProviderMirror } from '../SwapProviderMirror';
 
 import {
@@ -1274,13 +1275,15 @@ function SwapKLineContentBody({
   return <>{content}</>;
 }
 
-function SwapKLineDialogContent({ largeHeight }: { largeHeight?: number }) {
+function SwapKLineDialogContent() {
   const intl = useIntl();
   const { gtMd } = useMedia();
-  const overlayWidthClass = useOverlayWidthClass();
+  // Follows a window that turns or is resized under the open dialog.
+  const largeHeight = getSwapKLineDialogLayout(
+    useWindowDimensions(),
+  )?.contentHeight;
   const state = useSwapKLineContentState();
-  // A large dialog left open while its window narrows to a phone's width.
-  const isWide = largeHeight ? overlayWidthClass !== 'compact' : gtMd;
+  const isWide = Boolean(largeHeight) || gtMd;
   const headerRight = <SwapKLineHeaderRight state={state} compact={!isWide} />;
 
   return (
@@ -1339,18 +1342,15 @@ function SwapKLineModalContent() {
 export function SwapKLineContentWithProvider({
   storeName,
   variant = 'modal',
-  largeDialogHeight,
 }: {
   storeName: EJotaiContextStoreNames;
   variant?: 'dialog' | 'modal';
-  // The content height of the large dialog a tablet opens.
-  largeDialogHeight?: number;
 }) {
   return (
     <SwapProviderMirror storeName={storeName}>
       <ProviderJotaiContextMarketV2>
         {variant === 'dialog' ? (
-          <SwapKLineDialogContent largeHeight={largeDialogHeight} />
+          <SwapKLineDialogContent />
         ) : (
           <SwapKLineModalContent />
         )}
