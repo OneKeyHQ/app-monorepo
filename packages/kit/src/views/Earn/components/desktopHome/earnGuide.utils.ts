@@ -234,6 +234,8 @@ export const hasGuideGas = (amount: number | string | undefined) =>
 export function isGuideVaultOffer(offer: IEarnDesktopHoldOffer) {
   return (
     offer.kind === 'protocol' &&
+    offer.item.network.networkId === getEarnGuideNetworkId() &&
+    offer.item.symbol?.toUpperCase() === EARN_GUIDE_SYMBOL &&
     offer.item.provider.name.toLowerCase() === EARN_GUIDE_PROVIDER &&
     (offer.item.provider.vault ?? '').toLowerCase() === EARN_GUIDE_VAULT
   );

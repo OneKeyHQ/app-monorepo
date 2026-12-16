@@ -30,10 +30,15 @@ import type { IStakeProtocolListItem } from '@onekeyhq/shared/types/staking';
 
 import { EarnNavigation } from '../../earnUtils';
 import { useEarnAllProtocols } from '../../hooks/useEarnAllProtocols';
+import { compareCatalogOfferRates } from '../../pages/EarnRouter/earnCatalogAssets';
 import { useWarmOffersDeposit } from '../../pages/EarnRouter/useWarmOffersDeposit';
 import { EarnGuidePulse } from '../phoneGuide/EarnGuidePulse';
 import { EarnGuideEntryCard } from '../phoneGuide/EarnPhoneGuideCard';
 
+import {
+  getCatalogDepositRoute,
+  isCatalogEntryAvailable,
+} from './desktopCatalog';
 import { EarnAccountMarketsError } from './EarnAccountMarketsError';
 import {
   EarnDesktopLoanNetApy,
@@ -66,7 +71,9 @@ import { SkeletonLine } from './EarnDesktopProtocolSplit';
 import { findGuideEntryRowKey } from './earnGuide.utils';
 import { renderEarnBonusMark } from './renderEarnBonusMark';
 import { useEarnDesktopSurfaces } from './useEarnDesktopSurfaces';
+import { useEarnLoanPreview } from './useEarnLoanDirectory';
 
+import type { IDesktopCatalogRow } from './desktopCatalog';
 import type {
   IEarnDesktopHoldOffer,
   IEarnDesktopHoldRow,
@@ -353,6 +360,54 @@ function TileSkeleton() {
 
 // ---------- Offers for empty tiles ----------
 
+// Both preview cards show a single network on each row. Keep the selected
+// offer's identity, including the vault or lending reserve, for the modal.
+function getCatalogPreviews(
+  rows: IDesktopCatalogRow[],
+  hasGuideEntry: boolean,
+) {
+  const trending: IEarnDesktopOfferRow[] = [];
+  const fixed: IEarnDesktopOfferRow[] = [];
+  for (const { item, asset, offers } of rows) {
+    const byNetwork = new Map<string, IEarnDesktopOfferRow>();
+    offers.forEach((offer) => {
+      const entry = offer.catalogOffer;
+      if (!entry || !isCatalogEntryAvailable(entry)) return;
+      const { networkId } = entry;
+      let row = byNetwork.get(networkId);
+      if (!row) {
+        row = {
+          key: JSON.stringify([item.assetId, item.productType, networkId]),
+          networkId,
+          asset,
+          offers: [],
+          tvl: 0,
+        };
+        byNetwork.set(networkId, row);
+      }
+      row.offers.push(offer);
+      // As in buildOfferRows, only protocol TVL contributes to Trending.
+      if (entry.kind === 'protocol' && entry.tvlFiatValue !== null) {
+        row.tvl += Number(entry.tvlFiatValue);
+      }
+    });
+    for (const row of byNetwork.values()) {
+      row.offers.sort(compareCatalogOfferRates);
+      (item.productType === 'fixed' ? fixed : trending).push(row);
+    }
+  }
+  return {
+    trending: pickEarnHomeTrendingRows({
+      rows: trending,
+      count: ROW_LIMIT,
+      findPinnedKey: hasGuideEntry ? findGuideEntryRowKey : undefined,
+    }),
+    fixed: fixed
+      .toSorted((a, b) => compareCatalogOfferRates(a.offers[0], b.offers[0]))
+      .slice(0, ROW_LIMIT),
+  };
+}
+
 // A token on one network: its chain on the icon, the best rate there
 function NetworkOfferRow({
   row,
@@ -366,8 +421,12 @@ function NetworkOfferRow({
   const [best] = row.offers;
   const symbol = earnUtils.getDisplaySymbol(row.asset);
   // The rate shown is the best offer's, so its badge (a bonus) is too
-  const badges =
+  const bonus = best.catalogOffer?.bonusLabel;
+  const protocolBadges =
     best.kind === 'protocol' ? best.item.provider.badges : undefined;
+  const badges = bonus
+    ? [{ tagKey: 'earn_bonus', tag: bonus }]
+    : protocolBadges;
   return (
     <TileRow
       testID={`earn-desktop-offer-${row.networkId}-${row.asset.symbol}`}
@@ -580,11 +639,14 @@ const OFFER_KINDS: IEarnDesktopOfferKind[] = [
  * instead; one with positions gets neither.
  */
 function BasicEarnDesktopTiles({
+  isActive = true,
+  markets,
+  isMarketsLoaded,
+  refreshGeneration,
+  catalogRows,
   holdRows,
   hasPositions,
   isLoading,
-  markets,
-  isMarketsLoaded,
   trendingAssets,
   fixedRateAssets,
   isTrendingLoading,
@@ -597,13 +659,16 @@ function BasicEarnDesktopTiles({
   onOpenLoanPair,
   guide,
 }: {
+  isActive?: boolean;
+  markets: IEarnDesktopMarketReserves[];
+  isMarketsLoaded: boolean;
+  refreshGeneration?: number;
+  catalogRows?: IDesktopCatalogRow[];
   holdRows: IEarnDesktopHoldRow[];
   /** The offer cards are for an account without positions only */
   hasPositions: boolean;
   /** Until the wallet, the Earn lists and the markets have each answered */
   isLoading: boolean;
-  markets: IEarnDesktopMarketReserves[];
-  isMarketsLoaded: boolean;
   trendingAssets: IEarnAvailableAsset[];
   fixedRateAssets: IEarnAvailableAsset[];
   isTrendingLoading: boolean;
@@ -623,7 +688,10 @@ function BasicEarnDesktopTiles({
   // Every protocol's rate and TVL in one list, the one the Earn table reads.
   // Trending and Fixed Income wait for it: without it their rows would be
   // the lending rates alone, in no order
-  const { providers, isSettled: isProtocolsSettled } = useEarnAllProtocols();
+  const { providers, isSettled } = useEarnAllProtocols({
+    enabled: catalogRows === undefined,
+  });
+  const isProtocolsSettled = catalogRows !== undefined || isSettled;
   const protocolsBySymbol = useMemo(() => {
     const bySymbol = new Map<string, IStakeProtocolListItem[]>();
     providers.forEach(({ tokens }) =>
@@ -634,18 +702,37 @@ function BasicEarnDesktopTiles({
     );
     return bySymbol;
   }, [providers]);
-  // The Loans card: the Loans list's first pairs, as the phone's section
-  const {
-    pairs: loanPairs,
-    isStableListIn,
-    hasStableListError,
-    retryStableList,
-  } = useEarnDesktopLoanPairs(markets);
+  const slot = pickHomeOfferSlot({
+    isLoading,
+    holdRowCount: holdRows.length,
+    hasPositions,
+  });
+  const directory = useEarnLoanPreview(
+    Boolean(catalogRows && isActive && slot === 'offers'),
+    ROW_LIMIT,
+    refreshGeneration,
+  );
+  const { pairs, isStableListIn, hasStableListError, retryStableList } =
+    useEarnDesktopLoanPairs(markets, !catalogRows);
+  const loans = useMemo(() => {
+    if (catalogRows) return directory.loans;
+    return isStableListIn ? pickLoanPreviewPairs(pairs, ROW_LIMIT) : [];
+  }, [catalogRows, directory.loans, pairs, isStableListIn]);
+  const isLoanPreviewLoading = catalogRows
+    ? directory.isLoading
+    : !isMarketsLoaded || !isStableListIn;
+  const hasLoanPreviewError = catalogRows
+    ? directory.hasError
+    : hasStableListError;
+  const retryLoanPreview = catalogRows ? directory.retry : retryStableList;
   const hasGuideEntry = Boolean(guide?.entry);
+  const previews = useMemo(
+    () =>
+      catalogRows ? getCatalogPreviews(catalogRows, hasGuideEntry) : undefined,
+    [catalogRows, hasGuideEntry],
+  );
   const offerLists = useMemo<IOfferLists>(() => {
-    const loans = isStableListIn
-      ? pickLoanPreviewPairs(loanPairs, ROW_LIMIT)
-      : [];
+    if (previews) return { ...previews, loans };
     if (!protocolsBySymbol.size) {
       return { trending: [], fixed: [], loans };
     }
@@ -675,9 +762,9 @@ function BasicEarnDesktopTiles({
   }, [
     fixedRateAssets,
     hasGuideEntry,
-    isStableListIn,
     lendingOffers,
-    loanPairs,
+    loans,
+    previews,
     protocolsBySymbol,
     trendingAssets,
   ]);
@@ -709,19 +796,24 @@ function BasicEarnDesktopTiles({
           symbol: row.asset.symbol,
           networkId: row.networkId,
           logoURI: row.asset.logoURI,
+          assetId: row.offers[0]?.catalogAsset?.assetId,
           offerKey: row.offers[0]?.key,
+          depositRoute: getCatalogDepositRoute(row.offers[0]),
           allNetworks: true,
         }),
-      onWarmOfferRow: (row) =>
+      onWarmOfferRow: (row) => {
+        if (catalogRows) return;
         warmDeposit({
           symbol: row.asset.symbol,
           networkId: row.networkId,
           offers: tokenOffersOf(row),
           offerKey: row.offers[0]?.key,
           allNetworks: true,
-        }),
+        });
+      },
     }),
     [
+      catalogRows,
       tokenOffersOf,
       navigation,
       onOpenFixedIncome,
@@ -748,11 +840,6 @@ function BasicEarnDesktopTiles({
       />
     ) : null;
 
-  const slot = pickHomeOfferSlot({
-    isLoading,
-    holdRowCount: holdRows.length,
-    hasPositions,
-  });
   if (slot === 'skeleton') {
     return (
       <SwapHeightEase contentKey="loading">
@@ -790,10 +877,9 @@ function BasicEarnDesktopTiles({
     }
     if (kind === 'borrow') {
       return (
-        !hasStableListError &&
+        !hasLoanPreviewError &&
         !offerLists.loans.length &&
-        isMarketsLoaded &&
-        isStableListIn
+        !isLoanPreviewLoading
       );
     }
     return true;
@@ -815,13 +901,15 @@ function BasicEarnDesktopTiles({
   const tiles = OFFER_KINDS.filter((kind) => !isOfferUnavailable(kind)).map(
     (kind) => (
       <TileSlot key={kind}>
-        {kind === 'borrow' && hasStableListError ? (
+        {kind === 'borrow' && hasLoanPreviewError ? (
           <EarnAccountMarketsError
-            testID="earn-tiles-stable-retry"
-            onRetry={retryStableList}
+            testID="earn-tiles-loans-retry"
+            onRetry={retryLoanPreview}
           />
         ) : null}
-        {kind !== 'borrow' || !hasStableListError || offerLists.loans.length ? (
+        {kind !== 'borrow' ||
+        !hasLoanPreviewError ||
+        offerLists.loans.length ? (
           <OfferTile
             kind={kind}
             lists={offerLists}

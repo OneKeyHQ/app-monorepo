@@ -52,6 +52,8 @@ const mockContent = jest.fn<
   void,
   [IContentProps & { formScope?: IBorrowReserveFormScope }]
 >();
+let mockPageScrollProps: Record<string, unknown> | undefined;
+const mockFormTouch = jest.fn();
 let mockIsWide = false;
 let mockSheetsPhaseOn = false;
 let mockAccountLoading = false;
@@ -98,13 +100,25 @@ jest.mock('@onekeyhq/components', () => {
     YStack: Box,
     useMedia: () => ({ gtMd: false }),
     useIsWebHorizontalLayout: () => mockIsWide,
-    Page: Object.assign(Box, {
-      Header: (props: IHeaderProps) => {
-        mockHeader(props);
-        return null;
+    Page: Object.assign(
+      ({
+        children,
+        scrollProps,
+      }: {
+        children?: ReactNode;
+        scrollProps?: Record<string, unknown>;
+      }) => {
+        mockPageScrollProps = scrollProps;
+        return <div>{children}</div>;
       },
-      Body: Box,
-    }),
+      {
+        Header: (props: IHeaderProps) => {
+          mockHeader(props);
+          return null;
+        },
+        Body: Box,
+      },
+    ),
   };
 });
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
@@ -147,6 +161,11 @@ jest.mock('../../../Earn/EarnProviderMirror', () => ({
 // Phase 2 of the phone design (the loan sheets), as dev settings may turn it on
 jest.mock('../../../Earn/earnPhoneRollout', () => ({
   useEarnPhonePhase: (phase: string) => phase === 'sheets' && mockSheetsPhaseOn,
+}));
+jest.mock('../../../Staking/components/EarnFormFooter', () => ({
+  EarnFormPageTouchContext: jest
+    .requireActual<typeof import('react')>('react')
+    .createContext(undefined),
 }));
 jest.mock('../../../Staking/hooks/useEarnAccount', () => ({
   useEarnAccount: () => ({
@@ -194,11 +213,20 @@ jest.mock(
     const { useBorrowReserveFormScope } = jest.requireActual<
       typeof import('../../components/ManagePosition/reserveFormScope')
     >('../../components/ManagePosition/reserveFormScope');
-    const { useEffect } = jest.requireActual<typeof import('react')>('react');
+    const { useContext, useEffect } =
+      jest.requireActual<typeof import('react')>('react');
+    const { EarnFormPageTouchContext } = jest.requireMock<
+      typeof import('../../../Staking/components/EarnFormFooter')
+    >('../../../Staking/components/EarnFormFooter');
     return {
       ManagePositionContent: (props: IContentProps) => {
         const { onBorrowDone, onHeaderRightChange } = props;
         mockContent({ ...props, formScope: useBorrowReserveFormScope() });
+        // As the lending form does while its keys are up
+        const pageTouchTarget = useContext(EarnFormPageTouchContext);
+        useEffect(() => {
+          if (pageTouchTarget) pageTouchTarget.current = mockFormTouch;
+        }, [pageTouchTarget]);
         // As HeaderRight does, the form takes its controls back as it goes
         useEffect(
           () => () => onHeaderRightChange?.(null),
@@ -282,6 +310,16 @@ const renderHeaderSlot = (slot?: () => ReactNode) => render(<>{slot?.()}</>);
 // GLOBAL-15: Repay and Withdraw collateral end on their done views once the
 // wide window or phone sheets phase is active; Done goes back to where the
 // modal was opened
+// OK-69465: a touch anywhere on the scrolling page, the empty room under the
+// form included, goes to the form, to put its raised keys away
+it('hands every touch on the page to the form', () => {
+  render(<BorrowManagePosition />);
+  expect(mockPageScrollProps?.showsVerticalScrollIndicator).toBe(false);
+  const event = { nativeEvent: { timestamp: 1 } };
+  (mockPageScrollProps?.onTouchStart as (e: unknown) => void)(event);
+  expect(mockFormTouch).toHaveBeenCalledWith(event);
+});
+
 it('ends a repayment on the repay done view and leaves with Done', () => {
   mockSheetsPhaseOn = true;
   render(<BorrowManagePosition />);
