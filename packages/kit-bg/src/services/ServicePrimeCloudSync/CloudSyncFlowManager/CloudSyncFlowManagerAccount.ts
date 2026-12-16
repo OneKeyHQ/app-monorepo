@@ -42,6 +42,7 @@ import {
 import {
   advanceLocalAccountEditTime,
   rememberLocalAccountRecreation,
+  rememberPreparedAccountDeletion,
   rememberPublicAccountSnapshotWrite,
 } from '../publicAccountSnapshotWriteGuard';
 import { isEligibleSyncedQrWallet } from '../qrWalletSyncUtils';
@@ -509,35 +510,49 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
       }
     }
 
+    const syncItemKey = dataTimeScope
+      ? `${dataTimeScope}:${keyInfo.key}`
+      : keyInfo.key;
+    if (isHistoricalDelete) {
+      const validatedDeleteTime =
+        await this.backgroundApi.servicePrimeCloudSync.getCloudSyncDataTime({
+          syncItemKey,
+          existingDataTime: 0,
+          explicitHistoricalTime: dataTime,
+          allowHistoricalTime: true,
+        });
+      if (validatedDeleteTime !== dataTime) {
+        return undefined;
+      }
+      if (
+        !allowAdvanceOuterForUnrelatedDelete &&
+        existing?.dataTime &&
+        dataTime <= existing.dataTime
+      ) {
+        return undefined;
+      }
+    }
+
     const useMonotonicOuterTime =
       isHistoricalNonDelete || allowAdvanceOuterForUnrelatedDelete;
-    const finalDataTime =
-      preserveUndefinedDataTime && dataTime === undefined
-        ? undefined
-        : await this.backgroundApi.servicePrimeCloudSync.getCloudSyncDataTime({
-            syncItemKey: dataTimeScope
-              ? `${dataTimeScope}:${keyInfo.key}`
-              : keyInfo.key,
-            existingDataTime: Math.max(
-              existing?.dataTime ?? 0,
-              existingDataTime ?? 0,
-            ),
-            explicitHistoricalTime: useMonotonicOuterTime
-              ? undefined
-              : dataTime,
-            allowHistoricalTime: useMonotonicOuterTime
-              ? false
-              : allowHistoricalTime,
-          });
-    if (
-      isHistoricalDelete &&
-      !allowAdvanceOuterForUnrelatedDelete &&
-      ((existing?.dataTime &&
-        typeof finalDataTime === 'number' &&
-        finalDataTime <= existing.dataTime) ||
-        finalDataTime !== dataTime)
-    ) {
-      return undefined;
+    let finalDataTime: number | undefined;
+    if (preserveUndefinedDataTime && dataTime === undefined) {
+      finalDataTime = undefined;
+    } else if (isHistoricalDelete && !allowAdvanceOuterForUnrelatedDelete) {
+      finalDataTime = dataTime;
+    } else {
+      finalDataTime =
+        await this.backgroundApi.servicePrimeCloudSync.getCloudSyncDataTime({
+          syncItemKey,
+          existingDataTime: Math.max(
+            existing?.dataTime ?? 0,
+            existingDataTime ?? 0,
+          ),
+          explicitHistoricalTime: useMonotonicOuterTime ? undefined : dataTime,
+          allowHistoricalTime: useMonotonicOuterTime
+            ? false
+            : allowHistoricalTime,
+        });
     }
     let mutationTime: number;
     if (
@@ -595,7 +610,11 @@ export class CloudSyncFlowManagerAccount extends CloudSyncFlowManagerBase<
     if (built.data) {
       built.rawData = '';
     }
-    return rememberPublicAccountSnapshotWrite(built, existing);
+    const guarded = rememberPublicAccountSnapshotWrite(built, existing);
+    if (isDeleted && built.data) {
+      rememberPreparedAccountDeletion(guarded);
+    }
+    return guarded;
   }
 
   async buildWalletAccountsV4ItemForIndexedAccountMutation({

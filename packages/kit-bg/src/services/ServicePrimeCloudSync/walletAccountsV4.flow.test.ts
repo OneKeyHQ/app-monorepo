@@ -1,4 +1,5 @@
 import { EPrimeCloudSyncDataType } from '@onekeyhq/shared/src/consts/primeConsts';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import type { ICloudSyncCredential } from '@onekeyhq/shared/types/prime/primeCloudSyncTypes';
 import type { ICloudPublicAccountSnapshot } from '@onekeyhq/shared/types/prime/publicAccountSnapshot';
 
@@ -10,6 +11,8 @@ import {
   getPublicAccountSnapshotId,
   publicAccountSnapshotToAccount,
 } from './publicAccountSnapshot';
+import { isPreparedAccountDeletion } from './publicAccountSnapshotWriteGuard';
+import ServicePrimeCloudSync from './ServicePrimeCloudSync';
 import {
   buildWalletAccountsV4AccountKeyFromAccount,
   buildWalletAccountsV4Record,
@@ -599,5 +602,189 @@ describe('wallet-accounts-v4 integration', () => {
         ],
       ),
     ).toBe(true);
+    expect(isPreparedAccountDeletion(tombstoneItem!)).toBe(true);
+  });
+
+  it('rejects historical deletion when clock check adjusts time even with a newer sibling entry (#5)', async () => {
+    const wallet = makeWallet('hd-1');
+    const { account: acc0, snapshot: snap0 } = makeEvmAccount(
+      wallet.id,
+      0,
+      'Old Target',
+    );
+    const { snapshot: snap1 } = makeEvmAccount(wallet.id, 1, 'Newer Sibling');
+    const { accountKey: key0, entry: entry0 } = snapshotToWalletAccountsV4Entry(
+      snap0,
+      1000,
+    );
+    const { accountKey: key1, entry: entry1 } = snapshotToWalletAccountsV4Entry(
+      snap1,
+      5000,
+    );
+    const { keyInfo, rawDataJson } = buildWalletAccountsV4Record({
+      v: 4,
+      w: snap0.wallet,
+      a: { [key0]: entry0, [key1]: entry1 },
+    });
+    const storedV4 = await cloudSyncItemBuilder.buildSyncItemFromRawDataJson({
+      key: keyInfo.key,
+      rawDataJson,
+      syncCredential: TEST_CREDENTIAL,
+      dataTime: 5000,
+    });
+
+    const getCloudSyncDataTime = jest.fn(
+      async ({
+        explicitHistoricalTime,
+        allowHistoricalTime,
+      }: {
+        explicitHistoricalTime?: number;
+        allowHistoricalTime?: boolean;
+      }) => {
+        if (allowHistoricalTime && explicitHistoricalTime === 4000) {
+          // Simulate future-skew clamp adjusting the unchecked action time.
+          return 2500;
+        }
+        return explicitHistoricalTime ?? 6000;
+      },
+    );
+    const manager = new CloudSyncFlowManagerAccount({
+      backgroundApi: {
+        localDb: {
+          getWalletSafe: jest.fn(async () => wallet),
+          getAllAccounts: jest.fn(async () => ({ accounts: [acc0] })),
+          getAllIndexedAccounts: jest.fn(async () => ({ indexedAccounts: [] })),
+          getSyncItemSafe: jest.fn(async ({ id }: { id: string }) =>
+            id === keyInfo.key ? storedV4 : undefined,
+          ),
+        },
+        servicePrimeCloudSync: { getCloudSyncDataTime },
+      } as any,
+    });
+
+    const rejected = await manager.buildSyncItem({
+      target: {
+        targetId: acc0.id,
+        dataType: EPrimeCloudSyncDataType.Account,
+        account: acc0,
+        wallet,
+      },
+      isDeleted: true,
+      syncCredential: TEST_CREDENTIAL,
+      dataTime: 4000,
+      allowHistoricalTime: true,
+    });
+    expect(rejected).toBeUndefined();
+
+    // When historical clock check accepts the time, outer timestamp advances monotonically.
+    const accepted = await manager.buildSyncItem({
+      target: {
+        targetId: acc0.id,
+        dataType: EPrimeCloudSyncDataType.Account,
+        account: acc0,
+        wallet,
+      },
+      isDeleted: true,
+      syncCredential: TEST_CREDENTIAL,
+      dataTime: 3000,
+      allowHistoricalTime: true,
+    });
+    expect(accepted).toBeDefined();
+    expect(accepted!.dataTime).toBe(6000);
+    expect(isPreparedAccountDeletion(accepted!)).toBe(true);
+  });
+
+  it('withholds v4 items while preserving non-v4 items when pre-upload check fails (#6)', async () => {
+    const wallet = makeWallet('hd-1');
+    const { snapshot } = makeEvmAccount(wallet.id, 0, 'EVM #1');
+    const { accountKey, entry } = snapshotToWalletAccountsV4Entry(
+      snapshot,
+      2000,
+    );
+    const { keyInfo, rawDataJson } = buildWalletAccountsV4Record({
+      v: 4,
+      w: snapshot.wallet,
+      a: { [accountKey]: entry },
+    });
+    const v4Item = await cloudSyncItemBuilder.buildSyncItemFromRawDataJson({
+      key: keyInfo.key,
+      rawDataJson,
+      syncCredential: TEST_CREDENTIAL,
+      dataTime: 2000,
+    });
+    const nonV4Item = {
+      id: 'bookmark-1',
+      dataType: EPrimeCloudSyncDataType.BrowserBookmark,
+      data: 'cipher',
+      dataTime: 2000,
+    } as IDBCloudSyncItem;
+
+    const fakeService = {
+      checkServerStatusWithRequestOptions: jest.fn(async () => {
+        throw new OneKeyLocalError('timeout');
+      }),
+    };
+    const result =
+      await ServicePrimeCloudSync.prototype.mergeWalletAccountsV4BeforeUpload.call(
+        fakeService,
+        {
+          items: [v4Item, nonV4Item],
+          syncCredential: TEST_CREDENTIAL,
+        },
+      );
+    expect(result).toEqual([nonV4Item]);
+  });
+
+  it('does not block legacy cleanup when an ineligible hardware wallet is present (#8, #20)', async () => {
+    const ineligibleHwWallet = {
+      id: 'hw-unsupported',
+      name: 'Legacy HW',
+      type: 'hw',
+      xfp: TEST_XFP,
+      associatedDevice: 'dev-old',
+    } as unknown as IDBWallet;
+    const cleanupSpy = jest.fn(async () => undefined);
+    const fakeService = {
+      backgroundApi: {
+        localDb: {
+          getAllWallets: jest.fn(async () => ({
+            wallets: [ineligibleHwWallet],
+          })),
+          getAllAccounts: jest.fn(async () => ({ accounts: [] })),
+          getAllDevices: jest.fn(async () => ({
+            devices: [{ id: 'dev-old', featuresInfo: {} }],
+          })),
+          getAllIndexedAccounts: jest.fn(async () => ({ indexedAccounts: [] })),
+        },
+      },
+      getAllLocalSyncItems: jest.fn(async () => ({ items: [] })),
+      syncManagers: {
+        account: {
+          isEligibleWalletForV4Sync: jest.fn(async () => false),
+          buildWalletAccountsV4SyncItemForWallet: jest.fn(
+            async () => undefined,
+          ),
+        },
+      },
+      writeCloudSyncPoolInBatches: jest.fn(async () => undefined),
+      cleanupLegacyScatteredLocalPoolItems: cleanupSpy,
+    };
+
+    await (
+      ServicePrimeCloudSync.prototype as unknown as {
+        backfillHardwareAccountSnapshots: (params: {
+          syncCredential: ICloudSyncCredential;
+          isCurrent: () => boolean;
+        }) => Promise<void>;
+      }
+    ).backfillHardwareAccountSnapshots.call(fakeService, {
+      syncCredential: TEST_CREDENTIAL,
+      isCurrent: () => true,
+    });
+
+    expect(
+      fakeService.syncManagers.account.buildWalletAccountsV4SyncItemForWallet,
+    ).not.toHaveBeenCalled();
+    expect(cleanupSpy).toHaveBeenCalledTimes(1);
   });
 });

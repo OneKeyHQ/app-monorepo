@@ -1604,6 +1604,12 @@ export async function runReconciliationObsoletedUpload({
             isCurrent,
           })
         : outgoing;
+    const mergeWithheld = outgoing.length - finalOutgoing.length;
+    if (mergeWithheld > 0) {
+      skipped += mergeWithheld;
+      onWithheld();
+      if (!finalOutgoing.length) return undefined;
+    }
     try {
       return await upload({
         localItems: finalOutgoing,

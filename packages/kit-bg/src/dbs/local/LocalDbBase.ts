@@ -14528,6 +14528,7 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     indexedAccounts: IDBIndexedAccount[],
     prepareCloud: boolean,
     isCurrent: () => boolean = () => true,
+    onPrepared?: (item: IDBCloudSyncItem) => void,
   ): Promise<{
     items: IDBCloudSyncItem[];
     syncCredential: ICloudSyncCredential | undefined;
@@ -14562,6 +14563,7 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
         });
         if (item) {
           items.push(item);
+          onPrepared?.(item);
         }
       } catch (error) {
         // Best-effort tombstone preparation.
@@ -14583,10 +14585,16 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     if (!prepareCloud) return [];
     let isCurrent = true;
     let timeout: ReturnType<typeof setTimeout> | undefined;
+    const completed: IDBCloudSyncItem[] = [];
+    const onPrepared = (item: IDBCloudSyncItem) => {
+      if (isPreparedAccountDeletion(item)) {
+        completed.push(item);
+      }
+    };
     const elapsed = new Promise<IDBCloudSyncItem[]>((resolve) => {
       timeout = setTimeout(() => {
         isCurrent = false;
-        resolve([]);
+        resolve(uniqBy(completed, (item) => item.id));
       }, CLOUD_ACCOUNT_DELETE_PREPARATION_BUDGET_MS);
     });
     const work = async (): Promise<IDBCloudSyncItem[]> => {
@@ -14602,6 +14610,7 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
           () => isCurrent,
           undefined,
           undefined,
+          onPrepared,
         );
       if (!isCurrent) return [];
       const {
@@ -14611,6 +14620,7 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
         indexedAccounts,
         prepareCloud,
         () => isCurrent,
+        onPrepared,
       );
       if (!isCurrent) return [];
       const merged = await this.coalesceV4SyncItems(

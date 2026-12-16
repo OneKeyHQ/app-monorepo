@@ -4334,9 +4334,18 @@ class ServicePrimeCloudSync extends ServiceBase {
         else accountsByWalletId.set(walletId, [acc]);
       }
 
+      const byDevice = new Map(devices.map((d) => [d.id, d]));
       for (const wallet of walletsMissingV4) {
         if (!isCurrent()) return;
         const keyInfo = getWalletAccountsV4KeyInfoForWallet(wallet);
+        if (
+          !(await this.syncManagers.account.isEligibleWalletForV4Sync(
+            wallet,
+            byDevice,
+          ))
+        ) {
+          continue;
+        }
         const v4Item =
           await this.syncManagers.account.buildWalletAccountsV4SyncItemForWallet(
             {
@@ -4650,6 +4659,7 @@ class ServicePrimeCloudSync extends ServiceBase {
     if (!v4Candidates.length) return items;
     if (isCurrent && !isCurrent()) return items;
 
+    const v4CandidateIds = new Set(v4Candidates.map((item) => item.id));
     const spaceId = cloudSyncItemBuilder.getPwdHash(syncCredential);
     let remoteStatus: ICloudSyncCheckServerStatusResult | undefined;
     try {
@@ -4668,9 +4678,11 @@ class ServicePrimeCloudSync extends ServiceBase {
         candidateCount: v4Candidates.length,
         error: extractSafeCloudSyncErrorInfo(error),
       });
-      return items;
+      return items.filter((item) => !v4CandidateIds.has(item.id));
     }
-    if (!remoteStatus || (isCurrent && !isCurrent())) return items;
+    if (!remoteStatus || (isCurrent && !isCurrent())) {
+      return items.filter((item) => !v4CandidateIds.has(item.id));
+    }
 
     const remoteByKey = new Map<string, ICloudSyncServerItem>();
     for (const wire of [...remoteStatus.diff, ...remoteStatus.updated]) {

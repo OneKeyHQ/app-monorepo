@@ -210,7 +210,6 @@ export async function runIncrementalCloudSync({
             signal,
             isCurrent,
           });
-      heldOutgoing = filteredOutgoing.length < eligibleItemsToUpload.length;
       const outgoing =
         filteredOutgoing.length && service.mergeWalletAccountsV4BeforeUpload
           ? await service.mergeWalletAccountsV4BeforeUpload({
@@ -220,6 +219,7 @@ export async function runIncrementalCloudSync({
               isCurrent,
             })
           : filteredOutgoing;
+      heldOutgoing = outgoing.length < eligibleItemsToUpload.length;
       const upload =
         outgoing.length || outgoing.length === itemsToUpload.length
           ? await uploadItemsWithRequestOptions(
