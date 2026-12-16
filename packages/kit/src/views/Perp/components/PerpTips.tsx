@@ -3,6 +3,7 @@ import { useMemo } from 'react';
 import { useIntl } from 'react-intl';
 
 import { Notice, YStack } from '@onekeyhq/components';
+import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
 import { usePerpsCommonConfigPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
@@ -16,6 +17,7 @@ import useParseQRCodeLazy from '../../ScanQrCode/hooks/useParseQRCodeLazy';
 
 export function PerpTips() {
   const intl = useIntl();
+  const themeVariant = useThemeVariant();
   const [{ perpConfigCommon }, setPerpsCommonConfigPersistAtom] =
     usePerpsCommonConfigPersistAtom();
   const parseQRCode = useParseQRCodeLazy();
@@ -86,6 +88,7 @@ export function PerpTips() {
       <Notice
         type="info"
         fullBleed
+        subdued={themeVariant === 'light'}
         title={perpConfigCommon?.perpBannerConfig?.title}
         description={perpConfigCommon?.perpBannerConfig?.description}
         action={action}
