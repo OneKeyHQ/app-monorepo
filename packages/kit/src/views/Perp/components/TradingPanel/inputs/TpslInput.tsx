@@ -597,14 +597,15 @@ export const TpslInput = memo(
           <XStack
             justifyContent="flex-start"
             alignItems="baseline"
-            gap="$2"
+            flexWrap="wrap"
+            columnGap="$2"
             minHeight={ifOnDialog ? feedbackMinHeight : undefined}
             pr="$0.5"
           >
             {!tpError ? (
               <SizableText
                 size={feedbackTextSize}
-                flexShrink={tpLossHint ? 0 : 1}
+                flexShrink={1}
                 color={
                   expectedProfit && !expectedProfit.startsWith('-')
                     ? '$green11'
