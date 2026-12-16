@@ -3,14 +3,17 @@ import type { ComponentProps, ReactNode } from 'react';
 
 import { fireEvent, render, screen } from '@testing-library/react';
 
+import type { IEarnCatalogItem } from '@onekeyhq/shared/types/earn/desktopCatalog';
 import { EStakeProtocolGroupEnum } from '@onekeyhq/shared/types/staking';
 
+import { projectCatalog } from './desktopCatalog';
 import { EarnDesktopTiles } from './EarnDesktopTiles';
 
 import type { IEarnDesktopOfferRow } from './earnDesktopHome.utils';
 import type { IEarnGuideHome } from './useEarnGuideHome';
 
 const mockPushDeposit = jest.fn();
+const mockIsProtocolsEnabled = jest.fn();
 const mockWarm = jest.fn();
 const mockNavigation = { push: jest.fn() };
 const mockTokenOffers = [{ key: 'every-network-offer' }];
@@ -106,17 +109,20 @@ jest.mock('../../earnUtils', () => ({
   },
 }));
 jest.mock('../../hooks/useEarnAllProtocols', () => ({
-  useEarnAllProtocols: () => ({
-    providers: [
-      {
-        tokens: [
-          { symbol: 'USDC', item: mockActiveItem },
-          { symbol: 'USDC', item: mockWithdrawOnlyItem },
-        ],
-      },
-    ],
-    isSettled: true,
-  }),
+  useEarnAllProtocols: ({ enabled }: { enabled: boolean }) => {
+    mockIsProtocolsEnabled(enabled);
+    return {
+      providers: [
+        {
+          tokens: [
+            { symbol: 'USDC', item: mockActiveItem },
+            { symbol: 'USDC', item: mockWithdrawOnlyItem },
+          ],
+        },
+      ],
+      isSettled: enabled,
+    };
+  },
 }));
 jest.mock('../../pages/EarnRouter/useWarmOffersDeposit', () => ({
   useWarmOffersDeposit: () => mockWarm,
@@ -125,15 +131,23 @@ jest.mock('./EarnAccountMarketsError', () => ({
   EarnAccountMarketsError: () => null,
 }));
 jest.mock('./EarnDesktopBorrowTab', () => ({
-  EarnDesktopLoanNetApy: () => null,
-  EarnDesktopLoanPairIcons: () => null,
   useEarnDesktopLoanPairs: () => ({
     pairs: [],
     isStableListIn: true,
     hasStableListError: false,
     retryStableList: jest.fn(),
   }),
+  EarnDesktopLoanNetApy: () => null,
+  EarnDesktopLoanPairIcons: () => null,
   warmEarnLoanRouter: jest.fn(),
+}));
+jest.mock('./useEarnLoanDirectory', () => ({
+  useEarnLoanPreview: () => ({
+    loans: [],
+    isLoading: false,
+    hasError: false,
+    retry: jest.fn(),
+  }),
 }));
 jest.mock('./EarnDesktopHoldCard', () => ({
   EarnDesktopHoldCard: ({ rows }: { rows: unknown[] }) => (
@@ -176,10 +190,10 @@ const usdcOnBase = {
 
 const props: ComponentProps<typeof EarnDesktopTiles> = {
   holdRows: [],
-  hasPositions: false,
-  isLoading: false,
   markets: [],
   isMarketsLoaded: true,
+  hasPositions: false,
+  isLoading: false,
   trendingAssets: [],
   fixedRateAssets: [],
   isTrendingLoading: false,
@@ -200,8 +214,100 @@ const offerRow = () => screen.getByTestId('earn-desktop-offer-evm--8453-USDC');
 beforeEach(() => {
   mockOfferRows = [usdcOnBase];
   mockPushDeposit.mockClear();
+  mockIsProtocolsEnabled.mockClear();
   mockWarm.mockClear();
   mockCollectTokenOffers.mockClear();
+});
+
+it('uses only actionable directory offers, preserving the best offer on each network and product type without prefetching legacy data', () => {
+  const offer: IEarnCatalogItem['offers'][number] = {
+    kind: 'protocol',
+    offerId: 'base-first',
+    provider: 'spark',
+    symbol: 'USDC',
+    networkId: 'evm--8453',
+    logoURI: 'spark.png',
+    token: { address: '0xABCD', decimals: 6 },
+    tvlFiatValue: '12.5',
+    rate: { value: '4.1', kind: 'apy' },
+    withdrawal: [],
+    actionType: 'deposit',
+    actions: ['deposit'],
+  };
+  const item: IEarnCatalogItem = {
+    assetId: 'usdc',
+    category: 'stable',
+    symbol: 'USDC',
+    logoURI: 'coin.png',
+    productType: 'flexible',
+    rateRange: null,
+    tvlFiatValue: '15',
+    offers: [
+      offer,
+      {
+        ...offer,
+        offerId: 'base-second',
+        rate: { value: '4.100000000000000001', kind: 'apr' },
+      },
+      {
+        ...offer,
+        offerId: 'base-disabled',
+        actions: ['withdrawOnly'],
+        actionType: undefined,
+        rate: { value: '15', kind: 'apy' },
+      },
+    ],
+  };
+  const catalogRows = [
+    projectCatalog(item, new Map(), 'usd'),
+    projectCatalog(
+      {
+        ...item,
+        productType: 'fixed',
+        offers: [
+          {
+            ...offer,
+            offerId: 'fixed',
+            networkId: 'evm--1',
+            actionType: 'buy',
+          },
+        ],
+      },
+      new Map(),
+      'usd',
+    ),
+  ];
+  const view = render(
+    <EarnDesktopTiles {...props} catalogRows={catalogRows} />,
+  );
+  expect(mockIsProtocolsEnabled).toHaveBeenLastCalledWith(false);
+  fireEvent.mouseEnter(offerRow());
+  expect(mockCollectTokenOffers).not.toHaveBeenCalled();
+  expect(mockWarm).not.toHaveBeenCalled();
+  fireEvent.click(offerRow());
+  expect(mockPushDeposit).toHaveBeenLastCalledWith(mockNavigation, {
+    symbol: 'USDC',
+    logoURI: 'coin.png',
+    networkId: 'evm--8453',
+    assetId: 'usdc',
+    offerKey: 'base-second',
+    depositRoute: JSON.stringify([
+      'protocol',
+      'evm--8453',
+      'usdc',
+      'spark',
+      '',
+    ]),
+    allNetworks: true,
+  });
+  fireEvent.click(screen.getByTestId('earn-desktop-offer-evm--1-USDC'));
+  expect(mockPushDeposit).toHaveBeenLastCalledWith(
+    mockNavigation,
+    expect.objectContaining({ networkId: 'evm--1', offerKey: 'fixed' }),
+  );
+  view.rerender(<EarnDesktopTiles {...props} catalogRows={[]} />);
+  expect(screen.queryByTestId('earn-desktop-offer-evm--8453-USDC')).toBeNull();
+  expect(screen.queryByTestId('earn-desktop-offer-evm--1-USDC')).toBeNull();
 });
 
 it('opens an offer row on every network, at the offer it shows (EARN-10)', () => {

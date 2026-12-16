@@ -6,11 +6,13 @@ import { useCommittedEarnScopeGuard } from '@onekeyhq/kit/src/views/Staking/hook
 import type { IStakeProtocolListItem } from '@onekeyhq/shared/types/staking';
 
 export function useTokenOfferProtocols({
+  enabled = true,
   scopeKey,
   accountId,
   networkId,
   symbol,
 }: {
+  enabled?: boolean;
   scopeKey: string;
   accountId?: string;
   networkId?: string;
@@ -27,6 +29,7 @@ export function useTokenOfferProtocols({
   >(undefined);
   const { result, isLoading, run } = usePromiseResult(
     async () => {
+      if (!enabled) return undefined;
       try {
         const protocols =
           await backgroundApiProxy.serviceStaking.getProtocolList({
@@ -51,7 +54,7 @@ export function useTokenOfferProtocols({
         };
       }
     },
-    [scope, accountId, networkId, symbol],
+    [enabled, scope, accountId, networkId, symbol],
     { watchLoading: true, resumeOnEffectReconnect: true },
   );
   useLayoutEffect(() => {
@@ -63,12 +66,12 @@ export function useTokenOfferProtocols({
       };
     }
   }, [result, scope]);
-  const current = result?.scope === scope ? result : undefined;
+  const current = enabled && result?.scope === scope ? result : undefined;
   return {
     protocols: current?.protocols,
     hasError: Boolean(current?.failed),
     fetchedAt: current?.fetchedAt ?? 0,
-    isLoading: !current || Boolean(isLoading),
+    isLoading: enabled && (!current || Boolean(isLoading)),
     run,
   };
 }

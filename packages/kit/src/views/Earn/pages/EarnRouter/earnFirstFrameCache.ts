@@ -88,6 +88,15 @@ export const buildOffersFirstFrameKey = ({
 }) =>
   `offers:${accountId ?? ''}:${allNetworks ? '*' : networkId}:${symbol.toLowerCase()}`;
 
+// Keep account-specific candidates out of the mobile and single-network cache.
+export function catalogFrameKey(
+  scope: string,
+  symbol: string,
+  offerKey: string,
+) {
+  return JSON.stringify(['catalog', scope, symbol.toLowerCase(), offerKey]);
+}
+
 export const buildManagePageFirstFrameKey = (requestKey: string) =>
   `manage:${requestKey}`;
 

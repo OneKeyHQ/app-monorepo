@@ -40,6 +40,7 @@ import type {
 } from '@onekeyhq/shared/types/staking';
 
 import { DiscoveryBrowserProviderMirror } from '../../../Discovery/components/DiscoveryBrowserProviderMirror';
+import { getDepositRoute } from '../../../Earn/components/desktopHome/desktopCatalog';
 import { EarnAccountMarketsError } from '../../../Earn/components/desktopHome/EarnAccountMarketsError';
 import { getEarnDoneReturn } from '../../../Earn/components/desktopHome/earnGuide.utils';
 import {
@@ -61,7 +62,13 @@ import {
 import { useEarnSelectorRevision } from '../../../Earn/hooks/useEarnSelectorRevision';
 import { EarnAssetPickTrigger } from '../../../Earn/pages/EarnAssetSelect/EarnAssetPickTrigger';
 import { useDeferredAssetSelect } from '../../../Earn/pages/EarnAssetSelect/useDeferredAssetSelect';
+import { holdingMenuTokens } from '../../../Earn/pages/EarnRouter/earnCatalogAssets';
 import { EarnDepositDone } from '../../../Earn/pages/EarnRouter/EarnDepositDone';
+import {
+  catalogFrameKey,
+  readFirstFrame,
+} from '../../../Earn/pages/EarnRouter/earnFirstFrameCache';
+import { EarnOfferPreviewProvider } from '../../../Earn/pages/EarnRouter/EarnOfferPreview';
 import {
   EarnOfferRow,
   EarnOffersDeposit,
@@ -86,6 +93,7 @@ import {
   matchesOfferAssetPick,
   useEarnNetworkAssets,
 } from '../../../Earn/pages/EarnRouter/useEarnNetworkAssets';
+import { earnPortfolioAccountScope } from '../../../Earn/utils/portfolioAccountScope';
 import { EarnFormLeavingContext } from '../../components/EarnFooterFade';
 import { EarnFormActionPlacementContext } from '../../components/EarnFormFooter';
 import { EarnOutcomeCarryContext } from '../../components/UniversalStake/EarnFormSummary';
@@ -113,6 +121,7 @@ import { useWithdrawContinuation } from './useWithdrawContinuation';
 
 import type { IHeaderRightViewProps } from './components/HeaderRight';
 import type { IWithdrawSuccessInfo } from './components/WithdrawSection';
+import type { IEarnDesktopHoldOffer } from '../../../Earn/components/desktopHome/earnDesktopHome.utils';
 import type { IEarnDepositDoneInfo } from '../../../Earn/pages/EarnRouter/EarnDepositDone';
 import type { IEarnOutcome } from '../../components/UniversalStake/EarnFormSummary';
 
@@ -297,6 +306,7 @@ const ManagePositionPage = () => {
   const [offersEntry, setOffersEntry] = useState<
     | {
         offerKey?: string;
+        depositRoute?: string;
         amount?: string;
         offerOnly?: boolean;
         wide?: boolean;
@@ -556,6 +566,7 @@ const ManagePositionPage = () => {
         | ETabEarnRoutes.EarnProtocolDetails,
       left: {
         offerKey: string;
+        depositRoute?: string;
         networkId: string;
         amount?: string;
         payKey?: string;
@@ -597,6 +608,7 @@ const ManagePositionPage = () => {
             earnOffers: {
               ...routeOffers,
               offerKey: left.offerKey,
+              depositRoute: left.depositRoute,
               amount: left.amount,
               payKey: left.payKey,
               draftOwner:
@@ -643,8 +655,19 @@ const ManagePositionPage = () => {
       onUnavailable: () => navigation.popStack(),
       onAbortGrow: () => setIsFormLeaving(false),
       onContinue: (receipt) => {
+        if (receipt.offer.catalogAsset) {
+          setAssetPick({
+            kind: 'token',
+            symbol,
+            assetId: receipt.offer.catalogAsset.assetId,
+            networkId: selectedProtocol.networkId,
+          });
+        }
         setOffersEntry({
           offerKey: receipt.offer.key,
+          depositRoute: isEarnDesktopDesignPlatform()
+            ? getDepositRoute(receipt.offer, symbol)
+            : undefined,
           amount: receipt.amount,
           tokenImageUri: receipt.tokenImageUri,
         });
@@ -836,12 +859,14 @@ const ManagePositionPage = () => {
     [navigation],
   );
 
+  const loadSwitchProtocols =
+    enableProtocolSwitch && !(isEarnDesktopDesign && offersEntry);
   const { result: protocols, isLoading: isProtocolListLoading } =
     usePromiseResult(
       async () => {
         // Protocol switching is symbol-based and can still work for HD/HW
         // accounts where only indexedAccountId is available.
-        if (!enableProtocolSwitch) {
+        if (!loadSwitchProtocols) {
           return [];
         }
 
@@ -851,7 +876,7 @@ const ManagePositionPage = () => {
           indexedAccountId,
         });
       },
-      [accountId, enableProtocolSwitch, indexedAccountId, symbol],
+      [accountId, loadSwitchProtocols, indexedAccountId, symbol],
       {
         initResult: [],
         watchLoading: true,
@@ -906,6 +931,29 @@ const ManagePositionPage = () => {
     selectedProtocol,
   ]);
 
+  const frameOwner = earnPortfolioAccountScope({
+    account: activeAccount.account,
+    indexedAccountId: activeAccount.indexedAccount?.id,
+  });
+  const menuTokens = useMemo(() => {
+    const { tokens, catalogAccountNetworks } = networkAssets;
+    const offerKey = offersEntry?.offerKey;
+    if (!isEarnDesktopDesign || !catalogAccountNetworks || !offerKey)
+      return tokens;
+    return holdingMenuTokens(
+      tokens,
+      readFirstFrame<IEarnDesktopHoldOffer[]>(
+        catalogFrameKey(frameOwner, symbol, offerKey),
+      ),
+      catalogAccountNetworks,
+    );
+  }, [
+    frameOwner,
+    isEarnDesktopDesign,
+    networkAssets,
+    offersEntry?.offerKey,
+    symbol,
+  ]);
   const renderPick = useCallback(
     (
       variant: 'pill' | 'header' | 'headerNetwork',
@@ -918,7 +966,9 @@ const ManagePositionPage = () => {
           lead={lead}
           isLeading={isLeading}
           pick={assetPick}
-          tokens={networkAssets.tokens}
+          tokens={
+            variant === 'headerNetwork' ? menuTokens : networkAssets.tokens
+          }
           networks={networkAssets.networks}
           purpose="earn"
           fallbackLogoURI={offersEntry.tokenImageUri ?? tokenImageUri}
@@ -932,7 +982,12 @@ const ManagePositionPage = () => {
               assetPick.kind === 'token' &&
                 assetPick.contractAddress &&
                 networkId !== assetPick.networkId
-                ? { kind: 'token', symbol: assetPick.symbol, networkId }
+                ? {
+                    kind: 'token',
+                    symbol: assetPick.symbol,
+                    assetId: assetPick.assetId,
+                    networkId,
+                  }
                 : { ...assetPick, networkId },
             )
           }
@@ -947,6 +1002,7 @@ const ManagePositionPage = () => {
       handlePickAsset,
       isRouter,
       networkAssets.networks,
+      menuTokens,
       networkAssets.tokens,
       offersEntry,
       pickNetwork?.logoURI,
@@ -987,6 +1043,7 @@ const ManagePositionPage = () => {
         networkId={selectedProtocol.networkId}
         logoURI={offersEntry.tokenImageUri ?? tokenImageUri}
         offerKey={offersEntry.offerKey}
+        depositRoute={offersEntry.depositRoute}
         vaultPageOfferKey={
           offersEntry.fromVaultPage ? offersEntry.offerKey : undefined
         }
@@ -1011,6 +1068,7 @@ const ManagePositionPage = () => {
         utm={utm}
       />
     );
+    body = <EarnOfferPreviewProvider>{body}</EarnOfferPreviewProvider>;
   } else if (withdrawn) {
     body = (
       <EarnWithdrawDone
