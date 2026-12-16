@@ -178,7 +178,7 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: node_modules/.cache/tla
-          key: tla2tools-${{ runner.os }}-v1.8.0
+          key: tla2tools-${{ runner.os }}-${{ hashFiles('packages/shared/src/appUpdate/formal/verify-tla.sh') }}
 
       - name: Verify app-update TLA+ formal model
         if: steps.lint-scope.outputs.run_app_update_formal == 'true'

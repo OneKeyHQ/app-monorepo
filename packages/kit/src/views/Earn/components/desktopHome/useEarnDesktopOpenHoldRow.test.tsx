@@ -42,6 +42,11 @@ jest.mock('../../hooks/useEarnSelectorRevision', () => ({
     isCurrent: () => mockSelectorCurrent,
   }),
 }));
+jest.mock('./useDesktopCatalog', () => ({}));
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({}));
+jest.mock('../../pages/EarnRouter/useWarmOffersDeposit', () => ({
+  useWarmOffersDeposit: () => jest.fn(),
+}));
 jest.mock('./useEarnDesktopHomeData', () => ({}));
 jest.mock('./useEarnDesktopHoldRows', () => ({}));
 

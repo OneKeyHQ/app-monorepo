@@ -9,6 +9,7 @@ import type { ReactNode } from 'react';
 
 import { OverlayView } from '@onekeyfe/react-native-native-overlay';
 import { BackHandler, StyleSheet, View } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
   Easing,
   makeMutable,
@@ -46,6 +47,18 @@ const EASE = Easing.bezier(0.32, 0.72, 0, 1);
 // itself while no keyboard is up
 const WINDOW_BOTTOM_INSET = initialWindowMetrics?.insets.bottom ?? 0;
 const FILL = { flex: 1 } as const;
+// Android mounts the overlay outside the app's root view, where no gesture handler root reaches: the keys' tap
+// gestures (react-native-gesture-handler) then never fire, so the panel brings its own root there (as the native
+// Dialog does). Sized to the panel, so it takes no touches beside it.
+const GESTURE_ROOT_FIT_STYLE = { flexGrow: 0, flexShrink: 1 } as const;
+function KeypadGestureRoot({ children }: { children: ReactNode }) {
+  if (!platformEnv.isNativeAndroid) return children;
+  return (
+    <GestureHandlerRootView style={GESTURE_ROOT_FIT_STYLE}>
+      {children}
+    </GestureHandlerRootView>
+  );
+}
 
 // The keys' slide and the footer's lift, on one curve
 function createKeypadMotion() {
@@ -117,20 +130,22 @@ function BulkSendAmountKeypadPanel({
           }}
           style={[styles.panel, panelStyle]}
         >
-          <YStack bg="$bgApp" px="$5" pt="$2" pb={WINDOW_BOTTOM_INSET}>
-            <AmountKeypad
-              // Fresh keys for each focus session: a key turned away from the amount before can't linger in the keys'
-              // own amount that hasn't been shown back yet
-              key={session}
-              testID={BulkSendTestIDs.amountKeypad}
-              value={value}
-              onChange={onChange}
-              maxDecimals={field?.maxDecimals ?? maxDecimals}
-              accessibilityAnnouncement={
-                tokenSymbol ? `${value || '0'} ${tokenSymbol}` : value || '0'
-              }
-            />
-          </YStack>
+          <KeypadGestureRoot>
+            <YStack bg="$bgApp" px="$5" pt="$2" pb={WINDOW_BOTTOM_INSET}>
+              <AmountKeypad
+                // Fresh keys for each focus session: a key turned away from the amount before can't linger in the keys'
+                // own amount that hasn't been shown back yet
+                key={session}
+                testID={BulkSendTestIDs.amountKeypad}
+                value={value}
+                onChange={onChange}
+                maxDecimals={field?.maxDecimals ?? maxDecimals}
+                accessibilityAnnouncement={
+                  tokenSymbol ? `${value || '0'} ${tokenSymbol}` : value || '0'
+                }
+              />
+            </YStack>
+          </KeypadGestureRoot>
         </Animated.View>
       </View>
     </OverlayView>

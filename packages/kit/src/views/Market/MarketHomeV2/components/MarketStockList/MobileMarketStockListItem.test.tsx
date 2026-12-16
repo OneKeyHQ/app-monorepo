@@ -46,7 +46,9 @@ jest.mock('../../../components/PerpsBadges', () => ({
 }));
 
 jest.mock('../PriceChangeBadge', () => ({
-  PriceChangeBadge: () => null,
+  PriceChangeBadge: ({ change }: { change: number | string }) => (
+    <span data-testid="stock-change">{String(change)}</span>
+  ),
 }));
 
 const stock: IMarketStockPublicItem = {
@@ -135,8 +137,8 @@ describe('MobileMarketStockListItem', () => {
     expect(screen.getAllByText('--')).toHaveLength(2);
   });
 
-  it('keeps the ticker and shows volume once in three-column mode', () => {
-    render(
+  it('keeps the ticker, shows volume once, and places change last in three-column mode', () => {
+    const { container } = render(
       <MobileMarketStockListItem
         item={stock}
         onPress={jest.fn()}
@@ -145,5 +147,15 @@ describe('MobileMarketStockListItem', () => {
     );
     expect(screen.getByTestId('stock-ticker').textContent).toBe('NVDA');
     expect(screen.getAllByTestId('stock-volume')).toHaveLength(1);
+
+    const rowColumns = Array.from(
+      container.firstElementChild?.children ?? [],
+    ).map((child) => child.textContent);
+    expect(rowColumns).toEqual([
+      'NVIDIANVDA',
+      '210.96',
+      '38000000000',
+      '-3.36',
+    ]);
   });
 });

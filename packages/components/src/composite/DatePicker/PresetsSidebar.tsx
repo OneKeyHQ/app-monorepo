@@ -15,6 +15,24 @@ function isSameDay(a: Date | null, b: Date | null): boolean {
   );
 }
 
+// The preset the value matches. A value with no start matches an open-ended
+// preset (such as "All time") that has no start either.
+export function getActivePresetIndex(
+  presets: IDateRangePreset[],
+  value: IDateRange | undefined,
+): number {
+  if (!value?.start) {
+    return presets.findIndex((preset) => !preset.getRange().start);
+  }
+  if (!value.end) return -1;
+  return presets.findIndex((preset) => {
+    const range = preset.getRange();
+    return (
+      isSameDay(range.start, value.start) && isSameDay(range.end, value.end)
+    );
+  });
+}
+
 export const PRESETS_SIDEBAR_WIDTH = 156;
 
 // Menu-item styling shared with the app's sidebars: one text style for every
@@ -93,15 +111,10 @@ export const PresetsSidebar = memo(
     value?: IDateRange;
     onSelect: (range: IDateRange) => void;
   }) => {
-    const activeIndex = useMemo(() => {
-      if (!value?.start || !value?.end) return -1;
-      return presets.findIndex((preset) => {
-        const range = preset.getRange();
-        return (
-          isSameDay(range.start, value.start) && isSameDay(range.end, value.end)
-        );
-      });
-    }, [presets, value]);
+    const activeIndex = useMemo(
+      () => getActivePresetIndex(presets, value),
+      [presets, value],
+    );
 
     const handlePress = useCallback(
       (preset: IDateRangePreset) => {

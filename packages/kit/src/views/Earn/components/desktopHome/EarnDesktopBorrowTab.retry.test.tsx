@@ -17,6 +17,14 @@ import type { IEarnDesktopLoanPair } from './earnDesktopHome.utils';
 // Off native, the tab's wide layout and the desktop design both start at
 // 768 px
 let mockIsWide = true;
+let mockDirectory = false;
+const mockGetLoanPairs = jest.fn();
+jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
+  serviceStaking: {
+    getBorrowLoanPairs: (...params: unknown[]): unknown =>
+      mockGetLoanPairs(...params),
+  },
+}));
 
 jest.mock('@onekeyhq/components', () => {
   const Box = ({
@@ -109,10 +117,13 @@ jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
 jest.mock('react-native-reanimated', () => ({ useReducedMotion: () => true }));
-jest.mock('@onekeyhq/shared/src/platformEnv', () => ({ isNative: false }));
+jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
+  isNative: false,
+  isDesktop: true,
+}));
 jest.mock('../../hooks/useEarnLayout', () => ({
   isEarnDesktopDesignPlatform: () => true,
-  useIsEarnDesktopDesign: () => mockIsWide,
+  useIsEarnDesktopDesign: () => mockIsWide && mockDirectory,
   useIsEarnWindowColumns: () => true,
 }));
 jest.mock('@onekeyhq/kit/src/components/ListItem', () => ({
@@ -257,6 +268,8 @@ async function clickRetry(testID: string) {
 }
 beforeEach(() => {
   mockIsWide = true;
+  mockDirectory = false;
+  mockGetLoanPairs.mockReset();
   jest.mocked(buildLoanPairs).mockReturnValue([pair]);
 });
 
@@ -407,6 +420,8 @@ const getNetApyHint = () =>
   screen.getByTestId('earn-desktop-loans-sort-net').getAttribute('data-hint');
 
 it('explains Net APY on the sort label at the desktop design width', () => {
+  mockDirectory = true;
+  mockGetLoanPairs.mockReturnValue(new Promise(() => {}));
   render(<EarnDesktopBorrowTab {...baseProps} />);
   expect(getNetApyHint()).toBeTruthy();
   expect(screen.queryByTestId('earn-desktop-loans-net-apy-info')).toBeNull();
@@ -476,6 +491,8 @@ it('writes a gain with no plus sign', () => {
 });
 
 it('pins the table header at the desktop design width only', () => {
+  mockDirectory = true;
+  mockGetLoanPairs.mockReturnValue(new Promise(() => {}));
   const view = render(<EarnDesktopBorrowTab {...baseProps} />);
   expect(
     screen
@@ -543,4 +560,57 @@ it('keeps the frame of a list that failed to load, with its Retry', async () => 
   ).toBe(true);
   await clickRetry('earn-loans-list-retry');
   expect(retryList).toHaveBeenCalledTimes(1);
+});
+
+it('loads the wide directory independently from old markets and preserves the account retry', async () => {
+  mockDirectory = true;
+  const retryAccount = jest.fn(async () => undefined);
+  mockGetLoanPairs
+    .mockRejectedValueOnce(new Error('network'))
+    .mockResolvedValueOnce({
+      items: [
+        {
+          pairId: 'first',
+          networkId: 'evm--1',
+          provider: 'aave',
+          marketName: 'Core',
+          marketAddress: 'market',
+          marketLogoURI: '',
+          supply: { symbol: 'ETH', logoURI: '', reserveAddress: '' },
+          borrow: { symbol: 'USDC', logoURI: '', reserveAddress: 'usdc' },
+          supplyApy: '2',
+          borrowApy: '3',
+          netApy50Ltv: '-0.6',
+        },
+      ],
+      total: 1,
+      facets: {
+        supplyAssetTypes: ['eth'],
+        borrowAssetTypes: ['stable'],
+        networks: [{ networkId: 'evm--1', count: 1 }],
+      },
+    });
+  const retryList = jest.fn(async () => undefined);
+  render(
+    <EarnDesktopBorrowTab
+      {...baseProps}
+      markets={[]}
+      isLoaded={false}
+      hasListError
+      retryList={retryList}
+      yourLoans={{
+        ...baseProps.yourLoans,
+        hasError: true,
+        onRetry: retryAccount,
+      }}
+    />,
+  );
+  await screen.findByTestId('earn-loans-list-retry');
+  await clickRetry('earn-loans-list-retry');
+  expect(mockGetLoanPairs).toHaveBeenCalledTimes(2);
+  expect(retryList).not.toHaveBeenCalled();
+  expect(await screen.findByTestId('earn-desktop-loan-first')).toBeTruthy();
+  expect(screen.getByText('-0.60%')).toBeTruthy();
+  fireEvent.click(screen.getByText('retry account'));
+  expect(retryAccount).toHaveBeenCalledTimes(1);
 });
