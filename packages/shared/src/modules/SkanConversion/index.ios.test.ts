@@ -22,9 +22,25 @@ const appState = {
   addEventListener: mockAddEventListener,
 };
 
+const mockNativeLoggerWrite = jest.fn();
+
 jest.mock('@onekeyfe/react-native-device-utils', () => ({
   get ReactNativeDeviceUtils() {
     return mockDeviceUtils;
+  },
+}));
+
+jest.mock('../../modules3rdParty/react-native-file-logger', () => ({
+  LogLevel: {
+    Debug: 0,
+    Info: 1,
+    Warning: 2,
+    Error: 3,
+  },
+  NativeLogger: {
+    write: (...args: unknown[]) => {
+      mockNativeLoggerWrite(...args);
+    },
   },
 }));
 
@@ -60,7 +76,12 @@ describe('SkanConversion (iOS)', () => {
     jest.useRealTimers();
   });
 
-  it('ORs milestones and passes the coarse rule', async () => {
+  it('ORs milestones, passes the coarse rule, and logs the update result', async () => {
+    markNative.mockResolvedValueOnce({
+      fineValue: 35,
+      coarseValue: 'medium',
+      updated: true,
+    });
     const { ESkanMilestone, SKAN_COARSE_RULE, markSkanMilestones } =
       loadModule();
     await markSkanMilestones(
@@ -69,6 +90,20 @@ describe('SkanConversion (iOS)', () => {
     );
     expect(markNative).toHaveBeenCalledWith(34, SKAN_COARSE_RULE);
     expect(SKAN_COARSE_RULE).toEqual({ highMask: 24, mediumMask: 6 });
+    expect(mockNativeLoggerWrite).toHaveBeenCalledWith(
+      1,
+      '[SkanConversion] Updated: milestones=WalletActivated,HardwareWalletConnected bits=34 fineValue=35 coarseValue=medium updated=true',
+    );
+  });
+
+  it('logs when native reports unsupported iOS version', async () => {
+    markNative.mockResolvedValueOnce(undefined);
+    const { ESkanMilestone, markSkanMilestones } = loadModule();
+    await markSkanMilestones(ESkanMilestone.AppOpened);
+    expect(mockNativeLoggerWrite).toHaveBeenCalledWith(
+      1,
+      '[SkanConversion] Skipped: unsupported iOS version (milestones=AppOpened bits=1)',
+    );
   });
 
   it('never rejects when the native update fails', async () => {
@@ -77,10 +112,29 @@ describe('SkanConversion (iOS)', () => {
     await expect(
       markSkanMilestones(ESkanMilestone.BackupCompleted),
     ).resolves.toBeUndefined();
+    expect(mockNativeLoggerWrite).toHaveBeenCalledWith(
+      2,
+      '[SkanConversion] Update failed: milestones=BackupCompleted bits=4 error=window closed',
+    );
     expect(console.warn).toHaveBeenCalledWith(
       '[SkanConversion] Conversion value update failed',
       'window closed',
     );
+  });
+
+  it('never rejects when NativeLogger.write throws', async () => {
+    mockNativeLoggerWrite.mockImplementationOnce(() => {
+      throw new TypeError('logger unavailable');
+    });
+    markNative.mockResolvedValueOnce({
+      fineValue: 1,
+      coarseValue: 'low',
+      updated: true,
+    });
+    const { ESkanMilestone, markSkanMilestones } = loadModule();
+    await expect(
+      markSkanMilestones(ESkanMilestone.AppOpened),
+    ).resolves.toBeUndefined();
   });
 
   it('skips a native shell without the SKAN API', async () => {
@@ -89,6 +143,10 @@ describe('SkanConversion (iOS)', () => {
     await expect(
       markSkanMilestones(ESkanMilestone.AppOpened),
     ).resolves.toBeUndefined();
+    expect(mockNativeLoggerWrite).toHaveBeenCalledWith(
+      2,
+      '[SkanConversion] Skipped: native API unavailable (milestones=AppOpened bits=1)',
+    );
   });
 
   it('reports an active launch even when the first foreground lasts under 2.5 seconds', () => {
