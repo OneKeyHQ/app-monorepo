@@ -507,8 +507,7 @@ actor MarketWidgetService {
     return request
   }
 
-  static func isTransientRefreshError(_ error: Error) -> Bool {
-    if case MarketWidgetError.transientHTTPStatus = error { return true }
+  static func isTransportFailure(_ error: Error) -> Bool {
     guard let urlError = error as? URLError else { return false }
     switch urlError.code {
     case .timedOut, .networkConnectionLost, .cannotConnectToHost, .badServerResponse:
@@ -518,7 +517,19 @@ actor MarketWidgetService {
     }
   }
 
-  private static func isRetryableHTTPStatus(_ status: Int) -> Bool {
+  static func isTransientRefreshError(_ error: Error) -> Bool {
+    if case MarketWidgetError.transientHTTPStatus = error { return true }
+    return isTransportFailure(error)
+  }
+
+  private static func isImmediatelyRetryable(_ error: Error) -> Bool {
+    if case let MarketWidgetError.transientHTTPStatus(status) = error {
+      return (500..<600).contains(status)
+    }
+    return isTransportFailure(error)
+  }
+
+  private static func isTransientHTTPStatus(_ status: Int) -> Bool {
     status == 429 || (500..<600).contains(status)
   }
 
@@ -558,17 +569,17 @@ actor MarketWidgetService {
       do {
         let (data, response) = try await attemptSession.data(for: currentRequest)
         status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        if isRetryableHTTPStatus(status) { throw MarketWidgetError.transientHTTPStatus(status) }
+        if isTransientHTTPStatus(status) { throw MarketWidgetError.transientHTTPStatus(status) }
         guard (200..<300).contains(status), data.count <= 1_048_576 else { throw MarketWidgetError.invalidResponse }
         if fallbackRetrySession == nil, let releaseSession { await releaseSession(attemptSession, false) }
         MarketWidgetDiagnostics.event("request.completed", ["requestId": requestID, "operation": operation,
           "httpStatus": status, "durationMs": Int(Date().timeIntervalSince(started) * 1000), "attempt": attempt + 1])
         return data
       } catch {
-        let transient = isTransientRefreshError(error)
-        if fallbackRetrySession == nil, let releaseSession { await releaseSession(attemptSession, transient) }
+        let shouldRetireSession = isTransportFailure(error)
+        if fallbackRetrySession == nil, let releaseSession { await releaseSession(attemptSession, shouldRetireSession) }
         let permitted = isPermitted()
-        let willRetry = attempt + 1 < maxAttempts && !Task.isCancelled && permitted && transient
+        let willRetry = attempt + 1 < maxAttempts && !Task.isCancelled && permitted && isImmediatelyRetryable(error)
         MarketWidgetDiagnostics.event("request.failed", ["requestId": requestID, "operation": operation,
           "httpStatus": status, "durationMs": Int(Date().timeIntervalSince(started) * 1000),
           "attempt": attempt + 1, "retrying": willRetry], error: error)
@@ -710,25 +721,31 @@ actor MarketWidgetService {
     } else {
       attemptSession = session
     }
+    let data: Data
+    let response: URLResponse
     do {
-      let (data, response) = try await attemptSession.data(for: URLRequest(url: url, timeoutInterval: timeout))
+      (data, response) = try await attemptSession.data(for: URLRequest(url: url, timeoutInterval: timeout))
       if let releaseSession { await releaseSession(attemptSession, false) }
-      guard let response = response as? HTTPURLResponse, response.statusCode == 200,
-            validIconURL(response.url?.absoluteString) != nil, data.count <= 262_144,
-            let source = CGImageSourceCreateWithData(data as CFData, nil),
-            let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-              kCGImageSourceCreateThumbnailFromImageAlways: true,
-              kCGImageSourceThumbnailMaxPixelSize: 96,
-              kCGImageSourceCreateThumbnailWithTransform: true,
-            ] as CFDictionary) else { return false }
-      let png = NSMutableData()
-      guard let destination = CGImageDestinationCreateWithData(png, UTType.png.identifier as CFString, 1, nil) else { return false }
-      CGImageDestinationAddImage(destination, image, nil)
-      guard CGImageDestinationFinalize(destination) else { return false }
+    } catch {
+      if let releaseSession { await releaseSession(attemptSession, isTransportFailure(error)) }
+      return false
+    }
+    guard let response = response as? HTTPURLResponse, response.statusCode == 200,
+          validIconURL(response.url?.absoluteString) != nil, data.count <= 262_144,
+          let source = CGImageSourceCreateWithData(data as CFData, nil),
+          let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: 96,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+          ] as CFDictionary) else { return false }
+    let png = NSMutableData()
+    guard let destination = CGImageDestinationCreateWithData(png, UTType.png.identifier as CFString, 1, nil) else { return false }
+    CGImageDestinationAddImage(destination, image, nil)
+    guard CGImageDestinationFinalize(destination) else { return false }
+    do {
       try store.saveIcon(png as Data, for: asset)
       return store.icon(for: asset) != nil
     } catch {
-      if let releaseSession { await releaseSession(attemptSession, isTransientRefreshError(error)) }
       return false
     }
   }

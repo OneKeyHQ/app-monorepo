@@ -795,12 +795,16 @@ struct MarketWidgetDataTests {
       fetchedAt: appQuoteTime, isDetailQuote: nil, chartMode: .pro))
     _ = try appStore.syncQuote(json: "{\"currency\":\"usd\",\"quote\":\(String(decoding: appQuoteData, as: UTF8.self))}")
     let appService = MarketWidgetService(store: appStore, session: session, retryDelayNanoseconds: 0)
-    MarketWidgetTestURLProtocol.configureResponse { _ in (429, Data()) }
+    var rateLimitAttempts = 0
+    MarketWidgetTestURLProtocol.configureResponse { _ in
+      rateLimitAttempts += 1
+      return (429, Data())
+    }
     let appPreserved = await MarketWidgetEntry.timeline(isWatchlist: false, store: appStore, service: appService)
     let appPreservedRow = appPreserved.entries.first!.rows.first!
-    expect(appPreservedRow.failed && appPreservedRow.preservedTransientFallback
+    expect(rateLimitAttempts == 1 && appPreservedRow.failed && appPreservedRow.preservedTransientFallback
       && !appPreservedRow.needsRetry && appPreservedRow.quote?.price == "89500.00",
-      "A transient 429 does not wipe out a fresh App-synced chart quote")
+      "A transient 429 skips immediate retry and does not wipe out a fresh App-synced chart quote")
     let appExpiryEntry = appPreserved.entries.first {
       $0.date == appQuoteTime.addingTimeInterval(MarketWidgetQuote.appQuoteLifetime)
     }
@@ -1006,6 +1010,70 @@ struct MarketWidgetDataTests {
     expect(btcRecovered.price == "90123.45" && ethCompleted.price == "2600.00" && solFollowUp.price == "160.00"
       && btcManagedAttempts == 2 && sessionCounter.value() == 2,
       "Transient retry retires the suspect session for new work without invalidating an in-flight borrower")
+
+    // HTTP 429 and 503 prove the transport is working and must not retire the live session.
+    var http429Attempts = 0
+    MarketWidgetTestURLProtocol.configureResponse { _ in
+      http429Attempts += 1
+      return (429, Data())
+    }
+    _ = try? await managedService.price(for: btc, locale: "en-US", maximumCacheAge: nil)
+    var http503Attempts = 0
+    MarketWidgetTestURLProtocol.configureResponse { _ in
+      http503Attempts += 1
+      return http503Attempts == 1 ? (503, Data()) : (200, detailPayload)
+    }
+    let recovered503Managed = try await managedService.price(for: btc, locale: "en-US", maximumCacheAge: nil)
+    expect(http429Attempts == 1 && http503Attempts == 2 && recovered503Managed.price == "90123.45"
+      && sessionCounter.value() == 2,
+      "HTTP 429 skips immediate retry and HTTP 429/503 keep the working session without rotating it")
+
+    // A cache-write failure in fetchIcon must not double-release a shared session's lease.
+    let iconLeaseDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: iconLeaseDirectory) }
+    let iconLeaseStore = MarketWidgetStore(directory: iconLeaseDirectory)
+    try iconLeaseStore.saveConfiguration(json: #"{"schemaVersion":1,"assets":[],"greenUp":true,"locale":"en-US"}"#)
+    let iconPNG = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgONwCAAIOAUhrTNHRAAAAAElFTkSuQmCC")!
+    // Block icon persistence by replacing the target icon file path with a directory so saveIcon throws.
+    try iconLeaseStore.saveIcon(iconPNG, for: btc)
+    let iconFile = try FileManager.default.contentsOfDirectory(at: iconLeaseDirectory, includingPropertiesForKeys: nil)
+      .first { $0.lastPathComponent.hasPrefix("icon-") }!
+    try FileManager.default.removeItem(at: iconFile)
+    try FileManager.default.createDirectory(at: iconFile, withIntermediateDirectories: false)
+    let iconSessionCounter = SessionCounter()
+    let iconManagedService = MarketWidgetService(store: iconLeaseStore, retryDelayNanoseconds: 0) {
+      iconSessionCounter.increment()
+      let config = URLSessionConfiguration.ephemeral
+      config.protocolClasses = [MarketWidgetTestURLProtocol.self]
+      return URLSession(configuration: config)
+    }
+    let ethIconStarted = DispatchSemaphore(value: 0)
+    let releaseEthIcon = DispatchSemaphore(value: 0)
+    MarketWidgetTestURLProtocol.configure { request in
+      if request.url?.path == "/btc.png" { return iconPNG }
+      if request.url?.query?.contains("assetId=eth") == true {
+        ethIconStarted.signal()
+        _ = releaseEthIcon.wait(timeout: .now() + 5)
+        return json(#"{"code":0,"data":{"asset":{"assetId":"eth","symbol":"ETH","name":"Ethereum"},"market":{"price":"2600.00","priceChange24hPercent":"1.0"}}}"#)
+      }
+      throw URLError(.timedOut)
+    }
+    let ethLeaseTask = Task { try await iconManagedService.price(for: eth, locale: "en-US", maximumCacheAge: nil) }
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      DispatchQueue.global().async {
+        _ = ethIconStarted.wait(timeout: .now() + 5)
+        continuation.resume()
+      }
+    }
+    var btcWithLogo = btc
+    btcWithLogo.logoURL = "https://uni.onekey-asset.com/btc.png"
+    let iconSaved = await iconManagedService.cacheIcon(for: btcWithLogo, quoteAsset: btcWithLogo)
+    // Trigger a concurrent transport failure while ethLeaseTask is still holding its lease.
+    _ = try? await iconManagedService.price(for: sol, locale: "en-US", maximumCacheAge: nil)
+    releaseEthIcon.signal()
+    let ethAfterIconFail = try await ethLeaseTask.value
+    expect(!iconSaved && ethAfterIconFail.price == "2600.00" && iconSessionCounter.value() >= 2,
+      "A failed store.saveIcon releases its session lease once and cannot prematurely invalidate another borrower")
   }
 
   static func main() async throws {
