@@ -5052,6 +5052,100 @@ describe('useAccountSelectorActions', () => {
       expect(mockSaveSelectedAccount).toHaveBeenCalledTimes(1);
     });
 
+    it('resolves the first press false when the second write landed before a third press made its side effects stale', async () => {
+      // The second press voids the first save and writes its own record.
+      // While it saves the global derive type, a third press moves the
+      // selection on, so the second save ends as stale, and the third write
+      // then fails. The second record is in storage all the same: only the
+      // third press has a failure to report.
+      const firstSaveGate = createDeferred<void>();
+      const secondDeriveGate = createDeferred<void>();
+      let epoch = 0;
+      let saveCalls = 0;
+      mockRecordSelectedAccountIntent.mockImplementation(async () => {
+        epoch += 1;
+        return epoch;
+      });
+      mockGetSelectedAccount.mockResolvedValue(undefined);
+      mockSaveSelectedAccount.mockImplementation(async (params) => {
+        saveCalls += 1;
+        if (saveCalls === 1) {
+          await firstSaveGate.promise;
+        }
+        if (params.selectionIntentEpoch !== epoch) {
+          return { persisted: false, staleSelectionIntent: true };
+        }
+        if (params.selectedAccount.indexedAccountId === 'hd-1--7') {
+          return Promise.reject(new Error('storage unavailable'));
+        }
+        return { persisted: true };
+      });
+      mockSaveGlobalDeriveType.mockImplementationOnce(async () => {
+        await secondDeriveGate.promise;
+      });
+
+      const { store, Wrapper } = createWrapper();
+      store.set(accountSelectorContextDataAtom(), {
+        sceneName: EAccountSelectorSceneName.home,
+      });
+      seedSelection(store, 'evm--1');
+      const { result } = renderHook(() => useAccountSelectorActions().current, {
+        wrapper: Wrapper,
+      });
+      const press = (indexedAccountId: string) =>
+        result.current
+          .confirmAccountSelect({
+            indexedAccount: {
+              id: indexedAccountId,
+              walletId: 'hd-1',
+            } as IIndexedAccount,
+            othersWalletAccount: undefined,
+            num: 0,
+          })
+          .then(
+            (confirmed) => ({ confirmed }),
+            (error: Error) => ({ error }),
+          );
+
+      await act(async () => {
+        const firstPress = press('hd-1--5');
+        await waitFor(() => {
+          expect(mockSaveSelectedAccount).toHaveBeenCalledTimes(1);
+        });
+        const secondPress = press('hd-1--6');
+        await waitFor(() => {
+          expect(mockRecordSelectedAccountIntent).toHaveBeenCalledTimes(2);
+        });
+        // The first save is refused; the second writes and stops at the
+        // global derive type.
+        firstSaveGate.resolve(undefined);
+        await waitFor(() => {
+          expect(mockSaveGlobalDeriveType).toHaveBeenCalledTimes(1);
+        });
+        const thirdPress = press('hd-1--7');
+        await waitFor(() => {
+          expect(store.get(selectedAccountsAtom())[0]).toMatchObject({
+            indexedAccountId: 'hd-1--7',
+          });
+        });
+        secondDeriveGate.resolve(undefined);
+        await expect(secondPress).resolves.toEqual({ confirmed: false });
+        await expect(thirdPress).resolves.toEqual({
+          error: expect.objectContaining({ message: 'storage unavailable' }),
+        });
+        await expect(firstPress).resolves.toEqual({ confirmed: false });
+      });
+
+      expect(mockSaveSelectedAccount).toHaveBeenCalledWith(
+        expect.objectContaining({
+          selectedAccount: expect.objectContaining({
+            indexedAccountId: 'hd-1--6',
+          }),
+          selectionIntentEpoch: 2,
+        }),
+      );
+    });
+
     it('still rejects the first press when the second save is skipped as stale and the third save fails', async () => {
       // The second press voids the first save. Its own save is queued behind
       // it and, by the time it runs, a third press has moved the selection

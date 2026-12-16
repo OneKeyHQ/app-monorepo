@@ -256,18 +256,22 @@ function isStaleSelectionIntentError(error: unknown) {
   );
 }
 
-// saveToStorage outcomes where storage has handled the selection: written
-// now, found already stored, or completed by an earlier save of the same
-// revision. These are the outcomes that mark the revision handled inside
-// saveToStorage. It also resolves without handling anything, for example when
-// a queued save finds that the selection has moved on or that storage is not
-// ready, so resolving alone proves nothing.
+// saveToStorage outcomes where storage has handled the selection: found
+// already stored, completed by an earlier save of the same revision, or past
+// the primary write. The last group includes the saves whose side effects
+// went stale afterwards, because the primary record stays written. Every
+// other outcome is a skip or a stale drop before the write, for example a
+// queued save that finds the selection has moved on or storage not ready, so
+// resolving alone proves nothing.
 const SELECTION_HANDLED_BY_STORAGE_OUTCOMES = new Set([
   EStorageSaveOutcome.NoopAlreadySaved,
   EStorageSaveOutcome.Persisted,
   EStorageSaveOutcome.ProcessedNonpersistent,
   EStorageSaveOutcome.ReplayedSideEffects,
   EStorageSaveOutcome.SkipCompletedRevision,
+  EStorageSaveOutcome.StaleAfterGlobalDerive,
+  EStorageSaveOutcome.StaleAfterWrite,
+  EStorageSaveOutcome.StaleBeforeEvent,
 ]);
 
 // Declares whether a raw selection write also advances updateMeta.updatedAt.
