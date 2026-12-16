@@ -178,21 +178,10 @@ jest.mock('@onekeyhq/components', () => {
       />
     ),
     Toast: { success: jest.fn() },
-    SegmentControl: ({
-      onChange,
-      options,
-    }: {
-      onChange: (value: string) => void;
-      options: { value: string; disabled?: boolean }[];
-    }) => (
+    SegmentControl: ({ onChange }: { onChange: (value: string) => void }) => (
       <>
         {['main', 'agent'].map((mode) => (
-          <button
-            type="button"
-            key={mode}
-            disabled={options.find((o) => o.value === mode)?.disabled}
-            onClick={() => onChange(mode)}
-          >
+          <button type="button" key={mode} onClick={() => onChange(mode)}>
             {mode}
           </button>
         ))}
@@ -938,13 +927,18 @@ describe('Perps trading signer dialog', () => {
     expect(screen.getByText(/0x111/)).toBeTruthy();
   });
 
-  it('locks an external wallet to the agent tab', async () => {
+  it('shows only agent management for an external wallet', async () => {
     mockAccountId = 'external--60--0xabc';
     await act(async () => {
       open();
     });
-    expect(screen.getByText('main').hasAttribute('disabled')).toBe(true);
-    expect(screen.getByText('agent').hasAttribute('disabled')).toBe(false);
+    expect(screen.queryByText('main')).toBeNull();
+    expect(
+      screen.getByText(
+        'External wallets can only trade through an agent wallet.',
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText(messages.perp_manage_agents__action)).toBeTruthy();
   });
 
   it('only manages agents on the agent tab and offers switching back from main', async () => {

@@ -1167,9 +1167,8 @@ function PerpSigningManagementAccountContent({
     [backDisabled, goBack, intl, showBack, title],
   );
 
-  let lockedMode: IPerpsSigningMode | undefined;
-  if (pending) lockedMode = selected;
-  else if (accountUtils.isExternalAccount({ accountId })) lockedMode = 'agent';
+  const lockedMode = pending ? selected : undefined;
+  const isExternal = accountUtils.isExternalAccount({ accountId });
   const segmentOptions = useMemo(
     () =>
       OPTIONS.map((option) => ({
@@ -1927,39 +1926,46 @@ function PerpSigningManagementAccountContent({
     <>
       {dialogHeader}
       <SigningStep step="main">
-        <SegmentControl
-          testID="perp-signing-mode-segment"
-          alignSelf="flex-start"
-          value={selected}
-          onChange={(value) => {
-            if (pendingRef.current || batch || value === selected) return;
-            setSelection(value as IPerpsSigningMode);
-            if (
-              value === 'agent' &&
-              hasVisitedAgent &&
-              !isLoading &&
-              !isRecentTabRead(result?.loadedAt)
-            ) {
-              void run();
-            }
-            if (
-              value === 'main' &&
-              activeMode !== 'main' &&
-              !needsDeposit &&
-              !extraAgentsLoading &&
-              !isRecentTabRead(extraAgentsResult?.loadedAt)
-            ) {
-              void refreshExtraAgents();
-            }
-          }}
-          options={segmentOptions}
-          segmentControlItemStyleProps={{
-            minWidth: md ? 80 : 88,
-            py: 0,
-            justifyContent: 'center',
-            alignItems: 'center',
-          }}
-        />
+        {isExternal ? (
+          // TODO(i18n): add a translation key once the copy is confirmed.
+          <SizableText size="$bodyMd" color="$textSubdued">
+            External wallets can only trade through an agent wallet.
+          </SizableText>
+        ) : (
+          <SegmentControl
+            testID="perp-signing-mode-segment"
+            alignSelf="flex-start"
+            value={selected}
+            onChange={(value) => {
+              if (pendingRef.current || batch || value === selected) return;
+              setSelection(value as IPerpsSigningMode);
+              if (
+                value === 'agent' &&
+                hasVisitedAgent &&
+                !isLoading &&
+                !isRecentTabRead(result?.loadedAt)
+              ) {
+                void run();
+              }
+              if (
+                value === 'main' &&
+                activeMode !== 'main' &&
+                !needsDeposit &&
+                !extraAgentsLoading &&
+                !isRecentTabRead(extraAgentsResult?.loadedAt)
+              ) {
+                void refreshExtraAgents();
+              }
+            }}
+            options={segmentOptions}
+            segmentControlItemStyleProps={{
+              minWidth: md ? 80 : 88,
+              py: 0,
+              justifyContent: 'center',
+              alignItems: 'center',
+            }}
+          />
+        )}
 
         <Dialog.ScrollView
           flexGrow={0}
