@@ -1029,11 +1029,15 @@ function CellContent({
   title,
   desc,
   collapsed,
+  wrap = false,
 }: {
   lead: ReactNode;
   title: string;
   desc: string;
   collapsed: boolean;
+  // Gives the title and the description a line more each, which the narrowest
+  // windows need in some languages.
+  wrap?: boolean;
 }) {
   const reduced = usePrefersReducedMotion();
   return (
@@ -1042,7 +1046,7 @@ function CellContent({
       <YStack>
         <SizableText
           size={collapsed ? '$bodyLgMedium' : '$bodyMdMedium'}
-          numberOfLines={1}
+          numberOfLines={wrap ? 2 : 1}
           style={reduced ? undefined : CELL_TITLE_GROWTH}
         >
           {title}
@@ -1050,7 +1054,11 @@ function CellContent({
         <Fold open={!collapsed}>
           {/* Three lines: some translations of the price protection rule
               need them. */}
-          <SizableText size="$bodySm" color="$textSubdued" numberOfLines={3}>
+          <SizableText
+            size="$bodySm"
+            color="$textSubdued"
+            numberOfLines={wrap ? 4 : 3}
+          >
             {desc}
           </SizableText>
         </Fold>
@@ -1207,6 +1215,9 @@ export function FeaturesOrSteps({
                   title={feature.title}
                   desc={feature.desc}
                   collapsed={collapsed}
+                  // Nothing folds or swaps in a cell without a step, so its
+                  // copy can take the lines a narrow window needs.
+                  wrap={!steps}
                 />
               </CellLayer>
               {step ? (
