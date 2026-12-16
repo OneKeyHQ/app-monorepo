@@ -46,11 +46,13 @@ import { PerpsAccountSelectorProviderMirror } from '../../PerpsAccountSelectorPr
 import { PerpsProviderMirror } from '../../PerpsProviderMirror';
 import { isPerpsAccountAddressMatched } from '../../utils/accountScopedData';
 import {
-  PERP_MOBILE_DIALOG_CONTENT_CONTAINER_PROPS,
+  PERP_KEYBOARD_AWARE_DIALOG_CONTENT_CONTAINER_PROPS,
   usePerpDialogButtonSize,
 } from '../PerpDialogLayout';
+import { PerpKeyboardAwareDialogContent } from '../PerpKeyboardAwareDialogContent';
 import { PerpsSlider } from '../PerpsSlider';
 import { TradingGuardWrapper } from '../TradingGuardWrapper';
+import { getSizeKeypadShortcuts } from '../TradingPanel/inputs/sizeKeypadShortcuts';
 import { TpslInput } from '../TradingPanel/inputs/TpslInput';
 import { TradingFormInput } from '../TradingPanel/inputs/TradingFormInput';
 
@@ -485,7 +487,8 @@ const SetTpslForm = memo(
         if (numericValue.isNaN()) {
           return;
         }
-        if (numericValue.gt(positionSize)) {
+        const exceedsPosition = numericValue.gt(positionSize);
+        if (exceedsPosition) {
           numericValue = positionSize;
         }
         const percentage = positionSize.gt(0)
@@ -494,7 +497,11 @@ const SetTpslForm = memo(
 
         setFormData((prev) => ({
           ...prev,
-          amount: numericValue.toFixed(),
+          // The next keypad press builds on this text, including a trailing decimal.
+          amount:
+            platformEnv.isNative && !exceedsPosition
+              ? processedValue
+              : numericValue.toFixed(),
           percentage: Math.min(100, Math.max(0, percentage)),
         }));
       },
@@ -553,7 +560,7 @@ const SetTpslForm = memo(
         const tpslAmountBN = new BigNumber(tpslAmount);
 
         if (configureAmount) {
-          if (!tpslAmount || tpslAmountBN.lte(0)) {
+          if (!tpslAmountBN.isFinite() || tpslAmountBN.lte(0)) {
             Toast.error({
               title: intl.formatMessage({
                 id: ETranslations.perp_tp_sl_error_enter,
@@ -588,7 +595,7 @@ const SetTpslForm = memo(
           tradingUiMode,
           assetId,
           expectedAccountAddress,
-          positionSize: tpslAmount,
+          positionSize: tpslAmountBN.toFixed(),
           isBuy: isLongPosition,
           tpTriggerPx: submission.tpTriggerPx,
           slTriggerPx: submission.slTriggerPx,
@@ -776,6 +783,13 @@ const SetTpslForm = memo(
                       (formData.percentage > 0 ? calculatedAmount : '')
                     }
                     onChange={handleAmountChange}
+                    keypadShortcuts={getSizeKeypadShortcuts({
+                      intl,
+                      maxAmount: positionSize,
+                      decimals: szDecimals,
+                      onAmountChange: handleAmountChange,
+                      onPercent: handlePercentageChange,
+                    })}
                     suffix={displayName}
                     validator={(value: string) => {
                       const processedValue = value.replace(/。/g, '.');
@@ -832,7 +846,7 @@ function SetTpslModal() {
     <PerpsAccountSelectorProviderMirror>
       <PerpsProviderMirror>
         <Page
-          scrollEnabled
+          scrollEnabled={!platformEnv.isNative}
           scrollProps={{ keyboardShouldPersistTaps: 'handled' }}
         >
           <Page.Header
@@ -840,16 +854,21 @@ function SetTpslModal() {
               id: ETranslations.perp_tp_sl_position,
             })}
           />
-          <Page.Body px="$4" flex={0}>
-            <SetTpslForm
-              expectedAccountAddress={expectedAccountAddress}
-              tradingUiMode={tradingUiMode}
-              coin={coin}
-              szDecimals={szDecimals}
-              assetId={assetId}
-              inPage
-              onClose={handleClose}
-            />
+          <Page.Body
+            px={platformEnv.isNative ? 0 : '$4'}
+            flex={platformEnv.isNative ? 1 : 0}
+          >
+            <PerpKeyboardAwareDialogContent inPage>
+              <SetTpslForm
+                expectedAccountAddress={expectedAccountAddress}
+                tradingUiMode={tradingUiMode}
+                coin={coin}
+                szDecimals={szDecimals}
+                assetId={assetId}
+                inPage
+                onClose={handleClose}
+              />
+            </PerpKeyboardAwareDialogContent>
           </Page.Body>
         </Page>
       </PerpsProviderMirror>
@@ -878,22 +897,24 @@ export function showSetTpslDialog({
     renderContent: (
       <PerpsAccountSelectorProviderMirror>
         <PerpsProviderMirror>
-          <SetTpslForm
-            expectedAccountAddress={expectedAccountAddress}
-            tradingUiMode={tradingUiMode}
-            coin={coin}
-            szDecimals={szDecimals}
-            assetId={assetId}
-            presetTriggerPrice={presetTriggerPrice}
-            presetTpsl={presetTpsl}
-            onClose={() => {
-              void dialogInstance.close();
-            }}
-          />
+          <PerpKeyboardAwareDialogContent>
+            <SetTpslForm
+              expectedAccountAddress={expectedAccountAddress}
+              tradingUiMode={tradingUiMode}
+              coin={coin}
+              szDecimals={szDecimals}
+              assetId={assetId}
+              presetTriggerPrice={presetTriggerPrice}
+              presetTpsl={presetTpsl}
+              onClose={() => {
+                void dialogInstance.close();
+              }}
+            />
+          </PerpKeyboardAwareDialogContent>
         </PerpsProviderMirror>
       </PerpsAccountSelectorProviderMirror>
     ),
-    contentContainerProps: PERP_MOBILE_DIALOG_CONTENT_CONTAINER_PROPS,
+    contentContainerProps: PERP_KEYBOARD_AWARE_DIALOG_CONTENT_CONTAINER_PROPS,
     showFooter: false,
     onClose: () => {
       void dialogInstance.close();

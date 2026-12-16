@@ -173,6 +173,8 @@ export type INoticeProps = INoticeTypeProps &
   INoticeLayoutProps & {
     /** Only for announcements and dApp requests at the top of a page. */
     fullBleed?: boolean;
+    /** Use the quieter neutral surface for low-priority announcements. */
+    subdued?: boolean;
     /**
      * Reads the notice out to screen readers when it shows up or changes. For the
      * answer to what the user just did, when nothing else tells them: not for what
@@ -202,8 +204,6 @@ const NoticeFrame = styled(XStack, {
   paddingVertical: '$3.5',
   alignItems: 'center',
   gap: '$3',
-  // One neutral surface for every type; the type only colors the icon.
-  backgroundColor: '$bgStrong',
   borderRadius: '$3',
   borderCurve: 'continuous',
   variants: {
@@ -424,6 +424,7 @@ export const Notice = forwardRef<TamaguiElement, INoticeProps>(
       description,
       descriptionComponent,
       fullBleed,
+      subdued,
       action,
       onClose: onCloseProp,
       announce,
@@ -477,6 +478,7 @@ export const Notice = forwardRef<TamaguiElement, INoticeProps>(
     // whole bar, with the action's words at the end of the text. A button never
     // goes with the close button.
     const barAction = isClosable ? action : undefined;
+    const surface = subdued ? '$bgSubdued' : '$bgStrong';
     const buttonAction = isClosable ? undefined : action;
     const hitSlop =
       hasTwoButtons && (isStacked || buttonPlacement.placement === 'under')
@@ -619,7 +621,7 @@ export const Notice = forwardRef<TamaguiElement, INoticeProps>(
           alignItems="flex-start"
           px={fullBleed ? '$pagePadding' : '$4'}
           py="$3.5"
-          bg="$bgStrong"
+          bg={surface}
           borderRadius={fullBleed ? 0 : '$3'}
           borderCurve="continuous"
           hoverStyle={BAR_HOVER_STYLE}
@@ -697,7 +699,8 @@ export const Notice = forwardRef<TamaguiElement, INoticeProps>(
         fullBleed={fullBleed}
         role={announce && !platformEnv.isNative ? 'alert' : undefined}
         {...rest}
-        {...(barAction ? { px: 0, py: 0, bg: 'transparent' } : null)}
+        bg={barAction ? 'transparent' : surface}
+        {...(barAction ? { px: 0, py: 0 } : null)}
       >
         {content}
         {isClosable ? (
