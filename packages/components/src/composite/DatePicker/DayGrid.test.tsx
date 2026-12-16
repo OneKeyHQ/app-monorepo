@@ -10,6 +10,7 @@ import { act, render } from '@testing-library/react';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 
 import { DayGrid } from './DayGrid';
+import { createPickerConfig } from './utils';
 
 import type { IDayCellProps } from './type';
 import type { RenderResult } from '@testing-library/react';
@@ -171,5 +172,42 @@ describe('DayGrid range hover preview', () => {
     });
     expect(latestCell(RANGE_ANCHOR).range).toBe('will-be-range-start');
     expect(latestCell(hovered).range).toBe('will-be-range-end');
+  });
+});
+
+// OK-69400: the range picker's own config, so a second press on the anchor
+// day ends the range there instead of being ignored.
+const mockOnRangeChange = jest.fn();
+const oneDayRangeConfig = createPickerConfig({
+  selectedDates: [RANGE_ANCHOR],
+  onDatesChange: mockOnRangeChange,
+  mode: 'range',
+});
+
+function buildOneDayRangeElement() {
+  return (
+    <DatePickerProvider config={oneDayRangeConfig}>
+      <DayGrid calendarIndex={0} hideOutOfMonth={false} />
+    </DatePickerProvider>
+  );
+}
+
+describe('DayGrid range picking', () => {
+  beforeEach(() => {
+    mockCapturedCells = [];
+    mockOnRangeChange.mockClear();
+  });
+
+  it('picks a one-day range when the anchor day is pressed again', () => {
+    render(buildOneDayRangeElement());
+    act(() => {
+      latestCell(RANGE_ANCHOR).onPress(RANGE_ANCHOR.toString());
+    });
+    expect(mockOnRangeChange).toHaveBeenCalledTimes(1);
+    const [dates] = mockOnRangeChange.mock.calls[0] as [Date[]];
+    expect(dates.map((d) => d.getTime())).toEqual([
+      RANGE_ANCHOR.getTime(),
+      RANGE_ANCHOR.getTime(),
+    ]);
   });
 });

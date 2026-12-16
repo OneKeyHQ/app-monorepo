@@ -66,6 +66,19 @@ export function historyFilterTokenKey(
   return `${networkId}__${networkId.startsWith('evm--') ? id.toLowerCase() : id}`;
 }
 
+// The token search: every word typed names the token or its network, so
+// "Arbitrum" lists the tokens on Arbitrum and "eth arb" finds ETH there.
+export function matchesHistoryFilterToken(
+  token: Pick<IHistoryFilterToken, 'symbol' | 'networkName'>,
+  query: string,
+) {
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  const symbol = token.symbol.toLowerCase();
+  const network = token.networkName?.toLowerCase() ?? '';
+  return words.every((w) => symbol.includes(w) || network.includes(w));
+}
+
 const categoryCache = new WeakMap<
   IAccountHistoryTx,
   { isUTXO: boolean; category: IHistoryFilterCategory }

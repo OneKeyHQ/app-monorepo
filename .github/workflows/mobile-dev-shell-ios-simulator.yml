@@ -250,14 +250,14 @@ jobs:
           restore-keys: |
             cocoapods-downloads-${{ runner.os }}-${{ runner.arch }}-
 
-      - name: Cache CocoaPods specs repos
+      - name: Cache CocoaPods CDN specs
         if: steps.shell.outputs.exists == 'false'
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          path: ~/.cocoapods/repos
-          key: cocoapods-repos-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/mobile/ios/Podfile.lock') }}
+          path: ~/.cocoapods/repos/trunk
+          key: cocoapods-trunk-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/mobile/ios/Podfile.lock') }}
           restore-keys: |
-            cocoapods-repos-${{ runner.os }}-${{ runner.arch }}-
+            cocoapods-trunk-v1-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Install Pods
         if: steps.shell.outputs.exists == 'false'
@@ -266,7 +266,7 @@ jobs:
           NODE_OPTIONS: '--max_old_space_size=8192'
         run: |
           gem install cocoapods -v 1.17.0
-          node <<'NODE'
+          node --unhandled-rejections=strict <<'NODE'
           const path = require('node:path');
           const { installIosPods } = require('./apps/mobile/scripts/build-mobile-dev-shell');
           installIosPods(path.resolve('apps/mobile/ios'), '1.17.0');

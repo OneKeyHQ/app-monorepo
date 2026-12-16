@@ -35,15 +35,19 @@ export function getHomeNetWorthAccountKey({
   accountId,
   indexedAccountId,
   accountMarketsScope,
+  desktopReads = false,
 }: {
   accountId?: string;
   indexedAccountId?: string;
   accountMarketsScope: string;
+  desktopReads?: boolean;
 }) {
-  if (accountId && accountUtils.isExternalAccount({ accountId })) {
-    return accountMarketsScope;
-  }
-  return indexedAccountId || accountId || '';
+  const owner =
+    accountId && accountUtils.isExternalAccount({ accountId })
+      ? accountMarketsScope
+      : indexedAccountId || accountId || '';
+  // A retained page can change readers on resize before Home publishes again.
+  return desktopReads && owner ? JSON.stringify(['desktop', owner]) : owner;
 }
 
 export function clearHomeNetWorth(accountKey: string, currencyId: string) {

@@ -1,22 +1,31 @@
 /** @jest-environment jsdom */
 import type { ReactNode } from 'react';
 
-import { render, screen } from '@testing-library/react';
+import { render, renderHook, screen } from '@testing-library/react';
 
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IStakeProtocolListItem } from '@onekeyhq/shared/types/staking';
 
+import { projectCatalog } from '../../components/desktopHome/desktopCatalog';
+
 import {
   OfferBadges,
   getOfferMarkItems,
+  getOfferTvl,
   getOfferWaitLabel,
   hasOfferBadges,
   hasOfferMarks,
   readOfferWithdrawal,
+  useEarnRouterOffers,
 } from './EarnRouterOffer';
 
 import type { IEarnDesktopHoldOffer } from '../../components/desktopHome/earnDesktopHome.utils';
 import type { IntlShape } from 'react-intl';
+
+const mockReadProtocols = jest.fn<Promise<unknown[]>, [unknown]>();
+const mockReadMarkets = jest.fn();
+const mockCatalogRows: ReturnType<typeof projectCatalog>[] = [];
+let mockLoad: (() => Promise<unknown>) | undefined;
 
 const mockFormatMessage = (
   { id }: { id: string },
@@ -48,6 +57,7 @@ jest.mock('@onekeyhq/components', () => {
   );
   return {
     Badge,
+    useIsWebHorizontalLayout: () => true,
     Icon: ({ name }: { name: string }) => <i data-icon={name} />,
     Image: () => null,
     SizableText: Box,
@@ -60,10 +70,17 @@ jest.mock('@onekeyhq/components', () => {
 });
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
-  default: {},
+  default: {
+    serviceStaking: {
+      getProtocolList: (params: unknown) => mockReadProtocols(params),
+    },
+  },
 }));
 jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
-  usePromiseResult: () => ({ result: undefined }),
+  usePromiseResult: (load: () => Promise<unknown>) => {
+    mockLoad = load;
+    return { result: undefined };
+  },
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useThemeVariant', () => ({
   useThemeVariant: () => 'light',
@@ -82,7 +99,17 @@ jest.mock('../../components/desktopHome/earnDesktopHome.utils', () => ({
   collectNetworkOffers: () => [],
 }));
 jest.mock('../../components/desktopHome/useEarnDesktopHomeData', () => ({
-  useEarnDesktopMarkets: () => ({}),
+  useEarnDesktopMarkets: (options: unknown) => {
+    mockReadMarkets(options);
+    return {};
+  },
+}));
+jest.mock('../../components/desktopHome/useDesktopCatalog', () => ({
+  useDesktopCatalog: ({ enabled }: { enabled: boolean }) => ({
+    rows: enabled ? mockCatalogRows : [],
+    isLoading: false,
+    failed: false,
+  }),
 }));
 jest.mock('../../components/EarnAprSuffixText', () => ({
   EarnAprSuffixText: () => null,
@@ -94,6 +121,7 @@ jest.mock('./earnFirstFrameCache', () => ({
 }));
 
 const intl = { formatMessage: mockFormatMessage } as IntlShape;
+intl.formatNumber = (value) => String(value);
 const DAY = 24 * 60 * 60;
 
 const protocolOffer = (
@@ -112,8 +140,10 @@ const protocolOffer = (
   }) as IEarnDesktopHoldOffer;
 
 const initialNative = platformEnv.isNative;
+const initialDesktop = platformEnv.isDesktop;
 afterEach(() => {
   platformEnv.isNative = initialNative;
+  platformEnv.isDesktop = initialDesktop;
 });
 
 describe('the wait to withdraw (G5.25)', () => {
@@ -239,4 +269,57 @@ describe("the marks' words, listed by a tap on the phone (P417, P494)", () => {
     // The phone design's Offers page draws it (P493)
     expect(hasOfferMarks(waiting, true)).toBe(true);
   });
+});
+
+it('uses the desktop catalog for the requested network, including its currency and queued wait beside instant withdrawal', async () => {
+  platformEnv.isDesktop = true;
+  mockCatalogRows.push(
+    projectCatalog(
+      {
+        assetId: 'u',
+        symbol: 'U',
+        category: 'stable',
+        productType: 'flexible',
+        logoURI: '',
+        rateRange: null,
+        tvlFiatValue: null,
+        offers: ['evm--1', 'evm--56'].map((networkId) => ({
+          kind: 'protocol',
+          provider: 'Unitas',
+          networkId,
+          offerId: networkId,
+          symbol: 'U',
+          logoURI: '',
+          bonusLabel: 'Bonus',
+          rate: { kind: 'apr', value: '4.1' },
+          token: { address: '0xAb', decimals: 6 },
+          tvlFiatValue: '12.5',
+          actions: ['deposit'],
+          actionType: 'deposit',
+          withdrawal: [
+            { kind: 'instant' },
+            { kind: 'queue', waitSeconds: DAY + 1 },
+          ],
+        })),
+      },
+      new Map(),
+      'eur',
+    ),
+  );
+  const { result } = renderHook(() =>
+    useEarnRouterOffers({ networkId: 'evm--1', symbol: 'U' }),
+  );
+  expect(mockLoad).toBeDefined();
+  await mockLoad?.();
+  expect(mockReadProtocols).not.toHaveBeenCalled();
+  expect(mockReadMarkets).toHaveBeenCalledWith({
+    isActive: false,
+    enabled: false,
+  });
+  expect(result.current.offers.map((row) => row.key)).toEqual(['evm--1']);
+  const [offer] = result.current.offers;
+  expect(getOfferTvl(offer, intl)).toBe('12.5 EUR');
+  expect(
+    getOfferMarkItems(offer, intl, true).map((item) => item.label),
+  ).toEqual(['Bonus', 'earn.up_to_number_days:2']);
 });

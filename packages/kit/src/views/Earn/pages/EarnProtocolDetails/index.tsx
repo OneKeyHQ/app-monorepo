@@ -108,6 +108,7 @@ import {
   ManagePositionContent,
 } from '../../../Staking/pages/ManagePosition/components/ManagePositionContent';
 import { FAQSection } from '../../../Staking/pages/ProtocolDetailsV2/FAQSection';
+import { buildDepositRoute } from '../../components/desktopHome/desktopCatalog';
 import { buildEarnStakeOfferKey } from '../../components/desktopHome/earnDesktopHome.utils';
 import { buildKeyboardPressProps } from '../../components/desktopHome/earnDesktopPressable';
 import { EasedSection } from '../../components/desktopHome/EarnEasedSection';
@@ -2023,13 +2024,23 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
   const handleOpenDeposit = useCallback(() => {
     if (
       (isEarnPhoneSheet || shouldHandEarnWindowsToExpandTab()) &&
-      panelOfferKey
+      panelOfferKey &&
+      protocolListItem
     ) {
       EarnNavigation.pushToEarnOffersDeposit(appNavigation, {
         symbol,
         networkId,
         logoURI: headerTokenLogoURI,
         offerKey: panelOfferKey,
+        depositRoute: isEarnDesktopDesignPlatform()
+          ? buildDepositRoute({
+              kind: 'protocol',
+              networkId,
+              symbol,
+              provider: protocolListItem.provider.name,
+              vault: protocolListItem.provider.vault,
+            })
+          : undefined,
         payKey: resolvedParams.payKey,
         onSuccess: handleActionSuccess,
         fromVaultPage: true,
@@ -2046,6 +2057,7 @@ const EarnProtocolDetailsPage = ({ route }: { route: IRouteProps }) => {
     isEarnPhoneSheet,
     networkId,
     panelOfferKey,
+    protocolListItem,
     resolvedParams.payKey,
     symbol,
     utm,
