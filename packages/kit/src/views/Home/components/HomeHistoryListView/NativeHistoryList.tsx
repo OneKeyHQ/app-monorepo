@@ -658,7 +658,12 @@ export function NativeHistoryList(
           }),
         { concurrency: 4, continueOnError: true },
       );
-      return Object.fromEntries(targets.map(([key]) => [key, cache.get(key)]));
+      // A read that failed leaves its address out, so a name kept from an earlier mount stays.
+      return Object.fromEntries(
+        targets.flatMap(([key]) =>
+          cache.has(key) ? [[key, cache.get(key)] as const] : [],
+        ),
+      );
     }, [addressRequestIdentity]);
   // This mount's reads win once they are in, also where a name was dropped.
   const localLabels = useMemo(

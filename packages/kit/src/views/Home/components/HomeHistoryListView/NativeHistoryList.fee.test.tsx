@@ -211,8 +211,9 @@ jest.mock('@onekeyhq/shared/src/utils/networkUtils', () => ({
   default: { getLocalNetworkInfo: () => ({ logoURI: 'test-logo' }) },
 }));
 jest.mock('@onekeyhq/shared/src/utils/promiseUtils', () => ({
+  // As the lists call it, with continueOnError: a failed task doesn't fail the rest.
   promiseAllSettledEnhanced: async (tasks: (() => Promise<unknown>)[]) =>
-    Promise.all(tasks.map((task) => task())),
+    Promise.allSettled(tasks.map((task) => task())),
 }));
 jest.mock('@onekeyhq/shared/src/walletConnect/constant', () => ({
   TX_RISKY_LEVEL_SPAM: 3,
@@ -851,6 +852,20 @@ describe('address names across a filter remount', () => {
     mockQueryAddress.mockImplementation(() => new Promise(() => {}));
     remount();
     expect(description()).toBe('18:49 • New name');
+  });
+
+  // Copilot review on #15268: a failed read must not hide the name kept from an earlier mount.
+  it('keeps a kept name when the new mount cannot read it', async () => {
+    mockAddressKey = 'label-read-fails';
+    const first = render(<NativeHistoryList {...baseProps} />);
+    await act(async () => {});
+    expect(description()).toBe('18:49 • Payee');
+    first.unmount();
+
+    mockQueryAddress.mockRejectedValue(new Error('offline'));
+    remount();
+    await act(async () => {});
+    expect(description()).toBe('18:49 • Payee');
   });
 
   it('forgets a name the address book no longer has', async () => {
