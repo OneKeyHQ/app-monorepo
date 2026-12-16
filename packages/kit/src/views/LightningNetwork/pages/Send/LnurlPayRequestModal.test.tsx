@@ -25,7 +25,9 @@ const mockFetchLnurlPayRequestResult = jest.fn<
 >();
 const mockVerifyInvoice = jest.fn<Promise<boolean>, [unknown]>();
 const mockNormalizeTxConfirm = jest.fn<Promise<void>, [INormalizeParams]>();
-const mockDappReject = jest.fn();
+// Mirrors the hook outside the extension's standalone window: rejecting closes the page only when handed a close.
+const mockDappReject = jest.fn<void, [{ close?: () => void }?]>();
+const mockClose = jest.fn();
 const mockDappResolve = jest.fn();
 
 const lnurlDetails = {
@@ -133,7 +135,7 @@ async function confirm() {
   let error: unknown;
   await act(async () => {
     try {
-      await mockFooter.onConfirm?.();
+      await mockFooter.onConfirm?.(mockClose);
     } catch (e) {
       error = e;
     }
@@ -148,6 +150,7 @@ beforeEach(() => {
   mockFetchLnurlPayRequestResult.mockResolvedValue(callbackResponse);
   mockVerifyInvoice.mockResolvedValue(true);
   mockNormalizeTxConfirm.mockResolvedValue(undefined);
+  mockDappReject.mockImplementation((options) => options?.close?.());
 });
 afterEach(() => {
   cleanup();
@@ -172,6 +175,7 @@ test('a callback invoice that passes verification opens the confirmation with th
   expect(transfersInfo[0].to).toBe(callbackResponse.pr);
   expect(transfersInfo[0].lnurlPaymentInfo).toEqual(callbackResponse);
   expect(mockDappReject).not.toHaveBeenCalled();
+  expect(mockClose).not.toHaveBeenCalled();
 });
 
 test('a site pay request whose callback invoice fails verification is rejected before confirmation', async () => {
@@ -185,6 +189,29 @@ test('a site pay request whose callback invoice fails verification is rejected b
   expect(error?.message).toBe(invalidInvoiceMessage);
 });
 
+test('a site pay request rejected for a failed verification closes its form, since the site can no longer be answered', async () => {
+  mockVerifyInvoice.mockResolvedValue(false);
+  renderModal();
+  await confirm();
+
+  expect(mockDappReject).toHaveBeenCalledTimes(1);
+  expect(mockClose).toHaveBeenCalledTimes(1);
+});
+
+test('a site pay request rejected for a failed callback closes its form before any verification', async () => {
+  mockFetchLnurlPayRequestResult.mockRejectedValue(
+    new Error('Synthetic callback failure'),
+  );
+  renderModal();
+  const error = await confirm();
+
+  expect(mockVerifyInvoice).not.toHaveBeenCalled();
+  expect(mockNormalizeTxConfirm).not.toHaveBeenCalled();
+  expect(mockDappReject).toHaveBeenCalledTimes(1);
+  expect(mockClose).toHaveBeenCalledTimes(1);
+  expect(error?.message).toBe('Synthetic callback failure');
+});
+
 test('a wallet send whose callback invoice fails verification never reaches confirmation', async () => {
   mockVerifyInvoice.mockResolvedValue(false);
   renderModal({ ...requestParams, isSendFlow: true });
@@ -192,6 +219,20 @@ test('a wallet send whose callback invoice fails verification never reaches conf
 
   expect(mockNormalizeTxConfirm).not.toHaveBeenCalled();
   expect(error?.message).toBe(invalidInvoiceMessage);
+  // The wallet's own form stays open so the user can retry.
+  expect(mockClose).not.toHaveBeenCalled();
+});
+
+test('a wallet send whose callback fails keeps its form open for a retry', async () => {
+  mockFetchLnurlPayRequestResult.mockRejectedValue(
+    new Error('Synthetic callback failure'),
+  );
+  renderModal({ ...requestParams, isSendFlow: true });
+  const error = await confirm();
+
+  expect(mockNormalizeTxConfirm).not.toHaveBeenCalled();
+  expect(mockClose).not.toHaveBeenCalled();
+  expect(error?.message).toBe('Synthetic callback failure');
 });
 
 test('a verification that throws is rejected before confirmation', async () => {

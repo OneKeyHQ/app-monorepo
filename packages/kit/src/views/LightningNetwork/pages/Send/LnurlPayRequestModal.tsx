@@ -133,6 +133,13 @@ function LnurlPayRequestModal() {
           : (formValue.amount ?? 0);
 
       const amount = new BigNumber(amountSats).times(1000).toNumber(); // convert to millisatoshis
+      // Rejecting a site's request drops its callback, so the form closes with it: a retry from a form left open could
+      // pay without the site ever hearing back. A wallet send has no site to answer and stays open for a retry.
+      const rejectRequest = () => {
+        dappApprove.reject({
+          close: routeParams.isSendFlow ? undefined : () => close?.(),
+        });
+      };
       try {
         const params: {
           amount: number;
@@ -148,7 +155,7 @@ function LnurlPayRequestModal() {
       } catch (e: any) {
         console.log('fetchLnurlPayRequestResult error: ', e);
         setIsLoading(false);
-        dappApprove.reject();
+        rejectRequest();
         const message = (e as Error)?.message ?? e;
         throw new OneKeyError({
           message,
@@ -214,7 +221,7 @@ function LnurlPayRequestModal() {
         });
       } catch (e: any) {
         console.log('lnurl withdraw error: ', e);
-        dappApprove.reject();
+        rejectRequest();
         const message = (e as Error)?.message ?? e;
         throw new OneKeyError({
           message,
