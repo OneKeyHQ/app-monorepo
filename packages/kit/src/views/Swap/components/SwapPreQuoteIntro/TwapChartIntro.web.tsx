@@ -34,6 +34,7 @@ import {
   useTwapFeatures,
 } from './introParts.web';
 import {
+  ENTER_PAUSE_MS,
   IntroTitle,
   PanelRect,
   StageCorner,
@@ -738,6 +739,8 @@ function ChartStage({
   onPhase,
   onRunEnd,
   replay,
+  entering,
+  held,
   onReplay,
   texts,
 }: {
@@ -746,6 +749,8 @@ function ChartStage({
   onPhase: (phase: number) => void;
   onRunEnd: (run: number) => void;
   replay: number;
+  entering: boolean;
+  held: boolean;
   onReplay: () => void;
   texts: IStageTexts;
 }) {
@@ -765,6 +770,8 @@ function ChartStage({
       autoPlay,
       host,
       pinTarget: featureMoment(pinnedFeature),
+      startT: entering ? CARD_START_MS - ENTER_PAUSE_MS : 0,
+      held,
       restT: TWAP_DEMO_TIMELINE.rest,
       reduced,
       replay,
@@ -1101,6 +1108,8 @@ export function TwapChartIntro({
   const {
     autoPlay,
     replay,
+    entering,
+    held,
     playAgain,
     onRunEnd,
     hoveredFeature,
@@ -1135,6 +1144,8 @@ export function TwapChartIntro({
         onPhase={setPhase}
         onRunEnd={onRunEnd}
         replay={replay}
+        entering={entering}
+        held={held}
         onReplay={playAgain}
         texts={texts}
       />

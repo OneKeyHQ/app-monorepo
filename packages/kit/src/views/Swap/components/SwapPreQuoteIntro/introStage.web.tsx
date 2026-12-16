@@ -9,6 +9,10 @@ import { SizableText, YStack, useTheme } from '@onekeyhq/components';
 const JUMP_MS = 1600;
 // How long a still of the old moment takes to fade out over the stage.
 export const DISSOLVE_MS = 300;
+
+// When the user comes to the card, its stage stays empty this long before
+// anything shows, so the eye has settled on it by then.
+export const ENTER_PAUSE_MS = 500;
 const STILL_ATTR = 'data-stage-still';
 
 export const clamp01 = (value: number) => Math.min(1, Math.max(0, value));
@@ -165,9 +169,17 @@ export interface IStageClock {
 }
 
 // Without the first run, the clock starts where the demo rests.
-function createClock(autoPlay: boolean, restT: number): IStageClock {
+function createClock({
+  autoPlay,
+  startT,
+  restT,
+}: {
+  autoPlay: boolean;
+  startT: number;
+  restT: number;
+}): IStageClock {
   return {
-    t: autoPlay ? 0 : restT,
+    t: autoPlay ? startT : restT,
     last: 0,
     phase: -1,
     playing: autoPlay,
@@ -178,6 +190,10 @@ function createClock(autoPlay: boolean, restT: number): IStageClock {
 
 interface IClockInput {
   pinTarget: number | undefined;
+  // Where a run starts; below 0, it starts with a pause.
+  startT: number;
+  // Keeps a run at its start.
+  held: boolean;
   // The last moment of the run, where the demo rests.
   restT: number;
   reduced: boolean;
@@ -202,7 +218,7 @@ function easeTo(clock: IStageClock, target: number, dt: number) {
 function stepClock(
   clock: IStageClock,
   now: number,
-  { pinTarget, restT, reduced, replay, goals }: IClockInput,
+  { pinTarget, startT, held, restT, reduced, replay, goals }: IClockInput,
 ): boolean {
   const dt = clock.last ? Math.min(64, now - clock.last) : 16;
   clock.last = now;
@@ -217,7 +233,7 @@ function stepClock(
     if (!reduced) {
       // The run fades itself in from its start, under a still of the moment
       // it leaves.
-      clock.t = 0;
+      clock.t = startT;
       return true;
     }
   }
@@ -233,6 +249,9 @@ function stepClock(
     return false;
   }
   if (clock.playing) {
+    if (held) {
+      return false;
+    }
     // A pin met on the run hands back where it left the clock, and the run
     // goes on from there.
     clock.t = Math.min(restT, clock.t + dt);
@@ -330,7 +349,7 @@ export function useStageLoop<TScene>(
   input: IStageInput<TScene>,
   draw: (scene: TScene, clock: IStageClock) => number,
 ) {
-  const [clock] = useState(() => createClock(input.autoPlay, input.restT));
+  const [clock] = useState(() => createClock(input));
   const [live] = useState<{
     current?: IStageInput<TScene>;
     wake?: () => void;
@@ -367,10 +386,15 @@ export function useStageLoop<TScene>(
       }
       // The run, or an ease that has yet to arrive, moves the clock on even
       // through moments that look the same.
+      const waiting = clock.playing && current.held;
       const running =
-        clock.playing && !current.reduced && current.pinTarget === undefined;
+        clock.playing &&
+        !waiting &&
+        !current.reduced &&
+        current.pinTarget === undefined;
       const arrived =
-        Math.abs((current.pinTarget ?? current.restT) - clock.t) < 0.5 &&
+        (waiting ||
+          Math.abs((current.pinTarget ?? current.restT) - clock.t) < 0.5) &&
         Object.entries(current.goals).every(
           ([key, goal]) =>
             Math.abs((clock.amounts[key] ?? goal) - goal) < 0.001,

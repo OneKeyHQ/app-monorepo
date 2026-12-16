@@ -25,6 +25,7 @@ import {
 } from './introParts.web';
 import {
   DISSOLVE_MS,
+  ENTER_PAUSE_MS,
   IntroTitle,
   PanelRect,
   StageCorner,
@@ -519,6 +520,8 @@ function FlowStage({
   onPhase,
   onRunEnd,
   replay,
+  entering,
+  held,
   onReplay,
 }: {
   autoPlay: boolean;
@@ -526,6 +529,8 @@ function FlowStage({
   onPhase: (phase: number) => void;
   onRunEnd: (run: number) => void;
   replay: number;
+  entering: boolean;
+  held: boolean;
   onReplay: () => void;
 }) {
   const colors = useStageColors();
@@ -544,6 +549,8 @@ function FlowStage({
       autoPlay,
       host,
       pinTarget: featureMoment(pinnedFeature, timeline),
+      startT: entering ? SOURCE_IN_START_MS - ENTER_PAUSE_MS : 0,
+      held,
       restT: timeline.rest,
       reduced,
       replay,
@@ -779,6 +786,8 @@ export function SwapFlowIntro({ autoPlay: playsFirst }: IPreQuoteIntroProps) {
   const {
     autoPlay,
     replay,
+    entering,
+    held,
     playAgain,
     onRunEnd,
     hoveredFeature,
@@ -806,6 +815,8 @@ export function SwapFlowIntro({ autoPlay: playsFirst }: IPreQuoteIntroProps) {
         onPhase={setPhase}
         onRunEnd={onRunEnd}
         replay={replay}
+        entering={entering}
+        held={held}
         onReplay={playAgain}
       />
       <FeatureCells

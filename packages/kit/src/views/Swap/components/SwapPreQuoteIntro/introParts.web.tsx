@@ -15,6 +15,8 @@ import useListenTabFocusState from '@onekeyhq/kit/src/hooks/useListenTabFocusSta
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { ETabRoutes } from '@onekeyhq/shared/src/routes';
 
+import { ENTER_PAUSE_MS } from './introStage.web';
+
 function prefersReducedMotion() {
   if (typeof globalThis.matchMedia !== 'function') {
     return false;
@@ -48,16 +50,22 @@ export function useSettledValue<T>(
   return settled;
 }
 
-// Calls onReturn when the user comes back to the app's trade tab from another
-// one. A dialog over the page is no such return.
-function useReturnToSwap(onReturn: () => void) {
-  const away = useRef(false);
+// Whether the user has left the app's trade tab for another one, and a call as
+// they do. A dialog over the page is no such leave.
+function useAwayFromSwap(onLeave: () => void) {
+  const [away, setAway] = useState(false);
+  // Read by the listener, which can run again before the state has rendered.
+  const awayNow = useRef(false);
   useListenTabFocusState(ETabRoutes.Swap, (isFocus) => {
-    if (isFocus && away.current) {
-      onReturn();
+    if (isFocus === awayNow.current) {
+      awayNow.current = !isFocus;
+      setAway(!isFocus);
+      if (!isFocus) {
+        onLeave();
+      }
     }
-    away.current = !isFocus;
   });
+  return away;
 }
 
 // The cards whose demo has played since the app started. A card is gone while
@@ -70,6 +78,10 @@ const playedCards = new Set<string>();
 // the trade page does not play it again. With reduced motion it never plays.
 // The replay button plays it at once.
 //
+// A run that plays as the user comes to the card starts with a pause
+// (`entering`). The one for their return is set up as they leave, and waits for
+// them (`held`), so they come back to an empty stage and not to the old moment.
+//
 // A feature pointed at holds the demo at its moment. When the pointer leaves
 // it, a run it stopped starts again from its start, while after a run has
 // ended the demo goes back to its last moment.
@@ -78,19 +90,31 @@ export function useIntroRuns(card: 'swap' | 'twap', playsFirst: boolean) {
   // Read as the card mounts; later runs go through `replay`.
   const [autoPlay] = useState(() => playsFirst && !playedCards.has(card));
   useEffect(() => {
-    if (autoPlay) {
-      playedCards.add(card);
+    if (!autoPlay) {
+      return undefined;
     }
+    // Only once its pause is over: as the app opens on another tab inside the
+    // trade page, a card can come and go before anyone sees it.
+    const timer = setTimeout(() => playedCards.add(card), ENTER_PAUSE_MS);
+    return () => clearTimeout(timer);
   }, [autoPlay, card]);
-  const [replay, setReplay] = useState(0);
+  const [{ replay, entering }, setRun] = useState({
+    replay: 0,
+    entering: true,
+  });
   // The last run that played to its end, as the stage loop reports it. A
   // first run that does not play counts as ended.
   const [endedRun, setEndedRun] = useState(autoPlay ? -1 : 0);
   const playing = !reduced && endedRun !== replay;
-  const playAgain = useCallback(
-    () => setReplay((previous) => previous + 1),
+  const startRun = useCallback(
+    (asEntering: boolean) =>
+      setRun((previous) => ({
+        replay: previous.replay + 1,
+        entering: asEntering,
+      })),
     [],
   );
+  const playAgain = useCallback(() => startRun(false), [startRun]);
   const [hoveredFeature, setHoveredFeature] = useState<number | undefined>();
   // In the same update that lets the feature go, so the stage goes straight
   // to the start instead of first going on from the feature's moment.
@@ -103,10 +127,12 @@ export function useIntroRuns(card: 'swap' | 'twap', playsFirst: boolean) {
     [playAgain, playing],
   );
   const settledFeature = useSettledValue(hoveredFeature, 100, replayOnLeave);
-  useReturnToSwap(playAgain);
+  const held = useAwayFromSwap(() => startRun(true));
   return {
     autoPlay,
     replay,
+    entering,
+    held,
     playAgain,
     onRunEnd: setEndedRun,
     playing,

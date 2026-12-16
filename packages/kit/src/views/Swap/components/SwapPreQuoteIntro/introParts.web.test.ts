@@ -3,6 +3,7 @@
 import { act, renderHook } from '@testing-library/react';
 
 import { useIntroRuns } from './introParts.web';
+import { ENTER_PAUSE_MS } from './introStage.web';
 
 // Whether the app is on its trade tab.
 let mockTabListener: ((isFocus: boolean) => void) | undefined;
@@ -36,13 +37,17 @@ describe('useIntroRuns', () => {
   });
 
   it('plays the first time each card opens, and not when it opens again', () => {
-    // Opened over a quote, it has not played yet.
+    // Opened over a quote, or gone before its run began, it has not played yet.
     renderRuns('swap', false).unmount();
+    const passing = renderRuns('swap', true);
+    wait(ENTER_PAUSE_MS - 1);
+    passing.unmount();
 
     const first = renderRuns('swap', true);
     expect(first.result.current.autoPlay).toBe(true);
     expect(first.result.current.playing).toBe(true);
     // Another tab inside the trade page, in the middle of the run.
+    wait(ENTER_PAUSE_MS);
     first.unmount();
     const twap = renderRuns('twap', true);
     expect(twap.result.current.playing).toBe(true);
@@ -69,10 +74,14 @@ describe('useIntroRuns', () => {
     act(() => mockTabListener?.(true));
     expect(result.current.playing).toBe(false);
 
+    // The run waits at its start until they are back.
     act(() => mockTabListener?.(false));
-    expect(result.current.playing).toBe(false);
+    expect(result.current.replay).toBe(1);
+    expect(result.current.held).toBe(true);
     act(() => mockTabListener?.(true));
+    expect(result.current.held).toBe(false);
     expect(result.current.playing).toBe(true);
+    expect(result.current.replay).toBe(1);
   });
 
   it('plays at once on replay', () => {
@@ -80,8 +89,19 @@ describe('useIntroRuns', () => {
 
     act(() => result.current.playAgain());
     expect(result.current.playing).toBe(true);
+    expect(result.current.entering).toBe(false);
     endRun(result);
     expect(result.current.playing).toBe(false);
+  });
+
+  it('starts with a pause as the user comes to the card', () => {
+    const { result } = renderRuns('swap', false);
+    expect(result.current.entering).toBe(true);
+
+    act(() => result.current.playAgain());
+    act(() => mockTabListener?.(false));
+    act(() => mockTabListener?.(true));
+    expect(result.current.entering).toBe(true);
   });
 
   it('starts a run over when the pointer leaves a feature that stopped it', () => {
