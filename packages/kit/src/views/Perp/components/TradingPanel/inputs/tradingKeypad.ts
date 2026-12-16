@@ -1,4 +1,10 @@
-import { createContext, useContext, useLayoutEffect, useState } from 'react';
+import {
+  createContext,
+  useContext,
+  useLayoutEffect,
+  useReducer,
+  useRef,
+} from 'react';
 import type { RefObject } from 'react';
 
 import { applyAmountKey } from '@onekeyhq/kit/src/components/AmountKeypad/amountKeypadRules';
@@ -142,6 +148,8 @@ export const TradingKeypadContext = createContext<ITradingKeypad | undefined>(
   undefined,
 );
 
+type IFieldSelection = { value: string; start: number; end: number };
+
 export function useTradingKeypadField({
   id,
   enabled,
@@ -155,7 +163,8 @@ export function useTradingKeypadField({
   id: string;
   enabled: boolean;
   value: string;
-  onChange: (text: string) => void;
+  // Return false when the field rejects the text synchronously.
+  onChange: (text: string) => boolean | void;
   validator?: (text: string) => boolean;
   showDecimal: boolean;
   shortcuts?: ITradingKeypadShortcut[];
@@ -163,25 +172,34 @@ export function useTradingKeypadField({
 }) {
   const context = useContext(TradingKeypadContext);
   const keypad = enabled ? context : undefined;
-  const [edit, setEdit] = useState<{
-    value: string;
-    start: number;
-    end: number;
-  }>();
-  // A preset, order book tap or unit change can replace the entire value.
-  const selection = edit?.value === value ? edit : undefined;
+  const [, refreshSelection] = useReducer(
+    (revision: number) => revision + 1,
+    0,
+  );
+  const committedSelection = useRef<IFieldSelection>(undefined);
+  const pendingEdits = useRef<IFieldSelection[]>([]);
+  // Keep the caret for the value the field accepted. If it rejected the
+  // edit, the selection for the previous value still applies.
+  const selection =
+    pendingEdits.current.findLast((edit) => edit.value === value) ??
+    (committedSelection.current?.value === value
+      ? committedSelection.current
+      : undefined);
   // A percentage preset is a display value. Edit it like a full selection.
   const start = replaceOnKeyPress ? 0 : (selection?.start ?? value.length);
   const end = replaceOnKeyPress
     ? value.length
     : (selection?.end ?? value.length);
-  const before = value.slice(0, start);
-  const after = value.slice(end);
+  const clearSelection = () => {
+    committedSelection.current = undefined;
+    pendingEdits.current = [];
+    refreshSelection();
+  };
   const replace = (text: string, caret: number) => {
-    if (keypad?.getField()?.id !== id || (validator && !validator(text)))
-      return;
-    onChange(text);
-    setEdit({ value: text, start: caret, end: caret });
+    if (keypad?.getField()?.id !== id || validator?.(text) === false) return;
+    if (onChange(text) === false) return;
+    pendingEdits.current.push({ value: text, start: caret, end: caret });
+    refreshSelection();
   };
   const field: IField = {
     id,
@@ -190,29 +208,38 @@ export function useTradingKeypadField({
       ...shortcut,
       onPress: () => {
         if (shortcut.disabled || keypad?.getField()?.id !== id) return;
-        setEdit(undefined);
+        clearSelection();
         shortcut.onPress();
       },
     })),
     isEmpty: !value,
-    hasDecimal: (before + after).includes('.'),
+    hasDecimal: (value.slice(0, start) + value.slice(end)).includes('.'),
     onKeyPress(key) {
-      if (key === 'backspace' && start !== end) {
-        replace(before + after, start);
+      // Key presses between renders build on the last accepted edit.
+      const pending = pendingEdits.current.at(-1);
+      const text = pending?.value ?? value;
+      const from = pending?.start ?? start;
+      const to = pending?.end ?? end;
+      const before = text.slice(0, from);
+      const after = text.slice(to);
+      if (key === 'backspace' && from !== to) {
+        replace(before + after, from);
         return;
       }
       if (key === '.' && (!showDecimal || after.includes('.'))) return;
       const next = applyAmountKey(before, key);
       if (next.status === 'accepted') {
         replace(next.value + after, next.value.length);
-      } else if (next.status === 'unchanged' && key === '0' && start !== end) {
+      } else if (next.status === 'unchanged' && key === '0' && from !== to) {
         // A leading zero stays zero, but it still replaces the selected text.
-        replace(before + after, start);
+        replace(before + after, from);
       }
     },
     onClear: () => replace('', 0),
   };
   useLayoutEffect(() => {
+    committedSelection.current = selection;
+    pendingEdits.current = [];
     keypad?.update(field);
   });
   useLayoutEffect(() => () => keypad?.blur(id), [id, keypad]);
@@ -224,7 +251,7 @@ export function useTradingKeypadField({
     onFocus: (event: TextInputFocusEvent) => keypad.focus(field, event),
     onBlur: () => {
       keypad.blur(id);
-      setEdit(undefined);
+      clearSelection();
     },
     selection: selection && { start, end },
     onSelectionChange: ({ nativeEvent }: TextInputSelectionChangeEvent) => {
@@ -233,7 +260,8 @@ export function useTradingKeypadField({
         keypad.getField()?.id === id &&
         (next.start !== start || next.end !== end)
       ) {
-        setEdit({ value, ...next });
+        committedSelection.current = { value, ...next };
+        refreshSelection();
       }
     },
   };

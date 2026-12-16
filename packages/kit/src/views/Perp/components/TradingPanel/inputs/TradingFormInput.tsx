@@ -77,7 +77,7 @@ interface IInputHelper {
 interface ITradingFormInputProps {
   testID?: string;
   value: string;
-  onChange: (value: string) => void;
+  onChange: (value: string) => boolean | void;
   label: string;
   placeholder?: string;
   labelTooltip?: string;

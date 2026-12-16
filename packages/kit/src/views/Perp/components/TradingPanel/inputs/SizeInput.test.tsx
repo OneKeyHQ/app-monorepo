@@ -14,6 +14,7 @@ import {
   TWAP_MIN_ORDER_NOTIONAL,
   isTwapTotalNotionalValid,
 } from '@onekeyhq/shared/src/utils/hyperliquidTwapUtils';
+import { validateSizeInput } from '@onekeyhq/shared/src/utils/perpsUtils';
 import { EPerpsSizeInputMode } from '@onekeyhq/shared/types/hyperliquid';
 
 import { PerpKeyboardAwareDialogContent } from '../../PerpKeyboardAwareDialogContent';
@@ -371,6 +372,74 @@ describe('Perps professional order keypad', () => {
     act(() => keypad.getField()?.onKeyPress('0'));
     expect(onChange).toHaveBeenCalledWith('0');
   });
+
+  it('applies consecutive keys before the controlled value rerenders', () => {
+    const keypad = createTradingKeypad({ current: null });
+    function AmountField() {
+      const [amount, setAmount] = useState('1');
+      return (
+        <TradingFormInput
+          isMobile
+          testID="amount"
+          label="Amount"
+          value={amount}
+          onChange={setAmount}
+        />
+      );
+    }
+    const view = render(
+      <TradingKeypadContext.Provider value={keypad}>
+        <AmountField />
+      </TradingKeypadContext.Provider>,
+    );
+    const amount = view.getByTestId('amount');
+    fireEvent(amount, 'focus', { currentTarget: { blur: jest.fn() } });
+    act(() => {
+      const field = keypad.getField();
+      field?.onKeyPress('2');
+      field?.onKeyPress('3');
+    });
+    expect(amount.props.value).toBe('123');
+  });
+
+  it.each([true, false])(
+    'keeps the caret after a rejected key (explicit rejection=%s)',
+    (explicitRejection) => {
+      const keypad = createTradingKeypad({ current: null });
+      function AmountField() {
+        const [amount, setAmount] = useState('12.34');
+        return (
+          <TradingFormInput
+            isMobile
+            testID="amount"
+            label="Amount"
+            value={amount}
+            onChange={(text) => {
+              if (!validateSizeInput(text, 2)) {
+                return explicitRejection ? false : undefined;
+              }
+              setAmount(text);
+            }}
+          />
+        );
+      }
+      const view = render(
+        <TradingKeypadContext.Provider value={keypad}>
+          <AmountField />
+        </TradingKeypadContext.Provider>,
+      );
+      const amount = view.getByTestId('amount');
+      fireEvent(amount, 'focus', { currentTarget: { blur: jest.fn() } });
+      fireEvent(amount, 'selectionChange', {
+        nativeEvent: { selection: { start: 4, end: 4 } },
+      });
+      act(() => keypad.getField()?.onKeyPress('5'));
+      expect(amount.props.value).toBe('12.34');
+      expect(amount.props.selection).toEqual({ start: 4, end: 4 });
+      act(() => keypad.getField()?.onKeyPress('backspace'));
+      expect(amount.props.value).toBe('12.4');
+    },
+  );
 
   it('edits the scale price at the caret and hands focus to the integer count', () => {
     const keypad = createTradingKeypad({ current: null });

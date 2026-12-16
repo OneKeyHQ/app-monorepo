@@ -29,10 +29,14 @@ import { useTradingKeypadField } from './tradingKeypad';
 
 const TpslInputWithDone = ({
   percentKind,
+  onChangeText,
   ...inputProps
-}: ComponentProps<typeof Input> & { percentKind?: 'tp' | 'sl' }) => {
+}: Omit<ComponentProps<typeof Input>, 'onChangeText'> & {
+  percentKind?: 'tp' | 'sl';
+  onChangeText?: (text: string) => boolean | void;
+}) => {
   const accessoryId = useId();
-  const { value = '', onChangeText } = inputProps;
+  const { value = '' } = inputProps;
   // A manually entered trigger can imply a loss on TP or a gain on SL.
   // Keep the trigger, but don't display that return under the opposite sign.
   const keypadValue = percentKind && value.startsWith('-') ? '' : value;
@@ -40,11 +44,10 @@ const TpslInputWithDone = ({
     // A pasted sign must match the field. The form takes the magnitude.
     if (percentKind && /^[+-]/.test(text)) {
       const sign = percentKind === 'tp' ? '+' : '-';
-      if (text[0] !== sign || !/^[+-][0-9.]/.test(text)) return;
-      onChangeText?.(text.slice(1));
-      return;
+      if (text[0] !== sign || !/^[+-][0-9.]/.test(text)) return false;
+      return onChangeText?.(text.slice(1));
     }
-    onChangeText?.(text);
+    return onChangeText?.(text);
   };
   const keypad = useTradingKeypadField({
     id: accessoryId,
@@ -60,7 +63,10 @@ const TpslInputWithDone = ({
         {...inputProps}
         {...keypad}
         value={keypad ? keypadValue : value}
-        onChangeText={keypad ? handleKeypadChange : onChangeText}
+        onChangeText={(text) => {
+          const changeText = keypad ? handleKeypadChange : onChangeText;
+          changeText?.(text);
+        }}
         onFocus={(event) => {
           keypad?.onFocus(event);
           inputProps.onFocus?.(event);
@@ -263,9 +269,9 @@ export const TpslInput = memo(
 
     const handleTpPriceChange = useCallback(
       (value: string) => {
-        if (value === '-') return;
+        if (value === '-') return false;
         const _value = value.replace(/。/g, '.');
-        if (!validatePriceInput(_value, szDecimals)) return;
+        if (!validatePriceInput(_value, szDecimals)) return false;
         const percent = calculatePercent(_value, true);
         setInternalState((prev) => ({
           ...prev,
@@ -293,7 +299,7 @@ export const TpslInput = memo(
 
     const handleTpPercentChange = useCallback(
       (value: string) => {
-        if (!isValidPercent(value)) return;
+        if (!isValidPercent(value)) return false;
         const calculatedPrice = canCalculate(value)
           ? calculatePrice(value, true)
           : '';
@@ -318,9 +324,9 @@ export const TpslInput = memo(
 
     const handleSlPriceChange = useCallback(
       (value: string) => {
-        if (value === '-') return;
+        if (value === '-') return false;
         const _value = value.replace(/。/g, '.');
-        if (!validatePriceInput(_value, szDecimals)) return;
+        if (!validatePriceInput(_value, szDecimals)) return false;
         const percent = calculatePercent(_value, false);
         setInternalState((prev) => ({
           ...prev,
@@ -337,7 +343,7 @@ export const TpslInput = memo(
 
     const handleSlPercentChange = useCallback(
       (value: string) => {
-        if (!isValidPercent(value)) return;
+        if (!isValidPercent(value)) return false;
         const calculatedPrice = canCalculate(value)
           ? calculatePrice(value, false)
           : '';

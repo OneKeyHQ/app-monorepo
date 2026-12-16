@@ -192,9 +192,8 @@ const AdjustPositionMarginForm = memo(
     }, []);
 
     const handleAmountChange = useCallback((value: string) => {
-      if (value === '' || validateSizeInput(value, 2)) {
-        setAmount(value);
-      }
+      if (!validateSizeInput(value, 2)) return false;
+      setAmount(value);
     }, []);
 
     const maxAmount = action === 'add' ? maxAdd : maxRemove;
