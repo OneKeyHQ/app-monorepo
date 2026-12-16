@@ -25,17 +25,60 @@ import {
 } from '@onekeyhq/shared/src/utils/perpsUtils';
 
 import { InputAccessoryDoneButton } from './TradingFormInput';
+import { useTradingKeypadField } from './tradingKeypad';
 
-const TpslInputWithDone = (inputProps: ComponentProps<typeof Input>) => {
+const TpslInputWithDone = ({
+  percentKind,
+  onChangeText,
+  ...inputProps
+}: Omit<ComponentProps<typeof Input>, 'onChangeText'> & {
+  percentKind?: 'tp' | 'sl';
+  onChangeText?: (text: string) => boolean | void;
+}) => {
   const accessoryId = useId();
+  const { value = '' } = inputProps;
+  // A manually entered trigger can imply a loss on TP or a gain on SL.
+  // Keep the trigger, but don't display that return under the opposite sign.
+  const keypadValue = percentKind && value.startsWith('-') ? '' : value;
+  const handleKeypadChange = (text: string) => {
+    // A pasted sign must match the field. The form takes the magnitude.
+    if (percentKind && /^[+-]/.test(text)) {
+      const sign = percentKind === 'tp' ? '+' : '-';
+      if (text[0] !== sign || !/^[+-][0-9.]/.test(text)) return false;
+      return onChangeText?.(text.slice(1));
+    }
+    return onChangeText?.(text);
+  };
+  const keypad = useTradingKeypadField({
+    id: accessoryId,
+    enabled: !inputProps.disabled,
+    value: keypadValue,
+    onChange: handleKeypadChange,
+    showDecimal: true,
+  });
+  const showAccessory = platformEnv.isNativeIOS && !keypad;
   return (
     <>
       <Input
         {...inputProps}
-        inputAccessoryViewID={platformEnv.isNativeIOS ? accessoryId : undefined}
+        {...keypad}
+        value={keypad ? keypadValue : value}
+        onChangeText={(text) => {
+          const changeText = keypad ? handleKeypadChange : onChangeText;
+          changeText?.(text);
+        }}
+        onFocus={(event) => {
+          keypad?.onFocus(event);
+          inputProps.onFocus?.(event);
+        }}
+        onBlur={(event) => {
+          keypad?.onBlur();
+          inputProps.onBlur?.(event);
+        }}
+        inputAccessoryViewID={showAccessory ? accessoryId : undefined}
         testID="perp-tpsl-input-with-done-input"
       />
-      {platformEnv.isNativeIOS ? (
+      {showAccessory ? (
         <InputAccessoryView nativeID={accessoryId}>
           <InputAccessoryDoneButton />
         </InputAccessoryView>
@@ -226,9 +269,9 @@ export const TpslInput = memo(
 
     const handleTpPriceChange = useCallback(
       (value: string) => {
-        if (value === '-') return;
+        if (value === '-') return false;
         const _value = value.replace(/。/g, '.');
-        if (!validatePriceInput(_value, szDecimals)) return;
+        if (!validatePriceInput(_value, szDecimals)) return false;
         const percent = calculatePercent(_value, true);
         setInternalState((prev) => ({
           ...prev,
@@ -256,7 +299,7 @@ export const TpslInput = memo(
 
     const handleTpPercentChange = useCallback(
       (value: string) => {
-        if (!isValidPercent(value)) return;
+        if (!isValidPercent(value)) return false;
         const calculatedPrice = canCalculate(value)
           ? calculatePrice(value, true)
           : '';
@@ -281,9 +324,9 @@ export const TpslInput = memo(
 
     const handleSlPriceChange = useCallback(
       (value: string) => {
-        if (value === '-') return;
+        if (value === '-') return false;
         const _value = value.replace(/。/g, '.');
-        if (!validatePriceInput(_value, szDecimals)) return;
+        if (!validatePriceInput(_value, szDecimals)) return false;
         const percent = calculatePercent(_value, false);
         setInternalState((prev) => ({
           ...prev,
@@ -300,7 +343,7 @@ export const TpslInput = memo(
 
     const handleSlPercentChange = useCallback(
       (value: string) => {
-        if (!isValidPercent(value)) return;
+        if (!isValidPercent(value)) return false;
         const calculatedPrice = canCalculate(value)
           ? calculatePrice(value, false)
           : '';
@@ -553,6 +596,7 @@ export const TpslInput = memo(
                 placeholder={intl.formatMessage({
                   id: ETranslations.perp_trade_tp_price_gain,
                 })}
+                percentKind="tp"
                 value={internalState.tpGainPercent}
                 onChangeText={handleTpPercentChange}
                 onFocus={() => setFocusedField('tpPercent')}
@@ -712,6 +756,7 @@ export const TpslInput = memo(
                 })}
                 textAlign="right"
                 leftIconName="MinusSmallOutline"
+                percentKind="sl"
                 value={internalState.slLossPercent}
                 onChangeText={handleSlPercentChange}
                 onFocus={() => setFocusedField('slPercent')}
