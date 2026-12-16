@@ -254,7 +254,7 @@ describe('initSentry', () => {
       },
     });
 
-    // A page sent to the dApp risk check keeps only its origin and path.
+    // A page sent to the dApp risk check loses its query.
     const checkHostUrl = (pageUrl: string) =>
       `https://wallet.onekey.so/utility/v1/discover/check-host?url=${pageUrl}&from=app`;
     expect(
@@ -269,8 +269,8 @@ describe('initSentry', () => {
       ),
     ).toEqual(
       [
-        'https%3A%2F%2Fhelp.onekey.so',
-        'https%253A%252F%252Fhelp.onekey.so',
+        'https%3A%2F%2Fhelp.onekey.so%2F',
+        'https%253A%252F%252Fhelp.onekey.so%252F',
       ].map((pageUrl) => ({
         category: 'xhr',
         data: { url: checkHostUrl(pageUrl) },

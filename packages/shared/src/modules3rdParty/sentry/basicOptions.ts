@@ -213,25 +213,48 @@ const SEARCH_INPUT_QUERY_PARAM_REGEXP =
 
 // A query parameter can carry a whole URL, such as the page sent to the dApp
 // risk check. That page's own query and fragment can hold what the user typed
-// into the page (a help center or web search opened in the browser), so only
-// its origin and path are kept, however many times it was percent-encoded.
+// into the page (a help center or web search opened in the browser), and its
+// user name and password are credentials. Each percent-encoding level is read
+// with the URL parser, which also accepted the page before the request was
+// sent. At the first level that parses, the URL is kept without those four
+// parts, encoded to the same level.
 const QUERY_PARAM_REGEXP = /([?&][^=&#]*=)([^&#]*)/g;
-const URL_SCHEME_REGEXP = /^[a-z][a-z\d+.-]*:/i;
-const URL_CREDENTIALS_REGEXP = /^([a-z][a-z\d+.-]*:\/\/)[^/@]*@/i;
 const MAX_NESTED_URL_DECODES = 3;
 
-const keepOriginAndPathOfNestedUrl = (value: string): string => {
+const parseNestedUrl = (value: string): URL | undefined => {
+  // A URL without a base starts with a scheme and a colon.
+  if (!value.includes(':')) {
+    return undefined;
+  }
+  try {
+    return new URL(value);
+  } catch {
+    return undefined;
+  }
+};
+
+const dropCredentialsQueryAndFragmentOfNestedUrl = (value: string): string => {
   let candidate = value;
   for (let decodes = 0; decodes <= MAX_NESTED_URL_DECODES; decodes += 1) {
-    if (URL_SCHEME_REGEXP.test(candidate)) {
-      const [beforeQuery] = candidate.split(/[?#]/, 1);
-      let originAndPath = beforeQuery.replace(URL_CREDENTIALS_REGEXP, '$1');
-      if (originAndPath !== candidate) {
-        for (let index = 0; index < decodes; index += 1) {
-          originAndPath = encodeURIComponent(originAndPath);
-        }
-        return originAndPath;
+    const nestedUrl = parseNestedUrl(candidate);
+    if (nestedUrl) {
+      if (
+        !nestedUrl.username &&
+        !nestedUrl.password &&
+        !nestedUrl.search &&
+        !nestedUrl.hash
+      ) {
+        return value;
       }
+      nestedUrl.username = '';
+      nestedUrl.password = '';
+      nestedUrl.search = '';
+      nestedUrl.hash = '';
+      let keptUrl = nestedUrl.href;
+      for (let index = 0; index < decodes; index += 1) {
+        keptUrl = encodeURIComponent(keptUrl);
+      }
+      return keptUrl;
     }
     let decoded = candidate;
     try {
@@ -261,7 +284,7 @@ export const redactSearchInputFromRequestBreadcrumb = <
     .replace(
       QUERY_PARAM_REGEXP,
       (param, nameAndEquals: string, value: string) => {
-        const nestedUrl = keepOriginAndPathOfNestedUrl(value);
+        const nestedUrl = dropCredentialsQueryAndFragmentOfNestedUrl(value);
         return nestedUrl === value ? param : `${nameAndEquals}${nestedUrl}`;
       },
     );

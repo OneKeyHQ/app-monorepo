@@ -1208,7 +1208,7 @@ describe('buildBasicOptions', () => {
       );
     });
 
-    test('keeps only the origin and path of a URL sent as a request parameter', () => {
+    test('drops the credentials, query and fragment of a URL sent as a request parameter', () => {
       const options = buildBasicOptions({ onError: jest.fn() });
       // The Perps guide search opens this page in the browser, whose risk check
       // sends it as the `url` parameter of the check-host request.
@@ -1230,6 +1230,15 @@ describe('buildBasicOptions', () => {
           `/redirect?target=${encodeURIComponent(
             'https://user@example.com/path#q=abandon%20ability',
           )}`,
+          // Spellings the URL parser reads as a user name and password.
+          checkHostUrl(
+            encodeURIComponent(
+              'https://alice@example.com:pass@example.com/v1?q=x',
+            ),
+          ),
+          checkHostUrl(
+            encodeURIComponent('https:user:pass@example.com/v1?q=x'),
+          ),
         ].map((url) => ({ category: 'xhr', data: { url } })),
       };
 
@@ -1240,14 +1249,21 @@ describe('buildBasicOptions', () => {
       expect(
         result.breadcrumbs.map((breadcrumb) => breadcrumb.data.url),
       ).toEqual([
-        checkHostUrl('https%3A%2F%2Fhelp.onekey.so'),
-        checkHostUrl('https%253A%252F%252Fhelp.onekey.so'),
+        checkHostUrl('https%3A%2F%2Fhelp.onekey.so%2F'),
+        checkHostUrl('https%253A%252F%252Fhelp.onekey.so%252F'),
         checkHostUrl('https://help.onekey.so/search'),
         '/redirect?target=https%3A%2F%2Fexample.com%2Fpath',
+        checkHostUrl('https%3A%2F%2Fexample.com%2Fv1'),
+        checkHostUrl('https%3A%2F%2Fexample.com%2Fv1'),
       ]);
 
       const unchanged = [
         checkHostUrl(encodeURIComponent('https://app.uniswap.org/swap')),
+        // An encoded `?` or `#` in the path is not a query or fragment.
+        checkHostUrl(
+          encodeURIComponent('https://example.com/files/report%3Ffinal'),
+        ),
+        checkHostUrl(encodeURIComponent('https://example.com/files/a%23b')),
         '/utility/v1/market/list?sort=price:desc&networkId=evm--1',
       ].map((url) => ({ category: 'xhr', data: { url } }));
       expect(callBeforeSend(options, { breadcrumbs: unchanged })).toEqual({
