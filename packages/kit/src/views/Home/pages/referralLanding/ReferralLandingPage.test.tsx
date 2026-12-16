@@ -5,7 +5,6 @@ import { act, cleanup, render } from '@testing-library/react-native';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { createReferralLandingRequestId } from '@onekeyhq/kit/src/routes/config/deeplink/referralLandingRequestGuard';
 import { safePushToEarnRoute } from '@onekeyhq/kit/src/views/Earn/earnUtils';
-import type { ISimpleDbPerpData } from '@onekeyhq/kit-bg/src/dbs/simple/entity/SimpleDbEntityPerp';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ETabEarnRoutes, ETabRoutes } from '@onekeyhq/shared/src/routes';
@@ -70,7 +69,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
     },
     simpleDb: {
       perp: {
-        setPerpData: jest.fn(),
+        setReferralCode: jest.fn(),
       },
     },
   },
@@ -212,12 +211,8 @@ const mockedReferralLogger = defaultLogger.referral.page as unknown as {
   clickReferralLandingButton: jest.Mock;
 };
 const mockedPerpSimpleDb = backgroundApiProxy.simpleDb.perp as unknown as {
-  setPerpData: jest.MockedFunction<
-    (
-      setFn: (
-        prevConfig: ISimpleDbPerpData | null | undefined,
-      ) => ISimpleDbPerpData,
-    ) => Promise<void>
+  setReferralCode: jest.MockedFunction<
+    (params: { referralCode?: string }) => Promise<void>
   >;
 };
 
@@ -431,18 +426,36 @@ describe('ReferralLandingPage', () => {
     );
   });
 
-  it('does not save a stale perps referral code from the DB updater', async () => {
-    const referralRequestId = createReferralLandingRequestId();
-    const previousPerpData = { referralCode: 'EXISTING' };
+  it('saves the perps referral code with arguments that survive the native bridge', async () => {
+    mockRouteParams = {
+      code: 'R7EKUT',
+      page: 'perps',
+      fromDeepLink: true,
+      referralRequestId: createReferralLandingRequestId(),
+    };
+
+    render(<ReferralLandingPage />);
+
+    await flushAsyncTasks();
+
+    expect(mockedPerpSimpleDb.setReferralCode).toHaveBeenCalledTimes(1);
+    const args = mockedPerpSimpleDb.setReferralCode.mock.calls[0];
+    expect(args).toEqual([{ referralCode: 'R7EKUT' }]);
+    // iOS and Android pass arguments to the background runtime as JSON, where
+    // an updater function turns into null and the whole Perps record is lost.
+    expect(JSON.parse(JSON.stringify(args))).toEqual(args);
+    expect(mockNavigation.switchTab).toHaveBeenCalledWith(ETabRoutes.Perp);
+  });
+
+  it('stops a referral request that a newer one replaces during the referral code write', async () => {
     mockRouteParams = {
       code: 'OLD',
       page: 'perps',
       fromDeepLink: true,
-      referralRequestId,
+      referralRequestId: createReferralLandingRequestId(),
     };
-    mockedPerpSimpleDb.setPerpData.mockImplementationOnce(async (setFn) => {
+    mockedPerpSimpleDb.setReferralCode.mockImplementationOnce(async () => {
       createReferralLandingRequestId();
-      expect(setFn(previousPerpData)).toBe(previousPerpData);
     });
 
     render(<ReferralLandingPage />);
@@ -453,28 +466,20 @@ describe('ReferralLandingPage', () => {
   });
 
   it('clears existing perps referral code when the latest referral targets another page', async () => {
-    const referralRequestId = createReferralLandingRequestId();
     mockRouteParams = {
       code: 'NEW',
       page: 'market',
       fromDeepLink: true,
-      referralRequestId,
+      referralRequestId: createReferralLandingRequestId(),
     };
-    mockedPerpSimpleDb.setPerpData.mockImplementationOnce(async (setFn) => {
-      expect(
-        setFn({
-          agentTTL: 3000,
-          referralCode: 'OLD',
-        }),
-      ).toEqual({
-        agentTTL: 3000,
-      });
-    });
 
     render(<ReferralLandingPage />);
 
     await flushAsyncTasks();
 
+    expect(mockedPerpSimpleDb.setReferralCode).toHaveBeenCalledWith({
+      referralCode: undefined,
+    });
     expect(mockNavigation.switchTab).toHaveBeenCalledWith(ETabRoutes.Market);
   });
 });

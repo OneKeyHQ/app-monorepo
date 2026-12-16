@@ -421,6 +421,25 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<ISimpleDbPerpData> {
     });
   }
 
+  // For UI callers, which cannot hand setPerpData an updater: iOS, Android
+  // and the extension serialize the arguments on the way to this runtime, so
+  // a function arrives as null. An empty code removes the stored one.
+  @backgroundMethod()
+  async setReferralCode({ referralCode }: { referralCode?: string }) {
+    await this.setPerpData((prev): ISimpleDbPerpData | undefined => {
+      if (referralCode) {
+        return prev?.referralCode === referralCode
+          ? undefined
+          : { ...prev, referralCode };
+      }
+      if (!prev?.referralCode) {
+        return undefined;
+      }
+      const { referralCode: _removed, ...rest } = prev;
+      return rest;
+    });
+  }
+
   @backgroundMethod()
   override async clearRawData(): Promise<void> {
     await super.clearRawData();
