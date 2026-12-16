@@ -39,7 +39,6 @@ const LEAVING_STYLE = {
   ...COLUMN_STYLE,
   position: 'absolute',
   inset: 0,
-  pointerEvents: 'none',
 } as const;
 
 type IFindPanel = (layer: HTMLElement) => Element | null;
@@ -148,7 +147,7 @@ function PushedLayer({
   const [comesBack] = useState(!autoPlay);
   useIntroPush({ host, height, comesBack, leaving, onLeft, findPanel });
   return (
-    <div style={leaving ? LEAVING_STYLE : FILL_STYLE} aria-hidden={leaving}>
+    <div style={leaving ? LEAVING_STYLE : FILL_STYLE} inert={leaving}>
       <div
         ref={setHost}
         // While it leaves, it keeps the height it had.

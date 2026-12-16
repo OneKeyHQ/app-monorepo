@@ -68,9 +68,10 @@ const playedCards = new Set<string>();
 // (`entering`). The one for their return is set up as they leave, and waits for
 // them (`held`), so they come back to an empty stage and not to the old moment.
 //
-// A feature pointed at holds the demo at its moment, and for a while after the
-// pointer has left. Then a run it stopped starts again from its start, while
-// after a run has ended the demo goes back to its last moment.
+// A feature pointed at, or reached with the keyboard, holds the demo at its
+// moment, and for a while after it is left. Then a run it stopped starts again
+// from its start, while after a run has ended the demo goes back to its last
+// moment.
 export function useIntroRuns(card: 'swap' | 'twap', playsFirst: boolean) {
   const reduced = usePrefersReducedMotion();
   // Read as the card mounts; later runs go through `replay`.
@@ -83,7 +84,10 @@ export function useIntroRuns(card: 'swap' | 'twap', playsFirst: boolean) {
   // first run that does not play counts as ended.
   const [endedRun, setEndedRun] = useState(autoPlay ? -1 : 0);
   const playing = !reduced && endedRun !== replay;
+  // Apart, so leaving a feature with one does not let go of the other's.
   const [hoveredFeature, setHoveredFeature] = useState<number | undefined>();
+  const [focusedFeature, setFocusedFeature] = useState<number | undefined>();
+  const pointedFeature = hoveredFeature ?? focusedFeature;
   // The feature the demo is held at.
   const [settledFeature, setSettledFeature] = useState<number | undefined>();
   // A new run lets the feature go in the same update, so the stage goes straight
@@ -97,33 +101,37 @@ export function useIntroRuns(card: 'swap' | 'twap', playsFirst: boolean) {
   }, []);
   const playAgain = useCallback(() => startRun(false), [startRun]);
   useEffect(() => {
-    if (hoveredFeature === settledFeature) {
+    if (pointedFeature === settledFeature) {
       return undefined;
     }
-    const leaving = hoveredFeature === undefined;
+    const leaving = pointedFeature === undefined;
     const timer = setTimeout(
       () => {
         if (leaving && playing) {
           playAgain();
         } else {
-          setSettledFeature(hoveredFeature);
+          setSettledFeature(pointedFeature);
         }
       },
       leaving ? FEATURE_LINGER_MS : FEATURE_SETTLE_MS,
     );
     return () => clearTimeout(timer);
-  }, [hoveredFeature, settledFeature, playing, playAgain]);
+  }, [pointedFeature, settledFeature, playing, playAgain]);
   const held = useAwayFromSwap(() => startRun(true));
   useEffect(() => {
-    if (!autoPlay || held) {
+    if (!playing || held) {
       return undefined;
     }
-    // Only once its pause is over, with the user there: a card can come and go
-    // before anyone sees it, as the app opens on another tab inside the trade
-    // page or loads the trade page ahead of time.
-    const timer = setTimeout(() => playedCards.add(card), ENTER_PAUSE_MS);
+    // Any run counts, the user's own replay too. One with a pause counts only
+    // once that is over, with the user there: a card can come and go before
+    // anyone sees it, as the app opens on another tab inside the trade page or
+    // loads the trade page ahead of time.
+    const timer = setTimeout(
+      () => playedCards.add(card),
+      entering ? ENTER_PAUSE_MS : 0,
+    );
     return () => clearTimeout(timer);
-  }, [autoPlay, card, held]);
+  }, [card, entering, held, playing]);
   return {
     autoPlay,
     replay,
@@ -132,8 +140,9 @@ export function useIntroRuns(card: 'swap' | 'twap', playsFirst: boolean) {
     playAgain,
     onRunEnd: setEndedRun,
     playing,
-    hoveredFeature,
+    pointedFeature,
     setHoveredFeature,
+    setFocusedFeature,
     settledFeature,
   };
 }
@@ -374,11 +383,13 @@ export function FeatureCells({
   activeFeature,
   explainedFeature,
   onHoverFeature,
+  onFocusFeature,
 }: {
   features: IIntroFeature[];
   activeFeature: number;
   explainedFeature: number | undefined;
   onHoverFeature: (index: number | undefined) => void;
+  onFocusFeature: (index: number | undefined) => void;
 }) {
   return (
     <XStack gap="$2">
@@ -404,8 +415,14 @@ export function FeatureCells({
             }}
             onMouseEnter={() => onHoverFeature(index)}
             onMouseLeave={() => onHoverFeature(undefined)}
-            onFocus={() => onHoverFeature(index)}
-            onBlur={() => onHoverFeature(undefined)}
+            onFocus={(event) => {
+              // A click focuses the cell too, and its text would then stay
+              // after the pointer has left.
+              if (event.currentTarget.matches(':focus-visible')) {
+                onFocusFeature(index);
+              }
+            }}
+            onBlur={() => onFocusFeature(undefined)}
           >
             <FadeFill
               color="$bgSuccessSubdued"

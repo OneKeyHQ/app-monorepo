@@ -1,8 +1,15 @@
 /** @jest-environment jsdom */
 
-import { act, renderHook } from '@testing-library/react';
+import { createElement } from 'react';
 
-import { usePushedIntro } from './index.web';
+import { act, render, renderHook } from '@testing-library/react';
+
+import { SwapPreQuoteIntro, usePushedIntro } from './index.web';
+
+jest.mock('./SwapFlowIntro.web', () => ({
+  SwapFlowIntro: () =>
+    jest.requireActual<typeof import('react')>('react').createElement('button'),
+}));
 
 describe('usePushedIntro', () => {
   it('stays until it has been pushed out, and comes back without its demo', () => {
@@ -27,5 +34,30 @@ describe('usePushedIntro', () => {
       autoPlay: false,
       leaving: false,
     });
+  });
+});
+
+describe('SwapPreQuoteIntro', () => {
+  it('cannot be reached while it is pushed out', () => {
+    // jsdom has neither; the push then never ends.
+    globalThis.ResizeObserver = class {
+      observe() {}
+
+      unobserve() {}
+
+      disconnect() {}
+    };
+    HTMLElement.prototype.animate = () =>
+      ({ reverse() {}, cancel() {} }) as unknown as Animation;
+
+    const { container, rerender } = render(
+      createElement(SwapPreQuoteIntro, { shown: true }),
+    );
+    const inertPart = () =>
+      container.querySelector('button')?.closest('[inert]');
+    expect(inertPart()).toBeNull();
+
+    rerender(createElement(SwapPreQuoteIntro, { shown: false }));
+    expect(inertPart()).toBeInstanceOf(HTMLElement);
   });
 });

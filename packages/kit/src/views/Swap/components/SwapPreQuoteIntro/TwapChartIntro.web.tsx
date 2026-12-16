@@ -1112,8 +1112,9 @@ export function TwapChartIntro({
     held,
     playAgain,
     onRunEnd,
-    hoveredFeature,
+    pointedFeature,
     setHoveredFeature,
+    setFocusedFeature,
     settledFeature,
   } = useIntroRuns('twap', playsFirst);
   const [phase, setPhase] = useState<number>(ETwapDemoPhase.Before);
@@ -1151,9 +1152,10 @@ export function TwapChartIntro({
       />
       <FeatureCells
         features={features}
-        activeFeature={settledFeature ?? hoveredFeature ?? phase}
+        activeFeature={settledFeature ?? pointedFeature ?? phase}
         explainedFeature={settledFeature}
         onHoverFeature={setHoveredFeature}
+        onFocusFeature={setFocusedFeature}
       />
     </YStack>
   );

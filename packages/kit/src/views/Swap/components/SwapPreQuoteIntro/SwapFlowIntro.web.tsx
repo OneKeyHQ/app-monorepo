@@ -790,8 +790,9 @@ export function SwapFlowIntro({ autoPlay: playsFirst }: IPreQuoteIntroProps) {
     held,
     playAgain,
     onRunEnd,
-    hoveredFeature,
+    pointedFeature,
     setHoveredFeature,
+    setFocusedFeature,
     settledFeature,
   } = useIntroRuns('swap', playsFirst);
   const [phase, setPhase] = useState<number>(ESwapDemoPhase.Before);
@@ -821,9 +822,10 @@ export function SwapFlowIntro({ autoPlay: playsFirst }: IPreQuoteIntroProps) {
       />
       <FeatureCells
         features={features}
-        activeFeature={settledFeature ?? hoveredFeature ?? phase}
+        activeFeature={settledFeature ?? pointedFeature ?? phase}
         explainedFeature={settledFeature}
         onHoverFeature={setHoveredFeature}
+        onFocusFeature={setFocusedFeature}
       />
     </YStack>
   );

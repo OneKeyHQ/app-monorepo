@@ -67,6 +67,17 @@ describe('useIntroRuns', () => {
     expect(again.result.current.playing).toBe(false);
   });
 
+  it('does not play by itself after the user has replayed it', () => {
+    // Opened as an amount was cleared, so it has not played yet.
+    const opened = renderRuns('twap', false);
+    act(() => opened.result.current.playAgain());
+    wait(0);
+    opened.unmount();
+
+    const again = renderRuns('twap', true);
+    expect(again.result.current.playing).toBe(false);
+  });
+
   it('rests after a run, however long the page is left alone', () => {
     const { result } = renderRuns('swap', false);
 
@@ -150,6 +161,38 @@ describe('useIntroRuns', () => {
     act(() => result.current.setHoveredFeature(2));
     wait(FEATURE_SETTLE_MS);
     expect(result.current.settledFeature).toBe(2);
+  });
+
+  it('stays with the feature the keyboard is on as the pointer passes', () => {
+    const { result } = renderRuns('swap', false);
+    act(() => result.current.playAgain());
+    act(() => result.current.setFocusedFeature(1));
+    wait(FEATURE_SETTLE_MS);
+    expect(result.current.settledFeature).toBe(1);
+
+    act(() => result.current.setHoveredFeature(1));
+    act(() => result.current.setHoveredFeature(undefined));
+    wait(FEATURE_LINGER_MS);
+    expect(result.current.settledFeature).toBe(1);
+    expect(result.current.replay).toBe(1);
+
+    // The pointer goes first on another feature, and then the keyboard's is back.
+    act(() => result.current.setHoveredFeature(2));
+    wait(FEATURE_SETTLE_MS);
+    expect(result.current.settledFeature).toBe(2);
+    act(() => result.current.setHoveredFeature(undefined));
+    wait(FEATURE_LINGER_MS);
+    expect(result.current.settledFeature).toBe(1);
+
+    // The keyboard goes on while the pointer is still there.
+    act(() => result.current.setHoveredFeature(1));
+    act(() => result.current.setFocusedFeature(undefined));
+    wait(FEATURE_LINGER_MS);
+    expect(result.current.settledFeature).toBe(1);
+    act(() => result.current.setHoveredFeature(undefined));
+    wait(FEATURE_LINGER_MS);
+    expect(result.current.settledFeature).toBeUndefined();
+    expect(result.current.replay).toBe(2);
   });
 
   it('lets the feature go at once for a new run', () => {
