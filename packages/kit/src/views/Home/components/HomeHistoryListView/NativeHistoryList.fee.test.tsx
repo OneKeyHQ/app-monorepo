@@ -618,6 +618,52 @@ describe('address names across a filter remount', () => {
     expect(description()).toBe('18:49 • Renamed');
   });
 
+  const emitAddressBookUpdate = () =>
+    act(() => {
+      (mockEventHandlers.get('AddressBookUpdate') ?? new Set()).forEach(
+        (handler) => {
+          void handler();
+        },
+      );
+    });
+
+  // Copilot review on #15268: an edit made while no list listens must not leave the old name for the next mount.
+  it('drops the kept names that change while no list is mounted', async () => {
+    mockAddressKey = 'label-unmounted';
+    const first = render(<NativeHistoryList {...baseProps} />);
+    await act(async () => {});
+    expect(description()).toBe('18:49 • Payee');
+    first.unmount();
+
+    emitAddressBookUpdate();
+    mockQueryAddress.mockImplementation(() => new Promise(() => {}));
+    remount();
+    expect(description()).toBe('18:49 • bc1q…payee');
+  });
+
+  it('keeps a name read before a change out of the kept names', async () => {
+    mockAddressKey = 'label-in-flight';
+    let resolveStale: (value: { addressBookName?: string }) => void = () => {};
+    mockQueryAddress
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveStale = resolve;
+          }),
+      )
+      .mockImplementation(() => new Promise(() => {}));
+    const first = render(<NativeHistoryList {...baseProps} />);
+    await act(async () => {});
+    emitAddressBookUpdate();
+    await act(async () => {
+      resolveStale({ addressBookName: 'Old name' });
+    });
+    first.unmount();
+
+    remount();
+    expect(description()).toBe('18:49 • bc1q…payee');
+  });
+
   it('forgets a name the address book no longer has', async () => {
     mockAddressKey = 'label-removed';
     const first = render(<NativeHistoryList {...baseProps} />);

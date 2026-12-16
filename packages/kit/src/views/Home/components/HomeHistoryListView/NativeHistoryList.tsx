@@ -116,8 +116,24 @@ function readCachedHistoryNetworkData(networkRequestIdentity: string) {
 
 // The names an address goes by (address book, wallet accounts), kept the same way for the next mount's first frame:
 // after a filter change its rows showed bare addresses until the names were read again (OK-69560). Each mount still
-// reads them and keeps what it read, so a renamed or removed name is right once that read is in.
+// reads them.
 const historyAddressLabelCache = new Map<string, string | undefined>();
+// Names also change while no list is mounted (an address-book entry edited in Settings), so the kept ones are dropped
+// for as long as the app runs, and a read that started before a drop stays out of the cache.
+let historyAddressLabelGeneration = 0;
+let historyAddressLabelDropRegistered = false;
+
+function registerHistoryAddressLabelDrop() {
+  if (historyAddressLabelDropRegistered) return;
+  historyAddressLabelDropRegistered = true;
+  const drop = () => {
+    historyAddressLabelCache.clear();
+    historyAddressLabelGeneration += 1;
+  };
+  appEventBus.on(EAppEventBusNames.WalletUpdate, drop);
+  appEventBus.on(EAppEventBusNames.AccountUpdate, drop);
+  appEventBus.on(EAppEventBusNames.AddressBookUpdate, drop);
+}
 
 function readCachedHistoryAddressLabels(addressRequestIdentity: string) {
   const { targets } = JSON.parse(addressRequestIdentity) as {
@@ -575,6 +591,7 @@ export function NativeHistoryList(
         targets: [string, { networkId: string; address: string }][];
       };
       const cache = addressCacheRef.current;
+      const generation = historyAddressLabelGeneration;
       await promiseAllSettledEnhanced(
         targets
           .filter(([key]) => !cache.has(key))
@@ -588,7 +605,8 @@ export function NativeHistoryList(
               });
             const label = result.addressBookName || result.walletAccountName;
             cache.set(key, label);
-            historyAddressLabelCache.set(key, label);
+            if (generation === historyAddressLabelGeneration)
+              historyAddressLabelCache.set(key, label);
           }),
         { concurrency: 4, continueOnError: true },
       );
@@ -603,6 +621,8 @@ export function NativeHistoryList(
     [addressRequestIdentity, readLabels],
   );
   useEffect(() => {
+    // Ahead of this list's own refresh, so the drop comes first on each change.
+    registerHistoryAddressLabelDrop();
     const update = async () => {
       addressCacheRef.current = new Map();
       await backgroundApiProxy.serviceAccount.clearAccountNameFromAddressCache();
