@@ -2,7 +2,7 @@ import path from 'path';
 
 import { rspack } from '@rspack/core';
 
-import { RetryChunkLoadRspackPlugin } from './plugins/RetryChunkLoadRspackPlugin';
+import { createRetryChunkLoadRspackPlugin } from './plugins/RetryChunkLoadRspackPlugin';
 import { getOutputFolder } from './utils';
 
 import type { RspackOptions, RspackPluginInstance } from '@rspack/core';
@@ -62,7 +62,7 @@ export function createProductionConfig({
       // (the npm plugin is incompatible with rspack's Compilation). ext keeps
       // its own code-splitting and is unaffected (guard drops to `false`).
       isWeb &&
-        new RetryChunkLoadRspackPlugin({
+        createRetryChunkLoadRspackPlugin({
           retryDelay: WEB_RETRY_CHUNK_LOAD_DELAY_CODE,
           maxRetries: 5,
         }),

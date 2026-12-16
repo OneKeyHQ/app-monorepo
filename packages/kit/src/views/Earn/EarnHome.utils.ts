@@ -1,4 +1,5 @@
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
+import { getEarnExpandTabRequest } from '@onekeyhq/shared/src/utils/extensionExpandTabTargets';
 import type { IEarnAssetClass } from '@onekeyhq/shared/types/earn/earnAssetSelect';
 import type { IEarnUtmParams } from '@onekeyhq/shared/types/staking';
 
@@ -59,6 +60,32 @@ export function parseEarnHomeRequestAt(value: unknown): number | undefined {
   return typeof at === 'number' && Number.isFinite(at) && at > 0
     ? at
     : undefined;
+}
+
+export const EARN_HOME_HANDOFF_IDENTITY = '/defi?';
+
+export function getEarnHomeSelectionRequestAt({
+  path,
+  params,
+}: {
+  path?: string;
+  params?: { openAt?: unknown };
+}): number | undefined {
+  const at = parseEarnHomeRequestAt(params?.openAt);
+  if (at === undefined || !Number.isSafeInteger(at) || !path) {
+    return undefined;
+  }
+  // Consumed offers and portfolio params are cleared, but the original path
+  // still identifies them. In-app links can also set params on a plain home.
+  if (
+    getEarnExpandTabRequest(path)?.identity !== EARN_HOME_HANDOFF_IDENTITY ||
+    Object.entries(params ?? {}).some(
+      ([key, value]) => key !== 'openAt' && value !== undefined,
+    )
+  ) {
+    return undefined;
+  }
+  return at;
 }
 
 const EARN_HOME_CATEGORIES: Record<IEarnAssetClass, true> = {

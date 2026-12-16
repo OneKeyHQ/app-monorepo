@@ -216,29 +216,33 @@ export type ITradingViewNativeLiquidationMapLayout =
 export interface ITradingViewNativeLiquidationMapBucketGroup {
   buckets: readonly ITradingViewNativeLiquidationMapBucket[];
   /**
-   * `priceHigh / priceLow` of a whole cell, when the cells sit on one
-   * geometric grid through price 1. The chart sizes the grouping by it, and
-   * names a hovered range that has no bucket.
+   * `priceHigh / priceLow` of a whole cell on a geometric grid through
+   * price 1. The chart uses this ratio to size the grouping.
    */
   priceRatio?: number;
 }
 
-/**
- * The price range of a liquidation map under the pointer, for a card that
- * describes it. The pointer counts anywhere in the map's column.
- */
+/** The visible bar under the pointer. */
 export interface ITradingViewNativeLiquidationMapHover {
   componentId: string;
   /** Index, in the component's `groups`, of the grouping the chart draws. */
   groupIndex: number;
   priceLow: number;
   priceHigh: number;
-  /** The bucket drawn in the range; none where nobody is liquidated. */
+  /** Price pane bounds and latest price, in viewport coordinates on web. */
+  pane?: {
+    top: number;
+    bottom: number;
+    left: number;
+    right: number;
+    priceY?: number;
+  };
+  /** The bucket drawn in the range. */
   bucket?: ITradingViewNativeLiquidationMapBucket;
   /** The chart's latest price, which distances are measured from. */
   referencePrice?: number;
   /**
-   * The pointer, where a card about the range can start. In viewport
+   * The inner edge of the map at the hovered price. In viewport
    * coordinates when reported by `onLiquidationMapHover`.
    */
   anchor: { x: number; y: number };
@@ -281,6 +285,7 @@ export interface ITradingViewNativeLiquidationMapComponent {
      */
     cumulative?: {
       style: 'line' | 'area';
+      areaColors?: { long: string; short: string };
       /** Words before each total, e.g. `Longs`. A rail shows the amount alone. */
       longLabel: string;
       shortLabel: string;
@@ -356,7 +361,7 @@ export interface ITradingViewNativeProps {
   ) => Promise<void>;
   /**
    * Web only. Called as the pointer moves over a liquidation map among
-   * `chartComponents`, and with null once it leaves the map's column.
+   * `chartComponents`, and with null when no bar is selected.
    */
   onLiquidationMapHover?: (
     hover: ITradingViewNativeLiquidationMapHover | null,

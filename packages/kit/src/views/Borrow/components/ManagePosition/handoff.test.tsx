@@ -12,9 +12,14 @@ import {
 } from '@testing-library/react';
 
 import { ManagePosition } from '@onekeyhq/kit/src/views/Borrow/components/ManagePosition';
+import { EarnFormPageTouchContext } from '@onekeyhq/kit/src/views/Staking/components/EarnFormFooter';
+import type { IEarnFormPageTouchTarget } from '@onekeyhq/kit/src/views/Staking/components/EarnFormFooter';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { useManagePositionContext } from './ManagePositionContext';
+
+import type { IManagePositionActions } from './types';
+import type { GestureResponderEvent } from 'react-native';
 
 const mockConfirm = jest.fn<
   Promise<boolean>,
@@ -32,6 +37,8 @@ const mockResult = {
     | undefined,
   transactionConfirmationLoading: false,
 };
+
+let mockLastActions: IManagePositionActions | undefined;
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: () => 'Supply' }),
@@ -67,6 +74,12 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
     ).default,
     isRuntimeBrowser: true,
   },
+}));
+jest.mock('@onekeyhq/kit/src/components/AmountKeypad', () => ({
+  AmountKeypad: () => null,
+  AmountKeypadPanel: () => null,
+  AmountKeypadShortcut: () => null,
+  AmountRejectShake: ({ children }: { children?: unknown }) => children,
 }));
 jest.mock('@onekeyhq/kit/src/components/PercentageStageOnKeyboard', () => ({
   PercentageStageOnKeyboard: () => null,
@@ -121,6 +134,9 @@ jest.mock('@onekeyhq/kit/src/views/Staking/components/EarnFormFooter', () => ({
   EarnFormActionPlacementContext: jest
     .requireActual<typeof import('react')>('react')
     .createContext('footer'),
+  EarnFormPageTouchContext: jest
+    .requireActual<typeof import('react')>('react')
+    .createContext(undefined),
   useIsEarnActionInline: () => false,
   EarnFormFooter: ({
     confirmButtonProps,
@@ -210,6 +226,7 @@ jest.mock('./hooks/useExternalFundsBalance', () => ({
 jest.mock('./modules/AmountInputSection', () => ({
   AmountInputSection: () => {
     const { state, actions } = useManagePositionContext();
+    mockLastActions = actions;
     return (
       <>
         <input
@@ -234,6 +251,13 @@ jest.mock('./modules/AmountInputSection', () => ({
         >
           Pay with
         </div>
+        <button
+          type="button"
+          onClick={() => actions.onKeypadFocusChange?.(true)}
+        >
+          Raise keypad
+        </button>
+        <span data-testid="keypad-raised">{String(state.keypadRaised)}</span>
       </>
     );
   },
@@ -772,5 +796,62 @@ describe('the running press reported to the Earn window', () => {
     mockApprovalState.approving = true;
     view.rerender(<ManagePosition {...formProps} price="2" />);
     expect(mockReportRunning).toHaveBeenLastCalledWith(true);
+  });
+});
+
+// OK-69465: with the keys up only for the amount, a touch anywhere on the
+// page's body (the empty room under the form included) puts them away; one on
+// the amount doesn't
+const PAGE_TOUCH_TARGET: IEarnFormPageTouchTarget = { current: undefined };
+
+describe('the raised keypad on the page', () => {
+  const formProps = { ...props, autoSubmitKey: undefined, decimals: 6 };
+  const touch = (timestamp: number) =>
+    ({ nativeEvent: { timestamp } }) as unknown as GestureResponderEvent;
+
+  it('takes the touches the page hands it and puts the raised keys away', () => {
+    const { Keyboard } = jest.requireMock<{
+      Keyboard: { dismiss: jest.Mock };
+    }>('react-native');
+    Keyboard.dismiss.mockClear();
+    const target = PAGE_TOUCH_TARGET;
+    target.current = undefined;
+    render(
+      <EarnFormPageTouchContext.Provider value={target}>
+        <ManagePosition {...formProps} />
+      </EarnFormPageTouchContext.Provider>,
+    );
+    // Down, the form takes no touches: another form on the page may have its
+    // keys up
+    expect(target.current).toBeUndefined();
+
+    fireEvent.click(screen.getByText('Raise keypad'));
+    expect(target.current).toBeDefined();
+    expect(screen.getByTestId('keypad-raised').textContent).toBe('true');
+    // A touch the amount stamped first keeps them up
+    mockLastActions?.markAmountTouch?.(touch(2));
+    act(() => target.current?.(touch(2)));
+    expect(Keyboard.dismiss).not.toHaveBeenCalled();
+    // Any other touch on the body puts them away
+    act(() => target.current?.(touch(3)));
+    expect(Keyboard.dismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives the touches to the form whose keys are up when the page holds two', () => {
+    const { Keyboard } = jest.requireMock<{
+      Keyboard: { dismiss: jest.Mock };
+    }>('react-native');
+    Keyboard.dismiss.mockClear();
+    const target = PAGE_TOUCH_TARGET;
+    target.current = undefined;
+    render(
+      <EarnFormPageTouchContext.Provider value={target}>
+        <ManagePosition {...formProps} />
+        <ManagePosition {...formProps} action="withdraw" />
+      </EarnFormPageTouchContext.Provider>,
+    );
+    fireEvent.click(screen.getAllByText('Raise keypad')[0]);
+    act(() => target.current?.(touch(4)));
+    expect(Keyboard.dismiss).toHaveBeenCalledTimes(1);
   });
 });

@@ -273,26 +273,20 @@ export function buildSwapTokenSelectorMoreNetworkIds({
     .map((network) => network.networkId);
 }
 
-// Whether the all-network holdings can be summed per network. Only desktop
-// and web restore complete holdings at launch. Elsewhere the restored list is
-// capped per account, so the totals wait for a load finished in this launch.
+// Whether the all-network holdings can be summed per network: the last launch's
+// until a load finishes in this one, but never a first load's partial progress.
 export function isSwapSelectorAssetSnapshotReady({
   hasTokens,
   status,
   identityVersion,
-  restoresCompleteHoldings,
 }: {
   hasTokens: boolean;
   status?: { dataReady?: boolean; identityVersion: number };
   identityVersion: number;
-  restoresCompleteHoldings: boolean;
 }) {
-  if (!hasTokens) return false;
-  const loaded = restoresCompleteHoldings
-    ? status?.dataReady !== false
-    : status?.dataReady === true;
   return (
-    loaded &&
+    hasTokens &&
+    status?.dataReady !== false &&
     (status
       ? status.identityVersion === identityVersion
       : identityVersion === 0)

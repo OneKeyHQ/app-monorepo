@@ -1,4 +1,5 @@
 import {
+  type ComponentProps,
   type ReactNode,
   useCallback,
   useEffect,
@@ -10,18 +11,18 @@ import {
 
 import { useIntl } from 'react-intl';
 import { useWindowDimensions } from 'react-native';
-import Animated, {
-  FadeIn,
-  LayoutAnimationConfig,
-} from 'react-native-reanimated';
 
 import {
   Button,
   Dialog,
   Divider,
+  Empty,
   HeightTransition,
   type IDeferredPromise,
   Icon,
+  LottieView,
+  NavBackButton,
+  Progress,
   SegmentControl,
   SizableText,
   Skeleton,
@@ -32,6 +33,7 @@ import {
   buildDeferredPromise,
   useDialogInstance,
   useMedia,
+  useSafeAreaInsets,
 } from '@onekeyhq/components';
 import type { TamaguiElement } from '@onekeyhq/components/src/shared/tamagui';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
@@ -40,7 +42,7 @@ import { useAccountSelectorTrigger } from '@onekeyhq/kit/src/components/AccountS
 import { useDebounce } from '@onekeyhq/kit/src/hooks/useDebounce';
 import { useIsMounted } from '@onekeyhq/kit/src/hooks/useIsMounted';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
-import { MOTION_MICRO_MS } from '@onekeyhq/kit/src/utils/motionTokens';
+import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
 import {
   type IPerpsActiveAccountStatusAtom,
   type IPerpsSigningMode,
@@ -71,28 +73,24 @@ import { usePerpDialogButtonSize } from './PerpDialogLayout';
 
 import type { IntlShape } from 'react-intl';
 
-type ISigningView = 'main' | 'replace' | 'list';
+type ISigningView = 'main' | 'replace' | 'list' | 'switch';
 type ISigningDialogRef = { current: boolean };
 type IAgentTarget = { name: string; address: IHex };
 type IRevocationBatch = {
   items: IAgentTarget[];
-  completed: number;
+  // A subset of items that has not yet received a successful response.
+  queue: IAgentTarget[];
+  confirmedCount: number;
   phase: 'switching' | 'signing' | 'stopping' | 'checking' | 'done';
   interruption?: 'canceled' | 'stopped' | 'failed';
 };
 
-const AGENT_ROWS_FADE_MS = 160;
-const AGENT_HINT_ENTERING =
-  FadeIn.delay(AGENT_ROWS_FADE_MS).duration(MOTION_MICRO_MS);
-
 function SigningStep({
   step,
   children,
-  fixedHeight = false,
 }: {
-  step: 'main' | 'progress' | 'result';
+  step: 'main' | 'list' | 'switch' | 'progress' | 'result';
   children: ReactNode;
-  fixedHeight?: boolean;
 }) {
   const { height } = useWindowDimensions();
   const container = useRef<TamaguiElement>(null);
@@ -108,23 +106,76 @@ function SigningStep({
       container.current.focus({ preventScroll: true });
     }
   }, [step]);
-  const availableHeight = Math.max(176, height - 198);
-  // Expand into the space vacated by the actions without resizing the sheet every frame.
-  const mainHeight =
-    step === 'main' ? Math.min(280, availableHeight) : undefined;
+  const { bottom } = useSafeAreaInsets();
+  const fullWidthList = step === 'list' || step === 'switch';
+  // Allow for the dialog header, outer padding and sheet inset. On short
+  // screens leave room for the question and the buttons before shrinking the list.
+  const availableHeight = fullWidthList
+    ? Math.max(200, Math.floor(height * 0.65) - 100 - bottom)
+    : Math.max(176, height - 198);
   return (
     <YStack
       ref={container}
       tabIndex={-1}
-      minHeight={mainHeight}
-      maxHeight={fixedHeight ? mainHeight : availableHeight}
+      maxHeight={availableHeight}
       overflow="hidden"
-      gap="$4"
+      mx={fullWidthList ? '$-5' : undefined}
+      gap={fullWidthList ? 0 : '$4'}
     >
       {children}
     </YStack>
   );
 }
+
+function AgentWalletList({
+  children,
+  footer,
+  footerSpacing = '$4',
+  ...scrollProps
+}: ComponentProps<typeof Dialog.ScrollView> & {
+  footer: ReactNode;
+  footerSpacing?: '$4' | '$5';
+}) {
+  const [viewportHeight, setViewportHeight] = useState(0);
+  const [contentHeight, setContentHeight] = useState(0);
+  const canScroll = viewportHeight > 0 && contentHeight > viewportHeight + 1;
+
+  return (
+    <>
+      <Dialog.ScrollView
+        {...scrollProps}
+        mx="$5"
+        onLayout={(event) => setViewportHeight(event.nativeEvent.layout.height)}
+        onContentSizeChange={(_, height) => setContentHeight(height)}
+      >
+        {children}
+      </Dialog.ScrollView>
+      {footer ? (
+        <YStack
+          flexShrink={0}
+          borderTopWidth="$px"
+          borderTopColor={canScroll ? '$borderSubdued' : '$transparent'}
+          px="$5"
+          pt={footerSpacing}
+          gap={footerSpacing}
+        >
+          {footer}
+        </YStack>
+      ) : null}
+    </>
+  );
+}
+
+const revokeButtonProps = {
+  size: 'small',
+  variant: 'secondary',
+  childrenAsText: false,
+  minHeight: 24,
+  pl: '$2.5',
+  pr: '$2.5',
+  py: '$px',
+  hitSlop: 12,
+} as const;
 
 const getSigningTitle = (intl: IntlShape) =>
   intl.formatMessage({ id: ETranslations.perp_trade_signing__title });
@@ -134,6 +185,23 @@ const agentKey = (name: string, address: string) =>
 
 const formatShortAddress = (address?: string) =>
   address ? `${address.slice(0, 8)}…${address.slice(-6)}` : '--';
+
+// Reuse recent display data. Mutations and explicit retries still refresh.
+const isRecentTabRead = (loadedAt?: number) =>
+  loadedAt !== undefined && Date.now() - loadedAt < 30_000;
+
+// Only the last dialog's public display fields. Never seed either action
+// query with these values: reopening must still check the live account.
+let lastSigningPreview:
+  | {
+      accountId: string;
+      accountAddress: IHex;
+      activeMode: IPerpsSigningMode;
+      loadedAt: number;
+      count: number;
+      agent: { agentAddress: string; validUntil: number | null } | null;
+    }
+  | undefined;
 
 const OPTIONS: {
   value: IPerpsSigningMode;
@@ -149,57 +217,222 @@ const OPTIONS: {
   },
 ];
 
-function AgentRows({
-  items,
-  completed,
-  checking,
+function RevocationBatchStep({
+  batch,
+  agents,
+  waitingForAgents,
+  onStop,
+  onContinue,
+  onRefresh,
+  onDone,
 }: {
-  items: IAgentTarget[];
-  completed?: number;
-  checking?: boolean;
+  batch: IRevocationBatch;
+  agents: IAgentTarget[] | undefined;
+  waitingForAgents: boolean;
+  onStop: () => void;
+  onContinue: (items: IAgentTarget[], confirmedCount: number) => void;
+  onRefresh: () => void;
+  onDone: () => void;
 }) {
   const intl = useIntl();
-  return (
-    <YStack gap={completed === undefined ? '$0.5' : '$2'}>
-      {items.map((item, index) => (
-        <XStack
-          key={`${item.name}:${item.address}`}
-          gap="$2"
-          alignItems="center"
-        >
-          {completed !== undefined &&
-            (index === completed && !checking ? (
-              <XStack
-                width="$5"
-                height="$5"
-                justifyContent="center"
-                alignItems="center"
-              >
-                <Spinner size="small" />
-              </XStack>
-            ) : (
-              <Icon
-                name={
-                  index < completed
-                    ? 'CheckRadioSolid'
-                    : 'ClockTimeHistoryOutline'
-                }
-                color={index < completed ? '$iconSuccess' : '$iconSubdued'}
-                size="$5"
+  const buttonSize = usePerpDialogButtonSize();
+  const { items, queue, phase, interruption } = batch;
+  const finished = phase === 'done' && !waitingForAgents;
+  const checking =
+    phase === 'checking' || (phase === 'done' && waitingForAgents);
+  const canStop = phase === 'signing' && queue.length > 1;
+  const signing = phase === 'signing' || phase === 'stopping';
+
+  // Verify the entire original batch, even after a lost response or a retry.
+  // Only the unacknowledged queue can be signed again.
+  const authorized =
+    finished && agents
+      ? new Set(agents.map((item) => agentKey(item.name, item.address)))
+      : undefined;
+  // A replacement wallet can still have access even when all targets are gone.
+  if (authorized?.size === 0) {
+    return (
+      <>
+        <Dialog.Header />
+        <SigningStep step="result">
+          <Dialog.ScrollView flexGrow={0} flexShrink={1} minHeight={0}>
+            <YStack alignItems="center" px="$2" pb="$3" gap="$4">
+              <LottieView
+                source={require('@onekeyhq/kit/assets/animations/lottie-swap-done.json')}
+                width={110}
+                height={110}
+                autoPlay
+                loop={false}
               />
-            ))}
-          <SizableText flex={1} numberOfLines={1} size="$bodySmMedium">
-            {item.name ||
-              intl.formatMessage({
-                id: ETranslations.perp_agent_wallet__title,
-              })}
-          </SizableText>
-          <SizableText size="$bodySm" color="$textSubdued">
-            {formatShortAddress(item.address)}
-          </SizableText>
-        </XStack>
-      ))}
-    </YStack>
+              <Dialog.Title textAlign="center" accessibilityLiveRegion="polite">
+                {intl.formatMessage({
+                  id:
+                    items.length === 1
+                      ? ETranslations.perp_agent_revoked__msg
+                      : ETranslations.perp_agents_revoked__msg,
+                })}
+              </Dialog.Title>
+            </YStack>
+          </Dialog.ScrollView>
+          <Button
+            testID="perp-signing-revoke-done"
+            size={buttonSize}
+            variant="primary"
+            onPress={onDone}
+          >
+            {intl.formatMessage({ id: ETranslations.global_done })}
+          </Button>
+        </SigningStep>
+      </>
+    );
+  }
+  const stillAuthorized = (item: IAgentTarget) =>
+    authorized?.has(agentKey(item.name, item.address));
+  const remaining = items.filter(stillAuthorized);
+  const retryable = queue.filter(stillAuthorized);
+  const otherCount = authorized ? authorized.size - remaining.length : 0;
+  const total = items.length;
+  // The live list supersedes individual confirmations, including lost responses.
+  const revoked = authorized ? total - remaining.length : batch.confirmedCount;
+  const needsRefresh =
+    finished && (!authorized || (remaining.length > 0 && !retryable.length));
+
+  let progress: string;
+  if (phase === 'switching') {
+    progress = intl.formatMessage({
+      id: ETranslations.perp_switching_signer__msg,
+    });
+  } else if (checking) {
+    progress = intl.formatMessage({ id: ETranslations.global_checking });
+  } else if (signing) {
+    progress = intl.formatMessage(
+      { id: ETranslations.perp_revoke_agents_progress__msg },
+      { current: revoked, total },
+    );
+  } else if (!authorized) {
+    progress = intl.formatMessage({
+      id: ETranslations.perp_revoke_verification_failed__msg,
+    });
+  } else {
+    let id = ETranslations.perp_agents_revoked_count__msg;
+    if (remaining.length && interruption === 'stopped') {
+      id = ETranslations.perp_revoke_stopped__msg;
+    } else if (remaining.length && interruption === 'failed') {
+      id = ETranslations.perp_revoke_incomplete__msg;
+    }
+    progress = intl.formatMessage({ id }, { count: revoked, total });
+  }
+
+  let stopLabelId = ETranslations.global_processing;
+  if (canStop) stopLabelId = ETranslations.perp_stop_after_wallet__action;
+  if (phase === 'stopping')
+    stopLabelId = ETranslations.perp_revoke_stopping__msg;
+
+  const percent = Math.round((revoked / total) * 100);
+
+  return (
+    <>
+      <Dialog.Header>
+        <Dialog.Title>
+          {intl.formatMessage({ id: ETranslations.global_revoke })}
+        </Dialog.Title>
+      </Dialog.Header>
+      <SigningStep step={finished ? 'result' : 'progress'}>
+        <Dialog.ScrollView flexGrow={0} flexShrink={1} minHeight={0}>
+          <YStack gap="$4">
+            <YStack gap="$3">
+              <SizableText
+                testID="perp-signing-progress"
+                size="$bodyMdMedium"
+                accessibilityLiveRegion="polite"
+              >
+                {progress}
+              </SizableText>
+              {phase !== 'done' || authorized ? (
+                <Progress
+                  w="100%"
+                  height="$1.5"
+                  size="medium"
+                  animated={false}
+                  indicatorColor="$bgAccent"
+                  value={percent}
+                  accessibilityLabel={progress}
+                />
+              ) : null}
+            </YStack>
+            {needsRefresh ? (
+              <SizableText size="$bodyMd" color="$textSubdued">
+                {intl.formatMessage({
+                  id: ETranslations.perp_agent_revoke_unconfirmed__msg,
+                })}
+              </SizableText>
+            ) : null}
+            {otherCount > 0 ? (
+              <SizableText size="$bodyMd" color="$textSubdued">
+                {intl.formatMessage(
+                  { id: ETranslations.perp_other_agents_authorized__msg },
+                  { count: otherCount },
+                )}
+              </SizableText>
+            ) : null}
+          </YStack>
+        </Dialog.ScrollView>
+        {finished ? (
+          <XStack gap="$3">
+            <Button
+              testID="perp-signing-revoke-done"
+              size={buttonSize}
+              flex={1}
+              minWidth={0}
+              variant={
+                needsRefresh || retryable.length ? 'secondary' : 'primary'
+              }
+              onPress={onDone}
+            >
+              {intl.formatMessage({ id: ETranslations.global_done })}
+            </Button>
+            {needsRefresh ? (
+              <Button
+                testID="perp-signing-main-list-retry"
+                size={buttonSize}
+                variant="primary"
+                flex={1}
+                minWidth={0}
+                onPress={onRefresh}
+              >
+                {intl.formatMessage({ id: ETranslations.global_refresh })}
+              </Button>
+            ) : null}
+            {retryable.length ? (
+              <Button
+                testID="perp-signing-continue-revoke"
+                size={buttonSize}
+                $md={{ pl: '$2', pr: '$2' }}
+                variant="primary"
+                flex={1}
+                minWidth={0}
+                onPress={() => onContinue(retryable, revoked)}
+              >
+                {intl.formatMessage(
+                  { id: ETranslations.perp_continue_revoke__action },
+                  { count: retryable.length },
+                )}
+              </Button>
+            ) : null}
+          </XStack>
+        ) : (
+          <Button
+            testID="perp-signing-stop-revoke"
+            size={buttonSize}
+            variant="secondary"
+            disabled={!canStop}
+            onPress={onStop}
+          >
+            {intl.formatMessage({ id: stopLabelId })}
+          </Button>
+        )}
+      </SigningStep>
+    </>
   );
 }
 
@@ -234,14 +467,39 @@ function PerpSigningManagementContent({
     selectAccountLoading ||
     (!selectionResolved && !unavailable);
   const accountKey = `${accountId}:${accountAddress}`;
+  // Keep the requested tab mounted while this account's status is republished.
+  const [agentActivation, setAgentActivation] = useState<{
+    accountKey: string;
+    initialMode: IPerpsSigningMode;
+  }>();
+  const activation =
+    agentActivation?.accountKey === accountKey ? agentActivation : undefined;
   const resolvedKey = useRef<string | undefined>(undefined);
-  const refreshing = selectAccountLoading && resolvedKey.current === accountKey;
+  const refreshing =
+    resolvedKey.current === accountKey &&
+    (selectAccountLoading || (Boolean(activation) && !activeAccount.ready));
+  const accountAvailable =
+    (refreshing || (selectionResolved && !resolving)) &&
+    accountId &&
+    accountAddress &&
+    !accountStatus.accountNotSupport;
   useLayoutEffect(() => {
+    if (agentActivation && (!activation || !accountAvailable)) {
+      setAgentActivation(undefined);
+    }
     if (!refreshing) {
       resolvedKey.current =
         !resolving && selectionResolved ? accountKey : undefined;
     }
-  }, [accountKey, refreshing, resolving, selectionResolved]);
+  }, [
+    accountKey,
+    refreshing,
+    resolving,
+    selectionResolved,
+    agentActivation,
+    activation,
+    accountAvailable,
+  ]);
   const header = <Dialog.Header title={getSigningTitle(intl)} />;
 
   if (resolving && !refreshing) {
@@ -253,17 +511,14 @@ function PerpSigningManagementContent({
     );
   }
 
-  if (
-    (selectionResolved || refreshing) &&
-    accountId &&
-    accountAddress &&
-    !accountStatus.accountNotSupport
-  ) {
+  if (accountAvailable) {
     // Native can deliver the account before its status. A failed check also
     // leaves activation unknown and must not default to agent signing.
+    const activeMode =
+      accountStatus.details?.signingMode ?? activation?.initialMode;
     if (
-      !accountStatus.details?.signingMode ||
-      accountStatus.details.activatedOk === undefined
+      !activeMode ||
+      (!activation && accountStatus.details?.activatedOk === undefined)
     ) {
       return (
         <>
@@ -304,6 +559,13 @@ function PerpSigningManagementContent({
     return (
       <PerpSigningManagementAccountContent
         key={accountKey}
+        activeMode={activeMode}
+        enablingAgent={Boolean(activation)}
+        onAgentActivationChange={(busy) =>
+          setAgentActivation(
+            busy ? { accountKey, initialMode: activeMode } : undefined,
+          )
+        }
         refreshing={refreshing}
         accountId={accountId}
         accountAddress={accountAddress}
@@ -403,6 +665,9 @@ function PerpSigningManagementAccountContent({
   accountId,
   accountAddress,
   refreshing,
+  activeMode,
+  enablingAgent,
+  onAgentActivationChange,
   accountStatus,
   statusPending,
   isDialogClosedRef,
@@ -410,6 +675,9 @@ function PerpSigningManagementAccountContent({
   accountId: string;
   accountAddress: IHex;
   refreshing: boolean;
+  activeMode: IPerpsSigningMode;
+  enablingAgent: boolean;
+  onAgentActivationChange: (busy: boolean) => void;
   accountStatus: IPerpsActiveAccountStatusAtom;
   statusPending: boolean;
   isDialogClosedRef: ISigningDialogRef;
@@ -417,19 +685,26 @@ function PerpSigningManagementAccountContent({
   const intl = useIntl();
   const { md } = useMedia();
   const { close } = useDialogInstance();
-  const { height: windowHeight } = useWindowDimensions();
   const dialogButtonSize = usePerpDialogButtonSize();
-  const cardLabelSize = md ? '$bodySm' : '$bodyMd';
-  const cardValueSize = md ? '$bodySmMedium' : '$bodyMdMedium';
-  const listScrollMaxHeight = Math.min(420, Math.round(windowHeight * 0.52));
+  const isDarkTheme = useThemeVariant() === 'dark';
+  const cardBg = isDarkTheme ? '$bgStrong' : '$bgSubdued';
   const [passwordStatus] = useHyperLiquidAgentPasswordStatusAtom();
   const locked = passwordStatus.requiresPasswordSetupOrVerify;
   const isMounted = useIsMounted();
-  const activeMode = accountStatus.details?.signingMode ?? 'agent';
   const [selection, setSelection] = useState<IPerpsSigningMode>();
   const selected = selection ?? activeMode;
   const needsDeposit = accountStatus.details?.activatedOk === false;
-  const [agentsExpanded, setAgentsExpanded] = useState(false);
+  const [initialPreview] = useState(() => {
+    const preview = lastSigningPreview;
+    return !locked &&
+      !needsDeposit &&
+      preview?.accountId === accountId &&
+      preview.accountAddress === accountAddress &&
+      preview.activeMode === activeMode &&
+      isRecentTabRead(preview.loadedAt)
+      ? preview
+      : undefined;
+  });
   const [batch, setBatch] = useState<IRevocationBatch>();
   // Selection refreshes also happen for the same wallet. Keep its batch mounted
   // but never advance to another signature until the account key is confirmed.
@@ -448,7 +723,8 @@ function PerpSigningManagementAccountContent({
   const nextPressAt = useRef(0);
   const stopRevoking = useRef(false);
   const [view, setView] = useState<ISigningView>('main');
-  const [pending, setPending] = useState(false);
+  const [pendingAction, setPendingAction] = useState(false);
+  const pending = pendingAction || enablingAgent;
   const pendingRef = useRef(false);
   const [revokingKey, setRevokingKey] = useState<string | null>(null);
   const forceRefreshExtraAgentsRef = useRef(true);
@@ -481,7 +757,7 @@ function PerpSigningManagementAccountContent({
             accountAddress,
             forceRefresh: activeMode === 'main',
           });
-        return { activeMode, agent, error: false };
+        return { activeMode, agent, error: false, loadedAt: Date.now() };
       } catch {
         return { activeMode, agent: null, error: true };
       }
@@ -509,7 +785,10 @@ function PerpSigningManagementAccountContent({
   const canReplaceAgent = activeMode === 'agent' && Boolean(agent);
   const agentName = agent?.agentName;
   const agentAddress = agent?.agentAddress;
-  const validUntil = agent?.validUntil ?? null;
+  // An updated mode starts a new lookup. Retain the previous card only for
+  // display while controls are locked, never for signer or replacement checks.
+  const cardResult =
+    enablingAgent && !locked && !needsDeposit ? agentResult : result;
 
   useEffect(() => {
     if (view === 'replace' && !isLoading && result && !canReplaceAgent) {
@@ -583,7 +862,7 @@ function PerpSigningManagementAccountContent({
             accountAddress,
             forceRefresh,
           });
-        return { agents, error: false };
+        return { agents, error: false, loadedAt: Date.now() };
       } catch {
         return { agents: [], error: true };
       }
@@ -602,50 +881,96 @@ function PerpSigningManagementAccountContent({
     await runExtraAgents();
   };
 
+  // The list may arrive before the local signer check. Drop the preview
+  // immediately if the address is no longer authorized.
+  const cachedAddress = initialPreview?.agent?.agentAddress.toLowerCase();
+  const previewInvalid =
+    locked ||
+    needsDeposit ||
+    initialPreview?.activeMode !== activeMode ||
+    Boolean(
+      cachedAddress &&
+      extraAgentsResult &&
+      !extraAgentsResult.agents.some(
+        (item) => item.address.toLowerCase() === cachedAddress,
+      ),
+    );
+  const preview = previewInvalid ? undefined : initialPreview;
+  const cardAgent = cardResult ? cardResult.agent : preview?.agent;
+  const validUntil = cardAgent?.validUntil ?? null;
+
+  useLayoutEffect(() => {
+    if (
+      locked ||
+      needsDeposit ||
+      pending ||
+      revokingKey ||
+      (!result && previewInvalid) ||
+      (batch && batch.phase !== 'done') ||
+      result?.error ||
+      extraAgentsResult?.error
+    ) {
+      lastSigningPreview = undefined;
+    } else if (result?.loadedAt && extraAgentsResult?.loadedAt) {
+      lastSigningPreview = {
+        accountId,
+        accountAddress,
+        activeMode,
+        loadedAt: Math.min(result.loadedAt, extraAgentsResult.loadedAt),
+        count: extraAgentsResult.agents.length,
+        agent: agent
+          ? { agentAddress: agent.agentAddress, validUntil: agent.validUntil }
+          : null,
+      };
+    }
+  }, [
+    accountId,
+    accountAddress,
+    activeMode,
+    agent,
+    batch,
+    extraAgentsResult,
+    locked,
+    needsDeposit,
+    pending,
+    previewInvalid,
+    result,
+    revokingKey,
+  ]);
+
   const expired = validUntil !== null && validUntil <= Date.now();
   const isEnabled =
     selected === activeMode &&
     accountStatus.canTrade === true &&
     (selected === 'main' || (Boolean(agent) && !expired));
   const agents = extraAgentsResult?.agents ?? [];
+  const displayCount = extraAgentsResult ? agents.length : preview?.count;
   const switchingToMain = selected === 'main' && activeMode !== 'main';
   const waitingForAgents = !extraAgentsResult || Boolean(extraAgentsLoading);
   const checkingMainSwitch =
     switchingToMain && !needsDeposit && waitingForAgents;
-  const showListLoading = useDebounce(checkingMainSwitch, 300);
-  const showAgentChoices =
+  const checkingAgent =
+    selected === 'agent' && !needsDeposit && !locked && (isLoading || !result);
+  const checking = Boolean(
+    statusPending || checkingAgent || checkingMainSwitch,
+  );
+  const checkingSwitch = checking && selected !== activeMode;
+  const showChecking = useDebounce(checkingSwitch, 300);
+  const busy = pending || checking;
+  const needsSwitchReview =
     switchingToMain &&
     !needsDeposit &&
+    !waitingForAgents &&
     !extraAgentsResult?.error &&
     agents.length > 0;
-  const inlineBatch = view === 'main' ? batch : undefined;
-  const showAgentPanel = showAgentChoices || Boolean(inlineBatch);
-  const revocationVerified =
-    !refreshing &&
-    batch?.phase === 'done' &&
-    !waitingForAgents &&
-    !extraAgentsResult?.error;
-  const closeAfterRevoke = Boolean(
-    inlineBatch && revocationVerified && agents.length === 0,
-  );
-  useEffect(() => {
-    if (closeAfterRevoke && !isDialogClosedRef.current) void close();
-  }, [close, closeAfterRevoke, isDialogClosedRef]);
-  const enableDisabled =
-    statusPending ||
-    pending ||
-    (selected === 'agent' &&
-      !needsDeposit &&
-      !locked &&
-      (isLoading || !result)) ||
-    checkingMainSwitch ||
-    isEnabled;
+  const reviewingSwitch = view === 'switch' && needsSwitchReview && !batch;
+  const enableDisabled = busy || isEnabled;
   const buttonStyles = getTradingButtonStyleValues('long');
 
   const handleUnlock = async () => {
     if (pendingRef.current || isDialogClosedRef.current) return;
     pendingRef.current = true;
-    setPending(true);
+    setPendingAction(true);
     try {
       await errorToastUtils.withErrorAutoToast(async () => {
         await backgroundApiProxy.servicePassword.promptHyperLiquidAgentPasswordSetupOrVerify();
@@ -656,7 +981,7 @@ function PerpSigningManagementAccountContent({
       // Cancellation keeps the information hidden; other errors are toasted.
     } finally {
       pendingRef.current = false;
-      if (isMounted.current) setPending(false);
+      if (isMounted.current) setPendingAction(false);
     }
   };
 
@@ -671,7 +996,7 @@ function PerpSigningManagementAccountContent({
       return;
     }
     pendingRef.current = true;
-    setPending(true);
+    setPendingAction(true);
     let succeeded = false;
     try {
       await backgroundApiProxy.serviceHyperliquid.rotateActiveAgent({
@@ -700,7 +1025,7 @@ function PerpSigningManagementAccountContent({
             setRotationPreview(null);
             setRotationAttempt((previous) => previous + 1);
           }
-          setPending(false);
+          setPendingAction(false);
         }
       }
       pendingRef.current = false;
@@ -743,12 +1068,18 @@ function PerpSigningManagementAccountContent({
     }
   };
 
-  const handleRevokeAll = async (items: IAgentTarget[]) => {
-    if (!items.length || pendingRef.current || isDialogClosedRef.current)
+  const handleRevokeAll = async (
+    items: IAgentTarget[],
+    targets = items,
+    initialCount = 0,
+  ) => {
+    if (!targets.length || pendingRef.current || isDialogClosedRef.current)
       return;
     pendingRef.current = true;
     stopRevoking.current = false;
-    let completed = 0;
+    let queue = targets;
+    // On retry, excluded wallets are not necessarily confirmed removals.
+    let confirmedCount = initialCount;
     let interruption: IRevocationBatch['interruption'];
     const closed = () => !isMounted.current || isDialogClosedRef.current;
     const canContinue = async () => {
@@ -758,14 +1089,14 @@ function PerpSigningManagementAccountContent({
       return !closed();
     };
     try {
-      for (const item of items) {
+      while (queue.length) {
         if (!(await canContinue()) || stopRevoking.current) break;
-        setBatch({ items, completed, phase: 'signing' });
-        await revokeAgent(item);
-        completed += 1;
+        setBatch({ items, queue, confirmedCount, phase: 'signing' });
+        await revokeAgent(queue[0]);
+        confirmedCount += 1;
+        queue = queue.slice(1);
       }
-      if (stopRevoking.current && completed < items.length)
-        interruption = 'stopped';
+      if (stopRevoking.current && queue.length) interruption = 'stopped';
     } catch (error) {
       interruption =
         errorToastUtils.isUserCancelStyleError(error) ||
@@ -774,10 +1105,16 @@ function PerpSigningManagementAccountContent({
           : 'failed';
     } finally {
       if (await canContinue()) {
-        setBatch({ items, completed, phase: 'checking' });
+        setBatch({ items, queue, confirmedCount, phase: 'checking' });
         await Promise.all([refreshExtraAgents(), run()]);
         if (!closed())
-          setBatch({ items, completed, phase: 'done', interruption });
+          setBatch({
+            items,
+            queue,
+            confirmedCount,
+            phase: 'done',
+            interruption,
+          });
       }
       pendingRef.current = false;
     }
@@ -792,71 +1129,54 @@ function PerpSigningManagementAccountContent({
 
   const isReplacing = view === 'replace' && canReplaceAgent;
   const isListing = view === 'list';
-  const showBack = !batch && (isReplacing || isListing);
-  const title =
-    isReplacing || isListing
-      ? intl.formatMessage({
-          id: isReplacing
-            ? ETranslations.perp_replace_agent__title
-            : ETranslations.perp_all_agents__title,
-        })
-      : getSigningTitle(intl);
+  const showBack = !batch && (isReplacing || isListing || reviewingSwitch);
+  const backDisabled = pending || Boolean(revokingKey);
+  let title = getSigningTitle(intl);
+  if (reviewingSwitch) {
+    title = intl.formatMessage({
+      id: ETranslations.perp_switch_main_signing__action,
+    });
+  } else if (isReplacing || isListing) {
+    title = intl.formatMessage({
+      id: isReplacing
+        ? ETranslations.perp_replace_agent__title
+        : ETranslations.perp_all_agents__title,
+    });
+  }
   const dialogHeader = useMemo(
     () => (
       <Dialog.Header>
         {showBack ? (
-          <XStack
-            testID="perp-signing-subview-back"
-            hitSlop={8}
-            alignSelf="flex-start"
-            alignItems="center"
-            gap="$2"
-            cursor="pointer"
-            userSelect="none"
-            hoverStyle={{ opacity: 0.8 }}
-            pressStyle={{ opacity: 0.6 }}
-            accessibilityRole="button"
-            accessibilityLabel={intl.formatMessage({
-              id: ETranslations.global_back,
-            })}
-            accessibilityState={{ disabled: pending }}
-            onPress={goBack}
-          >
-            <Icon name="ChevronLeftSmallOutline" size="$5" color="$icon" />
-            <Dialog.Title>{title}</Dialog.Title>
+          <XStack alignItems="center" gap="$3">
+            <NavBackButton
+              accessibilityLabel={intl.formatMessage({
+                id: ETranslations.global_back,
+              })}
+              hitSlop={4}
+              hotKey
+              disabled={backDisabled}
+              onPress={goBack}
+            />
+            <Dialog.Title flexShrink={1}>{title}</Dialog.Title>
           </XStack>
         ) : (
           <Dialog.Title>{title}</Dialog.Title>
         )}
       </Dialog.Header>
     ),
-    [goBack, intl, pending, showBack, title],
+    [backDisabled, goBack, intl, showBack, title],
   );
 
-  const lockedMode = inlineBatch || pending ? selected : undefined;
+  const lockedMode = pending ? selected : undefined;
   const segmentOptions = useMemo(
     () =>
-      OPTIONS.map((option) => {
-        const text = intl.formatMessage({ id: option.labelId });
-        return {
-          value: option.value,
-          disabled: Boolean(lockedMode) && option.value !== lockedMode,
-          testID: `perp-signing-mode-${option.value}`,
-          label: md
-            ? ({ color }: { color: string }) => (
-                <SizableText
-                  size="$bodySmMedium"
-                  textAlign="center"
-                  numberOfLines={1}
-                  color={color}
-                >
-                  {text}
-                </SizableText>
-              )
-            : text,
-        };
-      }),
-    [intl, lockedMode, md],
+      OPTIONS.map((option) => ({
+        value: option.value,
+        disabled: Boolean(lockedMode) && option.value !== lockedMode,
+        testID: `perp-signing-mode-${option.value}`,
+        label: intl.formatMessage({ id: option.labelId }),
+      })),
+    [intl, lockedMode],
   );
 
   const listError = extraAgentsResult?.error ? (
@@ -877,7 +1197,7 @@ function PerpSigningManagementAccountContent({
     </XStack>
   ) : null;
 
-  if (refreshing && (!batch || batch.phase === 'done')) {
+  if (refreshing && !enablingAgent && (!batch || batch.phase === 'done')) {
     return (
       <>
         {dialogHeader}
@@ -886,374 +1206,202 @@ function PerpSigningManagementAccountContent({
     );
   }
 
-  let batchBody: ReactNode;
-  let batchActions: ReactNode;
-  let batchProgress: string | undefined;
   if (batch) {
-    const { items, completed, phase } = batch;
-    const finished = phase === 'done';
-    // A response may be lost even though the agent was removed. Reconcile
-    // every original target, but never retry an acknowledged or replaced one.
-    const remaining = revocationVerified
-      ? items.filter((item) =>
-          agents.some(
-            (row) =>
-              row.name === item.name &&
-              row.address.toLowerCase() === item.address.toLowerCase(),
-          ),
-        )
-      : [];
-    const retryable = items
-      .slice(completed)
-      .filter((item) => remaining.includes(item));
-    const verifiedCount = items.length - remaining.length;
-    // TODO: replace hardcoded English signing batch copy with i18n keys after product review.
-    if (phase === 'switching') {
-      batchProgress = 'Switching…';
-    } else if (phase === 'checking' || (finished && waitingForAgents)) {
-      batchProgress = intl.formatMessage({ id: ETranslations.global_checking });
-    } else if (finished && !revocationVerified) {
-      batchProgress = 'Unable to verify';
-    } else if (revocationVerified) {
-      const count = `${verifiedCount}/${items.length}`;
-      if (remaining.length && batch.interruption === 'canceled') {
-        batchProgress = `Canceled · ${count}`;
-      } else if (remaining.length && batch.interruption === 'stopped') {
-        batchProgress = `Stopped · ${count}`;
-      } else if (remaining.length && batch.interruption === 'failed') {
-        batchProgress = `Incomplete · ${count}`;
-      } else if (inlineBatch) {
-        batchProgress = `Revoked ${count}`;
-      } else {
-        batchProgress = intl.formatMessage(
-          { id: ETranslations.perp_agents_revoked_count__msg },
-          { count: verifiedCount, total: items.length },
-        );
-      }
-    } else {
-      batchProgress = intl.formatMessage(
-        { id: ETranslations.perp_revoke_agents_progress__msg },
-        { current: completed + 1, total: items.length },
-      );
-    }
-    batchBody = (
-      <AgentRows
-        items={items}
-        completed={completed}
-        checking={finished || phase === 'checking' || phase === 'switching'}
+    return (
+      <RevocationBatchStep
+        batch={batch}
+        agents={
+          extraAgentsResult?.error ? undefined : extraAgentsResult?.agents
+        }
+        waitingForAgents={waitingForAgents}
+        onStop={() => {
+          stopRevoking.current = true;
+          setBatch((current) =>
+            current?.phase === 'signing'
+              ? { ...current, phase: 'stopping' }
+              : current,
+          );
+        }}
+        onContinue={(targets, confirmedCount) =>
+          void handleRevokeAll(batch.items, targets, confirmedCount)
+        }
+        onRefresh={() => void refreshExtraAgents()}
+        onDone={() => setBatch(undefined)}
       />
     );
-    if (finished && !closeAfterRevoke) {
-      batchBody = listError || <Spinner size="small" />;
-      if (revocationVerified) {
-        let remainingLabel = intl.formatMessage({
-          id: ETranslations.perp_authorized_agents__desc,
-        });
-        if (inlineBatch) {
-          // TODO: replace hardcoded English copy with i18n keys after product review.
-          remainingLabel =
-            agents.length === 1
-              ? 'Switched to the main wallet. One agent wallet still has access.'
-              : `Switched to the main wallet. ${agents.length} agent wallets still have access.`;
-        }
-        batchBody = agents.length ? (
-          <YStack gap="$3">
-            <SizableText size="$bodySm" color="$textSubdued">
-              {remainingLabel}
-            </SizableText>
-            <AgentRows items={agents} />
-          </YStack>
-        ) : (
-          <SizableText size="$bodyMd" color="$textSubdued">
-            {intl.formatMessage({
-              id: ETranslations.perp_no_authorized_agents__msg,
-            })}
-          </SizableText>
-        );
-      }
-    }
-    if (finished && !closeAfterRevoke && !waitingForAgents) {
-      batchActions = (
-        <>
-          {retryable.length ? (
-            <Button
-              testID="perp-signing-continue-revoke"
-              size={dialogButtonSize}
-              variant="secondary"
-              onPress={() => void handleRevokeAll(retryable)}
-            >
-              {/* TODO: replace hardcoded English copy with i18n key after product review. */}
-              {`Continue revoking (${retryable.length})`}
-            </Button>
-          ) : null}
-          <Button
-            testID="perp-signing-revoke-done"
-            size={dialogButtonSize}
-            variant="primary"
-            onPress={() => {
-              if (inlineBatch) void close();
-              else setBatch(undefined);
-            }}
-          >
-            {intl.formatMessage({ id: ETranslations.global_done })}
-          </Button>
-        </>
-      );
-    } else if (isListing && !finished) {
-      const canStop = phase === 'signing' && completed + 1 < items.length;
-      // TODO: replace hardcoded English copy with i18n keys after product review.
-      let stopLabel = 'Stop after this wallet';
-      if (phase === 'stopping') {
-        stopLabel = 'Stopping…';
-      } else if (!canStop) {
-        stopLabel = intl.formatMessage({ id: ETranslations.global_confirming });
-      }
-      batchActions = (
-        <Button
-          testID="perp-signing-stop-revoke"
-          size={dialogButtonSize}
-          variant="secondary"
-          disabled={!canStop}
-          loading={phase === 'checking'}
-          onPress={() => {
-            stopRevoking.current = true;
-            setBatch((current) =>
-              current?.phase === 'signing'
-                ? { ...current, phase: 'stopping' }
-                : current,
-            );
-          }}
-        >
-          {stopLabel}
-        </Button>
-      );
-    }
-    if (isListing) {
-      return (
-        <>
-          {dialogHeader}
-          <SigningStep step={finished ? 'result' : 'progress'}>
-            <Dialog.ScrollView flexGrow={0} flexShrink={1} minHeight={0}>
-              <YStack gap="$4">
-                {activeMode === 'main' && accountStatus.canTrade ? (
-                  <XStack gap="$2" alignItems="center">
-                    <Icon
-                      name="CheckRadioSolid"
-                      size="$5"
-                      color="$iconSuccess"
-                    />
-                    <SizableText size="$bodyMdMedium">
-                      {intl.formatMessage({
-                        id: ETranslations.perp_main_wallet__title,
-                      })}
-                      {' · '}
-                      {intl.formatMessage({ id: ETranslations.global_enabled })}
-                    </SizableText>
-                  </XStack>
-                ) : null}
-                <SizableText
-                  size="$bodyMdMedium"
-                  accessibilityLiveRegion="polite"
-                >
-                  {batchProgress}
-                </SizableText>
-                {batchBody}
-              </YStack>
-            </Dialog.ScrollView>
-            {batchActions}
-          </SigningStep>
-        </>
-      );
-    }
   }
+
+  const labelProps = { size: '$bodyMd', color: '$textSubdued' } as const;
+  const valueProps = {
+    size: '$bodyMdMedium',
+    color: '$text',
+    textAlign: 'right',
+  } as const;
+  // About 2.5 cards including the two gaps. The management cards have
+  // a taller first row for the individual revoke button.
+  const lineHeight = 20;
+  const revokeButtonHeight = revokeButtonProps.minHeight;
+  const cardHeight =
+    32 + 20 + (isListing ? revokeButtonHeight : lineHeight) + 2 * lineHeight;
+  const agentListProps = {
+    testID: 'perp-signing-agent-list',
+    maxHeight: cardHeight * 2.5 + 24,
+    flexGrow: 0,
+    flexShrink: 1,
+    minHeight: 0,
+    showsVerticalScrollIndicator: false,
+  } as const;
+  const renderAgentCards = () => (
+    <YStack gap="$3" pb={isListing ? '$4' : undefined}>
+      {agents.map((item) => {
+        const itemKey = agentKey(item.name, item.address);
+        const isCurrentActive = Boolean(
+          activeMode === 'agent' &&
+          accountStatus.details?.agentOk &&
+          agent &&
+          agent.agentAddress.toLowerCase() === item.address.toLowerCase() &&
+          agent.agentName === item.name,
+        );
+        const isRevokingThis = revokingKey === itemKey;
+        const revokeAction = isRevokingThis
+          ? ETranslations.perp_revoking_agent__msg
+          : ETranslations.global_revoke;
+        const isRevokeDisabled = Boolean(revokingKey) || pending;
+        return (
+          <YStack key={itemKey} p="$4" gap="$2.5" borderRadius="$3" bg={cardBg}>
+            <XStack justifyContent="space-between" alignItems="center" gap="$2">
+              <XStack gap="$2" alignItems="center" flex={1} minWidth={0}>
+                <SizableText
+                  size={valueProps.size}
+                  numberOfLines={1}
+                  flexShrink={1}
+                >
+                  {item.name ||
+                    intl.formatMessage({
+                      id: ETranslations.perp_agent_wallet__title,
+                    })}
+                </SizableText>
+                {isCurrentActive ? (
+                  <YStack
+                    px="$1.5"
+                    py="$0.5"
+                    borderRadius="$1.5"
+                    bg="$bgSuccess"
+                    flexShrink={0}
+                  >
+                    <SizableText size="$bodySmMedium" color="$textSuccess">
+                      {intl.formatMessage({
+                        id: ETranslations.global_current,
+                      })}
+                    </SizableText>
+                  </YStack>
+                ) : null}
+              </XStack>
+              {isListing ? (
+                <Button
+                  {...revokeButtonProps}
+                  {...(isDarkTheme &&
+                    (isRevokingThis || !isRevokeDisabled) && {
+                      bg: '$neutral5',
+                    })}
+                  {...(isDarkTheme &&
+                    !isRevokeDisabled && {
+                      hoverStyle: { bg: '$neutral6' },
+                      pressStyle: { bg: '$neutral7' },
+                    })}
+                  testID={`perp-signing-revoke-${item.name || 'default'}`}
+                  disabled={isRevokeDisabled}
+                  loading={isRevokingThis}
+                  onPress={() => void handleRevoke(item)}
+                >
+                  <SizableText
+                    size="$bodySmMedium"
+                    color="$text"
+                    textAlign="center"
+                  >
+                    {intl.formatMessage({ id: revokeAction })}
+                  </SizableText>
+                </Button>
+              ) : null}
+            </XStack>
+            <XStack
+              justifyContent="space-between"
+              alignItems="flex-start"
+              gap="$3"
+            >
+              <SizableText {...labelProps} flexShrink={0}>
+                {intl.formatMessage({ id: ETranslations.global_address })}
+              </SizableText>
+              <SizableText {...valueProps} flex={1} minWidth={0}>
+                {formatShortAddress(item.address)}
+              </SizableText>
+            </XStack>
+            <XStack
+              justifyContent="space-between"
+              alignItems="flex-start"
+              gap="$3"
+            >
+              <SizableText {...labelProps} flexShrink={0}>
+                {intl.formatMessage({
+                  id: ETranslations.tx_confirm_order_valid_until__title,
+                })}
+              </SizableText>
+              <SizableText {...valueProps} flex={1} minWidth={0}>
+                {item.validUntil !== null
+                  ? intl.formatDate(item.validUntil, {
+                      year: 'numeric',
+                      month: '2-digit',
+                      day: '2-digit',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })
+                  : '--'}
+              </SizableText>
+            </XStack>
+          </YStack>
+        );
+      })}
+    </YStack>
+  );
 
   if (isListing) {
     // Only show skeleton on initial load or retry after an error; keep the
     // existing list mounted during post-revoke refreshes to avoid sheet bounce.
     const listLoading =
       !extraAgentsResult || (extraAgentsResult.error && extraAgentsLoading);
-    let listBody = (
-      <Dialog.ScrollView
-        maxHeight={listScrollMaxHeight}
-        showsVerticalScrollIndicator={false}
-      >
-        <YStack gap="$3">
-          {agents.map((item) => {
-            const itemKey = agentKey(item.name, item.address);
-            const isCurrentActive = Boolean(
-              activeMode === 'agent' &&
-              accountStatus.details?.agentOk &&
-              agent &&
-              agent.agentAddress.toLowerCase() === item.address.toLowerCase() &&
-              agent.agentName === item.name,
-            );
-            const isRevokingThis = revokingKey === itemKey;
-            const revokeAction = isRevokingThis
-              ? ETranslations.perp_revoking_agent__msg
-              : ETranslations.global_revoke;
-            const isRevokeDisabled = Boolean(revokingKey) || pending;
-            let revokeTextColor:
-              | '$textCritical'
-              | '$textSubdued'
-              | '$textDisabled' = '$textCritical';
-            if (isRevokingThis) {
-              revokeTextColor = '$textSubdued';
-            } else if (isRevokeDisabled) {
-              revokeTextColor = '$textDisabled';
-            }
-            return (
-              <YStack
-                key={itemKey}
-                p="$4"
-                gap="$2.5"
-                borderRadius="$3"
-                bg="$bgSubdued"
-              >
-                <XStack
-                  justifyContent="space-between"
-                  alignItems="center"
-                  gap="$2"
-                >
-                  <XStack gap="$2" alignItems="center" flex={1} minWidth={0}>
-                    <SizableText size={cardValueSize} numberOfLines={1}>
-                      {formatShortAddress(item.address)}
-                    </SizableText>
-                    {isCurrentActive ? (
-                      <YStack
-                        px="$1.5"
-                        py="$0.5"
-                        borderRadius="$1.5"
-                        bg="$bgSuccess"
-                        flexShrink={0}
-                      >
-                        <SizableText size="$bodySmMedium" color="$textSuccess">
-                          {intl.formatMessage({
-                            id: ETranslations.global_current,
-                          })}
-                        </SizableText>
-                      </YStack>
-                    ) : null}
-                  </XStack>
-                  <SizableText
-                    testID={`perp-signing-revoke-${item.name || 'default'}`}
-                    size={cardValueSize}
-                    color={revokeTextColor}
-                    cursor={isRevokeDisabled ? 'not-allowed' : 'pointer'}
-                    userSelect="none"
-                    hoverStyle={
-                      !isRevokeDisabled ? { opacity: 0.75 } : undefined
-                    }
-                    pressStyle={
-                      !isRevokeDisabled ? { opacity: 0.55 } : undefined
-                    }
-                    accessibilityRole="button"
-                    accessibilityState={{
-                      disabled: isRevokeDisabled,
-                    }}
-                    onPress={() => {
-                      if (isRevokeDisabled) return;
-                      void handleRevoke(item);
-                    }}
-                  >
-                    {intl.formatMessage({
-                      id: revokeAction,
-                    })}
-                  </SizableText>
-                </XStack>
-                {item.name ? (
-                  <XStack
-                    justifyContent="space-between"
-                    alignItems="flex-start"
-                    gap="$3"
-                  >
-                    <SizableText
-                      size={cardLabelSize}
-                      color="$textSubdued"
-                      flexShrink={0}
-                    >
-                      {intl.formatMessage({ id: ETranslations.global_name })}
-                    </SizableText>
-                    <SizableText
-                      size={cardValueSize}
-                      flex={1}
-                      minWidth={0}
-                      textAlign="right"
-                    >
-                      {item.name}
-                    </SizableText>
-                  </XStack>
-                ) : null}
-                <XStack
-                  justifyContent="space-between"
-                  alignItems="flex-start"
-                  gap="$3"
-                >
-                  <SizableText
-                    size={cardLabelSize}
-                    color="$textSubdued"
-                    flexShrink={0}
-                  >
-                    {intl.formatMessage({
-                      id: ETranslations.tx_confirm_order_valid_until__title,
-                    })}
-                  </SizableText>
-                  <SizableText
-                    size={cardValueSize}
-                    flex={1}
-                    minWidth={0}
-                    textAlign="right"
-                  >
-                    {item.validUntil !== null
-                      ? intl.formatDate(item.validUntil, {
-                          year: 'numeric',
-                          month: '2-digit',
-                          day: '2-digit',
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })
-                      : '--'}
-                  </SizableText>
-                </XStack>
-              </YStack>
-            );
-          })}
-        </YStack>
-      </Dialog.ScrollView>
-    );
+    let listBody: ReactNode;
     if (listLoading) {
       listBody = (
         <YStack gap="$3">
           {[0, 1].map((index) => (
-            <YStack
-              key={index}
-              p="$4"
-              gap="$2.5"
-              borderRadius="$3"
-              bg="$bgSubdued"
-            >
+            <YStack key={index} p="$4" gap="$2.5" borderRadius="$3" bg={cardBg}>
               <XStack
                 justifyContent="space-between"
                 alignItems="center"
                 gap="$2"
               >
-                <Skeleton width={132} height={18} />
-                <Skeleton width={36} height={18} />
+                <Skeleton width={88} height={lineHeight} />
+                <Skeleton
+                  width={68}
+                  height={revokeButtonHeight}
+                  borderRadius="$full"
+                />
               </XStack>
               <XStack
                 justifyContent="space-between"
                 alignItems="center"
                 gap="$2"
               >
-                <Skeleton width={40} height={16} />
-                <Skeleton width={88} height={16} />
+                <Skeleton width={40} height={lineHeight} />
+                <Skeleton width={132} height={lineHeight} />
               </XStack>
               <XStack
                 justifyContent="space-between"
                 alignItems="center"
                 gap="$2"
               >
-                <Skeleton width={56} height={16} />
-                <Skeleton width={120} height={16} />
+                <Skeleton width={56} height={lineHeight} />
+                <Skeleton width={120} height={lineHeight} />
               </XStack>
             </YStack>
           ))}
@@ -1265,7 +1413,7 @@ function PerpSigningManagementAccountContent({
           p="$5"
           gap="$3"
           borderRadius="$3"
-          bg="$bgSubdued"
+          bg={cardBg}
           alignItems="center"
         >
           <SizableText size="$bodyMd" color="$textSubdued">
@@ -1287,51 +1435,58 @@ function PerpSigningManagementAccountContent({
       );
     } else if (agents.length === 0) {
       listBody = (
-        <YStack p="$5" borderRadius="$3" bg="$bgSubdued" alignItems="center">
-          <SizableText size="$bodyMd" color="$textSubdued">
-            {intl.formatMessage({
-              id: ETranslations.perp_no_authorized_agents__msg,
-            })}
-          </SizableText>
-        </YStack>
+        <Empty
+          px="$2"
+          pt="$2"
+          pb="$6"
+          illustration="WalletOpen"
+          illustrationProps={{ size: 112, mb: '$1' }}
+          title={intl.formatMessage({
+            id: ETranslations.perp_no_authorized_agents__msg,
+          })}
+          titleProps={{ size: '$headingMd', mb: 0 }}
+        />
       );
+    } else {
+      listBody = renderAgentCards();
     }
     return (
       <>
         {dialogHeader}
-        <YStack gap="$4">
-          <SizableText size="$bodyMd" color="$textSubdued">
-            {intl.formatMessage({
-              id: ETranslations.perp_authorized_agents__desc,
-            })}
-          </SizableText>
-          {activeMode === 'main' && accountStatus.canTrade ? (
-            <SizableText size="$bodyMdMedium" color="$textSuccess">
+        <SigningStep step="list">
+          {agents.length > 0 ? (
+            <SizableText mx="$5" mb="$4" size="$bodyMd" color="$textSubdued">
               {intl.formatMessage({
-                id: ETranslations.perp_main_wallet__title,
+                id: ETranslations.perp_manage_agents__desc,
               })}
-              {' · '}
-              {intl.formatMessage({ id: ETranslations.global_enabled })}
             </SizableText>
           ) : null}
-          {listBody}
-          {!listLoading && !extraAgentsResult.error && agents.length > 0 ? (
-            <Button
-              testID="perp-signing-revoke-all"
-              size={dialogButtonSize}
-              variant="secondary"
-              disabled={Boolean(revokingKey) || pending || extraAgentsLoading}
-              onPress={() => {
-                void handleRevokeAll(agents);
-              }}
-            >
-              {intl.formatMessage(
-                { id: ETranslations.perp_revoke_all_agents__action },
-                { count: agents.length },
-              )}
-            </Button>
-          ) : null}
-        </YStack>
+          <AgentWalletList
+            {...agentListProps}
+            footer={
+              !listLoading && !extraAgentsResult.error && agents.length > 0 ? (
+                <Button
+                  testID="perp-signing-revoke-all"
+                  size={dialogButtonSize}
+                  variant="secondary"
+                  disabled={
+                    Boolean(revokingKey) || pending || extraAgentsLoading
+                  }
+                  onPress={() => {
+                    void handleRevokeAll(agents);
+                  }}
+                >
+                  {intl.formatMessage(
+                    { id: ETranslations.perp_revoke_all_agents__action },
+                    { count: agents.length },
+                  )}
+                </Button>
+              ) : null
+            }
+          >
+            {listBody}
+          </AgentWalletList>
+        </SigningStep>
       </>
     );
   }
@@ -1355,7 +1510,7 @@ function PerpSigningManagementAccountContent({
                 id: ETranslations.perp_replace_agent__desc,
               })}
             </SizableText>
-            <YStack bg="$bgSubdued" borderRadius="$3" overflow="hidden">
+            <YStack bg={cardBg} borderRadius="$3" overflow="hidden">
               <XStack
                 p="$4"
                 gap="$3"
@@ -1395,7 +1550,7 @@ function PerpSigningManagementAccountContent({
                     <YStack
                       width="$7"
                       height="$6"
-                      bg="$bgSubdued"
+                      bg={cardBg}
                       borderRadius="$2.5"
                       alignItems="center"
                       justifyContent="center"
@@ -1489,30 +1644,39 @@ function PerpSigningManagementAccountContent({
     );
   }
 
-  let enableLabelId: ETranslations = ETranslations.global_switch;
-  if (
-    selected === activeMode ||
-    (selected === 'agent' && (!agent || expired))
-  ) {
-    enableLabelId = isEnabled
-      ? ETranslations.global_enabled
-      : ETranslations.perp_trade_button_enable_trading;
+  let enableLabel = intl.formatMessage({
+    id: ETranslations.perp_switch_and_enable__action,
+  });
+  if (enablingAgent) {
+    enableLabel = intl.formatMessage({
+      id: ETranslations.perp_enabling_agent_signing__msg,
+    });
+  } else if (needsDeposit) {
+    enableLabel = intl.formatMessage({
+      id:
+        selected === activeMode
+          ? ETranslations.perp_trade_deposit_to_trade__action
+          : ETranslations.global_switch,
+    });
+  } else if (selected === 'agent' && locked) {
+    enableLabel = intl.formatMessage({
+      id: ETranslations.perp_unlock_to_view__action,
+    });
+  } else if (selected === 'agent' && result?.error) {
+    enableLabel = intl.formatMessage({ id: ETranslations.global_retry });
+  } else if (selected === activeMode) {
+    const showEnabled =
+      isEnabled ||
+      (checkingAgent && !result && !expired && accountStatus.canTrade);
+    enableLabel = intl.formatMessage({
+      id: showEnabled
+        ? ETranslations.global_enabled
+        : ETranslations.perp_trade_button_enable_trading,
+    });
   }
-  if (needsDeposit) {
-    enableLabelId =
-      selected === activeMode
-        ? ETranslations.perp_trade_deposit_to_trade__action
-        : ETranslations.global_switch;
-  } else if (selected === 'agent') {
-    if (!result) enableLabelId = ETranslations.tray_loading_title;
-    if (result?.error) enableLabelId = ETranslations.global_retry;
-    if (locked) enableLabelId = ETranslations.perp_unlock_to_view__action;
-  }
-  if (statusPending && !pending)
-    enableLabelId = ETranslations.tray_loading_title;
   let agentNotice: string | undefined;
-  if (selected === 'agent' && result) {
-    if (result.error) {
+  if (selected === 'agent' && (cardResult || preview)) {
+    if (cardResult?.error) {
       agentNotice = intl.formatMessage({
         id: ETranslations.perp_agents_load_failed__msg,
       });
@@ -1520,174 +1684,89 @@ function PerpSigningManagementAccountContent({
       agentNotice = intl.formatMessage({
         id: ETranslations.perp_agent_expired__msg,
       });
-    } else if (!agent && extraAgentsResult && !extraAgentsResult.error) {
-      // TODO: replace hardcoded English copy with i18n key after product review.
-      agentNotice = agents.length
-        ? 'No agent wallet is ready to sign on this device.'
-        : intl.formatMessage({
-            id: ETranslations.perp_no_authorized_agents__msg,
-          });
+    } else if (
+      !cardAgent &&
+      displayCount !== undefined &&
+      !extraAgentsResult?.error
+    ) {
+      agentNotice = intl.formatMessage({
+        id: displayCount
+          ? ETranslations.perp_no_local_agent__msg
+          : ETranslations.perp_no_authorized_agents__msg,
+      });
     }
   }
-  const loadingFirstAgent = !locked && !needsDeposit && !result;
-  const addressNotice = !agent ? agentNotice : undefined;
-  // Keep the management entry aligned when both tabs use the same card layout.
-  const agentCardHeight = md ? 108 : 120;
-  const cardMinHeight = needsDeposit ? undefined : agentCardHeight;
+  const loadingFirstAgent = !locked && !needsDeposit && !cardResult && !preview;
+  const loadingKnownAgent =
+    loadingFirstAgent &&
+    activeMode === 'agent' &&
+    accountStatus.details?.agentOk &&
+    displayCount !== 0;
+  const addressNotice = !cardAgent ? agentNotice : undefined;
+  const cardProps = {
+    px: '$4',
+    py: '$3',
+    gap: '$2',
+    borderRadius: '$3',
+    bg: cardBg,
+  } as const;
+  const isAgent = selected === 'agent';
   let agentOptions = null;
-  if (showAgentPanel) {
-    const expanded = agentsExpanded || Boolean(inlineBatch);
-    // TODO: replace hardcoded English copy with i18n keys after product review.
-    let hint = 'Authorized agent wallets can still trade after switching.';
-    if (accountUtils.isHwAccount({ accountId })) {
-      hint = `Switch keeps access. Revoking requires ${agents.length} device confirmation${agents.length === 1 ? '' : 's'}.`;
-    }
-    agentOptions = (
-      <YStack>
-        <YStack bg="$bgSubdued" borderRadius="$3" px="$4">
-          <XStack
-            testID="perp-signing-main-agents"
-            alignItems="center"
-            gap="$1.5"
-            py="$2.5"
-            cursor={inlineBatch ? 'default' : 'pointer'}
-            userSelect="none"
-            accessibilityRole={inlineBatch ? undefined : 'button'}
-            accessibilityState={
-              inlineBatch ? undefined : { expanded, disabled: pending }
-            }
-            onPress={
-              inlineBatch
-                ? undefined
-                : () => {
-                    if (!pendingRef.current) setAgentsExpanded((open) => !open);
-                  }
-            }
-          >
-            <SizableText size={cardLabelSize} flex={1}>
-              {intl.formatMessage({ id: ETranslations.perp_all_agents__title })}
-            </SizableText>
-            {inlineBatch ? (
-              <SizableText
-                testID="perp-signing-progress"
-                size={cardValueSize}
-                accessibilityLiveRegion="polite"
-              >
-                {batchProgress}
-              </SizableText>
-            ) : (
-              <>
-                <SizableText size={cardValueSize} color="$textSubdued">
-                  {agents.length}
-                </SizableText>
-                <XStack
-                  transition="quick"
-                  rotate={expanded ? '180deg' : '0deg'}
-                >
-                  <Icon
-                    name="ChevronDownSmallOutline"
-                    size="$4"
-                    color="$iconSubdued"
-                  />
-                </XStack>
-              </>
-            )}
-          </XStack>
-          <HeightTransition
-            hide={!expanded}
-            duration={AGENT_ROWS_FADE_MS + MOTION_MICRO_MS}
-            opacityDuration={AGENT_ROWS_FADE_MS}
-            roundHeightToNearestPixel
-          >
-            <YStack
-              pb={inlineBatch ? '$3' : '$2'}
-              aria-hidden={!expanded}
-              accessibilityElementsHidden={!expanded}
-              importantForAccessibility={
-                expanded ? 'auto' : 'no-hide-descendants'
-              }
-            >
-              {batchBody ?? <AgentRows items={agents} />}
-            </YStack>
-          </HeightTransition>
-        </YStack>
-        <LayoutAnimationConfig skipEntering>
-          {expanded ? null : (
-            <Animated.View entering={AGENT_HINT_ENTERING}>
-              <SizableText pt="$2" size="$bodySm" color="$textSubdued">
-                {hint}
-              </SizableText>
-            </Animated.View>
-          )}
-        </LayoutAnimationConfig>
-      </YStack>
-    );
-  } else if (selected === 'agent' || (!needsDeposit && agents.length > 0)) {
+  if (isAgent) {
     agentOptions = (
       <XStack
-        testID={
-          selected === 'agent'
-            ? 'perp-signing-all-agents'
-            : 'perp-signing-main-agents'
-        }
+        testID="perp-signing-all-agents"
         px="$4"
         py="$3"
         borderRadius="$3"
-        bg="$bgSubdued"
+        bg={cardBg}
         alignItems="center"
         justifyContent="space-between"
         gap="$2"
         cursor="pointer"
         userSelect="none"
-        hoverStyle={{ bg: '$bgHover' }}
-        pressStyle={{ bg: '$bgActive' }}
+        hoverStyle={{ bg: isDarkTheme ? '$bgStrongHover' : '$bgHover' }}
+        pressStyle={{ bg: isDarkTheme ? '$bgStrongActive' : '$bgActive' }}
         accessibilityRole="button"
         accessibilityState={{ disabled: pending }}
         onPress={() => {
           if (!pendingRef.current) setView('list');
         }}
       >
-        <SizableText size={cardLabelSize} color="$text" flexShrink={1}>
+        <SizableText {...labelProps} flexShrink={1}>
           {intl.formatMessage({
             id: ETranslations.perp_manage_agents__action,
           })}
         </SizableText>
         <XStack alignItems="center" gap="$1.5">
-          {extraAgentsResult && !extraAgentsResult.error ? (
-            <SizableText size={cardValueSize} color="$textSubdued">
-              {agents.length}
-            </SizableText>
+          {displayCount === undefined ? (
+            <Skeleton width={16} height={16} />
+          ) : null}
+          {displayCount !== undefined && !extraAgentsResult?.error ? (
+            <SizableText {...valueProps}>{displayCount}</SizableText>
           ) : null}
           <Icon name="ChevronRightOutline" size="$4" color="$iconSubdued" />
         </XStack>
       </XStack>
     );
-  } else if (!needsDeposit && listError) {
+  } else if (switchingToMain && !needsDeposit) {
     agentOptions = listError;
-  } else if (activeMode === 'main' && !needsDeposit) {
-    if (!extraAgentsResult) {
-      agentOptions = <Skeleton width="75%" height={18} />;
-    } else {
-      agentOptions = (
-        <SizableText size="$bodySm" color="$textSubdued">
-          {intl.formatMessage({
-            id: ETranslations.perp_no_authorized_agents__msg,
-          })}
-        </SizableText>
-      );
-    }
   }
 
-  const handleEnable = async (revokeAll = false) => {
+  const handleEnable = async (choice?: 'keep' | 'revoke') => {
     if (
-      batch ||
-      (revokeAll && !showAgentChoices) ||
+      (choice && !reviewingSwitch) ||
       pendingRef.current ||
       isDialogClosedRef.current ||
       enableDisabled ||
       Date.now() < nextPressAt.current
     )
       return;
+    if (needsSwitchReview && !choice) {
+      setView('switch');
+      return;
+    }
+    const revokeAll = choice === 'revoke';
     const shouldRefreshAgent = !needsDeposit && selected === 'agent';
     if (shouldRefreshAgent && locked) {
       await handleUnlock();
@@ -1695,16 +1774,28 @@ function PerpSigningManagementAccountContent({
     }
     const closed = () => !isMounted.current || isDialogClosedRef.current;
     pendingRef.current = true;
-    setPending(true);
+    const activatingAgent = shouldRefreshAgent && !result?.error;
+    if (activatingAgent) {
+      setSelection('agent');
+      onAgentActivationChange(true);
+    } else {
+      setPendingAction(true);
+    }
     if (revokeAll) {
-      setBatch({ items: agents, completed: 0, phase: 'switching' });
+      setBatch({
+        items: agents,
+        queue: agents,
+        confirmedCount: 0,
+        phase: 'switching',
+      });
     }
     try {
       // A failed lookup only needs the refresh in finally.
       if (shouldRefreshAgent && result?.error) return;
       const options = {
         beforeDeposit: () => void close(),
-        shouldIgnoreResult: closed,
+        shouldIgnoreResult: () =>
+          closed() || (activatingAgent && Boolean(selectionGate.current)),
       };
       const signing = { accountId, accountAddress, mode: selected };
       if (needsDeposit) {
@@ -1717,7 +1808,6 @@ function PerpSigningManagementAccountContent({
               signing,
             }),
           );
-          if (!closed()) await close();
         }
         return;
       }
@@ -1731,12 +1821,19 @@ function PerpSigningManagementAccountContent({
         status?.details?.signingMode !== selected
       )
         return;
+      Toast.success({
+        title: intl.formatMessage({
+          id:
+            selected === 'agent'
+              ? ETranslations.perp_agent_signing_enabled__msg
+              : ETranslations.perp_main_signing_enabled__msg,
+        }),
+      });
+      if (choice) setView('main');
       if (revokeAll) {
         // Switch first so a stopped batch never leaves a revoked agent as the signer.
         pendingRef.current = false;
         await handleRevokeAll(agents);
-      } else if (selected !== activeMode) {
-        await close();
       }
     } catch {
       // Keep the dialog open on failed changes and canceled prompts.
@@ -1752,29 +1849,103 @@ function PerpSigningManagementAccountContent({
             current?.phase === 'switching' ? undefined : current,
           );
         }
-        setPending(false);
+        if (activatingAgent) {
+          onAgentActivationChange(false);
+        } else {
+          setPendingAction(false);
+        }
       }
     }
   };
 
+  if (reviewingSwitch) {
+    const count = agents.length;
+    return (
+      <>
+        {dialogHeader}
+        <SigningStep step="switch">
+          <AgentWalletList
+            {...agentListProps}
+            footerSpacing="$5"
+            footer={
+              <>
+                <SizableText size="$bodyMd" color="$textSubdued">
+                  {intl.formatMessage(
+                    { id: ETranslations.perp_switch_main_revoke__desc },
+                    { count },
+                  )}
+                </SizableText>
+                <XStack gap="$3">
+                  <Button
+                    testID="perp-signing-switch-keep"
+                    size={dialogButtonSize}
+                    $md={{ pl: '$2', pr: '$2' }}
+                    flex={1}
+                    flexBasis={0}
+                    minWidth={0}
+                    variant="secondary"
+                    disabled={enableDisabled}
+                    loading={pending}
+                    onPress={() => handleEnable('keep')}
+                  >
+                    {intl.formatMessage({
+                      id: ETranslations.perp_keep_agent_access__action,
+                    })}
+                  </Button>
+                  <Button
+                    testID="perp-signing-switch-revoke"
+                    size={dialogButtonSize}
+                    $md={{ pl: '$2', pr: '$2' }}
+                    flex={1}
+                    flexBasis={0}
+                    minWidth={0}
+                    variant="primary"
+                    disabled={enableDisabled}
+                    onPress={() => handleEnable('revoke')}
+                  >
+                    {intl.formatMessage({
+                      id:
+                        count === 1
+                          ? ETranslations.perp_revoke_agent_access__action
+                          : ETranslations.perp_revoke_all_access__action,
+                    })}
+                  </Button>
+                </XStack>
+              </>
+            }
+          >
+            {renderAgentCards()}
+          </AgentWalletList>
+        </SigningStep>
+      </>
+    );
+  }
+
   return (
     <>
       {dialogHeader}
-      <SigningStep step="main" fixedHeight={showAgentPanel && !batchActions}>
+      <SigningStep step="main">
         <SegmentControl
           testID="perp-signing-mode-segment"
           alignSelf="flex-start"
           value={selected}
           onChange={(value) => {
             if (pendingRef.current || batch || value === selected) return;
-            setAgentsExpanded(false);
             setSelection(value as IPerpsSigningMode);
-            if (value === 'agent' && hasVisitedAgent && !isLoading) void run();
+            if (
+              value === 'agent' &&
+              hasVisitedAgent &&
+              !isLoading &&
+              !isRecentTabRead(result?.loadedAt)
+            ) {
+              void run();
+            }
             if (
               value === 'main' &&
               activeMode !== 'main' &&
               !needsDeposit &&
-              !extraAgentsLoading
+              !extraAgentsLoading &&
+              !isRecentTabRead(extraAgentsResult?.loadedAt)
             ) {
               void refreshExtraAgents();
             }
@@ -1789,123 +1960,111 @@ function PerpSigningManagementAccountContent({
         />
 
         <Dialog.ScrollView
-          flexGrow={1}
+          flexGrow={0}
           flexShrink={1}
           minHeight={0}
           showsVerticalScrollIndicator
         >
-          <YStack gap={showAgentPanel ? '$2.5' : '$3'}>
-            {selected === 'agent' ? (
-              <YStack
-                minHeight={cardMinHeight}
-                justifyContent="space-evenly"
-                px="$4"
-                py="$3"
-                gap="$2"
-                borderRadius="$3"
-                bg="$bgSubdued"
-              >
+          <HeightTransition skipInitialAnimation roundHeightToNearestPixel>
+            {/* Reserve the three-row agent card and management link on both tabs. */}
+            <YStack gap="$3" minHeight={156}>
+              <YStack {...cardProps}>
                 <XStack
-                  justifyContent="space-between"
                   alignItems="flex-start"
+                  justifyContent="space-between"
                   gap="$3"
                 >
-                  <SizableText
-                    size={cardLabelSize}
-                    color="$textSubdued"
-                    flexShrink={0}
-                  >
+                  <SizableText {...labelProps} flexShrink={0}>
                     {intl.formatMessage({
-                      id: ETranslations.perp_agent_wallet__title,
+                      id: isAgent
+                        ? ETranslations.perp_agent_wallet__title
+                        : ETranslations.perp_main_wallet__title,
                     })}
                   </SizableText>
-                  <XStack
-                    gap="$2"
-                    alignItems="center"
-                    justifyContent="flex-end"
-                    flexWrap="wrap"
-                    flex={1}
-                    minWidth={0}
-                  >
-                    {loadingFirstAgent ? (
-                      <Skeleton width={112} height={md ? 16 : 20} />
-                    ) : (
-                      <SizableText
-                        size={addressNotice ? cardLabelSize : cardValueSize}
-                        color={addressNotice ? '$textSubdued' : '$text'}
-                        textAlign="right"
-                      >
-                        {addressNotice ??
-                          formatShortAddress(agent?.agentAddress)}
-                      </SizableText>
-                    )}
-                    {canReplaceAgent || (locked && !needsDeposit) ? (
-                      <SizableText
-                        testID="perp-signing-agent-action"
-                        size={cardValueSize}
-                        color={pending ? '$textDisabled' : '$textInfo'}
-                        cursor={
-                          !pending && !isLoading ? 'pointer' : 'not-allowed'
-                        }
-                        userSelect="none"
-                        textDecorationLine="underline"
-                        accessibilityRole="button"
-                        accessibilityState={{
-                          disabled: pending || Boolean(isLoading),
-                        }}
-                        onPress={async () => {
-                          if (pending || isLoading) return;
-                          if (agent) {
-                            setView('replace');
-                          } else {
-                            await handleUnlock();
+                  {isAgent ? (
+                    <XStack
+                      gap="$2"
+                      alignItems="center"
+                      justifyContent="flex-end"
+                      flexWrap="wrap"
+                      flex={1}
+                      minWidth={0}
+                    >
+                      {loadingFirstAgent ? (
+                        <Skeleton width={112} height={lineHeight} />
+                      ) : (
+                        <SizableText {...valueProps} flexShrink={1}>
+                          {addressNotice ??
+                            formatShortAddress(cardAgent?.agentAddress)}
+                        </SizableText>
+                      )}
+                      {canReplaceAgent || (locked && !needsDeposit) ? (
+                        <SizableText
+                          testID="perp-signing-agent-action"
+                          size={valueProps.size}
+                          color={pending ? '$textDisabled' : '$textInfo'}
+                          cursor={
+                            !pending && !isLoading ? 'pointer' : 'not-allowed'
                           }
-                        }}
-                      >
-                        {intl.formatMessage({
-                          id: agent
-                            ? ETranslations.perp_replace_agent__action
-                            : ETranslations.perp_unlock_to_view__action,
-                        })}
-                      </SizableText>
-                    ) : null}
-                  </XStack>
+                          userSelect="none"
+                          textDecorationLine="underline"
+                          accessibilityRole="button"
+                          accessibilityState={{
+                            disabled: pending || Boolean(isLoading),
+                          }}
+                          onPress={async () => {
+                            if (pending || isLoading) return;
+                            if (agent) {
+                              setView('replace');
+                            } else {
+                              await handleUnlock();
+                            }
+                          }}
+                        >
+                          {intl.formatMessage({
+                            id: agent
+                              ? ETranslations.perp_replace_agent__action
+                              : ETranslations.perp_unlock_to_view__action,
+                          })}
+                        </SizableText>
+                      ) : null}
+                    </XStack>
+                  ) : (
+                    <SizableText {...valueProps} flex={1} minWidth={0}>
+                      {formatShortAddress(accountAddress)}
+                    </SizableText>
+                  )}
                 </XStack>
-                {agent || loadingFirstAgent ? (
+                {isAgent && (cardAgent || loadingKnownAgent) ? (
                   <XStack
                     alignItems="flex-start"
                     justifyContent="space-between"
                     gap="$3"
                   >
-                    <SizableText
-                      size={cardLabelSize}
-                      color="$textSubdued"
-                      flexShrink={0}
-                    >
+                    <SizableText {...labelProps} flexShrink={0}>
                       {intl.formatMessage({
                         id: ETranslations.tx_confirm_order_valid_until__title,
                       })}
                     </SizableText>
-                    <SizableText
-                      size={cardValueSize}
-                      flex={1}
-                      minWidth={0}
-                      textAlign="right"
-                    >
-                      {validUntil !== null
-                        ? intl.formatDate(validUntil, {
-                            year: 'numeric',
-                            month: '2-digit',
-                            day: '2-digit',
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })
-                        : '--'}
-                    </SizableText>
+                    {loadingFirstAgent ? (
+                      <Skeleton width={120} height={lineHeight} />
+                    ) : (
+                      <SizableText {...valueProps} flex={1} minWidth={0}>
+                        {validUntil !== null
+                          ? intl.formatDate(validUntil, {
+                              year: 'numeric',
+                              month: '2-digit',
+                              day: '2-digit',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })
+                          : '--'}
+                      </SizableText>
+                    )}
                   </XStack>
                 ) : null}
-                {agent && expired ? (
-                  <SizableText size={cardLabelSize} color="$textCritical">
+                {isAgent && cardAgent && expired ? (
+                  <SizableText size={labelProps.size} color="$textCritical">
                     {agentNotice}
                   </SizableText>
                 ) : null}
@@ -1914,146 +2073,56 @@ function PerpSigningManagementAccountContent({
                   justifyContent="space-between"
                   gap="$3"
                 >
-                  <SizableText
-                    size={cardLabelSize}
-                    color="$textSubdued"
-                    flexShrink={0}
-                  >
+                  <SizableText {...labelProps} flexShrink={0}>
                     {intl.formatMessage({
                       id: ETranslations.perp_signing_method__title,
                     })}
                   </SizableText>
-                  <SizableText
-                    size={cardValueSize}
-                    flex={1}
-                    minWidth={0}
-                    textAlign="right"
-                  >
+                  <SizableText {...valueProps} flex={1} minWidth={0}>
                     {intl.formatMessage({
-                      id: ETranslations.perp_agent_signing__desc,
+                      id: isAgent
+                        ? ETranslations.perp_agent_signing__desc
+                        : ETranslations.perp_main_signing__desc,
                     })}
                   </SizableText>
                 </XStack>
               </YStack>
-            ) : (
-              <YStack
-                minHeight={showAgentPanel ? undefined : cardMinHeight}
-                justifyContent="center"
-                px="$4"
-                py={showAgentPanel ? '$2.5' : '$4'}
-                gap={showAgentPanel ? '$2' : '$3'}
-                borderRadius="$3"
-                bg="$bgSubdued"
-              >
-                <XStack
-                  alignItems="flex-start"
-                  justifyContent="space-between"
-                  gap="$3"
-                >
-                  <SizableText
-                    size={cardLabelSize}
-                    color="$textSubdued"
-                    flexShrink={0}
-                  >
-                    {intl.formatMessage({
-                      id: ETranslations.perp_main_wallet__title,
-                    })}
-                  </SizableText>
-                  <SizableText
-                    size={cardValueSize}
-                    flex={1}
-                    minWidth={0}
-                    textAlign="right"
-                  >
-                    {formatShortAddress(accountAddress)}
-                  </SizableText>
-                </XStack>
-                <XStack
-                  alignItems="flex-start"
-                  justifyContent="space-between"
-                  gap="$3"
-                >
-                  <SizableText
-                    size={cardLabelSize}
-                    color="$textSubdued"
-                    flexShrink={0}
-                  >
-                    {intl.formatMessage({
-                      id: ETranslations.perp_signing_method__title,
-                    })}
-                  </SizableText>
-                  <SizableText
-                    size={cardValueSize}
-                    flex={1}
-                    minWidth={0}
-                    textAlign="right"
-                  >
-                    {intl.formatMessage({
-                      id: ETranslations.perp_main_signing__desc,
-                    })}
-                  </SizableText>
-                </XStack>
-              </YStack>
-            )}
-            {agentOptions}
-            {needsDeposit ? (
-              <SizableText size="$bodySm" color="$textSubdued">
-                {intl.formatMessage({
-                  id: ETranslations.perp_trade_first_deposit_ready__desc,
-                })}
-              </SizableText>
-            ) : null}
-          </YStack>
+              {agentOptions}
+              {needsDeposit ? (
+                <SizableText size="$bodySm" color="$textSubdued">
+                  {intl.formatMessage({
+                    id: ETranslations.perp_trade_first_deposit_ready__desc,
+                  })}
+                </SizableText>
+              ) : null}
+            </YStack>
+          </HeightTransition>
         </Dialog.ScrollView>
 
-        {inlineBatch ? (
-          batchActions && <YStack gap="$2">{batchActions}</YStack>
-        ) : (
-          <XStack gap="$2.5" flexWrap="wrap">
-            {showAgentChoices ? (
-              <Button
-                testID="perp-signing-switch-revoke"
-                size={dialogButtonSize}
-                flexGrow={1}
-                flexBasis={172}
-                px="$3"
-                variant="secondary"
-                disabled={enableDisabled}
-                opacity={checkingMainSwitch ? 1 : undefined}
-                onPress={() => handleEnable(true)}
-              >
-                {/* TODO: replace hardcoded English copy with i18n key after product review. */}
-                Revoke all & switch
-              </Button>
-            ) : null}
-            <Button
-              testID="perp-signing-enable"
-              flexGrow={1}
-              flexBasis={100}
-              size={dialogButtonSize}
-              variant="primary"
-              color={buttonStyles.textColor}
-              bg={buttonStyles.bg}
-              hoverStyle={
-                !enableDisabled ? { bg: buttonStyles.hoverBg } : undefined
-              }
-              pressStyle={
-                !enableDisabled ? { bg: buttonStyles.pressBg } : undefined
-              }
-              disabled={enableDisabled}
-              disabledStyle={
-                pending || checkingMainSwitch
-                  ? { opacity: 1, bg: buttonStyles.bg }
-                  : undefined
-              }
-              opacity={pending || checkingMainSwitch ? 1 : undefined}
-              loading={pending || (checkingMainSwitch && showListLoading)}
-              onPress={() => handleEnable()}
-            >
-              {intl.formatMessage({ id: enableLabelId })}
-            </Button>
-          </XStack>
-        )}
+        <Button
+          testID="perp-signing-enable"
+          size={dialogButtonSize}
+          variant="primary"
+          color={buttonStyles.textColor}
+          bg={buttonStyles.bg}
+          hoverStyle={
+            !enableDisabled ? { bg: buttonStyles.hoverBg } : undefined
+          }
+          pressStyle={
+            !enableDisabled ? { bg: buttonStyles.pressBg } : undefined
+          }
+          disabled={enableDisabled}
+          disabledStyle={
+            pending || checkingSwitch
+              ? { opacity: 1, bg: buttonStyles.bg }
+              : undefined
+          }
+          opacity={pending || checkingSwitch ? 1 : undefined}
+          loading={pending || (checkingSwitch && showChecking)}
+          onPress={() => handleEnable()}
+        >
+          {enableLabel}
+        </Button>
       </SigningStep>
     </>
   );

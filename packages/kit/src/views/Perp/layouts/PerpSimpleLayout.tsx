@@ -1,19 +1,10 @@
-import {
-  memo,
-  startTransition,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
-import type { ComponentProps, ReactElement } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ComponentProps } from 'react';
 
 import { useIsFocused, useNavigation } from '@react-navigation/core';
 import { BigNumber } from 'bignumber.js';
 import { isEqual } from 'lodash';
 import { useIntl } from 'react-intl';
-import { View } from 'react-native';
 
 import {
   Button,
@@ -61,6 +52,7 @@ import type {
 } from '@onekeyhq/shared/types/hyperliquid';
 
 import { MarketWatchListProviderMirrorV2 } from '../../Market/MarketWatchListProviderMirrorV2';
+import { BatchedPerpRows } from '../components/BatchedPerpRows';
 import { PerpActionButton } from '../components/PerpActionButton';
 import { getPortfolioPeriodSummary } from '../components/Portfolio/portfolioStats';
 import { SimpleMarketCategories } from '../components/Simple/SimpleMarketCategories';
@@ -130,43 +122,6 @@ const SimpleHomePortfolio = memo(
   (_, next) => !next.isHomeFocused,
 );
 
-const PORTFOLIO_BATCH_SIZE = 8;
-
-// The native pager moves its header without updating measureInWindow.
-// Yield between batches instead of waiting for a scroll offset that may
-// never change. Keep the market section below the pending rows.
-function SimpleHomeRows({ children }: { children: ReactElement[] }) {
-  const focused = useIsFocused();
-  const [limit, setLimit] = useState(PORTFOLIO_BATCH_SIZE);
-  const remaining = platformEnv.isNative ? children.length - limit : 0;
-  useEffect(() => {
-    if (!focused || remaining <= 0) return;
-    const frame = requestAnimationFrame(() => {
-      startTransition(() => setLimit((count) => count + PORTFOLIO_BATCH_SIZE));
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [focused, limit, remaining]);
-  // Keep the same fragment nesting on the final batch. Non-interactive
-  // placeholders give a fast fling a visible target without mounting cards.
-  const placeholderColor = useTheme().neutral3.val;
-  const loading = remaining > 0;
-  const placeholders = useMemo(() => {
-    if (!loading) return null;
-    const style = {
-      height: 72,
-      borderRadius: 24,
-      backgroundColor: placeholderColor,
-    };
-    return children.map((child) => <View key={child.key} style={style} />);
-  }, [children, loading, placeholderColor]);
-  return (
-    <>
-      {loading ? children.slice(0, limit) : children}
-      {placeholders?.slice(limit)}
-    </>
-  );
-}
-
 const SimpleHomePositionRow = memo(
   function SimpleHomePositionRow({
     item,
@@ -221,7 +176,7 @@ const SimplePositionRows = memo(function SimplePositionRows({
   onOpen: (coin: string) => void;
 }) {
   return (
-    <SimpleHomeRows>
+    <BatchedPerpRows>
       {positions.map((item) => (
         <SimpleHomePositionRow
           key={item.position.coin}
@@ -229,7 +184,7 @@ const SimplePositionRows = memo(function SimplePositionRows({
           onOpen={onOpen}
         />
       ))}
-    </SimpleHomeRows>
+    </BatchedPerpRows>
   );
 });
 
@@ -850,7 +805,7 @@ function PerpSimpleLayoutContent() {
               <>
                 {activePortfolioTab === 'orders' ? (
                   <SimpleOrderList>
-                    <SimpleHomeRows>
+                    <BatchedPerpRows>
                       {openOrders.map((order) => (
                         <SimpleHomeOrderRow
                           key={order.oid}
@@ -861,7 +816,7 @@ function PerpSimpleLayoutContent() {
                           onOpen={open}
                         />
                       ))}
-                    </SimpleHomeRows>
+                    </BatchedPerpRows>
                     <SimpleTwapEntry count={activeTwapOrders.length} />
                   </SimpleOrderList>
                 ) : null}

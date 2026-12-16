@@ -49,11 +49,23 @@ const RECORDABLE_ENDPOINTS = [
   },
   { route: 'GET earn.onekeycn.com/earn/v1/banner/list' },
   { route: 'GET earn.onekeycn.com/earn/v1/block-region' },
+  {
+    route: 'GET earn.onekeycn.com/earn/v1/borrow/loan-pairs',
+    query: ['borrowAssetTypes', 'limit', 'page', 'sortBy', 'sortOrder'],
+    values: {
+      borrowAssetTypes: /^stable$/,
+      limit: /^20$/,
+      page: /^1$/,
+      sortBy: /^netApy50Ltv$/,
+      sortOrder: /^desc$/,
+    },
+  },
   { route: 'GET earn.onekeycn.com/earn/v1/borrow/markets' },
   {
     route: 'GET earn.onekeycn.com/earn/v1/borrow/reserves',
     query: ['marketAddress', 'networkId', 'provider'],
   },
+  { route: 'GET earn.onekeycn.com/earn/v1/earn-catalog' },
   { route: 'GET earn.onekeycn.com/earn/v1/faq/list' },
   { route: 'GET earn.onekeycn.com/earn/v2/available-assets' },
   {
