@@ -135,26 +135,11 @@ async function syncPerpReferralCodeForActiveRequest({
     return true;
   }
 
-  const nextReferralCode = isPerpReferralLandingPage(pageName)
-    ? code
-    : undefined;
-
   try {
-    await backgroundApiProxy.simpleDb.perp.setPerpData((prev) => {
-      if (!shouldContinue()) {
-        return prev ?? {};
-      }
-      if (nextReferralCode) {
-        return {
-          ...prev,
-          referralCode: nextReferralCode,
-        };
-      }
-      if (!prev?.referralCode) {
-        return prev ?? {};
-      }
-      const { referralCode, ...rest } = prev;
-      return rest;
+    // Plain arguments only: native and extension builds serialize them to
+    // reach the background runtime.
+    await backgroundApiProxy.simpleDb.perp.setReferralCode({
+      referralCode: isPerpReferralLandingPage(pageName) ? code : undefined,
     });
   } catch (error) {
     defaultLogger.app.error.log(
