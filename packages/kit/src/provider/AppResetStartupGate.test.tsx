@@ -12,6 +12,7 @@ const mockRead = jest.fn<Promise<string | undefined>, []>();
 const mockContinue = jest.fn<Promise<boolean>, [string]>();
 const mockCancel = jest.fn<Promise<boolean>, [string]>();
 const mockReportWaiting = jest.fn<void, [boolean]>();
+const mockRetryDeepLinkStartup = jest.fn<void, []>();
 const mockOn = jest.fn<void, [EAppEventBusNames, () => void]>();
 const mockOff = jest.fn<void, [EAppEventBusNames, () => void]>();
 const mockLogError = jest.fn<void, [string]>();
@@ -106,6 +107,7 @@ beforeEach(() => {
   globalThis.desktopApi = {
     ...previousApi,
     setBootResetPromptWaiting: mockReportWaiting,
+    retryAppResetDeepLinkStartup: mockRetryDeepLinkStartup,
   };
 });
 afterEach(() => {
@@ -152,12 +154,14 @@ it('pauses on a failed read and resumes when the user retries', async () => {
   const view = renderGate();
   const retry = await view.findByTestId('interrupted-reset-retry');
   expect(mockReportWaiting.mock.calls).toEqual([[true]]);
+  expect(mockRetryDeepLinkStartup).not.toHaveBeenCalled();
   fireEvent.click(retry);
   expect(view.queryByText('App content')).toBeNull();
   expect(mockReportWaiting.mock.calls).toEqual([[true]]);
   await act(async () => read.resolve(undefined));
   expect(await view.findByText('App content')).toBeTruthy();
   expect(mockRead).toHaveBeenCalledTimes(2);
+  expect(mockRetryDeepLinkStartup).toHaveBeenCalledTimes(1);
   expect(mockReportWaiting.mock.calls).toEqual([[true], [false]]);
 });
 

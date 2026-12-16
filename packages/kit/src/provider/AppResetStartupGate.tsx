@@ -147,6 +147,9 @@ export function AppResetStartupGate({ children }: PropsWithChildren) {
             onPress={() => {
               setStatus('retrying');
               setCheck((value) => value + 1);
+              if (platformEnv.isDesktop) {
+                globalThis.desktopApi?.retryAppResetDeepLinkStartup?.();
+              }
             }}
           >
             {intl.formatMessage({ id: ETranslations.global_retry })}

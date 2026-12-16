@@ -173,6 +173,8 @@ import { resetIdentityRecoveryStateForTest } from './ServiceIdentityExit/identit
 import { biologyAuthUtils } from './ServicePassword/biologyAuthUtils';
 import { walletConnectStorageResetFence } from './ServiceWalletConnect/walletConnectStorageReset';
 
+import type { IAppResetMarker } from './appResetState';
+
 afterEach(() => {
   resetUtils.endResetting();
   resetIdentityRecoveryStateForTest('ready');
@@ -2850,58 +2852,72 @@ describe('ServiceApp privacy database reset ordering', () => {
     },
   );
 
-  it('cancels recovery without retrying local cleanup on the next startup', async () => {
-    jest.replaceProperty(platformEnv, 'isDesktop', true);
-    const service = new ServiceApp({ backgroundApi: {} });
-    const restart = jest
-      .spyOn(service, 'restartApp')
-      .mockResolvedValue(undefined);
-    await writeAppResetMarker(
-      {
-        operationId: 'cancel-reset',
-        preserveBackupRecovery: false,
-      },
-      true,
-    );
+  it.each(['succeeds', 'rejects', 'hangs'])(
+    'cancels recovery and restarts once when release %s',
+    async (release) => {
+      jest.replaceProperty(platformEnv, 'isDesktop', true);
+      const service = new ServiceApp({ backgroundApi: {} });
+      const restart = jest
+        .spyOn(service, 'restartApp')
+        .mockResolvedValue(undefined);
+      await writeAppResetMarker(
+        {
+          operationId: 'cancel-reset',
+          preserveBackupRecovery: false,
+        },
+        true,
+      );
 
-    const previousDesktopApi = globalThis.desktopApi;
-    const isolate = jest.fn(async (_operationId: string, active: boolean) => {
-      if (!active) await expect(readAppResetMarker()).resolves.toBeUndefined();
-    });
-    globalThis.desktopApi = {
-      ...previousDesktopApi,
-      setAppResetDeepLinkIsolation: isolate,
-    };
-    try {
-      const startup = service.waitForAppResetDecision();
-      await expect(service.getInterruptedAppResetId()).resolves.toBe(
-        'cancel-reset',
-      );
-      await expect(service.cancelInterruptedAppReset('stale')).resolves.toBe(
-        false,
-      );
-      expect(isolate.mock.calls).toEqual([['cancel-reset', true]]);
-      await expect(
-        service.cancelInterruptedAppReset('cancel-reset'),
-      ).resolves.toBe(true);
-      await expect(startup).resolves.toBe(true);
-      expect(isolate).toHaveBeenLastCalledWith('cancel-reset', false);
-      expect(restart).toHaveBeenCalledTimes(1);
-      expect(restart).toHaveBeenCalledWith({
-        mode: EAppRestartMode.All,
-        reason: 'auth.resetData',
+      const previousDesktopApi = globalThis.desktopApi;
+      const releaseStarted = Promise.withResolvers<
+        IAppResetMarker | undefined
+      >();
+      const pendingRelease = Promise.withResolvers<void>();
+      const isolate = jest.fn(async (_operationId: string, active: boolean) => {
+        if (active) return;
+        releaseStarted.resolve(await readAppResetMarker());
+        if (release === 'rejects') {
+          throw new OneKeyLocalError('Release unavailable');
+        }
+        if (release === 'hangs') await pendingRelease.promise;
       });
-      await expect(readAppResetMarker()).resolves.toBeUndefined();
-      await expect(isWalletMigrationBlockedByReset()).resolves.toBe(false);
-      const fresh = new ServiceApp({ backgroundApi: {} });
-      await expect(
-        fresh.resumeInterruptedAppReset('cancel-reset'),
-      ).resolves.toBe(false);
-      await expect(fresh.waitForAppResetDecision()).resolves.toBe(false);
-    } finally {
-      globalThis.desktopApi = previousDesktopApi;
-    }
-  });
+      globalThis.desktopApi = {
+        ...previousDesktopApi,
+        setAppResetDeepLinkIsolation: isolate,
+      };
+      try {
+        const startup = service.waitForAppResetDecision();
+        await expect(service.getInterruptedAppResetId()).resolves.toBe(
+          'cancel-reset',
+        );
+        await expect(service.cancelInterruptedAppReset('stale')).resolves.toBe(
+          false,
+        );
+        expect(isolate.mock.calls).toEqual([['cancel-reset', true]]);
+        await expect(
+          service.cancelInterruptedAppReset('cancel-reset'),
+        ).resolves.toBe(true);
+        await expect(startup).resolves.toBe(true);
+        await expect(releaseStarted.promise).resolves.toBeUndefined();
+        expect(isolate).toHaveBeenLastCalledWith('cancel-reset', false);
+        expect(restart).toHaveBeenCalledTimes(1);
+        expect(restart).toHaveBeenCalledWith({
+          mode: EAppRestartMode.All,
+          reason: 'auth.resetData',
+        });
+        await expect(readAppResetMarker()).resolves.toBeUndefined();
+        await expect(isWalletMigrationBlockedByReset()).resolves.toBe(false);
+        const fresh = new ServiceApp({ backgroundApi: {} });
+        await expect(
+          fresh.resumeInterruptedAppReset('cancel-reset'),
+        ).resolves.toBe(false);
+        await expect(fresh.waitForAppResetDecision()).resolves.toBe(false);
+      } finally {
+        pendingRelease.resolve();
+        globalThis.desktopApi = previousDesktopApi;
+      }
+    },
+  );
 
   it('unblocks wallet migration after required credential stores clear even when a non-credential bucket fails', async () => {
     jest.replaceProperty(platformEnv, 'isWeb', true);
@@ -3104,9 +3120,16 @@ describe('ServiceApp privacy database reset ordering', () => {
     }
   });
 
-  it.each([false, true])(
-    'isolates desktop links while deleting the marker (failed deletion: %s)',
-    async (failDelete) => {
+  it.each([
+    [false, 'succeeds'],
+    [true, 'succeeds'],
+    [false, 'rejects'],
+    [false, 'hangs'],
+    [true, 'rejects'],
+    [true, 'hangs'],
+  ])(
+    'isolates desktop links while deleting the marker (failed first deletion: %s, release: %s)',
+    async (failDelete, release) => {
       jest.replaceProperty(platformEnv, 'isDesktop', true);
       jest.spyOn(globalThis.indexedDB, 'databases').mockResolvedValue([]);
       const operationId = 'desktop-delete-in-progress';
@@ -3128,11 +3151,20 @@ describe('ServiceApp privacy database reset ordering', () => {
         await actual.writeAppResetMarker(...args);
       });
 
+      const releaseStarted = Promise.withResolvers<{
+        marker: IAppResetMarker | undefined;
+        resetting: boolean;
+      }>();
+      const pendingRelease = Promise.withResolvers<void>();
       const isolate = jest.fn(async (_id: string, active: boolean) => {
-        if (!active) {
-          await expect(readAppResetMarker()).resolves.toBeUndefined();
-          expect(resetUtils.getIsResetting()).toBe(false);
-        }
+        if (active) return;
+        releaseStarted.resolve({
+          marker: await readAppResetMarker(),
+          resetting: resetUtils.getIsResetting(),
+        });
+        if (release === 'rejects')
+          throw new OneKeyLocalError('Release unavailable');
+        if (release === 'hangs') await pendingRelease.promise;
       });
       const previousDesktopApi = globalThis.desktopApi;
       globalThis.desktopApi = {
@@ -3162,11 +3194,16 @@ describe('ServiceApp privacy database reset ordering', () => {
           ).resolves.toBe(false);
         }
         await expect(startup).resolves.toBe(false);
+        await expect(releaseStarted.promise).resolves.toEqual({
+          marker: undefined,
+          resetting: false,
+        });
         expect(isolate.mock.calls.filter(([, active]) => !active)).toEqual([
           [operationId, false],
         ]);
       } finally {
         releaseDeletion.resolve();
+        pendingRelease.resolve();
         jest
           .mocked(writeAppResetMarker)
           .mockImplementation(actual.writeAppResetMarker);

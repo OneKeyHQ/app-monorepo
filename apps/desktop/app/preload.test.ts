@@ -39,6 +39,7 @@ const originalIndexedDB = Object.getOwnPropertyDescriptor(
 );
 
 afterEach(() => {
+  jest.useRealTimers();
   if (originalIndexedDB) {
     Object.defineProperty(globalThis, 'indexedDB', originalIndexedDB);
   } else {
@@ -63,6 +64,7 @@ it.each([
   'scopes Select All and deep-link delivery to the wallet shell in %s',
   async (name, hasWalletArgument, isTray, opener, isMainFrame) => {
     jest.clearAllMocks();
+    mockInvoke.mockReset();
     jest.replaceProperty(
       process,
       'argv',
@@ -205,7 +207,7 @@ it.each([
     mockInvoke.mockResolvedValueOnce(0);
     open.onsuccess();
     marker.onsuccess();
-    await Promise.resolve();
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
     expect(mockInvoke).toHaveBeenCalledWith(
       ipcMessageKeys.BOOT_DEEP_LINKS_READY,
       2,
@@ -213,7 +215,13 @@ it.each([
     );
 
     api.markBootSuccess();
-    expect(mockSend.mock.calls).toEqual([
+    expect(
+      mockSend.mock.calls.filter(
+        ([channel]) =>
+          channel === ipcMessageKeys.BOOT_RESET_PROMPT_WAITING ||
+          channel === ipcMessageKeys.MARK_BOOT_SUCCESS,
+      ),
+    ).toEqual([
       [ipcMessageKeys.BOOT_RESET_PROMPT_WAITING, 2, true],
       [ipcMessageKeys.BOOT_RESET_PROMPT_WAITING, 2, false],
       [ipcMessageKeys.MARK_BOOT_SUCCESS, 2],
@@ -232,15 +240,17 @@ it.each([
 
       marker.result = undefined;
       api.markBootSuccess();
+      mockInvoke.mockResolvedValueOnce(0);
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
       open.onsuccess();
       marker.onsuccess();
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
-      expect(mockInvoke).toHaveBeenLastCalledWith('DESKTOP_API_CALL', {
-        module: 'system',
-        method: 'setAppResetDeepLinkIsolation',
-        params: ['legacy-reset', false],
-      });
+      expect(mockInvoke).toHaveBeenLastCalledWith(
+        ipcMessageKeys.BOOT_DEEP_LINKS_RESET,
+        2,
+        'legacy-reset',
+        false,
+      );
       mockSend.mockClear();
     }
 
@@ -263,11 +273,12 @@ it.each([
     assert.ok(api.discardAppResetDeepLinks);
     mockInvoke.mockResolvedValueOnce(2);
     await api.discardAppResetDeepLinks('reset-fixture');
-    expect(mockInvoke).toHaveBeenCalledWith('DESKTOP_API_CALL', {
-      module: 'system',
-      method: 'discardAppResetDeepLinks',
-      params: ['reset-fixture'],
-    });
+    expect(mockInvoke).toHaveBeenCalledWith(
+      ipcMessageKeys.BOOT_DEEP_LINKS_RESET,
+      2,
+      'reset-fixture',
+      true,
+    );
     receive({}, { ...link, deliveryId: 2 });
     expect(getLinks().map(({ deliveryId }) => deliveryId)).toEqual([3]);
     expect(mockSend).toHaveBeenCalledTimes(1);
@@ -332,14 +343,13 @@ it.each([
 
     mockInvoke.mockResolvedValueOnce(7);
     await api.setAppResetDeepLinkIsolation('active-fixture', false);
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
     expect(mockInvoke.mock.calls.slice(-2)).toEqual(
       [true, false].map((active) => [
-        'DESKTOP_API_CALL',
-        {
-          module: 'system',
-          method: 'setAppResetDeepLinkIsolation',
-          params: ['active-fixture', active],
-        },
+        ipcMessageKeys.BOOT_DEEP_LINKS_RESET,
+        2,
+        'active-fixture',
+        active,
       ]),
     );
     receive({}, beforeReset);
@@ -349,3 +359,343 @@ it.each([
     expect(getLinks()).toEqual([afterReset]);
   },
 );
+
+function createMarkerRequests() {
+  let openRequest: IDBOpenDBRequest;
+  let readRequest: IDBRequest<unknown>;
+  const open = jest.fn(() => {
+    readRequest = { result: undefined } as IDBRequest<unknown>;
+    openRequest = {
+      result: {
+        transaction: () => ({
+          objectStore: () => ({ get: () => readRequest }),
+        }),
+        close: jest.fn(),
+      },
+      transaction: { abort: jest.fn() },
+    } as unknown as IDBOpenDBRequest;
+    return openRequest;
+  });
+  Object.defineProperty(globalThis, 'indexedDB', {
+    configurable: true,
+    value: { open },
+  });
+  return {
+    open,
+    failOpen: () => {
+      openRequest.onerror?.(new Event('error'));
+    },
+    missing: () => {
+      openRequest.onupgradeneeded?.(
+        Object.assign(new Event('upgradeneeded'), {
+          oldVersion: 0,
+        }) as IDBVersionChangeEvent,
+      );
+      Object.defineProperty(openRequest, 'error', {
+        value: new DOMException('', 'AbortError'),
+      });
+      openRequest.onerror?.(new Event('error'));
+    },
+    failRead: () => {
+      openRequest.onsuccess?.(new Event('success'));
+      readRequest.onerror?.(new Event('error'));
+    },
+    read: (value?: unknown) => {
+      Object.defineProperty(readRequest, 'result', { value });
+      openRequest.onsuccess?.(new Event('success'));
+      readRequest.onsuccess?.(new Event('success'));
+    },
+  };
+}
+
+async function mountWalletPreload(inheritedResetId?: string) {
+  jest.useFakeTimers();
+  mockOn.mockClear();
+  mockInvoke.mockReset();
+  mockSend.mockReset();
+  mockExposeInMainWorld.mockClear();
+  const originalOpener = Object.getOwnPropertyDescriptor(globalThis, 'opener');
+  jest.replaceProperty(process, 'argv', [WALLET_SHELL_PRELOAD_ARGUMENT]);
+  Object.defineProperty(process, 'isMainFrame', {
+    configurable: true,
+    value: true,
+  });
+  Object.defineProperty(globalThis, 'opener', {
+    configurable: true,
+    value: null,
+  });
+  try {
+    await jest.isolateModulesAsync(async () => {
+      await import('./preload');
+    });
+  } finally {
+    if (originalOpener) {
+      Object.defineProperty(globalThis, 'opener', originalOpener);
+    } else {
+      Reflect.deleteProperty(globalThis, 'opener');
+    }
+  }
+  const api = mockExposeInMainWorld.mock.calls.find(
+    ([key]) => key === 'desktopApi',
+  )?.[1] as typeof globalThis.desktopApi;
+  const connect = mockOn.mock.calls.find(
+    ([key]) => key === ipcMessageKeys.BOOT_DOCUMENT_READY,
+  )?.[1] as (
+    _event: unknown,
+    id: number,
+    ota: boolean,
+    operationId?: string,
+  ) => void;
+  assert.ok(
+    api?.retryAppResetDeepLinkStartup && api.setAppResetDeepLinkIsolation,
+  );
+  const requests = createMarkerRequests();
+  connect({}, 2, false, inheritedResetId);
+  return {
+    requests,
+    boot: api.markBootSuccess,
+    retry: api.retryAppResetDeepLinkStartup,
+    setIsolation: api.setAppResetDeepLinkIsolation,
+  };
+}
+
+const diagnostic = ipcMessageKeys.BOOT_DEEP_LINK_DIAGNOSTIC;
+
+it.each(['open', 'read', 'validation'])(
+  'reports marker %s failure and completes startup after a recovery signal',
+  async (stage) => {
+    const { requests, retry } = await mountWalletPreload();
+    if (stage === 'open') {
+      requests.failOpen();
+    } else if (stage === 'read') {
+      requests.failRead();
+    } else {
+      requests.read({ operationId: { data: 'private-marker-fixture' } });
+    }
+    await jest.advanceTimersByTimeAsync(0);
+    expect(mockSend.mock.calls).toEqual([
+      [diagnostic, 2, 'startup', `marker-${stage}`, 'failed'],
+    ]);
+    expect(mockInvoke).not.toHaveBeenCalled();
+    mockInvoke.mockResolvedValueOnce(0);
+    retry();
+    retry();
+    expect(requests.open).toHaveBeenCalledTimes(2);
+    requests.read();
+    await jest.advanceTimersByTimeAsync(0);
+    expect(mockInvoke.mock.calls).toEqual([
+      [ipcMessageKeys.BOOT_DEEP_LINKS_READY, 2, null],
+    ]);
+    expect(mockSend.mock.calls.slice(1)).toEqual([
+      [diagnostic, 2, 'startup', 'marker-open', 'retry'],
+      [ipcMessageKeys.BOOT_DEEP_LINKS_ACCEPTED, 2],
+      [diagnostic, 2, 'startup', 'handshake', 'ready'],
+    ]);
+    expect(requests.open).toHaveBeenCalledTimes(2);
+  },
+);
+
+it('accepts an absent control database even when reporting diagnostics throws', async () => {
+  const { requests } = await mountWalletPreload();
+  mockInvoke.mockResolvedValueOnce(0);
+  mockSend.mockImplementation((channel) => {
+    if (channel === diagnostic)
+      throw new TypeError('Log transport unavailable');
+  });
+  requests.missing();
+  await jest.advanceTimersByTimeAsync(0);
+  expect(mockInvoke.mock.calls).toEqual([
+    [ipcMessageKeys.BOOT_DEEP_LINKS_READY, 2, null],
+  ]);
+  expect(mockSend).toHaveBeenCalledWith(
+    ipcMessageKeys.BOOT_DEEP_LINKS_ACCEPTED,
+    2,
+  );
+});
+
+it('reports a pending IndexedDB open without starting overlapping reads', async () => {
+  const { requests, boot, retry } = await mountWalletPreload();
+  boot();
+  await jest.advanceTimersByTimeAsync(10_000);
+  expect(mockSend).toHaveBeenCalledWith(
+    diagnostic,
+    2,
+    'startup',
+    'marker-open',
+    'timeout',
+  );
+  retry();
+  await jest.advanceTimersByTimeAsync(30_000);
+  expect(requests.open).toHaveBeenCalledTimes(1);
+  expect(mockInvoke).not.toHaveBeenCalled();
+  expect(mockSend).not.toHaveBeenCalledWith(
+    ipcMessageKeys.BOOT_DEEP_LINKS_ACCEPTED,
+    2,
+  );
+  mockInvoke.mockResolvedValueOnce(0);
+  requests.read();
+  await jest.advanceTimersByTimeAsync(15_000);
+  expect(mockSend).toHaveBeenCalledWith(
+    ipcMessageKeys.BOOT_DEEP_LINKS_ACCEPTED,
+    2,
+  );
+});
+
+it.each([
+  ['rejects', 'failed'],
+  ['hangs', 'timeout'],
+  ['missing receipt', 'missing-receipt'],
+] as const)(
+  'retries a handshake that %s and accepts the document only after the receipt',
+  async (failure, reason) => {
+    const reply = Promise.withResolvers<unknown>();
+    const { requests, boot } = await mountWalletPreload();
+    mockInvoke.mockReturnValueOnce(reply.promise).mockResolvedValueOnce(0);
+    requests.read();
+    if (failure === 'rejects')
+      reply.reject(new Error('private-rejection-fixture'));
+    if (failure === 'missing receipt') reply.resolve('private-receipt-fixture');
+    await jest.advanceTimersByTimeAsync(failure === 'hangs' ? 10_000 : 0);
+    expect(mockSend.mock.calls).toEqual([
+      [diagnostic, 2, 'startup', 'handshake', reason],
+    ]);
+    boot();
+    requests.read();
+    await jest.advanceTimersByTimeAsync(0);
+    reply.resolve(0);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(
+      mockSend.mock.calls.filter(
+        ([channel]) => channel === ipcMessageKeys.BOOT_DEEP_LINKS_ACCEPTED,
+      ),
+    ).toEqual([[ipcMessageKeys.BOOT_DEEP_LINKS_ACCEPTED, 2]]);
+  },
+);
+
+it('distinguishes a retained reset marker from a failed legacy recheck and retries release', async () => {
+  const { requests, boot } = await mountWalletPreload('inherited-fixture');
+  mockInvoke.mockResolvedValueOnce(0);
+  const marker = { operationId: 'inherited-fixture' };
+  requests.read(marker);
+  boot();
+  await jest.advanceTimersByTimeAsync(0);
+  requests.read(marker);
+  await jest.advanceTimersByTimeAsync(0);
+  expect(mockInvoke).toHaveBeenCalledTimes(1);
+  expect(mockSend).toHaveBeenCalledWith(
+    diagnostic,
+    2,
+    'legacy-recheck',
+    'marker-read',
+    'marker-present',
+  );
+  boot();
+  requests.failRead();
+  await jest.advanceTimersByTimeAsync(0);
+  expect(mockSend).toHaveBeenCalledWith(
+    diagnostic,
+    2,
+    'legacy-recheck',
+    'marker-read',
+    'failed',
+  );
+  expect(mockInvoke).toHaveBeenCalledTimes(1);
+  await jest.advanceTimersByTimeAsync(5000);
+  mockInvoke.mockRejectedValueOnce(new Error('private-release-fixture'));
+  requests.read();
+  await jest.advanceTimersByTimeAsync(0);
+  expect(mockSend).toHaveBeenCalledWith(
+    diagnostic,
+    2,
+    'legacy-recheck',
+    'isolation-release',
+    'failed',
+  );
+  await jest.advanceTimersByTimeAsync(5000);
+  mockInvoke.mockResolvedValueOnce(0);
+  requests.read();
+  await jest.advanceTimersByTimeAsync(0);
+  expect(mockSend).toHaveBeenCalledWith(
+    diagnostic,
+    2,
+    'legacy-recheck',
+    'isolation-release',
+    'released',
+  );
+  expect(mockInvoke.mock.calls.slice(1)).toEqual(
+    [1, 2].map(() => [
+      ipcMessageKeys.BOOT_DEEP_LINKS_RESET,
+      2,
+      'inherited-fixture',
+      false,
+    ]),
+  );
+});
+
+it('retries explicit isolation release after a lost reply without rereading the deleted marker', async () => {
+  const { requests, setIsolation } = await mountWalletPreload();
+  mockInvoke.mockResolvedValueOnce(0);
+  requests.read();
+  await jest.advanceTimersByTimeAsync(0);
+  mockInvoke.mockResolvedValueOnce(0);
+  await setIsolation('reset-fixture', true);
+  const reply = Promise.withResolvers<number>();
+  mockInvoke.mockReturnValueOnce(reply.promise).mockResolvedValueOnce(0);
+  await setIsolation('reset-fixture', false);
+  await jest.advanceTimersByTimeAsync(10_000);
+  expect(mockSend).toHaveBeenCalledWith(
+    diagnostic,
+    2,
+    'reset-release',
+    'isolation-release',
+    'timeout',
+  );
+  await jest.advanceTimersByTimeAsync(5000);
+  expect(mockSend).toHaveBeenCalledWith(
+    diagnostic,
+    2,
+    'reset-release',
+    'isolation-release',
+    'released',
+  );
+  reply.resolve(0);
+  await jest.advanceTimersByTimeAsync(0);
+  expect(mockInvoke.mock.calls.slice(2)).toEqual(
+    [1, 2].map(() => [
+      ipcMessageKeys.BOOT_DEEP_LINKS_RESET,
+      2,
+      'reset-fixture',
+      false,
+    ]),
+  );
+  expect(requests.open).toHaveBeenCalledTimes(1);
+});
+
+it('ignores a marker snapshot that completes after the reset has finished', async () => {
+  const { requests, setIsolation } = await mountWalletPreload();
+  mockInvoke.mockResolvedValue(0);
+  await setIsolation('reset-fixture', true);
+  await setIsolation('reset-fixture', false);
+  requests.read({ operationId: 'reset-fixture' });
+  await jest.advanceTimersByTimeAsync(0);
+  expect(mockInvoke.mock.calls).toEqual(
+    [true, false].map((active) => [
+      ipcMessageKeys.BOOT_DEEP_LINKS_RESET,
+      2,
+      'reset-fixture',
+      active,
+    ]),
+  );
+  expect(requests.open).toHaveBeenCalledTimes(2);
+  requests.read();
+  await jest.advanceTimersByTimeAsync(0);
+  expect(mockInvoke).toHaveBeenLastCalledWith(
+    ipcMessageKeys.BOOT_DEEP_LINKS_READY,
+    2,
+    null,
+  );
+  expect(mockSend).toHaveBeenCalledWith(
+    ipcMessageKeys.BOOT_DEEP_LINKS_ACCEPTED,
+    2,
+  );
+});

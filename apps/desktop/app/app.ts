@@ -91,6 +91,7 @@ import {
   findAllowedDeepLinkArg,
   resolveDesktopRuntimeFlags,
 } from './libs/deepLink';
+import { registerDeepLinkBootIpc } from './libs/deepLinkBootIpc';
 import {
   createDeepLinkHandler,
   createSecondInstanceHandler,
@@ -1421,26 +1422,16 @@ async function createMainWindowImpl(opts?: {
     },
   );
 
-  browserWindow.webContents.ipc.handle(
-    ipcMessageKeys.BOOT_DEEP_LINKS_READY,
-    (event, documentId: unknown, operationId: unknown) => {
-      if (
-        event.sender !== browserWindow.webContents ||
-        !isTrustedMainSender(event) ||
-        deepLinkDocumentId === undefined ||
-        documentId !== deepLinkDocumentId ||
-        deepLinkReadyWindows.has(browserWindow) ||
-        (operationId !== null &&
-          (typeof operationId !== 'string' || !operationId))
-      ) {
-        return;
-      }
-      if (typeof operationId === 'string') deepLinks.beginAppReset(operationId);
-      deepLinkReadyWindows.add(browserWindow);
-      deepLinks.deliver();
-      return deepLinks.getResetCutoff();
-    },
-  );
+  registerDeepLinkBootIpc({
+    contents: browserWindow.webContents,
+    isTrustedSender: isTrustedMainSender,
+    getDocumentId: () => deepLinkDocumentId,
+    setDeliveryReady: () => deepLinkReadyWindows.add(browserWindow),
+    isDeliveryReady: () =>
+      isAppReady && deepLinkReadyWindows.has(browserWindow),
+    deepLinks,
+    logger,
+  });
 
   ipcMain.removeAllListeners(ipcMessageKeys.APP_READY);
   ipcMain.on(ipcMessageKeys.APP_READY, (event) => {

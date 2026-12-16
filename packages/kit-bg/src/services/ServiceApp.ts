@@ -1160,6 +1160,14 @@ class ServiceApp extends ServiceBase {
     }
   }
 
+  private releaseDesktopResetDeepLinkIsolation(operationId: string) {
+    // The desktop preload retries release independently of the reset decision.
+    // Older bridges can reject or fail to reply after the marker is gone.
+    void this.setDesktopResetDeepLinkIsolation(operationId, false).catch(
+      () => {},
+    );
+  }
+
   private async runDesktopIndexedDBCleanup(
     marker: IAppResetMarker,
   ): Promise<boolean> {
@@ -1194,7 +1202,7 @@ class ServiceApp extends ServiceBase {
       }
       await this.finishAppReset(log);
       resetUtils.endResetting();
-      await this.setDesktopResetDeepLinkIsolation(marker.operationId, false);
+      this.releaseDesktopResetDeepLinkIsolation(marker.operationId);
       return true;
     });
   }
@@ -1284,7 +1292,7 @@ class ServiceApp extends ServiceBase {
       if (!platformEnv.isNative) {
         await unblockWalletMigrationAfterReset(operationId);
       }
-      await this.setDesktopResetDeepLinkIsolation(operationId, false);
+      this.releaseDesktopResetDeepLinkIsolation(operationId);
       broadcastAppReset('cancelled');
       this.resetStartupDecision.resolve(true);
       await this.restartApp({

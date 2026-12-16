@@ -7,16 +7,12 @@ import {
 } from '@onekeyfe/hwk-desktop-noble-ble/constants';
 import { contextBridge, ipcRenderer } from 'electron';
 
-import {
-  APP_RESET_CONTROL_NAME,
-  APP_RESET_CONTROL_STORE,
-  APP_RESET_PENDING_KEY,
-} from '@onekeyhq/shared/src/consts/appResetConsts';
 import { OAUTH_CALLBACK_DESKTOP_CHANNEL } from '@onekeyhq/shared/src/consts/authConsts';
 import type { IFetchStreamRequest } from '@onekeyhq/shared/types/fetchStream';
 
 import { WALLET_SHELL_PRELOAD_ARGUMENT, ipcMessageKeys } from './config';
 import { createDeepLinkInbox } from './libs/deepLinkInbox';
+import { createDeepLinkStartup } from './libs/deepLinkStartup';
 import { createNativeQrScannerBridge } from './libs/nativeQrScannerPreload';
 import {
   installShellSelectAll,
@@ -194,130 +190,16 @@ const isWalletShell =
 
 let bootDocumentId: number | undefined;
 let pendingBootSuccess = false;
-const deepLinkStartup = Promise.withResolvers<void>();
-let deepLinkStartupChecked = false;
-let legacyDeepLinkResetId: string | undefined;
-let usesDeepLinkResetLifecycle = false;
-let pendingDeepLinkCutoffs = 0;
+const deepLinkStartup = createDeepLinkStartup(ipcRenderer, (cutoff) =>
+  deepLinks.discardThrough(cutoff),
+);
 let resetPromptWaiting = false;
 let hasExplicitResetPromptState = false;
 let legacyResetPromptObserver: MutationObserver | undefined;
 
-async function applyDeepLinkReset(
-  method: 'discardAppResetDeepLinks' | 'setAppResetDeepLinkIsolation',
-  params: [string] | [string, boolean],
-) {
-  const starting = params[1] !== false;
-  if (starting) pendingDeepLinkCutoffs += 1;
-  try {
-    await deepLinkStartup.promise;
-    const cutoff: unknown = await ipcRenderer.invoke('DESKTOP_API_CALL', {
-      module: 'system',
-      method,
-      params,
-    });
-    if (typeof cutoff === 'number') {
-      deepLinks.discardThrough(cutoff);
-    }
-  } finally {
-    if (starting) pendingDeepLinkCutoffs -= 1;
-  }
-}
-
-function readResetMarkerId(): Promise<string | null> {
-  return new Promise((resolve, reject) => {
-    const open = indexedDB.open(APP_RESET_CONTROL_NAME);
-    let missingDatabase = false;
-    open.onupgradeneeded = (event) => {
-      // A fresh profile has no marker. Leave schema creation to appResetState.
-      missingDatabase = event.oldVersion === 0;
-      open.transaction?.abort();
-    };
-    open.onerror = () => {
-      if (missingDatabase && open.error?.name === 'AbortError') {
-        resolve(null);
-      } else {
-        reject(open.error);
-      }
-    };
-    open.onsuccess = () => {
-      const db = open.result;
-      try {
-        const marker = db
-          .transaction(APP_RESET_CONTROL_STORE)
-          .objectStore(APP_RESET_CONTROL_STORE)
-          .get(APP_RESET_PENDING_KEY);
-        marker.onsuccess = () => {
-          const value = marker.result as { operationId?: unknown } | undefined;
-          if (value === undefined) {
-            resolve(null);
-          } else if (
-            typeof value?.operationId === 'string' &&
-            value.operationId
-          ) {
-            resolve(value.operationId);
-          } else {
-            reject(new Error('Invalid app reset marker'));
-          }
-        };
-        marker.onerror = () => reject(marker.error);
-      } catch (error) {
-        reject(error);
-      } finally {
-        db.close();
-      }
-    };
-  });
-}
-
-async function checkDeepLinkStartup(id: number, inheritedResetId?: string) {
-  legacyDeepLinkResetId ??= inheritedResetId;
-  try {
-    const operationId = await readResetMarkerId();
-    legacyDeepLinkResetId ??= operationId ?? undefined;
-    // If there is a marker, the main process discards queued deliveries before
-    // acknowledging the check. A clean startup can deliver as soon as it is ready.
-    deepLinkStartupChecked = operationId === null;
-    const cutoff: unknown = await ipcRenderer.invoke(
-      ipcMessageKeys.BOOT_DEEP_LINKS_READY,
-      id,
-      operationId,
-    );
-    if (typeof cutoff === 'number') deepLinks.discardThrough(cutoff);
-    deepLinkStartupChecked = typeof cutoff === 'number';
-  } catch {
-    // Keep queued links out of this document if reset state cannot be read.
-    deepLinkStartupChecked = false;
-  } finally {
-    deepLinkStartup.resolve();
-  }
-}
-
 function reportBootSuccess(id: number) {
   ipcRenderer.send(ipcMessageKeys.MARK_BOOT_SUCCESS, id);
-  void deepLinkStartup.promise.then(async () => {
-    const operationId = legacyDeepLinkResetId;
-    if (!operationId || usesDeepLinkResetLifecycle) return;
-    // Older signed renderers never send an explicit completion. Boot success
-    // can also precede a planned reload, so verify the marker separately.
-    try {
-      if (
-        (await readResetMarkerId()) === null &&
-        legacyDeepLinkResetId === operationId &&
-        !usesDeepLinkResetLifecycle
-      ) {
-        await applyDeepLinkReset('setAppResetDeepLinkIsolation', [
-          operationId,
-          false,
-        ]);
-        if (legacyDeepLinkResetId === operationId) {
-          legacyDeepLinkResetId = undefined;
-        }
-      }
-    } catch {
-      // Keep isolation in place if the marker cannot be checked.
-    }
-  });
+  deepLinkStartup.bootSuccess();
 }
 
 function reportResetPromptWaiting(waiting: boolean) {
@@ -361,8 +243,7 @@ if (isWalletShell) {
     ) => {
       if (bootDocumentId !== undefined) return;
       bootDocumentId = id;
-      deepLinks.discardThrough(cutoff);
-      void checkDeepLinkStartup(id, resetOperationId);
+      deepLinkStartup.connect(id, resetOperationId, cutoff);
       if (resetPromptWaiting) {
         ipcRenderer.send(ipcMessageKeys.BOOT_RESET_PROMPT_WAITING, id, true);
       }
@@ -375,8 +256,7 @@ if (isWalletShell) {
     },
   );
   ipcRenderer.on(ipcMessageKeys.EVENT_OPEN_URL, (_event, data) => {
-    if (deepLinkStartupChecked && !pendingDeepLinkCutoffs)
-      deepLinks.receive(data);
+    if (deepLinkStartup.acceptsLinks()) deepLinks.receive(data);
   });
   const selectAll = installShellSelectAll(document, {
     isMac: platformInfo.platform === 'darwin',
@@ -740,19 +620,25 @@ const desktopApi = {
     legacyResetPromptObserver?.disconnect();
     reportResetPromptWaiting(waiting);
   },
+  retryAppResetDeepLinkStartup: isWalletShell
+    ? deepLinkStartup.requestRecovery
+    : undefined,
   discardAppResetDeepLinks: isWalletShell
-    ? async (operationId: string) => {
-        await applyDeepLinkReset('discardAppResetDeepLinks', [operationId]);
-        legacyDeepLinkResetId = operationId;
-      }
+    ? (operationId: string) => deepLinkStartup.beginReset(operationId, true)
     : undefined,
   setAppResetDeepLinkIsolation: isWalletShell
     ? async (operationId: string, active: boolean) => {
-        usesDeepLinkResetLifecycle = true;
-        await applyDeepLinkReset('setAppResetDeepLinkIsolation', [
-          operationId,
-          active,
-        ]);
+        if (
+          typeof active !== 'boolean' ||
+          typeof operationId !== 'string' ||
+          !operationId
+        )
+          return;
+        if (active) {
+          await deepLinkStartup.beginReset(operationId);
+        } else {
+          deepLinkStartup.finishReset(operationId);
+        }
       }
     : undefined,
   setConsecutiveBootFailCount: (count: number) =>
@@ -832,7 +718,7 @@ if (!isTrayWindow) {
 exposeToMainWorld('ONEKEY_DESKTOP_GLOBALS_GETTER', () => desktopGlobals);
 if (isWalletShell) {
   exposeToMainWorld('ONEKEY_DESKTOP_DEEP_LINKS_GETTER', () =>
-    pendingDeepLinkCutoffs ? [] : deepLinks.peek(),
+    deepLinkStartup.acceptsLinks() ? deepLinks.peek() : [],
   );
   exposeToMainWorld('ONEKEY_DESKTOP_DEEP_LINKS_CLEAR', deepLinks.clear);
   exposeToMainWorld('ONEKEY_DESKTOP_DEEP_LINKS_ACK', deepLinks.acknowledge);
