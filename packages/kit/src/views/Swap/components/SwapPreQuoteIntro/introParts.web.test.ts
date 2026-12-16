@@ -45,6 +45,10 @@ describe('useIntroRuns', () => {
     forgetIntroExpandedForTest();
   });
 
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
   it('plays the first run by itself the first time, and marks the demo seen', () => {
     const { result } = renderHook(() => useIntroRuns(TOUR));
 
@@ -115,6 +119,35 @@ describe('useIntroRuns', () => {
     act(() => next.result.current.toggleCollapsed());
     expect(next.result.current.collapsed).toBe(true);
     expect(mockSyncStore.get(EXPANDED_KEY)).toBe(false);
+  });
+
+  it('lets go of the step when the card collapses, without a replay', () => {
+    jest.useFakeTimers();
+    mockSyncStore.set(EXPANDED_KEY, true);
+    const { result } = renderHook(() => useIntroRuns(TOUR));
+
+    // The pointer rests on a step while the first run plays.
+    act(() => result.current.setHoveredStep(1));
+    act(() => {
+      jest.advanceTimersByTime(100);
+    });
+    expect(result.current.settledStep).toBe(1);
+
+    // Collapsed from the keyboard with the pointer still on the step. The
+    // cells stop answering the pointer, so moving away sends no leave.
+    act(() => result.current.toggleCollapsed());
+    act(() => {
+      jest.advanceTimersByTime(100);
+    });
+
+    // Expanded again with the pointer elsewhere: no step holds the demo.
+    act(() => result.current.toggleCollapsed());
+    expect(result.current.collapsed).toBe(false);
+    expect(result.current.hoveredStep).toBeUndefined();
+    expect(result.current.settledStep).toBeUndefined();
+    // Collapsed, the demo went on from where it was rather than replaying.
+    expect(result.current.replay).toBe(0);
+    expect(result.current.playing).toBe(true);
   });
 
   it('reads the storage once, since desktop reads it over blocking IPC', () => {

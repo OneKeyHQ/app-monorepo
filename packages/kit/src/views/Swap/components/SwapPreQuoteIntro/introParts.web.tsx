@@ -169,16 +169,26 @@ export function useIntroRuns(tour: ESpotlightTour) {
   );
   const [hoveredStep, setHoveredStep] = useState<number | undefined>();
   // In the same update that lets the step go, so the stage goes straight
-  // to the start instead of first going on from the step's moment.
+  // to the start instead of first going on from the step's moment. Not while
+  // collapsed: the demo then goes on from where it is.
   const replayOnLeave = useCallback(
     (step: number | undefined) => {
-      if (step === undefined && playing) {
+      if (step === undefined && playing && !collapsed) {
         playAgain();
       }
     },
-    [playAgain, playing],
+    [collapsed, playAgain, playing],
   );
   const settledStep = useSettledValue(hoveredStep, 100, replayOnLeave);
+  // Collapsing lets go of the step: the cells stop answering the pointer, so
+  // no leave would come once it moves away, e.g. after a toggle from the
+  // keyboard while the pointer rests on a step.
+  const toggleCollapsed = useCallback(() => {
+    if (!collapsed) {
+      setHoveredStep(undefined);
+    }
+    toggleIntroExpanded();
+  }, [collapsed]);
   return {
     autoPlay,
     replay,
@@ -189,7 +199,7 @@ export function useIntroRuns(tour: ESpotlightTour) {
     setHoveredStep,
     settledStep: collapsed ? undefined : settledStep,
     collapsed,
-    toggleCollapsed: toggleIntroExpanded,
+    toggleCollapsed,
   };
 }
 
