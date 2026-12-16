@@ -158,7 +158,7 @@ describe('PrimeFeatureVideoPlayer (native)', () => {
     expect(second.onReady).toHaveBeenCalledTimes(1);
   });
 
-  it('drops a file that fails to play; queued readiness cannot reveal', async () => {
+  it('keeps the poster after an error; queued readiness cannot reveal', async () => {
     mockPlatform.isNativeAndroid = true;
     const { onReady, onFailed } = renderPlayer();
     await flushDownload();
@@ -172,9 +172,18 @@ describe('PrimeFeatureVideoPlayer (native)', () => {
         seekableDuration: 14.33,
       });
     });
-    expect(mockCache.forget).toHaveBeenCalledWith(REMOTE);
+    // The stream failed, not the verified local copy.
+    expect(mockCache.forget).not.toHaveBeenCalled();
     expect(onFailed).toHaveBeenCalledTimes(1);
     expect(onReady).not.toHaveBeenCalled();
+  });
+
+  it('iOS: drops a local file that fails to play', () => {
+    mockCache.getDownloadedUri.mockReturnValue(LOCAL);
+    const { onFailed } = renderPlayer();
+    act(() => (mockVideo.props as IVideoProps).onError?.());
+    expect(mockCache.forget).toHaveBeenCalledWith(REMOTE);
+    expect(onFailed).toHaveBeenCalledTimes(1);
   });
 
   it('starts over after a pause on the last frame, and not after unmount', () => {

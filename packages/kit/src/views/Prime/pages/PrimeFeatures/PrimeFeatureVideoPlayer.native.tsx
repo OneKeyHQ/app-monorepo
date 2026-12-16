@@ -87,7 +87,11 @@ export function PrimeFeatureVideoPlayer({
   const handleError = useCallback(() => {
     revealRef.current.isSettled = true;
     clearTimeout(endTimerRef.current);
-    primeFeatureVideoCache.forget(uri);
+    // Android streams the remote file, so its error says nothing about the
+    // verified local copy; iOS drops the copy it failed to play.
+    if (!platformEnv.isNativeAndroid) {
+      primeFeatureVideoCache.forget(uri);
+    }
     setHasFailed(true);
     onFailed();
   }, [onFailed, uri]);

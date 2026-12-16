@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { ComponentRef, ReactNode } from 'react';
 
 import { I18nManager, StyleSheet, View } from 'react-native';
@@ -106,7 +113,9 @@ export function ControlledPager<T>({
   // declines one and `index` stays the same.
   const [settleCount, setSettleCount] = useState(0);
 
-  useEffect(() => {
+  // Layout effect: the write count moves with the committed index, before a
+  // queued swipe result can run against the old one.
+  useLayoutEffect(() => {
     if (targetRef.current.page !== index) {
       const writes = targetRef.current.writes + 1;
       targetRef.current = { page: index, writes };
