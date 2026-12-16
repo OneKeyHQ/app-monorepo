@@ -406,6 +406,49 @@ describe('isWalletSecretSearchInput', () => {
       `0x63ac73816EeB38514DaE6c46008baf55f1c59C9e:${HEX_KEY_0X}`,
     ],
     ['XRP key in a path', `keys/${XRP_KEY}`],
+    // A word joined to the end of a key.
+    ['key and a word after a colon', `${HEX_KEY}:memo`],
+    [
+      'key and an address after a colon',
+      `${HEX_KEY_0X}:0x63ac73816EeB38514DaE6c46008baf55f1c59C9e`,
+    ],
+    ['WIF key and a word after a hyphen', `${WIF_COMPRESSED}-wallet`],
+    ['WIF key after a label, a word after it', `key: ${WIF_COMPRESSED}-wallet`],
+    [
+      'key after a hyphenated label, a word after it',
+      `private-key-${HEX_KEY}:memo`,
+    ],
+    ['AIP-80 key and a word after a colon', `${AIP80_ED25519_KEY}:memo`],
+    // A key first in a path, or after an empty segment.
+    ['key and a slash', `${HEX_KEY}/`],
+    ['key after a slash', `/${HEX_KEY_0X}`],
+    ['key after two slashes', `a//${HEX_KEY_0X}`],
+    // A digit and a colon before a key, other than a TON raw address.
+    ['key after a digit and a colon', `1:${HEX_KEY}`],
+    ['0x key after a digit and a colon', `1:${HEX_KEY_0X}`],
+    ['WIF key after a number and a colon', `12:${WIF_COMPRESSED}`],
+    ['WIF key after a zero and a colon', `0:${WIF_COMPRESSED}`],
+    ['WIF key after a label and -1:', `key:-1:${WIF_COMPRESSED}`],
+    // Read like the bare 32-byte hex in them.
+    ['transaction output (txid:index)', `${'9f'.repeat(32)}:0`],
+    ['an Aptos CAIP account id', `aptos:1:0x${'0'.repeat(63)}1`],
+    // A key in bytes beside other bytes across a spaced link character.
+    [
+      'key in bytes, a slash and other bytes',
+      `${groupsOf(HEX_KEY, 2).join(':')} / ab:cd:ef:01`,
+    ],
+    [
+      'other bytes, a slash and a key in bytes',
+      `ab:cd / ${groupsOf(HEX_KEY, 2).join(':')}`,
+    ],
+    [
+      'key in bytes, an ampersand and other bytes',
+      `${groupsOf(HEX_KEY, 2).join(':')} & ab:cd`,
+    ],
+    [
+      'key in groups of four, an equals sign and more groups',
+      `${groupsOf(HEX_KEY, 4).join(' ')} = abcd ef01`,
+    ],
   ])('withholds a %s', (_, input) => {
     expect(isWalletSecretSearchInput(input)).toBe(true);
   });
@@ -544,7 +587,6 @@ describe('isWalletSecretSearchInput', () => {
       'a CAIP account id',
       'eip155:1:0x63ac73816EeB38514DaE6c46008baf55f1c59C9e',
     ],
-    ['an Aptos CAIP account id', `aptos:1:0x${'0'.repeat(63)}1`],
     ['a TON raw address after a label', `ton:0:${HEX_KEY}`],
     ['a full IPv6 address', '2001:0db8:85a3:0000:0000:8a2e:0370:7334'],
     ['a time with seconds', '12:30:45'],
@@ -734,8 +776,8 @@ describe('isWalletSecretSearchInput', () => {
 
   // Every label form and separator around every key format, and around public
   // values. The key, label length and phrase matrices were also run on
-  // 79bcfef896, 0ec5f3d811, f5bb61dc27 and 7e7fe5824b: everything those
-  // withheld is still withheld.
+  // 79bcfef896, 0ec5f3d811, f5bb61dc27, 7e7fe5824b and 93314ebc61: everything
+  // those withheld is still withheld.
   describe('label and separator matrix', () => {
     const LABELS = [
       '',
@@ -797,6 +839,11 @@ describe('isWalletSecretSearchInput', () => {
       ['\ufeff', ''],
       ['\u00ad', ''],
       ['\u200e', ''],
+      // A word joined to the end of a key, and a slash before or after it.
+      [':', ':memo'],
+      ['=', '-wallet'],
+      [': ', '/'],
+      [' /', ''],
     ];
     const inMatrix = (
       value: string,
@@ -812,6 +859,7 @@ describe('isWalletSecretSearchInput', () => {
     const ID_A = 'a1'.repeat(16);
     const ID_B = 'b2'.repeat(16);
     const LINK_JOINS = ['/', '#', '&', '=', '?', '@'];
+    const KEY_IN_BYTES = groupsOf(HEX_KEY, 2).join(':');
 
     const KEYS: [string, string][] = [
       ['a hex', HEX_KEY],
@@ -836,10 +884,20 @@ describe('isWalletSecretSearchInput', () => {
       ['a Nostr', NOSTR_KEY],
       ['a Sui', SUI_KEY],
       ...LINK_JOINS.flatMap((join): [string, string][] =>
-        [` ${join} `, ` ${join}`, `${join} `].map((spaced) => [
-          `a hex in halves with "${spaced}"`,
-          `${ID_A}${spaced}${ID_B}`,
-        ]),
+        [` ${join} `, ` ${join}`, `${join} `].flatMap(
+          (spaced): [string, string][] => [
+            [`a hex in halves with "${spaced}"`, `${ID_A}${spaced}${ID_B}`],
+            // Hex of the same group width beside a key in bytes.
+            [
+              `a hex in bytes, then "${spaced}" and other bytes,`,
+              `${KEY_IN_BYTES}${spaced}ab:cd:ef:01`,
+            ],
+            [
+              `a hex in bytes, after other bytes and "${spaced}",`,
+              `ab:cd${spaced}${KEY_IN_BYTES}`,
+            ],
+          ],
+        ),
       ),
     ];
     it.each(KEYS)(
@@ -854,8 +912,7 @@ describe('isWalletSecretSearchInput', () => {
     );
 
     // Labels of 1 to 1,000 characters: letters, hyphenated words, and a
-    // digit before words. A digit alone and a colon is not read as a label
-    // (`0:…` is a TON raw address), as before.
+    // digit before words.
     const sized = (pattern: string, length: number) =>
       pattern
         .repeat(Math.ceil(length / pattern.length))
@@ -872,11 +929,7 @@ describe('isWalletSecretSearchInput', () => {
           key,
           [...SEPARATORS, ...KEY_ONLY_SEPARATORS],
           LENGTH_LABELS,
-        ).filter(
-          (input) =>
-            !/^1[:\uff1a][0-9A-Za-z]/.test(input) &&
-            !isWalletSecretSearchInput(input),
-        ),
+        ).filter((input) => !isWalletSecretSearchInput(input)),
       ).toEqual([]);
     });
 
@@ -945,7 +998,7 @@ describe('isWalletSecretSearchInput', () => {
 
   // Public values that stay searchable, kept against the rules that read
   // labels, hex in groups and invisible characters. Also run on 79bcfef896,
-  // 0ec5f3d811, f5bb61dc27 and 7e7fe5824b.
+  // 0ec5f3d811, f5bb61dc27, 7e7fe5824b and 93314ebc61.
   describe('public values', () => {
     const TX_HASH = `0x${'9f'.repeat(32)}`;
     const SIGNATURE = base58OfBytes(64, 0x11);
@@ -1037,6 +1090,15 @@ describe('isWalletSecretSearchInput', () => {
       ['a date and time', '2026-12-16T06:30:00Z'],
       ['a time', '06:30:00'],
       ['a UUID', '123e4567-e89b-12d3-a456-426614174000'],
+      // 32-byte hex after a path segment.
+      ['a transaction path', `tx/${TX_HASH}`],
+      ['a transaction path from the root', `/tx/${TX_HASH}`],
+      ['an IBC denom', `ibc/${TX_HASH.slice(2).toUpperCase()}`],
+      ['a TON raw address after a label', `ton:0:${TX_HASH.slice(2)}`],
+      [
+        'a public key in bytes beside other bytes',
+        `${groupsOf(`02${TX_HASH.slice(2)}`, 2).join(':')} / ab:cd`,
+      ],
     ])('searches %s', (_, input) => {
       expect(isWalletSecretSearchInput(input)).toBe(false);
     });
@@ -1068,20 +1130,27 @@ describe('isWalletSecretSearchInput', () => {
   describe('label reader', () => {
     const { hasKeyAfterLabels, isPrivateKey } = walletSecretLabelReaderForTest;
     const REFERENCE_LABEL =
-      /^(?:(?:[A-Za-z][\w.-]*|0x[0-9a-f]+)?:(?!:)|[A-Za-z0-9][\w.]*-)/i;
+      /^(?:(?!0:[0-9a-f]{64}(?![0-9a-z]))(?:[A-Za-z0-9][\w.-]*)?:(?!:)|[A-Za-z0-9][\w.]*-)/i;
+    // Colons and hyphens before a word, but not the hyphen of a TON raw
+    // address (`-1:` and 64 hex).
+    const REFERENCE_LEAD = /^[:-]*?(?=-1:[0-9a-f]{64}(?![0-9a-z]))|^[:-]+/i;
     const referenceHasKeyAfterLabels = (
       piece: string,
       isKey: (text: string) => boolean,
     ) => {
       let rest = piece.replace(/[:-]+$/, '');
       for (;;) {
-        rest = rest.replace(/^[:-]+/, '');
+        rest = rest.replace(REFERENCE_LEAD, '');
         if (isKey(rest)) {
           return true;
         }
         const label = REFERENCE_LABEL.exec(rest);
         if (label === null) {
           return false;
+        }
+        const body = label[0].slice(0, -1);
+        if (isKey(body) || isKey(body.slice(body.lastIndexOf('-') + 1))) {
+          return true;
         }
         rest = rest.slice(label[0].length);
       }

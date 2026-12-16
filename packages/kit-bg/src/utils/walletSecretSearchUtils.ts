@@ -176,33 +176,37 @@ function isLink(text: string): boolean {
   }
 }
 
-// A label and a colon before a key: a word that starts with a letter
-// (`privateKey:`, `key-1:`), an 0x address (`0x…:` and its key), or nothing,
-// which is what is left of a quoted label ("privateKey":0x…). A colon after
-// anything else, or a double one, is part of a public value: a TON raw address
-// (0:…, -1:…), a Sui or Aptos type (0x…::module::NAME).
-const LABEL_BEFORE_COLON = /^(?:[A-Za-z][\w.-]*|0x[0-9a-f]+)?:(?!:)/i;
+// A label and a colon before a key: a word (`privateKey:`, `key-1:`, `1:`, an
+// 0x address and its key), or nothing, which is what is left of a quoted label
+// ("privateKey":0x…). A double colon is part of a public value, a Sui or Aptos
+// type (0x…::module::NAME), and so is `0:` or `-1:` before 64 hex, a TON raw
+// address.
+const TON_RAW_ADDRESS = /^(?:0|-1):[0-9a-f]{64}(?![0-9a-z])/i;
+const LABEL_BEFORE_COLON =
+  /^(?!0:[0-9a-f]{64}(?![0-9a-z]))(?:[A-Za-z0-9][\w.-]*)?:(?!:)/i;
 // A word and a hyphen before a key (`private-key-`, `key-1-`).
 const LABEL_BEFORE_HYPHEN = /^[A-Za-z0-9][\w.]*-/;
 
 // `KEY:value` is read after the label, and after each label of several in a
 // row (`wallet:privateKey:…`). A colon or hyphen at either end of a key is not
-// part of it (`0x…:`).
+// part of it (`0x…:`), nor is a word joined to its end by one (`…-wallet`).
 function hasKeyAfterLabels(
   piece: string,
   isKey: (text: string) => boolean,
 ): boolean {
   let rest = piece.replace(/[:-]+$/, '');
   // A word is read up to the end of its run of word characters, hyphens and
-  // dots. The words after its hyphens end at the same place, so once one that
-  // starts with a letter has no label colon there, none of them is read for
-  // one again until a colon is passed, and a long run is read once.
+  // dots. The words after its hyphens end at the same place, so once one has
+  // no label colon there, none of them is read for one again until a colon is
+  // passed, and a long run is read once.
   let colonMayEndLabel = true;
   for (;;) {
     const lead = /^[:-]+/.exec(rest);
     if (lead !== null) {
+      // The hyphen of `-1:` stays with its TON raw address.
+      const kept = TON_RAW_ADDRESS.test(rest.slice(lead[0].length - 1)) ? 1 : 0;
       colonMayEndLabel ||= lead[0].includes(':');
-      rest = rest.slice(lead[0].length);
+      rest = rest.slice(lead[0].length - kept);
     }
     if (isKey(rest)) {
       return true;
@@ -214,8 +218,15 @@ function hasKeyAfterLabels(
     if (label === null) {
       return false;
     }
+    // A key with a word joined to its end (`…:memo`, `…-wallet`) reads as a
+    // label, so the label is checked too, and the part after its last hyphen
+    // (`private-key-…:memo`).
+    const body = label[0].slice(0, -1);
+    if (isKey(body) || isKey(body.slice(body.lastIndexOf('-') + 1))) {
+      return true;
+    }
     colonMayEndLabel =
-      colonLabel !== null || (colonMayEndLabel && !/^[A-Za-z]/.test(rest));
+      colonLabel !== null || (colonMayEndLabel && !/^[A-Za-z0-9]/.test(rest));
     rest = rest.slice(label[0].length);
   }
 }
@@ -239,7 +250,8 @@ const SPLITS_FURTHER = /[.?#@!$&*+=%_~/]/;
 // (`key_1:…`, `wallet.0:…`). A part that is no link is then also read split at
 // LINK_CHARACTERS (`KEY=value`, a key and a full stop) and at `/`.
 function containsPrivateKey(part: string, allowed: IAllowedKeyForms): boolean {
-  // In a path (…/…) 32-byte hex can be public (ibc/…), any other key is not.
+  // In a path, 32-byte hex after a segment can be public (ibc/…, tx/…). First
+  // in a path or after an empty segment it is not, nor is any other key.
   const inPath: IAllowedKeyForms = { ...allowed, hex64: true };
   if (isPrivateKeyAfterLabels(part, allowed)) {
     return true;
@@ -255,7 +267,12 @@ function containsPrivateKey(part: string, allowed: IAllowedKeyForms): boolean {
         (piece.includes('/') &&
           piece
             .split('/')
-            .some((segment) => isPrivateKeyAfterLabels(segment, inPath))),
+            .some((segment, index, segments) =>
+              isPrivateKeyAfterLabels(
+                segment,
+                index > 0 && segments[index - 1] !== '' ? inPath : allowed,
+              ),
+            )),
     );
 }
 
@@ -265,31 +282,45 @@ function containsPrivateKey(part: string, allowed: IAllowedKeyForms): boolean {
 // hex do not join up, and a longer value printed in bytes (a public key) is not
 // read in pieces. Link characters with no space around them end a run: a link
 // holds ids side by side (a Notion page and block) that are no key. With a
-// space they separate groups like any other character (`<half> / <half>`).
-const HEX_GROUP_SEPARATORS = /[^0-9a-z/]+/i;
+// space the run goes on across them (`<half> / <half>`), and the groups on
+// each side are also read alone.
+const HEX_GROUP_SEPARATORS = /[^0-9a-z/|]+/i;
 const HEX_GROUP = /^[0-9a-f]{2,32}$/i;
 function containsGroupedHexKey(
   text: string,
   allowed: IAllowedKeyForms,
 ): boolean {
   let run = '';
+  let side = '';
   let groupLength = 0;
+  // Two groups or more: one alone is read with the other parts.
+  const isKeyRun = (value: string) =>
+    value.length > groupLength && isPrivateKey(value, allowed);
   const groups = text
-    .replace(/[^0-9a-z]+/gi, (separator) =>
-      /[/?#&=@]/.test(separator) && !/\s/.test(separator) ? ' / ' : ' ',
-    )
+    .replace(/[^0-9a-z]+/gi, (separator) => {
+      if (!/[/?#&=@]/.test(separator)) {
+        return ' ';
+      }
+      return /\s/.test(separator) ? ' | ' : ' / ';
+    })
     .split(HEX_GROUP_SEPARATORS)
     .map((group) => group.replace(/^0x/i, ''));
   return [...groups, ''].some((group) => {
+    if (group === '|') {
+      const found = isKeyRun(side);
+      side = '';
+      return found;
+    }
     const isGroup = HEX_GROUP.test(group);
     if (isGroup && (!run || group.length === groupLength)) {
       run += group;
+      side += group;
       groupLength = group.length;
       return false;
     }
-    // Two groups or more: one alone is read with the other parts.
-    const found = run.length > groupLength && isPrivateKey(run, allowed);
+    const found = isKeyRun(run) || (side !== run && isKeyRun(side));
     run = isGroup ? group : '';
+    side = run;
     groupLength = group.length;
     return found;
   });
