@@ -14,7 +14,7 @@ import { act, render } from '@testing-library/react';
 
 import { ETabRoutes } from '@onekeyhq/shared/src/routes';
 
-import { PerpTabNavigatorLayout } from './PerpTabNavigatorLayout';
+import { PerpProColumns } from './PerpProColumns.ios';
 
 import type { NavigationProp, ParamListBase } from '@react-navigation/native';
 
@@ -32,6 +32,14 @@ const { mountImperativeOverlay } =
   >('../../../../../components/src/shared/imperativeOverlayMount');
 
 let mockIsTwoColumn = true;
+const mockRoute = { key: 'perp-1', name: ETabRoutes.Perp };
+const mockNavigation = {
+  getState: () => ({ key: 'perp-stack', index: 0, routes: [mockRoute] }),
+  getParent: () => undefined,
+  addListener: () => () => {},
+  setOptions: () => {},
+} as unknown as INavigation;
+
 jest.mock('@onekeyfe/react-native-native-overlay', () => ({
   ...(() => {
     const React = jest.requireActual<typeof import('react')>('react');
@@ -76,8 +84,8 @@ jest.mock('@react-navigation/native', () => {
     NavigationContext: React.createContext(undefined),
     NavigationRouteContext: React.createContext(undefined),
     useIsFocused: () => true,
-    useNavigation: () => ({}),
-    useRoute: () => ({ key: 'tab', name: 'Perp' }),
+    useNavigation: () => mockNavigation,
+    useRoute: () => mockRoute,
   };
 });
 jest.mock('@onekeyhq/components', () => {
@@ -85,34 +93,17 @@ jest.mock('@onekeyhq/components', () => {
   const Box = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
   return {
     InPagePaneContext: React.createContext(undefined),
+    XStack: Box,
     YStack: Box,
     useIsInPageTwoColumn: () => mockIsTwoColumn,
     useSafeAreaInsets: () => ({ bottom: 0 }),
     useScrollContentTabBarOffset: () => 0,
-    rootNavigationRef: { current: undefined },
   };
 });
 jest.mock('react-native', () => ({
-  StyleSheet: { hairlineWidth: 1, create: (styles: object) => styles },
+  StyleSheet: { hairlineWidth: 1 },
   useWindowDimensions: () => ({ width: 1200, height: 800 }),
 }));
-jest.mock('react-native-reanimated', () => ({
-  __esModule: true,
-  default: {
-    View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
-  },
-  useSharedValue: (value: unknown) => ({ value }),
-}));
-jest.mock('../../../components/InPageTwoColumn/useColumnPush', () => ({
-  useColumnPush: () => ({ isRightWide: false }),
-}));
-jest.mock('../../../components/InPageTwoColumn/useScreensSlide', () => ({
-  useScreensSlide: () => ({ isClosing: false }),
-}));
-jest.mock('../hooks/usePerpsTradingUiMode', () => ({
-  usePerpsSavedTradingUiMode: () => 'pro',
-}));
-jest.mock('../router', () => ({ PagePerp: () => null }));
 // The chart page renders a <Page>, which brings in a page-overlay owner.
 jest.mock('../pages/MobilePerpMarketRoute', () => ({
   MobilePerpMarketRoute: () => {
@@ -131,29 +122,18 @@ jest.mock('../pages/MobilePerpMarketRoute', () => ({
 
 type INavigation = NavigationProp<ParamListBase>;
 
-const route = { key: 'perp-1', name: ETabRoutes.Perp };
-const navigation = {
-  getState: () => ({ key: 'perp-stack', index: 0, routes: [route] }),
-  getParent: () => undefined,
-  addListener: () => () => {},
-  setOptions: () => {},
-} as unknown as INavigation;
-
 function renderLayout() {
   const tree = () => (
     <OverlayPageHostScope hostKey="main">
-      <PerpTabNavigatorLayout
-        state={{ index: 0, routes: [route] } as never}
-        descriptors={{ [route.key]: { navigation, route } } as never}
-      >
-        <NavigationContext.Provider value={navigation}>
-          <NavigationRouteContext.Provider value={route}>
+      <NavigationContext.Provider value={mockNavigation}>
+        <NavigationRouteContext.Provider value={mockRoute}>
+          <PerpProColumns>
             <PageOverlayOwner>
               <div>trade form</div>
             </PageOverlayOwner>
-          </NavigationRouteContext.Provider>
-        </NavigationContext.Provider>
-      </PerpTabNavigatorLayout>
+          </PerpProColumns>
+        </NavigationRouteContext.Provider>
+      </NavigationContext.Provider>
     </OverlayPageHostScope>
   );
   const view = render(tree());
@@ -164,7 +144,7 @@ async function openDialogFromTradeForm() {
   const onPageUnavailable = jest.fn();
   const handle = mountImperativeOverlay({
     target: 'page',
-    page: { hostKey: 'main', ownerKey: route.key },
+    page: { hostKey: 'main', ownerKey: mockRoute.key },
     node: <div>leverage</div>,
     onPageUnavailable,
   });
@@ -175,7 +155,7 @@ async function openDialogFromTradeForm() {
   return onPageUnavailable;
 }
 
-describe('PerpTabNavigatorLayout page overlays', () => {
+describe('PerpProColumns page overlays', () => {
   it('keeps the trade form able to open dialogs after the chart column goes away', async () => {
     mockIsTwoColumn = true;
     const { rerender } = renderLayout();

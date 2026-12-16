@@ -1,5 +1,4 @@
 import {
-  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -7,7 +6,6 @@ import {
   useState,
 } from 'react';
 
-import { OverlayPageOwnerScope } from '@onekeyfe/react-native-native-overlay';
 import {
   StackActions,
   useIsFocused,
@@ -21,7 +19,6 @@ import {
   InPagePaneContext,
   YStack,
   useIsInPageTwoColumn,
-  useSafeAreaInsets,
 } from '@onekeyhq/components';
 import type { ITabStackNavigatorLayout } from '@onekeyhq/components';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
@@ -33,76 +30,35 @@ import {
 
 import { getInPageColumnWidths } from '../../../components/InPageTwoColumn/getInPageColumnWidths';
 import { LentNavigation } from '../../../components/InPageTwoColumn/LentNavigation';
-import { useColumnPush } from '../../../components/InPageTwoColumn/useColumnPush';
-import { useInPageTabBarSpace } from '../../../components/InPageTwoColumn/useInPageTabBarSpace';
 import { useScreensSlide } from '../../../components/InPageTwoColumn/useScreensSlide';
 import { MarketListWidthContext } from '../../../components/NativePerpsMarketList/MarketListWidthContext';
 import { usePerpsSavedTradingUiMode } from '../hooks/usePerpsTradingUiMode';
-import { MobilePerpMarketRoute } from '../pages/MobilePerpMarketRoute';
 import { PagePerp } from '../router';
 
 import {
   PerpSelectedPairContext,
   PerpSimplePairContext,
   findPerpPairRoute,
-  perpChartFullscreenStore,
   usePerpModalPairCoin,
 } from './perpTabLayoutState';
 
-import type {
-  NavigationProp,
-  ParamListBase,
-  RouteProp,
-} from '@react-navigation/native';
+import type { NavigationProp, ParamListBase } from '@react-navigation/native';
 import type { ViewStyle } from 'react-native';
 
 const DEFAULT_COIN = 'BTC';
 
 const styles = StyleSheet.create({
-  columns: { flex: 1, flexDirection: 'row' },
   list: { position: 'absolute', top: 0, bottom: 0, left: 0 },
-  screens: { flexShrink: 0, overflow: 'hidden' },
+  screens: { flex: 1, overflow: 'hidden' },
 });
 
-// The chart lends the top screen's navigation for focus and pushes. Its own
-// header settings (it hides the stack header) do not reach the screen shown in
-// the left column.
-// Memoized so the tab bar sliding in or out, which reports its height while the
-// columns move, does not render the chart again.
-const PerpChartPage = memo(function PerpChartPage({
-  navigation,
-  route,
-  width,
-}: {
-  navigation: NavigationProp<ParamListBase>;
-  route: RouteProp<ParamListBase>;
-  width: number;
-}) {
-  return (
-    <InPagePaneContext.Provider value="secondary">
-      <LentNavigation navigation={navigation} route={route}>
-        {/* The chart page shares the top screen's route key; inside that
-            screen's owner scope it does not register a second page-overlay
-            owner, whose removal on unmount would stop the screen's own
-            dialogs from opening. */}
-        <OverlayPageOwnerScope ownerKey={route.key}>
-          <MobilePerpMarketRoute columnWidth={width} />
-        </OverlayPageOwnerScope>
-      </LentNavigation>
-    </InPagePaneContext.Provider>
-  );
-});
-
-// iPad only. In landscape the tab has two columns:
-// - Professional mode: the stack on the left and the current pair's chart on the
-//   right. Fullscreen only pushes the left column off the window, so the chart
-//   keeps its WebView and does not reload.
-// - Simple mode: the home on the left, and the stack with the pair's pages on
-//   the right. The home lies below the stack, whose own first screen is empty.
-//   So the home stays through every page opened beside it and through a
-//   rotation. The tab opens with a default pair. Closing the pair gives the
-//   home the window until another one is opened. Under a modal with a pair, the
-//   pair is the modal's.
+// iPad only. In the simple mode the tab has two columns in landscape: the home
+// on the left, and the stack with the pair's pages on the right. The home lies
+// below the stack, whose own first screen is empty. So the home stays through
+// every page opened beside it and through a rotation. The tab opens with a
+// default pair. Closing the pair gives the home the window until another one is
+// opened. Under a modal with a pair, the pair is the modal's.
+// The professional mode's columns are in its home screen (see PerpProColumns).
 export const PerpTabNavigatorLayout: ITabStackNavigatorLayout = ({
   state,
   descriptors,
@@ -119,36 +75,13 @@ export const PerpTabNavigatorLayout: ITabStackNavigatorLayout = ({
     if (isTabFocused) setHasVisitedTab(true);
   }, [isTabFocused]);
 
-  const isFullscreen = perpChartFullscreenStore.useIsFullscreen();
-  useEffect(() => {
-    if (!isTwoColumn) perpChartFullscreenStore.setFullscreen(false);
-  }, [isTwoColumn]);
-
   const topRoute = state.routes[state.index];
   const topDescriptor = descriptors[topRoute.key];
   const topNavigation = topDescriptor?.navigation;
   const isOnRoot = state.index === 0;
-  // The Perps tab is rendered at launch; its chart only loads once the user
-  // has opened the tab. Any page pushed onto the tab takes the whole width and
-  // the chart waits behind it, mounted.
-  const mountChart = isTwoColumn && mode === 'pro' && hasVisitedTab;
-  const showChart = mountChart && isOnRoot;
 
   const { width: windowWidth } = useWindowDimensions();
   const { leftWidth, rightWidth } = getInPageColumnWidths(windowWidth);
-  const {
-    isRightWide: isChartWide,
-    pushRef,
-    pushStyle,
-    handleRightLayout,
-  } = useColumnPush({
-    isTwoColumn: showChart,
-    isFullscreen,
-    leftWidth,
-    windowWidth,
-  });
-
-  const chartWidth = isChartWide ? windowWidth : rightWidth;
 
   const rootNavigation = descriptors[state.routes[0].key].navigation;
   const closePairPages = useCallback(
@@ -233,8 +166,7 @@ export const PerpTabNavigatorLayout: ITabStackNavigatorLayout = ({
       ({ name }) => name === EModalPerpRoutes.MobilePerpSimpleOrder,
     ) ||
     (Boolean(pairRoute) && !isPairBesideList && !isDefaultPairLeft);
-  const hideTabBar =
-    isTabFocused && ((showChart && isChartWide) || isInnerPage);
+  const hideTabBar = isTabFocused && isInnerPage;
 
   useEffect(() => {
     if (!hideTabBar) return;
@@ -245,15 +177,9 @@ export const PerpTabNavigatorLayout: ITabStackNavigatorLayout = ({
     };
   }, [hideTabBar]);
 
-  // The tab bar is hidden in fullscreen and while a pair's trade page is
-  // open; the chart then still keeps clear of the home indicator.
-  const tabBarSpace = useInPageTabBarSpace(!hideTabBar);
-  const { bottom: safeAreaBottom } = useSafeAreaInsets();
-
-  let screensFrame: ViewStyle = { width: showChart ? leftWidth : windowWidth };
-  if (isPairBesideList) {
-    screensFrame = { marginLeft: leftWidth, width: rightWidth };
-  }
+  const screensFrame: ViewStyle = isPairBesideList
+    ? { marginLeft: leftWidth, width: rightWidth }
+    : { width: windowWidth };
 
   return (
     <YStack flex={1} overflow="hidden">
@@ -286,48 +212,20 @@ export const PerpTabNavigatorLayout: ITabStackNavigatorLayout = ({
         </Animated.View>
       ) : null}
       <Animated.View
-        ref={pushRef}
-        style={[styles.columns, pushStyle]}
-        pointerEvents="box-none"
+        testID="perp-tab-screens"
+        collapsable={false}
+        style={[styles.screens, screensFrame, screensStyle]}
+        pointerEvents={isSimple && (isOnRoot || isClosing) ? 'none' : 'auto'}
       >
-        <Animated.View
-          testID="perp-tab-screens"
-          collapsable={false}
-          style={[styles.screens, screensFrame, screensStyle]}
-          pointerEvents={isSimple && (isOnRoot || isClosing) ? 'none' : 'auto'}
-          accessibilityElementsHidden={showChart && isFullscreen}
+        <YStack
+          flex={1}
+          borderLeftWidth={isPairBesideList ? StyleSheet.hairlineWidth : 0}
+          borderLeftColor="$borderSubdued"
         >
-          <YStack
-            flex={1}
-            borderLeftWidth={isPairBesideList ? StyleSheet.hairlineWidth : 0}
-            borderLeftColor="$borderSubdued"
-          >
-            <InPagePaneContext.Provider
-              value={showChart ? 'primary' : undefined}
-            >
-              <PerpSimplePairContext.Provider value={pairContext}>
-                {children}
-              </PerpSimplePairContext.Provider>
-            </InPagePaneContext.Provider>
-          </YStack>
-        </Animated.View>
-        {mountChart && topDescriptor ? (
-          <YStack
-            width={chartWidth}
-            flexShrink={0}
-            display={showChart ? 'flex' : 'none'}
-            pb={Math.max(tabBarSpace, safeAreaBottom)}
-            borderLeftWidth={isChartWide ? 0 : StyleSheet.hairlineWidth}
-            borderLeftColor="$borderSubdued"
-            onLayout={handleRightLayout}
-          >
-            <PerpChartPage
-              navigation={topDescriptor.navigation}
-              route={topDescriptor.route}
-              width={chartWidth}
-            />
-          </YStack>
-        ) : null}
+          <PerpSimplePairContext.Provider value={pairContext}>
+            {children}
+          </PerpSimplePairContext.Provider>
+        </YStack>
       </Animated.View>
     </YStack>
   );

@@ -29,7 +29,6 @@ import type { ITokenSearchAliases } from '@onekeyhq/shared/src/utils/perpsUtils'
 import { getTokenSubtitle } from '@onekeyhq/shared/src/utils/perpsUtils';
 
 import { useActiveTradeDisplay } from '../../hooks/useActiveTradeDisplay';
-import { perpChartFullscreenStore } from '../../PerpTabLayout/perpTabLayoutState';
 import { PerpTestIDs } from '../../testIDs';
 import {
   type IPerpsMobileLayoutTraceRect,
@@ -83,13 +82,8 @@ function PerpCandleChartButtonMobile() {
   const isBesideChart = useInPagePane() === 'primary';
 
   const onPressCandleChart = useCallback(() => {
-    // iPad landscape: the chart is already beside the form, so the button
-    // widens it to the whole window instead. The chart's back button undoes it.
-    if (isBesideChart) {
-      perpChartFullscreenStore.setFullscreen(true);
-      return;
-    }
-    if (isSplitMainActive) return;
+    // iPad landscape: the page covers the form and the chart beside it.
+    if (isSplitMainActive && !isBesideChart) return;
     navigation.push(EModalPerpRoutes.MobilePerpMarket);
   }, [isBesideChart, isSplitMainActive, navigation]);
 

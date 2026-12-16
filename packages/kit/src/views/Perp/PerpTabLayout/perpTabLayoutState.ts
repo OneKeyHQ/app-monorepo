@@ -2,7 +2,6 @@ import { createContext, useSyncExternalStore } from 'react';
 
 import { getIsInPageTwoColumn, rootNavigationRef } from '@onekeyhq/components';
 import type { IStackNavigationOptions } from '@onekeyhq/components';
-import { createInPageFullscreenStore } from '@onekeyhq/kit/src/components/InPageTwoColumn/createInPageStore';
 import { ERootRoutes, ETabRoutes } from '@onekeyhq/shared/src/routes';
 import type { IModalPerpParamList } from '@onekeyhq/shared/src/routes/perp';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
@@ -19,10 +18,6 @@ const PAIR_ROUTES = new Set<string>([
 export function findPerpPairRoute<T extends { name: string }>(routes: T[]) {
   return routes.findLast(({ name }) => PAIR_ROUTES.has(name));
 }
-
-// Kept apart from the layout component so the form's chart button can toggle
-// it without importing the layout (which imports the chart page).
-export const perpChartFullscreenStore = createInPageFullscreenStore();
 
 // The coin of the pair beside the simple mode's list, highlighted there.
 export const PerpSelectedPairContext = createContext<string | undefined>(

@@ -21,7 +21,6 @@ import {
   Button,
   GlassButtonCapsule,
   Icon,
-  NavBackButton,
   Page,
   ScrollView,
   SizableText,
@@ -70,7 +69,6 @@ import { usePerpMarketTabList } from '../hooks/usePerpMarketTabList';
 import { usePrewarmPerpsTokenSelectorImages } from '../hooks/usePrewarmPerpsTokenSelectorImages';
 import { PerpsAccountSelectorProviderMirror } from '../PerpsAccountSelectorProviderMirror';
 import { PerpsProviderMirror } from '../PerpsProviderMirror';
-import { perpChartFullscreenStore } from '../PerpTabLayout/perpTabLayoutState';
 import {
   type IPerpsMobileLayoutTraceRect,
   getPerpsMobileLayoutTraceRect,
@@ -516,10 +514,7 @@ function MobilePerpMarket({
   const isSplitDetailActive = useIsSplitDetailActive();
   // The iPad landscape chart column beside the Perps form.
   const isChartPane = useInPagePane() === 'secondary';
-  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
-  // The column's own width, not the store: it stays wide until it has slid
-  // back beside the form, so the title does not move ahead of the rest.
-  const isChartPaneWide = isChartPane && columnWidth === windowWidth;
+  const { height: windowHeight } = useWindowDimensions();
   const { top: safeAreaTop, bottom: safeAreaBottom } = useSafeAreaInsets();
   const isTitleInLeftItem = isFoldableIPhone();
   const usesInPageHeader = Boolean(inPageHeaderGeometry);
@@ -799,28 +794,12 @@ function MobilePerpMarket({
           justifyContent="space-between"
           bg="$bgApp"
         >
-          <XStack alignItems="center" gap="$3">
-            {isChartPaneWide ? (
-              <GlassButtonCapsule circular>
-                <NavBackButton
-                  borderWidth={0}
-                  hitSlop={4}
-                  accessibilityLabel={intl.formatMessage({
-                    id: ETranslations.global_back,
-                  })}
-                  onPress={() => perpChartFullscreenStore.setFullscreen(false)}
-                />
-              </GlassButtonCapsule>
-            ) : null}
-            {renderHeaderTitle()}
-          </XStack>
+          {renderHeaderTitle()}
           {isChartPane ? renderGlassHeaderRight() : renderHeaderRight()}
         </XStack>
       ) : null,
     [
-      intl,
       isChartPane,
-      isChartPaneWide,
       isSplitDetailActive,
       renderGlassHeaderRight,
       renderHeaderTitle,

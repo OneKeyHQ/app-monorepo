@@ -8,6 +8,9 @@ import { MobilePerpMarketRoute } from './MobilePerpMarketRoute';
 import type { IMobilePerpMarketPageProps } from './MobilePerpMarketRoute';
 
 const mockPop = jest.fn();
+const mockPlatformEnv = { isNativeIOS26Plus: true, isNativeIOSPad: false };
+let mockWindow = { width: 402, height: 874 };
+let mockIsSplitDetailActive = false;
 type IDetailModule = { default: ComponentType<IMobilePerpMarketPageProps> };
 let resolveDetail: (module: IDetailModule) => void;
 const mockPendingDetail = new Promise<IDetailModule>((resolve) => {
@@ -23,10 +26,13 @@ jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: () => 'Back' }),
 }));
 jest.mock('react-native', () => ({
-  useWindowDimensions: () => ({ width: 402, height: 874 }),
+  useWindowDimensions: () => mockWindow,
 }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
-  isNativeIOS26Plus: true,
+  __esModule: true,
+  get default() {
+    return mockPlatformEnv;
+  },
 }));
 jest.mock(
   '@onekeyhq/shared/src/modules/DualScreenInfo/isFoldableIPhone',
@@ -54,8 +60,8 @@ jest.mock('@onekeyhq/components', () => {
     ),
     useIsDesktopModeUIInTabPages: () => false,
     useIsOverlayPage: () => false,
-    useIsSplitDetailActive: () => false,
-    useMedia: () => ({ md: true }),
+    useIsSplitDetailActive: () => mockIsSplitDetailActive,
+    useMedia: () => ({ md: mockWindow.width < 768 }),
     useSafeAreaInsets: () => ({ top: 62 }),
   };
 });
@@ -66,9 +72,12 @@ it('keeps the same working back button as the lazy route body loads', async () =
   const back = screen.getByRole('button', { name: 'Back' });
   fireEvent.click(back);
   resolveDetail({
-    default: ({ columnWidth }) => (
+    default: ({ columnWidth, inPageHeaderGeometry }) => (
       <div>
         <div>Market detail</div>
+        <div data-testid="header">
+          {inPageHeaderGeometry?.width ?? 'native'}
+        </div>
         {columnWidth ? <div>{`${columnWidth} wide`}</div> : null}
       </div>
     ),
@@ -84,4 +93,35 @@ it('tells the page how wide its column is', async () => {
   await screen.findByText('600 wide');
   rerender(<MobilePerpMarketRoute columnWidth={1200} />);
   expect(screen.getByText('1200 wide')).toBeTruthy();
+});
+
+// The bar of the navigator stays put while the page slides, over the bar of the
+// page below.
+it('slides with its own header on iPad, in both orientations', async () => {
+  mockPlatformEnv.isNativeIOSPad = true;
+  mockWindow = { width: 1133, height: 744 };
+  const { rerender } = render(<MobilePerpMarketRoute />);
+  expect((await screen.findByTestId('header')).textContent).toBe('1133');
+  expect(screen.getByRole('button', { name: 'Back' })).toBeTruthy();
+  mockWindow = { width: 744, height: 1133 };
+  rerender(<MobilePerpMarketRoute />);
+  expect(screen.getByTestId('header').textContent).toBe('744');
+});
+
+it('has no back button as the column beside the iPad form', async () => {
+  mockPlatformEnv.isNativeIOSPad = true;
+  mockIsSplitDetailActive = true;
+  render(<MobilePerpMarketRoute columnWidth={600} />);
+  expect((await screen.findByTestId('header')).textContent).toBe('native');
+  expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
+});
+
+it('keeps the portrait header of a phone under a sideways chart', async () => {
+  mockPlatformEnv.isNativeIOSPad = false;
+  mockIsSplitDetailActive = false;
+  mockWindow = { width: 402, height: 874 };
+  const { rerender } = render(<MobilePerpMarketRoute />);
+  mockWindow = { width: 874, height: 402 };
+  rerender(<MobilePerpMarketRoute />);
+  expect((await screen.findByTestId('header')).textContent).toBe('402');
 });

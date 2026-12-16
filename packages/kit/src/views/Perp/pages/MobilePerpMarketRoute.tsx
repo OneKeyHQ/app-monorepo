@@ -46,30 +46,29 @@ export function MobilePerpMarketRoute({
   const isTitleInLeftItem = isFoldableIPhone();
   const isInPageHeaderTarget =
     platformEnv.isNativeIOS26Plus &&
-    !platformEnv.isNativeIOSPad &&
     !isTitleInLeftItem &&
     !isOverlayPage &&
     !isSplitDetailActive;
-  const portraitHeaderGeometryRef = useRef<{
+  const headerGeometryRef = useRef<{
     width: number;
     top: number;
   } | null>(null);
   // Match Market detail: keep the header in the page during interactive pop,
-  // and retain portrait geometry while a fullscreen chart owns orientation.
+  // and retain portrait geometry while a fullscreen chart owns orientation. An
+  // iPad shows the page itself in both orientations.
   if (
     isInPageHeaderTarget &&
     isFocused &&
-    media.md &&
-    windowWidth <= windowHeight &&
+    (platformEnv.isNativeIOSPad || (media.md && windowWidth <= windowHeight)) &&
     safeAreaTop > 0
   ) {
-    portraitHeaderGeometryRef.current = {
+    headerGeometryRef.current = {
       width: windowWidth,
       top: safeAreaTop,
     };
   }
   const inPageHeaderGeometry = isInPageHeaderTarget
-    ? portraitHeaderGeometryRef.current
+    ? headerGeometryRef.current
     : null;
 
   return (

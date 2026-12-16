@@ -26588,6 +26588,8 @@
     "packages/kit/src/views/Onboardingv2/utils/enterWalletAfterOnboarding.ts": 9871,
     "packages/kit/src/views/Permission/PromptWebDeviceAccessPage.tsx": 4075,
     "packages/kit/src/views/Permission/testIDs.ts": 17186,
+    "packages/kit/src/views/Perp/PerpTabLayout/PerpProColumns.ios.tsx": 8452,
+    "packages/kit/src/views/Perp/PerpTabLayout/PerpProColumns.tsx": 14803,
     "packages/kit/src/views/Perp/PerpTabLayout/PerpTabNavigatorLayout.tsx": 1189,
     "packages/kit/src/views/Perp/PerpTabLayout/perpTabLayoutState.ts": 1102,
     "packages/kit/src/views/Perp/PerpsAccountSelectorProviderMirror.tsx": 17229,

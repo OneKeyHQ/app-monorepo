@@ -17,6 +17,7 @@ import {
 import { RootTabLoadingFallback } from '../../../routes/Tab/RootTabLoadingFallback';
 import { usePerpsSavedTradingUiMode } from '../hooks/usePerpsTradingUiMode';
 import { MobilePerpMarketRoute } from '../pages/MobilePerpMarketRoute';
+import { PerpProColumns } from '../PerpTabLayout/PerpProColumns';
 import { getPerpPairScreenOptions } from '../PerpTabLayout/perpTabLayoutState';
 import {
   getLoadedPerpsDepositSelectTokenModal,
@@ -51,7 +52,7 @@ export const PagePerp = LazyLoadRootTabPage(
 function PadPerpScreen() {
   return usePerpsSavedTradingUiMode() === 'simple'
     ? null
-    : createElement(PagePerp);
+    : createElement(PerpProColumns, null, createElement(PagePerp));
 }
 const homeScreenOptions: IStackNavigationOptions | undefined =
   platformEnv.isNativeIOSPad

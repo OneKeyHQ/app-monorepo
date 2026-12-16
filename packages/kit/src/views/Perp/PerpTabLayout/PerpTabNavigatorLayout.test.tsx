@@ -19,7 +19,6 @@ import { PerpTabNavigatorLayout } from './PerpTabNavigatorLayout';
 
 let mockIsTwoColumn = true;
 let mockIsTabFocused = true;
-let mockIsChartWide = false;
 let mockMode: 'simple' | 'pro' | undefined = 'pro';
 let mockSlide:
   | { pageKey?: string; columnWidth: number; content?: unknown }
@@ -27,9 +26,6 @@ let mockSlide:
 let mockIsClosing = false;
 let mockRootState: object | undefined;
 
-jest.mock('@onekeyfe/react-native-native-overlay', () => ({
-  OverlayPageOwnerScope: ({ children }: { children?: ReactNode }) => children,
-}));
 jest.mock('@react-navigation/native', () => {
   const React = jest.requireActual<typeof import('react')>('react');
   return {
@@ -48,16 +44,8 @@ jest.mock('@onekeyhq/components', () => {
   const React = jest.requireActual<typeof import('react')>('react');
   return {
     InPagePaneContext: React.createContext(undefined),
-    YStack: ({
-      children,
-      display,
-    }: {
-      children?: ReactNode;
-      display?: string;
-    }) => <div data-display={display}>{children}</div>,
+    YStack: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
     useIsInPageTwoColumn: () => mockIsTwoColumn,
-    useSafeAreaInsets: () => ({ bottom: 0 }),
-    useScrollContentTabBarOffset: () => 0,
     rootNavigationRef: {
       current: {
         getRootState: () => mockRootState,
@@ -89,9 +77,6 @@ jest.mock('react-native-reanimated', () => ({
   },
   useSharedValue: (value: unknown) => ({ value }),
 }));
-jest.mock('../../../components/InPageTwoColumn/useColumnPush', () => ({
-  useColumnPush: () => ({ isRightWide: mockIsChartWide }),
-}));
 jest.mock('../../../components/InPageTwoColumn/useScreensSlide', () => ({
   useScreensSlide: (props: typeof mockSlide) => {
     mockSlide = props;
@@ -116,9 +101,6 @@ jest.mock('../router', () => {
     ),
   };
 });
-jest.mock('../pages/MobilePerpMarketRoute', () => ({
-  MobilePerpMarketRoute: () => <div data-testid="chart" />,
-}));
 
 const mockNavigation = {
   dispatch: jest.fn(),
@@ -126,98 +108,15 @@ const mockNavigation = {
   setParams: jest.fn(),
 };
 
-function renderLayout(pushedName?: string) {
-  const routes = [{ key: 'root', name: ETabRoutes.Perp as string }];
-  if (pushedName) routes.push({ key: 'pushed', name: pushedName });
-  render(
-    <PerpTabNavigatorLayout
-      state={{ index: routes.length - 1, routes } as never}
-      descriptors={
-        Object.fromEntries(
-          routes.map((route) => [
-            route.key,
-            { navigation: mockNavigation, route },
-          ]),
-        ) as never
-      }
-    >
-      <div>trade form</div>
-    </PerpTabNavigatorLayout>,
-  );
-  const chart = screen.queryByTestId('chart');
-  return {
-    isMounted: Boolean(chart),
-    isShown: chart?.closest('[data-display="flex"]') !== null && Boolean(chart),
-  };
-}
-
 beforeEach(() => {
   mockIsTwoColumn = true;
   mockIsTabFocused = true;
-  mockIsChartWide = false;
   mockMode = 'pro';
   mockSlide = undefined;
   mockIsClosing = false;
   mockRootState = undefined;
   mockNavigation.dispatch.mockClear();
   mockNavigation.setParams.mockClear();
-});
-
-describe('the chart column', () => {
-  it('does not mount the chart before the tab is first opened', () => {
-    mockIsTabFocused = false;
-    expect(renderLayout()).toEqual({ isMounted: false, isShown: false });
-  });
-
-  it('shows the chart beside the trade form', () => {
-    expect(renderLayout()).toEqual({ isMounted: true, isShown: true });
-  });
-
-  it.each(['simple' as const, undefined])(
-    'is not mounted in %s mode',
-    (mode) => {
-      mockMode = mode;
-      expect(renderLayout()).toEqual({ isMounted: false, isShown: false });
-    },
-  );
-
-  it('keeps the chart mounted but hidden over other pages', () => {
-    expect(renderLayout(EModalPerpRoutes.MobilePortfolioPage)).toEqual({
-      isMounted: true,
-      isShown: false,
-    });
-  });
-
-  it('is a single column outside the two-column window', () => {
-    mockIsTwoColumn = false;
-    expect(renderLayout()).toEqual({ isMounted: false, isShown: false });
-  });
-});
-
-describe('the tab bar', () => {
-  it('stays under the Perps home and its chart', () => {
-    renderLayout();
-    expect(isTabBarHiddenByRequest()).toBe(false);
-  });
-
-  it('is hidden while the chart has the window', () => {
-    mockIsChartWide = true;
-    renderLayout();
-    expect(isTabBarHiddenByRequest()).toBe(true);
-  });
-
-  it('is left alone when a wide chart waits behind another page', () => {
-    mockIsChartWide = true;
-    renderLayout(EModalPerpRoutes.MobilePortfolioPage);
-    expect(isTabBarHiddenByRequest()).toBe(false);
-  });
-
-  it('is left alone while another tab is focused', () => {
-    mockIsTabFocused = false;
-    mockIsChartWide = true;
-    renderLayout(EModalPerpRoutes.MobilePerpSimpleOrder);
-    expect(isTabBarHiddenByRequest()).toBe(false);
-  });
 });
 
 const HOME = { key: 'home', name: ETabRoutes.Perp };
