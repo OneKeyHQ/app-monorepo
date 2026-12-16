@@ -432,6 +432,13 @@ function PerpLiquidationMapSettingsSection({
   disabled,
 }: ITradingViewChartSettingsExtraSectionProps) {
   const copy = useSettingsCopy();
+  // The dialog keeps the sections it opened with. Should the developer
+  // setting go off while it is open, e.g. from the page under a floating
+  // window, the section locks, checks no key, and confirm and reset leave
+  // the saved map settings alone.
+  const [devSettings] = useDevSettingsPersistAtom();
+  const isOffered = getDevSettingsPerpsLiquidationMapEnabled(devSettings);
+  const isDisabled = disabled || !isOffered;
   const [
     {
       liquidationMapPublishableKey,
@@ -475,7 +482,12 @@ function PerpLiquidationMapSettingsSection({
   }>();
   // Tells whether the key works on this site before the dialog confirms.
   useEffect(() => {
-    if (!isSelected || !isLiveDataSupported || !isDraftKeyUsable) {
+    if (
+      !isOffered ||
+      !isSelected ||
+      !isLiveDataSupported ||
+      !isDraftKeyUsable
+    ) {
       return undefined;
     }
     let isCurrent = true;
@@ -501,7 +513,7 @@ function PerpLiquidationMapSettingsSection({
       isCurrent = false;
       clearTimeout(timer);
     };
-  }, [draftKey, isDraftKeyUsable, isLiveDataSupported, isSelected]);
+  }, [draftKey, isDraftKeyUsable, isLiveDataSupported, isOffered, isSelected]);
   const save = useCallback(
     (next: IDraft) => {
       const key = normalizePerpLiquidationMapKey(next.key);
@@ -528,11 +540,12 @@ function PerpLiquidationMapSettingsSection({
     ref,
     () => ({
       confirm: () => {
-        if (draft !== savedDraft) {
+        if (isOffered && draft !== savedDraft) {
           save(draft);
         }
       },
       reset: () => {
+        if (!isOffered) return;
         // The key is not a display setting: a reset keeps the saved one.
         const next: IDraft = {
           isOn: false,
@@ -543,14 +556,14 @@ function PerpLiquidationMapSettingsSection({
         save(next);
       },
     }),
-    [draft, save, savedDraft],
+    [draft, isOffered, save, savedDraft],
   );
 
   if (!isSelected) return null;
   const isRibbon = settings.layout === 'ribbons';
   const testID = PerpTestIDs.LiquidationMapSettings;
   // The settings only matter while the map shows.
-  const isLocked = disabled || !draft.isOn;
+  const isLocked = isDisabled || !draft.isOn;
   const keyStatus = getKeyStatus({ checked: checkedKey, draftKey });
   return (
     <YStack testID={`${testID}-section`}>
@@ -559,7 +572,7 @@ function PerpLiquidationMapSettingsSection({
           testID={`${testID}-enabled`}
           label={copy.title}
           value={draft.isOn}
-          disabled={disabled}
+          disabled={isDisabled}
           onChange={handleEnabledChange}
         />
       </SettingsGroup>
@@ -577,7 +590,7 @@ function PerpLiquidationMapSettingsSection({
               size="small"
               value={draft.key}
               placeholder={KEY_COPY.placeholder}
-              disabled={disabled}
+              disabled={isDisabled}
               error={keyStatus?.tone === 'critical'}
               secureTextEntry
               allowSecureTextEye

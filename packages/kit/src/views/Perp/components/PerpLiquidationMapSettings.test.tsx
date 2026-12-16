@@ -73,12 +73,14 @@ jest.mock('@onekeyhq/components', () => {
   return {
     ESwitchSize: { small: 'small', large: 'large' },
     Input: ({
+      disabled,
       error,
       onChangeText,
       secureTextEntry,
       testID,
       value,
     }: {
+      disabled?: boolean;
       error?: boolean;
       onChangeText: (value: string) => void;
       secureTextEntry?: boolean;
@@ -88,6 +90,7 @@ jest.mock('@onekeyhq/components', () => {
       <input
         aria-invalid={error}
         data-testid={testID}
+        disabled={disabled}
         onChange={(event) => onChangeText(event.target.value)}
         type={secureTextEntry ? 'password' : 'text'}
         value={value}
@@ -780,6 +783,47 @@ describe('usePerpLiquidationMapSettingsSections', () => {
         void ref.current?.confirm();
       });
       expect(mockSettings.liquidationMapPublishableKey).toBe(OTHER_KEY);
+    });
+
+    // The dialog keeps the sections it opened with, so the developer setting
+    // can go off under it, e.g. from the page under a floating window.
+    it('locks the open section once its developer setting goes off', async () => {
+      mockSettings = {
+        showLiquidationMap: true,
+        liquidationMapSettings: { layout: 'rail' },
+        liquidationMapPublishableKey: KEY,
+      };
+      const { ref, show } = renderSection();
+      await finishKeyCheck();
+      mockCheckKey.mockClear();
+      fireEvent.click(screen.getByTestId(`${SETTINGS}-layout-dock`));
+      typeKey(OTHER_KEY);
+
+      mockIsMapDevSettingOn = false;
+      show(true);
+      for (const testID of [
+        ENABLED,
+        `${SETTINGS}-layout-rail`,
+        `${SETTINGS}-what-if`,
+      ]) {
+        expect({ testID, disabled: isDisabled(testID) }).toEqual({
+          testID,
+          disabled: true,
+        });
+      }
+      expect(getKeyField().disabled).toBe(true);
+      // The key typed before goes unchecked.
+      await finishKeyCheck();
+      expect(mockCheckKey).not.toHaveBeenCalled();
+
+      // Confirm and reset leave the saved map settings alone.
+      act(() => {
+        void ref.current?.confirm();
+      });
+      act(() => {
+        void ref.current?.reset();
+      });
+      expect(mockSetSettings).not.toHaveBeenCalled();
     });
   });
 });
