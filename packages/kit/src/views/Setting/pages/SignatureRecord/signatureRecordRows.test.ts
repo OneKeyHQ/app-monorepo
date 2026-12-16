@@ -507,10 +507,14 @@ describe('buildSignedMessageRows', () => {
     expect(body.body).toHaveLength(4096);
   });
 
-  it.each([EMessageTypesEth.PERSONAL_SIGN, undefined])(
+  it.each([
+    [{ method: EMessageTypesEth.PERSONAL_SIGN }, 'evm'],
+    [{ method: '' }, 'evm'],
+    [undefined, 'sol'],
+  ] as const)(
     'keeps ordinary JSON previews free of typed-data badges (%s)',
-    (method) => {
-      const signingContext = method ? { method } : undefined;
+    (signingContext, impl) => {
+      const previewNetwork = { impl } as ISignedMessage['network'];
       const short = '{"primaryType":"Permit","amount":42}';
       const long = `{"primaryType":"Permit","text":"${'x'.repeat(5000)}"}`;
       expect(
@@ -519,6 +523,7 @@ describe('buildSignedMessageRows', () => {
             contentType: 'json',
             message: short,
             signingContext,
+            network: previewNetwork,
           }),
         ),
       ).toEqual({ body: '{\n  "primaryType": "Permit",\n  "amount": 42\n}' });
@@ -528,9 +533,26 @@ describe('buildSignedMessageRows', () => {
             contentType: 'json',
             message: long,
             signingContext,
+            network: previewNetwork,
           }),
         ),
       ).toEqual({ body: long.slice(0, 4096) });
+    },
+  );
+
+  it.each(['', `,"text":"${'x'.repeat(5000)}"`])(
+    'restores the legacy EVM primary type badge without changing the original message %#',
+    (suffix) => {
+      const source = `{"primaryType":"Old","nested":{"primaryType":"Wrong"},"primaryType":"Permit"${suffix}}`;
+      const legacy = message({
+        contentType: 'json',
+        message: source,
+        signingContext: undefined,
+      });
+      expect(getSignedMessagePreview(legacy)).toMatchObject({
+        primaryType: 'Permit',
+      });
+      expect(legacy.message).toBe(source);
     },
   );
 
@@ -579,12 +601,16 @@ describe('buildSignedMessageRows', () => {
     ],
     [`"primaryType":"Old","wide":[${'0,'.repeat(4096)}0]`, undefined],
   ])(
-    'extracts a reliable primary type from oversized EVM JSON %#',
+    'extracts a reliable primary type from oversized legacy EVM JSON %#',
     (tail, expected) => {
       const source = `{"text":"${'x'.repeat(5000)}",${tail}}`;
       expect(
         getSignedMessagePreview(
-          message({ contentType: 'json', message: source }),
+          message({
+            contentType: 'json',
+            message: source,
+            signingContext: undefined,
+          }),
         ).primaryType,
       ).toBe(expected);
       expect(parseTree).not.toHaveBeenCalled();

@@ -102,6 +102,7 @@ import {
   EOnChainHistoryTxType,
   type IAccountHistoryTx,
 } from '@onekeyhq/shared/types/history';
+import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 import type { IPrimeInfiniBeforeBroadcastAction } from '@onekeyhq/shared/types/prime/primeTypes';
 import type { ESendPreCheckTimingEnum } from '@onekeyhq/shared/types/send';
 import { EReasonForNeedPassword } from '@onekeyhq/shared/types/setting';
@@ -288,6 +289,19 @@ const assertAccountCanSign = (accountId: string) => {
     );
   }
 };
+
+function normalizeTypedDataHistoryNumbers(source: string): string {
+  // Match whole strings first so quoted numbers and escaped text stay intact.
+  return source.replace(
+    /"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g,
+    (token) => {
+      if (token.startsWith('"')) return token;
+      const value = Number(token);
+      if (!Number.isFinite(value)) return token;
+      return Object.is(value, -0) ? '-0' : String(value);
+    },
+  );
+}
 
 type ISolanaSendDiagnosticState = {
   context?: IUnsignedTxPro['solanaTxDiagnostic'];
@@ -4126,7 +4140,8 @@ class ServiceSend extends ServiceBase {
   @backgroundMethod()
   @toastIfError()
   async signMessage(params: ISendSignMessageParams) {
-    return this.signMessageInternal(params);
+    const { signature } = await this.signMessageInternal(params);
+    return signature;
   }
 
   @backgroundMethod()
@@ -4135,25 +4150,24 @@ class ServiceSend extends ServiceBase {
     params: ISendSignMessageParams & { unsignedMessage: IUnsignedMessage },
   ) {
     const { unsignedMessage, networkId } = params;
-    // Validation in the signer can rewrite the request. Keep the same original
-    // text in history whether the caller shares this JS heap or uses the bridge.
+    // Snapshot the request before cleanup, including when main and bg share a heap.
     const original: unknown = unsignedMessage.message;
     const message =
       typeof original === 'string' ? original : JSON.stringify(original);
-    const signingContext: ISignedMessageContext = {
-      method: unsignedMessage.type,
-    };
-    const signature = await this.signMessageInternal(
+    const { signature, signedPayload } = await this.signMessageInternal(
       {
         ...params,
-        // Object-form typed data also has its message property replaced by cleanup.
         unsignedMessage: {
           ...unsignedMessage,
           message: clone(unsignedMessage.message),
         },
       },
-      networkUtils.isEvmNetwork({ networkId }) ? signingContext : undefined,
+      networkUtils.isEvmNetwork({ networkId }) ? message : undefined,
     );
+    const signingContext: ISignedMessageContext = {
+      method: unsignedMessage.type,
+      ...(signedPayload !== undefined && { signedPayload }),
+    };
     return { signature, history: { message, signingContext } };
   }
 
@@ -4164,7 +4178,7 @@ class ServiceSend extends ServiceBase {
       accountId,
       useNonBlockingKdf,
     }: ISendSignMessageParams,
-    signingContext?: ISignedMessageContext,
+    originalMessage?: string,
   ) {
     assertAccountCanSign(accountId);
     if (
@@ -4202,7 +4216,8 @@ class ServiceSend extends ServiceBase {
         reason: EReasonForNeedPassword.CreateTransaction,
         kdfParams,
       });
-    const signedMessage =
+    const effectiveMessage = validUnsignedMessage.message;
+    const signature =
       await this.backgroundApi.serviceHardwareUI.withHardwareProcessing(
         async () => {
           const [_signedMessage] = await vault.keyring.signMessage({
@@ -4210,11 +4225,6 @@ class ServiceSend extends ServiceBase {
             password,
             deviceParams,
             ...kdfParams,
-            ...(signingContext && {
-              onSpaceSwapMessageSigned: (message: string) => {
-                signingContext.spaceSwapSignedMessage = message;
-              },
-            }),
           });
           return _signedMessage;
         },
@@ -4226,7 +4236,30 @@ class ServiceSend extends ServiceBase {
         },
       );
 
-    return signedMessage;
+    if (originalMessage === undefined || typeof effectiveMessage !== 'string') {
+      return { signature, signedPayload: undefined };
+    }
+
+    let historyPayload = effectiveMessage;
+    if (
+      effectiveMessage === originalMessage &&
+      (validUnsignedMessage.type === EMessageTypesEth.TYPED_DATA_V3 ||
+        validUnsignedMessage.type === EMessageTypesEth.TYPED_DATA_V4) &&
+      !accountUtils.isQrAccount({ accountId }) &&
+      !accountUtils.isExternalAccount({ accountId })
+    ) {
+      const KeystoneKeyring = vault.keyringMap.hwKeystone;
+      // Software, OneKey, Ledger and Trezor parse this JSON even when cleanup
+      // falls back to the original text. Keystone signs the JSON bytes.
+      if (!KeystoneKeyring || !(vault.keyring instanceof KeystoneKeyring)) {
+        historyPayload = normalizeTypedDataHistoryNumbers(effectiveMessage);
+      }
+    }
+    return {
+      signature,
+      signedPayload:
+        historyPayload !== originalMessage ? historyPayload : undefined,
+    };
   }
 
   @backgroundMethod()

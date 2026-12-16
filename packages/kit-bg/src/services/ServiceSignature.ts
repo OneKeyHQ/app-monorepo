@@ -6,6 +6,7 @@ import {
 } from '@onekeyhq/shared/src/background/backgroundDecorators';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import type { ISignedMessageDecodeFailure } from '@onekeyhq/shared/src/logger/scopes/signatureRecord/scenes/normal';
 import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
 import type { IDappSourceInfo } from '@onekeyhq/shared/types';
 import type {
@@ -36,7 +37,12 @@ type ISignMessageHistoryParams = Pick<
   sourceInfo?: IDappSourceInfo;
 };
 
-const SIGNED_MESSAGE_CONTEXT_VERSION = 1;
+const SIGNED_MESSAGE_CONTEXT_VERSION = 2;
+
+function signedMessageContextFallback(reason: ISignedMessageDecodeFailure) {
+  defaultLogger.signatureRecord.normal.failToDecodeSignedMessageContext(reason);
+  return { contentType: 'text' } as const;
+}
 
 function readSignedMessageContentType(
   contentType: string,
@@ -44,31 +50,40 @@ function readSignedMessageContentType(
   if (contentType === 'json' || contentType === 'text') {
     return { contentType };
   }
+  let value: unknown;
   try {
-    const value: unknown = JSON.parse(contentType);
-    if (Array.isArray(value)) {
-      const [version, type, method, spaceSwapSignedMessage] =
-        value as unknown[];
-      if (
-        version === SIGNED_MESSAGE_CONTEXT_VERSION &&
-        (type === 'json' || type === 'text') &&
-        typeof method === 'string'
-      ) {
-        return {
-          contentType: type,
-          signingContext: {
-            method,
-            ...(typeof spaceSwapSignedMessage === 'string' && {
-              spaceSwapSignedMessage,
-            }),
-          },
-        };
-      }
-    }
+    value = JSON.parse(contentType);
   } catch {
-    // Unrecognized records can still show and copy the original message.
+    return signedMessageContextFallback('invalid_json');
   }
-  return { contentType: 'text' };
+  if (!Array.isArray(value) || typeof value[0] !== 'number') {
+    return signedMessageContextFallback('invalid_structure');
+  }
+  // V1's optional fourth slot stored the effective SpaceSwap payload.
+  const [version, type, method, signedPayload] = value as unknown[];
+  if (version !== 1 && version !== SIGNED_MESSAGE_CONTEXT_VERSION) {
+    return signedMessageContextFallback('unsupported_version');
+  }
+  if (value.length < 3 || value.length > 4) {
+    return signedMessageContextFallback('invalid_structure');
+  }
+  if (
+    (type !== 'json' && type !== 'text') ||
+    typeof method !== 'string' ||
+    !method ||
+    (signedPayload !== undefined &&
+      signedPayload !== null &&
+      typeof signedPayload !== 'string')
+  ) {
+    return signedMessageContextFallback('invalid_field_type');
+  }
+  return {
+    contentType: type,
+    signingContext: {
+      method,
+      ...(typeof signedPayload === 'string' && { signedPayload }),
+    },
+  };
 }
 
 @backgroundClass()
@@ -93,7 +108,7 @@ class ServiceSignature extends ServiceBase {
               SIGNED_MESSAGE_CONTEXT_VERSION,
               record.contentType,
               signingContext.method,
-              signingContext.spaceSwapSignedMessage,
+              signingContext.signedPayload,
             ])
           : record.contentType,
       });

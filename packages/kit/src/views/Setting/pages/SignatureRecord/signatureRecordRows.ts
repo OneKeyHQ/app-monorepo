@@ -4,6 +4,7 @@ import {
   truncateNativeListText,
 } from '@onekeyhq/kit/src/utils/nativeListSnapshot';
 import { formatHistoryNumber } from '@onekeyhq/kit/src/utils/nativeListText';
+import { IMPL_EVM } from '@onekeyhq/shared/src/engine/engineConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
@@ -582,9 +583,11 @@ export function getSignedMessagePreview(item: ISignedMessage): {
   const body = truncateNativeListText(item.message);
   if (item.contentType !== 'json') return { body };
 
-  const isTypedData = isEvmTypedDataRecord(item);
+  const showPrimaryType =
+    isEvmTypedDataRecord(item) ||
+    (item.network?.impl === IMPL_EVM && item.signingContext === undefined);
   if (item.message.length > MAX_NATIVE_LIST_TEXT_LENGTH) {
-    const primaryType = isTypedData
+    const primaryType = showPrimaryType
       ? scanSignedJsonPrimaryType(item.message)
       : undefined;
     return primaryType ? { body, primaryType } : { body };
@@ -594,7 +597,7 @@ export function getSignedMessagePreview(item: ISignedMessage): {
     item.message,
     MAX_NATIVE_LIST_TEXT_LENGTH,
   );
-  return isTypedData && preview ? preview : { body: preview?.body ?? body };
+  return showPrimaryType && preview ? preview : { body: preview?.body ?? body };
 }
 
 export function getSignedMessageKey(item: ISignedMessage) {

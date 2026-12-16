@@ -117,6 +117,7 @@ describe('buildSignTextDetail', () => {
     const detail = buildSignTextDetail(
       message({
         contentType: 'json',
+        signingContext: { method: EMessageTypesEth.PERSONAL_SIGN },
         message: JSON.stringify({
           primaryType: 'X',
           types: 'internal',
@@ -158,13 +159,6 @@ describe('buildSignTextDetail', () => {
       { Permit: permitFields },
       JSON.stringify({ value: UINT160_MAX }),
       { value: ['number', UINT160_MAX] },
-    ],
-    [
-      'missing declaration',
-      'Permit',
-      {},
-      JSON.stringify({ value: UINT256_MAX }),
-      { value: ['number', UINT256_MAX] },
     ],
     [
       'mismatched declaration',
@@ -228,7 +222,11 @@ describe('buildSignTextDetail', () => {
     const source =
       '  {\r\n\t"amounts": [9007199254740993,-9007199254740993,0.1234567890123456789,1e400,-0,"1e400"]\r\n}\n';
     const detail = buildSignTextDetail(
-      message({ contentType: 'json', message: source }),
+      message({
+        contentType: 'json',
+        message: source,
+        signingContext: { method: EMessageTypesEth.PERSONAL_SIGN },
+      }),
     );
     if (detail.kind !== 'json') throw new OneKeyLocalError('expected json');
     expect(detail.raw).toBe(source);
@@ -256,7 +254,11 @@ describe('buildSignTextDetail', () => {
   it('keeps repeated keys in Raw Data and shows the last value in Overview', () => {
     const source = '{"id":0,"id":9007199254740993}';
     const detail = buildSignTextDetail(
-      message({ contentType: 'json', message: source }),
+      message({
+        contentType: 'json',
+        message: source,
+        signingContext: { method: EMessageTypesEth.PERSONAL_SIGN },
+      }),
     );
     if (detail.kind !== 'json') throw new OneKeyLocalError('expected json');
     expect(detail.raw).toBe(source);
@@ -391,6 +393,141 @@ it.each([
   `{"text":"${'a'.repeat(65_525)}"}`,
 ])('keeps structured display at the detail budget boundary %#', (source) => {
   expect(
-    buildSignTextDetail(message({ contentType: 'json', message: source })),
+    buildSignTextDetail(
+      message({
+        contentType: 'json',
+        message: source,
+        signingContext: { method: EMessageTypesEth.PERSONAL_SIGN },
+      }),
+    ),
   ).toMatchObject({ kind: 'json', raw: source });
+});
+
+it.each([EMessageTypesEth.TYPED_DATA_V3, EMessageTypesEth.TYPED_DATA_V4])(
+  'uses the effective numeric literals for %s and retains the original request',
+  (method) => {
+    const types = {
+      Claim: declaration([
+        ['amount', 'uint256'],
+        ['exact', 'uint256'],
+      ]),
+    };
+    const prefix = `{"types":${JSON.stringify(types)},"primaryType":"Claim","message":`;
+    const raw = ` ${prefix}{"amount":1.00000000000000001,"exact":"9007199254740993","other":12}}\n`;
+    const signedPayload = `${prefix}{"amount":1,"exact":"9007199254740993"}}`;
+    const item = message({
+      contentType: 'json',
+      message: raw,
+      signingContext: { method, signedPayload },
+    });
+    expect(buildSignTextDetail(item)).toMatchObject({
+      kind: 'json',
+      raw,
+      overview: [
+        {
+          key: 'message',
+          children: [
+            { key: 'amount', value: '1', kind: 'number' },
+            { key: 'exact', value: '9007199254740993', kind: 'number' },
+          ],
+        },
+      ],
+    });
+    jest.mocked(parseTree).mockClear();
+    expect(
+      buildSignTextDetail({
+        ...item,
+        signingContext: {
+          method,
+          signedPayload: JSON.stringify({ data: 'x'.repeat(65_536) }),
+        },
+      }),
+    ).toEqual({ kind: 'text', text: raw });
+    expect(parseTree).not.toHaveBeenCalled();
+  },
+);
+
+it.each([undefined, {}])(
+  'projects domain-only typed data with message %j',
+  (body) => {
+    const raw = JSON.stringify({
+      primaryType: 'EIP712Domain',
+      types: { EIP712Domain: declaration([['name', 'string']]) },
+      domain: { name: 'Example' },
+      message: body,
+    });
+    expect(
+      buildSignTextDetail(message({ contentType: 'json', message: raw })),
+    ).toEqual({
+      kind: 'json',
+      primaryType: 'EIP712Domain',
+      raw,
+      overview: [
+        {
+          key: 'domain',
+          type: 'group',
+          children: [
+            { key: 'name', type: 'value', value: 'Example', kind: 'text' },
+          ],
+        },
+      ],
+    });
+  },
+);
+
+it.each(['Permit', 'EIP712Domain'])(
+  'falls back to original text for missing %s declarations',
+  (primaryType) => {
+    const raw = JSON.stringify({
+      primaryType,
+      types: {},
+      domain: {
+        verifyingContract: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      },
+      message: { value: UINT256_MAX },
+    });
+    expect(
+      buildSignTextDetail(message({ contentType: 'json', message: raw })),
+    ).toEqual({ kind: 'text', text: raw });
+  },
+);
+
+it('uses the declared scalar type for hex values in nested fields and arrays', () => {
+  const hex = '0x1234567890abcdef1234567890abcdef12345678';
+  const scalarTypes = [
+    'address',
+    'uint160',
+    'uint256',
+    'int256',
+    'bytes20',
+    'bytes',
+    'string',
+  ];
+  const fields = scalarTypes.map((type): [string, string] => [type, type]);
+  const raw = JSON.stringify({
+    primaryType: 'Claim',
+    types: {
+      Claim: declaration([['items', 'Item[1][]']]),
+      Item: declaration(fields),
+    },
+    message: {
+      items: [[Object.fromEntries(fields.map(([key]) => [key, hex]))]],
+    },
+  });
+  const detail = buildSignTextDetail(
+    message({ contentType: 'json', message: raw }),
+  );
+  if (detail.kind !== 'json') throw new OneKeyLocalError('expected json');
+  let item = find(detail.overview, 'message');
+  for (const key of ['items', '0', '0']) {
+    item = item?.type === 'group' ? find(item.children, key) : undefined;
+  }
+  expect(item).toMatchObject({
+    type: 'group',
+    children: scalarTypes.map((key) => ({
+      key,
+      value: hex,
+      kind: key === 'address' ? 'address' : 'text',
+    })),
+  });
 });

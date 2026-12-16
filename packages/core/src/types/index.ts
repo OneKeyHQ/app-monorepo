@@ -169,7 +169,6 @@ export type ICoreApiSignTxPayload = ICoreApiSignBasePayload & {
 };
 export type ICoreApiSignMsgPayload = ICoreApiSignBasePayload & {
   unsignedMsg: IUnsignedMessage;
-  onSpaceSwapMessageSigned?: (message: string) => void;
 };
 export type ICoreApiGetPrivateKeysMapHdQuery = {
   account: {

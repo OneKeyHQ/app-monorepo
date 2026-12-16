@@ -69,9 +69,13 @@ const PERMIT_DETAILS_FIELDS = [
   ['nonce', 'uint48'],
 ] as const;
 
-function valueKind(value: string, isNumber: boolean): ISignTextValueKind {
+function valueKind(
+  value: string,
+  isNumber: boolean,
+  allowAddress: boolean,
+): ISignTextValueKind {
   if (!value) return 'empty';
-  if (ADDRESS_PATTERN.test(value)) return 'address';
+  if (allowAddress && ADDRESS_PATTERN.test(value)) return 'address';
   if (isNumber || INTEGER_PATTERN.test(value)) return 'number';
   return 'text';
 }
@@ -287,7 +291,13 @@ function toNode(
     type: 'value',
     key,
     value: text,
-    kind: kind ?? valueKind(text, isNumber),
+    kind:
+      kind ??
+      valueKind(
+        text,
+        isNumber,
+        !context.declarations || declaredType === 'address',
+      ),
     ...undeclared,
   };
 }
@@ -361,41 +371,54 @@ export function isEvmTypedDataRecord(item: ISignedMessage): boolean {
 export function buildSignTextDetail(item: ISignedMessage): ISignTextDetail {
   const raw = item.message;
   const fallback = { kind: 'text', text: raw } as const;
-  if (item.contentType !== 'json') return fallback;
+  if (
+    item.contentType !== 'json' ||
+    (item.network?.impl === IMPL_EVM && !item.signingContext?.method)
+  ) {
+    return fallback;
+  }
   try {
-    if (!scanSignedJson(raw, DETAIL_SCAN_LIMITS)) return fallback;
-    const isTypedData = isEvmTypedDataRecord(item);
-    const source = isTypedData
-      ? (item.signingContext?.spaceSwapSignedMessage ?? raw)
-      : raw;
-    if (source !== raw && !scanSignedJson(source, DETAIL_SCAN_LIMITS)) {
-      return fallback;
-    }
+    const source = item.signingContext?.signedPayload ?? raw;
+    if (!scanSignedJson(source, DETAIL_SCAN_LIMITS)) return fallback;
     const root = parseSignedJson(source);
     if (!root || !isContainer(root)) return fallback;
+    if (!isEvmTypedDataRecord(item)) {
+      return { kind: 'json', overview: toNodes(root, { source }), raw };
+    }
+
     const properties = objectFields(root);
-    const message = properties?.get('message');
     const types = objectFields(properties?.get('types'));
+    const declarations = types && readDeclarations(types);
     const primaryType = stringValue(properties?.get('primaryType'));
-    const declarations =
-      isTypedData && types ? readDeclarations(types) : undefined;
     if (
       !properties ||
-      !message ||
-      message.type !== 'object' ||
       !primaryType ||
       !TYPED_DATA_NAME.test(primaryType) ||
       !declarations?.has(primaryType)
     ) {
-      return { kind: 'json', overview: toNodes(root, { source }), raw };
+      return fallback;
     }
 
+    const domain = properties.get('domain');
+    if (primaryType === 'EIP712Domain') {
+      if (domain?.type !== 'object') return fallback;
+      return {
+        kind: 'json',
+        primaryType,
+        overview: [
+          toNode('domain', domain, { source, declarations }, primaryType),
+        ],
+        raw,
+      };
+    }
+
+    const message = properties.get('message');
+    if (message?.type !== 'object') return fallback;
     const context = {
       source,
       declarations,
       allowances: permitAllowances(primaryType, declarations, message),
     };
-    const domain = properties.get('domain');
     const overview = [
       ...(domain ? [toNode('domain', domain, context, 'EIP712Domain')] : []),
       toNode('message', message, context, primaryType),

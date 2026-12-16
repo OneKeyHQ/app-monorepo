@@ -1,6 +1,7 @@
 import 'fake-indexeddb/auto';
 
 import appGlobals from '@onekeyhq/shared/src/appGlobals';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 import type { ISignedMessageContext } from '@onekeyhq/shared/types/signatureRecord';
 
@@ -47,6 +48,14 @@ describe('signature history storage', () => {
     },
   });
 
+  const decodeLogger = () =>
+    jest
+      .spyOn(
+        defaultLogger.signatureRecord.normal,
+        'failToDecodeSignedMessageContext',
+      )
+      .mockReturnValue([]);
+
   beforeEach(() => {
     jest.replaceProperty(appGlobals, '$backgroundApiProxy', {
       serviceKeylessCloudSync: {
@@ -61,22 +70,37 @@ describe('signature history storage', () => {
     jest.resetAllMocks();
   });
 
+  const messageWithNullProof =
+    ' { "message": { "value": 1.00000000000000001, "exact": "9007199254740993", "proof": null } }\n';
+
   it.each([
     ['legacy', undefined],
     ['personal', { method: EMessageTypesEth.PERSONAL_SIGN }],
     ['typed V3', { method: EMessageTypesEth.TYPED_DATA_V3 }],
     ['typed V4', { method: EMessageTypesEth.TYPED_DATA_V4 }],
     [
-      'corrected V4',
+      'normalized V4',
       {
         method: EMessageTypesEth.TYPED_DATA_V4,
-        spaceSwapSignedMessage: '{"message":{"value":"5"}}',
+        signedPayload: '{"message":{"value":"5"}}',
       },
+    ],
+    [
+      'V4 with numeric normalization after cleanup fallback',
+      {
+        method: EMessageTypesEth.TYPED_DATA_V4,
+        signedPayload: messageWithNullProof.replace('1.00000000000000001', '1'),
+      },
+      messageWithNullProof,
     ],
   ] as const)(
     'restores %s records from IndexedDB and the Realm record mapping',
-    async (_kind, signingContext) => {
-      const message = ' { "message": { "value1": "5", "amount": 12 } }\n';
+    async (
+      _kind,
+      signingContext,
+      message: string = ' { "message": { "value1": "5", "amount": 12 } }\n',
+    ) => {
+      const log = decodeLogger();
       const payload = {
         message,
         signingContext,
@@ -99,6 +123,15 @@ describe('signature history storage', () => {
       expect(records[0].message).toBe(message);
       if (!signingContext) {
         expect(records[0].contentType).toBe('json');
+      } else {
+        expect(JSON.parse(records[0].contentType)).toEqual([
+          2,
+          'json',
+          signingContext.method,
+          'signedPayload' in signingContext
+            ? signingContext.signedPayload
+            : null,
+        ]);
       }
 
       const indexedRecords = await service.getSignedMessages();
@@ -124,6 +157,81 @@ describe('signature history storage', () => {
       };
       expect(bridged.message).toBe(message);
       expect(bridged.signingContext).toEqual(signingContext);
+      expect(log).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ['text', { contentType: 'text' }],
+    ['json', { contentType: 'json' }],
+    [
+      '[1,"text","PERSONAL_SIGN",null]',
+      {
+        contentType: 'text',
+        signingContext: { method: EMessageTypesEth.PERSONAL_SIGN },
+      },
+    ],
+    ...[EMessageTypesEth.PERSONAL_SIGN, EMessageTypesEth.TYPED_DATA_V4].map(
+      (method) => {
+        const signedPayload = '{"message":{"value1":"5","value":"5"}}';
+        return [
+          JSON.stringify([1, 'json', method, signedPayload]),
+          { contentType: 'json', signingContext: { method, signedPayload } },
+        ] as const;
+      },
+    ),
+  ] as const)(
+    'decodes legacy content types and V1 contexts %# without warnings',
+    async (contentType, expected) => {
+      const log = decodeLogger();
+      const message = ' { "message":{"value1":"5"} }\n';
+      await db.addSignedMessage({
+        networkId,
+        address,
+        message,
+        contentType,
+        title: 'example.test',
+      });
+      jest
+        .spyOn(localDb, 'getAllRecords')
+        .mockImplementation(db.getAllRecords.bind(db));
+      const [record] = await service.getSignedMessages();
+      expect(record).toMatchObject({ message, ...expected });
+      expect(log).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ['[2,"json","unclosed', 'invalid_json'],
+    ['[999,"json","TYPED_DATA_V4"]', 'unsupported_version'],
+    ['{"method":"TYPED_DATA_V4"}', 'invalid_structure'],
+    ['[2,"json"]', 'invalid_structure'],
+    ['[2,"json",42]', 'invalid_field_type'],
+    [
+      '[1,"json","TYPED_DATA_V4",{"payload":"untrusted"}]',
+      'invalid_field_type',
+    ],
+  ] as const)(
+    'keeps the original and logs a single redacted decode reason %#',
+    async (contentType, reason) => {
+      const log = decodeLogger();
+      const message =
+        '   {"message":{"payee":"0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}\n';
+      await db.addSignedMessage({
+        networkId,
+        address,
+        message,
+        contentType,
+        title: 'example.test',
+      });
+      jest
+        .spyOn(localDb, 'getAllRecords')
+        .mockImplementation(db.getAllRecords.bind(db));
+
+      const [record] = await service.getSignedMessages();
+      expect(record).toMatchObject({ message, contentType: 'text' });
+      expect(record.signingContext).toBeUndefined();
+      expect(log.mock.calls).toEqual([[reason]]);
     },
   );
 });

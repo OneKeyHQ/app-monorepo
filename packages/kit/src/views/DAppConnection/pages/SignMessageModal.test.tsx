@@ -17,7 +17,7 @@ const mockRequest = {
   accountId: 'hd-1--0',
   unsignedMessage: {
     type: EMessageTypesEth.TYPED_DATA_V4,
-    message: '{"message":{"value1":"1"}}',
+    message: '{"message":{"value":"1","extra":"2"}}',
   },
   $sourceInfo: { id: 'test', origin: 'https://example.test' },
 };
@@ -96,6 +96,8 @@ jest.mock('./DappOpenModalPage', () => ({
   default: ({ children }: PropsWithChildren) => <>{children}</>,
 }));
 
+beforeEach(() => jest.clearAllMocks());
+
 it('resolves the legacy confirmation with the signature and saves the signing context', async () => {
   const {
     accountId,
@@ -107,7 +109,7 @@ it('resolves the legacy confirmation with the signature and saves the signing co
     message: unsignedMessage.message,
     signingContext: {
       method: unsignedMessage.type,
-      spaceSwapSignedMessage: '{"message":{"value1":"1","value":"1"}}',
+      signedPayload: '{"message":{"value":"1"}}',
     },
   };
   mockSign.mockResolvedValue({ signature: '0xsigned', history });
@@ -127,4 +129,18 @@ it('resolves the legacy confirmation with the signature and saves the signing co
     sourceInfo,
     ...history,
   });
+});
+
+it('does not save history or resolve the dApp if typed-data signing fails', async () => {
+  const error = new Error('missing value for field value');
+  mockSign.mockRejectedValueOnce(error);
+  render(<SignMessageModal />);
+  const [confirm] = mockConfirm.mock.calls[0];
+  await act(async () => {
+    await expect(confirm(jest.fn())).rejects.toBe(error);
+  });
+
+  expect(mockSign).toHaveBeenCalledTimes(1);
+  expect(mockResolve).not.toHaveBeenCalled();
+  expect(mockSave).not.toHaveBeenCalled();
 });

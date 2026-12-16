@@ -18,8 +18,8 @@ export type IBaseSignedMessageContentType = 'text' | 'json';
 
 export type ISignedMessageContext = {
   method: string;
-  // Present only when the software signer successfully signed the SpaceSwap correction.
-  spaceSwapSignedMessage?: string;
+  // Effective signing payload when it differs from the original request text.
+  signedPayload?: string;
 };
 
 export type IBaseSignedMessage = {

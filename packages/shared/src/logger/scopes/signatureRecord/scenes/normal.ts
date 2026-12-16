@@ -8,7 +8,18 @@ import type {
 import { BaseScene } from '../../../base/baseScene';
 import { LogToLocal } from '../../../base/decorators';
 
+export type ISignedMessageDecodeFailure =
+  | 'invalid_json'
+  | 'unsupported_version'
+  | 'invalid_structure'
+  | 'invalid_field_type';
+
 export class NormalScene extends BaseScene {
+  @LogToLocal({ level: 'warn' })
+  public failToDecodeSignedMessageContext(reason: ISignedMessageDecodeFailure) {
+    return [reason];
+  }
+
   @LogToLocal({ level: 'error' })
   public failToCreateSignedTransaction({
     params,
