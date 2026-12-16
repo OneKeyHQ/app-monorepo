@@ -3595,7 +3595,7 @@ test('small multi-ticket changes reach the sticky brief on first review', async 
   );
 });
 
-test('sticky verification is specific to the current head, trusted reviewer, finding and status', () => {
+test('sticky verification is specific to the current head, trusted reviewer, finding and status', async () => {
   const head = '1234567890abcdef'.repeat(2);
   const item = {
     ruleId: 'OBS-04',
@@ -3604,10 +3604,17 @@ test('sticky verification is specific to the current head, trusted reviewer, fin
     severity: 'P1',
     finding: 'Review origin',
   };
+  const facts = extractArchFacts({ headSha: head, files: ['a.ts'] });
+  const brief = await analyzeArchWithModel(facts, selectTriggeredRules(facts), {
+    apiKey: '',
+  });
+  const render = (entry) =>
+    renderArchBriefComment({ ...brief, items: [entry], ledger: [] });
+  const command = render(item).match(/Verify [^\x60]+?(?= <证实)/)[0];
   const member = {
     user: { login: 'owner', type: 'User' },
     author_association: 'MEMBER',
-    body: 'Verify 1234567890ab OBS-04:a.ts 排除 origin is checked',
+    body: `${command} 排除 origin is checked`,
   };
   const state = (comments, entry = item, sha = head) =>
     buildFindingLedger([entry], {
@@ -3616,6 +3623,45 @@ test('sticky verification is specific to the current head, trusted reviewer, fin
       },
     })[0].state;
   assert.equal(state([member]), 'ACKNOWLEDGED');
+  assert.equal(
+    state([member], { ...item, finding: 'different origin risk' }),
+    'OPEN',
+  );
+  assert.equal(
+    state([member], { ...item, changeEvidence: 'new evidence' }),
+    'OPEN',
+  );
+  assert.equal(
+    state([
+      {
+        ...member,
+        body: `${command} 排除 unverified origins are rejected by verifyOrigin()`,
+      },
+    ]),
+    'ACKNOWLEDGED',
+  );
+  assert.equal(
+    state([
+      { ...member, body: 'Verify 1234567890ab OBS-04:a.ts 排除 old format' },
+    ]),
+    'OPEN',
+  );
+  const large = { ...item, finding: 'long finding '.repeat(2000) };
+  const text = render(large);
+  const cached = parseArchBriefComment(text).items[0];
+  assert.ok(cached.finding.length < large.finding.length);
+  assert.equal(
+    state(
+      [
+        {
+          ...member,
+          body: `${text.match(/Verify [^\x60]+?(?= <证实)/)[0]} 证实 reproduced`,
+        },
+      ],
+      cached,
+    ),
+    'ACKNOWLEDGED',
+  );
   assert.equal(state([member], item, 'abc'), 'OPEN');
   assert.equal(state([member], { ...item, files: ['b.ts'] }), 'OPEN');
   assert.equal(state([member], { ...item, status: 'FAIL' }), 'OPEN');
@@ -3629,9 +3675,90 @@ test('sticky verification is specific to the current head, trusted reviewer, fin
       member,
       {
         ...member,
-        body: 'Verify 1234567890ab OBS-04:a.ts 仍待验证 need evidence',
+        body: `${command} 仍待验证 need evidence`,
       },
     ]),
     'OPEN',
   );
+});
+
+test('SCOPE-06 limits bump exemptions to version syncs', () => {
+  const flagged = (title) =>
+    selectTriggeredRules(
+      extractArchFacts({
+        title: `${title} (OK-1 OK-2 OK-3)`,
+      }),
+    ).some((rule) => rule.id === 'SCOPE-06');
+  assert.ok(flagged('fix: bump retry limit'));
+  assert.ok(flagged('chore: bump retry limit to 3'));
+  assert.equal(flagged('chore: bump app version to 6.9.0'), false);
+});
+
+test('SCOPE-06 reads distinct keys and standard revert markers from the full description', () => {
+  const context = {
+    title: 'fix: OK-1',
+    body: `${'x'.repeat(2100)} ok-1 OK-2 OK-3`,
+  };
+  const facts = extractArchFacts(context);
+  assert.deepEqual(facts.prPurity.jiraKeys, ['OK-1', 'OK-2', 'OK-3']);
+  assert.ok(selectTriggeredRules(facts).some((rule) => rule.id === 'SCOPE-06'));
+  const reverted = extractArchFacts({
+    ...context,
+    body: `${context.body}\nThis reverts commit ${'a'.repeat(40)}.`,
+  });
+  assert.equal(
+    selectTriggeredRules(reverted).some((rule) => rule.id === 'SCOPE-06'),
+    false,
+  );
+});
+
+test('SCOPE-06 attributes shared services to their product regardless of file order', () => {
+  const service = (name) => `packages/kit-bg/src/services/Service${name}.ts`;
+  const view = (name) => `packages/kit/src/views/${name}/hook.ts`;
+  const domains = (...files) =>
+    extractArchFacts({ title: 'fix: OK-1 OK-2', files }).prPurity
+      .featureDomains;
+  const perps = service('HyperLiquid/ServiceHyperliquidExchange');
+  assert.deepEqual(domains(service('Swap'), perps), ['Perp', 'Swap']);
+  assert.deepEqual(domains(perps, view('PerpTrade')), ['Perp']);
+  const staking = service('Staking');
+  assert.deepEqual(domains(staking, view('Borrow')), ['Borrow']);
+  assert.deepEqual(domains(view('Borrow'), staking, view('Earn')), [
+    'Borrow',
+    'Earn',
+  ]);
+  assert.deepEqual(domains(staking), ['Earn']);
+});
+
+test('legacy replies cannot settle sticky or fail-only leads after a push', () => {
+  for (const ruleId of ['BUILD-01', 'OBS-04']) {
+    const [entry] = buildFindingLedger(
+      [
+        {
+          ruleId,
+          status: 'NEEDS_VERIFY',
+          files: ['a.ts'],
+          finding: 'new lead',
+        },
+      ],
+      {
+        priorContext: {
+          reviewThreads: [
+            {
+              path: 'a.ts',
+              ruleId,
+              author: 'github-actions',
+              authorType: 'Bot',
+              isOutdated: true,
+              latestReply: 'Conclusion: false positive',
+              latestReplyAuthor: 'owner',
+              latestReplyAuthorType: 'User',
+              latestReplyAuthorAssociation: 'MEMBER',
+            },
+          ],
+        },
+      },
+    );
+    assert.equal(entry.state, 'OPEN');
+  }
 });

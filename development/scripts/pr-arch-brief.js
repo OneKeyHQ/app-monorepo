@@ -39,7 +39,7 @@ const {
 } = require('./arch-brief-rules');
 
 const SCHEMA_VERSION = 'onekey-arch-brief:v2';
-const REVIEW_EVIDENCE_VERSION = 17;
+const REVIEW_EVIDENCE_VERSION = 18;
 const SUPPORTED_SCHEMAS = new Set([
   'onekey-arch-brief:v1',
   'onekey-arch-brief:v2',
@@ -170,6 +170,8 @@ function computeSemanticDigest(facts, triggeredRules) {
       reviewEvidence: REVIEW_EVIDENCE_VERSION,
       title: facts.title || '',
       body: facts.body || '',
+      jiraKeys: facts.prPurity?.jiraKeys,
+      isSyncOrReleasePr: facts.prPurity?.isSyncOrReleasePr,
       changedFiles: [...(facts.changedFiles || [])].toSorted(),
       triggeredRules: triggeredRules.map((rule) => rule.id).toSorted(),
       signalFiles,
@@ -205,6 +207,27 @@ function buildFindingKey(ruleId, itemOrPath) {
     );
   }
   return `${ruleId}:${targetPath || 'PR'}`;
+}
+
+// Thread deduplication stays rule/path based. A verification only applies to
+// the particular risk and evidence shown to the reviewer.
+function stickyFingerprint(item) {
+  return (
+    item.stickyFingerprint ??
+    sha256(
+      stableStringify({
+        finding: item.finding,
+        question: item.questionForFinder || item.verifyHint,
+        evidence: item.changeEvidence,
+        anchor: item.diffAnchor,
+        files: item.files,
+      }),
+    ).slice(0, 16)
+  );
+}
+
+function stickyVerificationKey(item) {
+  return `${buildFindingKey(item.ruleId, item)}#${stickyFingerprint(item)}`;
 }
 
 function parseInlineRuleId(body) {
@@ -254,7 +277,7 @@ function parseStickyVerifications(comments, headSha) {
     const match = String(comment?.body || '')
       .trim()
       .match(
-        /^Verify ([a-f0-9]{12}) ([A-Z]+-\d{2}:.+?) ((?:排除|证实|仍待验证) \S.*)$/,
+        /^Verify ([a-f0-9]{12}) ([A-Z]+-\d{2}:.+?#[a-f0-9]{16}) (排除|证实|仍待验证) (\S.*)$/,
       );
     if (
       match &&
@@ -264,9 +287,10 @@ function parseStickyVerifications(comments, headSha) {
       AUTHORIZED_WAIVER_ASSOCIATIONS.has(comment.author_association)
     ) {
       latest.set(match[2], {
-        findingKey: match[2],
+        verificationKey: match[2],
+        verdict: match[3],
         author: comment.user.login,
-        body: match[3],
+        body: `${match[3]} ${match[4]}`,
       });
     }
   }
@@ -469,19 +493,17 @@ function buildFindingLedger(
       let resolutionNote = null;
       let resolvedBy = null;
 
-      const stickyReply =
-        getRuleInlinePolicy(item.ruleId) !== 'inline' &&
-        priorContext?.stickyVerifications?.find(
-          (entry) => entry.findingKey === findingKey,
-        );
       let settlement = null;
       if (item.status === 'NEEDS_VERIFY') {
-        if (stickyReply) {
-          // An explicit pending verdict overrides a legacy inline conclusion.
-          if (isConclusiveVerificationReply(stickyReply.body))
-            settlement = stickyReply;
-        } else if (matchedThread) {
+        if (getRuleInlinePolicy(item.ruleId) === 'inline') {
           settlement = findAuthorizedVerificationSettlement(matchedThread);
+        } else {
+          const key = stickyVerificationKey(item);
+          settlement = priorContext?.stickyVerifications?.find(
+            (entry) =>
+              entry.verificationKey === key &&
+              (entry.verdict === '证实' || entry.verdict === '排除'),
+          );
         }
       }
 
@@ -491,15 +513,15 @@ function buildFindingLedger(
         resolvedBy = waiver.by;
       } else if (settlement) {
         // NEEDS_DECISION can only be settled by explicit authorized Approve/Waive;
-        // NEEDS_VERIFY requires a conclusive reply from an authorized reviewer on a trusted bot thread.
+        // Sticky commands carry an explicit verdict. Only inline replies need free-text parsing.
         state = 'ACKNOWLEDGED';
         const lines = String(settlement.body)
           .split(/\r?\n/)
           .map((line) => line.trim())
           .filter(Boolean);
-        const verdictLine = lines.findLast((line) =>
-          isConclusiveVerificationReply(line),
-        );
+        const verdictLine = settlement.verdict
+          ? settlement.body
+          : lines.findLast((line) => isConclusiveVerificationReply(line));
         resolutionNote = (verdictLine || lines.join(' '))
           .replace(/\s+/g, ' ')
           .slice(0, 180);
@@ -1728,6 +1750,11 @@ function compactBriefForEmbedding(
       owner: item.owner,
       files: (item.files || []).slice(0, maxFiles),
       diffAnchor: item.diffAnchor || null,
+      // Preserve the original verification target when the cache clips long text.
+      ...(item.status === 'NEEDS_VERIFY' &&
+      getRuleInlinePolicy(item.ruleId) !== 'inline'
+        ? { stickyFingerprint: stickyFingerprint(item) }
+        : {}),
       changeEvidence: dropOptionalText
         ? null
         : clip(item.changeEvidence, Math.min(maxTextLen, 140)),
@@ -2153,7 +2180,7 @@ function renderArchBriefComment(brief) {
     for (const item of finderItems) {
       const command =
         getRuleInlinePolicy(item.ruleId) !== 'inline'
-          ? ` · \`Verify ${brief.headSha?.slice(0, 12)} ${escapeInlineCode(buildFindingKey(item.ruleId, item))} <证实/排除/仍待验证> <依据>\``
+          ? ` · \`Verify ${brief.headSha?.slice(0, 12)} ${escapeInlineCode(stickyVerificationKey(item))} <证实/排除/仍待验证> <依据>\``
           : '';
       lines.push(
         `| \`${item.ruleId}\` | **${item.severity}** | ${renderFiles(item.files)} | ${escapeCell(item.finding)} | ${escapeCell(item.questionForFinder || item.verifyHint)}${command} |`,

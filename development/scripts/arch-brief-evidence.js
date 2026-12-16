@@ -1608,7 +1608,7 @@ function missingSourcePatch(file, patch, meta) {
 
 const JIRA_KEY_RE = /\bOK-\d+\b/gi;
 const SYNC_OR_RELEASE_TITLE_RE =
-  /^\s*(?:revert(?:(?:\([^)]+\))?:|\s+")|(?:chore|fix|ci)(?:\([^)]+\))?:\s*(?:sync\s+release\/|back[- ]?merge\b|release\s*#\d+|upgrade\s+app[- ]modules\b|bump\b))/i;
+  /^\s*(?:revert(?:(?:\([^)]+\))?:|\s+")|(?:chore|fix|ci)(?:\([^)]+\))?:\s*(?:sync\s+release\/|back[- ]?merge\b|release\s*#\d+|upgrade\s+app[- ]modules\b|bump\s+(?:(?:app\s+)?version\s+)?(?:to\s+)?v?\d+\.\d+\.\d+\b))/i;
 const SHARED_VIEW_DOMAINS = new Set([
   'Components',
   'Common',
@@ -1617,13 +1617,23 @@ const SHARED_VIEW_DOMAINS = new Set([
   'Tab',
 ]);
 
-function extractPrPuritySignals({ title = '', changedFiles = [] } = {}) {
+function extractPrPuritySignals({
+  title = '',
+  body = '',
+  changedFiles = [],
+} = {}) {
   const titleStr = String(title || '');
   const jiraKeys = uniq(
-    (titleStr.match(JIRA_KEY_RE) || []).map((key) => key.toUpperCase()),
+    (`${titleStr}\n${body}`.match(JIRA_KEY_RE) || []).map((key) =>
+      key.toUpperCase(),
+    ),
   );
-  const isSyncOrReleasePr = SYNC_OR_RELEASE_TITLE_RE.test(titleStr);
+  const isSyncOrReleasePr =
+    SYNC_OR_RELEASE_TITLE_RE.test(titleStr) ||
+    /^This reverts commit [0-9a-f]{7,40}\b/im.test(body);
   const domainFiles = new Map();
+  // ServiceStaking backs both Borrow and Earn. Attribute it after reading all views.
+  let stakingService;
 
   for (const rawFile of changedFiles || []) {
     const file = normalizePath(rawFile);
@@ -1632,13 +1642,15 @@ function extractPrPuritySignals({ title = '', changedFiles = [] } = {}) {
       // services alone are not evidence of a separate feature.
       const view = file.match(/^packages\/kit\/src\/views\/([^/]+)\//)?.[1];
       const service = file.match(
-        /^packages\/kit-bg\/src\/services\/Service(Swap|Market(?:V2|WS)?|Staking|WebviewPerp|Discovery)(?=[./])/,
+        /^packages\/kit-bg\/src\/services\/Service(Swap|Market(?:V2|WS)?|Staking|WebviewPerp|HyperLiquid|Discovery)(?=[./])/,
       )?.[1];
       const domain = (view || service)
-        ?.replace(/^(?:WebviewPerp|PerpTrade)$/, 'Perp')
+        ?.replace(/^(?:WebviewPerp|HyperLiquid|PerpTrade)$/, 'Perp')
         .replace(/^Market(?:V2|WS)$/, 'Market')
         .replace(/^Staking$/, 'Earn');
-      if (
+      if (service === 'Staking') {
+        stakingService = file;
+      } else if (
         domain &&
         !SHARED_VIEW_DOMAINS.has(domain) &&
         !domainFiles.has(domain)
@@ -1648,6 +1660,13 @@ function extractPrPuritySignals({ title = '', changedFiles = [] } = {}) {
     }
   }
 
+  if (
+    stakingService &&
+    !domainFiles.has('Borrow') &&
+    !domainFiles.has('Earn')
+  ) {
+    domainFiles.set('Earn', stakingService);
+  }
   const featureDomains = [...domainFiles.keys()].toSorted();
   const sampleFiles = [...domainFiles.values()].slice(0, 10);
   return {
@@ -1792,6 +1811,7 @@ function extractArchFacts(prContext, { repoRoot = null } = {}) {
   const platformMatrix = buildPlatformMatrix(changedFiles, repoRoot);
   const prPurity = extractPrPuritySignals({
     title: prContext.title,
+    body: prContext.body,
     changedFiles,
   });
 
