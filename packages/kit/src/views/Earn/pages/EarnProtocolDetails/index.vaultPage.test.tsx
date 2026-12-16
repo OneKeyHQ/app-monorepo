@@ -947,13 +947,22 @@ describe('withdraw by stake', () => {
     mockTokenInfo = { token: { symbol: 'SOL' } } as IEarnTokenInfo;
   });
 
-  it("turns the wide form to Withdraw for a holding's Redeem", () => {
+  // Taking out opens from the position's own row (12-11): its window, as
+  // My portfolio's Redeem opens it, never a turn of the form beside it
+  it("opens the withdraw window for a holding's Redeem on the wide page", () => {
     render(<EarnProtocolDetails route={everstakeRoute} />);
     act(() => {
       mockInvestment?.onRedeem?.({}, { byOrder: true });
     });
-    expect(mockPushModal).not.toHaveBeenCalled();
-    expect(mockForm?.defaultTab).toBe('withdraw');
+    expect(mockPushModal).toHaveBeenLastCalledWith(
+      EModalRoutes.StakingModal,
+      expect.objectContaining({
+        screen: EModalStakingRoutes.ManagePosition,
+        params: expect.objectContaining({ tab: 'withdraw' }),
+      }),
+    );
+    // The form beside the page stays the way in
+    expect(mockForm?.defaultTab).toBeUndefined();
   });
 
   it("keeps Babylon's Redeem on the stake picker", () => {
@@ -965,7 +974,6 @@ describe('withdraw by stake', () => {
       EModalRoutes.StakingModal,
       expect.objectContaining({ screen: EModalStakingRoutes.WithdrawOptions }),
     );
-    expect(mockForm?.defaultTab).toBe('deposit');
   });
 
   it('opens the stake picker from narrow web and native while sheets are off, and the manage window once sheets are on', () => {
@@ -1146,7 +1154,16 @@ describe('phone Deposit', () => {
     pressDeposit();
     expect(mockPushOffers).toHaveBeenCalledWith(
       expect.anything(),
-      expect.objectContaining({ offerKey: 'evm--1-Morpho-0xVault' }),
+      expect.objectContaining({
+        offerKey: 'evm--1-Morpho-0xVault',
+        depositRoute: JSON.stringify([
+          'protocol',
+          'evm--1',
+          'usdc',
+          'morpho',
+          '0xvault',
+        ]),
+      }),
     );
   });
 

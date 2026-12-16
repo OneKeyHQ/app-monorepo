@@ -27,7 +27,6 @@ import type { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import type { ISwapReviewAnalyticsContext } from './reviewAnalytics';
 import type {
-  IEstimateGasResp,
   IFeeAlgo,
   IFeeCkb,
   IFeeDot,
@@ -108,9 +107,11 @@ export enum ESwapQuoteKind {
 }
 
 export enum ESwapQuoteSource {
-  EARN = 'earn',
   MARKET = 'Market',
   SWEEP = 'Sweep',
+  // Lowercase on purpose: the swap server tells Earn's orders apart, their
+  // fee tier included, by this exact value
+  EARN = 'earn',
 }
 
 export enum ESwapSource {
@@ -375,7 +376,9 @@ export interface IFetchTokensParams {
   isAllNetworkFetchAccountTokens?: boolean;
   throwOnError?: boolean;
   isTokenListPrefetch?: boolean;
-  tokenListPriority?: 'foreground' | 'background';
+  // 'unqueued' skips the shared token list queue. Only for reads asked once
+  // per network and account and shared through a cache.
+  tokenListPriority?: 'foreground' | 'background' | 'unqueued';
   lpToken?: boolean;
   currency?: string;
 }
@@ -679,7 +682,6 @@ export interface ISwapGasInfo {
   // Gas Account sponsorship result carried over from the estimate-fee response,
   // so the preview UI (sponsored badge) and the send path (broadcast quoteId)
   // can read it from the same gasInfo snapshot.
-  megafuelEligible?: IEstimateGasResp['megafuelEligible'];
   payer?: IGasPayer;
   gasAccountEligible?: boolean;
   gasAccountQuote?: IGasAccountQuote;
@@ -690,11 +692,6 @@ export interface ISwapGasInfo {
   // leg, so this leg's fee is not the user's to cover although its own
   // estimate reads `payer: 'user'` and it is broadcast without a quoteId.
   gasAccountSequenceFunded?: boolean;
-  // Raw megafuel eligibility kept for the external-wallet promo hint
-  // (OK-61254). The effective sponsor state above is stripped at the estimate
-  // source for external-wallet accounts — they always pay the real fee — but
-  // the review UI still advertises "zero network fee with OneKey wallet".
-  externalSponsorPromoEligible?: boolean;
 }
 export type ISwapReviewQuoteValidity = (() => boolean) & { deadline?: number };
 

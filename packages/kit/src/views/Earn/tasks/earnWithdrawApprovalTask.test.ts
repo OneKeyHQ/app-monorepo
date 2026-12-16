@@ -269,8 +269,6 @@ function detachedApproval(onSuccess?: () => Promise<void>) {
     navigate: async (_prepared, handlers) => callbacks.resolve(handlers),
     onSuccess,
     getTxid: (data) => data,
-    failureCertainty: () => 'unknown',
-    cancellationCertainty: () => 'unknown',
     onObserverError: jest.fn(),
   });
   const adapter: Extract<
@@ -285,7 +283,7 @@ function detachedApproval(onSuccess?: () => Promise<void>) {
 }
 
 it.each(['cancel', 'fail'] as const)(
-  'settles an unknown approval after %s without querying allowance',
+  'settles a closed approval after %s without querying allowance',
   async (outcome) => {
     const detached = detachedApproval();
     const { task, calls } = fixture({
@@ -299,7 +297,9 @@ it.each(['cancel', 'fail'] as const)(
     else callbacks.onFail(new OneKeyLocalError('confirmation failed'));
     await expect(result).resolves.toBe(false);
     expect(calls).not.toContain('allowance');
-    expect(task.getTask().steps[0].status.type).toBe('unknown');
+    expect(task.getTask().steps[0].status.type).toBe(
+      outcome === 'cancel' ? 'cancelled' : 'failed',
+    );
   },
 );
 
@@ -339,10 +339,7 @@ it('checks allowance after a successful legacy approval callback with no txid', 
   await expect(result).resolves.toBe(true);
   expect(calls).toContain('allowance');
   expect(calls).toContain('withdraw');
-  expect(task.getTask().steps[0].status).toEqual({
-    type: 'unknown',
-    chainConfirmed: false,
-  });
+  expect(task.getTask().steps[0].status).toEqual({ type: 'cancelled' });
 });
 
 it('does not query allowance for a strict approval callback with no txid', async () => {
@@ -354,7 +351,7 @@ it('does not query allowance for a strict approval callback with no txid', async
   await callbacks.onSuccess('');
   await expect(result).resolves.toBe(false);
   expect(calls).not.toContain('allowance');
-  expect(task.getTask().steps[0].status.type).toBe('unknown');
+  expect(task.getTask().steps[0].status.type).toBe('cancelled');
 });
 
 it('cancels a registration that never arrives when its owner aborts', async () => {

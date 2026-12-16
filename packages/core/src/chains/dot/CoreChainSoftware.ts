@@ -2,6 +2,7 @@ import { bufferToU8a, u8aConcat } from '@polkadot/util';
 import { encodeAddress, hdLedger } from '@polkadot/util-crypto';
 import { merge } from 'lodash';
 
+import { getPbkdf2KdfParamsForNonDbTx } from '@onekeyhq/shared/src/appCrypto/modules/pbkdf2';
 import {
   Expect24WordsMnemonicError,
   OneKeyInternalError,
@@ -104,12 +105,19 @@ export default class CoreChainSoftware extends CoreChainApiBase {
       kdfBackend,
       enablePbkdf2Cache,
     } = payload;
+    const kdfParams = kdfBackend
+      ? { kdfBackend, enablePbkdf2Cache }
+      : getPbkdf2KdfParamsForNonDbTx();
     let privateKeys: ICoreApiPrivateKeysMap = {};
     if (credentials.hd) {
       const pathComponents = account.path.split('/');
       const usedRelativePaths = relPaths || [pathComponents.pop() as string];
       const basePath = pathComponents.join('/');
-      const mnemonic = await mnemonicFromEntropy(credentials.hd, password);
+      const mnemonic = await mnemonicFromEntropy(
+        credentials.hd,
+        password,
+        kdfParams,
+      );
       const keysPromised = usedRelativePaths.map(async (relPath) => {
         const path = `${basePath}/${relPath}`;
 
@@ -119,6 +127,7 @@ export default class CoreChainSoftware extends CoreChainApiBase {
           key: await encryptAsync({
             password,
             data: Buffer.from(keyPair.secretKey.slice(0, 32)),
+            ...kdfParams,
           }),
         };
       });

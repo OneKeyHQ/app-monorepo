@@ -66,12 +66,9 @@ export class PushProviderJPush extends PushProviderBase {
           payload,
         );
       });
-      // @ts-ignore
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-call
-      JPush.addCustomMessageListener((payload: any) => {
+      JPush.addCustomMessageListener(() => {
         defaultLogger.notification.jpush.consoleLog(
-          'JPush 收到自定义消息:',
-          payload,
+          'JPush custom notification arrived',
         );
       });
     } catch (error) {
@@ -217,6 +214,7 @@ export class PushProviderJPush extends PushProviderBase {
     if (notificationEventType === 'notificationOpened') {
       this.eventEmitter.emit(EPushProviderEventNames.notification_clicked, {
         notificationId: msgId,
+        nativeSource: 'jpush',
         params: {
           notificationId: msgId,
           title: payload.title,
@@ -231,20 +229,22 @@ export class PushProviderJPush extends PushProviderBase {
   private handleNotification = (
     notification: IJPushNotificationRemoteEvent,
   ) => {
-    defaultLogger.notification.jpush.consoleLog(
-      'JPush 收到远程推送:',
-      notification,
-    );
+    if (notification.notificationEventType !== 'notificationOpened') {
+      defaultLogger.notification.jpush.consoleLog(
+        'JPush remote notification arrived',
+      );
+    }
     this.baseHandleNotification({ notification });
   };
 
   private handleLocalNotification = (
     notification: IJPushNotificationLocalEvent,
   ) => {
-    defaultLogger.notification.jpush.consoleLog(
-      'JPush 收到本地推送:',
-      notification,
-    );
+    if (notification.notificationEventType !== 'notificationOpened') {
+      defaultLogger.notification.jpush.consoleLog(
+        'JPush local notification arrived',
+      );
+    }
     this.baseHandleNotification({
       notification,
       ignoreNotificationArrived: true, // websocket will handle received notification

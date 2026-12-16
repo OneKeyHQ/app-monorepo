@@ -214,7 +214,7 @@ function DrawerRow({
         <SizableText
           flexShrink={badge ? 0 : 1}
           size="$headingLg"
-          color={subdued ? '$textSubdued' : '$text'}
+          color="$text"
           numberOfLines={1}
           y={labelNudge(label)}
         >

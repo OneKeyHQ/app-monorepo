@@ -4867,6 +4867,14 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
         currency,
         protocol: swapTypeSwitchValue,
       });
+      // Only the last few lists are saved for the next launch, so the one in
+      // use goes last, even when it needs no reload.
+      cacheStore.set(swapAllNetworkTokenListMapAtom(), (value) => {
+        const { [tokenListCacheKey]: inUse, ...others } = value;
+        return inUse && Object.keys(value).at(-1) !== tokenListCacheKey
+          ? { ...others, [tokenListCacheKey]: inUse }
+          : value;
+      });
       const buildRequestContext = () => {
         const swapSupportNetworks = get(swapNetworks());
         let currentTypeSupportNetworks = swapSupportNetworks.filter(
@@ -6209,6 +6217,9 @@ class ContentJotaiActionsSwap extends ContextJotaiActionsBase {
 }
 
 const createActions = memoFn(() => new ContentJotaiActionsSwap());
+
+export const getInvalidateSwapSourceAccountQuoteAtom = () =>
+  createActions().invalidateSourceAccountQuote.atom();
 
 export const getSwapTypeSwitchActionAtom = () =>
   createActions().swapTypeSwitchAction.atom();

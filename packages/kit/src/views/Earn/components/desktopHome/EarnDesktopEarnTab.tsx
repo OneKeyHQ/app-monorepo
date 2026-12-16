@@ -43,7 +43,6 @@ import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms'
 import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import { EModalRoutes, EModalStakingRoutes } from '@onekeyhq/shared/src/routes';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import type { IEarnAvailableAsset } from '@onekeyhq/shared/types/earn';
 import {
@@ -66,12 +65,14 @@ import {
   getListHeightTransition,
   getListRowMotion,
 } from '../../utils/earnListMotion';
+import { formatEarnMaturity } from '../../utils/earnMaturity';
 import { earnPortfolioAccountScope } from '../../utils/portfolioAccountScope';
 import {
   USD_AI_OTHER_STRATEGY_LABEL,
   USD_AI_OTHER_STRATEGY_SUBTITLE,
   USD_AI_USDC_PAY_KEY,
   fetchUSDaiOtherStrategyProtocols,
+  filterUSDaiOtherStrategyProtocols,
 } from '../../utils/usdAiOtherStrategy';
 import { AprText } from '../AprText';
 import { EarnListEmptyState } from '../EarnListEmptyState';
@@ -82,6 +83,14 @@ import {
   isEarnHomeRequestAnswered,
 } from '../phoneHome/earnHomeRequestStore';
 
+import {
+  catalogRateValue,
+  compareCatalogValues,
+  getCatalogDepositRoute,
+  getCatalogDeposits,
+  getCatalogMaturity,
+  isCatalogEntryAvailable,
+} from './desktopCatalog';
 import { EarnAccountMarketsError } from './EarnAccountMarketsError';
 import { ANIMATE_ONLY_BG_COLOR } from './earnDesktopColorEase';
 import {
@@ -92,6 +101,7 @@ import {
   getAssetSortApr,
   getLoanAssetType,
   sortEarnRowsByDefault,
+  widenAssetAprWithLending,
 } from './earnDesktopHome.utils';
 import { useEarnDesktopHomeCopy } from './earnDesktopHomeCopy';
 import { EarnDesktopPillScroller } from './EarnDesktopPillScroller';
@@ -110,6 +120,7 @@ import { EarnDesktopSortLabel } from './EarnDesktopSortLabel';
 import { warmEarnProtocolDetails, warmLendingReserve } from './earnDesktopWarm';
 import { renderEarnBonusMark } from './renderEarnBonusMark';
 import { useStableItems } from './useContentStable';
+import { useDesktopCatalog } from './useDesktopCatalog';
 import { useEarnDesktopFadeIn } from './useEarnDesktopFadeIn';
 import { useEarnDesktopScrollPin } from './useEarnDesktopScrollPin';
 import { useEarnDesktopSurfaces } from './useEarnDesktopSurfaces';
@@ -119,6 +130,7 @@ import {
 } from './useEarnPageAvailableAssets';
 import { useTokenOfferProtocols } from './useTokenOfferProtocols';
 
+import type { IDesktopCatalogRow } from './desktopCatalog';
 import type {
   IEarnDesktopLendingOffer,
   IEarnDesktopLoanAssetType,
@@ -129,6 +141,7 @@ import type {
   IEarnDesktopWalletHolding,
 } from './earnDesktopHome.utils';
 import type { IEarnDesktopSortState } from './EarnDesktopSortLabel';
+import type { IEarnDesktopAccountMarket } from './useEarnDesktopHomeData';
 
 // The kinds of token Loans and every picker group by, in their order; Fixed
 // Income is a kind of product, last and set apart (demo 10-29)
@@ -200,7 +213,45 @@ const PINNED_HEADER_PROPS = platformEnv.isNative
   ? undefined
   : ({ position: 'sticky', top: 0, zIndex: 1, bg: '$bgApp' } as const);
 
+function TableRate({
+  asset,
+  missing,
+}: {
+  asset: IEarnTableRow['rateAsset'];
+  missing: boolean;
+}) {
+  return missing ? (
+    <SizableText>—</SizableText>
+  ) : (
+    <AprText asset={asset} hideSuffix />
+  );
+}
+
+function CatalogTvl({
+  value,
+  currency,
+}: {
+  value?: string | null;
+  currency: string;
+}) {
+  return typeof value !== 'string' ? (
+    <SizableText color="$textSubdued">—</SizableText>
+  ) : (
+    <Currency
+      sourceCurrency={currency}
+      formatter="value"
+      size="$bodyLg"
+      color="$textSubdued"
+      numberOfLines={1}
+    >
+      {value}
+    </Currency>
+  );
+}
 type IEarnTableRow = {
+  catalog?: IDesktopCatalogRow;
+  catalogDeposits?: ReturnType<typeof getCatalogDeposits>;
+  strategies?: IStakeProtocolListItem[];
   key: string;
   asset: IEarnAvailableAsset;
   isFixedRate: boolean;
@@ -212,6 +263,12 @@ type IEarnTableRow = {
   /** That balance's value in USD, shown in the display currency */
   balanceFiatValueUsd?: string;
   tvl: number;
+  /** The rate the row states: the token's own, widened to cover the lending
+   * markets it lists */
+  rateAsset: Pick<
+    IEarnAvailableAsset,
+    'aprWithoutFee' | 'aprInfo' | 'minAprInfo' | 'maxAprInfo' | 'rewardUnit'
+  >;
   /** The offers opening the row lists, as every protocol's list counts them */
   offerCount: number;
   /** With networks picked in the filter: the row's offers there alone */
@@ -331,6 +388,59 @@ function HeaderLabel({
 // token's columns still under the token's. A context, so connecting
 // re-renders the cells and not their rows
 const WalletColumnContext = createContext(true);
+// Whether the wallet's balances are read: a token not among them is then
+// none of it, not a balance still to come
+const WalletBalancesKnownContext = createContext(false);
+
+/**
+ * A token's balance in the wallet: its amount over its value, as the Borrow
+ * page's Assets to Supply shows one. None of it reads as a quiet 0 once the
+ * balances are read; until then the cell stays empty, an unread balance being
+ * no zero (QA 069: rows with a figure beside rows without one read as a list
+ * half loaded, and an empty wallet as a column that never came)
+ */
+function WalletBalanceCell({
+  balance,
+  fiatValueUsd,
+}: {
+  balance?: string;
+  fiatValueUsd?: string;
+}) {
+  const isKnown = useContext(WalletBalancesKnownContext);
+  if (new BigNumber(balance ?? 0).gt(0)) {
+    return (
+      <YStack ai="flex-end">
+        <NumberSizeableTextWrapper
+          hideValue
+          size="$bodyLgMedium"
+          formatter="balance"
+        >
+          {balance}
+        </NumberSizeableTextWrapper>
+        <Currency
+          hideValue
+          size="$bodySm"
+          color="$textSubdued"
+          formatter="value"
+          sourceCurrency={USD_CURRENCY_ID}
+        >
+          {fiatValueUsd}
+        </Currency>
+      </YStack>
+    );
+  }
+  return isKnown ? (
+    <NumberSizeableTextWrapper
+      testID="earn-desktop-wallet-none"
+      hideValue
+      size="$bodyLgMedium"
+      color="$textDisabled"
+      formatter="balance"
+    >
+      0
+    </NumberSizeableTextWrapper>
+  ) : null;
+}
 
 function WalletColumn({
   column: columnProps,
@@ -418,33 +528,11 @@ const getTokenOfferNetworkId = (offer: IEarnDesktopTokenOffer) =>
     ? offer.offer.market.networkId
     : offer.item.network.networkId;
 
-// The word on an option's button is the one on the Earn window's button it
-// opens (demo 10-29: an entry names what it opens)
-const getTokenOfferVerbId = (offer: IEarnDesktopTokenOffer) => {
-  if (offer.kind === 'lending') {
-    return ETranslations.defi_supply;
-  }
-  return earnUtils.isPendleProvider({ providerName: offer.item.provider.name })
-    ? ETranslations.global_buy
-    : ETranslations.earn_deposit;
-};
-
-// An option that takes nothing in (closed to deposits, or Redeemable) isn't
-// in the window. Its button takes out instead, under the word the withdraw
-// window's own button says: Withdraw, or for Pendle Redeem after maturity
-// and Sell early before it (demo 10-29)
-const isTakeOutOnlyOffer = (item: IStakeProtocolListItem) =>
-  item.provider.group === EStakeProtocolGroupEnum.WithdrawOnly ||
-  item.aprInfo?.button?.type === 'redeem';
-
-const getTakeOutVerbId = (item: IStakeProtocolListItem) => {
-  if (!earnUtils.isPendleProvider({ providerName: item.provider.name })) {
-    return ETranslations.global_withdraw;
-  }
-  return item.aprInfo?.button?.type === 'redeem'
-    ? ETranslations.global_redeem
-    : ETranslations.defi_sell_early;
-};
+// The list is where money goes in (12-11): every option's button says the
+// one word, the name of the window it opens (an entry names what it opens,
+// demo 10-29), whatever the protocol calls the step inside. Taking money
+// out is found with the position it comes from: its page, and My portfolio
+const OFFER_VERB_ID = ETranslations.earn_deposit;
 
 // An option's button: the Earn window on that option, where the row opens
 // its details page. Its own Tab stop, as the two lead to different places
@@ -562,6 +650,23 @@ function OfferSkeleton({
   );
 }
 
+// The account holds something in a protocol's option for the token
+const isProtocolHeld = ({
+  deposits,
+  item,
+  symbol,
+}: {
+  deposits: IEarnDesktopPortfolioDeposits;
+  item: IStakeProtocolListItem;
+  symbol: string;
+}) =>
+  (findPositionDeposit(deposits, {
+    provider: item.provider.name,
+    networkId: item.network.networkId,
+    symbol,
+    vault: item.provider.vault,
+  }) ?? 0) > 0;
+
 function TokenOffers({
   row,
   protocols,
@@ -596,6 +701,7 @@ function TokenOffers({
     IStakeProtocolListItem[]
   >([]);
   useEffect(() => {
+    if (row.catalog) return undefined;
     if (!isUsdcSimpleEarn) {
       setOtherStrategyItems([]);
       return undefined;
@@ -612,15 +718,16 @@ function TokenOffers({
     return () => {
       cancelled = true;
     };
-  }, [accountId, activeAccount.network?.id, isUsdcSimpleEarn]);
+  }, [accountId, activeAccount.network?.id, isUsdcSimpleEarn, row.catalog]);
   const visibleOtherStrategies = useMemo(() => {
+    if (row.catalog) return row.strategies ?? [];
     if (!otherStrategyItems.length) return [];
     if (!pickedNetworkIds?.length) return otherStrategyItems;
     const picked = new Set(pickedNetworkIds);
     return otherStrategyItems.filter((item) =>
       picked.has(item.network.networkId),
     );
-  }, [otherStrategyItems, pickedNetworkIds]);
+  }, [row.catalog, row.strategies, otherStrategyItems, pickedNetworkIds]);
   const handleOtherStrategyPress = useCallback(
     (item: IStakeProtocolListItem) => {
       void (async () => {
@@ -641,14 +748,29 @@ function TokenOffers({
 
   const offers = useMemo<IEarnDesktopTokenOffer[]>(
     () =>
+      row.catalog?.offers.map((offer) => ({
+        ...offer,
+        tvl: Number(offer.catalogOffer?.tvlFiatValue ?? 0),
+      })) ??
       buildTokenOffers({
         protocols: protocols ?? [],
         protocolsUnavailable: hasError,
         lendingOffers: lendingOffers ?? [],
         isFixedRate,
         networkIds: pickedNetworkIds,
+        isHeld: (item) =>
+          isProtocolHeld({ deposits, item, symbol: asset.symbol }),
       }),
-    [hasError, isFixedRate, lendingOffers, pickedNetworkIds, protocols],
+    [
+      row.catalog,
+      asset.symbol,
+      deposits,
+      hasError,
+      isFixedRate,
+      lendingOffers,
+      pickedNetworkIds,
+      protocols,
+    ],
   );
 
   const isWaiting = isLoading && !protocols && !hasError && !offers.length;
@@ -675,11 +797,24 @@ function TokenOffers({
     { key: 'apr', direction: 'desc' },
   );
   const sortedOffers = useMemo(() => {
+    if (row.catalog) {
+      const value = (offer: IEarnDesktopTokenOffer) =>
+        offerSort.key === 'apr'
+          ? catalogRateValue(offer.catalogOffer?.rate)
+          : offer.catalogOffer?.tvlFiatValue;
+      return offers.toSorted((a, b) =>
+        compareCatalogValues(
+          value(a),
+          value(b),
+          offerSort.direction === 'desc',
+        ),
+      );
+    }
     const sign = offerSort.direction === 'desc' ? -1 : 1;
     return offers.toSorted(
       (a, b) => sign * (a[offerSort.key] - b[offerSort.key]),
     );
-  }, [offerSort, offers]);
+  }, [row.catalog, offerSort, offers]);
   const handleOfferSort = useCallback((key: IOfferSort) => {
     setOfferSort((current) =>
       current.key === key
@@ -695,6 +830,7 @@ function TokenOffers({
   // What each offer holds of the token
   const depositByKey = useMemo(
     () =>
+      row.catalogDeposits?.byOffer ??
       new Map(
         offers.map((offer) => [
           offer.key,
@@ -708,7 +844,7 @@ function TokenOffers({
               }) ?? 0),
         ]),
       ),
-    [asset.symbol, deposits, offers],
+    [row.catalogDeposits, asset.symbol, deposits, offers],
   );
   const hasDeposits = [...depositByKey.values()].some((value) => value > 0);
 
@@ -718,6 +854,9 @@ function TokenOffers({
   // redeem-only or withdraw-only option isn't among them
   const windowOffers = useMemo(
     () =>
+      row.catalog?.offers.filter(
+        (o) => o.catalogOffer && isCatalogEntryAvailable(o.catalogOffer),
+      ) ??
       collectTokenOffers({
         protocols: (hasError ? [] : (protocols ?? [])).filter(
           (item) =>
@@ -725,7 +864,7 @@ function TokenOffers({
         ),
         lendingOffers: lendingOffers ?? [],
       }),
-    [hasError, lendingOffers, protocols],
+    [row.catalog, hasError, lendingOffers, protocols],
   );
   const windowOfferKeys = useMemo(
     () => new Set(windowOffers.map((item) => item.key)),
@@ -744,72 +883,49 @@ function TokenOffers({
     [asset.symbol, warmDeposit, windowOffers],
   );
   const handleOfferDeposit = useCallback(
-    (offer: IEarnDesktopTokenOffer) =>
+    (offer: IEarnDesktopTokenOffer) => {
+      if (offer.catalogOffer) handleOfferWarm(offer);
       EarnNavigation.pushToEarnOffersDeposit(navigation, {
         symbol: asset.symbol,
         networkId: getTokenOfferNetworkId(offer),
         logoURI: asset.logoURI,
+        assetId: row.catalog?.item.assetId,
+        depositRoute: getCatalogDepositRoute(offer),
         offerKey: offer.key,
         allNetworks: true,
-      }),
-    [asset.logoURI, asset.symbol, navigation],
-  );
-  // A take-out-only option's button: the withdraw window, which sends an
-  // order provider on to its order list by itself
-  const handleOfferWithdraw = useCallback(
-    (item: IStakeProtocolListItem) =>
-      navigation.pushModal(EModalRoutes.StakingModal, {
-        screen: EModalStakingRoutes.ManagePosition,
-        params: {
-          networkId: item.network.networkId,
-          symbol: asset.symbol,
-          provider: item.provider.name,
-          vault: shouldSendVault(item.provider.name)
-            ? item.provider.vault
-            : undefined,
-          tab: 'withdraw',
-        },
-      }),
-    [asset.symbol, navigation],
+      });
+    },
+    [row.catalog, asset.logoURI, asset.symbol, navigation, handleOfferWarm],
   );
   const renderOfferAction = (offer: IEarnDesktopTokenOffer) => {
     if (windowOfferKeys.has(offer.key)) {
       return (
         <OfferActionButton
-          label={intl.formatMessage({ id: getTokenOfferVerbId(offer) })}
+          label={intl.formatMessage({
+            id:
+              offer.catalogOffer?.actionType === 'buy'
+                ? ETranslations.global_buy
+                : OFFER_VERB_ID,
+          })}
           testID={`earn-desktop-offer-action-${offer.key}`}
           onPress={() => handleOfferDeposit(offer)}
           onWarm={() => handleOfferWarm(offer)}
         />
       );
     }
-    // Something to take out of an option that takes nothing in
-    if (
-      offer.kind === 'protocol' &&
-      isTakeOutOnlyOffer(offer.item) &&
-      (offer.item.aprInfo?.button?.type === 'redeem' ||
-        (depositByKey.get(offer.key) ?? 0) > 0)
-    ) {
-      const { item } = offer;
-      return (
-        <OfferActionButton
-          label={intl.formatMessage({ id: getTakeOutVerbId(item) })}
-          testID={`earn-desktop-offer-withdraw-${offer.key}`}
-          disabled={hasError || item.aprInfo?.button?.disabled}
-          onPress={() => handleOfferWithdraw(item)}
-        />
-      );
-    }
+    // An option that takes nothing in (closed to deposits, or redeemable)
+    // has no button here: its row still opens its page, where its position
+    // is taken out
     return <Stack w={END_COLUMN_WIDTH} flexShrink={0} />;
   };
 
-  // A row opens its option's details page, a Redeemable one's too: taking
-  // out is that row's button (demo 10-30)
+  // A row opens its option's details page, a redeemable one's too: taking
+  // out is on that page, with the position
   const handleProtocolPress = useCallback(
     (item: IStakeProtocolListItem) => {
       void EarnNavigation.pushToEarnProtocolDetails(navigation, {
         networkId: item.network.networkId,
-        symbol: asset.symbol,
+        symbol: row.catalog ? item.symbol || asset.symbol : asset.symbol,
         provider: item.provider.name,
         vault: shouldSendVault(item.provider.name)
           ? item.provider.vault
@@ -818,7 +934,7 @@ function TokenOffers({
         logoURI: asset.logoURI,
       });
     },
-    [asset.logoURI, asset.symbol, navigation],
+    [row.catalog, asset.logoURI, asset.symbol, navigation],
   );
 
   // A market's supply side opens its reserve page, as a vault's row opens
@@ -949,7 +1065,7 @@ function TokenOffers({
   if (hasError && !offers.length && !visibleOtherStrategies.length) return null;
   if (!isWaiting && !offers.length) {
     return (
-      <YStack>
+      <YStack key="none">
         {visibleOtherStrategies.length === 0 ? (
           <XStack h={ROW_HEIGHT} ai="center">
             <SizableText size="$bodyMd" color="$textSubdued">
@@ -964,7 +1080,7 @@ function TokenOffers({
   }
 
   return (
-    <YStack>
+    <YStack key="offers">
       <XStack
         h="$8"
         ai="center"
@@ -1010,6 +1126,22 @@ function TokenOffers({
       <YStack ref={offerRowsRef}>
         {(isWaiting ? [] : sortedOffers).map((offer, index) => {
           const deposited = depositByKey.get(offer.key) ?? 0;
+          const missingDeposit =
+            row.catalog && !depositByKey.has(offer.key) ? (
+              <SizableText color="$textSubdued">—</SizableText>
+            ) : null;
+          const depositCell =
+            deposited > 0 || (row.catalog && depositByKey.has(offer.key)) ? (
+              <DepositedValue value={deposited} />
+            ) : (
+              missingDeposit
+            );
+          const catalogTvl = row.catalog ? (
+            <CatalogTvl
+              currency={row.catalog.currency}
+              value={offer.catalogOffer?.tvlFiatValue}
+            />
+          ) : null;
           if (offer.kind === 'lending') {
             const { offer: lending } = offer;
             return (
@@ -1035,25 +1167,38 @@ function TokenOffers({
                   </YStack>
                 </XStack>
                 <WalletColumn column={OFFER_DEPOSITED_COLUMN}>
-                  {deposited > 0 ? <DepositedValue value={deposited} /> : null}
+                  {depositCell}
                 </WalletColumn>
                 <Stack {...COLUMNS.balance} {...WIDE_ONLY}>
                   {/* The market's size, not the user's money or what it
                       earns: a step quieter than the figures on its sides */}
-                  <SizableText
-                    size="$bodyLg"
-                    color="$textSubdued"
-                    numberOfLines={1}
-                  >
-                    {lending.tvlText ?? '-'}
-                  </SizableText>
+                  {catalogTvl ?? (
+                    <SizableText
+                      size="$bodyLg"
+                      color="$textSubdued"
+                      numberOfLines={1}
+                    >
+                      {lending.tvlText ?? '-'}
+                    </SizableText>
+                  )}
                 </Stack>
                 <Stack {...COLUMNS.apr}>
-                  <SizableText size="$bodyLgMedium">
-                    {new BigNumber(lending.apy).isFinite()
-                      ? `${new BigNumber(lending.apy).toFixed(2)}%`
-                      : '–'}
-                  </SizableText>
+                  {offer.catalogOffer?.aprInfo ? (
+                    <AprText
+                      hideSuffix
+                      asset={{
+                        aprInfo: offer.catalogOffer.aprInfo,
+                        aprWithoutFee: lending.apy,
+                        rewardUnit: 'APY',
+                      }}
+                    />
+                  ) : (
+                    <SizableText size="$bodyLgMedium">
+                      {new BigNumber(lending.apy).isFinite()
+                        ? `${new BigNumber(lending.apy).toFixed(2)}%`
+                        : '–'}
+                    </SizableText>
+                  )}
                   {!isWide && deposited > 0 ? (
                     <DepositedLine value={deposited} />
                   ) : null}
@@ -1063,8 +1208,10 @@ function TokenOffers({
             );
           }
           const { item } = offer;
-          const providerName =
-            normalizeToEarnProvider(item.provider.name) ?? item.provider.name;
+          const providerName = row.catalog
+            ? getEarnProviderDisplayName(item.provider.name)
+            : (normalizeToEarnProvider(item.provider.name) ??
+              item.provider.name);
           const isRedeem = item.aprInfo?.button?.type === 'redeem';
           // The vault under the protocol, as the Protocols page names it; a
           // fixed-rate offer, titled by its maturity, says how long is left
@@ -1104,7 +1251,10 @@ function TokenOffers({
                       flexShrink={1}
                     >
                       {isFixedRate
-                        ? item.provider.maturity ||
+                        ? getCatalogMaturity(offer.catalogOffer) ||
+                          (item.provider.maturity
+                            ? formatEarnMaturity(item.provider.maturity)
+                            : undefined) ||
                           item.provider.vaultName ||
                           providerName
                         : providerName}
@@ -1123,15 +1273,17 @@ function TokenOffers({
                 </YStack>
               </XStack>
               <WalletColumn column={OFFER_DEPOSITED_COLUMN}>
-                {deposited > 0 ? <DepositedValue value={deposited} /> : null}
+                {depositCell}
               </WalletColumn>
               <Stack {...COLUMNS.balance} {...WIDE_ONLY}>
-                <EarnText
-                  size="$bodyLg"
-                  color="$textSubdued"
-                  numberOfLines={1}
-                  text={item.tvl}
-                />
+                {catalogTvl ?? (
+                  <EarnText
+                    size="$bodyLg"
+                    color="$textSubdued"
+                    numberOfLines={1}
+                    text={item.tvl}
+                  />
+                )}
               </Stack>
               <Stack {...COLUMNS.apr}>
                 {isRedeem ? (
@@ -1140,8 +1292,12 @@ function TokenOffers({
                       intl.formatMessage({ id: ETranslations.defi_redeemable })}
                   </SizableText>
                 ) : (
-                  <AprText
-                    hideSuffix
+                  <TableRate
+                    missing={Boolean(
+                      offer.catalogOffer &&
+                      !offer.catalogOffer.rate &&
+                      !offer.catalogOffer.aprInfo,
+                    )}
                     asset={{
                       aprWithoutFee: item.provider.aprWithoutFee ?? '',
                       aprInfo: item.aprInfo,
@@ -1262,6 +1418,7 @@ function TokenFold({
   ]);
   const { protocols, isLoading, hasError, fetchedAt, run } =
     useTokenOfferProtocols({
+      enabled: !row.catalog,
       scopeKey,
       accountId,
       networkId: accountNetworkId,
@@ -1499,7 +1656,7 @@ function BasicTokenRowCard({
                 Under the Fixed Income filter it would say the same on every
                 row, so it goes */}
             {row.isFixedRate ? <FixedRateLine /> : null}
-            {row.depositedFiatValue > 0 && !row.isFixedRate ? (
+            {row.depositedFiatValue > 0 && (!row.isFixedRate || row.catalog) ? (
               <DepositedLine value={row.depositedFiatValue} />
             ) : null}
           </YStack>
@@ -1512,32 +1669,21 @@ function BasicTokenRowCard({
             maxVisible={3}
           />
         </Stack>
-        <WalletColumn column={COLUMNS.balance}>
-          {/* Empty when there's nothing to deposit, whether the balance is 0
-              or unknown: a dash on most rows would say nothing */}
-          {new BigNumber(row.balance ?? 0).gt(0) ? (
-            // The amount over its value, as the Borrow page's Assets to
-            // Supply shows a wallet balance
-            <YStack ai="flex-end">
-              <NumberSizeableTextWrapper
-                hideValue
-                size="$bodyLgMedium"
-                formatter="balance"
-              >
-                {row.balance}
-              </NumberSizeableTextWrapper>
-              <Currency
-                hideValue
-                size="$bodySm"
-                color="$textSubdued"
-                formatter="value"
-                sourceCurrency={USD_CURRENCY_ID}
-              >
-                {row.balanceFiatValueUsd}
-              </Currency>
-            </YStack>
-          ) : null}
-        </WalletColumn>
+        {row.catalog ? (
+          <Stack {...COLUMNS.balance} {...WIDE_ONLY}>
+            <CatalogTvl
+              currency={row.catalog.currency}
+              value={row.catalog.item.tvlFiatValue}
+            />
+          </Stack>
+        ) : (
+          <WalletColumn column={COLUMNS.balance}>
+            <WalletBalanceCell
+              balance={row.balance}
+              fiatValueUsd={row.balanceFiatValueUsd}
+            />
+          </WalletColumn>
+        )}
         <Stack {...COLUMNS.apr}>
           {networkFilter ? (
             <NetworkAprText
@@ -1546,7 +1692,14 @@ function BasicTokenRowCard({
               color={networkFilter.aprColor}
             />
           ) : (
-            <AprText asset={asset} hideSuffix />
+            <TableRate
+              asset={row.rateAsset}
+              missing={Boolean(
+                row.catalog &&
+                !row.catalog.item.aprInfo &&
+                !row.catalog.item.rateRange,
+              )}
+            />
           )}
         </Stack>
         <XStack w={END_COLUMN_WIDTH} flexShrink={0} jc="flex-end">
@@ -1600,6 +1753,10 @@ function BasicTokenRow({
 const TokenRow = memo(BasicTokenRow);
 
 function BasicEarnDesktopEarnTab({
+  refreshGeneration,
+  catalogRows,
+  accountEntries,
+  positionReadState,
   catalogStates,
   onRetryCatalog,
   isRetryingCatalog,
@@ -1610,9 +1767,14 @@ function BasicEarnDesktopEarnTab({
   walletHoldings,
   accountRankReady,
   showWalletColumn,
+  isWalletKnown,
   openRequest,
   categoryRequest,
 }: {
+  refreshGeneration?: number;
+  catalogRows?: IDesktopCatalogRow[];
+  accountEntries?: IEarnDesktopAccountMarket[];
+  positionReadState?: Parameters<typeof getCatalogDeposits>[2];
   trendingAssets: IEarnAvailableAsset[];
   fixedRateAssets: IEarnAvailableAsset[];
   catalogStates: IEarnTableCatalogStates;
@@ -1625,6 +1787,8 @@ function BasicEarnDesktopEarnTab({
   accountRankReady: boolean;
   /** False once it's known no wallet is connected */
   showWalletColumn: boolean;
+  /** The wallet's balances are read, none of them failing */
+  isWalletKnown: boolean;
   openRequest?: IEarnDesktopOpenRequest;
   categoryRequest?: IEarnDesktopCategoryRequest;
 }) {
@@ -1641,9 +1805,57 @@ function BasicEarnDesktopEarnTab({
   >();
 
   const { stableSymbols, isStableListIn, hasStableListError, retryStableList } =
-    useEarnStableAssetList();
+    useEarnStableAssetList({ enabled: !catalogRows });
   const { providers: aggregatedProviders, isSettled: protocolsSettled } =
-    useEarnAllProtocols();
+    useEarnAllProtocols({ enabled: !catalogRows });
+  const filtering = Boolean(catalogRows && selectedNetworkIds.length);
+  const filteredCatalog = useDesktopCatalog({
+    enabled: filtering,
+    refreshGeneration,
+    networkIds: selectedNetworkIds,
+  });
+  const buildCatalogRows = useCallback(
+    (entries: IDesktopCatalogRow[]): IEarnTableRow[] => {
+      const strategies = filterUSDaiOtherStrategyProtocols(
+        entries.flatMap((entry) =>
+          entry.offers.flatMap((offer) =>
+            offer.kind === 'protocol' &&
+            offer.catalogOffer &&
+            isCatalogEntryAvailable(offer.catalogOffer)
+              ? [offer.item]
+              : [],
+          ),
+        ),
+      );
+      const result = entries.map((catalog) => {
+        const { item, asset } = catalog;
+        const isFixedRate = item.productType === 'fixed';
+        const amounts = getCatalogDeposits(
+          item,
+          accountEntries ?? [],
+          positionReadState,
+        );
+        return {
+          catalog,
+          asset,
+          isFixedRate,
+          catalogDeposits: amounts,
+          strategies:
+            !isFixedRate && item.symbol.toUpperCase() === 'USDC'
+              ? strategies
+              : undefined,
+          key: (isFixedRate ? 'fixed:' : 'earn:') + item.assetId,
+          networkIds: [...new Set(item.offers.map((offer) => offer.networkId))],
+          depositedFiatValue: amounts.total,
+          tvl: Number(item.tvlFiatValue ?? 0),
+          rateAsset: asset,
+          offerCount: item.offers.length,
+        };
+      });
+      return accountRankReady ? sortEarnRowsByDefault(result) : result;
+    },
+    [accountEntries, accountRankReady, positionReadState],
+  );
   // Every protocol's offers for each token, before a row is opened: the
   // token's TVL, its rates on picked networks and its open list's length
   const { symbolTvl, protocolsBySymbol } = useMemo(() => {
@@ -1675,13 +1887,11 @@ function BasicEarnDesktopEarnTab({
   }, [deposits, lendingOffers]);
 
   const builtRows = useMemo<IEarnTableRow[]>(() => {
+    if (catalogRows) return buildCatalogRows(catalogRows);
     const build = (asset: IEarnAvailableAsset, isFixedRate: boolean) => {
       const symbolKey = asset.symbol.toLowerCase();
-      const lendingNetworks = isFixedRate
-        ? []
-        : (lendingOffers.get(symbolKey) ?? []).map(
-            (offer) => offer.market.networkId,
-          );
+      const lending = isFixedRate ? [] : (lendingOffers.get(symbolKey) ?? []);
+      const lendingNetworks = lending.map((offer) => offer.market.networkId);
       return {
         key: `${isFixedRate ? 'fixed' : 'earn'}:${asset.symbol}`,
         asset,
@@ -1696,25 +1906,40 @@ function BasicEarnDesktopEarnTab({
         balance: walletHoldings.get(symbolKey)?.amount,
         balanceFiatValueUsd: walletHoldings.get(symbolKey)?.fiatValueUsd,
         tvl: symbolTvl.get(symbolKey) ?? 0,
+        rateAsset: widenAssetAprWithLending(asset, lending),
         offerCount: buildTokenOffers({
           protocols: protocolsBySymbol.get(symbolKey) ?? [],
           lendingOffers: lendingOffers.get(symbolKey) ?? [],
           isFixedRate,
+          isHeld: (item) =>
+            isProtocolHeld({ deposits, item, symbol: asset.symbol }),
         }).length,
       };
     };
     const rows = [
       ...trendingAssets.map((asset) => build(asset, false)),
       ...fixedRateAssets.map((asset) => build(asset, true)),
-    ];
+    ].filter(
+      // A token with nothing to offer is no row: once every protocol's list
+      // is in, one with no option under it and no rate of its own to state
+      // (the server lists USDai for a product it has no open option for,
+      // which read "-" over "No data")
+      (row) =>
+        !protocolsSettled ||
+        row.offerCount > 0 ||
+        getAssetSortApr(row.rateAsset) > 0,
+    );
     // Account positions arrive one provider at a time. Keep the catalog order
     // during the initial read, while each row can already show its own data.
     if (!accountRankReady || !protocolsSettled) return rows;
     return sortEarnRowsByDefault(rows);
   }, [
+    buildCatalogRows,
+    catalogRows,
     accountRankReady,
     protocolsSettled,
     depositedBySymbol,
+    deposits,
     fixedRateAssets,
     lendingOffers,
     protocolsBySymbol,
@@ -1728,7 +1953,9 @@ function BasicEarnDesktopEarnTab({
 
   // A token's kind, as Loans and the pickers read it
   const classOfRow = useCallback(
-    (row: IEarnTableRow) => getLoanAssetType(row.asset.symbol, stableSymbols),
+    (row: IEarnTableRow) =>
+      row.catalog?.item.category ??
+      getLoanAssetType(row.asset.symbol, stableSymbols),
     [stableSymbols],
   );
   // The kinds the list has tokens of, then Fixed Income where it has some
@@ -1814,6 +2041,7 @@ function BasicEarnDesktopEarnTab({
   // With networks picked, a row in view speaks for its offers there alone:
   // their rates, their networks and, opened, the offers themselves
   const filteredRows = useMemo(() => {
+    if (filtering) return buildCatalogRows(filteredCatalog.rows);
     if (!selectedNetworkIds.length) {
       return allRows;
     }
@@ -1841,12 +2069,18 @@ function BasicEarnDesktopEarnTab({
             lendingOffers: lending,
             isFixedRate: row.isFixedRate,
             networkIds: selectedNetworkIds,
+            isHeld: (item) =>
+              isProtocolHeld({ deposits, item, symbol: row.asset.symbol }),
           }).length,
         },
       };
     });
   }, [
+    filtering,
+    filteredCatalog.rows,
+    buildCatalogRows,
     allRows,
+    deposits,
     lendingOffers,
     protocolsBySymbol,
     selectedNetworkIds,
@@ -1859,15 +2093,23 @@ function BasicEarnDesktopEarnTab({
     if (!tokenSort) {
       return shownRows;
     }
+    if (catalogRows)
+      return shownRows.toSorted((a, b) =>
+        compareCatalogValues(
+          a.catalog?.item.rateRange?.max,
+          b.catalog?.item.rateRange?.max,
+          tokenSort.direction === 'desc',
+        ),
+      );
     const getSortApr = (row: IEarnTableRow) =>
       row.networkFilter
         ? (row.networkFilter.aprRange?.max ?? 0)
-        : getAssetSortApr(row.asset);
+        : getAssetSortApr(row.rateAsset);
     const sign = tokenSort.direction === 'desc' ? -1 : 1;
     return shownRows.toSorted(
       (a, b) => sign * (getSortApr(a) - getSortApr(b)) || b.tvl - a.tvl,
     );
-  }, [shownRows, tokenSort]);
+  }, [catalogRows, shownRows, tokenSort]);
   // A user changing the view may fade the list. Background valuations and
   // reserve updates also reorder rows, but must leave painted content visible.
   const listOrderKey = useMemo(
@@ -1914,6 +2156,15 @@ function BasicEarnDesktopEarnTab({
     }
     const symbol = openRequest.symbol.toLowerCase();
     const row =
+      allRows.find(
+        (item) =>
+          item.catalog &&
+          !item.isFixedRate &&
+          item.asset.symbol.toLowerCase() === symbol,
+      ) ??
+      allRows.find(
+        (item) => item.catalog && item.asset.symbol.toLowerCase() === symbol,
+      ) ??
       allRows.find((item) => item.key.toLowerCase() === `earn:${symbol}`) ??
       allRows.find((item) => item.key.toLowerCase() === `fixed:${symbol}`);
     if (!row) {
@@ -1957,17 +2208,24 @@ function BasicEarnDesktopEarnTab({
   const isFiltered = Boolean(
     searchText.trim() || selectedNetworkIds.length || category !== 'all',
   );
-  const catalogState =
+  let catalogState =
     catalogStates[
       category === 'all' || category === 'fixedIncome' ? category : 'trending'
     ];
-  const needsClassification = category === 'stable' || category === 'other';
+  if (filtering) {
+    catalogState = filteredCatalog.isLoading ? 'loading' : 'ready';
+    if (filteredCatalog.failed) catalogState = 'unavailable';
+  }
+  const needsClassification =
+    !catalogRows && (category === 'stable' || category === 'other');
   const missingClassification = Boolean(needsClassification && !isStableListIn);
   const isAssetsLoading =
     catalogState === 'loading' ||
     (missingClassification && !hasStableListError);
   const isEmpty =
-    catalogState === 'ready' && !missingClassification && !rows.length;
+    catalogState === 'ready' &&
+    !missingClassification &&
+    (!rows.length || (filtering && !filteredCatalog.rows.length));
   const isSearchEmpty = Boolean(
     isEmpty &&
     searchText.trim() &&
@@ -1990,12 +2248,17 @@ function BasicEarnDesktopEarnTab({
   const hasCatalogError = catalogState === 'unavailable';
   const hasClassificationError = needsClassification && hasStableListError;
   const hasListError = hasCatalogError || hasClassificationError;
+  const retryFiltered = filteredCatalog.retry;
   const retryListReads = useCallback(async () => {
     await Promise.all([
-      ...(hasCatalogError ? [onRetryCatalog()] : []),
+      ...(hasCatalogError
+        ? [filtering ? retryFiltered() : onRetryCatalog()]
+        : []),
       ...(hasClassificationError ? [retryStableList()] : []),
     ]);
   }, [
+    filtering,
+    retryFiltered,
     hasCatalogError,
     hasClassificationError,
     onRetryCatalog,
@@ -2047,93 +2310,110 @@ function BasicEarnDesktopEarnTab({
       </XStack>
       <FixedIncomeOnlyContext.Provider value={category === 'fixedIncome'}>
         <WalletColumnContext.Provider value={showWalletColumn}>
-          <YStack mx="$-5">
-            <YStack testID="earn-desktop-earn-header" {...PINNED_HEADER_PROPS}>
-              <ListItem gap={ROW_GAP} minHeight="$8">
-                {/* No label over the tokens: their symbols name them (D100) */}
-                <Stack {...COLUMNS.asset} />
-                <Stack {...COLUMNS.network} {...WIDE_ONLY}>
-                  <HeaderLabel>
-                    {intl.formatMessage({ id: ETranslations.global_network })}
-                  </HeaderLabel>
-                </Stack>
-                <WalletColumn column={COLUMNS.balance}>
-                  <HeaderLabel align="right">
-                    {intl.formatMessage({
-                      id: ETranslations.global_wallet_balance,
-                    })}
-                  </HeaderLabel>
-                </WalletColumn>
-                <Stack {...COLUMNS.apr}>
-                  <EarnDesktopSortLabel
-                    sort="apr"
-                    current={tokenSort}
-                    onPress={handleTokenSort}
-                    testID="earn-desktop-earn-sort-apr"
+          <WalletBalancesKnownContext.Provider value={isWalletKnown}>
+            <YStack mx="$-5">
+              <YStack
+                testID="earn-desktop-earn-header"
+                {...PINNED_HEADER_PROPS}
+              >
+                <ListItem gap={ROW_GAP} minHeight="$8">
+                  {/* No label over the tokens: their symbols name them (D100) */}
+                  <Stack {...COLUMNS.asset} />
+                  <Stack {...COLUMNS.network} {...WIDE_ONLY}>
+                    <HeaderLabel>
+                      {intl.formatMessage({ id: ETranslations.global_network })}
+                    </HeaderLabel>
+                  </Stack>
+                  {catalogRows ? (
+                    <Stack {...COLUMNS.balance} {...WIDE_ONLY}>
+                      <HeaderLabel align="right">
+                        {intl.formatMessage({ id: ETranslations.earn_tvl })}
+                      </HeaderLabel>
+                    </Stack>
+                  ) : (
+                    <WalletColumn column={COLUMNS.balance}>
+                      <HeaderLabel align="right">
+                        {intl.formatMessage({
+                          id: ETranslations.global_wallet_balance,
+                        })}
+                      </HeaderLabel>
+                    </WalletColumn>
+                  )}
+                  <Stack {...COLUMNS.apr}>
+                    <EarnDesktopSortLabel
+                      sort="apr"
+                      current={tokenSort}
+                      onPress={handleTokenSort}
+                      testID="earn-desktop-earn-sort-apr"
+                    >
+                      {intl.formatMessage({ id: ETranslations.defi_apr_apy })}
+                    </EarnDesktopSortLabel>
+                  </Stack>
+                  <Stack w={END_COLUMN_WIDTH} flexShrink={0} />
+                </ListItem>
+              </YStack>
+              <YStack ref={listRef}>
+                {listError}
+                {isSearchEmpty ? (
+                  <EarnDesktopSearchEmpty
+                    query={searchText}
+                    kind="tokens"
+                    testID="earn-desktop-earn-clear-search"
+                    onClear={() => setSearchText('')}
                   >
-                    {intl.formatMessage({ id: ETranslations.defi_apr_apy })}
-                  </EarnDesktopSortLabel>
-                </Stack>
-                <Stack w={END_COLUMN_WIDTH} flexShrink={0} />
-              </ListItem>
+                    {TABLE_GHOST_ROWS}
+                  </EarnDesktopSearchEmpty>
+                ) : null}
+                {isEmpty && !isSearchEmpty && !hasListError ? (
+                  <EarnListEmptyState
+                    isFiltered={isFiltered}
+                    onReset={isFiltered ? handleResetFilters : undefined}
+                    resetTestID="earn-desktop-earn-reset"
+                    ghost={TABLE_GHOST_ROWS}
+                  />
+                ) : null}
+                {!isSearchEmpty &&
+                !hasListError &&
+                isAssetsLoading &&
+                !rows.length
+                  ? Array.from({ length: 6 }).map((_, index) => (
+                      <ListItem
+                        key={index}
+                        minHeight={ROW_HEIGHT}
+                        gap={ROW_GAP}
+                      >
+                        <XStack {...COLUMNS.asset} ai="center" gap="$3">
+                          <Skeleton w="$8" h="$8" radius="round" />
+                          <Skeleton w={96} h={18} borderRadius="$2" />
+                        </XStack>
+                        <Stack {...COLUMNS.network} {...WIDE_ONLY}>
+                          <Skeleton w={64} h={18} borderRadius="$2" />
+                        </Stack>
+                        <Stack {...column(2.8, 'flex-end')}>
+                          <Skeleton w={96} h={18} borderRadius="$2" />
+                        </Stack>
+                        <Stack w={END_COLUMN_WIDTH} flexShrink={0} />
+                      </ListItem>
+                    ))
+                  : null}
+                {!isSearchEmpty && (!isAssetsLoading || rows.length > 0)
+                  ? sortedRows.map((row) => (
+                      <TokenRow
+                        key={row.key}
+                        row={row}
+                        isHidden={!visibleKeys.has(row.key)}
+                        isOpen={row.key === openKey}
+                        onToggle={handleToggle}
+                        lendingOffers={lendingOffers.get(
+                          row.asset.symbol.toLowerCase(),
+                        )}
+                        deposits={deposits}
+                      />
+                    ))
+                  : null}
+              </YStack>
             </YStack>
-            <YStack ref={listRef}>
-              {listError}
-              {isSearchEmpty ? (
-                <EarnDesktopSearchEmpty
-                  query={searchText}
-                  kind="tokens"
-                  testID="earn-desktop-earn-clear-search"
-                  onClear={() => setSearchText('')}
-                >
-                  {TABLE_GHOST_ROWS}
-                </EarnDesktopSearchEmpty>
-              ) : null}
-              {isEmpty && !isSearchEmpty && !hasListError ? (
-                <EarnListEmptyState
-                  isFiltered={isFiltered}
-                  onReset={isFiltered ? handleResetFilters : undefined}
-                  resetTestID="earn-desktop-earn-reset"
-                  ghost={TABLE_GHOST_ROWS}
-                />
-              ) : null}
-              {!isSearchEmpty &&
-              !hasListError &&
-              isAssetsLoading &&
-              !rows.length
-                ? Array.from({ length: 6 }).map((_, index) => (
-                    <ListItem key={index} minHeight={ROW_HEIGHT} gap={ROW_GAP}>
-                      <XStack {...COLUMNS.asset} ai="center" gap="$3">
-                        <Skeleton w="$8" h="$8" radius="round" />
-                        <Skeleton w={96} h={18} borderRadius="$2" />
-                      </XStack>
-                      <Stack {...COLUMNS.network} {...WIDE_ONLY}>
-                        <Skeleton w={64} h={18} borderRadius="$2" />
-                      </Stack>
-                      <Stack {...column(2.8, 'flex-end')}>
-                        <Skeleton w={96} h={18} borderRadius="$2" />
-                      </Stack>
-                      <Stack w={END_COLUMN_WIDTH} flexShrink={0} />
-                    </ListItem>
-                  ))
-                : null}
-              {!isSearchEmpty && (!isAssetsLoading || rows.length > 0)
-                ? sortedRows.map((row) => (
-                    <TokenRow
-                      key={row.key}
-                      row={row}
-                      isHidden={!visibleKeys.has(row.key)}
-                      isOpen={row.key === openKey}
-                      onToggle={handleToggle}
-                      lendingOffers={lendingOffers.get(
-                        row.asset.symbol.toLowerCase(),
-                      )}
-                      deposits={deposits}
-                    />
-                  ))
-                : null}
-            </YStack>
-          </YStack>
+          </WalletBalancesKnownContext.Provider>
         </WalletColumnContext.Provider>
       </FixedIncomeOnlyContext.Provider>
     </YStack>

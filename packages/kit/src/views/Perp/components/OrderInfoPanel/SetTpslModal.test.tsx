@@ -37,10 +37,16 @@ const mockMidPrice = createContext('1830');
 const mockPositionSize = createContext('1');
 const mockOpenOrders = createContext<IPerpsFrontendOrder[]>([]);
 const mockSetPositionTpsl = jest.fn();
+const mockGetOrderSigner = jest.fn();
+const mockCancel = jest.fn();
 
 function mockContainer({ children }: PropsWithChildren) {
   return children;
 }
+
+jest.mock('react-native', () => ({
+  useWindowDimensions: () => ({ height: 800, width: 390 }),
+}));
 
 jest.mock('@onekeyhq/components', () => ({
   Page: Object.assign(mockContainer, {
@@ -48,12 +54,20 @@ jest.mock('@onekeyhq/components', () => ({
     Body: mockContainer,
     Footer: mockContainer,
   }),
+  ScrollView: mockContainer,
+  useDialogSheetLayout: () => ({ isSheet: false, bodyHeight: 0 }),
+  useSafeAreaInsets: () => ({ top: 0, bottom: 0 }),
   XStack: mockContainer,
   YStack: mockContainer,
   SizableText: ({ children }: PropsWithChildren) => <span>{children}</span>,
   Divider: () => null,
   Toast: { error: jest.fn() },
-  Checkbox: () => null,
+  Checkbox: ({ onChange }: { onChange: (checked: boolean) => void }) => (
+    <input
+      type="checkbox"
+      onChange={(event) => onChange(event.target.checked)}
+    />
+  ),
   getFontSize: () => 16,
   useMedia: () => ({ gtMd: true }),
   Button: ({
@@ -91,7 +105,11 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
 }));
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => ({
   useHyperliquidActions: () => ({
-    current: { setPositionTpsl: mockSetPositionTpsl },
+    current: {
+      setPositionTpsl: mockSetPositionTpsl,
+      getOrderSigner: mockGetOrderSigner,
+      cancelOrder: mockCancel,
+    },
   }),
   usePerpsActiveOpenOrdersAtom: () => [
     {
@@ -139,8 +157,22 @@ jest.mock('../../PerpsProviderMirror', () => ({
 jest.mock('../TradingGuardWrapper', () => ({
   TradingGuardWrapper: mockContainer,
 }));
-jest.mock('../TradingPanel/inputs/TradingFormInput', () => ({}));
-jest.mock('../PerpsSlider', () => ({}));
+jest.mock('../TradingPanel/inputs/TradingFormInput', () => ({
+  TradingFormInput: ({
+    value,
+    onChange,
+  }: {
+    value: string;
+    onChange: (text: string) => void;
+  }) => (
+    <input
+      aria-label="Partial amount"
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+    />
+  ),
+}));
+jest.mock('../PerpsSlider', () => ({ PerpsSlider: () => null }));
 
 function modalAtMid(
   mid: string,
@@ -233,6 +265,31 @@ describe('position TP/SL confirmation', () => {
     } finally {
       mockActiveOwner = mockAccountAddress;
       mockRoute = originalRoute;
+    }
+  });
+
+  it('keeps fractional keypad edits until submission and caps the partial size', async () => {
+    const native = jest.replaceProperty(platformEnv, 'isNative', true);
+    try {
+      render(modalAtMid('1830', { positionSize: '20' }));
+      fireEvent.click(screen.getByRole('button', { name: '+10%' }));
+      fireEvent.click(screen.getByRole('checkbox'));
+      const amount = screen.getByLabelText<HTMLInputElement>('Partial amount');
+      fireEvent.change(amount, { target: { value: '21' } });
+      expect(amount.value).toBe('20');
+      fireEvent.change(amount, { target: { value: '' } });
+      for (const digit of '1.50') {
+        fireEvent.change(amount, { target: { value: amount.value + digit } });
+      }
+      expect(amount.value).toBe('1.50');
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm Order' }));
+      await waitFor(() =>
+        expect(mockSetPositionTpsl).toHaveBeenCalledWith(
+          expect.objectContaining({ positionSize: '1.5' }),
+        ),
+      );
+    } finally {
+      native.restore();
     }
   });
 
@@ -345,6 +402,44 @@ describe('position TP/SL confirmation', () => {
       ).toBeTruthy();
     },
   );
+
+  it('keeps the TP cancellation signer while looking up market metadata', async () => {
+    const signer = { accountId: 'wallet', mode: 'agent' };
+    mockGetOrderSigner.mockReturnValue(signer);
+    mockGetSymbolMeta.mockImplementationOnce(async () => {
+      mockGetOrderSigner.mockReturnValue({ ...signer, mode: 'main' });
+      return { assetId: 1 };
+    });
+    const order: IPerpsFrontendOrder = {
+      coin: 'ETH',
+      side: 'A',
+      limitPx: '1850',
+      sz: '0',
+      origSz: '0',
+      oid: 1,
+      cloid: null,
+      timestamp: 1,
+      orderType: 'Take Profit Market',
+      isTrigger: true,
+      triggerCondition: 'Price above 1850',
+      triggerPx: '1850',
+      isPositionTpsl: true,
+      reduceOnly: true,
+      children: [],
+      tif: 'Gtc',
+    };
+    render(modalAtMid('1830', { orders: [order] }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    });
+    expect(mockCancel).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expectedAccountAddress: mockAccountAddress,
+        expectedSigner: signer,
+        orders: [{ assetId: 1, oid: 1 }],
+      }),
+    );
+  });
 
   it.each([
     { positionSize: '1', kind: 'tp', triggerPx: '1850', relation: 'above' },

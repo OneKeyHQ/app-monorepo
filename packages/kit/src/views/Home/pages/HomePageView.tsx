@@ -1786,10 +1786,13 @@ function BaseHomePageView({
   }, [handleSwitchWalletHomeTab, refreshWalletList]);
 
   const homePageContent = useMemo(() => {
+    // The native tab bar overlays the scene on iOS and the floating Android
+    // bar, so these empty states center in what stays visible above it, as
+    // NoWalletContent does. Elsewhere the offset is undefined.
     if (accountNetworkNotSupported) {
       return (
         <YStack height="100%">
-          <Stack flex={1} justifyContent="center">
+          <Stack flex={1} justifyContent="center" pb={tabBarHeight}>
             <NetworkUnsupportedWarning
               networkId={network?.id ?? ''}
               emptyStyle
@@ -1833,7 +1836,7 @@ function BaseHomePageView({
             accountId={activeAccount.dbAccount?.id}
             credentialId={localSecretEnvelopeCredentialId}
           />
-          <Stack flex={1} justifyContent="center">
+          <Stack flex={1} justifyContent="center" pb={tabBarHeight}>
             {emptyAccountView}
           </Stack>
         </YStack>
@@ -1869,6 +1872,7 @@ function BaseHomePageView({
     network?.id,
     network?.isAllNetworks,
     tabs,
+    tabBarHeight,
   ]);
 
   const hasNoUsableWallet = accountUtils.hasNoUsableWallet({

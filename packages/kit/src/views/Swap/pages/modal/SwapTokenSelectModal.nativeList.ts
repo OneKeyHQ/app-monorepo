@@ -179,6 +179,12 @@ export function buildSwapTokenNativeListSnapshot({
   // An expanded group is one card: its rows share a fill and take their
   // corners from their place in the group.
   const groupContainerStyle = { backgroundColor: theme.subduedBackground };
+  // Logos of other networks' tokens are often not loaded yet: show a
+  // placeholder rather than a blank spot until they arrive.
+  const tokenImage = (uri: string | undefined) =>
+    uri
+      ? { uri, width: 40, height: 40, loadingStrategy: 'skeleton' as const }
+      : undefined;
   const tokenFallback = (symbol: string) =>
     getNativeListTokenFallback({
       symbol,
@@ -218,9 +224,7 @@ export function buildSwapTokenNativeListSnapshot({
         ...(favoriteStar ? { leadingAction: favoriteStar } : {}),
         leading: {
           kind: 'token',
-          image: item.logoURI
-            ? { uri: item.logoURI, width: 40, height: 40 }
-            : undefined,
+          image: tokenImage(item.logoURI),
           ...tokenFallback(item.symbol),
         },
         title: item.symbol,
@@ -420,9 +424,7 @@ export function buildSwapTokenNativeListSnapshot({
       ...(favoriteStar && !member ? { leadingAction: favoriteStar } : {}),
       leading: {
         kind: 'token',
-        image: token.logoURI
-          ? { uri: token.logoURI, width: 40, height: 40 }
-          : undefined,
+        image: tokenImage(token.logoURI),
         networkImage: token.networkLogoURI
           ? { uri: token.networkLogoURI, width: 16, height: 16 }
           : undefined,

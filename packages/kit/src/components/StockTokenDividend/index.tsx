@@ -1,9 +1,8 @@
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
 import {
-  Button,
   Dialog,
   Icon,
   IconButton,
@@ -11,9 +10,6 @@ import {
   SizableText,
   XStack,
   YStack,
-  runAfterActionListClose,
-  useDialogInstance,
-  usePopoverContext,
 } from '@onekeyhq/components';
 import useFormatDate from '@onekeyhq/kit/src/hooks/useFormatDate';
 import { getIssuerLabel } from '@onekeyhq/kit/src/utils/stockIssuerLabel';
@@ -22,6 +18,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 
 import {
+  formatStockShareRatio,
   getVerifiedStockDividend,
   getVerifiedStockMultiplierChange,
   isNonDividendMultiplierChange,
@@ -31,6 +28,7 @@ import type {
   IStockCorporateActionToken,
   IVerifiedStockMultiplierChange,
 } from './multiplierChange';
+import type { IntlShape } from 'react-intl';
 
 const PRESSABLE_HOVER_STYLE = { opacity: 0.8 } as const;
 
@@ -61,69 +59,118 @@ function DetailRow({
 }
 
 function formatSplitHeading(
+  intl: IntlShape,
   change: Extract<
     IVerifiedStockMultiplierChange,
     { type: 'split' | 'reverse_split' }
   >,
 ) {
   const { numerator, denominator } = change.splitRatio;
-  if (change.type === 'reverse_split') {
-    return `Reverse split · ${numerator}-for-${denominator}`;
-  }
-  return `Split · ${numerator}-for-${denominator}`;
+  return intl.formatMessage(
+    {
+      id:
+        change.type === 'reverse_split'
+          ? ETranslations.stock_reverse_split_ratio__title
+          : ETranslations.stock_split_ratio__title,
+    },
+    { numerator, denominator },
+  );
 }
 
-function getActionNote(change: IVerifiedStockMultiplierChange) {
+function getActionNote(
+  intl: IntlShape,
+  change: IVerifiedStockMultiplierChange,
+) {
   if (change.type === 'dividend') {
-    return change.adjustment === 'price'
-      ? 'Reflected in token price. No cash paid.'
-      : 'Reflected in balance. No cash paid.';
+    return intl.formatMessage({
+      id:
+        change.adjustment === 'price'
+          ? ETranslations.stock_dividend_in_token_price_no_cash__desc
+          : ETranslations.stock_dividend_in_balance_no_cash__desc,
+    });
   }
   if (change.adjustment === 'price') {
-    return 'Reflected in token price';
+    return intl.formatMessage({
+      id: ETranslations.stock_corporate_action_in_token_price__desc,
+    });
   }
-  if (change.type === 'reverse_split') {
-    return `Amount ÷${change.impactFactor}, price ×${change.impactFactor}. Value unchanged.`;
-  }
-  return `Amount ×${change.impactFactor}, price ÷${change.impactFactor}. Value unchanged.`;
+  return intl.formatMessage(
+    {
+      id:
+        change.type === 'reverse_split'
+          ? ETranslations.stock_reverse_split_amount_change__desc
+          : ETranslations.stock_split_amount_change__desc,
+    },
+    { factor: change.impactFactor },
+  );
 }
 
-function StockCorporateActionDialogContent({
+export function getStockCorporateActionSubtitle(
+  token: IStockCorporateActionToken,
+) {
+  return [token.symbol ?? token.stockId, getIssuerLabel(token.issuer)].join(
+    ' · ',
+  );
+}
+
+// Dividends and splits details for the token: the latest verified action, or
+// the empty state. As a page pushed inside a popover sheet the sheet header
+// carries the title and the back button, so `showHeading` is off there.
+export function StockCorporateActionContent({
   token,
-  change,
+  showHeading = true,
+  onBack,
 }: {
   token: IStockCorporateActionToken;
-  change?: IVerifiedStockMultiplierChange;
+  showHeading?: boolean;
+  onBack?: () => void;
 }) {
   const intl = useIntl();
-  const dialog = useDialogInstance();
   const { formatDate } = useFormatDate();
-
-  const handleClose = useCallback(() => {
-    void dialog.close();
-  }, [dialog]);
-
-  const subtitle = [
-    token.symbol ?? token.stockId,
-    getIssuerLabel(token.issuer),
-  ].join(' · ');
+  const change = getVerifiedStockMultiplierChange(token.latestMultiplierChange);
   const sourceUrl = change?.sourceUrl;
+  const multiplierBefore = change?.before
+    ? formatStockShareRatio(change.before)
+    : undefined;
+  const multiplierAfter = change?.after
+    ? formatStockShareRatio(change.after)
+    : undefined;
 
   return (
-    <YStack gap="$4" testID="stock-corporate-action-dialog">
-      <YStack gap="$1" alignItems="center">
-        <SizableText size="$headingSm" color="$text" textAlign="center">
-          Dividends & splits
-        </SizableText>
-        <SizableText
-          size="$bodySm"
-          color="$textSubdued"
-          textAlign="center"
-          testID="stock-action-subtitle"
-        >
-          {subtitle}
-        </SizableText>
-      </YStack>
+    <YStack gap="$4" testID="stock-corporate-action-content">
+      {showHeading ? (
+        <YStack gap="$1" alignItems="center">
+          {onBack ? (
+            <IconButton
+              testID="stock-action-back"
+              icon="ChevronLeftOutline"
+              size="small"
+              variant="tertiary"
+              accessibilityLabel={intl.formatMessage({
+                id: ETranslations.global_back,
+              })}
+              position="absolute"
+              left={0}
+              top={0}
+              zIndex={1}
+              onPress={onBack}
+            />
+          ) : null}
+          <SizableText size="$headingSm" color="$text" textAlign="center">
+            {intl.formatMessage({
+              id: ETranslations.stock_dividends_splits__title,
+            })}
+          </SizableText>
+          <SizableText
+            size="$bodySm"
+            color="$textSubdued"
+            textAlign="center"
+            testID="stock-action-subtitle"
+          >
+            {getStockCorporateActionSubtitle(token)}
+          </SizableText>
+        </YStack>
+      ) : null}
 
       {change ? (
         <YStack
@@ -139,22 +186,28 @@ function StockCorporateActionDialogContent({
             testID="stock-action-card-title"
           >
             {change.type === 'dividend'
-              ? 'Dividend'
-              : formatSplitHeading(change)}
+              ? intl.formatMessage({ id: ETranslations.stock_dividend__title })
+              : formatSplitHeading(intl, change)}
           </SizableText>
           <DetailRow
-            label="Effective on token"
+            label={intl.formatMessage({
+              id: ETranslations.stock_corporate_action_effective_on_token__title,
+            })}
             value={formatDate(change.effectiveAt, { hideTimeForever: true })}
             testID="stock-action-effective-date"
           />
           {change.type === 'dividend' ? (
             <DetailRow
-              label="Stock pay date"
+              label={intl.formatMessage({
+                id: ETranslations.stock_dividend_pay_date__title,
+              })}
               value={formatDate(change.stockPayDate, { hideTimeForever: true })}
               testID="stock-action-pay-date"
             />
           ) : null}
-          {change.before && change.after ? (
+          {multiplierBefore &&
+          multiplierAfter &&
+          multiplierBefore !== multiplierAfter ? (
             <DetailRow
               label={intl.formatMessage({
                 id:
@@ -162,7 +215,7 @@ function StockCorporateActionDialogContent({
                     ? ETranslations.trade_stocks_token_to_share_ratio
                     : ETranslations.market_chart_indicator_multiplier__title,
               })}
-              value={`${change.before} → ${change.after}`}
+              value={`${multiplierBefore} → ${multiplierAfter}`}
               testID="stock-action-multiplier"
             />
           ) : null}
@@ -177,7 +230,9 @@ function StockCorporateActionDialogContent({
           testID="stock-action-empty"
         >
           <SizableText size="$bodyMd" color="$textSubdued" textAlign="center">
-            No verified info yet
+            {intl.formatMessage({
+              id: ETranslations.stock_dividend_no_verified_info__desc,
+            })}
           </SizableText>
         </YStack>
       )}
@@ -190,7 +245,7 @@ function StockCorporateActionDialogContent({
             flex={1}
             testID="stock-action-note"
           >
-            {getActionNote(change)}
+            {getActionNote(intl, change)}
           </SizableText>
           {sourceUrl ? (
             <XStack
@@ -214,74 +269,65 @@ function StockCorporateActionDialogContent({
           ) : null}
         </XStack>
       ) : null}
-
-      <Button
-        testID="stock-action-got-it"
-        w="100%"
-        size="small"
-        variant="accent"
-        borderWidth={0}
-        borderRadius="$3"
-        py="$3"
-        onPress={handleClose}
-      >
-        {intl.formatMessage({ id: ETranslations.global_got_it })}
-      </Button>
     </YStack>
   );
 }
 
 function showStockCorporateActionDialog({
+  intl,
   token,
-  change,
 }: {
+  intl: IntlShape;
   token: IStockCorporateActionToken;
-  change?: IVerifiedStockMultiplierChange;
 }) {
   Dialog.show({
     showHeader: false,
-    showFooter: false,
+    showCancelButton: false,
+    onConfirmText: intl.formatMessage({ id: ETranslations.global_got_it }),
     contentContainerProps: {
-      p: '$6',
+      pt: '$6',
     },
     floatingPanelProps: {
       width: 420,
       borderRadius: '$5',
     },
-    renderContent: (
-      <StockCorporateActionDialogContent token={token} change={change} />
-    ),
+    renderContent: <StockCorporateActionContent token={token} />,
   });
 }
 
 export function StockTokenCorporateActionRow({
   token,
   inPopover,
+  onOpen,
 }: {
   token: IStockCorporateActionToken;
   inPopover?: boolean;
+  // Opens the details inside the surface that shows the row; without it the
+  // row opens them in a dialog.
+  onOpen?: () => void;
 }) {
+  const intl = useIntl();
   const { formatDate } = useFormatDate();
-  const { closePopover } = usePopoverContext();
   const change = getVerifiedStockMultiplierChange(token.latestMultiplierChange);
 
-  let summaryText = 'No verified info yet';
+  let summaryText = intl.formatMessage({
+    id: ETranslations.stock_dividend_no_verified_info__desc,
+  });
   if (change?.type === 'dividend') {
-    summaryText = `Dividend · ${formatDate(change.effectiveAt, {
-      hideTimeForever: true,
-    })}`;
+    summaryText = `${intl.formatMessage({
+      id: ETranslations.stock_dividend__title,
+    })} · ${formatDate(change.effectiveAt, { hideTimeForever: true })}`;
   } else if (change) {
-    summaryText = formatSplitHeading(change);
+    summaryText = formatSplitHeading(intl, change);
   }
 
   const handleOpen = useCallback(() => {
-    const show = () => showStockCorporateActionDialog({ token, change });
-    if (inPopover) {
-      void runAfterActionListClose(() => closePopover?.(), show);
-    } else {
-      show();
+    if (onOpen) {
+      onOpen();
+      return;
     }
-  }, [change, closePopover, inPopover, token]);
+    showStockCorporateActionDialog({ intl, token });
+  }, [intl, onOpen, token]);
 
   return (
     <XStack
@@ -304,7 +350,9 @@ export function StockTokenCorporateActionRow({
         color="$textSubdued"
         flexShrink={0}
       >
-        Dividends & splits
+        {intl.formatMessage({
+          id: ETranslations.stock_dividends_splits__title,
+        })}
       </SizableText>
       <XStack
         flex={1}
@@ -328,23 +376,16 @@ export function StockTokenCorporateActionRow({
   );
 }
 
-function WalletStockDividendContent({
+function WalletStockDividendSummary({
   token,
+  onOpenDetails,
 }: {
   token: IStockCorporateActionToken;
+  onOpenDetails: () => void;
 }) {
   const intl = useIntl();
   const { formatDate } = useFormatDate();
-  const { closePopover } = usePopoverContext();
   const dividend = getVerifiedStockDividend(token.latestMultiplierChange);
-
-  const handleOpenDetails = useCallback(() => {
-    if (!dividend) return;
-    void runAfterActionListClose(
-      () => closePopover?.(),
-      () => showStockCorporateActionDialog({ token, change: dividend }),
-    );
-  }, [closePopover, dividend, token]);
 
   if (!dividend) {
     return (
@@ -357,7 +398,9 @@ function WalletStockDividendContent({
         testID="wallet-stock-dividend-empty"
       >
         <SizableText size="$bodyMdMedium" color="$text" flexShrink={0}>
-          Latest dividend
+          {intl.formatMessage({
+            id: ETranslations.stock_latest_dividend__title,
+          })}
         </SizableText>
         <SizableText
           size="$bodyMd"
@@ -365,7 +408,9 @@ function WalletStockDividendContent({
           textAlign="right"
           flexShrink={1}
         >
-          No verified info yet
+          {intl.formatMessage({
+            id: ETranslations.stock_dividend_no_verified_info__desc,
+          })}
         </SizableText>
       </XStack>
     );
@@ -375,7 +420,9 @@ function WalletStockDividendContent({
     <YStack px="$4" py="$3.5" gap="$2" testID="wallet-stock-dividend-summary">
       <XStack alignItems="center" justifyContent="space-between" gap="$2">
         <SizableText size="$bodyMdMedium" color="$text" flexShrink={0}>
-          Latest dividend
+          {intl.formatMessage({
+            id: ETranslations.stock_latest_dividend__title,
+          })}
         </SizableText>
         <SizableText
           size="$bodyMdMedium"
@@ -393,9 +440,12 @@ function WalletStockDividendContent({
           flexShrink={1}
           testID="wallet-stock-dividend-treatment"
         >
-          {dividend.adjustment === 'price'
-            ? 'Reflected in token price'
-            : 'Reflected in balance'}
+          {intl.formatMessage({
+            id:
+              dividend.adjustment === 'price'
+                ? ETranslations.stock_corporate_action_in_token_price__desc
+                : ETranslations.stock_corporate_action_in_balance__desc,
+          })}
         </SizableText>
         <XStack
           alignItems="center"
@@ -406,7 +456,7 @@ function WalletStockDividendContent({
           testID="wallet-stock-dividend-details"
           cursor={!platformEnv.isNativeAndroid ? 'pointer' : undefined}
           hoverStyle={PRESSABLE_HOVER_STYLE}
-          onPress={handleOpenDetails}
+          onPress={onOpenDetails}
         >
           <SizableText size="$bodySmMedium" color="$text">
             {intl.formatMessage({ id: ETranslations.global_details })}
@@ -418,17 +468,40 @@ function WalletStockDividendContent({
   );
 }
 
+// The popover unmounts its content when it closes, so each opening starts on
+// the summary.
+function WalletStockDividendContent({
+  token,
+}: {
+  token: IStockCorporateActionToken;
+}) {
+  const [showDetails, setShowDetails] = useState(false);
+  const openDetails = useCallback(() => setShowDetails(true), []);
+  const goBack = useCallback(() => setShowDetails(false), []);
+  return showDetails ? (
+    <YStack px="$4" py="$3.5">
+      <StockCorporateActionContent token={token} onBack={goBack} />
+    </YStack>
+  ) : (
+    <WalletStockDividendSummary token={token} onOpenDetails={openDetails} />
+  );
+}
+
 export function WalletStockDividendPopover({
   token,
 }: {
   token: IStockCorporateActionToken;
 }) {
+  const intl = useIntl();
   if (isNonDividendMultiplierChange(token.latestMultiplierChange)) {
     return null;
   }
+  const title = intl.formatMessage({
+    id: ETranslations.stock_latest_dividend__title,
+  });
   return (
     <Popover
-      title="Latest dividend"
+      title={title}
       showHeader={false}
       placement="bottom-start"
       nativePresentation={platformEnv.isNativeAndroid ? 'sheet' : 'anchored'}
@@ -439,7 +512,7 @@ export function WalletStockDividendPopover({
           icon="InfoCircleOutline"
           size="small"
           variant="tertiary"
-          accessibilityLabel="Latest dividend"
+          accessibilityLabel={title}
         />
       }
       renderContent={<WalletStockDividendContent token={token} />}

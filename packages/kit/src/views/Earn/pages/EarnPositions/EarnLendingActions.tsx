@@ -71,6 +71,7 @@ import type {
   IEarnPositionMeta,
   IEarnPositionSectionAsset,
 } from './mobile/earnPositionModel';
+import type { usePortfolioBorrowRewards } from './mobile/usePortfolioBorrowRewards';
 import type { IStakePendingTx } from '../../hooks/useStakingPendingTxs';
 
 /**
@@ -79,6 +80,7 @@ import type { IStakePendingTx } from '../../hooks/useStakingPendingTxs';
  * while its change is out, and the way to read the account's markets again
  */
 export type IPortfolioLendingActions = {
+  batchRewards?: ReturnType<typeof usePortfolioBorrowRewards>;
   pendingTxs: IStakePendingTx[];
   isPendingHistoryAvailable: (networkId: string) => boolean;
   /** reads the account's markets again, as the market page's refresh does */
@@ -202,11 +204,13 @@ export function LendingCardScope({
     marketAddress: market.market.marketAddress,
     accountId: market.accountId,
     accountAddress: market.accountAddress,
-    enabled: Boolean(market.accountAddress),
+    enabled: !actions?.batchRewards && Boolean(market.accountAddress),
   });
+  const batchRewards = actions?.batchRewards;
   const refreshRewards = useCallback(() => {
-    void runRewardsRefresh();
-  }, [runRewardsRefresh]);
+    if (batchRewards) void batchRewards.refresh();
+    else void runRewardsRefresh();
+  }, [batchRewards, runRewardsRefresh]);
   const settledCount = actions?.settledCount ?? 0;
   const seenSettledCountRef = useRef(settledCount);
   useEffect(() => {
@@ -215,10 +219,15 @@ export function LendingCardScope({
     }
     seenSettledCountRef.current = settledCount;
     void refreshEModeStatus();
-    refreshRewards();
-  }, [refreshEModeStatus, refreshRewards, settledCount]);
+    if (!batchRewards) refreshRewards();
+  }, [batchRewards, refreshEModeStatus, refreshRewards, settledCount]);
   const visibleEModeStatus = isError ? null : eModeStatus;
-  const visibleRewards = isRewardsError ? null : borrowRewards;
+  const marketRewards = isRewardsError ? null : borrowRewards;
+  const batchItem =
+    batchRewards && !readOnly ? batchRewards.get(market) : undefined;
+  const visibleRewards = batchRewards
+    ? (batchItem?.rewards ?? null)
+    : marketRewards;
   const value = useMemo(
     () => ({
       market,
@@ -585,8 +594,8 @@ export function useLendingCardRewards():
     onClaimed: handleClaimed,
   });
   const rewards = useMemo(
-    () => lendingRewardsOf(card?.borrowRewards),
-    [card?.borrowRewards],
+    () => lendingRewardsOf(card?.borrowRewards, Boolean(actions?.batchRewards)),
+    [card?.borrowRewards, actions?.batchRewards],
   );
   const networkId = card?.market.market.networkId;
   return useMemo(() => {
@@ -597,11 +606,17 @@ export function useLendingCardRewards():
     return {
       rewards,
       networkId,
-      isAvailable: actions?.isPendingHistoryAvailable(networkId) ?? false,
+      isAvailable: Boolean(
+        rewards.viewOnly || actions?.isPendingHistoryAvailable(networkId),
+      ),
       isPending: (row: IEarnLendingRewardRow) =>
         !row.isElsewhere && pendingIds.has(row.claimId),
       open: () => {
-        if (!actions?.isPendingHistoryAvailable(networkId)) return;
+        if (
+          !actions ||
+          (!rewards.viewOnly && !actions.isPendingHistoryAvailable(networkId))
+        )
+          return;
         actions?.onOpenWindow();
         openRewardsDialog();
       },
@@ -672,6 +687,83 @@ export function LendingRowButton({
     >
       {label}
     </Button>
+  );
+}
+
+/**
+ * Whether a lending card's table has a Collateral column: a card read from
+ * its market, with a supplied row the market says counts as collateral or
+ * not
+ */
+export function useHasLendingCollateral(assets: IEarnPositionSectionAsset[]) {
+  const card = useContext(LendingCardContext);
+  return (
+    Boolean(card) &&
+    !card?.readOnly &&
+    assets.some((asset) => Boolean(lendingCollateralOf(asset)))
+  );
+}
+
+/**
+ * A supplied row's collateral switch in the wide table's own column (12-11,
+ * QA 112: hung under the name it left the row's middle empty): the control
+ * of LendingCollateralLine without its line and its word, which the column's
+ * title says
+ */
+export function LendingCollateralControl({
+  asset,
+}: {
+  asset: IEarnPositionSectionAsset;
+}) {
+  const intl = useIntl();
+  const card = useContext(LendingCardContext);
+  const actions = usePortfolioLendingActions();
+  const collateral = lendingCollateralOf(asset);
+  if (!collateral || card?.readOnly) {
+    return null;
+  }
+  const label = intl.formatMessage({ id: ETranslations.defi_collateral });
+  const { reserve, market } = collateral;
+  if (collateral.state === 'unavailable') {
+    return (
+      <Stack
+        testID={`earn-portfolio-lending-collateral-${reserve.token.symbol}`}
+        {...(platformEnv.isRuntimeBrowser
+          ? {
+              role: 'img' as const,
+              'aria-label': [
+                reserve.token.symbol,
+                label,
+                intl.formatMessage({
+                  id: ETranslations.global_not_available,
+                }),
+              ].join(', '),
+            }
+          : {})}
+      >
+        <CollateralBadge canBeCollateral={false} unavailableBg="$bgStrong" />
+      </Stack>
+    );
+  }
+  return (
+    <Stack testID={`earn-portfolio-lending-collateral-${reserve.token.symbol}`}>
+      <CollateralSwitch
+        market={market.market}
+        accountId={market.accountId}
+        accountAddress={market.accountAddress}
+        pendingHistoryAvailable={
+          Boolean(market.accountAddress) &&
+          (actions?.isPendingHistoryAvailable(market.market.networkId) ?? false)
+        }
+        item={reserve}
+        eModeId={card?.eModeStatus?.eModeId}
+        pendingTxs={(actions?.pendingTxs ?? NO_PENDING_TXS).filter(
+          (tx) => tx.decodedTx.networkId === market.market.networkId,
+        )}
+        refreshAllBorrowData={actions?.refresh ?? refreshNothing}
+        size={ESwitchSize.extraSmall}
+      />
+    </Stack>
   );
 }
 

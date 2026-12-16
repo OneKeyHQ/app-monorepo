@@ -116,6 +116,7 @@ import {
   removeImeCompositionSpaces,
 } from '../../components/SwapTokenSelectorDesktop';
 import { useSwapAddressInfo } from '../../hooks/useSwapAccount';
+import { useSwapSelectorAssetNetworks } from '../../hooks/useSwapSelectorAssetNetworks';
 import { useSwapTokenRiskCheck } from '../../hooks/useSwapTokenRiskCheck';
 import {
   useSwapTokenList,
@@ -572,9 +573,6 @@ const SwapTokenSelectPage = ({
     hasTokens: selectorAllNetworkTokens !== undefined,
     status: selectorAllNetworkStatus,
     identityVersion: tokenSelectorCacheEpoch.identity,
-    restoresCompleteHoldings: Boolean(
-      platformEnv.isDesktop || platformEnv.isWeb,
-    ),
   });
   const desktopSessionScopeKey = `${selectorAllNetworkTokenListCacheKey}__${tokenSelectorCacheEpoch.identity}`;
   const disableNetworks = useMemo(() => {
@@ -1689,6 +1687,12 @@ const SwapTokenSelectPage = ({
       swapAllSupportNetworks,
     ],
   );
+  const { columnAssetNetworks, getMoreNetworksValues } =
+    useSwapSelectorAssetNetworks({
+      assetNetworks: selectorAssetNetworks,
+      status: selectorAllNetworkStatus,
+      refreshVersion: tokenSelectorCacheEpoch.refresh,
+    });
 
   const openChainSelector = useConfigurableChainSelector();
   const { bottom } = useSafeAreaInsets();
@@ -1814,7 +1818,7 @@ const SwapTokenSelectPage = ({
                   }
                 : undefined
             }
-            assetNetworks={selectorAssetNetworks}
+            assetNetworks={columnAssetNetworks}
             disableNetworks={disableNetworks}
             networkSearchValue={networkSearchInputValue}
             tokenSearchValue={searchInputValue}
@@ -1911,18 +1915,12 @@ const SwapTokenSelectPage = ({
                 if (moreNetworkIds.length === 0) return;
                 openChainSelector({
                   networkIds: moreNetworkIds,
-                  // The holdings the desktop column sums up. Until that
-                  // snapshot is ready the page lists no asset section. The
-                  // page counts a network as holding assets above 1 unit of
-                  // the display currency, the desktop column above zero.
-                  networkValues:
-                    selectorAssetNetworks &&
-                    Object.fromEntries(
-                      selectorAssetNetworks.map(({ network, fiatValue }) => [
-                        network.networkId,
-                        fiatValue,
-                      ]),
-                    ),
+                  // The holdings the desktop column sums up. Without any the
+                  // page lists no asset section, and it adds one when they
+                  // arrive. The page counts a network as holding assets above
+                  // 1 unit of the display currency, the desktop column above
+                  // zero.
+                  ...getMoreNetworksValues(),
                   networkValueCurrency: settingsPersistAtom.currencyInfo.id,
                   hideLowValueNetworkValue: true,
                   groupByNetworkValue: true,

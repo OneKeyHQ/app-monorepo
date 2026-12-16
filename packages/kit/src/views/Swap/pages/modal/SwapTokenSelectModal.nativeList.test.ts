@@ -341,6 +341,47 @@ describe('Swap NativeList row adapter', () => {
     );
   });
 
+  it('shows a placeholder while a token or group logo loads', () => {
+    const built = buildSwapTokenNativeListSnapshot({
+      tokens: [
+        {
+          kind: 'group',
+          key: 'stock:GOOGL',
+          symbol: 'GOOGL',
+          name: 'Alphabet',
+          logoURI: 'https://example.com/GOOGL.png',
+          expanded: false,
+          members: [{ token: token('GOOGLon', 'evm--56', '0xa1') }],
+        },
+        token('USDC', 'evm--1', '0x1234'),
+      ],
+      theme,
+      disabledNetworkIds: [],
+      isMediumScreen: false,
+      isDesktopSelector: true,
+      currencySymbol: '$',
+      otherNetworkStartIndex: -1,
+      warningIndex: -1,
+      warningText: 'Unknown token',
+      warningIconColor: '#8b6b00',
+    });
+
+    expect(rows(built.snapshot).map((row) => row.leading)).toEqual([
+      expect.objectContaining({
+        image: expect.objectContaining({
+          uri: 'https://example.com/GOOGL.png',
+          loadingStrategy: 'skeleton',
+        }),
+      }),
+      expect.objectContaining({
+        image: expect.objectContaining({
+          uri: 'https://example.com/USDC.png',
+          loadingStrategy: 'skeleton',
+        }),
+      }),
+    ]);
+  });
+
   describe('a favorite traded as several tokens', () => {
     const members = [
       {

@@ -248,10 +248,11 @@ jest.mock('./layouts/chartDataExport', () => ({
     mockSaveChartDataCsv(csv, fileName),
 }));
 
+let mockGtMd = true;
 jest.mock('@onekeyhq/components', () => ({
   getFontSize: (size: '$bodyXs' | '$bodySm' | '$bodyMd') =>
     ({ $bodyXs: 11, $bodySm: 12, $bodyMd: 14 })[size],
-  useMedia: () => ({ gtMd: true }),
+  useMedia: () => ({ gtMd: mockGtMd }),
   IconButton: ({
     onPress,
     testID,
@@ -2089,6 +2090,8 @@ describe('TradingViewNativeContainer', () => {
           { c: 101.5, h: 110, l: 90, o: 103, t: 1, v: 10 },
           { c: 106.5, h: 112, l: 100, o: 102.25, t: 2, v: 20 },
         ],
+        // The last trade, which the averaged close has moved away from.
+        lastTradedPrice: 108,
       }),
     );
   });
@@ -3141,9 +3144,58 @@ describe('TradingViewNativeContainer', () => {
       }),
     );
     expect(mockTradingViewNativeChart).toHaveBeenCalledWith(
-      expect.objectContaining({ isMobileLayout: false }),
+      expect.objectContaining({
+        isMobileLayout: false,
+        compactPriceLabels: false,
+      }),
     );
   });
+
+  it.each(['app', 'narrow web'])(
+    'keeps price labels over the plot when entering and leaving fullscreen on %s',
+    (platform) => {
+      const native = jest.replaceProperty(
+        platformEnv,
+        'isNative',
+        platform === 'app',
+      );
+      const web = jest.replaceProperty(
+        platformEnv,
+        'isWeb',
+        platform === 'narrow web',
+      );
+      mockGtMd = platform === 'app';
+      try {
+        const chart = (fullscreen: boolean) => (
+          <TradingViewNativeContainer
+            source={{
+              kind: 'hyperliquid',
+              coin: 'ETH',
+              environment: 'mainnet',
+            }}
+            nativeControlsLayoutMode="mobile"
+            compactPriceLabels={fullscreen ? undefined : true}
+            isNativeChartFullscreen={fullscreen}
+          />
+        );
+        const { rerender } = render(chart(false));
+        const expected = expect.objectContaining({
+          compactPriceLabels: true,
+          showPriceLegend: true,
+          timeAxisHeight: 24,
+        });
+        expect(mockTradingViewNativeChart).toHaveBeenLastCalledWith(expected);
+        rerender(chart(true));
+        expect(mockTradingViewNativeChart).toHaveBeenLastCalledWith(expected);
+        rerender(chart(false));
+        expect(mockTradingViewNativeChart).toHaveBeenLastCalledWith(expected);
+      } finally {
+        mockGtMd = true;
+        web.restore();
+        native.restore();
+      }
+    },
+  );
 
   it('renders the mobile fullscreen control after initial loading finishes', () => {
     const handleFullscreenChange = jest.fn();
@@ -4226,6 +4278,7 @@ describe('TradingViewNativeContainer', () => {
 
     expect(mockTradingViewNativeChart).toHaveBeenCalledWith(
       expect.objectContaining({
+        compactPriceLabels: true,
         extendTimeAxisBorderToCanvasEdge: true,
         hasVolume: false,
         indicatorSeries: [],
@@ -4378,6 +4431,7 @@ describe('TradingViewNativeContainer', () => {
 
     expect(mockTradingViewNativeChart).toHaveBeenCalledWith(
       expect.objectContaining({
+        compactPriceLabels: false,
         extendTimeAxisBorderToCanvasEdge: false,
         priceAxisFontSize: undefined,
         priceAxisTickCount: undefined,

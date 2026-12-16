@@ -106,6 +106,9 @@ export function useMarketBasicConfig({
       watchLoading: true,
       revalidateOnReconnect: true,
       revalidateOnFocus: true,
+      focusRevalidateMinIntervalMs: timerUtils.getTimeDurationMs({
+        seconds: 15,
+      }),
       // Keep the last configuration (or defaults) while the server recovers.
       keepResultIfError: true,
     },

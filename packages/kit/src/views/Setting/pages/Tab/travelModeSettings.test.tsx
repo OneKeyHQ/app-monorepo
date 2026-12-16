@@ -47,6 +47,10 @@ const mockIntl = { formatMessage: ({ id }: { id: string }) => id };
 
 jest.mock('react-intl', () => ({ useIntl: () => mockIntl }));
 jest.mock('react-native', () => ({
+  Dimensions: {
+    get: () => mockWindowDimensions,
+    addEventListener: () => ({ remove: jest.fn() }),
+  },
   Keyboard: { dismiss: jest.fn() },
   StyleSheet: { hairlineWidth: 1 },
   useWindowDimensions: () => mockWindowDimensions,

@@ -15,20 +15,53 @@ type IBridgeProps = {
 
 let mockOS = 'ios';
 let mockBridgeProps: IBridgeProps | undefined;
+// The field's focus as Android has it, and the app's window focus listeners
+type IMockField = {
+  focused: boolean;
+  isFocused: jest.Mock<boolean, []>;
+  blur: jest.Mock<void, []>;
+  focus: jest.Mock<void, []>;
+};
+const mockField: IMockField = {
+  focused: true,
+  isFocused: jest.fn(() => mockField.focused),
+  blur: jest.fn(() => {
+    mockField.focused = false;
+  }),
+  focus: jest.fn(() => {
+    mockField.focused = true;
+  }),
+};
+const mockAppStateListeners = new Map<string, Set<() => void>>();
 
 // The invisible field is the only TextInput the read-only amount renders
 jest.mock('react-native', () => ({
+  AppState: {
+    addEventListener: (type: string, listener: () => void) => {
+      const listeners = mockAppStateListeners.get(type) ?? new Set();
+      listeners.add(listener);
+      mockAppStateListeners.set(type, listeners);
+      return { remove: () => listeners.delete(listener) };
+    },
+  },
   Platform: {
     get OS() {
       return mockOS;
     },
   },
   StyleSheet: { absoluteFill: {}, create: (styles: unknown) => styles },
-  TextInput: (props: IBridgeProps) => {
+  TextInput: (
+    props: IBridgeProps & { ref?: { current: IMockField | null } },
+  ) => {
     mockBridgeProps = props;
+    if (props.ref) props.ref.current = mockField;
     return null;
   },
 }));
+
+function emitWindowFocus(type: 'blur' | 'focus') {
+  mockAppStateListeners.get(type)?.forEach((listener) => listener());
+}
 jest.mock('@onekeyfe/react-native-auto-size-input', () => ({
   AutoSizeInputView: () => null,
 }));
@@ -78,6 +111,10 @@ function renderAmount(
 
 beforeEach(() => {
   mockOS = 'ios';
+  mockField.focused = true;
+  mockField.blur.mockClear();
+  mockField.focus.mockClear();
+  mockAppStateListeners.clear();
 });
 
 it('raises neither the system keyboard nor the iPad shortcut bar', () => {
@@ -158,4 +195,33 @@ it('gives a read-only amount without the typing animation the field too', () => 
   expect(mockBridgeProps).toBeDefined();
   renderAmount(undefined);
   expect(mockBridgeProps).toBeUndefined();
+});
+
+// OK-69399: back from the recent apps view, Android raised the system
+// keyboard for the focused field
+it('lets go of the focus while the Android window is away, and takes it back after', () => {
+  mockOS = 'android';
+  renderAmount(jest.fn(), 'instant');
+  act(() => emitWindowFocus('blur'));
+  expect(mockField.blur).toHaveBeenCalledTimes(1);
+  expect(mockField.focus).not.toHaveBeenCalled();
+  act(() => emitWindowFocus('focus'));
+  expect(mockField.focus).toHaveBeenCalledTimes(1);
+});
+
+it('gives back no focus the field did not have when the Android window left', () => {
+  mockOS = 'android';
+  mockField.focused = false;
+  renderAmount(jest.fn(), 'instant');
+  act(() => {
+    emitWindowFocus('blur');
+    emitWindowFocus('focus');
+  });
+  expect(mockField.blur).not.toHaveBeenCalled();
+  expect(mockField.focus).not.toHaveBeenCalled();
+});
+
+it('leaves the field focused on iOS as the window comes and goes', () => {
+  renderAmount(jest.fn(), 'instant');
+  expect(mockAppStateListeners.size).toBe(0);
 });

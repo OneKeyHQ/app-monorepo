@@ -215,6 +215,7 @@ export function EarnDesktopHome({
   onRegisterBorrowRefresh,
   onBorrowNetworksChange,
   openRequest,
+  earnRequestAt,
   loansRequestAt,
   openCategoryRequest,
 }: {
@@ -237,6 +238,8 @@ export function EarnDesktopHome({
   onBorrowNetworksChange?: (networkIds: string[]) => void;
   /** A token's breadcrumb on its pages: its row opens in the Earn tab */
   openRequest?: IEarnDesktopOpenRequest;
+  /** The extension opened the plain home: select the Earn tab. */
+  earnRequestAt?: number;
   /**
    * A link that asked for the borrow side (a notification, the retired
    * market page's address): the Loans tab opens; the time tells one request
@@ -261,6 +264,7 @@ export function EarnDesktopHome({
     getEarnHomeLayout({ isDesktopDesign: isWideDesktop, isPhoneHome }) ===
     'phone';
   const model = useEarnHomeModel({
+    desktopCatalog: isWideDesktop,
     portfolioData,
     displayTotalFiatValue,
     displayEarnings24h,
@@ -279,6 +283,7 @@ export function EarnDesktopHome({
     hasMissingAssetError,
     isRetryingAssets,
     tableStates,
+    catalogRows,
     retryAssets,
     hasNoWallet,
     isPortfolioSettled,
@@ -309,6 +314,7 @@ export function EarnDesktopHome({
     isBalanceLoading,
     canShowPortfolioValue,
     hasHeroReadError,
+    isHeroReadFailed,
     hideUnavailableHoldings,
     showsHoldings,
     phoneShowsHoldings,
@@ -336,7 +342,7 @@ export function EarnDesktopHome({
   useEffect(() => {
     if (
       !isActive ||
-      !isMarketsLoaded ||
+      (!isWideDesktop && !isMarketsLoaded) ||
       isLoansMounted ||
       typeof requestIdleCallback !== 'function'
     ) {
@@ -344,7 +350,7 @@ export function EarnDesktopHome({
     }
     const idleId = requestIdleCallback(() => setIsLoansMounted(true));
     return () => cancelIdleCallback(idleId);
-  }, [isActive, isLoansMounted, isMarketsLoaded]);
+  }, [isActive, isWideDesktop, isLoansMounted, isMarketsLoaded]);
   const handlePreloadTab = useCallback((value: IHomeTab) => {
     if (value === 'loans') {
       setIsLoansMounted(true);
@@ -391,6 +397,11 @@ export function EarnDesktopHome({
       setTab('earn');
     }
   }, [openRequest]);
+  useEffect(() => {
+    if (earnRequestAt !== undefined) {
+      setTab('earn');
+    }
+  }, [earnRequestAt]);
   const handleOpenHoldRow = useEarnDesktopOpenHoldRow(wallet, hold);
   const handleOpenLoanPair = useEarnDesktopOpenLoanPair();
   // The account's loans over the Loans list, each opening its market's card
@@ -489,7 +500,13 @@ export function EarnDesktopHome({
         Math.round((stackedBannerWidth - 2 * BANNER_INSET) / BANNER_ART_RATIO),
       )
     : BANNER_MIN_HEIGHT;
-  const pendingTxsValue = useMemo(() => ({ onRefresh: refresh }), [refresh]);
+  const pendingTxsValue = useMemo(
+    () => ({
+      onRefresh: refresh,
+      positionAssets: portfolioData.positionAssets,
+    }),
+    [refresh, portfolioData.positionAssets],
+  );
   // One element across renders, so the memoized hero keeps it
   const rewardPills = useMemo(
     () => (
@@ -507,7 +524,7 @@ export function EarnDesktopHome({
     hasAssetError || hasHoldError ? (
       <EarnAccountMarketsError
         testID="earn-assets-retry"
-        details={hold.failedSymbols?.join(', ')}
+        details={isWideDesktop ? undefined : hold.failedSymbols?.join(', ')}
         onRetry={async () => {
           await Promise.all([
             ...(hasAssetError ? [retryAssets()] : []),
@@ -517,16 +534,22 @@ export function EarnDesktopHome({
         isRetrying={isRetryingAssets || hold.isRetrying}
       />
     ) : null;
+  // A failed read of the hero's own figures says so wherever it leaves them
+  // not whole. A wallet balance that failed leaves them whole: beside a value
+  // and a refresh button, that needs no line
   const homeReadError =
-    (accountMarkets.hasError || wallet.hasError || hasPrincipalError) &&
-    (!canShowPortfolioValue || !onRefresh) ? (
+    isHeroReadFailed ||
+    ((accountMarkets.hasError || wallet.hasError || hasPrincipalError) &&
+      (!canShowPortfolioValue || !onRefresh)) ? (
       <EarnAccountMarketsError
         testID="earn-home-data-retry"
         onRetry={async () => {
           await Promise.all([
             ...(accountMarkets.hasError ? [accountMarkets.refresh()] : []),
             ...(wallet.hasError ? [wallet.refresh()] : []),
-            ...(hasPrincipalError ? [refresh()] : []),
+            ...(hasPrincipalError
+              ? [(portfolioData.retryFailedPositions ?? refresh)()]
+              : []),
           ]);
         }}
       />
@@ -580,6 +603,7 @@ export function EarnDesktopHome({
               />
             )
           }
+          earnRequestAt={earnRequestAt}
           loansRequestAt={loansRequestAt}
           openCategoryRequest={openCategoryRequest}
         />
@@ -735,31 +759,31 @@ export function EarnDesktopHome({
             ) : null}
             {homeReadError}
             {assetError}
-            {isEmptyPortfolio || !hideUnavailableHoldings ? (
-              <EarnDesktopTiles
-                holdRows={isEmptyPortfolio ? [] : hold.rows}
-                hasPositions={hasPositions}
-                isLoading={
-                  !isEmptyPortfolio &&
-                  !hasNoWallet &&
-                  (!hold.isDisplayReady ||
-                    (!hold.rows.length && !arePositionsSettled))
-                }
-                markets={markets}
-                isMarketsLoaded={isMarketsLoaded}
-                trendingAssets={trendingAssets}
-                fixedRateAssets={fixedRateAssets}
-                isTrendingLoading={isAssetsLoading}
-                isFixedRateLoading={isFixedRateLoading}
-                lendingOffers={lendingOffers}
-                onOpenLoans={handleOpenLoansTab}
-                onOpenTokens={handleOpenTokens}
-                onOpenFixedIncome={handleOpenFixedIncome}
-                onOpenHoldRow={handleOpenHoldRow}
-                onOpenLoanPair={handleOpenLoanPair}
-                guide={guideHome}
-              />
-            ) : null}
+
+            <EarnDesktopTiles
+              markets={markets}
+              isMarketsLoaded={isMarketsLoaded}
+              isActive={isActive}
+              refreshGeneration={model.refreshGeneration}
+              catalogRows={catalogRows}
+              holdRows={hold.rows}
+              hasPositions={hasPositions}
+              isLoading={
+                !hasNoWallet &&
+                (!hold.isLoaded || (!hold.rows.length && !arePositionsSettled))
+              }
+              trendingAssets={trendingAssets}
+              fixedRateAssets={fixedRateAssets}
+              isTrendingLoading={isAssetsLoading}
+              isFixedRateLoading={isFixedRateLoading}
+              lendingOffers={lendingOffers}
+              onOpenLoans={handleOpenLoansTab}
+              onOpenTokens={handleOpenTokens}
+              onOpenFixedIncome={handleOpenFixedIncome}
+              onOpenHoldRow={handleOpenHoldRow}
+              onOpenLoanPair={handleOpenLoanPair}
+              guide={guideHome}
+            />
           </YStack>
           {/* 28 px, plus the room under the "N more" line and over the tab
             labels in their boxes, makes the same 48 px */}
@@ -774,6 +798,10 @@ export function EarnDesktopHome({
               display={tab === 'earn' ? 'flex' : 'none'}
             >
               <EarnDesktopEarnTab
+                refreshGeneration={model.refreshGeneration}
+                catalogRows={catalogRows}
+                accountEntries={accountMarkets.entries}
+                positionReadState={model.positionReadState}
                 catalogStates={tableStates}
                 onRetryCatalog={retryAssets}
                 isRetryingCatalog={isRetryingAssets}
@@ -787,6 +815,7 @@ export function EarnDesktopHome({
                   (isPortfolioSettled && (wallet.isLoaded || wallet.hasError))
                 }
                 showWalletColumn={!hasNoWallet}
+                isWalletKnown={wallet.isLoaded && !wallet.hasError}
                 openRequest={openRequest}
                 categoryRequest={categoryRequest}
               />
@@ -797,6 +826,8 @@ export function EarnDesktopHome({
                 display={tab === 'loans' ? 'flex' : 'none'}
               >
                 <EarnDesktopBorrowTab
+                  isActive={isActive}
+                  refreshGeneration={model.refreshGeneration}
                   markets={markets}
                   isLoaded={isMarketsLoaded}
                   hasListError={hasListError}

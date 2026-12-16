@@ -1,8 +1,68 @@
 import { useLayoutEffect, useRef } from 'react';
+import type { ComponentProps } from 'react';
 
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
-import type { DPCalendar } from '@rehookify/datepicker';
+import type { DPCalendar, DatePickerProvider } from '@rehookify/datepicker';
+
+/**
+ * Extra rehookify calendar offsets for the swipeable month pager. Rehookify
+ * prepends the default offset 0, so the final calendars array becomes:
+ * calendars[0] = current month, [1] = previous month, [2] = next month.
+ */
+export const SWIPE_PAGER_OFFSETS: number[] = [-1, 1];
+
+const WEEK_START_MONDAY = 1 as const;
+
+export const createPickerConfig = ({
+  selectedDates,
+  onDatesChange,
+  minDate,
+  maxDate,
+  mode = 'single',
+  calendarMode,
+  locale,
+  showPreviousMonth,
+  enableSwipeMonthNav,
+}: {
+  selectedDates: Date[];
+  onDatesChange: (dates: Date[]) => void;
+  minDate?: Date;
+  maxDate?: Date;
+  mode?: 'single' | 'range' | 'multiple';
+  calendarMode?: 'static';
+  locale?: string;
+  showPreviousMonth?: boolean;
+  enableSwipeMonthNav?: boolean;
+}) => {
+  let offsets: number[] | undefined;
+  if (calendarMode !== 'static' && enableSwipeMonthNav) {
+    offsets = SWIPE_PAGER_OFFSETS;
+  } else if (mode === 'range') {
+    offsets = showPreviousMonth ? [-1] : [1];
+  }
+
+  const config: ComponentProps<typeof DatePickerProvider>['config'] = {
+    selectedDates,
+    onDatesChange,
+    dates: {
+      mode,
+      minDate,
+      maxDate,
+      // In a range, tapping the start day again ends the range there: a
+      // one-day range. Rehookify ignores a press on a selected day otherwise.
+      selectSameDate: true,
+    },
+    calendar: {
+      startDay: WEEK_START_MONDAY,
+      mode: calendarMode,
+      offsets,
+    },
+    locale: locale ? { locale } : undefined,
+  };
+
+  return config;
+};
 
 export function callOnClick<T extends { onClick?: (...args: any[]) => void }>(
   obj: T,

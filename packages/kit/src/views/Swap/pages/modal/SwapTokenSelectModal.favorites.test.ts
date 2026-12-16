@@ -12,6 +12,7 @@ import {
   buildSwapFavoriteListItems,
   buildSwapFavoriteStockListing,
   buildSwapFavoriteSuggestionItem,
+  buildSwapFavoriteTokenListing,
   buildSwapFavoriteWatchlistItem,
   filterSwapFavoriteEntries,
   findSwapFavoriteRowFavorite,
@@ -19,9 +20,12 @@ import {
   findSwapTokenFavorite,
   findSwapTokenFavorites,
   findSwapTokenListingFavorites,
+  getSwapFavoriteRowImageUris,
   getSwapFavoriteSuggestions,
   getSwapWatchlistFavorites,
   resolveSwapFavoriteEntries,
+  resolveSwapFavoriteWatchlistItem,
+  withSwapSavedFromListings,
 } from './SwapTokenSelectModal.favorites';
 
 import type {
@@ -173,20 +177,38 @@ const ethFavorite: IMarketWatchListItemV2 = {
   contractAddress: '',
   assetId: 'eth',
 };
+const ethMainnetVariant = {
+  variantId: 'eth-ethereum',
+  networkId: 'evm--1',
+  tokenAddress: '',
+  networkName: 'Ethereum',
+  networkSymbol: 'ETH',
+  networkLogoUrl: '',
+  isNative: true,
+  isDefault: true,
+};
+const ethBaseVariant = {
+  ...ethMainnetVariant,
+  variantId: 'eth-base',
+  networkId: 'evm--8453',
+  isDefault: false,
+};
+const ethAsset = {
+  assetId: 'eth',
+  symbol: 'ETH',
+  name: 'Ethereum',
+  logoUrl: '',
+};
+const baseEth = swapToken({
+  networkId: 'evm--8453',
+  symbol: 'ETH',
+  name: 'Ethereum',
+  isNative: true,
+});
 const ethListing = buildSwapFavoriteAssetListing({
-  asset: { assetId: 'eth', symbol: 'ETH', name: 'Ethereum', logoUrl: '' },
-  variants: [
-    {
-      variantId: 'eth-ethereum',
-      networkId: 'evm--1',
-      tokenAddress: '',
-      networkName: 'Ethereum',
-      networkSymbol: 'ETH',
-      networkLogoUrl: '',
-      isNative: true,
-      isDefault: true,
-    },
-  ],
+  asset: ethAsset,
+  selectedVariant: ethMainnetVariant,
+  variants: [ethMainnetVariant],
 });
 
 describe('Swap token selector favorites', () => {
@@ -741,6 +763,52 @@ describe('Swap token selector favorites', () => {
       expect(entries[0].favorite).toBe(ethFavorite);
     });
 
+    it('lists the network Market selects for an asset but leaves out of its variants', () => {
+      const btcVariant = {
+        ...ethMainnetVariant,
+        variantId: 'bitcoin-btc--0-native',
+        networkId: 'btc--0',
+        networkName: 'Bitcoin',
+        networkSymbol: 'BTC',
+      };
+      const listing = buildSwapFavoriteAssetListing({
+        asset: {
+          assetId: 'bitcoin',
+          symbol: 'BTC',
+          name: 'Bitcoin',
+          logoUrl: '',
+        },
+        selectedVariant: btcVariant,
+        variants: [
+          {
+            ...btcVariant,
+            variantId: 'wbtc',
+            networkId: 'evm--1',
+            tokenAddress: '0xWBTC',
+            isNative: false,
+          },
+        ],
+      });
+
+      expect(listing.tokens.map(({ favorite }) => favorite)).toEqual([
+        { chainId: 'btc--0', contractAddress: '', isNative: true },
+        { chainId: 'evm--1', contractAddress: '0xWBTC', isNative: false },
+      ]);
+    });
+
+    it('keeps the order of the variants when they include the selected one', () => {
+      const listing = buildSwapFavoriteAssetListing({
+        asset: ethAsset,
+        selectedVariant: ethMainnetVariant,
+        variants: [ethBaseVariant, ethMainnetVariant],
+      });
+
+      expect(listing.tokens.map(({ favorite }) => favorite.chainId)).toEqual([
+        'evm--8453',
+        'evm--1',
+      ]);
+    });
+
     it('lists a token once when the user also saved its asset', () => {
       const { rows } = resolveRows({
         favorites: [
@@ -874,6 +942,76 @@ describe('Swap token selector favorites', () => {
             token: eth,
             favorites,
             listings: new Map(),
+            entries: [],
+          }),
+        ).toEqual([]);
+      });
+
+      it('is the asset of a native coin on any network the asset lists', () => {
+        const multiNetworkListings = new Map([
+          [
+            'asset:eth',
+            buildSwapFavoriteAssetListing({
+              asset: ethAsset,
+              selectedVariant: ethMainnetVariant,
+              variants: [ethMainnetVariant, ethBaseVariant],
+            }),
+          ],
+        ]);
+
+        // Swap saves either coin as the asset, so either menu removes it.
+        [eth, baseEth].forEach((token) => {
+          expect(
+            findSwapTokenListingFavorites({
+              token,
+              favorites: [ethFavorite],
+              listings: multiNetworkListings,
+              entries: [],
+            }),
+          ).toEqual([ethFavorite]);
+        });
+      });
+
+      it('is not an asset a contract token is only one of several tokens of', () => {
+        const usdcFavorite = {
+          chainId: '',
+          contractAddress: '',
+          assetId: 'usdc',
+        };
+        const usdcVariant = {
+          ...ethMainnetVariant,
+          variantId: 'usdc-ethereum',
+          tokenAddress: USDC_ADDRESS,
+          isNative: false,
+        };
+
+        expect(
+          findSwapTokenListingFavorites({
+            token: usdc,
+            favorites: [usdcFavorite],
+            listings: new Map([
+              [
+                'asset:usdc',
+                buildSwapFavoriteAssetListing({
+                  asset: {
+                    assetId: 'usdc',
+                    symbol: 'USDC',
+                    name: 'USD Coin',
+                    logoUrl: '',
+                  },
+                  selectedVariant: usdcVariant,
+                  variants: [
+                    usdcVariant,
+                    {
+                      ...usdcVariant,
+                      variantId: 'usdc-solana',
+                      networkId: 'sol--101',
+                      tokenAddress: SOL_USDC_ADDRESS,
+                    },
+                  ],
+                }),
+              ],
+            ]),
             entries: [],
           }),
         ).toEqual([]);
@@ -1049,5 +1187,221 @@ describe('Swap token selector favorites', () => {
 
       expect(group).toMatchObject({ kind: 'group', expanded: true });
     });
+
+    it('falls back to selectedVariant when an asset listing omits variants', () => {
+      const btcListing = buildSwapFavoriteAssetListing({
+        asset: {
+          assetId: 'bitcoin',
+          symbol: 'BTC',
+          name: 'Bitcoin',
+          logoUrl: '',
+        },
+        variants: [],
+        selectedVariant: {
+          variantId: 'bitcoin-mainnet',
+          networkId: 'btc--0',
+          tokenAddress: '',
+          networkName: 'Bitcoin',
+          networkSymbol: 'BTC',
+          networkLogoUrl: '',
+          isNative: true,
+          isDefault: true,
+        },
+      });
+
+      expect(btcListing.tokens).toEqual([
+        {
+          favorite: {
+            chainId: 'btc--0',
+            contractAddress: '',
+            isNative: true,
+          },
+        },
+      ]);
+    });
+  });
+});
+
+describe('resolveSwapFavoriteWatchlistItem', () => {
+  const topCoinOf = (native: { networkId: string; symbol: string }) =>
+    Promise.resolve(
+      native.networkId === 'evm--1' && native.symbol === 'ETH'
+        ? 'eth'
+        : undefined,
+    );
+
+  it('saves a native coin of a Top Coins asset as the favorite Market saves for it', async () => {
+    const favorite = await resolveSwapFavoriteWatchlistItem(eth, topCoinOf);
+
+    expect(getMarketWatchlistKey(favorite)).toBe(
+      getMarketWatchlistKey(ethFavorite),
+    );
+    // Swap still finds the coin's favorite, so its menu offers to remove it.
+    expect(
+      findSwapTokenListingFavorites({
+        token: eth,
+        favorites: [favorite],
+        listings: new Map([['asset:eth', ethListing]]),
+        entries: [],
+      }),
+    ).toEqual([favorite]);
+    expect(findSwapTokenFavorites([favorite], eth)).toEqual([]);
+  });
+
+  it('saves a native coin no Top Coins asset lists as a token of its network', async () => {
+    expect(await resolveSwapFavoriteWatchlistItem(baseEth, topCoinOf)).toEqual(
+      buildSwapFavoriteWatchlistItem(baseEth),
+    );
+  });
+
+  it('saves a contract token as a token of its network without a lookup', async () => {
+    const lookup = jest.fn(topCoinOf);
+
+    expect(await resolveSwapFavoriteWatchlistItem(usdc, lookup)).toEqual(
+      buildSwapFavoriteWatchlistItem(usdc),
+    );
+    expect(lookup).not.toHaveBeenCalled();
+  });
+
+  it('saves a token of its network when the lookup fails', async () => {
+    expect(
+      await resolveSwapFavoriteWatchlistItem(eth, () =>
+        Promise.reject(new Error('offline')),
+      ),
+    ).toEqual(buildSwapFavoriteWatchlistItem(eth));
+  });
+
+  it('saves a token of its network when the lookup takes over 2 seconds', async () => {
+    jest.useFakeTimers();
+    try {
+      const saved = resolveSwapFavoriteWatchlistItem(
+        eth,
+        () => new Promise<string | undefined>(() => {}),
+      );
+      await jest.advanceTimersByTimeAsync(2000);
+      expect(await saved).toEqual(buildSwapFavoriteWatchlistItem(eth));
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});
+
+describe('withSwapSavedFromListings', () => {
+  // ETH starred on Ethereum in this session, which Market saved as its asset.
+  const savedFromTokens = new Map([
+    ['asset:eth', buildSwapFavoriteTokenListing(eth)],
+  ]);
+  const savedEth = (
+    listings: ReadonlyMap<string, ISwapFavoriteListing | null>,
+  ) => {
+    const { rowListings, knownListings } = withSwapSavedFromListings({
+      listings,
+      savedFromTokens,
+    });
+    const resolved = resolveRows({
+      favorites: [ethFavorite],
+      networks,
+      tokenDetails: detailsOf(eth),
+      listings: rowListings,
+    });
+    return {
+      ...resolved,
+      saved: findSwapTokenListingFavorites({
+        token: eth,
+        favorites: [ethFavorite],
+        listings: knownListings,
+        entries: resolved.entries,
+      }),
+    };
+  };
+
+  it("keeps a coin saved as its asset listed and removable when Market's listing fails", () => {
+    const failed = new Map([['asset:eth', null]]);
+    // Without the coin it was saved from, the favorite has no row and the
+    // coin's star would offer to add it again.
+    const unresolved = resolveRows({
+      favorites: [ethFavorite],
+      networks,
+      tokenDetails: detailsOf(eth),
+      listings: failed,
+    });
+    expect(unresolved.rows).toEqual([]);
+    expect(
+      findSwapTokenListingFavorites({
+        token: eth,
+        favorites: [ethFavorite],
+        listings: failed,
+        entries: unresolved.entries,
+      }),
+    ).toEqual([]);
+
+    const { rows, saved } = savedEth(failed);
+    expect(rows).toEqual(['evm--1:ETH']);
+    expect(saved).toEqual([ethFavorite]);
+  });
+
+  it("counts the coin as saved while Market's listing loads, but waits for it to list a row", () => {
+    const { rows, pendingListings, saved } = savedEth(new Map());
+    expect(rows).toEqual([]);
+    expect(pendingListings).toEqual([ethFavorite]);
+    expect(saved).toEqual([ethFavorite]);
+  });
+
+  it("uses Market's listing once it is known", () => {
+    const listings = new Map([['asset:eth', ethListing]]);
+    const { rowListings, knownListings } = withSwapSavedFromListings({
+      listings,
+      savedFromTokens,
+    });
+    expect(rowListings.get('asset:eth')).toBe(ethListing);
+    expect(knownListings.get('asset:eth')).toBe(ethListing);
+  });
+});
+
+describe('getSwapFavoriteRowImageUris', () => {
+  const tokenEntry = (token: ISwapToken): ISwapFavoriteEntry => ({
+    kind: 'token',
+    favorite: buildSwapFavoriteWatchlistItem(token),
+    aliases: [],
+    token,
+  });
+  const entries: ISwapFavoriteEntry[] = [
+    tokenEntry({
+      ...usdc,
+      logoURI: 'usdc.png',
+      networkLogoURI: 'eth-network.png',
+    }),
+    {
+      kind: 'group',
+      favorite: googlFavorite,
+      symbol: 'GOOGL',
+      name: 'Alphabet',
+      logoURI: 'googl.png',
+      members: [{ token: { ...googlX, logoURI: 'googlx.png' } }],
+    },
+    tokenEntry({
+      ...eth,
+      logoURI: 'eth.png',
+      networkLogoURI: 'eth-network.png',
+    }),
+    tokenEntry({ ...solUsdc, networkLogoURI: 'sol-network.png' }),
+  ];
+
+  it("lists each icon the first rows show once, without a closed group's tokens", () => {
+    expect(getSwapFavoriteRowImageUris(entries, 4)).toEqual([
+      'usdc.png',
+      'eth-network.png',
+      'googl.png',
+      'eth.png',
+      'sol-network.png',
+    ]);
+  });
+
+  it('stops at the given row', () => {
+    expect(getSwapFavoriteRowImageUris(entries, 2)).toEqual([
+      'usdc.png',
+      'eth-network.png',
+      'googl.png',
+    ]);
   });
 });

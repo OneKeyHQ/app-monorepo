@@ -2,6 +2,7 @@
 import type { PropsWithChildren, ReactNode } from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
+// oxlint-disable-next-line no-restricted-imports -- Test creates isolated Jotai atoms for store fixtures.
 import { Provider, atom, createStore, useAtomValue } from 'jotai';
 import { createIntl } from 'react-intl';
 

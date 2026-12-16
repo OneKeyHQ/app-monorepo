@@ -12,18 +12,17 @@ Bundle releases ship directly to users' devices. A compromised dependency, leake
 
 Check whether a `diff-check` was already run in this conversation. If so, the following variables are already known — reuse them directly without re-running detection or fetching:
 
-- `RELEASE_BRANCH` — the target release branch
+- `RELEASE_BRANCH`, `PR_REPO`, `BASE_REMOTE`, `BASE_REF` and `X_REF` — the verified release context
 - `base_sha` / `tag_sha` — baseline commit (from RELEASES.json or App Shell tag)
 - Changeset data (commit list, file stats, PR numbers)
 
 If no prior `diff-check` context exists, run the standard detection:
 
-1. Use the **Release Branch Detection** logic from SKILL.md
-2. Confirm with the user before proceeding
-3. Fetch latest: `git fetch origin "$RELEASE_BRANCH" x`
-4. Determine baselines:
-   - `tag_sha` from App Shell tag: `git rev-parse "v${VERSION}"`
-   - `last_release_sha` from RELEASES.json (highest `seq` entry), or same as `tag_sha` if first release
+1. Use [shared release branch detection](../../SKILL.md#release-branch-detection-shared).
+2. Fetch the release ref and stop on failure: `git fetch -- "$BASE_REMOTE" "refs/heads/$RELEASE_BRANCH:$BASE_REF"`.
+3. Use the fetched `tag_sha` from the shared workflow. Read `RELEASES.json`
+   with `git show "$BASE_REF:RELEASES.json"` for `last_release_sha` (highest
+   `seq` entry). For a first release, use `tag_sha`.
 
 ### 2. Codex readiness
 
@@ -54,8 +53,8 @@ REPORT_FILE="security-audit__${base_sha_short}__to__${RELEASE_BRANCH_SAFE}.md"
 
 If reusing diff-check context, this data is already available. Otherwise collect:
 
-- List changed files: `git diff --name-status "$tag_sha..$RELEASE_BRANCH"`
-- Count stats: `git diff --stat "$tag_sha..$RELEASE_BRANCH"`
+- List changed files: `git diff --name-status "$tag_sha..$BASE_REF"`
+- Count stats: `git diff --stat "$tag_sha..$BASE_REF"`
 
 ### Step B — Collect Key Diffs
 
@@ -63,16 +62,16 @@ Focus on security-relevant file categories:
 
 ```bash
 # Source code changes
-git diff "$tag_sha..$RELEASE_BRANCH" -- '*.ts' '*.tsx' '*.js'
+git diff "$tag_sha..$BASE_REF" -- '*.ts' '*.tsx' '*.js'
 
 # Dependency changes
-git diff "$tag_sha..$RELEASE_BRANCH" -- '**/package.json' 'yarn.lock'
+git diff "$tag_sha..$BASE_REF" -- '**/package.json' 'yarn.lock'
 
 # CI/CD changes
-git diff "$tag_sha..$RELEASE_BRANCH" -- '.github/workflows/**'
+git diff "$tag_sha..$BASE_REF" -- '.github/workflows/**'
 
 # Build configs
-git diff "$tag_sha..$RELEASE_BRANCH" -- 'eas.json' 'app.json' 'app.config.*'
+git diff "$tag_sha..$BASE_REF" -- 'eas.json' 'app.json' 'app.config.*'
 ```
 
 For large diffs, prioritize security-critical paths:
@@ -136,7 +135,7 @@ For each **newly added direct dependency** found in Step C:
 
 ### Step G — Source Diff Security Review
 
-Within the `$tag_sha..$RELEASE_BRANCH` diffs, prioritize reviewing:
+Within the `$tag_sha..$BASE_REF` diffs, prioritize reviewing:
 
 | Priority | Area | What to look for |
 |----------|------|------------------|

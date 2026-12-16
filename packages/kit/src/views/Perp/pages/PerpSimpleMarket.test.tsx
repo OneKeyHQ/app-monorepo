@@ -4,6 +4,7 @@
 import type { ComponentProps, PropsWithChildren, ReactNode } from 'react';
 
 import { act, fireEvent, render, renderHook } from '@testing-library/react';
+// oxlint-disable-next-line no-restricted-imports -- Test creates isolated Jotai atoms for store fixtures.
 import { atom, createStore } from 'jotai';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -60,6 +61,11 @@ let positionOwner: string | undefined = 'account-a';
 let accountAddress = 'account-a';
 const sdkOrder = perpsTestSdk.order;
 const ordersClose = jest.fn();
+const getMarketOrderReferencePrice = jest.fn().mockResolvedValue('50000');
+const getOrderSigner = jest.fn();
+const cancelOrder = jest.fn();
+const getSymbolsMetaMap = jest.fn();
+const ensureTradingEnabled = jest.fn();
 let persistedFavorites: string[] = [];
 const updateTokenSelectorFavorite = jest.fn(
   ({
@@ -228,8 +234,16 @@ const mocks = {
   },
   '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid': {
     useHyperliquidActions: () => ({
-      current: { ordersClose: dispatchClose, resetTradingForm: jest.fn() },
+      current: {
+        ordersClose: dispatchClose,
+        getOrderSigner,
+        cancelOrder,
+        resetTradingForm: jest.fn(),
+      },
     }),
+    usePerpsActiveOpenOrdersAtom: () => [
+      { accountAddress, openOrders: [{ coin: 'BTC', oid: 7 }] },
+    ],
     usePerpsAllMidsAtom: () => [{ mids: { BTC: '50000' } }],
     useActiveTradeInstrumentAtom: () => [instrument],
     useTradingLoadingAtom: () => [false],
@@ -253,15 +267,20 @@ const mocks = {
     usePerpsAccountDisplaySnapshotAtom: () => [{ entries: {} }],
     usePerpsAccountLoadingInfoAtom: () => [{ selectAccountLoading: false }],
     perpsActiveAccountAtom: {
-      atom: () => atom({ accountAddress }),
+      atom: () => atom({ accountId: externalId, accountAddress }),
       get: async () => ({ accountAddress }),
     },
     perpsActiveAccountStatusAtom: {
-      get: async () => ({ canTrade: true, details: { agentOk: true } }),
+      atom: () => atom({ details: { signingMode: 'main' } }),
+      get: async () => ({
+        canTrade: true,
+        details: { signingMode: 'main', agentOk: false },
+      }),
     },
     usePerpsActiveAccountAtom: () => [
       { accountId: externalId, accountAddress },
     ],
+    useSpotActiveOpenOrdersAtom: () => [{ accountAddress, openOrders: [] }],
     usePerpsCustomSettingsAtom: () => [marketSettings],
     perpsCustomSettingsAtom: { ready: async () => {}, get: persistedMode },
   },
@@ -291,6 +310,9 @@ const mocks = {
     PerpsAccountSelectorProviderMirror: Mirror,
   },
   '../PerpsProviderMirror': { PerpsProviderMirror: Mirror },
+  '../hooks/useEnableTradingWithDepositFallback': {
+    useEnsureTradingEnabled: () => ensureTradingEnabled,
+  },
   '../utils/simpleDisplay': { simplePrice: String, simpleUsd: String },
   '../components/MarketDetail/PerpMarketIntroContent': {
     PerpMarketIntroContent: Empty,
@@ -305,7 +327,8 @@ const mocks = {
     default: {
       serviceHyperliquidExchange: { ordersClose },
       serviceHyperliquid: {
-        getMarketOrderReferencePrice: async () => '50000',
+        getSymbolsMetaMap,
+        getMarketOrderReferencePrice,
         updateTokenSelectorFavorite,
       },
     },
@@ -823,9 +846,15 @@ it.each(['Easy', 'Pro'] as const)(
       const dialog = render(<>{closeContent}</>);
       const confirm = () =>
         pressHandlers.get(dialog.getByTestId('perp-processed-value-btn'))?.();
+      getMarketOrderReferencePrice.mockClear();
+      getOrderSigner.mockReturnValue(undefined);
+      await act(async () => confirm());
+      expect(getMarketOrderReferencePrice).not.toHaveBeenCalled();
+      const mainSigner = { accountId: externalId, mode: 'main' };
+      getOrderSigner.mockReturnValue(mainSigner);
       await exchange.setup({
         userAddress: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
-        userAccountId: 'wallet-a',
+        userAccountId: externalId,
       });
       await act(async () => {
         await expect(confirm()).rejects.toThrow(
@@ -835,8 +864,19 @@ it.each(['Easy', 'Pro'] as const)(
       expect(sdkOrder).not.toHaveBeenCalled();
       await exchange.setup({
         userAddress: '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
-        userAccountId: 'wallet-b',
+        userAccountId: externalId,
       });
+      getOrderSigner.mockReturnValue({ accountId: externalId, mode: 'agent' });
+      getMarketOrderReferencePrice.mockImplementationOnce(async () => {
+        getOrderSigner.mockReturnValue(mainSigner);
+        return '50000';
+      });
+      await act(async () => {
+        await expect(confirm()).rejects.toThrow(
+          'active_trading_account_changed__msg',
+        );
+      });
+      expect(sdkOrder).not.toHaveBeenCalled();
       await act(async () => confirm());
       expect(sdkOrder).toHaveBeenCalledTimes(1);
       expect(sdkOrder).toHaveBeenCalledWith(
@@ -864,6 +904,45 @@ it.each(['Easy', 'Pro'] as const)(
     }
   },
 );
+
+it('pins Cancel All to the signer and owner selected before async checks', async () => {
+  const { showCancelAllOrdersDialog } =
+    await import('../components/OrderInfoPanel/CancelAllOrdersModal');
+  const instance = showCancelAllOrdersDialog(undefined, accountAddress);
+  const close = jest.spyOn(instance, 'close').mockResolvedValue(undefined);
+  const view = render(<>{closeContent}</>);
+  const confirm = () =>
+    act(async () => {
+      fireEvent.click(view.getByTestId('perp-button-text-btn'));
+    });
+  getOrderSigner.mockReturnValue(undefined);
+  await confirm();
+  expect(ensureTradingEnabled).not.toHaveBeenCalled();
+  expect(cancelOrder).not.toHaveBeenCalled();
+  expect(close).not.toHaveBeenCalled();
+
+  const signer = { accountId: externalId, mode: 'agent' };
+  const nextSigner = { ...signer, mode: 'main' };
+  getOrderSigner.mockReturnValue(signer);
+  ensureTradingEnabled.mockImplementationOnce(async () => {
+    getOrderSigner.mockReturnValue(nextSigner);
+  });
+  getSymbolsMetaMap.mockResolvedValue({ BTC: { assetId: 0 } });
+  cancelOrder.mockRejectedValueOnce(new Error('Signer changed'));
+  await confirm();
+  expect(cancelOrder).toHaveBeenCalledWith({
+    expectedAccountAddress: accountAddress,
+    expectedSigner: signer,
+    orders: [{ assetId: 0, oid: 7 }],
+  });
+  expect(close).not.toHaveBeenCalled();
+
+  await confirm();
+  expect(cancelOrder).toHaveBeenLastCalledWith(
+    expect.objectContaining({ expectedSigner: nextSigner }),
+  );
+  expect(close).toHaveBeenCalledTimes(1);
+});
 
 it('sends each native favorite tap to the background before a new atom snapshot arrives', () => {
   const { FavoriteButton } = jest.requireActual<

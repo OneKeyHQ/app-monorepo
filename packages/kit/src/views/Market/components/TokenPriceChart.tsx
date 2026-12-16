@@ -91,6 +91,7 @@ function BasicTokenPriceChart({ coinGeckoId, token }: ITokenPriceChartProps) {
           testID={MarketTestIDs.detailChart}
           source={source}
           enableNativeChartSettings
+          compactPriceLabels={layoutMode === 'mobile'}
           nativeControlsLayoutMode={layoutMode}
         />
       ) : (

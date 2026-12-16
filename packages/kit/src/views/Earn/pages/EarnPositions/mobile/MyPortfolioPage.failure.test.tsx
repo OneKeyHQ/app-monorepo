@@ -8,6 +8,7 @@ import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IEarnPortfolioPositionsResponse } from '@onekeyhq/shared/types/earn/portfolioPositions';
 
+import { buildEarnPortfolioView } from './earnPositionModel';
 import { position } from './earnPositionModel.fixtures';
 import { MyPortfolioPage } from './MyPortfolioPage';
 
@@ -24,6 +25,7 @@ let mockLedgerValue = '0';
 let mockProtocolRewards = 0;
 let mockRewardGroup = false;
 const mockRefreshPositions = jest.fn(async () => {});
+const mockBatchRewards = jest.fn(async () => ({ items: [], errors: [] }));
 const mockRefreshLending = jest.fn(async () => {});
 const mockRetryMarketList = jest.fn(async () => {});
 const mockAccountMarketsArgs = jest.fn();
@@ -150,6 +152,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   default: {
     serviceStaking: {
       getEarnAccount: (params: unknown): unknown => mockGetEarnAccount(params),
+      getBorrowRewardsBatch: () => mockBatchRewards(),
     },
   },
 }));
@@ -230,6 +233,9 @@ jest.mock('../../../components/EarnTotalEarned/EarnAccountTotalEarned', () => ({
   ),
 }));
 jest.mock('@onekeyhq/kit/src/views/Staking/utils/utils', () => ({
+  createEarnActionScopeGuard: jest.requireActual<
+    typeof import('@onekeyhq/kit/src/views/Staking/utils/utils')
+  >('@onekeyhq/kit/src/views/Staking/utils/utils').createEarnActionScopeGuard,
   isBorrowTag: () => false,
 }));
 jest.mock('@onekeyhq/shared/src/utils/timerUtils', () => ({
@@ -378,7 +384,7 @@ jest.mock('./earnLendingPositions', () => ({
   isLendingPendingHistoryAvailable: () => true,
 }));
 jest.mock('./earnPositionModel', () => ({
-  buildEarnPortfolioView: () => ({
+  buildEarnPortfolioView: jest.fn(() => ({
     totalValue: mockHasPosition ? 1 : 0,
     principalValue: {
       value: mockHasPosition ? 1 : 0,
@@ -401,7 +407,7 @@ jest.mock('./earnPositionModel', () => ({
           },
         ]
       : [],
-  }),
+  })),
   countEarnPositionsByNetwork: () => (mockHasPosition ? { 'evm--1': 1 } : {}),
   filterEarnProtocolsByNetworks: (protocols: unknown) => protocols,
   buildEarnClaimableRewardGroups: () => [],
@@ -475,6 +481,7 @@ jest.mock('./UnderlineTabs', () => ({
 jest.mock('./useEarnPortfolioPositions', () => ({
   useEarnPortfolioPositions: () => ({
     response: mockPositionsResponse,
+    readOnlyPositions: new Set(),
     isLoading: mockPositionsLoading,
     hasError: mockPositionsError,
     refresh: mockRefreshPositions,
@@ -489,6 +496,10 @@ jest.mock('./useRewardsPortfolio', () => ({
           totals: { claimable: '0', pending: '0', rewards: mockLedgerValue },
           groups: [],
         }
+      : undefined,
+    // The wallet's totals: the page reads them here, whatever the stage
+    totals: mockRewardsLoaded
+      ? { claimable: '0', pending: '0', rewards: mockLedgerValue }
       : undefined,
     isLoading: false,
     isWaitingForFirstRead: false,
@@ -549,6 +560,7 @@ beforeEach(() => {
   mockProtocolRewards = 0;
   mockRewardGroup = false;
   mockRefreshPositions.mockClear();
+  mockBatchRewards.mockClear();
   mockRefreshLending.mockClear();
   mockRetryMarketList.mockClear();
   mockAccountMarketsArgs.mockClear();
@@ -592,6 +604,70 @@ it('shows current portfolio daily earnings on a direct desktop entry without a h
   mockPositionsError = false;
   page.rerender(<MyPortfolioPage tableLayout />);
   expect(screen.getByText('estimated earnings 0.004')).toBeTruthy();
+});
+
+it('keeps the desktop estimate and refresh when a different vault fails inside a successful response', async () => {
+  mockPositionsError = false;
+  mockHasPosition = true;
+  const live = position({
+    networkId: 'evm--1',
+    chain: 'evm',
+    protocol: 'etherfi',
+    protocolName: 'ether.fi',
+    category: 'yield',
+    groupId: 'vault',
+    name: 'liquidUSD',
+    earn: { symbol: 'liquidUSD' },
+  });
+  live.earn.investment.earnings24hFiatValue = '0.004';
+  mockPositionsResponse = {
+    ...mockEmpty,
+    positions: { 'evm--1': [live] },
+    errors: [{ symbol: 'USDe', vault: '0x9d39', errorCode: 'INTERNAL_ERROR' }],
+  };
+  mockBatchRewards.mockRejectedValueOnce(new Error('unavailable'));
+  render(<MyPortfolioPage tableLayout desktopReads />);
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(screen.queryByText('global.failed')).toBeNull();
+  expect(screen.getByText('estimated earnings 0.004')).toBeTruthy();
+  await act(async () => {
+    fireEvent.click(screen.getByText('global.refresh'));
+  });
+  expect(mockBatchRewards).toHaveBeenCalledTimes(2);
+  expect(mockRefreshPositions).toHaveBeenCalledWith(undefined);
+});
+
+it('sends completed positions to the wide table before the final channel settles and batches rewards once', async () => {
+  mockPositionsError = false;
+  mockPositionsLoading = true;
+  mockPositionsResponse = {
+    ...mockEmpty,
+    positions: {
+      'evm--1': [
+        position({
+          networkId: 'evm--1',
+          chain: 'evm',
+          protocol: 'morpho',
+          protocolName: 'Morpho',
+          category: 'yield',
+          groupId: 'vault',
+          name: 'USDC',
+        }),
+      ],
+    },
+  };
+  const page = render(<MyPortfolioPage tableLayout desktopReads />);
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(buildEarnPortfolioView).toHaveBeenLastCalledWith(
+    expect.objectContaining({ response: mockPositionsResponse }),
+  );
+  mockPositionsLoading = false;
+  page.rerender(<MyPortfolioPage tableLayout desktopReads />);
+  expect(mockBatchRewards).toHaveBeenCalledTimes(1);
 });
 
 it('hides the empty desktop filter and keeps the selected network recoverable', () => {
@@ -675,6 +751,20 @@ it('shows a retry instead of a false empty portfolio and retries only the failed
     screen.getByText('earn_portfolio_no_positions_yet__title'),
   ).toBeTruthy();
   expect(screen.queryByText('global.failed')).toBeNull();
+});
+
+// QA 041: one source failing while the others still loaded, or the flag the
+// last visit left, read "Failed, Retry" over the spinner, and the page
+// righted itself seconds later with nothing retried
+it('says nothing has failed while the first load is still on its way, and says it once the load has settled', () => {
+  mockPositionsLoading = true;
+  const { rerender } = render(<MyPortfolioPage tableLayout />);
+  expect(screen.queryByText('global.failed')).toBeNull();
+  expect(screen.queryByText('net worth unavailable')).toBeNull();
+  mockPositionsLoading = false;
+  rerender(<MyPortfolioPage tableLayout />);
+  expect(screen.getByText('global.failed')).toBeTruthy();
+  expect(screen.getByText('net worth unavailable')).toBeTruthy();
 });
 
 it('retries a failed market list instead of reporting an empty portfolio', () => {

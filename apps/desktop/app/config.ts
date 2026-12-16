@@ -1,7 +1,6 @@
 import { EDesktopIpcChannel } from '@onekeyhq/shared/src/consts/desktopIpcChannels';
 
-import type { Contexts } from '@sentry/core';
-import type { Systeminformation } from 'systeminformation';
+export const WALLET_SHELL_PRELOAD_ARGUMENT = '--onekey-wallet-shell';
 
 export const cspRules = [
   "default-src 'self'",
@@ -17,13 +16,6 @@ export const cspRules = [
   "base-uri 'self'",
   "form-action 'self'",
 ];
-
-export type IDesktopSystemInfo = {
-  system: Systeminformation.SystemData;
-  cpu: Systeminformation.CpuData;
-  os: Systeminformation.OsData;
-  sentryContexts: Contexts | undefined;
-};
 
 export type IDesktopIAPGetProductsParams = {
   productIDs: string[];
@@ -70,6 +62,8 @@ export const ipcMessageKeys = {
   APP_LOCK_NOW: 'app/lockNow',
   APP_TEST_CRASH: 'app/testCrash',
   APP_IS_FOCUSED: 'app/isFocused',
+  EDIT_SELECT_ALL: 'edit/selectAll',
+  EDIT_SELECT_ALL_IN_CHILD_FRAME: 'edit/selectAllInChildFrame',
 
   // Theme
   THEME_UPDATE: 'theme/update',

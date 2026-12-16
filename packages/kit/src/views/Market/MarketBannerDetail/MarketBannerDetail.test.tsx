@@ -53,18 +53,24 @@ it('chooses banner metric columns from the list width', () => {
   expect(resolveBannerDetailColumnMode(1024)).toBe('three');
 });
 
-it('moves volume out of the identity header in three-column mode', () => {
+it('moves volume out of the identity header and keeps change last in three-column mode', () => {
   const props = {
     primaryColumnTitle: 'Name / Volume',
     change24hColumnTitle: 'Change',
     onChangeSortPress: jest.fn(),
   };
-  const { rerender } = render(
+  const { container, rerender } = render(
     <BannerDetailListColumnHeader {...props} columnMode="two" />,
   );
-  expect(screen.getByText('Name / Volume')).toBeTruthy();
+  const getColumnLabels = () =>
+    Array.from(container.firstElementChild?.children ?? []).map(
+      (child) => child.textContent,
+    );
+  expect(getColumnLabels()).toEqual(['Name / Volume', 'Price', 'Change']);
+
   rerender(<BannerDetailListColumnHeader {...props} columnMode="three" />);
   expect(screen.queryByText('Name / Volume')).toBeNull();
+  expect(getColumnLabels()).toEqual(['Name', 'Price', 'Volume', 'Change']);
 });
 jest.mock('@react-navigation/core', () => ({
   useRoute: () => ({
@@ -84,8 +90,13 @@ jest.mock('@react-navigation/native', () => ({
 }));
 jest.mock('react-intl', () => ({
   useIntl: () => ({
-    formatMessage: ({ id }: { id: string }) =>
-      id === ETranslations.global_no_data ? 'No data' : 'Change',
+    formatMessage: ({ id }: { id: string }) => {
+      if (id === ETranslations.global_no_data) return 'No data';
+      if (id === ETranslations.global_name) return 'Name';
+      if (id === ETranslations.global_price) return 'Price';
+      if (id === ETranslations.market_stock_volume__title) return 'Volume';
+      return 'Change';
+    },
   }),
 }));
 jest.mock('react-native', () => ({

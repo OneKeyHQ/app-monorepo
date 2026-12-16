@@ -5,6 +5,8 @@ import { createTradingViewNativeChartSettings } from '@onekeyhq/shared/types/tra
 import {
   TRADING_VIEW_NATIVE_CANDLE_BODY_WIDTH,
   TRADING_VIEW_NATIVE_CHART_DOWN_COLOR,
+  TRADING_VIEW_NATIVE_CHART_HORIZONTAL_PADDING,
+  TRADING_VIEW_NATIVE_CHART_TOP_PADDING,
   TRADING_VIEW_NATIVE_CHART_UP_COLOR,
   TRADING_VIEW_NATIVE_CURRENT_PRICE_LINE_DASH_GAP,
   TRADING_VIEW_NATIVE_CURRENT_PRICE_LINE_DASH_LENGTH,
@@ -32,6 +34,8 @@ import {
   createTradingViewNativeSubIndicatorRenderSnapshot,
   createTradingViewNativeSubIndicatorRenderSnapshots,
 } from './subIndicatorRender';
+
+import type { ITradingViewNativeLiquidationMapComponent } from '../types';
 
 const POINTS: IMarketTokenKLineDataPoint[] = [
   { c: 101, h: 103, l: 98, o: 100, t: 1_700_000_000, v: 10 },
@@ -347,6 +351,20 @@ describe('TradingViewNative shared chart scene', () => {
       watermarkOpacity: 0,
       width,
     });
+    const watermark = scene.commands.find(
+      (command) => command.kind === 'watermark',
+    );
+    expect(watermark).toBeDefined();
+    const priceTicks = scene.layout?.priceTicks ?? [];
+    expect(priceTicks.length).toBeGreaterThan(1);
+    if (watermark?.kind === 'watermark') {
+      expect(watermark.rect.x + watermark.rect.width / 2).toBeCloseTo(
+        width / 2,
+      );
+      expect(watermark.rect.y + watermark.rect.height / 2).toBeCloseTo(
+        (priceTicks[0].y + priceTicks[priceTicks.length - 1].y) / 2,
+      );
+    }
     expect(scene.autoPriceRange).toEqual({ maxPrice: 210, minPrice: 50 });
     for (const text of ['210', '50']) {
       expect(scene.commands).toContainEqual(
@@ -509,7 +527,7 @@ describe('TradingViewNative shared chart scene', () => {
     ]);
   });
 
-  it('centers the watermark within the main chart excluding the price axis and sub-panes', () => {
+  it('centers the watermark on the price grid with a reserved axis and sub-pane', () => {
     const height = 360;
     const timeAxisHeight = 20;
     const width = 320;
@@ -548,9 +566,13 @@ describe('TradingViewNative shared chart scene', () => {
       kind: 'watermark',
       rect: { width: 61.952, x: 97.024 },
     });
+    const priceTicks = scene.layout?.priceTicks ?? [];
+    expect(priceTicks.length).toBeGreaterThan(1);
     if (watermark?.kind === 'watermark') {
       expect(watermark.rect.x + watermark.rect.width / 2).toBeCloseTo(128);
-      expect(watermark.rect.y + watermark.rect.height / 2).toBeCloseTo(142);
+      expect(watermark.rect.y + watermark.rect.height / 2).toBeCloseTo(
+        (priceTicks[0].y + priceTicks[priceTicks.length - 1].y) / 2,
+      );
     }
   });
 
@@ -731,6 +753,152 @@ describe('TradingViewNative shared chart scene', () => {
           command.customPaintId === 'chart.grid.vertical',
       ),
     ).toBe(false);
+  });
+
+  describe('with a liquidation map', () => {
+    const buildWithMap = (
+      props: Partial<ITradingViewNativeLiquidationMapComponent['props']> = {},
+      liquidationMapPointer?: { x: number; y: number } | null,
+      crosshair = { visible: false, x: 0, y: 0 },
+      lastTradedPrice?: number,
+    ) =>
+      buildTradingViewNativeChartScene({
+        candleIntervalSeconds: 3600,
+        chartComponents: [
+          {
+            id: 'map',
+            type: 'liquidationMap',
+            props: {
+              groups: [
+                {
+                  buckets: [
+                    {
+                      priceLow: 102,
+                      priceHigh: 103,
+                      side: 'short',
+                      notionalUsd: 1000,
+                    },
+                  ],
+                },
+              ],
+              longColor: '#ff0000',
+              shortColor: '#00ff00',
+              ...props,
+            },
+          },
+        ],
+        chartSettings: createTradingViewNativeChartSettings(),
+        chartType: 'candlestick',
+        crosshair,
+        hasVolume: false,
+        height: 240,
+        lastTradedPrice,
+        liquidationMapPointer,
+        measureTextWidth: (text) => text.length * 6,
+        candleLabels: CANDLE_LABELS,
+        points: POINTS,
+        viewport: { offset: 0, zoomScale: 1 },
+        watermarkOpacity: 0.16,
+        width: 320,
+      });
+    const countHorizontalGridLines = (
+      scene: ReturnType<typeof buildTradingViewNativeChartScene>,
+    ) =>
+      scene.commands.filter(
+        (command) =>
+          'customPaintId' in command &&
+          command.customPaintId === 'chart.grid.horizontal',
+      ).length;
+
+    it('hides the horizontal grid while it draws', () => {
+      expect(countHorizontalGridLines(buildWithMap())).toBe(0);
+      expect(
+        countHorizontalGridLines(buildWithMap({ groups: [] })),
+      ).toBeGreaterThan(0);
+    });
+
+    it('grows a price axis it measures by the room of a rail on the right', () => {
+      const dock = buildWithMap();
+      expect(buildWithMap({ layout: 'rail' }).priceAxisWidth).toBe(
+        dock.priceAxisWidth + 64,
+      );
+      expect(
+        buildWithMap({ layout: 'rail', side: 'left' }).priceAxisWidth,
+      ).toBe(dock.priceAxisWidth);
+    });
+
+    it('keeps presses off what a rail covers', () => {
+      const left = buildWithMap({ layout: 'rail', side: 'left' });
+      expect(left.overlayRects).toEqual([
+        {
+          height: left.layout?.priceChartHeight,
+          width: 64,
+          x: TRADING_VIEW_NATIVE_CHART_HORIZONTAL_PADDING,
+          y: TRADING_VIEW_NATIVE_CHART_TOP_PADDING,
+        },
+      ]);
+      // On the right it stands in the room the price axis grew by.
+      const right = buildWithMap({ layout: 'rail' });
+      expect(right.overlayRects).toEqual([
+        {
+          height: right.layout?.priceChartHeight,
+          width: 64,
+          x: 320 - 64,
+          y: TRADING_VIEW_NATIVE_CHART_TOP_PADDING,
+        },
+      ]);
+      // Bars under the candles cover nothing.
+      expect(buildWithMap().overlayRects).toEqual([]);
+    });
+
+    it('follows the pointer given for it, over the crosshair', () => {
+      const { layout } = buildWithMap();
+      const priceAxisX = layout?.priceAxisX ?? 0;
+      const point = {
+        x: priceAxisX - 10,
+        y: getTradingViewNativePriceY(102.5, layout!),
+      };
+
+      expect(buildWithMap({}, point).liquidationMapHover).toMatchObject({
+        priceLow: 102,
+        priceHigh: 103,
+      });
+      // Without a pointer of its own the map follows the crosshair...
+      expect(
+        buildWithMap({}, undefined, { visible: true, ...point })
+          .liquidationMapHover,
+      ).toBeDefined();
+      // ...but a pointer that left wins over a crosshair still drawn.
+      expect(
+        buildWithMap({}, null, { visible: true, ...point }).liquidationMapHover,
+      ).toBeUndefined();
+    });
+
+    it('measures from the last traded price where the last point closes away from it', () => {
+      const { layout } = buildWithMap();
+      const point = {
+        x: (layout?.priceAxisX ?? 0) - 10,
+        y: getTradingViewNativePriceY(102.5, layout!),
+      };
+      const isShortFaded = (
+        scene: ReturnType<typeof buildTradingViewNativeChartScene>,
+      ) =>
+        scene.commands.some(
+          (command) =>
+            'customPaintId' in command &&
+            command.customPaintId?.endsWith(':short:faded'),
+        );
+
+      // The last point closes at 104, past the shorts at 102 to 103.
+      const byClose = buildWithMap({}, point);
+      expect(byClose.liquidationMapHover?.referencePrice).toBe(104);
+      expect(isShortFaded(byClose)).toBe(true);
+      // An averaged candle closes there while the trade is at 101: the shorts
+      // are still ahead of the price.
+      const byTrade = buildWithMap({}, point, undefined, 101);
+      expect(byTrade.liquidationMapHover?.referencePrice).toBe(101);
+      expect(isShortFaded(byTrade)).toBe(false);
+    });
   });
 
   it('renders active overlays and includes Bollinger bands in auto scale', () => {

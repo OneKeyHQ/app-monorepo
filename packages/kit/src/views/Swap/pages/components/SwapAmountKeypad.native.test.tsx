@@ -16,9 +16,16 @@ const mockKeyboardListeners = new Map<string, Set<IFrameListener>>();
 let mockShowInOverlay: ((node: ReactNode) => void) | undefined;
 let mockPanelStyle: (() => { opacity?: number }) | undefined;
 
+const mockPlatform = {
+  isNative: true,
+  isNativeAndroid: false,
+  isNativeIOS: true,
+  isNativeIOSPad: true,
+};
+
 // iPad mini in landscape
 jest.mock('react-native', () => ({
-  BackHandler: { addEventListener: jest.fn() },
+  BackHandler: { addEventListener: () => ({ remove: jest.fn() }) },
   Keyboard: {
     isVisible: () => false,
     metrics: () => undefined,
@@ -32,6 +39,11 @@ jest.mock('react-native', () => ({
   StyleSheet: { absoluteFill: {}, create: (styles: unknown) => styles },
   View: ({ children }: PropsWithChildren) => <div>{children}</div>,
   useWindowDimensions: () => ({ width: 1158, height: 756 }),
+}));
+jest.mock('react-native-gesture-handler', () => ({
+  GestureHandlerRootView: ({ children }: PropsWithChildren) => (
+    <div data-testid="keypad-gesture-root">{children}</div>
+  ),
 }));
 jest.mock('react-native-safe-area-context', () => ({
   initialWindowMetrics: { insets: { top: 24, right: 0, bottom: 20, left: 0 } },
@@ -66,7 +78,7 @@ jest.mock('@onekeyhq/components', () => ({
 }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isNative: true, isNativeIOS: true, isNativeIOSPad: true },
+  default: mockPlatform,
 }));
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
   useSwapTypeSwitchAtom: () => ['swap'],
@@ -186,4 +198,29 @@ test('draws the keys only while they are up', () => {
 
   rerender(keypad(false));
   expect(mockPanelStyle?.().opacity).toBe(0);
+});
+
+// OK-69391: on Android the keypad's overlay is mounted outside the app's root
+// view, where the keys' gesture-handler taps never fire without a gesture
+// handler root of their own.
+test.each([
+  ['Android', true],
+  ['iOS', false],
+])('gives the keys their own gesture root: %s %s', (_, isAndroid) => {
+  mockPlatform.isNativeAndroid = isAndroid;
+  mockPlatform.isNativeIOS = !isAndroid;
+  mockPlatform.isNativeIOSPad = !isAndroid;
+  render(
+    <>
+      <OverlayHost />
+      <SwapAmountKeypad
+        visible
+        value=""
+        onChange={jest.fn()}
+        onReject={jest.fn()}
+      />
+    </>,
+  );
+  const root = screen.queryByTestId('keypad-gesture-root');
+  expect(Boolean(root?.contains(screen.getByTestId('keys')))).toBe(isAndroid);
 });

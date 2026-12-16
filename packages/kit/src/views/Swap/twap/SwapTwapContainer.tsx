@@ -216,7 +216,10 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
       void selectToToken(prefill.toToken, true, skipEqualCheck);
       setNumberOfParts(prefill.numberOfParts);
       setIntervalSeconds(prefill.timeBetweenParts);
-      handlePriceProtectionChange(prefill.priceProtectionPercent);
+      handlePriceProtectionChange(
+        prefill.priceProtectionPercent,
+        prefill.priceProtectionEdited,
+      );
       setSwapUserInputAmount(ESwapDirectionType.FROM, {
         value: prefill.fromTokenAmount,
         isInput: true,

@@ -4,6 +4,7 @@ const {
   ALLOCATION_VERSION,
   MODULE_ID_RANGES,
   REGISTRY_EPOCH,
+  REPO_ROOT,
   SCHEMA_VERSION,
   collectRegistryErrors,
   createFileToIdMap,
@@ -28,17 +29,25 @@ function createRegistry({ modules = {}, tombstones = {} } = {}) {
 
 describe('moduleIdRegistry', () => {
   it.each([
+    'packages/kit-bg/src/services/ServiceNotification/NotificationClickDelivery.ts',
     'packages/kit/src/components/StockTokenDividend/index.tsx',
     'packages/kit/src/components/StockTokenDividend/multiplierChange.ts',
+    'packages/kit/src/routes/config/useExtensionTradingHashNavigation.ts',
     'packages/kit/src/utils/findMarketStockTokenVariant.ts',
     'packages/kit/src/utils/stockIssuerLabel.ts',
     'packages/kit/src/views/AssetDetails/pages/TokenDetails/WalletTokenDividend.tsx',
+    'packages/kit/src/views/Earn/hooks/useEarnHomeSelectionRequest.ts',
     'packages/kit/src/views/Setting/pages/PrivacyNetwork/PrivacyAccountRow.tsx',
     'packages/kit/src/views/Developer/pages/Gallery/Components/stories/PrivacyAccountManagement.tsx',
+    'packages/shared/src/utils/extensionExpandTabLookup.ts',
+    'packages/shared/src/utils/extensionExpandTabTargets.ts',
   ])('registers %s for strict native builds', (moduleKey) => {
     const registry = loadRegistry();
     const fileMap = createFileToIdMap({ registry, strict: true });
 
+    expect(fileMap.get(path.join(REPO_ROOT, moduleKey))).toBe(
+      registry.modules[moduleKey],
+    );
     expect(fileMap.get(moduleKey)).toBe(registry.modules[moduleKey]);
     expect(isModuleIdInDomain(fileMap.get(moduleKey), 'workspace')).toBe(true);
   });

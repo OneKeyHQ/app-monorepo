@@ -1,5 +1,9 @@
 import BigNumber from 'bignumber.js';
 
+import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
+import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
+import type { IEarnLoanPairs } from '@onekeyhq/shared/types/earn/loanPairs';
+
 import { getBorrowMarketLabel } from '../../../Borrow/borrowMarketDisplayName';
 import { buildBorrowMarketKey } from '../../../Borrow/borrowMarketKey';
 import { filterUnsupportedAaveNativeReserveAssets } from '../../../Borrow/components/borrowNativeReserve.utils';
@@ -19,6 +23,7 @@ import type {
   IEarnDesktopLoanPair,
   IEarnDesktopLoanPairToken,
   IEarnDesktopMarketReserves,
+  IEarnDesktopWalletNetworkGroup,
 } from './earnDesktopHome.utils';
 
 // The data has the liquidation LTV, not the Max LTV a market lends to, which
@@ -172,4 +177,80 @@ export function loanPairMatchesSearch(
       (text) => text.toLowerCase().includes(keyword),
     )
   );
+}
+
+/** The public directory accepts token addresses, not market reserve addresses. */
+export function collectLoanSupplyTokenIds(
+  groups: IEarnDesktopWalletNetworkGroup[],
+): string[] {
+  const ids = new Set<string>();
+  for (const { networkId, tokens, map } of groups) {
+    tokens.forEach((token) => {
+      const balance = map[token.$key];
+      if (
+        !balance ||
+        token.defiMarked ||
+        balance.sharedBalanceExcludedFromTotal
+      )
+        return;
+      const amount = new BigNumber(balance.balanceParsed);
+      if (!amount.isFinite() || !amount.gt(0)) return;
+      const address = token.isNative
+        ? ''
+        : earnUtils.normalizeBorrowAddress({
+            networkId,
+            address: token.address,
+          });
+      ids.add(`${networkId}:${address}`);
+    });
+  }
+  return [...ids].toSorted();
+}
+
+export function getDirectoryLoanRouteKey(
+  market: Pick<
+    IEarnLoanPairs['items'][number],
+    'provider' | 'networkId' | 'marketAddress'
+  >,
+  supply: { reserveAddress: string; symbol: string },
+  borrow: { reserveAddress: string; symbol: string },
+) {
+  const reserveKey = ({ reserveAddress, symbol }: typeof supply) =>
+    earnUtils.normalizeBorrowAddress({
+      networkId: market.networkId,
+      address: reserveAddress,
+    }) || symbol;
+  return [
+    buildBorrowMarketKey(market),
+    reserveKey(supply),
+    reserveKey(borrow),
+  ].join('|');
+}
+
+export function toDirectoryLoanPair(
+  item: IEarnLoanPairs['items'][number],
+): IEarnDesktopLoanPair {
+  const { networkId, supply, borrow } = item;
+  const network = networkUtils.getLocalNetworkInfo(networkId);
+  const market = {
+    provider: item.provider,
+    networkId,
+    marketAddress: item.marketAddress,
+    name: item.marketName || item.provider,
+    logoURI: item.marketLogoURI,
+    network: {
+      networkId,
+      name: network?.name ?? networkId,
+      logoURI: network?.logoURI ?? '',
+    },
+  };
+  return {
+    key: item.pairId,
+    routeKey: getDirectoryLoanRouteKey(market, supply, borrow),
+    market,
+    marketLabel: getBorrowMarketLabel(market),
+    collateral: { ...supply, apy: Number(item.supplyApy) },
+    borrow: { ...borrow, apy: Number(item.borrowApy) },
+    netApy: Number(item.netApy50Ltv),
+  };
 }

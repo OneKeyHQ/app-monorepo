@@ -1,3 +1,5 @@
+import { createContext } from 'react';
+
 import { Easing } from 'react-native-reanimated';
 
 import { CONFIRM_WIDE_BUTTON } from '../ConfirmSheet/ConfirmModalSize';
@@ -55,3 +57,8 @@ export const SIGN_GUARD_GROW = {
   // Everything is in place by then.
   doneMs: 400,
 } as const;
+
+// Whether the footer's button stands still at full strength. A slot fading in is a layer of its own, and on the web a
+// blur set up under such a layer goes on reading what was under it then, long after the layer is gone: the card's glass
+// blurs only once its slot has come all the way in, so it reads the page (OK-69390). Settled outside a slot.
+export const SignGuardFooterSettledContext = createContext(true);

@@ -40,6 +40,7 @@ import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenAddressUtils';
 import type { IEarnUtmParams } from '@onekeyhq/shared/types/staking';
 
+import { EarnAmountBoxCarryContext } from '../../../Staking/components/StakingAmountInput';
 import { ProtocolSwitchRow } from '../../../Staking/components/UniversalStake';
 import {
   EarnFormCompactContext,
@@ -49,13 +50,18 @@ import {
 import { useCommittedEarnScopeGuard } from '../../../Staking/hooks/useCommittedEarnScopeGuard';
 import { useEarnAccount } from '../../../Staking/hooks/useEarnAccount';
 import { easeModalHeightChanges } from '../../../Staking/hooks/useFitModalHeight';
-import { ExternalOwnerRetainedView } from '../../../Staking/pages/ManagePosition/components/ExternalOwnerRetainedView';
 import { LOADING_HEADER_CONTROLS } from '../../../Staking/pages/ManagePosition/components/HeaderRight';
 import {
   ManagePositionContent,
   ManageSectionShell,
 } from '../../../Staking/pages/ManagePosition/components/ManagePositionContent';
 import { EManagePositionType } from '../../../Staking/pages/ManagePosition/hooks/useManagePage';
+import {
+  buildDepositRoute,
+  getCatalogDepositRoute,
+  getDepositRoute,
+} from '../../components/desktopHome/desktopCatalog';
+import { EarnAccountMarketsError } from '../../components/desktopHome/EarnAccountMarketsError';
 import {
   findPositionDeposit,
   sumPortfolioDeposits,
@@ -72,11 +78,15 @@ import { isEarnOwnerGuardedAccount } from '../../hooks/earnOwnerGuard';
 import { useEarnAccountKey } from '../../hooks/useEarnAccountKey';
 import {
   isEarnDesktopDesignPlatform,
+  useIsEarnDesktopDesign,
   useIsEarnWindowColumns,
 } from '../../hooks/useEarnLayout';
 import { useEarnSelectorRevision } from '../../hooks/useEarnSelectorRevision';
 import { useVerifiedExternalWalletOwner } from '../../hooks/useVerifiedExternalWalletOwner';
-import { earnPortfolioDataScope } from '../../utils/portfolioAccountScope';
+import {
+  earnPortfolioAccountScope,
+  earnPortfolioDataScope,
+} from '../../utils/portfolioAccountScope';
 import { getEarnAssetClassLabel } from '../EarnAssetSelect/earnAssetClassLabel';
 import { EarnAssetLogos } from '../EarnAssetSelect/EarnAssetLogos';
 import { scopeAssetSelectTokens } from '../EarnAssetSelect/earnAssetSelect.utils';
@@ -84,13 +94,14 @@ import { scopeAssetSelectTokens } from '../EarnAssetSelect/earnAssetSelect.utils
 import { getEarnDraftExternalIdentity } from './earnDraftExternalIdentity';
 import {
   buildOffersFirstFrameKey,
+  catalogFrameKey,
   readFirstFrame,
 } from './earnFirstFrameCache';
 import {
   EarnFormRunningContext,
   useEarnFormRunningState,
 } from './earnFormRunning';
-import { EarnOfferFacts } from './EarnOfferFacts';
+import { EarnOfferFacts, warmEarnOfferFacts } from './EarnOfferFacts';
 import { EarnOfferOptionCard } from './EarnOfferOptionCard';
 import {
   EarnOfferCardsSkeleton,
@@ -111,14 +122,17 @@ import {
 } from './phone/earnOffersSheetStore';
 import { EarnSheetPhoneLayout } from './phone/EarnSheetPhoneLayout';
 import {
+  getCatalogClassHint,
   getOfferNetwork,
   getOfferNetworkId,
   matchesOfferAssetPick,
 } from './useEarnNetworkAssets';
+import { useEarnOfferDeposit } from './useEarnOfferDeposit';
 import { warmEarnDepositFormData } from './warmEarnDepositFormData';
 
 import type { IEarnDepositDoneInfo } from './EarnDepositDone';
 import type { IEarnNetworkAssets } from './useEarnNetworkAssets';
+import type { IEarnAmountBoxCarry } from '../../../Staking/components/StakingAmountInput';
 import type { IEarnOutcome } from '../../../Staking/components/UniversalStake/EarnFormSummary';
 import type { IHeaderRightViewProps } from '../../../Staking/pages/ManagePosition/components/HeaderRight';
 import type {
@@ -132,6 +146,33 @@ import type {
   IEarnAssetPick,
   IEarnAssetSelectToken,
 } from '../EarnAssetSelect/earnAssetSelect.utils';
+
+// A narrow window or extension popup may hand off just the old route key.
+// Resolve it before looking at catalog IDs, which can reuse the same string.
+function legacyDepositRoute(key: string, networkId: string, symbol: string) {
+  const protocol = parseEarnProtocolOfferKey(key, networkId);
+  if (protocol) {
+    return buildDepositRoute({ kind: 'protocol', symbol, ...protocol });
+  }
+  const [provider, marketNetworkId, marketAddress, reserveAddress, extra] =
+    key.split(':');
+  if (
+    !provider ||
+    marketNetworkId !== networkId ||
+    !marketAddress ||
+    reserveAddress === undefined ||
+    extra !== undefined
+  )
+    return undefined;
+  return buildDepositRoute({
+    kind: 'lending',
+    networkId,
+    symbol,
+    provider,
+    marketAddress,
+    reserveAddress,
+  });
+}
 
 // The protocol row over a form for a token's one offer on a network: the
 // protocol and its rate, as a position's modal names the protocol it is for
@@ -153,6 +194,15 @@ export function EarnOfferRow({
       onPress={noop}
     />
   );
+}
+
+function DesktopOfferFacts({
+  catalogRows,
+  ...props
+}: ComponentProps<typeof EarnOfferFacts> &
+  Pick<IEarnNetworkAssets, 'catalogRows'>) {
+  const depositedFiatValue = useEarnOfferDeposit(props.offer, catalogRows);
+  return <EarnOfferFacts {...props} depositedFiatValue={depositedFiatValue} />;
 }
 
 // Every offer for the token on this network, each a card in view, as the
@@ -198,9 +248,29 @@ function EarnOfferRoutes({
   onHoverIn: (offer: IEarnDesktopHoldOffer) => void;
 }) {
   const intl = useIntl();
+  // The card picked comes whole into view: one half under the column's edge
+  // kept its frame cut off there (QA 108). The list scrolls in a browser
+  // window alone, where the cards are elements
+  const listRef = useRef<unknown>(null);
+  const hasPickedRef = useRef(false);
+  useEffect(() => {
+    const list = listRef.current as Partial<HTMLElement> | null;
+    if (!selectedKey || !list?.querySelectorAll) return;
+    const isFirstPick = !hasPickedRef.current;
+    hasPickedRef.current = true;
+    const testID = `earn-offer-${selectedKey}`;
+    const card = Array.from(
+      list.querySelectorAll<HTMLElement>('[data-testid^="earn-offer-"]'),
+    ).find((element) => element.getAttribute('data-testid') === testID);
+    card?.scrollIntoView?.({
+      block: 'nearest',
+      behavior: isFirstPick ? 'auto' : 'smooth',
+    });
+  }, [selectedKey]);
   return (
     <YStack gap="$3">
       <YStack
+        ref={listRef as never}
         testID="earn-offer-routes"
         role="radiogroup"
         aria-label={intl.formatMessage({ id: ETranslations.global_protocol })}
@@ -217,7 +287,7 @@ function EarnOfferRoutes({
             payRoute={payRouteOf?.(offer)}
             isSelected={offer.key === selectedKey}
             facts={renderFacts?.(offer, offer.key === selectedKey)}
-            disabled={disabled}
+            disabled={disabled || offer.catalogOffer?.disable}
             onSelect={onSelect}
             onHoverIn={onHoverIn}
           />
@@ -446,6 +516,7 @@ export function useWarmOfferForm(args: {
   const { networkId } = args;
   return useCallback(
     (offer: IEarnDesktopHoldOffer) => {
+      if (offer.catalogOffer) return;
       const offerNetworkId = getOfferNetworkId(offer);
       if (
         offer.kind !== 'lending' ||
@@ -479,6 +550,7 @@ export function useWarmOfferForm(args: {
 // The deposit side of the manage form for the chosen offer, with Pay with
 function OfferDepositForm({
   offer,
+  catalogEnabled,
   symbol,
   networkId,
   logoURI,
@@ -493,6 +565,7 @@ function OfferDepositForm({
   utm,
 }: {
   offer: IEarnDesktopHoldOffer;
+  catalogEnabled: boolean;
   symbol: string;
   networkId: string;
   logoURI?: string;
@@ -516,6 +589,11 @@ function OfferDepositForm({
 
   return (
     <ManagePositionContent
+      catalogProtocol={
+        catalogEnabled && offer.kind === 'protocol' && offer.catalogOffer
+          ? offer.item
+          : undefined
+      }
       depositOnly
       isInModalContext
       {...params}
@@ -558,6 +636,7 @@ function EarnOffersDepositContent({
   networkId,
   logoURI,
   offerKey,
+  depositRoute,
   vaultPageOfferKey,
   offerOnly,
   routesBeside = false,
@@ -587,6 +666,7 @@ function EarnOffersDepositContent({
   networkId: string;
   logoURI?: string;
   offerKey?: string;
+  depositRoute?: string;
   // The offer whose vault page opened the window, its own Deposit (P489):
   // Details on it goes back to that page instead of pushing it again
   vaultPageOfferKey?: string;
@@ -655,6 +735,7 @@ function EarnOffersDepositContent({
       | ETabEarnRoutes.EarnProtocolDetails,
     left: {
       offerKey: string;
+      depositRoute?: string;
       // The offer's network, which the window opens on again
       networkId: string;
       amount?: string;
@@ -666,6 +747,7 @@ function EarnOffersDepositContent({
   const intl = useIntl();
   // The phone design's panel (P410): one offer card opening the Offers page,
   // the offer's strip under the form, its pages pushed in the panel
+  const desktopCatalog = useIsEarnDesktopDesign();
   const isPhoneSheet = useIsEarnPhoneSheet();
   const isPhoneHome = useEarnPhonePhase('home');
   // A form here running a deposit or a swap holds the window still until
@@ -681,6 +763,8 @@ function EarnOffersDepositContent({
   }, [isRunning, onRunningChange]);
   const pickedClass: IEarnAssetClass | undefined =
     assetPick?.kind === 'class' ? assetPick.assetClass : undefined;
+  const pickedAssetId =
+    assetPick?.kind === 'token' ? assetPick.assetId : undefined;
   const tokenSymbol = assetPick?.kind === 'token' ? assetPick.symbol : symbol;
   // The pick's network, or every network (11-05): the router lists each
   // network's offers for it, Pay with bridging where its token is elsewhere
@@ -689,10 +773,14 @@ function EarnOffersDepositContent({
     (offer: IEarnDesktopHoldOffer) => matchesOfferAssetPick(offer, assetPick),
     [assetPick],
   );
-  const { offers: tokenOffers, isLoaded: isTokenLoaded } = useEarnRouterOffers({
+  const {
+    offers: tokenOffers,
+    isLoaded: isTokenLoaded,
+    hasCatalogError: tokenCatalogFailed,
+  } = useEarnRouterOffers({
     symbol: tokenSymbol,
     networkId: scopeNetworkId ?? networkId,
-    enabled: !pickedClass,
+    enabled: !pickedClass && !(desktopCatalog && networkAssets),
   });
   const assetTokens = networkAssets?.tokens;
   const offersBySymbol = networkAssets?.offersBySymbol;
@@ -726,7 +814,12 @@ function EarnOffersDepositContent({
       .filter((token) => token.type === pickedClass)
       .flatMap((token) =>
         (offersBySymbol.get(token.symbol.toLowerCase()) ?? [])
-          .filter(isInScope)
+          .filter(
+            (offer) =>
+              (!token.assetId ||
+                token.assetId === offer.catalogAsset?.assetId) &&
+              isInScope(offer),
+          )
           .map((offer) => ({
             ...offer,
             key: `${token.symbol.toLowerCase()}|${offer.key}`,
@@ -739,14 +832,62 @@ function EarnOffersDepositContent({
       (offersBySymbol?.get(tokenSymbol.toLowerCase()) ?? []).filter(isInScope),
     [isInScope, offersBySymbol, tokenSymbol],
   );
-  const [pickedKey, setPickedKey] = useState(offerKey);
+  const pickId = pickedClass
+    ? `class:${pickedClass}`
+    : `token:${tokenSymbol.toLowerCase()}`;
+  const contractAddress =
+    assetPick?.kind === 'token' && assetPick.networkId
+      ? normalizeTokenContractAddress({
+          networkId: assetPick.networkId,
+          contractAddress: assetPick.contractAddress,
+        })
+      : undefined;
+  const assetScope = JSON.stringify([
+    pickId,
+    pickedAssetId,
+    scopeNetworkId,
+    contractAddress,
+  ]);
+  const [pick, setPick] = useState({
+    key: offerKey,
+    route: depositRoute,
+    assetScope,
+  });
+  // Picking another asset, even a namesake, starts a new selection.
+  const pickedRoute = pick.assetScope === assetScope ? pick.route : undefined;
+  const pickedKey = pick.key;
   // Every network's offers for the token as the home row counted them when
   // it was hovered, for the window's first frame on every network
   const { activeAccount } = useActiveAccount({ num: 0 });
   const activeAccountId = activeAccount.account?.id;
+  const frameScope = earnPortfolioAccountScope({
+    account: activeAccount.account,
+    indexedAccountId: activeAccount.indexedAccount?.id,
+  });
+  const catalogAccountNetworks = networkAssets?.catalogAccountNetworks;
+  const catalogFrame = useMemo(() => {
+    if (!desktopCatalog || !offerKey || pickedClass) return undefined;
+    const frame = readFirstFrame<IEarnDesktopHoldOffer[]>(
+      catalogFrameKey(frameScope, tokenSymbol, offerKey),
+    );
+    return frame?.filter(
+      (offer) =>
+        (!pickedAssetId || offer.catalogAsset?.assetId === pickedAssetId) &&
+        (!catalogAccountNetworks ||
+          catalogAccountNetworks.has(getOfferNetworkId(offer))),
+    );
+  }, [
+    desktopCatalog,
+    frameScope,
+    tokenSymbol,
+    offerKey,
+    pickedClass,
+    pickedAssetId,
+    catalogAccountNetworks,
+  ]);
   const keptAllOffers = useMemo(
     () =>
-      networkAssets && !pickedClass && !scopeNetworkId
+      !desktopCatalog && networkAssets && !pickedClass && !scopeNetworkId
         ? readFirstFrame<IEarnDesktopHoldOffer[]>(
             buildOffersFirstFrameKey({
               accountId: activeAccountId,
@@ -757,6 +898,7 @@ function EarnOffersDepositContent({
           )
         : undefined,
     [
+      desktopCatalog,
       activeAccountId,
       networkAssets,
       networkId,
@@ -770,6 +912,14 @@ function EarnOffersDepositContent({
   if (pickedClass) {
     allOffers = classOffers;
     isLoaded = Boolean(networkAssets?.isLoaded);
+  } else if (
+    catalogFrame?.length &&
+    (catalogFrame[0].catalogOffer?.disable !== undefined ||
+      !networkAssets?.isLoaded)
+  ) {
+    // Account recommendations include disabled candidates omitted from the public directory.
+    allOffers = catalogFrame;
+    isLoaded = true;
   } else if (networkAssets?.isLoaded) {
     allOffers = routerTokenOffers;
     isLoaded = true;
@@ -787,15 +937,6 @@ function EarnOffersDepositContent({
       Boolean(pickedKey) &&
       tokenOffers.some((offer) => offer.key === pickedKey);
   }
-  const offers = useMemo(
-    () =>
-      allOffers.filter(
-        (offer) =>
-          isInScope(offer) &&
-          (!offerOnly || !offerKey || offer.key === offerKey),
-      ),
-    [allOffers, offerKey, offerOnly, isInScope],
-  );
   const { result: network } = usePromiseResult(
     () => backgroundApiProxy.serviceNetwork.getNetworkSafe({ networkId }),
     [networkId],
@@ -914,14 +1055,6 @@ function EarnOffersDepositContent({
   // token too), a swap where it's another token on the card's network
   const payRouteOf = useCallback(
     (offer: IEarnDesktopHoldOffer): 'swap' | 'bridge' | undefined => {
-      if (
-        offer.kind === 'protocol' &&
-        earnUtils.isProtocolExecutedStake({
-          providerName: offer.item.provider.name,
-        })
-      ) {
-        return undefined;
-      }
       const place = payPlaceOf(offer);
       if (!place?.networkId) {
         return undefined;
@@ -947,9 +1080,6 @@ function EarnOffersDepositContent({
 
   // A pick in the title keeps the card it was on where the new list has
   // it: one token's card stays checked as its kind is compared, and back
-  const pickId = pickedClass
-    ? `class:${pickedClass}`
-    : `token:${tokenSymbol.toLowerCase()}`;
   const [keyPickId, setKeyPickId] = useState(pickId);
   // What was typed, carried to a form another token starts over
   const typedAmountRef = useRef(openingAmount ?? '');
@@ -966,18 +1096,35 @@ function EarnOffersDepositContent({
             tokenSymbol)
         : undefined,
     );
-    const wasToken = keyPickId.startsWith('token:');
-    if (pickedClass && wasToken && pickedKey) {
-      setPickedKey(`${keyPickId.slice('token:'.length)}|${pickedKey}`);
+    const previousSymbol = keyPickId.startsWith('token:')
+      ? keyPickId.slice('token:'.length)
+      : undefined;
+    if (
+      pickedClass &&
+      previousSymbol &&
+      pickedKey &&
+      (!desktopCatalog ||
+        !pick.route ||
+        scopedTokens.some(
+          (token) =>
+            token.type === pickedClass &&
+            token.symbol.toLowerCase() === previousSymbol,
+        ))
+    ) {
+      setPick({
+        ...pick,
+        assetScope,
+        key: `${previousSymbol}|${pickedKey}`,
+      });
     } else if (!pickedClass && pickedKey?.includes('|')) {
       const prefix = `${tokenSymbol.toLowerCase()}|`;
-      setPickedKey(
+      setPick(
         pickedKey.startsWith(prefix)
-          ? pickedKey.slice(prefix.length)
-          : undefined,
+          ? { ...pick, assetScope, key: pickedKey.slice(prefix.length) }
+          : { key: undefined, route: undefined, assetScope },
       );
     } else {
-      setPickedKey(undefined);
+      setPick({ key: undefined, route: undefined, assetScope });
     }
   }
   // The offer asked for, else the best rate, once both the protocol list and
@@ -988,17 +1135,8 @@ function EarnOffersDepositContent({
   const { selectedAccount: completionSelection } = useSelectedAccount({
     num: 0,
   });
-  const contractAddress =
-    assetPick?.kind === 'token' && assetPick.networkId
-      ? normalizeTokenContractAddress({
-          networkId: assetPick.networkId,
-          contractAddress: assetPick.contractAddress,
-        })
-      : undefined;
   const pickScope = JSON.stringify([
-    pickId,
-    scopeNetworkId,
-    contractAddress,
+    assetScope,
     networkId,
     completionSelection.walletId,
     completionSelection.indexedAccountId,
@@ -1006,38 +1144,118 @@ function EarnOffersDepositContent({
     activeAccountId,
     activeAccount.account?.address,
   ]);
-  const openingAsset = useRef({ pickId, scopeNetworkId, contractAddress });
+  const openingAsset = useRef(assetScope);
   const committedOffer = useRef<
     { scope: string; offer: IEarnDesktopHoldOffer } | undefined
   >(undefined);
-  const match =
-    offers.find((offer) => offer.key === pickedKey) ??
-    // The guide names its vault by a key the list may spell otherwise
-    (isGuide && pickedKey === offerKey
-      ? offers.find(isGuideVaultOffer)
-      : undefined);
   const heldOffer =
     committedOffer.current?.scope === pickScope &&
     committedOffer.current.offer.key === pickedKey
       ? committedOffer.current.offer
       : undefined;
+  const switchingSource =
+    heldOffer && Boolean(heldOffer.catalogOffer) !== desktopCatalog;
+  const pinned = offerOnly && offerKey ? heldOffer : undefined;
+  const expectedRoute =
+    heldOffer && (switchingSource || heldOffer.catalogOffer)
+      ? getDepositRoute(heldOffer, tokenSymbol)
+      : pickedRoute;
+  const heldCatalogKey = heldOffer?.catalogOffer ? heldOffer.key : undefined;
+  const legacyRoute = useMemo(() => {
+    if (!offerKey || isGuide || offerKey !== pickedKey) return undefined;
+    const prefix = pickedClass ? offerKey.indexOf('|') : -1;
+    return legacyDepositRoute(
+      offerKey.slice(prefix + 1),
+      networkId,
+      prefix < 0 ? symbol : offerKey.slice(0, prefix),
+    );
+  }, [isGuide, networkId, offerKey, pickedClass, pickedKey, symbol]);
+  const matchesOfferKey = useCallback(
+    (offer: IEarnDesktopHoldOffer, key?: string) =>
+      key === offerKey && legacyRoute && offer.catalogOffer
+        ? getDepositRoute(offer, tokenSymbol) === (expectedRoute ?? legacyRoute)
+        : offer.key === key,
+    [expectedRoute, legacyRoute, offerKey, tokenSymbol],
+  );
+  const offers = useMemo(
+    () =>
+      allOffers.filter(
+        (offer) =>
+          isInScope(offer) &&
+          // A reused ID must not mark another product as the open form's card.
+          (offer.key !== heldCatalogKey ||
+            getDepositRoute(offer, tokenSymbol) === expectedRoute) &&
+          (!offerOnly ||
+            !offerKey ||
+            matchesOfferKey(offer, offerKey) ||
+            (pinned &&
+              (switchingSource
+                ? getDepositRoute(offer, tokenSymbol) ===
+                  getDepositRoute(pinned, tokenSymbol)
+                : pinned.key === offer.key))),
+      ),
+    [
+      allOffers,
+      offerKey,
+      offerOnly,
+      isInScope,
+      matchesOfferKey,
+      tokenSymbol,
+      heldCatalogKey,
+      expectedRoute,
+      pinned,
+      switchingSource,
+    ],
+  );
+  const openingGuide = isGuide && !expectedRoute && pickedKey === offerKey;
+  const match =
+    offers.find(
+      (offer) =>
+        !offer.catalogOffer?.disable &&
+        // A key alone cannot bind the guide to the Base USDC vault.
+        (!openingGuide || isGuideVaultOffer(offer)) &&
+        (switchingSource || matchesOfferKey(offer, pickedKey)) &&
+        (!expectedRoute ||
+          getDepositRoute(offer, tokenSymbol) === expectedRoute),
+    ) ??
+    // The guide names its vault by a key the list may spell otherwise
+    (openingGuide
+      ? offers.find((o) => !o.catalogOffer?.disable && isGuideVaultOffer(o))
+      : undefined);
+  const firstEnabled = offers.find((offer) => !offer.catalogOffer?.disable);
+  const allDisabled = isLoaded && offers.length > 0 && !firstEnabled;
   const needsFirstChoice = Boolean(
     isLoaded &&
     offers.length &&
+    !allDisabled &&
     !match &&
     !heldOffer &&
-    offerKey &&
-    pickedKey === offerKey &&
-    openingAsset.current.pickId === pickId &&
-    openingAsset.current.scopeNetworkId === scopeNetworkId &&
-    openingAsset.current.contractAddress === contractAddress,
+    (pickedRoute ||
+      (offerKey &&
+        pickedKey === offerKey &&
+        openingAsset.current === assetScope)),
   );
   // The offer asked for, where it is a vault: its own form opens in the
   // window's place rather than the prompt for another (VAULT-07 step 4)
-  const missingVault =
-    needsFirstChoice && offerKey
+  const openingVault =
+    needsFirstChoice &&
+    offerKey &&
+    (!pickedRoute || legacyRoute === pickedRoute)
       ? parseEarnProtocolOfferKey(offerKey, scopeNetworkId ?? networkId)
       : undefined;
+  // A popup can hand its legacy vault to a wide window. A disabled
+  // recommendation is still listed and must not open through the direct form.
+  const missingVault =
+    desktopCatalog &&
+    openingVault &&
+    ((pickedRoute && !openingVault.vault) ||
+      allOffers.some(
+        (offer) =>
+          offer.catalogOffer?.disable &&
+          getDepositRoute(offer, tokenSymbol) === legacyRoute,
+      ))
+      ? undefined
+      : openingVault;
   const missingVaultKey = missingVault ? offerKey : undefined;
   const missingVaultRef = useRef(missingVault);
   missingVaultRef.current = missingVault;
@@ -1049,14 +1267,16 @@ function EarnOffersDepositContent({
   // that form mounted so its receipt still belongs to the original protocol.
   const missingOpenOffer = Boolean(heldOffer && (!isLoaded || !match));
   const selected =
-    isLoaded && !needsFirstChoice
-      ? (match ?? heldOffer ?? offers[0])
+    isLoaded && !needsFirstChoice && !(isRunning && switchingSource)
+      ? (match ?? heldOffer ?? firstEnabled)
       : heldOffer;
   useLayoutEffect(() => {
     committedOffer.current = selected
       ? { scope: pickScope, offer: selected }
       : undefined;
   }, [pickScope, selected]);
+  const isCatalogOfferUnavailable =
+    missingOpenOffer && !!heldOffer?.catalogOffer;
   const unavailableAction = useMemo<IManagePositionFooterAction | undefined>(
     () =>
       missingOpenOffer
@@ -1067,21 +1287,44 @@ function EarnOffersDepositContent({
             disabled: true,
             onPress: () => {},
             allowStatusQuery: true,
+            isCatalogOfferUnavailable,
           }
         : undefined,
-    [intl, missingOpenOffer],
+    [intl, isCatalogOfferUnavailable, missingOpenOffer],
   );
   const selectedSymbol = selected
     ? getOfferSymbol(selected, tokenSymbol)
     : tokenSymbol;
   const selectedLogo = logoOf(selectedSymbol) ?? logoURI;
+  // The amount box as the last protocol's form left it, drawn by the next
+  // one's loading form: whole while Pay with stays on the token it shows,
+  // else with its token and balance waiting (QA 054)
+  const amountBox = useMemo<{ current?: IEarnAmountBoxCarry }>(() => ({}), []);
+  const nextPayPlace = selected ? payPlaceOf(selected) : undefined;
+  const keepsPayToken = Boolean(
+    payToken &&
+    nextPayPlace &&
+    nextPayPlace.symbol.toLowerCase() === payToken.symbol.toLowerCase() &&
+    nextPayPlace.networkId === payToken.networkId,
+  );
+  const amountBoxCarry = useMemo(
+    () => ({ box: amountBox, keepsToken: keepsPayToken }),
+    [amountBox, keepsPayToken],
+  );
   // Kept from then on, so a refresh that reorders close rates doesn't swap
   // the form while it is being filled
   useEffect(() => {
-    if (selected && selected.key !== pickedKey) {
-      setPickedKey(selected.key);
+    if (
+      selected &&
+      (selected.key !== pickedKey || (selected.catalogOffer && !pickedRoute))
+    ) {
+      setPick({
+        key: selected.key,
+        route: getCatalogDepositRoute(selected),
+        assetScope,
+      });
     }
-  }, [pickedKey, selected]);
+  }, [assetScope, pickedKey, pickedRoute, selected]);
   const selectedKey = selected?.key;
   useEffect(() => {
     if (selectedKey) {
@@ -1175,20 +1418,42 @@ function EarnOffersDepositContent({
   // Every offer in view: a pick goes to the form at once, with what was typed
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
-  const handleRoutePick = useCallback((offer: IEarnDesktopHoldOffer) => {
-    if (isRunningRef.current || offer.key === selectedRef.current?.key) {
-      return;
-    }
-    easeModalHeightChanges();
-    setStartAmount(typedAmountRef.current || undefined);
-    setPickedKey(offer.key);
-  }, []);
-  const warmOffer = useWarmOfferForm({
+  const handleRoutePick = useCallback(
+    (offer: IEarnDesktopHoldOffer) => {
+      if (
+        offer.catalogOffer?.disable ||
+        isRunningRef.current ||
+        offer.key === selectedRef.current?.key
+      ) {
+        return;
+      }
+      easeModalHeightChanges();
+      setStartAmount(typedAmountRef.current || undefined);
+      setPick({
+        key: offer.key,
+        route: getCatalogDepositRoute(offer),
+        assetScope,
+      });
+    },
+    [assetScope],
+  );
+  const warmOfferForm = useWarmOfferForm({
     networkId,
     symbol: tokenSymbol,
     logoURI,
     logoOf,
   });
+  // The card under the pointer is read ahead whole: its form, and the
+  // figures and the tip of the card under it, so a pick shows nothing
+  // arriving a moment late
+  const warmOffer = useCallback(
+    (offer: IEarnDesktopHoldOffer) => {
+      if (offer.catalogOffer) return;
+      warmOfferForm(offer);
+      warmEarnOfferFacts({ offer, symbol: tokenSymbol });
+    },
+    [tokenSymbol, warmOfferForm],
+  );
 
   // One token's offers end on its whole kind (D200, D212): every token of
   // it on every network, as the home's list of the kind spans them, at the
@@ -1206,10 +1471,29 @@ function EarnOffersDepositContent({
     if (comparesClassHere ? !onAssetPickChange : !onCompareClass) {
       return undefined;
     }
+    if (networkAssets?.catalogRows)
+      return getCatalogClassHint(
+        networkAssets.catalogRows,
+        tokenSymbol,
+        selected?.catalogAsset ?? offers[0]?.catalogAsset,
+      );
     if (!tokenKind || tokenKind === 'other') {
       return undefined;
     }
-    const kindTokens = assetTokens.filter((token) => token.type === tokenKind);
+    // Where the comparison is the home's list, the tokens that list has rows
+    // for: one only a lending market takes is not among them
+    const kindTokens = assetTokens.filter(
+      (token) =>
+        token.type === tokenKind && (comparesClassHere || token.isListed),
+    );
+    // The kind's one token is this one: its offers are the ones in view, and
+    // comparing them would lead back where the window was opened from
+    const hasOtherToken = kindTokens.some(
+      (token) => token.symbol.toLowerCase() !== tokenSymbol.toLowerCase(),
+    );
+    if (!hasOtherToken) {
+      return undefined;
+    }
     const best = Math.max(0, ...kindTokens.map((token) => token.rate ?? 0));
     return {
       assetClass: tokenKind,
@@ -1219,6 +1503,9 @@ function EarnOffersDepositContent({
         .map((token) => token.logoURI),
     };
   }, [
+    networkAssets?.catalogRows,
+    selected?.catalogAsset,
+    offers,
     assetTokens,
     comparesClassHere,
     offerOnly,
@@ -1226,6 +1513,7 @@ function EarnOffersDepositContent({
     onCompareClass,
     pickedClass,
     tokenKind,
+    tokenSymbol,
   ]);
   const handleClassHint = useCallback(() => {
     if (!classHint || isRunningRef.current) {
@@ -1267,11 +1555,12 @@ function EarnOffersDepositContent({
     indexedAccountId: activeAccount.indexedAccount?.id,
   });
   const portfolioDeposits = useMemo(() => {
+    if (desktopCatalog) return undefined;
     const entry = earnAccountKey ? portfolioCache[earnAccountKey] : undefined;
     return sumPortfolioDeposits(
       entry?.accountScope === accountScope ? entry.investments : [],
     );
-  }, [accountScope, earnAccountKey, portfolioCache]);
+  }, [accountScope, desktopCatalog, earnAccountKey, portfolioCache]);
   // The picked card's Details: the window closes and the offer's details
   // page opens, its form on what was typed here and Pay with's token
   const navigation = useAppNavigation();
@@ -1393,6 +1682,9 @@ function EarnOffersDepositContent({
             : ETabEarnRoutes.EarnProtocolDetails,
           {
             offerKey: offer.key,
+            depositRoute: isEarnDesktopDesignPlatform()
+              ? getDepositRoute(offer, tokenSymbol)
+              : undefined,
             networkId: targetNetworkId,
             accountId: resolvedAccountId,
             ...carried,
@@ -1482,32 +1774,40 @@ function EarnOffersDepositContent({
             fill={isPhoneSheet}
           />
         ) : null;
-      const facts = (
-        <EarnOfferFacts
-          offer={offer}
-          symbol={tokenSymbol}
-          isShown={isSelected}
-          logoURI={face?.logoURI}
-          name={face ? face.subtitle || face.name : undefined}
-          depositedFiatValue={
-            offer.kind === 'lending'
-              ? offer.offer.depositedFiatValue
-              : findPositionDeposit(portfolioDeposits, {
-                  provider: offer.item.provider.name,
-                  networkId: offer.item.network.networkId,
-                  symbol: getOfferSymbol(offer, tokenSymbol),
-                  vault: offer.item.provider.vault,
-                })
-          }
-          onDetails={
-            isSelected && onGuideStripPress
-              ? handleGuideStripDetails
-              : handleOpenDetails
-          }
-          disabled={isRunning}
-          isPhoneStrip={isUnderForm && isPhoneSheet}
-        />
-      );
+      const factsProps = {
+        offer,
+        symbol: tokenSymbol,
+        isShown: isSelected,
+        logoURI: face?.logoURI,
+        name: face ? face.subtitle || face.name : undefined,
+        onDetails:
+          isSelected && onGuideStripPress
+            ? handleGuideStripDetails
+            : handleOpenDetails,
+        disabled: isRunning,
+        isPhoneStrip: isUnderForm && isPhoneSheet,
+      };
+      let legacyDeposit: number | undefined;
+      if (portfolioDeposits) {
+        legacyDeposit =
+          offer.kind === 'lending'
+            ? offer.offer.depositedFiatValue
+            : findPositionDeposit(portfolioDeposits, {
+                provider: offer.item.provider.name,
+                networkId: offer.item.network.networkId,
+                symbol: getOfferSymbol(offer, tokenSymbol),
+                vault: offer.item.provider.vault,
+              });
+      }
+      const facts =
+        desktopCatalog && isSelected ? (
+          <DesktopOfferFacts
+            {...factsProps}
+            catalogRows={networkAssets?.catalogRows}
+          />
+        ) : (
+          <EarnOfferFacts {...factsProps} depositedFiatValue={legacyDeposit} />
+        );
       return guideCard ? (
         <YStack gap="$3">
           {facts}
@@ -1518,12 +1818,14 @@ function EarnOffersDepositContent({
       );
     },
     [
+      desktopCatalog,
       guideStripCard,
       handleGuideStripDetails,
       handleOpenDetails,
       intl,
       isPhoneSheet,
       isRunning,
+      networkAssets?.catalogRows,
       onGuideStripPress,
       portfolioDeposits,
       tokenSymbol,
@@ -1533,6 +1835,7 @@ function EarnOffersDepositContent({
   const isWindowColumns = useIsEarnWindowColumns();
   // The full router lists its offers whatever their number
   const listsRoutes =
+    allDisabled ||
     needsFirstChoice ||
     (missingOpenOffer && offers.length > 0) ||
     offers.length > 1 ||
@@ -1684,12 +1987,22 @@ function EarnOffersDepositContent({
     ) : (
       form
     );
-  if (hasNoOffers) {
+  if (allDisabled && !isRunning) return withPick(<YStack>{routes}</YStack>);
+  const catalogUnavailable =
+    desktopCatalog &&
+    !selected &&
+    !isLoaded &&
+    (networkAssets?.hasCatalogError || tokenCatalogFailed);
+  if (hasNoOffers || catalogUnavailable) {
     // The pick stays, to pick another
     return withPick(
       <YStack px="$5" py="$10" ai="center">
         <SizableText size="$bodyLg" color="$textSubdued">
-          {intl.formatMessage({ id: ETranslations.global_no_data })}
+          {intl.formatMessage({
+            id: catalogUnavailable
+              ? ETranslations.global_failed
+              : ETranslations.global_no_data,
+          })}
         </SizableText>
       </YStack>,
     );
@@ -1746,30 +2059,33 @@ function EarnOffersDepositContent({
     <EarnGuideFooterSlotContext.Provider value={guideWindow.footerSlot}>
       <EarnFormRunningContext.Provider value={beginRunning}>
         <EarnOutcomeCarryContext.Provider value={outcomeCarry}>
-          <OfferDepositForm
-            // Another network's offer starts the form over on its network
-            key={`${getOfferNetworkId(selected)}|${getOfferFormKind(
-              selected,
-              selectedSymbol,
-            )}`}
-            offer={selected}
-            symbol={selectedSymbol}
-            networkId={getOfferNetworkId(selected) || networkId}
-            logoURI={selectedLogo}
-            logoOf={logoOf}
-            initialAmount={startAmount}
-            payWith={payWith}
-            offerSwitch={offerSwitch}
-            onAmountChange={handleAmountChange}
-            onHeaderRightChange={onHeaderRightChange}
-            onDeposited={handleDeposited}
-            footerActionOverride={
-              unavailableAction ??
-              guideWindow.footerAction ??
-              footerActionOverride
-            }
-            utm={utm}
-          />
+          <EarnAmountBoxCarryContext.Provider value={amountBoxCarry}>
+            <OfferDepositForm
+              // Another network's offer starts the form over on its network
+              key={`${getOfferNetworkId(selected)}|${getOfferFormKind(
+                selected,
+                selectedSymbol,
+              )}`}
+              offer={selected}
+              catalogEnabled={desktopCatalog || isRunning}
+              symbol={selectedSymbol}
+              networkId={getOfferNetworkId(selected) || networkId}
+              logoURI={selectedLogo}
+              logoOf={logoOf}
+              initialAmount={startAmount}
+              payWith={payWith}
+              offerSwitch={offerSwitch}
+              onAmountChange={handleAmountChange}
+              onHeaderRightChange={onHeaderRightChange}
+              onDeposited={handleDeposited}
+              footerActionOverride={
+                unavailableAction ??
+                guideWindow.footerAction ??
+                footerActionOverride
+              }
+              utm={utm}
+            />
+          </EarnAmountBoxCarryContext.Provider>
         </EarnOutcomeCarryContext.Provider>
       </EarnFormRunningContext.Provider>
     </EarnGuideFooterSlotContext.Provider>
@@ -1882,14 +2198,16 @@ export function EarnOffersDeposit(props: IEarnOffersDepositProps) {
       onScopedPayKeyChange={(value) => updateDraft({ payKey: value }, 'payKey')}
     />
   );
-  return (
-    <ExternalOwnerRetainedView
-      scopeKey={JSON.stringify([selectedAccount.walletId, accountId])}
-      ownerToken={ready ? owner.ownerToken : undefined}
-      pending={!ready}
-      pendingContent={<Spinner />}
-    >
-      {ready ? form : <Spinner />}
-    </ExternalOwnerRetainedView>
-  );
+  if (ready) return form;
+  // The owner check failed: say so, with Retry, rather than turn for ever
+  if (owner.hasError)
+    return (
+      <EarnAccountMarketsError
+        testID="earn-deposit-owner-retry"
+        onRetry={async () => {
+          await owner.retry();
+        }}
+      />
+    );
+  return <Spinner />;
 }

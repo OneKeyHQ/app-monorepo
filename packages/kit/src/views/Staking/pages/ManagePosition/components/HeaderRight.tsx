@@ -80,8 +80,11 @@ export function HeaderRightView({
       title={eagerHistoryTooltip ? undefined : historyLabel}
       aria-label={historyLabel}
       hotKey
-      disabled={historyInactive}
-      onPress={onHistory}
+      // Waiting on the form, the clock holds its place and its look, and
+      // answers no press: dimmed and back, it blinked at every switch of
+      // protocol (QA 053)
+      aria-disabled={historyInactive ? true : undefined}
+      onPress={historyInactive ? undefined : onHistory}
     />
   );
   const historyIconView = eagerHistoryTooltip ? (

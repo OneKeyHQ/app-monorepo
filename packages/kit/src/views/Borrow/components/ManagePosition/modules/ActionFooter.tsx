@@ -14,6 +14,11 @@ import { Keyboard } from 'react-native';
 
 import { Stack, YStack } from '@onekeyhq/components';
 import type { IButtonProps } from '@onekeyhq/components';
+import {
+  AmountKeypad,
+  AmountKeypadPanel,
+  AmountKeypadShortcut,
+} from '@onekeyhq/kit/src/components/AmountKeypad';
 import { PercentageStageOnKeyboard } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard';
 import { useEarnDesktopHomeCopy } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopHomeCopy';
 import {
@@ -32,7 +37,7 @@ import { useIsEarnPhoneSheet } from '@onekeyhq/kit/src/views/Earn/earnPhoneRollo
 import { isEarnOwnerGuardedAccount } from '@onekeyhq/kit/src/views/Earn/hooks/earnOwnerGuard';
 import { useIsEarnWideDesktop } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import {
-  EarnFormActionPlacementContext,
+  EARN_FOOT_ROW_INSET,
   EarnFormFooter,
   useIsEarnActionInline,
 } from '@onekeyhq/kit/src/views/Staking/components/EarnFormFooter';
@@ -44,6 +49,7 @@ import {
 } from '@onekeyhq/kit/src/views/Staking/components/StakeProgress';
 import {
   EarnFormCompactContext,
+  EarnFormFold,
   EarnFormRow,
 } from '@onekeyhq/kit/src/views/Staking/components/UniversalStake/EarnFormSummary';
 import {
@@ -82,7 +88,6 @@ export function ActionFooter({
   const earnCopy = useEarnDesktopHomeCopy();
   const intl = useIntl();
   const isCompact = useContext(EarnFormCompactContext);
-  const formActionPlacement = useContext(EarnFormActionPlacementContext);
   const { state, actions, actionResult, approval } = useManagePositionContext();
   const {
     action,
@@ -94,6 +99,10 @@ export function ActionFooter({
     isAmountInvalid,
     isInModalContext: isInModalContextState,
     isEarnForm,
+    balance,
+    decimals,
+    tokenSelectorTriggerProps,
+    keypadRaised = false,
   } = state;
 
   const {
@@ -106,7 +115,14 @@ export function ActionFooter({
     transactionConfirmationLoading,
   } = actionResult;
 
-  const { onSubmit, onSelectPercentageStage, setSubmitting } = actions;
+  const {
+    onSubmit,
+    onSelectPercentageStage,
+    setSubmitting,
+    onChangeAmountValue,
+    onMax,
+    onAmountReject,
+  } = actions;
   const {
     approving,
     isFormInteractionLocked,
@@ -240,34 +256,25 @@ export function ActionFooter({
     state.token?.symbol,
   );
   const isExternal = isEarnOwnerGuardedAccount(state.accountId);
-  const externalFunds = useExternalFundsBalance({
-    enabled: isExternal && canFundAmount,
-    accountId: isExternal ? state.accountId : undefined,
-    action: action === 'repay' ? 'repay' : 'supply',
-    networkId: state.networkId,
-    provider: state.providerName,
-    marketAddress: state.borrowMarketAddress,
-    reserveAddress: state.borrowReserveAddress,
-    token: state.token,
-    formBalance: state.balance,
-    ownerCapability,
-  });
   // What is short counts only from a balance read for this account and
-  // network (an external wallet's: read for its current owner)
+  // network (an external wallet's: while the owner it was read for holds)
   const formBalance = new BigNumber(state.balance);
-  let verifiedBalance: string | undefined;
-  if (isExternal) {
-    verifiedBalance = externalFunds.balance;
-  } else if (
+  const readBalance =
     state.tokenInfo?.balanceVerified &&
     state.tokenInfo.accountId === state.accountId &&
     state.tokenInfo.networkId === state.networkId &&
     formBalance.isFinite() &&
     !formBalance.isNegative() &&
     formBalance.eq(state.tokenInfo.balanceParsed)
-  ) {
-    verifiedBalance = state.balance;
-  }
+      ? state.balance
+      : undefined;
+  const externalFunds = useExternalFundsBalance({
+    enabled: isExternal && canFundAmount,
+    accountId: isExternal ? state.accountId : undefined,
+    verifiedBalance: readBalance,
+    ownerCapability,
+  });
+  const verifiedBalance = isExternal ? externalFunds.balance : readBalance;
   const balanceNeed = useMemo(
     () =>
       canFundAmount && state.token && verifiedBalance !== undefined
@@ -558,30 +565,37 @@ export function ActionFooter({
     (feeRowState === 'amount' && Number(estimateFeeResp?.feeFiatValue) > 0);
   const showsWaysRow = canUseWays && ways.visible;
   // Every action's fee on the desktop design, over the ways and the button,
-  // 16 px inside the button's edges (D473)
-  const feeInset = isActionInline ? '$4' : '$9';
+  // in line with the rows over it and the words in the amount box: their
+  // 14 px inset from the button's edges (D473 had 16; 12-11)
+  const feeInset = isActionInline ? '$3.5' : EARN_FOOT_ROW_INSET;
+  const hasFeeFigure = showsFeeValue && Boolean(estimateFeeResp);
+  // In a window the row is there while it has something to show: before an
+  // amount it would be its label over a dash (QA 048, 055). A page's form,
+  // its button right under the row, holds the row's place
+  const showsFootFee = hasFeeFigure || !isInModalContext;
   const feeRow = isDesktopDesign ? (
-    <Stack
-      testID="earn-offer-network-fee"
-      pl={feeInset}
-      pr={typeof formActionPlacement === 'number' ? '$8' : feeInset}
-      pb={isActionInline && !showsWaysRow ? '$5' : undefined}
-    >
-      {showsFeeValue && estimateFeeResp ? (
-        <EstimateNetworkFee
-          isVisible
-          estimateFeeResp={estimateFeeResp}
-          value={feeStandIn}
-          isSponsored={feeRowState === 'sponsored'}
-        />
-      ) : (
-        <EarnFormRow
-          label={intl.formatMessage({
-            id: ETranslations.global_est_network_fee,
-          })}
-        />
-      )}
-    </Stack>
+    <EarnFormFold shows={showsFootFee}>
+      <Stack
+        testID="earn-offer-network-fee"
+        px={feeInset}
+        pb={isActionInline && !showsWaysRow ? '$5' : undefined}
+      >
+        {hasFeeFigure && estimateFeeResp ? (
+          <EstimateNetworkFee
+            isVisible
+            estimateFeeResp={estimateFeeResp}
+            value={feeStandIn}
+            isSponsored={feeRowState === 'sponsored'}
+          />
+        ) : (
+          <EarnFormRow
+            label={intl.formatMessage({
+              id: ETranslations.global_est_network_fee,
+            })}
+          />
+        )}
+      </Stack>
+    </EarnFormFold>
   ) : null;
 
   // The steps belong to the action; a way on the button has none
@@ -603,6 +617,55 @@ export function ActionFooter({
         disabled: isButtonDisabled || isFeeShort,
       };
 
+  // The in-app keypad in the modal's footer on native (the amount box drops
+  // its system keyboard to match, AmountInputSection), up only while the
+  // amount holds the focus, as Swap's: the rows under the amount stay in view
+  // until it's tapped (OK-69465). Down, the slot holds the button; up, the
+  // quick amounts until there's an amount, then the button in their place.
+  // 100% is Max, as the balance's tap. A way on the button doesn't act on
+  // the amount, so it takes the slot from the start
+  const isInAppKeypad = platformEnv.isNative && !isActionInline;
+  const amountInputDisabled = isDisabled || isFormInteractionLocked;
+  const keypadTokenSymbol = tokenSelectorTriggerProps?.selectedTokenSymbol;
+  const keypadZone = isInAppKeypad
+    ? (actionButton: ReactNode) => (
+        <AmountKeypadPanel
+          showAction={
+            !keypadRaised || Number(amountValue) > 0 || Boolean(waysButton)
+          }
+          keysLowered={!keypadRaised}
+          action={actionButton}
+          shortcuts={[25, 50, 100].map((stage) => (
+            <AmountKeypadShortcut
+              key={stage}
+              testID={`borrow-amount-shortcut-${stage}`}
+              disabled={
+                amountInputDisabled || submitting || !(Number(balance) > 0)
+              }
+              onPress={() =>
+                stage === 100 ? onMax() : onSelectPercentageStage(stage)
+              }
+            >
+              {`${stage}%`}
+            </AmountKeypadShortcut>
+          ))}
+        >
+          <AmountKeypad
+            testID="borrow-amount-keypad"
+            value={amountValue}
+            onChange={onChangeAmountValue}
+            maxDecimals={decimals}
+            onReject={onAmountReject}
+            // The keys stay on screen while submitting, so they stop with it
+            disabled={amountInputDisabled || submitting}
+            accessibilityAnnouncement={`${amountValue || '0'} ${
+              keypadTokenSymbol ?? ''
+            }`}
+          />
+        </AmountKeypadPanel>
+      )
+    : undefined;
+
   return (
     <>
       {beforeFooter ?? state.beforeFooter}
@@ -617,7 +680,7 @@ export function ActionFooter({
               {showsWaysRow ? (
                 <EarnWaysRow
                   ways={ways}
-                  pt={feeRow ? '$4' : undefined}
+                  pt={feeRow && showsFootFee ? '$4' : undefined}
                   pb={isActionInline ? '$3' : undefined}
                   px={isActionInline ? undefined : '$5'}
                 />
@@ -628,8 +691,9 @@ export function ActionFooter({
         progress={waysProgress}
         confirmText={confirmText}
         confirmButtonProps={confirmButtonProps}
+        keypadZone={keypadZone}
         keyboardStage={
-          platformEnv.isNativeIOSPhone ? null : (
+          isInAppKeypad || platformEnv.isNativeIOSPhone ? null : (
             <PercentageStageOnKeyboard
               isAmountFocused={
                 Boolean(isAmountFocused) &&

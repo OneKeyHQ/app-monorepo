@@ -8,10 +8,12 @@ import { ESubscriptionType } from '@onekeyhq/shared/types/hyperliquid/types';
 
 import {
   perpsAbstractionModeAtom,
+  perpsAccountLoadingInfoAtom,
   perpsActiveAccountAtom,
   perpsComputedAccountValueAtom,
   perpsLiquidationRiskInputsAtom,
 } from '../../states/jotai/atoms/perps';
+import { spotBalancesAtom } from '../../states/jotai/atoms/spot';
 import { globalJotaiStorageReadyHandler } from '../../states/jotai/jotaiStorage';
 
 import { invalidatePerpsLiquidationRiskInputs } from './liquidationRiskInputs';
@@ -71,6 +73,7 @@ describe('liquidation risk snapshot lifecycle', () => {
   let service: ServiceHyperliquid;
   let subscription: ServiceHyperliquidSubscription;
   let backgroundApi: IBackgroundApi;
+  const disposeExchange = jest.fn();
 
   beforeAll(() => {
     globalJotaiStorageReadyHandler.resolveReady(true);
@@ -83,6 +86,7 @@ describe('liquidation risk snapshot lifecycle', () => {
   beforeEach(async () => {
     globalThis.$onekeyIsInBackground = true;
     backgroundApi = {
+      serviceHyperliquidExchange: { dispose: disposeExchange.mockClear() },
       simpleDb: {
         perp: {
           getPerpData: jest.fn().mockResolvedValue({}),
@@ -189,6 +193,50 @@ describe('liquidation risk snapshot lifecycle', () => {
     },
   );
 
+  it('keeps a same-account refresh but ends signing on a watch copy or an unavailable account', async () => {
+    const { accountId } = await perpsActiveAccountAtom.get();
+    Object.assign(backgroundApi, {
+      serviceAccountProfile: { _getRequestWalletType: async () => 'software' },
+      serviceAccount: {
+        isBtcOnlyFirmwareByWalletId: async () => false,
+        getNetworkAccount: async ({
+          accountId: id,
+        }: {
+          accountId: string;
+        }) => ({ id, address: USER }),
+        saveAccountAddresses: jest.fn(),
+      },
+    });
+    Object.assign(backgroundApi.serviceHyperliquidCache, {
+      hydratePerpsAccountDisplayCache: jest.fn(),
+    });
+    const select = (id: string | null) =>
+      service.changeActivePerpsAccount({
+        accountId: id,
+        walletId: null,
+        indexedAccountId: null,
+        deriveType: 'default',
+      });
+    await select(accountId);
+    expect(disposeExchange).not.toHaveBeenCalled();
+    await perpsAccountLoadingInfoAtom.set((prev) => ({
+      ...prev,
+      enableTradingLoading: true,
+      enableTradingStatusPending: true,
+    }));
+    await select(`watching--60--${USER}`);
+    expect(disposeExchange).toHaveBeenCalledTimes(1);
+    expect(await perpsAccountLoadingInfoAtom.get()).toMatchObject({
+      enableTradingLoading: false,
+      enableTradingStatusPending: false,
+    });
+    await select(accountId);
+    await select(null);
+    expect(disposeExchange).toHaveBeenCalledTimes(3);
+    await select(accountId);
+    expect(disposeExchange).toHaveBeenCalledTimes(4);
+  });
+
   it.each([false, true])(
     'retains the newly selected balance when older frames finish (return to A: %s)',
     async (returnToA) => {
@@ -250,6 +298,7 @@ describe('liquidation risk snapshot lifecycle', () => {
           deriveType: 'default',
         });
       }
+      expect(disposeExchange).toHaveBeenCalledTimes(returnToA ? 2 : 1);
       const finalAddress = returnToA ? USER : other;
       await perpsAbstractionModeAtom.set({
         accountAddress: finalAddress,
@@ -524,5 +573,31 @@ describe('liquidation risk snapshot lifecycle', () => {
       (await perpsLiquidationRiskInputsAtom.get())
         ?.tokenToAvailableAfterMaintenance,
     ).toEqual({ 0: '100' });
+  });
+
+  it('does not publish an older spot frame that was superseded while it read the previous balances', async () => {
+    const withBalance = (total: string) => ({
+      user: USER,
+      spotState: {
+        balances: [{ coin: 'USDC', token: 0, total, hold: '0', entryNtl: '0' }],
+        tokenToAvailableAfterMaintenance: [[0, total]] as [number, string][],
+      },
+    });
+    const read = deferred<void>();
+    const realGet = spotBalancesAtom.get.bind(spotBalancesAtom);
+    jest.spyOn(spotBalancesAtom, 'get').mockImplementationOnce(async () => {
+      await read.promise;
+      return realGet();
+    });
+
+    const older = service.updateSpotBalances(withBalance('1'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await service.updateSpotBalances(withBalance('2'));
+    read.resolve();
+    await older;
+
+    expect(
+      (await spotBalancesAtom.get()).balances.map((balance) => balance.total),
+    ).toEqual(['2']);
   });
 });

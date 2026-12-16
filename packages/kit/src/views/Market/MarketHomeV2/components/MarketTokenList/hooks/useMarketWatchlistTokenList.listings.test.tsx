@@ -32,6 +32,13 @@ const mockBatch = jest.fn<Promise<{ list: unknown[] }>, unknown[]>(
     list: [],
   }),
 );
+const mockMigrateLegacyNative = jest.fn<
+  Promise<{ migratedKeys: string[]; unresolvedKeys: string[] }>,
+  [{ items: IMarketWatchListItemV2[] }]
+>(async () => ({
+  migratedKeys: [],
+  unresolvedKeys: [],
+}));
 const mockPerps = jest.fn<Promise<IMarketPerpsTokenListData>, []>(async () => ({
   tokens: [],
   updatedAt: 0,
@@ -59,13 +66,24 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
       fetchMarketStockBatch: (params: { stockIds: string[] }) =>
         mockStockBatch(params),
       fetchMarketTokenListBatch: (...args: unknown[]) => mockBatch(...args),
+      migrateLegacyNativeWatchListItemsV2: (params: {
+        items: IMarketWatchListItemV2[];
+      }) => mockMigrateLegacyNative(params),
     },
   },
 }));
+const mockPromiseOptionsHistory: Record<string, unknown>[] = [];
 jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => {
   const React = jest.requireActual<typeof import('react')>('react');
   return {
-    usePromiseResult: (method: () => Promise<unknown>, deps: unknown[]) => {
+    usePromiseResult: (
+      method: () => Promise<unknown>,
+      deps: unknown[],
+      options?: Record<string, unknown>,
+    ) => {
+      if (options) {
+        mockPromiseOptionsHistory.push(options);
+      }
       const [result, setResult] = React.useState<unknown>();
       const [isLoading, setLoading] = React.useState(true);
       const methodRef = React.useRef(method);
@@ -115,9 +133,14 @@ const stockItem = (
 });
 beforeEach(() => {
   jest.clearAllMocks();
+  mockPromiseOptionsHistory.length = 0;
   platformEnv.isNative = false;
   mockStockBatch.mockResolvedValue([]);
   mockPerps.mockResolvedValue({ tokens: [], updatedAt: 0 });
+  mockMigrateLegacyNative.mockResolvedValue({
+    migratedKeys: [],
+    unresolvedKeys: [],
+  });
   marketWatchlistDataCacheRef.current = undefined;
 });
 
@@ -1097,3 +1120,93 @@ it('does not count a new listing as loaded from the previous quote batch', async
   await waitFor(() => expect(mockStockBatch).toHaveBeenCalled());
   expect(result.current.hasLoadedAllSources).toBe(false);
 });
+
+it('migrates omitted legacy native favorites, skips settled keys, and retries transient failures', async () => {
+  const native = (
+    chainId: string,
+    sortIndex: number,
+  ): IMarketWatchListItemV2 => ({
+    chainId,
+    contractAddress: '',
+    isNative: true,
+    sortIndex,
+  });
+  const [xrp, unknownNative, flakyDoge, btc] = [
+    native('xrp--0', 0),
+    native('unknown--0', 1),
+    native('doge--0', 2),
+    native('btc--0', 3),
+  ];
+  mockBatch.mockResolvedValue({
+    list: [
+      {
+        networkId: 'btc--0',
+        address: '',
+        isNative: true,
+        symbol: 'BTC',
+        name: 'Bitcoin',
+        price: '50000',
+      },
+    ],
+  });
+  mockMigrateLegacyNative
+    .mockResolvedValueOnce({
+      migratedKeys: ['xrp--0:'],
+      unresolvedKeys: ['unknown--0:'],
+    })
+    .mockResolvedValueOnce({ migratedKeys: ['doge--0:'], unresolvedKeys: [] });
+
+  const watchlist = [xrp, unknownNative, flakyDoge, btc];
+  const { result } = renderHook(() =>
+    useMarketWatchlistTokenList({ watchlist, pollingInterval: 0 }),
+  );
+  await waitFor(() => expect(result.current.isLoading).toBe(false));
+  await waitFor(() => expect(mockMigrateLegacyNative).toHaveBeenCalledTimes(2));
+  expect(mockMigrateLegacyNative).toHaveBeenNthCalledWith(1, {
+    items: [xrp, unknownNative, flakyDoge],
+  });
+  expect(mockMigrateLegacyNative).toHaveBeenNthCalledWith(2, {
+    items: [flakyDoge],
+  });
+});
+
+it('does not migrate legacy native favorites when batch request fails on native', async () => {
+  platformEnv.isNative = true;
+  mockBatch.mockRejectedValue(new Error('offline'));
+  const watchlist: IMarketWatchListItemV2[] = [
+    { chainId: 'xrp--0', contractAddress: '', isNative: true, sortIndex: 0 },
+  ];
+  const { result } = renderHook(() =>
+    useMarketWatchlistTokenList({ watchlist, pollingInterval: 0 }),
+  );
+  await waitFor(() => expect(result.current.isError).toBe(true));
+  expect(mockMigrateLegacyNative).not.toHaveBeenCalled();
+});
+
+it.each([false, true])(
+  'keeps an empty watchlist idle across fresh empty array references and skips focus revalidation (native=%s)',
+  async (isNative) => {
+    platformEnv.isNative = isNative;
+    const { result, rerender } = renderHook(
+      ({ watchlist }: { watchlist: IMarketWatchListItemV2[] }) =>
+        useMarketWatchlistTokenList({ watchlist, pollingInterval: 0 }),
+      { initialProps: { watchlist: [] as IMarketWatchListItemV2[] } },
+    );
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.showsEmptyState).toBe(true);
+
+    mockPromiseOptionsHistory.length = 0;
+    rerender({ watchlist: [] });
+    expect(result.current.isLoading).toBe(false);
+    expect(result.current.showsEmptyState).toBe(true);
+    expect(
+      mockPromiseOptionsHistory.every(
+        (options) =>
+          options.revalidateOnFocus !== true &&
+          options.revalidateOnReconnect !== true,
+      ),
+    ).toBe(true);
+    expect(mockBatch).not.toHaveBeenCalled();
+    expect(mockStockBatch).not.toHaveBeenCalled();
+  },
+);

@@ -656,12 +656,38 @@ function MobileMarketNativeWatchlistImpl({
     [badgeInfo, closeMenu],
   );
 
+  const emptyContentPaddingTop =
+    listContainerProps.emptyContentPaddingTop ?? 16;
+  const isNativeAndroid = Boolean(platformEnv.isNativeAndroid);
+  const isNativeIOS = Boolean(platformEnv.isNativeIOS);
+  const emptyScrollContentContainerStyle = useMemo(
+    () =>
+      isNativeAndroid
+        ? {
+            paddingTop: emptyContentPaddingTop,
+            paddingBottom: listContainerProps.paddingBottom,
+            minHeight: listContainerProps.emptyScrollContentMinHeight,
+          }
+        : {
+            // Keep blank-area touches inside the iOS scroll view's content.
+            flexGrow: isNativeIOS ? 1 : undefined,
+            paddingTop: emptyContentPaddingTop,
+            minHeight: listContainerProps.emptyScrollContentMinHeight,
+          },
+    [
+      emptyContentPaddingTop,
+      isNativeAndroid,
+      isNativeIOS,
+      listContainerProps.emptyScrollContentMinHeight,
+      listContainerProps.paddingBottom,
+    ],
+  );
+
   const showSkeleton = Boolean(result.isLoading) && result.data.length === 0;
   if (!watchlistState.isMounted) {
     return <ScrollView style={NATIVE_LIST_STYLE.fill} />;
   }
   if (showsEmptyState) {
-    const paddingTop = listContainerProps.emptyContentPaddingTop ?? 16;
     const recommendations = (
       <Stack alignItems="center">
         <MarketRecommendList
@@ -670,16 +696,12 @@ function MobileMarketNativeWatchlistImpl({
         />
       </Stack>
     );
-    if (platformEnv.isNativeAndroid) {
+    if (isNativeAndroid) {
       return (
         <NativeScroller
           style={NATIVE_LIST_STYLE.fill}
           testID="market-favorites-empty-scroll"
-          contentContainerStyle={{
-            paddingTop,
-            paddingBottom: listContainerProps.paddingBottom,
-            minHeight: listContainerProps.emptyScrollContentMinHeight,
-          }}
+          contentContainerStyle={emptyScrollContentContainerStyle}
         >
           {recommendations}
         </NativeScroller>
@@ -691,12 +713,7 @@ function MobileMarketNativeWatchlistImpl({
         nestedScrollEnabled
         contentInsetAdjustmentBehavior="never"
         testID="market-favorites-empty-scroll"
-        contentContainerStyle={{
-          // Keep blank-area touches inside the iOS scroll view's content.
-          flexGrow: platformEnv.isNativeIOS ? 1 : undefined,
-          paddingTop,
-          minHeight: listContainerProps.emptyScrollContentMinHeight,
-        }}
+        contentContainerStyle={emptyScrollContentContainerStyle}
       >
         {recommendations}
       </ScrollView>

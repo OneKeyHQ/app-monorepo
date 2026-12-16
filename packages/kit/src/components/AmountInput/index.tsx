@@ -191,8 +191,9 @@ export function AmountInput({
         {...inputProps}
         {...(platformEnv.isNativeAndroid && {
           selection,
-          onSelectionChange: ({ nativeEvent }) => {
-            setSelection(nativeEvent.selection);
+          onSelectionChange: (event) => {
+            setSelection(event.nativeEvent.selection);
+            inputProps?.onSelectionChange?.(event);
           },
           onFocus: (event) => {
             setSelection({

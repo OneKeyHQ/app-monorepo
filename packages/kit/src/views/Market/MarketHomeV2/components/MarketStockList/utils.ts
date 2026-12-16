@@ -2,7 +2,9 @@ import {
   DEFAULT_MARKET_STOCK_SORT_BY,
   DEFAULT_MARKET_STOCK_SORT_TYPE,
 } from '@onekeyhq/shared/src/consts/marketConsts';
+import { isOndoUSMarketStock } from '@onekeyhq/shared/src/utils/tradingHoursUtils';
 import type {
+  IMarketStockListVariant,
   IMarketStockPublicItem,
   IMarketStockPublicListSortBy,
 } from '@onekeyhq/shared/types/marketV2';
@@ -82,5 +84,18 @@ export function downsampleStockSparkline(
   return Array.from(
     { length: maxPoints },
     (_, index) => values[Math.round(index * step)],
+  );
+}
+
+// The list feed carries no trading hours, so the 24/7 mark is inferred from
+// the issuers: Ondo tokens follow the 24/5 US schedule, while the other
+// issuers (xStocks, bStocks) trade around the clock.
+export function isMarketStockAlwaysOpen({
+  variants,
+}: {
+  variants?: readonly Pick<IMarketStockListVariant, 'issuer'>[];
+}) {
+  return Boolean(
+    variants?.some((variant) => !isOndoUSMarketStock(variant.issuer)),
   );
 }

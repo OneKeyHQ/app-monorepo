@@ -42,6 +42,8 @@ let mockInitialCache: Record<string, unknown> = {};
 let mockLatestCache: Record<string, unknown> = {};
 let mockNoAssets = false;
 let mockDiscoveryFailure = false;
+let mockWide = true;
+const mockLegacyPortfolio = jest.fn((_options: unknown) => ({}));
 let mockAssetReadQueue: Promise<
   { type: string; networkId: string; provider: string }[]
 >[] = [];
@@ -105,6 +107,22 @@ jest.mock('../../../hooks/useEarnAccountKey', () => ({
   useEarnAccountKey: () => `wallet-${mockAccountId}`,
 }));
 
+jest.mock('@onekeyhq/kit/src/components/Currency', () => ({
+  useCurrency: () => ({ id: 'usd' }),
+}));
+jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
+  useRouteIsFocusedWhenEnabled: () => true,
+}));
+jest.mock('../../../hooks/useEarnLayout', () => ({
+  ...jest.requireActual<typeof import('../../../hooks/useEarnLayout')>(
+    '../../../hooks/useEarnLayout',
+  ),
+  useIsEarnDesktopDesign: () => mockWide,
+}));
+jest.mock('../../../hooks/useEarnPortfolio', () => ({
+  useEarnPortfolio: (options: unknown) => mockLegacyPortfolio(options),
+}));
+
 import { act, render, renderHook } from '@testing-library/react-native';
 
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
@@ -115,6 +133,9 @@ import {
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IEarnPortfolioPositionsResponse } from '@onekeyhq/shared/types/earn/portfolioPositions';
 
+import { useEarnHomePortfolio } from '../../../hooks/useEarnHomePortfolio';
+
+import { position as makePosition, token } from './earnPositionModel.fixtures';
 import { useEarnPortfolioPositions } from './useEarnPortfolioPositions';
 
 const flush = () =>
@@ -152,6 +173,15 @@ const amountsOf = (merged: IEarnPortfolioPositionsResponse) =>
     .map((position) => position.assets[0].amount);
 
 describe('useEarnPortfolioPositions read order', () => {
+  const originalDesktop = platformEnv.isDesktop;
+  const originalNative = platformEnv.isNative;
+  afterEach(() => {
+    platformEnv.isDesktop = originalDesktop;
+    platformEnv.isNative = originalNative;
+    mockWide = true;
+    mockLegacyPortfolio.mockClear();
+  });
+
   beforeEach(() => {
     reads.length = 0;
     accountReads.length = 0;
@@ -836,6 +866,185 @@ describe('useEarnPortfolioPositions read order', () => {
     expect(reads).toHaveLength(1);
   });
 
+  it('retries only the failed vault channel, while a manual refresh reads every channel', async () => {
+    const assets = ['morpho', 'pendle'].map((provider) => ({
+      type: 'normal',
+      networkId: 'evm--1',
+      provider,
+    }));
+    mockAssetReadQueue = [Promise.resolve(assets), Promise.resolve(assets)];
+    const view = renderHook(() =>
+      useEarnPortfolioPositions({ isActive: true, sharedCurrency: 'usd' }),
+    );
+    await act(flush);
+    const requestedScopes = [
+      { provider: 'morpho', networkId: 'evm--1' },
+      { provider: 'pendle', networkId: 'evm--1' },
+    ];
+    expect(Object.values(mockLatestCache)[0]).toMatchObject({
+      requestedScopes,
+    });
+    await act(async () => {
+      reads[0].resolve(response('10'));
+      await flush();
+    });
+    expect(Object.values(mockLatestCache)[0]).toMatchObject({
+      requestedScopes,
+    });
+    await act(async () => {
+      reads[1].resolve({
+        positions: {},
+        protocolSummaries: [],
+        errors: [{ symbol: 'USDe', vault: '0xabc', errorCode: 'failed' }],
+      });
+      await flush();
+    });
+    await act(async () => {
+      void view.result.current.refresh({ failedOnly: true });
+      await flush();
+    });
+    expect(reads).toHaveLength(3);
+    expect(accountReads).toHaveLength(1);
+    await act(async () => {
+      reads[2].resolve({ positions: {}, protocolSummaries: [], errors: [] });
+      await flush();
+    });
+    expect(view.result.current.response.errors).toHaveLength(0);
+    expect(amountsOf(view.result.current.response)).toEqual(['10']);
+    await act(async () => {
+      void view.result.current.refresh();
+      await flush();
+    });
+    expect(reads).toHaveLength(5);
+    expect(accountReads).toHaveLength(2);
+    view.unmount();
+  });
+
+  it('keeps an active shared read when a hidden sibling receives a refresh', async () => {
+    const active = renderHook(() =>
+      useEarnPortfolioPositions({ isActive: true, sharedCurrency: 'usd' }),
+    );
+    await act(flush);
+    mockInitialCache = mockLatestCache;
+    const hidden = renderHook(() =>
+      useEarnPortfolioPositions({ isActive: false, sharedCurrency: 'usd' }),
+    );
+    await act(async () => {
+      await hidden.result.current.refresh({ provider: 'morpho' });
+      reads[0].resolve(response('42'));
+      await flush();
+    });
+    expect(accountReads).toHaveLength(1);
+    expect(reads).toHaveLength(1);
+    expect(amountsOf(active.result.current.response)).toEqual(['42']);
+    hidden.unmount();
+    active.unmount();
+  });
+
+  it('pauses shared fan-out and ignores retained callbacks on blur', async () => {
+    const assets = Array.from({ length: 9 }, (_, index) => ({
+      type: 'normal',
+      networkId: 'evm--1',
+      provider: `provider-${index}`,
+    }));
+    mockAssetReadQueue = [Promise.resolve(assets)];
+    const view = renderHook(
+      (isActive: boolean) =>
+        useEarnPortfolioPositions({ isActive, sharedCurrency: 'usd' }),
+      { initialProps: true },
+    );
+    await act(flush);
+    const oldRefresh = view.result.current.refresh;
+    expect(reads).toHaveLength(8);
+    view.rerender(false);
+    await act(async () => {
+      reads.forEach((read) => read.resolve(response('stale')));
+      void oldRefresh();
+      await flush();
+    });
+    expect(accountReads).toHaveLength(1);
+    expect(reads).toHaveLength(8);
+    expect(amountsOf(view.result.current.response)).toEqual([]);
+    view.rerender(true);
+    await act(flush);
+    expect(reads).toHaveLength(16);
+    view.unmount();
+  });
+
+  it('keeps a shared partial seed pending without reloading the completed source', async () => {
+    const assets = ['morpho', 'pendle'].map((provider) => ({
+      type: 'normal',
+      networkId: 'evm--1',
+      provider,
+      symbol: 'USDC',
+    }));
+    mockAssetReadQueue = [Promise.resolve(assets)];
+    const open = () =>
+      renderHook(() =>
+        useEarnPortfolioPositions({ isActive: true, sharedCurrency: 'usd' }),
+      );
+    const first = open();
+    await act(flush);
+    await act(async () => {
+      reads[0].resolve(response('10'));
+      await flush();
+    });
+    mockInitialCache = mockLatestCache;
+    const second = open();
+    expect(amountsOf(second.result.current.response)).toEqual(['10']);
+    expect(second.result.current.isLoading).toBe(true);
+    await act(flush);
+    expect(reads).toHaveLength(2);
+    await act(async () => {
+      reads[1].resolve({
+        positions: {},
+        protocolSummaries: [],
+        errors: [{ symbol: 'USDC', vault: '0xB', errorCode: 'INTERNAL_ERROR' }],
+      });
+      await flush();
+    });
+    expect(second.result.current.isLoading).toBe(false);
+    expect(second.result.current.hasIncompletePrincipal).toBe(true);
+    expect(second.result.current.hasError).toBe(false);
+    first.unmount();
+    second.unmount();
+  });
+
+  it('shares wide discovery, includes airdrop-only scopes and isolates currency', async () => {
+    const assets = [
+      { type: 'normal', networkId: 'evm--1', provider: 'morpho' },
+      { type: 'airdrop', networkId: 'evm--1', provider: 'morpho' },
+      { type: 'airdrop', networkId: 'evm--1', provider: 'lista' },
+    ];
+    mockAssetReadQueue = [Promise.resolve(assets), Promise.resolve(assets)];
+    const open = (sharedCurrency: string) =>
+      renderHook(() =>
+        useEarnPortfolioPositions({ isActive: true, sharedCurrency }),
+      );
+    const home = open('usd');
+    await act(flush);
+    expect(reads).toHaveLength(2);
+    expect(home.result.current.positionAssets).toEqual(assets);
+    await act(async () => {
+      reads.forEach((read) =>
+        read.resolve({ positions: {}, protocolSummaries: [], errors: [] }),
+      );
+      await flush();
+    });
+    mockInitialCache = mockLatestCache;
+    home.unmount();
+    const portfolio = open('usd');
+    await act(flush);
+    expect(accountReads).toHaveLength(1);
+    expect(reads).toHaveLength(2);
+    portfolio.unmount();
+    const eur = open('eur');
+    await act(flush);
+    expect(accountReads).toHaveLength(2);
+    expect(reads).toHaveLength(4);
+    eur.unmount();
+  });
+
   it('does not reread 21 complete scopes on reopen, while explicit refresh bypasses them', async () => {
     const assets = Array.from({ length: 21 }, (_, index) => ({
       type: 'normal',
@@ -1048,7 +1257,11 @@ describe('useEarnPortfolioPositions read order', () => {
     second.unmount();
   });
 
-  it('reports a partial vault failure while preserving successful positions', async () => {
+  // QA 052: the server could not read one vault (Pendle's USDe answered
+  // INTERNAL_ERROR for every account). It failed the whole page: an account
+  // with nothing in it read "Failed, Retry" in place of its empty state, and
+  // Retry read the same answer again
+  it('keeps a vault the server could not read to that vault: the page has not failed', async () => {
     const { result } = renderHook(() =>
       useEarnPortfolioPositions({ isActive: true }),
     );
@@ -1061,8 +1274,110 @@ describe('useEarnPortfolioPositions read order', () => {
       await flush();
     });
     expect(amountsOf(result.current.response)).toEqual(['available']);
-    expect(result.current.hasError).toBe(true);
+    expect(result.current.hasError).toBe(false);
   });
+
+  it('reads an account with nothing in it as empty when one vault could not be read', async () => {
+    const { result } = renderHook(() =>
+      useEarnPortfolioPositions({ isActive: true }),
+    );
+    await act(flush);
+    await act(async () => {
+      reads[0].resolve({
+        positions: {},
+        protocolSummaries: [],
+        errors: [
+          { vault: '0x9d39', symbol: 'USDe', errorCode: 'INTERNAL_ERROR' },
+        ],
+      } as unknown as IEarnPortfolioPositionsResponse);
+      await flush();
+    });
+    expect(result.current.isLoading).toBe(false);
+    expect(amountsOf(result.current.response)).toEqual([]);
+    expect(result.current.hasError).toBe(false);
+    expect(result.current.readOnlyPositions.size).toBe(0);
+  });
+
+  it.each([
+    { surface: 'native', native: true, desktop: false, wide: false },
+    { surface: 'narrow Electron', native: false, desktop: true, wide: false },
+    {
+      surface: 'narrow web or extension',
+      native: false,
+      desktop: false,
+      wide: false,
+    },
+  ])(
+    'keeps the existing home reader on $surface',
+    async ({ native, desktop, wide }) => {
+      platformEnv.isNative = native;
+      platformEnv.isDesktop = desktop;
+      mockWide = wide;
+      const view = renderHook(() => useEarnHomePortfolio({ isActive: true }));
+      await act(flush);
+      expect(mockLegacyPortfolio).toHaveBeenCalledWith({
+        isActive: true,
+        syncOverview: true,
+      });
+      expect(accountReads).toHaveLength(0);
+      expect(reads).toHaveLength(0);
+      expect(view.result.current.positionAssets).toBeUndefined();
+      view.unmount();
+    },
+  );
+
+  it.each([true, false])(
+    'keeps wide home usable for a vault error and distinguishes a rejected scope (Electron=%s)',
+    async (desktop) => {
+      platformEnv.isDesktop = desktop;
+      const { result } = renderHook(() =>
+        useEarnHomePortfolio({ isActive: true }),
+      );
+      await act(flush);
+      expect(result.current.principalRead).toBe('pending');
+      expect(mockLegacyPortfolio).toHaveBeenCalledWith({
+        isActive: false,
+        syncOverview: false,
+      });
+      const live = makePosition({
+        networkId: 'evm--1',
+        chain: 'evm',
+        protocol: 'morpho',
+        protocolName: 'Morpho',
+        category: 'yield',
+        groupId: 'live',
+        name: 'USDC',
+        earn: { symbol: 'USDC', vault: '0xA' },
+        assets: [token({ symbol: 'USDC', amount: '10', price: 1 })],
+      });
+      live.earn.investment.earnings24hFiatValue = '0.004';
+      await act(async () => {
+        reads[0].resolve({
+          positions: { 'evm--1': [live] },
+          protocolSummaries: [],
+          errors: [
+            { vault: '0xB', symbol: 'USDe', errorCode: 'INTERNAL_ERROR' },
+          ],
+        });
+        await flush();
+      });
+      expect(result.current.principalRead).toBe('complete');
+      expect(result.current.earnTotalFiatValue.toFixed()).toBe('10');
+      expect(result.current.earnTotalEarnings24hFiatValue.toFixed()).toBe(
+        '0.004',
+      );
+      expect(
+        result.current.positionReadState?.('morpho', 'evm--1', 'USDe', '0xB'),
+      ).toBe('failed');
+      await act(async () => {
+        const refresh = result.current.refresh();
+        await flush();
+        reads[1].reject(new Error('scope unavailable'));
+        await refresh;
+      });
+      expect(result.current.principalRead).toBe('failed');
+    },
+  );
 
   it('does not let an older failed scope overwrite a later successful refresh', async () => {
     const { result } = renderHook(() =>

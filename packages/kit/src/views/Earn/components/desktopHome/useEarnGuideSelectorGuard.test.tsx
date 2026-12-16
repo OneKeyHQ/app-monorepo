@@ -13,20 +13,11 @@ import {
   defaultSelectedAccount,
   selectedAccountsAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
-import {
-  EAppEventBusNames,
-  appEventBus,
-} from '@onekeyhq/shared/src/eventBus/appEventBus';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { useEarnSelectorRevision } from '../../hooks/useEarnSelectorRevision';
 
 import { getDesktopGuideScope } from './earnGuide.utils';
-import {
-  getExternalGuideScopeSnapshot,
-  subscribeExternalGuideScope,
-  verifyExternalGuideScope,
-} from './externalGuideScopeRegistry';
 import { useEarnGuideSelectorGuard } from './useEarnGuideSelectorGuard';
 
 const mockStore = createStore();
@@ -252,19 +243,44 @@ it('keeps the no-account state available for an incompatible network with a matc
   expect(result.current.isCurrent()).toBe(true);
 });
 
-it('rejects an external account when its verified Base scope is invalidated', () => {
+it('keeps an external account through a chain switch and rejects it once its addresses change', () => {
   const id = 'external--eth--injected--example';
   const address = '0x1111111111111111111111111111111111111111';
+  const other = '0x2222222222222222222222222222222222222222';
   const wallet = active('a').wallet;
-  const dbAccount = {
-    id,
-    name: id,
-    type: undefined,
-    path: '',
-    coinType: '60',
-    impl: 'evm',
-    pub: '',
-    address,
+  const setExternal = (chain: string, current: string) => {
+    const dbAccount = {
+      id,
+      name: id,
+      type: undefined,
+      path: '',
+      coinType: '60',
+      impl: 'evm',
+      pub: '',
+      address: current,
+      createAtNetwork: chain,
+      connectedAddresses: { [chain]: current, evm: current },
+    };
+    mockStore.set(activeAccountsAtom(), {
+      0: {
+        ...defaultActiveAccountInfo(),
+        ready: true,
+        wallet,
+        dbAccount,
+        account: {
+          ...dbAccount,
+          addressDetail: {
+            isValid: true,
+            networkId: chain,
+            address: current,
+            baseAddress: current,
+            normalizedAddress: current,
+            displayAddress: current,
+            allowEmptyAddress: false,
+          },
+        },
+      },
+    });
   };
   mockStore.set(selectedAccountsAtom(), {
     0: {
@@ -273,70 +289,21 @@ it('rejects an external account when its verified Base scope is invalidated', ()
       othersWalletAccountId: id,
     },
   });
-  mockStore.set(activeAccountsAtom(), {
-    0: {
-      ...defaultActiveAccountInfo(),
-      ready: true,
-      wallet,
-      dbAccount,
-      account: {
-        ...dbAccount,
-        addressDetail: {
-          isValid: true,
-          networkId: 'evm--8453',
-          address,
-          baseAddress: address,
-          normalizedAddress: address,
-          displayAddress: address,
-          allowEmptyAddress: false,
-        },
-      },
-    },
-  });
+  setExternal('evm--1', address);
   const scope = getDesktopGuideScope({
     accountId: id,
     baseAccountId: id,
     baseAddress: address,
   }).scope;
-  const stop = subscribeExternalGuideScope(() => {});
-  try {
-    expect(
-      verifyExternalGuideScope(
-        getExternalGuideScopeSnapshot().generation,
-        scope,
-      ),
-    ).toBe(true);
-    const { result } = renderHook(() =>
-      useEarnGuideSelectorGuard({ scope, currentScope: scope }),
-    );
-    const old = result.current;
-    expect(old.isCurrent()).toBe(true);
-    act(() => {
-      void appEventBus.emit(EAppEventBusNames.AccountUpdate, undefined);
-      expect(old.isCurrent()).toBe(false);
-      expect(
-        verifyExternalGuideScope(
-          getExternalGuideScopeSnapshot().generation,
-          scope,
-        ),
-      ).toBe(true);
-      expect(old.isCurrent()).toBe(false);
-    });
-    expect(old.isCurrent()).toBe(false);
-    expect(result.current.isCurrent()).toBe(true);
-    const current = result.current;
-    act(() => {
-      const generation = getExternalGuideScopeSnapshot().generation;
-      expect(verifyExternalGuideScope(generation, 'another-base-scope')).toBe(
-        true,
-      );
-      expect(verifyExternalGuideScope(generation, scope)).toBe(true);
-      expect(current.isCurrent()).toBe(false);
-    });
-    expect(result.current.isCurrent()).toBe(true);
-  } finally {
-    stop();
-  }
+  const { result } = renderHook(() =>
+    useEarnGuideSelectorGuard({ scope, currentScope: scope }),
+  );
+  const old = result.current;
+  expect(old.isCurrent()).toBe(true);
+  act(() => setExternal('evm--8453', address));
+  expect(old.isCurrent()).toBe(true);
+  act(() => setExternal('evm--8453', other));
+  expect(old.isCurrent()).toBe(false);
 });
 
 it('allows the current callback after StrictMode subscription replay and rejects it after unmount', () => {

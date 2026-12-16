@@ -38,7 +38,7 @@ import {
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import {
-  usePerpsAllAssetCtxsAtom,
+  usePerpsAllAssetCtxsByDex,
   usePerpsTokenSearchAliasesAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
 import { prewarmPerpsTokenSelectorImages } from '@onekeyhq/kit/src/utils/coldStartImagePreload';
@@ -164,6 +164,17 @@ const tokenSelectorScrollBehaviorProps: Record<string, unknown> =
 const IOS_INITIAL_ROWS_SNAPSHOT_COUNT = 9;
 const IOS_LIVE_LIST_WINDOW_SIZE = 1;
 const TOKEN_SELECTOR_SNAPSHOT_ROW_HEIGHT = 60;
+// FlashList v2 (native only) mounts the first screen 2 rows per layout pass,
+// and all passes run in one JS task. Draw a full screen of rows in the first
+// pass instead.
+const tokenSelectorFirstDrawProps: Record<string, unknown> =
+  platformEnv.isNative
+    ? {
+        overrideProps: {
+          initialDrawBatchSize: 12,
+        },
+      }
+    : {};
 type IInitialRowsSnapshotData = {
   mockedToken: ITokenSelectorListItem;
   assetCtx?: IPerpsFormattedAssetCtx;
@@ -402,7 +413,6 @@ function MobileTokenSelectorModal({
   const [spotUniverses, setSpotUniverses] = useState<ISpotUniverse[]>([]);
   const [spotLoading, setSpotLoading] = useState(true);
 
-  const [{ assetCtxsByDex }] = usePerpsAllAssetCtxsAtom();
   const [tokenSearchAliases] = usePerpsTokenSearchAliasesAtom();
   const { favoriteItems: perpFavoriteItems, isReady: isPerpFavoritesReady } =
     usePerpsFavorites({ mode: 'perp' });
@@ -505,6 +515,17 @@ function MobileTokenSelectorModal({
     [displayPrimaryTab, includeSpot],
   );
   const showCategoryTabs = displayPrimaryTab === 'perps';
+  // Rows subscribe to their own coin, so the modal needs live quotes only for
+  // the cold-start snapshot rows and a dynamic tab sorted by live values. Other
+  // pushes would re-render the whole modal for nothing.
+  const assetCtxsByDex = usePerpsAllAssetCtxsByDex(
+    !hasInitialListRendered ||
+      isPerpTokenSelectorDynamicTabUserSort({
+        activeTab: displayActiveTab,
+        sortSource: selectorConfig?.sortSource,
+        sortSourceTab: selectorConfig?.sortSourceTab,
+      }),
+  );
   const scrollListToTop = useCallback(() => {
     listRef.current?.scrollToOffset?.({ offset: 0, animated: false });
   }, []);
@@ -1466,6 +1487,7 @@ function MobileTokenSelectorModal({
               showsVerticalScrollIndicator={false}
               nestedScrollEnabled={platformEnv.isNativeAndroid}
               {...tokenSelectorScrollBehaviorProps}
+              {...tokenSelectorFirstDrawProps}
               contentContainerStyle={{
                 paddingBottom: Math.max(bottom, tabBarOffset, 10),
               }}

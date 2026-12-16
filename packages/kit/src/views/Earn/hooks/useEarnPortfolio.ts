@@ -12,6 +12,7 @@ import { debounce, throttle } from 'lodash';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { getEarnProtocol } from '@onekeyhq/kit/src/views/Earn/protocols';
+import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import {
   EAppEventBusNames,
@@ -20,7 +21,9 @@ import {
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import { EEarnProviderEnum } from '@onekeyhq/shared/types/earn';
+import type { IEarnAvailableAssetV2 } from '@onekeyhq/shared/types/earn';
 import { earnTestnetNetworkIds } from '@onekeyhq/shared/types/earn/earnProvider.constants';
+import type { IEarnPortfolioPosition } from '@onekeyhq/shared/types/earn/portfolioPositions';
 import type {
   IEarnAirdropInvestmentItemV2,
   IEarnInvestmentItemV2,
@@ -65,6 +68,7 @@ import { useEarnAccountKey } from './useEarnAccountKey';
 import { isEarnDesktopDesignPlatform } from './useEarnLayout';
 
 import type { IPortfolioFetchRequest } from './earnPortfolioBatch';
+import type { IEarnDesktopTileRow } from '../components/desktopHome/earnDesktopHome.utils';
 
 // ============================================================================
 // Types
@@ -467,8 +471,10 @@ interface IRequestControllerState {
   isLoadingNewAccount: boolean;
 }
 
-function useRequestController(scope: string) {
-  const scopeGuard = useCommittedEarnScopeGuard(scope);
+function useRequestController(scope: string, syncOverview: boolean) {
+  const scopeGuard = useCommittedEarnScopeGuard(
+    syncOverview ? scope : JSON.stringify(['inactive', scope]),
+  );
   const stateRef = useRef<IRequestControllerState>({
     scope,
     sequence: 0,
@@ -539,6 +545,20 @@ function useRequestController(scope: string) {
 // ============================================================================
 
 export interface IUseEarnPortfolioReturn {
+  retryFailedPositions?: () => Promise<void>;
+  positionClaims?: IEarnDesktopTileRow[];
+  reportedPositions?: IEarnPortfolioPosition[];
+  positionNetworks?: string[];
+  positionAssets?: IEarnAvailableAssetV2[];
+  hasUnavailableEarnings?: boolean;
+  hasRetainedPrincipal?: boolean;
+  hasIncompletePrincipal?: boolean;
+  positionReadState?: (
+    provider: string,
+    networkId: string,
+    symbol: string,
+    vault?: string,
+  ) => number | 'pending' | 'failed';
   hasUnpricedPrincipal: boolean;
   /** Current sources only after a partial read. The full list retains same-account rows for browsing. */
   availableInvestments?: IEarnPortfolioInvestment[];
@@ -559,10 +579,18 @@ export interface IUseEarnPortfolioReturn {
   refresh: (options?: IRefreshOptions) => Promise<void>;
 }
 
+// How long a complete read answers a return to the page. Coming back from
+// another tab read every scope again and spun the refresh button, with
+// nothing asked for and nothing changed (QA 042). The refresh button, a
+// settled transaction and an account update read at once all the same
+const AUTOMATIC_READ_FRESH_MS = timerUtils.getTimeDurationMs({ minute: 1 });
+
 export const useEarnPortfolio = ({
   isActive = true,
+  syncOverview = true,
 }: {
   isActive?: boolean;
+  syncOverview?: boolean;
 } = {}): IUseEarnPortfolioReturn => {
   const isMountedRef = useRef(true);
   const isSyncingAtomRef = useRef(false);
@@ -588,6 +616,17 @@ export const useEarnPortfolio = ({
   useLayoutEffect(() => {
     committedPortfolioScopeRef.current = accountScope;
   }, [accountScope]);
+  // What a complete read is of: the account, in the currency its figures
+  // are stated in
+  const [{ currencyInfo }] = useSettingsPersistAtom();
+  const readKey = JSON.stringify([accountScope, currencyInfo?.id]);
+  const readKeyRef = useRef(readKey);
+  useLayoutEffect(() => {
+    readKeyRef.current = readKey;
+  }, [readKey]);
+  const lastCompleteReadRef = useRef<{ key: string; at: number } | undefined>(
+    undefined,
+  );
 
   const storedOverviewData =
     earnAccountKey && earnAccount ? earnAccount[earnAccountKey] : undefined;
@@ -654,7 +693,7 @@ export const useEarnPortfolio = ({
     isScopeCurrent,
     finishLoadingNewAccount,
     isLoadingNewAccount,
-  } = useRequestController(accountScope);
+  } = useRequestController(accountScope, syncOverview);
 
   const lastSyncedValuesRef = useRef({ totalFiatValue: '', earnings24h: '' });
   const sourceVersionsRef = useRef(new Map<string, number>());
@@ -707,6 +746,8 @@ export const useEarnPortfolio = ({
       principalReadRef.current = undefined;
       setPrincipalSnapshot(undefined);
       latestFullKeysRef.current = undefined;
+      // What was read is cleared here: nothing answers for it any more
+      lastCompleteReadRef.current = undefined;
       startNewRequest(true);
       setIsLoading(true);
     }
@@ -725,6 +766,9 @@ export const useEarnPortfolio = ({
 
       const isPartialRefresh = Boolean(options);
       const requestId = startNewRequest(hasAccountChanged(), !isPartialRefresh);
+      const requestReadKey = readKeyRef.current;
+      // Fresh again only once this read has landed whole
+      if (!isPartialRefresh) lastCompleteReadRef.current = undefined;
 
       if (!accountIdValue && !indexedAccountIdValue) {
         if (isMountedRef.current) {
@@ -1206,6 +1250,10 @@ export const useEarnPortfolio = ({
             setSettledScope(accountScope);
             finishLoadingNewAccount();
             setIsLoading(false);
+            lastCompleteReadRef.current =
+              status === 'complete'
+                ? { key: requestReadKey, at: Date.now() }
+                : undefined;
           } else if (isPartialRefresh && isEarnDesktopDesignPlatform()) {
             const previous = principalReadRef.current;
             // A partial read may recover its source once a full read has
@@ -1325,6 +1373,14 @@ export const useEarnPortfolio = ({
     if (pending?.fetch === fetchAndUpdateInvestments) {
       return pending.promise;
     }
+    const lastRead = lastCompleteReadRef.current;
+    if (
+      isEarnDesktopDesignPlatform() &&
+      lastRead?.key === readKeyRef.current &&
+      Date.now() - lastRead.at < AUTOMATIC_READ_FRESH_MS
+    ) {
+      return Promise.resolve();
+    }
 
     const promise = fetchAndUpdateInvestments();
     automaticFetchRef.current = { fetch: fetchAndUpdateInvestments, promise };
@@ -1349,6 +1405,8 @@ export const useEarnPortfolio = ({
     ],
     {
       watchLoading: true,
+      // A retained wide home first activates this reader when it narrows.
+      resumeOnEffectReconnect: isEarnDesktopDesignPlatform(),
       pollingInterval: timerUtils.getTimeDurationMs({ minute: 3 }),
       overrideIsFocused: (isFocused) => isFocused && isActive,
     },
@@ -1498,8 +1556,16 @@ export const useEarnPortfolio = ({
   }, [actions]);
 
   // Sync totals to global state
+  useLayoutEffect(() => {
+    if (!syncOverview) {
+      // Wide reads can settle transactions without updating this snapshot.
+      lastCompleteReadRef.current = undefined;
+      debouncedUpdateGlobalState.cancel();
+    }
+  }, [syncOverview, debouncedUpdateGlobalState]);
+
   useEffect(() => {
-    if (!earnAccountKey || isLoadingNewAccount()) return;
+    if (!syncOverview || !earnAccountKey || isLoadingNewAccount()) return;
 
     const totalFiatValueStr = earnTotalFiatValue.toFixed();
     const earnings24hStr = earnTotalEarnings24hFiatValue.toFixed();
@@ -1518,6 +1584,7 @@ export const useEarnPortfolio = ({
       earnings24hStr,
     );
   }, [
+    syncOverview,
     earnAccountKey,
     accountScope,
     earnTotalFiatValue,
