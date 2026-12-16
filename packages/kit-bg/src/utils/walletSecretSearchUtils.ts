@@ -13,7 +13,7 @@ import {
 } from '@onekeyhq/shared/src/utils/privateKeyFormatUtils';
 import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
 
-// cspell:ignore yprv zprv tprv uprv vprv Ltpv Mtpv dgpv Ltub nsec npub suiprivkey
+// cspell:ignore yprv zprv tprv uprv vprv Ltpv Mtpv dgpv Ltub nsec npub suiprivkey Digi
 
 // Every BIP39 phrase length, longest first.
 const MNEMONIC_WORD_COUNTS = [24, 21, 18, 15, 12];
@@ -44,9 +44,9 @@ const LINK_CHARACTERS = /[.?#@!$&*+=%_~]+/;
 // forms (xpub, Ltub, …) do not match.
 const EXTENDED_PRIVATE_KEY =
   /^(?:[xyztuv]prv|Ltpv|Mtpv|dgpv)[1-9A-HJ-NP-Za-km-z]{107,108}$/;
-// A Cardano extended private key: Bech32 with the prefix xprv. The public
-// forms start with xpub1 or addr1.
-const CARDANO_EXTENDED_PRIVATE_KEY = /^xprv1[0-9a-z]{150,}$/;
+// A Cardano extended private key: Bech32 with the prefix xprv, which may also
+// be written in upper case. The public forms start with xpub1 or addr1.
+const CARDANO_EXTENDED_PRIVATE_KEY = /^xprv1[0-9a-z]{150,}$/i;
 // An XRP Ledger private key as wallets export it: 00, then the 32-byte key in
 // hex. A public key of that length starts with 02, 03 or ED. A Cardano asset
 // unit can have this form (a policy id that starts with 00 and a 5-byte
@@ -69,12 +69,12 @@ const NOSTR_PRIVATE_KEY = /^nsec1[02-9ac-hj-np-z]{58}$/i;
 // the 32-byte key, with the prefix suiprivkey. No public value has the prefix.
 const SUI_PRIVATE_KEY = /^suiprivkey1[02-9ac-hj-np-z]{59}$/i;
 // A WIF private key: Base58Check of a version byte, the 32-byte key, and 01
-// for a compressed key. The version bytes are those of the networks the app
-// supports (sdkBtc/networks.ts): 0x80 Bitcoin and the networks that share it,
-// 0xef the Bitcoin testnets, 0xb0 Litecoin, 0x9e Dogecoin. An address or an
-// extended key has another length, and the checksum rules out other text of
-// this one.
-const WIF_VERSION_BYTES = new Set([0x80, 0xef, 0xb0, 0x9e]);
+// for a compressed key. The version bytes are those of every network
+// sdkBtc/networks.ts defines: 0x80 Bitcoin and the networks that share it,
+// 0xef the Bitcoin testnets, 0xb0 Litecoin and DigiByte, 0x9e Dogecoin, 0xcc
+// Dash. An address or an extended key has another length, and the checksum
+// rules out other text of this one.
+const WIF_VERSION_BYTES = new Set([0x80, 0xef, 0xb0, 0x9e, 0xcc]);
 const WIF_SHAPE = /^[1-9A-HJ-NP-Za-km-z]{51,52}$/;
 const WIF_KEY_BYTES = 33;
 const WIF_COMPRESSED_KEY_BYTES = 34;
@@ -182,23 +182,101 @@ function isLink(text: string): boolean {
 // TON raw address (0:…, -1:…), a Sui or Aptos type (0x…::module::NAME).
 const LABEL_BEFORE_COLON = /^(?:[A-Za-z][\w.-]*)?:(?!:)/;
 
-// A part that is no link is split at LINK_CHARACTERS (`KEY=value`, a key and
-// a full stop), and `KEY:value` is read after the colon, wherever the spaces
-// are.
-function containsPrivateKey(part: string, allowed: IAllowedKeyForms): boolean {
-  const pieces =
-    LINK_CHARACTERS.test(part) && !isLink(part)
-      ? part.split(LINK_CHARACTERS)
-      : [part];
-  return pieces.some((piece) => {
-    if (isPrivateKey(piece, allowed)) {
+// `KEY:value` is read after the colon, and after each colon of several labels
+// in a row (`wallet:privateKey:…`).
+function isPrivateKeyAfterLabels(
+  piece: string,
+  allowed: IAllowedKeyForms,
+): boolean {
+  let rest = piece;
+  for (;;) {
+    if (isPrivateKey(rest, allowed)) {
       return true;
     }
-    const label = LABEL_BEFORE_COLON.exec(piece);
-    return (
-      label !== null && isPrivateKey(piece.slice(label[0].length), allowed)
+    const label = LABEL_BEFORE_COLON.exec(rest);
+    if (label === null) {
+      return false;
+    }
+    rest = rest.slice(label[0].length);
+  }
+}
+
+const SPLITS_FURTHER = /[.?#@!$&*+=%_~/]/;
+// In a path (…/…) 32-byte hex can be public (ibc/…), any other key is not.
+const PUBLIC_HEX_FORMS: IAllowedKeyForms = { hex64: true, xrpKeyForm: true };
+
+// A part is read whole first, so a label keeps its `_`, `.` or digits
+// (`key_1:…`, `wallet.0:…`). A part that is no link is then also read split at
+// LINK_CHARACTERS (`KEY=value`, a key and a full stop) and at `/`.
+function containsPrivateKey(part: string, allowed: IAllowedKeyForms): boolean {
+  if (isPrivateKeyAfterLabels(part, allowed)) {
+    return true;
+  }
+  if (!SPLITS_FURTHER.test(part) || isLink(part)) {
+    return false;
+  }
+  return part
+    .split(LINK_CHARACTERS)
+    .some(
+      (piece) =>
+        isPrivateKeyAfterLabels(piece, allowed) ||
+        (piece.includes('/') &&
+          piece
+            .split('/')
+            .some((segment) =>
+              isPrivateKeyAfterLabels(segment, PUBLIC_HEX_FORMS),
+            )),
     );
+}
+
+// Hex written in groups, as some tools print a key: `00:01:…`, `0001 0203 …`,
+// `0x00, 0x01, …`, or in two halves on two lines. A run of groups of one length
+// (2 to 32 hex) is read as one string, so words and numbers that happen to be
+// hex do not join up, and a longer value printed in bytes (a public key) is not
+// read in pieces.
+const HEX_GROUP_SEPARATORS = /[^0-9a-z]+/i;
+const HEX_GROUP = /^[0-9a-f]{2,32}$/i;
+function containsGroupedHexKey(
+  text: string,
+  allowed: IAllowedKeyForms,
+): boolean {
+  let run = '';
+  let groupLength = 0;
+  const groups = text
+    .split(HEX_GROUP_SEPARATORS)
+    .map((group) => group.replace(/^0x/i, ''));
+  return [...groups, ''].some((group) => {
+    const isGroup = HEX_GROUP.test(group);
+    if (isGroup && (!run || group.length === groupLength)) {
+      run += group;
+      groupLength = group.length;
+      return false;
+    }
+    // Two groups or more: one alone is read with the other parts.
+    const found = run.length > groupLength && isPrivateKey(run, allowed);
+    run = isGroup ? group : '';
+    groupLength = group.length;
+    return found;
   });
+}
+
+// Invisible format characters (Unicode category Cf): soft hyphens, zero-width
+// spaces and joiners, direction marks, the byte order mark, tags. Listed,
+// because Hermes has no reliable \p{…} support.
+const INVISIBLE_FORMAT_CHARACTERS =
+  /[\u00AD\u0600-\u0605\u061C\u06DD\u070F\u0890\u0891\u08E2\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u206F\uFEFF\uFFF9-\uFFFB]|\uDB40[\uDC01\uDC20-\uDC7F]/g;
+
+// For the checks only: full-width and other compatibility forms read as plain
+// letters, digits and punctuation, and invisible characters inside a key or a
+// phrase are ignored. The search text itself is not changed.
+function normalizeForChecks(input: string): string {
+  let text = input;
+  try {
+    text = input.normalize('NFKC');
+  } catch {
+    // Read as typed.
+  }
+  return text.replace(INVISIBLE_FORMAT_CHARACTERS, '');
 }
 
 // The place of each word on the BIP39 list, built on first use.
@@ -373,10 +451,12 @@ export function isWalletSecretSearchInput(
     hex64: options?.allowHex64 === true,
     xrpKeyForm: options?.allowXrpKeyForm === true,
   };
+  const text = normalizeForChecks(input);
   return (
-    input
+    text
       .split(KEY_SEPARATORS)
       .some((part) => containsPrivateKey(part, allowed)) ||
-    containsMnemonic(input)
+    containsGroupedHexKey(text, allowed) ||
+    containsMnemonic(text)
   );
 }
