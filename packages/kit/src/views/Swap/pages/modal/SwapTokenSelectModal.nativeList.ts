@@ -174,6 +174,16 @@ export function buildSwapTokenNativeListSnapshot({
     ? { leadingActionSize: FAVORITE_STAR_SIZE }
     : {};
   // A group's tokens have no star of their own: they stand under the group's.
+  // The native list has no inset for a row, so there an unseen icon takes the
+  // star's place, and a tap on it is one on the row.
+  const groupMemberSpacer =
+    favoriteStar && platformEnv.isNative
+      ? ({
+          ...favoriteStar,
+          actionKey: 'press',
+          tintColor: '#00000000',
+        } as const)
+      : undefined;
   const groupMemberInset =
     GROUP_MEMBER_INSET + (favoriteStar ? FAVORITE_STAR_WIDTH : 0);
   // An expanded group is one card: its rows share a fill and take their
@@ -379,6 +389,7 @@ export function buildSwapTokenNativeListSnapshot({
         });
       }
     }
+    const leadingAction = member ? groupMemberSpacer : favoriteStar;
     const disabled = disabledNetworkIds.includes(token.networkId);
     const balance = new BigNumber(token.balanceParsed ?? 0);
     const fiatValue = new BigNumber(token.fiatValue ?? 0);
@@ -421,7 +432,7 @@ export function buildSwapTokenNativeListSnapshot({
       heightRounding: 'nearest',
       opacity: disabled ? 0.5 : 1,
       ...member?.group,
-      ...(favoriteStar && !member ? { leadingAction: favoriteStar } : {}),
+      ...(leadingAction ? { leadingAction } : {}),
       leading: {
         kind: 'token',
         image: tokenImage(token.logoURI),

@@ -516,6 +516,25 @@ describe('Swap NativeList row adapter', () => {
       expect(firstMember?.style?.leadingInset).toBe(64);
     });
 
+    it("keeps the star column of a native list clear for a group's tokens", () => {
+      // The native list has no inset for a row: an unseen icon takes the place
+      // of the star, and a tap on it is one on the row.
+      const restore = jest.replaceProperty(platformEnv, 'isNative', true);
+      const starred = build(true, {
+        favoriteStarColor: '#111111',
+        structuralTransitionId: 'favorite-group:1',
+      });
+      const plain = build(true);
+      restore.restore();
+
+      const unseen = { actionKey: 'press', tintColor: '#00000000' };
+      const [groupRow, firstMember, lastMember] = rows(starred.snapshot);
+      expect(groupRow?.leadingAction?.actionKey).toBe('unfavorite');
+      expect(firstMember?.leadingAction).toMatchObject(unseen);
+      expect(lastMember?.leadingAction).toMatchObject(unseen);
+      expect(rows(plain.snapshot)[1]).not.toHaveProperty('leadingAction');
+    });
+
     it('says what it holds under the pointer while closed', () => {
       const formatGroupTokenCount = (count: number) => `${count} tokens`;
       const closed = buildSwapTokenNativeListSnapshot({

@@ -2071,7 +2071,7 @@ const SwapTokenSelectPageWithProvider = () => {
   // watchlist store is only mounted where the two-pane selector can show
   // Favorites; like Market, travel mode has none.
   const supportsFavorites =
-    SUPPORTS_DESKTOP_TOKEN_SELECTOR &&
+    (SUPPORTS_DESKTOP_TOKEN_SELECTOR || isNativeTablet()) &&
     selectTarget !== 'swapStock' &&
     travelModeManager.getRuntimeEnvironmentSync().profile.kind !==
       'travel-mode';
