@@ -274,6 +274,10 @@ function buildHistoryActivityRowUnchecked({
   const status = getHistoryTxDisplayStatus(history);
   const common = { action, decodedTx, intl, isUTXO };
   const label = (id: ETranslations) => intl.formatMessage({ id });
+  // The indexer copies a localized label into each action. Cached rows can
+  // outlive the locale that fetched them, so derive generic titles at render time.
+  const indexedPayload =
+    history.isLocalCreated === false ? decodedTx.payload : undefined;
   let title = '';
   let address = '';
   let shieldedTargetLabel = '';
@@ -478,8 +482,22 @@ function buildHistoryActivityRowUnchecked({
       decodedTx.status !== EDecodedTxStatus.Pending &&
       info.label &&
       !localWallet
-    )
-      title = info.label;
+    ) {
+      const type = indexedPayload?.type;
+      if (indexedPayload?.label !== info.label) {
+        title = info.label;
+      } else if (type === EOnChainHistoryTxType.Send) {
+        title = label(ETranslations.global_send);
+      } else if (type === EOnChainHistoryTxType.Receive) {
+        title = label(ETranslations.global_receive);
+      } else if (!type && bothDirections) {
+        title = label(ETranslations.transaction__contract_interaction);
+      } else if (type && String(type) !== 'Transfer') {
+        // Plain transfers (empty type or Transfer) already have a direction
+        // title above. Keep the server's name for specific operations.
+        title = info.label;
+      }
+    }
     if (!info.label && decodedTx.actions[0]?.assetTransfer?.isInternalSwap)
       title = label(ETranslations.global_swap);
     else if (
@@ -500,8 +518,13 @@ function buildHistoryActivityRowUnchecked({
     if (revoke) approvalTitleKey = ETranslations.global_revoke_approve;
     else if (increase)
       approvalTitleKey = ETranslations.approve_edit_increase_allowance;
+    const approvalLabel =
+      indexedPayload?.type === EOnChainHistoryTxType.Approve &&
+      indexedPayload.label === info.approveLabel
+        ? undefined
+        : info.approveLabel;
     title =
-      info.approveLabel ||
+      approvalLabel ||
       intl.formatMessage(
         {
           id: approvalTitleKey,
@@ -550,10 +573,15 @@ function buildHistoryActivityRowUnchecked({
   } else {
     const functionCall = action.functionCall;
     const unknown = action.unknownAction;
+    const unknownLabel =
+      indexedPayload &&
+      !indexedPayload.type &&
+      indexedPayload.label === unknown?.label
+        ? undefined
+        : unknown?.label;
     title = functionCall
       ? (functionCall.functionName ?? '')
-      : unknown?.label ||
-        label(ETranslations.transaction__contract_interaction);
+      : unknownLabel || label(ETranslations.transaction__contract_interaction);
     address = functionCall ? (functionCall.to ?? '') : (unknown?.to ?? '');
     leading = {
       kind: 'token',
