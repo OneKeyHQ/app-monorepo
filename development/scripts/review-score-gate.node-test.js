@@ -1652,3 +1652,124 @@ test('hardens stale-SHA publish guard, LEFT-without-anchor safety, pre-existing 
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('wave 3+ decay suppresses non-regression edge-case/nitpick chasing while preserving P0, high-risk P1, and new regressions', () => {
+  const diff = [
+    'diff --git a/packages/kit/src/views/Swap/quote.ts b/packages/kit/src/views/Swap/quote.ts',
+    '--- a/packages/kit/src/views/Swap/quote.ts',
+    '+++ b/packages/kit/src/views/Swap/quote.ts',
+    '@@ -1,3 +1,8 @@',
+    ' export function runQuote(x: number) {',
+    '+  const a = x + 1;',
+    '+  const b = a * 2;',
+    '+  const c = b - 1;',
+    '+  return c;',
+    ' }',
+  ].join('\n');
+
+  const result = evaluateReview(
+    {
+      prNumber: 16_010,
+      headSha: 'sha_16010',
+      characterization: {
+        type: 'cross_platform_migration',
+        summary: 'Swap quote migration',
+        focusAreas: ['swap', 'cross_platform'],
+      },
+      findings: [
+        {
+          severity: 'P1',
+          confidence: 'high',
+          category: 'code_duplication',
+          file: 'packages/kit/src/views/Swap/quote.ts',
+          line: 2,
+          title: 'Defensive guard for hypothetical NaN input',
+          problem: 'Duplicate helper could be shared across quotes.',
+          evidence: {
+            inDiff: true,
+            executionPath: 'runQuote(NaN) duplicates formatting helper',
+          },
+        },
+        {
+          severity: 'P1',
+          confidence: 'high',
+          category: 'code_duplication',
+          file: 'packages/kit/src/views/Swap/quote.ts',
+          line: 3,
+          isNewRegressionInLatestPush: true,
+          title: 'New push dropped error return on quote timeout',
+          problem: 'Latest fix commit duplicated divergent timeout helper.',
+          evidence: {
+            inDiff: true,
+            executionPath: 'runQuote() diverges on timeout fallback',
+          },
+        },
+        {
+          severity: 'P1',
+          confidence: 'high',
+          category: 'security',
+          file: 'packages/kit/src/views/Swap/quote.ts',
+          line: 4,
+          title: 'Unsigned quote calldata bypasses verification',
+          problem: 'Calldata signature check is skipped.',
+          evidence: {
+            inDiff: true,
+            executionPath: 'runQuote() forwards unverified calldata',
+          },
+        },
+        {
+          severity: 'P0',
+          confidence: 'high',
+          category: 'error_handling',
+          file: 'packages/kit/src/views/Swap/quote.ts',
+          line: 5,
+          title: 'Unhandled throw wipes pending swap order state',
+          problem: 'Fatal exception loses committed swap state.',
+          evidence: {
+            inDiff: true,
+            executionPath: 'runQuote() throws after debit',
+          },
+        },
+      ],
+    },
+    {
+      number: 16_010,
+      headRefOid: 'sha_16010',
+      reviewWave: 3,
+      title: 'feat: cross-platform swap quote calculation',
+      files: [
+        'packages/kit/src/views/Swap/quote.ts',
+        'packages/kit/src/views/Swap/quote.native.ts',
+      ],
+      diffText: diff,
+    },
+    { mode: 'soft' },
+  );
+
+  const nitpick = [
+    ...result.published,
+    ...result.summaryOnly,
+    ...result.dropped,
+  ].find((f) => f.title.includes('hypothetical NaN'));
+  assert.equal(nitpick.scoreBreakdown.reviewWave, 3);
+  assert.equal(nitpick.scoreBreakdown.waveDecayApplied, true);
+  assert.notEqual(
+    nitpick.decision,
+    'PUBLISH',
+    'Wave 3+ non-regression error_handling nitpick must not be published inline',
+  );
+
+  const publishedTitles = result.published.map((f) => f.title);
+  assert.ok(
+    publishedTitles.some((t) => t.includes('New push dropped error return')),
+    'New regression introduced in latest push must remain exempt from wave decay',
+  );
+  assert.ok(
+    publishedTitles.some((t) => t.includes('Unsigned quote calldata')),
+    'High-risk security P1 must remain exempt from wave decay',
+  );
+  assert.ok(
+    publishedTitles.some((t) => t.includes('Unhandled throw wipes')),
+    'P0 finding must remain exempt from wave decay',
+  );
+});

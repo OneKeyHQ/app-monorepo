@@ -33,11 +33,12 @@ const {
   DIMENSIONS,
   TEST_FILE_RE,
   isClientRuntimeFile,
+  getRuleInlinePolicy,
   selectTriggeredRules,
 } = require('./arch-brief-rules');
 
 const SCHEMA_VERSION = 'onekey-arch-brief:v2';
-const REVIEW_EVIDENCE_VERSION = 16;
+const REVIEW_EVIDENCE_VERSION = 17;
 const SUPPORTED_SCHEMAS = new Set([
   'onekey-arch-brief:v1',
   'onekey-arch-brief:v2',
@@ -64,7 +65,7 @@ const CONCLUSIVE_VERIFY_RE =
   /(?:结论\s*[:：]?\s*(?:证实|排除)|\b(?:confirmed|by design|false positive|not reproducible|wontfix)\b|证实|排除)/i;
 const INCONCLUSIVE_VERIFY_RE =
   /(?:仍待验证|尚未完成|待核查|未证实|无法证实|不能排除|未排除|\b(?:not confirmed|unconfirmed|cannot confirm|not by design|needs verification|pending|inconclusive|unverified)\b)/i;
-const PR_WIDE_RULES = new Set(['SCOPE-05']);
+const PR_WIDE_RULES = new Set(['SCOPE-05', 'SCOPE-06']);
 const DEFAULT_MODEL = 'gpt-6.2-sol';
 const DEFAULT_FALLBACK_MODEL = '';
 const DEFAULT_REASONING_EFFORT = 'medium';
@@ -1389,7 +1390,7 @@ async function analyzeArchWithModel(
   const prStage = detectPrStage(priorContext, cache);
   const skippedRuleIds = new Set();
   const effectiveRules = triggeredRules.filter((rule) => {
-    if (prStage === 'converging' && rule.id === 'SCOPE-05') {
+    if (prStage === 'converging' && PR_WIDE_RULES.has(rule.id)) {
       skippedRuleIds.add(rule.id);
       return false;
     }
@@ -1920,9 +1921,12 @@ function buildInlineReviewComments(brief, diffFiles) {
   );
   return (brief.items || []).flatMap((item) => {
     const { ruleId, status } = item;
-    // Keep NEEDS_DECISION strictly in the sticky Architect table + gateSignals
-    // instead of posting inline threads that cause bot-vs-fixer reply loops.
+    // Keep NEEDS_DECISION and sticky-only/unverified fail-only rules strictly in
+    // the sticky Architect table + gateSignals instead of posting noisy inline threads.
     if (status === 'PASS' || status === 'NEEDS_DECISION') return [];
+    const inlinePolicy = getRuleInlinePolicy(ruleId);
+    if (inlinePolicy === 'sticky_only') return [];
+    if (inlinePolicy === 'fail_only' && status !== 'FAIL') return [];
     const anchor = verifyDiffAnchor(item, filesByPath);
     if (!anchor) return [];
     const findingKey = buildFindingKey(ruleId, { ...item, diffAnchor: anchor });

@@ -1606,6 +1606,58 @@ function missingSourcePatch(file, patch, meta) {
   );
 }
 
+const JIRA_KEY_RE = /\bOK-\d+\b/gi;
+const SYNC_OR_RELEASE_TITLE_RE =
+  /^\s*(?:revert(?:\([^)]+\))?:|(?:chore|fix|ci)(?:\([^)]+\))?:\s*(?:sync\s+release\/|back[- ]?merge\b|release\s*#\d+|upgrade\s+app[- ]modules\b|bump\b))/i;
+const SHARED_VIEW_DOMAINS = new Set([
+  'Components',
+  'Common',
+  'Developer',
+  'Overlay',
+  'Tab',
+]);
+
+function extractPrPuritySignals({ title = '', changedFiles = [] } = {}) {
+  const titleStr = String(title || '');
+  const jiraKeys = uniq(
+    (titleStr.match(JIRA_KEY_RE) || []).map((key) => key.toUpperCase()),
+  );
+  const isSyncOrReleasePr = SYNC_OR_RELEASE_TITLE_RE.test(titleStr);
+  const featureDomainSet = new Set();
+  const domainFiles = new Map();
+
+  for (const rawFile of changedFiles || []) {
+    const file = normalizePath(rawFile);
+    if (file && !TEST_FILE_RE.test(file)) {
+      let domain = null;
+      const viewMatch = file.match(/^packages\/kit\/src\/views\/([^/]+)\//);
+      if (viewMatch && !SHARED_VIEW_DOMAINS.has(viewMatch[1])) {
+        domain = `view:${viewMatch[1]}`;
+      } else {
+        const svcMatch = file.match(
+          /^packages\/kit-bg\/src\/services\/(Service[A-Z][A-Za-z0-9]+)/,
+        );
+        if (svcMatch) {
+          domain = `service:${svcMatch[1]}`;
+        }
+      }
+      if (domain) {
+        featureDomainSet.add(domain);
+        if (!domainFiles.has(domain)) domainFiles.set(domain, file);
+      }
+    }
+  }
+
+  const featureDomains = [...featureDomainSet].toSorted();
+  const sampleFiles = [...domainFiles.values()].slice(0, 10);
+  return {
+    jiraKeys,
+    featureDomains,
+    sampleFiles,
+    isSyncOrReleasePr,
+  };
+}
+
 function extractArchFacts(prContext, { repoRoot = null } = {}) {
   const diffFiles = parsePrDiff(prContext.diffText || '');
   const contextFiles = new Map();
@@ -1738,6 +1790,10 @@ function extractArchFacts(prContext, { repoRoot = null } = {}) {
   };
 
   const platformMatrix = buildPlatformMatrix(changedFiles, repoRoot);
+  const prPurity = extractPrPuritySignals({
+    title: prContext.title,
+    changedFiles,
+  });
 
   const facts = {
     prNumber: prContext.number ?? prContext.prNumber ?? null,
@@ -1755,6 +1811,7 @@ function extractArchFacts(prContext, { repoRoot = null } = {}) {
     packages,
     boundaries,
     platformMatrix,
+    prPurity,
     diffFiles,
     ...scan.finish(scriptSources),
     signals: {
@@ -2115,6 +2172,7 @@ module.exports = {
   sha256,
   parsePrDiff,
   allowsDiffLine,
+  extractPrPuritySignals,
   extractArchFacts,
   createRepoTools,
 };

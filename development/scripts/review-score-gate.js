@@ -39,6 +39,17 @@ const RECLASSIFY_EXEMPT_CATEGORIES = new Set([
   'runtime_boundary',
 ]);
 
+// Categories subject to wave 3+ anti-nitpick decay when not a P0 or a newly introduced regression.
+const WAVE_DECAY_CATEGORIES = new Set([
+  'edge_case',
+  'performance',
+  'error_handling',
+  'code_duplication',
+  'ui_polish',
+  'style_nit',
+  'a11y_or_motion',
+]);
+
 const BASE_IMPACT = {
   security: 44,
   funds_loss: 44,
@@ -606,7 +617,12 @@ function extractObservedProfile(prContext = {}) {
   const existingAutoThreadCount = Number(
     prContext.existingAutoThreadCount || 0,
   );
-  const reviewRound = Number(prContext.reviewRound || 1);
+  const rawWave = prContext.reviewWave ?? prContext.reviewRound;
+  const parsedWave = Number(rawWave);
+  let reviewWave = existingAutoThreadCount > 0 ? 2 : 1;
+  if (Number.isFinite(parsedWave) && parsedWave >= 1) {
+    reviewWave = Math.floor(parsedWave);
+  }
 
   const isRevert =
     /^\s*revert(\([^)]+\))?:/i.test(title) ||
@@ -640,7 +656,7 @@ function extractObservedProfile(prContext = {}) {
   const isA11yTarget =
     A11Y_PR_HINT_RE.test(title) || labels.some((l) => A11Y_PR_HINT_RE.test(l));
 
-  const isFollowUpRound = existingAutoThreadCount > 0 || reviewRound >= 2;
+  const isFollowUpRound = existingAutoThreadCount > 0 || reviewWave >= 2;
   const isFixTitle = /^\s*fix(\([^)]+\))?:/i.test(title);
 
   let expectedTypes;
@@ -676,6 +692,7 @@ function extractObservedProfile(prContext = {}) {
     hasSecurityCriticalSignals,
     isA11yTarget,
     isFollowUpRound,
+    reviewWave,
     expectedTypes,
     fileCount: files.length,
     platformFileCount: platformFiles.length,
@@ -990,6 +1007,24 @@ function scoreFinding(finding, options = {}) {
   });
   const duplicateOfThreadId = matchedThread ? matchedThread.id : null;
 
+  const reviewWave = Math.max(
+    1,
+    Number(observed.reviewWave || (observed.isFollowUpRound ? 2 : 1)) || 1,
+  );
+  let waveDecayApplied = false;
+  if (
+    reviewWave >= 3 &&
+    severity !== 'P0' &&
+    !finding.isNewRegressionInLatestPush &&
+    WAVE_DECAY_CATEGORIES.has(effectiveCategory) &&
+    !duplicateOfThreadId
+  ) {
+    waveDecayApplied = true;
+    typeAlignment = Number((typeAlignment * 0.5).toFixed(2));
+    noisePenalty += 25;
+    penaltyReasons.push(`wave_${reviewWave}_nitpick_decay(-25,x0.5)`);
+  }
+
   const weightedImpact = Number((baseImpact * typeAlignment).toFixed(2));
   const rawScore = weightedImpact + evidenceScore - noisePenalty;
   const signalScore = clamp(Math.round(rawScore), 0, 100);
@@ -1069,6 +1104,8 @@ function scoreFinding(finding, options = {}) {
       meetsInlineEligibility,
       isSpeculative,
       safetyValveApplied,
+      reviewWave,
+      waveDecayApplied,
     },
     signalScore,
     decision: preliminaryDecision,
