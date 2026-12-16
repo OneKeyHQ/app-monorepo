@@ -255,6 +255,11 @@ function isStaleSelectionIntentError(error: unknown) {
   );
 }
 
+// How one confirmAccountSelect request ended. 'dropped' is a plain `false`:
+// the request told nobody anything. The other two gave its caller a definite
+// answer, so the request settled the selection on its own.
+type IConfirmAccountSelectEnding = 'confirmed' | 'dropped' | 'rejected';
+
 // Declares whether a raw selection write also advances updateMeta.updatedAt.
 // 'bumped'    — the caller advances the revision alongside the write, so the
 //               staleness guards downstream can see that the selection moved.
@@ -3053,6 +3058,46 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
   // scenes cannot cancel each other.
   confirmAccountSelectLatestRequestIdMap = new Map<string, number>();
 
+  // Same key. The ending of every request that is still running, so that a
+  // request whose save was voided can wait for the requests that came after
+  // it. A pending request id alone does not say whether one of them will save.
+  confirmAccountSelectPendingEndingMap = new Map<
+    string,
+    Map<number, Promise<IConfirmAccountSelectEnding>>
+  >();
+
+  // True when a request newer than `confirmRequestId` settled the selection on
+  // its own: it confirmed, or it rejected and its caller reports that failure.
+  // Requests that were only dropped do not count, however many there were,
+  // because then the older request is the last one able to report anything.
+  async hasNewerConfirmAccountSelectSettled({
+    confirmRequestId,
+    confirmRequestKey,
+  }: {
+    confirmRequestId: number;
+    confirmRequestKey: string;
+  }): Promise<boolean> {
+    const newerEndings = [
+      ...(this.confirmAccountSelectPendingEndingMap.get(confirmRequestKey) ??
+        []),
+    ]
+      .filter(([requestId]) => requestId > confirmRequestId)
+      .map(([, ending]) => ending);
+    if (!newerEndings.length) {
+      return false;
+    }
+    const endings = await Promise.all(newerEndings);
+    if (endings.some((ending) => ending !== 'dropped')) {
+      return true;
+    }
+    // Every request seen so far was dropped. Look again for the ones that
+    // started while waiting; a finished request has already left the map.
+    return this.hasNewerConfirmAccountSelectSettled({
+      confirmRequestId,
+      confirmRequestKey,
+    });
+  }
+
   storeScopeIdSequence = 0;
 
   confirmAccountSelectRequestSequence = 0;
@@ -3176,6 +3221,23 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
       let phase = 'validate-wallet';
       let stateOutcome: ESelectionUpdateOutcome | undefined;
       let transitionId: number | undefined;
+      let confirmEnding: IConfirmAccountSelectEnding = 'dropped';
+      let settleConfirmEnding: (
+        ending: IConfirmAccountSelectEnding,
+      ) => void = () => undefined;
+      const pendingEndings =
+        this.confirmAccountSelectPendingEndingMap.get(confirmRequestKey) ??
+        new Map<number, Promise<IConfirmAccountSelectEnding>>();
+      this.confirmAccountSelectPendingEndingMap.set(
+        confirmRequestKey,
+        pendingEndings,
+      );
+      pendingEndings.set(
+        confirmRequestId,
+        new Promise<IConfirmAccountSelectEnding>((resolve) => {
+          settleConfirmEnding = resolve;
+        }),
+      );
       try {
         let wallet: IDBWallet | undefined;
         try {
@@ -3470,21 +3532,24 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
             transitionId,
           });
         }
+        confirmEnding = 'confirmed';
         return true;
       } catch (error) {
-        // A newer selection voided this write and is still running, so it
-        // owns the outcome: resolve false like every other superseded path
-        // instead of making the caller report an error for a pick the newer
-        // request is about to save (OK-69471). Both conditions are required.
-        // A missing id only means a later request ended, possibly rejected
-        // during validation without taking the selection over, and any other
-        // error is a real failure of the selection that is still in memory.
-        const latestRequestId =
-          this.confirmAccountSelectLatestRequestIdMap.get(confirmRequestKey);
+        // A newer selection voided this write. When that selection, or one
+        // after it, settles the outcome on its own, resolve false like every
+        // other superseded path instead of making the caller report an error
+        // for a pick the newer request saved (OK-69471). Both conditions are
+        // required. A newer request that is merely pending proves nothing: the
+        // one that voided this write can itself be superseded before it
+        // commits, and the last one can fail validation without taking the
+        // selection over, so wait for how they end. Any other error is a real
+        // failure of the selection that is still in memory.
         const supersededByNewerRequest =
-          latestRequestId !== undefined &&
-          latestRequestId !== confirmRequestId &&
-          isStaleSelectionIntentError(error);
+          isStaleSelectionIntentError(error) &&
+          (await this.hasNewerConfirmAccountSelectSettled({
+            confirmRequestId,
+            confirmRequestKey,
+          }));
         if (perfEnabled) {
           defaultLogger.accountSelector.perf.trace('accountSelectResult', {
             accountKind: indexedAccount ? 'indexed' : 'others',
@@ -3521,6 +3586,7 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
           sceneName: requestContextData?.sceneName,
           walletKind: describeWalletKind(walletId),
         });
+        confirmEnding = 'rejected';
         throw error;
       } finally {
         if (
@@ -3529,6 +3595,17 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
         ) {
           this.confirmAccountSelectLatestRequestIdMap.delete(confirmRequestKey);
         }
+        // Leave the map before settling, so a waiting request never reads an
+        // ending twice.
+        pendingEndings.delete(confirmRequestId);
+        if (
+          !pendingEndings.size &&
+          this.confirmAccountSelectPendingEndingMap.get(confirmRequestKey) ===
+            pendingEndings
+        ) {
+          this.confirmAccountSelectPendingEndingMap.delete(confirmRequestKey);
+        }
+        settleConfirmEnding(confirmEnding);
       }
     },
   );
