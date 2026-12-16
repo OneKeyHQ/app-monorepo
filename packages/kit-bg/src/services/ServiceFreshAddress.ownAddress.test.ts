@@ -42,6 +42,7 @@ jest.mock('../states/jotai/atoms', () => ({
 
 jest.mock('../dbs/local/localDb', () => ({ __esModule: true, default: {} }));
 
+let mockEncoding = EAddressEncodings.P2WPKH;
 const mockDeriveAddressesByPaths = jest.fn<
   Promise<Record<string, string>>,
   [{ paths: string[] }]
@@ -49,7 +50,7 @@ const mockDeriveAddressesByPaths = jest.fn<
 jest.mock('../vaults/factory', () => ({
   vaultFactory: {
     getVault: jest.fn(async () => ({
-      validateAddress: async () => ({ encoding: EAddressEncodings.P2WPKH }),
+      validateAddress: async () => ({ encoding: mockEncoding }),
       deriveAddressesByPaths: (params: { paths: string[] }) =>
         mockDeriveAddressesByPaths(params),
     })),
@@ -63,6 +64,7 @@ const CHANGE_PATH = "m/84'/0'/0'/1/3";
 const LISTED_PATH = "m/84'/0'/0'/0/5";
 const CLAIMED_PATH = "m/84'/0'/0'/0/100";
 const CUSTOM_PATH = "m/84'/0'/0'/0/7";
+const TAPROOT_CLAIMED_PATH = "m/86'/0'/0'/0/100";
 
 // What the account's own xpub gives at each path.
 const DERIVED: Record<string, string> = {
@@ -71,7 +73,17 @@ const DERIVED: Record<string, string> = {
   [LISTED_PATH]: 'bc1q-receive-5',
   [CLAIMED_PATH]: 'bc1q-claimed-100',
   [CUSTOM_PATH]: 'bc1q-receive-7',
+  [TAPROOT_CLAIMED_PATH]: 'bc1p-claimed-100',
 };
+
+// A Taproot account from an app older than v4.0.0 keeps xpub alone, so it has no fresh lists (Copilot review on #15268).
+const TAPROOT_ACCOUNT_WITHOUT_XPUB_SEGWIT = {
+  id: "hd-1--m/86'/0'/0'",
+  path: "m/86'/0'/0'",
+  address: 'bc1p-receive-0',
+  xpub: 'xpub-account',
+  findAddresses: { '0/100': 'bc1p-claimed-100' },
+} as unknown as IDBUtxoAccount;
 
 function freshAddress(
   values: Pick<IBtcFreshAddress, 'name' | 'path'> & Partial<IBtcFreshAddress>,
@@ -84,21 +96,26 @@ function freshAddress(
   };
 }
 
-function createService() {
-  const dbAccount = {
-    id: ACCOUNT_ID,
-    path: "m/84'/0'/0'",
-    address: 'bc1q-receive-0',
-    xpub: 'zpub-account',
-    addresses: { '0/0': 'bc1q-receive-0' },
-    // A path kept with the wrong address never counts.
-    customAddresses: { '0/7': 'bc1q-not-derived' },
-    // Claimed off-gap addresses live on the account, not in the fresh lists (Copilot review on #15268).
-    findAddresses: { '0/100': 'bc1q-claimed-100' },
-  } as unknown as IDBUtxoAccount;
+function createService(account?: IDBUtxoAccount) {
+  const dbAccount =
+    account ??
+    ({
+      id: ACCOUNT_ID,
+      path: "m/84'/0'/0'",
+      address: 'bc1q-receive-0',
+      xpub: 'zpub-account',
+      addresses: { '0/0': 'bc1q-receive-0' },
+      // A path kept with the wrong address never counts.
+      customAddresses: { '0/7': 'bc1q-not-derived' },
+      // Claimed off-gap addresses live on the account, not in the fresh lists (Copilot review on #15268).
+      findAddresses: { '0/100': 'bc1q-claimed-100' },
+    } as unknown as IDBUtxoAccount);
   return new ServiceFreshAddress({
     backgroundApi: {
-      serviceAccount: { getDBAccount: jest.fn(async () => dbAccount) },
+      serviceAccount: {
+        getDBAccount: jest.fn(async () => dbAccount),
+        getDBAccountSafe: jest.fn(async () => dbAccount),
+      },
       simpleDb: {
         btcFreshAddress: {
           getBTCFreshAddresses: jest.fn(async () => ({
@@ -127,8 +144,8 @@ function createService() {
   } as any);
 }
 
-const isAccountAddress = (address: string) =>
-  createService().isBtcAccountAddress({
+const isAccountAddress = (address: string, account?: IDBUtxoAccount) =>
+  createService(account).isBtcAccountAddress({
     accountId: ACCOUNT_ID,
     networkId: NETWORK_ID,
     address,
@@ -137,6 +154,7 @@ const isAccountAddress = (address: string) =>
 describe('ServiceFreshAddress.isBtcAccountAddress', () => {
   beforeEach(() => {
     mockIsBtcNetwork = true;
+    mockEncoding = EAddressEncodings.P2WPKH;
     mockDeriveAddressesByPaths
       .mockReset()
       .mockImplementation(async ({ paths }) =>
@@ -167,6 +185,19 @@ describe('ServiceFreshAddress.isBtcAccountAddress', () => {
     expect(mockDeriveAddressesByPaths.mock.calls.map(([p]) => p.paths)).toEqual(
       [[CLAIMED_PATH]],
     );
+  });
+
+  it('accepts a claimed address on a Taproot account that keeps xpub alone', async () => {
+    mockEncoding = EAddressEncodings.P2TR;
+    await expect(
+      isAccountAddress('bc1p-claimed-100', TAPROOT_ACCOUNT_WITHOUT_XPUB_SEGWIT),
+    ).resolves.toBe(true);
+    await expect(
+      isAccountAddress(
+        'bc1p-someone-else',
+        TAPROOT_ACCOUNT_WITHOUT_XPUB_SEGWIT,
+      ),
+    ).resolves.toBe(false);
   });
 
   it('rejects an address the wallet does not keep, without deriving', async () => {

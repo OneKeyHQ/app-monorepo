@@ -1998,25 +1998,32 @@ function HistoryDetails() {
     '|',
   );
   const { result: ownUtxoAddressChecked, run: recheckOwnUtxoAddress } =
-    usePromiseResult(async () => {
-      if (!ownUtxoAddressRead) return undefined;
-      if (ownUtxoAddressRead === walletAccountAddress) {
-        return ownUtxoAddressKey;
-      }
-      const owned =
-        await backgroundApiProxy.serviceFreshAddress.isBtcAccountAddress({
-          accountId,
-          networkId,
-          address: ownUtxoAddressRead,
-        });
-      return owned ? ownUtxoAddressKey : undefined;
-    }, [
-      ownUtxoAddressRead,
-      ownUtxoAddressKey,
-      walletAccountAddress,
-      accountId,
-      networkId,
-    ]);
+    usePromiseResult(
+      async () => {
+        if (!ownUtxoAddressRead) return undefined;
+        if (ownUtxoAddressRead === walletAccountAddress) {
+          return ownUtxoAddressKey;
+        }
+        // A check that fails says no.
+        const owned = await backgroundApiProxy.serviceFreshAddress
+          .isBtcAccountAddress({
+            accountId,
+            networkId,
+            address: ownUtxoAddressRead,
+          })
+          .catch(() => false);
+        return owned ? ownUtxoAddressKey : undefined;
+      },
+      [
+        ownUtxoAddressRead,
+        ownUtxoAddressKey,
+        walletAccountAddress,
+        accountId,
+        networkId,
+      ],
+      // A sync that lands while the page is hidden or the wallet is locked is checked when the page comes back.
+      { revalidateOnFocus: true },
+    );
   // An address the wallet hadn't synced yet when the page opened is checked again once it has.
   useEffect(() => {
     const recheck = () => {

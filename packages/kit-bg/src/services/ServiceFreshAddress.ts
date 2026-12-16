@@ -766,14 +766,22 @@ class ServiceFreshAddress extends ServiceBase {
     networkId: string;
     address: string;
   }): Promise<boolean> {
-    if (!address) return false;
+    if (!address || !networkUtils.isBTCNetwork(networkId)) return false;
+    const dbAccount = (await this.backgroundApi.serviceAccount.getDBAccountSafe(
+      {
+        accountId,
+      },
+    )) as IDBUtxoAccount | undefined;
+    if (!dbAccount) return false;
+    if (address === dbAccount.address) return true;
+    // The fresh lists are cached under the xpub of the account's address type, which Taproot accounts from older apps
+    // lack. Those have no lists, and the paths kept on the account still count.
     const context = await this.resolveBtcAddressContext({
       accountId,
       networkId,
+      dbAccount,
     });
-    if (!context) return false;
-    const { dbAccount, freshAddresses } = context;
-    if (address === dbAccount.address) return true;
+    const freshAddresses = context?.freshAddresses;
     const paths = [
       ...[
         dbAccount.addresses,

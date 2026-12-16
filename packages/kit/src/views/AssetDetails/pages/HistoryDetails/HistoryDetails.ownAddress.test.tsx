@@ -29,6 +29,9 @@ let mockRouteAccountAddress: string | undefined;
 let mockRouteAccountId = 'hd-1--btc';
 // What useAccountData holds: it keeps the previous account until the new one is read.
 let mockHeldAccount = { id: 'hd-1--btc', address: mockWalletAddress };
+// What the ownership read was given and what it threw; usePromiseResult rethrows a failed read.
+let mockOwnershipOptions: Record<string, unknown> | undefined;
+const mockOwnershipErrors: unknown[] = [];
 const mockIsBtcAccountAddress = jest.fn<
   Promise<boolean>,
   [{ accountId: string; networkId: string; address: string }]
@@ -84,6 +87,8 @@ beforeEach(() => {
   mockRouteAccountId = 'hd-1--btc';
   mockHeldAccount = { id: 'hd-1--btc', address: mockWalletAddress };
   mockIsBtcAccountAddress.mockReset();
+  mockOwnershipOptions = undefined;
+  mockOwnershipErrors.length = 0;
 });
 
 jest.mock('react-intl', () => ({
@@ -201,11 +206,20 @@ jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => {
   const { useCallback, useEffect, useState } =
     jest.requireActual<typeof import('react')>('react');
   return {
-    usePromiseResult: (request: () => Promise<unknown>, deps: unknown[]) => {
+    usePromiseResult: (
+      request: () => Promise<unknown>,
+      deps: unknown[],
+      options?: Record<string, unknown>,
+    ) => {
       const isOwnershipCheck = deps.length === 5;
+      if (isOwnershipCheck) mockOwnershipOptions = options;
       const [result, setResult] = useState<unknown>();
       const run = useCallback(async () => {
-        setResult(await request());
+        try {
+          setResult(await request());
+        } catch (error) {
+          mockOwnershipErrors.push(error);
+        }
         // eslint-disable-next-line react-hooks/exhaustive-deps
       }, [JSON.stringify(deps)]);
       useEffect(() => {
@@ -301,6 +315,15 @@ it('shows the address the transaction used once the wallet vouches for it', asyn
   );
 });
 
+// Copilot review on #15268: a check that fails says no, and does not surface as an unhandled rejection.
+it('names the account alone when the check fails', async () => {
+  mockIsBtcAccountAddress.mockRejectedValue(new Error('account lookup failed'));
+  render(<HistoryDetails />);
+  await act(async () => {});
+  expect(usedAddressOnRow()).toBe('null');
+  expect(mockOwnershipErrors).toEqual([]);
+});
+
 it('checks an address the page was opened with like any other', async () => {
   mockRouteAccountAddress = USED_ADDRESS;
   mockIsBtcAccountAddress.mockResolvedValue(false);
@@ -330,6 +353,16 @@ it('does not trust account data still held for another account', async () => {
   render(<HistoryDetails />);
   await act(async () => {});
   expect(usedAddressOnRow()).toBe('null');
+});
+
+// Copilot review on #15268: a check asked for while the page is hidden or locked does not run then
+// (usePromiseResult skips it), so the page asks for one when it comes back.
+it('checks again when the page comes back', () => {
+  mockIsBtcAccountAddress.mockImplementation(() => new Promise(() => {}));
+  render(<HistoryDetails />);
+  expect(mockOwnershipOptions).toEqual(
+    expect.objectContaining({ revalidateOnFocus: true }),
+  );
 });
 
 it('checks again once the fresh addresses sync', async () => {
