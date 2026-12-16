@@ -16,8 +16,6 @@ let mockBannerLoading = true;
 let mockCategoryLoading = false;
 let mockSelectedSpotCategory: string | undefined;
 let mockSpotCategories: IMarketSpotCategory[];
-let mockSplitViewType: 'main' | 'sub' | undefined;
-let mockIsSplitView = false;
 let mockIsNative = true;
 let mockIsFocused = true;
 let mockRootRoutersLength = 1;
@@ -51,10 +49,6 @@ jest.mock('@onekeyhq/components', () => {
     jest.requireActual<typeof import('react-freeze')>('react-freeze');
   const Wrapper = ({ children }: PropsWithChildren) => <div>{children}</div>;
   return {
-    ESplitViewType: {
-      MAIN: 'main',
-      SUB: 'sub',
-    },
     Icon: ({ name }: { name: string }) => <span data-testid={`icon-${name}`} />,
     Page: Object.assign(Wrapper, {
       Header: () => null,
@@ -64,8 +58,6 @@ jest.mock('@onekeyhq/components', () => {
     XStack: Wrapper,
     isLiquidGlassAvailable: () => true,
     isNativeTablet: () => false,
-    useIsSplitView: () => mockIsSplitView,
-    useSplitViewType: () => mockSplitViewType,
     useSafeAreaInsets: () => ({ top: 44 }),
     useMedia: () => ({ md: false }),
     YStack: React.forwardRef<
@@ -219,8 +211,6 @@ beforeEach(() => {
   mockIsFocused = true;
   mockRootRoutersLength = 1;
   mockRouteName = ETabMarketRoutes.TabMarket;
-  mockIsSplitView = false;
-  mockSplitViewType = undefined;
   mockWindowControlsOffset = 0;
 });
 
@@ -386,51 +376,4 @@ it('keeps the native search row pinned beside the window controls', () => {
   expect(header?.getAttribute('data-padding-top')).toBe('44');
   expect(header?.getAttribute('data-position')).toBeNull();
   expect(mockLayoutProps?.searchHeader).toBeUndefined();
-});
-
-it('controls tablet split-view panes across landscape entry, detail back return, and portrait/landscape rotation', () => {
-  mockBannerLoading = false;
-  mockCategoryLoading = false;
-
-  // 1. Landscape entry on MAIN pane: renders interactive search bar and market list
-  mockIsSplitView = true;
-  mockSplitViewType = 'main';
-  const mainScreen = render(<MarketHomeV2 />);
-  expect(mainScreen.getByTestId('market-search-input')).toBeTruthy();
-  expect(mainScreen.getByTestId('pager')).toBeTruthy();
-  expect(mainScreen.queryByTestId('icon-OnekeyLogoMonoIllus')).toBeNull();
-  mainScreen.unmount();
-
-  // 2. Landscape entry or detail back-return on SUB pane: renders placeholder instead of duplicate list
-  mockIsSplitView = true;
-  mockSplitViewType = 'sub';
-  const subScreen = render(<MarketHomeV2 />);
-  expect(subScreen.getByTestId('icon-OnekeyLogoMonoIllus')).toBeTruthy();
-  expect(subScreen.queryByTestId('market-search-input')).toBeNull();
-  expect(subScreen.queryByTestId('pager')).toBeNull();
-
-  // 3. Rotate to portrait on SUB pane: placeholder is replaced by full Market home
-  mockIsSplitView = false;
-  subScreen.rerender(<MarketHomeV2 />);
-  expect(subScreen.queryByTestId('icon-OnekeyLogoMonoIllus')).toBeNull();
-  expect(subScreen.getByTestId('market-search-input')).toBeTruthy();
-  expect(subScreen.getByTestId('pager')).toBeTruthy();
-
-  // 4. Rotate back to landscape on SUB pane: returns to placeholder
-  mockIsSplitView = true;
-  subScreen.rerender(<MarketHomeV2 />);
-  expect(subScreen.getByTestId('icon-OnekeyLogoMonoIllus')).toBeTruthy();
-  expect(subScreen.queryByTestId('market-search-input')).toBeNull();
-  expect(subScreen.queryByTestId('pager')).toBeNull();
-  subScreen.unmount();
-
-  // 5. Portrait on MAIN pane: returns null so only SUB renders Market home
-  mockIsSplitView = false;
-  mockSplitViewType = 'main';
-  const portraitMainScreen = render(<MarketHomeV2 />);
-  expect(portraitMainScreen.queryByTestId('market-search-input')).toBeNull();
-  expect(portraitMainScreen.queryByTestId('pager')).toBeNull();
-  expect(
-    portraitMainScreen.queryByTestId('icon-OnekeyLogoMonoIllus'),
-  ).toBeNull();
 });

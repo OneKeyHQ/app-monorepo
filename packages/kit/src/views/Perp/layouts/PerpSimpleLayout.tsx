@@ -17,7 +17,7 @@ import {
   XStack,
   YStack,
   getIsInPageTwoColumn,
-  useIsSplitMainActive,
+  useInPagePane,
   useTheme,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
@@ -233,7 +233,7 @@ function PerpSimpleLayoutContent() {
     await settingsValuePersistAtom.set({ hideValue: !settings.hideValue });
   }, []);
   const navigation = useAppNavigation();
-  const splitMain = useIsSplitMainActive();
+  const isBesideDetail = useInPagePane() === 'primary';
   const { showAccountSelector } = useAccountSelectorTrigger({
     num: 0,
     showConnectWalletModalInDappMode: true,
@@ -439,8 +439,6 @@ function PerpSimpleLayoutContent() {
         const params = { coin, initialPortfolioTab };
         if (getIsInPageTwoColumn()) {
           openPerpPairBesideList(params);
-        } else if (splitMain) {
-          navigation.push(EModalPerpRoutes.MobilePerpSimpleMarket, params);
         } else {
           navigation.pushModal(EModalRoutes.PerpModal, {
             screen: EModalPerpRoutes.MobilePerpSimpleMarket,
@@ -451,7 +449,7 @@ function PerpSimpleLayoutContent() {
         errorToastUtils.toastIfError(error);
       }
     },
-    [isFocused, navigation, splitMain],
+    [isFocused, navigation],
   );
   const isBalancePending =
     isAccountSelectionPending || (hasAccount && value?.isLoading !== false);
@@ -507,7 +505,7 @@ function PerpSimpleLayoutContent() {
   // frame. Don't build every native category behind it. Once shown, keep the
   // lists mounted to preserve their scroll positions across later visits.
   const [hasShownHome, setHasShownHome] = useState(
-    !platformEnv.isNative || isHomeFocused || splitMain,
+    !platformEnv.isNative || isHomeFocused || isBesideDetail,
   );
   useEffect(() => {
     if (hasShownHome || !isHomeFocused) return;
@@ -516,7 +514,7 @@ function PerpSimpleLayoutContent() {
     });
     return () => cancelAnimationFrame(frame);
   }, [hasShownHome, isFocused, isHomeFocused]);
-  if (!hasShownHome && !splitMain) {
+  if (!hasShownHome && !isBesideDetail) {
     return (
       <YStack
         testID="perps-simple-home-loading"

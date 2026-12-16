@@ -2,7 +2,6 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
 import { Suspense, lazy, useCallback, useEffect, useRef } from 'react';
 
-import { CommonActions, StackActions } from '@react-navigation/native';
 import { debounce, isEqual, noop } from 'lodash';
 import pRetry from 'p-retry';
 import { useIntl } from 'react-intl';
@@ -16,7 +15,6 @@ import {
   getFormInstances,
   rootNavigationRef,
   useShortcuts,
-  useSplitSubView,
   willTabFocusTransition,
 } from '@onekeyhq/components';
 import { getLastBrowserRoute } from '@onekeyhq/components/src/layouts/Navigation/Tab/TabBar/lastBrowserRoute';
@@ -77,7 +75,6 @@ import {
   EOnboardingV2Routes,
   ETabDeveloperRoutes,
   ETabEarnRoutes,
-  ETabMarketRoutes,
   ETabRoutes,
 } from '@onekeyhq/shared/src/routes';
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -708,83 +705,6 @@ export const useRemindDevelopmentBuildExtension =
       }
     : noop;
 
-export const useTabletDetailView = () => {
-  const isTabletDetailView = useSplitSubView();
-  const appNavigation = useAppNavigation();
-  useEffect(() => {
-    if (isTabletDetailView) {
-      const onSwitchTabBar = (event: { route: ETabRoutes }) => {
-        appNavigation.switchTab(event.route);
-      };
-      const onPushPageInTabletDetailView = (event: any) => {
-        setTimeout(() => {
-          appNavigation.push(...event);
-        }, 10);
-      };
-      const onPushModalPageInTabletDetailView = (event: {
-        route: EModalRoutes;
-        params: any;
-      }) => {
-        setTimeout(() => {
-          appNavigation.pushModal(event.route, event.params);
-        }, 10);
-      };
-      const onCleanTokenDetailInTabletDetailView = () => {
-        // A tab switch can still be settling on the previous stack. Even POP(0)
-        // can commit that stack again and undo the pending switch to Market.
-        const root = rootNavigationRef.current?.getRootState();
-        const main = root?.routes[root.index];
-        if (main?.name !== ERootRoutes.Main) return;
-        const tabs = main.state;
-        const tab = tabs?.routes[tabs.index ?? 0];
-        if (tab?.name !== ETabRoutes.Market) return;
-        const stack = tab.state;
-        if (stack?.stale !== false) return;
-
-        const routes = stack.routes.filter(
-          (route) =>
-            route.name !== ETabMarketRoutes.MarketDetailV2 &&
-            route.name !== ETabMarketRoutes.MarketNativeDetail,
-        );
-        if (routes.length === stack.routes.length) return;
-
-        const action = routes.length
-          ? CommonActions.reset({ ...stack, routes, index: routes.length - 1 })
-          : StackActions.pop(stack.routes.length);
-        appNavigation.dispatch({ ...action, target: stack.key });
-      };
-      appEventBus.on(EAppEventBusNames.SwitchTabBar, onSwitchTabBar);
-      appEventBus.on(
-        EAppEventBusNames.PushPageInTabletDetailView,
-        onPushPageInTabletDetailView,
-      );
-      appEventBus.on(
-        EAppEventBusNames.PushModalPageInTabletDetailView,
-        onPushModalPageInTabletDetailView,
-      );
-      appEventBus.on(
-        EAppEventBusNames.CleanTokenDetailInTabletDetailView,
-        onCleanTokenDetailInTabletDetailView,
-      );
-      return () => {
-        appEventBus.off(EAppEventBusNames.SwitchTabBar, onSwitchTabBar);
-        appEventBus.off(
-          EAppEventBusNames.PushPageInTabletDetailView,
-          onPushPageInTabletDetailView,
-        );
-        appEventBus.off(
-          EAppEventBusNames.PushModalPageInTabletDetailView,
-          onPushModalPageInTabletDetailView,
-        );
-        appEventBus.off(
-          EAppEventBusNames.CleanTokenDetailInTabletDetailView,
-          onCleanTokenDetailInTabletDetailView,
-        );
-      };
-    }
-  }, [appNavigation, isTabletDetailView]);
-};
-
 function TrayDataProviderInner() {
   useTrayDataProvider();
   return null;
@@ -1098,7 +1018,6 @@ export function Bootstrap() {
     };
   }, []);
   useRemindDevelopmentBuildExtension();
-  useTabletDetailView();
   return (
     <>
       {/* Mount-once container for app-update side effects (first-launch

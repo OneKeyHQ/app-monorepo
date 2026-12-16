@@ -5,31 +5,22 @@ import type { PropsWithChildren } from 'react';
 
 import { act, renderHook } from '@testing-library/react';
 
-import { EModalRoutes } from '@onekeyhq/shared/src/routes';
 import {
   EMarketBannerType,
   type IMarketBannerItem,
 } from '@onekeyhq/shared/types/marketV2';
 
 import { MarketSideListContext } from '../../../MarketTabLayout/MarketTwoColumnContext';
-import { EModalMarketRoutes } from '../../../router/types';
 
 import { useToMarketBannerDetail } from './useToMarketBannerDetail';
 
 const mockNavigationPush = jest.fn();
-const mockNavigationPushModal = jest.fn();
 const mockDexBannerEnter = jest.fn();
-let mockIsTabletMainView = false;
-
-jest.mock('@onekeyhq/components', () => ({
-  useSplitMainView: () => mockIsTabletMainView,
-}));
 
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
   __esModule: true,
   default: () => ({
     push: mockNavigationPush,
-    pushModal: mockNavigationPushModal,
   }),
 }));
 
@@ -63,10 +54,9 @@ function makeBanner(): IMarketBannerItem {
 describe('useToMarketBannerDetail', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    mockIsTabletMainView = false;
   });
 
-  it('pushes the banner page in a single-pane navigator', () => {
+  it('pushes the banner page', () => {
     const banner = makeBanner();
     const { result } = renderHook(() => useToMarketBannerDetail());
 
@@ -85,7 +75,6 @@ describe('useToMarketBannerDetail', () => {
         type: banner.type,
       }),
     );
-    expect(mockNavigationPushModal).not.toHaveBeenCalled();
   });
 
   it('opens the banner page in the list column beside a detail', () => {
@@ -107,29 +96,6 @@ describe('useToMarketBannerDetail', () => {
 
     expect(openListPage).toHaveBeenCalledWith(
       expect.objectContaining({ tokenListId: banner.tokenListId }),
-    );
-    expect(mockNavigationPush).not.toHaveBeenCalled();
-  });
-
-  it('uses the registered Market modal stack from the split main pane', () => {
-    mockIsTabletMainView = true;
-    const banner = makeBanner();
-    const { result } = renderHook(() => useToMarketBannerDetail());
-
-    act(() => {
-      result.current(banner);
-    });
-
-    expect(mockNavigationPushModal).toHaveBeenCalledWith(
-      EModalRoutes.MarketModal,
-      {
-        screen: EModalMarketRoutes.MarketBannerDetail,
-        params: expect.objectContaining({
-          tokenListId: banner.tokenListId,
-          title: banner.title,
-          type: banner.type,
-        }),
-      },
     );
     expect(mockNavigationPush).not.toHaveBeenCalled();
   });

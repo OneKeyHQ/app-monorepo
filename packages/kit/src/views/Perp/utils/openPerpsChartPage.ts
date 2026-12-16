@@ -63,16 +63,11 @@ async function setActiveInstrument({ mode, coin }: ITradeInstrument) {
   }
 }
 
-/** Brings up the chart page of an instrument, wherever the user is in the app. */
-export async function openPerpsChartPage({
-  coin,
-  getIsSplitDetailActive,
-}: {
-  /** Hyperliquid coin id, e.g. `BTC`, `xyz:NVDA` or `@107`. */
-  coin: string;
-  /** Whether the split view shows the chart beside the trade page. */
-  getIsSplitDetailActive: () => boolean;
-}) {
+/**
+ * Brings up the chart page of an instrument, wherever the user is in the app.
+ * The coin is a Hyperliquid id, e.g. `BTC`, `xyz:NVDA` or `@107`.
+ */
+export async function openPerpsChartPage(coin: string) {
   await whenAppUnlocked();
   const instrument: ITradeInstrument = {
     mode: isSpotInstrument(coin) ? 'spot' : 'perp',
@@ -88,7 +83,6 @@ export async function openPerpsChartPage({
     appEventBus.emit(EAppEventBusNames.PerpSwitchActiveInstrument, instrument);
   }
   await timerUtils.wait(TAB_SWITCH_SETTLE_MS);
-  if (getIsSplitDetailActive()) return;
   if (getIsInPageTwoColumn()) {
     // A tablet in landscape. The professional mode already shows the chart
     // beside the form. The simple mode shows a pair, which is never a spot one:

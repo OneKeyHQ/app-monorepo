@@ -889,22 +889,16 @@ export function runAfterNextFrame(callback: () => void) {
 }
 
 export function resolveMarketDetailBackAction({
-  isTabletDetailView,
   isNative,
   from,
   routes,
   index,
 }: {
-  isTabletDetailView: boolean;
   isNative: boolean;
   from?: EEnterWay;
   routes?: Array<{ name?: string }>;
   index?: number;
 }): IMarketDetailBackAction {
-  if (isTabletDetailView) {
-    return { type: 'pop' };
-  }
-
   const fromAction = resolveEntryBackAction({ isNative, from, routes });
   if (fromAction) {
     return fromAction;

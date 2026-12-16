@@ -10,7 +10,7 @@ import type { IMobilePerpMarketPageProps } from './MobilePerpMarketRoute';
 const mockPop = jest.fn();
 const mockPlatformEnv = { isNativeIOS26Plus: true, isNativeIOSPad: false };
 let mockWindow = { width: 402, height: 874 };
-let mockIsSplitDetailActive = false;
+let mockPane: 'secondary' | undefined;
 type IDetailModule = { default: ComponentType<IMobilePerpMarketPageProps> };
 let resolveDetail: (module: IDetailModule) => void;
 const mockPendingDetail = new Promise<IDetailModule>((resolve) => {
@@ -58,7 +58,7 @@ jest.mock('@onekeyhq/components', () => {
     ),
     useIsDesktopModeUIInTabPages: () => false,
     useIsOverlayPage: () => false,
-    useIsSplitDetailActive: () => mockIsSplitDetailActive,
+    useInPagePane: () => mockPane,
     useMedia: () => ({ md: mockWindow.width < 768 }),
     useSafeAreaInsets: () => ({ top: 62 }),
   };
@@ -100,7 +100,7 @@ it('slides with its own header on iPad, in both orientations', async () => {
 
 it('has no back button as the column beside the iPad form', async () => {
   mockPlatformEnv.isNativeIOSPad = true;
-  mockIsSplitDetailActive = true;
+  mockPane = 'secondary';
   render(<MobilePerpMarketRoute />);
   expect((await screen.findByTestId('header')).textContent).toBe('native');
   expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
@@ -108,7 +108,7 @@ it('has no back button as the column beside the iPad form', async () => {
 
 it('keeps the portrait header of a phone under a sideways chart', async () => {
   mockPlatformEnv.isNativeIOSPad = false;
-  mockIsSplitDetailActive = false;
+  mockPane = undefined;
   mockWindow = { width: 402, height: 874 };
   const { rerender } = render(<MobilePerpMarketRoute />);
   mockWindow = { width: 874, height: 402 };

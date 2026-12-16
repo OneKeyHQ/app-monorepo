@@ -93,11 +93,8 @@ const chartPage = [
   },
 ];
 
-async function open(coin: string, isSplitDetailActive = false) {
-  const opened = openPerpsChartPage({
-    coin,
-    getIsSplitDetailActive: () => isSplitDetailActive,
-  });
+async function open(coin: string) {
+  const opened = openPerpsChartPage(coin);
   mockUnlock?.();
   await opened;
 }
@@ -136,10 +133,7 @@ describe('openPerpsChartPage', () => {
   });
 
   it('waits for the user to unlock the app', async () => {
-    const opened = openPerpsChartPage({
-      coin: 'BTC',
-      getIsSplitDetailActive: () => false,
-    });
+    const opened = openPerpsChartPage('BTC');
     await Promise.resolve();
     expect(mockOrder).toEqual([]);
     mockUnlock?.();
@@ -182,15 +176,6 @@ describe('openPerpsChartPage', () => {
       EAppEventBusNames.PerpSwitchActiveInstrument,
       { mode: 'spot', coin: '@107' },
     );
-  });
-
-  it('pushes nothing where the chart is beside the trade page', async () => {
-    await open('BTC', true);
-    expect(mockOrder).toEqual([
-      'setInstrument',
-      'switchTab',
-      'switchInstrument',
-    ]);
   });
 
   it('pushes nothing on iPad landscape, where the Perps tab shows the chart beside the form', async () => {

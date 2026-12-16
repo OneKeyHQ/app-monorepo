@@ -9,8 +9,8 @@ import {
   Page,
   XStack,
   YStack,
+  useInPagePane,
   useIsOverlayPage,
-  useIsSplitDetailActive,
   useMedia,
   useSafeAreaInsets,
   useTabSceneWindow,
@@ -32,7 +32,7 @@ const LazyMarketDetail = LazyLoadPage(loadPerpsMobileMarketPage);
 export function MobilePerpMarketRoute() {
   const intl = useIntl();
   const navigation = useAppNavigation();
-  const isSplitDetailActive = useIsSplitDetailActive();
+  const isChartPane = useInPagePane() === 'secondary';
   const isOverlayPage = useIsOverlayPage();
   const isFocused = useIsFocused();
   const media = useMedia();
@@ -43,7 +43,7 @@ export function MobilePerpMarketRoute() {
     platformEnv.isNativeIOS26Plus &&
     !isTitleInLeftItem &&
     !isOverlayPage &&
-    !isSplitDetailActive;
+    !isChartPane;
   const headerGeometryRef = useRef<{
     width: number;
     top: number;

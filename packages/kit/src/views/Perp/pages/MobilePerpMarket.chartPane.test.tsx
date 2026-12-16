@@ -56,7 +56,6 @@ jest.mock('@onekeyhq/components', () => {
     XStack: Box,
     YStack: Box,
     useInPagePane: () => 'secondary',
-    useIsSplitDetailActive: () => true,
     usePageWidth: () => 1372,
     useSafeAreaInsets: () => ({ top: 0, bottom: 0 }),
   };

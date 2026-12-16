@@ -1679,7 +1679,6 @@ describe('marketDetailNavigation', () => {
   it('pops to the list when previous route is a leftover detail', () => {
     expect(
       resolveMarketDetailBackAction({
-        isTabletDetailView: false,
         isNative: true,
         routes: [
           { name: 'TabMarket' },
@@ -1694,7 +1693,6 @@ describe('marketDetailNavigation', () => {
   it('pops once when previous route is the market list', () => {
     expect(
       resolveMarketDetailBackAction({
-        isTabletDetailView: false,
         isNative: false,
         routes: [{ name: 'TabMarket' }, { name: 'MarketDetailV2' }],
         index: 1,
@@ -1705,7 +1703,6 @@ describe('marketDetailNavigation', () => {
   it('pops once from a banner-list token detail', () => {
     expect(
       resolveMarketDetailBackAction({
-        isTabletDetailView: false,
         isNative: false,
         from: EEnterWay.BannerList,
         routes: [
@@ -1721,7 +1718,6 @@ describe('marketDetailNavigation', () => {
   it('pops once when previous route is the banner list', () => {
     expect(
       resolveMarketDetailBackAction({
-        isTabletDetailView: false,
         isNative: true,
         routes: [
           { name: 'TabMarket' },
@@ -1736,7 +1732,6 @@ describe('marketDetailNavigation', () => {
   it('pops once from SwapPro market detail', () => {
     expect(
       resolveMarketDetailBackAction({
-        isTabletDetailView: false,
         isNative: true,
         from: EEnterWay.SwapPro,
         routes: [{ name: 'SwapProMarketDetail' }],
@@ -1748,7 +1743,6 @@ describe('marketDetailNavigation', () => {
   it('resets native empty history to TabMarket', () => {
     expect(
       resolveMarketDetailBackAction({
-        isTabletDetailView: false,
         isNative: true,
         routes: [{ name: 'MarketDetailV2' }],
         index: 0,
@@ -1764,7 +1758,6 @@ describe('marketDetailNavigation', () => {
   it('keeps search-entry native back switching to Market', () => {
     expect(
       resolveMarketDetailBackAction({
-        isTabletDetailView: false,
         isNative: true,
         from: EEnterWay.Search,
         routes: [{ name: 'TabMarket' }, { name: 'MarketDetailV2' }],
@@ -1776,7 +1769,6 @@ describe('marketDetailNavigation', () => {
   it('resets native search empty history onto the Market tab', () => {
     expect(
       resolveMarketDetailBackAction({
-        isTabletDetailView: false,
         isNative: true,
         from: EEnterWay.Search,
         routes: [{ name: 'MarketDetailV2' }],
@@ -1798,7 +1790,6 @@ describe('back from a stock detail opened by Swap view full data', () => {
     (isNative) => {
       expect(
         resolveMarketDetailBackAction({
-          isTabletDetailView: false,
           isNative,
           from: EEnterWay.SwapStock,
           routes: stockStack,
@@ -1811,7 +1802,6 @@ describe('back from a stock detail opened by Swap view full data', () => {
   it('resets a detail-only Market stack before returning to Swap', () => {
     expect(
       resolveMarketDetailBackAction({
-        isTabletDetailView: false,
         isNative: false,
         from: EEnterWay.SwapStock,
         routes: [{ name: 'MarketStockDetail' }],
@@ -1820,24 +1810,11 @@ describe('back from a stock detail opened by Swap view full data', () => {
     ).toEqual({ type: 'resetAndSwitchSwap' });
   });
 
-  it('keeps the tablet split view on its own pop', () => {
-    expect(
-      resolveMarketDetailBackAction({
-        isTabletDetailView: true,
-        isNative: true,
-        from: EEnterWay.SwapStock,
-        routes: stockStack,
-        index: 1,
-      }),
-    ).toEqual({ type: 'pop' });
-  });
-
   it.each([undefined, EEnterWay.HomeTab, EEnterWay.Others, EEnterWay.Link])(
     'leaves other entries (%p) on the Market list',
     (from) => {
       expect(
         resolveMarketDetailBackAction({
-          isTabletDetailView: false,
           isNative: false,
           from,
           routes: stockStack,

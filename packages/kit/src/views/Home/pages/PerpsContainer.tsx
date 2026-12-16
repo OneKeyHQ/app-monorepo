@@ -17,7 +17,6 @@ import {
   YStack,
   getIsInPageTwoColumn,
   rootNavigationRef,
-  useIsSplitMainActive,
   useMedia,
   useScrollContentTabBarOffset,
 } from '@onekeyhq/components';
@@ -210,11 +209,6 @@ let homePerpsNavigationInFlight = false;
 
 function useOpenPerpAsset() {
   const navigation = useAppNavigation();
-  const splitMain = useIsSplitMainActive();
-  const splitMainRef = useRef(splitMain);
-  useLayoutEffect(() => {
-    splitMainRef.current = splitMain;
-  }, [splitMain]);
   const { isFocused, addListener } = useNavigation();
   const ensureHomePerpsAccount = useEnsureHomePerpsAccount();
   const generation = useRef(0);
@@ -330,7 +324,7 @@ function useOpenPerpAsset() {
                 ? { initialPortfolioTab: 'positions' as const }
                 : {}),
             };
-            if (splitMainRef.current || getIsInPageTwoColumn()) {
+            if (getIsInPageTwoColumn()) {
               openPerpPairBesideList(params);
             } else {
               navigation.pushModal(EModalRoutes.PerpModal, {

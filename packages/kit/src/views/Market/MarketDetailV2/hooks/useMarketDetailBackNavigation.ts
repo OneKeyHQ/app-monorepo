@@ -6,7 +6,7 @@ import {
   useRoute,
 } from '@react-navigation/native';
 
-import { switchTab, useSplitSubView } from '@onekeyhq/components';
+import { switchTab } from '@onekeyhq/components';
 import { useInPageBackHandler } from '@onekeyhq/kit/src/components/InPageTwoColumn/useInPageBackHandler';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import useListenTabFocusState from '@onekeyhq/kit/src/hooks/useListenTabFocusState';
@@ -109,7 +109,6 @@ export function useMarketDetailBackNavigation() {
   const reactNavigation = useReactNavigation();
   const route = useRoute();
   const params = route.params as { from?: EEnterWay } | undefined;
-  const isTabletDetailView = useSplitSubView();
   const { closePage } = useMarketTwoColumn();
 
   const goBack = useCallback(() => {
@@ -119,7 +118,6 @@ export function useMarketDetailBackNavigation() {
         ? undefined
         : params?.from;
     const action = resolveMarketDetailBackAction({
-      isTabletDetailView,
       isNative: Boolean(platformEnv.isNative),
       from,
       routes: state?.routes,
@@ -164,7 +162,7 @@ export function useMarketDetailBackNavigation() {
         ],
       }),
     );
-  }, [params, route.key, reactNavigation, navigation, isTabletDetailView]);
+  }, [params, route.key, reactNavigation, navigation]);
 
   const handleBackPress = useCallback(() => {
     // Returning to Swap leaves the tab at once, so nothing slides here.

@@ -42,7 +42,6 @@ jest.mock('@react-navigation/native', () => ({
 }));
 jest.mock('@onekeyhq/components', () => ({
   switchTab: jest.fn(),
-  useSplitSubView: () => false,
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useListenTabFocusState', () => ({
   __esModule: true,

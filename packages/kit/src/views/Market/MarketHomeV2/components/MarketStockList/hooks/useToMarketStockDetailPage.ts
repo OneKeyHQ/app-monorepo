@@ -4,12 +4,10 @@ import { type RouteProp, useRoute } from '@react-navigation/native';
 
 import type { IPageNavigationProp } from '@onekeyhq/components';
 import {
-  ESplitViewType,
   rootNavigationRef,
   switchTabAsync,
   useIsModalPage,
   useMedia,
-  useSplitViewType,
 } from '@onekeyhq/components';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useTokenDetailActions } from '@onekeyhq/kit/src/states/jotai/contexts/marketV2';
@@ -23,10 +21,6 @@ import {
   prepareMarketDetailTabBarTransition,
   replaceFocusedMarketDetailRoute,
 } from '@onekeyhq/kit/src/views/Market/utils/marketDetailNavigation';
-import {
-  EAppEventBusNames,
-  appEventBus,
-} from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { EEnterWay } from '@onekeyhq/shared/src/logger/scopes/dex';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
@@ -135,7 +129,6 @@ export function useToMarketStockDetailPage(
       ? currentRoute.params.stockId
       : undefined;
   const tokenDetailActions = useTokenDetailActions();
-  const splitViewType = useSplitViewType();
   const isModalPage = useIsModalPage();
   const media = useMedia();
   const preloadLayout =
@@ -229,16 +222,6 @@ export function useToMarketStockDetailPage(
           networkId: stockPreview?.networkId ?? '',
           isNative: stockTokenParams?.isNative,
         });
-      }
-
-      if (
-        splitViewType !== ESplitViewType.UNKNOWN &&
-        !options?.replaceCurrentDetail
-      ) {
-        appEventBus.emit(
-          EAppEventBusNames.CleanTokenDetailInTabletDetailView,
-          undefined,
-        );
       }
 
       if (
@@ -385,7 +368,6 @@ export function useToMarketStockDetailPage(
       options?.from,
       options?.entryCategory,
       preloadLayout,
-      splitViewType,
       tokenDetailActions,
     ],
   );

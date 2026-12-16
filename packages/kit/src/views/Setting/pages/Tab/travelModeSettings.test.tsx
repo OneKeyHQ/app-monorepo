@@ -320,7 +320,6 @@ jest.mock('./CustomElement', () => {
         'MenuBarTrayListItem',
         'ResetAppListItem',
         'ResetPinListItem',
-        'SplitViewListItem',
         'ThemeListItem',
         'TravelModeListItem',
         'UseGasAccountByDefaultListItem',

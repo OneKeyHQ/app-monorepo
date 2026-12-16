@@ -31,14 +31,12 @@ import {
   useMedia,
   usePreventRemove,
   useSafeAreaInsets,
-  useSplitSubView,
   useTabSceneWindow,
 } from '@onekeyhq/components';
 import {
   getRootRoutersLength,
   useRouteIsFocused,
 } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
-import { useSetSplitViewDetailFullscreen } from '@onekeyhq/kit/src/provider/Container/TableSplitViewContainer';
 import {
   useTokenDetailActions,
   useTokenDetailPreviewAtom,
@@ -400,17 +398,12 @@ function MarketDetail({
   const handleInitialSectionShown = useCallback(() => {
     navigation.setParams({ initialSection: undefined });
   }, [navigation]);
-  // Back from Swap's "view full data" returns to Swap (not in the tablet
-  // split view, which keeps its own back behavior).
-  const isTabletDetailView = useSplitSubView();
+  // Back from Swap's "view full data" returns to Swap.
   useSwapStockBackTrip({
     navigation,
     params,
     routeKey: route.key,
-    isFromSwapStock:
-      !isTabletDetailView &&
-      'from' in params &&
-      params.from === EEnterWay.SwapStock,
+    isFromSwapStock: 'from' in params && params.from === EEnterWay.SwapStock,
     isChartFullscreen,
   });
   // Stock navigation carries a separate stock preview instead of the token
@@ -742,7 +735,6 @@ function MarketDetailV2Content({
       initialNetwork
     : undefined;
   const media = useMedia();
-  const setSplitViewDetailFullscreen = useSetSplitViewDetailFullscreen();
   const { setChartFullscreen: setTwoColumnChartFullscreen } =
     useMarketTwoColumn();
   const [isChartFullscreen, setIsChartFullscreen] = useState(false);
@@ -771,11 +763,10 @@ function MarketDetailV2Content({
   const handleChartFullscreenChange = useCallback(
     (isFullscreen: boolean) => {
       setIsChartFullscreen(isFullscreen);
-      setSplitViewDetailFullscreen(isFullscreen);
       // The list beside the detail steps aside too.
       setTwoColumnChartFullscreen(isFullscreen);
     },
-    [setSplitViewDetailFullscreen, setTwoColumnChartFullscreen],
+    [setTwoColumnChartFullscreen],
   );
   const handleChartSwitch = useCallback(() => {
     if (!isDesktopChartLayout) {
@@ -804,13 +795,6 @@ function MarketDetailV2Content({
   );
 
   usePreventRemove(effectiveIsChartFullscreen, handleFullscreenRemove);
-
-  useLayoutEffect(() => {
-    setSplitViewDetailFullscreen(effectiveIsChartFullscreen);
-    return () => {
-      setSplitViewDetailFullscreen(false);
-    };
-  }, [effectiveIsChartFullscreen, setSplitViewDetailFullscreen]);
 
   useEffect(() => {
     if (!supportsChartFullscreen && isChartFullscreen) {

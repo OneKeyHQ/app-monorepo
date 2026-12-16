@@ -53,7 +53,7 @@ jest.mock('../utils/simpleDisplay', () => {
 const loadingQuote = ETranslations.tray_loading_title;
 const pushModal = jest.fn();
 const push = jest.fn();
-const useIsSplitMainActive = jest.fn(() => false);
+const useInPagePane = jest.fn((): 'primary' | undefined => undefined);
 const getIsInPageTwoColumn = jest.fn(() => false);
 const navigateRoot = jest.fn();
 const navigation = { push, pushModal, isFocused: () => true };
@@ -228,7 +228,7 @@ const mocks = {
     useNavigation: () => navigation,
   },
   '@onekeyhq/components': {
-    useIsSplitMainActive,
+    useInPagePane,
     getIsInPageTwoColumn,
     rootNavigationRef: { current: { navigate: navigateRoot } },
     useDeferredPromise: jest.requireActual<
@@ -989,29 +989,8 @@ it('reuses unchanged markets after a refresh and still handles new quotes', () =
   }
 });
 
-it('opens successive contracts in the split detail stack without a modal', () => {
-  useIsSplitMainActive.mockReturnValue(true);
-  mockMarketList(['MEME', 'SOL']);
-  pushModal.mockClear();
-  push.mockClear();
-  try {
-    const view = render(<PerpSimpleLayout />);
-    for (const coin of ['MEME', 'SOL']) {
-      fireEvent.click(view.getByTestId(`perps-simple-market-${coin}`));
-      expect(push).toHaveBeenLastCalledWith(
-        EModalPerpRoutes.MobilePerpSimpleMarket,
-        expect.objectContaining({ coin }),
-      );
-    }
-    expect(pushModal).not.toHaveBeenCalled();
-  } finally {
-    useIsSplitMainActive.mockReturnValue(false);
-    usePromiseResult.mockReset().mockReturnValue({ run: refresh });
-  }
-});
-
 it('opens a contract beside the list on iPad landscape', () => {
-  useIsSplitMainActive.mockReturnValue(true);
+  useInPagePane.mockReturnValue('primary');
   getIsInPageTwoColumn.mockReturnValue(true);
   mockMarketList(['SOL']);
   pushModal.mockClear();
@@ -1032,7 +1011,7 @@ it('opens a contract beside the list on iPad landscape', () => {
     expect(push).not.toHaveBeenCalled();
     expect(pushModal).not.toHaveBeenCalled();
   } finally {
-    useIsSplitMainActive.mockReturnValue(false);
+    useInPagePane.mockReturnValue(undefined);
     getIsInPageTwoColumn.mockReturnValue(false);
     usePromiseResult.mockReset().mockReturnValue({ run: refresh });
   }

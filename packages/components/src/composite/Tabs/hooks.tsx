@@ -10,12 +10,9 @@ import { useMedia } from '@onekeyhq/components/src/hooks/useStyle';
 import {
   isDualScreenDevice,
   useDualScreenWidth,
-  useIsSplitViewLayoutDisabled,
 } from '@onekeyhq/shared/src/modules/DualScreenInfo';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
-import { isNativeTablet } from '../../hooks/useIsTablet';
-import { useIsSplitView } from '../../hooks/useOrientation';
 import { useTabSceneWindow } from '../../hooks/useTabSceneWindow';
 import { useIsIpadModalPage } from '../../layouts/Page/hooks';
 import { useIPadModalPageWidth } from '../../layouts/Page/iPadModalPageContext';
@@ -88,21 +85,12 @@ const useNativeTabContainerWidth = isDualScreenDevice()
       return dualScreenWidth;
     }
   : () => {
-      const isTablet = isNativeTablet();
-      const isLandscape = useIsSplitView();
-      const isSplitViewLayoutDisabled = useIsSplitViewLayoutDisabled();
       const { width } = useTabSceneWindow();
       const isIpadModalPage = useIsIpadModalPage();
       const ipadModalPageWidth = useIPadModalPageWidth();
       if (isIpadModalPage) {
         return ipadModalPageWidth || 640;
       }
-      if (isTablet && isLandscape && !isSplitViewLayoutDisabled) {
-        // In landscape split view, use half of the screen width
-        return width / 2;
-      }
-      // In portrait, non-tablet, or when the user opted out of split view,
-      // use full screen width.
       return width;
     };
 

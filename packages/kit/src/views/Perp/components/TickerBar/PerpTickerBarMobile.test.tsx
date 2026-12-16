@@ -11,8 +11,6 @@ import { PerpTestIDs } from '../../testIDs';
 import { PerpTickerBarMobile } from './PerpTickerBarMobile';
 
 const mockPush = jest.fn();
-let mockPane: 'primary' | undefined;
-let mockIsSplitMainActive = false;
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
@@ -37,8 +35,6 @@ jest.mock('@onekeyhq/components', () => {
     Stack: Box,
     XStack: Box,
     YStack: Box,
-    useInPagePane: () => mockPane,
-    useIsSplitMainActive: () => mockIsSplitMainActive,
   };
 });
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
@@ -80,19 +76,8 @@ jest.mock('../TokenSelector/PerpTokenSelector', () => ({
   PerpTokenSelectorMobile: () => null,
 }));
 
-describe('the chart button of the trade form', () => {
-  it.each([
-    ['opens the chart page from a form alone', undefined, false, 1],
-    ['opens it from the form beside the iPad chart too', 'primary', true, 1],
-    ['does nothing beside the chart of the split view', undefined, true, 0],
-  ] as const)('%s', (_, pane, isSplitMainActive, times) => {
-    mockPane = pane;
-    mockIsSplitMainActive = isSplitMainActive;
-    mockPush.mockClear();
-    render(<PerpTickerBarMobile />);
-    fireEvent.click(screen.getByTestId(PerpTestIDs.CandleChartButton));
-    expect(mockPush.mock.calls).toEqual(
-      Array.from({ length: times }, () => [EModalPerpRoutes.MobilePerpMarket]),
-    );
-  });
+it('opens the chart page from the trade form', () => {
+  render(<PerpTickerBarMobile />);
+  fireEvent.click(screen.getByTestId(PerpTestIDs.CandleChartButton));
+  expect(mockPush.mock.calls).toEqual([[EModalPerpRoutes.MobilePerpMarket]]);
 });

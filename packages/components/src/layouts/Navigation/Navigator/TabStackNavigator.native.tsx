@@ -27,14 +27,7 @@ import { ESwapSource } from '@onekeyhq/shared/types/swap/types';
 
 import { EPageType } from '../../../hocs';
 import { useSettingConfig } from '../../../hocs/Provider/hooks/useProviderValue';
-import {
-  ESplitViewType,
-  useIsSplitView,
-  useSplitMainView,
-  useSplitViewType,
-  useTheme,
-  useThemeName,
-} from '../../../hooks';
+import { useTheme, useThemeName } from '../../../hooks';
 import { useSafeAreaInsets } from '../../../hooks/useLayout';
 import { BottomTabBarVisibilityContext } from '../../Page/BottomTabBarVisibilityContext';
 import { createNativeBottomTabNavigator } from '../BottomTabs';
@@ -46,11 +39,7 @@ import {
 import { createStackNavigator } from '../StackNavigator';
 
 import { shouldApplyHorizontalSafeArea } from './ModalHorizontalSafeArea';
-import {
-  rootNavigationRef,
-  tabletMainViewNavigationRef,
-  willTabFocusTransition,
-} from './NavigationContainer';
+import { willTabFocusTransition } from './NavigationContainer';
 
 import type { ITabNavigatorProps, ITabSubStackNavigatorProps } from './types';
 
@@ -226,7 +215,6 @@ export function TabStackNavigator<RouteName extends string>({
   const intl = useIntl();
   const theme = useTheme();
   const { hapticFeedbackEnabled } = useSettingConfig();
-  const isSplitMainView = useSplitMainView();
   // Subscribe to theme name so OS dark/light switch triggers re-render —
   // `theme.*.val` reads are non-reactive on native.
   const themeName = useThemeName();
@@ -244,41 +232,30 @@ export function TabStackNavigator<RouteName extends string>({
   }, []);
 
   // Handle tab press events for logging and event bus notifications
-  const handleTabPress = useCallback(
-    (routeName: string) => {
-      if (routeName === ETabRoutes.Swap) {
-        defaultLogger.swap.enterSwap.enterSwap({
-          enterFrom: ESwapSource.TAB,
-        });
+  const handleTabPress = useCallback((routeName: string) => {
+    if (routeName === ETabRoutes.Swap) {
+      defaultLogger.swap.enterSwap.enterSwap({
+        enterFrom: ESwapSource.TAB,
+      });
+    }
+    if (routeName === ETabRoutes.Market) {
+      // Pressing the already focused tab is not an entry; a marker left by it
+      // would be consumed by the next return from a page above the home.
+      if (willTabFocusTransition(routeName)) {
+        markMarketHomeEntry(EMarketHomeEntrySource.TabBar);
       }
-      if (routeName === ETabRoutes.Market) {
-        // Pressing the already focused tab is not an entry; a marker left by it
-        // would be consumed by the next return from a page above the home.
-        if (
-          willTabFocusTransition(
-            routeName,
-            isSplitMainView ? tabletMainViewNavigationRef : rootNavigationRef,
-          )
-        ) {
-          markMarketHomeEntry(EMarketHomeEntrySource.TabBar);
-        }
-        appEventBus.emit(EAppEventBusNames.MarketHomePageEnter, {
-          from: EEnterWay.HomeTab,
-        });
-      }
-      if (
-        (routeName === ETabRoutes.Perp ||
-          routeName === ETabRoutes.WebviewPerpTrade) &&
-        willTabFocusTransition(
-          routeName,
-          isSplitMainView ? tabletMainViewNavigationRef : rootNavigationRef,
-        )
-      ) {
-        setPerpPageEnterSource(EPerpPageEnterSource.TabBar);
-      }
-    },
-    [isSplitMainView],
-  );
+      appEventBus.emit(EAppEventBusNames.MarketHomePageEnter, {
+        from: EEnterWay.HomeTab,
+      });
+    }
+    if (
+      (routeName === ETabRoutes.Perp ||
+        routeName === ETabRoutes.WebviewPerpTrade) &&
+      willTabFocusTransition(routeName)
+    ) {
+      setPerpPageEnterSource(EPerpPageEnterSource.TabBar);
+    }
+  }, []);
 
   const tabScreens = useMemo(() => {
     const screens = config
@@ -350,24 +327,6 @@ export function TabStackNavigator<RouteName extends string>({
     return screens;
   }, [config, extraConfig, intl, handleTabPress]);
 
-  const splitViewType = useSplitViewType();
-  const isLandscape = useIsSplitView();
-  const hidden = useMemo(() => {
-    switch (splitViewType) {
-      case ESplitViewType.MAIN:
-        return false;
-      case ESplitViewType.SUB:
-        // In landscape the main pane carries the side-rail tab bar, so the
-        // sub pane has no tab bar. In portrait the main pane is collapsed
-        // via display:none and the sub pane is the only visible surface — it
-        // must honor the HideTabBar event the same way the single-pane
-        // layout does, otherwise detail screens like MarketDetail can't hide
-        // the bottom tab bar on iPad portrait.
-        return isLandscape || tabBarHidden;
-      default:
-        return tabBarHidden;
-    }
-  }, [tabBarHidden, splitViewType, isLandscape]);
   const tabBarStyle = useMemo(
     () =>
       // On iOS 26+ omit backgroundColor so UITabBar renders the system
@@ -381,14 +340,14 @@ export function TabStackNavigator<RouteName extends string>({
   );
 
   return (
-    <BottomTabBarVisibilityContext.Provider value={!hidden}>
+    <BottomTabBarVisibilityContext.Provider value={!tabBarHidden}>
       <NativeTab.Navigator
         labeled
         hapticFeedbackEnabled={hapticFeedbackEnabled !== false}
         disablePageAnimations
         sidebarAdaptable={false}
         androidTabBarStyle={ANDROID_TAB_BAR_STYLE}
-        tabBarHidden={hidden}
+        tabBarHidden={tabBarHidden}
         tabBarActiveTintColor={theme.iconActive.val}
         tabBarInactiveTintColor={theme.iconSubdued.val}
         tabBarStyle={tabBarStyle}

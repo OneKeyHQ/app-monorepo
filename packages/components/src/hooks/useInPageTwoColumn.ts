@@ -71,8 +71,7 @@ export function getIsInPageTwoColumn(options?: IInPageTwoColumnOptions) {
 export type IInPagePane = 'primary' | 'secondary';
 
 // Which column of an in-page two-column layout a screen renders in. It only
-// shapes layout; unlike the legacy SplitViewContext it never reroutes
-// navigation to another navigator.
+// shapes layout and never reroutes navigation.
 export const InPagePaneContext = createContext<IInPagePane | undefined>(
   undefined,
 );

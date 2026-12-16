@@ -33,7 +33,6 @@ import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 
 import { AccountSelectorProviderMirror } from '../../../components/AccountSelector';
 import { LazyPageContainer } from '../../../components/LazyPageContainer';
-import { TabletHomeContainer } from '../../../components/TabletHomeContainer';
 import { TabPageHeader } from '../../../components/TabPageHeader';
 import {
   HEADER_SEARCH_BAR_HEIGHT,
@@ -564,22 +563,20 @@ export function MarketHomeV2({ isInTabLayout }: { isInTabLayout?: boolean }) {
     debugLandingLog('MarketHomeV2 render');
   }
   return (
-    <TabletHomeContainer>
-      <AccountSelectorProviderMirror
-        config={{
-          sceneName: EAccountSelectorSceneName.home,
-          sceneUrl: '',
-        }}
-        enabledNum={[0]}
-        waitForStorageReady={!platformEnv.isWeb}
+    <AccountSelectorProviderMirror
+      config={{
+        sceneName: EAccountSelectorSceneName.home,
+        sceneUrl: '',
+      }}
+      enabledNum={[0]}
+      waitForStorageReady={!platformEnv.isWeb}
+    >
+      <MarketWatchListProviderMirrorV2
+        storeName={EJotaiContextStoreNames.marketWatchListV2}
       >
-        <MarketWatchListProviderMirrorV2
-          storeName={EJotaiContextStoreNames.marketWatchListV2}
-        >
-          <BaseMarketHome isInTabLayout={isInTabLayout} />
-        </MarketWatchListProviderMirrorV2>
-      </AccountSelectorProviderMirror>
-    </TabletHomeContainer>
+        <BaseMarketHome isInTabLayout={isInTabLayout} />
+      </MarketWatchListProviderMirrorV2>
+    </AccountSelectorProviderMirror>
   );
 }
 

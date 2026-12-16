@@ -3,7 +3,6 @@ import type { ComponentType } from 'react';
 
 import {
   BaseNavigationContainer,
-  CommonActions,
   type NavigationState,
   type ParamListBase,
   StackRouter,
@@ -30,7 +29,6 @@ import {
 import {
   navigateToNotificationDetailByLocalParams,
   retireSwapTabPrefill,
-  transferTabletSwapPrefill,
 } from './notificationsUtils';
 import { isSwapTabPrefillRetired } from './swapEntryUtils';
 import timerUtils from './timerUtils';
@@ -197,13 +195,7 @@ const swapNotificationParams = {
   },
 };
 
-function renderSwapNotificationNavigator({
-  isTabletMainView = false,
-  getIsSplitViewActive,
-}: {
-  isTabletMainView?: boolean;
-  getIsSplitViewActive?: () => boolean;
-} = {}) {
+function renderSwapNotificationNavigator() {
   const ref = createNavigationContainerRef<ParamListBase>();
   render(
     <BaseNavigationContainer ref={ref}>
@@ -213,11 +205,7 @@ function renderSwapNotificationNavigator({
       </RootStack.Navigator>
     </BaseNavigationContainer>,
   );
-  if (isTabletMainView) {
-    appGlobals.$tabletMainViewNavigationRef = { current: ref };
-  } else {
-    appGlobals.$navigationRef = { current: ref };
-  }
+  appGlobals.$navigationRef = { current: ref };
 
   const deliver = (params: Record<string, unknown>) =>
     navigateToNotificationDetailByLocalParams({
@@ -230,7 +218,6 @@ function renderSwapNotificationNavigator({
       },
       localParams: {},
       getEarnAccount: jest.fn(async () => null),
-      getIsSplitViewActive,
     });
 
   return {
@@ -254,20 +241,15 @@ function renderSwapNotificationNavigator({
 
 describe('notify through real nested navigators', () => {
   const originalNavigationRef = appGlobals.$navigationRef;
-  const originalTabletMainViewNavigationRef =
-    appGlobals.$tabletMainViewNavigationRef;
   const originalIsNative = platformEnv.isNative;
 
   beforeEach(() => {
     platformEnv.isNative = true;
-    appGlobals.$tabletMainViewNavigationRef = undefined as never;
   });
 
   afterEach(() => {
     platformEnv.isNative = originalIsNative;
     appGlobals.$navigationRef = originalNavigationRef;
-    appGlobals.$tabletMainViewNavigationRef =
-      originalTabletMainViewNavigationRef;
   });
 
   it.each([
@@ -449,155 +431,39 @@ describe('notify through real nested navigators', () => {
     );
   });
 
-  it('routes the pair only to the visible tablet pane and clears the previous pane after rotation', async () => {
-    let isSplitViewActive = true;
-    const mainPane = renderSwapNotificationNavigator({
-      isTabletMainView: true,
-    });
-    const detailPane = renderSwapNotificationNavigator({
-      getIsSplitViewActive: () => isSplitViewActive,
-    });
-
-    await detailPane.navigate(swapNotificationParams);
-
-    const visibleRoute = mainPane.getCurrentRoute();
-    expect(visibleRoute?.name).toBe(ETabSwapRoutes.TabSwap);
-    expect(visibleRoute?.params).toMatchObject({
-      tab: 'swap',
-      swapPrefill: {
-        fromToken: {
-          contractAddress:
-            swapNotificationParams.importFromToken.contractAddress,
-        },
-      },
-    });
-    expect(detailPane.getCurrentRoute()?.params).toStrictEqual({
-      tab: 'swap',
-      swapPrefill: undefined,
-      swapTabNavigationId: mainPane.getSwapPrefill()?.requestId,
-    });
-
-    jest.mocked(timerUtils.wait).mockImplementationOnce(async (ms) => {
-      expect(ms).toBe(350);
-      isSplitViewActive = false;
-    });
-    await detailPane.navigate({
-      ...swapNotificationParams,
-      importFromToken: swapNotificationParams.importToToken,
-      importToToken: swapNotificationParams.importFromToken,
-    });
-
-    expect(detailPane.getCurrentRoute()?.params).toMatchObject({
-      tab: 'swap',
-      swapPrefill: {
-        fromToken: {
-          contractAddress: swapNotificationParams.importToToken.contractAddress,
-        },
-      },
-    });
-    expect(mainPane.getCurrentRoute()?.params).toStrictEqual({
-      tab: 'swap',
-      swapPrefill: undefined,
-      swapTabNavigationId: detailPane.getSwapPrefill()?.requestId,
-    });
-  });
-
-  it('moves the same pending request when the tablet rotates after dispatch', async () => {
-    const mainPane = renderSwapNotificationNavigator({
-      isTabletMainView: true,
-    });
-    const detailPane = renderSwapNotificationNavigator({
-      getIsSplitViewActive: () => true,
-    });
-    await detailPane.navigate(swapNotificationParams);
-    const pending = mainPane.getSwapPrefill();
-    expect(pending?.requestId).toEqual(expect.any(String));
-
-    await act(async () => transferTabletSwapPrefill(false));
-    expect(detailPane.getSwapPrefill()).toBe(pending);
-    expect(detailPane.getCurrentRoute()?.params).toMatchObject({
-      swapTabNavigationId: pending?.requestId,
-    });
-    expect(mainPane.getSwapPrefill()).toBeUndefined();
-
-    await act(async () => transferTabletSwapPrefill(true));
-    expect(mainPane.getSwapPrefill()).toBe(pending);
-    expect(detailPane.getSwapPrefill()).toBeUndefined();
-
-    await act(async () => {
-      appGlobals.$tabletMainViewNavigationRef.current?.dispatch(
-        CommonActions.setParams({ swapPrefill: undefined }),
-      );
-    });
-    await act(async () => transferTabletSwapPrefill(false));
-    expect(mainPane.getSwapPrefill()).toBeUndefined();
-    expect(detailPane.getSwapPrefill()).toBeUndefined();
-  });
-
-  it('preserves a newer tab-only Stock notification when the tablet rotates', async () => {
-    const mainPane = renderSwapNotificationNavigator({
-      isTabletMainView: true,
-    });
-    const detailPane = renderSwapNotificationNavigator({
-      getIsSplitViewActive: () => true,
-    });
-
-    await detailPane.navigate(swapNotificationParams);
-    const pending = mainPane.getSwapPrefill();
+  it('retires a pending prefill when a newer tab-only notification arrives', async () => {
+    const navigation = renderSwapNotificationNavigator();
+    await navigation.navigate(swapNotificationParams);
+    const pending = navigation.getSwapPrefill();
     if (!pending) {
       throw new OneKeyLocalError('The first notification did not prefill');
     }
 
-    await detailPane.navigate({ tab: 'stock' });
+    await navigation.navigate({ tab: 'stock' });
     expect(isSwapTabPrefillRetired(pending)).toBe(true);
-    await act(async () => transferTabletSwapPrefill(false));
-
-    for (const pane of [mainPane, detailPane]) {
-      expect(pane.getCurrentRoute()?.params).toStrictEqual({
-        tab: 'stock',
-        swapPrefill: undefined,
-        swapTabNavigationId: expect.any(String),
-      });
-    }
-    expect(mainPane.getCurrentRoute()?.params).toEqual(
-      detailPane.getCurrentRoute()?.params,
-    );
+    expect(navigation.getCurrentRoute()?.params).toStrictEqual({
+      tab: 'stock',
+      swapPrefill: undefined,
+      swapTabNavigationId: expect.any(String),
+    });
   });
 
-  it('retires only the matching prefill even when it already moved to the other pane', async () => {
-    const mainPane = renderSwapNotificationNavigator({
-      isTabletMainView: true,
-    });
-    const detailPane = renderSwapNotificationNavigator({
-      getIsSplitViewActive: () => true,
-    });
-
-    await detailPane.navigate(swapNotificationParams);
-    const pending = mainPane.getSwapPrefill();
+  it('retires only the matching prefill', async () => {
+    const navigation = renderSwapNotificationNavigator();
+    await navigation.navigate(swapNotificationParams);
+    const pending = navigation.getSwapPrefill();
     if (!pending) {
       throw new OneKeyLocalError('The first notification did not prefill');
     }
-    await act(async () => transferTabletSwapPrefill(false));
-    expect(detailPane.getSwapPrefill()).toBe(pending);
-
-    await act(async () => retireSwapTabPrefill(pending));
-    expect(isSwapTabPrefillRetired(pending)).toBe(true);
-    expect(detailPane.getCurrentRoute()?.params).toStrictEqual({
-      tab: 'swap',
-      swapPrefill: undefined,
-      swapTabNavigationId: pending.requestId,
-    });
-    await act(async () => transferTabletSwapPrefill(true));
-    expect(mainPane.getSwapPrefill()).toBeUndefined();
-
-    await detailPane.navigate(swapNotificationParams);
-    const refreshed = mainPane.getSwapPrefill();
+    await navigation.navigate(swapNotificationParams);
+    const refreshed = navigation.getSwapPrefill();
     if (!refreshed) {
       throw new OneKeyLocalError('The second notification did not prefill');
     }
+
     await act(async () => retireSwapTabPrefill(pending));
     expect(isSwapTabPrefillRetired(refreshed)).toBe(false);
-    expect(mainPane.getSwapPrefill()).toBe(refreshed);
+    expect(navigation.getSwapPrefill()).toBe(refreshed);
   });
 
   it('keeps the newer Swap tap when the earlier tap is waiting for a modal to close', async () => {

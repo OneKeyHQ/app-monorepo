@@ -3,7 +3,6 @@ import { useMemo } from 'react';
 import {
   useIPadModalPageWidth,
   useIsIpadModalPage,
-  useIsSplitView,
   useMedia,
   useTabSceneWindow,
 } from '@onekeyhq/components';
@@ -18,26 +17,17 @@ import {
 } from '@onekeyhq/shared/src/modules/DualScreenInfo';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
-import { useShouldUseSplitView } from './useShouldUseSplitView';
-
 const useNativeTabContainerWidth = isDualScreenDevice()
   ? () => {
       const dualScreenWidth = useDualScreenWidth();
       return dualScreenWidth;
     }
   : () => {
-      const isLandscape = useIsSplitView();
-      const shouldUseSplitView = useShouldUseSplitView();
       const { width } = useTabSceneWindow();
       const isIpadModalPage = useIsIpadModalPage();
       const ipadModalPageWidth = useIPadModalPageWidth();
       if (isIpadModalPage) {
         return ipadModalPageWidth || 640;
-      }
-      // shouldUseSplitView already implies isNativeTablet() && enableSplitView.
-      // Only halve the width when the split layout is actually rendering.
-      if (shouldUseSplitView && isLandscape) {
-        return width / 2;
       }
       return width;
     };

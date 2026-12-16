@@ -15,7 +15,6 @@ import {
   StackActions,
 } from '@react-navigation/native';
 
-import { useSplitMainView } from '@onekeyhq/components/src/hooks/useSplitView';
 import { useTheme } from '@onekeyhq/components/src/shared/tamagui';
 import type { GetProps } from '@onekeyhq/components/src/shared/tamagui';
 import appGlobals from '@onekeyhq/shared/src/appGlobals';
@@ -44,15 +43,11 @@ import type {
 type IBasicNavigationContainerProps = GetProps<typeof RNNavigationContainer>;
 export type INavigationContainerProps = Partial<IBasicNavigationContainerProps>;
 
-export const tabletMainViewNavigationRef =
-  createRef<NavigationContainerRef<any>>();
 export const rootNavigationRef = createRef<NavigationContainerRef<any>>();
 // for background open modal
 appGlobals.$navigationRef = rootNavigationRef as MutableRefObject<
   NavigationContainerRef<any>
 >;
-appGlobals.$tabletMainViewNavigationRef =
-  tabletMainViewNavigationRef as MutableRefObject<NavigationContainerRef<any>>;
 
 export type IRouterChangeEvent = INavigationContainerProps['onStateChange'];
 const RouterEventContext = createContext<
@@ -109,7 +104,6 @@ const useNativeDevTools =
     : () => {};
 
 export function NavigationContainer(props: IBasicNavigationContainerProps) {
-  const isTabletMainView = useSplitMainView();
   const { theme: themeName, themeSetting } = useSettingConfig();
   const theme = useTheme();
 
@@ -136,7 +130,7 @@ export function NavigationContainer(props: IBasicNavigationContainerProps) {
     <RNNavigationContainer
       {...props}
       theme={themeOptions}
-      ref={isTabletMainView ? tabletMainViewNavigationRef : rootNavigationRef}
+      ref={rootNavigationRef}
     />
   );
 }
@@ -183,25 +177,6 @@ export const switchTab = <T extends ETabRoutes>(
 
   defaultLogger.app.router.switchTab(route);
 
-  setTimeout(() => {
-    const tabletActiveTab = getActiveTabFromRef(tabletMainViewNavigationRef);
-    const tabletHasOverlay = hasOverlayAboveMain(tabletMainViewNavigationRef);
-    if (
-      tabletActiveTab !== undefined &&
-      (tabletHasOverlay || tabletActiveTab !== route || params !== undefined)
-    ) {
-      tabletMainViewNavigationRef.current?.navigate(
-        ERootRoutes.Main,
-        {
-          screen: route,
-          ...(params !== undefined ? { params } : {}),
-        },
-        {
-          pop: true,
-        },
-      );
-    }
-  });
   if (rootHasOverlay || rootActiveTab !== route || params !== undefined) {
     rootNavigationRef.current?.navigate(
       ERootRoutes.Main,
@@ -282,30 +257,6 @@ export const switchTabAsync = async <T extends ETabRoutes>(
   defaultLogger.app.router.switchTab(route);
 
   if (options?.shouldContinue && !options.shouldContinue()) return;
-
-  // Tablet/split-view: mirror the tab switch on the tablet navigator
-  setTimeout(() => {
-    if (options?.shouldContinue && !options.shouldContinue()) return;
-    const tabletActiveTab = getActiveTabFromRef(tabletMainViewNavigationRef);
-    const tabletHasOverlay = hasOverlayAboveMain(tabletMainViewNavigationRef);
-    if (
-      tabletActiveTab !== undefined &&
-      (tabletHasOverlay ||
-        tabletActiveTab !== route ||
-        options?.params !== undefined)
-    ) {
-      tabletMainViewNavigationRef.current?.navigate(
-        ERootRoutes.Main,
-        {
-          screen: route,
-          ...(options?.params !== undefined ? { params: options.params } : {}),
-        },
-        {
-          pop: true,
-        },
-      );
-    }
-  });
 
   if (rootHasOverlay) {
     resetAboveMainRoute();

@@ -109,8 +109,8 @@ export function MarketDetailHeader({
   const intl = useIntl();
   const isFocused = useIsFocused();
   const { width: windowWidth, height: windowHeight } = useTabSceneWindow();
-  // The navigation bar spans the page, not the window: an iPad modal, a
-  // split-view pane or a column is narrower than the window.
+  // The navigation bar spans the page, not the window: an iPad modal or a
+  // column is narrower than the window.
   const containerWidth = useTabContainerWidth();
   const {
     top: safeAreaTop,
@@ -571,8 +571,7 @@ export function MarketDetailHeader({
 
   // Drive the back button through useMarketDetailBackNavigation so the
   // detail-specific routing (Search → Discovery, single-route stacks
-  // resetting to Market home, split-view pop, SwapPro return) keeps
-  // working under iOS 26's native bar. Keep this as a native bar item so
+  // resetting to Market home, SwapPro return) keeps working under iOS 26's native bar. Keep this as a native bar item so
   // UIKit does not expose a React custom-view frame during pop transitions.
   const buildNativeHeaderLeftItems = useCallback(
     (): NativeStackHeaderItem[] => [

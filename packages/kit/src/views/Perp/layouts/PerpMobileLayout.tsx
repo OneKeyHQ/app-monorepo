@@ -15,7 +15,7 @@ import {
   RefreshControl,
   XStack,
   YStack,
-  useIsSplitMainActive,
+  useInPagePane,
   useScrollContentTabBarOffset,
 } from '@onekeyhq/components';
 import {
@@ -338,12 +338,11 @@ export function PerpMobileLayout() {
     platformEnv.isNative ? createTradingKeypad(scrollViewport) : undefined,
   );
   const tabBarHeight = useScrollContentTabBarOffset();
-  const isSplitMainActive = useIsSplitMainActive();
+  const isBesideChart = useInPagePane() === 'primary';
   const [perpsCustomSettings] = usePerpsCustomSettingsAtom();
   const chartPosition = perpsCustomSettings.chartPosition ?? 'bottom';
-  const shouldShowTopChart = chartPosition === 'top' && !isSplitMainActive;
-  const shouldShowBottomChart =
-    chartPosition === 'bottom' && !isSplitMainActive;
+  const shouldShowTopChart = chartPosition === 'top' && !isBesideChart;
+  const shouldShowBottomChart = chartPosition === 'bottom' && !isBesideChart;
   const [bottomChartScrollInset, setBottomChartScrollInset] = useState(
     PERP_MOBILE_CHART_BAR_SCROLL_INSET,
   );

@@ -1,15 +1,9 @@
-import { useCallback, useLayoutEffect, useRef } from 'react';
+import { useCallback } from 'react';
 
 import { findFocusedRoute } from '@react-navigation/core';
 import { useIntl } from 'react-intl';
 
-import {
-  Toast,
-  getIsInPageTwoColumn,
-  rootNavigationRef,
-  tabletMainViewNavigationRef,
-  useIsSplitView,
-} from '@onekeyhq/components';
+import { Toast, rootNavigationRef } from '@onekeyhq/components';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePerpTabConfig } from '@onekeyhq/kit/src/hooks/usePerpTabConfig';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -25,13 +19,7 @@ let latestPerpsNavigationRequestId: string | undefined;
 export function usePerpsNavigation(source?: EPerpPageEnterSource) {
   const intl = useIntl();
   const navigation = useAppNavigation();
-  const splitVisible = useIsSplitView();
-  const splitVisibleRef = useRef(splitVisible);
   const { perpDisabled, perpTabShowWeb } = usePerpTabConfig();
-
-  useLayoutEffect(() => {
-    splitVisibleRef.current = splitVisible;
-  }, [splitVisible]);
 
   const navigateToPerpsAsync = useCallback(
     async (
@@ -81,9 +69,6 @@ export function usePerpsNavigation(source?: EPerpPageEnterSource) {
           isCurrentRequest,
           isCurrentNavigation,
           navigation,
-          isSplitView: () =>
-            getIsInPageTwoColumn() ||
-            (splitVisibleRef.current && !!tabletMainViewNavigationRef.current),
           source,
           perpTabShowWeb,
           intl,
