@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { ComponentProps, PropsWithChildren } from 'react';
 
-import { overlayStore } from '@onekeyfe/react-native-native-overlay';
-import { Platform, useWindowDimensions } from 'react-native';
+import {
+  DEFAULT_OVERLAY_ANIMATIONS,
+  overlayStore,
+} from '@onekeyfe/react-native-native-overlay';
+import { Platform, View, useWindowDimensions } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { useHostDocument } from '@onekeyhq/shared/src/hostDocument';
@@ -29,6 +32,11 @@ import type {
 } from '@onekeyfe/react-native-native-overlay';
 
 const MAX_CONTENT_WIDTH = 400;
+const WINDOW_FRAME_STYLE = {
+  flex: 1,
+  alignItems: 'center',
+  justifyContent: 'flex-end',
+} as const;
 const SHEET_CORNER_RADIUS = 24;
 const CENTER_SIDE_GUTTER = 20;
 const CENTER_THEME_DARK = { outlineColor: '$neutral5' } as const;
@@ -57,6 +65,7 @@ export interface IOverlayDialogPresentationProps extends PropsWithChildren {
   level: IOverlayLevel;
   /** Bottom sheet on narrow windows, centered card otherwise. */
   isSheet: boolean;
+  iosSheetWithInlineKeyboard?: boolean;
   /** Measured height of the sheet's dialog body (native sheets; 0 otherwise). */
   sheetBodyHeight?: number;
   /** Theme token or literal color painted behind the sheet's content. */
@@ -86,6 +95,7 @@ export function OverlayDialogPresentation({
   level,
   isSheet,
   sheetBodyHeight = 0,
+  iosSheetWithInlineKeyboard = false,
   bg,
   dismissOnOverlayPress,
   dismissOnBackPress,
@@ -150,6 +160,22 @@ export function OverlayDialogPresentation({
   );
   const { width: contentWidth } = useSafeAreaFrame();
   const { bottom: safeAreaBottom } = useSafeAreaInsets();
+  // UIKit can expand a system sheet when its text input focuses even
+  // though the keypad is already part of the measured React content.
+  const pinToWindow =
+    isSheet &&
+    !page &&
+    disableDrag &&
+    iosSheetWithInlineKeyboard &&
+    platformEnv.isNativeIOS;
+  const sheetPresentation = pinToWindow ? 'fullscreen' : 'sheet';
+  const sheetAnimation = useMemo(
+    () =>
+      pinToWindow
+        ? { enter: DEFAULT_OVERLAY_ANIMATIONS.sheet.enter }
+        : undefined,
+    [pinToWindow],
+  );
   // iOS lays sheet content out at the width UIKit gives the sheet (the
   // overlay reports it). Android draws the sheet in the app's content view,
   // which stops at a side navigation bar, so cap the content there; the
@@ -157,15 +183,17 @@ export function OverlayDialogPresentation({
   const sheetWidth = page
     ? undefined
     : Platform.select({
+        ios: pinToWindow
+          ? Math.min(windowWidth, OVERLAY_SHEET_MAX_WIDTH)
+          : undefined,
         android: Math.min(contentWidth, OVERLAY_SHEET_MAX_WIDTH),
       });
   // Global iOS sheets use UIKit's UISheetPresentationController, which
   // reserves the bottom safe area itself, and Android overlays pad sheets
-  // above the navigation bar natively. iOS page-scoped sheets are pinned
-  // directly to the page host's bottom edge, so pad them by the bottom
-  // safe-area inset here.
+  // above the navigation bar natively. iOS page and window overlays
+  // reach the host's bottom edge, so pad the surface once here.
   const sheetBottomInset =
-    page && safeAreaBottom > 0
+    (page || pinToWindow) && safeAreaBottom > 0
       ? Platform.select({ ios: safeAreaBottom })
       : undefined;
   const surfaceColor = useMemo(() => {
@@ -262,6 +290,44 @@ export function OverlayDialogPresentation({
     children
   );
 
+  const surface = isSheet ? (
+    <ThemeableStack
+      width={sheetWidth}
+      maxHeight={pinToWindow ? sheetMaxHeight : undefined}
+      bg={bg ?? '$bg'}
+      pb={sheetBottomInset}
+      borderTopLeftRadius="$6"
+      borderTopRightRadius="$6"
+      borderCurve="continuous"
+      // Use Yoga's scroll measurement so flex children retain intrinsic height.
+      overflow={platformEnv.isNative ? 'scroll' : 'hidden'}
+    >
+      <DialogSheetPresentationContext.Provider value={sheetLayout}>
+        {needsGestureRoot ? (
+          <GestureHandlerRootView style={GESTURE_ROOT_FIT_STYLE}>
+            {children}
+          </GestureHandlerRootView>
+        ) : (
+          children
+        )}
+      </DialogSheetPresentationContext.Provider>
+    </ThemeableStack>
+  ) : null;
+
+  const sheetContent = pinToWindow ? (
+    // Keep this full-window view in the native tree. The overlay uses
+    // the frame of its direct child to determine keyboard avoidance.
+    <View
+      collapsable={false}
+      pointerEvents="box-none"
+      style={WINDOW_FRAME_STYLE}
+    >
+      {surface}
+    </View>
+  ) : (
+    surface
+  );
+
   return (
     <OverlayView
       visible={open}
@@ -269,9 +335,10 @@ export function OverlayDialogPresentation({
       scope={page ? 'page' : 'global'}
       hostKey={page?.hostKey}
       ownerKey={page?.ownerKey}
-      presentation={isSheet ? 'sheet' : 'center'}
+      presentation={isSheet ? sheetPresentation : 'center'}
+      animation={sheetAnimation}
       contentSize={centerContentSize}
-      sheet={isSheet ? sheet : undefined}
+      sheet={isSheet && !pinToWindow ? sheet : undefined}
       backdrop={backdrop}
       dismissOnBackPress={platformEnv.isNative ? dismissOnBackPress : false}
       onRequestDismiss={handleRequestDismiss}
@@ -280,26 +347,7 @@ export function OverlayDialogPresentation({
       testID={testID}
     >
       {isSheet ? (
-        <ThemeableStack
-          width={sheetWidth}
-          bg={bg ?? '$bg'}
-          pb={sheetBottomInset}
-          borderTopLeftRadius="$6"
-          borderTopRightRadius="$6"
-          borderCurve="continuous"
-          // Use Yoga's scroll measurement so flex children retain intrinsic height.
-          overflow={platformEnv.isNative ? 'scroll' : 'hidden'}
-        >
-          <DialogSheetPresentationContext.Provider value={sheetLayout}>
-            {needsGestureRoot ? (
-              <GestureHandlerRootView style={GESTURE_ROOT_FIT_STYLE}>
-                {children}
-              </GestureHandlerRootView>
-            ) : (
-              children
-            )}
-          </DialogSheetPresentationContext.Provider>
-        </ThemeableStack>
+        sheetContent
       ) : (
         // The card is the overlay root's direct child, centered by auto
         // margins: native reads the root's children to find the content for
