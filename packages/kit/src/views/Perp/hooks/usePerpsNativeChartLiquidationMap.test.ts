@@ -662,6 +662,26 @@ describe('usePerpsNativeChartLiquidationMap', () => {
       ).toEqual({ low: MARK, high: MARK * 1.003 });
     });
 
+    it('keeps what the price went through when offered again within the snapshot', () => {
+      mockLive = READY;
+      const { result, rerender } = renderMap(BTC);
+      reportPrice(result, MARK);
+      reportPrice(result, MARK * 0.99);
+
+      mockIsMapDevSettingOn = false;
+      mockLive = { status: 'idle' };
+      rerender(BTC);
+      // The provider's snapshot again.
+      mockIsMapDevSettingOn = true;
+      mockLive = { ...READY };
+      rerender(BTC);
+      reportPrice(result, MARK * 1.002);
+
+      expect(
+        findMap(result.current.chartComponents)?.props.tradedPriceRange,
+      ).toEqual({ low: MARK * 0.99, high: MARK * 1.002 });
+    });
+
     it('starts the what-if line 1% above the price of the snapshot', () => {
       mockSettings = { whatIf: true };
       mockLive = READY;
