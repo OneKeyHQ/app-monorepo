@@ -146,7 +146,7 @@ export function buildSwapTokenNativeListSnapshot({
   const rowBoxStyle = {
     // iOS uses the default leading inset and compensates the trailing
     // button's internal padding when horizontalPadding is omitted.
-    ...(isNativeIOS && !isDesktopSelector ? {} : { horizontalPadding: 12 }),
+    ...(isNativeIOS ? {} : { horizontalPadding: 12 }),
     leadingGap: 12,
     trailingGap: 8,
     image: { width: 40, height: 40, shape: 'circle' },

@@ -1,3 +1,4 @@
+import type { IOverlayWidthClass } from '@onekeyhq/components/src/hooks/useOverlayWidthClass';
 import type { IMarketStockInfo } from '@onekeyhq/shared/types/marketV2';
 import {
   ESwapDirectionType,
@@ -271,6 +272,30 @@ export function buildSwapTokenSelectorMoreNetworkIds({
     )
     .toSorted(compareNetworkName)
     .map((network) => network.networkId);
+}
+
+// Whether the networks stand in a column beside the tokens. Desktop, web and
+// the extension go by their window, an iPad by the sheet the selector opens in
+// and, until that reports its width, by its window. Phones and the stock
+// selector keep a single column.
+export function shouldShowSwapTokenSelectorNetworkColumn({
+  supportsDesktopSelector,
+  gtMd,
+  isNativeIOSPad,
+  isSwapStockSelectTarget,
+  sheetWidthClass,
+  windowWidthClass,
+}: {
+  supportsDesktopSelector: boolean;
+  gtMd: boolean;
+  isNativeIOSPad: boolean;
+  isSwapStockSelectTarget: boolean;
+  sheetWidthClass?: IOverlayWidthClass;
+  windowWidthClass: IOverlayWidthClass;
+}) {
+  if (isSwapStockSelectTarget) return false;
+  if (supportsDesktopSelector) return gtMd;
+  return isNativeIOSPad && (sheetWidthClass ?? windowWidthClass) !== 'compact';
 }
 
 // Whether the all-network holdings can be summed per network. Only desktop

@@ -83,7 +83,7 @@ describe('Swap NativeList row adapter', () => {
       const [row] = rows(built.snapshot);
       const padding = row?.style?.horizontalPadding;
       const contentInset = built.snapshot.layout?.contentPaddingHorizontal ?? 0;
-      if (isNativeIOS && !isDesktopSelector) {
+      if (isNativeIOS) {
         // The native default retains a 12pt leading inset while allowing the
         // trailing action to use its own inset.
         expect(padding).toBeUndefined();
