@@ -30,12 +30,20 @@ describe('ConfirmAccountSelectRequests', () => {
     expect(requests.begin('home__0').id).toBeGreaterThan(second.id);
   });
 
-  it('reports no newer settled request when none is running', async () => {
+  it('reports no newer settled request when no newer request started', async () => {
+    const requests = new ConfirmAccountSelectRequests();
+    requests.begin('home__0').end('confirmed');
+    const latest = requests.begin('home__0');
+
+    await expect(latest.hasNewerSettled()).resolves.toBe(false);
+  });
+
+  it('counts a newer request that settled before the older one asked', async () => {
     const requests = new ConfirmAccountSelectRequests();
     const first = requests.begin('home__0');
     requests.begin('home__0').end('confirmed');
 
-    await expect(first.hasNewerSettled()).resolves.toBe(false);
+    await expect(first.hasNewerSettled()).resolves.toBe(true);
   });
 
   it.each(['confirmed', 'rejected'] as const)(
@@ -76,6 +84,30 @@ describe('ConfirmAccountSelectRequests', () => {
     third.end('confirmed');
 
     await expect(settled).resolves.toBe(true);
+  });
+
+  it.each(['confirmed', 'rejected'] as const)(
+    'remembers a newer request that %s before the request in between was dropped',
+    async (ending) => {
+      const requests = new ConfirmAccountSelectRequests();
+      const first = requests.begin('home__0');
+      const second = requests.begin('home__0');
+      const settled = first.hasNewerSettled();
+      const third = requests.begin('home__0');
+      third.end(ending);
+      second.end('dropped');
+
+      await expect(settled).resolves.toBe(true);
+    },
+  );
+
+  it('forgets settled requests once nothing older is running', async () => {
+    const requests = new ConfirmAccountSelectRequests();
+    requests.begin('home__0').end('confirmed');
+    const next = requests.begin('home__0');
+    requests.begin('swap__0').end('confirmed');
+
+    await expect(next.hasNewerSettled()).resolves.toBe(false);
   });
 
   it('ignores older requests and other keys', async () => {

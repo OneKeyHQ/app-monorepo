@@ -34,10 +34,12 @@ export class ConfirmAccountSelectRequests {
 
   private latestIdByKey = new Map<string, number>();
 
-  private endingsByKey = new Map<
-    string,
-    Map<number, Promise<IConfirmAccountSelectEnding>>
-  >();
+  private endingsByKey = new Map<string, Map<number, Promise<void>>>();
+
+  // The newest request of a key that confirmed or rejected. Kept while any
+  // request of the key is still running: requests end in any order, so the
+  // one that settled can be gone before an older one gets to ask.
+  private newestSettledIdByKey = new Map<string, number>();
 
   begin(key: string): IConfirmAccountSelectRequest {
     const id = (this.sequence += 1);
@@ -45,29 +47,28 @@ export class ConfirmAccountSelectRequests {
     // This request stays in `endings` until it ends, so the map it captured
     // is the one every newer request of the key registers in.
     const endings =
-      this.endingsByKey.get(key) ??
-      new Map<number, Promise<IConfirmAccountSelectEnding>>();
+      this.endingsByKey.get(key) ?? new Map<number, Promise<void>>();
     this.endingsByKey.set(key, endings);
-    let settle: (ending: IConfirmAccountSelectEnding) => void = () => undefined;
+    let markEnded: () => void = () => undefined;
     endings.set(
       id,
-      new Promise<IConfirmAccountSelectEnding>((resolve) => {
-        settle = resolve;
+      new Promise<void>((resolve) => {
+        markEnded = resolve;
       }),
     );
     const hasNewerSettled = async (): Promise<boolean> => {
+      if ((this.newestSettledIdByKey.get(key) ?? 0) > id) {
+        return true;
+      }
       const newerEndings = [...endings]
         .filter(([otherId]) => otherId > id)
-        .map(([, ending]) => ending);
+        .map(([, ended]) => ended);
       if (!newerEndings.length) {
         return false;
       }
-      const ended = await Promise.all(newerEndings);
-      if (ended.some((ending) => ending !== 'dropped')) {
-        return true;
-      }
-      // Every request seen so far was dropped. Look again for the ones that
-      // started while waiting; a finished request has already left the map.
+      await Promise.all(newerEndings);
+      // Look again: one of them may have settled, and others may have started
+      // while waiting. A finished request has already left the map.
       return hasNewerSettled();
     };
     return {
@@ -80,13 +81,20 @@ export class ConfirmAccountSelectRequests {
         if (this.latestIdByKey.get(key) === id) {
           this.latestIdByKey.delete(key);
         }
-        // Leave the map before settling, so a waiting request never reads an
-        // ending twice.
+        if (ending !== 'dropped') {
+          this.newestSettledIdByKey.set(
+            key,
+            Math.max(id, this.newestSettledIdByKey.get(key) ?? 0),
+          );
+        }
+        // Leave the map before waking the waiting requests, so their next
+        // look does not find this one again.
         endings.delete(id);
         if (!endings.size) {
           this.endingsByKey.delete(key);
+          this.newestSettledIdByKey.delete(key);
         }
-        settle(ending);
+        markEnded();
       },
     };
   }

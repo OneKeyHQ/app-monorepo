@@ -4818,6 +4818,85 @@ describe('useAccountSelectorActions', () => {
       );
     });
 
+    it('resolves the first press false when a third press saves before the superseded second press ends', async () => {
+      // The first press is already waiting for the second when the third
+      // starts, saves and ends. The second is dropped only afterwards. The
+      // first press must still learn that the third one saved.
+      const { firstSaveGate } = mockBackgroundIntentGuard();
+      const secondFlushGate = createDeferred<void>();
+      let flushCallsOfSecondPress = -1;
+
+      const { store, Wrapper } = createWrapper();
+      store.set(accountSelectorContextDataAtom(), {
+        sceneName: EAccountSelectorSceneName.home,
+      });
+      seedSelection(store, 'evm--1');
+      const { result } = renderHook(() => useAccountSelectorActions().current, {
+        wrapper: Wrapper,
+      });
+      const press = (indexedAccountId: string) =>
+        result.current.confirmAccountSelect({
+          indexedAccount: {
+            id: indexedAccountId,
+            walletId: 'hd-1',
+          } as IIndexedAccount,
+          othersWalletAccount: undefined,
+          num: 0,
+        });
+
+      try {
+        await act(async () => {
+          const firstPressOutcome = press('hd-1--5').then(
+            (confirmed) => ({ confirmed }),
+            (error: Error) => ({ error }),
+          );
+          await waitFor(() => {
+            expect(mockSaveSelectedAccount).toHaveBeenCalledTimes(1);
+          });
+          // Hold the second press after its commit. Its first flush runs
+          // inside the selection update, which the third press needs too; the
+          // second flush is the confirm's own and blocks nobody else.
+          flushCallsOfSecondPress = 0;
+          mockFlushUiSnapshotStoreNow.mockImplementation(async () => {
+            if (flushCallsOfSecondPress >= 0) {
+              flushCallsOfSecondPress += 1;
+              if (flushCallsOfSecondPress === 2) {
+                flushCallsOfSecondPress = -1;
+                await secondFlushGate.promise;
+              }
+            }
+            return undefined;
+          });
+          const secondPress = press('hd-1--6');
+          await waitFor(() => {
+            expect(flushCallsOfSecondPress).toBe(-1);
+          });
+          // The second intent has voided the first save: let it be refused,
+          // so the first press starts waiting for the second one.
+          firstSaveGate.resolve(undefined);
+          await new Promise((resolve) => {
+            setTimeout(resolve, 20);
+          });
+          await expect(press('hd-1--7')).resolves.toBe(true);
+          secondFlushGate.resolve(undefined);
+          await expect(secondPress).resolves.toBe(false);
+          await expect(firstPressOutcome).resolves.toEqual({
+            confirmed: false,
+          });
+        });
+      } finally {
+        mockFlushUiSnapshotStoreNow.mockImplementation(async () => undefined);
+      }
+
+      expect(store.get(selectedAccountsAtom())[0]).toMatchObject({
+        walletId: 'hd-1',
+        indexedAccountId: 'hd-1--7',
+      });
+      expect(loggerCallPaths).not.toContain(
+        'accountSelector.failure.accountSelectFailed',
+      );
+    });
+
     it('resolves the first press false when the press that voided its save reports its own storage failure', async () => {
       // The newer press owns the selection and rejects on its own, so its
       // caller already reports the failure. A second error for the same
