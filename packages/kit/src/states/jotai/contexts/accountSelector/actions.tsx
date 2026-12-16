@@ -256,6 +256,15 @@ function isStaleSelectionIntentError(error: unknown) {
   );
 }
 
+// saveToStorage outcomes that prove the selection is in storage. It also
+// resolves without writing, for example when a queued save finds that the
+// selection has moved on, so resolving alone proves nothing.
+const SELECTION_IN_STORAGE_OUTCOMES = new Set([
+  EStorageSaveOutcome.NoopAlreadySaved,
+  EStorageSaveOutcome.Persisted,
+  EStorageSaveOutcome.ReplayedSideEffects,
+]);
+
 // Declares whether a raw selection write also advances updateMeta.updatedAt.
 // 'bumped'    — the caller advances the revision alongside the write, so the
 //               staleness guards downstream can see that the selection moved.
@@ -3415,7 +3424,7 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
           //    close modal. The AddressInput selector listener bails out once
           //    the selector is closed, so emitting after the close would be lost.
           phase = 'storage';
-          await this.saveToStorage.call(set, {
+          const saveOutcome = await this.saveToStorage.call(set, {
             selectedAccount,
             sceneName: sceneInfo.sceneName,
             sceneUrl: sceneInfo.sceneUrl,
@@ -3425,10 +3434,12 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
             selectedAccountUpdatedAt: get(accountSelectorUpdateMetaAtom())[num]
               ?.updatedAt,
           });
-          // The save went through, so the selection is in storage even if a
-          // newer request makes this one resolve false right below. An older
-          // request whose write this one voided relies on that.
-          confirmRequest.markSaved();
+          // The selection is in storage even if a newer request makes this
+          // one resolve false right below. An older request whose write this
+          // one voided relies on that.
+          if (SELECTION_IN_STORAGE_OUTCOMES.has(saveOutcome)) {
+            confirmRequest.markSaved();
+          }
         }
 
         if (!confirmRequest.isLatest()) {

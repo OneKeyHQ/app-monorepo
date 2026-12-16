@@ -61,6 +61,24 @@ describe('ConfirmAccountSelectRequests', () => {
     await expect(first.hasNewerSaved()).resolves.toBe(true);
   });
 
+  it('counts a save by a request that started during the wait, while the one in between is still running', async () => {
+    const requests = new ConfirmAccountSelectRequests();
+    const first = requests.begin('home__0');
+    requests.begin('home__0');
+    const saved = first.hasNewerSaved();
+    requests.begin('home__0').markSaved();
+
+    // The second request never ends here: the wait must not depend on it.
+    await expect(
+      Promise.race([
+        saved,
+        new Promise((resolve) => {
+          setTimeout(() => resolve('still waiting'), 20);
+        }),
+      ]),
+    ).resolves.toBe(true);
+  });
+
   it('does not count newer requests that ended without saving', async () => {
     const requests = new ConfirmAccountSelectRequests();
     const first = requests.begin('home__0');
