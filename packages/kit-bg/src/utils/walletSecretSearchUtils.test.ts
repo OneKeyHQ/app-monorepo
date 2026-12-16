@@ -21,7 +21,7 @@ jest.mock('@noble/hashes/pbkdf2', () => {
 yarn jest packages/kit-bg/src/utils/walletSecretSearchUtils.test.ts
 */
 
-// cspell:ignore yprv zprv tprv uprv vprv zpub Ltpv Mtpv dgpv Ltub dgub
+// cspell:ignore yprv zprv tprv uprv vprv zpub Ltpv Mtpv dgpv Ltub dgub nsec npub
 
 // Public test vectors only: the BIP39 reference phrases, and the secp256k1
 // private key 1 in each format.
@@ -88,6 +88,25 @@ const SOLANA_KEY = base58OfBytes(64, 0xff);
 const SOLANA_KEY_LEADING_ZEROS = bs58.encode(
   Buffer.concat([Buffer.alloc(31), Buffer.from([1]), Buffer.alloc(32, 2)]),
 );
+// The same key as WIF on the other networks the app supports, uncompressed
+// and compressed, and its addresses there.
+const LITECOIN_WIF = '6u823ozcyt2rjPH8Z2ErsSXJB5PPQwK7VVTwwN4mxLBFrao69XQ';
+const LITECOIN_WIF_COMPRESSED =
+  'T33ydQRKp4FCW5LCLLUB7deioUMoveiwekdwUwyfRDeGZm76aUjV';
+const DOGECOIN_WIF = '6J8csdv3eDrnJcpSEb4shfjMh2JTiG9MKzC1Yfge4Y4GyUsjdM6';
+const DOGECOIN_WIF_COMPRESSED =
+  'QNcdLVw8fHkixm6NNyN6nVwxKek4u7qrioRbQmjxac5TVoTtZuot';
+const TESTNET_WIF = '91avARGdfge8E4tZfYLoxeJ5sGBdNJQH4kvjJoQFacbgwmaKkrx';
+const TESTNET_WIF_COMPRESSED =
+  'cMahea7zqjxrtgAbB7LSGbcQUr1uX1ojuat9jZodMN87JcbXMTcA';
+const LITECOIN_ADDRESS = 'LVuDpNCSSj6pQ7t9Pv6d6sUkLKoqDEVUnJ';
+const DOGECOIN_ADDRESS = 'DFpN6QqFfUm3gKNaxN6tNcab1FArL9cZLE';
+const TESTNET_ADDRESS = 'mrCDrCybB6J1vRfbwM5hemdJz73FwDBC8r';
+// The same key as a Nostr private key (NIP-19), and its public key.
+const NOSTR_KEY =
+  'nsec1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqsmhltgl';
+const NOSTR_PUBLIC_KEY =
+  'npub10xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqpkge6d';
 
 describe('isWalletSecretSearchInput', () => {
   it.each([
@@ -202,6 +221,38 @@ describe('isWalletSecretSearchInput', () => {
       'AIP-80 key after a label, spaces around the sign',
       `PRIVATE_KEY = ${AIP80_SECP256K1_KEY}`,
     ],
+    ['Litecoin WIF key', LITECOIN_WIF],
+    ['compressed Litecoin WIF key', LITECOIN_WIF_COMPRESSED],
+    ['Dogecoin WIF key', DOGECOIN_WIF],
+    ['compressed Dogecoin WIF key', DOGECOIN_WIF_COMPRESSED],
+    ['testnet WIF key', TESTNET_WIF],
+    ['compressed testnet WIF key', TESTNET_WIF_COMPRESSED],
+    ['Litecoin WIF key in an env line', `LTC_KEY=${LITECOIN_WIF_COMPRESSED}`],
+    ['Nostr private key', NOSTR_KEY],
+    ['Nostr private key in upper case', NOSTR_KEY.toUpperCase()],
+    ['Nostr private key after a label', `nostr key: ${NOSTR_KEY}`],
+    // A label and a colon with no space between them
+    ['key after a label and a colon', `privateKey:${HEX_KEY_0X}`],
+    ['WIF key after a label and a colon', `PRIVATE_KEY:${WIF_COMPRESSED}`],
+    ['key after a dotted label and a colon', `wallet.key:${HEX_KEY}`],
+    ['key after a label, space before the colon', `privateKey :${HEX_KEY}`],
+    ['key after a bare colon', `:${WIF_UNCOMPRESSED}`],
+    ['key in an object without quotes', `{privateKey:${HEX_KEY_0X}}`],
+    ['key after a quoted label', `"privateKey":${HEX_KEY_0X}`],
+    ['key after a single-quoted label', `'privateKey':'${HEX_KEY}'`],
+    ['key in a JSON field, space after the colon', `{"key": "${HEX_KEY}"}`],
+    ['AIP-80 key after a label and a colon', `aptos:${AIP80_ED25519_KEY}`],
+    ['Solana exported key after a label and a colon', `secret:${SOLANA_KEY}`],
+    ['Nostr private key after a label and a colon', `nsec:${NOSTR_KEY}`],
+    [
+      'Litecoin WIF key in a JSON field',
+      `{"privateKey":"${LITECOIN_WIF_COMPRESSED}"}`,
+    ],
+    ['XRP private key after a label and a colon', `xrp:${XRP_KEY}`],
+    ['Stellar secret seed after a label and a colon', `seed:${STELLAR_SEED}`],
+    ['key after a label and a colon in an env line', `KEY=hex:${HEX_KEY}`],
+    // Text a link check cannot encode is still read in pieces.
+    ['key next to a lone surrogate', `x\uD83D=${HEX_KEY_0X}`],
     // A transaction hash has the shape of a raw key, and no search takes one.
     ['transaction hash', `0x${'1234567890abcdef'.repeat(4)}`],
   ])('withholds a %s', (_, input) => {
@@ -296,6 +347,22 @@ describe('isWalletSecretSearchInput', () => {
     ['a link to a transaction', `https://mempool.space/tx/${HEX_KEY}`],
     ['an explorer search link', `https://etherscan.io/search?q=${HEX_KEY_0X}`],
     ['an address in quotes', '"0x63ac73816EeB38514DaE6c46008baf55f1c59C9e"'],
+    ['a Litecoin address', LITECOIN_ADDRESS],
+    ['a Dogecoin address', DOGECOIN_ADDRESS],
+    ['a testnet address', TESTNET_ADDRESS],
+    // The form of a WIF key, but its checksum does not hold.
+    [
+      'a Litecoin WIF key with one character changed',
+      `${LITECOIN_WIF_COMPRESSED.slice(0, -1)}W`,
+    ],
+    ['a Nostr public key', NOSTR_PUBLIC_KEY],
+    ['a Nostr private key cut short', NOSTR_KEY.slice(0, 62)],
+    ['an address after a label and a colon', `address:${LITECOIN_ADDRESS}`],
+    ['a TON masterchain raw address', `-1:${HEX_KEY}`],
+    ['a Move type with a named address', 'std::string::String'],
+    ['a chain id', 'eip155:1'],
+    ['a time of day', '12:30'],
+    ['a lone surrogate after a label', 'PRIVATE_KEY=\uD83D'],
   ])('searches %s', (_, input) => {
     expect(isWalletSecretSearchInput(input)).toBe(false);
   });
@@ -425,6 +492,7 @@ describe('isWalletSecretSearchInput', () => {
       ['0X hex', `0X${HEX_KEY}`],
       // The address of the APT fungible asset, 0xa, in its long form.
       ['plain Aptos address', `0x${'0'.repeat(63)}a`],
+      ['hex string after a label and a colon', `contract:${HEX_KEY_0X}`],
     ])('lets a %s string through', (_, input) => {
       expect(isWalletSecretSearchInput(input, { allowHex64: true })).toBe(
         false,
@@ -446,6 +514,9 @@ describe('isWalletSecretSearchInput', () => {
       ['Filecoin exported BLS key', FILECOIN_BLS_KEY],
       ['Algorand phrase', ALGORAND_PHRASE],
       ['WIF key next to a hex string', `${HEX_KEY_0X} ${WIF_UNCOMPRESSED}`],
+      ['Litecoin WIF key', LITECOIN_WIF_COMPRESSED],
+      ['Nostr private key', NOSTR_KEY],
+      ['WIF key after a label and a colon', `key:${WIF_COMPRESSED}`],
     ])('still withholds a %s', (_, input) => {
       expect(isWalletSecretSearchInput(input, { allowHex64: true })).toBe(true);
     });

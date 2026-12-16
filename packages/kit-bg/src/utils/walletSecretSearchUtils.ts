@@ -13,7 +13,7 @@ import {
 } from '@onekeyhq/shared/src/utils/privateKeyFormatUtils';
 import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
 
-// cspell:ignore yprv zprv tprv uprv vprv Ltpv Mtpv dgpv Ltub
+// cspell:ignore yprv zprv tprv uprv vprv Ltpv Mtpv dgpv Ltub nsec npub
 
 // Every BIP39 phrase length, longest first.
 const MNEMONIC_WORD_COUNTS = [24, 21, 18, 15, 12];
@@ -53,6 +53,47 @@ const BASE58_OF_64_BYTES_SHAPE = /^[1-9A-HJ-NP-Za-km-z]{64,88}$/;
 // An Aptos private key in the AIP-80 form, as wallets export it: the curve
 // name, `-priv-`, then the 32-byte key in hex.
 const AIP80_PRIVATE_KEY = /^(?:ed25519|secp256k1)-priv-(?:0x)?[0-9a-f]{64}$/i;
+// A Nostr private key as the app exports it (NIP-19): Bech32 of the 32-byte
+// key with the prefix nsec. A public key has the prefix npub.
+const NOSTR_PRIVATE_KEY = /^nsec1[02-9ac-hj-np-z]{58}$/i;
+// A WIF private key: Base58Check of a version byte, the 32-byte key, and 01
+// for a compressed key. The version bytes are those of the networks the app
+// supports (sdkBtc/networks.ts): 0x80 Bitcoin and the networks that share it,
+// 0xef the Bitcoin testnets, 0xb0 Litecoin, 0x9e Dogecoin. An address or an
+// extended key has another length, and the checksum rules out other text of
+// this one.
+const WIF_VERSION_BYTES = new Set([0x80, 0xef, 0xb0, 0x9e]);
+const WIF_SHAPE = /^[1-9A-HJ-NP-Za-km-z]{51,52}$/;
+const WIF_KEY_BYTES = 33;
+const WIF_COMPRESSED_KEY_BYTES = 34;
+const BASE58_CHECKSUM_BYTES = 4;
+
+function isWifPrivateKey(text: string): boolean {
+  if (!WIF_SHAPE.test(text)) {
+    return false;
+  }
+  let bytes: Uint8Array;
+  try {
+    bytes = bs58.decode(text);
+  } catch {
+    return false;
+  }
+  const payloadLength = bytes.length - BASE58_CHECKSUM_BYTES;
+  const isKeyPayload =
+    payloadLength === WIF_KEY_BYTES ||
+    (payloadLength === WIF_COMPRESSED_KEY_BYTES &&
+      bytes[payloadLength - 1] === 1);
+  if (!isKeyPayload || !WIF_VERSION_BYTES.has(bytes[0])) {
+    return false;
+  }
+  const checksum = sha256(sha256(bytes.subarray(0, payloadLength)));
+  for (let index = 0; index < BASE58_CHECKSUM_BYTES; index += 1) {
+    if (checksum[index] !== bytes[payloadLength + index]) {
+      return false;
+    }
+  }
+  return true;
+}
 
 // A Solana private key as wallets export it: base58 of the 64-byte seed and
 // public key. A NEAR export is the same after an `ed25519:` prefix. An address
@@ -103,22 +144,45 @@ function isPrivateKey(text: string, allowed: IAllowedKeyForms): boolean {
     EXTENDED_PRIVATE_KEY.test(text) ||
     CARDANO_EXTENDED_PRIVATE_KEY.test(text) ||
     AIP80_PRIVATE_KEY.test(text) ||
+    NOSTR_PRIVATE_KEY.test(text) ||
     STELLAR_SECRET_SEED.test(text) ||
+    isWifPrivateKey(text) ||
     isBase58Of64Bytes(text) ||
     isFilecoinExportedKey(text)
   );
 }
 
 // What the browser would open as a link, by the check its address bar uses.
+// Text it cannot encode (a lone surrogate) is no link, so it is still read in
+// pieces below.
 function isLink(text: string): boolean {
-  return uriUtils.validateUrl(text) !== uriUtils.buildGoogleSearchUrl(text);
+  try {
+    return uriUtils.validateUrl(text) !== uriUtils.buildGoogleSearchUrl(text);
+  } catch {
+    return false;
+  }
 }
 
-// `KEY=value` is split at the `=`, wherever the spaces are. A link is not: a
-// transaction id in its query (…?txid=…) is public.
+// The label a colon ends: a word that starts with a letter (`privateKey:`),
+// or nothing, which is what is left of a quoted label ("privateKey":0x…). A
+// colon after anything else, or a double one, is part of a public value: a
+// TON raw address (0:…, -1:…), a Sui or Aptos type (0x…::module::NAME).
+const LABEL_BEFORE_COLON = /^(?:[A-Za-z][\w.-]*)?:(?!:)/;
+
+// `KEY=value` is split at the `=`, and `KEY:value` read after the colon,
+// wherever the spaces are. A link is not split: a transaction id in its query
+// (…?txid=…) is public.
 function containsPrivateKey(part: string, allowed: IAllowedKeyForms): boolean {
   const pieces = part.includes('=') && !isLink(part) ? part.split('=') : [part];
-  return pieces.some((piece) => isPrivateKey(piece, allowed));
+  return pieces.some((piece) => {
+    if (isPrivateKey(piece, allowed)) {
+      return true;
+    }
+    const label = LABEL_BEFORE_COLON.exec(piece);
+    return (
+      label !== null && isPrivateKey(piece.slice(label[0].length), allowed)
+    );
+  });
 }
 
 // An Algorand private key as wallets export it is 25 words of the BIP39 list.
@@ -258,7 +322,8 @@ function containsMnemonic(input: string): boolean {
  * Whether search text holds a wallet credential: a valid recovery phrase
  * (BIP39, or the 24 words of a TON wallet), or a private key in a format
  * `checkPrivateKey` knows or in one of the export formats above (extended
- * private keys, Solana, NEAR, Aptos AIP-80, XRP, Stellar, Filecoin, Algorand).
+ * private keys, WIF, Solana, NEAR, Aptos AIP-80, Nostr, XRP, Stellar,
+ * Filecoin, Algorand).
  * A search request must not carry such text to a server, and the text must
  * never be logged.
  *
