@@ -10,16 +10,15 @@ import {
 
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { noop } from 'lodash';
-import {
-  AppState,
-  Dimensions,
-  StatusBar,
-  useWindowDimensions,
-} from 'react-native';
+import { AppState, Dimensions, StatusBar } from 'react-native';
 import { useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { rootNavigationRef, useBackSwipeEdgeWidth } from '@onekeyhq/components';
+import {
+  rootNavigationRef,
+  useBackSwipeEdgeWidth,
+  useTabSceneWindow,
+} from '@onekeyhq/components';
 import { HeaderScrollGestureContext } from '@onekeyhq/components/src/composite/HeaderScrollGestureContext';
 import { isSpanning } from '@onekeyhq/shared/src/modules/DualScreenInfo';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -123,7 +122,7 @@ export function TradingViewNative(props: ITradingViewNativeProps) {
   // Shows and hides the layer on the UI thread, without waiting for a commit.
   const layerOpacity = useSharedValue(0);
   const revealOnLandscape = useSharedValue(false);
-  const { height, width } = useWindowDimensions();
+  const { height, width } = useTabSceneWindow();
   const { top: topInset } = useSafeAreaInsets();
   const isStatusBarHidden = shouldHideTradingViewNativeStatusBar({
     height,

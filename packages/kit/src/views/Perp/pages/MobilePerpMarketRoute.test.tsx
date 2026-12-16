@@ -25,9 +25,6 @@ jest.mock('@react-navigation/native', () => ({ useIsFocused: () => true }));
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: () => 'Back' }),
 }));
-jest.mock('react-native', () => ({
-  useWindowDimensions: () => mockWindow,
-}));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
   get default() {
@@ -44,6 +41,7 @@ jest.mock('@onekeyhq/shared/src/locale', () => ({
 jest.mock('@onekeyhq/components', () => {
   const Frame = ({ children }: PropsWithChildren) => <div>{children}</div>;
   return {
+    useTabSceneWindow: () => mockWindow,
     GlassButtonCapsule: Frame,
     Stack: Frame,
     XStack: Frame,

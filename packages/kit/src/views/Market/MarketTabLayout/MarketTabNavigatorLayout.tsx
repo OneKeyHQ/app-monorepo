@@ -10,10 +10,14 @@ import {
 import type { ReactNode } from 'react';
 
 import { CommonActions, useRoute } from '@react-navigation/native';
-import { StyleSheet, View, useWindowDimensions } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import Animated, { useSharedValue } from 'react-native-reanimated';
 
-import { YStack, useIsInPageTwoColumn } from '@onekeyhq/components';
+import {
+  YStack,
+  useIsInPageTwoColumn,
+  useTabSceneWindow,
+} from '@onekeyhq/components';
 import type { ITabStackNavigatorLayout } from '@onekeyhq/components';
 import { ETabMarketRoutes } from '@onekeyhq/shared/src/routes';
 
@@ -79,7 +83,7 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
   children,
 }) => {
   const isTwoColumn = useIsInPageTwoColumn(MARKET_TWO_COLUMN_OPTIONS);
-  const { width: windowWidth } = useWindowDimensions();
+  const { width: windowWidth } = useTabSceneWindow();
   const topRoute = state.routes[state.index];
   const topDescriptor = descriptors[topRoute.key];
 

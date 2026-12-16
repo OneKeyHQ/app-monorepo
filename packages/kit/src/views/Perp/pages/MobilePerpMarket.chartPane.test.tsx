@@ -8,7 +8,6 @@ import MobilePerpMarket from './MobilePerpMarket';
 
 jest.mock('react-native', () => ({
   Dimensions: { get: () => ({ width: 1372, height: 896 }) },
-  useWindowDimensions: () => ({ width: 1372, height: 896 }),
 }));
 jest.mock('react-native-pager-view', () => ({
   NativeScroller: ({ children }: PropsWithChildren) => children,
@@ -21,6 +20,7 @@ jest.mock('@react-navigation/elements', () => ({ useHeaderHeight: () => 0 }));
 jest.mock('@onekeyhq/components', () => {
   const Box = ({ children }: PropsWithChildren) => children ?? null;
   return {
+    useTabSceneWindow: () => ({ width: 1372, height: 896 }),
     Button: Box,
     GlassButtonCapsule: ({ children }: PropsWithChildren) => (
       <div data-testid="glass">{children}</div>

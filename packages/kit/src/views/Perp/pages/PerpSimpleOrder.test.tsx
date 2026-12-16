@@ -351,7 +351,6 @@ const mocks = {
     View: Box,
     TextInput: Empty,
     Platform: { OS: 'ios', select: () => undefined },
-    useWindowDimensions: () => ({ width: 390, height: 844 }),
   },
   '@onekeyfe/react-native-native-overlay': {
     useOverlayPageScope: () => ({ hostKey: 'modal-host' }),
@@ -377,6 +376,7 @@ const mocks = {
     },
   },
   '@onekeyhq/components': {
+    useTabSceneWindow: () => ({ width: 390, height: 844 }),
     useIsModalPage: () => modalPage,
     LinearGradient: Empty,
     ImpactFeedbackStyle: { Light: 'light', Medium: 'medium' },

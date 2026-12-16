@@ -6,13 +6,14 @@ import {
   useNavigation,
   useRoute,
 } from '@react-navigation/native';
-import { StyleSheet, useWindowDimensions } from 'react-native';
+import { StyleSheet } from 'react-native';
 import Animated, { useSharedValue } from 'react-native-reanimated';
 
 import {
   InPagePaneContext,
   YStack,
   useIsInPageTwoColumn,
+  useTabSceneWindow,
 } from '@onekeyhq/components';
 import type { ITabStackNavigatorLayout } from '@onekeyhq/components';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
@@ -67,7 +68,7 @@ export const PerpTabNavigatorLayout: ITabStackNavigatorLayout = ({
   const topNavigation = topDescriptor?.navigation;
   const isOnRoot = state.index === 0;
 
-  const { width: windowWidth } = useWindowDimensions();
+  const { width: windowWidth } = useTabSceneWindow();
   const { leftWidth, rightWidth } = getInPageColumnWidths(windowWidth);
 
   const rootNavigation = descriptors[state.routes[0].key].navigation;

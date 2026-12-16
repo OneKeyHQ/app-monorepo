@@ -10,6 +10,7 @@ export * from './useLayout';
 export * from './useModalNavigatorContext';
 export * from './useNetInfo';
 export * from './useInPageTwoColumn';
+export * from './useTabSceneWindow';
 export * from './useOrientation';
 export * from './usePage';
 export * from './useIsDesktopModeUI';

@@ -35,7 +35,6 @@ jest.mock('@react-navigation/native', () => {
 jest.mock('react-native', () => ({
   StyleSheet: { hairlineWidth: 1, create: (styles: object) => styles },
   View: ({ children }: { children?: ReactNode }) => children,
-  useWindowDimensions: () => ({ width: 1200, height: 800 }),
 }));
 jest.mock('react-native-reanimated', () => ({
   __esModule: true,
@@ -60,6 +59,7 @@ jest.mock('@onekeyhq/components', () => ({
   YStack: ({ children }: { children?: ReactNode }) => children,
   getIsInPageTwoColumn: () => true,
   useIsInPageTwoColumn: () => true,
+  useTabSceneWindow: () => ({ width: 1200, height: 800 }),
 }));
 jest.mock('../../../components/InPageTwoColumn/useColumnPush', () => ({
   useColumnPush: () => ({ isRightWide: false }),

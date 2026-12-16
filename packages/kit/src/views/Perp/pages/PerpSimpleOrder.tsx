@@ -16,7 +16,6 @@ import {
 } from '@react-navigation/native';
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
-import { useWindowDimensions } from 'react-native';
 import Animated, {
   cancelAnimation,
   useAnimatedStyle,
@@ -41,6 +40,7 @@ import {
   XStack,
   YStack,
   useIsModalPage,
+  useTabSceneWindow,
   useTheme,
 } from '@onekeyhq/components';
 import { HeaderIconButton } from '@onekeyhq/components/src/layouts/Navigation/Header';
@@ -322,7 +322,7 @@ function SimpleOrderContent() {
   );
   const side = route.params.side;
   const intl = useIntl();
-  const { width, height } = useWindowDimensions();
+  const { width, height } = useTabSceneWindow();
   const compactWindow = height - headerInset < 740;
   const [body, setBody] = useState<{ width: number; height: number }>();
   const [summaryExtra, setSummaryExtra] = useState(0);

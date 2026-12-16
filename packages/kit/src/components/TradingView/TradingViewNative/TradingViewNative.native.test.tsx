@@ -48,6 +48,7 @@ let mockAppStateChangeHandler:
 // Jest maps every components import to one module, the context's own path
 // included, so the mock carries the context as well.
 jest.mock('@onekeyhq/components', () => ({
+  useTabSceneWindow: () => mockWindowDimensions,
   HeaderScrollGestureContext: jest
     .requireActual<typeof import('react')>('react')
     .createContext({ gestures: [], excludeStartEdgeWidth: 0 }),
@@ -88,7 +89,6 @@ jest.mock('react-native', () => ({
     popStackEntry: (entry: typeof mockStatusBarEntry) =>
       mockPopStatusBarEntry(entry),
   },
-  useWindowDimensions: () => mockWindowDimensions,
 }));
 
 jest.mock('react-native-safe-area-context', () => ({

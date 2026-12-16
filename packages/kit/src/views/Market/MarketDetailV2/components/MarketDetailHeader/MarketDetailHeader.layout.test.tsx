@@ -91,9 +91,6 @@ jest.mock('react-intl', () => ({
 jest.mock('@react-navigation/native', () => ({
   useIsFocused: () => mockIsFocused,
 }));
-jest.mock('react-native', () => ({
-  useWindowDimensions: () => ({ width: mockWidth, height: mockHeight }),
-}));
 jest.mock('@react-navigation/elements', () => ({ useHeaderHeight: () => 0 }));
 jest.mock('@onekeyhq/components', () => {
   const Frame = ({ children }: PropsWithChildren) => <>{children}</>;
@@ -155,6 +152,7 @@ jest.mock('@onekeyhq/components', () => {
     />
   );
   return {
+    useTabSceneWindow: () => ({ width: mockWidth, height: mockHeight }),
     Divider: Frame,
     GlassButtonCapsule: ({ children }: PropsWithChildren) => (
       <div data-testid="glass-capsule">{children}</div>

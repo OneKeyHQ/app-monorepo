@@ -833,6 +833,7 @@ describe('HomePageView complete header authority', () => {
           }),
           useThemeName: () => 'light',
           useFocusedTab: () => 'spot',
+          useTabSceneWindow: () => mockWindowDimensions,
           useTabsScrollToTop: () => noop,
         },
         {

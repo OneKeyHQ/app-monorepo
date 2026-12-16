@@ -11,7 +11,10 @@ import {
 
 let mockWindow = { width: 0, height: 0 };
 jest.mock('react-native', () => ({
-  Dimensions: { get: () => mockWindow },
+  Dimensions: {
+    get: () => mockWindow,
+    addEventListener: () => ({ remove: () => undefined }),
+  },
   useWindowDimensions: () => mockWindow,
 }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({

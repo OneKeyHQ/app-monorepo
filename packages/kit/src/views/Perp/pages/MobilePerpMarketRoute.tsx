@@ -2,7 +2,6 @@ import { useRef } from 'react';
 
 import { useIsFocused } from '@react-navigation/native';
 import { useIntl } from 'react-intl';
-import { useWindowDimensions } from 'react-native';
 
 import {
   GlassButtonCapsule,
@@ -14,6 +13,7 @@ import {
   useIsSplitDetailActive,
   useMedia,
   useSafeAreaInsets,
+  useTabSceneWindow,
 } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { isFoldableIPhone } from '@onekeyhq/shared/src/modules/DualScreenInfo/isFoldableIPhone';
@@ -41,7 +41,7 @@ export function MobilePerpMarketRoute({
   const isOverlayPage = useIsOverlayPage();
   const isFocused = useIsFocused();
   const media = useMedia();
-  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight } = useTabSceneWindow();
   const { top: safeAreaTop } = useSafeAreaInsets();
   const isTitleInLeftItem = isFoldableIPhone();
   const isInPageHeaderTarget =

@@ -52,6 +52,7 @@ jest.mock('@onekeyhq/components', () => {
     </div>
   );
   return {
+    useTabSceneWindow: () => ({ width: 402, height: 874 }),
     Stack,
     XStack: Stack,
     YStack: Stack,

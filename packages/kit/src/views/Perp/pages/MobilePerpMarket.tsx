@@ -9,11 +9,7 @@ import {
 
 import { useHeaderHeight } from '@react-navigation/elements';
 import { useIntl } from 'react-intl';
-import {
-  Dimensions,
-  type LayoutChangeEvent,
-  useWindowDimensions,
-} from 'react-native';
+import { Dimensions, type LayoutChangeEvent } from 'react-native';
 import { NativeScroller } from 'react-native-pager-view';
 
 import type { IScrollViewRef } from '@onekeyhq/components';
@@ -30,6 +26,7 @@ import {
   useIsSplitDetailActive,
   usePageWidth,
   useSafeAreaInsets,
+  useTabSceneWindow,
 } from '@onekeyhq/components';
 import { TradingModeBadge } from '@onekeyhq/kit/src/components/TradingModeBadge';
 import { useTradingViewNativeSubIndicatorCount } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/useTradingViewNativeSettings';
@@ -514,7 +511,7 @@ function MobilePerpMarket({
   const isSplitDetailActive = useIsSplitDetailActive();
   // The iPad landscape chart column beside the Perps form.
   const isChartPane = useInPagePane() === 'secondary';
-  const { height: windowHeight } = useWindowDimensions();
+  const { height: windowHeight } = useTabSceneWindow();
   const { top: safeAreaTop, bottom: safeAreaBottom } = useSafeAreaInsets();
   const isTitleInLeftItem = isFoldableIPhone();
   const usesInPageHeader = Boolean(inPageHeaderGeometry);

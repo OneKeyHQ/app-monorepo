@@ -90,7 +90,6 @@ jest.mock('react-intl', () => ({
 }));
 jest.mock('react-native', () => ({
   Platform: { OS: 'ios', isPad: false },
-  useWindowDimensions: () => ({ width: 390, height: 844 }),
   FlatList: ({
     data,
     ListEmptyComponent,
@@ -119,6 +118,7 @@ jest.mock('@onekeyhq/components', () => {
       children,
     );
   return {
+    useTabSceneWindow: () => ({ width: 390, height: 844 }),
     TabBarItem: ({
       name,
       tabItemStyle,

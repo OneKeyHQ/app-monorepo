@@ -2,7 +2,6 @@ import { useCallback, useMemo, useRef } from 'react';
 
 import { useIsFocused } from '@react-navigation/native';
 import { useIntl } from 'react-intl';
-import { useWindowDimensions } from 'react-native';
 
 import {
   Divider,
@@ -24,6 +23,7 @@ import {
   useMedia,
   useSafeAreaInsets,
   useShare,
+  useTabSceneWindow,
 } from '@onekeyhq/components';
 import { AccountSelectorTriggerHome } from '@onekeyhq/kit/src/components/AccountSelector';
 import { TabPageHeader } from '@onekeyhq/kit/src/components/TabPageHeader';
@@ -108,7 +108,7 @@ export function MarketDetailHeader({
   const media = useMedia();
   const intl = useIntl();
   const isFocused = useIsFocused();
-  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight } = useTabSceneWindow();
   // The navigation bar spans the page, not the window: an iPad modal, a
   // split-view pane or a column is narrower than the window.
   const containerWidth = useTabContainerWidth();

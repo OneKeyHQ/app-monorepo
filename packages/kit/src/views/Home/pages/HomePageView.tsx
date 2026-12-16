@@ -13,7 +13,7 @@ import type { MutableRefObject } from 'react';
 import { useFocusEffect } from '@react-navigation/core';
 import { CanceledError } from 'axios';
 import { useIntl } from 'react-intl';
-import { I18nManager, useWindowDimensions } from 'react-native';
+import { I18nManager } from 'react-native';
 
 import {
   DelayedFreeze,
@@ -29,6 +29,7 @@ import {
   useNetInfo,
   useSafeAreaInsets,
   useScrollContentTabBarOffset,
+  useTabSceneWindow,
   useTheme,
 } from '@onekeyhq/components';
 import { BRAND_FONT_NATIVE_FAMILY } from '@onekeyhq/components/src/hocs/Provider/fonts/brandFont';
@@ -679,7 +680,7 @@ function BaseHomePageView({
   // sticky tab bar. Native alerts belong to the collapsible header and move
   // away with the rest of its content.
   const homeHeaderLayout = useHomeHeaderLayout();
-  const { fontScale } = useWindowDimensions();
+  const { fontScale } = useTabSceneWindow();
   const availableWidth = useTabContainerWidth();
   const safeAreaInsets = useSafeAreaInsets();
   const { isInternetReachable } = useNetInfo();

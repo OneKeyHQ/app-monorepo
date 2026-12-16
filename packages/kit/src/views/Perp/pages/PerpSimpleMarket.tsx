@@ -15,7 +15,6 @@ import { useHeaderHeight } from '@react-navigation/elements';
 import { useIsFocused, useRoute } from '@react-navigation/native';
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
-import { useWindowDimensions } from 'react-native';
 import { useReducedMotion } from 'react-native-reanimated';
 
 import {
@@ -31,6 +30,7 @@ import {
   XStack,
   YStack,
   useIsModalPage,
+  useTabSceneWindow,
   useTheme,
 } from '@onekeyhq/components';
 import { useInPageTabBarSpace } from '@onekeyhq/kit/src/components/InPageTwoColumn/useInPageTabBarSpace';
@@ -733,7 +733,7 @@ function SimpleMarketContent({ route }: { route: ISimpleMarketRoute }) {
   const { isBesideList, close: closePair } =
     useContext(PerpSimplePairContext) ?? {};
   const focused = useIsFocused();
-  const { width } = useWindowDimensions();
+  const { width } = useTabSceneWindow();
   const [instrument] = useActiveTradeInstrumentAtom();
   const [settings] = usePerpsCustomSettingsAtom();
   const simpleAvailable = isPerpsSimpleModeAvailable();

@@ -46,6 +46,7 @@ jest.mock('@onekeyhq/components', () => {
     InPagePaneContext: React.createContext(undefined),
     YStack: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
     useIsInPageTwoColumn: () => mockIsTwoColumn,
+    useTabSceneWindow: () => ({ width: 1200, height: 800 }),
     rootNavigationRef: {
       current: {
         getRootState: () => mockRootState,
@@ -56,7 +57,6 @@ jest.mock('@onekeyhq/components', () => {
 });
 jest.mock('react-native', () => ({
   StyleSheet: { hairlineWidth: 1, create: (styles: object) => styles },
-  useWindowDimensions: () => ({ width: 1200, height: 800 }),
 }));
 jest.mock('react-native-reanimated', () => ({
   __esModule: true,

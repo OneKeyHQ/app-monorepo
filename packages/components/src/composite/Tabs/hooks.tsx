@@ -6,8 +6,6 @@ import {
   useState,
 } from 'react';
 
-import { useWindowDimensions } from 'react-native';
-
 import { useMedia } from '@onekeyhq/components/src/hooks/useStyle';
 import {
   isDualScreenDevice,
@@ -18,6 +16,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { isNativeTablet } from '../../hooks/useIsTablet';
 import { useIsSplitView } from '../../hooks/useOrientation';
+import { useTabSceneWindow } from '../../hooks/useTabSceneWindow';
 import { useIsIpadModalPage } from '../../layouts/Page/hooks';
 import { useIPadModalPageWidth } from '../../layouts/Page/iPadModalPageContext';
 import {
@@ -92,7 +91,7 @@ const useNativeTabContainerWidth = isDualScreenDevice()
       const isTablet = isNativeTablet();
       const isLandscape = useIsSplitView();
       const isSplitViewLayoutDisabled = useIsSplitViewLayoutDisabled();
-      const { width } = useWindowDimensions();
+      const { width } = useTabSceneWindow();
       const isIpadModalPage = useIsIpadModalPage();
       const ipadModalPageWidth = useIPadModalPageWidth();
       if (isIpadModalPage) {

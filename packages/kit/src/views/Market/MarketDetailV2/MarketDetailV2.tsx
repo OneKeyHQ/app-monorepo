@@ -15,7 +15,6 @@ import {
   useRoute,
 } from '@react-navigation/native';
 import { useIntl } from 'react-intl';
-import { useWindowDimensions } from 'react-native';
 
 import type { IPageScreenProps } from '@onekeyhq/components';
 import {
@@ -33,6 +32,7 @@ import {
   usePreventRemove,
   useSafeAreaInsets,
   useSplitSubView,
+  useTabSceneWindow,
 } from '@onekeyhq/components';
 import {
   getRootRoutersLength,
@@ -224,7 +224,7 @@ function MarketDetail({
   const navigationRouteParamsRef = useRef(navigationRouteParams);
   navigationRouteParamsRef.current = navigationRouteParams;
   const media = useMedia();
-  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight } = useTabSceneWindow();
   const { top: safeAreaTop } = useSafeAreaInsets();
   const isDesktopLayout = media.gtLg && !platformEnv.isNative;
   const rootRoutersLength = getRootRoutersLength();

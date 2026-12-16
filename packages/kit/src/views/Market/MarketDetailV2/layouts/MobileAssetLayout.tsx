@@ -11,7 +11,7 @@ import {
 import type { ComponentProps, ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
-import { Keyboard, View, useWindowDimensions } from 'react-native';
+import { Keyboard, View } from 'react-native';
 
 import type { IDialogInstance } from '@onekeyhq/components';
 import {
@@ -30,6 +30,7 @@ import {
   useIsOverlayPage,
   usePageWidth,
   useSafeAreaInsets,
+  useTabSceneWindow,
 } from '@onekeyhq/components';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import { TradingViewChartLoadingMask } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartLoadingMask';
@@ -653,7 +654,7 @@ export function MobileLayout({
   );
   const dialogRef = useRef<IDialogInstance>(null);
 
-  const { height: windowHeight, width: windowWidth } = useWindowDimensions();
+  const { height: windowHeight, width: windowWidth } = useTabSceneWindow();
   const { excludeStartEdgeWidth } = useContext(HeaderScrollGestureContext);
   const [containerWidth, setContainerWidth] = useState(0);
   const [containerHeight, setContainerHeight] = useState(0);

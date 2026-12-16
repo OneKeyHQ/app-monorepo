@@ -1,12 +1,11 @@
 import { useMemo } from 'react';
 
-import { useWindowDimensions } from 'react-native';
-
 import {
   useIPadModalPageWidth,
   useIsIpadModalPage,
   useIsSplitView,
   useMedia,
+  useTabSceneWindow,
 } from '@onekeyhq/components';
 import {
   DESKTOP_MODE_UI_PAGE_BORDER_WIDTH,
@@ -29,7 +28,7 @@ const useNativeTabContainerWidth = isDualScreenDevice()
   : () => {
       const isLandscape = useIsSplitView();
       const shouldUseSplitView = useShouldUseSplitView();
-      const { width } = useWindowDimensions();
+      const { width } = useTabSceneWindow();
       const isIpadModalPage = useIsIpadModalPage();
       const ipadModalPageWidth = useIPadModalPageWidth();
       if (isIpadModalPage) {

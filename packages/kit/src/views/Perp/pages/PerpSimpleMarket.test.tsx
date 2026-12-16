@@ -134,9 +134,7 @@ const mocks = {
   '@onekeyhq/kit-bg/src/services/ServiceHyperLiquid/hyperLiquidApiClients': {
     hyperLiquidApiClients: {},
   },
-  'react-native': {
-    useWindowDimensions: () => ({ width: 390, height: 844 }),
-  },
+  'react-native': {},
   'react-native-reanimated': { useReducedMotion: () => false },
   'react-intl': {
     useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
@@ -153,6 +151,7 @@ const mocks = {
     OverlayPageOwnerScope: Mirror,
   },
   '@onekeyhq/components': {
+    useTabSceneWindow: () => ({ width: 390, height: 844 }),
     useIsModalPage: () => modalPage,
     useSafeAreaInsets: () => ({ bottom: 20 }),
     useScrollContentTabBarOffset: () => 70,

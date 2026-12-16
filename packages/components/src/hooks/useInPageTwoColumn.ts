@@ -1,8 +1,10 @@
 import { createContext, useContext } from 'react';
 
-import { Dimensions, useWindowDimensions } from 'react-native';
+import { Dimensions } from 'react-native';
 
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+
+import { useTabSceneWindow } from './useTabSceneWindow';
 
 // Narrowest landscape window that puts Trade, Perps and Market details
 // beside a second column (iPad Pro 9.7" landscape is 1024pt).
@@ -33,7 +35,7 @@ function isInPageTwoColumnWindow(
 // Follows the window, not the device orientation: Split View, Slide Over and
 // Stage Manager resize the window without rotating it.
 export function useIsInPageTwoColumn(options?: IInPageTwoColumnOptions) {
-  return isInPageTwoColumnWindow(useWindowDimensions(), options);
+  return isInPageTwoColumnWindow(useTabSceneWindow(), options);
 }
 
 // The same rule for navigation helpers that run outside React.
