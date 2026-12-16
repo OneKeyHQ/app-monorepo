@@ -170,7 +170,19 @@ struct MarketWidgetEntry: TimelineEntry {
     return result.usingChartMode(in: store)
   }
 
-  static func homeTimeline(_ base: MarketWidgetEntry, store: MarketWidgetStore) -> Timeline<MarketWidgetEntry> {
+  /// Scheduled WidgetKit timelines fire every 15 minutes, so a quote from the prior cycle is
+  /// just over 15 minutes old at wake time. Allow one missed cycle (30 minutes) for transient
+  /// non-offline errors while still degrading to retryState once older or explicitly offline.
+  private static let transientFallbackMaxAge: TimeInterval = 2 * MarketWidgetRow.lockScreenFreshnessInterval
+
+  private static func isFreshFallbackQuote(_ quote: MarketWidgetQuote?, at now: Date) -> Bool {
+    guard let quote else { return false }
+    let age = now.timeIntervalSince(quote.fetchedAt)
+    return age >= -60 && age < transientFallbackMaxAge
+  }
+
+  static func homeTimeline(_ base: MarketWidgetEntry, store: MarketWidgetStore,
+                           retrySoon: Bool = false) -> Timeline<MarketWidgetEntry> {
     let quotes = MarketWidgetTimelineQuotes(base: base, store: store)
     var dates = quotes.appQuoteExpiryDates
     dates.insert(base.date)
@@ -179,7 +191,7 @@ struct MarketWidgetEntry: TimelineEntry {
         dates.insert(expiry)
       }
     }
-    let retryInterval: TimeInterval = base.rows.contains { $0.failed || $0.quote == nil } ? 60 : 15 * 60
+    let retryInterval: TimeInterval = (retrySoon || base.rows.contains { $0.failed || $0.quote == nil }) ? 60 : 15 * 60
     return Timeline(entries: dates.sorted().map { quotes.entry(at: $0, preservingRefreshFailure: true) },
       policy: .after(base.date.addingTimeInterval(retryInterval)))
   }
@@ -201,7 +213,8 @@ struct MarketWidgetEntry: TimelineEntry {
       let selection = store.selection(kind: kind, instanceID: instanceID)
       let isManualRefresh = store.consumeManualRefresh(kind: kind, instanceID: instanceID)
       let snapshot = entry(selection: selection, isWatchlist: isWatchlist, store: store)
-      let rows = await withTaskGroup(of: (Int, MarketWidgetRow).self) { group in
+      let mode = store.chartMode()
+      let results = await withTaskGroup(of: (Int, MarketWidgetRow, Bool).self) { group in
         for (index, row) in snapshot.rows.enumerated() {
           group.addTask {
             do {
@@ -210,27 +223,42 @@ struct MarketWidgetEntry: TimelineEntry {
               if isManualRefresh {
                 store.clearAppQuotes(for: row.asset, olderThan: quote.fetchedAt)
               }
-              return (index, MarketWidgetRow(asset: row.asset, quote: quote, failed: false))
+              return (index, MarketWidgetRow(asset: row.asset, quote: quote, failed: false), false)
             } catch {
-              MarketWidgetDiagnostics.event("timeline.quote_fallback", error: error)
-              return (index, MarketWidgetRow(asset: row.asset, quote: row.quote?.withFreshChart(), failed: true))
+              let fallback = row.quote?.withFreshChart()
+              let now = Date()
+              let displayQuote = store.quoteSnapshot(for: row.asset, fallback: fallback, mode: mode, at: now).quote(at: now)
+              // Explicit offline errors immediately enter retryState; transient errors preserve a
+              // fresh cached/App-synced quote and retry in 60s instead of blanking the card.
+              let preservedFreshQuote = MarketWidgetService.isTransientRefreshError(error)
+                && Self.isFreshFallbackQuote(displayQuote, at: now)
+              MarketWidgetDiagnostics.event("timeline.quote_fallback", [
+                "assetKind": row.asset.kind.rawValue,
+                "isManualRefresh": isManualRefresh,
+                "preservedFreshQuote": preservedFreshQuote,
+              ], error: error)
+              return (index, MarketWidgetRow(asset: row.asset, quote: fallback, failed: !preservedFreshQuote), true)
             }
           }
         }
-        var results: [(Int, MarketWidgetRow)] = []
-        for await result in group { results.append(result) }
-        return results.sorted { $0.0 < $1.0 }.map(\.1)
+        var collected: [(Int, MarketWidgetRow, Bool)] = []
+        for await result in group { collected.append(result) }
+        return collected.sorted { $0.0 < $1.0 }
       }
+      let rows = results.map(\.1)
+      let hadFailure = results.contains { $0.2 }
       // Settings and privacy can change while a quote is pending in another process.
       let current = store.selection(kind: kind, instanceID: instanceID)
       var base = snapshot
+      var retrySoon = false
       if current == selection {
         base.date = Date()
         base.rows = rows
+        retrySoon = hadFailure
       } else {
         base = entry(selection: current, isWatchlist: isWatchlist, store: store)
       }
-      return homeTimeline(base, store: store)
+      return homeTimeline(base, store: store, retrySoon: retrySoon)
     }
   }
 }

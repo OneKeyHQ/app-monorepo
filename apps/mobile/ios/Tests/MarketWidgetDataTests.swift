@@ -710,12 +710,123 @@ struct MarketWidgetDataTests {
       expect(timeline.policy == .after(entry.date.addingTimeInterval(60)),
         "A recent cache hit cannot delay the next refresh after going offline")
     }
+    expect(MarketWidgetTestURLProtocol.recordedPaths.filter { $0 == "/utility/v1/market/asset/detail" }.count == 4,
+      "Explicit offline errors do not trigger extra transport retries")
+  }
+
+  private static func testTransientRefreshRetryAndFallback() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = MarketWidgetStore(directory: directory)
+    let btc = MarketWidgetAsset.defaults[0]
+    try store.saveConfiguration(json: #"{"schemaVersion":1,"assets":[],"greenUp":true,"locale":"en-US"}"#)
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [MarketWidgetTestURLProtocol.self]
+    let session = URLSession(configuration: configuration)
+    defer { session.invalidateAndCancel() }
+    let service = MarketWidgetService(store: store, session: session, retryDelayNanoseconds: 0)
+    let detailPayload = json(#"{"code":0,"data":{"asset":{"assetId":"btc","symbol":"BTC","name":"Bitcoin"},"market":{"price":"90123.45","priceChange24hPercent":"1.5"}}}"#)
+
+    // 1. A single transient timeout self-heals via the built-in retry.
+    var attempt = 0
+    MarketWidgetTestURLProtocol.configure { _ in
+      attempt += 1
+      if attempt == 1 { throw URLError(.timedOut) }
+      return detailPayload
+    }
+    let recovered = await MarketWidgetEntry.timeline(isWatchlist: false, store: store, service: service)
+    let recoveredRow = recovered.entries.first!.rows.first!
+    expect(!recoveredRow.failed && recoveredRow.quote?.price == "90123.45" && attempt == 2,
+      "A transient timeout retries once and recovers live quotes")
+
+    // 2. A transient HTTP 503 retries once and recovers.
+    var statusAttempt = 0
+    MarketWidgetTestURLProtocol.configureResponse { _ in
+      statusAttempt += 1
+      return statusAttempt == 1 ? (503, Data()) : (200, detailPayload)
+    }
+    let recovered503 = await MarketWidgetEntry.timeline(isWatchlist: false, store: store, service: service)
+    expect(!recovered503.entries.first!.rows.first!.failed && statusAttempt == 2,
+      "A transient HTTP 503 retries once and recovers")
+
+    // 3. Persistent transient timeout preserves a fresh cached quote instead of blanking the single widget,
+    //    while still requesting a 60s early retry.
+    let freshTime = Date()
+    try store.saveQuote(MarketWidgetQuote(asset: btc, price: "88000.00", change24h: "-1.2", fetchedAt: freshTime))
+    var persistentAttempts = 0
+    MarketWidgetTestURLProtocol.configure { _ in
+      persistentAttempts += 1
+      throw URLError(.timedOut)
+    }
+    let preserved = await MarketWidgetEntry.timeline(isWatchlist: false, store: store, service: service)
+    let preservedEntry = preserved.entries.first!
+    let preservedRow = preservedEntry.rows.first!
+    expect(persistentAttempts == 2 && !preservedRow.failed && preservedRow.quote?.price == "88000.00",
+      "A transient failure preserves a fresh cached quote on the single widget")
+    expect(preserved.policy == .after(preservedEntry.date.addingTimeInterval(60)),
+      "Preserving a fresh quote after a transient failure still schedules a 60s retry")
+
+    // 4. Persistent transient HTTP 429 also preserves a fresh App-synced quote even when detail cache is stale.
+    let staleDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: staleDirectory) }
+    let appStore = MarketWidgetStore(directory: staleDirectory)
+    try appStore.saveConfiguration(json: #"{"schemaVersion":1,"assets":[],"greenUp":true,"locale":"en-US"}"#)
+    try appStore.setChartMode(.pro)
+    let appQuoteTime = Date()
+    try appStore.saveQuote(MarketWidgetQuote(asset: btc, price: "80000.00", change24h: "0.1",
+      fetchedAt: appQuoteTime.addingTimeInterval(-1800)))
+    let encoder = JSONEncoder()
+    encoder.dateEncodingStrategy = .millisecondsSince1970
+    let appQuoteData = try encoder.encode(MarketWidgetQuote(asset: btc, price: "89500.00", change24h: "-2.15",
+      fetchedAt: appQuoteTime, isDetailQuote: nil, chartMode: .pro))
+    _ = try appStore.syncQuote(json: "{\"currency\":\"usd\",\"quote\":\(String(decoding: appQuoteData, as: UTF8.self))}")
+    let appService = MarketWidgetService(store: appStore, session: session, retryDelayNanoseconds: 0)
+    MarketWidgetTestURLProtocol.configureResponse { _ in (429, Data()) }
+    let appPreserved = await MarketWidgetEntry.timeline(isWatchlist: false, store: appStore, service: appService)
+    let appPreservedRow = appPreserved.entries.first!.rows.first!
+    expect(!appPreservedRow.failed && appPreservedRow.quote?.price == "89500.00",
+      "A transient 429 does not wipe out a fresh App-synced chart quote")
+
+    // 5. Once the cached quote exceeds the 30-minute transient grace window with no fresh App quote,
+    //    a transient failure enters retryState.
+    let expiredDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: expiredDirectory) }
+    let staleStore = MarketWidgetStore(directory: expiredDirectory)
+    try staleStore.saveConfiguration(json: #"{"schemaVersion":1,"assets":[],"greenUp":true,"locale":"en-US"}"#)
+    try staleStore.saveQuote(MarketWidgetQuote(asset: btc, price: "80000.00", change24h: "0.1",
+      fetchedAt: Date().addingTimeInterval(-1900)))
+    let staleService = MarketWidgetService(store: staleStore, session: session, retryDelayNanoseconds: 0)
+    MarketWidgetTestURLProtocol.configure { _ in throw URLError(.timedOut) }
+    let staleTimeline = await MarketWidgetEntry.timeline(isWatchlist: false, store: staleStore, service: staleService)
+    expect(staleTimeline.entries.first!.rows.first!.failed,
+      "A transient failure enters retryState when the cached quote is past the transient grace window")
+
+    // 6. Non-retryable HTTP 400 fails immediately without retrying and enters retryState.
+    var badRequestAttempts = 0
+    MarketWidgetTestURLProtocol.configureResponse { _ in
+      badRequestAttempts += 1
+      return (400, Data())
+    }
+    let badRequestTimeline = await MarketWidgetEntry.timeline(isWatchlist: false, store: store, service: service)
+    expect(badRequestAttempts == 1 && badRequestTimeline.entries.first!.rows.first!.failed,
+      "Non-retryable HTTP 400 does not retry and enters retryState")
+
+    // 7. DNS resolution failures (e.g. Wi-Fi without internet) enter retryState rather than masking offline state.
+    var dnsAttempts = 0
+    MarketWidgetTestURLProtocol.configure { _ in
+      dnsAttempts += 1
+      throw URLError(.cannotFindHost)
+    }
+    let dnsTimeline = await MarketWidgetEntry.timeline(isWatchlist: false, store: store, service: service)
+    expect(dnsAttempts == 1 && dnsTimeline.entries.first!.rows.first!.failed,
+      "DNS lookup failures do not preserve cached quotes as transient errors")
   }
 
   static func main() async throws {
     try await testFirstSnapshotAndForegroundPrices()
     try await testSelectedTokenSnapshotIcons()
     try await testHomeQuoteExpiry()
+    try await testTransientRefreshRetryAndFallback()
     for isWatchlist in [false, true] {
       let preview = MarketWidgetEntry.preview(isWatchlist: isWatchlist)
       expect(preview.isGalleryPreview && preview.rows.count == (isWatchlist ? 3 : 1),
@@ -2179,10 +2290,14 @@ struct MarketWidgetDataTests {
 
 private final class MarketWidgetTestURLProtocol: URLProtocol, @unchecked Sendable {
   private static let lock = NSLock()
-  private static var handler: ((URLRequest) throws -> Data)?
+  private static var handler: ((URLRequest) throws -> (Int, Data))?
   private static var paths: [String] = []
 
   static func configure(_ handler: @escaping (URLRequest) throws -> Data) {
+    configureResponse { (200, try handler($0)) }
+  }
+
+  static func configureResponse(_ handler: @escaping (URLRequest) throws -> (Int, Data)) {
     lock.lock()
     self.handler = handler
     paths = []
@@ -2203,11 +2318,13 @@ private final class MarketWidgetTestURLProtocol: URLProtocol, @unchecked Sendabl
     let handler = Self.handler
     Self.lock.unlock()
     do {
-      guard let handler, let url = request.url,
-            let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil) else {
+      guard let handler, let url = request.url else {
         throw URLError(.badServerResponse)
       }
-      let data = try handler(request)
+      let (statusCode, data) = try handler(request)
+      guard let response = HTTPURLResponse(url: url, statusCode: statusCode, httpVersion: nil, headerFields: nil) else {
+        throw URLError(.badServerResponse)
+      }
       client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
       client?.urlProtocol(self, didLoad: data)
       client?.urlProtocolDidFinishLoading(self)

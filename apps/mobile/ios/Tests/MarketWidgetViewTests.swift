@@ -24,6 +24,7 @@ struct MarketWidgetViewTests {
     testPriceFormatting()
     testQuoteAnnouncements(at: now)
     testSingleQuoteFailure(at: now)
+    testRetryStateOpensApp(at: now)
     testLockScreenCachedChange(at: now)
     for size in [CGSize(width: 292, height: 141), CGSize(width: 305.5, height: 141),
                  CGSize(width: 321, height: 148), CGSize(width: 329, height: 155)] {
@@ -95,6 +96,45 @@ struct MarketWidgetViewTests {
       precondition(failedAfterClose == failed, "The retry state must show the refresh time, not the trade time")
     }
     print("PASS: single coin hides cached values after a failed refresh in both themes")
+  }
+
+  @MainActor private static func testRetryStateOpensApp(at now: Date) {
+    let btc = MarketWidgetAsset.defaults[0]
+    let quote = MarketWidgetQuote(asset: btc, price: "44715.00", change24h: "-2.15", fetchedAt: now)
+    let singleFailed = MarketWidgetEntry(
+      date: now,
+      configuration: .initial,
+      rows: [MarketWidgetRow(asset: btc, quote: quote, failed: true)],
+      isWatchlist: false,
+      selectionUnavailable: false,
+      isGalleryPreview: false
+    )
+    let singleView = MarketWidgetView(entry: singleFailed)
+    precondition(singleView.widgetURL == btc.detailURL && singleView.widgetURL != nil,
+      "A failed single widget must keep its asset detail URL so tapping the retry body opens OneKey")
+
+    let listFailed = MarketWidgetEntry(
+      date: now,
+      configuration: .initial,
+      rows: MarketWidgetAsset.defaults.map { MarketWidgetRow(asset: $0, quote: quote, failed: true) },
+      isWatchlist: true,
+      selectionUnavailable: false,
+      isGalleryPreview: false
+    )
+    let listView = MarketWidgetView(entry: listFailed)
+    precondition(listView.widgetURL == URL(string: "onekey-wallet://market_widget"),
+      "A failed list widget must open OneKey Market when tapped")
+
+    // Non-preview retry state keeps the header refresh button and bottom edit link while
+    // leaving the center retry body free of a Button(intent:) wrapper so taps use widgetURL.
+    var singlePreviewFailed = singleFailed
+    singlePreviewFailed.isGalleryPreview = true
+    let size = CGSize(width: 141, height: 141)
+    let nonPreviewBody = renderImage(singleView, scheme: .light, size: size)
+    let previewBody = renderImage(MarketWidgetView(entry: singlePreviewFailed), scheme: .light, size: size)
+    precondition(nonPreviewBody != previewBody,
+      "Non-preview retry state must still render the header refresh button and bottom edit link")
+    print("PASS: retry state routes taps to widgetURL for single and list widgets")
   }
 
   @MainActor private static func testLockScreenCachedChange(at now: Date) {

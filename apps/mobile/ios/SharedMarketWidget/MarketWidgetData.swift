@@ -1373,5 +1373,6 @@ private struct MarketWidgetLockScreenAssets: Codable {
 
 enum MarketWidgetError: Error {
   case invalidConfiguration, storageUnavailable, invalidQuote, invalidResponse
+  case transientHTTPStatus(Int)
   case invalidProfile, profileNotFound, profileLimitReached, privacyMasked
 }

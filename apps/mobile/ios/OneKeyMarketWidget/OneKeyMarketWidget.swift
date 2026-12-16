@@ -335,8 +335,10 @@ struct MarketWidgetView: View {
       .resizable().scaledToFit().frame(width: size, height: size)
   }
 
-  private var widgetURL: URL? {
-    if entry.rows.count == 1 { return entry.rows.first?.asset.detailURL }
+  var widgetURL: URL? {
+    if entry.rows.count == 1 {
+      return entry.rows.first?.asset.detailURL ?? URL(string: "onekey-wallet://market_widget")
+    }
     if #available(iOS 17.0, *), entry.rows.isEmpty { return entry.editorURL }
     return URL(string: "onekey-wallet://market_widget")
   }
@@ -377,23 +379,15 @@ struct MarketWidgetView: View {
     }
   }
 
-  @ViewBuilder private var retryState: some View {
-    let content = VStack(spacing: 8) {
+  // Let taps fall through to .widgetURL so the card opens OneKey as prompted;
+  // in-place refresh stays on the header's dedicated refreshButton.
+  private var retryState: some View {
+    VStack(spacing: 8) {
       Text(localized("wallet.price_unavailable")).font(.system(size: 14, weight: .semibold))
       Text(localized("market_widget_open_retry__msg")).font(.system(size: 12)).foregroundStyle(secondary)
     }
     .multilineTextAlignment(.center)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
-    if #available(iOS 17.0, *), !entry.isGalleryPreview,
-       entry.configuration?.privacyMasked != true {
-      Button(intent: MarketWidgetRefreshIntent(kind: entry.isWatchlist ? .list : .single, instanceID: entry.profileID)) {
-        content
-      }
-      .buttonStyle(.borderless)
-      .accessibilityLabel(localized("global.refresh"))
-    } else {
-      content
-    }
   }
 
   private func listRow(_ row: MarketWidgetRow) -> some View {

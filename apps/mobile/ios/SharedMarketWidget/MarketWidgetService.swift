@@ -9,8 +9,16 @@ struct MarketWidgetSearchResult {
 
 actor MarketWidgetService {
   static let shared = MarketWidgetService()
+  static let defaultRetryDelayNanoseconds: UInt64 = 500_000_000
+  /// WidgetKit freezes the extension between 15-minute timelines; NAT/LB idle timeouts often
+  /// half-close pooled HTTP/2 sockets well before the next wake, causing 10s -1001 timeouts.
+  static let idleSessionResetInterval: TimeInterval = 45
+
   private let store: MarketWidgetStore
-  private let session: URLSession
+  private let injectedSession: URLSession?
+  private var liveSession: URLSession?
+  private var lastSessionActivityAt: Date?
+  private let retryDelayNanoseconds: UInt64
   private var trendingRequest: Task<MarketWidgetCatalog, Error>?
   private var requests: [String: Task<MarketWidgetQuote, Error>] = [:]
   private var iconRequests: [String: (id: UUID, timeout: TimeInterval, task: Task<Bool, Never>)] = [:]
@@ -20,9 +28,48 @@ actor MarketWidgetService {
   private var suggestionRefresh: (id: UUID, task: Task<Void, Never>)?
   private var editorMetadataRequest: Task<Void, Never>?
 
-  init(store: MarketWidgetStore = MarketWidgetStore(), session: URLSession = .shared) {
+  init(store: MarketWidgetStore = MarketWidgetStore(), session: URLSession = .shared,
+       retryDelayNanoseconds: UInt64 = defaultRetryDelayNanoseconds) {
     self.store = store
-    self.session = session
+    self.injectedSession = session === URLSession.shared ? nil : session
+    self.retryDelayNanoseconds = retryDelayNanoseconds
+  }
+
+  private static func makeEphemeralSession() -> URLSession {
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.urlCache = nil
+    configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+    configuration.waitsForConnectivity = false
+    return URLSession(configuration: configuration)
+  }
+
+  private func currentSession(now: Date = Date()) -> URLSession {
+    if let injectedSession { return injectedSession }
+    if let liveSession, let lastSessionActivityAt {
+      let idle = now.timeIntervalSince(lastSessionActivityAt)
+      if idle >= 0 && idle < Self.idleSessionResetInterval {
+        self.lastSessionActivityAt = now
+        return liveSession
+      }
+      liveSession.finishTasksAndInvalidate()
+      self.liveSession = nil
+    }
+    let fresh = Self.makeEphemeralSession()
+    liveSession = fresh
+    lastSessionActivityAt = now
+    return fresh
+  }
+
+  private func retireLiveSession(_ failed: URLSession) {
+    guard injectedSession == nil, liveSession === failed else { return }
+    failed.finishTasksAndInvalidate()
+    liveSession = nil
+    lastSessionActivityAt = nil
+  }
+
+  private func noteSessionActivity(_ session: URLSession, at now: Date = Date()) {
+    guard injectedSession == nil, liveSession === session else { return }
+    lastSessionActivityAt = now
   }
 
   func quote(for asset: MarketWidgetAsset, locale: String, includingChart: Bool = false,
@@ -48,11 +95,20 @@ actor MarketWidgetService {
       MarketWidgetDiagnostics.event("quote.request_coalesced")
       return try await request.value
     }
+    let activeSession = currentSession()
+    let useFreshRetrySession = injectedSession == nil
     let request = Task {
-      let quote = try await Self.fetch(asset: asset, locale: locale, store: store, session: session)
-      do { try store.saveQuote(quote); MarketWidgetDiagnostics.event("quote.cached") }
-      catch { MarketWidgetDiagnostics.event("quote.cache_write_failed", error: error) }
-      return quote
+      do {
+        let quote = try await Self.fetch(asset: asset, locale: locale, store: store, session: activeSession,
+          retryDelayNanoseconds: retryDelayNanoseconds, useFreshSessionOnRetry: useFreshRetrySession)
+        self.noteSessionActivity(activeSession)
+        do { try store.saveQuote(quote); MarketWidgetDiagnostics.event("quote.cached") }
+        catch { MarketWidgetDiagnostics.event("quote.cache_write_failed", error: error) }
+        return quote
+      } catch {
+        if Self.isTransientRefreshError(error) { self.retireLiveSession(activeSession) }
+        throw error
+      }
     }
     requests[asset.id] = request
     defer { requests[asset.id] = nil }
@@ -86,6 +142,7 @@ actor MarketWidgetService {
       }
     }
     guard store.permitsRequests(for: asset), store.icon(for: asset) == nil else { return false }
+    let activeSession = currentSession()
     let requestID = UUID()
     let request = Task {
       let deadline = ProcessInfo.processInfo.systemUptime + timeout
@@ -99,7 +156,7 @@ actor MarketWidgetService {
       for url in logos.compactMap(Self.validIconURL) where attempted.insert(url).inserted {
         let remaining = remainingTime()
         guard remaining > 0 else { return false }
-        if await Self.fetchIcon(from: url, for: asset, store: store, session: session, timeout: remaining) {
+        if await Self.fetchIcon(from: url, for: asset, store: store, session: activeSession, timeout: remaining) {
           return true
         }
       }
@@ -107,13 +164,13 @@ actor MarketWidgetService {
       guard let detailLocale, detailTimeout > 0,
             !store.hasRecentMetadata(for: asset),
             let quote = try? await Self.fetch(asset: asset, locale: detailLocale, store: store,
-              session: session, timeout: detailTimeout) else { return false }
+              session: activeSession, timeout: detailTimeout) else { return false }
       // Record the detail lookup so logo-less assets do not re-hit detail on every snapshot.
       try? store.saveMetadata(quote.asset)
       guard let url = Self.validIconURL(quote.asset.logoURL), attempted.insert(url).inserted else { return false }
       let remaining = remainingTime()
       guard remaining > 0 else { return false }
-      return await Self.fetchIcon(from: url, for: asset, store: store, session: session, timeout: remaining)
+      return await Self.fetchIcon(from: url, for: asset, store: store, session: activeSession, timeout: remaining)
     }
     iconRequests[asset.id] = (id: requestID, timeout: timeout, task: request)
     defer { if iconRequests[asset.id]?.id == requestID { iconRequests[asset.id] = nil } }
@@ -130,9 +187,14 @@ actor MarketWidgetService {
     if let request = chartRequests[asset.id] {
       return current.merging(try? await request.value)
     }
+    let activeSession = currentSession()
+    let useFreshRetrySession = injectedSession == nil
     let request = Task {
       let startedAt = Date()
-      let points = try await Self.fetchChart(asset: asset, locale: locale, now: startedAt, store: store, session: session)
+      let points = try await Self.fetchChart(asset: asset, locale: locale, now: startedAt, store: store,
+        session: activeSession, retryDelayNanoseconds: retryDelayNanoseconds,
+        useFreshSessionOnRetry: useFreshRetrySession)
+      self.noteSessionActivity(activeSession)
       guard store.permitsRequests(for: asset) else { throw MarketWidgetError.invalidConfiguration }
       var updated = quote
       updated.chart = points
@@ -153,10 +215,14 @@ actor MarketWidgetService {
     }
     if let cached = store.trending(), Date().timeIntervalSince(cached.fetchedAt) < 900 { return cached }
     if let trendingRequest { return try await trendingRequest.value }
+    let activeSession = currentSession()
+    let useFreshRetrySession = injectedSession == nil
     let task = Task {
       var request = try Self.request(for: MarketWidgetAsset.defaults[0], locale: locale)
       request.url = URL(string: "https://utility.onekeycn.com/utility/v2/market/trending")
-      let catalog = try Self.decodeTrending(try await Self.response(for: request, session: session), fetchedAt: Date())
+      let catalog = try Self.decodeTrending(try await Self.response(for: request, session: activeSession,
+        retryDelayNanoseconds: retryDelayNanoseconds, useFreshSessionOnRetry: useFreshRetrySession), fetchedAt: Date())
+      self.noteSessionActivity(activeSession)
       try store.saveTrending(catalog)
       return catalog
     }
@@ -222,16 +288,17 @@ actor MarketWidgetService {
     let request: (id: UUID, task: Task<MarketWidgetSearchResult, Error>)
     if let pending = searchRequests[key] { request = pending }
     else {
+      let activeSession = currentSession()
       request = (UUID(), Task {
         if stocksOnly {
           let assets = try Self.decodeStockSearch(await Self.response(
-            for: Self.searchRequest(query: query, locale: locale, stocks: true), session: session))
+            for: Self.searchRequest(query: query, locale: locale, stocks: true), session: activeSession))
           return MarketWidgetSearchResult(assets: assets, isComplete: true)
         }
         async let tokens = try? Self.decodeSearch(await Self.response(
-          for: Self.searchRequest(query: query, locale: locale), session: session))
+          for: Self.searchRequest(query: query, locale: locale), session: activeSession))
         async let stocks = try? Self.decodeStockSearch(await Self.response(
-          for: Self.searchRequest(query: query, locale: locale, stocks: true), session: session))
+          for: Self.searchRequest(query: query, locale: locale, stocks: true), session: activeSession))
         let results = await (tokens, stocks)
         guard results.0 != nil || results.1 != nil else { throw MarketWidgetError.invalidResponse }
         var seen = Set<String>()
@@ -318,9 +385,10 @@ actor MarketWidgetService {
   func refreshEditorMetadata() async {
     guard let configuration = store.configuration().configuration, configuration.privacyMasked != true else { return }
     if let request = editorMetadataRequest { await request.value; return }
+    let activeSession = currentSession()
     let request = Task {
       _ = try? await trending(locale: configuration.locale)
-      await Self.prepareEditorMetadata(store: store, session: session)
+      await Self.prepareEditorMetadata(store: store, session: activeSession)
     }
     editorMetadataRequest = request
     defer { editorMetadataRequest = nil }
@@ -396,35 +464,79 @@ actor MarketWidgetService {
     return request
   }
 
-  private static func response(for request: URLRequest, session: URLSession = .shared) async throws -> Data {
-    let started = Date()
-    let requestID = request.value(forHTTPHeaderField: "X-Onekey-Request-ID") ?? UUID().uuidString
-    let path = request.url?.path ?? ""
-    let operation = path.contains("kline") ? "chart" : path.contains("trending") ? "ranking"
-      : path.contains("search") ? "search" : "quote"
-    var status = 0
-    MarketWidgetDiagnostics.event("request.started", ["requestId": requestID, "operation": operation])
-    do {
-      let (data, response) = try await session.data(for: request)
-      status = (response as? HTTPURLResponse)?.statusCode ?? 0
-      guard (200..<300).contains(status), data.count <= 1_048_576 else { throw MarketWidgetError.invalidResponse }
-      MarketWidgetDiagnostics.event("request.completed", ["requestId": requestID, "operation": operation,
-        "httpStatus": status, "durationMs": Int(Date().timeIntervalSince(started) * 1000)])
-      return data
-    } catch {
-      MarketWidgetDiagnostics.event("request.failed", ["requestId": requestID, "operation": operation,
-        "httpStatus": status, "durationMs": Int(Date().timeIntervalSince(started) * 1000)], error: error)
-      throw error
+  static func isTransientRefreshError(_ error: Error) -> Bool {
+    if case MarketWidgetError.transientHTTPStatus = error { return true }
+    guard let urlError = error as? URLError else { return false }
+    switch urlError.code {
+    case .timedOut, .networkConnectionLost, .cannotConnectToHost, .badServerResponse:
+      return true
+    default:
+      return false
     }
   }
 
+  private static func isRetryableHTTPStatus(_ status: Int) -> Bool {
+    status == 429 || (500..<600).contains(status)
+  }
+
+  private static func response(for request: URLRequest, session: URLSession = .shared,
+                               retryDelayNanoseconds: UInt64 = defaultRetryDelayNanoseconds,
+                               allowRetry: Bool = true,
+                               useFreshSessionOnRetry: Bool = false) async throws -> Data {
+    let path = request.url?.path ?? ""
+    let operation = path.contains("kline") ? "chart" : path.contains("trending") ? "ranking"
+      : path.contains("search") ? "search" : "quote"
+    let maxAttempts = allowRetry && operation != "search" ? 2 : 1
+    var currentRequest = request
+    for attempt in 0..<maxAttempts {
+      let started = Date()
+      let requestID = currentRequest.value(forHTTPHeaderField: "X-Onekey-Request-ID") ?? UUID().uuidString
+      var status = 0
+      let retrySession: URLSession? = (attempt > 0 && (useFreshSessionOnRetry || session === URLSession.shared))
+        ? makeEphemeralSession() : nil
+      defer { retrySession?.finishTasksAndInvalidate() }
+      let attemptSession = retrySession ?? session
+      MarketWidgetDiagnostics.event("request.started", [
+        "requestId": requestID, "operation": operation, "attempt": attempt + 1, "freshSession": retrySession != nil,
+      ])
+      do {
+        let (data, response) = try await attemptSession.data(for: currentRequest)
+        status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if isRetryableHTTPStatus(status) { throw MarketWidgetError.transientHTTPStatus(status) }
+        guard (200..<300).contains(status), data.count <= 1_048_576 else { throw MarketWidgetError.invalidResponse }
+        MarketWidgetDiagnostics.event("request.completed", ["requestId": requestID, "operation": operation,
+          "httpStatus": status, "durationMs": Int(Date().timeIntervalSince(started) * 1000), "attempt": attempt + 1])
+        return data
+      } catch {
+        let willRetry = attempt + 1 < maxAttempts && !Task.isCancelled && isTransientRefreshError(error)
+        MarketWidgetDiagnostics.event("request.failed", ["requestId": requestID, "operation": operation,
+          "httpStatus": status, "durationMs": Int(Date().timeIntervalSince(started) * 1000),
+          "attempt": attempt + 1, "retrying": willRetry], error: error)
+        guard willRetry else { throw error }
+        if retryDelayNanoseconds > 0 {
+          try await Task.sleep(nanoseconds: retryDelayNanoseconds)
+        }
+        let retryID = UUID().uuidString
+        currentRequest.setValue(retryID, forHTTPHeaderField: "X-Onekey-Request-ID")
+        currentRequest.setValue(retryID, forHTTPHeaderField: "X-Amzn-Trace-Id")
+        currentRequest.timeoutInterval = min(currentRequest.timeoutInterval, 8)
+      }
+    }
+    throw MarketWidgetError.invalidResponse
+  }
+
   static func fetch(asset: MarketWidgetAsset, locale: String, store: MarketWidgetStore = MarketWidgetStore(),
-                    session: URLSession = .shared, timeout: TimeInterval? = nil) async throws -> MarketWidgetQuote {
+                    session: URLSession = .shared, timeout: TimeInterval? = nil,
+                    retryDelayNanoseconds: UInt64 = defaultRetryDelayNanoseconds,
+                    useFreshSessionOnRetry: Bool = false) async throws -> MarketWidgetQuote {
     guard store.permitsRequests(for: asset) else { throw MarketWidgetError.invalidConfiguration }
     let startedAt = Date()
     var request = try request(for: asset, locale: locale)
     if let timeout { request.timeoutInterval = timeout }
-    let quote = try decode(try await response(for: request, session: session), asset: asset, fetchedAt: startedAt)
+    let data = try await response(for: request, session: session,
+      retryDelayNanoseconds: retryDelayNanoseconds, allowRetry: timeout == nil,
+      useFreshSessionOnRetry: useFreshSessionOnRetry)
+    let quote = try decode(data, asset: asset, fetchedAt: startedAt)
     // A detail request can finish after the host masks widgets or removes this asset.
     guard store.permitsRequests(for: asset) else { throw MarketWidgetError.invalidConfiguration }
     return quote.merging(store.quote(for: asset))
@@ -458,10 +570,14 @@ actor MarketWidgetService {
   }
 
   private static func fetchChart(asset: MarketWidgetAsset, locale: String, now: Date, store: MarketWidgetStore,
-                                 session: URLSession) async throws -> [MarketWidgetChartPoint] {
+                                 session: URLSession,
+                                 retryDelayNanoseconds: UInt64 = defaultRetryDelayNanoseconds,
+                                 useFreshSessionOnRetry: Bool = false) async throws -> [MarketWidgetChartPoint] {
     guard store.permitsRequests(for: asset) else { throw MarketWidgetError.invalidConfiguration }
     let request = try chartRequest(for: asset, locale: locale, now: now)
-    return try decodeChart(try await response(for: request, session: session), asset: asset, now: now)
+    return try decodeChart(try await response(for: request, session: session,
+      retryDelayNanoseconds: retryDelayNanoseconds,
+      useFreshSessionOnRetry: useFreshSessionOnRetry), asset: asset, now: now)
   }
 
   static func decodeChart(_ data: Data, asset: MarketWidgetAsset, now: Date = Date()) throws -> [MarketWidgetChartPoint] {
