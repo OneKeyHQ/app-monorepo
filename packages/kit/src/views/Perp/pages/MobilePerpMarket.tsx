@@ -22,6 +22,7 @@ import {
   GlassButtonCapsule,
   Icon,
   IconButton,
+  NavBackButton,
   Page,
   ScrollView,
   SizableText,
@@ -517,7 +518,10 @@ function MobilePerpMarket({
   // The iPad landscape chart column beside the Perps form.
   const isChartPane = useInPagePane() === 'secondary';
   const isChartFullscreen = perpChartFullscreenStore.useIsFullscreen();
-  const { height: windowHeight } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  // The column's own width, not the store: it stays wide until it has slid
+  // back beside the form, so the title does not move ahead of the rest.
+  const isChartPaneWide = isChartPane && columnWidth === windowWidth;
   const { top: safeAreaTop, bottom: safeAreaBottom } = useSafeAreaInsets();
   const isTitleInLeftItem = isFoldableIPhone();
   const usesInPageHeader = Boolean(inPageHeaderGeometry);
@@ -802,11 +806,28 @@ function MobilePerpMarket({
           justifyContent="space-between"
           bg="$bgApp"
         >
-          {renderHeaderTitle()}
+          <XStack alignItems="center" gap="$3">
+            {isChartPaneWide ? (
+              <NavBackButton
+                accessibilityLabel={intl.formatMessage({
+                  id: ETranslations.global_back,
+                })}
+                onPress={() => perpChartFullscreenStore.setFullscreen(false)}
+              />
+            ) : null}
+            {renderHeaderTitle()}
+          </XStack>
           {renderHeaderRight()}
         </XStack>
       ) : null,
-    [isSplitDetailActive, renderHeaderTitle, renderHeaderRight, safeAreaTop],
+    [
+      intl,
+      isChartPaneWide,
+      isSplitDetailActive,
+      renderHeaderTitle,
+      renderHeaderRight,
+      safeAreaTop,
+    ],
   );
 
   useEffect(() => {
