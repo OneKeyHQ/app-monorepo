@@ -299,6 +299,63 @@ describe('desktop Earn portfolio account ownership', () => {
     },
   );
 
+  it('loads once on narrow activation after a retained desktop home reconnects effects', async () => {
+    const view = renderHook(
+      ({ wide }) => useEarnPortfolio({ isActive: !wide, syncOverview: !wide }),
+      { initialProps: { wide: true }, reactStrictMode: true },
+    );
+    expect(mockStaking.getAvailableAssetsV2).not.toHaveBeenCalled();
+    view.rerender({ wide: false });
+    await waitFor(() => expect(view.result.current.isSettled).toBe(true));
+    expect(mockStaking.getAvailableAssetsV2).toHaveBeenCalledTimes(1);
+    expect(view.result.current.earnTotalFiatValue.toFixed()).toBe('10');
+    view.unmount();
+  });
+
+  it('revalidates a recent narrow read after a wide session changed the holdings', async () => {
+    const view = renderHook(
+      ({ wide }) => useEarnPortfolio({ isActive: !wide, syncOverview: !wide }),
+      { initialProps: { wide: false } },
+    );
+    await waitFor(() =>
+      expect(view.result.current.principalRead).toBe('complete'),
+    );
+    expect(view.result.current.earnTotalFiatValue.toFixed()).toBe('10');
+    view.rerender({ wide: true });
+    mockStaking.fetchInvestmentBatchDetail.mockResolvedValueOnce({
+      items: [investment('25')],
+      errors: [],
+    });
+    view.rerender({ wide: false });
+    await waitFor(() =>
+      expect(view.result.current.earnTotalFiatValue.toFixed()).toBe('25'),
+    );
+    expect(mockStaking.getAvailableAssetsV2).toHaveBeenCalledTimes(2);
+    view.unmount();
+  });
+
+  it('retires the narrow request still discovering assets when the layout widens', async () => {
+    const assets = Promise.withResolvers<[]>();
+    mockStaking.getAvailableAssetsV2.mockReturnValueOnce(assets.promise);
+    const view = renderHook(
+      ({ wide }) => useEarnPortfolio({ isActive: !wide, syncOverview: !wide }),
+      { initialProps: { wide: false } },
+    );
+    await waitFor(() =>
+      expect(mockStaking.getAvailableAssetsV2).toHaveBeenCalledTimes(1),
+    );
+    view.rerender({ wide: true });
+    await act(async () => assets.resolve([]));
+    expect(mockActions.current.updateEarnAccounts).not.toHaveBeenCalled();
+    expect(mockSetCache).not.toHaveBeenCalled();
+    view.rerender({ wide: false });
+    await waitFor(() =>
+      expect(view.result.current.earnTotalFiatValue.toFixed()).toBe('10'),
+    );
+    expect(mockStaking.getAvailableAssetsV2).toHaveBeenCalledTimes(2);
+    view.unmount();
+  });
+
   it('starts one automatic request when Earn becomes active', async () => {
     let resolveAssets = () => {};
     mockStaking.getAvailableAssetsV2.mockReturnValueOnce(

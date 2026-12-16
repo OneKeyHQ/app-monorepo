@@ -1154,7 +1154,16 @@ describe('phone Deposit', () => {
     pressDeposit();
     expect(mockPushOffers).toHaveBeenCalledWith(
       expect.anything(),
-      expect.objectContaining({ offerKey: 'evm--1-Morpho-0xVault' }),
+      expect.objectContaining({
+        offerKey: 'evm--1-Morpho-0xVault',
+        depositRoute: JSON.stringify([
+          'protocol',
+          'evm--1',
+          'usdc',
+          'morpho',
+          '0xvault',
+        ]),
+      }),
     );
   });
 
