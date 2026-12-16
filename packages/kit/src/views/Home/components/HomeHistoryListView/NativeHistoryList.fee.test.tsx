@@ -664,6 +664,40 @@ describe('address names across a filter remount', () => {
     expect(description()).toBe('18:49 • bc1q…payee');
   });
 
+  // Copilot review on #15268: two reads of one address can land out of order (two lists mounted at once).
+  it('keeps the newer name when an older read lands last', async () => {
+    mockAddressKey = 'label-out-of-order';
+    const resolvers: ((value: { addressBookName?: string }) => void)[] = [];
+    mockQueryAddress.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolvers.push(resolve);
+        }),
+    );
+    const older = render(<NativeHistoryList {...baseProps} />);
+    await act(async () => {});
+    const newer = render(
+      <NativeHistoryList
+        {...baseProps}
+        frozenTopIdentityKey="test-owner|filter:send"
+      />,
+    );
+    await act(async () => {});
+    expect(resolvers).toHaveLength(2);
+    await act(async () => {
+      resolvers[1]({ addressBookName: 'New name' });
+    });
+    await act(async () => {
+      resolvers[0]({ addressBookName: 'Old name' });
+    });
+    older.unmount();
+    newer.unmount();
+
+    mockQueryAddress.mockImplementation(() => new Promise(() => {}));
+    remount();
+    expect(description()).toBe('18:49 • New name');
+  });
+
   it('forgets a name the address book no longer has', async () => {
     mockAddressKey = 'label-removed';
     const first = render(<NativeHistoryList {...baseProps} />);

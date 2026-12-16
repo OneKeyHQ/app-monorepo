@@ -118,9 +118,13 @@ function readCachedHistoryNetworkData(networkRequestIdentity: string) {
 // after a filter change its rows showed bare addresses until the names were read again (OK-69560). Each mount still
 // reads them.
 const historyAddressLabelCache = new Map<string, string | undefined>();
+// When each kept name's read started, as for the network data above: reads land out of order, and one that started
+// earlier never replaces one that started later.
+const historyAddressLabelReadStarts = new Map<string, number>();
+let historyAddressLabelReadCount = 0;
 // Names also change while no list is mounted (an address-book entry edited in Settings), so the kept ones are dropped
-// for as long as the app runs, and a read that started before a drop stays out of the cache.
-let historyAddressLabelGeneration = 0;
+// for as long as the app runs, and a read that started before the last drop stays out of the cache.
+let historyAddressLabelDroppedAt = 0;
 let historyAddressLabelDropRegistered = false;
 
 function registerHistoryAddressLabelDrop() {
@@ -128,7 +132,8 @@ function registerHistoryAddressLabelDrop() {
   historyAddressLabelDropRegistered = true;
   const drop = () => {
     historyAddressLabelCache.clear();
-    historyAddressLabelGeneration += 1;
+    historyAddressLabelReadStarts.clear();
+    historyAddressLabelDroppedAt = historyAddressLabelReadCount;
   };
   appEventBus.on(EAppEventBusNames.WalletUpdate, drop);
   appEventBus.on(EAppEventBusNames.AccountUpdate, drop);
@@ -591,11 +596,12 @@ export function NativeHistoryList(
         targets: [string, { networkId: string; address: string }][];
       };
       const cache = addressCacheRef.current;
-      const generation = historyAddressLabelGeneration;
       await promiseAllSettledEnhanced(
         targets
           .filter(([key]) => !cache.has(key))
           .map(([key, target]) => async () => {
+            historyAddressLabelReadCount += 1;
+            const readStart = historyAddressLabelReadCount;
             const result =
               await backgroundApiProxy.serviceAccountProfile.queryAddress({
                 ...target,
@@ -605,8 +611,13 @@ export function NativeHistoryList(
               });
             const label = result.addressBookName || result.walletAccountName;
             cache.set(key, label);
-            if (generation === historyAddressLabelGeneration)
+            if (
+              readStart > historyAddressLabelDroppedAt &&
+              readStart > (historyAddressLabelReadStarts.get(key) ?? 0)
+            ) {
+              historyAddressLabelReadStarts.set(key, readStart);
               historyAddressLabelCache.set(key, label);
+            }
           }),
         { concurrency: 4, continueOnError: true },
       );
