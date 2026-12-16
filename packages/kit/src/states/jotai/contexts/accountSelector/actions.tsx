@@ -129,6 +129,7 @@ import {
   defaultSelectedAccount,
   selectedAccountsAtom,
 } from './atoms';
+import { ConfirmAccountSelectRequests } from './confirmAccountSelectRequests';
 import { shouldDeriveCardanoForWalletSession } from './hardwareWalletSessionUtils';
 import {
   EAccountSelectOutcome,
@@ -170,6 +171,7 @@ import type {
   IAccountSelectorUpdateMeta,
   ISelectedAccountsAtomMap,
 } from './atoms';
+import type { IConfirmAccountSelectEnding } from './confirmAccountSelectRequests';
 import type {
   IAutoDeriveSyncOutcome,
   IAutoSelectOutcome,
@@ -254,11 +256,6 @@ function isStaleSelectionIntentError(error: unknown) {
     staleSelectionIntentErrors.has(error)
   );
 }
-
-// How one confirmAccountSelect request ended. 'dropped' is a plain `false`:
-// the request told nobody anything. The other two gave its caller a definite
-// answer, so the request settled the selection on its own.
-type IConfirmAccountSelectEnding = 'confirmed' | 'dropped' | 'rejected';
 
 // Declares whether a raw selection write also advances updateMeta.updatedAt.
 // 'bumped'    — the caller advances the revision alongside the write, so the
@@ -3054,53 +3051,9 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
     },
   );
 
-  // Keyed by scene + selector num so concurrent selections in different
-  // scenes cannot cancel each other.
-  confirmAccountSelectLatestRequestIdMap = new Map<string, number>();
-
-  // Same key. The ending of every request that is still running, so that a
-  // request whose save was voided can wait for the requests that came after
-  // it. A pending request id alone does not say whether one of them will save.
-  confirmAccountSelectPendingEndingMap = new Map<
-    string,
-    Map<number, Promise<IConfirmAccountSelectEnding>>
-  >();
-
-  // True when a request newer than `confirmRequestId` settled the selection on
-  // its own: it confirmed, or it rejected and its caller reports that failure.
-  // Requests that were only dropped do not count, however many there were,
-  // because then the older request is the last one able to report anything.
-  async hasNewerConfirmAccountSelectSettled({
-    confirmRequestId,
-    confirmRequestKey,
-  }: {
-    confirmRequestId: number;
-    confirmRequestKey: string;
-  }): Promise<boolean> {
-    const newerEndings = [
-      ...(this.confirmAccountSelectPendingEndingMap.get(confirmRequestKey) ??
-        []),
-    ]
-      .filter(([requestId]) => requestId > confirmRequestId)
-      .map(([, ending]) => ending);
-    if (!newerEndings.length) {
-      return false;
-    }
-    const endings = await Promise.all(newerEndings);
-    if (endings.some((ending) => ending !== 'dropped')) {
-      return true;
-    }
-    // Every request seen so far was dropped. Look again for the ones that
-    // started while waiting; a finished request has already left the map.
-    return this.hasNewerConfirmAccountSelectSettled({
-      confirmRequestId,
-      confirmRequestKey,
-    });
-  }
+  confirmAccountSelectRequests = new ConfirmAccountSelectRequests();
 
   storeScopeIdSequence = 0;
-
-  confirmAccountSelectRequestSequence = 0;
 
   confirmAccountSelect = contextAtomMethod(
     async (
@@ -3150,7 +3103,6 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
       }
 
       const requestContextData = get(accountSelectorContextDataAtom());
-      const confirmRequestId = (this.confirmAccountSelectRequestSequence += 1);
       // The bucket is resolved once per store and then reused for the store's
       // whole lifetime. Scene identity only exists after AccountSelectorEffects
       // mounts, so re-deriving the key on every call would put requests sent
@@ -3198,10 +3150,9 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
         }
         return false;
       };
-      this.confirmAccountSelectLatestRequestIdMap.set(
-        confirmRequestKey,
-        confirmRequestId,
-      );
+      const confirmRequest =
+        this.confirmAccountSelectRequests.begin(confirmRequestKey);
+      const confirmRequestId = confirmRequest.id;
       const perfEnabled = isAccountSelectorPerfDebugEnabled();
       const accountSelectStartedAt = perfEnabled
         ? getAccountSelectorPerfTimestamp()
@@ -3226,22 +3177,6 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
       let stateOutcome: ESelectionUpdateOutcome | undefined;
       let transitionId: number | undefined;
       let confirmEnding: IConfirmAccountSelectEnding = 'dropped';
-      let settleConfirmEnding: (
-        ending: IConfirmAccountSelectEnding,
-      ) => void = () => undefined;
-      const pendingEndings =
-        this.confirmAccountSelectPendingEndingMap.get(confirmRequestKey) ??
-        new Map<number, Promise<IConfirmAccountSelectEnding>>();
-      this.confirmAccountSelectPendingEndingMap.set(
-        confirmRequestKey,
-        pendingEndings,
-      );
-      pendingEndings.set(
-        confirmRequestId,
-        new Promise<IConfirmAccountSelectEnding>((resolve) => {
-          settleConfirmEnding = resolve;
-        }),
-      );
       try {
         let wallet: IDBWallet | undefined;
         try {
@@ -3283,10 +3218,7 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
           }
           return rejectAccountSelect('unavailable-wallet');
         }
-        if (
-          this.confirmAccountSelectLatestRequestIdMap.get(confirmRequestKey) !==
-          confirmRequestId
-        ) {
+        if (!confirmRequest.isLatest()) {
           if (perfEnabled) {
             defaultLogger.accountSelector.perf.trace('accountSelectResult', {
               accountKind: indexedAccount ? 'indexed' : 'others',
@@ -3360,10 +3292,7 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
         // A newer selection may have started while the fallback query was in
         // flight; committing this stale result would overwrite the user's
         // latest choice, so drop it.
-        if (
-          this.confirmAccountSelectLatestRequestIdMap.get(confirmRequestKey) !==
-          confirmRequestId
-        ) {
+        if (!confirmRequest.isLatest()) {
           if (perfEnabled) {
             defaultLogger.accountSelector.perf.trace('accountSelectResult', {
               accountKind: indexedAccount ? 'indexed' : 'others',
@@ -3390,10 +3319,7 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
           parentOperationId: accountSelectOperationId,
           recordSelectionIntent: true,
           reason,
-          shouldCommit: () =>
-            this.confirmAccountSelectLatestRequestIdMap.get(
-              confirmRequestKey,
-            ) === confirmRequestId,
+          shouldCommit: confirmRequest.isLatest,
           builder: (v) => ({
             ...v,
             networkId: resolvedNetworkId || v.networkId,
@@ -3443,10 +3369,7 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
         });
         await this.flushRecentAccountSelectorSelectionCacheNowIfNeeded();
 
-        if (
-          this.confirmAccountSelectLatestRequestIdMap.get(confirmRequestKey) !==
-          confirmRequestId
-        ) {
+        if (!confirmRequest.isLatest()) {
           if (perfEnabled) {
             defaultLogger.accountSelector.perf.trace('accountSelectResult', {
               accountKind: indexedAccount ? 'indexed' : 'others',
@@ -3506,10 +3429,7 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
           });
         }
 
-        if (
-          this.confirmAccountSelectLatestRequestIdMap.get(confirmRequestKey) !==
-          confirmRequestId
-        ) {
+        if (!confirmRequest.isLatest()) {
           return rejectAccountSelect('stale-superseded-request');
         }
 
@@ -3550,10 +3470,7 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
         // failure of the selection that is still in memory.
         const supersededByNewerRequest =
           isStaleSelectionIntentError(error) &&
-          (await this.hasNewerConfirmAccountSelectSettled({
-            confirmRequestId,
-            confirmRequestKey,
-          }));
+          (await confirmRequest.hasNewerSettled());
         if (perfEnabled) {
           defaultLogger.accountSelector.perf.trace('accountSelectResult', {
             accountKind: indexedAccount ? 'indexed' : 'others',
@@ -3596,23 +3513,7 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
         confirmEnding = 'rejected';
         throw error;
       } finally {
-        if (
-          this.confirmAccountSelectLatestRequestIdMap.get(confirmRequestKey) ===
-          confirmRequestId
-        ) {
-          this.confirmAccountSelectLatestRequestIdMap.delete(confirmRequestKey);
-        }
-        // Leave the map before settling, so a waiting request never reads an
-        // ending twice.
-        pendingEndings.delete(confirmRequestId);
-        if (
-          !pendingEndings.size &&
-          this.confirmAccountSelectPendingEndingMap.get(confirmRequestKey) ===
-            pendingEndings
-        ) {
-          this.confirmAccountSelectPendingEndingMap.delete(confirmRequestKey);
-        }
-        settleConfirmEnding(confirmEnding);
+        confirmRequest.end(confirmEnding);
       }
     },
   );
