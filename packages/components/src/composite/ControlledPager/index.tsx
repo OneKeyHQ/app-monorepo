@@ -92,6 +92,16 @@ export function ControlledPager<T>({
     index,
     index,
   ]);
+  // A new index keeps the previous one mounted until the track reports where
+  // it is (0 → 8 → 0 before any report still covers 0–8).
+  const [renderedIndex, setRenderedIndex] = useState(index);
+  if (renderedIndex !== index) {
+    setRenderedIndex(index);
+    setTrackRange(([start, end]) => [
+      Math.min(start, renderedIndex),
+      Math.max(end, renderedIndex),
+    ]);
+  }
   // Bumped after every swipe so the effect below also runs when the caller
   // declines one and `index` stays the same.
   const [settleCount, setSettleCount] = useState(0);
@@ -155,6 +165,10 @@ export function ControlledPager<T>({
         .onUpdate((event) => {
           'worklet';
 
+          // The caller moved the index during the drag: leave its animation.
+          if (target.value !== dragStart.value.page) {
+            return;
+          }
           progress.value = getDragProgress(
             dragStart.value,
             event.translationX,

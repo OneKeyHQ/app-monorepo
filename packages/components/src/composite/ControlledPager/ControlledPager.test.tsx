@@ -307,6 +307,21 @@ describe('ControlledPager', () => {
     const { rerender } = renderPager(0);
     rerender(8);
     expect(mountedPages()).toEqual(PAGES.slice(0, 10));
+    // Reversed before the track reported a position: it is still out there.
+    rerender(0);
+    expect(mountedPages()).toEqual(PAGES.slice(0, 9));
+  });
+
+  it('leaves the caller animation alone during an overtaken drag', () => {
+    const { onIndexChange, rerender } = renderPager(0);
+    const pan = mockGesture.current as IMockPan;
+    act(() => pan.start());
+    rerender(8);
+    act(() => pan.update({ translationX: -100, velocityX: 0 }));
+    expect(trackX()).toBe(-8 * PAGE_WIDTH);
+    act(() => pan.end({ translationX: -100, velocityX: 0 }, true));
+    expect(onIndexChange).not.toHaveBeenCalled();
+    expect(trackX()).toBe(-8 * PAGE_WIDTH);
   });
 
   it('cannot be swiped with a single page', () => {
