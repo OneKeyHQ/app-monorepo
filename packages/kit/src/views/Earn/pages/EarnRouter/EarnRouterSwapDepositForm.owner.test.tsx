@@ -1047,7 +1047,7 @@ describe.each([
           sent = await ways?.sendTransfer?.(way, { onBroadcast });
         });
         expect(sent).toBe(true);
-        expect(beforeTransfer).toHaveBeenCalledWith('0.98');
+        expect(beforeTransfer).toHaveBeenCalledWith('0.98', '0.99');
         expect(mockPrepareSwap).toHaveBeenCalledWith(
           expect.objectContaining({
             amount: '1',
@@ -1528,7 +1528,7 @@ describe.each([
       await act(async () => {
         fireEvent.click(action());
       });
-      expect(beforeSwap).toHaveBeenCalledWith('0.76');
+      expect(beforeSwap).toHaveBeenCalledWith('0.76', '0.76');
       mockRetainedFunding = { status: 'submitted', txId: 'swap' };
       view.rerender(draw());
       expect(action().disabled).toBe(true);

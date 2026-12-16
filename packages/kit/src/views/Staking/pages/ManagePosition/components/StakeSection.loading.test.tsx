@@ -2,6 +2,7 @@
 /* eslint-disable import/first */
 
 const mockGetEarnAssetsList = jest.fn<Promise<unknown>, unknown[]>();
+const mockProxyRpc = jest.fn<Promise<unknown[]>, [unknown]>();
 const mockCheckAmount = jest.fn<Promise<unknown>, [unknown]>();
 const mockEnsureRiskAccepted = jest.fn(async () => true);
 const mockBorrowCheckAmount = jest.fn<Promise<unknown>, [unknown]>();
@@ -38,8 +39,11 @@ const mockSwapRender = jest.fn<
       isPaymentIntentCurrent?: () => boolean;
       isPaymentSelectionBlocked?: boolean;
       onOpenPayWith?: () => void;
-      beforeSwap?: (amount: string) => Promise<boolean>;
-      beforeTransfer?: (amount: string) => Promise<boolean>;
+      beforeSwap?: (amount: string, quotedAmount?: string) => Promise<boolean>;
+      beforeTransfer?: (
+        amount: string,
+        quotedAmount?: string,
+      ) => Promise<boolean>;
       onSwapped: (result: {
         amount: string;
         balance?: string;
@@ -362,6 +366,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
       getAccountAddressForApi: () => mockRetainedAccountAddress(),
     },
     serviceNetwork: { getNetworkSafe: jest.fn(async () => undefined) },
+    serviceDApp: { proxyRPCCall: (params: unknown) => mockProxyRpc(params) },
     serviceStaking: {
       getEarnAssetsList: (...args: unknown[]) => mockGetEarnAssetsList(...args),
       checkAmount: (args: unknown) => mockCheckAmount(args),
@@ -752,6 +757,7 @@ beforeEach(() => {
   mockDesktopLayout = false;
   mockFormMounted.mockClear();
   mockFormUnmounted.mockClear();
+  mockProxyRpc.mockReset();
   mockRetainedAccountAddress.mockReset().mockResolvedValue('0xowner');
   mockRetainedStakeForm.mockReset();
   mockGetEarnAssetsList.mockReset();
@@ -775,7 +781,7 @@ beforeEach(() => {
   mockBorrowContext = { isBorrow: false, isEarn: true };
 });
 
-async function renderMorphoFunding(
+async function renderVaultFunding(
   protocol: Partial<IProtocolInfo> = {},
   bridge = false,
 ) {
@@ -834,10 +840,16 @@ async function renderMorphoFunding(
 it.each(['beforeSwap', 'beforeTransfer'] as const)(
   'defers the Morpho destination balance check until USDT arrives (%s)',
   async (stage) => {
-    const form = await renderMorphoFunding({}, stage === 'beforeTransfer');
+    const form = await renderVaultFunding({}, stage === 'beforeTransfer');
     expect(await form?.[stage]?.('5.009604')).toBe(true);
     expect(mockEnsureRiskAccepted).toHaveBeenCalledTimes(1);
-    expect(mockCheckAmount).not.toHaveBeenCalled();
+    expect(mockCheckAmount).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: 'morpho',
+        amount: '5.009604',
+        protocolVault: 'vault',
+      }),
+    );
     expect(mockToastError).not.toHaveBeenCalled();
     mockEnsureRiskAccepted.mockResolvedValueOnce(false);
     expect(await form?.[stage]?.('5.009604')).toBe(false);
@@ -845,7 +857,7 @@ it.each(['beforeSwap', 'beforeTransfer'] as const)(
 );
 
 it('still blocks a duplicate Morpho order before the swap', async () => {
-  const form = await renderMorphoFunding();
+  const form = await renderVaultFunding();
   mockReadHeldFunding.mockResolvedValue({
     status: 'submitted',
     txId: 'deposit-tx',
@@ -856,16 +868,19 @@ it('still blocks a duplicate Morpho order before the swap', async () => {
 });
 
 it('checks the spendable Morpho amount at the same precision as the preview', async () => {
-  const form = await renderMorphoFunding({ protocolInputDecimals: 4 });
+  const form = await renderVaultFunding({ protocolInputDecimals: 4 });
   expect(await form?.beforeSwap?.('5.009604')).toBe(true);
   expect(await form?.beforeSwap?.('0.000099')).toBe(false);
-  expect(mockCheckAmount).not.toHaveBeenCalled();
+  expect(mockCheckAmount).toHaveBeenCalledTimes(1);
+  expect(mockCheckAmount).toHaveBeenCalledWith(
+    expect.objectContaining({ amount: '5.0096' }),
+  );
 });
 
 it.each(['0', '-1', 'NaN', 'Infinity', '0.0000001'])(
   'blocks an invalid Morpho funding amount %s before exchanging',
   async (amount) => {
-    const form = await renderMorphoFunding();
+    const form = await renderVaultFunding();
     expect(await form?.beforeSwap?.(amount)).toBe(false);
     expect(mockToastError).toHaveBeenCalledTimes(1);
     expect(mockCheckAmount).not.toHaveBeenCalled();
@@ -875,16 +890,99 @@ it.each(['0', '-1', 'NaN', 'Infinity', '0.0000001'])(
 it.each([{ vault: '' }, { remainingCap: '0' }])(
   'blocks funding an unavailable Morpho vault %j',
   async (protocol) => {
-    const form = await renderMorphoFunding(protocol);
+    const form = await renderVaultFunding(protocol);
     expect(await form?.beforeSwap?.('5.009604')).toBe(false);
     expect(mockToastError).toHaveBeenCalledTimes(1);
     expect(mockCheckAmount).not.toHaveBeenCalled();
   },
 );
 
+it.each(['beforeSwap', 'beforeTransfer'] as const)(
+  'checks the positive Morpho cap against the quote as well as its minimum (%s)',
+  async (stage) => {
+    const form = await renderVaultFunding(
+      { remainingCap: '5.009604' },
+      stage === 'beforeTransfer',
+    );
+    expect(await form?.[stage]?.('5', '5.009604')).toBe(true);
+    expect(await form?.[stage]?.('5', '5.009605')).toBe(false);
+    expect(await form?.[stage]?.('5.009605')).toBe(false);
+    expect(mockCheckAmount).toHaveBeenCalledTimes(1);
+  },
+);
+
+it.each(['morpho', 'spark'])(
+  'keeps %s alerts, other failures and network errors blocking before funding',
+  async (provider) => {
+    const form = await renderVaultFunding({ provider });
+    for (const response of [
+      { code: 70_018, message: 'unavailable' },
+      { code: 0, data: { alerts: [{ text: { text: 'warning' } }] } },
+      { code: 70_006, data: { alerts: [{}] } },
+      { code: 70_006, data: { alerts: {} } },
+      { code: '70006' },
+    ]) {
+      mockCheckAmount.mockResolvedValueOnce(response);
+      expect(await form?.beforeSwap?.('5')).toBe(false);
+    }
+    mockCheckAmount.mockRejectedValueOnce(new Error('offline'));
+    expect(await form?.beforeSwap?.('5')).toBe(false);
+    expect(mockProxyRpc).not.toHaveBeenCalled();
+  },
+);
+
+const sparkOwner = '0x1111111111111111111111111111111111111111';
+const sparkVault = '0x2222222222222222222222222222222222222222';
+const sparkFunding = {
+  provider: 'spark',
+  vault: sparkVault,
+  earnAccount: { ...fundingAccount, accountAddress: sparkOwner },
+};
+const depositLimit = (value: number) =>
+  `0x${value.toString(16).padStart(64, '0')}`;
+it.each(['beforeSwap', 'beforeTransfer'] as const)(
+  'verifies the Spark account limit before deferring destination balance (%s)',
+  async (stage) => {
+    const form = await renderVaultFunding(
+      sparkFunding,
+      stage === 'beforeTransfer',
+    );
+    mockProxyRpc.mockResolvedValueOnce([depositLimit(5_009_604)]);
+    expect(await form?.[stage]?.('5', '5.009604')).toBe(true);
+    expect(mockProxyRpc).toHaveBeenCalledWith(
+      expect.objectContaining({
+        networkId: 'evm--1',
+        request: expect.objectContaining({
+          method: 'eth_call',
+          params: [
+            {
+              to: sparkVault,
+              data: `0x402d267d${sparkOwner.slice(2).padStart(64, '0')}`,
+            },
+            'latest',
+          ],
+        }),
+      }),
+    );
+    mockProxyRpc.mockResolvedValueOnce([`0x${'f'.repeat(64)}`]);
+    expect(await form?.[stage]?.('5')).toBe(true);
+    for (const result of [
+      depositLimit(5_009_603),
+      depositLimit(0),
+      '0xff',
+      undefined,
+    ]) {
+      mockProxyRpc.mockResolvedValueOnce([result]);
+      expect(await form?.[stage]?.('5', '5.009604')).toBe(false);
+    }
+    mockProxyRpc.mockRejectedValueOnce(new Error('offline'));
+    expect(await form?.[stage]?.('5')).toBe(false);
+  },
+);
+
 it('keeps the existing Morpho preflight on native', async () => {
   platformEnv.isNative = true;
-  const form = await renderMorphoFunding();
+  const form = await renderVaultFunding();
   expect(await form?.beforeSwap?.('5.009604')).toBe(false);
   expect(mockCheckAmount).toHaveBeenCalledWith(
     expect.objectContaining({

@@ -1390,6 +1390,7 @@ describe('EtherFi USDT approval reset', () => {
   it.each([
     { platform: 'web', provider: 'etherfi', code: 1 },
     { platform: 'web', provider: 'morpho', code: 70_006 },
+    { platform: 'web', provider: 'spark', code: 70_006 },
     { platform: 'native', provider: 'etherfi', code: 1 },
   ])(
     'requires an explicit deposit after retrying a failed automatic amount check on $platform (code $code)',

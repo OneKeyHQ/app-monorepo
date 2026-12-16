@@ -695,13 +695,19 @@ export function EarnRouterSwapDepositForm({
    * amount that will reach it, so a swap never strands its tokens. False
    * stops the press
    */
-  beforeSwap?: (expectedAmount: string) => Promise<boolean>;
+  beforeSwap?: (
+    expectedAmount: string,
+    quotedAmount?: string,
+  ) => Promise<boolean>;
   /**
    * The same before a whole payment across (or a swap of its own) is sent
    * from this form: the money is checked against the provider before it
    * moves (12-11)
    */
-  beforeTransfer?: (expectedAmount: string) => Promise<boolean>;
+  beforeTransfer?: (
+    expectedAmount: string,
+    quotedAmount?: string,
+  ) => Promise<boolean>;
   /** The guide's preview: the press goes there and nothing is sent */
   footerActionOverride?: IManagePositionFooterAction;
   // In a modal the action goes in the page footer, as the deposit form's does
@@ -1624,6 +1630,7 @@ export function EarnRouterSwapDepositForm({
         !beforeSwap ||
         (await beforeSwap(
           freshQuote.minToAmount || freshQuote.toAmount || '0',
+          freshQuote.toAmount,
         ));
       assertCurrent();
       if (!mayProceed) {
