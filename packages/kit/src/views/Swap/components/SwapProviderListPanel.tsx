@@ -1,12 +1,4 @@
-import {
-  Fragment,
-  memo,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { AnimatePresence, MotiView } from 'moti';
@@ -105,7 +97,8 @@ const PANEL_FRAME_ANIMATE_ONLY = [
   'border-color',
   'box-shadow',
 ];
-const INTRO_FRAME_WEB_STYLE = { boxShadow: 'none' } as const;
+// The intro sets its own height, so the frame neither holds nor caps it.
+const INTRO_FRAME_WEB_STYLE = { boxShadow: 'none', maxHeight: 'none' } as const;
 
 // Animated wrapper for each provider item
 const AnimatedProviderItem = memo(
@@ -249,8 +242,6 @@ const SwapProviderListPanel = ({
   compact,
 }: ISwapProviderListPanelProps) => {
   const intl = useIntl();
-  // The intro collapsed to its demo, which drops the panel's minimum height.
-  const [introCollapsed, setIntroCollapsed] = useState(false);
   const [swapSortedList] = useSwapSortedQuoteListAtom();
   const [fromTokenAmount] = useSwapFromTokenAmountAtom();
   const [toTokenAmount] = useSwapToTokenAmountAtom();
@@ -814,7 +805,7 @@ const SwapProviderListPanel = ({
 
   return (
     <YStack
-      minHeight={showIntro && introCollapsed ? undefined : 480}
+      minHeight={showIntro ? undefined : 480}
       maxHeight={820}
       borderRadius="$6"
       borderWidth={1}
@@ -894,9 +885,7 @@ const SwapProviderListPanel = ({
           {renderInitialState()}
         </Stack>
       ) : null}
-      {showIntro ? (
-        <SwapPreQuoteIntro onCollapsedChange={setIntroCollapsed} />
-      ) : null}
+      {showIntro ? <SwapPreQuoteIntro /> : null}
 
       {/* ScrollView only shown when content is available */}
       {shouldShowContent ? (

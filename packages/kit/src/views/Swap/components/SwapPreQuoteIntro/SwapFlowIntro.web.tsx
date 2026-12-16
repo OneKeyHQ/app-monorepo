@@ -11,12 +11,16 @@ import { useIntl } from 'react-intl';
 import { Icon, XStack, YStack } from '@onekeyhq/components';
 import { ANIMATE_ONLY_OPACITY } from '@onekeyhq/components/src/utils/animationConstants';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { ESpotlightTour } from '@onekeyhq/shared/src/spotlight';
 
 import {
+  CollapsibleCaption,
   FadeSwapText,
   FeaturesOrSteps,
+  INTRO_MIN_HEIGHT,
   IntroHeader,
   ReplayButton,
+  useCollapseLayout,
   useIntroRuns,
   usePrefersReducedMotion,
   useSettledValue,
@@ -370,7 +374,7 @@ function SourceNode({
         strokeWidth={2 / glyphScale}
         strokeLinecap="round"
         strokeLinejoin="round"
-        style={{ stroke: colors.text }}
+        style={{ stroke: colors.iconSubdued }}
       />
     </g>
   );
@@ -439,6 +443,7 @@ function MedalMark({
 }
 
 function FlowStage({
+  autoPlay,
   pinnedStep,
   hoveredQuote,
   selected,
@@ -450,6 +455,7 @@ function FlowStage({
   onReplay,
   collapsed,
 }: {
+  autoPlay: boolean;
   pinnedStep: number | undefined;
   hoveredQuote: number | undefined;
   selected: number | undefined;
@@ -502,6 +508,7 @@ function FlowStage({
   useStageLoop<IStageScene>(
     {
       scene: layout ? { nodes, layout, timeline } : undefined,
+      autoPlay,
       host,
       pinTarget,
       restT: timeline.rest,
@@ -670,7 +677,9 @@ function FlowStage({
         />
       ) : null}
       <StageCorner side="right">
-        {reduced || collapsed ? null : <ReplayButton onPress={onReplay} />}
+        {reduced ? null : (
+          <ReplayButton onPress={onReplay} hidden={collapsed} />
+        )}
       </StageCorner>
     </div>
   );
@@ -753,13 +762,10 @@ function useQuotePickCaption({
   return undefined;
 }
 
-export function SwapFlowIntro({
-  onCollapsedChange,
-}: {
-  onCollapsedChange?: (collapsed: boolean) => void;
-}) {
+export function SwapFlowIntro() {
   const intl = useIntl();
   const {
+    autoPlay,
     replay,
     playAgain,
     onRunEnd,
@@ -769,7 +775,13 @@ export function SwapFlowIntro({
     settledStep,
     collapsed,
     toggleCollapsed,
-  } = useIntroRuns(onCollapsedChange);
+  } = useIntroRuns(ESpotlightTour.swapProviderIntroDemo);
+  // Inside the provider panel's 1px border, which the panel keeps before a
+  // quote, so the panel is as tall as with quotes.
+  const { middleRef, cardProps } = useCollapseLayout(
+    collapsed,
+    INTRO_MIN_HEIGHT - 2,
+  );
   const [pointedQuote, setPointedQuote] = useState<number | undefined>();
   const settledQuote = useSettledValue(pointedQuote, 90);
   // A quote pointed at while the demo plays counts once the run has ended.
@@ -795,7 +807,13 @@ export function SwapFlowIntro({
   }
 
   return (
-    <YStack flex={1} p="$7" gap="$5" testID="swap-provider-intro">
+    <YStack
+      flex={1}
+      p="$7"
+      gap="$5"
+      {...cardProps}
+      testID="swap-provider-intro"
+    >
       <IntroHeader
         lines={[
           intl.formatMessage({
@@ -808,8 +826,9 @@ export function SwapFlowIntro({
         collapsed={collapsed}
         onToggleCollapsed={toggleCollapsed}
       />
-      <YStack flex={1} justifyContent="center" gap="$3">
+      <YStack ref={middleRef} flex={1} justifyContent="center">
         <FlowStage
+          autoPlay={autoPlay}
           pinnedStep={settledStep}
           hoveredQuote={hoveredQuote}
           selected={selected}
@@ -821,7 +840,7 @@ export function SwapFlowIntro({
           onReplay={playAgain}
           collapsed={collapsed}
         />
-        {collapsed ? null : (
+        <CollapsibleCaption collapsed={collapsed}>
           <FlowLabels
             active={active}
             labels={[
@@ -853,7 +872,7 @@ export function SwapFlowIntro({
               },
             ]}
           />
-        )}
+        </CollapsibleCaption>
       </YStack>
       <FeaturesOrSteps
         features={features}

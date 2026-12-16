@@ -8,6 +8,7 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import type { ReactNode } from 'react';
@@ -25,6 +26,7 @@ import {
 } from '@onekeyhq/components';
 import type {
   ColorTokens,
+  IElement,
   IKeyOfIcons,
   IStackProps,
 } from '@onekeyhq/components';
@@ -32,8 +34,10 @@ import {
   ANIMATE_ONLY_OPACITY,
   ANIMATE_ONLY_TRANSFORM,
 } from '@onekeyhq/components/src/utils/animationConstants';
+import { useSpotlight } from '@onekeyhq/kit/src/components/Spotlight';
 import { useCardEdgeProps } from '@onekeyhq/kit/src/hooks/useCardSurface';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import type { ESpotlightTour } from '@onekeyhq/shared/src/spotlight';
 
 import { formatTwapDuration } from '../../twap/utils/twapDisplayUtils';
 
@@ -44,6 +48,7 @@ import { IntroTitle } from './introStage.web';
 const ANIMATE_BG = ['background-color'];
 const ANIMATE_COLOR = ['color'];
 const ANIMATE_BG_OPACITY = ['background-color', 'opacity'];
+const ANIMATE_BG_EDGE = ['background-color', 'box-shadow'];
 
 function prefersReducedMotion() {
   if (typeof globalThis.matchMedia !== 'function') {
@@ -78,38 +83,43 @@ export function useSettledValue<T>(
   return settled;
 }
 
-// The demo's runs and the steps under it. The first run plays by itself, and
-// the replay button plays it again from its start. A run always plays
-// through: until it ends, the stage does not answer the pointer, so the demo
-// calls its stage hover off while `playing`. The steps may stop a run; when
-// the pointer leaves them, a stopped run starts again from its start, while
-// after a run has ended the demo goes back to its last moment.
+// The demo's runs and the steps under it. The first run plays by itself the
+// first time the demo shows, and never again by itself: after that, a page
+// switch or a reload opens it on its last moment. The replay button plays it
+// again from its start. A run always plays through: until it ends, the stage
+// does not answer the pointer, so the demo calls its stage hover off while
+// `playing`. The steps may stop a run; when the pointer leaves them, a
+// stopped run starts again from its start, while after a run has ended the
+// demo goes back to its last moment.
 //
 // Collapsed, the card shows its demo alone: the demo goes on from where it
-// is, does not answer the pointer, has no replay, and its captions go. The
-// panel around the card hears of it, to drop its minimum height so the card
-// shrinks to what it shows.
-export function useIntroRuns(onCollapsedChange?: (collapsed: boolean) => void) {
+// is, does not answer the pointer, and has no replay. Its caption, the notes
+// on the stage and the cells' details fold or fade away (useCollapseLayout).
+// The card starts collapsed.
+export function useIntroRuns(tour: ESpotlightTour) {
   const reduced = usePrefersReducedMotion();
+  const { isFirstVisit, tourVisited } = useSpotlight(tour);
+  // Read as the card mounts, so marking the demo seen leaves its run be.
+  const [autoPlay] = useState(isFirstVisit);
+  useEffect(() => {
+    if (autoPlay) {
+      void tourVisited();
+    }
+  }, [autoPlay, tourVisited]);
   const [replay, setReplay] = useState(0);
-  // The last run that played to its end, as the stage loop reports it.
-  const [endedRun, setEndedRun] = useState(-1);
+  // The last run that played to its end, as the stage loop reports it. A
+  // first run that does not play counts as ended.
+  const [endedRun, setEndedRun] = useState(autoPlay ? -1 : 0);
   const playing = !reduced && endedRun !== replay;
   const playAgain = useCallback(
     () => setReplay((previous) => previous + 1),
     [],
   );
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(true);
   const toggleCollapsed = useCallback(
     () => setCollapsed((previous) => !previous),
     [],
   );
-  // Before paint, so the panel shrinks in the frame the captions go. A card
-  // that goes leaves its panel expanded, ready for when it comes back.
-  useLayoutEffect(() => {
-    onCollapsedChange?.(collapsed);
-    return () => onCollapsedChange?.(false);
-  }, [collapsed, onCollapsedChange]);
   const [hoveredStep, setHoveredStep] = useState<number | undefined>();
   // In the same update that lets the step go, so the stage goes straight
   // to the start instead of first going on from the step's moment.
@@ -123,6 +133,7 @@ export function useIntroRuns(onCollapsedChange?: (collapsed: boolean) => void) {
   );
   const settledStep = useSettledValue(hoveredStep, 100, replayOnLeave);
   return {
+    autoPlay,
     replay,
     playAgain,
     onRunEnd: setEndedRun,
@@ -133,6 +144,167 @@ export function useIntroRuns(onCollapsedChange?: (collapsed: boolean) => void) {
     collapsed,
     toggleCollapsed,
   };
+}
+
+// Collapsing and expanding ease the card between its two sizes instead of
+// cutting. Its parts fold, fade and grow over COLLAPSE_MS, while an
+// animation of the card's minimum height takes it from the height it had to
+// the one it has once they are done, so the stage glides to its new place.
+// Expanded, the card is at least `expandedMinHeight` tall: as tall as what
+// it stands in for, such as the provider list. Collapsed, it is as tall as
+// what it holds. Each ease ends at the height the card then has by itself,
+// and lets go of it there.
+const COLLAPSE_MS = 320;
+const COLLAPSE_EASE = 'cubic-bezier(0.4, 0, 0.2, 1)';
+const COLLAPSE_ANIMATION_ID = 'swap-intro-collapse-height';
+export const INTRO_MIN_HEIGHT = 480;
+
+// The card's height once its parts are done changing. A copy of the card
+// shows that at once, as a new element starts with no transitions; it is
+// laid out at the card's width out of the flow, and dropped before anything
+// is painted.
+function settledHeight(card: HTMLElement) {
+  const copy = card.cloneNode(true);
+  if (!(copy instanceof HTMLElement)) {
+    return card.getBoundingClientRect().height;
+  }
+  copy.setAttribute('aria-hidden', 'true');
+  Object.assign(copy.style, {
+    position: 'absolute',
+    visibility: 'hidden',
+    pointerEvents: 'none',
+    width: `${card.getBoundingClientRect().width}px`,
+  });
+  card.after(copy);
+  const { height } = copy.getBoundingClientRect();
+  copy.remove();
+  return height;
+}
+
+export function useCollapseLayout(
+  collapsed: boolean,
+  expandedMinHeight: number,
+) {
+  const reduced = usePrefersReducedMotion();
+  // The section that centers the stage and the caption under it, straight
+  // inside the card.
+  const middleRef = useRef<IElement | null>(null);
+  const shown = useRef(collapsed);
+  useLayoutEffect(() => {
+    if (shown.current === collapsed) {
+      return;
+    }
+    shown.current = collapsed;
+    const middle = middleRef.current;
+    const card = middle instanceof HTMLElement ? middle.parentElement : null;
+    if (reduced || !(middle instanceof HTMLElement) || !card) {
+      return;
+    }
+    const heightOf = (el: Element) => el.getBoundingClientRect().height;
+    const running = card
+      .getAnimations()
+      .filter((animation) => animation.id === COLLAPSE_ANIMATION_ID);
+    let from: number;
+    if (running.length > 0) {
+      // An ease still under way hands on the height it has reached.
+      from = heightOf(card);
+      running.forEach((animation) => animation.cancel());
+    } else {
+      // The minimum the card had, or what it holds where that is more: the
+      // card less the room its middle section stretches to fill, with its
+      // parts where their transitions start.
+      const held = Array.from(middle.children).reduce(
+        (sum, child) => sum + heightOf(child),
+        0,
+      );
+      from = Math.max(
+        collapsed ? expandedMinHeight : 0,
+        heightOf(card) - heightOf(middle) + held,
+      );
+    }
+    card.animate(
+      [{ minHeight: `${from}px` }, { minHeight: `${settledHeight(card)}px` }],
+      {
+        duration: COLLAPSE_MS,
+        easing: COLLAPSE_EASE,
+        id: COLLAPSE_ANIMATION_ID,
+      },
+    );
+  }, [collapsed, expandedMinHeight, reduced]);
+  return {
+    middleRef,
+    cardProps: { minHeight: collapsed ? 0 : expandedMinHeight },
+  };
+}
+
+// A part fades out quickly as the card collapses, and back in once it has
+// room again as the card expands.
+function collapseFade(shown: boolean, ms: number) {
+  return shown
+    ? `opacity ${(ms * 3) / 5}ms ${COLLAPSE_EASE} ${(ms * 2) / 5}ms`
+    : `opacity ${ms / 2}ms ${COLLAPSE_EASE}`;
+}
+
+// A part that folds away while the card is collapsed: its row closes as it
+// fades out, and opens before it fades back in.
+function Fold({ open, children }: { open: boolean; children: ReactNode }) {
+  const reduced = usePrefersReducedMotion();
+  const ms = reduced ? 0 : COLLAPSE_MS;
+  return (
+    <div
+      aria-hidden={!open || undefined}
+      style={{
+        display: 'grid',
+        gridTemplateRows: open ? '1fr' : '0fr',
+        opacity: open ? 1 : 0,
+        transition: `grid-template-rows ${ms}ms ${COLLAPSE_EASE}, ${collapseFade(open, ms)}`,
+      }}
+    >
+      <div style={{ minHeight: 0, overflow: 'hidden' }}>{children}</div>
+    </div>
+  );
+}
+
+// The caption under the stage, which folds away while the card is collapsed.
+export function CollapsibleCaption({
+  collapsed,
+  children,
+}: {
+  collapsed: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <Fold open={!collapsed}>
+      {/* Spaced from the stage inside the fold, so the space folds too. */}
+      <div style={{ paddingTop: 12 }}>{children}</div>
+    </Fold>
+  );
+}
+
+// A layer over the stage for its notes, which fade away while the card is
+// collapsed and leave the drawing alone. It covers the stage, so the notes
+// are placed on it as on the stage.
+export function StageNotes({
+  collapsed,
+  children,
+}: {
+  collapsed: boolean;
+  children: ReactNode;
+}) {
+  const reduced = usePrefersReducedMotion();
+  return (
+    <div
+      style={{
+        position: 'absolute',
+        inset: 0,
+        pointerEvents: 'none',
+        opacity: collapsed ? 0 : 1,
+        transition: collapseFade(!collapsed, reduced ? 0 : COLLAPSE_MS),
+      }}
+    >
+      {children}
+    </div>
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -657,7 +829,14 @@ const FAINT_CONTROL = {
 // Plays the demo again from its start. Kept faint so it does not compete
 // with the demo; it firms up under the pointer. A real button, so Tab
 // reaches it and Enter or Space presses it.
-export function ReplayButton({ onPress }: { onPress: () => void }) {
+// Hidden, it fades out and leaves the pointer and the tab order.
+export function ReplayButton({
+  onPress,
+  hidden = false,
+}: {
+  onPress: () => void;
+  hidden?: boolean;
+}) {
   const intl = useIntl();
   const label = intl.formatMessage({ id: ETranslations.global_refresh });
   return (
@@ -671,6 +850,10 @@ export function ReplayButton({ onPress }: { onPress: () => void }) {
       borderRadius="$full"
       cursor="pointer"
       {...FAINT_CONTROL}
+      opacity={hidden ? 0 : FAINT_CONTROL.opacity}
+      pointerEvents={hidden ? 'none' : undefined}
+      focusable={!hidden}
+      aria-hidden={hidden || undefined}
       onPress={onPress}
       testID="swap-intro-replay"
     >
@@ -749,7 +932,8 @@ function StepNumber({ index, active }: { index: number; active: boolean }) {
 // The row under the demo: three cells that show the product features, or the
 // steps while the pointer is over the card. The cells stay put and their
 // content switches in place at once, with no fade. The card has a fill of its
-// own, so cells take the page color to stand out from it.
+// own, so cells take the page color to stand out from it. Collapsed, the
+// cells keep the features' titles alone, a size up.
 
 // One of a cell's two contents. Both sit in the same grid area, so the
 // taller one sets the cell's height whichever shows.
@@ -777,27 +961,41 @@ function CellLayer({
   );
 }
 
+// The title grows as the details under it fold away.
+const CELL_TITLE_GROWTH = {
+  transition: `font-size ${COLLAPSE_MS}ms ${COLLAPSE_EASE}, line-height ${COLLAPSE_MS}ms ${COLLAPSE_EASE}`,
+};
+
 function CellContent({
   lead,
   title,
   desc,
+  collapsed,
 }: {
   lead: ReactNode;
   title: string;
   desc: string;
+  collapsed: boolean;
 }) {
+  const reduced = usePrefersReducedMotion();
   return (
     <YStack gap="$1.5">
       {lead}
       <YStack>
-        <SizableText size="$bodyMdMedium" numberOfLines={1}>
+        <SizableText
+          size={collapsed ? '$bodyLgMedium' : '$bodyMdMedium'}
+          numberOfLines={1}
+          style={reduced ? undefined : CELL_TITLE_GROWTH}
+        >
           {title}
         </SizableText>
-        {/* Three lines: some translations of the price protection rule
-            need them. */}
-        <SizableText size="$bodySm" color="$textSubdued" numberOfLines={3}>
-          {desc}
-        </SizableText>
+        <Fold open={!collapsed}>
+          {/* Three lines: some translations of the price protection rule
+              need them. */}
+          <SizableText size="$bodySm" color="$textSubdued" numberOfLines={3}>
+            {desc}
+          </SizableText>
+        </Fold>
       </YStack>
     </YStack>
   );
@@ -872,7 +1070,7 @@ export function FeaturesOrSteps({
   // across the row does not flash a ring on each field it passes.
   settledStep: number | undefined;
   onHoverStep: (index: number | undefined) => void;
-  // Shows the features only and does not answer the pointer.
+  // Shows the features' titles alone and does not answer the pointer.
   collapsed: boolean;
 }) {
   const cardHovered = useContext(IntroCardHoverContext);
@@ -917,7 +1115,7 @@ export function FeaturesOrSteps({
             bg={active ? '$bgSuccessSubdued' : '$bgApp'}
             pressStyle={onPress ? { bg: '$bgSuccess' } : undefined}
             transition="fast"
-            animateOnly={ANIMATE_BG}
+            animateOnly={ANIMATE_BG_EDGE}
             cursor={onPress ? 'pointer' : 'default'}
             onMouseEnter={collapsed ? undefined : () => onHoverStep(index)}
             onMouseLeave={collapsed ? undefined : () => onHoverStep(undefined)}
@@ -932,6 +1130,7 @@ export function FeaturesOrSteps({
                   lead={<FeatureLead icon={feature.icon} />}
                   title={feature.title}
                   desc={feature.desc}
+                  collapsed={collapsed}
                 />
               </CellLayer>
               {step ? (
@@ -949,6 +1148,7 @@ export function FeaturesOrSteps({
                     }
                     title={step.title}
                     desc={step.desc}
+                    collapsed={collapsed}
                   />
                 </CellLayer>
               ) : null}

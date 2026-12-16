@@ -111,6 +111,7 @@ export function useStageColors() {
       line: String(theme.neutral5.get()),
       lineStrong: String(theme.neutral8.get()),
       text: String(theme.text.get()),
+      iconSubdued: String(theme.iconSubdued.get()),
       iconMuted: String(theme.iconDisabled.get()),
       success: String(theme.iconSuccess.get()),
       onSuccess: String(theme.textOnColor.get()),
@@ -158,12 +159,13 @@ export interface IStageClock {
   amounts: Record<string, number>;
 }
 
-function createClock(): IStageClock {
+// Without the first run, the clock starts where the demo rests.
+function createClock(autoPlay: boolean, restT: number): IStageClock {
   return {
-    t: 0,
+    t: autoPlay ? 0 : restT,
     last: 0,
     phase: -1,
-    playing: true,
+    playing: autoPlay,
     replay: 0,
     amounts: {},
   };
@@ -303,6 +305,8 @@ function fadeStills(stills: IStageStill[], now: number) {
 
 interface IStageInput<TScene> extends IClockInput {
   scene: TScene | undefined;
+  // Whether the first run plays by itself, as the stage mounts.
+  autoPlay: boolean;
   // The stage's element, copied for the stills.
   host: HTMLElement | null;
   onPhase: (phase: number) => void;
@@ -321,7 +325,7 @@ export function useStageLoop<TScene>(
   input: IStageInput<TScene>,
   draw: (scene: TScene, clock: IStageClock) => number,
 ) {
-  const [clock] = useState(createClock);
+  const [clock] = useState(() => createClock(input.autoPlay, input.restT));
   const [live] = useState<{
     current?: IStageInput<TScene>;
     wake?: () => void;

@@ -1,8 +1,8 @@
-import type { ISwapPreQuoteIntroProps, ITwapPreQuoteIntroProps } from './types';
+import type { ITwapPreQuoteIntroProps } from './types';
 
 // The desktop right column that shows these cards renders on web, desktop and
 // the extension only; iOS and Android never reach it.
-export function SwapPreQuoteIntro(_props: ISwapPreQuoteIntroProps) {
+export function SwapPreQuoteIntro() {
   return null;
 }
 

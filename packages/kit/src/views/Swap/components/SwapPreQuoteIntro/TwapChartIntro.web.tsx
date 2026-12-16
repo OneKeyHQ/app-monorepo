@@ -15,15 +15,20 @@ import { useIntl } from 'react-intl';
 
 import { SizableText, YStack } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { ESpotlightTour } from '@onekeyhq/shared/src/spotlight';
 import { getSwapTwapTotalDurationSeconds } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 
 import { formatTwapDuration } from '../../twap/utils/twapDisplayUtils';
 
 import {
+  CollapsibleCaption,
   FadeSwapText,
   FeaturesOrSteps,
+  INTRO_MIN_HEIGHT,
   IntroHeader,
   ReplayButton,
+  StageNotes,
+  useCollapseLayout,
   useIntroRuns,
   usePrefersReducedMotion,
   useSettledValue,
@@ -707,6 +712,7 @@ function useStageTexts(
 }
 
 function ChartStage({
+  autoPlay,
   numberOfParts,
   pinnedStep,
   hoveredPart,
@@ -719,6 +725,7 @@ function ChartStage({
   texts,
   legend,
 }: {
+  autoPlay: boolean;
   numberOfParts: number;
   pinnedStep: number | undefined;
   hoveredPart: number | undefined;
@@ -760,6 +767,7 @@ function ChartStage({
       scene: layout
         ? { nodes, layout, timeline, count, hoveredPart, reduced }
         : undefined,
+      autoPlay,
       host,
       pinTarget,
       restT: timeline.rest,
@@ -1086,78 +1094,84 @@ function ChartStage({
           ))}
         </svg>
       ) : null}
-      {layout ? (
-        <>
-          {layout.parts.map((part, index) => (
-            <StageNote
-              key={`tick-${index}`}
-              noteRef={(el) => {
-                nodes.ticks[index] = el;
-              }}
-              x={part.x}
-              y={TICK_Y}
-            >
-              <NoteText tone={hoveredPart === index ? 'default' : 'subdued'}>
-                {texts.tick(index)}
-              </NoteText>
-            </StageNote>
-          ))}
-          <StageNote
-            noteRef={(el) => {
-              nodes.averageNote = el;
-            }}
-            x={layout.x1}
-            y={0}
-            align="right"
-          >
-            <NoteText tone="success">{texts.average}</NoteText>
-          </StageNote>
-          <StageNote
-            noteRef={(el) => {
-              nodes.thresholdNote = el;
-            }}
-            x={layout.x0 + 2}
-            y={layout.thresholdY - 10}
-            align="left"
-          >
-            <NoteText tone="caution">{texts.threshold}</NoteText>
-          </StageNote>
-          <StageNote
-            noteRef={(el) => {
-              nodes.skipNote = el;
-            }}
-            x={layout.parts[layout.skipIndex].x}
-            y={layout.parts[layout.skipIndex].y - 15}
-          >
-            <NoteText tone="caution">{texts.skip}</NoteText>
-          </StageNote>
-          {count > 1 ? (
+      {/* Collapsed, the notes and the legend fade away and leave the
+          drawing alone. */}
+      <StageNotes collapsed={collapsed}>
+        {layout ? (
+          <>
+            {layout.parts.map((part, index) => (
+              <StageNote
+                key={`tick-${index}`}
+                noteRef={(el) => {
+                  nodes.ticks[index] = el;
+                }}
+                x={part.x}
+                y={TICK_Y}
+              >
+                <NoteText tone={hoveredPart === index ? 'default' : 'subdued'}>
+                  {texts.tick(index)}
+                </NoteText>
+              </StageNote>
+            ))}
             <StageNote
               noteRef={(el) => {
-                nodes.bracketNote = el;
+                nodes.averageNote = el;
               }}
-              x={(layout.parts[0].x + layout.parts[1].x) / 2}
-              y={AXIS_Y - 12}
+              x={layout.x1}
+              y={0}
+              align="right"
             >
-              <NoteText tone="success">{texts.interval}</NoteText>
+              <NoteText tone="success">{texts.average}</NoteText>
             </StageNote>
-          ) : null}
-        </>
-      ) : null}
-      {/* The legend's first mark starts where the chart does, and the row
+            <StageNote
+              noteRef={(el) => {
+                nodes.thresholdNote = el;
+              }}
+              x={layout.x0 + 2}
+              y={layout.thresholdY - 10}
+              align="left"
+            >
+              <NoteText tone="caution">{texts.threshold}</NoteText>
+            </StageNote>
+            <StageNote
+              noteRef={(el) => {
+                nodes.skipNote = el;
+              }}
+              x={layout.parts[layout.skipIndex].x}
+              y={layout.parts[layout.skipIndex].y - 15}
+            >
+              <NoteText tone="caution">{texts.skip}</NoteText>
+            </StageNote>
+            {count > 1 ? (
+              <StageNote
+                noteRef={(el) => {
+                  nodes.bracketNote = el;
+                }}
+                x={(layout.parts[0].x + layout.parts[1].x) / 2}
+                y={AXIS_Y - 12}
+              >
+                <NoteText tone="success">{texts.interval}</NoteText>
+              </StageNote>
+            ) : null}
+          </>
+        ) : null}
+        {/* The legend's first mark starts where the chart does, and the row
           lines up with the replay button across the top. */}
-      <StageCorner
-        side="left"
-        top={13}
-        inset={PAD_X - 1}
-        cornerRef={(el) => {
-          nodes.legend = el;
-        }}
-      >
-        {legend}
-      </StageCorner>
+        <StageCorner
+          side="left"
+          top={13}
+          inset={PAD_X - 1}
+          cornerRef={(el) => {
+            nodes.legend = el;
+          }}
+        >
+          {legend}
+        </StageCorner>
+      </StageNotes>
       <StageCorner side="right">
-        {reduced || collapsed ? null : <ReplayButton onPress={onReplay} />}
+        {reduced ? null : (
+          <ReplayButton onPress={onReplay} hidden={collapsed} />
+        )}
       </StageCorner>
     </div>
   );
@@ -1167,13 +1181,11 @@ export function TwapChartIntro({
   intervalSeconds,
   numberOfParts,
   priceProtectionPercent,
-  onCollapsedChange,
-}: ITwapPreQuoteIntroProps & {
-  onCollapsedChange?: (collapsed: boolean) => void;
-}) {
+}: ITwapPreQuoteIntroProps) {
   const intl = useIntl();
   const colors = useStageColors();
   const {
+    autoPlay,
     replay,
     playAgain,
     onRunEnd,
@@ -1183,7 +1195,11 @@ export function TwapChartIntro({
     settledStep,
     collapsed,
     toggleCollapsed,
-  } = useIntroRuns(onCollapsedChange);
+  } = useIntroRuns(ESpotlightTour.swapTwapIntroDemo);
+  const { middleRef, cardProps } = useCollapseLayout(
+    collapsed,
+    INTRO_MIN_HEIGHT,
+  );
   const [pointedPart, setPointedPart] = useState<number | undefined>();
   const settledPart = useSettledValue(pointedPart, 90);
   // A part pointed at while the demo plays counts once the run has ended.
@@ -1291,7 +1307,7 @@ export function TwapChartIntro({
   }
 
   return (
-    <YStack flex={1} p="$7" gap="$5" testID="swap-twap-intro">
+    <YStack flex={1} p="$7" gap="$5" {...cardProps} testID="swap-twap-intro">
       <IntroHeader
         lines={[
           intl.formatMessage({
@@ -1304,8 +1320,9 @@ export function TwapChartIntro({
         collapsed={collapsed}
         onToggleCollapsed={toggleCollapsed}
       />
-      <YStack flex={1} justifyContent="center" gap="$3">
+      <YStack ref={middleRef} flex={1} justifyContent="center">
         <ChartStage
+          autoPlay={autoPlay}
           numberOfParts={numberOfParts}
           pinnedStep={settledStep}
           hoveredPart={hoveredPart}
@@ -1331,7 +1348,9 @@ export function TwapChartIntro({
             </>
           }
         />
-        {collapsed ? null : <ChartCaption caption={caption} />}
+        <CollapsibleCaption collapsed={collapsed}>
+          <ChartCaption caption={caption} />
+        </CollapsibleCaption>
       </YStack>
       <FeaturesOrSteps
         features={features}
