@@ -558,6 +558,10 @@ actor MarketWidgetService {
         attemptSession = fallbackRetrySession
       } else if let acquireSession {
         attemptSession = await acquireSession()
+        if !isPermitted() {
+          if let releaseSession { await releaseSession(attemptSession, false) }
+          throw MarketWidgetError.invalidConfiguration
+        }
       } else {
         attemptSession = session
       }
@@ -718,6 +722,10 @@ actor MarketWidgetService {
     let attemptSession: URLSession
     if let acquireSession {
       attemptSession = await acquireSession()
+      guard store.permitsRequests(for: asset), store.icon(for: asset) == nil else {
+        if let releaseSession { await releaseSession(attemptSession, false) }
+        return false
+      }
     } else {
       attemptSession = session
     }

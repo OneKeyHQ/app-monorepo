@@ -1074,6 +1074,34 @@ struct MarketWidgetDataTests {
     let ethAfterIconFail = try await ethLeaseTask.value
     expect(!iconSaved && ethAfterIconFail.price == "2600.00" && iconSessionCounter.value() >= 2,
       "A failed store.saveIcon releases its session lease once and cannot prematurely invalidate another borrower")
+
+    // Revoking permission during session acquisition must abort both quote and icon sends.
+    let revokeDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: revokeDirectory) }
+    let revokeStore = MarketWidgetStore(directory: revokeDirectory)
+    try revokeStore.saveConfiguration(json: #"{"schemaVersion":1,"assets":[],"greenUp":true,"locale":"en-US"}"#)
+    var sentAfterRevoke = 0
+    MarketWidgetTestURLProtocol.configure { _ in
+      sentAfterRevoke += 1
+      return detailPayload
+    }
+    let revokeService = MarketWidgetService(store: revokeStore, retryDelayNanoseconds: 0) {
+      _ = try? revokeStore.saveConfiguration(json: #"{"schemaVersion":1,"assets":[],"greenUp":true,"locale":"en-US","privacyMasked":true}"#)
+      let config = URLSessionConfiguration.ephemeral
+      config.protocolClasses = [MarketWidgetTestURLProtocol.self]
+      return URLSession(configuration: config)
+    }
+    _ = try? await revokeService.price(for: btc, locale: "en-US", maximumCacheAge: nil)
+    try revokeStore.saveConfiguration(json: #"{"schemaVersion":1,"assets":[],"greenUp":true,"locale":"en-US"}"#)
+    let iconRevokeService = MarketWidgetService(store: revokeStore, retryDelayNanoseconds: 0) {
+      _ = try? revokeStore.saveConfiguration(json: #"{"schemaVersion":1,"assets":[],"greenUp":true,"locale":"en-US","privacyMasked":true}"#)
+      let config = URLSessionConfiguration.ephemeral
+      config.protocolClasses = [MarketWidgetTestURLProtocol.self]
+      return URLSession(configuration: config)
+    }
+    let iconAfterRevoke = await iconRevokeService.cacheIcon(for: btcWithLogo, quoteAsset: btcWithLogo)
+    expect(!iconAfterRevoke && sentAfterRevoke == 0,
+      "Enabling Travel Mode while acquiring a session stops both quote and icon requests before dispatch")
   }
 
   static func main() async throws {
