@@ -432,10 +432,10 @@ function PerpLiquidationMapSettingsSection({
   disabled,
 }: ITradingViewChartSettingsExtraSectionProps) {
   const copy = useSettingsCopy();
-  // The dialog keeps the sections it opened with. Should the developer
-  // setting go off while it is open, e.g. from the page under a floating
-  // window, the section locks, checks no key, and confirm and reset leave
-  // the saved map settings alone.
+  // An open dialog drops this section once its developer setting goes off,
+  // e.g. from the page under a floating window. Until it does, the section
+  // locks, checks no key, and confirm and reset leave the saved map
+  // settings alone.
   const [devSettings] = useDevSettingsPersistAtom();
   const isOffered = getDevSettingsPerpsLiquidationMapEnabled(devSettings);
   const isDisabled = disabled || !isOffered;
