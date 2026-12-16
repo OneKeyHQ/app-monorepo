@@ -25,7 +25,7 @@ import {
   Stack,
   XStack,
   YStack,
-  useIsModalPage,
+  useIsOverlayPage,
   usePageMounted,
   useSafeAreaInsets,
   useScrollContentTabBarOffset,
@@ -381,10 +381,10 @@ function MobileTokenSelectorModal({
   const { bottom } = useSafeAreaInsets();
   // On iPad landscape the pair and order pages open this one inside the tab,
   // under a translucent header and over the tab bar.
-  const isModal = useIsModalPage();
+  const isOverlayPage = useIsOverlayPage();
   const headerHeight = useHeaderHeight();
   const headerInset =
-    platformEnv.isNativeIOS26Plus && !isModal ? headerHeight : 0;
+    platformEnv.isNativeIOS26Plus && !isOverlayPage ? headerHeight : 0;
   const tabBarOffset = useScrollContentTabBarOffset() ?? 0;
   const tradingUiMode = usePerpsTradingUiMode();
   const [account] = usePerpsActiveAccountAtom();
