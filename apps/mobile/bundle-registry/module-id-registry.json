@@ -22475,6 +22475,7 @@
     "packages/kit-bg/src/services/recoveryTestFaults.ts": 15692,
     "packages/kit-bg/src/services/servicePendingInstallTask.ts": 20323,
     "packages/kit-bg/src/services/swapTwap/swapTwapContract.ts": 13581,
+    "packages/kit-bg/src/services/swapTwap/swapTwapProof.ts": 7911,
     "packages/kit-bg/src/services/utils.ts": 13464,
     "packages/kit-bg/src/services/utils/accountSelectorHomeSyncUtils.ts": 23488,
     "packages/kit-bg/src/services/utils/accountSelectorPerpsWorth.ts": 6467,

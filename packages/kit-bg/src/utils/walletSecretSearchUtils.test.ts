@@ -21,7 +21,7 @@ jest.mock('@noble/hashes/pbkdf2', () => {
 yarn jest packages/kit-bg/src/utils/walletSecretSearchUtils.test.ts
 */
 
-// cspell:ignore yprv zprv tprv uprv vprv zpub Ltpv Mtpv dgpv Ltub dgub nsec npub
+// cspell:ignore yprv zprv tprv uprv vprv zpub Ltpv Mtpv dgpv Ltub dgub nsec npub suiprivkey
 
 // Public test vectors only: the BIP39 reference phrases, and the secp256k1
 // private key 1 in each format.
@@ -107,6 +107,9 @@ const NOSTR_KEY =
   'nsec1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqsmhltgl';
 const NOSTR_PUBLIC_KEY =
   'npub10xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqpkge6d';
+// Key 1 as Sui wallets export it: Bech32 of the ed25519 flag and the key.
+const SUI_KEY =
+  'suiprivkey1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqz82yw0d';
 
 describe('isWalletSecretSearchInput', () => {
   it.each([
@@ -255,6 +258,30 @@ describe('isWalletSecretSearchInput', () => {
     ['key next to a lone surrogate', `x\uD83D=${HEX_KEY_0X}`],
     // A transaction hash has the shape of a raw key, and no search takes one.
     ['transaction hash', `0x${'1234567890abcdef'.repeat(4)}`],
+    ['Sui private key', SUI_KEY],
+    ['Sui private key in upper case', SUI_KEY.toUpperCase()],
+    ['Sui private key after a label and a colon', `sui:${SUI_KEY}`],
+    // Every character other than an ASCII letter or digit separates, except
+    // those of a format or of a link.
+    ['key in typographic quotes', `“${HEX_KEY_0X}”`],
+    ['WIF key in single typographic quotes', `‘${WIF_COMPRESSED}’`],
+    ['Stellar secret seed in guillemets', `«${STELLAR_SEED}»`],
+    ['WIF key in corner brackets', `「${WIF_COMPRESSED}」`],
+    ['key in full-width parentheses', `（${HEX_KEY}）`],
+    ['key after a label and a full-width colon', `私钥：${HEX_KEY_0X}`],
+    ['key right after a label in another script', `私钥${HEX_KEY_0X}`],
+    ['key and a full-width comma', `${HEX_KEY}，`],
+    ['key and a full stop', `private key: ${HEX_KEY}.`],
+    ['WIF key and an exclamation mark', `my key is ${WIF_COMPRESSED}!`],
+    ['key and a question mark', `is this a key ${HEX_KEY_0X}?`],
+    ['Solana exported key and an ellipsis', `${SOLANA_KEY}…`],
+    ['Nostr private key and three dots', `${NOSTR_KEY}...`],
+    ['key and an ideographic full stop', `${HEX_KEY}。`],
+    ['Aptos AIP-80 key and a full stop', `${AIP80_ED25519_KEY}.`],
+    ['NEAR exported key in typographic quotes', `“ed25519:${SOLANA_KEY}”`],
+    ['key after a zero-width space', `privateKey:​${HEX_KEY}`],
+    ['key after a label and an underscore', `PRIVATE_KEY_${HEX_KEY}`],
+    ['WIF key after a pipe', `key|${WIF_COMPRESSED}`],
   ])('withholds a %s', (_, input) => {
     expect(isWalletSecretSearchInput(input)).toBe(true);
   });
@@ -363,6 +390,27 @@ describe('isWalletSecretSearchInput', () => {
     ['a chain id', 'eip155:1'],
     ['a time of day', '12:30'],
     ['a lone surrogate after a label', 'PRIVATE_KEY=\uD83D'],
+    ['a Sui private key cut short', SUI_KEY.slice(0, -1)],
+    ['a link and a full stop', `https://mempool.space/tx/${HEX_KEY}.`],
+    [
+      'a link in typographic quotes',
+      `“https://etherscan.io/search?q=${HEX_KEY_0X}”`,
+    ],
+    [
+      'a Sui coin type and a full stop',
+      '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC.',
+    ],
+    ['a TON raw address in corner brackets', `「0:${HEX_KEY}」`],
+    ['an IBC denom in typographic quotes', `“ibc/${HEX_KEY.toUpperCase()}”`],
+    [
+      'an address and a full stop',
+      'send it to 0x63ac73816EeB38514DaE6c46008baf55f1c59C9e.',
+    ],
+    [
+      'a NEAR public key and a full stop',
+      `ed25519:${base58OfBytes(32, 0xff)}.`,
+    ],
+    ['a question in another script', '比特币价格？'],
   ])('searches %s', (_, input) => {
     expect(isWalletSecretSearchInput(input)).toBe(false);
   });
@@ -485,6 +533,56 @@ describe('isWalletSecretSearchInput', () => {
     });
   });
 
+  describe('long paste', () => {
+    // 3,250 words of 3 to 8 letters, some of them on the BIP39 list.
+    const ORDINARY_PASTE = Array(250)
+      .fill(
+        'what should you check when your token swap order does not arrive today',
+      )
+      .join(' ');
+
+    // Every lookup of a word on the list one by one, as a window check makes.
+    const countLookUps = (input: string) => {
+      const lookUps = jest.spyOn(wordlists.english, 'indexOf');
+      try {
+        return {
+          result: isWalletSecretSearchInput(input),
+          lookUps: lookUps.mock.calls.length,
+        };
+      } finally {
+        lookUps.mockRestore();
+      }
+    };
+
+    it('checks no window of ordinary words', () => {
+      expect(countLookUps(ORDINARY_PASTE)).toEqual({
+        result: false,
+        lookUps: 0,
+      });
+    });
+
+    it('withholds a long run of list words without checking its windows', () => {
+      expect(countLookUps(Array(3000).fill('zoo').join(' '))).toEqual({
+        result: true,
+        lookUps: 0,
+      });
+    });
+
+    it('still finds a phrase in a long paste', () => {
+      expect(
+        isWalletSecretSearchInput(
+          `${ORDINARY_PASTE}\n${MNEMONIC_12}\n${ORDINARY_PASTE}`,
+        ),
+      ).toBe(true);
+      expect(
+        isWalletSecretSearchInput(`${ORDINARY_PASTE} ${ALGORAND_PHRASE}`),
+      ).toBe(true);
+      expect(
+        isWalletSecretSearchInput(`${ORDINARY_PASTE} ${HEX_KEY_0X}.`),
+      ).toBe(true);
+    });
+  });
+
   describe('allowHex64', () => {
     it.each([
       ['raw hex', HEX_KEY],
@@ -517,6 +615,7 @@ describe('isWalletSecretSearchInput', () => {
       ['Litecoin WIF key', LITECOIN_WIF_COMPRESSED],
       ['Nostr private key', NOSTR_KEY],
       ['WIF key after a label and a colon', `key:${WIF_COMPRESSED}`],
+      ['Sui private key', SUI_KEY],
     ])('still withholds a %s', (_, input) => {
       expect(isWalletSecretSearchInput(input, { allowHex64: true })).toBe(true);
     });

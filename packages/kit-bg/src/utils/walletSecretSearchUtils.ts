@@ -13,17 +13,26 @@ import {
 } from '@onekeyhq/shared/src/utils/privateKeyFormatUtils';
 import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
 
-// cspell:ignore yprv zprv tprv uprv vprv Ltpv Mtpv dgpv Ltub nsec npub
+// cspell:ignore yprv zprv tprv uprv vprv Ltpv Mtpv dgpv Ltub nsec npub suiprivkey
 
 // Every BIP39 phrase length, longest first.
 const MNEMONIC_WORD_COUNTS = [24, 21, 18, 15, 12];
-// English BIP39 words are 3 to 8 lowercase letters. Only runs of such words
-// are validated, so long ordinary text costs no hashing.
-const MNEMONIC_WORD_SHAPE = /^[a-z]{3,8}$/;
-// What can stand around a pasted key: spaces, quotes, brackets. A colon or a
-// slash is not one: a Sui coin type (0x…::module::NAME), a TON raw address
-// (0:…) and an IBC denom (ibc/…) hold 32-byte hex and are public.
-const KEY_SEPARATORS = /[\s,;"'`()[\]{}<>]+/;
+// Text is read in parts. Every character that is not an ASCII letter or digit
+// separates them: any space, control character, punctuation mark or symbol,
+// and letters of other scripts, which no format below has. Kept are the
+// characters a format below, or a public value of the same shape, is written
+// with:
+// - `:` NEAR keys (ed25519:…), TON raw addresses (0:…, -1:…), Sui and Aptos
+//   types (0x…::module::NAME); a label before one is read below
+// - `-` Aptos AIP-80 keys (ed25519-priv-…), TON raw addresses (-1:…)
+// - `/` an IBC denom (ibc/…), which holds 32-byte hex
+// and the other characters of a link (LINK_CHARACTERS), so a link is read
+// whole.
+const KEY_SEPARATORS = /[^0-9A-Za-z:\-/.?#@!$&*+=%_~]+/;
+// No format below has one of these, so outside a link they separate too: a key
+// followed by a full stop, after `KEY=`, or in `KEY_<key>` is read alone. In a
+// link they do not: a transaction id in its query (…?txid=…) is public.
+const LINK_CHARACTERS = /[.?#@!$&*+=%_~]+/;
 
 // The formats below are the ones the import flow reads a private key in
 // (networkDetectUtils), kept to those no public value can take. An unpadded
@@ -56,6 +65,9 @@ const AIP80_PRIVATE_KEY = /^(?:ed25519|secp256k1)-priv-(?:0x)?[0-9a-f]{64}$/i;
 // A Nostr private key as the app exports it (NIP-19): Bech32 of the 32-byte
 // key with the prefix nsec. A public key has the prefix npub.
 const NOSTR_PRIVATE_KEY = /^nsec1[02-9ac-hj-np-z]{58}$/i;
+// A Sui private key as Sui wallets export it: Bech32 of a scheme flag byte and
+// the 32-byte key, with the prefix suiprivkey. No public value has the prefix.
+const SUI_PRIVATE_KEY = /^suiprivkey1[02-9ac-hj-np-z]{59}$/i;
 // A WIF private key: Base58Check of a version byte, the 32-byte key, and 01
 // for a compressed key. The version bytes are those of the networks the app
 // supports (sdkBtc/networks.ts): 0x80 Bitcoin and the networks that share it,
@@ -145,6 +157,7 @@ function isPrivateKey(text: string, allowed: IAllowedKeyForms): boolean {
     CARDANO_EXTENDED_PRIVATE_KEY.test(text) ||
     AIP80_PRIVATE_KEY.test(text) ||
     NOSTR_PRIVATE_KEY.test(text) ||
+    SUI_PRIVATE_KEY.test(text) ||
     STELLAR_SECRET_SEED.test(text) ||
     isWifPrivateKey(text) ||
     isBase58Of64Bytes(text) ||
@@ -169,11 +182,14 @@ function isLink(text: string): boolean {
 // TON raw address (0:…, -1:…), a Sui or Aptos type (0x…::module::NAME).
 const LABEL_BEFORE_COLON = /^(?:[A-Za-z][\w.-]*)?:(?!:)/;
 
-// `KEY=value` is split at the `=`, and `KEY:value` read after the colon,
-// wherever the spaces are. A link is not split: a transaction id in its query
-// (…?txid=…) is public.
+// A part that is no link is split at LINK_CHARACTERS (`KEY=value`, a key and
+// a full stop), and `KEY:value` is read after the colon, wherever the spaces
+// are.
 function containsPrivateKey(part: string, allowed: IAllowedKeyForms): boolean {
-  const pieces = part.includes('=') && !isLink(part) ? part.split('=') : [part];
+  const pieces =
+    LINK_CHARACTERS.test(part) && !isLink(part)
+      ? part.split(LINK_CHARACTERS)
+      : [part];
   return pieces.some((piece) => {
     if (isPrivateKey(piece, allowed)) {
       return true;
@@ -185,6 +201,19 @@ function containsPrivateKey(part: string, allowed: IAllowedKeyForms): boolean {
   });
 }
 
+// The place of each word on the BIP39 list, built on first use.
+let bip39WordIndexes: Map<string, number> | undefined;
+function getBip39WordIndex(word: string): number | undefined {
+  bip39WordIndexes ??= new Map(
+    wordlists.english.map((listWord, index) => [listWord, index] as const),
+  );
+  return bip39WordIndexes.get(word);
+}
+
+function isBip39ListWord(word: string): boolean {
+  return getBip39WordIndex(word) !== undefined;
+}
+
 // An Algorand private key as wallets export it is 25 words of the BIP39 list.
 // The first 24 hold the whole 32-byte key, 11 bits a word, lowest first, and
 // the last only checks them. So 24 list words that hold 32 bytes and no more
@@ -193,13 +222,13 @@ const ALGORAND_KEY_WORD_COUNT = 24;
 // 2^256, written without `**`: a compiled Math.pow rejects a BigInt.
 const ALGORAND_KEY_LIMIT = BigInt(`0x1${'0'.repeat(64)}`);
 function isAlgorandKeyWords(words: string[]): boolean {
-  const indexes = words.map((word) => wordlists.english.indexOf(word));
-  if (indexes.includes(-1)) {
-    return false;
-  }
   let bits = 0n;
   for (let i = ALGORAND_KEY_WORD_COUNT - 1; i >= 0; i -= 1) {
-    bits = bits * 2048n + BigInt(indexes[i]);
+    const index = getBip39WordIndex(words[i]);
+    if (index === undefined) {
+      return false;
+    }
+    bits = bits * 2048n + BigInt(index);
   }
   return bits < ALGORAND_KEY_LIMIT;
 }
@@ -223,12 +252,6 @@ const TON_PHRASE_MAX_CHECKED_WINDOWS = 8;
 // which the key is derived.
 const TON_PHRASE_CHECK_MEMO_SIZE = 32;
 const tonPhraseCheckMemo = new Map<string, boolean>();
-
-let bip39ListWords: Set<string> | undefined;
-function isBip39ListWord(word: string): boolean {
-  bip39ListWords ??= new Set(wordlists.english);
-  return bip39ListWords.has(word);
-}
 
 export function isTonRecoveryPhraseWords(words: string[]): boolean {
   if (words.length !== TON_PHRASE_WORD_COUNT || !words.every(isBip39ListWord)) {
@@ -296,19 +319,23 @@ function hasMnemonicInRun(run: string[]): boolean {
 }
 
 // Reads the words alone, so a phrase still counts when it is pasted with a
-// label, in upper case, across lines, or as a numbered list.
+// label, in upper case, across lines, or as a numbered list. Every phrase is
+// list words only, so a word off the list ends a run, and ordinary text costs
+// no check of a window.
 function containsMnemonic(input: string): boolean {
   const words = input.toLowerCase().match(/[a-z]+/g) ?? [];
   const tonPhraseCandidates: string[][] = [];
   let runStart = 0;
   for (let index = 0; index <= words.length; index += 1) {
-    if (index === words.length || !MNEMONIC_WORD_SHAPE.test(words[index])) {
+    if (index === words.length || !isBip39ListWord(words[index])) {
       const run = words.slice(runStart, index);
-      if (hasMnemonicInRun(run)) {
-        return true;
-      }
+      // More windows than the TON check takes are withheld whatever they hold,
+      // so they are not checked one by one either.
       addTonPhraseCandidates(run, tonPhraseCandidates);
       if (tonPhraseCandidates.length > TON_PHRASE_MAX_CHECKED_WINDOWS) {
+        return true;
+      }
+      if (hasMnemonicInRun(run)) {
         return true;
       }
       runStart = index + 1;
@@ -322,7 +349,7 @@ function containsMnemonic(input: string): boolean {
  * Whether search text holds a wallet credential: a valid recovery phrase
  * (BIP39, or the 24 words of a TON wallet), or a private key in a format
  * `checkPrivateKey` knows or in one of the export formats above (extended
- * private keys, WIF, Solana, NEAR, Aptos AIP-80, Nostr, XRP, Stellar,
+ * private keys, WIF, Solana, NEAR, Aptos AIP-80, Nostr, Sui, XRP, Stellar,
  * Filecoin, Algorand).
  * A search request must not carry such text to a server, and the text must
  * never be logged.
