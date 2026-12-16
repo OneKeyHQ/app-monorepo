@@ -21,6 +21,8 @@ import { PerpLiquidationMapClientError } from '../utils/perpLiquidationMapClient
 import { usePerpLiquidationMapSettingsSections } from './PerpLiquidationMapSettings';
 
 let mockIsDevMode = true;
+// The developer setting that offers the map.
+let mockIsMapDevSettingOn: boolean | undefined = true;
 let mockIsLiveDataSupported = true;
 const mockCheckKey = jest.fn<Promise<void>, [string]>();
 let mockSettings: Partial<IPerpsCustomSettings> = {};
@@ -196,7 +198,18 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   usePerpsCustomSettingsAtom: () => [mockSettings, mockSetSettings],
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings', () => ({
-  useDevSettingsPersistAtom: () => [{ enabled: mockIsDevMode }],
+  getDevSettingsPerpsLiquidationMapEnabled: (devSettings: {
+    enabled: boolean;
+    settings?: { enablePerpsLiquidationMap?: boolean };
+  }) =>
+    devSettings.enabled &&
+    devSettings.settings?.enablePerpsLiquidationMap === true,
+  useDevSettingsPersistAtom: () => [
+    {
+      enabled: mockIsDevMode,
+      settings: { enablePerpsLiquidationMap: mockIsMapDevSettingOn },
+    },
+  ],
 }));
 jest.mock('../hooks/usePerpsNativeChartLiquidationMap', () => ({
   usePerpLiquidationMapColors: () => ({
@@ -269,18 +282,28 @@ describe('usePerpLiquidationMapSettingsSections', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockIsDevMode = true;
+    mockIsMapDevSettingOn = true;
     mockIsLiveDataSupported = true;
     mockCheckKey.mockResolvedValue(undefined);
     mockSettings = {};
   });
 
-  it('offers the section to perp markets in dev mode only', () => {
+  it('offers the section to perp markets only while its developer setting is on', () => {
     expect(
       renderHook(() => usePerpLiquidationMapSettingsSections(false)).result
         .current,
     ).toBeUndefined();
 
+    // Dev mode alone does not offer it.
+    mockIsMapDevSettingOn = undefined;
+    expect(
+      renderHook(() => usePerpLiquidationMapSettingsSections(true)).result
+        .current,
+    ).toBeUndefined();
+
+    // Nor does the setting once dev mode is off.
     mockIsDevMode = false;
+    mockIsMapDevSettingOn = true;
     expect(
       renderHook(() => usePerpLiquidationMapSettingsSections(true)).result
         .current,

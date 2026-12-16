@@ -30,7 +30,10 @@ import {
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/chartSettings/TradingViewSettingsPrimitives';
 import { usePerpsCustomSettingsAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { IPerpsLiquidationMapSettings } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
-import { useDevSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings';
+import {
+  getDevSettingsPerpsLiquidationMapEnabled,
+  useDevSettingsPersistAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import { usePerpLiquidationMapColors } from '../hooks/usePerpsNativeChartLiquidationMap';
@@ -745,12 +748,14 @@ const LIQUIDATION_MAP_SECTION_ID = 'liquidationMap';
 
 /**
  * The chart settings sections the Perps chart adds: the liquidation map's, for
- * perp markets. Only dev mode offers it for now.
+ * perp markets. Only the developer setting `enablePerpsLiquidationMap` offers
+ * it for now.
  */
 export function usePerpLiquidationMapSettingsSections(isPerpMarket: boolean) {
   const intl = useIntl();
   const [devSettings] = useDevSettingsPersistAtom();
-  const isOffered = devSettings.enabled && isPerpMarket;
+  const isOffered =
+    getDevSettingsPerpsLiquidationMapEnabled(devSettings) && isPerpMarket;
   return useMemo<ITradingViewChartSettingsExtraSection[] | undefined>(
     () =>
       isOffered

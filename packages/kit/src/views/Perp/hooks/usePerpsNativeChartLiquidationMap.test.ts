@@ -19,6 +19,8 @@ import type { IHydromancerLiquidationMap } from '../utils/perpLiquidationMap';
 
 let mockThemeName: 'light' | 'dark' = 'light';
 let mockDevModeEnabled = true;
+// The developer setting that offers the map.
+let mockIsMapDevSettingOn: boolean | undefined = true;
 let mockShowLiquidationMap: boolean | undefined;
 let mockSettings: IPerpsLiquidationMapSettings | undefined;
 let mockPublishableKey: string | undefined;
@@ -27,7 +29,18 @@ let mockLive: IPerpLiquidationMapLiveData = { status: 'idle' };
 const mockLiveParams = jest.fn();
 
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings', () => ({
-  useDevSettingsPersistAtom: () => [{ enabled: mockDevModeEnabled }],
+  getDevSettingsPerpsLiquidationMapEnabled: (devSettings: {
+    enabled: boolean;
+    settings?: { enablePerpsLiquidationMap?: boolean };
+  }) =>
+    devSettings.enabled &&
+    devSettings.settings?.enablePerpsLiquidationMap === true,
+  useDevSettingsPersistAtom: () => [
+    {
+      enabled: mockDevModeEnabled,
+      settings: { enablePerpsLiquidationMap: mockIsMapDevSettingOn },
+    },
+  ],
 }));
 
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
@@ -153,6 +166,7 @@ function expectMapAround(result: IRenderedMap, price: number) {
 
 beforeEach(() => {
   mockDevModeEnabled = true;
+  mockIsMapDevSettingOn = true;
   mockShowLiquidationMap = true;
   mockSettings = undefined;
   mockPublishableKey = undefined;
@@ -175,6 +189,35 @@ describe('usePerpsNativeChartLiquidationMap', () => {
     expect(result.current.onPriceUpdate).toBeUndefined();
     expect(result.current.chartComponents).toEqual([]);
     expect(result.current.card.groups).toEqual([]);
+  });
+
+  it('draws nothing in dev mode until its developer setting is on', () => {
+    // Switched on in the chart settings, with its what-if line.
+    mockIsMapDevSettingOn = undefined;
+    mockSettings = { whatIf: true };
+    const { result } = renderMap(BTC);
+    reportPrice(result, 60_000);
+    act(() => {
+      jest.advanceTimersByTime(SNAPSHOT_INTERVAL_MS);
+    });
+
+    expect(result.current.onPriceUpdate).toBeUndefined();
+    expect(result.current.chartComponents).toEqual([]);
+    expect(result.current.card.groups).toEqual([]);
+    expect(result.current.card.snapshot).toBeUndefined();
+    expect(result.current.whatIfLineId).toBeUndefined();
+  });
+
+  it('shows the map the chart settings switched on once its developer setting is turned on', () => {
+    mockIsMapDevSettingOn = false;
+    const { result, rerender } = renderMap(BTC);
+    expect(result.current.chartComponents).toEqual([]);
+
+    mockIsMapDevSettingOn = true;
+    rerender(BTC);
+    reportPrice(result, 60_000);
+
+    expectMapAround(result, 60_000);
   });
 
   it('draws nothing in the spot market', () => {
@@ -576,6 +619,18 @@ describe('usePerpsNativeChartLiquidationMap', () => {
       expect(
         findMap(result.current.chartComponents)?.props.whatIf?.price,
       ).toBeCloseTo(MARK * 1.01, 6);
+    });
+
+    it('stays off the provider until its developer setting is on', () => {
+      mockIsMapDevSettingOn = undefined;
+      mockLive = READY;
+      const { result } = renderMap(BTC);
+
+      expect(mockLiveParams).toHaveBeenLastCalledWith(
+        expect.objectContaining({ isEnabled: false }),
+      );
+      expect(result.current.chartComponents).toEqual([]);
+      expect(result.current.card.groups).toEqual([]);
     });
 
     it('stays off the provider while the map is off', () => {
