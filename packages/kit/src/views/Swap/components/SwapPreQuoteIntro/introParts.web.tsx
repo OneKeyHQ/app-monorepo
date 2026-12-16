@@ -12,7 +12,6 @@ import type {
 } from '@onekeyhq/components';
 import { ANIMATE_ONLY_OPACITY } from '@onekeyhq/components/src/utils/animationConstants';
 import useListenTabFocusState from '@onekeyhq/kit/src/hooks/useListenTabFocusState';
-import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { ETabRoutes } from '@onekeyhq/shared/src/routes';
 
@@ -49,42 +48,8 @@ export function useSettledValue<T>(
   return settled;
 }
 
-// How long the demo stays on its last moment, untouched, before it plays
-// again by itself.
-export const REPEAT_AFTER_MS = 12_000;
-// What counts as using the page. Focus moves are in it, so typing, pressing
-// and coming back to the window all start the wait over.
-const ACTIVITY_EVENTS = ['pointerdown', 'keydown', 'focus', 'blur'] as const;
-
-// Calls onIdle once the page has been left alone for a while. Waits only
-// while the window has the focus.
-function useIdleCall(enabled: boolean, onIdle: () => void) {
-  useEffect(() => {
-    if (!enabled) {
-      return undefined;
-    }
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const restart = () => {
-      clearTimeout(timer);
-      timer = document.hasFocus()
-        ? setTimeout(onIdle, REPEAT_AFTER_MS)
-        : undefined;
-    };
-    restart();
-    ACTIVITY_EVENTS.forEach((name) =>
-      globalThis.addEventListener(name, restart, true),
-    );
-    return () => {
-      clearTimeout(timer);
-      ACTIVITY_EVENTS.forEach((name) =>
-        globalThis.removeEventListener(name, restart, true),
-      );
-    };
-  }, [enabled, onIdle]);
-}
-
-// Calls onReturn when the user comes back to the Swap page from another one.
-// A dialog over the page is no such return.
+// Calls onReturn when the user comes back to the app's trade tab from another
+// one. A dialog over the page is no such return.
 function useReturnToSwap(onReturn: () => void) {
   const away = useRef(false);
   useListenTabFocusState(ETabRoutes.Swap, (isFocus) => {
@@ -95,22 +60,28 @@ function useReturnToSwap(onReturn: () => void) {
   });
 }
 
-// The demo's runs and the features under it. The demo plays by itself when
-// the user comes to the card: as it opens (`playsFirst`), and on each return
-// from another page. Then it rests on its last moment, and plays again
-// whenever the page is left alone for REPEAT_AFTER_MS. It does not start under
-// a dialog, in a window without the focus, or while the pointer holds it at a
-// feature. With reduced motion it never plays. The replay button plays it at
-// once.
+// The cards whose demo has played since the app started. A card is gone while
+// another tab inside the trade page is open, so it cannot remember this itself.
+const playedCards = new Set<string>();
+
+// The demo's runs and the features under it. The demo plays by itself the
+// first time its card opens (`playsFirst`), and on each return from another of
+// the app's tabs. Then it rests on its last moment: switching the tabs inside
+// the trade page does not play it again. With reduced motion it never plays.
+// The replay button plays it at once.
 //
 // A feature pointed at holds the demo at its moment. When the pointer leaves
 // it, a run it stopped starts again from its start, while after a run has
 // ended the demo goes back to its last moment.
-export function useIntroRuns(playsFirst: boolean) {
+export function useIntroRuns(card: 'swap' | 'twap', playsFirst: boolean) {
   const reduced = usePrefersReducedMotion();
-  const inFront = useRouteIsFocused();
   // Read as the card mounts; later runs go through `replay`.
-  const [autoPlay] = useState(playsFirst);
+  const [autoPlay] = useState(() => playsFirst && !playedCards.has(card));
+  useEffect(() => {
+    if (autoPlay) {
+      playedCards.add(card);
+    }
+  }, [autoPlay, card]);
   const [replay, setReplay] = useState(0);
   // The last run that played to its end, as the stage loop reports it. A
   // first run that does not play counts as ended.
@@ -133,10 +104,6 @@ export function useIntroRuns(playsFirst: boolean) {
   );
   const settledFeature = useSettledValue(hoveredFeature, 100, replayOnLeave);
   useReturnToSwap(playAgain);
-  useIdleCall(
-    inFront && !reduced && !playing && hoveredFeature === undefined,
-    playAgain,
-  );
   return {
     autoPlay,
     replay,

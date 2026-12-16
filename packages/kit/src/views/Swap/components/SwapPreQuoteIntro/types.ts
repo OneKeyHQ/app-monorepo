@@ -4,11 +4,9 @@ export interface IPreQuoteIntroProps {
   autoPlay: boolean;
 }
 
-// The order the TWAP form is set to.
-export interface ITwapOrderShape {
+// What the TWAP demo takes from the form: the time between two parts.
+export interface ITwapIntroOrder {
   intervalSeconds: number;
-  numberOfParts: number;
-  priceProtectionPercent: number;
 }
 
 export interface ISwapPreQuoteIntroProps {
@@ -18,4 +16,4 @@ export interface ISwapPreQuoteIntroProps {
 }
 
 export interface ITwapPreQuoteIntroProps
-  extends ISwapPreQuoteIntroProps, ITwapOrderShape {}
+  extends ISwapPreQuoteIntroProps, ITwapIntroOrder {}

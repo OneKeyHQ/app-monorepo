@@ -784,7 +784,7 @@ export function SwapFlowIntro({ autoPlay: playsFirst }: IPreQuoteIntroProps) {
     hoveredFeature,
     setHoveredFeature,
     settledFeature,
-  } = useIntroRuns(playsFirst);
+  } = useIntroRuns('swap', playsFirst);
   const [phase, setPhase] = useState<number>(ESwapDemoPhase.Before);
   const features = useSwapFeatures();
 

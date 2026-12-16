@@ -391,8 +391,6 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
           <TwapPreQuoteIntro
             shown={!showRightSchedule}
             intervalSeconds={intervalSeconds}
-            numberOfParts={numberOfParts}
-            priceProtectionPercent={priceProtectionPercent}
           />
         </YStack>
       );
