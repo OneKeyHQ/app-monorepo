@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 
 enum MarketWidgetLocalization {
   static func profileName(_ profile: MarketWidgetProfile, locale: Locale = .current, bundle: Bundle = .main) -> String {
@@ -36,5 +37,17 @@ enum MarketWidgetTimeFormatting {
     var components = Locale.Components(locale: base)
     components.hourCycle = uses24HourClock ? .zeroToTwentyThree : .oneToTwelve
     return Locale(components: components)
+  }
+}
+
+/// A date shown with an already-applied hour cycle. `Text(_:format:)` re-applies the
+/// environment locale when it renders, which drops the hour-cycle override, so the date is
+/// formatted first and shown verbatim.
+struct MarketWidgetClockText: View {
+  let date: Date
+  let style: Date.FormatStyle
+
+  var body: some View {
+    Text(verbatim: date.formatted(style))
   }
 }

@@ -261,7 +261,9 @@ public class MarketWidgetProvider extends AppWidgetProvider {
         boolean showUpdated = !configuration.privacyMasked && lastRefreshAt > 0;
         views.setTextViewText(R.id.market_widget_updated, showUpdated
             ? refreshTimeFormat(context, locale, single, lastRefreshAt).format(new Date(lastRefreshAt)) : "");
-        views.setViewVisibility(R.id.market_widget_updated, showUpdated ? View.VISIBLE : View.GONE);
+        // On the single card the time also fills the header, so it stays in the layout when hidden.
+        views.setViewVisibility(R.id.market_widget_updated, showUpdated ? View.VISIBLE
+            : single ? View.INVISIBLE : View.GONE);
         views.setTextViewText(R.id.market_widget_status, status);
         views.setViewVisibility(R.id.market_widget_status, status.isEmpty() ? View.GONE : View.VISIBLE);
         AppWidgetManager manager = AppWidgetManager.getInstance(context);

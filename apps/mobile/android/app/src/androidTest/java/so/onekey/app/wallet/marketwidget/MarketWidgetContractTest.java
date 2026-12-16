@@ -522,6 +522,31 @@ public final class MarketWidgetContractTest {
     }
 
     @Test
+    public void narrowSingleHeaderKeepsBothControlsWithA12HourTime() {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        float density = context.getResources().getDisplayMetrics().density;
+        int widthPx = Math.round(130f * density);
+        for (String time : new String[]{"11:59 PM", "\u4e0b\u534811:59", "12/31"}) {
+            android.view.View root = android.view.LayoutInflater.from(context)
+                .inflate(so.onekey.app.wallet.R.layout.market_widget_single, null);
+            android.widget.TextView updated = root.findViewById(so.onekey.app.wallet.R.id.market_widget_updated);
+            updated.setText(time);
+            updated.setVisibility(android.view.View.VISIBLE);
+            root.measure(android.view.View.MeasureSpec.makeMeasureSpec(widthPx, android.view.View.MeasureSpec.EXACTLY),
+                android.view.View.MeasureSpec.makeMeasureSpec(widthPx, android.view.View.MeasureSpec.EXACTLY));
+            root.layout(0, 0, widthPx, widthPx);
+            android.view.View refresh = root.findViewById(so.onekey.app.wallet.R.id.market_widget_refresh);
+            android.view.View configure = root.findViewById(so.onekey.app.wallet.R.id.market_widget_configure);
+            android.view.View header = (android.view.View) refresh.getParent();
+            int size = Math.round(24f * density);
+            assertEquals(time, size, refresh.getWidth());
+            assertEquals(time, size, configure.getWidth());
+            assertTrue(time, refresh.getRight() <= header.getWidth());
+            assertTrue(time, updated.getRight() <= refresh.getLeft());
+        }
+    }
+
+    @Test
     public void cachedQuoteTimeFollowsTheDeviceClockSetting() {
         java.util.TimeZone zone = java.util.TimeZone.getTimeZone("Asia/Shanghai");
         // 2027-01-15 17:11 in Shanghai.

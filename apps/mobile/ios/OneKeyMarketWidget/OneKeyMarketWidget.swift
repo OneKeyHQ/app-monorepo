@@ -284,7 +284,7 @@ struct MarketWidgetView: View {
       Spacer(minLength: 4)
       HStack(spacing: Self.headerIconSpacing) {
         if let lastRefreshDate {
-          Text(lastRefreshDate, format: .dateTime.month(.defaultDigits).day().hour().minute().locale(timeLocale))
+          MarketWidgetClockText(date: lastRefreshDate, style: .dateTime.month(.defaultDigits).day().hour().minute().locale(timeLocale))
             .font(.system(size: 10)).monospacedDigit()
             .foregroundStyle(textDisabled)
             .lineLimit(1).fixedSize()
@@ -298,36 +298,47 @@ struct MarketWidgetView: View {
 
   // Like the list, brand and edit lead and refresh time and refresh trail, so edit sits away from
   // refresh; edit stays available after a failed refresh so a failing coin can be replaced.
-  // The time is the last successful fetch, also after a failed refresh.
+  // The time is the last successful fetch, also after a failed refresh. On a narrow card the
+  // instance number goes first, then the time shrinks and truncates; both controls always stay whole.
   private var header: some View {
+    ViewThatFits(in: .horizontal) {
+      headerRow(showsNumber: true)
+      headerRow(showsNumber: false)
+    }
+  }
+
+  private func headerRow(showsNumber: Bool) -> some View {
     HStack(spacing: 6) {
       HStack(spacing: Self.headerIconSpacing) {
         HStack(spacing: 6) {
           brandLogo(size: 16)
-          if let number = entry.instanceNumber {
+          if showsNumber, let number = entry.instanceNumber {
             Text(verbatim: "#\(number)")
               .font(.system(size: 10)).monospacedDigit()
               .foregroundStyle(textDisabled)
+              .fixedSize()
           }
         }
         editLink(glyphSize: 10)
       }
+      .layoutPriority(1)
       Spacer(minLength: 4)
       HStack(spacing: Self.headerIconSpacing) {
         if let date = lastRefreshDate {
           // The small card drops the date for the timeline day's refreshes so the header fits.
           Group {
             if Calendar.current.isDate(date, inSameDayAs: entry.date) {
-              Text(date, format: .dateTime.hour().minute().locale(timeLocale))
+              MarketWidgetClockText(date: date, style: .dateTime.hour().minute().locale(timeLocale))
             } else {
               Text(date, format: .dateTime.month(.defaultDigits).day())
             }
           }
           .font(.system(size: 10)).monospacedDigit()
           .foregroundStyle(textDisabled)
-          .lineLimit(1).minimumScaleFactor(0.8)
+          .lineLimit(1).minimumScaleFactor(0.7)
+          .modifier(MarketWidgetFitsWhole(enabled: showsNumber))
         }
-        refreshButton
+        refreshButton.layoutPriority(1)
       }
     }
   }
@@ -465,7 +476,7 @@ struct MarketWidgetView: View {
     if let date = row.priceDate {
       HStack(spacing: 3) {
         Image(systemName: row.cacheDate(at: entry.date) != nil ? "exclamationmark.circle" : "clock")
-        Text(date, format: .dateTime.month().day().hour().minute().locale(timeLocale))
+        MarketWidgetClockText(date: date, style: .dateTime.month().day().hour().minute().locale(timeLocale))
       }
       .font(.system(size: size)).foregroundStyle(secondary)
       .lineLimit(1).minimumScaleFactor(0.7)
@@ -598,5 +609,15 @@ enum MarketWidgetPriceFormatting {
     formatter.maximumFractionDigits = scientific ? 3
       : value >= 1 || value == 0 ? 2 : MarketWidgetQuote.leadingZeroDecimals(value) + 4
     return formatter.string(from: NSDecimalNumber(decimal: value)).map { currency ? "$\($0)" : $0 } ?? "—"
+  }
+}
+
+// The first header candidate keeps the time at full size so `ViewThatFits` drops the
+// instance number before the time shrinks.
+private struct MarketWidgetFitsWhole: ViewModifier {
+  let enabled: Bool
+
+  func body(content: Content) -> some View {
+    if enabled { content.fixedSize() } else { content }
   }
 }
