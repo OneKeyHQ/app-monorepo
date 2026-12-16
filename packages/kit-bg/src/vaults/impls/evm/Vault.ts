@@ -31,6 +31,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import chainValueUtils from '@onekeyhq/shared/src/utils/chainValueUtils';
+import { getEip7702RevocationMinGas } from '@onekeyhq/shared/src/utils/evmUtils';
 import hexUtils from '@onekeyhq/shared/src/utils/hexUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import numberUtils, {
@@ -2061,54 +2062,35 @@ export default class Vault extends VaultBase {
   ): Promise<IServerEstimateFeeResponse> {
     const tx = params.encodedTx as IEncodedTxEvm | undefined;
     if (tx?.txType !== 4) return super.estimateFee(params);
-    let useLocalRevocationGas = false;
-    const auth = tx.authorizationList?.[0];
-    if (
-      this.networkId === getNetworkIdsMap().eth &&
-      auth &&
-      !('r' in auth || 's' in auth || 'yParity' in auth)
-    ) {
-      const { assertDelegationRevocation } =
-        await import('@onekeyhq/core/src/chains/evm/sdkEvm/revokeDelegation');
-      try {
-        assertDelegationRevocation(tx, params.accountAddress, '1');
-        useLocalRevocationGas = true;
-      } catch {
-        // Other type-4 transactions need an execution-aware estimate.
-      }
-    }
     const result = await super.estimateFee({
       ...params,
-      encodedTx: useLocalRevocationGas ? undefined : tx,
       gasAccountEnabled: false,
     });
     const quote = result.data.data;
     const fees = quote.gasEIP1559;
+    const minimumGas = getEip7702RevocationMinGas(
+      networkUtils.getNetworkChainId({ networkId: this.networkId }),
+    );
     if (
       !fees?.length ||
-      (!useLocalRevocationGas &&
-        fees.some((fee) => !new BigNumber(fee.gasLimit ?? 0).gte(46_000)))
+      fees.some((fee) => {
+        const limit = new BigNumber(fee.gasLimit);
+        const display = new BigNumber(fee.gasLimitForDisplay ?? fee.gasLimit);
+        return (
+          !limit.isInteger() ||
+          limit.lt(minimumGas) ||
+          !display.isInteger() ||
+          display.lte(0) ||
+          display.gt(limit)
+        );
+      })
     ) {
       throw new OneKeyLocalError({
         message: 'Fee estimate does not cover EIP-7702 authorization',
         key: ETranslations.tx_confirm_fee_unavailable__title,
       });
     }
-    const selfPaidQuote = {
-      ...quote,
-      payer: 'user' as const,
-      gasAccountEligible: false,
-      gasAccountQuote: undefined,
-      gasAccountScenarioReason: undefined,
-      gasAccountSkipReason: undefined,
-    };
-    if (!useLocalRevocationGas) return { data: { data: selfPaidQuote } };
-
-    // The empty self-call runs after the delegation is cleared. EIP-7702 charges
-    // 25,000 for its one authorization; EIP-3529 caps the refund at one fifth.
-    const gasLimit = 21_000 + 25_000;
-    const gasAfterRefund = gasLimit - Math.min(12_500, gasLimit / 5);
-    const gasEIP1559 = fees.map((fee) => {
+    for (const fee of fees) {
       const rates = [
         fee.baseFeePerGas,
         fee.maxPriorityFeePerGas,
@@ -2126,13 +2108,16 @@ export default class Vault extends VaultBase {
           key: ETranslations.tx_confirm_fee_unavailable__title,
         });
       }
-      return {
-        ...fee,
-        gasLimit: String(gasLimit),
-        gasLimitForDisplay: String(gasAfterRefund),
-      };
-    });
-    return { data: { data: { ...selfPaidQuote, gasEIP1559 } } };
+    }
+    const selfPaidQuote = {
+      ...quote,
+      payer: 'user' as const,
+      gasAccountEligible: false,
+      gasAccountQuote: undefined,
+      gasAccountScenarioReason: undefined,
+      gasAccountSkipReason: undefined,
+    };
+    return { data: { data: selfPaidQuote } };
   }
 
   override async estimateFeeByRpc(
