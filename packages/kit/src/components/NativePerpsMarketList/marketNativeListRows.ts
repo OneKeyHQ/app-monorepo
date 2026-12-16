@@ -58,6 +58,8 @@ export type IMarketNativeListPresentation = Readonly<{
   tokenBorderColor?: string;
   androidPixelRatio?: number;
   webImageSources?: boolean;
+  /** `$iconSuccess`, for success-toned badge icons such as the stock 24/7 mark. */
+  successIconColor?: string;
   // Labels a volume subtitle (e.g. "Vol $5.06K") for lists without a column
   // header to name it; unset leaves the bare figure.
   volumeSubtitleLabel?: (volume: string) => string;

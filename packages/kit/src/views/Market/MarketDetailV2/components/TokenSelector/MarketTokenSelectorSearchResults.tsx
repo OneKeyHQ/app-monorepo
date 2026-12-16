@@ -18,8 +18,12 @@ import {
 } from '@onekeyhq/components';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { formatMarketStockListingLines } from '@onekeyhq/kit/src/utils/marketStockListingLines';
+import { MarketStockAlwaysOpenIcon } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketStockList/MarketStockAlwaysOpenIcon';
 import { MarketStockStar } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketStockList/MarketStockStar';
-import { parseMarketStockNumber } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketStockList/utils';
+import {
+  isMarketStockAlwaysOpen,
+  parseMarketStockNumber,
+} from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketStockList/utils';
 import type { IMarketToken } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketTokenList/MarketTokenData';
 import {
   applyMarketSectionPreview,
@@ -443,9 +447,14 @@ const StockSearchRow = memo(
             />
             <YStack flex={1} minWidth={0} gap="$1" justifyContent="center">
               {/* The company name leads; the ticker follows the tags below. */}
-              <SizableText size="$headingSm" numberOfLines={1}>
-                {lines.title}
-              </SizableText>
+              <XStack alignItems="center" gap="$1" minWidth={0}>
+                <SizableText size="$headingSm" numberOfLines={1} flexShrink={1}>
+                  {lines.title}
+                </SizableText>
+                {isMarketStockAlwaysOpen(item) ? (
+                  <MarketStockAlwaysOpenIcon />
+                ) : null}
+              </XStack>
               <XStack height={16} alignItems="center" gap="$1.5" minWidth={0}>
                 {marketTags.map((tag) => (
                   <Badge

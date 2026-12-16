@@ -8,6 +8,7 @@ import type { ReactElement, ReactNode } from 'react';
 import { render } from '@testing-library/react';
 
 import type { ITradingViewNativeIndicatorSelection } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls';
+import type { IMarketChartSettingsExtraSectionsSource } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/MarketChartSettingsModal';
 
 import { TradingViewNativeChartControlsContainer } from './TradingViewNativeChartControlsContainer';
 import { TradingViewNativeFullscreenTrailingInsetContext } from './TradingViewNativeFullscreenTrailingInsetContext';
@@ -341,6 +342,9 @@ describe('TradingViewNative chart controls', () => {
 
       expect(mockShowMarketChartSettingsDialog).toHaveBeenCalledTimes(1);
       expect(mockShowMarketChartSettingsDialog).toHaveBeenCalledWith({
+        extraSections: expect.objectContaining({
+          getSnapshot: expect.any(Function),
+        }),
         showNavigationButtons: false,
         showPreviousClose: false,
       });
@@ -377,10 +381,94 @@ describe('TradingViewNative chart controls', () => {
     controlsProps.onSettingsPress();
 
     expect(mockShowMarketChartSettingsDialog).toHaveBeenCalledWith({
-      extraSections,
+      extraSections: expect.objectContaining({
+        getSnapshot: expect.any(Function),
+      }),
       showNavigationButtons: false,
       showPreviousClose: false,
     });
+    const source = mockShowMarketChartSettingsDialog.mock.calls[0][0]
+      ?.extraSections as IMarketChartSettingsExtraSectionsSource;
+    expect(source.getSnapshot()).toBe(extraSections);
+  });
+
+  it('keeps an open settings dialog on the sections the chart offers now', () => {
+    const extraSections = [
+      {
+        id: 'own',
+        icon: 'AlignLeftOutline' as const,
+        label: 'Own',
+        Component: () => null,
+      },
+    ];
+    const renderControls = (sections?: typeof extraSections) => (
+      <TradingViewNativeChartControlsContainer
+        {...defaultIndicatorSettingsProps}
+        activeIndicatorValues={new Set()}
+        chartSettingsExtraSections={sections}
+        enableNativeChartSettings
+        intervalConfig={{ activeInterval: '60', intervals: [] }}
+        layoutMode="desktop"
+        onIndicatorChange={jest.fn()}
+        onIntervalChange={jest.fn()}
+      />
+    );
+    const { rerender } = render(renderControls(extraSections));
+    const controlsProps = mockTradingViewChartControls.mock.calls[0][0] as {
+      onSettingsPress: () => void;
+    };
+    controlsProps.onSettingsPress();
+    const source = mockShowMarketChartSettingsDialog.mock.calls[0][0]
+      ?.extraSections as IMarketChartSettingsExtraSectionsSource;
+    const onChange = jest.fn();
+    source.subscribe(onChange);
+
+    // E.g. the section's developer setting goes off in another window.
+    rerender(renderControls(undefined));
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(source.getSnapshot()).toBeUndefined();
+
+    rerender(renderControls(extraSections));
+    expect(onChange).toHaveBeenCalledTimes(2);
+    expect(source.getSnapshot()).toBe(extraSections);
+  });
+
+  it('adds a section the chart starts offering while the settings dialog is open', () => {
+    const extraSections = [
+      {
+        id: 'own',
+        icon: 'AlignLeftOutline' as const,
+        label: 'Own',
+        Component: () => null,
+      },
+    ];
+    const renderControls = (sections?: typeof extraSections) => (
+      <TradingViewNativeChartControlsContainer
+        {...defaultIndicatorSettingsProps}
+        activeIndicatorValues={new Set()}
+        chartSettingsExtraSections={sections}
+        enableNativeChartSettings
+        intervalConfig={{ activeInterval: '60', intervals: [] }}
+        layoutMode="desktop"
+        onIndicatorChange={jest.fn()}
+        onIntervalChange={jest.fn()}
+      />
+    );
+    const { rerender } = render(renderControls(undefined));
+    const controlsProps = mockTradingViewChartControls.mock.calls[0][0] as {
+      onSettingsPress: () => void;
+    };
+    controlsProps.onSettingsPress();
+    const source = mockShowMarketChartSettingsDialog.mock.calls[0][0]
+      ?.extraSections as IMarketChartSettingsExtraSectionsSource;
+    expect(source.getSnapshot()).toBeUndefined();
+    const onChange = jest.fn();
+    source.subscribe(onChange);
+
+    // E.g. the section's developer setting goes on in another window.
+    rerender(renderControls(extraSections));
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(source.getSnapshot()).toBe(extraSections);
   });
 
   it('keeps settings out of opted-in mobile controls', () => {
