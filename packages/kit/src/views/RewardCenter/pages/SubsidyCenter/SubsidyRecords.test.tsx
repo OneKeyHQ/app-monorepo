@@ -435,6 +435,24 @@ describe('SubsidyRecentRecords', () => {
 });
 
 describe('SubsidyRecordsPaged', () => {
+  it('fills a mobile page with same-day records and starts the next page at the top', () => {
+    mockPanelHeight = 600;
+    const items = Array.from({ length: 9 }, (_, index) => ({
+      ...record,
+      id: String(index),
+    }));
+    mockUseSubsidyHistoryPage.mockReturnValue(
+      historyQuery({ items, total: 18 }),
+    );
+    render(<SubsidyRecordsPaged identity="user-1" />);
+    const pager = screen.getByTestId('subsidy-history-pagination');
+    expect(pager.textContent).toBe('2');
+    const firstPage = screen.getByTestId('scroll-view');
+    fireEvent.click(pager);
+    expect(firstPage.isConnected).toBe(false);
+    expect(screen.getByTestId('scroll-view')).toBeTruthy();
+  });
+
   it('requests the next cursor when the first desktop batch is empty', () => {
     mockUseSubsidyHistoryPage.mockReturnValue(
       historyQuery({ items: [], hasMore: true, nextCursor: 'a' }),
