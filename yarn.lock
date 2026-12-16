@@ -11240,7 +11240,7 @@ __metadata:
     expo-web-browser: "npm:~58.0.6"
     hermes-compiler: "npm:260318099.0.4"
     https-browserify: "npm:^1.0.0"
-    jpush-react-native: "npm:@onekeyfe/react-native-jpush@6.9.0-8"
+    jpush-react-native: "npm:@onekeyfe/react-native-jpush@6.9.0-11"
     lottie-react: "npm:^2.4.0"
     lottie-react-native: "npm:~7.3.8"
     path-browserify: "npm:^1.0.1"
@@ -37309,15 +37309,15 @@ __metadata:
   languageName: node
   linkType: hard
 
-"jpush-react-native@npm:@onekeyfe/react-native-jpush@6.9.0-8":
-  version: 6.9.0-8
-  resolution: "@onekeyfe/react-native-jpush@npm:6.9.0-8"
+"jpush-react-native@npm:@onekeyfe/react-native-jpush@6.9.0-11":
+  version: 6.9.0-11
+  resolution: "@onekeyfe/react-native-jpush@npm:6.9.0-11"
   peerDependencies:
     "@onekeyfe/react-native-native-logger": "*"
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/7bf5ad37ddeeb705bf8f595db2c13fbf04e82b3e5ce1007748c6a338cd6e58085084dbd65701fcdcb57f42ab469458338ba240880200e2707386d3414d7919b7
+  checksum: 10/22fd550ba63fad5a98c64454364eb75679a81415eb105b1b42420a79e6ddf98166b1470baa1f37749cf03bc7a3756654c50fec6cd9257d6991e2d17f11e9e4aa
   languageName: node
   linkType: hard
 

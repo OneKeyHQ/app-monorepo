@@ -291,6 +291,7 @@ export function SignatureConfirmAccountValue({
   networkId,
   label,
   spendAddress,
+  usedAddress,
   onOpenExplorer,
 }: {
   accountId: string;
@@ -300,6 +301,10 @@ export function SignatureConfirmAccountValue({
   // and copied, so the account's public address is never handed out for a private payment. Null while it isn't known
   // (still read, or unavailable): the row then names the account and offers no address at all.
   spendAddress?: string | null;
+  // The account's address a transaction used, when the account holds many (a Bitcoin account's receive and change
+  // addresses): shown, copied and looked up in place of its current one. Null when it used several: the row then
+  // names the account alone.
+  usedAddress?: string | null;
   onOpenExplorer?: (address: string) => void;
 }) {
   const intl = useIntl();
@@ -310,9 +315,10 @@ export function SignatureConfirmAccountValue({
     walletId: accountUtils.getWalletIdFromAccountId({ accountId }),
   });
   const address =
-    spendAddress === null
+    spendAddress === null || usedAddress === null
       ? ''
       : spendAddress ||
+        usedAddress ||
         account?.addressDetail?.displayAddress ||
         account?.address ||
         '';
