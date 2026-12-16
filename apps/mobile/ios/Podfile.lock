@@ -4129,7 +4129,7 @@ DEPENDENCIES:
   - "CloudKitModule (from `../../../node_modules/@onekeyfe/react-native-cloud-kit-module`)"
   - DnsLookup (from `../../../node_modules/react-native-dns-lookup`)
   - DoubleConversion (from `build/rndeps-facades/DoubleConversion`)
-  - EMASCurl
+  - EMASCurl (from `https://github.com/aliyun/alicloud-ios-sdk-emascurl.git`, commit `0eef5e787c3dafdd66c6ed427cec3793214f28d8`)
   - EXConstants (from `../../../node_modules/expo-constants/ios`)
   - Expo (from `../../../node_modules/expo`)
   - "ExpoAdapterGoogleSignIn (from `../../../node_modules/@react-native-google-signin/google-signin/expo/ios`)"
@@ -4324,9 +4324,7 @@ DEPENDENCIES:
   - zxing-cpp (= 2.2.0)
 
 SPEC REPOS:
-  https://github.com/aliyun/aliyun-specs.git:
-    - EMASCurl
-  https://github.com/CocoaPods/Specs.git:
+  trunk:
     - AppAuth
     - AppCheckCore
     - CocoaLumberjack
@@ -4373,6 +4371,9 @@ EXTERNAL SOURCES:
     :path: "../../../node_modules/react-native-dns-lookup"
   DoubleConversion:
     :path: build/rndeps-facades/DoubleConversion
+  EMASCurl:
+    :commit: 0eef5e787c3dafdd66c6ed427cec3793214f28d8
+    :git: https://github.com/aliyun/alicloud-ios-sdk-emascurl.git
   EXConstants:
     :path: "../../../node_modules/expo-constants/ios"
   Expo:
@@ -4749,6 +4750,11 @@ EXTERNAL SOURCES:
   Yoga:
     :path: "../../../node_modules/react-native/ReactCommon/yoga"
 
+CHECKOUT OPTIONS:
+  EMASCurl:
+    :commit: 0eef5e787c3dafdd66c6ed427cec3793214f28d8
+    :git: https://github.com/aliyun/alicloud-ios-sdk-emascurl.git
+
 SPEC CHECKSUMS:
   AesCrypto: 07621ab6c63e0dbf7b058108489e929739ed0706
   AppAuth: 3147509b510313b43ce49b34af43c5bded8d2ee7
@@ -4764,7 +4770,7 @@ SPEC CHECKSUMS:
   CocoaLumberjack: 5644158777912b7de7469fa881f8a3f259c2512a
   DnsLookup: ab6adfc7f3508680b363eeff9ee6907fb32bbba8
   DoubleConversion: 501a575c40c0b50c89685762dd3e415e6bb26fb0
-  EMASCurl: d75387e1ce9dec1a75cd25cb33c7a7e7bf21997f
+  EMASCurl: 3aeaf2dfafd5bb6dcdf0dbf8e7863dd029727f5a
   EXConstants: ff5c226215048137ea31d39fa460027a6daeeadc
   Expo: d1da3ba0780400b4c8e04fe18d23f7cd31853b43
   ExpoAdapterGoogleSignIn: d37ffdf6129a723126c1ead19f8ba52a9ab49dc6
@@ -4972,6 +4978,6 @@ SPEC CHECKSUMS:
   YttriumWrapper: 850d3c5bfa7815ad9962591ff3c1b289039266f2
   zxing-cpp: 7486c8459df40d8f6a5453cc1ec35e67b10cd25a
 
-PODFILE CHECKSUM: 8a4b87256658f729a04a9231bcb66ba83c8ad909
+PODFILE CHECKSUM: c5f3d17866b5b44311621ddff0849e405294379b
 
 COCOAPODS: 1.17.0
