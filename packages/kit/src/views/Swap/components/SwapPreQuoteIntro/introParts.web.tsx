@@ -10,6 +10,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 import type { ReactNode } from 'react';
 
@@ -38,6 +39,8 @@ import { useSpotlight } from '@onekeyhq/kit/src/components/Spotlight';
 import { useCardEdgeProps } from '@onekeyhq/kit/src/hooks/useCardSurface';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { ESpotlightTour } from '@onekeyhq/shared/src/spotlight';
+import appStorage from '@onekeyhq/shared/src/storage/appStorage';
+import { EAppSyncStorageKeys } from '@onekeyhq/shared/src/storage/syncStorageKeys';
 
 import { formatTwapDuration } from '../../twap/utils/twapDisplayUtils';
 
@@ -84,6 +87,53 @@ export function useSettledValue<T>(
   return settled;
 }
 
+// Whether the user left the card expanded. The Swap and the TWAP card share
+// it, and it outlasts page switches and reloads. Desktop reads sync storage
+// over blocking IPC, so it is read once per JS runtime and kept here.
+let introExpanded: boolean | undefined;
+const introExpandedListeners = new Set<() => void>();
+
+function readIntroExpanded() {
+  if (introExpanded === undefined) {
+    try {
+      introExpanded =
+        appStorage.syncStorage.getBoolean(
+          EAppSyncStorageKeys.onekey_swap_pre_quote_intro_expanded,
+        ) === true;
+    } catch {
+      introExpanded = false;
+    }
+  }
+  return introExpanded;
+}
+
+function subscribeIntroExpanded(listener: () => void) {
+  introExpandedListeners.add(listener);
+  return () => {
+    introExpandedListeners.delete(listener);
+  };
+}
+
+// Lets a test read the state from storage again, as a reload would.
+export function forgetIntroExpandedForTest() {
+  introExpanded = undefined;
+}
+
+function toggleIntroExpanded() {
+  introExpanded = !readIntroExpanded();
+  introExpandedListeners.forEach((listener) => listener());
+  try {
+    void Promise.resolve(
+      appStorage.syncStorage.set(
+        EAppSyncStorageKeys.onekey_swap_pre_quote_intro_expanded,
+        introExpanded,
+      ),
+    ).catch(() => undefined);
+  } catch {
+    // The card still opens and closes without remembering it.
+  }
+}
+
 // The demo's runs and the steps under it. The first run plays by itself the
 // first time the demo shows, and never again by itself: after that, a page
 // switch or a reload opens it on its last moment. The replay button plays it
@@ -96,7 +146,7 @@ export function useSettledValue<T>(
 // Collapsed, the card shows its demo alone: the demo goes on from where it
 // is, does not answer the pointer, and has no replay. Its caption, the notes
 // on the stage and the cells' details fold or fade away (useCollapseLayout).
-// The card starts collapsed.
+// The card starts collapsed, and then opens as the user last left it.
 export function useIntroRuns(tour: ESpotlightTour) {
   const reduced = usePrefersReducedMotion();
   const { isFirstVisit, tourVisited } = useSpotlight(tour);
@@ -116,10 +166,9 @@ export function useIntroRuns(tour: ESpotlightTour) {
     () => setReplay((previous) => previous + 1),
     [],
   );
-  const [collapsed, setCollapsed] = useState(true);
-  const toggleCollapsed = useCallback(
-    () => setCollapsed((previous) => !previous),
-    [],
+  const collapsed = !useSyncExternalStore(
+    subscribeIntroExpanded,
+    readIntroExpanded,
   );
   const [hoveredStep, setHoveredStep] = useState<number | undefined>();
   // In the same update that lets the step go, so the stage goes straight
@@ -143,7 +192,7 @@ export function useIntroRuns(tour: ESpotlightTour) {
     setHoveredStep,
     settledStep: collapsed ? undefined : settledStep,
     collapsed,
-    toggleCollapsed,
+    toggleCollapsed: toggleIntroExpanded,
   };
 }
 

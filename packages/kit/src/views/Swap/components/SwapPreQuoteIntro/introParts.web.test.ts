@@ -3,8 +3,9 @@
 import { act, renderHook } from '@testing-library/react';
 
 import { ESpotlightTour } from '@onekeyhq/shared/src/spotlight';
+import { EAppSyncStorageKeys } from '@onekeyhq/shared/src/storage/syncStorageKeys';
 
-import { useIntroRuns } from './introParts.web';
+import { forgetIntroExpandedForTest, useIntroRuns } from './introParts.web';
 
 const mockSpotlight = {
   isFirstVisit: true,
@@ -17,12 +18,31 @@ jest.mock('@onekeyhq/kit/src/components/Spotlight', () => ({
   useSpotlight: () => mockSpotlight,
 }));
 
+const mockSyncStore = new Map<string, boolean>();
+const mockGetBoolean = jest.fn((key: string) => mockSyncStore.get(key));
+
+jest.mock('@onekeyhq/shared/src/storage/appStorage', () => ({
+  __esModule: true,
+  default: {
+    syncStorage: {
+      getBoolean: (key: string) => mockGetBoolean(key),
+      set: (key: string, value: boolean) => {
+        mockSyncStore.set(key, value);
+      },
+    },
+  },
+}));
+
 const TOUR = ESpotlightTour.swapTwapIntroDemo;
+const EXPANDED_KEY = EAppSyncStorageKeys.onekey_swap_pre_quote_intro_expanded;
 
 describe('useIntroRuns', () => {
   beforeEach(() => {
     mockSpotlight.isFirstVisit = true;
     mockSpotlight.tourVisited = jest.fn();
+    mockSyncStore.clear();
+    mockGetBoolean.mockClear();
+    forgetIntroExpandedForTest();
   });
 
   it('plays the first run by itself the first time, and marks the demo seen', () => {
@@ -62,11 +82,45 @@ describe('useIntroRuns', () => {
     expect(result.current.playing).toBe(false);
   });
 
-  it('starts collapsed', () => {
+  it('starts collapsed when the card was never expanded', () => {
     const { result } = renderHook(() => useIntroRuns(TOUR));
 
     expect(result.current.collapsed).toBe(true);
-    act(() => result.current.toggleCollapsed());
+  });
+
+  it('opens expanded when the card was left expanded, as after a reload', () => {
+    mockSyncStore.set(EXPANDED_KEY, true);
+    const { result } = renderHook(() => useIntroRuns(TOUR));
+
     expect(result.current.collapsed).toBe(false);
+  });
+
+  it('remembers a toggle on both cards and across a page switch', () => {
+    const swap = renderHook(() =>
+      useIntroRuns(ESpotlightTour.swapProviderIntroDemo),
+    );
+    const twap = renderHook(() => useIntroRuns(TOUR));
+
+    act(() => swap.result.current.toggleCollapsed());
+    expect(swap.result.current.collapsed).toBe(false);
+    expect(twap.result.current.collapsed).toBe(false);
+    expect(mockSyncStore.get(EXPANDED_KEY)).toBe(true);
+
+    // The page switch: the card goes away, and another one comes.
+    swap.unmount();
+    twap.unmount();
+    const next = renderHook(() => useIntroRuns(TOUR));
+    expect(next.result.current.collapsed).toBe(false);
+
+    act(() => next.result.current.toggleCollapsed());
+    expect(next.result.current.collapsed).toBe(true);
+    expect(mockSyncStore.get(EXPANDED_KEY)).toBe(false);
+  });
+
+  it('reads the storage once, since desktop reads it over blocking IPC', () => {
+    renderHook(() => useIntroRuns(TOUR)).unmount();
+    renderHook(() => useIntroRuns(TOUR));
+
+    expect(mockGetBoolean).toHaveBeenCalledTimes(1);
   });
 });
