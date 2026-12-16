@@ -1877,7 +1877,8 @@ test('upgrade store approval binds a protected mobile dispatch to a successful u
   assert.equal(manual.output.source_kind, 'manual');
   assert.equal(manual.output.upstream_run_id, undefined);
 
-  for (const [overrides, options, diagnostic] of [
+  /** @type {[Record<string, string>, Record<string, unknown>, RegExp][]} */
+  const invalidDispatches = [
     [
       { upgrade_store_build_number: '2026110905' },
       {},
@@ -1993,7 +1994,8 @@ test('upgrade store approval binds a protected mobile dispatch to a successful u
       /successful same-repository/u,
     ],
     [{}, { status: 'diverged' }, /is not an ancestor/u],
-  ]) {
+  ];
+  for (const [overrides, options, diagnostic] of invalidDispatches) {
     const result = resolveSource(
       {
         ...context,

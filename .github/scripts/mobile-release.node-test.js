@@ -56,33 +56,15 @@ function runRelease(t, platform, overrides = {}, legacyStep) {
   const mobile = path.join(root, 'apps/mobile');
   for (const dir of [path.dirname(script), path.dirname(cli), mobile])
     fs.mkdirSync(dir, { recursive: true });
-  const historicalScript = process.env.ONEKEY_TEST_LEGACY_MOBILE_RELEASE;
-  if (legacyStep && !historicalScript) {
-    // Shallow checkouts can exercise the legacy EAS contract without Git history.
-    fs.writeFileSync(
-      script,
-      `platform="$1"
-cli="$PWD/.github/tools/eas-cli/node_modules/eas-cli/bin/run"
-unset ${SIGNING_INPUTS.join(' ')}
-cd apps/mobile
-if [[ "\${IS_WORKFLOW_RUN:-false}" == true && "\${WORKFLOW_BUILD_NUMBER:-}" != 1000* ]]; then
-  if [[ "$platform" == android ]]; then
-    node "$cli" --profile=production
-  fi
-  node "$cli" --profile=production-store --auto-submit
-else
-  node "$cli" --profile=production
-fi
-`,
-    );
-  } else {
-    fs.copyFileSync(
-      legacyStep
-        ? historicalScript
-        : path.join(ROOT, '.github/scripts/mobile-release.sh'),
-      script,
-    );
-  }
+  // Exact .github/scripts/mobile-release.sh from e75bba8f8f14bfad1688b00aa1a4897b57ccac30.
+  // Keep the fixture available in shallow CI checkouts without fetching Git history.
+  const historicalScript =
+    process.env.ONEKEY_TEST_LEGACY_MOBILE_RELEASE ||
+    path.join(__dirname, 'fixtures/mobile-release-e75bba8f8f.sh.txt');
+  fs.copyFileSync(
+    legacyStep ? historicalScript : path.join(__dirname, 'mobile-release.sh'),
+    script,
+  );
   fs.writeFileSync(
     cli,
     `
@@ -435,6 +417,13 @@ for (const platform of ['ios', 'android']) {
         build,
       );
       assert.equal(result.status, 0, `${name}: ${result.stderr}`);
+      for (const { args } of calls) {
+        assert.deepEqual(
+          args.slice(0, 5),
+          ['build', '--platform', platform, '--non-interactive', '--no-wait'],
+          name,
+        );
+      }
       const profiles = [store ? 'production-store' : 'production'];
       if (store && platform === 'android') profiles.unshift('production');
       assert.deepEqual(
