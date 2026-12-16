@@ -133,14 +133,6 @@ async function _detectNetworkByAddress({
       },
     ];
   }
-  if (/^juno1[0-9a-z]+$/i.test(a)) {
-    return [
-      {
-        networkId: presetNetworksMap.juno.id,
-        impl: presetNetworksMap.juno.impl,
-      },
-    ];
-  }
   if (/^secret1[0-9a-z]+$/i.test(a)) {
     return [
       {

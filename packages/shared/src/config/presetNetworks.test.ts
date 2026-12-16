@@ -1,3 +1,4 @@
+import { ENetworkStatus } from '../../types';
 import networkUtils from '../utils/networkUtils';
 
 import { getNetworkIdsMap } from './networkIds';
@@ -5,6 +6,7 @@ import {
   getDefaultEnabledNetworkIdsInAllNetworks,
   getDefaultEnabledNetworksInAllNetworks,
   getPresetNetworks,
+  getRetiredPresetNetwork,
   presetNetworksMap,
 } from './presetNetworks';
 
@@ -13,6 +15,11 @@ describe('Delisted preset networks', () => {
     { name: 'Blast', networkId: 'evm--81457' },
     { name: 'Aleph Zero EVM', networkId: 'evm--41455' },
     { name: 'Manta Atlantic', networkId: 'dot--manta' },
+    { name: 'Cyber', networkId: 'evm--7560' },
+    { name: 'Juno', networkId: 'cosmos--juno-1' },
+    { name: 'Noble', networkId: 'cosmos--noble-1' },
+    { name: 'Bifrost Kusama', networkId: 'dot--bifrost-ksm' },
+    { name: 'Dynex', networkId: 'dynex--0' },
   ])('does not offer $name as a preset or default network', ({ networkId }) => {
     expect(
       Object.values(presetNetworksMap).map((network) => network.id),
@@ -25,6 +32,30 @@ describe('Delisted preset networks', () => {
       getDefaultEnabledNetworksInAllNetworks().map((network) => network.id),
     ).not.toContain(networkId);
     expect(getDefaultEnabledNetworkIdsInAllNetworks()).not.toContain(networkId);
+  });
+});
+
+describe('Retired preset networks', () => {
+  it.each([
+    { name: 'Manta Atlantic', networkId: 'dot--manta' },
+    { name: 'Cyber', networkId: 'evm--7560' },
+    { name: 'Juno', networkId: 'cosmos--juno-1' },
+    { name: 'Noble', networkId: 'cosmos--noble-1' },
+    { name: 'Bifrost Kusama', networkId: 'dot--bifrost-ksm' },
+    { name: 'Dynex', networkId: 'dynex--0' },
+  ])('still resolves $name for existing accounts', ({ networkId }) => {
+    expect(getRetiredPresetNetwork(networkId)).toMatchObject({
+      id: networkId,
+      status: ENetworkStatus.TRASH,
+      defaultEnabled: false,
+    });
+  });
+
+  it('keeps Bifrost Polkadot listed', () => {
+    expect(getPresetNetworks().map((network) => network.id)).toContain(
+      'dot--bifrost',
+    );
+    expect(getRetiredPresetNetwork('dot--bifrost')).toBeUndefined();
   });
 });
 

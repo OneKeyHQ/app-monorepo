@@ -80,16 +80,20 @@ describe('ServiceNetwork.getAllNetworks with server-delisted presets', () => {
     expect(ids).toEqual(expect.arrayContaining(['xmr--0', robinhood.id]));
   });
 
-  it('keeps Manta Atlantic unavailable even if cached server data still lists it', async () => {
-    const service = buildService({
-      serverNetworks: [
-        { ...robinhood, id: 'dot--manta', impl: 'dot', code: 'manta' },
-      ],
-    });
+  it.each([
+    { name: 'Manta Atlantic', id: 'dot--manta', impl: 'dot', code: 'manta' },
+    { name: 'Cyber', id: 'evm--7560', impl: 'evm', code: 'cyeth' },
+  ])(
+    'keeps $name unavailable even if cached server data still lists it',
+    async ({ id, impl, code }) => {
+      const service = buildService({
+        serverNetworks: [{ ...robinhood, id, impl, code }],
+      });
 
-    expect(await listNetworkIds(service)).not.toContain('dot--manta');
-    await expect(
-      service.getNetworkSafe({ networkId: 'dot--manta' }),
-    ).resolves.toBeUndefined();
-  });
+      expect(await listNetworkIds(service)).not.toContain(id);
+      await expect(
+        service.getNetworkSafe({ networkId: id }),
+      ).resolves.toBeUndefined();
+    },
+  );
 });
