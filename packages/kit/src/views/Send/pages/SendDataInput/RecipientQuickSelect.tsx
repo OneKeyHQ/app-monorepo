@@ -1592,12 +1592,14 @@ function RecipientQuickSelect({
     addressBook: 0,
   });
 
-  // Set of tabs that should appear (excludes hideTabs and Lightning hidden tabs)
+  // BOLT11 invoices are single-use. Keep the form but hide all recipient lists.
   const visibleTabKeys = useMemo<IRecipientQuickSelectTab[]>(() => {
-    const isLightning = networkUtils.isLightningNetworkByNetworkId(networkId);
-    const all: IRecipientQuickSelectTab[] = isLightning
-      ? ['recent']
-      : ['recent', 'account', 'addressBook'];
+    if (networkUtils.isLightningNetworkByNetworkId(networkId)) return [];
+    const all: IRecipientQuickSelectTab[] = [
+      'recent',
+      'account',
+      'addressBook',
+    ];
     return hideTabs?.length ? all.filter((t) => !hideTabs.includes(t)) : all;
   }, [hideTabs, networkId]);
 

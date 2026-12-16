@@ -5,6 +5,15 @@ import type { IAvailabilitySnapshotParams } from '../types';
 
 export { isEnableLogNetwork } from './networkFilter';
 
+const LIGHTNING_INVOICE_DECODE_PATH_RE = /(\/invoices\/decode\/)[^/?#]+/i;
+
+const sanitizeLightningDecodePath = (path: string) =>
+  LIGHTNING_INVOICE_DECODE_PATH_RE.test(path)
+    ? path
+        .replace(LIGHTNING_INVOICE_DECODE_PATH_RE, '$1:invoice')
+        .replace(/[?#].*$/, '')
+    : undefined;
+
 export class NetworkScene extends BaseScene {
   /**
    * Aggregated client API availability counters for one or more time windows.
@@ -48,6 +57,8 @@ export class NetworkScene extends BaseScene {
     path = '/',
     requestId?: string,
   ) {
+    const redactedPath = sanitizeLightningDecodePath(path);
+    if (redactedPath) return `${requestType}:${method}:${redactedPath}`;
     return `${requestType}:${method}:${path}, requestId: ${requestId || ''}`;
   }
 
@@ -69,6 +80,9 @@ export class NetworkScene extends BaseScene {
     responseCode?: number;
     responseErrorMessage?: string;
   }) {
+    const redactedPath = sanitizeLightningDecodePath(path);
+    if (redactedPath)
+      return `${requestType}:${method}:${redactedPath}:${statusCode}`;
     return `${requestType}:${method}:${path}:${statusCode}, requestId: ${
       requestId || ''
     }, responseCode: ${responseCode}, errorMessage: ${
@@ -94,6 +108,9 @@ export class NetworkScene extends BaseScene {
     responseCode?: number;
     errorMessage?: string;
   }) {
+    const redactedPath = sanitizeLightningDecodePath(path);
+    if (redactedPath)
+      return `${requestType}:${method}:${redactedPath}:${statusCode}`;
     return `${requestType}:${method}:${path}:${statusCode}, requestId: ${
       requestId || ''
     }, responseCode: ${responseCode}, errorMessage: ${errorMessage || ''}`;

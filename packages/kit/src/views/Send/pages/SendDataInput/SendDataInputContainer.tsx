@@ -84,10 +84,6 @@ import {
   getCexDepositWarningFacts,
 } from '@onekeyhq/shared/src/utils/cexDepositSupportUtils';
 import hexUtils from '@onekeyhq/shared/src/utils/hexUtils';
-import {
-  isReusableLightningRecipient,
-  normalizeLightningInput,
-} from '@onekeyhq/shared/src/utils/lnUrlUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import type { IZcashMemoEncoding } from '@onekeyhq/shared/src/utils/zcashMemo';
@@ -779,37 +775,6 @@ function SendDataInputContainer() {
       const isLightning = networkUtils.isLightningNetworkByNetworkId(
         currentAccount.networkId,
       );
-
-      // For LNURL / Lightning Address, skip amount page — LnurlPayRequestModal
-      // handles amount input, comment, and metadata display (OK-52507, OK-52671).
-      // Must check before invoice decode to avoid passing LNURL to decodedInvoice.
-      const rawInput = normalizeLightningInput(toVal?.raw ?? '');
-      if (isLightning && account && isReusableLightningRecipient(rawInput)) {
-        const transfersInfo: ITransferInfo[] = [
-          {
-            from: account.address,
-            to: rawInput,
-            amount: '0',
-            tokenInfo: tokenInfo ?? undefined,
-          },
-        ];
-        await signatureConfirm.navigationToTxConfirm({
-          transfersInfo,
-          sameModal: true,
-          onSuccess,
-          onFail,
-          onCancel,
-          transferPayload: {
-            amountToSend: '0',
-            isMaxSend: false,
-            isNFT: false,
-            originalRecipient: rawInput,
-            isToContract: false,
-          },
-          isInternalTransfer: true,
-        });
-        return;
-      }
 
       // For Lightning invoices, decode the invoice to extract embedded amount
       let invoiceAmount: string | undefined;
@@ -1786,7 +1751,6 @@ function SendDataInputContainer() {
                   }
                   actionsLayout="recipient"
                   placeholder={
-                    // Lightning has its own placeholder ("Enter invoice, Lightning Address or LNURL")
                     networkUtils.isLightningNetworkByNetworkId(
                       currentAccount.networkId,
                     )
