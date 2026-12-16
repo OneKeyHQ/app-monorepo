@@ -1767,10 +1767,16 @@ describe('native-dev-shell', () => {
       }),
     );
 
+    const nativeContractKey = '4'.repeat(64);
+    const expectedCompatibility = getShellCompatibility({
+      nativeContractKey,
+      platform: 'android',
+    });
     const manifest = await writeArtifactManifest({
       artifact: artifactPath,
-      expectedExactTag: getShellCompatibility({ platform: 'android' }).exactTag,
+      expectedExactTag: expectedCompatibility.exactTag,
       expectedWebEmbedInputKey: '1'.repeat(64),
+      nativeContractKey,
       output: outputPath,
       platform: 'android',
       webEmbedReceipt: receiptPath,
@@ -1791,7 +1797,7 @@ describe('native-dev-shell', () => {
         outputTreeDigest: '3'.repeat(64),
       },
     });
-    expect(manifest.nativeContractKey).toMatch(/^[0-9a-f]{64}$/u);
+    expect(manifest.nativeContractKey).toBe(nativeContractKey);
     const computeExpectedArtifactKey = (shellInputKey) =>
       crypto
         .createHash('sha256')
@@ -1810,8 +1816,10 @@ describe('native-dev-shell', () => {
     expect(computeExpectedArtifactKey('f'.repeat(64))).not.toBe(
       manifest.shellArtifactKey,
     );
-    expect(manifest.shellCompatibilityKey).toMatch(/^[0-9a-f]{64}$/u);
-    expect(manifest.shellInputKey).toMatch(/^[0-9a-f]{64}$/u);
+    expect(manifest.shellCompatibilityKey).toBe(
+      expectedCompatibility.shellCompatibilityKey,
+    );
+    expect(manifest.shellInputKey).toBe(expectedCompatibility.shellInputKey);
     expect(JSON.parse(fs.readFileSync(outputPath, 'utf8'))).toEqual(manifest);
   });
 
@@ -1833,6 +1841,7 @@ describe('native-dev-shell', () => {
           artifact: path.join(temporaryDirectory, 'shell'),
           expectedExactTag: 'stale-native-build',
           expectedWebEmbedInputKey: '1'.repeat(64),
+          nativeContractKey: '4'.repeat(64),
           output,
           platform,
           webEmbedReceipt: receiptPath,
@@ -1859,6 +1868,7 @@ describe('native-dev-shell', () => {
     const manifest = await writeArtifactManifest({
       artifact: artifactPath,
       expectedWebEmbedInputKey: '1'.repeat(64),
+      nativeContractKey: '4'.repeat(64),
       output: outputPath,
       platform: 'android',
       webEmbedReceipt: receiptPath,
@@ -1917,6 +1927,7 @@ describe('native-dev-shell', () => {
       writeArtifactManifest({
         artifact: temporaryDirectory,
         expectedWebEmbedInputKey: '1'.repeat(64),
+        nativeContractKey: '4'.repeat(64),
         output: path.join(temporaryDirectory, 'artifact.json'),
         platform: 'ios',
         webEmbedReceipt: receiptPath,
