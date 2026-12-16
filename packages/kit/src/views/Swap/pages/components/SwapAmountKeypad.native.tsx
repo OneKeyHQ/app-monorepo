@@ -46,7 +46,6 @@ import {
 
 import type { ISwapAmountKeypadProps } from './SwapAmountKeypad';
 import type { ISwapFormPane } from '../../utils/swapTradePaneLayout';
-import type { KeyboardEvent } from 'react-native';
 
 const NO_ANIMATION = { enter: { type: 'none' } } as const;
 // As the system keyboard: a quick ease-out up, a little quicker down
@@ -55,7 +54,9 @@ const FALL_MS = 200;
 const EASE = Easing.bezier(0.32, 0.72, 0, 1);
 const QUICK_STAGES = [25, 50, 75, 100] as const;
 // The window's home indicator room: the keypad sits on the window's edge,
-// whatever page or sheet it serves
+// whatever page or sheet it serves. Keyboard events don't change it: the pay
+// amount turns iPadOS's shortcut bar off, but with a hardware keyboard iPadOS
+// can still report the height of one left over from another field.
 const WINDOW_BOTTOM_INSET = initialWindowMetrics?.insets.bottom ?? 0;
 const NO_WINDOW_OFFSET = { x: 0, y: 0 };
 
@@ -68,40 +69,11 @@ const styles = StyleSheet.create({
   },
 });
 
-// iPadOS keeps its shortcut bar up for a focused field even with the system
-// keyboard swapped out (79pt on an 11-inch iPad), over the keys' last row.
-// The pay amount turns the bar off; should one show anyway, the keys sit
-// above it instead. Only a bar-sized height counts, and the
-// reported position doesn't: on rotation iPadOS briefly reports a full
-// keyboard (which must not lift the keys) and can leave the bar's last
-// position off screen while it still shows.
-const SHORTCUT_BAR_MAX = 120;
-function useIpadShortcutBarCover() {
-  const [cover, setCover] = useState(0);
-  useEffect(() => {
-    if (!platformEnv.isNativeIOSPad) return undefined;
-    const read = (height: number | undefined) => {
-      if (height && height > 0 && height <= SHORTCUT_BAR_MAX) setCover(height);
-    };
-    if (Keyboard.isVisible()) read(Keyboard.metrics()?.height);
-    const onFrame = (event: KeyboardEvent) =>
-      read(event.endCoordinates?.height);
-    const subscriptions = [
-      Keyboard.addListener('keyboardDidShow', onFrame),
-      Keyboard.addListener('keyboardDidChangeFrame', onFrame),
-      Keyboard.addListener('keyboardDidHide', () => setCover(0)),
-    ];
-    return () => subscriptions.forEach((subscription) => subscription.remove());
-  }, []);
-  return cover;
-}
-
 type ISwapAmountKeypadPanelProps = Omit<ISwapAmountKeypadProps, 'token'> & {
   maxDecimals?: number;
   tokenSymbol?: string;
   rowHeight: number;
   slotAction: ReactNode;
-  bottomInset: number;
   pane?: { x: number; width: number };
   slotPane?: ISwapFormPane;
 };
@@ -118,7 +90,6 @@ function SwapAmountKeypadPanel({
   tokenSymbol,
   rowHeight,
   slotAction,
-  bottomInset,
   pane,
   slotPane,
 }: ISwapAmountKeypadPanelProps) {
@@ -181,7 +152,7 @@ function SwapAmountKeypadPanel({
             panelStyle,
           ]}
         >
-          <YStack bg="$bgApp" pb={bottomInset}>
+          <YStack bg="$bgApp" pb={WINDOW_BOTTOM_INSET}>
             {/* The quick amounts stay while the page's button is in view
                 above the keys, and give way to a copy of it where the keys
                 would cover it */}
@@ -252,8 +223,6 @@ export function SwapAmountKeypad({
   );
   const { height } = useWindowDimensions();
   const fit = useSwapAmountKeypadSelector(store, (state) => state);
-  const shortcutBarCover = useIpadShortcutBarCover();
-  const bottomInset = Math.max(WINDOW_BOTTOM_INSET, shortcutBarCover);
 
   useEffect(() => {
     const handle = mountImperativeOverlay({ target: 'global', node: null });
@@ -279,7 +248,7 @@ export function SwapAmountKeypad({
     actionBottom: fit.actionBottom,
     windowOffsetY: windowOffset.y,
     slotRoom: AMOUNT_KEYPAD_SLOT_ROOM.compact,
-    bottomInset,
+    bottomInset: WINDOW_BOTTOM_INSET,
     // An iPad's keys span its wide window, so its rows may get shorter
     // before the page's button has to move over them
     minRowHeight: platformEnv.isNativeIOSPad
@@ -344,13 +313,11 @@ export function SwapAmountKeypad({
         tokenSymbol={tokenSymbol}
         rowHeight={rowHeight}
         slotAction={slotAction}
-        bottomInset={bottomInset}
         pane={paneWidth ? { x: paneWindowX, width: paneWidth } : undefined}
         slotPane={slotPane}
       />,
     );
   }, [
-    bottomInset,
     disabled,
     maxDecimals,
     onChange,
