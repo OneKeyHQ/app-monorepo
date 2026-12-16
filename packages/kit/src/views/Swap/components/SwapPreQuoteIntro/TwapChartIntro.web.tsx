@@ -4,14 +4,16 @@
 // - Smaller parts: the order shows first as an order card, whose amount bar
 //   cuts mark into equal parts. The parts drop out of the card to their slots
 //   along the bottom, and the card goes.
-// - Pace: the time axis comes in, and a cursor runs along the line at an even
-//   pace. Shortly before it gets to a part's moment, the part leaves its slot
-//   and waits on the line as a gray dot, which turns green when the cursor
-//   reaches it: it has filled at the price of its moment.
+// - Pace: the time axis comes in, and the line draws at an even pace, with a
+//   dot at its head for now. Shortly before it gets to a part's moment, the
+//   part leaves its slot and waits on its way as a gray dot, which turns green
+//   when the line reaches it: it has filled at the price of its moment. The
+//   average price of the parts filled so far is a line of its own, which moves
+//   with each fill.
 // - Price protection: the limit comes in as a line, the price climbs over it,
-//   and the last part, which waits there, is skipped instead of filled.
-// Then the limit goes, and the demo ends on the average price of the parts
-// that filled. The cell of the feature the demo is at lights up with it. The
+//   and the last part, which waits there, is skipped instead of filled. The
+//   average stays where it is.
+// Then the limit goes, and the demo ends on the average. The cell of the feature the demo is at lights up with it. The
 // chart has no price axis: it shows how the order runs, not what price it
 // will get.
 import { useId, useMemo, useState } from 'react';
@@ -46,9 +48,9 @@ import {
   useStageColors,
   useStageLoop,
   useStageSize,
-  writeAt,
   writeAttr,
   writeOpacity,
+  writeStyle,
 } from './introStage.web';
 
 import type { IStageClock } from './introStage.web';
@@ -109,32 +111,37 @@ const OPEN_HOLD_MS = 120;
 const DROP_MS = 700;
 const CARD_OUT_MS = 360;
 
-// Once the parts have settled, the time axis fades in, then the cursor, and
-// the run starts.
+// Once the parts have settled, the time axis fades in, then the line's head,
+// and the run starts.
 const FRAME_DELAY_MS = 120;
 const FRAME_IN_MS = 300;
-const CURSOR_IN_MS = 200;
+const HEAD_IN_MS = 200;
 // The parts that fill share this time, as far as each part's own time allows.
-const PACE_MS = 3000;
-const PART_MIN_MS = 420;
-const PART_MAX_MS = 1100;
-// Each part flies from its slot up to the price line, then waits there for the
-// cursor, and turns green once the cursor reaches it.
-const FLIGHT_MS = 420;
-const WAIT_MS = 100;
+// Each then has the time to fly, fill and move the average before the next.
+const PACE_MS = 4500;
+const PART_MIN_MS = 760;
+const PART_MAX_MS = 1300;
+// Each part flies from its slot up to the line's way, then waits there for its
+// head, and turns green once the head reaches it.
+const FLIGHT_MS = 480;
+const WAIT_MS = 120;
 const FILL_MS = 180;
 const DOT_R = 5;
-// Price protection: the cursor rests while the limit draws across the chart,
+// How long the average takes to its new place after a fill. Half of
+// PART_MIN_MS at most, so it is there before the limit comes in.
+const AVERAGE_MOVE_MS = 380;
+// Price protection: the line rests while the limit draws across the chart,
 // then goes on to the last part, where it rests again as the part is skipped.
 const LIMIT_IN_MS = 480;
 const LIMIT_HOLD_MS = 260;
 const CLIMB_MS = 640;
 const SKIP_IN_MS = 260;
 const SKIP_HOLD_MS = 1600;
-// The end: the cursor leaves, the limit goes, and the average draws across.
+// The end: the line runs out, the limit goes, and the average swells with the
+// parts that count in it.
 const LEAVE_MS = 320;
-const AVERAGE_DELAY_MS = 180;
-const AVERAGE_IN_MS = 640;
+const SETTLE_DELAY_MS = 180;
+const SETTLE_MS = 640;
 // The demo rests this long after that, once everything has settled.
 const REST_AFTER_MS = 500;
 
@@ -247,7 +254,6 @@ export function layoutChart(width: number, height: number, count: number) {
     return `${i === 0 ? 'M' : 'L'} ${fmt(x)} ${fmt(priceY(x))}`;
   }).join(' ');
   const skipIndex = count - 1;
-  const filled = parts.slice(0, skipIndex);
   const cardTop = Math.round((axisY - CARD_H) / 2) + 6;
   return {
     width,
@@ -269,7 +275,6 @@ export function layoutChart(width: number, height: number, count: number) {
     limitY: yOf(LIMIT),
     // Where the last part's share of the time starts.
     climbX: x0 + step * skipIndex,
-    averageY: filled.reduce((sum, part) => sum + part.y, 0) / filled.length,
     barW: step - Math.min(6, step * 0.12),
   };
 }
@@ -286,19 +291,19 @@ export function twapDemoTimeline(count: number) {
   // When a part shows in its slot; its time label comes in then.
   const inSlot = (index: number) => dropStart + DROP_MS * 0.6 + index * 30;
   const frameIn = dropStart + DROP_MS + FRAME_DELAY_MS;
-  const runStart = frameIn + FRAME_IN_MS + CURSOR_IN_MS;
+  const runStart = frameIn + FRAME_IN_MS + HEAD_IN_MS;
   const last = count - 1;
   const partMs = Math.min(PART_MAX_MS, Math.max(PART_MIN_MS, PACE_MS / last));
   // The limit comes in where the last part's share of the time starts.
   const guard = runStart + last * partMs;
   const climb = guard + LIMIT_IN_MS + LIMIT_HOLD_MS;
   const skip = climb + CLIMB_MS;
-  // When the cursor reaches a part.
+  // When the line reaches a part.
   const hit = (index: number) =>
     index === last ? skip : runStart + (index + 0.5) * partMs;
   const lift = (index: number) => hit(index) - WAIT_MS - FLIGHT_MS;
   const finish = skip + SKIP_HOLD_MS;
-  const averageIn = finish + AVERAGE_DELAY_MS;
+  const settle = finish + SETTLE_DELAY_MS;
   return {
     cutStart,
     openStart,
@@ -312,8 +317,8 @@ export function twapDemoTimeline(count: number) {
     hit,
     lift,
     finish,
-    averageIn,
-    rest: averageIn + AVERAGE_IN_MS + REST_AFTER_MS,
+    settle,
+    rest: settle + SETTLE_MS + REST_AFTER_MS,
   };
 }
 
@@ -351,8 +356,8 @@ interface IChartNodes {
   content: SVGGElement | null;
   axis: SVGLineElement | null;
   reveal: SVGRectElement | null;
-  cursor: SVGGElement | null;
-  cursorDot: SVGCircleElement | null;
+  // The dot at the head of the price line.
+  head: SVGCircleElement | null;
   average: SVGLineElement | null;
   averageNote: HTMLDivElement | null;
   limit: SVGLineElement | null;
@@ -385,8 +390,7 @@ function createChartNodes(): IChartNodes {
     content: null,
     axis: null,
     reveal: null,
-    cursor: null,
-    cursorDot: null,
+    head: null,
     average: null,
     averageNote: null,
     limit: null,
@@ -503,9 +507,9 @@ function drawOrder(scene: IChartScene, t: number) {
   });
 }
 
-// Where the cursor is: at an even pace through the parts that fill, then at
-// rest while the limit comes in, up to the last part, and off to the end.
-function cursorAt(t: number, layout: IChartLayout, tl: IChartTimeline) {
+// How far the line has got: at an even pace through the parts that fill, then
+// at rest while the limit comes in, up to the last part, and out to the end.
+function headAt(t: number, layout: IChartLayout, tl: IChartTimeline) {
   const lastX = layout.parts[layout.skipIndex].x;
   if (t < tl.climb) {
     return blend(
@@ -528,6 +532,18 @@ function cursorAt(t: number, layout: IChartLayout, tl: IChartTimeline) {
   );
 }
 
+// The height of the average price of the parts filled so far. A fill counts in
+// gradually, so the average moves to its new place instead of jumping there.
+export function averageAt(t: number, layout: IChartLayout, tl: IChartTimeline) {
+  const { parts, skipIndex } = layout;
+  let y = parts[0].y;
+  for (let i = 1; i < skipIndex; i += 1) {
+    const filled = easeInOutCubic(progress(t, tl.hit(i), AVERAGE_MOVE_MS));
+    y = blend(y, (y * i + parts[i].y) / (i + 1), filled);
+  }
+  return y;
+}
+
 function drawChart(scene: IChartScene, clock: IStageClock): number {
   const { nodes, layout, timeline: tl, count } = scene;
   const { t, amounts } = clock;
@@ -546,27 +562,23 @@ function drawChart(scene: IChartScene, clock: IStageClock): number {
   // The time axis stays out of the split and comes in after it.
   writeOpacity(nodes.axis, progress(t, tl.frameIn, FRAME_IN_MS));
 
-  // Time runs left to right; the price is only known up to now, so the line
-  // draws behind the cursor.
-  const cursorX = cursorAt(t, layout, tl);
-  writeAttr(nodes.reveal, 'width', fmt(Math.max(0, cursorX - x0)));
-  writeAt(nodes.cursor, cursorX, 0);
+  // Time runs left to right, and the price is only known up to now.
+  const headX = headAt(t, layout, tl);
+  writeAttr(nodes.reveal, 'width', fmt(Math.max(0, headX - x0)));
+  writeAttr(nodes.head, 'cx', fmt(headX));
+  writeAttr(nodes.head, 'cy', fmt(layout.priceY(headX)));
   writeOpacity(
-    nodes.cursor,
-    progress(t, tl.runStart - CURSOR_IN_MS, CURSOR_IN_MS) *
+    nodes.head,
+    progress(t, tl.runStart - HEAD_IN_MS, HEAD_IN_MS) *
       (1 - progress(t, tl.finish, LEAVE_MS)),
   );
-  writeAttr(nodes.cursorDot, 'cy', fmt(layout.priceY(cursorX)));
 
-  // The average draws across from the left, and each dot that counts in it
-  // swells as it passes.
-  const averaged = easeInOutCubic(progress(t, tl.averageIn, AVERAGE_IN_MS));
   const skipped = progress(t, tl.skip, SKIP_IN_MS);
   for (let i = 0; i < count; i += 1) {
     // The part leaves its slot, draws in to a dot on the way up, and lands
-    // on the line a moment before the cursor gets there. A ring in the
-    // panel's color grows around it as it goes. It waits there in gray, and
-    // turns green when the cursor reaches it.
+    // a moment before the line gets there. A ring in the panel's color grows
+    // around it as it goes. It waits there in gray, and turns green when the
+    // line reaches it.
     const flight = progress(t, tl.lift(i), FLIGHT_MS);
     const dotted = easeInOutCubic(clamp01(flight / 0.6));
     const width = blend(layout.barW, DOT_R * 2, dotted);
@@ -584,12 +596,13 @@ function drawChart(scene: IChartScene, clock: IStageClock): number {
     const landed = i === skipIndex ? skipped : progress(t, tl.hit(i), FILL_MS);
     writeAttr(partDot, 'fill-opacity', fmt(1 - landed));
     if (i !== skipIndex) {
-      const passed = tl.averageIn + AVERAGE_IN_MS * 0.8 * (i / count);
+      // At the end, the parts that count in the average swell one by one.
+      const counted = tl.settle + SETTLE_MS * 0.6 * (i / count);
       writeOpacity(nodes.partFills[i], landed);
       writeAttr(
         nodes.partFills[i],
         'r',
-        fmt(DOT_R + 2.5 * swell(progress(t, passed, 420))),
+        fmt(DOT_R + 2.5 * swell(progress(t, counted, 420))),
       );
     }
   }
@@ -613,12 +626,20 @@ function drawChart(scene: IChartScene, clock: IStageClock): number {
   writeOpacity(nodes.skipSlot, skipped);
   writeOpacity(nodes.skipNote, skipped);
 
-  writeAttr(nodes.average, 'x2', fmt(blend(x0, x1, averaged)));
-  writeOpacity(nodes.average, averaged > 0 ? 1 : 0);
-  writeOpacity(
-    nodes.averageNote,
-    progress(t, tl.averageIn + AVERAGE_IN_MS * 0.6, 260),
+  // The average comes in with the first fill and moves with each one after it.
+  const averageY = averageAt(t, layout, tl);
+  const averageIn = progress(t, tl.hit(0), 300);
+  writeAttr(nodes.average, 'y1', fmt(averageY));
+  writeAttr(nodes.average, 'y2', fmt(averageY));
+  writeAttr(
+    nodes.average,
+    'stroke-width',
+    fmt(2 + 2 * swell(progress(t, tl.settle, SETTLE_MS))),
   );
+  writeOpacity(nodes.average, averageIn);
+  // Its name goes under it: the price climbs away over it on that side.
+  writeStyle(nodes.averageNote, 'top', `${fmt(averageY + 11)}px`);
+  writeOpacity(nodes.averageNote, averageIn);
 
   writeOpacity(nodes.bracket, amounts.bracket ?? 0);
   writeOpacity(nodes.bracketNote, amounts.bracket ?? 0);
@@ -859,38 +880,20 @@ function ChartStage({
                 nodes.average = el;
               }}
               x1={layout.x0}
-              y1={layout.averageY}
-              y2={layout.averageY}
-              strokeWidth={2}
+              x2={layout.x1}
               strokeDasharray="4 4"
               strokeLinecap="round"
               opacity={0}
               style={{ stroke: colors.success }}
             />
-            <g
+            <circle
               ref={(el) => {
-                nodes.cursor = el;
+                nodes.head = el;
               }}
+              r={3}
               opacity={0}
-            >
-              <line
-                x1={0}
-                x2={0}
-                y1={PRICE_TOP - 10}
-                y2={layout.axisY}
-                strokeWidth={1}
-                strokeDasharray="2 3"
-                style={{ stroke: colors.lineStrong }}
-              />
-              <circle
-                ref={(el) => {
-                  nodes.cursorDot = el;
-                }}
-                cx={0}
-                r={3}
-                style={{ fill: colors.text }}
-              />
-            </g>
+              style={{ fill: colors.text }}
+            />
             <g
               ref={(el) => {
                 nodes.bars = el;
@@ -1072,7 +1075,8 @@ function ChartStage({
               nodes.averageNote = el;
             }}
             x={layout.x1}
-            y={layout.averageY - 10}
+            // The frame loop moves it with its line.
+            y={0}
             align="right"
           >
             <NoteText tone="success">{texts.average}</NoteText>
