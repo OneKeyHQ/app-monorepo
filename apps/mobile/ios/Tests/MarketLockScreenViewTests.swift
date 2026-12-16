@@ -54,13 +54,13 @@ struct MarketLockScreenViewTests {
         ("9999.99999999999999999999", "10,000.00"),
         ("10000", "10,000.0"),
         ("10000.04", "10,000.0"),
-        ("10000.05", "10,000.0"),
+        ("10000.05", "10,000.1"),
         ("10000.06", "10,000.1"),
         ("77447.24", "77,447.2"),
         ("77447.26", "77,447.3"),
         ("99999.96", "100,000.0"),
         ("123456789.12", "123,456,789.1"),
-        ("9007199254740993.25", "9,007,199,254,740,993.2"),
+        ("9007199254740993.25", "9,007,199,254,740,993.3"),
       ] {
         expect(MarketLockScreenFormatting.price(input, locale: locale, currency: currency,
           compact: compact) == prefix + expected,
@@ -78,6 +78,11 @@ struct MarketLockScreenViewTests {
       expect(MarketLockScreenFormatting.price(input, locale: locale, currency: true,
         fixedDecimals: true) == expected,
         "The large-price card retains two decimals above the compact-format threshold")
+    }
+    for compact in [false, true] {
+      expect(MarketLockScreenFormatting.price("2.125", locale: locale, compact: compact) == "2.13"
+        && MarketLockScreenFormatting.price("2.135", locale: locale, compact: compact) == "2.14",
+        "Two-decimal prices round half up like the App and the Home Screen widgets")
     }
     expect(MarketLockScreenFormatting.price("0.028765", locale: locale) == "0.02877",
            "Sub-dollar prices keep their leading zeros plus four significant digits, like the App")

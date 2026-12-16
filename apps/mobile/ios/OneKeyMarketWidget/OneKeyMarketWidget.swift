@@ -483,16 +483,7 @@ struct MarketWidgetView: View {
   }
 
   private func price(_ text: String?, currency: Bool = true) -> String {
-    guard let value = MarketWidgetQuote.decimal(text) else { return "—" }
-    let formatter = NumberFormatter()
-    formatter.locale = locale
-    formatter.numberStyle = value > 0 && value < Decimal(sign: .plus, exponent: -8, significand: 1) ? .scientific : .decimal
-    // Mirrors the App's `formatPrice`: two fixed decimals from 1 up; below 1, the leading
-    // zero decimals plus four significant digits, rounded half up, trailing zeros dropped.
-    formatter.roundingMode = .halfUp
-    formatter.minimumFractionDigits = value >= 1 || value == 0 ? 2 : 0
-    formatter.maximumFractionDigits = value >= 1 || value == 0 ? 2 : MarketWidgetQuote.leadingZeroDecimals(value) + 4
-    return formatter.string(from: NSDecimalNumber(decimal: value)).map { currency ? "$\($0)" : $0 } ?? "—"
+    MarketWidgetPriceFormatting.price(text, locale: locale, currency: currency)
   }
 
   private func changeColor(_ text: String?) -> Color {
@@ -573,5 +564,24 @@ private struct MarketWidgetBackground: ViewModifier {
     if #available(iOS 17.0, *) {
       content.containerBackground(for: .widget) { background }
     } else { content.background(background) }
+  }
+}
+
+enum MarketWidgetPriceFormatting {
+  static func price(_ text: String?, locale: Locale, currency: Bool = true) -> String {
+    guard let value = MarketWidgetQuote.decimal(text) else { return "—" }
+    let formatter = NumberFormatter()
+    formatter.locale = locale
+    let scientific = value > 0 && value < Decimal(sign: .plus, exponent: -8, significand: 1)
+    formatter.numberStyle = scientific ? .scientific : .decimal
+    // Mirrors the App's `formatPrice`: two fixed decimals from 1 up; below 1, the leading
+    // zero decimals plus four significant digits, rounded half up, trailing zeros dropped.
+    // Scientific mantissas keep four significant digits; the leading-zero budget only
+    // applies to decimal notation.
+    formatter.roundingMode = .halfUp
+    formatter.minimumFractionDigits = value >= 1 || value == 0 ? 2 : 0
+    formatter.maximumFractionDigits = scientific ? 3
+      : value >= 1 || value == 0 ? 2 : MarketWidgetQuote.leadingZeroDecimals(value) + 4
+    return formatter.string(from: NSDecimalNumber(decimal: value)).map { currency ? "$\($0)" : $0 } ?? "—"
   }
 }

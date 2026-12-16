@@ -200,6 +200,8 @@ enum MarketLockScreenFormatting {
     formatter.locale = locale
     let scientific = number > 0 && number < Decimal(sign: .plus, exponent: compact ? -6 : -8, significand: 1)
     formatter.numberStyle = scientific ? .scientific : .decimal
+    // Round half up in every range, like the App and the Home Screen widgets.
+    formatter.roundingMode = .halfUp
     if scientific {
       formatter.maximumFractionDigits = compact ? 2 : 3
     } else if number >= 1 || number == 0 {
@@ -210,8 +212,7 @@ enum MarketLockScreenFormatting {
       formatter.maximumFractionDigits = singleDecimal ? 1 : 2
     } else {
       // Below 1, match the App's `formatPrice`: leading zero decimals plus four significant
-      // digits, rounded half up. The one-decimal rule above 10,000 stays for lock-screen width.
-      formatter.roundingMode = .halfUp
+      // digits. The one-decimal rule above 10,000 stays for lock-screen width.
       formatter.maximumFractionDigits = MarketWidgetQuote.leadingZeroDecimals(number) + 4
     }
     guard let value = formatter.string(from: NSDecimalNumber(decimal: number)) else { return "—" }

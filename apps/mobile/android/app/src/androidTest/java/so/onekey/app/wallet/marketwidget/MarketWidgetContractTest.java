@@ -518,6 +518,17 @@ public final class MarketWidgetContractTest {
     public void subCentPricesAndInvalidNumbersAreNotRoundedIntoZeroQuotes() {
         assertEquals("$0.0000000321", MarketWidgetProvider.price(new BigDecimal("0.0000000321"), Locale.US));
         assertEquals("<$0.000000000001", MarketWidgetProvider.price(new BigDecimal("1e-20"), Locale.US));
+    }
+
+    @Test
+    public void subDollarPricesRoundHalfUpAndDropTrailingZerosLikeTheApp() {
+        assertEquals("$0.5", MarketWidgetProvider.price(new BigDecimal("0.5"), Locale.US));
+        assertEquals("$0.02877", MarketWidgetProvider.price(new BigDecimal("0.028765"), Locale.US));
+        assertEquals("$2.13", MarketWidgetProvider.price(new BigDecimal("2.125"), Locale.US));
+        assertEquals("0.5", MarketWidgetProvider.price(new BigDecimal("0.5"), Locale.US, false));
+        assertEquals("0.02877", MarketWidgetProvider.price(new BigDecimal("0.028765"), Locale.US, false));
+        assertEquals("0,5", MarketWidgetProvider.price(new BigDecimal("0.5"), Locale.GERMANY, false));
+        assertEquals("0,02877", MarketWidgetProvider.price(new BigDecimal("0.028765"), Locale.GERMANY, false));
         assertNull(MarketWidgetData.number("NaN"));
         assertNull(MarketWidgetData.number("Infinity"));
         assertNull(MarketWidgetData.number("1e9999999"));

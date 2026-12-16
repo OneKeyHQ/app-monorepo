@@ -5,8 +5,23 @@ import UIKit
 // Include the widget's en/de Localizable.strings in the test executable's bundle.
 @main
 struct MarketWidgetViewTests {
+  static func testPriceFormatting() {
+    let us = Locale(identifier: "en_US")
+    for (input, expected) in [
+      ("2.125", "$2.13"), ("1234.5", "$1,234.50"), ("0.5", "$0.5"), ("0.028765", "$0.02877"),
+      ("0.00000000123456789", "$1.235E-9"), ("0.000000000000000001234567", "$1.235E-18"),
+      ("0.000000001", "$1E-9"),
+    ] {
+      let actual = MarketWidgetPriceFormatting.price(input, locale: us)
+      precondition(actual == expected, "Price \(input) should render \(expected), got \(actual)")
+    }
+    precondition(MarketWidgetPriceFormatting.price("0.00000000123456789", locale: Locale(identifier: "de_DE"),
+      currency: false) == "1,235E-9", "Scientific mantissas keep four significant digits in every locale")
+  }
+
   @MainActor static func main() throws {
     let now = Date(timeIntervalSince1970: 1_800_000_000)
+    testPriceFormatting()
     testQuoteAnnouncements(at: now)
     testSingleQuoteFailure(at: now)
     testLockScreenCachedChange(at: now)
