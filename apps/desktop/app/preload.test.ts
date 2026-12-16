@@ -33,7 +33,17 @@ const originalMainFrame = Object.getOwnPropertyDescriptor(
   'isMainFrame',
 );
 
+const originalIndexedDB = Object.getOwnPropertyDescriptor(
+  globalThis,
+  'indexedDB',
+);
+
 afterEach(() => {
+  if (originalIndexedDB) {
+    Object.defineProperty(globalThis, 'indexedDB', originalIndexedDB);
+  } else {
+    Reflect.deleteProperty(globalThis, 'indexedDB');
+  }
   jest.restoreAllMocks();
   if (originalMainFrame) {
     Object.defineProperty(process, 'isMainFrame', originalMainFrame);
@@ -137,9 +147,33 @@ it.each([
     )?.[1] as typeof globalThis.desktopApi;
     const onDocumentReady = mockOn.mock.calls.find(
       ([channel]) => channel === ipcMessageKeys.BOOT_DOCUMENT_READY,
-    )?.[1] as (event: unknown, id: number, isOta: boolean) => void;
+    )?.[1] as (
+      event: unknown,
+      id: number,
+      isOta: boolean,
+      operationId?: string,
+    ) => void;
     assert.ok(api?.setBootResetPromptWaiting);
     assert.ok(typeof onDocumentReady === 'function');
+    const marker = {
+      result:
+        name === 'legacy wallet shell'
+          ? { operationId: 'legacy-reset' }
+          : undefined,
+      onsuccess: () => {},
+    };
+    const open = {
+      result: {
+        transaction: () => ({ objectStore: () => ({ get: () => marker }) }),
+        close: jest.fn(),
+      },
+      onsuccess: () => {},
+    };
+    const openControl = jest.fn(() => open);
+    Object.defineProperty(globalThis, 'indexedDB', {
+      configurable: true,
+      value: { open: openControl },
+    });
     if (name === 'legacy wallet shell') {
       const choice = document.createElement('button');
       choice.setAttribute('data-testid', 'interrupted-reset-cancel');
@@ -164,6 +198,20 @@ it.each([
       onDocumentReady({}, 3, true);
       api.setBootResetPromptWaiting(false);
     }
+    expect(openControl).toHaveBeenCalledTimes(1);
+    expect(mockInvoke).not.toHaveBeenCalled();
+    receive({}, { deliveryId: 1, url: 'onekey-wallet://test' });
+    expect(getLinks()).toEqual([]);
+    mockInvoke.mockResolvedValueOnce(0);
+    open.onsuccess();
+    marker.onsuccess();
+    await Promise.resolve();
+    expect(mockInvoke).toHaveBeenCalledWith(
+      ipcMessageKeys.BOOT_DEEP_LINKS_READY,
+      2,
+      marker.result?.operationId ?? null,
+    );
+
     api.markBootSuccess();
     expect(mockSend.mock.calls).toEqual([
       [ipcMessageKeys.BOOT_RESET_PROMPT_WAITING, 2, true],
@@ -171,6 +219,30 @@ it.each([
       [ipcMessageKeys.MARK_BOOT_SUCCESS, 2],
     ]);
     mockSend.mockClear();
+
+    if (name === 'legacy wallet shell') {
+      // Boot success can precede a planned reload. Keep isolation until
+      // IndexedDB confirms that the marker for this operation was removed.
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      expect(openControl).toHaveBeenCalledTimes(2);
+      open.onsuccess();
+      marker.onsuccess();
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      expect(mockInvoke).toHaveBeenCalledTimes(1);
+
+      marker.result = undefined;
+      api.markBootSuccess();
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      open.onsuccess();
+      marker.onsuccess();
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      expect(mockInvoke).toHaveBeenLastCalledWith('DESKTOP_API_CALL', {
+        module: 'system',
+        method: 'setAppResetDeepLinkIsolation',
+        params: ['legacy-reset', false],
+      });
+      mockSend.mockClear();
+    }
 
     const link = { deliveryId: 1, url: 'onekey-wallet://test' };
     receive({}, link);
@@ -236,5 +308,44 @@ it.each([
       legacyLiveLink.deliveryId,
       'legacy-handoff',
     );
+
+    assert.ok(api.setAppResetDeepLinkIsolation);
+    const route = jest.fn();
+    subscribe(route);
+    const beforeReset = { ...link, deliveryId: 7 };
+    receive({}, beforeReset);
+    expect(route).toHaveBeenCalledWith(beforeReset);
+    route.mockClear();
+
+    const beginReply = Promise.withResolvers<number>();
+    mockInvoke.mockReturnValueOnce(beginReply.promise);
+    const beginning = api.setAppResetDeepLinkIsolation('active-fixture', true);
+    expect(getLinks()).toEqual([]);
+    receive({}, beforeReset);
+    expect(route).not.toHaveBeenCalled();
+    await Promise.resolve();
+    beginReply.resolve(7);
+    await beginning;
+    receive({}, beforeReset);
+    expect(getLinks()).toEqual([]);
+    expect(route).not.toHaveBeenCalled();
+
+    mockInvoke.mockResolvedValueOnce(7);
+    await api.setAppResetDeepLinkIsolation('active-fixture', false);
+    expect(mockInvoke.mock.calls.slice(-2)).toEqual(
+      [true, false].map((active) => [
+        'DESKTOP_API_CALL',
+        {
+          module: 'system',
+          method: 'setAppResetDeepLinkIsolation',
+          params: ['active-fixture', active],
+        },
+      ]),
+    );
+    receive({}, beforeReset);
+    const afterReset = { ...link, deliveryId: 8 };
+    receive({}, afterReset);
+    expect(route.mock.calls).toEqual([[afterReset]]);
+    expect(getLinks()).toEqual([afterReset]);
   },
 );

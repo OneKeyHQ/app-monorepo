@@ -704,11 +704,12 @@ function quitOrMinimizeApp() {
   }
 }
 
+const deepLinkReadyWindows = new WeakSet<BrowserWindow>();
 const deepLinks = createDeepLinkHandler({
   logger,
   getReadyWindow: () => {
     const window = isAppReady ? getWalletShellWindow() : undefined;
-    if (!window) return undefined;
+    if (!window || !deepLinkReadyWindows.has(window)) return undefined;
     const contents = window.webContents;
     const frame = contents.mainFrame;
     return globalThis.$desktopMainAppFunctions.isTrustedMainWindowSender?.(
@@ -915,7 +916,11 @@ async function createMainWindowImpl(opts?: {
   globalThis.$desktopMainAppFunctions = {
     getSafelyMainWindow,
     getSafelyBrowserWindow,
-    discardAppResetDeepLinks: () => deepLinks.discardForAppReset(),
+    discardAppResetDeepLinks: deepLinks.discardForAppReset,
+    setAppResetDeepLinkIsolation: (operationId, active) =>
+      active
+        ? deepLinks.beginAppReset(operationId)
+        : deepLinks.finishAppReset(operationId),
     getBackgroundColor,
     quitOrMinimizeApp,
     showMainWindow,
@@ -1103,10 +1108,16 @@ async function createMainWindowImpl(opts?: {
   }
 
   const walletContentsId = browserWindow.webContents.id;
+  let deepLinkDocumentId: number | undefined;
+  const resetDeepLinkDocument = () => {
+    deepLinkDocumentId = undefined;
+    deepLinkReadyWindows.delete(browserWindow);
+    deepLinks.resetWindowDocument(walletContentsId);
+  };
   const beginMainDocument = () => {
     if (otaWindowRetiring || getMainWindow() !== browserWindow) return;
     isAppReady = false;
-    deepLinks.resetWindowDocument(walletContentsId);
+    resetDeepLinkDocument();
     if (otaBoot.hasSucceeded()) {
       store.recordBootAttempt(ota?.bundle.bundleVersion ?? null, 1);
     }
@@ -1256,7 +1267,7 @@ async function createMainWindowImpl(opts?: {
     if (getMainWindow() !== browserWindow || otaWindowRetiring) return;
     shellTrustState.selectedShellDocumentCommitted = false;
     isAppReady = false;
-    deepLinks.resetWindowDocument(walletContentsId);
+    resetDeepLinkDocument();
     if (appQuitStarted || bleQuitStarted || isSoftRestarting()) {
       otaBoot.stop();
       return;
@@ -1330,8 +1341,15 @@ async function createMainWindowImpl(opts?: {
       return;
     const documentId = otaBoot.connectDocument();
     if (documentId === undefined) return;
+    deepLinkDocumentId = documentId;
     rendererExitReason = undefined;
-    frame.send(ipcMessageKeys.BOOT_DOCUMENT_READY, documentId, Boolean(ota));
+    frame.send(
+      ipcMessageKeys.BOOT_DOCUMENT_READY,
+      documentId,
+      Boolean(ota),
+      deepLinks.getResetOperationId(),
+      deepLinks.getResetCutoff(),
+    );
     logger.info('set isAppReady on browserWindow dom-ready', isAppReady);
     isAppReady = true;
     deepLinks.deliver();
@@ -1400,6 +1418,27 @@ async function createMainWindowImpl(opts?: {
           otaBoot.hasSucceeded(),
         );
       }
+    },
+  );
+
+  browserWindow.webContents.ipc.handle(
+    ipcMessageKeys.BOOT_DEEP_LINKS_READY,
+    (event, documentId: unknown, operationId: unknown) => {
+      if (
+        event.sender !== browserWindow.webContents ||
+        !isTrustedMainSender(event) ||
+        deepLinkDocumentId === undefined ||
+        documentId !== deepLinkDocumentId ||
+        deepLinkReadyWindows.has(browserWindow) ||
+        (operationId !== null &&
+          (typeof operationId !== 'string' || !operationId))
+      ) {
+        return;
+      }
+      if (typeof operationId === 'string') deepLinks.beginAppReset(operationId);
+      deepLinkReadyWindows.add(browserWindow);
+      deepLinks.deliver();
+      return deepLinks.getResetCutoff();
     },
   );
 

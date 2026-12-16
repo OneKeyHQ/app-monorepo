@@ -269,11 +269,39 @@ class DesktopApiSystem {
   async discardAppResetDeepLinks(
     operationId: string,
   ): Promise<number | undefined> {
+    if (globalThis.$desktopMainAppFunctions?.setAppResetDeepLinkIsolation) {
+      return this.setAppResetDeepLinkIsolation(operationId, true);
+    }
     return this.discardResetLinks(operationId);
   }
 
+  async setAppResetDeepLinkIsolation(
+    operationId: string,
+    active: boolean,
+  ): Promise<number | undefined> {
+    if (
+      typeof operationId === 'string' &&
+      operationId.length > 0 &&
+      typeof active === 'boolean'
+    ) {
+      const setIsolation =
+        globalThis.$desktopMainAppFunctions?.setAppResetDeepLinkIsolation;
+      const cutoff = setIsolation?.(operationId, active);
+      if (active && setIsolation && cutoff === undefined) {
+        throw new OneKeyLocalError('Another app reset is isolating deep links');
+      }
+      return cutoff;
+    }
+  }
+
   async reload(appResetOperationId?: string): Promise<void> {
-    this.discardResetLinks(appResetOperationId);
+    if (appResetOperationId) {
+      if (globalThis.$desktopMainAppFunctions?.setAppResetDeepLinkIsolation) {
+        await this.setAppResetDeepLinkIsolation(appResetOperationId, true);
+      } else {
+        this.discardResetLinks(appResetOperationId);
+      }
+    }
     const safelyBrowserWindow =
       globalThis.$desktopMainAppFunctions?.getSafelyBrowserWindow?.();
     safelyBrowserWindow?.reload();

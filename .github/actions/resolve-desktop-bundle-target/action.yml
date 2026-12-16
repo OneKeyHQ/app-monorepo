@@ -1,0 +1,45 @@
+name: Resolve desktop bundle target
+description: Resolve a native desktop identity from a protected dispatch branch
+inputs:
+  target_run_id:
+    description: Successful release-desktop-all run ID
+    required: true
+  token:
+    description: Token with actions read access
+    required: true
+  fixed_build_number:
+    description: Fixed release build number when the candidate requires one
+    required: false
+outputs:
+  app_version:
+    description: Native application version
+    value: ${{ steps.target.outputs.app_version }}
+  build_number:
+    description: Native build number
+    value: ${{ steps.target.outputs.build_number }}
+runs:
+  using: composite
+  steps:
+    - name: Verify native desktop build record
+      id: target
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        DESKTOP_TARGET_RUN_ID: ${{ inputs.target_run_id }}
+        FIXED_BUILD_NUMBER: ${{ inputs.fixed_build_number }}
+        REF_PROTECTED: ${{ github.ref_protected }}
+      run: |
+        set -euo pipefail
+        if [[ "$REF_PROTECTED" != true || "$GITHUB_REF" != refs/heads/* ]]; then
+          echo '::error::Resolve desktop bundle targets from a protected dispatch branch.'
+          exit 1
+        fi
+        if [[ ! "$DESKTOP_TARGET_RUN_ID" =~ ^[1-9][0-9]*$ ]]; then
+          echo '::error::Provide desktop_target_run_id from a successful release-desktop-all run.'
+          exit 1
+        fi
+        target_dir=$(mktemp -d)
+        run_path="repos/${GITHUB_REPOSITORY}/actions/runs/${DESKTOP_TARGET_RUN_ID}"
+        gh api "$run_path" > "$target_dir/run.json"
+        gh api --paginate --slurp "$run_path/artifacts?per_page=100" > "$target_dir/artifacts.json"
+        node .github/scripts/resolve-desktop-bundle-target.js "$target_dir/run.json" "$target_dir/artifacts.json"

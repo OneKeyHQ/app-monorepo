@@ -46,6 +46,7 @@ import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import { parseMarketWidgetLinkUrl } from '@onekeyhq/shared/src/utils/marketWidgetUtils';
 import { dismissNativeInAppBrowser } from '@onekeyhq/shared/src/utils/openUrlUtils';
+import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
 import { buildSwapTabNavigationParams } from '@onekeyhq/shared/src/utils/swapEntryUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import type { IEarnUtmParams } from '@onekeyhq/shared/types/staking';
@@ -136,6 +137,7 @@ async function openRedeemBitcoinVoucherDialog(initialCode?: string) {
       await whenAppUnlocked();
       const { showRedemptionCenterDialog } =
         await import('../../../views/Redemption/components');
+      if (platformEnv.isDesktop && resetUtils.getIsResetting()) return;
       showRedemptionCenterDialog({
         initialCode: pendingRedeemBitcoinVoucherInitialCode,
         source: 'deeplink',

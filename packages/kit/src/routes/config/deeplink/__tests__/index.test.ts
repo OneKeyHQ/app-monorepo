@@ -5,7 +5,9 @@ import { createDeepLinkInbox } from '@onekeyhq/desktop/app/libs/deepLinkInbox';
 import deepLinkBackgroundApi from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { reportInstallAttribution } from '@onekeyhq/kit/src/components/LastActivityTracker/installAttribution';
 import { connectWalletConnectToDapp as walletConnectPair } from '@onekeyhq/kit/src/components/WalletConnect/connectWalletConnectToDapp';
+import { whenAppUnlocked } from '@onekeyhq/kit/src/utils/passwordUtils';
 import { urlAccountNavigation } from '@onekeyhq/kit/src/views/Home/pages/urlAccount/urlAccountUtils';
+import { showRedemptionCenterDialog } from '@onekeyhq/kit/src/views/Redemption/components';
 import {
   closeWcPayDialog,
   getWcPayDialogState,
@@ -32,6 +34,7 @@ import {
   ETabSwapRoutes,
 } from '@onekeyhq/shared/src/routes';
 import { EPrimePages } from '@onekeyhq/shared/src/routes/prime';
+import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
 
 import {
   handleDeepLinkUrl,
@@ -149,6 +152,10 @@ jest.mock('../../../../utils/passwordUtils', () => ({
   whenAppUnlocked: jest.fn(async () => {}),
 }));
 
+jest.mock('../../../../views/Redemption/components', () => ({
+  showRedemptionCenterDialog: jest.fn(),
+}));
+
 jest.mock('../referralLandingLink', () => ({
   handleReferralLandingUrl: jest.fn(async () => false),
   isValidReferralCode: jest.fn(
@@ -238,6 +245,71 @@ describe('desktop route completion', () => {
     await Promise.all([
       expect(routing).rejects.toThrow('Deep link navigation is unavailable'),
       jest.advanceTimersByTimeAsync(16_500),
+    ]);
+  });
+
+  it('discards voucher links during reset and opens a fresh voucher once after completion', async () => {
+    const oldCode = 'reset-fixture';
+    const newCode = 'fresh-fixture';
+    const voucher = (code: string) =>
+      `onekey-wallet://${EOneKeyDeepLinkPath.redeem_bitcoin_voucher}?code=${code}`;
+    const unlock = Promise.withResolvers<void>();
+    const waitForUnlock = Promise.withResolvers<void>();
+    jest.mocked(whenAppUnlocked).mockImplementationOnce(async () => {
+      waitForUnlock.resolve();
+      await unlock.promise;
+    });
+    jest.mocked(showRedemptionCenterDialog).mockClear();
+    appGlobals.$rootAppNavigation = {} as typeof appGlobals.$rootAppNavigation;
+    isReady.mockReturnValue(true);
+
+    const acknowledge = jest.fn<
+      void,
+      [number, IDesktopDeepLinkAcknowledgement]
+    >();
+    const inbox = createDeepLinkInbox(acknowledge);
+    const links = createDeepLinkHandler({
+      getReadyWindow: () => ({
+        webContents: { id: 1, send: (_channel, data) => inbox.receive(data) },
+      }),
+      logger: { info: jest.fn(), warn: jest.fn() },
+      showMainWindow: jest.fn(),
+    });
+    acknowledge.mockImplementation((id, kind) =>
+      links.acknowledge(1, id, kind, true),
+    );
+    inbox.subscribeForCompletion(({ deliveryId, url }) => {
+      if (!url) return;
+      void Promise.resolve(deliverDesktopDeepLink(url)).then(() => {
+        inbox.acknowledge(deliveryId);
+      });
+    });
+
+    links.handleDeepLinkUrl(null, voucher(oldCode));
+    await jest.advanceTimersByTimeAsync(0);
+    await waitForUnlock.promise;
+    resetUtils.startResetting();
+    try {
+      inbox.discardThrough(links.beginAppReset('reset-fixture') ?? 0);
+      links.handleDeepLinkUrl(null, voucher('during-reset'));
+      unlock.resolve();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(inbox.peek()).toEqual([]);
+      expect(showRedemptionCenterDialog).not.toHaveBeenCalled();
+      links.finishAppReset('reset-fixture');
+    } finally {
+      unlock.resolve();
+      resetUtils.endResetting();
+    }
+
+    links.handleDeepLinkUrl(null, voucher(newCode));
+    await jest.advanceTimersByTimeAsync(0);
+    links.resetWindowDocument(1);
+    links.deliver();
+    await jest.advanceTimersByTimeAsync(0);
+    expect(inbox.peek()).toEqual([]);
+    expect(jest.mocked(showRedemptionCenterDialog).mock.calls).toEqual([
+      [{ initialCode: newCode, source: 'deeplink' }],
     ]);
   });
 

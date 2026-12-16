@@ -1148,6 +1148,18 @@ class ServiceApp extends ServiceBase {
 
   private startupResetCheckPromise?: Promise<void>;
 
+  private async setDesktopResetDeepLinkIsolation(
+    operationId: string,
+    active: boolean,
+  ) {
+    if (platformEnv.isDesktop) {
+      await globalThis.desktopApi?.setAppResetDeepLinkIsolation?.(
+        operationId,
+        active,
+      );
+    }
+  }
+
   private async runDesktopIndexedDBCleanup(
     marker: IAppResetMarker,
   ): Promise<boolean> {
@@ -1156,6 +1168,7 @@ class ServiceApp extends ServiceBase {
         return false;
       }
       resetUtils.startResetting();
+      await this.setDesktopResetDeepLinkIsolation(marker.operationId, true);
       const log = this.buildResetLogger(marker);
       this.walletDatabaseResetLogger ??= { log };
       this.walletDatabaseResetLogger.log = log;
@@ -1173,11 +1186,15 @@ class ServiceApp extends ServiceBase {
         () => unblockWalletMigrationAfterReset(marker.operationId),
         { timeoutMs: RESET_INDEXEDDB_SWEEP_DEADLINE_MS },
       );
-      await globalThis.desktopApi?.discardAppResetDeepLinks?.(
-        marker.operationId,
-      );
+      // Older desktop shells only provide a one-time cutoff.
+      if (!globalThis.desktopApi?.setAppResetDeepLinkIsolation) {
+        await globalThis.desktopApi?.discardAppResetDeepLinks?.(
+          marker.operationId,
+        );
+      }
       await this.finishAppReset(log);
       resetUtils.endResetting();
+      await this.setDesktopResetDeepLinkIsolation(marker.operationId, false);
       return true;
     });
   }
@@ -1205,6 +1222,9 @@ class ServiceApp extends ServiceBase {
         });
       }
       const marker = browserResetState ? undefined : await readAppResetMarker();
+      if (platformEnv.isDesktop && marker?.operationId) {
+        await this.setDesktopResetDeepLinkIsolation(marker.operationId, true);
+      }
       if (
         platformEnv.isDesktop &&
         marker?.desktopIndexedDBCleanup &&
@@ -1258,11 +1278,13 @@ class ServiceApp extends ServiceBase {
       if ((await readAppResetMarker())?.operationId !== operationId) {
         return false;
       }
+      await this.setDesktopResetDeepLinkIsolation(operationId, true);
       await writeAppResetMarker();
       this.resetMarker = undefined;
       if (!platformEnv.isNative) {
         await unblockWalletMigrationAfterReset(operationId);
       }
+      await this.setDesktopResetDeepLinkIsolation(operationId, false);
       broadcastAppReset('cancelled');
       this.resetStartupDecision.resolve(true);
       await this.restartApp({
@@ -1361,6 +1383,7 @@ class ServiceApp extends ServiceBase {
     this.walletDatabaseResetLogger ??= { log };
     this.walletDatabaseResetLogger.log = log;
     if (marker.desktopIndexedDBCleanup && platformEnv.isDesktop) {
+      await this.setDesktopResetDeepLinkIsolation(marker.operationId, true);
       await this.restartAfterAppReset(log, marker.operationId);
       return;
     }
@@ -1381,6 +1404,7 @@ class ServiceApp extends ServiceBase {
     appEventBus.emit(EAppEventBusNames.AppResetIsolating, undefined);
     broadcastAppReset('isolating');
     const auth = beginSupabaseAuthAppReset();
+    await this.setDesktopResetDeepLinkIsolation(marker.operationId, true);
     await this.runResetStage(log, 'resetMarker', () =>
       writeAppResetMarker(marker, !platformEnv.isNative),
     );
@@ -1446,7 +1470,10 @@ class ServiceApp extends ServiceBase {
         // Give logout the remainder of its existing deadline before unloading.
         await remoteAuth;
         // Cold startup asks before resuming Reset App.
-        await this.restartAfterAppReset(log);
+        await this.restartAfterAppReset(
+          log,
+          platformEnv.isDesktop ? marker.operationId : undefined,
+        );
         return;
       }
     }

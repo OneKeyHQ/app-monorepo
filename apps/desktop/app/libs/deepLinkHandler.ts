@@ -48,8 +48,17 @@ export function createDeepLinkHandler(deps: {
     legacyHandoff?: boolean;
   }[] = [];
   let nextId = 0;
+  let resetCutoff = 0;
+  let resetOperationId: string | undefined;
+
+  const discard = () => {
+    pending.length = 0;
+    resetCutoff = nextId;
+    return resetCutoff;
+  };
 
   const deliver = () => {
+    if (resetOperationId) return;
     const window = deps.getReadyWindow();
     if (!window) return;
     const queued = pending.filter(({ deliveryId }) => deliveryId === undefined);
@@ -90,6 +99,9 @@ export function createDeepLinkHandler(deps: {
         return;
       }
 
+      event?.preventDefault();
+      if (resetOperationId) return;
+
       // Original argv and deep-link contents must stay out of the logs.
       pending.push({
         data: {
@@ -100,13 +112,22 @@ export function createDeepLinkHandler(deps: {
         },
       });
       if (pending.length > 5) pending.shift();
-      event?.preventDefault();
       deliver();
     },
     deliver,
-    discardForAppReset() {
-      pending.length = 0;
-      return nextId;
+    discardForAppReset: discard,
+    getResetOperationId: () => resetOperationId,
+    getResetCutoff: () => resetCutoff,
+    beginAppReset(operationId: string) {
+      if (resetOperationId && resetOperationId !== operationId) return;
+      resetOperationId = operationId;
+      return discard();
+    },
+    finishAppReset(operationId: string) {
+      if (resetOperationId !== operationId) return;
+      const cutoff = discard();
+      resetOperationId = undefined;
+      return cutoff;
     },
     acknowledge(
       windowId: number,

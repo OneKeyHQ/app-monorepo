@@ -103,6 +103,7 @@ export const ipcMessageKeys = {
   // Boot Recovery
   MARK_BOOT_SUCCESS: 'recovery/markBootSuccess',
   BOOT_DOCUMENT_READY: 'recovery/bootDocumentReady',
+  BOOT_DEEP_LINKS_READY: 'recovery/bootDeepLinksReady',
   BOOT_RESET_PROMPT_WAITING: 'recovery/bootResetPromptWaiting',
   SET_CONSECUTIVE_BOOT_FAIL_COUNT: 'recovery/setConsecutiveBootFailCount',
   RECOVERY_EXPORT_LOGS: 'recovery/exportLogs',

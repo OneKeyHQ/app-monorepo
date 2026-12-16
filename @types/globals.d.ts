@@ -42,6 +42,10 @@ declare global {
     getSafelyMainWindow: () => BrowserWindow | undefined;
     getSafelyBrowserWindow: () => BrowserWindow | undefined;
     discardAppResetDeepLinks?: () => number;
+    setAppResetDeepLinkIsolation?: (
+      operationId: string,
+      active: boolean,
+    ) => number | undefined;
     isTrustedMainWindowSender?: (
       senderId: number,
       senderFrame: { url: string } | null,

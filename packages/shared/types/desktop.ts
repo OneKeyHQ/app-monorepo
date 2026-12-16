@@ -138,6 +138,10 @@ export type IDesktopApiLegacy = IDesktopApiGlobal & {
   markBootSuccess: () => void;
   setBootResetPromptWaiting?: (waiting: boolean) => void;
   discardAppResetDeepLinks?: (operationId: string) => Promise<void>;
+  setAppResetDeepLinkIsolation?: (
+    operationId: string,
+    active: boolean,
+  ) => Promise<void>;
   setConsecutiveBootFailCount: (count: number) => void;
   recoveryExportLogs: () => Promise<{ error?: string }>;
   recoveryTryAgain: () => Promise<{

@@ -44,6 +44,7 @@ export const desktopApiPublicMethods: Readonly<
     'reload',
     'reloadBridgeProcess',
     'restore',
+    'setAppResetDeepLinkIsolation',
     'shareImageFile',
     'toggleMaximizeWindow',
   ]),

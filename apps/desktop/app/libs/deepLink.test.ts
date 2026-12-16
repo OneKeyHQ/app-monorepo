@@ -403,6 +403,66 @@ describe('desktop deep link arguments', () => {
     expect(logger.warn).not.toHaveBeenCalled();
   });
 
+  test('drops voucher links from both system entry points until the matching reset finishes', () => {
+    const voucher = 'onekey-wallet://redeem_bitcoin_voucher?code=reset-fixture';
+    const send = jest.fn<void, [string, IDesktopDeepLinkDelivery]>();
+    const window = { webContents: { id: 1, send } };
+    let ready = true;
+    const logger = { info: jest.fn(), warn: jest.fn() };
+    const showMainWindow = jest.fn();
+    const links = createDeepLinkHandler({
+      logger,
+      getReadyWindow: () => (ready ? window : undefined),
+      showMainWindow,
+    });
+    const receiveSecondInstance = (platform: 'win32' | 'linux') =>
+      createSecondInstanceHandler({
+        logger,
+        getPlatform: () => platform,
+        getSafelyMainWindow: () => undefined,
+        showMainWindow,
+        handleDeepLinkUrl: links.handleDeepLinkUrl,
+      })(null, ['OneKey', voucher]);
+
+    links.handleDeepLinkUrl(null, voucher);
+    const cutoff = send.mock.calls[0][1].deliveryId;
+    expect(links.beginAppReset('current')).toBe(cutoff);
+    expect(links.beginAppReset('current')).toBe(cutoff);
+    expect(links.beginAppReset('other')).toBeUndefined();
+    expect(links.finishAppReset('older')).toBeUndefined();
+    const event = { preventDefault: jest.fn() };
+    links.handleDeepLinkUrl(event, voucher);
+    expect(event.preventDefault).toHaveBeenCalledTimes(1);
+    receiveSecondInstance('win32');
+
+    ready = false;
+    links.resetWindowDocument(window.webContents.id);
+    links.retireWindow(window.webContents.id, true);
+    window.webContents.id = 2;
+    expect(links.getResetOperationId()).toBe('current');
+    receiveSecondInstance('linux');
+    ready = true;
+    links.deliver();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(showMainWindow).toHaveBeenCalledTimes(1);
+
+    expect(links.finishAppReset('current')).toBe(cutoff);
+    expect(links.getResetOperationId()).toBeUndefined();
+    expect(links.finishAppReset('current')).toBeUndefined();
+    links.deliver();
+    expect(send).toHaveBeenCalledTimes(1);
+    const next = 'onekey-wallet://redeem_bitcoin_voucher?code=fresh-fixture';
+    links.handleDeepLinkUrl(event, next);
+    expect(send).toHaveBeenLastCalledWith(
+      ipcMessageKeys.EVENT_OPEN_URL,
+      expect.objectContaining({ url: next, deliveryId: cutoff + 1 }),
+    );
+    links.acknowledge(2, cutoff + 1, 'completed', true);
+    links.resetWindowDocument(2);
+    links.deliver();
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
   test('replays links still routing when the main document is replaced in the same window', async () => {
     const id = 10;
     const state = createShellDocumentTrustState();

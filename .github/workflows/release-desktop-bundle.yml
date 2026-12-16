@@ -7,6 +7,11 @@ on:
     types:
       - completed
   workflow_dispatch:
+    inputs:
+      desktop_target_run_id:
+        description: Successful release-desktop-all run ID for the target shell
+        type: string
+        required: true
   workflow_call:
     inputs:
       build_number:
@@ -119,11 +124,37 @@ jobs:
         run: |
           echo "Executed at: $(date '+%Y-%m-%d %H:%M:%S')"
 
+      - name: Checkout desktop identity validator for a PR source
+        if: ${{ inputs.checkout_ref && inputs.checkout_ref != github.sha }}
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts/validate-desktop-bundle-identity.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Preserve desktop identity validator before switching source
+        id: preserve-validator
+        if: ${{ inputs.checkout_ref && inputs.checkout_ref != github.sha }}
+        run: cp .github/scripts/validate-desktop-bundle-identity.sh "$RUNNER_TEMP/validate-desktop-bundle-identity.sh"
+
       - name: Checkout Source Code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           lfs: true
           ref: ${{ inputs.checkout_ref || '' }}
+
+      # workflow_call inherits its caller's event. Resolve from the checkout
+      # here only when this workflow is the dispatch source.
+      - name: Resolve directly selected native desktop build
+        id: dispatch-target
+        if: >-
+          ${{ github.event_name == 'workflow_dispatch' &&
+            github.workflow_ref == format('{0}/.github/workflows/release-desktop-bundle.yml@{1}', github.repository, github.ref) }}
+        uses: ./.github/actions/resolve-desktop-bundle-target
+        with:
+          token: ${{ github.token }}
+          target_run_id: ${{ inputs.desktop_target_run_id }}
 
       # Restore the private brand font fetched by the trusted `private-fonts` job
       # (no App key here; the artifact key only decrypts fonts). fonts:sync
@@ -166,7 +197,7 @@ jobs:
         uses: ./.github/actions/shared-env
         with:
           checkout_ref: ${{ inputs.checkout_ref || '' }}
-          build_number: ${{ inputs.target_build_number || inputs.build_number }}
+          build_number: ${{ steps.dispatch-target.outputs.build_number || inputs.target_build_number || inputs.build_number }}
           build_bundle_version: ${{ inputs.build_bundle_version }}
           env_file_name: '.env'
           sentry_project: 'desktop'
@@ -191,31 +222,22 @@ jobs:
             echo "BUILD_BUNDLE_VERSION=$(( $(date -u +%s) - $(date -u -d '2026-01-01T00:00:00' +%s 2>/dev/null || date -u -j -f '%Y-%m-%dT%H:%M:%S' '2026-01-01T00:00:00' +%s) ))" >> $GITHUB_ENV
           fi
 
-      - name: Override params from caller
-        if: ${{ inputs.build_number }}
+      - name: Validate desktop build identity
+        if: ${{ steps.dispatch-target.outcome == 'success' || inputs.build_source || inputs.build_number }}
         env:
           INPUT_BUILD_NUMBER: ${{ inputs.build_number }}
           INPUT_BUNDLE_VERSION: ${{ inputs.build_bundle_version }}
-          TARGET_APP_VERSION: ${{ inputs.target_app_version }}
-          TARGET_BUILD_NUMBER: ${{ inputs.target_build_number }}
+          TARGET_APP_VERSION: ${{ steps.dispatch-target.outputs.app_version || inputs.target_app_version }}
+          TARGET_BUILD_NUMBER: ${{ steps.dispatch-target.outputs.build_number || inputs.target_build_number }}
+          BUILD_SOURCE: ${{ inputs.build_source }}
+          DIRECT_DISPATCH: ${{ steps.dispatch-target.outcome == 'success' }}
+          USE_DISPATCH_VALIDATOR: ${{ steps.preserve-validator.outcome == 'success' }}
         run: |
-          set -euo pipefail
-          if [[ ! "$INPUT_BUILD_NUMBER" =~ ^[0-9]+$ || ! "$INPUT_BUNDLE_VERSION" =~ ^[0-9]+$ ]]; then
-            echo '::error::Invalid caller build parameters.'
-            exit 1
+          if [[ "$USE_DISPATCH_VALIDATOR" == true ]]; then
+            bash "$RUNNER_TEMP/validate-desktop-bundle-identity.sh"
+          else
+            bash .github/scripts/validate-desktop-bundle-identity.sh
           fi
-          build_number="$INPUT_BUILD_NUMBER"
-          if [[ -n "$TARGET_APP_VERSION" || -n "$TARGET_BUILD_NUMBER" ]]; then
-            if [[ -z "$TARGET_APP_VERSION" || "$TARGET_APP_VERSION" != "$BUILD_APP_VERSION" || ! "$TARGET_BUILD_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
-              echo '::error::The target desktop shell does not match the candidate app version or has no valid build number.'
-              exit 1
-            fi
-            build_number="$TARGET_BUILD_NUMBER"
-          fi
-          printf 'BUILD_NUMBER=%s\nBUILD_BUNDLE_VERSION=%s\n' "$build_number" "$INPUT_BUNDLE_VERSION" >> "$GITHUB_ENV"
-          # Keep the renderer environment aligned even with an older shared-env action.
-          sed -i "s/^BUNDLE_VERSION=.*/BUNDLE_VERSION=$INPUT_BUNDLE_VERSION/" .env
-          sed -i "s/^CI_BUILD_NUMBER=.*/CI_BUILD_NUMBER=$build_number/" .env
 
       - name: Resolve branch and commit
         env:
