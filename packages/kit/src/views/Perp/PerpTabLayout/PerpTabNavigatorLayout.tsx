@@ -1,10 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useState,
-} from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo } from 'react';
 
 import {
   StackActions,
@@ -45,19 +39,16 @@ import {
 import type { NavigationProp, ParamListBase } from '@react-navigation/native';
 import type { ViewStyle } from 'react-native';
 
-const DEFAULT_COIN = 'BTC';
-
 const styles = StyleSheet.create({
   list: { position: 'absolute', top: 0, bottom: 0, left: 0 },
   screens: { flex: 1, overflow: 'hidden' },
 });
 
-// iPad only. In the simple mode the tab has two columns in landscape: the home
-// on the left, and the stack with the pair's pages on the right. The home lies
-// below the stack, whose own first screen is empty. So the home stays through
-// every page opened beside it and through a rotation. The tab opens with a
-// default pair. Closing the pair gives the home the window until another one is
-// opened. Under a modal with a pair, the pair is the modal's.
+// iPad only. In the simple mode the home has the window until a pair is opened.
+// In landscape there are two columns then: the home on the left, and the stack
+// with the pair's pages on the right. The home lies below the stack, whose own
+// first screen is empty. So the home stays through every page opened beside it
+// and through a rotation. Under a modal with a pair, the pair is the modal's.
 // The professional mode's columns are in its home screen (see PerpProColumns).
 export const PerpTabNavigatorLayout: ITabStackNavigatorLayout = ({
   state,
@@ -70,10 +61,6 @@ export const PerpTabNavigatorLayout: ITabStackNavigatorLayout = ({
   const tabRoute = useRoute();
   const mode = usePerpsSavedTradingUiMode();
   const isSimple = mode === 'simple';
-  const [hasVisitedTab, setHasVisitedTab] = useState(false);
-  useEffect(() => {
-    if (isTabFocused) setHasVisitedTab(true);
-  }, [isTabFocused]);
 
   const topRoute = state.routes[state.index];
   const topDescriptor = descriptors[topRoute.key];
@@ -89,50 +76,44 @@ export const PerpTabNavigatorLayout: ITabStackNavigatorLayout = ({
     [rootNavigation],
   );
   const pairRoute = findPerpPairRoute(state.routes);
-  const pairParams = pairRoute?.params as
-    | { coin: string; isDefault?: boolean }
-    | undefined;
+  const pairParams = pairRoute?.params as { coin: string } | undefined;
   const modalCoin = usePerpModalPairCoin();
-  const [isPairClosed, setIsPairClosed] = useState(false);
+  const isModalPairDue = isSimple && isTwoColumn && isOnRoot && !!modalCoin;
   useEffect(() => {
-    if (pairRoute || modalCoin) setIsPairClosed(false);
-  }, [modalCoin, pairRoute]);
-  const isDefaultPairDue = isSimple && isTwoColumn && isOnRoot && !isPairClosed;
-  useEffect(() => {
-    if (!isDefaultPairDue || !hasVisitedTab) return;
+    if (!isModalPairDue) return;
     // Unlike navigate, a push does not bring the tab to the front, where it
-    // would close a modal.
+    // would close the modal.
     rootNavigation.dispatch(
       StackActions.push(EModalPerpRoutes.MobilePerpSimpleMarket, {
-        coin: modalCoin ?? DEFAULT_COIN,
-        isDefault: true,
+        coin: modalCoin,
       }),
     );
-  }, [hasVisitedTab, isDefaultPairDue, modalCoin, rootNavigation]);
+  }, [isModalPairDue, modalCoin, rootNavigation]);
+  const isPairUnderModal =
+    topRoute.name === EModalPerpRoutes.MobilePerpSimpleMarket && !!modalCoin;
   const isOtherPairInModal =
     isSimple &&
     isTwoColumn &&
-    topRoute.name === EModalPerpRoutes.MobilePerpSimpleMarket &&
-    !!modalCoin &&
+    isPairUnderModal &&
     modalCoin !== pairParams?.coin;
   useEffect(() => {
     if (isOtherPairInModal) topNavigation.setParams({ coin: modalCoin });
   }, [isOtherPairInModal, modalCoin, topNavigation]);
-  // The default pair only fills the second column. A pair the user opened, or
-  // an order on its way, stays over the home in a window turned upright.
-  const isDefaultPairLeft =
-    !isTwoColumn && state.index === 1 && Boolean(pairParams?.isDefault);
+  // A pair, or an order on its way, stays over the home in a window turned
+  // upright. Only a pair that is in a modal as well goes: closing the modal
+  // leads back to the home.
+  const isPairLeftToModal = !isTwoColumn && isPairUnderModal;
   // The pages of the simple mode close with it, before the professional one
   // shows.
-  const isPairToLeave = isDefaultPairLeft || (mode === 'pro' && !!pairRoute);
+  const isPairToLeave = isPairLeftToModal || (mode === 'pro' && !!pairRoute);
   useLayoutEffect(() => {
     if (isPairToLeave) closePairPages();
   }, [closePairPages, isPairToLeave]);
 
   const isPairBesideList =
-    isSimple && isTwoColumn && (Boolean(pairRoute) || isDefaultPairDue);
+    isSimple && isTwoColumn && (Boolean(pairRoute) || isModalPairDue);
   const hasPage =
-    !isSimple || isPairBesideList || (!isOnRoot && !isDefaultPairLeft);
+    !isSimple || isPairBesideList || (!isOnRoot && !isPairLeftToModal);
   const left = useSharedValue(0);
   const { isClosing, closePage, listRef, listStyle, screensStyle } =
     useScreensSlide({
@@ -149,11 +130,7 @@ export const PerpTabNavigatorLayout: ITabStackNavigatorLayout = ({
       close: () => {
         // It is off the window by the time the stack closes it.
         topNavigation?.setOptions({ animation: 'none' });
-        closePage(() => {
-          // In portrait it only gave way to the home.
-          setIsPairClosed(isPairBesideList);
-          closePairPages();
-        });
+        closePage(closePairPages);
       },
     }),
     [closePage, closePairPages, isPairBesideList, topNavigation],
@@ -165,7 +142,7 @@ export const PerpTabNavigatorLayout: ITabStackNavigatorLayout = ({
     state.routes.some(
       ({ name }) => name === EModalPerpRoutes.MobilePerpSimpleOrder,
     ) ||
-    (Boolean(pairRoute) && !isPairBesideList && !isDefaultPairLeft);
+    (Boolean(pairRoute) && !isPairBesideList && !isPairLeftToModal);
   const hideTabBar = isTabFocused && isInnerPage;
 
   useEffect(() => {

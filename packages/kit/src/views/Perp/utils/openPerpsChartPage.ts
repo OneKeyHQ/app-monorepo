@@ -5,6 +5,7 @@ import {
   willTabFocusTransition,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { isPerpsSimpleModeEnabled } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/utils/perpsTradingUiMode';
 import { whenAppUnlocked } from '@onekeyhq/kit/src/utils/passwordUtils';
 import {
   spotActiveAssetAtom,
@@ -23,6 +24,8 @@ import { ERootRoutes, ETabRoutes } from '@onekeyhq/shared/src/routes';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 import { isSpotInstrument } from '@onekeyhq/shared/src/utils/perpsUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
+
+import { openPerpPairBesideList } from '../PerpTabLayout/perpTabLayoutState';
 
 // The tab's own stack takes a page only once the tab has come up.
 const TAB_SWITCH_SETTLE_MS = 500;
@@ -85,8 +88,15 @@ export async function openPerpsChartPage({
     appEventBus.emit(EAppEventBusNames.PerpSwitchActiveInstrument, instrument);
   }
   await timerUtils.wait(TAB_SWITCH_SETTLE_MS);
-  // iPad landscape: the Perps tab already shows the chart beside the form.
-  if (getIsSplitDetailActive() || getIsInPageTwoColumn()) return;
+  if (getIsSplitDetailActive()) return;
+  if (getIsInPageTwoColumn()) {
+    // iPad landscape: the professional mode already shows the chart beside the
+    // form. The simple mode shows a pair, which is never a spot one.
+    if (instrument.mode === 'perp' && (await isPerpsSimpleModeEnabled())) {
+      openPerpPairBesideList({ coin });
+    }
+    return;
+  }
   rootNavigationRef.current?.navigate(ERootRoutes.Main, {
     screen: ETabRoutes.Perp,
     // Back to a chart page that is open under another page, instead of

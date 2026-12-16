@@ -120,20 +120,15 @@ beforeEach(() => {
 });
 
 const HOME = { key: 'home', name: ETabRoutes.Perp };
-const pair = (coin: string, params?: object) => ({
+const pair = (coin: string) => ({
   key: 'pair',
   name: EModalPerpRoutes.MobilePerpSimpleMarket,
-  params: { coin, ...params },
+  params: { coin },
 });
 const ORDER = {
   key: 'order',
   name: EModalPerpRoutes.MobilePerpSimpleOrder,
   params: { coin: 'ETH', side: 'long' },
-};
-const OPEN_BTC = {
-  type: 'PUSH',
-  name: EModalPerpRoutes.MobilePerpSimpleMarket,
-  params: { coin: 'BTC', isDefault: true },
 };
 type ITestRoute = { key: string; name: string; params?: object };
 
@@ -181,36 +176,18 @@ describe('the simple mode', () => {
     mockMode = 'simple';
   });
 
-  it('opens BTC beside the list when the tab is entered in landscape', () => {
-    renderSimple(HOME);
-    expect(mockNavigation.dispatch).toHaveBeenCalledWith(OPEN_BTC);
-    // Its half is there from the start, so nothing slides in.
-    expect(getSlide()).toEqual({ isShown: true, columnWidth: 600 });
-    expect(screen.getByTestId('simple-home')).toBeTruthy();
-  });
-
-  it.each([
-    ['another tab is focused', () => (mockIsTabFocused = false)],
-    ['the window is upright', () => (mockIsTwoColumn = false)],
-    ['the pro mode is on', () => (mockMode = 'pro')],
-    ['the saved mode is not read yet', () => (mockMode = undefined)],
-  ])('opens nothing while %s', (_, arrange) => {
-    arrange();
-    renderSimple(HOME);
-    expect(mockNavigation.dispatch).not.toHaveBeenCalledWith(OPEN_BTC);
-  });
-
-  it('fills the second column under a modal, in a window turned on its side', () => {
-    mockIsTwoColumn = false;
+  it('gives the list the window until the user opens a pair', () => {
     const { setRoutes } = renderSimple(HOME);
-    mockIsTabFocused = false;
-    mockIsTwoColumn = true;
-    setRoutes(HOME);
-    expect(mockNavigation.dispatch).toHaveBeenCalledWith(OPEN_BTC);
+    expect(mockNavigation.dispatch).not.toHaveBeenCalled();
+    expect(getSlide()).toEqual({ isShown: false, columnWidth: 0 });
+    expect(getScreensPointerEvents()).toBe('none');
+    setRoutes(HOME, pair('ETH'));
+    expect(getSlide()).toEqual({ isShown: true, columnWidth: 600 });
   });
 
   describe('with a pair in a modal over it', () => {
     const openModal = (tab: ETabRoutes, ...pages: ITestRoute[]) => {
+      mockIsTabFocused = false;
       mockRootState = {
         routes: [
           { name: ERootRoutes.Main, state: { routes: [{ name: tab }] } },
@@ -225,22 +202,49 @@ describe('the simple mode', () => {
         ],
       };
     };
-    const open = (coin: string) => ({
-      ...OPEN_BTC,
-      params: { coin, isDefault: true },
+
+    it.each([
+      ['the pair', [pair('SOL')], 'SOL'],
+      ['the pair of an order', [pair('SOL'), ORDER], 'ETH'],
+    ])('opens %s beside the list once turned on its side', (_, pages, coin) => {
+      mockIsTwoColumn = false;
+      const { setRoutes } = renderSimple(HOME);
+      openModal(ETabRoutes.Perp, ...pages);
+      mockIsTwoColumn = true;
+      setRoutes(HOME);
+      // Its half is there from the start, so nothing slides in.
+      expect(getSlide()).toEqual({ isShown: true, columnWidth: 600 });
+      expect(mockNavigation.dispatch.mock.calls).toEqual([
+        [
+          {
+            type: 'PUSH',
+            name: EModalPerpRoutes.MobilePerpSimpleMarket,
+            params: { coin },
+          },
+        ],
+      ]);
     });
 
     it.each([
-      ['the pair', ETabRoutes.Perp, [pair('SOL')], 'SOL'],
-      ['the pair of an order', ETabRoutes.Perp, [pair('SOL'), ORDER], 'ETH'],
-      ['BTC for another tab', ETabRoutes.Market, [pair('SOL')], 'BTC'],
-    ])('opens %s once turned on its side', (_, tab, pages, coin) => {
+      ['another tab', () => openModal(ETabRoutes.Market, pair('SOL'))],
+      ['an upright window', () => (mockIsTwoColumn = false)],
+      ['the pro mode', () => (mockMode = 'pro')],
+    ])('opens nothing in %s', (_, arrange) => {
+      openModal(ETabRoutes.Perp, pair('SOL'));
+      arrange();
+      renderSimple(HOME);
+      expect(mockNavigation.dispatch).not.toHaveBeenCalled();
+    });
+
+    it('closes the pair under it when turned upright again', () => {
+      openModal(ETabRoutes.Perp, pair('SOL'));
+      const { setRoutes } = renderSimple(HOME, pair('SOL'));
       mockIsTwoColumn = false;
-      const { setRoutes } = renderSimple(HOME);
-      openModal(tab, ...pages);
-      mockIsTwoColumn = true;
-      setRoutes(HOME);
-      expect(mockNavigation.dispatch.mock.calls).toEqual([[open(coin)]]);
+      setRoutes(HOME, pair('SOL'));
+      expect(getSlide().isShown).toBe(false);
+      expect(mockNavigation.dispatch.mock.calls).toEqual([
+        [{ type: 'POP_TO_TOP' }],
+      ]);
     });
 
     it('follows another pair picked in the modal', () => {
@@ -256,24 +260,6 @@ describe('the simple mode', () => {
       renderSimple(HOME, pair('ETH'), ORDER);
       expect(mockNavigation.setParams).not.toHaveBeenCalled();
     });
-
-    it('opens the pair although the one before it was closed', () => {
-      const { setRoutes } = renderSimple(HOME, pair('BTC'));
-      fireEvent.click(screen.getByText('close'));
-      mockIsTwoColumn = false;
-      setRoutes(HOME);
-      openModal(ETabRoutes.Perp, pair('SOL'));
-      mockIsTwoColumn = true;
-      setRoutes(HOME);
-      expect(mockNavigation.dispatch).toHaveBeenCalledWith(open('SOL'));
-    });
-  });
-
-  it('gives the list the window in portrait', () => {
-    mockIsTwoColumn = false;
-    renderSimple(HOME);
-    expect(getSlide()).toEqual({ isShown: false, columnWidth: 0 });
-    expect(getScreensPointerEvents()).toBe('none');
   });
 
   it('marks the pair on the right in the list', () => {
@@ -284,33 +270,14 @@ describe('the simple mode', () => {
   });
 
   it('keeps the list full width once the pair was closed', () => {
-    const { setRoutes } = renderSimple(HOME, pair('BTC', { isDefault: true }));
+    const { setRoutes } = renderSimple(HOME, pair('BTC'));
     fireEvent.click(screen.getByText('close'));
     expect(mockNavigation.dispatch).toHaveBeenCalledWith({
       type: 'POP_TO_TOP',
     });
     setRoutes(HOME);
     expect(getSlide()).toEqual({ isShown: false, columnWidth: 0 });
-    expect(mockNavigation.dispatch).not.toHaveBeenCalledWith(OPEN_BTC);
-  });
-
-  it('opens BTC after a pair left with back in portrait, once on its side', () => {
-    mockIsTwoColumn = false;
-    const { setRoutes } = renderSimple(HOME, pair('ETH'));
-    fireEvent.click(screen.getByText('back'));
-    setRoutes(HOME);
-    mockIsTwoColumn = true;
-    setRoutes(HOME);
-    expect(mockNavigation.dispatch).toHaveBeenCalledWith(OPEN_BTC);
-  });
-
-  it('opens BTC again after a pair that went away by itself', () => {
-    const { setRoutes } = renderSimple(HOME, pair('SOL'));
-    fireEvent.click(screen.getByText('close'));
-    setRoutes(HOME);
-    setRoutes(HOME, pair('ETH'));
-    setRoutes(HOME);
-    expect(mockNavigation.dispatch).toHaveBeenCalledWith(OPEN_BTC);
+    expect(mockNavigation.dispatch).toHaveBeenCalledTimes(1);
   });
 
   it.each([
@@ -333,21 +300,9 @@ describe('the simple mode', () => {
     expect(mockSlide?.content).not.toBe(content);
   });
 
-  it('goes back to the list when turned upright with only the default pair', () => {
-    mockIsTwoColumn = false;
-    renderSimple(HOME, pair('BTC', { isDefault: true }));
-    expect(getSlide().isShown).toBe(false);
-    expect(mockNavigation.dispatch).toHaveBeenCalledWith({
-      type: 'POP_TO_TOP',
-    });
-  });
-
   it.each([
-    ['a pair the user opened', [HOME, pair('ETH')]],
-    [
-      'an order from the default pair',
-      [HOME, pair('BTC', { isDefault: true }), ORDER],
-    ],
+    ['a pair', [HOME, pair('ETH')]],
+    ['an order', [HOME, pair('ETH'), ORDER]],
   ])('keeps %s when turned upright', (_, routes) => {
     mockIsTwoColumn = false;
     renderSimple(...routes);
@@ -366,7 +321,7 @@ describe('the simple mode', () => {
 
   it.each([
     ['stays under a pair beside the list', true, [HOME, pair('ETH')], false],
-    ['stays under the default half', true, [HOME], false],
+    ['stays under the list alone', true, [HOME], false],
     ['makes room for the order page', true, [HOME, pair('ETH'), ORDER], true],
     ['makes room for a pair in portrait', false, [HOME, pair('ETH')], true],
   ])('the tab bar %s', (_, isTwoColumn, routes, isHidden) => {

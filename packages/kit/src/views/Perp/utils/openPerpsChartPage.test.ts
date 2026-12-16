@@ -17,6 +17,7 @@ const mockSwitchTab = jest.fn(async (_route: string) => {
 });
 let mockWillTransition = true;
 let mockIsInPageTwoColumn = false;
+let mockIsSimpleMode = false;
 let mockTarget: {
   mode: 'perp' | 'spot';
   perpAsset?: { coin: string };
@@ -58,6 +59,10 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   },
   tradingModeAtom: { set: (mode: 'perp' | 'spot') => mockSetMode(mode) },
 }));
+jest.mock(
+  '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/utils/perpsTradingUiMode',
+  () => ({ isPerpsSimpleModeEnabled: async () => mockIsSimpleMode }),
+);
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: { app: { error: { log: jest.fn() } } },
 }));
@@ -103,6 +108,7 @@ describe('openPerpsChartPage', () => {
     mockOrder.length = 0;
     mockWillTransition = true;
     mockIsInPageTwoColumn = false;
+    mockIsSimpleMode = false;
     mockTarget = { mode: 'perp', perpAsset: { coin: 'ETH' } };
     consumePerpPageEnterSource();
   });
@@ -196,6 +202,30 @@ describe('openPerpsChartPage', () => {
       'switchTab',
       'switchInstrument',
     ]);
+  });
+
+  it('opens the pair beside the list of the simple mode on iPad landscape', async () => {
+    mockIsInPageTwoColumn = true;
+    mockIsSimpleMode = true;
+    await open('BTC');
+    expect(mockNavigate.mock.calls).toEqual([
+      [
+        ERootRoutes.Main,
+        {
+          screen: ETabRoutes.Perp,
+          params: {
+            screen: EModalPerpRoutes.MobilePerpSimpleMarket,
+            params: { coin: 'BTC' },
+            initial: false,
+            pop: true,
+          },
+        },
+      ],
+    ]);
+    // The simple mode has no spot pairs.
+    mockNavigate.mockClear();
+    await open('@107');
+    expect(mockNavigate).not.toHaveBeenCalled();
   });
 
   it('is no page entry on the Perps tab', async () => {
