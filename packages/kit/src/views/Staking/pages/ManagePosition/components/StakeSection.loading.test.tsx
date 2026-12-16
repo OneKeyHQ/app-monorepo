@@ -3,6 +3,7 @@
 
 const mockGetEarnAssetsList = jest.fn<Promise<unknown>, unknown[]>();
 const mockCheckAmount = jest.fn<Promise<unknown>, [unknown]>();
+const mockEnsureRiskAccepted = jest.fn(async () => true);
 const mockBorrowCheckAmount = jest.fn<Promise<unknown>, [unknown]>();
 const mockToastError = jest.fn<void, [unknown]>();
 const mockToastMessage = jest.fn<void, [unknown]>();
@@ -512,7 +513,7 @@ jest.mock('@onekeyhq/kit/src/views/Earn/components/EarnListEmptyState', () => ({
   EarnEmptyFrame: () => null,
 }));
 jest.mock('../../../components/EarnRiskWarningDialog', () => ({
-  useEarnRiskWarningGate: () => async () => true,
+  useEarnRiskWarningGate: () => mockEnsureRiskAccepted,
 }));
 jest.mock('../../../hooks/useUniversalHooks', () => ({
   useUniversalStake: () => mockHandleStake,
@@ -631,6 +632,7 @@ import {
   ArbitrumSUSDai,
   ArbitrumUSDC,
   ArbitrumUSDai,
+  EthereumUSDC,
   EthereumUSDT,
   EthereumWETH,
 } from '@onekeyhq/shared/src/consts/addresses';
@@ -690,6 +692,12 @@ const nativeProtocol: IProtocolInfo = {
   vault: 'vault',
   stakeTag: '',
 };
+const fundingAccount: NonNullable<IProtocolInfo['earnAccount']> = {
+  accountId: 'account-1',
+  networkId: 'evm--1',
+  accountAddress: '0xowner',
+  account: {} as NonNullable<IProtocolInfo['earnAccount']>['account'],
+};
 const item = (info: IToken) => ({
   info,
   balance: '1',
@@ -746,6 +754,7 @@ beforeEach(() => {
   mockRetainedStakeForm.mockReset();
   mockGetEarnAssetsList.mockReset();
   mockCheckAmount.mockReset();
+  mockEnsureRiskAccepted.mockReset().mockResolvedValue(true);
   mockBorrowCheckAmount.mockReset();
   mockToastError.mockReset();
   mockFetchTokensDetails.mockReset();
@@ -764,7 +773,132 @@ beforeEach(() => {
   mockBorrowContext = { isBorrow: false, isEarn: true };
 });
 
+async function renderMorphoFunding(
+  protocol: Partial<IProtocolInfo> = {},
+  bridge = false,
+) {
+  const networkId = bridge ? 'evm--42161' : 'evm--1';
+  mockPayToken = {
+    key: 'usdc',
+    token: {
+      ...weth,
+      $key: 'usdc',
+      name: 'USDC',
+      networkId,
+      address: bridge ? ArbitrumUSDC : EthereumUSDC,
+      symbol: 'USDC',
+      decimals: 6,
+    },
+    accountId: 'account-1',
+    networkId,
+    amount: '10',
+    fiatValueUsd: '10',
+    priceUsd: '1',
+    isDepositToken: false,
+  };
+  mockCheckAmount.mockResolvedValue({
+    code: 70_006,
+    message: 'Insufficient USDT',
+  });
+  render(
+    <StakeSection
+      accountId="account-1"
+      networkId="evm--1"
+      tokenInfo={{
+        ...tokenInfo,
+        token: {
+          ...tokenInfo.token,
+          address: EthereumUSDT,
+          symbol: 'USDT',
+          name: 'USDT',
+          decimals: 6,
+        },
+        balanceParsed: '0.5',
+      }}
+      protocolInfo={{
+        ...nativeProtocol,
+        provider: 'morpho',
+        symbol: 'USDT',
+        earnAccount: fundingAccount,
+        ...protocol,
+      }}
+      payWith={{ acrossNetworks: bridge }}
+    />,
+  );
+  await waitFor(() => expect(mockSwapRender).toHaveBeenCalled());
+  return mockSwapRender.mock.lastCall?.[0];
+}
+
+it.each(['beforeSwap', 'beforeTransfer'] as const)(
+  'defers the Morpho destination balance check until USDT arrives (%s)',
+  async (stage) => {
+    const form = await renderMorphoFunding({}, stage === 'beforeTransfer');
+    expect(await form?.[stage]?.('5.009604')).toBe(true);
+    expect(mockEnsureRiskAccepted).toHaveBeenCalledTimes(1);
+    expect(mockCheckAmount).not.toHaveBeenCalled();
+    expect(mockToastError).not.toHaveBeenCalled();
+    mockEnsureRiskAccepted.mockResolvedValueOnce(false);
+    expect(await form?.[stage]?.('5.009604')).toBe(false);
+  },
+);
+
+it('still blocks a duplicate Morpho order before the swap', async () => {
+  const form = await renderMorphoFunding();
+  mockReadHeldFunding.mockResolvedValue({
+    status: 'submitted',
+    txId: 'deposit-tx',
+  });
+  expect(await form?.beforeSwap?.('5.009604')).toBe(false);
+  expect(mockEnsureRiskAccepted).not.toHaveBeenCalled();
+  expect(mockCheckAmount).not.toHaveBeenCalled();
+});
+
+it('checks the spendable Morpho amount at the same precision as the preview', async () => {
+  const form = await renderMorphoFunding({ protocolInputDecimals: 4 });
+  expect(await form?.beforeSwap?.('5.009604')).toBe(true);
+  expect(await form?.beforeSwap?.('0.000099')).toBe(false);
+  expect(mockCheckAmount).not.toHaveBeenCalled();
+});
+
+it.each(['0', '-1', 'NaN', 'Infinity', '0.0000001'])(
+  'blocks an invalid Morpho funding amount %s before exchanging',
+  async (amount) => {
+    const form = await renderMorphoFunding();
+    expect(await form?.beforeSwap?.(amount)).toBe(false);
+    expect(mockToastError).toHaveBeenCalledTimes(1);
+    expect(mockCheckAmount).not.toHaveBeenCalled();
+  },
+);
+
+it.each([{ vault: '' }, { remainingCap: '0' }])(
+  'blocks funding an unavailable Morpho vault %j',
+  async (protocol) => {
+    const form = await renderMorphoFunding(protocol);
+    expect(await form?.beforeSwap?.('5.009604')).toBe(false);
+    expect(mockToastError).toHaveBeenCalledTimes(1);
+    expect(mockCheckAmount).not.toHaveBeenCalled();
+  },
+);
+
+it('keeps the existing Morpho preflight on native', async () => {
+  platformEnv.isNative = true;
+  const form = await renderMorphoFunding();
+  expect(await form?.beforeSwap?.('5.009604')).toBe(false);
+  expect(mockCheckAmount).toHaveBeenCalledWith(
+    expect.objectContaining({
+      provider: 'morpho',
+      symbol: 'USDT',
+      amount: '5.009604',
+    }),
+  );
+});
+
 it.each([
+  {
+    name: 'insufficient destination balance on Spark',
+    response: { code: 70_006, message: 'Insufficient balance' },
+    expected: false,
+  },
   {
     name: 'empty failure message',
     response: { code: 70_018, message: '' },
@@ -899,12 +1033,6 @@ it.each([
   } else {
     mockCheckAmount.mockResolvedValue(scenario.response);
   }
-  const earnAccount: NonNullable<IProtocolInfo['earnAccount']> = {
-    accountId: 'account-1',
-    networkId: 'evm--1',
-    accountAddress: '0xowner',
-    account: {} as NonNullable<IProtocolInfo['earnAccount']>['account'],
-  };
   render(
     <StakeSection
       accountId="account-1"
@@ -913,7 +1041,7 @@ it.each([
       protocolInfo={{
         ...nativeProtocol,
         provider: scenario.borrow ? 'aave' : 'spark',
-        earnAccount,
+        earnAccount: fundingAccount,
       }}
       payWith={{}}
     />,

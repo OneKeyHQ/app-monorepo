@@ -62,6 +62,7 @@ import {
   buildEarnSwapToken,
   findOffer,
   findPayToken,
+  getEarnSwapDepositPreviewAmount,
   getPayTokenAddress,
   normalizeEarnPayTokenAddress,
   pickDefaultPayTokenAcrossNetworks,
@@ -2256,10 +2257,40 @@ const StakeSectionContent = ({
       providerName,
     ],
   );
-  // USD.AI direct swaps deliver vault shares. Only the mint route deposits,
-  // and its provider checks the balance of each actual input after settlement.
   const validateStakeAmount = useCallback(
     async (expectedAmount: string, usdAiInput?: IUSDaiStakeInput) => {
+      // Morpho's check-amount reads the wallet's current vault asset balance.
+      // The swap or bridge has yet to deliver it. UniversalStake checks the
+      // actual deposit after arrival. Other providers can have extra checks.
+      if (
+        isEarnDesktopDesignPlatform() &&
+        !isBorrowStake &&
+        earnUtils.isMorphoProvider({ providerName })
+      ) {
+        const decimals = payWithDepositToken?.decimals;
+        const previewAmount =
+          decimals !== undefined &&
+          getEarnSwapDepositPreviewAmount(
+            expectedAmount,
+            Math.min(decimals, protocolInfo?.protocolInputDecimals ?? decimals),
+          );
+        if (
+          !protocolInfo?.vault ||
+          !previewAmount ||
+          (protocolInfo.remainingCap &&
+            new BigNumber(protocolInfo.remainingCap).eq(0))
+        ) {
+          Toast.error({
+            title: intl.formatMessage({
+              id: ETranslations.defi_action_unavailable__msg,
+            }),
+          });
+          return false;
+        }
+        return true;
+      }
+      // USD.AI direct swaps deliver vault shares. Only the mint route deposits,
+      // and its provider checks the balance of each actual input after settlement.
       let failure: string | undefined;
       const failureMessage = (value: unknown) =>
         typeof value === 'string' && value.trim()
@@ -2345,7 +2376,10 @@ const StakeSectionContent = ({
       isPendleProvider,
       stakeType,
       networkId,
+      payWithDepositToken?.decimals,
       pendleSlippage,
+      protocolInfo?.protocolInputDecimals,
+      protocolInfo?.remainingCap,
       protocolInfo?.vault,
       providerName,
       receiveInputConfig?.tokenAddress,

@@ -1384,12 +1384,16 @@ describe('EtherFi USDT approval reset', () => {
     },
   );
 
-  it.each(['web', 'native'] as const)(
-    'requires an explicit deposit after retrying a failed automatic amount check on %s',
-    async (platform) => {
+  it.each([
+    { platform: 'web', provider: 'etherfi', code: 1 },
+    { platform: 'web', provider: 'morpho', code: 70_006 },
+    { platform: 'native', provider: 'etherfi', code: 1 },
+  ])(
+    'requires an explicit deposit after retrying a failed automatic amount check on $platform (code $code)',
+    async ({ platform, provider, code }) => {
       platformEnv.isNative = platform === 'native';
       mockCheck.mockResolvedValueOnce({
-        code: 1,
+        code,
         message: 'validation failed',
         data: {},
       });
@@ -1399,6 +1403,7 @@ describe('EtherFi USDT approval reset', () => {
       const screen = render(
         <StakeTaskHarness
           {...props}
+          providerName={provider}
           initialAmount="2"
           currentAllowance="5"
           autoSubmitKey={1}
@@ -1410,6 +1415,11 @@ describe('EtherFi USDT approval reset', () => {
         name: 'global.retry',
       });
       await waitFor(() => expect(onAutoSubmit).toHaveBeenCalledTimes(1));
+      expect(mockCheck).toHaveBeenCalledWith(
+        expect.objectContaining({ provider, symbol: 'USDT', amount: '2' }),
+      );
+      expect(mockBuildStake).not.toHaveBeenCalled();
+      expect(mockNavigate).not.toHaveBeenCalled();
       fireEvent.click(retry);
       await waitFor(() => expect(mockCheck).toHaveBeenCalledTimes(2));
       const deposit = screen.getByRole('button', { name: 'earn.deposit' });

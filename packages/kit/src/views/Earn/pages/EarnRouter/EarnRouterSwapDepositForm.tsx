@@ -145,6 +145,7 @@ import {
   earnRouterSwapReducer,
   getEarnBridgeStepAmount,
   getEarnSwapDepositAmount,
+  getEarnSwapDepositPreviewAmount,
   getEarnSwapFee,
   getEarnSwapPayMax,
   keepPendleMarketRows,
@@ -1248,21 +1249,10 @@ export function EarnRouterSwapDepositForm({
     depositToken.decimals,
     depositToken.inputDecimals ?? depositToken.decimals,
   );
-  const depositAmount = useMemo(() => {
-    const received = new BigNumber(quote?.toAmount ?? '');
-    if (
-      !received.isFinite() ||
-      !Number.isInteger(depositDecimals) ||
-      depositDecimals < 0
-    ) {
-      return '';
-    }
-    const spendable = received.decimalPlaces(
-      depositDecimals,
-      BigNumber.ROUND_DOWN,
-    );
-    return spendable.gt(0) ? spendable.toFixed() : '';
-  }, [depositDecimals, quote?.toAmount]);
+  const depositAmount = useMemo(
+    () => getEarnSwapDepositPreviewAmount(quote?.toAmount, depositDecimals),
+    [depositDecimals, quote?.toAmount],
+  );
   // The last estimate stays (dimmed) while the next amount is quoted, and the
   // rows keep its figures until the new ones are in
   const lastDepositRef = useRef('');
