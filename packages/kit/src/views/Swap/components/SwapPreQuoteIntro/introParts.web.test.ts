@@ -46,6 +46,11 @@ describe('useIntroRuns', () => {
     const passing = renderRuns('swap', true);
     wait(ENTER_PAUSE_MS - 1);
     passing.unmount();
+    // Loaded ahead of time, on another of the app's tabs.
+    const ahead = renderRuns('swap', true);
+    act(() => mockTabListener?.(false));
+    wait(10 * ENTER_PAUSE_MS);
+    ahead.unmount();
 
     const first = renderRuns('swap', true);
     expect(first.result.current.autoPlay).toBe(true);

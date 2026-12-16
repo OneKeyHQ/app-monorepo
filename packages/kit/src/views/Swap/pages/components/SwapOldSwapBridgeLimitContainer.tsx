@@ -74,6 +74,9 @@ const DESKTOP_PANEL_WEB_STYLE = {
   display: 'grid',
   gridTemplateColumns: 'minmax(0, 1fr)',
   gridTemplateRows: 'subgrid',
+  // Without subgrid (Chrome before 117) its rows are its own: they keep their
+  // content's height rather than stretch down the whole column.
+  alignContent: 'start',
 } as const;
 
 interface ISwapOldSwapBridgeLimitContainerProps {

@@ -75,15 +75,6 @@ export function useIntroRuns(card: 'swap' | 'twap', playsFirst: boolean) {
   const reduced = usePrefersReducedMotion();
   // Read as the card mounts; later runs go through `replay`.
   const [autoPlay] = useState(() => playsFirst && !playedCards.has(card));
-  useEffect(() => {
-    if (!autoPlay) {
-      return undefined;
-    }
-    // Only once its pause is over: as the app opens on another tab inside the
-    // trade page, a card can come and go before anyone sees it.
-    const timer = setTimeout(() => playedCards.add(card), ENTER_PAUSE_MS);
-    return () => clearTimeout(timer);
-  }, [autoPlay, card]);
   const [{ replay, entering }, setRun] = useState({
     replay: 0,
     entering: true,
@@ -123,6 +114,16 @@ export function useIntroRuns(card: 'swap' | 'twap', playsFirst: boolean) {
     return () => clearTimeout(timer);
   }, [hoveredFeature, settledFeature, playing, playAgain]);
   const held = useAwayFromSwap(() => startRun(true));
+  useEffect(() => {
+    if (!autoPlay || held) {
+      return undefined;
+    }
+    // Only once its pause is over, with the user there: a card can come and go
+    // before anyone sees it, as the app opens on another tab inside the trade
+    // page or loads the trade page ahead of time.
+    const timer = setTimeout(() => playedCards.add(card), ENTER_PAUSE_MS);
+    return () => clearTimeout(timer);
+  }, [autoPlay, card, held]);
   return {
     autoPlay,
     replay,
@@ -350,6 +351,8 @@ function CellText({
       style={{
         gridArea: '1 / 1',
         minWidth: 0,
+        // Makes the text a block, so its own line height counts.
+        display: 'flex',
         opacity: shown ? 1 : 0,
         transform: shown || reduced ? undefined : `translateY(${hiddenY}px)`,
         transition: reduced ? undefined : motion,
@@ -361,7 +364,8 @@ function CellText({
 }
 
 // The row under the demo: a cell per feature, in the order the demo tells them.
-// The one it is at lights up, and pointing at one holds the demo there. A cell
+// The one it is at lights up, and pointing at one, or reaching it with the
+// keyboard, holds the demo there. A cell
 // shows only its title until the demo is held at it; then its sentence takes
 // the title's place. Inside the card's frame they take the light fill the
 // form's fields have, as the stage does.
@@ -391,8 +395,17 @@ export function FeatureCells({
             borderRadius="$4"
             bg="$bgSubdued"
             cursor="default"
+            role="group"
+            tabIndex={0}
+            focusVisibleStyle={{
+              outlineColor: '$focusRing',
+              outlineStyle: 'solid',
+              outlineWidth: 2,
+            }}
             onMouseEnter={() => onHoverFeature(index)}
             onMouseLeave={() => onHoverFeature(undefined)}
+            onFocus={() => onHoverFeature(index)}
+            onBlur={() => onHoverFeature(undefined)}
           >
             <FadeFill
               color="$bgSuccessSubdued"
@@ -408,18 +421,17 @@ export function FeatureCells({
               testID={`swap-intro-feature-${index}`}
             >
               <FeatureMark icon={feature.icon} active={active} />
-              {/* The lines that the narrowest windows need in some
-                  languages. */}
+              {/* As many lines as a narrow window needs in any language: the
+                  cell has room for the taller text, and nothing shows what a
+                  limit would cut off. */}
               <div style={{ display: 'grid', alignItems: 'end' }}>
                 <CellText shown={!explained} hiddenY={-6}>
-                  <SizableText size="$bodyMdMedium" numberOfLines={2}>
+                  <SizableText size="$bodyMdMedium">
                     {feature.title}
                   </SizableText>
                 </CellText>
                 <CellText shown={explained} hiddenY={8}>
-                  <SizableText size="$bodySm" numberOfLines={4}>
-                    {feature.desc}
-                  </SizableText>
+                  <SizableText size="$bodySm">{feature.desc}</SizableText>
                 </CellText>
               </div>
             </YStack>

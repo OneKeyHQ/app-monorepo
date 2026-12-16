@@ -1093,7 +1093,7 @@ function ChartStage({
           </StageNote>
         </>
       ) : null}
-      <StageCorner side="right">
+      <StageCorner>
         {reduced ? null : <ReplayButton onPress={onReplay} />}
       </StageCorner>
     </div>

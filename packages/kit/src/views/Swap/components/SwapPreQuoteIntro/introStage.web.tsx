@@ -1,6 +1,6 @@
 // The animated stage of the pre-quote intro cards: an SVG drawn by a frame
 // loop, with a clock that plays the demo once or eases to a pinned moment
-// while a step or a part of it is pointed at.
+// while a feature is pointed at.
 import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 
@@ -90,20 +90,6 @@ export const writeOpacity = (el: Element | null | undefined, value: number) => {
   }
 };
 
-export const writeAt = (
-  el: Element | null | undefined,
-  x: number,
-  y: number,
-  scale = 1,
-) =>
-  writeAttr(
-    el,
-    'transform',
-    scale === 1
-      ? `translate(${fmt(x)} ${fmt(y)})`
-      : `translate(${fmt(x)} ${fmt(y)}) scale(${fmt(scale)})`,
-  );
-
 // The SVG takes plain colors. Inside the card's frame, the stage panel takes
 // the light fill the form's fields have, and so do the marks that stand clear
 // of the drawing on it. The fill is opaque, so a still covers the stage.
@@ -169,7 +155,7 @@ export interface IStageClock {
 }
 
 // Without the first run, the clock starts where the demo rests.
-function createClock({
+export function createClock({
   autoPlay,
   startT,
   restT,
@@ -215,7 +201,7 @@ function easeTo(clock: IStageClock, target: number, dt: number) {
 
 // Moves the clock on by a frame. Returns whether it cut to a far moment, for
 // the stage to cover the cut.
-function stepClock(
+export function stepClock(
   clock: IStageClock,
   now: number,
   { pinTarget, startT, held, restT, reduced, replay, goals }: IClockInput,
@@ -344,7 +330,7 @@ interface IStageInput<TScene> extends IClockInput {
 const IDLE_FRAMES = 30;
 
 // Runs the clock every frame and hands it to draw, which writes the SVG and
-// returns which caption the moment belongs to.
+// returns which phase of the demo the moment belongs to.
 export function useStageLoop<TScene>(
   input: IStageInput<TScene>,
   draw: (scene: TScene, clock: IStageClock) => number,
@@ -431,37 +417,10 @@ export function runFade(t: number) {
 // ---------------------------------------------------------------------------
 // View pieces
 
-// A slot in a top corner of the stage. With a ref the frame loop fades it,
-// so it starts hidden.
-export function StageCorner({
-  side,
-  top = 8,
-  inset = 10,
-  cornerRef,
-  children,
-}: {
-  side: 'left' | 'right';
-  // From the stage's top edge, and from its edge on this side.
-  top?: number;
-  inset?: number;
-  cornerRef?: (el: HTMLDivElement | null) => void;
-  children: ReactNode;
-}) {
+// A slot in the stage's top right corner.
+export function StageCorner({ children }: { children: ReactNode }) {
   return (
-    <div
-      ref={cornerRef}
-      style={{
-        position: 'absolute',
-        top,
-        ...(side === 'left' ? { left: inset } : { right: inset }),
-        display: 'flex',
-        alignItems: 'center',
-        gap: 10,
-        opacity: cornerRef ? 0 : 1,
-      }}
-    >
-      {children}
-    </div>
+    <div style={{ position: 'absolute', top: 8, right: 10 }}>{children}</div>
   );
 }
 

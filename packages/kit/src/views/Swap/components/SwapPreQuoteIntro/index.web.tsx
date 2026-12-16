@@ -165,7 +165,7 @@ function PushedLayer({
 // Keeps the intro a moment longer than it is shown, while it is pushed out.
 // Its demo plays as the card opens, but not when it takes over from a quote:
 // the user is then in the middle of the form.
-function usePushedIntro(shown: boolean) {
+export function usePushedIntro(shown: boolean) {
   const [left, setLeft] = useState(!shown);
   if (shown && left) {
     setLeft(false);
