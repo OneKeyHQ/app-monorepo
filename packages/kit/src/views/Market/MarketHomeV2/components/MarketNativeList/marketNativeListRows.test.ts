@@ -1162,9 +1162,9 @@ describe('market native list rows', () => {
     const alwaysOpenBadge = {
       key: 's:SOXL:always-open',
       iconName: 'Clock247Outline',
-      iconSize: 16,
+      iconSize: 14,
       tintColor: '#22aa22',
-      style: { height: 16 },
+      style: { height: 14 },
       accessibilityLabel: '24/7',
     };
 
