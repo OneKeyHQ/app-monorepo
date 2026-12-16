@@ -397,21 +397,6 @@ function PerpSettingsMainContent({
         />
       </ListItem>
 
-      {showSigningManagementEntry && onOpenSigningManagement ? (
-        <ListItem
-          mx="$0"
-          px="$3"
-          title={intl.formatMessage({
-            id: ETranslations.perp_trade_signing__title,
-          })}
-          titleProps={{ size: '$bodyMdMedium' }}
-          onPress={onOpenSigningManagement}
-          testID="perp-signing-management"
-        >
-          <Icon name="ChevronRightOutline" size="$4" color="$iconSubdued" />
-        </ListItem>
-      ) : null}
-
       <SpotDustingOptOutSetting />
 
       {/* The desktop and native charts have these switches in their own
@@ -508,6 +493,21 @@ function PerpSettingsMainContent({
           })}
           onPress={onOpenActivityCenter}
           cursor="default"
+        >
+          <Icon name="ChevronRightOutline" size="$4" color="$iconSubdued" />
+        </ListItem>
+      ) : null}
+
+      {showSigningManagementEntry && onOpenSigningManagement ? (
+        <ListItem
+          mx="$0"
+          px="$3"
+          title={intl.formatMessage({
+            id: ETranslations.perp_trade_signing__title,
+          })}
+          titleProps={{ size: '$bodyMdMedium' }}
+          onPress={onOpenSigningManagement}
+          testID="perp-signing-management"
         >
           <Icon name="ChevronRightOutline" size="$4" color="$iconSubdued" />
         </ListItem>

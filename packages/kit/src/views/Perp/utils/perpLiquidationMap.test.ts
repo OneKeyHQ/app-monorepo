@@ -6,7 +6,6 @@ import zhMessages from '@onekeyhq/shared/src/locale/json/zh_CN.json';
 
 import {
   PERP_LIQUIDATION_MAP_DEFAULT_SETTINGS,
-  PERP_LIQUIDATION_MAP_PRESETS,
   PERP_LIQUIDATION_MAP_WIDTH_PERCENTS,
   formatPerpLiquidationMapPercent,
   formatPerpLiquidationMapPrice,
@@ -16,7 +15,6 @@ import {
   getMockPerpLiquidationMapSnapshot,
   getPerpLiquidationMapBucketGroups,
   getPerpLiquidationMapCardData,
-  getPerpLiquidationMapPreset,
   getPerpLiquidationMapSettings,
   getPerpLiquidationMapSnapshotMinutes,
   getPerpLiquidationMapWhatIf,
@@ -686,7 +684,7 @@ describe('liquidation map card formats', () => {
 });
 
 describe('liquidation map settings', () => {
-  it('fills what is left out with the standard preset', () => {
+  it('fills missing settings with the defaults', () => {
     expect(getPerpLiquidationMapSettings(undefined)).toEqual(
       PERP_LIQUIDATION_MAP_DEFAULT_SETTINGS,
     );
@@ -709,28 +707,6 @@ describe('liquidation map settings', () => {
     expect([12, 16, 24, 28, 32, 36, 44, 48, 56].map(width)).toEqual([
       10, 15, 25, 30, 30, 40, 40, 50, 60,
     ]);
-  });
-
-  it('names the preset the settings match', () => {
-    const settings = PERP_LIQUIDATION_MAP_DEFAULT_SETTINGS;
-    expect(getPerpLiquidationMapPreset(settings)).toBe('standard');
-    expect(
-      getPerpLiquidationMapPreset({
-        ...settings,
-        ...PERP_LIQUIDATION_MAP_PRESETS.detailed,
-      }),
-    ).toBe('detailed');
-    // The style of a hidden line does not count.
-    expect(
-      getPerpLiquidationMapPreset({
-        ...settings,
-        ...PERP_LIQUIDATION_MAP_PRESETS.minimal,
-        cumulativeStyle: 'area',
-      }),
-    ).toBe('minimal');
-    expect(
-      getPerpLiquidationMapPreset({ ...settings, whatIf: true }),
-    ).toBeUndefined();
   });
 });
 

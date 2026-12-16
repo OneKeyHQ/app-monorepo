@@ -1,4 +1,5 @@
 /** @jest-environment jsdom */
+import { colorTokens } from '@tamagui/themes';
 import { act, renderHook } from '@testing-library/react';
 
 import type {
@@ -16,6 +17,7 @@ import type { IPerpLiquidationMapLiveData } from './usePerpLiquidationMapLiveDat
 import type { IPerpsChartInstrument } from './usePerpsChartInstrument';
 import type { IHydromancerLiquidationMap } from '../utils/perpLiquidationMap';
 
+let mockThemeName: 'light' | 'dark' = 'light';
 let mockDevModeEnabled = true;
 let mockShowLiquidationMap: boolean | undefined;
 let mockSettings: IPerpsLiquidationMapSettings | undefined;
@@ -51,6 +53,7 @@ jest.mock('../utils/perpLiquidationMapClient', () => ({
 }));
 
 jest.mock('@onekeyhq/components', () => ({
+  useThemeName: () => mockThemeName,
   useTheme: () => ({ text: { val: '#111111' } }),
 }));
 
@@ -71,7 +74,6 @@ jest.mock(
       '$bgApp': '#ffffff',
       '$blue9': '#0000ff',
       '$neutral9': '#888888',
-      '$orange9': '#ff8800',
       '$red9': '#ff0000',
       '$green9': '#00ff00',
     };
@@ -231,7 +233,8 @@ describe('usePerpsNativeChartLiquidationMap', () => {
   it('keeps a snapshot on its price until the next one is due', () => {
     const { result } = renderMap(BTC);
     reportPrice(result, 60_000);
-    const { groups } = result.current.card;
+    const { groups, snapshot } = result.current.card;
+    expect(snapshot?.nextAtEstimate).toBeGreaterThan(Date.now());
 
     reportPrice(result, 57_000);
     act(() => {
@@ -242,21 +245,10 @@ describe('usePerpsNativeChartLiquidationMap', () => {
     act(() => {
       jest.advanceTimersByTime(SNAPSHOT_INTERVAL_MS);
     });
+    expect(result.current.card.snapshot?.snapshotId).not.toBe(
+      snapshot?.snapshotId,
+    );
     expectMapAround(result, 57_000);
-  });
-
-  it('counts down to the next snapshot', () => {
-    const { result } = renderMap(BTC);
-    expect(result.current.card.snapshotLabel).toBe(
-      'Updates every 12 min · next in ~10 min',
-    );
-
-    act(() => {
-      jest.advanceTimersByTime(3 * 60_000);
-    });
-    expect(result.current.card.snapshotLabel).toBe(
-      'Updates every 12 min · next in ~7 min',
-    );
   });
 
   it('hands the hovered range to the card', () => {
@@ -269,13 +261,13 @@ describe('usePerpsNativeChartLiquidationMap', () => {
     expect(setHover).toHaveBeenCalledWith(null);
   });
 
-  it('draws the standard preset until set up otherwise', () => {
+  it('draws the cumulative area by default when enabled', () => {
     const { result } = renderMap(BTC);
     reportPrice(result, 60_000);
 
     expect(findMap(result.current.chartComponents)?.props).toMatchObject({
       backgroundColor: '#ffffff',
-      cumulative: { longLabel: 'Longs', shortLabel: 'Shorts', style: 'line' },
+      cumulative: { longLabel: 'Longs', shortLabel: 'Shorts', style: 'area' },
       groupIndex: undefined,
       guideColor: '#111111',
       layout: 'dock',
@@ -289,13 +281,36 @@ describe('usePerpsNativeChartLiquidationMap', () => {
     expect(result.current.card.isEnabled).toBe(true);
   });
 
+  it('respects a saved cumulative line style', () => {
+    mockSettings = { cumulativeStyle: 'line' };
+    const { result } = renderMap(BTC);
+    reportPrice(result, 60_000);
+    expect(
+      findMap(result.current.chartComponents)?.props.cumulative?.style,
+    ).toBe('line');
+  });
+
+  it('uses the order book depth colors when the area chart changes theme', () => {
+    const { result, rerender } = renderMap(BTC);
+    reportPrice(result, 60_000);
+    for (const name of ['light', 'dark', 'light'] as const) {
+      mockThemeName = name;
+      rerender(BTC);
+      expect(
+        findMap(result.current.chartComponents)?.props.cumulative?.areaColors,
+      ).toEqual({
+        long: colorTokens[name].red.red3,
+        short: colorTokens[name].green.green3,
+      });
+    }
+  });
+
   it('follows its settings', () => {
     mockSettings = {
       changes: true,
       cumulative: false,
       grouping: 10,
       layout: 'rail',
-      palette: 'colorBlind',
       side: 'left',
       tooltip: false,
       widthPercent: 40,
@@ -307,10 +322,9 @@ describe('usePerpsNativeChartLiquidationMap', () => {
     expect(map?.props).toMatchObject({
       cumulative: undefined,
       layout: 'rail',
-      // Orange longs and blue shorts.
-      longColor: '#ff8800',
+      longColor: '#ff0000',
       maxWidthRatio: 0.4,
-      shortColor: '#0000ff',
+      shortColor: '#00ff00',
       showChanges: true,
       side: 'left',
     });
@@ -491,19 +505,9 @@ describe('usePerpsNativeChartLiquidationMap', () => {
       expect(findMap(result.current.chartComponents)?.props.groups).toEqual(
         getPerpLiquidationMapBucketGroups(MAP),
       );
+      expect(result.current.card.snapshot).toEqual(SNAPSHOT);
       expect(result.current.card.groups).toEqual(
         getPerpLiquidationMapBucketGroups(MAP),
-      );
-      expect(result.current.card.snapshotLabel).toBe(
-        'Updates every 12 min · next in ~10 min',
-      );
-
-      // It counts down as the sample map's label does.
-      act(() => {
-        jest.advanceTimersByTime(60_000);
-      });
-      expect(result.current.card.snapshotLabel).toBe(
-        'Updates every 12 min · next in ~9 min',
       );
     });
 
@@ -520,7 +524,7 @@ describe('usePerpsNativeChartLiquidationMap', () => {
 
       expect(result.current.chartComponents).toEqual([]);
       expect(result.current.card.groups).toEqual([]);
-      expect(result.current.card.snapshotLabel).toBeUndefined();
+      expect(result.current.card.snapshot).toBeUndefined();
     });
 
     it('asks for the snapshot before only for change marks', () => {

@@ -215,6 +215,7 @@ export function EarnDesktopHome({
   onRegisterBorrowRefresh,
   onBorrowNetworksChange,
   openRequest,
+  earnRequestAt,
   loansRequestAt,
   openCategoryRequest,
 }: {
@@ -237,6 +238,8 @@ export function EarnDesktopHome({
   onBorrowNetworksChange?: (networkIds: string[]) => void;
   /** A token's breadcrumb on its pages: its row opens in the Earn tab */
   openRequest?: IEarnDesktopOpenRequest;
+  /** The extension opened the plain home: select the Earn tab. */
+  earnRequestAt?: number;
   /**
    * A link that asked for the borrow side (a notification, the retired
    * market page's address): the Loans tab opens; the time tells one request
@@ -394,6 +397,11 @@ export function EarnDesktopHome({
       setTab('earn');
     }
   }, [openRequest]);
+  useEffect(() => {
+    if (earnRequestAt !== undefined) {
+      setTab('earn');
+    }
+  }, [earnRequestAt]);
   const handleOpenHoldRow = useEarnDesktopOpenHoldRow(wallet, hold);
   const handleOpenLoanPair = useEarnDesktopOpenLoanPair();
   // The account's loans over the Loans list, each opening its market's card
@@ -595,6 +603,7 @@ export function EarnDesktopHome({
               />
             )
           }
+          earnRequestAt={earnRequestAt}
           loansRequestAt={loansRequestAt}
           openCategoryRequest={openCategoryRequest}
         />

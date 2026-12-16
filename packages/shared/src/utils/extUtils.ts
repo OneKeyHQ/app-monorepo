@@ -1,13 +1,33 @@
 import { isNil } from 'lodash';
 
+import { EXT_ONEKEY_ID_AUTH_FLOW_PARAM } from '@onekeyhq/shared/src/consts/authConsts';
+import {
+  PRIME_CARD_CHECKOUT_EXT_HANDOFF_QUERY,
+  PRIME_SUBSCRIPTION_EXT_HANDOFF_QUERY,
+} from '@onekeyhq/shared/src/consts/deeplinkConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { sidePanelState } from '@onekeyhq/shared/src/utils/sidePanelUtils';
 
 import { EAppEventBusNames, appEventBus } from '../eventBus/appEventBus';
+import { defaultLogger } from '../logger/logger';
 
+import {
+  findTradingExpandTabId,
+  getExpandTabHashPath,
+  isExpandTabId,
+  isExpandTabTradingPath,
+  isExpandedWalletTab,
+} from './extensionExpandTabLookup';
+import {
+  getEarnExpandTabRequest,
+  getWalletExpandTabIdentity,
+  isWalletExpandTabTarget,
+} from './extensionExpandTabTargets';
 import { generateUUID } from './miscUtils';
 import { buildModalRouteParams } from './routeUtils';
+
+import type { IWalletExpandTabReservation } from './extensionExpandTabLookup';
 
 /**
  * ext get html function
@@ -60,9 +80,18 @@ function buildExtRouteUrl(
   return chrome.runtime.getURL(`/${htmlFile}${hash}`);
 }
 
-async function getTabById(tabId: number): Promise<chrome.tabs.Tab> {
+function getTabById(
+  tabId: number,
+  onUnexpectedError?: () => void,
+): Promise<chrome.tabs.Tab | undefined> {
   return new Promise((resolve) => {
-    chrome.tabs.get(tabId, resolve);
+    chrome.tabs.get(tabId, (tab) => {
+      const lastError = chrome.runtime.lastError;
+      if (lastError && !lastError.message?.startsWith('No tab with id:')) {
+        onUnexpectedError?.();
+      }
+      resolve(lastError ? undefined : tab);
+    });
   });
 }
 
@@ -76,7 +105,7 @@ async function openUrlInTab(
   }
 
   return new Promise((resolve) => {
-    if (existingTab && existingTab.id) {
+    if (isExpandTabId(existingTab?.id)) {
       // TODO close tab or update tab
       chrome.tabs.update(
         existingTab.id,
@@ -228,14 +257,203 @@ export function getExtensionIndexHtml() {
   return EXT_HTML_FILES.uiExpandTab;
 }
 
+const WALLET_EXPAND_TAB_STORAGE_KEY = 'onekeyWalletExpandTabId';
 let expandTabId: number | undefined;
-async function openExpandTab(
-  routeInfo: IOpenUrlRouteInfo,
-): Promise<chrome.tabs.Tab | undefined> {
+let walletExpandTabId: number | undefined;
+let expandTabQueue = Promise.resolve();
+
+async function readWalletExpandTabId(): Promise<IWalletExpandTabReservation> {
+  if (walletExpandTabId === undefined && platformEnv.isExtensionBackground) {
+    try {
+      const stored = await chrome.storage?.session?.get(
+        WALLET_EXPAND_TAB_STORAGE_KEY,
+      );
+      const id: unknown = stored?.[WALLET_EXPAND_TAB_STORAGE_KEY];
+      if (isExpandTabId(id)) walletExpandTabId = id;
+    } catch {
+      defaultLogger.app.router.extensionExpandTabFallback({
+        step: 'wallet-reservation',
+        reason: 'session-read-failed',
+      });
+      return 'unavailable';
+    }
+  }
+  return walletExpandTabId;
+}
+
+async function rememberWalletExpandTab(id: number) {
+  walletExpandTabId = id;
+  if (platformEnv.isExtensionBackground) {
+    try {
+      await chrome.storage?.session?.set({
+        [WALLET_EXPAND_TAB_STORAGE_KEY]: id,
+      });
+    } catch {
+      defaultLogger.app.router.extensionExpandTabFallback({
+        step: 'wallet-reservation',
+        reason: 'session-write-failed',
+      });
+    }
+  }
+}
+
+async function openExpandedTabUrl(
+  url: string,
+  { tabId, activateOnly }: { tabId?: number; activateOnly?: boolean },
+) {
+  if (tabId !== undefined) {
+    let updateFailure: 'tab-closed' | 'update-failed' = 'update-failed';
+    const tab = await new Promise<chrome.tabs.Tab | undefined>((resolve) => {
+      const update = activateOnly ? { active: true } : { url, active: true };
+      chrome.tabs.update(tabId, update, (updatedTab) => {
+        const lastError = chrome.runtime.lastError;
+        if (lastError?.message?.startsWith('No tab with id:')) {
+          updateFailure = 'tab-closed';
+        }
+        resolve(lastError ? undefined : updatedTab);
+      });
+    }).catch(() => undefined);
+    if (tab) {
+      await focusWindow(tab.windowId);
+      return { tab, reused: true };
+    }
+    defaultLogger.app.router.extensionExpandTabFallback({
+      step: 'activate',
+      reason: updateFailure,
+    });
+  }
+
+  let tab: chrome.tabs.Tab | undefined;
+  try {
+    tab = await new Promise<chrome.tabs.Tab | undefined>((resolve) => {
+      chrome.tabs.create({ url }, (createdTab) => {
+        resolve(chrome.runtime.lastError ? undefined : createdTab);
+      });
+    });
+  } catch {
+    throw new OneKeyLocalError('Failed to create extension expand tab');
+  } finally {
+    if (!tab) {
+      defaultLogger.app.router.extensionExpandTabFallback({
+        step: 'create',
+        reason: 'tab-create-failed',
+      });
+    }
+  }
+  return tab ? { tab, reused: false } : undefined;
+}
+
+function isDedicatedRootHandoff(hash: string) {
+  if (!hash.startsWith('#/?')) return false;
+  const params = new URLSearchParams(hash.slice(3));
+  return (
+    params.has(EXT_ONEKEY_ID_AUTH_FLOW_PARAM) ||
+    params.has(PRIME_SUBSCRIPTION_EXT_HANDOFF_QUERY) ||
+    params.has(PRIME_CARD_CHECKOUT_EXT_HANDOFF_QUERY)
+  );
+}
+
+async function getWalletExpandTabReuse(
+  tabId: number | undefined,
+  url: string,
+  expandPageUrl: string,
+) {
+  if (tabId === undefined) return {};
+  const reportWalletQueryFailure = () => {
+    defaultLogger.app.router.extensionExpandTabFallback({
+      step: 'lookup',
+      reason: 'wallet-tab-query-failed',
+    });
+  };
+  const tab = await getTabById(tabId, reportWalletQueryFailure).catch(() => {
+    reportWalletQueryFailure();
+    return undefined;
+  });
+  if (tab?.id !== tabId) return {};
+  if (tab.url && tab.url.split(/[?#]/, 1)[0] !== expandPageUrl) return {};
+  if (tab.pendingUrl === url) return { tabId, activateOnly: true };
+  if (tab.pendingUrl || !tab.url) return {};
+  const currentHash = tab.url.slice(expandPageUrl.length);
+  if (isExpandTabTradingPath(getExpandTabHashPath(currentHash))) return {};
+
+  // These handoffs have their own hashchange consumers and parameter checks.
+  const hash = url.slice(expandPageUrl.length);
+  if (isDedicatedRootHandoff(hash)) return { tabId };
+  const marketDetailHash = /^#\/market\/(token|stock)\/[^/?]+/;
+  if (marketDetailHash.test(hash) && marketDetailHash.test(currentHash)) {
+    return { tabId };
+  }
+
+  const path = getExpandTabHashPath(hash);
+  const walletTarget = path.slice(1);
+  if (isWalletExpandTabTarget(walletTarget)) {
+    const query = new URLSearchParams(hash.slice(path.length + 1));
+    const identity = getWalletExpandTabIdentity(query);
+    return identity !== undefined &&
+      (await isExpandedWalletTab(tabId, walletTarget, identity))
+      ? { tabId, activateOnly: true }
+      : {};
+  }
+
+  const earn = getEarnExpandTabRequest(hash.slice(1));
+  if (earn) {
+    if (
+      isDedicatedRootHandoff(currentHash) ||
+      marketDetailHash.test(currentHash)
+    ) {
+      return {};
+    }
+    return (await isExpandedWalletTab(tabId, 'earn', earn.identity))
+      ? { tabId, activateOnly: tab.url === url }
+      : {};
+  }
+
+  if (
+    (hash !== '#/' && tab.url === url) ||
+    (hash === '#/' &&
+      (tab.url === expandPageUrl || tab.url === `${expandPageUrl}#/`) &&
+      (await isExpandedWalletTab(tabId, 'idle')))
+  ) {
+    return { tabId, activateOnly: true };
+  }
+  return {};
+}
+
+async function openExpandTabOnce(routeInfo: IOpenUrlRouteInfo) {
   const url = buildExtRouteUrl(EXT_HTML_FILES.uiExpandTab, routeInfo);
-  const tab = await openUrlInTab(url, { tabId: expandTabId });
-  expandTabId = tab?.id;
+  const expandPageUrl = chrome.runtime.getURL(`/${EXT_HTML_FILES.uiExpandTab}`);
+  const reservedTabId = await readWalletExpandTabId();
+  const hash = url.slice(expandPageUrl.length);
+  if (isExpandTabTradingPath(getExpandTabHashPath(hash))) {
+    const tabId = await findTradingExpandTabId(expandPageUrl, reservedTabId);
+    const result = await openExpandedTabUrl(url, { tabId });
+    if (result?.reused && expandTabId === tabId) expandTabId = undefined;
+    return result?.tab;
+  }
+
+  const reservation =
+    reservedTabId === 'unavailable' ? undefined : reservedTabId;
+  const targeted = hash !== '#/';
+  const walletTabId = targeted
+    ? (reservation ?? expandTabId)
+    : (expandTabId ?? reservation);
+  const reuse = await getWalletExpandTabReuse(walletTabId, url, expandPageUrl);
+  const tab = (await openExpandedTabUrl(url, reuse))?.tab;
+  if (isExpandTabId(tab?.id)) {
+    expandTabId = tab.id;
+    if (targeted) await rememberWalletExpandTab(tab.id);
+  }
   return tab;
+}
+
+function openExpandTab(routeInfo: IOpenUrlRouteInfo) {
+  // Keep discovery and ownership updates ordered across concurrent handoffs.
+  const request = expandTabQueue.then(() => openExpandTabOnce(routeInfo));
+  expandTabQueue = request.then(
+    () => undefined,
+    () => undefined,
+  );
+  return request;
 }
 
 const BROWSER_SESSION_ID_STORAGE_KEY = 'onekeyBrowserSessionId';
@@ -361,26 +579,50 @@ async function openPanelOnActionClick(enableSidePanel: boolean) {
   });
 }
 
+async function tryFocusWindow(windowId: number | undefined | null) {
+  if (!isExpandTabId(windowId)) return 'window-query-failed' as const;
+
+  let win: chrome.windows.Window | undefined;
+  try {
+    win = await new Promise<chrome.windows.Window | undefined>((resolve) => {
+      chrome.windows.get(windowId, (result) => {
+        resolve(chrome.runtime.lastError ? undefined : result);
+      });
+    });
+  } catch {
+    return 'window-query-failed' as const;
+  }
+  if (!win) return 'window-query-failed' as const;
+
+  try {
+    const focused = await chrome.windows.update(windowId, {
+      focused: true,
+      // focused:true alone does not restore a minimized window
+      state: win.state === 'minimized' ? 'normal' : undefined,
+    });
+    if (!focused) return 'window-update-failed' as const;
+  } catch {
+    return 'window-update-failed' as const;
+  }
+  return undefined;
+}
+
+async function focusWindow(windowId: number | undefined | null) {
+  const reason = await tryFocusWindow(windowId);
+  if (reason) {
+    defaultLogger.app.router.extensionExpandTabFallback({
+      step: 'focus',
+      reason,
+    });
+  }
+}
+
 function focusExistWindow({
   windowId,
 }: {
   windowId: number | undefined | null;
 }) {
-  if (!windowId) {
-    return;
-  }
-  chrome.windows.get(windowId, (win) => {
-    // Reading lastError keeps Chrome from logging "Unchecked
-    // runtime.lastError" when the window was already closed by the user.
-    if (chrome.runtime.lastError || !win) {
-      return;
-    }
-    void chrome.windows.update(windowId, {
-      focused: true,
-      // focused:true alone does not restore a minimized window
-      state: win.state === 'minimized' ? 'normal' : undefined,
-    });
-  });
+  void focusWindow(windowId);
 }
 
 // Brings an existing tab and its window to the front. Works without the
