@@ -130,6 +130,21 @@ export function OfferRate({
   // unit after it, as the phone's lists write it
   showsUnit?: boolean;
 }) {
+  if (offer.catalogOffer) {
+    const { aprInfo, rate } = offer.catalogOffer;
+    if (!aprInfo && !rate) return <SizableText size={size}>—</SizableText>;
+    return (
+      <AprText
+        hideSuffix={!showsUnit}
+        size={size}
+        asset={{
+          aprInfo,
+          aprWithoutFee: rate?.value ?? '',
+          rewardUnit: rate?.kind === 'apr' ? 'APR' : 'APY',
+        }}
+      />
+    );
+  }
   if (offer.kind === 'lending') {
     const apy = new BigNumber(offer.offer.apy);
     // A rate the server sent malformed reads as none, never as NaN%
@@ -176,20 +191,22 @@ function YearlyLine({ row }: { row: IEarnDesktopHoldRow }) {
   const [{ currencyMap }] = useCurrencyPersistAtom();
   const [{ currencyInfo }] = useSettingsPersistAtom();
   const [{ hideValue: isHidden }] = useSettingsValuePersistAtom();
-  const yearlyUsd = getEarnYearlyEstimate({
-    fiatValue: row.fiatValueUsd,
-    apr: best.apr,
-  });
+  const yearlyAmount =
+    row.recommendation?.item.annualEarningsFiatValue ??
+    getEarnYearlyEstimate({
+      fiatValue: row.fiatValueUsd,
+      apr: best.apr,
+    });
   // No balance or no rate: nothing a year, so no line
-  if (yearlyUsd === undefined) {
+  if (yearlyAmount === undefined) {
     return null;
   }
   // Under a cent the value formatter writes "< 0.01", a bound already, so no
   // "≈" goes in front. Hidden, every line keeps it, or its absence would tell
   const yearly = new BigNumber(
     convertFiat({
-      value: yearlyUsd,
-      sourceCurrency: USD_CURRENCY_ID,
+      value: yearlyAmount,
+      sourceCurrency: row.recommendation?.currency ?? USD_CURRENCY_ID,
       targetCurrency: currencyInfo.id,
       currencyMap,
     }),
@@ -207,7 +224,7 @@ function YearlyLine({ row }: { row: IEarnDesktopHoldRow }) {
         size="$bodySm"
         color="$textSubdued"
         formatter="value"
-        sourceCurrency={USD_CURRENCY_ID}
+        sourceCurrency={row.recommendation?.currency ?? USD_CURRENCY_ID}
         numberOfLines={1}
         y={
           isHidden
@@ -215,7 +232,7 @@ function YearlyLine({ row }: { row: IEarnDesktopHoldRow }) {
             : undefined
         }
       >
-        {yearlyUsd}
+        {yearlyAmount}
       </Currency>
       <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
         {earnCopy.aYear}
@@ -240,10 +257,10 @@ function RowBalance({ row }: { row: IEarnDesktopHoldRow }) {
         size="$bodySm"
         color="$textSubdued"
         formatter="value"
-        sourceCurrency={USD_CURRENCY_ID}
+        sourceCurrency={row.recommendation?.currency ?? USD_CURRENCY_ID}
         numberOfLines={1}
       >
-        {row.fiatValueUsd}
+        {row.recommendation?.item.balanceFiatValue ?? row.fiatValueUsd}
       </Currency>
     </>
   );
@@ -323,7 +340,11 @@ function BasicHoldRow({
   );
   const rateDetails = best ? (
     <>
-      <OfferRate offer={best} />
+      {row.recommendation ? (
+        <AprText hideSuffix size="$bodyLgMedium" asset={row.asset} />
+      ) : (
+        <OfferRate offer={best} />
+      )}
       <YearlyLine row={row} />
     </>
   ) : (

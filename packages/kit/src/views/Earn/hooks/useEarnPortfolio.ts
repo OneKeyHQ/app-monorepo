@@ -21,7 +21,9 @@ import {
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import { EEarnProviderEnum } from '@onekeyhq/shared/types/earn';
+import type { IEarnAvailableAssetV2 } from '@onekeyhq/shared/types/earn';
 import { earnTestnetNetworkIds } from '@onekeyhq/shared/types/earn/earnProvider.constants';
+import type { IEarnPortfolioPosition } from '@onekeyhq/shared/types/earn/portfolioPositions';
 import type {
   IEarnAirdropInvestmentItemV2,
   IEarnInvestmentItemV2,
@@ -66,6 +68,7 @@ import { useEarnAccountKey } from './useEarnAccountKey';
 import { isEarnDesktopDesignPlatform } from './useEarnLayout';
 
 import type { IPortfolioFetchRequest } from './earnPortfolioBatch';
+import type { IEarnDesktopTileRow } from '../components/desktopHome/earnDesktopHome.utils';
 
 // ============================================================================
 // Types
@@ -468,8 +471,10 @@ interface IRequestControllerState {
   isLoadingNewAccount: boolean;
 }
 
-function useRequestController(scope: string) {
-  const scopeGuard = useCommittedEarnScopeGuard(scope);
+function useRequestController(scope: string, syncOverview: boolean) {
+  const scopeGuard = useCommittedEarnScopeGuard(
+    syncOverview ? scope : JSON.stringify(['inactive', scope]),
+  );
   const stateRef = useRef<IRequestControllerState>({
     scope,
     sequence: 0,
@@ -540,6 +545,20 @@ function useRequestController(scope: string) {
 // ============================================================================
 
 export interface IUseEarnPortfolioReturn {
+  retryFailedPositions?: () => Promise<void>;
+  positionClaims?: IEarnDesktopTileRow[];
+  reportedPositions?: IEarnPortfolioPosition[];
+  positionNetworks?: string[];
+  positionAssets?: IEarnAvailableAssetV2[];
+  hasUnavailableEarnings?: boolean;
+  hasRetainedPrincipal?: boolean;
+  hasIncompletePrincipal?: boolean;
+  positionReadState?: (
+    provider: string,
+    networkId: string,
+    symbol: string,
+    vault?: string,
+  ) => number | 'pending' | 'failed';
   hasUnpricedPrincipal: boolean;
   /** Current sources only after a partial read. The full list retains same-account rows for browsing. */
   availableInvestments?: IEarnPortfolioInvestment[];
@@ -568,8 +587,10 @@ const AUTOMATIC_READ_FRESH_MS = timerUtils.getTimeDurationMs({ minute: 1 });
 
 export const useEarnPortfolio = ({
   isActive = true,
+  syncOverview = true,
 }: {
   isActive?: boolean;
+  syncOverview?: boolean;
 } = {}): IUseEarnPortfolioReturn => {
   const isMountedRef = useRef(true);
   const isSyncingAtomRef = useRef(false);
@@ -672,7 +693,7 @@ export const useEarnPortfolio = ({
     isScopeCurrent,
     finishLoadingNewAccount,
     isLoadingNewAccount,
-  } = useRequestController(accountScope);
+  } = useRequestController(accountScope, syncOverview);
 
   const lastSyncedValuesRef = useRef({ totalFiatValue: '', earnings24h: '' });
   const sourceVersionsRef = useRef(new Map<string, number>());
@@ -1384,6 +1405,8 @@ export const useEarnPortfolio = ({
     ],
     {
       watchLoading: true,
+      // A retained wide home first activates this reader when it narrows.
+      resumeOnEffectReconnect: isEarnDesktopDesignPlatform(),
       pollingInterval: timerUtils.getTimeDurationMs({ minute: 3 }),
       overrideIsFocused: (isFocused) => isFocused && isActive,
     },
@@ -1533,8 +1556,16 @@ export const useEarnPortfolio = ({
   }, [actions]);
 
   // Sync totals to global state
+  useLayoutEffect(() => {
+    if (!syncOverview) {
+      // Wide reads can settle transactions without updating this snapshot.
+      lastCompleteReadRef.current = undefined;
+      debouncedUpdateGlobalState.cancel();
+    }
+  }, [syncOverview, debouncedUpdateGlobalState]);
+
   useEffect(() => {
-    if (!earnAccountKey || isLoadingNewAccount()) return;
+    if (!syncOverview || !earnAccountKey || isLoadingNewAccount()) return;
 
     const totalFiatValueStr = earnTotalFiatValue.toFixed();
     const earnings24hStr = earnTotalEarnings24hFiatValue.toFixed();
@@ -1553,6 +1584,7 @@ export const useEarnPortfolio = ({
       earnings24hStr,
     );
   }, [
+    syncOverview,
     earnAccountKey,
     accountScope,
     earnTotalFiatValue,
