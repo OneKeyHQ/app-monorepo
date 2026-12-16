@@ -172,15 +172,17 @@ struct MarketWidgetViewTests {
     precondition(listView.widgetURL == URL(string: "onekey-wallet://market_widget"),
       "A failed list widget must open OneKey Market when tapped")
 
-    // Non-preview retry state keeps the header refresh button and bottom edit link while
+    // Non-preview retry state keeps the iOS 17+ header refresh and edit controls while
     // leaving the center retry body free of a Button(intent:) wrapper so taps use widgetURL.
-    var singlePreviewFailed = singleFailed
-    singlePreviewFailed.isGalleryPreview = true
     let size = CGSize(width: 141, height: 141)
     let nonPreviewBody = renderImage(singleView, scheme: .light, size: size)
-    let previewBody = renderImage(MarketWidgetView(entry: singlePreviewFailed), scheme: .light, size: size)
-    precondition(nonPreviewBody != previewBody,
-      "Non-preview retry state must still render the header refresh button and bottom edit link")
+    if #available(iOS 17.0, *) {
+      var singlePreviewFailed = singleFailed
+      singlePreviewFailed.isGalleryPreview = true
+      let previewBody = renderImage(MarketWidgetView(entry: singlePreviewFailed), scheme: .light, size: size)
+      precondition(nonPreviewBody != previewBody,
+        "Non-preview retry state must still render the header refresh and edit controls")
+    }
 
     let singlePreserved = MarketWidgetEntry(
       date: now,
