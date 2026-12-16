@@ -352,4 +352,61 @@ describe('marketV2 watchlist actions', () => {
       await mutation;
     });
   });
+
+  it('keeps the watchlist atom reference stable when refresh returns an unchanged snapshot', async () => {
+    mockGetWatchList.mockResolvedValue({ data: [] });
+    const { Wrapper } = createWrapper();
+    const { result } = renderHook(useWatchListTestHook, { wrapper: Wrapper });
+    await waitFor(() => expect(result.current.watchList.isMounted).toBe(true));
+
+    const initialEmptyRef = result.current.watchList.data;
+    mockGetWatchList.mockResolvedValueOnce({ data: [] });
+    await act(async () => {
+      await result.current.actions.refreshWatchListV2();
+    });
+    expect(result.current.watchList.data).toBe(initialEmptyRef);
+
+    mockGetWatchList.mockResolvedValueOnce({ data: [btc] });
+    await act(async () => {
+      await result.current.actions.refreshWatchListV2();
+    });
+    const populatedRef = result.current.watchList.data;
+    expect(populatedRef).toEqual([btc]);
+
+    mockGetWatchList.mockResolvedValueOnce({ data: [{ ...btc }] });
+    await act(async () => {
+      await result.current.actions.refreshWatchListV2();
+    });
+    expect(result.current.watchList.data).toBe(populatedRef);
+
+    mockGetWatchList.mockResolvedValueOnce({ data: [{ ...btc }, eth] });
+    await act(async () => {
+      await result.current.actions.refreshWatchListV2();
+    });
+    expect(result.current.watchList.data).not.toBe(populatedRef);
+    expect(result.current.watchList.data).toEqual([btc, eth]);
+
+    const zeroAddrWithoutFlag: IMarketWatchListItemV2 = {
+      chainId: 'evm--1',
+      contractAddress: '0x0000000000000000000000000000000000000000',
+      sortIndex: 0,
+    };
+    const zeroAddrNonNative: IMarketWatchListItemV2 = {
+      ...zeroAddrWithoutFlag,
+      isNative: false,
+    };
+    mockGetWatchList.mockResolvedValueOnce({ data: [zeroAddrWithoutFlag] });
+    await act(async () => {
+      await result.current.actions.refreshWatchListV2();
+    });
+    const missingFlagRef = result.current.watchList.data;
+    expect(missingFlagRef).toEqual([zeroAddrWithoutFlag]);
+
+    mockGetWatchList.mockResolvedValueOnce({ data: [zeroAddrNonNative] });
+    await act(async () => {
+      await result.current.actions.refreshWatchListV2();
+    });
+    expect(result.current.watchList.data).not.toBe(missingFlagRef);
+    expect(result.current.watchList.data).toEqual([zeroAddrNonNative]);
+  });
 });

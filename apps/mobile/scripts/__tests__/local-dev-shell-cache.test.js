@@ -36,13 +36,14 @@ describe('local shell artifact cache', () => {
     fs.rmSync(directory, { recursive: true, force: true });
   });
 
-  function writeShellInputFixture(platform) {
+  function writeShellInputFixture(...platforms) {
     expect(spawnSync('git', ['init', '-q', directory]).status).toBe(0);
     const files = new Set([
-      'apps/mobile/scripts/build-mobile-dev-shell.js',
       'apps/mobile/scripts/mobile-dev-shell-resource.js',
       ...devVendorConfig.shellInputFiles.shared,
-      ...devVendorConfig.shellInputFiles[platform],
+      ...platforms.flatMap(
+        (platform) => devVendorConfig.shellInputFiles[platform],
+      ),
     ]);
     for (const relativePath of files) {
       const file = path.join(directory, relativePath);
@@ -119,6 +120,75 @@ describe('local shell artifact cache', () => {
     expect(getShellCompatibility(inputs).shellInputKey).toBe(
       after.shellInputKey,
     );
+  });
+
+  it.each([
+    ['apps/mobile/scripts/build-ios-dev-shell.js', false],
+    ['apps/mobile/scripts/install-ios-dev-shell-pods.js', false],
+    ['apps/mobile/scripts/repair-ios-trunk-spec.py', false],
+    ['apps/mobile/scripts/build-mobile-dev-shell.js', true],
+    ['apps/mobile/scripts/mobile-dev-shell-build-utils.js', true],
+  ])(
+    'scopes exact input keys after editing %s',
+    (relativePath, affectsAndroid) => {
+      writeShellInputFixture('ios', 'android');
+      const inputs = { nativeContractKey: 'a'.repeat(64), repoRoot: directory };
+      const snapshot = (platform) => ({
+        digest: getBuildDigest(platform, { repoRoot: directory }),
+        ...getShellCompatibility({ ...inputs, platform }),
+      });
+      const ios = snapshot('ios');
+      const android = snapshot('android');
+      fs.appendFileSync(
+        path.join(directory, relativePath),
+        '\nchanged build input',
+      );
+      const iosAfter = snapshot('ios');
+      const androidAfter = snapshot('android');
+      expect(iosAfter.nativeContractKey).toBe(ios.nativeContractKey);
+      expect(iosAfter.digest).not.toBe(ios.digest);
+      expect(iosAfter.exactTag).not.toBe(ios.exactTag);
+      if (affectsAndroid) {
+        expect(androidAfter.nativeContractKey).toBe(android.nativeContractKey);
+        expect(androidAfter.digest).not.toBe(android.digest);
+        expect(androidAfter.exactTag).not.toBe(android.exactTag);
+      } else {
+        expect(androidAfter).toEqual(android);
+      }
+    },
+  );
+
+  it('keeps the Android receipt valid after iOS builder changes and invalidates both after shared changes', async () => {
+    const android = {
+      ...options,
+      compatibility: {
+        ...options.compatibility,
+        platform: 'android',
+        artifactFile: 'OneKeyWallet-DevShell-android-arm64-v8a.apk',
+      },
+    };
+    await cacheLocalShellBuild(options);
+    await cacheLocalShellBuild(android);
+    const cachedAndroid = await readLocalShellCache(android);
+    expect(cachedAndroid?.source).toBe('local-cache');
+    expect((await readLocalShellCache(options))?.source).toBe('local-cache');
+
+    const scripts = path.resolve(__dirname, '..');
+    const changed = new Set([path.join(scripts, 'build-ios-dev-shell.js')]);
+    const readFileSync = fs.readFileSync;
+    jest
+      .spyOn(fs, 'readFileSync')
+      .mockImplementation((file, ...args) =>
+        changed.has(file)
+          ? Buffer.from('changed build input')
+          : readFileSync(file, ...args),
+      );
+    expect(await readLocalShellCache(options)).toBeUndefined();
+    expect(await readLocalShellCache(android)).toEqual(cachedAndroid);
+    changed.clear();
+    changed.add(path.join(scripts, 'mobile-dev-shell-build-utils.js'));
+    expect(await readLocalShellCache(options)).toBeUndefined();
+    expect(await readLocalShellCache(android)).toBeUndefined();
   });
 
   it.each([

@@ -9,6 +9,7 @@ export const BulkSendTestIDs = {
   specifiedAmountInput: 'bulk-send-specified-amount-input',
   rangeMinInput: 'bulk-send-range-min-input',
   rangeMaxInput: 'bulk-send-range-max-input',
+  amountKeypad: 'bulk-send-amount-keypad',
 
   // --- Review ---
   reviewConfirmBtn: 'bulk-send-review-confirm-btn',

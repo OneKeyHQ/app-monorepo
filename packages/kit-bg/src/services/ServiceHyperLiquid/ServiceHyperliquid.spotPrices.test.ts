@@ -720,7 +720,7 @@ describe('ServiceHyperliquid outcome balance completeness', () => {
     const perp = new SimpleDbEntityPerp();
     jest.spyOn(perp, 'getPerpData').mockImplementation(async () => data);
     jest.spyOn(perp, 'setPerpData').mockImplementation(async (update) => {
-      data = update(data);
+      data = update(data) ?? data;
     });
     service = new ServiceHyperliquid({ backgroundApi: { simpleDb: { perp } } });
     mockPortfolio([usdc, outcome]);

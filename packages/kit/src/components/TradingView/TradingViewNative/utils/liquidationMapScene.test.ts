@@ -119,6 +119,7 @@ describe('TradingViewNative liquidation map scene', () => {
       coveredRects: [],
       hidesHorizontalGrid: false,
       overlayCommands: [],
+      plotBackgroundCommands: [],
       plotCommands: [],
     });
     expect(customPaintStyles).toEqual({});
@@ -472,7 +473,7 @@ describe('TradingViewNative liquidation map scene', () => {
         createMap(buckets, { cumulative: { ...cumulative, style: 'area' } }),
       ]);
 
-      const areas = scene.plotCommands.flatMap((command) =>
+      const areas = scene.plotBackgroundCommands.flatMap((command) =>
         command.kind === 'polygon' ? [command] : [],
       );
       expect(areas).toHaveLength(2);
@@ -480,6 +481,47 @@ describe('TradingViewNative liquidation map scene', () => {
       expect(areas[1].points[0]).toEqual({ x: PLOT_RIGHT, y: yOf(165) });
       expect(areas[1].points.at(-1)).toEqual({ x: PLOT_RIGHT, y: PANE_TOP });
     });
+
+    it.each(['dock', 'rail'] as const)(
+      'draws the %s area colors below the bars without changing the lines',
+      (layout) => {
+        const { paintOf, scene } = buildScene([
+          createMap(buckets, {
+            layout,
+            backgroundColor: '#ffffff',
+            cumulative: {
+              ...cumulative,
+              style: 'area',
+              areaColors: { long: '#ffeeee', short: '#eeffee' },
+            },
+          }),
+        ]);
+        const commands =
+          layout === 'rail'
+            ? scene.overlayCommands
+            : [...scene.plotBackgroundCommands, ...scene.plotCommands];
+        const areas = commands.filter((command) => command.kind === 'polygon');
+        expect(areas.map(paintOf)).toEqual([
+          { color: '#ffeeee', opacity: 1 },
+          { color: '#eeffee', opacity: 1 },
+        ]);
+        const firstBar = commands.findIndex(
+          (command) =>
+            command.kind === 'rect' && command.paint !== 'background',
+        );
+        expect(commands.indexOf(areas[1])).toBeLessThan(firstBar);
+        if (layout === 'rail') {
+          expect(commands.indexOf(areas[0])).toBeGreaterThan(
+            commands.findIndex((command) => command.kind === 'rect'),
+          );
+        }
+        const lines = commands.filter((command) => command.kind === 'polyline');
+        expect(lines.map((line) => paintOf(line)?.color)).toEqual([
+          '#ff0000',
+          '#00ff00',
+        ]);
+      },
+    );
 
     it('leaves out ranges already traded through', () => {
       const { scene } = buildScene([
@@ -632,14 +674,13 @@ describe('TradingViewNative liquidation map scene', () => {
       { priceLow: 110, priceHigh: 120, side: 'long', notionalUsd: 250 },
     ];
 
-    it('reports the range under the pointer and the edge the map sits on', () => {
-      const { scene } = buildScene([createMap(buckets)], {
-        x: PLOT_RIGHT - 100,
-        y: yOf(115),
-      });
+    const map = createMap(buckets, { guideColor: '#111111' });
+    const point = { x: PLOT_RIGHT - 10, y: yOf(115) };
 
-      expect(scene.hover).toEqual({
-        anchor: { x: PLOT_RIGHT - 100, y: yOf(115) },
+    it('anchors the summary to the bar and never shades the hovered row or mirror', () => {
+      const { scene, paintOf, rectsOf } = buildScene([map], point);
+      expect(scene.hover).toMatchObject({
+        anchor: { x: near(PLOT_RIGHT - 112), y: yOf(115) - 0.25 },
         bucket: buckets[1],
         componentId: 'map',
         groupIndex: 0,
@@ -648,85 +689,37 @@ describe('TradingViewNative liquidation map scene', () => {
         referencePrice: 150,
         side: 'right',
       });
-    });
-
-    it('outlines the bar, tints the row and guides from the price to it and its mirror', () => {
-      const { paintOf, scene } = buildScene(
-        [createMap(buckets, { guideColor: '#111111' })],
-        { x: PLOT_RIGHT - 100, y: yOf(115) },
-      );
-
-      const outline = scene.plotCommands.find(
-        (command) =>
-          command.kind === 'rect' && paintOf(command)?.drawStyle === 'stroke',
-      );
-      expect(outline).toMatchObject({
+      const rects = rectsOf(scene.plotCommands);
+      expect(rects).toHaveLength(3);
+      expect(
+        rects.find((rect) => paintOf(rect)?.drawStyle === 'stroke'),
+      ).toMatchObject({
         x: near(PLOT_RIGHT - 28 - 0.5),
         width: near(29),
         y: yOf(120) - 0.5,
       });
-      const row = scene.plotCommands.find(
-        (command) =>
-          command.kind === 'rect' && paintOf(command)?.opacity === 0.1,
-      );
-      expect(row).toMatchObject({
-        x: near(PLOT_RIGHT - 112),
-        width: near(112),
-        y: yOf(120),
-        height: 20,
-      });
-      // The arrow runs from the price to the middle of the row, 5px inside
-      // the edge, with a dot on the price.
-      expect(scene.plotCommands).toContainEqual(
-        expect.objectContaining({
-          kind: 'line',
-          x1: PLOT_RIGHT - 5,
-          y1: yOf(150),
-          y2: yOf(115),
-        }),
-      );
-      expect(scene.plotCommands).toContainEqual(
-        expect.objectContaining({
-          kind: 'polygon',
-          points: [
-            { x: PLOT_RIGHT - 5, y: yOf(115) },
-            { x: PLOT_RIGHT - 8, y: yOf(115) - 5 },
-            { x: PLOT_RIGHT - 2, y: yOf(115) - 5 },
-          ],
-        }),
-      );
-      expect(scene.plotCommands).toContainEqual(
-        expect.objectContaining({ kind: 'circle', cy: yOf(150), radius: 1.6 }),
-      );
-      // The mirror of 115 is 185: shaded from the price, dashed across there.
-      const shade = scene.plotCommands.find(
-        (command) =>
-          command.kind === 'rect' && paintOf(command)?.opacity === 0.07,
-      );
-      expect(shade).toMatchObject({ y: yOf(185), height: 70 });
-      const dashed = scene.plotCommands.filter(
-        (command) => command.kind === 'line' && paintOf(command)?.dash,
-      );
-      expect(dashed).toEqual([
-        expect.objectContaining({ y1: yOf(150), y2: yOf(185) }),
-        expect.objectContaining({
-          x1: PLOT_RIGHT - 112,
-          x2: PLOT_RIGHT,
-          y1: yOf(185),
-        }),
-      ]);
+      expect(
+        scene.plotCommands.some((command) => command.kind === 'line'),
+      ).toBe(false);
     });
 
-    it('names the grid cell where nobody is liquidated', () => {
-      const { scene } = buildScene(
-        [createMap(buckets, {}, { priceRatio: 1.25 })],
-        { x: PLOT_RIGHT - 100, y: yOf(160) },
-      );
+    it('keeps the card aligned across bars and clears it when the pointer leaves', () => {
+      const left = createMap(buckets, { side: 'left' });
+      const first = buildScene([left], { x: 10, y: yOf(115) });
+      const next = buildScene([left], { x: 50, y: yOf(185) });
+      expect(first.scene.hover?.anchor.x).toEqual(near(112));
+      expect(next.scene.hover?.anchor.x).toBe(first.scene.hover?.anchor.x);
+      expect(buildScene([left]).scene.hover).toBeUndefined();
+    });
 
-      // 1.25 ** 22 ≈ 135.5 and 1.25 ** 23 ≈ 169.4.
-      expect(scene.hover?.bucket).toBeUndefined();
-      expect(scene.hover?.priceLow).toBeCloseTo(1.25 ** 22, 6);
-      expect(scene.hover?.priceHigh).toBeCloseTo(1.25 ** 23, 6);
+    it('ignores both empty prices and the blank column beside a short bar', () => {
+      const grid = createMap(buckets, {}, { priceRatio: 1.25 });
+      expect(
+        buildScene([grid], { ...point, y: yOf(160) }).scene.hover,
+      ).toBeUndefined();
+      expect(
+        buildScene([grid], { ...point, x: PLOT_RIGHT - 100 }).scene.hover,
+      ).toBeUndefined();
     });
 
     it('reports nothing outside the column', () => {

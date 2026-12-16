@@ -45,7 +45,7 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
-function setup() {
+function setup(rightInset = 0) {
   const points = [{ t: 1_700_000_000, o: 100, h: 110, l: 90, c: 100, v: 1 }];
   const layout = getTradingViewNativeChartLayout({
     candleIntervalSeconds: 60,
@@ -68,6 +68,7 @@ function setup() {
   const selections: ITradingViewNativePriceSelection[] = [];
   const options = {
     enabled: true,
+    rightInset,
     canvasRef: { current: canvas },
     scopeKey: 'BTC',
     onSelect: (selection: ITradingViewNativePriceSelection) =>
@@ -124,9 +125,9 @@ function setup() {
         }),
       );
     });
-  const event = (y = 100) => ({
+  const event = (y = 100, clientX = 120) => ({
     currentTarget: canvas,
-    clientX: 120,
+    clientX,
     clientY: y,
     pointerType: 'mouse',
     buttons: 0,
@@ -141,10 +142,10 @@ function setup() {
     overlay,
     rightClickAt,
     moveOver,
-    hoverCanvas: (y?: number) =>
+    hoverCanvas: (y?: number, x?: number) =>
       act(() =>
         hook.result.current.onPointerMove(
-          event(y) as unknown as PointerEvent<HTMLCanvasElement>,
+          event(y, x) as unknown as PointerEvent<HTMLCanvasElement>,
         ),
       ),
     selectPrice: () =>
@@ -226,6 +227,40 @@ describe('chart price selection', () => {
     act(() => hook.selections[0].onClose?.());
     hook.moveOver(hook.overlay, 130, 140);
     expect(hook.canvasMoves).toHaveLength(1);
+  });
+
+  it('keeps the price action clear of a right-hand ribbon and restores it over the plot', () => {
+    const inset = 11;
+    const hook = setup(inset);
+    const { layout } = hook.options.projectionRef.current;
+    const edge = layout.priceAxisX - inset;
+    hook.hoverCanvas(100, edge - 1);
+    expect(hook.button.style.left).toBe(`${edge - 24}px`);
+    expect(hook.button.style.display).toBe('flex');
+    hook.hoverCanvas(100, edge);
+    expect(hook.button.style.display).toBe('none');
+    hook.hoverCanvas(100, layout.priceAxisX - 1);
+    act(() => hook.result.current.updateControl());
+    expect(hook.button.style.display).toBe('none');
+    hook.hoverCanvas(100, edge - 12);
+    expect(hook.button.style.display).toBe('flex');
+    act(() => hook.button.click());
+    hook.selectPrice();
+    expect(hook.selections).toHaveLength(2);
+    expect(hook.selections[0].price).toBe(hook.selections[1].price);
+  });
+
+  it('rechecks ribbon overlap on resize without moving the pointer', () => {
+    const hook = setup(11);
+    const projection = hook.options.projectionRef.current;
+    const { layout } = projection;
+    hook.hoverCanvas(100, layout.priceAxisX - 15);
+    projection.layout = { ...layout, priceAxisX: layout.priceAxisX - 10 };
+    act(() => hook.result.current.updateControl());
+    expect(hook.button.style.display).toBe('none');
+    projection.layout = layout;
+    act(() => hook.result.current.updateControl());
+    expect(hook.button.style.display).toBe('flex');
   });
 
   it('keeps the visible control on the price axis when the layout changes', () => {
