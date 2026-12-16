@@ -1,6 +1,4 @@
-# Pod sources
-source 'https://github.com/CocoaPods/Specs.git'
-source 'https://github.com/aliyun/aliyun-specs.git'
+source 'https://cdn.cocoapods.org/'
 
 require File.join(File.dirname(`node --print "require.resolve('expo/package.json')"`), "scripts/autolinking")
 require File.join(File.dirname(`node --print "require.resolve('react-native/package.json')"`), "scripts/react_native_pods")
@@ -148,8 +146,13 @@ target 'OneKeyWallet' do
     :app_path => "#{Pod::Config.instance.installation_root}/..",
   )
 
-  # Enable modular headers for EMASCurl to fix SniConnect dependency
-  pod 'EMASCurl', :modular_headers => true unless mac_catalyst_enabled
+  unless mac_catalyst_enabled
+    # SniConnect needs modular headers and EMASCurl 1.5.5, which is missing from trunk.
+    pod 'EMASCurl',
+        :git => 'https://github.com/aliyun/alicloud-ios-sdk-emascurl.git',
+        :commit => '0eef5e787c3dafdd66c6ed427cec3793214f28d8',
+        :modular_headers => true
+  end
 
   # Manually add RNGoogleSignin pod (expo-module.config.json only includes the Expo adapter, not the TurboModule)
   # pod 'RNGoogleSignin', :path => '../../../node_modules/@react-native-google-signin/google-signin'
