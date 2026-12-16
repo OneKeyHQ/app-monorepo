@@ -1196,9 +1196,10 @@ export function TwapChartIntro({
     collapsed,
     toggleCollapsed,
   } = useIntroRuns(ESpotlightTour.swapTwapIntroDemo);
+  // Inside the panel's 1px border, so the panel is as tall as the Swap one.
   const { middleRef, cardProps } = useCollapseLayout(
     collapsed,
-    INTRO_MIN_HEIGHT,
+    INTRO_MIN_HEIGHT - 2,
   );
   const [pointedPart, setPointedPart] = useState<number | undefined>();
   const settledPart = useSettledValue(pointedPart, 90);
@@ -1307,7 +1308,7 @@ export function TwapChartIntro({
   }
 
   return (
-    <YStack flex={1} p="$7" gap="$5" {...cardProps} testID="swap-twap-intro">
+    <YStack flex={1} p="$6" gap="$5" {...cardProps} testID="swap-twap-intro">
       <IntroHeader
         lines={[
           intl.formatMessage({

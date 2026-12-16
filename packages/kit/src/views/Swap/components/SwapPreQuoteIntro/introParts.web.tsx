@@ -23,7 +23,6 @@ import {
   Stack,
   XStack,
   YStack,
-  useThemeName,
 } from '@onekeyhq/components';
 import type {
   ColorTokens,
@@ -36,7 +35,6 @@ import {
   ANIMATE_ONLY_TRANSFORM,
 } from '@onekeyhq/components/src/utils/animationConstants';
 import { useSpotlight } from '@onekeyhq/kit/src/components/Spotlight';
-import { useCardEdgeProps } from '@onekeyhq/kit/src/hooks/useCardSurface';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { ESpotlightTour } from '@onekeyhq/shared/src/spotlight';
 import appStorage from '@onekeyhq/shared/src/storage/appStorage';
@@ -52,7 +50,6 @@ import { IntroTitle } from './introStage.web';
 // compositor, which can paint its start color again for a frame as it ends,
 // a flash. A fill fades through a layer's opacity instead (FadeFill).
 const ANIMATE_COLOR = ['color'];
-const ANIMATE_EDGE = ['box-shadow'];
 
 function prefersReducedMotion() {
   if (typeof globalThis.matchMedia !== 'function') {
@@ -1012,9 +1009,9 @@ function StepNumber({ index, active }: { index: number; active: boolean }) {
 
 // The row under the demo: three cells that show the product features, or the
 // steps while the pointer is over the card. The cells stay put and their
-// content switches in place at once, with no fade. The card has a fill of its
-// own, so cells take the page color to stand out from it. Collapsed, the
-// cells keep the features' titles alone, a size up.
+// content switches in place at once, with no fade. Inside the card's frame
+// they take the light fill the form's fields have, as the stage does.
+// Collapsed, the cells keep the features' titles alone, a size up.
 
 // One of a cell's two contents. Both sit in the same grid area, so the
 // taller one sets the cell's height whichever shows.
@@ -1128,14 +1125,6 @@ function StepLead({
   );
 }
 
-// The app's card edge (useCardEdgeProps) at half strength, for the cells
-// while the card is collapsed.
-const COLLAPSED_CELL_EDGE = {
-  light:
-    '0 0 0 1px rgba(0, 0, 0, 0.03), 0 1px 3px rgba(0, 0, 0, 0.025), 0 4px 10px -4px rgba(0, 0, 0, 0.03)',
-  dark: '0 0 0 1px rgba(255, 255, 255, 0.045)',
-} as const;
-
 export function FeaturesOrSteps({
   features,
   steps,
@@ -1161,20 +1150,6 @@ export function FeaturesOrSteps({
       ? steps[settledStep]?.fields
       : undefined,
   );
-  // A faint shadow stands in for the edge, as on the app's other cards.
-  // Collapsed, the cells step back behind the demo with half of it.
-  const edgeProps = useCardEdgeProps();
-  const themeName = useThemeName();
-  const cellEdgeProps = collapsed
-    ? {
-        style: {
-          boxShadow:
-            COLLAPSED_CELL_EDGE[
-              themeName.startsWith('dark') ? 'dark' : 'light'
-            ],
-        },
-      }
-    : edgeProps;
   return (
     <XStack gap="$2">
       {features.map((feature, index) => {
@@ -1192,19 +1167,20 @@ export function FeaturesOrSteps({
             flexBasis={0}
             p="$2.5"
             borderRadius="$4"
-            {...cellEdgeProps}
-            // The step's tint, under the page color until the step is
-            // active.
-            bg="$bgSuccessSubdued"
+            // The light fill the form's fields have.
+            bg="$bgSubdued"
             pressStyle={onPress ? { bg: '$bgSuccess' } : undefined}
-            transition="fast"
-            animateOnly={ANIMATE_EDGE}
             cursor={onPress ? 'pointer' : 'default'}
             onMouseEnter={collapsed ? undefined : () => onHoverStep(index)}
             onMouseLeave={collapsed ? undefined : () => onHoverStep(undefined)}
             onPress={onPress}
           >
-            <FadeFill color="$bgApp" shown={!active} borderRadius="$4" />
+            {/* The step's tint, while the step is active. */}
+            <FadeFill
+              color="$bgSuccessSubdued"
+              shown={active}
+              borderRadius="$4"
+            />
             {/* Positioned, so the content paints over the fills. */}
             <div style={{ display: 'grid', position: 'relative' }}>
               <CellLayer

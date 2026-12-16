@@ -100,14 +100,15 @@ export const writeAt = (
       : `translate(${fmt(x)} ${fmt(y)}) scale(${fmt(scale)})`,
   );
 
-// The SVG takes plain colors. The card has a fill of its own, so the stage
-// panel takes the page color to stand out from it.
+// The SVG takes plain colors. Inside the card's frame, the stage panel takes
+// the light fill the form's fields have, and so do the marks that stand clear
+// of the drawing on it. The fill is opaque, so a still covers the stage.
 export function useStageColors() {
   const theme = useTheme();
   return useMemo(
     () => ({
       bg: String(theme.bg.get()),
-      panel: String(theme.bgApp.get()),
+      panel: String(theme.bgSubdued.get()),
       line: String(theme.neutral5.get()),
       lineStrong: String(theme.neutral8.get()),
       text: String(theme.text.get()),

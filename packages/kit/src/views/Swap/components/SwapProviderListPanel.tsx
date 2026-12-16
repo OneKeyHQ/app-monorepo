@@ -18,7 +18,6 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
-import { ANIMATE_ONLY_OPACITY } from '@onekeyhq/components/src/utils/animationConstants';
 import {
   useSwapFromTokenAmountAtom,
   useSwapManualSelectQuoteProvidersAtom,
@@ -91,14 +90,8 @@ const SWAP_PROVIDER_PANEL_COMPACT_PROPS = {
   backgroundColor: '$bgApp',
 } as const;
 
-// CSS property names: the web animation driver writes these keys into the
-// CSS transition as they are. The fill is not one of them: Chrome runs a
-// background-color transition on the compositor, which can paint its start
-// color again for a frame as it ends, a flash. The intro's fill fades through
-// a layer's opacity instead.
-const PANEL_FRAME_ANIMATE_ONLY = ['border-color', 'box-shadow'];
 // The intro sets its own height, so the frame neither holds nor caps it.
-const INTRO_FRAME_WEB_STYLE = { boxShadow: 'none', maxHeight: 'none' } as const;
+const INTRO_FRAME_WEB_STYLE = { maxHeight: 'none' } as const;
 
 // Animated wrapper for each provider item
 const AnimatedProviderItem = memo(
@@ -799,8 +792,7 @@ const SwapProviderListPanel = ({
     </AnimatePresence>
   );
 
-  // Before a quote the desktop card explains Swap on a plain fill, without the
-  // list's border and halo; the frame fades between the two.
+  // Before a quote the desktop card explains Swap, in the list's frame.
   const showIntro = !shouldShowContent && !compact;
 
   return (
@@ -809,7 +801,7 @@ const SwapProviderListPanel = ({
       maxHeight={820}
       borderRadius="$6"
       borderWidth={1}
-      borderColor={showIntro ? 'transparent' : '$borderSubdued'}
+      borderColor="$borderSubdued"
       elevationAndroid="$1"
       $platform-web={{
         ...SWAP_DESKTOP_CARD_SHADOW_WEB_STYLE,
@@ -817,31 +809,9 @@ const SwapProviderListPanel = ({
         maxHeight: 'calc(100vh - 200px)',
         ...(showIntro ? INTRO_FRAME_WEB_STYLE : undefined),
       }}
-      style={
-        compact || showIntro ? undefined : SWAP_DESKTOP_CARD_SHADOW_NATIVE_STYLE
-      }
-      transition={compact ? undefined : 'smooth'}
-      animateOnly={compact ? undefined : PANEL_FRAME_ANIMATE_ONLY}
+      style={compact ? undefined : SWAP_DESKTOP_CARD_SHADOW_NATIVE_STYLE}
       {...(compact ? SWAP_PROVIDER_PANEL_COMPACT_PROPS : undefined)}
     >
-      {compact ? null : (
-        // The intro's plain fill. It covers the border too, as the frame's
-        // own background would, and the content paints over it.
-        <Stack
-          position="absolute"
-          top={-1}
-          right={-1}
-          bottom={-1}
-          left={-1}
-          borderRadius="$6"
-          bg="$bgSubdued"
-          opacity={showIntro ? 1 : 0}
-          transition="smooth"
-          animateOnly={ANIMATE_ONLY_OPACITY}
-          pointerEvents="none"
-          aria-hidden
-        />
-      )}
       {shouldShowContent ? (
         <XStack
           px={compact ? '$3.5' : '$6'}

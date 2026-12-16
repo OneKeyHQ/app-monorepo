@@ -776,8 +776,8 @@ export function SwapFlowIntro() {
     collapsed,
     toggleCollapsed,
   } = useIntroRuns(ESpotlightTour.swapProviderIntroDemo);
-  // Inside the provider panel's 1px border, which the panel keeps before a
-  // quote, so the panel is as tall as with quotes.
+  // Inside the provider panel's 1px border, so the panel is as tall as with
+  // quotes.
   const { middleRef, cardProps } = useCollapseLayout(
     collapsed,
     INTRO_MIN_HEIGHT - 2,
@@ -809,7 +809,7 @@ export function SwapFlowIntro() {
   return (
     <YStack
       flex={1}
-      p="$7"
+      p="$6"
       gap="$5"
       {...cardProps}
       testID="swap-provider-intro"
