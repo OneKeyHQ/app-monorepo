@@ -4,6 +4,7 @@ import { useIntl } from 'react-intl';
 
 import { Button } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import type { IEarnAvailableAssetV2 } from '@onekeyhq/shared/types/earn';
 import {
   EEarnLabels,
   EStakingActionType,
@@ -73,6 +74,7 @@ export const getRewardButtonText = (
 };
 
 type IPortfolioPendingTxsContext = {
+  positionAssets?: IEarnAvailableAssetV2[];
   onRefresh?: (options?: IRefreshOptions) => Promise<void>;
 };
 
@@ -131,7 +133,7 @@ const WrappedActionButtonCmp = ({
   const intl = useIntl();
   const { activeAccount } = useActiveAccount({ num: 0 });
   const { account, indexedAccount } = activeAccount;
-  const { onRefresh } = usePortfolioPendingTxs();
+  const { onRefresh, positionAssets } = usePortfolioPendingTxs();
   const handleActionSuccess = useCallback(
     async () =>
       onRefresh?.({
@@ -203,6 +205,7 @@ const WrappedActionButtonCmp = ({
   const { filteredTxs: pendingTxs = [], isSettling } =
     useStakingPendingTxsByInfo({
       filter: pendingTxsFilter,
+      positionAssets,
       onRefresh: handleActionSuccess,
       // As every other read after a transaction (OK-63659): fired the moment
       // the transaction confirms, a refresh reads the figures from before it

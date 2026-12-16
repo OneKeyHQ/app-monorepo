@@ -99,9 +99,11 @@ export type IManagePositionFooterAction = {
   isPressOnly?: boolean;
   isSwitchWait?: boolean;
   allowStatusQuery?: boolean;
+  isCatalogOfferUnavailable?: boolean;
 };
 
 export interface IManagePositionContentProps {
+  catalogProtocol?: IStakeProtocolListItem;
   // Essential params
   networkId: string;
   symbol: string;
@@ -619,6 +621,7 @@ const SpecialManageSectionShell = ({
 };
 
 export function ManagePositionContent({
+  catalogProtocol,
   networkId,
   symbol,
   provider,
@@ -689,6 +692,7 @@ export function ManagePositionContent({
     loadFailed,
     retryOwner,
   } = useManagePage({
+    catalogProtocol: depositOnly ? catalogProtocol : undefined,
     accountId,
     networkId,
     indexedAccountId,
