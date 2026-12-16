@@ -4325,6 +4325,8 @@ export default class ServiceHyperliquid extends ServiceBase {
       const savedMode = signingModeByAddress?.[accountAddress] ?? 'agent';
       const activeMode = isExternal ? 'agent' : savedMode;
       if (accountId && activeMode !== savedMode) {
+        // The agent list may have been cached while main was active.
+        void this.fetchExtraAgentsWithCache.delete({ user: accountAddress });
         await this.persistSigningMode(
           { accountId, accountAddress, mode: activeMode },
           checkSeq,
@@ -4440,7 +4442,7 @@ export default class ServiceHyperliquid extends ServiceBase {
             await previousApproval.catch(() => undefined);
             if (!isCurrent()) return;
           }
-          if (approvalExchange || mode !== savedMode || refreshAgentOnly) {
+          if (approvalExchange || switching || refreshAgentOnly) {
             void this.fetchExtraAgentsWithCache.delete({
               user: accountAddress,
             });

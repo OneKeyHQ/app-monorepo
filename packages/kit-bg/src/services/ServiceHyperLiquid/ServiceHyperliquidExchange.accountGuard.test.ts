@@ -1251,6 +1251,10 @@ describe('ServiceHyperliquidExchange account guard', () => {
     const status = () => store.get(perpsActiveAccountStatusAtom.atom());
     const external = select(`external--60--${ADDRESS_A}`);
     mockExtraAgents.mockResolvedValueOnce([]);
+    // A passive check can see agent before the preference write settles.
+    mockPersistSettings.mockImplementationOnce(() =>
+      checker.checkPerpsAccountStatus(),
+    );
     await checker.checkPerpsAccountStatus();
     expect(status()).toMatchObject({
       canTrade: false,
