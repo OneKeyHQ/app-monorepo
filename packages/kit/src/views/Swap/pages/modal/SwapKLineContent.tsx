@@ -22,6 +22,7 @@ import {
   YStack,
   useMedia,
 } from '@onekeyhq/components';
+import { useOverlayWidthClass } from '@onekeyhq/components/src/hooks/useOverlayWidthClass';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import {
@@ -1133,20 +1134,24 @@ function SwapKLineContentBody({
   px = '$5',
   headerRight,
   separateChartDivider,
+  isWide: isWideProp,
 }: {
   state: ISwapKLineContentState;
   chartMinHeight?: number;
   headerRight?: ReactNode;
   separateChartDivider?: boolean;
+  // Lays the content out for a wide container; follows the media otherwise.
+  isWide?: boolean;
 } & ISwapKLineContentSpacingProps) {
   const intl = useIntl();
   const { gtMd } = useMedia();
+  const isWide = isWideProp ?? gtMd;
   const selectedToken = state.selectedToken;
   const tradingViewNativeSource = state.tradingViewNativeSource;
   const tradingViewNativeSourceKey = getSwapKLineTradingViewNativeSourceKey(
     tradingViewNativeSource,
   );
-  const showSeparateChartDivider = separateChartDivider && gtMd;
+  const showSeparateChartDivider = separateChartDivider && isWide;
   const showHeaderRight = Boolean(
     headerRight &&
     state.fromToken &&
@@ -1166,11 +1171,11 @@ function SwapKLineContentBody({
         walletMarketInfo={state.walletMarketInfo}
         displayPrice={state.displayPrice}
         fallbackUsdPrice={state.tokenUsdFallbackPrice}
-        headerRight={gtMd && showHeaderRight ? headerRight : undefined}
-        compact={!gtMd}
+        headerRight={isWide && showHeaderRight ? headerRight : undefined}
+        compact={!isWide}
       />
     );
-    tokenInfoContent = gtMd ? (
+    tokenInfoContent = isWide ? (
       tokenInfoRow
     ) : (
       <YStack gap={showHeaderRight ? '$4' : undefined}>
@@ -1250,7 +1255,7 @@ function SwapKLineContentBody({
       <YStack flex={1} px={px} pt={pt} pb={pb} gap={gap}>
         <SwapKLineResolvingTokenContent
           chartMinHeight={chartMinHeight}
-          compact={!gtMd}
+          compact={!isWide}
           showHeaderRight={showHeaderRight}
           showSeparateChartDivider={showSeparateChartDivider}
         />
@@ -1269,11 +1274,14 @@ function SwapKLineContentBody({
   return <>{content}</>;
 }
 
-function SwapKLineDialogContent() {
+function SwapKLineDialogContent({ largeHeight }: { largeHeight?: number }) {
   const intl = useIntl();
   const { gtMd } = useMedia();
+  const overlayWidthClass = useOverlayWidthClass();
   const state = useSwapKLineContentState();
-  const headerRight = <SwapKLineHeaderRight state={state} compact={!gtMd} />;
+  // A large dialog left open while its window narrows to a phone's width.
+  const isWide = largeHeight ? overlayWidthClass !== 'compact' : gtMd;
+  const headerRight = <SwapKLineHeaderRight state={state} compact={!isWide} />;
 
   return (
     <>
@@ -1282,14 +1290,15 @@ function SwapKLineDialogContent() {
           {intl.formatMessage({ id: ETranslations.market_chart })}
         </SizableText>
       </Dialog.Header>
-      <YStack h={460}>
+      <YStack h={largeHeight ?? 460}>
         <SwapKLineContentBody
           state={state}
-          chartMinHeight={320}
+          chartMinHeight={largeHeight ? 0 : 320}
           pt="$0"
-          pb="$0"
+          pb={largeHeight ? '$5' : '$0'}
           gap="$2.5"
           headerRight={headerRight}
+          isWide={isWide}
         />
       </YStack>
     </>
@@ -1330,15 +1339,18 @@ function SwapKLineModalContent() {
 export function SwapKLineContentWithProvider({
   storeName,
   variant = 'modal',
+  largeDialogHeight,
 }: {
   storeName: EJotaiContextStoreNames;
   variant?: 'dialog' | 'modal';
+  // The content height of the large dialog an iPad opens.
+  largeDialogHeight?: number;
 }) {
   return (
     <SwapProviderMirror storeName={storeName}>
       <ProviderJotaiContextMarketV2>
         {variant === 'dialog' ? (
-          <SwapKLineDialogContent />
+          <SwapKLineDialogContent largeHeight={largeDialogHeight} />
         ) : (
           <SwapKLineModalContent />
         )}
