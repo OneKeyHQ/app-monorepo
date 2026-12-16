@@ -510,12 +510,14 @@ export function UniversalWithdraw({
   }, [minAmount, amountValue, balance]);
   // USDai quotes read the exact shares, even when the build uses withdrawAll.
   // Keep the typed amount so a balance change can undo the full redemption.
-  const redeemAllShares =
-    remainingLessThanMinAmountWarning &&
+  const isVaultShareWithdrawal =
     amountUnit === 'shares' &&
-    areWithdrawAssetsReady &&
     !isCancelWithdrawal &&
     earnProtocol.getWithdrawShareSource() === 'vault';
+  const redeemAllShares =
+    isVaultShareWithdrawal &&
+    areWithdrawAssetsReady &&
+    remainingLessThanMinAmountWarning;
   const isWithdrawAll = isMaxSelected || redeemAllShares;
   const [isEmptyHold, setIsEmptyHold] = useState(false);
   useEffect(() => {
@@ -719,10 +721,12 @@ export function UniversalWithdraw({
       status: 'pending',
     });
   }
+  const requiresSettledShareQuote =
+    isEtherFiShareWithdrawal || isVaultShareWithdrawal;
   const isTransactionConfirmationCurrent =
     resolvedTransactionConfirmationRequestKey ===
       transactionConfirmationRequestKey &&
-    (!isEtherFiShareWithdrawal ||
+    (!requiresSettledShareQuote ||
       (quoteSettlement.key === transactionConfirmationRequestKey &&
         quoteSettlement.status === 'succeeded'));
   // Preserve the last response only to retain the selected path while loading.
@@ -731,7 +735,7 @@ export function UniversalWithdraw({
     snapshot: transactionConfirmationSnapshot,
     currentRequestKey: transactionConfirmationRequestKey,
     resolvedRequestKey:
-      isEtherFiShareWithdrawal && !isTransactionConfirmationCurrent
+      requiresSettledShareQuote && !isTransactionConfirmationCurrent
         ? undefined
         : resolvedTransactionConfirmationRequestKey,
     requiresCurrentRequest: requiresEarnWithdrawPath,
@@ -1046,6 +1050,11 @@ export function UniversalWithdraw({
       transactionInputTokenAddress,
       transactionOutputTokenAddress,
     ]),
+  );
+  // A balance refresh can switch between partial and full redemption. Keep
+  // this separate from the auto-cleared input and from post-send callbacks.
+  const vaultBalanceGuard = useCommittedEarnScopeGuard(
+    isVaultShareWithdrawal ? JSON.stringify([balance, minAmount]) : '',
   );
   const sendAttemptRef = useRef(0);
   const policyScopeGuard = useCommittedEarnScopeGuard(
@@ -1936,25 +1945,26 @@ export function UniversalWithdraw({
       }
       sendAttemptRef.current += 1;
       const sendAttempt = sendAttemptRef.current;
-      const isResultCurrent =
-        requiresConfirmedWithdrawal || workflowHandoff
-          ? () => isSendScopeCurrent() && sendAttemptRef.current === sendAttempt
-          : undefined;
+      const guardWithdrawal =
+        requiresConfirmedWithdrawal ||
+        !!workflowHandoff ||
+        isVaultShareWithdrawal;
+      const isVaultBalanceCurrent = vaultBalanceGuard.capture();
+      const isResultCurrent = guardWithdrawal
+        ? () => isSendScopeCurrent() && sendAttemptRef.current === sendAttempt
+        : undefined;
       const isSendCurrent = isResultCurrent
         ? () =>
             isPolicyCurrent() &&
             isResultCurrent() &&
+            isVaultBalanceCurrent() &&
             sendEligibilityRef.current &&
             isWithdrawalGuardAllowed()
         : undefined;
-      const isActionCurrent =
-        requiresConfirmedWithdrawal || workflowHandoff
-          ? () =>
-              isPolicyCurrent() &&
-              isScopeCurrent() &&
-              withdrawalReadyRef.current &&
-              isWithdrawalGuardAllowed()
-          : undefined;
+      const isActionCurrent = isSendCurrent
+        ? () =>
+            isSendCurrent() && isScopeCurrent() && withdrawalReadyRef.current
+        : undefined;
       setSendCurrent?.(
         isSendCurrent ?? (() => isPolicyCurrent() && isSendScopeCurrent()),
       );
@@ -2071,6 +2081,8 @@ export function UniversalWithdraw({
     [
       amountForRequest,
       requiresConfirmedWithdrawal,
+      isVaultShareWithdrawal,
+      vaultBalanceGuard,
       approvalScopeGuard,
       sendScopeGuard,
       policyScopeGuard,

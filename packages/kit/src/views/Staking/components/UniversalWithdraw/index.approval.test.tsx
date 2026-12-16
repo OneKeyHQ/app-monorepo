@@ -5155,6 +5155,71 @@ describe('UniversalWithdraw share approval continuation', () => {
       });
     });
 
+    it('invalidates USDai preparation when a balance change reverses full redemption', async () => {
+      const pending = deferred<boolean>();
+      mockConfirm.mockReturnValueOnce(pending.promise);
+      const screen = render(<UniversalWithdraw {...usdAiProps} />);
+      const button = footerButton(screen);
+      await waitFor(() => expect(button.hasAttribute('disabled')).toBe(false), {
+        timeout: 5000,
+      });
+      fireEvent.click(button);
+      await waitFor(() => expect(mockConfirm).toHaveBeenCalledTimes(1));
+      const { isActionCurrent, isSendCurrent } = mockConfirm.mock.calls[0][0];
+      expect(isActionCurrent?.()).toBe(true);
+      screen.rerender(<UniversalWithdraw {...usdAiProps} balance="2.1" />);
+      expect(isActionCurrent?.()).toBe(false);
+      expect(isSendCurrent?.()).toBe(false);
+      screen.rerender(<UniversalWithdraw {...usdAiProps} />);
+      await waitFor(() => expect(button.hasAttribute('disabled')).toBe(false), {
+        timeout: 5000,
+      });
+      expect(isActionCurrent?.()).toBe(false);
+      await act(async () => pending.resolve(true));
+      expect((screen.getByLabelText('amount') as HTMLInputElement).value).toBe(
+        '1.1',
+      );
+    });
+
+    it('keeps USDai send valid after reset but rejects a changed balance without discarding settled results', async () => {
+      const screen = render(<UniversalWithdraw {...usdAiProps} />);
+      const isSendCurrent = await handOffWithdrawal(screen);
+      const { isResultCurrent } = mockConfirm.mock.calls[0][0];
+      expect(isSendCurrent()).toBe(true);
+      screen.rerender(<UniversalWithdraw {...usdAiProps} balance="2.1" />);
+      expect(isSendCurrent()).toBe(false);
+      expect(isResultCurrent?.()).toBe(true);
+      screen.unmount();
+      expect(isResultCurrent?.()).toBe(false);
+    });
+
+    it('rejects a stale USDai quote after returning to a balance whose refresh failed', async () => {
+      const screen = render(<UniversalWithdraw {...usdAiProps} />);
+      const button = footerButton(screen);
+      await waitFor(() => expect(button.hasAttribute('disabled')).toBe(false), {
+        timeout: 5000,
+      });
+      const other = deferred<unknown>();
+      mockQuote.mockReturnValueOnce(other.promise);
+      screen.rerender(<UniversalWithdraw {...usdAiProps} balance="2.1" />);
+      await waitFor(() =>
+        expect(mockQuote).toHaveBeenLastCalledWith(
+          expect.objectContaining({ amount: '1.1' }),
+        ),
+      );
+      mockQuote.mockRejectedValue(new Error('quote failed'));
+      screen.rerender(<UniversalWithdraw {...usdAiProps} />);
+      await waitFor(() =>
+        expect(mockQuote).toHaveBeenLastCalledWith(
+          expect.objectContaining({ amount: '1.6925' }),
+        ),
+      );
+      await act(async () => other.resolve(undefined));
+      expect(button.hasAttribute('disabled')).toBe(true);
+      fireEvent.click(button);
+      expect(mockConfirm).not.toHaveBeenCalled();
+    });
+
     it('does not increase a below-minimum USDai input to a full redemption', async () => {
       const screen = render(
         <UniversalWithdraw {...usdAiProps} initialAmount="0.99" />,
