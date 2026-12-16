@@ -1,4 +1,3 @@
-import { openDB } from 'idb';
 import { isEqual } from 'lodash';
 
 import { DB_MAIN_CONTEXT_ID } from '@onekeyhq/shared/src/consts/dbConsts';
@@ -8,6 +7,7 @@ import {
   reportDesktopIndexedDbFault,
   reportDesktopIndexedDbStartupFault,
 } from '@onekeyhq/shared/src/IndexedDBPromised/desktopIndexedDbFaults';
+import { readExistingIndexedDb } from '@onekeyhq/shared/src/IndexedDBPromised/readExistingIndexedDb';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 
 import {
@@ -251,37 +251,35 @@ async function legacyHasUserData(
   ],
 ) {
   if (!(await legacyExists())) return false;
-  let missing = false;
-  const db = await openDB<IIndexedDBSchemaMap>(
+  const hasData = await readExistingIndexedDb(
+    globalThis.indexedDB,
     LEGACY_INDEXED_DB_NAME,
-    undefined,
-    {
-      upgrade(_db, _oldVersion, _newVersion, tx) {
-        // The source disappeared after enumeration. Abort creation.
-        missing = true;
-        tx.abort();
-      },
+    async (db) => {
+      const stores = relevantStores.filter((store) =>
+        db.objectStoreNames.contains(store),
+      );
+      if (!stores.length) return false;
+      const tx = db.transaction(stores);
+      const [records] = await Promise.all([
+        readRecords(
+          stores,
+          (store) => tx.objectStore(store).getAll() as Promise<IRecord[]>,
+          true,
+        ),
+        tx.done,
+      ]);
+      return hasUserRecords(records, initial);
     },
-  ).catch((error: unknown) => {
-    if (missing && error instanceof DOMException && error.name === 'AbortError')
-      return undefined;
-    throw error;
-  });
-  if (!db) return false;
-  try {
-    const stores = relevantStores.filter((store) =>
-      db.objectStoreNames.contains(store),
-    );
-    if (!stores.length) return false;
-    const tx = db.transaction(stores, 'readonly');
-    const [records] = await Promise.all([
-      readRecords(stores, (store) => tx.objectStore(store).getAll(), true),
-      tx.done,
-    ]);
-    return hasUserRecords(records, initial);
-  } finally {
-    db.close();
-  }
+  );
+  if (hasData === undefined) throw legacyMigrationSourceMissing();
+  return hasData;
+}
+
+function legacyMigrationSourceMissing() {
+  return new DOMException(
+    'The legacy wallet database is unavailable during migration.',
+    'LegacyMigrationSourceMissing',
+  );
 }
 
 function reportLegacyReadFailure(error: unknown): never {
@@ -471,13 +469,22 @@ async function migrateDesktopWalletLayout(
     }
     throwMissingWalletBucket(accountBucket);
   }
-  if (!accountKnown && (addressKnown || archiveKnown)) {
+  if (completed) {
+    requireIntactAuxiliaryBuckets(
+      addressBucket,
+      archiveBucket,
+      Boolean(addressKnown),
+      Boolean(archiveKnown),
+    );
+  }
+  // Erasure evidence permits reopening a cleared bucket, but it is not a
+  // migration stage marker. Only real downstream markers imply prior stages.
+  if (!accountKnown && (addressMarker || archiveMarker)) {
     throwMissingWalletBucket(accountBucket);
   }
-  if (!addressKnown && (completed || archiveKnown)) {
+  if (!addressKnown && archiveMarker) {
     throwMissingWalletBucket(addressBucket);
   }
-  if (completed && !archiveKnown) throwMissingWalletBucket(archiveBucket);
   if (
     completed &&
     accountMarker &&
@@ -500,10 +507,7 @@ async function migrateDesktopWalletLayout(
       if (!addressMarker) await copyEmptyBucket(addressBucket, addressStores);
       if (!archiveMarker) await copyEmptyBucket(archiveBucket, archiveStores);
     } else {
-      const error = new DOMException(
-        'The legacy wallet database is unavailable during migration.',
-        'LegacyMigrationSourceMissing',
-      );
+      const error = legacyMigrationSourceMissing();
       reportDesktopIndexedDbStartupFault(
         LEGACY_INDEXED_DB_NAME,
         'migration-copy',

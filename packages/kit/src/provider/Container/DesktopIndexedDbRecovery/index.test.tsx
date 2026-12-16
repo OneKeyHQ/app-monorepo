@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 
-import { DesktopIndexedDbRecovery } from '.';
+import { DesktopIndexedDbRecovery as PortableRecovery } from '.';
 
 import { act, fireEvent, render } from '@testing-library/react';
 
@@ -9,6 +9,7 @@ import {
   clearDesktopIndexedDbStartupFault,
   dismissDesktopIndexedDbRuntimeFault,
   getDesktopIndexedDbRecoveryFault,
+  inheritDesktopIndexedDbStartupFault,
   reportDesktopIndexedDbFault,
   reportDesktopIndexedDbStartupFault,
   setDesktopIndexedDbFaultReporter,
@@ -17,6 +18,7 @@ import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 
+import { DesktopIndexedDbRecovery } from './index.desktop';
 import { reloadDesktopProfile } from './reloadProfile';
 
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
@@ -401,3 +403,41 @@ it.each(['early unmount', 'success', 'failure', 'unmounted'] as const)(
     expect(view.getByRole('dialog')).toBeTruthy();
   },
 );
+
+it('renders nothing on the portable entry point', () => {
+  expect(render(<PortableRecovery />).container.childElementCount).toBe(0);
+});
+
+it('keeps the first startup fault attribution across callers and a local wrapper', () => {
+  const original = new DOMException('private fixture', 'NotReadableError');
+  const wrapped = new Error('private wrapper', { cause: original });
+  const report = jest.fn();
+  setDesktopIndexedDbFaultReporter(report);
+  report.mockClear();
+  const first = reportDesktopIndexedDbStartupFault(
+    'OneKeyV5-address',
+    'open',
+    original,
+  );
+  inheritDesktopIndexedDbStartupFault(wrapped, original);
+  reportDesktopIndexedDbStartupFault('OneKeyV5-account', 'read', original);
+  reportDesktopIndexedDbStartupFault('OneKeyGlobalStates', 'read', wrapped);
+  expect(report.mock.calls).toEqual([[first]]);
+  expect(getDesktopIndexedDbRecoveryFault()).toBe(first);
+
+  clearDesktopIndexedDbStartupFault();
+  reportDesktopIndexedDbStartupFault('OneKeyGlobalStates', 'read', wrapped);
+  expect(report).toHaveBeenCalledTimes(1);
+  expect(getDesktopIndexedDbRecoveryFault()).toBe(first);
+  clearDesktopIndexedDbStartupFault();
+  reportDesktopIndexedDbStartupFault(
+    'OneKeyGlobalStates',
+    'read',
+    new DOMException('new fixture', 'NotReadableError'),
+  );
+  expect(report).toHaveBeenCalledTimes(2);
+  expect(getDesktopIndexedDbRecoveryFault()).toMatchObject({
+    database: 'OneKeyGlobalStates',
+    phase: 'read',
+  });
+});

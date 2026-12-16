@@ -102,16 +102,19 @@ async function prepareDesktopStartupState() {
     );
   }
   const reconciled = Boolean(walletHasPassword && !password?.isPasswordSet);
-  if (reconciled) {
+  const allowSessionUnlock = !reconciled && !lock?.manualLocking;
+  if (!allowSessionUnlock) {
     const { default: localDb } = await import('../../dbs/local/localDb');
     await invalidateDesktopUnlockSession(() =>
       localDb.clearHyperLiquidAgentSecretSession(),
     );
+  }
+  if (reconciled) {
     storage.set(passwordKey, { ...password, isPasswordSet: true });
   }
   return {
     storage,
-    allowSessionUnlock: !reconciled && !lock?.manualLocking,
+    allowSessionUnlock,
     appLockDuration: password?.appLockDuration,
   };
 }

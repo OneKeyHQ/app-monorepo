@@ -5,6 +5,7 @@ import {
   backgroundMethod,
 } from '@onekeyhq/shared/src/background/backgroundDecorators';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
+import { classifyStorageError } from '@onekeyhq/shared/src/IndexedDBPromised/desktopIndexedDbFaults';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
 import type { IDappSourceInfo } from '@onekeyhq/shared/types';
@@ -41,12 +42,9 @@ class ServiceSignature extends ServiceBase {
     try {
       await localDb.addSignedMessage(params);
     } catch (e) {
-      const errMsg = (e as Error).message;
       defaultLogger.signatureRecord.normal.failToCreateSignedMessage({
-        params,
-        error: errMsg,
+        category: classifyStorageError(e),
       });
-      console.error(errMsg);
     }
   }
 
@@ -95,12 +93,9 @@ class ServiceSignature extends ServiceBase {
     try {
       await localDb.addSignedTransaction(params);
     } catch (e: unknown) {
-      const errMsg = (e as Error).message;
       defaultLogger.signatureRecord.normal.failToCreateSignedTransaction({
-        params,
-        error: errMsg,
+        category: classifyStorageError(e),
       });
-      console.error(errMsg);
     }
   }
 
@@ -181,12 +176,9 @@ class ServiceSignature extends ServiceBase {
     try {
       await localDb.addConnectedSite({ url, networkIds, addresses });
     } catch (e) {
-      const errMsg = (e as Error).message;
       defaultLogger.signatureRecord.normal.failToAddConnectedSite({
-        params: { url, networkIds, addresses },
-        error: errMsg,
+        category: classifyStorageError(e),
       });
-      console.error(errMsg);
     }
   }
 

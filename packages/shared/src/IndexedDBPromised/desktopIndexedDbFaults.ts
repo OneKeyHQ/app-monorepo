@@ -66,7 +66,30 @@ export function isIndexedDbUnreadableValue(error: unknown): boolean {
   );
 }
 
+const backupReceiptFailures = new WeakMap<
+  object,
+  'backup-receipt-authorization' | 'backup-receipt-fingerprint'
+>();
+
+export function createDesktopBackupReceiptError(
+  reason: 'backup-receipt-authorization' | 'backup-receipt-fingerprint',
+) {
+  const error = new DOMException(
+    'Desktop backup restore receipt does not match the wallet database',
+    'InvalidStateError',
+  );
+  backupReceiptFailures.set(error, reason);
+  return error;
+}
+
+function asErrorObject(error: unknown) {
+  return typeof error === 'object' && error !== null ? error : undefined;
+}
+
 export function classifyStorageError(error: unknown) {
+  const errorObject = asErrorObject(error);
+  const receiptFailure = errorObject && backupReceiptFailures.get(errorObject);
+  if (receiptFailure) return receiptFailure;
   const { name, message } = getErrorDetails(error);
   if (isIndexedDbMissingRecordFile(error)) return 'missing-record-file';
   if (isIndexedDbUnreadableValue(error)) return 'unreadable';
@@ -118,13 +141,18 @@ type IIndexedDbPhase =
   | 'migration-copy'
   | 'boot-success-marker'
   | 'backup-password-sync-retry'
+  | 'backup-receipt-validation'
+  | 'backup-receipt-cleanup'
   | 'backup-restore-request'
   | 'reload';
 export type IDesktopIndexedDbFault = {
   database: string;
   store: string;
   phase: IIndexedDbPhase;
-  category: ReturnType<typeof classifyStorageError> | 'blocked';
+  category:
+    | ReturnType<typeof classifyStorageError>
+    | 'backup-receipt-transaction-aborted'
+    | 'blocked';
   channel: 'mas' | 'ms-store' | 'snap' | 'flatpak' | 'appImage' | 'other';
 };
 
@@ -147,7 +175,7 @@ let reporter: ((fault: IDesktopIndexedDbFault) => void) | undefined;
 let recoveryFault: IDesktopIndexedDbFault | undefined;
 let startupFault: IDesktopIndexedDbFault | undefined;
 let startupFaultIsProvisional = false;
-const migrationStartupFaults = new WeakMap<object, IDesktopIndexedDbFault>();
+const firstStartupFaults = new WeakMap<object, IDesktopIndexedDbFault>();
 const dismissedRuntimeFaults = new Set<string>();
 const listeners = new Set<() => void>();
 
@@ -159,9 +187,24 @@ export function getDesktopIndexedDbStartupFault() {
   return startupFault;
 }
 
+export function inheritDesktopIndexedDbStartupFault(
+  wrapper: Error,
+  cause: unknown,
+) {
+  const causeObject = asErrorObject(cause);
+  const fault = causeObject && firstStartupFaults.get(causeObject);
+  if (fault) firstStartupFaults.set(wrapper, fault);
+}
+
 export function reportDesktopIndexedDbStartupFault(
   database: string,
-  phase: 'open' | 'read' | 'migration-marker' | 'migration-copy',
+  phase:
+    | 'open'
+    | 'read'
+    | 'migration-marker'
+    | 'migration-copy'
+    | 'backup-receipt-validation'
+    | 'backup-receipt-cleanup',
   error: unknown,
   store?: string,
   {
@@ -172,27 +215,32 @@ export function reportDesktopIndexedDbStartupFault(
   if (!platformEnv.isDesktop || (!terminal && resetUtils.getIsResetting())) {
     return;
   }
-  const errorObject =
-    typeof error === 'object' && error !== null ? error : undefined;
-  const migrationFault = errorObject && migrationStartupFaults.get(errorObject);
-  if (migrationFault) return migrationFault;
-  const fault = normalizeFault(database, phase, error, store);
-  if (
-    errorObject &&
-    (phase === 'migration-marker' || phase === 'migration-copy')
-  ) {
-    migrationStartupFaults.set(errorObject, fault);
+  const errorObject = asErrorObject(error);
+  const previous = errorObject && firstStartupFaults.get(errorObject);
+  const fault = previous ?? normalizeFault(database, phase, error, store);
+  if (!previous) {
+    if (errorObject) firstStartupFaults.set(errorObject, fault);
+    recordFault(fault);
   }
-  recordFault(fault);
-  if (startupFault && (!startupFaultIsProvisional || provisional)) return;
+  if (
+    startupFault &&
+    !terminal &&
+    (!startupFaultIsProvisional || provisional)
+  ) {
+    return;
+  }
+  const previousStartupFault = startupFault;
   startupFaultIsProvisional = provisional;
   startupFault =
+    (fault.phase === 'open' || fault.phase === 'read') &&
     fault.category === 'unknown' &&
-    recoveryFault?.database === database &&
+    recoveryFault?.database === fault.database &&
     recoveryFault.phase !== 'blocked'
       ? recoveryFault
       : fault;
-  listeners.forEach((listener) => listener());
+  if (startupFault !== previousStartupFault) {
+    listeners.forEach((listener) => listener());
+  }
   return startupFault;
 }
 
@@ -247,11 +295,20 @@ function normalizeFault(
   storeName?: string,
 ): IDesktopIndexedDbFault {
   const knownStores = storesByDatabase.get(databaseName);
+  let category: IDesktopIndexedDbFault['category'] =
+    phase === 'blocked' ? 'blocked' : classifyStorageError(error);
+  if (
+    (phase === 'backup-receipt-validation' ||
+      phase === 'backup-receipt-cleanup') &&
+    getErrorDetails(error).name === 'AbortError'
+  ) {
+    category = 'backup-receipt-transaction-aborted';
+  }
   return {
     database: knownStores ? databaseName : 'other',
     store: storeName && knownStores?.includes(storeName) ? storeName : 'other',
     phase,
-    category: phase === 'blocked' ? 'blocked' : classifyStorageError(error),
+    category,
     channel: getChannel(),
   };
 }

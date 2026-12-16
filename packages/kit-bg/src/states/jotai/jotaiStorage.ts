@@ -190,24 +190,31 @@ export async function getDesktopStartupLocalePreference(
       if (isUnavailable()) return undefined;
       const locks = globalThis.navigator?.locks;
       if (!locks) return readLocale();
-      return locks.request(
-        APP_RESET_CONTROL_NAME,
-        { mode: 'shared', ifAvailable: true },
-        async (lock) => {
-          if (!lock || isUnavailable()) return undefined;
-          if (!signal) return readLocale();
-          // Release the shared lock at the locale deadline. A read already
-          // issued to IndexedDB may settle later, without writing any values.
-          const aborted = Promise.withResolvers<undefined>();
-          const onAbort = () => aborted.resolve(undefined);
-          signal.addEventListener('abort', onAbort, { once: true });
-          try {
-            return await Promise.race([readLocale(), aborted.promise]);
-          } finally {
-            signal.removeEventListener('abort', onAbort);
-          }
-        },
-      );
+      return locks
+        .request(
+          APP_RESET_CONTROL_NAME,
+          signal
+            ? { mode: 'shared', signal }
+            : { mode: 'shared', ifAvailable: true },
+          async (lock) => {
+            if (!lock || isUnavailable()) return undefined;
+            if (!signal) return readLocale();
+            // Release the shared lock at the locale deadline. A read already
+            // issued to IndexedDB may settle later, without writing any values.
+            const aborted = Promise.withResolvers<undefined>();
+            const onAbort = () => aborted.resolve(undefined);
+            signal.addEventListener('abort', onAbort, { once: true });
+            try {
+              return await Promise.race([readLocale(), aborted.promise]);
+            } finally {
+              signal.removeEventListener('abort', onAbort);
+            }
+          },
+        )
+        .catch((error: unknown) => {
+          if (signal?.aborted && error === signal.reason) return undefined;
+          throw error;
+        });
     },
     onBlocked: () => undefined,
   });

@@ -49,6 +49,7 @@ class LegacyIndexedDb {
           upgrade: (db, oldVersion, newVersion, transaction) => {
             if (requireExisting && oldVersion === 0) {
               sourceMissing = true;
+              void transaction.done.catch(() => undefined);
               transaction.abort();
               db.close();
               return;

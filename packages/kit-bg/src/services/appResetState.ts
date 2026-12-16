@@ -6,8 +6,17 @@ import {
   observeDesktopIndexedDbRequests,
   reportDesktopIndexedDbFault,
 } from '@onekeyhq/shared/src/IndexedDBPromised/desktopIndexedDbFaults';
-import { readExistingIndexedDb } from '@onekeyhq/shared/src/IndexedDBPromised/readExistingIndexedDb';
+import {
+  readExistingIndexedDb,
+  readPersistedAppResetState,
+} from '@onekeyhq/shared/src/IndexedDBPromised/readExistingIndexedDb';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import {
+  APP_RESET_CONTROL_NAME,
+  APP_RESET_PENDING_KEY as KEY,
+  APP_RESET_CONTROL_STORE as STORE,
+  WALLET_CONNECT_RESET_GENERATION_KEY,
+} from '@onekeyhq/shared/src/utils/resetUtils';
 
 import {
   DESKTOP_LEGACY_MIGRATION_STORE,
@@ -22,12 +31,9 @@ import {
   listenForAppReset as listenForBrowserAppReset,
 } from './appResetBrowserEffects';
 
-export const APP_RESET_CONTROL_NAME = 'onekey-app-reset-control';
-const STORE = 'control';
-const KEY = 'pending';
+export { APP_RESET_CONTROL_NAME };
 const DESKTOP_BACKUP_RESTORE_KEY = 'desktop-backup-restore';
 const DESKTOP_WALLET_LAYOUT_KEY = 'desktop-wallet-buckets-ready-v1';
-const WALLET_CONNECT_RESET_GENERATION_KEY = 'wallet-connect-reset-generation';
 const WALLET_MIGRATION_BLOCK_KEY = 'wallet-migration-block';
 const CANCELLED_WALLET_ERASURE_KEY = 'desktop-wallet-erasure-cancelled';
 const PRIVACY_CLEANUP_KEY = 'privacy-chain-cleanup';
@@ -554,25 +560,7 @@ export async function completeDesktopWalletLayout(): Promise<void> {
   });
 }
 
-export async function readWalletConnectResetState(): Promise<{
-  pending: boolean;
-  generation: string | undefined;
-}> {
-  if (!globalThis.indexedDB) return { pending: false, generation: undefined };
-  return withResetControl(async (db) => {
-    const tx = db.transaction(STORE);
-    void tx.done.catch(() => undefined);
-    const [pending, generation] = await Promise.all([
-      tx.store.get(KEY),
-      tx.store.get(WALLET_CONNECT_RESET_GENERATION_KEY),
-    ]);
-    await tx.done;
-    return {
-      pending: Boolean(pending),
-      generation: typeof generation === 'string' ? generation : undefined,
-    };
-  });
-}
+export const readWalletConnectResetState = readPersistedAppResetState;
 
 export async function isWalletMigrationBlockedByReset(): Promise<boolean> {
   return Boolean(await readResetControlValue(WALLET_MIGRATION_BLOCK_KEY));

@@ -5,6 +5,7 @@ import {
 } from '@onekeyhq/shared/src/consts/dbConsts';
 import type { IndexedDBPromised } from '@onekeyhq/shared/src/IndexedDBPromised';
 import {
+  createDesktopBackupReceiptError,
   reportDesktopIndexedDbFault,
   reportDesktopIndexedDbStartupFault,
 } from '@onekeyhq/shared/src/IndexedDBPromised/desktopIndexedDbFaults';
@@ -25,10 +26,12 @@ import {
   desktopPrimaryWalletStores,
 } from '../consts';
 import { ELocalDBStoreNames } from '../localDBStoreNames';
+import { EIndexedDBBucketNames } from '../types';
 
 import type {
   IDBContext,
   IDesktopLegacyMigrationMarker,
+  IIndexedBucketsMap,
   IIndexedDBSchemaMap,
 } from '../types';
 import type { IDBPTransaction, StoreNames } from 'idb';
@@ -96,6 +99,84 @@ export function lockDesktopBackupRestoreSession() {
   });
 }
 
+const archiveCounters = {
+  [ELocalDBStoreNames.SignedMessage]: 'nextSignatureMessageId',
+  [ELocalDBStoreNames.SignedTransaction]: 'nextSignatureTransactionId',
+  [ELocalDBStoreNames.ConnectedSite]: 'nextConnectedSiteId',
+} as const;
+
+type IArchiveStore = keyof typeof archiveCounters;
+
+function nextArchiveId(keys: string[]) {
+  let latest = 0;
+  for (const key of keys) {
+    const id = Number(key);
+    if (Number.isSafeInteger(id) && String(id) === key) {
+      latest = Math.max(latest, id);
+    }
+  }
+  return latest + 1;
+}
+
+function requireAvailableArchiveId(nextId: number) {
+  // Archive writes increment the counter after adding the record.
+  if (nextId >= Number.MAX_SAFE_INTEGER) {
+    throw new DOMException(
+      'Archive identifiers exhausted',
+      'InvalidStateError',
+    );
+  }
+  return nextId;
+}
+
+export async function prepareDesktopBackupRestoreAuxiliary(
+  buckets: IIndexedBucketsMap,
+) {
+  const archive = buckets[EIndexedDBBucketNames.archive];
+  const address = buckets[EIndexedDBBucketNames.address];
+  const stores = Object.keys(archiveCounters) as IArchiveStore[];
+  const readTx = await archive.transactionAsync(stores, 'readonly');
+  const [nextIds] = await Promise.all([
+    Promise.all(
+      stores.map(async (store) =>
+        requireAvailableArchiveId(
+          nextArchiveId(await readTx.objectStore(store).getAllKeys()),
+        ),
+      ),
+    ),
+    readTx.done,
+  ]);
+
+  // Address rows refer to the old account IDs. The restored accounts will
+  // rebuild them on demand. Leave bucket progress markers and archives intact.
+  const addressTx = await address.transactionAsync(
+    [ELocalDBStoreNames.Address],
+    'readwrite',
+    { durability: 'strict' },
+  );
+  await Promise.all([
+    Promise.resolve().then(() =>
+      addressTx.objectStore(ELocalDBStoreNames.Address).clear(),
+    ),
+    addressTx.done,
+  ]);
+
+  return (context: IDBContext, previous: IDBContext | undefined) => {
+    const calibrated = { ...context };
+    stores.forEach((store, index) => {
+      const counter = archiveCounters[store];
+      const retained = [context[counter], previous?.[counter]].filter(
+        (id): id is number =>
+          typeof id === 'number' && Number.isSafeInteger(id),
+      );
+      calibrated[counter] = requireAvailableArchiveId(
+        Math.max(nextIds[index], ...retained),
+      );
+    });
+    return calibrated;
+  };
+}
+
 async function fingerprintPrimary<Stores extends IRestoreStore[]>(
   tx: IAccountTx<'readonly' | 'readwrite', Stores>,
 ) {
@@ -147,13 +228,12 @@ async function verifyReceipt(
     !receipt ||
     typeof id !== 'string' ||
     !id ||
-    receipt.id !== id ||
-    receipt.fingerprint !== (await fingerprintPrimary(tx))
+    receipt.id !== id
   ) {
-    throw new DOMException(
-      'Desktop backup restore receipt does not match the wallet database',
-      'InvalidStateError',
-    );
+    throw createDesktopBackupReceiptError('backup-receipt-authorization');
+  }
+  if (receipt.fingerprint !== (await fingerprintPrimary(tx))) {
+    throw createDesktopBackupReceiptError('backup-receipt-fingerprint');
   }
   return context;
 }
@@ -161,48 +241,95 @@ async function verifyReceipt(
 // Recovery and regular desktop initialization run under the app reset lock.
 export async function resumeDesktopBackupRestore(
   bucket: IAccountBucket,
-  sessionAlreadyLocked = false,
+  {
+    sessionAlreadyLocked = false,
+    onReceiptFound,
+    onPasswordSyncFailure,
+  }: {
+    sessionAlreadyLocked?: boolean;
+    onReceiptFound?: () => void;
+    onPasswordSyncFailure?: (passwordProtected: boolean) => void;
+  } = {},
 ): Promise<boolean> {
-  const context = await bucket.get(
-    ELocalDBStoreNames.Context,
-    DB_MAIN_CONTEXT_ID,
-  );
-  if (!context || !Object.hasOwn(context, 'desktopBackupRestoreReceipt'))
-    return false;
-
-  const id = await readDesktopBackupRestoreId();
-  const readTx = await bucket.transactionAsync(
-    desktopPrimaryWalletStores,
-    'readonly',
-  );
-  const [restored] = await Promise.all([
-    verifyReceipt(readTx, id),
-    readTx.done,
-  ]);
-  const isPasswordSet = getDesktopWalletHasPassword(restored.verifyString);
+  let id: unknown;
+  let isPasswordSet: boolean;
+  try {
+    const context = await bucket.get(
+      ELocalDBStoreNames.Context,
+      DB_MAIN_CONTEXT_ID,
+    );
+    if (!context || !Object.hasOwn(context, 'desktopBackupRestoreReceipt')) {
+      return false;
+    }
+    onReceiptFound?.();
+    id = await readDesktopBackupRestoreId();
+    const tx = await bucket.transactionAsync(
+      desktopPrimaryWalletStores,
+      'readonly',
+    );
+    const [restored] = await Promise.all([verifyReceipt(tx, id), tx.done]);
+    isPasswordSet = getDesktopWalletHasPassword(restored.verifyString);
+  } catch (error) {
+    reportDesktopIndexedDbStartupFault(
+      bucket.name,
+      'backup-receipt-validation',
+      error,
+      ELocalDBStoreNames.Context,
+    );
+    throw error;
+  }
   if (!sessionAlreadyLocked) await lockDesktopBackupRestoreSession();
   try {
     await syncDesktopRestoredPasswordState(isPasswordSet);
-  } catch (error) {
+  } catch (firstError) {
     reportDesktopIndexedDbFault(
       'OneKeyGlobalStates',
       'backup-password-sync-retry',
-      error,
+      firstError,
     );
-    await syncDesktopRestoredPasswordState(isPasswordSet);
+    try {
+      await syncDesktopRestoredPasswordState(isPasswordSet);
+    } catch (error) {
+      onPasswordSyncFailure?.(isPasswordSet);
+      throw error;
+    }
   }
-  await clearWalletMigrationBlock();
 
-  const tx = await bucket.transactionAsync(
-    desktopPrimaryWalletStores,
-    'readwrite',
-    { durability: 'strict' },
-  );
-  void tx.done.catch(() => undefined);
-  const current = await verifyReceipt(tx, id);
-  await tx
-    .objectStore(ELocalDBStoreNames.Context)
-    .put(withoutDesktopBackupRestoreReceipt(current));
-  await tx.done;
+  try {
+    try {
+      await clearWalletMigrationBlock();
+    } catch {
+      await clearWalletMigrationBlock();
+    }
+    const tx = await bucket.transactionAsync(
+      desktopPrimaryWalletStores,
+      'readwrite',
+      { durability: 'strict' },
+    );
+    void tx.done.catch(() => undefined);
+    try {
+      const current = await verifyReceipt(tx, id);
+      await tx
+        .objectStore(ELocalDBStoreNames.Context)
+        .put(withoutDesktopBackupRestoreReceipt(current));
+      await tx.done;
+    } catch (error) {
+      try {
+        tx.abort();
+      } catch {
+        // The transaction may already be inactive.
+      }
+      await tx.done.catch(() => undefined);
+      throw error;
+    }
+  } catch (error) {
+    reportDesktopIndexedDbStartupFault(
+      bucket.name,
+      'backup-receipt-cleanup',
+      error,
+      ELocalDBStoreNames.Context,
+    );
+    throw error;
+  }
   return true;
 }

@@ -1287,7 +1287,7 @@ class ServiceApp extends ServiceBase {
         this.backgroundApi.serviceCloudBackupV2.beginLocalRecoveryReset();
       });
       const browserResetState =
-        platformEnv.isWeb && !platformEnv.isDesktop && !platformEnv.isJest
+        platformEnv.isDesktop || (platformEnv.isWeb && !platformEnv.isJest)
           ? await readWalletConnectResetState()
           : undefined;
       if (browserResetState) {
@@ -1296,7 +1296,10 @@ class ServiceApp extends ServiceBase {
           generation: browserResetState.generation,
         });
       }
-      let marker = browserResetState ? undefined : await readAppResetMarker();
+      let marker =
+        platformEnv.isDesktop || !browserResetState
+          ? await readAppResetMarker()
+          : undefined;
       if (
         platformEnv.isDesktop &&
         marker?.desktopIndexedDBCleanup &&
@@ -1321,7 +1324,11 @@ class ServiceApp extends ServiceBase {
           return true;
         }
       }
-      if (browserResetState?.pending ?? marker?.operationId) {
+      if (
+        platformEnv.isDesktop
+          ? marker?.operationId
+          : (browserResetState?.pending ?? marker?.operationId)
+      ) {
         resetUtils.startResetting();
         pendingDecision = true;
         this.waitingForDesktopResetDecision = platformEnv.isDesktop === true;

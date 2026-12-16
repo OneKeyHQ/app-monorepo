@@ -197,6 +197,27 @@ describe('ServiceBootstrap Desktop app session restore', () => {
     },
   );
 
+  it('rejects boot before restoring either session when startup invalidation fails', async () => {
+    const getAppSessionUnlocked = jest.fn(async () => true);
+    const restoreSession = jest.spyOn(
+      localDb,
+      'restoreHyperLiquidAgentSecretSession',
+    );
+    Object.defineProperty(globalThis, 'desktopApiProxy', {
+      configurable: true,
+      value: { security: { getAppSessionUnlocked } },
+    });
+    const error = new DOMException(
+      'fixture session invalidation',
+      'InvalidStateError',
+    );
+    jest.mocked(getDesktopStartupPasswordState).mockRejectedValueOnce(error);
+    await expect(buildService().initCritical()).rejects.toBe(error);
+    expect(getAppSessionUnlocked).not.toHaveBeenCalled();
+    expect(restoreSession).not.toHaveBeenCalled();
+    expect(jotaiDefaultStore.get(passwordAtom.atom()).unLock).toBe(false);
+  });
+
   it('keeps Never unlocked after renderer reload without an HLE session', async () => {
     const getAppSessionUnlocked = jest.fn(async () => true);
     Object.defineProperty(globalThis, 'desktopApiProxy', {

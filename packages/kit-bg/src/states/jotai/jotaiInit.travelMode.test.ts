@@ -522,6 +522,95 @@ describe('Desktop standard Jotai startup', () => {
       },
     }));
 
+  it.each(['released', 'queued abort', 'read abort', 'reset'] as const)(
+    'honors the locale deadline across the desktop startup lock (%s)',
+    async (scenario) =>
+      desktopStartup({
+        test: async ({ storage }) => {
+          const { storageHub } =
+            await import('@onekeyhq/shared/src/storage/appStorage');
+          const { APP_RESET_CONTROL_NAME, writeAppResetMarker } =
+            await import('../../services/appResetState');
+          const factory = new IDBFactory();
+          const factoryDescriptor = Object.getOwnPropertyDescriptor(
+            globalThis,
+            'indexedDB',
+          );
+          Object.defineProperty(globalThis, 'indexedDB', {
+            configurable: true,
+            value: factory,
+          });
+          const locks = globalThis.navigator.locks;
+          const release = Promise.withResolvers<void>();
+          const held = Promise.withResolvers<void>();
+          const readStarted = Promise.withResolvers<void>();
+          const readValue = Promise.withResolvers<string>();
+          storageHub.readExistingGlobalStatesItem = jest.fn(() => {
+            readStarted.resolve();
+            return readValue.promise;
+          });
+          const controller = new AbortController();
+          const exclusive = locks.request(APP_RESET_CONTROL_NAME, () => {
+            held.resolve();
+            return release.promise;
+          });
+          try {
+            await held.promise;
+            const result = storage.getDesktopStartupLocalePreference(
+              controller.signal,
+            );
+            // Queue a shared request while the startup lock is held.
+            const settled = jest.fn();
+            void result.then(settled);
+            let queued = false;
+            for (
+              let attempt = 0;
+              attempt < 100 && !settled.mock.calls.length;
+              attempt += 1
+            ) {
+              queued =
+                (await locks.query()).pending?.some(
+                  ({ name }) => name === APP_RESET_CONTROL_NAME,
+                ) ?? false;
+              if (queued) break;
+              await new Promise<void>((resolve) => setImmediate(resolve));
+            }
+            expect(queued).toBe(true);
+            if (scenario === 'queued abort') controller.abort();
+            if (scenario === 'reset')
+              await writeAppResetMarker({
+                operationId: 'fixture-locale',
+                preserveBackupRecovery: false,
+              });
+            release.resolve();
+            if (scenario === 'read abort') {
+              await readStarted.promise;
+              controller.abort();
+            } else if (scenario === 'released') {
+              readValue.resolve('{"locale":"fr-FR"}');
+            }
+            await expect(result).resolves.toBe(
+              scenario === 'released' ? 'fr-FR' : undefined,
+            );
+            await locks.request(APP_RESET_CONTROL_NAME, () => undefined);
+            if (scenario === 'queued abort' || scenario === 'reset') {
+              expect(
+                storageHub.readExistingGlobalStatesItem,
+              ).not.toHaveBeenCalled();
+            }
+          } finally {
+            release.resolve();
+            controller.abort();
+            readValue.resolve('{"locale":"fr-FR"}');
+            await exclusive;
+            if (factoryDescriptor)
+              Object.defineProperty(globalThis, 'indexedDB', factoryDescriptor);
+            else Reflect.deleteProperty(globalThis, 'indexedDB');
+          }
+        },
+      }),
+  );
+
   it.each([
     [
       'NotReadableError',
@@ -584,6 +673,63 @@ describe('Desktop standard Jotai startup', () => {
             expect(
               storageHub.appStorage.patchObjectItem,
             ).not.toHaveBeenCalled();
+          }
+        },
+      }),
+  );
+
+  it.each(['none', 'main', 'wallet'] as const)(
+    'invalidates both saved sessions once for a consistent manual lock (%s)',
+    async (failure) =>
+      desktopStartup({
+        entries: [
+          [
+            password,
+            {
+              isPasswordSet: true,
+              appLockDuration: Number(ELockDuration.Never),
+            },
+          ],
+          [manualLock, { manualLocking: true }],
+        ],
+        test: async ({ init, storage }) => {
+          const error = new DOMException(
+            'fixture invalidation failed',
+            'InvalidStateError',
+          );
+          if (failure === 'main')
+            mockLockMainSession.mockRejectedValueOnce(error);
+          if (failure === 'wallet')
+            mockClearWalletSession.mockRejectedValueOnce(error);
+          const startup = init.getDesktopStartupPasswordState();
+          const jotai = init.jotaiInit();
+          try {
+            if (failure === 'none') {
+              await expect(startup).resolves.toMatchObject({
+                allowSessionUnlock: false,
+              });
+              await jotai;
+            } else {
+              await Promise.all([
+                expect(startup).rejects.toBe(error),
+                expect(jotai).rejects.toBe(error),
+              ]);
+              expect(storage.globalJotaiStorageReadyHandler.isReady).toBe(
+                false,
+              );
+            }
+            expect(mockLockMainSession).toHaveBeenCalledTimes(1);
+            expect(mockClearWalletSession).toHaveBeenCalledTimes(1);
+            if (failure !== 'none') {
+              const atoms = await init.jotaiInit();
+              await expect(atoms.passwordAtom.get()).resolves.toMatchObject({
+                unLock: false,
+              });
+              expect(mockLockMainSession).toHaveBeenCalledTimes(2);
+              expect(mockClearWalletSession).toHaveBeenCalledTimes(2);
+            }
+          } finally {
+            await Promise.allSettled([startup, jotai]);
           }
         },
       }),

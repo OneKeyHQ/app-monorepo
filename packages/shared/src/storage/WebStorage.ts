@@ -6,7 +6,10 @@ import errorUtils from '../errors/utils/errorUtils';
 import { EAppEventBusNames, appEventBus } from '../eventBus/appEventBus';
 import { IndexedDBPromised } from '../IndexedDBPromised';
 import { reportDesktopIndexedDbFault } from '../IndexedDBPromised/desktopIndexedDbFaults';
-import { readExistingIndexedDb } from '../IndexedDBPromised/readExistingIndexedDb';
+import {
+  readExistingIndexedDb,
+  readPersistedAppResetState,
+} from '../IndexedDBPromised/readExistingIndexedDb';
 import platformEnv from '../platformEnv';
 import storageChecker from '../storageChecker/storageChecker';
 import resetUtils from '../utils/resetUtils';
@@ -87,24 +90,43 @@ async function migrateFromLegacyStorage({
   if (legacyStorageDbExists === false) {
     return;
   }
-  const legacyStorage = await createLegacyStorage();
-  const keys = await legacyStorage.getAllKeys(undefined);
-  const matchingKeys = keys.filter((key) => key.startsWith(legacyKeyPrefix));
+  const isSimpleDb = legacyKeyPrefix === EWebStorageKeyPrefix.SimpleDB;
   const isCredential = (key: string) =>
-    legacyKeyPrefix === EWebStorageKeyPrefix.SimpleDB &&
+    isSimpleDb &&
     resetUtils.simpleDbCredentialEntities.includes(
       key.slice(legacyKeyPrefix.length),
     );
+  const getSource = async () => {
+    const legacyStorage = await createLegacyStorage();
+    const keys = await legacyStorage.getAllKeys(undefined);
+    return {
+      legacyStorage,
+      matchingKeys: keys.filter((key) => key.startsWith(legacyKeyPrefix)),
+    };
+  };
 
   if (platformEnv.isDesktop) {
-    const copy = async () => {
+    const copy = async (canCommit?: () => Promise<boolean>) => {
+      const { legacyStorage, matchingKeys } = await getSource();
+      if (!canCommit && matchingKeys.some(isCredential)) {
+        throw new OneKeyLocalError(
+          'Unable to lock desktop credential migration',
+        );
+      }
       // Read the entire source before opening the destination transaction.
       const entries: [string, string][] = [];
       for (const key of matchingKeys) {
         const value = await legacyStorage.getItem(key, undefined);
         if (value) entries.push([key, value]);
       }
+      // Reset must drain this shared lease before clearing either database.
+      // Recheck the generation outside the destination IDB transaction.
       if (entries.length === 0) return;
+      if (canCommit && !(await canCommit())) {
+        throw new OneKeyLocalError(
+          'SimpleDB reset state changed during migration',
+        );
+      }
       const tx = await indexed.transactionAsync([tableName], 'readwrite');
       const store = tx.objectStore(tableName);
       const done = tx.done;
@@ -126,14 +148,20 @@ async function migrateFromLegacyStorage({
         throw error;
       }
     };
-    if (matchingKeys.some(isCredential)) {
-      await resetUtils.runSimpleDbCredentialWrite(copy, () => undefined);
+    if (isSimpleDb && resetUtils.getIsResetting()) return;
+    if (isSimpleDb && resetUtils.hasSimpleDbCredentialLock()) {
+      await resetUtils.runSimpleDbCredentialWrite(
+        copy,
+        undefined,
+        readPersistedAppResetState,
+      );
     } else {
       await copy();
     }
     return;
   }
 
+  const { legacyStorage, matchingKeys } = await getSource();
   for (const key of matchingKeys) {
     const copy = async () => {
       const value = await legacyStorage.getItem(key, undefined);

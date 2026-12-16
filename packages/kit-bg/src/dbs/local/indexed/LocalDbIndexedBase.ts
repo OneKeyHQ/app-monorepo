@@ -20,6 +20,7 @@ import type {
 import { IndexedDBPromised } from '@onekeyhq/shared/src/IndexedDBPromised';
 import {
   classifyStorageError,
+  inheritDesktopIndexedDbStartupFault,
   reportDesktopIndexedDbStartupFault,
 } from '@onekeyhq/shared/src/IndexedDBPromised/desktopIndexedDbFaults';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -232,21 +233,15 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
     ) {
       throw new OneKeyLocalError('Desktop backup recovery is unavailable');
     }
-    if (
-      !this.getWalletBucketSchema().migrationStore ||
-      !(await readDesktopWalletLayoutCompleted())
-    ) {
-      return this.openWalletBuckets(
-        [EIndexedDBBucketNames.account, EIndexedDBBucketNames.backupAccount],
-        false,
-      );
-    }
+    const validateLayout =
+      this.getWalletBucketSchema().migrationStore &&
+      (await readDesktopWalletLayoutCompleted());
     const buckets = await this.openWalletBuckets(
       Object.values(EIndexedDBBucketNames),
       false,
     );
     try {
-      await validateDesktopBackupRestoreLayout(buckets);
+      if (validateLayout) await validateDesktopBackupRestoreLayout(buckets);
       return buckets;
     } catch (error) {
       Object.values(buckets).forEach((bucket) => bucket.close());
@@ -341,7 +336,12 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
             `[LocalDbIndexed] open failed: ${rawMessage}`,
           );
           void localDbOpenErrorAtom.set({ errorMessage: rawMessage });
-          throw new LocalDbOpenError({ message: rawMessage, cause: error });
+          const openError = new LocalDbOpenError({
+            message: rawMessage,
+            cause: error,
+          });
+          inheritDesktopIndexedDbStartupFault(openError, error);
+          throw openError;
         }
 
         if (openingFailed) {

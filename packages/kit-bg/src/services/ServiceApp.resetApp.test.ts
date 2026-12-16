@@ -2802,6 +2802,61 @@ describe('ServiceApp privacy database reset ordering', () => {
     },
   );
 
+  it('drains another renderer before clearing source and destination SimpleDB credentials', async () => {
+    jest.replaceProperty(platformEnv, 'isDesktop', true);
+    const acquired = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const lockManager = globalThis.navigator.locks;
+    const writer = lockManager.request(
+      'onekey-simple-db-credentials',
+      { mode: 'shared' },
+      () => {
+        acquired.resolve();
+        return release.promise;
+      },
+    );
+    const failures = new Map<string, unknown>();
+    let cleanup: Promise<void> | undefined;
+    const clear = jest
+      .spyOn(IndexedDBPromised, 'clearDatabaseForReset')
+      .mockResolvedValue(undefined);
+    try {
+      await acquired.promise;
+      const service = new ServiceApp({ backgroundApi: {} }) as unknown as {
+        clearSimpleDbCredentials: (
+          log: () => void,
+          failedStages: Map<string, unknown>,
+          deadline: number,
+        ) => Promise<void>;
+      };
+      cleanup = service.clearSimpleDbCredentials(
+        () => {},
+        failures,
+        Date.now() + 5000,
+      );
+      const waiting = await lockManager.query();
+      expect(waiting.pending).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            name: 'onekey-simple-db-credentials',
+            mode: 'exclusive',
+          }),
+        ]),
+      );
+      expect(clear).not.toHaveBeenCalled();
+      release.resolve();
+      await Promise.all([writer, cleanup]);
+      expect(failures.size).toBe(0);
+      expect(clear.mock.calls.map(([, name]) => name)).toEqual([
+        'OneKeySimpleDB',
+        'OneKeyStorage',
+      ]);
+    } finally {
+      release.resolve();
+      await Promise.allSettled([writer, cleanup]);
+    }
+  });
+
   it.each(['OneKeySimpleDB', 'OneKeyStorage'])(
     'clears only credential records from %s in the required SimpleDB stage',
     async (name) => {

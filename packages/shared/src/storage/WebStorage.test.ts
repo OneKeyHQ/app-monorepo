@@ -5,9 +5,15 @@ import { deleteDB, openDB } from 'idb';
 import { OneKeyLocalError, SystemDiskFullError } from '../errors';
 import { EAppEventBusNames, appEventBus } from '../eventBus/appEventBus';
 import { IndexedDBPromised } from '../IndexedDBPromised';
+import { readPersistedAppResetState } from '../IndexedDBPromised/readExistingIndexedDb';
 import platformEnv from '../platformEnv';
 import storageChecker from '../storageChecker/storageChecker';
-import resetUtils from '../utils/resetUtils';
+import resetUtils, {
+  APP_RESET_CONTROL_NAME,
+  APP_RESET_CONTROL_STORE,
+  APP_RESET_PENDING_KEY,
+  WALLET_CONNECT_RESET_GENERATION_KEY,
+} from '../utils/resetUtils';
 
 import WebStorage, { EWebStorageKeyPrefix } from './WebStorage';
 import WebStorageLegacy from './WebStorageLegacy';
@@ -433,3 +439,217 @@ describe('WebStorage startup preference reads', () => {
     }
   });
 });
+
+it.each([
+  'during read',
+  'completed generation',
+  'pending reset',
+  'no locks',
+  'non-credential without locks',
+  'target abort',
+] as const)(
+  'fences a desktop credential migration across renderer modules (%s)',
+  async (scenario) => {
+    const table = 'keyvaluepairs';
+    const key =
+      scenario === 'non-credential without locks'
+        ? 'simple_db_v5:appStatus'
+        : 'simple_db_v5:lightning';
+    const readStarted = Promise.withResolvers<void>();
+    const resumeRead = Promise.withResolvers<void>();
+    const source = await openDB('OneKeyStorage', 1, {
+      upgrade(db) {
+        db.createObjectStore(table);
+      },
+    });
+    const target = await openDB('OneKeySimpleDB', 1, {
+      upgrade(db) {
+        db.createObjectStore(table);
+      },
+    });
+    const control = await openDB(APP_RESET_CONTROL_NAME, 1, {
+      upgrade(db) {
+        db.createObjectStore(APP_RESET_CONTROL_STORE);
+      },
+    });
+    const locks = globalThis.navigator.locks;
+    const navigatorLocks = Object.getOwnPropertyDescriptor(
+      globalThis.navigator,
+      'locks',
+    );
+    jest.replaceProperty(platformEnv, 'isDesktop', true);
+    if (
+      scenario === 'no locks' ||
+      scenario === 'non-credential without locks'
+    ) {
+      Object.defineProperty(globalThis.navigator, 'locks', {
+        configurable: true,
+        value: undefined,
+      });
+    }
+    try {
+      await source.put(table, 'fixture credential', key);
+      jest
+        .spyOn(WebStorageLegacy.prototype, 'getAllKeys')
+        .mockImplementation(
+          async () => (await source.getAllKeys(table)) as string[],
+        );
+      const read = jest
+        .spyOn(WebStorageLegacy.prototype, 'getItem')
+        .mockImplementation(async () => {
+          const captured = (await source.get(table, key)) as string;
+          readStarted.resolve();
+          await resumeRead.promise;
+          return captured;
+        });
+      const transactionAsync = jest.fn(async () =>
+        target.transaction([table], 'readwrite'),
+      );
+      (IndexedDBPromised as unknown as jest.Mock).mockImplementation(() => ({
+        open: jest.fn().mockResolvedValue(undefined),
+        close: jest.fn(),
+        getAllKeys: () => target.getAllKeys(table),
+        transactionAsync,
+      }));
+      const storage = new WebStorage({
+        dbName: 'OneKeySimpleDB',
+        bucketName: 'simple-db_onekey-bucket',
+        tableName: table,
+        legacyKeyPrefix: EWebStorageKeyPrefix.SimpleDB,
+      });
+      if (scenario === 'pending reset') {
+        await control.put(
+          APP_RESET_CONTROL_STORE,
+          { operationId: 'new' },
+          APP_RESET_PENDING_KEY,
+        );
+      }
+      if (scenario === 'completed generation') {
+        resetUtils.setCredentialResetState({
+          read: readPersistedAppResetState,
+          generation: 'old',
+        });
+        await control.put(
+          APP_RESET_CONTROL_STORE,
+          'new',
+          WALLET_CONNECT_RESET_GENERATION_KEY,
+        );
+      }
+      if (scenario === 'target abort') {
+        const abortWrite = jest.spyOn(IDBObjectStore.prototype, 'add');
+        const originalAdd = abortWrite.getMockImplementation();
+        if (!originalAdd)
+          throw new OneKeyLocalError('Missing fixture store writer');
+        abortWrite.mockImplementationOnce(function (
+          this: IDBObjectStore,
+          value: unknown,
+          writeKey,
+        ) {
+          const request = originalAdd.call(this, value, writeKey);
+          request.addEventListener('success', () => this.transaction.abort());
+          return request;
+        });
+        resumeRead.resolve();
+        await expect(storage.indexed).rejects.toMatchObject({
+          name: 'AbortError',
+        });
+        await expect(target.get(table, key)).resolves.toBeUndefined();
+        await expect(storage.indexed).resolves.toBeDefined();
+        await expect(target.get(table, key)).resolves.toBe(
+          'fixture credential',
+        );
+        expect(transactionAsync).toHaveBeenCalledTimes(2);
+        return;
+      }
+      if (scenario === 'non-credential without locks') {
+        resumeRead.resolve();
+        await expect(storage.indexed).resolves.toBeDefined();
+        await expect(target.get(table, key)).resolves.toBe(
+          'fixture credential',
+        );
+        return;
+      }
+      if (scenario !== 'during read') {
+        await expect(storage.indexed).rejects.toThrow(
+          scenario === 'no locks'
+            ? 'Unable to lock desktop credential migration'
+            : 'Cannot perform operation while resetting',
+        );
+        expect(read).not.toHaveBeenCalled();
+        expect(transactionAsync).not.toHaveBeenCalled();
+        return;
+      }
+      const settledMigration = storage.indexed.catch((error: unknown) => error);
+      await readStarted.promise;
+      await jest.isolateModulesAsync(async () => {
+        const { default: resetInOtherRenderer } =
+          await import('../utils/resetUtils');
+        const { default: otherPlatform } = await import('../platformEnv');
+        otherPlatform.isDesktop = true;
+        resetInOtherRenderer.startResetting();
+        try {
+          expect(resetUtils.getIsResetting()).toBe(false);
+          await control.put(
+            APP_RESET_CONTROL_STORE,
+            { operationId: 'new' },
+            APP_RESET_PENDING_KEY,
+          );
+          const erase = jest.fn(async () => {
+            await Promise.all([
+              source.delete(table, key),
+              target.delete(table, key),
+            ]);
+            const tx = control.transaction(
+              APP_RESET_CONTROL_STORE,
+              'readwrite',
+            );
+            await tx.store.put('new', WALLET_CONNECT_RESET_GENERATION_KEY);
+            await tx.store.delete(APP_RESET_PENDING_KEY);
+            await tx.done;
+          });
+          const cleanup = resetInOtherRenderer.withSimpleDbCredentialResetLock(
+            erase,
+            Date.now() + 5000,
+          );
+          expect((await locks.query()).held).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                name: 'onekey-simple-db-credentials',
+                mode: 'shared',
+              }),
+            ]),
+          );
+          expect(erase).not.toHaveBeenCalled();
+          resumeRead.resolve();
+          await cleanup;
+          expect(await settledMigration).toMatchObject({
+            message: 'SimpleDB reset state changed during migration',
+          });
+          expect(erase).toHaveBeenCalledTimes(1);
+        } finally {
+          resetInOtherRenderer.endResetting();
+          resumeRead.resolve();
+        }
+      });
+      await expect(source.get(table, key)).resolves.toBeUndefined();
+      await expect(target.get(table, key)).resolves.toBeUndefined();
+      await expect(storage.indexed).resolves.toBeDefined();
+      expect(transactionAsync).not.toHaveBeenCalled();
+    } finally {
+      resumeRead.resolve();
+      resetUtils.setCredentialResetState();
+      if (navigatorLocks)
+        Object.defineProperty(globalThis.navigator, 'locks', navigatorLocks);
+      else Reflect.deleteProperty(globalThis.navigator, 'locks');
+      source.close();
+      target.close();
+      control.close();
+      await Promise.all([
+        deleteDB('OneKeyStorage'),
+        deleteDB('OneKeySimpleDB'),
+        deleteDB(APP_RESET_CONTROL_NAME),
+      ]);
+      jest.restoreAllMocks();
+    }
+  },
+);

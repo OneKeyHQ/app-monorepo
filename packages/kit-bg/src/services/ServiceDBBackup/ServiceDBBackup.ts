@@ -30,6 +30,7 @@ import {
 } from '../../dbs/local/consts';
 import {
   lockDesktopBackupRestoreSession,
+  prepareDesktopBackupRestoreAuxiliary,
   resumeDesktopBackupRestore,
   validateDesktopBackupPasswordVerification,
   validateDesktopWalletBucketMarker,
@@ -718,36 +719,29 @@ class ServiceDBBackup extends ServiceBase {
     const localDb = this.backgroundApi.localDb as Partial<LocalDbIndexedBase>;
     const startupRecovery =
       platformEnv.isDesktop && localDb.needsDesktopBackupConfirmation;
-    // Regular startup also takes the reset lock. Join it before taking the lock here.
-    const readyBuckets = startupRecovery
-      ? undefined
-      : await this._getIndexedBucketsForLocalRestore();
-    return runWithAppResetLock(async () => {
-      let temporaryBuckets:
-        | Awaited<
-            ReturnType<LocalDbIndexedBase['openDesktopBackupRestoreBuckets']>
-          >
-        | undefined;
-      let stage:
-        | 'precheck'
-        | 'read_backup'
-        | 'lock_session'
-        | 'commit_primary'
-        | 'post_commit_cleanup' = 'precheck';
-      let committed = false;
+    let stage:
+      | 'ready_buckets'
+      | 'reset_lock'
+      | 'precheck'
+      | 'read_backup'
+      | 'lock_session'
+      | 'prepare_auxiliary'
+      | 'commit_primary'
+      | 'post_commit_cleanup' = 'ready_buckets';
+    let committed = false;
+    const logFailure = (step: string, error: unknown) => {
+      defaultLogger.app.error.log(
+        `ServiceDBBackup forceRestoreFromLocalBackup ${step}: ${JSON.stringify({
+          stage,
+          committed,
+          category: classifyStorageError(error),
+        })}`,
+      );
+    };
 
-      const logFailure = (step: string, error: unknown) => {
-        defaultLogger.app.error.log(
-          `ServiceDBBackup forceRestoreFromLocalBackup ${step}: ${JSON.stringify(
-            {
-              stage,
-              committed,
-              category: classifyStorageError(error),
-            },
-          )}`,
-        );
-      };
-
+    const restoreUnderLock = async (readyBuckets?: IIndexedBucketsMap) => {
+      stage = 'precheck';
+      let temporaryBuckets: IIndexedBucketsMap | undefined;
       const closeTemporaryBuckets = () => {
         if (temporaryBuckets) {
           Object.values(temporaryBuckets).forEach((bucket) => bucket.close());
@@ -760,6 +754,22 @@ class ServiceDBBackup extends ServiceBase {
           mode: EAppRestartMode.All,
           reason: 'serviceDBBackup.forceRestoreFromLocalBackup',
         });
+      };
+      const finishOnboardingRestore = async () => {
+        let failure: unknown;
+        try {
+          await passwordAtom.set((prev) => ({ ...prev, unLock: false }));
+        } catch (error) {
+          failure = error;
+          logFailure('relockPasswordAtom', error);
+        }
+        try {
+          await this.backgroundApi.serviceOnboarding.isOnboardingDone();
+        } catch (error) {
+          failure ??= error;
+          logFailure('updateOnboardingStatus', error);
+        }
+        return failure;
       };
       try {
         const environment = await travelModeManager.getRuntimeEnvironment();
@@ -786,7 +796,7 @@ class ServiceDBBackup extends ServiceBase {
         const accountBucket = buckets?.[EIndexedDBBucketNames.account];
         const backupAccountBucket =
           buckets?.[EIndexedDBBucketNames.backupAccount];
-        if (!accountBucket || !backupAccountBucket) {
+        if (!buckets || !accountBucket || !backupAccountBucket) {
           throw new OneKeyLocalError(
             'Local backup restore buckets are not initialized.',
           );
@@ -798,11 +808,33 @@ class ServiceDBBackup extends ServiceBase {
         if (temporaryBuckets && !hasDesktopData) {
           throw new OneKeyLocalError('Desktop backup recovery is unavailable');
         }
-        if (
-          temporaryBuckets &&
-          (await resumeDesktopBackupRestore(accountBucket))
-        ) {
+        const resume = async (sessionAlreadyLocked = false) => {
+          let restartForPasswordSync = false;
+          try {
+            return await resumeDesktopBackupRestore(accountBucket, {
+              sessionAlreadyLocked,
+              onReceiptFound: () => {
+                committed = true;
+                stage = 'post_commit_cleanup';
+              },
+              onPasswordSyncFailure: (passwordProtected) => {
+                restartForPasswordSync = !startupRecovery && !passwordProtected;
+              },
+            });
+          } catch (error) {
+            if (restartForPasswordSync) {
+              await finishOnboardingRestore();
+              await restartAfterRestore();
+            }
+            throw error;
+          }
+        };
+        if (platformEnv.isDesktop && (await resume())) {
+          const onboardingError = !startupRecovery
+            ? await finishOnboardingRestore()
+            : undefined;
           await restartAfterRestore();
+          if (onboardingError) throw onboardingError;
           return true;
         }
         const hasPrimaryData = hasDesktopData
@@ -810,7 +842,11 @@ class ServiceDBBackup extends ServiceBase {
               (store) => accountBucket.count(store),
               (store) => accountBucket.getAll(store),
             )
-          : await hasValidWalletDataInBucket(accountBucket);
+          : (await hasValidWalletDataInBucket(accountBucket)) ||
+            (platformEnv.isDesktop &&
+              (await accountBucket.count(
+                ELocalDBStoreNames.AccountDerivation,
+              )) > 0);
         if (hasPrimaryData) {
           throw new OneKeyLocalError(
             'Primary wallet database is not empty; local backup restore aborted.',
@@ -837,7 +873,7 @@ class ServiceDBBackup extends ServiceBase {
         const backupMainContext = backupSnapshot.context.find(
           (item) => item.id === DB_MAIN_CONTEXT_ID,
         );
-        if (temporaryBuckets) {
+        if (platformEnv.isDesktop) {
           validateDesktopBackupPasswordVerification(
             backupMainContext,
             backupSnapshot.credential.length,
@@ -853,16 +889,8 @@ class ServiceDBBackup extends ServiceBase {
         // restored backup so a renderer reload or post-commit cleanup failure
         // cannot bypass the password lock.
         stage = 'lock_session';
-        if (temporaryBuckets) {
+        if (platformEnv.isDesktop) {
           await lockDesktopBackupRestoreSession();
-        } else if (platformEnv.isDesktop) {
-          const desktopSecurity = globalThis.desktopApiProxy?.security;
-          if (!desktopSecurity) {
-            throw new OneKeyLocalError(
-              'Unable to invalidate desktop unlock session before restoring local backup.',
-            );
-          }
-          await desktopSecurity.setAppSessionUnlocked(false);
         }
         if (!temporaryBuckets) {
           await passwordAtom.set((prev) => ({
@@ -871,11 +899,16 @@ class ServiceDBBackup extends ServiceBase {
           }));
         }
 
+        stage = 'prepare_auxiliary';
+        const calibrateArchiveCounters = platformEnv.isDesktop
+          ? await prepareDesktopBackupRestoreAuxiliary(buckets)
+          : undefined;
+
         // Intentionally bypasses wallet-migration-block upon explicit user
         // confirmation. Re-verify inside the same readwrite transaction to
         // guard against another tab creating or importing a wallet concurrently.
         stage = 'commit_primary';
-        const restoreId = temporaryBuckets
+        const restoreId = platformEnv.isDesktop
           ? stringUtils.generateUUID()
           : undefined;
         const writeMigrationMarker =
@@ -883,7 +916,7 @@ class ServiceDBBackup extends ServiceBase {
           accountBucket.objectStoreNames.contains(
             DESKTOP_LEGACY_MIGRATION_STORE,
           );
-        const stores: IRestoreStore[] = temporaryBuckets
+        const stores: IRestoreStore[] = restoreId
           ? [...desktopPrimaryWalletStores]
           : INDEXED_DB_BUCKET_PRESET_STORE_NAMES[EIndexedDBBucketNames.account];
         if (writeMigrationMarker) stores.push(DESKTOP_LEGACY_MIGRATION_STORE);
@@ -900,9 +933,13 @@ class ServiceDBBackup extends ServiceBase {
                 (store) => tx.objectStore(store).count(),
                 (store) => tx.objectStore(store).getAll(),
               )
-            : await hasValidWalletDataInTx(tx);
+            : (await hasValidWalletDataInTx(tx)) ||
+              (!!restoreId &&
+                (await tx
+                  .objectStore(ELocalDBStoreNames.AccountDerivation)
+                  .count()) > 0);
           if (
-            temporaryBuckets &&
+            restoreId &&
             (environment.commands.isBlocked || resetUtils.getIsResetting())
           ) {
             throw new OneKeyLocalError(
@@ -914,12 +951,16 @@ class ServiceDBBackup extends ServiceBase {
               'Primary wallet database is not empty; local backup restore aborted.',
             );
           }
+          const contextStore = tx.objectStore(ELocalDBStoreNames.Context);
+          const previousContext = calibrateArchiveCounters
+            ? await contextStore.get(DB_MAIN_CONTEXT_ID)
+            : undefined;
           await migrateAccountBucketRecords({
             tx,
             records: backupSnapshot,
             strict: true,
           });
-          if (restoreId) {
+          if (restoreId && calibrateArchiveCounters) {
             const buildInitialContext =
               localDb.buildInitialContext?.bind(localDb);
             if (!buildInitialContext) {
@@ -927,6 +968,12 @@ class ServiceDBBackup extends ServiceBase {
                 'Desktop backup recovery is unavailable',
               );
             }
+            const restoredContext =
+              (await contextStore.get(DB_MAIN_CONTEXT_ID)) ??
+              buildInitialContext();
+            await contextStore.put(
+              calibrateArchiveCounters(restoredContext, previousContext),
+            );
             await writeDesktopBackupRestoreReceipt(
               tx,
               restoreId,
@@ -956,14 +1003,18 @@ class ServiceDBBackup extends ServiceBase {
         committed = true;
 
         stage = 'post_commit_cleanup';
-        if (temporaryBuckets) {
-          if (!(await resumeDesktopBackupRestore(accountBucket, true))) {
+        if (restoreId) {
+          if (!(await resume(true))) {
             throw new DOMException(
               'Desktop backup restore receipt is missing',
               'InvalidStateError',
             );
           }
+          const onboardingError = !startupRecovery
+            ? await finishOnboardingRestore()
+            : undefined;
           await restartAfterRestore();
+          if (onboardingError) throw onboardingError;
           return true;
         }
         let cleanupError: unknown;
@@ -996,33 +1047,30 @@ class ServiceDBBackup extends ServiceBase {
             cleanupError ??= error;
           }
         }
-        if (!startupRecovery) {
-          try {
-            await passwordAtom.set((prev) => ({ ...prev, unLock: false }));
-          } catch (error) {
-            cleanupError ??= error;
-            logFailure('relockPasswordAtom', error);
-          }
-          try {
-            await this.backgroundApi.serviceOnboarding.isOnboardingDone();
-          } catch (error) {
-            cleanupError ??= error;
-            logFailure('updateOnboardingStatus', error);
-          }
-        }
+        const onboardingError = await finishOnboardingRestore();
+        cleanupError ??= onboardingError;
         await restartAfterRestore();
 
         if (cleanupError) {
           throw cleanupError;
         }
         return true;
-      } catch (error) {
-        logFailure('failed', error);
-        throw error;
       } finally {
         closeTemporaryBuckets();
       }
-    });
+    };
+
+    try {
+      // Regular startup also takes the reset lock. Join it before taking it here.
+      const readyBuckets = startupRecovery
+        ? undefined
+        : await this._getIndexedBucketsForLocalRestore();
+      stage = 'reset_lock';
+      return await runWithAppResetLock(() => restoreUnderLock(readyBuckets));
+    } catch (error) {
+      logFailure('failed', error);
+      throw error;
+    }
   }
 }
 

@@ -37,9 +37,9 @@ function getPackageForModule(modulePath) {
   return null;
 }
 
-function createContext() {
+function createContext(origin = originModulePath) {
   return {
-    originModulePath,
+    originModulePath: origin,
     allowHaste: false,
     assetExts: new Set(),
     customResolverOptions: {},
@@ -151,3 +151,50 @@ it('compiles the ZIP codec loader with the bundled Hermes compiler', () => {
     fs.rmSync(directory, { recursive: true, force: true });
   }
 });
+
+it.each(['ios', 'android'])(
+  'resolves the portable wallet recovery entry with no desktop dependencies on %s',
+  (platform) => {
+    const provider = path.join(repoRoot, 'packages/kit/src/provider/index.tsx');
+    const ast = parse(fs.readFileSync(provider, 'utf8'), {
+      sourceType: 'module',
+      plugins: ['typescript', 'jsx'],
+    });
+    const recovery = ast.program.body.find(
+      (node) =>
+        node.type === 'ImportDeclaration' &&
+        node.specifiers.some(
+          (specifier) => specifier.local.name === 'DesktopIndexedDbRecovery',
+        ),
+    );
+    const resolved = resolve(
+      createContext(provider),
+      recovery.source.value,
+      platform,
+    );
+    expect(resolved).toEqual({
+      type: 'sourceFile',
+      filePath: path.join(
+        path.dirname(provider),
+        'Container/DesktopIndexedDbRecovery/index.tsx',
+      ),
+    });
+    const entry = parse(fs.readFileSync(resolved.filePath, 'utf8'), {
+      sourceType: 'module',
+      plugins: ['typescript', 'jsx'],
+    });
+    expect(entry.program.body).toMatchObject([
+      {
+        type: 'ExportNamedDeclaration',
+        declaration: {
+          type: 'FunctionDeclaration',
+          body: {
+            body: [
+              { type: 'ReturnStatement', argument: { type: 'NullLiteral' } },
+            ],
+          },
+        },
+      },
+    ]);
+  },
+);
