@@ -34,7 +34,6 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalAssetDetailRoutes } from '@onekeyhq/shared/src/routes/assetDetails';
 import type { IModalAssetDetailsParamList } from '@onekeyhq/shared/src/routes/assetDetails';
-import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
 
 import {
   HistoryFilterHandOverProvider,
@@ -54,6 +53,7 @@ import {
   isHistoryFilterActive,
 } from './historyFilterUtils';
 import {
+  formatHistoryFilterRange,
   isHistoryPeriodSelected,
   limitedHistoryStart,
   useHistoryPeriods,
@@ -182,10 +182,8 @@ function Grid({
 }
 
 function rangeText(range: IDateRange) {
-  const fmt = (d: Date | null) =>
-    d ? formatDate(d, { hideTimeForever: true, hideTheYear: true }) : '';
   // No spaces around the dash: the range has to fit one grid cell.
-  return `${fmt(range.start)}–${fmt(range.end ?? range.start)}`;
+  return formatHistoryFilterRange(range, '–');
 }
 
 function SwitchRow({
