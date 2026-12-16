@@ -18,8 +18,6 @@ import {
 
 import type { LayoutChangeEvent } from 'react-native';
 
-const TABULAR_NUMS: ['tabular-nums'] = ['tabular-nums'];
-
 export function SimpleMarketHeader({
   coin,
   title,
@@ -54,8 +52,6 @@ export function SimpleMarketHeader({
   // title while it is hidden. On screen, the title makes room for it.
   const isPriceOutOfFlow = isCentered && Boolean(priceVisibility);
   const priceOverhang = Math.max(0, priceWidth - titleWidth);
-  // Keeps the centered title still while the price ticks.
-  const fontVariant = isCentered ? TABULAR_NUMS : undefined;
   let transition: '0ms' | 'quick' | undefined;
   let titleOffset: number | undefined;
   let priceOffset: number | undefined;
@@ -142,19 +138,13 @@ export function SimpleMarketHeader({
             color="$textSubdued"
             numberOfLines={1}
             flexShrink={1}
-            fontVariant={fontVariant}
           >
             {price}
           </SizableText>
           {changeLoading ? (
             <Skeleton width="$12" height="$4" />
           ) : (
-            <SizableText
-              size="$bodySm"
-              color={changeColor}
-              numberOfLines={1}
-              fontVariant={fontVariant}
-            >
+            <SizableText size="$bodySm" color={changeColor} numberOfLines={1}>
               {changeLabel}
             </SizableText>
           )}

@@ -15,7 +15,6 @@ import {
 } from '@onekeyhq/kit/src/components/NativePerpsMarketList/NativeMarketList';
 
 import { preloadMarketDetailV2Page } from '../MarketDetailV2/utils/marketDetailPagePreload';
-import { useMarketSideListRows } from '../MarketTabLayout/useMarketSideListRows';
 
 import type { IMarketToken } from '../MarketHomeV2/components/MarketTokenList/MarketTokenData';
 import type {
@@ -60,7 +59,6 @@ export function BannerDetailNativeList<T>({
       items.map((item) => buildRow({ item, presentation, responsive: true })),
     [buildRow, items, presentation],
   );
-  const displayRows = useMarketSideListRows(rows);
   const itemsByKey = useMemo(
     () => new Map(rows.map((row, index) => [row.key, items[index]])),
     [items, rows],
@@ -91,7 +89,7 @@ export function BannerDetailNativeList<T>({
       {children}
       <NativeMarketList
         listRef={listRef}
-        rows={displayRows}
+        rows={rows}
         loading={Boolean(isLoading)}
         showEnd={false}
         showColumnHeader={false}

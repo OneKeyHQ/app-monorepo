@@ -27,11 +27,11 @@ import { getInPageColumnWidths } from '../../../components/InPageTwoColumn/getIn
 import { LentNavigation } from '../../../components/InPageTwoColumn/LentNavigation';
 import { useScreensSlide } from '../../../components/InPageTwoColumn/useScreensSlide';
 import { MarketListWidthContext } from '../../../components/NativePerpsMarketList/MarketListWidthContext';
+import { SelectedMarketRowContext } from '../../../components/NativePerpsMarketList/useSelectedMarketRow';
 import { usePerpsSavedTradingUiMode } from '../hooks/usePerpsTradingUiMode';
 import { PagePerp } from '../router';
 
 import {
-  PerpSelectedPairContext,
   PerpSimplePairContext,
   findPerpPairRoute,
   usePerpModalPairCoin,
@@ -173,7 +173,7 @@ export const PerpTabNavigatorLayout: ITabStackNavigatorLayout = ({
           <InPagePaneContext.Provider
             value={isTwoColumn ? 'primary' : undefined}
           >
-            <PerpSelectedPairContext.Provider
+            <SelectedMarketRowContext.Provider
               value={isPairBesideList ? pairParams?.coin : undefined}
             >
               <MarketListWidthContext.Provider
@@ -185,7 +185,7 @@ export const PerpTabNavigatorLayout: ITabStackNavigatorLayout = ({
                   <PagePerp />
                 </LentNavigation>
               </MarketListWidthContext.Provider>
-            </PerpSelectedPairContext.Provider>
+            </SelectedMarketRowContext.Provider>
           </InPagePaneContext.Provider>
         </Animated.View>
       ) : null}

@@ -28,6 +28,7 @@ import { useIsLeavingColumns } from '../../../components/InPageTwoColumn/useIsLe
 import { useScreensSlide } from '../../../components/InPageTwoColumn/useScreensSlide';
 import { LazyLoadPage } from '../../../components/LazyLoadPage';
 import { MarketListWidthContext } from '../../../components/NativePerpsMarketList/MarketListWidthContext';
+import { SelectedMarketRowContext } from '../../../components/NativePerpsMarketList/useSelectedMarketRow';
 import { MarketHomeLoadingFallback } from '../MarketHomeV2/components/MarketHomeLoadingFallback';
 
 import { MarketListPageLayer } from './MarketListPageLayer';
@@ -51,7 +52,7 @@ import {
 } from './MarketTwoColumnContext';
 
 import type {
-  IMarketListPage,
+  IMarketListPageParams,
   IMarketStackRoute,
 } from './marketTabLayoutState';
 
@@ -142,14 +143,12 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
 
   const topKey = topRoute.key;
   const selectedRow = marketSelectedRowKeyStore.useSelection();
-  const selectedRowKey = selectedRow.key;
   const sideListContext = useMemo(
     () => ({
-      selectedRowKey,
-      openListPage: (page: IMarketListPage) =>
-        setRoutes((routes) => openMarketListPage(routes, page)),
+      openListPage: (params: IMarketListPageParams) =>
+        setRoutes((routes) => openMarketListPage(routes, params)),
     }),
-    [selectedRowKey, setRoutes],
+    [setRoutes],
   );
   const isLeavingColumns = useIsLeavingColumns({
     hasDetail: isTwoColumnDetail,
@@ -274,13 +273,17 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
         <MarketSideListContext.Provider
           value={isBesideDetail ? sideListContext : undefined}
         >
-          <MarketListWidthContext.Provider
-            value={isBesideDetail && !isClosing ? listWidth : windowWidth}
+          <SelectedMarketRowContext.Provider
+            value={isBesideDetail ? selectedRow.key : undefined}
           >
-            <LentNavigation navigation={navigation} route={contextRoute}>
-              {page}
-            </LentNavigation>
-          </MarketListWidthContext.Provider>
+            <MarketListWidthContext.Provider
+              value={isBesideDetail && !isClosing ? listWidth : windowWidth}
+            >
+              <LentNavigation navigation={navigation} route={contextRoute}>
+                {page}
+              </LentNavigation>
+            </MarketListWidthContext.Provider>
+          </SelectedMarketRowContext.Provider>
         </MarketSideListContext.Provider>
       </View>
     );
@@ -313,7 +316,7 @@ export const MarketTabNavigatorLayout: ITabStackNavigatorLayout = ({
                 route,
                 route === frontRoute,
                 <MarketListPageLayer
-                  params={route.params as IMarketListPage['params']}
+                  params={route.params as IMarketListPageParams}
                   width={isTwoColumnDetail ? listWidth : windowWidth}
                   windowWidth={windowWidth}
                   left={left}

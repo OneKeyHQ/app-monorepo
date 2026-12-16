@@ -6,6 +6,8 @@ import { render } from '@testing-library/react';
 
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
+import { tracePerpsMobileLayout } from '../utils/mobileLayoutTrace';
+
 import MobilePerpMarket from './MobilePerpMarket';
 
 jest.mock('react-native', () => ({
@@ -114,9 +116,7 @@ jest.mock('../utils/preloadPerpsTokenSelector', () => ({}));
 
 describe('the chart column of the Perps tab', () => {
   it('has only the favorite button, in the glass of a native header', () => {
-    const { getByTestId, queryAllByRole } = render(
-      <MobilePerpMarket columnWidth={686} />,
-    );
+    const { getByTestId, queryAllByRole } = render(<MobilePerpMarket />);
     expect(
       getByTestId('favorite').closest('[data-testid="glass"]'),
     ).toBeTruthy();
@@ -124,9 +124,17 @@ describe('the chart column of the Perps tab', () => {
     expect(queryAllByRole('button')).toEqual([]);
   });
 
+  it('is as wide as its column from the start, without measuring it', () => {
+    render(<MobilePerpMarket />);
+    expect(jest.mocked(tracePerpsMobileLayout).mock.calls).toContainEqual([
+      expect.anything(),
+      expect.objectContaining({ effectivePageWidth: 686 }),
+    ]);
+  });
+
   it('is as tall as its column on Android, not as the window behind the tab bar', () => {
     const restore = jest.replaceProperty(platformEnv, 'isNativeAndroid', true);
-    const { getByTestId } = render(<MobilePerpMarket columnWidth={686} />);
+    const { getByTestId } = render(<MobilePerpMarket />);
     restore.restore();
     expect(getByTestId('body').dataset.minHeight).toBeUndefined();
   });

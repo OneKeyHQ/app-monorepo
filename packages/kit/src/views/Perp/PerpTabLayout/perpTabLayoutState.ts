@@ -19,11 +19,6 @@ export function findPerpPairRoute<T extends { name: string }>(routes: T[]) {
   return routes.findLast(({ name }) => PAIR_ROUTES.has(name));
 }
 
-// The coin of the pair beside the simple mode's list, highlighted there.
-export const PerpSelectedPairContext = createContext<string | undefined>(
-  undefined,
-);
-
 // For the simple mode's pair page in the Perps tab. In a modal there is none.
 export const PerpSimplePairContext = createContext<
   { isBesideList: boolean; close: () => void } | undefined

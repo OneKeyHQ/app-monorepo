@@ -35,6 +35,7 @@ import {
   useWatchlistContextMenus,
   withContextMenu,
 } from '@onekeyhq/kit/src/components/NativePerpsMarketList/useNativeFavoriteMenu';
+import { SelectedMarketRowContext } from '@onekeyhq/kit/src/components/NativePerpsMarketList/useSelectedMarketRow';
 import {
   useMarketWatchListV2Atom,
   useRefreshWatchListV2OnEvents,
@@ -63,7 +64,6 @@ import type { IMarketStockPublicItem } from '@onekeyhq/shared/types/marketV2';
 import { useWatchListV2Action } from '../../../components/watchListHooksV2';
 import { usePerpsNavigation } from '../../../hooks/usePerpsNavigation';
 import { marketSelectedRowKeyStore } from '../../../MarketTabLayout/marketTabLayoutState';
-import { useMarketSideListRows } from '../../../MarketTabLayout/useMarketSideListRows';
 import { MarketTestIDs } from '../../../testIDs';
 import { useMarketPerpsTokenList } from '../MarketPerpsList/hooks/useMarketPerpsTokenList';
 import { MarketRecommendList } from '../MarketRecommendList';
@@ -306,7 +306,6 @@ function MobileMarketNativeTokenListImpl({
     () => new Map(result.data.map((item) => [marketTokenKey(item), item])),
     [result.data],
   );
-  const displayRows = useMarketSideListRows(rows);
   const badgeInfo = useNativeMarketBadgeInfo(listRef);
   const handleRowAction = useCallback(
     (event: RowActionEvent) => {
@@ -365,7 +364,7 @@ function MobileMarketNativeTokenListImpl({
       <NativeMarketList
         listRef={listRef}
         onColumnModeChange={onColumnModeChange}
-        rows={displayRows}
+        rows={rows}
         changeColumnTitle={intl.formatMessage({
           id: ETranslations.dexmarket_token_change,
         })}
@@ -479,7 +478,6 @@ function MobileMarketNativeWatchlistImpl({
     () => new Map(filteredData.map((item) => [marketTokenKey(item), item])),
     [filteredData],
   );
-  const displayRows = useMarketSideListRows(rows);
   const badgeInfo = useNativeMarketBadgeInfo(listRef);
 
   const tokenToWatchListItem = useCallback(
@@ -725,7 +723,7 @@ function MobileMarketNativeWatchlistImpl({
       <NativeMarketList
         listRef={listRef}
         onColumnModeChange={onColumnModeChange}
-        rows={displayRows}
+        rows={rows}
         loading={showSkeleton}
         errorMessage={
           result.isError
@@ -792,7 +790,6 @@ function MobileMarketNativeStockListImpl({
     () => new Map(result.items.map((item) => [item.stockId, item])),
     [result.items],
   );
-  const displayRows = useMarketSideListRows(rows);
   const handleRowAction = useCallback(
     (event: RowActionEvent) => {
       if (event.actionKey === 'retry') {
@@ -836,7 +833,7 @@ function MobileMarketNativeStockListImpl({
     <NativeMarketList
       listRef={listRef}
       onColumnModeChange={onColumnModeChange}
-      rows={displayRows}
+      rows={rows}
       changeColumnTitle={intl.formatMessage({
         id: ETranslations.market_stock_change__title,
       })}
@@ -916,7 +913,6 @@ function MobileMarketNativeTopCoinsListImpl({
     () => new Map(data.map((item) => [item.assetId, item])),
     [data],
   );
-  const displayRows = useMarketSideListRows(rows);
   const handleRowAction = useCallback(
     (event: RowActionEvent) => {
       if (event.actionKey === 'retry') {
@@ -945,7 +941,7 @@ function MobileMarketNativeTopCoinsListImpl({
     <NativeMarketList
       listRef={listRef}
       onColumnModeChange={onColumnModeChange}
-      rows={displayRows}
+      rows={rows}
       loading={isLoading !== false && data.length === 0}
       errorMessage={
         isError
@@ -983,18 +979,22 @@ function MobileMarketNativePerpsListImpl({
     dataCacheRef,
     selectedCategoryId,
   });
+  // A contract opens in the Perps tab, never beside this list. Its row key can
+  // be the same as that of a stock that is open here.
   return (
-    <NativePerpsMarketList
-      favorites={favorites}
-      tokens={tokens}
-      isLoading={Boolean(isLoading)}
-      isError={isError}
-      retry={refresh}
-      onOpen={navigateToPerps}
-      listContainerProps={listContainerProps}
-      onColumnModeChange={onColumnModeChange}
-      shouldSuppressItemPress={shouldSuppressItemPress}
-    />
+    <SelectedMarketRowContext.Provider value={undefined}>
+      <NativePerpsMarketList
+        favorites={favorites}
+        tokens={tokens}
+        isLoading={Boolean(isLoading)}
+        isError={isError}
+        retry={refresh}
+        onOpen={navigateToPerps}
+        listContainerProps={listContainerProps}
+        onColumnModeChange={onColumnModeChange}
+        shouldSuppressItemPress={shouldSuppressItemPress}
+      />
+    </SelectedMarketRowContext.Provider>
   );
 }
 

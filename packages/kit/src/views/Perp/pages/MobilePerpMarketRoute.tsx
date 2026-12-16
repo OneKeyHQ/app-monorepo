@@ -24,17 +24,12 @@ import useAppNavigation from '../../../hooks/useAppNavigation';
 import { loadPerpsMobileMarketPage } from '../utils/preloadPerpsMobileMarketPage';
 
 export interface IMobilePerpMarketPageProps {
-  // Set when the page is one column of the window. Knowing it up front lets
-  // the page resize together with the column, not again after measuring it.
-  columnWidth?: number;
   inPageHeaderGeometry?: { width: number; top: number } | null;
 }
 
 const LazyMarketDetail = LazyLoadPage(loadPerpsMobileMarketPage);
 
-export function MobilePerpMarketRoute({
-  columnWidth,
-}: Pick<IMobilePerpMarketPageProps, 'columnWidth'>) {
+export function MobilePerpMarketRoute() {
   const intl = useIntl();
   const navigation = useAppNavigation();
   const isSplitDetailActive = useIsSplitDetailActive();
@@ -74,10 +69,7 @@ export function MobilePerpMarketRoute({
   return (
     <YStack flex={1}>
       {inPageHeaderGeometry ? <Page.Header headerShown={false} /> : null}
-      <LazyMarketDetail
-        inPageHeaderGeometry={inPageHeaderGeometry}
-        columnWidth={columnWidth}
-      />
+      <LazyMarketDetail inPageHeaderGeometry={inPageHeaderGeometry} />
       {inPageHeaderGeometry ? (
         <XStack
           position="absolute"

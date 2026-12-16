@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react';
 
-import type { IMarketListPage } from './marketTabLayoutState';
+import type { IMarketListPageParams } from './marketTabLayoutState';
 import type { SharedValue } from 'react-native-reanimated';
 
 export type IMarketDetailMotion = {
@@ -43,10 +43,8 @@ export function useIsMarketDetailAboveTabBar() {
 }
 
 export type IMarketSideListContext = {
-  // The row of the detail beside the list.
-  selectedRowKey: string | undefined;
-  // Opens a page over the list, and closes the detail beside it.
-  openListPage: (page: IMarketListPage) => void;
+  // Opens a banner page over the list, and closes the detail beside it.
+  openListPage: (params: IMarketListPageParams) => void;
 };
 
 // Set inside the list page beside a detail.

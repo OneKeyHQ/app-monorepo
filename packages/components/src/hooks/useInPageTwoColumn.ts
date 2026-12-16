@@ -7,7 +7,7 @@ import { isTransientWindowRotationActive } from '@onekeyhq/shared/src/utils/tran
 
 import { isNativeTablet } from './useIsTablet';
 import { getOverlayWidthClass } from './useOverlayWidthClass';
-import { useTabSceneWindow } from './useTabSceneWindow';
+import { useTabSceneWindowValue } from './useTabSceneWindow';
 
 // A tablet's window with room for more than a phone's page. A narrow one, such
 // as a folded foldable's, keeps the phone's layouts.
@@ -16,7 +16,7 @@ export function getIsTabletWindow(width: number) {
 }
 
 export function useIsTabletWindow() {
-  return getIsTabletWindow(useTabSceneWindow().width);
+  return useTabSceneWindowValue(({ width }) => getIsTabletWindow(width));
 }
 
 // Narrowest landscape window that puts Trade, Perps and Market details
@@ -58,7 +58,9 @@ function isInPageTwoColumnWindow(
 // Follows the window, not the device orientation: Split View, Slide Over and
 // Stage Manager resize the window without rotating it.
 export function useIsInPageTwoColumn(options?: IInPageTwoColumnOptions) {
-  return isInPageTwoColumnWindow(useTabSceneWindow(), options);
+  return useTabSceneWindowValue((window) =>
+    isInPageTwoColumnWindow(window, options),
+  );
 }
 
 // The same rule for navigation helpers that run outside React.

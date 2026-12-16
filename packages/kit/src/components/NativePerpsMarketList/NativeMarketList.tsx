@@ -28,6 +28,7 @@ import {
   buildMarketNativeRowPatches,
   buildMarketNativeSnapshot,
 } from './marketNativeListRows';
+import { useSelectedMarketRow } from './useSelectedMarketRow';
 
 import type {
   IMarketNativeListPresentation,
@@ -161,7 +162,7 @@ type INativeMarketListProps = {
 
 export function NativeMarketList({
   listRef,
-  rows,
+  rows: inputRows,
   loading,
   loadingMore,
   loadMoreError,
@@ -183,6 +184,7 @@ export function NativeMarketList({
   showColumnHeader = true,
   onColumnModeChange,
 }: INativeMarketListProps) {
+  const rows = useSelectedMarketRow(inputRows);
   const intl = useIntl();
   const basePresentation = useMarketNativeListPresentation();
   const presentation = useMemo(

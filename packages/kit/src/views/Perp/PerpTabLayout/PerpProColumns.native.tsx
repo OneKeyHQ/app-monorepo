@@ -27,11 +27,7 @@ import type { NavigationProp, ParamListBase } from '@react-navigation/native';
 
 // Memoized so the tab bar sliding in or out, which reports its height, does not
 // render the chart again.
-const PerpChartColumn = memo(function PerpChartColumn({
-  width,
-}: {
-  width: number;
-}) {
+const PerpChartColumn = memo(function PerpChartColumn() {
   const navigation = useNavigation<NavigationProp<ParamListBase>>();
   const route = useRoute();
   return (
@@ -42,7 +38,7 @@ const PerpChartColumn = memo(function PerpChartColumn({
             whose removal on unmount would stop the form's own dialogs from
             opening. */}
         <OverlayPageOwnerScope ownerKey={route.key}>
-          <MobilePerpMarketRoute columnWidth={width} />
+          <MobilePerpMarketRoute />
         </OverlayPageOwnerScope>
       </LentNavigation>
     </InPagePaneContext.Provider>
@@ -85,7 +81,7 @@ export function PerpProColumns({ children }: { children: ReactNode }) {
             borderLeftWidth={StyleSheet.hairlineWidth}
             borderLeftColor="$borderSubdued"
           >
-            {hasChart ? <PerpChartColumn width={rightWidth} /> : null}
+            {hasChart ? <PerpChartColumn /> : null}
           </YStack>
         ) : null}
       </XStack>

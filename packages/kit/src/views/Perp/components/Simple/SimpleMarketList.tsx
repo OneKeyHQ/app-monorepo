@@ -1,11 +1,4 @@
-import {
-  memo,
-  useCallback,
-  useContext,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { memo, useCallback, useMemo, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 
 import { useIntl } from 'react-intl';
@@ -44,7 +37,6 @@ import type {
   IPerpsUniverse,
 } from '@onekeyhq/shared/types/hyperliquid';
 
-import { PerpSelectedPairContext } from '../../PerpTabLayout/perpTabLayoutState';
 import { getSimpleMarketQuote } from '../../utils/simpleDisplay';
 
 import type { useSimpleMarketFavorites } from './useSimpleMarketFavorites';
@@ -83,7 +75,6 @@ const SimpleMarketPage = memo(function SimpleMarketPage({
   onRefresh,
 }: IMarketPageProps) {
   const tabOffset = useScrollContentTabBarOffset();
-  const selectedCoin = useContext(PerpSelectedPairContext);
   const theme = useTheme();
   const themeVariant = useThemeVariant();
   const contexts = useSimpleMarketAssetCtxs(isSelected);
@@ -129,7 +120,6 @@ const SimpleMarketPage = memo(function SimpleMarketPage({
     <NativePerpsMarketList
       favorites={favorites}
       tokens={tokens}
-      selectedCoin={selectedCoin}
       pendingQuoteText={
         isSelected || (swipeRevision ?? 0) > 0 ? pendingQuoteText : undefined
       }

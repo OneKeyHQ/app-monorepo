@@ -12,7 +12,7 @@ import {
   openMarketListPage,
 } from './marketTabLayoutState';
 
-import type { IMarketListPage } from './marketTabLayoutState';
+import type { IMarketListPageParams } from './marketTabLayoutState';
 
 let mockIsTwoColumn = true;
 jest.mock('@onekeyhq/components', () => ({
@@ -144,20 +144,21 @@ describe('arrangeMarketColumns', () => {
 });
 
 describe('topic pages in the left column', () => {
-  const topic: IMarketListPage = {
-    name: ETabMarketRoutes.MarketBannerDetail,
-    params: { tokenListId: 'robinhood', title: 'Robinhood' },
+  const params: IMarketListPageParams = {
+    tokenListId: 'robinhood',
+    title: 'Robinhood',
   };
+  const topic = { name: ETabMarketRoutes.MarketBannerDetail, params };
 
   it('opens below the detail, which is on top until it has slid out', () => {
-    const opened = openMarketListPage([home, detail], topic);
+    const opened = openMarketListPage([home, detail], params);
     expect(opened).toEqual([home, topic, detail]);
     expect(closeMarketDetail(opened ?? [])).toEqual([home, topic]);
   });
 
   it('opens once for a second tap on the same card', () => {
-    const opened = openMarketListPage([home, detail], topic);
-    expect(openMarketListPage(opened ?? [], topic)).toBeUndefined();
+    const opened = openMarketListPage([home, detail], params);
+    expect(openMarketListPage(opened ?? [], params)).toBeUndefined();
   });
 
   it('takes the detail beside it along when it closes', () => {

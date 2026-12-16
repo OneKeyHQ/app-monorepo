@@ -17,13 +17,22 @@ const subscribeToWindow = (onChange: () => void) => {
 };
 const subscribeToNothing = () => () => undefined;
 
+// Renders only when the answer changes, not for every step of a resize.
+export function useTabSceneWindowValue<T>(
+  select: (window: ScaledSize) => T,
+): T {
+  const sceneWindow = useContext(TabSceneWindowContext);
+  const value = useSyncExternalStore(
+    sceneWindow ? subscribeToNothing : subscribeToWindow,
+    () => select(getWindow()),
+  );
+  return sceneWindow ? select(sceneWindow) : value;
+}
+
+const selectWindow = (window: ScaledSize) => window;
+
 // Use it instead of useWindowDimensions for the layout of a tab's page: it does
 // not render a tab that keeps its size for now.
 export function useTabSceneWindow(): ScaledSize {
-  const sceneWindow = useContext(TabSceneWindowContext);
-  const window = useSyncExternalStore(
-    sceneWindow ? subscribeToNothing : subscribeToWindow,
-    getWindow,
-  );
-  return sceneWindow ?? window;
+  return useTabSceneWindowValue(selectWindow);
 }

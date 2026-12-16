@@ -1,11 +1,14 @@
 /** @jest-environment jsdom */
 /* oxlint-disable react-perf/jsx-no-new-object-as-prop, react/jsx-no-constructed-context-values */
 
+import { useContext } from 'react';
 import type { ReactNode } from 'react';
 
 import { act, render, screen } from '@testing-library/react';
 
 import { ETabMarketRoutes } from '@onekeyhq/shared/src/routes';
+
+import { SelectedMarketRowContext } from '../../../components/NativePerpsMarketList/useSelectedMarketRow';
 
 import { marketSelectedRowKeyStore } from './marketTabLayoutState';
 import { MarketTabNavigatorLayout } from './MarketTabNavigatorLayout';
@@ -76,9 +79,14 @@ jest.mock('../../../components/LazyLoadPage', () => ({
 jest.mock('../MarketHomeV2/components/MarketHomeLoadingFallback', () => ({
   MarketHomeLoadingFallback: () => null,
 }));
+function MockSelectedRow() {
+  return <>{useContext(SelectedMarketRowContext)}</>;
+}
 jest.mock('./MarketListPageLayer', () => ({
   MarketListPageLayer: ({ isTopPage }: { isTopPage: boolean }) => (
-    <div data-testid="topic-page" data-is-top={isTopPage} />
+    <div data-testid="topic-page" data-is-top={isTopPage}>
+      <MockSelectedRow />
+    </div>
   ),
 }));
 
@@ -184,6 +192,14 @@ describe('MarketTabNavigatorLayout', () => {
     expect(screen.getByTestId('topic-page').dataset.isTop).toBe('false');
     show([home, banner]);
     expect(screen.getByTestId('topic-page').dataset.isTop).toBe('true');
+  });
+
+  it('highlights the row of the detail in the list beside it', () => {
+    const { show } = setup([home, banner, detail]);
+    act(() => marketSelectedRowKeyStore.set('btc'));
+    expect(screen.getByTestId('topic-page').textContent).toBe('btc');
+    show([home, banner]);
+    expect(screen.getByTestId('topic-page').textContent).toBe('');
   });
 
   it('brings the leaving detail back for a tap on its own row', () => {

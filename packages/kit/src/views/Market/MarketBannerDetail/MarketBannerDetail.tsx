@@ -460,7 +460,7 @@ function MarketBannerDetailContent({
       }
       return (
         <BannerDetailTokenFlatList
-          data={mobileData}
+          items={mobileData}
           isLoading={isListLoading}
           changeSortType={changeSortType}
           change24hColumnTitle={change24hColumnTitle}

@@ -32,6 +32,7 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import { AmountInput } from '@onekeyhq/kit/src/components/AmountInput';
 import { AmountRejectShake } from '@onekeyhq/kit/src/components/AmountKeypad';
+import { AMOUNT_KEYPAD_INPUT_PROPS } from '@onekeyhq/kit/src/components/AmountKeypad/amountKeypadRules';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useDebounce } from '@onekeyhq/kit/src/hooks/useDebounce';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
@@ -1075,12 +1076,7 @@ export function StockAmountInput({
           inputAccessoryViewID: keyboardBarID,
           onFocus: handleAmountInputFocus,
           onBlur: handleAmountInputBlur,
-          // The caret stays and paste still works; the system keyboard
-          // doesn't come up, nor iPadOS's shortcut bar, which it reports as
-          // a keyboard the keys would have to clear
-          ...(keypadApplies
-            ? { showSoftInputOnFocus: false, disableKeyboardShortcuts: true }
-            : {}),
+          ...(keypadApplies ? AMOUNT_KEYPAD_INPUT_PROPS : {}),
           testID: SwapTestIDs.fromAmountInput,
         }}
         tokenSelectorTriggerProps={{

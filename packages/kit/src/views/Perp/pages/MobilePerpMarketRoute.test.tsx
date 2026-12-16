@@ -70,13 +70,12 @@ it('keeps the same working back button as the lazy route body loads', async () =
   const back = screen.getByRole('button', { name: 'Back' });
   fireEvent.click(back);
   resolveDetail({
-    default: ({ columnWidth, inPageHeaderGeometry }) => (
+    default: ({ inPageHeaderGeometry }) => (
       <div>
         <div>Market detail</div>
         <div data-testid="header">
           {inPageHeaderGeometry?.width ?? 'native'}
         </div>
-        {columnWidth ? <div>{`${columnWidth} wide`}</div> : null}
       </div>
     ),
   });
@@ -84,13 +83,6 @@ it('keeps the same working back button as the lazy route body loads', async () =
   expect(screen.getByRole('button', { name: 'Back' })).toBe(back);
   fireEvent.click(back);
   expect(mockPop).toHaveBeenCalledTimes(2);
-});
-
-it('tells the page how wide its column is', async () => {
-  const { rerender } = render(<MobilePerpMarketRoute columnWidth={600} />);
-  await screen.findByText('600 wide');
-  rerender(<MobilePerpMarketRoute columnWidth={1200} />);
-  expect(screen.getByText('1200 wide')).toBeTruthy();
 });
 
 // The bar of the navigator stays put while the page slides, over the bar of the
@@ -109,7 +101,7 @@ it('slides with its own header on iPad, in both orientations', async () => {
 it('has no back button as the column beside the iPad form', async () => {
   mockPlatformEnv.isNativeIOSPad = true;
   mockIsSplitDetailActive = true;
-  render(<MobilePerpMarketRoute columnWidth={600} />);
+  render(<MobilePerpMarketRoute />);
   expect((await screen.findByTestId('header')).textContent).toBe('native');
   expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
 });

@@ -49,6 +49,7 @@ import {
   requestHideTabBar,
 } from '@onekeyhq/shared/src/tabBar/hideTabBarRequests';
 
+import { getInPageColumnWidths } from '../../../components/InPageTwoColumn/getInPageColumnWidths';
 import { FOLDABLE_IPHONE_TITLE_ITEM_WIDTH } from '../../../components/TabPageHeader/headerLayout';
 import useAppNavigation from '../../../hooks/useAppNavigation';
 import { useAppRoute } from '../../../hooks/useAppRoute';
@@ -434,7 +435,6 @@ function MobilePerpCandlesStatic({
 
 function MobilePerpMarket({
   inPageHeaderGeometry,
-  columnWidth,
 }: IMobilePerpMarketPageProps) {
   const route = useAppRoute<
     IModalPerpParamList,
@@ -465,8 +465,13 @@ function MobilePerpMarket({
   const layoutRectsRef = useRef<
     Record<string, IPerpsMobileLayoutTraceRect | undefined>
   >({});
+  // A tablet's landscape chart column beside the Perps form.
+  const isChartPane = useInPagePane() === 'secondary';
+  const { width: windowWidth, height: windowHeight } = useTabSceneWindow();
   const effectivePageWidth = useMemo(() => {
-    if (columnWidth) return columnWidth;
+    // Known up front, so the page resizes together with the column, not again
+    // after measuring it.
+    if (isChartPane) return getInPageColumnWidths(windowWidth).rightWidth;
     if (containerWidth > 0) {
       return containerWidth;
     }
@@ -474,7 +479,7 @@ function MobilePerpMarket({
       return pageWidth;
     }
     return Dimensions.get('window').width;
-  }, [columnWidth, containerWidth, pageWidth]);
+  }, [containerWidth, isChartPane, pageWidth, windowWidth]);
   const initialPagerContentOffsetRef = useRef({
     x: effectivePageWidth * MOBILE_PERP_MARKET_TAB_INDEX_MAP[initialTab],
     y: 0,
@@ -509,9 +514,6 @@ function MobilePerpMarket({
   }, [navigation, prewarmTokenSelectorImages]);
 
   const isSplitDetailActive = useIsSplitDetailActive();
-  // A tablet's landscape chart column beside the Perps form.
-  const isChartPane = useInPagePane() === 'secondary';
-  const { height: windowHeight } = useTabSceneWindow();
   const { top: safeAreaTop, bottom: safeAreaBottom } = useSafeAreaInsets();
   const isTitleInLeftItem = isFoldableIPhone();
   const usesInPageHeader = Boolean(inPageHeaderGeometry);

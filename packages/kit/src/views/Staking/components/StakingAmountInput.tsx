@@ -23,6 +23,7 @@ import type { IElement, IInputProps, IInputRef } from '@onekeyhq/components';
 import { ANIMATE_ONLY_OPACITY_TRANSFORM } from '@onekeyhq/components/src/utils/animationConstants';
 import type { IAmountInputFormItemProps } from '@onekeyhq/kit/src/components/AmountInput';
 import { AmountInput } from '@onekeyhq/kit/src/components/AmountInput';
+import { AMOUNT_KEYPAD_INPUT_PROPS } from '@onekeyhq/kit/src/components/AmountKeypad/amountKeypadRules';
 import { buildKeyboardPressProps } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopPressable';
 import { PercentageStageOnKeyboard } from '@onekeyhq/kit/src/views/Swap/components/PercentageStageOnKeyboard';
 import SwapPercentageStageBadge from '@onekeyhq/kit/src/views/Swap/components/SwapPercentageStageBadge';
@@ -511,12 +512,9 @@ export function StakingAmountInput({
                   caretColor: 'transparent',
                 } as unknown as StyleProp<TextStyle>)
               : undefined,
-          // iPadOS's shortcut bar goes too: it is reported as a keyboard the
-          // in-app keypad would have to clear
           ...(inAppKeypad
             ? {
-                showSoftInputOnFocus: false,
-                disableKeyboardShortcuts: true,
+                ...AMOUNT_KEYPAD_INPUT_PROPS,
                 onSelectionChange: (
                   event: Parameters<
                     NonNullable<IInputProps['onSelectionChange']>

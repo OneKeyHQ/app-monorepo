@@ -1,14 +1,19 @@
-import { useMemo } from 'react';
+import { createContext, useContext, useMemo } from 'react';
 
 import { useTheme } from '@onekeyhq/components';
 
-import type { IResponsiveMarketRow } from './marketNativeListRows';
+import type { MarketRow } from '@onekeyfe/react-native-native-list';
 
-// In the list beside a detail, the row of that detail stays highlighted.
+// The key of the row whose detail is open beside the lists below. It stays
+// highlighted there.
+export const SelectedMarketRowContext = createContext<string | undefined>(
+  undefined,
+);
+
 export function useSelectedMarketRow(
-  rows: IResponsiveMarketRow[],
-  selectedKey: string | undefined,
-): IResponsiveMarketRow[] {
+  rows: readonly MarketRow[],
+): readonly MarketRow[] {
+  const selectedKey = useContext(SelectedMarketRowContext);
   const activeBackground = useTheme().bgActive.val;
   const hasSelectedRow =
     Boolean(selectedKey) && rows.some((row) => row.key === selectedKey);

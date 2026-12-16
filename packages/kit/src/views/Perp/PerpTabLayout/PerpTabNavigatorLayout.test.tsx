@@ -92,9 +92,9 @@ jest.mock('../hooks/usePerpsTradingUiMode', () => ({
 jest.mock('../router', () => {
   const { useContext: useMockContext } =
     jest.requireActual<typeof import('react')>('react');
-  const { PerpSelectedPairContext: mockPairContext } = jest.requireActual<
-    typeof import('./perpTabLayoutState')
-  >('./perpTabLayoutState');
+  const { SelectedMarketRowContext: mockPairContext } = jest.requireActual<
+    typeof import('../../../components/NativePerpsMarketList/useSelectedMarketRow')
+  >('../../../components/NativePerpsMarketList/useSelectedMarketRow');
   return {
     PagePerp: () => (
       <div data-testid="simple-home">{useMockContext(mockPairContext)}</div>

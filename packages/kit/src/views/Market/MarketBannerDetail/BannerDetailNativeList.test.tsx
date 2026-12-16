@@ -7,8 +7,6 @@ import { MarketListWidthContext } from '@onekeyhq/kit/src/components/NativePerps
 import type { NativeMarketList } from '@onekeyhq/kit/src/components/NativePerpsMarketList/NativeMarketList';
 import type { IMarketStockPublicItem } from '@onekeyhq/shared/types/marketV2';
 
-import { MarketSideListContext } from '../MarketTabLayout/MarketTwoColumnContext';
-
 import { BannerDetailStockFlatList } from './BannerDetailStockFlatList';
 
 import type { BannerDetailListColumnHeader } from './BannerDetailListColumnHeader';
@@ -30,7 +28,6 @@ jest.mock(
 );
 jest.mock('@onekeyhq/components', () => ({
   Stack: ({ children }: import('react').PropsWithChildren) => children,
-  useTheme: () => ({ bgActive: { val: 'active' } }),
   useTabBarHeight: () => 60,
 }));
 jest.mock(
@@ -73,7 +70,6 @@ jest.mock('./BannerDetailListColumnHeader', () => ({
   },
 }));
 
-const sideList = { selectedRowKey: 'AAPL', openListPage: jest.fn() };
 const items = [
   { stockId: 'AAPL', priceChange24hPercent: '1' },
   { stockId: 'TSLA', priceChange24hPercent: '3' },
@@ -87,16 +83,14 @@ function setup({
 } = {}) {
   const onItemPress = jest.fn();
   render(
-    <MarketSideListContext.Provider value={sideList}>
-      <MarketListWidthContext.Provider value={width}>
-        <BannerDetailStockFlatList
-          items={items}
-          onChangeSortPress={jest.fn()}
-          onItemPress={onItemPress}
-          {...props}
-        />
-      </MarketListWidthContext.Provider>
-    </MarketSideListContext.Provider>,
+    <MarketListWidthContext.Provider value={width}>
+      <BannerDetailStockFlatList
+        items={items}
+        onChangeSortPress={jest.fn()}
+        onItemPress={onItemPress}
+        {...props}
+      />
+    </MarketListWidthContext.Provider>,
   );
   return { onItemPress };
 }
@@ -127,11 +121,4 @@ it('takes the header columns from the width the list ends up with', () => {
   setup({ width: 1100 });
   expect(mockHeader?.columnMode).toBe('three');
   expect(mockHeader?.isAboveNativeRows).toBe(true);
-});
-
-it('highlights the stock that is open beside the list', () => {
-  setup();
-  expect(
-    mockList?.rows.map((row) => row.style?.container?.backgroundColor),
-  ).toEqual(['active', undefined]);
 });

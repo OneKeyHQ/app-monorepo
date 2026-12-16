@@ -8,7 +8,7 @@ import { useInPageBackHandler } from '../../../components/InPageTwoColumn/useInP
 import { useListPageSlide } from '../../../components/InPageTwoColumn/useListPageSlide';
 import { LazyLoadPage } from '../../../components/LazyLoadPage';
 
-import type { IMarketListPage } from './marketTabLayoutState';
+import type { IMarketListPageParams } from './marketTabLayoutState';
 
 const MarketBannerDetailPage = LazyLoadPage(() =>
   import('../MarketBannerDetail').then((module) => ({
@@ -34,7 +34,7 @@ export function MarketListPageLayer({
   isTopPage,
   ...slide
 }: {
-  params: IMarketListPage['params'];
+  params: IMarketListPageParams;
   // No detail is open over the page or beside it.
   isTopPage: boolean;
 } & Parameters<typeof useListPageSlide>[0]) {

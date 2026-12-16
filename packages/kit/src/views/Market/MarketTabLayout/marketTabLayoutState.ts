@@ -75,26 +75,25 @@ export function arrangeMarketColumns<T extends { name: string }>(
   return arranged.length === routes.length ? undefined : arranged;
 }
 
-export type IMarketListPage = {
-  name: ETabMarketRoutes.MarketBannerDetail;
-  params: ITabMarketParamList[ETabMarketRoutes.MarketBannerDetail];
-};
+export type IMarketListPageParams =
+  ITabMarketParamList[ETabMarketRoutes.MarketBannerDetail];
 export type IMarketStackRoute = { name: string; key?: string; params?: object };
 
-// Opens a page in the left column, below the detail, which the layout then
-// closes. Returns undefined when the page is there already.
+// Opens a banner page in the left column, below the detail, which the layout
+// then closes. Returns undefined when the page is there already.
 export function openMarketListPage(
   routes: IMarketStackRoute[],
-  page: IMarketListPage,
+  params: IMarketListPageParams,
 ): IMarketStackRoute[] | undefined {
+  const name = ETabMarketRoutes.MarketBannerDetail;
   const current = routes[routes.length - 2];
   const isOpen =
-    current?.name === page.name &&
-    (current.params as IMarketListPage['params'] | undefined)?.tokenListId ===
-      page.params.tokenListId;
+    current?.name === name &&
+    (current.params as IMarketListPageParams | undefined)?.tokenListId ===
+      params.tokenListId;
   return isOpen
     ? undefined
-    : [...routes.slice(0, -1), page, ...routes.slice(-1)];
+    : [...routes.slice(0, -1), { name, params }, ...routes.slice(-1)];
 }
 
 export function closeMarketDetail(

@@ -27,11 +27,8 @@ const TOKEN_LIST: IBannerDetailMobileListKind<IMarketToken> = {
 };
 
 // The mobile list for token banners: the mobile Trending tab's rows.
-export function BannerDetailTokenFlatList({
-  data,
-  ...props
-}: Omit<IBannerDetailMobileListProps<IMarketToken>, 'items'> & {
-  data: IMarketToken[];
-}) {
-  return <BannerDetailMobileList {...props} items={data} kind={TOKEN_LIST} />;
+export function BannerDetailTokenFlatList(
+  props: IBannerDetailMobileListProps<IMarketToken>,
+) {
+  return <BannerDetailMobileList {...props} kind={TOKEN_LIST} />;
 }

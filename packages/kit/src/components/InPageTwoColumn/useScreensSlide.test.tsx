@@ -8,7 +8,6 @@ import type { SharedValue } from 'react-native-reanimated';
 
 type IFrame = { timeSincePreviousFrame: number | null };
 
-const mockShared: { value: unknown }[] = [];
 let mockReducedMotion = false;
 let mockFrame: (frame: IFrame) => void = () => undefined;
 let mockIsRunning = false;
@@ -34,10 +33,7 @@ jest.mock('react-native-reanimated', () => {
     useReducedMotion: () => mockReducedMotion,
     useSharedValue: (initial: unknown) => {
       const ref = useRef<{ value: unknown } | undefined>(undefined);
-      if (!ref.current) {
-        ref.current = { value: initial };
-        mockShared.push(ref.current);
-      }
+      if (!ref.current) ref.current = { value: initial };
       return ref.current;
     },
   };
@@ -97,7 +93,6 @@ function setup(initialProps: IProps) {
 }
 
 beforeEach(() => {
-  mockShared.length = 0;
   mockReducedMotion = false;
   mockIsRunning = false;
   mockListOnScreen = null;

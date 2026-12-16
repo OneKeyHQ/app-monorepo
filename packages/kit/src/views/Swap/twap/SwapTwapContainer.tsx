@@ -326,6 +326,30 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     <SwapThirdPartyNotice />
   ) : null;
 
+  // Cards beside the desktop form, and without a border in a tablet's column.
+  const renderSchedule = (borderless: boolean) => (
+    <TwapSchedulePreviewCard
+      borderless={borderless}
+      fromToken={fromToken}
+      toToken={toToken}
+      fromAmount={fromAmount}
+      toAmount={displayToAmount}
+      instantRate={quote?.instantRate}
+      quote={quote}
+      numberOfParts={numberOfParts}
+      intervalSeconds={intervalSeconds}
+    />
+  );
+  const renderOrders = (borderless: boolean) => (
+    <TwapDesktopOrderPanel
+      borderless={borderless}
+      openOrders={openOrders}
+      historyOrders={historyOrders}
+      warningsByOrderId={warningsByOrderId}
+      onOrderPress={handleOpenOrderDetail}
+    />
+  );
+
   const renderFormControls = (isMobileSurface: boolean) => (
     <YStack gap="$3">
       <SwapQuoteInput
@@ -457,25 +481,9 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
                   enterStyle={TWAP_RIGHT_COLUMN_HIDDEN_STYLE}
                   exitStyle={TWAP_RIGHT_COLUMN_HIDDEN_STYLE}
                 >
-                  {showRightSchedule ? (
-                    <TwapSchedulePreviewCard
-                      fromToken={fromToken}
-                      toToken={toToken}
-                      fromAmount={fromAmount}
-                      toAmount={displayToAmount}
-                      instantRate={quote?.instantRate}
-                      quote={quote}
-                      numberOfParts={numberOfParts}
-                      intervalSeconds={intervalSeconds}
-                    />
-                  ) : (
-                    <TwapDesktopOrderPanel
-                      openOrders={openOrders}
-                      historyOrders={historyOrders}
-                      warningsByOrderId={warningsByOrderId}
-                      onOrderPress={handleOpenOrderDetail}
-                    />
-                  )}
+                  {showRightSchedule
+                    ? renderSchedule(false)
+                    : renderOrders(false)}
                 </YStack>
               ) : null}
             </AnimatePresence>
@@ -537,19 +545,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
               {thirdPartyNotice}
             </SwapTwoPaneForm>
             <SwapTwoPaneSide pane={pane}>
-              {isBesidePane && hasPositiveAmount ? (
-                <TwapSchedulePreviewCard
-                  borderless
-                  fromToken={fromToken}
-                  toToken={toToken}
-                  fromAmount={fromAmount}
-                  toAmount={displayToAmount}
-                  instantRate={quote?.instantRate}
-                  quote={quote}
-                  numberOfParts={numberOfParts}
-                  intervalSeconds={intervalSeconds}
-                />
-              ) : null}
+              {isBesidePane && hasPositiveAmount ? renderSchedule(true) : null}
               {/* The orders panel matches the form's height and scrolls
                   inside, as the swap form's provider panel does. */}
               {isBesidePane && !hasPositiveAmount ? (
@@ -560,13 +556,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
                   left={0}
                   right={0}
                 >
-                  <TwapDesktopOrderPanel
-                    openOrders={openOrders}
-                    historyOrders={historyOrders}
-                    warningsByOrderId={warningsByOrderId}
-                    onOrderPress={handleOpenOrderDetail}
-                    borderless
-                  />
+                  {renderOrders(true)}
                 </YStack>
               ) : null}
             </SwapTwoPaneSide>

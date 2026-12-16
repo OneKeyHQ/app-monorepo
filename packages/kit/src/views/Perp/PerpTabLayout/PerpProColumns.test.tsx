@@ -55,9 +55,9 @@ function MockPrice() {
   return <>{useContext(PerpTabInFrontContext) ? 'live' : 'paused'}</>;
 }
 jest.mock('../pages/MobilePerpMarketRoute', () => ({
-  MobilePerpMarketRoute: ({ columnWidth }: { columnWidth: number }) => (
+  MobilePerpMarketRoute: () => (
     <div data-testid="chart">
-      <MockPane /> {columnWidth} <MockPrice />
+      <MockPane /> <MockPrice />
     </div>
   ),
 }));
@@ -92,7 +92,7 @@ describe('the professional mode of the iPad Perps tab', () => {
     waitForChart();
     expect(getColumns()).toEqual({
       form: 'primary',
-      chart: 'secondary 601 live',
+      chart: 'secondary live',
     });
   });
 
@@ -110,7 +110,7 @@ describe('the professional mode of the iPad Perps tab', () => {
     mockIsInFront = true;
     rerender(columns());
     waitForChart();
-    expect(getColumns().chart).toBe('secondary 601 live');
+    expect(getColumns().chart).toBe('secondary live');
   });
 
   it('keeps the chart behind another tab, without live prices', () => {
@@ -118,10 +118,10 @@ describe('the professional mode of the iPad Perps tab', () => {
     waitForChart();
     mockIsInFront = false;
     rerender(columns());
-    expect(getColumns().chart).toBe('secondary 601 paused');
+    expect(getColumns().chart).toBe('secondary paused');
     mockIsInFront = true;
     rerender(columns());
-    expect(getColumns().chart).toBe('secondary 601 live');
+    expect(getColumns().chart).toBe('secondary live');
   });
 
   it('does not build the chart behind another tab after a turn', () => {

@@ -44,10 +44,7 @@ export function useToMarketBannerDetail() {
           params,
         });
       } else if (openListPage) {
-        openListPage({
-          name: ETabMarketRoutes.MarketBannerDetail,
-          params,
-        });
+        openListPage(params);
       } else {
         navigation.push(ETabMarketRoutes.MarketBannerDetail, params);
       }

@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 
-import { renderHook } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { acquireTransientWindowRotation } from '@onekeyhq/shared/src/utils/transientWindowRotation';
@@ -13,12 +13,15 @@ import {
 } from './useInPageTwoColumn';
 
 let mockWindow = { width: 0, height: 0 };
+const mockListeners = new Set<() => void>();
 jest.mock('react-native', () => ({
   Dimensions: {
     get: () => mockWindow,
-    addEventListener: () => ({ remove: () => undefined }),
+    addEventListener: (_event: string, listener: () => void) => {
+      mockListeners.add(listener);
+      return { remove: () => mockListeners.delete(listener) };
+    },
   },
-  useWindowDimensions: () => mockWindow,
 }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
@@ -33,6 +36,25 @@ const setDevice = (device: IDevice, width: number, height: number) => {
   platformEnv.isNativeAndroid = device === 'android';
   mockWindow = { width, height };
 };
+
+const resizeTo = (width: number, height: number) =>
+  act(() => {
+    mockWindow = { width, height };
+    mockListeners.forEach((listener) => listener());
+  });
+
+it.each([
+  ['useIsInPageTwoColumn', useIsInPageTwoColumn],
+  ['useIsTabletWindow', useIsTabletWindow],
+])('%s renders only when its answer changes', (_, useAnswer) => {
+  setDevice('iPad', 600, 1158);
+  const answers: boolean[] = [];
+  renderHook(() => answers.push(useAnswer()));
+  resizeTo(620, 1158);
+  resizeTo(1158, 756);
+  resizeTo(1200, 756);
+  expect(answers).toEqual([false, true]);
+});
 
 describe('useIsInPageTwoColumn', () => {
   it.each<[string, IDevice, number, number, boolean]>([

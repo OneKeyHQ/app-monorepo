@@ -90,7 +90,7 @@ describe('useToMarketBannerDetail', () => {
 
   it('opens the banner page in the list column beside a detail', () => {
     const openListPage = jest.fn();
-    const sideList = { selectedRowKey: undefined, openListPage };
+    const sideList = { openListPage };
     const banner = makeBanner();
     const { result } = renderHook(() => useToMarketBannerDetail(), {
       wrapper: ({ children }: PropsWithChildren) =>
@@ -105,10 +105,9 @@ describe('useToMarketBannerDetail', () => {
       result.current(banner);
     });
 
-    expect(openListPage).toHaveBeenCalledWith({
-      name: 'MarketBannerDetail',
-      params: expect.objectContaining({ tokenListId: banner.tokenListId }),
-    });
+    expect(openListPage).toHaveBeenCalledWith(
+      expect.objectContaining({ tokenListId: banner.tokenListId }),
+    );
     expect(mockNavigationPush).not.toHaveBeenCalled();
   });
 

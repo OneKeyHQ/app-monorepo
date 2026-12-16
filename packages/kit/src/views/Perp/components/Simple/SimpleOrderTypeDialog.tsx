@@ -14,6 +14,7 @@ import {
   useIsTabletWindow,
 } from '@onekeyhq/components';
 import { AmountKeypadKeys } from '@onekeyhq/kit/src/components/AmountKeypad';
+import { AMOUNT_KEYPAD_INPUT_PROPS } from '@onekeyhq/kit/src/components/AmountKeypad/amountKeypadRules';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { formatHlPrice } from '@onekeyhq/shared/src/utils/perpsUtils';
@@ -167,10 +168,8 @@ function OrderTypeContent({
                   autoFocus: true,
                   autoScrollToTop: false,
                   keyboardType: 'decimal-pad' as const,
-                  // The keys below type the price. iPadOS would still show
-                  // its shortcut bar, which it reports as a keyboard.
-                  showSoftInputOnFocus: false,
-                  disableKeyboardShortcuts: true,
+                  // The keys below type the price.
+                  ...AMOUNT_KEYPAD_INPUT_PROPS,
                   selectTextOnFocus: true,
                   selection,
                   onSelectionChange: ({
