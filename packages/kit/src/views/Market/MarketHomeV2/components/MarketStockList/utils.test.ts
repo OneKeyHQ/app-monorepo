@@ -5,6 +5,7 @@ import {
   buildMarketStockListQueryKey,
   downsampleStockSparkline,
   getMarketStockSortByColumn,
+  isMarketStockAlwaysOpen,
   parseMarketStockNumber,
 } from './utils';
 
@@ -98,5 +99,30 @@ describe('market stock list utils', () => {
     expect(downsampleStockSparkline([1, 2, 3])).toEqual([1, 2, 3]);
     expect(downsampleStockSparkline([1, Number.NaN, 3])).toEqual([1, 3]);
     expect(downsampleStockSparkline([1, 2, 3, 4, 5], 3)).toEqual([1, 3, 5]);
+  });
+});
+
+describe('isMarketStockAlwaysOpen', () => {
+  const variant = (issuer: string) => ({ tokenId: issuer, issuer });
+
+  it('marks stocks with a non-Ondo issuer token as 24/7', () => {
+    expect(
+      isMarketStockAlwaysOpen(
+        createStock('AAPL', {
+          variants: [variant('ondo'), variant('xstocks')],
+        }),
+      ),
+    ).toBe(true);
+  });
+
+  it('does not mark Ondo-only or token-less stocks', () => {
+    expect(
+      isMarketStockAlwaysOpen(
+        createStock('AAPL', {
+          variants: [variant('Ondo'), variant('coingecko')],
+        }),
+      ),
+    ).toBe(false);
+    expect(isMarketStockAlwaysOpen(createStock('AAPL'))).toBe(false);
   });
 });
