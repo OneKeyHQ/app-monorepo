@@ -132,16 +132,19 @@ async function waitFor(condition: () => boolean) {
 }
 
 // Sends one request the way the extension's background does: axios, the XHR
-// shim, then the app's fetch. Returns the text of every request log line.
+// shim, then the app's fetch. A request with a body is a POST. Returns the text
+// of every request log line.
 async function requestLogOf({
   path,
   params,
+  body,
   fetch,
   config,
   afterSent,
 }: {
   path: string;
   params?: Record<string, string>;
+  body?: unknown;
   fetch: IStubFetch;
   config?: AxiosRequestConfig & { autoHandleError?: boolean };
   afterSent?: () => void;
@@ -152,9 +155,11 @@ async function requestLogOf({
     baseURL: SWAP_ENDPOINT,
     ...(autoHandleError === undefined ? {} : { autoHandleError }),
   } as AxiosRequestConfig);
-  const request = client
-    .get(path, { params, ...requestConfig })
-    .catch(() => undefined);
+  const request = (
+    body === undefined
+      ? client.get(path, { params, ...requestConfig })
+      : client.post(path, body, { params, ...requestConfig })
+  ).catch(() => undefined);
   if (afterSent) {
     await waitFor(() => stubFetch.mock.calls.length > 0);
     afterSent();
@@ -179,25 +184,25 @@ function expectNoContractInTheLog() {
   expect(mockLogLines.join('\n').toLowerCase()).not.toContain(HEX_64);
 }
 
+beforeAll(async () => {
+  jest.spyOn(console, 'log').mockImplementation(() => undefined);
+  jest.spyOn(console, 'error').mockImplementation(() => undefined);
+  // The extension's background has no XMLHttpRequest: axios sends through the
+  // XHR shim, and so through the app's fetch and its log lines as well.
+  Reflect.deleteProperty(globalThis, 'XMLHttpRequest');
+  await import('../polyfills/xhrShim/xhrShimV1');
+  globalThis.fetch = stubFetch as unknown as typeof fetch;
+  await import('./fetchInterceptor');
+  axios = (await import('axios')).default;
+  await import('./axiosInterceptor');
+});
+
+beforeEach(() => {
+  mockLogLines.length = 0;
+  stubFetch.mockReset();
+});
+
 describe('the request log of the lookup by contract address', () => {
-  beforeAll(async () => {
-    jest.spyOn(console, 'log').mockImplementation(() => undefined);
-    jest.spyOn(console, 'error').mockImplementation(() => undefined);
-    // The extension's background has no XMLHttpRequest: axios sends through
-    // the XHR shim, and so through the app's fetch and its log lines as well.
-    Reflect.deleteProperty(globalThis, 'XMLHttpRequest');
-    await import('../polyfills/xhrShim/xhrShimV1');
-    globalThis.fetch = stubFetch as unknown as typeof fetch;
-    await import('./fetchInterceptor');
-    axios = (await import('axios')).default;
-    await import('./axiosInterceptor');
-  });
-
-  beforeEach(() => {
-    mockLogLines.length = 0;
-    stubFetch.mockReset();
-  });
-
   it('holds the fixed route in place of the URL when the token is found', async () => {
     const lines = await requestLogOf({
       path: TOKEN_DETAIL_PATH,
@@ -374,5 +379,86 @@ describe('the request log of the lookup by contract address', () => {
         ),
       ]);
     });
+  });
+});
+
+describe('the request log of the Add Token lookup', () => {
+  const TOKEN_SEARCH_PATH = '/wallet/v1/account/token/search';
+  const TOKEN_SEARCH_BATCH_PATH = '/wallet/v1/account/token/search-batch';
+  // The Add Token form's lookup on Starknet, where the form takes 32-byte hex.
+  const SEARCH_BODY = {
+    networkId: 'starknet--0x534e5f4d41494e',
+    accountAddress: '',
+    contractList: [CONTRACT],
+  };
+
+  function expectNoContractInTheLogOfTheSearch() {
+    expect(stubFetch.mock.calls.length).toBeGreaterThan(0);
+    expect(String(stubFetch.mock.calls[0][1]?.body)).toContain(CONTRACT);
+    expect(mockLogLines.join('\n').toLowerCase()).not.toContain(HEX_64);
+  }
+
+  it('holds the fixed route in place of the URL when the token is found', async () => {
+    const lines = await requestLogOf({
+      path: TOKEN_SEARCH_PATH,
+      body: SEARCH_BODY,
+      fetch: answerWith(200, { code: 0, data: [] }),
+    });
+
+    expect(lines).toEqual([
+      `axios:post:${TOKEN_SEARCH_PATH}, requestId: request-1`,
+      `fetch:POST:${TOKEN_SEARCH_PATH}, requestId: request-1`,
+      `fetch:POST:${TOKEN_SEARCH_PATH}:200, requestId: request-1, responseCode: 0, errorMessage: `,
+      `axios:post:${TOKEN_SEARCH_PATH}:200, requestId: request-1, responseCode: 0, errorMessage: `,
+    ]);
+    expectNoContractInTheLogOfTheSearch();
+  });
+
+  it.each([400, 500])(
+    'holds the status of a failed request with HTTP %i, and neither the message nor the code of a service that repeats the contract',
+    async (status) => {
+      const lines = await requestLogOf({
+        path: TOKEN_SEARCH_PATH,
+        body: SEARCH_BODY,
+        fetch: answerWith(status, ANSWER_REPEATING_THE_CONTRACT),
+      });
+
+      expect(lines).toEqual([
+        `axios:post:${TOKEN_SEARCH_PATH}, requestId: request-1`,
+        `fetch:POST:${TOKEN_SEARCH_PATH}, requestId: request-1`,
+        `fetch:POST:${TOKEN_SEARCH_PATH}:${status}, requestId: request-1, responseCode: 0, errorMessage: `,
+        `axios:post:${TOKEN_SEARCH_PATH}:${status}, requestId: request-1, responseCode: , errorMessage: `,
+      ]);
+      expectNoContractInTheLogOfTheSearch();
+    },
+  );
+
+  it('holds neither the message nor the code of an answer with an error code', async () => {
+    const lines = await requestLogOf({
+      path: TOKEN_SEARCH_PATH,
+      body: SEARCH_BODY,
+      fetch: answerWith(200, ANSWER_REPEATING_THE_CONTRACT),
+      config: { autoHandleError: false },
+    });
+
+    expect(lines).toContain(
+      `axios:post:${TOKEN_SEARCH_PATH}:200, requestId: request-1, responseCode: , errorMessage: `,
+    );
+    expectNoContractInTheLogOfTheSearch();
+  });
+
+  it('logs a failed request of the batch lookup as before', async () => {
+    const lines = await requestLogOf({
+      path: TOKEN_SEARCH_BATCH_PATH,
+      body: { networkId: 'evm--1', contractList: [], queries: [] },
+      fetch: answerWith(400, { code: 4000, message: 'bad request' }),
+    });
+
+    expect(lines).toEqual([
+      `axios:post:${TOKEN_SEARCH_BATCH_PATH}, requestId: request-1`,
+      `fetch:POST:${SWAP_ENDPOINT}${TOKEN_SEARCH_BATCH_PATH}, requestId: request-1`,
+      `fetch:POST:${SWAP_ENDPOINT}${TOKEN_SEARCH_BATCH_PATH}:400, requestId: request-1, responseCode: 0, errorMessage: `,
+      `axios:post:${TOKEN_SEARCH_BATCH_PATH}:400, requestId: request-1, responseCode: 4000, errorMessage: bad request`,
+    ]);
   });
 });
