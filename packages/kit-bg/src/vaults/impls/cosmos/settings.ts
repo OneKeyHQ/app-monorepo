@@ -105,11 +105,6 @@ const settings: IVaultSettings = {
       curve: 'secp256k1',
       nativeTokenAddress: 'afet',
     },
-    'cosmos--juno-1': {
-      addressPrefix: 'juno',
-      curve: 'secp256k1',
-      nativeTokenAddress: 'ujuno',
-    },
     'cosmos--secret-4': {
       addressPrefix: 'secret',
       curve: 'secp256k1',
@@ -129,11 +124,6 @@ const settings: IVaultSettings = {
       addressPrefix: 'bbn',
       curve: 'secp256k1',
       nativeTokenAddress: 'ubbn',
-    },
-    'cosmos--noble-1': {
-      addressPrefix: 'noble',
-      curve: 'secp256k1',
-      nativeTokenAddress: 'uusdc',
     },
   },
 

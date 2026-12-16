@@ -742,31 +742,6 @@ const ace: IServerNetwork = {
   'defaultEnabled': true,
   'backendIndex': false,
 };
-const cyeth: IServerNetwork = {
-  'impl': 'evm',
-  'chainId': '7560',
-  'id': 'evm--7560',
-  'name': 'Cyber',
-  'symbol': 'ETH',
-  'code': 'cyeth',
-  'shortcode': 'cyeth',
-  'shortname': 'cyeth',
-  'decimals': 18,
-  'feeMeta': {
-    'decimals': 9,
-    'symbol': 'Gwei',
-  },
-  'status': ENetworkStatus.TRASH,
-  'isTestnet': false,
-  'extensions': {
-    'position': 9999,
-    'isTokenSupported': true,
-    'isNFTEnabled': false,
-  },
-  'logoURI': 'https://uni.onekey-asset.com/static/chain/cyeth.png',
-  'defaultEnabled': false,
-  'backendIndex': false,
-};
 const cronos: IServerNetwork = {
   'impl': 'evm',
   'chainId': '25',
@@ -1550,26 +1525,6 @@ const fetchai: IServerNetwork = {
   'status': ENetworkStatus.LISTED,
 };
 
-const juno: IServerNetwork = {
-  'chainId': 'juno-1',
-  'code': 'juno',
-  'decimals': 6,
-  'id': 'cosmos--juno-1',
-  'impl': 'cosmos',
-  'isTestnet': false,
-  'logoURI': 'https://uni.onekey-asset.com/static/chain/juno.png',
-  'name': 'Juno',
-  'shortcode': 'juno',
-  'shortname': 'Juno',
-  'symbol': 'JUNO',
-  'feeMeta': {
-    'decimals': 6,
-    'symbol': 'JUNO',
-  },
-  'defaultEnabled': false,
-  'status': ENetworkStatus.TRASH,
-};
-
 const secret: IServerNetwork = {
   'chainId': 'secret-4',
   'code': 'secretnetwork',
@@ -1648,26 +1603,6 @@ const bbnTestnet: IServerNetwork = {
   },
   'defaultEnabled': false,
   'status': ENetworkStatus.LISTED,
-};
-
-const noble: IServerNetwork = {
-  'chainId': 'noble-1',
-  'code': 'noble',
-  'decimals': 6,
-  'id': 'cosmos--noble-1',
-  'impl': 'cosmos',
-  'isTestnet': false,
-  'logoURI': 'https://uni.onekey-asset.com/static/chain/noble.png',
-  'name': 'Noble',
-  'shortcode': 'noble',
-  'shortname': 'Noble',
-  'symbol': 'USDC',
-  'feeMeta': {
-    'decimals': 6,
-    'symbol': 'UUSDC',
-  },
-  'defaultEnabled': false,
-  'status': ENetworkStatus.TRASH,
 };
 
 const lightning: IServerNetwork = {
@@ -1921,6 +1856,10 @@ const mantaAtlantic: IServerNetwork = {
   'status': ENetworkStatus.TRASH,
 };
 
+export function getRetiredPresetNetwork(networkId: string | undefined) {
+  return networkId === mantaAtlantic.id ? mantaAtlantic : undefined;
+}
+
 const hydradx: IServerNetwork = {
   'chainId': 'hydration',
   'code': 'hydration',
@@ -1979,26 +1918,6 @@ const assethubKusama: IServerNetwork = {
   'isTestnet': false,
   'logoURI': 'https://uni.onekey-asset.com/static/chain/dot-ksm-assethub.png',
   'defaultEnabled': false,
-};
-
-const bifrost: IServerNetwork = {
-  'chainId': 'bifrost-ksm',
-  'code': 'bifrost',
-  'decimals': 12,
-  'id': 'dot--bifrost-ksm',
-  'impl': 'dot',
-  'isTestnet': false,
-  'logoURI': 'https://uni.onekey-asset.com/static/chain/bnc.png',
-  'name': 'Bifrost Kusama',
-  'shortcode': 'bifrost',
-  'shortname': 'BNC',
-  'symbol': 'BNC',
-  'feeMeta': {
-    'decimals': 12,
-    'symbol': 'BNC',
-  },
-  'defaultEnabled': false,
-  'status': ENetworkStatus.TRASH,
 };
 
 const bifrostDot: IServerNetwork = {
@@ -2082,26 +2001,6 @@ const nexa: IServerNetwork = {
   },
   'defaultEnabled': true,
   'status': ENetworkStatus.LISTED,
-};
-
-const dnx: IServerNetwork = {
-  'chainId': '0',
-  'code': 'dnx',
-  'decimals': 9,
-  'id': 'dynex--0',
-  'impl': 'dynex',
-  'isTestnet': false,
-  'logoURI': 'https://uni.onekey-asset.com/static/chain/dynex.png',
-  'name': 'Dynex',
-  'shortcode': 'dnx',
-  'shortname': 'DNX',
-  'symbol': 'DNX',
-  'feeMeta': {
-    'decimals': 9,
-    'symbol': 'DNX',
-  },
-  'defaultEnabled': false,
-  'status': ENetworkStatus.TRASH,
 };
 
 const sui: IServerNetwork = {
@@ -2361,19 +2260,6 @@ const chainsOnlyEnabledInDev = [
 
 // The Web app (not web-embed) does not support the client-scanned privacy chains.
 const chainsUnsupportedOnWeb = new Set([zec, xmr]);
-
-// Delisted presets. They are no longer offered, but existing accounts and
-// address book entries on them still resolve through getRetiredPresetNetwork.
-const retiredPresetNetworks = new Map<string, IServerNetwork>(
-  [mantaAtlantic, cyeth, juno, noble, bifrost, dnx].map((network) => [
-    network.id,
-    network,
-  ]),
-);
-
-export function getRetiredPresetNetwork(networkId: string | undefined) {
-  return networkId ? retiredPresetNetworks.get(networkId) : undefined;
-}
 
 export const presetNetworksMap = {
   xmr,

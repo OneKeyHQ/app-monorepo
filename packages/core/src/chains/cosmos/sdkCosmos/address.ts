@@ -125,7 +125,7 @@ export const isValidContractAddress = (
     }
     const data = bech32.fromWords(words);
 
-    // example: juno 32 length
+    // example: osmosis 32 length
     // example: terra 20 length
     return data.length === 32 || data.length === 20;
   } catch {

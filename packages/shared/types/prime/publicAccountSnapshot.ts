@@ -27,7 +27,6 @@ export type ICloudPublicAccountImpl =
   | 'alph'
   | 'neo'
   | 'scdo'
-  | 'dynex'
   | 'lightning'
   | 'tlightning'
   | 'nostr';

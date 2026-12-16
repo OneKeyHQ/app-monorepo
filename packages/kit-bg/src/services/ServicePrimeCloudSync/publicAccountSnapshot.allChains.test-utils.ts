@@ -32,7 +32,6 @@ export const PUBLIC_ACCOUNT_ALL_CHAIN_IMPLS = [
   'cfx',
   'nervos',
   'cosmos',
-  'dynex',
   'doge',
   'dot',
   'evm',
@@ -442,12 +441,6 @@ const sdkPublicVectors = {
     'address':
       'npub10xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqpkge6d',
   },
-  'dynex': {
-    'address':
-      'XwoVJ88vVG42nynHrHGoR52D7KNvFUZ416syNR6abrvaEZoA84oQj4NPyWEDPVJZkvNCWK59FmrEoSBXGNVzu4W71spSa99BP',
-    'spend': 'd75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a',
-    'view': '3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c',
-  },
   'alph': {
     'pub': '0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798',
     'address': '13nr2XuF1VYfEgBLsXBQFrZcfzNvACP8cDz5CdAwk6BUz',
@@ -470,7 +463,6 @@ const COINS: Record<ICloudPublicAccountImpl, string> = {
   cfx: '503',
   nervos: '309',
   cosmos: '118',
-  dynex: '29538',
   doge: '3',
   dot: '354',
   evm: '60',
@@ -502,7 +494,6 @@ const UTXO = new Set<ICloudPublicAccountImpl>([
   'bch',
   'nexa',
   'neurai',
-  'dynex',
 ]);
 const VARIANT = new Set<ICloudPublicAccountImpl>([
   'cosmos',
@@ -716,19 +707,6 @@ export async function publicAccountAllChainFixtures(): Promise<
       address: pubkeyToAddress(`0x${secp}`, { config: getConfig('mainnet') }),
       pub: secp,
       source: 'existing sdkCkb.pubkeyToAddress SEC1 public point',
-    },
-    {
-      impl: 'dynex',
-      kind: 'hardware',
-      networkId: 'dynex--0',
-      template: "m/44'/29538'/0'/0'/$$INDEX$$'",
-      path: "m/44'/29538'/0'/0'/0'",
-      address: sdkPublicVectors.dynex.address,
-      pub: '',
-      relPath: '',
-      addresses: {},
-      source:
-        'CryptoNote standard prefix185; RFC8032 public spend/view points and checksum',
     },
   ] satisfies Array<Parameters<typeof fixture>[0]>;
   result.push(

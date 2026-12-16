@@ -14,10 +14,7 @@ import coreChainApi, {
   getCoreChainApiScopeByImpl,
 } from '@onekeyhq/core/src/instance/coreChainApi';
 import { EAddressEncodings } from '@onekeyhq/core/src/types';
-import {
-  getPresetNetworks,
-  getRetiredPresetNetwork,
-} from '@onekeyhq/shared/src/config/presetNetworks';
+import { getPresetNetworks } from '@onekeyhq/shared/src/config/presetNetworks';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
@@ -28,7 +25,6 @@ import type {
 } from '@onekeyhq/shared/types/prime/publicAccountSnapshot';
 
 import { createVaultInstance } from '../../vaults/factory';
-import { cnFastHash, encodeVarInt } from '../../vaults/impls/dnx/utils';
 import { publicKeyToAddress } from '../../vaults/impls/scdo/utils';
 import {
   getVaultSettings,
@@ -88,34 +84,8 @@ const ADA_ADDRESS =
   'addr1qyrqyaqmp660u4jrpxv5xytsruvl0t644lwxvyvhsm7k3ye8xynpv3levq92pp7cmu7seltu8qxne2thlvpkqpd2k7mquxwa5w';
 const ADA_STAKE = 'stake1uynnzfskglukqz4qslvd70gvl47rsrfu49mlkqmqqk4t0ds3rdgqv';
 
-function cryptoNoteEncode(hex: string): string {
-  const alphabet = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
-  const bytes = Buffer.from(hex, 'hex');
-  const widths = [0, 2, 3, 5, 6, 7, 9, 10, 11];
-  const encoded: string[] = [];
-  for (let offset = 0; offset < bytes.length; offset += 8) {
-    const block = bytes.subarray(offset, offset + 8);
-    let value = BigInt(`0x${block.toString('hex')}`);
-    let text = '';
-    while (value > 0n) {
-      text = alphabet[Number(value % 58n)] + text;
-      value /= 58n;
-    }
-    encoded.push(text.padStart(widths[block.length], '1'));
-  }
-  return encoded.join('');
-}
-
-function dynexAddress(): string {
-  const body = `${encodeVarInt(185)}${ED}${ED}`;
-  return cryptoNoteEncode(body + cnFastHash(body).slice(2, 10));
-}
-
 async function fixture(impl: ICloudPublicAccountImpl) {
-  // Dynex is no longer a preset, but its existing accounts still sync.
-  const network =
-    getPresetNetworks().find((item) => item.impl === impl) ??
-    (impl === 'dynex' ? getRetiredPresetNetwork('dynex--0') : undefined);
+  const network = getPresetNetworks().find((item) => item.impl === impl);
   if (!network) throw new PublicAccountSnapshotUnsupportedError();
   const settings = await getVaultSettings({ networkId: network.id });
   const deriveInfo = settings.accountDeriveInfo.default;
@@ -138,10 +108,7 @@ async function fixture(impl: ICloudPublicAccountImpl) {
       networkId: network.id,
       type: policy.type,
       template: deriveInfo.template,
-      path:
-        policy.type === 'utxo' && impl !== 'dynex'
-          ? fullPath.replace(/\/0\/0$/, '')
-          : fullPath,
+      path: policy.type === 'utxo' ? fullPath.replace(/\/0\/0$/, '') : fullPath,
       pathIndex: 0,
       coinType: deriveInfo.coinType,
       idSuffix: deriveInfo.idSuffix,
@@ -239,13 +206,6 @@ async function fixture(impl: ICloudPublicAccountImpl) {
       address: ADA_ADDRESS,
       relPath: '0/0',
       addresses: { '0/0': ADA_ADDRESS, '2/0': ADA_STAKE },
-    });
-  } else if (impl === 'dynex') {
-    Object.assign(account, {
-      address: dynexAddress(),
-      xpub: '',
-      relPath: '',
-      addresses: {},
     });
   } else if (impl === 'neo') {
     account.pub = NEO;
@@ -380,17 +340,6 @@ describe('public account offline validation', () => {
     await expect(validatePublicAccount(params)).rejects.toBeInstanceOf(
       PublicAccountSnapshotUnsupportedError,
     );
-  });
-
-  it('rejects a DNX checksum mutation without invoking its server validator', async () => {
-    const params = await fixture('dynex');
-    await expect(validatePublicAccount(params)).resolves.toBe(true);
-    expect(params.validateAddress).not.toHaveBeenCalled();
-    const address = params.snapshot.account.address;
-    params.snapshot.account.address =
-      address.slice(0, -1) + (address.endsWith('1') ? '2' : '1');
-    await expect(validatePublicAccount(params)).resolves.toBe(false);
-    expect(params.validateAddress).not.toHaveBeenCalled();
   });
 
   it.each([
