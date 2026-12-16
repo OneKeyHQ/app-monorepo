@@ -27,6 +27,7 @@ import type {
 } from '@onekeyhq/shared/types/staking';
 
 import { EarnText } from '../../../Staking/components/ProtocolDetails/EarnText';
+import { getCatalogMaturity } from '../../components/desktopHome/desktopCatalog';
 import { useEarnDesktopHomeCopy } from '../../components/desktopHome/earnDesktopHomeCopy';
 import { buildKeyboardPressProps } from '../../components/desktopHome/earnDesktopPressable';
 import {
@@ -42,7 +43,8 @@ import {
   isYieldSheetAvailable,
 } from '../EarnProtocolDetails/mobile/yieldSegments.utils';
 
-import { getOfferSymbol } from './EarnRouterOffer';
+import { useEarnOfferPreview } from './EarnOfferPreview';
+import { getOfferSymbol, getOfferWaitLabel } from './EarnRouterOffer';
 
 import type { IEarnDesktopHoldOffer } from '../../components/desktopHome/earnDesktopHome.utils';
 import type { IProtocolTipItem } from '../../components/ProtocolTipsFold';
@@ -63,7 +65,7 @@ const detailCache = new Map<string, IStakeEarnDetail>();
 const detailRequests = new Map<string, Promise<void>>();
 
 const getDetailParams = (offer: IEarnDesktopHoldOffer, symbol: string) => {
-  if (offer.kind === 'lending') {
+  if (offer.kind === 'lending' || offer.catalogOffer) {
     return undefined;
   }
   const providerName = offer.item.provider.name;
@@ -394,11 +396,16 @@ export function EarnOfferFacts({
   const intl = useIntl();
   const copy = useEarnDesktopHomeCopy();
   const [settings] = useSettingsPersistAtom();
+  const preview = useEarnOfferPreview();
   const page = useOfferDetail({ offer, symbol, enabled: isShown });
+  const catalog = offer.catalogOffer;
+  const activePreview = catalog && isShown ? preview : undefined;
   // A fixed rate's figures are on its list row: its page is read for its
   // tips alone
-  const detail = offer.isFixedRate ? undefined : page;
-  const tips = getProtocolTips(page?.protocolTips);
+  const detail = offer.isFixedRate ? undefined : (activePreview ?? page);
+  const tips = getProtocolTips(
+    activePreview?.protocolTips ?? page?.protocolTips,
+  );
   const { isExpanded: isTipsExpanded, toggle: toggleTips } =
     useProtocolTipsExpansion(tips);
   const handleDetails = useCallback(() => onDetails(offer), [offer, onDetails]);
@@ -429,13 +436,30 @@ export function EarnOfferFacts({
     });
   const [bonusToken] = bonusTokens.size === 1 ? [...bonusTokens] : [];
   // The server's own way out, where it words one for the strip, is a cell
-  const withdrawFact = pickWithdrawFact(detail);
-  const maturity =
+  const withdrawFact = pickWithdrawFact(offer.isFixedRate ? undefined : page);
+  const withdrawal = catalog?.withdrawal
+    .map((path) => {
+      if (path.waitSeconds && path.kind !== 'instant') {
+        return getOfferWaitLabel(path, intl);
+      }
+      if (path.kind === 'instant')
+        return intl.formatMessage({ id: ETranslations.content__fast });
+      if (path.kind === 'queue')
+        return intl.formatMessage({
+          id: ETranslations.export_history_queued__title,
+        });
+      return intl.formatMessage({ id: ETranslations.defi_unstake });
+    })
+    .join(' / ');
+  let maturity = getCatalogMaturity(catalog);
+  if (
+    !catalog &&
     offer.kind === 'protocol' &&
     offer.isFixedRate &&
     offer.item.provider.maturity
-      ? formatEarnMaturity(offer.item.provider.maturity)
-      : undefined;
+  ) {
+    maturity = formatEarnMaturity(offer.item.provider.maturity);
+  }
 
   const cells: ReactNode[] = [];
   // What is already in it leads: the one figure that is the user's own,
@@ -462,20 +486,20 @@ export function EarnOfferFacts({
       </FactCell>,
     );
   }
-  if (withdrawFact) {
+  if (withdrawal || withdrawFact) {
     cells.push(
       <FactCell
         key="withdraw"
         label={
-          withdrawFact.title?.text?.trim() ||
+          withdrawFact?.title?.text?.trim() ||
           intl.formatMessage({ id: ETranslations.global_withdraw })
         }
       >
         {/* The strip keeps its own size; the server's color stays */}
         <EarnText
           text={{
-            text: withdrawFact.value.text.trim(),
-            color: withdrawFact.value.color,
+            text: withdrawal || withdrawFact?.value.text.trim() || '',
+            color: withdrawFact?.value.color,
           }}
           size="$bodyMdMedium"
           numberOfLines={1}
@@ -533,9 +557,20 @@ export function EarnOfferFacts({
     );
   }
   if (maturity) {
+    const date = <SizableText size="$bodyMdMedium">{maturity}</SizableText>;
     cells.push(
       <FactCell key="maturity" label={copy.maturity}>
-        <SizableText size="$bodyMdMedium">{maturity}</SizableText>
+        {catalog ? (
+          <Tooltip
+            placement="top"
+            renderTrigger={date}
+            renderContent={intl.formatMessage({
+              id: ETranslations.earn_fixed_rate_early_sale__desc,
+            })}
+          />
+        ) : (
+          date
+        )}
       </FactCell>,
     );
   }

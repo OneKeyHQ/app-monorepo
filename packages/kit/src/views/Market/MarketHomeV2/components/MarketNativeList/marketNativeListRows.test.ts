@@ -408,10 +408,15 @@ describe('market native list rows', () => {
     expect(partial.price).toBe(
       buildPerpsMarketRow({ item: perp, presentation }).price,
     );
+    expect(partial.metrics?.map((metric) => metric.key)).toEqual([
+      'price',
+      'volume',
+      'change',
+    ]);
     expect(partial.metrics?.map((metric) => metric.text)).toEqual([
       partial.price,
-      '--',
       'Loading…',
+      '--',
     ]);
     const zero = makeRow({ ...perp, volume24h: '0', change24hPercent: 0 });
     expect(zero.subtitle).toBe('$0');
@@ -1077,13 +1082,12 @@ describe('market native list rows', () => {
         retryMessage: 'Retry',
         contentPaddingBottom: 20,
       });
-    const two = snapshot(row.metrics?.slice(0, 2));
+    const twoMetrics = row.metrics?.filter((metric) => metric.key !== 'volume');
+    const two = snapshot(twoMetrics);
     const quoteTick = snapshot(
-      row.metrics
-        ?.slice(0, 2)
-        .map((metric) =>
-          metric.key === 'price' ? { ...metric, text: '$2' } : metric,
-        ),
+      twoMetrics?.map((metric) =>
+        metric.key === 'price' ? { ...metric, text: '$2' } : metric,
+      ),
     );
     expect(buildMarketNativeRowPatches(two, quoteTick)).toEqual([
       expect.objectContaining({

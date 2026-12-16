@@ -252,7 +252,10 @@ export function NativeMarketList({
         }
         return {
           ...wideRow,
-          metrics: metrics.slice(0, columnMode === 'two' ? 2 : 3),
+          metrics:
+            columnMode === 'two'
+              ? metrics.filter((metric) => metric.key !== 'volume')
+              : metrics,
         };
       }),
     [columnMode, rows],
@@ -348,17 +351,6 @@ export function NativeMarketList({
           >
             {intl.formatMessage({ id: ETranslations.global_price })}
           </SizableText>
-          <SizableText
-            flex={1}
-            textAlign="right"
-            size="$bodySmMedium"
-            color="$textSubdued"
-          >
-            {changeColumnTitle ??
-              intl.formatMessage({
-                id: ETranslations.dexmarket_banner_token_24hchange,
-              })}
-          </SizableText>
           {columnMode === 'three' ? (
             <SizableText
               flex={1}
@@ -371,6 +363,17 @@ export function NativeMarketList({
               })}
             </SizableText>
           ) : null}
+          <SizableText
+            flex={1}
+            textAlign="right"
+            size="$bodySmMedium"
+            color="$textSubdued"
+          >
+            {changeColumnTitle ??
+              intl.formatMessage({
+                id: ETranslations.dexmarket_banner_token_24hchange,
+              })}
+          </SizableText>
         </XStack>
       </XStack>
     ) : undefined;

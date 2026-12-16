@@ -170,10 +170,10 @@ export function MobileMarketStockListItem({
               {price}
             </NumberSizeableText>
           )}
+          {bannerColumnMode === 'three' ? volumeColumn : null}
           <XStack flex={1} jc="flex-end" minWidth={0}>
             <PriceChangeBadge change={priceChange ?? '--'} />
           </XStack>
-          {bannerColumnMode === 'three' ? volumeColumn : null}
         </>
       )}
     </XStack>
