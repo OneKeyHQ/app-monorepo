@@ -193,12 +193,12 @@ export function useSwapTwapQuote({
   ]);
 
   const handlePriceProtectionChange = useCallback(
-    (nextPercent: number) => {
+    (nextPercent: number, edited = true) => {
       const clamped = Math.max(
         0.1,
         Math.min(50, Number(nextPercent.toFixed(2))),
       );
-      setPriceProtectionEdited(true);
+      setPriceProtectionEdited(edited);
       setPriceProtectionConfirmed(false);
       setPriceProtectionPercent(clamped);
     },

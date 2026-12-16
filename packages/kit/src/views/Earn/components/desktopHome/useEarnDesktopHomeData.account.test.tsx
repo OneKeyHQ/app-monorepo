@@ -1858,3 +1858,39 @@ it('refreshes the new account after retained effects reconnect and rejects a lat
   ).toBe('2');
   view.unmount();
 });
+
+it('reuses wide account reserves between home and portfolio until explicit refresh or currency change', async () => {
+  mockGetBorrowReserves.mockResolvedValue(loan('1'));
+  const open = (sharedCurrency: string) =>
+    renderHook(() =>
+      useEarnDesktopAccountMarkets({
+        markets,
+        isListReady: true,
+        isActive: false,
+        sharedCurrency,
+      }),
+    );
+  const home = open('usd');
+  await waitFor(() => expect(home.result.current.isLoaded).toBe(true));
+  home.unmount();
+  const reader = renderHook(
+    (currency: string) =>
+      useRememberedAccountMarket('aave:evm--1:0xmarket', currency),
+    { initialProps: 'usd' },
+  );
+  expect(reader.result.current?.reserves).toEqual(loan('1'));
+  reader.rerender('eur');
+  expect(reader.result.current).toBeUndefined();
+  expect(mockGetBorrowReserves).toHaveBeenCalledTimes(1);
+  reader.unmount();
+  const portfolio = open('usd');
+  await waitFor(() => expect(portfolio.result.current.isLoaded).toBe(true));
+  expect(mockGetBorrowReserves).toHaveBeenCalledTimes(1);
+  await act(async () => portfolio.result.current.refresh());
+  expect(mockGetBorrowReserves).toHaveBeenCalledTimes(2);
+  portfolio.unmount();
+  const changed = open('eur');
+  await waitFor(() => expect(changed.result.current.isLoaded).toBe(true));
+  expect(mockGetBorrowReserves).toHaveBeenCalledTimes(3);
+  changed.unmount();
+});

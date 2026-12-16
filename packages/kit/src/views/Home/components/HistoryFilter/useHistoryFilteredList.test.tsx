@@ -1,0 +1,139 @@
+import { renderHook } from '@testing-library/react-native';
+
+import type { IAccountHistoryTx } from '@onekeyhq/shared/types/history';
+
+import { useHistoryFilteredList } from './useHistoryFilteredList';
+
+import type { IHistoryFilterConditions, IHistoryFilterToken } from './types';
+
+const ETH: IHistoryFilterToken = {
+  key: 'evm--1__native',
+  networkId: 'evm--1',
+  tokenIdOnNetwork: '',
+  symbol: 'ETH',
+  icon: '',
+  count: 1,
+  value: 1,
+};
+
+const mockConditions: IHistoryFilterConditions = {
+  category: 'all',
+  tokenKey: ETH.key,
+  range: undefined,
+  search: '',
+};
+const mockFilterHistory = jest.fn(
+  (txs: IAccountHistoryTx[], ..._rest: unknown[]) => txs,
+);
+const mockServer = {
+  active: true,
+  loading: false,
+  failed: false,
+  txs: [] as IAccountHistoryTx[],
+  hasMore: false,
+  loadingMore: false,
+  more: jest.fn(),
+};
+
+jest.mock('react-intl', () => ({ useIntl: () => ({}) }));
+
+jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
+  __esModule: true,
+  default: {
+    serviceNetwork: {
+      getAllNetworks: () => new Promise(() => {}),
+      getVaultSettings: () => new Promise(() => {}),
+    },
+  },
+}));
+
+jest.mock('@onekeyhq/kit/src/states/jotai/contexts/tokenList', () => ({
+  useRiskyListFrameAtom: () => [{ riskyTokens: [] }],
+}));
+
+jest.mock(
+  '@onekeyhq/kit/src/states/jotai/contexts/tokenList/cells/useHomeTokenListSnapshot',
+  () => ({ useHomeTokenListSnapshot: () => ({ tokens: [], map: {} }) }),
+);
+
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  useCurrencyPersistAtom: () => [{ currencyMap: {} }],
+  useSettingsPersistAtom: () => [
+    {
+      isFilterScamHistoryEnabled: false,
+      isFilterLowValueHistoryEnabled: false,
+      currencyInfo: { id: 'usd' },
+    },
+  ],
+}));
+
+jest.mock('@onekeyhq/shared/src/config/presetNetworks', () => ({
+  getPresetNetworks: () => [],
+}));
+
+jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
+  defaultLogger: { transaction: { history: {} } },
+}));
+
+jest.mock('./HistoryFilterContext', () => ({
+  useHistoryFilterConditions: () => ({
+    conditions: mockConditions,
+    setConditions: jest.fn(),
+    listOwnerRef: { current: 'account|evm--1' },
+  }),
+  useSetHistoryFilterDerived: () => jest.fn(),
+}));
+
+jest.mock('./HistoryFilterStates', () => ({
+  HistoryFilterEmpty: () => null,
+  HistoryFilterLoadMore: () => null,
+  HistoryFilterLoading: () => null,
+}));
+
+jest.mock('./historyFilterUtils', () => ({
+  buildHistoryFilterTokenOptions: () => [ETH],
+  filterHistory: (txs: IAccountHistoryTx[], ...rest: unknown[]) =>
+    mockFilterHistory(txs, ...rest),
+  getHistoryTxTime: () => 0,
+  historyErrorKind: () => 'Error',
+  isHistoryFilterActive: () => true,
+}));
+
+jest.mock('./useHistoryPeriods', () => ({
+  dayStart: (d: Date) => d,
+  dayEnd: (d: Date) => d,
+}));
+
+jest.mock('./useHistoryServerQuery', () => ({
+  useHistoryServerQuery: () => mockServer,
+}));
+
+const tx = { id: 'a', decodedTx: { status: 'Confirmed' } } as IAccountHistoryTx;
+
+function renderList() {
+  return renderHook(() =>
+    useHistoryFilteredList([tx], 'list', true, {
+      hasMore: true,
+      isAllNetworks: false,
+      accountId: 'account',
+      networkId: 'evm--1',
+      loadMore: jest.fn(),
+    }),
+  );
+}
+
+describe('useHistoryFilteredList', () => {
+  beforeEach(() => {
+    mockFilterHistory.mockClear();
+    mockServer.txs = [tx];
+    mockServer.hasMore = false;
+  });
+
+  // OK-69403: a whole answer ends like the unfiltered list, with the block
+  // explorer footer (the list draws it when the filter leaves it undefined).
+  it('keeps the list footer under a whole server answer', () => {
+    const { result } = renderList();
+    expect(result.current.data).toEqual([tx]);
+    expect(result.current.ListFooterComponent).toBeUndefined();
+  });
+});

@@ -547,7 +547,7 @@ const SwapHistoryListModal = ({
       void selectToToken(prefill.toToken, true, skipEqualCheck);
       setTwapNumberOfParts(prefill.numberOfParts);
       setTwapIntervalSeconds(prefill.timeBetweenParts);
-      setTwapProtectionEdited(true);
+      setTwapProtectionEdited(prefill.priceProtectionEdited);
       setTwapProtectionConfirmed(false);
       setTwapProtectionPercent(prefill.priceProtectionPercent);
       setSwapUserInputAmount(ESwapDirectionType.FROM, {

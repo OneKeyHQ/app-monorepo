@@ -112,6 +112,7 @@ const protocolOffer = (
   apr: 4,
   isFixedRate: false,
   item: {
+    symbol: 'USDC',
     provider: { name: provider, vault },
     network: { networkId: BASE, name: 'Base', logoURI: '' },
     isEarning: false,
