@@ -4419,6 +4419,44 @@ describe('useAccountSelectorActions', () => {
       );
     });
 
+    it('logs a wallet rejection once when the caller asked for it to throw', async () => {
+      // rejectAccountSelect has already logged why the selection was refused.
+      // Its throw is that same rejection on its way to the caller, not a
+      // second failure, so it must not add an accountSelectFailed entry.
+      mockGetWalletSafe.mockRejectedValueOnce(new Error('wallet lookup'));
+      const { store, Wrapper } = createWrapper();
+      store.set(accountSelectorContextDataAtom(), {
+        sceneName: EAccountSelectorSceneName.home,
+      });
+      seedSelection(store, 'evm--1');
+      const { result } = renderHook(() => useAccountSelectorActions().current, {
+        wrapper: Wrapper,
+      });
+
+      await act(async () => {
+        await expect(
+          result.current.confirmAccountSelect({
+            indexedAccount: {
+              id: 'hd-1--5',
+              walletId: 'hd-1',
+            } as IIndexedAccount,
+            othersWalletAccount: undefined,
+            num: 0,
+            throwOnError: true,
+          }),
+        ).rejects.toThrow('Account selection rejected: wallet-check-error');
+      });
+
+      expect(
+        loggerCallPaths.filter(
+          (path) => path === 'accountSelector.failure.accountSelectRejected',
+        ),
+      ).toHaveLength(1);
+      expect(loggerCallPaths).not.toContain(
+        'accountSelector.failure.accountSelectFailed',
+      );
+    });
+
     it('rejects an A confirm without side effects when a newer B intent arrives before its save', async () => {
       const intentRecorded = createDeferred<void>();
       const releaseRecentCacheFlush = createDeferred<void>();

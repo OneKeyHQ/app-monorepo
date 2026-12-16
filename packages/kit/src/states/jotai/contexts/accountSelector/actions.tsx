@@ -3174,6 +3174,7 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
       // rejected it and which UI asked. No toast: this layer must not reach for
       // locale strings (onekey/no-app-locale-main-thread), and the caller that
       // wants to surface it owns the wording.
+      let loggedRejection: Error | undefined;
       const rejectAccountSelect = (outcome: string) => {
         const rejectedWalletId = accountUtils.getWalletIdFromAccountId({
           accountId: indexedAccount?.id || othersWalletAccount?.id || '',
@@ -3190,7 +3191,10 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
           throwOnError &&
           (outcome === 'wallet-check-error' || outcome === 'unavailable-wallet')
         ) {
-          throw new OneKeyLocalError(`Account selection rejected: ${outcome}`);
+          loggedRejection = new OneKeyLocalError(
+            `Account selection rejected: ${outcome}`,
+          );
+          throw loggedRejection;
         }
         return false;
       };
@@ -3574,18 +3578,21 @@ class AccountSelectorActions extends ContextJotaiActionsBase {
           return rejectAccountSelect('stale-superseded-request');
         }
         // Callers turn this rejection into a generic toast, so this entry is
-        // the only record of what actually failed and in which phase.
-        const failure = error as Error | undefined;
-        defaultLogger.accountSelector.failure.accountSelectFailed({
-          entry,
-          errorMessage: failure?.message,
-          errorName: failure?.name,
-          num,
-          phase,
-          reason,
-          sceneName: requestContextData?.sceneName,
-          walletKind: describeWalletKind(walletId),
-        });
+        // the only record of what actually failed and in which phase. A
+        // rejection thrown by rejectAccountSelect is already on record there.
+        if (error !== loggedRejection) {
+          const failure = error as Error | undefined;
+          defaultLogger.accountSelector.failure.accountSelectFailed({
+            entry,
+            errorMessage: failure?.message,
+            errorName: failure?.name,
+            num,
+            phase,
+            reason,
+            sceneName: requestContextData?.sceneName,
+            walletKind: describeWalletKind(walletId),
+          });
+        }
         confirmEnding = 'rejected';
         throw error;
       } finally {
