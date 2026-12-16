@@ -2331,6 +2331,16 @@ const BaseDevSettingsSection = () => {
                       </SectionFieldItem>
 
                       <SectionFieldItem
+                        icon="CreditCardOutline"
+                        name="usePerpsLegacyMobileLayout"
+                        title="Perps 专业模式使用旧版滚动布局"
+                        subtitle="关闭分页器布局（可折叠头部、左右滑动切换持仓/委托/资产），回到旧的整页滚动布局，仅 iOS/Android"
+                        searchKeywords="Perps pager layout legacy scroll 分页 布局 持仓 委托"
+                      >
+                        <Switch size={ESwitchSize.small} />
+                      </SectionFieldItem>
+
+                      <SectionFieldItem
                         icon="QrCodeOutline"
                         name="unifoldUseTestDestination"
                         title="Unifold 充值改用 Arbitrum USDC 目的地（测试用）"

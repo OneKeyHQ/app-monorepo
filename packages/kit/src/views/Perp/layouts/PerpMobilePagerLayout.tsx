@@ -1,0 +1,276 @@
+import {
+  type RefObject,
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+
+import { View, type ViewInstance } from 'react-native';
+import { NativeScroller } from 'react-native-pager-view';
+
+import {
+  RefreshControl,
+  XStack,
+  YStack,
+  useIsSplitMainActive,
+  useScrollContentTabBarOffset,
+} from '@onekeyhq/components';
+import { AppPager } from '@onekeyhq/kit/src/components/AppPager';
+import type {
+  IAppPagerChange,
+  IAppPagerRef,
+  IAppPagerTabBarProps,
+} from '@onekeyhq/kit/src/components/AppPager/types';
+import { usePerpsCustomSettingsAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { recordPerpsCensus } from '@onekeyhq/shared/src/performance/perpsPerfCensus';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+
+import {
+  PERP_MOBILE_CHART_BAR_SCROLL_INSET,
+  PerpMobileChartPanel,
+} from '../components/PerpMobileChartPanel';
+import { PerpMobileNetworkAlert } from '../components/PerpMobileNetworkAlert';
+import {
+  PerpMobileTopChartContent,
+  PerpMobileTopChartProvider,
+  PerpMobileTopChartTicker,
+} from '../components/PerpMobileTopChartProvider';
+import { PerpOrderBook } from '../components/PerpOrderBook';
+import { PerpsRecallBanner } from '../components/PerpsRecallBanner';
+import { PerpTips } from '../components/PerpTips';
+import { PerpTradingPanel } from '../components/TradingPanel/PerpTradingPanel';
+import { usePerpMobileInfoPanel } from '../hooks/usePerpMobileInfoPanel';
+import { useVisitedTabs } from '../hooks/useVisitedTabs';
+import { PerpsCensusProfiler } from '../utils/PerpsCensusProfiler';
+
+import {
+  PerpMobileInfoPanelBody,
+  PerpMobileInfoTabBar,
+} from './PerpMobileLayout';
+import {
+  type IPerpMobileInfoTab,
+  PERP_MOBILE_INFO_TABS,
+  getMobileInfoPanelTab,
+} from './perpMobileTabName';
+
+const noopLayout = () => {};
+
+// The first screen above the info tabs. The pager collapses it natively as a
+// page scrolls up, while the ticker above the pager stays in place.
+const PerpMobilePagerHeader = memo(
+  ({ viewportRef }: { viewportRef: RefObject<ViewInstance | null> }) => (
+    <YStack bg="$bgApp">
+      <PerpsCensusProfiler id="alerts">
+        <PerpTips />
+        <PerpMobileNetworkAlert />
+      </PerpsCensusProfiler>
+      <PerpsCensusProfiler id="topChart">
+        <PerpMobileTopChartContent />
+      </PerpsCensusProfiler>
+      <XStack gap="$3.5" px="$4" pb="$4">
+        {/* flexBasis 0: Tamagui web expands flex={n} with flexBasis auto, letting columns collapse */}
+        <YStack flex={38} flexBasis={0} minWidth={0}>
+          <PerpsCensusProfiler id="orderBook">
+            <PerpOrderBook />
+          </PerpsCensusProfiler>
+        </YStack>
+        <YStack flex={62} flexBasis={0} minWidth={0}>
+          <PerpsCensusProfiler id="tradingPanel">
+            <PerpTradingPanel isMobile />
+          </PerpsCensusProfiler>
+        </YStack>
+      </XStack>
+      <PerpsRecallBanner viewportRef={viewportRef} />
+    </YStack>
+  ),
+);
+PerpMobilePagerHeader.displayName = 'PerpMobilePagerHeader';
+
+// One info tab: its own native scroller, so each tab keeps its own scroll
+// position and pull-to-refresh while the shared header collapses above it.
+const PerpMobilePagerPage = memo(
+  ({
+    tab,
+    isActive,
+    isMounted,
+    refreshing,
+    bottomInset,
+    onRefresh,
+    onViewTpslOrders,
+  }: {
+    tab: IPerpMobileInfoTab;
+    isActive: boolean;
+    isMounted: boolean;
+    refreshing: boolean;
+    bottomInset: number;
+    onRefresh: () => void;
+    onViewTpslOrders: () => void;
+  }) => (
+    <NativeScroller
+      pagerScrollKey={tab}
+      style={{ flex: 1 }}
+      showsVerticalScrollIndicator={false}
+      keyboardShouldPersistTaps="handled"
+      contentContainerStyle={{ flexGrow: 1, paddingBottom: bottomInset }}
+      refreshControl={
+        <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
+      }
+    >
+      {/* A tab's list mounts on its first visit and then stays mounted, as
+          in the scroll layout, so its local state survives tab switches. */}
+      {isMounted ? (
+        <PerpMobileInfoPanelBody
+          tab={tab}
+          isActive={isActive}
+          onViewTpslOrders={onViewTpslOrders}
+        />
+      ) : null}
+    </NativeScroller>
+  ),
+);
+PerpMobilePagerPage.displayName = 'PerpMobilePagerPage';
+
+export function PerpMobilePagerLayout() {
+  recordPerpsCensus('main.render.layoutBody');
+  const viewportRef = useRef<ViewInstance>(null);
+  const pagerRef = useRef<IAppPagerRef>(null);
+  const tabBarHeight = useScrollContentTabBarOffset();
+  const isSplitMainActive = useIsSplitMainActive();
+  const [perpsCustomSettings] = usePerpsCustomSettingsAtom();
+  const chartPosition = perpsCustomSettings.chartPosition ?? 'bottom';
+  const shouldShowTopChart = chartPosition === 'top' && !isSplitMainActive;
+  const shouldShowBottomChart =
+    chartPosition === 'bottom' && !isSplitMainActive;
+  const [bottomChartScrollInset, setBottomChartScrollInset] = useState(
+    PERP_MOBILE_CHART_BAR_SCROLL_INSET,
+  );
+  const {
+    activeTab,
+    refreshing,
+    handleTabChange,
+    handleViewTpslOrders,
+    handleViewTradesHistory,
+    handleRefresh,
+  } = usePerpMobileInfoPanel();
+  const visitedTabs = useVisitedTabs(activeTab);
+  const [initialTab] = useState(activeTab);
+
+  // Route state, a pending tab from a notification and the switch-tab event
+  // all change the selection outside the pager; move the pager to it.
+  useEffect(() => {
+    const pager = pagerRef.current;
+    if (pager && pager.getFocusedTab() !== activeTab) {
+      pager.jumpToTab(activeTab);
+    }
+  }, [activeTab]);
+
+  const handlePagerTabChange = useCallback(
+    ({ tabName }: IAppPagerChange) => {
+      handleTabChange(getMobileInfoPanelTab(tabName));
+    },
+    [handleTabChange],
+  );
+
+  const onRefresh = useCallback(() => {
+    void handleRefresh();
+  }, [handleRefresh]);
+
+  const bottomInset =
+    (tabBarHeight ?? 0) + (shouldShowBottomChart ? bottomChartScrollInset : 0);
+
+  const pages = useMemo(
+    () =>
+      PERP_MOBILE_INFO_TABS.map((tab) => ({
+        key: tab,
+        name: tab,
+        nativeOwnsScroll: true,
+        children: (
+          <PerpMobilePagerPage
+            tab={tab}
+            isActive={activeTab === tab}
+            isMounted={visitedTabs.has(tab)}
+            refreshing={refreshing}
+            bottomInset={bottomInset}
+            onRefresh={onRefresh}
+            onViewTpslOrders={handleViewTpslOrders}
+          />
+        ),
+      })),
+    [
+      activeTab,
+      bottomInset,
+      handleViewTpslOrders,
+      onRefresh,
+      refreshing,
+      visitedTabs,
+    ],
+  );
+
+  const renderHeader = useCallback(
+    () => <PerpMobilePagerHeader viewportRef={viewportRef} />,
+    [],
+  );
+
+  const renderTabBar = useCallback(
+    ({ onTabPress }: IAppPagerTabBarProps) => (
+      <PerpsCensusProfiler id="tabBar">
+        <PerpMobileInfoTabBar
+          activeTab={activeTab}
+          onTabChange={(tab) => onTabPress(tab)}
+          onViewTradesHistory={handleViewTradesHistory}
+        />
+      </PerpsCensusProfiler>
+    ),
+    [activeTab, handleViewTradesHistory],
+  );
+
+  return (
+    <View ref={viewportRef} style={{ flex: 1 }}>
+      <YStack flex={1} position="relative" bg="$bgApp">
+        <PerpMobileTopChartProvider isEnabled={shouldShowTopChart}>
+          {/* The pager takes the rest of the height; the ticker keeps its own. */}
+          <YStack flexShrink={0}>
+            <PerpsCensusProfiler id="ticker">
+              <PerpMobileTopChartTicker onLayout={noopLayout} />
+            </PerpsCensusProfiler>
+          </YStack>
+          {/* Clip the collapsing header to the pager, below the ticker. */}
+          <View style={{ flex: 1, overflow: 'hidden' }}>
+            <AppPager
+              ref={pagerRef}
+              testID="perp-mobile-pager"
+              pages={pages}
+              initialTabName={initialTab}
+              renderHeader={renderHeader}
+              renderTabBar={renderTabBar}
+              onTabChange={handlePagerTabChange}
+            />
+          </View>
+        </PerpMobileTopChartProvider>
+        {(platformEnv.isNativeIOS26Plus || platformEnv.isNativeAndroid) &&
+        chartPosition === 'bottom' &&
+        (tabBarHeight ?? 0) > 0 ? (
+          <YStack
+            testID="perp-ios26-tab-bar-background"
+            position="absolute"
+            right={0}
+            bottom={0}
+            left={0}
+            h={tabBarHeight}
+            bg="$bgApp"
+            pointerEvents="none"
+          />
+        ) : null}
+        {shouldShowBottomChart ? (
+          <PerpMobileChartPanel
+            bottomOffset={tabBarHeight ?? 0}
+            onScrollInsetChange={setBottomChartScrollInset}
+          />
+        ) : null}
+      </YStack>
+    </View>
+  );
+}

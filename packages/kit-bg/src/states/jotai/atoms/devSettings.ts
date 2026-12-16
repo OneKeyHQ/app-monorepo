@@ -117,6 +117,8 @@ export interface IDevSettings {
   // Show the Web-only Account Selector React Context inspector.
   showAccountSelectorMirrorInspector?: boolean;
   showPerpsRenderStats?: boolean;
+  // Use the scroll layout instead of the pager for Perps Pro on iOS/Android.
+  usePerpsLegacyMobileLayout?: boolean;
   // Route Unifold deposits to the Arbitrum USDC destination instead of
   // HyperCore, so the whole deposit pipeline can be exercised for source-chain
   // gas only (funds settle back into the user's own wallet). Dev builds only —
