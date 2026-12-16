@@ -8,6 +8,7 @@ import {
   useState,
 } from 'react';
 
+import { useIntl } from 'react-intl';
 import { View, type ViewInstance } from 'react-native';
 import { NativeScroller } from 'react-native-pager-view';
 
@@ -22,9 +23,9 @@ import { AppPager } from '@onekeyhq/kit/src/components/AppPager';
 import type {
   IAppPagerChange,
   IAppPagerRef,
-  IAppPagerTabBarProps,
 } from '@onekeyhq/kit/src/components/AppPager/types';
 import { usePerpsCustomSettingsAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { recordPerpsCensus } from '@onekeyhq/shared/src/performance/perpsPerfCensus';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
@@ -39,6 +40,13 @@ import {
   PerpMobileTopChartTicker,
 } from '../components/PerpMobileTopChartProvider';
 import { PerpOrderBook } from '../components/PerpOrderBook';
+import {
+  PERP_PRO_TAB_BAR_METRICS,
+  PerpPagerTabBarDivider,
+  getPerpPagerStickyHeight,
+  usePerpPagerNativeTabBarStyle,
+  usePerpPagerToolbarItem,
+} from '../components/perpPagerNativeTabBar';
 import { PerpsRecallBanner } from '../components/PerpsRecallBanner';
 import { PerpTips } from '../components/PerpTips';
 import { PerpTradingPanel } from '../components/TradingPanel/PerpTradingPanel';
@@ -48,7 +56,8 @@ import { PerpsCensusProfiler } from '../utils/PerpsCensusProfiler';
 
 import {
   PerpMobileInfoPanelBody,
-  PerpMobileInfoTabBar,
+  tabNameToTranslationKey,
+  usePerpMobileInfoTabTitles,
 } from './PerpMobileLayout';
 import {
   type IPerpMobileInfoTab,
@@ -136,6 +145,31 @@ const PerpMobilePagerPage = memo(
 );
 PerpMobilePagerPage.displayName = 'PerpMobilePagerPage';
 
+// Holds the count subscriptions for the native tab titles and reports only
+// changed titles, so account pushes do not re-render the pager layout.
+const PerpMobilePagerTabTitles = memo(
+  ({
+    activeTab,
+    onChange,
+  }: {
+    activeTab: IPerpMobileInfoTab;
+    onChange: (titles: Record<IPerpMobileInfoTab, string>) => void;
+  }) => {
+    const titles = usePerpMobileInfoTabTitles(activeTab);
+    useEffect(() => {
+      onChange(titles);
+    }, [onChange, titles]);
+    return null;
+  },
+);
+PerpMobilePagerTabTitles.displayName = 'PerpMobilePagerTabTitles';
+
+const renderPagerTabBarDivider = () => (
+  <PerpPagerTabBarDivider metrics={PERP_PRO_TAB_BAR_METRICS} />
+);
+const getPagerStickyHeight = () =>
+  getPerpPagerStickyHeight(PERP_PRO_TAB_BAR_METRICS);
+
 export function PerpMobilePagerLayout() {
   recordPerpsCensus('main.render.layoutBody');
   const viewportRef = useRef<ViewInstance>(null);
@@ -175,6 +209,13 @@ export function PerpMobilePagerLayout() {
       handleTabChange(getMobileInfoPanelTab(tabName));
     },
     [handleTabChange],
+  );
+
+  const handleNativeTabPress = useCallback(
+    ({ nativeEvent }: { nativeEvent: { key: string } }) => {
+      pagerRef.current?.jumpToTab(nativeEvent.key);
+    },
+    [],
   );
 
   const onRefresh = useCallback(() => {
@@ -217,18 +258,39 @@ export function PerpMobilePagerLayout() {
     [],
   );
 
-  const renderTabBar = useCallback(
-    ({ onTabPress, indexDecimal }: IAppPagerTabBarProps) => (
-      <PerpsCensusProfiler id="tabBar">
-        <PerpMobileInfoTabBar
-          activeTab={activeTab}
-          onTabChange={(tab) => onTabPress(tab)}
-          onViewTradesHistory={handleViewTradesHistory}
-          indexDecimal={indexDecimal}
-        />
-      </PerpsCensusProfiler>
-    ),
-    [activeTab, handleViewTradesHistory],
+  const intl = useIntl();
+  const [tabTitles, setTabTitles] = useState<
+    Record<IPerpMobileInfoTab, string> | undefined
+  >();
+  const tabBarStyle = usePerpPagerNativeTabBarStyle(PERP_PRO_TAB_BAR_METRICS);
+  const historyToolbarItem = usePerpPagerToolbarItem({
+    iconName: 'ClockTimeHistoryOutline',
+    accessibilityLabel: intl.formatMessage({
+      id: ETranslations.perp_trades_history_title,
+    }),
+    testID: 'perp-icon-btn',
+  });
+  // Native draws the tabs, their counts, the underline that follows the
+  // swipe and the history button; the toolbar is keyed by tab, so every tab
+  // shows the same button.
+  const nativeTabBar = useMemo(
+    () => ({
+      // Controlled, as on Home: the toolbar follows the selected key, and a
+      // press is routed through the pager below.
+      controlled: true,
+      selectedKey: activeTab,
+      items: PERP_MOBILE_INFO_TABS.map((tab) => ({
+        key: tab,
+        title:
+          tabTitles?.[tab] ??
+          intl.formatMessage({ id: tabNameToTranslationKey[tab] }),
+      })),
+      toolbar: Object.fromEntries(
+        PERP_MOBILE_INFO_TABS.map((tab) => [tab, historyToolbarItem]),
+      ),
+      style: tabBarStyle,
+    }),
+    [activeTab, historyToolbarItem, intl, tabBarStyle, tabTitles],
   );
 
   return (
@@ -249,9 +311,19 @@ export function PerpMobilePagerLayout() {
               pages={pages}
               initialTabName={initialTab}
               renderHeader={renderHeader}
-              renderTabBar={renderTabBar}
+              renderTabBar={renderPagerTabBarDivider}
+              getStickyHeaderHeight={getPagerStickyHeight}
+              nativeTabBar={nativeTabBar}
+              onNativeTabPress={handleNativeTabPress}
+              onNativeToolbarPress={handleViewTradesHistory}
               onTabChange={handlePagerTabChange}
             />
+            <PerpsCensusProfiler id="tabBar">
+              <PerpMobilePagerTabTitles
+                activeTab={activeTab}
+                onChange={setTabTitles}
+              />
+            </PerpsCensusProfiler>
           </View>
         </PerpMobileTopChartProvider>
         {(platformEnv.isNativeIOS26Plus || platformEnv.isNativeAndroid) &&

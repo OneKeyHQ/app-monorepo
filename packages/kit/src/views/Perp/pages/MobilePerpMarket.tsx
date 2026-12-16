@@ -26,7 +26,6 @@ import {
   SizableText,
   XStack,
   YStack,
-  getTokenValue,
   useIsSplitDetailActive,
   usePageWidth,
   useSafeAreaInsets,
@@ -35,7 +34,7 @@ import { AppPager } from '@onekeyhq/kit/src/components/AppPager';
 import type {
   IAppPagerChange,
   IAppPagerPage,
-  IAppPagerTabBarProps,
+  IAppPagerRef,
 } from '@onekeyhq/kit/src/components/AppPager/types';
 import { TradingModeBadge } from '@onekeyhq/kit/src/components/TradingModeBadge';
 import { useTradingViewNativeSubIndicatorCount } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/useTradingViewNativeSettings';
@@ -68,10 +67,11 @@ import { PerpCandles } from '../components/PerpCandles';
 import PerpMarketFooter from '../components/PerpMarketFooter';
 import { PerpOrderBook } from '../components/PerpOrderBook';
 import {
-  type IPagerIndexDecimal,
-  PerpPagerTabIndicator,
-  usePerpPagerTabLayouts,
-} from '../components/PerpPagerTabIndicator';
+  PERP_MARKET_TAB_BAR_METRICS,
+  PerpPagerTabBarDivider,
+  getPerpPagerStickyHeight,
+  usePerpPagerNativeTabBarStyle,
+} from '../components/perpPagerNativeTabBar';
 import { PerpRecentTrades } from '../components/PerpRecentTrades';
 import { MobilePerpMarketHeader } from '../components/TickerBar/MobilePerpMarketHeader';
 import { FavoriteButton } from '../components/TokenSelector/PerpTokenSelectorRow';
@@ -140,13 +140,17 @@ const WEB_PAGER_GESTURE_PROPS = {
   touchAction: 'pan-y',
 } as const;
 
+const renderMarketPagerTabBarDivider = () => (
+  <PerpPagerTabBarDivider metrics={PERP_MARKET_TAB_BAR_METRICS} />
+);
+const getMarketPagerStickyHeight = () =>
+  getPerpPagerStickyHeight(PERP_MARKET_TAB_BAR_METRICS);
+
 function MobilePerpMarketTabBarItem({
   tab,
   isFocused,
   onChange,
   isFirst,
-  hidesIndicator,
-  onLayout,
 }: {
   tab: {
     key: IMobilePerpMarketTab;
@@ -156,9 +160,6 @@ function MobilePerpMarketTabBarItem({
   isFocused: boolean;
   onChange: (tab: IMobilePerpMarketTab) => void;
   isFirst: boolean;
-  // The pager draws one sliding underline for the whole row instead.
-  hidesIndicator?: boolean;
-  onLayout?: (event: LayoutChangeEvent) => void;
 }) {
   const intl = useIntl();
 
@@ -168,10 +169,9 @@ function MobilePerpMarketTabBarItem({
       pb="$2"
       ml={isFirst ? '$5' : '$4'}
       mr="$2"
-      borderBottomWidth={isFocused || hidesIndicator ? '$0.5' : '$0'}
-      borderBottomColor={hidesIndicator ? 'transparent' : '$borderActive'}
+      borderBottomWidth={isFocused ? '$0.5' : '$0'}
+      borderBottomColor="$borderActive"
       onPress={() => onChange(tab.key)}
-      onLayout={onLayout}
       cursor="pointer"
     >
       <SizableText
@@ -193,18 +193,11 @@ function MobilePerpMarketTabBar({
   items,
   activeTab,
   onChange,
-  indexDecimal,
 }: {
   items: typeof MOBILE_PERP_MARKET_TAB_ITEMS;
   activeTab: IMobilePerpMarketTab;
   onChange: (tab: IMobilePerpMarketTab) => void;
-  // The pager's swipe position; the underline follows it when given.
-  indexDecimal?: IPagerIndexDecimal;
 }) {
-  const { layouts: tabLayouts, getOnLayout } = usePerpPagerTabLayouts(
-    items.length,
-  );
-  const slidesIndicator = indexDecimal !== undefined;
   return (
     // Opaque: in the native pager the pages scroll underneath the tab bar.
     <XStack
@@ -219,7 +212,7 @@ function MobilePerpMarketTabBar({
         width="100%"
         contentContainerStyle={{ minWidth: '100%' }}
       >
-        <XStack minWidth="100%" position="relative">
+        <XStack minWidth="100%">
           {items.map((tab, index) => (
             <MobilePerpMarketTabBarItem
               key={tab.key}
@@ -227,17 +220,8 @@ function MobilePerpMarketTabBar({
               isFocused={activeTab === tab.key}
               onChange={onChange}
               isFirst={index === 0}
-              hidesIndicator={slidesIndicator}
-              onLayout={slidesIndicator ? getOnLayout(index) : undefined}
             />
           ))}
-          {indexDecimal && tabLayouts ? (
-            <PerpPagerTabIndicator
-              indexDecimal={indexDecimal}
-              layouts={tabLayouts}
-              height={getTokenValue('$0.5', 'size')}
-            />
-          ) : null}
         </XStack>
       </ScrollView>
     </XStack>
@@ -969,16 +953,33 @@ function MobilePerpMarket({
   )
     ? activeTab
     : 'orderbook';
-  const renderPagerTabBar = useCallback(
-    ({ onTabPress, indexDecimal }: IAppPagerTabBarProps) => (
-      <MobilePerpMarketTabBar
-        items={mobileMarketTabItems}
-        activeTab={activeTab}
-        onChange={(tab) => onTabPress(tab)}
-        indexDecimal={indexDecimal}
-      />
-    ),
-    [activeTab, mobileMarketTabItems],
+  const pagerTabBarStyle = usePerpPagerNativeTabBarStyle(
+    PERP_MARKET_TAB_BAR_METRICS,
+  );
+  const pagerRef = useRef<IAppPagerRef>(null);
+  // Native draws the tabs and the underline that follows the swipe. It is
+  // controlled like the Pro tab bar: a press is routed through the pager.
+  const pagerNativeTabBar = useMemo(
+    () => ({
+      controlled: true,
+      selectedKey: pagerInitialTab,
+      items: mobileMarketTabItems.map((tab) => ({
+        key: tab.key,
+        title:
+          tab.label ||
+          (tab.translationId
+            ? intl.formatMessage({ id: tab.translationId })
+            : ''),
+      })),
+      style: pagerTabBarStyle,
+    }),
+    [intl, mobileMarketTabItems, pagerInitialTab, pagerTabBarStyle],
+  );
+  const handlePagerNativeTabPress = useCallback(
+    ({ nativeEvent }: { nativeEvent: { key: string } }) => {
+      pagerRef.current?.jumpToTab(nativeEvent.key);
+    },
+    [],
   );
 
   const pageFooter = useMemo(() => <PerpMarketFooter />, []);
@@ -1039,12 +1040,16 @@ function MobilePerpMarket({
         >
           {usesNativePager ? (
             <AppPager
+              ref={pagerRef}
               // Spot markets have no Data page; remount when the page set changes.
               key={mode}
               testID="perp-market-pager"
               pages={pagerPages}
               initialTabName={pagerInitialTab}
-              renderTabBar={renderPagerTabBar}
+              renderTabBar={renderMarketPagerTabBarDivider}
+              getStickyHeaderHeight={getMarketPagerStickyHeight}
+              nativeTabBar={pagerNativeTabBar}
+              onNativeTabPress={handlePagerNativeTabPress}
               onTabChange={handlePagerTabChange}
               // Chart crosshair and drawing gestures own horizontal drags.
               disableScroll={isTradingViewInteractionOverlayOpen}
