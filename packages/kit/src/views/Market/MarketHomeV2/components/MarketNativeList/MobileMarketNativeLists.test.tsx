@@ -1245,26 +1245,43 @@ describe('native market listing favorites', () => {
         onColumnModeChange={onColumnModeChange}
       />,
     );
-    const metricCount = () =>
-      (mockNativeSnapshot?.rows[0] as { metrics?: readonly unknown[] }).metrics
-        ?.length;
-    expect(metricCount()).toBeUndefined();
+    const metricKeys = () =>
+      (
+        mockNativeSnapshot?.rows[0] as {
+          metrics?: readonly { key: string }[];
+        }
+      ).metrics?.map((metric) => metric.key);
+    expect(metricKeys()).toBeUndefined();
     expect(mockNativeHeader).toBeUndefined();
     (
       [
-        [768, 'two', 2],
-        [1024, 'three', 3],
+        [768, 'two', ['price', 'change']],
+        [1024, 'three', ['price', 'volume', 'change']],
         [767, 'compact', undefined],
       ] as const
-    ).forEach(([width, expectedMode, expectedCount]) => {
+    ).forEach(([width, expectedMode, expectedKeys]) => {
       act(() => {
         mockNativeLayout?.({
           nativeEvent: { layout: { width } },
         } as LayoutChangeEvent);
       });
       expect(onColumnModeChange).toHaveBeenLastCalledWith(expectedMode);
-      expect(metricCount()).toBe(expectedCount);
-      expect(Boolean(mockNativeHeader)).toBe(expectedCount !== undefined);
+      expect(metricKeys()).toEqual(expectedKeys);
+      expect(Boolean(mockNativeHeader)).toBe(expectedKeys !== undefined);
+      if (expectedMode === 'three') {
+        expect(collectHeaderText(mockNativeHeader)).toEqual([
+          ETranslations.global_name,
+          ETranslations.global_price,
+          ETranslations.market_stock_volume__title,
+          ETranslations.market_stock_change__title,
+        ]);
+      } else if (expectedMode === 'two') {
+        expect(collectHeaderText(mockNativeHeader)).toEqual([
+          `${ETranslations.global_name} / ${ETranslations.market_stock_volume__title}`,
+          ETranslations.global_price,
+          ETranslations.market_stock_change__title,
+        ]);
+      }
       const row = mockNativeSnapshot?.rows[0] as {
         title?: string;
         subtitle?: string;

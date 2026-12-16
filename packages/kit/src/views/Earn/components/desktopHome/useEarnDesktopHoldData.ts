@@ -3,18 +3,22 @@ import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { useCommittedEarnScopeGuard } from '@onekeyhq/kit/src/views/Staking/hooks/useCommittedEarnScopeGuard';
+import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { IEarnAvailableAsset } from '@onekeyhq/shared/types/earn';
 
 import { EarnNavigation } from '../../earnUtils';
 import { isEarnDesktopDesignPlatform } from '../../hooks/useEarnLayout';
 import { useEarnSelectorRevision } from '../../hooks/useEarnSelectorRevision';
+import { useWarmOffersDeposit } from '../../pages/EarnRouter/useWarmOffersDeposit';
 import { earnPortfolioAccountScope } from '../../utils/portfolioAccountScope';
 
+import { getCatalogDepositRoute } from './desktopCatalog';
 import {
   collectLendingOffers,
   deriveLendingSupply,
   getHoldRowTarget,
 } from './earnDesktopHome.utils';
+import { useHoldingEarn } from './useDesktopCatalog';
 import { useEarnDesktopHoldRows } from './useEarnDesktopHoldRows';
 import {
   useEarnDesktopAccountMarkets,
@@ -33,12 +37,14 @@ import type { IUseEarnPortfolioReturn } from '../../hooks/useEarnPortfolio';
  * row read the same
  */
 export function useEarnDesktopHoldData({
+  desktopCatalog = false,
   isActive,
   investments,
   trendingAssets,
   fixedRateAssets,
   isAssetsLoading,
 }: {
+  desktopCatalog?: boolean;
   isActive: boolean;
   investments: IUseEarnPortfolioReturn['investments'];
   trendingAssets: IEarnAvailableAsset[];
@@ -46,6 +52,7 @@ export function useEarnDesktopHoldData({
   /** Until both Earn lists are in */
   isAssetsLoading: boolean;
 }) {
+  const [{ currencyInfo }] = useSettingsPersistAtom();
   const {
     marketList,
     isListReady,
@@ -61,10 +68,15 @@ export function useEarnDesktopHoldData({
     hasListError,
     retryList,
     retryFailedReserves,
-  } = useEarnDesktopMarkets({ isActive, useStrictDesktop: true });
+  } = useEarnDesktopMarkets({
+    isActive,
+    enabled: !desktopCatalog,
+    useStrictDesktop: true,
+  });
   // Asked from the market list itself, not after the public reserves
   const accountResult = useEarnDesktopAccountMarkets({
     markets: marketList,
+    sharedCurrency: desktopCatalog ? currencyInfo.id : undefined,
     isListReady,
     isActive,
     listGeneration,
@@ -117,9 +129,16 @@ export function useEarnDesktopHoldData({
     () => collectLendingOffers({ markets: retainedOfferMarkets }),
     [retainedOfferMarkets],
   );
-  const { isAligned: isAccountAligned } = useEarnSelectorRevision();
+  const { isAligned: isAccountAligned, version } = useEarnSelectorRevision();
   const areWalletAssetsReady = wallet.isLoaded && !isAssetsLoading;
-  const hold = useEarnDesktopHoldRows({
+  const recommendations = useHoldingEarn({
+    enabled: desktopCatalog && isActive,
+    isAligned: isAccountAligned,
+    version,
+    owner: wallet,
+  });
+  const legacy = useEarnDesktopHoldRows({
+    enabled: !desktopCatalog,
     networkGroups: wallet.networkGroups,
     accountNetworkIds: wallet.accountNetworkIds,
     trendingAssets,
@@ -147,7 +166,7 @@ export function useEarnDesktopHoldData({
     lending,
     lendingOffers,
     hold: {
-      ...hold,
+      ...(desktopCatalog ? recommendations : legacy),
       isPublicMarketCurrent,
     },
   };
@@ -169,6 +188,7 @@ export function useEarnDesktopOpenHoldRow(
   },
 ) {
   const navigation = useAppNavigation();
+  const warm = useWarmOffersDeposit();
   const { activeAccount } = useActiveAccount({ num: 0 });
   const {
     version: selectorVersion,
@@ -208,6 +228,9 @@ export function useEarnDesktopOpenHoldRow(
   return useCallback(
     (row: IEarnDesktopHoldRow) => {
       const { networkId, offerKey } = getHoldRowTarget(row);
+      const depositRoute = getCatalogDepositRoute(
+        row.offers.find((offer) => offer.key === offerKey),
+      );
       const getCurrentRow = () => {
         if (!holdRef.current.isLoaded) return undefined;
         const latest = holdRef.current.rows.find(
@@ -221,17 +244,35 @@ export function useEarnDesktopOpenHoldRow(
           return undefined;
         const best = latest.offers[0];
         if (
+          !latest.recommendation &&
           best?.kind === 'lending' &&
           !holdRef.current.isPublicMarketCurrent(best.offer.market)
         )
           return undefined;
         const target = getHoldRowTarget(latest);
-        return target.networkId === networkId && target.offerKey === offerKey
+        return target.networkId === networkId &&
+          target.offerKey === offerKey &&
+          getCatalogDepositRoute(
+            latest.offers.find((offer) => offer.key === offerKey),
+          ) === depositRoute
           ? latest
           : undefined;
       };
-      const open = (current: IEarnDesktopHoldRow) =>
+      const open = (current: IEarnDesktopHoldRow) => {
+        if (current.recommendation)
+          warm(
+            {
+              symbol: current.asset.symbol,
+              networkId,
+              offers: current.offers,
+              offerKey,
+              allNetworks: true,
+            },
+            { withData: false },
+          );
         EarnNavigation.pushToEarnOffersDeposit(navigation, {
+          assetId: current.recommendation?.item.assetId,
+          depositRoute,
           symbol: current.asset.symbol,
           networkId,
           logoURI: current.asset.logoURI || current.token.logoURI,
@@ -239,6 +280,7 @@ export function useEarnDesktopOpenHoldRow(
           wide: current.offers.length > 1,
           allNetworks: true,
         });
+      };
       if (!isDesktopDesignPlatform) {
         open(row);
         return;
@@ -278,6 +320,7 @@ export function useEarnDesktopOpenHoldRow(
     },
     [
       navigation,
+      warm,
       isDesktopDesignPlatform,
       scope,
       isExternalOwner,
