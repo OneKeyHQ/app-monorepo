@@ -1,4 +1,5 @@
 import {
+  ENotificationCommand,
   ENotificationPushMessageMode,
   type INotificationPushMessageInfo,
 } from '../../types/notification';
@@ -142,7 +143,9 @@ jest.mock('@react-navigation/native', () => ({
 
 jest.mock('../eventBus/appEventBus', () => ({
   EAppEventBusNames: {
+    ExecuteNotificationCommand: 'ExecuteNotificationCommand',
     ShowNotificationInDappPage: 'show-dapp',
+    ShowNotificationInWebViewOverlay: 'ShowNotificationInWebViewOverlay',
     SwitchDiscoveryTabInNative: 'SwitchDiscoveryTabInNative',
     ShowNotificationPageNavigation: 'ShowNotificationPageNavigation',
     UpdateNotificationBadge: 'UpdateNotificationBadge',
@@ -512,7 +515,153 @@ describe('legacy notification clicks from native background', () => {
       hasPayload: true,
       isFromNotificationClick: true,
     });
+
+    await notificationsUtils.navigateToNotificationDetail({
+      notificationId: 'support-system-push',
+      message: undefined,
+      mode: 'synthetic-private-mode' as never,
+    });
+    expect(mockSupportReplyClicked).toHaveBeenLastCalledWith({
+      mode: undefined,
+      hasPayload: false,
+      isFromNotificationClick: false,
+    });
   });
+
+  it('opens the notification list from ID-less launch options without sending an ACK', async () => {
+    platformEnv.isNativeBackgroundThread = false;
+    const dispatch = jest.fn();
+    const ackNotificationMessage = jest.fn();
+    appGlobals.$navigationRef = {
+      current: { dispatch, getState: jest.fn(() => ({ routes: [] })) },
+    } as never;
+    appGlobals.$backgroundApiProxy = {
+      serviceNotification: { ackNotificationMessage },
+    } as never;
+    await notificationsUtils.navigateToNotificationDetail({
+      notificationId: '',
+      message: { title: 'Synthetic title', content: 'Synthetic body' },
+      isFromNotificationClick: true,
+      isRead: true,
+    });
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    expect(dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        payload: expect.objectContaining({
+          screen: ERootRoutes.Modal,
+          params: expect.objectContaining({
+            screen: EModalRoutes.NotificationsModal,
+          }),
+        }),
+      }),
+    );
+    expect(ackNotificationMessage).not.toHaveBeenCalled();
+  });
+
+  it('delivers a validated foreground page directly to the registered processor', async () => {
+    platformEnv.isNativeBackgroundThread = false;
+    const processPage = jest.fn();
+    const unregister = registerNotificationPageNavigationProcessor(processPage);
+    const isReady = jest.fn().mockReturnValue(false);
+    appGlobals.$navigationRef = {
+      current: { isReady, getState: () => undefined },
+    } as never;
+    try {
+      const payload = { screen: ERootRoutes.Main, params: {} };
+      const deliver = () =>
+        notificationsUtils.navigateToNotificationDetail({
+          notificationId: 'fixture',
+          isFromNotificationClick: true,
+          isForegroundDelivery: true,
+          isRead: true,
+          message: undefined,
+          mode: ENotificationPushMessageMode.page,
+          payload: JSON.stringify(payload),
+        });
+      await expect(deliver()).rejects.toThrow(
+        'Notification navigation is not ready',
+      );
+      expect(processPage).not.toHaveBeenCalled();
+      isReady.mockReturnValue(true);
+      await expect(deliver()).resolves.toBe(true);
+      expect(processPage).toHaveBeenCalledTimes(1);
+      expect(processPage).toHaveBeenCalledWith({ payload }, true);
+      expect(mockAppEventBus.emit).not.toHaveBeenCalled();
+    } finally {
+      unregister();
+    }
+  });
+
+  it.each([
+    [
+      ENotificationPushMessageMode.openInApp,
+      'https://example.com',
+      EAppEventBusNames.ShowNotificationInWebViewOverlay,
+      1,
+    ],
+    [
+      ENotificationPushMessageMode.openInApp,
+      'http://localhost',
+      EAppEventBusNames.ShowNotificationInWebViewOverlay,
+      0,
+    ],
+    [
+      ENotificationPushMessageMode.openInDapp,
+      'https://example.com',
+      EAppEventBusNames.ShowNotificationInDappPage,
+      1,
+    ],
+    [
+      ENotificationPushMessageMode.command,
+      JSON.stringify({
+        action: ENotificationCommand.openHardwareSalesOrder,
+        data: { orderId: 'fixture' },
+      }),
+      EAppEventBusNames.ExecuteNotificationCommand,
+      1,
+    ],
+  ] as const)(
+    'preserves route and URL policy for foreground delivery mode %s (%s)',
+    async (mode, payload, event, count) => {
+      platformEnv.isNativeBackgroundThread = false;
+      appGlobals.$navigationRef = {
+        current: { isReady: () => true, getState: () => undefined },
+      } as never;
+      const process = jest.fn();
+      const unregister = registerNotificationPageNavigationProcessor(
+        jest.fn(),
+        undefined,
+        { [event]: process },
+      );
+      const deliver = () =>
+        notificationsUtils.navigateToNotificationDetail({
+          notificationId: 'fixture',
+          isFromNotificationClick: true,
+          isForegroundDelivery: true,
+          isRead: true,
+          message: undefined,
+          mode,
+          payload,
+        });
+      try {
+        if (count) {
+          const failure = new Error('Synthetic route failure');
+          process.mockRejectedValueOnce(failure);
+          await expect(deliver()).rejects.toBe(failure);
+          expect(process).toHaveBeenCalledTimes(1);
+          process.mockClear();
+        }
+        await expect(deliver()).resolves.toBe(count === 1);
+        expect(process).toHaveBeenCalledTimes(count);
+        if (count) {
+          expect(process).toHaveBeenCalledWith(expect.anything());
+        }
+        expect(mockAppEventBus.emit).not.toHaveBeenCalled();
+      } finally {
+        unregister();
+      }
+    },
+  );
 
   it('keeps foreground legacy clicks on the explicit pushModal path', async () => {
     const pushModal = jest.fn();

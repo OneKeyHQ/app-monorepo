@@ -45,6 +45,9 @@ import type {
   NotificationPermissionsStatus,
 } from 'expo-notifications';
 
+const IOS_NOTIFICATION_SOURCE_NOT_AUTHORIZED =
+  'Failed to schedule notification, Error Domain=UNErrorDomain Code=2003 "Repository could not save notification. Source is not authorized."';
+
 export default class NotificationProvider extends NotificationProviderBase {
   constructor(params: INotificationProviderBaseParams) {
     super(params);
@@ -73,16 +76,23 @@ export default class NotificationProvider extends NotificationProviderBase {
     //   console.log('Notifications dropped');
     // });
 
-    // iOS: not working when jpush enabled, use JPush.addLocalNotificationListener instead
-    // Android: working
+    // Keep expo-notifications' response listener active on both Android and iOS.
+    // On iOS, Expo's EXAppDelegatesLoader installs NotificationCenterManager as
+    // UNUserNotificationCenter.delegate during +load before AppDelegate runs,
+    // and @onekeyfe/react-native-jpush preserves an existing delegate when
+    // registered with entity.types = 0. As a result, Expo can be the sole click
+    // callback for WebSocket-scheduled local notifications on iOS; when dual
+    // delivery occurs (e.g. chained Expo + JPush delegates or cold-start launch
+    // options + JPush queue replay), ServiceNotification correlates the channels.
     addNotificationResponseReceivedListener(async (event) => {
       const data = event?.notification?.request?.content?.data as
         | IJPushNotificationLocalEvent
         | undefined;
       defaultLogger.notification.common.consoleLog(
         'native addNotificationResponseReceivedListener',
-        event.actionIdentifier, // TODO notification_closed
-        data?.extras,
+        event.actionIdentifier === DEFAULT_ACTION_IDENTIFIER
+          ? DEFAULT_ACTION_IDENTIFIER
+          : 'otherAction',
       );
       if (data && event.actionIdentifier === DEFAULT_ACTION_IDENTIFIER) {
         const notificationId =
@@ -103,10 +113,11 @@ export default class NotificationProvider extends NotificationProviderBase {
           notificationId,
           params: showParams,
           eventSource: 'notificationClick',
+          nativeSource: 'expo',
         });
-        await this.removeNotification({
-          notificationId,
-        });
+        if (!platformEnv.isNativeIOS) {
+          await this.removeNotification({ notificationId });
+        }
       }
     });
     setNotificationHandler({
@@ -146,7 +157,8 @@ export default class NotificationProvider extends NotificationProviderBase {
     if (
       status.status === PermissionStatus.GRANTED ||
       status.granted ||
-      status.ios?.status === IosAuthorizationStatus.PROVISIONAL
+      status.ios?.status === IosAuthorizationStatus.PROVISIONAL ||
+      status.ios?.status === IosAuthorizationStatus.EPHEMERAL
     ) {
       permission = ENotificationPermission.granted;
     } else if (
@@ -184,6 +196,12 @@ export default class NotificationProvider extends NotificationProviderBase {
   override async showNotification(
     params: INotificationShowParams,
   ): Promise<INotificationShowResult> {
+    if (platformEnv.isNativeIOS) {
+      const { permission } = await this.getPermission();
+      if (permission !== ENotificationPermission.granted) {
+        return { notificationId: undefined };
+      }
+    }
     this.fixShowParams(params);
     const { notificationId, title, description } = params;
     const uuid = notificationId || generateUUID();
@@ -210,19 +228,35 @@ export default class NotificationProvider extends NotificationProviderBase {
       // icon, // icon is not supported on native
     };
 
-    console.log('showNotification native scheduleNotificationAsync', content);
+    defaultLogger.notification.common.consoleLog(
+      'native scheduleNotificationAsync',
+    );
     // JPush.addLocalNotification
     // Use { seconds: 1 } instead of null to ensure proper notification metadata initialization
     // This fixes crash: "notification and action should not be null" in NotificationForwarderActivity
-    await scheduleNotificationAsync({
-      identifier: uuid,
-      content,
-      trigger: {
-        type: SchedulableTriggerInputTypes.TIME_INTERVAL,
-        repeats: false,
-        seconds: 1,
-      },
-    });
+    try {
+      await scheduleNotificationAsync({
+        identifier: uuid,
+        content,
+        trigger: {
+          type: SchedulableTriggerInputTypes.TIME_INTERVAL,
+          repeats: false,
+          seconds: 1,
+        },
+      });
+    } catch (error) {
+      // The system can revoke authorization between the check and scheduling.
+      if (
+        platformEnv.isNativeIOS &&
+        error instanceof Error &&
+        'code' in error &&
+        error.code === 'ERR_NOTIFICATIONS_FAILED_TO_SCHEDULE' &&
+        error.message.startsWith(IOS_NOTIFICATION_SOURCE_NOT_AUTHORIZED)
+      ) {
+        return { notificationId: undefined };
+      }
+      throw error;
+    }
 
     // 5秒后移除expo通知
     // setTimeout(async () => {
@@ -237,20 +271,29 @@ export default class NotificationProvider extends NotificationProviderBase {
   ): Promise<void> {
     const { notificationId } = params;
     if (notificationId) {
+      let failed = false;
       try {
         await cancelScheduledNotificationAsync(notificationId);
-      } catch (_error) {
-        // ignore
+      } catch {
+        failed = true;
+        defaultLogger.notification.common.notificationCleanupFailed(
+          'cancelScheduled',
+        );
       }
       try {
         await dismissNotificationAsync(notificationId);
-      } catch (_error) {
-        // ignore
+      } catch {
+        failed = true;
+        defaultLogger.notification.common.notificationCleanupFailed(
+          'dismissPresented',
+        );
       }
-      defaultLogger.notification.common.removeNotification({
-        platform: 'native',
-        notificationId,
-      });
+      if (!failed) {
+        defaultLogger.notification.common.removeNotification({
+          platform: 'native',
+          notificationId,
+        });
+      }
     }
   }
 

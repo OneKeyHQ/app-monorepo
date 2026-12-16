@@ -8,6 +8,7 @@ import type {
   IEstimateFeeParams,
   IFeeInfoUnit,
   IFeeStarknet,
+  IFeeSui,
   IGasEIP1559,
   IGasLegacy,
 } from '@onekeyhq/shared/types/fee';
@@ -24,6 +25,48 @@ const STARKNET_GAS_PRICE_MAX = (2n ** 128n - 1n).toString();
 
 function nilError(message: string): number {
   throw new OneKeyLocalError(message);
+}
+
+// Wire fields of the retired MegaFuel sponsorship. They are no longer part of
+// `IEstimateGasResp`, so they are read from the raw response shape here.
+type IRetiredMegafuelEstimateFields = {
+  payer?: unknown;
+  megafuelEligible?: { sponsorable?: unknown } | null;
+  gas?: ({ originalGasPrice?: unknown } | null | undefined)[] | null;
+};
+
+// A MegaFuel-sponsored estimate zeroes `gasPrice` and keeps the real price in
+// `originalGasPrice`. The client no longer restores that price, so using such
+// an estimate would show and sign a zero-fee transaction as self-paid. The
+// response may omit `payer`, so every legacy marker is checked.
+export function isRetiredMegafuelEstimate(estimate: unknown): boolean {
+  if (typeof estimate !== 'object' || estimate === null) {
+    return false;
+  }
+  const { payer, megafuelEligible, gas } =
+    estimate as IRetiredMegafuelEstimateFields;
+  if (payer === 'megafuel' || megafuelEligible?.sponsorable) {
+    return true;
+  }
+  if (!Array.isArray(gas)) {
+    return false;
+  }
+  return gas.some((item) => {
+    const originalGasPrice = item?.originalGasPrice;
+    if (
+      typeof originalGasPrice !== 'string' &&
+      typeof originalGasPrice !== 'number'
+    ) {
+      return false;
+    }
+    return new BigNumber(originalGasPrice).gt(0);
+  });
+}
+
+export function assertNotRetiredMegafuelEstimate(estimate: unknown): void {
+  if (isRetiredMegafuelEstimate(estimate)) {
+    throw new OneKeyLocalError('Unsupported sponsored fee estimate');
+  }
 }
 
 function nanToZeroString(value: string | number | unknown) {
@@ -72,7 +115,28 @@ export function calculateCkbTotalFee({
   return fee.shiftedBy(-feeInfo.common.feeDecimals).toFixed();
 }
 
+export function calculateSignerRequiredNativeBalance({
+  totalFee,
+  transfer,
+  extraFee,
+  suiProposal,
+}: {
+  totalFee: BigNumber.Value;
+  transfer: BigNumber.Value;
+  extraFee: BigNumber.Value;
+  suiProposal?: IFeeSui;
+}) {
+  const gas = suiProposal?.proposalBudgetPayer === 'other' ? 0 : totalFee;
+  if (suiProposal?.proposalBudgetPayer && !suiProposal.proposalSignerIsSender) {
+    return new BigNumber(gas);
+  }
+  return new BigNumber(gas).plus(transfer).plus(extraFee);
+}
+
 export function calculateSuiTotalFee({ feeInfo }: { feeInfo: IFeeInfoUnit }) {
+  if (feeInfo.feeBudget?.proposalBudgetPayer) {
+    return new BigNumber(feeInfo.feeBudget.budget);
+  }
   const feeCostBase = feeInfo.feeBudget?.computationCostBase;
   const GAS_SAFE_OVERHEAD = 1000;
   const computationCost = new BigNumber(feeCostBase ?? 0).times(
@@ -335,20 +399,6 @@ export function calculateTotalFeeRange({
       .times(gasInfo.gasPrice)
       .toFixed();
 
-    if (gasInfo.originalGasPrice) {
-      const original = new BigNumber(limit)
-        .times(gasInfo.originalGasPrice)
-        .toFixed();
-
-      return {
-        min: nanToZeroString(max),
-        max: nanToZeroString(max),
-        minForDisplay: nanToZeroString(maxForDisplay),
-        maxForDisplay: nanToZeroString(maxForDisplay),
-        original: nanToZeroString(original),
-      };
-    }
-
     return {
       min: nanToZeroString(max),
       max: nanToZeroString(max),
@@ -513,20 +563,6 @@ export function calculateFeeForSend({
     .multipliedBy(nativeTokenPrice)
     .toFixed();
 
-  let originalTotalNative;
-  let originalTotalFiat;
-
-  if (feeRange.original) {
-    originalTotalNative = calculateTotalFeeNative({
-      amount: feeRange.original,
-      feeInfo,
-      withoutBaseFee: feeRange.withoutBaseFee,
-    });
-    originalTotalFiat = new BigNumber(originalTotalNative)
-      .multipliedBy(nativeTokenPrice)
-      .toFixed();
-  }
-
   return {
     total,
     totalMin,
@@ -539,8 +575,6 @@ export function calculateFeeForSend({
     totalFiatForDisplay,
     totalFiatMinForDisplay,
     feeRange,
-    originalTotalNative,
-    originalTotalFiat,
   };
 }
 

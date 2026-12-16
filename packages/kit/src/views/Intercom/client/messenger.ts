@@ -18,6 +18,7 @@ import {
   withVisitorSessionLock,
 } from '@onekeyhq/shared/src/modules3rdParty/intercom/visitorStorage';
 import appStorage from '@onekeyhq/shared/src/storage/appStorage';
+import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import { getInstanceId } from '@onekeyhq/shared/src/utils/getInstanceId';
 
 import {
@@ -595,16 +596,23 @@ export async function syncIntercomLockState() {
     openGuard.reset();
   } else ensureUnreadPolling();
 }
-export async function showIntercom(params?: IShowIntercomParams) {
-  try {
-    await initIntercom();
-    const userId = await getCurrentIntercomUserId();
-    await openGuard.run(userId, params, async (canPresent) => {
-      if (
-        isLocked() ||
-        !canPresent() ||
-        userId !== (await getCurrentIntercomUserId())
-      )
+async function openIntercom(
+  params?: IShowIntercomParams,
+  source: 'interactive' | 'notification' = 'interactive',
+) {
+  const isMasked = () =>
+    source === 'notification' && travelModeManager.isMaskingDataSync();
+  if (isMasked()) {
+    return false;
+  }
+  await initIntercom();
+  const userId = await getCurrentIntercomUserId();
+  return openGuard.run(
+    userId,
+    params,
+    async (canPresent) => {
+      const currentUserId = await getCurrentIntercomUserId();
+      if (isLocked() || !canPresent() || userId !== currentUserId || isMasked())
         return false;
       if (
         !presentIntercomSupportUi(
@@ -618,8 +626,24 @@ export async function showIntercom(params?: IShowIntercomParams) {
       )
         throw new OneKeyLocalError('Support navigation is not ready');
       return true;
-    });
+    },
+    source === 'interactive',
+  );
+}
+
+export async function showIntercom(params?: IShowIntercomParams) {
+  try {
+    await openIntercom(params);
   } catch (error) {
     notifyIntercomOpenFailed(error);
   }
+}
+
+export async function openIntercomFromNotification(
+  conversationId: string | undefined,
+) {
+  if (!(await openIntercom({ conversationId }, 'notification'))) {
+    throw new OneKeyLocalError('Support navigation is not ready');
+  }
+  return true;
 }

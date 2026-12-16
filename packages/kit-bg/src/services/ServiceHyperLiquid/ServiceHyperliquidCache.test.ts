@@ -8,6 +8,7 @@ import type { IBook } from '@onekeyhq/shared/types/hyperliquid/sdk';
 
 import { SimpleDbEntityPerp } from '../../dbs/simple/entity/SimpleDbEntityPerp';
 import {
+  getPerpsAccountDisplaySnapshotEntry,
   perpsAbstractionModeAtom,
   perpsAccountDisplaySnapshotAtom,
   perpsActiveAccountAtom,
@@ -22,6 +23,7 @@ import ServiceHyperliquidCache, {
   buildL2BookSnapshotCachePayload,
   getL2BookSnapshotCacheEntryLevelCount,
   getL2BookSnapshotSwrCache,
+  isSamePerpsAccountDisplaySnapshotEntry,
   selectL2BookSnapshotCacheEntry,
   shouldWritePerpsAccountDisplayCache,
 } from './ServiceHyperliquidCache';
@@ -351,6 +353,58 @@ describe('ServiceHyperliquidCache account display write throttle', () => {
   });
 });
 
+describe('isSamePerpsAccountDisplaySnapshotEntry', () => {
+  const entry = {
+    account: {
+      accountAddress: '0xabc',
+      accountId: null,
+      indexedAccountId: null,
+      deriveType: 'default',
+    },
+    accountValue: '15.18',
+    withdrawable: '0',
+    hasOutcomeBalances: undefined,
+    activeAsset: {
+      coin: 'BTC',
+      leverage: { type: 'cross', value: 10 },
+      updatedAt: 1,
+    },
+    availableToTrade: { coin: 'BTC', value: '0.00', updatedAt: 1 },
+    updatedAt: 1,
+  } as Parameters<typeof isSamePerpsAccountDisplaySnapshotEntry>[0];
+
+  it('treats entries that differ only in timestamps as the same', () => {
+    expect(
+      isSamePerpsAccountDisplaySnapshotEntry(entry, {
+        ...entry,
+        activeAsset: entry.activeAsset && {
+          ...entry.activeAsset,
+          updatedAt: 2,
+        },
+        availableToTrade: entry.availableToTrade && {
+          ...entry.availableToTrade,
+          updatedAt: 2,
+        },
+        updatedAt: 2,
+      }),
+    ).toBe(true);
+  });
+
+  it('matches an entry restored from storage without its undefined fields', () => {
+    const restored = JSON.parse(JSON.stringify(entry)) as typeof entry;
+    expect(isSamePerpsAccountDisplaySnapshotEntry(restored, entry)).toBe(true);
+  });
+
+  it('tells apart entries whose values differ', () => {
+    expect(
+      isSamePerpsAccountDisplaySnapshotEntry(entry, {
+        ...entry,
+        accountValue: '15.19',
+      }),
+    ).toBe(false);
+  });
+});
+
 describe('ServiceHyperliquidCache account display hydration', () => {
   afterEach(() => {
     jest.restoreAllMocks();
@@ -451,7 +505,7 @@ describe('ServiceHyperliquidCache account display hydration', () => {
       const perp = new SimpleDbEntityPerp();
       jest.spyOn(perp, 'getPerpData').mockImplementation(async () => data);
       jest.spyOn(perp, 'setPerpData').mockImplementation(async (update) => {
-        data = update(data);
+        data = update(data) ?? data;
       });
       jest.spyOn(perp, 'getUserAbstractionMode').mockResolvedValue(mode);
       const service = new ServiceHyperliquidCache({
@@ -528,6 +582,60 @@ describe('ServiceHyperliquidCache account display hydration', () => {
       ).resolves.toBeUndefined();
     },
   );
+
+  it('rewrites an unchanged entry that is no longer the newest for its account', async () => {
+    const service = new ServiceHyperliquidCache({ backgroundApi: {} });
+    const account = {
+      accountId: 'external-account',
+      indexedAccountId: null,
+      deriveType: 'default',
+    } as const;
+    let now = 1_000_000;
+    jest.spyOn(Date, 'now').mockImplementation(() => now);
+    let accountValue = '111';
+    jest
+      .spyOn(perpsComputedAccountValueAtom, 'get')
+      .mockImplementation(async () => ({
+        isLoading: false,
+        accountValue,
+        withdrawable: '1',
+        availableUsdc: '1',
+        hasOutcomeBalances: false,
+      }));
+    await perpsAccountDisplaySnapshotAtom.set({ entries: {} });
+    const writeFor = async (accountAddress: `0x${string}`) => {
+      await perpsActiveAccountAtom.set({ ...account, accountAddress });
+      await service.writePerpsAccountDisplaySnapshot({ accountAddress });
+    };
+
+    // An external wallet swaps addresses in place under one account id.
+    await writeFor('0xaaa');
+    now += 60_000;
+    accountValue = '222';
+    await writeFor('0xbbb');
+    now += 60_000;
+    accountValue = '111';
+    await writeFor('0xaaa');
+
+    const snapshot = await perpsAccountDisplaySnapshotAtom.get();
+    expect(snapshot?.entries['0xaaa']?.updatedAt).toBe(now);
+    // Before the address is known, cold start shows the newest entry.
+    expect(
+      getPerpsAccountDisplaySnapshotEntry({
+        snapshot,
+        accountAddress: null,
+        accountId: account.accountId,
+      })?.accountValue,
+    ).toBe('111');
+
+    // Still the newest and unchanged: no rewrite inside the refresh window.
+    now += 60_000;
+    await writeFor('0xaaa');
+    expect(
+      (await perpsAccountDisplaySnapshotAtom.get())?.entries['0xaaa']
+        ?.updatedAt,
+    ).toBe(now - 60_000);
+  });
 
   it('discards a display snapshot when the account switches during the equity read', async () => {
     const service = new ServiceHyperliquidCache({ backgroundApi: {} });

@@ -109,7 +109,7 @@ describe('Earn server fields', () => {
           feeFiatValue: '0.42',
           sponsor: {
             sponsored: true,
-            payer: 'megafuel',
+            payer: 'gasAccount',
             coversApproval: true,
             debug: 'x',
           },
@@ -117,10 +117,10 @@ describe('Earn server fields', () => {
       );
       await expect(service.estimateFee(estimate)).resolves.toEqual({
         feeFiatValue: '0.42',
-        sponsor: { sponsored: true, payer: 'megafuel', coversApproval: true },
+        sponsor: { sponsored: true, payer: 'gasAccount', coversApproval: true },
       });
       get.mockResolvedValueOnce(
-        ok({ sponsor: { sponsored: 'yes', payer: 'megafuel' } }),
+        ok({ sponsor: { sponsored: 'yes', payer: 'gasAccount' } }),
       );
       const malformed = await service.estimateFee(estimate);
       expect(malformed).toEqual({ feeFiatValue: '0' });
@@ -165,7 +165,7 @@ describe('Earn server fields', () => {
     const answer = (expiresAt: number) =>
       ok({
         sponsored: true,
-        payer: 'megafuel',
+        payer: 'gasAccount',
         coversApproval: true,
         expiresAt,
         policyId: 'policy-1',
@@ -184,7 +184,7 @@ describe('Earn server fields', () => {
       get.mockResolvedValue(answer(START + 3_600_000));
       await expect(service.getSponsorEligibility(query)).resolves.toEqual({
         sponsored: true,
-        payer: 'megafuel',
+        payer: 'gasAccount',
         coversApproval: true,
         expiresAt: START + 3_600_000,
         policyId: 'policy-1',

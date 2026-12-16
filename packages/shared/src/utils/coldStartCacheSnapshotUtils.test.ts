@@ -480,6 +480,31 @@ describe('coldStartCacheSnapshotUtils', () => {
       expect(result.droppedKeys).toEqual([selectorKey]);
     });
 
+    it('gives room to the last used owners first and keeps the saved order', () => {
+      const owner = (id: number) =>
+        `wallet-${id}__${ESwapTabSwitchType.SWAP}__usd`;
+      const stockTokens = createAggregateTokens(1);
+      const tokens = createAggregateTokens(5);
+      const kept = [
+        [owner(2), tokens],
+        [stockOwnerKey, stockTokens],
+        [owner(3), tokens],
+      ] as const;
+      const maxSnapshotChars = JSON.stringify({
+        [aggregateKey]: Object.fromEntries(kept),
+      }).length;
+      const result = prepareColdStartSnapshotForWrite(
+        {
+          [aggregateKey]: Object.fromEntries([[owner(1), tokens], ...kept]),
+        },
+        { maxSnapshotChars },
+      );
+      expect(Object.entries(result.snapshot[aggregateKey] as object)).toEqual(
+        kept,
+      );
+      expect(result.serialized).toHaveLength(maxSnapshotChars);
+    });
+
     it('keeps Stock in the baseline and merges only complete Swap owners into the same scope', () => {
       const stockTokens = createAggregateTokens(1);
       const tokens = createAggregateTokens(2);

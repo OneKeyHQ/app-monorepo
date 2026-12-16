@@ -57,6 +57,10 @@ import {
 } from '../utils/chartRuntime';
 import { getTradingViewNativeDataUpdateMetadata } from '../utils/chartViewport';
 import { getTradingViewNativeCompareAxisColumnLabel } from '../utils/compareScene';
+import {
+  TRADING_VIEW_NATIVE_LIQUIDATION_MAP_RIBBON_WIDTH,
+  getTradingViewNativeLiquidationMapAxisInset,
+} from '../utils/liquidationMapScene';
 import { getTradingViewNativeMainPriceRange } from '../utils/mainPriceRange';
 import { getTradingViewNativeMainPriceAxisLayout } from '../utils/priceAxisScale';
 import {
@@ -142,6 +146,7 @@ import type { IDrawingProjection } from './drawings/model';
 import type { ITradingViewNativeWebPriceScaleModel } from './useTradingViewNativePriceScale';
 import type { ITradingViewNativeCompareLegendAction } from '../compare/types';
 import type { ITradingViewNativeChartProps } from '../TradingViewNativeChart.types';
+import type { ITradingViewNativeLiquidationMapHover } from '../types';
 import type { ITradingViewNativeReferenceLineHitRegion } from '../utils/chartComponentScene';
 import type { ITradingViewNativeNavigationAction } from '../utils/chartNavigation';
 import type { ITradingViewNativePriceRange } from '../utils/chartViewport';
@@ -197,6 +202,7 @@ export const TradingViewNativeChart = memo(
     compareSymbols,
     onCompareLegendAction,
     onReferenceLineAction,
+    onLiquidationMapHover,
     onPriceSelect,
     priceSelectionLabel,
     onInteractionChange,
@@ -231,6 +237,7 @@ export const TradingViewNativeChart = memo(
     onVisiblePointRangeChange,
     candleLabels,
     points,
+    lastTradedPrice,
     zeroVolumeIsMissing,
     subIndicatorPanes: inputSubIndicatorPanes = [],
     testID,
@@ -406,6 +413,17 @@ export const TradingViewNativeChart = memo(
         initialZoomScale,
       }),
     );
+    const hasRightRibbon = useMemo(
+      () =>
+        chartComponents.some(
+          (component) =>
+            component.type === 'liquidationMap' &&
+            component.props.layout === 'ribbons' &&
+            component.props.side !== 'left' &&
+            component.props.groups.some((group) => group.buckets.length > 0),
+        ),
+      [chartComponents],
+    );
     const priceSelection = useChartPriceSelection({
       canvasRef,
       enabled:
@@ -417,6 +435,9 @@ export const TradingViewNativeChart = memo(
       onSelect: onPriceSelect,
       pointerLeaveRef: priceSelectionLeaveRef,
       projectionRef: drawingProjectionRef,
+      rightInset: hasRightRibbon
+        ? TRADING_VIEW_NATIVE_LIQUIDATION_MAP_RIBBON_WIDTH
+        : 0,
       scopeKey: drawingStorageKey,
     });
     const {
@@ -572,6 +593,8 @@ export const TradingViewNativeChart = memo(
     const priceAxisLabels = useMemo<ITradingViewNativeCanvasPriceAxisLabels>(
       () => ({
         autoPriceRange,
+        extraWidth:
+          getTradingViewNativeLiquidationMapAxisInset(chartComponents),
         priceAxisFont,
         priceDecimalPlaces: axisLabelDecimalPlaces,
         subIndicatorPanes,
@@ -665,6 +688,36 @@ export const TradingViewNativeChart = memo(
         fontSet.removeEventListener?.('loadingdone', refreshMeasurement);
       };
     }, [priceAxisFont]);
+
+    // The liquidation map range last reported, in viewport coordinates.
+    const liquidationMapHoverRef =
+      useRef<ITradingViewNativeLiquidationMapHover | null>(null);
+    // The pointer over the canvas, the price axis included: a liquidation
+    // map can sit on the axis, where the crosshair does not go.
+    const liquidationMapPointerRef = useRef<{ x: number; y: number } | null>(
+      null,
+    );
+    const hasLiquidationMap = useMemo(
+      () =>
+        chartComponents.some(
+          (component) => component.type === 'liquidationMap',
+        ),
+      [chartComponents],
+    );
+    const onLiquidationMapHoverRef = useRef(onLiquidationMapHover);
+    useEffect(() => {
+      onLiquidationMapHoverRef.current = onLiquidationMapHover;
+    }, [onLiquidationMapHover]);
+    useEffect(
+      () => () => {
+        // A card must not outlive the chart it describes.
+        if (liquidationMapHoverRef.current) {
+          liquidationMapHoverRef.current = null;
+          onLiquidationMapHoverRef.current?.(null);
+        }
+      },
+      [],
+    );
 
     const drawChart = useCallback(
       (nextRuntimeState: ITradingViewNativeChartRuntimeState) => {
@@ -767,6 +820,8 @@ export const TradingViewNativeChart = memo(
           priceDecimalPlaces,
           indicatorSeries,
           isMobileLayout,
+          lastTradedPrice,
+          liquidationMapPointer: liquidationMapPointerRef.current,
           mainSeriesLabel: compareMainSeriesLabel,
           pinnedPriceRange:
             referenceLinePriceRange ??
@@ -887,8 +942,37 @@ export const TradingViewNativeChart = memo(
         priceChartHeightRef.current = scene?.layout?.priceChartHeight ?? 0;
         priceScaleModelRef.current.autoPriceRange =
           scene?.autoPriceRange ?? null;
+        const canvasBounds = canvas.getBoundingClientRect();
+        const sceneLiquidationMapHover = scene?.liquidationMapHover;
+        const pane = sceneLiquidationMapHover?.pane;
+        const liquidationMapHover =
+          sceneLiquidationMapHover && onLiquidationMapHoverRef.current
+            ? {
+                ...sceneLiquidationMapHover,
+                pane: pane
+                  ? {
+                      left: canvasBounds.left + pane.left,
+                      right: canvasBounds.left + pane.right,
+                      top: canvasBounds.top + pane.top,
+                      bottom: canvasBounds.top + pane.bottom,
+                      priceY:
+                        pane.priceY === undefined
+                          ? undefined
+                          : canvasBounds.top + pane.priceY,
+                    }
+                  : undefined,
+                anchor: {
+                  x: canvasBounds.left + sceneLiquidationMapHover.anchor.x,
+                  y: canvasBounds.top + sceneLiquidationMapHover.anchor.y,
+                },
+              }
+            : null;
+        if (!isEqual(liquidationMapHoverRef.current, liquidationMapHover)) {
+          liquidationMapHoverRef.current = liquidationMapHover;
+          onLiquidationMapHoverRef.current?.(liquidationMapHover);
+        }
         const nextChartWidth = getTradingViewNativeChartWidth(
-          canvas.getBoundingClientRect().width,
+          canvasBounds.width,
           priceAxisWidth,
         );
         setMeasuredPriceAxisWidth((currentWidth) =>
@@ -949,6 +1033,7 @@ export const TradingViewNativeChart = memo(
         candleLabels,
         zeroVolumeIsMissing,
         points,
+        lastTradedPrice,
         updatePriceSelectionControl,
         priceAxisFontSize,
         priceAxisLabels,
@@ -1310,6 +1395,8 @@ export const TradingViewNativeChart = memo(
     ]);
 
     const renderWithCrosshairHidden = useCallback(() => {
+      // Axis controls take over the pointer without leaving the chart.
+      liquidationMapPointerRef.current = null;
       const nextRuntimeState = reduceTradingViewNativeChartRuntime(
         runtimeStateRef.current,
         { type: 'crosshairHidden' },
@@ -1348,6 +1435,40 @@ export const TradingViewNativeChart = memo(
       renderCurrentChart,
       renderWithCrosshairHidden,
     });
+    const clearLiquidationMapPointer = useCallback(() => {
+      if (liquidationMapPointerRef.current === null) return;
+      liquidationMapPointerRef.current = null;
+      renderChart();
+    }, [renderChart]);
+    // A liquidation map can sit on the price axis, under the axis's own
+    // pointer layer: it follows the pointer there too.
+    const handlePriceAxisPointerMove = useCallback(
+      (event: ReactPointerEvent<HTMLDivElement>) => {
+        handlePriceScalePointerMove(event);
+        const canvas = canvasRef.current;
+        if (!hasLiquidationMap || !canvas) return;
+        if (isPriceScalePointerDragging()) {
+          // Like the crosshair, the map's hover hides while the axis scales.
+          clearLiquidationMapPointer();
+          return;
+        }
+        const canvasRect = canvas.getBoundingClientRect();
+        liquidationMapPointerRef.current = {
+          x: event.clientX - canvasRect.left,
+          y: event.clientY - canvasRect.top,
+        };
+        renderChart();
+      },
+      [
+        clearLiquidationMapPointer,
+        handlePriceScalePointerMove,
+        hasLiquidationMap,
+        isPriceScalePointerDragging,
+        renderChart,
+      ],
+    );
+    // A rail beside the price labels takes no part in scaling the axis.
+    const liquidationMapAxisInset = priceAxisLabels.extraWidth ?? 0;
 
     const moveCrosshair = useCallback(
       (canvas: HTMLCanvasElement, clientX: number, clientY: number) => {
@@ -1530,6 +1651,8 @@ export const TradingViewNativeChart = memo(
           }
           dragState.subIndicatorSettingsTarget = null;
           event.preventDefault();
+          // Like the crosshair, the map's hover hides while the chart pans.
+          liquidationMapPointerRef.current = null;
           const translationY = event.clientY - dragState.startClientY;
           if (!dragState.isPricePanActive && Math.abs(translationY) > 4) {
             dragState.priceRange =
@@ -1614,6 +1737,12 @@ export const TradingViewNativeChart = memo(
             );
           }
         }
+        liquidationMapPointerRef.current = hasLiquidationMap
+          ? {
+              x: event.clientX - canvasRect.left,
+              y: event.clientY - canvasRect.top,
+            }
+          : null;
         event.currentTarget.style.cursor =
           getTradingViewNativeSubIndicatorLegendPaneAtPoint({
             regions: subIndicatorLegendHitRegionsRef.current,
@@ -1624,6 +1753,8 @@ export const TradingViewNativeChart = memo(
             : 'pointer';
 
         if (holdToInspect || !chartSettings.options.crossLine) {
+          // The map still follows the pointer without the crosshair.
+          if (hasLiquidationMap) renderChart();
           return;
         }
         moveCrosshair(event.currentTarget, event.clientX, event.clientY);
@@ -1635,6 +1766,7 @@ export const TradingViewNativeChart = memo(
         cancelPendingHold,
         handlePriceRangePan,
         handlePriceScalePointerLeave,
+        hasLiquidationMap,
         leadViewport,
         onCompareLegendAction,
         pointCount,
@@ -1655,8 +1787,11 @@ export const TradingViewNativeChart = memo(
       handlePriceScalePointerLeave();
       if (runtimeStateRef.current.crosshair.visible) {
         renderWithCrosshairHidden();
+      } else {
+        clearLiquidationMapPointer();
       }
     }, [
+      clearLiquidationMapPointer,
       handlePriceScalePointerLeave,
       isPriceScalePointerDragging,
       renderWithCrosshairHidden,
@@ -2191,6 +2326,7 @@ export const TradingViewNativeChart = memo(
                 drawingController.state.tool === 'cursor' &&
                 referenceLineInteraction.onPointerMove(event)
               ) {
+                clearLiquidationMapPointer();
                 priceSelection.hide();
                 return;
               }
@@ -2207,6 +2343,7 @@ export const TradingViewNativeChart = memo(
                 drawingController.state.tool === 'cursor' &&
                 referenceLineInteraction.onPointerMove(event)
               ) {
+                clearLiquidationMapPointer();
                 priceSelection.hide();
                 return;
               }
@@ -2296,17 +2433,21 @@ export const TradingViewNativeChart = memo(
               onPointerCancel={finishPriceScalePointerDrag}
               onPointerDown={handlePriceScalePointerDown}
               onPointerEnter={handlePriceScalePointerEnter}
-              onPointerMove={handlePriceScalePointerMove}
+              onPointerLeave={clearLiquidationMapPointer}
+              onPointerMove={handlePriceAxisPointerMove}
               onPointerUp={finishPriceScalePointerDrag}
               style={{
                 bottom: measuredMainChartBottomInset,
                 cursor: 'ns-resize',
                 position: 'absolute',
-                right: 0,
+                right: liquidationMapAxisInset,
                 top: 0,
                 touchAction: 'none',
                 userSelect: 'none',
-                width: measuredPriceAxisWidth,
+                width: Math.max(
+                  0,
+                  measuredPriceAxisWidth - liquidationMapAxisInset,
+                ),
                 zIndex: 1,
               }}
             />
@@ -2401,6 +2542,7 @@ export const TradingViewNativeChart = memo(
               onLogScalePress={handleLogScalePress}
               priceAxisWidth={measuredPriceAxisWidth}
               priceScaleMode={priceScaleMode}
+              rightInset={liquidationMapAxisInset}
               testID={testID}
             />
           ) : null}

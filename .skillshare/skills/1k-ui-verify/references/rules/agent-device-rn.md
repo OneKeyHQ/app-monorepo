@@ -98,9 +98,9 @@ OneKey components expose `testID`, and it resolves on **both** platforms — pre
 text (text is i18n-translated and unstable) and over raw coordinates (fragile). Anchor with
 `id="<testID>"`: `click 'id="home-more-button"'`, `is visible 'id="..."'`, `get attrs 'id="..."'`.
 On iOS this works even though `snapshot` looks empty (the resolver queries native
-`accessibilityIdentifier` directly). If the target lacks a `testID`, add one
-(`grep -rn 'testID' packages/kit/src/views/<area>`), reload the bundle, then retry. The only thing
-that can defeat a testID *tap* is the dev perf overlay — see next.
+`accessibilityIdentifier` directly). If the target lacks a `testID`, follow the
+[read-only verification guidance](../../SKILL.md#workflow). Check the resulting
+screen state after a tap, especially near the iOS performance overlay.
 
 ## iOS reality: testID works; the dev perf-overlay steals taps; snapshot is sparse
 

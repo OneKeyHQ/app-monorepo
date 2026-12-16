@@ -91,6 +91,7 @@ type IMarketChartSettingsContentProps = {
   showChartType?: boolean;
   renderChartDisplayLeadingRow?: ITradingViewChartSettingsProps['renderChartDisplayLeadingRow'];
   hostGroups?: ITradingViewChartSettingsProps['hostGroups'];
+  extraSections?: ITradingViewChartSettingsProps['extraSections'];
   onClose?: () => void;
 };
 
@@ -111,6 +112,7 @@ function ChartSettingsContent({
   showChartType,
   renderChartDisplayLeadingRow,
   hostGroups,
+  extraSections,
   onClose,
 }: IMarketChartSettingsContentProps & {
   settingsState: ReturnType<typeof useTradingViewNativeChartSettings>;
@@ -156,6 +158,7 @@ function ChartSettingsContent({
       hostGroups={hostGroups}
       hiddenAppearanceSectionIds={NATIVE_HIDDEN_APPEARANCE_SECTION_IDS}
       hiddenOptionIds={hiddenOptionIds}
+      extraSections={extraSections}
       onChange={mobileLayout ? handleMobileSettingsChange : undefined}
       onConfirm={updateChartSettings}
       onCancel={onClose}
@@ -169,12 +172,15 @@ export function showMarketChartSettingsDialog({
   storageNamespace,
   showPreviousClose = false,
   showNavigationButtons = false,
+  extraSections,
 }: {
   /** The chart's document when that is not the app's own. */
   hostDocument?: Document;
   showPreviousClose?: boolean;
   showNavigationButtons?: boolean;
   storageNamespace?: ITradingViewNativeStorageNamespace;
+  /** The chart's own sidebar sections, after the dialog's. */
+  extraSections?: ITradingViewChartSettingsProps['extraSections'];
 } = {}) {
   return showTradingViewChartSettingsDialog({
     hostDocument,
@@ -184,6 +190,7 @@ export function showMarketChartSettingsDialog({
         storageNamespace={storageNamespace}
         showPreviousClose={showPreviousClose}
         showNavigationButtons={showNavigationButtons}
+        extraSections={extraSections}
         onClose={closeDialog}
       />
     ),

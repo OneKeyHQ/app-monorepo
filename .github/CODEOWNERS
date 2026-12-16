@@ -15,6 +15,7 @@ CLAUDE.md  @OneKeyHQ/big-fe-reviewer
 /development/scripts/agent-check.js  @OneKeyHQ/big-fe-reviewer
 /development/scripts/agent-review-thread.js  @OneKeyHQ/big-fe-reviewer
 /development/scripts/agent-github-review.js  @OneKeyHQ/big-fe-reviewer
+/development/scripts/arch-brief-evidence.js  @OneKeyHQ/big-fe-reviewer
 /development/scripts/arch-brief-rules.js  @OneKeyHQ/big-fe-reviewer
 /development/scripts/pr-arch-brief.js  @OneKeyHQ/big-fe-reviewer
 /development/scripts/check-bloat.mjs  @OneKeyHQ/big-fe-reviewer

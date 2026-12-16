@@ -211,6 +211,7 @@ export enum EAppEventBusNames {
   BackgroundThreadReady = 'BackgroundThreadReady',
   ModalNavigatorMounted = 'ModalNavigatorMounted',
   ShowNotificationViewDialog = 'ShowNotificationViewDialog',
+  PendingNotificationClick = 'PendingNotificationClick',
   ShowNotificationPageNavigation = 'ShowNotificationPageNavigation',
   ShowNotificationInDappPage = 'ShowNotificationInDappPage',
   ShowNotificationInWebViewOverlay = 'ShowNotificationInWebViewOverlay',

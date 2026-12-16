@@ -2,7 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactElement, ReactNode } from 'react';
 
 import { overlayStore } from '@onekeyfe/react-native-native-overlay';
-import { useNavigation } from '@react-navigation/core';
+import {
+  useNavigation,
+  useNavigationState,
+  useRoute,
+} from '@react-navigation/core';
 import { useIntl } from 'react-intl';
 
 import {
@@ -112,15 +116,29 @@ export function useInPlaceHeader({
 }) {
   const intl = useIntl();
   const navigation = useNavigation();
+  const route = useRoute();
+  // Pushed over another page of its stack (a send's form in the desktop modal), the request's own left button is ‹ back
+  // to that page; opened on its own, it is ✕.
+  const isOverPage = useNavigationState(
+    (state) =>
+      (state?.routes.findIndex((item) => item.key === route.key) ?? 0) > 0,
+  );
   const isInPlace = Boolean(pushedPage);
   const backRef = useRef(pushedPage?.onBack);
   backRef.current = pushedPage?.onBack;
-  const goBack = useCallback(() => backRef.current?.(), []);
+  // Back to the request from a page pushed in its place, or from the request to the page under it.
+  const goBack = useCallback(() => {
+    if (backRef.current) {
+      backRef.current();
+      return;
+    }
+    navigation.goBack();
+  }, [navigation]);
   // Before the page's own Esc, which would otherwise go back as well.
   useOverlayTakesEsc(isEnabled);
   useInPlaceBack({ isInPlace, goBack });
-  // Header options stay set once given, so once a page has opened in place the left button is always stated: the close
-  // button comes back explicitly as that page closes.
+  // Header options stay set once given, so once a page has opened in place the left button is always stated: the
+  // request's own button (‹ over a page, else ✕) comes back explicitly as that page closes.
   const [hasOpened, setHasOpened] = useState(false);
   if (isInPlace && !hasOpened) {
     setHasOpened(true);
@@ -150,7 +168,7 @@ export function useInPlaceHeader({
       ...titleProps,
       ...getHeaderLeftProps(
         <SignGuardHeaderLeftButton
-          isBack={isInPlace}
+          isBack={isInPlace || isOverPage}
           backLabel={intl.formatMessage({ id: ETranslations.global_back })}
           closeLabel={intl.formatMessage({ id: ETranslations.global_close })}
           onBack={goBack}
@@ -165,6 +183,7 @@ export function useInPlaceHeader({
     intl,
     isEnabled,
     isInPlace,
+    isOverPage,
     navigation,
     pushedTitle,
     renderRequestTitle,
