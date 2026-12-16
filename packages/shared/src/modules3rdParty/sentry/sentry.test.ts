@@ -1163,128 +1163,120 @@ describe('buildBasicOptions', () => {
       expect(onError).toHaveBeenCalledWith('Secret: **** **** ****', undefined);
     });
 
-    test('redacts typed search text from request breadcrumb URLs', () => {
-      const options = buildBasicOptions({ onError: jest.fn() });
-      const event: any = {
-        breadcrumbs: [
-          {
-            category: 'xhr',
-            data: {
-              method: 'GET',
-              url: `https://wallet.onekey.so/utility/v1/help-center/search?keyword=${encodeURIComponent(
-                TEST_MNEMONIC_12,
-              )}&limit=5`,
-              status_code: 200,
-            },
-          },
-          {
-            category: 'fetch',
-            data: {
-              url: '/utility/v2/market/search?Query=abandon%20ability#top',
-            },
-          },
-          {
-            category: 'xhr',
-            data: {
-              url: '/wallet/v1/network/chainlist?page=1&keywords=abandon',
-            },
-          },
-        ],
-      };
-
-      const result = callBeforeSend(options, event) as {
-        breadcrumbs: { data: Record<string, unknown> }[];
-      };
-
-      expect(
-        result.breadcrumbs.map((breadcrumb) => breadcrumb.data.url),
-      ).toEqual([
-        'https://wallet.onekey.so/utility/v1/help-center/search?keyword=****&limit=5',
-        '/utility/v2/market/search?Query=****#top',
-        '/wallet/v1/network/chainlist?page=1&keywords=****',
-      ]);
-      expect(result.breadcrumbs[0].data).toEqual(
-        expect.objectContaining({ method: 'GET', status_code: 200 }),
-      );
-    });
-
-    test('drops the credentials, query and fragment of a URL sent as a request parameter', () => {
-      const options = buildBasicOptions({ onError: jest.fn() });
-      // The Perps guide search opens this page in the browser, whose risk check
-      // sends it as the `url` parameter of the check-host request.
-      const helpCenterSearchUrl = `https://help.onekey.so?q=${encodeURIComponent(
-        TEST_MNEMONIC_12,
-      )}`;
+    describe('request breadcrumb URLs keep only their origin and path', () => {
       const checkHostUrl = (pageUrl: string) =>
         `https://wallet.onekey.so/utility/v1/discover/check-host?url=${pageUrl}&from=app`;
-      const event: any = {
-        breadcrumbs: [
-          // As axios encodes it: `:` stays unescaped.
-          checkHostUrl(
-            encodeURIComponent(helpCenterSearchUrl).replace(/%3A/g, ':'),
-          ),
-          checkHostUrl(
-            encodeURIComponent(encodeURIComponent(helpCenterSearchUrl)),
-          ),
-          checkHostUrl('https://help.onekey.so/search?q=abandon'),
-          `/redirect?target=${encodeURIComponent(
-            'https://user@example.com/path#q=abandon%20ability',
-          )}`,
-          // Spellings the URL parser reads as a user name and password.
+      const sanitizeRequestUrls = (urls: string[]) => {
+        const options = buildBasicOptions({ onError: jest.fn() });
+        const result = callBeforeSend(options, {
+          breadcrumbs: urls.map((url) => ({
+            type: 'http',
+            category: 'xhr',
+            data: { method: 'GET', url, status_code: 200 },
+          })),
+        }) as { breadcrumbs: { data: Record<string, unknown> }[] };
+        expect(result.breadcrumbs.map(({ data }) => data.method)).toEqual(
+          urls.map(() => 'GET'),
+        );
+        return result.breadcrumbs.map(({ data }) => data.url);
+      };
+
+      test.each([
+        [
+          'a search query',
+          `https://wallet.onekey.so/utility/v1/help-center/search?keyword=${encodeURIComponent(
+            TEST_MNEMONIC_12,
+          )}&limit=5`,
+          'https://wallet.onekey.so/utility/v1/help-center/search',
+        ],
+        [
+          'wallet identifiers in the query',
+          'https://swap.onekey.so/swap/v1/tokens?networkId=btc--0&keywords=abc&accountAddress=bc1qexample&accountXpub=xpub6Example',
+          'https://swap.onekey.so/swap/v1/tokens',
+        ],
+        [
+          'a fragment',
+          'https://example.com/page#access_token=abc',
+          'https://example.com/page',
+        ],
+        [
+          'a user name and password',
+          'https://user:pass@example.com/v1?q=x',
+          'https://example.com/v1',
+        ],
+        [
+          'a user name that holds an `@`',
+          'https://alice@example.com:pass@example.com/v1?q=x',
+          'https://example.com/v1',
+        ],
+        [
+          'a login written without `//`',
+          'https:user:pass@example.com/v1?q=x',
+          'https://example.com/v1',
+        ],
+        [
+          'the query of a relative URL',
+          '/utility/v2/market/search?Query=abandon%20ability#top',
+          '/utility/v2/market/search',
+        ],
+        [
+          // The Perps guide search opens this page in the browser, whose risk
+          // check sends it as the `url` parameter (as axios encodes it).
+          'the help center page sent to the risk check in the query',
           checkHostUrl(
             encodeURIComponent(
-              'https://alice@example.com:pass@example.com/v1?q=x',
-            ),
+              `https://help.onekey.so?q=${encodeURIComponent(TEST_MNEMONIC_12)}`,
+            ).replace(/%3A/g, ':'),
           ),
-          checkHostUrl(
-            encodeURIComponent('https:user:pass@example.com/v1?q=x'),
-          ),
-        ].map((url) => ({ category: 'xhr', data: { url } })),
-      };
-
-      const result = callBeforeSend(options, event) as {
-        breadcrumbs: { data: Record<string, unknown> }[];
-      };
-
-      expect(
-        result.breadcrumbs.map((breadcrumb) => breadcrumb.data.url),
-      ).toEqual([
-        checkHostUrl('https%3A%2F%2Fhelp.onekey.so%2F'),
-        checkHostUrl('https%253A%252F%252Fhelp.onekey.so%252F'),
-        checkHostUrl('https://help.onekey.so/search'),
-        '/redirect?target=https%3A%2F%2Fexample.com%2Fpath',
-        checkHostUrl('https%3A%2F%2Fexample.com%2Fv1'),
-        checkHostUrl('https%3A%2F%2Fexample.com%2Fv1'),
-      ]);
-
-      const unchanged = [
-        checkHostUrl(encodeURIComponent('https://app.uniswap.org/swap')),
-        // An encoded `?` or `#` in the path is not a query or fragment.
-        checkHostUrl(
-          encodeURIComponent('https://example.com/files/report%3Ffinal'),
-        ),
-        checkHostUrl(encodeURIComponent('https://example.com/files/a%23b')),
-        '/utility/v1/market/list?sort=price:desc&networkId=evm--1',
-      ].map((url) => ({ category: 'xhr', data: { url } }));
-      expect(callBeforeSend(options, { breadcrumbs: unchanged })).toEqual({
-        breadcrumbs: unchanged,
+          'https://wallet.onekey.so/utility/v1/discover/check-host',
+        ],
+      ])('drops %s', (_name, url, recorded) => {
+        expect(sanitizeRequestUrls([url])).toEqual([recorded]);
       });
-    });
 
-    test('keeps request URLs without search text and other breadcrumbs', () => {
-      const options = buildBasicOptions({ onError: jest.fn() });
-      const breadcrumbs = [
-        {
-          category: 'xhr',
-          data: { url: '/utility/v1/market/detail?queryId=1&networkId=evm--1' },
-        },
-        { category: 'navigation', data: { from: '/market', to: '/perps' } },
-        { category: 'ui.click', message: 'button' },
-      ];
+      test('drops opaque URLs sent as a parameter with the rest of the query', () => {
+        expect(
+          sanitizeRequestUrls(
+            [
+              'blob:https:%2F%2Fexample.com%2Fid%3Fq%3Dsecret',
+              'mailto:a%40b.com%3Fsubject%3Dsecret',
+              'myapp:%2F%2Fhost%2Fpath%3Fq%3Dsecret',
+              'wc:topic%402%3FsymKey%3Dsecret',
+            ].map(checkHostUrl),
+          ),
+        ).toEqual(
+          Array.from(
+            { length: 4 },
+            () => 'https://wallet.onekey.so/utility/v1/discover/check-host',
+          ),
+        );
+      });
 
-      const result = callBeforeSend(options, { breadcrumbs });
+      test('keeps an encoded `?` or `#` in the path', () => {
+        const urls = [
+          'https://example.com/files/report%3Ffinal',
+          'https://example.com/files/a%23b',
+        ];
+        expect(sanitizeRequestUrls(urls)).toEqual(urls);
+      });
 
-      expect(result.breadcrumbs).toEqual(breadcrumbs);
+      test('leaves breadcrumbs that are not requests as they are', () => {
+        const options = buildBasicOptions({ onError: jest.fn() });
+        const breadcrumbs = [
+          { category: 'navigation', data: { from: '/market', to: '/perps' } },
+          { category: 'ui.click', message: 'button' },
+          {
+            type: 'ui',
+            category: 'electron',
+            message: 'browser-window.focus',
+            data: { url: 'app://-/index.html#/market?tab=watchlist' },
+          },
+        ];
+
+        const result = callBeforeSend(options, { breadcrumbs });
+
+        expect(result.breadcrumbs).toEqual(breadcrumbs);
+      });
     });
   });
 });

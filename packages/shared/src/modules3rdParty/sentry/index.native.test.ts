@@ -219,7 +219,7 @@ describe('initSentry', () => {
 
   // Recorded breadcrumbs are copied to the native SDK, whose crash reports do
   // not pass through beforeSend.
-  test('redacts typed search text from a request breadcrumb as it is recorded', () => {
+  test('keeps only the origin and path of a request URL as it is recorded', () => {
     jest.isolateModules(() => {
       // eslint-disable-next-line @typescript-eslint/no-require-imports, global-require
       const {
@@ -235,53 +235,32 @@ describe('initSentry', () => {
     expect(beforeBreadcrumb).toBeDefined();
 
     expect(
-      beforeBreadcrumb?.({
-        category: 'xhr',
-        type: 'http',
-        data: {
-          method: 'GET',
-          url: 'https://wallet.onekey.so/utility/v1/help-center/search?keyword=abandon%20ability%20able&limit=5',
-          status_code: 200,
-        },
-      }),
-    ).toEqual({
-      category: 'xhr',
-      type: 'http',
-      data: {
-        method: 'GET',
-        url: 'https://wallet.onekey.so/utility/v1/help-center/search?keyword=****&limit=5',
-        status_code: 200,
-      },
-    });
-
-    // A page sent to the dApp risk check loses its query.
-    const checkHostUrl = (pageUrl: string) =>
-      `https://wallet.onekey.so/utility/v1/discover/check-host?url=${pageUrl}&from=app`;
-    expect(
       [
-        'https:%2F%2Fhelp.onekey.so%3Fq%3Dabandon%2520ability%2520able',
-        'https%253A%252F%252Fhelp.onekey.so%253Fq%253Dabandon%252520ability%252520able',
-      ].map((pageUrl) =>
+        'https://wallet.onekey.so/utility/v1/help-center/search?keyword=abandon%20ability%20able&limit=5',
+        // The help center page the Perps guide search opens, as the risk check
+        // sends it.
+        'https://wallet.onekey.so/utility/v1/discover/check-host?url=https:%2F%2Fhelp.onekey.so%3Fq%3Dabandon%2520ability%2520able&from=app',
+        '/utility/v1/market/detail?queryId=1&networkId=evm--1',
+      ].map((url) =>
         beforeBreadcrumb?.({
           category: 'xhr',
-          data: { url: checkHostUrl(pageUrl) },
+          type: 'http',
+          data: { method: 'GET', url, status_code: 200 },
         }),
       ),
     ).toEqual(
       [
-        'https%3A%2F%2Fhelp.onekey.so%2F',
-        'https%253A%252F%252Fhelp.onekey.so%252F',
-      ].map((pageUrl) => ({
+        'https://wallet.onekey.so/utility/v1/help-center/search',
+        'https://wallet.onekey.so/utility/v1/discover/check-host',
+        '/utility/v1/market/detail',
+      ].map((url) => ({
         category: 'xhr',
-        data: { url: checkHostUrl(pageUrl) },
+        type: 'http',
+        data: { method: 'GET', url, status_code: 200 },
       })),
     );
 
     const otherBreadcrumbs = [
-      {
-        category: 'xhr',
-        data: { url: '/utility/v1/market/detail?queryId=1&networkId=evm--1' },
-      },
       { category: 'navigation', data: { from: 'Home', to: 'WalletDetails' } },
       { category: 'touch', message: 'button' },
     ];

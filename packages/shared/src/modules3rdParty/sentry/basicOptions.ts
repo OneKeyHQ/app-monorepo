@@ -4,6 +4,7 @@ import wordLists from 'bip39/src/wordlists/english.json';
 import { PRIME_PURCHASE_COMPLETE_PATH } from '@onekeyhq/shared/src/consts/primeRouteConsts';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
+import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
 
 import { EOneKeyErrorClassNames } from '../../errors/types/errorTypes';
 import {
@@ -145,6 +146,7 @@ export interface ISentrySanitizableEvent {
     }[];
   };
   breadcrumbs?: {
+    type?: string;
     category?: string;
     level?: string;
     message?: string;
@@ -204,93 +206,34 @@ export const sanitizeSensitiveNavigationBreadcrumb = <
   };
 };
 
-// Request query parameters that carry what the user typed into a search field
-// (help center, dApp, market, stock, perps, token and network searches). The
-// text can be a pasted recovery phrase or private key, and request breadcrumbs
-// keep their URL.
-const SEARCH_INPUT_QUERY_PARAM_REGEXP =
-  /([?&](?:keyword|keywords|query)=)[^&#]*/gi;
+// Request breadcrumbs keep the request URL. Its query can hold what the user
+// typed into a search field (a pasted recovery phrase or private key) or a
+// wallet address and xpub, and finer rules for single parameters kept missing
+// another encoding or scheme. As in the request log, the URL keeps only its
+// origin and path: never its query, fragment, user name or password.
+const REQUEST_BREADCRUMB_CATEGORIES = new Set(['xhr', 'fetch', 'electron.net']);
 
-// A query parameter can carry a whole URL, such as the page sent to the dApp
-// risk check. That page's own query and fragment can hold what the user typed
-// into the page (a help center or web search opened in the browser), and its
-// user name and password are credentials. Each percent-encoding level is read
-// with the URL parser, which also accepted the page before the request was
-// sent. At the first level that parses, the URL is kept without those four
-// parts, encoded to the same level.
-const QUERY_PARAM_REGEXP = /([?&][^=&#]*=)([^&#]*)/g;
-const MAX_NESTED_URL_DECODES = 3;
-
-const parseNestedUrl = (value: string): URL | undefined => {
-  // A URL without a base starts with a scheme and a colon.
-  if (!value.includes(':')) {
-    return undefined;
-  }
-  try {
-    return new URL(value);
-  } catch {
-    return undefined;
-  }
-};
-
-const dropCredentialsQueryAndFragmentOfNestedUrl = (value: string): string => {
-  let candidate = value;
-  for (let decodes = 0; decodes <= MAX_NESTED_URL_DECODES; decodes += 1) {
-    const nestedUrl = parseNestedUrl(candidate);
-    if (nestedUrl) {
-      if (
-        !nestedUrl.username &&
-        !nestedUrl.password &&
-        !nestedUrl.search &&
-        !nestedUrl.hash
-      ) {
-        return value;
-      }
-      nestedUrl.username = '';
-      nestedUrl.password = '';
-      nestedUrl.search = '';
-      nestedUrl.hash = '';
-      let keptUrl = nestedUrl.href;
-      for (let index = 0; index < decodes; index += 1) {
-        keptUrl = encodeURIComponent(keptUrl);
-      }
-      return keptUrl;
-    }
-    let decoded = candidate;
-    try {
-      decoded = decodeURIComponent(candidate);
-    } catch {
-      return value;
-    }
-    if (decoded === candidate) {
-      return value;
-    }
-    candidate = decoded;
-  }
-  return value;
-};
-
-export const redactSearchInputFromRequestBreadcrumb = <
-  T extends { data?: Record<string, unknown> },
+export const sanitizeRequestBreadcrumbUrl = <
+  T extends {
+    type?: string;
+    category?: string;
+    data?: Record<string, unknown>;
+  },
 >(
   breadcrumb: T,
 ): T => {
   const url = breadcrumb.data?.url;
-  if (typeof url !== 'string') {
+  if (
+    typeof url !== 'string' ||
+    (breadcrumb.type !== 'http' &&
+      !REQUEST_BREADCRUMB_CATEGORIES.has(breadcrumb.category ?? ''))
+  ) {
     return breadcrumb;
   }
-  const redactedUrl = url
-    .replace(SEARCH_INPUT_QUERY_PARAM_REGEXP, '$1****')
-    .replace(
-      QUERY_PARAM_REGEXP,
-      (param, nameAndEquals: string, value: string) => {
-        const nestedUrl = dropCredentialsQueryAndFragmentOfNestedUrl(value);
-        return nestedUrl === value ? param : `${nameAndEquals}${nestedUrl}`;
-      },
-    );
-  return redactedUrl === url
+  const sanitizedUrl = uriUtils.sanitizeUrlForRequestLog(url);
+  return sanitizedUrl === url
     ? breadcrumb
-    : { ...breadcrumb, data: { ...breadcrumb.data, url: redactedUrl } };
+    : { ...breadcrumb, data: { ...breadcrumb.data, url: sanitizedUrl } };
 };
 
 export type ISentrySanitizationErrorHandler = (
@@ -615,7 +558,7 @@ export const sanitizeSentryEvent = <T extends ISentrySanitizableEvent>(
     event.breadcrumbs = event.breadcrumbs
       // Filter out duplicate error messages
       .filter((e) => e.category !== 'sentry.event' && e.level !== 'error')
-      .map(redactSearchInputFromRequestBreadcrumb);
+      .map(sanitizeRequestBreadcrumbUrl);
   }
   return event;
 };
