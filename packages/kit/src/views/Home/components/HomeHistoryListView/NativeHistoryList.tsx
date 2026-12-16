@@ -116,11 +116,14 @@ function readCachedHistoryNetworkData(networkRequestIdentity: string) {
 
 // The names an address goes by (address book, wallet accounts), kept the same way for the next mount's first frame:
 // after a filter change its rows showed bare addresses until the names were read again (OK-69560). Each mount still
-// reads them.
-const historyAddressLabelCache = new Map<string, string | undefined>();
-// When each kept name's read started, as for the network data above: reads land out of order, and one that started
-// earlier never replaces one that started later.
-const historyAddressLabelReadStarts = new Map<string, number>();
+// reads them. Only names found are kept, each with when its read started, as for the network data above: reads land
+// out of order, and one that started earlier never replaces one that started later. Past the limit the least recently
+// read go first, so a long session doesn't keep every address it showed.
+const HISTORY_ADDRESS_LABEL_LIMIT = 200;
+const historyAddressLabelCache = new Map<
+  string,
+  { label: string; readStart: number }
+>();
 let historyAddressLabelReadCount = 0;
 // Names also change while no list is mounted (an address-book entry edited in Settings), so the kept ones are dropped
 // for as long as the app runs, and a read that started before the last drop stays out of the cache.
@@ -132,7 +135,6 @@ function registerHistoryAddressLabelDrop() {
   historyAddressLabelDropRegistered = true;
   const drop = () => {
     historyAddressLabelCache.clear();
-    historyAddressLabelReadStarts.clear();
     historyAddressLabelDroppedAt = historyAddressLabelReadCount;
   };
   appEventBus.on(EAppEventBusNames.WalletUpdate, drop);
@@ -140,16 +142,36 @@ function registerHistoryAddressLabelDrop() {
   appEventBus.on(EAppEventBusNames.AddressBookUpdate, drop);
 }
 
+function keepHistoryAddressLabel(
+  key: string,
+  readStart: number,
+  label: string | undefined,
+) {
+  const kept = historyAddressLabelCache.get(key);
+  if (
+    readStart <= historyAddressLabelDroppedAt ||
+    (kept && readStart <= kept.readStart)
+  )
+    return;
+  // Set again at the end, so the limit lets the least recently read go first.
+  historyAddressLabelCache.delete(key);
+  if (!label) return;
+  historyAddressLabelCache.set(key, { label, readStart });
+  if (historyAddressLabelCache.size > HISTORY_ADDRESS_LABEL_LIMIT) {
+    const [oldest] = historyAddressLabelCache.keys();
+    historyAddressLabelCache.delete(oldest);
+  }
+}
+
 function readCachedHistoryAddressLabels(addressRequestIdentity: string) {
   const { targets } = JSON.parse(addressRequestIdentity) as {
     targets: [string, unknown][];
   };
   return Object.fromEntries(
-    targets.flatMap(([key]) =>
-      historyAddressLabelCache.has(key)
-        ? [[key, historyAddressLabelCache.get(key)] as const]
-        : [],
-    ),
+    targets.flatMap(([key]) => {
+      const kept = historyAddressLabelCache.get(key);
+      return kept ? [[key, kept.label] as const] : [];
+    }),
   );
 }
 
@@ -611,13 +633,7 @@ export function NativeHistoryList(
               });
             const label = result.addressBookName || result.walletAccountName;
             cache.set(key, label);
-            if (
-              readStart > historyAddressLabelDroppedAt &&
-              readStart > (historyAddressLabelReadStarts.get(key) ?? 0)
-            ) {
-              historyAddressLabelReadStarts.set(key, readStart);
-              historyAddressLabelCache.set(key, label);
-            }
+            keepHistoryAddressLabel(key, readStart, label);
           }),
         { concurrency: 4, continueOnError: true },
       );

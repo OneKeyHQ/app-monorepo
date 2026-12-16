@@ -34,9 +34,20 @@ let mockRowModel: {
   descriptionPrefix: string;
   row: { key: string; type: string; description?: string };
 };
+// Set to give each row its own address (and address key) instead of the shared model.
+let mockRowModelOf:
+  | ((history: IAccountHistoryTx) => typeof mockRowModel)
+  | undefined;
 const mockBuildHistoryActivityRow = jest.fn(
-  (_params: { hideValue: boolean; tableLayout?: boolean; isUTXO?: boolean }) =>
-    mockRowModel,
+  (params: {
+    hideValue: boolean;
+    tableLayout?: boolean;
+    isUTXO?: boolean;
+    history?: IAccountHistoryTx;
+  }) =>
+    params.history && mockRowModelOf
+      ? mockRowModelOf(params.history)
+      : mockRowModel,
 );
 const mockGetVaultSettings = jest.fn<
   Promise<{ hideFeeInfoInHistoryList: boolean; isUtxo?: boolean }>,
@@ -207,7 +218,8 @@ jest.mock('@onekeyhq/shared/src/walletConnect/constant', () => ({
   TX_RISKY_LEVEL_SPAM: 3,
 }));
 jest.mock('@onekeyhq/shared/src/utils/historyUtils', () => ({
-  buildAddressMapInfoKey: () => mockAddressKey,
+  buildAddressMapInfoKey: ({ address }: { address: string }) =>
+    mockRowModelOf ? `key:${address}` : mockAddressKey,
   getFilteredHistoryBySearchKey: ({
     history,
   }: {
@@ -262,6 +274,7 @@ beforeEach(() => {
   mockGetNativeToken.mockReset().mockResolvedValue({ symbol: 'FIL' });
   mockQueryAddress.mockReset().mockResolvedValue({});
   mockAddressKey = 'test-address';
+  mockRowModelOf = undefined;
 });
 
 const history = {
@@ -696,6 +709,82 @@ describe('address names across a filter remount', () => {
     mockQueryAddress.mockImplementation(() => new Promise(() => {}));
     remount();
     expect(description()).toBe('18:49 • New name');
+  });
+
+  // Review on #15268: browsing many counterparties must not grow the kept names without end.
+  describe('within a limit', () => {
+    const rowsOf = (ids: string[]) =>
+      ids.map((id) => ({ ...history, id }) as IAccountHistoryTx);
+    const descriptionOf = (key: string) =>
+      (
+        mockSnapshot.rows.find((row) => row.key === key) as {
+          description?: string;
+        }
+      ).description;
+    beforeEach(() => {
+      mockRowModelOf = (row) => ({
+        address: row.id,
+        descriptionPrefix: '',
+        row: { key: row.id, type: 'activity', description: 'bare' },
+      });
+      mockQueryAddress.mockImplementation(async (...args: unknown[]) => {
+        const { address } = args[0] as { address: string };
+        return address.startsWith('unnamed')
+          ? {}
+          : { addressBookName: address };
+      });
+    });
+
+    it('keeps the 200 most recently read names', async () => {
+      const ids = Array.from({ length: 201 }, (_, i) => `name-${i}`);
+      const first = render(
+        <NativeHistoryList {...baseProps} data={rowsOf(ids)} />,
+      );
+      await act(async () => {});
+      first.unmount();
+
+      mockQueryAddress.mockImplementation(() => new Promise(() => {}));
+      render(
+        <NativeHistoryList
+          {...baseProps}
+          data={rowsOf(ids)}
+          key="filtered"
+          frozenTopIdentityKey="test-owner|filter:limit"
+        />,
+      );
+      const named = ids.filter((id) => descriptionOf(id) === id);
+      expect(named).toHaveLength(200);
+    });
+
+    it('keeps no room for addresses without a name', async () => {
+      const first = render(
+        <NativeHistoryList {...baseProps} data={rowsOf(['named-once'])} />,
+      );
+      await act(async () => {});
+      first.unmount();
+      const unnamed = Array.from({ length: 200 }, (_, i) => `unnamed-${i}`);
+      const second = render(
+        <NativeHistoryList
+          {...baseProps}
+          data={rowsOf(unnamed)}
+          key="unnamed"
+          frozenTopIdentityKey="test-owner|filter:unnamed"
+        />,
+      );
+      await act(async () => {});
+      second.unmount();
+
+      mockQueryAddress.mockImplementation(() => new Promise(() => {}));
+      render(
+        <NativeHistoryList
+          {...baseProps}
+          data={rowsOf(['named-once'])}
+          key="named"
+          frozenTopIdentityKey="test-owner|filter:named"
+        />,
+      );
+      expect(descriptionOf('named-once')).toBe('named-once');
+    });
   });
 
   it('forgets a name the address book no longer has', async () => {
