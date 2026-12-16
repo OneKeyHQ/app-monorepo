@@ -101,8 +101,11 @@ function SwapAmountKeypadPanel({
     if (reduceMotion) duration = 0;
     progress.value = withTiming(visible ? 1 : 0, { duration, easing: EASE });
   }, [progress, reduceMotion, visible]);
-  // Slides on transform, so nothing under it moves; off screen until measured
+  // Slides on transform, so nothing under it moves; off screen until measured.
+  // Lowered, it isn't drawn either: it sits right past the window's edge, and
+  // an iPad turning moves that edge a frame before the panel
   const panelStyle = useAnimatedStyle(() => ({
+    opacity: progress.value > 0 ? 1 : 0,
     transform: [
       {
         translateY: (1 - progress.value) * (panelHeight.value || 1000),

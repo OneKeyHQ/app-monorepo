@@ -14,6 +14,7 @@ type IFrameListener = (event: { endCoordinates: { height: number } }) => void;
 
 const mockKeyboardListeners = new Map<string, Set<IFrameListener>>();
 let mockShowInOverlay: ((node: ReactNode) => void) | undefined;
+let mockPanelStyle: (() => { opacity?: number }) | undefined;
 
 // iPad mini in landscape
 jest.mock('react-native', () => ({
@@ -39,7 +40,10 @@ jest.mock('react-native-reanimated', () => ({
   __esModule: true,
   default: { View: ({ children }: PropsWithChildren) => <div>{children}</div> },
   Easing: { bezier: () => undefined },
-  useAnimatedStyle: () => ({}),
+  useAnimatedStyle: (style: () => { opacity?: number }) => {
+    mockPanelStyle = style;
+    return {};
+  },
   useReducedMotion: () => true,
   useSharedValue: (value: unknown) => ({ value }),
   withTiming: (value: unknown) => value,
@@ -155,4 +159,31 @@ test('keeps the quick amounts when iPadOS reports a shortcut bar that is off', (
   // Only the home indicator's room is kept under the keys
   expect(screen.getByTestId('keypad-panel').dataset.pb).toBe('20');
   expect(store.getState().slotActive).toBe(false);
+});
+
+// Lowered, the panel sits right past the window's edge, and an iPad turning
+// moves that edge a frame before the panel.
+test('draws the keys only while they are up', () => {
+  const store = createSwapAmountKeypadStore();
+  const keypad = (visible: boolean) => (
+    <>
+      <OverlayHost />
+      <SwapAmountKeypadContext.Provider value={store}>
+        <SwapAmountKeypad
+          visible={visible}
+          value=""
+          onChange={jest.fn()}
+          onReject={jest.fn()}
+        />
+      </SwapAmountKeypadContext.Provider>
+    </>
+  );
+  const { rerender } = render(keypad(false));
+  expect(mockPanelStyle?.().opacity).toBe(0);
+
+  rerender(keypad(true));
+  expect(mockPanelStyle?.().opacity).toBe(1);
+
+  rerender(keypad(false));
+  expect(mockPanelStyle?.().opacity).toBe(0);
 });
