@@ -2,7 +2,11 @@
 
 import { act, renderHook } from '@testing-library/react';
 
-import { useIntroRuns } from './introParts.web';
+import {
+  FEATURE_LINGER_MS,
+  FEATURE_SETTLE_MS,
+  useIntroRuns,
+} from './introParts.web';
 import { ENTER_PAUSE_MS } from './introStage.web';
 
 // Whether the app is on its trade tab.
@@ -109,21 +113,59 @@ describe('useIntroRuns', () => {
     act(() => result.current.playAgain());
 
     act(() => result.current.setHoveredFeature(1));
-    wait(100);
+    wait(FEATURE_SETTLE_MS);
     expect(result.current.settledFeature).toBe(1);
     expect(result.current.replay).toBe(1);
 
     act(() => result.current.setHoveredFeature(undefined));
-    wait(100);
+    wait(FEATURE_LINGER_MS);
     expect(result.current.settledFeature).toBeUndefined();
     expect(result.current.replay).toBe(2);
 
     // After a run has ended, the demo goes back to its last moment instead.
     endRun(result);
     act(() => result.current.setHoveredFeature(1));
-    wait(100);
+    wait(FEATURE_SETTLE_MS);
     act(() => result.current.setHoveredFeature(undefined));
-    wait(100);
+    wait(FEATURE_LINGER_MS);
+    expect(result.current.settledFeature).toBeUndefined();
     expect(result.current.replay).toBe(2);
+  });
+
+  it('stays with a feature for a while after the pointer has left', () => {
+    const { result } = renderRuns('swap', false);
+    act(() => result.current.setHoveredFeature(0));
+    wait(FEATURE_SETTLE_MS);
+
+    act(() => result.current.setHoveredFeature(undefined));
+    wait(FEATURE_LINGER_MS - 1);
+    expect(result.current.settledFeature).toBe(0);
+
+    // Another feature takes over without that wait.
+    act(() => result.current.setHoveredFeature(2));
+    wait(FEATURE_SETTLE_MS);
+    expect(result.current.settledFeature).toBe(2);
+  });
+
+  it('lets the feature go at once for a new run', () => {
+    const { result } = renderRuns('swap', false);
+    const pointAtFeatureAndLeave = () => {
+      act(() => result.current.setHoveredFeature(1));
+      wait(FEATURE_SETTLE_MS);
+      act(() => result.current.setHoveredFeature(undefined));
+    };
+
+    pointAtFeatureAndLeave();
+    act(() => result.current.playAgain());
+    expect(result.current.settledFeature).toBeUndefined();
+    wait(FEATURE_LINGER_MS);
+    expect(result.current.replay).toBe(1);
+
+    // The run for the user's return keeps its pause.
+    pointAtFeatureAndLeave();
+    act(() => mockTabListener?.(false));
+    wait(FEATURE_LINGER_MS);
+    expect(result.current.replay).toBe(2);
+    expect(result.current.entering).toBe(true);
   });
 });

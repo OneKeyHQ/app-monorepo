@@ -29,27 +29,12 @@ export function usePrefersReducedMotion() {
   return useMemo(() => prefersReducedMotion(), []);
 }
 
-// Follows a hovered item only once the pointer rests on it, so passing over
-// the cells on the way elsewhere does not flick the demo through each one.
-// onSettle runs in the same update as the new value.
-export function useSettledValue<T>(
-  value: T,
-  delayMs = 100,
-  onSettle?: (next: T) => void,
-) {
-  const [settled, setSettled] = useState(value);
-  useEffect(() => {
-    if (Object.is(value, settled)) {
-      return undefined;
-    }
-    const timer = setTimeout(() => {
-      setSettled(value);
-      onSettle?.(value);
-    }, delayMs);
-    return () => clearTimeout(timer);
-  }, [value, settled, delayMs, onSettle]);
-  return settled;
-}
+// The demo follows a feature only once the pointer rests on it, so passing over
+// the cells on the way elsewhere does not flick it through each one.
+export const FEATURE_SETTLE_MS = 100;
+// It stays with the feature for a while after the pointer has left all of them:
+// the pointer covers the text it points at, so people move it away to read.
+export const FEATURE_LINGER_MS = 1200;
 
 // Whether the user has left the app's trade tab for another one, and a call as
 // they do. A dialog over the page is no such leave.
@@ -83,9 +68,9 @@ const playedCards = new Set<string>();
 // (`entering`). The one for their return is set up as they leave, and waits for
 // them (`held`), so they come back to an empty stage and not to the old moment.
 //
-// A feature pointed at holds the demo at its moment. When the pointer leaves
-// it, a run it stopped starts again from its start, while after a run has
-// ended the demo goes back to its last moment.
+// A feature pointed at holds the demo at its moment, and for a while after the
+// pointer has left. Then a run it stopped starts again from its start, while
+// after a run has ended the demo goes back to its last moment.
 export function useIntroRuns(card: 'swap' | 'twap', playsFirst: boolean) {
   const reduced = usePrefersReducedMotion();
   // Read as the card mounts; later runs go through `replay`.
@@ -107,27 +92,36 @@ export function useIntroRuns(card: 'swap' | 'twap', playsFirst: boolean) {
   // first run that does not play counts as ended.
   const [endedRun, setEndedRun] = useState(autoPlay ? -1 : 0);
   const playing = !reduced && endedRun !== replay;
-  const startRun = useCallback(
-    (asEntering: boolean) =>
-      setRun((previous) => ({
-        replay: previous.replay + 1,
-        entering: asEntering,
-      })),
-    [],
-  );
-  const playAgain = useCallback(() => startRun(false), [startRun]);
   const [hoveredFeature, setHoveredFeature] = useState<number | undefined>();
-  // In the same update that lets the feature go, so the stage goes straight
+  // The feature the demo is held at.
+  const [settledFeature, setSettledFeature] = useState<number | undefined>();
+  // A new run lets the feature go in the same update, so the stage goes straight
   // to the start instead of first going on from the feature's moment.
-  const replayOnLeave = useCallback(
-    (feature: number | undefined) => {
-      if (feature === undefined && playing) {
-        playAgain();
-      }
-    },
-    [playAgain, playing],
-  );
-  const settledFeature = useSettledValue(hoveredFeature, 100, replayOnLeave);
+  const startRun = useCallback((asEntering: boolean) => {
+    setSettledFeature(undefined);
+    setRun((previous) => ({
+      replay: previous.replay + 1,
+      entering: asEntering,
+    }));
+  }, []);
+  const playAgain = useCallback(() => startRun(false), [startRun]);
+  useEffect(() => {
+    if (hoveredFeature === settledFeature) {
+      return undefined;
+    }
+    const leaving = hoveredFeature === undefined;
+    const timer = setTimeout(
+      () => {
+        if (leaving && playing) {
+          playAgain();
+        } else {
+          setSettledFeature(hoveredFeature);
+        }
+      },
+      leaving ? FEATURE_LINGER_MS : FEATURE_SETTLE_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [hoveredFeature, settledFeature, playing, playAgain]);
   const held = useAwayFromSwap(() => startRun(true));
   return {
     autoPlay,
@@ -268,10 +262,13 @@ function FadeFill({
   color,
   shown,
   borderRadius,
+  children,
 }: {
   color: ColorTokens;
   shown: boolean;
   borderRadius: IStackProps['borderRadius'];
+  // What fades along with the fill, at its center.
+  children?: ReactNode;
 }) {
   return (
     <Stack
@@ -281,13 +278,17 @@ function FadeFill({
       bottom={0}
       left={0}
       borderRadius={borderRadius}
+      alignItems="center"
+      justifyContent="center"
       bg={color}
       opacity={shown ? 1 : 0}
       transition="fast"
       animateOnly={ANIMATE_ONLY_OPACITY}
       pointerEvents="none"
       aria-hidden
-    />
+    >
+      {children}
+    </Stack>
   );
 }
 
@@ -309,44 +310,49 @@ export function FeatureMark({
       justifyContent="center"
       bg="$bgSuccess"
     >
-      <FadeFill color="$bgSuccessStrong" shown={active} borderRadius="$full" />
-      {/* Positioned, so the icon paints over the fill. */}
-      <Stack position="relative">
-        <Icon
-          name={icon}
-          size="$4"
-          color={active ? '$iconOnColor' : '$iconSuccess'}
-        />
-      </Stack>
+      <Icon name={icon} size="$4" color="$iconSuccess" />
+      {/* Over the icon, with the icon in its other color, so the two colors
+          fade into each other. */}
+      <FadeFill color="$bgSuccessStrong" shown={active} borderRadius="$full">
+        <Icon name={icon} size="$4" color="$iconOnColor" />
+      </FadeFill>
     </Stack>
   );
 }
 
-const TEXT_OUT_MS = 80;
-const TEXT_IN_MS = 180;
+// The new text comes in as the last of the old one goes, since two texts over
+// each other cannot be read, and glides on for a while after it can be read, as
+// the action button's label does.
+const TEXT_OUT_MS = 180;
+const TEXT_IN_DELAY_MS = 150;
+const TEXT_IN_MS = 280;
+const TEXT_GLIDE_MS = 420;
+const TEXT_GLIDE_EASING = 'cubic-bezier(0.33, 1, 0.68, 1)';
 
 // One of a cell's two texts. They share a grid area, so the cell is always as
-// tall as the taller one needs and does not move as they change places. The old
-// one is gone before the new one comes in: two texts fading through each other
-// cannot be read.
+// tall as the taller one needs and does not move as they change places.
 function CellText({
   shown,
+  hiddenY,
   children,
 }: {
   shown: boolean;
+  // How far from its place it goes as it leaves, and comes from.
+  hiddenY: number;
   children: ReactNode;
 }) {
   const reduced = usePrefersReducedMotion();
-  const fade = shown
-    ? `opacity ${TEXT_IN_MS}ms ease-out ${TEXT_OUT_MS}ms`
-    : `opacity ${TEXT_OUT_MS}ms ease-out`;
+  const motion = shown
+    ? `opacity ${TEXT_IN_MS}ms ease-out ${TEXT_IN_DELAY_MS}ms, transform ${TEXT_GLIDE_MS}ms ${TEXT_GLIDE_EASING} ${TEXT_IN_DELAY_MS}ms`
+    : `opacity ${TEXT_OUT_MS}ms ease-in-out, transform ${TEXT_OUT_MS}ms ease-in`;
   return (
     <div
       style={{
         gridArea: '1 / 1',
         minWidth: 0,
         opacity: shown ? 1 : 0,
-        transition: reduced ? undefined : fade,
+        transform: shown || reduced ? undefined : `translateY(${hiddenY}px)`,
+        transition: reduced ? undefined : motion,
       }}
     >
       {children}
@@ -405,12 +411,12 @@ export function FeatureCells({
               {/* The lines that the narrowest windows need in some
                   languages. */}
               <div style={{ display: 'grid', alignItems: 'end' }}>
-                <CellText shown={!explained}>
+                <CellText shown={!explained} hiddenY={-6}>
                   <SizableText size="$bodyMdMedium" numberOfLines={2}>
                     {feature.title}
                   </SizableText>
                 </CellText>
-                <CellText shown={explained}>
+                <CellText shown={explained} hiddenY={8}>
                   <SizableText size="$bodySm" numberOfLines={4}>
                     {feature.desc}
                   </SizableText>

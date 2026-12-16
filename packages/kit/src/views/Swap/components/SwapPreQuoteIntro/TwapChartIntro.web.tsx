@@ -1151,7 +1151,7 @@ export function TwapChartIntro({
       />
       <FeatureCells
         features={features}
-        activeFeature={hoveredFeature ?? phase}
+        activeFeature={settledFeature ?? hoveredFeature ?? phase}
         explainedFeature={settledFeature}
         onHoverFeature={setHoveredFeature}
       />
