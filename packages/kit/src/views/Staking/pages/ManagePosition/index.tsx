@@ -672,11 +672,23 @@ const ManagePositionPage = () => {
   // The page keeps its scroll at every width, switched off beside the columns
   // (each scrolls by itself, filling the window): one structure, so a window
   // resized past 1024 px keeps the card, Pay with and the amount
+  // A touch anywhere in the scroll area, the blank below a short form too, goes
+  // to the form that asked for it (the lending form, to put its raised keypad
+  // away)
+  const [pageTouchTarget] = useState<IEarnFormPageTouchTarget>(() => ({
+    current: undefined,
+  }));
+  const handlePageTouchStart = useCallback(
+    (event: GestureResponderEvent) => pageTouchTarget.current?.(event),
+    [pageTouchTarget],
+  );
   const pageScrollProps = useMemo(() => {
     const keyboardShouldPersistTaps = 'handled' as const;
+    const onTouchStart = handlePageTouchStart;
     if (isColumns) {
       return {
         keyboardShouldPersistTaps,
+        onTouchStart,
         scrollEnabled: false,
         contentContainerStyle: { flex: 1 },
       };
@@ -684,11 +696,12 @@ const ManagePositionPage = () => {
     if (isDoneFrame) {
       return {
         keyboardShouldPersistTaps,
+        onTouchStart,
         contentContainerStyle: { flexGrow: 1 },
       };
     }
-    return { keyboardShouldPersistTaps };
-  }, [isDoneFrame, isColumns]);
+    return { keyboardShouldPersistTaps, onTouchStart };
+  }, [isDoneFrame, isColumns, handlePageTouchStart]);
   // A modal opened wide for the offers beside the form goes back to the usual
   // width with its done view, which is one centered column
   // The guide's window comes back as it was after Done (D170)
@@ -1179,15 +1192,6 @@ const ManagePositionPage = () => {
   const desktopHeaderTitle = isPickInHeader
     ? renderHeaderTitle
     : renderWithdrawTitle;
-  // A touch anywhere on the body goes to the form that asked for it (the
-  // lending form, to put its raised keypad away)
-  const [pageTouchTarget] = useState<IEarnFormPageTouchTarget>(() => ({
-    current: undefined,
-  }));
-  const handleBodyTouchStart = useCallback(
-    (event: GestureResponderEvent) => pageTouchTarget.current?.(event),
-    [pageTouchTarget],
-  );
   return (
     // The form's footer is drawn by the page, outside the body below: it
     // reads this to fade with the form
@@ -1218,7 +1222,7 @@ const ManagePositionPage = () => {
               : undefined
           }
         />
-        <Page.Body onTouchStart={handleBodyTouchStart}>
+        <Page.Body>
           {/* What the modal fits its height to, up to its usual size; the
               full router's columns fill its fixed one */}
           <YStack
