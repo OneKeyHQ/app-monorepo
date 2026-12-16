@@ -20,6 +20,11 @@ export class NormalScene extends BaseScene {
     return [reason];
   }
 
+  @LogToLocal({ level: 'warn' })
+  public failToSerializeExternalSignedPayload() {
+    return ['external_signed_payload_serialization_failed'];
+  }
+
   @LogToLocal({ level: 'error' })
   public failToCreateSignedTransaction({
     params,

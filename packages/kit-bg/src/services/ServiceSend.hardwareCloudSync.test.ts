@@ -36,11 +36,15 @@ jest.mock('@onekeyhq/shared/src/background/backgroundDecorators', () => ({
       descriptor,
 }));
 jest.mock('@onekeyhq/shared/src/logger/logger', () => {
+  const failToSerializeExternalSignedPayload = jest.fn();
   const logger: unknown = new Proxy(jest.fn(), {
     apply: () => undefined,
-    get: () => logger,
+    get: (_target, key) =>
+      key === 'failToSerializeExternalSignedPayload'
+        ? failToSerializeExternalSignedPayload
+        : logger,
   });
-  return { defaultLogger: logger };
+  return { defaultLogger: logger, failToSerializeExternalSignedPayload };
 });
 jest.mock('./ServiceBase', () => ({ __esModule: true, default: class {} }));
 jest.mock('../dbs/local/localDb', () => ({}));
@@ -461,6 +465,9 @@ describe('signMessageWithHistory', () => {
   describe.each(['direct', 'WalletConnect'] as const)(
     '%s external signer',
     (transport) => {
+      const { failToSerializeExternalSignedPayload: warn } = jest.requireMock<{
+        failToSerializeExternalSignedPayload: jest.Mock;
+      }>('@onekeyhq/shared/src/logger/logger');
       const wcChain = 'eip155:1';
       const account: IDBExternalAccount = {
         id: 'external--0',
@@ -476,6 +483,10 @@ describe('signMessageWithHistory', () => {
         connectedAddresses: { [networkId]: address },
         selectedAddress: {},
       };
+
+      beforeEach(() => {
+        warn.mockClear();
+      });
 
       function connectExternal(
         signMessage: ReturnType<typeof createHarness>['signMessage'],
@@ -537,6 +548,7 @@ describe('signMessageWithHistory', () => {
             message,
             signingContext: { method, signedPayload },
           });
+          expect(warn).not.toHaveBeenCalled();
         },
       );
 
@@ -577,6 +589,31 @@ describe('signMessageWithHistory', () => {
             },
           });
           expect(JSON.stringify(payload)).toBe(before);
+          expect(warn).not.toHaveBeenCalled();
+        },
+      );
+
+      it.each(['BigInt', 'circular reference'] as const)(
+        'warns once and keeps the original history when the forwarded data contains a %s',
+        async (invalidValue) => {
+          const { service, signMessage } = createHarness();
+          const request = connectExternal(signMessage);
+          const data: Record<string, unknown> = { ...typedMessage };
+          data.message =
+            invalidValue === 'BigInt' ? { value: BigInt(9) } : { proof: data };
+          const message = typedSource('{"value":"7","proof":{}}');
+          const result = await service.signMessageWithHistory({
+            accountId: account.id,
+            networkId,
+            unsignedMessage: { type, message, payload: [address, data] },
+          });
+
+          expect(request).toHaveBeenCalledTimes(1);
+          expect(result).toEqual({
+            signature: 'external-signature',
+            history: { message, signingContext: { method: type } },
+          });
+          expect(warn.mock.calls).toEqual([[]]);
         },
       );
 
@@ -593,6 +630,7 @@ describe('signMessageWithHistory', () => {
           }),
         ).rejects.toThrow('external signer rejected');
         expect(request).toHaveBeenCalledTimes(1);
+        expect(warn).not.toHaveBeenCalled();
       });
 
       it('keeps identical raw and forwarded data without a second payload', async () => {
@@ -608,6 +646,7 @@ describe('signMessageWithHistory', () => {
           message,
           signingContext: { method: type },
         });
+        expect(warn).not.toHaveBeenCalled();
       });
     },
   );

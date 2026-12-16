@@ -29600,6 +29600,7 @@
     "packages/shared/src/utils/earnSwapRecovery.ts": 20828,
     "packages/shared/src/utils/earnUtils.ts": 311,
     "packages/shared/src/utils/eip6963ProviderUtils.ts": 21680,
+    "packages/shared/src/utils/eip712Utils.ts": 12069,
     "packages/shared/src/utils/emojiUtils.ts": 23537,
     "packages/shared/src/utils/evmUtils.ts": 5235,
     "packages/shared/src/utils/extUtils.ts": 23279,

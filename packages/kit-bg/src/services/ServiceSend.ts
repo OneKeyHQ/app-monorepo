@@ -4258,6 +4258,7 @@ class ServiceSend extends ServiceBase {
           externalHistoryPayload = JSON.stringify(messageData);
         } catch {
           // History is optional if the connector's input cannot be represented as JSON.
+          defaultLogger.signatureRecord.normal.failToSerializeExternalSignedPayload();
         }
       }
     }
