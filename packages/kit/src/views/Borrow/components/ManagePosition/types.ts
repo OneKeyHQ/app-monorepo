@@ -13,6 +13,7 @@ import type {
 import type { IToken } from '@onekeyhq/shared/types/token';
 
 import type { IBorrowWorkflowHandoff } from '../../hooks/borrowConfirmationTask';
+import type { GestureResponderEvent } from 'react-native';
 
 // ============================================================================
 // Action Types
@@ -218,6 +219,10 @@ export interface IManagePositionState {
   amountBoxBottom?: ReactNode;
   amountBoxTestID?: string;
   onRefreshBalance?: () => Promise<unknown> | void;
+  // Bumped as the in-app keypad refuses a key, to shake the amount
+  amountRejectTick?: number;
+  // The in-app keypad is up: the amount holds the focus
+  keypadRaised?: boolean;
 }
 
 // ============================================================================
@@ -234,6 +239,12 @@ export interface IManagePositionActions {
   onTokenSelect?: (item: IBorrowAsset) => void;
   handleOpenTokenSelector: () => void;
   onSubmit: () => Promise<void>;
+  // The in-app keypad refused a key
+  onAmountReject?: () => void;
+  // The amount took or lost the focus, raising or lowering the in-app keypad
+  onKeypadFocusChange?: (focused: boolean) => void;
+  // A touch landed on the amount: it doesn't put the raised keypad away
+  markAmountTouch?: (event: GestureResponderEvent) => void;
 }
 
 // ============================================================================

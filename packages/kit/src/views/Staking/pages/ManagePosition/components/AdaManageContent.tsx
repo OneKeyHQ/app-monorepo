@@ -170,6 +170,7 @@ export function AdaManageContent({
   }, [appNavigation, networkId, earnAccount, token]);
 
   const handleStake = useUniversalStake({
+    fromDepositCatalog: protocolInfo?.fromDepositCatalog,
     accountId: earnAccount?.accountId || '',
     networkId,
   });

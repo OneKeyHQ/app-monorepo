@@ -327,6 +327,21 @@ describe('picks with a network (11-05)', () => {
     ).toBeUndefined();
   });
 
+  it('keeps same-symbol catalog networks distinct across asset IDs', () => {
+    const native = { kind: 'token' as const, symbol: 'ETH', assetId: 'native' };
+    const bridged = { ...native, assetId: 'bridged' };
+    expect(isSameAssetPick(native, bridged)).toBe(false);
+    const { networks } = listAssetPickNetworks({
+      pick: bridged,
+      purpose: 'earn',
+      tokens: [
+        token('ETH', { assetId: native.assetId, networks: [BASE] }),
+        token('ETH', { assetId: bridged.assetId, networks: [ARBITRUM] }),
+      ],
+    });
+    expect(networks.map((network) => network.id)).toEqual([ARBITRUM.id]);
+  });
+
   it('checks only the selected contract, even for a same-network namesake', () => {
     const grouped = {
       kind: 'token',

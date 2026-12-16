@@ -201,10 +201,10 @@ function getAllProtocolsAggregated({
   return aggregatedCachePromise;
 }
 
-export function useEarnAllProtocols() {
+export function useEarnAllProtocols({ enabled = true } = {}) {
   const { result, isLoading, run } = usePromiseResult(
-    () => getAllProtocolsAggregated(),
-    [],
+    () => (enabled ? getAllProtocolsAggregated() : Promise.resolve([])),
+    [enabled],
     {
       watchLoading: true,
       undefinedResultIfError: true,
@@ -212,9 +212,9 @@ export function useEarnAllProtocols() {
   );
 
   const refresh = useCallback(async () => {
-    await getAllProtocolsAggregated({ forceRefresh: true });
+    if (enabled) await getAllProtocolsAggregated({ forceRefresh: true });
     return run();
-  }, [run]);
+  }, [enabled, run]);
 
   return {
     providers: result ?? [],

@@ -7,6 +7,10 @@ import type {
   IEarnAvailableAsset,
   IEarnAvailableAssetBadge,
 } from '@onekeyhq/shared/types/earn';
+import type {
+  IEarnCatalogOffer,
+  IEarnHolding,
+} from '@onekeyhq/shared/types/earn/desktopCatalog';
 import { normalizeToEarnProvider } from '@onekeyhq/shared/types/earn/earnProvider.constants';
 import { EStakeProtocolGroupEnum } from '@onekeyhq/shared/types/staking';
 import type {
@@ -22,6 +26,7 @@ import { getBorrowMarketLabel } from '../../../Borrow/borrowMarketDisplayName';
 import { buildBorrowMarketKey } from '../../../Borrow/borrowMarketKey';
 import { filterUnsupportedAaveNativeReserveAssets } from '../../../Borrow/components/borrowNativeReserve.utils';
 import { isBorrowAssetVisible } from '../../../Borrow/components/collateralControls.utils';
+import { normalizeTaskAccountAddress } from '../../tasks/taskAddress';
 import {
   isEarnDepositOffer,
   parseAprPercentValue,
@@ -1249,13 +1254,16 @@ export type IEarnDesktopLoanPairToken = {
   symbol: string;
   logoURI: string;
   reserveAddress: string;
-  type: IEarnDesktopLoanAssetType;
+  /** Only local pairs need a per-token category. The directory returns facets. */
+  type?: IEarnDesktopLoanAssetType;
   /** Supply APY for the collateral, borrow APY for the loan, in % */
   apy: number;
 };
 
 export type IEarnDesktopLoanPair = {
   key: string;
+  /** Public pair ids identify rows, while the router matches live reserves. */
+  routeKey?: string;
   market: IBorrowMarketItem;
   marketLabel: string;
   collateral: IEarnDesktopLoanPairToken;
@@ -1326,13 +1334,25 @@ export const isSameLoanAsset = (a: string, b: string) =>
 
 // Aave lists ETH beside WETH, one reserve twice; the wallet holds ETH, so it
 // stands for both
-export const dropWrappedTwins = <T extends { token: { symbol: string } }>(
+export const dropWrappedTwins = <
+  T extends { token: { symbol: string }; reserveAddress?: string },
+>(
   assets: T[],
+  selectedReserve?: string,
+  networkId?: string,
 ) => {
   const symbols = new Set(
     assets.map((asset) => asset.token.symbol.toUpperCase()),
   );
   return assets.filter((asset) => {
+    if (
+      networkId &&
+      selectedReserve &&
+      asset.reserveAddress &&
+      normalizeTaskAccountAddress(networkId, asset.reserveAddress) ===
+        selectedReserve
+    )
+      return true;
     const unwrapped = ONE_TO_ONE_WRAPPED.get(asset.token.symbol.toUpperCase());
     return !(unwrapped && symbols.has(unwrapped));
   });
@@ -1484,7 +1504,11 @@ export type IEarnDesktopWalletNetworkGroup = IEarnDesktopWalletTokenGroup & {
   payerLabel?: string;
 };
 
-export type IEarnDesktopHoldOffer =
+export type IEarnDesktopHoldOffer = {
+  catalogOffer?: IEarnCatalogOffer;
+  catalogCurrency?: string;
+  catalogAsset?: Pick<IEarnHolding, 'assetId' | 'category'>;
+} & (
   | {
       kind: 'protocol';
       key: string;
@@ -1498,9 +1522,11 @@ export type IEarnDesktopHoldOffer =
       apr: number;
       isFixedRate: false;
       offer: IEarnDesktopLendingOffer;
-    };
+    }
+);
 
 export type IEarnDesktopHoldRow = {
+  recommendation?: { item: IEarnHolding; currency: string };
   key: string;
   /** Last-known offers remain displayable when this symbol could not refresh. */
   offersUnavailable?: boolean;
@@ -1803,7 +1829,11 @@ export function getHoldRowTarget(row: IEarnDesktopHoldRow): {
   provider: string;
   offerKey?: string;
 } {
-  const [best] = row.offers;
+  const best = row.recommendation
+    ? row.offers.find(
+        (offer) => offer.key === row.recommendation?.item.preferredOfferId,
+      )
+    : row.offers[0];
   if (!best) {
     return { networkId: row.networkIds[0] ?? '', provider: '' };
   }
@@ -1917,7 +1947,7 @@ export function buildOfferRows({
 // ---------- Earn table: an open token ----------
 
 /** One offer in an open token's list */
-export type IEarnDesktopTokenOffer =
+export type IEarnDesktopTokenOffer = { catalogOffer?: IEarnCatalogOffer } & (
   | {
       kind: 'protocol';
       key: string;
@@ -1931,7 +1961,8 @@ export type IEarnDesktopTokenOffer =
       apr: number;
       tvl: number;
       offer: IEarnDesktopLendingOffer;
-    };
+    }
+);
 
 // What an open token lists: the ways in the Earn window offers for it (the
 // protocols of its kind that take deposits and pay a rate, and the lending
