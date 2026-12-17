@@ -7,6 +7,7 @@ const os = require('node:os');
 const test = require('node:test');
 const path = require('path');
 
+const { collectPullDiff } = require('./agent-github-review');
 const {
   describeThread,
   collectClosedThreadContext,
@@ -23,6 +24,67 @@ const {
 } = require('./review-score-gate');
 
 const REPO_ROOT = path.resolve(__dirname, '../..');
+
+test('PR diff collection diagnoses fallbacks without echoing subprocess details', (t) => {
+  const stderr = t.mock.method(process.stderr, 'write', () => true);
+  const repository = 'org/private-input';
+  const initialFiles = [{ path: 'initial.ts' }];
+  const diff = 'diff --git a/current.ts b/current.ts';
+  const options = { requireComplete: true, expectedFileCount: 1 };
+  const collect = (gh) =>
+    collectPullDiff(gh, repository, '42', initialFiles, options);
+  assert.deepEqual(
+    collect(() => diff),
+    { diffText: diff, files: initialFiles },
+  );
+  assert.equal(stderr.mock.callCount(), 0);
+
+  const patch = '@@ -0,0 +1 @@\n+private-patch';
+  const failure = new Error('private-error', { cause: 'private-cause' });
+  failure.stderr = 'gh: private-response (HTTP 406)';
+  const run = (onFallback, directError = failure) =>
+    collect((args) => {
+      if (args[0] === 'pr') throw directError;
+      assert.deepEqual(args.slice(0, 3), ['api', '--paginate', '--slurp']);
+      return onFallback();
+    });
+  const files = (body) =>
+    JSON.stringify([
+      [
+        {
+          filename: 'current.ts',
+          status: 'added',
+          additions: 1,
+          deletions: 0,
+          patch: body,
+        },
+      ],
+    ]);
+  const result = run(() => files(patch));
+  assert.match(result.diffText, /\+private-patch/);
+  assert.deepEqual(result.files, [
+    { path: 'current.ts', status: 'added', additions: 1, deletions: 0 },
+  ]);
+  const apiError = new Error('offline API stub');
+  assert.throws(
+    () =>
+      run(() => {
+        throw apiError;
+      }, new Error('generic')),
+    (error) => error === apiError,
+  );
+  assert.throws(() => run(() => files('')), /missing or truncated patch/);
+  assert.throws(() => run(() => '[[]]'), /files count mismatch/);
+  const messages = stderr.mock.calls.map(({ arguments: [message] }) => message);
+  assert.deepEqual(
+    messages.map((message) => message.match(/\(([^)]+)\)/)?.[1]),
+    ['http_406', 'direct_diff_failed', 'http_406', 'http_406'],
+  );
+  for (const message of messages) {
+    assert.match(message, /pr diff failed.*paginated PR files/);
+    assert.doesNotMatch(message, /private-|current\.ts|\b42\b/);
+  }
+});
 
 test('closed-thread context keeps explicit human member decisions with their provenance', () => {
   const root = { id: 'root', body: 'P1: [Preserve pending refresh state]' };
@@ -310,7 +372,7 @@ test('closed-thread shadow never silently keeps P0 closed on PR-author-only deci
   );
 });
 
-test('closed-thread shadow keeps a decided issue closed, routes new evidence to the old thread, and preserves independent findings', async (t) => {
+test('closed-thread shadow keeps a decided issue closed, simulates a new thread for new evidence, and preserves independent findings', async (t) => {
   const file = 'packages/kit/src/refresh.ts';
   const thread = {
     id: 'closed-thread',
@@ -396,7 +458,7 @@ test('closed-thread shadow keeps a decided issue closed, routes new evidence to 
   );
   assert.equal(
     actions['Preserve state when restoring during refresh'].action,
-    'REPLY_THREAD',
+    'NEW_THREAD',
   );
   assert.equal(
     actions['Preserve state when restoring during refresh'].threadId,
@@ -442,13 +504,14 @@ test('closed-thread shadow keeps a decided issue closed, routes new evidence to 
     'only suggests a patch on the current single-line reply anchor',
     () => {
       const finding = { ...draft.findings[1], autoFix: 'restoreSafely();' };
+      const openThread = { ...thread, isResolved: false };
       for (const override of [
         {},
         { line: 11, isOutdated: true },
         { line: 11, diffSide: 'LEFT' },
         { line: 11, startLine: 10 },
       ]) {
-        const [reply] = publish(finding, { ...thread, ...override });
+        const [reply] = publish(finding, { ...openThread, ...override });
         assert.equal(reply.replyToThreadId, thread.id);
         assert.doesNotMatch(reply.body, /```suggestion/);
         assert.match(reply.body, /实际缺陷位置.*refresh\.ts:11/);
@@ -456,7 +519,7 @@ test('closed-thread shadow keeps a decided issue closed, routes new evidence to 
         assert.ok(reply.body.includes(finding.autoFix));
       }
       assert.match(
-        publish(finding, { ...thread, line: 11 })[0].body,
+        publish(finding, { ...openThread, line: 11 })[0].body,
         /```suggestion/,
       );
     },
@@ -515,22 +578,118 @@ test('closed-thread shadow keeps a decided issue closed, routes new evidence to 
       );
     },
   );
-  await t.test('routes live evidence to the resolved thread', () => {
-    for (const mode of ['soft', 'strict']) {
-      const payload = buildPublishPayload(
-        evaluateReview(draft, context, { mode }),
-      );
-      assert.deepEqual(
-        payload.comments
-          .map((c) => [c.line, c.action, c.replyToThreadId])
-          .toSorted(([left], [right]) => left - right),
-        [
-          [11, 'REPLY_THREAD', thread.id],
-          [12, 'NEW_THREAD', null],
-        ],
-      );
-    }
-  });
+  await t.test(
+    'publishes new evidence in an open discussion in soft and strict modes',
+    () => {
+      for (const mode of ['soft', 'strict']) {
+        const liveResult = evaluateReview(draft, context, { mode });
+        const payload = buildPublishPayload(liveResult);
+        assert.deepEqual(
+          liveResult.published.find((f) => f.line === 11).priorClosedDecision,
+          {
+            threadId: thread.id,
+            decisionCommentId: thread.reviewerDecision.id,
+          },
+        );
+        assert.ok(
+          payload.comments
+            .find((c) => c.line === 11)
+            .body.includes(draft.findings[1].newEvidence.explanation),
+        );
+        assert.deepEqual(
+          payload.comments
+            .map((c) => [c.line, c.action, c.replyToThreadId])
+            .toSorted(([left], [right]) => left - right),
+          [
+            [11, 'NEW_THREAD', null],
+            [12, 'NEW_THREAD', null],
+          ],
+        );
+      }
+    },
+  );
+  await t.test(
+    'keeps evidence visible when the finding has no current RIGHT anchor',
+    () => {
+      const finding = { ...draft.findings[1], line: 99, severity: 'P0' };
+      for (const mode of ['soft', 'strict']) {
+        const summaryResult = evaluateReview(
+          { ...draft, findings: [finding] },
+          context,
+          { mode },
+        );
+        assert.equal(summaryResult.verdict, 'REQUEST_CHANGES');
+        assert.equal(
+          summaryResult.summaryOnly[0].requiresNonAuthorConfirm,
+          true,
+        );
+        assert.equal(buildPublishPayload(summaryResult).comments.length, 0);
+        assert.ok(
+          renderMarkdownReport(summaryResult).includes(
+            finding.newEvidence.explanation,
+          ),
+        );
+      }
+    },
+  );
+
+  await t.test(
+    'matches current RIGHT anchors and actual LEFT defect locations',
+    () => {
+      for (const coordinates of [
+        { file: 'source.ts', line: 25 },
+        { file, line: 99 },
+        { file, line: 99, side: 'left' },
+      ]) {
+        const finding = {
+          ...originalFinding,
+          ...coordinates,
+          anchorFile: file,
+          anchorLine: 10,
+          autoFix: 'restoreSafely();',
+        };
+        const closed = { ...thread, path: `./${file}`, diffSide: 'right' };
+        const open = { ...closed, id: 'open', isResolved: false };
+        assert.equal(publish(finding, closed).length, 0);
+        const [reply] = publish(finding, closed, open);
+        assert.equal(reply.replyToThreadId, open.id);
+        assert.doesNotMatch(reply.body, /```suggestion/);
+        for (const override of [
+          { line: 11 },
+          { isOutdated: true },
+          { diffSide: 'left' },
+          { title: 'Another risk' },
+        ]) {
+          assert.equal(
+            publish(finding, { ...closed, ...override })[0].action,
+            'NEW_THREAD',
+          );
+          assert.equal(
+            publish(finding, { ...open, ...override })[0].action,
+            'NEW_THREAD',
+          );
+        }
+        assert.equal(
+          publish(finding, closed, { ...closed, id: 'other' })[0].action,
+          'NEW_THREAD',
+        );
+        const [fresh] = publish(
+          { ...finding, newEvidence: draft.findings[1].newEvidence },
+          closed,
+        );
+        assert.equal(fresh.action, 'NEW_THREAD');
+        assert.doesNotMatch(fresh.body, /```suggestion/);
+        const original = {
+          ...open,
+          path: coordinates.file,
+          line: coordinates.line,
+          diffSide: coordinates.side,
+        };
+        assert.equal(publish(finding, original)[0].replyToThreadId, open.id);
+      }
+    },
+  );
+
   await t.test(
     'recognizes a gate-generated scored title at the same anchor',
     () => {

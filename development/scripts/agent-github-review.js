@@ -424,8 +424,19 @@ function collectPullDiff(
   let files = initialFiles;
   try {
     diffText = gh(['pr', 'diff', pr, '--repo', repository]);
-  } catch {
-    // GitHub rejects .diff with HTTP 406 on PRs >300 files; fall back to paginated /files API.
+  } catch (error) {
+    // Log only fixed categories, since subprocess errors can contain response bodies or arguments.
+    const notAcceptable =
+      error?.status === 406 ||
+      /^(?:gh: )?(?:[^\r\n]*\(HTTP 406\)\s*$|HTTP 406:)/m.test(
+        String(error?.stderr || ''),
+      );
+    let category = 'direct_diff_failed';
+    if (notAcceptable) category = 'http_406';
+    else if (error?.code === 'ENOBUFS') category = 'buffer_limit';
+    process.stderr.write(
+      `[review-context] pr diff failed (${category}); falling back to paginated PR files.\n`,
+    );
     const pages = JSON.parse(
       gh([
         'api',

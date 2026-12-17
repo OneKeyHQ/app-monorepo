@@ -3157,6 +3157,10 @@ test('enforces strict bot origin, authorized conclusive replies, and explicit ap
     'Conclusion: this is a false positive',
     '结论：排除\nThe pending promise is cancelled on unmount.',
     'Conclusion: false positive\nPreviously unconfirmed on Android.',
+    'Conclusion: false positive\nHowever, previously unconfirmed on Android.',
+    'Conclusion: false positive\nBut the pending promise is cancelled.',
+    'Conclusion: false positive\n> However, verification is still pending.',
+    'Conclusion: false positive\n“However, verification is still pending.”',
     '结论：排除\n此前仍待验证，已完成复查。',
     '**结论：**\n已排除。',
     'Conclusion:\n\n> unconfirmed\nfalse positive',
@@ -3178,6 +3182,9 @@ test('enforces strict bot origin, authorized conclusive replies, and explicit ap
     'Pending further checks\n排除：网络重试',
     '结论：排除\nVerdict: pending investigation',
     '结论：已排除\nVerification is still pending.',
+    'Conclusion: false positive\nHowever, verification is still pending.',
+    'Conclusion: false positive\nBut verification remains pending.',
+    'Conclusion: false positive\nYet— the finding remains unconfirmed.',
     '结论：排除\n仍不能排除另一路径',
     '结论：排除\nVerdict: unconfirmed',
     '**结论：**\n证实\n排除：网络重试',
@@ -3818,8 +3825,21 @@ test('sticky verification is specific to the current head, trusted reviewer, fin
     files: ['a.ts'],
     severity: 'P1',
     finding: 'Review origin',
+    diffAnchor: null,
   };
-  const facts = extractArchFacts({ headSha: head, files: ['a.ts'] });
+  const context = {
+    headSha: head,
+    files: ['a.ts'],
+    diffText: [
+      'diff --git a/a.ts b/a.ts',
+      'new file mode 100644',
+      '--- /dev/null',
+      '+++ b/a.ts',
+      '@@ -0,0 +1 @@',
+      '+run();',
+    ].join('\n'),
+  };
+  const facts = extractArchFacts(context);
   const brief = await analyzeArchWithModel(facts, selectTriggeredRules(facts), {
     apiKey: '',
   });
@@ -3833,11 +3853,54 @@ test('sticky verification is specific to the current head, trusted reviewer, fin
   };
   const state = (comments, entry = item, sha = head) =>
     buildFindingLedger([entry], {
+      headSha: sha,
       priorContext: {
         stickyVerifications: parseStickyVerifications(comments, sha),
       },
     })[0].state;
   assert.equal(state([member]), 'ACKNOWLEDGED');
+  const priorContext = JSON.parse(
+    JSON.stringify({
+      stickyVerifications: parseStickyVerifications([member], head),
+    }),
+  );
+  const otherHead = head.slice(0, 12) + 'f'.repeat(28);
+  const storedState = (headSha, overrides = {}) =>
+    buildFindingLedger([{ ...item, ...overrides }], {
+      headSha,
+      priorContext,
+    })[0].state;
+  assert.equal(storedState(head), 'ACKNOWLEDGED');
+  assert.equal(storedState(otherHead), 'OPEN');
+  assert.equal(storedState(undefined), 'OPEN');
+  assert.equal(storedState(head, { status: 'FAIL' }), 'OPEN');
+
+  let cache = { ...brief, items: [item], ledger: [] };
+  for (const [headSha, cacheHitType, verifyState] of [
+    [head, 'exact', 'ACKNOWLEDGED'],
+    [otherHead, 'semantic', 'OPEN'],
+  ]) {
+    const revision = extractArchFacts({ ...context, headSha });
+    const hit = await analyzeArchWithModel(
+      revision,
+      selectTriggeredRules(revision),
+      {
+        cache,
+        priorContext,
+        layerAOnly: true,
+        apiKey: '',
+      },
+    );
+    assert.equal(hit.cacheHitType, cacheHitType);
+    assert.deepEqual(
+      hit.ledger.map((entry) => entry.state),
+      [verifyState],
+    );
+    cache = hit;
+  }
+
+  delete priorContext.stickyVerifications[0].headSha;
+  assert.equal(storedState(head), 'OPEN');
   const verify = (suffix) => ({ ...member, body: `${command} ${suffix}` });
   for (const evidence of ['排除 checked\nsecond line', '排除\r\nchecked']) {
     assert.equal(state([verify(evidence)]), 'ACKNOWLEDGED');
@@ -3847,6 +3910,7 @@ test('sticky verification is specific to the current head, trusted reviewer, fin
     'OPEN',
   );
   const ledger = buildFindingLedger([item], {
+    headSha: head,
     priorContext: {
       stickyVerifications: parseStickyVerifications(
         [member, verify('证实 reproduced')],
@@ -4035,6 +4099,55 @@ test('SCOPE-06 attributes shared services to their product regardless of file or
     'Earn',
   ]);
   assert.deepEqual(domains(staking), ['Earn']);
+});
+
+test('SCOPE-06 counts FiatCrypto and separates product changes from shared views', () => {
+  const service = 'packages/kit-bg/src/services/ServiceFiatCrypto.ts';
+  const view = (file) => `packages/kit/src/views/${file}`;
+  const fiat = view('FiatCrypto/pages/HeadlessBuy/index.tsx');
+  const borrow = view('Borrow/hooks/useBorrowConfirmationScope.ts');
+  const staking = view('Staking/hooks/useCommittedEarnScopeGuard.ts');
+  const earn = view('Earn/pages/EarnPayWithTokenSelect/index.tsx');
+  const chain = view('ChainSelector/hooks/useChainSelector.ts');
+  const swapSelector = view(
+    'Swap/components/SwapTokenSelectorDesktop/index.tsx',
+  );
+  const swap = view('Swap/pages/SwapMainLand/index.tsx');
+  const market = view('Market/index.tsx');
+
+  for (const [files, expected] of [
+    [
+      [borrow, earn, swap],
+      ['Borrow', 'Earn', 'Swap'],
+    ],
+    [
+      [borrow, earn, swap, service],
+      ['Borrow', 'Earn', 'FiatCrypto', 'Swap'],
+    ],
+    [[service, fiat], ['FiatCrypto']],
+    [[borrow, staking], ['Borrow']],
+    [[earn, chain, swapSelector], ['Earn']],
+    [[swapSelector], ['Swap']],
+    [
+      [borrow, view('Staking/pages/Stake/index.tsx')],
+      ['Borrow', 'Earn'],
+    ],
+    [
+      [earn, chain, swapSelector, swap, market, borrow],
+      ['Borrow', 'Earn', 'Market', 'Swap'],
+    ],
+  ]) {
+    const facts = extractArchFacts({ files });
+    assert.deepEqual(facts.prPurity.featureDomains, expected);
+    assert.deepEqual(
+      extractArchFacts({ files: files.toReversed() }).prPurity,
+      facts.prPurity,
+    );
+    assert.equal(
+      selectTriggeredRules(facts).some((rule) => rule.id === 'SCOPE-06'),
+      expected.length >= 4,
+    );
+  }
 });
 
 test('legacy replies cannot settle sticky or fail-only leads after a push', () => {

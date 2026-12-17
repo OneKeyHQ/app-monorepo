@@ -291,6 +291,7 @@ function parseStickyVerifications(comments, headSha) {
     ) {
       latest.set(match[2], {
         verificationKey: match[2],
+        headSha,
         verdict: match[3],
         createdAt: comment.created_at,
         author: comment.user.login,
@@ -379,11 +380,13 @@ function startsUncertaintyStatement(line) {
   const match = INCONCLUSIVE_VERIFY_RE.exec(line);
   if (!match) return false;
   const prefix = line.slice(0, match.index).trim();
+  const contrast = /^(?:however|but|yet)\b[,;:—–-]?\s+/i;
+  const statement = prefix.replace(contrast, '');
   return (
     !prefix ||
     /^(?:但|不过|目前|现在)?仍?$/.test(prefix) ||
     /^(?:(?:verification|this|it|the finding) (?:is|remains)(?: still)?|still)$/i.test(
-      prefix,
+      statement,
     )
   );
 }
@@ -494,9 +497,11 @@ function findInlineReply(item, threads, headSha) {
 
 function findExclusion(item, priorContext, headSha) {
   const key = stickyVerificationKey(item);
-  const command = priorContext?.stickyVerifications?.find(
-    (entry) => entry.verificationKey === key,
-  );
+  const command = headSha
+    ? priorContext?.stickyVerifications?.find(
+        (entry) => entry.headSha === headSha && entry.verificationKey === key,
+      )
+    : null;
   const reply =
     getRuleInlinePolicy(item.ruleId) === 'inline'
       ? findInlineReply(item, priorContext?.reviewThreads || [], headSha)

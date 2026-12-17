@@ -1615,6 +1615,8 @@ const SHARED_VIEW_DOMAINS = new Set([
   'Developer',
   'Overlay',
   'Tab',
+  'AssetSelector',
+  'ChainSelector',
 ]);
 
 function extractPrPuritySignals({
@@ -1632,43 +1634,62 @@ function extractPrPuritySignals({
     SYNC_OR_RELEASE_TITLE_RE.test(titleStr) ||
     /^This reverts commit [0-9a-f]{7,40}\b/im.test(body);
   const domainFiles = new Map();
-  // ServiceStaking backs both Borrow and Earn. Attribute it after reading all views.
-  let stakingService;
+  let sharedStakingFile;
+  let sharedSwapFile;
 
-  for (const rawFile of changedFiles || []) {
-    const file = normalizePath(rawFile);
-    if (file && !TEST_FILE_RE.test(file)) {
-      // Count product areas once across layers. Shared account/network
-      // services alone are not evidence of a separate feature.
-      const view = file.match(/^packages\/kit\/src\/views\/([^/]+)\//)?.[1];
-      const service = file.match(
-        /^packages\/kit-bg\/src\/services\/Service(Swap|Market(?:V2|WS)?|Staking|WebviewPerp|HyperLiquid|Discovery)(?=[./])/,
-      )?.[1];
-      const domain = (view || service)
-        ?.replace(/^(?:WebviewPerp|HyperLiquid|PerpTrade)$/, 'Perp')
-        .replace(/^Market(?:V2|WS)$/, 'Market')
-        .replace(/^Staking$/, 'Earn');
-      if (service === 'Staking') {
-        stakingService = file;
-      } else if (
-        domain &&
-        !SHARED_VIEW_DOMAINS.has(domain) &&
-        !domainFiles.has(domain)
-      ) {
-        domainFiles.set(domain, file);
-      }
+  const productFiles = (changedFiles || [])
+    .map(normalizePath)
+    .filter((file) => file && !TEST_FILE_RE.test(file))
+    .toSorted();
+  for (const file of productFiles) {
+    // Count product areas once across layers. Shared account/network services
+    // alone are not evidence of a separate feature.
+    const viewPath = file.match(/^packages\/kit\/src\/views\/([^/]+)\/(.+)$/);
+    const [, view, viewFile = ''] = viewPath || [];
+    const service = file.match(
+      /^packages\/kit-bg\/src\/services\/Service(Swap|Market(?:V2|WS)?|Staking|WebviewPerp|HyperLiquid|Discovery|FiatCrypto)(?=[./])/,
+    )?.[1];
+    const domain = (view || service)
+      ?.replace(/^(?:WebviewPerp|HyperLiquid|PerpTrade)$/, 'Perp')
+      .replace(/^Market(?:V2|WS)$/, 'Market')
+      .replace(/^Staking$/, 'Earn');
+    if (
+      service === 'Staking' ||
+      (view === 'Staking' && /^(?:components|hooks|utils)\//.test(viewFile))
+    ) {
+      sharedStakingFile ??= file;
+    } else if (
+      view === 'Swap' &&
+      /^components\/(?:SwapPopularTokenGroup|SwapTokenContractLookupSuggestions|SwapTokenSelectorDesktop)(?=[./]|$)/.test(
+        viewFile,
+      )
+    ) {
+      sharedSwapFile ??= file;
+    } else if (
+      domain &&
+      !SHARED_VIEW_DOMAINS.has(domain) &&
+      !domainFiles.has(domain)
+    ) {
+      domainFiles.set(domain, file);
     }
   }
 
+  // Borrow and Earn reuse Staking internals. Earn also reuses the token
+  // selector UI, while Swap screens and services still count independently.
   if (
-    stakingService &&
+    sharedStakingFile &&
     !domainFiles.has('Borrow') &&
     !domainFiles.has('Earn')
   ) {
-    domainFiles.set('Earn', stakingService);
+    domainFiles.set('Earn', sharedStakingFile);
+  }
+  if (sharedSwapFile && !domainFiles.has('Earn') && !domainFiles.has('Swap')) {
+    domainFiles.set('Swap', sharedSwapFile);
   }
   const featureDomains = [...domainFiles.keys()].toSorted();
-  const sampleFiles = [...domainFiles.values()].slice(0, 10);
+  const sampleFiles = featureDomains
+    .slice(0, 10)
+    .map((domain) => domainFiles.get(domain));
   return {
     jiraKeys,
     featureDomains,

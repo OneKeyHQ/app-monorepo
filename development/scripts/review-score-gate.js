@@ -311,6 +311,39 @@ function normalizeTitleForDedup(title) {
     .trim();
 }
 
+function normalizedFindingSide(finding) {
+  return String(finding.side || finding.evidence?.side || '').toUpperCase() ===
+    'LEFT'
+    ? 'LEFT'
+    : 'RIGHT';
+}
+
+function normalizedThreadSide(thread) {
+  return String(thread.diffSide || 'RIGHT').toUpperCase();
+}
+
+function matchesThreadLocation(
+  thread,
+  finding,
+  { allowMissingLine = false } = {},
+) {
+  const hasLine = Number.isInteger(thread.line) && thread.line >= 1;
+  const hasLegacyLocation = allowMissingLine && thread.line === undefined;
+  if (thread.isOutdated || (!hasLine && !hasLegacyLocation)) return false;
+  const threadPath = normalizePath(thread.path);
+  if (!threadPath) return false;
+  const side = normalizedThreadSide(thread);
+  return (
+    (threadPath === finding.file &&
+      (hasLegacyLocation || thread.line === finding.line) &&
+      side === normalizedFindingSide(finding)) ||
+    (finding.hasValidInlineAnchor &&
+      threadPath === finding.anchorFile &&
+      thread.line === finding.anchorLine &&
+      side === 'RIGHT')
+  );
+}
+
 function escapeMdCell(text) {
   return String(text || '')
     .replace(/\\/g, '\\\\')
@@ -863,8 +896,7 @@ function scoreFinding(finding, options = {}) {
 
   // Evidence verification (0-40)
   const evidence = isPlainObject(finding.evidence) ? finding.evidence : {};
-  const isExplicitLeftSide =
-    String(finding.side || evidence.side || '').toUpperCase() === 'LEFT';
+  const isExplicitLeftSide = normalizedFindingSide(finding) === 'LEFT';
   const hasAnchorLine =
     typeof anchorLine === 'number' &&
     Number.isFinite(anchorLine) &&
@@ -995,10 +1027,18 @@ function scoreFinding(finding, options = {}) {
     if (!isPlainObject(th) || th.isResolved || !th.id) return false;
     if (finding.existingThreadId) return th.id === finding.existingThreadId;
     return (
-      !th.isOutdated &&
-      normalizePath(th.path) === file &&
-      (th.line === undefined || th.line === line) &&
-      (th.diffSide || 'RIGHT') === (isExplicitLeftSide ? 'LEFT' : 'RIGHT') &&
+      matchesThreadLocation(
+        th,
+        {
+          file,
+          line,
+          anchorFile,
+          anchorLine,
+          side: isExplicitLeftSide ? 'LEFT' : 'RIGHT',
+          hasValidInlineAnchor,
+        },
+        { allowMissingLine: true },
+      ) &&
       normTitle.length >= minDedupLen &&
       normalizeTitleForDedup(
         th.title || String(th.body || '').split('\n', 1)[0],
@@ -1109,6 +1149,7 @@ function scoreFinding(finding, options = {}) {
     ),
     // Only the matched review decision can request non-author confirmation.
     requiresNonAuthorConfirm: undefined,
+    priorClosedDecision: undefined,
     scoreBreakdown: {
       baseImpact,
       typeAlignment,
@@ -1168,11 +1209,11 @@ function replyMatchesAnchor(thread, file, line) {
     (!thread.startLine || thread.startLine === thread.line) &&
     normalizePath(thread.path) === file &&
     thread.line === line &&
-    (thread.diffSide || 'RIGHT') === 'RIGHT',
+    normalizedThreadSide(thread) === 'RIGHT',
   );
 }
 
-function closedThreadActions(scored, threads, { live = false } = {}) {
+function closedThreadActions(scored, threads) {
   const closed = threads.filter(
     (thread) => thread?.isResolved === true && thread.reviewerDecision?.id,
   );
@@ -1187,15 +1228,11 @@ function closedThreadActions(scored, threads, { live = false } = {}) {
           thread.id === finding.existingThreadId &&
           (threadPath === finding.file || threadPath === finding.anchorFile)
         );
-      if (threadPath !== finding.file) return false;
-      // Without an explicit thread ID, a title alone may describe a different defect.
       if (
-        live &&
-        (thread.isOutdated ||
-          !thread.line ||
-          thread.line !== finding.line ||
-          (thread.diffSide || 'RIGHT') !==
-            (finding.side || finding.evidence?.side || 'RIGHT'))
+        !matchesThreadLocation(thread, {
+          ...finding,
+          hasValidInlineAnchor: finding.scoreBreakdown.hasValidInlineAnchor,
+        })
       )
         return false;
       const title = normalizeTitleForDedup(finding.title);
@@ -1216,30 +1253,23 @@ function closedThreadActions(scored, threads, { live = false } = {}) {
       return action;
 
     const [thread] = matches;
-    const canReplyThread =
-      finding.scoreBreakdown.hasNewEvidence && finding.decision === 'PUBLISH';
+    const { hasNewEvidence, hasValidInlineAnchor } = finding.scoreBreakdown;
+    const canPublishNewThread =
+      hasNewEvidence && hasValidInlineAnchor && finding.decision === 'PUBLISH';
     const requiresNonAuthorConfirm =
-      !canReplyThread &&
+      !canPublishNewThread &&
       finding.severity === 'P0' &&
       thread.reviewerDecision.byPrAuthor === true;
     let nextAction = 'KEEP_CLOSED';
-    if (canReplyThread) {
-      nextAction = 'REPLY_THREAD';
-    } else if (requiresNonAuthorConfirm) {
+    if (canPublishNewThread) {
+      nextAction = 'NEW_THREAD';
+    } else if (hasNewEvidence || requiresNonAuthorConfirm) {
       nextAction = 'SUMMARY_ONLY';
     }
     return {
       ...action,
       action: nextAction,
       threadId: thread.id,
-      ...(live &&
-        canReplyThread && {
-          replyMatchesAnchor: replyMatchesAnchor(
-            thread,
-            finding.anchorFile,
-            finding.anchorLine,
-          ),
-        }),
       decisionCommentId: thread.reviewerDecision.id,
       decisionByPrAuthor: thread.reviewerDecision.byPrAuthor,
       ...(requiresNonAuthorConfirm && { requiresNonAuthorConfirm: true }),
@@ -1395,16 +1425,13 @@ function evaluateReview(draft, prContext = {}, options = {}) {
   // Keep verified blockers in the verdict without spending a live inline slot
   // on a decided duplicate. Shadow mode continues to show the original baseline.
   if (mode !== 'shadow' && existingThreads.length > 0) {
-    const actions = closedThreadActions(scored, existingThreads, {
-      live: true,
-    });
+    const actions = closedThreadActions(scored, existingThreads);
     scored.forEach((item, index) => {
-      const { action, threadId, requiresNonAuthorConfirm } = actions[index];
-      if (action === 'REPLY_THREAD' && threadId) {
-        item.publishAction = action;
-        item.duplicateOfThreadId = threadId;
-        item.replyMatchesAnchor = actions[index].replyMatchesAnchor;
-        return;
+      const { action, threadId, decisionCommentId, requiresNonAuthorConfirm } =
+        actions[index];
+      if (threadId && item.scoreBreakdown.hasNewEvidence) {
+        item.priorClosedDecision = { threadId, decisionCommentId };
+        if (action === 'NEW_THREAD') return;
       }
       if (item.isNewRegressionInLatestPush === true) return;
       if (requiresNonAuthorConfirm) item.requiresNonAuthorConfirm = true;
@@ -1508,10 +1535,12 @@ function evaluateReview(draft, prContext = {}, options = {}) {
   };
 }
 
+function formatNewEvidence(f) {
+  return `**新证据** \`${f.newEvidence.file}:${f.newEvidence.line}\` ${f.newEvidence.explanation}`;
+}
+
 function formatInlineBody(f) {
-  const isBaseSide =
-    String(f.side || (f.evidence && f.evidence.side) || '').toUpperCase() ===
-    'LEFT';
+  const isBaseSide = normalizedFindingSide(f) === 'LEFT';
   const isAlternateAnchor =
     isBaseSide || f.anchorFile !== f.file || f.anchorLine !== f.line;
   const isReply = f.publishAction === 'REPLY_THREAD';
@@ -1534,8 +1563,8 @@ function formatInlineBody(f) {
     '',
     locationNote ? locationNote.trim() : null,
     f.problem,
-    isReply && f.scoreBreakdown.hasNewEvidence
-      ? `**新证据** \`${f.newEvidence.file}:${f.newEvidence.line}\` ${f.newEvidence.explanation}`
+    (isReply || f.priorClosedDecision) && f.scoreBreakdown.hasNewEvidence
+      ? formatNewEvidence(f)
       : null,
     f.impact ? `**影响**: ${f.impact}` : null,
     suggestionBlock ? suggestionBlock.trim() : null,
@@ -1579,6 +1608,9 @@ function buildPublishPayload(result) {
       confidence: f.confidence,
       signalScore: f.signalScore,
       gateDecision: f.decision,
+      ...(f.priorClosedDecision && {
+        priorClosedDecision: f.priorClosedDecision,
+      }),
       body: formatInlineBody(f),
     };
 
@@ -1746,6 +1778,7 @@ function renderMarkdownReport(result) {
         lines.push(
           `- [${f.severity}][${f.confidence}][Score ${f.signalScore}] \`${f.file}${f.line ? `:${f.line}` : ''}\` — ${escapeMdCell(f.title)}${valve}`,
         );
+        if (f.priorClosedDecision) lines.push(`  - ${formatNewEvidence(f)}`);
       }
       lines.push('');
     }
