@@ -58,6 +58,7 @@ export function useSteppedMotion({
   const motion = useSharedValue<IMotion | undefined>(undefined);
   const motionIdRef = useRef(0);
   const targetRef = useRef<IMotionTarget>(initial);
+  const isMovingRef = useRef(false);
   const setFrameActiveRef = useRef<(isActive: boolean) => void>(undefined);
   const onSettlingRef = useRef(settling?.onSettling);
   onSettlingRef.current = settling?.onSettling;
@@ -69,6 +70,7 @@ export function useSteppedMotion({
   }, []);
   const handleEnd = useCallback((id: number) => {
     if (id !== motionIdRef.current) return;
+    isMovingRef.current = false;
     setFrameActiveRef.current?.(false);
     onEndRef.current?.(targetRef.current);
   }, []);
@@ -111,8 +113,11 @@ export function useSteppedMotion({
 
   const moveTo = useCallback(
     (to: IMotionTarget, isAnimated: boolean) => {
-      if (targetRef.current === to) return;
+      // On its way there it can still be told to be there at once.
+      const isCutShort = isMovingRef.current && !isAnimated;
+      if (targetRef.current === to && !isCutShort) return;
       targetRef.current = to;
+      isMovingRef.current = isAnimated;
       motionIdRef.current += 1;
       if (isAnimated) {
         motion.value = { id: motionIdRef.current, to, elapsed: 0, held: 0 };
