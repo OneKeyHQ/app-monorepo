@@ -4412,6 +4412,49 @@ describe('useAccountSelectorActions', () => {
           }),
         ).rejects.toThrow('storage unavailable');
       });
+
+      // The caller only shows a generic toast, so the cause has to be logged.
+      expect(loggerCallPaths).toContain(
+        'accountSelector.failure.accountSelectFailed',
+      );
+    });
+
+    it('logs a wallet rejection once when the caller asked for it to throw', async () => {
+      // rejectAccountSelect has already logged why the selection was refused.
+      // Its throw is that same rejection on its way to the caller, not a
+      // second failure, so it must not add an accountSelectFailed entry.
+      mockGetWalletSafe.mockRejectedValueOnce(new Error('wallet lookup'));
+      const { store, Wrapper } = createWrapper();
+      store.set(accountSelectorContextDataAtom(), {
+        sceneName: EAccountSelectorSceneName.home,
+      });
+      seedSelection(store, 'evm--1');
+      const { result } = renderHook(() => useAccountSelectorActions().current, {
+        wrapper: Wrapper,
+      });
+
+      await act(async () => {
+        await expect(
+          result.current.confirmAccountSelect({
+            indexedAccount: {
+              id: 'hd-1--5',
+              walletId: 'hd-1',
+            } as IIndexedAccount,
+            othersWalletAccount: undefined,
+            num: 0,
+            throwOnError: true,
+          }),
+        ).rejects.toThrow('Account selection rejected: wallet-check-error');
+      });
+
+      expect(
+        loggerCallPaths.filter(
+          (path) => path === 'accountSelector.failure.accountSelectRejected',
+        ),
+      ).toHaveLength(1);
+      expect(loggerCallPaths).not.toContain(
+        'accountSelector.failure.accountSelectFailed',
+      );
     });
 
     it('rejects an A confirm without side effects when a newer B intent arrives before its save', async () => {
@@ -4468,6 +4511,899 @@ describe('useAccountSelectorActions', () => {
       );
       expect(mockSaveGlobalDeriveType).not.toHaveBeenCalled();
       expect(mockShouldSyncWithHomeSource).not.toHaveBeenCalled();
+    });
+
+    // OK-69471. Background guard model shared by the two cases below: every
+    // recorded intent bumps the scope epoch, and a primary write that carries
+    // an older epoch is refused when its storage transaction commits.
+    function mockBackgroundIntentGuard() {
+      const firstSaveGate = createDeferred<void>();
+      let epoch = 0;
+      let saveCalls = 0;
+      mockRecordSelectedAccountIntent.mockImplementation(async () => {
+        epoch += 1;
+        return epoch;
+      });
+      mockGetSelectedAccount.mockResolvedValue(undefined);
+      mockSaveSelectedAccount.mockImplementation(async (params) => {
+        saveCalls += 1;
+        if (saveCalls === 1) {
+          await firstSaveGate.promise;
+        }
+        if (
+          params.selectionIntentEpoch !== undefined &&
+          params.selectionIntentEpoch !== epoch
+        ) {
+          return { persisted: false, staleSelectionIntent: true };
+        }
+        return { persisted: true };
+      });
+      return { firstSaveGate };
+    }
+
+    it('confirms the second press when the same account is pressed twice during the first save', async () => {
+      const { firstSaveGate } = mockBackgroundIntentGuard();
+      const confirmedListener = jest.fn();
+      appEventBus.on(
+        EAppEventBusNames.ConfirmAccountSelected,
+        confirmedListener,
+      );
+
+      const { store, Wrapper } = createWrapper();
+      store.set(accountSelectorContextDataAtom(), {
+        sceneName: EAccountSelectorSceneName.home,
+      });
+      seedSelection(store, 'evm--1');
+      const { result } = renderHook(() => useAccountSelectorActions().current, {
+        wrapper: Wrapper,
+      });
+      const target = {
+        indexedAccount: { id: 'hd-1--5', walletId: 'hd-1' } as IIndexedAccount,
+        othersWalletAccount: undefined,
+        num: 0,
+      };
+      let firstPress: Promise<boolean> | undefined;
+      let secondPress: Promise<boolean> | undefined;
+
+      try {
+        await act(async () => {
+          firstPress = result.current.confirmAccountSelect(target);
+          await waitFor(() => {
+            expect(mockSaveSelectedAccount).toHaveBeenCalledTimes(1);
+          });
+          secondPress = result.current.confirmAccountSelect(target);
+          await waitFor(() => {
+            expect(mockRecordSelectedAccountIntent).toHaveBeenCalledTimes(2);
+          });
+          // Let the second press reach saveToStorage while the first write is
+          // still pending in the background.
+          await new Promise((resolve) => {
+            setTimeout(resolve, 20);
+          });
+          firstSaveGate.resolve(undefined);
+          // The superseded press resolves false, it must not reject: the
+          // caller would report a save failure for a selection that is saved.
+          await expect(firstPress).resolves.toBe(false);
+          await expect(secondPress).resolves.toBe(true);
+        });
+
+        expect(mockSaveSelectedAccount).toHaveBeenCalledTimes(2);
+        expect(mockSaveSelectedAccount).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            selectedAccount: expect.objectContaining({
+              indexedAccountId: 'hd-1--5',
+            }),
+            selectionIntentEpoch: 2,
+          }),
+        );
+        expect(store.get(selectedAccountsAtom())[0]).toMatchObject({
+          walletId: 'hd-1',
+          indexedAccountId: 'hd-1--5',
+        });
+        expect(confirmedListener).toHaveBeenCalledTimes(1);
+        expect(loggerCallPaths).toContain(
+          'accountSelector.failure.accountSelectRejected',
+        );
+        expect(loggerCallPaths).not.toContain(
+          'accountSelector.failure.accountSelectFailed',
+        );
+      } finally {
+        appEventBus.off(
+          EAppEventBusNames.ConfirmAccountSelected,
+          confirmedListener,
+        );
+      }
+    });
+
+    it('resolves the first press false when another account is pressed during its save', async () => {
+      const { firstSaveGate } = mockBackgroundIntentGuard();
+
+      const { store, Wrapper } = createWrapper();
+      store.set(accountSelectorContextDataAtom(), {
+        sceneName: EAccountSelectorSceneName.home,
+      });
+      seedSelection(store, 'evm--1');
+      const { result } = renderHook(() => useAccountSelectorActions().current, {
+        wrapper: Wrapper,
+      });
+      let firstPress: Promise<boolean> | undefined;
+      let secondPress: Promise<boolean> | undefined;
+
+      await act(async () => {
+        firstPress = result.current.confirmAccountSelect({
+          indexedAccount: {
+            id: 'hd-1--5',
+            walletId: 'hd-1',
+          } as IIndexedAccount,
+          othersWalletAccount: undefined,
+          num: 0,
+        });
+        await waitFor(() => {
+          expect(mockSaveSelectedAccount).toHaveBeenCalledTimes(1);
+        });
+        secondPress = result.current.confirmAccountSelect({
+          indexedAccount: {
+            id: 'hd-1--6',
+            walletId: 'hd-1',
+          } as IIndexedAccount,
+          othersWalletAccount: undefined,
+          num: 0,
+        });
+        await waitFor(() => {
+          expect(mockRecordSelectedAccountIntent).toHaveBeenCalledTimes(2);
+        });
+        firstSaveGate.resolve(undefined);
+        await expect(firstPress).resolves.toBe(false);
+        await expect(secondPress).resolves.toBe(true);
+      });
+
+      expect(store.get(selectedAccountsAtom())[0]).toMatchObject({
+        walletId: 'hd-1',
+        indexedAccountId: 'hd-1--6',
+      });
+      expect(mockSaveSelectedAccount).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          selectedAccount: expect.objectContaining({
+            indexedAccountId: 'hd-1--6',
+          }),
+          selectionIntentEpoch: 2,
+        }),
+      );
+    });
+
+    it('still rejects the first press when a later press fails wallet validation before its save fails', async () => {
+      // The later press replaces the request id and clears it again without
+      // ever taking over the selection. A missing id is therefore not proof
+      // that somebody else will save: the real failure must still surface.
+      // The save has to end as a stale intent, the only outcome the first
+      // press may swallow, or this case would pass without that guard.
+      const firstSaveGate = createDeferred<void>();
+      mockSaveSelectedAccount.mockImplementationOnce(async () => {
+        await firstSaveGate.promise;
+        return { persisted: false, staleSelectionIntent: true };
+      });
+
+      const { store, Wrapper } = createWrapper();
+      store.set(accountSelectorContextDataAtom(), {
+        sceneName: EAccountSelectorSceneName.home,
+      });
+      seedSelection(store, 'evm--1');
+      const { result } = renderHook(() => useAccountSelectorActions().current, {
+        wrapper: Wrapper,
+      });
+      let firstPress: Promise<boolean> | undefined;
+
+      await act(async () => {
+        firstPress = result.current.confirmAccountSelect({
+          indexedAccount: {
+            id: 'hd-1--5',
+            walletId: 'hd-1',
+          } as IIndexedAccount,
+          othersWalletAccount: undefined,
+          num: 0,
+        });
+        await waitFor(() => {
+          expect(mockSaveSelectedAccount).toHaveBeenCalledTimes(1);
+        });
+        mockGetWalletSafe.mockRejectedValueOnce(new Error('wallet lookup'));
+        await expect(
+          result.current.confirmAccountSelect({
+            indexedAccount: {
+              id: 'hd-1--6',
+              walletId: 'hd-1',
+            } as IIndexedAccount,
+            othersWalletAccount: undefined,
+            num: 0,
+          }),
+        ).resolves.toBe(false);
+        firstSaveGate.resolve(undefined);
+        await expect(firstPress).rejects.toThrow(/selection intent is stale/i);
+      });
+
+      expect(store.get(selectedAccountsAtom())[0]).toMatchObject({
+        walletId: 'hd-1',
+        indexedAccountId: 'hd-1--5',
+      });
+      expect(loggerCallPaths).toContain(
+        'accountSelector.failure.accountSelectFailed',
+      );
+    });
+
+    it('still rejects the first press when the press that voided its save is superseded and the last press fails wallet validation', async () => {
+      // Three presses. The second records its intent, which voids the first
+      // save, and is then superseded by the third before it commits. The
+      // third is still validating when the first save is refused, and fails
+      // afterwards. Nobody saved, so a pending newer request must not be
+      // enough for the first press to swallow its error.
+      const firstSaveGate = createDeferred<void>();
+      const secondIntentGate = createDeferred<void>();
+      const thirdWalletGate = createDeferred<void>();
+      let epoch = 0;
+      mockRecordSelectedAccountIntent.mockImplementation(async () => {
+        epoch += 1;
+        const recordedEpoch = epoch;
+        if (recordedEpoch === 2) {
+          await secondIntentGate.promise;
+        }
+        return recordedEpoch;
+      });
+      mockGetSelectedAccount.mockResolvedValue(undefined);
+      mockSaveSelectedAccount.mockImplementation(async (params) => {
+        await firstSaveGate.promise;
+        if (params.selectionIntentEpoch !== epoch) {
+          return { persisted: false, staleSelectionIntent: true };
+        }
+        return { persisted: true };
+      });
+
+      const { store, Wrapper } = createWrapper();
+      store.set(accountSelectorContextDataAtom(), {
+        sceneName: EAccountSelectorSceneName.home,
+      });
+      seedSelection(store, 'evm--1');
+      const { result } = renderHook(() => useAccountSelectorActions().current, {
+        wrapper: Wrapper,
+      });
+      const press = (indexedAccountId: string) =>
+        result.current.confirmAccountSelect({
+          indexedAccount: {
+            id: indexedAccountId,
+            walletId: 'hd-1',
+          } as IIndexedAccount,
+          othersWalletAccount: undefined,
+          num: 0,
+        });
+
+      await act(async () => {
+        const firstPress = press('hd-1--5');
+        await waitFor(() => {
+          expect(mockSaveSelectedAccount).toHaveBeenCalledTimes(1);
+        });
+        const secondPress = press('hd-1--6');
+        await waitFor(() => {
+          expect(mockRecordSelectedAccountIntent).toHaveBeenCalledTimes(2);
+        });
+        mockGetWalletSafe.mockImplementationOnce(async () => {
+          await thirdWalletGate.promise;
+          return Promise.reject(new Error('wallet lookup'));
+        });
+        const thirdPress = press('hd-1--7');
+        secondIntentGate.resolve(undefined);
+        await expect(secondPress).resolves.toBe(false);
+        const firstPressOutcome = firstPress.then(
+          (confirmed) => ({ confirmed }),
+          (error: Error) => ({ error }),
+        );
+        firstSaveGate.resolve(undefined);
+        // Let the first save be refused while the third press is validating.
+        await new Promise((resolve) => {
+          setTimeout(resolve, 20);
+        });
+        thirdWalletGate.resolve(undefined);
+        await expect(thirdPress).resolves.toBe(false);
+        await expect(firstPressOutcome).resolves.toEqual({
+          error: expect.objectContaining({
+            message: expect.stringMatching(/selection intent is stale/i),
+          }),
+        });
+      });
+
+      expect(mockSaveSelectedAccount).toHaveBeenCalledTimes(1);
+      expect(store.get(selectedAccountsAtom())[0]).toMatchObject({
+        walletId: 'hd-1',
+        indexedAccountId: 'hd-1--5',
+      });
+      expect(loggerCallPaths).toContain(
+        'accountSelector.failure.accountSelectFailed',
+      );
+    });
+
+    it('resolves the first press false when a third press saves before the superseded second press ends', async () => {
+      // The first press is already waiting for the second when the third
+      // starts, saves and ends. The second is dropped only afterwards. The
+      // first press must still learn that the third one saved.
+      const { firstSaveGate } = mockBackgroundIntentGuard();
+      const secondFlushGate = createDeferred<void>();
+      let flushCallsOfSecondPress = -1;
+
+      const { store, Wrapper } = createWrapper();
+      store.set(accountSelectorContextDataAtom(), {
+        sceneName: EAccountSelectorSceneName.home,
+      });
+      seedSelection(store, 'evm--1');
+      const { result } = renderHook(() => useAccountSelectorActions().current, {
+        wrapper: Wrapper,
+      });
+      const press = (indexedAccountId: string) =>
+        result.current.confirmAccountSelect({
+          indexedAccount: {
+            id: indexedAccountId,
+            walletId: 'hd-1',
+          } as IIndexedAccount,
+          othersWalletAccount: undefined,
+          num: 0,
+        });
+
+      try {
+        await act(async () => {
+          const firstPressOutcome = press('hd-1--5').then(
+            (confirmed) => ({ confirmed }),
+            (error: Error) => ({ error }),
+          );
+          await waitFor(() => {
+            expect(mockSaveSelectedAccount).toHaveBeenCalledTimes(1);
+          });
+          // Hold the second press after its commit. Its first flush runs
+          // inside the selection update, which the third press needs too; the
+          // second flush is the confirm's own and blocks nobody else.
+          flushCallsOfSecondPress = 0;
+          mockFlushUiSnapshotStoreNow.mockImplementation(async () => {
+            if (flushCallsOfSecondPress >= 0) {
+              flushCallsOfSecondPress += 1;
+              if (flushCallsOfSecondPress === 2) {
+                flushCallsOfSecondPress = -1;
+                await secondFlushGate.promise;
+              }
+            }
+            return undefined;
+          });
+          const secondPress = press('hd-1--6');
+          await waitFor(() => {
+            expect(flushCallsOfSecondPress).toBe(-1);
+          });
+          // The second intent has voided the first save: let it be refused,
+          // so the first press starts waiting for the second one.
+          firstSaveGate.resolve(undefined);
+          await new Promise((resolve) => {
+            setTimeout(resolve, 20);
+          });
+          await expect(press('hd-1--7')).resolves.toBe(true);
+          secondFlushGate.resolve(undefined);
+          await expect(secondPress).resolves.toBe(false);
+          await expect(firstPressOutcome).resolves.toEqual({
+            confirmed: false,
+          });
+        });
+      } finally {
+        mockFlushUiSnapshotStoreNow.mockImplementation(async () => undefined);
+      }
+
+      expect(store.get(selectedAccountsAtom())[0]).toMatchObject({
+        walletId: 'hd-1',
+        indexedAccountId: 'hd-1--7',
+      });
+      expect(loggerCallPaths).not.toContain(
+        'accountSelector.failure.accountSelectFailed',
+      );
+    });
+
+    it('still rejects the first press when the press that voided its save fails its own save', async () => {
+      // Nothing was saved, and this layer cannot know whether the newer
+      // caller shows its failure: the dApp to Home sync only logs it. The
+      // first press therefore still reports that its selection is not saved.
+      const firstSaveGate = createDeferred<void>();
+      let epoch = 0;
+      let saveCalls = 0;
+      mockRecordSelectedAccountIntent.mockImplementation(async () => {
+        epoch += 1;
+        return epoch;
+      });
+      mockGetSelectedAccount.mockResolvedValue(undefined);
+      mockSaveSelectedAccount.mockImplementation(async () => {
+        saveCalls += 1;
+        if (saveCalls === 1) {
+          await firstSaveGate.promise;
+          return { persisted: false, staleSelectionIntent: true };
+        }
+        return Promise.reject(new Error('storage unavailable'));
+      });
+
+      const { store, Wrapper } = createWrapper();
+      store.set(accountSelectorContextDataAtom(), {
+        sceneName: EAccountSelectorSceneName.home,
+      });
+      seedSelection(store, 'evm--1');
+      const { result } = renderHook(() => useAccountSelectorActions().current, {
+        wrapper: Wrapper,
+      });
+      const press = (indexedAccountId: string) =>
+        result.current.confirmAccountSelect({
+          indexedAccount: {
+            id: indexedAccountId,
+            walletId: 'hd-1',
+          } as IIndexedAccount,
+          othersWalletAccount: undefined,
+          num: 0,
+        });
+      const outcomeOf = (pressed: Promise<boolean>) =>
+        pressed.then(
+          (confirmed) => ({ confirmed }),
+          (error: Error) => ({ error }),
+        );
+
+      await act(async () => {
+        const firstPressOutcome = outcomeOf(press('hd-1--5'));
+        await waitFor(() => {
+          expect(mockSaveSelectedAccount).toHaveBeenCalledTimes(1);
+        });
+        const secondPressOutcome = outcomeOf(press('hd-1--6'));
+        await waitFor(() => {
+          expect(mockRecordSelectedAccountIntent).toHaveBeenCalledTimes(2);
+        });
+        firstSaveGate.resolve(undefined);
+        await expect(secondPressOutcome).resolves.toEqual({
+          error: expect.objectContaining({ message: 'storage unavailable' }),
+        });
+        await expect(firstPressOutcome).resolves.toEqual({
+          error: expect.objectContaining({
+            message: expect.stringMatching(/selection intent is stale/i),
+          }),
+        });
+      });
+    });
+
+    it('resolves the first press false when the second press confirms a selection the extension already has in storage', async () => {
+      // On the extension an already-stored selection is not written again:
+      // the save replays its side effects and reports that it processed the
+      // selection without persisting. The second press still confirms, so
+      // the first one has nothing left to report.
+      jest.replaceProperty(platformEnv, 'isExtension', true);
+      const { firstSaveGate } = mockBackgroundIntentGuard();
+
+      const { store, Wrapper } = createWrapper();
+      store.set(accountSelectorContextDataAtom(), {
+        sceneName: EAccountSelectorSceneName.home,
+      });
+      seedSelection(store, 'evm--1');
+      const { result } = renderHook(() => useAccountSelectorActions().current, {
+        wrapper: Wrapper,
+      });
+      const target = {
+        indexedAccount: { id: 'hd-1--5', walletId: 'hd-1' } as IIndexedAccount,
+        othersWalletAccount: undefined,
+        num: 0,
+      };
+
+      await act(async () => {
+        const firstPress = result.current.confirmAccountSelect(target);
+        await waitFor(() => {
+          expect(mockSaveSelectedAccount).toHaveBeenCalledTimes(1);
+        });
+        // From here on storage already holds the selection being confirmed.
+        mockGetSelectedAccount.mockImplementation(
+          async () => store.get(selectedAccountsAtom())[0],
+        );
+        const secondPress = result.current.confirmAccountSelect(target);
+        await waitFor(() => {
+          expect(mockRecordSelectedAccountIntent).toHaveBeenCalledTimes(2);
+        });
+        firstSaveGate.resolve(undefined);
+        await expect(secondPress).resolves.toBe(true);
+        await expect(firstPress).resolves.toBe(false);
+      });
+
+      // The second press did not write again.
+      expect(mockSaveSelectedAccount).toHaveBeenCalledTimes(1);
+      expect(loggerCallPaths).not.toContain(
+        'accountSelector.failure.accountSelectFailed',
+      );
+    });
+
+    it('resolves the first press false when the second press confirms although its save was skipped', async () => {
+      // A confirm does not look at what its save reported, so a newer press
+      // can confirm on a skipped save. Its caller then closes the selector:
+      // an error from the first press would contradict that.
+      const { firstSaveGate } = mockBackgroundIntentGuard();
+
+      const { store, Wrapper } = createWrapper();
+      store.set(accountSelectorContextDataAtom(), {
+        sceneName: EAccountSelectorSceneName.home,
+      });
+      seedSelection(store, 'evm--1');
+      const { result } = renderHook(() => useAccountSelectorActions().current, {
+        wrapper: Wrapper,
+      });
+      const press = (indexedAccountId: string) =>
+        result.current.confirmAccountSelect({
+          indexedAccount: {
+            id: indexedAccountId,
+            walletId: 'hd-1',
+          } as IIndexedAccount,
+          othersWalletAccount: undefined,
+          num: 0,
+        });
+
+      await act(async () => {
+        const firstPress = press('hd-1--5');
+        await waitFor(() => {
+          expect(mockSaveSelectedAccount).toHaveBeenCalledTimes(1);
+        });
+        // The second save finds storage not ready and returns without writing.
+        store.set(accountSelectorStorageReadyAtom(), false);
+        const secondPress = press('hd-1--6');
+        await waitFor(() => {
+          expect(mockRecordSelectedAccountIntent).toHaveBeenCalledTimes(2);
+        });
+        firstSaveGate.resolve(undefined);
+        await expect(secondPress).resolves.toBe(true);
+        await expect(firstPress).resolves.toBe(false);
+      });
+
+      expect(mockSaveSelectedAccount).toHaveBeenCalledTimes(1);
+    });
+
+    it('resolves the first press false when the second write landed before a third press made its side effects stale', async () => {
+      // The second press voids the first save and writes its own record.
+      // While it saves the global derive type, a third press moves the
+      // selection on, so the second save ends as stale, and the third write
+      // then fails. The second record is in storage all the same: only the
+      // third press has a failure to report.
+      const firstSaveGate = createDeferred<void>();
+      const secondDeriveGate = createDeferred<void>();
+      let epoch = 0;
+      let saveCalls = 0;
+      mockRecordSelectedAccountIntent.mockImplementation(async () => {
+        epoch += 1;
+        return epoch;
+      });
+      mockGetSelectedAccount.mockResolvedValue(undefined);
+      mockSaveSelectedAccount.mockImplementation(async (params) => {
+        saveCalls += 1;
+        if (saveCalls === 1) {
+          await firstSaveGate.promise;
+        }
+        if (params.selectionIntentEpoch !== epoch) {
+          return { persisted: false, staleSelectionIntent: true };
+        }
+        if (params.selectedAccount.indexedAccountId === 'hd-1--7') {
+          return Promise.reject(new Error('storage unavailable'));
+        }
+        return { persisted: true };
+      });
+      mockSaveGlobalDeriveType.mockImplementationOnce(async () => {
+        await secondDeriveGate.promise;
+      });
+
+      const { store, Wrapper } = createWrapper();
+      store.set(accountSelectorContextDataAtom(), {
+        sceneName: EAccountSelectorSceneName.home,
+      });
+      seedSelection(store, 'evm--1');
+      const { result } = renderHook(() => useAccountSelectorActions().current, {
+        wrapper: Wrapper,
+      });
+      const press = (indexedAccountId: string) =>
+        result.current
+          .confirmAccountSelect({
+            indexedAccount: {
+              id: indexedAccountId,
+              walletId: 'hd-1',
+            } as IIndexedAccount,
+            othersWalletAccount: undefined,
+            num: 0,
+          })
+          .then(
+            (confirmed) => ({ confirmed }),
+            (error: Error) => ({ error }),
+          );
+
+      await act(async () => {
+        const firstPress = press('hd-1--5');
+        await waitFor(() => {
+          expect(mockSaveSelectedAccount).toHaveBeenCalledTimes(1);
+        });
+        const secondPress = press('hd-1--6');
+        await waitFor(() => {
+          expect(mockRecordSelectedAccountIntent).toHaveBeenCalledTimes(2);
+        });
+        // The first save is refused; the second writes and stops at the
+        // global derive type.
+        firstSaveGate.resolve(undefined);
+        await waitFor(() => {
+          expect(mockSaveGlobalDeriveType).toHaveBeenCalledTimes(1);
+        });
+        const thirdPress = press('hd-1--7');
+        await waitFor(() => {
+          expect(store.get(selectedAccountsAtom())[0]).toMatchObject({
+            indexedAccountId: 'hd-1--7',
+          });
+        });
+        secondDeriveGate.resolve(undefined);
+        await expect(secondPress).resolves.toEqual({ confirmed: false });
+        await expect(thirdPress).resolves.toEqual({
+          error: expect.objectContaining({ message: 'storage unavailable' }),
+        });
+        await expect(firstPress).resolves.toEqual({ confirmed: false });
+      });
+
+      expect(mockSaveSelectedAccount).toHaveBeenCalledWith(
+        expect.objectContaining({
+          selectedAccount: expect.objectContaining({
+            indexedAccountId: 'hd-1--6',
+          }),
+          selectionIntentEpoch: 2,
+        }),
+      );
+    });
+
+    it('still rejects the first press when the second save is skipped as stale and the third save fails', async () => {
+      // The second press voids the first save. Its own save is queued behind
+      // it and, by the time it runs, a third press has moved the selection
+      // on, so it returns without writing. The third save then fails. A save
+      // that resolved is not a save that wrote: nothing is in storage, and
+      // the first press must still report that.
+      const firstSaveGate = createDeferred<void>();
+      let epoch = 0;
+      let saveCalls = 0;
+      mockRecordSelectedAccountIntent.mockImplementation(async () => {
+        epoch += 1;
+        return epoch;
+      });
+      mockGetSelectedAccount.mockResolvedValue(undefined);
+      mockSaveSelectedAccount.mockImplementation(async (params) => {
+        saveCalls += 1;
+        if (saveCalls === 1) {
+          await firstSaveGate.promise;
+        }
+        if (params.selectionIntentEpoch !== epoch) {
+          return { persisted: false, staleSelectionIntent: true };
+        }
+        return Promise.reject(new Error('storage unavailable'));
+      });
+
+      const { store, Wrapper } = createWrapper();
+      store.set(accountSelectorContextDataAtom(), {
+        sceneName: EAccountSelectorSceneName.home,
+      });
+      seedSelection(store, 'evm--1');
+      const { result } = renderHook(() => useAccountSelectorActions().current, {
+        wrapper: Wrapper,
+      });
+      const press = (indexedAccountId: string) =>
+        result.current
+          .confirmAccountSelect({
+            indexedAccount: {
+              id: indexedAccountId,
+              walletId: 'hd-1',
+            } as IIndexedAccount,
+            othersWalletAccount: undefined,
+            num: 0,
+          })
+          .then(
+            (confirmed) => ({ confirmed }),
+            (error: Error) => ({ error }),
+          );
+
+      await act(async () => {
+        const firstPress = press('hd-1--5');
+        await waitFor(() => {
+          expect(mockSaveSelectedAccount).toHaveBeenCalledTimes(1);
+        });
+        const secondPress = press('hd-1--6');
+        await waitFor(() => {
+          expect(mockRecordSelectedAccountIntent).toHaveBeenCalledTimes(2);
+        });
+        // Let the second press queue its save behind the first one.
+        await new Promise((resolve) => {
+          setTimeout(resolve, 20);
+        });
+        const thirdPress = press('hd-1--7');
+        await waitFor(() => {
+          expect(store.get(selectedAccountsAtom())[0]).toMatchObject({
+            indexedAccountId: 'hd-1--7',
+          });
+        });
+        firstSaveGate.resolve(undefined);
+        await expect(secondPress).resolves.toEqual({ confirmed: false });
+        await expect(thirdPress).resolves.toEqual({
+          error: expect.objectContaining({ message: 'storage unavailable' }),
+        });
+        await expect(firstPress).resolves.toEqual({
+          error: expect.objectContaining({
+            message: expect.stringMatching(/selection intent is stale/i),
+          }),
+        });
+      });
+
+      // The second press never reached the write.
+      expect(mockSaveSelectedAccount).not.toHaveBeenCalledWith(
+        expect.objectContaining({
+          selectedAccount: expect.objectContaining({
+            indexedAccountId: 'hd-1--6',
+          }),
+        }),
+      );
+    });
+
+    it('resolves the first press false when the second press saves but is superseded by a third that fails validation', async () => {
+      // The second press voids the first save and then saves its own. A third
+      // press fails its wallet lookup while that write is in flight, so the
+      // second resolves false after saving. The selection is in storage: the
+      // first press must not report a save error for it.
+      const firstSaveGate = createDeferred<void>();
+      const secondSaveGate = createDeferred<void>();
+      let epoch = 0;
+      let saveCalls = 0;
+      mockRecordSelectedAccountIntent.mockImplementation(async () => {
+        epoch += 1;
+        return epoch;
+      });
+      mockGetSelectedAccount.mockResolvedValue(undefined);
+      mockSaveSelectedAccount.mockImplementation(async (params) => {
+        saveCalls += 1;
+        await (saveCalls === 1 ? firstSaveGate : secondSaveGate).promise;
+        if (params.selectionIntentEpoch !== epoch) {
+          return { persisted: false, staleSelectionIntent: true };
+        }
+        return { persisted: true };
+      });
+
+      const { store, Wrapper } = createWrapper();
+      store.set(accountSelectorContextDataAtom(), {
+        sceneName: EAccountSelectorSceneName.home,
+      });
+      seedSelection(store, 'evm--1');
+      const { result } = renderHook(() => useAccountSelectorActions().current, {
+        wrapper: Wrapper,
+      });
+      const press = (indexedAccountId: string) =>
+        result.current.confirmAccountSelect({
+          indexedAccount: {
+            id: indexedAccountId,
+            walletId: 'hd-1',
+          } as IIndexedAccount,
+          othersWalletAccount: undefined,
+          num: 0,
+        });
+
+      await act(async () => {
+        const firstPressOutcome = press('hd-1--5').then(
+          (confirmed) => ({ confirmed }),
+          (error: Error) => ({ error }),
+        );
+        await waitFor(() => {
+          expect(mockSaveSelectedAccount).toHaveBeenCalledTimes(1);
+        });
+        const secondPress = press('hd-1--5');
+        await waitFor(() => {
+          expect(mockRecordSelectedAccountIntent).toHaveBeenCalledTimes(2);
+        });
+        // The first save is refused, the first press starts waiting, and the
+        // second press reaches its own write.
+        firstSaveGate.resolve(undefined);
+        await waitFor(() => {
+          expect(mockSaveSelectedAccount).toHaveBeenCalledTimes(2);
+        });
+        mockGetWalletSafe.mockRejectedValueOnce(new Error('wallet lookup'));
+        await expect(press('hd-1--7')).resolves.toBe(false);
+        secondSaveGate.resolve(undefined);
+        await expect(secondPress).resolves.toBe(false);
+        await expect(firstPressOutcome).resolves.toEqual({ confirmed: false });
+      });
+
+      expect(mockSaveSelectedAccount).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          selectedAccount: expect.objectContaining({
+            indexedAccountId: 'hd-1--5',
+          }),
+          selectionIntentEpoch: 2,
+        }),
+      );
+      expect(loggerCallPaths).not.toContain(
+        'accountSelector.failure.accountSelectFailed',
+      );
+    });
+
+    it('saves an explicit confirm on its own when the automated save it joined is voided by its intent', async () => {
+      // An automated save carries no intent epoch, so the background stamps
+      // the write with a fresh one when it arrives. Pressing the selected row
+      // while that write is pending records a newer intent, which voids it.
+      const automatedSaveGate = createDeferred<void>();
+      let epoch = 0;
+      let saveCalls = 0;
+      mockRecordSelectedAccountIntent.mockImplementation(async () => {
+        epoch += 1;
+        return epoch;
+      });
+      mockGetSelectedAccount.mockResolvedValue(undefined);
+      mockSaveSelectedAccount.mockImplementation(async (params) => {
+        saveCalls += 1;
+        let writeEpoch = params.selectionIntentEpoch;
+        if (writeEpoch === undefined) {
+          epoch += 1;
+          writeEpoch = epoch;
+        }
+        if (saveCalls === 1) {
+          await automatedSaveGate.promise;
+        }
+        if (writeEpoch !== epoch) {
+          return { persisted: false, staleSelectionIntent: true };
+        }
+        return { persisted: true };
+      });
+
+      const { store, Wrapper } = createWrapper();
+      store.set(accountSelectorContextDataAtom(), {
+        sceneName: EAccountSelectorSceneName.home,
+      });
+      seedSelection(store, 'evm--1');
+      store.set(accountSelectorUpdateMetaAtom(), {
+        0: { eventEmitDisabled: false, updatedAt: 1000 },
+      });
+      const selectedAccount = store.get(
+        selectedAccountsAtom(),
+      )[0] as ISelectedAccount;
+      const { result } = renderHook(() => useAccountSelectorActions().current, {
+        wrapper: Wrapper,
+      });
+      let automatedSave: Promise<unknown> | undefined;
+      let press: Promise<boolean> | undefined;
+
+      await act(async () => {
+        automatedSave = result.current.saveToStorage({
+          num: 0,
+          sceneName: EAccountSelectorSceneName.home,
+          selectedAccount,
+          selectedAccountUpdatedAt: 1000,
+          trigger: 'selection-effect',
+        });
+        await waitFor(() => {
+          expect(mockSaveSelectedAccount).toHaveBeenCalledTimes(1);
+        });
+        press = result.current.confirmAccountSelect({
+          indexedAccount: {
+            id: 'hd-1--0',
+            walletId: 'hd-1',
+          } as IIndexedAccount,
+          othersWalletAccount: undefined,
+          num: 0,
+        });
+        await waitFor(() => {
+          expect(mockRecordSelectedAccountIntent).toHaveBeenCalledTimes(1);
+        });
+        // Let the press reach saveToStorage and join the pending automated
+        // save before the background settles it.
+        await new Promise((resolve) => {
+          setTimeout(resolve, 20);
+        });
+        expect(mockSaveSelectedAccount).toHaveBeenCalledTimes(1);
+        automatedSaveGate.resolve(undefined);
+        await expect(automatedSave).rejects.toThrow(/selection intent/i);
+        await expect(press).resolves.toBe(true);
+      });
+
+      expect(mockSaveSelectedAccount).toHaveBeenCalledTimes(2);
+      expect(mockSaveSelectedAccount).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          selectedAccount: expect.objectContaining({
+            indexedAccountId: 'hd-1--0',
+          }),
+          selectionIntentEpoch: 2,
+        }),
+      );
+      expect(loggerCallPaths).not.toContain(
+        'accountSelector.failure.accountSelectFailed',
+      );
     });
 
     it('drops a stale fallback result when a newer selection completes first', async () => {
@@ -5650,6 +6586,74 @@ describe('useAccountSelectorActions', () => {
     });
 
     expect(mockSaveSelectedAccount).toHaveBeenCalledTimes(1);
+    expect(mockSaveSelectedAccountIfWriteIntentCurrent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expectedWriteIntentEpoch: 7,
+        sceneName: EAccountSelectorSceneName.home,
+        num: 0,
+      }),
+    );
+  });
+
+  it('captures the Home write epoch before waiting on a joined automated Swap save', async () => {
+    // An explicit Swap save that joins an automated one retries on its own
+    // when the automated write is voided. The Home epoch that authorizes the
+    // Swap to Home sync must still be the one from the moment the explicit
+    // save was requested, or a Home choice made during the wait would be
+    // overwritten by the older Swap account.
+    const selectedAccount = createHdSelectedAccount('hd-1--0');
+    const homeSelectedAccount = createHdSelectedAccount('hd-1--1');
+    const automatedSaveGate = createDeferred<void>();
+    let homeWriteIntentEpoch = 7;
+    mockShouldSyncWithHomeSource.mockResolvedValue(true);
+    mockGetSelectedAccountWriteIntentEpoch.mockImplementation(
+      async () => homeWriteIntentEpoch,
+    );
+    mockGetSelectedAccount.mockImplementation(async ({ sceneName }) =>
+      sceneName === EAccountSelectorSceneName.home
+        ? homeSelectedAccount
+        : undefined,
+    );
+    mockSaveSelectedAccount.mockImplementationOnce(async () => {
+      await automatedSaveGate.promise;
+      return { persisted: false, staleSelectionIntent: true };
+    });
+
+    const { store, Wrapper } = createWrapper(EAccountSelectorSceneName.swap);
+    store.set(selectedAccountsAtom(), { 0: selectedAccount });
+    const { result } = renderHook(() => useAccountSelectorActions().current, {
+      wrapper: Wrapper,
+    });
+
+    const automatedSave = result.current.saveToStorage({
+      selectedAccount,
+      sceneName: EAccountSelectorSceneName.swap,
+      num: 0,
+      selectedAccountUpdatedAt: 2000,
+      trigger: 'selection-effect',
+    });
+    await waitFor(() => {
+      expect(mockSaveSelectedAccount).toHaveBeenCalledTimes(1);
+    });
+    const explicitSave = result.current.saveToStorage({
+      selectedAccount,
+      sceneName: EAccountSelectorSceneName.swap,
+      num: 0,
+      selectedAccountUpdatedAt: 2000,
+      selectionIntentEpoch: 3,
+      trigger: 'confirm-explicit',
+    });
+    await Promise.resolve();
+    // A Home choice lands while the explicit save waits on the automated one.
+    homeWriteIntentEpoch = 8;
+    automatedSaveGate.resolve(undefined);
+    await expect(automatedSave).rejects.toThrow(/selection intent/i);
+    await explicitSave;
+
+    expect(mockSaveSelectedAccount).toHaveBeenCalledTimes(2);
+    expect(mockSaveSelectedAccountIfWriteIntentCurrent).toHaveBeenCalledTimes(
+      1,
+    );
     expect(mockSaveSelectedAccountIfWriteIntentCurrent).toHaveBeenCalledWith(
       expect.objectContaining({
         expectedWriteIntentEpoch: 7,

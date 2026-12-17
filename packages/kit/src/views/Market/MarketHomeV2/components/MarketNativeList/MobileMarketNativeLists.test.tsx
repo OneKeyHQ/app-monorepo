@@ -167,6 +167,7 @@ const mockTheme = Object.fromEntries(
     'borderSubdued',
     'iconActive',
     'textSuccess',
+    'iconSuccess',
     'textCritical',
     'bgCritical',
     'bgInverse',
