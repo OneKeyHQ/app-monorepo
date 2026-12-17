@@ -2,6 +2,7 @@ import { Mutex } from 'async-mutex';
 
 import { backgroundMethod } from '@onekeyhq/shared/src/background/backgroundDecorators';
 import { isSwapTwapOrderEnded } from '@onekeyhq/shared/src/utils/swapTwapUtils';
+import { ESwapTwapOrderStatus } from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
 
 import { createTableStore } from '../tableStore/createTableStore';
@@ -46,6 +47,14 @@ function toOrderRow(order: ISwapTwapLocalOrder): ISwapTwapOrderRow {
   };
 }
 
+// Older snapshots stored SDK parent statuses. Keep the wire validator strict.
+const legacyParentStatuses = new Map<string, ESwapTwapOrderStatus>([
+  ['open', ESwapTwapOrderStatus.OPEN],
+  ['filled', ESwapTwapOrderStatus.FILLED],
+  ['partially_filled', ESwapTwapOrderStatus.PARTIALLY_FILLED],
+  ['cancelled', ESwapTwapOrderStatus.CANCELLED],
+]);
+
 function fromOrderRow(row: ISwapTwapOrderRow): ISwapTwapLocalOrder | undefined {
   try {
     const parsed = JSON.parse(row.payloadJson) as Partial<ISwapTwapLocalOrder>;
@@ -57,6 +66,10 @@ function fromOrderRow(row: ISwapTwapOrderRow): ISwapTwapLocalOrder | undefined {
       typeof parsed.userAddress !== 'string'
     ) {
       return undefined;
+    }
+    if (parsed.lastState) {
+      const status = legacyParentStatuses.get(parsed.lastState.status);
+      if (status) parsed.lastState.status = status;
     }
     return parsed as ISwapTwapLocalOrder;
   } catch {

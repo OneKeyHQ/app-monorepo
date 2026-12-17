@@ -2,12 +2,10 @@ import {
   Suspense,
   lazy,
   useEffect,
-  useRef,
   useState,
   useSyncExternalStore,
 } from 'react';
 
-import { useIsSplitDetailActive } from '@onekeyhq/components';
 import { useAppIsLockedAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock';
 import { toPlainErrorObject } from '@onekeyhq/shared/src/errors/utils/errorUtils';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -37,19 +35,13 @@ type IRestoreStage = 'loadChartPage' | 'openChartPage';
  * closed by then. A failure leaves the app where it is: the page's button
  * opens the window again, and the next return loads and opens the page anew.
  */
-async function restorePerpsChartPage({
-  coin,
-  getIsSplitDetailActive,
-}: {
-  coin: string;
-  getIsSplitDetailActive: () => boolean;
-}) {
+async function restorePerpsChartPage(coin: string) {
   let stage: IRestoreStage = 'loadChartPage';
   try {
     const { openPerpsChartPage } =
       await import('../../../views/Perp/utils/openPerpsChartPage');
     stage = 'openChartPage';
-    await openPerpsChartPage({ coin, getIsSplitDetailActive });
+    await openPerpsChartPage(coin);
   } catch (error) {
     // The kind of error only: its text can quote what it failed on.
     const { name, className, code } = toPlainErrorObject(error);
@@ -117,11 +109,6 @@ export function PerpsFloatingChartContainer() {
     floatingChart.subscribe,
     floatingChart.getState,
   );
-  // Whether the chart shows beside the trade page, which it does not when the
-  // user turned the split view off.
-  const isSplitDetailActive = useIsSplitDetailActive();
-  const isSplitDetailActiveRef = useRef(isSplitDetailActive);
-  isSplitDetailActiveRef.current = isSplitDetailActive;
   // The app's own chart shows the account's positions, orders and fills,
   // which the lock screen hides, and it is outside the page the lock covers:
   // its window closes as the app locks.
@@ -136,10 +123,7 @@ export function PerpsFloatingChartContainer() {
   useEffect(
     () =>
       floatingChart.onRestore((restoredCoin) => {
-        void restorePerpsChartPage({
-          coin: restoredCoin,
-          getIsSplitDetailActive: () => isSplitDetailActiveRef.current,
-        });
+        void restorePerpsChartPage(restoredCoin);
       }),
     [],
   );

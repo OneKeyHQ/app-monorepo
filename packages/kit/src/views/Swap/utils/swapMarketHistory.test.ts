@@ -19,6 +19,7 @@ import {
   isSwapLimitHistoryTypeSupported,
   isSwapLimitOpenOrder,
   isSwapMarketHistoryItem,
+  mixSwapHistoryWithLimitOrders,
   resolveSwapIncomingFunds,
   selectSwapIncomingOrders,
 } from './swapMarketHistory';
@@ -232,6 +233,25 @@ describe('swapMarketHistory', () => {
         createLimitOrder(ESwapLimitOrderStatus.CANCELLED),
       ]),
     ).toBe(2);
+  });
+
+  it('mixes finished limit orders among the trades by date', () => {
+    const trade = (created: number) =>
+      createHistoryItem({ protocol: EProtocolOfExchange.SWAP, created });
+    const order = (createdAt: number, status: ESwapLimitOrderStatus) =>
+      ({ orderId: `${createdAt}`, createdAt, status }) as IFetchLimitOrderRes;
+    const trades = [trade(40), trade(20)];
+    const filled = order(30, ESwapLimitOrderStatus.FULFILLED);
+    const cancelled = order(10, ESwapLimitOrderStatus.CANCELLED);
+
+    expect(
+      mixSwapHistoryWithLimitOrders(trades, [
+        cancelled,
+        order(50, ESwapLimitOrderStatus.OPEN),
+        filled,
+        order(60, ESwapLimitOrderStatus.PRESIGNATURE_PENDING),
+      ]),
+    ).toEqual([trades[0], filled, trades[1], cancelled]);
   });
 
   it('builds recent token pairs from stock histories only', () => {

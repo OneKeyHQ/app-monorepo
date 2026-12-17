@@ -4,10 +4,7 @@ import { useCallback, useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useThrottledCallback } from 'use-debounce';
 
-import {
-  isNativeTablet,
-  useSafeAreaInsets,
-} from '@onekeyhq/components/src/hooks';
+import { useSafeAreaInsets } from '@onekeyhq/components/src/hooks';
 import { Stack } from '@onekeyhq/components/src/primitives';
 import type { IKeyOfIcons } from '@onekeyhq/components/src/primitives';
 import {
@@ -61,7 +58,6 @@ export default function MobileBottomTabBar({
 }) {
   const { routes } = state;
   const { bottom } = useSafeAreaInsets();
-  const isTablet = isNativeTablet();
   const onTabPress = useCallback(
     (
       route: RouteProp<Record<string, object | undefined>, string>,
@@ -73,11 +69,6 @@ export default function MobileBottomTabBar({
         target: route.key,
         canPreventDefault: true,
       });
-      if (isTablet) {
-        appEventBus.emit(EAppEventBusNames.SwitchTabBar, {
-          route: route.name as ETabRoutes,
-        });
-      }
       if (route.name === 'Swap') {
         defaultLogger.swap.enterSwap.enterSwap({
           enterFrom: ESwapSource.TAB,
@@ -106,7 +97,7 @@ export default function MobileBottomTabBar({
         defaultLogger.app.page.tabBarClick(trackId);
       }
     },
-    [isTablet, navigation],
+    [navigation],
   );
   const onDebouncedTabPress = useThrottledCallback(onTabPress, 250);
   const handleRoutePress = platformEnv.isNativeAndroid

@@ -40,6 +40,12 @@ jest.mock('@onekeyhq/components', () => {
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
   useSwapTypeSwitchAtom: () => ['swap'],
 }));
+jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
+  useRouteIsFocused: () => true,
+}));
+jest.mock('../../hooks/useSwapLimitOrdersVisibilityRefresh', () => ({
+  useSwapLimitOrdersVisibilityRefresh: () => undefined,
+}));
 jest.mock('./SwapHistoryTradeAgainContext', () => ({
   useSwapHistoryScrollToTop: jest.fn(),
 }));

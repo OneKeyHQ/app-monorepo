@@ -2,7 +2,6 @@ import { useCallback, useMemo, useRef } from 'react';
 
 import { useIsFocused } from '@react-navigation/native';
 import { useIntl } from 'react-intl';
-import { useWindowDimensions } from 'react-native';
 
 import {
   Divider,
@@ -12,6 +11,7 @@ import {
   IconButton,
   InteractiveIcon,
   NavBackButton,
+  NavCloseButton,
   Page,
   SizableText,
   Skeleton,
@@ -23,6 +23,8 @@ import {
   useMedia,
   useSafeAreaInsets,
   useShare,
+  useTabContainerWidth,
+  useTabSceneWindow,
 } from '@onekeyhq/components';
 import { AccountSelectorTriggerHome } from '@onekeyhq/kit/src/components/AccountSelector';
 import { TabPageHeader } from '@onekeyhq/kit/src/components/TabPageHeader';
@@ -30,7 +32,6 @@ import { FOLDABLE_IPHONE_TITLE_ITEM_WIDTH } from '@onekeyhq/kit/src/components/T
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useNetworkLogoUri } from '@onekeyhq/kit/src/hooks/useNetworkLogoUri';
-import { useTabContainerWidth } from '@onekeyhq/kit/src/hooks/useTabContainerWidth';
 import { formatMarketStockListingLines } from '@onekeyhq/kit/src/utils/marketStockListingLines';
 import { getCopyableMarketTokenAddress } from '@onekeyhq/kit/src/views/Market/utils/marketContractAddress';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -54,6 +55,8 @@ import {
 } from '../../../components/MarketStarV2';
 import { TokenTagsPopover } from '../../../components/TokenTagsPopover';
 import { getTokenAgeLabel } from '../../../MarketHomeV2/components/MarketTokenList/hooks/useMarketTokenColumns/tokenAgeLabel';
+import { marketDetailFullscreenStore } from '../../../MarketTabLayout/marketTabLayoutState';
+import { useMarketTwoColumn } from '../../../MarketTabLayout/MarketTwoColumnContext';
 import {
   buildMarketFullUrlV2,
   buildMarketStockFullUrlV2,
@@ -105,12 +108,10 @@ export function MarketDetailHeader({
   const media = useMedia();
   const intl = useIntl();
   const isFocused = useIsFocused();
-  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight } = useTabSceneWindow();
   // The navigation bar spans the page, not the window: an iPad modal or a
-  // split-view pane is narrower than the window.
+  // column is narrower than the window.
   const containerWidth = useTabContainerWidth();
-  const headerBarWidth =
-    typeof containerWidth === 'number' ? containerWidth : windowWidth;
   const {
     top: safeAreaTop,
     left: safeAreaLeft,
@@ -121,6 +122,26 @@ export function MarketDetailHeader({
   const { stockId: listingStockId, assetId: listingAssetId } = listingIdentity;
   const { handleBackPress } = useMarketDetailBackNavigation();
   const navigation = useAppNavigation();
+  const { isListShown, detailMotion } = useMarketTwoColumn();
+  // A detail beside the market list can take the whole width. It is closed
+  // there rather than gone back from.
+  const canFullscreen = Boolean(detailMotion);
+  const isDetailFullscreen = marketDetailFullscreenStore.useIsFullscreen();
+  const LeaveButton = canFullscreen ? NavCloseButton : NavBackButton;
+  const leaveLabel = intl.formatMessage({
+    id: canFullscreen ? ETranslations.global_close : ETranslations.global_back,
+  });
+  // The width of the column beside the market list.
+  const columnWidth = isListShown ? detailMotion?.besideListWidth : undefined;
+  const headerBarWidth =
+    columnWidth ??
+    (typeof containerWidth === 'number' ? containerWidth : windowWidth);
+  const fullscreenIcon = isDetailFullscreen
+    ? 'CornersCollapseCustom'
+    : 'CornersExpandCustom';
+  const fullscreenLabel = intl.formatMessage({
+    id: ETranslations.menu_toggle_full_screen,
+  });
   const {
     tokenDetail,
     tokenDetailPreview,
@@ -290,6 +311,8 @@ export function MarketDetailHeader({
   // Custom bar items resist native compression, so constrain long identities
   // before UIKit lays out the left and right item groups.
   const isTitleInLeftItem = isFoldableIPhone();
+  let nativeHeaderButtonsWidth = showFavoriteButton ? 100 : 44;
+  if (canFullscreen) nativeHeaderButtonsWidth = showFavoriteButton ? 112 : 72;
   const nativeHeaderTitleMaxWidth = isTitleInLeftItem
     ? FOLDABLE_IPHONE_TITLE_ITEM_WIDTH
     : Math.max(
@@ -299,8 +322,9 @@ export function MarketDetailHeader({
           (inPageHeaderGeometry?.right ?? safeAreaRight) -
           40 -
           44 -
-          (showFavoriteButton ? 100 : 44) -
-          32,
+          nativeHeaderButtonsWidth -
+          // A column has no room to spare beyond the bar's own spacing.
+          (columnWidth ? 12 : 32),
       );
 
   const renderNativeHeaderTitle = useCallback(
@@ -497,50 +521,69 @@ export function MarketDetailHeader({
     void onStarPress();
   }, [onStarPress]);
 
-  const buildNativeHeaderRightItems = useCallback(
-    () => [
-      ...(showFavoriteButton
-        ? [
-            glassBarItem(
-              <HeaderIconButton
-                icon={starChecked ? 'StarSolid' : 'StarOutline'}
-                iconProps={starChecked ? { color: '$iconActive' } : undefined}
-                onPress={handleStarNative}
-              />,
-            ),
-          ]
-        : []),
-      glassBarItem(
-        <HeaderIconButton
-          icon="ShareOutline"
-          onPress={handleShareNative}
-          disabled={!canShare}
-        />,
-      ),
-    ],
-    [
-      showFavoriteButton,
-      starChecked,
-      handleStarNative,
-      handleShareNative,
-      canShare,
-    ],
-  );
+  const buildNativeHeaderRightItems = useCallback(() => {
+    const favoriteButton = showFavoriteButton ? (
+      <HeaderIconButton
+        icon={starChecked ? 'StarSolid' : 'StarOutline'}
+        iconProps={starChecked ? { color: '$iconActive' } : undefined}
+        onPress={handleStarNative}
+      />
+    ) : null;
+    const shareButton = (
+      <HeaderIconButton
+        icon="ShareOutline"
+        onPress={handleShareNative}
+        disabled={!canShare}
+      />
+    );
+    if (canFullscreen) {
+      // Side by side in one item: the bar's gaps between separate items would
+      // leave the name of a half-width page hardly any room.
+      return [
+        glassBarItem(
+          <XStack alignItems="center">
+            <HeaderIconButton
+              testID="market-detail-pane-fullscreen"
+              icon={fullscreenIcon}
+              accessibilityLabel={fullscreenLabel}
+              onPress={marketDetailFullscreenStore.toggleFullscreen}
+            />
+            {favoriteButton}
+            {shareButton}
+          </XStack>,
+        ),
+      ];
+    }
+    return [
+      ...(favoriteButton ? [glassBarItem(favoriteButton)] : []),
+      glassBarItem(shareButton),
+    ];
+  }, [
+    canFullscreen,
+    fullscreenIcon,
+    fullscreenLabel,
+    showFavoriteButton,
+    starChecked,
+    handleStarNative,
+    handleShareNative,
+    canShare,
+  ]);
 
   // Drive the back button through useMarketDetailBackNavigation so the
   // detail-specific routing (Search → Discovery, single-route stacks
-  // resetting to Market home, split-view pop, SwapPro return) keeps
-  // working under iOS 26's native bar. Keep this as a native bar item so
-  // UIKit does not expose a React custom-view frame during pop transitions.
+  // resetting to Market home, SwapPro return) keeps working under iOS 26's
+  // native bar. Keep this as a native bar item so UIKit does not expose a
+  // React custom-view frame during pop transitions.
   const buildNativeHeaderLeftItems = useCallback(
     (): NativeStackHeaderItem[] => [
       {
         type: 'button',
-        label: intl.formatMessage({ id: ETranslations.global_back }),
-        accessibilityLabel: intl.formatMessage({
-          id: ETranslations.global_back,
-        }),
-        icon: { type: 'sfSymbol', name: 'chevron.backward' },
+        label: leaveLabel,
+        accessibilityLabel: leaveLabel,
+        icon: {
+          type: 'sfSymbol',
+          name: canFullscreen ? 'xmark' : 'chevron.backward',
+        },
         identifier: 'market-detail-back',
         onPress: handleBackPress,
       },
@@ -554,7 +597,13 @@ export function MarketDetailHeader({
           ]
         : []),
     ],
-    [handleBackPress, intl, isTitleInLeftItem, renderNativeHeaderTitle],
+    [
+      canFullscreen,
+      handleBackPress,
+      isTitleInLeftItem,
+      leaveLabel,
+      renderNativeHeaderTitle,
+    ],
   );
 
   if (inPageHeaderGeometry) {
@@ -575,9 +624,7 @@ export function MarketDetailHeader({
               onPress={handleBackPress}
               borderWidth={0}
               hitSlop={4}
-              accessibilityLabel={intl.formatMessage({
-                id: ETranslations.global_back,
-              })}
+              accessibilityLabel={leaveLabel}
             />
           </GlassButtonCapsule>
           <XStack flex={1} minWidth={0}>
@@ -643,7 +690,10 @@ export function MarketDetailHeader({
         <TabPageHeaderContainer
           hideNavigationHeader={!showDappHeaderAboveDetail}
         >
-          <NavBackButton onPress={handleBackPress} />
+          <LeaveButton
+            onPress={handleBackPress}
+            accessibilityLabel={leaveLabel}
+          />
           {platformEnv.isNativeIOS ? null : <XStack w="$3" flexShrink={0} />}
 
           {platformEnv.isNative || isCompactDetailLayout ? (
@@ -733,6 +783,16 @@ export function MarketDetailHeader({
           listingIdentity.stockId ||
           pendingMarketAsset ? (
             <XStack gap={isCompactDetailLayout ? '$6' : '$3'} ai="center">
+              {canFullscreen ? (
+                <IconButton
+                  testID="market-detail-pane-fullscreen"
+                  icon={fullscreenIcon}
+                  variant="tertiary"
+                  size="large"
+                  accessibilityLabel={fullscreenLabel}
+                  onPress={marketDetailFullscreenStore.toggleFullscreen}
+                />
+              ) : null}
               {showFavoriteButton ? (
                 <MarketStarV2
                   {...listingIdentity}

@@ -17,13 +17,20 @@ const mockMarkReviewed = jest
   .mockResolvedValue(undefined);
 const mockFetchAccountApprovals = jest.fn<Promise<object>, unknown[]>();
 let mockIsNative = true;
+let mockIsDesktop = false;
+let mockApprovals: object[] = [];
 let mockDelegations: { riskReason?: string }[] = [];
 let mockSetDelegations: Dispatch<SetStateAction<typeof mockDelegations>>;
 let mockGtLg = false;
 let mockInitialized = false;
 let mockSetInitialized: Dispatch<SetStateAction<boolean>> | undefined;
 let mockNativeLayout: ((event: LayoutChangeEvent) => void) | undefined;
-const mockApprovalProps: Array<{ tableLayout?: boolean }> = [];
+const mockApprovalProps: Array<{
+  tableLayout?: boolean;
+  listViewStyleProps: {
+    contentContainerStyle: { justifyContent?: string; flexGrow?: number };
+  };
+}> = [];
 const mockRun = () => {};
 const mockActions = {
   current: {
@@ -116,6 +123,9 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   default: {
     get isNative() {
       return mockIsNative;
+    },
+    get isDesktop() {
+      return mockIsDesktop;
     },
   },
 }));
@@ -244,7 +254,7 @@ jest.mock('../../../states/jotai/contexts/approvalList', () => {
     useApprovalListContextData: () => ({ store: useStore() }),
     useApprovalListActions: () => mockActions,
     useApprovalListAtom: () => [
-      { approvals: [], delegations: useStore().delegations },
+      { approvals: mockApprovals, delegations: useStore().delegations },
     ],
     useTokenMapAtom: () => [{ tokenMap: {} }],
     useContractMapAtom: () => [{ contractMap: {} }],
@@ -269,12 +279,28 @@ beforeEach(() => {
   mockNetworkId = 'evm--1';
   mockHeaderShown = false;
   mockIsNative = true;
+  mockIsDesktop = false;
+  mockApprovals = [];
   mockGtLg = false;
   mockDelegations = [];
   mockInitialized = false;
   mockSetInitialized = undefined;
   mockNativeLayout = undefined;
   mockApprovalProps.length = 0;
+});
+
+it('centers only an empty desktop approval list in the available height', () => {
+  mockIsNative = false;
+  mockIsDesktop = true;
+  mockGtLg = true;
+  mockInitialized = true;
+  const style = () =>
+    mockApprovalProps.at(-1)?.listViewStyleProps.contentContainerStyle;
+  render(<ApprovalListPage />);
+  expect(style()).toMatchObject({ flexGrow: 1, justifyContent: 'center' });
+  mockApprovals = [{}];
+  act(() => mockSetDelegations([{}]));
+  expect(style()?.justifyContent).toBeUndefined();
 });
 
 it('keeps native skeleton and loaded rows on the same 768-point boundary', () => {

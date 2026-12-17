@@ -1,6 +1,6 @@
 // The animated stage of the pre-quote intro cards: an SVG drawn by a frame
 // loop, with a clock that plays the demo once or eases to a pinned moment
-// while a step or a part of it is pointed at.
+// while a feature is pointed at.
 import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 
@@ -9,6 +9,10 @@ import { SizableText, YStack, useTheme } from '@onekeyhq/components';
 const JUMP_MS = 1600;
 // How long a still of the old moment takes to fade out over the stage.
 export const DISSOLVE_MS = 300;
+
+// When the user comes to the card, its stage stays empty this long before
+// anything shows, so the eye has settled on it by then.
+export const ENTER_PAUSE_MS = 500;
 const STILL_ATTR = 'data-stage-still';
 
 export const clamp01 = (value: number) => Math.min(1, Math.max(0, value));
@@ -86,20 +90,6 @@ export const writeOpacity = (el: Element | null | undefined, value: number) => {
   }
 };
 
-export const writeAt = (
-  el: Element | null | undefined,
-  x: number,
-  y: number,
-  scale = 1,
-) =>
-  writeAttr(
-    el,
-    'transform',
-    scale === 1
-      ? `translate(${fmt(x)} ${fmt(y)})`
-      : `translate(${fmt(x)} ${fmt(y)}) scale(${fmt(scale)})`,
-  );
-
 // The SVG takes plain colors. Inside the card's frame, the stage panel takes
 // the light fill the form's fields have, and so do the marks that stand clear
 // of the drawing on it. The fill is opaque, so a still covers the stage.
@@ -124,21 +114,25 @@ export function useStageColors() {
 
 export type IStageColors = ReturnType<typeof useStageColors>;
 
-export function useStageWidth() {
+export function useStageSize() {
   const [host, setHost] = useState<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(0);
+  const [height, setHeight] = useState(0);
   useEffect(() => {
     if (!host) {
       return undefined;
     }
-    const update = () =>
-      setWidth(Math.round(host.getBoundingClientRect().width));
+    const update = () => {
+      const rect = host.getBoundingClientRect();
+      setWidth(Math.round(rect.width));
+      setHeight(Math.round(rect.height));
+    };
     update();
     const observer = new ResizeObserver(update);
     observer.observe(host);
     return () => observer.disconnect();
   }, [host]);
-  return { host, setHost, width };
+  return { host, setHost, width, height };
 }
 
 // ---------------------------------------------------------------------------
@@ -161,9 +155,17 @@ export interface IStageClock {
 }
 
 // Without the first run, the clock starts where the demo rests.
-function createClock(autoPlay: boolean, restT: number): IStageClock {
+export function createClock({
+  autoPlay,
+  startT,
+  restT,
+}: {
+  autoPlay: boolean;
+  startT: number;
+  restT: number;
+}): IStageClock {
   return {
-    t: autoPlay ? 0 : restT,
+    t: autoPlay ? startT : restT,
     last: 0,
     phase: -1,
     playing: autoPlay,
@@ -174,6 +176,10 @@ function createClock(autoPlay: boolean, restT: number): IStageClock {
 
 interface IClockInput {
   pinTarget: number | undefined;
+  // Where a run starts; below 0, it starts with a pause.
+  startT: number;
+  // Keeps a run at its start.
+  held: boolean;
   // The last moment of the run, where the demo rests.
   restT: number;
   reduced: boolean;
@@ -195,10 +201,10 @@ function easeTo(clock: IStageClock, target: number, dt: number) {
 
 // Moves the clock on by a frame. Returns whether it cut to a far moment, for
 // the stage to cover the cut.
-function stepClock(
+export function stepClock(
   clock: IStageClock,
   now: number,
-  { pinTarget, restT, reduced, replay, goals }: IClockInput,
+  { pinTarget, startT, held, restT, reduced, replay, goals }: IClockInput,
 ): boolean {
   const dt = clock.last ? Math.min(64, now - clock.last) : 16;
   clock.last = now;
@@ -213,7 +219,7 @@ function stepClock(
     if (!reduced) {
       // The run fades itself in from its start, under a still of the moment
       // it leaves.
-      clock.t = 0;
+      clock.t = startT;
       return true;
     }
   }
@@ -229,6 +235,9 @@ function stepClock(
     return false;
   }
   if (clock.playing) {
+    if (held) {
+      return false;
+    }
     // A pin met on the run hands back where it left the clock, and the run
     // goes on from there.
     clock.t = Math.min(restT, clock.t + dt);
@@ -321,12 +330,12 @@ interface IStageInput<TScene> extends IClockInput {
 const IDLE_FRAMES = 30;
 
 // Runs the clock every frame and hands it to draw, which writes the SVG and
-// returns which caption the moment belongs to.
+// returns which phase of the demo the moment belongs to.
 export function useStageLoop<TScene>(
   input: IStageInput<TScene>,
   draw: (scene: TScene, clock: IStageClock) => number,
 ) {
-  const [clock] = useState(() => createClock(input.autoPlay, input.restT));
+  const [clock] = useState(() => createClock(input));
   const [live] = useState<{
     current?: IStageInput<TScene>;
     wake?: () => void;
@@ -363,10 +372,15 @@ export function useStageLoop<TScene>(
       }
       // The run, or an ease that has yet to arrive, moves the clock on even
       // through moments that look the same.
+      const waiting = clock.playing && current.held;
       const running =
-        clock.playing && !current.reduced && current.pinTarget === undefined;
+        clock.playing &&
+        !waiting &&
+        !current.reduced &&
+        current.pinTarget === undefined;
       const arrived =
-        Math.abs((current.pinTarget ?? current.restT) - clock.t) < 0.5 &&
+        (waiting ||
+          Math.abs((current.pinTarget ?? current.restT) - clock.t) < 0.5) &&
         Object.entries(current.goals).every(
           ([key, goal]) =>
             Math.abs((clock.amounts[key] ?? goal) - goal) < 0.001,
@@ -403,37 +417,10 @@ export function runFade(t: number) {
 // ---------------------------------------------------------------------------
 // View pieces
 
-// A slot in a top corner of the stage. With a ref the frame loop fades it,
-// so it starts hidden.
-export function StageCorner({
-  side,
-  top = 8,
-  inset = 10,
-  cornerRef,
-  children,
-}: {
-  side: 'left' | 'right';
-  // From the stage's top edge, and from its edge on this side.
-  top?: number;
-  inset?: number;
-  cornerRef?: (el: HTMLDivElement | null) => void;
-  children: ReactNode;
-}) {
+// A slot in the stage's top right corner.
+export function StageCorner({ children }: { children: ReactNode }) {
   return (
-    <div
-      ref={cornerRef}
-      style={{
-        position: 'absolute',
-        top,
-        ...(side === 'left' ? { left: inset } : { right: inset }),
-        display: 'flex',
-        alignItems: 'center',
-        gap: 10,
-        opacity: cornerRef ? 0 : 1,
-      }}
-    >
-      {children}
-    </div>
+    <div style={{ position: 'absolute', top: 8, right: 10 }}>{children}</div>
   );
 }
 
@@ -468,9 +455,4 @@ export function IntroTitle({ lines }: { lines: string[] }) {
       ))}
     </YStack>
   );
-}
-
-export interface ICaption {
-  title: string;
-  desc: string;
 }

@@ -36,6 +36,7 @@ import { SwapThirdPartyNotice } from '../../components/SwapThirdPartyNotice';
 import {
   SWAP_DESKTOP_CARD_SHADOW_NATIVE_STYLE,
   SWAP_DESKTOP_CARD_SHADOW_WEB_STYLE,
+  SWAP_PANEL_ALL_ROWS_WEB_STYLE,
 } from '../../utils/swapDesktopCardShadow';
 
 import LimitInfoContainer from './LimitInfoContainer';
@@ -53,6 +54,30 @@ import SwapTipsContainer from './SwapTipsContainer';
 import type { IXmrSwapPaymentStatus } from '../../hooks/useSwapXmrPaymentCheck';
 import type { ScrollViewInstance } from 'react-native';
 import type { KeyboardAwareScrollViewRef } from 'react-native-keyboard-controller';
+
+// cspell:ignore subgrid
+// The desktop columns, a grid: the form card, the notice under it, and the
+// room left below them. The panel beside them shares those rows, so it can
+// stand beside the form card alone, the two as tall as each other, or run
+// past it without moving the notice. Native never shows these columns.
+const DESKTOP_COLUMNS_WEB_STYLE = {
+  display: 'grid',
+  gridTemplateColumns: '50% 50%',
+  gridTemplateRows: 'auto auto 1fr',
+  rowGap: 0,
+} as const;
+const DESKTOP_FORM_WEB_STYLE = { gridColumn: '1', gridRow: '1' } as const;
+const DESKTOP_NOTICE_WEB_STYLE = { gridColumn: '1', gridRow: '2' } as const;
+const DESKTOP_PANEL_WEB_STYLE = {
+  gridColumn: '2',
+  gridRow: '1 / -1',
+  display: 'grid',
+  gridTemplateColumns: 'minmax(0, 1fr)',
+  gridTemplateRows: 'subgrid',
+  // Without subgrid (Chrome before 117) its rows are its own: they keep their
+  // content's height rather than stretch down the whole column.
+  alignContent: 'start',
+} as const;
 
 interface ISwapOldSwapBridgeLimitContainerProps {
   pageType?: EPageType;
@@ -234,6 +259,7 @@ const SwapOldSwapBridgeLimitContainer = ({
   if (showDesktopTwoColumn) {
     const mainContentWithCard = (
       <YStack
+        flexGrow={1}
         p="$6"
         gap="$5"
         borderRadius="$6"
@@ -272,18 +298,26 @@ const SwapOldSwapBridgeLimitContainer = ({
         <XStack
           gap="$1"
           px="$5"
+          pb="$5"
           flex={1}
           width="100%"
           maxWidth={1140}
           marginHorizontal="auto"
+          $platform-web={DESKTOP_COLUMNS_WEB_STYLE}
         >
-          <YStack p="$5" flexBasis="50%" gap="$4">
+          <YStack pt="$5" px="$5" $platform-web={DESKTOP_FORM_WEB_STYLE}>
             {mainContentWithCard}
-            {thirdPartyNotice}
           </YStack>
-          <YStack p="$5" flexBasis="50%">
+          {thirdPartyNotice ? (
+            <YStack pt="$4" px="$5" $platform-web={DESKTOP_NOTICE_WEB_STYLE}>
+              {thirdPartyNotice}
+            </YStack>
+          ) : null}
+          <YStack pt="$5" px="$5" $platform-web={DESKTOP_PANEL_WEB_STYLE}>
             {isLimitMode && onOpenOrdersClick ? (
-              <LimitDesktopOrderPanel onOpenOrdersClick={onOpenOrdersClick} />
+              <YStack $platform-web={SWAP_PANEL_ALL_ROWS_WEB_STYLE}>
+                <LimitDesktopOrderPanel onOpenOrdersClick={onOpenOrdersClick} />
+              </YStack>
             ) : (
               <SwapProviderListPanel
                 refreshAction={refreshAction}

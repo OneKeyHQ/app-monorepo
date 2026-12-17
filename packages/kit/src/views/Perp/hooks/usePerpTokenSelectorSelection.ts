@@ -21,6 +21,8 @@ import {
 import { isSpotInstrument } from '@onekeyhq/shared/src/utils/perpsUtils';
 import type { ISpotUniverse } from '@onekeyhq/shared/types/hyperliquid';
 
+import { openPerpPairFromModal } from '../PerpTabLayout/perpTabLayoutState';
+
 import { usePerpsTradingUiMode } from './usePerpsTradingUiMode';
 
 // All mobile entries share this mounted page, including simple-mode shortcuts.
@@ -111,9 +113,7 @@ export function usePerpTokenSelectorSelection({
               coin,
             });
           } else {
-            navigation.replace(EModalPerpRoutes.MobilePerpSimpleMarket, {
-              coin,
-            });
+            openPerpPairFromModal(navigation, { coin });
           }
         }
       } catch (error) {

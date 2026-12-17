@@ -9,7 +9,6 @@ import {
   YStack,
   resetAboveMainRoute,
   rootNavigationRef,
-  useSplitMainView,
 } from '@onekeyhq/components';
 import {
   isOnboardingFromExtensionUrl,
@@ -145,7 +144,6 @@ function DowngradeWarningDialogContent({
 function OnboardingOnMountCmp() {
   const toOnBoardingPage = useToOnBoardingPage();
   const navigation = useAppNavigation();
-  const isSplitMainView = useSplitMainView();
   const startup = useColdStart();
   const coldStart = startup?.state;
   const claimReconciliation = startup?.claimReconciliation;
@@ -367,12 +365,7 @@ function OnboardingOnMountCmp() {
       void checkStateOnMount();
       return;
     }
-    if (
-      isSplitMainView ||
-      (coldStartEntry !== 'wallet' && coldStartEntry !== 'onboarding')
-    ) {
-      return;
-    }
+    if (coldStartEntry !== 'wallet' && coldStartEntry !== 'onboarding') return;
 
     const run = () => {
       if (!claimReconciliation?.()) {
@@ -423,7 +416,6 @@ function OnboardingOnMountCmp() {
     claimReconciliation,
     coldStart,
     coldStartEntry,
-    isSplitMainView,
   ]);
 
   useEffect(() => {
