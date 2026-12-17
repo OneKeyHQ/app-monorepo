@@ -338,3 +338,32 @@ describe('ServiceCustomRpc server networks', () => {
     });
   });
 });
+
+// Public test vectors: the BIP39 reference phrase and secp256k1 private key 1.
+const TEST_MNEMONIC =
+  'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+const TEST_HEX_KEY = `0x${'0'.repeat(63)}1`;
+
+describe('ServiceCustomRpc chain list search', () => {
+  it.each([
+    ['recovery phrase', TEST_MNEMONIC],
+    ['private key', TEST_HEX_KEY],
+  ])('does not send a %s', async (_, keywords) => {
+    const service = new ServiceCustomRpc({ backgroundApi: {} });
+    const getClient = jest.spyOn(service, 'getClient');
+    await expect(
+      service.searchChainListByKeywords({ keywords }),
+    ).resolves.toEqual([]);
+    expect(getClient).not.toHaveBeenCalled();
+  });
+
+  it('sends an ordinary keyword', async () => {
+    const service = new ServiceCustomRpc({ backgroundApi: {} });
+    const get = jest.fn(async () => ({ data: { data: [] } }));
+    jest.spyOn(service, 'getClient').mockResolvedValue({ get } as never);
+    await service.searchChainListByKeywords({ keywords: ' base ' });
+    expect(get).toHaveBeenCalledWith('/wallet/v1/network/chainlist', {
+      params: { keywords: 'base', page: 1, showTestNet: true },
+    });
+  });
+});
