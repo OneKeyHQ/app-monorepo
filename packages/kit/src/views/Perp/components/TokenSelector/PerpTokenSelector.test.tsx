@@ -89,7 +89,10 @@ const mockIntl = { formatMessage: ({ id }: { id: string }) => id };
 const mockLog = jest.fn();
 
 const mockPageMounted = jest.fn<void, [() => void]>();
-const mockSpotQuotes = { '@1': { markPx: '1', dayNtlVlm: '30000000' } };
+const mockSpotQuotes = {
+  '@1': { markPx: '1', dayNtlVlm: '30000000' },
+  '@2': { markPx: '2', dayNtlVlm: '50000000' },
+};
 jest.mock('../../PerpsAccountSelectorProviderMirror', () => ({
   PerpsAccountSelectorProviderMirror: ({ children }: { children: ReactNode }) =>
     children,
@@ -622,6 +625,69 @@ it('keeps mobile favorites, perp category and spot lists at their own scroll pos
   expect(list('spot').scrollTop).toBe(0);
   expect(list('favorites').scrollTop).toBe(240);
   expect(list('perps').scrollTop).toBe(120);
+});
+
+it('keeps mobile page rankings and sort arrows when another page is sorted', async () => {
+  const initial = mockContexts.assetCtxsByDex;
+  mockSpotPrices.mockResolvedValueOnce(mockSpotQuotes);
+  mockGetSpotMeta.mockResolvedValueOnce({
+    universes: [
+      { name: '@1', baseName: 'HYPE', quoteName: 'USDC', assetId: 10_001 },
+      { name: '@2', baseName: 'PURR', quoteName: 'USDC', assetId: 10_002 },
+    ],
+  });
+  try {
+    await act(async () => {
+      render(<TestSelector mobile />);
+    });
+    const page = (tab: string) => within(screen.getByTestId(tab));
+    const list = (tab: string) => page(tab).getByTestId('selector-list');
+    const select = (tab: string) =>
+      fireEvent.click(screen.getByRole('button', { name: tab }));
+    const spotRows = () =>
+      page('spot')
+        .getAllByTestId(/^row-/)
+        .map((row) => row.dataset.testid);
+    const volume = (tab: string) =>
+      page(tab).getByRole('button', { name: /volume/i });
+    const arrows = (tab: string) =>
+      Array.from(volume(tab).querySelectorAll('[data-icon]'), (icon) =>
+        icon.getAttribute('data-color'),
+      );
+
+    expect(list('perps').textContent).toBe('BTCETHSOL');
+    list('perps').scrollTop = 120;
+    select('spot');
+    expect(spotRows()).toEqual(['row-PURR', 'row-HYPE']);
+    fireEvent.click(volume('spot'));
+    expect(arrows('spot')).toEqual(['$icon', '$iconSubdued']);
+    expect(spotRows()).toEqual(['row-HYPE', 'row-PURR']);
+    expect(list('perps').textContent).toBe('BTCETHSOL');
+
+    // Only the page explicitly sorted after this quote update should see ETH first.
+    mockContexts.assetCtxsByDex = [
+      [...initial[0], { markPx: '1', dayNtlVlm: '2' }],
+    ];
+    select('favorites');
+    expect(list('favorites').textContent).toBe('BTCETHSOL');
+    fireEvent.click(volume('favorites'));
+    expect(list('favorites').textContent).toBe('ETHBTCSOL');
+    select('perps');
+    expect(arrows('perps')).toEqual(['$iconSubdued', '$icon']);
+    expect(list('perps').textContent).toBe('BTCETHSOL');
+    expect(list('perps').scrollTop).toBe(120);
+    fireEvent.click(page('perps').getByRole('button', { name: /24h_change/i }));
+    select('spot');
+    expect(arrows('spot')).toEqual(['$icon', '$iconSubdued']);
+    expect(spotRows()).toEqual(['row-HYPE', 'row-PURR']);
+    select('favorites');
+    expect(arrows('favorites')).toEqual(['$iconSubdued', '$icon']);
+    expect(list('favorites').textContent).toBe('ETHBTCSOL');
+    fireEvent.click(volume('favorites'));
+    expect(list('favorites').textContent).toBe('SOLBTCETH');
+  } finally {
+    mockContexts.assetCtxsByDex = initial;
+  }
 });
 
 it('retries a failed mobile spot preload on entry without replacing the list', async () => {

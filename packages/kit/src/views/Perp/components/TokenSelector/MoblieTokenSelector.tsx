@@ -140,6 +140,24 @@ function hasSpotVolumeData(
 const TOKEN_SELECTOR_ROW_HEIGHT = 60;
 const EMPTY_SPOT_SORT_SNAPSHOT: ISpotAssetCtxsMap = {};
 
+function usePageSortSnapshot(
+  sort: IPerpTokenSelectorConfig,
+  perp: IPerpsAssetCtx[][],
+  spot?: ISpotAssetCtxsMap,
+) {
+  const inputs = { sort, perp, spot };
+  const [snapshot, setSnapshot] = useState(() =>
+    capturePerpTokenSelectorFrozenSort(inputs),
+  );
+  const next = capturePerpTokenSelectorFrozenSort({
+    ...inputs,
+    previous: snapshot,
+  });
+  // Commit the frozen data in the same render as the Android adapter key.
+  if (next !== snapshot) setSnapshot(next);
+  return next;
+}
+
 const CategoryTabItem = memo(
   ({
     id,
@@ -293,12 +311,33 @@ function MobileTokenSelectorModal({
     () => getPerpTokenSelectorPrimaryTabId(displayActiveTab),
     [displayActiveTab],
   );
-  const [lastPerpCategory, setLastPerpCategory] = useState('perps');
+  // Only the active page is persisted. Keep the others with their mounted lists.
+  const [savedConfigs, setSavedConfigs] = useState(() => ({
+    perps: getNextPerpTokenSelectorActiveTabConfig({
+      prev: null,
+      tab: 'perps',
+    }),
+    spot: getNextPerpTokenSelectorActiveTabConfig({ prev: null, tab: 'spot' }),
+    favorites: getNextPerpTokenSelectorActiveTabConfig({
+      prev: null,
+      tab: 'favorites',
+    }),
+  }));
+  const pageConfigs = {
+    ...savedConfigs,
+    [displayPrimaryTab]: selectorConfig ?? savedConfigs[displayPrimaryTab],
+  };
+  const {
+    perps: perpConfig,
+    spot: spotConfig,
+    favorites: favoritesConfig,
+  } = pageConfigs;
+
   const perpCategory =
     displayPrimaryTab === 'perps'
       ? displayActiveTab
-      : (categoryTabs.find((tab) => tab.tabId === lastPerpCategory)?.tabId ??
-        'perps');
+      : (categoryTabs.find((tab) => tab.tabId === perpConfig.activeTab)
+          ?.tabId ?? 'perps');
 
   const [hasOpened, setHasOpened] = useState(!platformEnv.isNativeIOS);
   usePageMounted(() => setHasOpened(true));
@@ -373,29 +412,17 @@ function MobileTokenSelectorModal({
     });
   }, [actions, displayActiveTab]);
 
-  const sortInputs = {
-    sort: {
-      field: selectorConfig?.field,
-      direction: selectorConfig?.direction,
-      sortSource: selectorConfig?.sortSource,
-      sortSourceTab: selectorConfig?.sortSourceTab,
-    },
-    perp: assetCtxsByDex,
-    spot: shouldEnableSpotData ? spotPriceMap : undefined,
-  };
-  const [frozenSort, setFrozenSort] = useState(() =>
-    capturePerpTokenSelectorFrozenSort(sortInputs),
+  const spotQuotes = shouldEnableSpotData ? spotPriceMap : undefined;
+  const { perp: perpSortSnapshot } = usePageSortSnapshot(
+    perpConfig,
+    assetCtxsByDex,
   );
-  const nextSort = capturePerpTokenSelectorFrozenSort({
-    ...sortInputs,
-    previous: frozenSort,
-  });
-  // Commit the frozen data in the same render as the Android adapter key.
-  if (nextSort !== frozenSort) {
-    setFrozenSort(nextSort);
-  }
-  const { perp: perpSortSnapshot } = nextSort;
-  const spotPriceSnapshot = nextSort.spot ?? EMPTY_SPOT_SORT_SNAPSHOT;
+  const { spot: spotPriceSnapshot = EMPTY_SPOT_SORT_SNAPSHOT } =
+    usePageSortSnapshot(spotConfig, [], spotQuotes);
+  const {
+    perp: favoritePerpSnapshot,
+    spot: favoriteSpotSnapshot = EMPTY_SPOT_SORT_SNAPSHOT,
+  } = usePageSortSnapshot(favoritesConfig, assetCtxsByDex, spotQuotes);
 
   // Only the sorted page needs a fresh Android adapter. Other pages retain
   // their list instances and scroll offsets across primary tab switches.
@@ -418,16 +445,34 @@ function MobileTokenSelectorModal({
       if (tab === activeTab) {
         return;
       }
+      const primary = getPerpTokenSelectorPrimaryTabId(tab);
+      const switchingPage = primary !== displayPrimaryTab;
+      if (switchingPage && selectorConfig) {
+        setSavedConfigs((prev) => ({
+          ...prev,
+          [displayPrimaryTab]: selectorConfig,
+        }));
+      }
       startTransition(() => {
-        setSelectorConfig((prev) =>
-          getNextPerpTokenSelectorActiveTabConfig({ prev, tab }),
-        );
+        setSelectorConfig((prev) => {
+          const config = switchingPage ? savedConfigs[primary] : prev;
+          return config?.activeTab === tab
+            ? config
+            : getNextPerpTokenSelectorActiveTabConfig({ prev: config, tab });
+        });
       });
       actions.current.setTradeRouteViewState({
         tokenSelectorTab: tab,
       });
     },
-    [actions, activeTab, setSelectorConfig],
+    [
+      actions,
+      activeTab,
+      displayPrimaryTab,
+      savedConfigs,
+      selectorConfig,
+      setSelectorConfig,
+    ],
   );
   const handleCategoryTabPress = useCallback(
     (tab: string) => {
@@ -465,7 +510,6 @@ function MobileTokenSelectorModal({
         previousTab: displayPrimaryTab,
         walletType: account.walletType ?? 'unknown',
       });
-      if (displayPrimaryTab === 'perps') setLastPerpCategory(displayActiveTab);
       // Retry an unsuccessful preload only when entering a page using spot data.
       if (includeSpot && tab !== 'perps' && !spotUniverses.length) {
         setSpotLoading(true);
@@ -474,7 +518,6 @@ function MobileTokenSelectorModal({
     },
     [
       account.walletType,
-      displayActiveTab,
       displayPrimaryTab,
       includeSpot,
       perpCategory,
@@ -517,8 +560,8 @@ function MobileTokenSelectorModal({
         sortValues: ReturnType<typeof computeSortValues>;
       },
     ) => {
-      const sortField = selectorConfig?.field ?? '';
-      const sortDirection = selectorConfig?.direction ?? 'desc';
+      const sortField = perpConfig.field ?? '';
+      const sortDirection = perpConfig.direction ?? 'desc';
       if (!sortField) {
         return 0;
       }
@@ -554,7 +597,7 @@ function MobileTokenSelectorModal({
       }
       return sortDirection === 'asc' ? compareResult : -compareResult;
     },
-    [selectorConfig?.direction, selectorConfig?.field],
+    [perpConfig.direction, perpConfig.field],
   );
 
   // Layer 1: perp sort — always sorts against the frozen snapshot so live WS
@@ -591,10 +634,10 @@ function MobileTokenSelectorModal({
       tokenSubtitle: getTokenSubtitle(entry.asset.name, tokenSearchAliases),
     });
 
-    const sortField = selectorConfig?.field ?? '';
-    const sortDirection = selectorConfig?.direction ?? 'desc';
-    const sortSource = selectorConfig?.sortSource;
-    const sortSourceTab = selectorConfig?.sortSourceTab;
+    const sortField = perpConfig.field ?? '';
+    const sortDirection = perpConfig.direction ?? 'desc';
+    const sortSource = perpConfig.sortSource;
+    const sortSourceTab = perpConfig.sortSourceTab;
     const result = sortField
       ? combinedEntries
           .toSorted((a, b) =>
@@ -625,10 +668,10 @@ function MobileTokenSelectorModal({
     computeSortValues,
     perpSortAssetCtxsByDex,
     sortCompare,
-    selectorConfig?.direction,
-    selectorConfig?.field,
-    selectorConfig?.sortSource,
-    selectorConfig?.sortSourceTab,
+    perpConfig.direction,
+    perpConfig.field,
+    perpConfig.sortSource,
+    perpConfig.sortSourceTab,
     tokenSearchAliases,
   ]);
 
@@ -645,8 +688,8 @@ function MobileTokenSelectorModal({
       };
     }
     const perfStartTime = startTokenSelectorPerfMeasure();
-    const sortField = selectorConfig?.field ?? '';
-    const sortDirection = selectorConfig?.direction ?? 'desc';
+    const sortField = spotConfig.field ?? '';
+    const sortDirection = spotConfig.direction ?? 'desc';
     const snapshot = spotPriceSnapshot;
 
     const mappedEntries = spotUniverses.map((u, index) => {
@@ -747,22 +790,22 @@ function MobileTokenSelectorModal({
     spotPriceSnapshot,
     spotMarketCaps,
     tokenSearchAliases,
-    selectorConfig?.field,
-    selectorConfig?.direction,
+    spotConfig.field,
+    spotConfig.direction,
   ]);
 
   const activeDynamicTabUserSort = isPerpTokenSelectorDynamicTabUserSort({
-    activeTab: displayActiveTab,
-    sortSource: selectorConfig?.sortSource,
-    sortSourceTab: selectorConfig?.sortSourceTab,
+    activeTab: perpCategory,
+    sortSource: perpConfig.sortSource,
+    sortSourceTab: perpConfig.sortSourceTab,
   });
   const dynamicSortAssetCtxsByDex = activeDynamicTabUserSort
     ? assetCtxsByDex
     : undefined;
   const activeFavoritesTabUserSort = isPerpTokenSelectorFavoritesTabUserSort({
-    activeTab: displayActiveTab,
-    sortSource: selectorConfig?.sortSource,
-    sortSourceTab: selectorConfig?.sortSourceTab,
+    activeTab: 'favorites',
+    sortSource: favoritesConfig.sortSource,
+    sortSourceTab: favoritesConfig.sortSourceTab,
   });
 
   const favoriteItemsBySearch = useMemo(
@@ -802,37 +845,36 @@ function MobileTokenSelectorModal({
   );
 
   const favoritesListData = useMemo(() => {
-    const sortField = selectorConfig?.field;
+    const sortField = favoritesConfig.field;
     if (!activeFavoritesTabUserSort || !sortField) return favoriteItemsBySearch;
     return sortTokenSelectorFavoriteItems({
       items: favoriteItemsBySearch,
       sortField,
-      sortDirection: selectorConfig?.direction ?? 'desc',
+      sortDirection: favoritesConfig.direction ?? 'desc',
       getSortEntry: (item, order) =>
         getTokenSelectorFavoriteSortEntry({
           item,
           order,
-          spotPriceSnapshot,
+          spotPriceSnapshot: favoriteSpotSnapshot,
           spotMarketCaps,
-          perpAssetCtxsByDex: perpSortSnapshot,
+          perpAssetCtxsByDex: favoritePerpSnapshot,
           computePerpSortValues: computeSortValues,
         }),
     });
   }, [
     activeFavoritesTabUserSort,
-    selectorConfig?.field,
-    selectorConfig?.direction,
+    favoritesConfig.field,
+    favoritesConfig.direction,
     favoriteItemsBySearch,
-    spotPriceSnapshot,
+    favoriteSpotSnapshot,
     spotMarketCaps,
-    perpSortSnapshot,
+    favoritePerpSnapshot,
     computeSortValues,
   ]);
 
   const listDataByTab = useMemo(() => {
     const perfStartTime = startTokenSelectorPerfMeasure();
-    const sortField = selectorConfig?.field ?? '';
-    const sortDirection = selectorConfig?.direction ?? 'desc';
+    const sortField = perpConfig.field ?? '';
     let perps = perpSortedList;
     const dynamicTab = categoryTabs.find((t) => t.tabId === perpCategory);
     if (dynamicTab && !isPerpTokenSelectorPerpsTab(perpCategory)) {
@@ -885,8 +927,8 @@ function MobileTokenSelectorModal({
         phase: 'active-tab',
         activeTab: displayActiveTab,
         primaryTab: displayPrimaryTab,
-        sortField,
-        sortDirection,
+        sortField: selectorConfig?.field ?? '',
+        sortDirection: selectorConfig?.direction ?? 'desc',
         perpCount: perpSortedList.length,
         spotCount: spotSortedList.length,
         resultCount: lists[displayPrimaryTab].length,
@@ -908,8 +950,9 @@ function MobileTokenSelectorModal({
     computeSortValues,
     dynamicSortAssetCtxsByDex,
     perpSortedList,
-    selectorConfig?.direction,
     selectorConfig?.field,
+    selectorConfig?.direction,
+    perpConfig.field,
     sortCompare,
     spotSortedList,
     searchQuery,
@@ -1004,22 +1047,6 @@ function MobileTokenSelectorModal({
       tradingUiMode,
     ],
   );
-  const isVolumeSortActive = isPerpTokenSelectorSortFieldActive({
-    activeTab,
-    field: 'volume24h',
-    sortField: selectorConfig?.field,
-    sortSource: selectorConfig?.sortSource,
-    sortSourceTab: selectorConfig?.sortSourceTab,
-  });
-  const isChangeSortActive = isPerpTokenSelectorSortFieldActive({
-    activeTab,
-    field: 'change24hPercent',
-    sortField: selectorConfig?.field,
-    sortSource: selectorConfig?.sortSource,
-    sortSourceTab: selectorConfig?.sortSourceTab,
-  });
-  const headerSortDirection = selectorConfig?.direction ?? 'desc';
-
   const shouldHidePerpsHydratingEmptyState =
     !searchQuery && perpSortedList.length === 0;
   const renderEmpty = (page: string) => {
@@ -1083,6 +1110,18 @@ function MobileTokenSelectorModal({
           {(page, visible) => {
             const primary = getPerpTokenSelectorPrimaryTabId(page);
             const perps = primary === 'perps';
+            const config = pageConfigs[primary];
+            const isSortActive = (field: IPerpTokenSortField) =>
+              isPerpTokenSelectorSortFieldActive({
+                activeTab: perps ? perpCategory : primary,
+                field,
+                sortField: config.field,
+                sortSource: config.sortSource,
+                sortSourceTab: config.sortSourceTab,
+              });
+            const isVolumeSortActive = isSortActive('volume24h');
+            const isChangeSortActive = isSortActive('change24hPercent');
+            const headerSortDirection = config.direction;
             const items = perps ? perpListData : listDataByTab[primary];
             const listEmpty =
               perps && shouldHidePerpsHydratingEmptyState
