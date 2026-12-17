@@ -5,6 +5,7 @@ import type {
   IStackNavigationOptions,
   ITabSubNavigatorConfig,
 } from '@onekeyhq/components';
+import { isPerpsSimpleModeEnabled } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/utils/perpsTradingUiMode';
 import { ETabRoutes } from '@onekeyhq/shared/src/routes';
 import type { IModalPerpParamList } from '@onekeyhq/shared/src/routes/perp';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
@@ -35,6 +36,7 @@ import {
 import {
   MobilePerpSimpleMarketPage,
   MobilePerpSimpleOrderPage,
+  PerpSimpleLayout,
 } from './simplePerpPages';
 
 const PerpTradersHistoryList = LazyLoadPage(
@@ -46,7 +48,13 @@ const PerpTradeHistoryDetails = LazyLoadPage(
 );
 
 export const PagePerp = LazyLoadRootTabPage(
-  () => import('../pages/Perp'),
+  () => {
+    // Warm the saved native layout in parallel with the tab, before its body mounts.
+    void isPerpsSimpleModeEnabled()
+      .then((simple) => (simple ? PerpSimpleLayout.preload() : undefined))
+      .catch(() => undefined);
+    return import('../pages/Perp');
+  },
   createElement(RootTabLoadingFallback, { tabRoute: ETabRoutes.Perp }),
 );
 
