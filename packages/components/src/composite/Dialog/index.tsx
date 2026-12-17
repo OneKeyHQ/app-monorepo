@@ -329,6 +329,7 @@ function DialogFrame({
   testID,
   isAsync,
   nativeCentered = false,
+  iosSheetWithInlineKeyboard,
   overlayLevel: overlayLevelProp,
   overlayPage,
   onExited,
@@ -659,6 +660,7 @@ function DialogFrame({
       open={Boolean(open)}
       level={overlayLevel}
       isSheet={useSheetPresentation}
+      iosSheetWithInlineKeyboard={iosSheetWithInlineKeyboard}
       sheetBodyHeight={measuresSheetBody ? sheetBodyHeight : 0}
       bg={contentContainerBg}
       dismissOnOverlayPress={dismissOnOverlayPress}

@@ -6777,7 +6777,7 @@
   "swap_twap_intro_part_above_avg__desc": "A bit above the average",
   "swap_twap_intro_part_below_avg__desc": "A bit below the average",
   "swap_twap_intro_part_near_avg__desc": "Near the average",
-  "swap_twap_intro_skip_rule__desc": "A part {percent}%+ worse than now is skipped",
+  "swap_twap_intro_skip_rule__desc": "A part more than {percent}% worse than now is skipped",
   "swap_twap_intro_split_parts__desc": "Split into {count, plural, one {# equal part} other {# equal parts}}",
   "swap_twap_intro_spread_fills__title": "Fills spread across the schedule",
   "swap_twap_intro_step_amount__desc": "Type the full amount in From",

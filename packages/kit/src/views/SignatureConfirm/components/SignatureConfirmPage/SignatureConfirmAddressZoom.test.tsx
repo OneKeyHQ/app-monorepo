@@ -316,6 +316,45 @@ describe('SignatureConfirmAccountValue', () => {
     expect(mockCopyText.mock.calls).toEqual([[shielded]]);
   });
 
+  // OK-69498: a Bitcoin account's current receive address is not the one an older transaction used.
+  it('shows, copies and looks up the address a transaction used in place of the account current one', () => {
+    const used = 'bc1qk8cu7d03c2t4n4lknpvzkxkdufwf8k8e7amuj8';
+    const onOpenExplorer = jest.fn<void, [string]>();
+    render(
+      <SignatureConfirmAccountValue
+        accountId="hd-1--0"
+        networkId="btc--0"
+        label="From"
+        usedAddress={used}
+        onOpenExplorer={onOpenExplorer}
+      />,
+    );
+    expect(
+      screen.queryByRole('button', { name: `From: ${ADDRESS}` }),
+    ).toBeNull();
+    const row = screen.getByRole('button', { name: `From: ${used}` });
+    expect(row.textContent).toBe('Wallet 1 / Account #1');
+    const zoom = openZoom(`From: ${used}`);
+    fireEvent.click(within(zoom).getByRole('button', { name: COPY }));
+    expect(mockCopyText.mock.calls).toEqual([[used]]);
+    fireEvent.click(within(zoom).getByRole('button', { name: EXPLORER }));
+    expect(onOpenExplorer.mock.calls).toEqual([[used]]);
+  });
+
+  it('names the account alone when a transaction used several of its addresses', () => {
+    render(
+      <SignatureConfirmAccountValue
+        accountId="hd-1--0"
+        networkId="btc--0"
+        label="From"
+        usedAddress={null}
+        onOpenExplorer={jest.fn()}
+      />,
+    );
+    expect(screen.getByText('Wallet 1 / Account #1')).toBeTruthy();
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+
   it('offers no address while the one a shielded spend leaves from is not known', () => {
     render(
       <SignatureConfirmAccountValue

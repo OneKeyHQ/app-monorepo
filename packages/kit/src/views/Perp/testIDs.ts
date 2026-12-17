@@ -143,6 +143,8 @@ export const PerpTestIDs = {
   NativeChartPanel: 'perp-native-chart-panel',
   NativeChartPanelToken: 'perp-native-chart-panel-token',
   NativeChartPanelHeader: 'perp-native-chart-panel-header',
+  // The chart's view actions at the end of the workspace tabs.
+  WorkspaceChartActions: 'perp-workspace-chart-actions',
   ChartTradeSettingsTrigger: 'perp-chart-trade-settings-trigger',
   ChartTradeSettingsOption: (key: string) => `perp-chart-trade-settings-${key}`,
   ResetLayoutButton: 'perp-reset-layout-button',
