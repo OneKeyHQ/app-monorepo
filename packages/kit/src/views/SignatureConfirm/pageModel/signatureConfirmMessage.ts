@@ -1,6 +1,7 @@
 import * as ethUtils from 'ethereumjs-util';
 
 import type { IUnsignedMessage } from '@onekeyhq/core/src/types';
+import { IMPL_CFX } from '@onekeyhq/shared/src/engine/engineConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import {
@@ -286,19 +287,20 @@ function getReviewInput(
   request: IUnsignedMessage,
   signer?: ISignatureConfirmMessageSigner,
 ): { unsignedMessage: IUnsignedMessage; verbatim?: string } {
-  if (
-    !signer ||
-    !isEip712TypedDataMethod(request.type) ||
-    !networkUtils.isEvmNetwork(signer)
-  )
+  if (!signer || !isEip712TypedDataMethod(request.type))
     return { unsignedMessage: request };
-
-  const external = accountUtils.isExternalAccount(signer);
+  const isEvm = networkUtils.isEvmNetwork(signer);
+  // Conflux V4 shares the local cleanup and JSON parsing path, but does
+  // not use the external EVM connector or EVM domain-only projection.
+  if (!isEvm && networkUtils.getNetworkImpl(signer) !== IMPL_CFX)
+    return { unsignedMessage: request };
+  const external = isEvm && accountUtils.isExternalAccount(signer);
   const forwardsText =
-    external ||
-    accountUtils.isQrAccount(signer) ||
-    (isEvmHardwareMessageSigner(signer) &&
-      signer.hardwareVendor === EHardwareVendor.keystone);
+    isEvm &&
+    (external ||
+      accountUtils.isQrAccount(signer) ||
+      (isEvmHardwareMessageSigner(signer) &&
+        signer.hardwareVendor === EHardwareVendor.keystone));
   let { message } = request;
   if (external) {
     const argument = getExternalTypedDataArgument(request.payload);
@@ -341,16 +343,21 @@ function getDomainConfirmation(
   signer?: ISignatureConfirmMessageSigner,
 ) {
   const { message, type } = unsignedMessage;
-  if (!isEip712TypedDataMethod(type) || !signer) return undefined;
+  if (
+    !isEip712TypedDataMethod(type) ||
+    !signer ||
+    !networkUtils.isEvmNetwork(signer)
+  )
+    return undefined;
   const hardwareVendor = isEvmHardwareMessageSigner(signer)
     ? signer.hardwareVendor
     : undefined;
   const signerKind = isEvmSoftwareMessageSigner(signer)
     ? 'software'
     : hardwareVendor;
-  const includesMessage = signerKind === EHardwareVendor.onekey;
-  if (!includesMessage && !isEip712DomainOnlySigner(signerKind))
-    return undefined;
+  // External wallets and unclassified devices can hash either scope.
+  // Only omit Message when the implementation is known to sign Domain alone.
+  const includesMessage = !isEip712DomainOnlySigner(signerKind);
   let data: {
     primaryType?: unknown;
     types?: ITypedDataTypes;

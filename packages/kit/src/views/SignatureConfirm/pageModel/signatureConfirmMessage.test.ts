@@ -87,31 +87,103 @@ describe('local EVM confirmation', () => {
   describe.each([
     EMessageTypesEth.TYPED_DATA_V3,
     EMessageTypesEth.TYPED_DATA_V4,
-  ])('non-projecting confirmation for %s', (type) => {
+  ])('domain confirmation with unknown signing scope for %s', (type) => {
+    const data = {
+      primaryType: 'EIP712Domain',
+      types,
+      domain,
+      message: { verifyingContract: SPENDER },
+    };
+    const forwarded = JSON.stringify(data);
     it.each([
       { networkId, accountId: 'external--0' },
       { networkId, accountId: 'qr-1--0' },
       { networkId, accountId: 'hw-1--0' },
       { ...trezor, hardwareVendor: EHardwareVendor.ledger },
-      { ...trezor, networkId: 'btc--0' },
-    ])('keeps the existing confirmation content for %j', (signer) => {
-      const unsigned = {
-        type,
-        message: JSON.stringify({
-          primaryType: 'EIP712Domain',
-          types,
-          domain,
-          message: { verifyingContract: SPENDER },
-        }),
+    ])('keeps both contracts under separate labels for %j', (signer) => {
+      const unsigned = { type, message: forwarded };
+      const expected = {
+        domain: { verifyingContract: OWNER },
+        message: { verifyingContract: SPENDER },
       };
+      expect(JSON.parse(getMessageViewerText(unsigned, signer))).toEqual(
+        expected,
+      );
+      expect(getSignatureConfirmMessageContent(unsigned, signer)).toMatchObject(
+        {
+          kind: 'typedData',
+          fields: [
+            {
+              label: 'Domain',
+              fields: [{ label: 'VerifyingContract', value: OWNER }],
+            },
+            {
+              label: 'Message',
+              fields: [{ label: 'VerifyingContract', value: SPENDER }],
+            },
+          ],
+        },
+      );
+    });
+
+    it('uses the forwarded contracts for external requests in either argument order', () => {
+      const signer = { networkId, accountId: 'external--0' };
+      for (const payload of [
+        [OWNER, forwarded],
+        [data, OWNER],
+      ]) {
+        const unsigned = { type, message: '{}', payload };
+        expect(JSON.parse(getMessageViewerText(unsigned, signer))).toEqual({
+          domain: { verifyingContract: OWNER },
+          message: { verifyingContract: SPENDER },
+        });
+        expect(
+          getSignatureConfirmMessageContent(unsigned, signer),
+        ).toMatchObject({
+          fields: [
+            { label: 'Domain', fields: [{ value: OWNER }] },
+            { label: 'Message', fields: [{ value: SPENDER }] },
+          ],
+        });
+        expect(JSON.parse(getMessagePageText(unsigned, signer))).toEqual(data);
+      }
+    });
+
+    it('keeps non-EVM display unchanged', () => {
+      const unsigned = { type, message: forwarded };
+      const signer = { ...trezor, networkId: 'btc--0' };
       expect(getSignatureConfirmMessageContent(unsigned, signer)).toEqual(
         getSignatureConfirmMessageContent(unsigned),
       );
-      expect(JSON.parse(getMessageViewerText(unsigned, signer))).toEqual({
-        verifyingContract: SPENDER,
-      });
+      expect(JSON.parse(getMessageViewerText(unsigned, signer))).toEqual(
+        data.message,
+      );
     });
   });
+
+  it.each(['hd-1--0', 'hw-1--0'])(
+    'uses the cleaned Conflux V4 amount for %s in summary and full review',
+    (accountId) => {
+      const signer = { networkId: 'cfx--1029', accountId };
+      const message =
+        '{"primaryType":"Transfer","types":{"CIP23Domain":[],"Transfer":[{"name":"amount","type":"uint256"}]},"domain":{},"message":{"amount":"5","amount":"7","extra":9007199254740993}}';
+      const unsigned = { type: EMessageTypesEth.TYPED_DATA_V4, message };
+      const full = getMessagePageText(unsigned, signer);
+      expect(JSON.parse(full)).toEqual({
+        ...(JSON.parse(message) as object),
+        message: { amount: '7' },
+      });
+      expect(full).not.toContain('"5"');
+      expect(full).not.toContain('extra');
+      expect(JSON.parse(getMessageViewerText(unsigned, signer))).toEqual({
+        amount: '7',
+      });
+      expect(getSignatureConfirmMessageContent(unsigned, signer)).toMatchObject(
+        { fields: [{ label: 'Amount', value: '7' }] },
+      );
+      expect(unsigned.message).toBe(message);
+    },
+  );
 
   it.each([EMessageTypesEth.TYPED_DATA_V3, EMessageTypesEth.TYPED_DATA_V4])(
     'shows both signed structures for OneKey %s without undeclared fields',
