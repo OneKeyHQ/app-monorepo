@@ -237,6 +237,7 @@ import {
 import {
   COMPOSABLE_COW_ADDRESS,
   COMPOSABLE_COW_POLLER_ADDRESS,
+  EVM_NATIVE_TOKEN_ADDRESS,
   VERIFIED_COW_TWAP_NETWORK_IDS,
   assertTwapCreateTxMatchesQuote,
   assertTwapDecimalsMatch,
@@ -6928,7 +6929,9 @@ export default class ServiceSwap extends ServiceBase {
         staticInput = undefined;
       }
     }
-    if (!isTwapOrderPair(listedFrom, listedTo, plan ?? item.twapState)) {
+    if (
+      !isTwapOrderPair(listedFrom, listedTo, plan ?? item.twapState ?? item)
+    ) {
       this.logTwapDiagnostic('list-item');
       return undefined;
     }
@@ -7054,11 +7057,20 @@ export default class ServiceSwap extends ServiceBase {
     const local = await this.getTwapOrders({ ...scope, includeDrafts: true });
     for (const previous of local) {
       const listed = remote.get(previous.id);
-      const plan = readVerifiedTwapPlan(previous);
-      // An order ID is a hash of its terms, so the list cannot change the tokens.
+      // An order ID is a hash of its terms, so its tokens never change. The list
+      // may only correct them with terms that reproduce the ID.
       const indexed =
         listed &&
-        (!plan || isTwapOrderPair(listed.fromToken, listed.toToken, plan))
+        isTwapOrderPair(
+          listed.fromToken,
+          listed.toToken,
+          readVerifiedTwapPlan(previous) ??
+            readVerifiedTwapPlan(listed) ?? {
+              sellToken: previous.fromToken.contractAddress,
+              buyToken:
+                previous.toToken.contractAddress || EVM_NATIVE_TOKEN_ADDRESS,
+            },
+        )
           ? listed
           : undefined;
       if (listed && !indexed) {

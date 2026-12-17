@@ -873,6 +873,76 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     },
   );
 
+  it('changes the tokens of a known order without terms only when the list proves them', async () => {
+    const proven = verifiedOrder({ buyToken: DAI });
+    if (!proven.lastState) throw new OneKeyLocalError('missing state');
+    const { service, post, ordersById } = createService();
+    const dai = { ...proven.toToken, contractAddress: DAI };
+    const flat = flatOrder(proven.cowTwapHash);
+    const list = async (row: object) => {
+      post.mockResolvedValueOnce({ data: { data: [row] } });
+      const [order] = await service.refreshTwapOrders(scope);
+      return order.toToken.contractAddress;
+    };
+    expect(await list(flat)).toBe(WETH);
+    expect(await list({ ...flat, toToken: dai })).toBe(WETH);
+    expect(ordersById.get(proven.id)?.toToken.contractAddress).toBe(WETH);
+    expect(
+      await list({
+        ...buildRemoteOrder(proven, proven.lastState),
+        toToken: dai,
+      }),
+    ).toBe(DAI);
+  });
+
+  it.each([
+    ['sell', { sellToken: 1 }],
+    ['buy', { buyToken: {} }],
+  ])(
+    'skips only the listed row whose state has a malformed %s address',
+    async (_, addresses) => {
+      const { service, post } = createService();
+      const other = flatOrder(`0x${'77'.repeat(32)}`);
+      post.mockResolvedValueOnce({
+        data: {
+          data: [
+            {
+              ...flatOrder(),
+              twapState: { ...buildServerState(), ...addresses },
+            },
+            other,
+          ],
+        },
+      });
+      const orders = await service.refreshTwapOrders(scope);
+      expect(orders.map((item) => item.cowTwapHash)).toEqual([
+        other.cowTwapHash,
+      ]);
+    },
+  );
+
+  it('lists a flat order whose own buy token says that it buys ETH', async () => {
+    const { service, post } = createService();
+    const row = flatOrder();
+    post.mockResolvedValueOnce({
+      data: {
+        data: [
+          {
+            ...row,
+            buyToken: EVM_NATIVE_TOKEN_ADDRESS,
+            toToken: {
+              ...row.toToken,
+              contractAddress: '',
+              isNative: undefined,
+            },
+          },
+        ],
+      },
+    });
+    const [order] = await service.refreshTwapOrders(scope);
+    expect(order.toToken).toMatchObject({ symbol: 'ETH', isNative: true });
+  });
+
   it('replaces a stored order whose token cannot be read', async () => {
     const order = verifiedOrder();
     if (!order.lastState) throw new OneKeyLocalError('missing state');

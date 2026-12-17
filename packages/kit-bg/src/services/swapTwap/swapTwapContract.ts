@@ -121,7 +121,7 @@ export function assertVerifiedTwapToken(token: ISwapToken) {
 export function isTwapOrderPair(
   fromToken: ISwapToken,
   toToken: ISwapToken,
-  order?: Pick<ISwapTwapStaticInput, 'sellToken' | 'buyToken'> | null,
+  order?: Partial<Pick<ISwapTwapStaticInput, 'sellToken' | 'buyToken'>>,
 ) {
   const flaggedNative = toToken.isNative ? EVM_NATIVE_TOKEN_ADDRESS : undefined;
   return (
@@ -231,8 +231,14 @@ export interface ISwapTwapStaticInput {
   appData: string;
 }
 
-export function isSameAddress(a?: string, b?: string) {
-  return Boolean(a && b && a.toLowerCase() === b.toLowerCase());
+// Also compares unchecked server values, so any type is accepted.
+export function isSameAddress(a: unknown, b: unknown) {
+  return (
+    typeof a === 'string' &&
+    typeof b === 'string' &&
+    a !== '' &&
+    a.toLowerCase() === b.toLowerCase()
+  );
 }
 
 function isZeroValue(value?: string) {
@@ -353,7 +359,7 @@ export function decodeTwapStaticInput(
   };
 }
 
-/** The terms that a stored order's ID was derived from, if it kept them. */
+/** The terms that an order's ID was derived from, if the order has them. */
 export function readVerifiedTwapPlan(
   order: ISwapTwapLocalOrder,
 ): ISwapTwapStaticInput | undefined {

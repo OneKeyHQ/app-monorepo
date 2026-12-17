@@ -27,6 +27,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { calculateFeeForSend } from '@onekeyhq/shared/src/utils/feeUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
+import { formatLocalizedNumberString } from '@onekeyhq/shared/src/utils/numberUtils';
 import { getSwapTwapOrderProgress } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import type { IFeeInfoUnit } from '@onekeyhq/shared/types/fee';
@@ -54,7 +55,6 @@ import {
   COW_SWAP_DEFAULT_LOGO_URI,
   COW_SWAP_PROVIDER_NAME,
   formatTwapAtomAmount,
-  formatTwapNumber,
   resolveTwapEffectiveOrderState,
 } from '../utils/twapDisplayUtils';
 
@@ -634,9 +634,18 @@ function TwapCancelDialogContent({
               { token: order.fromToken.symbol },
             )}
             value={
-              afterCancel && afterCancel !== '0'
-                ? `${formatTwapNumber(afterCancel, 6)} ${order.fromToken.symbol}`
-                : (afterCancel ?? '–')
+              // It is approved as shown: no rounding, no abbreviation, no clipping.
+              <SizableText
+                size="$bodyMd"
+                flex={1}
+                pl="$2"
+                textAlign="right"
+                $platform-web={{ overflowWrap: 'anywhere' }}
+              >
+                {afterCancel && afterCancel !== '0'
+                  ? `${formatLocalizedNumberString(afterCancel)} ${order.fromToken.symbol}`
+                  : (afterCancel ?? '–')}
+              </SizableText>
             }
           />
         ) : null}
