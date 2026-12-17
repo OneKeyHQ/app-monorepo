@@ -3,14 +3,17 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useIntl } from 'react-intl';
 
 import {
-  Badge,
   Empty,
+  Icon,
   IconButton,
   Notice,
   Page,
+  SizableText,
   Spinner,
+  Stack,
   YStack,
 } from '@onekeyhq/components';
+import type { IBadgeType, IKeyOfIcons } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
 import { useOneKeyAuth } from '@onekeyhq/kit/src/components/OneKeyAuth/useOneKeyAuth';
@@ -57,6 +60,45 @@ type IUnifiedRecord =
       data: IPrizeClaimRecord;
     };
 
+/**
+ * Status at the end of a row as plain text. Only a status that needs the
+ * user's attention gets a color, so the list stays calm.
+ */
+function RecordStatusText({
+  label,
+  badgeType,
+}: {
+  label: string;
+  badgeType: IBadgeType;
+}) {
+  return (
+    <SizableText
+      size="$bodyMd"
+      color={badgeType === 'critical' ? '$textCritical' : '$textSubdued'}
+      flexShrink={0}
+    >
+      {label}
+    </SizableText>
+  );
+}
+
+/** One tile size for every row, so titles line up across record kinds. */
+function RecordIconTile({ name }: { name: IKeyOfIcons }) {
+  return (
+    <Stack
+      w="$10"
+      h="$10"
+      bg="$bgSubdued"
+      borderRadius="$3"
+      borderCurve="continuous"
+      ai="center"
+      jc="center"
+    >
+      <Icon name={name} size="$5" color="$iconSubdued" />
+    </Stack>
+  );
+}
+
 function PrizeRecordRow({
   record,
   onPress,
@@ -70,21 +112,19 @@ function PrizeRecordRow({
   return (
     <ListItem
       testID={`${RedemptionTestIDs.historyItem}-${record.claimId}`}
-      {...(record.prize.imageUrl
-        ? {
-            renderAvatar: (
-              <PrizeImage uri={record.prize.imageUrl} size="$10" p="$0.5" />
-            ),
-          }
-        : { icon: 'GiftOutline' as const })}
+      renderAvatar={
+        record.prize.imageUrl ? (
+          <PrizeImage uri={record.prize.imageUrl} size="$10" p="$0.5" />
+        ) : (
+          <RecordIconTile name="GiftOutline" />
+        )
+      }
       title={record.prize.name ?? record.campaignTitle}
       subtitle={formatDate(record.submittedAt, { hideSeconds: true })}
       drillIn
       onPress={handlePress}
     >
-      <Badge badgeType={status.badgeType} badgeSize="sm">
-        <Badge.Text>{status.label}</Badge.Text>
-      </Badge>
+      <RecordStatusText label={status.label} badgeType={status.badgeType} />
     </ListItem>
   );
 }
@@ -100,16 +140,17 @@ function LegacyRecordRow({ item }: { item: IRedemptionRecordItem }) {
 
   return (
     <ListItem
-      icon="GiftOutline"
+      renderAvatar={<RecordIconTile name="GiftOutline" />}
       title={item.title}
       subtitle={`${item.description} · ${formatDate(item.redeemedAt, {
         hideSeconds: true,
       })}`}
     >
-      <Badge badgeType={isSuccess ? 'success' : 'default'} badgeSize="sm">
-        <Badge.Text>{statusText}</Badge.Text>
-      </Badge>
-      {/* Invisible chevron placeholder so the badge aligns with drillIn rows. */}
+      <RecordStatusText
+        label={statusText}
+        badgeType={isSuccess ? 'success' : 'default'}
+      />
+      {/* Invisible chevron placeholder so the status aligns with drillIn rows. */}
       <ListItem.DrillIn opacity={0} />
     </ListItem>
   );
@@ -143,15 +184,16 @@ function BtcRewardRecordRow({
 
   return (
     <ListItem
-      icon="TicketOutline"
+      renderAvatar={<RecordIconTile name="TicketOutline" />}
       title={title}
       subtitle={subtitle}
       drillIn
       onPress={handlePress}
     >
-      <Badge badgeType={statusConfig.badgeType} badgeSize="sm">
-        <Badge.Text>{statusConfig.label}</Badge.Text>
-      </Badge>
+      <RecordStatusText
+        label={statusConfig.label}
+        badgeType={statusConfig.badgeType}
+      />
     </ListItem>
   );
 }
