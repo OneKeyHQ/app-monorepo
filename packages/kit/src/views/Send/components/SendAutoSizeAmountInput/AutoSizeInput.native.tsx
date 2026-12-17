@@ -355,6 +355,7 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
       );
     }
 
+    const sideColor = keypadProps && !value ? placeholderColor : textColor;
     return (
       <Stack width="100%" alignItems="center" py="$1" overflow="hidden">
         <AutoSizeInputView
@@ -382,8 +383,8 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
           autoCorrect={false}
           autoCapitalize="none"
           textColor={textColor}
-          prefixColor={textColor}
-          suffixColor={textColor}
+          prefixColor={sideColor}
+          suffixColor={sideColor}
           placeholderColor={placeholderColor}
           selectionColor={selectionColor}
           prefixMarginRight={currencyLabel ? inlinePrefixGapPx : 0}

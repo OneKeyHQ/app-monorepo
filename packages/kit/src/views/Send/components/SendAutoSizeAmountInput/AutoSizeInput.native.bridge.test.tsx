@@ -22,6 +22,8 @@ type IBridgeProps = {
 };
 
 type INativeProps = {
+  prefixColor?: string;
+  suffixColor?: string;
   suffixMarginLeft?: number;
   keypadState?: {
     value: string;
@@ -118,11 +120,14 @@ function renderAmount(
   onExternalInput?: (input: IAutoSizeExternalInput) => void,
   inputAnimation?: 'typing' | 'instant',
   editor?: IAutoSizeInputProps['editor'],
+  value = '12',
 ) {
   mockBridgeProps = undefined;
   return render(
     <AutoSizeInput
-      value="12"
+      value={value}
+      textColor="#111111"
+      placeholderColor="#888888"
       editor={editor}
       fontSize={48}
       maxFontSize={48}
@@ -169,6 +174,26 @@ describe.each(['ios', 'android'])('%s amount editor', (os) => {
     );
     return { input, onSelection };
   }
+
+  it('matches the placeholder color on both native side labels only for empty keypad amounts', () => {
+    mockOS = os;
+    const editor = {
+      revision: 1,
+      selection: { start: 0, end: 0 },
+      onSelection: jest.fn(),
+      reset: jest.fn(),
+      decimalSelected: false,
+      applyKey: jest.fn(),
+    };
+    for (const value of ['', '0', '12']) {
+      renderAmount(jest.fn(), 'typing', editor, value);
+      const color = value ? '#111111' : '#888888';
+      expect(mockNativeProps.prefixColor).toBe(color);
+      expect(mockNativeProps.suffixColor).toBe(color);
+    }
+    renderAmount(undefined, undefined, undefined, '');
+    expect(mockNativeProps.suffixColor).toBe('#111111');
+  });
 
   it('uses a single native editor on supported binaries, including single digit paste', () => {
     const { input, onSelection } = mountEditor(1, 1, true);
