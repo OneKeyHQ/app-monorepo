@@ -39,7 +39,6 @@ import {
   EOnboardingV2Routes,
   ERootRoutes,
 } from '@onekeyhq/shared/src/routes';
-import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import {
   ESwapTwapFormError,
   SWAP_TWAP_INTERVAL_PRESETS_SECONDS,
@@ -54,7 +53,14 @@ import type { ISwapTwapQuoteResult } from '@onekeyhq/shared/types/swap/twapTypes
 import { ESwapDirectionType } from '@onekeyhq/shared/types/swap/types';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
-import { useSwapAddressInfo } from '../../hooks/useSwapAccount';
+import {
+  useSwapAddressInfo,
+  useSwapRecipientAddressInfo,
+} from '../../hooks/useSwapAccount';
+import {
+  SwapRecipientRow,
+  useSwapRecipientLabels,
+} from '../../pages/components/SwapRecipientRow';
 import {
   COW_SWAP_DEFAULT_LOGO_URI,
   COW_SWAP_PROVIDER_NAME,
@@ -580,8 +586,14 @@ export const TwapProviderAndActionSection = memo(
     const { createAddress } = useAccountSelectorCreateAddress();
     const { activeAccount } = useActiveAccount({ num: 0 });
     const fromAddressInfo = useSwapAddressInfo(ESwapDirectionType.FROM);
-    const toAddressInfo = useSwapAddressInfo(ESwapDirectionType.TO);
     const [swapEnableRecipientAddress] = useSwapRecipientAddressSetting();
+    // Looked up even while the setting is off: a recipient typed in the Swap
+    // tab's private mode still receives this order, so it has to be visible.
+    const recipientInfo = useSwapRecipientAddressInfo(true);
+    const recipientLabels = useSwapRecipientLabels(recipientInfo);
+    const showRecipient =
+      Boolean(fromToken && toToken) &&
+      (swapEnableRecipientAddress || Boolean(recipientInfo));
     const [creatingAddress, setCreatingAddress] = useState(false);
 
     const handleConnectWallet = useCallback(() => {
@@ -912,40 +924,12 @@ export const TwapProviderAndActionSection = memo(
             </XStack>
           ) : null}
 
-          {swapEnableRecipientAddress && onOpenRecipientAddress ? (
-            <XStack
-              alignItems="center"
-              justifyContent="space-between"
-              cursor="pointer"
-              onPress={onOpenRecipientAddress}
-            >
-              <SizableText size="$bodyMd" color="$textSubdued">
-                {intl.formatMessage({
-                  id: ETranslations.swap_page_recipient_send_to,
-                })}
-              </SizableText>
-              <XStack alignItems="center" gap="$1">
-                <SizableText
-                  size="$bodyMdMedium"
-                  color="$text"
-                  maxWidth={180}
-                  numberOfLines={1}
-                >
-                  {accountUtils.shortenAddress({
-                    address: toAddressInfo.address,
-                    leadingLength: 6,
-                    trailingLength: 6,
-                  }) ||
-                    intl.formatMessage({
-                      id: ETranslations.swap_page_recipient_add,
-                    })}
-                </SizableText>
-                <Icon
-                  name="ChevronRightSmallOutline"
-                  size="$4"
-                  color="$iconSubdued"
-                />
-              </XStack>
+          {showRecipient && onOpenRecipientAddress ? (
+            <XStack testID="swap-twap-recipient-row" minWidth={0}>
+              <SwapRecipientRow
+                labels={recipientLabels}
+                onOpenRecipientAddress={onOpenRecipientAddress}
+              />
             </XStack>
           ) : null}
         </YStack>

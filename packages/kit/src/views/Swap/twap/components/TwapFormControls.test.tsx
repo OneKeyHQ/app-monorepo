@@ -104,9 +104,13 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
   useSwapRecipientAddressSetting: () => mockRecipientSetting(),
 }));
 
-const mockSwapAddressInfo = jest.fn<{ address?: string }, []>(() => ({}));
+const mockRecipientInfo = jest.fn<
+  { showAddress: string; isExtAccount: boolean } | undefined,
+  []
+>(() => undefined);
 jest.mock('../../hooks/useSwapAccount', () => ({
-  useSwapAddressInfo: () => mockSwapAddressInfo(),
+  useSwapAddressInfo: () => ({ address: undefined }),
+  useSwapRecipientAddressInfo: () => mockRecipientInfo(),
 }));
 
 jest.mock('./TwapSchedulePreview', () => ({
@@ -326,9 +330,13 @@ describe('TwapProviderAndActionSection schedule sheet', () => {
   });
 
   describe('recipient row', () => {
-    const renderWithRecipient = (address?: string) => {
-      mockRecipientSetting.mockReturnValue([true]);
-      mockSwapAddressInfo.mockReturnValue({ address });
+    const recipient = { showAddress: '0xd8da...a96045', isExtAccount: true };
+    const renderRow = (
+      settingOn: boolean,
+      info: typeof recipient | undefined,
+    ) => {
+      mockRecipientSetting.mockReturnValue([settingOn]);
+      mockRecipientInfo.mockReturnValue(info);
       render(
         <TwapProviderAndActionSection
           fromToken={usdc}
@@ -345,16 +353,31 @@ describe('TwapProviderAndActionSection schedule sheet', () => {
       );
     };
 
-    it('shows both ends of the address', () => {
-      renderWithRecipient('0xd8da6bf26964af9d7eed9e03e53415d37aa96045');
+    it('shows the chosen recipient', () => {
+      renderRow(true, recipient);
+
+      expect(screen.getByText('0xd8da...a96045')).toBeTruthy();
+      expect(
+        screen.getByText('(swap_page.recipient_external_account'),
+      ).toBeTruthy();
+    });
+
+    it('offers to add one while none is chosen', () => {
+      renderRow(true, undefined);
+
+      expect(screen.getByText('swap_page.recipient_add')).toBeTruthy();
+    });
+
+    it('still shows a recipient the order would go to while the setting is off', () => {
+      renderRow(false, recipient);
 
       expect(screen.getByText('0xd8da...a96045')).toBeTruthy();
     });
 
-    it('offers to add one while there is none', () => {
-      renderWithRecipient(undefined);
+    it('is hidden while the setting is off and none is chosen', () => {
+      renderRow(false, undefined);
 
-      expect(screen.getByText('swap_page.recipient_add')).toBeTruthy();
+      expect(screen.queryByText('swap_page.recipient_send_to')).toBeNull();
     });
   });
 });

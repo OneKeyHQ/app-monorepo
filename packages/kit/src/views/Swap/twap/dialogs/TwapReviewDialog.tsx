@@ -922,10 +922,6 @@ function TwapReviewDialogContent({
     );
   }
 
-  const hasCustomRecipient =
-    effectiveReceivingAddress.toLowerCase() !==
-    snapshot.userAddress.toLowerCase();
-
   return (
     <YStack gap="$5">
       <YStack gap="$4">
@@ -1000,19 +996,6 @@ function TwapReviewDialogContent({
           })}
           value={priceProtectionSummary}
         />
-
-        {hasCustomRecipient ? (
-          <PreSwapInfoItem
-            title={intl.formatMessage({
-              id: ETranslations.swap_page_recipient_send_to,
-            })}
-            value={accountUtils.shortenAddress({
-              address: effectiveReceivingAddress,
-              leadingLength: 6,
-              trailingLength: 6,
-            })}
-          />
-        ) : null}
 
         <PreSwapInfoItem
           title={intl.formatMessage({
