@@ -100,6 +100,7 @@ export function useMarketNativeListPresentation({
       providerAccessibilityLabel: intl.formatMessage({
         id: ETranslations.swap_history_detail_provider,
       }),
+      successIconColor: theme.iconSuccess.val,
       positiveBackground: theme.bgAccent.val,
       negativeBackground: theme.bgCriticalStrong.val,
       neutralBackground: theme.neutral9.val,
@@ -199,6 +200,39 @@ export function NativeMarketList({
   const columnMode = platformEnv.isNative
     ? resolveMarketColumnMode(listWidth, hasLeadingAction)
     : 'compact';
+  const reconfigureQuotes = platformEnv.isNativeIOS && columnMode === 'compact';
+  // iOS invalidates the entire list's action anchor when any row reconfigures.
+  // Keep using quote-only patches while a badge or menu owns the anchor.
+  const activeAnchor = useRef<string | undefined>(undefined);
+  const bindList = useCallback(
+    (list: NativeListRef | null) => {
+      if (!list || !platformEnv.isNativeIOS) {
+        listRef.current = list;
+        return;
+      }
+      listRef.current = {
+        ...list,
+        setActionAnchorState(state) {
+          if (state.open) {
+            activeAnchor.current = state.token;
+          } else if (activeAnchor.current === state.token) {
+            activeAnchor.current = undefined;
+          }
+          list.setActionAnchorState(state);
+        },
+      };
+    },
+    [listRef],
+  );
+  const handleAnchorInvalidated = useCallback(
+    (event: ActionAnchorInvalidatedEvent) => {
+      if (activeAnchor.current === event.token) {
+        activeAnchor.current = undefined;
+      }
+      onActionAnchorInvalidated?.(event);
+    },
+    [onActionAnchorInvalidated],
+  );
   const responsiveRows = useMemo(
     () =>
       rows.map((row) => {
@@ -218,7 +252,10 @@ export function NativeMarketList({
         }
         return {
           ...wideRow,
-          metrics: metrics.slice(0, columnMode === 'two' ? 2 : 3),
+          metrics:
+            columnMode === 'two'
+              ? metrics.filter((metric) => metric.key !== 'volume')
+              : metrics,
         };
       }),
     [columnMode, rows],
@@ -280,10 +317,17 @@ export function NativeMarketList({
     responsiveRows,
     showEnd,
   ]);
+  const planPatches = useCallback<typeof buildMarketNativeRowPatches>(
+    (previous, next) =>
+      buildMarketNativeRowPatches(previous, next, {
+        reconfigureQuotes: reconfigureQuotes && !activeAnchor.current,
+      }),
+    [reconfigureQuotes],
+  );
   const nativeSnapshot = useNativeListSnapshot({
     snapshot,
     listRef,
-    planPatches: buildMarketNativeRowPatches,
+    planPatches,
   });
   const listHeader =
     columnMode !== 'compact' ? (
@@ -307,17 +351,6 @@ export function NativeMarketList({
           >
             {intl.formatMessage({ id: ETranslations.global_price })}
           </SizableText>
-          <SizableText
-            flex={1}
-            textAlign="right"
-            size="$bodySmMedium"
-            color="$textSubdued"
-          >
-            {changeColumnTitle ??
-              intl.formatMessage({
-                id: ETranslations.dexmarket_banner_token_24hchange,
-              })}
-          </SizableText>
           {columnMode === 'three' ? (
             <SizableText
               flex={1}
@@ -330,12 +363,23 @@ export function NativeMarketList({
               })}
             </SizableText>
           ) : null}
+          <SizableText
+            flex={1}
+            textAlign="right"
+            size="$bodySmMedium"
+            color="$textSubdued"
+          >
+            {changeColumnTitle ??
+              intl.formatMessage({
+                id: ETranslations.dexmarket_banner_token_24hchange,
+              })}
+          </SizableText>
         </XStack>
       </XStack>
     ) : undefined;
   return (
     <NativeList
-      ref={listRef}
+      ref={bindList}
       style={NATIVE_LIST_STYLE.fill}
       snapshot={nativeSnapshot}
       listHeader={listHeader}
@@ -344,7 +388,7 @@ export function NativeMarketList({
       testID={testID}
       onLayout={onListLayout}
       onRowAction={onRowAction}
-      onActionAnchorInvalidated={onActionAnchorInvalidated}
+      onActionAnchorInvalidated={handleAnchorInvalidated}
       onEndReached={onEndReached}
     />
   );

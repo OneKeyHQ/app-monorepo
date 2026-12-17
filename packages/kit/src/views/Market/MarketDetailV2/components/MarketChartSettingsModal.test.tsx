@@ -45,6 +45,7 @@ const mockShowTradingViewChartSettingsDialog = jest.fn<
 >();
 let mockIsMobileLayout = false;
 let mockIsNative = false;
+let mockIsNativeIOSPad = false;
 let mockChartSettings = createTradingViewNativeChartSettings();
 const mockNavigationPop = jest.fn();
 const mockChartSourceRow = jest.fn<null, [IChartSourceRowProps]>(() => null);
@@ -82,6 +83,9 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   default: {
     get isNative() {
       return mockIsNative;
+    },
+    get isNativeIOSPad() {
+      return mockIsNativeIOSPad;
     },
   },
 }));
@@ -131,6 +135,7 @@ describe('MarketChartSettingsModal', () => {
     jest.clearAllMocks();
     mockIsMobileLayout = false;
     mockIsNative = false;
+    mockIsNativeIOSPad = false;
     mockRouteParams = undefined;
     mockChartSettings = createTradingViewNativeChartSettings();
     mockSetChartSettings.mockImplementation((update) => {
@@ -156,6 +161,7 @@ describe('MarketChartSettingsModal', () => {
       'futureEvents',
       'pastEvents',
       'clickInteraction',
+      'vibration',
       'previousClose',
       'navigationButtons',
     ]);
@@ -290,6 +296,7 @@ describe('MarketChartSettingsModal', () => {
     expect(props.mobileLayout).toBe(false);
     expect(props.onChange).toBeUndefined();
     expect(props.hiddenOptionIds).toContain('clickInteraction');
+    expect(props.hiddenOptionIds).toContain('vibration');
     expect(props.hiddenOptionIds).toContain('previousClose');
     expect(props.hiddenOptionIds).toContain('navigationButtons');
 
@@ -311,6 +318,49 @@ describe('MarketChartSettingsModal', () => {
     expect(mockCloseDialog).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps an open dialog on the chart's current sections", () => {
+    const extraSections = [
+      {
+        id: 'own',
+        icon: 'AlignLeftOutline' as const,
+        label: 'Own',
+        Component: () => null,
+      },
+    ];
+    let sections: typeof extraSections | undefined = extraSections;
+    const listeners = new Set<() => void>();
+    const setSections = (next: typeof sections) => {
+      sections = next;
+      listeners.forEach((onChange) => onChange());
+    };
+    showMarketChartSettingsDialog({
+      extraSections: {
+        getSnapshot: () => sections,
+        subscribe: (onChange) => {
+          listeners.add(onChange);
+          return () => {
+            listeners.delete(onChange);
+          };
+        },
+      },
+    });
+    render(
+      mockShowTradingViewChartSettingsDialog.mock.calls[0][0].renderContent(
+        mockCloseDialog,
+      ),
+    );
+    const getShownSections = () =>
+      mockTradingViewChartSettings.mock.calls.at(-1)?.[0].extraSections;
+    expect(getShownSections()).toBe(extraSections);
+
+    // The chart stops offering its section while the dialog is open.
+    act(() => setSections(undefined));
+    expect(getShownSections()).toBeUndefined();
+
+    act(() => setSections(extraSections));
+    expect(getShownSections()).toBe(extraSections);
+  });
+
   it('exposes the implemented click interaction only on native platforms', () => {
     mockIsNative = true;
     render(<MarketChartSettingsModal />);
@@ -325,6 +375,18 @@ describe('MarketChartSettingsModal', () => {
       'previousClose',
       'navigationButtons',
     ]);
+  });
+
+  it('offers vibration on phones only, not on iPads', () => {
+    mockIsNative = true;
+    mockIsNativeIOSPad = true;
+    render(<MarketChartSettingsModal />);
+
+    const hiddenOptionIds =
+      mockTradingViewChartSettings.mock.calls[0][0].hiddenOptionIds;
+    expect(hiddenOptionIds).toContain('vibration');
+    // An iPad still takes taps.
+    expect(hiddenOptionIds).not.toContain('clickInteraction');
   });
 
   it('offers navigation buttons only when the chart opts in', () => {

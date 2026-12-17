@@ -427,6 +427,12 @@ const SwapSettingsDialogContent = ({
     (resolvedSwapType !== ESwapTabSwitchType.LIMIT &&
       resolvedSwapType !== ESwapTabSwitchType.TWAP) ||
     focusSwapPro;
+  // TWAP always routes through one provider, so like Limit and Stock it has
+  // no provider list to manage.
+  const showProviderSettings =
+    resolvedSwapType !== ESwapTabSwitchType.LIMIT &&
+    resolvedSwapType !== ESwapTabSwitchType.STOCK &&
+    resolvedSwapType !== ESwapTabSwitchType.TWAP;
   const dialogContentMaxHeight = useMemo(() => {
     if (!platformEnv.isNative || keyboardHeight <= 0) {
       return undefined;
@@ -575,8 +581,7 @@ const SwapSettingsDialogContent = ({
             onChange={setRecipientAddressSetting}
           />
         )}
-        {resolvedSwapType !== ESwapTabSwitchType.LIMIT &&
-        resolvedSwapType !== ESwapTabSwitchType.STOCK ? (
+        {showProviderSettings ? (
           <>
             <SwapProviderSettingItem
               title={intl.formatMessage({

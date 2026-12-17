@@ -31,7 +31,10 @@ import type {
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 
 import { ReferralJobTabs } from '../InviteReward/components/ReferralJobTabs';
-import { ReferralTabCrossLink } from '../InviteReward/components/ReferralTabCrossLink';
+import {
+  ReferralTabCrossLink,
+  ReferralTabCrossLinkFooter,
+} from '../InviteReward/components/ReferralTabCrossLink';
 import {
   EReferralPageTab,
   IS_BENEFITS_TAB_ENABLED,
@@ -259,13 +262,27 @@ function ReferAFriendPageWrapper() {
       setPhaseState={requestPhase}
     />
   );
-  const footer =
-    isInviteTab && postConfig && !showInlineActions ? (
+  // Compact headers fold the tabs into the title, so Perks pins its link to
+  // the invite tab instead of ending its content with it (OK-66044).
+  const showPerksFooter = !isInviteTab && isCompactHeader;
+  let footer: ReactNode = null;
+  if (isInviteTab && postConfig && !showInlineActions) {
+    footer = (
       <Stack px="$4" py="$4" bg="$bgApp">
         {actions}
         {perksLink}
       </Stack>
-    ) : null;
+    );
+  } else if (showPerksFooter) {
+    footer = (
+      <ReferralTabCrossLinkFooter
+        testID="refer-friends-to-invite-link"
+        prompt={tabCopy.toInvitePrompt}
+        action={tabCopy.toInviteAction}
+        onPress={openInvite}
+      />
+    );
+  }
 
   return (
     <Page
@@ -341,7 +358,7 @@ function ReferAFriendPageWrapper() {
           <Page.Container padded={false} flex={1}>
             <MyRewardsContent
               entry={route.params?.perksEntry ?? 'route'}
-              onOpenInvite={openInvite}
+              onOpenInvite={showPerksFooter ? undefined : openInvite}
             />
           </Page.Container>
         )}

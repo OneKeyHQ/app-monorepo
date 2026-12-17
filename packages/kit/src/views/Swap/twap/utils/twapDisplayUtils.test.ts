@@ -1,3 +1,8 @@
+import { createIntl } from 'react-intl';
+
+import enMessages from '@onekeyhq/shared/src/locale/json/en_US.json';
+import frMessages from '@onekeyhq/shared/src/locale/json/fr_FR.json';
+import zhMessages from '@onekeyhq/shared/src/locale/json/zh_CN.json';
 import {
   ESwapTwapOrderStatus,
   ESwapTwapPartStatus,
@@ -13,7 +18,9 @@ import {
   buildTwapSchedulePreviewRows,
   evaluateTwapNextPartWarning,
   formatTwapCurrentRate,
+  formatTwapDuration,
   formatTwapNextPartCountdown,
+  getTwapDurationLabelParts,
   getTwapOrderStatusBadgeConfig,
   getTwapPartStatusBadgeConfig,
   resolveTwapEffectiveOrderState,
@@ -38,6 +45,28 @@ const wbtcToken: ISwapToken = {
 };
 
 describe('twapDisplayUtils', () => {
+  it('localizes durations with each language spacing', () => {
+    const en = createIntl({ locale: 'en', messages: enMessages });
+    const zh = createIntl({ locale: 'zh-CN', messages: zhMessages });
+
+    expect(formatTwapDuration(en, 3600)).toBe('1h');
+    expect(formatTwapDuration(en, 90 * 60)).toBe('1.5h');
+    expect(formatTwapDuration(zh, 3600)).toBe('1 小时');
+    expect(formatTwapDuration(zh, 7 * 24 * 3600)).toBe('1 周');
+    const fr = createIntl({ locale: 'fr-FR', messages: frMessages });
+    expect(formatTwapDuration(fr, 100 * 3600)).toBe('4,2 j');
+    expect(getTwapDurationLabelParts(en, 300)).toEqual({
+      prefix: '',
+      count: '5',
+      suffix: 'm',
+    });
+    expect(getTwapDurationLabelParts(zh, 300)).toEqual({
+      prefix: '',
+      count: '5',
+      suffix: ' 分钟',
+    });
+  });
+
   it('formats current rate with stablecoin as quote asset by default and supports inversion', () => {
     expect(
       formatTwapCurrentRate({
@@ -92,11 +121,11 @@ describe('twapDisplayUtils', () => {
     expect(rows).toHaveLength(3);
     expect(rows[0]).toEqual({
       partNumber: 1,
-      offsetLabel: undefined,
+      offsetSeconds: undefined,
       sellAmountText: '3.3333 USDC',
       buyEstimateText: '0.00003 WBTC',
     });
-    expect(rows[2]?.offsetLabel).toBe('+2h');
+    expect(rows[2]?.offsetSeconds).toBe(2 * 3600);
   });
 
   it('falls back to frontend division and token price only when server quote has no cowTwap', () => {
@@ -111,11 +140,11 @@ describe('twapDisplayUtils', () => {
     expect(rows).toHaveLength(6);
     expect(rows[0]).toEqual({
       partNumber: 1,
-      offsetLabel: undefined,
+      offsetSeconds: undefined,
       sellAmountText: '20,000 USDC',
       buyEstimateText: '0.1802 WBTC',
     });
-    expect(rows[5]?.offsetLabel).toBe('+5h');
+    expect(rows[5]?.offsetSeconds).toBe(5 * 3600);
   });
 
   it('evaluates C3 balance and allowance warnings for the next pending part', () => {
@@ -215,7 +244,7 @@ describe('twapDisplayUtils', () => {
       getTwapPartStatusBadgeConfig(ESwapTwapPartStatus.PENDING, true).badgeType,
     ).toBe('warning');
 
-    const fallbackState = resolveTwapEffectiveOrderState({
+    const order: ISwapTwapLocalOrder = {
       id: 'order-2',
       networkId: 'evm--1',
       userAddress: '0x1111111111111111111111111111111111111111',
@@ -229,9 +258,23 @@ describe('twapDisplayUtils', () => {
       numberOfParts: 6,
       timeBetweenParts: 3600,
       priceProtectionPercent: 5,
-    });
+    };
+    const fallbackState = resolveTwapEffectiveOrderState(order);
     expect(fallbackState.parts).toHaveLength(6);
     expect(fallbackState.partSellAmount).toBe('20000000000');
+
+    const cancelling = { ...order, cancelTxId: '0x04' };
+    expect(resolveTwapEffectiveOrderState(cancelling).status).toBe(
+      ESwapTwapOrderStatus.OPEN,
+    );
+    const cancelled = {
+      ...fallbackState,
+      active: false,
+      status: ESwapTwapOrderStatus.CANCELLED,
+    };
+    expect(
+      resolveTwapEffectiveOrderState({ ...cancelling, lastState: cancelled }),
+    ).toEqual(cancelled);
   });
 
   it('formats next part countdown in minutes and hours', () => {

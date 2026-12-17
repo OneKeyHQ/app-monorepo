@@ -50,6 +50,10 @@ jest.mock('../states/jotai/atoms/prime', () => ({
 }));
 
 jest.mock('../states/jotai/atoms/devSettings', () => ({
+  getDevSettingsNewConfirmLayout: (devSettings: {
+    enabled?: boolean;
+    settings?: { legacyConfirmLayout?: boolean };
+  }) => !(devSettings.enabled && devSettings.settings?.legacyConfirmLayout),
   devSettingsPersistAtom: {
     get: jest.fn(async () => ({ enabled: false, settings: {} })),
   },
@@ -1577,6 +1581,33 @@ describe('ServiceSignatureConfirm.buildDecodedTx', () => {
         type: EParseTxComponentType.Approve,
         spender: evmChecksumSpender,
       }),
+    ]);
+  });
+
+  it('names the account row it adds to a display it built itself', async () => {
+    const service = buildService(buildParsedTx({ components: [] }));
+    const localDecodedTx = buildLocalDecodedTx();
+    // As a Lightning transaction is decoded: it names no signer for a page to tell the account's address by.
+    localDecodedTx.signer = '';
+    mockGetVault.mockResolvedValue({
+      buildDecodedTx: jest.fn().mockResolvedValue(localDecodedTx),
+    });
+
+    const [decodedTx] = await service.buildDecodedTxs({
+      networkId,
+      accountId,
+      accountAddress,
+      unsignedTxs: [buildUnsignedTx()],
+    });
+
+    expect(decodedTx.isLocalParsed).toBe(true);
+    const accountRows = decodedTx.txDisplay?.components.filter(
+      (component) =>
+        component.type === EParseTxComponentType.Address &&
+        component.role === EParseTxComponentRole.Account,
+    );
+    expect(accountRows).toEqual([
+      expect.objectContaining({ address: accountAddress }),
     ]);
   });
 

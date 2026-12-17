@@ -6,9 +6,12 @@ import {
   useSwapTwapOrdersAtom,
   useSwapTwapOrdersLoadingAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
-import { isSwapTwapOrderEnded } from '@onekeyhq/shared/src/utils/swapTwapUtils';
+import {
+  isSwapTwapOrderEnded,
+  shouldListSwapTwapOrder,
+} from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
-import { COW_VAULT_RELAYER_ADDRESS } from '@onekeyhq/shared/types/swap/twapTypes';
+import { COMPOSABLE_COW_POLLER_ADDRESS } from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
 import {
   EProtocolOfExchange,
@@ -81,7 +84,8 @@ export function useSwapTwapOrders({
         }
       >();
       for (const item of openItems) {
-        const spenderAddress = COW_VAULT_RELAYER_ADDRESS;
+        const spenderAddress =
+          item.allowanceTarget || COMPOSABLE_COW_POLLER_ADDRESS;
         const key = buildOrderFundingKey(
           item.networkId,
           item.fromToken.contractAddress,
@@ -177,7 +181,7 @@ export function useSwapTwapOrders({
           latestAddressRef.current?.toLowerCase() ===
             targetAddress.toLowerCase()
         ) {
-          setOrders(cached);
+          setOrders(cached.filter(shouldListSwapTwapOrder));
         }
 
         const refreshed =
@@ -189,7 +193,7 @@ export function useSwapTwapOrders({
           latestAddressRef.current?.toLowerCase() ===
             targetAddress.toLowerCase()
         ) {
-          setOrders(refreshed);
+          setOrders(refreshed.filter(shouldListSwapTwapOrder));
           await refreshOpenOrderFunding(
             refreshed,
             targetAddress,
@@ -289,7 +293,7 @@ export function useSwapTwapOrders({
       const key = buildOrderFundingKey(
         order.networkId,
         order.fromToken.contractAddress,
-        order.allowanceTarget || COW_VAULT_RELAYER_ADDRESS,
+        order.allowanceTarget || COMPOSABLE_COW_POLLER_ADDRESS,
       );
       const funding = fundingMap[key];
       result[order.id] = evaluateTwapNextPartWarning({

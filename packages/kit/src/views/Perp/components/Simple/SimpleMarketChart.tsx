@@ -66,6 +66,10 @@ import {
 } from '@onekeyhq/shared/src/utils/appVisibility';
 import { LRUCache } from '@onekeyhq/shared/src/utils/cacheUtils';
 import {
+  type IPerpsAllDexsAssetCtxsUpdate,
+  getPerpsAssetCtxFieldsFromAllDexsUpdate,
+} from '@onekeyhq/shared/src/utils/perpsAllDexsAssetCtxsSync';
+import {
   getDexIndexByAssetId,
   toCtxIndex,
 } from '@onekeyhq/shared/src/utils/perpsDexUtils';
@@ -74,10 +78,7 @@ import {
   parseDexCoin,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
 import { SUB_DEX_LIST } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
-import type {
-  IWsAllDexsAssetCtxs,
-  IWsAllMids,
-} from '@onekeyhq/shared/types/hyperliquid/sdk';
+import type { IWsAllMids } from '@onekeyhq/shared/types/hyperliquid/sdk';
 import { ESubscriptionType } from '@onekeyhq/shared/types/hyperliquid/types';
 
 import { usePerpsMarketDataFreshness } from '../../hooks/usePerpsMarketDataFreshness';
@@ -246,7 +247,8 @@ function SimpleMarketLineChart({
     {
       initResult: initialHistory,
       watchLoading: true,
-      // Keep the timer stable; changing it delays range switches in usePromiseResult.
+      // Each range mounts a new chart. Start its request before the next timer tick.
+      runImmediatelyOnMount: true,
       pollingInterval: STOCK_SIMPLE_CHART_POLLING_MS,
       overrideIsFocused: (isFocused) => isFocused && active,
       revalidateOnFocus: true,
@@ -288,10 +290,11 @@ function SimpleMarketLineChart({
         event.subType === ESubscriptionType.ALL_DEXS_ASSET_CTXS &&
         ctxIndex >= 0
       ) {
-        const ctxs = (event.data as IWsAllDexsAssetCtxs).ctxs?.find(
-          ([name]) => name === dex || (!dex && name === 'perps'),
-        )?.[1];
-        price = ctxs?.[ctxIndex]?.midPx;
+        price = getPerpsAssetCtxFieldsFromAllDexsUpdate(
+          event.data as IPerpsAllDexsAssetCtxsUpdate,
+          dex ?? '',
+          ctxIndex,
+        )?.midPx;
       }
       if (!price || !Number.isFinite(Number(price)) || Number(price) <= 0)
         return;

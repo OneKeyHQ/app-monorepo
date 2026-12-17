@@ -408,10 +408,15 @@ describe('market native list rows', () => {
     expect(partial.price).toBe(
       buildPerpsMarketRow({ item: perp, presentation }).price,
     );
+    expect(partial.metrics?.map((metric) => metric.key)).toEqual([
+      'price',
+      'volume',
+      'change',
+    ]);
     expect(partial.metrics?.map((metric) => metric.text)).toEqual([
       partial.price,
-      '--',
       'Loading…',
+      '--',
     ]);
     const zero = makeRow({ ...perp, volume24h: '0', change24hPercent: 0 });
     expect(zero.subtitle).toBe('$0');
@@ -584,10 +589,10 @@ describe('market native list rows', () => {
         verticalPadding: 12,
         leadingGap: 14,
         lineGap: 4,
+        contentTrailingGap: 8,
         trailingGap: 8,
         subtitle: { fontSize: 12, lineHeight: 16 },
       });
-      expect(row.style?.contentTrailingGap).toBeUndefined();
       expect(row.style?.subtitleTrailingPadding).toBeUndefined();
     }
     // The Perps list keeps its compact badges.
@@ -1077,13 +1082,12 @@ describe('market native list rows', () => {
         retryMessage: 'Retry',
         contentPaddingBottom: 20,
       });
-    const two = snapshot(row.metrics?.slice(0, 2));
+    const twoMetrics = row.metrics?.filter((metric) => metric.key !== 'volume');
+    const two = snapshot(twoMetrics);
     const quoteTick = snapshot(
-      row.metrics
-        ?.slice(0, 2)
-        .map((metric) =>
-          metric.key === 'price' ? { ...metric, text: '$2' } : metric,
-        ),
+      twoMetrics?.map((metric) =>
+        metric.key === 'price' ? { ...metric, text: '$2' } : metric,
+      ),
     );
     expect(buildMarketNativeRowPatches(two, quoteTick)).toEqual([
       expect.objectContaining({
@@ -1112,5 +1116,130 @@ describe('market native list rows', () => {
         responsive: true,
       }).volumeSubtitle,
     ).toBe(false);
+  });
+
+  it('reconfigures quote-only patches with the unchanged title', () => {
+    const row = buildPerpsMarketRow({ item: perp, presentation });
+    const previous = buildMarketNativeSnapshot({
+      rows: [row],
+      generation: 1,
+      presentation,
+      loading: false,
+      showEnd: false,
+      noDataMessage: 'No data',
+      retryMessage: 'Retry',
+      contentPaddingBottom: 20,
+    });
+    const accessibilityLabel = 'Updated quote label';
+    const next = { ...previous, rows: [{ ...row, accessibilityLabel }] };
+    const changes = { accessibilityLabel, title: row.title };
+    expect(
+      buildMarketNativeRowPatches(previous, next, { reconfigureQuotes: true }),
+    ).toStrictEqual([{ type: 'market', key: row.key, changes }]);
+
+    const price = '$3.00';
+    const subtitle = 'Updated subtitle';
+    const nextWithSubtitle = {
+      ...previous,
+      rows: [{ ...row, price, subtitle }],
+    };
+    expect(
+      buildMarketNativeRowPatches(previous, nextWithSubtitle, {
+        reconfigureQuotes: true,
+      }),
+    ).toStrictEqual([
+      { type: 'market', key: row.key, changes: { price, subtitle } },
+    ]);
+  });
+
+  describe('24/7 badge', () => {
+    const stockItem = {
+      stockId: 'SOXL',
+      symbol: 'SOXL',
+      name: 'Direxion Daily Semiconductor Bull 3X Shares',
+      logoUrl: 'https://example.com/soxl.png',
+      assetType: 'etf' as const,
+      currency: 'USD' as const,
+      price: '32.63',
+      priceChange24hPercent: '-6.5',
+    };
+    const alwaysOpenBadge = {
+      key: 's:SOXL:always-open',
+      iconName: 'Clock247Outline',
+      iconSize: 16,
+      tintColor: '#22aa22',
+      style: { height: 16 },
+      accessibilityLabel: '24/7',
+    };
+
+    it('follows the name of a stock with a 24/7 issuer token', () => {
+      const row = buildStockMarketRow({
+        item: {
+          ...stockItem,
+          variants: [
+            { tokenId: 'ondo', issuer: 'ondo' },
+            { tokenId: 'xstocks', issuer: 'xstocks' },
+          ],
+        },
+        presentation: { ...presentation, successIconColor: '#22aa22' },
+      });
+
+      expect(row.title).toBe(stockItem.name);
+      expect(row.badges).toEqual([alwaysOpenBadge]);
+    });
+
+    it('falls back to the positive tone without a success icon color', () => {
+      const row = buildStockMarketRow({
+        item: { ...stockItem, variants: [{ tokenId: 'x', issuer: 'xstocks' }] },
+        presentation,
+      });
+
+      expect(row.badges?.[0]?.tintColor).toBe(presentation.theme.positive);
+    });
+
+    it('is absent for Ondo-only or token-less stocks', () => {
+      for (const variants of [
+        [{ tokenId: 'ondo', issuer: 'Ondo' }],
+        [],
+        undefined,
+      ]) {
+        expect(
+          buildStockMarketRow({
+            item: { ...stockItem, variants },
+            presentation,
+          }).badges,
+        ).toBeUndefined();
+      }
+    });
+
+    it('marks watchlist stock rows and leaves token rows alone', () => {
+      const watchlistStock: IMarketToken = {
+        ...token,
+        networkId: '',
+        communityRecognized: false,
+        stock: undefined,
+        stockId: 'SOXL',
+        stockVariants: [{ tokenId: 'x', issuer: 'xstocks' }],
+      };
+      const stockRow = buildTokenMarketRow({
+        item: watchlistStock,
+        presentation: { ...presentation, successIconColor: '#22aa22' },
+        watchlist: true,
+      });
+      const tokenRow = buildTokenMarketRow({
+        item: { ...token, stockVariants: watchlistStock.stockVariants },
+        presentation,
+      });
+
+      expect(stockRow.badges).toEqual([
+        expect.objectContaining({
+          iconName: 'Clock247Outline',
+          tintColor: '#22aa22',
+        }),
+      ]);
+      expect(
+        tokenRow.badges?.map((badge) => badge.iconName ?? badge.key),
+      ).not.toContainEqual('Clock247Outline');
+    });
   });
 });

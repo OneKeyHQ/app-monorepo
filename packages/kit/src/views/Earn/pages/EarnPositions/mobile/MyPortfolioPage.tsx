@@ -85,7 +85,10 @@ import {
   lendingPendingAccountTargets,
   withLendingMarketPositions,
 } from './earnLendingPositions';
-import { EMPTY_POSITIONS_RESPONSE } from './earnPortfolioPositions.utils';
+import {
+  EMPTY_POSITIONS_RESPONSE,
+  hasReadOnlyPrincipal,
+} from './earnPortfolioPositions.utils';
 import {
   buildEarnClaimableRewardGroups,
   buildEarnPendingRewardGroups,
@@ -115,6 +118,7 @@ import {
 } from './sentDeposits.utils';
 import { UnderlineTabs } from './UnderlineTabs';
 import { useEarnPortfolioPositions } from './useEarnPortfolioPositions';
+import { usePortfolioBorrowRewards } from './usePortfolioBorrowRewards';
 import { useRewardsPortfolio } from './useRewardsPortfolio';
 import { useSentDepositCards } from './useSentDepositCards';
 
@@ -172,10 +176,12 @@ function PortfolioColumn({
  */
 export function MyPortfolioPage({
   tableLayout = false,
+  desktopReads = false,
   focusRequest,
   marketRequest,
   tabRequest,
 }: {
+  desktopReads?: boolean;
   /** The wide layout scrolls to these protocols' cards (the home's split) */
   focusRequest?: { protocols: string[]; at: number };
   /** Scrolls to this lending market's card (a Your loans card), both layouts */
@@ -309,13 +315,30 @@ export function MyPortfolioPage({
     [setSelectedNetworkIds],
   );
 
+  const batchRewards = usePortfolioBorrowRewards({
+    enabled: desktopReads,
+    isFocused,
+    accountId: activeAccount.account?.id,
+    indexedAccountId:
+      activeAccount.account?.indexedAccountId ||
+      activeAccount.indexedAccount?.id,
+    accountScope,
+    currencyId,
+  });
+  const refreshBatchRewards = batchRewards?.refresh;
+  const sharedCurrency = desktopReads ? currencyId : undefined;
   const {
     response: loadedResponse,
+    hasIncompletePrincipal,
+    requests: positionRequests,
+    positionAssets,
     readOnlyPositions,
     isLoading: isPositionsLoading,
     hasError: positionsError,
     refresh: refreshPositions,
-  } = useEarnPortfolioPositions({ isActive: isFocused });
+  } = useEarnPortfolioPositions({ isActive: isFocused, sharedCurrency });
+  const hasRetainedPrincipal =
+    desktopReads && hasReadOnlyPrincipal(readOnlyPositions);
   // The account's positions in the lending markets, each market's answer as
   // the home last had it until this page's own lands
   const marketSource = useEarnBorrowMarketList({
@@ -326,6 +349,7 @@ export function MyPortfolioPage({
     : NO_MARKETS;
   const lendingMarkets = useEarnDesktopAccountMarkets({
     markets: lendingMarketList,
+    sharedCurrency,
     isListReady: readsLendingMarkets ? marketSource.isReady : true,
     isActive: isFocused && readsLendingMarkets,
     listGeneration: marketSource.generation,
@@ -333,6 +357,7 @@ export function MyPortfolioPage({
   });
   const homeFigures = useHomeNetWorthFigures(
     getHomeNetWorthAccountKey({
+      desktopReads,
       accountId: activeAccount.account?.id,
       indexedAccountId:
         activeAccount.account?.indexedAccountId ||
@@ -391,18 +416,23 @@ export function MyPortfolioPage({
   const lendingIndexedAccountId =
     selectedAccount.indexedAccountId || activeAccount.indexedAccount?.id;
   const response = useMemo(() => {
-    if (shouldWaitForPositions) {
+    // The wide table can render completed channels alongside its loading row.
+    // Its totals and pending-deposit reconciliation still wait for all reads.
+    if (!desktopReads && shouldWaitForPositions) {
       return EMPTY_POSITIONS_RESPONSE;
     }
     return readsLendingMarkets
       ? withLendingMarketPositions({
           response: loadedResponse,
+          getRewards: batchRewards?.get,
           entries: lendingMarkets.entries,
           indexedAccountId: lendingIndexedAccountId,
         })
       : loadedResponse;
   }, [
+    desktopReads,
     shouldWaitForPositions,
+    batchRewards,
     readsLendingMarkets,
     lendingIndexedAccountId,
     lendingMarkets.entries,
@@ -410,6 +440,7 @@ export function MyPortfolioPage({
   ]);
   const {
     rewards,
+    totals: rewardsTotals,
     isLoading: isRewardsLoading,
     isWaitingForFirstRead: isRewardsFirstReadPending,
     hasError: rewardsError,
@@ -434,12 +465,14 @@ export function MyPortfolioPage({
     async (options?: IRefreshOptions) => {
       await Promise.all([
         refreshPositions(options),
+        refreshBatchRewards?.(),
         refreshRewards(),
         readsLendingMarkets ? refreshLendingMarkets() : undefined,
       ]);
     },
     [
       readsLendingMarkets,
+      refreshBatchRewards,
       refreshLendingMarkets,
       refreshPositions,
       refreshRewards,
@@ -456,6 +489,7 @@ export function MyPortfolioPage({
     const promise = Promise.all([
       positionsError ? refreshPositions({ failedOnly: true }) : undefined,
       lendingError ? refreshLendingMarkets() : undefined,
+      batchRewards?.hasError ? batchRewards.refresh() : undefined,
     ])
       .then(() => undefined)
       .finally(() => {
@@ -463,7 +497,13 @@ export function MyPortfolioPage({
       });
     retryRef.current = { owner: refreshPositions, promise };
     return promise;
-  }, [positionsError, lendingError, refreshLendingMarkets, refreshPositions]);
+  }, [
+    positionsError,
+    lendingError,
+    refreshLendingMarkets,
+    refreshPositions,
+    batchRewards,
+  ]);
 
   // The lending cards' own transactions (Withdraw, Repay, collateral,
   // E-Mode), which the Earn filter below never sees: it reads Earn's stake
@@ -482,8 +522,8 @@ export function MyPortfolioPage({
   const [lendingSettledCount, setLendingSettledCount] = useState(0);
   const refreshLendingCards = useCallback(async () => {
     setLendingSettledCount((count) => count + 1);
-    await refreshLendingMarkets();
-  }, [refreshLendingMarkets]);
+    await Promise.all([refreshLendingMarkets(), refreshBatchRewards?.()]);
+  }, [refreshBatchRewards, refreshLendingMarkets]);
   const lendingAccountTargets = useMemo(
     () => lendingPendingAccountTargets(lendingMarkets.entries),
     [lendingMarkets.entries],
@@ -507,9 +547,11 @@ export function MyPortfolioPage({
   // markets again once the page is back from one (their E-Mode reads itself
   // again as the page comes back)
   const lendingWindowOpenedRef = useRef(false);
+  const invalidateBatchRewards = batchRewards?.invalidate;
   const handleLendingWindowOpen = useCallback(() => {
     lendingWindowOpenedRef.current = true;
-  }, []);
+    invalidateBatchRewards?.();
+  }, [invalidateBatchRewards]);
   useEffect(() => {
     if (!isFocused || !lendingWindowOpenedRef.current) {
       return;
@@ -519,6 +561,7 @@ export function MyPortfolioPage({
   }, [isFocused, refreshLendingMarkets]);
   const lendingActions = useMemo<IPortfolioLendingActions>(
     () => ({
+      batchRewards,
       pendingTxs: lendingPendingTxs,
       isPendingHistoryAvailable: (networkId) =>
         isLendingPendingHistoryAvailable({
@@ -535,6 +578,7 @@ export function MyPortfolioPage({
     }),
     [
       handleLendingWindowOpen,
+      batchRewards,
       lendingPendingTxs,
       lendingAccountTargets,
       lendingHistoryVerified,
@@ -613,6 +657,8 @@ export function MyPortfolioPage({
     isLoading: isPendingTxsLoading,
   } = useStakingPendingTxsByInfo({
     filter: pendingTxsFilter,
+    networkIds: positionRequests?.map(({ networkId }) => networkId),
+    positionAssets,
     onRefresh: refreshAll,
     onRefreshDelayMs: STAKING_TX_SETTLE_DELAY_MS,
   });
@@ -778,12 +824,18 @@ export function MyPortfolioPage({
       sumRewardsHeaderFiat({
         ledgerRewardsFiatValue: rewardsError
           ? undefined
-          : rewards?.totals.rewards,
+          : rewardsTotals?.rewards,
+        borrowRewardsValue: batchRewards?.claimableFiat,
         positionRewardsValue:
           sumEarnClaimableRewards(view.protocols) +
           sumEarnPendingRewards(view.protocols),
       }),
-    [rewards?.totals.rewards, rewardsError, view.protocols],
+    [
+      rewardsTotals?.rewards,
+      rewardsError,
+      view.protocols,
+      batchRewards?.claimableFiat,
+    ],
   );
 
   // The card's header line opens the position's own detail page, landing on
@@ -984,8 +1036,10 @@ export function MyPortfolioPage({
   );
   // The lending-market supplement only contributes principal. Ledger totals and
   // priced position rewards can be displayed independently of principal pricing.
+  // A stage still on its way leaves the figure whole once the wallet's
+  // totals are known: they are the same whatever the stage
   const rewardsIncomplete =
-    isRewardsFirstReadPending ||
+    (isRewardsFirstReadPending && !rewardsTotals) ||
     rewardsError ||
     isPositionsLoading ||
     positionsError;
@@ -1063,8 +1117,16 @@ export function MyPortfolioPage({
     retryPortfolioSources,
   ]);
 
+  // A read that failed is known once nothing is still on its way: while the
+  // first load runs, one source's failure (or the flag the last visit left)
+  // is no failed page yet. It read "Failed, Retry" over the spinner, and
+  // righted itself seconds later with nothing retried (QA 041)
+  const settledError = portfolioError && !isPositionListLoading;
   const totalsUnavailable =
-    portfolioError || view.principalValue.hasUnavailableValue;
+    settledError ||
+    hasRetainedPrincipal ||
+    hasIncompletePrincipal ||
+    view.principalValue.hasUnavailableValue;
   const hasPartialValue =
     totalsUnavailable && view.principalValue.hasAvailableValue;
   const isValueUnknown = totalsUnavailable && !hasPartialValue;
@@ -1083,6 +1145,20 @@ export function MyPortfolioPage({
     if (keepsEarlierNativeFigures) return homeFigures?.earnings24h;
     // Web's earlier phone layout states none
     if ((!tableLayout && !isPhoneDesign) || isEmptyAssets) return undefined;
+    if (
+      desktopReads &&
+      readOnlyPositions?.size &&
+      !isFirstLoad &&
+      !portfolioError
+    ) {
+      return isValueUnknown
+        ? undefined
+        : getPortfolioEarnings24h(
+            loadedResponse,
+            lendingMarkets.entries,
+            readOnlyPositions,
+          );
+    }
     if (!isFirstLoad && !portfolioError && !readOnlyPositions?.size) {
       return (
         getPortfolioEarnings24h(loadedResponse, lendingMarkets.entries) ??
@@ -1092,6 +1168,8 @@ export function MyPortfolioPage({
     return homeFigures?.earnings24h;
   }, [
     keepsEarlierNativeFigures,
+    desktopReads,
+    isValueUnknown,
     tableLayout,
     isPhoneDesign,
     isEmptyAssets,
@@ -1119,7 +1197,7 @@ export function MyPortfolioPage({
   // a source that failed
   const showsRefreshButton = platformEnv.isNative
     ? retryFromNetWorth
-    : !isValueUnknown || retryFromNetWorth;
+    : !isValueUnknown || retryFromNetWorth || hasRetainedPrincipal;
   const regularHeader =
     tableLayout || isPhoneDesign ? (
       <EarnPortfolioDesktopHeader
@@ -1132,7 +1210,7 @@ export function MyPortfolioPage({
           (isPhoneDesign || isEarnDesktopDesignPlatform()) &&
           view.protocols.length > 0
         }
-        isLoading={isFirstLoad && !hasPartialValue && !portfolioError}
+        isLoading={isFirstLoad && !hasPartialValue && !settledError}
         refreshButton={showsRefreshButton ? refreshButton : undefined}
       />
     ) : (
@@ -1142,7 +1220,7 @@ export function MyPortfolioPage({
         rewardsFiatValue={
           rewardsUnknown && rewardsReadFailed ? undefined : rewardsHeaderFiat
         }
-        isLoading={isFirstLoad && !hasPartialValue && !portfolioError}
+        isLoading={isFirstLoad && !hasPartialValue && !settledError}
         isRewardsLoading={isRewardsFigureLoading}
         totalEarned={totalEarned}
         isTotalEarnedPaused={!isFocused}
@@ -1175,7 +1253,9 @@ export function MyPortfolioPage({
         >
           <EarnEarningsPeriodProvider>
             <PortfolioPositionEarningsContext.Provider value={positionEarnings}>
-              <PortfolioPendingTxsProvider value={{ onRefresh: refreshAll }}>
+              <PortfolioPendingTxsProvider
+                value={{ onRefresh: refreshAll, positionAssets }}
+              >
                 <PortfolioTableLayoutContext.Provider value={tableLayout}>
                   <PortfolioPhoneDesignContext.Provider value={isPhoneDesign}>
                     <PortfolioColumn isPhoneDesign={isPhoneDesign}>
@@ -1194,7 +1274,7 @@ export function MyPortfolioPage({
                     under the same name (demo 10-29). A failed read keeps the
                     header, its figures unknown, above the one error line */}
                         {regularHeader}
-                        {portfolioError && !retryFromNetWorth ? (
+                        {settledError && !retryFromNetWorth ? (
                           <EarnAccountMarketsError
                             onRetry={retryPortfolioSources}
                           />
@@ -1293,6 +1373,14 @@ export function MyPortfolioPage({
                               isPositionsUnavailable={positionsError}
                               isPositionsLoading={shouldWaitForPositions}
                               onRetryLedger={refreshRewards}
+                              // The page's own failure line gives way to the
+                              // refresh beside Net Worth once protocols show:
+                              // the tab then says a failed read itself
+                              onRetryPositions={
+                                settledError && retryFromNetWorth
+                                  ? retryPortfolioSources
+                                  : undefined
+                              }
                               isLoadingMore={isRewardsLoadingMore}
                               claimableGroups={claimableGroups}
                               pendingGroups={pendingGroups}

@@ -76,6 +76,7 @@ import {
   copyAccountTokenGroup,
 } from '../utils/accountTokensSnapshotCache';
 import { homeTokenRequestRegistry } from '../utils/homeTokenRequestRegistry';
+import { isWalletSecretSearchInput } from '../utils/walletSecretSearchUtils';
 import { vaultFactory } from '../vaults/factory';
 import { getVaultSettings } from '../vaults/settings';
 
@@ -1311,12 +1312,24 @@ class ServiceToken extends ServiceBase {
   public async fetchTokenInfoOnly(params: {
     networkId: string;
     tokenAddress: string;
+    autoHandleError?: boolean;
     forceRefresh?: boolean;
   }) {
-    if (params.forceRefresh) {
-      return this.fetchTokenInfoOnlyUncached(params);
+    try {
+      return await (params.forceRefresh
+        ? this.fetchTokenInfoOnlyUncached(params)
+        : this.fetchTokenInfoOnlyMemo(params));
+    } catch (error) {
+      if (params.autoHandleError === false) {
+        // Callers that wait for the same request share its error object, so
+        // this one leaves it alone and throws its own without a toast.
+        throw new OneKeyLocalError({
+          message: (error as Error | undefined)?.message,
+          autoToast: false,
+        });
+      }
+      throw error;
     }
-    return this.fetchTokenInfoOnlyMemo(params);
   }
 
   private async fetchTokenInfoOnlyUncached({
@@ -1349,7 +1362,16 @@ class ServiceToken extends ServiceBase {
 
   @backgroundMethod()
   public async searchTokens(params: ISearchTokensParams) {
-    const { accountId, networkId, contractList, keywords } = params;
+    const { accountId, networkId, contractList, keywords, typedKeywords } =
+      params;
+    // Checked as typed: the selector may have stripped a network name, and
+    // the alias queries below rewrite single words.
+    if (
+      isWalletSecretSearchInput(keywords) ||
+      isWalletSecretSearchInput(typedKeywords)
+    ) {
+      return [];
+    }
     const controller = new AbortController();
     this._searchTokensControllers.push(controller);
     const vault = await vaultFactory.getChainOnlyVault({ networkId });

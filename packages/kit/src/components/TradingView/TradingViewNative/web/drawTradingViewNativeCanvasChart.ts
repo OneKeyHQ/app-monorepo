@@ -56,6 +56,10 @@ interface IDrawTradingViewNativeCanvasChartOptions {
   priceDecimalPlaces?: number;
   indicatorSeries: ITradingViewNativeIndicatorSeries[];
   isMobileLayout: boolean;
+  /** The price of the last trade, which liquidation maps measure from. */
+  lastTradedPrice?: number;
+  /** The pointer over the canvas, which liquidation maps follow. */
+  liquidationMapPointer?: { x: number; y: number } | null;
   mainSeriesLabel?: string;
   points: IMarketTokenKLineDataPoint[];
   pinnedPriceRange: ITradingViewNativePriceRange | null;
@@ -101,6 +105,8 @@ export function drawTradingViewNativeCanvasChart({
   priceDecimalPlaces,
   indicatorSeries,
   isMobileLayout,
+  lastTradedPrice,
+  liquidationMapPointer,
   mainSeriesLabel,
   points,
   pinnedPriceRange,
@@ -162,6 +168,8 @@ export function drawTradingViewNativeCanvasChart({
     height,
     indicatorSeries,
     isMobileLayout,
+    lastTradedPrice,
+    liquidationMapPointer,
     mainSeriesLabel,
     measureTextWidth: (text, font) => {
       context.font = getTradingViewNativeCanvasFont(
@@ -216,10 +224,10 @@ export function drawTradingViewNativeCanvasChart({
 }
 
 /**
- * The left axis of symbols compared on a price scale of their own, on a
- * canvas of its own left of the plot, from the scene's left axis commands.
+ * The price scales of symbols compared on a scale of their own, on a canvas
+ * of its own right of the main axis, from the scene's compare axis commands.
  */
-export function drawTradingViewNativeCanvasLeftAxis({
+export function drawTradingViewNativeCanvasCompareAxis({
   canvas,
   colors,
   commands,
@@ -227,6 +235,7 @@ export function drawTradingViewNativeCanvasLeftAxis({
   priceAxisFontSize,
   timeAxisFontSize,
   fonts,
+  timeAxisBorderWidth,
 }: {
   canvas: HTMLCanvasElement;
   colors: ITradingViewNativeChartSceneColors;
@@ -237,6 +246,7 @@ export function drawTradingViewNativeCanvasLeftAxis({
   priceAxisFontSize: number;
   fonts?: IChartCanvasFonts;
   timeAxisFontSize: number;
+  timeAxisBorderWidth?: number;
 }) {
   const context = canvas.getContext('2d');
   if (!context) {
@@ -263,6 +273,7 @@ export function drawTradingViewNativeCanvasLeftAxis({
     priceAxisFontSize,
     timeAxisFontSize,
     fonts,
+    timeAxisBorderWidth,
     watermarkImage: null,
   });
 }

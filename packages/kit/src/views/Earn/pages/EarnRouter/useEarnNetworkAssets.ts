@@ -20,17 +20,25 @@ import {
   collectLendingOffers,
   collectNetworkOffers,
 } from '../../components/desktopHome/earnDesktopHome.utils';
+import { useDesktopCatalog } from '../../components/desktopHome/useDesktopCatalog';
 import {
   useEarnDesktopMarkets,
   useEarnDesktopWalletHoldings,
 } from '../../components/desktopHome/useEarnDesktopHomeData';
-import { isEarnDesktopDesignPlatform } from '../../hooks/useEarnLayout';
+import {
+  isEarnDesktopDesignPlatform,
+  useIsEarnDesktopDesign,
+} from '../../hooks/useEarnLayout';
 import {
   getEarnAssetType,
   listAssetSelectNetworks,
   matchesAssetPickContract,
 } from '../EarnAssetSelect/earnAssetSelect.utils';
 
+import {
+  compareCatalogOfferRates,
+  groupCatalogDeposits,
+} from './earnCatalogAssets';
 import {
   getEarnContractBalance,
   listEarnNetworkIds,
@@ -45,6 +53,7 @@ import {
 } from './readEarnProtocolTokenAddresses';
 import { resolveEarnAssetContracts } from './resolveEarnAssetContracts';
 
+import type { IDesktopCatalogRow } from '../../components/desktopHome/desktopCatalog';
 import type {
   IEarnDesktopHoldOffer,
   IEarnDesktopLendingOffer,
@@ -56,6 +65,8 @@ import type {
   IEarnAssetSelectTokenNetwork,
 } from '../EarnAssetSelect/earnAssetSelect.utils';
 
+export { getCatalogClassHint } from './earnCatalogAssets';
+
 const NO_PROTOCOLS: IStakeProtocolListItem[] = [];
 const NO_ASSETS: IEarnAvailableAsset[] = [];
 const NO_TOKEN_ADDRESSES = new Map<string, string>();
@@ -63,6 +74,9 @@ const NO_TOKEN_ADDRESSES = new Map<string, string>();
 export type IEarnNetworkAssets = {
   resolveContract?: IEarnAssetContractResolver;
   getContractBalance?: IEarnAssetContractBalance;
+  catalogRows?: IDesktopCatalogRow[];
+  // A holding's candidates can include chains the selected wallet cannot use.
+  catalogAccountNetworks?: ReadonlySet<string>;
   catalogSettled?: boolean;
   hasCatalogError?: boolean;
   incompleteCatalogNetworks?: string[] | 'all';
@@ -100,8 +114,22 @@ export function matchesOfferAssetPick(
 ) {
   const networkId = getOfferNetworkId(offer);
   if (pick?.networkId && pick.networkId !== networkId) return false;
-  if (pick?.kind !== 'token' || !pick.contractAddress) return true;
+  if (pick?.kind !== 'token') return true;
+  if (
+    pick.assetId &&
+    offer.catalogAsset &&
+    pick.assetId !== offer.catalogAsset.assetId
+  )
+    return false;
+  if (!pick.contractAddress) return true;
   if (pick.networkId !== networkId) return false;
+  if (offer.catalogOffer) {
+    return matchesAssetPickContract(
+      pick,
+      networkId,
+      offer.catalogOffer.token.address,
+    );
+  }
   if (offer.kind === 'lending') {
     return matchesAssetPickContract(pick, networkId, offer.offer.tokenAddress);
   }
@@ -135,12 +163,8 @@ type IHeldOnNetwork = {
 };
 
 /**
- * Everything Earn pays on, token by token: the full protocol list (one
- * request the Protocols page shares) and the lending markets' supply, with
- * what the wallet holds of each. Given a network, that network's alone; else
- * every network, each token once with its figures per network (11-05: Pay
- * with bridges what the wallet holds elsewhere). The deposit modal's
- * selector lists it, and comparing a kind of token reads its offers from it
+ * The deposit selector and category comparison share the desktop catalog.
+ * Narrow layouts keep their existing protocol and market sources.
  */
 export function useEarnNetworkAssets({
   networkId,
@@ -150,14 +174,26 @@ export function useEarnNetworkAssets({
   networkId?: string;
   enabled?: boolean;
 }): IEarnNetworkAssets {
+  const desktop = useIsEarnDesktopDesign();
+  const legacyEnabled = enabled && !desktop;
+  const {
+    rows,
+    isLoading: catalogLoading,
+    failed: catalogFailed,
+    retry: retryDesktop,
+  } = useDesktopCatalog({ enabled: enabled && desktop });
   const { activeAccount } = useActiveAccount({ num: 0 });
   const accountId = activeAccount.account?.id;
   const accountNetworkId = activeAccount.network?.id;
   const [{ availableAssetsByType = {} }] = useEarnAtom();
   const assets = useMemo(
     () =>
-      Object.values(availableAssetsByType).flatMap((list) => list ?? NO_ASSETS),
-    [availableAssetsByType],
+      desktop
+        ? rows.map((row) => row.asset)
+        : Object.values(availableAssetsByType).flatMap(
+            (list) => list ?? NO_ASSETS,
+          ),
+    [availableAssetsByType, desktop, rows],
   );
 
   // The full list in one answer; where the server can't give it, each token
@@ -186,15 +222,22 @@ export function useEarnNetworkAssets({
   ]);
   const { result: catalog, run: retryProtocols } =
     usePromiseResult(async () => {
-      if (!enabled) return undefined;
+      if (!legacyEnabled) return undefined;
       const data = await readEarnAssetProtocols(
         assetSymbolsKey ? assetSymbolsKey.split(',') : [],
         accountId,
         accountNetworkId,
       );
       return { ...data, scope: catalogScope };
-    }, [accountId, accountNetworkId, assetSymbolsKey, catalogScope, enabled]);
-  const protocolResult = catalog?.scope === catalogScope ? catalog : undefined;
+    }, [
+      accountId,
+      accountNetworkId,
+      assetSymbolsKey,
+      catalogScope,
+      legacyEnabled,
+    ]);
+  const protocolResult =
+    legacyEnabled && catalog?.scope === catalogScope ? catalog : undefined;
   const protocols = protocolResult?.items ?? NO_PROTOCOLS;
   // The contract each protocol takes, for the row's menu and an exact
   // contract search, as a lending market names its own
@@ -210,10 +253,10 @@ export function useEarnNetworkAssets({
   const { result: protocolTokenAddresses = NO_TOKEN_ADDRESSES } =
     usePromiseResult(
       async () =>
-        enabled && depositProtocols.length
+        legacyEnabled && depositProtocols.length
           ? readEarnProtocolTokenAddresses(depositProtocols)
           : NO_TOKEN_ADDRESSES,
-      [depositProtocols, enabled],
+      [depositProtocols, legacyEnabled],
     );
   const {
     offerMarkets,
@@ -224,25 +267,35 @@ export function useEarnNetworkAssets({
     retryList,
     retryFailedReserves,
   } = useEarnDesktopMarkets({
-    isActive: enabled,
+    enabled: legacyEnabled,
+    isActive: legacyEnabled,
     useStrictDesktop: true,
   });
   const lendingOffers = useMemo(
-    () => collectLendingOffers({ markets: offerMarkets }),
-    [offerMarkets],
+    () =>
+      desktop ? undefined : collectLendingOffers({ markets: offerMarkets }),
+    [desktop, offerMarkets],
   );
   const { result: stableAssets } = usePromiseResult(
-    () =>
-      backgroundApiProxy.serviceStaking.getAvailableAssets({
-        type: EAvailableAssetsTypeEnum.StableCoins,
-      }),
-    [],
+    async () =>
+      legacyEnabled
+        ? backgroundApiProxy.serviceStaking.getAvailableAssets({
+            type: EAvailableAssetsTypeEnum.StableCoins,
+          })
+        : undefined,
+    [legacyEnabled],
     { undefinedResultIfError: true },
   );
   const stableSymbols = useMemo(
     () =>
-      new Set((stableAssets ?? []).map((asset) => asset.symbol.toUpperCase())),
-    [stableAssets],
+      new Set(
+        desktop
+          ? rows
+              .filter((row) => row.item.category === 'stable')
+              .map((row) => row.item.symbol.toUpperCase())
+          : (stableAssets ?? []).map((asset) => asset.symbol.toUpperCase()),
+      ),
+    [desktop, rows, stableAssets],
   );
   const { result: network } = usePromiseResult(
     async () =>
@@ -259,9 +312,11 @@ export function useEarnNetworkAssets({
         ? [networkId]
         : listEarnNetworkIds({
             assets,
-            marketNetworkIds: marketList.map((market) => market.networkId),
+            marketNetworkIds: desktop
+              ? []
+              : marketList.map((market) => market.networkId),
           }),
-    [assets, marketList, networkId],
+    [assets, desktop, marketList, networkId],
   );
   const wallet = useEarnDesktopWalletHoldings({
     isActive: enabled,
@@ -269,32 +324,43 @@ export function useEarnNetworkAssets({
   });
   const { hasError: walletHasError, refresh: refreshWallet } = wallet;
   const hasCatalogError = Boolean(
-    protocolResult?.hasError ||
-    hasListError ||
-    hasFailedReserves ||
-    walletHasError,
+    walletHasError ||
+    (desktop
+      ? catalogFailed
+      : protocolResult?.hasError || hasListError || hasFailedReserves),
   );
   const incompleteCatalogNetworks = useMemo(() => {
-    if (protocolResult?.hasError || hasListError) {
+    if (desktop ? catalogFailed : protocolResult?.hasError || hasListError) {
       return networkId ? [networkId] : ('all' as const);
     }
     // Only the strict market source (off native) can retry a market whose
     // reserves failed; without that retry, native keeps the short list
-    if (!isEarnDesktopDesignPlatform()) return undefined;
+    if (desktop || !isEarnDesktopDesignPlatform()) return undefined;
     const missing = offerMarkets
       .filter((entry) => !entry.reserves)
       .map((entry) => entry.market.networkId)
       .filter((id) => !networkId || id === networkId);
     return missing.length ? [...new Set(missing)] : undefined;
-  }, [hasListError, networkId, offerMarkets, protocolResult?.hasError]);
+  }, [
+    catalogFailed,
+    desktop,
+    hasListError,
+    networkId,
+    offerMarkets,
+    protocolResult?.hasError,
+  ]);
   const retryCatalog = useCallback(async () => {
     await Promise.all([
+      desktop && catalogFailed ? retryDesktop() : undefined,
       protocolResult?.hasError ? retryProtocols() : undefined,
-      hasListError ? retryList() : undefined,
-      hasFailedReserves ? retryFailedReserves() : undefined,
+      !desktop && hasListError ? retryList() : undefined,
+      !desktop && hasFailedReserves ? retryFailedReserves() : undefined,
       walletHasError ? refreshWallet() : undefined,
     ]);
   }, [
+    desktop,
+    catalogFailed,
+    retryDesktop,
     hasFailedReserves,
     hasListError,
     protocolResult?.hasError,
@@ -304,31 +370,62 @@ export function useEarnNetworkAssets({
     walletHasError,
     refreshWallet,
   ]);
-  // What the wallet holds, by lowercased symbol, then network
+  // Keep symbol totals for Pay with. A catalog row binds balances by chain and token.
   const held = useMemo(() => {
     const bySymbol = new Map<string, Map<string, IHeldOnNetwork>>();
+    const byAsset = new Map<string, Map<string, IHeldOnNetwork>>();
+    const byAddress = new Map<string, string>();
+    const addressKey = (id: string, address: string) =>
+      JSON.stringify([
+        id,
+        normalizeTokenContractAddress({
+          networkId: id,
+          contractAddress: address,
+        }),
+      ]);
+    for (const { item } of rows) {
+      for (const offer of item.offers) {
+        byAddress.set(
+          addressKey(offer.networkId, offer.token.address),
+          item.assetId,
+        );
+      }
+    }
     wallet.networkGroups.forEach((group) => {
       if (networkId && group.networkId !== networkId) {
         return;
       }
       listPayTokens({ group, depositSymbol: '' }).forEach((item) => {
-        const key = item.token.symbol.toLowerCase();
-        const byNetwork =
-          bySymbol.get(key) ?? new Map<string, IHeldOnNetwork>();
-        const kept = byNetwork.get(group.networkId);
-        byNetwork.set(group.networkId, {
-          amount: (kept?.amount ?? new BigNumber(0)).plus(item.amount),
-          fiatValueUsd: (kept?.fiatValueUsd ?? new BigNumber(0)).plus(
-            item.fiatValueUsd,
-          ),
-          name: kept?.name || item.token.name,
-          logoURI: kept?.logoURI || item.token.logoURI || '',
-        });
-        bySymbol.set(key, byNetwork);
+        const add = (
+          index: Map<string, Map<string, IHeldOnNetwork>>,
+          key: string,
+        ) => {
+          const byNetwork = index.get(key) ?? new Map<string, IHeldOnNetwork>();
+          const kept = byNetwork.get(group.networkId);
+          byNetwork.set(group.networkId, {
+            amount: (kept?.amount ?? new BigNumber(0)).plus(item.amount),
+            fiatValueUsd: (kept?.fiatValueUsd ?? new BigNumber(0)).plus(
+              item.fiatValueUsd,
+            ),
+            name: kept?.name || item.token.name,
+            logoURI: kept?.logoURI || item.token.logoURI || '',
+          });
+          index.set(key, byNetwork);
+        };
+        add(bySymbol, item.token.symbol.toLowerCase());
+        if (desktop && (item.token.isNative || item.token.address)) {
+          const assetId = byAddress.get(
+            addressKey(
+              group.networkId,
+              item.token.isNative ? '' : item.token.address,
+            ),
+          );
+          if (assetId) add(byAsset, assetId);
+        }
       });
     });
-    return bySymbol;
-  }, [networkId, wallet.networkGroups]);
+    return { bySymbol, byAsset };
+  }, [networkId, wallet.networkGroups, desktop, rows]);
 
   // Every network: the ones the wallet has an account on, as the home's
   // rows count a token's best rate (an EVM-only wallet gets no Solana offer
@@ -357,42 +454,55 @@ export function useEarnNetworkAssets({
       protocolsBySymbol.set(key, [...(protocolsBySymbol.get(key) ?? []), item]);
     });
     const lendingInScope = new Map<string, IEarnDesktopLendingOffer[]>();
-    lendingOffers.forEach((offers, key) => {
+    lendingOffers?.forEach((offers, key) => {
       const kept = offers.filter((offer) => isInScope(offer.market.networkId));
       if (kept.length) {
         lendingInScope.set(key, kept);
       }
     });
-    const symbols = new Set<string>([
-      ...protocolsBySymbol.keys(),
-      ...lendingInScope.keys(),
-    ]);
+    const catalogOffers = desktop
+      ? groupCatalogDeposits(rows, isInScope)
+      : undefined;
+    const keys = new Set<string>(
+      catalogOffers?.keys() ?? [
+        ...protocolsBySymbol.keys(),
+        ...lendingInScope.keys(),
+      ],
+    );
     const assetBySymbol = new Map(
       assets.map((asset) => [asset.symbol.toLowerCase(), asset]),
     );
     const offersBySymbol = new Map<string, IEarnDesktopHoldOffer[]>();
     const tokens: IEarnAssetSelectToken[] = [];
-    symbols.forEach((key) => {
+    keys.forEach((groupId) => {
+      const group = catalogOffers?.get(groupId);
+      const projected = group?.offers;
+      const key = group?.item.symbol.toLowerCase() ?? groupId;
       const symbolProtocols = protocolsBySymbol.get(key) ?? [];
       const lending = lendingInScope.get(key) ?? [];
       const networkIds = new Set<string>([
+        ...(projected?.map(getOfferNetworkId) ?? []),
         ...symbolProtocols.map((item) => item.network.networkId),
         ...lending.map((offer) => offer.market.networkId),
       ]);
-      const offers: IEarnDesktopHoldOffer[] = [];
+      const collected: IEarnDesktopHoldOffer[] = [];
       const networks: IEarnAssetSelectTokenNetwork[] = [];
-      const inWallet = held.get(key);
+      const inWallet = group
+        ? held.byAsset.get(groupId)
+        : held.bySymbol.get(key);
       const addresses: IEarnAssetSelectToken['addresses'] = [];
       networkIds.forEach((id) => {
-        const onNetwork = collectNetworkOffers({
-          networkId: id,
-          protocols: symbolProtocols,
-          lendingOffers: lending,
-        });
+        const onNetwork =
+          projected?.filter((offer) => getOfferNetworkId(offer) === id) ??
+          collectNetworkOffers({
+            networkId: id,
+            protocols: symbolProtocols,
+            lendingOffers: lending,
+          });
         if (!onNetwork.length) {
           return;
         }
-        offers.push(...onNetwork);
+        collected.push(...onNetwork);
         const named = getOfferNetwork(onNetwork[0]);
         const heldHere = inWallet?.get(id);
         networks.push({
@@ -411,9 +521,10 @@ export function useEarnNetworkAssets({
         const seenAddresses = new Set<string>();
         onNetwork.forEach((offer) => {
           const address =
-            offer.kind === 'lending'
+            offer.catalogOffer?.token.address ??
+            (offer.kind === 'lending'
               ? offer.offer.tokenAddress
-              : protocolTokenAddresses.get(getProtocolTokenKey(offer.item));
+              : protocolTokenAddresses.get(getProtocolTokenKey(offer.item)));
           if (!address) return;
           const keyAddress = normalizeTokenContractAddress({
             networkId: id,
@@ -426,14 +537,21 @@ export function useEarnNetworkAssets({
           }
         });
       });
-      if (!offers.length) {
+      if (!collected.length) {
         return;
       }
-      offers.sort((a, b) => b.apr - a.apr);
-      offersBySymbol.set(key, offers);
+      const offers = projected ?? collected.toSorted((a, b) => b.apr - a.apr);
+      const sameSymbol = offersBySymbol.get(key);
+      offersBySymbol.set(
+        key,
+        sameSymbol
+          ? [...sameSymbol, ...offers].toSorted(compareCatalogOfferRates)
+          : offers,
+      );
       const asset = assetBySymbol.get(key);
       const anyHeld = inWallet ? [...inWallet.values()][0] : undefined;
       const symbol =
+        group?.item.symbol ??
         symbolProtocols[0]?.symbol ??
         lending[0]?.symbol ??
         asset?.symbol ??
@@ -453,20 +571,25 @@ export function useEarnNetworkAssets({
       });
       tokens.push({
         symbol,
-        name: anyHeld?.name || lending[0]?.tokenName || asset?.name || symbol,
-        logoURI:
-          anyHeld?.logoURI || asset?.logoURI || lending[0]?.logoURI || '',
-        type: getEarnAssetType(symbol, stableSymbols),
+        assetId: group?.item.assetId,
+        name: group
+          ? group.item.name || symbol
+          : anyHeld?.name || lending[0]?.tokenName || asset?.name || symbol,
+        logoURI: group
+          ? group.item.logoURI
+          : anyHeld?.logoURI || asset?.logoURI || lending[0]?.logoURI || '',
+        type: group?.item.category ?? getEarnAssetType(symbol, stableSymbols),
         networks: networks.toSorted((a, b) => (b.rate ?? 0) - (a.rate ?? 0)),
         addresses,
         rate: offers[0]?.apr,
         balance: balance.gt(0) ? balance.toFixed() : undefined,
         fiatValue: fiatValue > 0 ? fiatValue : undefined,
+        isListed: Boolean(asset),
       });
     });
     const networks = listAssetSelectNetworks(tokens);
     const heldNetworkIdsBySymbol = new Map<string, string[]>();
-    held.forEach((byNetwork, key) => {
+    held.bySymbol.forEach((byNetwork, key) => {
       const ids = Array.from(byNetwork)
         .filter(([, item]) => item.amount.gt(0))
         .toSorted(
@@ -481,40 +604,47 @@ export function useEarnNetworkAssets({
       tokens,
       hasCatalogError,
       incompleteCatalogNetworks,
+      catalogRows: desktop ? rows : undefined,
+      catalogAccountNetworks:
+        desktop && !networkId ? (accountScope ?? new Set<string>()) : undefined,
       catalogSettled:
-        protocols !== NO_PROTOCOLS &&
-        (isMarketsLoaded || hasListError) &&
+        (desktop
+          ? !catalogLoading
+          : protocols !== NO_PROTOCOLS && (isMarketsLoaded || hasListError)) &&
         (Boolean(networkId) || isWalletLoaded || wallet.hasError),
       getContractBalance: (id: string, address: string) =>
         getEarnContractBalance(wallet.networkGroups, id, address),
       retryCatalog,
-      resolveContract: async (
-        address: string,
-        selectedNetworkId: string | undefined,
-        signal: AbortSignal,
-      ) => {
-        const resolved = await resolveEarnAssetContracts({
-          address,
-          selectedNetworkId,
-          signal,
-          offersBySymbol,
-          holdings: wallet.networkGroups,
-        });
-        // A configured token binds its protocol offers, as the list's own
-        // contract does, even when their details can't be read
-        return {
-          ...resolved,
-          matches: mergeEarnContractMatches(
-            resolved.matches,
-            matchEarnProtocolContracts({
+      // Catalog tokens include every address. The selector searches these locally.
+      resolveContract: desktop
+        ? undefined
+        : async (
+            address: string,
+            selectedNetworkId: string | undefined,
+            signal: AbortSignal,
+          ) => {
+            const resolved = await resolveEarnAssetContracts({
               address,
               selectedNetworkId,
+              signal,
               offersBySymbol,
-              tokenAddresses: protocolTokenAddresses,
-            }),
-          ),
-        };
-      },
+              holdings: wallet.networkGroups,
+            });
+            // A configured token binds its protocol offers, as the list's own
+            // contract does, even when their details can't be read
+            return {
+              ...resolved,
+              matches: mergeEarnContractMatches(
+                resolved.matches,
+                matchEarnProtocolContracts({
+                  address,
+                  selectedNetworkId,
+                  offersBySymbol,
+                  tokenAddresses: protocolTokenAddresses,
+                }),
+              ),
+            };
+          },
       offersBySymbol,
       heldNetworkIdsBySymbol,
       networks,
@@ -524,11 +654,16 @@ export function useEarnNetworkAssets({
       networkLogoURI: network?.logoURI,
       // Across networks, once the wallet says which networks it has
       isLoaded:
-        protocols !== NO_PROTOCOLS &&
-        isMarketsLoaded &&
+        (desktop
+          ? !catalogLoading && !catalogFailed
+          : protocols !== NO_PROTOCOLS && isMarketsLoaded) &&
         (Boolean(networkId) || isWalletLoaded),
     };
   }, [
+    desktop,
+    rows,
+    catalogLoading,
+    catalogFailed,
     accountNetworkIds,
     assets,
     held,

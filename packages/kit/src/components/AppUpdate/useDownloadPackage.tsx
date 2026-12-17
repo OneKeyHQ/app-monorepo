@@ -751,7 +751,7 @@ export const useDownloadPackage = () => {
       onForceUpdate?: (version: string) => void | Promise<void>;
       onDownloadStarted?: (target: IAppUpdateInfo) => Promise<void>;
     }) => {
-      return withDownloadMutex(async () => {
+      return withDownloadMutex(async (publishStarted) => {
         let params = await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
         const targetVersion = params.latestVersion;
         const isDesktopAppShell =
@@ -823,12 +823,10 @@ export const useDownloadPackage = () => {
           if (canStart === false) {
             return;
           }
-          if (options?.onDownloadStarted) {
-            await options.onDownloadStarted({
-              ...params,
-              status: EAppUpdateStatus.downloadPackage,
-            });
-          }
+          await publishStarted({
+            ...params,
+            status: EAppUpdateStatus.downloadPackage,
+          });
           const { latestVersion, jsBundleVersion, jsBundle, downloadUrl } =
             params;
           const isJsBundle = fileType === EUpdateFileType.jsBundle;
@@ -974,7 +972,7 @@ export const useDownloadPackage = () => {
             });
           }
         }
-      });
+      }, options?.onDownloadStarted);
     },
     [downloadASCInternal, getSkipGPGVerification, intl],
   );

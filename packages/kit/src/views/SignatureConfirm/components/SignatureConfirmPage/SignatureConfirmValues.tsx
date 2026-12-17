@@ -1,18 +1,25 @@
 import { useEffect } from 'react';
 
 import BigNumber from 'bignumber.js';
+import { useIntl } from 'react-intl';
 
 import {
   Badge,
+  Icon,
   NumberSizeableText,
   SizableText,
   XStack,
   YStack,
 } from '@onekeyhq/components';
 import type { IBadgeType, ISizableTextProps } from '@onekeyhq/components';
+import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { NetworkAvatar } from '@onekeyhq/kit/src/components/NetworkAvatar';
 import { useAccountData } from '@onekeyhq/kit/src/hooks/useAccountData';
+import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+import { isLightningAddress } from '@onekeyhq/shared/src/utils/lnUrlUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 
 import {
@@ -45,6 +52,34 @@ export function shortenComparedAddress(address: string) {
     return address;
   }
   return `${address.slice(0, head)}…${address.slice(-ADDRESS_TAIL)}`;
+}
+
+// A Lightning invoice runs to hundreds of characters that no one reads one by one, far more than a row or the panel
+// an address opens large in has room for. Its row shows its two ends, as many as the page showed before the redesign,
+// and is copied whole. Anything shorter, and a Lightning address of any length, reads as every address does.
+const INVOICE_HEAD = 44;
+const INVOICE_TAIL = 33;
+const INVOICE_ELLIPSIS = '...';
+
+export function shortenLightningInvoice({
+  address,
+  networkId,
+}: {
+  address: string;
+  networkId: string;
+}) {
+  if (
+    !networkUtils.isLightningNetworkByNetworkId(networkId) ||
+    address.length <= INVOICE_HEAD + INVOICE_TAIL + INVOICE_ELLIPSIS.length ||
+    isLightningAddress(address)
+  ) {
+    return undefined;
+  }
+  return accountUtils.shortenAddress({
+    address,
+    leadingLength: INVOICE_HEAD,
+    trailingLength: INVOICE_TAIL,
+  });
 }
 
 // Every address reads one way: the ends people compare in $text, the middle subdued, and no color that could read as
@@ -140,6 +175,7 @@ export function NativeAmountValue({
       <SignatureConfirmValueText>{`${value} ${network.symbol}`}</SignatureConfirmValueText>
     );
   }
+  // One that is reads as a balance does, as the page's leading amount does.
   return (
     <NumberSizeableText
       size={valueSize}
@@ -151,16 +187,50 @@ export function NativeAmountValue({
   );
 }
 
-export function NetworkValue({ networkId }: { networkId: string }) {
+function useNetworkName(networkId: string) {
   const { network } = useAccountData({ networkId });
   // A built-in network's name is known before the network is read.
-  const name =
+  return (
     useShownName(`network:${networkId}`, network?.name) ??
-    networkUtils.getLocalNetworkInfo(networkId)?.name;
+    networkUtils.getLocalNetworkInfo(networkId)?.name
+  );
+}
+
+export function NetworkValue({ networkId }: { networkId: string }) {
+  const name = useNetworkName(networkId);
   return (
     <XStack gap="$2" alignItems="center">
       <NetworkAvatar size="$5" networkId={networkId} />
       <SignatureConfirmValueText>{name}</SignatureConfirmValueText>
+    </XStack>
+  );
+}
+
+// A bridge's two networks, the one it is signed on and the one it is received on: their marks with an arrow between
+// them. A screen reader gets the two names, read as one value.
+export function NetworkRouteValue({
+  fromNetworkId,
+  toNetworkId,
+}: {
+  fromNetworkId: string;
+  toNetworkId: string;
+}) {
+  const intl = useIntl();
+  const fromName = useNetworkName(fromNetworkId);
+  const toName = useNetworkName(toNetworkId);
+  const label = `${intl.formatMessage({ id: ETranslations.global_from })} ${fromName ?? ''}, ${intl.formatMessage({ id: ETranslations.global_to })} ${toName ?? ''}`;
+  return (
+    <XStack
+      gap="$1.5"
+      alignItems="center"
+      role="img"
+      aria-label={label}
+      testID="signature-confirm-network-route"
+      {...(platformEnv.isNative ? { accessible: true } : null)}
+    >
+      <NetworkAvatar size="$5" networkId={fromNetworkId} />
+      <Icon name="ArrowRightOutline" size="$4" color="$iconSubdued" />
+      <NetworkAvatar size="$5" networkId={toNetworkId} />
     </XStack>
   );
 }
@@ -194,24 +264,95 @@ const TAG_BADGE: Record<ISignatureConfirmPageTag['tone'], IBadgeType> = {
   caution: 'warning',
   neutral: 'default',
 };
+// A tag's mark in its words' color, as tall as their line.
+const TAG_ICON_COLOR = {
+  risk: '$iconCritical',
+  caution: '$iconCaution',
+  neutral: '$iconSubdued',
+} as const;
 
-// An address's tags, under it.
+// What the wallet itself knows an address by: its name in the address book, or the wallet account it belongs to. Read
+// from the device only, as today's page reads it.
+function useAddressLocalNames(local?: {
+  accountId: string;
+  networkId: string;
+  address: string;
+}) {
+  const { accountId, networkId, address } = local ?? {};
+  const { result } = usePromiseResult(async () => {
+    if (!networkId || !address) {
+      return undefined;
+    }
+    const info = await backgroundApiProxy.serviceAccountProfile.queryAddress({
+      accountId,
+      networkId,
+      address,
+      enableAddressBook: true,
+      enableWalletName: true,
+      skipValidateAddress: true,
+    });
+    return {
+      accountId,
+      networkId,
+      address,
+      walletAccountName: info.walletAccountName,
+      addressBookName: info.addressBookName,
+    };
+  }, [accountId, address, networkId]);
+  // The names read for another address, network or account (the next request in a row) aren't this one's: a contact
+  // goes by the network and the address, and of several wallet accounts holding an address the request's own is named.
+  if (
+    !result ||
+    result.address !== address ||
+    result.networkId !== networkId ||
+    result.accountId !== accountId
+  ) {
+    return [];
+  }
+  return [result.walletAccountName, result.addressBookName].filter(
+    (name): name is string => Boolean(name),
+  );
+}
+
+// An address's tags, under it: the names the wallet knows it by first (a contact, one of the wallet's own accounts),
+// then what the server says of it.
 export function SignatureConfirmTags({
   tags,
   align,
+  local,
 }: {
   tags: ISignatureConfirmPageTag[];
   align?: 'flex-start' | 'flex-end';
+  // The address the tags are about, to name it from the address book and the wallet's accounts.
+  local?: { accountId: string; networkId: string; address: string };
 }) {
   const valueAlign = useSignatureConfirmValueAlign();
-  if (!tags.length) {
+  const localNames = useAddressLocalNames(local);
+  if (!tags.length && !localNames.length) {
     return null;
   }
   return (
     <XStack gap="$1" flexWrap="wrap" justifyContent={align ?? valueAlign.items}>
+      {localNames.map((name) => (
+        <Badge key={`local:${name}`} badgeType="default">
+          {name}
+        </Badge>
+      ))}
       {tags.map((tag) => (
         <Badge key={tag.text} badgeType={TAG_BADGE[tag.tone]}>
-          {tag.text}
+          {tag.icon ? (
+            <XStack gap="$1" alignItems="center" minWidth={0}>
+              <Icon
+                name={tag.icon}
+                size="$4"
+                color={TAG_ICON_COLOR[tag.tone]}
+                flexShrink={0}
+              />
+              <Badge.Text flexShrink={1}>{tag.text}</Badge.Text>
+            </XStack>
+          ) : (
+            tag.text
+          )}
         </Badge>
       ))}
     </XStack>

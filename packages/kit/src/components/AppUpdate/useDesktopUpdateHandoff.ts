@@ -15,10 +15,21 @@ import {
   closeDesktopUpdateDetails,
   openDesktopUpdateDetails,
 } from './openDesktopUpdateDetails';
+import {
+  canShowDesktopPackageDetails,
+  isAppUpdateStarted,
+} from './updateStrategy';
 
 import type { IOpenDesktopUpdateDetailsOptions } from './openDesktopUpdateDetails';
 import type { useDownloadPackage } from './useDownloadPackage';
 import type useAppNavigation from '../../hooks/useAppNavigation';
+
+function getForceVersion(info: IAppUpdateInfo): string | undefined {
+  return info.status !== EAppUpdateStatus.done &&
+    info.updateStrategy === EUpdateStrategy.force
+    ? info.latestVersion
+    : undefined;
+}
 
 type INavigation = ReturnType<typeof useAppNavigation>;
 type IDownloadActions = Pick<
@@ -38,11 +49,7 @@ export function useDesktopForceUpdateHandoff(
         // newer target or an intervening unlock cannot be overwritten.
         const current =
           await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
-        if (
-          current.status !== EAppUpdateStatus.done &&
-          current.updateStrategy === EUpdateStrategy.force &&
-          current.latestVersion === latestVersion
-        ) {
+        if (getForceVersion(current) === latestVersion) {
           pushFullModal(EModalRoutes.AppUpdateModal, {
             screen: EAppUpdateRoutes.UpdatePreview,
             params: { latestVersion, isForceUpdate: true, autoClose: true },
@@ -80,11 +87,34 @@ export function useDesktopUpdateHandoff(
         releaseGuideHold?.();
         releaseGuideHold = undefined;
       };
-      const openDetails = async (current: IAppUpdateInfo) => {
+      const getCurrent = () =>
+        backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+      const readDetailsTarget = async (accepted: IAppUpdateInfo) => {
+        const current = await getCurrent();
+        const forceVersion = getForceVersion(current);
+        if (forceVersion) {
+          await onForceUpdate(forceVersion);
+          return undefined;
+        }
+        if (
+          !canShowDesktopPackageDetails(accepted) ||
+          !canShowDesktopPackageDetails(current) ||
+          accepted.latestVersion !== target.latestVersion ||
+          current.latestVersion !== target.latestVersion ||
+          !isAppUpdateStarted(current.status)
+        ) {
+          return undefined;
+        }
+        return current;
+      };
+      const openDetails = async (accepted: IAppUpdateInfo) => {
         try {
+          const current = await readDetailsTarget(accepted);
+          if (!current) return;
           await openDesktopUpdateDetails(current, {
             formatMessage,
             source: 'download',
+            canPresent: async () => Boolean(await readDetailsTarget(accepted)),
             waitForOverlayExit: true,
             onlyIfHostUnavailable: current.status !== EAppUpdateStatus.ready,
           });
@@ -98,14 +128,28 @@ export function useDesktopUpdateHandoff(
       };
       try {
         await close();
-        switch (target.status) {
+        const current = await getCurrent();
+        const forceVersion = getForceVersion(current);
+        if (forceVersion) {
+          await onForceUpdate(forceVersion);
+          return;
+        }
+        if (
+          !canShowDesktopPackageDetails(current) ||
+          current.latestVersion !== target.latestVersion ||
+          (current.status === EAppUpdateStatus.done &&
+            target.status !== EAppUpdateStatus.done)
+        ) {
+          return;
+        }
+        switch (current.status) {
           case EAppUpdateStatus.downloadASCFailed:
             void downloadASC().catch(() => {
               defaultLogger.update.app.log(
                 'desktopUpdateHandoff asc-resume-failed',
               );
             });
-            await openDetails(target);
+            await openDetails(current);
             break;
           case EAppUpdateStatus.notify:
           case EAppUpdateStatus.done:
@@ -116,13 +160,13 @@ export function useDesktopUpdateHandoff(
           case EAppUpdateStatus.verifyPackageFailed:
             await downloadPackage({
               userInitiated:
-                target.status === EAppUpdateStatus.notify ? undefined : true,
+                current.status === EAppUpdateStatus.notify ? undefined : true,
               onDownloadStarted: openDetails,
               onForceUpdate,
             });
             break;
           default:
-            await openDetails(target);
+            await openDetails(current);
             break;
         }
       } catch {

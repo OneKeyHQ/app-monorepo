@@ -11,7 +11,7 @@ import {
 } from 'react';
 
 import BigNumber from 'bignumber.js';
-import { InputAccessoryView, TextInput } from 'react-native';
+import { AppState, InputAccessoryView, TextInput } from 'react-native';
 
 import {
   AnimatePresence,
@@ -19,7 +19,7 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
-import type { IElement, IInputRef } from '@onekeyhq/components';
+import type { IElement, IInputProps, IInputRef } from '@onekeyhq/components';
 import { ANIMATE_ONLY_OPACITY_TRANSFORM } from '@onekeyhq/components/src/utils/animationConstants';
 import type { IAmountInputFormItemProps } from '@onekeyhq/kit/src/components/AmountInput';
 import { AmountInput } from '@onekeyhq/kit/src/components/AmountInput';
@@ -38,12 +38,6 @@ export const stakingInputAccessoryViewID =
 
 // No 100%: the Max beside the balance is the whole balance
 export const StakingPercentageInputStage = [25, 50, 75];
-
-// Said in place of a zero balance by the deposit form around the box: the
-// wallet holds nothing on the network to pay with (demo 10-30)
-export const EarnBalanceNoteContext = createContext<string | undefined>(
-  undefined,
-);
 
 // A form that opens complete takes the focus as a modal is still opening,
 // and the opening can drop it a moment later. This long it is taken back
@@ -94,6 +88,41 @@ function useHoldAutoFocus(
   }, [autoFocus, boxRef]);
 }
 
+// What the box last showed. Kept by the Earn window across a protocol
+// switch, which builds a new form: while that form loads, the box stays as
+// it was (the token and the amount are the window's own) instead of going to
+// grey bars and back (QA 054). Its token and balance wait only when the next
+// form pays with another token
+export type IEarnAmountBoxCarry = {
+  title: string;
+  tokenSymbol?: string;
+  tokenImageUri?: string;
+  networkImageUri?: string;
+  hasTokenPicker?: boolean;
+  fiatValue?: string;
+  currency?: string;
+  balance?: string;
+};
+
+export const EarnAmountBoxCarryContext = createContext<{
+  box: { current?: IEarnAmountBoxCarry };
+  // The next form pays with the token the box shows
+  keepsToken: boolean;
+} | null>(null);
+
+// A loaded form leaves what its box shows for the next one's loading form
+export function useEarnAmountBoxCarry(box: IEarnAmountBoxCarry | undefined) {
+  const carry = useContext(EarnAmountBoxCarryContext);
+  const store = carry?.box;
+  // A new object each render: what the box shows now is what is kept
+  useEffect(() => {
+    if (store && box) {
+      store.current = box;
+    }
+  }, [store, box]);
+  return carry;
+}
+
 export const useOnBlurAmountValue = (
   amountValue: string,
   setAmountValue: (value: string) => void,
@@ -118,6 +147,7 @@ export function StakingAmountInput({
   disabled,
   forceSubduedBackground,
   keepControlsVisible,
+  holdsLook,
   usePercentageKeyboardAccessory,
   onAmountFocusChange,
   onSelectPercentageStage,
@@ -129,11 +159,16 @@ export function StakingAmountInput({
   stagesLabel,
   activeStage,
   hideStages,
+  inAppKeypad,
+  onKeypadFocusChange,
   ...props
 }: IAmountInputFormItemProps & {
   title: string;
   forceSubduedBackground?: boolean;
   keepControlsVisible?: boolean;
+  // Disabled for the moment another protocol's form takes to load, looking
+  // as it does in use: the chips stay, undimmed, and nothing answers
+  holdsLook?: boolean;
   usePercentageKeyboardAccessory?: boolean;
   onAmountFocusChange?: (inputId: string, focused: boolean) => void;
   onSelectPercentageStage: (percent: number) => void;
@@ -150,6 +185,14 @@ export function StakingAmountInput({
   activeStage?: number;
   // No chips: the amount is set some other way (the Loans router's LTV bar)
   hideStages?: boolean;
+  // The page's in-app keypad types the amount: the field keeps its focus and
+  // caret without raising the system keyboard, and the balance drops its Max
+  // word, which is the keypad's 100%, while a tap on it still fills the
+  // maximum (as on Swap)
+  inAppKeypad?: boolean;
+  // The field took or lost the focus, on every platform: a page whose
+  // in-app keypad comes up only for the amount raises and lowers it with this
+  onKeypadFocusChange?: (focused: boolean) => void;
 }) {
   const boxRef = useRef<IElement>(null);
   useHoldAutoFocus(boxRef, Boolean(inputProps?.autoFocus) && !disabled);
@@ -190,10 +233,11 @@ export function StakingAmountInput({
   }, []);
   const handleSelectStage = useCallback(
     (stage: number) => {
+      if (disabled) return;
       onSelectPercentageStage(stage);
       keepTypingFocus();
     },
-    [keepTypingFocus, onSelectPercentageStage],
+    [disabled, keepTypingFocus, onSelectPercentageStage],
   );
   const [isRefreshingBalance, setIsRefreshingBalance] = useState(false);
   const refreshBalance = useCallback(async () => {
@@ -211,15 +255,15 @@ export function StakingAmountInput({
     new BigNumber(balanceValue ?? '').isZero();
   const isBalanceLoadedZero = Boolean(onRefreshBalance) && isLoadedZero;
   const balanceOnPress = props.balanceProps?.onPress;
-  const balanceNote = useContext(EarnBalanceNoteContext);
   const balanceProps = useMemo(() => {
     if (!props.balanceProps) {
       return undefined;
     }
+    // A balance read as none says 0 beside its refresh, as Swap's box does:
+    // no sentence stands in for it (QA 071)
     if (isBalanceLoadedZero) {
       return {
         ...props.balanceProps,
-        valueText: balanceNote,
         ...getSwapBalanceActionProps({
           isLoadedZero: true,
           refreshing: isRefreshingBalance,
@@ -243,7 +287,6 @@ export function StakingAmountInput({
       isKeyboardPressable: true,
     };
   }, [
-    balanceNote,
     balanceOnPress,
     isBalanceLoadedZero,
     isLoadedZero,
@@ -258,6 +301,69 @@ export function StakingAmountInput({
   const disabledRef = useRef(disabled);
   onAmountFocusChangeRef.current = onAmountFocusChange;
   disabledRef.current = disabled;
+  const onKeypadFocusChangeRef = useRef(onKeypadFocusChange);
+  onKeypadFocusChangeRef.current = onKeypadFocusChange;
+  // A field that goes away while it holds the focus doesn't report the blur
+  useEffect(
+    () => () => {
+      if (inputFocusedRef.current) onKeypadFocusChangeRef.current?.(false);
+    },
+    [],
+  );
+  // Android shows the system keyboard for the focused field when the window
+  // regains focus (back from Home or the recent apps view), whatever
+  // showSoftInputOnFocus says: that flag only covers focus given to the field
+  // (OK-69399, as Send's amount). So a field typed on the in-app keypad lets
+  // go of the focus while the window is away and takes it back once the
+  // window has it again, as a focus given to it; the keypad stays up meanwhile
+  const awayFromWindowRef = useRef(false);
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  // The in-app keypad types at the end of the amount, so the caret stays
+  // there: a selection or a caret inside the amount would show an edit the
+  // keys don't make (12 selected, then 3, gives 123)
+  const onKeypadSelectionChange = useCallback(
+    (event: Parameters<NonNullable<IInputProps['onSelectionChange']>>[0]) => {
+      if (!inputFocusedRef.current) return;
+      const { start, end } = event.nativeEvent.selection;
+      const length = String(valueRef.current ?? '').length;
+      if (start === length && end === length) return;
+      (
+        TextInput.State.currentlyFocusedInput() as {
+          setSelection?: (start: number, end: number) => void;
+        } | null
+      )?.setSelection?.(length, length);
+    },
+    [],
+  );
+  useEffect(() => {
+    if (!inAppKeypad || !platformEnv.isNativeAndroid) return undefined;
+    let refocus: ReturnType<typeof TextInput.State.currentlyFocusedInput>;
+    const subscriptions = [
+      AppState.addEventListener('blur', () => {
+        const focused = TextInput.State.currentlyFocusedInput();
+        if (!inputFocusedRef.current || !focused) return;
+        awayFromWindowRef.current = true;
+        refocus = focused;
+        TextInput.State.blurTextInput(focused);
+      }),
+      AppState.addEventListener('focus', () => {
+        const field = refocus;
+        refocus = undefined;
+        if (!field) {
+          awayFromWindowRef.current = false;
+          return;
+        }
+        TextInput.State.focusTextInput(field);
+        // Focused this way the caret would come back before the amount
+        const end = String(valueRef.current ?? '').length;
+        (
+          field as { setSelection?: (start: number, end: number) => void }
+        ).setSelection?.(end, end);
+      }),
+    ];
+    return () => subscriptions.forEach((subscription) => subscription.remove());
+  }, [inAppKeypad]);
   useEffect(() => {
     if (!platformEnv.isNativeAndroid) return undefined;
     if (disabled) onAmountFocusChangeRef.current?.(inputId, false);
@@ -267,7 +373,9 @@ export function StakingAmountInput({
     return () => onAmountFocusChangeRef.current?.(inputId, false);
   }, [disabled, inputId]);
   const usePercentageAccessory =
-    platformEnv.isNativeIOSPhone && usePercentageKeyboardAccessory;
+    platformEnv.isNativeIOSPhone &&
+    usePercentageKeyboardAccessory &&
+    !inAppKeypad;
   const accessoryViewID = usePercentageAccessory
     ? `${stakingInputAccessoryViewID}-${inputId}`
     : stakingInputAccessoryViewID;
@@ -301,9 +409,11 @@ export function StakingAmountInput({
   const onFromInputFocus = useCallback(() => {
     didAutoFocus.current = true;
     inputFocusedRef.current = true;
+    awayFromWindowRef.current = false;
     if (platformEnv.isNativeAndroid && !disabledRef.current) {
       onAmountFocusChangeRef.current?.(inputId, true);
     }
+    onKeypadFocusChangeRef.current?.(true);
   }, [inputId]);
 
   const onFromInputBlur = useCallback(
@@ -313,6 +423,10 @@ export function StakingAmountInput({
       if (platformEnv.isNativeAndroid) {
         onAmountFocusChangeRef.current?.(inputId, false);
       }
+      // Letting go only while the window is away is no blur to the form: the
+      // keypad stays up, and the amount isn't tidied mid-typing (1.0 → 1)
+      if (awayFromWindowRef.current) return;
+      onKeypadFocusChangeRef.current?.(false);
       onBlur?.(e as any);
     },
     [inputId, onBlur],
@@ -324,7 +438,10 @@ export function StakingAmountInput({
       testID={boxTestID}
       borderRadius="$3"
       backgroundColor={
-        disabled && !forceSubduedBackground && !keepControlsVisible
+        disabled &&
+        !forceSubduedBackground &&
+        !keepControlsVisible &&
+        !holdsLook
           ? '$bgDisabled'
           : '$bgSubdued'
       }
@@ -339,7 +456,7 @@ export function StakingAmountInput({
             are */}
         <AnimatePresence initial={false}>
           {!platformEnv.isNative &&
-          (!disabled || keepControlsVisible) &&
+          (!disabled || keepControlsVisible || holdsLook) &&
           !hideStages ? (
             <XStack
               transition="quick"
@@ -368,7 +485,8 @@ export function StakingAmountInput({
                   key={`swap-percentage-input-stage-${stage}`}
                   stage={stage}
                   isActive={stage === activeStage}
-                  disabled={disabled}
+                  disabled={disabled && !holdsLook}
+                  aria-disabled={disabled ? true : undefined}
                   onSelectStage={handleSelectStage}
                   {...buildKeyboardPressProps(
                     disabled ? undefined : () => handleSelectStage(stage),
@@ -393,6 +511,19 @@ export function StakingAmountInput({
                   caretColor: 'transparent',
                 } as unknown as StyleProp<TextStyle>)
               : undefined,
+          ...(inAppKeypad
+            ? {
+                showSoftInputOnFocus: false,
+                onSelectionChange: (
+                  event: Parameters<
+                    NonNullable<IInputProps['onSelectionChange']>
+                  >[0],
+                ) => {
+                  inputProps?.onSelectionChange?.(event);
+                  onKeypadSelectionChange(event);
+                },
+              }
+            : null),
           inputAccessoryViewID: accessoryViewID,
           autoCorrect: false,
           spellCheck: false,
@@ -403,6 +534,7 @@ export function StakingAmountInput({
         }}
         value={value}
         {...props}
+        hideMaxLabel={inAppKeypad || props.hideMaxLabel}
         balanceProps={balanceProps}
         onChange={(val: string) => {
           if (disabled) return;

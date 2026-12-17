@@ -1,12 +1,19 @@
 /** @jest-environment jsdom */
 
-import type { ReactNode } from 'react';
+import { useImperativeHandle, useState } from 'react';
+import type { KeyboardEvent, ReactNode, Ref } from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
+
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { TradingViewChartSettings } from './TradingViewChartSettings';
 import { createTradingViewChartSettingsValue } from './TradingViewSettingsMockState';
 
+import type {
+  ITradingViewChartSettingsExtraSection,
+  ITradingViewChartSettingsExtraSectionProps,
+} from './TradingViewChartSettings';
 import type { ITradingViewChartSettingsValue } from './TradingViewSettingsMockState';
 
 jest.mock('react-intl', () => ({
@@ -22,47 +29,83 @@ jest.mock('react-native', () => ({
 jest.mock('./TradingViewSettingsDialog', () => ({
   TradingViewSettingsDialog: ({
     children,
+    onConfirm,
     onReset,
     testIDPrefix,
   }: {
     children: (footer: ReactNode) => ReactNode;
+    onConfirm?: () => boolean | Promise<boolean>;
     onReset: () => void;
     testIDPrefix: string;
   }) =>
     children(
-      <button
-        data-testid={`${testIDPrefix}-mock-reset`}
-        onClick={onReset}
-        type="button"
-      >
-        Reset
-      </button>,
+      <>
+        <button
+          data-testid={`${testIDPrefix}-mock-reset`}
+          onClick={onReset}
+          type="button"
+        >
+          Reset
+        </button>
+        <button
+          data-testid={`${testIDPrefix}-mock-confirm`}
+          onClick={() => void onConfirm?.()}
+          type="button"
+        >
+          Confirm
+        </button>
+      </>,
     ),
 }));
 
 jest.mock('@onekeyhq/components', () => {
   const View = ({
+    accessible,
     children,
+    collapsable,
     disabled,
+    onKeyDown,
     onPress,
+    ref,
+    tabIndex,
     testID,
+    'aria-checked': ariaChecked,
   }: {
+    accessible?: boolean;
     children?: ReactNode;
+    collapsable?: boolean;
     disabled?: boolean;
+    onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void;
     onPress?: () => void;
+    ref?: Ref<HTMLButtonElement>;
+    tabIndex?: number;
     testID?: string;
+    'aria-checked'?: boolean;
   }) =>
-    onPress ? (
+    onPress || onKeyDown ? (
       <button
+        ref={ref}
+        data-accessible={accessible}
+        data-checked={ariaChecked}
+        data-pressable={String(Boolean(onPress))}
         data-testid={testID}
         disabled={disabled}
         onClick={onPress}
+        onKeyDown={onKeyDown}
+        tabIndex={tabIndex}
         type="button"
       >
         {children}
       </button>
     ) : (
-      <div data-testid={testID}>{children}</div>
+      <div
+        data-accessible={accessible}
+        data-checked={ariaChecked}
+        data-collapsable={collapsable}
+        data-testid={testID}
+      >
+        {children}
+      </div>
     );
 
   return {
@@ -117,7 +160,19 @@ jest.mock('@onekeyhq/components', () => {
         type="button"
       />
     ),
-    DesktopTabItem: () => null,
+    DesktopTabItem: ({
+      label,
+      onPress,
+      testID,
+    }: {
+      label?: string;
+      onPress?: () => void;
+      testID?: string;
+    }) => (
+      <button data-testid={testID} onClick={onPress} type="button">
+        {label}
+      </button>
+    ),
     Divider: () => <hr />,
     Icon: () => null,
     IconButton: View,
@@ -175,6 +230,7 @@ jest.mock('@onekeyhq/components', () => {
       </select>
     ),
     SizableText: View,
+    Stack: View,
     XStack: View,
     YStack: View,
     useMedia: () => ({ md: false }),
@@ -182,6 +238,10 @@ jest.mock('@onekeyhq/components', () => {
 });
 
 describe('TradingViewChartSettings', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   it('updates latest-price up and down colors independently', () => {
     const initialValue = createTradingViewChartSettingsValue();
     const onChange = jest.fn<void, [ITradingViewChartSettingsValue]>();
@@ -271,17 +331,43 @@ describe('TradingViewChartSettings', () => {
     expect(navigationButtonsCheckbox.getAttribute('data-description')).toBe(
       'chart_navigation_buttons__desc',
     );
-    expect(
-      screen
-        .getByTestId('trading-view-settings-checkbox-click-interaction')
-        .getAttribute('data-description'),
-    ).toBe('chart_interaction__desc');
     expect(navigationButtonsCheckbox.getAttribute('data-value')).toBe('false');
 
     fireEvent.click(navigationButtonsCheckbox);
 
     const nextValue = onChange.mock.calls.at(-1)?.[0];
     expect(nextValue?.options.navigationButtons).toBe(true);
+  });
+
+  it('names the tap switch after the candle summary it shows', () => {
+    const initialValue = createTradingViewChartSettingsValue();
+    const onChange = jest.fn<void, [ITradingViewChartSettingsValue]>();
+
+    render(
+      <TradingViewChartSettings
+        defaultValue={{
+          ...initialValue,
+          options: { ...initialValue.options, clickInteraction: true },
+        }}
+        mobileLayout
+        onChange={onChange}
+      />,
+    );
+
+    const tapCheckbox = screen.getByTestId(
+      'trading-view-settings-checkbox-click-interaction',
+    );
+    expect(tapCheckbox.textContent).toBe(
+      'market_chart_settings_tap_candle_summary__title',
+    );
+    expect(tapCheckbox.getAttribute('data-description')).toBeNull();
+    expect(tapCheckbox.getAttribute('data-value')).toBe('true');
+
+    fireEvent.click(tapCheckbox);
+
+    expect(onChange.mock.calls.at(-1)?.[0].options.clickInteraction).toBe(
+      false,
+    );
   });
 
   it('keeps the chart interface group when only navigation buttons are offered', () => {
@@ -360,31 +446,191 @@ describe('TradingViewChartSettings', () => {
     );
   });
 
-  it('offers how the candle under the crosshair is described', () => {
+  it('offers the candle summary styles as cards with a preview each', () => {
     const onChange = jest.fn<void, [ITradingViewChartSettingsValue]>();
-    const { unmount } = render(
+    render(
       <TradingViewChartSettings
         defaultValue={createTradingViewChartSettingsValue()}
         mobileLayout
         onChange={onChange}
       />,
     );
-    const select = screen.getByTestId(
-      'trading-view-settings-select-data-panel',
+    const getCard = (style: string) =>
+      screen.getByTestId(`trading-view-settings-data-panel-${style}`);
+
+    expect(
+      Array.from(
+        screen
+          .getByTestId('trading-view-settings-data-panel')
+          .querySelectorAll(
+            '[data-testid^="trading-view-settings-data-panel-"]',
+          ),
+      )
+        .map((card) => card.getAttribute('data-testid'))
+        .filter((testID) => !testID?.includes('-preview-')),
+    ).toEqual([
+      'trading-view-settings-data-panel-top',
+      'trading-view-settings-data-panel-window',
+      'trading-view-settings-data-panel-none',
+    ]);
+    expect(getCard('top').textContent).toBe(
+      'market_chart_settings_top_overlay__title',
+    );
+    expect(getCard('window').textContent).toBe(
+      'market_chart_settings_floating_window__title',
+    );
+    expect(getCard('none').textContent).toBe('market.chart_settings__none');
+    // Each preview shows where its style puts the summary, or nothing.
+    expect(
+      getCard('top').querySelector(
+        '[data-testid="trading-view-settings-data-panel-preview-top"]',
+      ),
+    ).not.toBeNull();
+    expect(
+      getCard('window').querySelector(
+        '[data-testid="trading-view-settings-data-panel-preview-window"]',
+      ),
+    ).not.toBeNull();
+    expect(
+      getCard('none').querySelector('[data-testid*="-preview-"]'),
+    ).toBeNull();
+
+    // The floating window is the default and takes no press.
+    expect(getCard('window').getAttribute('data-checked')).toBe('true');
+    expect(getCard('window').getAttribute('data-pressable')).toBe('false');
+    expect(getCard('top').getAttribute('data-checked')).toBe('false');
+
+    fireEvent.click(getCard('top'));
+    expect(onChange.mock.calls.at(-1)?.[0].dataPanel).toBe('top');
+    expect(getCard('top').getAttribute('data-checked')).toBe('true');
+    expect(getCard('window').getAttribute('data-checked')).toBe('false');
+
+    fireEvent.click(getCard('none'));
+    expect(onChange.mock.calls.at(-1)?.[0].dataPanel).toBe('none');
+  });
+
+  it('moves the candle summary pick with the keyboard, as a radio group', () => {
+    const onChange = jest.fn<void, [ITradingViewChartSettingsValue]>();
+    render(
+      <TradingViewChartSettings
+        defaultValue={createTradingViewChartSettingsValue()}
+        mobileLayout
+        onChange={onChange}
+      />,
+    );
+    const getCard = (style: string) =>
+      screen.getByTestId(`trading-view-settings-data-panel-${style}`);
+
+    // The picked card is the group's one tab stop.
+    expect(
+      ['top', 'window', 'none'].map((style) => getCard(style).tabIndex),
+    ).toEqual([-1, 0, -1]);
+
+    getCard('window').focus();
+    fireEvent.keyDown(getCard('window'), { key: 'ArrowRight' });
+    expect(onChange.mock.calls.at(-1)?.[0].dataPanel).toBe('none');
+    expect(document.activeElement).toBe(getCard('none'));
+    expect(getCard('none').tabIndex).toBe(0);
+
+    // The arrows wrap around; Home and End go to the ends.
+    fireEvent.keyDown(getCard('none'), { key: 'ArrowRight' });
+    expect(onChange.mock.calls.at(-1)?.[0].dataPanel).toBe('top');
+    expect(document.activeElement).toBe(getCard('top'));
+    fireEvent.keyDown(getCard('top'), { key: 'ArrowLeft' });
+    expect(onChange.mock.calls.at(-1)?.[0].dataPanel).toBe('none');
+    fireEvent.keyDown(getCard('none'), { key: 'Home' });
+    expect(onChange.mock.calls.at(-1)?.[0].dataPanel).toBe('top');
+    fireEvent.keyDown(getCard('top'), { key: 'End' });
+    expect(onChange.mock.calls.at(-1)?.[0].dataPanel).toBe('none');
+
+    // Space on the picked card changes nothing.
+    const callCount = onChange.mock.calls.length;
+    fireEvent.keyDown(getCard('none'), { key: ' ' });
+    expect(onChange).toHaveBeenCalledTimes(callCount);
+
+    // Keys with a modifier are left to the page, e.g. Ctrl+Home scrolls.
+    fireEvent.keyDown(getCard('none'), { key: 'Home', ctrlKey: true });
+    fireEvent.keyDown(getCard('none'), { key: 'End', metaKey: true });
+    fireEvent.keyDown(getCard('none'), { key: 'ArrowLeft', altKey: true });
+    expect(onChange).toHaveBeenCalledTimes(callCount);
+  });
+
+  it('takes no candle summary pick while the crosshair is off', () => {
+    const onChange = jest.fn<void, [ITradingViewChartSettingsValue]>();
+    const value = createTradingViewChartSettingsValue();
+    render(
+      <TradingViewChartSettings
+        defaultValue={{
+          ...value,
+          options: { ...value.options, crossLine: false },
+        }}
+        mobileLayout
+        onChange={onChange}
+      />,
     );
 
-    expect((select as HTMLSelectElement).value).toBe('window');
-    expect(
-      Array.from(select.querySelectorAll('option')).map(
-        (option) => option.value,
-      ),
-    ).toEqual(['window', 'top', 'none']);
+    const topCard = screen.getByTestId('trading-view-settings-data-panel-top');
+    expect(topCard.getAttribute('data-pressable')).toBe('false');
+    fireEvent.click(topCard);
+    // The keyboard skips the group and cannot change it either.
+    const windowCard = screen.getByTestId(
+      'trading-view-settings-data-panel-window',
+    );
+    expect(windowCard.tabIndex).toBe(-1);
+    fireEvent.keyDown(windowCard, { key: 'ArrowRight' });
+    expect(onChange).not.toHaveBeenCalled();
+  });
 
-    fireEvent.change(select, { target: { value: 'top' } });
-    expect(onChange.mock.calls.at(-1)?.[0].dataPanel).toBe('top');
+  it.each([
+    {
+      platform: 'iPhone',
+      env: { isNative: true, isNativeAndroid: false },
+      accessible: 'true',
+      collapsable: null,
+    },
+    {
+      platform: 'Android',
+      env: { isNative: true, isNativeAndroid: true },
+      accessible: 'true',
+      collapsable: 'false',
+    },
+    {
+      platform: 'web',
+      env: { isNative: false, isNativeAndroid: false },
+      accessible: null,
+      collapsable: null,
+    },
+  ])(
+    'lets a screen reader reach each candle summary card on $platform',
+    ({ env, accessible, collapsable }) => {
+      jest.replaceProperty(platformEnv, 'isNative', env.isNative);
+      jest.replaceProperty(platformEnv, 'isNativeAndroid', env.isNativeAndroid);
+      render(
+        <TradingViewChartSettings
+          defaultValue={createTradingViewChartSettingsValue()}
+          mobileLayout
+        />,
+      );
 
-    // A chart without the crosshair option has nothing to describe.
-    unmount();
+      // Each card is one element, the picked one too, so its role and state
+      // are read with its label.
+      expect(
+        ['top', 'window', 'none'].map((style) =>
+          screen
+            .getByTestId(`trading-view-settings-data-panel-${style}`)
+            .getAttribute('data-accessible'),
+        ),
+      ).toEqual([accessible, accessible, accessible]);
+      // The group holds its cards, so a touch on Android reaches the card.
+      expect(
+        screen
+          .getByTestId('trading-view-settings-data-panel')
+          .getAttribute('data-collapsable'),
+      ).toBe(collapsable);
+    },
+  );
+
+  it('leaves the candle summary out without the crosshair option', () => {
     render(
       <TradingViewChartSettings
         defaultValue={createTradingViewChartSettingsValue()}
@@ -392,8 +638,10 @@ describe('TradingViewChartSettings', () => {
         hiddenOptionIds={['crossLine']}
       />,
     );
+
+    expect(screen.queryByTestId('trading-view-settings-data-panel')).toBeNull();
     expect(
-      screen.queryByTestId('trading-view-settings-select-data-panel'),
+      screen.queryByText('market_chart_settings_candle_summary__title'),
     ).toBeNull();
   });
 
@@ -625,5 +873,251 @@ describe('TradingViewChartSettings', () => {
         ) as HTMLSelectElement
       ).value,
     ).toBe('auto');
+  });
+
+  it('shows the vibration switch off by default and updates it', () => {
+    const onChange = jest.fn<void, [ITradingViewChartSettingsValue]>();
+
+    render(
+      <TradingViewChartSettings
+        defaultValue={createTradingViewChartSettingsValue()}
+        mobileLayout
+        onChange={onChange}
+      />,
+    );
+
+    const vibrationCheckbox = screen.getByTestId(
+      'trading-view-settings-checkbox-vibration',
+    );
+    expect(vibrationCheckbox.textContent).toBe(
+      'market_chart_settings_vibration__title',
+    );
+    expect(vibrationCheckbox.getAttribute('data-value')).toBe('false');
+
+    fireEvent.click(vibrationCheckbox);
+
+    expect(onChange.mock.calls.at(-1)?.[0].options.vibration).toBe(true);
+  });
+
+  it('keeps the chart interface group when only vibration is offered', () => {
+    render(
+      <TradingViewChartSettings
+        defaultValue={createTradingViewChartSettingsValue()}
+        mobileLayout
+        hiddenOptionIds={['clickInteraction', 'navigationButtons']}
+      />,
+    );
+
+    expect(
+      screen.getByTestId('trading-view-settings-checkbox-vibration'),
+    ).toBeTruthy();
+  });
+
+  describe('sections of the consuming chart', () => {
+    const createOwnSection = () => {
+      const confirm = jest.fn<Promise<void>, []>(() => Promise.resolve());
+      const reset = jest.fn<Promise<void>, []>(() => Promise.resolve());
+      // Counts presses in its own state, like a section's draft.
+      function OwnSection({
+        ref,
+        isSelected,
+      }: ITradingViewChartSettingsExtraSectionProps) {
+        const [count, setCount] = useState(0);
+        useImperativeHandle(ref, () => ({ confirm, reset }), []);
+        return isSelected ? (
+          <button
+            data-testid="own-section"
+            onClick={() => setCount((current) => current + 1)}
+            type="button"
+          >
+            {count}
+          </button>
+        ) : null;
+      }
+      const sections: ITradingViewChartSettingsExtraSection[] = [
+        {
+          id: 'own',
+          icon: 'AlignLeftOutline',
+          label: 'Own',
+          Component: OwnSection,
+        },
+      ];
+      return { confirm, reset, sections };
+    };
+
+    it('lists a section after its own and keeps it mounted while hidden', () => {
+      const { sections } = createOwnSection();
+      render(
+        <TradingViewChartSettings
+          defaultValue={createTradingViewChartSettingsValue()}
+          extraSections={sections}
+        />,
+      );
+
+      // The dialog opens on its own first section.
+      expect(screen.queryByTestId('own-section')).toBeNull();
+      expect(
+        screen.getByTestId('trading-view-settings-checkbox-body'),
+      ).toBeTruthy();
+
+      const ownTab = screen.getByTestId('trading-view-settings-section-own');
+      expect(ownTab.textContent).toBe('Own');
+      fireEvent.click(ownTab);
+      expect(
+        screen.queryByTestId('trading-view-settings-checkbox-body'),
+      ).toBeNull();
+      fireEvent.click(screen.getByTestId('own-section'));
+      expect(screen.getByTestId('own-section').textContent).toBe('1');
+
+      fireEvent.click(
+        screen.getByTestId('trading-view-settings-section-candles'),
+      );
+      expect(screen.queryByTestId('own-section')).toBeNull();
+      expect(
+        screen.getByTestId('trading-view-settings-checkbox-body'),
+      ).toBeTruthy();
+
+      fireEvent.click(ownTab);
+      expect(screen.getByTestId('own-section').textContent).toBe('1');
+    });
+
+    it("saves a section with the dialog's confirm, even while hidden", async () => {
+      const { confirm, reset, sections } = createOwnSection();
+      const onConfirm = jest.fn<
+        Promise<void>,
+        [ITradingViewChartSettingsValue]
+      >(() => Promise.resolve());
+      const onConfirmSuccess = jest.fn();
+      render(
+        <TradingViewChartSettings
+          defaultValue={createTradingViewChartSettingsValue()}
+          extraSections={sections}
+          onConfirm={onConfirm}
+          onConfirmSuccess={onConfirmSuccess}
+        />,
+      );
+
+      await act(async () => {
+        fireEvent.click(
+          screen.getByTestId('trading-view-settings-mock-confirm'),
+        );
+      });
+
+      expect(onConfirm).toHaveBeenCalledTimes(1);
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(reset).not.toHaveBeenCalled();
+      expect(onConfirmSuccess).toHaveBeenCalledTimes(1);
+    });
+
+    it("resets a section with the dialog's reset", async () => {
+      const { confirm, reset, sections } = createOwnSection();
+      const onConfirmSuccess = jest.fn();
+      render(
+        <TradingViewChartSettings
+          defaultValue={createTradingViewChartSettingsValue()}
+          extraSections={sections}
+          onConfirmSuccess={onConfirmSuccess}
+        />,
+      );
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('trading-view-settings-mock-reset'));
+      });
+
+      expect(reset).toHaveBeenCalledTimes(1);
+      expect(confirm).not.toHaveBeenCalled();
+      expect(onConfirmSuccess).toHaveBeenCalledTimes(1);
+    });
+
+    it('drops the tab, content and save of a section the chart stops offering', async () => {
+      const { confirm, sections } = createOwnSection();
+      const defaultValue = createTradingViewChartSettingsValue();
+      const onConfirm = jest.fn<
+        Promise<void>,
+        [ITradingViewChartSettingsValue]
+      >(() => Promise.resolve());
+      const { rerender } = render(
+        <TradingViewChartSettings
+          defaultValue={defaultValue}
+          extraSections={sections}
+          onConfirm={onConfirm}
+        />,
+      );
+      fireEvent.click(screen.getByTestId('trading-view-settings-section-own'));
+      expect(screen.getByTestId('own-section')).toBeTruthy();
+
+      rerender(
+        <TradingViewChartSettings
+          defaultValue={defaultValue}
+          onConfirm={onConfirm}
+        />,
+      );
+      expect(
+        screen.queryByTestId('trading-view-settings-section-own'),
+      ).toBeNull();
+      expect(screen.queryByTestId('own-section')).toBeNull();
+      expect(
+        screen.getByTestId('trading-view-settings-checkbox-body'),
+      ).toBeTruthy();
+
+      await act(async () => {
+        fireEvent.click(
+          screen.getByTestId('trading-view-settings-mock-confirm'),
+        );
+      });
+      expect(onConfirm).toHaveBeenCalledTimes(1);
+      expect(confirm).not.toHaveBeenCalled();
+
+      // Offered again, it comes back where it was.
+      rerender(
+        <TradingViewChartSettings
+          defaultValue={defaultValue}
+          extraSections={sections}
+          onConfirm={onConfirm}
+        />,
+      );
+      expect(screen.getByTestId('own-section')).toBeTruthy();
+    });
+
+    it('stays open and reports a section that fails to save', async () => {
+      const { confirm, sections } = createOwnSection();
+      const error = new Error('section failed');
+      confirm.mockRejectedValueOnce(error);
+      const onConfirmError = jest.fn();
+      const onConfirmSuccess = jest.fn();
+      render(
+        <TradingViewChartSettings
+          defaultValue={createTradingViewChartSettingsValue()}
+          extraSections={sections}
+          onConfirmError={onConfirmError}
+          onConfirmSuccess={onConfirmSuccess}
+        />,
+      );
+
+      await act(async () => {
+        fireEvent.click(
+          screen.getByTestId('trading-view-settings-mock-confirm'),
+        );
+      });
+
+      expect(onConfirmError).toHaveBeenCalledWith(error);
+      expect(onConfirmSuccess).not.toHaveBeenCalled();
+    });
+
+    it('leaves the sections out of the mobile layout', () => {
+      const { sections } = createOwnSection();
+      render(
+        <TradingViewChartSettings
+          defaultValue={createTradingViewChartSettingsValue()}
+          extraSections={sections}
+          mobileLayout
+        />,
+      );
+
+      expect(
+        screen.queryByTestId('trading-view-settings-section-own'),
+      ).toBeNull();
+      expect(screen.queryByTestId('own-section')).toBeNull();
+    });
   });
 });

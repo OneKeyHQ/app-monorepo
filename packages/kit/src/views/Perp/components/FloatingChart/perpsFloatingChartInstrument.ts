@@ -1,13 +1,10 @@
 import { getHyperliquidCandleHistoryBoundary } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/providers/hyperliquid/hyperliquidCandleUtils';
-import {
-  DEFAULT_TRADING_VIEW_NATIVE_KLINE_INTERVAL,
-  getTradingViewNativeKLineInterval,
-} from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/tradingViewNativeIntervals';
+import { DEFAULT_TRADING_VIEW_NATIVE_KLINE_INTERVAL } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/tradingViewNativeIntervals';
 import {
   getTradingViewNativeIntervalStorageNamespace,
   readStoredTradingViewActiveInterval,
   readTradingViewNativeActiveInterval,
-  saveTradingViewNativeActiveInterval,
+  saveTradingViewActiveInterval,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/tradingViewNativeIntervalStorage';
 import type { IPerpsCustomSettings } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type {
@@ -72,15 +69,21 @@ function readPerpsChartInterval({ chartMode, coin, panelId }: IPerpsChartSite) {
     : readStoredTradingViewActiveInterval(namespace);
 }
 
-/** The trade instrument on the interval the Perps chart is on. */
+/**
+ * The trade instrument on the interval the Perps chart is on, or on the one
+ * an open window is on already.
+ */
 export function buildPerpsFloatingChartInstrument({
   badge,
   displayName,
+  interval,
   isSpot,
   ...site
 }: IPerpsChartSite & {
   badge: string;
   displayName: string;
+  /** Of the window that moves to the instrument and stays on its interval. */
+  interval?: IFloatingChartInterval;
   isSpot: boolean;
 }): IFloatingChartInstrument {
   const { coin } = site;
@@ -88,7 +91,8 @@ export function buildPerpsFloatingChartInstrument({
     coin,
     title: isSpot ? displayName : `${displayName}USDC`,
     badge,
-    interval: getPerpsFloatingChartInterval(readPerpsChartInterval(site)),
+    interval:
+      interval ?? getPerpsFloatingChartInterval(readPerpsChartInterval(site)),
     historyBoundary: getHyperliquidCandleHistoryBoundary(coin, 'mainnet'),
   };
 }
@@ -100,17 +104,21 @@ export function buildPerpsFloatingChartInstrument({
  */
 export const PERPS_FLOATING_CHART_PANEL_ID = 'floating';
 
+/** Where the window's chart keeps its interval, whichever engine it is on. */
+export function getPerpsFloatingChartIntervalNamespace(coin: string) {
+  return getIntervalNamespace(coin, PERPS_FLOATING_CHART_PANEL_ID);
+}
+
 /**
  * Starts the floating window's chart on the interval of the chart it is opened
- * from. An interval only TradingView has leaves it on the one it was on.
+ * from, one only TradingView has included: the window opens on that chart's
+ * engine.
  */
 export function startPerpsFloatingChartOnInterval(site: IPerpsChartSite) {
-  const interval = getTradingViewNativeKLineInterval(
-    readPerpsChartInterval(site) ?? '',
-  )?.value;
+  const interval = readPerpsChartInterval(site);
   if (!interval) return;
-  void saveTradingViewNativeActiveInterval({
+  void saveTradingViewActiveInterval({
     interval,
-    namespace: getIntervalNamespace(site.coin, PERPS_FLOATING_CHART_PANEL_ID),
+    namespace: getPerpsFloatingChartIntervalNamespace(site.coin),
   });
 }

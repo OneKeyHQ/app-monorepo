@@ -37,3 +37,4 @@
 "market_widget_asset__title" = "자산";
 "market_widget_new_configuration__title" = "새 설정";
 "global.default" = "기본";
+"global.refresh" = "새로 고침";

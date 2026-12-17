@@ -30,6 +30,7 @@ import { estimateDrawingTextWidth } from '../drawings/labelLayout';
 import { useDrawingCanvasText } from '../drawings/useDrawingCanvasText';
 import { IndicatorPaneHandles } from '../indicatorPanes/IndicatorPaneHandles';
 import { useIndicatorPanes } from '../indicatorPanes/useIndicatorPanes';
+import { useTradingViewNativeChartSettled } from '../layouts/useTradingViewNativeChartSettled';
 import { TradingViewNativeMultiChartControlsContext } from '../multiChart/TradingViewNativeMultiChartPanelContext';
 import { useMobileChartAxes } from '../useMobileChartAxes';
 import { getTradingViewNativeChartComponentPriceAxisLabel } from '../utils/chartComponentTree';
@@ -56,6 +57,10 @@ import {
 } from '../utils/chartRuntime';
 import { getTradingViewNativeDataUpdateMetadata } from '../utils/chartViewport';
 import { getTradingViewNativeCompareAxisColumnLabel } from '../utils/compareScene';
+import {
+  TRADING_VIEW_NATIVE_LIQUIDATION_MAP_RIBBON_WIDTH,
+  getTradingViewNativeLiquidationMapAxisInset,
+} from '../utils/liquidationMapScene';
 import { getTradingViewNativeMainPriceRange } from '../utils/mainPriceRange';
 import { getTradingViewNativeMainPriceAxisLayout } from '../utils/priceAxisScale';
 import {
@@ -69,7 +74,6 @@ import {
 } from '../utils/subIndicatorPriceScale';
 import {
   getTradingViewNativeSubIndicatorAxisLabel,
-  getTradingViewNativeSubIndicatorLegendCompareRegionAtPoint,
   getTradingViewNativeSubIndicatorLegendPaneAtPoint,
   getTradingViewNativeSubIndicatorValueRange,
   getTradingViewNativeVisibleSubIndicatorPaneCount,
@@ -102,6 +106,10 @@ import {
   getTradingViewNativeWheelZoomAnchorX,
   getTradingViewNativeWheelZoomScale,
 } from './chartWheel';
+import {
+  followTradingViewNativeHoveredCompareLegend,
+  getTradingViewNativeCompareLegendRegionAtPoint,
+} from './compareLegendHover';
 import { ChartInspector } from './drawings/ChartInspector';
 import { getDataWindowSnapshot } from './drawings/dataWindow';
 import { DrawingToolbar } from './drawings/DrawingToolbar';
@@ -112,7 +120,7 @@ import {
 } from './drawings/useChartDrawings';
 import {
   drawTradingViewNativeCanvasChart,
-  drawTradingViewNativeCanvasLeftAxis,
+  drawTradingViewNativeCanvasCompareAxis,
 } from './drawTradingViewNativeCanvasChart';
 import { getOwnerWindow } from './ownerWindow';
 import { TradingViewNativeCompareLegendActions } from './TradingViewNativeCompareLegendActions';
@@ -123,6 +131,7 @@ import { TradingViewNativeSubIndicatorPriceAxis } from './TradingViewNativeSubIn
 import { useChartCrosshairSync } from './useChartCrosshairSync';
 import { useChartPriceSelection } from './useChartPriceSelection';
 import { useChartViewportSync } from './useChartViewportSync';
+import { useOneKeyWatermarkImage } from './useOneKeyWatermarkImage';
 import {
   containsPoint,
   useReferenceLineInteraction,
@@ -137,20 +146,13 @@ import type { IDrawingProjection } from './drawings/model';
 import type { ITradingViewNativeWebPriceScaleModel } from './useTradingViewNativePriceScale';
 import type { ITradingViewNativeCompareLegendAction } from '../compare/types';
 import type { ITradingViewNativeChartProps } from '../TradingViewNativeChart.types';
+import type { ITradingViewNativeLiquidationMapHover } from '../types';
 import type { ITradingViewNativeReferenceLineHitRegion } from '../utils/chartComponentScene';
 import type { ITradingViewNativeNavigationAction } from '../utils/chartNavigation';
 import type { ITradingViewNativePriceRange } from '../utils/chartViewport';
 import type { ITradingViewNativeCompareLegendHitRegion } from '../utils/compareScene';
 import type { ITradingViewNativeSubIndicatorLegendHitRegion } from '../utils/subIndicatorRender';
 
-const ONEKEY_WATERMARK_ASSET =
-  require('@onekeyhq/components/svg/illus/logo.svg') as
-    | string
-    | { default: string };
-const ONEKEY_WATERMARK_URI =
-  typeof ONEKEY_WATERMARK_ASSET === 'string'
-    ? ONEKEY_WATERMARK_ASSET
-    : ONEKEY_WATERMARK_ASSET.default;
 interface IPointerPanDragState {
   inspectingCandle?: boolean;
   priceRange: ITradingViewNativePriceRange | null;
@@ -186,6 +188,7 @@ export const TradingViewNativeChart = memo(
     locale,
     drawingStorageKey,
     indicatorPanesStorageKey,
+    indicatorPanesCache,
     loadDrawingHistory,
     restoreDrawingColor,
     enableDrawings: drawingsEnabled = false,
@@ -199,6 +202,7 @@ export const TradingViewNativeChart = memo(
     compareSymbols,
     onCompareLegendAction,
     onReferenceLineAction,
+    onLiquidationMapHover,
     onPriceSelect,
     priceSelectionLabel,
     onInteractionChange,
@@ -210,6 +214,7 @@ export const TradingViewNativeChart = memo(
     initialRightOffset,
     defaultPriceRangeScale,
     initialZoomScale,
+    isLoading = false,
     isMobileLayout = false,
     isSwitchingInterval,
     priceAxisFontSize = AXIS_FONT_SIZE,
@@ -232,6 +237,7 @@ export const TradingViewNativeChart = memo(
     onVisiblePointRangeChange,
     candleLabels,
     points,
+    lastTradedPrice,
     zeroVolumeIsMissing,
     subIndicatorPanes: inputSubIndicatorPanes = [],
     testID,
@@ -243,6 +249,7 @@ export const TradingViewNativeChart = memo(
       inputSubIndicatorPanes,
       indicatorPanesStorageKey ?? drawingStorageKey,
       measuredChartHeight,
+      indicatorPanesCache,
     );
     const { panes: subIndicatorPanes } = indicatorPanes;
     const subIndicatorWheelHandlers = useMemo(
@@ -282,8 +289,8 @@ export const TradingViewNativeChart = memo(
       fonts,
     );
     const canvasRef = useRef<HTMLCanvasElement>(null);
-    const leftAxisCanvasRef = useRef<HTMLCanvasElement>(null);
-    const [leftAxisWidth, setLeftAxisWidth] = useState(0);
+    const compareAxisCanvasRef = useRef<HTMLCanvasElement>(null);
+    const [compareAxisWidth, setCompareAxisWidth] = useState(0);
     const containerRef = useRef<HTMLDivElement>(null);
     const drawingRootRef = useRef<HTMLDivElement>(null);
     // In a split view the grid shows the selected chart's drawing tools at the
@@ -303,19 +310,12 @@ export const TradingViewNativeChart = memo(
     // single chart's tools, and in a split view also the width that
     // collapsing the tools column would give the chart. Revealing candles
     // then never rescales the plot.
-    // The left axis of compared symbols on scales of their own sits between
-    // the tools and the plot; it is no plot width to reveal candles in.
-    const leftAxisWidthRef = useRef(0);
     const getReferenceLeft = useCallback(
       (fallbackLeft: number) => {
         const root = drawingRootRef.current;
         if (!root) return fallbackLeft;
         const rect = root.getBoundingClientRect();
-        return (
-          rect.left -
-          (getDrawingToolsCollapseGain?.() ?? 0) +
-          leftAxisWidthRef.current
-        );
+        return rect.left - (getDrawingToolsCollapseGain?.() ?? 0);
       },
       [getDrawingToolsCollapseGain],
     );
@@ -380,6 +380,15 @@ export const TradingViewNativeChart = memo(
       getRenderState: getDrawingRenderState,
       updateData,
     } = drawingController;
+    // The saved panes and drawings are read after the first frames, which
+    // draw the default panes and no drawing: the chart is settled once its
+    // candles show with both.
+    useTradingViewNativeChartSettled(
+      !isLoading &&
+        (points.length === 0 ||
+          (indicatorPanes.ready &&
+            (!drawingsEnabled || drawingController.state.ready))),
+    );
     const referenceLineInteraction = useReferenceLineInteraction({
       components: chartComponents,
       coveredRectsRef: overlayRectsRef,
@@ -404,6 +413,17 @@ export const TradingViewNativeChart = memo(
         initialZoomScale,
       }),
     );
+    const hasRightRibbon = useMemo(
+      () =>
+        chartComponents.some(
+          (component) =>
+            component.type === 'liquidationMap' &&
+            component.props.layout === 'ribbons' &&
+            component.props.side !== 'left' &&
+            component.props.groups.some((group) => group.buckets.length > 0),
+        ),
+      [chartComponents],
+    );
     const priceSelection = useChartPriceSelection({
       canvasRef,
       enabled:
@@ -415,6 +435,9 @@ export const TradingViewNativeChart = memo(
       onSelect: onPriceSelect,
       pointerLeaveRef: priceSelectionLeaveRef,
       projectionRef: drawingProjectionRef,
+      rightInset: hasRightRibbon
+        ? TRADING_VIEW_NATIVE_LIQUIDATION_MAP_RIBBON_WIDTH
+        : 0,
       scopeKey: drawingStorageKey,
     });
     const {
@@ -495,6 +518,10 @@ export const TradingViewNativeChart = memo(
     >([]);
     const [hoveredCompareLegend, setHoveredCompareLegend] =
       useState<ITradingViewNativeCompareLegendHitRegion | null>(null);
+    // Where the pointer last moved on the canvas, for the hovered legend row.
+    const compareLegendPointerRef = useRef<{ x: number; y: number } | null>(
+      null,
+    );
     const priceScaleModelRef = useRef(
       createTradingViewNativeWebPriceScaleModel(defaultPriceRangeScale),
     );
@@ -505,8 +532,7 @@ export const TradingViewNativeChart = memo(
       chartWidth: 0,
       requestId: 0,
     });
-    const [watermarkImage, setWatermarkImage] =
-      useState<HTMLImageElement | null>(null);
+    const watermarkImage = useOneKeyWatermarkImage();
     const [measuredChartWidth, setMeasuredChartWidth] = useState(0);
     const [measuredPriceAxisWidth, setMeasuredPriceAxisWidth] = useState(0);
     const [measuredMainChartBottomInset, setMeasuredMainChartBottomInset] =
@@ -567,6 +593,8 @@ export const TradingViewNativeChart = memo(
     const priceAxisLabels = useMemo<ITradingViewNativeCanvasPriceAxisLabels>(
       () => ({
         autoPriceRange,
+        extraWidth:
+          getTradingViewNativeLiquidationMapAxisInset(chartComponents),
         priceAxisFont,
         priceDecimalPlaces: axisLabelDecimalPlaces,
         subIndicatorPanes,
@@ -576,7 +604,7 @@ export const TradingViewNativeChart = memo(
           priceDecimalPlaces,
         ),
         compareColumns: (compareSeries ?? [])
-          .filter((series) => series.mode === 'priceScale')
+          .filter((series) => series.mode === 'priceScale' && !series.hidden)
           .map(getTradingViewNativeCompareAxisColumnLabel),
         currentPrice: chartSettings.options.latestPrice
           ? currentPriceLabel
@@ -661,20 +689,35 @@ export const TradingViewNativeChart = memo(
       };
     }, [priceAxisFont]);
 
+    // The liquidation map range last reported, in viewport coordinates.
+    const liquidationMapHoverRef =
+      useRef<ITradingViewNativeLiquidationMapHover | null>(null);
+    // The pointer over the canvas, the price axis included: a liquidation
+    // map can sit on the axis, where the crosshair does not go.
+    const liquidationMapPointerRef = useRef<{ x: number; y: number } | null>(
+      null,
+    );
+    const hasLiquidationMap = useMemo(
+      () =>
+        chartComponents.some(
+          (component) => component.type === 'liquidationMap',
+        ),
+      [chartComponents],
+    );
+    const onLiquidationMapHoverRef = useRef(onLiquidationMapHover);
     useEffect(() => {
-      const image = new Image();
-      let isActive = true;
-      image.onload = () => {
-        if (isActive) {
-          setWatermarkImage(image);
+      onLiquidationMapHoverRef.current = onLiquidationMapHover;
+    }, [onLiquidationMapHover]);
+    useEffect(
+      () => () => {
+        // A card must not outlive the chart it describes.
+        if (liquidationMapHoverRef.current) {
+          liquidationMapHoverRef.current = null;
+          onLiquidationMapHoverRef.current?.(null);
         }
-      };
-      image.src = ONEKEY_WATERMARK_URI;
-      return () => {
-        isActive = false;
-        image.onload = null;
-      };
-    }, []);
+      },
+      [],
+    );
 
     const drawChart = useCallback(
       (nextRuntimeState: ITradingViewNativeChartRuntimeState) => {
@@ -727,18 +770,18 @@ export const TradingViewNativeChart = memo(
               priceAxisLabels,
               priceAxisFontSize,
             ),
-            // The width the plot and the left axis split, as laid out now.
+            // The width the plot and the columns split, as laid out now.
             canvasRect.width +
-              (leftAxisCanvasRef.current?.getBoundingClientRect().width ?? 0) -
+              (compareAxisCanvasRef.current?.getBoundingClientRect().width ??
+                0) -
               priceAxisWidth,
           );
-        const nextLeftAxisWidth = compareColumnWidths.reduce(
+        const nextCompareAxisWidth = compareColumnWidths.reduce(
           (total, columnWidth) => total + columnWidth,
           0,
         );
-        leftAxisWidthRef.current = nextLeftAxisWidth;
-        setLeftAxisWidth((current) =>
-          current === nextLeftAxisWidth ? current : nextLeftAxisWidth,
+        setCompareAxisWidth((current) =>
+          current === nextCompareAxisWidth ? current : nextCompareAxisWidth,
         );
         const scene = drawTradingViewNativeCanvasChart({
           fonts,
@@ -777,6 +820,8 @@ export const TradingViewNativeChart = memo(
           priceDecimalPlaces,
           indicatorSeries,
           isMobileLayout,
+          lastTradedPrice,
+          liquidationMapPointer: liquidationMapPointerRef.current,
           mainSeriesLabel: compareMainSeriesLabel,
           pinnedPriceRange:
             referenceLinePriceRange ??
@@ -804,11 +849,11 @@ export const TradingViewNativeChart = memo(
           watermarkImage,
           watermarkOpacity,
         });
-        const leftAxisCanvas = leftAxisCanvasRef.current;
-        if (leftAxisCanvas && scene?.leftAxisCommands?.length) {
-          drawTradingViewNativeCanvasLeftAxis({
+        const compareAxisCanvas = compareAxisCanvasRef.current;
+        if (compareAxisCanvas && scene?.compareAxisCommands?.length) {
+          drawTradingViewNativeCanvasCompareAxis({
             fonts,
-            canvas: leftAxisCanvas,
+            canvas: compareAxisCanvas,
             colors: {
               axisText,
               badgeBackground,
@@ -821,16 +866,32 @@ export const TradingViewNativeChart = memo(
               timeAxisBorder,
               up: chartSettings.candles.body.upColor,
             },
-            commands: scene.leftAxisCommands,
+            commands: scene.compareAxisCommands,
             customPaintStyles: scene.customPaintStyles,
             priceAxisFontSize,
             timeAxisFontSize,
+            timeAxisBorderWidth,
           });
         }
         subIndicatorLegendHitRegionsRef.current =
           scene?.subIndicatorLegendHitRegions ?? [];
         compareLegendHitRegionsRef.current =
           scene?.compareLegendHitRegions ?? [];
+        const compareLegendPointer = compareLegendPointerRef.current;
+        if (compareLegendPointer) {
+          const regionAtPointer =
+            getTradingViewNativeCompareLegendRegionAtPoint({
+              compareRegions: compareLegendHitRegionsRef.current,
+              subIndicatorRegions: subIndicatorLegendHitRegionsRef.current,
+              ...compareLegendPointer,
+            });
+          setHoveredCompareLegend((current) =>
+            followTradingViewNativeHoveredCompareLegend(
+              current,
+              regionAtPointer,
+            ),
+          );
+        }
         referenceLineHitRegionsRef.current =
           scene?.referenceLineHitRegions ?? [];
         referenceLineRectsRef.current = scene?.referenceLineRects ?? [];
@@ -881,8 +942,37 @@ export const TradingViewNativeChart = memo(
         priceChartHeightRef.current = scene?.layout?.priceChartHeight ?? 0;
         priceScaleModelRef.current.autoPriceRange =
           scene?.autoPriceRange ?? null;
+        const canvasBounds = canvas.getBoundingClientRect();
+        const sceneLiquidationMapHover = scene?.liquidationMapHover;
+        const pane = sceneLiquidationMapHover?.pane;
+        const liquidationMapHover =
+          sceneLiquidationMapHover && onLiquidationMapHoverRef.current
+            ? {
+                ...sceneLiquidationMapHover,
+                pane: pane
+                  ? {
+                      left: canvasBounds.left + pane.left,
+                      right: canvasBounds.left + pane.right,
+                      top: canvasBounds.top + pane.top,
+                      bottom: canvasBounds.top + pane.bottom,
+                      priceY:
+                        pane.priceY === undefined
+                          ? undefined
+                          : canvasBounds.top + pane.priceY,
+                    }
+                  : undefined,
+                anchor: {
+                  x: canvasBounds.left + sceneLiquidationMapHover.anchor.x,
+                  y: canvasBounds.top + sceneLiquidationMapHover.anchor.y,
+                },
+              }
+            : null;
+        if (!isEqual(liquidationMapHoverRef.current, liquidationMapHover)) {
+          liquidationMapHoverRef.current = liquidationMapHover;
+          onLiquidationMapHoverRef.current?.(liquidationMapHover);
+        }
         const nextChartWidth = getTradingViewNativeChartWidth(
-          canvas.getBoundingClientRect().width,
+          canvasBounds.width,
           priceAxisWidth,
         );
         setMeasuredPriceAxisWidth((currentWidth) =>
@@ -943,6 +1033,7 @@ export const TradingViewNativeChart = memo(
         candleLabels,
         zeroVolumeIsMissing,
         points,
+        lastTradedPrice,
         updatePriceSelectionControl,
         priceAxisFontSize,
         priceAxisLabels,
@@ -1304,6 +1395,8 @@ export const TradingViewNativeChart = memo(
     ]);
 
     const renderWithCrosshairHidden = useCallback(() => {
+      // Axis controls take over the pointer without leaving the chart.
+      liquidationMapPointerRef.current = null;
       const nextRuntimeState = reduceTradingViewNativeChartRuntime(
         runtimeStateRef.current,
         { type: 'crosshairHidden' },
@@ -1342,6 +1435,40 @@ export const TradingViewNativeChart = memo(
       renderCurrentChart,
       renderWithCrosshairHidden,
     });
+    const clearLiquidationMapPointer = useCallback(() => {
+      if (liquidationMapPointerRef.current === null) return;
+      liquidationMapPointerRef.current = null;
+      renderChart();
+    }, [renderChart]);
+    // A liquidation map can sit on the price axis, under the axis's own
+    // pointer layer: it follows the pointer there too.
+    const handlePriceAxisPointerMove = useCallback(
+      (event: ReactPointerEvent<HTMLDivElement>) => {
+        handlePriceScalePointerMove(event);
+        const canvas = canvasRef.current;
+        if (!hasLiquidationMap || !canvas) return;
+        if (isPriceScalePointerDragging()) {
+          // Like the crosshair, the map's hover hides while the axis scales.
+          clearLiquidationMapPointer();
+          return;
+        }
+        const canvasRect = canvas.getBoundingClientRect();
+        liquidationMapPointerRef.current = {
+          x: event.clientX - canvasRect.left,
+          y: event.clientY - canvasRect.top,
+        };
+        renderChart();
+      },
+      [
+        clearLiquidationMapPointer,
+        handlePriceScalePointerMove,
+        hasLiquidationMap,
+        isPriceScalePointerDragging,
+        renderChart,
+      ],
+    );
+    // A rail beside the price labels takes no part in scaling the axis.
+    const liquidationMapAxisInset = priceAxisLabels.extraWidth ?? 0;
 
     const moveCrosshair = useCallback(
       (canvas: HTMLCanvasElement, clientX: number, clientY: number) => {
@@ -1524,6 +1651,8 @@ export const TradingViewNativeChart = memo(
           }
           dragState.subIndicatorSettingsTarget = null;
           event.preventDefault();
+          // Like the crosshair, the map's hover hides while the chart pans.
+          liquidationMapPointerRef.current = null;
           const translationY = event.clientY - dragState.startClientY;
           if (!dragState.isPricePanActive && Math.abs(translationY) > 4) {
             dragState.priceRange =
@@ -1590,15 +1719,15 @@ export const TradingViewNativeChart = memo(
         if (onCompareLegendAction) {
           const pointerX = event.clientX - canvasRect.left;
           const pointerY = event.clientY - canvasRect.top;
-          const compareRegion =
-            compareLegendHitRegionsRef.current.find(({ rect }) =>
-              containsPoint(rect, pointerX, pointerY),
-            ) ??
-            getTradingViewNativeSubIndicatorLegendCompareRegionAtPoint({
-              regions: subIndicatorLegendHitRegionsRef.current,
-              x: pointerX,
-              y: pointerY,
-            });
+          // The rows of the frame on screen. A crosshair moved below can move
+          // them; the next frame then corrects the hovered row.
+          compareLegendPointerRef.current = { x: pointerX, y: pointerY };
+          const compareRegion = getTradingViewNativeCompareLegendRegionAtPoint({
+            compareRegions: compareLegendHitRegionsRef.current,
+            subIndicatorRegions: subIndicatorLegendHitRegionsRef.current,
+            x: pointerX,
+            y: pointerY,
+          });
           if (compareRegion) {
             setHoveredCompareLegend((current) =>
               current?.key === compareRegion.key &&
@@ -1608,6 +1737,12 @@ export const TradingViewNativeChart = memo(
             );
           }
         }
+        liquidationMapPointerRef.current = hasLiquidationMap
+          ? {
+              x: event.clientX - canvasRect.left,
+              y: event.clientY - canvasRect.top,
+            }
+          : null;
         event.currentTarget.style.cursor =
           getTradingViewNativeSubIndicatorLegendPaneAtPoint({
             regions: subIndicatorLegendHitRegionsRef.current,
@@ -1618,6 +1753,8 @@ export const TradingViewNativeChart = memo(
             : 'pointer';
 
         if (holdToInspect || !chartSettings.options.crossLine) {
+          // The map still follows the pointer without the crosshair.
+          if (hasLiquidationMap) renderChart();
           return;
         }
         moveCrosshair(event.currentTarget, event.clientX, event.clientY);
@@ -1629,6 +1766,7 @@ export const TradingViewNativeChart = memo(
         cancelPendingHold,
         handlePriceRangePan,
         handlePriceScalePointerLeave,
+        hasLiquidationMap,
         leadViewport,
         onCompareLegendAction,
         pointCount,
@@ -1649,8 +1787,11 @@ export const TradingViewNativeChart = memo(
       handlePriceScalePointerLeave();
       if (runtimeStateRef.current.crosshair.visible) {
         renderWithCrosshairHidden();
+      } else {
+        clearLiquidationMapPointer();
       }
     }, [
+      clearLiquidationMapPointer,
       handlePriceScalePointerLeave,
       isPriceScalePointerDragging,
       renderWithCrosshairHidden,
@@ -1982,6 +2123,7 @@ export const TradingViewNativeChart = memo(
       };
     }, [measuredChartWidth, showNavigationControls, navigationBottomInset]);
     const handleChartMouseLeave = useCallback(() => {
+      compareLegendPointerRef.current = null;
       setIsNavigationHotZoneHovered(false);
       hidePriceSelection();
       handlePointerLeave();
@@ -2059,6 +2201,11 @@ export const TradingViewNativeChart = memo(
       [onCompareLegendAction],
     );
 
+    // The price scales of compared symbols, right of the main axis.
+    const shownCompareAxisWidth = chartSettings.options.yAxis
+      ? compareAxisWidth
+      : 0;
+
     return (
       <div
         ref={drawingRootRef}
@@ -2117,19 +2264,6 @@ export const TradingViewNativeChart = memo(
             }
           />
         ) : null}
-        {leftAxisWidth > 0 && chartSettings.options.yAxis ? (
-          <canvas
-            ref={leftAxisCanvasRef}
-            data-testid={`${testID ?? 'trading-view-native-canvas'}-left-axis`}
-            style={{
-              display: 'block',
-              flexShrink: 0,
-              height: '100%',
-              opacity: isSwitchingInterval ? SWITCHING_INTERVAL_OPACITY : 1,
-              width: leftAxisWidth,
-            }}
-          />
-        ) : null}
         <Stack
           ref={containerRef as unknown as Ref<IElement>}
           flex={1}
@@ -2143,6 +2277,7 @@ export const TradingViewNativeChart = memo(
             controller={indicatorPanes}
             timeAxisAboveIndicators={timeAxisAboveIndicators}
             timeAxisHeight={timeAxisHeight}
+            trailingWidth={shownCompareAxisWidth}
           />
           <canvas
             ref={canvasRef}
@@ -2191,6 +2326,7 @@ export const TradingViewNativeChart = memo(
                 drawingController.state.tool === 'cursor' &&
                 referenceLineInteraction.onPointerMove(event)
               ) {
+                clearLiquidationMapPointer();
                 priceSelection.hide();
                 return;
               }
@@ -2207,6 +2343,7 @@ export const TradingViewNativeChart = memo(
                 drawingController.state.tool === 'cursor' &&
                 referenceLineInteraction.onPointerMove(event)
               ) {
+                clearLiquidationMapPointer();
                 priceSelection.hide();
                 return;
               }
@@ -2296,17 +2433,21 @@ export const TradingViewNativeChart = memo(
               onPointerCancel={finishPriceScalePointerDrag}
               onPointerDown={handlePriceScalePointerDown}
               onPointerEnter={handlePriceScalePointerEnter}
-              onPointerMove={handlePriceScalePointerMove}
+              onPointerLeave={clearLiquidationMapPointer}
+              onPointerMove={handlePriceAxisPointerMove}
               onPointerUp={finishPriceScalePointerDrag}
               style={{
                 bottom: measuredMainChartBottomInset,
                 cursor: 'ns-resize',
                 position: 'absolute',
-                right: 0,
+                right: liquidationMapAxisInset,
                 top: 0,
                 touchAction: 'none',
                 userSelect: 'none',
-                width: measuredPriceAxisWidth,
+                width: Math.max(
+                  0,
+                  measuredPriceAxisWidth - liquidationMapAxisInset,
+                ),
                 zIndex: 1,
               }}
             />
@@ -2378,6 +2519,10 @@ export const TradingViewNativeChart = memo(
           hoveredCompareLegend &&
           onCompareLegendAction ? (
             <TradingViewNativeCompareLegendActions
+              // One card per symbol. When a redraw moves another symbol's row
+              // under the pointer, the card is replaced, so a menu opened for
+              // the first symbol closes instead of acting on the second.
+              key={hoveredCompareLegend.key}
               borderColor={theme.borderSubdued.val}
               hidden={Boolean(hoveredCompareSeries.hidden)}
               mode={hoveredCompareSeries.mode}
@@ -2397,10 +2542,27 @@ export const TradingViewNativeChart = memo(
               onLogScalePress={handleLogScalePress}
               priceAxisWidth={measuredPriceAxisWidth}
               priceScaleMode={priceScaleMode}
+              rightInset={liquidationMapAxisInset}
               testID={testID}
             />
           ) : null}
         </Stack>
+        {shownCompareAxisWidth > 0 ? (
+          <canvas
+            ref={compareAxisCanvasRef}
+            data-testid={`${testID ?? 'trading-view-native-canvas'}-compare-axis`}
+            // Not the plot: on its own it is no picture of the chart for a
+            // layout switch to keep.
+            data-chart-axis=""
+            style={{
+              display: 'block',
+              flexShrink: 0,
+              height: '100%',
+              opacity: isSwitchingInterval ? SWITCHING_INTERVAL_OPACITY : 1,
+              width: shownCompareAxisWidth,
+            }}
+          />
+        ) : null}
         {drawingsEnabled && drawingController.state.panel ? (
           <ChartInspector controller={drawingController} />
         ) : null}

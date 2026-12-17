@@ -1,28 +1,22 @@
 # PR Workflow
 
-Creates a PR from the current development branch to the latest release branch. Reads VERSION from `.env.version` to determine the release branch automatically.
+Creates a PR from the current development branch to the verified release branch. Use [shared release branch detection](../../SKILL.md#release-branch-detection-shared).
 
 ## Pre-flight Checks
 
-### 1. Read release branch name
+### 1. Verify the target release
 
-```bash
-VERSION=$(grep -E '^VERSION=' .env.version | cut -d '=' -f 2)
-RELEASE_BRANCH="release/v${VERSION}"
-current_branch=$(git branch --show-current)
-```
-
-If `.env.version` doesn't exist or VERSION is empty, stop:
-
-> "Cannot read VERSION from .env.version. Ensure the file exists and contains a VERSION= line."
+Verify `PR_REPO` and `BASE_REMOTE` first, then pass the remote to shared
+release detection to set `RELEASE_BRANCH`. Confirm the intended release when
+the target was inferred. Check `current_branch=$(git branch --show-current)`.
 
 If `current_branch` is empty, stop:
 
 > "Cannot determine the current branch. Ensure you're not in detached HEAD state."
 
-If `current_branch` is the same as `RELEASE_BRANCH`, stop:
+If `current_branch` is `x` or any `release/*` branch, stop:
 
-> "You're already on `$RELEASE_BRANCH`. Switch to your feature branch before creating a PR."
+> "You're on `$current_branch`. Switch to your feature branch before creating a PR."
 
 ### 2. Working tree is clean
 
@@ -34,59 +28,58 @@ If not empty, stop:
 
 > "You have uncommitted changes. Please commit or stash them before creating the PR."
 
-### 3. Verify release branch exists and fetch latest remote state
+### 3. Fetch the verified release branch
 
 ```bash
-git ls-remote --heads origin "$RELEASE_BRANCH"
-git fetch origin "$RELEASE_BRANCH" "$current_branch"
+BASE_REF="refs/remotes/$BASE_REMOTE/$RELEASE_BRANCH"
+git fetch -- "$BASE_REMOTE" "refs/heads/$RELEASE_BRANCH:$BASE_REF"
 ```
 
-If the release branch does not exist on origin, stop:
+Stop if the fetch fails.
 
-> "Release branch `$RELEASE_BRANCH` does not exist on origin. Has the App Shell been released and the branch created?"
+### 4. Confirm the branch is based on the latest remote release branch
 
-### 4. Ensure the current branch is pushed
-
-If `origin/$current_branch` does not exist, or `HEAD` is ahead of `origin/$current_branch`, push the branch first:
+Record the full commit SHA before checking it and retain it for publishing.
 
 ```bash
-git push -u origin "$current_branch"
+expected_sha=$(git rev-parse --verify HEAD) &&
+  git merge-base --is-ancestor "$BASE_REF" "$expected_sha"
 ```
 
-### 5. Confirm the branch is based on the latest remote release branch
+If the check fails, warn that the current branch lacks the latest
+`$BASE_REMOTE/$RELEASE_BRANCH`. Continue only if the user intentionally wants
+to resolve the drift in the PR.
 
-Check whether the latest `origin/$RELEASE_BRANCH` is already contained in the current branch:
+### 5. Check existing PRs before publishing the head branch
+
+Independently verify `HEAD_REPO`, its unique effective `PUSH_REMOTE` and its
+single effective `PUSH_URL`, including SSH aliases. Check the full
+`refs/heads/$current_branch` on that repository. Stop on divergence.
+If the remote SHA differs or the branch is absent, follow the
+[publication boundary](../../SKILL.md#publication-boundary) first. Stop if the
+host cannot enforce it. The read-only helper verifies the remote SHA and
+checks for a duplicate PR targeting the requested base. An existing PR may
+only be reused by its verified URL. This check never authorizes a ref update.
 
 ```bash
-git merge-base --is-ancestor "origin/$RELEASE_BRANCH" HEAD
+bash "$RELEASE_TOOLS_DIR/verify-release-branch.sh" \
+  "$PR_REPO" "$RELEASE_BRANCH" "$HEAD_REPO" "$current_branch" "$PUSH_REMOTE" \
+  "$expected_sha" "$PUSH_URL"
 ```
 
-If the check fails, warn:
+Continue only after the helper verifies that the full remote branch ref points
+to `expected_sha`.
+Set `PR_HEAD` to the verified head branch, qualified as `owner:branch` for a fork.
 
-> "Current branch is not based on the latest origin/$RELEASE_BRANCH. Rebase onto origin/$RELEASE_BRANCH before opening the PR, or continue only if you intentionally want to resolve the drift in the PR."
-
-## Step 1: Check for an existing open PR
-
-```bash
-gh pr list --base "$RELEASE_BRANCH" --head "$current_branch" --state open --json url --jq '.[0].url'
-```
-
-If a PR already exists, output the URL and stop instead of creating a duplicate.
-
-## Step 2: Create the PR
-
-Use GitHub CLI to create the PR from the current branch to the release branch:
+## Step 1: Create the PR
 
 ```bash
-gh pr create \
-  --base "$RELEASE_BRANCH" \
-  --head "$current_branch" \
-  --fill
+gh pr create --repo "$PR_REPO" --base "$RELEASE_BRANCH" --head "$PR_HEAD" --fill
 ```
 
 If the user wants a custom title or body, collect it first and replace `--fill` with explicit `--title` and `--body`.
 
-## Step 3: Output
+## Step 2: Output
 
 ```
 === Release PR Created ===

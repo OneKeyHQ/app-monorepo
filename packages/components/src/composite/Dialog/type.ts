@@ -94,6 +94,8 @@ interface IBasicDialogProps {
   overlayLevel?: IOverlayLevel;
   /** Centers and bounds native dialogs on phone screens. */
   nativeCentered?: boolean;
+  /** On iOS, pin a non-draggable global sheet with its own keypad to the window. */
+  iosSheetWithInlineKeyboard?: boolean;
   onOpen?: () => void;
   /** Runs once per opening after presentation completes on a visible owning page. */
   onVisible?: () => void;

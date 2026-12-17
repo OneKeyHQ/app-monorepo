@@ -397,25 +397,12 @@ function PerpSettingsMainContent({
         />
       </ListItem>
 
-      {showSigningManagementEntry && onOpenSigningManagement ? (
-        <ListItem
-          mx="$0"
-          px="$3"
-          title={intl.formatMessage({
-            id: ETranslations.perp_trade_signing__title,
-          })}
-          titleProps={{ size: '$bodyMdMedium' }}
-          onPress={onOpenSigningManagement}
-          testID="perp-signing-management"
-        >
-          <Icon name="ChevronRightOutline" size="$4" color="$iconSubdued" />
-        </ListItem>
-      ) : null}
-
       <SpotDustingOptOutSetting />
 
-      {/* The desktop chart has these switches in its own menu. */}
-      {isDesktopLayout ? null : (
+      {/* The desktop and native charts have these switches in their own
+          settings. A narrow web or extension window keeps them here: its
+          TradingView chart has no settings to hold them. */}
+      {isDesktopLayout || platformEnv.isNative ? null : (
         <>
           <ListItem
             mx="$0"
@@ -506,6 +493,21 @@ function PerpSettingsMainContent({
           })}
           onPress={onOpenActivityCenter}
           cursor="default"
+        >
+          <Icon name="ChevronRightOutline" size="$4" color="$iconSubdued" />
+        </ListItem>
+      ) : null}
+
+      {showSigningManagementEntry && onOpenSigningManagement ? (
+        <ListItem
+          mx="$0"
+          px="$3"
+          title={intl.formatMessage({
+            id: ETranslations.perp_trade_signing__title,
+          })}
+          titleProps={{ size: '$bodyMdMedium' }}
+          onPress={onOpenSigningManagement}
+          testID="perp-signing-management"
         >
           <Icon name="ChevronRightOutline" size="$4" color="$iconSubdued" />
         </ListItem>

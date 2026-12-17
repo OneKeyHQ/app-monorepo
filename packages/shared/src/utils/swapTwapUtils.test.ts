@@ -6,8 +6,8 @@ import {
 
 import {
   ESwapTwapFormError,
-  formatSwapTwapDuration,
   getSwapTwapAveragePrice,
+  getSwapTwapDuration,
   getSwapTwapOrderProgress,
   getSwapTwapPriceCap,
   getSwapTwapProtectionTier,
@@ -15,10 +15,14 @@ import {
   getSwapTwapTradeAgainPrefill,
   isSwapTwapOrderEnded,
   parseSwapTwapQuote,
+  shouldListSwapTwapOrder,
   validateSwapTwapForm,
 } from './swapTwapUtils';
 
-import type { ISwapTwapOrderState } from '../../types/swap/twapTypes';
+import type {
+  ISwapTwapLocalOrder,
+  ISwapTwapOrderState,
+} from '../../types/swap/twapTypes';
 
 const HOUR = 3600;
 const DAY = 24 * HOUR;
@@ -43,13 +47,16 @@ describe('swapTwapUtils', () => {
     });
   });
 
-  test('formats compact durations', () => {
-    expect(formatSwapTwapDuration(300)).toBe('5m');
-    expect(formatSwapTwapDuration(HOUR)).toBe('1h');
-    expect(formatSwapTwapDuration(6 * HOUR)).toBe('6h');
-    expect(formatSwapTwapDuration(48 * HOUR)).toBe('2d');
-    expect(formatSwapTwapDuration(90 * 60)).toBe('1.5h');
-    expect(formatSwapTwapDuration(7 * DAY)).toBe('1w');
+  test('picks the largest unit with at most one decimal', () => {
+    expect(getSwapTwapDuration(300)).toEqual({ count: '5', unit: 'minute' });
+    expect(getSwapTwapDuration(HOUR)).toEqual({ count: '1', unit: 'hour' });
+    expect(getSwapTwapDuration(90 * 60)).toEqual({
+      count: '1.5',
+      unit: 'hour',
+    });
+    expect(getSwapTwapDuration(48 * HOUR)).toEqual({ count: '2', unit: 'day' });
+    expect(getSwapTwapDuration(7 * DAY)).toEqual({ count: '1', unit: 'week' });
+    expect(getSwapTwapDuration(30)).toEqual({ count: '0.5', unit: 'minute' });
   });
 
   describe('validateSwapTwapForm', () => {
@@ -195,6 +202,17 @@ describe('swapTwapUtils', () => {
         part(4, ESwapTwapPartStatus.PENDING),
       ],
     };
+    expect(getSwapTwapOrderProgress({ ...state, parts: [] })).toMatchObject({
+      remainingParts: 3,
+      currentPartIndex: 2,
+    });
+    expect(
+      getSwapTwapOrderProgress({
+        ...state,
+        status: ESwapTwapOrderStatus.CANCELLED,
+        parts: [],
+      }),
+    ).toMatchObject({ remainingParts: 0 });
     expect(getSwapTwapOrderProgress(state)).toEqual({
       skippedParts: 1,
       remainingParts: 2,
@@ -327,6 +345,7 @@ describe('swapTwapUtils', () => {
       getSwapTwapRetainedAllowance({
         orders,
         excludeOrderId: '1',
+        userAddress: '0xuser',
         networkId: 'evm--1',
         tokenAddress: '0xA',
       }),
@@ -335,6 +354,7 @@ describe('swapTwapUtils', () => {
       getSwapTwapRetainedAllowance({
         orders: [orders[0], orders[2]],
         excludeOrderId: '1',
+        userAddress: '0xuser',
         networkId: 'evm--1',
         tokenAddress: '0xa',
       }),
@@ -382,6 +402,13 @@ describe('swapTwapUtils', () => {
         parts: [],
       },
     };
+    expect(
+      getSwapTwapTradeAgainPrefill({
+        ...partial,
+        priceProtectionPercent: 0,
+        timeBetweenParts: DAY,
+      }),
+    ).toMatchObject({ priceProtectionPercent: 10, numberOfParts: 3 });
     expect(getSwapTwapTradeAgainPrefill(partial)).toMatchObject({
       fromTokenAmount: '60000',
       numberOfParts: 3,
@@ -391,6 +418,7 @@ describe('swapTwapUtils', () => {
     expect(
       getSwapTwapTradeAgainPrefill({
         ...partial,
+        fromTokenAmount: '120000000000',
         lastState: {
           ...partial.lastState,
           status: ESwapTwapOrderStatus.FILLED,
@@ -402,5 +430,50 @@ describe('swapTwapUtils', () => {
       fromTokenAmount: '120000',
       numberOfParts: 6,
     });
+  });
+
+  test('only hides stale open orders when no part was posted', () => {
+    const now = Math.floor(Date.now() / 1000);
+    const makeOrder = (status: ESwapTwapOrderStatus) =>
+      ({
+        everActiveOnChain: false,
+        lastState: {
+          active: status === ESwapTwapOrderStatus.OPEN ? null : false,
+          status,
+          filledParts: 0,
+          endTime: now - 60,
+          parts: [
+            {
+              orderUid: '',
+              status: ESwapTwapPartStatus.SKIPPED,
+              reason: ESwapTwapPartSkipReason.NOT_POSTED,
+            },
+          ],
+        },
+      }) as ISwapTwapLocalOrder;
+    const order = makeOrder(ESwapTwapOrderStatus.OPEN);
+    expect(shouldListSwapTwapOrder(order)).toBe(false);
+    expect(
+      shouldListSwapTwapOrder(makeOrder(ESwapTwapOrderStatus.CANCELLED)),
+    ).toBe(true);
+    expect(
+      shouldListSwapTwapOrder(makeOrder(ESwapTwapOrderStatus.EXPIRED)),
+    ).toBe(true);
+    expect(
+      shouldListSwapTwapOrder({
+        ...order,
+        lastState: {
+          ...order.lastState,
+          endTime: now + 3600,
+          parts: [{ orderUid: '', status: ESwapTwapPartStatus.PENDING }],
+        },
+      } as ISwapTwapLocalOrder),
+    ).toBe(true);
+    expect(
+      shouldListSwapTwapOrder({
+        ...order,
+        everActiveOnChain: true,
+      }),
+    ).toBe(true);
   });
 });

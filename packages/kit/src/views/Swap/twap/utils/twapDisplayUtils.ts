@@ -5,10 +5,11 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
 import { formatBalance } from '@onekeyhq/shared/src/utils/numberUtils';
 import {
-  formatSwapTwapDuration,
+  getSwapTwapDuration,
   getSwapTwapOrderProgress,
   isSwapTwapOrderEnded,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
+import type { ISwapTwapDurationUnit } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import {
   ESwapTwapOrderStatus,
   ESwapTwapPartStatus,
@@ -22,6 +23,8 @@ import type {
   ISwapTwapQuoteResult,
 } from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
+
+import type { IntlShape } from 'react-intl';
 
 export const COW_SWAP_PROVIDER_NAME = 'Cow Swap';
 export const COW_SWAP_DEFAULT_LOGO_URI =
@@ -137,9 +140,53 @@ export function formatTwapCurrentRate({
   return `1 ${fromToken.symbol} = ${formatTwapNumber(fromToRate, 6)} ${toToken.symbol}`;
 }
 
+const TWAP_DURATION_UNIT_MESSAGE_IDS: Record<
+  ISwapTwapDurationUnit,
+  ETranslations
+> = {
+  minute: ETranslations.swap_twap_duration_minutes__title,
+  hour: ETranslations.swap_twap_duration_hours__title,
+  day: ETranslations.swap_twap_duration_days__title,
+  week: ETranslations.swap_twap_duration_weeks__title,
+};
+
+// Localized duration split around the number, so the number can be styled on
+// its own while the spacing stays whatever the language's copy uses
+// ("1h" in English, "1 小时" in Chinese).
+export function getTwapDurationLabelParts(
+  intl: IntlShape,
+  seconds: number,
+): { prefix: string; count: string; suffix: string } {
+  const duration = getSwapTwapDuration(seconds);
+  const { unit } = duration;
+  // The decimal mark follows the language too ("4,2 j" in French).
+  const count = intl.formatNumber(Number(duration.count), {
+    maximumFractionDigits: 1,
+  });
+  const label = intl.formatMessage(
+    { id: TWAP_DURATION_UNIT_MESSAGE_IDS[unit] },
+    { count },
+  );
+  const index = label.indexOf(count);
+  if (index < 0) {
+    return { prefix: '', count: label, suffix: '' };
+  }
+  return {
+    prefix: label.slice(0, index),
+    count,
+    suffix: label.slice(index + count.length),
+  };
+}
+
+export function formatTwapDuration(intl: IntlShape, seconds: number): string {
+  const { prefix, count, suffix } = getTwapDurationLabelParts(intl, seconds);
+  return `${prefix}${count}${suffix}`;
+}
+
 export interface ITwapSchedulePreviewRow {
   partNumber: number;
-  offsetLabel?: string;
+  // Time after the first part; undefined for the first part itself.
+  offsetSeconds?: number;
   sellAmountText: string;
   buyEstimateText?: string;
 }
@@ -212,10 +259,7 @@ export function buildTwapSchedulePreviewRows({
 
     return Array.from({ length: serverParts }, (_, index) => ({
       partNumber: index + 1,
-      offsetLabel:
-        index === 0
-          ? undefined
-          : `+${formatSwapTwapDuration(index * serverIntervalSeconds)}`,
+      offsetSeconds: index === 0 ? undefined : index * serverIntervalSeconds,
       sellAmountText: partSellText,
       buyEstimateText: partBuyText,
     }));
@@ -253,10 +297,7 @@ export function buildTwapSchedulePreviewRows({
 
   return Array.from({ length: safeParts }, (_, index) => ({
     partNumber: index + 1,
-    offsetLabel:
-      index === 0
-        ? undefined
-        : `+${formatSwapTwapDuration(index * intervalSeconds)}`,
+    offsetSeconds: index === 0 ? undefined : index * intervalSeconds,
     sellAmountText: partSellText,
     buyEstimateText: partBuyText,
   }));
@@ -490,10 +531,9 @@ export function resolveTwapEffectiveOrderState(
   );
   return {
     singleOrderHash: order.id,
-    active: true,
-    status: order.cancelTxId
-      ? ESwapTwapOrderStatus.CANCELLED
-      : ESwapTwapOrderStatus.OPEN,
+    // A broadcast cancel is pending until the indexed order confirms it.
+    active: null,
+    status: ESwapTwapOrderStatus.OPEN,
     numberOfParts: order.numberOfParts,
     timeBetweenParts: order.timeBetweenParts,
     filledParts: 0,

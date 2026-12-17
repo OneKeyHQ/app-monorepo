@@ -53,6 +53,7 @@ import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import { MessagePart, MessagePartSkeleton } from '../components/MessagePart';
 import { SupportAvatars } from '../components/SupportAvatar';
 import { SupportError } from '../components/SupportError';
+import { SupportPageHeader } from '../components/SupportPageHeader';
 import {
   SupportPrimeNote,
   useSupportIsPrime,
@@ -515,35 +516,35 @@ function SupportConversationContent({
       headerLoading ? (
         <XStack
           testID="support-chat-header-skeleton"
-          gap="$1.5"
+          gap="$2.5"
           alignItems="center"
         >
-          {conversationId ? <Skeleton w={20} h={20} radius="round" /> : null}
+          {conversationId ? <Skeleton w={28} h={28} radius="round" /> : null}
           <Skeleton.HeadingMd />
         </XStack>
       ) : (
-        // Centered as a whole, like the bar's own titles: the name with its
-        // avatars on one line, the subtitle centered under it.
-        <YStack alignItems="center" maxWidth={240}>
-          <XStack gap="$1.5" alignItems="center" maxWidth="100%">
-            {headerAvatars?.length ? (
-              <SupportAvatars avatars={headerAvatars} size={20} />
-            ) : null}
-            <SizableText size="$headingMd" numberOfLines={1} flexShrink={1}>
+        // The avatars first, then the name with the subtitle under it, both
+        // starting at the same edge. The iOS bar centers this block as a whole;
+        // elsewhere it starts after the back button (OK-69644).
+        <XStack gap="$2.5" alignItems="center" maxWidth={240}>
+          {headerAvatars?.length ? (
+            <SupportAvatars avatars={headerAvatars} size={28} />
+          ) : null}
+          <YStack flexShrink={1}>
+            <SizableText size="$headingMd" numberOfLines={1}>
               {header?.title || 'OneKey'}
             </SizableText>
-          </XStack>
-          {header?.subtitle ? (
-            <SizableText
-              size="$bodySm"
-              color="$textSubdued"
-              textAlign="center"
-              numberOfLines={1}
-            >
-              {header.subtitle}
-            </SizableText>
-          ) : null}
-        </YStack>
+            {header?.subtitle ? (
+              <SizableText
+                size="$bodySm"
+                color="$textSubdued"
+                numberOfLines={1}
+              >
+                {header.subtitle}
+              </SizableText>
+            ) : null}
+          </YStack>
+        </XStack>
       ),
     [conversationId, header, headerAvatars, headerLoading],
   );
@@ -808,7 +809,7 @@ function SupportConversationContent({
     <Page>
       <Page.Body>
         <YStack flex={1} bg="$bgApp">
-          <Page.Header headerTitle={renderHeaderTitle} />
+          <SupportPageHeader headerTitle={renderHeaderTitle} />
           <FlatList
             testID="support-chat-messages"
             ref={list}

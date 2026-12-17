@@ -119,6 +119,7 @@ import {
   EDecodedTxDirection,
 } from '@onekeyhq/shared/types/tx';
 
+import { isWalletSecretSearchInput } from '../../utils/walletSecretSearchUtils';
 import { ESignedTxBroadcastStatus } from '../types';
 
 import { VaultContext } from './VaultContext';
@@ -407,6 +408,9 @@ export abstract class VaultBaseChainOnly extends VaultContext {
   async fetchTokenDetailsByApi(
     params: IFetchServerTokenDetailParams,
   ): Promise<IFetchServerTokenDetailResponse> {
+    if (isWalletSecretSearchInput(params.keywords)) {
+      return { data: { data: [] } };
+    }
     const client = await this.backgroundApi.serviceToken.getClient(
       EServiceEndpointEnum.Wallet,
     );
@@ -436,6 +440,14 @@ export abstract class VaultBaseChainOnly extends VaultContext {
   async fetchTokenDetailsByRpc(
     params: IFetchServerTokenDetailParams,
   ): Promise<IFetchServerTokenDetailResponse> {
+    throw new NotImplemented();
+  }
+
+  // What the account holds of the token an approval sets an allowance for, read from the token's own contract on chain, in
+  // the units the allowance is written in. Chains without that read have none.
+  async getTokenApproveBalanceOnChain(params: {
+    encodedTx: IEncodedTx;
+  }): Promise<string | undefined> {
     throw new NotImplemented();
   }
 
@@ -1249,6 +1261,7 @@ export abstract class VaultBase extends VaultBaseChainOnly {
     from: string;
     to: string;
     transfers: IDecodedTxTransferInfo[];
+    directionAccountAddress?: string;
     data?: string;
     application?: {
       name: string;
@@ -1264,6 +1277,7 @@ export abstract class VaultBase extends VaultBaseChainOnly {
       from,
       to,
       transfers,
+      directionAccountAddress,
       data,
       application,
       isInternalSwap,
@@ -1276,6 +1290,7 @@ export abstract class VaultBase extends VaultBaseChainOnly {
       this.getAccountAddress(),
       this.getNetwork(),
     ]);
+    const effectiveDirectionAddress = directionAccountAddress ?? accountAddress;
 
     let sendNativeTokenAmountBN = new BigNumber(0);
 
@@ -1297,7 +1312,7 @@ export abstract class VaultBase extends VaultBaseChainOnly {
         buildTxActionDirection({
           from: transfer.from,
           to: transfer.to,
-          accountAddress,
+          accountAddress: effectiveDirectionAddress,
         }) === EDecodedTxDirection.OUT
       ) {
         assetTransfer.sends.push(transfer);

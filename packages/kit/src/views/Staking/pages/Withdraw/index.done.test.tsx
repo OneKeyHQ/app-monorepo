@@ -5,15 +5,11 @@ import WithdrawPage from '.';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
+import { ArbitrumSUSDai } from '@onekeyhq/shared/src/consts/addresses';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { IModalStakingParamList } from '@onekeyhq/shared/src/routes';
 import { EModalStakingRoutes } from '@onekeyhq/shared/src/routes';
 import type { IEarnToken } from '@onekeyhq/shared/types/staking';
-
-import {
-  getWithdrawSendKey,
-  withdrawSendRegistry,
-} from '../../earnWithdrawTask/withdrawSendRegistry';
 
 type IRemoveAction = { type: string };
 type IPreventRemoveCallback = (options: {
@@ -201,14 +197,6 @@ jest.mock('../../components/EarnProtocolForms/Withdraw', () => ({
     );
   },
 }));
-jest.mock(
-  '@onekeyhq/kit/src/views/Earn/components/EarnFundingUnknownNotice',
-  () => ({
-    EarnFundingUnknownNotice: ({ testID }: { testID?: string }) => (
-      <p>{testID}</p>
-    ),
-  }),
-);
 jest.mock('../../hooks/useEarnWithdrawAssets', () => ({
   useEarnWithdrawAssets: () => ({
     assets: [],
@@ -285,35 +273,6 @@ it('ends an order withdrawal on the done view and leaves with Done', async () =>
   fireEvent.click(screen.getByTestId('earn-withdraw-done'));
   expect(mockPop).toHaveBeenCalledTimes(1);
   expect(mockOnSuccess).toHaveBeenCalledTimes(1);
-});
-
-// WD-FOREIGN-3: a withdrawal of this position whose send is unknown holds the
-// page, so the same withdrawal cannot be sent twice
-it('holds the withdrawal while a send from this position is unknown', () => {
-  const key = getWithdrawSendKey({
-    accountId: 'account-a',
-    networkId: 'sol--101',
-    provider: 'everstake',
-    vault: 'vault',
-  });
-  render(<WithdrawPage />);
-  expect(screen.queryByText('withdraw-unknown')).toBeNull();
-  act(() =>
-    withdrawSendRegistry.block(key, 'unknown-send', {
-      accountId: 'account-a',
-      networkId: 'sol--101',
-      uuids: ['u1'],
-    }),
-  );
-  try {
-    expect(screen.getByText('withdraw-unknown')).toBeTruthy();
-    expect(mockFormDisabled).toHaveBeenLastCalledWith(true);
-  } finally {
-    act(() => {
-      withdrawSendRegistry.settle(key, 'unknown-send');
-    });
-  }
-  expect(screen.queryByText('withdraw-unknown')).toBeNull();
 });
 
 // G1.9 (B7): the done view names the claim day the build reported, as is
@@ -404,4 +363,53 @@ it('closes at once on native and narrow screens while the phone withdraw sheet p
   expect(mockOnSuccess).toHaveBeenCalledTimes(1);
   expect(mockDoneProps).not.toHaveBeenCalled();
   expect(mockPreventRemove.enabled).toBe(false);
+});
+
+it('submits sUSDai shares without requiring an approval or a receive asset selection', async () => {
+  const networkId = 'evm--42161';
+  const provider = 'usdai';
+  const vault = ArbitrumSUSDai;
+  mockRouteParams = orderParams({
+    networkId,
+    provider,
+    symbol: 'USDai',
+    identity: undefined,
+    protocolInfo: {
+      provider,
+      networkId,
+      symbol: 'USDai',
+      vault,
+      stakeTag: 'usdai',
+      providerDetail: { name: 'USD.AI', logoURI: '' },
+      maxUnstakeAmount: '25',
+    },
+    tokenInfo: {
+      networkId,
+      provider,
+      vault,
+      accountId: 'account-a',
+      balanceParsed: '25',
+      price: '1.1',
+      token: {
+        ...sol,
+        networkId,
+        address: vault,
+        isNative: false,
+        symbol: 'sUSDai',
+        name: 'Staked USDai',
+        decimals: 18,
+      },
+    },
+  });
+  render(<WithdrawPage />);
+  expect(mockFormDisabled).toHaveBeenLastCalledWith(false);
+  await confirmWithdrawal();
+  expect(mockHandleWithdraw).toHaveBeenCalledWith(
+    expect.objectContaining({
+      amount: '2.5',
+      symbol: 'USDai',
+      protocolVault: vault,
+      inputTokenAddress: vault,
+    }),
+  );
 });

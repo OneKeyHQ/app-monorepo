@@ -132,6 +132,8 @@ export const PerpTestIDs = {
 
   // -- Mobile candle chart button --
   CandleChartButton: 'perp-candle-chart-button',
+  LiquidationMapSettings: 'perp-liquidation-map-settings',
+  LiquidationMapCard: 'perp-liquidation-map-card',
   DesktopSplitRoot: 'perp-desktop-split-root',
   DesktopChartSplit: 'perp-desktop-chart-split',
   DesktopChartBoundary: 'perp-desktop-chart-boundary',
@@ -141,6 +143,8 @@ export const PerpTestIDs = {
   NativeChartPanel: 'perp-native-chart-panel',
   NativeChartPanelToken: 'perp-native-chart-panel-token',
   NativeChartPanelHeader: 'perp-native-chart-panel-header',
+  // The chart's view actions at the end of the workspace tabs.
+  WorkspaceChartActions: 'perp-workspace-chart-actions',
   ChartTradeSettingsTrigger: 'perp-chart-trade-settings-trigger',
   ChartTradeSettingsOption: (key: string) => `perp-chart-trade-settings-${key}`,
   ResetLayoutButton: 'perp-reset-layout-button',
@@ -158,6 +162,8 @@ export const PerpTestIDs = {
   FloatingChartWindow: 'perp-floating-chart-window',
   FloatingChartWindowTitle: 'perp-floating-chart-window-title',
   FloatingChartWindowChart: 'perp-floating-chart-window-chart',
+  FloatingChartWindowDepth: 'perp-floating-chart-window-depth',
+  FloatingChartWindowSplitView: 'perp-floating-chart-window-split-view',
 
   // -- Portfolio --
   PortfolioButton: 'perp-portfolio-button',

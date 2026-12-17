@@ -66,6 +66,7 @@ jest.mock('@onekeyhq/components', () => {
     id,
     variant,
     width,
+    pointerEvents,
     'aria-label': ariaLabel,
     'data-icon': dataIcon,
   }: {
@@ -76,6 +77,7 @@ jest.mock('@onekeyhq/components', () => {
     id?: string;
     variant?: string;
     width?: number;
+    pointerEvents?: React.CSSProperties['pointerEvents'];
     'aria-label'?: string;
     'data-icon'?: string;
   }) => (
@@ -84,7 +86,7 @@ jest.mock('@onekeyhq/components', () => {
       data-testid={testID}
       data-variant={variant}
       data-icon={dataIcon}
-      style={{ width }}
+      style={{ width, pointerEvents }}
       aria-label={ariaLabel}
       onClick={onPress}
       disabled={disabled}
@@ -204,11 +206,13 @@ jest.mock('../../AppUpdate/AppUpdateForeground', () => ({
 }));
 jest.mock('./UpdateVerifyReceipt', () => ({ UpdateVerifyReceipt: () => null }));
 
+let mockReducedMotion = true;
+
 beforeAll(() => {
   Object.defineProperty(globalThis, 'matchMedia', {
     configurable: true,
     value: () => ({
-      matches: true,
+      matches: mockReducedMotion,
       addEventListener: jest.fn(),
       removeEventListener: jest.fn(),
     }),
@@ -216,6 +220,7 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
+  mockReducedMotion = true;
   mockBlockingOverlay = false;
   mockEnableAutoDownload = true;
   mockPushFullModal.mockClear();
@@ -1029,6 +1034,55 @@ test('menu details request opens the visible capsule and ignores an inactive rou
   ).toBe('false');
   Reflect.deleteProperty(document, 'elementFromPoint');
 });
+
+test.each([false, true])(
+  'the leaving notify decoration lets progress claim details with reduced motion=%s',
+  async (reducedMotion) => {
+    jest.useFakeTimers();
+    mockReducedMotion = reducedMotion;
+    jest
+      .spyOn(HTMLElement.prototype, 'offsetParent', 'get')
+      .mockReturnValue(document.body);
+    jest.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    const data = {
+      latestVersion: '2.0.0',
+      updateAt: 0,
+      updateStrategy: EUpdateStrategy.manual,
+      status: EAppUpdateStatus.downloadPackage,
+    };
+    const view = render(
+      <UpdateCapsule
+        data={{ ...data, status: EAppUpdateStatus.notify }}
+        showUpdate
+        onWhatsNew={() => {}}
+      />,
+    );
+    view.rerender(
+      <UpdateCapsule data={data} showUpdate onWhatsNew={() => {}} />,
+    );
+    const exit = view.getByTestId('header-update-notify-exit');
+    const details = view.getByTestId('header-update-details');
+    const scrim = document.createElement('div');
+    let covered = false;
+    Object.defineProperty(document, 'elementFromPoint', {
+      configurable: true,
+      value: () => {
+        if (covered) return scrim;
+        return exit.style.pointerEvents === 'none' ? details : exit;
+      },
+    });
+    try {
+      expect(exit.style.pointerEvents).toBe('none');
+      expect(tryOpenUpdateDetails(data, false)).toBe(true);
+      covered = true;
+      expect(tryOpenUpdateDetails(data, false)).toBe(false);
+      await act(async () => jest.advanceTimersByTime(100));
+      expect(view.queryByTestId('header-update-notify-exit')).toBeNull();
+    } finally {
+      Reflect.deleteProperty(document, 'elementFromPoint');
+    }
+  },
+);
 
 test.each(['scrim', 'dialog', 'inactive', 'target'])(
   'does not open a background capsule for %s',

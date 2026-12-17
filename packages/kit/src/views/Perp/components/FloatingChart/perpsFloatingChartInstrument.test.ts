@@ -83,6 +83,21 @@ describe('perps floating chart instrument', () => {
     expect(getPerpsFloatingChartInterval(stored).label).toBe('1H');
   });
 
+  it('keeps the interval of a window that moves to the instrument', () => {
+    mockStoredInterval = '240';
+    const interval = { label: '1D', source: '1d', sourceSeconds: 86_400 };
+    expect(
+      buildPerpsFloatingChartInstrument({
+        chartMode: 'native',
+        coin: 'ETH',
+        displayName: 'ETH',
+        badge: 'Perp',
+        isSpot: false,
+        interval,
+      }).interval,
+    ).toBe(interval);
+  });
+
   it('names the pair as the trade page does, on the chart interval', () => {
     mockStoredInterval = '240';
     expect(
@@ -163,15 +178,16 @@ describe('perps floating chart instrument', () => {
     });
     expect(savedIntervals()).toEqual(['15', '240']);
 
-    // Left on 3m in TradingView, which the window's own chart does not have.
+    // Left on 3m in TradingView, which the window opens on too.
     mockSetObject.mockClear();
     mockStoredInterval = '3';
     startPerpsFloatingChartOnInterval({
       chartMode: 'tradingView',
       coin: 'BTC',
     });
-    expect(mockSetObject).not.toHaveBeenCalled();
+    expect(savedIntervals()).toEqual(['3']);
     // The Original chart shows its default meanwhile.
+    mockSetObject.mockClear();
     startPerpsFloatingChartOnInterval({ chartMode: 'native', coin: 'BTC' });
     expect(savedIntervals()).toEqual(['60']);
   });

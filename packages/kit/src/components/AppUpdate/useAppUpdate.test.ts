@@ -1181,6 +1181,65 @@ describe('useDownloadPackage', () => {
       expect(appUpd.downloadPackage).toHaveBeenCalledTimes(1);
     });
 
+    test('replays accepted desktop download progress to callers joining before and after native transfer', async () => {
+      mockPlatformEnv.isDesktop = true;
+      setAtom({
+        latestVersion: '2.0.0',
+        status: EAppUpdateStatus.notify,
+        downloadUrl: 'https://example.com/current.dmg',
+        updateStrategy: EUpdateStrategy.manual,
+      });
+      let accept!: () => void;
+      svc.verifyDesktopAppShellBeforeDownload.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            accept = () =>
+              resolve({ allowed: true, updateInfo: mockAtomHolder.value });
+          }),
+      );
+      let finish!: () => void;
+      appUpd.downloadPackage.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = () => resolve(null);
+          }),
+      );
+      const { result } = renderHook(() => useDownloadPackage());
+      const early = jest.fn(async () => {});
+      const late = jest.fn(async () => {});
+      const automatic = result.current.downloadPackage();
+      const earlyJoin = result.current.downloadPackage({
+        onDownloadStarted: early,
+      });
+      expect(early).not.toHaveBeenCalled();
+      await act(async () => {
+        await Promise.resolve();
+        accept();
+      });
+      expect(appUpd.downloadPackage).toHaveBeenCalledTimes(1);
+
+      let lateJoin!: Promise<void>;
+      await act(async () => {
+        lateJoin = result.current.downloadPackage({ onDownloadStarted: late });
+      });
+      for (const observer of [early, late]) {
+        expect(observer).toHaveBeenCalledTimes(1);
+        expect(observer).toHaveBeenCalledWith(
+          expect.objectContaining({
+            latestVersion: '2.0.0',
+            status: EAppUpdateStatus.downloadPackage,
+          }),
+        );
+      }
+      expect(appUpd.downloadPackage).toHaveBeenCalledTimes(1);
+      expect(svc.downloadPackageFailed).not.toHaveBeenCalled();
+      await act(async () => {
+        finish();
+        await Promise.all([automatic, earlyJoin, lateJoin]);
+      });
+      expect(svc.downloadPackageFailed).toHaveBeenCalledTimes(1);
+    });
+
     test('native file-not-found error during verifyPackage recovers instead of wedging in verifyPackageFailed', async () => {
       mockPlatformEnv.isNative = true;
       svc.getUpdateInfo.mockResolvedValue({

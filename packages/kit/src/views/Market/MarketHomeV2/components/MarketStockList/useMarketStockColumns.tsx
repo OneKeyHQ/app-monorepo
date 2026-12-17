@@ -36,9 +36,10 @@ import {
 } from '../MarketListCell';
 import { MarketVariantLogoGroup } from '../MarketVariantLogoGroup';
 
+import { MarketStockAlwaysOpenIcon } from './MarketStockAlwaysOpenIcon';
 import { MarketStockStar } from './MarketStockStar';
 import { StockSparkline } from './StockSparkline';
-import { parseMarketStockNumber } from './utils';
+import { isMarketStockAlwaysOpen, parseMarketStockNumber } from './utils';
 
 const EMPTY_VALUE = '--';
 
@@ -237,18 +238,24 @@ export function useMarketStockColumns({
                 gap={compact ? '$1' : undefined}
                 justifyContent="center"
               >
-                <SizableText
-                  size={compact ? '$headingSm' : '$bodyLgMedium'}
-                  numberOfLines={1}
-                  ellipsizeMode="tail"
-                >
-                  {
-                    formatMarketStockListingLines({
-                      name: record.name,
-                      ticker: record.symbol,
-                    }).title
-                  }
-                </SizableText>
+                <XStack alignItems="center" gap="$1" minWidth={0}>
+                  <SizableText
+                    size={compact ? '$headingSm' : '$bodyLgMedium'}
+                    numberOfLines={1}
+                    ellipsizeMode="tail"
+                    flexShrink={1}
+                  >
+                    {
+                      formatMarketStockListingLines({
+                        name: record.name,
+                        ticker: record.symbol,
+                      }).title
+                    }
+                  </SizableText>
+                  {isMarketStockAlwaysOpen(record) ? (
+                    <MarketStockAlwaysOpenIcon />
+                  ) : null}
+                </XStack>
                 <MarketHoverRevealLine
                   lineHeight={
                     compact

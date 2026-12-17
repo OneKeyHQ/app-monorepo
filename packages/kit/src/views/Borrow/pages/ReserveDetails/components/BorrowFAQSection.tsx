@@ -83,6 +83,7 @@ export function BorrowFAQSection({
       ) : (
         <FAQAccordion
           items={faqList}
+          highlightsRows
           renderTitle={(item) => (
             <SizableText
               textAlign="left"

@@ -2,12 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MutableRefObject, ReactNode } from 'react';
 
 import BigNumber from 'bignumber.js';
+import { isNil, noop } from 'lodash';
 import { useIntl } from 'react-intl';
 
 import {
   Icon,
   Input,
-  NumberSizeableText,
   Popover,
   SizableText,
   Skeleton,
@@ -16,6 +16,7 @@ import {
 } from '@onekeyhq/components';
 import type { ISizableTextProps } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useTokenApproveAllowance } from '@onekeyhq/kit/src/hooks/useTokenApproveAllowance';
 import {
   decodedTxsInitAtom,
@@ -26,12 +27,12 @@ import {
 } from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
 import type { ITxFeeCustomSave } from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
 import type { IDisplayComponentApprove } from '@onekeyhq/shared/types/signatureConfirm';
 import { EApproveType } from '@onekeyhq/shared/types/tx';
 
 import { SignatureConfirmTestIDs } from '../../testIDs';
+import { formatExactAmount } from '../../utils/exactAmount';
 import { CONFIRM_HAIRLINE_WIDTH } from '../ConfirmSheet/ConfirmModalSize';
 import {
   SignatureConfirmMenu,
@@ -61,12 +62,9 @@ function isIncreaseApproval(approval: IDisplayComponentApprove) {
   );
 }
 
-// Its leading zeros written out, as the page's amount and fee are.
+// In full, as an approval's leading amount is: a choice names the allowance it sets, so none is rounded or shortened.
 function formatTokenAmount(amount: string, symbol: string) {
-  return numberFormat(amount, {
-    formatter: 'balance',
-    formatterOptions: { tokenSymbol: symbol, keepLeadingZero: true },
-  });
+  return `${formatExactAmount(amount)} ${symbol}`;
 }
 
 // What was typed into a word shown in a field (before it, inside it or after it): the input less the word's unchanged
@@ -137,14 +135,9 @@ function AllowanceText({
     );
   }
   return (
-    <NumberSizeableText
-      size={size}
-      formatter="balance"
-      formatterOptions={{ tokenSymbol: symbol, keepLeadingZero: true }}
-      fontVariant={TABULAR_NUMS}
-    >
-      {amount}
-    </NumberSizeableText>
+    <SizableText size={size} fontVariant={TABULAR_NUMS}>
+      {formatTokenAmount(amount, symbol)}
+    </SizableText>
   );
 }
 
@@ -208,6 +201,59 @@ function useUpdateApprovalAmount({
   );
 }
 
+// What the wallet holds of the token, read from the token's contract on chain for the account signing: never the request's
+// own figure or the token API's, neither of which the chain backs. Left out when it can't be read that way.
+function useApprovalWalletBalance({
+  accountId,
+  networkId,
+}: IApprovalAmountProps) {
+  const { store } = useSignatureConfirmContextData();
+  const { result, isLoading } = usePromiseResult(
+    async () => {
+      const unsignedTx = store?.get(unsignedTxsAtom())[0];
+      if (!unsignedTx) {
+        return undefined;
+      }
+      return backgroundApiProxy.serviceSend.getTokenApproveBalanceOnChain({
+        accountId,
+        networkId,
+        unsignedTx,
+      });
+    },
+    [accountId, networkId, store],
+    { watchLoading: true },
+  );
+  return { balance: result, isLoading: isLoading !== false };
+}
+
+// Wallet balance is one more amount to pick, beside the others: what the wallet holds, never the most an approval can be.
+// It is left out where it can't be the allowance: nothing is held; a hold from the unlimited threshold on would turn
+// unlimited; below what a swap uses; or the choice before it sets that amount already.
+function getWalletBalanceAmount({
+  balance,
+  swapNeed,
+  otherAmount,
+}: {
+  balance: string | undefined;
+  swapNeed?: string;
+  otherAmount?: string;
+}) {
+  if (isNil(balance)) {
+    return undefined;
+  }
+  const balanceBN = new BigNumber(balance);
+  if (
+    !balanceBN.isFinite() ||
+    balanceBN.isLessThanOrEqualTo(0) ||
+    balanceBN.isGreaterThanOrEqualTo(ALLOWANCE_MAX) ||
+    (swapNeed && balanceBN.isLessThan(swapNeed)) ||
+    (otherAmount !== undefined && balanceBN.isEqualTo(otherAmount))
+  ) {
+    return undefined;
+  }
+  return balanceBN.toFixed();
+}
+
 // The approval's amount, pushed in place of the request (T4.1), as cards like the network fee's choices: what the site
 // asked or Custom; a tap on the site's request picks it and goes back, Custom pushes its field over them (T4.2). A swap's
 // own approval offers Unlimited, the swap's amount, or Custom (18.1); an increase reads as what it adds.
@@ -235,12 +281,64 @@ function useApprovalAmountRows({
   const [{ originalAllowance, originalIsUnlimited }] =
     useTokenApproveInfoAtom();
   const updateAmount = useUpdateApprovalAmount(props);
+  const walletBalance = useApprovalWalletBalance(props);
   const symbol = approval.token.info.symbol;
   const isIncrease = isIncreaseApproval(approval);
   const isCurrentUnlimited = isUnlimitedAllowance(
     approval.amountParsed,
     approval.isInfiniteAmount,
   );
+  // Wallet balance comes after the choices that set an amount of their own, ahead of Custom; while the balance is read,
+  // it holds its place. An increase adds rather than sets, so it has none.
+  const getBalanceRow = (
+    otherAmount: string | undefined,
+    isOtherSelected: boolean,
+  ): IApprovalAmountRow | undefined => {
+    if (isIncrease) {
+      return undefined;
+    }
+    const label = intl.formatMessage({
+      id: ETranslations.global_wallet_balance,
+    });
+    if (walletBalance.isLoading) {
+      return {
+        key: 'balance',
+        isSelected: false,
+        label,
+        value:
+          valueSize === '$bodyLg' ? <Skeleton.BodyLg /> : <Skeleton.BodyMd />,
+        onPress: noop,
+      };
+    }
+    const amount = getWalletBalanceAmount({
+      balance: walletBalance.balance,
+      swapNeed,
+      otherAmount,
+    });
+    if (!amount) {
+      return undefined;
+    }
+    const isSelected =
+      !isOtherSelected &&
+      !isCurrentUnlimited &&
+      new BigNumber(approval.amountParsed).isEqualTo(amount);
+    return {
+      key: 'balance',
+      isSelected,
+      label,
+      value: (
+        <SizableText size={valueSize} fontVariant={TABULAR_NUMS}>
+          {formatTokenAmount(amount, symbol)}
+        </SizableText>
+      ),
+      onPress: () => {
+        if (!isSelected) {
+          void updateAmount({ allowance: amount, isUnlimited: false });
+        }
+        onClose();
+      },
+    };
+  };
   // While a custom amount is in use, Custom shows it.
   const customValue = (isSelected: boolean) =>
     isSelected ? (
@@ -266,6 +364,12 @@ function useApprovalAmountRows({
       }
       onClose();
     };
+    const balanceRow = getBalanceRow(
+      swapNeed,
+      isCurrentUnlimited || isSwapOnly,
+    );
+    const isCustomSelected =
+      !isCurrentUnlimited && !isSwapOnly && !balanceRow?.isSelected;
     rows = [
       {
         key: 'unlimited',
@@ -286,12 +390,13 @@ function useApprovalAmountRows({
         ),
         onPress: pick(false, isSwapOnly),
       },
+      ...(balanceRow ? [balanceRow] : []),
       {
         key: 'custom',
-        isSelected: !isCurrentUnlimited && !isSwapOnly,
+        isSelected: isCustomSelected,
         isCustom: true,
         label: intl.formatMessage({ id: ETranslations.content__custom }),
-        value: customValue(!isCurrentUnlimited && !isSwapOnly),
+        value: customValue(isCustomSelected),
         onPress: onOpenCustom,
       },
     ];
@@ -301,6 +406,14 @@ function useApprovalAmountRows({
       (isCurrentUnlimited
         ? isUnlimitedAllowance(originalAllowance, originalIsUnlimited)
         : new BigNumber(approval.amountParsed).isEqualTo(originalAllowance));
+    const siteAmount = originalAllowance || approval.amountParsed;
+    const balanceRow = getBalanceRow(
+      isUnlimitedAllowance(siteAmount, originalIsUnlimited)
+        ? undefined
+        : siteAmount,
+      isSiteRequest,
+    );
+    const isCustomSelected = !isSiteRequest && !balanceRow?.isSelected;
     rows = [
       {
         key: 'site',
@@ -310,7 +423,7 @@ function useApprovalAmountRows({
         }),
         value: (
           <AllowanceText
-            amount={originalAllowance || approval.amountParsed}
+            amount={siteAmount}
             isUnlimited={originalIsUnlimited}
             isIncrease={isIncrease}
             symbol={symbol}
@@ -327,12 +440,13 @@ function useApprovalAmountRows({
           onClose();
         },
       },
+      ...(balanceRow ? [balanceRow] : []),
       {
         key: 'custom',
-        isSelected: !isSiteRequest,
+        isSelected: isCustomSelected,
         isCustom: true,
         label: intl.formatMessage({ id: ETranslations.content__custom }),
-        value: customValue(!isSiteRequest),
+        value: customValue(isCustomSelected),
         onPress: onOpenCustom,
       },
     ];
@@ -550,15 +664,11 @@ export function ApprovalAmountCustom({
       {minimumText ? (
         <YStack gap="$2">
           {field}
-          {/* What is allowed; short of it, the same words turn red behind a mark, so it isn't told by color alone. */}
+          {/* What is allowed; short of it, the same words turn red behind a mark, so it isn't told by color alone. The 16
+          mark on the words' 16 line stands level with the first. */}
           <XStack gap="$1" alignItems="flex-start">
             {isTooLow ? (
-              <Icon
-                name="ErrorOutline"
-                size="$4"
-                color="$iconCritical"
-                mt="$0.5"
-              />
+              <Icon name="ErrorOutline" size="$4" color="$iconCritical" />
             ) : null}
             <SizableText
               flexShrink={1}

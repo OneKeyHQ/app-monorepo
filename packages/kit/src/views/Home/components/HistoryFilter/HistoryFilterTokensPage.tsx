@@ -34,6 +34,7 @@ import {
   HISTORY_FILTER_ROW_FOCUS_RING,
   pressableButtonProps,
 } from './HistoryFilterControls';
+import { matchesHistoryFilterToken } from './historyFilterUtils';
 
 import type { IHistoryFilterToken } from './types';
 
@@ -96,11 +97,7 @@ function HistoryFilterTokensContent({
   const insets = useSafeAreaInsets();
   const [query, setQuery] = useState('');
   const shown = useMemo(() => {
-    const key = query.trim().toLowerCase();
-    const matches = (t: IPickToken) =>
-      !key ||
-      t.symbol.toLowerCase().includes(key) ||
-      !!t.networkName?.toLowerCase().includes(key);
+    const matches = (t: IPickToken) => matchesHistoryFilterToken(t, query);
     const visible: IPickToken[] = tokens
       .filter(matches)
       .slice(0, HISTORY_FILTER_MAX_TOKEN_ROWS);

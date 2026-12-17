@@ -240,6 +240,10 @@ import {
 import { SwapProviderMirror } from '../SwapProviderMirror';
 
 import PreSwapDialogContent from './PreSwapDialogContent';
+import {
+  SwapAmountKeypadContext,
+  createSwapAmountKeypadStore,
+} from './SwapAmountKeypadContext';
 import SwapHeaderContainer from './SwapHeaderContainer';
 import {
   SwapHistoryChannelIntentContext,
@@ -294,8 +298,9 @@ interface ISwapMainLoadProps {
   onInputDraftChange?: (draft: ISwapInputAmountDraft) => void;
   /** The account the draft belongs to; another one starts the draft over. */
   draftOwnerKey?: string;
-  /** The Home network the draft was made on; another one loads its default pair. */
+  /** The Home network may differ from the payment chain. */
   draftNetworkId?: string;
+  draftNetworkName?: string;
 }
 
 type ISwapMainLoadContentProps = Omit<ISwapMainLoadProps, 'storeName'> & {
@@ -344,6 +349,8 @@ function supportsSwapReviewPreBuild({
 }
 
 const SwapMainLoad = ({
+  draftNetworkId,
+  draftNetworkName,
   pendingSwapDraft,
   storeName,
   swapInitParams,
@@ -379,7 +386,11 @@ const SwapMainLoad = ({
   const reviewSlippageEditedRef = useRef(false);
   const intl = useIntl();
   const { gtLg } = useMedia();
-  const { fetchLoading } = useSwapInit(swapInitParams, pendingSwapDraft);
+  const { fetchLoading, showUnsupportedHomeNetwork } = useSwapInit(
+    swapInitParams,
+    pendingSwapDraft,
+    draftNetworkId,
+  );
   useSwapStockFunding(swapInitParams);
   const onTradeAgainFromSource = useSwapHistoryTradeAgainHandler();
   const historyChannelIntent = useSwapHistoryChannelIntent();
@@ -389,17 +400,6 @@ const SwapMainLoad = ({
   const isEmbeddedSwap = Boolean(singleSwapBridgeHeader);
   const isMarketEmbeddedSwap =
     isEmbeddedSwap && analyticsSwapSource === ESwapSource.MARKET;
-  // On a phone a focused input raises the keyboard, which covers half the
-  // page the user just opened, so only pointer platforms focus the pay input
-  // on entry. Embedded in a Market page or the home's trade column, the swap
-  // panel is not what the user came for, so it must not take the focus. A
-  // page opened to resume an approved trade gets its amount shortly after it
-  // opens, and the focus must not land on that trade.
-  const autoFocusFromInput =
-    !platformEnv.isNative &&
-    !platformEnv.isWebMobile &&
-    !isEmbeddedSwap &&
-    analyticsSwapSource !== ESwapSource.APPROVING_SUCCESS;
   const [marketSwapApprovalFlowId] = useState(() => generateUUID());
   useEffect(() => {
     // Lets the approval notice know this form's review is on screen there.
@@ -475,6 +475,24 @@ const SwapMainLoad = ({
   const [quoteActionLock] = useSwapQuoteActionLockAtom();
   const [alerts] = useSwapAlertsAtom();
   const [swapTypeSwitch] = useSwapTypeSwitchAtom();
+  // On phones and tablets a focused pay amount raises a keypad (in-app or
+  // system) over the positions, history and recent pairs below it, so only
+  // pointer platforms focus it on entry; a tap on the pay card raises it.
+  // Embedded in a Market page or the home's trade column, the swap panel is
+  // not what the user came for, so it must not take the focus. A page opened
+  // to resume an approved trade gets its amount shortly after it opens, and
+  // the focus must not land on that trade.
+  const autoFocusFromInput =
+    !platformEnv.isNative &&
+    !platformEnv.isWebMobile &&
+    !isEmbeddedSwap &&
+    analyticsSwapSource !== ESwapSource.APPROVING_SUCCESS;
+  // The pay amount's in-app keypad on phones and tablets: this page's parts
+  // tell it where the page's button and column are, and a touch on the page
+  // off the pay card puts it away
+  const [amountKeypadStore] = useState(() =>
+    platformEnv.isNative ? createSwapAmountKeypadStore() : undefined,
+  );
   const [{ swapIncognitoMode }] = useSettingsAtom();
   const isSwapOrBridge = isSwapOrBridgeQuoteType(swapTypeSwitch);
   const privacyRegion = usePrivacyRegionCheck(
@@ -1664,33 +1682,6 @@ const SwapMainLoad = ({
     [onActionHandlerBefore],
   );
 
-  const onPreSwapClose = useCallback(
-    (reviewGeneration: number) => {
-      if (reviewGeneration !== reviewGenerationRef.current) {
-        return;
-      }
-      endGasAccountReviewSession();
-      dialogClose();
-      setSwapBuildTxFetching(false);
-      void backgroundApiProxy.serviceGas.abortEstimateFee();
-      setTimeout(() => {
-        if (reviewGeneration !== reviewGenerationRef.current) {
-          return;
-        }
-        setSwapSteps({
-          steps: [],
-          preSwapData: {},
-        });
-      }, 100);
-    },
-    [
-      setSwapBuildTxFetching,
-      endGasAccountReviewSession,
-      dialogClose,
-      setSwapSteps,
-    ],
-  );
-
   const handleSelectAccountClick = useCallback(() => {
     dismissKeyboard();
     navigation.pushModal(EModalRoutes.AccountManagerStacks, {
@@ -2035,10 +2026,6 @@ const SwapMainLoad = ({
       } else if (pageType === EPageType.modal) {
         analyticsCreateFrom = 'modal';
       }
-      const closeReview = () => {
-        reviewAnalytics.close('user');
-        onPreSwapClose(reviewGeneration);
-      };
       beginGasAccountReviewSession();
       parseQuoteResultToSteps(
         stockReviewToken,
@@ -2066,7 +2053,15 @@ const SwapMainLoad = ({
               invalidateSwapReview();
             }
           },
-          onClose: closeReview,
+          onClose: () => {
+            reviewAnalytics.close('user');
+            // Keep the result visible until the dialog finishes exiting.
+            if (reviewGeneration === reviewGenerationRef.current) {
+              // A native host dismissal can skip onCloseStart.
+              reviewQuoteAbortRef.current?.abort();
+              resetPendingReview();
+            }
+          },
           title: intl.formatMessage({
             id: ETranslations.global_review_order,
           }),
@@ -2105,7 +2100,9 @@ const SwapMainLoad = ({
                   showCustomNetworkFeeOption={
                     showSwapProReviewCustomNetworkFeeOption
                   }
-                  onDone={closeReview}
+                  onDone={() => {
+                    if (activeReviewRef.current === review) dialogClose();
+                  }}
                   onConfirm={(isQuoteValid, onCancelConfirmation) => {
                     if (activeReviewRef.current !== review) return;
                     void handleConfirm(isQuoteValid, onCancelConfirmation);
@@ -2140,7 +2137,7 @@ const SwapMainLoad = ({
       cleanQuoteInterval,
       setSwapShouldRefreshQuote,
       reviewDialogController,
-      onPreSwapClose,
+      dialogClose,
       intl,
       preSwapBeforeStepActions,
       startCheckedReview,
@@ -2542,6 +2539,9 @@ const SwapMainLoad = ({
     if (!platformEnv.isNative) {
       return (
         <SwapOldSwapBridgeLimitContainer
+          unsupportedHomeNetworkName={
+            showUnsupportedHomeNetwork ? draftNetworkName : undefined
+          }
           pageType={pageType}
           storeName={storeName}
           onSelectToken={onSelectToken}
@@ -2652,6 +2652,8 @@ const SwapMainLoad = ({
     quoteEventFetching,
     hasXmrQuoteAddresses,
     alerts,
+    showUnsupportedHomeNetwork,
+    draftNetworkName,
     onTokenPress,
     onSelectRecentTokenPairs,
     onOpenOrdersClick,
@@ -2817,6 +2819,7 @@ const SwapMainLoad = ({
       <Page.Container flex={1} layout={containerLayout} padded={false}>
         <YStack
           testID={SwapTestIDs.pageContainer}
+          onTouchStart={amountKeypadStore?.handlePageTouchStart}
           flex={1}
           width="100%"
           pt={contentTopPadding}
@@ -2897,7 +2900,11 @@ const SwapMainLoad = ({
       </Page.Container>
     </StockReceiveSnapshotProvider>
   );
-  return pageContent;
+  return (
+    <SwapAmountKeypadContext.Provider value={amountKeypadStore}>
+      {pageContent}
+    </SwapAmountKeypadContext.Provider>
+  );
 };
 
 function hasUnavailableSwapImport(params?: ISwapInitParams) {
@@ -3162,7 +3169,9 @@ const SwapMainLandWithPageType = (props: ISwapMainLoadProps) => {
       <MarketWatchListProviderMirrorV2
         storeName={EJotaiContextStoreNames.marketWatchListV2}
       >
-        <LazyPageContainer>
+        <LazyPageContainer
+          eager={storeName === EJotaiContextStoreNames.swapHomeTradePanel}
+        >
           <SwapHistoryTradeAgainContext.Provider value={tradeAgainHandler}>
             <SwapInitialSelectionTimeoutContext.Provider
               value={

@@ -441,7 +441,15 @@ export const {
 });
 // #endregion
 
+export type IPerpsSigningMode = 'agent' | 'main';
+
+export type IPerpsOrderSigner = {
+  accountId: string;
+  mode: IPerpsSigningMode;
+};
+
 export type IPerpsActiveAccountStatusDetails = {
+  signingMode?: IPerpsSigningMode;
   // undefined = activation not confirmed (check pending or failed);
   // false = HL userRole confirmed 'missing'; true = confirmed activated
   activatedOk: boolean | undefined;
@@ -668,18 +676,23 @@ export const {
         abstractionMode.mode === EHyperLiquidAbstractionMode.PORTFOLIO_MARGIN;
     }
 
-    const canTrade =
-      account?.accountAddress &&
-      details?.agentOk &&
-      details?.builderFeeOk &&
-      details?.referralCodeOk &&
-      details?.activatedOk &&
-      details?.internalRebateBoundOk &&
-      abstractionOk;
-
     const isReadOnlyAccount = account?.accountId
       ? accountUtils.isWatchingAccount({ accountId: account.accountId })
       : false;
+    const signerReady =
+      details?.signingMode === 'main'
+        ? Boolean(account.accountId)
+        : details?.agentOk &&
+          details.referralCodeOk &&
+          details.internalRebateBoundOk;
+    const canTrade =
+      account?.accountAddress &&
+      !isReadOnlyAccount &&
+      signerReady &&
+      details?.builderFeeOk &&
+      details?.activatedOk &&
+      abstractionOk;
+
     const accountNotSupport =
       (!account?.accountAddress && !account?.indexedAccountId) ||
       isReadOnlyAccount;
@@ -691,23 +704,6 @@ export const {
       accountAddress: account?.accountAddress?.toLowerCase() as IHex | null,
       accountNotSupport,
       details,
-    };
-  },
-});
-
-export const {
-  target: perpsActiveAccountIsAgentReadyAtom,
-  use: usePerpsActiveAccountIsAgentReadyAtom,
-} = globalAtomComputedR<{ isAgentReady: boolean }>({
-  read: (get) => {
-    const status = get(perpsActiveAccountStatusAtom.atom());
-    const isAtomReady = Boolean(status?.details?.agentOk && status?.canTrade);
-    if (isAtomReady) {
-      return { isAgentReady: true };
-    }
-
-    return {
-      isAgentReady: false,
     };
   },
 });
@@ -743,9 +739,11 @@ export const {
 }>({
   read: (get) => {
     const account = get(perpsActiveAccountAtom.atom());
-    const { requiresPasswordSetupOrVerify } = get(
-      hyperLiquidAgentPasswordStatusAtom.atom(),
-    );
+    const requiresPasswordSetupOrVerify =
+      get(perpsActiveAccountStatusAtom.atom()).details?.signingMode !==
+        'main' &&
+      get(hyperLiquidAgentPasswordStatusAtom.atom())
+        .requiresPasswordSetupOrVerify;
 
     const accountId = account.accountId ?? account.indexedAccountId;
 
@@ -815,6 +813,9 @@ export interface IPerpsAccountDisplayReadyAtom {
   summaryReady: boolean;
   statusReady: boolean;
 }
+// The read runs on every summary / account value push; hand back the previous
+// object while the flags are unchanged so subscribers do not re-render.
+let lastPerpsAccountDisplayReady: IPerpsAccountDisplayReadyAtom | undefined;
 export const {
   target: perpsAccountDisplayReadyAtom,
   use: usePerpsAccountDisplayReadyAtom,
@@ -850,11 +851,20 @@ export const {
       statusInfo?.accountAddress?.toLowerCase() === activeAddress,
     );
 
-    return {
+    const prev = lastPerpsAccountDisplayReady;
+    if (
+      prev?.accountResolved === accountResolved &&
+      prev.summaryReady === summaryReady &&
+      prev.statusReady === statusReady
+    ) {
+      return prev;
+    }
+    lastPerpsAccountDisplayReady = {
       accountResolved,
       summaryReady,
       statusReady,
     };
+    return lastPerpsAccountDisplayReady;
   },
 });
 
@@ -970,6 +980,33 @@ export const {
 } = globalAtom<IPerpsActiveAssetDataAtom>({
   name: EAtomNames.perpsActiveAssetDataAtom,
   initialValue: undefined,
+});
+
+// activeAssetData is pushed with every mark price change (markPx,
+// maxTradeSzs); this keeps the previous tuple while availableToTrade itself
+// is unchanged, for subscribers that only show the available amount.
+let lastPerpsActiveAssetAvailableToTrade: IPerpsActiveAssetAvailableToTrade;
+export type IPerpsActiveAssetAvailableToTrade =
+  | IPerpsActiveAssetData['availableToTrade']
+  | undefined;
+export const {
+  target: perpsActiveAssetAvailableToTradeAtom,
+  use: usePerpsActiveAssetAvailableToTradeAtom,
+} = globalAtomComputedR<IPerpsActiveAssetAvailableToTrade>({
+  read: (get) => {
+    const next = get(perpsActiveAssetDataAtom.atom())?.availableToTrade;
+    const prev = lastPerpsActiveAssetAvailableToTrade;
+    if (
+      next &&
+      prev &&
+      next.length === prev.length &&
+      next.every((value, index) => value === prev[index])
+    ) {
+      return prev;
+    }
+    lastPerpsActiveAssetAvailableToTrade = next;
+    return next;
+  },
 });
 
 const twapMarkPriceAtom = globalAtomComputedR<string | undefined>({
@@ -1251,7 +1288,10 @@ export const {
 });
 
 export interface IPerpsUserConfigPersistAtom {
+  hyperliquidTermsAccepted?: boolean;
   perpUserConfig: IPerpUserConfig;
+  // A cache reset must not re-enable agent signing for a main-wallet user.
+  signingModeByAddress?: Record<string, IPerpsSigningMode>;
 }
 export const {
   target: perpsUserConfigPersistAtom,
@@ -1270,6 +1310,24 @@ export type IPerpsLastAdvancedOrderType = ETriggerOrderType | 'scale' | 'twap';
 
 export type IPerpsChartPosition = 'top' | 'bottom' | 'hidden';
 
+/**
+ * How the chart's liquidation map draws, as its settings panel leaves it.
+ * Fields left out take their defaults.
+ */
+export interface IPerpsLiquidationMapSettings {
+  layout?: 'dock' | 'rail' | 'axis' | 'ribbons';
+  side?: 'left' | 'right';
+  /** Grid steps per bar, or `auto` to fit the zoom. */
+  grouping?: 'auto' | number;
+  cumulative?: boolean;
+  cumulativeStyle?: 'line' | 'area';
+  /** How far dock bars reach into the chart, in percent of its width. */
+  widthPercent?: number;
+  tooltip?: boolean;
+  whatIf?: boolean;
+  changes?: boolean;
+}
+
 export interface IPerpsCustomSettings {
   // Numbers are dismissal timestamps; booleans are legacy records.
   dismissedRecallBanners?: Record<string, boolean | number>;
@@ -1286,6 +1344,15 @@ export interface IPerpsCustomSettings {
   showLiquidationLine?: boolean;
   // Unset means enabled.
   enableChartQuickOrder?: boolean;
+  // Liquidation map on the chart. Off unless switched on, and only offered
+  // in dev mode while it draws mock data.
+  showLiquidationMap?: boolean;
+  liquidationMapSettings?: IPerpsLiquidationMapSettings;
+  // The provider's publishable key (`pk_…`) the user entered for the map. It
+  // is public by design and bound to the page origins registered for it; a
+  // secret key (`sk_…`) is never stored. With it the web app draws the live
+  // map instead of sample data.
+  liquidationMapPublishableKey?: string;
   chartPosition?: IPerpsChartPosition;
   chartMode?: 'native' | 'tradingView';
   simpleMarketChartMode?: 'line' | 'candles';

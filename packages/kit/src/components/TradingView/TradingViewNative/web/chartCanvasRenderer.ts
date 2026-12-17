@@ -3,7 +3,10 @@ import { webFontFamily } from '@onekeyhq/components/src/utils/webFontFamily';
 import {
   TRADING_VIEW_NATIVE_AXIS_FONT_SIZE as AXIS_FONT_SIZE,
   TRADING_VIEW_NATIVE_CANVAS_FONT_FAMILY as CANVAS_FONT_FAMILY,
+  TRADING_VIEW_NATIVE_DATA_PANEL_FONT_SIZE as DATA_PANEL_FONT_SIZE,
   TRADING_VIEW_NATIVE_LEGEND_FONT_SIZE as LEGEND_FONT_SIZE,
+  TRADING_VIEW_NATIVE_LIQUIDATION_MAP_LABEL_FONT_SIZE as LIQUIDATION_MAP_LABEL_FONT_SIZE,
+  TRADING_VIEW_NATIVE_MONO_FONT_FAMILY as MONO_FONT_FAMILY,
   TRADING_VIEW_NATIVE_ORDER_LINE_LABEL_FONT_SIZE as ORDER_LINE_LABEL_FONT_SIZE,
   TRADING_VIEW_NATIVE_TRADING_LINE_LABEL_FONT_SIZE as TRADING_LINE_LABEL_FONT_SIZE,
   TRADING_VIEW_NATIVE_LEGEND_BADGE_FONT_SIZE,
@@ -56,8 +59,14 @@ export function getTradingViewNativeCanvasFont(
   if (font === 'legendBadge') {
     return `${TRADING_VIEW_NATIVE_LEGEND_BADGE_FONT_SIZE}px ${fonts.text}`;
   }
+  if (font === 'dataPanel') {
+    return `${DATA_PANEL_FONT_SIZE}px ${fonts.text}`;
+  }
   if (font === 'orderLineLabel') {
     return `${ORDER_LINE_LABEL_FONT_SIZE}px ${fonts.text}`;
+  }
+  if (font === 'liquidationMapLabel') {
+    return `500 ${LIQUIDATION_MAP_LABEL_FONT_SIZE}px ${MONO_FONT_FAMILY}`;
   }
   if (font === 'tradingLineLabel') {
     return `600 ${TRADING_LINE_LABEL_FONT_SIZE}px ${fonts.text}`;
@@ -239,6 +248,7 @@ export function drawTradingViewNativeCanvasScene({
         if (paint.drawStyle === 'stroke') {
           context.strokeStyle = paint.color;
           context.lineWidth = paint.strokeWidth ?? 1;
+          context.setLineDash(paint.dash ?? []);
           if (command.kind === 'roundRect') context.stroke();
           else
             context.strokeRect(

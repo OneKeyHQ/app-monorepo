@@ -5,6 +5,8 @@ import { EEarnProviderEnum } from '../../types/earn';
 import { EApproveType } from '../../types/staking';
 import { getNetworkIdsMap } from '../config/networkIds';
 import {
+  ArbitrumSUSDai,
+  ArbitrumUSDai,
   EtherFiLiquidReferContract,
   MorphoBaseBundlerContract,
   MorphoBundlerContract,
@@ -98,6 +100,8 @@ const isNativeProvider = createProviderCheck(EEarnProviderEnum.Native);
 const isBitwayProvider = createProviderCheck(EEarnProviderEnum.Bitway);
 
 const isUnitasProvider = createProviderCheck(EEarnProviderEnum.Unitas);
+
+const isUSDaiProvider = createProviderCheck(EEarnProviderEnum.USDai);
 
 const isListaProvider = createProviderCheck(EEarnProviderEnum.Lista);
 
@@ -251,16 +255,18 @@ const isVaultBasedProvider = ({ providerName }: { providerName: string }) => {
     isListaProvider({ providerName }) ||
     isMomentumProvider({ providerName }) ||
     isBitwayProvider({ providerName }) ||
-    isUnitasProvider({ providerName })
+    isUnitasProvider({ providerName }) ||
+    isUSDaiProvider({ providerName })
   );
 };
 
-// Unitas (OK-61790): every withdraw is a queued path; waiting for the server
-// declared withdrawType keeps the receipt approve step ahead of the redeem order.
+// Unitas (OK-61790) & USD.AI: withdrawals go through a queued path returned by
+// transactionConfirmation, so wait for the confirmed withdrawType before submitting.
 const requiresEarnWithdrawPath = ({ providerName }: { providerName: string }) =>
   isSparkProvider({ providerName }) ||
   isBitwayProvider({ providerName }) ||
-  isUnitasProvider({ providerName });
+  isUnitasProvider({ providerName }) ||
+  isUSDaiProvider({ providerName });
 
 // Unitas (OK-66931): the protocol submits the deposit itself once the allowance
 // lands, so the approve is the only step the user signs and the button says so.
@@ -297,10 +303,27 @@ const shouldSendEarnProtocolVault = ({
   );
 };
 
+function isUSDaiDepositAsset({
+  networkId,
+  vault,
+  tokenAddress,
+}: {
+  networkId: string;
+  vault?: string;
+  tokenAddress?: string;
+}) {
+  return (
+    networkId === getNetworkIdsMap().arbitrum &&
+    vault?.toLowerCase() === ArbitrumSUSDai.toLowerCase() &&
+    tokenAddress?.toLowerCase() === ArbitrumUSDai.toLowerCase()
+  );
+}
+
 const providerApproveTypeOverrides: Partial<
   Record<EEarnProviderEnum, EApproveType>
 > = {
   [EEarnProviderEnum.Pendle]: EApproveType.Legacy,
+  [EEarnProviderEnum.USDai]: EApproveType.Legacy,
 };
 
 function resolveEarnApproveSpenderAddress({
@@ -314,6 +337,7 @@ function resolveEarnApproveSpenderAddress({
 }) {
   if (isEtherFiProvider({ providerName })) return backendApproveTarget ?? '';
   if (isPendleProvider({ providerName })) return PendleRouterContract;
+  if (isUSDaiProvider({ providerName })) return ArbitrumSUSDai;
   if (isListaProvider({ providerName })) return verifiedProtocolVault ?? '';
   if (backendApproveTarget) return backendApproveTarget;
   if (isUnitasProvider({ providerName })) return '';
@@ -447,10 +471,38 @@ function matchesSymbolKeyword(
   );
 }
 
+const SUBSCRIPT_DIGITS = '₀₁₂₃₄₅₆₇₈₉';
+// More zeros than any token has decimals: a count past it is not an amount
+const MAX_COUNTED_ZEROS = 60;
+
+/**
+ * A small amount is written with its zeros counted: the display formatter
+ * turns 0.00000182 into "0.0<subscripts>5</subscripts>182" (drawn "0.0₅182").
+ * This writes the zeros back, so the text reads as the number it is. Whatever
+ * reads a number out of such a text has to go through it: the first run of
+ * digits alone is "0.0", an amount of nothing (QA 094)
+ */
+function expandCountedZeros(text: string): string {
+  return text
+    .replace(
+      /[₀-₉]+/g,
+      (digits) =>
+        `<subscripts>${Array.from(digits, (digit) =>
+          SUBSCRIPT_DIGITS.indexOf(digit),
+        ).join('')}</subscripts>`,
+    )
+    .replace(/0\.0<subscripts>(\d+)<\/subscripts>/g, (whole, count: string) => {
+      const zeros = Number(count);
+      return zeros > 0 && zeros <= MAX_COUNTED_ZEROS
+        ? `0.${'0'.repeat(zeros)}`
+        : whole;
+    });
+}
+
 function extractAmountFromText(text?: IEarnText): string {
   if (!text?.text) return '0';
 
-  const match = text.text.match(/[\d,.]+/);
+  const match = expandCountedZeros(text.text).match(/[\d,.]+/);
   return match ? match[0].replace(/,/g, '') : '0';
 }
 
@@ -574,6 +626,8 @@ export default {
   isNativeProvider,
   isBitwayProvider,
   isUnitasProvider,
+  isUSDaiProvider,
+  isUSDaiDepositAsset,
   isListaProvider,
   isLidoProvider,
   isBabylonProvider,
@@ -597,6 +651,7 @@ export default {
   getDisplaySymbol,
   matchesSymbolKeyword,
   extractAmountFromText,
+  expandCountedZeros,
   normalizeBorrowAddress,
   normalizeBorrowAddressParams,
 };

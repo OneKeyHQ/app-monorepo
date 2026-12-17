@@ -68,7 +68,10 @@ import {
   type IRecentRecipientEntry,
   RECENT_RECIPIENTS_BUCKET_CAP,
 } from '../dbs/simple/entity/SimpleDbEntityRecentRecipients';
-import { devSettingsPersistAtom } from '../states/jotai/atoms/devSettings';
+import {
+  devSettingsPersistAtom,
+  getDevSettingsNewConfirmLayout,
+} from '../states/jotai/atoms/devSettings';
 import { primePersistAtom } from '../states/jotai/atoms/prime';
 import { vaultFactory } from '../vaults/factory';
 import {
@@ -424,6 +427,9 @@ class ServiceSignatureConfirm extends ServiceBase {
           address: requiresPrivacyReview ? r[0].signer : accountAddress,
           showAccountName:
             networkUtils.isLightningNetworkByNetworkId(networkId),
+          // Named as the account, so no page has to match its address against the transaction's signer to tell it
+          // from who is paid: a Lightning transaction names no signer, and its account row read as a second recipient.
+          role: EParseTxComponentRole.Account,
         }),
       );
 
@@ -585,8 +591,7 @@ class ServiceSignatureConfirm extends ServiceBase {
       isToContract: parsedTx?.parsedTx?.to?.isContract,
       // Only the new page shows it, and only before the transaction is sent.
       withRecipientActivation:
-        !saveToLocalHistory &&
-        Boolean(devSettings.enabled && devSettings.settings?.newConfirmLayout),
+        !saveToLocalHistory && getDevSettingsNewConfirmLayout(devSettings),
     });
 
     if (feeInfo && !requiresPrivacyReview) {

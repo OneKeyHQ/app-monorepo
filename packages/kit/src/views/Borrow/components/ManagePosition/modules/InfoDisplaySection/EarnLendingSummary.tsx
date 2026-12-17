@@ -115,6 +115,7 @@ export function EarnLendingSummary({
   isAmountComing,
   isDimmed = false,
   keepsFiguresWhenEmptied = true,
+  hidesEmptyFigures,
 }: {
   action?: 'supply' | 'withdraw';
   // The position's health factor now, from the market: shown until an
@@ -141,6 +142,8 @@ export function EarnLendingSummary({
   // Off where the amount given already stays a moment through an emptied
   // box (a swap's estimate), so the figures don't wait twice
   keepsFiguresWhenEmptied?: boolean;
+  // In a window (its button pinned): no result over a dash before an amount
+  hidesEmptyFigures?: boolean;
 }) {
   const earnCopy = useEarnDesktopHomeCopy();
   const intl = useIntl();
@@ -401,6 +404,7 @@ export function EarnLendingSummary({
       }
       isDimmed={isHoldingDashes || isDimmed}
       rows={rows}
+      hidesEmptyFigures={hidesEmptyFigures}
     />
   );
 }

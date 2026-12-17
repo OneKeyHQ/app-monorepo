@@ -321,6 +321,33 @@ test('waits briefly for a closing modal overlay when waitForOverlayExit is enabl
   }
 });
 
+test('revalidates the handoff after the overlay wait before offering details', async () => {
+  setOverlayEntries([{ level: 'modal', suspended: false, blocking: true }]);
+  const host = jest.fn(() => false);
+  const unregister = registerUpdateDetailsHost(host);
+  const canPresent = jest
+    .fn()
+    .mockResolvedValueOnce(true)
+    .mockResolvedValueOnce(false);
+  try {
+    const promise = openDesktopUpdateDetails(mockInfo, {
+      formatMessage: mockFormatMessage,
+      waitForOverlayExit: true,
+      canPresent,
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(host).toHaveBeenCalledTimes(1);
+    setOverlayEntries([]);
+    await expect(promise).resolves.toBe(false);
+    expect(canPresent).toHaveBeenCalledTimes(2);
+    expect(host).toHaveBeenCalledTimes(1);
+    expect(mockDialog).not.toHaveBeenCalled();
+  } finally {
+    unregister();
+  }
+});
+
 test('falls back to dialog if modal overlay stays open (e.g. Settings) with waitForOverlayExit enabled', async () => {
   jest.useFakeTimers();
   setOverlayEntries([{ level: 'modal', suspended: false, blocking: true }]);

@@ -98,6 +98,7 @@ import TokenDetailsOverview from './TokenDetailsOverview';
 import { TokenDetailsPager } from './TokenDetailsPager';
 import TokenDetailsTabToolbar from './TokenDetailsTabToolbar';
 import TokenDetailsViews from './TokenDetailsView';
+import { useAggregateTokenDetails } from './useAggregateTokenDetails';
 import { preloadLocalWalletPool } from './useLocalWalletPool';
 
 import type { ITokenDetailsContextValue } from './TokenDetailsContext';
@@ -720,22 +721,24 @@ function TokenDetailsView() {
     return nameMap;
   }, [tokens, overviewTabName]);
 
-  // One descriptor per rendered tab in the aggregate view: slot 0 is the
-  // Overview (no token), member tabs follow in `tokens` order. Every
-  // tab-index ↔ member mapping derives from this array instead of offset
-  // arithmetic.
+  // Overview can backfill missing balances after the route snapshot is taken.
+  // Follow its live fiat order without changing the tokens used to seed details.
+  const { rows: aggregateRows } = useAggregateTokenDetails({
+    tokens,
+    tokenMap,
+  });
   const aggregateTabs = useMemo(() => {
-    if (tokens.length <= 1) {
+    if (aggregateRows.length <= 1) {
       return undefined;
     }
     return [
       { name: overviewTabName, token: undefined as IAccountToken | undefined },
-      ...tokens.map((token) => ({
+      ...aggregateRows.map(({ token }) => ({
         name: uniqueTabNames.get(token.$key) ?? token.$key,
         token,
       })),
     ];
-  }, [tokens, overviewTabName, uniqueTabNames]);
+  }, [aggregateRows, overviewTabName, uniqueTabNames]);
 
   useEffect(() => {
     if (
@@ -753,15 +756,12 @@ function TokenDetailsView() {
     [uniqueTabNames],
   );
 
-  // The Overview descriptor has no token; fall back to the largest member
-  // for its market data (tokens are fiat-sorted, tokens[0] is the largest
-  // holding).
+  // Overview uses the largest holding for its market data.
   const activeFooterToken = useMemo(
     () =>
-      (aggregateTabs
-        ? aggregateTabs.find((tab) => tab.token?.$key === activeTabKey)?.token
-        : undefined) ?? tokens[0],
-    [activeTabKey, aggregateTabs, tokens],
+      aggregateRows.find(({ token }) => token.$key === activeTabKey)?.token ??
+      aggregateRows[0]?.token,
+    [activeTabKey, aggregateRows],
   );
   const activeFooterNetworkId = activeFooterToken?.networkId ?? networkId;
 

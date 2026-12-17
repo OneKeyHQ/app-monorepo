@@ -947,6 +947,7 @@ export function UpdateCapsule({
       {leavingNotify ? (
         <Button
           testID="header-update-notify-exit"
+          pointerEvents="none"
           variant="accent"
           position="absolute"
           right={0}

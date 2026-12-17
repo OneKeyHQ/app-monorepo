@@ -6,6 +6,7 @@ export type IOpenDesktopUpdateDetailsOptions = {
   isLocked?: boolean;
   source?: 'menu' | 'preview' | 'foreground' | 'download-verify' | 'download';
   onlyIfHostUnavailable?: boolean;
+  canPresent?: () => Promise<boolean>;
   /**
    * When triggered from a confirmation dialog's `onConfirm`, the closing dialog
    * may still sit in `overlayStore` for one tick. Waiting briefly lets the

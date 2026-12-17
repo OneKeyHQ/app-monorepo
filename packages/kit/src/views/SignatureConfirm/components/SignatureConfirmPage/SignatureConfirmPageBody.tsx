@@ -2,18 +2,23 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ComponentProps, ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
-import Svg, { Defs, LinearGradient, Path, Stop } from 'react-native-svg';
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+} from 'react-native-reanimated';
+import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 
 import {
   HeightTransition,
   Icon,
+  ScrollView,
   SizableText,
   Skeleton,
   XStack,
   YStack,
   useTheme,
 } from '@onekeyhq/components';
-import type { ISizableTextProps } from '@onekeyhq/components';
+import type { IScrollViewRef, ISizableTextProps } from '@onekeyhq/components';
 import type { TamaguiElement } from '@onekeyhq/components/src/shared/tamagui';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { Token } from '@onekeyhq/kit/src/components/Token';
@@ -21,12 +26,15 @@ import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { openExplorerAddressUrl } from '@onekeyhq/kit/src/utils/explorerUtils';
 import type { IApproveInfo } from '@onekeyhq/kit-bg/src/vaults/types';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   EParseTxComponentType,
   ETransferDirection,
 } from '@onekeyhq/shared/types/signatureConfirm';
 
 import { getLeadLines } from '../../pageModel/signatureConfirmPageModel';
+import { SignatureConfirmTestIDs } from '../../testIDs';
+import { formatHeroAmount } from '../../utils/exactAmount';
 import { useConfirmFlaggedRowRef } from '../ConfirmSheet/ConfirmFooterRoom';
 import {
   CONFIRM_HAIRLINE_WIDTH,
@@ -43,7 +51,6 @@ import {
   Assets,
   HERO_AMOUNT_LAST_STEP,
   HeroAmountFitContext,
-  formatHeroAmount,
   formatSignatureDateTime,
   formatSignatureTimeAsDate,
 } from '../SignatureConfirmComponents';
@@ -53,6 +60,7 @@ import {
   SignatureConfirmAccountValue,
   SignatureConfirmAddressValue,
 } from './SignatureConfirmAddressZoom';
+import { SignatureConfirmCopyValue } from './SignatureConfirmCopyValue';
 import {
   SignatureConfirmRow as Row,
   SignatureConfirmLabelColumn,
@@ -64,9 +72,11 @@ import {
 import {
   AddressText,
   NativeAmountValue,
+  NetworkRouteValue,
   NetworkValue,
   SignatureConfirmTags,
   shortenComparedAddress,
+  shortenLightningInvoice,
 } from './SignatureConfirmValues';
 
 import type {
@@ -85,6 +95,7 @@ import type {
 } from '../../pageModel/signatureConfirmPageModel';
 import type { IntlShape } from 'react-intl';
 import type { HostInstance } from 'react-native';
+import type { SharedValue } from 'react-native-reanimated';
 
 // The times a request runs out by are named for what runs out and read as dates (S7.3, T5.1, T1.11); a time the app
 // can't place keeps the server's label and wording.
@@ -217,6 +228,11 @@ type IProps = {
   renderNetworkNote?: () => ReactNode;
   // What stands in the way of the account, under the From row: a wallet that isn't backed up (S5.2).
   renderFromNote?: () => ReactNode;
+  // The address the request spends from when it isn't the account's own (Zcash's shielded one), for the From row.
+  fromSpendAddress?: string | null;
+  // A bridge moves what it takes on one network and gives on another: the network it is received on. The Network row
+  // then shows the way from the network the request is signed on to this one, and the amounts name no network.
+  bridgeToNetworkId?: string;
   // A tap on an approval's amount opens its choices in place (T4.1), or in the desktop modal under the amount.
   onEditApproval?: (anchor: TamaguiElement | null) => void;
   // Rows of the page's own, after the request's under a line of their own: a batch's transactions (T2.10).
@@ -279,6 +295,81 @@ function MessageFields({
   );
 }
 
+// The tallest a message stands before it scrolls in its card: about half of what the page shows, so the site, network
+// and account under it stay in view however long it is.
+const MESSAGE_MAX_HEIGHT = 280;
+// How far a fade reaches into the card from an edge the message runs on past, and the room it leaves at the card's right
+// for the scrollbar, which stays sharp.
+const MESSAGE_FADE_HEIGHT = 32;
+const MESSAGE_FADE_RIGHT = 8;
+// The fade's opacity from the edge in, eased (1 − smoothstep) so it ends without a band.
+const MESSAGE_FADE_STOPS = [
+  [0, 1],
+  [0.25, 0.84],
+  [0.5, 0.5],
+  [0.75, 0.16],
+  [1, 0],
+] as const;
+
+// An edge fades in as the message runs on past it, fully once a fade's height of it is out of sight there.
+function getMessageFadeOpacity(hiddenPast: number) {
+  return Math.min(1, Math.max(0, hiddenPast / MESSAGE_FADE_HEIGHT));
+}
+
+// The card's own color over the edge of a message that goes on past it, so it reads as going on.
+function MessageEdgeFade({
+  edge,
+  opacity,
+}: {
+  edge: 'top' | 'bottom';
+  opacity: SharedValue<number>;
+}) {
+  const theme = useTheme();
+  const stop = toGradientStop(theme.bgSubdued.val);
+  const stopOpacity = stop.stopOpacity ?? 1;
+  const style = useAnimatedStyle(() => ({ opacity: opacity.value }));
+  const isTop = edge === 'top';
+  const id = `message-fade-${edge}`;
+  return (
+    <Animated.View
+      aria-hidden
+      pointerEvents="none"
+      style={[
+        {
+          position: 'absolute',
+          left: 0,
+          right: MESSAGE_FADE_RIGHT,
+          height: MESSAGE_FADE_HEIGHT,
+          ...(isTop ? { top: 0 } : { bottom: 0 }),
+        },
+        style,
+      ]}
+    >
+      <Svg width="100%" height="100%">
+        <Defs>
+          <LinearGradient
+            id={id}
+            x1="0"
+            y1={isTop ? '0' : '1'}
+            x2="0"
+            y2={isTop ? '1' : '0'}
+          >
+            {MESSAGE_FADE_STOPS.map(([offset, alpha]) => (
+              <Stop
+                key={offset}
+                offset={offset}
+                stopColor={stop.stopColor}
+                stopOpacity={stopOpacity * alpha}
+              />
+            ))}
+          </LinearGradient>
+        </Defs>
+        <Rect width="100%" height="100%" fill={`url(#${id})`} />
+      </Svg>
+    </Animated.View>
+  );
+}
+
 // A message reads as written, on a card: text in the page's type, typed data field by field under its type and app, and
 // bytes that aren't text in mono; the footer's card says nobody could read them (T1.12).
 export function SignatureConfirmMessage({
@@ -286,6 +377,18 @@ export function SignatureConfirmMessage({
 }: {
   content: ISignatureConfirmMessageContent;
 }) {
+  const scrollRef = useRef<IScrollViewRef>(null);
+  // Where the message stands in its card: how far it is scrolled, how tall it is, and how much of it the card shows.
+  const metricsRef = useRef({ offset: 0, contentHeight: 0, viewportHeight: 0 });
+  const topFade = useSharedValue(0);
+  const bottomFade = useSharedValue(0);
+  const updateFades = useCallback(() => {
+    const { offset, contentHeight, viewportHeight } = metricsRef.current;
+    topFade.value = getMessageFadeOpacity(offset);
+    bottomFade.value = getMessageFadeOpacity(
+      contentHeight - viewportHeight - offset,
+    );
+  }, [bottomFade, topFade]);
   let body: ReactNode;
   if (content.kind === 'text') {
     body = (
@@ -318,9 +421,48 @@ export function SignatureConfirmMessage({
       </>
     );
   }
+  // A longer one scrolls in the card, under its edge, with the bar the findings card scrolls with, so it shows there is
+  // more, and fades out at an edge it goes on past. On the web a thin bar in the card's right padding (its look is the
+  // web CSS's, by this testID), the words kept where they were; Android's stays, iOS's comes up for a moment. Android
+  // scrolls a scroll view inside the page's only when let to.
   return (
-    <YStack borderRadius="$3" bg="$bgSubdued" px="$3.5" py="$3" gap="$3">
-      {body}
+    <YStack borderRadius="$3" bg="$bgSubdued" overflow="hidden">
+      <ScrollView
+        ref={scrollRef}
+        testID={SignatureConfirmTestIDs.MessageConfirmMessage}
+        maxHeight={MESSAGE_MAX_HEIGHT}
+        mr={platformEnv.isNative ? undefined : '$1'}
+        showsVerticalScrollIndicator
+        persistentScrollbar
+        nestedScrollEnabled
+        scrollEventThrottle={16}
+        onLayout={(event) => {
+          metricsRef.current.viewportHeight = event.nativeEvent.layout.height;
+          updateFades();
+        }}
+        onContentSizeChange={(_width, height) => {
+          metricsRef.current.contentHeight = height;
+          updateFades();
+          if (platformEnv.isNative) {
+            scrollRef.current?.flashScrollIndicators();
+          }
+        }}
+        onScroll={(event) => {
+          metricsRef.current.offset = event.nativeEvent.contentOffset.y;
+          updateFades();
+        }}
+      >
+        <YStack
+          pl="$3.5"
+          pr={platformEnv.isNative ? '$3.5' : '$1.5'}
+          py="$3"
+          gap="$3"
+        >
+          {body}
+        </YStack>
+      </ScrollView>
+      <MessageEdgeFade edge="top" opacity={topFade} />
+      <MessageEdgeFade edge="bottom" opacity={bottomFade} />
     </YStack>
   );
 }
@@ -405,6 +547,7 @@ function AddressValue({
   isNavigable?: boolean;
   size?: ISizableTextProps['size'];
 }) {
+  const intl = useIntl();
   const openExplorer = useCallback(() => {
     void openExplorerAddressUrl({
       networkId,
@@ -412,6 +555,19 @@ function AddressValue({
       openInExternal: true,
     });
   }, [address, networkId]);
+  const invoice = shortenLightningInvoice({ address, networkId });
+  if (invoice) {
+    // An invoice is too long to open large: its row shows its two ends, and a press copies the whole of it.
+    return (
+      <SignatureConfirmCopyValue
+        {...props}
+        text={address}
+        copyLabel={intl.formatMessage({ id: ETranslations.global_copy })}
+      >
+        <AddressText address={invoice} size={size} align={props.align} />
+      </SignatureConfirmCopyValue>
+    );
+  }
   return (
     <SignatureConfirmAddressValue
       {...props}
@@ -458,6 +614,8 @@ function SignatureConfirmPageBody(props: IProps) {
     renderMev,
     renderNetworkNote,
     renderFromNote,
+    fromSpendAddress,
+    bridgeToNetworkId,
     onEditApproval,
     renderGroup,
   } = props;
@@ -576,6 +734,13 @@ function SignatureConfirmPageBody(props: IProps) {
     [heroStep, amountCount],
   );
 
+  // A bridge's two networks are the Network row's to show. Its leading amounts name none and carry no network mark,
+  // whatever the reading of the request asks for.
+  const withoutBridgeNetwork = <T extends { showNetwork: boolean }>(
+    component: T,
+  ): T =>
+    bridgeToNetworkId ? { ...component, showNetwork: false } : component;
+
   const renderAsset = (
     asset: ISignatureConfirmPageAsset,
     key: string | number,
@@ -585,7 +750,7 @@ function SignatureConfirmPageBody(props: IProps) {
         // oxlint-disable-next-line react/jsx-pascal-case -- NFT is an acronym
         <Assets.NFT
           key={key}
-          component={asset}
+          component={withoutBridgeNetwork(asset)}
           networkId={networkId}
           hideLabel
           isHero
@@ -608,7 +773,7 @@ function SignatureConfirmPageBody(props: IProps) {
     return (
       <Assets.Token
         key={key}
-        component={asset}
+        component={withoutBridgeNetwork(asset)}
         networkId={networkId}
         hideLabel
         isHero
@@ -655,7 +820,7 @@ function SignatureConfirmPageBody(props: IProps) {
         return (
           <Assets.TokenApproval
             key={index}
-            component={line.approval}
+            component={withoutBridgeNetwork(line.approval)}
             accountId={accountId}
             networkId={networkId}
             approveInfo={approveInfo}
@@ -833,7 +998,11 @@ function SignatureConfirmPageBody(props: IProps) {
                   align="left"
                   noteGap="$2"
                   note={
-                    <SignatureConfirmTags tags={line.tags} align="flex-start" />
+                    <SignatureConfirmTags
+                      tags={line.tags}
+                      align="flex-start"
+                      local={{ accountId, networkId, address: line.address }}
+                    />
                   }
                 />
               </YStack>
@@ -858,7 +1027,11 @@ function SignatureConfirmPageBody(props: IProps) {
                 align="left"
                 noteGap="$2"
                 note={
-                  <SignatureConfirmTags tags={line.tags} align="flex-start" />
+                  <SignatureConfirmTags
+                    tags={line.tags}
+                    align="flex-start"
+                    local={{ accountId, networkId, address: line.address }}
+                  />
                 }
               />
             </YStack>
@@ -909,7 +1082,14 @@ function SignatureConfirmPageBody(props: IProps) {
             <Row
               label={intl.formatMessage({ id: ETranslations.global_network })}
             >
-              <NetworkValue networkId={row.networkId} />
+              {bridgeToNetworkId ? (
+                <NetworkRouteValue
+                  fromNetworkId={row.networkId}
+                  toNetworkId={bridgeToNetworkId}
+                />
+              ) : (
+                <NetworkValue networkId={row.networkId} />
+              )}
             </Row>
             {renderNetworkNote?.()}
           </YStack>
@@ -922,6 +1102,7 @@ function SignatureConfirmPageBody(props: IProps) {
                 accountId={accountId}
                 networkId={networkId}
                 label={intl.formatMessage({ id: ETranslations.global_from })}
+                spendAddress={fromSpendAddress}
                 onOpenExplorer={openOwnAddressExplorer}
               />
             </Row>
@@ -944,15 +1125,27 @@ function SignatureConfirmPageBody(props: IProps) {
       case 'address': {
         const isFlagged = row.tags.some(({ tone }) => tone === 'risk');
         const label = addressLabel(row);
+        // Where a bridge is received is on another network: its explorer and the names it is known by are that
+        // network's, as today's page reads them.
+        const rowNetworkId = row.networkId || networkId;
         return (
           <YStack key={index} ref={isFlagged ? flaggedRowRef : undefined}>
             <Row label={label} alignTop isValueWhole>
               <AddressValue
                 label={label}
                 address={row.address}
-                networkId={networkId}
+                networkId={rowNetworkId}
                 isNavigable={row.isNavigable}
-                note={<SignatureConfirmTags tags={row.tags} />}
+                note={
+                  <SignatureConfirmTags
+                    tags={row.tags}
+                    local={{
+                      accountId,
+                      networkId: rowNetworkId,
+                      address: row.address,
+                    }}
+                  />
+                }
               />
             </Row>
           </YStack>
@@ -1140,10 +1333,11 @@ function SignatureConfirmPageBody(props: IProps) {
       </HeroAmountFitContext.Provider>
     );
   } else if (model.hero.some((line) => line.kind === 'unreadable')) {
-    // Nothing the request moves could be read: the page says so where the result goes (result card 4).
+    // Nothing the request moves could be read: the page says so where the result goes (result card 4), quietly, as a
+    // batch's section does, so it never reads above the page's title.
     hero = (
       <YStack pb={heroPb}>
-        <SizableText size="$heading2xl">
+        <SizableText size="$bodyLg" color="$textSubdued">
           {intl.formatMessage({
             id: ETranslations.tx_confirm_no_asset_changes__title,
           })}
@@ -1230,7 +1424,13 @@ function SignatureConfirmPageBody(props: IProps) {
       networkId={networkId}
       isNavigable={recipient.isNavigable}
       align="left"
-      note={<SignatureConfirmTags tags={recipient.tags} align="flex-start" />}
+      note={
+        <SignatureConfirmTags
+          tags={recipient.tags}
+          align="flex-start"
+          local={{ accountId, networkId, address: recipient.address }}
+        />
+      }
     />
   );
   let recipientsBlock: ReactNode = null;

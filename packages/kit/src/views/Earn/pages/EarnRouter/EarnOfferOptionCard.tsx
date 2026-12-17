@@ -14,6 +14,7 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import { Token } from '@onekeyhq/kit/src/components/Token';
+import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
@@ -130,6 +131,7 @@ export function EarnOfferOptionCard({
   marksTapTarget?: boolean;
   testID?: string;
 }) {
+  const isLight = useThemeVariant() === 'light';
   const handlePress = useCallback(() => onSelect?.(offer), [offer, onSelect]);
   const handleOpen = useCallback(() => onOpen?.(offer), [offer, onOpen]);
   const handleHoverIn = useCallback(
@@ -223,6 +225,8 @@ export function EarnOfferOptionCard({
       </EarnOfferMarksTarget>
     );
   }
+  let selectedBg: '$bg' | '$bgActive' | '$bgSubdued' = '$bgSubdued';
+  if (isSelected) selectedBg = isLight ? '$bg' : '$bgActive';
   let role: 'radio' | 'button' | undefined;
   if (isChoice) role = 'radio';
   else if (isOpener) role = 'button';
@@ -235,7 +239,10 @@ export function EarnOfferOptionCard({
       px="$4"
       // The border's own width comes off the padding: every card one height
       py={CARD_PY - 1}
-      bg={isSelected ? '$bgActive' : '$bgSubdued'}
+      // The picked card is the lit one. A darker gray read as switched off in
+      // the light theme (QA 12-10), so there it is white inside its line; the
+      // dark theme lifts it a step, as its layers do
+      bg={selectedBg}
       borderWidth={1}
       borderColor={isSelected ? '$borderActive' : '$transparent'}
       borderRadius="$3"
@@ -295,6 +302,11 @@ export function EarnOfferOptionCard({
             </SizableText>
             {tagsView}
           </XStack>
+          {offer.catalogOffer?.disable && offer.catalogOffer.disableReason ? (
+            <SizableText size="$bodySm" color="$textSubdued">
+              {offer.catalogOffer.disableReason}
+            </SizableText>
+          ) : null}
           {caption ? (
             <SizableText
               size="$bodyMd"

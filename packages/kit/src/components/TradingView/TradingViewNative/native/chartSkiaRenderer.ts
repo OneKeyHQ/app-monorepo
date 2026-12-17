@@ -22,8 +22,12 @@ import {
 } from '@shopify/react-native-skia';
 
 import {
+  TRADING_VIEW_NATIVE_DATA_PANEL_FONT_SIZE,
   TRADING_VIEW_NATIVE_LEGEND_BADGE_FONT_SIZE,
+  TRADING_VIEW_NATIVE_LIQUIDATION_MAP_LABEL_FONT_SIZE,
   TRADING_VIEW_NATIVE_ORDER_LINE_LABEL_FONT_SIZE,
+  TRADING_VIEW_NATIVE_WATERMARK_SVG_HEIGHT as WATERMARK_HEIGHT,
+  TRADING_VIEW_NATIVE_WATERMARK_SVG_WIDTH as WATERMARK_WIDTH,
 } from '../chartConstants';
 import {
   type IBuildTradingViewNativeChartSceneOptions,
@@ -58,6 +62,7 @@ export type ITradingViewNativeSkiaCommand =
 export interface ITradingViewNativeSkiaResources {
   customPaintSignatures: Record<string, string>;
   customPaints: Record<string, SkPaint>;
+  dataPanelSubscriptFont: SkFont | null;
   fonts: Record<ITradingViewNativeChartSceneFont, SkFont>;
   legendSubscriptFont: SkFont | null;
   tabularFigures: boolean;
@@ -92,7 +97,7 @@ export function getTradingViewNativeSkiaLegendText({
           (mark) => `${mark.label}${mark.text}…`,
         );
       }
-      if (component.props.label) {
+      if (component.type === 'referenceLine' && component.props.label) {
         return [
           component.props.title,
           component.props.label.quantity?.text ?? '',
@@ -382,6 +387,9 @@ export function createTradingViewNativeSkiaResources({
   const legendSubscriptFont = priceAxisTypeface
     ? Skia.Font(priceAxisTypeface, legendFont.getSize())
     : null;
+  const dataPanelSubscriptFont = priceAxisTypeface
+    ? Skia.Font(priceAxisTypeface, TRADING_VIEW_NATIVE_DATA_PANEL_FONT_SIZE)
+    : null;
   for (const paintName of Object.keys(
     paintStyles,
   ) as ITradingViewNativeChartScenePaint[]) {
@@ -392,12 +400,22 @@ export function createTradingViewNativeSkiaResources({
   return {
     customPaintSignatures: {},
     customPaints: {},
+    dataPanelSubscriptFont,
     fonts: {
       axis: axisFont,
+      // The legend's face, which has every glyph of the panel's labels.
+      dataPanel: Skia.Font(
+        legendFont.getTypeface() ?? undefined,
+        TRADING_VIEW_NATIVE_DATA_PANEL_FONT_SIZE,
+      ),
       legend: legendFont,
       legendBadge: Skia.Font(
         legendFont.getTypeface() ?? undefined,
         TRADING_VIEW_NATIVE_LEGEND_BADGE_FONT_SIZE,
+      ),
+      liquidationMapLabel: Skia.Font(
+        legendFont.getTypeface() ?? undefined,
+        TRADING_VIEW_NATIVE_LIQUIDATION_MAP_LABEL_FONT_SIZE,
       ),
       priceAxis: priceAxisFont,
       referenceLineLabel: Skia.Font(
@@ -676,13 +694,17 @@ function drawTradingViewNativeSkiaCommands({
       case 'watermark':
         if (resources.watermarkSvg) {
           canvas.save();
-          canvas.translate(command.rect.x, command.rect.y);
+          // Skia keeps LogoIllus.svg at its absolute size regardless of the container.
+          canvas.translate(
+            command.rect.x + (command.rect.width - WATERMARK_WIDTH) / 2,
+            command.rect.y + (command.rect.height - WATERMARK_HEIGHT) / 2,
+          );
           resources.watermarkPaint.setAlphaf(command.opacity);
           canvas.saveLayer(resources.watermarkPaint);
           canvas.drawSvg(
             resources.watermarkSvg,
-            command.rect.width,
-            command.rect.height,
+            WATERMARK_WIDTH,
+            WATERMARK_HEIGHT,
           );
           canvas.restore();
           canvas.restore();

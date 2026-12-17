@@ -65,6 +65,11 @@ describe('EIP-7702 revocation', () => {
     encodedTx,
     revokeDelegation: { delegateAddress, title },
   };
+  const rates = {
+    baseFeePerGas: '20',
+    maxPriorityFeePerGas: '2',
+    maxFeePerGas: '40',
+  };
 
   it('persists the review label and revocation type in local history', async () => {
     const vault = buildVault();
@@ -81,53 +86,78 @@ describe('EIP-7702 revocation', () => {
     });
   });
 
-  it('rejects a transfer-only fee quote and accepts a self-paid authorization quote', async () => {
-    const vault = buildVault();
-    const estimateFeeByApi = jest.fn();
-    Object.assign(vault, {
-      backgroundApi: { serviceNetwork: { isCustomNetwork: async () => false } },
-      estimateFeeByApi,
-    });
-    const params = {
-      networkId: vault.networkId,
-      accountId: 'test',
-      accountAddress: baseEncodedTx.from,
-      encodedTx,
-      gasAccountEnabled: true,
-    };
-    const quote = (gasLimit: string) => ({
-      data: { data: { gasEIP1559: [{ gasLimit }] } },
-    });
-    estimateFeeByApi
-      .mockResolvedValueOnce(quote('25464'))
-      .mockResolvedValueOnce({
+  it.each([
+    ['8453', '46000', '36800', '45999', '36800'],
+    ['42161', '46273', '37027', '45999', '36800'],
+    ['11155111', '19816', '19816', '19815', '15853'],
+  ])(
+    'checks the gas floors and keeps the self-paid quote on chain %s',
+    async (chainId, gasLimit, gasLimitForDisplay, belowMinimum, displayMin) => {
+      const vault = buildVault();
+      vault.networkId = `evm--${chainId}`;
+      const estimateFeeByApi = jest.fn();
+      Object.assign(vault, {
+        backgroundApi: {
+          serviceNetwork: { isCustomNetwork: async () => false },
+        },
+        estimateFeeByApi,
+      });
+      const params = {
+        networkId: vault.networkId,
+        accountId: 'test',
+        accountAddress: baseEncodedTx.from,
+        encodedTx: {
+          ...encodedTx,
+          chainId,
+          authorizationList: [{ ...encodedTx.authorizationList![0], chainId }],
+        },
+        gasAccountEnabled: true,
+      };
+      const fee = { ...rates, gasLimit, gasLimitForDisplay };
+      const lowestPreview = { ...fee, gasLimitForDisplay: displayMin };
+      // Each rejected tier breaks exactly one floor so neither check can mask
+      // a regression in the other.
+      for (const invalidFee of [
+        { ...fee, gasLimit: belowMinimum, gasLimitForDisplay: belowMinimum },
+        { ...fee, gasLimitForDisplay: String(Number(displayMin) - 1) },
+      ]) {
+        estimateFeeByApi.mockResolvedValueOnce({
+          data: { data: { gasEIP1559: [fee, invalidFee] } },
+        });
+        await expect(vault.estimateFee(params)).rejects.toThrow('Fee estimate');
+      }
+      estimateFeeByApi.mockResolvedValueOnce({
+        data: { data: { gasEIP1559: [lowestPreview] } },
+      });
+      await expect(vault.estimateFee(params)).resolves.toMatchObject({
+        data: { data: { gasEIP1559: [lowestPreview] } },
+      });
+      estimateFeeByApi.mockResolvedValueOnce({
         data: {
           data: {
-            ...quote('46000').data.data,
-            payer: 'megafuel',
-            megafuelEligible: { sponsorable: true, sponsorName: 'Sponsor' },
+            gasEIP1559: [fee],
+            payer: 'gasAccount',
             gasAccountEligible: true,
             gasAccountQuote: { quoteId: 'unused' },
           },
         },
       });
-    await expect(vault.estimateFee(params)).rejects.toThrow('Fee estimate');
-    await expect(vault.estimateFee(params)).resolves.toMatchObject({
-      data: {
+      await expect(vault.estimateFee(params)).resolves.toMatchObject({
         data: {
-          ...quote('46000').data.data,
-          payer: 'user',
-          megafuelEligible: undefined,
-          gasAccountEligible: false,
-          gasAccountQuote: undefined,
+          data: {
+            gasEIP1559: [fee],
+            payer: 'user',
+            gasAccountEligible: false,
+            gasAccountQuote: undefined,
+          },
         },
-      },
-    });
-    expect(estimateFeeByApi).toHaveBeenCalledWith({
-      ...params,
-      gasAccountEnabled: false,
-    });
-  });
+      });
+      expect(estimateFeeByApi).toHaveBeenCalledWith({
+        ...params,
+        gasAccountEnabled: false,
+      });
+    },
+  );
 
   it('uses refunded gas for the mainnet self-revoke preview and the full limit for the balance check and signature', async () => {
     const vault = buildVault();
@@ -137,13 +167,14 @@ describe('EIP-7702 revocation', () => {
       chainId: '1',
       authorizationList: [{ ...encodedTx.authorizationList![0], chainId: '1' }],
     };
-    const rates = {
-      baseFeePerGas: '20',
-      maxPriorityFeePerGas: '2',
-      maxFeePerGas: '40',
+    const feeQuote = {
+      ...rates,
+      gasLimit: '46000',
+      gasLimitForDisplay: '36800',
     };
+    const fees = [feeQuote, { ...feeQuote, maxFeePerGas: '45' }];
     const estimateFeeByApi = jest.fn().mockResolvedValue({
-      data: { data: { gasEIP1559: [rates, { ...rates, maxFeePerGas: '45' }] } },
+      data: { data: { gasEIP1559: fees } },
     });
     Object.assign(vault, {
       backgroundApi: { serviceNetwork: { isCustomNetwork: async () => false } },
@@ -153,24 +184,18 @@ describe('EIP-7702 revocation', () => {
       networkId: vault.networkId,
       accountId: 'test',
       accountAddress: mainnetTx.from,
-      encodedTx: mainnetTx,
+      ...(await vault.buildEstimateFeeParams({ encodedTx: mainnetTx })),
     };
     const {
       data: { data: quote },
     } = await vault.estimateFee(params);
     expect(estimateFeeByApi).toHaveBeenCalledWith({
       ...params,
-      encodedTx: undefined,
+      encodedTx: { ...mainnetTx, type: '0x4' },
       gasAccountEnabled: false,
     });
     expect(quote.payer).toBe('user');
-    expect(quote.gasEIP1559).toEqual(
-      [rates, { ...rates, maxFeePerGas: '45' }].map((rate) => ({
-        ...rate,
-        gasLimit: '46000',
-        gasLimitForDisplay: '36800',
-      })),
-    );
+    expect(quote.gasEIP1559).toEqual(fees);
     const feeInfo = {
       common: {
         nativeSymbol: 'ETH',
@@ -189,15 +214,35 @@ describe('EIP-7702 revocation', () => {
       gasLimit: '0xb3b0',
     });
 
-    estimateFeeByApi.mockResolvedValueOnce({
-      data: { data: { gasEIP1559: [{}] } },
-    });
-    await expect(vault.estimateFee(params)).rejects.toThrow(
-      'Invalid EIP-1559 fee rates',
-    );
+    for (const invalidFee of [
+      { gasLimit: '46000' },
+      { ...feeQuote, maxFeePerGas: '1' },
+    ]) {
+      estimateFeeByApi.mockResolvedValueOnce({
+        data: { data: { gasEIP1559: [feeQuote, invalidFee] } },
+      });
+      await expect(vault.estimateFee(params)).rejects.toThrow(
+        'Invalid EIP-1559 fee rates',
+      );
+    }
 
-    // A non-empty call can execute code; a price-only quote is insufficient.
+    for (const gasEIP1559 of [
+      [],
+      [rates],
+      [{ ...feeQuote, gasLimit: '28798', gasLimitForDisplay: '28798' }],
+      [{ ...feeQuote, gasLimitForDisplay: '28798' }],
+      [{ ...feeQuote, gasLimitForDisplay: '46001' }],
+    ]) {
+      estimateFeeByApi.mockResolvedValueOnce({
+        data: { data: { gasEIP1559 } },
+      });
+      await expect(vault.estimateFee(params)).rejects.toThrow('Fee estimate');
+    }
+
     const call = { ...mainnetTx, data: '0x01' };
+    estimateFeeByApi.mockResolvedValueOnce({
+      data: { data: { gasEIP1559: [rates] } },
+    });
     await expect(
       vault.estimateFee({ ...params, encodedTx: call }),
     ).rejects.toThrow('Fee estimate');
@@ -346,6 +391,108 @@ describe('EvmVault Swap approval confirmation', () => {
       ).toEqual(ethers.BigNumber.from(200));
     },
   );
+});
+
+describe('EvmVault.getTokenApproveBalanceOnChain', () => {
+  const owner = '0x1111111111111111111111111111111111111111';
+  const spender = '0x3333333333333333333333333333333333333333';
+  const token = {
+    address: baseEncodedTx.to,
+    name: 'Test token',
+    symbol: 'TEST',
+    networkId: presetNetworksMap.base.id,
+    decimals: 2,
+    isNative: false,
+  };
+  const setup = (chainResult: string) => {
+    const vault = buildVault();
+    jest.spyOn(vault, 'getNetwork').mockResolvedValue(presetNetworksMap.base);
+    jest.spyOn(vault, 'getAccountAddress').mockResolvedValue(owner);
+    const sendProxyRequest = jest.fn().mockResolvedValue([chainResult]);
+    const isCustomNetwork = jest.fn().mockResolvedValue(false);
+    Object.defineProperty(vault, 'backgroundApi', {
+      value: {
+        serviceToken: { getToken: jest.fn().mockResolvedValue(token) },
+        serviceAccountProfile: { sendProxyRequest },
+        serviceNetwork: { isCustomNetwork },
+      },
+    });
+    const approval = () =>
+      vault.buildEncodedTx({
+        approveInfo: { owner, spender, amount: '2', tokenInfo: token },
+      });
+    return { vault, sendProxyRequest, isCustomNetwork, approval };
+  };
+
+  it('reads the token contract’s balanceOf for the signer, in the allowance’s units', async () => {
+    // 500 raw at 2 decimals
+    const { vault, sendProxyRequest, approval } = setup('0x01f4');
+    const encodedTx = await approval();
+    await expect(
+      vault.getTokenApproveBalanceOnChain({ encodedTx }),
+    ).resolves.toBe('5');
+    expect(sendProxyRequest.mock.calls).toEqual([
+      [
+        {
+          isJsonRpc: true,
+          networkId: vault.networkId,
+          body: [
+            {
+              route: 'rpc',
+              params: {
+                method: 'eth_call',
+                params: [
+                  {
+                    to: token.address,
+                    data: `0x70a08231${owner.slice(2).padStart(64, '0')}`,
+                  },
+                  'latest',
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    ]);
+  });
+
+  it('reads nothing on a network the user added, whose own RPC is the only source', async () => {
+    const { vault, sendProxyRequest, isCustomNetwork, approval } =
+      setup('0x01f4');
+    isCustomNetwork.mockResolvedValue(true);
+    const getRpcClient = jest.spyOn(vault, 'getRpcClient');
+    const encodedTx = await approval();
+    await expect(
+      vault.getTokenApproveBalanceOnChain({ encodedTx }),
+    ).resolves.toBeUndefined();
+    expect(getRpcClient).not.toHaveBeenCalled();
+    expect(sendProxyRequest).not.toHaveBeenCalled();
+  });
+
+  it('reads nothing for a request another account signs', async () => {
+    const { vault, sendProxyRequest, approval } = setup('0x01f4');
+    const encodedTx = { ...(await approval()), from: spender };
+    await expect(
+      vault.getTokenApproveBalanceOnChain({ encodedTx }),
+    ).resolves.toBeUndefined();
+    expect(sendProxyRequest).not.toHaveBeenCalled();
+  });
+
+  it('reads nothing for a transaction that isn’t an approval', async () => {
+    const { vault, sendProxyRequest } = setup('0x01f4');
+    await expect(
+      vault.getTokenApproveBalanceOnChain({ encodedTx: { ...baseEncodedTx } }),
+    ).resolves.toBeUndefined();
+    expect(sendProxyRequest).not.toHaveBeenCalled();
+  });
+
+  it('gives nothing back when the chain returns no balance', async () => {
+    const { vault, approval } = setup('0x');
+    const encodedTx = await approval();
+    await expect(
+      vault.getTokenApproveBalanceOnChain({ encodedTx }),
+    ).resolves.toBeUndefined();
+  });
 });
 
 describe('EvmVault.buildUnsignedTx nonce chaining', () => {

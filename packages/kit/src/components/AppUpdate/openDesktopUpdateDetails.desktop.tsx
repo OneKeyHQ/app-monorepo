@@ -138,6 +138,7 @@ export async function openDesktopUpdateDetails(
       log('locked');
       return false;
     }
+    if (options.canPresent && !(await options.canPresent())) return false;
     if (blocked()) return false;
     if (offerToHost()) {
       log(options.onlyIfHostUnavailable ? 'host-available' : 'host-opened');
@@ -155,6 +156,7 @@ export async function openDesktopUpdateDetails(
         log('locked');
         return false;
       }
+      if (options.canPresent && !(await options.canPresent())) return false;
       if (blocked()) return false;
       if (offerToHost()) {
         log(options.onlyIfHostUnavailable ? 'host-available' : 'host-opened');

@@ -15,6 +15,7 @@ import {
 import type {
   IBook,
   IRecentTrade,
+  IWsAllDexsAssetCtxs,
 } from '@onekeyhq/shared/types/hyperliquid/sdk';
 import { ESubscriptionType } from '@onekeyhq/shared/types/hyperliquid/types';
 
@@ -26,6 +27,7 @@ import {
 import { globalJotaiStorageReadyHandler } from '../../states/jotai/jotaiStorage';
 
 import ServiceHyperliquidSubscription from './ServiceHyperliquidSubscription';
+import { calculateRequiredSubscriptionsMap } from './utils/SubscriptionConfig';
 
 import type { ISubscriptionSpec } from './utils/SubscriptionConfig';
 import type { IBackgroundApi } from '../../apis/IBackgroundApi';
@@ -443,6 +445,7 @@ it('renews foreground position, balance and order snapshots while public quotes 
       Awaited<ReturnType<typeof service.buildRequiredSubscriptionsMap>>
     >['params'];
     _executeSubscriptionChanges: () => Promise<void>;
+    _forceReconnectTransport: () => Promise<void>;
     _handleSubscriptionData: (
       type: ESubscriptionType,
       event: CustomEvent,
@@ -490,7 +493,8 @@ it('renews foreground position, balance and order snapshots while public quotes 
   jest.spyOn(internals, '_startPostOpenDataCheck').mockImplementation(() => {});
   jest.spyOn(internals, '_startPingLoop').mockImplementation(() => {});
   jest.spyOn(perpsNetworkStatusAtom, 'set').mockResolvedValue(undefined);
-  jest.spyOn(service, 'buildRequiredSubscriptionsMap').mockResolvedValue({
+  const required = jest.spyOn(service, 'buildRequiredSubscriptionsMap');
+  required.mockResolvedValue({
     params: { ...internals._currentState, currentUser: user },
     requiredSubSpecsMap: specs,
   });
@@ -557,6 +561,49 @@ it('renews foreground position, balance and order snapshots while public quotes 
     await publishAccount();
     expect(lastFrame()).toMatchObject({ positionSession: restarted });
     expect(client.unsubscribe).toHaveBeenCalledTimes(3);
+    await service.acknowledgePositionSnapshot(
+      (lastFrame() as { positionConfirmation: string }).positionConfirmation,
+    );
+
+    // A slow spot ACK must not hold up the first new position snapshot.
+    await publishQuotes();
+    await service.disableSubscriptionsHandler();
+    const foreground = { ...restarted, revision: 2 };
+    await service.requestPositionSnapshot(foreground);
+    client.unsubscribe.mockClear();
+    client.subscribe.mockClear();
+    const spotAck = Promise.withResolvers<void>();
+    client.unsubscribe.mockImplementation(async (type) => {
+      if (type === spot) await spotAck.promise;
+    });
+    const resuming = [
+      service.resumeSubscriptions(),
+      service.resumeSubscriptions(),
+    ];
+    await jest.advanceTimersByTimeAsync(0);
+    expect(client.unsubscribe).toHaveBeenCalledWith(spot, { user });
+    expect(client.unsubscribe).toHaveBeenCalledWith(account, { user });
+    expect(client.subscribe).toHaveBeenCalledWith(account, { user });
+    expect(client.subscribe).not.toHaveBeenCalledWith(spot, { user });
+    await publishAccount();
+    expect(lastFrame()).toMatchObject({ positionSession: foreground });
+    await service.acknowledgePositionSnapshot(
+      (lastFrame() as { positionConfirmation: string }).positionConfirmation,
+    );
+
+    // A later foreground session can arrive while that first resume is in flight.
+    await service.disableSubscriptionsHandler();
+    const latest = { ...foreground, revision: 3 };
+    await service.requestPositionSnapshot(latest);
+    resuming.push(service.resumeSubscriptions());
+    await jest.advanceTimersByTimeAsync(0);
+    spotAck.resolve();
+    await Promise.all(resuming);
+    await publishAccount();
+    expect(lastFrame()).toMatchObject({ positionSession: latest });
+    expect(
+      client.subscribe.mock.calls.filter(([type]) => type === account),
+    ).toHaveLength(2);
     await service.acknowledgePositionSnapshot(
       (lastFrame() as { positionConfirmation: string }).positionConfirmation,
     );
@@ -644,6 +691,42 @@ it('renews foreground position, balance and order snapshots while public quotes 
     expect(lastFrame()).toMatchObject({ subType: orders, data: closedOrders });
     await publish(spot, balance);
     expect(lastFrame()).toMatchObject({ subType: spot, data: balance });
+
+    const reconnect = jest
+      .spyOn(internals, '_forceReconnectTransport')
+      .mockResolvedValue(undefined);
+    client.unsubscribe.mockImplementation(async (type) => {
+      if (type === orders) throw new OneKeyLocalError('Missing order ACK');
+    });
+    await service.disableSubscriptionsHandler();
+    await service.resumeSubscriptions();
+    expect(reconnect).toHaveBeenCalledTimes(1);
+
+    // A switch while paused removes both old order keys instead of renewing them.
+    reconnect.mockClear();
+    client.unsubscribe.mockClear();
+    await service.disableSubscriptionsHandler();
+    const nextUser = '0xbbbb';
+    required.mockResolvedValue({
+      params: { ...internals._currentState, currentUser: nextUser },
+      requiredSubSpecsMap: {
+        [market]: specs[market],
+        nextOrders: {
+          ...specs.mainOrders,
+          key: 'nextOrders',
+          params: { user: nextUser, dex: '' },
+        },
+      },
+    });
+    await Promise.all([
+      service.resumeSubscriptions(),
+      service.resumeSubscriptions(),
+    ]);
+    expect(client.unsubscribe).toHaveBeenCalledWith(orders, {
+      user,
+      dex: 'xyz',
+    });
+    expect(reconnect).toHaveBeenCalledTimes(1);
   } finally {
     platformEnv.isNative = native;
     jest.clearAllTimers();
@@ -694,6 +777,7 @@ describe('ServiceHyperliquidSubscription ping measurement', () => {
 
 describe('ServiceHyperliquidSubscription resume stream liveness', () => {
   type IResumeInternals = {
+    _client: unknown;
     _lastMessageAt: number | null;
     _lastFrameAt: number | null;
     _socketOpenedAt: number | null;
@@ -781,6 +865,29 @@ describe('ServiceHyperliquidSubscription resume stream liveness', () => {
       expect(internals._client).toBe(currentClient);
     },
   );
+
+  it('joins a pending reconnect when connect and update see a closing socket', async () => {
+    const { service, internals, force } = setupOpenSocketService();
+    const client = { transport: { socket: { readyState: WebSocket.CLOSING } } };
+    internals._client = client;
+    jest.spyOn(internals, 'getWebSocketClient').mockResolvedValue(client);
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    force.mockImplementationOnce(async () => {
+      started.resolve();
+      await release.promise;
+    });
+
+    const resume = service.resumeSubscriptions();
+    await started.promise;
+    const current = [resume, service.connect(), service.updateSubscriptions()];
+    release.resolve();
+    await Promise.all(current);
+    expect(force).toHaveBeenCalledTimes(1);
+
+    await service.connect();
+    expect(force).toHaveBeenCalledTimes(2);
+  });
 
   it('forces a reconnect when the open socket stream went stale', async () => {
     const { service, internals, force, reconcile } = setupOpenSocketService();
@@ -871,6 +978,148 @@ describe('ServiceHyperliquidSubscription resume stream liveness', () => {
   });
 });
 
+describe('ServiceHyperliquidSubscription native coin switches', () => {
+  const native = platformEnv.isNative;
+  const plan = (coin: string, orderBookTransport: 'l2' | 'l2Book' = 'l2') => {
+    const params = {
+      currentSymbol: coin,
+      currentUser: null,
+      isConnected: true,
+      orderBookTransport,
+      l2BookOptions: { coin, nSigFigs: null, mantissa: null },
+    };
+    return {
+      params,
+      requiredSubSpecsMap: calculateRequiredSubscriptionsMap(params),
+    };
+  };
+
+  beforeEach(() => {
+    platformEnv.isNative = true;
+    jest.spyOn(appEventBus, 'emit').mockReturnValue(true);
+  });
+
+  afterEach(() => {
+    platformEnv.isNative = native;
+    jest.restoreAllMocks();
+  });
+
+  it.each([
+    ['different coin', 'ETH', false],
+    ['fallback book', 'ETH', false],
+    ['pending target', 'ETH', false],
+    ['stale market', 'ETH', true],
+    ['stale mids', 'ETH', true],
+    ['other target', 'SOL', true],
+    ['resume', undefined, true],
+    ['previous socket', 'ETH', true],
+  ] as const)(
+    '%s (target %s) requires a full rebuild: %s',
+    async (scenario, switchingToCoin, rebuild) => {
+      const service = createService();
+      const client = { transport: { socket: { readyState: WebSocket.OPEN } } };
+      const internals = service as unknown as {
+        _client: typeof client;
+        _socketOpenedAt: number;
+        _lastMessageAt: number;
+        _activeSubscriptions: Map<string, unknown>;
+        _reconcileInFlight: boolean;
+        _watchSubscriptionAtoms: () => void;
+        _enqueueSubscriptionReconcile: () => Promise<void>;
+        _cleanupAllSubscriptions: () => Promise<void>;
+        getWebSocketClient: () => Promise<unknown>;
+      };
+      const target = plan('ETH');
+      const now = Date.now();
+      internals._client = client;
+      internals._socketOpenedAt = now - 100;
+      internals._lastMessageAt =
+        scenario === 'previous socket' ? now - 200 : now;
+      const previous = plan(
+        'BTC',
+        scenario === 'fallback book' ? 'l2Book' : 'l2',
+      );
+      Object.values(previous.requiredSubSpecsMap).forEach((spec) => {
+        if (scenario === 'pending target' && spec.type === ESubscriptionType.L2)
+          return;
+        const stale =
+          (scenario === 'stale market' &&
+            spec.type === ESubscriptionType.ALL_DEXS_ASSET_CTXS) ||
+          (scenario === 'stale mids' &&
+            spec.type === ESubscriptionType.ALL_MIDS);
+        internals._activeSubscriptions.set(spec.key, {
+          ...spec,
+          spec,
+          createdAt: now - 60_000,
+          lastActivity: stale ? now - 45_000 : now,
+        });
+      });
+      if (scenario === 'pending target') {
+        internals._reconcileInFlight = true;
+        service.pendingSubSpecsMap = target.requiredSubSpecsMap;
+      }
+      jest.spyOn(internals, 'getWebSocketClient').mockResolvedValue(client);
+      jest
+        .spyOn(service, 'buildRequiredSubscriptionsMap')
+        .mockResolvedValue(target);
+      jest
+        .spyOn(internals, '_watchSubscriptionAtoms')
+        .mockImplementation(() => {});
+      const reconcile = jest
+        .spyOn(internals, '_enqueueSubscriptionReconcile')
+        .mockResolvedValue(undefined);
+      const cleanup = jest
+        .spyOn(internals, '_cleanupAllSubscriptions')
+        .mockResolvedValue(undefined);
+      await service.recoverSubscriptionsAfterLivenessProof({
+        disabledCount: 0,
+        switchingToCoin,
+      });
+      expect(reconcile).toHaveBeenCalledTimes(1);
+      expect(cleanup).toHaveBeenCalledTimes(rebuild ? 1 : 0);
+    },
+  );
+
+  it.each([
+    ESubscriptionType.BBO,
+    ESubscriptionType.ACTIVE_ASSET_CTX,
+    ESubscriptionType.ACTIVE_ASSET_DATA,
+  ])(
+    'confirms a timed-out %s unsubscribe before switching back',
+    async (type) => {
+      const service = createService();
+      const client = {
+        subscribe: jest.fn().mockResolvedValue(undefined),
+        unsubscribe: jest
+          .fn()
+          .mockRejectedValueOnce(new Error('timeout'))
+          .mockRejectedValueOnce(new Error('Already unsubscribed')),
+      };
+      const internals = service as unknown as {
+        _client: typeof client;
+        _executeSubscriptionChanges: () => Promise<void>;
+        getWebSocketClient: () => Promise<unknown>;
+      };
+      internals._client = client;
+      jest.spyOn(internals, 'getWebSocketClient').mockResolvedValue(client);
+      const spec = Object.values(plan('BTC').requiredSubSpecsMap).find(
+        (item) => item.type === type,
+      )!;
+      const btc = { [spec.key]: spec };
+      service.pendingSubSpecsMap = btc;
+      await internals._executeSubscriptionChanges();
+      service.pendingSubSpecsMap = {};
+      await internals._executeSubscriptionChanges();
+      expect(client.unsubscribe).toHaveBeenCalledTimes(1);
+      service.pendingSubSpecsMap = btc;
+      await internals._executeSubscriptionChanges();
+      expect(client.unsubscribe).toHaveBeenCalledTimes(2);
+      expect(client.subscribe).toHaveBeenCalledTimes(2);
+      expect(client.subscribe).toHaveBeenLastCalledWith(type, spec.params);
+    },
+  );
+});
+
 describe('ServiceHyperliquidSubscription liveness recovery', () => {
   const livenessInternals =
     ServiceHyperliquidSubscription.prototype as unknown as {
@@ -891,6 +1140,52 @@ describe('ServiceHyperliquidSubscription liveness recovery', () => {
       .mockResolvedValue(undefined);
   });
   afterEach(() => jest.restoreAllMocks());
+
+  it.each(['preflight', 'reconcile'])(
+    'only applies the latest account when a pause interrupts resume during %s',
+    async (stage) => {
+      globalJotaiStorageReadyHandler.resolveReady(true);
+      const service = createService();
+      const internals = service as unknown as {
+        _watchSubscriptionAtoms: () => void;
+        _executeSubscriptionChanges: () => Promise<void>;
+        _currentState: { currentUser: string | null };
+      };
+      const started = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const plan = (currentUser: `0x${string}`) => ({
+        params: { currentUser, currentSymbol: 'BTC', isConnected: true },
+        requiredSubSpecsMap: {},
+      });
+      const build = jest.spyOn(service, 'buildRequiredSubscriptionsMap');
+      if (stage === 'reconcile') build.mockResolvedValueOnce(plan('0xaaaa'));
+      build
+        .mockImplementationOnce(async () => {
+          started.resolve();
+          await release.promise;
+          return plan('0xaaaa');
+        })
+        .mockResolvedValue(plan('0xbbbb'));
+      jest
+        .spyOn(internals, '_watchSubscriptionAtoms')
+        .mockImplementation(() => {});
+      const applied: (string | null)[] = [];
+      jest
+        .spyOn(internals, '_executeSubscriptionChanges')
+        .mockImplementation(async () => {
+          applied.push(internals._currentState.currentUser);
+        });
+
+      await service.disableSubscriptionsHandler();
+      const first = service.resumeSubscriptions();
+      await started.promise;
+      await service.pauseSubscriptions();
+      const second = service.resumeSubscriptions();
+      release.resolve();
+      await Promise.all([first, second]);
+      expect(applied).toEqual(['0xbbbb']);
+    },
+  );
 
   it('rejects a proof older than the latest disable', async () => {
     const service = createService();
@@ -1966,6 +2261,12 @@ describe('ServiceHyperliquidSubscription transport replacement', () => {
     params: { c: 'BTC' },
     priority: 3,
   };
+  const orders: ISubscriptionSpec<ESubscriptionType.OPEN_ORDERS> = {
+    type: ESubscriptionType.OPEN_ORDERS,
+    key: 'orders',
+    params: { user: '0xaaaa', dex: '' },
+    priority: 2,
+  };
 
   beforeAll(() => {
     globalJotaiStorageReadyHandler.resolveReady(true);
@@ -2020,6 +2321,84 @@ describe('ServiceHyperliquidSubscription transport replacement', () => {
     expect(service.allSubSpecsMap[staleOrderBook.key]).toBeUndefined();
   });
 
+  it.each([0, 1500])(
+    'replaces the socket once when order renewal and book removal fail %i ms apart',
+    async (bookDelay) => {
+      const service = new ServiceHyperliquidSubscription({
+        backgroundApi: {
+          serviceHyperliquidCache: {
+            flushPendingL2BookSnapshotCache: jest.fn(),
+          },
+        } as unknown as IBackgroundApi,
+      });
+      const internals = service as unknown as ITransportInternals;
+      const unsubscribe = jest.fn(async (type: ESubscriptionType) => {
+        if (type === staleOrderBook.type && bookDelay) {
+          await new Promise<void>((resolve) => {
+            setTimeout(resolve, bookDelay);
+          });
+        }
+        throw new OneKeyLocalError('Missing unsubscribe ACK');
+      });
+      jest
+        .spyOn(internals, 'getWebSocketClient')
+        .mockResolvedValue({ unsubscribe });
+      const close = jest
+        .spyOn(internals, '_closeClient')
+        .mockResolvedValue(undefined);
+      service.allSubSpecsMap = { [staleOrderBook.key]: staleOrderBook, orders };
+      service.pendingSubSpecsMap = { orders };
+      internals._activeSubscriptions.set(orders.key, {
+        spec: orders,
+        needsRenewal: true,
+      });
+
+      const transition = internals._executeSubscriptionChanges();
+      await jest.advanceTimersByTimeAsync(bookDelay);
+      await transition;
+      expect(unsubscribe).toHaveBeenCalledWith(orders.type, orders.params);
+      expect(unsubscribe).toHaveBeenCalledWith(
+        staleOrderBook.type,
+        staleOrderBook.params,
+      );
+      expect(close).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('leaves a retired account key to pause cleanup after the handler is enabled again', async () => {
+    const service = createService();
+    const internals = service as unknown as ITransportInternals & {
+      _resumeRecoveryPromise: Promise<void>;
+    };
+    const ack = Promise.withResolvers<void>();
+    const unsubscribe = jest
+      .fn()
+      .mockReturnValueOnce(ack.promise)
+      .mockResolvedValue(undefined);
+    jest
+      .spyOn(internals, 'getWebSocketClient')
+      .mockResolvedValue({ unsubscribe });
+    const reconnect = jest
+      .spyOn(internals, '_forceReconnectTransport')
+      .mockResolvedValue(undefined);
+    service.allSubSpecsMap = { orders };
+    internals._activeSubscriptions.set(orders.key, {
+      spec: orders,
+      needsRenewal: true,
+    });
+    internals._resumeRecoveryPromise = Promise.resolve();
+    const retirement = internals._executeSubscriptionChanges();
+    await jest.advanceTimersByTimeAsync(0);
+    const pausing = service.pauseSubscriptions();
+    await jest.advanceTimersByTimeAsync(0);
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+    await service.enableSubscriptionsHandler();
+    ack.reject(new OneKeyLocalError('Missing unsubscribe ACK'));
+    await Promise.all([retirement, pausing]);
+    expect(unsubscribe).toHaveBeenCalledTimes(2);
+    expect(reconnect).not.toHaveBeenCalled();
+  });
+
   it('still unsubscribes specs the current transport holds', async () => {
     const service = createService();
     const internals = service as unknown as ITransportInternals & {
@@ -2048,5 +2427,69 @@ describe('ServiceHyperliquidSubscription transport replacement', () => {
       internals._destroySubscription(currentOrderBook),
     ).resolves.toBe(true);
     expect(unsubscribe).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('ServiceHyperliquidSubscription allDexsAssetCtxs updates', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  const frame = (markPx: string) =>
+    ({
+      ctxs: [
+        [
+          '',
+          [
+            { markPx, midPx: '1' },
+            { markPx: '5', midPx: '5' },
+          ],
+        ],
+      ],
+    }) as unknown as IWsAllDexsAssetCtxs;
+
+  it('sends one full snapshot, then only changed fields, and skips identical pushes', async () => {
+    const emit = jest.spyOn(appEventBus, 'emit').mockReturnValue(false);
+    const service = createService();
+    const internals = service as unknown as {
+      _emitAllDexsAssetCtxs: (
+        data: IWsAllDexsAssetCtxs,
+        receivedAt: number | undefined,
+      ) => void;
+    };
+    const updates = () =>
+      emit.mock.calls
+        .filter(([name]) => name === EAppEventBusNames.HyperliquidDataUpdate)
+        .map(([, payload]) => (payload as { data: unknown }).data);
+
+    internals._emitAllDexsAssetCtxs(frame('1'), 10);
+    internals._emitAllDexsAssetCtxs(frame('2'), 20);
+    internals._emitAllDexsAssetCtxs(frame('2'), 30);
+
+    expect(updates()).toEqual([
+      { kind: 'full', seq: 1, snapshot: frame('1') },
+      {
+        kind: 'patch',
+        seq: 2,
+        baseSeq: 1,
+        patch: [['', [[0, { markPx: '2' }]]]],
+      },
+    ]);
+
+    await service.requestAllDexsAssetCtxsSnapshot();
+
+    expect(updates().at(-1)).toEqual({
+      kind: 'full',
+      seq: 2,
+      snapshot: frame('2'),
+    });
+  });
+
+  it('has nothing to send before the first push', async () => {
+    const emit = jest.spyOn(appEventBus, 'emit').mockReturnValue(false);
+
+    await createService().requestAllDexsAssetCtxsSnapshot();
+
+    expect(emit).not.toHaveBeenCalled();
   });
 });

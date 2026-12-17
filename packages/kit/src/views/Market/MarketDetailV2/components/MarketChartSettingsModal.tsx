@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useSyncExternalStore } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -56,12 +56,30 @@ const NAVIGATION_BUTTONS_HIDDEN_OPTION_IDS = [
 ] as const satisfies NonNullable<
   ITradingViewChartSettingsProps['hiddenOptionIds']
 >;
+// Only the iOS and Android charts take taps and vibrate.
 const NON_NATIVE_HIDDEN_OPTION_IDS = [
   ...NATIVE_HIDDEN_OPTION_IDS,
   'clickInteraction',
+  'vibration',
 ] as const satisfies NonNullable<
   ITradingViewChartSettingsProps['hiddenOptionIds']
 >;
+// iPads have no vibration motor.
+const IPAD_HIDDEN_OPTION_IDS = [
+  ...NATIVE_HIDDEN_OPTION_IDS,
+  'vibration',
+] as const satisfies NonNullable<
+  ITradingViewChartSettingsProps['hiddenOptionIds']
+>;
+
+function getPlatformHiddenOptionIds() {
+  if (!platformEnv.isNative) {
+    return NON_NATIVE_HIDDEN_OPTION_IDS;
+  }
+  return platformEnv.isNativeIOSPad
+    ? IPAD_HIDDEN_OPTION_IDS
+    : NATIVE_HIDDEN_OPTION_IDS;
+}
 
 type IMarketChartSettingsContentProps = {
   dialogRef?: ITradingViewSettingsDialogRef;
@@ -73,7 +91,17 @@ type IMarketChartSettingsContentProps = {
   showChartType?: boolean;
   renderChartDisplayLeadingRow?: ITradingViewChartSettingsProps['renderChartDisplayLeadingRow'];
   hostGroups?: ITradingViewChartSettingsProps['hostGroups'];
+  extraSections?: ITradingViewChartSettingsProps['extraSections'];
   onClose?: () => void;
+};
+
+/**
+ * The chart's own sidebar sections as they are now. The chart keeps them
+ * current, so an open dialog drops a section the chart stops offering.
+ */
+export type IMarketChartSettingsExtraSectionsSource = {
+  getSnapshot: () => ITradingViewChartSettingsProps['extraSections'];
+  subscribe: (onChange: () => void) => () => void;
 };
 
 function MarketChartSettingsContent(props: IMarketChartSettingsContentProps) {
@@ -81,6 +109,22 @@ function MarketChartSettingsContent(props: IMarketChartSettingsContentProps) {
     props.storageNamespace,
   );
   return <ChartSettingsContent {...props} settingsState={settingsState} />;
+}
+
+function MarketChartSettingsLiveSectionsContent({
+  extraSectionsSource,
+  ...props
+}: Omit<IMarketChartSettingsContentProps, 'extraSections'> & {
+  extraSectionsSource: IMarketChartSettingsExtraSectionsSource;
+}) {
+  const extraSections = useSyncExternalStore(
+    extraSectionsSource.subscribe,
+    extraSectionsSource.getSnapshot,
+    extraSectionsSource.getSnapshot,
+  );
+  return (
+    <MarketChartSettingsContent {...props} extraSections={extraSections} />
+  );
 }
 
 function ChartSettingsContent({
@@ -93,6 +137,7 @@ function ChartSettingsContent({
   showChartType,
   renderChartDisplayLeadingRow,
   hostGroups,
+  extraSections,
   onClose,
 }: IMarketChartSettingsContentProps & {
   settingsState: ReturnType<typeof useTradingViewNativeChartSettings>;
@@ -114,9 +159,7 @@ function ChartSettingsContent({
     NonNullable<ITradingViewChartSettingsProps['hiddenOptionIds']>
   >(
     () => [
-      ...(platformEnv.isNative
-        ? NATIVE_HIDDEN_OPTION_IDS
-        : NON_NATIVE_HIDDEN_OPTION_IDS),
+      ...getPlatformHiddenOptionIds(),
       ...(showPreviousClose ? [] : PREVIOUS_CLOSE_HIDDEN_OPTION_IDS),
       ...(showNavigationButtons ? [] : NAVIGATION_BUTTONS_HIDDEN_OPTION_IDS),
     ],
@@ -140,6 +183,7 @@ function ChartSettingsContent({
       hostGroups={hostGroups}
       hiddenAppearanceSectionIds={NATIVE_HIDDEN_APPEARANCE_SECTION_IDS}
       hiddenOptionIds={hiddenOptionIds}
+      extraSections={extraSections}
       onChange={mobileLayout ? handleMobileSettingsChange : undefined}
       onConfirm={updateChartSettings}
       onCancel={onClose}
@@ -153,24 +197,35 @@ export function showMarketChartSettingsDialog({
   storageNamespace,
   showPreviousClose = false,
   showNavigationButtons = false,
+  extraSections,
 }: {
   /** The chart's document when that is not the app's own. */
   hostDocument?: Document;
   showPreviousClose?: boolean;
   showNavigationButtons?: boolean;
   storageNamespace?: ITradingViewNativeStorageNamespace;
+  /** The chart's own sidebar sections, after the dialog's. */
+  extraSections?: IMarketChartSettingsExtraSectionsSource;
 } = {}) {
   return showTradingViewChartSettingsDialog({
     hostDocument,
-    renderContent: (closeDialog, dialogRef) => (
-      <MarketChartSettingsContent
-        dialogRef={dialogRef}
-        storageNamespace={storageNamespace}
-        showPreviousClose={showPreviousClose}
-        showNavigationButtons={showNavigationButtons}
-        onClose={closeDialog}
-      />
-    ),
+    renderContent: (closeDialog, dialogRef) => {
+      const contentProps = {
+        dialogRef,
+        storageNamespace,
+        showPreviousClose,
+        showNavigationButtons,
+        onClose: closeDialog,
+      };
+      return extraSections ? (
+        <MarketChartSettingsLiveSectionsContent
+          {...contentProps}
+          extraSectionsSource={extraSections}
+        />
+      ) : (
+        <MarketChartSettingsContent {...contentProps} />
+      );
+    },
   });
 }
 

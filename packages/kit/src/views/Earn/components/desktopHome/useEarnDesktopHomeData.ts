@@ -23,7 +23,11 @@ import {
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
-import { LRUCache } from '@onekeyhq/shared/src/utils/cacheUtils';
+import {
+  type ISharedAsyncRead,
+  LRUCache,
+  shareAsyncRead,
+} from '@onekeyhq/shared/src/utils/cacheUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { stableStringify } from '@onekeyhq/shared/src/utils/stringUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
@@ -161,6 +165,8 @@ export function useEarnDesktopMarkets({
       overrideIsFocused: strictEnabled
         ? (isFocused) => isFocused && isActive
         : undefined,
+      // Narrow rows need current public reserves before they can open.
+      runImmediatelyOnPollingIntervalChange: strictEnabled,
       resumeOnEffectReconnect: strictEnabled,
     },
   );
@@ -350,6 +356,23 @@ const desktopAccountMarketsMemory = new Map<
 >();
 const desktopAccountMarketsClearSequence = new Map<string, number>();
 const desktopAccountIdentityEpochs = new Map<string, number>();
+const sharedReserves = new Map<string, ISharedAsyncRead<IBorrowReserveItem>>();
+const sharedHealth = new Map<string, ISharedAsyncRead<IBorrowHealthFactor>>();
+const MARKET_REUSE_MS = 20_000;
+let observingAccountReads = false;
+
+function observeAccountReads() {
+  if (observingAccountReads) return;
+  observingAccountReads = true;
+  const invalidate = () => {
+    sharedReserves.clear();
+    sharedHealth.clear();
+  };
+  appEventBus.on(EAppEventBusNames.LocalPendingTxConfirmed, invalidate);
+  appEventBus.on(EAppEventBusNames.AccountUpdate, invalidate);
+  appEventBus.on(EAppEventBusNames.AccountDataUpdate, invalidate);
+}
+
 const desktopAccountRefreshStarts = new LRUCache<string, number>({ max: 128 });
 const desktopAccountMarketVersions = new Map<string, number>();
 const desktopAccountMarketListeners = new Map<string, Set<() => void>>();
@@ -497,7 +520,7 @@ function externalSelectionKey(account: unknown): string | undefined {
   ]);
 }
 
-function useAccountMarketScope() {
+function useAccountMarketScope(sharedCurrency?: string) {
   const { selectedAccount } = useSelectedAccount({ num: 0 });
   const { activeAccount } = useActiveAccount({ num: 0 });
   const accountId = selectedAccount.othersWalletAccountId || '';
@@ -532,7 +555,10 @@ function useAccountMarketScope() {
   return {
     accountId,
     indexedAccountId,
-    scope,
+    scope:
+      sharedCurrency === undefined
+        ? scope
+        : stableStringify([scope, sharedCurrency]),
     isScopeReady,
     isScopeUnavailable,
     externalSelection,
@@ -546,8 +572,9 @@ function useAccountMarketScope() {
  */
 export function useRememberedAccountMarket(
   marketKey: string,
+  sharedCurrency?: string,
 ): IEarnDesktopAccountMarket | undefined {
-  const { scope, isScopeReady } = useAccountMarketScope();
+  const { scope, isScopeReady } = useAccountMarketScope(sharedCurrency);
   useDesktopAccountMemorySubscription(scope);
   if (!isScopeReady) return undefined;
   if (isEarnDesktopDesignPlatform()) {
@@ -565,12 +592,14 @@ export function useRememberedAccountMarket(
  * previous account's loans.
  */
 export function useEarnDesktopAccountMarkets({
+  sharedCurrency,
   markets,
   isListReady,
   isActive,
   listGeneration,
   isListGenerationCurrent,
 }: {
+  sharedCurrency?: string;
   markets: IBorrowMarketItem[];
   isListReady: boolean;
   isActive: boolean;
@@ -585,7 +614,7 @@ export function useEarnDesktopAccountMarkets({
     isScopeUnavailable,
     externalSelection,
     dbAccount,
-  } = useAccountMarketScope();
+  } = useAccountMarketScope(sharedCurrency);
   useDesktopAccountMemorySubscription(scope);
   const hasStrictList =
     isEarnDesktopDesignPlatform() && Boolean(isListGenerationCurrent);
@@ -629,6 +658,7 @@ export function useEarnDesktopAccountMarkets({
   } = usePromiseResult<IAccountMarketsRunResult>(
     async () => {
       const isCurrent = requestScope.capture();
+      if (sharedCurrency !== undefined) observeAccountReads();
       const refreshStartedAt = desktopAccountRefreshStarts.get(scope);
       requestSequence.current += 1;
       const sequence = requestSequence.current;
@@ -761,8 +791,17 @@ export function useEarnDesktopAccountMarkets({
                 accountId: earnAccount.accountId,
                 expectedAccountAddress,
               };
-              const reserves =
-                await backgroundApiProxy.serviceStaking.getBorrowReserves(
+              const sharedKey =
+                sharedCurrency === undefined
+                  ? undefined
+                  : stableStringify([
+                      scope,
+                      marketParams,
+                      identityEpoch,
+                      refreshStartedAt,
+                    ]);
+              const loadReserves = () =>
+                backgroundApiProxy.serviceStaking.getBorrowReserves(
                   platformEnv.isDesktop
                     ? {
                         ...marketParams,
@@ -772,6 +811,15 @@ export function useEarnDesktopAccountMarkets({
                       }
                     : marketParams,
                 );
+              const reserves = await (sharedKey
+                ? shareAsyncRead(
+                    sharedReserves,
+                    sharedKey,
+                    loadReserves,
+                    (data) =>
+                      isBorrowReservesPayloadUsable(data) ? MARKET_REUSE_MS : 0,
+                  )
+                : loadReserves());
               if (!isBorrowReservesPayloadUsable(reserves)) {
                 return (await isExternalSelectionCurrent())
                   ? lastGood()
@@ -784,9 +832,22 @@ export function useEarnDesktopAccountMarkets({
                 readLastVerified()?.healthFactor;
               // The server sometimes answers with an empty object; the market
               // keeps the last health factor it had
+              const loadHealth = () =>
+                backgroundApiProxy.serviceStaking.getBorrowHealthFactor(
+                  marketParams,
+                );
               const healthFactor = hasLoan
-                ? await backgroundApiProxy.serviceStaking
-                    .getBorrowHealthFactor(marketParams)
+                ? await (
+                    sharedKey
+                      ? shareAsyncRead(
+                          sharedHealth,
+                          sharedKey,
+                          loadHealth,
+                          (data) =>
+                            data?.healthFactor?.text ? MARKET_REUSE_MS : 0,
+                        )
+                      : loadHealth()
+                  )
                     .then((data) =>
                       data?.healthFactor?.text ? data : lastGoodHealthFactor(),
                     )
@@ -878,7 +939,7 @@ export function useEarnDesktopAccountMarkets({
     },
     // marketsKey stands in for the markets array, which is rebuilt on every poll
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [scope, marketsKey, requestScope, isScopeReady],
+    [scope, marketsKey, requestScope, isScopeReady, sharedCurrency],
     {
       initResult: remembered ?? INITIAL_ACCOUNT_RESULT,
       // Keep one polling chain across focus and activation changes. Changing
@@ -933,10 +994,10 @@ export function useEarnDesktopAccountMarkets({
     }
     // Share post-refresh reads across the Home, Loans and Portfolio runners.
     // They must agree on when an earlier read became stale after settlement.
-    if (platformEnv.isDesktop)
+    if (platformEnv.isDesktop || sharedCurrency !== undefined)
       desktopAccountRefreshStarts.set(scope, performance.now());
     return run({ alwaysSetState: true });
-  }, [isScopeUnavailable, run, scope]);
+  }, [isScopeUnavailable, run, scope, sharedCurrency]);
 
   const matchesAccountMarkets =
     isListReady && isCurrentAccount && result.marketsKey === marketsKey;
@@ -1778,26 +1839,12 @@ export function useEarnDesktopWalletHoldings({
   // Cached numbers show at once and the fetch corrects them quietly. With no
   // cache the page waits for the first fetch; networks the Earn lists add
   // later update the numbers in place
+  // An external wallet fails as a whole only when its owner check or the
+  // read of its accounts failed. A network whose balances could not be read
+  // is left out, and the forms stay
   const hasError = Boolean(
     isExternal &&
-    (hasOwnerError ||
-      (visibleCache.scope === scope &&
-        (visibleCache.hasError ||
-          Boolean(visibleCache.unverifiedNetworkKeys?.length) ||
-          (visibleFresh.scope === scope &&
-            visibleCache.accounts.some(
-              (item) =>
-                visibleFresh.failedAttempts?.has(walletGroupKey(item)) ||
-                visibleFresh.groups.get(walletGroupKey(item))?.hasError,
-            )) ||
-          visibleCache.failedNetworkKeys?.some(
-            (key) =>
-              visibleFresh.scope !== scope ||
-              !visibleFresh.groups.has(key) ||
-              visibleFresh.groups.get(key)?.hasError ||
-              (visibleFresh.groups.get(key)?.sequence ?? 0) <=
-                (visibleCache.failedAtSequence ?? 0),
-          )))),
+    (hasOwnerError || (visibleCache.scope === scope && visibleCache.hasError)),
   );
   const isLoaded =
     ownerReady &&

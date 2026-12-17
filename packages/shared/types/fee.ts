@@ -67,7 +67,6 @@ export type IGasEIP1559 = {
 };
 
 export type IGasLegacy = {
-  originalGasPrice?: string;
   gasPrice: string;
   gasLimit: string;
   gasLimitForDisplay?: string;
@@ -122,6 +121,8 @@ export type IFeeDot = {
 };
 
 export type IFeeSui = {
+  proposalBudgetPayer?: 'signer' | 'other';
+  proposalSignerIsSender?: boolean;
   budget: string;
   gasPrice: string;
   computationCost?: string;
@@ -191,6 +192,13 @@ export type IBatchEstimateFeeParams = {
   accountId: string;
   networkId: string;
   encodedTxs: IEncodedTx[];
+  // Gas Account sponsorship of the whole sequence (OK-68612). The backend only
+  // evaluates it when all four fields are present, so a caller that omits any
+  // of them gets the plain batch estimate.
+  accountAddress?: string;
+  gasAccountEnabled?: boolean;
+  lockedUserNonce?: number;
+  scenario?: IGasAccountApiScenario;
 };
 
 // Gas Account scenario codes maintained as a frontend contract enum.
@@ -227,7 +235,7 @@ export type IEstimateGasParams = {
   scenario?: IGasAccountApiScenario;
 };
 
-export type IGasPayer = 'user' | 'megafuel' | 'gasAccount';
+export type IGasPayer = 'user' | 'gasAccount';
 
 export type IGasAccountQuote = {
   quoteId: string;
@@ -240,6 +248,10 @@ export type IGasAccountQuote = {
   identity?: {
     ownerType?: string;
   };
+  // Present on a batch quote (OK-68612): the quote pays for every leg of the
+  // sequence it names, although only the first leg carries it.
+  sequenceId?: string;
+  sequenceLegCount?: number;
 };
 
 export type IGasAccountUiState = {
@@ -349,10 +361,6 @@ export type IEstimateGasResp = {
   feeNeoN3?: IFeeNeoN3[];
   feeStarknet?: IFeeStarknet[];
 
-  megafuelEligible?: {
-    sponsorable: boolean;
-    sponsorName: string;
-  };
   payer?: IGasPayer;
   gasAccountEligible?: boolean;
   gasAccountQuote?: IGasAccountQuote;
@@ -381,11 +389,20 @@ export type IServerBatchEstimateFeeResponse = {
       price: number;
       price24h: number;
     };
-    result: {
+    // The Gas Account decision of a sequence is carried by its first leg only;
+    // the later legs of a sponsored sequence come back as `payer: 'user'`.
+    result: ({
       gas: IGasLegacy[];
       gasEIP1559: IGasEIP1559[];
       feeStarknet?: IFeeStarknet[];
-    }[];
+    } & Pick<
+      IEstimateGasResp,
+      | 'payer'
+      | 'gasAccountEligible'
+      | 'gasAccountQuote'
+      | 'gasAccountScenarioReason'
+      | 'gasAccountSkipReason'
+    >)[];
   };
 };
 

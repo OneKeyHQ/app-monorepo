@@ -25,6 +25,7 @@ import {
   within,
 } from '@testing-library/react';
 import BigNumber from 'bignumber.js';
+// oxlint-disable-next-line no-restricted-imports -- Test creates isolated Jotai atoms for store fixtures.
 import { atom, createStore, useAtom, useAtomValue } from 'jotai';
 import { createIntl } from 'react-intl';
 
@@ -84,6 +85,7 @@ const orderOpen = jest.fn();
 const submitOrder = jest.fn().mockResolvedValue(undefined);
 const showDepositWithdrawModal = jest.fn();
 const selectedWalletIdAtom = atom('wallet-a');
+const activeSignerAtom = atom({ accountId: 'wallet-a', signingMode: 'main' });
 const accountA = '0x1111111111111111111111111111111111111111';
 const activeAddress = accountA;
 const testStore = createStore();
@@ -128,14 +130,13 @@ const contextMark = '50000';
 let exchangeLeverage = 10;
 let exchangeMode: 'cross' | 'isolated' = 'cross';
 let selectedLeverage = 2;
-const mobileMode = 'simple';
+let mobileMode = 'simple';
 const pendingLeverageAtom = atom<
   Partial<Record<string, IPerpsSimplePendingLeverage>>
 >({});
-const isAgentReady = true;
 const quoteFresh = true;
 let dialogContent: ReactNode;
-const closeSettings = jest.fn();
+const closeSettings = jest.fn((onClose?: () => void) => onClose?.());
 const closeOrderType = jest.fn();
 const getMarketOrderReferencePrice = jest.fn<
   Promise<string | undefined>,
@@ -172,8 +173,7 @@ const showDialog = jest.fn(
         if (testStore.get(closed)) return;
         onCloseStart?.();
         testStore.set(closed, true);
-        closeSettings();
-        onClose?.();
+        closeSettings(onClose);
       },
     };
     function DialogContent() {
@@ -201,6 +201,7 @@ const showOrderType = jest.fn(
     return { close: closeOrderType };
   },
 );
+let modalPage = true;
 const navigation = {
   setOptions: jest.fn(),
   addListener: () => () => {},
@@ -208,6 +209,7 @@ const navigation = {
   getState: () => ({ index: 0, routes: [route] }),
   replace: jest.fn(),
   popStack: jest.fn(),
+  popToTop: jest.fn(),
 };
 
 function TestStack(
@@ -245,6 +247,7 @@ const switchTradeInstrument = jest.fn(async () => true);
 const actions = {
   current: {
     submitOrder,
+    getOrderSigner: jest.fn(),
     updateLeverage,
     switchTradeInstrument,
     refreshAllPerpsData: jest.fn(),
@@ -256,12 +259,18 @@ const Box = ({
   testID,
   onPress,
   disabled,
+  loading,
+  opacity,
   variant,
+  collapsable,
 }: PropsWithChildren<{
   testID?: string;
   onPress?: () => void;
   disabled?: boolean;
+  loading?: boolean;
+  opacity?: number;
   variant?: string;
+  collapsable?: boolean;
 }>) =>
   onPress || disabled !== undefined ? (
     <button
@@ -269,18 +278,26 @@ const Box = ({
       data-testid={testID}
       onClick={onPress}
       disabled={disabled}
+      data-loading={loading}
+      data-opacity={opacity}
       data-variant={variant}
     >
       {children}
     </button>
   ) : (
-    <div data-testid={testID}>{children}</div>
+    <div data-testid={testID} data-collapsable={collapsable}>
+      {children}
+    </div>
   );
+type IOrderLayout = (event: {
+  nativeEvent: { layout: { height: number; width: number } };
+}) => void;
+let measureSummary: IOrderLayout | undefined;
 const OrderBody = jest.fn(
   ({
     children,
   }: PropsWithChildren<{
-    onLayout?: (event: { nativeEvent: { layout: { height: number } } }) => void;
+    onLayout?: IOrderLayout;
   }>) => <div data-testid="order-body">{children}</div>,
 );
 const Mirror = ({ children }: PropsWithChildren) => children;
@@ -349,6 +366,7 @@ const mocks = {
     OverlayPageHostScope: Mirror,
     OverlayPageOwnerScope: Mirror,
   },
+  '@react-navigation/elements': { useHeaderHeight: () => 0 },
   '@react-navigation/native': {
     useRoute: () => useContext(NavigationRouteContext) ?? route,
     useNavigation: () => useContext(NavigationContext) ?? navigation,
@@ -367,8 +385,10 @@ const mocks = {
     },
   },
   '@onekeyhq/components': {
+    useIsModalPage: () => modalPage,
     LinearGradient: Empty,
-    ImpactFeedbackStyle: { Medium: 'medium' },
+    ImpactFeedbackStyle: { Light: 'light', Medium: 'medium' },
+    ButtonPressHapticProvider: Mirror,
     Badge: Box,
     Checkbox: Empty,
     DashText: Box,
@@ -390,7 +410,12 @@ const mocks = {
     SizableText: Box,
     Switch: Box,
     XStack: Box,
-    YStack: Box,
+    YStack: (
+      props: React.ComponentProps<typeof Box> & { onLayout?: IOrderLayout },
+    ) => {
+      if (props.onLayout) measureSummary = props.onLayout;
+      return <Box {...props} />;
+    },
     Toast: { error: jest.fn(), success: jest.fn() },
     Haptics: { impact: jest.fn(), warning: jest.fn() },
     useMedia: () => ({ gtMd: false, md: true }),
@@ -415,7 +440,7 @@ const mocks = {
   },
   '@onekeyhq/shared/src/platformEnv': {
     __esModule: true,
-    default: { isNative: true, isWeb: false },
+    default: { isNative: true, isNativeAndroid: false, isWeb: false },
   },
   '@onekeyhq/shared/src/keyboard': { dismissKeyboardWithDelay: jest.fn() },
   '@onekeyhq/kit/src/hooks/useAppNavigation': {
@@ -502,11 +527,16 @@ const mocks = {
       get: async () => testStore.get(publishedFrameAtom) ?? buildAssetData(),
     },
     perpsActiveAccountStatusAtom: {
-      get: async () => ({ canTrade: true, details: { agentOk: true } }),
+      atom: () => atom({ details: testStore.get(activeSignerAtom) }),
+      get: async () => ({
+        canTrade: true,
+        details: { signingMode: 'main', agentOk: false },
+      }),
     },
     perpsCommonConfigPersistAtom: { get: async () => ({ perpConfigCommon }) },
     perpsActiveAccountAtom: {
-      atom: () => atom({ accountAddress: activeAddress }),
+      atom: () =>
+        atom({ accountAddress: activeAddress, accountId: 'wallet-a' }),
       get: async () => ({ accountAddress: activeAddress }),
     },
     EJotaiContextStoreNames: { perps: 'perps' },
@@ -517,12 +547,20 @@ const mocks = {
       get: async () => ({ mobileTradingMode: mobileMode }),
     },
     usePerpsCommonConfigPersistAtom: () => [{ perpConfigCommon }],
-    usePerpsActiveAccountStatusAtom: () => [{}],
+    usePerpsActiveAccountStatusAtom: () => [
+      {
+        canTrade: true,
+        details: useAtomValue(activeSignerAtom, { store: testStore }),
+      },
+    ],
     usePerpsActiveAccountEnableTradingModeAtom: () => [{}],
-    usePerpsActiveAccountIsAgentReadyAtom: () => [{ isAgentReady }],
     usePerpsAccountLoadingInfoAtom: () => [{ selectAccountLoading: false }],
     usePerpsActiveAccountAtom: () => [
-      { accountId: 'wallet-a', accountAddress: activeAddress },
+      {
+        accountId: useAtomValue(activeSignerAtom, { store: testStore })
+          .accountId,
+        accountAddress: activeAddress,
+      },
     ],
     usePerpsActiveAccountSummaryAtom: () => [{ accountAddress: accountA }],
     usePerpsActiveAssetAtom: () => [
@@ -555,19 +593,29 @@ const mocks = {
     }) => <span data-testid={testID}>{value}</span>,
   },
   '../components/PerpActionButton': { PerpActionButton: Box },
-  '../components/PerpsNativeAmountKeypad': {
-    PerpsNativeAmountKeypad: ({
+  '@onekeyhq/kit/src/components/AmountKeypad': {
+    AmountKeypadKeys: ({
       onKeyPress,
+      size,
     }: {
+      size: string;
       onKeyPress: (key: string) => boolean | void;
     }) => {
       pressAmountKey = onKeyPress;
       return (
-        <button type="button" onClick={() => onKeyPress('backspace')}>
+        <button
+          type="button"
+          data-size={size}
+          onClick={() => onKeyPress('backspace')}
+        >
           Backspace
         </button>
       );
     },
+    useAmountKeypadFit: () => ({
+      keypadSize: 'default',
+      onAmountAreaLayout: () => {},
+    }),
   },
   '../components/Simple/PerpsMobileMode': {
     useSimpleScope: () => `${activeAddress ?? ''}:BTC`,
@@ -648,7 +696,12 @@ const { default: PerpSimpleOrder } =
   jest.requireActual<typeof import('./PerpSimpleOrder')>('./PerpSimpleOrder');
 
 beforeEach(() => {
+  mocks['@onekeyhq/shared/src/platformEnv'].default.isNativeAndroid = false;
   testStore.set(selectedWalletIdAtom, 'wallet-a');
+  testStore.set(activeSignerAtom, {
+    accountId: 'wallet-a',
+    signingMode: 'main',
+  });
   testStore.set(positionsAtom(), {
     accountAddress: activeAddress,
     activePositions: [],
@@ -692,17 +745,47 @@ function tapPercentage(view: ReturnType<typeof render>, percent: number) {
   view.rerender(<PerpSimpleOrder />);
 }
 
-it('keeps the slider, touch-down keys and action accessible as the form viewport resizes', () => {
+it.each([false, true])(
+  'exits Easy order on a Pro switch (modal=%s)',
+  async (modal) => {
+    modalPage = modal;
+    const view = render(<PerpSimpleOrder />);
+    try {
+      mobileMode = 'pro';
+      await act(async () => {
+        view.rerender(<PerpSimpleOrder />);
+      });
+      expect(navigation.popStack).toHaveBeenCalledTimes(modal ? 1 : 0);
+      expect(navigation.popToTop).toHaveBeenCalledTimes(modal ? 0 : 1);
+    } finally {
+      mobileMode = 'simple';
+      modalPage = true;
+      view.unmount();
+      jest.clearAllMocks();
+    }
+  },
+);
+
+function renderAndroidForm() {
+  mocks['@onekeyhq/shared/src/platformEnv'].default.isNativeAndroid = true;
+  measureSummary = undefined;
   const page = render(<PerpSimpleOrder />);
+  const resizeBody = (height: number, width = 390) =>
+    act(() => {
+      OrderBody.mock.lastCall?.[0].onLayout?.({
+        nativeEvent: { layout: { height, width } },
+      });
+    });
+  const resizeSummary = (height: number, width = 350) =>
+    act(() => measureSummary?.({ nativeEvent: { layout: { width, height } } }));
+  return { page, resizeBody, resizeSummary };
+}
+
+it('keeps the slider, touch-down keys and action accessible as the form viewport resizes', () => {
+  const { page, resizeBody } = renderAndroidForm();
   const viewport = page.getByTestId('scroll-viewport');
   const body = page.getByTestId('order-body');
   const action = () => page.getByTestId('perps-simple-submit');
-  const resizeBody = (height: number) =>
-    act(() => {
-      OrderBody.mock.lastCall?.[0].onLayout?.({
-        nativeEvent: { layout: { height } },
-      });
-    });
 
   // The sheet can be shorter than the application window.
   resizeBody(180);
@@ -717,8 +800,56 @@ it('keeps the slider, touch-down keys and action accessible as the form viewport
 
   resizeBody(228);
   expect(body.contains(action())).toBe(true);
+  // A tall window can still have a short Android split pane. Keep room for
+  // all three summary rows, including the estimated liquidation price.
   resizeBody(600);
   expect(body.contains(action())).toBe(false);
+  expect(page.getByText('Backspace').dataset.size).toBe('compact');
+  resizeBody(680);
+  expect(page.getByText('Backspace').dataset.size).toBe('default');
+  resizeBody(460, 600);
+  expect(body.contains(action())).toBe(true);
+  resizeBody(508, 600);
+  expect(body.contains(action())).toBe(true);
+  resizeBody(508, 320);
+  expect(body.contains(action())).toBe(false);
+});
+
+it('allows for wrapped Android summary rows without oscillating after reducing padding', () => {
+  const { page, resizeBody, resizeSummary } = renderAndroidForm();
+  const keys = page.getByText('Backspace');
+  // At 650dp, ignoring the 8dp padding change would switch back to default.
+  resizeBody(650);
+  expect(keys.dataset.size).toBe('default');
+  resizeSummary(148);
+  expect(keys.dataset.size).toBe('compact');
+  resizeSummary(140);
+  expect(keys.dataset.size).toBe('compact');
+  resizeSummary(112);
+  expect(keys.dataset.size).toBe('default');
+});
+
+it('moves the Android keypad on summary overflow and restores it when the pane grows', () => {
+  const { page, resizeBody, resizeSummary } = renderAndroidForm();
+  const hasColumns = () =>
+    page
+      .getByTestId('order-body')
+      .contains(page.getByTestId('perps-simple-submit'));
+
+  resizeBody(500);
+  resizeSummary(112);
+  expect(hasColumns()).toBe(false);
+  resizeSummary(140);
+  expect(hasColumns()).toBe(true);
+  resizeBody(548);
+  resizeSummary(196, 167);
+  expect(hasColumns()).toBe(true);
+  // The narrower card wraps more lines. Only the full-width card determines fit.
+  resizeBody(568);
+  expect(hasColumns()).toBe(false);
+  resizeBody(520);
+  resizeSummary(140);
+  expect(hasColumns()).toBe(false);
 });
 
 it('waits for the routed market before showing the order form', async () => {
@@ -748,6 +879,34 @@ it.each([
   const view = render(<PerpSimpleOrder />);
   const header = within(view.getByTestId('perps-simple-order-token-selector'));
   expect(header.getByText(`${direction} BTC`)).toBeTruthy();
+});
+
+it('shows initial loading only on the order action while keeping leverage and size locked', async () => {
+  setManualAmount('');
+  testStore.set(publishedFrameAtom, { ...buildAssetData(), coin: 'ETH' });
+  const page = render(<PerpSimpleOrder />);
+  const leverage = page.getByTestId('perps-simple-leverage');
+  const slider = page.getByRole('slider');
+  const action = page.getByTestId('perps-simple-submit');
+
+  expect(leverage.hasAttribute('disabled')).toBe(true);
+  expect(leverage.dataset.opacity).toBe('1');
+  expect(slider.getAttribute('aria-disabled')).toBe('true');
+  expect(slider.style.opacity).toBe('1');
+  expect(action.dataset.loading).toBe('true');
+  expect(action.textContent).toBe(ETranslations.tray_loading_title);
+  expect(action.hasAttribute('disabled')).toBe(true);
+  fireEvent.click(leverage);
+  tapPercentage(page, 50);
+  expect(showDialog).not.toHaveBeenCalled();
+  expect(slider.getAttribute('aria-valuenow')).toBe('0');
+
+  await publishAssetFrame();
+  expect(leverage.hasAttribute('disabled')).toBe(false);
+  expect(slider.getAttribute('aria-disabled')).toBe('false');
+  expect(slider.style.opacity).toBe('1');
+  expect(action.dataset.loading).toBe('false');
+  expect(action.hasAttribute('disabled')).toBe(true);
 });
 
 it('paints the selected slider gradient over the light track color', () => {
@@ -848,7 +1007,8 @@ it.each([
     tapPercentage(view, 0);
     expect(getByText('0')).toBeTruthy();
     act(() => {
-      for (const key of '7.25') expect(pressAmountKey(key)).toBe(true);
+      // The second zero changes nothing but is still a key heard (a tick)
+      for (const key of '007.25') expect(pressAmountKey(key)).toBe(true);
     });
     expect(view.getByTestId('perps-simple-amount').textContent).toBe('7.25');
   },
@@ -1014,6 +1174,9 @@ describe('Easy orders at the exchange SDK', () => {
       response: { type: 'default' },
     });
     updateLeverage.mockImplementation(result.current.current.updateLeverage);
+    actions.current.getOrderSigner.mockImplementation(
+      result.current.current.getOrderSigner,
+    );
     submitOrder.mockImplementation(result.current.current.submitOrder);
     sdkOrder.mockResolvedValue({
       status: 'ok',
@@ -1085,6 +1248,32 @@ describe('Easy orders at the exchange SDK', () => {
       expect(sdkOrder).toHaveBeenCalledTimes(veto === 'none' ? 0 : 1);
     },
   );
+
+  it('keeps the direct signer from the click while an Easy quote is pending', async () => {
+    skipOrderConfirm = true;
+    const quote = Promise.withResolvers<string>();
+    getMarketOrderReferencePrice.mockReturnValueOnce(quote.promise);
+    testStore.set(activeSignerAtom, {
+      accountId: 'wallet-a',
+      signingMode: 'agent',
+    });
+    const page = render(<PerpSimpleOrder />);
+    fireEvent.click(page.getByTestId('perps-simple-submit'));
+    expect(getMarketOrderReferencePrice).toHaveBeenCalledTimes(1);
+    act(() =>
+      testStore.set(activeSignerAtom, {
+        accountId: 'wallet-a',
+        signingMode: 'main',
+      }),
+    );
+    await act(async () => quote.resolve('49000'));
+    expect(orderOpen).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expectedSigner: { accountId: 'wallet-a', mode: 'agent' },
+      }),
+    );
+    expect(sdkOrder).not.toHaveBeenCalled();
+  });
 
   it('discards a pending market quote after switching coins', async () => {
     skipOrderConfirm = true;
@@ -1531,6 +1720,47 @@ describe('Easy orders at the exchange SDK', () => {
     },
   );
 
+  it.each([false, true])(
+    'commits the cleared Android amount before leaving once (direct=%s)',
+    async (direct) => {
+      mocks['@onekeyhq/shared/src/platformEnv'].default.isNativeAndroid = true;
+      skipOrderConfirm = direct;
+      const { page, dialog } = direct
+        ? { page: render(<PerpSimpleOrder />), dialog: undefined }
+        : await reviewWithDialog();
+      const amount = page.getByTestId('perps-simple-amount');
+      if (!direct) closeSettings.mockImplementationOnce(() => {});
+      let atExit: string | null | undefined;
+      navigation.replace.mockImplementationOnce(() => {
+        atExit = amount.textContent;
+      });
+      const button = (dialog ?? page).getByTestId(
+        direct ? 'perps-simple-submit' : 'perp-btn',
+      );
+      await act(async () => fireEvent.click(button));
+      expect(sdkOrder).toHaveBeenCalledTimes(1);
+      if (!direct) {
+        const finishDismiss = closeSettings.mock.lastCall?.[0];
+        expect(finishDismiss).toBeDefined();
+        expect(navigation.replace).not.toHaveBeenCalled();
+        expect(testStore.get(draftAtom())).toBeDefined();
+        act(() => finishDismiss?.());
+      }
+      expect(navigation.replace).toHaveBeenCalledTimes(1);
+      expect(atExit).toBe('0');
+      expect(amount.closest('[data-collapsable="false"]')).toBeTruthy();
+    },
+  );
+
+  it('does not leave the Android ticket after a cancelled confirmation', async () => {
+    mocks['@onekeyhq/shared/src/platformEnv'].default.isNativeAndroid = true;
+    const { dialog } = await reviewWithDialog();
+    await act(async () => fireEvent.click(dialog.getByText('Dismiss dialog')));
+    expect(navigation.replace).not.toHaveBeenCalled();
+    expect(sdkOrder).not.toHaveBeenCalled();
+    expect(testStore.get(draftAtom())).toBeDefined();
+  });
+
   it('sends one opening order for two confirms while the market quote is pending', async () => {
     const quote = Promise.withResolvers<string>();
     getMarketOrderReferencePrice.mockReturnValue(quote.promise);
@@ -1575,6 +1805,58 @@ describe('Easy orders at the exchange SDK', () => {
           ],
         }),
       );
+    },
+  );
+
+  it.each([
+    ['refresh', true],
+    ['wallet', true],
+    ['mode', true],
+    ['wallet', false],
+    ['mode', false],
+  ] as const)(
+    'only submits a Pro limit order for the reviewed signer after a same-address %s update (UI synced: %s)',
+    async (change, synced) => {
+      const { showOrderConfirmDialog: show } = jest.requireActual<
+        typeof import('../components/TradingPanel/modals/OrderConfirmModal')
+      >('../components/TradingPanel/modals/OrderConfirmModal');
+      const { tradingFormAtom } =
+        await import('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms');
+      testStore.set(activeSignerAtom, {
+        accountId: change === 'wallet' ? 'wallet-b' : 'wallet-a',
+        signingMode: change === 'mode' ? 'agent' : 'main',
+      });
+      show({
+        sourcePage: { hostKey: 'main-host', ownerKey: 'perps-page' },
+        intl: createIntl({ locale: 'en', onError: () => {} }),
+        expectedCoin: 'BTC',
+        expectedAccountAddress: accountA,
+        formData: {
+          ...testStore.get(tradingFormAtom()),
+          type: 'limit',
+          price: '52000',
+          size: '0.00192',
+        },
+      });
+      const dialog = render(<>{dialogContent}</>);
+      const confirm = dialog.getByTestId('perp-btn');
+      // The background already uses wallet-a/main. Extension pages can
+      // receive that update after the user presses Confirm.
+      if (synced) {
+        await act(async () =>
+          testStore.set(activeSignerAtom, {
+            accountId: 'wallet-a',
+            signingMode: 'main',
+          }),
+        );
+      }
+      expect(confirm.isConnected).toBe(!synced || change === 'refresh');
+      await act(async () => fireEvent.click(confirm));
+      expect(orderOpen).toHaveBeenCalledTimes(
+        !synced || change === 'refresh' ? 1 : 0,
+      );
+      expect(sdkOrder).toHaveBeenCalledTimes(change === 'refresh' ? 1 : 0);
+      expect(dialog.queryByTestId('perp-btn')).toBeNull();
     },
   );
 

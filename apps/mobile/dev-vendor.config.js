@@ -1,6 +1,11 @@
+const assert = require('assert/strict');
 const path = require('path');
 
-const { isMobileLockdownEnabled } = require('./plugins/mobileLockdown');
+const {
+  getMobileLockdownE2ERunId,
+  getMobileLockdownWebEmbedCandidateEnabled,
+  isMobileLockdownEnabled,
+} = require('./plugins/mobileLockdown');
 
 const SCHEMA_VERSION = 4;
 const STRATEGY_VERSION = 5;
@@ -27,6 +32,8 @@ const transformationEnvironment = {
   ONEKEY_STARTUP_PROFILE: undefined,
   ONEKEY_PLATFORM: 'app',
   ONEKEY_MOBILE_LOCKDOWN: 'true',
+  ONEKEY_MOBILE_LOCKDOWN_E2E: undefined,
+  ONEKEY_MOBILE_WEB_EMBED_ASSET_LOADER: 'false',
   PERF_MONITOR_ENABLED: undefined,
   RN_HARNESS: undefined,
   SPLIT_BUNDLE_SEGMENTS: undefined,
@@ -57,6 +64,10 @@ const fingerprintFiles = [
   'apps/mobile/svgx-transformer.js',
   'apps/mobile/src/security/finishMobileLockdown.ts',
   'apps/mobile/src/security/repair.js',
+  'apps/mobile/src/security/mobileLockdownReleaseCheck.ts',
+  'apps/mobile/src/security/mobileLockdownReleaseMarker.ts',
+  'apps/mobile/src/security/mobileLockdownReleaseProbe.ts',
+  'apps/mobile/src/security/mobileLockdownWebEmbedReleaseCheck.ts',
   'development/babelTools.js',
   'development/developmentConsts.js',
   'development/env.js',
@@ -312,8 +323,11 @@ const shellInputFiles = {
     'apps/mobile/ios/Podfile.properties.json',
     'apps/mobile/ios/PrivacyInfo.xcprivacy',
     'apps/mobile/ios/sentry.properties',
+    'apps/mobile/scripts/build-ios-dev-shell.js',
     'apps/mobile/scripts/inject-sentry-native-config.sh',
+    'apps/mobile/scripts/install-ios-dev-shell-pods.js',
     'apps/mobile/scripts/ios-simulator-signing.js',
+    'apps/mobile/scripts/repair-ios-trunk-spec.py',
     'packages/components/src/hocs/Provider/fonts/GeistMono-Medium.ttf',
     'packages/components/src/hocs/Provider/fonts/GeistMono-Regular.ttf',
   ],
@@ -323,6 +337,7 @@ const shellInputFiles = {
     'apps/mobile/package.json',
     'apps/mobile/react-native.config.js',
     'apps/mobile/scripts/build-mobile-dev-shell.js',
+    'apps/mobile/scripts/mobile-dev-shell-build-utils.js',
     'development/scripts/prepare-mmkv-source.js',
     'packages/components/src/hocs/Provider/fonts/fallback/Inter-Bold.ttf',
     'packages/components/src/hocs/Provider/fonts/fallback/Inter-Medium.ttf',
@@ -332,7 +347,13 @@ const shellInputFiles = {
 };
 
 function applyTransformationEnvironment(env) {
+  assert.equal(
+    getMobileLockdownWebEmbedCandidateEnabled(env),
+    false,
+    'Protected WebEmbed candidates require Release bundles, not development vendor caches.',
+  );
   const mobileLockdownEnabled = isMobileLockdownEnabled(env);
+  const e2eRunId = getMobileLockdownE2ERunId(env);
   for (const [key, value] of Object.entries(transformationEnvironment)) {
     if (value === undefined) {
       delete env[key];
@@ -341,6 +362,7 @@ function applyTransformationEnvironment(env) {
     }
   }
   env.ONEKEY_MOBILE_LOCKDOWN = String(mobileLockdownEnabled);
+  if (e2eRunId) env.ONEKEY_MOBILE_LOCKDOWN_E2E = e2eRunId;
 }
 
 const HARDWARE_SDK_MODULE_PREFIXES = [

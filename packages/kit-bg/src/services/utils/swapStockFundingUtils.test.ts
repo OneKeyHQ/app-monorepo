@@ -1,6 +1,7 @@
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
 import {
+  decideStockTopUpSource,
   getStockFundingTokenKey,
   isStockPayNetworkFunded,
   selectStockFundingToken,
@@ -222,5 +223,140 @@ describe('stock top-up source selection', () => {
     expect(select([bnb, arbUsdc], { ...options, neededUsd: '24' })).toEqual(
       bnb,
     );
+  });
+});
+
+describe('stock top-up source decided before every network answers', () => {
+  const bnb: ISwapToken = {
+    symbol: 'BNB',
+    networkId: 'evm--56',
+    contractAddress: '',
+    isNative: true,
+    decimals: 18,
+    balanceParsed: '0.05',
+    price: '600',
+  };
+  const arbUsdc = token('USDC', '40', 'evm--42161');
+  // Only the pay network has answered; the others are still being read.
+  const decideEarly = (
+    tokens: ISwapToken[],
+    options: {
+      neededUsd?: string;
+      reserveGasByNetwork?: Record<string, number>;
+    } = {},
+  ) =>
+    decideStockTopUpSource({
+      tokens,
+      targetNetworkId: 'evm--56',
+      pendingNetworkIds: ['evm--1', 'evm--42161'],
+      ...options,
+    });
+
+  it('answers when the pay network native token covers the shortfall', () => {
+    expect(decideEarly([bnb], { neededUsd: '20' })).toEqual({
+      token: bnb,
+      settled: true,
+    });
+  });
+
+  it('answers when the pay network native token is worth $20 and no shortfall is named', () => {
+    expect(decideEarly([bnb])).toEqual({ token: bnb, settled: true });
+  });
+
+  it('waits when another network could still cover the shortfall', () => {
+    // $30 of BNB is the pick so far, but cannot pay for $45.
+    expect(decideEarly([bnb], { neededUsd: '45' }).settled).toBe(false);
+    // Covered before fees, not after them.
+    expect(
+      decideEarly([bnb], {
+        neededUsd: '28',
+        reserveGasByNetwork: { 'evm--56': 0.01 },
+      }).settled,
+    ).toBe(false);
+  });
+
+  it('waits when the pay network has nothing that qualifies on its own', () => {
+    expect(decideEarly([{ ...bnb, balanceParsed: '0.03' }]).settled).toBe(
+      false,
+    );
+    expect(decideEarly([]).settled).toBe(false);
+  });
+
+  it('never answers before the pay network itself', () => {
+    expect(
+      decideStockTopUpSource({
+        tokens: [arbUsdc],
+        targetNetworkId: 'evm--56',
+        pendingNetworkIds: ['evm--56'],
+      }).settled,
+    ).toBe(false);
+  });
+
+  it('agrees with the full choice whenever it answers early', () => {
+    // Deterministic pseudo-random wallets: for any subset of networks still
+    // pending, an early answer must be the token the full holdings would give.
+    let seed = 20_261_214;
+    const random = () => {
+      seed = (seed * 1_664_525 + 1_013_904_223) % 2 ** 32;
+      return seed / 2 ** 32;
+    };
+    const pickOne = <T>(items: readonly T[]) =>
+      items[Math.floor(random() * items.length)];
+    const values = [0, 4.99, 5, 12, 19.99, 20, 20.01, 37, 80, 400];
+    const networks = ['n1', 'n2', 'n3', 'n4', 'n5'];
+    let earlyAnswers = 0;
+    for (let i = 0; i < 4000; i += 1) {
+      const targetNetworkId = pickOne(networks);
+      const tokens: ISwapToken[] = [];
+      const reserveGasByNetwork: Record<string, number> = {};
+      for (const networkId of networks) {
+        const price = pickOne([0.5, 650, 3100]);
+        const nativeValue = pickOne(values);
+        if (nativeValue > 0) {
+          tokens.push({
+            symbol: 'NAT',
+            networkId,
+            contractAddress: '',
+            isNative: true,
+            decimals: 18,
+            balanceParsed: String(nativeValue / price),
+            price: String(price),
+          });
+          reserveGasByNetwork[networkId] = (nativeValue / price) * random();
+        }
+        for (const symbol of ['USDT', 'USDC', 'PEPE']) {
+          const value = pickOne(values);
+          if (value > 0 && random() < 0.4) {
+            tokens.push(token(symbol, String(value), networkId));
+          }
+        }
+      }
+      const params = {
+        targetNetworkId,
+        reserveGasByNetwork,
+        neededUsd: pickOne([undefined, '0', '10', '30', '75', '500']),
+      };
+      const full = selectStockTopUpSource({ ...params, tokens });
+      expect(decideStockTopUpSource({ ...params, tokens })).toEqual({
+        token: full,
+        settled: true,
+      });
+      const pendingNetworkIds = networks.filter(
+        (networkId) => networkId !== targetNetworkId && random() < 0.7,
+      );
+      const early = decideStockTopUpSource({
+        ...params,
+        tokens: tokens.filter(
+          (item) => !pendingNetworkIds.includes(item.networkId),
+        ),
+        pendingNetworkIds,
+      });
+      if (early.settled) {
+        earlyAnswers += 1;
+        expect(early.token).toBe(full);
+      }
+    }
+    // The property is only meaningful if early answers actually happen.
+    expect(earlyAnswers).toBeGreaterThan(500);
   });
 });

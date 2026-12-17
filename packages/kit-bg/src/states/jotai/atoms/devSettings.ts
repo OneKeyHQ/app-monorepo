@@ -89,17 +89,14 @@ export interface IDevSettings {
   // Skip the embedded Stripe card form and open the RevenueCat Purchase Link
   // directly (web / desktop / extension). Needs a restart.
   usePrimeHostedCardCheckout?: boolean;
-  // Load the pre-#13914 Stripe.js to reproduce its retired iframe resources.
-  // Web / desktop / extension only; needs a restart.
-  useFaultyPrimeStripeJs?: boolean;
   // Make Prime plan loading fail with this RevenueCat error code to check
   // each paywall fail state. 'off' loads plans normally.
   primeFetchPackagesFault?: IPrimeFetchPackagesFault;
   showWebviewDevTools?: boolean;
   // strict signature alert display
   strictSignatureAlert?: boolean;
-  // the redesigned confirm page body
-  newConfirmLayout?: boolean;
+  // go back to the confirm page from before the redesign
+  legacyConfirmLayout?: boolean;
   // enable analytics requests in dev environment
   enableAnalyticsRequest?: boolean;
   autoNavigation?: {
@@ -120,6 +117,9 @@ export interface IDevSettings {
   // Show the Web-only Account Selector React Context inspector.
   showAccountSelectorMirrorInspector?: boolean;
   showPerpsRenderStats?: boolean;
+  // Use the scroll layouts instead of the pagers for Perps Pro and the Perps
+  // market detail on iOS/Android.
+  usePerpsLegacyMobileLayout?: boolean;
   // Route Unifold deposits to the Arbitrum USDC destination instead of
   // HyperCore, so the whole deposit pipeline can be exercised for source-chain
   // gas only (funds settle back into the user's own wallet). Dev builds only —
@@ -187,6 +187,14 @@ export interface IDevSettings {
   // it; an unset phase follows the release. Only honored while dev mode is
   // enabled.
   earnPhonePhases?: Partial<Record<IEarnPhonePhaseName, boolean>>;
+  // Stop Swap from asking Gas Account to sponsor an approve + swap sequence
+  // (OK-68612). The request is on by default while dev mode is enabled and is
+  // never made outside it.
+  disableSwapGasAccountApproveSequence?: boolean;
+  // Offer the Perps liquidation map (OK-67764) on the desktop-layout chart:
+  // its chart settings section, the map, its hover card and its provider
+  // reads. Off by default; only honored while dev mode is enabled.
+  enablePerpsLiquidationMap?: boolean;
   // Dev builds only: turning on hardware Cloud sync signs with a fixed test
   // key instead of a device, so end-to-end runs need no hardware.
   hardwareCloudSyncSoftwareKey?: boolean;
@@ -221,6 +229,14 @@ export function getDevSettingsIgnoreReviewControl(
   return Boolean(devSettings.settings?.ignoreReviewControl);
 }
 
+// The redesigned confirm page is what everyone gets. A developer can switch
+// back to the page from before the redesign to compare the two.
+export function getDevSettingsNewConfirmLayout(
+  devSettings: IDevSettingsPersistAtom,
+) {
+  return !(devSettings.enabled && devSettings.settings?.legacyConfirmLayout);
+}
+
 export function getDevSettingsForceEarnClientFeatures(
   devSettings: IDevSettingsPersistAtom,
 ) {
@@ -241,6 +257,29 @@ export function getDevSettingsSkipInsufficientBalanceCheck(
     devSettings.settings?.skipInsufficientBalanceCheckWhenSignOnly,
   );
 }
+
+// Dev-only until the sequence's send path is released: without dev mode the
+// approve + swap batch estimate never carries the Gas Account fields.
+export function getDevSettingsSwapGasAccountApproveSequenceEnabled(
+  devSettings: IDevSettingsPersistAtom,
+) {
+  if (!devSettings.enabled) {
+    return false;
+  }
+  return devSettings.settings?.disableSwapGasAccountApproveSequence !== true;
+}
+
+// The liquidation map is a prototype: without dev mode and its own switch the
+// Perps chart neither offers, draws nor reads it.
+export function getDevSettingsPerpsLiquidationMapEnabled(
+  devSettings: IDevSettingsPersistAtom,
+) {
+  if (!devSettings.enabled) {
+    return false;
+  }
+  return devSettings.settings?.enablePerpsLiquidationMap === true;
+}
+
 export const {
   target: devSettingsPersistAtom,
   use: useDevSettingsPersistAtom,
@@ -257,14 +296,13 @@ export const {
       disableAllShortcuts: false,
       webviewDebuggingEnabled: false,
       strictSignatureAlert: false,
-      newConfirmLayout: false,
+      legacyConfirmLayout: false,
       enableAnalyticsRequest: false,
       enableKeylessDebugInfo: false,
       enableBotWalletFeature: false,
       showPrimeTest: true,
       usePrimeSandboxPayment: platformEnv.isDev,
       usePrimeHostedCardCheckout: false,
-      useFaultyPrimeStripeJs: false,
       primeFetchPackagesFault: 'off',
       showPerformanceMonitor: false,
       showPerformanceMonitorV2: false,

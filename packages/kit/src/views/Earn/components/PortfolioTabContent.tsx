@@ -1,9 +1,10 @@
-import { createContext, memo, useCallback, useContext, useMemo } from 'react';
+import { createContext, memo, useCallback, useContext } from 'react';
 
 import { useIntl } from 'react-intl';
 
 import { Button } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import type { IEarnAvailableAssetV2 } from '@onekeyhq/shared/types/earn';
 import {
   EEarnLabels,
   EStakingActionType,
@@ -18,7 +19,10 @@ import { EarnText } from '../../Staking/components/ProtocolDetails/EarnText';
 import { buildLocalTxStatusSyncId } from '../../Staking/utils/utils';
 import { useIsEarnDesktopDesign } from '../hooks/useEarnLayout';
 import { usePortfolioAction } from '../hooks/usePortfolioAction';
-import { useStakingPendingTxsByInfo } from '../hooks/useStakingPendingTxs';
+import {
+  STAKING_TX_SETTLE_DELAY_MS,
+  useStakingPendingTxsByInfo,
+} from '../hooks/useStakingPendingTxs';
 import { getEarnProtocol } from '../protocols';
 import {
   type IPortfolioClaimProtocolIdentity,
@@ -70,6 +74,7 @@ export const getRewardButtonText = (
 };
 
 type IPortfolioPendingTxsContext = {
+  positionAssets?: IEarnAvailableAssetV2[];
   onRefresh?: (options?: IRefreshOptions) => Promise<void>;
 };
 
@@ -128,12 +133,14 @@ const WrappedActionButtonCmp = ({
   const intl = useIntl();
   const { activeAccount } = useActiveAccount({ num: 0 });
   const { account, indexedAccount } = activeAccount;
-  const { onRefresh } = usePortfolioPendingTxs();
-  const handleActionSuccess = useCallback(async () => {
-    void onRefresh?.({
-      provider: asset.metadata.protocol.providerDetail.code,
-    });
-  }, [onRefresh, asset.metadata.protocol.providerDetail.code]);
+  const { onRefresh, positionAssets } = usePortfolioPendingTxs();
+  const handleActionSuccess = useCallback(
+    async () =>
+      onRefresh?.({
+        provider: asset.metadata.protocol.providerDetail.code,
+      }),
+    [onRefresh, asset.metadata.protocol.providerDetail.code],
+  );
   const providerName = asset?.metadata?.protocol?.providerDetail?.code;
   const usesClaimRewardTokenAddress =
     getEarnProtocol(providerName).usesClaimRewardTokenAddress();
@@ -195,13 +202,19 @@ const WrappedActionButtonCmp = ({
     },
     [stakeTag, rewardSymbol, reward.button.type],
   );
-  const { filteredTxs: pendingTxs = [] } = useStakingPendingTxsByInfo({
-    filter: pendingTxsFilter,
-    onRefresh: handleActionSuccess,
-  });
-  const isPending = useMemo(() => {
-    return pendingTxs.length > 0;
-  }, [pendingTxs]);
+  const { filteredTxs: pendingTxs = [], isSettling } =
+    useStakingPendingTxsByInfo({
+      filter: pendingTxsFilter,
+      positionAssets,
+      onRefresh: handleActionSuccess,
+      // As every other read after a transaction (OK-63659): fired the moment
+      // the transaction confirms, a refresh reads the figures from before it
+      // and has the server keep them
+      onRefreshDelayMs: STAKING_TX_SETTLE_DELAY_MS,
+    });
+  // The button waits on its transaction and then on the read after it:
+  // offered again in between, it claimed a reward already claimed (QA 103)
+  const isPending = pendingTxs.length > 0 || isSettling;
   // The indexed account the way the positions are read: a wallet without a
   // network account (all networks on an HD or hardware wallet) still claims.
   const indexedAccountId = account?.indexedAccountId || indexedAccount?.id;
@@ -211,7 +224,6 @@ const WrappedActionButtonCmp = ({
     accountUnavailable,
     retryAccount,
     handleAction,
-    cancelWithdrawalBlocked,
   } = usePortfolioAction({
     accountId: account?.id || '',
     networkId: asset.metadata.network.networkId,
@@ -275,10 +287,6 @@ const WrappedActionButtonCmp = ({
     isPending ||
     accountUnavailable ||
     isClaimIdentityUnavailable ||
-    // A withdrawal of the position whose send is unknown holds its direct
-    // cancellation (WD-FOREIGN-3); the button says so instead of failing late
-    (reward.button.type === EStakingActionType.CancelWithdrawal &&
-      cancelWithdrawalBlocked) ||
     getRewardButtonDisabled(reward.button);
   const buttonText = getRewardButtonText(reward.button);
 

@@ -16,6 +16,8 @@ import { EAppUpdateRoutes, EModalRoutes } from '@onekeyhq/shared/src/routes';
 const mockPush = jest.fn();
 const mockPushFullModal = jest.fn();
 const mockGetUpdateInfo = jest.fn<Promise<IAppUpdateInfo>, []>();
+const mockRelease = jest.fn();
+const mockCloseDesktopUpdateDetails = jest.fn(async () => {});
 const mockPopStack = jest.fn();
 const mockDownloadPackage = jest.fn();
 const mockDownloadASC = jest.fn(async () => {});
@@ -49,7 +51,7 @@ jest.mock('@onekeyhq/components', () => {
     onConfirmText?: string;
   }) => <button onClick={onConfirm}>{onConfirmText}</button>;
   return {
-    acquireDeferredGuideBlocker: () => jest.fn(),
+    acquireDeferredGuideBlocker: () => mockRelease,
     Page,
     YStack: ({ children }: { children: ReactNode }) => <>{children}</>,
   };
@@ -119,7 +121,7 @@ jest.mock('@onekeyhq/kit/src/components/AppUpdate', () => {
 jest.mock(
   '@onekeyhq/kit/src/components/AppUpdate/openDesktopUpdateDetails',
   () => ({
-    closeDesktopUpdateDetails: async () => {},
+    closeDesktopUpdateDetails: () => mockCloseDesktopUpdateDetails(),
     openDesktopUpdateDetails: (...args: unknown[]) =>
       mockOpenDesktopUpdateDetails(...args),
   }),
@@ -138,6 +140,7 @@ beforeEach(() => {
     updateStrategy: EUpdateStrategy.manual,
     downloadUrl: 'https://cdn.onekey.so/OneKey-6.9.0.dmg',
   };
+  mockGetUpdateInfo.mockImplementation(async () => mockUpdateData);
 });
 
 describe('UpdatePreviewActionButton desktop capsule consolidation (change #2)', () => {
@@ -209,11 +212,11 @@ describe('UpdatePreviewActionButton desktop capsule consolidation (change #2)', 
     'hands off %s to a locked preview when preflight publishes a force update',
     async (status) => {
       mockUpdateData.status = status;
-      mockGetUpdateInfo.mockResolvedValueOnce({
+      const forceTarget = {
         ...mockUpdateData,
         latestVersion: '7.0.0',
         updateStrategy: EUpdateStrategy.force,
-      });
+      };
       mockDownloadPackage.mockImplementationOnce(
         async ({
           onForceUpdate,
@@ -221,6 +224,7 @@ describe('UpdatePreviewActionButton desktop capsule consolidation (change #2)', 
           onForceUpdate: (version: string) => Promise<void>;
         }) => {
           expect(mockPopStack).toHaveBeenCalledTimes(1);
+          mockGetUpdateInfo.mockResolvedValue(forceTarget);
           await onForceUpdate('7.0.0');
         },
       );
@@ -255,6 +259,66 @@ describe('UpdatePreviewActionButton desktop capsule consolidation (change #2)', 
     },
   );
 
+  it.each(['force', 'replacement', 'unlocked'])(
+    'rechecks the same-version force retry before pushing the preview (%s)',
+    async (outcome) => {
+      mockUpdateData.status = EAppUpdateStatus.failed;
+      const force = {
+        ...mockUpdateData,
+        status: EAppUpdateStatus.downloadPackage,
+        updateStrategy: EUpdateStrategy.force,
+      };
+      mockDownloadPackage.mockImplementationOnce(
+        async ({
+          onDownloadStarted,
+        }: {
+          onDownloadStarted: (data: IAppUpdateInfo) => Promise<void>;
+        }) => {
+          mockGetUpdateInfo.mockResolvedValueOnce(force).mockResolvedValueOnce({
+            ...force,
+            latestVersion:
+              outcome === 'replacement' ? '7.0.0' : force.latestVersion,
+            updateStrategy:
+              outcome === 'unlocked'
+                ? EUpdateStrategy.manual
+                : EUpdateStrategy.force,
+          });
+          await onDownloadStarted(force);
+        },
+      );
+      render(
+        <UpdatePreviewActionButton autoClose={false} isForceUpdate={false} />,
+      );
+      await act(async () => fireEvent.click(screen.getByRole('button')));
+      expect(mockCloseDesktopUpdateDetails).toHaveBeenCalledTimes(1);
+      expect(mockPushFullModal).toHaveBeenCalledTimes(
+        outcome === 'force' ? 1 : 0,
+      );
+      expect(mockOpenDesktopUpdateDetails).not.toHaveBeenCalled();
+      expect(mockRelease).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it('opens progress when an automatic download starts during preview dismissal', async () => {
+    const started = {
+      ...mockUpdateData,
+      status: EAppUpdateStatus.downloadPackage,
+    };
+    mockPopStack.mockImplementationOnce(() => {
+      mockGetUpdateInfo.mockResolvedValue(started);
+    });
+    render(
+      <UpdatePreviewActionButton autoClose={false} isForceUpdate={false} />,
+    );
+    await act(async () => fireEvent.click(screen.getByRole('button')));
+    expect(mockDownloadPackage).not.toHaveBeenCalled();
+    expect(mockOpenDesktopUpdateDetails).toHaveBeenCalledWith(
+      started,
+      expect.objectContaining({ onlyIfHostUnavailable: true }),
+    );
+    expect(mockRelease).toHaveBeenCalledTimes(1);
+  });
+
   it('requests progress from settings after the accepted download begins', async () => {
     const started = {
       ...mockUpdateData,
@@ -267,6 +331,7 @@ describe('UpdatePreviewActionButton desktop capsule consolidation (change #2)', 
         onDownloadStarted: (data: IAppUpdateInfo) => Promise<void>;
       }) => {
         expect(mockPopStack).toHaveBeenCalledTimes(1);
+        mockGetUpdateInfo.mockResolvedValue(started);
         await onDownloadStarted(started);
       },
     );

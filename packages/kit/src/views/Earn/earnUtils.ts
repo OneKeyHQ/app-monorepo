@@ -57,6 +57,7 @@ import {
   getShareNameByNetworkId,
   getShareNetworkParam,
 } from './utils/earnShareNetworkUtils';
+import { USD_AI_USDC_PAY_KEY } from './utils/usdAiOtherStrategy';
 
 import type { IAppNavigation } from '../../hooks/useAppNavigation';
 
@@ -200,6 +201,9 @@ export function getEarnExpandTabTargetForRoute(
           symbol: vaultParams.symbol,
           provider: vaultParams.provider,
           vault: vaultParams.vault,
+          ...(vaultParams.payKey === USD_AI_USDC_PAY_KEY
+            ? { payUsdc: true }
+            : {}),
         };
       }
       break;
@@ -762,8 +766,12 @@ export const EarnNavigation = {
       // The network it opens on: with allNetworks, the starting offer's
       networkId: string;
       logoURI?: string;
+      assetId?: string;
+      depositRoute?: string;
       // The offer to start on; the best rate otherwise
       offerKey?: string;
+      // Initial Pay-with token key (e.g. Arbitrum USDC from Other strategy entry)
+      payKey?: string;
       // An amount of the token to start on (what a withdrawal took out)
       amount?: string;
       // That offer alone, with none to switch to
@@ -801,6 +809,7 @@ export const EarnNavigation = {
         logoURI: params.logoURI,
         allNetworks: params.allNetworks,
         offerKey: params.offerKey,
+        ...(params.payKey === USD_AI_USDC_PAY_KEY ? { payUsdc: true } : {}),
         utm: params.utm,
         guide: params.guide,
       });
@@ -818,7 +827,19 @@ export const EarnNavigation = {
         onStakeWithdrawSuccess: params.onSuccess,
         utm: params.utm,
         earnOffers: {
+          ...(params.assetId
+            ? {
+                assetPick: {
+                  kind: 'token',
+                  symbol: params.symbol,
+                  assetId: params.assetId,
+                  networkId: params.allNetworks ? undefined : params.networkId,
+                },
+              }
+            : {}),
           offerKey: params.offerKey,
+          ...(params.depositRoute && { depositRoute: params.depositRoute }),
+          payKey: params.payKey,
           amount: params.amount,
           offerOnly: params.offerOnly,
           wide:
