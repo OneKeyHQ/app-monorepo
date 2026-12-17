@@ -83,6 +83,8 @@ type ISwapTokenSelectorDesktopProps = {
   }) => ReactElement | null;
   currencySymbol: string;
   tokenListEmptyComponent?: ReactElement | null;
+  // Follows the last native row.
+  tokenListFooterComponent?: ReactElement;
   hideNetworkColumn?: boolean;
   allSectionLabel?: string;
   // Adds a Favorites row under All networks. While it is selected no network
@@ -348,6 +350,7 @@ export function SwapTokenSelectorDesktop({
   useNativeTokenRows,
   currencySymbol,
   tokenListEmptyComponent,
+  tokenListFooterComponent,
   hideNetworkColumn,
   allSectionLabel,
   favorites,
@@ -769,6 +772,7 @@ export function SwapTokenSelectorDesktop({
               keyboardShouldPersistTaps="handled"
               onRowAction={onNativeRowAction}
               onActionAnchorInvalidated={onNativeAnchorInvalidated}
+              listFooter={tokenListFooterComponent}
               listEmpty={
                 tokenListEmptyComponent ?? (
                   <TokenSearchEmpty
