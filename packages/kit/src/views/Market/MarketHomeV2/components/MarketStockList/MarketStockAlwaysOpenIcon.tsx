@@ -5,7 +5,7 @@ export function MarketStockAlwaysOpenIcon() {
   return (
     <Icon
       name="Clock247Outline"
-      size="$3.5"
+      size="$4"
       color="$iconSuccess"
       flexShrink={0}
       accessibilityLabel="24/7"

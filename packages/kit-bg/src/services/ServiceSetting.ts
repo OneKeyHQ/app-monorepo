@@ -657,6 +657,10 @@ class ServiceSetting extends ServiceBase {
     return response.data.data.find((item) => item.key === key)?.value;
   }
 
+  public async fetchJPushCountryCodeOverride() {
+    return this.fetchUtilitySettingValue('jpushCountryCodeOverride');
+  }
+
   private _fetchInscriptionProtectionControl = memoizee(
     async () => {
       const value = await this.fetchUtilitySettingValue(

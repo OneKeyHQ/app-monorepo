@@ -12,6 +12,7 @@ import {
   TradingViewChartModeSelectContext,
 } from './TradingViewChartControls';
 import { TradingViewDesktopChartToolsContext } from './TradingViewDesktopChartToolsContext';
+import { TradingViewDesktopHeaderActionsContext } from './TradingViewDesktopHeaderActionsContext';
 import { TradingViewDesktopToolbarContext } from './TradingViewDesktopToolbarContext';
 
 const mockWorkspaceSelect = {
@@ -813,5 +814,168 @@ describe('TradingView chart controls', () => {
       </TradingViewDesktopChartToolsContext.Provider>,
     );
     expect(screen.getByTestId('host-chart-tools')).toBeTruthy();
+  });
+});
+
+const renderInHostHeader = (actions: ReactNode) => (
+  <div data-testid="host-header">{actions}</div>
+);
+const renderNoHostHeaderActions = () => null;
+const mockRenderInHostHeader = jest.fn(renderInHostHeader);
+
+describe('view actions in a host header', () => {
+  const TRAILING_CONTROLS = (
+    <>
+      <button data-testid="host-floating-window" type="button">
+        Floating window
+      </button>
+      <button data-testid="host-split-layout" type="button">
+        Split layout
+      </button>
+    </>
+  );
+  const DESKTOP_PROPS: ComponentProps<typeof TradingViewChartControls> = {
+    ...BASE_PROPS,
+    chartMode: 'native',
+    layoutMode: 'desktop',
+    onChartSwitch: jest.fn(),
+    onFullscreenToggle: jest.fn(),
+    trailingControl: TRAILING_CONTROLS,
+  };
+  // The row's separators, drawn by the mocked Stack at this height.
+  const countSeparators = () =>
+    screen
+      .getByTestId('trading-view-desktop-toolbar')
+      .querySelectorAll('[data-height="$6"]').length;
+
+  it('moves the expand toggle and the trailing controls into the header, in the row order', () => {
+    const { unmount } = render(<TradingViewChartControls {...DESKTOP_PROPS} />);
+    // Without a host they end the row after the chart switch.
+    const toolbar = screen.getByTestId('trading-view-desktop-toolbar');
+    expect(
+      toolbar.contains(
+        screen.getByTestId('trading-view-native-fullscreen-toggle'),
+      ),
+    ).toBe(true);
+    expect(toolbar.contains(screen.getByTestId('host-split-layout'))).toBe(
+      true,
+    );
+    expect(countSeparators()).toBe(1);
+    unmount();
+
+    render(
+      <TradingViewDesktopHeaderActionsContext.Provider
+        value={renderInHostHeader}
+      >
+        <TradingViewChartControls {...DESKTOP_PROPS} />
+      </TradingViewDesktopHeaderActionsContext.Provider>,
+    );
+    const header = screen.getByTestId('host-header');
+    const actions = [
+      'trading-view-native-fullscreen-toggle',
+      'host-floating-window',
+      'host-split-layout',
+    ].map((testID) => screen.getByTestId(testID));
+    actions.forEach((action) => {
+      expect(header.contains(action)).toBe(true);
+      expect(
+        screen.getByTestId('trading-view-desktop-toolbar').contains(action),
+      ).toBe(false);
+    });
+    expect(
+      Array.from(header.querySelectorAll('button')).map((item) =>
+        item.getAttribute('data-testid'),
+      ),
+    ).toEqual([
+      'trading-view-native-fullscreen-toggle',
+      'host-floating-window',
+      'host-split-layout',
+    ]);
+    // The chart switch stays and ends the row without a separator after it.
+    expect(
+      screen
+        .getByTestId('trading-view-desktop-toolbar')
+        .contains(screen.getByTestId('trading-view-chart-switch-trigger')),
+    ).toBe(true);
+    expect(countSeparators()).toBe(0);
+  });
+
+  it('still expands from the header', () => {
+    const handleFullscreenToggle = jest.fn();
+    render(
+      <TradingViewDesktopHeaderActionsContext.Provider
+        value={renderInHostHeader}
+      >
+        <TradingViewChartControls
+          {...DESKTOP_PROPS}
+          onFullscreenToggle={handleFullscreenToggle}
+        />
+      </TradingViewDesktopHeaderActionsContext.Provider>,
+    );
+    fireEvent.click(
+      screen.getByTestId('trading-view-native-fullscreen-toggle'),
+    );
+    expect(handleFullscreenToggle).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows nothing of them while the header hides them', () => {
+    render(
+      <TradingViewDesktopHeaderActionsContext.Provider
+        value={renderNoHostHeaderActions}
+      >
+        <TradingViewChartControls {...DESKTOP_PROPS} />
+      </TradingViewDesktopHeaderActionsContext.Provider>,
+    );
+    expect(
+      screen.queryByTestId('trading-view-native-fullscreen-toggle'),
+    ).toBeNull();
+    expect(screen.queryByTestId('host-floating-window')).toBeNull();
+    expect(
+      screen.getByTestId('trading-view-chart-switch-trigger'),
+    ).toBeTruthy();
+  });
+
+  it('keeps the header actions when the row has nothing else to show', () => {
+    render(
+      <TradingViewDesktopHeaderActionsContext.Provider
+        value={renderInHostHeader}
+      >
+        <TradingViewChartControls
+          {...BASE_PROPS}
+          layoutMode="desktop"
+          hasVisibleControls={false}
+          hasVisibleIntervalSelector={false}
+          onFullscreenToggle={jest.fn()}
+        />
+      </TradingViewDesktopHeaderActionsContext.Provider>,
+    );
+    expect(screen.queryByTestId('trading-view-chart-controls')).toBeNull();
+    expect(
+      screen
+        .getByTestId('host-header')
+        .contains(screen.getByTestId('trading-view-native-fullscreen-toggle')),
+    ).toBe(true);
+  });
+
+  it('leaves the mobile row as it is', () => {
+    mockRenderInHostHeader.mockClear();
+    render(
+      <TradingViewDesktopHeaderActionsContext.Provider
+        value={mockRenderInHostHeader}
+      >
+        <TradingViewChartControls
+          {...BASE_PROPS}
+          layoutMode="mobile"
+          onFullscreenToggle={jest.fn()}
+        />
+      </TradingViewDesktopHeaderActionsContext.Provider>,
+    );
+    expect(mockRenderInHostHeader).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('host-header')).toBeNull();
+    expect(
+      screen
+        .getByTestId('trading-view-chart-controls')
+        .contains(screen.getByTestId('trading-view-native-fullscreen-toggle')),
+    ).toBe(true);
   });
 });

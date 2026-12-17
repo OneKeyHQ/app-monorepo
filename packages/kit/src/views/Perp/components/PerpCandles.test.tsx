@@ -8,6 +8,7 @@ import type {
   ITradingViewChartMode,
   TradingViewChartModeSelectContext,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls';
+import { TradingViewDesktopHeaderActionsContext } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/TradingViewDesktopHeaderActionsContext';
 import {
   type ITradingViewNativeMultiChartProps,
   type ITradingViewNativeProps,
@@ -42,6 +43,8 @@ import { PerpNativeSplitPanel } from './PerpNativeCandles';
 let mockWorkspaceSelect: ContextType<typeof TradingViewChartModeSelectContext>;
 // What the page adds to the chart tools of the desktop controls row.
 let mockChartTools: ReactNode;
+// How the chart puts its view actions in the workspace header.
+let mockChartHeaderActions: ((actions: ReactNode) => ReactNode) | null = null;
 let mockAccountAddress: string | undefined;
 let mockCoin = 'ETH';
 let mockInstrumentMode: 'perp' | 'spot' = 'perp';
@@ -316,6 +319,13 @@ jest.mock('@onekeyhq/kit/src/components/TradingView/TradingViewNative', () => ({
         '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/TradingViewDesktopChartToolsContext',
       );
     mockChartTools = useContext(ToolsContext);
+    const { TradingViewDesktopHeaderActionsContext: HeaderActionsContext } =
+      jest.requireActual<
+        typeof import('@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/TradingViewDesktopHeaderActionsContext')
+      >(
+        '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/TradingViewDesktopHeaderActionsContext',
+      );
+    mockChartHeaderActions = useContext(HeaderActionsContext);
     return mockNativeChart(props);
   },
   replaceTradingViewNativeMultiChartLayout: (...args: unknown[]) => {
@@ -1812,6 +1822,76 @@ it.each(['native', 'tradingView'] as const)(
     }
   },
 );
+
+// Stands in for the workspace header that shows the chart's view actions.
+function MockHeader({ children }: { children?: ReactNode }) {
+  return children;
+}
+const renderInHeader = (actions: ReactNode) => (
+  <MockHeader>{actions}</MockHeader>
+);
+
+it('puts only the depth chart expand toggle in the workspace header while depth shows', () => {
+  const desktop = jest.replaceProperty(platformEnv, 'isDesktop', true);
+  const native = jest.replaceProperty(platformEnv, 'isNative', false);
+  mockCustomSettings.chartMode = 'native';
+  const view = render(
+    <TradingViewDesktopHeaderActionsContext.Provider value={renderInHeader}>
+      <PerpCandles />
+    </TradingViewDesktopHeaderActionsContext.Provider>,
+  );
+  const depthToggles = () =>
+    view.UNSAFE_queryAllByProps({ testID: 'perp-depth-fullscreen-toggle' });
+  try {
+    // The candles put their own actions in the header.
+    expect(mockChartHeaderActions).toBe(renderInHeader);
+    expect(depthToggles()).toHaveLength(0);
+
+    act(() => mockWorkspaceSelect?.onChange('depth'));
+    // The hidden candles keep theirs out of it, and depth puts its toggle in.
+    expect(mockChartHeaderActions).not.toBe(renderInHeader);
+    expect(mockChartHeaderActions?.('candle actions')).toBeNull();
+    const [toggle] = depthToggles();
+    expect(toggle).toBeDefined();
+    expect(
+      view.UNSAFE_getByType(MockHeader).findAllByProps({
+        testID: 'perp-depth-fullscreen-toggle',
+      }),
+    ).toHaveLength(1);
+    act(() => (toggle.props.onPress as () => void)());
+    const update = mockSetLayoutState.mock.lastCall?.[0] as (prev: {
+      chartExpanded?: boolean;
+    }) => { chartExpanded?: boolean };
+    expect(update({ chartExpanded: false })).toEqual({ chartExpanded: true });
+
+    act(() => mockWorkspaceSelect?.onChange('native'));
+    expect(mockChartHeaderActions).toBe(renderInHeader);
+    expect(depthToggles()).toHaveLength(0);
+  } finally {
+    view.unmount();
+    native.restore();
+    desktop.restore();
+  }
+});
+
+it('keeps the depth chart expand toggle in its row without a workspace header', () => {
+  const desktop = jest.replaceProperty(platformEnv, 'isDesktop', true);
+  const native = jest.replaceProperty(platformEnv, 'isNative', false);
+  mockCustomSettings.chartMode = 'native';
+  const view = render(<PerpCandles />);
+  try {
+    expect(mockChartHeaderActions).toBeNull();
+    act(() => mockWorkspaceSelect?.onChange('depth'));
+    expect(mockChartHeaderActions).toBeNull();
+    expect(
+      view.UNSAFE_queryAllByProps({ testID: 'perp-depth-fullscreen-toggle' }),
+    ).toHaveLength(1);
+  } finally {
+    view.unmount();
+    native.restore();
+    desktop.restore();
+  }
+});
 
 it('keeps the original extension order book without recent trades or depth tabs', () => {
   const web = jest.replaceProperty(platformEnv, 'isWeb', false);

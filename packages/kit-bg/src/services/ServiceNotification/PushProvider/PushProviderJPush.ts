@@ -1,4 +1,4 @@
-import JPush from 'jpush-react-native';
+import JPush, { JCore } from 'jpush-react-native';
 import { isString } from 'lodash';
 
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -29,6 +29,33 @@ export class PushProviderJPush extends PushProviderBase {
   constructor(props: IPushProviderBaseProps) {
     super(props);
     this.initJPush();
+    if (platformEnv.isNativeAndroid) {
+      void this.refreshCountryCodeOverride();
+    }
+  }
+
+  private async refreshCountryCodeOverride() {
+    // Older binaries accept a persistent country but ignore attempts to clear it.
+    try {
+      if (!JCore?.supportsCountryCodeReset?.()) {
+        return;
+      }
+      // JCore owns the saved override. Refresh for the next login without
+      // delaying startup or forcing a reconnect on an active session.
+      const value =
+        await this.backgroundApi.serviceSetting.fetchJPushCountryCodeOverride();
+      if (value !== undefined && typeof value !== 'string') {
+        return;
+      }
+      const code = value?.trim() ?? '';
+      if (!code || /^[a-zA-Z]{2}$/.test(code)) {
+        JCore.setCountryCode({ code: code.toLowerCase() });
+      }
+    } catch {
+      defaultLogger.notification.jpush.consoleError(
+        'Failed to refresh JPush country override',
+      );
+    }
   }
 
   private initJPush() {

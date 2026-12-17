@@ -6,6 +6,7 @@ import { InvalidAddress, NotImplemented } from '@onekeyhq/shared/src/errors';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
 import { noopObject } from '@onekeyhq/shared/src/utils/miscUtils';
+import { isHex64KeyFormat } from '@onekeyhq/shared/src/utils/privateKeyFormatUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import type {
   IAddressValidateBaseStatus,
@@ -13,6 +14,7 @@ import type {
 } from '@onekeyhq/shared/types/address';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 
+import { isWalletSecretSearchInput } from '../utils/walletSecretSearchUtils';
 import { vaultFactory } from '../vaults/factory';
 import {
   isLocalWalletNetwork,
@@ -155,8 +157,22 @@ class ServiceValidator extends ServiceBase {
   async validateAddressBatch(params: {
     networkIdList: string[];
     accountAddress: string;
+    // For an address that code supplies, never for typed text.
+    allowHex64Address?: boolean;
   }): Promise<{ isValid: boolean; networkIds: string[] }> {
-    const serverRequest = this.serverBatchValidateAddress(params);
+    // Search text that is a wallet credential stays on the device: only the
+    // local checks below run for it. A supplied address is let through only
+    // when it is 32-byte hex as a whole, with nothing around it.
+    const serverRequest = isWalletSecretSearchInput(params.accountAddress, {
+      allowHex64:
+        params.allowHex64Address &&
+        isHex64KeyFormat(params.accountAddress.trim()),
+    })
+      ? Promise.resolve({ isValid: false, networkIds: [] as string[] })
+      : this.serverBatchValidateAddress({
+          networkIdList: params.networkIdList,
+          accountAddress: params.accountAddress,
+        });
     serverRequest.catch(() => undefined);
     const isLocalWallet = await Promise.all(
       params.networkIdList.map((networkId) =>

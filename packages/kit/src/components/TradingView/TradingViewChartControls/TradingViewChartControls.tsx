@@ -33,6 +33,7 @@ import { TradingViewNativeIntervalSelector } from './intervalSelector/NativeInte
 import { WIDE_MOBILE_INTERVAL_AREA_MIN_WIDTH } from './intervalSelector/NativeIntervalUtils';
 import { PriceMarketCapSelect } from './priceMarketCap/PriceMarketCapSelect';
 import { TradingViewDesktopChartToolsContext } from './TradingViewDesktopChartToolsContext';
+import { TradingViewDesktopHeaderActionsContext } from './TradingViewDesktopHeaderActionsContext';
 import { TradingViewDesktopToolbarContext } from './TradingViewDesktopToolbarContext';
 import { HEADER_ICON_BUTTON_STYLE_PROPS } from './utils/NativeChartControlsShared';
 
@@ -312,9 +313,13 @@ export const TradingViewChartControls = memo(
   }: ITradingViewChartControlsProps) => {
     const desktopToolbar = useContext(TradingViewDesktopToolbarContext);
     const hostChartTools = useContext(TradingViewDesktopChartToolsContext);
+    const hostHeaderActions = useContext(
+      TradingViewDesktopHeaderActionsContext,
+    );
     const intl = useIntl();
     const isDesktopLayout = layoutMode === 'desktop';
     const desktopChartTools = isDesktopLayout ? hostChartTools : null;
+    const renderHeaderActions = isDesktopLayout ? hostHeaderActions : null;
     const [isWideMobileIntervalArea, setIsWideMobileIntervalArea] =
       useState(false);
     // The interval area fills the space beside the trailing tools, so its width
@@ -516,6 +521,18 @@ export const TradingViewChartControls = memo(
         {...HEADER_ICON_BUTTON_STYLE_PROPS}
       />
     ) : null;
+    // A host header takes the view actions out of the row, in the row's order.
+    const rowFullscreenControl = renderHeaderActions ? null : fullscreenControl;
+    const rowTrailingControl = renderHeaderActions ? null : trailingControl;
+    const headerActions =
+      renderHeaderActions && (fullscreenControl || trailingControl)
+        ? renderHeaderActions(
+            <XStack gap="$2" alignItems="center" flexShrink={0}>
+              {fullscreenControl}
+              {trailingControl}
+            </XStack>,
+          )
+        : null;
 
     const undoRedoControls =
       hasHistoryControls && onUndo && onRedo ? (
@@ -547,19 +564,20 @@ export const TradingViewChartControls = memo(
       isControlsReady &&
       !hasVisibleControls &&
       !hasCalendarControl &&
-      !hasFullscreenControl &&
+      !rowFullscreenControl &&
       !hasHistoryControls &&
       !rightControl &&
       !(
         isDesktopLayout &&
-        (leadingControl || trailingControl || layoutsControl)
+        (leadingControl || rowTrailingControl || layoutsControl)
       ) &&
       !desktopChartTools &&
       !chartSwitchControl &&
       !desktopFullscreenHeader &&
       !mobileFullscreenHeader
     ) {
-      return null;
+      // Nothing left for the row, but the header still shows its actions.
+      return headerActions;
     }
 
     const hasLeftChartTools = Boolean(
@@ -702,7 +720,7 @@ export const TradingViewChartControls = memo(
                 {priceMarketCapControl}
 
                 {priceMarketCapControl &&
-                (chartSwitchControl || fullscreenControl) ? (
+                (chartSwitchControl || rowFullscreenControl) ? (
                   <ToolbarSeparator />
                 ) : null}
               </XStack>
@@ -710,23 +728,25 @@ export const TradingViewChartControls = memo(
               <XStack gap="$2" alignItems="center" flexShrink={0}>
                 {layoutsControl}
 
-                {layoutsControl && (chartSwitchControl || fullscreenControl) ? (
+                {layoutsControl &&
+                (chartSwitchControl || rowFullscreenControl) ? (
                   <ToolbarSeparator />
                 ) : null}
 
                 {chartSwitchControl}
 
-                {chartSwitchControl && fullscreenControl ? (
+                {chartSwitchControl && rowFullscreenControl ? (
                   <ToolbarSeparator />
                 ) : null}
 
-                {fullscreenControl}
+                {rowFullscreenControl}
                 {rightControl}
-                {trailingControl}
+                {rowTrailingControl}
                 {desktopToolbar}
               </XStack>
             </XStack>
           </ToolbarContainer>
+          {headerActions}
         </Stack>
       );
     }
