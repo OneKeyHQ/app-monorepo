@@ -104,6 +104,7 @@ jest.mock('react-intl', () => ({
   useIntl: () => ({
     formatMessage: ({ id }: { id: string }, values?: { fee?: string }) =>
       values?.fee ?? id,
+    formatNumber: (value: number) => String(value),
   }),
 }));
 jest.mock('@onekeyhq/kit/src/components/AccountSelector', () => ({
