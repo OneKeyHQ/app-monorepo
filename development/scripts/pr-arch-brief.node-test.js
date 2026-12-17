@@ -16,6 +16,7 @@ const {
   analyzeArchWithModel,
   buildFindingKey,
   buildFindingLedger,
+  buildGateSignals,
   buildInlineReviewComments,
   computeSemanticDigest,
   createRepoTools,
@@ -2476,6 +2477,7 @@ test('workflow report publisher deduplicates inline comments by trusted bot (rul
     path.join(__dirname, '../../.github/workflows/pr-arch-brief.yml'),
     'utf8',
   );
+  assert.match(workflowText, /^      - edited$/m);
   const scriptMatch = workflowText.match(/script:\s*\|\n([\s\S]+)$/);
   assert.ok(scriptMatch, 'Expected report github-script block in workflow');
   const scriptBody = scriptMatch[1]
@@ -2511,10 +2513,22 @@ test('workflow report publisher deduplicates inline comments by trusted bot (rul
       body: '<!-- onekey-pr-arch-brief-inline:XPLAT-01:NEEDS_VERIFY -->\nReply only',
     },
   ];
+  const obs = (status, line) => ({
+    path: pathA,
+    line,
+    side: 'RIGHT',
+    body: `<!-- onekey-pr-arch-brief-inline:OBS-04:${status} -->`,
+  });
+  existingComments.push({
+    ...obs('NEEDS_VERIFY', null),
+    user: existingComments[0].user,
+  });
   const briefPayload = {
     headSha: 'head-pub-1',
     stale: false,
     inlineComments: [
+      obs('FAIL', 70),
+      obs('FAIL', 71),
       {
         path: pathA,
         line: 134,
@@ -2593,27 +2607,39 @@ test('workflow report publisher deduplicates inline comments by trusted bot (rul
     `(async ({ require, process, context, github, core }) => {\n${scriptBody}\n})`,
     {},
   );
-  await runner({
-    require: (id) => (id === 'fs' ? fakeFs : require(id)),
-    process: { env: { SHOULD_POST: 'true' } },
-    context: {
-      repo: { owner: 'OneKeyHQ', repo: 'app-monorepo' },
-      payload: {
-        pull_request: { number: 15_180, head: { sha: 'head-pub-1' } },
+  const publish = () =>
+    runner({
+      require: (id) => (id === 'fs' ? fakeFs : require(id)),
+      process: { env: { SHOULD_POST: 'true' } },
+      context: {
+        repo: { owner: 'OneKeyHQ', repo: 'app-monorepo' },
+        payload: {
+          pull_request: { number: 15_180, head: { sha: 'head-pub-1' } },
+        },
       },
-    },
-    github: fakeGithub,
-    core: fakeCore,
-  });
+      github: fakeGithub,
+      core: fakeCore,
+    });
 
+  await publish();
   assert.ok(createdReview, 'Expected workflow publisher to submit review');
   assert.deepEqual(
     Array.from(createdReview.comments, (c) => [c.path, c.line]),
     [
+      [pathA, 70],
       [pathB, 98],
       [pathC, 42],
     ],
   );
+  existingComments.push(
+    ...createdReview.comments.map((c) => ({
+      ...c,
+      user: existingComments[0].user,
+    })),
+  );
+  createdReview = null;
+  await publish();
+  assert.equal(createdReview, null);
 });
 
 test('reuses semantic cache across base merges, relocates shifted diff anchors, and refreshes ledger without LLM calls', async (t) => {
@@ -2881,7 +2907,7 @@ test('retries with fallbackModel on quota exhaustion and degrades cleanly to Lay
   assert.match(renderArchBriefComment(degraded), /降级/);
 });
 
-test('suppresses SCOPE-05 split nagging in converging stage and tracks FIXED/ACKNOWLEDGED ledger + gate compatibility CLI', async (t) => {
+test('suppresses SCOPE-05 split nagging in converging stage and tracks FIXED/OPEN ledger + gate compatibility CLI', async (t) => {
   const filePath = 'packages/kit/src/views/Send/AutoSizeInput.native.tsx';
   const diffText = [
     `diff --git a/${filePath} b/${filePath}`,
@@ -2979,10 +3005,9 @@ test('suppresses SCOPE-05 split nagging in converging stage and tracks FIXED/ACK
     brief.ledger.find((entry) => entry.ruleId === 'SCOPE-05')?.state,
     'DEFERRED',
   );
-  assert.equal(brief.gateSignals.acknowledgedRisks.length, 1);
-  assert.equal(brief.gateSignals.acknowledgedRisks[0].ruleId, 'XPLAT-01');
-  // ACKNOWLEDGED items must not re-emit inline comments.
-  assert.equal(buildInlineReviewComments(brief, facts.diffFiles).length, 0);
+  assert.equal(brief.gateSignals.acknowledgedRisks.length, 0);
+  assert.equal(brief.gateSignals.openVerifications[0].ruleId, 'XPLAT-01');
+  assert.match(renderArchBriefComment(brief), /#### 🔍 Finder/);
 
   // Verify gate compatibility helper (including same-head semantic mismatch) and CLI --gate-report
   const exactGate = evaluateGateCompatibility(brief, { headSha: 'h2' });
@@ -3040,14 +3065,53 @@ test('enforces strict bot origin, authorized conclusive replies, and explicit ap
       severity: 'P1',
       owner: 'finder',
       files: [verifyPath],
+      diffAnchor: {
+        path: verifyPath,
+        line: 1,
+        side: 'RIGHT',
+        quote: 'paste();',
+      },
       finding: 'Android paste asymmetry',
       questionForFinder: 'Verify single-digit paste',
     },
   ];
 
+  const [published] = buildInlineReviewComments(
+    { items },
+    parsePrDiff(
+      `diff --git a/${verifyPath} b/${verifyPath}\n@@ -0,0 +1 @@\n+paste();`,
+    ),
+  );
+  const root = { ...published, originalCommit: 'h2', isOutdated: false };
+  const reply = {
+    author: 'github-actions',
+    authorType: 'Bot',
+    ruleId: 'XPLAT-01',
+    latestReply: '结论：排除',
+    latestReplyAuthor: 'reviewer',
+    latestReplyAuthorAssociation: 'MEMBER',
+    latestReplyAuthorType: 'User',
+  };
+  for (const override of [
+    { isOutdated: true },
+    { originalCommit: 'h1' },
+    { body: 'different risk' },
+    { line: 2 },
+    { side: 'LEFT' },
+    { author: 'spoof-user', authorType: 'User' },
+    { latestReply: '结论：证实 reproduced' },
+  ]) {
+    const ledger = buildFindingLedger(items, {
+      headSha: 'h2',
+      priorContext: { reviewThreads: [{ ...root, ...reply, ...override }] },
+    });
+    assert.equal(ledger[1].state, 'OPEN');
+  }
+
   // 1. Ordinary resolved reply on bot thread cannot close NEEDS_DECISION;
   //    spoofed user thread or unauthorized/inconclusive reply cannot close NEEDS_VERIFY.
   const ledgerBlocked = buildFindingLedger(items, {
+    headSha: 'h2',
     priorContext: {
       waivers: [],
       reviewThreads: [
@@ -3063,7 +3127,7 @@ test('enforces strict bot origin, authorized conclusive replies, and explicit ap
           latestReplyAuthorAssociation: 'MEMBER',
         },
         {
-          path: verifyPath,
+          ...root,
           author: 'external-user',
           authorType: 'User',
           isArchBrief: true, // spoofed flag must be ignored
@@ -3075,7 +3139,7 @@ test('enforces strict bot origin, authorized conclusive replies, and explicit ap
           latestReplyAuthorAssociation: 'OWNER',
         },
         {
-          path: verifyPath,
+          ...root,
           author: 'github-actions',
           authorType: 'Bot',
           ruleId: 'XPLAT-01',
@@ -3086,7 +3150,7 @@ test('enforces strict bot origin, authorized conclusive replies, and explicit ap
           latestReplyAuthorAssociation: 'MEMBER',
         },
         {
-          path: verifyPath,
+          ...root,
           author: 'github-actions',
           authorType: 'Bot',
           ruleId: 'XPLAT-01',
@@ -3097,7 +3161,7 @@ test('enforces strict bot origin, authorized conclusive replies, and explicit ap
           latestReplyAuthorAssociation: 'MEMBER',
         },
         {
-          path: verifyPath,
+          ...root,
           author: 'github-actions',
           authorType: 'Bot',
           ruleId: 'XPLAT-01',
@@ -3119,15 +3183,16 @@ test('enforces strict bot origin, authorized conclusive replies, and explicit ap
     'OPEN',
   );
 
-  // 2. Long >400-char evidence mentioning past uncertainty but ending in Conclusion: 证实
+  // 2. Long >400-char evidence mentioning past uncertainty but ending in Conclusion: 排除
   //    followed by a thank-you reply still settles.
-  const longEvidence = `Previously unconfirmed on Android.\n${'Evidence details from source trace. '.repeat(12)}\nConclusion: 证实 (by design)`;
+  const longEvidence = `Previously unconfirmed on Android.\n${'Evidence details from source trace. '.repeat(12)}\nConclusion: 排除 (by design)`;
   const ledgerSettled = buildFindingLedger(items, {
+    headSha: 'h2',
     priorContext: {
       waivers: [],
       reviewThreads: [
         {
-          path: verifyPath,
+          ...root,
           author: 'github-actions',
           authorType: 'Bot',
           ruleId: 'XPLAT-01',
@@ -3159,15 +3224,16 @@ test('enforces strict bot origin, authorized conclusive replies, and explicit ap
   );
   assert.equal(settledVerification.state, 'ACKNOWLEDGED');
   assert.equal(settledVerification.resolvedBy, 'reviewer-dev');
-  assert.match(settledVerification.resolutionNote, /Conclusion: 证实/);
+  assert.match(settledVerification.resolutionNote, /Conclusion: 排除/);
 
   // 3. Authorized retraction after an earlier conclusive verdict reopens to OPEN.
   const ledgerRetracted = buildFindingLedger(items, {
+    headSha: 'h2',
     priorContext: {
       waivers: [],
       reviewThreads: [
         {
-          path: verifyPath,
+          ...root,
           author: 'github-actions',
           authorType: 'Bot',
           ruleId: 'XPLAT-01',
@@ -3178,7 +3244,7 @@ test('enforces strict bot origin, authorized conclusive replies, and explicit ap
           latestReplyAuthorAssociation: 'MEMBER',
           replies: [
             {
-              body: 'Conclusion: 证实 (by design)',
+              body: 'Conclusion: 排除 (by design)',
               author: 'reviewer-dev',
               authorType: 'User',
               authorAssociation: 'MEMBER',
@@ -3569,6 +3635,30 @@ test('SCOPE-06 groups UI and related services and exempts GitHub reverts', () =>
   assert.equal(matches('feat: swap (OK-1 OK-2 OK-3)'), true);
 });
 
+test('same-head edits refresh SCOPE-06 without advancing the review stage', async () => {
+  const tickets = 'OK-1 OK-2 OK-3';
+  const analyze = (title, body, cache) => {
+    const facts = extractArchFacts({
+      title,
+      body,
+      headSha: 'h1',
+      files: ['a.ts'],
+    });
+    return analyzeArchWithModel(facts, selectTriggeredRules(facts), {
+      layerAOnly: true,
+      cache,
+    });
+  };
+  const bundled = (brief) =>
+    brief.gateSignals.openDecisions.some((item) => item.ruleId === 'SCOPE-06');
+  const opened = await analyze(tickets, '');
+  const removed = await analyze('fix: labels', '', opened);
+  const restored = await analyze('fix: labels', tickets, removed);
+  assert.equal(bundled(opened), true);
+  assert.equal(bundled(removed), false);
+  assert.equal(bundled(restored), true);
+});
+
 test('small multi-ticket changes reach the sticky brief on first review', async () => {
   const facts = extractArchFacts({
     title: 'fix: labels (OK-1 OK-2 OK-3)',
@@ -3623,6 +3713,25 @@ test('sticky verification is specific to the current head, trusted reviewer, fin
       },
     })[0].state;
   assert.equal(state([member]), 'ACKNOWLEDGED');
+  const verify = (suffix) => ({ ...member, body: `${command} ${suffix}` });
+  for (const evidence of ['排除 checked\nsecond line', '排除\r\nchecked']) {
+    assert.equal(state([verify(evidence)]), 'ACKNOWLEDGED');
+  }
+  assert.equal(
+    state([verify(`排除 checked\n${command} 证实 reproduced`)]),
+    'OPEN',
+  );
+  const ledger = buildFindingLedger([item], {
+    priorContext: {
+      stickyVerifications: parseStickyVerifications(
+        [member, verify('证实 reproduced')],
+        head,
+      ),
+    },
+  });
+  const active = { ...brief, items: [item], ledger };
+  assert.equal(buildGateSignals(active, ledger).openVerifications.length, 1);
+  assert.match(renderArchBriefComment(active), /#### 🔍 Finder/);
   assert.equal(
     state([member], { ...item, finding: 'different origin risk' }),
     'OPEN',
@@ -3655,7 +3764,7 @@ test('sticky verification is specific to the current head, trusted reviewer, fin
       [
         {
           ...member,
-          body: `${text.match(/Verify [^\x60]+?(?= <证实)/)[0]} 证实 reproduced`,
+          body: `${text.match(/Verify [^\x60]+?(?= <证实)/)[0]} 排除 checked`,
         },
       ],
       cached,

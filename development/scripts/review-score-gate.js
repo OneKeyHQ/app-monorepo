@@ -1014,8 +1014,8 @@ function scoreFinding(finding, options = {}) {
     reviewWave >= 3 &&
     severity === 'P1' &&
     !hasConcreteProof &&
-    !finding.newEvidence &&
-    !finding.isNewRegressionInLatestPush &&
+    !hasCurrentDiffEvidence(finding.newEvidence, fileHunks) &&
+    finding.isNewRegressionInLatestPush !== true &&
     latestPushFiles instanceof Set &&
     file &&
     anchorFile &&
@@ -1117,6 +1117,16 @@ function scoreFinding(finding, options = {}) {
   };
 }
 
+function hasCurrentDiffEvidence(evidence, fileHunks) {
+  return (
+    typeof evidence?.explanation === 'string' &&
+    Boolean(evidence.explanation.trim()) &&
+    typeof evidence.file === 'string' &&
+    Number.isInteger(evidence.line) &&
+    isLineInDiffHunks(fileHunks, evidence.file, evidence.line)
+  );
+}
+
 function closedThreadActions(scored, threads, fileHunks) {
   const closed = threads.filter(
     (thread) => thread?.isResolved === true && thread.reviewerDecision?.id,
@@ -1147,12 +1157,10 @@ function closedThreadActions(scored, threads, fileHunks) {
       return action;
 
     const [thread] = matches;
-    const evidence = finding.newEvidence;
-    const hasNewEvidence =
-      typeof evidence?.explanation === 'string' &&
-      Boolean(evidence.explanation.trim()) &&
-      Number.isInteger(evidence.line) &&
-      isLineInDiffHunks(fileHunks, evidence.file, evidence.line);
+    const hasNewEvidence = hasCurrentDiffEvidence(
+      finding.newEvidence,
+      fileHunks,
+    );
     const canReplyThread = hasNewEvidence && finding.decision === 'PUBLISH';
     const requiresNonAuthorConfirm =
       !canReplyThread &&

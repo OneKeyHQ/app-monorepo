@@ -175,7 +175,7 @@ NEVER report or post comments about any of the following **unless the PR's expli
 For a specified PR, emit structured findings and run `development/scripts/review-score-gate.js` to verify PR characterization against independent `--context` from `collect-context` (run before drafting to capture prior threads and reviewed revisions), compute each finding's `SignalScore (0–100)`, and output score-driven `publishPayload` + a `### 量化门禁评分附录` appendix.
 
 - Supports progressive rollout modes `--mode shadow | soft | strict` (default `soft`: fail-open `exit 0`, high-risk non-speculative P0 safety valve, and collapsible `<details>` audit drawer).
-- Read explicit decisions before drafting. Skip a settled issue without new evidence. For new regressions, set `isNewRegressionInLatestPush: true` and cite the change. When updating an open issue, supply its `existingThreadId`.
+- Check resolved decisions against current source before drafting. Keep verified P0/P1 findings in the draft even if the author closed the thread. Use prior decisions to avoid duplicate posts. Skip a settled issue only if the code supports the decision and no new evidence contradicts it. For new regressions, set `isNewRegressionInLatestPush: true` and cite the change. When updating an open issue, supply its `existingThreadId`.
 - For the opt-in closed-thread shadow pilot, evaluate with `--mode shadow --closed-thread-shadow`. Report the simulated actions locally. Skip the GH Comment step in this pilot.
 - See [references/score-gate.md](references/score-gate.md) for the exact CLI flags, `--context`/`--input` JSON schemas, `SignalScore` formula, and publishing thresholds.
 

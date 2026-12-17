@@ -1753,6 +1753,20 @@ test('collect-context counts distinct bot heads and protects fresh or evidenced 
       { repoRoot: REPO_ROOT },
     ).allScored[0];
   assert.equal(score().scoreBreakdown.waveDecayApplied, true);
+  const evidence = { file, line: 1, explanation: 'New call on this line' };
+  for (const invalid of [
+    { isNewRegressionInLatestPush: 'false' },
+    { newEvidence: {} },
+    { newEvidence: { ...evidence, explanation: '  ' } },
+    { newEvidence: { ...evidence, line: 2 } },
+    { newEvidence: { ...evidence, file: 'other.ts' } },
+  ]) {
+    assert.equal(score(invalid).scoreBreakdown.waveDecayApplied, true);
+  }
+  assert.equal(
+    score({ newEvidence: evidence }).scoreBreakdown.waveDecayApplied,
+    false,
+  );
   for (const override of [
     { reviewWave: 2 },
     { latestPushFiles: null },

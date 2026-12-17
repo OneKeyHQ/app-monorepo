@@ -6,6 +6,7 @@ on:
       - 'x'
     types:
       - opened
+      - edited
       - synchronize
       - ready_for_review
       - reopened
@@ -169,6 +170,9 @@ jobs:
                   return {
                     path: t.path || null,
                     line: t.line || null,
+                    side: t.diffSide,
+                    originalCommit: root.originalCommit?.oid,
+                    body: isTrustedBot && ruleId ? body : null,
                     isResolved: Boolean(t.isResolved),
                     isOutdated: Boolean(t.isOutdated),
                     author,
@@ -353,11 +357,13 @@ jobs:
             const logicalKey = (comment) => {
               const match = String(comment.body || '').match(inlineMarkerRe);
               if (match && comment.path) {
+                // Legacy OBS-04 leads must not suppress the first verified failure.
+                if (match[1] === 'OBS-04' && match[2] === 'FAIL') return `FAIL:OBS-04:${comment.path}`;
                 return `${match[1]}:${comment.path}`;
               }
               return JSON.stringify([comment.path, comment.line, comment.side]);
             };
-            // Deduplicate by stable (ruleId, path) across all prior arch-brief threads
+            // Deduplicate by stable (ruleId, path, failure status) across all prior arch-brief threads
             // (including resolved or outdated ones) so rewordings and line shifts never spam.
             const posted = new Set(reviewComments.filter((comment) =>
               comment.user?.login === 'github-actions[bot]' &&
