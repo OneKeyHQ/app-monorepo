@@ -103,6 +103,9 @@ const TwapNumberInput = forwardRef<
         pl="$0"
         pr="$0"
         textAlign="right"
+        // Match the hidden copy. The field defaults to the system font, whose
+        // digits differ in width and sit lower in the line on web.
+        fontFamily="$body"
         fontSize={20}
         fontWeight="600"
         {...props}
@@ -232,16 +235,19 @@ export const TwapScheduleControls = memo(function TwapScheduleControls({
                 })}
               </SizableText>
               <XStack alignItems="center" gap="$1">
-                {/* One text run so the unit keeps the copy's own spacing. */}
-                <SizableText size="$headingXl" color="$text">
+                {/* Separate texts: in one text run the smaller unit sits on the
+                    number's baseline, and CJK units then look too low. */}
+                <XStack alignItems="center">
                   <SizableText size="$bodyLgMedium" color="$textSubdued">
                     {intervalDisplayParts.prefix}
                   </SizableText>
-                  {intervalDisplayParts.count}
+                  <SizableText size="$headingXl" color="$text">
+                    {intervalDisplayParts.count}
+                  </SizableText>
                   <SizableText size="$bodyLgMedium" color="$textSubdued">
                     {intervalDisplayParts.suffix}
                   </SizableText>
-                </SizableText>
+                </XStack>
                 <Icon
                   name="ChevronDownSmallOutline"
                   size="$5"
@@ -277,7 +283,7 @@ export const TwapScheduleControls = memo(function TwapScheduleControls({
             id: ETranslations.swap_twap_over__title,
           })}
         </SizableText>
-        <XStack alignItems="baseline" gap="$1" flexShrink={0}>
+        <XStack alignItems="center" gap="$1" flexShrink={0}>
           <TwapNumberInput
             ref={partsInputRef}
             testID="swap-twap-parts-input"
@@ -467,7 +473,7 @@ export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
           </YStack>
 
           <XStack
-            alignItems="baseline"
+            alignItems="center"
             justifyContent="flex-end"
             gap="$0.5"
             flex={1}
