@@ -31,6 +31,36 @@ export {
 const PRESSABLE_HOVER_STYLE = { opacity: 0.8 } as const;
 const VIEW_REPORT_LABEL = 'View Report';
 const YES_LABEL = 'Yes';
+const BUTTON_ACTIVATION_KEYS = ['Enter', ' '] as const;
+const LINK_ACTIVATION_KEYS = ['Enter'] as const;
+
+interface IKeyboardActivationEvent {
+  key: string;
+  target?: unknown;
+  currentTarget?: unknown;
+  preventDefault: () => void;
+}
+
+function getWebKeyboardActivationProps(
+  onActivate: () => void,
+  keys: readonly string[],
+) {
+  if (!platformEnv.isRuntimeBrowser) {
+    return undefined;
+  }
+  return {
+    tabIndex: 0,
+    onKeyDown: (event: IKeyboardActivationEvent) => {
+      if (event.target !== event.currentTarget) {
+        return;
+      }
+      if (keys.includes(event.key)) {
+        event.preventDefault();
+        onActivate();
+      }
+    },
+  } as const;
+}
 
 export function StockTokenProtectionsContent({
   protections,
@@ -100,9 +130,14 @@ export function StockTokenProtectionsContent({
                   flexShrink={0}
                   hitSlop={8}
                   role="link"
+                  focusable
                   testID={`stock-protection-report-${item.type}`}
                   cursor={!platformEnv.isNativeAndroid ? 'pointer' : undefined}
                   hoverStyle={PRESSABLE_HOVER_STYLE}
+                  {...getWebKeyboardActivationProps(
+                    () => openUrlExternal(url),
+                    LINK_ACTIVATION_KEYS,
+                  )}
                   onPress={() => openUrlExternal(url)}
                 >
                   <SizableText size="$bodyMd" color="$text">
@@ -177,6 +212,11 @@ export function StockTokenProtectionsRow({
     }
   }, [onOpen, protections]);
 
+  const rowKeyboardProps = useMemo(
+    () => getWebKeyboardActivationProps(handleOpen, BUTTON_ACTIVATION_KEYS),
+    [handleOpen],
+  );
+
   if (items.length === 0) return null;
 
   return (
@@ -191,8 +231,10 @@ export function StockTokenProtectionsRow({
       gap={inPopover ? '$2' : '$3'}
       testID="stocks-tokenholder-protections-row"
       role="button"
+      focusable
       cursor={!platformEnv.isNativeAndroid ? 'pointer' : undefined}
       hoverStyle={PRESSABLE_HOVER_STYLE}
+      {...rowKeyboardProps}
       onPress={handleOpen}
     >
       <SizableText

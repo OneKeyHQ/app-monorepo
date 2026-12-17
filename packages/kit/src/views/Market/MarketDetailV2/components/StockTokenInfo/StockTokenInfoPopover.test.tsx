@@ -59,19 +59,25 @@ jest.mock('@onekeyhq/components', () => {
     );
   };
   return {
+    Button: Stack,
     Icon: Stack,
     IconButton: Stack,
     InteractiveIcon: Stack,
     SizableText: Stack,
     Stack,
+    Tooltip: ({ renderTrigger }: { renderTrigger: ReactNode }) => (
+      <>{renderTrigger}</>
+    ),
     XStack: Stack,
     YStack: Stack,
     ScrollView: Stack,
     Popover: ({
       title,
+      renderTrigger,
       renderContent,
     }: {
       title: ReactNode;
+      renderTrigger?: ReactNode;
       renderContent: ReactElement | ComponentType;
     }) => {
       let content: ReactNode = renderContent as ReactElement;
@@ -81,6 +87,7 @@ jest.mock('@onekeyhq/components', () => {
       }
       return (
         <>
+          {renderTrigger}
           <div data-testid="popover-title">{title}</div>
           {content}
         </>
@@ -375,6 +382,24 @@ describe('StockTokenInfoPopover tokenholder protections page', () => {
     ).toBe('344');
     fireEvent.click(screen.getByTestId('protections-back'));
     expect(screen.getByTestId('stock-token-info-content')).toBeTruthy();
+  });
+
+  it('supports an icon-only trigger when no price label is provided', () => {
+    useStockDetailMock.mockReturnValue({
+      selectedTokenVariant: variantWithProtections,
+      stockId: 'AAPL',
+    });
+    const { rerender } = render(<StockTokenInfoPopover />);
+    expect(screen.getByTestId('stock-token-info-trigger').textContent).toBe('');
+
+    useStockDetailMock.mockReturnValue({
+      selectedTokenVariant: undefined as unknown as IMarketStockTokenVariant,
+      stockId: 'AAPL',
+    });
+    rerender(<StockTokenInfoPopover />);
+    expect(
+      screen.getByTestId('stock-token-info-trigger-disabled').textContent,
+    ).toBe('');
   });
 
   it('returns to the info page if the selected variant loses protections', () => {

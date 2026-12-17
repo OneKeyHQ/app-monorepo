@@ -101,6 +101,29 @@ describe('stock tokenholder protections helpers', () => {
     ]);
   });
 
+  it('ignores non-string URLs without throwing so malformed items degrade to Yes', () => {
+    const normalized = normalizeStockTokenholderProtections([
+      {
+        type: 'proof_of_reserves',
+        url: false as unknown as string,
+      },
+      {
+        type: 'proof_of_collateral',
+        url: 123 as unknown as string,
+      },
+      {
+        type: 'daily_attestation_reports',
+        url: {} as unknown as string,
+      },
+    ]);
+
+    expect(normalized).toEqual([
+      { type: 'proof_of_reserves', label: 'Proof of Reserves' },
+      { type: 'proof_of_collateral', label: 'Proof of Collateral' },
+      { type: 'daily_attestation_reports', label: 'Daily attestation reports' },
+    ]);
+  });
+
   it('formats singular and plural item counts', () => {
     expect(formatStockTokenholderProtectionCount(1)).toBe('1 item');
     expect(formatStockTokenholderProtectionCount(3)).toBe('3 items');

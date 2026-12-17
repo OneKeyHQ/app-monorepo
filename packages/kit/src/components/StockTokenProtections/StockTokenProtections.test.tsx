@@ -29,16 +29,26 @@ jest.mock('@onekeyhq/components', () => {
     children,
     testID,
     onPress,
+    onKeyDown,
+    tabIndex,
   }: {
     children?: ReactNode;
     testID?: string;
     onPress?: () => void;
+    onKeyDown?: (event: unknown) => void;
+    tabIndex?: number;
   }) {
     if (onPress) {
       return (
-        <button type="button" data-testid={testID} onClick={onPress}>
+        <div
+          role="button"
+          tabIndex={tabIndex}
+          data-testid={testID}
+          onClick={onPress}
+          onKeyDown={onKeyDown}
+        >
           {children}
-        </button>
+        </div>
       );
     }
     return <div data-testid={testID}>{children}</div>;
@@ -121,8 +131,12 @@ describe('StockTokenProtectionsRow', () => {
     expect(
       screen.getByTestId('stocks-tokenholder-protections-count').textContent,
     ).toBe('6 items');
-    fireEvent.click(screen.getByTestId('stocks-tokenholder-protections-row'));
-    expect(onOpen).toHaveBeenCalledTimes(1);
+    const row = screen.getByTestId('stocks-tokenholder-protections-row');
+    expect(row.getAttribute('tabindex')).toBe('0');
+    fireEvent.click(row);
+    fireEvent.keyDown(row, { key: 'Enter' });
+    fireEvent.keyDown(row, { key: ' ' });
+    expect(onOpen).toHaveBeenCalledTimes(3);
     expect(mockShowDialog).not.toHaveBeenCalled();
   });
 
@@ -174,7 +188,10 @@ describe('StockTokenProtectionsContent', () => {
       'stock-protection-report-proof_of_reserves',
     );
     expect(reservesLink.textContent).toBe('View Report');
+    expect(reservesLink.getAttribute('tabindex')).toBe('0');
     fireEvent.click(reservesLink);
+    fireEvent.keyDown(reservesLink, { key: 'Enter' });
+    expect(mockOpenUrlExternal).toHaveBeenCalledTimes(2);
     expect(mockOpenUrlExternal).toHaveBeenCalledWith(
       'https://defi.xstocks.fi/proof-of-reserves',
     );

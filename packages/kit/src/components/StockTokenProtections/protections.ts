@@ -36,8 +36,9 @@ function isKnownProtectionType(
   );
 }
 
-function getSafeHttpUrl(url?: string) {
-  const trimmed = url?.trim();
+function getSafeHttpUrl(url?: unknown) {
+  if (typeof url !== 'string') return undefined;
+  const trimmed = url.trim();
   if (!trimmed) return undefined;
   const schema = parseUrl(trimmed)?.urlSchema;
   return schema === 'https' || schema === 'http' ? trimmed : undefined;

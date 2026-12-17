@@ -281,7 +281,7 @@ function StockTokenInfoContent({
 
 type IStockTokenInfoPage = 'info' | 'corporateActions' | 'protections';
 
-export function StockTokenInfoPopover({ label }: { label: ReactNode }) {
+export function StockTokenInfoPopover({ label }: { label?: ReactNode }) {
   const intl = useIntl();
   const { selectedTokenVariant, stockId } = useStockDetail();
   const [open, setOpen] = useState(false);
@@ -290,6 +290,9 @@ export function StockTokenInfoPopover({ label }: { label: ReactNode }) {
   // The anchored panel on expanded windows draws no title header, so there
   // sub-pages carry their own title and back button.
   const isAnchoredPanel = useOverlayWidthClass() === 'expanded';
+  const triggerTooltipText = intl.formatMessage({
+    id: ETranslations.market_view_stock_token_details,
+  });
 
   const handleOpenChange = useCallback((nextOpen: boolean) => {
     if (nextOpen) setPage('info');
@@ -305,10 +308,23 @@ export function StockTokenInfoPopover({ label }: { label: ReactNode }) {
     setInfoPageHeight(event.nativeEvent.layout.height);
   }, []);
 
+  const hasLabel = label !== undefined && label !== null;
   // The variant only goes missing while its request is in flight or after it
   // failed, so this is a loading window rather than a state to design around:
   // the same button, disabled, until there is something to open.
   if (!selectedTokenVariant) {
+    if (!hasLabel) {
+      return (
+        <IconButton
+          testID="stock-token-info-trigger-disabled"
+          icon="InfoCircleOutline"
+          size="small"
+          variant="tertiary"
+          accessibilityLabel={triggerTooltipText}
+          disabled
+        />
+      );
+    }
     return (
       <Button
         testID="stock-token-info-trigger-disabled"
@@ -483,22 +499,28 @@ export function StockTokenInfoPopover({ label }: { label: ReactNode }) {
           // Interactive mode for its hover-intent delay, not for interactive content.
           hovering
           renderContent={
-            <SizableText size="$bodySm">
-              {intl.formatMessage({
-                id: ETranslations.market_view_stock_token_details,
-              })}
-            </SizableText>
+            <SizableText size="$bodySm">{triggerTooltipText}</SizableText>
           }
           renderTrigger={
-            <Button
-              testID="stock-token-info-trigger"
-              iconAfter="InfoCircleOutline"
-              size="small"
-              variant="tertiary"
-              childrenAsText={false}
-            >
-              {label}
-            </Button>
+            !hasLabel ? (
+              <IconButton
+                testID="stock-token-info-trigger"
+                icon="InfoCircleOutline"
+                size="small"
+                variant="tertiary"
+                accessibilityLabel={triggerTooltipText}
+              />
+            ) : (
+              <Button
+                testID="stock-token-info-trigger"
+                iconAfter="InfoCircleOutline"
+                size="small"
+                variant="tertiary"
+                childrenAsText={false}
+              >
+                {label}
+              </Button>
+            )
           }
         />
       }
