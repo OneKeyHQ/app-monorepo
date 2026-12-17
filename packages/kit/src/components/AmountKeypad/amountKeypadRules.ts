@@ -47,8 +47,8 @@ export type IAmountKeyResult =
   // The amount can't take the key: one decimal too many, or a decimal point
   // where only whole numbers are allowed
   | { status: 'rejected' }
-  // The key changes nothing: a second decimal point, backspace on nothing
-  | { status: 'unchanged' };
+  // A replacement can move the caret without changing the amount.
+  | { status: 'unchanged'; caret?: number };
 
 // An amount with more decimals than the keypad takes was set for the sender,
 // not typed (a switch to fiat, or Max in fiat, keeps every digit): a key
@@ -98,7 +98,12 @@ export function applyAmountKey(
     next = next.replace(/^0+(?=\d)/, '');
     if (next.startsWith('.')) next = `0${next}`;
   }
-  if (next === value) return { status: 'unchanged' };
+  if (next === value) {
+    // Normalization can restore the selected text, e.g. '.' replacing '0.'.
+    return start === end
+      ? { status: 'unchanged' }
+      : { status: 'unchanged', caret: end };
+  }
   const fraction = next.split('.')[1];
   // Deleting only ever shortens the amount, so an amount set longer than
   // the limit still deletes digit by digit

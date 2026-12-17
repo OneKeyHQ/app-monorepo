@@ -55,6 +55,17 @@ describe('applyAmountKey', () => {
     ).toEqual({ status: 'accepted', value: '5' });
   });
 
+  it('only moves the caret for a completed same-value replacement', () => {
+    const selection = { start: 0, end: 2 };
+    expect(applyAmountKey('0.50', '.', { selection })).toEqual({
+      status: 'unchanged',
+      caret: 2,
+    });
+    expect(applyAmountKey('12.50', '.', { selection })).toEqual({
+      status: 'unchanged',
+    });
+  });
+
   it('appends digits and replaces a lone leading zero', () => {
     expect(applyAmountKey('', '5')).toEqual({ status: 'accepted', value: '5' });
     expect(applyAmountKey('12', '3')).toEqual({

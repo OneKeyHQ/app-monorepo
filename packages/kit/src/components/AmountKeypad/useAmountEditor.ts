@@ -51,13 +51,8 @@ export function useAmountEditor(value: string) {
       const selection =
         latest.current?.value === text ? latest.current : undefined;
       const result = applyAmountKey(text, key, { ...options, selection });
-      if (
-        result.status === 'unchanged' &&
-        selection &&
-        text.slice(selection.start, selection.end) === key
-      ) {
-        // Replacing the same digit collapses the range without cancelling Max.
-        update({ ...selection, start: selection.end });
+      if (result.status === 'unchanged' && result.caret !== undefined) {
+        update({ value: text, start: result.caret, end: result.caret });
       }
       if (result.status === 'accepted') {
         const resetAmount =

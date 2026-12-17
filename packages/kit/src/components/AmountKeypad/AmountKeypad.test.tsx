@@ -179,6 +179,26 @@ describe('AmountKeypad amount', () => {
     expect(editor.selection).toEqual({ start: 4, end: 4 });
   });
 
+  it('collapses a normalized decimal replacement without clearing Max', () => {
+    let editor!: ReturnType<typeof useAmountEditor>;
+    const onChange = jest.fn();
+    function SendAmount() {
+      editor = useAmountEditor('0.5029');
+      return (
+        <AmountKeypad value="0.5029" editor={editor} onChange={onChange} />
+      );
+    }
+    const view = render(<SendAmount />);
+    act(() => editor.onSelection({ value: '0.5029', start: 0, end: 2 }, true));
+    fireEvent.click(view.getByText('.'));
+    expect(onChange).not.toHaveBeenCalled();
+    expect(editor.selection).toEqual({ start: 2, end: 2 });
+    expect(editor.decimalSelected).toBe(false);
+    expect(editor.revision).toBe(1);
+    fireEvent.click(view.getByText('8'));
+    expect(onChange).toHaveBeenCalledWith('0.85029');
+  });
+
   it('edits at the native selection, including a range with the decimal point', () => {
     let editor!: ReturnType<typeof useAmountEditor>;
     function SendAmount() {
