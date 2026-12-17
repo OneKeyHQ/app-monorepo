@@ -22,6 +22,7 @@ import {
   useIsConfirmWide,
 } from '../ConfirmSheet/ConfirmModalSize';
 
+import { getLaidOutWidth, readLaidOutWidth } from './laidOutWidth';
 import {
   SIGN_GUARD_FOCUS_RING,
   SIGN_GUARD_SURFACE_STYLE,
@@ -185,7 +186,7 @@ function readWidth(
     node.measure((_x, _y, width) => onWidth(width));
     return;
   }
-  onWidth((node as HTMLElement).getBoundingClientRect().width);
+  onWidth(readLaidOutWidth(node as HTMLElement));
 }
 
 // One line of a button's words, measured out of sight. Text doesn't report its size, so it sits in a view that does.
@@ -201,9 +202,18 @@ export function MeasuredWords({
   useLayoutEffect(() => {
     readWidth(ref.current, onWidth);
   }, [onWidth, text]);
-  // A later change (the font arriving) comes as a layout.
+  // A later change (the font arriving) comes as a layout. The words' own width on the web, as the first read: the
+  // event's is scaled with the modal the button is in, and the button would narrow while another modal covers it.
   const handleLayout = useCallback(
-    (event: LayoutChangeEvent) => onWidth(event.nativeEvent.layout.width),
+    (event: LayoutChangeEvent) =>
+      onWidth(
+        getLaidOutWidth(
+          event,
+          platformEnv.isNative
+            ? undefined
+            : (ref.current as HTMLElement | null),
+        ),
+      ),
     [onWidth],
   );
   return (
