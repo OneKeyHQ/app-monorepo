@@ -15,6 +15,7 @@ import type { ITradingKeypad } from '../components/TradingPanel/inputs/tradingKe
 
 let mockPager: IAppPagerProps;
 let mockKeypad: ITradingKeypad;
+let mockSetChartOverlayOpen: (open: boolean) => void;
 const mockScroll = jest.fn();
 const mockOffsets = new Map<string, (y: number) => void>();
 let mockFocusedTab: string;
@@ -24,6 +25,7 @@ let mockInfoLoading = false;
 const mockNavigate = { pop: jest.fn(), pushModal: jest.fn() };
 
 jest.mock('react-intl', () => ({
+  ...jest.requireActual<typeof import('react-intl')>('react-intl'),
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
 jest.mock('react-native', () => ({
@@ -215,7 +217,16 @@ jest.mock('../components/MarketDetail/PerpMarketIntroContent', () => ({
       </div>
     ) : null,
 }));
-jest.mock('../components/PerpCandles', () => ({ PerpCandles: () => null }));
+jest.mock('../components/PerpCandles', () => ({
+  PerpCandles: ({
+    onInteractionOverlayOpenChange,
+  }: {
+    onInteractionOverlayOpenChange: (open: boolean) => void;
+  }) => {
+    mockSetChartOverlayOpen = onInteractionOverlayOpenChange;
+    return null;
+  },
+}));
 jest.mock('../components/PerpOrderBook', () => ({ PerpOrderBook: () => null }));
 jest.mock('../components/PerpMarketFooter', () => ({
   __esModule: true,
@@ -367,4 +378,47 @@ it('previews market information and waits for native selection before starting t
   expect(view.queryByTestId('page-funding')).toBeNull();
   expect(info.getByText('Cached information')).toBeTruthy();
   mockMode = 'perp';
+});
+
+it.each([
+  ['info', 1],
+  ['funding', 2],
+] as const)(
+  'keeps %s swipeable while a chart overlay is open',
+  (tabName, index) => {
+    render(<MobilePerpMarket />);
+    expect(mockPager.disableScroll).toBe(false);
+    act(() => mockSetChartOverlayOpen(true));
+    expect(mockPager.disableScroll).toBe(true);
+
+    act(() =>
+      mockPager.onTabChange?.({
+        tabName,
+        index,
+        prevTabName: 'orderbook',
+        prevIndex: 0,
+      }),
+    );
+    expect(mockPager.disableScroll).toBe(false);
+
+    act(() =>
+      mockPager.onTabChange?.({
+        tabName: 'orderbook',
+        index: 0,
+        prevTabName: tabName,
+        prevIndex: index,
+      }),
+    );
+    expect(mockPager.disableScroll).toBe(true);
+    act(() => mockSetChartOverlayOpen(false));
+    expect(mockPager.disableScroll).toBe(false);
+  },
+);
+
+it('initializes the keypad locale in isolation', () => {
+  jest.isolateModules(() => {
+    expect(() => {
+      jest.requireActual('@onekeyhq/shared/src/locale/appLocale');
+    }).not.toThrow();
+  });
 });

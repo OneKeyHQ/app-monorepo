@@ -1063,7 +1063,9 @@ function MobilePerpMarket({
               onNativeTabPress={handlePagerNativeTabPress}
               onTabChange={handlePagerTabChange}
               // Chart crosshair and drawing gestures own horizontal drags.
-              disableScroll={isTradingViewInteractionOverlayOpen}
+              disableScroll={
+                isChartActive && isTradingViewInteractionOverlayOpen
+              }
             />
           ) : (
             <>
