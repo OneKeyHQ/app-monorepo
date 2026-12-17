@@ -38,6 +38,8 @@ import {
   useIsConfirmWide,
 } from '../ConfirmSheet/ConfirmModalSize';
 
+import { readLaidOutWidth } from './laidOutWidth';
+
 import type {
   Control,
   FieldValues,
@@ -242,7 +244,7 @@ function ColumnLabel({
   const reportWidth = useCallback(() => {
     const element = ref.current as HTMLElement | null;
     if (!platformEnv.isNative && element) {
-      report(keyRef.current, element.offsetWidth);
+      report(keyRef.current, readLaidOutWidth(element));
     }
   }, [report]);
   // Read before the first frame, so no value shows where it then leaves.
