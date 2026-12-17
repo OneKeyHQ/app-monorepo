@@ -20,6 +20,9 @@ type IBridgeProps = {
   }) => void;
   onKeyPress: (event: { nativeEvent: { key: string } }) => void;
   onChangeText: (text: string) => void;
+  onPaste?: (event: {
+    nativeEvent: { items: { type: string; data: string }[] };
+  }) => void;
 };
 
 type INativeProps = {
@@ -87,6 +90,10 @@ jest.mock('react-native', () => ({
 function emitWindowFocus(type: 'blur' | 'focus') {
   mockAppStateListeners.get(type)?.forEach((listener) => listener());
 }
+jest.mock('@onekeyfe/react-native-text-input', () => ({
+  __esModule: true,
+  default: jest.requireMock('react-native').TextInput,
+}));
 jest.mock('@onekeyfe/react-native-auto-size-input', () => ({
   AutoSizeInputView: (props: INativeProps) => {
     mockNativeProps = props;
@@ -97,6 +104,7 @@ jest.mock('react-native-nitro-modules', () => ({
   callback: (fn: unknown) => fn,
 }));
 jest.mock('@onekeyhq/components', () => ({
+  EPasteEventPayloadItemType: { TextPlain: 'text/plain' },
   Stack: ({ children }: PropsWithChildren) => <div>{children}</div>,
   useThemeName: () => 'light',
 }));
@@ -162,24 +170,68 @@ it('raises neither the system keyboard nor the iPad shortcut bar', () => {
 });
 
 describe.each(['ios', 'android'])('%s amount editor', (os) => {
-  function mountEditor(start: number, end = start, native = false) {
+  function mountEditor(
+    start: number,
+    end = start,
+    native = false,
+    value = '12',
+  ) {
     mockOS = os;
     const onSelection = jest.fn();
     const input = jest.fn();
-    renderAmount(input, 'typing', {
-      revision: 2,
-      selection: { start, end },
-      onSelection,
-      reset: jest.fn(),
-      decimalSelected: false,
-      applyKey: jest.fn(),
-    });
+    renderAmount(
+      input,
+      'typing',
+      {
+        revision: 2,
+        selection: { start, end },
+        onSelection,
+        reset: jest.fn(),
+        decimalSelected: false,
+        applyKey: jest.fn(),
+      },
+      value,
+    );
     act(() =>
       mockNativeProps.hybridRef(
         native ? { keypadState: mockNativeProps.keypadState } : {},
       ),
     );
     return { input, onSelection };
+  }
+
+  if (os === 'ios') {
+    it.each(['', '12'])(
+      'keeps paste after a Backspace at the start of "%s"',
+      (value) => {
+        const { input } = mountEditor(0, 0, false, value);
+        act(() => {
+          mockBridgeProps?.onKeyPress({ nativeEvent: { key: 'Backspace' } });
+          mockBridgeProps?.onChangeText(`7${value}`);
+        });
+        expect(input.mock.calls).toEqual([
+          [{ type: 'key', key: 'backspace' }],
+          [{ type: 'paste', text: '7' }],
+        ]);
+      },
+    );
+  } else {
+    it.each([
+      [2, 2, '127'],
+      [0, 1, '72'],
+    ] as const)(
+      'handles a one-digit paste once at %i..%i',
+      (start, end, text) => {
+        const { input } = mountEditor(start, end);
+        act(() => {
+          mockBridgeProps?.onPaste?.({
+            nativeEvent: { items: [{ type: 'text/plain', data: '7' }] },
+          });
+          mockBridgeProps?.onChangeText(text);
+        });
+        expect(input.mock.calls).toEqual([[{ type: 'paste', text: '7' }]]);
+      },
+    );
   }
 
   it('matches the placeholder color on both native side labels only for empty keypad amounts', () => {

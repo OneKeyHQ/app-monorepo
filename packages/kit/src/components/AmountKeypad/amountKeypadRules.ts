@@ -98,7 +98,7 @@ export function applyAmountKey(
     next = next.replace(/^0+(?=\d)/, '');
     if (next.startsWith('.')) next = `0${next}`;
   }
-  if (next === value && start === end) return { status: 'unchanged' };
+  if (next === value) return { status: 'unchanged' };
   const fraction = next.split('.')[1];
   // Deleting only ever shortens the amount, so an amount set longer than
   // the limit still deletes digit by digit

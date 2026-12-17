@@ -150,11 +150,13 @@ describe('AmountKeypad amount', () => {
   it('moves the native caret without a form render and collapses same-value edits', () => {
     let editor!: ReturnType<typeof useAmountEditor>;
     let renders = 0;
+    const onChange = jest.fn();
     function SendAmount() {
       renders += 1;
-      const [value, setValue] = useState('0.5029');
-      editor = useAmountEditor(value);
-      return <AmountKeypad value={value} editor={editor} onChange={setValue} />;
+      editor = useAmountEditor('0.5029');
+      return (
+        <AmountKeypad value="0.5029" editor={editor} onChange={onChange} />
+      );
     }
     const view = render(<SendAmount />);
     const before = renders;
@@ -168,6 +170,13 @@ describe('AmountKeypad amount', () => {
     fireEvent.click(view.getByText('.'));
     expect(editor.decimalSelected).toBe(false);
     expect(editor.revision).toBe(2);
+    // Send clears Max on any amount change, including hardware input.
+    expect(onChange).not.toHaveBeenCalled();
+    act(() => editor.onSelection({ value: '0.5029', start: 3, end: 4 }, true));
+    act(() => {
+      expect(editor.applyKey('0.5029', '0').status).toBe('unchanged');
+    });
+    expect(editor.selection).toEqual({ start: 4, end: 4 });
   });
 
   it('edits at the native selection, including a range with the decimal point', () => {

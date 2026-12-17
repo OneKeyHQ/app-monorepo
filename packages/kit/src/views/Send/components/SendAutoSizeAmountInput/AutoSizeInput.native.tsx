@@ -8,13 +8,19 @@ import {
 } from 'react';
 
 import { AutoSizeInputView } from '@onekeyfe/react-native-auto-size-input';
+import OneKeyTextInput from '@onekeyfe/react-native-text-input';
 import { AppState, Platform, StyleSheet, TextInput } from 'react-native';
 import {
   type HybridView,
   callback as nitroCallback,
 } from 'react-native-nitro-modules';
 
-import { Stack, useThemeName } from '@onekeyhq/components';
+import {
+  EPasteEventPayloadItemType,
+  type IPasteEventParams,
+  Stack,
+  useThemeName,
+} from '@onekeyhq/components';
 import {
   AMOUNT_KEYPAD_INPUT_PROPS,
   isAmountKeypadKey,
@@ -80,9 +86,25 @@ function AmountInputBridge({
   onExternalInput: (input: IAutoSizeExternalInput) => void;
 }) {
   const inputRef = useRef<TextInputInstance>(null);
-  // Set when iOS already reported the change as a typed key (it never does
-  // for a paste); Android reports no hardware keys at all
+  const androidEditor = Platform.OS === 'android' && editor;
+  const BridgeInput = androidEditor ? OneKeyTextInput : TextInput;
   const keyHandledRef = useRef(false);
+  const pasteEcho = useRef<string | undefined>(undefined);
+  // Android reports a paste before applying it to the field. A single digit
+  // would otherwise look just like hardware input in onChangeText.
+  const handlePaste = ({ nativeEvent }: IPasteEventParams) => {
+    const item = nativeEvent.items?.[0];
+    if (
+      !editor ||
+      item?.type !== EPasteEventPayloadItemType.TextPlain ||
+      !item.data
+    )
+      return;
+    const { start: from, end: to } = editor.selection;
+    const echo = value.slice(0, from) + item.data + value.slice(to);
+    pasteEcho.current = echo === value ? undefined : echo;
+    onExternalInput({ type: 'paste', text: item.data });
+  };
   // Returns whether the key is one the amount takes, i.e. one whose text
   // change onChangeText will report next
   const sendKey = (key: string): boolean => {
@@ -125,7 +147,7 @@ function AmountInputBridge({
       requestAnimationFrame(() => inputRef.current?.setSelection(1, 1));
   };
   return (
-    <TextInput
+    <BridgeInput
       ref={inputRef}
       style={[
         StyleSheet.absoluteFill,
@@ -164,17 +186,21 @@ function AmountInputBridge({
       accessibilityElementsHidden
       importantForAccessibility="no"
       onFocus={keepCaretAfterSentinel}
+      onPaste={androidEditor ? handlePaste : undefined}
       onKeyPress={(event) => {
         // Keys that change no amount (Enter, arrows) must not swallow the
         // next change, which may be a paste
-        keyHandledRef.current = sendKey(event.nativeEvent.key);
+        const { key } = event.nativeEvent;
+        // Backspace at the start emits no text change on iOS.
+        keyHandledRef.current =
+          sendKey(key) && !(key === 'Backspace' && editor?.selection.end === 0);
       }}
       onChangeText={(text) => {
         keepCaretAfterSentinel();
-        if (keyHandledRef.current) {
-          keyHandledRef.current = false;
-          return;
-        }
+        const handled = keyHandledRef.current || pasteEcho.current === text;
+        keyHandledRef.current = false;
+        pasteEcho.current = undefined;
+        if (handled) return;
         // Native edits include the untouched digits around a paste. Only
         // the inserted text should go through whole-amount paste validation.
         let added: string;

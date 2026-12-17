@@ -4490,9 +4490,9 @@ function SendAmountInputContainer({
         if (nextMode === ESendMode.PRIVATE) {
           isPrivateSendTurnedOnRef.current = true;
         }
-        // The shared Android input survives mode changes, so dismiss its
-        // keyboard explicitly instead of relying on the previous remount.
-        if (platformEnv.isNativeAndroid) {
+        // Only the system input needs dismissal. The keypad keeps focus
+        // across modes so external keyboards can continue editing.
+        if (platformEnv.isNativeAndroid && !isInAppKeypadRef.current) {
           // Apply the unfocused layout in the same render as the new mode;
           // the native blur callback can arrive after that render.
           setIsAmountInputFocused(false);
