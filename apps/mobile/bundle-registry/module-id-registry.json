@@ -28132,6 +28132,7 @@
     "packages/kit/src/views/SignatureConfirm/hooks/useGasAccountAnalyticsContext.ts": 6771,
     "packages/kit/src/views/SignatureConfirm/hooks/useHyperliquidReferralPromotion.ts": 15484,
     "packages/kit/src/views/SignatureConfirm/hooks/useMessageConfirmSigner.ts": 23863,
+    "packages/kit/src/views/SignatureConfirm/hooks/useMessageReviewSelection.tsx": 21619,
     "packages/kit/src/views/SignatureConfirm/hooks/useOneKeyIdIdentityChange.ts": 4317,
     "packages/kit/src/views/SignatureConfirm/hooks/usePreCheckFeeInfo.tsx": 12616,
     "packages/kit/src/views/SignatureConfirm/hooks/usePreCheckTokenBalance.ts": 14462,
