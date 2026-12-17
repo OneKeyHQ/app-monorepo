@@ -215,11 +215,9 @@ class ServiceDApp extends ServiceBase {
     // iPhone: the confirmation's own floating sheet instead of the modal.
     inConfirmSheet?: boolean;
   }) {
-    defaultLogger.discovery.dapp.dappOpenModal({
-      request,
-      screens,
-      params,
-    });
+    if (!platformEnv.isExtension) {
+      defaultLogger.discovery.dapp.dappOpenModal({ request, screens, params });
+    }
     // Try to open an existing window anyway in the extension
     this.tryOpenExistingExtensionWindow({ origin: request.origin });
 

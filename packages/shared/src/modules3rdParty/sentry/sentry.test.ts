@@ -1260,3 +1260,76 @@ describe('buildBasicOptions', () => {
     });
   });
 });
+
+describe('trace privacy', () => {
+  const options = buildBasicOptions({ onError: jest.fn() });
+  const page = 'chrome-extension://example/ui-standalone-window.html';
+  const url = `${page}#/modal?query=private-payload`;
+  const span = {
+    description: url,
+    span_id: 'child',
+    trace_id: 'trace',
+    start_timestamp: 0,
+    data: {
+      'user.ip': 'private-ip',
+      'http.query': 'private-payload',
+      'url.full': url,
+      'http.fragment': 'private-fragment',
+      'http.method': 'GET',
+    },
+  };
+  it('keeps the page and method but strips URL data and IP on a standalone span', () => {
+    expect(options.beforeSendSpan(span)).toEqual({
+      ...span,
+      description: page,
+      data: { 'url.full': page, 'http.method': 'GET' },
+    });
+    expect(span.description).toBe(url);
+  });
+  it('scrubs parent, children and nested trace fields without mutating user scope', () => {
+    const user = { id: 'test', ip_address: 'private-ip' };
+    const event = options.beforeSendTransaction({
+      type: 'transaction',
+      transaction: url,
+      user,
+      contexts: {
+        trace: { trace_id: 'trace', span_id: 'parent', data: span.data },
+      },
+      tags: { 'user.ip': 'private-ip' },
+      request: {
+        url,
+        query_string: 'private-payload',
+        headers: { Referer: url, 'X-Forwarded-For': 'private-ip' },
+      },
+      spans: [span],
+    });
+    expect(JSON.stringify(event)).not.toContain('private-');
+    expect(event.transaction).toBe(page);
+    expect(event.user).toEqual({ id: 'test' });
+    expect(user.ip_address).toBe('private-ip');
+  });
+  it('removes the extension navigation payload even on errors', () => {
+    const wasExtension = platformEnv.isExtension;
+    try {
+      platformEnv.isExtension = true;
+      const event = options.beforeSend(
+        {
+          type: undefined,
+          request: { url },
+          user: { ip_address: 'private-ip' },
+          breadcrumbs: [
+            {
+              category: 'navigation',
+              data: { from: url, to: '/path%3Fquery%3Dprivate-payload' },
+            },
+          ],
+        },
+        {},
+      );
+      expect(event?.request?.url).toBe(page);
+      expect(JSON.stringify(event)).not.toContain('private-');
+    } finally {
+      platformEnv.isExtension = wasExtension;
+    }
+  });
+});

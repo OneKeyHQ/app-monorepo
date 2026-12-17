@@ -170,6 +170,8 @@ export const initSentry = () => {
     enabled: basicOptions.enabled,
     maxBreadcrumbs: basicOptions.maxBreadcrumbs,
     beforeSend: nativeBeforeSend,
+    beforeSendSpan: basicOptions.beforeSendSpan,
+    beforeSendTransaction: basicOptions.beforeSendTransaction,
     beforeBreadcrumb: basicOptions.beforeBreadcrumb,
   };
   init({

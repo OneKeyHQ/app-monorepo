@@ -12,6 +12,13 @@ import {
   getDesktopIpcCallContext,
 } from '../../errors/utils/electronIpcError';
 
+import {
+  sanitizeSpan,
+  scrubExtensionBreadcrumb,
+  scrubTraceFields,
+} from './tracePrivacy';
+
+import type { ITraceFields } from './tracePrivacy';
 import type { BrowserOptions, Stacktrace } from '@sentry/browser';
 
 export { navigationIntegration } from './navigationIntegration';
@@ -122,7 +129,7 @@ export type ISentrySanitizableStacktrace = Stacktrace & {
   frames?: ISentrySanitizableStackFrame[];
 };
 
-export interface ISentrySanitizableEvent {
+export interface ISentrySanitizableEvent extends ITraceFields {
   exception?: {
     values?: {
       type?: string;
@@ -477,6 +484,10 @@ export const sanitizeSentryEvent = <T extends ISentrySanitizableEvent>(
   onError: ISentrySanitizationErrorHandler,
   hint?: { originalException?: unknown },
 ): T | null => {
+  scrubTraceFields(event);
+  if (platformEnv.isExtension && event.breadcrumbs) {
+    event.breadcrumbs = event.breadcrumbs.map(scrubExtensionBreadcrumb);
+  }
   const expectedCancellation = shouldDropExpectedCancellation(
     event,
     hint?.originalException,
@@ -570,6 +581,14 @@ export const buildBasicOptions = ({
     // zeroing the sample rate alone does NOT stop span creation.
     tracesSampleRate: 0,
     profilesSampleRate: 0,
+    beforeSendSpan: sanitizeSpan,
+    beforeSendTransaction: (event) => {
+      scrubTraceFields(event);
+      if (platformEnv.isExtension && event.breadcrumbs) {
+        event.breadcrumbs = event.breadcrumbs.map(scrubExtensionBreadcrumb);
+      }
+      return event;
+    },
     beforeSend: (event, hint) => {
       const primary = event.exception?.values?.at(-1);
       const isMasGateRejection =
