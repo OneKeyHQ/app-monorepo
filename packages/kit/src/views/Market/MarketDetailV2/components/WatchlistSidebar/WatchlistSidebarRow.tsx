@@ -17,6 +17,8 @@ import { getTokenPriceChangeStyle } from '@onekeyhq/shared/src/utils/tokenUtils'
 
 import { CommunityRecognizedBadge } from '../../../components/CommunityRecognizedBadge';
 import { LeverageBadge, PerpDexBadge } from '../../../components/PerpsBadges';
+import { MarketStockAlwaysOpenIcon } from '../../../MarketHomeV2/components/MarketStockList/MarketStockAlwaysOpenIcon';
+import { isMarketStockAlwaysOpen } from '../../../MarketHomeV2/components/MarketStockList/utils';
 import {
   getMarketWatchlistRowKind,
   getStockListingLines,
@@ -209,6 +211,11 @@ function BasicWatchlistSidebarRow({
             }
           />
           {item.communityRecognized ? <CommunityRecognizedBadge /> : null}
+          {/* Same 24/7 mark as the Market Favorites stock rows. */}
+          {getMarketWatchlistRowKind(item) === 'stock' &&
+          isMarketStockAlwaysOpen({ variants: item.stockVariants }) ? (
+            <MarketStockAlwaysOpenIcon />
+          ) : null}
         </XStack>
         {getMarketWatchlistRowKind(item) === 'stock' ? (
           <StockListingSubtitle item={item} />

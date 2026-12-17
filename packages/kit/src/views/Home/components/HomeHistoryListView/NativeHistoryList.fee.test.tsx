@@ -35,10 +35,11 @@ let mockRowModel: {
   row: { key: string; type: string; description?: string };
 };
 const mockBuildHistoryActivityRow = jest.fn(
-  (_params: { hideValue: boolean; tableLayout?: boolean }) => mockRowModel,
+  (_params: { hideValue: boolean; tableLayout?: boolean; isUTXO?: boolean }) =>
+    mockRowModel,
 );
 const mockGetVaultSettings = jest.fn<
-  Promise<{ hideFeeInfoInHistoryList: boolean }>,
+  Promise<{ hideFeeInfoInHistoryList: boolean; isUtxo?: boolean }>,
   unknown[]
 >();
 const mockGetNativeToken = jest.fn<
@@ -502,6 +503,41 @@ it('keeps the fee visible when the list remounts for a filter change', async () 
     />,
   );
   expect(fee()?.hidden).toBe(false);
+});
+
+// OK-69560: a Bitcoin row read as a two-sided transfer (both legs, no fee) until the vault settings came back, on
+// every filter change. The remount draws it as a UTXO transfer from its first frame.
+it('draws UTXO rows as UTXO from the first frame of a filter remount', async () => {
+  mockGetVaultSettings.mockResolvedValue({
+    hideFeeInfoInHistoryList: false,
+    isUtxo: true,
+  });
+  const props = {
+    ...baseProps,
+    data: [
+      {
+        ...history,
+        decodedTx: { ...history.decodedTx, accountId: 'utxo-remount' },
+      },
+    ],
+    tableLayout: true,
+  } as IHomeHistoryListViewProps;
+  const first = render(<NativeHistoryList {...props} />);
+  await act(async () => {});
+  expect(mockBuildHistoryActivityRow.mock.lastCall?.[0].isUTXO).toBe(true);
+  first.unmount();
+
+  mockBuildHistoryActivityRow.mockClear();
+  mockGetVaultSettings.mockImplementation(() => new Promise(() => {}));
+  mockGetNativeToken.mockImplementation(() => new Promise(() => {}));
+  render(
+    <NativeHistoryList
+      {...props}
+      key="filtered"
+      frozenTopIdentityKey="test-owner|filter:token"
+    />,
+  );
+  expect(mockBuildHistoryActivityRow.mock.calls[0]?.[0].isUTXO).toBe(true);
 });
 
 function feeTableProps(accountId: string) {

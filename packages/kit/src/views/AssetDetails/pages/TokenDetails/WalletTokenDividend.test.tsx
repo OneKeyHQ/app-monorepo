@@ -115,6 +115,7 @@ it.each([
     );
     expect(mockMarket.searchMarketStocks).toHaveBeenCalledWith({
       query: address,
+      allowHex64Query: true,
     });
     expect(
       screen.queryByTestId('wallet-stock-dividend-trigger')?.textContent ??
