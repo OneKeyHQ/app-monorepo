@@ -448,7 +448,6 @@ export interface ITwapNextPartWarning {
   kind: 'balance' | 'allowance';
   partNumber: number;
   validFrom: number;
-  timeText: string;
   deficitDisplayAmount: string;
   requiredApproveAmount: string;
 }
@@ -472,7 +471,6 @@ export function evaluateTwapNextPartWarning({
   if (!nextPendingPart) {
     return undefined;
   }
-  const [timeText] = formatTwapPartTimes([nextPendingPart.validFrom]);
   const decimals = order.fromToken.decimals;
   const partSellDecimal = new BigNumber(state.partSellAmount).shiftedBy(
     -decimals,
@@ -494,7 +492,6 @@ export function evaluateTwapNextPartWarning({
         kind: 'balance',
         partNumber: nextPendingPart.index,
         validFrom: nextPendingPart.validFrom,
-        timeText,
         deficitDisplayAmount: `${formatTwapNumber(deficit, 6)} ${order.fromToken.symbol}`,
         requiredApproveAmount: unsoldDecimal.toFixed(),
       };
@@ -512,7 +509,6 @@ export function evaluateTwapNextPartWarning({
         kind: 'allowance',
         partNumber: nextPendingPart.index,
         validFrom: nextPendingPart.validFrom,
-        timeText,
         deficitDisplayAmount: `${formatTwapNumber(unsoldDecimal, 6)} ${order.fromToken.symbol}`,
         requiredApproveAmount: unsoldDecimal.toFixed(),
       };

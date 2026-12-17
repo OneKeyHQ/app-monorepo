@@ -854,7 +854,7 @@ function TwapOrderDetailContent({
               },
               {
                 amount: nextPartWarning.deficitDisplayAmount,
-                time: nextPartWarning.timeText,
+                time: formatTwapPartTimes([nextPartWarning.validFrom])[0],
               },
             )}
             action={

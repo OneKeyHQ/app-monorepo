@@ -23,6 +23,7 @@ import { SwapOrderTabsPanel } from '../../components/SwapOrderTabsPanel';
 import {
   formatTwapAtomAmount,
   formatTwapDateTime,
+  formatTwapPartTimes,
   getTwapOrderStatusBadgeConfig,
   resolveTwapEffectiveOrderState,
 } from '../utils/twapDisplayUtils';
@@ -141,7 +142,7 @@ const TwapOpenOrderCard = memo(function TwapOpenOrderCard({
             },
             {
               amount: warning.deficitDisplayAmount,
-              time: warning.timeText,
+              time: formatTwapPartTimes([warning.validFrom])[0],
             },
           )}
         />

@@ -291,19 +291,23 @@ describe('twapDisplayUtils', () => {
           status: ESwapTwapPartStatus.PENDING,
         })),
       };
-      const warning = (funds: { walletBalance: string; allowance: string }) =>
-        evaluateTwapNextPartWarning({
+      const warning = (funds: { walletBalance: string; allowance: string }) => {
+        const result = evaluateTwapNextPartWarning({
           order: { ...order, lastState },
           ...funds,
         });
-      expect(warning({ walletBalance: '0', allowance: '4' })).toMatchObject({
-        kind: 'balance',
+        return result
+          ? [result.kind, ...formatTwapPartTimes([result.validFrom])]
+          : undefined;
+      };
+      expect(warning({ walletBalance: '0', allowance: '4' })).toEqual([
+        'balance',
         timeText,
-      });
-      expect(warning({ walletBalance: '4', allowance: '0' })).toMatchObject({
-        kind: 'allowance',
+      ]);
+      expect(warning({ walletBalance: '4', allowance: '0' })).toEqual([
+        'allowance',
         timeText,
-      });
+      ]);
     });
   });
 

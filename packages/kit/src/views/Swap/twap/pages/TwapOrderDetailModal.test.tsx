@@ -3,8 +3,18 @@ import type { PropsWithChildren, ReactElement } from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
-import { COMPOSABLE_COW_POLLER_ADDRESS } from '@onekeyhq/shared/types/swap/twapTypes';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import {
+  COMPOSABLE_COW_POLLER_ADDRESS,
+  ESwapTwapPartStatus,
+} from '@onekeyhq/shared/types/swap/twapTypes';
+import type {
+  ISwapTwapLocalOrder,
+  ISwapTwapOrderState,
+} from '@onekeyhq/shared/types/swap/twapTypes';
 import { ESwapTxHistoryStatus } from '@onekeyhq/shared/types/swap/types';
+
+import { resolveTwapEffectiveOrderState } from '../utils/twapDisplayUtils';
 
 import TwapOrderDetailModal from './TwapOrderDetailModal';
 
@@ -25,7 +35,9 @@ const mockOrder = {
 let mockSnapshot: typeof mockOrder & {
   lastStateUpdatedAt?: number;
   cancelTxId?: string;
+  lastState?: ISwapTwapOrderState;
 };
+let mockOffline = false;
 let mockCurrency: { symbol: string; id: string };
 type IFee = { common: { fee: string } };
 const mockEstimate = jest.fn<Promise<IFee>, []>();
@@ -91,7 +103,9 @@ jest.mock('@onekeyhq/components', () => {
     XStack: Box,
     Badge: Box,
     Progress: () => null,
-    Notice: () => null,
+    Notice: ({ description }: { description: string }) => (
+      <div>{description}</div>
+    ),
     Divider: () => null,
     useMedia: () => ({ gtMd: true }),
   };
@@ -102,8 +116,10 @@ jest.mock('@react-navigation/core', () => ({
 }));
 jest.mock('react-intl', () => ({
   useIntl: () => ({
-    formatMessage: ({ id }: { id: string }, values?: { fee?: string }) =>
-      values?.fee ?? id,
+    formatMessage: (
+      { id }: { id: string },
+      values?: { fee?: string; time?: string },
+    ) => values?.fee ?? values?.time ?? id,
     formatNumber: (value: number) => String(value),
   }),
 }));
@@ -153,6 +169,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   serviceSwap: {
     getTwapOrders: async () => [mockSnapshot],
     refreshTwapOrders: async () => {
+      if (mockOffline) throw new OneKeyLocalError('offline');
       mockSnapshot = { ...mockSnapshot, lastStateUpdatedAt: Date.now() };
       return [mockSnapshot];
     },
@@ -190,6 +207,7 @@ describe('TWAP order details', () => {
     mockFocused.mockReturnValue(true);
     mockCurrency = { symbol: '$', id: 'usd' };
     mockSnapshot = mockOrder;
+    mockOffline = false;
     mockEstimate.mockResolvedValue({ common: { fee: '0.45' } });
   });
 
@@ -321,6 +339,42 @@ describe('TWAP order details', () => {
     mockSnapshot = { ...mockSnapshot, cancelTxId: '0x123' };
     await poll();
     expect(screen.queryByText('$0.51')).toBeNull();
+  });
+
+  it('dates the funding warning once its part is no longer today, even offline', async () => {
+    jest.setSystemTime(new Date(2026, 11, 17, 23, 55));
+    mockAllowance.mockResolvedValue({
+      approveAmounted: '0',
+      allowanceTarget: COMPOSABLE_COW_POLLER_ADDRESS,
+    });
+    const order = {
+      ...mockOrder,
+      createdAt: new Date(2026, 11, 17, 23, 58).getTime(),
+    };
+    const state = resolveTwapEffectiveOrderState(
+      order as unknown as ISwapTwapLocalOrder,
+    );
+    mockSnapshot = {
+      ...order,
+      lastState: {
+        ...state,
+        parts: state.parts.map((part) => ({
+          ...part,
+          status: ESwapTwapPartStatus.PENDING,
+        })),
+      },
+    };
+    await act(async () => {
+      render(<TwapOrderDetailModal />);
+    });
+    expect(screen.getByText('23:58')).toBeTruthy();
+
+    mockOffline = true;
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(6 * 60_000);
+    });
+    expect(screen.getByText('12/17 23:58')).toBeTruthy();
+    expect(screen.queryByText('23:58')).toBeNull();
   });
 
   it('only retains a successful estimate for the same account', async () => {
