@@ -638,23 +638,35 @@ export function buildTxValueLine({
   };
 }
 
+// Keep the address and all its badges together in both raw layouts.
+export function getFlaggedMessageAddresses(components: IDisplayComponent[]) {
+  return components.filter(
+    (component) =>
+      component.type === EParseTxComponentType.Address &&
+      isFlagged({ tags: toTags(component) }),
+  );
+}
+
 export function buildSignatureConfirmPageModel(
   request: ISignatureConfirmPageInput,
 ): ISignatureConfirmPageModel {
   // A decoded permit/order could replace the exact message with a rounded
   // approval. Discard only presentation data, leaving risk checks intact.
-  const input =
-    request.kind === 'message' && request.messageFormat === 'rawTypedData'
-      ? {
-          ...request,
-          display: undefined,
-          parseType: undefined,
-          typedData: undefined,
-          isMessageInPart: true,
-        }
-      : request;
+  const showRaw =
+    request.kind === 'message' && request.messageFormat === 'rawTypedData';
+  const input = showRaw
+    ? {
+        ...request,
+        display: undefined,
+        parseType: undefined,
+        typedData: undefined,
+        isMessageInPart: true,
+      }
+    : request;
   const { kind, display, parseType } = input;
-  const components = display?.components ?? [];
+  const components = showRaw
+    ? getFlaggedMessageAddresses(request.display?.components ?? [])
+    : (display?.components ?? []);
   const isTransaction = kind === 'transaction';
   const isDescribedSignature =
     !isTransaction &&

@@ -346,6 +346,39 @@ describe('local EVM confirmation', () => {
     }
   });
 
+  it.each(['hd-1--0', 'hw-1--0'])(
+    'projects Conflux amounts after non-finite undeclared data prevents cleanup for %s',
+    (accountId) => {
+      const signer = { networkId: 'cfx--1029', accountId };
+      const message =
+        '{"primaryType":"Transfer","types":{"CIP23Domain":[{"name":"name","type":"string"}],"Transfer":[{"name":"amount","type":"uint256"}]},"domain":{"name":"DApp","unused":1e400},"message":{"amount":"5","amount":"7","extra":"ignore"}}';
+      const unsigned = { type: EMessageTypesEth.TYPED_DATA_V4, message };
+      const full = getMessagePageText(unsigned, signer);
+      expect(full).not.toContain('"5"');
+      expect(full).not.toContain('unused');
+      expect(full).not.toContain('extra');
+      expect(JSON.parse(full)).toMatchObject({
+        domain: { name: 'DApp' },
+        message: { amount: '7' },
+      });
+      expect(JSON.parse(getMessageViewerText(unsigned, signer))).toEqual({
+        amount: '7',
+      });
+      expect(unsigned.message).toBe(message);
+    },
+  );
+
+  it('does not use a supplied Conflux declaration for an EVM domain', () => {
+    const message =
+      '{"primaryType":"Claim","types":{"EIP712Domain":[{"name":"name","type":"string"}],"CIP23Domain":[{"name":"other","type":"string"}],"Claim":[]},"domain":{"name":"EVM","other":"Decoy","unused":1e400},"message":{}}';
+    const full = getMessagePageText(
+      { type: EMessageTypesEth.TYPED_DATA_V4, message },
+      signers[0],
+    );
+    expect(JSON.parse(full)).toMatchObject({ domain: { name: 'EVM' } });
+    expect(full).not.toContain('Decoy');
+  });
+
   it.each(signers)(
     'shows and scans the prepared alias for $accountId',
     (signer) => {

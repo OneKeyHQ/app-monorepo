@@ -4139,7 +4139,12 @@ class ServiceSend extends ServiceBase {
   @backgroundMethod()
   @toastIfError()
   async signMessage(params: ISendSignMessageParams) {
-    const { signature } = await this.signMessageInternal(params);
+    const { unsignedMessage } = params;
+    const { signature } = await this.signMessageInternal(
+      unsignedMessage && isEip712TypedDataMethod(unsignedMessage.type)
+        ? { ...params, unsignedMessage: cloneDeep(unsignedMessage) }
+        : params,
+    );
     return signature;
   }
 
@@ -4158,13 +4163,16 @@ class ServiceSend extends ServiceBase {
       isEip712TypedDataMethod(unsignedMessage.type);
     const isExternalEvm =
       isEvm && accountUtils.isExternalAccount({ accountId });
-    // Snapshot the request before cleanup, including when main and bg share a heap.
-    const original: unknown = unsignedMessage.message;
+    // Desktop and web share the caller's heap. Bind the method, history and
+    // signing input to one snapshot before the first asynchronous lookup.
+    let signingMessage =
+      isExternalEvm || isEip712TypedDataMethod(unsignedMessage.type)
+        ? cloneDeep(unsignedMessage)
+        : { ...unsignedMessage, message: clone(unsignedMessage.message) };
+    const method = signingMessage.type;
+    const original: unknown = signingMessage.message;
     const message =
       typeof original === 'string' ? original : JSON.stringify(original);
-    let signingMessage = isExternalEvm
-      ? cloneDeep(unsignedMessage)
-      : { ...unsignedMessage, message: clone(unsignedMessage.message) };
     if (confirmedMessage !== undefined) {
       // Verify the narrowly scoped transformation again across the main/bg boundary.
       const prepared = prepareEvmSoftwareMessageForConfirmation({
@@ -4189,7 +4197,7 @@ class ServiceSend extends ServiceBase {
         confirmedMessage !== undefined,
       );
     const signingContext: ISignedMessageContext = {
-      method: unsignedMessage.type,
+      method,
       ...(signedPayload !== undefined && { signedPayload }),
       ...(typedDataScope && { typedDataScope }),
     };
@@ -4303,7 +4311,9 @@ class ServiceSend extends ServiceBase {
         typeof effectiveMessage === 'string'
           ? effectiveMessage
           : originalMessage;
-      const historyPayload = normalizeTypedDataJsonNumbers(input);
+      const historyPayload = normalizeTypedDataJsonNumbers(input, {
+        isConflux: true,
+      });
       return {
         signature,
         signedPayload:

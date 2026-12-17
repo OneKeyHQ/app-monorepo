@@ -835,6 +835,26 @@ function page(
 }
 
 describe('buildSignatureConfirmPageModel', () => {
+  it('keeps flagged address rows but omits decoded approvals from raw review', () => {
+    const flagged = addressComponent(OTHER, {
+      role: 'spender' as EParseTxComponentRole,
+      tags: [{ displayType: 'critical', value: 'Flagged spender' }],
+    });
+    const risk = addressComponent(CONTRACT, {
+      tags: [
+        { displayType: 'warning', value: 'Suspicious', isRiskReason: true },
+      ],
+    });
+    const raw = page([flagged, risk, addressComponent(OWN)], {
+      kind: 'message',
+      parseType: 'permit',
+      messageFormat: 'rawTypedData',
+    });
+    expect(raw.rows).toContain('spender 0x7099… [Flagged spender!]');
+    expect(raw.rows).toContain('counterparty 0x3C44… [Suspicious?]');
+    expect(raw.rows).toContain('message');
+  });
+
   it('keeps the network an address is on when it is not the one signed on (where a bridge is received)', () => {
     const model = buildSignatureConfirmPageModel({
       kind: 'transaction',

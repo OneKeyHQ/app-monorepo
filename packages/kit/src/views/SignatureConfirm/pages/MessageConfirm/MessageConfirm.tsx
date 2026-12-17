@@ -107,7 +107,10 @@ import {
   getMessagePageText,
   getSignatureConfirmMessageContent,
 } from '../../pageModel/signatureConfirmMessage';
-import { buildSignatureConfirmPageModel } from '../../pageModel/signatureConfirmPageModel';
+import {
+  buildSignatureConfirmPageModel,
+  getFlaggedMessageAddresses,
+} from '../../pageModel/signatureConfirmPageModel';
 import { SignatureConfirmTestIDs } from '../../testIDs';
 import { isSafeTxDelegateCall } from '../../utils/safeTransaction';
 
@@ -637,13 +640,15 @@ function MessageConfirm() {
           />
         ) : (
           <>
-            {showRawTypedData ? null : (
-              <MessageConfirmDetails
-                accountId={accountId}
-                networkId={networkId}
-                displayComponents={parsedMessage?.components ?? []}
-              />
-            )}
+            <MessageConfirmDetails
+              accountId={accountId}
+              networkId={networkId}
+              displayComponents={
+                showRawTypedData
+                  ? getFlaggedMessageAddresses(parsedMessage?.components ?? [])
+                  : (parsedMessage?.components ?? [])
+              }
+            />
             {signer ? (
               <MessageDataViewer
                 unsignedMessage={unsignedMessage}
@@ -662,7 +667,10 @@ function MessageConfirm() {
         {isRead && swapInfo ? <SwapInfo data={swapInfo} /> : null}
         {/* The new page opens the message from Show more instead (S7.3). */}
         {isRead && !isNewConfirmLayout ? (
-          <MessageAdvancedSettings unsignedMessage={unsignedMessage} />
+          <MessageAdvancedSettings
+            unsignedMessage={unsignedMessage}
+            messageText={messageText}
+          />
         ) : null}
       </YStack>
     );
@@ -694,6 +702,7 @@ function MessageConfirm() {
     signer,
     parsedMessage,
     showRawTypedData,
+    messageText,
     showMessageHeaderInfo,
     sourceInfo,
     urlSecurityInfo,

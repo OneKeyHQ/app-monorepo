@@ -1,5 +1,3 @@
-import { useCallback, useMemo } from 'react';
-
 import { YStack } from '@onekeyhq/components';
 import type { IUnsignedMessage } from '@onekeyhq/core/src/types';
 import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
@@ -11,45 +9,25 @@ import { AdvancedSettings } from './AdvancedSettings';
 
 type IProps = {
   unsignedMessage: IUnsignedMessage;
+  messageText: string;
 };
 
-function MessageAdvancedSettings(props: IProps) {
-  const { unsignedMessage } = props;
-
-  const rawMessage = useMemo(() => {
-    const { message, type } = unsignedMessage;
-    let text = message;
-
-    if (
-      type === EMessageTypesEth.TYPED_DATA_V1 ||
-      type === EMessageTypesEth.TYPED_DATA_V3 ||
-      type === EMessageTypesEth.TYPED_DATA_V4
-    ) {
-      try {
-        text = JSON.parse(text);
-      } catch (e) {
-        console.error('Failed to parse typed data message: ', e);
-      }
-      text = JSON.stringify(text, null, 2);
-    }
-    return text;
-  }, [unsignedMessage]);
-
-  const renderAdvancedSettings = useCallback(
-    () => (
+function MessageAdvancedSettings({ unsignedMessage, messageText }: IProps) {
+  const { type, message } = unsignedMessage;
+  const text =
+    type === EMessageTypesEth.TYPED_DATA_V1 ||
+    type === EMessageTypesEth.TYPED_DATA_V3 ||
+    type === EMessageTypesEth.TYPED_DATA_V4
+      ? messageText
+      : message;
+  return (
+    <AdvancedSettings testID={SignatureConfirmTestIDs.MessageAdvancedSettings}>
       <YStack gap="$5">
         <DataViewerTab
-          dataGroup={[{ title: 'DATA', data: rawMessage ?? '' }]}
+          dataGroup={[{ title: 'DATA', data: text ?? '' }]}
           showCopy
         />
       </YStack>
-    ),
-    [rawMessage],
-  );
-
-  return (
-    <AdvancedSettings testID={SignatureConfirmTestIDs.MessageAdvancedSettings}>
-      {renderAdvancedSettings()}
     </AdvancedSettings>
   );
 }

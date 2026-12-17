@@ -8,13 +8,13 @@ import {
   isEip712DomainMessage,
   isEip712DomainOnlySigner,
   isEip712TypedDataMethod,
-  readEip712TypeFields,
 } from '@onekeyhq/shared/src/utils/eip712Utils';
 import {
   getExternalTypedDataArgument,
   getValidUnsignedMessage,
   isEvmSoftwareMessageSigner,
   normalizeTypedDataJsonNumbers,
+  projectTypedDataValue,
 } from '@onekeyhq/shared/src/utils/messageUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { EHardwareVendor } from '@onekeyhq/shared/types/device';
@@ -236,35 +236,6 @@ type ITypedDataTypes = Record<string, { name: string; type: string }[]>;
 
 const ARRAY_SUFFIX = /\[\d*\]$/;
 
-function projectDomainValue(
-  value: unknown,
-  type: string,
-  schema: ITypedDataTypes,
-): unknown {
-  if (value === null || value === undefined) return value;
-  if (Array.isArray(value) && ARRAY_SUFFIX.test(type)) {
-    const itemType = type.replace(ARRAY_SUFFIX, '');
-    return value.map((item: unknown) =>
-      projectDomainValue(item, itemType, schema),
-    );
-  }
-  if (!Object.hasOwn(schema, type)) return value;
-
-  const fields = readEip712TypeFields(schema[type]);
-  if (!fields || typeof value !== 'object' || Array.isArray(value)) {
-    throw new OneKeyLocalError('Invalid EIP-712 domain declaration');
-  }
-  const data = value as Record<string, unknown>;
-  return Object.fromEntries(
-    Array.from(fields)
-      .filter(([name]) => Object.hasOwn(data, name))
-      .map(([name, fieldType]) => [
-        name,
-        projectDomainValue(data[name], fieldType, schema),
-      ]),
-  );
-}
-
 // A JSON round trip would silently rewrite large unquoted integers. If the
 // display cannot represent them, let the caller show the verbatim source.
 function parseDisplayJson(source: string): unknown {
@@ -318,7 +289,9 @@ function getReviewInput(
     // still get the JSON representation, never the object itself.
     message = JSON.stringify(message);
   } else if (external || message === request.message) {
-    const normalized = normalizeTypedDataJsonNumbers(message);
+    const normalized = normalizeTypedDataJsonNumbers(message, {
+      isConflux: !isEvm,
+    });
     if (forwardsText) {
       // An ordinary display parse must never round a forwarded literal.
       if (normalized !== message)
@@ -393,12 +366,12 @@ function getDomainConfirmation(
         Array.isArray(data.message))
     )
       return fallback;
-    const projected = projectDomainValue(domain, 'EIP712Domain', types);
+    const projected = projectTypedDataValue(domain, 'EIP712Domain', types);
     return {
       kind: 'domain',
       data: projected as Record<string, unknown>,
       message: includesMessage
-        ? (projectDomainValue(data.message, 'EIP712Domain', types) as Record<
+        ? (projectTypedDataValue(data.message, 'EIP712Domain', types) as Record<
             string,
             unknown
           >)

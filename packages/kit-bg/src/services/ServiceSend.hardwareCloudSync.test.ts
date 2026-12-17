@@ -928,6 +928,73 @@ describe('signMessageWithHistory', () => {
     },
   );
 
+  it.each([
+    EMessageTypesEth.TYPED_DATA_V3,
+    EMessageTypesEth.TYPED_DATA_V4,
+  ] as const)(
+    'snapshots the nested local %s request before waiting for the vault',
+    async (method) => {
+      const { service, signMessage } = createHarness();
+      const data = {
+        ...typedMessage,
+        types: {
+          ...typedMessage.types,
+          Claim: [{ name: 'value', type: 'uint256' }],
+        },
+        domain: { name: 'Reviewed' },
+        message: { value: '7' },
+      };
+      const original = JSON.stringify(data);
+      const unsignedMessage = {
+        type: method as EMessageTypesEth,
+        message: data as unknown as string,
+        payload: [address, data],
+      };
+      const pending = service.signMessageWithHistory({
+        accountId,
+        networkId,
+        unsignedMessage,
+      });
+      data.message.value = '99';
+      data.domain.name = 'Changed';
+      data.types.Claim[0].type = 'string';
+      unsignedMessage.type = EMessageTypesEth.PERSONAL_SIGN;
+      const result = await pending;
+      const signed = signMessage.mock.calls[0][0].messages[0];
+      expect(signed.type).toBe(method);
+      expect(JSON.parse(signed.message)).toEqual(JSON.parse(original));
+      expect(signed.payload).toEqual([address, JSON.parse(original)]);
+      expect(result.history).toEqual({
+        message: original,
+        signingContext: { method, signedPayload: signed.message },
+      });
+    },
+  );
+
+  it('snapshots nested typed data for the signing entry point without history', async () => {
+    const { service, signMessage } = createHarness();
+    const data = { ...typedMessage, message: { value: '7', proof: {} } };
+    const pending = service.signMessage({
+      accountId,
+      networkId,
+      unsignedMessage: {
+        type,
+        message: data as unknown as string,
+        payload: [address, data],
+      },
+    });
+    data.message.value = '99';
+    await pending;
+    const signed = signMessage.mock.calls[0][0].messages[0];
+    expect(JSON.parse(signed.message)).toMatchObject({
+      message: { value: '7' },
+    });
+    expect(signed.payload).toMatchObject([
+      address,
+      { message: { value: '7' } },
+    ]);
+  });
+
   it('captures the hardware payload without mutating the original object', async () => {
     const { service, signMessage } = createHarness();
     const original = {

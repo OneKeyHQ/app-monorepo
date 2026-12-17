@@ -19,17 +19,86 @@ import { readEip712TypeFields } from './eip712Utils';
 import networkUtils from './networkUtils';
 import { stableStringify } from './stringUtils';
 
-export function normalizeTypedDataJsonNumbers(source: string): string {
+type ITypedDataTypes = Record<string, { name: string; type: string }[]>;
+const ARRAY_SUFFIX = /\[\d*\]$/;
+export function projectTypedDataValue(
+  value: unknown,
+  type: string,
+  schema: ITypedDataTypes,
+): unknown {
+  if (value === null || value === undefined) return value;
+  if (Array.isArray(value) && ARRAY_SUFFIX.test(type)) {
+    const itemType = type.replace(ARRAY_SUFFIX, '');
+    return value.map((item: unknown) =>
+      projectTypedDataValue(item, itemType, schema),
+    );
+  }
+  if (!Object.hasOwn(schema, type)) return value;
+
+  const fields = readEip712TypeFields(schema[type]);
+  if (!fields || typeof value !== 'object' || Array.isArray(value)) {
+    throw new OneKeyLocalError('Invalid typed data declaration');
+  }
+  const data = value as Record<string, unknown>;
+  return Object.fromEntries(
+    Array.from(fields)
+      .filter(([name]) => Object.hasOwn(data, name))
+      .map(([name, fieldType]) => [
+        name,
+        projectTypedDataValue(data[name], fieldType, schema),
+      ]),
+  );
+}
+
+// If a non-finite, undeclared value prevents normal cleanup, JSON-based
+// signers still parse the request and hash only the declared fields. Build
+// that projection for review and history without changing the signing bytes.
+function projectParsedTypedData(source: string, isConflux: boolean) {
+  try {
+    const { types, domain, primaryType, message } = JSON.parse(source) as {
+      types: ITypedDataTypes;
+      domain: unknown;
+      primaryType: string;
+      message: unknown;
+    };
+    if (!Object.hasOwn(types, primaryType)) return undefined;
+    const domainType =
+      isConflux && types.CIP23Domain?.length ? 'CIP23Domain' : 'EIP712Domain';
+    return serializeEip712Message({
+      types,
+      primaryType,
+      domain: projectTypedDataValue(domain, domainType, {
+        EIP712Domain: [],
+        ...types,
+      }),
+      message: projectTypedDataValue(message, primaryType, types),
+    });
+  } catch {
+    return undefined;
+  }
+}
+
+export function normalizeTypedDataJsonNumbers(
+  source: string,
+  { isConflux = false }: { isConflux?: boolean } = {},
+): string {
+  let hasNonFinite = false;
   // Match whole strings first so quoted numbers and escaped text stay intact.
-  return source.replace(
+  const normalized = source.replace(
     /"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g,
     (token) => {
       if (token.startsWith('"')) return token;
       const value = Number(token);
-      if (!Number.isFinite(value)) return token;
+      if (!Number.isFinite(value)) {
+        hasNonFinite = true;
+        return token;
+      }
       return Object.is(value, -0) ? '-0' : String(value);
     },
   );
+  return hasNonFinite
+    ? (projectParsedTypedData(source, isConflux) ?? normalized)
+    : normalized;
 }
 
 // Keep external confirmation, history and the connector on the same RPC
