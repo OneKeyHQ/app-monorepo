@@ -13,6 +13,7 @@ import {
   getOnChainHistoryTransferDisplayAddress,
   getPrivateSendHistoryDisplaySends,
   getUtxoHistoryDisplayValue,
+  getUtxoHistoryOwnAddress,
   scaleFeeFiatValueToNativeFee,
 } from './historyUtils';
 
@@ -308,6 +309,113 @@ describe('getUtxoHistoryDisplayValue', () => {
         ],
       }),
     ).toBe('0.00000000');
+  });
+});
+
+describe('getUtxoHistoryOwnAddress', () => {
+  // A Bitcoin account with fresh receive addresses (OK-69498): it spent from
+  // its 28th receive address, and its current one is the 29th.
+  const FRESH = 'bc1q-receive-29';
+  const SPENT = 'bc1q-receive-28';
+  const leg: IDecodedTxTransferInfo = {
+    from: SPENT,
+    to: '',
+    tokenIdOnNetwork: '',
+    name: 'Bitcoin',
+    icon: '',
+    symbol: 'BTC',
+    amount: '0.0001',
+    isNative: true,
+    isOwn: true,
+  };
+  const btcTx = (
+    sends: IDecodedTxTransferInfo[],
+    receives: IDecodedTxTransferInfo[] = [],
+    utxoFrom?: { address: string }[],
+  ): IDecodedTx => ({
+    txid: 'btc-tx',
+    owner: FRESH,
+    signer: SPENT,
+    accountId: 'btc-account',
+    networkId: 'btc--0',
+    status: EDecodedTxStatus.Confirmed,
+    extraInfo: null,
+    actions: [
+      {
+        type: EDecodedTxActionType.ASSET_TRANSFER,
+        assetTransfer: {
+          from: SPENT,
+          to: '',
+          sends,
+          receives,
+          utxoFrom: utxoFrom?.map((input) => ({
+            ...input,
+            balance: '0.0001',
+            balanceValue: '10000',
+            symbol: 'BTC',
+            isMine: true,
+          })),
+        },
+      },
+    ],
+  });
+
+  it('names the address a send spent from, not the account current one', () => {
+    expect(
+      getUtxoHistoryOwnAddress({ decodedTx: btcTx([leg]), isReceived: false }),
+    ).toBe(SPENT);
+  });
+
+  it('names the owned output a receipt paid to', () => {
+    const decodedTx = btcTx(
+      [{ ...leg, from: 'bc1q-payer', isOwn: false }],
+      [
+        { ...leg, from: '', to: 'bc1q-receive-12' },
+        { ...leg, from: '', to: 'bc1q-payer-change', isOwn: false },
+      ],
+    );
+    expect(getUtxoHistoryOwnAddress({ decodedTx, isReceived: true })).toBe(
+      'bc1q-receive-12',
+    );
+  });
+
+  it('gives null when the account used several addresses', () => {
+    const decodedTx = btcTx([leg, { ...leg, from: 'bc1q-change-3' }]);
+    expect(
+      getUtxoHistoryOwnAddress({ decodedTx, isReceived: false }),
+    ).toBeNull();
+    expect(
+      getUtxoHistoryOwnAddress({
+        decodedTx: btcTx([leg, { ...leg }]),
+        isReceived: false,
+      }),
+    ).toBe(SPENT);
+  });
+
+  it('reads the inputs of a transaction built here before the server marks it', () => {
+    const decodedTx = btcTx(
+      [{ ...leg, from: FRESH, isOwn: undefined }],
+      [],
+      [{ address: SPENT }],
+    );
+    expect(getUtxoHistoryOwnAddress({ decodedTx, isReceived: false })).toBe(
+      SPENT,
+    );
+  });
+
+  it('leaves it to the caller when no side is marked as the account', () => {
+    expect(
+      getUtxoHistoryOwnAddress({
+        decodedTx: btcTx([{ ...leg, isOwn: undefined }]),
+        isReceived: false,
+      }),
+    ).toBeUndefined();
+    expect(
+      getUtxoHistoryOwnAddress({
+        decodedTx: btcTx([], [{ ...leg, to: 'bc1q-x', isOwn: undefined }]),
+        isReceived: true,
+      }),
+    ).toBeUndefined();
   });
 });
 

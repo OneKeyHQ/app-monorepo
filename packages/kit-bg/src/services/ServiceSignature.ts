@@ -134,13 +134,8 @@ class ServiceSignature extends ServiceBase {
             ])
           : record.contentType,
       });
-    } catch (e) {
-      const errMsg = (e as Error).message;
-      defaultLogger.signatureRecord.normal.failToCreateSignedMessage({
-        params: record,
-        error: errMsg,
-      });
-      console.error(errMsg);
+    } catch {
+      defaultLogger.signatureRecord.normal.failToCreateSignedMessage();
     }
   }
 

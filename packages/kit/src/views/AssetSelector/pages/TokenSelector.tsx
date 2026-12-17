@@ -53,7 +53,6 @@ import type {
   IAccountDeriveTypes,
   IVaultSettings,
 } from '@onekeyhq/kit-bg/src/vaults/types';
-import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { SEARCH_KEY_MIN_LENGTH } from '@onekeyhq/shared/src/consts/walletConsts';
 import {
   EAppEventBusNames,
@@ -103,6 +102,7 @@ import { filterTokensByAccountNetworkCompatibility } from '../../../utils/tokenS
 import { HomeTokenListProviderMirrorWrapper } from '../../Home/components/HomeTokenListProvider';
 import { AssetSelectorTestIDs } from '../testIDs';
 import {
+  buildTokenSelectorSearchParams,
   resolveSearchTokenListForKeywords,
   shouldApplySearchResponse,
 } from '../utils/tokenSelectorSearchUtils';
@@ -1321,17 +1321,14 @@ function TokenSelector() {
               ).networks,
             })
           : undefined;
-        // Stripping success scopes to the named network in either mode. On
-        // failure, single-network cross mode widens to onekeyall (status quo),
-        // while all-networks mode keeps its own networkId (already onekeyall).
         let result = await backgroundApiProxy.serviceToken.searchTokens({
           accountId,
-          networkId:
-            crossNetworkQuery?.networkId ??
-            (crossNetworkSearchEnabled
-              ? getNetworkIdsMap().onekeyall
-              : networkId),
-          keywords: crossNetworkQuery?.keywords ?? keywords,
+          ...buildTokenSelectorSearchParams({
+            keywords,
+            networkId,
+            crossNetworkSearchEnabled,
+            crossNetworkQuery,
+          }),
         });
         if (othersAccountForNetworkFilter) {
           result = filterTokensByAccountNetworkCompatibility({

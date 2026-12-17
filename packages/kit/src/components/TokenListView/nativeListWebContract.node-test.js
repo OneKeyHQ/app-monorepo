@@ -8,7 +8,7 @@ const packageRoot = dirname(
   require.resolve('@onekeyfe/react-native-native-list/package.json'),
 );
 const { emptyNativeListSnapshot, validateSnapshot } = require(
-  join(packageRoot, 'lib/module/validation.js'),
+  join(packageRoot, 'lib/module/transform.js'),
 );
 const { NativeListWebEngine } = require(
   join(packageRoot, 'lib/module/web/NativeListWebEngine.js'),

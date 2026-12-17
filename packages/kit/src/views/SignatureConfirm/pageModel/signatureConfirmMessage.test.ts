@@ -29,6 +29,7 @@ describe('local EVM confirmation', () => {
     accountId: 'hw-1--0',
     hardwareVendor: EHardwareVendor.trezor,
   };
+  const keystone = { ...trezor, hardwareVendor: EHardwareVendor.keystone };
   const domain = {
     verifyingContract: OWNER,
     name: 'Unsigned name',
@@ -41,7 +42,7 @@ describe('local EVM confirmation', () => {
   it.each([EMessageTypesEth.TYPED_DATA_V3, EMessageTypesEth.TYPED_DATA_V4])(
     'shows only declared domain fields in both layouts for %s',
     (type) => {
-      for (const signer of [...signers, trezor]) {
+      for (const signer of [...signers, trezor, keystone]) {
         for (const message of [
           { verifyingContract: SPENDER, name: 'Decoy' },
           {},
@@ -73,7 +74,7 @@ describe('local EVM confirmation', () => {
         message: { verifyingContract: SPENDER },
       });
       const unsigned = { type: EMessageTypesEth.TYPED_DATA_V4, message };
-      for (const signer of [signers[0], trezor]) {
+      for (const signer of [signers[0], trezor, keystone]) {
         expect(getSignatureConfirmMessageContent(unsigned, signer)).toEqual({
           kind: 'raw',
           raw: message,
@@ -93,7 +94,6 @@ describe('local EVM confirmation', () => {
       { networkId, accountId: 'hw-1--0' },
       { ...trezor, hardwareVendor: EHardwareVendor.onekey },
       { ...trezor, hardwareVendor: EHardwareVendor.ledger },
-      { ...trezor, hardwareVendor: EHardwareVendor.keystone },
       { ...trezor, networkId: 'btc--0' },
     ])('keeps the existing confirmation content for %j', (signer) => {
       const unsigned = {

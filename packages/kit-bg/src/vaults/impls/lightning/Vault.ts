@@ -216,16 +216,12 @@ export default class Vault extends VaultBase {
       tokenIdOnNetwork: '',
     });
 
-    let formattedTo = '';
-    if (encodedTx.lightningAddress) {
-      formattedTo = encodedTx.lightningAddress;
-    } else if (encodedTx.decodedInvoice?.paymentRequest) {
-      formattedTo = accountUtils.shortenAddress({
-        address: encodedTx.decodedInvoice.paymentRequest,
-        leadingLength: 44,
-        trailingLength: 33,
-      });
-    }
+    // Who is paid, whole: the confirm page copies and enlarges this value, so an invoice cut short here could not be
+    // copied in full. A view that has no room for it shortens what it shows.
+    const formattedTo =
+      encodedTx.lightningAddress ||
+      encodedTx.decodedInvoice?.paymentRequest ||
+      '';
 
     let action: IDecodedTxAction = {
       type: EDecodedTxActionType.UNKNOWN,

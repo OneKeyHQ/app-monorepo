@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
+import { memo, useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 
 import { useNavigation } from '@react-navigation/core';
 import BigNumber from 'bignumber.js';
@@ -15,8 +15,8 @@ import {
   Stack,
   XStack,
   YStack,
+  getIsInPageTwoColumn,
   rootNavigationRef,
-  useIsSplitMainActive,
   useMedia,
   useScrollContentTabBarOffset,
 } from '@onekeyhq/components';
@@ -41,6 +41,7 @@ import {
 import { useMarketPerpsTokenList } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketPerpsList/hooks/useMarketPerpsTokenList';
 import { isSpotHoldingVisible } from '@onekeyhq/kit/src/views/Perp/components/OrderInfoPanel/utils';
 import { useShowDepositWithdrawModal } from '@onekeyhq/kit/src/views/Perp/hooks/useShowDepositWithdrawModal';
+import { openPerpPairBesideList } from '@onekeyhq/kit/src/views/Perp/PerpTabLayout/perpTabLayoutState';
 import {
   perpsCustomSettingsAtom,
   perpsPendingInfoPanelTabAtom,
@@ -208,11 +209,6 @@ let homePerpsNavigationInFlight = false;
 
 function useOpenPerpAsset() {
   const navigation = useAppNavigation();
-  const splitMain = useIsSplitMainActive();
-  const splitMainRef = useRef(splitMain);
-  useLayoutEffect(() => {
-    splitMainRef.current = splitMain;
-  }, [splitMain]);
   const { isFocused, addListener } = useNavigation();
   const ensureHomePerpsAccount = useEnsureHomePerpsAccount();
   const generation = useRef(0);
@@ -322,26 +318,25 @@ function useOpenPerpAsset() {
             }, 0);
           }
           if (simple && mode === 'perp') {
-            const details = {
-              screen: EModalPerpRoutes.MobilePerpSimpleMarket,
-              params: {
-                coin,
-                ...(infoPanelTab === 'Positions'
-                  ? { initialPortfolioTab: 'positions' as const }
-                  : {}),
-              },
-            } as const;
-            if (splitMainRef.current) {
-              rootNavigationRef.current?.navigate(ERootRoutes.Main, {
-                screen: ETabRoutes.Perp,
-                params: { ...details, initial: false },
-              });
+            const params = {
+              coin,
+              ...(infoPanelTab === 'Positions'
+                ? { initialPortfolioTab: 'positions' as const }
+                : {}),
+            };
+            if (getIsInPageTwoColumn()) {
+              openPerpPairBesideList(params);
             } else {
-              navigation.pushModal(EModalRoutes.PerpModal, details);
+              navigation.pushModal(EModalRoutes.PerpModal, {
+                screen: EModalPerpRoutes.MobilePerpSimpleMarket,
+                params,
+              });
             }
             return;
           }
-          if (platformEnv.isNative && openMarket) {
+          // A tablet in landscape: the Perps tab already shows the chart beside the
+          // form, so no chart page is pushed over it.
+          if (platformEnv.isNative && openMarket && !getIsInPageTwoColumn()) {
             // Only complete the delayed stack push while still on the Perps tab.
             setTimeout(() => {
               if (
@@ -1544,7 +1539,9 @@ function PerpsPositionPnl({
   );
 }
 
-function PerpsPositionCard({ position }: { position: IPerpsHomePosition }) {
+const PerpsPositionCard = memo(function PerpsPositionCard(
+  position: IPerpsHomePosition,
+) {
   const intl = useIntl();
   const media = useMedia();
   const openPerp = useOpenPerpAsset();
@@ -1769,7 +1766,7 @@ function PerpsPositionCard({ position }: { position: IPerpsHomePosition }) {
       </Button>
     </YStack>
   );
-}
+});
 
 export function PerpsContainer() {
   const intl = useIntl();
@@ -1887,7 +1884,7 @@ export function PerpsContainer() {
                   {view.positions.map((position) => (
                     <PerpsPositionCard
                       key={`${position.coin}-${position.side}`}
-                      position={position}
+                      {...position}
                     />
                   ))}
                 </YStack>

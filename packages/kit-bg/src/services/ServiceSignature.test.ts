@@ -70,6 +70,33 @@ describe('signature history storage', () => {
     jest.resetAllMocks();
   });
 
+  it('keeps signed messages and write errors out of diagnostics', async () => {
+    const log = jest
+      .spyOn(defaultLogger.signatureRecord.normal, 'failToCreateSignedMessage')
+      .mockReturnValue([]);
+    const consoleError = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => {});
+    jest
+      .spyOn(localDb, 'addSignedMessage')
+      .mockRejectedValueOnce(new Error('Failed to store the private request'));
+
+    await service.addSignedMessage({
+      networkId,
+      address,
+      title: 'Test dApp',
+      contentType: 'json',
+      message: '{"primaryType":"EIP712Domain"}',
+      signingContext: {
+        method: EMessageTypesEth.TYPED_DATA_V4,
+        typedDataScope: 'domain_only',
+      },
+    });
+
+    expect(log.mock.calls).toEqual([[]]);
+    expect(consoleError).not.toHaveBeenCalled();
+  });
+
   const messageWithNullProof =
     ' { "message": { "value": 1.00000000000000001, "exact": "9007199254740993", "proof": null } }\n';
 

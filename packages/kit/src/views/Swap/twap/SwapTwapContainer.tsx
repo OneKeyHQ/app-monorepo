@@ -6,7 +6,6 @@ import { useIntl } from 'react-intl';
 
 import type { IPageNavigationProp } from '@onekeyhq/components';
 import {
-  AnimatePresence,
   EPageType,
   KEYBOARD_AWARE_SCROLL_BOTTOM_OFFSET,
   Keyboard,
@@ -17,10 +16,6 @@ import {
   useMedia,
   useScrollContentTabBarOffset,
 } from '@onekeyhq/components';
-import {
-  ANIMATE_ONLY_OPACITY,
-  ANIMATE_ONLY_TRANSFORM,
-} from '@onekeyhq/components/src/utils/animationConstants';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import {
   useSwapActions,
@@ -46,13 +41,20 @@ import type {
   ISwapToken,
 } from '@onekeyhq/shared/types/swap/types';
 
+import { TwapPreQuoteIntro } from '../components/SwapPreQuoteIntro';
 import { SwapThirdPartyNotice } from '../components/SwapThirdPartyNotice';
 import { useSwapAddressInfo } from '../hooks/useSwapAccount';
+import { useSwapAmountKeypadPane } from '../pages/components/SwapAmountKeypadContext';
 import SwapHeaderRightActionContainer from '../pages/components/SwapHeaderRightActionContainer';
 import { useSwapHistoryScrollToTop } from '../pages/components/SwapHistoryTradeAgainContext';
 import SwapProTabListContainer from '../pages/components/SwapProTabListContainer';
 import SwapQuoteInput from '../pages/components/SwapQuoteInput';
 import SwapTipsContainer from '../pages/components/SwapTipsContainer';
+import {
+  SWAP_TWO_PANE_GAP,
+  SwapTwoPaneForm,
+  SwapTwoPaneSide,
+} from '../pages/components/SwapTwoPane';
 import {
   SWAP_DESKTOP_CARD_SHADOW_NATIVE_STYLE,
   SWAP_DESKTOP_CARD_SHADOW_WEB_STYLE,
@@ -69,13 +71,15 @@ import {
 } from './components/TwapOrderListPanel';
 import { TwapSchedulePreviewCard } from './components/TwapSchedulePreview';
 import { showTwapReviewDialog } from './dialogs/TwapReviewDialog';
-import { useSwapTwapOrders } from './hooks/useSwapTwapOrders';
+import {
+  filterSwapTwapOrders,
+  useSwapTwapOrders,
+} from './hooks/useSwapTwapOrders';
 import { useSwapTwapQuote } from './hooks/useSwapTwapQuote';
 
+import type { ISwapFormPane } from '../utils/swapTradePaneLayout';
 import type { ScrollViewInstance } from 'react-native';
 import type { KeyboardAwareScrollViewRef } from 'react-native-keyboard-controller';
-
-const TWAP_RIGHT_COLUMN_HIDDEN_STYLE = { opacity: 0 } as const;
 
 interface ISwapTwapContainerProps {
   pageType?: EPageType;
@@ -94,6 +98,9 @@ interface ISwapTwapContainerProps {
   hideSwapTips?: boolean;
   autoFocusFromInput?: boolean;
   showThirdPartyNotice?: boolean;
+  // A landscape tablet shows the schedule preview or the orders beside the
+  // form, as desktop does, laid out like the swap form's provider panel.
+  pane?: ISwapFormPane;
 }
 
 const SwapTwapContainer = memo(function SwapTwapContainer({
@@ -113,6 +120,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
   hideSwapTips,
   autoFocusFromInput,
   showThirdPartyNotice,
+  pane,
 }: ISwapTwapContainerProps) {
   const intl = useIntl();
   const { gtLg } = useMedia();
@@ -122,6 +130,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
   const desktopScrollViewRef = useRef<ScrollViewInstance>(null);
   const bottomOffset = KEYBOARD_AWARE_SCROLL_BOTTOM_OFFSET + 60;
   const tabBarOffset = useScrollContentTabBarOffset();
+  const { keypadStore, pageRef, measurePane } = useSwapAmountKeypadPane(pane);
 
   const [reviewOpen, setReviewOpen] = useState(false);
   const [forceOrdersPanel, setForceOrdersPanel] = useState(false);
@@ -158,14 +167,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     formError,
   } = useSwapTwapQuote({ paused: reviewOpen });
 
-  const mobileFilterTokens = useMemo(() => {
-    if (!platformEnv.isNative || !swapCurrentSymbolEnable) {
-      return undefined;
-    }
-    return [fromToken, toToken].filter(
-      (token): token is ISwapToken => token !== undefined,
-    );
-  }, [fromToken, swapCurrentSymbolEnable, toToken]);
+  const isBesidePane = !!pane && !pane.isHidden;
 
   const {
     orders,
@@ -173,10 +175,26 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     historyOrders,
     warningsByOrderId,
     refreshOrders,
-  } = useSwapTwapOrders({
-    enabled: true,
-    filterTokens: mobileFilterTokens,
-  });
+  } = useSwapTwapOrders();
+  // Only the lists below the form have the switch for this filter. The orders
+  // beside it show everything.
+  const filterTokens = useMemo(
+    () =>
+      swapCurrentSymbolEnable
+        ? [fromToken, toToken].filter(
+            (token): token is ISwapToken => token !== undefined,
+          )
+        : undefined,
+    [fromToken, swapCurrentSymbolEnable, toToken],
+  );
+  const listedOpenOrders = useMemo(
+    () => filterSwapTwapOrders(openOrders, filterTokens),
+    [filterTokens, openOrders],
+  );
+  const listedHistoryOrders = useMemo(
+    () => filterSwapTwapOrders(historyOrders, filterTokens),
+    [filterTokens, historyOrders],
+  );
 
   const hasPositiveAmount = useMemo(() => {
     const bn = new BigNumber(fromAmount);
@@ -204,7 +222,10 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
       void selectToToken(prefill.toToken, true, skipEqualCheck);
       setNumberOfParts(prefill.numberOfParts);
       setIntervalSeconds(prefill.timeBetweenParts);
-      handlePriceProtectionChange(prefill.priceProtectionPercent);
+      handlePriceProtectionChange(
+        prefill.priceProtectionPercent,
+        prefill.priceProtectionEdited,
+      );
       setSwapUserInputAmount(ESwapDirectionType.FROM, {
         value: prefill.fromTokenAmount,
         isInput: true,
@@ -311,6 +332,30 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     <SwapThirdPartyNotice />
   ) : null;
 
+  // Cards beside the desktop form, and without a border in a tablet's column.
+  const renderSchedule = (borderless: boolean) => (
+    <TwapSchedulePreviewCard
+      borderless={borderless}
+      fromToken={fromToken}
+      toToken={toToken}
+      fromAmount={fromAmount}
+      toAmount={displayToAmount}
+      instantRate={quote?.instantRate}
+      quote={quote}
+      numberOfParts={numberOfParts}
+      intervalSeconds={intervalSeconds}
+    />
+  );
+  const renderOrders = (borderless: boolean) => (
+    <TwapDesktopOrderPanel
+      borderless={borderless}
+      openOrders={openOrders}
+      historyOrders={historyOrders}
+      warningsByOrderId={warningsByOrderId}
+      onOrderPress={handleOpenOrderDetail}
+    />
+  );
+
   const renderFormControls = (isMobileSurface: boolean) => (
     <YStack gap="$3">
       <SwapQuoteInput
@@ -362,7 +407,23 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     const showRightSchedule = hasPositiveAmount && !forceOrdersPanel;
     const showRightOrders =
       forceOrdersPanel || (!hasPositiveAmount && orders.length > 0);
-    const hasRightColumn = showRightSchedule || showRightOrders;
+
+    let rightColumnContent: ReactNode;
+    if (showRightSchedule) {
+      rightColumnContent = renderSchedule(false);
+    } else if (showRightOrders) {
+      rightColumnContent = renderOrders(false);
+    } else {
+      // Before a quote, with no orders to list, the right column explains
+      // TWAP, as the Swap & Bridge tab does with its provider panel.
+      rightColumnContent = (
+        <TwapPreQuoteIntro
+          intervalSeconds={intervalSeconds}
+          numberOfParts={numberOfParts}
+          priceProtectionPercent={priceProtectionPercent}
+        />
+      );
+    }
 
     const desktopFormCard = (
       <YStack
@@ -407,77 +468,45 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
         ) : null}
 
         <XStack
+          gap="$1"
           px="$5"
           flex={1}
           width="100%"
           maxWidth={1140}
           marginHorizontal="auto"
         >
-          {/* The form always takes the left column of the two-column grid.
-              With nothing on the right the grid is shifted a quarter of its
-              width, which centers the form. Going between the two is then one
-              transform on the grid: both columns slide as one piece instead
-              of jumping, the form keeps its size, and it is never remounted
-              (a remount drops the amount input's focus after the first
-              digit). */}
-          <XStack
-            gap="$1"
-            flex={1}
-            x={hasRightColumn ? 0 : '25%'}
-            transition="smooth"
-            animateOnly={ANIMATE_ONLY_TRANSFORM}
-          >
-            <YStack p="$5" flexBasis="50%" gap="$4">
-              {desktopFormCard}
-              {thirdPartyNotice}
-            </YStack>
-            <AnimatePresence initial={false}>
-              {hasRightColumn ? (
-                <YStack
-                  key="twapRightColumn"
-                  p="$5"
-                  flexBasis="50%"
-                  transition="smooth"
-                  animateOnly={ANIMATE_ONLY_OPACITY}
-                  enterStyle={TWAP_RIGHT_COLUMN_HIDDEN_STYLE}
-                  exitStyle={TWAP_RIGHT_COLUMN_HIDDEN_STYLE}
-                >
-                  {showRightSchedule ? (
-                    <TwapSchedulePreviewCard
-                      fromToken={fromToken}
-                      toToken={toToken}
-                      fromAmount={fromAmount}
-                      toAmount={displayToAmount}
-                      instantRate={quote?.instantRate}
-                      quote={quote}
-                      numberOfParts={numberOfParts}
-                      intervalSeconds={intervalSeconds}
-                    />
-                  ) : (
-                    <TwapDesktopOrderPanel
-                      openOrders={openOrders}
-                      historyOrders={historyOrders}
-                      warningsByOrderId={warningsByOrderId}
-                      onOrderPress={handleOpenOrderDetail}
-                    />
-                  )}
-                </YStack>
-              ) : null}
-            </AnimatePresence>
-          </XStack>
+          {/* Both columns are always shown; only the right column's content
+              changes. The form is never remounted, which keeps the amount
+              input's focus while typing. */}
+          <YStack p="$5" flexBasis="50%" gap="$4">
+            {desktopFormCard}
+            {thirdPartyNotice}
+          </YStack>
+          <YStack p="$5" flexBasis="50%">
+            {rightColumnContent}
+          </YStack>
         </XStack>
       </ScrollView>
     );
   }
 
-  return (
+  const mobileFormControls = renderFormControls(!isBesidePane);
+  const handlePositionPress = (token: ISwapToken) => {
+    onTokenPress(token);
+    scrollViewRef.current?.scrollTo({ y: 0, animated: true });
+  };
+  const tips = hideSwapTips ? null : (
+    <SwapTipsContainer pageType={pageType} maxWidth={pane?.maxPageWidth} />
+  );
+
+  const page = (
     <Keyboard.AwareScrollView
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
       ref={scrollViewRef}
       bottomOffset={bottomOffset}
     >
-      {hideSwapTips ? null : <SwapTipsContainer pageType={pageType} />}
+      {pane?.topInset ? null : tips}
       {headerContent && !hasExternalHeader ? (
         <YStack pt="$8" pb="$4">
           {headerContent}
@@ -490,7 +519,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
         pb={platformEnv.isNative ? tabBarOffset : '$5'}
         gap="$4"
         width="100%"
-        maxWidth={520}
+        maxWidth={pane ? pane.maxPageWidth : 520}
         alignSelf="center"
       >
         {pageType === EPageType.modal && !platformEnv.isNative ? (
@@ -508,19 +537,46 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
           </XStack>
         ) : null}
 
-        {renderFormControls(true)}
+        {pane ? (
+          <XStack flexWrap="wrap" columnGap={SWAP_TWO_PANE_GAP}>
+            <SwapTwoPaneForm pt={pane.topInset} gap="$4">
+              {pane.topInset ? tips : null}
+              {mobileFormControls}
+              {thirdPartyNotice}
+            </SwapTwoPaneForm>
+            <SwapTwoPaneSide pane={pane}>
+              {isBesidePane && hasPositiveAmount ? renderSchedule(true) : null}
+              {/* The orders panel matches the form's height and scrolls
+                  inside, as the swap form's provider panel does. */}
+              {isBesidePane && !hasPositiveAmount ? (
+                <YStack
+                  position="absolute"
+                  top={0}
+                  bottom={0}
+                  left={0}
+                  right={0}
+                >
+                  {renderOrders(true)}
+                </YStack>
+              ) : null}
+            </SwapTwoPaneSide>
+          </XStack>
+        ) : (
+          mobileFormControls
+        )}
 
-        {platformEnv.isNative && !hasPositiveAmount ? (
+        {/* A tablet keeps the lists below the form, as the swap form does. */}
+        {platformEnv.isNative && (pane || !hasPositiveAmount) ? (
           <YStack pt="$2">
             <SwapProTabListContainer
-              onTokenPress={onTokenPress}
+              onTokenPress={pane ? handlePositionPress : onTokenPress}
               supportNetworksList={supportNetworksList}
               supportNetworksReady={supportNetworksReady}
               customOpenOrdersContent={
                 <YStack pt="$3">
                   <TwapOrderList
                     type="open"
-                    orders={openOrders}
+                    orders={listedOpenOrders}
                     warningsByOrderId={warningsByOrderId}
                     onOrderPress={handleOpenOrderDetail}
                   />
@@ -530,7 +586,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
                 <YStack pt="$3">
                   <TwapOrderList
                     type="history"
-                    orders={historyOrders}
+                    orders={listedHistoryOrders}
                     onOrderPress={handleOpenOrderDetail}
                   />
                 </YStack>
@@ -539,9 +595,15 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
           </YStack>
         ) : null}
 
-        {thirdPartyNotice}
+        {pane ? null : thirdPartyNotice}
       </YStack>
     </Keyboard.AwareScrollView>
+  );
+  if (!keypadStore) return page;
+  return (
+    <YStack flex={1} ref={pageRef} onLayout={measurePane}>
+      {page}
+    </YStack>
   );
 });
 

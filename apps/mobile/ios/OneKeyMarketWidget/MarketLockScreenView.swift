@@ -186,7 +186,7 @@ struct MarketLockScreenView: View {
     var parts = [description]
     if row.quote?.marketClosed == true { parts.append(localized("market_widget_market_closed__title")) }
     if let date = cachedDate ?? row.quote?.priceUpdatedAt {
-      parts.append(date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: locale)))
+      parts.append(date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: MarketWidgetTimeFormatting.locale(locale))))
     }
     return parts.joined(separator: " ")
   }
@@ -200,16 +200,20 @@ enum MarketLockScreenFormatting {
     formatter.locale = locale
     let scientific = number > 0 && number < Decimal(sign: .plus, exponent: compact ? -6 : -8, significand: 1)
     formatter.numberStyle = scientific ? .scientific : .decimal
+    // Round half up in every range, like the App and the Home Screen widgets.
+    formatter.roundingMode = .halfUp
     if scientific {
       formatter.maximumFractionDigits = compact ? 2 : 3
     } else if number >= 1 || number == 0 {
+      // Two fixed decimals like the App's `formatPrice`; only the compact lock-screen styles
+      // drop to one decimal from five integer digits.
       let singleDecimal = !fixedDecimals && number >= 10_000
-      formatter.minimumFractionDigits = singleDecimal ? 1 : (fixedDecimals ? 2 : 0)
+      formatter.minimumFractionDigits = singleDecimal ? 1 : 2
       formatter.maximumFractionDigits = singleDecimal ? 1 : 2
     } else {
-      formatter.usesSignificantDigits = true
-      formatter.minimumSignificantDigits = 1
-      formatter.maximumSignificantDigits = compact ? 4 : 6
+      // Below 1, match the App's `formatPrice`: leading zero decimals plus four significant
+      // digits. The one-decimal rule above 10,000 stays for lock-screen width.
+      formatter.maximumFractionDigits = MarketWidgetQuote.leadingZeroDecimals(number) + 4
     }
     guard let value = formatter.string(from: NSDecimalNumber(decimal: number)) else { return "—" }
     return currency ? "$\(value)" : value

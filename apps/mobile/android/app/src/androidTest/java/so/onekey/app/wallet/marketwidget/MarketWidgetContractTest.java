@@ -20,7 +20,9 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 
 import java.math.BigDecimal;
+import java.util.Date;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
@@ -182,7 +184,6 @@ public final class MarketWidgetContractTest {
         assertEquals(sol.key(), MarketWidgetStore.assets(context, 11, false).get(0).key());
         assertEquals(eth.key(), MarketWidgetStore.assets(context, 11, false).get(2).key());
         assertEquals(eth.key(), MarketWidgetStore.assets(context, 12, true).get(0).key());
-        assertFalse(MarketWidgetStore.needsHotRanking(context, 11, false));
         assertTrue(MarketWidgetStore.contains(context, sol));
         MarketWidgetStore.saveSettings(context, 11, false, list.toString());
         assertEquals(eth.key(), MarketWidgetStore.assets(context, 12, true).get(0).key());
@@ -203,6 +204,55 @@ public final class MarketWidgetContractTest {
         assertFalse(MarketWidgetStore.contains(context, sol));
         MarketWidgetStore.deleteWidget(context, 13);
         assertFalse(MarketWidgetStore.hasManualSelection(context, 13));
+    }
+
+    private static List<String> keys(List<MarketWidgetData.Asset> assets) {
+        List<String> result = new java.util.ArrayList<>();
+        for (MarketWidgetData.Asset asset : assets) result.add(asset.key());
+        return result;
+    }
+
+    // OK-68184: a new list was prefilled with the top three of the hot search ranking.
+    @Test
+    public void uneditedListsUseTheDefaultCoinsInsteadOfTheHotRanking() throws Exception {
+        List<MarketWidgetData.Asset> defaults = MarketWidgetData.defaults().assets;
+        MarketWidgetStore.setConfiguration(context, "{\"schemaVersion\":1,\"assets\":[]}");
+        List<MarketWidgetData.Asset> ranking = java.util.Arrays.asList(
+            token("evm--1", "0xaaa"), token("evm--1", "0xbbb"), token("sol--101", "CCC"), token("evm--56", "0xddd"));
+        MarketWidgetStore.saveHot(context, ranking, System.currentTimeMillis());
+
+        JSONObject fresh = MarketWidgetStore.editorState(context, 21, false, MarketWidgetStore.HOT);
+        JSONArray prefilled = fresh.getJSONArray("settings").getJSONObject(0).getJSONArray("assets");
+        assertEquals(3, prefilled.length());
+        for (int index = 0; index < 3; index++) {
+            assertEquals(defaults.get(index).key(), new MarketWidgetData.Asset(prefilled.getJSONObject(index)).key());
+        }
+        assertEquals(ranking.size(), fresh.getJSONArray("hot").length());
+        // A new single-coin card starts from BTC, and that prefilled coin can be saved as is.
+        JSONArray single = MarketWidgetStore.editorState(context, 22, true, MarketWidgetStore.HOT)
+            .getJSONArray("settings").getJSONObject(0).getJSONArray("assets");
+        assertEquals(1, single.length());
+        assertEquals(defaults.get(0).key(), new MarketWidgetData.Asset(single.getJSONObject(0)).key());
+        MarketWidgetStore.saveSettings(context, 22, true, new JSONObject().put("kind", "single").put("source", "hot")
+            .put("assets", single).toString());
+        assertEquals(keys(defaults.subList(0, 1)), keys(MarketWidgetStore.assets(context, 22, true)));
+
+        // A list saved before manual slots existed switches to the default coins as well.
+        MarketWidgetStore.configure(context, 23, MarketWidgetStore.HOT, null, false);
+        assertEquals(keys(defaults), keys(MarketWidgetStore.assets(context, 23, false)));
+        assertTrue(MarketWidgetStore.contains(context, defaults.get(2)));
+
+        // The prefilled coins can be saved although the ranking does not contain them.
+        MarketWidgetStore.saveSettings(context, 21, false, new JSONObject().put("kind", "list").put("source", "hot")
+            .put("assets", prefilled).toString());
+        assertEquals(keys(defaults), keys(MarketWidgetStore.assets(context, 21, false)));
+
+        // An unpinned watchlist list keeps following the watchlist.
+        MarketWidgetStore.setConfiguration(context, new JSONObject().put("schemaVersion", 1)
+            .put("assets", new JSONArray().put(ranking.get(1).json())).toString());
+        MarketWidgetStore.configure(context, 24, MarketWidgetStore.WATCHLIST, null, false);
+        assertEquals(java.util.Collections.singletonList(ranking.get(1).key()),
+            keys(MarketWidgetStore.assets(context, 24, false)));
     }
 
     @Test
@@ -318,22 +368,20 @@ public final class MarketWidgetContractTest {
     }
 
     @Test
-    public void onlyDynamicHotWidgetsNeedTheRanking() throws Exception {
+    public void hotCardsNeverFollowTheRanking() throws Exception {
         MarketWidgetData.Asset hot = token("evm--1", "0xabc");
+        MarketWidgetData.Asset bitcoin = MarketWidgetData.defaults().assets.get(0);
         MarketWidgetStore.saveHot(context, java.util.Collections.singletonList(hot), 12345L);
         MarketWidgetStore.configure(context, 1, MarketWidgetStore.HOT, hot.key(), true);
-        MarketWidgetStore.configure(context, 2, MarketWidgetStore.HOT, null, false);
-        assertFalse(MarketWidgetStore.needsHotRanking(context, 1, true));
-        assertTrue(MarketWidgetStore.needsHotRanking(context, 2, false));
-        assertFalse(MarketWidgetStore.needsHotRanking(context, 3, true));
+        // A hot card without a chosen coin shows BTC rather than the first ranked coin.
         context.getSharedPreferences(STORE_NAME, Context.MODE_PRIVATE).edit().putString("source_3", MarketWidgetStore.HOT).commit();
-        assertTrue(MarketWidgetStore.needsHotRanking(context, 3, true));
+        assertEquals(bitcoin.key(), MarketWidgetStore.assets(context, 3, true).get(0).key());
+        assertTrue(MarketWidgetStore.contains(context, bitcoin));
         MarketWidgetStore.saveHot(context, java.util.Collections.singletonList(token("sol--101", "Next")), 23456L);
         assertEquals(hot.key(), MarketWidgetStore.assets(context, 1, true).get(0).key());
-        assertFalse(MarketWidgetStore.needsHotRanking(context, 1, true));
+        assertEquals(bitcoin.key(), MarketWidgetStore.assets(context, 3, true).get(0).key());
         MarketWidgetStore.setConfiguration(context, "{\"schemaVersion\":1,\"assets\":[],\"privacyMasked\":true}");
-        assertFalse(MarketWidgetStore.needsHotRanking(context, 2, false));
-        assertFalse(MarketWidgetStore.needsHotRanking(context, 3, true));
+        assertTrue(MarketWidgetStore.assets(context, 3, true).isEmpty());
     }
 
     @Test
@@ -502,9 +550,75 @@ public final class MarketWidgetContractTest {
     }
 
     @Test
+    public void narrowSingleCardsKeepRoomForTheTickerAndDailyChange() {
+        // 130dp minimum card: with edit in the header, the ticker gets more room and the change keeps its own.
+        assertEquals(54f, MarketWidgetProvider.singleSymbolMaxWidth(130f, 1f), 0.01f);
+        // At large font sizes the ticker floor grows so at least one character stays visible.
+        assertEquals(32f, MarketWidgetProvider.singleSymbolMaxWidth(130f, 2f), 0.01f);
+        // Typical cards keep the full 68dp ticker at the default font size.
+        assertEquals(68f, MarketWidgetProvider.singleSymbolMaxWidth(180f, 1f), 0.01f);
+        // Larger fonts give the change more room before the ticker reaches its cap.
+        assertTrue(MarketWidgetProvider.singleSymbolMaxWidth(130f, 1.5f)
+            < MarketWidgetProvider.singleSymbolMaxWidth(130f, 1f));
+    }
+
+    @Test
     public void subCentPricesAndInvalidNumbersAreNotRoundedIntoZeroQuotes() {
         assertEquals("$0.0000000321", MarketWidgetProvider.price(new BigDecimal("0.0000000321"), Locale.US));
         assertEquals("<$0.000000000001", MarketWidgetProvider.price(new BigDecimal("1e-20"), Locale.US));
+    }
+
+    @Test
+    public void narrowSingleHeaderKeepsBothControlsWithA12HourTime() {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        float density = context.getResources().getDisplayMetrics().density;
+        int widthPx = Math.round(130f * density);
+        for (String time : new String[]{"11:59 PM", "\u4e0b\u534811:59", "12/31"}) {
+            android.view.View root = android.view.LayoutInflater.from(context)
+                .inflate(so.onekey.app.wallet.R.layout.market_widget_single, null);
+            android.widget.TextView updated = root.findViewById(so.onekey.app.wallet.R.id.market_widget_updated);
+            updated.setText(time);
+            updated.setVisibility(android.view.View.VISIBLE);
+            root.measure(android.view.View.MeasureSpec.makeMeasureSpec(widthPx, android.view.View.MeasureSpec.EXACTLY),
+                android.view.View.MeasureSpec.makeMeasureSpec(widthPx, android.view.View.MeasureSpec.EXACTLY));
+            root.layout(0, 0, widthPx, widthPx);
+            android.view.View refresh = root.findViewById(so.onekey.app.wallet.R.id.market_widget_refresh);
+            android.view.View configure = root.findViewById(so.onekey.app.wallet.R.id.market_widget_configure);
+            android.view.View header = (android.view.View) refresh.getParent();
+            int size = Math.round(24f * density);
+            assertEquals(time, size, refresh.getWidth());
+            assertEquals(time, size, configure.getWidth());
+            assertTrue(time, refresh.getRight() <= header.getWidth());
+            assertTrue(time, updated.getRight() <= refresh.getLeft());
+        }
+    }
+
+    @Test
+    public void cachedQuoteTimeFollowsTheDeviceClockSetting() {
+        java.util.TimeZone zone = java.util.TimeZone.getTimeZone("Asia/Shanghai");
+        // 2027-01-15 17:11 in Shanghai.
+        Date at = new Date(1_800_004_260_000L);
+        for (Locale locale : new Locale[]{Locale.US, Locale.SIMPLIFIED_CHINESE, Locale.TRADITIONAL_CHINESE, Locale.GERMANY}) {
+            java.text.SimpleDateFormat h24 = MarketWidgetProvider.cachedTimeFormat(locale, true);
+            java.text.SimpleDateFormat h12 = MarketWidgetProvider.cachedTimeFormat(locale, false);
+            h24.setTimeZone(zone);
+            h12.setTimeZone(zone);
+            String text24 = h24.format(at);
+            String text12 = h12.format(at);
+            assertTrue(locale + " " + text24, text24.contains("17:11") && text24.contains("2027"));
+            assertTrue(locale + " " + text12, text12.contains("5:11") && !text12.contains("17:11") && text12.contains("2027"));
+        }
+    }
+
+    @Test
+    public void subDollarPricesRoundHalfUpAndDropTrailingZerosLikeTheApp() {
+        assertEquals("$0.5", MarketWidgetProvider.price(new BigDecimal("0.5"), Locale.US));
+        assertEquals("$0.02877", MarketWidgetProvider.price(new BigDecimal("0.028765"), Locale.US));
+        assertEquals("$2.13", MarketWidgetProvider.price(new BigDecimal("2.125"), Locale.US));
+        assertEquals("0.5", MarketWidgetProvider.price(new BigDecimal("0.5"), Locale.US, false));
+        assertEquals("0.02877", MarketWidgetProvider.price(new BigDecimal("0.028765"), Locale.US, false));
+        assertEquals("0,5", MarketWidgetProvider.price(new BigDecimal("0.5"), Locale.GERMANY, false));
+        assertEquals("0,02877", MarketWidgetProvider.price(new BigDecimal("0.028765"), Locale.GERMANY, false));
         assertNull(MarketWidgetData.number("NaN"));
         assertNull(MarketWidgetData.number("Infinity"));
         assertNull(MarketWidgetData.number("1e9999999"));
@@ -565,7 +679,7 @@ public final class MarketWidgetContractTest {
         MarketWidgetStore.saveHot(context, java.util.Collections.singletonList(next), 23456L);
         assertEquals(first.key(), MarketWidgetStore.assets(context, 1, true).get(0).key());
         assertEquals("eth", MarketWidgetStore.assets(context, 2, true).get(0).assetId);
-        assertEquals(next.key(), MarketWidgetStore.assets(context, 3, false).get(0).key());
+        assertEquals(keys(defaults.assets), keys(MarketWidgetStore.assets(context, 3, false)));
         MarketWidgetStore.restoreWidget(context, 1, 11);
         assertEquals(MarketWidgetStore.HOT, MarketWidgetStore.source(context, 11));
         assertEquals(first.key(), MarketWidgetStore.assets(context, 11, true).get(0).key());

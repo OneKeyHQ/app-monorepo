@@ -26,6 +26,14 @@ export const AMOUNT_KEYPAD_ROWS: readonly (readonly IAmountKeypadKey[])[] = [
   ['.', '0', 'backspace'],
 ];
 
+// For the input that the in-app keys type into. The caret stays and paste still
+// works; the system keyboard doesn't come up, nor iPadOS's shortcut bar, which
+// it reports as a keyboard the keys would have to clear.
+export const AMOUNT_KEYPAD_INPUT_PROPS = {
+  showSoftInputOnFocus: false,
+  disableKeyboardShortcuts: true,
+} as const;
+
 const AMOUNT_KEYPAD_KEYS = new Set<string>(AMOUNT_KEYPAD_ROWS.flat());
 
 export function isAmountKeypadKey(key: string): key is IAmountKeypadKey {

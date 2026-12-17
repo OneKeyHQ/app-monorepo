@@ -16,7 +16,8 @@ import {
   Spinner,
   XStack,
   YStack,
-  useIsSplitMainActive,
+  getIsInPageTwoColumn,
+  useInPagePane,
   useTheme,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
@@ -26,14 +27,12 @@ import { getChartColorWithAlpha } from '@onekeyhq/kit/src/components/Lightweight
 import { RollingNumberText } from '@onekeyhq/kit/src/components/RollingNumberText';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
-import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector/atoms';
 import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import { usePerpsActiveOpenOrdersAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
 import {
   EJotaiContextStoreNames,
   settingsValuePersistAtom,
   usePerpTokenSelectorTabsAtom,
-  usePerpsAccountLoadingInfoAtom,
   usePerpsActiveAccountAtom,
   usePerpsComputedAccountValueAtom,
   useSettingsValuePersistAtom,
@@ -69,11 +68,12 @@ import { useSimpleMarketFavorites } from '../components/Simple/useSimpleMarketFa
 import { usePerpsAccountScopedPositionsState } from '../hooks/usePerpsAccountScopedActivePositions';
 import { usePerpsAccountScopedActiveTwapOrders } from '../hooks/usePerpsAccountScopedActiveTwapOrders';
 import {
-  useIsPerpsAccountSelectionResolved,
   usePerpsAccountScopedCacheAddress,
+  usePerpsAccountSelectionState,
 } from '../hooks/usePerpsAccountScopedCacheAddress';
 import { useShowDepositWithdrawModal } from '../hooks/useShowDepositWithdrawModal';
 import { useShowPortfolio } from '../hooks/useShowPortfolio';
+import { openPerpPairBesideList } from '../PerpTabLayout/perpTabLayoutState';
 import { getPerpsAccountScopedListData } from '../utils/accountScopedData';
 import { loadPerpsCachedData } from '../utils/perpsCachedData';
 import { simpleUsd } from '../utils/simpleDisplay';
@@ -233,7 +233,7 @@ function PerpSimpleLayoutContent() {
     await settingsValuePersistAtom.set({ hideValue: !settings.hideValue });
   }, []);
   const navigation = useAppNavigation();
-  const splitMain = useIsSplitMainActive();
+  const isBesideDetail = useInPagePane() === 'primary';
   const { showAccountSelector } = useAccountSelectorTrigger({
     num: 0,
     showConnectWalletModalInDappMode: true,
@@ -245,21 +245,10 @@ function PerpSimpleLayoutContent() {
   const refreshInProgressRef = useRef(false);
   const [accountSummaryHeight, setAccountSummaryHeight] = useState(80);
   const [account] = usePerpsActiveAccountAtom();
-  const [accountLoading] = usePerpsAccountLoadingInfoAtom();
-  const { activeAccount: selectedWalletAccount } = useActiveAccount({ num: 0 });
-  const isAccountSelectionResolved = useIsPerpsAccountSelectionResolved();
+  const { isAccountSelectionResolved, isAccountSelectionPending } =
+    usePerpsAccountSelectionState();
   const address = isAccountSelectionResolved ? account.accountAddress : null;
   const hasAccount = Boolean(address);
-  const selectedAccountId =
-    selectedWalletAccount.indexedAccount?.id ??
-    selectedWalletAccount.account?.id;
-  const isAccountUnavailable = Boolean(
-    selectedAccountId && account.unavailableForAccountId === selectedAccountId,
-  );
-  const isAccountSelectionPending =
-    !selectedWalletAccount.ready ||
-    accountLoading.selectAccountLoading ||
-    (!isAccountSelectionResolved && !isAccountUnavailable);
   const [timePeriod, setTimePeriod] = useState<IPortfolioTimePeriod>('week');
   const { showPortfolio } = useShowPortfolio({
     initialTimePeriod: timePeriod,
@@ -448,8 +437,8 @@ function PerpSimpleLayoutContent() {
         // The focused destination owns market loading and cancellation. Opening
         // its shell must not wait for background metadata or subscription work.
         const params = { coin, initialPortfolioTab };
-        if (splitMain) {
-          navigation.push(EModalPerpRoutes.MobilePerpSimpleMarket, params);
+        if (getIsInPageTwoColumn()) {
+          openPerpPairBesideList(params);
         } else {
           navigation.pushModal(EModalRoutes.PerpModal, {
             screen: EModalPerpRoutes.MobilePerpSimpleMarket,
@@ -460,7 +449,7 @@ function PerpSimpleLayoutContent() {
         errorToastUtils.toastIfError(error);
       }
     },
-    [isFocused, navigation, splitMain],
+    [isFocused, navigation],
   );
   const isBalancePending =
     isAccountSelectionPending || (hasAccount && value?.isLoading !== false);
@@ -516,7 +505,7 @@ function PerpSimpleLayoutContent() {
   // frame. Don't build every native category behind it. Once shown, keep the
   // lists mounted to preserve their scroll positions across later visits.
   const [hasShownHome, setHasShownHome] = useState(
-    !platformEnv.isNative || isHomeFocused || splitMain,
+    !platformEnv.isNative || isHomeFocused || isBesideDetail,
   );
   useEffect(() => {
     if (hasShownHome || !isHomeFocused) return;
@@ -525,7 +514,7 @@ function PerpSimpleLayoutContent() {
     });
     return () => cancelAnimationFrame(frame);
   }, [hasShownHome, isFocused, isHomeFocused]);
-  if (!hasShownHome && !splitMain) {
+  if (!hasShownHome && !isBesideDetail) {
     return (
       <YStack
         testID="perps-simple-home-loading"

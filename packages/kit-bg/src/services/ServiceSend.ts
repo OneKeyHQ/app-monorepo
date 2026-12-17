@@ -4306,12 +4306,14 @@ class ServiceSend extends ServiceBase {
     const { hd, imported, hwTrezor, hwKeystone } = vault.keyringMap;
     const SigningKeyring = keyring.constructor;
     // Only these EVM implementations are known to omit the message hash.
-    const hardwareVendor =
-      SigningKeyring === hwTrezor ? EHardwareVendor.trezor : undefined;
-    const signerKind =
-      SigningKeyring === hd || SigningKeyring === imported
-        ? 'software'
-        : hardwareVendor;
+    let signerKind: 'software' | EHardwareVendor | undefined;
+    if (SigningKeyring === hd || SigningKeyring === imported) {
+      signerKind = 'software';
+    } else if (SigningKeyring === hwTrezor) {
+      signerKind = EHardwareVendor.trezor;
+    } else if (SigningKeyring === hwKeystone) {
+      signerKind = EHardwareVendor.keystone;
+    }
     const typedDataScope =
       isEip712DomainOnlySigner(signerKind) &&
       isEip712DomainMessage(

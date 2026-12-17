@@ -2324,6 +2324,55 @@ it('shows the title of a pushed page in its own header on web', async () => {
   );
 });
 
+function answerWithHeaderStatus() {
+  mockRoute.params = { userId: null, conversationId: '42' };
+  mockRequest.mockImplementation(async (path) =>
+    path === 'conversations/42'
+      ? {
+          ...conversation,
+          header: {
+            collapsed: {
+              title: 'Oak',
+              subtitle: 'Online',
+              avatar_details: {
+                avatars: [
+                  { initials: 'OA', image_url: 'https://example.com/oak.png' },
+                ],
+              },
+            },
+          },
+        }
+      : { conversations: [], new_conversation: {} },
+  );
+}
+
+// The avatars lead one column with the name over the status, wherever the
+// bar puts the block: centered on iOS, after the back button elsewhere. A
+// status centered under the avatars and the name sat under the avatars
+// (OK-69644).
+it.each([
+  ['in the page on web', 'support-page-header', false],
+  ['in the navigation bar in the apps', 'navigation-bar', true],
+] as const)(
+  'stacks the status under the name beside the avatars %s',
+  async (_where, container, native) => {
+    const restore = native ? setPlatform('isNative') : () => {};
+    try {
+      answerWithHeaderStatus();
+      render(<SupportScreen />);
+      const header = await screen.findByTestId(container);
+      const subtitle = await within(header).findByText('Online');
+      const title = within(header).getByText('Oak');
+      expect(title.parentElement).toBe(subtitle.parentElement);
+      const avatar = within(header).getByRole('img');
+      expect(title.parentElement?.contains(avatar)).toBe(false);
+      expect(title.parentElement?.parentElement?.contains(avatar)).toBe(true);
+    } finally {
+      restore();
+    }
+  },
+);
+
 it('keeps the back arrow while a popped page slides out', async () => {
   mockRoute.params = { userId: null, conversationId: '42' };
   const { rerender } = render(<SupportScreen />);

@@ -7,7 +7,7 @@ import {
   useState,
 } from 'react';
 
-import { I18nManager, useWindowDimensions } from 'react-native';
+import { I18nManager } from 'react-native';
 import { Gesture } from 'react-native-gesture-handler';
 import {
   cancelAnimation,
@@ -16,6 +16,7 @@ import {
 } from 'react-native-reanimated';
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
 
+import { useTabSceneWindow } from '@onekeyhq/components';
 import { HeaderScrollGestureContext } from '@onekeyhq/components/src/composite/HeaderScrollGestureContext';
 
 import { TRADING_VIEW_NATIVE_CHART_HORIZONTAL_PADDING } from '../chartConstants';
@@ -405,7 +406,7 @@ export function useTradingViewNativePriceScale({
   ]);
 
   const { excludeStartEdgeWidth } = useContext(HeaderScrollGestureContext);
-  const { width: windowWidth } = useWindowDimensions();
+  const { width: windowWidth } = useTabSceneWindow();
   const isRTL = I18nManager.isRTL;
 
   const gestures = useMemo(() => {

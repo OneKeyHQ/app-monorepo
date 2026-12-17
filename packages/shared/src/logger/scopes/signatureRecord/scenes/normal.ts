@@ -1,7 +1,6 @@
 import { devOnlyData } from '@onekeyhq/shared/src/utils/devModeUtils';
 import type {
   IBaseConnectedSite,
-  ICreateSignedMessageParams,
   ICreateSignedTransactionParams,
   ISignatureDeviceLookupResult,
 } from '@onekeyhq/shared/types/signatureRecord';
@@ -46,14 +45,8 @@ export class NormalScene extends BaseScene {
   }
 
   @LogToLocal({ level: 'error' })
-  public failToCreateSignedMessage({
-    params,
-    error,
-  }: {
-    params: ICreateSignedMessageParams;
-    error: string;
-  }) {
-    return [params, devOnlyData(error)];
+  public failToCreateSignedMessage() {
+    return ['signed_message_history_write_failed'];
   }
 
   @LogToLocal({ level: 'error' })

@@ -134,7 +134,7 @@ export function useNavigateToMarketTab() {
       const marketTabScreen = ETabMarketRoutes.TabMarket;
 
       if (platformEnv.isNative) {
-        // Keep the primary and detail navigation containers aligned in split view.
+        // Closes what covers the tabs first.
         await switchTabAsync(marketTab);
       }
 

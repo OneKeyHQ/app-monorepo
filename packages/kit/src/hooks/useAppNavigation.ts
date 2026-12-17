@@ -11,19 +11,14 @@ import {
   rootNavigationRef,
   switchTab,
   switchTabAsync,
-  tabletMainViewNavigationRef,
-  useSplitMainView,
 } from '@onekeyhq/components';
 import type {
   IModalNavigationProp,
   IPageNavigationProp,
   IStackNavigationOptions,
 } from '@onekeyhq/components/src/layouts/Navigation';
-import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
-import { EAppEventBusNames } from '@onekeyhq/shared/src/eventBus/appEventBusNames';
-import { isSpanning } from '@onekeyhq/shared/src/modules/DualScreenInfo';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import type { ETabRoutes, IModalParamList } from '@onekeyhq/shared/src/routes';
+import type { IModalParamList } from '@onekeyhq/shared/src/routes';
 import {
   EModalRoutes,
   EModalSettingRoutes,
@@ -245,7 +240,6 @@ function useAppNavigation<
   // rootNavigationRef
   const navigation = useNavigation<P>();
   const navigationRef = useRef(navigation);
-  const isTabletMainView = useSplitMainView();
   const pushModalLockRef = useRef(false);
 
   if (navigationRef.current !== navigation) {
@@ -351,54 +345,21 @@ function useAppNavigation<
 
       if (route === EModalRoutes.OnboardingModal) {
         void enterOnboardingOrTravelMode({
-          enterOnboarding: () => {
-            if (isTabletMainView) {
-              appEventBus.emit(
-                EAppEventBusNames.PushModalPageInTabletDetailView,
-                {
-                  route,
-                  params,
-                },
-              );
-            } else {
-              pushModalPage(ERootRoutes.Modal, route, params as any);
-            }
-          },
+          enterOnboarding: () =>
+            pushModalPage(ERootRoutes.Modal, route, params as any),
           openTravelModeSettings: ({ admissionId }) => {
-            const travelModeParams = {
+            pushModalPage(ERootRoutes.Modal, EModalRoutes.SettingModal, {
               screen: EModalSettingRoutes.SettingTravelModeModal,
               params: { admissionId },
-            } as const;
-            if (isTabletMainView) {
-              appEventBus.emit(
-                EAppEventBusNames.PushModalPageInTabletDetailView,
-                {
-                  route: EModalRoutes.SettingModal,
-                  params: travelModeParams,
-                },
-              );
-            } else {
-              pushModalPage(
-                ERootRoutes.Modal,
-                EModalRoutes.SettingModal,
-                travelModeParams,
-              );
-            }
+            });
           },
         });
         return;
       }
 
-      if (isTabletMainView) {
-        appEventBus.emit(EAppEventBusNames.PushModalPageInTabletDetailView, {
-          route,
-          params,
-        });
-      } else {
-        pushModalPage(ERootRoutes.Modal, route, params as any);
-      }
+      pushModalPage(ERootRoutes.Modal, route, params as any);
     },
-    [isTabletMainView, pushModalPage],
+    [pushModalPage],
   );
 
   const pushFullModal = useCallback(
@@ -470,38 +431,6 @@ function useAppNavigation<
 
   const push: typeof navigationRef.current.push = useCallback(
     (...args) => {
-      if (isSpanning()) {
-        // Get current tab route index from tabletMainViewNavigationRef
-        const tabletState = tabletMainViewNavigationRef.current?.getState();
-        const tabletMainRoute = tabletState?.routes?.find(
-          (route) => route.name === ERootRoutes.Main,
-        );
-        const tabletTabRoutes = tabletMainRoute?.state?.routes;
-        const tabletTabIndex = tabletMainRoute?.state?.index ?? 0;
-        const tabletTabRoute = tabletTabRoutes?.[tabletTabIndex]?.name as
-          | ETabRoutes
-          | undefined;
-
-        // Get current tab route index from rootNavigationRef
-        const rootState = rootNavigationRef.current?.getState();
-        const rootMainRoute = rootState?.routes?.find(
-          (route) => route.name === ERootRoutes.Main,
-        );
-        const rootTabRoutes = rootMainRoute?.state?.routes;
-        const rootTabIndex = rootMainRoute?.state?.index ?? 0;
-        const rootTabRoute = rootTabRoutes?.[rootTabIndex]?.name as
-          | ETabRoutes
-          | undefined;
-
-        // Sync rootNavigationRef to the same tab if they are different
-        if (tabletTabRoute && tabletTabRoute !== rootTabRoute) {
-          switchTab(tabletTabRoute);
-        }
-      }
-      if (isTabletMainView) {
-        appEventBus.emit(EAppEventBusNames.PushPageInTabletDetailView, args);
-        return;
-      }
       const modalRoute = getModalRoute();
       if (modalRoute) {
         const activeModalChild =
@@ -552,7 +481,7 @@ function useAppNavigation<
       }
       navigationRef.current.navigate(...args);
     },
-    [isTabletMainView, navigation],
+    [navigation],
   );
 
   const replace: typeof navigationRef.current.replace = useCallback(

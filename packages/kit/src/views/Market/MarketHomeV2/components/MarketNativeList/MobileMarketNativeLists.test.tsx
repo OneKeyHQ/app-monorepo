@@ -6,6 +6,7 @@ import type { CSSProperties, PropsWithChildren, ReactElement } from 'react';
 import { act, render } from '@testing-library/react';
 
 import { NativePerpsMarketList } from '@onekeyhq/kit/src/components/NativePerpsMarketList';
+import { MarketListWidthContext } from '@onekeyhq/kit/src/components/NativePerpsMarketList/MarketListWidthContext';
 import { useSimpleMarketFavorites } from '@onekeyhq/kit/src/views/Perp/components/Simple/useSimpleMarketFavorites';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
@@ -167,6 +168,7 @@ const mockTheme = Object.fromEntries(
     'borderSubdued',
     'iconActive',
     'textSuccess',
+    'iconSuccess',
     'textCritical',
     'bgCritical',
     'bgInverse',
@@ -1245,26 +1247,43 @@ describe('native market listing favorites', () => {
         onColumnModeChange={onColumnModeChange}
       />,
     );
-    const metricCount = () =>
-      (mockNativeSnapshot?.rows[0] as { metrics?: readonly unknown[] }).metrics
-        ?.length;
-    expect(metricCount()).toBeUndefined();
+    const metricKeys = () =>
+      (
+        mockNativeSnapshot?.rows[0] as {
+          metrics?: readonly { key: string }[];
+        }
+      ).metrics?.map((metric) => metric.key);
+    expect(metricKeys()).toBeUndefined();
     expect(mockNativeHeader).toBeUndefined();
     (
       [
-        [768, 'two', 2],
-        [1024, 'three', 3],
+        [768, 'two', ['price', 'change']],
+        [1024, 'three', ['price', 'volume', 'change']],
         [767, 'compact', undefined],
       ] as const
-    ).forEach(([width, expectedMode, expectedCount]) => {
+    ).forEach(([width, expectedMode, expectedKeys]) => {
       act(() => {
         mockNativeLayout?.({
           nativeEvent: { layout: { width } },
         } as LayoutChangeEvent);
       });
       expect(onColumnModeChange).toHaveBeenLastCalledWith(expectedMode);
-      expect(metricCount()).toBe(expectedCount);
-      expect(Boolean(mockNativeHeader)).toBe(expectedCount !== undefined);
+      expect(metricKeys()).toEqual(expectedKeys);
+      expect(Boolean(mockNativeHeader)).toBe(expectedKeys !== undefined);
+      if (expectedMode === 'three') {
+        expect(collectHeaderText(mockNativeHeader)).toEqual([
+          ETranslations.global_name,
+          ETranslations.global_price,
+          ETranslations.market_stock_volume__title,
+          ETranslations.market_stock_change__title,
+        ]);
+      } else if (expectedMode === 'two') {
+        expect(collectHeaderText(mockNativeHeader)).toEqual([
+          `${ETranslations.global_name} / ${ETranslations.market_stock_volume__title}`,
+          ETranslations.global_price,
+          ETranslations.market_stock_change__title,
+        ]);
+      }
       const row = mockNativeSnapshot?.rows[0] as {
         title?: string;
         subtitle?: string;
@@ -1274,8 +1293,10 @@ describe('native market listing favorites', () => {
       expect(row.volumeSubtitle).toBeUndefined();
       expect(row.title).toBe('Apple');
       if (expectedMode === 'three') {
-        expect(row.subtitlePrefix?.text).toBe('AAPL');
-        expect(row.subtitle).toBeUndefined();
+        // Alone on its line, the ticker takes the place it has in compact rows:
+        // iOS loses it when a resize moves it from one place to the other.
+        expect(row.subtitle).toBe('AAPL');
+        expect(row.subtitlePrefix).toBeUndefined();
       } else if (expectedMode === 'two') {
         // The list header names the volume, so the figure stays bare.
         expect(row.subtitlePrefix?.text).toBe('AAPL');
@@ -1289,6 +1310,38 @@ describe('native market listing favorites', () => {
     expect(mockNativeListMounts).toBe(mountCount + 1);
     mockStockItems = previousItems;
   });
+});
+
+it('keeps the columns of the width it will settle at while its width moves', () => {
+  const previousItems = mockStockItems;
+  const itemWithVolume = { ...mockStockItems[0], volume24h: '1000' };
+  mockStockItems = [itemWithVolume];
+  const onColumnModeChange = jest.fn();
+  const renderAt = (settledWidth: number) => (
+    <MarketListWidthContext.Provider value={settledWidth}>
+      <MobileMarketNativeStockList
+        selectedCategoryId="all"
+        listContainerProps={{ paddingBottom: 20 }}
+        onColumnModeChange={onColumnModeChange}
+      />
+    </MarketListWidthContext.Provider>
+  );
+  const metricCount = () =>
+    (mockNativeSnapshot?.rows[0] as { metrics?: readonly unknown[] }).metrics
+      ?.length;
+  const { rerender } = render(renderAt(1372));
+  expect(metricCount()).toBe(3);
+  rerender(renderAt(686));
+  [1200, 900, 686].forEach((width) => {
+    act(() => {
+      mockNativeLayout?.({
+        nativeEvent: { layout: { width } },
+      } as LayoutChangeEvent);
+    });
+    expect(metricCount()).toBeUndefined();
+    expect(onColumnModeChange).toHaveBeenLastCalledWith('compact');
+  });
+  mockStockItems = previousItems;
 });
 
 describe('native listing favorite menus', () => {

@@ -4,7 +4,11 @@ import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 export function isEip712DomainOnlySigner(
   signer: 'software' | EHardwareVendor | undefined,
 ) {
-  return signer === 'software' || signer === EHardwareVendor.trezor;
+  return (
+    signer === 'software' ||
+    signer === EHardwareVendor.trezor ||
+    signer === EHardwareVendor.keystone
+  );
 }
 
 export function isEip712TypedDataMethod(method: string | undefined) {

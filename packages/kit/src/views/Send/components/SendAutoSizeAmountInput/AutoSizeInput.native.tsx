@@ -1,5 +1,6 @@
 import {
   forwardRef,
+  useEffect,
   useImperativeHandle,
   useMemo,
   useRef,
@@ -7,14 +8,17 @@ import {
 } from 'react';
 
 import { AutoSizeInputView } from '@onekeyfe/react-native-auto-size-input';
-import { Platform, StyleSheet, TextInput } from 'react-native';
+import { AppState, Platform, StyleSheet, TextInput } from 'react-native';
 import {
   type HybridView,
   callback as nitroCallback,
 } from 'react-native-nitro-modules';
 
 import { Stack, useThemeName } from '@onekeyhq/components';
-import { isAmountKeypadKey } from '@onekeyhq/kit/src/components/AmountKeypad/amountKeypadRules';
+import {
+  AMOUNT_KEYPAD_INPUT_PROPS,
+  isAmountKeypadKey,
+} from '@onekeyhq/kit/src/components/AmountKeypad/amountKeypadRules';
 
 import { AnimatedAmountText } from './AnimatedAmountText';
 
@@ -86,6 +90,28 @@ function AmountInputBridge({
     onExternalInput({ type: 'key', key: amountKey });
     return true;
   };
+  // Android shows the system keyboard for the focused field when the window
+  // regains focus (back from the recent apps view, OK-69399), whatever
+  // showSoftInputOnFocus says: that flag only covers focus given to the
+  // field. So the field lets go of the focus while the window is away and
+  // takes it back once the window has it again, as a focus given to it.
+  useEffect(() => {
+    if (Platform.OS !== 'android') return undefined;
+    let refocus = false;
+    const subscriptions = [
+      AppState.addEventListener('blur', () => {
+        if (!inputRef.current?.isFocused()) return;
+        refocus = true;
+        inputRef.current.blur();
+      }),
+      AppState.addEventListener('focus', () => {
+        if (!refocus) return;
+        refocus = false;
+        inputRef.current?.focus();
+      }),
+    ];
+    return () => subscriptions.forEach((subscription) => subscription.remove());
+  }, []);
   // A Backspace only reaches us when there is a character before the caret
   const keepCaretAfterSentinel = () => {
     requestAnimationFrame(() => inputRef.current?.setSelection(1, 1));
@@ -99,7 +125,7 @@ function AmountInputBridge({
       // Focused from the start, like the field it stands in for: a long-press
       // pastes right away and a hardware keyboard types without a tap first
       autoFocus
-      showSoftInputOnFocus={false}
+      {...AMOUNT_KEYPAD_INPUT_PROPS}
       selectionColor="transparent"
       autoCorrect={false}
       spellCheck={false}

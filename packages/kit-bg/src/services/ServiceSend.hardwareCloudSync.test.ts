@@ -259,7 +259,7 @@ describe('signMessageWithHistory', () => {
       ['Trezor', KeyringHardwareTrezor, 'hw-1--0', true],
       ['OneKey', KeyringHardware, 'hw-1--0', false],
       ['Ledger', KeyringHardwareLedger, 'hw-1--0', false],
-      ['Keystone', KeyringHardwareKeystone, 'hw-1--0', false],
+      ['Keystone', KeyringHardwareKeystone, 'hw-1--0', true],
       ['QR', KeyringQr, 'qr-1--0', false],
       ['external', KeyringExternal, 'external--0', false],
       ['unknown', Object, 'hw-1--0', false],

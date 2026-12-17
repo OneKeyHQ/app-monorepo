@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useMemo, useRef, useState } from 'react';
 import type { ReactElement, RefObject } from 'react';
 
 import { NativeList } from '@onekeyfe/react-native-native-list';
@@ -23,10 +23,12 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IMarketStockInfo } from '@onekeyhq/shared/types/marketV2';
 
+import { MarketListWidthContext } from './MarketListWidthContext';
 import {
   buildMarketNativeRowPatches,
   buildMarketNativeSnapshot,
 } from './marketNativeListRows';
+import { useSelectedMarketRow } from './useSelectedMarketRow';
 
 import type {
   IMarketNativeListPresentation,
@@ -100,6 +102,7 @@ export function useMarketNativeListPresentation({
       providerAccessibilityLabel: intl.formatMessage({
         id: ETranslations.swap_history_detail_provider,
       }),
+      successIconColor: theme.iconSuccess.val,
       positiveBackground: theme.bgAccent.val,
       negativeBackground: theme.bgCriticalStrong.val,
       neutralBackground: theme.neutral9.val,
@@ -152,12 +155,14 @@ type INativeMarketListProps = {
   listEmpty?: ReactElement;
   backgroundColor?: string;
   changeColumnTitle?: string;
+  // Off when the page has its own header above the list.
+  showColumnHeader?: boolean;
   onColumnModeChange?: (mode: IMarketColumnMode) => void;
 };
 
 export function NativeMarketList({
   listRef,
-  rows,
+  rows: inputRows,
   loading,
   loadingMore,
   loadMoreError,
@@ -176,8 +181,10 @@ export function NativeMarketList({
   listEmpty,
   backgroundColor,
   changeColumnTitle,
+  showColumnHeader = true,
   onColumnModeChange,
 }: INativeMarketListProps) {
+  const rows = useSelectedMarketRow(inputRows);
   const intl = useIntl();
   const basePresentation = useMarketNativeListPresentation();
   const presentation = useMemo(
@@ -194,10 +201,11 @@ export function NativeMarketList({
         : basePresentation,
     [backgroundColor, basePresentation],
   );
-  const [listWidth, setListWidth] = useState(0);
+  const settledWidth = useContext(MarketListWidthContext);
+  const [measuredWidth, setMeasuredWidth] = useState(0);
   const hasLeadingAction = rows.some((row) => Boolean(row.leadingAction));
   const columnMode = platformEnv.isNative
-    ? resolveMarketColumnMode(listWidth, hasLeadingAction)
+    ? resolveMarketColumnMode(settledWidth ?? measuredWidth, hasLeadingAction)
     : 'compact';
   const reconfigureQuotes = platformEnv.isNativeIOS && columnMode === 'compact';
   // iOS invalidates the entire list's action anchor when any row reconfigures.
@@ -245,13 +253,23 @@ export function NativeMarketList({
           const {
             subtitle: _subtitle,
             subtitleSegments: _subtitleSegments,
+            subtitlePrefix,
             ...identityRow
           } = wideRow;
-          return { ...identityRow, metrics };
+          // A lone name goes where compact rows show theirs. iOS lays the row
+          // out again in place, and loses a name that moves between the two.
+          return {
+            ...identityRow,
+            ...(subtitlePrefix ? { subtitle: subtitlePrefix.text } : undefined),
+            metrics,
+          };
         }
         return {
           ...wideRow,
-          metrics: metrics.slice(0, columnMode === 'two' ? 2 : 3),
+          metrics:
+            columnMode === 'two'
+              ? metrics.filter((metric) => metric.key !== 'volume')
+              : metrics,
         };
       }),
     [columnMode, rows],
@@ -259,10 +277,12 @@ export function NativeMarketList({
   const onListLayout = useCallback(
     (event: LayoutChangeEvent) => {
       const width = event.nativeEvent.layout.width;
-      setListWidth(width);
-      onColumnModeChange?.(resolveMarketColumnMode(width, hasLeadingAction));
+      if (settledWidth === undefined) setMeasuredWidth(width);
+      onColumnModeChange?.(
+        resolveMarketColumnMode(settledWidth ?? width, hasLeadingAction),
+      );
     },
-    [hasLeadingAction, onColumnModeChange],
+    [hasLeadingAction, onColumnModeChange, settledWidth],
   );
   const structuralIdentity = `${rows.map((row) => row.key).join('|')}:${
     loading && rows.length === 0
@@ -326,7 +346,7 @@ export function NativeMarketList({
     planPatches,
   });
   const listHeader =
-    columnMode !== 'compact' ? (
+    showColumnHeader && columnMode !== 'compact' ? (
       <XStack px={20} py="$2">
         <Stack width={hasLeadingAction ? 87 : 46} />
         <XStack flex={1} gap="$2">
@@ -347,17 +367,6 @@ export function NativeMarketList({
           >
             {intl.formatMessage({ id: ETranslations.global_price })}
           </SizableText>
-          <SizableText
-            flex={1}
-            textAlign="right"
-            size="$bodySmMedium"
-            color="$textSubdued"
-          >
-            {changeColumnTitle ??
-              intl.formatMessage({
-                id: ETranslations.dexmarket_banner_token_24hchange,
-              })}
-          </SizableText>
           {columnMode === 'three' ? (
             <SizableText
               flex={1}
@@ -370,6 +379,17 @@ export function NativeMarketList({
               })}
             </SizableText>
           ) : null}
+          <SizableText
+            flex={1}
+            textAlign="right"
+            size="$bodySmMedium"
+            color="$textSubdued"
+          >
+            {changeColumnTitle ??
+              intl.formatMessage({
+                id: ETranslations.dexmarket_banner_token_24hchange,
+              })}
+          </SizableText>
         </XStack>
       </XStack>
     ) : undefined;

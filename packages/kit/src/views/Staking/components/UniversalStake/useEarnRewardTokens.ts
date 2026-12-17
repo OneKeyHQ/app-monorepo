@@ -106,9 +106,15 @@ export function warmRewardTokens(target: IRewardTokensTarget) {
  */
 export function useEarnRewardTokens({
   enabled = true,
+  preview,
   ...target
-}: IRewardTokensTarget & { enabled?: boolean }) {
+}: IRewardTokensTarget & {
+  enabled?: boolean;
+  // null means this form owns a preview, but it has no answer yet.
+  preview?: Pick<IStakeEarnDetail, 'apyDetail'> | null;
+}) {
   const key = buildKey(target);
+  const readDetail = enabled && preview === undefined;
   const detailSnapshot = useContext(EarnRewardTokensContext);
   const { networkId, providerName, symbol, vault } = target;
   const [read, setRead] = useState<{ key: string; tokens?: string[] }>(() => ({
@@ -116,7 +122,7 @@ export function useEarnRewardTokens({
     tokens: readFirstFrame<string[]>(key, { orOlder: true }),
   }));
   useEffect(() => {
-    if (!enabled || !providerName || !symbol) {
+    if (!readDetail || !providerName || !symbol) {
       return undefined;
     }
     let cancelled = false;
@@ -130,7 +136,12 @@ export function useEarnRewardTokens({
     return () => {
       cancelled = true;
     };
-  }, [enabled, key, networkId, providerName, symbol, vault]);
+  }, [readDetail, key, networkId, providerName, symbol, vault]);
+  if (preview !== undefined) {
+    const previewTokens =
+      enabled && preview ? readRewardTokensFromDetail(preview) : undefined;
+    return previewTokens?.length ? previewTokens : undefined;
+  }
   const cachedTokens =
     read.key === key
       ? read.tokens

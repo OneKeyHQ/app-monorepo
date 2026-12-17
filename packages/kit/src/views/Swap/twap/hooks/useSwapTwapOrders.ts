@@ -6,9 +6,12 @@ import {
   useSwapTwapOrdersAtom,
   useSwapTwapOrdersLoadingAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
-import { isSwapTwapOrderEnded } from '@onekeyhq/shared/src/utils/swapTwapUtils';
+import {
+  isSwapTwapOrderEnded,
+  shouldListSwapTwapOrder,
+} from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
-import { COW_VAULT_RELAYER_ADDRESS } from '@onekeyhq/shared/types/swap/twapTypes';
+import { COMPOSABLE_COW_POLLER_ADDRESS } from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
 import {
   EProtocolOfExchange,
@@ -31,12 +34,32 @@ function buildOrderFundingKey(
   return `${networkId}__${contractAddress.toLowerCase()}__${spenderAddress.toLowerCase()}`;
 }
 
+export function filterSwapTwapOrders(
+  orders: ISwapTwapLocalOrder[],
+  filterTokens: ISwapToken[] | undefined,
+) {
+  if (!filterTokens?.length) {
+    return orders;
+  }
+  return orders.filter((order) =>
+    filterTokens.some(
+      (filterToken) =>
+        equalTokenNoCaseSensitive({
+          token1: filterToken,
+          token2: order.fromToken,
+        }) ||
+        equalTokenNoCaseSensitive({
+          token1: filterToken,
+          token2: order.toToken,
+        }),
+    ),
+  );
+}
+
 export function useSwapTwapOrders({
   enabled = true,
-  filterTokens,
 }: {
   enabled?: boolean;
-  filterTokens?: ISwapToken[];
 } = {}) {
   const isFocused = useRouteIsFocused();
   const fromAddressInfo = useSwapAddressInfo(ESwapDirectionType.FROM);
@@ -81,7 +104,8 @@ export function useSwapTwapOrders({
         }
       >();
       for (const item of openItems) {
-        const spenderAddress = COW_VAULT_RELAYER_ADDRESS;
+        const spenderAddress =
+          item.allowanceTarget || COMPOSABLE_COW_POLLER_ADDRESS;
         const key = buildOrderFundingKey(
           item.networkId,
           item.fromToken.contractAddress,
@@ -177,7 +201,7 @@ export function useSwapTwapOrders({
           latestAddressRef.current?.toLowerCase() ===
             targetAddress.toLowerCase()
         ) {
-          setOrders(cached);
+          setOrders(cached.filter(shouldListSwapTwapOrder));
         }
 
         const refreshed =
@@ -189,7 +213,7 @@ export function useSwapTwapOrders({
           latestAddressRef.current?.toLowerCase() ===
             targetAddress.toLowerCase()
         ) {
-          setOrders(refreshed);
+          setOrders(refreshed.filter(shouldListSwapTwapOrder));
           await refreshOpenOrderFunding(
             refreshed,
             targetAddress,
@@ -248,39 +272,16 @@ export function useSwapTwapOrders({
     };
   }, [enabled, hasOpenOrders, isFocused, refreshOrders, userAddress]);
 
-  const filteredOrders = useMemo(() => {
-    if (!filterTokens || !filterTokens.length) {
-      return orders;
-    }
-    return orders.filter((order) =>
-      filterTokens.some(
-        (filterToken) =>
-          equalTokenNoCaseSensitive({
-            token1: filterToken,
-            token2: order.fromToken,
-          }) ||
-          equalTokenNoCaseSensitive({
-            token1: filterToken,
-            token2: order.toToken,
-          }),
-      ),
-    );
-  }, [filterTokens, orders]);
-
   const openOrders = useMemo(
     () =>
-      filteredOrders.filter(
-        (order) => !isSwapTwapOrderEnded(order.lastState?.status),
-      ),
-    [filteredOrders],
+      orders.filter((order) => !isSwapTwapOrderEnded(order.lastState?.status)),
+    [orders],
   );
 
   const historyOrders = useMemo(
     () =>
-      filteredOrders.filter((order) =>
-        isSwapTwapOrderEnded(order.lastState?.status),
-      ),
-    [filteredOrders],
+      orders.filter((order) => isSwapTwapOrderEnded(order.lastState?.status)),
+    [orders],
   );
 
   const warningsByOrderId = useMemo(() => {
@@ -289,7 +290,7 @@ export function useSwapTwapOrders({
       const key = buildOrderFundingKey(
         order.networkId,
         order.fromToken.contractAddress,
-        order.allowanceTarget || COW_VAULT_RELAYER_ADDRESS,
+        order.allowanceTarget || COMPOSABLE_COW_POLLER_ADDRESS,
       );
       const funding = fundingMap[key];
       result[order.id] = evaluateTwapNextPartWarning({
