@@ -795,11 +795,12 @@ struct MarketWidgetStore {
       }
       let selected = storedLockScreenAssets(filename: "lock-screen-assets-v1.json")
       let candidates = storedLockScreenAssets(filename: "lock-screen-catalog-v1.json")
-      let desktop = settings.flatMap { settings -> [MarketWidgetAsset] in
-        if let assets = settings.assets { return assets }
-        guard settings.source == .hot else { return [] }
-        return settings.kind == .single ? settings.asset.map { [$0] } ?? [] : MarketWidgetAsset.defaults
+      // The coins each widget shows; the editor prefills and permits exactly these.
+      let shown = settings.map { settings in
+        resolvedDesktopAssets(kind: settings.kind, settings: settings,
+          availableAssets: { $0 == .hot ? hot : configuration.assets }).assets
       }
+      let desktop = shown.flatMap { $0 }
       let permitted = Set((configuration.assets + catalog + savedHotSelections()
         + rawProfiles.filter { $0.source == .hot }.compactMap(\.asset) + desktop + selected).map(\.id))
       func index(_ assets: [MarketWidgetAsset]) -> [String: MarketWidgetAsset] {
@@ -825,12 +826,11 @@ struct MarketWidgetStore {
         if let asset = profile.asset { enriched.asset = enrich(asset) }
         return enriched
       }
-      let enrichedSettings = settings.map { saved -> MarketWidgetProfile in
+      let enrichedSettings = zip(settings, shown).map { saved, shown -> MarketWidgetProfile in
         var settings = saved
         if let asset = settings.asset { settings.asset = enrich(asset) }
-        // Prefill an unedited list with the coins its widget is showing.
-        let unedited = settings.kind == .list && settings.source == .hot ? MarketWidgetAsset.defaults : nil
-        settings.assets = (settings.assets ?? unedited)?.map(enrich)
+        // Prefill a list with the coins its widget is showing, pinned or not.
+        settings.assets = settings.kind == .list ? shown.map(enrich) : settings.assets?.map(enrich)
         return settings
       }
       state = MarketWidgetEditorState(profiles: profiles, settings: enrichedSettings,
