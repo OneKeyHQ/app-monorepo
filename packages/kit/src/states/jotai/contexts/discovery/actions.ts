@@ -191,6 +191,28 @@ export function isBrowserWebSearchInput(input: string): boolean {
   );
 }
 
+// The web search of each tab that is waiting for its credential check. An
+// entry lives only while its check runs: a later `gotoSite` call for the tab
+// removes it, so the search does not replace what that call opened, and the
+// check removes its own entry when it answers.
+const pendingWebSearchChecks = new Map<string, object>();
+
+async function isWebSearchWithheld(tabKey: string, input: string) {
+  const check = {};
+  pendingWebSearchChecks.set(tabKey, check);
+  try {
+    const isWalletSecret =
+      await backgroundApiProxy.serviceDiscovery.isWalletSecretSearchInput(
+        input,
+      );
+    return isWalletSecret || pendingWebSearchChecks.get(tabKey) !== check;
+  } finally {
+    if (pendingWebSearchChecks.get(tabKey) === check) {
+      pendingWebSearchChecks.delete(tabKey);
+    }
+  }
+}
+
 function normalizeWebNavigationUrlForComparison(
   url: string,
   allowLocalhostUrl: boolean,
@@ -1178,12 +1200,13 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
         }
 
         // A wallet credential gets no web search: the search engine would
-        // receive it.
+        // receive it. A search of this tab still being checked is replaced
+        // by this call.
+        const tabKey = id ?? '';
+        pendingWebSearchChecks.delete(tabKey);
         if (
           isBrowserWebSearchInput(url) &&
-          (await backgroundApiProxy.serviceDiscovery.isWalletSecretSearchInput(
-            url,
-          ))
+          (await isWebSearchWithheld(tabKey, url))
         ) {
           return false;
         }

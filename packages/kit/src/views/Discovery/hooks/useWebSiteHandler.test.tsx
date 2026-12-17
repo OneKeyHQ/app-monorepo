@@ -105,6 +105,33 @@ describe('useWebSiteHandler', () => {
     expect(mockEnterDapp).toHaveBeenCalledTimes(1);
   });
 
+  it('drops a web search whose check answers after a newer open', async () => {
+    let answerCheck: (isWalletSecret: boolean) => void = () => {};
+    mockIsWalletSecretSearchInput.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          answerCheck = resolve;
+        }),
+    );
+    submit('how to stake eth');
+    const url = 'https://example.com/';
+    submit(url);
+    expect(mockHandleOpenWebSite).toHaveBeenCalledTimes(1);
+
+    answerCheck(false);
+    // Let the answer of the check be handled.
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
+    expect(mockHandleOpenWebSite).toHaveBeenCalledTimes(1);
+    expect(mockHandleOpenWebSite).toHaveBeenCalledWith(
+      expect.objectContaining({
+        webSite: expect.objectContaining({ url }),
+      }),
+    );
+    expect(mockEnterDapp).toHaveBeenCalledTimes(1);
+  });
+
   it('opens a URL at once, without the check', () => {
     // A transaction hash in a URL has the shape of a private key.
     const url = `https://example.com/tx?hash=0x${'0'.repeat(63)}1`;

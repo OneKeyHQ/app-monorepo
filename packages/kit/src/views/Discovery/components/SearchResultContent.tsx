@@ -318,8 +318,16 @@ export function SearchResultContent({
 
   const openWebSearch = useCallback(
     async (query: string) => {
-      // A wallet credential gets no web search: no search URL is built for
-      // it, and the press does nothing.
+      const searchUrl = uriUtils.buildGoogleSearchUrl(query);
+      // The list closes at the press, as for any row: once the check below
+      // answers, the field or the screen may hold something else.
+      onItemClick?.({
+        url: searchUrl,
+        title: query,
+        logo: undefined,
+      });
+      // A wallet credential gets no web search: the URL built above is not
+      // opened.
       if (
         await backgroundApiProxy.serviceDiscovery.isWalletSecretSearchInput(
           query,
@@ -327,12 +335,6 @@ export function SearchResultContent({
       ) {
         return;
       }
-      const searchUrl = uriUtils.buildGoogleSearchUrl(query);
-      onItemClick?.({
-        url: searchUrl,
-        title: query,
-        logo: undefined,
-      });
       handleWebSite({
         webSite: {
           url: searchUrl,

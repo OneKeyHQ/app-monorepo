@@ -1320,6 +1320,42 @@ describe('useBrowserTabActions', () => {
     });
   });
 
+  it('drops a web search whose check answers after the tab opened something else', async () => {
+    const { result } = renderHook(() => useBrowserAction().current, {
+      wrapper: createWrapper(),
+    });
+    let answerCheck: (isWalletSecret: boolean) => void = () => {};
+    mockIsWalletSecretSearchInput.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          answerCheck = resolve;
+        }),
+    );
+    const url = 'https://example.com/page';
+
+    let searched!: Promise<boolean | void>;
+    await act(async () => {
+      searched = result.current.gotoSite({
+        id: 'tab-1',
+        url: 'how to stake eth',
+        title: 'how to stake eth',
+      });
+      await result.current.gotoSite({ id: 'tab-1', url, title: 'Example' });
+    });
+    let opened!: boolean | void;
+    await act(async () => {
+      answerCheck(false);
+      opened = await searched;
+    });
+
+    expect(opened).toBe(false);
+    expect(mockCrossWebviewLoadUrl).toHaveBeenCalledTimes(1);
+    expect(mockCrossWebviewLoadUrl).toHaveBeenCalledWith({
+      url,
+      tabId: 'tab-1',
+    });
+  });
+
   it('opens a URL without asking whether it is a wallet credential', async () => {
     const { result } = renderHook(() => useBrowserAction().current, {
       wrapper: createWrapper(),

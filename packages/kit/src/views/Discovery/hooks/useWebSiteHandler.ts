@@ -25,6 +25,10 @@ interface IHandleWebSiteParams {
   tabId?: string;
 }
 
+// Opens are numbered in the order they are asked for. A web search that is
+// still being checked opens only if nothing was opened after it.
+let lastOpenRequest = 0;
+
 export const useWebSiteHandler = () => {
   const { handleOpenWebSite } = useBrowserAction().current;
   const navigation = useAppNavigation();
@@ -49,6 +53,8 @@ export const useWebSiteHandler = () => {
       if (!url || !title) {
         return;
       }
+      lastOpenRequest += 1;
+      const openRequest = lastOpenRequest;
 
       const open = () => {
         if (useSystemBrowser) {
@@ -76,7 +82,7 @@ export const useWebSiteHandler = () => {
         void backgroundApiProxy.serviceDiscovery
           .isWalletSecretSearchInput(url)
           .then((isWalletSecret) => {
-            if (!isWalletSecret) {
+            if (!isWalletSecret && openRequest === lastOpenRequest) {
               open();
             }
           });

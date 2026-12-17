@@ -141,7 +141,31 @@ describe('SearchResultContent web search', () => {
     );
   });
 
-  it('does nothing when the row is pressed for a wallet credential', async () => {
+  it('closes the list at the press, before the check answers', async () => {
+    let answerCheck: (isWalletSecret: boolean) => void = () => {};
+    mockIsWalletSecretSearchInput.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          answerCheck = resolve;
+        }),
+    );
+    const { getAllByRole, onItemClick } = renderContent({
+      searchValue: 'how to stake eth',
+      searchList: [webSearchRow],
+    });
+
+    fireEvent.click(getAllByRole('button')[0]);
+
+    expect(onItemClick).toHaveBeenCalledTimes(1);
+    expect(mockHandleWebSite).not.toHaveBeenCalled();
+
+    await settle(() => answerCheck(false));
+
+    expect(onItemClick).toHaveBeenCalledTimes(1);
+    expect(mockHandleWebSite).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens nothing when the row is pressed for a wallet credential', async () => {
     // The list can still hold the row of the text typed before.
     const { getAllByRole, onItemClick } = renderContent({
       searchValue: TEST_MNEMONIC,
@@ -151,12 +175,13 @@ describe('SearchResultContent web search', () => {
     await settle(() => fireEvent.click(getAllByRole('button')[0]));
 
     expect(mockIsWalletSecretSearchInput).toHaveBeenCalledWith(TEST_MNEMONIC);
-    expect(onItemClick).not.toHaveBeenCalled();
+    // The list closes as on any press.
+    expect(onItemClick).toHaveBeenCalledTimes(1);
     expect(mockHandleWebSite).not.toHaveBeenCalled();
   });
 
-  it('does nothing when a wallet credential is submitted with the keyboard', async () => {
-    const { innerRef, onItemClick } = renderContent({
+  it('opens nothing when a wallet credential is submitted with the keyboard', async () => {
+    const { innerRef } = renderContent({
       searchValue: TEST_MNEMONIC,
       searchList: [],
     });
@@ -164,7 +189,6 @@ describe('SearchResultContent web search', () => {
     await settle(() => innerRef.current?.openSelectedItem());
 
     expect(mockIsWalletSecretSearchInput).toHaveBeenCalledWith(TEST_MNEMONIC);
-    expect(onItemClick).not.toHaveBeenCalled();
     expect(mockHandleWebSite).not.toHaveBeenCalled();
   });
 
