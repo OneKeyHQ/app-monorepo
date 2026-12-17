@@ -294,12 +294,24 @@ function PerpSimpleLayoutContent() {
   if (pnl !== undefined && pnl > 0) pnlColor = '$textSuccess';
   if (pnl !== undefined && pnl < 0) pnlColor = '$textCritical';
   const [value] = usePerpsComputedAccountValueAtom();
-  const { displayReady, snapshotEntry } = usePerpsAccountDisplayState();
+  const { displayReady, snapshotEntry, selectedWalletAccount } =
+    usePerpsAccountDisplayState();
   const accountScopedAddress = usePerpsAccountScopedCacheAddress();
+  const selectedAccount = selectedWalletAccount.ready
+    ? selectedWalletAccount.account
+    : undefined;
+  // A connected wallet gets a scoped address only after Perps catches up. Its
+  // saved total can already match the wallet's own address on a cold start.
+  const savedTotalAddress =
+    accountScopedAddress ??
+    (selectedAccount?.id &&
+    accountUtils.isExternalAccount({ accountId: selectedAccount.id })
+      ? selectedAccount.address
+      : undefined);
   const savedAccountValue =
     typeof snapshotEntry?.hasOutcomeBalances === 'boolean' &&
     isPerpsAccountAddressMatched({
-      activeAccountAddress: accountScopedAddress,
+      activeAccountAddress: savedTotalAddress,
       dataAccountAddress: snapshotEntry.account.accountAddress,
     })
       ? snapshotEntry.accountValue

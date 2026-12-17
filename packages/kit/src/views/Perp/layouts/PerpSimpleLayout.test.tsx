@@ -1493,6 +1493,37 @@ it('keeps the saved total until the live balance is ready', () => {
   }
 });
 
+it("shows a connected wallet's saved total before perps selects its address", () => {
+  const externalId = 'external--60--test-connection';
+  activeAccount = { accountId: null, accountAddress: null };
+  savedDisplayEntry = {
+    account: { accountAddress: '0xaaa' },
+    hasOutcomeBalances: false,
+    accountValue: '95',
+  };
+  selectedWallet = {
+    account: { id: externalId, address: '0xaaa' },
+    ready: true,
+  };
+  computedValue = { isLoading: true };
+  try {
+    const view = render(<PerpSimpleLayout />);
+    const total = within(view.getByTestId('perps-simple-toggle-assets'));
+    expect(total.getByText('$95.00')).toBeTruthy();
+    selectedWallet = {
+      account: { id: externalId, address: '0xbbb' },
+      ready: true,
+    };
+    view.rerender(<PerpSimpleLayout />);
+    expect(total.queryByText('$95.00')).toBeNull();
+  } finally {
+    selectedWallet = walletA;
+    savedDisplayEntry = undefined;
+    activeAccount = accountA;
+    computedValue = initialAccountValue;
+  }
+});
+
 it('removes the previous balance when an external account changes address before perps catches up', () => {
   const externalId = 'external--60--test-connection';
   activeAccount = { accountId: externalId, accountAddress: '0xaaa' };
