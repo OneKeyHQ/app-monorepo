@@ -409,6 +409,21 @@ describe('the request log of a request whose URL holds a query', () => {
       expectNoLoginInTheLog();
     });
 
+    it('holds no code of the error that is text', async () => {
+      const failure = Object.assign(new TypeError(`${REFUSAL}${LOGIN_URL}`), {
+        code: `ERR_FAILED ${LOGIN_URL}`,
+      });
+      stubFetch.mockRejectedValue(failure);
+
+      await expect(fetch(LOGIN_URL)).rejects.toBe(failure);
+
+      expect(await requestLogLines()).toEqual([
+        `fetch:GET:${LOGIN_URL_LOGGED}, requestId: `,
+        `fetch:GET:${LOGIN_URL_LOGGED}:, requestId: , responseCode: 0, errorMessage: TypeError`,
+      ]);
+      expectNoLoginInTheLog();
+    });
+
     it('holds the name of the error when its message names a part of the URL', async () => {
       // A tab between an IPv6 host and its port. The URL parser of the log
       // removes it. `java.net.URL`, which gets the URL from Expo's fetch on

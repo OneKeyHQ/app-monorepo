@@ -545,6 +545,31 @@ describe('the request log of a service that repeats the account address in its m
     expect(callerGot.response?.data).toEqual(ANSWER_REPEATING_THE_ADDRESS);
   });
 
+  it.each([
+    ['a failed request with HTTP 400', 400, {}],
+    ['an answer with an error code', 200, { autoHandleError: false }],
+  ])('holds no code that is text, for %s', async (_, status, config) => {
+    const answer = {
+      code: `UNKNOWN_RECIPIENT ${ADDRESS}`,
+      message: `recipient ${ADDRESS} not found`,
+    };
+    const lines = await requestLogOf({
+      path: DEPOSIT_PATH,
+      params: { recipientAddress: ADDRESS },
+      fetch: answerWith(status, answer),
+      config,
+    });
+
+    expect(lines).toContain(
+      `axios:get:${DEPOSIT_PATH}:${status}, requestId: request-1, responseCode: , errorMessage: `,
+    );
+    expectNoAddressInTheLog('recipientAddress');
+    // The caller gets the answer with its code.
+    expect(callerGot.response?.data ?? callerGot.error).toMatchObject(
+      status === 200 ? answer : { response: { data: answer } },
+    );
+  });
+
   it('gives the caller of a client that handles error codes an error with the message', async () => {
     await requestLogOf({
       path: DEPOSIT_PATH,

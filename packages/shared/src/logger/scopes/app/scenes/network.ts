@@ -7,6 +7,9 @@ import type { IAvailabilitySnapshotParams } from '../types';
 
 export { isEnableLogNetwork } from './networkFilter';
 
+// Users export this log, and a code that a service or an engine sends can be
+// text that repeats what it was sent, such as an account address. Every line
+// holds a status or a code only when it is a number.
 const numberOrNothing = (value: unknown) =>
   typeof value === 'number' ? value : '';
 
@@ -109,11 +112,11 @@ export class NetworkScene extends BaseScene {
         responseCode,
       });
     }
-    return `${requestType}:${method}:${path}:${statusCode}, requestId: ${
-      requestId || ''
-    }, responseCode: ${responseCode}, errorMessage: ${
-      responseErrorMessage || ''
-    }`;
+    return `${requestType}:${method}:${path}:${numberOrNothing(
+      statusCode,
+    )}, requestId: ${requestId || ''}, responseCode: ${numberOrNothing(
+      responseCode,
+    )}, errorMessage: ${responseErrorMessage || ''}`;
   }
 
   @LogToLocal({ level: 'debug' })
@@ -145,8 +148,10 @@ export class NetworkScene extends BaseScene {
         responseCode,
       });
     }
-    return `${requestType}:${method}:${path}:${statusCode}, requestId: ${
-      requestId || ''
-    }, responseCode: ${responseCode}, errorMessage: ${errorMessage || ''}`;
+    return `${requestType}:${method}:${path}:${numberOrNothing(
+      statusCode,
+    )}, requestId: ${requestId || ''}, responseCode: ${numberOrNothing(
+      responseCode,
+    )}, errorMessage: ${errorMessage || ''}`;
   }
 }
