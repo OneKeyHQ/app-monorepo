@@ -42,6 +42,24 @@ export const VERIFIED_COW_TWAP_NETWORK_IDS = new Set([
 // The wrapper is WETH on each of these networks.
 const VERIFIED_WRAPPER_DECIMALS = 18;
 
+/**
+ * Quotes, listed orders and cached orders all state the precision of their
+ * tokens, and amounts are shifted by it before they are signed. The wrapper's
+ * is known, so a wrong one is corrected here.
+ */
+export function withVerifiedTwapDecimals<
+  T extends Pick<ISwapToken, 'networkId' | 'contractAddress' | 'decimals'>,
+>(token: T): T {
+  const isWrapper =
+    VERIFIED_COW_TWAP_NETWORK_IDS.has(token.networkId) &&
+    wrappedTokens.some(
+      (item) =>
+        item.networkId === token.networkId &&
+        isSameAddress(item.address, token.contractAddress),
+    );
+  return isWrapper ? { ...token, decimals: VERIFIED_WRAPPER_DECIMALS } : token;
+}
+
 // ComposableCoW uses a different deployment from the default CoW Shed.
 // CoW Shed 2.1.0, proxyOf and deployment constants from the official SDK.
 // https://github.com/cowprotocol/cow-sdk/blob/c72639620732aefc79327bce10528f60f2e6e26e/packages/cow-shed/src/const.ts#L19-L41
@@ -201,8 +219,6 @@ export function resolveVerifiedTwapWrappedToken(
     ...candidate,
     networkId,
     contractAddress: entry.address,
-    // Wrap, approval and order amounts are shifted by it, so it is never taken
-    // from the quote.
     decimals: VERIFIED_WRAPPER_DECIMALS,
     isNative: false,
   };

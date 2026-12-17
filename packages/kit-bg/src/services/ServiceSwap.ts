@@ -247,6 +247,7 @@ import {
   isSameAddress,
   resolveVerifiedTwapSpender,
   resolveVerifiedTwapWrappedToken,
+  withVerifiedTwapDecimals,
 } from './swapTwap/swapTwapContract';
 import {
   assertUnusedTwapSchedule,
@@ -290,6 +291,16 @@ type IStockFundingScan = {
   accounts: IStockFundingScanAccount[];
   canSwapOnTargetNetwork: boolean;
 };
+
+function withVerifiedTwapOrderDecimals(
+  order: ISwapTwapLocalOrder,
+): ISwapTwapLocalOrder {
+  return {
+    ...order,
+    fromToken: withVerifiedTwapDecimals(order.fromToken),
+    toToken: withVerifiedTwapDecimals(order.toToken),
+  };
+}
 
 type ITwapListItem = Partial<ISwapTwapOrderState> & {
   cowTwapHash: string;
@@ -6198,8 +6209,9 @@ export default class ServiceSwap extends ServiceBase {
           additionalSellAmount: string;
         };
   }): Promise<IApproveInfo | undefined> {
-    const order =
+    const cached =
       await this.backgroundApi.simpleDb.swapTwapOrders.getOrder(orderId);
+    const order = cached && withVerifiedTwapOrderDecimals(cached);
     if (
       !order ||
       order.isBroadcasted === false ||
@@ -6307,7 +6319,8 @@ export default class ServiceSwap extends ServiceBase {
     const wrappedToken = fromToken.isNative
       ? resolveVerifiedTwapWrappedToken(networkId, quote.shouldWrappedToken)
       : undefined;
-    const effectiveSellToken = wrappedToken ?? fromToken;
+    const effectiveSellToken =
+      wrappedToken ?? withVerifiedTwapDecimals(fromToken);
     const { spender: allowanceTarget, requiredAmount: requiredApproveAmount } =
       await this.computeTwapRequiredAllowance({
         networkId,
@@ -6399,8 +6412,10 @@ export default class ServiceSwap extends ServiceBase {
     if (!cowTwap || !quote.toAmount) {
       throw new OneKeyLocalError('TWAP quote is incomplete');
     }
-    const reviewedFrom = fromToken ?? quote.fromTokenInfo;
-    const reviewedTo = toToken ?? quote.toTokenInfo;
+    const reviewedFrom = withVerifiedTwapDecimals(
+      fromToken ?? quote.fromTokenInfo,
+    );
+    const reviewedTo = withVerifiedTwapDecimals(toToken ?? quote.toTokenInfo);
     assertTwapMinPartLimitInRange({
       cowTwap,
       toAmount: quote.toAmount,
@@ -6565,7 +6580,7 @@ export default class ServiceSwap extends ServiceBase {
     const networkId = fromToken.networkId;
     const effectiveSellToken = fromToken.isNative
       ? resolveVerifiedTwapWrappedToken(networkId, quote.shouldWrappedToken)
-      : fromToken;
+      : withVerifiedTwapDecimals(fromToken);
     const draftOrder: ISwapTwapLocalOrder = {
       id: built.orderId,
       networkId,
@@ -6579,7 +6594,7 @@ export default class ServiceSwap extends ServiceBase {
       isBroadcasted: false,
       createdAt: Date.now(),
       fromToken: effectiveSellToken,
-      toToken,
+      toToken: withVerifiedTwapDecimals(toToken),
       fromTokenAmount,
       numberOfParts,
       timeBetweenParts,
@@ -6741,8 +6756,9 @@ export default class ServiceSwap extends ServiceBase {
     userAddress: string;
     includeDrafts?: boolean;
   }) {
-    const orders =
+    const cached =
       await this.backgroundApi.simpleDb.swapTwapOrders.getOrders(params);
+    const orders = cached.map(withVerifiedTwapOrderDecimals);
     return params.includeDrafts
       ? orders
       : orders.filter(
@@ -6808,6 +6824,8 @@ export default class ServiceSwap extends ServiceBase {
         staticInput = undefined;
       }
     }
+    const fromToken = withVerifiedTwapDecimals(item.fromToken);
+    const toToken = withVerifiedTwapDecimals(item.toToken);
     const createdAt = item.createdAt ? new Date(item.createdAt).getTime() : 0;
     const twapState = item.twapState ?? {
       singleOrderHash: item.cowTwapHash,
@@ -6823,8 +6841,8 @@ export default class ServiceSwap extends ServiceBase {
       minPartLimit: item.minPartLimit || '0',
       t0: item.t0 ?? 0,
       endTime: item.endTime ?? 0,
-      sellToken: item.fromToken.contractAddress || '',
-      buyToken: item.toToken.contractAddress || '',
+      sellToken: fromToken.contractAddress || '',
+      buyToken: toToken.contractAddress || '',
       receiver: item.receiver || item.userAddress,
       parts: item.parts ?? [],
     };
@@ -6842,15 +6860,15 @@ export default class ServiceSwap extends ServiceBase {
       createTxId: item.txId || '',
       createdAt: Number.isFinite(createdAt) ? createdAt : 0,
       fromToken: {
-        ...item.fromToken,
-        symbol: item.fromToken.symbol || item.fromToken.contractAddress || '',
+        ...fromToken,
+        symbol: fromToken.symbol || fromToken.contractAddress || '',
       },
       toToken: {
-        ...item.toToken,
-        symbol: item.toToken.symbol || item.toToken.contractAddress || '',
+        ...toToken,
+        symbol: toToken.symbol || toToken.contractAddress || '',
       },
       fromTokenAmount: new BigNumber(atoms)
-        .shiftedBy(-item.fromToken.decimals)
+        .shiftedBy(-fromToken.decimals)
         .toFixed(),
       numberOfParts,
       timeBetweenParts,
