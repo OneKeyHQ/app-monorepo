@@ -6183,14 +6183,12 @@ export default class ServiceSwap extends ServiceBase {
     orderId,
     accountId,
     expectedSpender,
-    action,
+    additionalSellAmount,
   }: {
     orderId: string;
     accountId: string;
     expectedSpender: string;
-    action:
-      | { type: 'revoke'; retainedAmount: string }
-      | { type: 'approve'; additionalSellAmount: string };
+    additionalSellAmount: string;
   }): Promise<IApproveInfo | undefined> {
     const order =
       await this.backgroundApi.simpleDb.swapTwapOrders.getOrder(orderId);
@@ -6242,20 +6240,10 @@ export default class ServiceSwap extends ServiceBase {
       tokenAddress,
       excludeOrderId: order.id,
       candidateSpender: spender,
-      additionalSellAmount:
-        action.type === 'approve' ? action.additionalSellAmount : '0',
+      additionalSellAmount,
     });
-    if (action.type === 'revoke' && action.retainedAmount !== requiredAmount) {
-      throw new OneKeyLocalError(
-        'TWAP approval rejected: retained amount changed',
-      );
-    }
-    // A revoke must never raise the allowance, and a top-up must never reduce it.
-    if (
-      action.type === 'revoke'
-        ? current.lte(requiredAmount)
-        : current.gte(requiredAmount)
-    ) {
+    // Open orders share this allowance, so a top-up must never reduce it.
+    if (current.gte(requiredAmount)) {
       return undefined;
     }
     return {

@@ -39,7 +39,6 @@ import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import {
   getSwapTwapAveragePrice,
   getSwapTwapOrderProgress,
-  getSwapTwapOrderRetainedAllowance,
   getSwapTwapPriceCap,
   isSwapTwapOrderEnded,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
@@ -149,15 +148,11 @@ function TwapOrderDetailContent({
   const [order, setOrder] = useState<ISwapTwapLocalOrder | undefined>(
     initialOrder,
   );
-  const [allOrders, setAllOrders] = useState<ISwapTwapLocalOrder[]>(
-    initialOrder ? [initialOrder] : [],
-  );
   const [walletBalance, setWalletBalance] = useState<string | undefined>(
     undefined,
   );
   const [allowance, setAllowance] = useState<string | undefined>(undefined);
   const [settings] = useSettingsPersistAtom();
-  const [revoking, setRevoking] = useState(false);
   const [approvingNextPart, setApprovingNextPart] = useState(false);
   const [cancelFee, setCancelFee] = useState<{
     scope: string;
@@ -189,7 +184,6 @@ function TwapOrderDetailContent({
         userAddress: targetAddress,
       });
       if (generation !== requestIdRef.current) return true;
-      setAllOrders(localOrders);
       const matchedLocal = localOrders.find((item) => item.id === orderId);
       if (matchedLocal) {
         // Avoid estimating the same cancellation twice on each cache + server poll.
@@ -202,7 +196,6 @@ function TwapOrderDetailContent({
           userAddress: targetAddress,
         });
       if (generation !== requestIdRef.current) return true;
-      setAllOrders(refreshedOrders);
       const currentOrder = refreshedOrders.find((item) => item.id === orderId);
       if (currentOrder) {
         setOrder(currentOrder);
@@ -405,24 +398,6 @@ function TwapOrderDetailContent({
     },
   });
 
-  const retainedAllowance = useMemo(
-    () => (order ? getSwapTwapOrderRetainedAllowance(order, allOrders) : '0'),
-    [allOrders, order],
-  );
-
-  const canRevokeUnusedAllowance = useMemo(() => {
-    if (
-      !order ||
-      order.fromToken.isNative ||
-      !isEnded ||
-      allowance === undefined
-    ) {
-      return false;
-    }
-    const allowanceBN = new BigNumber(allowance);
-    return allowanceBN.isFinite() && allowanceBN.gt(retainedAllowance);
-  }, [allowance, isEnded, order, retainedAllowance]);
-
   const nextPartWarning = useMemo(
     () =>
       order
@@ -446,10 +421,7 @@ function TwapOrderDetailContent({
           orderId: order.id,
           accountId: resolvedAccountId,
           expectedSpender: getOrderSpender(order),
-          action: {
-            type: 'approve',
-            additionalSellAmount: nextPartWarning.requiredApproveAmount,
-          },
+          additionalSellAmount: nextPartWarning.requiredApproveAmount,
         });
       if (!approveInfo) {
         await loadOrderData();
@@ -484,57 +456,6 @@ function TwapOrderDetailContent({
     nextPartWarning,
     order,
     resolvedAccountId,
-  ]);
-
-  const handleRevokeAllowance = useCallback(async () => {
-    if (!order || !resolvedAccountId || revoking) return;
-    setRevoking(true);
-    try {
-      const approveInfo =
-        await backgroundApiProxy.serviceSwap.prepareTwapOrderApproval({
-          orderId: order.id,
-          accountId: resolvedAccountId,
-          expectedSpender: getOrderSpender(order),
-          action: { type: 'revoke', retainedAmount: retainedAllowance },
-        });
-      if (!approveInfo) {
-        await loadOrderData();
-        return;
-      }
-      await sendTwapDirectTransaction({
-        networkId: order.networkId,
-        accountId: resolvedAccountId,
-        userAddress: order.userAddress,
-        approveInfo,
-      });
-      Toast.success({
-        title: intl.formatMessage({
-          id: ETranslations.swap_revoke_successful,
-        }),
-      });
-      await loadOrderData();
-    } catch (err) {
-      if (
-        !isTwapUserCancelledError(err) &&
-        (err as { autoToast?: boolean } | undefined)?.autoToast !== true
-      ) {
-        Toast.error({
-          title: getSafeTwapErrorToastTitle(
-            err,
-            intl.formatMessage({ id: ETranslations.global_failed }),
-          ),
-        });
-      }
-    } finally {
-      setRevoking(false);
-    }
-  }, [
-    intl,
-    loadOrderData,
-    order,
-    resolvedAccountId,
-    retainedAllowance,
-    revoking,
   ]);
 
   const handleOpenCancelDialog = useCallback(() => {
@@ -637,11 +558,6 @@ function TwapOrderDetailContent({
     order.toToken.decimals,
     6,
   );
-  const unsoldFormatted = formatTwapAtomAmount(
-    progress.unsoldSellAmount,
-    order.fromToken.decimals,
-    6,
-  );
 
   const avgPrice = getSwapTwapAveragePrice({
     executedSellAmount: effectiveState.executedSellAmount,
@@ -682,6 +598,10 @@ function TwapOrderDetailContent({
     if (!isEnded || displayStatus === ESwapTwapOrderStatus.FILLED) {
       return null;
     }
+    const unfilledParts = Math.max(
+      1,
+      effectiveState.numberOfParts - effectiveState.filledParts,
+    );
     let title: string;
     if (displayStatus === ESwapTwapOrderStatus.CANCELLED) {
       title = intl.formatMessage({
@@ -694,27 +614,13 @@ function TwapOrderDetailContent({
     } else {
       title = intl.formatMessage(
         { id: ETranslations.swap_twap_parts_skipped__title },
-        {
-          count: Math.max(
-            1,
-            effectiveState.numberOfParts - effectiveState.filledParts,
-          ),
-        },
+        { count: unfilledParts },
       );
     }
-    const unsoldTokenText = `${unsoldFormatted} ${order.fromToken.symbol}`;
-    const description = canRevokeUnusedAllowance
-      ? intl.formatMessage(
-          { id: ETranslations.swap_twap_unsold_revoke__desc },
-          { amount: unsoldTokenText },
-        )
-      : intl.formatMessage(
-          { id: ETranslations.swap_twap_unsold_allowance_reset__desc },
-          {
-            amount: unsoldTokenText,
-            token: order.fromToken.symbol,
-          },
-        );
+    const description = intl.formatMessage(
+      { id: ETranslations.swap_twap_parts_left_stay__desc },
+      { count: unfilledParts },
+    );
     return <Notice type="info" title={title} description={description} />;
   };
 
@@ -1047,43 +953,13 @@ function TwapOrderDetailContent({
           </YStack>
         </Page.Footer>
       ) : null}
-      {isEnded && (canTradeAgain || canRevokeUnusedAllowance) ? (
+      {isEnded && canTradeAgain ? (
         <Page.Footer
-          onCancel={
-            canRevokeUnusedAllowance
-              ? (_close) => {
-                  void handleRevokeAllowance();
-                }
-              : undefined
-          }
-          onCancelText={
-            canRevokeUnusedAllowance
-              ? intl.formatMessage({ id: ETranslations.global_revoke })
-              : undefined
-          }
-          cancelButtonProps={
-            canRevokeUnusedAllowance
-              ? {
-                  testID: 'swap-twap-detail-revoke-btn',
-                  variant: 'secondary',
-                  loading: revoking,
-                  disabled: revoking || !resolvedAccountId,
-                }
-              : undefined
-          }
-          onConfirm={canTradeAgain ? handleTradeAgain : undefined}
-          onConfirmText={
-            canTradeAgain
-              ? intl.formatMessage({
-                  id: ETranslations.swap_button_trade_again,
-                })
-              : undefined
-          }
-          confirmButtonProps={
-            canTradeAgain
-              ? { testID: 'swap-twap-detail-trade-again-btn' }
-              : undefined
-          }
+          onConfirm={handleTradeAgain}
+          onConfirmText={intl.formatMessage({
+            id: ETranslations.swap_button_trade_again,
+          })}
+          confirmButtonProps={{ testID: 'swap-twap-detail-trade-again-btn' }}
         />
       ) : null}
     </Page>

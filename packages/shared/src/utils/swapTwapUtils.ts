@@ -274,8 +274,8 @@ function getOrderUnsoldDecimalAmount(order: ISwapTwapLocalOrder): BigNumber {
   return fallback.isFinite() && fallback.gt(0) ? fallback : new BigNumber(0);
 }
 
-// Figma C4 / B4b / B4d: cancelling or revoking one TWAP must keep enough
-// allowance for any other open TWAP on the same token and network.
+// Allowance that the other open TWAP orders on the same token and network still
+// need. A new approval must include it, because those orders share one allowance.
 export function getSwapTwapRetainedAllowance({
   orders,
   excludeOrderId,
@@ -311,22 +311,6 @@ export function getSwapTwapRetainedAllowance({
     return sum.plus(getOrderUnsoldDecimalAmount(item));
   }, new BigNumber(0));
   return retained.gt(0) ? retained.toFixed() : '0';
-}
-
-export function getSwapTwapOrderRetainedAllowance(
-  order: ISwapTwapLocalOrder,
-  orders: ISwapTwapLocalOrder[],
-) {
-  return order.fromToken.isNative
-    ? '0'
-    : getSwapTwapRetainedAllowance({
-        orders,
-        excludeOrderId: order.id,
-        networkId: order.networkId,
-        userAddress: order.userAddress,
-        tokenAddress: order.fromToken.contractAddress,
-        spender: order.allowanceTarget,
-      });
 }
 
 // Figma B4a–B4d: Trade Again prefills unsold amount and unfilled parts (min 2),

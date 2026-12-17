@@ -4,10 +4,7 @@ import axios from 'axios';
 
 import { OneKeyServerApiError } from '@onekeyhq/shared/src/errors';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
-import {
-  getSwapTwapOrderRetainedAllowance,
-  getSwapTwapTradeAgainPrefill,
-} from '@onekeyhq/shared/src/utils/swapTwapUtils';
+import { getSwapTwapTradeAgainPrefill } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 import {
   COMPOSABLE_COW_POLLER_ADDRESS,
@@ -810,19 +807,17 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     ]);
   });
 
-  it('uses the same wallet snapshot for detail preview and revocation', async () => {
+  it('tops up one order on top of what the other listed orders still need', async () => {
     const order = buildOrder();
     const { service, post } = createService([order]);
     post.mockResolvedValueOnce({
       data: { data: [flatOrder(), flatOrder(`0x${'88'.repeat(32)}`)] },
     });
-    const orders = await service.refreshTwapOrders(scope);
-    const retainedAmount = getSwapTwapOrderRetainedAllowance(order, orders);
-    expect(retainedAmount).toBe('12');
+    await service.refreshTwapOrders(scope);
     jest.spyOn(service, 'fetchApproveAllowanceForDisplay').mockResolvedValue({
       isApproved: true,
       allowanceTarget: COMPOSABLE_COW_POLLER_ADDRESS,
-      approveAmounted: '24',
+      approveAmounted: '12',
       shouldApproveAmount: '0',
     });
     expect(
@@ -830,10 +825,10 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
         orderId: order.id,
         accountId: 'account',
         expectedSpender: COMPOSABLE_COW_POLLER_ADDRESS,
-        action: { type: 'revoke', retainedAmount },
+        additionalSellAmount: '12',
       }),
     ).toMatchObject({
-      amount: retainedAmount,
+      amount: '24',
       spender: COMPOSABLE_COW_POLLER_ADDRESS,
     });
   });
@@ -1061,7 +1056,7 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     });
   });
 
-  it('keeps the approved spender and skips increases, stale previews and mismatched owners', async () => {
+  it('keeps the approved spender, never lowers the allowance and rejects mismatched owners', async () => {
     const order = buildOrder({ allowanceTarget: COW_VAULT_RELAYER_ADDRESS });
     const other = buildOrder({
       id: 'other',
@@ -1077,7 +1072,7 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     const response = {
       isApproved: true,
       allowanceTarget: COW_VAULT_RELAYER_ADDRESS,
-      approveAmounted: '15',
+      approveAmounted: '8',
       shouldApproveAmount: '0',
     };
     read.mockResolvedValue(response);
@@ -1085,7 +1080,7 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
       orderId: order.id,
       accountId: 'account',
       expectedSpender: COW_VAULT_RELAYER_ADDRESS,
-      action: { type: 'revoke', retainedAmount: '12' } as const,
+      additionalSellAmount: '3',
     };
     await expect(
       service.prepareTwapOrderApproval({
@@ -1096,7 +1091,7 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     expect(read).not.toHaveBeenCalled();
     expect(await service.prepareTwapOrderApproval(params)).toMatchObject({
       spender: COW_VAULT_RELAYER_ADDRESS,
-      amount: '12',
+      amount: '15',
       isMax: false,
     });
     expect(read).toHaveBeenCalledWith(
@@ -1105,21 +1100,8 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
         walletAddress: USER_ADDRESS,
       }),
     );
-    read.mockResolvedValue({ ...response, approveAmounted: '8' });
+    read.mockResolvedValue({ ...response, approveAmounted: '20' });
     expect(await service.prepareTwapOrderApproval(params)).toBeUndefined();
-    expect(
-      await service.prepareTwapOrderApproval({
-        ...params,
-        action: { type: 'approve', additionalSellAmount: '3' },
-      }),
-    ).toMatchObject({ spender: COW_VAULT_RELAYER_ADDRESS, amount: '15' });
-    read.mockResolvedValue(response);
-    await expect(
-      service.prepareTwapOrderApproval({
-        ...params,
-        action: { type: 'revoke', retainedAmount: '0' },
-      }),
-    ).rejects.toThrow();
     read.mockResolvedValue({
       ...response,
       allowanceTarget: COMPOSABLE_COW_POLLER_ADDRESS,

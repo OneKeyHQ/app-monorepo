@@ -4,7 +4,6 @@ import type { PropsWithChildren, ReactElement } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import { COMPOSABLE_COW_POLLER_ADDRESS } from '@onekeyhq/shared/types/swap/twapTypes';
-import { ESwapTxHistoryStatus } from '@onekeyhq/shared/types/swap/types';
 
 import TwapOrderDetailModal from './TwapOrderDetailModal';
 
@@ -32,7 +31,6 @@ const mockEstimate = jest.fn<Promise<IFee>, []>();
 const mockPop = jest.fn();
 const mockFocused = jest.fn();
 const mockSend = jest.fn<Promise<{ txid: string }>, [unknown]>();
-const mockReceipt = jest.fn<Promise<{ state: ESwapTxHistoryStatus }>, []>();
 const mockAllowance = jest.fn<
   Promise<{ approveAmounted: string; allowanceTarget: string }>,
   []
@@ -157,16 +155,10 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
     },
     fetchSwapTokenDetails: async () => [],
     fetchApproveAllowanceForDisplay: () => mockAllowance(),
-    computeTwapRequiredAllowance: async () => ({
-      retainedAmount: '0',
-      spender: COMPOSABLE_COW_POLLER_ADDRESS,
-    }),
     markTwapOrderCancelSent: async ({ cancelTxId }: { cancelTxId: string }) => {
       mockSnapshot = { ...mockSnapshot, cancelTxId };
       return mockSnapshot;
     },
-    fetchTxState: () => mockReceipt(),
-    prepareTwapOrderApproval: async () => ({ amount: '0' }),
     buildTwapRemoveTx: async () => ({ to: '0x02', data: '0x01', value: '0' }),
   },
   serviceSend: { prepareSendConfirmUnsignedTx: async () => ({}) },
@@ -196,13 +188,12 @@ describe('TWAP order details', () => {
     jest.useRealTimers();
   });
 
-  async function openCancel(allowance = '2.5') {
+  async function openCancel() {
     mockAllowance.mockResolvedValue({
-      approveAmounted: allowance,
+      approveAmounted: '2.5',
       allowanceTarget: COMPOSABLE_COW_POLLER_ADDRESS,
     });
     mockSend.mockResolvedValue({ txid: '0xcancel' });
-    mockReceipt.mockResolvedValue({ state: ESwapTxHistoryStatus.SUCCESS });
     await act(async () => {
       render(<TwapOrderDetailModal />);
     });
@@ -216,74 +207,54 @@ describe('TWAP order details', () => {
     };
   }
 
-  it('returns from details after revoke submission even while the order is still pending', async () => {
+  it('sends only the cancellation and leaves the remaining allowance alone', async () => {
     const { cancel, confirm } = await openCancel();
-    const revoke = Promise.withResolvers<{ txid: string }>();
-    mockSend
-      .mockResolvedValueOnce({ txid: '0xcancel' })
-      .mockReturnValueOnce(revoke.promise);
+    const submission = Promise.withResolvers<{ txid: string }>();
+    mockSend.mockReturnValueOnce(submission.promise);
     await act(async () => {
       fireEvent.click(confirm);
     });
-    expect(mockSend).toHaveBeenNthCalledWith(
-      2,
-      expect.objectContaining({ approveInfo: { amount: '0' } }),
-    );
-    expect(cancel.getAttribute('aria-busy')).toBe('true');
+    expect(cancel.getAttribute('aria-busy')).toBe('false');
     expect(mockPop).not.toHaveBeenCalled();
-    expect(mockClose).not.toHaveBeenCalled();
     await act(async () => {
-      revoke.resolve({ txid: '0xrevoke' });
+      submission.resolve({ txid: '0xcancel' });
+    });
+    expect(mockSend).toHaveBeenCalledTimes(1);
+    expect(mockSend).toHaveBeenCalledWith({
+      networkId: mockOrder.networkId,
+      accountId: mockOrder.accountId,
+      userAddress: mockOrder.userAddress,
+      encodedTx: {
+        from: mockOrder.userAddress,
+        to: '0x02',
+        data: '0x01',
+        value: '0',
+      },
     });
     expect(screen.queryByTestId('swap-twap-cancel-confirm-btn')).toBeNull();
     expect(mockSnapshot.cancelTxId).toBe('0xcancel');
     expect(mockPop).toHaveBeenCalledTimes(1);
   });
 
-  it('returns after sending a cancellation that needs no revoke', async () => {
-    const { confirm } = await openCancel('0');
-    await act(async () => {
-      fireEvent.click(confirm);
-    });
-    expect(mockSend).toHaveBeenCalledTimes(1);
-    expect(mockReceipt).not.toHaveBeenCalled();
-    expect(mockPop).toHaveBeenCalledTimes(1);
-  });
-
-  it('keeps details open on receipt timeout without sending a revoke', async () => {
+  it('keeps a failed cancellation open for another try', async () => {
     const { confirm } = await openCancel();
-    mockReceipt.mockResolvedValue({ state: ESwapTxHistoryStatus.PENDING });
-    await act(async () => {
-      fireEvent.click(confirm);
-      await jest.advanceTimersByTimeAsync(30_000);
-    });
-    expect(mockSend).toHaveBeenCalledTimes(1);
-    expect(mockClose).toHaveBeenCalledTimes(1);
-    expect(mockPop).not.toHaveBeenCalled();
-  });
-
-  it('keeps a failed revoke retryable without broadcasting the cancellation twice', async () => {
-    const { confirm } = await openCancel();
-    mockSend
-      .mockResolvedValueOnce({ txid: '0xcancel' })
-      .mockRejectedValueOnce(new Error('failed'));
+    mockSend.mockRejectedValueOnce(new Error('failed'));
     await act(async () => {
       fireEvent.click(confirm);
     });
+    expect(mockSnapshot.cancelTxId).toBeUndefined();
     expect(mockClose).not.toHaveBeenCalled();
     expect(mockPop).not.toHaveBeenCalled();
     await act(async () => {
       fireEvent.click(confirm);
     });
-    expect(mockSend).toHaveBeenCalledTimes(3);
-    expect(mockSend).toHaveBeenLastCalledWith(
-      expect.objectContaining({ approveInfo: { amount: '0' } }),
-    );
+    expect(mockSend).toHaveBeenCalledTimes(2);
+    expect(mockSnapshot.cancelTxId).toBe('0xcancel');
     expect(mockPop).toHaveBeenCalledTimes(1);
   });
 
   it('does not pop another route after a late submission', async () => {
-    const { confirm } = await openCancel('0');
+    const { confirm } = await openCancel();
     const submission = Promise.withResolvers<{ txid: string }>();
     mockSend.mockReturnValueOnce(submission.promise);
     await act(async () => {
