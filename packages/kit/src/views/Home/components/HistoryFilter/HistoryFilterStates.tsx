@@ -61,8 +61,12 @@ export function HistoryFilterEmpty({
     activeAccount: { wallet, account, indexedAccount, network, vaultSettings },
   } = useActiveAccount({ num: 0 });
   // A network without a block explorer ends its list without this line too.
+  // So does a custom network whose explorer address was left blank: there is
+  // nowhere to send the user, and the button would open nothing.
   const showExplorer =
-    !!recentOnly && hasHistoryExplorer(network, vaultSettings);
+    !!recentOnly &&
+    hasHistoryExplorer(network, vaultSettings) &&
+    !(network?.isCustomNetwork && !network.explorerURL);
   let description: string | undefined;
   if (showExplorer) {
     description = intl.formatMessage({

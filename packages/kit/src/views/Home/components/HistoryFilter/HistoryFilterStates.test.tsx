@@ -9,7 +9,12 @@ type IActiveAccount = {
   wallet?: { id: string };
   account?: { id: string; address: string; indexedAccountId?: string };
   indexedAccount?: { id: string };
-  network?: { id: string; isAllNetworks?: boolean };
+  network?: {
+    id: string;
+    isAllNetworks?: boolean;
+    isCustomNetwork?: boolean;
+    explorerURL?: string;
+  };
   vaultSettings?: {
     hideBlockExplorer?: boolean;
     mergeDeriveAssetsEnabled?: boolean;
@@ -164,6 +169,30 @@ describe('HistoryFilterEmpty', () => {
     expect(screen.queryByText(RECENT_ONLY)).toBeNull();
     expect(screen.queryByTestId('history-filter-empty-explorer')).toBeNull();
     expect(screen.getByTestId('history-filter-empty-clear')).toBeTruthy();
+  });
+
+  it('says nothing of an explorer on a custom network without its address', () => {
+    mockActive = {
+      ...mockActive,
+      network: { id: 'evm--99999', isCustomNetwork: true, explorerURL: '' },
+    };
+    render(<HistoryFilterEmpty recentOnly />);
+    expect(screen.queryByText(RECENT_ONLY)).toBeNull();
+    expect(screen.queryByTestId('history-filter-empty-explorer')).toBeNull();
+  });
+
+  it('offers the explorer on a custom network that has its address', () => {
+    mockActive = {
+      ...mockActive,
+      network: {
+        id: 'evm--99999',
+        isCustomNetwork: true,
+        explorerURL: 'https://explorer.example',
+      },
+    };
+    render(<HistoryFilterEmpty recentOnly />);
+    expect(screen.getByText(RECENT_ONLY)).toBeTruthy();
+    expect(screen.getByTestId('history-filter-empty-explorer')).toBeTruthy();
   });
 
   it('keeps All Networks on its explorer, which asks for a network', () => {
