@@ -39,6 +39,7 @@ import {
   EOnboardingV2Routes,
   ERootRoutes,
 } from '@onekeyhq/shared/src/routes';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import {
   ESwapTwapFormError,
   SWAP_TWAP_INTERVAL_PRESETS_SECONDS,
@@ -930,7 +931,11 @@ export const TwapProviderAndActionSection = memo(
                   maxWidth={180}
                   numberOfLines={1}
                 >
-                  {toAddressInfo.address ||
+                  {accountUtils.shortenAddress({
+                    address: toAddressInfo.address,
+                    leadingLength: 6,
+                    trailingLength: 6,
+                  }) ||
                     intl.formatMessage({
                       id: ETranslations.swap_page_recipient_add,
                     })}

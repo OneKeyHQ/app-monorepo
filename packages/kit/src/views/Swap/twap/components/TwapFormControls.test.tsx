@@ -99,12 +99,14 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => ({
   }),
 }));
 
+const mockRecipientSetting = jest.fn(() => [false]);
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
-  useSwapRecipientAddressSetting: () => [false],
+  useSwapRecipientAddressSetting: () => mockRecipientSetting(),
 }));
 
+const mockSwapAddressInfo = jest.fn<{ address?: string }, []>(() => ({}));
 jest.mock('../../hooks/useSwapAccount', () => ({
-  useSwapAddressInfo: () => ({ address: undefined }),
+  useSwapAddressInfo: () => mockSwapAddressInfo(),
 }));
 
 jest.mock('./TwapSchedulePreview', () => ({
@@ -321,5 +323,38 @@ describe('TwapProviderAndActionSection schedule sheet', () => {
     expect(showTwapSchedulePreviewSheet).toHaveBeenCalledWith(
       expect.objectContaining({ fromAmount: '6', toAmount: '0.004' }),
     );
+  });
+
+  describe('recipient row', () => {
+    const renderWithRecipient = (address?: string) => {
+      mockRecipientSetting.mockReturnValue([true]);
+      mockSwapAddressInfo.mockReturnValue({ address });
+      render(
+        <TwapProviderAndActionSection
+          fromToken={usdc}
+          toToken={eth}
+          fromAmount="6"
+          numberOfParts={2}
+          intervalSeconds={3600}
+          totalDurationSeconds={7200}
+          quoteLoading={false}
+          formError={ESwapTwapFormError.NONE}
+          onOpenRecipientAddress={jest.fn()}
+          onReviewPress={jest.fn()}
+        />,
+      );
+    };
+
+    it('shows both ends of the address', () => {
+      renderWithRecipient('0xd8da6bf26964af9d7eed9e03e53415d37aa96045');
+
+      expect(screen.getByText('0xd8da...a96045')).toBeTruthy();
+    });
+
+    it('offers to add one while there is none', () => {
+      renderWithRecipient(undefined);
+
+      expect(screen.getByText('swap_page.recipient_add')).toBeTruthy();
+    });
   });
 });

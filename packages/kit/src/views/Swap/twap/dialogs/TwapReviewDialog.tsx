@@ -1006,16 +1006,11 @@ function TwapReviewDialogContent({
             title={intl.formatMessage({
               id: ETranslations.swap_page_recipient_send_to,
             })}
-            value={
-              <SizableText
-                size="$bodyMd"
-                maxWidth={220}
-                numberOfLines={1}
-                ellipsizeMode="middle"
-              >
-                {effectiveReceivingAddress}
-              </SizableText>
-            }
+            value={accountUtils.shortenAddress({
+              address: effectiveReceivingAddress,
+              leadingLength: 6,
+              trailingLength: 6,
+            })}
           />
         ) : null}
 
