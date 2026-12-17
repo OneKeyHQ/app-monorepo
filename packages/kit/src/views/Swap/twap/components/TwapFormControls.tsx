@@ -541,7 +541,8 @@ export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
             label={intl.formatMessage({
               id: ETranslations.swap_twap_price_protection_confirm__action,
             })}
-            labelProps={{ variant: '$bodyLg' }}
+            labelProps={{ variant: '$bodyMd' }}
+            containerProps={{ alignItems: 'center' }}
           />
         </YStack>
       ) : null}
