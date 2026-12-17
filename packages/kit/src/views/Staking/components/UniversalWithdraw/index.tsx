@@ -478,7 +478,7 @@ export function UniversalWithdraw({
   const price = Number(tokenPrice) > 0 ? tokenPrice : '0';
   const [loading, setLoading] = useState<boolean>(false);
   const withdrawAllRef = useRef(false);
-  const [isMaxSelected, setIsMaxSelected] = useState(false);
+  const [isWithdrawAll, setIsWithdrawAll] = useState(false);
   const shouldUseLiveBalanceForMax = maxWithdrawAmountMode !== 'fixed';
   const isCancelWithdrawal = initialWithdrawType === 'cancel';
   const requiresConfirmedWithdrawal = Boolean(withdrawalSafetyPolicy);
@@ -497,28 +497,6 @@ export function UniversalWithdraw({
     isCancelWithdrawal ? '0' : (initialAmount ?? ''),
   );
   const amountValue = getTypedAmountValue(typedAmountValue);
-  const remainingLessThanMinAmountWarning = useMemo(() => {
-    const minimum = new BigNumber(minAmount);
-    const amount = new BigNumber(amountValue);
-    const remaining = new BigNumber(balance).minus(amount);
-    return (
-      minimum.gt(0) &&
-      amount.gte(minimum) &&
-      remaining.gt(0) &&
-      remaining.lt(minimum)
-    );
-  }, [minAmount, amountValue, balance]);
-  // USDai quotes read the exact shares, even when the build uses withdrawAll.
-  // Keep the typed amount so a balance change can undo the full redemption.
-  const isVaultShareWithdrawal =
-    amountUnit === 'shares' &&
-    !isCancelWithdrawal &&
-    earnProtocol.getWithdrawShareSource() === 'vault';
-  const redeemAllShares =
-    isVaultShareWithdrawal &&
-    areWithdrawAssetsReady &&
-    remainingLessThanMinAmountWarning;
-  const isWithdrawAll = isMaxSelected || redeemAllShares;
   const [isEmptyHold, setIsEmptyHold] = useState(false);
   useEffect(() => {
     if (!isEmptyHold) return undefined;
@@ -526,13 +504,12 @@ export function UniversalWithdraw({
     return () => clearTimeout(timer);
   }, [isEmptyHold, typedAmountValue]);
   const amountForRequest = useMemo(() => {
-    if (redeemAllShares) return new BigNumber(balance).toFixed();
     if (maxWithdrawAmountMode !== 'fixed' || isInvalidAmount(amountValue)) {
       return amountValue;
     }
     const amount = new BigNumber(amountValue);
     return amount.isFinite() ? amount.toFixed() : amountValue;
-  }, [amountValue, balance, maxWithdrawAmountMode, redeemAllShares]);
+  }, [amountValue, maxWithdrawAmountMode]);
   const [selectedWithdrawPathIndex, setSelectedWithdrawPathIndex] = useState(0);
   const [claimRefreshKey, setClaimRefreshKey] = useState(0);
   // Tracks the withdraw type the user explicitly picked in the path selector.
@@ -721,12 +698,10 @@ export function UniversalWithdraw({
       status: 'pending',
     });
   }
-  const requiresSettledShareQuote =
-    isEtherFiShareWithdrawal || isVaultShareWithdrawal;
   const isTransactionConfirmationCurrent =
     resolvedTransactionConfirmationRequestKey ===
       transactionConfirmationRequestKey &&
-    (!requiresSettledShareQuote ||
+    (!isEtherFiShareWithdrawal ||
       (quoteSettlement.key === transactionConfirmationRequestKey &&
         quoteSettlement.status === 'succeeded'));
   // Preserve the last response only to retain the selected path while loading.
@@ -735,7 +710,7 @@ export function UniversalWithdraw({
     snapshot: transactionConfirmationSnapshot,
     currentRequestKey: transactionConfirmationRequestKey,
     resolvedRequestKey:
-      requiresSettledShareQuote && !isTransactionConfirmationCurrent
+      isEtherFiShareWithdrawal && !isTransactionConfirmationCurrent
         ? undefined
         : resolvedTransactionConfirmationRequestKey,
     requiresCurrentRequest: requiresEarnWithdrawPath,
@@ -1050,11 +1025,6 @@ export function UniversalWithdraw({
       transactionInputTokenAddress,
       transactionOutputTokenAddress,
     ]),
-  );
-  // A balance refresh can switch between partial and full redemption. Keep
-  // this separate from the auto-cleared input and from post-send callbacks.
-  const vaultBalanceGuard = useCommittedEarnScopeGuard(
-    isVaultShareWithdrawal ? JSON.stringify([balance, minAmount]) : '',
   );
   const sendAttemptRef = useRef(0);
   const policyScopeGuard = useCommittedEarnScopeGuard(
@@ -1850,7 +1820,7 @@ export function UniversalWithdraw({
     setIgnoreAllowanceCheck(false);
     setPendingEthenaCooldownUnstake(false);
     withdrawAllRef.current = false;
-    setIsMaxSelected(false);
+    setIsWithdrawAll(false);
   }, [isCancelWithdrawal]);
 
   const handleSelectWithdrawPath = useCallback(
@@ -1945,26 +1915,25 @@ export function UniversalWithdraw({
       }
       sendAttemptRef.current += 1;
       const sendAttempt = sendAttemptRef.current;
-      const guardWithdrawal =
-        requiresConfirmedWithdrawal ||
-        !!workflowHandoff ||
-        isVaultShareWithdrawal;
-      const isVaultBalanceCurrent = vaultBalanceGuard.capture();
-      const isResultCurrent = guardWithdrawal
-        ? () => isSendScopeCurrent() && sendAttemptRef.current === sendAttempt
-        : undefined;
+      const isResultCurrent =
+        requiresConfirmedWithdrawal || workflowHandoff
+          ? () => isSendScopeCurrent() && sendAttemptRef.current === sendAttempt
+          : undefined;
       const isSendCurrent = isResultCurrent
         ? () =>
             isPolicyCurrent() &&
             isResultCurrent() &&
-            isVaultBalanceCurrent() &&
             sendEligibilityRef.current &&
             isWithdrawalGuardAllowed()
         : undefined;
-      const isActionCurrent = isSendCurrent
-        ? () =>
-            isSendCurrent() && isScopeCurrent() && withdrawalReadyRef.current
-        : undefined;
+      const isActionCurrent =
+        requiresConfirmedWithdrawal || workflowHandoff
+          ? () =>
+              isPolicyCurrent() &&
+              isScopeCurrent() &&
+              withdrawalReadyRef.current &&
+              isWithdrawalGuardAllowed()
+          : undefined;
       setSendCurrent?.(
         isSendCurrent ?? (() => isPolicyCurrent() && isSendScopeCurrent()),
       );
@@ -2013,9 +1982,7 @@ export function UniversalWithdraw({
           (isActionCurrent?.() ?? true);
         const started = await onConfirm?.({
           amount: isCancelWithdrawal ? '0' : amountForRequest,
-          withdrawAll:
-            (withdrawAllRef.current || redeemAllShares) &&
-            shouldUseLiveBalanceForMax,
+          withdrawAll: withdrawAllRef.current && shouldUseLiveBalanceForMax,
           isTaskIntentCurrent,
           effectiveApy: transactionConfirmation?.effectiveApy,
           withdrawType: selectedWithdrawType,
@@ -2081,8 +2048,6 @@ export function UniversalWithdraw({
     [
       amountForRequest,
       requiresConfirmedWithdrawal,
-      isVaultShareWithdrawal,
-      vaultBalanceGuard,
       approvalScopeGuard,
       sendScopeGuard,
       policyScopeGuard,
@@ -2101,7 +2066,6 @@ export function UniversalWithdraw({
       selectedWithdrawType,
       selectedWayReceiveAmount,
       isCancelWithdrawal,
-      redeemAllShares,
       shouldUseLiveBalanceForMax,
     ],
   );
@@ -2562,7 +2526,7 @@ export function UniversalWithdraw({
   const { quoteRefreshing, handleLocalRefreshQuote } = useQuoteRefresh({
     enabled: enableQuoteRefresh,
     refreshKey,
-    amountValue: amountForRequest,
+    amountValue,
     fetchTransactionConfirmation,
     setTransactionConfirmation,
     onQuoteReset,
@@ -2592,7 +2556,7 @@ export function UniversalWithdraw({
           setWithdrawProgressStep(EStakeProgressStep.approve);
           setIsEmptyHold(true);
           setAmountValue('');
-          setIsMaxSelected(false);
+          setIsWithdrawAll(false);
           withdrawAllRef.current = false;
         }
         return;
@@ -2605,7 +2569,7 @@ export function UniversalWithdraw({
       if (isOverflowDecimals) {
         setAmountValue((oldValue) => oldValue);
       } else {
-        if (value !== amountValue || isMax !== isMaxSelected) {
+        if (value !== amountValue || isMax !== isWithdrawAll) {
           sendScopeGuard.invalidate();
         }
         setIgnoreAllowanceCheck(false);
@@ -2615,9 +2579,9 @@ export function UniversalWithdraw({
         setAmountValue(value);
       }
       withdrawAllRef.current = !!isMax;
-      setIsMaxSelected(!!isMax);
+      setIsWithdrawAll(!!isMax);
     },
-    [decimals, isCancelWithdrawal, amountValue, isMaxSelected, sendScopeGuard],
+    [decimals, isCancelWithdrawal, amountValue, isWithdrawAll, sendScopeGuard],
   );
 
   const currentValue = useMemo<string | undefined>(() => {
@@ -2627,6 +2591,22 @@ export function UniversalWithdraw({
     return undefined;
   }, [amountValue, price]);
 
+  const remainingLessThanMinAmountWarning = useMemo<boolean>(() => {
+    if (Number(minAmount) > 0) {
+      const minAmountBN = new BigNumber(Number(minAmount));
+      const amountValueBN = new BigNumber(amountValue);
+      const balanceBN = new BigNumber(balance);
+      if (minAmountBN.gt(0) && amountValueBN.gt(0) && balanceBN.gte(0)) {
+        return (
+          amountValueBN.gt(0) &&
+          amountValueBN.gte(minAmountBN) &&
+          balanceBN.minus(amountValueBN).gt(0) &&
+          balanceBN.minus(amountValueBN).lt(minAmountBN)
+        );
+      }
+    }
+    return false;
+  }, [minAmount, amountValue, balance]);
   const onBlurAmountValue = useOnBlurAmountValue(
     typedAmountValue,
     setAmountValue,
