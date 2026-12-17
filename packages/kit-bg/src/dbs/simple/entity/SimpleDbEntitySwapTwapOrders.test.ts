@@ -12,9 +12,9 @@ import type { IKnownTableStoreName } from '../tableStore/types';
 
 let seq = 0;
 
-function createIsolatedEntity() {
+function createIsolatedStore() {
   seq += 1;
-  const store = createTableStore<ISwapTwapOrderRow>({
+  return createTableStore<ISwapTwapOrderRow>({
     tableName: `swap_twap_orders_test_${seq}` as IKnownTableStoreName,
     primaryKey: 'id',
     columns: {
@@ -28,7 +28,10 @@ function createIsolatedEntity() {
     indexes: ['userAddressLower', 'networkId', 'createdAt'],
     defaultOrderBy: { column: 'createdAt', direction: 'desc' },
   });
-  return new SimpleDbEntitySwapTwapOrders(store);
+}
+
+function createIsolatedEntity() {
+  return new SimpleDbEntitySwapTwapOrders(createIsolatedStore());
 }
 
 function buildOrder(
@@ -64,6 +67,39 @@ function buildOrder(
 }
 
 describe('SimpleDbEntitySwapTwapOrders (tableStore)', () => {
+  it.each([
+    ['open', 'pending'],
+    ['filled', 'success'],
+    ['partially_filled', 'partiallyFilled'],
+    ['cancelled', 'canceled'],
+    ['expired', 'expired'],
+  ])(
+    'reads a legacy %s parent without changing part statuses',
+    async (status, expected) => {
+      const store = createIsolatedStore();
+      const entity = new SimpleDbEntitySwapTwapOrders(store);
+      const order = buildOrder('legacy');
+      await store.upsertMany([
+        {
+          id: order.id,
+          networkId: order.networkId,
+          userAddressLower: order.userAddress.toLowerCase(),
+          createdAt: order.createdAt,
+          updatedAt: order.createdAt,
+          payloadJson: JSON.stringify({
+            ...order,
+            lastState: { status, parts: [{ status: 'open' }] },
+          }),
+        },
+      ]);
+
+      expect((await entity.getOrder(order.id))?.lastState).toEqual({
+        status: expected,
+        parts: [{ status: 'open' }],
+      });
+    },
+  );
+
   it('stores, filters by case-insensitive owner and network, and patches orders', async () => {
     const entity = createIsolatedEntity();
     const orderEth = buildOrder('order-eth', { createdAt: 100 });
