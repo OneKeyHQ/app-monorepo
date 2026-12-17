@@ -361,6 +361,47 @@ describe('Apple Ads install attribution', () => {
     expect(markReportedMock).not.toHaveBeenCalled();
   });
 
+  it.each([false, true])(
+    'omits echoed tokens from response diagnostics (confirmed: %s)',
+    async (confirmed) => {
+      const token = 'synthetic-attribution-token';
+      getAttributionTokenMock.mockResolvedValueOnce(token);
+      postMock.mockResolvedValueOnce({
+        data: {
+          code: token,
+          data: confirmed
+            ? { handled: true, delivery: 'server' }
+            : { handled: token, delivery: token },
+        },
+      });
+
+      const report = reportAppleAdsInstallAttribution(
+        'https://utility.onekey.so',
+        'inst-1',
+      );
+      if (confirmed) {
+        await expect(report).resolves.toBeUndefined();
+        expect(markReportedMock).toHaveBeenCalledTimes(1);
+        expect(logAppleAdsMock).toHaveBeenLastCalledWith(
+          expect.objectContaining({ step: 'handled', code: undefined }),
+        );
+      } else {
+        await expect(report).rejects.toThrow(
+          'Apple Ads attribution exchange is incomplete',
+        );
+        expect(markReportedMock).not.toHaveBeenCalled();
+        expect(logAppleAdsMock).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            step: 'error',
+            reason: 'incomplete_exchange',
+            code: undefined,
+          }),
+        );
+      }
+      expect(JSON.stringify(logAppleAdsMock.mock.calls)).not.toContain(token);
+    },
+  );
+
   it.each(['testFlight', 'other', 'unknown'] as const)(
     'proceeds without gating on installer %s and records installer in local logs',
     async (installer) => {
@@ -452,16 +493,26 @@ describe('Apple Ads install attribution', () => {
   });
 
   it('does not mark the request handled when utility delivery fails', async () => {
-    postMock.mockRejectedValueOnce(new Error('network failed'));
+    const token = 'synthetic-attribution-token';
+    const error = new Error(`network failed: ${token}`);
+    getAttributionTokenMock.mockResolvedValueOnce(token);
+    postMock.mockRejectedValueOnce(error);
 
     await expect(
       reportAppleAdsInstallAttribution(
         'https://utility.onekey.so',
         'installation-123',
       ),
-    ).rejects.toThrow('network failed');
+    ).rejects.toBe(error);
 
     expect(markReportedMock).not.toHaveBeenCalled();
+    expect(logAppleAdsMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        step: 'error',
+        reason: 'exchange_request_failed',
+      }),
+    );
+    expect(JSON.stringify(logAppleAdsMock.mock.calls)).not.toContain(token);
   });
 
   it('retries when Utility could not enqueue the event', async () => {
@@ -526,18 +577,25 @@ describe('Apple Ads install attribution', () => {
   });
 
   it('does not mark a failed token request as handled', async () => {
-    getAttributionTokenMock.mockRejectedValueOnce(
-      new Error('AdServices failed'),
-    );
+    const token = 'synthetic-attribution-token';
+    const error = new Error(`AdServices failed: ${token}`);
+    getAttributionTokenMock.mockRejectedValueOnce(error);
 
     await expect(
       reportAppleAdsInstallAttribution(
         'https://utility.onekey.so',
         'installation-123',
       ),
-    ).rejects.toThrow('AdServices failed');
+    ).rejects.toBe(error);
 
     expect(postMock).not.toHaveBeenCalled();
     expect(markReportedMock).not.toHaveBeenCalled();
+    expect(logAppleAdsMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        step: 'error',
+        reason: 'token_request_failed',
+      }),
+    );
+    expect(JSON.stringify(logAppleAdsMock.mock.calls)).not.toContain(token);
   });
 });

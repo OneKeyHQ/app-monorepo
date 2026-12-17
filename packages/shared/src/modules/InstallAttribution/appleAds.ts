@@ -32,7 +32,7 @@ export type IAppleAdsAttributionDebugInfo = {
 };
 
 // Only an explicit token rejection allows one refresh on foreground.
-let session: 'ready' | 'tokenRejected' | 'settled' = 'ready';
+let session: NonNullable<IAppleAdsAttributionLogParams['session']> = 'ready';
 
 export function resetAppleAdsAttributionSessionForTest(): void {
   session = 'ready';
@@ -42,10 +42,6 @@ function logAppleAdsStep(params: IAppleAdsAttributionLogParams): void {
   defaultLogger.app.install.appleAdsAttribution(params);
 }
 
-function getErrorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 function hasNativeAppleAdsSupport(): boolean {
   return (
     typeof ReactNativeDeviceUtils?.getInstallationTime === 'function' &&
@@ -53,14 +49,28 @@ function hasNativeAppleAdsSupport(): boolean {
   );
 }
 
-async function readInstallerBestEffort(): Promise<string | undefined> {
+async function readInstallerBestEffort(): Promise<
+  IAppleAdsAttributionLogParams['installer']
+> {
   if (
     typeof ReactNativeDeviceUtils?.getInstallerPackageNameAsync !== 'function'
   ) {
     return undefined;
   }
   try {
-    return await ReactNativeDeviceUtils.getInstallerPackageNameAsync();
+    const installer =
+      await ReactNativeDeviceUtils.getInstallerPackageNameAsync();
+    switch (installer) {
+      case 'appStore':
+      case 'testFlight':
+      case 'other':
+      case 'playStore':
+      case 'huaweiAppGallery':
+      case 'unknown':
+        return installer;
+      default:
+        return 'unknown';
+    }
   } catch {
     return 'error';
   }
@@ -138,7 +148,6 @@ export async function reportAppleAdsInstallAttribution(
       step: 'error',
       reason: 'invalid_installed_at',
       installer,
-      installedAt,
     });
     throw new OneKeyLocalError('Apple Ads installation time is invalid');
   }
@@ -175,7 +184,6 @@ export async function reportAppleAdsInstallAttribution(
       reason: 'token_request_failed',
       installer,
       installedAt,
-      error: getErrorMessage(error),
     });
     throw error;
   }
@@ -193,7 +201,10 @@ export async function reportAppleAdsInstallAttribution(
     step: 'exchange_start',
     installer,
     installedAt,
-    tokenLength: attributionToken.length,
+    tokenLength:
+      typeof attributionToken === 'string'
+        ? attributionToken.length
+        : undefined,
   });
 
   const client = await appApiClient.getRawDataClient({
@@ -221,7 +232,6 @@ export async function reportAppleAdsInstallAttribution(
         reason: 'exchange_request_failed',
         installer,
         installedAt,
-        error: getErrorMessage(error),
       });
       throw error;
     });
@@ -252,14 +262,13 @@ export async function reportAppleAdsInstallAttribution(
     return;
   }
   const result = response.data?.data;
+  const diagnosticCode = Number.isSafeInteger(code) ? code : undefined;
   // Legacy responses do not confirm that Utility has taken over event delivery.
   if (result?.handled !== true || result.delivery !== 'server') {
     logAppleAdsStep({
       step: 'error',
       reason: 'incomplete_exchange',
-      code,
-      handled: result?.handled,
-      delivery: result?.delivery,
+      code: diagnosticCode,
       installer,
       installedAt,
     });
@@ -267,5 +276,10 @@ export async function reportAppleAdsInstallAttribution(
   }
   await markAttributionHandled();
   session = 'settled';
-  logAppleAdsStep({ step: 'handled', code, installer, installedAt });
+  logAppleAdsStep({
+    step: 'handled',
+    code: diagnosticCode,
+    installer,
+    installedAt,
+  });
 }

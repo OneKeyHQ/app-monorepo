@@ -28,11 +28,8 @@ const LAST_ACTIVITY_TRACKER_REFRESH_INTERVAL_MS = platformEnv.isWeb
   ? 6000
   : 5 * 1000;
 
-function logInstallAttributionError(error: unknown) {
-  console.warn(
-    '[InstallAttribution] Attribution report failed',
-    error instanceof Error ? error.message : 'unknown_error',
-  );
+function logInstallAttributionError() {
+  console.warn('[InstallAttribution] Attribution report failed');
 }
 
 const LastActivityTracker = () => {

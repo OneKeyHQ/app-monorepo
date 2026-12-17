@@ -3,6 +3,8 @@ import { BaseScene } from '../../../base/baseScene';
 
 import { InstallScene } from './install';
 
+import type { IAppleAdsAttributionLogParams } from './install';
+
 describe('install attribution diagnostics', () => {
   afterEach(() => {
     jest.restoreAllMocks();
@@ -65,7 +67,7 @@ describe('install attribution diagnostics', () => {
     const emit = jest
       .spyOn(BaseScene.prototype, '_emitLog')
       .mockResolvedValue(undefined);
-    const params = {
+    const params: IAppleAdsAttributionLogParams = {
       step: 'exchange_start',
       installer: 'testFlight',
       installedAt: 1_757_318_400_000,

@@ -36,15 +36,42 @@ export type IAppClipInstallAttributionParams = IInstallAttributionParams & {
 };
 
 export type IAppleAdsAttributionLogParams = {
-  step: string;
+  step:
+    | 'start'
+    | 'skip'
+    | 'request_token'
+    | 'exchange_start'
+    | 'retry'
+    | 'error'
+    | 'handled';
   code?: number;
-  delivery?: string;
-  error?: string;
-  handled?: boolean;
   installedAt?: number;
-  installer?: string;
-  reason?: string;
-  session?: string;
+  installer?:
+    | 'appStore'
+    | 'testFlight'
+    | 'other'
+    | 'playStore'
+    | 'huaweiAppGallery'
+    | 'unknown'
+    | 'error';
+  reason?:
+    | 'travel_mode'
+    | 'unsupported_native'
+    | 'already_handled'
+    | 'invalid_installed_at'
+    | 'future_installed_at'
+    | 'install_too_old'
+    | 'token_request_failed'
+    | 'empty_token'
+    | 'exchange_request_failed'
+    | 'token_rejected'
+    | 'token_rejected_limit'
+    | 'permanent_400'
+    | 'incomplete_exchange'
+    | 'non_ios_store'
+    | 'non_main_thread'
+    | 'e2e';
+  session?: 'ready' | 'tokenRejected' | 'settled';
   tokenLength?: number;
 };
 
