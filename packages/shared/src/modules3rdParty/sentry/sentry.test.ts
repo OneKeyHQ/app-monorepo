@@ -645,6 +645,7 @@ describe('buildBasicOptions', () => {
     const options = buildBasicOptions({ onError });
 
     expect(options.enabled).toBe(true);
+    expect(options.sendDefaultPii).toBe(false);
     expect(options.maxBreadcrumbs).toBe(100);
     expect(options.tracesSampleRate).toBe(0);
     expect(options.profilesSampleRate).toBe(0);
