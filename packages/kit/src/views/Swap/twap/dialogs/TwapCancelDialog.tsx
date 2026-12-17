@@ -182,6 +182,7 @@ function TwapCancelDialogContent({
               networkId: order.networkId,
               userAddress: order.userAddress,
               tokenAddress: order.fromToken.contractAddress,
+              tokenDecimals: order.fromToken.decimals,
               additionalSellAmount: '0',
               excludeOrderId: order.id,
               candidateSpender: spenderAddress,

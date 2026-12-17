@@ -100,7 +100,7 @@ describe('SimpleDbEntitySwapTwapOrders (tableStore)', () => {
     },
   );
 
-  it('skips a stored order only when its sell token cannot be read', async () => {
+  it('hides an order with an unreadable buy token but keeps its allowance', async () => {
     const entity = createIsolatedEntity();
     const { fromToken, toToken, userAddress } = buildOrder('valid');
     const badAddress = { contractAddress: 1 as unknown as string };
@@ -108,7 +108,6 @@ describe('SimpleDbEntitySwapTwapOrders (tableStore)', () => {
     await entity.upsertOrder(
       buildOrder('sell', { fromToken: { ...fromToken, ...badAddress } }),
     );
-    // These still need their allowance, which depends on the sell token only.
     await entity.upsertOrder(
       buildOrder('buy address', { toToken: { ...toToken, ...badAddress } }),
     );
@@ -116,14 +115,14 @@ describe('SimpleDbEntitySwapTwapOrders (tableStore)', () => {
       buildOrder('buy decimals', { toToken: { ...toToken, decimals: 6.5 } }),
     );
     const orders = await entity.getOrders({ userAddress });
-    expect(orders.map((item) => item.id).toSorted()).toEqual([
+    expect(orders.map((item) => item.id)).toEqual(['valid']);
+    expect(await entity.getOrder('buy address')).toBeUndefined();
+    const sized = await entity.getAllowanceOrders({ userAddress });
+    expect(sized.map((item) => item.id).toSorted()).toEqual([
       'buy address',
       'buy decimals',
       'valid',
     ]);
-    expect(await entity.getOrder('sell')).toBeUndefined();
-    const stored = await entity.getOrder('buy address');
-    expect(stored?.toToken.contractAddress).toBe('');
   });
 
   it('stores, filters by case-insensitive owner and network, and patches orders', async () => {

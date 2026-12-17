@@ -7,7 +7,10 @@ import BigNumber from 'bignumber.js';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
-import { getSwapTwapMinPartLimit } from '@onekeyhq/shared/src/utils/swapTwapUtils';
+import {
+  getSwapTwapMinPartLimit,
+  isValidTokenDecimals,
+} from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import { wrappedTokens } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 import {
   COMPOSABLE_COW_POLLER_ADDRESS,
@@ -42,10 +45,7 @@ export const VERIFIED_COW_TWAP_NETWORK_IDS = new Set([
 // The native token and its wrapper are ETH and WETH on each of these networks.
 const VERIFIED_ETH_DECIMALS = 18;
 
-/**
- * Whether the order contract treats this token as ETH. The address decides: a
- * native flag on a token contract must not change its precision.
- */
+/** Whether the order contract treats this token as ETH. The address decides. */
 export function isNativeTwapToken(token: ISwapToken) {
   return (
     !token.contractAddress ||
@@ -53,11 +53,8 @@ export function isNativeTwapToken(token: ISwapToken) {
   );
 }
 
-/**
- * Corrects the precision of ETH and WETH in a server response or a cached
- * order, before any amount is shifted by it.
- */
-export function withVerifiedTwapDecimals(token: ISwapToken): ISwapToken {
+/** The precision of ETH and WETH. Other tokens need a contract read. */
+export function getKnownTwapDecimals(token: ISwapToken): number | undefined {
   const isEthOrWeth =
     VERIFIED_COW_TWAP_NETWORK_IDS.has(token.networkId) &&
     (isNativeTwapToken(token) ||
@@ -66,18 +63,38 @@ export function withVerifiedTwapDecimals(token: ISwapToken): ISwapToken {
           item.networkId === token.networkId &&
           isSameAddress(item.address, token.contractAddress),
       ));
-  return isEthOrWeth ? { ...token, decimals: VERIFIED_ETH_DECIMALS } : token;
+  return isEthOrWeth ? VERIFIED_ETH_DECIMALS : undefined;
 }
 
 /**
- * The review already showed amounts and the price cap with the decimals of this
- * token. Correcting them now would sign something else, so reject instead.
+ * Corrects what the address already tells about a token in a server response or
+ * a cached order, before any amount is shifted by its precision.
  */
-export function assertVerifiedTwapDecimals(token: ISwapToken) {
-  if (withVerifiedTwapDecimals(token).decimals !== token.decimals) {
+export function withVerifiedTwapToken(token: ISwapToken): ISwapToken {
+  return {
+    ...token,
+    isNative: isNativeTwapToken(token),
+    decimals: getKnownTwapDecimals(token) ?? token.decimals,
+  };
+}
+
+export function assertTwapDecimalsMatch(token: ISwapToken, decimals: number) {
+  if (!isValidTokenDecimals(token.decimals) || token.decimals !== decimals) {
     throw new OneKeyLocalError(
       'TWAP order rejected: unexpected token precision',
     );
+  }
+}
+
+/**
+ * The review already showed this token with its precision and native flag.
+ * Correcting them now would sign something else, so reject instead.
+ */
+export function assertVerifiedTwapToken(token: ISwapToken) {
+  const verified = withVerifiedTwapToken(token);
+  assertTwapDecimalsMatch(token, verified.decimals);
+  if (Boolean(token.isNative) !== verified.isNative) {
+    throw new OneKeyLocalError('TWAP order rejected: unexpected native token');
   }
 }
 

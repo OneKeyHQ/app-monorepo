@@ -14,6 +14,7 @@ import { ESwapTxHistoryStatus } from '../../types/swap/types';
 
 import type {
   ISwapCowTwapQuoteCtx,
+  ISwapTwapAllowanceOrder,
   ISwapTwapAllowanceResult,
   ISwapTwapApprovedInfo,
   ISwapTwapLocalOrder,
@@ -355,7 +356,9 @@ export function getSwapTwapAveragePrice({
   return sold.dividedBy(bought).toFixed();
 }
 
-function getOrderUnsoldDecimalAmount(order: ISwapTwapLocalOrder): BigNumber {
+function getOrderUnsoldDecimalAmount(
+  order: ISwapTwapAllowanceOrder,
+): BigNumber {
   if (order.lastState) {
     const { unsoldSellAmount } = getSwapTwapOrderProgress(order.lastState);
     return new BigNumber(unsoldSellAmount).shiftedBy(-order.fromToken.decimals);
@@ -369,7 +372,7 @@ function getOrderUnsoldDecimalAmount(order: ISwapTwapLocalOrder): BigNumber {
  * Undefined when the order no longer needs one.
  */
 export function getSwapTwapTopUpAmount(
-  order: ISwapTwapLocalOrder,
+  order: ISwapTwapAllowanceOrder,
 ): string | undefined {
   const { lastState: state, cancelTxId } = order;
   if (!state || isSwapTwapOrderEnded(state.status) || cancelTxId) {
@@ -391,7 +394,7 @@ export function getSwapTwapRetainedAllowance({
   networkId,
   tokenAddress,
 }: {
-  orders: ISwapTwapLocalOrder[];
+  orders: ISwapTwapAllowanceOrder[];
   excludeOrderId?: string;
   userAddress: string;
   spender?: string;
@@ -551,7 +554,7 @@ function parseQuoteShowTip(value: unknown): IQuoteTip | undefined {
 
 // An ERC-20 states its decimals as a uint8. Amounts are shifted by them, which
 // throws for a fraction and writes out every digit for a huge value.
-function isValidTokenDecimals(value: unknown): value is number {
+export function isValidTokenDecimals(value: unknown): value is number {
   return (
     typeof value === 'number' &&
     Number.isInteger(value) &&
