@@ -368,6 +368,8 @@ export function useSwapTwapQuote({
   // When the request for the current form was scheduled or sent, 0 without one.
   const requestDueAtRef = useRef(0);
   const prevContextKeyRef = useRef(contextKey);
+  const usableQuoteReceivedAtRef = useRef<number | undefined>(undefined);
+  usableQuoteReceivedAtRef.current = quote ? quoteState?.receivedAt : undefined;
 
   const clearPollTimer = useCallback(() => {
     if (pollTimerRef.current) {
@@ -544,7 +546,14 @@ export function useSwapTwapQuote({
 
     requestDueAtRef.current = Date.now();
     const debounceTimer = setTimeout(() => {
-      void runFetchQuote({ silent: false });
+      // The form can come back with a quote that still answers it, for one after
+      // another recipient was chosen. That quote is refreshed like by the poll.
+      const receivedAt = usableQuoteReceivedAtRef.current;
+      void runFetchQuote({
+        silent:
+          receivedAt !== undefined &&
+          Date.now() - receivedAt <= TWAP_QUOTE_MAX_AGE_MS,
+      });
     }, TWAP_QUOTE_DEBOUNCE_MS);
 
     return () => {

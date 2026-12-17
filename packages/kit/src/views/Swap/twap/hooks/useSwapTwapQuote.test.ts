@@ -722,6 +722,46 @@ describe('useSwapTwapQuote', () => {
     expect(mockFetchTwapQuote).toHaveBeenCalledTimes(2);
   });
 
+  it('refreshes the quote in the background when the form comes back with another recipient', async () => {
+    mockFetchTwapQuote.mockImplementation(async (params) =>
+      buildScheduledQuote(params),
+    );
+    const { result, rerender } = renderHook(() => useSwapTwapQuote());
+    await flushQuoteDebounce();
+
+    // The recipient is chosen on a page of its own.
+    mockFocused = false;
+    rerender();
+    mockRecipient = '0x99f0000000000000000000000000000000000002';
+    rerender();
+    await act(async () => {
+      jest.advanceTimersByTime(30_000);
+      await Promise.resolve();
+    });
+    expect(mockFetchTwapQuote).toHaveBeenCalledTimes(1);
+
+    let resolveRefresh: (() => void) | undefined;
+    mockFetchTwapQuote.mockImplementation(
+      (params) =>
+        new Promise<ISwapTwapQuoteResult>((resolve) => {
+          resolveRefresh = () => resolve(buildScheduledQuote(params));
+        }),
+    );
+    mockFocused = true;
+    rerender();
+    await flushQuoteDebounce();
+    expect(mockFetchTwapQuote).toHaveBeenCalledTimes(2);
+    expect(result.current.quote).toBeDefined();
+    expect(result.current.quoteLoading).toBe(false);
+
+    await act(async () => {
+      resolveRefresh?.();
+      await Promise.resolve();
+    });
+    expect(result.current.quote).toBeDefined();
+    expect(result.current.quoteLoading).toBe(false);
+  });
+
   it('keeps the minimum size message when only the interval or protection changes', async () => {
     mockPriceProtectionEdited = true;
     mockFetchTwapQuote.mockImplementation(async () =>
@@ -869,6 +909,13 @@ describe('useSwapTwapQuote', () => {
       });
       expect(result.current.quote).toBeDefined();
       expect(result.current.quoteLoading).toBe(false);
+    });
+
+    it('is not reviewable while the form that came back asks again', async () => {
+      const { result } = await renderWithExpiredQuote();
+      await elapse(600);
+      expect(mockFetchTwapQuote).toHaveBeenCalledTimes(1);
+      expect(result.current.quoteLoading).toBe(true);
     });
 
     it('drops the retry when the form is left', async () => {
