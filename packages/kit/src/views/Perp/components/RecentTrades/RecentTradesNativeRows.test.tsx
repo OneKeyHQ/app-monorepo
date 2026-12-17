@@ -27,6 +27,10 @@ const mockIntl = {
 let mockCurrentIntl = mockIntl;
 
 jest.mock('react-intl', () => ({ useIntl: () => mockCurrentIntl }));
+jest.mock('react-native', () => ({
+  ...jest.requireActual<typeof import('react-native')>('react-native'),
+  useWindowDimensions: () => ({ width: 400, height: 800 }),
+}));
 jest.mock('@onekeyfe/react-native-native-list', () => ({
   NativeList: ({
     snapshot,
@@ -83,6 +87,10 @@ const buy: IRecentTrade = {
 
 it('aligns native trade columns with the scaled header on a 360dp Android screen', () => {
   render(<RecentTradesNativeRows trades={[buy]} priceDecimals={2} />);
+  // Use the window until the pager reports its narrower viewport.
+  expect(mockSnapshot.rows[0]).toMatchObject({
+    tableColumns: [{ width: 145 }, { width: 87 }, { width: 132 }],
+  });
   act(() =>
     mockLayout({
       nativeEvent: { layout: { width: 360 } },
