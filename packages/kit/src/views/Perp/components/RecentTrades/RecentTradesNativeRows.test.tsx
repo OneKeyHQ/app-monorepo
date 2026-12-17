@@ -1,15 +1,19 @@
-import type { PropsWithChildren } from 'react';
+import type { PropsWithChildren, ReactNode } from 'react';
 
 import path from 'node:path';
 
-import { act, render } from '@testing-library/react-native';
+import { act, render, within } from '@testing-library/react-native';
+import { Text, View } from 'react-native';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import type { IRecentTrade } from '@onekeyhq/shared/types/hyperliquid/sdk';
 
+import { PerpRecentTrades } from '../PerpRecentTrades';
+
 import { RecentTradesNativeRows } from './RecentTradesNativeRows.native';
 
+import type { usePerpPublicTrades } from '../../hooks/usePerpPublicTrades';
 import type {
   NativeListSnapshot,
   RowActionEvent,
@@ -17,6 +21,11 @@ import type {
 import type { LayoutChangeEvent } from 'react-native';
 
 let mockSnapshot: NativeListSnapshot;
+let mockScrollEnabled: boolean | undefined;
+const mockUsePerpPublicTrades = jest.fn<
+  ReturnType<typeof usePerpPublicTrades>,
+  Parameters<typeof usePerpPublicTrades>
+>();
 let mockRowAction: (event: RowActionEvent) => void;
 let mockLayout: (event: LayoutChangeEvent) => void;
 let mockColors = { buy: '#111111', sell: '#222222' };
@@ -26,22 +35,63 @@ const mockIntl = {
 };
 let mockCurrentIntl = mockIntl;
 
+jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
+  isNative: true,
+  isJest: true,
+}));
+jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => ({
+  useActiveTradeInstrumentAtom: () => [
+    { mode: 'perp', coin: 'BTC', universe: { szDecimals: 2 } },
+  ],
+}));
+jest.mock('../../hooks/usePerpMarketForeground', () => ({
+  usePerpMarketForeground: () => true,
+}));
+jest.mock('../../hooks/usePerpPublicTrades', () => ({
+  usePerpPublicTrades: (coin: string, active: boolean) =>
+    mockUsePerpPublicTrades(coin, active),
+}));
+jest.mock('../OrderBook', () => ({
+  PerpBookText: 'Text',
+  orderBookTextStyles: {},
+}));
+jest.mock('./RecentTradesNativeRows', () =>
+  jest.requireActual<typeof import('./RecentTradesNativeRows.native')>(
+    './RecentTradesNativeRows.native',
+  ),
+);
 jest.mock('react-intl', () => ({ useIntl: () => mockCurrentIntl }));
 jest.mock('react-native', () => ({
   ...jest.requireActual<typeof import('react-native')>('react-native'),
+  Text: 'Text',
+  View: 'View',
   useWindowDimensions: () => ({ width: 400, height: 800 }),
 }));
 jest.mock('@onekeyfe/react-native-native-list', () => ({
   NativeList: ({
     snapshot,
     onRowAction,
+    scrollEnabled,
+    listHeader,
+    listEmpty,
   }: {
     snapshot: NativeListSnapshot;
     onRowAction: (event: RowActionEvent) => void;
+    scrollEnabled?: boolean;
+    listHeader?: ReactNode;
+    listEmpty?: ReactNode;
   }) => {
     mockSnapshot = snapshot;
     mockRowAction = onRowAction;
-    return null;
+    mockScrollEnabled = scrollEnabled;
+    return (
+      <>
+        <View testID="native-list-header">{listHeader}</View>
+        {snapshot.rows.length === 0 ? (
+          <View testID="native-list-empty">{listEmpty}</View>
+        ) : null}
+      </>
+    );
   },
 }));
 jest.mock('@onekeyhq/components', () => ({
@@ -56,7 +106,26 @@ jest.mock('@onekeyhq/components', () => ({
     mockLayout = onLayout;
     return children;
   },
+  XStack: ({ children }: PropsWithChildren) => <View>{children}</View>,
+  YStack: ({
+    children,
+    minHeight,
+  }: PropsWithChildren<{ minHeight?: number }>) => (
+    <View
+      testID={
+        minHeight === undefined ? undefined : 'recent-trades-empty-content'
+      }
+      style={{ minHeight }}
+    >
+      {children}
+    </View>
+  ),
+  Popover: ({ renderTrigger }: { renderTrigger: ReactNode }) => renderTrigger,
+  SizableText: ({ children }: PropsWithChildren) => <Text>{children}</Text>,
+  Spinner: () => <View testID="recent-trades-loading" />,
   useTheme: () => ({
+    text: { val: '#ffffff' },
+    textSubdued: { val: '#aaaaaa' },
     bgAccent: { val: mockColors.buy },
     bgCriticalStrong: { val: mockColors.sell },
   }),
@@ -84,6 +153,68 @@ const buy: IRecentTrade = {
   hash,
   users: [`0x${'00'.repeat(20)}`, `0x${'ff'.repeat(20)}`],
 };
+
+it('shows the native pager preview, then loading, empty and populated trades', () => {
+  const idle = {
+    coin: 'BTC',
+    isLoading: false,
+    isError: false,
+    isDisconnected: false,
+  };
+  mockUsePerpPublicTrades.mockReturnValue({ ...idle, trades: [buy] });
+  const view = render(
+    <PerpRecentTrades
+      pagerPage
+      active={false}
+      visible={false}
+      loadingMinHeight={240}
+    />,
+  );
+  const { getByTestId, queryByTestId, queryByText, rerender } = view;
+  const header = within(getByTestId('native-list-header'));
+  expect(header.getByText(ETranslations.global_time)).toBeTruthy();
+  expect(header.getByText(ETranslations.perp_orderbook_price)).toBeTruthy();
+  expect(header.getByText(ETranslations.perp_orderbook_size)).toBeTruthy();
+  expect(header.getByText('(BTC)')).toBeTruthy();
+  const empty = () => within(getByTestId('native-list-empty'));
+  expect(empty().getByTestId('recent-trades-loading')).toBeTruthy();
+  expect(empty().getByTestId('recent-trades-empty-content')).toHaveStyle({
+    minHeight: 240,
+  });
+  expect(mockSnapshot.rows).toHaveLength(0);
+  expect(mockUsePerpPublicTrades).toHaveBeenLastCalledWith('BTC', false);
+  expect(mockScrollEnabled).toBe(true);
+
+  mockUsePerpPublicTrades.mockReturnValue({
+    ...idle,
+    trades: [],
+    isLoading: true,
+  });
+  rerender(<PerpRecentTrades pagerPage scrollEnabled={false} />);
+  expect(mockUsePerpPublicTrades).toHaveBeenLastCalledWith('BTC', true);
+  expect(mockSnapshot.rows).toHaveLength(0);
+  expect(empty().getByTestId('recent-trades-loading')).toBeTruthy();
+  expect(queryByText(ETranslations.global_no_data)).toBeNull();
+  expect(mockScrollEnabled).toBe(false);
+
+  mockUsePerpPublicTrades.mockReturnValue({ ...idle, trades: [] });
+  rerender(<PerpRecentTrades pagerPage />);
+  expect(queryByTestId('recent-trades-loading')).toBeNull();
+  expect(empty().getByText(ETranslations.global_no_data)).toBeTruthy();
+  expect(mockScrollEnabled).toBe(true);
+
+  mockUsePerpPublicTrades.mockReturnValue({ ...idle, trades: [buy] });
+  rerender(<PerpRecentTrades pagerPage />);
+  expect(queryByTestId('native-list-empty')).toBeNull();
+  expect(mockSnapshot.rows).toHaveLength(1);
+  expect(mockSnapshot.rows[0]).toMatchObject({
+    tableColumns: [
+      { key: 'time' },
+      { key: 'price', text: '120.00', tone: 'positive' },
+      { key: 'size', text: '2.00' },
+    ],
+  });
+});
 
 it('aligns native trade columns with the scaled header on a 360dp Android screen', () => {
   render(<RecentTradesNativeRows trades={[buy]} priceDecimals={2} />);

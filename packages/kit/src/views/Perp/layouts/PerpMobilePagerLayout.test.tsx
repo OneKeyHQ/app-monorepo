@@ -5,6 +5,7 @@ import type { PropsWithChildren, RefObject } from 'react';
 import { act, fireEvent, render, within } from '@testing-library/react';
 
 import type { IAppPagerProps } from '@onekeyhq/kit/src/components/AppPager/types';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import MobilePerpMarket from '../pages/MobilePerpMarket';
 
@@ -36,6 +37,7 @@ const mockOffsets = new Map<string, (y: number) => void>();
 let mockFocusedTab: string;
 const mockJump = jest.fn();
 let mockMode: 'perp' | 'spot' = 'perp';
+let mockCoin = 'ETH';
 let mockInfoLoading = false;
 let mockPane: 'primary' | 'secondary' | undefined;
 let mockTopChartEnabled: boolean;
@@ -176,11 +178,35 @@ jest.mock('@onekeyhq/components', () => {
       children,
       testID,
       onPress,
-    }: PropsWithChildren<{
-      testID?: string;
-      onPress?: () => void;
-    }>) => (
-      <button type="button" data-testid={testID} onClick={onPress}>
+      id,
+      role,
+      'aria-label': ariaLabel,
+      'aria-controls': ariaControls,
+      'aria-selected': ariaSelected,
+      tabIndex,
+      onFocus,
+      onBlur,
+      onKeyDown,
+    }: PropsWithChildren<
+      React.ComponentPropsWithoutRef<'button'> & {
+        testID?: string;
+        onPress?: () => void;
+      }
+    >) => (
+      <button
+        type="button"
+        data-testid={testID}
+        onClick={onPress}
+        id={id}
+        role={role}
+        aria-label={ariaLabel}
+        aria-controls={ariaControls}
+        aria-selected={ariaSelected}
+        tabIndex={tabIndex}
+        onFocus={onFocus}
+        onBlur={onBlur}
+        onKeyDown={onKeyDown}
+      >
         {children}
       </button>
     ),
@@ -228,7 +254,24 @@ jest.mock('@onekeyhq/components', () => {
         <div data-testid={testID}>{children}</div>
       );
     },
-    YStack: Stack,
+    YStack: ({
+      children,
+      id,
+      role,
+      'aria-labelledby': labelledBy,
+      display,
+    }: PropsWithChildren<
+      React.ComponentPropsWithoutRef<'div'> & { display?: string }
+    >) => (
+      <div
+        id={id}
+        role={role}
+        aria-labelledby={labelledBy}
+        hidden={display === 'none'}
+      >
+        {children}
+      </div>
+    ),
     useTheme: () => ({ borderActive: { val: '#ffffff' } }),
     useScrollContentTabBarOffset: () => 0,
   };
@@ -341,7 +384,7 @@ jest.mock('../components/TradingPanel/PerpTradingPanel', () => ({
 }));
 jest.mock('@react-navigation/elements', () => ({ useHeaderHeight: () => 0 }));
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => ({
-  useActiveTradeInstrumentAtom: () => [{ coin: 'ETH', mode: mockMode }],
+  useActiveTradeInstrumentAtom: () => [{ coin: mockCoin, mode: mockMode }],
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings', () => ({
   useDevSettingsPersistAtom: () => [{ enabled: false }],
@@ -349,6 +392,7 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings', () => ({
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   isNative: true,
   isNativeIOS: true,
+  isWeb: false,
   isJest: true,
 }));
 jest.mock(
@@ -392,9 +436,6 @@ jest.mock('../hooks/usePerpMarketDetail', () => ({
 }));
 jest.mock('../hooks/usePrewarmPerpsTokenSelectorImages', () => ({
   usePrewarmPerpsTokenSelectorImages: () => jest.fn(),
-}));
-jest.mock('../hooks/usePerpMarketTabList', () => ({
-  usePerpMarketTabList: () => ({ getPanelProps: () => ({}) }),
 }));
 jest.mock('../components/MarketDetail/PerpFundingChart', () => ({
   PerpFundingChart: ({ isActive }: { isActive: boolean }) => (
@@ -464,16 +505,16 @@ jest.mock('../components/PerpRecentTrades', () => ({
     visible: boolean;
     pagerPage?: boolean;
     scrollEnabled?: boolean;
-  }) =>
-    visible || pagerPage ? (
-      <div
-        data-testid="trades"
-        data-active={String(active)}
-        data-visible={String(visible)}
-        data-pager-page={String(Boolean(pagerPage))}
-        data-scroll-enabled={String(scrollEnabled ?? true)}
-      />
-    ) : null,
+  }) => (
+    <div
+      hidden={!visible && !pagerPage}
+      data-testid="trades"
+      data-active={String(active)}
+      data-visible={String(visible)}
+      data-pager-page={String(Boolean(pagerPage))}
+      data-scroll-enabled={String(scrollEnabled ?? true)}
+    />
+  ),
 }));
 jest.mock('../components/TickerBar/MobilePerpMarketHeader', () => ({
   MobilePerpMarketHeader: () => null,
@@ -494,6 +535,8 @@ jest.mock('../utils/PerpsCensusProfiler', () => ({
 
 afterEach(() => {
   mockPane = undefined;
+  mockCoin = 'ETH';
+  jest.restoreAllMocks();
   mockMode = 'perp';
   mockInitialTab = undefined;
   mockTabLayouts.clear();
@@ -718,6 +761,50 @@ it('previews market information and waits for native selection before starting t
   mockMode = 'perp';
 });
 
+it('keeps legacy book tabs keyboard-linked and clears the trades visit when the coin changes', () => {
+  jest.replaceProperty(platformEnv, 'isNative', false);
+  jest.replaceProperty(platformEnv, 'isNativeIOS', false);
+  jest.replaceProperty(platformEnv, 'isWeb', true);
+  const view = render(<MobilePerpMarket />);
+  const orderBook = view.getByTestId('perp-market-order-book-tab');
+  const trades = view.getByTestId('perp-market-recent-trades-tab');
+  const depth = view.getByTestId('perp-market-depth-tab');
+  expect(orderBook.getAttribute('aria-selected')).toBe('true');
+  expect(orderBook.tabIndex).toBe(0);
+  expect(trades.tabIndex).toBe(-1);
+  expect(view.queryByTestId('trades')).toBeNull();
+
+  act(() => orderBook.focus());
+  fireEvent.keyDown(orderBook, { key: 'ArrowRight' });
+  expect(document.activeElement).toBe(trades);
+  expect(trades.tabIndex).toBe(0);
+  expect(orderBook.getAttribute('aria-selected')).toBe('true');
+
+  fireEvent.click(trades);
+  const panel = view.getByRole('tabpanel');
+  expect(panel.id).toBe(trades.getAttribute('aria-controls'));
+  expect(panel.getAttribute('aria-labelledby')).toBe(trades.id);
+  expect(trades.getAttribute('aria-selected')).toBe('true');
+  const rows = within(panel).getByTestId('trades');
+  expect(rows.getAttribute('data-active')).toBe('true');
+  expect(rows.getAttribute('data-pager-page')).toBe('false');
+
+  fireEvent.click(depth);
+  expect(depth.getAttribute('aria-selected')).toBe('true');
+  expect(panel.hidden).toBe(true);
+  expect(view.getByTestId('trades')).toBe(rows);
+  expect(rows.getAttribute('data-active')).toBe('false');
+
+  mockCoin = 'BTC';
+  view.rerender(<MobilePerpMarket />);
+  expect(view.queryByTestId('trades')).toBeNull();
+  mockCoin = 'ETH';
+  view.rerender(<MobilePerpMarket />);
+  expect(view.queryByTestId('trades')).toBeNull();
+  fireEvent.click(trades);
+  expect(view.getByTestId('trades').getAttribute('data-active')).toBe('true');
+});
+
 it.each([
   ['info', 1],
   ['funding', 2],
@@ -770,6 +857,7 @@ it.each([
     fireEvent.click(chart.getByTestId('perp-market-order-book-tab'));
     expect(chart.getByTestId('trades')).toBe(rows);
     expect(rows.getAttribute('data-active')).toBe('false');
+    expect(rows.getAttribute('data-visible')).toBe('true');
     expect(ladder.getAttribute('data-active')).toBe('true');
     act(() =>
       mockOuterPager.onPageSelected?.({ nativeEvent: { position: index } }),

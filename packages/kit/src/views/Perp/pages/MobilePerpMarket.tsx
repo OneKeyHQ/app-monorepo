@@ -430,24 +430,10 @@ const MOBILE_MARKET_BOOK_TABS = [
   },
 ] as const;
 
-function MobilePerpMarketBookPanel({
-  coin,
-  isChartActive,
-  usesNativePager,
-}: {
-  coin: string;
-  isChartActive: boolean;
-  usesNativePager: boolean;
-}) {
-  const intl = useIntl();
-  const [activeTab, setActiveTab] =
-    useState<(typeof MOBILE_MARKET_BOOK_TABS)[number]['key']>('orderBook');
+type IMobileMarketBookTab = (typeof MOBILE_MARKET_BOOK_TABS)[number]['key'];
+
+function useMobileMarketBookContent(coin: string, tradesActive: boolean) {
   const [openedTradesCoin, setOpenedTradesCoin] = useState<string>();
-  const tradesSelected = activeTab === 'trades';
-  const tradesActive = tradesSelected && isChartActive;
-  // Keep the native scroller's content height during swipes, but pause the feed.
-  const tradesVisible = tradesSelected && (isChartActive || usesNativePager);
-  const tabList = usePerpMarketTabList(activeTab, MOBILE_MARKET_BOOK_TABS);
   useEffect(() => {
     setOpenedTradesCoin((opened) =>
       tradesActive || opened === coin ? coin : undefined,
@@ -458,6 +444,81 @@ function MobilePerpMarketBookPanel({
     setOrderBookHeight(event.nativeEvent.layout.height);
   }, []);
 
+  return {
+    hasOpenedTrades: openedTradesCoin === coin,
+    orderBookHeight,
+    handleOrderBookLayout,
+  };
+}
+
+function MobileMarketBookTabBar({
+  activeTab,
+  onChange,
+  getButtonProps,
+  background,
+}: {
+  activeTab: IMobileMarketBookTab;
+  onChange: (key: IMobileMarketBookTab) => void;
+  getButtonProps?: ReturnType<
+    typeof usePerpMarketTabList<IMobileMarketBookTab>
+  >['getButtonProps'];
+  background?: '$bgApp';
+}) {
+  const intl = useIntl();
+  return (
+    <XStack bg={background} role="tablist" px="$4" py="$1.5" gap="$1">
+      {MOBILE_MARKET_BOOK_TABS.map((item) => {
+        const { key, testID } = item;
+        const selected = activeTab === key;
+        const label = intl.formatMessage({ id: item.title });
+        return (
+          <Button
+            key={key}
+            testID={testID}
+            role="tab"
+            {...getButtonProps?.(key)}
+            aria-label={label}
+            aria-selected={selected}
+            size="small"
+            variant="tertiary"
+            h={28}
+            minWidth={0}
+            flexShrink={1}
+            mx="$0"
+            my="$0"
+            px="$2.5"
+            py="$0"
+            textEllipsis
+            bg={selected ? '$bgActive' : '$transparent'}
+            color={selected ? '$text' : '$textSubdued'}
+            onPress={() => onChange(key)}
+          >
+            {label}
+          </Button>
+        );
+      })}
+    </XStack>
+  );
+}
+
+function MobilePerpMarketBookPanel({
+  coin,
+  isChartActive,
+  usesNativePager,
+}: {
+  coin: string;
+  isChartActive: boolean;
+  usesNativePager: boolean;
+}) {
+  const [activeTab, setActiveTab] = useState<IMobileMarketBookTab>('orderBook');
+  const tradesSelected = activeTab === 'trades';
+  const tradesActive = tradesSelected && isChartActive;
+  // Keep the native scroller's content height during swipes, but pause the feed.
+  const tradesVisible = tradesSelected && (isChartActive || usesNativePager);
+  const tabList = usePerpMarketTabList(activeTab, MOBILE_MARKET_BOOK_TABS);
+  const { hasOpenedTrades, orderBookHeight, handleOrderBookLayout } =
+    useMobileMarketBookContent(coin, tradesActive);
+
   return (
     <YStack
       bg="$bgApp"
@@ -466,43 +527,18 @@ function MobilePerpMarketBookPanel({
       importantForAccessibility={isChartActive ? 'auto' : 'no-hide-descendants'}
       {...(platformEnv.isNative ? {} : { inert: !isChartActive })}
     >
-      <XStack role="tablist" px="$4" py="$1.5" gap="$1">
-        {MOBILE_MARKET_BOOK_TABS.map((item) => {
-          const { key, testID } = item;
-          const selected = activeTab === key;
-          const label = intl.formatMessage({ id: item.title });
-          return (
-            <Button
-              key={key}
-              testID={testID}
-              role="tab"
-              {...(platformEnv.isNative ? {} : tabList.getButtonProps(key))}
-              aria-label={label}
-              aria-selected={selected}
-              size="small"
-              variant="tertiary"
-              h={28}
-              minWidth={0}
-              flexShrink={1}
-              mx="$0"
-              my="$0"
-              px="$2.5"
-              py="$0"
-              textEllipsis
-              bg={selected ? '$bgActive' : '$transparent'}
-              color={selected ? '$text' : '$textSubdued'}
-              onPress={() => setActiveTab(key)}
-            >
-              {label}
-            </Button>
-          );
-        })}
-      </XStack>
+      <MobileMarketBookTabBar
+        activeTab={activeTab}
+        onChange={setActiveTab}
+        getButtonProps={
+          platformEnv.isNative ? undefined : tabList.getButtonProps
+        }
+      />
       <YStack
         {...tabList.getPanelProps('trades')}
         display={tradesSelected ? 'flex' : 'none'}
       >
-        {tradesActive || openedTradesCoin === coin ? (
+        {tradesActive || hasOpenedTrades ? (
           <PerpRecentTrades
             key={coin}
             inline
@@ -663,23 +699,14 @@ function MobilePerpMarketChartPager({
   isInteractionOverlayOpen: boolean;
   onInteractionOverlayOpenChange: (isOpen: boolean) => void;
 }) {
-  const intl = useIntl();
   const bookPagerRef = useRef<IAppPagerRef>(null);
   const [activeBookTab, setActiveBookTab] =
-    useState<(typeof MOBILE_MARKET_BOOK_TABS)[number]['key']>('orderBook');
-  const [openedTradesCoin, setOpenedTradesCoin] = useState<string>();
+    useState<IMobileMarketBookTab>('orderBook');
   const tradesSelected = activeBookTab === 'trades';
   const tradesActive = tradesSelected && isChartActive;
-  const tradesVisible = tradesActive || openedTradesCoin === coin;
-  useEffect(() => {
-    setOpenedTradesCoin((opened) =>
-      tradesActive || opened === coin ? coin : undefined,
-    );
-  }, [coin, tradesActive]);
-  const [orderBookHeight, setOrderBookHeight] = useState(0);
-  const handleOrderBookLayout = useCallback((event: LayoutChangeEvent) => {
-    setOrderBookHeight(event.nativeEvent.layout.height);
-  }, []);
+  const { hasOpenedTrades, orderBookHeight, handleOrderBookLayout } =
+    useMobileMarketBookContent(coin, tradesActive);
+  const tradesVisible = tradesActive || hasOpenedTrades;
 
   const handleBookTabChange = useCallback(({ tabName }: IAppPagerChange) => {
     const matched = MOBILE_MARKET_BOOK_TABS.find(
@@ -701,39 +728,13 @@ function MobilePerpMarketChartPager({
 
   const renderTabBar = useCallback(
     ({ onTabPress }: IAppPagerTabBarProps) => (
-      <XStack bg="$bgApp" role="tablist" px="$4" py="$1.5" gap="$1">
-        {MOBILE_MARKET_BOOK_TABS.map((item) => {
-          const { key, testID } = item;
-          const selected = activeBookTab === key;
-          const label = intl.formatMessage({ id: item.title });
-          return (
-            <Button
-              key={key}
-              testID={testID}
-              role="tab"
-              aria-label={label}
-              aria-selected={selected}
-              size="small"
-              variant="tertiary"
-              h={28}
-              minWidth={0}
-              flexShrink={1}
-              mx="$0"
-              my="$0"
-              px="$2.5"
-              py="$0"
-              textEllipsis
-              bg={selected ? '$bgActive' : '$transparent'}
-              color={selected ? '$text' : '$textSubdued'}
-              onPress={() => onTabPress(key)}
-            >
-              {label}
-            </Button>
-          );
-        })}
-      </XStack>
+      <MobileMarketBookTabBar
+        activeTab={activeBookTab}
+        onChange={onTabPress}
+        background="$bgApp"
+      />
     ),
-    [activeBookTab, intl],
+    [activeBookTab],
   );
 
   const pages = useMemo<IAppPagerPage[]>(() => {
