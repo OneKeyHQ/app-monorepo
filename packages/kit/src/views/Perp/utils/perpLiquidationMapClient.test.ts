@@ -345,6 +345,52 @@ describe('fetchPerpLiquidationMapData', () => {
       ),
     ).toBe('network');
 
+    // Definite HTTP rejections (400/401/404) with isAxiosError must not be
+    // treated as transient network failures, whereas transport Axios errors
+    // without an HTTP status and 503 responses are transient.
+    mockGetPerpLiquidationMap.mockRejectedValueOnce({
+      isAxiosError: true,
+      response: { status: 404 },
+      message: 'Request failed with status code 404',
+    });
+    expect(
+      await getFailureReason(
+        fetchPerpLiquidationMapData({ coin: 'BTC', endpoint: ENDPOINT }),
+      ),
+    ).toBe('unexpected');
+
+    mockGetPerpLiquidationMap.mockRejectedValueOnce({
+      isAxiosError: true,
+      httpStatusCode: 400,
+      message: 'Network policy blocked',
+    });
+    expect(
+      await getFailureReason(
+        fetchPerpLiquidationMapData({ coin: 'BTC', endpoint: ENDPOINT }),
+      ),
+    ).toBe('unexpected');
+
+    mockGetPerpLiquidationMap.mockRejectedValueOnce({
+      isAxiosError: true,
+      response: { status: 503 },
+      message: 'Service Unavailable',
+    });
+    expect(
+      await getFailureReason(
+        fetchPerpLiquidationMapData({ coin: 'BTC', endpoint: ENDPOINT }),
+      ),
+    ).toBe('network');
+
+    mockGetPerpLiquidationMap.mockRejectedValueOnce({
+      isAxiosError: true,
+      message: 'Socket hang up',
+    });
+    expect(
+      await getFailureReason(
+        fetchPerpLiquidationMapData({ coin: 'BTC', endpoint: ENDPOINT }),
+      ),
+    ).toBe('network');
+
     mockGetPerpLiquidationMap.mockRejectedValueOnce(
       new OneKeyLocalError({
         message: 'Perps liquidation map upstream unavailable',

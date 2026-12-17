@@ -42,37 +42,75 @@ export interface IPerpLiquidationMapLiveData {
 
 const IDLE: IPerpLiquidationMapLiveData = { status: 'idle' };
 
-// Fallback map memory across snapshot transitions on an open page, used when
-// the backend itself cold-started without a previous revision cached yet.
+// Fallback map memory across adjacent snapshot transitions on an open page,
+// used when the backend itself cold-started without a previous revision cached.
 const seenMaps = new Map<
   string,
   {
-    current: { revision: string; map: IHydromancerLiquidationMap };
+    current: {
+      revision: string;
+      snapshot: IHydromancerLiquidationMapSnapshot;
+      map: IHydromancerLiquidationMap;
+    };
     previous?: { revision: string; map: IHydromancerLiquidationMap };
   }
 >();
 
+function areSnapshotsAdjacent(
+  previous: IHydromancerLiquidationMapSnapshot,
+  current: IHydromancerLiquidationMapSnapshot,
+): boolean {
+  if (current.asOf <= previous.asOf) return false;
+  const expectedInterval = Math.max(
+    previous.nextAtEstimate - previous.asOf,
+    60_000,
+  );
+  return current.asOf - previous.asOf <= expectedInterval * 1.5;
+}
+
 function rememberMap(
   key: string,
   map: IHydromancerLiquidationMap,
+  snapshot: IHydromancerLiquidationMapSnapshot,
+  backendPreviousMap?: IHydromancerLiquidationMap,
 ): IHydromancerLiquidationMap | undefined {
   const seen = seenMaps.get(key);
   if (seen?.current.revision === map.revision) {
+    if (backendPreviousMap && backendPreviousMap.revision !== map.revision) {
+      seen.previous = {
+        revision: backendPreviousMap.revision,
+        map: backendPreviousMap,
+      };
+    }
     seenMaps.delete(key);
     seenMaps.set(key, seen);
     return seen.previous?.map;
   }
+  let previous:
+    | { revision: string; map: IHydromancerLiquidationMap }
+    | undefined;
+  if (backendPreviousMap && backendPreviousMap.revision !== map.revision) {
+    previous = {
+      revision: backendPreviousMap.revision,
+      map: backendPreviousMap,
+    };
+  } else if (
+    seen?.current &&
+    areSnapshotsAdjacent(seen.current.snapshot, snapshot)
+  ) {
+    previous = { revision: seen.current.revision, map: seen.current.map };
+  }
   seenMaps.delete(key);
   seenMaps.set(key, {
-    current: { revision: map.revision, map },
-    previous: seen?.current,
+    current: { revision: map.revision, snapshot, map },
+    previous,
   });
   while (seenMaps.size > MAX_SEEN_MAPS) {
     const oldest = seenMaps.keys().next().value;
     if (oldest === undefined) break;
     seenMaps.delete(oldest);
   }
-  return seen?.current.map;
+  return previous?.map;
 }
 
 /** For tests: forgets the maps seen so far. */
@@ -112,11 +150,14 @@ export function usePerpLiquidationMapLiveData({
   /** Also request the snapshot before, for change marks. */
   withPrevious: boolean;
 }): IPerpLiquidationMapLiveData {
-  const [data, setData] = useState<IPerpLiquidationMapLiveData>(IDLE);
+  const [{ data }, setState] = useState<{
+    endpoint?: string;
+    data: IPerpLiquidationMapLiveData;
+  }>({ data: IDLE });
 
   useEffect(() => {
     if (!isEnabled || !coin || !endpoint) {
-      setData(IDLE);
+      setState({ data: IDLE });
       return undefined;
     }
     let isStopped = false;
@@ -150,25 +191,30 @@ export function usePerpLiquidationMapLiveData({
         if (isStopped) return;
 
         if (result.status === 'ready' && result.map) {
-          const fallbackPrevious = rememberMap(
+          const previousMap = rememberMap(
             `${endpoint}:${coin}`,
             result.map,
+            result.snapshot,
+            withPrevious ? result.previousMap : undefined,
           );
-          const previousMap = withPrevious
-            ? (result.previousMap ?? fallbackPrevious)
-            : undefined;
-          setData({
-            status: 'ready',
-            coin: result.coin,
-            snapshot: result.snapshot,
-            map: result.map,
-            previousMap,
+          setState({
+            endpoint,
+            data: {
+              status: 'ready',
+              coin: result.coin,
+              snapshot: result.snapshot,
+              map: result.map,
+              previousMap: withPrevious ? previousMap : undefined,
+            },
           });
         } else {
-          setData({
-            status: 'noMarket',
-            coin: result.coin,
-            snapshot: result.snapshot,
+          setState({
+            endpoint,
+            data: {
+              status: 'noMarket',
+              coin: result.coin,
+              snapshot: result.snapshot,
+            },
           });
         }
 
@@ -198,10 +244,13 @@ export function usePerpLiquidationMapLiveData({
           errorReason === 'network' ||
           errorReason === 'timeout' ||
           errorReason === 'rateLimited';
-        setData((current) =>
-          isPassing && current.status === 'ready' && current.coin === coin
+        setState((current) =>
+          isPassing &&
+          current.endpoint === endpoint &&
+          current.data.status === 'ready' &&
+          current.data.coin === coin
             ? current
-            : { status: 'error', errorReason, coin },
+            : { endpoint, data: { status: 'error', errorReason, coin } },
         );
         failures += 1;
         loadAgainIn(
@@ -210,10 +259,12 @@ export function usePerpLiquidationMapLiveData({
       }
     };
 
-    setData((current) =>
-      current.coin === coin && current.status === 'ready'
+    setState((current) =>
+      current.endpoint === endpoint &&
+      current.data.coin === coin &&
+      current.data.status === 'ready'
         ? current
-        : { status: 'loading', coin },
+        : { endpoint, data: { status: 'loading', coin } },
     );
     void load();
     return () => {

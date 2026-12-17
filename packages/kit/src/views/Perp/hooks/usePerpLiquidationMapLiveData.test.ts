@@ -253,6 +253,45 @@ describe('usePerpLiquidationMapLiveData', () => {
     expect(coldStart.result.current.previousMap?.revision).toBe('revision-0');
   });
 
+  it('preserves backend previousMap across same-revision refreshes and rejects non-adjacent fallback gaps', async () => {
+    provideBackendPrevious = true;
+    currentSequence = 1;
+    const seeded = renderLive({ withPrevious: true });
+    await settle();
+    expect(seeded.result.current.previousMap?.revision).toBe('revision-0');
+
+    // Backend cold-starts and omits previousMap on same-revision refresh: seeded R0 remains.
+    provideBackendPrevious = false;
+    await advance(7 * 60_000 + 5000);
+    expect(seeded.result.current.map?.revision).toBe('revision-1');
+    expect(seeded.result.current.previousMap?.revision).toBe('revision-0');
+
+    // Skip several snapshots while backend omits previousMap: do not compare across gap.
+    currentSequence = 4;
+    await advance(INTERVAL_MS);
+    expect(seeded.result.current.map?.revision).toBe('revision-4');
+    expect(seeded.result.current.previousMap).toBeUndefined();
+  });
+
+  it('clears retained ready map when endpoint changes for the same coin', async () => {
+    const { result, rerender } = renderLive();
+    await settle();
+    expect(result.current.status).toBe('ready');
+
+    mockFetchData.mockRejectedValueOnce(
+      new PerpLiquidationMapClientError('network', 'backend'),
+    );
+    rerender({ ...PROPS, endpoint: 'https://other-utility.onekey-test.test' });
+    expect(result.current).toEqual({ status: 'loading', coin: 'BTC' });
+
+    await settle();
+    expect(result.current).toEqual({
+      status: 'error',
+      errorReason: 'network',
+      coin: 'BTC',
+    });
+  });
+
   it.each(['network', 'timeout', 'rateLimited'] as const)(
     'keeps the drawn map through a passing failure and backs off: %s',
     async (reason) => {

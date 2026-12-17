@@ -146,12 +146,17 @@ function classifyError(error: unknown): PerpLiquidationMapClientError {
   if (message.includes('Invalid Perps liquidation map response')) {
     return new PerpLiquidationMapClientError('invalidResponse', 'backend');
   }
+  const isRetryableHttpStatus =
+    httpStatus === 408 ||
+    (httpStatus !== undefined && httpStatus >= 500 && httpStatus < 600);
   if (
     isTransientNetworkLikeError(error) ||
-    (isRecord(error) && Boolean(error.isAxiosError)) ||
-    /network|ECONNREFUSED|ENOTFOUND|upstream unavailable|Utility endpoint changed/i.test(
-      message,
-    )
+    isRetryableHttpStatus ||
+    (httpStatus === undefined &&
+      ((isRecord(error) && Boolean(error.isAxiosError)) ||
+        /network|ECONNREFUSED|ENOTFOUND|upstream unavailable|Utility endpoint changed/i.test(
+          message,
+        )))
   ) {
     return new PerpLiquidationMapClientError('network', 'backend');
   }
