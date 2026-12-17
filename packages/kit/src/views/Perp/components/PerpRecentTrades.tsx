@@ -1,4 +1,4 @@
-import { memo, useMemo } from 'react';
+import { type ReactNode, memo, useMemo } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
@@ -36,6 +36,10 @@ import {
   ORDER_BOOK_HORIZONTAL_ROW_HEIGHT,
   ORDER_BOOK_VERTICAL_ROW_MARGIN_TOP,
 } from './OrderBook/AnimatedDepthBlock.shared';
+import {
+  RECENT_TRADES_NATIVE_ROWS_SUPPORTED,
+  RecentTradesNativeRows,
+} from './RecentTrades/RecentTradesNativeRows';
 
 function NativeSizeHeaderTrigger({
   onPress,
@@ -338,24 +342,37 @@ function RecentTradesList({
   const showInitialLoading = trades.length === 0 && (isLoading || hasStatus);
   const inlineMinHeight =
     showInitialLoading && loadingMinHeight ? loadingMinHeight : '$20';
-  const rows = trades.map((trade) => (
-    <TradeRow
-      key={`${trade.time}:${trade.tid}`}
-      trade={trade}
-      priceDecimals={priceDecimals}
-      inline={inline}
-      szDecimals={szDecimals}
-    />
-  ));
+  const renderReactRows = () =>
+    trades.map((trade) => (
+      <TradeRow
+        key={`${trade.time}:${trade.tid}`}
+        trade={trade}
+        priceDecimals={priceDecimals}
+        inline={inline}
+        szDecimals={szDecimals}
+      />
+    ));
+  let inlineRows: ReactNode = null;
+  if (inline) {
+    inlineRows = RECENT_TRADES_NATIVE_ROWS_SUPPORTED ? (
+      <RecentTradesNativeRows
+        trades={trades}
+        priceDecimals={priceDecimals}
+        szDecimals={szDecimals}
+      />
+    ) : (
+      renderReactRows()
+    );
+  }
   const listContent = inline ? (
-    rows
+    inlineRows
   ) : (
     <ScrollView
       testID="perp-recent-trades-scroll"
       flex={1}
       showsVerticalScrollIndicator={false}
     >
-      {rows}
+      {renderReactRows()}
     </ScrollView>
   );
   return (

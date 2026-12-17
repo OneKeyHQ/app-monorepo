@@ -1026,10 +1026,10 @@ struct MarketWidgetStore {
 
   func quoteSnapshot(for asset: MarketWidgetAsset, fallback: MarketWidgetQuote?,
                      mode: MarketWidgetChartMode, at now: Date) -> MarketWidgetQuoteSnapshot {
-    if asset.kind == .stock { return .init(mode: mode, detail: fallback, appQuote: nil) }
     guard permitsRequests(for: asset) else { return .init(mode: mode, detail: nil, appQuote: nil) }
     let cached = quote(for: asset, now: now, allowLegacy: true)
     let detail = fallback?.merging(cached, at: now) ?? cached
+    if asset.kind == .stock { return .init(mode: mode, detail: detail, appQuote: nil) }
     var appQuote = storedQuote(for: asset, mode: mode)
     if mode == .pro, let proFallbackAt = detail?.proFallbackAt,
        let observedAt = appQuote?.fetchedAt, proFallbackAt >= observedAt {
@@ -1378,5 +1378,6 @@ private struct MarketWidgetLockScreenAssets: Codable {
 
 enum MarketWidgetError: Error {
   case invalidConfiguration, storageUnavailable, invalidQuote, invalidResponse
+  case transientHTTPStatus(Int)
   case invalidProfile, profileNotFound, profileLimitReached, privacyMasked
 }

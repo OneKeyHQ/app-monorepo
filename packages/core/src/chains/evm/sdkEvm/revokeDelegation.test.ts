@@ -12,6 +12,7 @@ import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import {
   ZERO_DELEGATE,
   buildHardwareRevocation,
+  buildRevocationEnvelope,
   finishHardwareRevocation,
   signDelegationRevocation,
 } from './revokeDelegation';
@@ -67,6 +68,32 @@ it('recovers both signers from the final type-4 self transaction', async () => {
     await recoverTransactionAddress({ serializedTransaction: rawTx }),
   ).toEqual(wallet.address);
 });
+
+it.each([
+  ['1', 46_000],
+  ['11155111', 19_816],
+] as const)(
+  'enforces the revocation gas floor for chain %s before signing',
+  async (chainId, minimum) => {
+    const revocation = {
+      ...tx,
+      chainId,
+      authorizationList: [{ ...tx.authorizationList![0], chainId }],
+    };
+    const build = (gas: number) =>
+      buildRevocationEnvelope(
+        { ...revocation, gas: String(gas) },
+        wallet.address,
+        chainId,
+      );
+    await expect(build(minimum)).resolves.toMatchObject({
+      transaction: { gas: BigInt(minimum) },
+    });
+    await expect(build(minimum - 1)).rejects.toThrow(
+      'Invalid EIP-7702 transaction fee',
+    );
+  },
+);
 
 it.each([
   { to: ZERO_DELEGATE },

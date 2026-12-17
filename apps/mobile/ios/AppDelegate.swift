@@ -170,6 +170,9 @@ private func initializeNativeSentry() {
     options.environment = "production"
 #endif
     options.maxBreadcrumbs = 100
+    // Native network breadcrumbs keep the raw query string and fragment
+    // (http.query, http.fragment), and JS beforeBreadcrumb never sees them.
+    options.enableNetworkBreadcrumbs = false
     options.maxCacheItems = 60
     options.enableAppHangTracking = true
     options.appHangTimeoutInterval = 5.0
