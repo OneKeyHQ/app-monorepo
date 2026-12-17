@@ -1,4 +1,5 @@
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { getEip7702RevocationMinGas } from '@onekeyhq/shared/src/utils/evmUtils';
 
 import type { ISigner } from '../../../base/ChainSigner';
 import type { IEncodedTxEvm } from '../types';
@@ -69,7 +70,7 @@ export async function buildRevocationEnvelope(
     !tx.maxFeePerGas ||
     !tx.maxPriorityFeePerGas ||
     tx.gasPrice ||
-    gas < BigInt(46_000)
+    gas < BigInt(getEip7702RevocationMinGas(chainId))
   )
     throw new OneKeyLocalError('Invalid EIP-7702 transaction fee');
   const transaction = {
