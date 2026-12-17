@@ -100,6 +100,24 @@ describe('SimpleDbEntitySwapTwapOrders (tableStore)', () => {
     },
   );
 
+  it('skips a stored order whose token cannot be read and keeps the others', async () => {
+    const entity = createIsolatedEntity();
+    const valid = buildOrder('valid');
+    const { toToken } = valid;
+    await entity.upsertOrder(valid);
+    await entity.upsertOrder(
+      buildOrder('address', {
+        toToken: { ...toToken, contractAddress: 1 as unknown as string },
+      }),
+    );
+    await entity.upsertOrder(
+      buildOrder('decimals', { toToken: { ...toToken, decimals: 6.5 } }),
+    );
+    const orders = await entity.getOrders({ userAddress: valid.userAddress });
+    expect(orders.map((item) => item.id)).toEqual(['valid']);
+    expect(await entity.getOrder('address')).toBeUndefined();
+  });
+
   it('stores, filters by case-insensitive owner and network, and patches orders', async () => {
     const entity = createIsolatedEntity();
     const orderEth = buildOrder('order-eth', { createdAt: 100 });

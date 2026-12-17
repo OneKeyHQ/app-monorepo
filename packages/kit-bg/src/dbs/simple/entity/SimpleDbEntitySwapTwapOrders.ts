@@ -1,7 +1,10 @@
 import { Mutex } from 'async-mutex';
 
 import { backgroundMethod } from '@onekeyhq/shared/src/background/backgroundDecorators';
-import { isSwapTwapOrderEnded } from '@onekeyhq/shared/src/utils/swapTwapUtils';
+import {
+  isReadableTwapToken,
+  isSwapTwapOrderEnded,
+} from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import { ESwapTwapOrderStatus } from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
 
@@ -63,7 +66,9 @@ function fromOrderRow(row: ISwapTwapOrderRow): ISwapTwapLocalOrder | undefined {
       typeof parsed !== 'object' ||
       typeof parsed.id !== 'string' ||
       typeof parsed.networkId !== 'string' ||
-      typeof parsed.userAddress !== 'string'
+      typeof parsed.userAddress !== 'string' ||
+      !isReadableTwapToken(parsed.fromToken) ||
+      !isReadableTwapToken(parsed.toToken)
     ) {
       return undefined;
     }

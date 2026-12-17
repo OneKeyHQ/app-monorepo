@@ -106,8 +106,8 @@ import { capRecentTokenPairsPreservingOrder } from '@onekeyhq/shared/src/utils/s
 import { buildSwapTokenSearchRequests } from '@onekeyhq/shared/src/utils/swapTokenSearchRequestUtils';
 import {
   getSwapTwapRetainedAllowance,
+  isReadableTwapToken,
   isSwapTwapOrderEnded,
-  isValidTwapTokenDecimals,
   parseSwapTwapQuote,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import {
@@ -6808,8 +6808,7 @@ export default class ServiceSwap extends ServiceBase {
       !item.toToken ||
       [item.fromToken, item.toToken].some(
         (token) =>
-          token.networkId !== item.networkId ||
-          !isValidTwapTokenDecimals(token.decimals),
+          token.networkId !== item.networkId || !isReadableTwapToken(token),
       ) ||
       typeof atoms !== 'string' ||
       !/^[0-9]+$/.test(atoms) ||

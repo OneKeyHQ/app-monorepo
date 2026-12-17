@@ -814,6 +814,30 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     expect(await service.refreshTwapOrders(scope)).toEqual([]);
   });
 
+  it('skips a listed row with a malformed token address and keeps the others', async () => {
+    const { service, post } = createService();
+    const row = flatOrder();
+    const other = flatOrder(`0x${'77'.repeat(32)}`);
+    post.mockResolvedValueOnce({
+      data: {
+        data: [
+          { ...row, toToken: { ...row.toToken, contractAddress: 1 } },
+          // The server may leave out the address of a native token.
+          {
+            ...other,
+            toToken: {
+              ...other.toToken,
+              contractAddress: undefined,
+              isNative: true,
+            },
+          },
+        ],
+      },
+    });
+    const orders = await service.refreshTwapOrders(scope);
+    expect(orders.map((item) => item.cowTwapHash)).toEqual([other.cowTwapHash]);
+  });
+
   it.each([false, true])(
     'clears only the failed cancel hash when replaced=%s',
     async (replaced) => {
