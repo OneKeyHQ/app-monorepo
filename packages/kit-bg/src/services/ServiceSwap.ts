@@ -6393,12 +6393,14 @@ export default class ServiceSwap extends ServiceBase {
     if (!cowTwap || !quote.toAmount) {
       throw new OneKeyLocalError('TWAP quote is incomplete');
     }
-    assertTwapMinPartLimitInRange(
-      cowTwap,
-      quote.quoteResultCtx?.cowSwapQuoteToAmount,
-    );
     const reviewedFrom = fromToken ?? quote.fromTokenInfo;
     const reviewedTo = toToken ?? quote.toTokenInfo;
+    // Both are the quoted total; the reviewed one is always there.
+    assertTwapMinPartLimitInRange(
+      cowTwap,
+      quote.quoteResultCtx?.cowSwapQuoteToAmount ||
+        new BigNumber(quote.toAmount).shiftedBy(reviewedTo.decimals).toFixed(),
+    );
     const networkId = reviewedFrom.networkId;
     assertVerifiedTwapNetwork(networkId);
     if (reviewedTo.networkId !== networkId) {
