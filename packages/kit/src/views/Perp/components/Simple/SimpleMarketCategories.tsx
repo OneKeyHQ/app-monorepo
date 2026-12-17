@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 
 import Animated, {
   interpolateColor,
@@ -10,7 +10,7 @@ import {
   Icon,
   ScrollView,
   SizableText,
-  Spinner,
+  Skeleton,
   XStack,
   getSharedButtonStyles,
   useTheme,
@@ -134,7 +134,9 @@ function CategoryTab({
   );
 }
 
-export function SimpleMarketCategories({
+// The pager re-renders its sticky header on every parent update; these props
+// rarely change, so skip the redundant renders.
+export const SimpleMarketCategories = memo(function SimpleMarketCategories({
   tabs,
   selectedId,
   isLoading = false,
@@ -224,9 +226,13 @@ export function SimpleMarketCategories({
           />
         ))}
         {isLoading ? (
-          <Spinner testID="perps-simple-categories-loading" />
+          <XStack testID="perps-simple-categories-loading" gap="$3">
+            <Skeleton width="$14" height={tabHeight} radius="round" />
+            <Skeleton width="$16" height={tabHeight} radius="round" />
+            <Skeleton width="$12" height={tabHeight} radius="round" />
+          </XStack>
         ) : null}
       </XStack>
     </ScrollView>
   );
-}
+});
