@@ -3118,6 +3118,10 @@ test('enforces strict bot origin, authorized conclusive replies, and explicit ap
     })[1].state;
   for (const verdict of [
     '结论：**排除**',
+    '结论：已排除',
+    '结论：排除；该路径已验证',
+    '起初未排除\n已排除。',
+    'evidence\n排除; 已验证',
     'evidence\n排除',
     '结论是「排除」',
     '**结论**：排除',
@@ -3128,6 +3132,13 @@ test('enforces strict bot origin, authorized conclusive replies, and explicit ap
   for (const verdict of [
     '结论：**未排除**',
     '结论：不能排除',
+    '结论：尚未排除；需复查',
+    '结论：不排除',
+    '结论：排除不了',
+    '结论：已排除；仍待验证',
+    '已排除。\n但仍不能排除另一路径',
+    '排除；已验证\n仍待验证：设备路径',
+    '证据不足\n> 已排除。',
     'Conclusion: this is not a false positive',
     '仍待验证',
     '证实',

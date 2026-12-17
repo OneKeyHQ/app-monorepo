@@ -10,7 +10,8 @@ const {
 } = require('./agent-github-review');
 
 const REPOSITORY_ASSOCIATIONS = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
-const PR_FIELDS = 'number,title,body,baseRefOid,headRefOid,author,labels,files';
+const PR_FIELDS =
+  'number,title,body,baseRefOid,headRefOid,author,labels,changedFiles,files';
 const EXPLICIT_DECISION_RE =
   /^\s*(?:\*\*)?(?:(?:Final decision|Scope decision|Accepted product\/scope boundary|Decision)\b|最终结论|范围结论)\s*(?:\([^)\n]*\)\s*)?(?:\*\*)?[:：](?:\*\*)?\s*\S/i;
 
@@ -125,7 +126,10 @@ function collectClosedThreadContext(repository, prNumber, gh = runGh) {
   if (!threads.ok) {
     throw new Error(threads.error);
   }
-  const diff = collectPullDiff(gh, repository, pr, metadata.files);
+  const diff = collectPullDiff(gh, repository, pr, metadata.files, {
+    requireComplete: true,
+    expectedFileCount: metadata.changedFiles,
+  });
   const nodes = getThreads(threads.data);
   const history = reviewHistory(nodes, repository, metadata.headRefOid, gh);
   const current = view('baseRefOid,headRefOid');

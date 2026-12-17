@@ -63,10 +63,11 @@ const TRUSTED_ARCH_BOT_LOGINS = new Set([
 ]);
 const EXPLICIT_CONCLUSION_LINE_RE =
   /^(?:[-*]\s+)?(?:(?:conclusion|verdict|结论)\s*[:：]|结论是)/i;
+const EXCLUSION_VERDICT_RE = /^[「“]?(?:已)?排除(?=$|[」”\s，。,:：;；.(（])/;
 const CONCLUSIVE_VERIFY_RE =
   /(?:结论\s*[:：]?\s*(?:证实|排除)|\b(?:confirmed|by design|false positive|not reproducible|wontfix)\b|证实|排除)/i;
 const INCONCLUSIVE_VERIFY_RE =
-  /(?:仍待验证|尚未完成|待核查|未证实|无法证实|不能排除|未排除|\b(?:not confirmed|unconfirmed|cannot confirm|not by design|needs verification|pending|inconclusive|unverified)\b)/i;
+  /(?:仍待验证|尚未完成|待核查|未证实|无法证实|不能排除|未排除|不排除|无法排除|排除不了|\b(?:not confirmed|unconfirmed|cannot confirm|not by design|needs verification|pending|inconclusive|unverified)\b)/i;
 const PR_WIDE_RULES = new Set(['SCOPE-05', 'SCOPE-06']);
 const DEFAULT_MODEL = 'gpt-6.2-sol';
 const DEFAULT_FALLBACK_MODEL = '';
@@ -383,16 +384,17 @@ function evaluateVerificationReplyVerdict(text) {
   const explicitLine = lines.findLast(
     (line) =>
       EXPLICIT_CONCLUSION_LINE_RE.test(line) ||
-      /^(?:排除|证实|仍待验证)[。.]?$/.test(line),
+      EXCLUSION_VERDICT_RE.test(line) ||
+      INCONCLUSIVE_VERIFY_RE.test(line) ||
+      /^证实[。.]?$/.test(line),
   );
   const target = (explicitLine || lines.join(' '))
     .replace(EXPLICIT_CONCLUSION_LINE_RE, '')
     .trim();
   if (INCONCLUSIVE_VERIFY_RE.test(target)) return 'inconclusive';
   if (
-    /^(?:[「“]?排除(?=$|[」”\s，。,:：.(（])|(?:this is (?:a )?)?false positive\b|not reproducible\b)/i.test(
-      target,
-    )
+    EXCLUSION_VERDICT_RE.test(target) ||
+    /^(?:(?:this is (?:a )?)?false positive\b|not reproducible\b)/i.test(target)
   ) {
     return 'excluded';
   }

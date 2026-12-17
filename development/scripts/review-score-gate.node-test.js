@@ -176,7 +176,27 @@ test('closed-thread shadow never silently keeps P0 closed on PR-author-only deci
     const live = evaluateReview(draft, context, { mode });
     assert.equal(live.verdict, 'REQUEST_CHANGES');
     assert.equal(live.summaryOnly.length, 2);
-    assert.equal(buildPublishPayload(live).comments.length, 0);
+    const payload = buildPublishPayload(live);
+    assert.equal(payload.comments.length, 0);
+    assert.match(
+      payload.appendixMarkdown,
+      /2 条问题达到行内发布阈值.*不重复发布/,
+    );
+    assert.doesNotMatch(payload.appendixMarkdown, /未发现达到行内发布阈值/);
+    const unanchored = {
+      ...draft.findings[1],
+      existingThreadId: undefined,
+      line: 99,
+    };
+    const mixed = evaluateReview(
+      { ...draft, findings: [draft.findings[0], unanchored] },
+      context,
+      { mode },
+    );
+    assert.equal(mixed.summaryOnly.length, 2);
+    assert.match(renderMarkdownReport(mixed), /1 条问题达到行内发布阈值/);
+    const below = evaluateReview({ ...draft, findings: [] }, context, { mode });
+    assert.match(renderMarkdownReport(below), /未发现达到行内发布阈值/);
   }
 
   const result = evaluateReview(draft, context, {
@@ -394,6 +414,7 @@ test('closed-thread shadow keeps a decided issue closed, routes new evidence to 
     [originalFinding.title, draft.findings[3].title],
   );
   assert.equal(buildPublishPayload(live).comments.length, 2);
+  assert.doesNotMatch(renderMarkdownReport(live), /本次发布 0 条行内评论/);
   const fresh = {
     ...originalFinding,
     existingThreadId: thread.id,
@@ -1761,6 +1782,8 @@ test('collect-context counts distinct bot heads and protects fresh or evidenced 
           {
             filename: 'old.ts',
             status: 'removed',
+            additions: 0,
+            deletions: 1,
             patch: '@@ -7 +0,0 @@\n-old();',
           },
         ],
@@ -1768,9 +1791,12 @@ test('collect-context counts distinct bot heads and protects fresh or evidenced 
           {
             filename: file,
             status: 'added',
+            additions: 1,
+            deletions: 0,
             patch: '@@ -0,0 +1 @@\n+quote();',
           },
-          { filename: 'logo.png', status: 'added' },
+          { filename: 'logo.png', status: 'added', additions: 0, deletions: 0 },
+          { filename: 'new.ts', status: 'renamed', additions: 0, deletions: 0 },
         ],
       ]);
     }
@@ -1783,12 +1809,41 @@ test('collect-context counts distinct bot heads and protects fresh or evidenced 
   );
   assert.deepEqual(
     paged.files.map((f) => f.path),
-    ['old.ts', file, 'logo.png'],
+    ['old.ts', file, 'logo.png', 'new.ts'],
   );
   assert.match(paged.diffText, /--- a\/old.ts\n\+\+\+ \/dev\/null/);
   assert.deepEqual(parseUnifiedDiffHunks(paged.diffText)[file], [
     { start: 1, end: 1 },
   ]);
+  for (const patch of [
+    undefined,
+    '@@ -1 +1,2 @@\n-old\n+first',
+    '@@ -1 +1,2 @@\n+first\n+second',
+  ]) {
+    const entry = {
+      filename: 'big.ts',
+      status: 'modified',
+      additions: 2,
+      deletions: 1,
+      patch,
+    };
+    assert.throws(
+      () =>
+        collectClosedThreadContext('org/repo', metadata.number, (args) =>
+          args[1] === '--paginate' ? JSON.stringify([[entry]]) : fallback(args),
+        ),
+      /incomplete.*big\.ts/i,
+    );
+  }
+  assert.throws(
+    () =>
+      collectClosedThreadContext('org/repo', metadata.number, (args) =>
+        args[1] === 'view'
+          ? JSON.stringify({ ...metadata, changedFiles: 5 })
+          : fallback(args),
+      ),
+    /incomplete.*files/i,
+  );
   assert.throws(
     () =>
       collectClosedThreadContext('org/repo', metadata.number, (args) =>

@@ -18,6 +18,7 @@ const PR_TYPES = [
 const SEVERITIES = new Set(['P0', 'P1', 'P2']);
 
 const GATE_MODES = new Set(['shadow', 'soft', 'strict']);
+const CLOSED_DUPLICATE_REASON = 'closed_thread_without_new_evidence';
 
 const HIGH_RISK_SAFETY_CATEGORIES = new Set([
   'security',
@@ -1376,9 +1377,7 @@ function evaluateReview(draft, prContext = {}, options = {}) {
         ['KEEP_CLOSED', 'SUMMARY_ONLY'].includes(actions[index].action)
       ) {
         item.decision = 'SUMMARY_ONLY';
-        item.scoreBreakdown.penaltyReasons.push(
-          'closed_thread_without_new_evidence',
-        );
+        item.scoreBreakdown.penaltyReasons.push(CLOSED_DUPLICATE_REASON);
       }
     });
   }
@@ -1647,8 +1646,15 @@ function renderMarkdownReport(result) {
             : '未发现达到行内发布阈值的高信噪比问题，`shadow` 模式实际透传 0 条行内评论。',
         );
       } else {
+        const duplicateCount = result.summaryOnly.filter((finding) =>
+          finding.scoreBreakdown.penaltyReasons.includes(
+            CLOSED_DUPLICATE_REASON,
+          ),
+        ).length;
         lines.push(
-          '未发现达到行内发布阈值的高信噪比问题，本次发布 0 条行内评论。',
+          duplicateCount > 0
+            ? `有 ${duplicateCount} 条问题达到行内发布阈值。对应讨论已有明确结论，本轮没有新证据或新回归，因此仅保留在报告中，不重复发布行内评论。`
+            : '未发现达到行内发布阈值的高信噪比问题，本次发布 0 条行内评论。',
         );
       }
       lines.push('');

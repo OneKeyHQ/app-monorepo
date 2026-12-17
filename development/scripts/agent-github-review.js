@@ -387,7 +387,39 @@ function buildDiffFromPullFiles(pullFiles) {
   return chunks.join('\n');
 }
 
-function collectPullDiff(gh, repository, pr, initialFiles) {
+function assertCompletePullFiles(pullFiles, expectedFileCount) {
+  if (
+    Number.isInteger(expectedFileCount) &&
+    pullFiles.length !== expectedFileCount
+  ) {
+    throw new Error(
+      'Incomplete review context: paginated PR files count mismatch.',
+    );
+  }
+  for (const { filename, patch, additions, deletions } of pullFiles) {
+    // GitHub returns bare hunks without file headers. Binary files and pure
+    // renames can legitimately have zero changed lines and no patch.
+    let added = 0;
+    let deleted = 0;
+    for (const line of (patch || '').split('\n')) {
+      if (line.startsWith('+')) added += 1;
+      if (line.startsWith('-')) deleted += 1;
+    }
+    if (added !== additions || deleted !== deletions) {
+      throw new Error(
+        `Incomplete review context: missing or truncated patch for ${filename}`,
+      );
+    }
+  }
+}
+
+function collectPullDiff(
+  gh,
+  repository,
+  pr,
+  initialFiles,
+  { requireComplete = false, expectedFileCount } = {},
+) {
   let diffText = '';
   let files = initialFiles;
   try {
@@ -403,6 +435,7 @@ function collectPullDiff(gh, repository, pr, initialFiles) {
       ]),
     );
     const pullFiles = pages.flat();
+    if (requireComplete) assertCompletePullFiles(pullFiles, expectedFileCount);
     diffText = buildDiffFromPullFiles(pullFiles);
     files = pullFiles.map(({ filename, status, additions, deletions }) => ({
       path: filename,
