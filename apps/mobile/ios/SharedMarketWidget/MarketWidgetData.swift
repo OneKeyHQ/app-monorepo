@@ -697,7 +697,7 @@ struct MarketWidgetStore {
           throw MarketWidgetError.invalidProfile
         }
         let candidates = desktopAssets(for: .watchlist) + desktopAssets(for: .hot)
-          + draftAssets
+          + MarketWidgetAsset.defaults + draftAssets
           + storedLockScreenAssets(filename: "lock-screen-catalog-v1.json").filter { $0.kind == .stock }
           + (previous?.assets ?? []) + (previous?.asset.map { [$0] } ?? [])
         canonicalAssets = try requested.map { requested in
@@ -751,7 +751,8 @@ struct MarketWidgetStore {
       .flatMap { $0.assets ?? $0.asset.map { [$0] } ?? [] }
     let bound = instance.flatMap(instanceSettings(for:))
     let pinned = bound?.assets ?? bound?.asset.map { [$0] } ?? []
-    let candidates = desktopAssets(for: .watchlist) + desktopAssets(for: .hot) + saved + pinned + previous + searchCandidates
+    let candidates = desktopAssets(for: .watchlist) + desktopAssets(for: .hot) + MarketWidgetAsset.defaults
+      + saved + pinned + previous + searchCandidates
       + storedLockScreenAssets(filename: "lock-screen-catalog-v1.json")
     let proposed = try input.assets.map { asset in
       guard let canonical = candidates.first(where: { $0.id == asset.id }) else { throw MarketWidgetError.invalidProfile }
@@ -797,7 +798,7 @@ struct MarketWidgetStore {
       let desktop = settings.flatMap { settings -> [MarketWidgetAsset] in
         if let assets = settings.assets { return assets }
         guard settings.source == .hot else { return [] }
-        return settings.kind == .single ? settings.asset.map { [$0] } ?? [] : Array(hot.prefix(3))
+        return settings.kind == .single ? settings.asset.map { [$0] } ?? [] : MarketWidgetAsset.defaults
       }
       let permitted = Set((configuration.assets + catalog + savedHotSelections()
         + rawProfiles.filter { $0.source == .hot }.compactMap(\.asset) + desktop + selected).map(\.id))
@@ -827,7 +828,9 @@ struct MarketWidgetStore {
       let enrichedSettings = settings.map { saved -> MarketWidgetProfile in
         var settings = saved
         if let asset = settings.asset { settings.asset = enrich(asset) }
-        settings.assets = settings.assets?.map(enrich)
+        // Prefill an unedited list with the coins its widget is showing.
+        let unedited = settings.kind == .list && settings.source == .hot ? MarketWidgetAsset.defaults : nil
+        settings.assets = (settings.assets ?? unedited)?.map(enrich)
         return settings
       }
       state = MarketWidgetEditorState(profiles: profiles, settings: enrichedSettings,
@@ -977,6 +980,8 @@ struct MarketWidgetStore {
                                     availableAssets: (MarketWidgetSource) -> [MarketWidgetAsset]) -> (assets: [MarketWidgetAsset], unavailable: Bool) {
     let source = settings?.source ?? .hot
     if let pinned = settings?.assets { return (pinned, false) }
+    // A list nobody has edited shows the fixed mainstream coins; the hot ranking only feeds the picker.
+    if kind == .list, source == .hot { return (MarketWidgetAsset.defaults, false) }
     let selected = settings?.asset
     let available = availableAssets(source)
     let resolved: [MarketWidgetAsset]
