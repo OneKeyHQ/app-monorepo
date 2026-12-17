@@ -1,4 +1,5 @@
 import { IMPL_CFX, IMPL_EVM } from '@onekeyhq/shared/src/engine/engineConsts';
+import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import type { ISignedMessage } from '@onekeyhq/shared/types/signatureRecord';
 
 import { applyEdits, format, parseTree, visit } from './signedJsonParser';
@@ -202,7 +203,7 @@ export function buildSignTextDetail(item: ISignedMessage): ISignTextDetail {
     if (!scanSignedJson(raw, DETAIL_SCAN_LIMITS)) return fallback;
     // History lacks the signing method. Keep EVM and Conflux requests
     // intact without offering copy actions for individual JSON addresses.
-    const impl = item.network?.impl;
+    const impl = networkUtils.getNetworkImpl({ networkId: item.networkId });
     if (impl === IMPL_EVM || impl === IMPL_CFX) {
       const preview = formatSignedJsonPreview(raw, MAX_SIGNED_JSON_LENGTH);
       return preview ? { kind: 'text', text: preview.body, raw } : fallback;

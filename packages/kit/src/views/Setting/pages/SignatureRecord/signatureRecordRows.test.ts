@@ -505,6 +505,20 @@ describe('buildSignedMessageRows', () => {
     expect(body.body).toHaveLength(4096);
   });
 
+  it('reads the badge network from the record even when the catalog disagrees', () => {
+    const stored = message({
+      networkId: 'evm--12345',
+      network: { ...network, impl: 'sol' },
+      contentType: 'json',
+      message: '{"primaryType":"Permit"}',
+    });
+    expect(getSignedMessagePreview(stored).primaryType).toBe('Permit');
+    expect(
+      getSignedMessagePreview({ ...stored, networkId: 'sol--101', network })
+        .primaryType,
+    ).toBeUndefined();
+  });
+
   it('keeps non-EVM JSON previews free of typed-data badges', () => {
     const previewNetwork = { impl: 'sol' } as ISignedMessage['network'];
     const short = '{"primaryType":"Permit","amount":42}';
@@ -514,6 +528,7 @@ describe('buildSignedMessageRows', () => {
         message({
           contentType: 'json',
           message: short,
+          networkId: 'sol--101',
           network: previewNetwork,
         }),
       ),
@@ -523,6 +538,7 @@ describe('buildSignedMessageRows', () => {
         message({
           contentType: 'json',
           message: long,
+          networkId: 'sol--101',
           network: previewNetwork,
         }),
       ),
@@ -618,6 +634,7 @@ describe('buildSignedMessageRows', () => {
         message({
           contentType: 'json',
           message: source(5000),
+          networkId: 'sol--101',
           network: { ...network, impl: 'sol' },
         }),
       ).primaryType,

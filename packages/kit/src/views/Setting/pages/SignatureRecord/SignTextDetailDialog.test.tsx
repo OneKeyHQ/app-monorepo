@@ -76,7 +76,7 @@ it('renders and copies the original signed text from Raw Data', () => {
   const source = '  {\r\n\t"id":9007199254740993, "limit":1e400\r\n}\n';
   const item = {
     title: 'example.com',
-    networkId: 'evm--1',
+    networkId: 'sol--101',
     address: '0x1234567890abcdef1234567890abcdef12345678',
     createdAt: 1_700_000_000_000,
     contentType: 'json',
@@ -105,7 +105,7 @@ it('shows sibling business fields and exact non-allowance values in the default 
   const tokenId = '1461501637330902918203684832716283019655932542975';
   const item = {
     title: 'example.com',
-    networkId: 'evm--1',
+    networkId: 'sol--101',
     address: '0x1234567890abcdef1234567890abcdef12345678',
     createdAt: 1_700_000_000_000,
     contentType: 'json',
@@ -139,16 +139,22 @@ it('can display and copy oversized JSON without mounting structured rows', () =>
   expect(mockCopyText).toHaveBeenLastCalledWith(source);
 });
 
-it.each(['evm', 'cfx'])(
-  'keeps %s addresses in the original text and only copies the account or whole request',
-  (impl) => {
+it.each([
+  ['evm--1', 'evm'],
+  ['cfx--1029', 'cfx'],
+  ['evm--12345', 'sol'],
+  ['cfx--1029', 'sol'],
+  ['evm--12345', undefined],
+] as const)(
+  'keeps %s addresses (catalog %s) in the original text and only copies the account or whole request',
+  (networkId, impl) => {
     mockShow.mockClear();
     const recipient = '0x1234567890abcdef1234567890abcdef12345678';
     const address = '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
     const source = JSON.stringify({
       primaryType: 'Claim',
       types: {
-        [impl === 'cfx' ? 'CIP23Domain' : 'EIP712Domain']: [
+        [networkId.startsWith('cfx--') ? 'CIP23Domain' : 'EIP712Domain']: [
           { name: 'name', type: 'string' },
         ],
         Claim: [{ name: 'recipient', type: 'address' }],
@@ -158,12 +164,12 @@ it.each(['evm', 'cfx'])(
     });
     showSignTextDetailDialog({
       title: 'example.com',
-      networkId: impl === 'cfx' ? 'cfx--1029' : 'evm--1',
+      networkId,
       address,
       createdAt: 1_700_000_000_000,
       contentType: 'json',
       message: source,
-      network: { impl },
+      network: impl ? { impl } : undefined,
     } as ISignedMessage);
     render(mockShow.mock.calls[0][0].renderContent);
     expect(

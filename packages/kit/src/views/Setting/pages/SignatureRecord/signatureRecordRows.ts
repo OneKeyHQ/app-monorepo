@@ -4,11 +4,11 @@ import {
   truncateNativeListText,
 } from '@onekeyhq/kit/src/utils/nativeListSnapshot';
 import { formatHistoryNumber } from '@onekeyhq/kit/src/utils/nativeListText';
-import { IMPL_EVM } from '@onekeyhq/shared/src/engine/engineConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { formatTime } from '@onekeyhq/shared/src/utils/dateUtils';
+import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { ETransactionType } from '@onekeyhq/shared/types/signatureRecord';
 import type {
   IBaseToken,
@@ -583,7 +583,9 @@ export function getSignedMessagePreview(item: ISignedMessage): {
   const body = truncateNativeListText(source);
   if (item.contentType !== 'json') return { body };
 
-  const showPrimaryType = item.network?.impl === IMPL_EVM;
+  const showPrimaryType = networkUtils.isEvmNetwork({
+    networkId: item.networkId,
+  });
   if (source.length > MAX_NATIVE_LIST_TEXT_LENGTH) {
     const primaryType = showPrimaryType
       ? scanSignedJsonPrimaryType(source)

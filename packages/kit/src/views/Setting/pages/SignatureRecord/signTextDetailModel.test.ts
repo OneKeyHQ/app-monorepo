@@ -182,7 +182,7 @@ it('formats stored EVM JSON as text while retaining exact numeric literals', () 
     buildSignTextDetail(
       message({
         message: source,
-        network: { impl: 'evm' } as ISignedMessage['network'],
+        networkId: 'evm--12345',
         contentType: 'json',
       }),
     ),
@@ -199,6 +199,7 @@ it('formats stored EVM JSON as text while retaining exact numeric literals', () 
     expect(
       buildSignTextDetail(
         message({
+          networkId: 'evm--12345',
           message: invalid,
           contentType: 'json',
         }),
