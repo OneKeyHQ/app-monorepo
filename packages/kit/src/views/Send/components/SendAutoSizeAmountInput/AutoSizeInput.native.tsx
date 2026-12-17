@@ -54,19 +54,26 @@ const mapAutoSizeKeyboardType = (keyboardType?: string): string | undefined => {
   }
 };
 
-// An invisible native field over the read-only amount. The in-app keypad
-// replaces only the system keyboard (the field never raises it), so the
-// amount still takes a paste (long-press, or a second tap) and a hardware
-// keyboard. The field always holds one zero-width character so a hardware
-// Backspace has something to delete.
+// Fields without a selection-aware keypad keep a character for hardware
+// Backspace. Send holds the actual amount so native hit testing works.
 const INPUT_SENTINEL = '\u200B';
 const TYPED_AMOUNT_KEY = /^[\d.,]$/;
 
 function AmountInputBridge({
   fontSize,
+  fontFamily,
+  start,
+  value,
+  selectionColor,
+  editor,
   onExternalInput,
 }: {
   fontSize: number;
+  fontFamily?: string;
+  start?: number;
+  value: string;
+  selectionColor: string;
+  editor?: IAutoSizeInputProps['editor'];
   onExternalInput: (input: IAutoSizeExternalInput) => void;
 }) {
   const inputRef = useRef<TextInputInstance>(null);
@@ -111,19 +118,38 @@ function AmountInputBridge({
   }, []);
   // A Backspace only reaches us when there is a character before the caret
   const keepCaretAfterSentinel = () => {
-    requestAnimationFrame(() => inputRef.current?.setSelection(1, 1));
+    if (!editor)
+      requestAnimationFrame(() => inputRef.current?.setSelection(1, 1));
   };
   return (
     <TextInput
       ref={inputRef}
-      style={[StyleSheet.absoluteFill, { color: 'transparent', fontSize }]}
-      textAlign="center"
-      value={INPUT_SENTINEL}
+      style={[
+        StyleSheet.absoluteFill,
+        { color: 'transparent', fontSize },
+        editor && {
+          fontFamily,
+          padding: 0,
+          paddingLeft: start,
+          includeFontPadding: false,
+        },
+      ]}
+      allowFontScaling={false}
+      textAlign={editor ? 'left' : 'center'}
+      value={editor ? value : INPUT_SENTINEL}
+      selection={editor?.selection}
+      onSelectionChange={
+        editor
+          ? ({ nativeEvent }) =>
+              editor.onSelection({ value, ...nativeEvent.selection })
+          : undefined
+      }
       // Focused from the start, like the field it stands in for: a long-press
       // pastes right away and a hardware keyboard types without a tap first
       autoFocus
       showSoftInputOnFocus={false}
-      selectionColor="transparent"
+      selectionColor={editor ? selectionColor : 'transparent'}
+      underlineColorAndroid="transparent"
       autoCorrect={false}
       spellCheck={false}
       autoComplete="off"
@@ -146,7 +172,25 @@ function AmountInputBridge({
           keyHandledRef.current = false;
           return;
         }
-        const added = text.split(INPUT_SENTINEL).join('');
+        // Native edits include the untouched digits around a paste. Only
+        // the inserted text should go through whole-amount paste validation.
+        let added: string;
+        if (editor) {
+          const { start: from, end: to } = editor.selection;
+          const after = value.slice(to);
+          if (
+            text ===
+            value.slice(0, from === to ? Math.max(0, from - 1) : from) + after
+          ) {
+            sendKey('Backspace');
+            return;
+          }
+          if (!text.startsWith(value.slice(0, from)) || !text.endsWith(after))
+            return;
+          added = text.slice(from, text.length - after.length);
+        } else {
+          added = text.split(INPUT_SENTINEL).join('');
+        }
         if (!text) {
           sendKey('Backspace');
         } else if (added.length === 1 && Platform.OS === 'android') {
@@ -171,6 +215,7 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
       minFontSize,
       availableInlineWidth,
       inputAnimation,
+      editor,
       currencyLabel,
       inlineTokenSymbol,
       inlinePrefixGapPx,
@@ -186,6 +231,7 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
       textColor,
       placeholderColor,
       selectionColor,
+      bridgeSelectionColor,
       backgroundColor,
       onExternalInput,
     }: IAutoSizeInputProps,
@@ -221,7 +267,40 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
       ? Math.max(inlineSuffixGapPx - NATIVE_CONTENT_AUTO_WIDTH_PADDING, 0)
       : 0;
 
-    if (inputAnimation && editable === false) {
+    const [legacyKeypad, setLegacyKeypad] = useState(false);
+    const keypadProps =
+      !legacyKeypad &&
+      inputAnimation &&
+      editable === false &&
+      editor &&
+      onExternalInput
+        ? {
+            keypadState: {
+              value,
+              caret: editor.selection.end,
+              revision: editor.revision,
+              animated: inputAnimation === 'typing',
+            },
+            onKeypadSelection: wrapNitroCallback(
+              (text: string, start: number, end: number) =>
+                editor.onSelection({ value: text, start, end }, true),
+            ),
+            onKeypadInput: wrapNitroCallback((text: string, paste: boolean) => {
+              if (paste) {
+                onExternalInput({ type: 'paste', text });
+                return;
+              }
+              if (text === '') {
+                onExternalInput({ type: 'key', key: 'backspace' });
+                return;
+              }
+              const key = text === ',' ? '.' : text;
+              if (isAmountKeypadKey(key)) onExternalInput({ type: 'key', key });
+            }),
+          }
+        : undefined;
+
+    if (inputAnimation && editable === false && !keypadProps) {
       return (
         <Stack
           width="100%"
@@ -247,11 +326,28 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
               prefixGap={inlinePrefixGapPx}
               suffixGap={inlineSuffixGapPx}
               placeholder={placeholder}
+              renderInput={
+                editor && onExternalInput
+                  ? ({ start, size, family }) => (
+                      <AmountInputBridge
+                        fontSize={size}
+                        fontFamily={family}
+                        start={start}
+                        value={value}
+                        selectionColor={bridgeSelectionColor ?? selectionColor}
+                        editor={editor}
+                        onExternalInput={onExternalInput}
+                      />
+                    )
+                  : undefined
+              }
             />
           </Stack>
-          {onExternalInput ? (
+          {onExternalInput && !editor ? (
             <AmountInputBridge
               fontSize={maxFontSize}
+              value={value}
+              selectionColor={selectionColor}
               onExternalInput={onExternalInput}
             />
           ) : null}
@@ -262,13 +358,15 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
     return (
       <Stack width="100%" alignItems="center" py="$1" overflow="hidden">
         <AutoSizeInputView
+          key={keypadProps ? 'keypad' : 'input'}
+          {...keypadProps}
           contentCentered
           style={{
             width: '100%',
             height: 64,
           }}
-          mostRecentEventCount={mostRecentEventCount}
-          text={value}
+          mostRecentEventCount={keypadProps ? undefined : mostRecentEventCount}
+          text={keypadProps ? undefined : value}
           placeholder={placeholder ?? '0'}
           prefix={currencyLabel ?? ''}
           suffix={inlineTokenSymbol ?? ''}
@@ -289,7 +387,11 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
           placeholderColor={placeholderColor}
           selectionColor={selectionColor}
           prefixMarginRight={currencyLabel ? inlinePrefixGapPx : 0}
-          suffixMarginLeft={suffixMarginLeft}
+          suffixMarginLeft={
+            keypadProps && inlineTokenSymbol
+              ? inlineSuffixGapPx
+              : suffixMarginLeft
+          }
           showBorder={false}
           inputBackgroundColor={backgroundColor}
           contentAutoWidth
@@ -299,22 +401,30 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
           })}
           onFocus={
             wrapNitroCallback(() => {
-              onFocus?.({} as never);
+              if (!keypadProps) onFocus?.({} as never);
             }) as never
           }
           onBlur={
             wrapNitroCallback(() => {
-              onBlur?.({} as never);
+              if (!keypadProps) onBlur?.({} as never);
             }) as never
           }
           hybridRef={wrapNitroCallback((hybridViewRef: IAutoSizeNativeRef) => {
+            // OTA updates can run on a binary without the new Nitro props.
+            if (keypadProps && !('keypadState' in hybridViewRef)) {
+              nativeInputRef.current = null;
+              setLegacyKeypad(true);
+              return;
+            }
             nativeInputRef.current = hybridViewRef;
           })}
         />
         {/* A read-only amount still takes a paste and a hardware keyboard */}
-        {editable === false && onExternalInput ? (
+        {!keypadProps && editable === false && onExternalInput ? (
           <AmountInputBridge
             fontSize={maxFontSize}
+            value={value}
+            selectionColor={selectionColor}
             onExternalInput={onExternalInput}
           />
         ) : null}

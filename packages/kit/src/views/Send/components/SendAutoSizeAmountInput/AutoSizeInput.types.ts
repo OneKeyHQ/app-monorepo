@@ -1,5 +1,6 @@
 import type { IInputProps } from '@onekeyhq/components';
 import type { IAmountKeypadKey } from '@onekeyhq/kit/src/components/AmountKeypad/amountKeypadRules';
+import type { IAmountEditor } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountEditor';
 
 // What reaches a read-only amount from outside the in-app keypad: a typed
 // hardware key, or a paste
@@ -24,6 +25,7 @@ export type IAutoSizeInputProps = {
   // the real width rather than the window-width seed.
   isInlineWidthMeasured?: boolean;
   inlineTextAlignMode?: 'auto' | 'center';
+  editor?: IAmountEditor;
   inputAnimation?: 'typing' | 'instant';
   currencyLabel?: string;
   inlineTokenSymbol?: string;
@@ -32,6 +34,7 @@ export type IAutoSizeInputProps = {
   fontFamily: string;
   // Shared selection color for web/native text cursor and selection.
   selectionColor: string;
+  bridgeSelectionColor?: string;
   onChangeText: (text: string) => void;
   placeholder?: string;
   editable?: boolean;

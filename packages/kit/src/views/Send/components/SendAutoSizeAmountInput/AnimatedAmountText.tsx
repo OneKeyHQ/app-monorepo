@@ -165,6 +165,7 @@ export function AnimatedAmountText({
   suffixGap = 0,
   characterWidths,
   placeholder = '0',
+  renderInput,
 }: {
   value: string;
   animated: boolean;
@@ -181,6 +182,11 @@ export function AnimatedAmountText({
   suffixGap?: number;
   characterWidths?: Record<string, number>;
   placeholder?: string;
+  renderInput?: (layout: {
+    start: number;
+    size: number;
+    family: string;
+  }) => React.ReactNode;
 }) {
   const reducedMotion = useReducedMotion();
   const theme = useTheme();
@@ -242,11 +248,12 @@ export function AnimatedAmountText({
 
   return (
     <View
-      pointerEvents="none"
+      pointerEvents="box-none"
       style={{ width: '100%', height, overflow: 'hidden' }}
     >
       {!characterWidths ? (
         <View
+          pointerEvents="none"
           aria-hidden
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
@@ -283,6 +290,7 @@ export function AnimatedAmountText({
         </View>
       ) : null}
       <View
+        pointerEvents="none"
         style={{
           position: 'absolute',
           left: 0,
@@ -329,6 +337,7 @@ export function AnimatedAmountText({
           </>
         )}
       </View>
+      {renderInput?.({ start, size: fontSize, family: fontFamily })}
     </View>
   );
 }

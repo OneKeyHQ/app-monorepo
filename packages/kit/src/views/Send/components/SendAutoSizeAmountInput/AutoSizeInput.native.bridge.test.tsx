@@ -4,13 +4,37 @@ import type { PropsWithChildren } from 'react';
 
 import { act, render } from '@testing-library/react';
 
-import type { IAutoSizeExternalInput } from './AutoSizeInput.types';
+import type {
+  IAutoSizeExternalInput,
+  IAutoSizeInputProps,
+} from './AutoSizeInput.types';
 
 type IBridgeProps = {
+  value: string;
+  selection: { start: number; end: number };
+  showSoftInputOnFocus: boolean;
+  selectionColor: string;
+  onSelectionChange: (event: {
+    nativeEvent: { selection: { start: number; end: number } };
+  }) => void;
   onKeyPress: (event: { nativeEvent: { key: string } }) => void;
   onChangeText: (text: string) => void;
 };
 
+type INativeProps = {
+  suffixMarginLeft?: number;
+  keypadState?: {
+    value: string;
+    caret: number;
+    revision: number;
+    animated: boolean;
+  };
+  onKeypadSelection: (text: string, start: number, end: number) => void;
+  onKeypadInput: (text: string, paste: boolean) => void;
+  hybridRef: (ref: object) => void;
+};
+
+let mockNativeProps: INativeProps;
 let mockOS = 'ios';
 let mockBridgeProps: IBridgeProps | undefined;
 // The field's focus as Android has it, and the app's window focus listeners
@@ -61,7 +85,10 @@ function emitWindowFocus(type: 'blur' | 'focus') {
   mockAppStateListeners.get(type)?.forEach((listener) => listener());
 }
 jest.mock('@onekeyfe/react-native-auto-size-input', () => ({
-  AutoSizeInputView: () => null,
+  AutoSizeInputView: (props: INativeProps) => {
+    mockNativeProps = props;
+    return null;
+  },
 }));
 jest.mock('react-native-nitro-modules', () => ({
   callback: (fn: unknown) => fn,
@@ -71,7 +98,11 @@ jest.mock('@onekeyhq/components', () => ({
   useThemeName: () => 'light',
 }));
 jest.mock('./AnimatedAmountText', () => ({
-  AnimatedAmountText: () => null,
+  AnimatedAmountText: ({
+    renderInput,
+  }: {
+    renderInput?: (layout: object) => React.ReactNode;
+  }) => renderInput?.({ family: 'System', size: 48, start: 60 }) ?? null,
 }));
 jest.mock('@onekeyhq/shared/src/locale/appLocale', () => ({
   appLocale: { intl: { locale: 'en-US' }, onLocaleChange: jest.fn() },
@@ -86,19 +117,22 @@ const SENTINEL = '​';
 function renderAmount(
   onExternalInput?: (input: IAutoSizeExternalInput) => void,
   inputAnimation?: 'typing' | 'instant',
+  editor?: IAutoSizeInputProps['editor'],
 ) {
   mockBridgeProps = undefined;
   return render(
     <AutoSizeInput
       value="12"
+      editor={editor}
       fontSize={48}
       maxFontSize={48}
       minFontSize={24}
       availableInlineWidth={300}
       inlinePrefixGapPx={0}
-      inlineSuffixGapPx={0}
+      inlineTokenSymbol="ETH"
+      inlineSuffixGapPx={10}
       fontFamily="System"
-      selectionColor="transparent"
+      selectionColor="#009966"
       onChangeText={jest.fn()}
       editable={false}
       inputAnimation={inputAnimation}
@@ -113,6 +147,95 @@ beforeEach(() => {
   mockField.blur.mockClear();
   mockField.focus.mockClear();
   mockAppStateListeners.clear();
+});
+
+describe.each(['ios', 'android'])('%s amount editor', (os) => {
+  function mountEditor(start: number, end = start, native = false) {
+    mockOS = os;
+    const onSelection = jest.fn();
+    const input = jest.fn();
+    renderAmount(input, 'typing', {
+      revision: 2,
+      selection: { start, end },
+      onSelection,
+      reset: jest.fn(),
+      decimalSelected: false,
+      applyKey: jest.fn(),
+    });
+    act(() =>
+      mockNativeProps.hybridRef(
+        native ? { keypadState: mockNativeProps.keypadState } : {},
+      ),
+    );
+    return { input, onSelection };
+  }
+
+  it('uses a single native editor on supported binaries, including single digit paste', () => {
+    const { input, onSelection } = mountEditor(1, 1, true);
+    expect(mockBridgeProps).toBeUndefined();
+    expect(mockNativeProps.suffixMarginLeft).toBe(10);
+    expect(mockNativeProps.keypadState).toEqual({
+      value: '12',
+      caret: 1,
+      revision: 2,
+      animated: true,
+    });
+    act(() => {
+      mockNativeProps.onKeypadSelection('12', 0, 1);
+      mockNativeProps.onKeypadInput('4', true);
+      mockNativeProps.onKeypadInput('8', false);
+      mockNativeProps.onKeypadInput(',', false);
+      mockNativeProps.onKeypadInput('', false);
+      mockNativeProps.onKeypadInput('x', false);
+    });
+    expect(onSelection).toHaveBeenCalledWith(
+      { value: '12', start: 0, end: 1 },
+      true,
+    );
+    expect(input.mock.calls).toEqual([
+      [{ type: 'paste', text: '4' }],
+      [{ type: 'key', key: '8' }],
+      [{ type: 'key', key: '.' }],
+      [{ type: 'key', key: 'backspace' }],
+    ]);
+  });
+
+  it('keeps the real digits and exposes the native selection without the keyboard', () => {
+    const { onSelection } = mountEditor(1);
+    expect(mockBridgeProps).toMatchObject({
+      value: '12',
+      selection: { start: 1, end: 1 },
+      showSoftInputOnFocus: false,
+      selectionColor: '#009966',
+    });
+    const selection = { start: 0, end: 1 };
+    act(() =>
+      mockBridgeProps?.onSelectionChange({ nativeEvent: { selection } }),
+    );
+    expect(onSelection).toHaveBeenCalledWith({ value: '12', ...selection });
+  });
+
+  it('extracts just the pasted digits when replacing a selection', () => {
+    const { input } = mountEditor(0, 1);
+    act(() => mockBridgeProps?.onChangeText('5.672'));
+    expect(input.mock.calls).toEqual([[{ type: 'paste', text: '5.67' }]]);
+  });
+
+  it('reports each physical key once in the middle of the amount', () => {
+    const { input } = mountEditor(1);
+    act(() => {
+      if (os === 'ios')
+        mockBridgeProps?.onKeyPress({ nativeEvent: { key: '5' } });
+      mockBridgeProps?.onChangeText('152');
+      if (os === 'ios')
+        mockBridgeProps?.onKeyPress({ nativeEvent: { key: 'Backspace' } });
+      mockBridgeProps?.onChangeText('2');
+    });
+    expect(input.mock.calls).toEqual([
+      [{ type: 'key', key: '5' }],
+      [{ type: 'key', key: 'backspace' }],
+    ]);
+  });
 });
 
 it('takes one pasted digit as a paste that replaces the amount on iOS', () => {
