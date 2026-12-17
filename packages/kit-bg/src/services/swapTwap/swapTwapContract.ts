@@ -12,6 +12,8 @@ import { wrappedTokens } from '@onekeyhq/shared/types/swap/SwapProvider.constant
 import {
   COMPOSABLE_COW_POLLER_ADDRESS,
   COW_VAULT_RELAYER_ADDRESS,
+  SWAP_TWAP_MAX_PROTECTION_PERCENT,
+  SWAP_TWAP_MIN_PROTECTION_PERCENT,
 } from '@onekeyhq/shared/types/swap/twapTypes';
 import type {
   ISwapCowTwapQuoteCtx,
@@ -447,7 +449,8 @@ function getShedAppDataHash(
 
 // The create check below compares the order with the quote's own minimum per
 // part, so that minimum is checked here against what the user reviewed: at least
-// what the chosen protection leaves, at most the quoted amount.
+// what the chosen protection leaves, at most the quoted amount. A percent the
+// form does not offer would only lower that bound, so it is rejected too.
 export function assertTwapMinPartLimitInRange({
   cowTwap,
   toAmount,
@@ -467,7 +470,11 @@ export function assertTwapMinPartLimitInRange({
       priceProtectionPercent: percent,
       numberOfParts: cowTwap.numberOfParts,
     });
+  const isOfferedPercent =
+    priceProtectionPercent >= SWAP_TWAP_MIN_PROTECTION_PERCENT &&
+    priceProtectionPercent <= SWAP_TWAP_MAX_PROTECTION_PERCENT;
   if (
+    !isOfferedPercent ||
     !minPartLimit.gt(0) ||
     !minPartLimit.gte(limitAt(priceProtectionPercent)) ||
     !minPartLimit.lte(limitAt(0))

@@ -5,8 +5,10 @@ import {
   ESwapTwapOrderStatus,
   ESwapTwapPartStatus,
   SWAP_TWAP_MAX_PARTS,
+  SWAP_TWAP_MAX_PROTECTION_PERCENT,
   SWAP_TWAP_MIN_INTERVAL_SECONDS,
   SWAP_TWAP_MIN_PARTS,
+  SWAP_TWAP_MIN_PROTECTION_PERCENT,
 } from '../../types/swap/twapTypes';
 import { ESwapTxHistoryStatus } from '../../types/swap/types';
 
@@ -95,6 +97,13 @@ export function getSwapTwapDuration(seconds: number): {
       .toFixed(),
     unit,
   };
+}
+
+export function clampSwapTwapProtectionPercent(percent: number) {
+  return Math.max(
+    SWAP_TWAP_MIN_PROTECTION_PERCENT,
+    Math.min(SWAP_TWAP_MAX_PROTECTION_PERCENT, Number(percent.toFixed(2))),
+  );
 }
 
 export enum ESwapTwapFormError {
@@ -431,7 +440,7 @@ export function getSwapTwapTradeAgainPrefill(order: ISwapTwapLocalOrder) {
     : order.fromTokenAmount;
   const knownProtection =
     priceProtectionPercent && priceProtectionPercent > 0
-      ? priceProtectionPercent
+      ? clampSwapTwapProtectionPercent(priceProtectionPercent)
       : undefined;
   return {
     fromToken: order.fromToken,

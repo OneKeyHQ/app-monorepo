@@ -639,6 +639,8 @@ describe('assertTwapMinPartLimitInRange', () => {
     ['more than the quoted amount', '232152928', 5],
     ['not a number', 'NaN', 5],
     ['an unknown protection', '220545281', Number.NaN],
+    ['a protection above 50%', '23215293', 90],
+    ['a protection below 0.1%', '232152927', 0],
   ])('rejects %s', (_, minPartLimit, percent) => {
     expect(check(minPartLimit, percent)).toThrow('minimum out of range');
   });

@@ -550,6 +550,12 @@ describe('swapTwapUtils', () => {
         timeBetweenParts: DAY,
       }),
     ).toMatchObject({ priceProtectionPercent: 10, numberOfParts: 3 });
+    expect(
+      getSwapTwapTradeAgainPrefill({ ...partial, priceProtectionPercent: 90 }),
+    ).toMatchObject({
+      priceProtectionEdited: true,
+      priceProtectionPercent: 50,
+    });
     expect(getSwapTwapTradeAgainPrefill(partial)).toMatchObject({
       fromTokenAmount: '60000',
       numberOfParts: 3,

@@ -42,6 +42,7 @@ import {
 import {
   ESwapTwapFormError,
   SWAP_TWAP_INTERVAL_PRESETS_SECONDS,
+  clampSwapTwapProtectionPercent,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import type { ISwapTwapProtectionTier } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import {
@@ -377,7 +378,7 @@ export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
         setPercentDraft(String(priceProtectionPercent));
         return;
       }
-      const clamped = Math.max(0.1, Math.min(50, Number(parsed.toFixed(2))));
+      const clamped = clampSwapTwapProtectionPercent(parsed);
       setPercentDraft(String(clamped));
       if (clamped !== priceProtectionPercent) {
         onPriceProtectionChange(clamped);
@@ -388,11 +389,9 @@ export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
 
   const handleStep = useCallback(
     (delta: number) => {
-      const next = Math.max(
-        0.1,
-        Math.min(50, Number((priceProtectionPercent + delta).toFixed(2))),
+      onPriceProtectionChange(
+        clampSwapTwapProtectionPercent(priceProtectionPercent + delta),
       );
-      onPriceProtectionChange(next);
     },
     [onPriceProtectionChange, priceProtectionPercent],
   );
