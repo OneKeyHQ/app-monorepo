@@ -115,8 +115,9 @@ jest.mock('../pages/components/SwapProTabListContainer', () => {
 jest.mock('../pages/components/SwapQuoteInput', () => () => null);
 jest.mock('../pages/components/SwapTipsContainer', () => () => null);
 jest.mock('./components/TwapFormControls', () => ({
+  TwapActionSection: () => null,
   TwapPriceProtectionCard: () => null,
-  TwapProviderAndActionSection: () => null,
+  TwapRateProviderRow: () => null,
   TwapScheduleControls: () => null,
 }));
 jest.mock('./components/TwapOrderListPanel', () => ({
