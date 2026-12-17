@@ -324,13 +324,20 @@ function PerpSimpleLayoutContent() {
     const last = lastOwnedPositions.current;
     return !positionOwner &&
       last &&
+      (isAccountSelectionPending || hasAccount) &&
       isPerpsAccountAddressMatched({
         activeAccountAddress: accountScopedAddress,
         dataAccountAddress: last.owner,
       })
       ? last.positions
       : livePositions;
-  }, [accountScopedAddress, livePositions, positionOwner]);
+  }, [
+    accountScopedAddress,
+    hasAccount,
+    isAccountSelectionPending,
+    livePositions,
+    positionOwner,
+  ]);
   const hasPositionSnapshot =
     Boolean(positionOwner) || positions !== livePositions;
   const leverageByCoin = useMemo(
@@ -507,7 +514,7 @@ function PerpSimpleLayoutContent() {
   const positionCount =
     accountScopedAddress && !hasPositionSnapshot ? undefined : positions.length;
   const orderCount = openOrders.length + activeTwapOrders.length;
-  // Before the first position snapshot, SimplePortfolioTabs shows only orders.
+  // Without known positions, SimplePortfolioTabs shows only orders.
   // A saved balance alone doesn't imply any open positions.
   let previewRowCount = 0;
   if (
@@ -515,7 +522,7 @@ function PerpSimpleLayoutContent() {
     (isAccountSelectionPending && savedAccountValue !== undefined)
   ) {
     previewRowCount = Math.min(
-      positionCount ?? (isEmptyAccount ? 0 : orderCount),
+      positionCount || (isEmptyAccount ? 0 : orderCount),
       6,
     );
   }

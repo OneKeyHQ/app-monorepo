@@ -644,7 +644,7 @@ it('sizes the native preview from owned positions or visible orders while positi
     expect(rows()).toHaveLength(6);
     positionOwner = 'account-a';
     view.rerender(<PerpSimpleLayout />);
-    expect(rows()).toHaveLength(0);
+    expect(rows()).toHaveLength(1);
     activeAccount = {
       accountAddress: null,
       accountId: null,
@@ -722,9 +722,29 @@ it("keeps the account's last positions until a fresh snapshot arrives", () => {
     view.rerender(<PerpSimpleLayout />);
     expect(positionsTab()).toBeNull();
     expect(orderRow()).toBeNull();
+
+    // A confirmed unavailable account must not keep its last rows.
+    activeAccount = accountA;
+    selectedWallet = walletA;
+    updatePositions([position]);
+    updatePositions(undefined);
+    expect(view.getByTestId('position')).toBeTruthy();
+    savedDisplayEntry = {
+      account: { accountAddress: 'account-a' },
+      hasOutcomeBalances: false,
+      accountValue: '95',
+    };
+    activeAccount = {
+      accountAddress: null,
+      accountId: null,
+      unavailableForAccountId: walletA.account.id,
+    };
+    view.rerender(<PerpSimpleLayout />);
+    expect(view.queryByTestId('position')).toBeNull();
   } finally {
     activeAccount = accountA;
     selectedWallet = walletA;
+    savedDisplayEntry = undefined;
     activePositions = [position];
     positionOwner = 'account-a';
   }
