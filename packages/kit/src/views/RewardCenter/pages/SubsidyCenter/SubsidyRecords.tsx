@@ -746,10 +746,10 @@ function MobileSubsidyRecords({ identity }: { identity: string | undefined }) {
     if (height <= 0) {
       return;
     }
-    // Each record can start a date group, with gaps only between groups.
+    // Reserve the first date heading. Extra date groups can scroll within the page.
     const next = getSubsidyPageSize(
-      height + dateGroupGap,
-      mobileRowSize.height + pagedDateHeaderHeight + dateGroupGap,
+      height - pagedDateHeaderHeight,
+      mobileRowSize.height,
     );
     setPageSize((prev) => {
       if (prev !== undefined && prev !== next) {
@@ -779,7 +779,7 @@ function MobileSubsidyRecords({ identity }: { identity: string | undefined }) {
   const list = (
     <YStack flex={1} minHeight={0} gap="$3" testID="subsidy-records-panel">
       <YStack flex={1} minHeight={0} onLayout={handleListLayout}>
-        <SubsidyPageContent query={query} pageSize={pageSize} />
+        <SubsidyPageContent key={page} query={query} pageSize={pageSize} />
       </YStack>
       {/* The row is as tall as the notice even without it: the list area
           above must not change height when the notice comes and goes,

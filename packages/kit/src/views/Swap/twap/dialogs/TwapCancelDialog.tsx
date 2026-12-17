@@ -111,12 +111,12 @@ async function waitForCancelSettled(
 function TwapCancelDialogContent({
   order,
   accountId,
-  onCompleted,
+  onClose,
   onOrderUpdated,
 }: {
   order: ISwapTwapLocalOrder;
   accountId: string;
-  onCompleted: () => void;
+  onClose: (result: 'pending' | 'submitted') => void;
   onOrderUpdated?: () => void;
 }) {
   const intl = useIntl();
@@ -402,7 +402,7 @@ function TwapCancelDialogContent({
               !(await waitForCancelSettled(intl, order.networkId, cancelTxId)))
           ) {
             // Keep the pending cancel. Do not revoke or offer to broadcast it twice.
-            if (mountedRef.current) onCompleted();
+            if (mountedRef.current) onClose('pending');
             return;
           }
           if (!mountedRef.current) return;
@@ -443,7 +443,7 @@ function TwapCancelDialogContent({
         }
       }
       onOrderUpdated?.();
-      onCompleted();
+      onClose('submitted');
     } catch (err) {
       const cancelledByUser = isTwapUserCancelledError(err);
       if (mountedRef.current && activeKind) {
@@ -476,7 +476,7 @@ function TwapCancelDialogContent({
     allowancePreview,
     executing,
     intl,
-    onCompleted,
+    onClose,
     onOrderUpdated,
     order,
     preBuiltRemoveTx,
@@ -671,12 +671,14 @@ export function showTwapCancelDialog({
   accountId,
   order,
   onOrderUpdated,
+  onSubmitted,
 }: {
   title: string;
   storeName: EJotaiContextStoreNames;
   accountId: string;
   order: ISwapTwapLocalOrder;
   onOrderUpdated?: () => void;
+  onSubmitted: () => void;
 }) {
   const dialog = Dialog.show({
     title,
@@ -684,6 +686,11 @@ export function showTwapCancelDialog({
     showFooter: false,
     showCancelButton: false,
     showConfirmButton: false,
+    onClose: (extra) => {
+      if (extra?.flag === 'submitted') {
+        onSubmitted();
+      }
+    },
     renderContent: (
       <AccountSelectorProviderMirror
         config={{
@@ -697,8 +704,8 @@ export function showTwapCancelDialog({
             order={order}
             accountId={accountId}
             onOrderUpdated={onOrderUpdated}
-            onCompleted={() => {
-              void dialog.close();
+            onClose={(result) => {
+              void dialog.close({ flag: result });
             }}
           />
         </SwapProviderMirror>

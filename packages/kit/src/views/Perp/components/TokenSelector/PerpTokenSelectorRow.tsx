@@ -18,7 +18,6 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
-import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { TradingModeBadge } from '@onekeyhq/kit/src/components/TradingModeBadge';
 import {
@@ -27,13 +26,7 @@ import {
   SubtitleText,
   getSubtitleTextSize,
 } from '@onekeyhq/kit/src/views/Market/components/PerpsBadges';
-import {
-  usePerpTokenFavoritesPersistAtom,
-  usePerpsFavoritesOrderPersistAtom,
-  useSpotExternalMarketCapsAtom,
-  useSpotTokenFavoritesPersistAtom,
-} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
-import { shouldProxyAtomUpdateFromUiToBg } from '@onekeyhq/kit-bg/src/states/jotai/utils/wrapAtomPro';
+import { useSpotExternalMarketCapsAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { markPerpsColdStartPerfOnce } from '@onekeyhq/shared/src/performance/perpsColdStartPerf';
 import {
@@ -41,10 +34,6 @@ import {
   formatDisplayNumber,
   formatLocalizedNumberString,
 } from '@onekeyhq/shared/src/utils/numberUtils';
-import {
-  reconcileTokenSelectorFavoritesOrder,
-  updateTokenSelectorFavoriteCoins,
-} from '@onekeyhq/shared/src/utils/perpsTokenSelectorFavorites';
 import {
   formatSpotPairDisplayName,
   formatSpotPriceToValid,
@@ -61,6 +50,8 @@ import type { ISpotUniverse } from '@onekeyhq/shared/types/hyperliquid';
 import { usePerpsAssetCtx } from '../../hooks/usePerpsAssetCtx';
 import { useSpotAssetCtxByPair } from '../../hooks/useSpotAssetCtxByPair';
 import { PerpTestIDs } from '../../testIDs';
+
+import { useTokenSelectorFavoriteToggle } from './useTokenSelectorFavoriteToggle';
 
 type IDesktopRowLayout = 'perp' | 'spot' | 'mixed' | 'sidebar';
 
@@ -183,73 +174,15 @@ export const FavoriteButton = memo(
     isSpot?: boolean;
     isSidebar?: boolean;
   }) => {
-    const [perpFavs, setPerpFavs] = usePerpTokenFavoritesPersistAtom();
-    const [spotFavs, setSpotFavs] = useSpotTokenFavoritesPersistAtom();
-    const [, setFavoritesOrder] = usePerpsFavoritesOrderPersistAtom();
+    const { perpFavorites, spotFavorites, toggleFavorite } =
+      useTokenSelectorFavoriteToggle();
     const isFavorite = isSpot
-      ? spotFavs.favorites.includes(coin)
-      : perpFavs.favorites.includes(coin);
-
-    const handleToggle = useCallback(() => {
-      const mode = isSpot ? 'spot' : 'perp';
-      // Let the owner serialize taps while its updated favorites are in transit.
-      if (shouldProxyAtomUpdateFromUiToBg()) {
-        void backgroundApiProxy.serviceHyperliquid.updateTokenSelectorFavorite({
-          mode,
-          coin,
-          action: 'toggle',
-        });
-        return;
-      }
-      const action = isFavorite ? 'remove' : 'add';
-      const updateFavorites = (favorites: string[]) =>
-        updateTokenSelectorFavoriteCoins({
-          favorites,
-          coin,
-          action,
-        }).favorites;
-
-      if (isSpot) {
-        setSpotFavs((prev) => ({
-          ...prev,
-          favorites: updateFavorites(prev.favorites),
-        }));
-      } else {
-        setPerpFavs((prev) => ({
-          ...prev,
-          favorites: updateFavorites(prev.favorites),
-        }));
-      }
-
-      const nextPerpFavorites = isSpot
-        ? perpFavs.favorites
-        : updateFavorites(perpFavs.favorites);
-      const nextSpotFavorites = isSpot
-        ? updateFavorites(spotFavs.favorites)
-        : spotFavs.favorites;
-      setFavoritesOrder((prev) => ({
-        sequence: reconcileTokenSelectorFavoritesOrder({
-          sequence: prev.sequence,
-          perpFavorites: nextPerpFavorites,
-          spotFavorites: nextSpotFavorites,
-        }),
-      }));
-
-      void backgroundApiProxy.serviceHyperliquid.updateTokenSelectorFavorite({
-        mode,
-        coin,
-        action,
-      });
-    }, [
-      coin,
-      isFavorite,
-      isSpot,
-      perpFavs.favorites,
-      setFavoritesOrder,
-      setPerpFavs,
-      setSpotFavs,
-      spotFavs.favorites,
-    ]);
+      ? spotFavorites.includes(coin)
+      : perpFavorites.includes(coin);
+    const handleToggle = useCallback(
+      () => toggleFavorite({ coin, isSpot }),
+      [coin, isSpot, toggleFavorite],
+    );
 
     return (
       <IconButton

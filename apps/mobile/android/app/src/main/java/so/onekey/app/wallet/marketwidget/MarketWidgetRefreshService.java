@@ -112,20 +112,6 @@ public final class MarketWidgetRefreshService extends JobService {
                     return;
                 }
                 String locale = MarketWidgetStore.configuration(this).locale;
-                boolean needsHotRanking = false;
-                for (int widgetId : MarketWidgetProvider.allIds(this)) {
-                    if (MarketWidgetStore.needsHotRanking(this, widgetId, MarketWidgetProvider.isSingle(this, widgetId))) {
-                        needsHotRanking = true;
-                    }
-                }
-                if (needsHotRanking && System.currentTimeMillis() - MarketWidgetStore.hotUpdatedAt(this) > 5 * 60_000) {
-                    try {
-                        MarketWidgetStore.saveHot(this, MarketWidgetClient.fetchHot(locale), System.currentTimeMillis());
-                    } catch (Exception error) {
-                        MarketWidgetLog.failure("refresh.ranking_fallback", error);
-                        // Keep the last real ranking while offline.
-                    }
-                }
                 Map<String, AssetRequest> assets = new LinkedHashMap<>();
                 for (int widgetId : MarketWidgetProvider.allIds(this)) {
                     boolean single = MarketWidgetProvider.isSingle(this, widgetId);

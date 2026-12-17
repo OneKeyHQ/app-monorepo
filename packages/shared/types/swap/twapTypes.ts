@@ -16,12 +16,13 @@ export const SWAP_TWAP_MAX_PARTS = 100;
 export const SWAP_TWAP_MIN_INTERVAL_SECONDS = 60;
 export const SWAP_TWAP_MAX_INTERVAL_SECONDS = 365 * 24 * 60 * 60;
 
+// The orders endpoint maps parent orders to EExchangeState. Parts use SDK statuses.
 export enum ESwapTwapOrderStatus {
-  OPEN = 'open',
-  FILLED = 'filled',
-  PARTIALLY_FILLED = 'partially_filled',
+  OPEN = 'pending',
+  FILLED = 'success',
+  PARTIALLY_FILLED = 'partiallyFilled',
   EXPIRED = 'expired',
-  CANCELLED = 'cancelled',
+  CANCELLED = 'canceled',
 }
 
 export enum ESwapTwapPartStatus {
