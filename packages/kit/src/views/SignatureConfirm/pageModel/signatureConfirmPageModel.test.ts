@@ -1804,7 +1804,8 @@ describe('buildSignatureConfirmPageModel', () => {
     ).toEqual(paid);
     expect(page([sent], server).rows).toEqual(paid);
     // The address paid may run code on receipt and pay on: another address the reply names, and what it warns of
-    // it, stays on the page after the address the transaction pays.
+    // it, stays on the page after the address the transaction pays. It is an address only, not a second To: who is
+    // paid is the transaction's to say, whatever role or label the reply gives the row.
     expect(
       page(
         [
@@ -1818,11 +1819,25 @@ describe('buildSignatureConfirmPageModel', () => {
         ],
         server,
       ).rows,
-    ).toEqual([...paid, 'recipient 0x3C44… [Scam!]']);
+    ).toEqual([...paid, 'other 0x3C44… [Scam!]']);
+    expect(
+      page(
+        [
+          named(OWN),
+          sent,
+          to(OTHER),
+          addressComponent(CONTRACT, {
+            label: 'To',
+            role: 'recipient' as EParseTxComponentRole,
+          }),
+        ],
+        server,
+      ).rows,
+    ).toEqual([...paid, 'other 0x3C44…']);
     // The same where the reply leaves out the address paid, or gives the signer's own a second time.
     expect(
       page([named(OWN), sent, to(CONTRACT), to(OWN)], server).rows,
-    ).toEqual([...paid, 'recipient 0x3C44…']);
+    ).toEqual([...paid, 'other 0x3C44…']);
     // What the reply knows of the address paid stays with it, under whichever row it came.
     const tagged = [
       'network',

@@ -110,7 +110,9 @@ export type ISignatureConfirmPageAddressRole =
   | 'spender'
   | 'revokeFrom'
   | 'contract'
-  | 'counterparty';
+  | 'counterparty'
+  // An address a reply names beside a plain transfer: what part it has is not the reply's to say.
+  | 'other';
 
 export type ISignatureConfirmPageTimeRole =
   | 'signatureDeadline'
@@ -716,7 +718,7 @@ export function buildSignatureConfirmPageModel(
   // that named the address paid as the account, and the signer as who is paid, would show the signer's own address as
   // To. That address's row is built from the transaction, with what the reply knows of it (its tags), and the signer's
   // own address is the From row alone. Any other address the reply names stays, with its warnings: code at the address
-  // paid may pay on.
+  // paid may pay on. It stays as an address only, under no role or label of the reply's, so the page has one To.
   const paidByTx =
     isTransaction && input.isPlainTransfer && !input.isLocalParsed
       ? input.toAddress
@@ -922,9 +924,18 @@ export function buildSignatureConfirmPageModel(
             }
             break;
           }
-          if (isSameAddress(component.address, input.accountAddress)) {
-            break;
+          if (!isSameAddress(component.address, input.accountAddress)) {
+            counterparts.push({
+              kind: 'address',
+              role: 'other',
+              label: '',
+              address: component.address,
+              networkId: component.networkId,
+              tags: toTags(component),
+              isNavigable: component.isNavigable,
+            });
           }
+          break;
         }
         const placed = placeAddress(component, input, isAccount);
         if (
