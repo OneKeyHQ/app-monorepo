@@ -33,7 +33,7 @@ import type { IModalReferFriendsParamList } from '@onekeyhq/shared/src/routes';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 
-import { PrizeSummary } from '../../prize/components/PrizeCard';
+import { PrizeSummary, ShippingLabel } from '../../prize/components/PrizeCard';
 import {
   PrizeFormField,
   emptyPrizeAnswer,
@@ -134,32 +134,6 @@ function ConfirmRows({ rows }: { rows: IConfirmRow[] }) {
           </SizableText>
         </XStack>
       ))}
-    </YStack>
-  );
-}
-
-/**
- * Recipient, phone and address read as one shipping label, the way a parcel
- * shows them; the rest stay label/value rows.
- */
-function ShippingLabel({
-  name,
-  phone,
-  address,
-}: {
-  name?: string;
-  phone?: string;
-  address?: string;
-}) {
-  return (
-    <YStack gap="$1">
-      {name || phone ? (
-        <XStack gap="$3" flexWrap="wrap" ai="baseline">
-          {name ? <SizableText size="$bodyLgMedium">{name}</SizableText> : null}
-          {phone ? <SizableText size="$bodyMd">{phone}</SizableText> : null}
-        </XStack>
-      ) : null}
-      {address ? <SizableText size="$bodyMd">{address}</SizableText> : null}
     </YStack>
   );
 }

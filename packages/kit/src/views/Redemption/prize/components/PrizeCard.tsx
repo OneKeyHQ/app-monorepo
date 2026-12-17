@@ -77,3 +77,29 @@ export function PrizeSummary({
     </XStack>
   );
 }
+
+/**
+ * Recipient, phone and address read as one shipping label, the way a parcel
+ * shows them; the rest stay label/value rows.
+ */
+export function ShippingLabel({
+  name,
+  phone,
+  address,
+}: {
+  name?: string;
+  phone?: string;
+  address?: string;
+}) {
+  return (
+    <YStack gap="$1">
+      {name || phone ? (
+        <XStack gap="$3" flexWrap="wrap" ai="baseline">
+          {name ? <SizableText size="$bodyLgMedium">{name}</SizableText> : null}
+          {phone ? <SizableText size="$bodyMd">{phone}</SizableText> : null}
+        </XStack>
+      ) : null}
+      {address ? <SizableText size="$bodyMd">{address}</SizableText> : null}
+    </YStack>
+  );
+}
