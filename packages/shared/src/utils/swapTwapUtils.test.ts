@@ -280,6 +280,14 @@ describe('swapTwapUtils', () => {
         toTokenInfo: token,
       }),
     ).toBeUndefined();
+    [6.5, -1, Number.NaN, 1e20, '6'].forEach((decimals) => {
+      expect(
+        parseSwapTwapQuote({
+          fromTokenInfo: token,
+          toTokenInfo: { ...token, contractAddress: '0xb', decimals },
+        }),
+      ).toBeUndefined();
+    });
   });
 
   // `/swap/v1/quote` answers for 1 WETH -> USDC, recorded 2026-12-17.

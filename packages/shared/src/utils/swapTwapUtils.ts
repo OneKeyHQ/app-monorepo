@@ -537,11 +537,15 @@ function parseToken(value: unknown): ISwapToken | undefined {
   const networkId = readString(value.networkId);
   const contractAddress = readString(value.contractAddress);
   const symbol = readString(value.symbol);
+  const { decimals } = value;
   if (
     !networkId ||
     contractAddress === undefined ||
     !symbol ||
-    typeof value.decimals !== 'number'
+    typeof decimals !== 'number' ||
+    // Amounts are shifted by it, which throws unless it is an integer.
+    !Number.isSafeInteger(decimals) ||
+    decimals < 0
   ) {
     return undefined;
   }
