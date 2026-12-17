@@ -1,4 +1,5 @@
 import BigNumber from 'bignumber.js';
+import { differenceInCalendarDays } from 'date-fns';
 
 import type { IBadgeType } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -319,15 +320,21 @@ export function formatTwapEndedDate(unixSeconds: number): string {
 }
 
 // Only the largest unit: the clock time shown next to it carries the rest, and
-// two units overflow the cell on phones in most languages.
-function formatTwapCountdownDuration(intl: IntlShape, seconds: number): string {
+// two units overflow the cell on phones in most languages. That time has no
+// date, so days are calendar days.
+function formatTwapCountdownDuration(
+  intl: IntlShape,
+  seconds: number,
+  nowMs: number,
+): string {
   const minutes = Math.max(1, Math.ceil(seconds / 60));
-  const hours = Math.round(minutes / 60);
+  const hours = Math.round(seconds / 3600);
+  const days = differenceInCalendarDays(nowMs + seconds * 1000, nowMs);
   let unit: ISwapTwapDurationUnit = 'minute';
   let count = minutes;
-  if (hours >= 24) {
+  if (hours >= 24 && days > 0) {
     unit = 'day';
-    count = Math.round(hours / 24);
+    count = days;
   } else if (minutes >= 60) {
     unit = 'hour';
     count = hours;
@@ -354,7 +361,7 @@ export function formatTwapNextPartCountdown({
   const secondsLeft = Math.max(0, Math.floor(validFromSeconds - nowMs / 1000));
   const countdown = intl.formatMessage(
     { id: ETranslations.swap_twap_next_part_in__desc },
-    { duration: formatTwapCountdownDuration(intl, secondsLeft) },
+    { duration: formatTwapCountdownDuration(intl, secondsLeft, nowMs) },
   );
   return `${formatTwapTimeHHmm(validFromSeconds)} · ${countdown}`;
 }

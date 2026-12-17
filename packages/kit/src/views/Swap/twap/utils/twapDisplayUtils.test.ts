@@ -290,20 +290,37 @@ describe('twapDisplayUtils', () => {
       }).split(' · ')[1];
     const minute = 60;
     const hour = 60 * minute;
-    const day = 24 * hour;
 
     expect(countdown(en, 30)).toBe('in <1m');
     expect(countdown(en, 38 * minute)).toBe('in 38m');
     expect(countdown(en, 59 * minute + 30)).toBe('in 1h');
+    expect(countdown(en, 89 * minute + 1)).toBe('in 1h');
     expect(countdown(en, 2 * hour + 5 * minute)).toBe('in 2h');
-    expect(countdown(en, 23 * hour + 40 * minute)).toBe('in 1d');
-    expect(countdown(en, 8 * day + 3 * hour)).toBe('in 8d');
 
     expect(countdown(zh, 30)).toBe('<1 分钟后');
     expect(countdown(zh, 3 * minute)).toBe('3 分钟后');
     expect(countdown(zh, 2 * hour + 5 * minute)).toBe('2 小时后');
 
     expect(countdown(fr, 3 * minute)).toBe('dans 3 min');
+  });
+
+  // The clock time is shown without a date, so the days have to lead to it.
+  it.each([
+    ['tomorrow at the same time', [21, 9, 0], [22, 9, 0], '09:00 · in 1d'],
+    ['late tomorrow', [21, 0, 0], [22, 23, 0], '23:00 · in 1d'],
+    ['early in two days', [21, 23, 0], [23, 5, 0], '05:00 · in 2d'],
+    ['in a week', [21, 9, 0], [28, 9, 0], '09:00 · in 7d'],
+    ['late today', [21, 0, 10], [21, 23, 50], '23:50 · in 24h'],
+  ])('counts calendar days: %s', (_, from, to, expected) => {
+    const at = ([date, hours, minutes]: number[]) =>
+      new Date(2026, 11, date, hours, minutes).getTime();
+    expect(
+      formatTwapNextPartCountdown({
+        intl: createIntl({ locale: 'en', messages: enMessages }),
+        validFromSeconds: at(to) / 1000,
+        nowMs: at(from),
+      }),
+    ).toBe(expected);
   });
 
   it('shows a placeholder when the next part has no time', () => {
