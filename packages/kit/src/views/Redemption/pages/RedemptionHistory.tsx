@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -194,7 +194,13 @@ function RedemptionHistoryContent() {
       return result.success ? result.data : [];
     },
     [],
-    { watchLoading: true, initResult: [] as IPrizeClaimRecord[] },
+    {
+      watchLoading: true,
+      initResult: [] as IPrizeClaimRecord[],
+      // Shipping and review happen later; coming back from a detail page
+      // shows the current status.
+      revalidateOnFocus: true,
+    },
   );
 
   const unifiedRecords = useMemo<IUnifiedRecord[]>(() => {
@@ -255,9 +261,14 @@ function RedemptionHistoryContent() {
 
   const isLoading =
     isBtcLoading || isPrizeLoading || (isLoggedIn && isLegacyLoading);
+  // Only the first load shows the spinner; refreshes keep the list on screen.
+  const [hasLoaded, setHasLoaded] = useState(false);
+  useEffect(() => {
+    if (!isLoading) setHasLoaded(true);
+  }, [isLoading]);
 
   const renderContent = () => {
-    if (isLoading) {
+    if (isLoading && !hasLoaded) {
       return (
         <YStack flex={1} justifyContent="center" alignItems="center" py="$20">
           <Spinner size="large" />

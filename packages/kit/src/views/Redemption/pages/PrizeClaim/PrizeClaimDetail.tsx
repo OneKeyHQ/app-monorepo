@@ -115,6 +115,10 @@ function PrizeClaimDetailPage() {
   const { record } = route.params;
   const status = getPrizeStatusConfig(record, copy);
   const isRejected = record.status === EPrizeClaimStatus.Rejected;
+  // A consent checkbox comes back as "true"; it is not something to review.
+  const answers = record.maskedAnswers.filter(
+    (answer) => answer.value && answer.value !== 'true',
+  );
 
   return (
     <Page scrollEnabled>
@@ -150,20 +154,18 @@ function PrizeClaimDetailPage() {
               value={formatPrizeCode(record.code)}
             />
             <DescriptionItem
-              label={intl.formatMessage({
-                id: ETranslations.redemption_btc_label_submitted,
-              })}
+              label={copy('submittedAt')}
               value={formatDate(record.submittedAt, { hideSeconds: true })}
             />
           </YStack>
 
-          {record.maskedAnswers.length ? (
+          {answers.length ? (
             <YStack gap="$2">
               <SizableText size="$headingSm" color="$textSubdued">
                 {copy('yourDetails')}
               </SizableText>
               <YStack bg="$bgSubdued" borderRadius="$3" p="$4" gap="$3">
-                {record.maskedAnswers.map((answer) => (
+                {answers.map((answer) => (
                   <DescriptionItem
                     key={answer.key}
                     label={answer.label}

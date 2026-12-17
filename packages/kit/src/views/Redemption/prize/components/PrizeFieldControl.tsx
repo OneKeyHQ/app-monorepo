@@ -357,6 +357,7 @@ function renderFieldInput(
         <Checkbox
           testID={testID}
           label={field.label}
+          labelProps={{ variant: '$bodyMd' }}
           labelContainerProps={{ flex: 1 }}
         />
       );

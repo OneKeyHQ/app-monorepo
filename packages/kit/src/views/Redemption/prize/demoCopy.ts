@@ -36,6 +36,7 @@ const COPY = {
   submitFailed: ['提交失败，请重试', 'Couldn’t submit. Try again.'],
   detailTitle: ['领取详情', 'Claim details'],
   yourDetails: ['填写的信息', 'Your details'],
+  submittedAt: ['提交时间', 'Submitted on'],
   carrier: ['快递公司', 'Carrier'],
   trackingNo: ['快递单号', 'Tracking number'],
   statusSubmitted: ['已提交', 'Submitted'],

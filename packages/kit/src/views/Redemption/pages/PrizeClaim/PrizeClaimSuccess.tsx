@@ -43,10 +43,8 @@ function PrizeClaimSuccessPage() {
 
   return (
     <Page scrollEnabled>
-      <Page.Header
-        title={intl.formatMessage({ id: ETranslations.global_success })}
-        headerLeft={() => null}
-      />
+      {/* The page itself says it was submitted; no header title. */}
+      <Page.Header headerLeft={() => null} />
       <Page.Body px="$5" py="$8" $gtMd={{ py: '$5' }}>
         <YStack alignItems="center" gap="$6" pt="$6" $gtMd={{ pt: '$2' }}>
           <Stack
