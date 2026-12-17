@@ -4,6 +4,11 @@ import { execFileSync } from 'node:child_process';
 import path, { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import {
+  NATIVE_ASSET_REGISTRY,
+  WEB_ASSET_REGISTRY,
+} from '../../../development/module-resolver/web-asset-registry.js';
+
 import type { StorybookConfig } from '@storybook/react-native-web-vite';
 import type { PluginBuild } from 'esbuild';
 
@@ -91,8 +96,8 @@ const ONEKEY_ALIASES: { find: RegExp; replacement: string }[] = [
   },
   { find: /^react-native$/, replacement: 'react-native-web' },
   {
-    find: /^@react-native\/assets-registry\/registry$/,
-    replacement: 'react-native-web/dist/modules/AssetRegistry',
+    find: new RegExp(`^${NATIVE_ASSET_REGISTRY}$`),
+    replacement: WEB_ASSET_REGISTRY,
   },
   // react-native/Libraries/* -> react-native-web internals ($ exact match)
   ...RNW_LIBRARIES_REMAPS.map(([id, rnwPath]) => ({
@@ -322,7 +327,7 @@ const config: StorybookConfig = {
                 build.onLoad(
                   {
                     filter:
-                      /\/(expo-modules-core\/build\/ts-declarations\/global|react-native-svg\/lib\/module\/fabric\/NativeSvgSoundModule)\.js$/,
+                      /[\\/](expo-modules-core[\\/]build[\\/]ts-declarations[\\/]global|react-native-svg[\\/]lib[\\/]module[\\/]fabric[\\/]NativeSvgSoundModule)\.js$/,
                   },
                   () => ({ contents: 'export default {};' }),
                 );
