@@ -337,6 +337,7 @@ function SignTextDetailContent({ item }: { item: ISignedMessage }) {
         <XStack alignItems="center" justifyContent="space-between" gap="$3">
           {detail.raw !== undefined ? (
             <SegmentControl
+              exposePressedState
               fullWidth={hasSeparatePayload}
               flex={hasSeparatePayload ? 1 : undefined}
               value={view}

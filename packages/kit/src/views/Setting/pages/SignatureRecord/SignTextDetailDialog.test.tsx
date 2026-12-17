@@ -36,15 +36,24 @@ jest.mock('@onekeyhq/components', () => {
     ),
     ScrollView: Container,
     SegmentControl: ({
+      exposePressedState,
+      value: selected,
       onChange,
       options,
     }: {
       onChange: (value: string) => void;
+      exposePressedState?: boolean;
+      value: string;
       options: { value: string; label: string }[];
     }) => (
       <>
         {options.map(({ value, label }) => (
-          <button key={value} type="button" onClick={() => onChange(value)}>
+          <button
+            key={value}
+            type="button"
+            aria-pressed={exposePressedState ? value === selected : undefined}
+            onClick={() => onChange(value)}
+          >
             {value === 'raw' ? 'Raw Data' : label}
           </button>
         ))}
@@ -82,7 +91,12 @@ it('renders and copies the original signed text from Raw Data', () => {
   expect(
     screen.queryByRole('button', { name: 'settings.sign_text' }),
   ).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'Raw Data' }));
+  const rawButton = screen.getByRole('button', {
+    name: 'Raw Data',
+    pressed: false,
+  });
+  fireEvent.click(rawButton);
+  expect(rawButton.getAttribute('aria-pressed')).toBe('true');
   expect(screen.getByText(source, { normalizer: (text) => text })).toBeTruthy();
   fireEvent.click(screen.getByTestId('signature-signed-text-detail-copy'));
   expect(mockCopyText).toHaveBeenCalledWith(source);

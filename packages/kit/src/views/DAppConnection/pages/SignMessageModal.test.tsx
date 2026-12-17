@@ -73,15 +73,24 @@ jest.mock('@onekeyhq/components', () => {
     Page: { Header: () => null, Body: Fragment, Footer: Fragment },
     Badge: () => null,
     SegmentControl: ({
+      exposePressedState,
+      value: selected,
       options,
       onChange,
     }: {
+      exposePressedState?: boolean;
+      value: string;
       options: { value: string; label: string }[];
       onChange: (value: string) => void;
     }) => (
       <>
         {options.map(({ value, label }) => (
-          <button type="button" key={value} onClick={() => onChange(value)}>
+          <button
+            type="button"
+            key={value}
+            aria-pressed={exposePressedState ? value === selected : undefined}
+            onClick={() => onChange(value)}
+          >
             {label}
           </button>
         ))}
@@ -326,7 +335,12 @@ it('shows the external RPC amount unchanged in the summary and expanded message'
       .getAllByRole<HTMLTextAreaElement>('textbox')
       .map((field) => field.value),
   ).toEqual([forwarded, forwarded]);
-  fireEvent.click(screen.getByRole('button', { name: 'raw_data__title' }));
+  const rawButton = screen.getByRole('button', {
+    name: 'raw_data__title',
+    pressed: false,
+  });
+  fireEvent.click(rawButton);
+  expect(rawButton.getAttribute('aria-pressed')).toBe('true');
   expect(screen.getAllByRole<HTMLTextAreaElement>('textbox')[1].value).toBe(
     unsignedMessage.message,
   );

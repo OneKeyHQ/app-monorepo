@@ -23,6 +23,7 @@ export function useMessageReviewSelection(
     () =>
       review.original !== undefined && open ? (
         <SegmentControl
+          exposePressedState
           fullWidth
           value={raw ? 'raw' : 'signed'}
           options={[
