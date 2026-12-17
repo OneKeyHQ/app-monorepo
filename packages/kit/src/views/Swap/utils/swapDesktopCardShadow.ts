@@ -15,3 +15,10 @@ export const SWAP_DESKTOP_CARD_SHADOW_NATIVE_STYLE = {
   shadowOpacity: 1,
   shadowRadius: 24,
 } as const;
+
+// A panel beside the desktop form that may be taller than the form card: it
+// takes every row of the columns' grid, and only the room it needs.
+export const SWAP_PANEL_ALL_ROWS_WEB_STYLE = {
+  gridRow: '1 / -1',
+  alignSelf: 'start',
+} as const;
