@@ -102,6 +102,7 @@ import useConfigurableChainSelector from '../../../ChainSelector/hooks/useChainS
 import { SwapFavoriteSuggestions } from '../../components/SwapFavoriteSuggestions';
 import NetworkToggleGroup from '../../components/SwapNetworkToggleGroup';
 import SwapPopularTokenGroup from '../../components/SwapPopularTokenGroup';
+import { SwapTokenContractLookupSuggestions } from '../../components/SwapTokenContractLookupSuggestions';
 import {
   SwapTokenSelectorDesktop,
   buildSwapTokenSelectorAssetNetworks,
@@ -792,17 +793,19 @@ const SwapTokenSelectPage = ({
         : undefined,
     [isSwapStockSelectTarget],
   );
-  const { fetchLoading, currentTokens, searchNetworkId } = useSwapTokenList(
-    type,
-    currentSelectNetwork?.networkId,
-    requestedSearchKeyword,
-    swapTypeSwitch,
-    requestLpToken,
-    searchAnalyticsOverride,
-    swapNetworksIncludeAllNetwork,
-    searchRound,
-    isSearchKeywordSettling,
-  );
+  const { fetchLoading, currentTokens, searchNetworkId, contractLookup } =
+    useSwapTokenList(
+      type,
+      currentSelectNetwork?.networkId,
+      requestedSearchKeyword,
+      swapTypeSwitch,
+      requestLpToken,
+      searchAnalyticsOverride,
+      swapNetworksIncludeAllNetwork,
+      searchRound,
+      isSearchKeywordSettling,
+      disableNetworks,
+    );
   const stockSearchBaseNetworkId = currentSelectNetwork?.networkId;
   const stockSearchBaseTokensRef = useRef<{
     networkId?: string;
@@ -991,7 +994,12 @@ const SwapTokenSelectPage = ({
         ? -1
         : displayTokens.findIndex((item) => {
             const rawItem = getRawSwapToken(item);
-            return !rawItem.price || new BigNumber(rawItem.price).isZero();
+            // A popular token matched by its contract comes from the static
+            // list, which carries no price.
+            return (
+              !rawItem.isPopular &&
+              (!rawItem.price || new BigNumber(rawItem.price).isZero())
+            );
           }),
     [displayTokens, showFavoritesView],
   );
@@ -1676,10 +1684,18 @@ const SwapTokenSelectPage = ({
   const showFavoritesEmpty = showFavoritesView && favoriteView.hasNoFavorites;
   const favoriteSuggestions = favoriteView.suggestions;
   const addFavoriteSuggestions = favoriteView.addSuggestions;
+  const {
+    contractAddress: lookupContractAddress,
+    suggestions: lookupSuggestions,
+    lookUp: lookUpByContract,
+  } = contractLookup;
   const tokenListEmptyComponent = useMemo(() => {
     if (tokenListLoading) {
       return <SwapTokenSelectListSkeleton />;
     }
+    // Favorites own their empty state. The lookup rows below belong to a
+    // searched network list: the Favorites view passes that list no search
+    // text, so it has no contract to look up.
     if (showFavoritesEmpty) {
       return (
         <Empty
@@ -1701,6 +1717,21 @@ const SwapTokenSelectPage = ({
         />
       );
     }
+    if (lookupContractAddress && lookupSuggestions.length) {
+      return (
+        <SwapTokenContractLookupSuggestions
+          contractAddress={lookupContractAddress}
+          suggestions={lookupSuggestions}
+          onLookUp={(networkId) => void lookUpByContract(networkId)}
+          {...(useDesktopTokenSelector
+            ? {
+                captionProps: { size: '$bodyMdMedium' },
+                rowProps: { mx: '$4', px: '$1' },
+              }
+            : undefined)}
+        />
+      );
+    }
 
     return (
       <Empty
@@ -1717,8 +1748,12 @@ const SwapTokenSelectPage = ({
     addFavoriteSuggestions,
     favoriteSuggestions,
     intl,
+    lookUpByContract,
+    lookupContractAddress,
+    lookupSuggestions,
     showFavoritesEmpty,
     tokenListLoading,
+    useDesktopTokenSelector,
   ]);
   return (
     <Page safeAreaEnabled={false} onClose={requestSelectedTokenBalanceRefresh}>
