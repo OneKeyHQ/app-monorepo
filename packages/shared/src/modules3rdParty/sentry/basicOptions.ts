@@ -560,6 +560,7 @@ export const buildBasicOptions = ({
   const lastMasIpcReport = new Map<string, number>();
   return {
     enabled: true,
+    sendDefaultPii: false,
     maxBreadcrumbs: 100,
     // Performance tracing/profiling disabled: in the long-lived renderer the
     // browser/idle-span tracing leaks unboundedly (heap snapshots show ~300K
