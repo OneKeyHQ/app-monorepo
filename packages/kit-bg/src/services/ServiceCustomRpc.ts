@@ -28,6 +28,7 @@ import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 import type { IToken } from '@onekeyhq/shared/types/token';
 
 import { type IDBCloudSyncItem } from '../dbs/local/types';
+import { isWalletSecretSearchInput } from '../utils/walletSecretSearchUtils';
 import { vaultFactory } from '../vaults/factory';
 import {
   getLocalWalletRemoteConfig,
@@ -792,6 +793,9 @@ class ServiceCustomRpc extends ServiceBase {
     page?: number;
   }): Promise<IChainListItem[]> {
     const requestParams = this.buildChainListRequestParams(params);
+    if (isWalletSecretSearchInput(requestParams.keywords)) {
+      return [];
+    }
     if (requestParams.keywords) {
       const client = await this.getClient(EServiceEndpointEnum.Wallet);
       const resp = await client.get<{ data: IChainListItem[] }>(

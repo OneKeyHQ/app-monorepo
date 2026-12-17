@@ -170,6 +170,7 @@ export const initSentry = () => {
     enabled: basicOptions.enabled,
     maxBreadcrumbs: basicOptions.maxBreadcrumbs,
     beforeSend: nativeBeforeSend,
+    beforeBreadcrumb: basicOptions.beforeBreadcrumb,
   };
   init({
     dsn: process.env.SENTRY_DSN_REACT_NATIVE || '',
