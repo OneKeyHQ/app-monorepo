@@ -160,6 +160,7 @@ jobs:
                     author: c?.author?.login || null,
                     authorType: c?.author?.__typename || null,
                     authorAssociation: c?.authorAssociation || null,
+                    createdAt: c?.createdAt,
                   }));
                   const lastReply = replyComments.length > 0 ? replyComments[replyComments.length - 1] : null;
                   const body = String(root.body || "");

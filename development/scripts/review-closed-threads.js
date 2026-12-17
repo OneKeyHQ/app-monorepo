@@ -3,6 +3,7 @@
 const { execFileSync } = require('node:child_process');
 
 const {
+  collectPullDiff,
   fetchReviewThreads,
   getThreads,
   threadComments,
@@ -50,7 +51,7 @@ function describeThread(thread, prAuthor) {
 function runGh(args) {
   return execFileSync('gh', args, {
     encoding: 'utf8',
-    maxBuffer: 20 * 1024 * 1024,
+    maxBuffer: 50 * 1024 * 1024,
   });
 }
 
@@ -124,7 +125,7 @@ function collectClosedThreadContext(repository, prNumber, gh = runGh) {
   if (!threads.ok) {
     throw new Error(threads.error);
   }
-  const diffText = gh(['pr', 'diff', pr, '--repo', repository]);
+  const diff = collectPullDiff(gh, repository, pr, metadata.files);
   const nodes = getThreads(threads.data);
   const history = reviewHistory(nodes, repository, metadata.headRefOid, gh);
   const current = view('baseRefOid,headRefOid');
@@ -139,7 +140,7 @@ function collectClosedThreadContext(repository, prNumber, gh = runGh) {
   return {
     ...metadata,
     ...history,
-    diffText,
+    ...diff,
     existingThreads: nodes.map((thread) =>
       describeThread(thread, metadata.author?.login),
     ),

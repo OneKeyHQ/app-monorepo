@@ -363,7 +363,59 @@ function fetchReviewThreads({ logDir, owner, repo, prNumber, runJsonCommand }) {
   };
 }
 
+function buildDiffFromPullFiles(pullFiles) {
+  const chunks = [];
+  for (const entry of pullFiles) {
+    const file = entry?.filename;
+    if (/[\r\n]/.test(file) || /[\r\n]/.test(entry?.previous_filename)) {
+      throw new Error('Cannot reconstruct a diff header for a multiline path.');
+    }
+    if (file) {
+      const oldPath =
+        entry.status === 'added'
+          ? '/dev/null'
+          : `a/${entry.previous_filename || file}`;
+      const newPath = entry.status === 'removed' ? '/dev/null' : `b/${file}`;
+      chunks.push(`diff --git a/${file} b/${file}`);
+      chunks.push(`--- ${oldPath}`);
+      chunks.push(`+++ ${newPath}`);
+      if (typeof entry.patch === 'string' && entry.patch.trim()) {
+        chunks.push(entry.patch);
+      }
+    }
+  }
+  return chunks.join('\n');
+}
+
+function collectPullDiff(gh, repository, pr, initialFiles) {
+  let diffText = '';
+  let files = initialFiles;
+  try {
+    diffText = gh(['pr', 'diff', pr, '--repo', repository]);
+  } catch {
+    // GitHub rejects .diff with HTTP 406 on PRs >300 files; fall back to paginated /files API.
+    const pages = JSON.parse(
+      gh([
+        'api',
+        '--paginate',
+        '--slurp',
+        `repos/${repository}/pulls/${pr}/files?per_page=100`,
+      ]),
+    );
+    const pullFiles = pages.flat();
+    diffText = buildDiffFromPullFiles(pullFiles);
+    files = pullFiles.map(({ filename, status, additions, deletions }) => ({
+      path: filename,
+      status,
+      additions,
+      deletions,
+    }));
+  }
+  return { files, diffText };
+}
+
 module.exports = {
+  collectPullDiff,
   fetchReviewThreads,
   getThreads,
   latestComment,

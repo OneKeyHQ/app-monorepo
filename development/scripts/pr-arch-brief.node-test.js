@@ -8,7 +8,10 @@ const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
 
-const { selectTriggeredRules } = require('./arch-brief-rules');
+const {
+  ARCH_BRIEF_RULES,
+  selectTriggeredRules,
+} = require('./arch-brief-rules');
 const {
   DEFAULT_MODEL,
   DEFAULT_REASONING_EFFORT,
@@ -3108,6 +3111,31 @@ test('enforces strict bot origin, authorized conclusive replies, and explicit ap
     assert.equal(ledger[1].state, 'OPEN');
   }
 
+  const state = (latestReply) =>
+    buildFindingLedger(items, {
+      headSha: 'h2',
+      priorContext: { reviewThreads: [{ ...root, ...reply, latestReply }] },
+    })[1].state;
+  for (const verdict of [
+    '结论：**排除**',
+    'evidence\n排除',
+    '结论是「排除」',
+    '**结论**：排除',
+    'Conclusion: this is a false positive',
+  ]) {
+    assert.equal(state(verdict), 'ACKNOWLEDGED', verdict);
+  }
+  for (const verdict of [
+    '结论：**未排除**',
+    '结论：不能排除',
+    'Conclusion: this is not a false positive',
+    '仍待验证',
+    '证实',
+    '> 结论：排除',
+  ]) {
+    assert.equal(state(verdict), 'OPEN', verdict);
+  }
+
   // 1. Ordinary resolved reply on bot thread cannot close NEEDS_DECISION;
   //    spoofed user thread or unauthorized/inconclusive reply cannot close NEEDS_VERIFY.
   const ledgerBlocked = buildFindingLedger(items, {
@@ -3264,6 +3292,46 @@ test('enforces strict bot origin, authorized conclusive replies, and explicit ap
     ledgerRetracted.find((e) => e.ruleId === 'XPLAT-01').state,
     'OPEN',
   );
+});
+
+test('compaction keeps every current rule ahead of historical ledger entries', () => {
+  const items = ARCH_BRIEF_RULES.map(({ id: ruleId, title }) => ({
+    ruleId,
+    title,
+    status: 'NEEDS_VERIFY',
+    severity: 'P1',
+    owner: 'finder',
+    files: ['a.ts'],
+    finding: '核查风险'.repeat(100),
+    questionForFinder: 'verify this issue'.repeat(20),
+  }));
+  const ruleId = items.at(-1).ruleId;
+  const ledger = buildFindingLedger(items, {
+    cache: {
+      ledger: [
+        {
+          findingKey: 'ROOT-01:previous.ts',
+          ruleId: 'ROOT-01',
+          state: 'FIXED',
+        },
+      ],
+    },
+    priorContext: { waivers: [{ ruleId, by: 'owner', reason: 'reviewed' }] },
+  });
+  const brief = {
+    schema: SCHEMA_VERSION,
+    items,
+    ledger,
+    gateSignals: buildGateSignals({ items }, ledger),
+  };
+  const decoded = parseArchBriefComment(
+    `\n<!-- onekey-arch-brief-json:${encodeBriefPayload(brief)} -->`,
+  );
+  assert.equal(
+    decoded.ledger.find((e) => e.ruleId === ruleId)?.state,
+    'WAIVED',
+  );
+  assert.equal(decoded.gateSignals.openVerifications.length, items.length - 1);
 });
 
 test('compacts 24-rule Chinese briefs within embedded byte limit and reconstructs gateSignals on parse', async () => {
@@ -3752,6 +3820,79 @@ test('sticky verification is specific to the current head, trusted reviewer, fin
   assert.equal(
     state([
       { ...member, body: 'Verify 1234567890ab OBS-04:a.ts 排除 old format' },
+    ]),
+    'OPEN',
+  );
+  const inline = {
+    ...item,
+    ruleId: 'ROOT-02',
+    questionForFinder: 'Check call',
+    finding: 'long finding '.repeat(2000),
+    diffAnchor: { path: 'a.ts', line: 1, side: 'RIGHT', quote: 'run();' },
+  };
+  const [published] = buildInlineReviewComments(
+    { items: [inline] },
+    parsePrDiff('diff --git a/a.ts b/a.ts\n@@ -0,0 +1 @@\n+run();'),
+  );
+  const thread = {
+    ...published,
+    originalCommit: head,
+    isOutdated: false,
+    author: 'github-actions',
+    authorType: 'Bot',
+    ruleId: inline.ruleId,
+    replies: [
+      {
+        body: '结论：排除',
+        authorType: 'User',
+        authorAssociation: 'MEMBER',
+        createdAt: '2026-01-02T00:00:00Z',
+      },
+    ],
+  };
+  const cachedInline = parseArchBriefComment(render(inline)).items[0];
+  const inlineState = (entry, sha, comments = []) =>
+    buildFindingLedger([entry], {
+      headSha: sha,
+      priorContext: {
+        reviewThreads: [thread],
+        stickyVerifications: parseStickyVerifications(comments, sha),
+      },
+    })[0].state;
+  assert.ok(cachedInline.finding.length < inline.finding.length);
+  assert.equal(inlineState(cachedInline, head), 'ACKNOWLEDGED');
+  const inlineCommand = render(inline).match(/Verify [^\x60]+?(?= <证实)/)[0];
+  for (const [createdAt, expected] of [
+    ['2026-01-01T00:00:00Z', 'ACKNOWLEDGED'],
+    ['2026-01-02T00:00:00Z', 'OPEN'],
+    ['2026-01-03T00:00:00Z', 'OPEN'],
+  ]) {
+    const confirmed = {
+      ...member,
+      body: `${inlineCommand} 证实 reproduced`,
+      created_at: createdAt,
+    };
+    assert.equal(inlineState(cachedInline, head, [confirmed]), expected);
+  }
+  assert.equal(
+    inlineState({ ...inline, finding: 'different risk' }, head),
+    'OPEN',
+  );
+  const next = 'f'.repeat(40);
+  const nextBrief = renderArchBriefComment({
+    ...brief,
+    headSha: next,
+    items: [cachedInline],
+    ledger: [],
+  });
+  const nextCommand = nextBrief.match(/Verify [^\x60]+?(?= <证实)/)[0];
+  const exclusion = { ...member, body: `${nextCommand} 排除 checked` };
+  assert.equal(inlineState(cachedInline, next), 'OPEN');
+  assert.equal(inlineState(cachedInline, next, [exclusion]), 'ACKNOWLEDGED');
+  assert.equal(
+    inlineState(cachedInline, next, [
+      exclusion,
+      { ...member, body: `${nextCommand} 证实 reproduced` },
     ]),
     'OPEN',
   );

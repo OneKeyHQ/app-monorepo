@@ -1707,6 +1707,53 @@ test('collect-context counts distinct bot heads and protects fresh or evidenced 
     return JSON.stringify(comparison);
   };
   const context = collectClosedThreadContext('org/repo', metadata.number, gh);
+  const fallback = (args) => {
+    if (args[1] === 'diff') throw new Error('HTTP 406');
+    if (args[1] === '--paginate') {
+      assert.deepEqual(args.slice(2), [
+        '--slurp',
+        'repos/org/repo/pulls/16010/files?per_page=100',
+      ]);
+      return JSON.stringify([
+        [
+          {
+            filename: 'old.ts',
+            status: 'removed',
+            patch: '@@ -7 +0,0 @@\n-old();',
+          },
+        ],
+        [
+          {
+            filename: file,
+            status: 'added',
+            patch: '@@ -0,0 +1 @@\n+quote();',
+          },
+          { filename: 'logo.png', status: 'added' },
+        ],
+      ]);
+    }
+    return gh(args);
+  };
+  const paged = collectClosedThreadContext(
+    'org/repo',
+    metadata.number,
+    fallback,
+  );
+  assert.deepEqual(
+    paged.files.map((f) => f.path),
+    ['old.ts', file, 'logo.png'],
+  );
+  assert.match(paged.diffText, /--- a\/old.ts\n\+\+\+ \/dev\/null/);
+  assert.deepEqual(parseUnifiedDiffHunks(paged.diffText)[file], [
+    { start: 1, end: 1 },
+  ]);
+  assert.throws(
+    () =>
+      collectClosedThreadContext('org/repo', metadata.number, (args) =>
+        args.at(-1) === 'baseRefOid,headRefOid' ? '{}' : fallback(args),
+      ),
+    /base or head changed/,
+  );
   assert.equal(context.reviewWave, 3);
   assert.deepEqual(context.latestPushFiles, ['other.ts', 'old.ts']);
   comparison.status = 'diverged';
@@ -1754,6 +1801,20 @@ test('collect-context counts distinct bot heads and protects fresh or evidenced 
     ).allScored[0];
   assert.equal(score().scoreBreakdown.waveDecayApplied, true);
   const evidence = { file, line: 1, explanation: 'New call on this line' };
+  for (const [side, line, decays] of [
+    [undefined, 7, false],
+    ['LEFT', 7, false],
+    ['LEFT', 8, true],
+    ['RIGHT', 7, true],
+    ['invalid', 7, true],
+  ]) {
+    const newEvidence = { ...evidence, file: 'old.ts', side, line };
+    assert.equal(
+      score({ newEvidence }, { diffText: paged.diffText }).scoreBreakdown
+        .waveDecayApplied,
+      decays,
+    );
+  }
   for (const invalid of [
     { isNewRegressionInLatestPush: 'false' },
     { newEvidence: {} },

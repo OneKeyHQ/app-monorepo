@@ -1014,7 +1014,7 @@ function scoreFinding(finding, options = {}) {
     reviewWave >= 3 &&
     severity === 'P1' &&
     !hasConcreteProof &&
-    !hasCurrentDiffEvidence(finding.newEvidence, fileHunks) &&
+    !hasCurrentDiffEvidence(finding.newEvidence, fileHunks, deletionHunks) &&
     finding.isNewRegressionInLatestPush !== true &&
     latestPushFiles instanceof Set &&
     file &&
@@ -1117,17 +1117,24 @@ function scoreFinding(finding, options = {}) {
   };
 }
 
-function hasCurrentDiffEvidence(evidence, fileHunks) {
+function hasCurrentDiffEvidence(evidence, fileHunks, deletionHunks) {
+  const file = normalizePath(evidence?.file);
+  const side = evidence?.side ?? (fileHunks[file]?.length ? 'RIGHT' : 'LEFT');
   return (
     typeof evidence?.explanation === 'string' &&
     Boolean(evidence.explanation.trim()) &&
     typeof evidence.file === 'string' &&
     Number.isInteger(evidence.line) &&
-    isLineInDiffHunks(fileHunks, evidence.file, evidence.line)
+    (side === 'LEFT' || side === 'RIGHT') &&
+    isLineInDiffHunks(
+      side === 'LEFT' ? deletionHunks : fileHunks,
+      evidence.file,
+      evidence.line,
+    )
   );
 }
 
-function closedThreadActions(scored, threads, fileHunks) {
+function closedThreadActions(scored, threads, fileHunks, deletionHunks) {
   const closed = threads.filter(
     (thread) => thread?.isResolved === true && thread.reviewerDecision?.id,
   );
@@ -1160,6 +1167,7 @@ function closedThreadActions(scored, threads, fileHunks) {
     const hasNewEvidence = hasCurrentDiffEvidence(
       finding.newEvidence,
       fileHunks,
+      deletionHunks,
     );
     const canReplyThread = hasNewEvidence && finding.decision === 'PUBLISH';
     const requiresNonAuthorConfirm =
@@ -1402,6 +1410,7 @@ function evaluateReview(draft, prContext = {}, options = {}) {
                 ? safeContext.existingThreads
                 : [],
               fileHunks,
+              deletionHunks,
             )
           : [],
     }),
