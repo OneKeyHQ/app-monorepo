@@ -4,10 +4,33 @@ import type { ReactNode } from 'react';
 
 import { act, render, screen } from '@testing-library/react';
 
+import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
 import SwapTwapContainer from './SwapTwapContainer';
 
+const mockToken = (symbol: string) =>
+  ({
+    symbol,
+    networkId: 'evm--1',
+    contractAddress: `0x${symbol}`,
+  }) as ISwapToken;
+const mockOrder = (id: string, from: string, to: string) =>
+  ({
+    id,
+    fromToken: mockToken(from),
+    toToken: mockToken(to),
+  }) as ISwapTwapLocalOrder;
+const mockOpenOrders = [
+  mockOrder('open ETH', 'USDC', 'ETH'),
+  mockOrder('open BTC', 'USDT', 'BTC'),
+];
+const mockHistoryOrders = [
+  mockOrder('done BTC', 'BTC', 'USDT'),
+  mockOrder('done ETH', 'ETH', 'USDC'),
+];
+let mockOrders: ISwapTwapLocalOrder[] = [];
+let mockOnlyCurrentTokens = false;
 let mockAmount = '';
 let mockPressPosition: ((token: ISwapToken) => void) | undefined;
 const mockListMounts = jest.fn();
@@ -51,7 +74,7 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
   useSwapActions: () => ({ current: {} }),
   useSwapFromTokenAmountAtom: () => [{}, jest.fn()],
   useSwapToTokenAmountAtom: () => [{}, jest.fn()],
-  useSwapProEnableCurrentSymbolAtom: () => [false],
+  useSwapProEnableCurrentSymbolAtom: () => [mockOnlyCurrentTokens],
 }));
 jest.mock('../components/SwapPreQuoteIntro', () => ({}));
 jest.mock('../components/SwapThirdPartyNotice', () => ({}));
@@ -97,18 +120,53 @@ jest.mock('./components/TwapFormControls', () => ({
   TwapScheduleControls: () => null,
 }));
 jest.mock('./components/TwapOrderListPanel', () => ({
-  TwapDesktopOrderPanel: () => <div data-testid="orders beside" />,
-  TwapOrderList: ({ type }: { type: string }) => <span>{type}</span>,
+  TwapDesktopOrderPanel: ({
+    openOrders,
+    historyOrders,
+  }: Record<'openOrders' | 'historyOrders', ISwapTwapLocalOrder[]>) => (
+    <div data-testid="orders beside">
+      {[...openOrders, ...historyOrders].map(({ id }) => id).join()}
+    </div>
+  ),
+  TwapOrderList: ({
+    type,
+    orders,
+  }: {
+    type: string;
+    orders: ISwapTwapLocalOrder[];
+  }) => (
+    <span data-testid={type}>
+      {orders.length ? orders.map(({ id }) => id).join() : type}
+    </span>
+  ),
 }));
 jest.mock('./components/TwapSchedulePreview', () => ({
   TwapSchedulePreviewCard: () => <div data-testid="schedule beside" />,
 }));
 jest.mock('./dialogs/TwapReviewDialog', () => ({}));
+jest.mock(
+  '@onekeyhq/kit/src/background/instance/backgroundApiProxy',
+  () => ({}),
+);
+jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({}));
 jest.mock('./hooks/useSwapTwapOrders', () => ({
-  useSwapTwapOrders: () => ({ orders: [], openOrders: [], historyOrders: [] }),
+  ...jest.requireActual<typeof import('./hooks/useSwapTwapOrders')>(
+    './hooks/useSwapTwapOrders',
+  ),
+  useSwapTwapOrders: () => ({
+    orders: mockOrders,
+    openOrders: mockOrders.filter((order) => mockOpenOrders.includes(order)),
+    historyOrders: mockOrders.filter((order) =>
+      mockHistoryOrders.includes(order),
+    ),
+  }),
 }));
 jest.mock('./hooks/useSwapTwapQuote', () => ({
-  useSwapTwapQuote: () => ({ fromAmount: mockAmount }),
+  useSwapTwapQuote: () => ({
+    fromAmount: mockAmount,
+    fromToken: mockToken('USDC'),
+    toToken: mockToken('ETH'),
+  }),
 }));
 
 const LANDSCAPE = { isHidden: false, isEven: true, topInset: 64 };
@@ -130,7 +188,38 @@ const shown = () =>
   );
 
 describe('the TWAP orders on a tablet', () => {
-  beforeEach(() => jest.clearAllMocks());
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockOrders = [];
+    mockOnlyCurrentTokens = false;
+  });
+
+  it.each([
+    ['in landscape', LANDSCAPE],
+    ['upright', UPRIGHT],
+    ['on a phone', undefined],
+  ])(
+    'follow the "current tokens" switch above the lists below the form, %s',
+    (_held, pane) => {
+      mockOrders = [...mockOpenOrders, ...mockHistoryOrders];
+      const view = render(container(pane));
+      expect(screen.getByTestId('open').textContent).toBe('open ETH,open BTC');
+      mockOnlyCurrentTokens = true;
+      view.unmount();
+      render(container(pane));
+      expect(screen.getByTestId('open').textContent).toBe('open ETH');
+      expect(screen.getByTestId('history').textContent).toBe('done ETH');
+    },
+  );
+
+  it('are all listed beside the form, where there is no such switch', () => {
+    mockOrders = [...mockOpenOrders, ...mockHistoryOrders];
+    mockOnlyCurrentTokens = true;
+    render(container(LANDSCAPE));
+    expect(screen.getByTestId('orders beside').textContent).toBe(
+      'open ETH,open BTC,done BTC,done ETH',
+    );
+  });
 
   it('are listed below the form too, with or without an amount', () => {
     const view = render(container(LANDSCAPE));

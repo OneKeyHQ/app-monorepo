@@ -71,7 +71,10 @@ import {
 } from './components/TwapOrderListPanel';
 import { TwapSchedulePreviewCard } from './components/TwapSchedulePreview';
 import { showTwapReviewDialog } from './dialogs/TwapReviewDialog';
-import { useSwapTwapOrders } from './hooks/useSwapTwapOrders';
+import {
+  filterSwapTwapOrders,
+  useSwapTwapOrders,
+} from './hooks/useSwapTwapOrders';
 import { useSwapTwapQuote } from './hooks/useSwapTwapQuote';
 
 import type { ISwapFormPane } from '../utils/swapTradePaneLayout';
@@ -165,15 +168,6 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
   } = useSwapTwapQuote({ paused: reviewOpen });
 
   const isBesidePane = !!pane && !pane.isHidden;
-  // The pane's orders have no switch for the filter, so it doesn't apply there.
-  const mobileFilterTokens = useMemo(() => {
-    if (!platformEnv.isNative || isBesidePane || !swapCurrentSymbolEnable) {
-      return undefined;
-    }
-    return [fromToken, toToken].filter(
-      (token): token is ISwapToken => token !== undefined,
-    );
-  }, [fromToken, isBesidePane, swapCurrentSymbolEnable, toToken]);
 
   const {
     orders,
@@ -181,10 +175,26 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     historyOrders,
     warningsByOrderId,
     refreshOrders,
-  } = useSwapTwapOrders({
-    enabled: true,
-    filterTokens: mobileFilterTokens,
-  });
+  } = useSwapTwapOrders();
+  // Only the lists below the form have the switch for this filter. The orders
+  // beside it show everything.
+  const filterTokens = useMemo(
+    () =>
+      swapCurrentSymbolEnable
+        ? [fromToken, toToken].filter(
+            (token): token is ISwapToken => token !== undefined,
+          )
+        : undefined,
+    [fromToken, swapCurrentSymbolEnable, toToken],
+  );
+  const listedOpenOrders = useMemo(
+    () => filterSwapTwapOrders(openOrders, filterTokens),
+    [filterTokens, openOrders],
+  );
+  const listedHistoryOrders = useMemo(
+    () => filterSwapTwapOrders(historyOrders, filterTokens),
+    [filterTokens, historyOrders],
+  );
 
   const hasPositiveAmount = useMemo(() => {
     const bn = new BigNumber(fromAmount);
@@ -566,7 +576,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
                 <YStack pt="$3">
                   <TwapOrderList
                     type="open"
-                    orders={openOrders}
+                    orders={listedOpenOrders}
                     warningsByOrderId={warningsByOrderId}
                     onOrderPress={handleOpenOrderDetail}
                   />
@@ -576,7 +586,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
                 <YStack pt="$3">
                   <TwapOrderList
                     type="history"
-                    orders={historyOrders}
+                    orders={listedHistoryOrders}
                     onOrderPress={handleOpenOrderDetail}
                   />
                 </YStack>
