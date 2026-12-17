@@ -284,7 +284,7 @@ describe('the request log of a request whose URL holds a query', () => {
         `axios:get:${PATH}, requestId: request-1`,
         `fetch:GET:${ORIGIN}${PATH}, requestId: request-1`,
         `fetch:GET:${ORIGIN}${PATH}:400, requestId: request-1, responseCode: 0, errorMessage: `,
-        `axios:get:${PATH}:400, requestId: request-1, responseCode: 4000, errorMessage: bad request`,
+        `axios:get:${PATH}:400, requestId: request-1, responseCode: 4000, errorMessage: `,
       ]);
       expectTheQueryOnlyInTheRequest();
     });
@@ -386,7 +386,7 @@ describe('the request log of a request whose URL holds a query', () => {
         `axios:post:${LOGIN_URL_LOGGED}, requestId: `,
         `fetch:POST:${LOGIN_URL_LOGGED}, requestId: `,
         `fetch:POST:${LOGIN_URL_LOGGED}:401, requestId: , responseCode: 0, errorMessage: `,
-        `axios:post:${LOGIN_URL_LOGGED}:401, requestId: , responseCode: 4010, errorMessage: unauthorized`,
+        `axios:post:${LOGIN_URL_LOGGED}:401, requestId: , responseCode: 4010, errorMessage: `,
       ]);
       expect(stubFetch.mock.calls[0][0]).toBe(LOGIN_URL);
       expectNoLoginInTheLog();
