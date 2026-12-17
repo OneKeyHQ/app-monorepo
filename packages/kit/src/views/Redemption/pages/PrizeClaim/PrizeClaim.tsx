@@ -5,6 +5,7 @@ import { useIntl } from 'react-intl';
 
 import {
   Dialog,
+  Divider,
   Form,
   Icon,
   Page,
@@ -75,8 +76,7 @@ function formatAddress(a: IPrizeAddressValue, countries: IPrizeCountry[]) {
     return join(
       [
         join([country ?? a.country, a.region, a.city], ' '),
-        a.line1,
-        a.line2,
+        join([a.line1, a.line2], ' '),
         a.postalCode,
       ],
       '\n',
@@ -116,6 +116,54 @@ function formatAnswer(
   return String(value).trim() || undefined;
 }
 
+interface IConfirmRow {
+  field: IPrizeClaimField;
+  text: string;
+}
+
+function ConfirmRows({ rows }: { rows: IConfirmRow[] }) {
+  return (
+    <YStack gap="$2">
+      {rows.map(({ field, text }) => (
+        <XStack key={field.key} gap="$4" jc="space-between">
+          <SizableText size="$bodyMd" color="$textSubdued" flexShrink={0}>
+            {field.label}
+          </SizableText>
+          <SizableText size="$bodyMdMedium" flex={1} textAlign="right">
+            {text}
+          </SizableText>
+        </XStack>
+      ))}
+    </YStack>
+  );
+}
+
+/**
+ * Recipient, phone and address read as one shipping label, the way a parcel
+ * shows them; the rest stay label/value rows.
+ */
+function ShippingLabel({
+  name,
+  phone,
+  address,
+}: {
+  name?: string;
+  phone?: string;
+  address?: string;
+}) {
+  return (
+    <YStack gap="$1">
+      {name || phone ? (
+        <XStack gap="$3" flexWrap="wrap" ai="baseline">
+          {name ? <SizableText size="$bodyLgMedium">{name}</SizableText> : null}
+          {phone ? <SizableText size="$bodyMd">{phone}</SizableText> : null}
+        </XStack>
+      ) : null}
+      {address ? <SizableText size="$bodyMd">{address}</SizableText> : null}
+    </YStack>
+  );
+}
+
 /** What the user is about to send, shown once more before submitting. */
 function ConfirmSummary({
   config,
@@ -124,23 +172,33 @@ function ConfirmSummary({
   config: IPrizeClaimConfig;
   answers: IPrizeAnswers;
 }) {
-  const rows = config.fields
+  const rows: IConfirmRow[] = config.fields
     .map((field) => ({
       field,
       text: formatAnswer(field, answers[field.key], config.countries ?? []),
     }))
-    .filter((row) => row.text);
+    .filter((row): row is IConfirmRow => Boolean(row.text));
+  const pick = (type: IPrizeClaimField['type']) =>
+    config.prize.kind === 'physical'
+      ? rows.find((row) => row.field.type === type)
+      : undefined;
+  const address = pick('address');
+  const phone = address ? pick('phone') : undefined;
+  const name = address ? pick('text') : undefined;
+  const labelled = new Set([address, phone, name]);
+  const rest = rows.filter((row) => !labelled.has(row));
   return (
     <Dialog.ScrollView maxHeight={320}>
-      <YStack bg="$bgSubdued" borderRadius="$3" p="$3" gap="$2">
-        {rows.map(({ field, text }) => (
-          <YStack key={field.key} gap="$0.5">
-            <SizableText size="$bodySm" color="$textSubdued">
-              {field.label}
-            </SizableText>
-            <SizableText size="$bodyMdMedium">{text}</SizableText>
-          </YStack>
-        ))}
+      <YStack bg="$bgSubdued" borderRadius="$3" p="$4" gap="$3">
+        {address ? (
+          <ShippingLabel
+            name={name?.text}
+            phone={phone?.text}
+            address={address.text}
+          />
+        ) : null}
+        {address && rest.length ? <Divider /> : null}
+        {rest.length ? <ConfirmRows rows={rest} /> : null}
       </YStack>
     </Dialog.ScrollView>
   );
