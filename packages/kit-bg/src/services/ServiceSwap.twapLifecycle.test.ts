@@ -1283,6 +1283,26 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     await expect(service.prepareTwapOrderApproval(params)).rejects.toThrow();
   });
 
+  it('keeps the precision of a token contract that is flagged as native', async () => {
+    const { service, post } = createService();
+    const row = flatOrder();
+    post.mockResolvedValueOnce({
+      data: {
+        data: [{ ...row, fromToken: { ...row.fromToken, isNative: true } }],
+      },
+    });
+    const [order] = await service.refreshTwapOrders(scope);
+    expect(order.fromToken.decimals).toBe(6);
+    expect(
+      await service.computeTwapRequiredAllowance({
+        ...scope,
+        networkId: order.networkId,
+        tokenAddress: order.fromToken.contractAddress,
+        additionalSellAmount: '0',
+      }),
+    ).toMatchObject({ retainedAmount: '12' });
+  });
+
   it('sizes listed and cached WETH orders with the precision of the contract', async () => {
     // 6 WETH, listed and cached as if WETH had 16 decimals.
     const weth = { ...buildOrder().toToken, decimals: 16 };

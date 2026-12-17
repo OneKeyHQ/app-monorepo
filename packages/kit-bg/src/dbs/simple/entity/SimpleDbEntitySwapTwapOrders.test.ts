@@ -100,33 +100,30 @@ describe('SimpleDbEntitySwapTwapOrders (tableStore)', () => {
     },
   );
 
-  it('skips a stored order whose token cannot be read and keeps the others', async () => {
+  it('skips a stored order only when its sell token cannot be read', async () => {
     const entity = createIsolatedEntity();
-    const valid = buildOrder('valid');
-    const { toToken } = valid;
-    await entity.upsertOrder(valid);
+    const { fromToken, toToken, userAddress } = buildOrder('valid');
+    const badAddress = { contractAddress: 1 as unknown as string };
+    await entity.upsertOrder(buildOrder('valid'));
     await entity.upsertOrder(
-      buildOrder('address', {
-        toToken: { ...toToken, contractAddress: 1 as unknown as string },
-      }),
+      buildOrder('sell', { fromToken: { ...fromToken, ...badAddress } }),
+    );
+    // These still need their allowance, which depends on the sell token only.
+    await entity.upsertOrder(
+      buildOrder('buy address', { toToken: { ...toToken, ...badAddress } }),
     );
     await entity.upsertOrder(
-      buildOrder('decimals', { toToken: { ...toToken, decimals: 6.5 } }),
+      buildOrder('buy decimals', { toToken: { ...toToken, decimals: 6.5 } }),
     );
-    const orders = await entity.getOrders({ userAddress: valid.userAddress });
-    expect(orders.map((item) => item.id)).toEqual(['valid']);
-    expect(await entity.getOrder('address')).toBeUndefined();
-
-    await entity.upsertOrder(
-      buildOrder('no address', {
-        fromToken: {
-          ...valid.fromToken,
-          contractAddress: undefined as unknown as string,
-        },
-      }),
-    );
-    const stored = await entity.getOrder('no address');
-    expect(stored?.fromToken.contractAddress).toBe('');
+    const orders = await entity.getOrders({ userAddress });
+    expect(orders.map((item) => item.id).toSorted()).toEqual([
+      'buy address',
+      'buy decimals',
+      'valid',
+    ]);
+    expect(await entity.getOrder('sell')).toBeUndefined();
+    const stored = await entity.getOrder('buy address');
+    expect(stored?.toToken.contractAddress).toBe('');
   });
 
   it('stores, filters by case-insensitive owner and network, and patches orders', async () => {

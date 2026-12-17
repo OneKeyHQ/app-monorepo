@@ -42,10 +42,12 @@ export const VERIFIED_COW_TWAP_NETWORK_IDS = new Set([
 // The native token and its wrapper are ETH and WETH on each of these networks.
 const VERIFIED_ETH_DECIMALS = 18;
 
-/** Whether the order contract treats this token as ETH. */
+/**
+ * Whether the order contract treats this token as ETH. The address decides: a
+ * native flag on a token contract must not change its precision.
+ */
 export function isNativeTwapToken(token: ISwapToken) {
   return (
-    token.isNative ||
     !token.contractAddress ||
     isSameAddress(token.contractAddress, EVM_NATIVE_TOKEN_ADDRESS)
   );

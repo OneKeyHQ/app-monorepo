@@ -62,7 +62,6 @@ function fromOrderRow(row: ISwapTwapOrderRow): ISwapTwapLocalOrder | undefined {
   try {
     const parsed = JSON.parse(row.payloadJson) as Partial<ISwapTwapLocalOrder>;
     const fromToken = parseTwapOrderToken(parsed?.fromToken);
-    const toToken = parseTwapOrderToken(parsed?.toToken);
     if (
       !parsed ||
       typeof parsed !== 'object' ||
@@ -70,10 +69,16 @@ function fromOrderRow(row: ISwapTwapOrderRow): ISwapTwapLocalOrder | undefined {
       typeof parsed.networkId !== 'string' ||
       typeof parsed.userAddress !== 'string' ||
       !fromToken ||
-      !toToken
+      !parsed.toToken
     ) {
       return undefined;
     }
+    // The buy token is only shown. Skipping the order for it would also skip the
+    // allowance that this order still needs.
+    const toToken = parseTwapOrderToken(parsed.toToken) ?? {
+      ...parsed.toToken,
+      contractAddress: '',
+    };
     if (parsed.lastState) {
       const status = legacyParentStatuses.get(parsed.lastState.status);
       if (status) parsed.lastState.status = status;
