@@ -32,6 +32,7 @@ const mockPushStatusBarEntry = jest.fn<
 >(() => mockStatusBarEntry);
 const mockPopStatusBarEntry = jest.fn<void, [typeof mockStatusBarEntry]>();
 const mockWindowDimensions = { height: 844, width: 390 };
+const mockPlatform = { Version: 36 };
 const mockRootState: { index: number; routes: { name: ERootRoutes }[] } = {
   index: 0,
   routes: [{ name: ERootRoutes.TradingViewNativeFullscreen }],
@@ -85,6 +86,9 @@ jest.mock('react-native', () => ({
   },
   Dimensions: {
     get: () => mockWindowDimensions,
+  },
+  get Platform() {
+    return mockPlatform;
   },
   StatusBar: {
     pushStackEntry: (props: { hidden?: boolean }) =>
@@ -168,6 +172,7 @@ describe('TradingViewNative screen orientation', () => {
     mockIsDualScreenDevice.mockReturnValue(false);
     mockWindowDimensions.height = 844;
     mockWindowDimensions.width = 390;
+    mockPlatform.Version = 36;
     mockRootState.index = 0;
     mockRootState.routes = [{ name: ERootRoutes.TradingViewNativeFullscreen }];
     mockInsets.top = 24;
@@ -772,6 +777,27 @@ describe('TradingViewNative screen orientation', () => {
     // Leaving full screen keeps the window free to turn with the device.
     unmount();
     expect(mockLockAsync).toHaveBeenLastCalledWith('DEFAULT');
+  });
+
+  it('turns a tablet to landscape and back where Android honors the lock', async () => {
+    mockPlatform.Version = 35;
+    mockIsNativeTablet.mockReturnValue(true);
+    Object.assign(mockWindowDimensions, { width: 800, height: 1280 });
+
+    const { unmount } = render(
+      <TradingViewNative
+        source={source}
+        onNativeChartFullscreenChange={jest.fn()}
+      />,
+    );
+    requestFullscreen(true);
+    expect(mockTransition?.isLandscapeLayout).toBe(true);
+    reportLayerReady();
+    expect(mockLockAsync).toHaveBeenLastCalledWith('LANDSCAPE');
+
+    // The app stays upright there, so it must not be left free to turn.
+    unmount();
+    expect(mockLockAsync).toHaveBeenLastCalledWith('PORTRAIT_UP');
   });
 
   it('locks a folded Android portrait window to landscape', async () => {

@@ -10,7 +10,7 @@ import {
 
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { noop } from 'lodash';
-import { AppState, Dimensions, StatusBar } from 'react-native';
+import { AppState, Dimensions, Platform, StatusBar } from 'react-native';
 import { useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -51,6 +51,7 @@ const WINDOW_ROTATION_SETTLE_MS = 300;
 // End the rotation anyway if the window stays landscape after the session,
 // e.g. one that ignores the portrait lock.
 const WINDOW_ROTATION_RETURN_TIMEOUT_MS = 2000;
+const ANDROID_16_API_LEVEL = 36;
 
 interface IFullscreenSession {
   isRevealing: boolean;
@@ -76,14 +77,18 @@ function shouldUseCurrentAndroidWindowForFullscreen() {
   if (isSpanning()) {
     return true;
   }
+  const { height, width } = Dimensions.get('window');
   // Android 16 and later ignores the landscape lock on a large screen, so a
-  // chart laid out for it would run off the window. A tablet fills its window
-  // as held, in split screen too; a folded foldable still turns like a phone.
-  if (isNativeTablet() && !isDualScreenDevice()) {
+  // chart laid out for it would run off the window. A tablet there fills its
+  // window as held, in split screen too; a folded foldable still turns.
+  if (
+    Number(Platform.Version) >= ANDROID_16_API_LEVEL &&
+    ((isNativeTablet() && !isDualScreenDevice()) ||
+      !isTradingViewNativePhoneWindow({ height, width }))
+  ) {
     return true;
   }
-  const { height, width } = Dimensions.get('window');
-  return width > height || !isTradingViewNativePhoneWindow({ height, width });
+  return width > height;
 }
 
 function getDefaultOrientationLock(shouldUseCurrentAndroidWindow: boolean) {
