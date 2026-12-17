@@ -14,6 +14,7 @@ type IAccountName = { walletName: string; accountName: string };
 type ILookup = {
   address: string;
   resolve: (names: IAccountName[]) => void;
+  reject: (error: Error) => void;
 };
 
 let mockRecipient: { address?: string; networkId?: string } = {};
@@ -46,8 +47,8 @@ jest.mock('../../../background/instance/backgroundApiProxy', () => ({
     serviceAccount: {
       getNetworkAccount: () => Promise.resolve(undefined),
       getAccountNameFromAddress: ({ address }: { address: string }) =>
-        new Promise((resolve) => {
-          mockLookups.push({ address, resolve });
+        new Promise((resolve, reject) => {
+          mockLookups.push({ address, resolve, reject });
         }),
     },
     serviceNetwork: {
@@ -123,6 +124,18 @@ describe('useSwapRecipientAddressInfo', () => {
     await answer(OWN, [ownName]);
     expect(result.current).toMatchObject({
       accountInfo: ownName,
+      isExtAccount: false,
+    });
+  });
+
+  it('shows the bare address when the lookup fails', async () => {
+    const { result } = await renderWithOwnRecipient();
+    await settle(() =>
+      mockLookups.forEach((lookup) => lookup.reject(new Error('Locked'))),
+    );
+    expect(result.current).toMatchObject({
+      showAddress: '0xaaaa...aaaaaa',
+      accountInfo: undefined,
       isExtAccount: false,
     });
   });

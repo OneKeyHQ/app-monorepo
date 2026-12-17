@@ -1189,7 +1189,7 @@ export function useSwapRecipientAddressInfo(enable: boolean) {
       return { networkId, address, account: names[0] };
     },
     [enable, address, networkId],
-    {},
+    { undefinedResultIfError: true },
   );
   // The last answer stays until the next one arrives, so it may still be about
   // the previous recipient.
