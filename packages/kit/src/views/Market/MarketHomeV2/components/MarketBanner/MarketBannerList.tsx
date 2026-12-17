@@ -254,6 +254,29 @@ export const MarketBannerList = memo(function MarketBannerList({
   );
 });
 
+// Matches CollapsiblePagerView's untransformedHeight() and absorbs subpixel
+// width rounding drift (e.g. Retina 0.5px border where rect.width !== offsetWidth).
+const INSET_MATCH_TOLERANCE_PX = 1;
+
+function getExpectedLayoutHeight(element: HTMLElement) {
+  const rect = element.getBoundingClientRect();
+  const scale = element.offsetWidth > 0 ? rect.width / element.offsetWidth : 1;
+  return Math.max(0, scale > 0 ? rect.height / scale : rect.height);
+}
+
+function isInsetReady(rawInset: string, expectedHeight: number) {
+  const inset = Number.parseFloat(rawInset);
+  if (!Number.isFinite(inset)) {
+    return false;
+  }
+  if (expectedHeight === 0) {
+    return inset === 0;
+  }
+  return (
+    inset > 0 && Math.abs(inset - expectedHeight) <= INSET_MATCH_TOLERANCE_PX
+  );
+}
+
 export function MarketBannerLayout({
   children,
   headerRef,
@@ -331,12 +354,14 @@ export function MarketBannerLayout({
         owner &&
         header &&
         stickyHeader &&
-        Number.parseFloat(
+        isInsetReady(
           owner.style.getPropertyValue('--ok-collapsible-pager-header-inset'),
-        ) === header.getBoundingClientRect().height &&
-        Number.parseFloat(
+          getExpectedLayoutHeight(header),
+        ) &&
+        isInsetReady(
           owner.style.getPropertyValue('--ok-collapsible-pager-sticky-inset'),
-        ) === stickyHeader.getBoundingClientRect().height
+          getExpectedLayoutHeight(stickyHeader),
+        )
       ) {
         setReady(true);
       }

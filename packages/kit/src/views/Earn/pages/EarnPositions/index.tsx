@@ -64,6 +64,7 @@ export default function EarnPositions() {
         ) : null}
         <MyPortfolioPage
           tableLayout={tableLayout}
+          desktopReads={isEarnDesktopDesign}
           focusRequest={focusRequest}
           marketRequest={marketRequest}
           tabRequest={tabRequest}

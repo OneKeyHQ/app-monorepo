@@ -721,8 +721,10 @@ async function writeArtifactManifest({
   artifact,
   expectedExactTag,
   expectedWebEmbedInputKey,
+  nativeContractKey,
   output,
   platform,
+  repoRoot = REPO_ROOT,
   webEmbedReceipt,
 }) {
   if (!artifact || !output || !webEmbedReceipt) {
@@ -755,7 +757,11 @@ async function writeArtifactManifest({
       '[nativeDevShell] Web-embed receipt does not match this checkout.',
     );
   }
-  const compatibility = getShellCompatibility({ platform: targetPlatform });
+  const compatibility = getShellCompatibility({
+    nativeContractKey,
+    platform: targetPlatform,
+    repoRoot,
+  });
   if (
     expectedExactTag !== undefined &&
     compatibility.exactTag !== expectedExactTag

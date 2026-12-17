@@ -57,7 +57,9 @@ jest.mock(
 jest.mock(
   '@onekeyhq/kit/src/components/MarketPerpsTokenListItem/PriceChangeBadge',
   () => ({
-    PriceChangeBadge: () => null,
+    PriceChangeBadge: ({ change }: { change: number | string }) => (
+      <span data-testid="perps-change">{String(change)}</span>
+    ),
   }),
 );
 
@@ -106,8 +108,8 @@ describe('MarketPerpsTokenListItem', () => {
     expect(screen.getByText('--')).toBeTruthy();
   });
 
-  it('keeps the localized name and shows volume once in three-column mode', () => {
-    render(
+  it('keeps the localized name, shows volume once, and places change last in three-column mode', () => {
+    const { container } = render(
       <MarketPerpsTokenListItem
         item={perp}
         onPress={jest.fn()}
@@ -119,5 +121,10 @@ describe('MarketPerpsTokenListItem', () => {
       '123456789',
     );
     expect(screen.getAllByText('123456789')).toHaveLength(1);
+
+    const rowColumns = Array.from(
+      container.firstElementChild?.children ?? [],
+    ).map((child) => child.textContent);
+    expect(rowColumns).toEqual(['BTCBitcoin', '12345.67', '123456789', '-3.5']);
   });
 });

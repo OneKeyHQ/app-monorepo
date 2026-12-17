@@ -530,6 +530,9 @@ type IHistoryDetailsLayoutProps = {
   };
   // The wallet's own side, under Show more: From for what it sent, To for what it received.
   ownLabel: string;
+  // The own side's address when the account holds many (Bitcoin's): the one this transaction used, or null when it
+  // used several. Left out, the row shows the account's own address.
+  ownAddress?: string | null;
   txid: string;
   notificationAccountId?: string;
   onOpenAddressExplorer?: (address: string) => void;
@@ -559,6 +562,7 @@ function HistoryDetailsContent({
   endpoints,
   detailRows,
   ownLabel,
+  ownAddress,
   txid,
   notificationAccountId,
   onOpenAddressExplorer,
@@ -601,6 +605,7 @@ function HistoryDetailsContent({
             accountId={accountId}
             networkId={networkId}
             label={ownLabel}
+            usedAddress={ownAddress}
             onOpenExplorer={onOpenAddressExplorer}
           />
         </SignatureConfirmRow>

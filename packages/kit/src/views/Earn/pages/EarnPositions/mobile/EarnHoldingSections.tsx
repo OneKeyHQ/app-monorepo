@@ -484,9 +484,10 @@ export function LendingRewardAction({
       </Badge>
     );
   }
-  const label =
-    rewards.rewards.buttonText ||
-    intl.formatMessage({ id: ETranslations.earn_claim });
+  const label = rewards.rewards.viewOnly
+    ? intl.formatMessage({ id: ETranslations.global_view })
+    : rewards.rewards.buttonText ||
+      intl.formatMessage({ id: ETranslations.earn_claim });
   return (
     <Button
       testID="earn-portfolio-lending-claim"

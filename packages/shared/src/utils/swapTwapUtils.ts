@@ -1,6 +1,7 @@
 import BigNumber from 'bignumber.js';
 
 import {
+  COMPOSABLE_COW_POLLER_ADDRESS,
   ESwapTwapOrderStatus,
   ESwapTwapPartStatus,
   SWAP_TWAP_MAX_PARTS,
@@ -183,15 +184,47 @@ export function isSwapTwapOrderEnded(status?: ESwapTwapOrderStatus) {
   return Boolean(status && status !== ESwapTwapOrderStatus.OPEN);
 }
 
+// An indexed order may end before its first part is posted. Only prune stale
+// open records with no evidence of activity.
+export function shouldListSwapTwapOrder(order: ISwapTwapLocalOrder) {
+  const state = order.lastState;
+  if (
+    state?.status !== ESwapTwapOrderStatus.OPEN ||
+    order.everActiveOnChain ||
+    state.active === true
+  ) {
+    return true;
+  }
+  if (state.filledParts > 0) {
+    return true;
+  }
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (!state.endTime || nowSec < state.endTime) {
+    return true;
+  }
+  return state.parts.some(
+    (part) =>
+      Boolean(part.orderUid) ||
+      part.status === ESwapTwapPartStatus.OPEN ||
+      part.status === ESwapTwapPartStatus.FILLED ||
+      part.status === ESwapTwapPartStatus.PENDING,
+  );
+}
+
 export function getSwapTwapOrderProgress(state: ISwapTwapOrderState) {
   const skippedParts = state.parts.filter(
     (part) => part.status === ESwapTwapPartStatus.SKIPPED,
   ).length;
-  const remainingParts = state.parts.filter(
-    (part) =>
-      part.status === ESwapTwapPartStatus.PENDING ||
-      part.status === ESwapTwapPartStatus.OPEN,
-  ).length;
+  // Flat list results only carry aggregate counts, not individual part statuses.
+  const aggregateOnly =
+    !state.parts.length && state.status === ESwapTwapOrderStatus.OPEN;
+  const remainingParts = aggregateOnly
+    ? Math.max(0, state.numberOfParts - state.filledParts)
+    : state.parts.filter(
+        (part) =>
+          part.status === ESwapTwapPartStatus.PENDING ||
+          part.status === ESwapTwapPartStatus.OPEN,
+      ).length;
   const currentPart =
     state.parts.find((part) => part.status === ESwapTwapPartStatus.OPEN) ??
     state.parts.find((part) => part.status === ESwapTwapPartStatus.PENDING);
@@ -205,7 +238,11 @@ export function getSwapTwapOrderProgress(state: ISwapTwapOrderState) {
   return {
     skippedParts,
     remainingParts,
-    currentPartIndex: currentPart?.index ?? state.numberOfParts,
+    currentPartIndex:
+      currentPart?.index ??
+      (aggregateOnly
+        ? Math.min(state.filledParts + 1, state.numberOfParts)
+        : state.numberOfParts),
     nextPartTime: nextPendingPart?.validFrom,
     unsoldSellAmount,
   };
@@ -244,19 +281,28 @@ function getOrderUnsoldDecimalAmount(order: ISwapTwapLocalOrder): BigNumber {
 export function getSwapTwapRetainedAllowance({
   orders,
   excludeOrderId,
+  userAddress,
+  spender = COMPOSABLE_COW_POLLER_ADDRESS,
   networkId,
   tokenAddress,
 }: {
   orders: ISwapTwapLocalOrder[];
   excludeOrderId?: string;
+  userAddress: string;
+  spender?: string;
   networkId: string;
   tokenAddress: string;
 }) {
   const normalizedToken = tokenAddress.toLowerCase();
+  const owner = userAddress.toLowerCase();
+  const target = spender.toLowerCase();
   const retained = orders.reduce((sum, item) => {
     if (
       (excludeOrderId && item.id === excludeOrderId) ||
       item.networkId !== networkId ||
+      item.userAddress.toLowerCase() !== owner ||
+      (item.allowanceTarget || COMPOSABLE_COW_POLLER_ADDRESS).toLowerCase() !==
+        target ||
       item.isBroadcasted === false ||
       item.createTxStatus === ESwapTxHistoryStatus.FAILED ||
       item.fromToken.contractAddress.toLowerCase() !== normalizedToken ||
@@ -269,32 +315,60 @@ export function getSwapTwapRetainedAllowance({
   return retained.gt(0) ? retained.toFixed() : '0';
 }
 
+export function getSwapTwapOrderRetainedAllowance(
+  order: ISwapTwapLocalOrder,
+  orders: ISwapTwapLocalOrder[],
+) {
+  return order.fromToken.isNative
+    ? '0'
+    : getSwapTwapRetainedAllowance({
+        orders,
+        excludeOrderId: order.id,
+        networkId: order.networkId,
+        userAddress: order.userAddress,
+        tokenAddress: order.fromToken.contractAddress,
+        spender: order.allowanceTarget,
+      });
+}
+
 // Figma B4a–B4d: Trade Again prefills unsold amount and unfilled parts (min 2),
 // or the original total and parts when the order filled completely.
 export function getSwapTwapTradeAgainPrefill(order: ISwapTwapLocalOrder) {
-  const state = order.lastState;
-  if (!state || state.status === ESwapTwapOrderStatus.FILLED) {
-    return {
-      fromToken: order.fromToken,
-      toToken: order.toToken,
-      fromTokenAmount: order.fromTokenAmount,
-      numberOfParts: Math.max(SWAP_TWAP_MIN_PARTS, order.numberOfParts),
-      timeBetweenParts: order.timeBetweenParts,
-      priceProtectionPercent: order.priceProtectionPercent,
-    };
-  }
-  const unsold = getOrderUnsoldDecimalAmount(order);
-  const unfilledParts = Math.max(
-    SWAP_TWAP_MIN_PARTS,
-    state.numberOfParts - state.filledParts,
+  const { lastState: state, timeBetweenParts, priceProtectionPercent } = order;
+  const remaining = state && state.status !== ESwapTwapOrderStatus.FILLED;
+  const numberOfParts = Math.min(
+    SWAP_TWAP_MAX_PARTS,
+    Math.max(
+      SWAP_TWAP_MIN_PARTS,
+      remaining ? state.numberOfParts - state.filledParts : order.numberOfParts,
+    ),
   );
+  const unsold = remaining ? getOrderUnsoldDecimalAmount(order) : undefined;
+  // Older list snapshots persisted atomic amounts in the decimal input field.
+  const total = state
+    ? new BigNumber(state.totalSellAmount)
+        .shiftedBy(-order.fromToken.decimals)
+        .toFixed()
+    : order.fromTokenAmount;
+  const knownProtection =
+    priceProtectionPercent && priceProtectionPercent > 0
+      ? priceProtectionPercent
+      : undefined;
   return {
     fromToken: order.fromToken,
     toToken: order.toToken,
-    fromTokenAmount: unsold.gt(0) ? unsold.toFixed() : order.fromTokenAmount,
-    numberOfParts: Math.min(SWAP_TWAP_MAX_PARTS, unfilledParts),
-    timeBetweenParts: order.timeBetweenParts,
-    priceProtectionPercent: order.priceProtectionPercent,
+    fromTokenAmount: unsold?.gt(0) ? unsold.toFixed() : total,
+    numberOfParts,
+    timeBetweenParts,
+    priceProtectionEdited: knownProtection !== undefined,
+    priceProtectionPercent:
+      knownProtection ??
+      getSwapTwapProtectionTier(
+        getSwapTwapTotalDurationSeconds({
+          numberOfParts,
+          intervalSeconds: timeBetweenParts,
+        }),
+      ).defaultPercent,
   };
 }
 
