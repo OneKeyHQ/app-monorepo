@@ -8,11 +8,15 @@ import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { IHomePageViewedState } from '@onekeyhq/shared/src/logger/scopes/account/scenes/wallet';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
+import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 
 import { HomeBalanceAccountTrigger } from '../../../components/TabPageHeader/components/WalletConnectionGroup';
 import { useHomeBalanceState } from '../../../hooks/useHomeBalanceState';
 import { useWalletTopBannersAtom } from '../../../states/jotai/contexts/accountOverview';
-import { useActiveAccount } from '../../../states/jotai/contexts/accountSelector';
+import {
+  useAccountSelectorSceneInfo,
+  useActiveAccount,
+} from '../../../states/jotai/contexts/accountSelector';
 import { HomeHeaderGesture } from '../components/HomeHeaderGesture';
 import { onHomePageRefresh } from '../components/PullToRefresh';
 import { WalletActions } from '../components/WalletActions';
@@ -181,6 +185,13 @@ function BaseHomeHeaderContainer({ layout }: IHomeHeaderContainerProps) {
   // From the large breakpoint up only: narrower, a long total runs under it.
   const { gtLg } = useMedia();
   const actionsInBalanceRow = !platformEnv.isNative && gtLg;
+  // An address opened from a link has no account of the user's to pick or
+  // name: its auto-made name ("Url Account" and a timestamp) means nothing,
+  // and the page's header already shows the address (OK-69392)
+  const { sceneName } = useAccountSelectorSceneInfo();
+  const showsAccountTrigger =
+    platformEnv.isNative &&
+    sceneName !== EAccountSelectorSceneName.homeUrlAccount;
 
   // Funnel denominator for backup / receive completion rates: log once per
   // (walletId, state) tuple seen this session. Skip `unknown` so we don't
@@ -248,7 +259,7 @@ function BaseHomeHeaderContainer({ layout }: IHomeHeaderContainerProps) {
           <>
             <HomeHeaderGesture onRefresh={onHomePageRefresh}>
               <Stack gap="$2.5">
-                {platformEnv.isNative ? <HomeBalanceAccountTrigger /> : null}
+                {showsAccountTrigger ? <HomeBalanceAccountTrigger /> : null}
                 <HomeOverviewContainer />
               </Stack>
             </HomeHeaderGesture>

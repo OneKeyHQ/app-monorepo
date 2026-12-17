@@ -27,6 +27,7 @@ import {
 
 import type { ISentrySanitizationErrorHandler } from './basicOptions';
 import type { FallbackRender } from '@sentry/react';
+import type { Breadcrumb } from '@sentry/react-native';
 import type { BleError } from 'react-native-ble-plx';
 
 // oxlint-disable-next-line import/export -- re-export from third-party module
@@ -173,7 +174,8 @@ export const initSentry = () => {
     beforeSend: nativeBeforeSend,
     // Each recorded breadcrumb is copied to the native SDK, and the crash
     // reports it sends do not pass through beforeSend.
-    beforeBreadcrumb: sanitizeBreadcrumbUrls,
+    beforeBreadcrumb: (breadcrumb: Breadcrumb) =>
+      sanitizeBreadcrumbUrls(basicOptions.beforeBreadcrumb(breadcrumb)),
   };
   init({
     dsn: process.env.SENTRY_DSN_REACT_NATIVE || '',

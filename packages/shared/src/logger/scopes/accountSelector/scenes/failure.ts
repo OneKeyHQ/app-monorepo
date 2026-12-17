@@ -98,6 +98,46 @@ export class AccountSelectorFailureScene extends BaseScene {
     ];
   }
 
+  // The selection itself threw and the caller could only show a generic
+  // "an error occurred" toast. `phase` is the step that failed (validate-wallet,
+  // selection-update, recent-cache, storage, ...). A selection superseded by a
+  // newer one is not reported here: it resolves false and goes through
+  // accountSelectRejected with a stale* outcome.
+  @LogToLocal({ level: 'warn' })
+  public accountSelectFailed({
+    entry,
+    errorMessage,
+    errorName,
+    num,
+    phase,
+    reason,
+    sceneName,
+    walletKind,
+  }: {
+    entry: string;
+    errorMessage: string | undefined;
+    errorName: string | undefined;
+    num: number;
+    phase: string;
+    reason: string | undefined;
+    sceneName: string | undefined;
+    walletKind: string;
+  }) {
+    return [
+      'accountSelector account selection failed',
+      {
+        entry,
+        errorMessage: redactErrorMessageForLocalLog(errorMessage),
+        errorName,
+        num,
+        phase,
+        reason,
+        sceneName,
+        walletKind,
+      },
+    ];
+  }
+
   // The active-account reload failed and the selector keeps whatever it had —
   // or, for the build phase, an empty account already marked ready. Edge
   // triggered via takeActiveReloadFailureLogSlot: one entry per failing run,

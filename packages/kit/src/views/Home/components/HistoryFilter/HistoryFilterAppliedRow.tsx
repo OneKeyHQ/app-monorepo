@@ -71,7 +71,7 @@ function AppliedChip({
     focusAfterClear(focusAfter);
   };
   return (
-    <XStack h={44} alignItems="center">
+    <XStack h={44} alignItems="center" flexShrink={1} minWidth={0}>
       <Stack
         position="absolute"
         top={6}
@@ -85,6 +85,7 @@ function AppliedChip({
       <XStack
         h={44}
         minWidth={44}
+        flexShrink={1}
         pl="$3"
         alignItems="center"
         cursor="default"
@@ -103,7 +104,10 @@ function AppliedChip({
           size="$bodyMdMedium"
           color="$textInverse"
           numberOfLines={1}
-          maxWidth={160}
+          flexShrink={1}
+          // A date range is read whole (one across New Year names both years) and fits a phone's line; a token's
+          // symbol or a search can run long. Only a line too narrow for it cuts it short.
+          maxWidth={chip.key === 'date' ? undefined : 160}
         >
           {chip.value}
         </SizableText>
@@ -217,7 +221,7 @@ export function HistoryFilterAppliedRow() {
       testID="history-filter-applied"
     >
       {chipNodes}
-      <XStack columnGap="$1" alignItems="center">
+      <XStack columnGap="$1" alignItems="center" maxWidth="100%">
         {lastChip}
         <XStack
           h={44}

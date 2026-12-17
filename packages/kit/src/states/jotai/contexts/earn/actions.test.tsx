@@ -40,10 +40,29 @@ const mockReadCategory = jest.fn<
 >();
 const mockSetRawData: jest.MockedFunction<ISetRawData> = jest.fn();
 
+const mockGetEarnCatalog = jest.fn<void, []>();
+
+jest.mock('@onekeyhq/components', () => ({
+  ...jest.requireActual<typeof import('@onekeyhq/components')>(
+    '@onekeyhq/components',
+  ),
+  useDeferredPromise: jest.requireActual<
+    typeof import('../../../../../../components/src/hooks/useDeferredPromise')
+  >('../../../../../../components/src/hooks/useDeferredPromise')
+    .useDeferredPromise,
+  getCurrentVisibilityState: () => true,
+  onVisibilityStateChange: () => () => undefined,
+  useNetInfo: () => ({ isRawInternetReachable: true }),
+}));
+jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
+  useRouteIsFocusedWhenEnabled: () => true,
+}));
+
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
     serviceStaking: {
+      getEarnCatalog: () => mockGetEarnCatalog(),
       getAvailableAssets: (args: { type: EAvailableAssetsTypeEnum }) =>
         mockReadCategory(args),
     },
@@ -222,6 +241,7 @@ describe('useEarnActions', () => {
       resolveRefresh?.([]);
       await pending;
     });
+    expect(mockGetEarnCatalog).not.toHaveBeenCalled();
     unmount();
   });
 
@@ -287,6 +307,7 @@ describe('useEarnActions', () => {
       fixedIncome: 'ready',
     });
     expect(result.current.isRetryingAssets).toBe(false);
+    expect(mockGetEarnCatalog).not.toHaveBeenCalled();
     unmount();
   });
 
@@ -311,6 +332,7 @@ describe('useEarnActions', () => {
     });
     expect(result.current.hasAssetError).toBe(true);
     expect(result.current.hasMissingAssetError).toBe(true);
+    expect(mockGetEarnCatalog).not.toHaveBeenCalled();
     unmount();
   });
 

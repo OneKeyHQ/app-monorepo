@@ -269,6 +269,49 @@ describe('initSentry', () => {
     ).toEqual(otherBreadcrumbs);
   });
 
+  test('records a contract lookup without its 32-byte hex', () => {
+    jest.isolateModules(() => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports, global-require
+      const {
+        initSentry,
+      }: {
+        initSentry: () => void;
+      } = require('./index.native');
+
+      initSentry();
+    });
+    // secp256k1 private key 1: as text it has the form of a token contract.
+    const hex64 = `0x${'0'.repeat(63)}1`;
+    const detailUrl = 'https://swap.onekey.so/swap/v1/token/detail';
+    const query = `?networkId=aptos--1&contractAddress=${hex64}`;
+    const beforeBreadcrumb = initMock.mock.calls[0][0].beforeBreadcrumb;
+    expect(beforeBreadcrumb).toBeDefined();
+
+    // The request URL keeps neither its query nor the hex.
+    const recorded = beforeBreadcrumb?.({
+      category: 'xhr',
+      data: { method: 'GET', url: `${detailUrl}${query}` },
+    });
+    expect(recorded?.data).toEqual({ method: 'GET', url: detailUrl });
+    expect(JSON.stringify(recorded)).not.toContain(hex64.slice(2));
+
+    // A query kept in a field of its own beside the URL loses the hex.
+    expect(
+      beforeBreadcrumb?.({
+        category: 'xhr',
+        data: {
+          method: 'GET',
+          url: `${detailUrl}${query}`,
+          'http.query': query,
+        },
+      })?.data,
+    ).toEqual({
+      method: 'GET',
+      url: detailUrl,
+      'http.query': '?networkId=aptos--1&contractAddress=****',
+    });
+  });
+
   test.each([
     [false, 2, 'Operation was cancelled', 'main'],
     [true, 2, 'Operation was cancelled', 'bg'],

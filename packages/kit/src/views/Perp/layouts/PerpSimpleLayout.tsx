@@ -26,14 +26,12 @@ import { getChartColorWithAlpha } from '@onekeyhq/kit/src/components/Lightweight
 import { RollingNumberText } from '@onekeyhq/kit/src/components/RollingNumberText';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
-import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector/atoms';
 import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import { usePerpsActiveOpenOrdersAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
 import {
   EJotaiContextStoreNames,
   settingsValuePersistAtom,
   usePerpTokenSelectorTabsAtom,
-  usePerpsAccountLoadingInfoAtom,
   usePerpsActiveAccountAtom,
   usePerpsComputedAccountValueAtom,
   useSettingsValuePersistAtom,
@@ -69,8 +67,8 @@ import { useSimpleMarketFavorites } from '../components/Simple/useSimpleMarketFa
 import { usePerpsAccountScopedPositionsState } from '../hooks/usePerpsAccountScopedActivePositions';
 import { usePerpsAccountScopedActiveTwapOrders } from '../hooks/usePerpsAccountScopedActiveTwapOrders';
 import {
-  useIsPerpsAccountSelectionResolved,
   usePerpsAccountScopedCacheAddress,
+  usePerpsAccountSelectionState,
 } from '../hooks/usePerpsAccountScopedCacheAddress';
 import { useShowDepositWithdrawModal } from '../hooks/useShowDepositWithdrawModal';
 import { useShowPortfolio } from '../hooks/useShowPortfolio';
@@ -245,21 +243,10 @@ function PerpSimpleLayoutContent() {
   const refreshInProgressRef = useRef(false);
   const [accountSummaryHeight, setAccountSummaryHeight] = useState(80);
   const [account] = usePerpsActiveAccountAtom();
-  const [accountLoading] = usePerpsAccountLoadingInfoAtom();
-  const { activeAccount: selectedWalletAccount } = useActiveAccount({ num: 0 });
-  const isAccountSelectionResolved = useIsPerpsAccountSelectionResolved();
+  const { isAccountSelectionResolved, isAccountSelectionPending } =
+    usePerpsAccountSelectionState();
   const address = isAccountSelectionResolved ? account.accountAddress : null;
   const hasAccount = Boolean(address);
-  const selectedAccountId =
-    selectedWalletAccount.indexedAccount?.id ??
-    selectedWalletAccount.account?.id;
-  const isAccountUnavailable = Boolean(
-    selectedAccountId && account.unavailableForAccountId === selectedAccountId,
-  );
-  const isAccountSelectionPending =
-    !selectedWalletAccount.ready ||
-    accountLoading.selectAccountLoading ||
-    (!isAccountSelectionResolved && !isAccountUnavailable);
   const [timePeriod, setTimePeriod] = useState<IPortfolioTimePeriod>('week');
   const { showPortfolio } = useShowPortfolio({
     initialTimePeriod: timePeriod,

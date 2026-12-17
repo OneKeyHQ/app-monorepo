@@ -10,7 +10,10 @@ import {
 } from '@onekeyhq/components';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
-import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import {
+  EJotaiContextStoreNames,
+  useSettingsPersistAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 
@@ -25,6 +28,7 @@ import {
   useEarnDesktopWalletHoldings,
 } from '../../components/desktopHome/useEarnDesktopHomeData';
 import { EarnProviderMirror } from '../../EarnProviderMirror';
+import { useIsEarnDesktopDesign } from '../../hooks/useEarnLayout';
 
 /**
  * Loans on a phone-wide screen: the Loans list the wide home has as a tab,
@@ -35,6 +39,8 @@ function EarnLoansContent() {
   const intl = useIntl();
   const tabBarHeight = useScrollContentTabBarOffset();
   const isActive = useRouteIsFocused();
+  const wide = useIsEarnDesktopDesign();
+  const [{ currencyInfo }] = useSettingsPersistAtom();
   const {
     marketList,
     isListReady,
@@ -45,10 +51,15 @@ function EarnLoansContent() {
     hasListError,
     retryList,
     retryFailedReserves,
-  } = useEarnDesktopMarkets({ isActive, useStrictDesktop: true });
+  } = useEarnDesktopMarkets({
+    isActive,
+    enabled: !wide,
+    useStrictDesktop: true,
+  });
   // The account's loans, over the list
   const accountMarkets = useEarnDesktopAccountMarkets({
     markets: marketList,
+    sharedCurrency: wide ? currencyInfo.id : undefined,
     isListReady,
     isActive,
     listGeneration,
@@ -109,6 +120,7 @@ function EarnLoansContent() {
         >
           <YStack px="$pagePadding" pt="$2" pb="$10">
             <EarnDesktopBorrowTab
+              isActive={isActive}
               markets={markets}
               isLoaded={isLoaded}
               hasListError={hasListError}

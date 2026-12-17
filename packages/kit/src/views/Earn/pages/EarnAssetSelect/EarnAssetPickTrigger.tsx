@@ -131,7 +131,9 @@ export function EarnAssetPickTrigger({
   const token =
     pick.kind === 'token'
       ? tokens.find(
-          (item) => item.symbol.toUpperCase() === pick.symbol.toUpperCase(),
+          (item) =>
+            item.symbol.toUpperCase() === pick.symbol.toUpperCase() &&
+            (!pick.assetId || item.assetId === pick.assetId),
         )
       : undefined;
   const label =
