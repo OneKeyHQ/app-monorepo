@@ -2793,7 +2793,7 @@ test('reuses semantic cache across base merges, relocates shifted diff anchors, 
   assert.equal(waivers[0].by, 'huhuanming');
 
   const briefV2 = await analyzeArchWithModel(factsV2, rulesV2, {
-    cache: briefV1,
+    cache: { ...briefV1, runCount: 2 },
     priorContext: { waivers, reviewThreads: [], totalReviewThreads: 1 },
     apiKey: 'mock-key',
     fetchImpl: async () => {
@@ -2803,6 +2803,16 @@ test('reuses semantic cache across base merges, relocates shifted diff anchors, 
   assert.equal(briefV2.cached, true);
   assert.equal(briefV2.cacheHitType, 'semantic');
   assert.equal(briefV2.headSha, factsV2.headSha);
+  assert.equal(briefV2.runCount, 3);
+  assert.equal(briefV2.prStage, 'converging');
+  const sameHead = await analyzeArchWithModel(factsV2, rulesV2, {
+    cache: briefV2,
+    apiKey: 'mock-key',
+    fetchImpl: async () => assert.fail('Same head should reuse the cache'),
+  });
+  assert.equal(sameHead.cacheHitType, 'exact');
+  assert.equal(sameHead.runCount, 3);
+  assert.equal(sameHead.prStage, 'converging');
   assert.equal(briefV2.items[0].diffAnchor.line, 51);
   assert.equal(briefV2.gateSignals.openDecisions.length, 0);
   assert.equal(briefV2.gateSignals.waived.length, 1);
@@ -3116,6 +3126,24 @@ test('enforces strict bot origin, authorized conclusive replies, and explicit ap
       headSha: 'h2',
       priorContext: { reviewThreads: [{ ...root, ...reply, latestReply }] },
     })[1].state;
+  const longItem = { ...items[1], finding: 'Detailed evidence. '.repeat(1500) };
+  const cached = JSON.parse(
+    Buffer.from(encodeBriefPayload({ items: [longItem] }), 'base64').toString(),
+  );
+  const diff = parsePrDiff(
+    `diff --git a/${verifyPath} b/${verifyPath}\n@@ -0,0 +1 @@\n+paste();`,
+  );
+  const [original] = buildInlineReviewComments({ items: [longItem] }, diff);
+  const [retried] = buildInlineReviewComments(cached, diff);
+  assert.notEqual(original.body, retried.body);
+  const cachedState = (body) =>
+    buildFindingLedger(cached.items, {
+      headSha: 'h2',
+      priorContext: { reviewThreads: [{ ...root, ...reply, body }] },
+    })[0].state;
+  assert.equal(cachedState(original.body), 'ACKNOWLEDGED');
+  assert.equal(cachedState(retried.body), 'ACKNOWLEDGED');
+  assert.equal(cachedState(`${retried.body} changed`), 'OPEN');
   for (const verdict of [
     '结论：**排除**',
     '结论：已排除',

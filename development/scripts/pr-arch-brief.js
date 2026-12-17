@@ -442,7 +442,6 @@ function findAuthorizedVerificationReply(thread) {
 }
 
 function inlineBodyHash(item) {
-  if (item.inlineBodyHash) return item.inlineBodyHash;
   const body = inlineCommentBody(item, buildFindingKey(item.ruleId, item));
   return body ? sha256(body) : null;
 }
@@ -451,9 +450,12 @@ function findInlineReply(item, threads, headSha) {
   const anchor = item.diffAnchor;
   if (!headSha || !anchor) return null;
   // Rule/path is sufficient for publication deduplication, never for dismissal.
-  const expected = inlineBodyHash(item);
+  // A retry after the sticky update may publish the clipped cached body.
+  const expected = new Set(
+    [item.inlineBodyHash, inlineBodyHash(item)].filter(Boolean),
+  );
   const thread =
-    expected &&
+    expected.size > 0 &&
     threads.findLast(
       (t) =>
         t.originalCommit === headSha &&
@@ -462,7 +464,7 @@ function findInlineReply(item, threads, headSha) {
         t.line === anchor.line &&
         t.side === anchor.side &&
         isTrustedArchBotThread(t) &&
-        sha256(t.body) === expected,
+        expected.has(sha256(t.body)),
     );
   return findAuthorizedVerificationReply(thread);
 }
@@ -1540,6 +1542,7 @@ async function analyzeArchWithModel(
       inputDigest,
       semanticDigest,
       prStage,
+      runCount: priorReviewCount(cache, facts.headSha) + 1,
       items: relocatedItems,
       ledger,
       health,
@@ -1771,7 +1774,7 @@ function compactBriefForEmbedding(
         ? {
             stickyFingerprint: stickyFingerprint(item),
             ...(item.diffAnchor && getRuleInlinePolicy(item.ruleId) === 'inline'
-              ? { inlineBodyHash: inlineBodyHash(item) }
+              ? { inlineBodyHash: item.inlineBodyHash || inlineBodyHash(item) }
               : {}),
           }
         : {}),

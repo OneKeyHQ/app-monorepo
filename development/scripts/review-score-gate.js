@@ -300,6 +300,7 @@ function stripLineSuffix(target) {
 function normalizeTitleForDedup(title) {
   return String(title || '')
     .toLowerCase()
+    .replace(/\*\*（signalscore: \d+\/100）\s*$/, '')
     .replace(
       /^\*{0,2}<sub><sub>!\[[^\]]*\]\([^)]*\)<\/sub><\/sub>\*{0,2}\s*/i,
       '',
@@ -471,6 +472,13 @@ function parseUnifiedDiffIndex(diffText) {
   let hunkLeftLine = 0;
   let trackInlineDeletions = false;
   const lines = diffText.split(/\r?\n/);
+  // Reviewers can reference a LEFT line by either path of a rename.
+  const recordDeletion = (start, end) => {
+    if (currentLeftFile)
+      pushHunkRange(deletionHunks, currentLeftFile, start, end);
+    if (currentFile && currentFile !== currentLeftFile)
+      pushHunkRange(deletionHunks, currentFile, start, end);
+  };
 
   for (const line of lines) {
     if (line.startsWith('diff --git ')) {
@@ -517,15 +525,9 @@ function parseUnifiedDiffIndex(diffText) {
             end: rightStart + rightCount - 1,
           });
         }
-        const delFile = currentLeftFile || currentFile;
-        if (delFile && leftCount > 0) {
+        if (leftCount > 0) {
           if (!currentFile || rightCount === 0) {
-            pushHunkRange(
-              deletionHunks,
-              delFile,
-              leftStart,
-              leftStart + leftCount - 1,
-            );
+            recordDeletion(leftStart, leftStart + leftCount - 1);
           } else {
             trackInlineDeletions = true;
           }
@@ -534,11 +536,8 @@ function parseUnifiedDiffIndex(diffText) {
     } else if (inHunk && currentFile && line.startsWith('+')) {
       filesWithAdditions.add(currentFile);
     } else if (inHunk && trackInlineDeletions) {
-      const delFile = currentLeftFile || currentFile;
       if (line.startsWith('-')) {
-        if (delFile && hunkLeftLine >= 1) {
-          pushHunkRange(deletionHunks, delFile, hunkLeftLine, hunkLeftLine);
-        }
+        if (hunkLeftLine >= 1) recordDeletion(hunkLeftLine, hunkLeftLine);
         hunkLeftLine += 1;
       } else if (line.startsWith(' ')) {
         hunkLeftLine += 1;
@@ -1104,6 +1103,8 @@ function scoreFinding(finding, options = {}) {
     effectiveCategory,
     publishAction,
     duplicateOfThreadId,
+    // Only the matched review decision can request non-author confirmation.
+    requiresNonAuthorConfirm: undefined,
     scoreBreakdown: {
       baseImpact,
       typeAlignment,
@@ -1370,11 +1371,18 @@ function evaluateReview(draft, prContext = {}, options = {}) {
       live: true,
     });
     scored.forEach((item, index) => {
+      const { action, threadId, requiresNonAuthorConfirm } = actions[index];
+      if (action === 'REPLY_THREAD' && threadId) {
+        item.publishAction = action;
+        item.duplicateOfThreadId = threadId;
+        return;
+      }
+      if (item.isNewRegressionInLatestPush === true) return;
+      if (requiresNonAuthorConfirm) item.requiresNonAuthorConfirm = true;
       if (
         item.decision === 'PUBLISH' &&
         item.publishAction === 'NEW_THREAD' &&
-        item.isNewRegressionInLatestPush !== true &&
-        ['KEEP_CLOSED', 'SUMMARY_ONLY'].includes(actions[index].action)
+        ['KEEP_CLOSED', 'SUMMARY_ONLY'].includes(action)
       ) {
         item.decision = 'SUMMARY_ONLY';
         item.scoreBreakdown.penaltyReasons.push(CLOSED_DUPLICATE_REASON);
@@ -1624,6 +1632,14 @@ function renderMarkdownReport(result) {
     );
   }
   lines.push(`- **门禁判定**: ${verdictLabel}`);
+  if (!isShadow) {
+    for (const finding of result.summaryOnly) {
+      if (finding.requiresNonAuthorConfirm)
+        lines.push(
+          `- **P0 需非作者确认** ${escapeMdCell(finding.title)}（\`${finding.file}${finding.line ? `:${finding.line}` : ''}\`）`,
+        );
+    }
+  }
   lines.push('');
 
   if (Array.isArray(result.gateErrors) && result.gateErrors.length > 0) {

@@ -165,6 +165,7 @@ test('closed-thread shadow never silently keeps P0 closed on PR-author-only deci
         file,
         line: 11,
         existingThreadId: 'reviewer-closed-p0',
+        requiresNonAuthorConfirm: true, // The draft cannot override the decision.
         title: 'Verify fee cap before signing',
         problem: 'Fee cap check is skipped.',
         evidence: { executionPath: 'applyFeeCap skips upper bound check' },
@@ -177,6 +178,22 @@ test('closed-thread shadow never silently keeps P0 closed on PR-author-only deci
     assert.equal(live.verdict, 'REQUEST_CHANGES');
     assert.equal(live.summaryOnly.length, 2);
     const payload = buildPublishPayload(live);
+    assert.equal(
+      live.summaryOnly.find((f) => f.line === 10).requiresNonAuthorConfirm,
+      true,
+    );
+    assert.equal(
+      live.summaryOnly.find((f) => f.line === 11).requiresNonAuthorConfirm,
+      undefined,
+    );
+    assert.match(
+      payload.appendixMarkdown,
+      /P0 需非作者确认.*Verify destination before signing/,
+    );
+    assert.doesNotMatch(
+      payload.appendixMarkdown,
+      /P0 需非作者确认.*Verify fee cap before signing/,
+    );
     assert.equal(payload.comments.length, 0);
     assert.match(
       payload.appendixMarkdown,
@@ -293,7 +310,7 @@ test('closed-thread shadow never silently keeps P0 closed on PR-author-only deci
   );
 });
 
-test('closed-thread shadow keeps a decided issue closed, routes new evidence to the old thread, and preserves independent findings', () => {
+test('closed-thread shadow keeps a decided issue closed, routes new evidence to the old thread, and preserves independent findings', async (t) => {
   const file = 'packages/kit/src/refresh.ts';
   const thread = {
     id: 'closed-thread',
@@ -414,6 +431,42 @@ test('closed-thread shadow keeps a decided issue closed, routes new evidence to 
     [originalFinding.title, draft.findings[3].title],
   );
   assert.equal(buildPublishPayload(live).comments.length, 2);
+  await t.test('routes live evidence to the resolved thread', () => {
+    for (const mode of ['soft', 'strict']) {
+      const payload = buildPublishPayload(
+        evaluateReview(draft, context, { mode }),
+      );
+      assert.deepEqual(
+        payload.comments
+          .map((c) => [c.line, c.action, c.replyToThreadId])
+          .toSorted(([left], [right]) => left - right),
+        [
+          [11, 'REPLY_THREAD', thread.id],
+          [12, 'NEW_THREAD', null],
+        ],
+      );
+    }
+  });
+  await t.test(
+    'recognizes a gate-generated scored title at the same anchor',
+    () => {
+      const first = evaluateReview(
+        { ...draft, findings: [originalFinding] },
+        { ...context, existingThreads: [] },
+      );
+      const title = buildPublishPayload(first).comments[0].body.split('\n')[0];
+      for (const line of [10, 11]) {
+        const rerun = evaluateReview(
+          { ...draft, findings: [originalFinding] },
+          {
+            ...context,
+            existingThreads: [{ ...thread, title, line }],
+          },
+        );
+        assert.equal(rerun.published.length, line === 10 ? 0 : 1);
+      }
+    },
+  );
   assert.doesNotMatch(renderMarkdownReport(live), /本次发布 0 条行内评论/);
   const fresh = {
     ...originalFinding,
@@ -1915,6 +1968,23 @@ test('collect-context counts distinct bot heads and protects fresh or evidenced 
   const deletion =
     'diff --git a/keep.ts b/keep.ts\n--- a/keep.ts\n+++ b/keep.ts\n@@ -5,5 +5,2 @@\n keep();\n-first();\n-second();\n-third();\n next();\n';
   const mixed = `${deletion}@@ -13,0 +11 @@\n+added();\n`;
+  for (const hunk of [
+    '@@ -7 +6,0 @@\n-old();',
+    '@@ -7,2 +7 @@\n-old();\n keep();',
+  ]) {
+    const diffText = `${context.diffText}\ndiff --git a/old.ts b/new.ts\n--- a/old.ts\n+++ b/new.ts\n${hunk}`;
+    for (const renamedPath of ['new.ts', 'old.ts']) {
+      const check = (line) =>
+        score(
+          {
+            newEvidence: { ...evidence, file: renamedPath, side: 'LEFT', line },
+          },
+          { diffText },
+        ).scoreBreakdown.hasNewEvidence;
+      assert.equal(check(7), true, renamedPath);
+      assert.equal(check(8), false, renamedPath);
+    }
+  }
   for (const [diffText, side, line, decays] of [
     [deletion, undefined, 8, false],
     [deletion, undefined, 5, true],
