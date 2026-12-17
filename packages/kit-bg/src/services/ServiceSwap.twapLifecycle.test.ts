@@ -512,6 +512,38 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     expect(apiError).toMatchObject({ autoToast: false });
   });
 
+  it.each([
+    ['pending', ESwapTwapOrderStatus.OPEN],
+    ['success', ESwapTwapOrderStatus.FILLED],
+    ['partiallyFilled', ESwapTwapOrderStatus.PARTIALLY_FILLED],
+    ['expired', ESwapTwapOrderStatus.EXPIRED],
+    ['canceled', ESwapTwapOrderStatus.CANCELLED],
+  ])(
+    'reconciles a %s parent without remapping its parts',
+    async (status, expected) => {
+      const order = buildOrder();
+      const { service, post, ordersById } = createService([order]);
+      const parts = buildServerState().parts;
+      post.mockResolvedValueOnce({
+        data: { code: 0, data: [{ ...flatOrder(), status, parts }] },
+      });
+
+      const [refreshed] = await service.refreshTwapOrders(scope);
+
+      expect(refreshed.lastState?.status).toBe(expected);
+      expect(ordersById.get(order.id)?.lastState?.status).toBe(expected);
+      expect(refreshed.lastState?.parts[0].status).toBe('cancelled');
+    },
+  );
+
+  it('rejects unsupported parent states even when they are valid for other swaps', async () => {
+    const { service, post } = createService();
+    post.mockResolvedValueOnce({
+      data: { code: 0, data: [{ ...flatOrder(), status: 'refunded' }] },
+    });
+    expect(await service.refreshTwapOrders(scope)).toEqual([]);
+  });
+
   it('loads TWAP orders from the list and uses each item state', async () => {
     const state = buildServerState({
       status: ESwapTwapOrderStatus.OPEN,
