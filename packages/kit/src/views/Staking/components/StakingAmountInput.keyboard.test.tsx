@@ -12,6 +12,9 @@ import { StakingAmountInput } from './StakingAmountInput';
 
 const mockFocus = jest.fn();
 const mockCurrentlyFocusedInput = jest.fn<unknown, []>(() => null);
+let mockLastInputProps:
+  | { showSoftInputOnFocus?: boolean; disableKeyboardShortcuts?: boolean }
+  | undefined;
 
 function MockAmountInput({
   inputProps,
@@ -21,8 +24,11 @@ function MockAmountInput({
     ref?: RefObject<{ focus: () => void; blur: () => void } | null>;
     onFocus?: () => void;
     onBlur?: (event: FocusEvent<HTMLInputElement>) => void;
+    showSoftInputOnFocus?: boolean;
+    disableKeyboardShortcuts?: boolean;
   };
 }) {
+  mockLastInputProps = inputProps;
   const { loading, ref } = inputProps;
   useLayoutEffect(() => {
     if (!ref || loading) return;
@@ -203,6 +209,33 @@ describe('StakingAmountInput iOS keyboard accessory', () => {
     view.rerender(amountInput(false));
     fireEvent.click(view.getByText('Select 50%'));
     expect(selectPercentage).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('StakingAmountInput in-app keypad', () => {
+  it('raises neither the system keyboard nor the iPad shortcut bar', () => {
+    render(
+      <StakingAmountInput
+        title="Amount"
+        value=""
+        inAppKeypad
+        onSelectPercentageStage={onSelectPercentageStage}
+      />,
+    );
+    expect(mockLastInputProps?.showSoftInputOnFocus).toBe(false);
+    expect(mockLastInputProps?.disableKeyboardShortcuts).toBe(true);
+  });
+
+  it('keeps the system keyboard and its shortcut bar without the keypad', () => {
+    render(
+      <StakingAmountInput
+        title="Amount"
+        value=""
+        onSelectPercentageStage={onSelectPercentageStage}
+      />,
+    );
+    expect(mockLastInputProps?.showSoftInputOnFocus).toBeUndefined();
+    expect(mockLastInputProps?.disableKeyboardShortcuts).toBeUndefined();
   });
 });
 

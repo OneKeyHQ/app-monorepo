@@ -36,9 +36,8 @@ import { buildKeyboardPressProps } from './desktopHome/earnDesktopPressable';
 
 const BANNER_HEIGHT = 200;
 // Card 200 + 8 gap + 6 dot + 16 to the next section. Kept fixed so a cold
-// start reserves the final height (OK-60299) and the header gesture wrapper
-// can exclude exactly this band (OK-61516).
-export const EARN_HOME_BANNER_BLOCK_HEIGHT = BANNER_HEIGHT + 30;
+// start reserves the final height (OK-60299).
+const EARN_HOME_BANNER_BLOCK_HEIGHT = BANNER_HEIGHT + 30;
 // $pagePadding ($5) split into container padding + per-card margin, so the
 // card still lands on the design's 353pt width while its drop shadow has room
 // to fall inside the pager's clipping viewport. Both halves are s()-scaled

@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -29,12 +30,19 @@ import {
   Toast,
   XStack,
   YStack,
+  isNativeTablet,
   runAfterActionListClose,
   useClipboard,
+  useIPadModalPageWidth,
   useMedia,
   useSafeAreaInsets,
   useTheme,
 } from '@onekeyhq/components';
+import {
+  type IOverlayWidthClass,
+  getOverlayWidthClass,
+  useOverlayWidthClass,
+} from '@onekeyhq/components/src/hooks/useOverlayWidthClass';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
@@ -107,6 +115,7 @@ import {
   SwapTokenSelectorDesktop,
   buildSwapTokenSelectorAssetNetworks,
   getSwapTokenSelectorTokenKey,
+  removeImeCompositionSpaces,
 } from '../../components/SwapTokenSelectorDesktop';
 import { useSwapAddressInfo } from '../../hooks/useSwapAccount';
 import { useSwapSelectorAssetNetworks } from '../../hooks/useSwapSelectorAssetNetworks';
@@ -152,6 +161,7 @@ import {
   isSwapStockTokenSearchMatch,
   isSwapTokenSelectorFromNetworkBridgeOnly,
   normalizeSwapStockSelectableToken,
+  shouldShowSwapTokenSelectorNetworkColumn,
 } from './SwapTokenSelectModal.utils';
 
 import type { ISwapFavoriteWatchlist } from '../../hooks/useSwapTokenSelectorFavorites';
@@ -332,6 +342,21 @@ function useStockMetadata({
   };
 }
 
+// A page knows the width of its iPad sheet only inside Page.
+function SheetWidthClassReporter({
+  onChange,
+}: {
+  onChange: (widthClass: IOverlayWidthClass) => void;
+}) {
+  const width = useIPadModalPageWidth();
+  useLayoutEffect(() => {
+    if (width) {
+      onChange(getOverlayWidthClass(width));
+    }
+  }, [onChange, width]);
+  return null;
+}
+
 function SwapTokenSelectListSkeletonItem() {
   return (
     <ListItem>
@@ -474,8 +499,26 @@ const SwapTokenSelectPage = ({
     return undefined;
   }, [isSwapStockSelectTarget, showLpTokenFilterSwitch, showLpTokensOnly]);
   const { gtMd, md } = useMedia();
-  const useDesktopTokenSelector =
-    SUPPORTS_DESKTOP_TOKEN_SELECTOR && gtMd && !isSwapStockSelectTarget;
+  const windowWidthClass = useOverlayWidthClass();
+  const [sheetWidthClass, setSheetWidthClass] = useState<IOverlayWidthClass>();
+  const onSheetWidthClassChange = useCallback(
+    (widthClass: IOverlayWidthClass) => {
+      setSheetWidthClass(widthClass);
+      // Only the network column has a network search.
+      if (widthClass === 'compact') {
+        setNetworkSearchInputValue('');
+      }
+    },
+    [],
+  );
+  const useDesktopTokenSelector = shouldShowSwapTokenSelectorNetworkColumn({
+    supportsDesktopSelector: SUPPORTS_DESKTOP_TOKEN_SELECTOR,
+    gtMd,
+    isTablet: isNativeTablet(),
+    isSwapStockSelectTarget,
+    sheetWidthClass,
+    windowWidthClass,
+  });
   const favoritesEnabled = Boolean(
     useDesktopTokenSelector && favoriteWatchlist,
   );
@@ -505,7 +548,7 @@ const SwapTokenSelectPage = ({
     ? (selectorAddressInfo.accountInfo?.account?.id ??
       selectorAddressInfo.accountInfo?.dbAccount?.id)
     : undefined;
-  // The desktop sidebar and the compact "more networks" page summarize
+  // The network column and the compact "more networks" page summarize
   // wallet holdings independently of the token filter.
   const selectorAllNetworkTokenListCacheKey = useMemo(
     () =>
@@ -1799,9 +1842,12 @@ const SwapTokenSelectPage = ({
         title={intl.formatMessage({ id: ETranslations.token_selector_title })}
         modalContentMaxWidth={useDesktopTokenSelector ? 880 : undefined}
         modalContentMaxHeight={useDesktopTokenSelector ? 700 : undefined}
-        {...(!useDesktopTokenSelector
-          ? {
-              headerSearchBarOptions: {
+        // Always passed: the header keeps the last bar it got until told
+        // otherwise, so unfolding would show it above the desktop one
+        headerSearchBarOptions={
+          useDesktopTokenSelector
+            ? undefined
+            : {
                 placeholder: intl.formatMessage({
                   id: ETranslations.token_selector_search_placeholder,
                 }),
@@ -1823,11 +1869,11 @@ const SwapTokenSelectPage = ({
                       ],
                     }
                   : {}),
-              },
-            }
-          : {})}
+              }
+        }
       />
       <Page.Body>
+        <SheetWidthClassReporter onChange={onSheetWidthClassChange} />
         {useDesktopTokenSelector && allNetwork ? (
           <SwapTokenSelectorDesktop
             key={desktopSessionScopeKey}
@@ -1866,7 +1912,7 @@ const SwapTokenSelectPage = ({
             onNetworkSearchChange={setNetworkSearchInputValue}
             onTokenSearchChange={(text) => {
               setSearchInputValue(text);
-              setSearchKeyword(text.trim());
+              setSearchKeyword(removeImeCompositionSpaces(text).trim());
             }}
             onSelectNetwork={(network) => {
               onSelectCurrentNetwork(network);
@@ -2114,7 +2160,7 @@ const SwapTokenSelectPageWithProvider = () => {
   // watchlist store is only mounted where the two-pane selector can show
   // Favorites; like Market, travel mode has none.
   const supportsFavorites =
-    SUPPORTS_DESKTOP_TOKEN_SELECTOR &&
+    (SUPPORTS_DESKTOP_TOKEN_SELECTOR || isNativeTablet()) &&
     selectTarget !== 'swapStock' &&
     travelModeManager.getRuntimeEnvironmentSync().profile.kind !==
       'travel-mode';

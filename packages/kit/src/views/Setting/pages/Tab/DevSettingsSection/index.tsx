@@ -1220,8 +1220,7 @@ const BaseDevSettingsSection = () => {
         key: 'navigation',
         title: 'Navigation Diagnostics',
         description: 'Navigation rootState tabNavigator 排查',
-        keywords:
-          'navigation rootstate rootnavigationref tabletmainviewnavigationref tabnavigator router',
+        keywords: 'navigation rootstate rootnavigationref tabnavigator router',
       },
       {
         key: 'data',
