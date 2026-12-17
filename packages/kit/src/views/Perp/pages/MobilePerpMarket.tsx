@@ -44,7 +44,6 @@ import type {
   IAppPagerChange,
   IAppPagerPage,
   IAppPagerRef,
-  IAppPagerTabBarProps,
 } from '@onekeyhq/kit/src/components/AppPager/types';
 import { useAppPagerController } from '@onekeyhq/kit/src/components/AppPager/useAppPagerController';
 import { TradingModeBadge } from '@onekeyhq/kit/src/components/TradingModeBadge';
@@ -78,6 +77,7 @@ import { PerpMarketIntroContent } from '../components/MarketDetail/PerpMarketInt
 import { PerpCandles } from '../components/PerpCandles';
 import PerpMarketFooter from '../components/PerpMarketFooter';
 import { PerpOrderBook } from '../components/PerpOrderBook';
+import { usePerpMarketBookTabBarStyle } from '../components/perpPagerNativeTabBar';
 import { PerpRecentTrades } from '../components/PerpRecentTrades';
 import { MobilePerpMarketHeader } from '../components/TickerBar/MobilePerpMarketHeader';
 import { FavoriteButton } from '../components/TokenSelector/PerpTokenSelectorRow';
@@ -455,18 +455,16 @@ function MobileMarketBookTabBar({
   activeTab,
   onChange,
   getButtonProps,
-  background,
 }: {
   activeTab: IMobileMarketBookTab;
   onChange: (key: IMobileMarketBookTab) => void;
   getButtonProps?: ReturnType<
     typeof usePerpMarketTabList<IMobileMarketBookTab>
   >['getButtonProps'];
-  background?: '$bgApp';
 }) {
   const intl = useIntl();
   return (
-    <XStack bg={background} role="tablist" px="$4" py="$1.5" gap="$1">
+    <XStack role="tablist" px="$4" py="$1.5" gap="$1">
       {MOBILE_MARKET_BOOK_TABS.map((item) => {
         const { key, testID } = item;
         const selected = activeTab === key;
@@ -699,6 +697,7 @@ function MobilePerpMarketChartPager({
   isInteractionOverlayOpen: boolean;
   onInteractionOverlayOpenChange: (isOpen: boolean) => void;
 }) {
+  const intl = useIntl();
   const bookPagerRef = useRef<IAppPagerRef>(null);
   const [activeBookTab, setActiveBookTab] =
     useState<IMobileMarketBookTab>('orderBook');
@@ -726,15 +725,25 @@ function MobilePerpMarketChartPager({
     [onInteractionOverlayOpenChange],
   );
 
-  const renderTabBar = useCallback(
-    ({ onTabPress }: IAppPagerTabBarProps) => (
-      <MobileMarketBookTabBar
-        activeTab={activeBookTab}
-        onChange={onTabPress}
-        background="$bgApp"
-      />
-    ),
-    [activeBookTab],
+  const tabBarStyle = usePerpMarketBookTabBarStyle();
+  const nativeTabBar = useMemo(
+    () => ({
+      controlled: true,
+      selectedKey: activeBookTab,
+      items: MOBILE_MARKET_BOOK_TABS.map(({ key, title, testID }) => ({
+        key,
+        title: intl.formatMessage({ id: title }),
+        testID,
+      })),
+      style: tabBarStyle,
+    }),
+    [activeBookTab, intl, tabBarStyle],
+  );
+  const handleNativeTabPress = useCallback(
+    ({ nativeEvent }: { nativeEvent: { key: string } }) => {
+      bookPagerRef.current?.jumpToTab(nativeEvent.key);
+    },
+    [],
   );
 
   const pages = useMemo<IAppPagerPage[]>(() => {
@@ -848,7 +857,8 @@ function MobilePerpMarketChartPager({
       pages={pages}
       initialTabName="orderBook"
       renderHeader={renderHeader}
-      renderTabBar={renderTabBar}
+      nativeTabBar={nativeTabBar}
+      onNativeTabPress={handleNativeTabPress}
       onTabChange={handleBookTabChange}
       disableScroll={isInteractionOverlayOpen}
       disableVerticalScroll={isInteractionOverlayOpen}

@@ -272,7 +272,19 @@ jest.mock('@onekeyhq/components', () => {
         {children}
       </div>
     ),
-    useTheme: () => ({ borderActive: { val: '#ffffff' } }),
+    s: (value: number) => value,
+    fs: (value: number) => value,
+    BRAND_FONT_NATIVE_FAMILY: { medium: 'Medium', semibold: 'Semibold' },
+    useTheme: () => ({
+      borderActive: { val: '#ffffff' },
+      borderSubdued: { val: '#ddd' },
+      bgApp: { val: '#fff' },
+      bgActive: { val: '#eee' },
+      bgHover: { val: '#eee' },
+      text: { val: '#111' },
+      textSubdued: { val: '#666' },
+      iconSubdued: { val: '#666' },
+    }),
     useScrollContentTabBarOffset: () => 0,
   };
 });
@@ -292,25 +304,6 @@ jest.mock('@onekeyhq/kit/src/components/AppPager', () => ({
     return (
       <>
         {props.renderHeader?.()}
-        {props.renderTabBar?.({
-          focusedTab: { value: props.initialTabName ?? '' } as never,
-          indexDecimal: { value: 0 } as never,
-          tabNames: props.pages.map((page) => page.name),
-          onTabPress: (tabName: string) => {
-            mockJump(tabName);
-            const nextIndex = props.pages.findIndex(
-              (page) => page.name === tabName,
-            );
-            if (nextIndex >= 0) {
-              props.onTabChange?.({
-                tabName,
-                index: nextIndex,
-                prevIndex: 0,
-                prevTabName: props.initialTabName ?? '',
-              });
-            }
-          },
-        })}
         {props.pages.map((page) => (
           <div key={page.key} data-testid={`page-${page.key}`}>
             {page.children}
@@ -343,13 +336,6 @@ jest.mock('./PerpMobileLayout', () => ({
     tab === 'OpenOrders' && !isActive ? null : (
       <button type="button">{tab}</button>
     ),
-}));
-jest.mock('../components/perpPagerNativeTabBar', () => ({
-  PERP_PRO_TAB_BAR_METRICS: {},
-  PerpPagerTabBarDivider: () => null,
-  getPerpPagerStickyHeight: () => 0,
-  usePerpPagerNativeTabBarStyle: () => undefined,
-  usePerpPagerToolbarItem: () => undefined,
 }));
 jest.mock('../components/PerpMobileChartPanel', () => ({
   PerpMobileChartPanel: () => null,
@@ -533,6 +519,13 @@ jest.mock('../utils/PerpsCensusProfiler', () => ({
   PerpsCensusProfiler: ({ children }: PropsWithChildren) => children,
 }));
 
+const pressNativeTab = (key: string) =>
+  act(() =>
+    mockPager.onNativeTabPress?.({ nativeEvent: { key } } as Parameters<
+      NonNullable<IAppPagerProps['onNativeTabPress']>
+    >[0]),
+  );
+
 afterEach(() => {
   mockPane = undefined;
   mockCoin = 'ETH';
@@ -575,12 +568,6 @@ it('previews first visits and hidden orders without mounting or activating the d
   const view = render(<PerpMobilePagerLayout />);
   const orders = within(view.getByTestId(ETabName.OpenOrders));
   const balances = within(view.getByTestId(ETabName.Balances));
-  const pressTab = (key: ETabName) =>
-    act(() =>
-      mockPager.onNativeTabPress?.({ nativeEvent: { key } } as Parameters<
-        NonNullable<IAppPagerProps['onNativeTabPress']>
-      >[0]),
-    );
   const selectTab = (tabName: ETabName, index: number) => {
     const prevTabName = mockFocusedTab;
     mockFocusedTab = tabName;
@@ -594,7 +581,7 @@ it('previews first visits and hidden orders without mounting or activating the d
   expect(orders.queryByRole('button')).toBeNull();
   expect(balances.getByTestId('preview')).toBeTruthy();
 
-  pressTab(ETabName.Balances);
+  pressNativeTab(ETabName.Balances);
   expect(mockJump).toHaveBeenLastCalledWith(ETabName.Balances);
   expect(mockPager.nativeTabBar?.selectedKey).toBe(ETabName.Positions);
   expect(balances.queryByRole('button')).toBeNull();
@@ -805,6 +792,49 @@ it('keeps legacy book tabs keyboard-linked and clears the trades visit when the 
   expect(view.getByTestId('trades').getAttribute('data-active')).toBe('true');
 });
 
+function selectBookPage(index: number) {
+  const prevTabName = mockPager.nativeTabBar?.selectedKey ?? '';
+  act(() =>
+    mockPager.onTabChange?.({
+      index,
+      tabName: mockPager.pages[index].name,
+      prevIndex: mockPager.pages.findIndex((page) => page.name === prevTabName),
+      prevTabName,
+    }),
+  );
+}
+
+it('routes native book pill taps through the same selection as swipes', () => {
+  render(<MobilePerpMarket />);
+  expect(mockPager.renderTabBar).toBeUndefined();
+  expect(mockPager.nativeTabBar).toMatchObject({
+    controlled: true,
+    selectedKey: 'orderBook',
+    items: [
+      { key: 'orderBook', testID: 'perp-market-order-book-tab' },
+      { key: 'trades', testID: 'perp-market-recent-trades-tab' },
+      { key: 'depth', testID: 'perp-market-depth-tab' },
+    ],
+    style: {
+      variant: 'pill',
+      height: 40,
+      contentPaddingVertical: 6,
+      itemSpacing: 4,
+      fontSize: 14,
+      indicatorColor: '#eee',
+      activeTextColor: '#111',
+      inactiveTextColor: '#666',
+      indicatorAnimationEnabled: false,
+    },
+  });
+  pressNativeTab('depth');
+  expect(mockJump).toHaveBeenLastCalledWith('depth');
+  selectBookPage(2);
+  expect(mockPager.nativeTabBar?.selectedKey).toBe('depth');
+  selectBookPage(1);
+  expect(mockPager.nativeTabBar?.selectedKey).toBe('trades');
+});
+
 it.each([
   ['info', 1],
   ['funding', 2],
@@ -828,11 +858,11 @@ it.each([
     expect(ladder.getAttribute('data-active')).toBe('true');
     expect(depth.getAttribute('data-preview')).toBe('true');
     expect(depth.getAttribute('data-active')).toBe('false');
-    fireEvent.click(chart.getByTestId('perp-market-depth-tab'));
+    selectBookPage(2);
     expect(depth.getAttribute('data-active')).toBe('true');
     expect(ladder.getAttribute('data-active')).toBe('false');
 
-    fireEvent.click(chart.getByTestId('perp-market-recent-trades-tab'));
+    selectBookPage(1);
     expect(depth.getAttribute('data-active')).toBe('false');
     expect(ladder.getAttribute('data-active')).toBe('false');
     expect(rows.getAttribute('data-active')).toBe('true');
@@ -854,7 +884,7 @@ it.each([
     );
     expect(chart.getByTestId('trades')).toBe(rows);
     expect(rows.getAttribute('data-active')).toBe('true');
-    fireEvent.click(chart.getByTestId('perp-market-order-book-tab'));
+    selectBookPage(0);
     expect(chart.getByTestId('trades')).toBe(rows);
     expect(rows.getAttribute('data-active')).toBe('false');
     expect(rows.getAttribute('data-visible')).toBe('true');
