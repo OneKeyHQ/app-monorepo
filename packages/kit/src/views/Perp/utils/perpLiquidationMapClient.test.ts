@@ -1,35 +1,31 @@
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 
 import {
+  PERP_LIQUIDATION_MAP_INDEX_REUSE_MAX_MS,
   PerpLiquidationMapClientError,
-  checkPerpLiquidationMapKey,
-  fetchPerpLiquidationMap,
-  fetchPerpLiquidationMapSnapshotIndex,
-  getPerpLiquidationMapLiveKey,
-  isPerpLiquidationMapPublishableKey,
-  isPerpLiquidationMapSecretKey,
+  fetchPerpLiquidationMapData,
   resetPerpLiquidationMapClient,
 } from './perpLiquidationMapClient';
 
-jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
+const mockGetPerpLiquidationMap = jest.fn<Promise<unknown>, [unknown]>();
+
+jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
-  default: { isWeb: true },
+  default: {
+    serviceHyperliquid: {
+      getPerpLiquidationMap: (params: unknown) =>
+        mockGetPerpLiquidationMap(params),
+    },
+  },
 }));
 
-// Fixtures in the form of the provider's keys; neither is a key.
-const KEY = 'pk_TEST_FIXTURE';
-const SECRET_KEY = 'sk_TEST_FIXTURE';
-const API = 'https://api-frontend.hydromancer.xyz/frontend/v1';
-const NOW = Date.UTC(2026, 11, 14, 2, 0);
-const HOUR_MS = 60 * 60 * 1000;
-const REVISION = '20261214_1256840000.06688dfd';
+const ENDPOINT = 'https://utility.onekey-test.test';
+const OTHER_ENDPOINT = 'http://127.0.0.1:9010';
+const NOW = Date.UTC(2026, 11, 17, 6, 0);
+const REVISION = '20261217_1260880000.06688dfd';
+const PREV_REVISION = '20261217_1260870000.06688dfd';
 
-const INDEX = {
-  snapshotId: '20261214_1256840000',
-  asOf: NOW - 5 * 60_000,
-  nextAtEstimate: NOW + 7 * 60_000,
-  markets: { BTC: REVISION, 'xyz:GOLD': REVISION },
-};
 const SIDE = {
   k: [20_000],
   t0: ['100'],
@@ -37,63 +33,29 @@ const SIDE = {
   iso: ['0'],
   max: ['100'],
 };
-const MAP = {
-  market: 'BTC',
-  revision: REVISION,
-  grid: { levelWidth: '0.0005', groupSizes: [1] },
-  szDecimals: 5,
-  collateral: 'USDC',
-  markAtSnapshot: '47219',
-  tiers: ['0'],
-  groups: { '1': { long: SIDE, short: SIDE } },
-};
 
-// `text` is a body sent as it is, and `HANGS` one that never arrives.
-type IReply = { status: number; body?: unknown; text?: string | typeof HANGS };
-type IHandler = (path: string, init: RequestInit) => IReply | Promise<IReply>;
-
-const HANGS = Symbol('hangs');
-const TIMEOUT_MS = 20_000;
-const never = <T>() => new Promise<T>(() => {});
-
-const mockFetch = jest.fn<Promise<Response>, [string, RequestInit]>();
-let sessionCount = 0;
-
-function serve(handler: IHandler) {
-  mockFetch.mockImplementation(async (url, init) => {
-    const { status, body, text } = await handler(url.replace(API, ''), init);
-    return {
-      status,
-      text: async () => {
-        if (text === HANGS) return never<string>();
-        if (text !== undefined) return text;
-        return body === undefined ? '' : JSON.stringify(body);
-      },
-    } as Response;
-  });
+function makeMap(market: string, revision: string) {
+  return {
+    market,
+    revision,
+    grid: { levelWidth: '0.0005', groupSizes: [1] },
+    szDecimals: 5,
+    collateral: 'USDC',
+    markAtSnapshot: '47219',
+    tiers: ['0'],
+    groups: { '1': { long: SIDE, short: SIDE } },
+  };
 }
 
-/** Answers `/session` with a token, and everything else with `handler`. */
-function serveWithSession(handler: IHandler, expiresInMs = HOUR_MS) {
-  serve((path, init) => {
-    if (path === '/session') {
-      sessionCount += 1;
-      return {
-        status: 200,
-        body: {
-          token: `token-${sessionCount}`,
-          expiresAt: Date.now() + expiresInMs,
-        },
-      };
-    }
-    return handler(path, init);
-  });
+function makeSnapshot(offsetMs = 7 * 60_000) {
+  return {
+    snapshotId: '20261217_1260880000',
+    asOf: NOW - 5 * 60_000,
+    nextAtEstimate: NOW + offsetMs,
+  };
 }
 
-const calls = (path: string) =>
-  mockFetch.mock.calls.filter(([url]) => url === `${API}${path}`);
-
-async function getReason(promise: Promise<unknown>) {
+async function getFailureReason(promise: Promise<unknown>) {
   try {
     await promise;
   } catch (error) {
@@ -103,512 +65,320 @@ async function getReason(promise: Promise<unknown>) {
   return 'resolved';
 }
 
-/** The request that failed and why, as `step reason`. */
-async function getFailure(promise: Promise<unknown>) {
-  try {
-    await promise;
-  } catch (error) {
-    if (error instanceof PerpLiquidationMapClientError) {
-      return `${error.step} ${error.reason}`;
-    }
-    throw error;
-  }
-  return 'resolved';
-}
-
-const readMap = (revision = REVISION) =>
-  fetchPerpLiquidationMap({ market: 'BTC', publishableKey: KEY, revision });
-
 beforeEach(() => {
   jest.useFakeTimers();
   jest.setSystemTime(NOW);
-  mockFetch.mockReset();
-  sessionCount = 0;
-  platformEnv.isWeb = true;
+  mockGetPerpLiquidationMap.mockReset();
   resetPerpLiquidationMapClient();
-  globalThis.fetch = mockFetch as unknown as typeof fetch;
 });
 
 afterEach(() => {
   jest.useRealTimers();
 });
 
-describe('key forms', () => {
-  it('tells a publishable key from a secret one', () => {
-    expect(isPerpLiquidationMapPublishableKey(KEY)).toBe(true);
-    expect(isPerpLiquidationMapPublishableKey(`  ${KEY}\n`)).toBe(true);
-    expect(isPerpLiquidationMapPublishableKey(SECRET_KEY)).toBe(false);
-    expect(isPerpLiquidationMapPublishableKey('pk_')).toBe(false);
-    expect(isPerpLiquidationMapPublishableKey('pk_a b')).toBe(false);
-    expect(isPerpLiquidationMapPublishableKey(undefined)).toBe(false);
-
-    expect(isPerpLiquidationMapSecretKey(` ${SECRET_KEY}`)).toBe(true);
-    expect(isPerpLiquidationMapSecretKey(KEY)).toBe(false);
-  });
-
-  it('uses only a saved publishable key, and only on web', () => {
-    expect(getPerpLiquidationMapLiveKey(` ${KEY} `)).toBe(KEY);
-    expect(getPerpLiquidationMapLiveKey(SECRET_KEY)).toBeUndefined();
-    expect(getPerpLiquidationMapLiveKey(undefined)).toBeUndefined();
-
-    platformEnv.isWeb = false;
-    expect(getPerpLiquidationMapLiveKey(KEY)).toBeUndefined();
-  });
-});
-
-describe('fetchPerpLiquidationMapSnapshotIndex', () => {
-  it('trades the key for a session and reads the index with its token', async () => {
-    serveWithSession(() => ({ status: 200, body: INDEX }));
-
-    await expect(fetchPerpLiquidationMapSnapshotIndex(KEY)).resolves.toEqual(
-      INDEX,
-    );
-
-    const [[, sessionInit]] = calls('/session');
-    expect(sessionInit.method).toBe('POST');
-    expect(sessionInit.body).toBe(JSON.stringify({ publishableKey: KEY }));
-    expect(sessionInit.credentials).toBe('omit');
-    const [[, indexInit]] = calls('/liquidation-map/snapshot');
-    expect(indexInit.headers).toEqual({ Authorization: 'Bearer token-1' });
-    expect(indexInit.credentials).toBe('omit');
-  });
-
-  it('shares one session between calls until it is about to expire', async () => {
-    serveWithSession((path) => ({
-      status: 200,
-      body: path === '/liquidation-map/snapshot' ? INDEX : MAP,
-    }));
-
-    await fetchPerpLiquidationMapSnapshotIndex(KEY);
-    await readMap();
-    expect(calls('/session')).toHaveLength(1);
-
-    // Less than a minute of it is left.
-    jest.setSystemTime(NOW + HOUR_MS - 30_000);
-    await fetchPerpLiquidationMapSnapshotIndex(KEY);
-    expect(calls('/session')).toHaveLength(2);
-    const lastCall = calls('/liquidation-map/snapshot').at(-1);
-    expect(lastCall?.[1].headers).toEqual({ Authorization: 'Bearer token-2' });
-  });
-
-  it('serves every chart from one read until the next snapshot is due', async () => {
-    serveWithSession(() => ({ status: 200, body: INDEX }));
-
-    // Charts that open together wait on the same read.
-    const [first, second] = await Promise.all([
-      fetchPerpLiquidationMapSnapshotIndex(KEY),
-      fetchPerpLiquidationMapSnapshotIndex(KEY),
-    ]);
-    expect(second).toBe(first);
-    expect(calls('/liquidation-map/snapshot')).toHaveLength(1);
-
-    // A chart that opens later in the same snapshot.
-    jest.setSystemTime(INDEX.nextAtEstimate - 1);
-    await expect(fetchPerpLiquidationMapSnapshotIndex(KEY)).resolves.toBe(
-      first,
-    );
-    expect(calls('/liquidation-map/snapshot')).toHaveLength(1);
-
-    jest.setSystemTime(INDEX.nextAtEstimate);
-    await fetchPerpLiquidationMapSnapshotIndex(KEY);
-    expect(calls('/liquidation-map/snapshot')).toHaveLength(2);
-  });
-
-  it('reads once for the charts that ask together while a snapshot is late', async () => {
-    serveWithSession(() => ({
-      status: 200,
-      body: { ...INDEX, nextAtEstimate: NOW - 60_000 },
-    }));
-
-    await fetchPerpLiquidationMapSnapshotIndex(KEY);
-    jest.setSystemTime(NOW + 4999);
-    await fetchPerpLiquidationMapSnapshotIndex(KEY);
-    expect(calls('/liquidation-map/snapshot')).toHaveLength(1);
-
-    jest.setSystemTime(NOW + 5000);
-    await fetchPerpLiquidationMapSnapshotIndex(KEY);
-    expect(calls('/liquidation-map/snapshot')).toHaveLength(2);
-  });
-
-  it('does not reuse a read for longer than a snapshot lasts', async () => {
-    // A device clock far behind the provider's.
-    serveWithSession(() => ({
-      status: 200,
-      body: { ...INDEX, nextAtEstimate: NOW + 24 * HOUR_MS },
-    }));
-
-    await fetchPerpLiquidationMapSnapshotIndex(KEY);
-    jest.setSystemTime(NOW + 15 * 60_000 - 1);
-    await fetchPerpLiquidationMapSnapshotIndex(KEY);
-    expect(calls('/liquidation-map/snapshot')).toHaveLength(1);
-
-    jest.setSystemTime(NOW + 15 * 60_000);
-    await fetchPerpLiquidationMapSnapshotIndex(KEY);
-    expect(calls('/liquidation-map/snapshot')).toHaveLength(2);
-  });
-
-  it('keeps one read per key', async () => {
-    serveWithSession(() => ({ status: 200, body: INDEX }));
-
-    await fetchPerpLiquidationMapSnapshotIndex(KEY);
-    await fetchPerpLiquidationMapSnapshotIndex(`${KEY}_OTHER`);
-    expect(calls('/liquidation-map/snapshot')).toHaveLength(2);
-  });
-
-  it('does not keep a read that failed', async () => {
-    let status = 429;
-    serveWithSession(() => ({ status, body: status === 200 ? INDEX : {} }));
-
-    expect(await getReason(fetchPerpLiquidationMapSnapshotIndex(KEY))).toBe(
-      'rateLimited',
-    );
-    status = 200;
-    await expect(fetchPerpLiquidationMapSnapshotIndex(KEY)).resolves.toEqual(
-      INDEX,
-    );
-    expect(calls('/liquidation-map/snapshot')).toHaveLength(2);
-  });
-
-  it('reads again once a revision it named is no longer served', async () => {
-    serveWithSession((path) =>
-      path === '/liquidation-map/snapshot'
-        ? { status: 200, body: INDEX }
-        : { status: 410, body: { error: 'x' } },
-    );
-
-    await fetchPerpLiquidationMapSnapshotIndex(KEY);
-    // Another revision running out says nothing about the index.
-    expect(await getReason(readMap('20261214_1256830000.0000aaaa'))).toBe(
-      'expired',
-    );
-    await fetchPerpLiquidationMapSnapshotIndex(KEY);
-    expect(calls('/liquidation-map/snapshot')).toHaveLength(1);
-
-    expect(await getReason(readMap())).toBe('expired');
-    await fetchPerpLiquidationMapSnapshotIndex(KEY);
-    expect(calls('/liquidation-map/snapshot')).toHaveLength(2);
-  });
-
-  it('asks once more with a new session after a 401', async () => {
-    let refusals = 1;
-    serveWithSession(() => {
-      if (refusals > 0) {
-        refusals -= 1;
-        return { status: 401 };
-      }
-      return { status: 200, body: INDEX };
+describe('fetchPerpLiquidationMapData', () => {
+  it('fetches map from ServiceHyperliquid and reuses cache until nextAtEstimate', async () => {
+    const map = makeMap('BTC', REVISION);
+    const snapshot = makeSnapshot();
+    mockGetPerpLiquidationMap.mockResolvedValue({
+      coin: 'BTC',
+      status: 'ready',
+      snapshot,
+      map,
     });
 
-    await expect(fetchPerpLiquidationMapSnapshotIndex(KEY)).resolves.toEqual(
-      INDEX,
-    );
-    expect(calls('/session')).toHaveLength(2);
+    const first = await fetchPerpLiquidationMapData({
+      coin: 'BTC',
+      endpoint: ENDPOINT,
+    });
+    const second = await fetchPerpLiquidationMapData({
+      coin: 'BTC',
+      endpoint: ENDPOINT,
+    });
 
-    // Refused again with the new session, it gives up.
-    refusals = 2;
+    expect(first).toEqual({
+      coin: 'BTC',
+      status: 'ready',
+      snapshot,
+      map,
+      previousMap: undefined,
+    });
+    expect(second).toBe(first);
+    expect(mockGetPerpLiquidationMap).toHaveBeenCalledTimes(1);
+    expect(mockGetPerpLiquidationMap).toHaveBeenCalledWith({
+      coin: 'BTC',
+      includePrevious: false,
+      expectedEndpoint: ENDPOINT,
+    });
+
+    // Still cached just before nextAtEstimate.
+    jest.setSystemTime(snapshot.nextAtEstimate - 1);
+    await fetchPerpLiquidationMapData({ coin: 'BTC', endpoint: ENDPOINT });
+    expect(mockGetPerpLiquidationMap).toHaveBeenCalledTimes(1);
+
+    // Refreshes once nextAtEstimate arrives.
+    jest.setSystemTime(snapshot.nextAtEstimate);
+    await fetchPerpLiquidationMapData({ coin: 'BTC', endpoint: ENDPOINT });
+    expect(mockGetPerpLiquidationMap).toHaveBeenCalledTimes(2);
+  });
+
+  it('caps cache reuse at PERP_LIQUIDATION_MAP_INDEX_REUSE_MAX_MS and respects minimum 5s reuse', async () => {
+    const map = makeMap('BTC', REVISION);
+    mockGetPerpLiquidationMap.mockResolvedValue({
+      coin: 'BTC',
+      status: 'ready',
+      snapshot: makeSnapshot(24 * 60 * 60_000),
+      map,
+    });
+
+    await fetchPerpLiquidationMapData({ coin: 'BTC', endpoint: ENDPOINT });
+    jest.setSystemTime(NOW + PERP_LIQUIDATION_MAP_INDEX_REUSE_MAX_MS - 1);
+    await fetchPerpLiquidationMapData({ coin: 'BTC', endpoint: ENDPOINT });
+    expect(mockGetPerpLiquidationMap).toHaveBeenCalledTimes(1);
+
+    jest.setSystemTime(NOW + PERP_LIQUIDATION_MAP_INDEX_REUSE_MAX_MS);
+    await fetchPerpLiquidationMapData({ coin: 'BTC', endpoint: ENDPOINT });
+    expect(mockGetPerpLiquidationMap).toHaveBeenCalledTimes(2);
+
+    // Late snapshot: reused for at least 5 seconds.
     resetPerpLiquidationMapClient();
-    expect(await getFailure(fetchPerpLiquidationMapSnapshotIndex(KEY))).toBe(
-      'index unexpected',
-    );
-  });
-
-  it('leaves out markets without a revision', async () => {
-    serveWithSession(() => ({
-      status: 200,
-      body: { ...INDEX, markets: { BTC: REVISION, ETH: '', SOL: 1 } },
-    }));
-
-    const index = await fetchPerpLiquidationMapSnapshotIndex(KEY);
-    expect(index.markets).toEqual({ BTC: REVISION });
-  });
-
-  it('refuses an answer in another shape', async () => {
-    serveWithSession(() => ({ status: 200, body: { snapshotId: 1 } }));
-
-    expect(await getFailure(fetchPerpLiquidationMapSnapshotIndex(KEY))).toBe(
-      'index invalidResponse',
-    );
-  });
-});
-
-describe('failures', () => {
-  it.each([
-    [403, { error: 'unknown publishable key' }, 'unknownKey'],
-    [
-      403,
-      { error: 'origin is not allowed for this publishable key' },
-      'originNotAllowed',
-    ],
-    [429, undefined, 'rateLimited'],
-    [500, { error: 'oops' }, 'unexpected'],
-  ])('names why a session was refused: %s %j', async (status, body, reason) => {
-    serve(() => ({ status, body }));
-
-    expect(await getReason(checkPerpLiquidationMapKey(KEY))).toBe(reason);
-  });
-
-  it.each([
-    [404, 'notFound'],
-    [410, 'expired'],
-    [429, 'rateLimited'],
-  ])('names why a map was refused: %s', async (status, reason) => {
-    serveWithSession(() => ({ status, body: { error: 'x', code: 'y' } }));
-
-    expect(
-      await getReason(
-        fetchPerpLiquidationMap({
-          market: 'BTC',
-          publishableKey: KEY,
-          revision: REVISION,
-        }),
-      ),
-    ).toBe(reason);
-  });
-
-  it('names a request that got no answer', async () => {
-    mockFetch.mockRejectedValue(new TypeError('Failed to fetch'));
-
-    expect(await getReason(checkPerpLiquidationMapKey(KEY))).toBe('network');
-  });
-
-  it('names an answer that was cut before its end', async () => {
-    serveWithSession(() => ({ status: 200 }));
-    mockFetch.mockImplementationOnce(async () => {
-      return {
-        status: 200,
-        text: async () => {
-          throw new TypeError('network error');
-        },
-      } as unknown as Response;
+    const lateNow = Date.now();
+    mockGetPerpLiquidationMap.mockClear();
+    mockGetPerpLiquidationMap.mockResolvedValue({
+      coin: 'BTC',
+      status: 'ready',
+      snapshot: {
+        snapshotId: 'snap-late',
+        asOf: lateNow - 15 * 60_000,
+        nextAtEstimate: lateNow - 60_000,
+      },
+      map,
     });
-
-    expect(await getFailure(checkPerpLiquidationMapKey(KEY))).toBe(
-      'session network',
-    );
+    await fetchPerpLiquidationMapData({ coin: 'BTC', endpoint: ENDPOINT });
+    jest.setSystemTime(lateNow + 4999);
+    await fetchPerpLiquidationMapData({ coin: 'BTC', endpoint: ENDPOINT });
+    expect(mockGetPerpLiquidationMap).toHaveBeenCalledTimes(1);
+    jest.setSystemTime(lateNow + 5000);
+    await fetchPerpLiquidationMapData({ coin: 'BTC', endpoint: ENDPOINT });
+    expect(mockGetPerpLiquidationMap).toHaveBeenCalledTimes(2);
   });
 
-  it.each([
-    ['a refusal', { status: 429 }, 'rateLimited'],
-    [
-      'an answer that is not JSON',
-      { status: 200, text: '<html>' },
-      'invalidResponse',
-    ],
-    ['an empty answer', { status: 200 }, 'invalidResponse'],
-  ] as const)(
-    'names the request that failed: %s',
-    async (_title, reply, reason) => {
-      // Of the session.
-      serve(() => reply);
-      expect(await getFailure(fetchPerpLiquidationMapSnapshotIndex(KEY))).toBe(
-        `session ${reason}`,
-      );
-      // Of the index.
-      serveWithSession(() => reply);
-      expect(await getFailure(fetchPerpLiquidationMapSnapshotIndex(KEY))).toBe(
-        `index ${reason}`,
-      );
-      // Of a map.
-      expect(await getFailure(readMap())).toBe(`map ${reason}`);
-    },
-  );
-
-  it('never puts the key or the provider text in its message', async () => {
-    serve(() => ({
-      status: 403,
-      body: { error: `publishable key ${KEY} is not allowed on this origin` },
-    }));
-
-    const error = await checkPerpLiquidationMapKey(KEY).catch(
-      (caught: unknown) => caught,
-    );
-    expect(error).toBeInstanceOf(PerpLiquidationMapClientError);
-    expect((error as PerpLiquidationMapClientError).message).toBe(
-      'Liquidation map request failed: session originNotAllowed',
-    );
-    expect((error as PerpLiquidationMapClientError).autoToast).toBe(false);
-  });
-
-  it('asks for a session again after one was refused', async () => {
-    serve(() => ({ status: 403, body: { error: 'unknown publishable key' } }));
-    expect(await getReason(fetchPerpLiquidationMapSnapshotIndex(KEY))).toBe(
-      'unknownKey',
-    );
-
-    serveWithSession(() => ({ status: 200, body: INDEX }));
-    await expect(fetchPerpLiquidationMapSnapshotIndex(KEY)).resolves.toEqual(
-      INDEX,
-    );
-  });
-});
-
-describe('requests that never end', () => {
-  const mapPath = `/liquidation-map/${REVISION}/map/BTC.json`;
-
-  it('gives up a session that never answers, for everyone waiting on it', async () => {
-    mockFetch.mockImplementation(() => never<Response>());
-    const waiting = [
-      getFailure(fetchPerpLiquidationMapSnapshotIndex(KEY)),
-      getFailure(readMap()),
-    ];
-    await jest.advanceTimersByTimeAsync(TIMEOUT_MS - 1);
-    expect(calls('/session')).toHaveLength(1);
-    const [[, sessionInit]] = calls('/session');
-    expect(sessionInit.signal?.aborted).toBe(false);
-
-    await jest.advanceTimersByTimeAsync(1);
-    expect(await Promise.all(waiting)).toEqual([
-      'session timeout',
-      'session timeout',
-    ]);
-    // The request itself is ended, not only left.
-    expect(sessionInit.signal?.aborted).toBe(true);
-
-    // The same key asks for a new session, and reads with it.
-    serveWithSession((path) => ({
-      status: 200,
-      body: path === mapPath ? MAP : INDEX,
-    }));
-    await expect(fetchPerpLiquidationMapSnapshotIndex(KEY)).resolves.toEqual(
-      INDEX,
-    );
-    await expect(readMap()).resolves.toEqual(MAP);
-    expect(calls('/session')).toHaveLength(2);
-  });
-
-  it('gives up a map whose body never arrives, and reads it again', async () => {
-    serveWithSession(() => ({ status: 200, text: HANGS }));
-    const first = getFailure(readMap());
-    const second = getFailure(readMap());
-    await jest.advanceTimersByTimeAsync(TIMEOUT_MS);
-
-    expect(await first).toBe('map timeout');
-    // The chart that came while it was under way waited on the same request.
-    expect(await second).toBe('map timeout');
-    expect(calls(mapPath)).toHaveLength(1);
-    expect(calls(mapPath)[0][1].signal?.aborted).toBe(true);
-
-    serveWithSession(() => ({ status: 200, body: MAP }));
-    await expect(readMap()).resolves.toEqual(MAP);
-    expect(calls(mapPath)).toHaveLength(2);
-  });
-
-  it('gives up an index that never answers, and reads it again', async () => {
-    serveWithSession(() => never<IReply>());
-    const reading = getFailure(fetchPerpLiquidationMapSnapshotIndex(KEY));
-    await jest.advanceTimersByTimeAsync(TIMEOUT_MS);
-    expect(await reading).toBe('index timeout');
-
-    serveWithSession(() => ({ status: 200, body: INDEX }));
-    await expect(fetchPerpLiquidationMapSnapshotIndex(KEY)).resolves.toEqual(
-      INDEX,
-    );
-    expect(calls('/liquidation-map/snapshot')).toHaveLength(2);
-  });
-
-  it('leaves no timer behind a request that was answered', async () => {
-    serveWithSession(() => ({ status: 200, body: INDEX }));
-
-    await fetchPerpLiquidationMapSnapshotIndex(KEY);
-    expect(jest.getTimerCount()).toBe(0);
-  });
-});
-
-describe('checkPerpLiquidationMapKey', () => {
-  it('asks for a new session each time, which then serves the data', async () => {
-    serveWithSession(() => ({ status: 200, body: INDEX }));
-
-    await checkPerpLiquidationMapKey(KEY);
-    await checkPerpLiquidationMapKey(KEY);
-    expect(calls('/session')).toHaveLength(2);
-
-    await fetchPerpLiquidationMapSnapshotIndex(KEY);
-    expect(calls('/session')).toHaveLength(2);
-    const [[, indexInit]] = calls('/liquidation-map/snapshot');
-    expect(indexInit.headers).toEqual({ Authorization: 'Bearer token-2' });
-  });
-});
-
-describe('fetchPerpLiquidationMap', () => {
-  const mapPath = `/liquidation-map/${REVISION}/map/BTC.json`;
-
-  it('reads the map of a revision once', async () => {
-    serveWithSession(() => ({ status: 200, body: MAP }));
-
-    const first = await fetchPerpLiquidationMap({
-      market: 'BTC',
-      publishableKey: KEY,
-      revision: REVISION,
-    });
-    const second = await fetchPerpLiquidationMap({
-      market: 'BTC',
-      publishableKey: KEY,
-      revision: REVISION,
-    });
-
-    expect(first).toEqual(MAP);
-    expect(second).toBe(first);
-    expect(calls(mapPath)).toHaveLength(1);
-  });
-
-  it('keeps the colon of a market on another dex in the path', async () => {
-    serveWithSession(() => ({
-      status: 200,
-      body: { ...MAP, market: 'xyz:GOLD' },
-    }));
-
-    await fetchPerpLiquidationMap({
-      market: 'xyz:GOLD',
-      publishableKey: KEY,
-      revision: REVISION,
-    });
-
-    expect(
-      calls(`/liquidation-map/${REVISION}/map/xyz:GOLD.json`),
-    ).toHaveLength(1);
-  });
-
-  it('does not keep a map that failed to load', async () => {
-    let status = 500;
-    serveWithSession(() => ({ status, body: status === 200 ? MAP : {} }));
-    const read = () =>
-      fetchPerpLiquidationMap({
-        market: 'BTC',
-        publishableKey: KEY,
-        revision: REVISION,
+  it('upgrades a cached read when includePrevious=true is requested and isolates endpoints', async () => {
+    const map = makeMap('xyz:AAPL', REVISION);
+    const previousMap = makeMap('xyz:AAPL', PREV_REVISION);
+    mockGetPerpLiquidationMap
+      .mockResolvedValueOnce({
+        coin: 'xyz:AAPL',
+        status: 'ready',
+        snapshot: makeSnapshot(),
+        map,
+      })
+      .mockResolvedValueOnce({
+        coin: 'xyz:AAPL',
+        status: 'ready',
+        snapshot: makeSnapshot(),
+        map,
+        previousMap,
+      })
+      .mockResolvedValueOnce({
+        coin: 'xyz:AAPL',
+        status: 'ready',
+        snapshot: makeSnapshot(),
+        map,
+        previousMap,
       });
 
-    expect(await getReason(read())).toBe('unexpected');
-    status = 200;
-    await expect(read()).resolves.toEqual(MAP);
-    expect(calls(mapPath)).toHaveLength(2);
+    const withoutPrev = await fetchPerpLiquidationMapData({
+      coin: 'xyz:AAPL',
+      endpoint: ENDPOINT,
+      includePrevious: false,
+    });
+    expect(withoutPrev.previousMap).toBeUndefined();
+
+    const withPrev = await fetchPerpLiquidationMapData({
+      coin: 'xyz:AAPL',
+      endpoint: ENDPOINT,
+      includePrevious: true,
+    });
+    expect(withPrev.previousMap).toEqual(previousMap);
+
+    // Subsequent call without includePrevious can reuse the upgraded entry.
+    await fetchPerpLiquidationMapData({
+      coin: 'xyz:AAPL',
+      endpoint: ENDPOINT,
+      includePrevious: false,
+    });
+    expect(mockGetPerpLiquidationMap).toHaveBeenCalledTimes(2);
+
+    // Different Utility endpoint gets its own cache slot.
+    await fetchPerpLiquidationMapData({
+      coin: 'xyz:AAPL',
+      endpoint: OTHER_ENDPOINT,
+      includePrevious: true,
+    });
+    expect(mockGetPerpLiquidationMap).toHaveBeenCalledTimes(3);
   });
 
-  it('refuses an answer in another shape', async () => {
-    serveWithSession(() => ({
-      status: 200,
-      body: { ...MAP, groups: { '1': { long: SIDE } } },
-    }));
+  it('handles noMarket responses and drops malformed previousMap without failing main map', async () => {
+    mockGetPerpLiquidationMap.mockResolvedValueOnce({
+      coin: 'DOGE',
+      status: 'noMarket',
+      snapshot: makeSnapshot(),
+      map: null,
+    });
+    const noMarket = await fetchPerpLiquidationMapData({
+      coin: 'DOGE',
+      endpoint: ENDPOINT,
+    });
+    expect(noMarket).toEqual({
+      coin: 'DOGE',
+      status: 'noMarket',
+      snapshot: makeSnapshot(),
+    });
 
-    expect(await getFailure(readMap())).toBe('map invalidResponse');
+    const validMap = makeMap('BTC', REVISION);
+    mockGetPerpLiquidationMap.mockResolvedValueOnce({
+      coin: 'BTC',
+      status: 'ready',
+      snapshot: makeSnapshot(),
+      map: validMap,
+      previousMap: { ...makeMap('ETH', PREV_REVISION), markAtSnapshot: 'bad' },
+    });
+    const readyWithBadPrev = await fetchPerpLiquidationMapData({
+      coin: 'BTC',
+      endpoint: ENDPOINT,
+      includePrevious: true,
+    });
+    expect(readyWithBadPrev.map).toEqual(validMap);
+    expect(readyWithBadPrev.previousMap).toBeUndefined();
   });
 
-  it.each([
-    ['a mark price that is not a number', { markAtSnapshot: 'NaN' }],
-    ['a mark price of zero', { markAtSnapshot: '0' }],
-    ['no mark price', { markAtSnapshot: '' }],
-    [
-      'a level width that is not a number',
-      { grid: { ...MAP.grid, levelWidth: 'n/a' } },
-    ],
-    ['a level width of zero', { grid: { ...MAP.grid, levelWidth: '0' } }],
-  ])('refuses a map with %s, and reads it again', async (_name, change) => {
-    let body = { ...MAP, ...change };
-    serveWithSession(() => ({ status: 200, body }));
+  it('rejects malformed payloads as invalidResponse and does not keep failed reads cached', async () => {
+    mockGetPerpLiquidationMap.mockResolvedValueOnce({
+      coin: 'BTC',
+      status: 'ready',
+      snapshot: makeSnapshot(),
+      map: { ...makeMap('BTC', REVISION), markAtSnapshot: 'NaN' },
+    });
+    expect(
+      await getFailureReason(
+        fetchPerpLiquidationMapData({ coin: 'BTC', endpoint: ENDPOINT }),
+      ),
+    ).toBe('invalidResponse');
 
-    expect(await getFailure(readMap())).toBe('map invalidResponse');
-    body = MAP;
-    await expect(readMap()).resolves.toEqual(MAP);
-    expect(calls(mapPath)).toHaveLength(2);
+    mockGetPerpLiquidationMap.mockResolvedValueOnce({
+      coin: 'BTC',
+      status: 'ready',
+      snapshot: makeSnapshot(),
+      map: makeMap('ETH', REVISION),
+    });
+    expect(
+      await getFailureReason(
+        fetchPerpLiquidationMapData({ coin: 'BTC', endpoint: ENDPOINT }),
+      ),
+    ).toBe('invalidResponse');
+
+    mockGetPerpLiquidationMap.mockResolvedValueOnce({
+      coin: 'BTC',
+      status: 'ready',
+      snapshot: makeSnapshot(),
+      map: makeMap('BTC', REVISION),
+    });
+    const recovered = await fetchPerpLiquidationMapData({
+      coin: 'BTC',
+      endpoint: ENDPOINT,
+    });
+    expect(recovered.status).toBe('ready');
+    expect(mockGetPerpLiquidationMap).toHaveBeenCalledTimes(3);
+  });
+
+  it('classifies timeout, rateLimited, network, invalidResponse, and unexpected errors without leaking endpoint', async () => {
+    mockGetPerpLiquidationMap.mockRejectedValueOnce(
+      Object.assign(new Error('timeout of 15000ms exceeded'), {
+        code: 'ECONNABORTED',
+      }),
+    );
+    expect(
+      await getFailureReason(
+        fetchPerpLiquidationMapData({ coin: 'BTC', endpoint: ENDPOINT }),
+      ),
+    ).toBe('timeout');
+
+    mockGetPerpLiquidationMap.mockRejectedValueOnce({
+      response: { status: 429 },
+      message: 'Too Many Requests',
+    });
+    expect(
+      await getFailureReason(
+        fetchPerpLiquidationMapData({ coin: 'BTC', endpoint: ENDPOINT }),
+      ),
+    ).toBe('rateLimited');
+
+    // Cross-bridge serialized 429 / 503 / localized AxiosNetworkError (no .response)
+    mockGetPerpLiquidationMap.mockRejectedValueOnce({
+      httpStatusCode: 429,
+      message: 'Request failed with status code 429',
+    });
+    expect(
+      await getFailureReason(
+        fetchPerpLiquidationMapData({ coin: 'BTC', endpoint: ENDPOINT }),
+      ),
+    ).toBe('rateLimited');
+
+    mockGetPerpLiquidationMap.mockRejectedValueOnce({
+      httpStatusCode: 503,
+      message: '服务器内部错误',
+    });
+    expect(
+      await getFailureReason(
+        fetchPerpLiquidationMapData({ coin: 'BTC', endpoint: ENDPOINT }),
+      ),
+    ).toBe('network');
+
+    mockGetPerpLiquidationMap.mockRejectedValueOnce({
+      className: 'AxiosNetworkError',
+      message: '网络错误',
+    });
+    expect(
+      await getFailureReason(
+        fetchPerpLiquidationMapData({ coin: 'BTC', endpoint: ENDPOINT }),
+      ),
+    ).toBe('network');
+
+    mockGetPerpLiquidationMap.mockRejectedValueOnce(
+      new OneKeyLocalError({
+        message: 'Perps liquidation map upstream unavailable',
+      }),
+    );
+    expect(
+      await getFailureReason(
+        fetchPerpLiquidationMapData({ coin: 'BTC', endpoint: ENDPOINT }),
+      ),
+    ).toBe('network');
+
+    mockGetPerpLiquidationMap.mockRejectedValueOnce(
+      new OneKeyLocalError({
+        message: 'Invalid Perps liquidation map response',
+      }),
+    );
+    expect(
+      await getFailureReason(
+        fetchPerpLiquidationMapData({ coin: 'BTC', endpoint: ENDPOINT }),
+      ),
+    ).toBe('invalidResponse');
+
+    mockGetPerpLiquidationMap.mockRejectedValueOnce(
+      new TypeError(`failed for ${ENDPOINT}`),
+    );
+    let caught: unknown;
+    try {
+      await fetchPerpLiquidationMapData({ coin: 'BTC', endpoint: ENDPOINT });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(PerpLiquidationMapClientError);
+    expect((caught as PerpLiquidationMapClientError).reason).toBe('unexpected');
+    expect((caught as Error).message).not.toContain(ENDPOINT);
+    expect(backgroundApiProxy.serviceHyperliquid).toBeDefined();
   });
 });

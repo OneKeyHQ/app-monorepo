@@ -88,7 +88,10 @@ import timerUtils, {
 } from '@onekeyhq/shared/src/utils/timerUtils';
 import type { IApiClientResponse } from '@onekeyhq/shared/types/endpoint';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
-import type { EHyperLiquidAbstractionMode } from '@onekeyhq/shared/types/hyperliquid';
+import type {
+  EHyperLiquidAbstractionMode,
+  IPerpLiquidationMapBackendResponse,
+} from '@onekeyhq/shared/types/hyperliquid';
 import {
   CACHE_TIME_QUANTIZE_MS,
   DEX_PREFIXES,
@@ -2416,6 +2419,65 @@ export default class ServiceHyperliquid extends ServiceBase {
       }
     }
     return [...points].toSorted(([left], [right]) => left - right);
+  }
+
+  @backgroundMethod()
+  async getPerpLiquidationMap({
+    coin,
+    includePrevious = false,
+    expectedEndpoint,
+  }: {
+    coin: string;
+    includePrevious?: boolean;
+    expectedEndpoint: string;
+  }): Promise<IPerpLiquidationMapBackendResponse> {
+    const info = await this.getClientEndpointInfo(EServiceEndpointEnum.Utility);
+    if (info.endpoint !== expectedEndpoint) {
+      throw new OneKeyLocalError({
+        message: 'Utility endpoint changed during liquidation map request',
+        autoToast: false,
+      });
+    }
+    const client = await appApiClient.getBasicClient({
+      ...info,
+      autoHandleError: false,
+    });
+    const { data } = await client
+      .get<IApiClientResponse<IPerpLiquidationMapBackendResponse>>(
+        '/utility/v2/market/perps/liquidation-map',
+        {
+          params: { coin, includePrevious },
+          timeout: 15_000,
+        },
+      )
+      .catch((error: unknown) => {
+        errorToastUtils.toastIfErrorDisable(error);
+        throw error;
+      });
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      throw new OneKeyLocalError({
+        message: 'Invalid Perps liquidation map response',
+        autoToast: false,
+      });
+    }
+    if (data.code === 30_010) {
+      throw new OneKeyLocalError({
+        message: 'Perps liquidation map upstream unavailable',
+        autoToast: false,
+      });
+    }
+    if (
+      data.code !== 0 ||
+      !data.data ||
+      typeof data.data !== 'object' ||
+      Array.isArray(data.data)
+    ) {
+      throw new OneKeyLocalError({
+        message: 'Invalid Perps liquidation map response',
+        autoToast: false,
+      });
+    }
+    return data.data;
   }
 
   @backgroundMethod()
