@@ -11,6 +11,7 @@ import {
   COW_TWAP_HANDLER_ADDRESS,
   EVM_NATIVE_TOKEN_ADDRESS,
   assertTwapCreateTxMatchesQuote,
+  assertTwapMinPartLimitInRange,
   assertTwapRemoveTx,
   buildSwapTwapOrderId,
   computeComposableCowOrderHash,
@@ -602,5 +603,30 @@ describe('swapTwapContract', () => {
         singleOrderHash: '0x1234',
       }),
     ).toBe('evm--1:0xabcd:0x1234');
+  });
+});
+
+describe('assertTwapMinPartLimitInRange', () => {
+  // 1392.917562 USDC quoted for 6 parts is 232.152927 per part.
+  const check = (minPartLimit: string) => () =>
+    assertTwapMinPartLimitInRange({
+      cowSwapQuoteToAmount: '1392917562',
+      cowTwap: { ...cowTwap, numberOfParts: 6, minPartLimit },
+    });
+
+  it.each([
+    ['0.1% protection', '231920775'],
+    ['50% protection', '116076464'],
+  ])('accepts the minimum at %s', (_, minPartLimit) => {
+    expect(check(minPartLimit)).not.toThrow();
+  });
+
+  it.each([
+    ['no minimum', '0'],
+    ['below half of the quote', '116076463'],
+    ['above the quote', '232152928'],
+    ['not a number', 'NaN'],
+  ])('rejects %s', (_, minPartLimit) => {
+    expect(check(minPartLimit)).toThrow('minimum out of range');
   });
 });

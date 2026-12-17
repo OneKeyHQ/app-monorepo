@@ -94,7 +94,7 @@ export interface ISwapTwapQuoteResult {
     cowSwapFeeAmount?: string;
     [key: string]: unknown;
   };
-  // Raw quote item; build-tx expects it unchanged.
+  // Raw quote item sent back to build-tx. Only `applySwapTwapTerms` changes it.
   raw: Record<string, unknown>;
 }
 

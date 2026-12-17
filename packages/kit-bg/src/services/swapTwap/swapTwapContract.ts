@@ -3,6 +3,7 @@ import { getCreate2Address } from '@ethersproject/address';
 import { BigNumber as EthersBigNumber } from '@ethersproject/bignumber';
 import { HashZero } from '@ethersproject/constants';
 import { keccak256 } from '@ethersproject/keccak256';
+import BigNumber from 'bignumber.js';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
@@ -14,6 +15,7 @@ import {
 import type {
   ISwapCowTwapQuoteCtx,
   ISwapTwapEvmTx,
+  ISwapTwapQuoteResult,
 } from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
@@ -445,6 +447,27 @@ function getShedAppDataHash(
 
 // Fail closed unless the create tx registers the exact locally reviewed tokens,
 // total sell amount, and schedule on the verified ComposableCoW TWAP handler.
+// The app may have written the minimum per part into the quote, and the create
+// check below compares the order with that same value. The form allows 0.1% to
+// 50% protection, so anything outside half to all of the quoted amount is wrong.
+export function assertTwapMinPartLimitInRange(
+  quoteResultCtx: ISwapTwapQuoteResult['quoteResultCtx'],
+) {
+  const cowTwap = quoteResultCtx?.cowTwap;
+  const quoteToAmount = quoteResultCtx?.cowSwapQuoteToAmount;
+  if (!cowTwap || !quoteToAmount) return;
+  const quotedPerPart = new BigNumber(quoteToAmount).dividedBy(
+    cowTwap.numberOfParts,
+  );
+  const minPartLimit = new BigNumber(cowTwap.minPartLimit);
+  if (
+    !minPartLimit.gte(quotedPerPart.dividedBy(2)) ||
+    !minPartLimit.lte(quotedPerPart.integerValue(BigNumber.ROUND_CEIL))
+  ) {
+    throw new OneKeyLocalError('TWAP quote rejected: minimum out of range');
+  }
+}
+
 export function assertTwapCreateTxMatchesQuote({
   tx,
   twapSalt,

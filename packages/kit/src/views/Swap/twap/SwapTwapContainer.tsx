@@ -150,6 +150,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     quoteLoading,
     quoteError,
     formError,
+    refreshExpiredQuote,
   } = useSwapTwapQuote({ paused: reviewOpen });
 
   const mobileFilterTokens = useMemo(() => {
@@ -239,6 +240,9 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     if (!accountId || !userAddress || !fromToken || !toToken || !quote) {
       return;
     }
+    if (refreshExpiredQuote()) {
+      return;
+    }
     const receivingAddress = toAddressInfo.address || userAddress;
     dismissKeyboard();
     setReviewOpen(true);
@@ -283,6 +287,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     numberOfParts,
     priceProtectionPercent,
     quote,
+    refreshExpiredQuote,
     refreshOrders,
     setFromTokenAmount,
     setToTokenAmount,

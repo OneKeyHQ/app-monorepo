@@ -236,6 +236,7 @@ import {
   COMPOSABLE_COW_POLLER_ADDRESS,
   VERIFIED_COW_TWAP_NETWORK_IDS,
   assertTwapCreateTxMatchesQuote,
+  assertTwapMinPartLimitInRange,
   assertTwapRemoveTx,
   assertVerifiedTwapNetwork,
   buildSwapTwapOrderId,
@@ -6387,6 +6388,7 @@ export default class ServiceSwap extends ServiceBase {
     if (!cowTwap || !quote.toAmount) {
       throw new OneKeyLocalError('TWAP quote is incomplete');
     }
+    assertTwapMinPartLimitInRange(quote.quoteResultCtx);
     const reviewedFrom = fromToken ?? quote.fromTokenInfo;
     const reviewedTo = toToken ?? quote.toTokenInfo;
     const networkId = reviewedFrom.networkId;

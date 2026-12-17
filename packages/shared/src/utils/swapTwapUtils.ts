@@ -180,6 +180,75 @@ export function getSwapTwapPriceCap({
   return sell.dividedBy(minBuy).toFixed();
 }
 
+// The server's rule for `cowTwap.minPartLimit`: the quoted total less the
+// protection percent, split over the parts and rounded up, in atoms.
+export function getSwapTwapMinPartLimit({
+  quoteToAmount,
+  priceProtectionPercent,
+  numberOfParts,
+}: {
+  quoteToAmount: string;
+  priceProtectionPercent: number;
+  numberOfParts: number;
+}) {
+  return new BigNumber(quoteToAmount)
+    .multipliedBy(new BigNumber(100).minus(priceProtectionPercent))
+    .dividedBy(new BigNumber(100).multipliedBy(numberOfParts))
+    .integerValue(BigNumber.ROUND_CEIL)
+    .toFixed();
+}
+
+// Only the amount and the number of parts move a TWAP price, so a new interval
+// or protection percent can be written into the quote the user already has.
+// Review and the contract check read the parsed copy and build-tx sends the raw
+// one, so both change together. Returns undefined when the server has to be
+// asked again: the answer has no schedule, or its minimum per part does not
+// follow the formula above.
+export function applySwapTwapTerms({
+  quote,
+  quotedPercent,
+  intervalSeconds,
+  priceProtectionPercent,
+}: {
+  quote: ISwapTwapQuoteResult;
+  // Protection percent the quote was requested with.
+  quotedPercent: number;
+  intervalSeconds: number;
+  priceProtectionPercent: number;
+}): ISwapTwapQuoteResult | undefined {
+  const { quoteResultCtx, raw } = quote;
+  const cowTwap = quoteResultCtx?.cowTwap;
+  const rawCtx = raw.quoteResultCtx;
+  if (!cowTwap || !isRecord(rawCtx) || !isRecord(rawCtx.cowTwap)) {
+    return undefined;
+  }
+  let { minPartLimit } = cowTwap;
+  if (priceProtectionPercent !== quotedPercent) {
+    const limitAt = (percent: number) =>
+      getSwapTwapMinPartLimit({
+        quoteToAmount: quoteResultCtx.cowSwapQuoteToAmount ?? '',
+        priceProtectionPercent: percent,
+        numberOfParts: cowTwap.numberOfParts,
+      });
+    if (limitAt(quotedPercent) !== minPartLimit) {
+      return undefined;
+    }
+    minPartLimit = limitAt(priceProtectionPercent);
+  }
+  const terms = { timeBetweenParts: intervalSeconds, minPartLimit };
+  return {
+    ...quote,
+    quoteResultCtx: { ...quoteResultCtx, cowTwap: { ...cowTwap, ...terms } },
+    raw: {
+      ...raw,
+      quoteResultCtx: {
+        ...rawCtx,
+        cowTwap: { ...rawCtx.cowTwap, ...terms },
+      },
+    },
+  };
+}
+
 export function isSwapTwapOrderEnded(status?: ESwapTwapOrderStatus) {
   return Boolean(status && status !== ESwapTwapOrderStatus.OPEN);
 }

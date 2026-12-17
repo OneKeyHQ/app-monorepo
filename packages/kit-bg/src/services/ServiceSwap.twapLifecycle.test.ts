@@ -2,9 +2,13 @@ import { Interface, defaultAbiCoder } from '@ethersproject/abi';
 import { AddressZero, HashZero } from '@ethersproject/constants';
 import axios from 'axios';
 
-import { OneKeyServerApiError } from '@onekeyhq/shared/src/errors';
+import {
+  OneKeyLocalError,
+  OneKeyServerApiError,
+} from '@onekeyhq/shared/src/errors';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
+  applySwapTwapTerms,
   getSwapTwapOrderRetainedAllowance,
   getSwapTwapTradeAgainPrefill,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
@@ -1150,35 +1154,13 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     };
   }
 
-  it('passes account eligibility to build-tx and propagates a rejection without creating a draft', async () => {
-    const { service, post, ordersById, getDelegationCode } = createService();
-    const apiError = new OneKeyServerApiError({
-      code: 422,
-      message: 'Account not supported',
-    });
-    post.mockRejectedValueOnce(apiError);
-
-    await expect(
-      service.prepareTwapCreateRegistration(buildRegistrationParams()),
-    ).rejects.toBe(apiError);
-    expect(post).toHaveBeenCalledWith(
-      '/swap/v1/build-tx',
-      expect.objectContaining({
-        userAddress: USER_ADDRESS,
-        fromNetworkId: 'evm--1',
-        provider: SWAP_TWAP_PROVIDER,
-      }),
-      { headers: { 'X-OneKey-Wallet-Type': 'hd' } },
-    );
-    expect(getDelegationCode).not.toHaveBeenCalled();
-    expect(ordersById.size).toBe(0);
-  });
-
-  it('accepts a verified server build without a delegation lookup and reuses it on persistence retry', async () => {
+  // What build-tx answers for the quoted schedule.
+  function buildCreateResponse(
+    params: ReturnType<typeof buildRegistrationParams>,
+  ) {
     const fullIface = new Interface([
       'function create((address handler, bytes32 salt, bytes staticInput) params, bool dispatch)',
     ]);
-    const params = buildRegistrationParams();
     const { cowTwap } = params.quote.quoteResultCtx;
     const staticInput = defaultAbiCoder.encode(
       [
@@ -1211,8 +1193,7 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
         true,
       ]),
     };
-    const { service, post, ordersById, getDelegationCode } = createService();
-    post.mockResolvedValueOnce({
+    return {
       data: {
         code: 0,
         data: {
@@ -1220,7 +1201,69 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
           ctx: { twapSalt: TWAP_SALT, twapStaticInput: staticInput },
         },
       },
+    };
+  }
+
+  it('passes account eligibility to build-tx and propagates a rejection without creating a draft', async () => {
+    const { service, post, ordersById, getDelegationCode } = createService();
+    const apiError = new OneKeyServerApiError({
+      code: 422,
+      message: 'Account not supported',
     });
+    post.mockRejectedValueOnce(apiError);
+
+    await expect(
+      service.prepareTwapCreateRegistration(buildRegistrationParams()),
+    ).rejects.toBe(apiError);
+    expect(post).toHaveBeenCalledWith(
+      '/swap/v1/build-tx',
+      expect.objectContaining({
+        userAddress: USER_ADDRESS,
+        fromNetworkId: 'evm--1',
+        provider: SWAP_TWAP_PROVIDER,
+      }),
+      { headers: { 'X-OneKey-Wallet-Type': 'hd' } },
+    );
+    expect(getDelegationCode).not.toHaveBeenCalled();
+    expect(ordersById.size).toBe(0);
+  });
+
+  it('sends the interval chosen after the quote and rejects a build that still has the quoted one', async () => {
+    const params = buildRegistrationParams();
+    const quote = applySwapTwapTerms({
+      quote: params.quote,
+      quotedPercent: 5,
+      intervalSeconds: 14_400,
+      priceProtectionPercent: 5,
+    });
+    if (!quote) throw new OneKeyLocalError('fixture must be adjustable');
+    const { service, post, ordersById } = createService();
+    post.mockResolvedValueOnce(buildCreateResponse(params));
+
+    await expect(
+      service.prepareTwapCreateRegistration({
+        ...params,
+        quote,
+        timeBetweenParts: 14_400,
+      }),
+    ).rejects.toThrow('schedule mismatch');
+    expect(post).toHaveBeenCalledWith(
+      '/swap/v1/build-tx',
+      expect.objectContaining({
+        timeBetweenParts: 14_400,
+        quoteResultCtx: {
+          cowTwap: expect.objectContaining({ timeBetweenParts: 14_400 }),
+        },
+      }),
+      expect.anything(),
+    );
+    expect(ordersById.size).toBe(0);
+  });
+
+  it('accepts a verified server build without a delegation lookup and reuses it on persistence retry', async () => {
+    const params = buildRegistrationParams();
+    const { service, post, ordersById, getDelegationCode } = createService();
+    post.mockResolvedValueOnce(buildCreateResponse(params));
     const prep1 = await service.prepareTwapCreateRegistration(params);
     expect(getDelegationCode).not.toHaveBeenCalled();
     expect(prep1.order.id).toContain(`evm--1:${USER_ADDRESS.toLowerCase()}:`);
