@@ -11,19 +11,14 @@ import {
   rootNavigationRef,
   switchTab,
   switchTabAsync,
-  tabletMainViewNavigationRef,
-  useSplitMainView,
 } from '@onekeyhq/components';
 import type {
   IModalNavigationProp,
   IPageNavigationProp,
   IStackNavigationOptions,
 } from '@onekeyhq/components/src/layouts/Navigation';
-import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
-import { EAppEventBusNames } from '@onekeyhq/shared/src/eventBus/appEventBusNames';
-import { isSpanning } from '@onekeyhq/shared/src/modules/DualScreenInfo';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import type { ETabRoutes, IModalParamList } from '@onekeyhq/shared/src/routes';
+import type { IModalParamList } from '@onekeyhq/shared/src/routes';
 import {
   EModalRoutes,
   EModalSettingRoutes,
@@ -44,12 +39,16 @@ const getModalRoute = () => {
 };
 
 const getScreenName = (modalRoute: ReturnType<typeof getModalRoute>) => {
+  // Prefer the mounted modal stack's active route over initial route params:
+  // navigating between sibling modal stacks (e.g. Prime -> BulkCopyAddresses)
+  // advances modalRoute.state while modalRoute.params.screen remains stale.
   return (
+    modalRoute?.state?.routes?.[modalRoute.state?.index || 0]?.name ||
     (
       modalRoute?.params as {
-        screen: string;
+        screen?: string;
       }
-    )?.screen || modalRoute?.state?.routes?.[modalRoute.state?.index || 0]?.name
+    )?.screen
   );
 };
 
@@ -92,8 +91,13 @@ let lastPushAbleNavigation:
 const PUSH_MODAL_LOCK_DURATION_MS = 300;
 const PENDING_MODAL_TARGET_TIMEOUT_MS = 1000;
 
+type IModalRootRoute =
+  | ERootRoutes.Modal
+  | ERootRoutes.iOSFullScreen
+  | ERootRoutes.ConfirmSheet;
+
 type IPendingModalTarget = {
-  modalType: ERootRoutes.Modal | ERootRoutes.iOSFullScreen;
+  modalType: IModalRootRoute;
   route: string;
   screen?: string;
   paramsKey?: string;
@@ -151,7 +155,8 @@ const getRootRouteModalTarget = (
 ): IPendingModalTarget | undefined => {
   if (
     route?.name !== ERootRoutes.Modal &&
-    route?.name !== ERootRoutes.iOSFullScreen
+    route?.name !== ERootRoutes.iOSFullScreen &&
+    route?.name !== ERootRoutes.ConfirmSheet
   ) {
     return undefined;
   }
@@ -235,7 +240,6 @@ function useAppNavigation<
   // rootNavigationRef
   const navigation = useNavigation<P>();
   const navigationRef = useRef(navigation);
-  const isTabletMainView = useSplitMainView();
   const pushModalLockRef = useRef(false);
 
   if (navigationRef.current !== navigation) {
@@ -256,7 +260,7 @@ function useAppNavigation<
 
   const pushModalPage = useCallback(
     <T extends EModalRoutes>(
-      modalType: ERootRoutes.Modal | ERootRoutes.iOSFullScreen,
+      modalType: IModalRootRoute,
       route: T,
       params?: {
         screen: keyof IModalParamList[T];
@@ -341,54 +345,21 @@ function useAppNavigation<
 
       if (route === EModalRoutes.OnboardingModal) {
         void enterOnboardingOrTravelMode({
-          enterOnboarding: () => {
-            if (isTabletMainView) {
-              appEventBus.emit(
-                EAppEventBusNames.PushModalPageInTabletDetailView,
-                {
-                  route,
-                  params,
-                },
-              );
-            } else {
-              pushModalPage(ERootRoutes.Modal, route, params as any);
-            }
-          },
+          enterOnboarding: () =>
+            pushModalPage(ERootRoutes.Modal, route, params as any),
           openTravelModeSettings: ({ admissionId }) => {
-            const travelModeParams = {
+            pushModalPage(ERootRoutes.Modal, EModalRoutes.SettingModal, {
               screen: EModalSettingRoutes.SettingTravelModeModal,
               params: { admissionId },
-            } as const;
-            if (isTabletMainView) {
-              appEventBus.emit(
-                EAppEventBusNames.PushModalPageInTabletDetailView,
-                {
-                  route: EModalRoutes.SettingModal,
-                  params: travelModeParams,
-                },
-              );
-            } else {
-              pushModalPage(
-                ERootRoutes.Modal,
-                EModalRoutes.SettingModal,
-                travelModeParams,
-              );
-            }
+            });
           },
         });
         return;
       }
 
-      if (isTabletMainView) {
-        appEventBus.emit(EAppEventBusNames.PushModalPageInTabletDetailView, {
-          route,
-          params,
-        });
-      } else {
-        pushModalPage(ERootRoutes.Modal, route, params as any);
-      }
+      pushModalPage(ERootRoutes.Modal, route, params as any);
     },
-    [isTabletMainView, pushModalPage],
+    [pushModalPage],
   );
 
   const pushFullModal = useCallback(
@@ -406,6 +377,27 @@ function useAppNavigation<
       }, PUSH_MODAL_LOCK_DURATION_MS);
 
       pushModalPage(ERootRoutes.iOSFullScreen, route, params as any);
+    },
+    [pushModalPage],
+  );
+
+  // A confirmation in its own sheet on a phone (floating on iPhone, attached to the bottom on Android), over whatever
+  // page it was opened from. Only where that root route is registered: callers check useIsConfirmSheetEnabled.
+  const pushConfirmSheet = useCallback(
+    <T extends EModalRoutes>(
+      route: T,
+      params?: {
+        screen: keyof IModalParamList[T];
+        params?: IModalParamList[T][keyof IModalParamList[T]];
+      },
+    ) => {
+      if (pushModalLockRef.current) return;
+      pushModalLockRef.current = true;
+      setTimeout(() => {
+        pushModalLockRef.current = false;
+      }, PUSH_MODAL_LOCK_DURATION_MS);
+
+      pushModalPage(ERootRoutes.ConfirmSheet, route, params as any);
     },
     [pushModalPage],
   );
@@ -439,43 +431,12 @@ function useAppNavigation<
 
   const push: typeof navigationRef.current.push = useCallback(
     (...args) => {
-      if (isSpanning()) {
-        // Get current tab route index from tabletMainViewNavigationRef
-        const tabletState = tabletMainViewNavigationRef.current?.getState();
-        const tabletMainRoute = tabletState?.routes?.find(
-          (route) => route.name === ERootRoutes.Main,
-        );
-        const tabletTabRoutes = tabletMainRoute?.state?.routes;
-        const tabletTabIndex = tabletMainRoute?.state?.index ?? 0;
-        const tabletTabRoute = tabletTabRoutes?.[tabletTabIndex]?.name as
-          | ETabRoutes
-          | undefined;
-
-        // Get current tab route index from rootNavigationRef
-        const rootState = rootNavigationRef.current?.getState();
-        const rootMainRoute = rootState?.routes?.find(
-          (route) => route.name === ERootRoutes.Main,
-        );
-        const rootTabRoutes = rootMainRoute?.state?.routes;
-        const rootTabIndex = rootMainRoute?.state?.index ?? 0;
-        const rootTabRoute = rootTabRoutes?.[rootTabIndex]?.name as
-          | ETabRoutes
-          | undefined;
-
-        // Sync rootNavigationRef to the same tab if they are different
-        if (tabletTabRoute && tabletTabRoute !== rootTabRoute) {
-          switchTab(tabletTabRoute);
-        }
-      }
-      if (isTabletMainView) {
-        appEventBus.emit(EAppEventBusNames.PushPageInTabletDetailView, args);
-        return;
-      }
       const modalRoute = getModalRoute();
       if (modalRoute) {
+        const activeModalChild =
+          modalRoute.state?.routes?.[modalRoute.state?.index || 0];
         const isSettingsModal =
-          modalRoute.state?.routes?.[modalRoute.state?.index || 0]?.name ===
-          EModalRoutes.SettingModal;
+          activeModalChild?.name === EModalRoutes.SettingModal;
         if (!isSettingsModal) {
           const parentState = navigation.getParent()?.getState();
           const currentScreenModal = getScreenName(modalRoute);
@@ -484,21 +445,43 @@ function useAppNavigation<
             key: '',
             name: '',
           });
-          if (currentScreenModal !== screenModal) {
-            navigationRef.current.navigate(ERootRoutes.Modal, {
-              screen: currentScreenModal,
-              params: {
-                screen: args[0],
-                params: args[1],
-              },
-            });
+          if (currentScreenModal && currentScreenModal !== screenModal) {
+            const targetScreenName =
+              typeof args[0] === 'string' ? args[0] : undefined;
+            const currentNavRouteNames =
+              navigationRef.current.getState?.()?.routeNames;
+            const activeModalChildRouteNames =
+              activeModalChild?.state?.routeNames;
+            const canCurrentNavHandleTarget = Boolean(
+              targetScreenName &&
+              currentNavRouteNames?.includes(targetScreenName),
+            );
+            const canActiveModalHandleTarget = Boolean(
+              targetScreenName &&
+              activeModalChildRouteNames?.includes(targetScreenName),
+            );
+            // Only forward into the active modal when the caller's own
+            // navigator cannot handle the target and the mounted modal stack
+            // actually owns it. Otherwise ignore the stale/background push so
+            // we neither overwrite an unmounted modal (OK-68741) nor fall
+            // through to a tab NAVIGATE that focuses Main and closes the modal
+            // (e.g. an in-flight Market detail push closing UniversalSearch).
+            if (!canCurrentNavHandleTarget && canActiveModalHandleTarget) {
+              navigationRef.current.navigate(ERootRoutes.Modal, {
+                screen: currentScreenModal,
+                params: {
+                  screen: args[0],
+                  params: args[1],
+                },
+              });
+            }
             return;
           }
         }
       }
       navigationRef.current.navigate(...args);
     },
-    [isTabletMainView, navigation],
+    [navigation],
   );
 
   const replace: typeof navigationRef.current.replace = useCallback(
@@ -551,6 +534,7 @@ function useAppNavigation<
       popStack,
       replace,
       push,
+      pushConfirmSheet,
       pushFullModal,
       pushModal,
       reset,
@@ -570,6 +554,7 @@ function useAppNavigation<
       popStack,
       popToTop,
       push,
+      pushConfirmSheet,
       pushFullModal,
       pushModal,
       replace,

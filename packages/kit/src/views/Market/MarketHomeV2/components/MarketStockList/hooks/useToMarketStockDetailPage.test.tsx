@@ -98,7 +98,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
 }));
 
 jest.mock('@onekeyhq/components', () => ({
-  ESplitViewType: { UNKNOWN: 'UNKNOWN' },
+  getIsInPageTwoColumn: () => false,
   rootNavigationRef: {
     current: {
       getRootState: (): unknown => mockGetRootState() as unknown,
@@ -110,7 +110,6 @@ jest.mock('@onekeyhq/components', () => ({
   switchTabAsync: (route: unknown) => mockSwitchTabAsync(route),
   useIsModalPage: () => mockIsModalPage,
   useMedia: () => ({ gtLg: true }),
-  useSplitViewType: () => 'UNKNOWN',
 }));
 
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/marketV2', () => ({
@@ -128,7 +127,6 @@ jest.mock(
 
 jest.mock('@onekeyhq/shared/src/eventBus/appEventBus', () => ({
   EAppEventBusNames: {
-    CleanTokenDetailInTabletDetailView: 'CleanTokenDetailInTabletDetailView',
     HideTabBar: 'HideTabBar',
   },
   appEventBus: { emit: jest.fn() },
@@ -223,6 +221,10 @@ describe('useToMarketStockDetailPage', () => {
     mockedPlatformEnv.isExtensionUiSidePanel = false;
     mockedPlatformEnv.isDesktop = true;
     mockedPlatformEnv.isNative = false;
+    Object.assign(mockedPlatformEnv, {
+      isNativeIOS: false,
+      isNativeAndroid: false,
+    });
     mockedPlatformEnv.isWeb = false;
     mockIsModalPage = false;
     mockCurrentRouteName = ETabMarketRoutes.MarketDetailV2;
@@ -995,5 +997,76 @@ describe('useToMarketStockDetailPage', () => {
     });
     expect(mockCloseExtensionPopupAfterExpandTabOpen).toHaveBeenCalledTimes(1);
     expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it.each(['iOS', 'Android'])(
+    'opens a list stock on %s while the detail preload is pending',
+    async (platform) => {
+      Object.assign(mockedPlatformEnv, {
+        isDesktop: false,
+        isNative: true,
+        isNativeIOS: platform === 'iOS',
+        isNativeAndroid: platform === 'Android',
+      });
+      const { result } = renderHook(() =>
+        useToMarketStockDetailPage({ from: EEnterWay.MarketList }),
+      );
+      let finishPreload: (() => void) | undefined;
+      const preload = new Promise<void>((resolve) => {
+        finishPreload = resolve;
+      });
+      mockPreloadMarketDetailV2Page.mockReturnValue(preload);
+
+      const navigation = result.current('AAPL');
+      try {
+        expect(mockNavigate).toHaveBeenCalledWith(ERootRoutes.Main, {
+          screen: ETabRoutes.Market,
+          params: {
+            screen: ETabMarketRoutes.MarketStockDetail,
+            params: { stockId: 'AAPL', from: EEnterWay.MarketList },
+          },
+        });
+      } finally {
+        mockPreloadMarketDetailV2Page.mockResolvedValue(undefined);
+        finishPreload?.();
+        await navigation;
+      }
+    },
+  );
+
+  it('carries the stock list entry category in the detail route', async () => {
+    const { result } = renderHook(() =>
+      useToMarketStockDetailPage({
+        from: EEnterWay.MarketList,
+        entryCategory: 'stocks',
+      }),
+    );
+    await act(async () => {
+      await result.current('AAPL');
+    });
+    const navigationArgs = mockNavigate.mock.calls[0] as [
+      unknown,
+      { params: { params: IMarketStockDetailRouteParams } },
+    ];
+    expect(navigationArgs[1].params.params).toEqual({
+      stockId: 'AAPL',
+      from: EEnterWay.MarketList,
+      entryCategory: 'stocks',
+    });
+  });
+
+  it('forwards the entry category through extension expansion', async () => {
+    mockedPlatformEnv.isExtensionUiPopup = true;
+    const { result } = renderHook(() =>
+      useToMarketStockDetailPage({ entryCategory: 'stocks' }),
+    );
+    await act(async () => {
+      await result.current('AAPL');
+    });
+    expect(mockOpenExtensionMarketStockDetail).toHaveBeenCalledWith({
+      stockId: 'AAPL',
+      from: 'ExtensionPopup',
+      entryCategory: 'stocks',
+    });
   });
 });

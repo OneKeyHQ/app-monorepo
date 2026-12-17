@@ -182,6 +182,14 @@ describe('SwapStockTickerSelector', () => {
     mockListResult.isLoadingMore = false;
   });
 
+  it('shows the current stock without opening the ticker picker in read-only mode', () => {
+    render(<SwapStockTickerSelector readOnly />);
+    fireEvent.click(screen.getByText('AAPL'));
+    expect(screen.getByText('Apple')).toBeTruthy();
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(mockSelectStock).not.toHaveBeenCalled();
+  });
+
   afterEach(() => {
     jest.useRealTimers();
   });
@@ -347,12 +355,30 @@ describe('SwapStockTickerSelector', () => {
     expect(screen.queryByTestId('swap-stock-ticker-load-more')).toBeNull();
   });
 
-  it('renders listing market tags alongside the stock name', () => {
+  it('leads list rows with the company name and puts tags beside the ticker', () => {
     mockListResult.items = [{ ...mockStock, tags: ['US'] }];
     render(<SwapStockTickerSelector />);
 
-    expect(screen.getByText('US')).toBeTruthy();
-    expect(screen.getByText(mockStock.name)).toBeTruthy();
+    const row = screen.getByTestId('swap-stock-ticker-AAPL');
+    const text = row.textContent ?? '';
+    expect(text.indexOf('Apple')).toBeLessThan(text.indexOf('US'));
+    expect(text.indexOf('US')).toBeLessThan(text.indexOf('AAPL'));
+  });
+
+  it('uses the ticker as the list row title when the stock has no name', () => {
+    mockListResult.items = [{ ...mockStock, name: ' ' }];
+    render(<SwapStockTickerSelector />);
+
+    expect(screen.getAllByText('AAPL')).toHaveLength(1);
+  });
+
+  it('leads the header with the company name over the ticker', () => {
+    mockHeaderOnly = true;
+    render(<SwapStockTickerSelector />);
+
+    const header = screen.getByTestId('swap-stock-market-token-header');
+    const text = header.textContent ?? '';
+    expect(text.indexOf('Apple')).toBeLessThan(text.indexOf('AAPL'));
   });
 
   it('starts selecting the debounced search result before closing', async () => {

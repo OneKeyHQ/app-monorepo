@@ -16,8 +16,6 @@ import { acquireDeferredGuideBlocker } from '@onekeyhq/components/src/hooks/useD
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { ESpotlightTour } from '@onekeyhq/shared/src/spotlight';
 
-import { SplitViewDetailOffsetProvider } from '../../provider/Container/TableSplitViewContainer/SplitViewDetailOffsetContext';
-
 let mockTourTimes = 0;
 let mockGtMd = true;
 let mockAnchorX = 20;
@@ -1353,7 +1351,7 @@ describe('Spotlight dismissal', () => {
   );
 
   it.each([false, true])(
-    'aligns with the Android main-pane anchor across the detail portal (RTL=%s)',
+    'aligns with the anchor in an Android portal as wide as the window (RTL=%s)',
     (isRTL) => {
       mockIsNative = true;
       mockIsNativeAndroid = true;
@@ -1366,19 +1364,17 @@ describe('Spotlight dismissal', () => {
       mockSafeAreaInsets = { top: 0, bottom: 0, left: 24, right: 24 };
       const onConfirm = jest.fn();
       render(
-        <SplitViewDetailOffsetProvider value={421.5}>
-          <SpotlightView
-            visible
-            alignCardToAnchorEnd
-            matchTriggerSize
-            closeOnBackdropPress
-            onConfirm={onConfirm}
-            cardMaxWidth={280}
-            content={<span>Update device portfolio here</span>}
-          >
-            <span>More</span>
-          </SpotlightView>
-        </SplitViewDetailOffsetProvider>,
+        <SpotlightView
+          visible
+          alignCardToAnchorEnd
+          matchTriggerSize
+          closeOnBackdropPress
+          onConfirm={onConfirm}
+          cardMaxWidth={280}
+          content={<span>Update device portfolio here</span>}
+        >
+          <span>More</span>
+        </SpotlightView>,
       );
 
       const overlay = screen.getByTestId('spotlight-content');
@@ -1402,57 +1398,6 @@ describe('Spotlight dismissal', () => {
     },
   );
 
-  it.each([false, true])(
-    'remeasures Android split transitions without resizing the window (RTL=%s)',
-    async (isRTL) => {
-      mockIsNative = true;
-      mockIsNativeAndroid = true;
-      mockIsRTL = isRTL;
-      mockWindowDimensions = { width: 842, height: 390 };
-      mockPortalFrame = { x: 0, y: 0, width: 842, height: 390 };
-      mockAnchorX = 700;
-      mockAnchorWidth = 74;
-      const renderInPortal = (offset: number) => (
-        <SplitViewDetailOffsetProvider value={offset}>
-          <SpotlightView
-            visible
-            alignCardToAnchorEnd
-            cardMaxWidth={280}
-            content={<span>Update device portfolio here</span>}
-          >
-            <span>More</span>
-          </SpotlightView>
-        </SplitViewDetailOffsetProvider>
-      );
-      const view = render(renderInPortal(0));
-      const attribute = isRTL ? 'data-end' : 'data-left';
-      expect(getCard().getAttribute(attribute)).toBe('502');
-
-      mockPortalFrame = { x: 0, y: 0, width: 842, height: 390 };
-      mockAnchorX = isRTL ? 700 : 300;
-      mockPortalMeasureCallbacks = [];
-      view.rerender(renderInPortal(421.5));
-      expect(screen.queryByTestId('spotlight-card')).toBeNull();
-      expect(screen.queryByTestId('spotlight-backdrop')).toBeNull();
-      const oldCallbacks = mockPortalMeasureCallbacks.splice(0);
-      mockPortalMeasureCallbacks = undefined;
-      act(() => mockPortalLayout?.());
-      expect(getCard().getAttribute(attribute)).toBe(isRTL ? '502' : '102');
-
-      mockPortalFrame = { x: 0, y: 0, width: 842, height: 390 };
-      mockAnchorX = 700;
-      view.rerender(renderInPortal(0));
-      await act(async () =>
-        oldCallbacks.forEach((callback) => callback(421.5, 0, 420.5, 390)),
-      );
-      expect(getCard().getAttribute(attribute)).toBe('502');
-      expect(
-        screen.getByTestId('spotlight-content').getAttribute('data-start'),
-      ).toBe('0');
-      expect(mockUpdateTourTimes).not.toHaveBeenCalled();
-    },
-  );
-
   it.each([
     { native: true, android: true, align: false },
     { native: true, android: false, align: true },
@@ -1463,15 +1408,13 @@ describe('Spotlight dismissal', () => {
       mockIsNative = native;
       mockIsNativeAndroid = android;
       render(
-        <SplitViewDetailOffsetProvider value={421.5}>
-          <SpotlightView
-            visible
-            alignCardToAnchorEnd={align}
-            content={<span>Update device portfolio here</span>}
-          >
-            <span>More</span>
-          </SpotlightView>
-        </SplitViewDetailOffsetProvider>,
+        <SpotlightView
+          visible
+          alignCardToAnchorEnd={align}
+          content={<span>Update device portfolio here</span>}
+        >
+          <span>More</span>
+        </SpotlightView>,
       );
       const overlay = screen.getByTestId('spotlight-content');
       expect(overlay.hasAttribute('data-start')).toBe(false);

@@ -1,5 +1,5 @@
 import type { ButtonHTMLAttributes } from 'react';
-import { useMemo, useState } from 'react';
+import { Children, useMemo, useState } from 'react';
 
 import {
   type ColorTokens,
@@ -10,7 +10,9 @@ import {
   useProps,
   withStaticProperties,
 } from '@onekeyhq/components/src/shared/tamagui';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
+import { Haptics } from '../Haptics';
 import { Icon } from '../Icon';
 import { SizableText } from '../SizeableText';
 import { Spinner } from '../Spinner';
@@ -19,11 +21,14 @@ import {
   GLASS_HEADER_BAREIFY_RESET,
   useInGlassHeader,
 } from './GlassHeaderContext';
+import { useButtonPressHaptic } from './PressHapticContext';
 import { useSharedPress } from './useEvent';
 
 import type { IIconProps, IKeyOfIcons } from '../Icon';
+import type { GestureResponderEvent } from 'react-native';
 
 export interface IButtonProps extends ThemeableStackProps {
+  'aria-controls'?: string;
   type?: ButtonHTMLAttributes<HTMLButtonElement>['type'];
   size?: 'small' | 'medium' | 'large';
   variant?:
@@ -34,7 +39,17 @@ export interface IButtonProps extends ThemeableStackProps {
     | 'accent'
     | 'link';
   icon?: IKeyOfIcons;
+  /**
+   * Extra props for the leading `icon`, e.g. `{ y: -1 }` to optically lift a
+   * glyph whose weight sits low.
+   */
+  iconProps?: Omit<IIconProps, 'name' | 'size'>;
   iconAfter?: IKeyOfIcons;
+  /**
+   * Extra props for the trailing `iconAfter`, e.g. `{ ml: '$0' }` to pull a
+   * chevron up to the label.
+   */
+  iconAfterProps?: Omit<IIconProps, 'name' | 'size'>;
   disabled?: boolean;
   loading?: boolean;
   onPressLoadingEnabled?: boolean;
@@ -93,9 +108,9 @@ const BUTTON_VARIANTS: Record<
   destructive: {
     color: '$textOnColor',
     iconColor: '$iconOnColor',
-    bg: '$bgCriticalStrong',
-    hoverBg: '$bgCriticalStrongHover',
-    activeBg: '$bgCriticalStrongActive',
+    bg: '$bgCriticalEmphasis',
+    hoverBg: '$bgCriticalEmphasisHover',
+    activeBg: '$bgCriticalEmphasisActive',
     focusRingColor: '$focusRingCritical',
   },
   secondary: {
@@ -124,13 +139,38 @@ const BUTTON_VARIANTS: Record<
   },
 };
 
+// A disabled button's own colors: a fill lighter than any button you can
+// press, with the disabled text and icon colors.
+export const BUTTON_DISABLED_COLORS = {
+  bg: '$neutral2',
+  color: '$textDisabled',
+  iconColor: '$iconDisabled',
+} as const;
+
 export const getSharedButtonStyles = ({
   variant,
   disabled,
   loading,
-}: Partial<IButtonProps>) => {
+  disabledColors = false,
+}: Partial<IButtonProps> & {
+  // The caller draws its content in the returned colors, so a disabled button
+  // can take the disabled colors instead of fading to 40%.
+  disabledColors?: boolean;
+}) => {
   const { iconColor, color, bg, hoverBg, activeBg, focusRingColor } =
     BUTTON_VARIANTS[variant || 'secondary'];
+
+  if (disabled && !loading && disabledColors) {
+    return {
+      color: BUTTON_DISABLED_COLORS.color,
+      iconColor: BUTTON_DISABLED_COLORS.iconColor,
+      sharedFrameStyles: {
+        bg: bg === '$transparent' ? bg : BUTTON_DISABLED_COLORS.bg,
+        borderWidth: '$px',
+        borderColor: '$transparent',
+      },
+    };
+  }
 
   const sharedFrameStyles = {
     bg,
@@ -165,16 +205,24 @@ const useSizeStyles = (size: IButtonProps['size']) =>
       small: {
         py: '$1',
         px: '$2.5',
+        iconSidePx: '$2.5',
+        iconGap: '$2',
         textVariant: '$bodyMdMedium',
       },
       medium: {
         py: '$1.5',
         px: '$3.5',
+        // An icon beside the label reads heavier than the text, so its side
+        // gets a tighter edge and gap to keep the pair optically centered.
+        iconSidePx: '$2.5',
+        iconGap: '$1.5',
         textVariant: '$bodyLgMedium',
       },
       large: {
         py: '$3',
         px: '$5',
+        iconSidePx: '$5',
+        iconGap: '$2',
         textVariant: '$bodyLgMedium',
       },
     };
@@ -227,7 +275,9 @@ const ButtonComponent = ButtonFrame.styleable<IButtonProps, any, any>(
     const {
       size = 'medium',
       icon,
+      iconProps,
       iconAfter,
+      iconAfterProps,
       disabled,
       loading,
       onPressLoadingEnabled,
@@ -242,16 +292,44 @@ const ButtonComponent = ButtonFrame.styleable<IButtonProps, any, any>(
       ...rest
     } = useProps(props, {});
 
-    const { py, px, textVariant } = useSizeStyles(size);
+    const { py, px, iconSidePx, iconGap, textVariant } = useSizeStyles(size);
     const [internalLoading, setInternalLoading] = useState(false);
     const inGlassHeader = useInGlassHeader();
 
     const isLoading = loading || internalLoading;
 
+    // Icon-only buttons keep the symmetric frame and the base gap, which
+    // callers size their own padding around.
+    const hasLabel = !!children;
+    const framePx = variant === 'tertiary' ? '$2' : px;
+    const iconEdgePx =
+      hasLabel && variant !== 'tertiary' ? iconSidePx : framePx;
+    const leadingPx = icon || isLoading ? iconEdgePx : framePx;
+    const trailingPx = iconAfter ? iconEdgePx : framePx;
+    const labelGap = hasLabel ? iconGap : '$2';
+    const hasOnlyTextChildren =
+      childrenAsText &&
+      Children.toArray(children).every(
+        (child) => typeof child === 'string' || typeof child === 'number',
+      );
+
     const { sharedFrameStyles, iconColor, color } = getSharedButtonStyles({
       variant,
       disabled,
       loading: isLoading,
+      // Custom content or colors from the caller can't take the disabled
+      // colors, so those buttons still fade. An element child draws its own
+      // color, so only plain text counts as text here. A caller that sets
+      // the opacity decides how its disabled button looks.
+      disabledColors:
+        hasOnlyTextChildren &&
+        !outerColor &&
+        !outerIconColor &&
+        !iconProps?.color &&
+        !iconAfterProps?.color &&
+        rest.bg === undefined &&
+        rest.backgroundColor === undefined &&
+        rest.opacity === undefined,
     }) as {
       sharedFrameStyles: ISharedFrameStylesProps;
       iconColor: ColorTokens;
@@ -261,9 +339,22 @@ const ButtonComponent = ButtonFrame.styleable<IButtonProps, any, any>(
     // Effective label color: caller override wins over the variant default.
     const buttonTextColor = outerColor || color;
 
+    // Inside a zone that asks for it, a handled press plays a haptic first
+    const pressHaptic = useButtonPressHaptic();
+    const onPressWithHaptic = useMemo(
+      () =>
+        pressHaptic !== undefined && onPressProp
+          ? (event: GestureResponderEvent) => {
+              Haptics.impact(pressHaptic);
+              return onPressProp(event);
+            }
+          : onPressProp,
+      [onPressProp, pressHaptic],
+    );
+
     const { onLongPress, onPress } = useSharedPress({
       ...rest,
-      onPress: onPressProp,
+      onPress: onPressWithHaptic,
     });
 
     const mergedHoverStyle = useMemo(
@@ -314,7 +405,8 @@ const ButtonComponent = ButtonFrame.styleable<IButtonProps, any, any>(
         my={variant === 'tertiary' ? -5 : '$0'}
         mx={variant === 'tertiary' ? -9 : '$0'}
         py={variant === 'tertiary' ? '$1' : py}
-        px={variant === 'tertiary' ? '$2' : px}
+        pl={leadingPx}
+        pr={trailingPx}
         borderCurve="continuous"
         disabled={!!disabled || !!isLoading}
         aria-disabled={!!disabled || !!isLoading}
@@ -337,12 +429,17 @@ const ButtonComponent = ButtonFrame.styleable<IButtonProps, any, any>(
           <ButtonIcon
             name={icon}
             size={size}
-            mr="$2"
+            mr={labelGap}
             color={outerIconColor || iconColor}
+            {...iconProps}
           />
         ) : null}
         {isLoading ? (
-          <Spinner size="small" mr="$2" color={outerIconColor || iconColor} />
+          <Spinner
+            size="small"
+            mr={labelGap}
+            color={outerIconColor || iconColor}
+          />
         ) : null}
         {childrenAsText ? (
           <SizableText
@@ -360,6 +457,11 @@ const ButtonComponent = ButtonFrame.styleable<IButtonProps, any, any>(
             }
             textAlign={textAlign}
             ellipsis={textEllipsis}
+            userSelect={
+              !platformEnv.isNative && hasOnlyTextChildren
+                ? (rest.userSelect ?? 'none')
+                : undefined
+            }
           >
             {children}
           </SizableText>
@@ -370,8 +472,9 @@ const ButtonComponent = ButtonFrame.styleable<IButtonProps, any, any>(
           <ButtonIcon
             name={iconAfter}
             size={size}
-            ml="$2"
+            ml={labelGap}
             color={outerIconColor || iconColor}
+            {...iconAfterProps}
           />
         ) : null}
       </ButtonFrame>

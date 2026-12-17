@@ -1,4 +1,8 @@
+import axios from 'axios';
+
 import {
+  ArbitrumSUSDai,
+  ArbitrumUSDai,
   EtherFiLiquidReferContract,
   EthereumWETH,
   PendleRouterContract,
@@ -12,6 +16,10 @@ import type {
   IStakeProtocolListItem,
 } from '@onekeyhq/shared/types/staking';
 
+import {
+  settingsAtomInitialValue,
+  settingsPersistAtom,
+} from '../states/jotai/atoms/settings';
 import { vaultFactory } from '../vaults/factory';
 
 import ServiceStaking from './ServiceStaking';
@@ -35,6 +43,17 @@ const approval = {
   action: 'stake' as const,
   tokenAddress: token,
   spenderAddress: vault,
+  expectedAccountAddress: account,
+};
+
+const usdAiApproval = {
+  ...approval,
+  networkId: 'evm--42161',
+  provider: 'usdai',
+  symbol: 'USDai',
+  vault: ArbitrumSUSDai,
+  tokenAddress: ArbitrumUSDai,
+  spenderAddress: ArbitrumSUSDai,
 };
 
 function harness(provider = 'Unitas', target = vault) {
@@ -72,6 +91,17 @@ function harness(provider = 'Unitas', target = vault) {
   return { service, get, getProtocolList, page, protocol };
 }
 
+function mockStakeBuild(service: ServiceStaking) {
+  jest.spyOn(vaultFactory, 'getVault').mockResolvedValue({
+    getAccount: async () => ({ address: account }),
+  } as unknown as Awaited<ReturnType<typeof vaultFactory.getVault>>);
+  jest
+    .spyOn(service, 'getStakingConfigs')
+    .mockResolvedValue({ enabled: true } as Awaited<
+      ReturnType<ServiceStaking['getStakingConfigs']>
+    >);
+}
+
 describe('Earn approval boundary', () => {
   const previous = globalThis.$onekeyIsInBackground;
   beforeAll(() => {
@@ -82,6 +112,22 @@ describe('Earn approval boundary', () => {
   });
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  it('does not create a reward order for an unverified USD.AI proxy', async () => {
+    const { service } = harness();
+    const client = jest.spyOn(service, 'getClient');
+    await expect(
+      service.buildClaimTransaction({
+        ...query,
+        networkId: usdAiApproval.networkId,
+        provider: usdAiApproval.provider,
+        symbol: usdAiApproval.symbol,
+        vault: usdAiApproval.vault,
+        claimType: 'airdrop',
+      }),
+    ).rejects.toThrow('USD.AI reward claim unavailable');
+    expect(client).not.toHaveBeenCalled();
   });
 
   it.each(['getManagePage', 'getProtocolDetails'] as const)(
@@ -107,6 +153,137 @@ describe('Earn approval boundary', () => {
     expect(get).toHaveBeenCalledWith(
       '/earn/v1/manage-page',
       expect.objectContaining({ params: expect.objectContaining({ vault }) }),
+    );
+  });
+
+  it('reuses the catalog only for the same server and display route, never for signing', async () => {
+    const { service, page, getProtocolList } = harness();
+    const client = axios.create({ baseURL: 'https://earn.test' });
+    jest
+      .spyOn(settingsPersistAtom, 'get')
+      .mockResolvedValue(settingsAtomInitialValue);
+    jest.spyOn(service, 'getClient').mockResolvedValue(client);
+    const get = jest
+      .spyOn(client, 'get')
+      .mockResolvedValue({ data: { data: page } });
+    const offer = {
+      kind: 'protocol',
+      offerId: 'unitas',
+      logoURI: '',
+      networkId: query.networkId,
+      provider: query.provider,
+      symbol: query.symbol,
+      vault,
+      token: { address: token, decimals: 18 },
+      actions: ['deposit'],
+      actionType: 'deposit',
+      rate: { kind: 'apy', value: '9' },
+      withdrawal: [],
+      tvlFiatValue: null,
+    };
+    get.mockResolvedValueOnce({
+      data: {
+        data: {
+          currency: 'usd',
+          items: [
+            {
+              assetId: 'usdt',
+              symbol: 'USDT',
+              logoURI: '',
+              category: 'stable',
+              productType: 'flexible',
+              rateRange: { kind: 'apy', min: '9', max: '9' },
+              tvlFiatValue: null,
+              offers: [offer],
+            },
+          ],
+        },
+      },
+    });
+    await service.getEarnCatalog();
+    const form = {
+      ...query,
+      accountAddress: account,
+      fromDepositCatalog: true,
+    };
+    await expect(service.getManagePage(form)).resolves.toEqual(page);
+    expect(getProtocolList).not.toHaveBeenCalled();
+    getProtocolList.mockResolvedValue([]);
+    await expect(
+      service.getManagePage({ ...form, vault: attacker }),
+    ).rejects.toThrow('Earn protocol is unavailable');
+    await expect(
+      service.getManagePage({ ...form, symbol: 'USDC' }),
+    ).rejects.toThrow('Earn protocol is unavailable');
+    await expect(service.assertEarnApproval(approval)).rejects.toThrow(
+      'Earn protocol is unavailable',
+    );
+    client.defaults.baseURL = 'https://another.earn.test';
+    await expect(service.getManagePage(form)).rejects.toThrow(
+      'Earn protocol is unavailable',
+    );
+    client.defaults.baseURL = 'https://earn.test';
+    await service.clearAvailableAssetsCache();
+    await expect(service.getManagePage(form)).rejects.toThrow(
+      'Earn protocol is unavailable',
+    );
+  });
+
+  it('checks a matured Pendle vault with the holding account and requests public details', async () => {
+    const { service, get, getProtocolList, protocol } = harness('Pendle');
+    getProtocolList.mockRestore();
+    const list = jest
+      .spyOn(service, '_getProtocolList')
+      .mockImplementation(async ({ accountAddress }) =>
+        accountAddress === account ? [protocol] : [],
+      );
+    jest.spyOn(service, 'getEarnAccount').mockResolvedValue({
+      accountId: query.accountId,
+      accountAddress: account,
+      networkId: query.networkId,
+      walletId: 'wallet',
+      account: {
+        id: query.accountId,
+        address: account,
+        name: 'Position account',
+        impl: 'evm',
+        coinType: '60',
+        path: '',
+        type: undefined,
+        pub: 'public-key',
+        addressDetail: {
+          isValid: true,
+          networkId: query.networkId,
+          address: account,
+          baseAddress: account,
+          normalizedAddress: account,
+          displayAddress: account,
+          allowEmptyAddress: false,
+        },
+      },
+    });
+    const publicQuery = {
+      networkId: query.networkId,
+      provider: 'pendle',
+      symbol: 'sUSDe',
+      vault,
+    };
+    await expect(service.getProtocolDetailsV2(publicQuery)).rejects.toThrow(
+      'Earn protocol is unavailable',
+    );
+    expect(get).not.toHaveBeenCalled();
+    await service.getProtocolDetailsV2({
+      ...publicQuery,
+      accountId: query.accountId,
+      expectedAccountAddress: account,
+      accountForValidationOnly: true,
+    });
+    expect(list).toHaveBeenLastCalledWith(
+      expect.objectContaining({ accountAddress: account }),
+    );
+    expect(get).toHaveBeenCalledWith(
+      '/earn/v2/stake-protocol/detail',
+      expect.objectContaining({ params: publicQuery }),
     );
   });
 
@@ -213,6 +390,54 @@ describe('Earn approval boundary', () => {
       service.assertEarnApproval({ ...approval, tokenAddress: attacker }),
     ).rejects.toThrow();
   });
+  it('pins standard USD.AI approvals even if the form and re-read agree on a different contract', async () => {
+    const { service, page, protocol } = harness('USDai', attacker);
+    protocol.network.networkId = usdAiApproval.networkId;
+    protocol.provider.vault = ArbitrumSUSDai.toLowerCase();
+    if (page.deposit?.data?.token) {
+      page.deposit.data.token.info.address = ArbitrumUSDai.toLowerCase();
+    }
+    await expect(
+      service.assertEarnApproval({
+        ...usdAiApproval,
+        spenderAddress: attacker,
+      }),
+    ).rejects.toThrow();
+    await expect(
+      service.assertEarnApproval(usdAiApproval),
+    ).resolves.toBeUndefined();
+    if (page.approve) page.approve.approveTarget = ArbitrumSUSDai;
+    if (page.deposit?.data?.token)
+      page.deposit.data.token.info.address = attacker;
+    await expect(
+      service.assertEarnApproval({ ...usdAiApproval, tokenAddress: attacker }),
+    ).rejects.toThrow();
+    await expect(service.assertEarnApproval(usdAiApproval)).rejects.toThrow();
+  });
+
+  it('rejects a matching USD.AI pair outside the registered Arbitrum deposit', async () => {
+    const { service, page, protocol } = harness('USDai', ArbitrumSUSDai);
+    if (page.deposit?.data?.token)
+      page.deposit.data.token.info.address = ArbitrumUSDai;
+    protocol.provider.vault = usdAiApproval.vault;
+    await expect(
+      service.assertEarnApproval({
+        ...usdAiApproval,
+        networkId: protocol.network.networkId,
+      }),
+    ).rejects.toThrow();
+    protocol.network.networkId = usdAiApproval.networkId;
+    protocol.provider.vault = attacker;
+    await expect(
+      service.assertEarnApproval({ ...usdAiApproval, vault: attacker }),
+    ).rejects.toThrow();
+    protocol.provider.vault = usdAiApproval.vault;
+    if (page.withdrawApprove) page.withdrawApprove.tokenAddress = ArbitrumUSDai;
+    await expect(
+      service.assertEarnApproval({ ...usdAiApproval, action: 'unstake' }),
+    ).rejects.toThrow();
+  });
+
   it('keeps XAUt/XGLD separate from the USDu vault', async () => {
     const booster = '0x0a4db0575ce1518ba1d008cf7cc08aeb05f57b0e';
     const xaut = '0x21caef8a43163eea865baee23b9c2e327696a3bf';
@@ -239,16 +464,124 @@ describe('Earn approval boundary', () => {
       service.assertEarnApproval({ ...request, vault }),
     ).rejects.toThrow();
   });
+  it.each([
+    { provider: 'Babylon', networkId: 'btc--0', symbol: 'BTC' },
+    { provider: 'Lido', networkId: 'evm--1', symbol: 'ETH' },
+  ])(
+    'rejects withdraw-only $provider catalog approvals and stake builds',
+    async ({ provider, networkId, symbol }) => {
+      const { service, getProtocolList, protocol, get } = harness(provider);
+      const selection = {
+        accountId: query.accountId,
+        provider,
+        networkId,
+        symbol,
+        fromDepositCatalog: true,
+      };
+      getProtocolList.mockResolvedValue([
+        {
+          ...protocol,
+          network: { ...protocol.network, networkId },
+          provider: {
+            ...protocol.provider,
+            vault: undefined,
+            group: EStakeProtocolGroupEnum.WithdrawOnly,
+          },
+        },
+      ]);
+      mockStakeBuild(service);
+      await expect(
+        service.assertEarnApproval({
+          ...approval,
+          ...selection,
+          vault: undefined,
+        }),
+      ).rejects.toThrow('Earn protocol is unavailable');
+      await expect(
+        service.buildStakeTransaction({ ...selection, amount: '1' }),
+      ).rejects.toThrow('Earn protocol is unavailable');
+      expect(getProtocolList).toHaveBeenCalledTimes(2);
+      expect(getProtocolList).toHaveBeenCalledWith(
+        expect.objectContaining({
+          symbol,
+          accountId: query.accountId,
+          networkId,
+          filterNetworkId: networkId,
+          includeWithdrawOnly: true,
+          throwOnReadError: true,
+        }),
+      );
+      expect(get).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    { provider: 'Lido', networkId: 'evm--1', symbol: 'ETH', vault: undefined },
+    query,
+  ])(
+    'rechecks $provider catalog deposits when registration closes during the display cache lifetime',
+    async ({ provider, networkId, symbol, vault: selectedVault }) => {
+      const { service, getProtocolList, protocol, page } = harness(provider);
+      getProtocolList.mockRestore();
+      mockStakeBuild(service);
+      const client = axios.create();
+      jest.spyOn(service, 'getClient').mockResolvedValue(client);
+      const get = jest
+        .spyOn(client, 'get')
+        .mockResolvedValue({ data: { data: page } });
+      const registration = (group: EStakeProtocolGroupEnum) => ({
+        data: {
+          data: {
+            protocols: [
+              {
+                ...protocol,
+                network: { ...protocol.network, networkId },
+                provider: { ...protocol.provider, vault: selectedVault, group },
+              },
+            ],
+          },
+        },
+      });
+      const post = jest
+        .spyOn(client, 'post')
+        .mockResolvedValue(registration(EStakeProtocolGroupEnum.Available));
+      const selection = { accountId: query.accountId, networkId, symbol };
+      const display = { ...selection, throwOnReadError: true };
+      await expect(service.getProtocolList(display)).resolves.toHaveLength(1);
+      await expect(service.getProtocolList(display)).resolves.toHaveLength(1);
+      expect(post).toHaveBeenCalledTimes(1);
+
+      const deposit = { ...selection, provider, fromDepositCatalog: true };
+      const approve = { ...approval, ...deposit, vault: selectedVault };
+      await expect(
+        service.assertEarnApproval(approve),
+      ).resolves.toBeUndefined();
+      expect(post).toHaveBeenCalledTimes(2);
+
+      post.mockResolvedValue(
+        registration(EStakeProtocolGroupEnum.WithdrawOnly),
+      );
+      await expect(
+        service.buildStakeTransaction({
+          ...deposit,
+          protocolVault: selectedVault,
+          amount: '1',
+        }),
+      ).rejects.toThrow('Earn protocol is unavailable');
+      await expect(service.assertEarnApproval(approve)).rejects.toThrow(
+        'Earn protocol is unavailable',
+      );
+      const error = new Error('registration unavailable');
+      post.mockRejectedValueOnce(error);
+      await expect(service.assertEarnApproval(approve)).rejects.toBe(error);
+      expect(post).toHaveBeenCalledTimes(5);
+      expect(get).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it('also rejects an unknown vault when building an already-approved deposit', async () => {
     const { service } = harness();
-    jest.spyOn(vaultFactory, 'getVault').mockResolvedValue({
-      getAccount: async () => ({ address: account }),
-    } as unknown as Awaited<ReturnType<typeof vaultFactory.getVault>>);
-    jest
-      .spyOn(service, 'getStakingConfigs')
-      .mockResolvedValue({ enabled: true } as Awaited<
-        ReturnType<ServiceStaking['getStakingConfigs']>
-      >);
+    mockStakeBuild(service);
     await expect(
       service.buildStakeTransaction({
         ...query,
@@ -402,6 +735,57 @@ describe('Earn approval boundary', () => {
         tokenAddress: EthereumWETH,
       }),
     ).resolves.toBeUndefined();
+  });
+
+  it('validates an alternate EtherFi input against the selected vault catalog', async () => {
+    const { service, getProtocolList } = harness(
+      'EtherFi',
+      EtherFiLiquidReferContract,
+    );
+    const networkId = 'evm--1';
+    getProtocolList.mockResolvedValue([
+      {
+        network: { networkId },
+        provider: {
+          name: 'EtherFi',
+          vault,
+          group: EStakeProtocolGroupEnum.Available,
+        },
+      } as IStakeProtocolListItem,
+    ]);
+    const assets = jest.spyOn(service, 'getEarnAssetsList').mockResolvedValue({
+      assets: [{ info: { address: receipt } }],
+    } as Awaited<ReturnType<ServiceStaking['getEarnAssetsList']>>);
+    const request = {
+      ...approval,
+      networkId,
+      provider: 'EtherFi',
+      symbol: 'USDC',
+      tokenAddress: receipt,
+      spenderAddress: EtherFiLiquidReferContract,
+    };
+    await expect(service.assertEarnApproval(request)).resolves.toBeUndefined();
+    expect(assets).toHaveBeenCalledWith(
+      expect.objectContaining({ vault, action: 'stake', forceRefresh: true }),
+    );
+    await expect(
+      service.assertEarnApproval({ ...request, tokenAddress: attacker }),
+    ).rejects.toThrow();
+    await expect(
+      service.assertEarnApproval({ ...request, vault: attacker }),
+    ).rejects.toThrow();
+  });
+
+  it('rejects approval when the resolved account changes during validation', async () => {
+    const { service } = harness();
+    const accountService = service.backgroundApi.serviceAccount;
+    jest
+      .spyOn(accountService, 'getAccountAddressForApi')
+      .mockResolvedValueOnce(account)
+      .mockResolvedValueOnce(attacker);
+    await expect(service.assertEarnApproval(approval)).rejects.toThrow(
+      'Earn approval account changed',
+    );
   });
 
   it('checks the registered EtherFi receipt when withdrawal approval comes from details', async () => {

@@ -13,6 +13,7 @@ import { useIntl } from 'react-intl';
 import {
   Button,
   Icon,
+  IconButton,
   Popover,
   SizableText,
   Spinner,
@@ -750,32 +751,41 @@ export function UpdateCapsule({
 
   if (data.status === EAppUpdateStatus.notify) {
     const updateLabel = intl.formatMessage({ id: ETranslations.global_update });
+    const triggerProps = {
+      id: anchorId,
+      size: 'small',
+      variant: 'accent',
+      mr: '$3',
+      height: 30,
+      'aria-label': updateLabel,
+      loading: starting,
+      onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
+        keyboardStarting.current = event.key === 'Enter' || event.key === ' ';
+      },
+      onPress: () => void startDownload(),
+    } as const;
+
     return (
       <Tooltip
         triggerAsChild
         placement="bottom"
         renderContent={updateLabel}
         renderTrigger={
-          <Button
-            id={anchorId}
-            testID="header-update-button"
-            size="small"
-            variant="accent"
-            mr="$3"
-            height={30}
-            width={wide ? undefined : 30}
-            px={wide ? undefined : 0}
-            icon={wide ? undefined : 'ArrowTopCircleOutline'}
-            aria-label={updateLabel}
-            loading={starting}
-            onKeyDown={(event: KeyboardEvent<HTMLButtonElement>) => {
-              keyboardStarting.current =
-                event.key === 'Enter' || event.key === ' ';
-            }}
-            onPress={() => void startDownload()}
-          >
-            {wide ? updateLabel : null}
-          </Button>
+          wide ? (
+            <Button testID="header-update-button" {...triggerProps}>
+              {updateLabel}
+            </Button>
+          ) : (
+            <IconButton
+              testID="header-update-button"
+              {...triggerProps}
+              width={30}
+              p={0}
+              icon="ArrowTopCircleOutline"
+              iconSize="$4.5"
+              hotKey
+            />
+          )
         }
       />
     );

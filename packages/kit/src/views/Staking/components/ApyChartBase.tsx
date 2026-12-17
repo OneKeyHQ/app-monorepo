@@ -77,7 +77,12 @@ const ApyChartBaseComponent = ({
       x?: number;
       y?: number;
     }) => {
-      if (time && price && x !== undefined && y !== undefined) {
+      if (
+        time &&
+        (price || price === 0) &&
+        x !== undefined &&
+        y !== undefined
+      ) {
         setHoverData({
           time,
           apy: price,

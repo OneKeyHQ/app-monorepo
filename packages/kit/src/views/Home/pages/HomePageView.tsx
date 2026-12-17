@@ -13,7 +13,7 @@ import type { MutableRefObject } from 'react';
 import { useFocusEffect } from '@react-navigation/core';
 import { CanceledError } from 'axios';
 import { useIntl } from 'react-intl';
-import { I18nManager, useWindowDimensions } from 'react-native';
+import { I18nManager } from 'react-native';
 
 import {
   DelayedFreeze,
@@ -29,6 +29,8 @@ import {
   useNetInfo,
   useSafeAreaInsets,
   useScrollContentTabBarOffset,
+  useTabContainerWidth,
+  useTabSceneWindow,
   useTheme,
 } from '@onekeyhq/components';
 import { BRAND_FONT_NATIVE_FAMILY } from '@onekeyhq/components/src/hocs/Provider/fonts/brandFont';
@@ -36,7 +38,6 @@ import { fs, s } from '@onekeyhq/components/src/utils/scale';
 import { webFontFamily } from '@onekeyhq/components/src/utils/webFontFamily';
 import { useAppPager } from '@onekeyhq/kit/src/components/AppPager/context';
 import type { IAppPagerRef } from '@onekeyhq/kit/src/components/AppPager/types';
-import { useTabContainerWidth } from '@onekeyhq/kit/src/hooks/useTabContainerWidth';
 import { getNetworksSupportBulkRevokeApproval } from '@onekeyhq/shared/src/config/presetNetworks';
 import {
   WALLET_TYPE_HD,
@@ -58,12 +59,15 @@ import { homeHeaderLayoutCache } from '@onekeyhq/shared/src/storage/uiSnapshotCa
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
-import type { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
+import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import { EHomeWalletTab } from '@onekeyhq/shared/types/wallet';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { useUnifiedNetworkSelectorTrigger } from '../../../components/AccountSelector/hooks/useUnifiedNetworkSelectorTrigger';
+import { getActiveWalletLocalSecretEnvelopeCredentialId } from '../../../components/AccountSelector/hooks/useWalletLocalSecretEnvelopePreflight';
+import { WalletLocalSecretEnvelopeStatus } from '../../../components/AccountSelector/WalletLocalSecretEnvelopeStatus';
 import { EmptyAccount, EmptyWallet } from '../../../components/Empty';
+import { useWalletLocalSecretEnvelopeIssue } from '../../../components/LocalSecretEnvelopeRecovery/walletLocalSecretEnvelopeGuard';
 import { NetworkAlert } from '../../../components/NetworkAlert';
 import { NotificationEnableAlert } from '../../../components/NotificationEnableAlert';
 import { NotificationPermissionRecoveryAlert } from '../../../components/NotificationPermissionRecoveryAlert';
@@ -87,10 +91,16 @@ import {
 } from '../../../states/jotai/contexts/accountSelector';
 import { deferHeavyWorkUntilUIIdle } from '../../../utils/deferHeavyWork';
 import { NetworkUnsupportedWarning } from '../../Staking/components/ProtocolDetails/NetworkUnsupportedWarning';
+import {
+  HistoryFilterAppliedRow,
+  HistoryFilterBar,
+  HistoryFilterProvider,
+} from '../components/HistoryFilter';
 import { HomeHeaderGesture } from '../components/HomeHeaderGesture';
 import { HomeStickyHeaderContext } from '../components/HomeStickyHeaderContext';
 import { HomeSupportedWallet } from '../components/HomeSupportedWallet';
 import { HomeTokenListProviderMirror } from '../components/HomeTokenListProvider/HomeTokenListProviderMirror';
+import { HomeTradeDock } from '../components/HomeTradePanel';
 import { NotBackedUpEmpty } from '../components/NotBakcedUp';
 import { PullToRefresh, onHomePageRefresh } from '../components/PullToRefresh';
 import { useHomeMoneroAccountCreation } from '../hooks/useHomeMoneroAccountCreation';
@@ -102,15 +112,30 @@ import {
   HomeHeaderContainer,
   useHomeHeaderLayout,
 } from './HomeHeaderContainer';
+import {
+  isHomeHeaderInMotion,
+  subscribeHomeHeaderMotion,
+} from './homeHeaderMotion';
 import { HomeNativePager } from './HomeNativePager';
 import {
   HOME_PAGE_CONTENT_MAX_WIDTH,
+  HOME_PAGE_DOCKED_CONTENT_MAX_WIDTH,
+  HomeTradeColumnDockedContext,
   homePageContentMaxWidthSx,
+  homePageDockedContentMaxWidthSx,
+  useHomeTradeColumnDocked,
 } from './homePageContentMaxWidth';
 import {
   isWalletListResolvedNoWallet,
   shouldShowNoWalletContent,
 } from './homePageNoWalletContent';
+import {
+  TAB_BAR_HEIGHT,
+  TAB_TOOLBAR_BUTTON_SIZE,
+  TAB_TOOLBAR_CONTENT_WIDTH,
+  TAB_TOOLBAR_FLUSH_TRAILING_INSET,
+  TAB_TOOLBAR_TRAILING_INSET,
+} from './homeTabBarMetrics';
 import {
   isHomeTabActive,
   useHomeTabFreeze,
@@ -135,6 +160,7 @@ import type {
 
 const networksSupportBulkRevokeApproval =
   getNetworksSupportBulkRevokeApproval();
+
 const PerpsContainer = lazy(async () => {
   debugPerpsChain('import.start');
   const module = await import('./PerpsContainer');
@@ -186,7 +212,13 @@ function HistoryTabNotificationAlertSlot() {
   if (focusedTab !== historyTabName) {
     return null;
   }
-  return <NotificationEnableAlert scene="txHistory" />;
+  return (
+    <>
+      <NotificationEnableAlert scene="txHistory" />
+      <HistoryFilterBar />
+      <HistoryFilterAppliedRow />
+    </>
+  );
 }
 
 function NoWalletContent({ tabBarHeight = 0 }: { tabBarHeight?: number }) {
@@ -213,8 +245,14 @@ function NoWalletContent({ tabBarHeight = 0 }: { tabBarHeight?: number }) {
 }
 
 function HomeTabContentMaxWidth({ children }: { children: React.ReactNode }) {
+  const docked = useHomeTradeColumnDocked();
   return (
-    <Stack flex={1} {...homePageContentMaxWidthSx}>
+    <Stack
+      flex={1}
+      {...(docked
+        ? homePageDockedContentMaxWidthSx
+        : homePageContentMaxWidthSx)}
+    >
       {children}
     </Stack>
   );
@@ -265,6 +303,37 @@ function HomeTabsScrollToTopBridge({
   return null;
 }
 
+function EmptyAccountWalletUnavailableStatus({
+  walletId,
+  accountId,
+  credentialId,
+}: {
+  walletId?: string;
+  accountId?: string;
+  credentialId?: string;
+}) {
+  const issue = useWalletLocalSecretEnvelopeIssue({ walletId, accountId });
+  if (!issue || !credentialId) {
+    return null;
+  }
+  return (
+    <Stack
+      {...homePageContentMaxWidthSx}
+      pt="$5"
+      $gtMd={{ pt: '$8' }}
+      px="$pagePadding"
+      alignItems="flex-start"
+    >
+      <WalletLocalSecretEnvelopeStatus
+        credentialId={credentialId}
+        compact
+        ml="$0"
+        testID={HomeTestIDs.walletUnavailable}
+      />
+    </Stack>
+  );
+}
+
 type IHomePageViewProps = {
   onPressHide?: () => void;
   sceneName: EAccountSelectorSceneName;
@@ -281,7 +350,16 @@ function BaseHomePageView({
   const isTravelModeRuntime =
     travelModeManager.getRuntimeEnvironmentSync().profile.kind ===
     'travel-mode';
-  const { md: isSmallScreen } = useMedia();
+  const { md: isSmallScreen, gtXl } = useMedia();
+  // Web, desktop and the extension's expanded view dock the trade column on
+  // the right from 1280 on, and the content beside it narrows to the docked
+  // width. The extension's popup and side panel keep the Swap modal.
+  const canDockTradeColumn = Boolean(
+    platformEnv.isWeb ||
+    platformEnv.isDesktop ||
+    platformEnv.isExtensionUiExpandTab,
+  );
+  const dockTradeColumn = canDockTradeColumn && gtXl;
   const { activeAccount } = useActiveAccount({ num: 0 });
   const {
     account,
@@ -294,6 +372,8 @@ function BaseHomePageView({
     indexedAccount,
     vaultSettings: cachedVaultSettings,
   } = activeAccount;
+  const localSecretEnvelopeCredentialId =
+    getActiveWalletLocalSecretEnvelopeCredentialId(activeAccount);
   const { showUnifiedNetworkSelector } = useUnifiedNetworkSelectorTrigger({
     num: 0,
   });
@@ -418,6 +498,17 @@ function BaseHomePageView({
     }
     return false;
   }, [wallet]);
+  // Only the user's own home trades, and only with a usable wallet that is
+  // backed up (until then the home offers no actions). Everywhere else the
+  // page keeps its regular width, the column's 840 frame included.
+  const showTradeColumn =
+    dockTradeColumn &&
+    sceneName === EAccountSelectorSceneName.home &&
+    !accountUtils.hasNoUsableWallet({ wallet, account }) &&
+    !isWalletNotBackedUp;
+  const contentMaxWidthSx = showTradeColumn
+    ? homePageDockedContentMaxWidthSx
+    : homePageContentMaxWidthSx;
 
   const isBulkRevokeApprovalEnabled = useMemo(() => {
     if (wallet?.type === WALLET_TYPE_WATCHING) {
@@ -447,7 +538,7 @@ function BaseHomePageView({
   ]);
 
   useEffect(() => {
-    let cancelled = false;
+    let sequence = 0;
 
     // Keep the risk dot from becoming stale across account/network switches.
     updateApprovalsInfo({
@@ -456,11 +547,13 @@ function BaseHomePageView({
     });
 
     const run = async (_trigger: string) => {
+      sequence += 1;
+      const current = sequence;
       if (!isBulkRevokeApprovalEnabled) return;
       if (!account?.id || !network?.id) return;
 
       await deferHeavyWorkUntilUIIdle();
-      if (cancelled) return;
+      if (current !== sequence) return;
 
       try {
         const shouldShowDot =
@@ -470,7 +563,7 @@ function BaseHomePageView({
             indexedAccountId: indexedAccount?.id,
             accountAddress: account.address,
           });
-        if (cancelled) return;
+        if (current !== sequence) return;
         updateApprovalsInfo({
           ownerKey: approvalOwnerKey,
           showRiskApprovalsDot: shouldShowDot,
@@ -494,8 +587,32 @@ function BaseHomePageView({
       onRun: run,
     });
 
+    const onReviewed = (review: {
+      accountId: string;
+      networkId: string;
+      indexedAccountId?: string;
+    }) => {
+      if (
+        review.accountId === account?.id &&
+        review.networkId === network?.id
+      ) {
+        sequence += 1;
+        updateApprovalsInfo({
+          ownerKey: approvalOwnerKey,
+          showRiskApprovalsDot: false,
+        });
+      } else if (
+        review.accountId === account?.id ||
+        (review.indexedAccountId &&
+          review.indexedAccountId === indexedAccount?.id)
+      ) {
+        void run('reviewed');
+      }
+    };
+    appEventBus.on(EAppEventBusNames.RiskApprovalsReviewed, onReviewed);
     return () => {
-      cancelled = true;
+      sequence += 1;
+      appEventBus.off(EAppEventBusNames.RiskApprovalsReviewed, onReviewed);
       cleanup();
     };
   }, [
@@ -563,7 +680,7 @@ function BaseHomePageView({
   // sticky tab bar. Native alerts belong to the collapsible header and move
   // away with the rest of its content.
   const homeHeaderLayout = useHomeHeaderLayout();
-  const { fontScale } = useWindowDimensions();
+  const { fontScale } = useTabSceneWindow();
   const availableWidth = useTabContainerWidth();
   const safeAreaInsets = useSafeAreaInsets();
   const { isInternetReachable } = useNetInfo();
@@ -585,7 +702,8 @@ function BaseHomePageView({
     sceneName,
   ].join(':');
   const sharedHeaderKey = [
-    'shared',
+    // v2: the phone header moved the account name above the balance.
+    'shared-v2',
     geometryKey,
     homeHeaderLayout.variant,
     wallet?.type === WALLET_TYPE_WATCHING,
@@ -593,7 +711,8 @@ function BaseHomePageView({
   ].join(':');
   const isHeaderSyncLoading = useIsAccountSelectorSyncLoading(0);
   const fixedHeaderKey = [
-    'fixed',
+    // v2: the phone header is one row (profile avatar, search, network).
+    'fixed-v2',
     geometryKey,
     safeAreaInsets.top,
     safeAreaInsets.left,
@@ -614,7 +733,9 @@ function BaseHomePageView({
     fixedHeaderKey,
   ]);
   const initialHeaderHeight = homeHeaderLayout.nativeMinHeight ?? 182;
-  const initialFixedHeight = platformEnv.isNativeIOS ? 162 : 92;
+  // First-frame hint until the header is measured: one 56 row under the top
+  // inset (8 when there is none, as the row's own margin).
+  const initialFixedHeight = (safeAreaInsets.top || 8) + 56;
   const [headerGeometry, setHeaderGeometry] = useState(() => ({
     identity: measurementIdentity,
     generation: 0,
@@ -651,6 +772,8 @@ function BaseHomePageView({
       }
     };
   }, [measurementIdentity, measurementGeneration]);
+  // Held while a header part animates its height (see homeHeaderMotion).
+  const pendingSharedHeight = useRef<number | undefined>(undefined);
   const nativeHeaderRef = useRef<ViewInstance>(null);
   const nativeFixedHeaderRef = useRef<ViewInstance | null>(null);
   const updateHeaderHeight = useCallback(
@@ -666,6 +789,10 @@ function BaseHomePageView({
       )
         return;
       const height = Math.ceil(rawHeight);
+      if (region === 'shared' && isHomeHeaderInMotion()) {
+        pendingSharedHeight.current = height;
+        return;
+      }
       setHeaderGeometry((previous) => {
         if (
           previous.identity !== measurementIdentity ||
@@ -691,6 +818,22 @@ function BaseHomePageView({
       sharedHeaderKey,
       fixedHeaderKey,
     ],
+  );
+  const updateHeaderHeightRef = useRef(updateHeaderHeight);
+  updateHeaderHeightRef.current = updateHeaderHeight;
+  // Subscribed once: the motion usually ends in the commit that changes the
+  // header variant, after a re-subscription's cleanup and before its setup,
+  // and the held height would be lost.
+  useEffect(
+    () =>
+      subscribeHomeHeaderMotion(() => {
+        if (isHomeHeaderInMotion()) return;
+        const height = pendingSharedHeight.current;
+        pendingSharedHeight.current = undefined;
+        if (height !== undefined)
+          updateHeaderHeightRef.current('shared', height);
+      }),
+    [],
   );
   const handleFullHeaderLayout = useCallback(
     (event: LayoutChangeEvent) => {
@@ -736,7 +879,7 @@ function BaseHomePageView({
   const renderHeader = useCallback(
     () => (
       <Stack
-        {...homePageContentMaxWidthSx}
+        {...contentMaxWidthSx}
         ref={platformEnv.isNative ? nativeHeaderRef : undefined}
         onLayout={platformEnv.isNative ? handleFullHeaderLayout : undefined}
       >
@@ -748,18 +891,18 @@ function BaseHomePageView({
         <HomeHeaderContainer layout={homeHeaderLayout} />
       </Stack>
     ),
-    [handleFullHeaderLayout, homeHeaderLayout],
+    [contentMaxWidthSx, handleFullHeaderLayout, homeHeaderLayout],
   );
 
   // Rendered on web only. On native the equivalent lives inside the history
   // list's ListHeaderComponent so its height stays inside the list's measurer.
   const renderSubHeader = useCallback(
     () => (
-      <Stack {...homePageContentMaxWidthSx}>
+      <Stack {...contentMaxWidthSx}>
         <HistoryTabNotificationAlertSlot />
       </Stack>
     ),
-    [],
+    [contentMaxWidthSx],
   );
 
   const accountPaneKey = [
@@ -1052,10 +1195,13 @@ function BaseHomePageView({
         selectedBackgroundColor: nativeTabsTheme.bgStrong.val,
         hoverBackgroundColor: nativeTabsTheme.bgHover.val,
         pressedBackgroundColor: nativeTabsTheme.bgActive.val,
-        size: s(24) + 2 * s(6) + 2,
+        size: TAB_TOOLBAR_BUTTON_SIZE,
         iconSize: s(24),
-        contentWidth: s(24),
-        trailingInset: s(20),
+        contentWidth: TAB_TOOLBAR_CONTENT_WIDTH,
+        trailingInset:
+          !platformEnv.isNative && !isSmallScreen
+            ? TAB_TOOLBAR_FLUSH_TRAILING_INSET
+            : TAB_TOOLBAR_TRAILING_INSET,
       };
     }
     return {
@@ -1070,7 +1216,7 @@ function BaseHomePageView({
       style: isSmallScreen
         ? {
             variant: 'text',
-            height: fs(24) + 2 * s(6) + 2 * s(8),
+            height: TAB_BAR_HEIGHT,
             contentPaddingHorizontal: s(10),
             itemSpacing: 0,
             fontSize: fs(18),
@@ -1084,7 +1230,7 @@ function BaseHomePageView({
             // Matches the former JS pill TabBar: $bodyLgMedium labels with
             // px $3.5 / py $1.5 items, $2 gaps and py $2 around the row.
             variant: 'pill',
-            height: fs(24) + 2 * s(6) + 2 * s(8),
+            height: TAB_BAR_HEIGHT,
             contentPaddingHorizontal: s(20),
             contentPaddingVertical: s(8),
             itemSpacing: s(8),
@@ -1092,12 +1238,25 @@ function BaseHomePageView({
             fontSize: fs(16),
             fontFamily: tabFontFamily,
             backgroundColor: nativeTabsTheme.bgApp.val,
-            activeTextColor: nativeTabsTheme.textInverse.val,
-            inactiveTextColor: nativeTabsTheme.text.val,
-            indicatorColor: nativeTabsTheme.bgPrimary.val,
+            // Web: the selected pill is a light gray chip with the regular
+            // label color, so the balance stays the page's darkest element.
+            // The other labels are subdued, so the selection does not rest on
+            // the chip's faint gray alone. Native tablets keep the inverse
+            // pill.
+            activeTextColor: platformEnv.isNative
+              ? nativeTabsTheme.textInverse.val
+              : nativeTabsTheme.text.val,
+            inactiveTextColor: platformEnv.isNative
+              ? nativeTabsTheme.text.val
+              : nativeTabsTheme.textSubdued.val,
+            indicatorColor: platformEnv.isNative
+              ? nativeTabsTheme.bgPrimary.val
+              : nativeTabsTheme.bgActive.val,
             itemHoverBackgroundColor: nativeTabsTheme.bgHover.val,
             itemPressedBackgroundColor: nativeTabsTheme.bgActive.val,
-            contentMaxWidth: HOME_PAGE_CONTENT_MAX_WIDTH,
+            contentMaxWidth: showTradeColumn
+              ? HOME_PAGE_DOCKED_CONTENT_MAX_WIDTH
+              : HOME_PAGE_CONTENT_MAX_WIDTH,
             // Pill tabs switch instantly, as the 6.6.4 JS pill tab bar did.
             indicatorAnimationEnabled: false,
           },
@@ -1109,6 +1268,7 @@ function BaseHomePageView({
     activeTabId,
     tabConfigs,
     tabTestIDMap,
+    showTradeColumn,
   ]);
   const handleNativeTextTabPress = useCallback<
     NonNullable<IHomeNativePagerProps['onNativeTabPress']>
@@ -1172,7 +1332,7 @@ function BaseHomePageView({
     // tab bar, inside the same centered max-width as the page content.
     return (
       <YStack ref={stickyHostRefCallback as any}>
-        <Stack position="relative" {...homePageContentMaxWidthSx}>
+        <Stack position="relative" {...contentMaxWidthSx}>
           <div
             ref={portalRefCallback}
             style={{
@@ -1195,6 +1355,7 @@ function BaseHomePageView({
     portalRefCallback,
     stickyHostRefCallback,
     tabConfigs,
+    contentMaxWidthSx,
   ]);
 
   const handleTabChange = useCallback(
@@ -1563,7 +1724,6 @@ function BaseHomePageView({
 
   useEffect(() => {
     void Icon.prefetch(
-      'CloudOffOutline',
       'ArrowTopOutline',
       'ArrowBottomOutline',
       'DotHorOutline',
@@ -1626,10 +1786,13 @@ function BaseHomePageView({
   }, [handleSwitchWalletHomeTab, refreshWalletList]);
 
   const homePageContent = useMemo(() => {
+    // The native tab bar overlays the scene on iOS and the floating Android
+    // bar, so these empty states center in what stays visible above it, as
+    // NoWalletContent does. Elsewhere the offset is undefined.
     if (accountNetworkNotSupported) {
       return (
         <YStack height="100%">
-          <Stack flex={1} justifyContent="center">
+          <Stack flex={1} justifyContent="center" pb={tabBarHeight}>
             <NetworkUnsupportedWarning
               networkId={network?.id ?? ''}
               emptyStyle
@@ -1668,7 +1831,12 @@ function BaseHomePageView({
     ) {
       return (
         <YStack flex={1}>
-          <Stack flex={1} justifyContent="center">
+          <EmptyAccountWalletUnavailableStatus
+            walletId={wallet?.id}
+            accountId={activeAccount.dbAccount?.id}
+            credentialId={localSecretEnvelopeCredentialId}
+          />
+          <Stack flex={1} justifyContent="center" pb={tabBarHeight}>
             {emptyAccountView}
           </Stack>
         </YStack>
@@ -1699,9 +1867,12 @@ function BaseHomePageView({
     isRequiredValidation,
     watchingAccountEnabled,
     emptyAccountView,
+    activeAccount.dbAccount?.id,
+    localSecretEnvelopeCredentialId,
     network?.id,
     network?.isAllNetworks,
     tabs,
+    tabBarHeight,
   ]);
 
   const hasNoUsableWallet = accountUtils.hasNoUsableWallet({
@@ -1796,23 +1967,56 @@ function BaseHomePageView({
     return (
       <>
         <Page.Body>
-          <Page.Container flex={1} padded={false}>
+          <Page.Container
+            flex={1}
+            padded={false}
+            // Docked, the page spans the window so the column can sit at
+            // its right edge; each block below keeps its own frame.
+            layout={showTradeColumn ? 'full' : undefined}
+          >
             {platformEnv.isNative && !showIos26PagerOverlay ? (
               <Stack h={tabPageHeight} />
             ) : null}
-            {!platformEnv.isNative ? (
-              <TabPageHeader sceneName={sceneName} tabRoute={ETabRoutes.Home} />
-            ) : null}
-            {/* Native keeps the alerts inside the collapsible header (see
-                renderHeader), but that header only mounts with the wallet
-                content. Without a usable wallet fall back to the outer slot
-                so the offline and notification-permission alerts still run. */}
-            {platformEnv.isNative && !hasNoUsableWallet ? null : (
-              <Stack {...homePageContentMaxWidthSx}>
-                <HomeAlerts />
-              </Stack>
+            {canDockTradeColumn ? (
+              // One tree on both sides of 1280, so crossing it only shows or
+              // hides the column instead of remounting the page.
+              <HomeTradeDock showPanel={showTradeColumn}>
+                <Stack
+                  {...(showTradeColumn
+                    ? homePageDockedContentMaxWidthSx
+                    : undefined)}
+                >
+                  <TabPageHeader
+                    sceneName={sceneName}
+                    tabRoute={ETabRoutes.Home}
+                  />
+                </Stack>
+                <Stack {...contentMaxWidthSx}>
+                  <HomeAlerts />
+                </Stack>
+                {content}
+              </HomeTradeDock>
+            ) : (
+              <>
+                {!platformEnv.isNative ? (
+                  <TabPageHeader
+                    sceneName={sceneName}
+                    tabRoute={ETabRoutes.Home}
+                  />
+                ) : null}
+                {/* Native keeps the alerts inside the collapsible header (see
+                    renderHeader), but that header only mounts with the wallet
+                    content. Without a usable wallet fall back to the outer
+                    slot so the offline and notification-permission alerts
+                    still run. */}
+                {platformEnv.isNative && !hasNoUsableWallet ? null : (
+                  <Stack {...homePageContentMaxWidthSx}>
+                    <HomeAlerts />
+                  </Stack>
+                )}
+                {content}
+              </>
             )}
-            {content}
             {platformEnv.isNative && !showIos26PagerOverlay ? (
               <YStack
                 ref={handleOuterHeaderHostRef}
@@ -1846,17 +2050,24 @@ function BaseHomePageView({
     handleOuterHeaderHostRef,
     walletPageContent,
     tabBarHeight,
+    canDockTradeColumn,
+    showTradeColumn,
+    contentMaxWidthSx,
   ]);
 
   return useMemo(() => {
     return (
-      <HomeStickyHeaderContext.Provider value={stickyHeaderCtx}>
-        <Page fullPage testID={HomeTestIDs.page}>
-          {homePage}
-        </Page>
-      </HomeStickyHeaderContext.Provider>
+      <HomeTradeColumnDockedContext.Provider value={showTradeColumn}>
+        <HomeStickyHeaderContext.Provider value={stickyHeaderCtx}>
+          <HistoryFilterProvider sceneName={sceneName}>
+            <Page fullPage testID={HomeTestIDs.page}>
+              {homePage}
+            </Page>
+          </HistoryFilterProvider>
+        </HomeStickyHeaderContext.Provider>
+      </HomeTradeColumnDockedContext.Provider>
     );
-  }, [homePage, stickyHeaderCtx]);
+  }, [homePage, stickyHeaderCtx, showTradeColumn, sceneName]);
 }
 
 // The layout decision and the rendered header read the same token-list context.

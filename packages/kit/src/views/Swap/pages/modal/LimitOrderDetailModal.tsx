@@ -30,7 +30,6 @@ import {
   getSwapDisplayRate,
 } from '@onekeyhq/kit/src/views/Swap/utils/swapAmountUtils';
 import {
-  settingsAtom,
   useInAppNotificationAtom,
   useSettingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -68,7 +67,7 @@ import {
 import { useSwapBuildTx } from '../../hooks/useSwapBuiltTx';
 import { useSwapLimitOrdersLocalDataVisibility } from '../../hooks/useSwapLocalDataVisibility';
 import { buildLimitOrderTradeAgainParams } from '../../utils/swapHistoryTradeAgain';
-import { waitForSwapHistoryRecipientReset } from '../../utils/waitForSwapHistoryRecipientReset';
+import { resetSwapHistoryRecipient } from '../../utils/waitForSwapHistoryRecipientReset';
 import LimitOrderCancelDialog from '../components/LimitOrderCancelDialog';
 import { SwapProviderMirror } from '../SwapProviderMirror';
 
@@ -122,8 +121,17 @@ const LimitOrderDetailModal = () => {
   const latestTradeAgainParamsRef = useRef(tradeAgainParams);
   latestTradeAgainParamsRef.current = tradeAgainParams;
   const onTradeAgainFromSource = route.params?.onTradeAgain;
+  const canTradeAgain = Boolean(
+    tradeAgainParams &&
+    onTradeAgainFromSource?.isAllowed(tradeAgainParams) !== false,
+  );
   const onTradeAgain = useCallback(() => {
-    if (!tradeAgainParams || !orderItemState || tradeAgainPendingRef.current)
+    if (
+      !tradeAgainParams ||
+      !orderItemState ||
+      !canTradeAgain ||
+      tradeAgainPendingRef.current
+    )
       return;
     tradeAgainPendingRef.current = true;
     void (async () => {
@@ -138,22 +146,23 @@ const LimitOrderDetailModal = () => {
           toNetworkId: tradeAgainParams.importToToken.networkId,
           source: 'limitOrderDetail',
         });
-        const reset = waitForSwapHistoryRecipientReset({
-          reset: () =>
-            settingsAtom.set((previous) => ({
-              ...previous,
-              swapToAnotherAccountSwitchOn: false,
-            })),
-          readIsEnabled: async () =>
-            (await settingsAtom.get()).swapToAnotherAccountSwitchOn,
-          subscribe: (callback) => settingsAtom.sub(callback),
-        });
+        const reset = resetSwapHistoryRecipient(
+          onTradeAgainFromSource?.storeName,
+        );
         cancelTradeAgainResetRef.current = reset.cancel;
         const ready = await reset.promise;
         const latest = latestTradeAgainParamsRef.current;
-        if (!ready || !routeNavigation.isFocused() || !latest) return;
-        if (onTradeAgainFromSource?.(latest)) navigation.popStack();
-        else navigation.replace(EModalSwapRoutes.SwapMainLand, latest);
+        if (
+          !ready ||
+          !routeNavigation.isFocused() ||
+          !latest ||
+          onTradeAgainFromSource?.isAllowed(latest) === false
+        )
+          return;
+        if (onTradeAgainFromSource?.handle(latest)) navigation.popStack();
+        else if (!reset.scoped)
+          navigation.replace(EModalSwapRoutes.SwapMainLand, latest);
+        else return;
         navigated = true;
       } catch {
         if (routeNavigation.isFocused())
@@ -168,6 +177,7 @@ const LimitOrderDetailModal = () => {
       }
     })();
   }, [
+    canTradeAgain,
     intl,
     navigation,
     onTradeAgainFromSource,
@@ -881,7 +891,7 @@ const LimitOrderDetailModal = () => {
       />
       <Page.Body>{renderLimitOrderDetails()}</Page.Body>
       <SwapHistoryFooter
-        canTradeAgain={Boolean(tradeAgainParams)}
+        canTradeAgain={canTradeAgain}
         hasSupport
         onTradeAgain={onTradeAgain}
         onSupport={() => {

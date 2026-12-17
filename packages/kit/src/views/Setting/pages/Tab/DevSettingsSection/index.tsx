@@ -53,6 +53,12 @@ import { useDebounce } from '@onekeyhq/kit/src/hooks/useDebounce';
 import { useSignatureConfirm } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
 import { navigateToReferralLanding } from '@onekeyhq/kit/src/routes/config/deeplink/referralLandingLink';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
+import {
+  EARN_PHONE_PHASES,
+  EARN_PHONE_PHASE_NEEDS,
+  EARN_PHONE_ROLLOUT,
+  isEarnPhonePhaseOn,
+} from '@onekeyhq/kit/src/views/Earn/earnPhoneRollout';
 import { getPrimeFreeTrialQuotaOfUser } from '@onekeyhq/kit/src/views/Prime/utils/primeFreeTrialAccess';
 import {
   usePrimeFreeTrialAtom,
@@ -63,9 +69,11 @@ import {
   getDevSettingsNetworkThrottleEnabled,
   useDevSettingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings';
-import type { ITradingViewKLineMockEmptyInterval } from '@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings';
+import type {
+  IEarnPhonePhaseName,
+  ITradingViewKLineMockEmptyInterval,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings';
 import appDeviceInfo from '@onekeyhq/shared/src/appDeviceInfo/appDeviceInfo';
-import type { IBackgroundMethodWithDevOnlyPassword } from '@onekeyhq/shared/src/background/backgroundDecorators';
 import {
   ONEKEY_API_HOST,
   ONEKEY_TEST_API_HOST,
@@ -107,6 +115,7 @@ import {
   isWebInDappMode,
   switchWebDappMode,
 } from '@onekeyhq/shared/src/utils/devModeUtils';
+import { isLocalSecretEnvelopeKeyLossDevBuild } from '@onekeyhq/shared/src/utils/localSecretEnvelopeDevUtils';
 import { stableStringify } from '@onekeyhq/shared/src/utils/stringUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import { EMessageTypesBtc } from '@onekeyhq/shared/types/message';
@@ -146,7 +155,18 @@ import { SectionLoggerParityItem } from './SectionLoggerParityItem';
 import { SectionPressItem } from './SectionPressItem';
 import { SentryCrashSettings } from './SentryCrashSettings';
 import { showDevOnlyPasswordDialog } from './showDevOnlyPasswordDialog';
+import { SwapLiveActivityPanel } from './SwapLiveActivityPanel';
 import { TestAccountsDevSetting } from './TestAccountsDevSetting';
+
+// The Earn phone design's phases, as PHONE-BUILD-PLAN numbers them
+const EARN_PHONE_PHASE_TITLES: Record<IEarnPhonePhaseName, string> = {
+  earnSheet: 'Phase 1 Earn 面板',
+  sheets: 'Phase 2 取款、完成页、管理贷款、储备页',
+  portfolio: 'Phase 3 My portfolio',
+  home: 'Phase 4 首页 Earn tab',
+  loans: 'Phase 5 Loans 面板和 Loans tab',
+  guide: 'Phase 6 向导',
+};
 
 const LazyNavigationDiagnosticsSection = LazyLoad(async () => {
   const { NavigationDiagnosticsSection } =
@@ -167,6 +187,12 @@ const LazyCipherKeyValueDevSettings = LazyLoad(async () => {
   return { default: CipherKeyValueDevSettings };
 });
 
+const LazyHardwareEip712DevSettings = LazyLoad(async () => {
+  const { HardwareEip712DevSettings } =
+    await import('./HardwareEip712DevSettings');
+  return { default: HardwareEip712DevSettings };
+});
+
 const LazyNativeStorageRecoveryTestPanel = LazyLoad(async () => {
   const { NativeStorageRecoveryTestPanel } =
     await import('./NativeStorageRecoveryTestPanel');
@@ -174,27 +200,6 @@ const LazyNativeStorageRecoveryTestPanel = LazyLoad(async () => {
 });
 
 export { showDevOnlyPasswordDialog } from './showDevOnlyPasswordDialog';
-
-type ILocalSecretEnvelopeSimulatedKeyLossResult = {
-  credentialCount: number;
-  deletedLayers: Array<{
-    kind: string;
-    keyRef: string;
-    recordCount: number;
-  }>;
-  lseCredentialCount: number;
-  preservedLayers: Array<{
-    kind: string;
-    keyRef: string;
-    recordCount: number;
-  }>;
-};
-
-type IServiceE2EWithLocalSecretEnvelopeDevTools = {
-  simulateLocalSecretEnvelopeCredentialKeyLoss: (
-    params: IBackgroundMethodWithDevOnlyPassword,
-  ) => Promise<ILocalSecretEnvelopeSimulatedKeyLossResult>;
-};
 
 const DevSettingsAccordionTrigger = ({
   title,
@@ -863,8 +868,7 @@ const BaseDevSettingsSection = () => {
           if (
             devSettings.enabled &&
             (devSettings.settings?.enableTestEndpoint ||
-              devSettings.settings?.usePrimeHostedCardCheckout ||
-              devSettings.settings?.useFaultyPrimeStripeJs)
+              devSettings.settings?.usePrimeHostedCardCheckout)
           ) {
             setTimeout(() => {
               void backgroundApiProxy.serviceApp.restartApp();
@@ -887,7 +891,6 @@ const BaseDevSettingsSection = () => {
     devSettings.enabled,
     devSettings.settings?.enableTestEndpoint,
     devSettings.settings?.usePrimeHostedCardCheckout,
-    devSettings.settings?.useFaultyPrimeStripeJs,
     runIdentityExit,
   ]);
 
@@ -928,36 +931,31 @@ const BaseDevSettingsSection = () => {
     );
   }, [navigation]);
 
+  const canSimulateWalletKeyLoss =
+    devSettings.enabled && isLocalSecretEnvelopeKeyLossDevBuild();
   const handleSimulateLocalSecretEnvelopeCredentialKeyLoss = useCallback(() => {
+    if (!canSimulateWalletKeyLoss) return;
     showDevOnlyPasswordDialog({
-      title: 'Danger Zone: Simulate LSE Credential Key Loss',
+      title: 'Simulate a New Device for All Wallets',
       description:
-        'Deletes secure-storage / Keychain layer keys referenced by current LSE credentials when present. Falls back to CryptoKey only when there is no secure-storage layer. This simulates a migrated device missing non-portable local LSE material and may make affected wallets inaccessible until restored again.',
+        'This permanently deletes eligible local LSE keys for all existing wallets in this development app. Wallet records stay in place. Use test wallets you can re-import with their original recovery material.',
+      confirmText: 'Delete Device Keys',
       confirmButtonProps: {
         testID: SettingTestIDs.localSecretEnvelopeSimulateKeyLossConfirm,
       },
       onConfirm: async (params) => {
-        const serviceE2E =
-          backgroundApiProxy.serviceE2E as unknown as IServiceE2EWithLocalSecretEnvelopeDevTools;
         const result =
-          await serviceE2E.simulateLocalSecretEnvelopeCredentialKeyLoss(params);
-        if (result.deletedLayers.length) {
-          Toast.success({
-            title: 'LSE local keys deleted',
-            message: `${result.deletedLayers.length} key(s), ${result.lseCredentialCount} LSE credential(s) affected`,
-          });
-        } else {
-          Toast.message({
-            title: 'No LSE credential local keys found',
-            message: `${result.credentialCount} credential(s) scanned`,
-          });
-        }
-        Dialog.debugMessage({
-          debugMessage: result,
+          await backgroundApiProxy.serviceE2E.simulateLocalSecretEnvelopeCredentialKeyLoss(
+            params,
+          );
+        Dialog.show({
+          title: 'New Device Simulation Results',
+          description: `${result.affectedWalletCount} of ${result.walletCount} LSE wallets affected. ${result.skippedWalletCount} skipped. ${result.deletedKeyCount} keys deleted, ${result.protectedKeyCount} shared keys preserved, ${result.failedKeyCount} deletions failed.${result.stopped ? ' Deletion stopped when local state changed.' : ''}`,
+          showCancelButton: false,
         });
       },
     });
-  }, []);
+  }, [canSimulateWalletKeyLoss]);
 
   const handleTriggerReferralBindGuardIn10s = useCallback(() => {
     Toast.message({
@@ -1202,7 +1200,7 @@ const BaseDevSettingsSection = () => {
         title: 'Dev Tools & Dev Settings',
         description: '开发者工具 开发环境设置',
         keywords:
-          '模拟 HD 钱包创建与 App 重置故障 故障注入 Reset App OK-67292 OK-67382 开发者悬浮窗 RTL 禁止桌面快捷键 Desktop Slow 4G Native iOS Android Network Throttle latency 弱网 慢网 禁用IP直连 强制使用IP请求 SNI Queue Abort QA Local Secret Envelope LSE CryptoKey secureStorage keychain IndexedDB Self-Test Restore Cloud Backup Prime Transfer Reset IP Table Cache Check Network info NotificationDevSettings Notification Payload Test AsyncStorageDevSettings NativeStorageRecoveryTests MMKV Storage recovery migration repair AppNotificationBadge 角标 V4MigrationDevSettings Haptics Image',
+          '模拟 HD 钱包创建与 App 重置故障 故障注入 Reset App OK-67292 OK-67382 模拟本地备份手动恢复场景 本地备份 手动恢复 backupAccount wallet-migration-block OK-68534 开发者悬浮窗 RTL 禁止桌面快捷键 Desktop Slow 4G Native iOS Android Network Throttle latency 弱网 慢网 禁用IP直连 强制使用IP请求 SNI Queue Abort QA Local Secret Envelope LSE CryptoKey secureStorage keychain IndexedDB Self-Test Restore Cloud Backup Prime Transfer Reset IP Table Cache Check Network info NotificationDevSettings Notification Payload Test Live Activity Demo 灵动岛 实时活动 AsyncStorageDevSettings NativeStorageRecoveryTests MMKV Storage recovery migration repair AppNotificationBadge 角标 V4MigrationDevSettings Haptics Image',
       },
       {
         key: 'appUpdate',
@@ -1222,8 +1220,7 @@ const BaseDevSettingsSection = () => {
         key: 'navigation',
         title: 'Navigation Diagnostics',
         description: 'Navigation rootState tabNavigator 排查',
-        keywords:
-          'navigation rootstate rootnavigationref tabletmainviewnavigationref tabnavigator router',
+        keywords: 'navigation rootstate rootnavigationref tabnavigator router',
       },
       {
         key: 'data',
@@ -1415,6 +1412,107 @@ const BaseDevSettingsSection = () => {
                       >
                         <Switch size={ESwitchSize.small} />
                       </SectionFieldItem>
+                      <SectionFieldItem
+                        icon="LabOutline"
+                        name="forceEarnClientFeatures"
+                        title="强制开启 Earn 新接口（EARN_CLIENT_FEATURES）"
+                        subtitle={
+                          devSettings.settings?.forceEarnClientFeatures
+                            ? '已强制请求 Total earned、代付资格、APY 范围和取款方式接口，忽略远端开关'
+                            : '按远端 EARN_CLIENT_FEATURES 开关决定是否请求（默认）'
+                        }
+                        searchKeywords="earn total earned sponsor eligibility apy range withdraw ways EARN_CLIENT_FEATURES 累计收益 代付"
+                      >
+                        <Switch size={ESwitchSize.small} />
+                      </SectionFieldItem>
+                      <SectionFieldItem
+                        icon="GasOutline"
+                        name="disableSwapGasAccountApproveSequence"
+                        title="关闭 Swap approve + swap 的 Gas Account 批量赞助"
+                        subtitle={
+                          devSettings.settings
+                            ?.disableSwapGasAccountApproveSequence
+                            ? '已关闭：需要先授权的兑换按普通批量估费，自付网络费'
+                            : '默认开启：需要先授权的兑换会向批量估费请求 Gas Account 赞助（OK-68612）'
+                        }
+                        searchKeywords="gas account sponsor approve swap batch estimate-fee-batch 赞助 批量估费 授权"
+                      >
+                        <Switch size={ESwitchSize.small} />
+                      </SectionFieldItem>
+                      {/* Only the desktop-layout Perps chart has the map. */}
+                      {platformEnv.isNative ? null : (
+                        <SectionFieldItem
+                          icon="AlignLeftOutline"
+                          name="enablePerpsLiquidationMap"
+                          testID="dev-settings-perps-liquidation-map"
+                          title="Perps 清算地图"
+                          subtitle={
+                            devSettings.settings?.enablePerpsLiquidationMap
+                              ? '已开启：在桌面布局 Perps 图表的设置 →「清算地图」里打开和调整'
+                              : '默认关闭：图表设置里没有「清算地图」，图表不画清算地图，也不请求清算数据'
+                          }
+                          searchKeywords="perps liquidation map hydromancer 清算 清算图 清算分布 强平 OK-67764"
+                        >
+                          <Switch size={ESwitchSize.small} />
+                        </SectionFieldItem>
+                      )}
+                      {EARN_PHONE_PHASES.map((phase) => {
+                        const override =
+                          devSettings.settings?.earnPhonePhases?.[phase];
+                        const releaseOn = EARN_PHONE_ROLLOUT[phase];
+                        const needs = EARN_PHONE_PHASE_NEEDS[phase];
+                        const needsNote = needs
+                          ? `；需要同时打开：${needs
+                              .map((needed) => EARN_PHONE_PHASE_TITLES[needed])
+                              .join('、')}`
+                          : '';
+                        return (
+                          <SectionPressItem
+                            key={phase}
+                            icon="LabOutline"
+                            title={`Earn 手机设计：${EARN_PHONE_PHASE_TITLES[phase]}`}
+                            subtitle={`${
+                              override === undefined
+                                ? `跟随本版本（${releaseOn ? '开' : '关'}）`
+                                : `已覆盖为${override ? '开' : '关'}，本版本默认${
+                                    releaseOn ? '开' : '关'
+                                  }`
+                            }${needsNote}`}
+                            searchKeywords={`earn phone rollout phase ${phase} 手机 阶段 开关`}
+                            drillIn={false}
+                          >
+                            <Switch
+                              size={ESwitchSize.small}
+                              value={isEarnPhonePhaseOn(
+                                phase,
+                                devSettings.settings?.earnPhonePhases,
+                              )}
+                              onChange={(value: boolean) => {
+                                void backgroundApiProxy.serviceDevSetting.updateDevSetting(
+                                  'earnPhonePhases',
+                                  {
+                                    ...devSettings.settings?.earnPhonePhases,
+                                    [phase]: value,
+                                  },
+                                );
+                              }}
+                            />
+                          </SectionPressItem>
+                        );
+                      })}
+                      {devSettings.settings?.earnPhonePhases ? (
+                        <SectionPressItem
+                          icon="RefreshCcwOutline"
+                          title="Earn 手机设计：恢复本版本的阶段开关"
+                          searchKeywords="earn phone rollout phase reset 手机 阶段 恢复"
+                          onPress={() => {
+                            void backgroundApiProxy.serviceDevSetting.updateDevSetting(
+                              'earnPhonePhases',
+                              undefined,
+                            );
+                          }}
+                        />
+                      ) : null}
                       <SectionFieldItem
                         icon="ShieldOutline"
                         name="disableIpTableFailover"
@@ -1687,6 +1785,40 @@ const BaseDevSettingsSection = () => {
                         />
                       ) : null}
 
+                      {devSettings.enabled &&
+                      !platformEnv.isNative &&
+                      !platformEnv.isWebDappMode ? (
+                        <SectionPressItem
+                          icon="StorageOutline"
+                          title="模拟本地备份手动恢复场景"
+                          subtitle="刷新日备份、写入 wallet-migration-block、清空主账户库并重启进入 Onboarding"
+                          searchKeywords="本地备份 手动恢复 backupAccount wallet-migration-block OK-68534"
+                          testID="simulate-local-backup-manual-restore"
+                          onPress={() => {
+                            showDevOnlyPasswordDialog({
+                              title: '模拟本地备份手动恢复场景',
+                              description:
+                                '将先尝试刷新本地日备份，再写入 wallet-migration-block 并清空主账户库后重启进入 Onboarding，用于测试手动恢复入口。',
+                              confirmText: '确认执行',
+                              onConfirm: async (params) => {
+                                try {
+                                  await backgroundApiProxy.serviceDevSetting.simulateLocalBackupManualRestore(
+                                    params,
+                                  );
+                                } catch (error) {
+                                  Toast.error({
+                                    title: '构造模拟场景失败',
+                                    message:
+                                      (error as Error)?.message || undefined,
+                                  });
+                                  throw error;
+                                }
+                              },
+                            });
+                          }}
+                        />
+                      ) : null}
+
                       <SectionFieldItem
                         icon="LayoutWindowOutline"
                         name="showDevOverlayWindow"
@@ -1772,18 +1904,20 @@ const BaseDevSettingsSection = () => {
                         }
                       />
 
-                      <SectionPressItem
-                        icon="DeleteOutline"
-                        title="Simulate LSE Credential Key Loss"
-                        subtitle="Prefer deleting Keychain / secure-storage LSE keys; fallback to CryptoKey only when no secure-storage layer exists"
-                        testID={
-                          SettingTestIDs.localSecretEnvelopeSimulateKeyLossButton
-                        }
-                        searchKeywords="Local Secret Envelope LSE simulate migration new device key loss delete Keychain CryptoKey secureStorage IndexedDB credential"
-                        onPress={
-                          handleSimulateLocalSecretEnvelopeCredentialKeyLoss
-                        }
-                      />
+                      {canSimulateWalletKeyLoss ? (
+                        <SectionPressItem
+                          icon="DeleteOutline"
+                          title="Simulate a New Device for All Wallets"
+                          subtitle="Permanently deletes eligible LSE device keys for existing wallets"
+                          testID={
+                            SettingTestIDs.localSecretEnvelopeSimulateKeyLossButton
+                          }
+                          searchKeywords="Local Secret Envelope LSE simulate migration new device key loss Keychain CryptoKey IndexedDB"
+                          onPress={
+                            handleSimulateLocalSecretEnvelopeCredentialKeyLoss
+                          }
+                        />
+                      ) : null}
 
                       <SectionPressItem
                         icon="SwitchHorOutline"
@@ -1887,6 +2021,20 @@ const BaseDevSettingsSection = () => {
                           });
                         }}
                       />
+                      {platformEnv.isNativeIOS ? (
+                        <SectionPressItem
+                          icon="LabOutline"
+                          title="BTC Swap Live Activity"
+                          subtitle="OK-60951 · mock scenarios"
+                          testID="swap-live-activity-menu"
+                          onPress={() => {
+                            inPageDialog.cancel({
+                              title: 'BTC Swap Live Activity',
+                              renderContent: <SwapLiveActivityPanel />,
+                            });
+                          }}
+                        />
+                      ) : null}
                       <SectionPressItem
                         icon="SendOutline"
                         title="Notification Payload Test"
@@ -2067,6 +2215,21 @@ const BaseDevSettingsSection = () => {
                       />
                       <SectionPressItem
                         icon="OnekeyDeviceCustom"
+                        title="EIP-712 hardware signing test"
+                        subtitle="Verify oversized EIP-712 signing & ecrecover on Pro (OK-66706)"
+                        testID="dev-settings-hardware-eip712-test"
+                        searchKeywords="EIP-712 EIP712 typed data Pro OK-66706 1536 blind sign 盲签 硬件 签名"
+                        onPress={() => {
+                          Dialog.show({
+                            title: 'EIP-712 hardware signing test',
+                            showConfirmButton: false,
+                            dismissOnOverlayPress: false,
+                            renderContent: <LazyHardwareEip712DevSettings />,
+                          });
+                        }}
+                      />
+                      <SectionPressItem
+                        icon="OnekeyDeviceCustom"
                         title="Pro2 Firmware Update Dev Settings"
                         subtitle="Configure forced targets for Pro 2 firmwareUpdateV4"
                         testID="pro2-firmware-update-dev-settings-menu"
@@ -2179,6 +2342,16 @@ const BaseDevSettingsSection = () => {
                         name="showPerpsRenderStats"
                         title="显示 Perps 渲染统计"
                         subtitle="显示 Perps 渲染统计"
+                      >
+                        <Switch size={ESwitchSize.small} />
+                      </SectionFieldItem>
+
+                      <SectionFieldItem
+                        icon="CreditCardOutline"
+                        name="usePerpsLegacyMobileLayout"
+                        title="Perps 专业模式和详情页使用旧版滚动布局"
+                        subtitle="关闭分页器布局（专业模式的可折叠头部和持仓/委托/资产左右滑动，详情页的图表/信息/数据左右滑动），回到旧的滚动布局，仅 iOS/Android"
+                        searchKeywords="Perps pager layout legacy scroll 分页 布局 持仓 委托 详情"
                       >
                         <Switch size={ESwitchSize.small} />
                       </SectionFieldItem>
@@ -2996,22 +3169,6 @@ const BaseDevSettingsSection = () => {
                           testID="dev-settings-prime-hosted-card-checkout-switch"
                         />
                       </SectionFieldItem>
-                      {!platformEnv.isNative ? (
-                        <SectionFieldItem
-                          icon="CreditCardOutline"
-                          name="useFaultyPrimeStripeJs"
-                          title="切换到故障版本的 Stripe.js"
-                          subtitle="使用 #13914 修复前的旧版，真实复现失效 iframe 并验证正常 fallback；切换后自动重启。强制外链开启时仍直接跳过 Stripe.js"
-                          onValueChange={handlePrimeCardCheckoutSettingChange}
-                          searchKeywords="Prime Stripe.js faulty legacy broken fallback iframe 403 故障 旧版 加载失败 外链 回退"
-                          testID="dev-settings-prime-faulty-stripe-js"
-                        >
-                          <Switch
-                            size={ESwitchSize.small}
-                            testID="dev-settings-prime-faulty-stripe-js-switch"
-                          />
-                        </SectionFieldItem>
-                      ) : null}
                       <SectionFieldItem
                         icon="ErrorOutline"
                         name="primeFetchPackagesFault"
@@ -3245,6 +3402,15 @@ const BaseDevSettingsSection = () => {
                         <Switch size={ESwitchSize.small} />
                       </SectionFieldItem>
                       <SectionFieldItem
+                        icon="SignatureOutline"
+                        name="skipInsufficientBalanceCheckWhenSignOnly"
+                        title="只签名时跳过余额不足校验"
+                        subtitle="需同时开启「始终只签名不广播」；交易确认页余额不够付手续费或金额时仍可确认并签名（TRON 能量租赁开启时、外部钱包账户、dApp 发起的请求不生效）"
+                        testID="skip-insufficient-balance-check-when-sign-only"
+                      >
+                        <Switch size={ESwitchSize.small} />
+                      </SectionFieldItem>
+                      <SectionFieldItem
                         icon="EyeOutline"
                         name="allowBulkSendWatchingAccount"
                         title="批量转账允许观察账户进入前置流程"
@@ -3257,6 +3423,14 @@ const BaseDevSettingsSection = () => {
                         name="strictSignatureAlert"
                         title="严格的签名 Alert 展示"
                         subtitle="signTypedData 签名，红色 Alert"
+                      >
+                        <Switch size={ESwitchSize.small} />
+                      </SectionFieldItem>
+                      <SectionFieldItem
+                        icon="LayoutTopOutline"
+                        name="legacyConfirmLayout"
+                        title="旧版交易确认页"
+                        subtitle="切回改版前的交易与签名确认页，用于对比"
                       >
                         <Switch size={ESwitchSize.small} />
                       </SectionFieldItem>

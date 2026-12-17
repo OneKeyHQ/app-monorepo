@@ -2,7 +2,6 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { BigNumber } from 'bignumber.js';
 import { type IntlShape, useIntl } from 'react-intl';
-import { Dimensions } from 'react-native';
 
 import {
   Button,
@@ -17,10 +16,8 @@ import {
   XStack,
   YStack,
   getFontSize,
-  useKeyboardHeight,
 } from '@onekeyhq/components';
 import type { IInputRef } from '@onekeyhq/components';
-import { getOverlayWidthClass } from '@onekeyhq/components/src/hooks/useOverlayWidthClass';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import {
   useConnectionStateAtom,
@@ -58,8 +55,8 @@ import { getAggressiveLimitPriceWarning } from '../../utils/aggressiveLimitPrice
 import { resolveTpSlTriggerPx } from '../../utils/resolveTpSlTriggerPx';
 import { buildDefaultTpSlPercent } from '../../utils/tpslSeed';
 import {
-  PERP_DIALOG_BUTTON_SIZE,
   PERP_KEYBOARD_AWARE_DIALOG_CONTENT_CONTAINER_PROPS,
+  usePerpDialogButtonSize,
 } from '../PerpDialogLayout';
 import { PerpKeyboardAwareDialogContent } from '../PerpKeyboardAwareDialogContent';
 import { PerpsSlider } from '../PerpsSlider';
@@ -93,29 +90,18 @@ export interface IAddPositionParams {
 
 interface IAddPositionFormProps extends IAddPositionParams {
   onClose: () => void;
-  resizeOnKeyboard: boolean;
 }
 
 const AddPositionForm = memo(
-  ({
-    coin,
-    isBuy,
-    accountAddress,
-    onClose,
-    resizeOnKeyboard,
-  }: IAddPositionFormProps) => {
+  ({ coin, isBuy, accountAddress, onClose }: IAddPositionFormProps) => {
     const intl = useIntl();
-    const keyboardHeight = useKeyboardHeight();
+    const dialogButtonSize = usePerpDialogButtonSize();
     const actions = useHyperliquidActions();
     const ensureTradingEnabled = useEnsureTradingEnabled();
     const [activeAccount] = usePerpsActiveAccountAtom();
     const [{ isConnected }] = useConnectionStateAtom();
     const [tradingPreferences] = usePerpsTradingPreferencesAtom();
     const sizeInputUnit = tradingPreferences.sizeInputUnit ?? 'usd';
-    const tpslButtonPaddingTop =
-      (resizeOnKeyboard && keyboardHeight > 0) || !platformEnv.isNative
-        ? 0
-        : '$4';
     const [allMids] = usePerpsAllMidsAtom();
     const activePositions = usePerpsAccountScopedActivePositions();
     const currentPosition = useMemo(
@@ -535,6 +521,7 @@ const AddPositionForm = memo(
       }
       setIsSubmitting(true);
       try {
+        const expectedSigner = actions.current.captureOrderSigner();
         await ensureTradingEnabled();
         const latestTargetData = await fetchTargetAssetData();
         const latestAssetData = latestTargetData.data;
@@ -568,18 +555,9 @@ const AddPositionForm = memo(
           leverage: latestPositionSnapshot?.leverage?.value ?? leverage,
           szDecimals: latestSzDecimals,
         });
-        // Re-resolve slider sizes against the refreshed max so a 100% drag
-        // cannot fall out of range while the dialog was open.
-        const latestSize = resolveTradingSize({
-          sizeInputMode,
-          manualSize: amount,
-          sizePercent,
-          side: isBuy ? 'long' : 'short',
-          maxSize: latestMaxSize,
-          szDecimals: latestSzDecimals,
-        });
+        // A new maximum must not resize the quantity used for the cost preview.
         const latestValidation = validateAddPositionOrder({
-          size: latestSize,
+          size: localValidation.size,
           price: latestPrice,
           maxSize: latestMaxSize,
           szDecimals: latestSzDecimals,
@@ -610,6 +588,7 @@ const AddPositionForm = memo(
         const orderParams = {
           coin,
           expectedAccountAddress: accountAddress,
+          expectedSigner,
           isBuy,
           size: latestValidation.size,
           price: latestPrice,
@@ -641,7 +620,6 @@ const AddPositionForm = memo(
     }, [
       accountAddress,
       actions,
-      amount,
       coin,
       effectivePrice,
       ensureTradingEnabled,
@@ -660,8 +638,6 @@ const AddPositionForm = memo(
       orderType,
       resolvedSize,
       showValidationToast,
-      sizeInputMode,
-      sizePercent,
       slType,
       slValue,
       szDecimals,
@@ -761,6 +737,10 @@ const AddPositionForm = memo(
           onChange={handleManualSizeChange}
           sizeInputMode={sizeInputMode}
           sliderPercent={sizePercent}
+          onSliderPercentChange={
+            platformEnv.isNative ? handleSliderPercentChange : undefined
+          }
+          sliderDisabled={isSubmitting || !isTargetAssetReady}
           onRequestManualMode={switchToManual}
           leverage={leverage}
           allowMarginInput
@@ -893,11 +873,11 @@ const AddPositionForm = memo(
             )}
           </XStack>
         </YStack>
-        <YStack pt={tpslButtonPaddingTop}>
-          <TradingGuardWrapper buttonSize={PERP_DIALOG_BUTTON_SIZE}>
+        <YStack pt={platformEnv.isNative ? '$4' : 0}>
+          <TradingGuardWrapper buttonSize={dialogButtonSize}>
             <Button
               testID={PerpTestIDs.AddPositionConfirmButton}
-              size={PERP_DIALOG_BUTTON_SIZE}
+              size={dialogButtonSize}
               variant="primary"
               // Stays pressable on a load failure so the press can explain
               // itself and retry, instead of leaving a dead button after
@@ -929,25 +909,22 @@ export function showAddPositionDialog({
 }: IAddPositionParams & {
   intl: IntlShape;
 }) {
-  // UIKit already moves the sheet with the keyboard. Keep its detent stable.
-  const resizeOnKeyboard =
-    !platformEnv.isNativeIOS ||
-    getOverlayWidthClass(Dimensions.get('window').width) === 'expanded';
+  // Keep the sheet above the tab bar when the inline keypad expands.
   const dialogInstance = Dialog.show({
     title: intl.formatMessage({
       id: ETranslations.add_position__title,
     }),
     disableDrag: true,
+    iosSheetWithInlineKeyboard: true,
     renderContent: (
       <PerpsAccountSelectorProviderMirror>
         <PerpsProviderMirror>
-          <PerpKeyboardAwareDialogContent resizeOnKeyboard={resizeOnKeyboard}>
+          <PerpKeyboardAwareDialogContent>
             <AddPositionForm
               coin={coin}
               isBuy={isBuy}
               accountAddress={accountAddress}
               onClose={() => dialogInstance.close()}
-              resizeOnKeyboard={resizeOnKeyboard}
             />
           </PerpKeyboardAwareDialogContent>
         </PerpsProviderMirror>

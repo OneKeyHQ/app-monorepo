@@ -1,6 +1,6 @@
 import { type PropsWithChildren, useCallback } from 'react';
 
-import type { IAlertProps } from '@onekeyhq/components';
+import type { INoticeProps } from '@onekeyhq/components';
 import {
   SizableText,
   Skeleton,
@@ -38,7 +38,7 @@ function DAppRequestLayout({
   urlSecurityInfo?: IHostSecurity;
   favicon?: string; // for WalletConnect
   displaySignMessageAlert?: boolean;
-  signMessageAlertProps?: IAlertProps;
+  signMessageAlertProps?: INoticeProps;
   fullScreen?: boolean;
 }>) {
   const { top } = useSafeAreaInsets();

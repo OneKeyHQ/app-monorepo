@@ -415,8 +415,7 @@ const AccountRow = memo(
       <XStack
         flex={1}
         py="$1.5"
-        pl="$5"
-        pr="$3"
+        px="$4"
         alignItems="center"
         hoverStyle={{ bg: '$bgHover' }}
         minWidth={cellMinWidth}

@@ -19,6 +19,7 @@ export const AppUpdateTestIDs = {
   featuredCarouselPrevBtn: 'app-update-featured-carousel-prev-btn',
   featuredCarouselNextBtn: 'app-update-featured-carousel-next-btn',
   downloadVerifyPage: 'app-update-download-verify-page',
+  featuredCarouselContentScroll: 'app-update-featured-carousel-content-scroll',
   featuredFooterCtaBtn: 'app-update-featured-footer-cta-btn',
   featuredFooterViewChangelogBtn:
     'app-update-featured-footer-view-changelog-btn',

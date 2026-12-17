@@ -93,7 +93,7 @@ jest.mock('@onekeyhq/components', () => {
       children,
     );
   return {
-    Alert: Container,
+    Notice: Container,
     AnimatePresence: Container,
     Button: Container,
     Icon: () => null,

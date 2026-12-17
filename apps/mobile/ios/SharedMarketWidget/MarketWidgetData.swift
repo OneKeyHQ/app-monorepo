@@ -95,6 +95,11 @@ struct MarketWidgetAsset: Codable, Hashable, Identifiable {
     .init(kind: .asset, assetId: "sol", chainId: nil, contractAddress: nil,
           isNative: nil, symbol: "SOL", name: "Solana"),
   ]
+
+  var previewIconName: String? {
+    guard kind == .asset, let assetId, ["btc", "eth", "sol"].contains(assetId) else { return nil }
+    return "MarketWidget-\(assetId)"
+  }
 }
 
 struct MarketWidgetConfiguration: Codable, Equatable {
@@ -141,6 +146,21 @@ struct MarketWidgetQuote: Codable {
   static let chartLifetime: TimeInterval = 3600
   static let appQuoteLifetime: TimeInterval = 300
   static let simpleDayBucketSeconds: TimeInterval = 300
+  /// Points drawn in a ~90pt sparkline. Denser series read as noise at widget size.
+  static let maxPlotPoints = 24
+
+  /// Zeros between the decimal point and the first significant digit, e.g. 2 for 0.003.
+  /// Prices below 1 show these plus four significant digits, matching the App's `formatPrice`.
+  static func leadingZeroDecimals(_ value: Decimal) -> Int {
+    var remaining = abs(value)
+    guard remaining > 0, remaining < 1 else { return 0 }
+    var zeros = 0
+    while remaining < Decimal(sign: .plus, exponent: -1, significand: 1) {
+      remaining *= 10
+      zeros += 1
+    }
+    return zeros
+  }
   let asset: MarketWidgetAsset
   let price: String
   let change24h: String?
@@ -162,16 +182,59 @@ struct MarketWidgetQuote: Codable {
   var plotPoints: [MarketWidgetChartPoint]? {
     guard asset.kind == .stock else {
       guard let chart else { return nil }
-      if chartUsesSimpleDay == true { return chart }
+      if chartUsesSimpleDay == true {
+        // Cap after the live quote is appended, which also trims older cached 96-point charts.
+        return Self.mergingLivePrice(into: chart, livePrice: price, liveAt: fetchedAt,
+          chartFetchedAt: chartFetchedAt, bucketSeconds: Self.simpleDayBucketSeconds)
+          .map { Self.cappedPlotPoints($0) }
+      }
       guard chart.count >= 12, let first = chart.first, let last = chart.last,
             last.timestamp - first.timestamp >= 18 * 3600 else { return nil }
-      return chart
+      return Self.cappedPlotPoints(chart)
     }
     // The stock list feed provides ordered samples without timestamps. Use sample
     // positions only for drawing, never fabricate an intraday time range.
-    return withFreshChart().stockSparkline?.enumerated().map {
+    // App-synced stock curves can carry up to 96 samples; draw them within the same cap.
+    return withFreshChart().stockSparkline.map { Self.cappedPlotPoints($0) }?.enumerated().map {
       MarketWidgetChartPoint(timestamp: Double($0.offset), value: $0.element)
     }
+  }
+
+  /// Evenly samples at most `maxPlotPoints`, keeping both ends: the opening price used for the
+  /// day change and the latest (live) price.
+  static func cappedPlotPoints<Point>(_ points: [Point]) -> [Point] {
+    let limit = maxPlotPoints
+    guard points.count > limit else { return points }
+    return (0..<limit).map { points[$0 * (points.count - 1) / (limit - 1)] }
+  }
+
+  static func mergingLivePrice(
+    into chart: [MarketWidgetChartPoint],
+    livePrice: String,
+    liveAt: Date,
+    chartFetchedAt: Date?,
+    bucketSeconds: TimeInterval
+  ) -> [MarketWidgetChartPoint]? {
+    let cutoff = floor((chartFetchedAt ?? liveAt).timeIntervalSince1970)
+    var points = chart
+    // Drop still-open (or clock-ahead) trailing buckets that can carry stale backend prices.
+    while let last = points.last, last.timestamp > cutoff || last.timestamp + bucketSeconds > cutoff {
+      points.removeLast()
+    }
+    guard let lastClosed = points.last else { return nil }
+    let liveTimestamp = floor(liveAt.timeIntervalSince1970)
+    let lastClosedEnd = lastClosed.timestamp + bucketSeconds
+    if let decimal = Self.decimal(livePrice), decimal > 0 {
+      let value = NSDecimalNumber(decimal: decimal).doubleValue
+      if value.isFinite, value > 0, liveTimestamp >= lastClosedEnd {
+        if liveTimestamp == lastClosed.timestamp {
+          points[points.count - 1] = MarketWidgetChartPoint(timestamp: liveTimestamp, value: value)
+        } else {
+          points.append(MarketWidgetChartPoint(timestamp: liveTimestamp, value: value))
+        }
+      }
+    }
+    return points.count >= 2 ? points : nil
   }
 
   func merging(_ other: MarketWidgetQuote?, at now: Date = Date()) -> MarketWidgetQuote {
@@ -279,6 +342,9 @@ struct MarketWidgetProfile: Codable, Equatable, Identifiable {
   var asset: MarketWidgetAsset?
   var assets: [MarketWidgetAsset]? = nil
 
+  var missingSince: Date? = nil
+  var instanceNumber: Int? = nil
+
   var isValid: Bool {
     UUID(uuidString: id)?.uuidString.lowercased() == id
       && !name.isEmpty && name.count <= 40
@@ -353,6 +419,7 @@ struct MarketWidgetEditorState: Codable {
   var searchAssets: [MarketWidgetAsset]? = nil
   var searchResults: [MarketWidgetAsset]? = nil
   var searchIncomplete: Bool? = nil
+  var unboundCounts: [String: Int]? = nil
   static let masked = MarketWidgetEditorState(profiles: [], settings: [], watchlist: [], hot: [], privacyMasked: true)
 }
 
@@ -366,7 +433,28 @@ struct MarketWidgetSelection: Equatable {
   let profileUnavailable: Bool
 }
 
+struct MarketWidgetInstanceBinding {
+  let id: UUID
+  let kind: MarketWidgetKind
+}
+
+struct MarketWidgetInstalledInstance: Encodable {
+  let id: String
+  let kind: MarketWidgetKind
+  let instanceNumber: Int
+  let symbols: [String]
+}
+
 enum MarketWidgetEditorLink {
+  static func url(instance: MarketWidgetInstanceBinding) -> URL? {
+    var components = URLComponents()
+    components.scheme = "onekey-wallet"
+    components.host = "market_widget_config"
+    components.queryItems = [URLQueryItem(name: "profileId", value: instance.id.uuidString.lowercased()),
+                             URLQueryItem(name: "kind", value: instance.kind.rawValue)]
+    return components.url
+  }
+
   static func url(profileID: String?, kind: MarketWidgetKind) -> URL? {
     var components = URLComponents()
     components.scheme = "onekey-wallet"
@@ -384,9 +472,13 @@ struct MarketWidgetStore {
   static let appGroup = "group.so.onekey.wallet"
   let directory: URL?
 
+  private let readData: (URL) throws -> Data
+
   init(directory: URL? = FileManager.default.containerURL(
     forSecurityApplicationGroupIdentifier: appGroup
-  )?.appendingPathComponent("MarketWidget", isDirectory: true)) {
+  )?.appendingPathComponent("MarketWidget", isDirectory: true),
+       readData: @escaping (URL) throws -> Data = { try Data(contentsOf: $0) }) {
+    self.readData = readData
     self.directory = directory
   }
 
@@ -394,7 +486,7 @@ struct MarketWidgetStore {
     guard let directory else { return .invalid }
     let url = directory.appendingPathComponent("configuration-v1.json")
     guard FileManager.default.fileExists(atPath: url.path) else { return .available(.initial) }
-    guard let data = try? Data(contentsOf: url), data.count <= MarketWidgetConfiguration.maximumBytes,
+    guard let data = try? readData(url), data.count <= MarketWidgetConfiguration.maximumBytes,
           let configuration = try? JSONDecoder().decode(MarketWidgetConfiguration.self, from: data),
           configuration.isValid else { return .invalid }
     return .available(configuration)
@@ -440,6 +532,7 @@ struct MarketWidgetStore {
         try? FileManager.default.removeItem(at: directory.appendingPathComponent("selected-hot-v1.json"))
         try? FileManager.default.removeItem(at: directory.appendingPathComponent("lock-screen-assets-v1.json"))
         try? FileManager.default.removeItem(at: directory.appendingPathComponent("lock-screen-catalog-v1.json"))
+        try? FileManager.default.removeItem(at: directory.appendingPathComponent("manual-refresh-v1.json"))
       }
       pruneQuotes(keeping: permittedAssets())
     }
@@ -458,10 +551,14 @@ struct MarketWidgetStore {
 
   func desktopSettings(kind: MarketWidgetKind) -> MarketWidgetProfile? {
     guard let configuration = configuration().configuration, configuration.privacyMasked != true else { return nil }
-    if let settings = try? storedDesktopSettings(), let saved = settings.first(where: { $0.kind == kind }) {
-      return saved
-    }
-    if let previous = profiles(kind: kind).last { return previous }
+    return Self.desktopSettings(kind: kind, saved: (try? storedDesktopSettings()) ?? [],
+      profiles: (try? storedProfiles()) ?? [])
+  }
+
+  private static func desktopSettings(kind: MarketWidgetKind, saved: [MarketWidgetProfile],
+                                      profiles: @autoclosure () -> [MarketWidgetProfile]) -> MarketWidgetProfile {
+    if let settings = saved.first(where: { $0.kind == kind }) { return settings }
+    if let previous = profiles().last(where: { $0.kind == kind }) { return previous }
     return MarketWidgetProfile(id: Self.desktopSettingsID(kind: kind), kind: kind,
       name: kind == .single ? "Single coin" : "Market list", source: .hot,
       asset: kind == .single ? MarketWidgetAsset.defaults[0] : nil)
@@ -487,7 +584,93 @@ struct MarketWidgetStore {
     return stored.settings
   }
 
-  func saveSettings(json: String, draftAssets: [MarketWidgetAsset] = []) throws -> MarketWidgetProfile {
+  func storedInstanceSettings() throws -> [MarketWidgetProfile] {
+    guard let directory else { throw MarketWidgetError.storageUnavailable }
+    let url = directory.appendingPathComponent("desktop-instances-v1.json")
+    guard FileManager.default.fileExists(atPath: url.path) else { return [] }
+    let records = try JSONDecoder().decode([MarketWidgetProfile].self, from: Data(contentsOf: url))
+    guard records.allSatisfy(\.isValid) else { throw MarketWidgetError.invalidProfile }
+    return records
+  }
+
+  func reconcileInstanceSettings(snapshot: [MarketWidgetProfile], installed: Set<String>, now: Date = Date()) throws {
+    let directory = try preparedDirectory()
+    let observed = Dictionary(grouping: snapshot, by: \.id)
+    try coordinateWrite(at: directory) {
+      let current = try storedInstanceSettings()
+      let retained = current.compactMap { record -> MarketWidgetProfile? in
+        // A widget may bind or save while WidgetCenter is collecting configurations.
+        guard observed[record.id]?.first == record else { return record }
+        var updated = record
+        if installed.contains(record.id) {
+          updated.missingSince = nil
+        } else if let since = record.missingSince {
+          if now.timeIntervalSince(since) >= 24 * 60 * 60 { return nil }
+        } else {
+          updated.missingSince = now
+        }
+        return updated
+      }
+      guard retained != current else { return }
+      try JSONEncoder().encode(retained).write(to: directory.appendingPathComponent("desktop-instances-v1.json"), options: .atomic)
+      if retained.count < current.count { pruneQuotes(keeping: permittedAssets()) }
+    }
+  }
+
+  func instanceSettings(for binding: MarketWidgetInstanceBinding) -> MarketWidgetProfile? {
+    let id = binding.id.uuidString.lowercased()
+    return (try? storedInstanceSettings())?.first { $0.id == id && $0.kind == binding.kind }
+  }
+
+  // Only bind configurations supplied by WidgetKit, never IDs from editor links.
+  @discardableResult
+  func bindInstance(_ binding: MarketWidgetInstanceBinding) throws -> Bool {
+    if let existing = instanceSettings(for: binding), existing.missingSince == nil, existing.instanceNumber != nil { return false }
+    let directory = try preparedDirectory()
+    var assignedNumber = false
+    try coordinateWrite(at: directory) {
+      var records = try storedInstanceSettings()
+      let id = binding.id.uuidString.lowercased()
+      let usedNumbers = Set(records.compactMap(\.instanceNumber))
+      var availableNumber = 1
+      while usedNumbers.contains(availableNumber) { availableNumber += 1 }
+      if let index = records.firstIndex(where: { $0.id == id }) {
+        guard records[index].kind == binding.kind else { throw MarketWidgetError.invalidProfile }
+        guard records[index].missingSince != nil || records[index].instanceNumber == nil else { return }
+        records[index].missingSince = nil
+        if records[index].instanceNumber == nil {
+          records[index].instanceNumber = availableNumber
+          assignedNumber = true
+        }
+      } else {
+        guard let initial = desktopSettings(kind: binding.kind) else { throw MarketWidgetError.invalidConfiguration }
+        records.append(MarketWidgetProfile(id: id, kind: binding.kind, name: initial.name,
+          source: initial.source, asset: initial.asset, assets: initial.assets, instanceNumber: availableNumber))
+        assignedNumber = true
+      }
+      try JSONEncoder().encode(records).write(to: directory.appendingPathComponent("desktop-instances-v1.json"), options: .atomic)
+    }
+    return assignedNumber
+  }
+
+  func installedInstancePreviews(for bindings: [MarketWidgetInstanceBinding],
+                                onNumbersAssigned: (Set<MarketWidgetKind>) -> Void = { _ in }) throws -> [MarketWidgetInstalledInstance] {
+    guard configuration().configuration.map({ $0.privacyMasked != true }) == true else { return [] }
+    var seen = Set<UUID>()
+    var numberedKinds = Set<MarketWidgetKind>()
+    // Reload any numbers already persisted if binding a later widget fails.
+    defer { if !numberedKinds.isEmpty { onNumbersAssigned(numberedKinds) } }
+    let instances = try bindings.filter { seen.insert($0.id).inserted }.compactMap { binding -> MarketWidgetInstalledInstance? in
+      if try bindInstance(binding) { numberedKinds.insert(binding.kind) }
+      let selection = selection(kind: binding.kind, instanceID: binding.id)
+      guard let instanceNumber = selection.profile?.instanceNumber else { return nil }
+      return MarketWidgetInstalledInstance(id: binding.id.uuidString.lowercased(), kind: binding.kind,
+        instanceNumber: instanceNumber, symbols: selection.assets.map { assetWithMetadata($0).displaySymbol })
+    }
+    return configuration().configuration.map { $0.privacyMasked != true } == true ? instances : []
+  }
+
+  func saveSettings(json: String, draftAssets: [MarketWidgetAsset] = [], instance: MarketWidgetInstanceBinding? = nil) throws -> MarketWidgetProfile {
     guard let data = json.data(using: .utf8), data.count <= 8192 else { throw MarketWidgetError.invalidProfile }
     let input = try JSONDecoder().decode(MarketWidgetProfileInput.self, from: data)
     let name = input.name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -501,8 +684,12 @@ struct MarketWidgetStore {
     try coordinateWrite(at: directory) {
       guard let configuration = configuration().configuration else { throw MarketWidgetError.invalidConfiguration }
       guard configuration.privacyMasked != true else { throw MarketWidgetError.privacyMasked }
-      var settings = try storedDesktopSettings()
-      let previous = desktopSettings(kind: input.kind)
+      guard instance == nil || instance?.kind == input.kind else { throw MarketWidgetError.invalidProfile }
+      var settings = instance == nil ? try storedDesktopSettings() : try storedInstanceSettings()
+      let id = instance?.id.uuidString.lowercased() ?? Self.desktopSettingsID(kind: input.kind)
+      let existing = settings.first { $0.id == id }
+      guard instance == nil || existing?.kind == input.kind else { throw MarketWidgetError.invalidProfile }
+      let previous = existing ?? desktopSettings(kind: input.kind)
       var canonicalAsset: MarketWidgetAsset?
       var canonicalAssets: [MarketWidgetAsset]?
       if let requested = input.assets {
@@ -510,7 +697,7 @@ struct MarketWidgetStore {
           throw MarketWidgetError.invalidProfile
         }
         let candidates = desktopAssets(for: .watchlist) + desktopAssets(for: .hot)
-          + draftAssets
+          + MarketWidgetAsset.defaults + draftAssets
           + storedLockScreenAssets(filename: "lock-screen-catalog-v1.json").filter { $0.kind == .stock }
           + (previous?.assets ?? []) + (previous?.asset.map { [$0] } ?? [])
         canonicalAssets = try requested.map { requested in
@@ -527,14 +714,19 @@ struct MarketWidgetStore {
         guard let asset = canonicalAsset else { throw MarketWidgetError.invalidProfile }
         canonicalAsset = assetWithMetadata(asset)
       }
-      let saved = MarketWidgetProfile(id: Self.desktopSettingsID(kind: input.kind), kind: input.kind,
-        name: name, source: input.source, asset: canonicalAsset, assets: canonicalAssets)
+      let saved = MarketWidgetProfile(id: id, kind: input.kind,
+        name: name, source: input.source, asset: canonicalAsset, assets: canonicalAssets,
+        instanceNumber: existing?.instanceNumber)
       guard saved.isValid else { throw MarketWidgetError.invalidProfile }
-      if let index = settings.firstIndex(where: { $0.kind == input.kind }) { settings[index] = saved }
+      if let index = settings.firstIndex(where: { $0.id == id }) { settings[index] = saved }
       else { settings.append(saved) }
-      let encoded = try JSONEncoder().encode(MarketWidgetDesktopSettings(schemaVersion: 1, settings: settings))
-      guard encoded.count <= 32_768 else { throw MarketWidgetError.invalidProfile }
-      try encoded.write(to: directory.appendingPathComponent("desktop-settings-v1.json"), options: .atomic)
+      if instance != nil {
+        try JSONEncoder().encode(settings).write(to: directory.appendingPathComponent("desktop-instances-v1.json"), options: .atomic)
+      } else {
+        let encoded = try JSONEncoder().encode(MarketWidgetDesktopSettings(schemaVersion: 1, settings: settings))
+        guard encoded.count <= 32_768 else { throw MarketWidgetError.invalidProfile }
+        try encoded.write(to: directory.appendingPathComponent("desktop-settings-v1.json"), options: .atomic)
+      }
       pruneQuotes(keeping: permittedAssets())
       result = saved
     }
@@ -543,7 +735,7 @@ struct MarketWidgetStore {
   }
 
   func editorDraft(json: String, previous: [MarketWidgetAsset],
-                   searchCandidates: [MarketWidgetAsset] = []) throws -> [MarketWidgetAsset] {
+                   searchCandidates: [MarketWidgetAsset] = [], instance: MarketWidgetInstanceBinding? = nil) throws -> [MarketWidgetAsset] {
     struct Input: Decodable {
       let assets: [MarketWidgetAsset]
       let visibleAssets: [MarketWidgetAsset]
@@ -557,7 +749,10 @@ struct MarketWidgetStore {
     }
     let saved = [MarketWidgetKind.single, .list].compactMap { desktopSettings(kind: $0) }
       .flatMap { $0.assets ?? $0.asset.map { [$0] } ?? [] }
-    let candidates = desktopAssets(for: .watchlist) + desktopAssets(for: .hot) + saved + previous + searchCandidates
+    let bound = instance.flatMap(instanceSettings(for:))
+    let pinned = bound?.assets ?? bound?.asset.map { [$0] } ?? []
+    let candidates = desktopAssets(for: .watchlist) + desktopAssets(for: .hot) + MarketWidgetAsset.defaults
+      + saved + pinned + previous + searchCandidates
       + storedLockScreenAssets(filename: "lock-screen-catalog-v1.json")
     let proposed = try input.assets.map { asset in
       guard let canonical = candidates.first(where: { $0.id == asset.id }) else { throw MarketWidgetError.invalidProfile }
@@ -568,7 +763,7 @@ struct MarketWidgetStore {
     return (visible + proposed).filter { seen.insert($0.id).inserted }
   }
 
-  func editorState() throws -> MarketWidgetEditorState {
+  func editorState(instance binding: MarketWidgetInstanceBinding? = nil) throws -> MarketWidgetEditorState {
     let directory = try preparedDirectory()
     var state: MarketWidgetEditorState?
     var error: NSError?
@@ -584,19 +779,28 @@ struct MarketWidgetStore {
       let storedSettings = (try? storedDesktopSettings()) ?? []
       let catalog = trending()?.assets ?? []
       let hot = catalog.isEmpty ? MarketWidgetAsset.defaults : catalog
-      let settings = [MarketWidgetKind.single, .list].map { kind in
-        storedSettings.first { $0.kind == kind } ?? rawProfiles.last { $0.kind == kind }
-          ?? MarketWidgetProfile(id: Self.desktopSettingsID(kind: kind), kind: kind,
+      let instance = binding.flatMap(instanceSettings(for:))
+      if binding != nil && instance == nil {
+        state = MarketWidgetEditorState(profiles: [], settings: [], watchlist: [], hot: [], privacyMasked: false)
+        return
+      }
+      let kinds: [MarketWidgetKind] = binding.map { [$0.kind] } ?? [.single, .list]
+      let settings: [MarketWidgetProfile] = kinds.map { kind in
+        if let instance { return instance }
+        if let saved = storedSettings.first(where: { $0.kind == kind }) { return saved }
+        if let previous = rawProfiles.last(where: { $0.kind == kind }) { return previous }
+        return MarketWidgetProfile(id: Self.desktopSettingsID(kind: kind), kind: kind,
             name: kind == .single ? "Single coin" : "Market list", source: .hot,
             asset: kind == .single ? MarketWidgetAsset.defaults[0] : nil)
       }
       let selected = storedLockScreenAssets(filename: "lock-screen-assets-v1.json")
       let candidates = storedLockScreenAssets(filename: "lock-screen-catalog-v1.json")
-      let desktop = settings.flatMap { settings -> [MarketWidgetAsset] in
-        if let assets = settings.assets { return assets }
-        guard settings.source == .hot else { return [] }
-        return settings.kind == .single ? settings.asset.map { [$0] } ?? [] : Array(hot.prefix(3))
+      // The coins each widget shows; the editor prefills and permits exactly these.
+      let shown = settings.map { settings in
+        resolvedDesktopAssets(kind: settings.kind, settings: settings,
+          availableAssets: { $0 == .hot ? hot : configuration.assets }).assets
       }
+      let desktop = shown.flatMap { $0 }
       let permitted = Set((configuration.assets + catalog + savedHotSelections()
         + rawProfiles.filter { $0.source == .hot }.compactMap(\.asset) + desktop + selected).map(\.id))
       func index(_ assets: [MarketWidgetAsset]) -> [String: MarketWidgetAsset] {
@@ -622,10 +826,11 @@ struct MarketWidgetStore {
         if let asset = profile.asset { enriched.asset = enrich(asset) }
         return enriched
       }
-      let enrichedSettings = settings.map { saved -> MarketWidgetProfile in
+      let enrichedSettings = zip(settings, shown).map { saved, shown -> MarketWidgetProfile in
         var settings = saved
         if let asset = settings.asset { settings.asset = enrich(asset) }
-        settings.assets = settings.assets?.map(enrich)
+        // Prefill a list with the coins its widget is showing, pinned or not.
+        settings.assets = settings.kind == .list ? shown.map(enrich) : settings.assets?.map(enrich)
         return settings
       }
       state = MarketWidgetEditorState(profiles: profiles, settings: enrichedSettings,
@@ -694,6 +899,16 @@ struct MarketWidgetStore {
     }
   }
 
+  func hasRecentMetadata(for asset: MarketWidgetAsset) -> Bool {
+    guard metadata(for: asset) != nil, let directory,
+          let values = try? directory.appendingPathComponent("metadata-\(digest(asset.id)).json")
+            .resourceValues(forKeys: [.contentModificationDateKey]),
+          let updatedAt = values.contentModificationDate else { return false }
+    // Successful detail responses can omit a logo; avoid retrying on every editor refresh.
+    let age = Date().timeIntervalSince(updatedAt)
+    return age >= 0 && age < 300
+  }
+
   func saveProfile(json: String) throws -> MarketWidgetProfile {
     guard let data = json.data(using: .utf8), data.count <= 8192 else { throw MarketWidgetError.invalidProfile }
     let input = try JSONDecoder().decode(MarketWidgetProfileInput.self, from: data)
@@ -744,7 +959,7 @@ struct MarketWidgetStore {
     return result
   }
 
-  func selection(kind: MarketWidgetKind, profileID _: String? = nil,
+  func selection(kind: MarketWidgetKind, instanceID: UUID? = nil, profileID _: String? = nil,
                  legacySource _: MarketWidgetSource = .watchlist,
                  legacyAsset _: MarketWidgetAsset? = nil) -> MarketWidgetSelection {
     let configuration = configuration().configuration
@@ -752,23 +967,33 @@ struct MarketWidgetStore {
       return MarketWidgetSelection(configuration: configuration, profile: nil, profileID: nil,
         source: .watchlist, assets: [], selectionUnavailable: false, profileUnavailable: false)
     }
-    let settings = desktopSettings(kind: kind)
+    let instance = instanceID.flatMap { id in
+      instanceSettings(for: MarketWidgetInstanceBinding(id: id, kind: kind))
+    }
+    let settings = instance ?? desktopSettings(kind: kind)
+    let resolved = resolvedDesktopAssets(kind: kind, settings: settings, availableAssets: desktopAssets(for:))
+    return MarketWidgetSelection(configuration: configuration, profile: settings, profileID: instanceID?.uuidString.lowercased(),
+      source: settings?.source ?? .hot, assets: resolved.assets, selectionUnavailable: resolved.unavailable, profileUnavailable: false)
+  }
+
+  private func resolvedDesktopAssets(kind: MarketWidgetKind, settings: MarketWidgetProfile?,
+                                    availableAssets: (MarketWidgetSource) -> [MarketWidgetAsset]) -> (assets: [MarketWidgetAsset], unavailable: Bool) {
     let source = settings?.source ?? .hot
+    if let pinned = settings?.assets { return (pinned, false) }
+    // A list nobody has edited shows the fixed mainstream coins; the hot ranking only feeds the picker.
+    if kind == .list, source == .hot { return (MarketWidgetAsset.defaults, false) }
     let selected = settings?.asset
-    let available = desktopAssets(for: source)
+    let available = availableAssets(source)
     let resolved: [MarketWidgetAsset]
     var unavailable = false
-    if let pinned = settings?.assets {
-      resolved = pinned
-    } else if kind == .single, let selected {
+    if kind == .single, let selected {
       let canonical = available.first { $0.id == selected.id } ?? (source == .hot && selected.isValid ? selected : nil)
       resolved = canonical.map { [$0] } ?? []
       unavailable = canonical == nil
     } else {
       resolved = Array(available.prefix(kind == .single ? 1 : 3))
     }
-    return MarketWidgetSelection(configuration: configuration, profile: settings, profileID: nil,
-      source: source, assets: resolved, selectionUnavailable: unavailable, profileUnavailable: false)
+    return (resolved, unavailable)
   }
 
   private func storedProfiles() throws -> [MarketWidgetProfile] {
@@ -801,10 +1026,10 @@ struct MarketWidgetStore {
 
   func quoteSnapshot(for asset: MarketWidgetAsset, fallback: MarketWidgetQuote?,
                      mode: MarketWidgetChartMode, at now: Date) -> MarketWidgetQuoteSnapshot {
-    if asset.kind == .stock { return .init(mode: mode, detail: fallback, appQuote: nil) }
     guard permitsRequests(for: asset) else { return .init(mode: mode, detail: nil, appQuote: nil) }
     let cached = quote(for: asset, now: now, allowLegacy: true)
     let detail = fallback?.merging(cached, at: now) ?? cached
+    if asset.kind == .stock { return .init(mode: mode, detail: detail, appQuote: nil) }
     var appQuote = storedQuote(for: asset, mode: mode)
     if mode == .pro, let proFallbackAt = detail?.proFallbackAt,
        let observedAt = appQuote?.fetchedAt, proFallbackAt >= observedAt {
@@ -813,7 +1038,7 @@ struct MarketWidgetStore {
     return .init(mode: mode, detail: detail, appQuote: appQuote)
   }
 
-  func syncQuote(json: String) throws -> Bool {
+  func syncQuote(json: String) throws -> String? {
     struct Update: Decodable {
       let currency: String
       let quote: MarketWidgetQuote
@@ -829,13 +1054,13 @@ struct MarketWidgetStore {
       throw MarketWidgetError.invalidQuote
     }
     guard Date().timeIntervalSince(update.quote.fetchedAt) < MarketWidgetQuote.appQuoteLifetime,
-          permitsRequests(for: update.quote.asset) else { return false }
+          permitsRequests(for: update.quote.asset) else { return nil }
     if let mode = update.quote.chartMode {
-      guard update.quote.asset.kind != .stock else { return false }
-      return try saveChartQuote(update.quote, mode: mode)
+      guard update.quote.asset.kind != .stock else { return nil }
+      return try saveChartQuote(update.quote, mode: mode) ? update.quote.asset.id : nil
     }
-    guard update.quote.asset.kind == .stock || update.quote.isDetailQuote == true else { return false }
-    return try saveQuote(update.quote)
+    guard update.quote.asset.kind == .stock || update.quote.isDetailQuote == true else { return nil }
+    return try saveQuote(update.quote) ? update.quote.asset.id : nil
   }
 
   private func saveChartQuote(_ quote: MarketWidgetQuote, mode: MarketWidgetChartMode) throws -> Bool {
@@ -888,16 +1113,26 @@ struct MarketWidgetStore {
 
   private func permittedAssets() -> [MarketWidgetAsset] {
     guard let configuration = configuration().configuration, configuration.privacyMasked != true else { return [] }
-    let desktopAssets = [MarketWidgetKind.single, .list].flatMap { kind -> [MarketWidgetAsset] in
-      guard let settings = desktopSettings(kind: kind) else { return [] }
-      if let pinned = settings.assets { return pinned }
-      guard settings.source == .hot else { return [] }
-      if kind == .single { return settings.asset.map { [$0] } ?? [] }
-      return Array(self.desktopAssets(for: .hot).prefix(3))
+    let catalog = trending()?.assets
+    let profiles = (try? storedProfiles()) ?? []
+    let saved = (try? storedDesktopSettings()) ?? []
+    let defaults = [MarketWidgetKind.single, .list].map {
+      Self.desktopSettings(kind: $0, saved: saved, profiles: profiles)
     }
-    return configuration.assets + (trending()?.assets ?? []) + savedHotSelections()
-      + ((try? storedProfiles()) ?? []).filter { $0.source == .hot }.compactMap(\.asset)
-      + desktopAssets + lockScreenAssets()
+    let instances = (try? storedInstanceSettings()) ?? []
+    let desktopAssets = (defaults + instances).flatMap { settings in
+      resolvedDesktopAssets(kind: settings.kind, settings: settings) { source in
+        source == .hot ? catalog ?? MarketWidgetAsset.defaults : configuration.assets
+      }.assets
+    }
+    let lockScreen = readLockScreenAssets(filename: "lock-screen-assets-v1.json")
+    if !lockScreen.isEmpty {
+      // Travel Mode publishes the mask before deleting persisted Lock Screen selections.
+      guard let current = self.configuration().configuration, current.privacyMasked != true else { return [] }
+    }
+    return configuration.assets + (catalog ?? []) + savedHotSelections()
+      + profiles.filter { $0.source == .hot }.compactMap(\.asset)
+      + desktopAssets + lockScreen
   }
 
   func lockScreenAsset(id: String) -> MarketWidgetAsset? {
@@ -909,9 +1144,12 @@ struct MarketWidgetStore {
   }
 
   private func storedLockScreenAssets(filename: String) -> [MarketWidgetAsset] {
-    guard let configuration = configuration().configuration, configuration.privacyMasked != true,
-          let directory,
-          let data = try? Data(contentsOf: directory.appendingPathComponent(filename)),
+    guard let configuration = configuration().configuration, configuration.privacyMasked != true else { return [] }
+    return readLockScreenAssets(filename: filename)
+  }
+
+  private func readLockScreenAssets(filename: String) -> [MarketWidgetAsset] {
+    guard let directory, let data = try? Data(contentsOf: directory.appendingPathComponent(filename)),
           data.count <= 1_048_576,
           let stored = try? JSONDecoder().decode(MarketWidgetLockScreenAssets.self, from: data),
           stored.schemaVersion == 1, stored.assets.count <= 256,
@@ -981,7 +1219,7 @@ struct MarketWidgetStore {
 
   func trending() -> MarketWidgetCatalog? {
     guard let directory,
-          let data = try? Data(contentsOf: directory.appendingPathComponent("trending-v1.json")),
+          let data = try? readData(directory.appendingPathComponent("trending-v1.json")),
           data.count <= 1_048_576,
           let catalog = try? JSONDecoder().decode(MarketWidgetCatalog.self, from: data),
           catalog.isValid else { return nil }
@@ -1055,6 +1293,63 @@ struct MarketWidgetStore {
     let suffix = mode.map { "-\($0.rawValue)" } ?? ""
     return directory?.appendingPathComponent("quote-\(digest)\(suffix).json")
   }
+
+  private static let manualRefreshLifetime: TimeInterval = 30
+
+  private static func manualRefreshKey(kind: MarketWidgetKind, instanceID: UUID?) -> String {
+    "\(kind.rawValue):\(instanceID?.uuidString.lowercased() ?? "default")"
+  }
+
+  func markManualRefresh(kind: MarketWidgetKind, instanceID: UUID? = nil, at now: Date = Date()) {
+    guard configuration().configuration?.privacyMasked != true,
+          let directory = try? preparedDirectory() else { return }
+    let url = directory.appendingPathComponent("manual-refresh-v1.json")
+    let cutoff = now.timeIntervalSince1970 - Self.manualRefreshLifetime
+    let key = Self.manualRefreshKey(kind: kind, instanceID: instanceID)
+    try? coordinateWrite(at: directory) {
+      var markers = ((try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode([String: TimeInterval].self, from: $0) } ?? [:])
+        .filter { $0.value > cutoff && $0.value <= now.timeIntervalSince1970 + 60 }
+      markers[key] = now.timeIntervalSince1970
+      if let encoded = try? JSONEncoder().encode(markers) {
+        try? encoded.write(to: url, options: .atomic)
+      }
+    }
+  }
+
+  func consumeManualRefresh(kind: MarketWidgetKind, instanceID: UUID? = nil, at now: Date = Date()) -> Bool {
+    guard let directory, FileManager.default.fileExists(atPath: directory.path) else { return false }
+    let url = directory.appendingPathComponent("manual-refresh-v1.json")
+    guard FileManager.default.fileExists(atPath: url.path) else { return false }
+    let cutoff = now.timeIntervalSince1970 - Self.manualRefreshLifetime
+    let key = Self.manualRefreshKey(kind: kind, instanceID: instanceID)
+    var matched = false
+    try? coordinateWrite(at: directory) {
+      var markers = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode([String: TimeInterval].self, from: $0) } ?? [:]
+      if let requestedAt = markers.removeValue(forKey: key),
+         requestedAt > cutoff, requestedAt <= now.timeIntervalSince1970 + 60 {
+        matched = true
+      }
+      markers = markers.filter { $0.value > cutoff && $0.value <= now.timeIntervalSince1970 + 60 }
+      if markers.isEmpty {
+        try? FileManager.default.removeItem(at: url)
+      } else if let encoded = try? JSONEncoder().encode(markers) {
+        try? encoded.write(to: url, options: .atomic)
+      }
+    }
+    return matched
+  }
+
+  func clearAppQuotes(for asset: MarketWidgetAsset, olderThan cutoff: Date) {
+    guard let directory, FileManager.default.fileExists(atPath: directory.path) else { return }
+    try? coordinateWrite(at: directory) {
+      for mode in MarketWidgetChartMode.allCases {
+        guard let url = quoteURL(for: asset, mode: mode),
+              let stored = storedQuote(for: asset, mode: mode),
+              stored.fetchedAt <= cutoff else { continue }
+        try? FileManager.default.removeItem(at: url)
+      }
+    }
+  }
 }
 
 enum MarketWidgetChartMode: String, Codable, CaseIterable { case simple, pro }
@@ -1083,5 +1378,6 @@ private struct MarketWidgetLockScreenAssets: Codable {
 
 enum MarketWidgetError: Error {
   case invalidConfiguration, storageUnavailable, invalidQuote, invalidResponse
+  case transientHTTPStatus(Int)
   case invalidProfile, profileNotFound, profileLimitReached, privacyMasked
 }

@@ -5,10 +5,17 @@ import {
 } from '@onekeyhq/shared/src/consts/perp';
 import {
   PERPS_ACCOUNT_DISPLAY_CACHE_MAX_ENTRIES,
+  PERPS_ACCOUNT_DISPLAY_CACHE_UNCHANGED_REFRESH_MS,
   PERPS_HL_PORTFOLIO_SNAPSHOT_MAX_ENTRIES,
   PERPS_SNAPSHOT_CACHE_MAX_ENTRIES,
 } from '@onekeyhq/shared/src/consts/perpCache';
+import {
+  isPerpsPerfCensusEnabled,
+  recordPerpsCensus,
+  startPerpsCensusTimer,
+} from '@onekeyhq/shared/src/performance/perpsPerfCensus';
 import type { ITokenSearchAliases } from '@onekeyhq/shared/src/utils/perpsUtils';
+import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 import type { IHyperliquidPortfolioSnapshot } from '@onekeyhq/shared/types/hyperliquid/portfolio';
 import type {
   IBook,
@@ -27,6 +34,24 @@ import type {
 
 import { SimpleDbEntityBase } from '../base/SimpleDbEntityBase';
 
+import {
+  clearPerpSplitStores,
+  hasPerpSplitFields,
+  isSameShallow,
+  loadPerpSplitData,
+  partitionPerpData,
+  persistPerpSplitDiff,
+} from './perpSplitStorage/perpSplitStorage';
+import {
+  flushPerpSplitStoresAfterClear,
+  getPerpSplitStores,
+  preparePerpSplitStores,
+} from './perpSplitStorage/perpSplitStores';
+
+import type {
+  IPerpSplitStores,
+  IPerpSplitWrite,
+} from './perpSplitStorage/perpSplitStorage';
 import type { IPerpDynamicTab } from '../../../services/ServiceWebviewPerp';
 
 export type IHyperliquidCustomSettings = {
@@ -58,10 +83,6 @@ export type IPerpsAllDexsAssetCtxsSnapshotCacheEntry = {
 // layer can hydrate atoms without conversion. We keep them defined locally
 // in this entity to avoid creating an import edge from simpledb to jotai
 // atoms.
-// Field shapes intentionally mirror the atom types: each property is
-// required to be present but its value may be undefined. Don't use `?:` here
-// or the structural compatibility check with IPerpsActiveAccountSummaryAtom
-// breaks (TS treats optional keys as a wider type).
 export interface IPerpsAccountDisplayCacheSummary {
   accountAddress: string | undefined;
   accountValue: string | undefined;
@@ -72,12 +93,13 @@ export interface IPerpsAccountDisplayCacheSummary {
   totalNtlPos: string | undefined;
   totalRawUsd: string | undefined;
   withdrawable: string | undefined;
+  usdcWithdrawable?: string;
   totalUnrealizedPnl: string | undefined;
 }
 
 export interface IPerpsAccountDisplayCacheSpotBalanceItem {
   coin: string;
-  token: number;
+  token?: number;
   total: string;
   hold: string;
   entryNtl: string;
@@ -87,7 +109,8 @@ export interface IPerpsAccountDisplayCacheSpotBalances {
   accountAddress: string;
   balances: IPerpsAccountDisplayCacheSpotBalanceItem[];
   spotTotalUsd: string | undefined;
-  hasUnsupportedBalances?: boolean;
+  usesSpotMarks?: true;
+  spotTokenTotalUsd?: string;
 }
 
 export interface IPerpsAccountDisplayCacheEntry {
@@ -151,7 +174,7 @@ export interface ISimpleDbPerpData {
   referralCode?: string;
   configVersion?: string;
   tradingviewDisplayPriceScale?: Record<string, number>; // decimal places for price display in tradingview chart
-  hyperliquidTermsAccepted?: boolean;
+  hyperliquidTermsAccepted?: boolean; // Legacy, migrated to perpsUserConfigPersistAtom.
   perpOrderOpenFlags?: Record<string, boolean>; // user address -> whether orderOpen has succeeded
   hyperliquidErrorLocales?: IHyperLiquidErrorLocaleItem[];
   dexAbstractionEnabledUsers?: Record<string, boolean>; // user address -> HIP-3 DEX abstraction enabled status
@@ -192,10 +215,78 @@ export interface ISimpleDbPerpData {
   perpsDepositTokenListCache?: Record<string, IPerpsDepositTokenListCacheEntry>;
 }
 
+// Older snapshots omit outcomes and use different spot prices.
+export function isCurrentPerpsPortfolioSnapshot(
+  snapshot: IHyperliquidPortfolioSnapshot | undefined,
+  address: string,
+): snapshot is IHyperliquidPortfolioSnapshot {
+  return (
+    typeof snapshot?.hasOutcomeBalances === 'boolean' &&
+    snapshot.address?.trim().toLowerCase() === address.trim().toLowerCase()
+  );
+}
+
 export class SimpleDbEntityPerp extends SimpleDbEntityBase<ISimpleDbPerpData> {
   entityName = 'perp';
 
   override enableCache = true;
+
+  protected override readonly enableReferenceEqualityWriteSkip = true;
+
+  // Metadata and snapshots live in their own snapshot namespaces, see
+  // perpSplitStorage. Undefined keeps the whole entity in one record.
+  private readonly splitStores: IPerpSplitStores | undefined =
+    getPerpSplitStores();
+
+  // This runtime's copy of the split half, loaded once. Only the background
+  // runtime owns the entity, so nothing else writes these namespaces.
+  private splitData: Partial<ISimpleDbPerpData> | undefined;
+
+  // Bumped by every clear, so a read that started before it is redone.
+  private clearGeneration = 0;
+
+  // Reads never write: moving legacy fields out happens only in setPerpData,
+  // under the entity lock, so a read racing a clear cannot restore data.
+  private ensureSplitLoaded(
+    stores: IPerpSplitStores,
+  ): Partial<ISimpleDbPerpData> {
+    this.splitData ??= loadPerpSplitData<ISimpleDbPerpData>(stores);
+    return this.splitData;
+  }
+
+  private writeSplitDiff(
+    stores: IPerpSplitStores,
+    prev: Partial<ISimpleDbPerpData>,
+    next: Partial<ISimpleDbPerpData>,
+  ) {
+    const stopTimer = startPerpsCensusTimer('bg.perpSplit.writeMs');
+    const { writes } = persistPerpSplitDiff(stores, prev, next);
+    stopTimer();
+    if (isPerpsPerfCensusEnabled()) {
+      writes.forEach(({ store, key, value }: IPerpSplitWrite) => {
+        recordPerpsCensus(
+          `bg.perpSplit.${store}.${key.split('/')[0]}.writeChars`,
+          JSON.stringify(value)?.length ?? 0,
+        );
+      });
+    }
+  }
+
+  private composeWithSplit(
+    core: ISimpleDbPerpData | null | undefined,
+  ): ISimpleDbPerpData | null | undefined {
+    const stores = this.splitStores;
+    if (!stores) {
+      return core;
+    }
+    const split = this.ensureSplitLoaded(stores);
+    if (!core && !hasPerpSplitFields(split)) {
+      return core;
+    }
+    // Fields still inside the SimpleDB record come from a build before the
+    // split (or from a downgrade that wrote them back), so they are newer.
+    return { ...split, ...core };
+  }
 
   private _isCacheEntryFresh(updatedAt: number | undefined, maxAgeMs: number) {
     if (!updatedAt || maxAgeMs <= 0) {
@@ -228,22 +319,6 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<ISimpleDbPerpData> {
   }
 
   @backgroundMethod()
-  async getHyperliquidTermsAccepted(): Promise<boolean> {
-    const config = await this.getPerpData();
-    return config.hyperliquidTermsAccepted ?? false;
-  }
-
-  @backgroundMethod()
-  async setHyperliquidTermsAccepted(termsAccepted: boolean) {
-    await this.setPerpData(
-      (prevConfig): ISimpleDbPerpData => ({
-        ...prevConfig,
-        hyperliquidTermsAccepted: termsAccepted,
-      }),
-    );
-  }
-
-  @backgroundMethod()
   async isFirstPerpOrderOpen(userAddress: string): Promise<boolean> {
     const key = userAddress.toLowerCase();
     if (!key) {
@@ -272,7 +347,22 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<ISimpleDbPerpData> {
 
   @backgroundMethod()
   async getPerpData(): Promise<ISimpleDbPerpData> {
-    const config = await this.getRawData();
+    if (this.splitStores) {
+      await preparePerpSplitStores();
+    }
+    let generation: number;
+    let core: ISimpleDbPerpData | null | undefined;
+    do {
+      generation = this.clearGeneration;
+      // eslint-disable-next-line no-await-in-loop
+      core = await this.getRawData();
+    } while (generation !== this.clearGeneration);
+    if (this.splitStores && hasPerpSplitFields(core)) {
+      // Shrink a record written before the split; the halves stay readable
+      // in the meantime because composeWithSplit prefers the split copy.
+      void this.setPerpData((prev) => prev ?? {}).catch(() => undefined);
+    }
+    const config = this.composeWithSplit(core);
     const result = config || {
       tradingUniverse: [],
     };
@@ -286,11 +376,66 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<ISimpleDbPerpData> {
 
   @backgroundMethod()
   async setPerpData(
+    // Return undefined for "no change": the comparison then runs under the
+    // entity lock, and the stored reference is kept so nothing is written.
     setFn: (
       prevConfig: ISimpleDbPerpData | null | undefined,
-    ) => ISimpleDbPerpData,
+    ) => ISimpleDbPerpData | undefined,
   ) {
-    await this.setRawData(setFn);
+    if (isPerpsPerfCensusEnabled()) {
+      // Attribute each whole-entity rewrite to the public setter that asked.
+      const caller =
+        new Error().stack
+          ?.split('\n')
+          .map((line) => /at (?:\S+\.)?(set\w+|update\w+)/.exec(line)?.[1])
+          .find(
+            (name) => name && name !== 'setPerpData' && name !== 'setRawData',
+          ) ?? 'unknown';
+      recordPerpsCensus(`bg.simpledb.perp.caller.${caller}`);
+    }
+    const stores = this.splitStores;
+    if (!stores) {
+      // Returning the stored reference lets the base skip the write.
+      await this.setRawData((raw) => setFn(raw) ?? raw ?? {});
+      return;
+    }
+    // Web builds fill the namespaces from IndexedDB first; loading the split
+    // half before that would treat every snapshot as missing.
+    await preparePerpSplitStores();
+    // Runs under the entity mutex, so the split half moves with the record.
+    await this.setRawData((rawCore) => {
+      const prevSplit = this.ensureSplitLoaded(stores);
+      const prevFull = this.composeWithSplit(rawCore);
+      const nextFull = setFn(prevFull);
+      if (nextFull === undefined) {
+        return rawCore ?? {};
+      }
+      const next = partitionPerpData(nextFull);
+      const nextSplit = next.split;
+      this.writeSplitDiff(stores, prevSplit, nextSplit);
+      this.splitData = nextSplit;
+      const nextCore = next.core ?? {};
+      // Returning the previous reference lets the base skip the SimpleDB
+      // write when only split fields changed.
+      return rawCore && isSameShallow(rawCore, nextCore) ? rawCore : nextCore;
+    });
+  }
+
+  @backgroundMethod()
+  override async clearRawData(): Promise<void> {
+    await super.clearRawData();
+    if (this.splitStores) {
+      // Outside the entity lock: a slow database must not hold up writes.
+      await flushPerpSplitStoresAfterClear();
+    }
+  }
+
+  protected override onClearRawDataLocked(): void {
+    if (this.splitStores) {
+      clearPerpSplitStores(this.splitStores);
+      this.splitData = undefined;
+      this.clearGeneration += 1;
+    }
   }
 
   @backgroundMethod()
@@ -651,24 +796,36 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<ISimpleDbPerpData> {
 
   @backgroundMethod()
   async setUserAbstractionMode(userAddress: string, mode: string) {
-    await this.setPerpData(
-      (prev): ISimpleDbPerpData => ({
+    const address = userAddress.toLowerCase();
+    await this.setPerpData((prev): ISimpleDbPerpData | undefined => {
+      // Every account push re-reports the mode; rewriting the whole perp
+      // entity for an unchanged value is pure write amplification. Compare
+      // inside the builder so the entity lock orders it after earlier writes.
+      if (
+        prev &&
+        prev.abstractionModeUsers?.[address] === mode &&
+        (mode !== 'dexAbstraction' ||
+          prev.dexAbstractionEnabledUsers?.[address] === true)
+      ) {
+        return undefined;
+      }
+      return {
         ...prev,
         abstractionModeUsers: {
           ...prev?.abstractionModeUsers,
-          [userAddress.toLowerCase()]: mode,
+          [address]: mode,
         },
         // Dual-write legacy field only for dexAbstraction; leave untouched for other modes
         ...(mode === 'dexAbstraction'
           ? {
               dexAbstractionEnabledUsers: {
                 ...prev?.dexAbstractionEnabledUsers,
-                [userAddress.toLowerCase()]: true,
+                [address]: true,
               },
             }
           : {}),
-      }),
-    );
+      };
+    });
   }
 
   @backgroundMethod()
@@ -803,17 +960,46 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<ISimpleDbPerpData> {
     return entry;
   }
 
+  // The account display cache is written on an interval while Perps is open,
+  // but every write re-serializes the whole perp entity. Skip writes whose
+  // data equals what is stored, refreshing the timestamp only occasionally.
+  private _isAccountDisplaySectionUnchanged({
+    entry,
+    section,
+    data,
+  }: {
+    entry: IPerpsAccountDisplayCacheEntry;
+    section: 'summary' | 'spotBalances';
+    data: unknown;
+  }): boolean {
+    const stored = entry[section];
+    if (
+      !stored ||
+      Date.now() - stored.updatedAt >
+        PERPS_ACCOUNT_DISPLAY_CACHE_UNCHANGED_REFRESH_MS
+    ) {
+      return false;
+    }
+    // Stored data has been through JSON (undefined fields dropped) while the
+    // in-memory cache and new data keep them, so compare serialized forms.
+    return (
+      stringUtils.stableStringify(stored.data) ===
+      stringUtils.stableStringify(data)
+    );
+  }
+
   private async _upsertPerpsAccountDisplayCache(
     accountAddress: string,
+    // Returning undefined keeps the stored data and skips the write.
     updater: (
       prev: IPerpsAccountDisplayCacheEntry,
-    ) => IPerpsAccountDisplayCacheEntry,
+    ) => IPerpsAccountDisplayCacheEntry | undefined,
   ) {
     const key = this._normalizePerpsAccountKey(accountAddress);
     if (!key) {
       return;
     }
-    await this.setPerpData((prev): ISimpleDbPerpData => {
+    await this.setPerpData((prev): ISimpleDbPerpData | undefined => {
       const map = { ...prev?.perpsAccountDisplayCacheByAddress };
       const existing: IPerpsAccountDisplayCacheEntry = map[key] ?? {
         accountAddress: key,
@@ -826,6 +1012,9 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<ISimpleDbPerpData> {
           ? existing
           : { accountAddress: key, updatedAt: 0 };
       const next = updater(safeExisting);
+      if (!next) {
+        return undefined;
+      }
       // Force the stored address to match the key so consumers can rely on it.
       next.accountAddress = key;
       next.updatedAt = Date.now();
@@ -858,10 +1047,20 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<ISimpleDbPerpData> {
     if (summaryAddr && summaryAddr !== key) {
       return;
     }
-    await this._upsertPerpsAccountDisplayCache(key, (prev) => ({
-      ...prev,
-      summary: { updatedAt: Date.now(), data },
-    }));
+    // Compared inside the builder so the entity lock orders the check after
+    // earlier writes to the same section.
+    await this._upsertPerpsAccountDisplayCache(key, (prev) =>
+      this._isAccountDisplaySectionUnchanged({
+        entry: prev,
+        section: 'summary',
+        data,
+      })
+        ? undefined
+        : {
+            ...prev,
+            summary: { updatedAt: Date.now(), data },
+          },
+    );
   }
 
   @backgroundMethod()
@@ -881,15 +1080,25 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<ISimpleDbPerpData> {
       return;
     }
     // Don't persist a half-loaded snapshot. spotTotalUsd undefined means the
-    // mids aren't ready yet and using it would re-introduce the unknown-as-
+    // marks aren't ready yet and using it would re-introduce the unknown-as-
     // empty flicker.
     if (data.spotTotalUsd === undefined) {
       return;
     }
-    await this._upsertPerpsAccountDisplayCache(key, (prev) => ({
-      ...prev,
-      spotBalances: { updatedAt: Date.now(), data },
-    }));
+    // Compared inside the builder so the entity lock orders the check after
+    // earlier writes to the same section.
+    await this._upsertPerpsAccountDisplayCache(key, (prev) =>
+      this._isAccountDisplaySectionUnchanged({
+        entry: prev,
+        section: 'spotBalances',
+        data,
+      })
+        ? undefined
+        : {
+            ...prev,
+            spotBalances: { updatedAt: Date.now(), data },
+          },
+    );
   }
 
   @backgroundMethod()
@@ -924,10 +1133,7 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<ISimpleDbPerpData> {
     }
     const config = await this.getPerpData();
     const entry = config.hyperliquidPortfolioSnapshotByAddress?.[key];
-    if (!entry || this._normalizePerpsAccountKey(entry.address) !== key) {
-      return undefined;
-    }
-    return entry;
+    return isCurrentPerpsPortfolioSnapshot(entry, key) ? entry : undefined;
   }
 
   @backgroundMethod()

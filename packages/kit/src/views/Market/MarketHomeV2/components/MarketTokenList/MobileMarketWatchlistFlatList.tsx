@@ -25,7 +25,10 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import { EEnterWay } from '@onekeyhq/shared/src/logger/scopes/dex';
+import {
+  EEnterWay,
+  EMarketEntryCategory,
+} from '@onekeyhq/shared/src/logger/scopes/dex';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IMarketWatchListItemV2 } from '@onekeyhq/shared/types/market';
 
@@ -49,6 +52,9 @@ import type { IMarketNativeListPresentation } from '../MarketNativeList/marketNa
 interface IMobileMarketWatchlistFlatListProps {
   selectedFilter?: IWatchlistFilterType;
   shouldSuppressItemPress?: () => boolean;
+  // Reports whether the list renders its empty state, so the owning layout
+  // can hide the watchlist sub-header in step with the list body.
+  onEmptyStateChange?: (showsEmptyState: boolean) => void;
 }
 
 const EMPTY_DATA: IMarketToken[] = [];
@@ -56,9 +62,13 @@ const EMPTY_DATA: IMarketToken[] = [];
 function MobileMarketWatchlistFlatListImpl({
   selectedFilter = DEFAULT_WATCHLIST_FILTER,
   shouldSuppressItemPress,
+  onEmptyStateChange,
 }: IMobileMarketWatchlistFlatListProps) {
   const intl = useIntl();
-  const toMarketDetailPage = useToDetailPage({ from: EEnterWay.MarketList });
+  const toMarketDetailPage = useToDetailPage({
+    from: EEnterWay.MarketList,
+    entryCategory: EMarketEntryCategory.Watchlist,
+  });
   const { navigateToPerps } = usePerpsNavigation();
 
   // Watchlist data
@@ -91,6 +101,12 @@ function MobileMarketWatchlistFlatListImpl({
     watchlist,
     pageSize: 999,
   });
+
+  const { showsEmptyState } = watchlistResult;
+  useEffect(() => {
+    onEmptyStateChange?.(showsEmptyState);
+  }, [onEmptyStateChange, showsEmptyState]);
+  useEffect(() => () => onEmptyStateChange?.(false), [onEmptyStateChange]);
 
   const filteredGroups = useWatchlistFilteredGroups(watchlistResult.data);
 

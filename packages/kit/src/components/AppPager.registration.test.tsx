@@ -43,9 +43,6 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
   default: { isNative: false },
 }));
-jest.mock('react-native-draggable-flatlist/src/context/globalRef', () => ({
-  globalRef: {},
-}));
 jest.mock('../../../components/src/primitives', () => ({
   YStack: mockBox,
   XStack: mockBox,
@@ -72,6 +69,7 @@ jest.mock('react-native-reanimated', () => ({
 const mockRegisterContent = jest.fn(() => jest.fn());
 const mockRestoreScrollPosition = jest.fn(() => true);
 let mockRouteActive = true;
+let mockScrollOwner: HTMLElement | null = null;
 jest.mock('react-native-pager-view', () => ({
   WebCollapsiblePagerView: ({
     children,
@@ -102,7 +100,7 @@ jest.mock('react-native-pager-view', () => ({
   useWebCollapsiblePagerPage: () => ({
     isFocused: true,
     isRouteActive: mockRouteActive,
-    owner: null,
+    owner: mockScrollOwner,
     content: null,
     contentHeight: undefined,
     width: 800,
@@ -261,6 +259,26 @@ describe('Pager and legacy Table content registration', () => {
     expect(entries.legacy.height).toBe(600);
     second?.();
     expect(entries.legacy).toBeUndefined();
+  });
+
+  it('keeps the active page offset while vertical scrolling is locked', () => {
+    const owner = document.createElement('div');
+    owner.scrollTop = 120;
+    mockScrollOwner = owner;
+    const pages = [{ key: 'one', name: 'One', children: 'Page' }];
+    const screen = render(<AppPager pages={pages} disableVerticalScroll />);
+    try {
+      owner.scrollTop = 200;
+      owner.dispatchEvent(new Event('scroll'));
+      expect(owner.scrollTop).toBe(120);
+
+      screen.rerender(<AppPager pages={pages} />);
+      owner.scrollTop = 220;
+      owner.dispatchEvent(new Event('scroll'));
+      expect(owner.scrollTop).toBe(220);
+    } finally {
+      mockScrollOwner = null;
+    }
   });
 
   it('bridges SDK page geometry and content registration to existing page consumers', () => {

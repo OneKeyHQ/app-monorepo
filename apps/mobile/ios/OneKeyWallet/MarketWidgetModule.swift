@@ -1,39 +1,182 @@
 import Foundation
 import React
+import UIKit
 import WidgetKit
 
 @objc(OneKeyMarketWidget)
 final class MarketWidgetModule: NSObject {
   private struct EditorSession {
+    let instance: MarketWidgetInstanceBinding?
     var draft: [MarketWidgetAsset] = []
     var search = MarketWidgetEditorSearch()
   }
 
   private let editorLock = NSLock()
   private var editorSessions: [String: EditorSession] = [:]
+  private let refreshLock = NSLock()
+  private var lastWidgetRefreshAt: TimeInterval = 0
+  private var backgroundObserver: NSObjectProtocol?
+  @MainActor private var backgroundRefreshTask = UIBackgroundTaskIdentifier.invalid
+  private static let backgroundRefreshCooldown: TimeInterval = 15
 
-  private func draft(for token: String) throws -> [MarketWidgetAsset] {
+  override init() {
+    super.init()
+    backgroundObserver = NotificationCenter.default.addObserver(
+      forName: UIApplication.didEnterBackgroundNotification,
+      object: nil,
+      queue: .main
+    ) { [weak self] _ in
+      Task { @MainActor [weak self] in
+        self?.handleDidEnterBackground()
+      }
+    }
+  }
+
+  deinit {
+    if let backgroundObserver {
+      NotificationCenter.default.removeObserver(backgroundObserver)
+    }
+  }
+
+  private func markWidgetRefreshIfAllowed(minInterval: TimeInterval) -> Bool {
+    refreshLock.withLock {
+      let now = ProcessInfo.processInfo.systemUptime
+      if minInterval > 0, lastWidgetRefreshAt > 0, now - lastWidgetRefreshAt < minInterval {
+        return false
+      }
+      lastWidgetRefreshAt = now
+      return true
+    }
+  }
+
+  private func reloadInstalledWidgets(store: MarketWidgetStore, reconcile: Bool) async {
+    do {
+      if reconcile, #available(iOS 17.0, *) {
+        do { try await store.reconcileInstalledInstances() }
+        catch { MarketWidgetDiagnostics.event("instance.reconciliation_failed", error: error) }
+      }
+      let widgets = try await installedMarketWidgets()
+      let lockScreenWidgets = widgets.filter { $0.kind.hasPrefix("OneKeyMarketLockScreen") }
+      let lockScreenAssets = MarketWidgetQuoteReloader.assetsForForegroundRefresh(
+        configurations: lockScreenWidgets, store: store)
+      let hasHomeAssets = widgets.contains {
+        !$0.kind.hasPrefix("OneKeyMarketLockScreen")
+          && !MarketWidgetQuoteReloader.selectedAssets(for: $0, store: store).isEmpty
+      }
+      guard (!lockScreenAssets.isEmpty || hasHomeAssets),
+            let configuration = store.configuration().configuration,
+            configuration.privacyMasked != true else { return }
+      if !lockScreenAssets.isEmpty {
+        // Lock Screen timelines reuse recent cached quotes; Home timelines fetch live quotes to detect offline state.
+        await MarketWidgetService.shared.refreshPrices(assets: lockScreenAssets, locale: configuration.locale)
+      }
+      for kind in Set(widgets.map(\.kind)).filter({ $0.hasPrefix("OneKeyMarket") }) {
+        WidgetCenter.shared.reloadTimelines(ofKind: kind)
+      }
+    } catch { MarketWidgetDiagnostics.event("quote.foreground_failed", error: error) }
+  }
+
+  @MainActor
+  private func endBackgroundRefreshTask() {
+    guard backgroundRefreshTask != .invalid else { return }
+    UIApplication.shared.endBackgroundTask(backgroundRefreshTask)
+    backgroundRefreshTask = .invalid
+  }
+
+  @MainActor
+  private func handleDidEnterBackground() {
+    MarketWidgetQuoteReloader.shared.flushForBackground()
+    let store = MarketWidgetStore()
+    guard store.configuration().configuration?.privacyMasked != true,
+          markWidgetRefreshIfAllowed(minInterval: Self.backgroundRefreshCooldown) else { return }
+    if backgroundRefreshTask == .invalid {
+      backgroundRefreshTask = UIApplication.shared.beginBackgroundTask(withName: "OneKeyMarketWidgetBackgroundRefresh") { [weak self] in
+        Task { @MainActor [weak self] in
+          self?.endBackgroundRefreshTask()
+        }
+      }
+    }
+    MarketWidgetDiagnostics.event("quote.background_flush_started")
+    Task { [weak self] in
+      guard let self else { return }
+      await self.reloadInstalledWidgets(store: store, reconcile: false)
+      await MainActor.run { self.endBackgroundRefreshTask() }
+    }
+  }
+
+  private func session(for token: String) throws -> EditorSession {
     try editorLock.withLock {
       guard let session = editorSessions[token] else { throw MarketWidgetError.invalidProfile }
-      return session.draft
+      return session
     }
   }
 
   private func editorState(for token: String) throws -> MarketWidgetEditorState {
-    var state = try MarketWidgetStore().editorState()
+    let session = try session(for: token)
+    var state = try MarketWidgetStore().editorState(instance: session.instance)
     if state.privacyMasked { return state }
     var seen = Set<String>()
-    state.searchAssets = (try draft(for: token) + (state.searchAssets ?? [])).filter { seen.insert($0.id).inserted }
+    state.searchAssets = (session.draft + (state.searchAssets ?? [])).filter { seen.insert($0.id).inserted }
     return state
+  }
+
+  private static let initialUnboundCountTimeout: TimeInterval = 0.4
+
+  private func attachUnboundCounts(_ state: MarketWidgetEditorState,
+                                   timeout: TimeInterval? = nil) async -> MarketWidgetEditorState {
+    guard !state.privacyMasked, #available(iOS 17.0, *) else { return state }
+    let store = MarketWidgetStore()
+    var updated = state
+    updated.unboundCounts = await store.unboundHomeWidgetCounts(timeout: timeout)
+    // Re-check privacy after suspending for WidgetCenter XPC.
+    guard store.configuration().configuration?.privacyMasked != true else { return .masked }
+    return updated
+  }
+
+  private func editorStateWithUnboundCounts(for token: String,
+                                            timeout: TimeInterval? = nil) async throws -> MarketWidgetEditorState {
+    let session = try session(for: token)
+    let state = try editorState(for: token)
+    guard session.instance == nil else { return state }
+    return await attachUnboundCounts(state, timeout: timeout)
   }
 
   @objc(beginWidgetEditing:rejecter:)
   func beginWidgetEditing(_ resolve: RCTPromiseResolveBlock, rejecter reject: RCTPromiseRejectBlock) {
+    beginEditing(instance: nil, resolve: resolve, reject: reject)
+  }
+
+  @objc(getInstalledWidgetInstances:rejecter:)
+  func getInstalledWidgetInstances(_ resolve: @escaping RCTPromiseResolveBlock,
+                                   rejecter reject: @escaping RCTPromiseRejectBlock) {
+    guard #available(iOS 17.0, *) else { resolve("[]"); return }
+    Task {
+      do {
+        let instances = try await MarketWidgetStore().installedInstancePreviews()
+        resolve(String(decoding: try JSONEncoder().encode(instances), as: UTF8.self))
+      } catch {
+        reject("MARKET_WIDGET_EDITOR_FAILED", "Unable to list installed market widgets.", error)
+      }
+    }
+  }
+
+  @objc(beginWidgetInstanceEditing:kind:resolver:rejecter:)
+  func beginWidgetInstanceEditing(_ id: String, kind: String, resolver resolve: RCTPromiseResolveBlock,
+                                  rejecter reject: RCTPromiseRejectBlock) {
+    guard let id = UUID(uuidString: id), let kind = MarketWidgetKind(rawValue: kind) else {
+      reject("MARKET_WIDGET_EDITOR_FAILED", "Invalid widget configuration.", MarketWidgetError.invalidProfile)
+      return
+    }
+    beginEditing(instance: MarketWidgetInstanceBinding(id: id, kind: kind), resolve: resolve, reject: reject)
+  }
+
+  private func beginEditing(instance: MarketWidgetInstanceBinding?, resolve: RCTPromiseResolveBlock,
+                            reject: RCTPromiseRejectBlock) {
     do {
       let token = try editorLock.withLock {
         guard editorSessions.count < 8 else { throw MarketWidgetError.profileLimitReached }
         let token = UUID().uuidString.lowercased()
-        editorSessions[token] = EditorSession()
+        editorSessions[token] = EditorSession(instance: instance)
         return token
       }
       MarketWidgetDiagnostics.event("editor.session_created")
@@ -52,7 +195,7 @@ final class MarketWidgetModule: NSObject {
     Task {
       do {
         let started = ProcessInfo.processInfo.systemUptime
-        let state = try editorState(for: token)
+        let state = try await editorStateWithUnboundCounts(for: token, timeout: Self.initialUnboundCountTimeout)
         let read = ProcessInfo.processInfo.systemUptime
         let json = String(decoding: try JSONEncoder().encode(state), as: UTF8.self)
         let finished = ProcessInfo.processInfo.systemUptime
@@ -74,7 +217,7 @@ final class MarketWidgetModule: NSObject {
       try editorLock.withLock {
         guard var session = editorSessions[token] else { throw MarketWidgetError.invalidProfile }
         session.draft = try MarketWidgetStore().editorDraft(json: json, previous: session.draft,
-          searchCandidates: session.search.selectable)
+          searchCandidates: session.search.selectable, instance: session.instance)
         editorSessions[token] = session
       }
       MarketWidgetDiagnostics.event("editor.draft_retained")
@@ -148,9 +291,10 @@ final class MarketWidgetModule: NSObject {
                                 rejecter reject: @escaping RCTPromiseRejectBlock) {
     Task {
       do {
-        _ = try draft(for: token)
+        _ = try session(for: token)
         await MarketWidgetService.shared.refreshEditorMetadata()
-        resolve(String(decoding: try JSONEncoder().encode(editorState(for: token)), as: UTF8.self))
+        let state = try await editorStateWithUnboundCounts(for: token)
+        resolve(String(decoding: try JSONEncoder().encode(state), as: UTF8.self))
       } catch { reject("MARKET_WIDGET_EDITOR_FAILED", "Unable to refresh editor.", error) }
     }
   }
@@ -159,13 +303,32 @@ final class MarketWidgetModule: NSObject {
   func saveWidgetSettings(_ token: String, settings json: String, resolver resolve: RCTPromiseResolveBlock,
                           rejecter reject: RCTPromiseRejectBlock) {
     do {
-      let saved = try MarketWidgetStore().saveSettings(json: json, draftAssets: draft(for: token))
-      WidgetCenter.shared.reloadTimelines(ofKind: saved.kind.timelineKind)
+      let session = try session(for: token)
+      let saved = try MarketWidgetStore().saveSettings(json: json, draftAssets: session.draft, instance: session.instance)
+      reloadWidgetAfterSavingSettings(kind: saved.kind, instanceID: session.instance?.id)
       MarketWidgetDiagnostics.event("editor.settings_saved", ["kind": saved.kind.rawValue, "reloadRequested": true])
       resolve(String(decoding: try JSONEncoder().encode(saved), as: UTF8.self))
     } catch {
       MarketWidgetDiagnostics.event("editor.save_failed", error: error)
       reject("MARKET_WIDGET_SETTINGS_FAILED", "Unable to save settings.", error)
+    }
+  }
+
+  private func reloadWidgetAfterSavingSettings(kind: MarketWidgetKind, instanceID: UUID? = nil) {
+    WidgetCenter.shared.reloadTimelines(ofKind: kind.timelineKind)
+    let store = MarketWidgetStore()
+    let selection = store.selection(kind: kind, instanceID: instanceID)
+    guard let locale = selection.configuration?.locale, !selection.assets.isEmpty else { return }
+    Task {
+      let cachedIcon = await withTaskGroup(of: Bool.self) { group in
+        for asset in selection.assets {
+          group.addTask { await MarketWidgetService.shared.cacheIcon(for: asset, detailLocale: locale) }
+        }
+        return await group.reduce(false) { $0 || $1 }
+      }
+      if cachedIcon, store.selection(kind: kind, instanceID: instanceID).assets.map(\.id) == selection.assets.map(\.id) {
+        WidgetCenter.shared.reloadTimelines(ofKind: kind.timelineKind)
+      }
     }
   }
 
@@ -199,15 +362,14 @@ final class MarketWidgetModule: NSObject {
   func syncQuote(_ json: String, resolver resolve: RCTPromiseResolveBlock,
                  rejecter reject: RCTPromiseRejectBlock) {
     do {
-      let changed = try MarketWidgetStore().syncQuote(json: json)
-      if changed {
-        for kind in ["OneKeyMarketSingle", "OneKeyMarketWatchlist", "OneKeyMarketLockScreenWatchlist",
-                     "OneKeyMarketLockScreenCompact", "OneKeyMarketLockScreenPrice", "OneKeyMarketLockScreenChart"] {
-          WidgetCenter.shared.reloadTimelines(ofKind: kind)
+      let assetID = try MarketWidgetStore().syncQuote(json: json)
+      if let assetID {
+        Task { @MainActor in
+          MarketWidgetQuoteReloader.shared.enqueue(assetID, inBackground: UIApplication.shared.applicationState != .active)
         }
       }
-      MarketWidgetDiagnostics.event("quote.app_synced", ["changed": changed, "reloadRequested": changed])
-      resolve(changed)
+      MarketWidgetDiagnostics.event("quote.app_synced", ["changed": assetID != nil])
+      resolve(assetID != nil)
     } catch {
       MarketWidgetDiagnostics.event("quote.app_sync_failed", error: error)
       reject("MARKET_WIDGET_QUOTE_FAILED", "Unable to sync widget quote.", error)
@@ -236,7 +398,13 @@ final class MarketWidgetModule: NSObject {
   func setConfiguration(_ json: String, resolver resolve: RCTPromiseResolveBlock,
                         rejecter reject: RCTPromiseRejectBlock) {
     do {
-      let changed = try MarketWidgetStore().saveConfiguration(json: json)
+      let store = MarketWidgetStore()
+      let changed = try store.saveConfiguration(json: json)
+      // Configuration sync also runs on foreground when its contents have not changed.
+      _ = markWidgetRefreshIfAllowed(minInterval: 0)
+      Task {
+        await self.reloadInstalledWidgets(store: store, reconcile: true)
+      }
       MarketWidgetDiagnostics.event("configuration.synced", ["changed": changed])
       if changed {
         WidgetCenter.shared.reloadTimelines(ofKind: "OneKeyMarketSingle")
@@ -261,8 +429,8 @@ final class MarketWidgetModule: NSObject {
     Task {
       do {
         let started = ProcessInfo.processInfo.systemUptime
-        let store = MarketWidgetStore()
-        let state = try store.editorState()
+        let state = await attachUnboundCounts(try MarketWidgetStore().editorState(),
+          timeout: Self.initialUnboundCountTimeout)
         let read = ProcessInfo.processInfo.systemUptime
         let json = String(decoding: try JSONEncoder().encode(state), as: UTF8.self)
         let finished = ProcessInfo.processInfo.systemUptime
@@ -306,7 +474,7 @@ final class MarketWidgetModule: NSObject {
     Task {
       do {
         await MarketWidgetService.shared.refreshEditorMetadata()
-        let state = try MarketWidgetStore().editorState()
+        let state = await attachUnboundCounts(try MarketWidgetStore().editorState())
         MarketWidgetDiagnostics.event("editor.metadata_succeeded")
         resolve(String(decoding: try JSONEncoder().encode(state), as: UTF8.self))
       } catch {
@@ -344,7 +512,7 @@ final class MarketWidgetModule: NSObject {
       let settings = try MarketWidgetStore().saveSettings(json: json)
       MarketWidgetDiagnostics.event("settings.persisted", ["kind": settings.kind.rawValue, "source": settings.source.rawValue,
         "slotCount": settings.assets?.count ?? (settings.asset == nil ? 0 : 1)])
-      WidgetCenter.shared.reloadTimelines(ofKind: settings.kind.timelineKind)
+      reloadWidgetAfterSavingSettings(kind: settings.kind)
       MarketWidgetDiagnostics.event("timeline.reload_requested", ["kind": settings.kind.rawValue])
       resolve(String(decoding: try JSONEncoder().encode(settings), as: UTF8.self))
     } catch {

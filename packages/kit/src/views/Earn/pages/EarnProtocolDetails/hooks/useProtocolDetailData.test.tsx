@@ -1,9 +1,19 @@
 /**
  * @jest-environment jsdom
  */
-import { act, renderHook, waitFor } from '@testing-library/react-native';
+import {
+  act,
+  render,
+  renderHook,
+  waitFor,
+} from '@testing-library/react-native';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import {
+  EarnRewardTokensContext,
+  readRewardTokens,
+  useEarnRewardTokens,
+} from '@onekeyhq/kit/src/views/Staking/components/UniversalStake/useEarnRewardTokens';
 import { swrCacheUtils } from '@onekeyhq/shared/src/utils/swrCacheUtils';
 import type { IStakeEarnDetail } from '@onekeyhq/shared/types/staking';
 
@@ -31,7 +41,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
 jest.mock('@onekeyhq/kit/src/views/Staking/hooks/useEarnAccount', () => ({
   useEarnAccount: () => ({
     earnAccount: mockAccount.address
-      ? { accountAddress: mockAccount.address }
+      ? { accountAddress: mockAccount.address, accountId: 'eth-account' }
       : undefined,
     refreshAccount: mockRefreshAccount,
     isLoading: mockAccount.loading,
@@ -103,6 +113,135 @@ beforeEach(() => {
   getWithTimestamp.mockClear();
 });
 
+it('provides cached detail rewards on the form’s first render', async () => {
+  const params = {
+    ...detailParams,
+    symbol: 'FIRST-FRAME',
+    includeAccountContext: false,
+  };
+  const target = {
+    networkId: params.networkId,
+    providerName: params.provider,
+    symbol: params.symbol,
+    vault: params.vault,
+  };
+  const token = {
+    price: '1',
+    info: {
+      uniqueKey: 'reward-token',
+      address: '0xReward',
+      decimals: 6,
+      isNative: false,
+      logoURI: '',
+      name: 'Reward token',
+      symbol: 'USDC',
+      totalSupply: '0',
+      riskLevel: 0,
+      coingeckoId: '',
+      networkId: params.networkId,
+    },
+  };
+  const detail: IStakeEarnDetail = {
+    apyDetail: {
+      type: 'default',
+      token,
+      fiatValue: '',
+      formattedValue: '3%',
+      title: { text: 'APY' },
+      badge: {
+        badgeType: 'success',
+        badgeSize: 'sm',
+        text: { text: '3%' },
+      },
+      button: {
+        type: 'popup',
+        data: {
+          items: [
+            { kind: 'base', title: { text: 'Base rate' }, value: '3%', token },
+          ],
+        },
+      },
+    },
+  };
+  mockIsFocused = false;
+  getWithTimestamp.mockReturnValueOnce({ data: detail, updatedAt: Date.now() });
+
+  const onRender = jest.fn();
+  function RewardTokensProbe() {
+    const tokens = useEarnRewardTokens(target);
+    onRender(tokens, readRewardTokens(target));
+    return null;
+  }
+
+  function DetailWithForm() {
+    const { rewardTokensSnapshot } = useProtocolDetailData(params);
+    return (
+      <EarnRewardTokensContext.Provider value={rewardTokensSnapshot}>
+        <RewardTokensProbe />
+      </EarnRewardTokensContext.Provider>
+    );
+  }
+
+  render(<DetailWithForm />);
+  await act(async () => {});
+  expect(onRender).toHaveBeenNthCalledWith(1, ['USDC'], undefined);
+  expect(readRewardTokens(target)).toEqual(['USDC']);
+});
+
+it('validates a Pendle holding with its chain account before loading public details', async () => {
+  mockAccount.loading = true;
+  const { result, rerender } = renderHook(() =>
+    useProtocolDetailData({
+      ...detailParams,
+      provider: 'pendle',
+      includeAccountContext: false,
+      validatePositionAccount: true,
+    }),
+  );
+  await act(async () => {});
+  expect(getDetails).not.toHaveBeenCalled();
+
+  mockAccount.loading = false;
+  mockAccount.address = '0xA';
+  rerender(undefined);
+  await waitFor(() => expect(result.current.detailInfo).toEqual({}));
+  expect(getDetails).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      accountId: 'eth-account',
+      expectedAccountAddress: '0xA',
+      accountForValidationOnly: true,
+    }),
+  );
+  getDetails.mockRejectedValueOnce(new Error('Earn protocol is unavailable'));
+  await act(async () => result.current.refreshData());
+  expect(result.current.detailInfo).toBeUndefined();
+  expect(result.current.isError).toBe(true);
+});
+
+it('loads personalized Pendle details with the resolved chain account on phones', async () => {
+  mockAccount.address = '0xA';
+  renderHook(() =>
+    useProtocolDetailData({
+      ...detailParams,
+      provider: 'pendle',
+      includeAccountContext: true,
+      validatePositionAccount: true,
+    }),
+  );
+
+  await waitFor(() =>
+    expect(getDetails).toHaveBeenCalledWith({
+      networkId: detailParams.networkId,
+      symbol: detailParams.symbol,
+      provider: 'pendle',
+      vault: detailParams.vault,
+      accountId: 'eth-account',
+      indexedAccountId: detailParams.indexedAccountId,
+      expectedAccountAddress: '0xA',
+    }),
+  );
+});
+
 it('reruns in a new cache scope after locale or currency changes', async () => {
   const { rerender } = renderHook(() =>
     useProtocolDetailData({
@@ -125,6 +264,32 @@ it('reruns in a new cache scope after locale or currency changes', async () => {
   expect(getWithTimestamp).toHaveBeenLastCalledWith(
     expect.stringContaining(':zh-cn:cny'),
   );
+});
+
+it('ignores a late holding detail after switching to an account without the position', async () => {
+  const pending = Promise.withResolvers<IStakeEarnDetail>();
+  getDetails
+    .mockReturnValueOnce(pending.promise)
+    .mockRejectedValueOnce(new Error('Earn protocol is unavailable'));
+  mockAccount.address = '0xA';
+  const { result, rerender } = renderHook(() =>
+    useProtocolDetailData({
+      ...detailParams,
+      provider: 'pendle',
+      includeAccountContext: false,
+      validatePositionAccount: true,
+    }),
+  );
+  await waitFor(() => expect(getDetails).toHaveBeenCalledTimes(1));
+  mockAccount.address = '0xB';
+  rerender(undefined);
+  await waitFor(() => expect(result.current.isError).toBe(true));
+  expect(getDetails).toHaveBeenLastCalledWith(
+    expect.objectContaining({ expectedAccountAddress: '0xB' }),
+  );
+  await act(async () => pending.resolve(progress('1')));
+  expect(result.current.detailInfo).toBeUndefined();
+  expect(result.current.isError).toBe(true);
 });
 
 it('replaces the detail when the same indexed account resolves a different address', async () => {
@@ -214,6 +379,44 @@ it('exposes a retryable error when the current account detail is canceled', asyn
       expect.objectContaining({ expectedAccountAddress: '0xB' }),
     ),
   );
+});
+
+it('shows a settled request failure and returns to loading while retrying', async () => {
+  const retry = Promise.withResolvers<IStakeEarnDetail>();
+  getDetails
+    .mockRejectedValueOnce({ code: 'ERR_CANCELED' })
+    .mockRejectedValueOnce(new Error('detail unavailable'))
+    .mockReturnValueOnce(retry.promise);
+  const { result } = renderHook(() =>
+    useProtocolDetailData({
+      ...detailParams,
+      indexedAccountId: undefined,
+      includeAccountContext: false,
+    }),
+  );
+  await waitFor(() => expect(result.current.isError).toBe(true));
+  await act(async () => {
+    await expect(result.current.retryDetail()).rejects.toThrow(
+      'detail unavailable',
+    );
+  });
+  expect(result.current.isError).toBe(true);
+  expect(result.current.isLoading).toBe(false);
+
+  let pendingRetry: Promise<void> | undefined;
+  await act(async () => {
+    pendingRetry = result.current.retryDetail();
+    await Promise.resolve();
+  });
+  await waitFor(() => expect(getDetails).toHaveBeenCalledTimes(3));
+  expect(result.current.isLoading).toBe(true);
+  expect(result.current.isError).toBe(false);
+  await act(async () => {
+    retry.resolve(progress('2'));
+    await pendingRetry;
+  });
+  expect(result.current.detailInfo).toEqual(progress('2'));
+  expect(result.current.isError).toBe(false);
 });
 
 it('retries with the new address after account resolution changes', async () => {

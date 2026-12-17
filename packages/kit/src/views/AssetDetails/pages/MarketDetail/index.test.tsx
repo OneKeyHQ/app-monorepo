@@ -34,6 +34,7 @@ const mockSdkProps = jest.fn<void, [WebCollapsiblePagerViewProps]>();
 const mockTabBarProps = jest.fn<void, [{ indexDecimal?: unknown }]>();
 const mockChartMount = jest.fn<void, []>();
 const mockChartUnmount = jest.fn<void, []>();
+const mockChartProps = jest.fn<void, [{ coinGeckoId: string }]>();
 
 const mockActivePage = { isFocused: true };
 const mockInactivePage = { isFocused: false };
@@ -291,10 +292,11 @@ jest.mock('../../../Market/components/MarketDetailPools', () => ({
 jest.mock('../../../Market/components/MarketDetailLinks', () => ({
   MarketDetailLinks: () => <input aria-label="links filter" defaultValue="" />,
 }));
-jest.mock('./MarketDetailChart', () => {
+jest.mock('../../../Market/components/TokenPriceChart', () => {
   const React = jest.requireActual<typeof import('react')>('react');
   return {
-    MarketDetailChart: () => {
+    TokenPriceChart: (props: { coinGeckoId: string }) => {
+      mockChartProps(props);
       React.useEffect(() => {
         mockChartMount();
         return mockChartUnmount;
@@ -303,6 +305,10 @@ jest.mock('./MarketDetailChart', () => {
     },
   };
 });
+// The modal must not load the public TradingView widget page again.
+jest.mock('@onekeyhq/kit/src/components/TradingView/TradingViewV1', () => ({
+  TradingViewV1: () => <div data-testid="tradingview-widget" />,
+}));
 
 const ticker: IMarketDetailTicker = {
   localId: 'ticker',
@@ -455,6 +461,33 @@ it('keeps the header, all page owners and interactive chart while polling or loc
   );
   expect(mockChartMount).toHaveBeenCalledTimes(1);
   expect(mockChartUnmount).not.toHaveBeenCalled();
+});
+
+it('draws the app chart on desktop for a token with an exchange pair', async () => {
+  mockWeb = false;
+  mockFetch.mockResolvedValue({
+    ...token,
+    fallbackToChart: false,
+    tvPlatform: { identifier: 'kucoin', baseToken: 'XMR', targetToken: 'USDT' },
+    tickers: [
+      {
+        ...ticker,
+        base: 'XMR',
+        market: { ...ticker.market, name: 'KuCoin', identifier: 'kucoin' },
+      },
+    ],
+  });
+  render(<MarketDetailContent coinGeckoId="monero" />, {
+    wrapper: Environment,
+  });
+  await flush();
+  expect(screen.queryByTestId('tradingview-widget')).toBeNull();
+  expect(
+    screen.getByRole('textbox', { name: 'interactive chart' }),
+  ).toBeTruthy();
+  expect(mockChartProps).toHaveBeenLastCalledWith(
+    expect.objectContaining({ coinGeckoId: 'monero' }),
+  );
 });
 
 it('preserves the Links owner and correct selected index when Pools is removed and added', async () => {

@@ -6,13 +6,16 @@ import {
   useRoute,
 } from '@react-navigation/native';
 
-import { switchTab, useSplitSubView } from '@onekeyhq/components';
+import { switchTab } from '@onekeyhq/components';
+import { useInPageBackHandler } from '@onekeyhq/kit/src/components/InPageTwoColumn/useInPageBackHandler';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import useListenTabFocusState from '@onekeyhq/kit/src/hooks/useListenTabFocusState';
 import { EEnterWay } from '@onekeyhq/shared/src/logger/scopes/dex';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ETabMarketRoutes, ETabRoutes } from '@onekeyhq/shared/src/routes';
 
+import { marketChartFullscreenStore } from '../../MarketTabLayout/marketTabLayoutState';
+import { useMarketTwoColumn } from '../../MarketTabLayout/MarketTwoColumnContext';
 import {
   isInitialSectionConsumed,
   isSwapStockTripEnded,
@@ -106,16 +109,15 @@ export function useMarketDetailBackNavigation() {
   const reactNavigation = useReactNavigation();
   const route = useRoute();
   const params = route.params as { from?: EEnterWay } | undefined;
-  const isTabletDetailView = useSplitSubView();
+  const { closePage } = useMarketTwoColumn();
 
-  const handleBackPress = useCallback(() => {
+  const goBack = useCallback(() => {
     const state = reactNavigation.getState();
     const from =
       params?.from === EEnterWay.SwapStock && isSwapStockTripEnded(route.key)
         ? undefined
         : params?.from;
     const action = resolveMarketDetailBackAction({
-      isTabletDetailView,
       isNative: Boolean(platformEnv.isNative),
       from,
       routes: state?.routes,
@@ -152,15 +154,26 @@ export function useMarketDetailBackNavigation() {
     reactNavigation.dispatch(
       CommonActions.reset({
         index: 0,
-        routes: [
-          {
-            name: action.name,
-            ...(action.params ? { params: action.params } : {}),
-          },
-        ],
+        routes: [{ name: ETabMarketRoutes.TabMarket }],
       }),
     );
-  }, [params, route.key, reactNavigation, navigation, isTabletDetailView]);
+  }, [params, route.key, reactNavigation, navigation]);
+
+  const handleBackPress = useCallback(() => {
+    // Returning to Swap leaves the tab at once, so nothing slides here.
+    const isReturningToSwap =
+      params?.from === EEnterWay.SwapStock && !isSwapStockTripEnded(route.key);
+    if (closePage && !isReturningToSwap) {
+      closePage(goBack);
+      return;
+    }
+    goBack();
+  }, [closePage, goBack, params, route.key]);
+  // The chart's full screen takes the key itself: it stops the detail's removal.
+  const isChartFullscreen = marketChartFullscreenStore.useIsFullscreen();
+  useInPageBackHandler(
+    closePage && !isChartFullscreen ? handleBackPress : undefined,
+  );
 
   return { handleBackPress };
 }

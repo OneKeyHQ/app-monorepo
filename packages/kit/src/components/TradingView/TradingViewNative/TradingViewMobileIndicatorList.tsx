@@ -33,7 +33,12 @@ export function TradingViewMobileIndicatorList({
             })}
           </SizableText>
           {indicators
-            .filter((indicator) => indicator.scope === scope)
+            // One row per indicator. Instances added to a sub-indicator are
+            // listed and edited where they are added, in the desktop dialog.
+            .filter(
+              (indicator) =>
+                indicator.scope === scope && indicator.instanceOf === undefined,
+            )
             .map((indicator) => (
               <XStack
                 key={indicator.id}
@@ -55,9 +60,9 @@ export function TradingViewMobileIndicatorList({
                   <SizableText size="$bodyLgMedium">
                     {indicator.label}
                   </SizableText>
-                  {indicator.description ? (
+                  {indicator.name ? (
                     <SizableText size="$bodyMd" color="$textSubdued">
-                      {indicator.description}
+                      {indicator.name}
                     </SizableText>
                   ) : null}
                 </YStack>

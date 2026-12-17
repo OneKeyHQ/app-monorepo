@@ -14,14 +14,16 @@ import {
   NavigationRouteContext,
 } from '@react-navigation/core';
 import BigNumber from 'bignumber.js';
-import { isNil, isUndefined } from 'lodash';
+import { findLastIndex, isNil, isUndefined } from 'lodash';
 import { useIntl } from 'react-intl';
 
 import {
+  Button,
   Checkbox,
   Page,
   Stack,
   Toast,
+  YStack,
   rootNavigationRef,
   usePageUnMounted,
   useSafeAreaInsets,
@@ -42,11 +44,12 @@ import {
   useDecodedTxsAtom,
   useDecodedTxsInitAtom,
   useEffectiveFeePayerAtom,
+  useFeeCustomSaveAtom,
   useGasAccountUiStateAtom,
   useIsGasAccountSubmitResultUnknown,
-  useMegafuelEligibleAtom,
   useNativeTokenInfoAtom,
   useNativeTokenTransferAmountToUpdateAtom,
+  usePayWithTokenInfoAtom,
   usePreCheckTxStatusAtom,
   useSendFeeStatusAtom,
   useSendSelectedFeeInfoAtom,
@@ -57,13 +60,24 @@ import {
   useTxFeeInfoInitAtom,
   useUnsignedTxsAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
+import type { ITxFeeCustomSave } from '@onekeyhq/kit/src/states/jotai/contexts/signatureConfirm';
 import { useGasAccountAnalyticsContext } from '@onekeyhq/kit/src/views/SignatureConfirm/hooks/useGasAccountAnalyticsContext';
-import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import {
+  useDevSettingsPersistAtom,
+  useSettingsPersistAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { getDevSettingsSkipInsufficientBalanceCheck } from '@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings';
 import type { ITransferPayload } from '@onekeyhq/kit-bg/src/vaults/types';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { BeforeSendAbortError } from '@onekeyhq/shared/src/errors/BeforeSendAbortError';
+import { SafePreActionsGuardError } from '@onekeyhq/shared/src/errors/SafePreActionsGuardError';
 import { isSwapReviewQuoteExpiredWithoutSubmission } from '@onekeyhq/shared/src/errors/swapReviewQuoteExpired';
 import type { IOneKeyError } from '@onekeyhq/shared/src/errors/types/errorTypes';
+import { isOneKeyHardwareError } from '@onekeyhq/shared/src/errors/utils/deviceErrorUtils';
+import {
+  isExternalWalletRejection,
+  isLocalSignCancellation,
+} from '@onekeyhq/shared/src/errors/utils/errorUtils';
 import {
   EGasAccountRequestStage,
   getGasAccountErrorCode,
@@ -79,8 +93,15 @@ import type {
   IGasAccountActionParams,
   IGasAccountAnalyticsContext,
 } from '@onekeyhq/shared/src/logger/scopes/transaction/types';
-import { EScanQrCodeModalPages } from '@onekeyhq/shared/src/routes';
-import type { IModalSendParamList } from '@onekeyhq/shared/src/routes';
+import {
+  ERootRoutes,
+  EScanQrCodeModalPages,
+} from '@onekeyhq/shared/src/routes';
+import type {
+  IModalSendParamList,
+  IPreSendActionContext,
+} from '@onekeyhq/shared/src/routes';
+import type { IPreActionsLifecycleEvent } from '@onekeyhq/shared/src/routes/signatureConfirm';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { checkIsEmptyData } from '@onekeyhq/shared/src/utils/evmUtils';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
@@ -108,21 +129,112 @@ import {
 import { usePreCheckFeeInfo } from '../../hooks/usePreCheckFeeInfo';
 import { SignatureConfirmTestIDs } from '../../testIDs';
 import { isGasSponsoredAnalyticsContext } from '../../utils/gasAccountAnalytics';
+import {
+  ConfirmFooterBox,
+  useConfirmFooterOverProps,
+} from '../ConfirmSheet/ConfirmFooterRoom';
+import {
+  CONFIRM_WIDE_BUTTON,
+  useConfirmModalFooterProps,
+  useIsConfirmWide,
+} from '../ConfirmSheet/ConfirmModalSize';
+import {
+  ConfirmSheetFooterCurtain,
+  useConfirmSheetFooterProps,
+} from '../ConfirmSheet/ConfirmSheetHeight';
 import { showCustomHexDataAlert } from '../CustomHexDataAlert';
+import { getSignGuardCardTop } from '../SignatureConfirmPage/signGuardCard';
+import { SignGuardHeard } from '../SignatureConfirmPage/SignGuardCardParts';
+import {
+  SignGuardFooter,
+  useSignGuardFooter,
+} from '../SignatureConfirmPage/SignGuardFooter';
+import { useSignGuardPushFooter } from '../SignatureConfirmPage/SignGuardPush';
 import TxFeeInfo from '../TxFee';
 
+import { useConfirmGlyph } from './useConfirmGlyph';
+
 import type { ISecurityCheckConfirmation } from '../SecurityCheckCard';
+import type { ISignGuardVerdict } from '../SignatureConfirmPage/signGuardVerdict';
 
 function muteHandledErrorToast(error: unknown) {
   const e = error as IOneKeyError | undefined;
-  if (e) {
+  if (!e || typeof e !== 'object') return;
+  try {
     e.autoToast = false;
+  } catch {
+    // A frozen error keeps its toast: the failure handling after this call
+    // still has to run
   }
+}
+
+// Whether a send that failed left nothing behind, so that the flow it belongs
+// to can simply be tried again. The background keeps a record of every payload
+// that left this device until the chain settles it, and of the txs a page has
+// sent: with no record of any tx of the request, none went out. An external
+// wallet sends as it signs and a chain scanned on the device stores no
+// payload, so neither has a record of the tx that failed. There, only a
+// signature that was never given shows it.
+async function isNothingSentByFailedSend({
+  unsignedTxs,
+  sentTxsTrackingId,
+  isSignatureWithheld,
+  keepsBroadcastRecords,
+}: {
+  unsignedTxs: IUnsignedTxPro[];
+  sentTxsTrackingId: string;
+  isSignatureWithheld: boolean;
+  keepsBroadcastRecords: boolean;
+}) {
+  if (isSignatureWithheld && unsignedTxs.length === 1) return true;
+  if (!isSignatureWithheld && !keepsBroadcastRecords) return false;
+  const uuids = unsignedTxs.flatMap(({ uuid }) => (uuid ? [uuid] : []));
+  if (uuids.length !== unsignedTxs.length) return false;
+  try {
+    const sent =
+      await backgroundApiProxy.serviceSend.getBatchBroadcastedTxUuids({
+        sentTxsTrackingId,
+        uuids,
+      });
+    return !sent.some(({ uuid }) => uuids.includes(uuid));
+  } catch {
+    return false;
+  }
+}
+
+// The wallet's own send floats in the confirm sheet over its form (T1.3). Once it is sent, the sheet and the form under
+// it leave in one change, so iOS dismisses them together. False when they aren't both there.
+function closeConfirmSheetWithSendForm() {
+  const state = rootNavigationRef.current?.getRootState();
+  if (!state) {
+    return false;
+  }
+  const sheetIndex = findLastIndex(
+    state.routes,
+    (route) => route.name === ERootRoutes.ConfirmSheet,
+  );
+  if (
+    sheetIndex < 1 ||
+    state.routes[sheetIndex - 1].name !== ERootRoutes.Modal
+  ) {
+    return false;
+  }
+  const routes = state.routes.filter(
+    (_route, index) => index !== sheetIndex && index !== sheetIndex - 1,
+  );
+  rootNavigationRef.current?.reset({
+    ...state,
+    routes,
+    index: routes.length - 1,
+  });
+  return true;
 }
 
 type IProps = {
   accountId: string;
   networkId: string;
+  // A site's request from a wallet that isn't backed up waits for the backup (S5.2).
+  isWalletNotBackedUp?: boolean;
   onSuccess?: (data: ISendTxOnSuccessData[]) => void;
   onLateBroadcastAccepted?: (
     fact: IBroadcastAcceptedFact,
@@ -132,8 +244,16 @@ type IProps = {
   onCancel?: () => void;
   onBeforeSend?: (params?: {
     preSendTx?: { txid: string; orderId?: string };
+    // The native amount a Max send carries once its fee is taken out here.
+    nativeMaxSendAmount?: string;
+    // The transactions as they are about to be signed.
+    unsignedTxs?: readonly IUnsignedTxPro[];
   }) => void | Promise<void>;
-  onBeforePreActions?: () => void | Promise<void>;
+  preserveBatchTxIds?: boolean;
+  onBeforePreActions?: (
+    context?: IPreSendActionContext,
+  ) => void | Promise<void>;
+  onPreActionsLifecycle?: (event: IPreActionsLifecycleEvent) => void;
   reviewQuoteValidUntil?: number;
   broadcastDeadline?: number;
   beforeBroadcastAction?: IPrimeInfiniBeforeBroadcastAction;
@@ -148,6 +268,7 @@ type IProps = {
   // Review-only: hide the confirm action entirely (batch psbt drill-down
   // for an already-signed item — re-signing must not be offered).
   readOnly?: boolean;
+  decodeFailed?: boolean;
   // Label the cancel button "Back" when the page was pushed onto a stack
   // that cancel simply returns to.
   cancelAsBack?: boolean;
@@ -156,7 +277,27 @@ type IProps = {
   gasAccountScenario?: IGasAccountScenario;
   securityCheckConfirmation: ISecurityCheckConfirmation;
   securityCheckAcknowledgementKey: string;
+  // The new confirm page: one button carries SignGuard's check, and grows into a card when something was found.
+  isNewLayout?: boolean;
+  // A page open in place of the request: the network fee's choices have no button until a pick brings the request back
+  // (T3.2), their custom fields have Save (T3.3), the raw data has none (S7.2), and neither has a finding's own page.
+  inPlacePage?:
+    | 'feeChoices'
+    | 'feeCustom'
+    | 'approvalChoices'
+    | 'approvalCustom'
+    | 'data'
+    | 'finding';
+  // The approval amount's Custom: its Save, while its field is open (T4.2).
+  approvalCustomSave?: ITxFeeCustomSave;
+  // What SignGuard said about the request, once its check has ended, and the request it is about.
+  signGuardVerdict?: ISignGuardVerdict;
+  signGuardRequestKey?: string;
+  // iPhone: the wallet's own send floats over its form, and both close once it is sent (T1.3).
+  isOverSendForm?: boolean;
 };
+
+const FOOTER_SLOT_GROW = { flexGrow: 1, flexBasis: 0 } as const;
 
 type IGasAccountActionDetails = Omit<
   IGasAccountActionParams,
@@ -164,6 +305,14 @@ type IGasAccountActionDetails = Omit<
 >;
 
 function TxConfirmActions(props: IProps) {
+  const confirmSheetFooterProps = useConfirmSheetFooterProps();
+  // In the desktop modal the footer's button sits at its right.
+  const confirmModalFooterProps = useConfirmModalFooterProps(
+    Boolean(props.isNewLayout),
+  );
+  // In the desktop modal, a footer button keeps its own width at the right instead of running across.
+  const isWide = useIsConfirmWide();
+  const footerSlotProps = isWide ? undefined : FOOTER_SLOT_GROW;
   const {
     accountId,
     networkId,
@@ -173,7 +322,9 @@ function TxConfirmActions(props: IProps) {
     onSafePreSendFail,
     onCancel,
     onBeforeSend,
+    preserveBatchTxIds,
     onBeforePreActions,
+    onPreActionsLifecycle,
     reviewQuoteValidUntil,
     broadcastDeadline,
     beforeBroadcastAction,
@@ -186,12 +337,19 @@ function TxConfirmActions(props: IProps) {
     feeInfoEditable,
     popStack = true,
     readOnly,
+    decodeFailed,
     cancelAsBack,
     isQueueMode,
     unsignedTxQueue,
     gasAccountScenario,
     securityCheckConfirmation,
     securityCheckAcknowledgementKey,
+    isNewLayout,
+    inPlacePage,
+    approvalCustomSave,
+    signGuardVerdict,
+    signGuardRequestKey,
+    isOverSendForm,
   } = props;
   const intl = useIntl();
   const route = useContext(NavigationRouteContext);
@@ -222,9 +380,9 @@ function TxConfirmActions(props: IProps) {
   const [sendSelectedFeeInfo] = useSendSelectedFeeInfoAtom();
   const [sendFeeStatus] = useSendFeeStatusAtom();
   const [sendTxStatus] = useSendTxStatusAtom();
+  const [feeCustomSave] = useFeeCustomSaveAtom();
   const [effectiveFeePayer] = useEffectiveFeePayerAtom();
   const [gasAccountUiState] = useGasAccountUiStateAtom();
-  const [megafuelEligible] = useMegafuelEligibleAtom();
   const [unsignedTxs] = useUnsignedTxsAtom();
   const gasAccountSubmitResultUnknown = useIsGasAccountSubmitResultUnknown(
     unsignedTxs[0]?.uuid,
@@ -232,6 +390,7 @@ function TxConfirmActions(props: IProps) {
   const { isAccepted: continueOperate, setAccepted: setSecurityCheckAccepted } =
     useScopedAcknowledgement(securityCheckAcknowledgementKey);
   const [nativeTokenInfo] = useNativeTokenInfoAtom();
+  const [payWithTokenInfo] = usePayWithTokenInfoAtom();
   const [nativeTokenTransferAmountToUpdate] =
     useNativeTokenTransferAmountToUpdateAtom();
   const [preCheckTxStatus] = usePreCheckTxStatusAtom();
@@ -248,6 +407,7 @@ function TxConfirmActions(props: IProps) {
     updateSendTxStatus,
     updateTxFeeInfoInit,
     updateUnsignedTxs,
+    updateDecodedTxsInit,
   } = useSignatureConfirmActions().current;
   const [sentTxsTrackingId] = useState(() => generateUUID());
   // Identifies the current submit attempt so the background retry loop can be
@@ -259,9 +419,28 @@ function TxConfirmActions(props: IProps) {
   );
   const { bottom } = useSafeAreaInsets();
   const [tronResourceRentalInfo] = useTronResourceRentalInfoAtom();
+  const [devSettings] = useDevSettingsPersistAtom();
+  // Developer setting for QA: a tx that is only signed needs no funds. A
+  // TRON resource rental is paid before the signing whatever that setting
+  // says, and an external account's connector sends the tx while signing
+  // it, so the balance check stays for both. It stays for a request from a
+  // site as well: the site is handed what was signed and can send it.
+  const skipInsufficientBalanceCheck =
+    getDevSettingsSkipInsufficientBalanceCheck(devSettings) &&
+    !sourceInfo &&
+    !accountUtils.isExternalAccount({ accountId }) &&
+    !(
+      tronResourceRentalInfo?.isResourceRentalNeeded &&
+      tronResourceRentalInfo?.isResourceRentalEnabled
+    );
   const [txFeeInfoInit] = useTxFeeInfoInitAtom();
   const [decodedTxsInit] = useDecodedTxsInitAtom();
   const [customRpcStatus] = useCustomRpcStatusAtom();
+  const isWatchOnly = accountUtils.isWatchingAccount({ accountId });
+  const confirmGlyph = useConfirmGlyph({
+    accountId,
+    isEnabled: Boolean(props.isNewLayout),
+  });
   const [settings] = useSettingsPersistAtom();
   const [gasAccountNow, setGasAccountNow] = useState(Date.now());
   const [gasAccountRetryState, setGasAccountRetryState] = useState<{
@@ -273,13 +452,10 @@ function TxConfirmActions(props: IProps) {
 
   const toAddress = transferPayload?.originalRecipient;
   const unsignedTx = unsignedTxs[0];
-  const isMegafuelSponsored =
-    effectiveFeePayer === 'megafuel' || megafuelEligible.sponsorable;
-  const isGasAccountSponsored =
+  const isFeeSponsored =
     effectiveFeePayer === 'gasAccount' &&
     gasAccountUiState.selectedPayer === 'gasAccount' &&
     !!gasAccountUiState.gasAccountQuote?.quoteId;
-  const isFeeSponsored = isMegafuelSponsored || isGasAccountSponsored;
   const gasAccountAnalyticsContext = useGasAccountAnalyticsContext({
     networkId,
     gasAccountScenario,
@@ -362,6 +538,9 @@ function TxConfirmActions(props: IProps) {
     [networkId],
   ).result;
 
+  // A chain scanned on the device keeps no payload of a send at rest.
+  const storesSentPayloads = vaultSettings ? !vaultSettings.localWallet : false;
+
   const { checkFeeInfoIsOverflow, showFeeInfoOverflowConfirm } =
     usePreCheckFeeInfo();
 
@@ -401,7 +580,10 @@ function TxConfirmActions(props: IProps) {
           errMessage: '',
           discountPercent: 0,
         });
-        Toast.warning({ title: message });
+        // The new page refreshes the fee in place, and its button says so (T3.6).
+        if (!isNewLayout) {
+          Toast.warning({ title: message });
+        }
         appEventBus.emit(EAppEventBusNames.EstimateTxFeeRetry, undefined);
         return EGasAccountErrorStrategy.Refresh;
       }
@@ -427,7 +609,12 @@ function TxConfirmActions(props: IProps) {
           discountPercent: 0,
         });
         if (!entry.suppressToast) {
-          Toast.warning({ title: message });
+          // The new page says why under the fee it now shows (T3.7).
+          if (isNewLayout) {
+            updateSendTxStatus({ sponsorFallbackReason: message });
+          } else {
+            Toast.warning({ title: message });
+          }
         }
         appEventBus.emit(EAppEventBusNames.EstimateTxFeeRetry, undefined);
         return EGasAccountErrorStrategy.Fallback;
@@ -465,6 +652,8 @@ function TxConfirmActions(props: IProps) {
       updateSendFeeStatus,
       updateTxFeeInfoInit,
       intl,
+      isNewLayout,
+      updateSendTxStatus,
     ],
   );
 
@@ -580,15 +769,65 @@ function TxConfirmActions(props: IProps) {
 
     let preSendTx: { txid: string; orderId?: string } | undefined;
     if (gasAccountSubmitIdRef.current !== submitId) return;
-    let hadPreSendTx = false;
+    let preActionsMayHaveAffectedSend = false;
+    let preActionsInFlight = false;
+    // Only a step that pays for the send (TRON renting energy) leaves
+    // something behind, and only once it was asked to run.
+    const mayPayForPreSend = Boolean(
+      tronResourceRentalInfo?.isResourceRentalNeeded &&
+      tronResourceRentalInfo?.isResourceRentalEnabled,
+    );
     try {
       if (onSafePreSendFail && preActionsMayHaveSideEffects.current) {
         throw new OneKeyLocalError(
           'The previous pre-send action may have completed; this confirmation cannot be retried.',
         );
       }
-      await onBeforePreActions?.();
+      await onBeforePreActions?.({ mayPayForPreSend });
       if (gasAccountSubmitIdRef.current !== submitId) return;
+      try {
+        onPreActionsLifecycle?.({ attemptId: submitId, status: 'started' });
+      } catch {
+        try {
+          onPreActionsLifecycle?.({
+            attemptId: submitId,
+            status: 'noSideEffect',
+          });
+        } catch (error) {
+          defaultLogger.staking.page.workflowDiagnostic(
+            {
+              flow: 'confirmation',
+              step: 'notifyPreActionOutcome',
+              networkId,
+              attemptId: submitId,
+            },
+            error,
+          );
+        }
+        throw new SafePreActionsGuardError(
+          'Unable to begin pre-action tracking',
+        );
+      }
+      if (gasAccountSubmitIdRef.current !== submitId) {
+        try {
+          onPreActionsLifecycle?.({
+            attemptId: submitId,
+            status: 'noSideEffect',
+          });
+        } catch (error) {
+          defaultLogger.staking.page.workflowDiagnostic(
+            {
+              flow: 'confirmation',
+              step: 'notifyPreActionOutcome',
+              networkId,
+              attemptId: submitId,
+            },
+            error,
+          );
+        }
+        return;
+      }
+      preActionsInFlight = true;
       const resp =
         await backgroundApiProxy.serviceSignatureConfirm.preActionsBeforeSending(
           {
@@ -606,10 +845,19 @@ function TxConfirmActions(props: IProps) {
         );
 
       preSendTx = resp?.preSendTx;
+      preActionsInFlight = false;
+      const preActionsOutcome = preSendTx
+        ? 'sideEffect'
+        : (resp?.preActionsOutcome ?? 'noSideEffect');
+      preActionsMayHaveAffectedSend = preActionsOutcome !== 'noSideEffect';
+      if (preActionsMayHaveAffectedSend)
+        preActionsMayHaveSideEffects.current = true;
+      onPreActionsLifecycle?.({
+        attemptId: submitId,
+        status: preActionsOutcome,
+      });
 
       if (gasAccountSubmitIdRef.current !== submitId) return;
-      hadPreSendTx = Boolean(resp?.preSendTx);
-      if (hadPreSendTx) preActionsMayHaveSideEffects.current = true;
       if (resp?.reviewQuoteExpiredBeforeSubmit) {
         await onBeforePreActions?.();
         throw new OneKeyLocalError(
@@ -627,12 +875,36 @@ function TxConfirmActions(props: IProps) {
         navigation.popStack();
       }
     } catch (e: any) {
+      // A request that failed while a paying step was due may have paid. With
+      // no such step due, or before the request went out, nothing changed.
+      const isPreActionsOutcomeUnknown = preActionsInFlight && mayPayForPreSend;
+      if (preActionsInFlight) {
+        try {
+          onPreActionsLifecycle?.({
+            attemptId: submitId,
+            status: isPreActionsOutcomeUnknown ? 'unknown' : 'noSideEffect',
+          });
+        } catch (error) {
+          defaultLogger.staking.page.workflowDiagnostic(
+            {
+              flow: 'confirmation',
+              step: 'notifyPreActionOutcome',
+              networkId,
+              attemptId: submitId,
+            },
+            error,
+          );
+        }
+      }
       if (handleInfiniFailureExit(e)) return;
-      if (onSafePreSendFail) preActionsMayHaveSideEffects.current = true;
+      if (preActionsMayHaveAffectedSend || isPreActionsOutcomeUnknown)
+        preActionsMayHaveSideEffects.current = true;
+      // The page can be confirmed again unless a pre-send step may have paid.
+      const isSafeFailure = !preActionsMayHaveSideEffects.current;
       if (handleBeforeSendAbort(e)) return;
       logGasAccountSubmitFailed(e, 'prepare');
       updateSendTxStatus({ isSubmitting: false });
-      onFail?.(e as Error);
+      (isSafeFailure ? (onSafePreSendFail ?? onFail) : onFail)?.(e as Error);
       isSubmitted.current = false;
       gasAccountSubmitIdRef.current = null;
       void dappApprove.reject(e);
@@ -675,7 +947,9 @@ function TxConfirmActions(props: IProps) {
       if (handleInfiniFailureExit(e)) return;
       logGasAccountSubmitFailed(e, 'prepare');
       updateSendTxStatus({ isSubmitting: false });
-      (hadPreSendTx ? onFail : (onSafePreSendFail ?? onFail))?.(e as Error);
+      (preActionsMayHaveAffectedSend
+        ? onFail
+        : (onSafePreSendFail ?? onFail))?.(e as Error);
       isSubmitted.current = false;
       gasAccountSubmitIdRef.current = null;
       void dappApprove.reject(e);
@@ -721,6 +995,7 @@ function TxConfirmActions(props: IProps) {
     let disposeLateBroadcastObserver: (() => void) | undefined;
     let checkLateBroadcastCandidates: (() => void) | undefined;
     let successCommitted = false;
+    let sendFailed = false;
     try {
       let replaceTxInfo: IReplaceTxInfo | undefined;
       if (
@@ -735,10 +1010,12 @@ function TxConfirmActions(props: IProps) {
             networkId,
           });
         if (gasAccountSubmitIdRef.current !== submitId) return;
-        const localPendingTxWithSameNonce = localPendingTxs.find((tx) =>
-          new BigNumber(tx.decodedTx.nonce).isEqualTo(
-            newUnsignedTxs[0].nonce as number,
-          ),
+        const localPendingTxWithSameNonce = localPendingTxs.find(
+          (tx) =>
+            !isNil(tx.decodedTx.nonce) &&
+            new BigNumber(tx.decodedTx.nonce).isEqualTo(
+              newUnsignedTxs[0].nonce as number,
+            ),
         );
         if (localPendingTxWithSameNonce) {
           replaceTxInfo = {
@@ -754,13 +1031,24 @@ function TxConfirmActions(props: IProps) {
 
       if (gasAccountSubmitIdRef.current !== submitId) return;
       try {
-        await onBeforeSend?.({ preSendTx });
+        await onBeforeSend?.({
+          preSendTx,
+          unsignedTxs: newUnsignedTxs,
+          ...(nativeTokenTransferAmountToUpdate.isMaxSend
+            ? {
+                nativeMaxSendAmount:
+                  nativeTokenTransferAmountToUpdate.amountToUpdate,
+              }
+            : undefined),
+        });
       } catch (error) {
         if (handleInfiniFailureExit(error)) return;
         const sendError = error as Error;
         updateSendTxStatus({ isSubmitting: false });
         if (handleBeforeSendAbort(sendError)) return;
-        (hadPreSendTx ? onFail : (onSafePreSendFail ?? onFail))?.(sendError);
+        (preActionsMayHaveAffectedSend
+          ? onFail
+          : (onSafePreSendFail ?? onFail))?.(sendError);
         isSubmitted.current = false;
         gasAccountSubmitIdRef.current = null;
         void dappApprove.reject({ error: sendError });
@@ -866,8 +1154,10 @@ function TxConfirmActions(props: IProps) {
           accountId,
           networkId,
           unsignedTxs: newUnsignedTxs,
+          preserveBatchTxIds,
           feeInfos: sendSelectedFeeInfo?.feeInfos,
           signOnly,
+          devSignOnlyRequired: skipInsufficientBalanceCheck,
           sourceInfo,
           replaceTxInfo,
           transferPayload,
@@ -999,7 +1289,17 @@ function TxConfirmActions(props: IProps) {
 
       void dappApprove.resolve({ result: signedTx });
 
-      if (accountUtils.isQrAccount({ accountId })) {
+      // A QR account may still have the legacy scanner page on top, which
+      // is closed here before the confirm page leaves below. A confirm page
+      // pushed onto a flow that goes on (popStack: false, e.g. the txs of a
+      // split bulk send) closes nothing else: with no scanner on top this
+      // would take the confirm page, and the pop below the page under it.
+      if (
+        accountUtils.isQrAccount({ accountId }) &&
+        (popStack ||
+          rootNavigationRef.current?.getCurrentRoute()?.name ===
+            EScanQrCodeModalPages.ScanQrCodeStack)
+      ) {
         navigation.popStack();
       }
 
@@ -1049,11 +1349,18 @@ function TxConfirmActions(props: IProps) {
       if (isQueueMode && unsignedTxQueue && unsignedTxQueue.size > 1) {
         unsignedTxQueue.removeCurrent();
         if (unsignedTxQueue.current) {
+          // The next request is unread from the same render, so the button can't send it before it is read.
+          updateDecodedTxsInit(false);
           updateUnsignedTxs([unsignedTxQueue.current]);
         }
         return;
       }
 
+      // Only the send itself takes its form away; a step before it (a Starknet account's deployment) leaves the form,
+      // which goes on to the send.
+      if (popStack && isOverSendForm && closeConfirmSheetWithSendForm()) {
+        return;
+      }
       if (popStack) {
         navigation.popStack();
       } else {
@@ -1061,8 +1368,7 @@ function TxConfirmActions(props: IProps) {
       }
     } catch (e: any) {
       if (beforeSendFailed) throw e;
-      // Broadcasting can succeed before local transaction bookkeeping fails.
-      if (!successCommitted) checkLateBroadcastCandidates?.();
+      sendFailed = true;
       // An abandoned attempt must not update a newer confirmation's state.
       if (!successCommitted && gasAccountSubmitIdRef.current !== submitId) {
         if (isGasAccountSubmitCancelledError(e)) muteHandledErrorToast(e);
@@ -1105,15 +1411,43 @@ function TxConfirmActions(props: IProps) {
         gasAccountSubmitIdRef.current = null;
         return;
       }
-      if (accountUtils.isQrAccount({ accountId })) {
-        navigation.popStack();
+      const isExternal = accountUtils.isExternalAccount({ accountId });
+      const walletRejected = isExternal
+        ? isExternalWalletRejection(e)
+        : isLocalSignCancellation(e);
+      // The user turned the signature down, which is no error to show,
+      // whatever the flow does with it. Muted before the lookup below: the
+      // toast of a background error waits 50 ms.
+      if (walletRejected) muteHandledErrorToast(e);
+      // The device signs before the send is broadcast: one it failed (a lost
+      // connection, a wrong PIN) sent nothing either, but keeps its toast
+      const failedOnDevice = !isExternal && isOneKeyHardwareError(e);
+      const failedBeforeBroadcast =
+        !transactionSubmitted &&
+        !preActionsMayHaveAffectedSend &&
+        (await isNothingSentByFailedSend({
+          unsignedTxs: newUnsignedTxs,
+          sentTxsTrackingId,
+          isSignatureWithheld: walletRejected || failedOnDevice,
+          keepsBroadcastRecords: !isExternal && storesSentPayloads,
+        }));
+      // The page was left during the lookup: its state is no longer this
+      // attempt's, the failure still is.
+      const isAbandoned = gasAccountSubmitIdRef.current !== submitId;
+      if (!isAbandoned) {
+        if (accountUtils.isQrAccount({ accountId })) {
+          navigation.popStack();
+        }
+        updateSendTxStatus({ isSubmitting: false });
       }
-      updateSendTxStatus({ isSubmitting: false });
       // show toast by @toastIfError() in background method
       // Toast.error({
       //   title: (e as Error).message,
       // });
-      onFail?.(e as Error);
+      (failedBeforeBroadcast ? (onSafePreSendFail ?? onFail) : onFail)?.(
+        e as Error,
+      );
+      if (isAbandoned) return;
       isSubmitted.current = false;
       gasAccountSubmitIdRef.current = null;
       if (shouldRejectDappAction()) {
@@ -1121,6 +1455,10 @@ function TxConfirmActions(props: IProps) {
       }
       throw e;
     } finally {
+      // Broadcasting can succeed before local transaction bookkeeping fails.
+      // Asked once the failure is reported: an acceptance found late follows
+      // the report, as it did before the report had a lookup to wait for.
+      if (sendFailed && !successCommitted) checkLateBroadcastCandidates?.();
       disposeLateBroadcastObserver?.();
     }
   }, [
@@ -1132,6 +1470,7 @@ function TxConfirmActions(props: IProps) {
     vaultSettings?.nonceRequired,
     vaultSettings?.replaceTxEnabled,
     vaultSettings?.afterSendTxActionEnabled,
+    storesSentPayloads,
     sendSelectedFeeInfo,
     gasAccountUiState,
     unsignedTx?.isInternalTransfer,
@@ -1139,7 +1478,9 @@ function TxConfirmActions(props: IProps) {
     nativeTokenTransferAmountToUpdate.isMaxSend,
     nativeTokenTransferAmountToUpdate.amountToUpdate,
     onBeforeSend,
+    preserveBatchTxIds,
     onBeforePreActions,
+    onPreActionsLifecycle,
     reviewQuoteValidUntil,
     broadcastDeadline,
     beforeBroadcastAction,
@@ -1156,6 +1497,7 @@ function TxConfirmActions(props: IProps) {
     checkFeeInfoIsOverflow,
     showFeeInfoOverflowConfirm,
     signOnly,
+    skipInsufficientBalanceCheck,
     transferPayload,
     sentTxsTrackingId,
     handleGasAccountSubmitError,
@@ -1165,8 +1507,10 @@ function TxConfirmActions(props: IProps) {
     onSuccess,
     onLateBroadcastAccepted,
     isQueueMode,
+    isOverSendForm,
     unsignedTxQueue,
     popStack,
+    updateDecodedTxsInit,
     updateUnsignedTxs,
     shouldRejectDappAction,
     customRpcStatus?.useDefaultRpcOnce,
@@ -1176,6 +1520,11 @@ function TxConfirmActions(props: IProps) {
   ]);
 
   const handleOnConfirm = useCallback(async () => {
+    // A request that couldn't be read has nothing verified to sign: its button is switched off, and nothing else that
+    // reaches this sends it either.
+    if (decodeFailed) {
+      return;
+    }
     logGasAccountAction({ action: 'confirmClicked' });
     if (decodedTxs[0]?.isCustomHexData) {
       showCustomHexDataAlert({
@@ -1189,6 +1538,7 @@ function TxConfirmActions(props: IProps) {
       await submitTxs();
     }
   }, [
+    decodeFailed,
     decodedTxs,
     logGasAccountAction,
     submitTxs,
@@ -1212,6 +1562,17 @@ function TxConfirmActions(props: IProps) {
       );
     }
   }, []);
+  // The new page has no Cancel button: it is left by ✕, back, Esc, the scrim or a drag, and each only starts the page
+  // on its way out. The unmount cleanup below runs after the leave animation (Android's sheet slides down first, the
+  // web modal fades) and then waits for the transition again, by when the next broadcast of a waiting retry may have
+  // gone out. So the retry is stopped as the page starts to leave, as Cancel stops it before it navigates.
+  useEffect(
+    () =>
+      routeNavigation?.addListener('beforeRemove', () => {
+        abortPendingGasAccountSubmit();
+      }),
+    [abortPendingGasAccountSubmit, routeNavigation],
+  );
   const onCancelOnce = useCallback(() => {
     if (isExitHandledRef.current) {
       return;
@@ -1229,6 +1590,7 @@ function TxConfirmActions(props: IProps) {
       if (isQueueMode && unsignedTxQueue && unsignedTxQueue.size > 1) {
         unsignedTxQueue.removeCurrent();
         if (unsignedTxQueue.current) {
+          updateDecodedTxsInit(false);
           updateUnsignedTxs([unsignedTxQueue.current]);
         }
         return;
@@ -1256,6 +1618,7 @@ function TxConfirmActions(props: IProps) {
       popStack,
       sourceInfo,
       unsignedTxQueue,
+      updateDecodedTxsInit,
       updateUnsignedTxs,
     ],
   );
@@ -1310,7 +1673,7 @@ function TxConfirmActions(props: IProps) {
 
   // Gate by the local `isSubmitting` state to ignore orphan retry events
   // from another TxConfirmActions instance whose background loop is still
-  // running (e.g. stacked confirm flows, side panel, tablet detail view).
+  // running (e.g. stacked confirm flows, side panel).
   // `Cleared` is idempotent so we don't gate it — worst case it clears an
   // already-null state.
   const isSubmittingRef = useRef(sendTxStatus.isSubmitting);
@@ -1402,27 +1765,59 @@ function TxConfirmActions(props: IProps) {
     () => !txFeeInfoInit || !decodedTxsInit || isBuildingDecodedTxs,
     [txFeeInfoInit, decodedTxsInit, isBuildingDecodedTxs],
   );
+  // A fee that couldn't be estimated names the button until an estimate lands, through the retries in between (T3.8).
+  const [isFeeUnavailable, setIsFeeUnavailable] = useState(false);
+  useEffect(() => {
+    if (sendFeeStatus.status === ESendFeeStatus.Error) {
+      setIsFeeUnavailable(true);
+    } else if (
+      sendFeeStatus.status === ESendFeeStatus.Success ||
+      sendFeeStatus.status === ESendFeeStatus.Idle
+    ) {
+      setIsFeeUnavailable(false);
+    }
+  }, [sendFeeStatus.status]);
+  // The fee picked lands a moment after the request has loaded, and is only ever missing before it first does. The
+  // button waits for it too, so the action never follows a flash of the blocked look. A fee that couldn't be estimated
+  // has landed as far as the button goes: the page estimates it again every few seconds, and the button stays on its words
+  // through those instead of going back to waiting each time.
+  const isWaitingForPickedFee =
+    !sendSelectedFeeInfo &&
+    !sendFeeStatus.errMessage &&
+    !(isFeeUnavailable && txFeeInfoInit);
+  // The network's own token can still be loading after both, and it blocks the button while it does; the button waits
+  // for it as well.
+  const isButtonLoading =
+    isConfirmInitializing || isWaitingForPickedFee || nativeTokenInfo.isLoading;
 
-  const isSubmitDisabled = useMemo(() => {
+  // Reasons the request can't be sent other than the check itself and a risk to accept.
+  const isSubmitBlocked = useMemo(() => {
+    // A page that opened before its request was built has nothing to send yet.
+    if (unsignedTxs.length === 0) return true;
+    // A watch-only account can't sign on either page: the send would only
+    // fail after the tap.
+    if (isWatchOnly) return true;
+    if (isNewLayout && props.isWalletNotBackedUp) return true;
     if (!txFeeInfoInit || !decodedTxsInit) return true;
 
-    if (isSecurityCheckPending) return true;
-
-    if (showTakeRiskAlert && !continueOperate) return true;
-
-    if (sendTxStatus.isSubmitting) return true;
+    if (sendTxStatus.isSubmitting || sendTxStatus.isSubsidyLoginPending)
+      return true;
     // A result-unknown Gas Account send may already be on chain: never allow
     // a second attempt from this page.
     if (gasAccountSubmitResultUnknown) return true;
+    if (nativeTokenInfo.isLoading) return true;
     if (
-      nativeTokenInfo.isLoading ||
-      sendTxStatus.isInsufficientNativeBalance ||
-      sendTxStatus.isInsufficientTokenBalance
+      !skipInsufficientBalanceCheck &&
+      (sendTxStatus.isInsufficientNativeBalance ||
+        sendTxStatus.isInsufficientTokenBalance)
     )
       return true;
     if (isBuildingDecodedTxs) return true;
 
-    if (!sendSelectedFeeInfo || sendFeeStatus.errMessage) return true;
+    // A fee that couldn't be estimated stays unavailable through the retries after it, until one lands: the fee picked
+    // until then is the last one that did, which the page no longer shows.
+    if (!sendSelectedFeeInfo || sendFeeStatus.errMessage || isFeeUnavailable)
+      return true;
     if (isGasAccountQuoteExpired) return true;
     if (preCheckTxStatus.errorMessage) return true;
     if (txAdvancedSettings.dataChanged) return true;
@@ -1434,25 +1829,33 @@ function TxConfirmActions(props: IProps) {
       return true;
     return false;
   }, [
+    unsignedTxs.length,
+    isNewLayout,
+    isWatchOnly,
+    props.isWalletNotBackedUp,
     txFeeInfoInit,
     decodedTxsInit,
-    isSecurityCheckPending,
-    showTakeRiskAlert,
-    continueOperate,
     sendTxStatus.isSubmitting,
+    sendTxStatus.isSubsidyLoginPending,
     gasAccountSubmitResultUnknown,
     sendTxStatus.isInsufficientNativeBalance,
     sendTxStatus.isInsufficientTokenBalance,
+    skipInsufficientBalanceCheck,
     nativeTokenInfo.isLoading,
     isBuildingDecodedTxs,
     sendSelectedFeeInfo,
     sendFeeStatus.errMessage,
+    isFeeUnavailable,
     isGasAccountQuoteExpired,
     preCheckTxStatus.errorMessage,
     txAdvancedSettings.dataChanged,
     customRpcStatus?.isCustomRpcUnavailable,
     customRpcStatus?.useDefaultRpcOnce,
   ]);
+  const isSubmitDisabled =
+    isSubmitBlocked ||
+    isSecurityCheckPending ||
+    (showTakeRiskAlert && !continueOperate);
 
   const unsignedTxsRef = useRef(unsignedTxs);
   unsignedTxsRef.current = unsignedTxs;
@@ -1476,6 +1879,14 @@ function TxConfirmActions(props: IProps) {
     }
   });
 
+  // Once the fee has been on screen, estimating it again is an update of the fee, not the page loading (T3.6).
+  const [hasHadFee, setHasHadFee] = useState(false);
+  if (txFeeInfoInit && !hasHadFee) {
+    setHasHadFee(true);
+  }
+  const isFeeRefreshing =
+    Boolean(isNewLayout) && hasHadFee && !txFeeInfoInit && decodedTxsInit;
+
   const confirmText = useMemo(() => {
     if (gasAccountRetryState && gasAccountRetryRemainingSec > 0) {
       return intl.formatMessage(
@@ -1488,8 +1899,56 @@ function TxConfirmActions(props: IProps) {
       );
     }
 
+    if (unsignedTx?.revokeDelegation) {
+      return intl.formatMessage({
+        id: ETranslations.approval__eip7702_revoke__action,
+      });
+    }
     if (signOnly) {
       return intl.formatMessage({ id: ETranslations.global_sign });
+    }
+
+    // A watch-only account can't sign at all; the button says so before the tap, on either page (S5.3).
+    if (isWatchOnly) {
+      return intl.formatMessage({
+        id: ETranslations.tx_confirm_watch_only_cant_sign__title,
+      });
+    }
+
+    // The new page's button names what stands in the way; a sponsored or discounted fee still reads Confirm, the fee
+    // row says it is free (T3.1, T3.5, T3.8).
+    if (isNewLayout) {
+      if (props.isWalletNotBackedUp) {
+        return intl.formatMessage({
+          id: ETranslations.tx_confirm_wallet_not_backed_up__title,
+        });
+      }
+      if (
+        customRpcStatus?.isCustomRpcUnavailable &&
+        !customRpcStatus.useDefaultRpcOnce
+      ) {
+        return intl.formatMessage({
+          id: ETranslations.transfer_custom_rpc_fail_title,
+        });
+      }
+      if (sendTxStatus.isInsufficientNativeBalance) {
+        return intl.formatMessage(
+          { id: ETranslations.send_error_insufficient_balance },
+          { token: nativeTokenInfo.info?.symbol ?? '' },
+        );
+      }
+      if (sendTxStatus.isInsufficientTokenBalance) {
+        return intl.formatMessage(
+          { id: ETranslations.send_error_insufficient_balance },
+          { token: payWithTokenInfo.symbol ?? '' },
+        );
+      }
+      if (isFeeUnavailable) {
+        return intl.formatMessage({
+          id: ETranslations.tx_confirm_fee_unavailable__title,
+        });
+      }
+      return intl.formatMessage({ id: ETranslations.global_confirm });
     }
 
     if (isFeeSponsored) {
@@ -1508,13 +1967,127 @@ function TxConfirmActions(props: IProps) {
 
     return intl.formatMessage({ id: ETranslations.global_confirm });
   }, [
+    unsignedTx?.revokeDelegation,
     gasAccountRetryState,
     gasAccountRetryRemainingSec,
     intl,
     isFeeSponsored,
     sendFeeStatus.discountPercent,
     signOnly,
+    isNewLayout,
+    sendTxStatus.isInsufficientNativeBalance,
+    sendTxStatus.isInsufficientTokenBalance,
+    nativeTokenInfo.info?.symbol,
+    payWithTokenInfo.symbol,
+    isFeeUnavailable,
+    customRpcStatus?.isCustomRpcUnavailable,
+    customRpcStatus?.useDefaultRpcOnce,
+    isWatchOnly,
+    props.isWalletNotBackedUp,
   ]);
+
+  // A review-only page keeps today's buttons. One by one has the same button as a single request: Skip is in the header
+  // (T1.7).
+  // A request that couldn't be read (an EIP-7702 revocation the parser didn't verify) has no verdict to wait for and
+  // nothing to sign: it keeps today's buttons, Confirm switched off beside the way out.
+  const isGuardButton = Boolean(isNewLayout) && !readOnly && !decodeFailed;
+  const isGuardSending = sendTxStatus.isSubmitting === true;
+  const guard = useSignGuardFooter({
+    verdict: signGuardVerdict,
+    isPending: isSecurityCheckPending,
+    isLoading: isButtonLoading,
+    requestKey: signGuardRequestKey ?? '',
+    isInFront: !inPlacePage,
+  });
+  const { isAccepted: isTicked, setAccepted: setTicked } =
+    useScopedAcknowledgement(guard.key);
+  const handleGuardedConfirm = () => {
+    // Whatever the button shows, nothing is sent before the check has ended and what it found is accepted.
+    if (
+      guard.isChecking ||
+      guard.isWaiting ||
+      (guard.isTickNeeded && !isTicked)
+    ) {
+      return;
+    }
+    void handleOnConfirm();
+  };
+  const isCardShown = isGuardButton && guard.isCard && !inPlacePage;
+  const renderGuardButton = (page: IProps['inPlacePage']) => {
+    // Words to read, not a choice: no button until back on the request.
+    if (page === 'data' || page === 'finding') {
+      return undefined;
+    }
+    if (page === 'feeCustom' || page === 'approvalCustom') {
+      const customSave =
+        page === 'feeCustom' ? feeCustomSave : approvalCustomSave;
+      return customSave ? (
+        <YStack {...footerSlotProps}>
+          <Button
+            testID={
+              page === 'feeCustom'
+                ? SignatureConfirmTestIDs.TxFeeCustomSave
+                : SignatureConfirmTestIDs.ApprovalAmountCustomSave
+            }
+            variant="primary"
+            size="large"
+            h="$14"
+            py="$0"
+            {...(isWide ? CONFIRM_WIDE_BUTTON : null)}
+            disabled={customSave.isDisabled}
+            onPress={customSave.onSave}
+          >
+            {intl.formatMessage({ id: ETranslations.action_save })}
+          </Button>
+        </YStack>
+      ) : undefined;
+    }
+    // The approval's and the fee's choices have no button: a tap picks one and goes back.
+    if (page === 'approvalChoices' || page === 'feeChoices') {
+      return undefined;
+    }
+    return (
+      <SignGuardFooter
+        state={guard}
+        label={confirmText}
+        labelRollKey={
+          gasAccountRetryState && gasAccountRetryRemainingSec > 0
+            ? 'gasSponsorRetry'
+            : undefined
+        }
+        glyph={confirmGlyph}
+        waitingLabel={
+          isFeeRefreshing && !isSecurityCheckPending
+            ? intl.formatMessage({
+                id: ETranslations.tx_confirm_fee_updating__title,
+              })
+            : undefined
+        }
+        isInternalRequest={!sourceInfo?.origin}
+        isSending={isGuardSending}
+        isBlocked={isSubmitBlocked}
+        isTicked={isTicked}
+        tickTestID={SignatureConfirmTestIDs.TxConfirmRiskCheckbox}
+        onTick={setTicked}
+        onConfirm={handleGuardedConfirm}
+        onReject={handleOnCancel}
+      />
+    );
+  };
+  const guardFooter = useSignGuardPushFooter({
+    page: inPlacePage,
+    isWide: isWide && !isCardShown,
+    renderButton: renderGuardButton,
+  });
+  const confirmFooterOverProps = useConfirmFooterOverProps({
+    hasButton: guardFooter.hasButton,
+  });
+  let cancelText;
+  if (unsignedTx?.revokeDelegation) {
+    cancelText = intl.formatMessage({ id: ETranslations.global_not_now });
+  } else if (cancelAsBack) {
+    cancelText = intl.formatMessage({ id: ETranslations.global_back });
+  }
 
   return (
     <Page.Footer
@@ -1524,34 +2097,45 @@ function TxConfirmActions(props: IProps) {
     >
       <Page.FooterActions
         testID={SignatureConfirmTestIDs.TxConfirmActions}
+        {...confirmSheetFooterProps}
+        // A card stands over the page, and while a page's button waits for the sheet to fit it, the footer lets the page
+        // show through.
+        {...(isCardShown || (isGuardButton && guardFooter.isClear)
+          ? { bg: '$transparent' }
+          : null)}
         // readOnly: omit both confirm props so FooterActions renders no
         // confirm button at all (an already-signed batch item must not offer
         // signing again).
+        confirmButton={isGuardButton ? guardFooter.button : undefined}
         confirmButtonProps={
-          readOnly
+          readOnly || isGuardButton
             ? undefined
             : {
-                disabled: isSubmitDisabled,
-                loading: sendTxStatus.isSubmitting || isConfirmInitializing,
+                disabled: decodeFailed || isSubmitDisabled,
+                loading:
+                  sendTxStatus.isSubmitting ||
+                  (!decodeFailed && isConfirmInitializing),
                 variant: showTakeRiskAlert ? 'destructive' : 'primary',
               }
         }
-        cancelButtonProps={{
-          // Keep Cancel enabled during the 90212 retry wait so the user can
-          // abandon the flow instead of being parked on a disabled screen for
-          // up to 3 × retryAfterSec. The background retry loop is not torn
-          // down (handoff §10.2 allows background completion), but the user
-          // regains control of the UI.
-          disabled: sendTxStatus.isSubmitting && gasAccountRetryState === null,
-        }}
-        onConfirmText={confirmText}
-        onConfirm={readOnly ? undefined : handleOnConfirm}
-        onCancelText={
-          cancelAsBack
-            ? intl.formatMessage({ id: ETranslations.global_back })
-            : undefined
+        cancelButtonProps={
+          isGuardButton
+            ? undefined
+            : {
+                // Keep Cancel enabled during the 90212 retry wait so the user can
+                // abandon the flow instead of being parked on a disabled screen for
+                // up to 3 × retryAfterSec. The background retry loop is not torn
+                // down (handoff §10.2 allows background completion), but the user
+                // regains control of the UI.
+                disabled:
+                  sendTxStatus.isSubmitting && gasAccountRetryState === null,
+              }
         }
-        onCancel={handleOnCancel}
+        onConfirmText={confirmText}
+        onConfirm={readOnly || isGuardButton ? undefined : handleOnConfirm}
+        onCancelText={cancelText}
+        // ✕ in the header rejects when the button stands alone.
+        onCancel={isGuardButton ? undefined : handleOnCancel}
         $gtMd={{
           flexDirection: 'row',
           alignItems: 'flex-end',
@@ -1559,37 +2143,55 @@ function TxConfirmActions(props: IProps) {
         {...(bottom && {
           mb: bottom,
         })}
+        {...confirmModalFooterProps}
+        {...(isGuardButton ? confirmFooterOverProps : null)}
       >
-        <Stack
-          gap="$2.5"
-          pb="$5"
-          $gtMd={{
-            pb: '$0',
-          }}
-        >
-          <TxFeeInfo
-            accountId={accountId}
-            networkId={networkId}
-            useFeeInTx={useFeeInTx}
-            feeInfoEditable={feeInfoEditable}
-            transferPayload={transferPayload}
-            gasAccountScenario={gasAccountScenario}
-          />
-          {/* The checkbox only gates the confirm action, which readOnly
-              removes entirely. */}
-          {showTakeRiskAlert && !readOnly ? (
-            <Checkbox
-              testID={SignatureConfirmTestIDs.TxConfirmRiskCheckbox}
-              label={intl.formatMessage({
-                id: ETranslations.dapp_connect_proceed_at_my_own_risk,
-              })}
-              value={continueOperate}
-              onChange={(checked) => {
-                setSecurityCheckAccepted(Boolean(checked));
-              }}
+        {isGuardButton ? (
+          <>
+            <ConfirmFooterBox
+              page={inPlacePage ?? 'request'}
+              isCard={isCardShown}
+              isGrowing={guard.isGrowing}
+              cardTop={getSignGuardCardTop(isWide)}
+              isAboutRow={guard.hasFlaggedRow}
             />
-          ) : null}
-        </Stack>
+            <SignGuardHeard words={guard.heard} isRed={guard.isRed} />
+          </>
+        ) : null}
+        <ConfirmSheetFooterCurtain />
+        {/* The new page shows its fee as one of its rows. */}
+        {isNewLayout ? null : (
+          <Stack
+            gap="$2.5"
+            pb="$5"
+            $gtMd={{
+              pb: '$0',
+            }}
+          >
+            <TxFeeInfo
+              accountId={accountId}
+              networkId={networkId}
+              useFeeInTx={useFeeInTx}
+              feeInfoEditable={feeInfoEditable}
+              transferPayload={transferPayload}
+              gasAccountScenario={gasAccountScenario}
+            />
+            {/* The checkbox only gates the confirm action, which readOnly
+              removes entirely. */}
+            {showTakeRiskAlert && !readOnly ? (
+              <Checkbox
+                testID={SignatureConfirmTestIDs.TxConfirmRiskCheckbox}
+                label={intl.formatMessage({
+                  id: ETranslations.dapp_connect_proceed_at_my_own_risk,
+                })}
+                value={continueOperate}
+                onChange={(checked) => {
+                  setSecurityCheckAccepted(Boolean(checked));
+                }}
+              />
+            ) : null}
+          </Stack>
+        )}
       </Page.FooterActions>
     </Page.Footer>
   );

@@ -16,7 +16,10 @@ import { getServerApiErrorMessage } from '../errors/utils/serverApiErrorMessage'
 import { ETranslations } from '../locale';
 import { appLocale } from '../locale/appLocale';
 import { defaultLogger } from '../logger/logger';
-import { isEnableLogNetwork } from '../logger/scopes/app/scenes/networkFilter';
+import {
+  getRestrictedNetworkLogRoute,
+  isEnableLogNetwork,
+} from '../logger/scopes/app/scenes/networkFilter';
 import nativeNetworkThrottle, {
   NATIVE_SLOW_4G_LATENCY_MS,
   getNetworkThrottleRuntimeConfig,
@@ -34,6 +37,7 @@ import {
   EDevSettingSyncStorageKeys,
 } from '../storage/syncStorageKeys';
 import systemTimeUtils from '../utils/systemTimeUtils';
+import uriUtils from '../utils/uriUtils';
 
 import {
   createApiAvailabilityTiming,
@@ -257,6 +261,12 @@ function getSanitizedRequestTarget(config: AxiosRequestConfig) {
   }
 }
 
+// As in createFetchInterceptor: a request log line holds origin and path only,
+// for callers that write a query or a login into the URL.
+function getRequestLogUrl(url: string | undefined) {
+  return typeof url === 'string' ? uriUtils.sanitizeUrlForRequestLog(url) : url;
+}
+
 async function markNetworkThrottleRequestTiming(config: AxiosRequestConfig) {
   if (!shouldLogNetworkThrottleTiming()) {
     return;
@@ -295,6 +305,12 @@ function logNetworkThrottleRequestTiming({
   const durationMs =
     Math.round((getRequestTimingNow() - timing.startedAt) * 10) / 10;
   const throttleConfig = timing.throttleConfig;
+  const target = getSanitizedRequestTarget(config);
+  // As in the request log (getRestrictedNetworkLogRoute): a code of such a
+  // request is kept only when it is a number.
+  const isRestricted = getRestrictedNetworkLogRoute(target) !== undefined;
+  const keepCode = (code: unknown) =>
+    isRestricted && typeof code !== 'number' ? undefined : code;
   debugNetworkThrottleLog('axios.response', {
     durationMs,
     throttleEnabled: throttleConfig.enabled,
@@ -304,10 +320,10 @@ function logNetworkThrottleRequestTiming({
     runtime: platformEnv.runtimeRole,
     nativeRuntimeKind: platformEnv.nativeRuntimeKind,
     method: config.method,
-    target: getSanitizedRequestTarget(config),
+    target,
     statusCode,
-    responseCode,
-    errorCode,
+    responseCode: keepCode(responseCode),
+    errorCode: keepCode(errorCode),
   });
 }
 
@@ -322,7 +338,11 @@ axios.interceptors.request.use(async (config) => {
 
     if (!isOneKeyDomain) {
       if (isEnableLogNetwork(config.url)) {
-        defaultLogger.app.network.start('axios', config.method, config.url);
+        defaultLogger.app.network.start(
+          'axios',
+          config.method,
+          getRequestLogUrl(config.url),
+        );
       }
       await markNetworkThrottleRequestTiming(config);
       // Set last, so client-side header building is not in the duration.
@@ -364,7 +384,7 @@ axios.interceptors.request.use(async (config) => {
     defaultLogger.app.network.start(
       'axios',
       config.method,
-      config.url,
+      getRequestLogUrl(config.url),
       headers[HEADER_REQUEST_ID_KEY],
     );
   }
@@ -404,7 +424,7 @@ axios.interceptors.response.use(
           defaultLogger.app.network.end({
             requestType: 'axios',
             method: config.method as string,
-            path: config.url as string,
+            path: getRequestLogUrl(config.url) as string,
             statusCode: response.status,
             requestId: config.headers[HEADER_REQUEST_ID_KEY],
             responseCode: response.data.code,
@@ -460,14 +480,17 @@ axios.interceptors.response.use(
       throw serverApiError;
     }
     if (isEnableLogNetwork(config.url)) {
+      // Users export the request log, and a service can repeat in its message
+      // what it was sent, such as an account address. A line holds the
+      // status, the code and the request ID, never the message. The caller
+      // still gets the answer with its message.
       defaultLogger.app.network.end({
         requestType: 'axios',
         method: config.method as string,
-        path: config.url as string,
+        path: getRequestLogUrl(config.url) as string,
         statusCode: response.status,
         requestId: config.headers[HEADER_REQUEST_ID_KEY],
         responseCode: data.code,
-        responseErrorMessage: data.code !== 0 ? data.message : '',
       });
       (response as IAxiosResponse<any>).$requestId =
         config.headers[HEADER_REQUEST_ID_KEY];
@@ -492,14 +515,15 @@ axios.interceptors.response.use(
       const isOneKeyDomain = await checkRequestIsOneKeyDomain({
         config,
       });
+      // As in the end line above: the status, the code and the request ID,
+      // never the message of the answer.
       defaultLogger.app.network.error({
         requestType: 'axios',
         method: config.method as string,
-        path: config.url as string,
+        path: getRequestLogUrl(config.url) as string,
         statusCode: response?.status,
         requestId: config.headers[HEADER_REQUEST_ID_KEY],
         responseCode: response?.data?.code,
-        errorMessage: response?.data?.message,
       });
       if (isOneKeyDomain && Number(response.status) === 403) {
         // A business ban is independent of regional HTTP 403 restrictions.

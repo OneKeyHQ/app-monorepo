@@ -39,7 +39,6 @@ import {
   usePerpsAccountLoadingInfoAtom,
   usePerpsActiveAccountAtom,
   usePerpsActiveAccountEnableTradingModeAtom,
-  usePerpsActiveAccountIsAgentReadyAtom,
   usePerpsActiveAccountStatusAtom,
   usePerpsActiveAssetAtom,
   usePerpsActiveAssetCtxAtom,
@@ -80,6 +79,7 @@ import { EPerpsSizeInputMode } from '@onekeyhq/shared/types/hyperliquid/types';
 
 import { useGetAggressiveLimitPriceWarning } from '../../../hooks/useAggressiveLimitPriceWarning';
 import {
+  type IRequestEnableTradingWithDepositFallbackOptions,
   useConfirmHyperliquidTerms,
   useFirstDepositAction,
   useRequestEnableTradingWithDepositFallback,
@@ -114,7 +114,8 @@ import {
   getTradingSideTextColor,
 } from '../../../utils/styleUtils';
 import { buildDefaultTpSlPercent } from '../../../utils/tpslSeed';
-import { PERP_MOBILE_DIALOG_CONTENT_CONTAINER_PROPS } from '../../PerpDialogLayout';
+import { PERP_KEYBOARD_AWARE_DIALOG_CONTENT_CONTAINER_PROPS } from '../../PerpDialogLayout';
+import { PerpKeyboardAwareDialogContent } from '../../PerpKeyboardAwareDialogContent';
 import { PerpsSlider } from '../../PerpsSlider';
 import { PerpsAccountNumberValue } from '../components/PerpsAccountNumberValue';
 import { PerpsFirstDepositPromptCard } from '../components/PerpsFirstDepositPromptCard';
@@ -197,7 +198,6 @@ export function LimitOrderForm({
   const [perpsAccountStatus] = usePerpsActiveAccountStatusAtom();
   const [enableTradingMode] = usePerpsActiveAccountEnableTradingModeAtom();
   const [{ perpConfigCommon }] = usePerpsCommonConfigPersistAtom();
-  const [{ isAgentReady }] = usePerpsActiveAccountIsAgentReadyAtom();
   const perpsPositions = usePerpsAccountScopedActivePositions();
   const { midPrice, midPriceBN } = useTradingPrice();
   const marketDataFreshness = usePerpsOrderFormMarketDataFreshness();
@@ -602,8 +602,8 @@ export function LimitOrderForm({
   }, [displayName, resolvedSizeInputUnit, sideStats, szDecimals]);
 
   const shouldShowEnableTrading = useMemo(
-    () => isAgentReady === false || !perpsAccountStatus.canTrade,
-    [isAgentReady, perpsAccountStatus.canTrade],
+    () => !perpsAccountStatus.canTrade,
+    [perpsAccountStatus.canTrade],
   );
   const isTradingActionLoading = Boolean(
     perpsAccountLoading.selectAccountLoading ||
@@ -695,7 +695,7 @@ export function LimitOrderForm({
       onClose();
     };
     const requestEnableTradingWithLoadingToast = async (
-      beforeDeposit?: () => void,
+      options: IRequestEnableTradingWithDepositFallbackOptions,
     ) => {
       const loadingToast = Toast.loading({
         title: intl.formatMessage({
@@ -704,7 +704,7 @@ export function LimitOrderForm({
         duration: Infinity,
       });
       try {
-        return await requestEnableTradingWithDepositFallback({ beforeDeposit });
+        return await requestEnableTradingWithDepositFallback(options);
       } finally {
         loadingToast?.close();
       }
@@ -736,7 +736,7 @@ export function LimitOrderForm({
 
       const result = await showEnableTradingStepsDialog({
         accountStatus: latestPerpsAccountStatus,
-        onConfirm: async ({ closeDialog }) => {
+        onConfirm: async ({ closeDialog, signing }) => {
           const didAcceptTerms = await confirmHyperliquidTerms();
           if (!didAcceptTerms) {
             return {
@@ -744,9 +744,12 @@ export function LimitOrderForm({
               status: undefined,
             };
           }
-          return requestEnableTradingWithLoadingToast(() => {
-            closeDialog();
-            closeLimitDialog();
+          return requestEnableTradingWithLoadingToast({
+            signing,
+            beforeDeposit: () => {
+              closeDialog();
+              closeLimitDialog();
+            },
           });
         },
       });
@@ -759,7 +762,9 @@ export function LimitOrderForm({
       return false;
     }
 
-    const result = await requestEnableTradingWithLoadingToast(closeLimitDialog);
+    const result = await requestEnableTradingWithLoadingToast({
+      beforeDeposit: closeLimitDialog,
+    });
     return Boolean(result.shouldContinue);
   }, [
     confirmHyperliquidTerms,
@@ -890,6 +895,8 @@ export function LimitOrderForm({
 
   const handlePlace = useCallback(
     async (pressedSide: ITradeSide) => {
+      const expectedAccountAddress = perpsAccount?.accountAddress ?? undefined;
+      const expectedSigner = hyperliquidActions.current.getOrderSigner();
       setSide(pressedSide);
       const isTradingReady = await ensureEnableTrading();
       if (!isTradingReady) {
@@ -1071,6 +1078,7 @@ export function LimitOrderForm({
           formData: builtFormData,
           price: resolvedPrice,
           expectedCoin: symbol,
+          expectedAccountAddress,
           intl,
           aggressiveLimitPriceWarning,
           onConfirmSuccess: onClose,
@@ -1094,6 +1102,8 @@ export function LimitOrderForm({
       try {
         await hyperliquidActions.current.submitOrder({
           assetId: activeTradeInstrument.assetId,
+          expectedAccountAddress,
+          expectedSigner,
           formData: builtFormData,
           price: resolvedPrice,
         });
@@ -1122,6 +1132,7 @@ export function LimitOrderForm({
       limitTif,
       marketDataFreshness,
       onClose,
+      perpsAccount?.accountAddress,
       perpsCustomSettings.skipOrderConfirm,
       reduceOnly,
       resolvePriceForSide,
@@ -1365,6 +1376,12 @@ export function LimitOrderForm({
         referencePrice={referencePriceString}
         sizeInputMode={sizeInputMode}
         sliderPercent={sizePercent}
+        onSliderPercentChange={
+          platformEnv.isNative && !isSpot
+            ? handleSliderPercentChange
+            : undefined
+        }
+        sliderDisabled={!sliderEnabled}
         onRequestManualMode={switchToManual}
         allowMarginInput={!isSpot}
         ifOnDialog
@@ -1734,21 +1751,23 @@ export function showLimitOrderDialog({
           </Dialog.Header>
           <PerpsAccountSelectorProviderMirror>
             <PerpsProviderMirror>
-              <LimitOrderForm
-                sourcePage={{ hostKey, ownerKey }}
-                symbol={symbol}
-                seededPrice={price}
-                displayCoin={displayCoin}
-                onClose={() => {
-                  void dialogInstance.close();
-                }}
-              />
+              <PerpKeyboardAwareDialogContent>
+                <LimitOrderForm
+                  sourcePage={{ hostKey, ownerKey }}
+                  symbol={symbol}
+                  seededPrice={price}
+                  displayCoin={displayCoin}
+                  onClose={() => {
+                    void dialogInstance.close();
+                  }}
+                />
+              </PerpKeyboardAwareDialogContent>
             </PerpsProviderMirror>
           </PerpsAccountSelectorProviderMirror>
         </OverlayPageOwnerScope>
       </OverlayPageHostScope>
     ),
-    contentContainerProps: PERP_MOBILE_DIALOG_CONTENT_CONTAINER_PROPS,
+    contentContainerProps: PERP_KEYBOARD_AWARE_DIALOG_CONTENT_CONTAINER_PROPS,
     showFooter: false,
     onClose: () => {
       void dialogInstance.close();

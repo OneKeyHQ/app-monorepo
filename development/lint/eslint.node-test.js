@@ -1,9 +1,10 @@
 const assert = require('node:assert/strict');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
+const util = require('node:util');
 
 const {
   OXLINT_CONFIG_PATH,
@@ -467,4 +468,278 @@ test('spellchecks changed files that still exist and skips deleted ones (real gi
   } finally {
     fs.rmSync(repoDir, { recursive: true, force: true });
   }
+});
+
+test('checks Android Fabric props in local TSX spreads using oxlint scopes', () => {
+  const fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), 'onekey-fabric-'));
+  const configPath = path.join(fixtureDir, 'oxlintrc.json');
+  const fixturePath = path.join(fixtureDir, 'Transition.tsx');
+  const pluginPath = require.resolve('../plugins/eslint-plugin-onekey');
+  const oxlint = resolvePackageBinary(
+    'oxlint',
+    path.resolve(__dirname, '../..'),
+  );
+  const lint = () =>
+    execFileSync(
+      process.execPath,
+      [oxlint, '--config', configPath, '--format', 'unix', fixturePath],
+      { encoding: 'utf8' },
+    );
+  const write = (guard) =>
+    fs.writeFileSync(
+      fixturePath,
+      `
+      const transitionProps = {
+        pointerEvents: shown ? ('auto' as const) : ('none' as const),
+        ...(!platformEnv.isNative && { transition: 'quick' as const }),
+      } as const;
+      const props = { ...transitionProps, ...${guard} } as const;
+      function Panel(transitionProps: object) {
+        return <View {...(props as typeof props)} />;
+      }
+    `,
+    );
+
+  try {
+    fs.writeFileSync(
+      configPath,
+      JSON.stringify({
+        jsPlugins: [pluginPath],
+        categories: { correctness: 'off' },
+        rules: { 'onekey/no-unsafe-android-fabric-flattening': 'error' },
+      }),
+    );
+    write('{ collapsable: platformEnv.isNativeAndroid ? false : undefined }');
+    assert.doesNotThrow(lint);
+    write('{ collapsable: platformEnv.isNativeIOS ? false : undefined }');
+    assert.throws(lint, { stdout: /Dynamic `pointerEvents` on <View>/ });
+  } finally {
+    fs.rmSync(fixtureDir, { recursive: true, force: true });
+  }
+});
+
+test('oxlint no-restricted-imports overrides preserve global patterns and enforce package hierarchy', () => {
+  const config = parseOxlintConfig(fs.readFileSync(OXLINT_CONFIG_PATH, 'utf8'));
+  const rootRule = config.rules['no-restricted-imports'];
+  assert.equal(rootRule[0], 'error');
+  const rootPatterns = rootRule[1].patterns;
+  assert.ok(rootPatterns.length >= 8, 'Expected at least 8 global patterns');
+
+  const hdCorePattern = rootPatterns.find((p) =>
+    p.group?.includes('@onekeyfe/hd-core'),
+  );
+  assert.ok(hdCorePattern, 'Expected @onekeyfe/hd-core global pattern');
+  assert.equal(hdCorePattern.allowTypeImports, true);
+  assert.ok(
+    hdCorePattern.group.includes('@onekeyfe/hd-core/**'),
+    'Expected @onekeyfe/hd-core/** subpath in global pattern',
+  );
+
+  const restrictedOverrides = (config.overrides ?? []).filter(
+    (override) => override.rules?.['no-restricted-imports'],
+  );
+  assert.ok(
+    restrictedOverrides.length >= 5,
+    'Expected at least 5 overrides defining no-restricted-imports',
+  );
+
+  for (const override of restrictedOverrides) {
+    const rule = override.rules['no-restricted-imports'];
+    assert.equal(rule[0], 'error');
+    const overridePatterns = rule[1].patterns;
+    for (const rootPattern of rootPatterns) {
+      assert.ok(
+        overridePatterns.some((p) => util.isDeepStrictEqual(p, rootPattern)),
+        `Override for ${override.files.join(', ')} is missing global no-restricted-imports pattern for ${JSON.stringify(rootPattern.group)}`,
+      );
+    }
+  }
+
+  const findPackageOverride = (pkgPrefix) => {
+    const match = restrictedOverrides.find((override) =>
+      override.files.some((pattern) => pattern.startsWith(pkgPrefix)),
+    );
+    assert.ok(match, `Missing no-restricted-imports override for ${pkgPrefix}`);
+    return match.rules['no-restricted-imports'][1].patterns;
+  };
+
+  const assertBlocksPackage = (
+    pkgPrefix,
+    blockedPkg,
+    { blockTypeImports = false } = {},
+  ) => {
+    const patterns = findPackageOverride(pkgPrefix);
+    for (const target of [blockedPkg, `${blockedPkg}/**`]) {
+      const matching = patterns.filter((p) => p.group?.includes(target));
+      assert.ok(
+        matching.length > 0,
+        `${pkgPrefix} override must restrict ${target}`,
+      );
+      if (blockTypeImports) {
+        assert.ok(
+          matching.some((p) => !p.allowTypeImports),
+          `${pkgPrefix} override must restrict ${target} including import type`,
+        );
+      }
+    }
+  };
+
+  // packages/components -> shared only
+  assertBlocksPackage('packages/components/', '@onekeyhq/kit', {
+    blockTypeImports: true,
+  });
+  assertBlocksPackage('packages/components/', '@onekeyhq/kit-bg', {
+    blockTypeImports: true,
+  });
+  assertBlocksPackage('packages/components/', '@onekeyhq/core', {
+    blockTypeImports: true,
+  });
+
+  // packages/shared -> none
+  assertBlocksPackage('packages/shared/', '@onekeyhq/kit', {
+    blockTypeImports: true,
+  });
+  assertBlocksPackage('packages/shared/', '@onekeyhq/kit-bg');
+  assertBlocksPackage('packages/shared/', '@onekeyhq/components');
+  assertBlocksPackage('packages/shared/', '@onekeyhq/core');
+
+  // packages/kit-bg -> shared, core only
+  assertBlocksPackage('packages/kit-bg/', '@onekeyhq/kit', {
+    blockTypeImports: true,
+  });
+  assertBlocksPackage('packages/kit-bg/', '@onekeyhq/components');
+
+  // packages/kit -> shared, components, kit-bg (no core value imports)
+  assertBlocksPackage('packages/kit/', '@onekeyhq/core');
+
+  // packages/core -> shared for runtime imports
+  assertBlocksPackage('packages/core/', '@onekeyhq/kit', {
+    blockTypeImports: true,
+  });
+  assertBlocksPackage('packages/core/', '@onekeyhq/components', {
+    blockTypeImports: true,
+  });
+  assertBlocksPackage('packages/core/', '@onekeyhq/kit-bg');
+});
+
+test('package overrides keep global, SDK, local DB, and package hierarchy import restrictions', (t) => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'onekey-imports-'));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const config = parseOxlintConfig(fs.readFileSync(OXLINT_CONFIG_PATH, 'utf8'));
+  fs.writeFileSync(
+    path.join(cwd, '.oxlintrc.json'),
+    JSON.stringify(createTypeAwareOxlintConfig(config)),
+  );
+
+  const packageExtraCases = {
+    components: {
+      bad: [
+        "import '@onekeyhq/core';",
+        "import '@onekeyhq/core/src/foo';",
+        "import type { CoreType } from '@onekeyhq/core/src/foo';",
+        "import '@onekeyhq/kit-bg/src/foo';",
+      ],
+      good: [],
+    },
+    shared: {
+      bad: [
+        "import '@onekeyhq/kit-bg/src/foo';",
+        "import '@onekeyhq/components/src/foo';",
+        "import '@onekeyhq/core/src/foo';",
+      ],
+      good: [
+        "import type { BgType } from '@onekeyhq/kit-bg/src/foo';",
+        "import type { CompType } from '@onekeyhq/components/src/foo';",
+        'export type SharedTypes = [BgType, CompType];',
+      ],
+    },
+    'kit-bg': {
+      bad: [
+        "import '@onekeyhq/components/src/foo';",
+        "import type { KitType } from '@onekeyhq/kit/src/foo';",
+      ],
+      good: [
+        "import type { CompType } from '@onekeyhq/components/src/foo';",
+        'export type BgTypes = [CompType];',
+      ],
+    },
+    kit: {
+      bad: ["import '@onekeyhq/core/src/foo';"],
+      good: [
+        "import type { CoreType } from '@onekeyhq/core/src/foo';",
+        'export type KitTypes = [CoreType];',
+      ],
+    },
+    core: {
+      bad: [
+        "import '@onekeyhq/kit-bg/src/foo';",
+        "import type { CompType } from '@onekeyhq/components/src/foo';",
+      ],
+      good: [
+        "import type { BgType } from '@onekeyhq/kit-bg/src/foo';",
+        'export type CoreTypes = [BgType];',
+      ],
+    },
+  };
+
+  const packages = ['components', 'shared', 'kit-bg', 'kit', 'core'];
+  const expected = [];
+  for (const name of packages) {
+    const dir = path.join(cwd, 'packages', name, 'src');
+    fs.mkdirSync(dir, { recursive: true });
+    const extra = packageExtraCases[name];
+    const cases = {
+      bad: [
+        "import '@onekeyfe/hd-core';",
+        "import '@onekeyfe/hd-core/dist/types';",
+        "export * from '@onekeyfe/hd-core';",
+        "export const sdk = import('@onekeyfe/hd-core');",
+        "import './localDbInstance';",
+        "import './localDbInstance.native';",
+        "import '@onekeyhq/desktop/app/i18n';",
+        "import './v4localDbInstance.native';",
+        "import './v4ToV5Migration/v4appStorage';",
+        "import './v4localDBStoreNames.native';",
+        "import { atom } from 'jotai';",
+        "import { useAtom } from 'jotai';",
+        "import { useSetAtom } from 'jotai';",
+        ...extra.bad,
+      ],
+      good: [
+        "import type { CoreApi } from '@onekeyfe/hd-core';",
+        "import type { SubType } from '@onekeyfe/hd-core/dist/types';",
+        "import { type Device } from '@onekeyfe/hd-core';",
+        "import './localDb';",
+        "import { useAtomValue } from 'jotai';",
+        'export type Pair = [CoreApi, Device, SubType];',
+        'export const useVal = useAtomValue;',
+        ...extra.good,
+      ],
+    };
+    for (const [file, lines] of Object.entries(cases)) {
+      fs.writeFileSync(path.join(dir, `${file}.ts`), lines.join('\n'));
+    }
+    expected.push(
+      ...cases.bad.map((_, i) => `packages/${name}/src/bad.ts:${i + 1}`),
+    );
+  }
+
+  const result = spawnSync(
+    process.execPath,
+    [resolvePackageBinary('oxlint'), '--format', 'json', 'packages'],
+    { cwd, encoding: 'utf8' },
+  );
+  assert.equal(result.status, 1, result.stderr);
+  const { diagnostics } = JSON.parse(result.stdout);
+  const errors = diagnostics.filter(
+    (d) => d.code === 'eslint(no-restricted-imports)' && d.severity === 'error',
+  );
+  assert.deepEqual(
+    errors
+      .map(
+        (d) => `${d.filename.replaceAll('\\', '/')}:${d.labels[0].span.line}`,
+      )
+      .toSorted(),
+    expected.toSorted(),
+  );
 });

@@ -1,6 +1,4 @@
 /* cspell:ignore Infini */
-import type { ISubscriptionPeriod } from '@onekeyhq/kit/src/views/Prime/hooks/usePrimePaymentTypes';
-
 import type {
   IE2EESocketUserInfo,
   IPrimeTransferData,
@@ -14,6 +12,8 @@ import type {
   IEOneKeyDeepLinkParams,
 } from '../consts/deeplinkConsts';
 import type { SearchDevice } from '@onekeyfe/hd-core';
+
+export type ISubscriptionPeriod = 'P1Y' | 'P1M';
 
 export enum EPrimePages {
   PrimeDashboard = 'PrimeDashboard',
@@ -52,14 +52,22 @@ export enum EPrimeFeatures {
   ExtendedHistory = 'ExtendedHistory',
   ReceiveRiskMonitoring = 'ReceiveRiskMonitoring',
   AddressRiskCheck = 'AddressRiskCheck',
+  PrioritySupport = 'PrioritySupport',
 }
+
+// Why a free-trial entry opened the dashboard. loginDialog: the Get Prime
+// link of the free use login dialog.
+export type IPrimeDashboardFreeTrialReason =
+  | 'exhausted'
+  | 'notOpen'
+  | 'loginDialog';
 
 export type IPrimeParamList = {
   [EPrimePages.PrimeDashboard]: {
     networkId?: string;
     fromFeature?: EPrimeFeatures;
     // Set when a free-trial entry opened the dashboard (analytics only)
-    freeTrialReason?: 'exhausted' | 'notOpen';
+    freeTrialReason?: IPrimeDashboardFreeTrialReason;
     fromDeepLink?: boolean;
     // Preselected plan, e.g. a card checkout handed off from the extension popup
     selectedSubscriptionPeriod?: ISubscriptionPeriod;

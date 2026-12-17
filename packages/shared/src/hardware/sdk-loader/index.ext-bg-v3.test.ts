@@ -45,6 +45,7 @@ beforeEach(() => {
 
 it('keeps the service worker on the offscreen RPC proxy', async () => {
   const { default: offscreenApiProxy } =
+    // oxlint-disable-next-line no-restricted-imports -- Test verifies the MV3 offscreen proxy mock used by index.ext-bg-v3.
     await import('@onekeyhq/kit-bg/src/offscreens/instance/offscreenApiProxy');
   const sdk = await importHardwareSDKLowLevel(EHardwareTransportType.WEBUSB);
   expect(sdk).toBe(offscreenApiProxy.hardwareSDKLowLevel);
@@ -89,6 +90,7 @@ it.each([EHardwareTransportType.Bridge, undefined])(
   'delegates Bridge/default transport %s to its separate offscreen client',
   async (hardwareTransportType) => {
     const { default: proxy } =
+      // oxlint-disable-next-line no-restricted-imports -- Test verifies the MV3 offscreen proxy mock used by index.ext-bg-v3.
       await import('@onekeyhq/kit-bg/src/offscreens/instance/offscreenApiProxy');
     const sdk = await importHardwareSDK({ hardwareTransportType });
     const lowLevel = await importHardwareSDKLowLevel(hardwareTransportType);

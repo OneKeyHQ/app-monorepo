@@ -1,4 +1,5 @@
 import { preloadImages } from '@onekeyhq/components/src/primitives/Image/preload';
+import type { IPreloadImageSource } from '@onekeyhq/components/src/primitives/Image/type';
 import { s } from '@onekeyhq/components/src/utils/scale';
 import { CONTEXT_ATOM_COLD_START_CACHE_KEYS } from '@onekeyhq/shared/src/consts/jotaiConsts';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -50,10 +51,11 @@ type ITokenSelectorImageItem = {
 
 const REMOTE_IMAGE_URI_RE = /^https?:\/\//i;
 const COLD_START_IMAGE_PRELOAD_LIMIT = 96;
-// Logical size of the image inside a home wallet banner card. WalletBanner
-// renders with this exact size, so the cold-start prewarm below produces the
-// same resize URL + decode thumbnail as the first paint (cache-key match).
-export const WALLET_BANNER_IMAGE_SIZE = 56;
+// Logical size of the image inside a home wallet banner card, the same in the
+// stacked cards and on the wide web strip. WalletBanner renders with this exact
+// size, so the cold-start prewarm below produces the same resize URL + decode
+// thumbnail as the first paint (cache-key match).
+export const WALLET_BANNER_IMAGE_SIZE = 48;
 const WALLET_BANNER_IMAGE_LIMIT = 8;
 // Logical size of the network avatar in the home header trigger (`$6`).
 // NetworkAvatar renders at this size, so the prewarm resolves to the same
@@ -144,7 +146,7 @@ function buildPerpsTokenSelectorImagePreloadItems({
 }: {
   uris: string[];
   tokenSizes: readonly ITokenSize[];
-}): IImagePreloadItem[] {
+}) {
   const resizeWidths = [
     ...new Set(tokenSizes.map((size) => getTokenImageResizeWidth(size))),
   ];
@@ -217,6 +219,7 @@ function collectWalletBannerImageItems({
   snapshot: IColdStartSnapshot;
 }) {
   const seen = new Set<string>();
+  const resizeWidth = WALLET_BANNER_IMAGE_SIZE;
   for (const value of getSnapshotValuesByColdStartKey({
     snapshot,
     coldStartCacheKey: CONTEXT_ATOM_COLD_START_CACHE_KEYS.walletTopBannersAtom,
@@ -234,7 +237,7 @@ function collectWalletBannerImageItems({
         !seen.has(uri)
       ) {
         seen.add(uri);
-        items.push({ uri, resizeWidth: WALLET_BANNER_IMAGE_SIZE });
+        items.push({ uri, resizeWidth });
       }
     }
   }
@@ -679,7 +682,7 @@ export function waitForColdStartCriticalImages(): Promise<number> {
   return coldStartCriticalImagesTask ?? startColdStartImagePrewarm();
 }
 
-export function prewarmPerpsTokenSelectorImages(
+export function createPerpsTokenSelectorImagePrewarm(
   items: ITokenSelectorImageItem[],
   options: IPerpsTokenSelectorImagePreloadOptions = {},
 ) {
@@ -695,13 +698,36 @@ export function prewarmPerpsTokenSelectorImages(
     uris: remainingUris,
     tokenSizes,
   });
-  if (remainingItems.length) {
-    void prewarmImageUris(remainingItems, {
-      limit: remainingItems.length,
-    });
-  }
-  return prewarmImageUris(criticalItems, {
-    awaitPreload: true,
-    limit: criticalItems.length,
-  });
+  let retrySources: IPreloadImageSource[] | undefined;
+  let task: Promise<number> | undefined;
+  return () => {
+    if (task) return task;
+    if (!retrySources && remainingItems.length) {
+      void prewarmImageUris(remainingItems, { limit: remainingItems.length });
+    }
+    const sources = retrySources ?? criticalItems;
+    const failed: IPreloadImageSource[] = [];
+    task = preloadImages(sources, {
+      onSourceError: (source) => failed.push(source),
+    })
+      .catch(() => {
+        // A batch-level error leaves the individual outcomes unknown.
+        failed.length = 0;
+        return false;
+      })
+      .then((warmed) => {
+        if (warmed) return criticalItems.length;
+        retrySources = failed.length ? failed : sources;
+        task = undefined;
+        return 0;
+      });
+    return task;
+  };
+}
+
+export function prewarmPerpsTokenSelectorImages(
+  items: ITokenSelectorImageItem[],
+  options?: IPerpsTokenSelectorImagePreloadOptions,
+) {
+  return createPerpsTokenSelectorImagePrewarm(items, options)();
 }

@@ -9,7 +9,9 @@ import {
   isStockSwapHistoryItem,
   isSwapHistoryTerminalStatus,
 } from '@onekeyhq/shared/src/utils/swapHistoryUtils';
+import { getSwapTwapTradeAgainPrefill } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
+import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
 import {
   EProtocolOfExchange,
   ESwapLimitOrderStatus,
@@ -59,6 +61,16 @@ function getTokenIdentity(token?: ISwapToken): ISwapToken | undefined {
       ? { isNative: token.isNative }
       : {}),
     ...(typeof token.isStock === 'boolean' ? { isStock: token.isStock } : {}),
+    ...(token.isStock && token.stock
+      ? {
+          stock: {
+            subtitle: '',
+            sourceLogoUri: '',
+            stockId: token.stock.stockId,
+            underlyingAssetTicker: token.stock.underlyingAssetTicker,
+          },
+        }
+      : {}),
     ...(typeof token.riskLevel === 'number' && Number.isFinite(token.riskLevel)
       ? { riskLevel: token.riskLevel }
       : {}),
@@ -144,6 +156,21 @@ export function buildLimitOrderTradeAgainParams(
     importFromToken: fromToken,
     importToToken: toToken,
     swapTabSwitchType: ESwapTabSwitchType.LIMIT,
+    tradeAgainFromHistory: true,
+  };
+}
+
+export function buildTwapOrderTradeAgainParams(
+  order: ISwapTwapLocalOrder,
+): Omit<ITradeAgainRouteParams, 'swapTabSwitchType'> & {
+  swapTabSwitchType: ESwapTabSwitchType.TWAP;
+} {
+  const prefill = getSwapTwapTradeAgainPrefill(order);
+  return {
+    importFromToken: prefill.fromToken,
+    importToToken: prefill.toToken,
+    fromAmount: prefill.fromTokenAmount,
+    swapTabSwitchType: ESwapTabSwitchType.TWAP,
     tradeAgainFromHistory: true,
   };
 }

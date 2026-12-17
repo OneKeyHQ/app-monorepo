@@ -8,6 +8,7 @@ import type { IMarketWatchListItemV2 } from '@onekeyhq/shared/types/market';
 import { MarketWidgetSync } from './index.native';
 
 const mockSetConfiguration = jest.fn(async (_value: unknown) => undefined);
+const mockEmitToSelf = jest.fn();
 const mockSetChartMode = jest.fn(
   async (_mode: IMarketWidgetChartMode) => undefined,
 );
@@ -38,13 +39,19 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useMarketDetailChartDisplayModePersistAtom: () => [{ mode: mockChartMode }],
 }));
 jest.mock('@onekeyhq/shared/src/eventBus/appEventBus', () => ({
-  EAppEventBusNames: { MarketWatchListV2Changed: 'watchlist' },
+  EAppEventBusNames: {
+    MarketWatchListV2Changed: 'watchlist',
+    MarketWidgetConfigurationSynced: 'widget-configuration-synced',
+  },
   appEventBus: {
     on: (_name: string, callback: () => void) => {
       mockWatchlistChanged = callback;
     },
     off: () => {
       mockWatchlistChanged = undefined;
+    },
+    emitToSelf: (event: unknown) => {
+      mockEmitToSelf(event);
     },
   },
 }));
@@ -164,6 +171,34 @@ describe('native market widget sync host', () => {
     );
   });
 
+  it('writes all favorites when one native address lookup fails', async () => {
+    mockGetNativeTokenAddress.mockRejectedValueOnce(new Error('Lookup failed'));
+    mockWatchlist = [
+      { chainId: 'evm--1', contractAddress: '', isNative: true },
+      { chainId: 'evm--56', contractAddress: '', isNative: true },
+      { assetId: 'bitcoin', chainId: '', contractAddress: '' },
+    ];
+
+    render(<MarketWidgetSync />);
+
+    await waitFor(() => expect(mockSetConfiguration).toHaveBeenCalledTimes(1));
+    expect(mockSetConfiguration).toHaveBeenCalledWith(
+      expect.objectContaining({
+        assets: [
+          expect.objectContaining({
+            chainId: 'evm--1',
+            requestTokenAddress: '',
+          }),
+          expect.objectContaining({
+            chainId: 'evm--56',
+            requestTokenAddress: '0xeeee',
+          }),
+          expect.objectContaining({ assetId: 'bitcoin' }),
+        ],
+      }),
+    );
+  });
+
   it('does not query background services on older binaries without the native module', async () => {
     mockSupported = false;
     render(<MarketWidgetSync />);
@@ -172,6 +207,24 @@ describe('native market widget sync host', () => {
     });
     expect(mockReadWatchlist).not.toHaveBeenCalled();
     expect(mockSetConfiguration).not.toHaveBeenCalled();
+  });
+
+  it('notifies the editor only after the native configuration is written', async () => {
+    let finishWrite = () => {};
+    mockSetConfiguration.mockReturnValueOnce(
+      new Promise<undefined>((resolve) => {
+        finishWrite = () => resolve(undefined);
+      }),
+    );
+    render(<MarketWidgetSync />);
+    await waitFor(() => expect(mockSetConfiguration).toHaveBeenCalledTimes(1));
+    expect(mockEmitToSelf).not.toHaveBeenCalled();
+    await act(async () => finishWrite());
+    expect(mockEmitToSelf).toHaveBeenCalledWith({
+      type: 'widget-configuration-synced',
+      payload: undefined,
+      isRemote: false,
+    });
   });
 
   it('clears exported identities in the masked runtime without reading the real watchlist', async () => {

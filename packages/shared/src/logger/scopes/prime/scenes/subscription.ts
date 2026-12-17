@@ -1,8 +1,11 @@
 /* cspell:ignore Infini */
 // eslint-disable-next-line @typescript-eslint/consistent-type-imports
-import type { ISubscriptionPeriod } from '@onekeyhq/kit/src/views/Prime/hooks/usePrimePaymentTypes';
 import type { EOAuthSocialLoginProvider } from '@onekeyhq/shared/src/consts/authConsts';
-import type { EPrimeFeatures } from '@onekeyhq/shared/src/routes/prime';
+import type {
+  EPrimeFeatures,
+  IPrimeDashboardFreeTrialReason,
+  ISubscriptionPeriod,
+} from '@onekeyhq/shared/src/routes/prime';
 import { sanitizeCaptchaDiagnostic } from '@onekeyhq/shared/src/utils/captchaDiagnostics';
 import type { ICaptchaDiagnostic } from '@onekeyhq/shared/src/utils/captchaDiagnostics';
 import type {
@@ -24,6 +27,10 @@ import type {
   IOneKeyIdAuthFailureStep,
   IOneKeyIdAuthFailureTrigger,
 } from '@onekeyhq/shared/src/utils/sensitiveErrorMessageUtils';
+import type {
+  IPrimeGiftDiscoveryChannel,
+  IPrimeGiftDiscoveryOptionSet,
+} from '@onekeyhq/shared/types/prime/primeGiftTypes';
 import type { IPrimeInfiniPaymentSource } from '@onekeyhq/shared/types/prime/primeTypes';
 
 import { BaseScene } from '../../../base/baseScene';
@@ -97,6 +104,10 @@ export type IPrimeManageSubscriptionTarget =
   | 'infiniPage'
   | 'externalUrl'
   | 'unresolved';
+
+export type IPrimeManageSubscriptionEntryPoint =
+  | 'userMenu'
+  | 'billingIssueAlert';
 
 // Strip query string and hash before a request URL reaches the analytics
 // server: they may carry tokens or other request-scoped material.
@@ -328,7 +339,7 @@ export class PrimeSubscriptionScene extends BaseScene {
     isPrimeActive: boolean;
     // Set when the dashboard is opened by the free-trial flow
     entitlementSource?: IPrimeEntitlementSource;
-    freeTrialReason?: 'exhausted' | 'notOpen';
+    freeTrialReason?: IPrimeDashboardFreeTrialReason;
   }) {
     return {
       featureName,
@@ -432,6 +443,7 @@ export class PrimeSubscriptionScene extends BaseScene {
     errorCode,
     source,
     entry,
+    claimSource,
   }: {
     result: 'success' | 'failed' | 'unknown';
     isPrimeActiveBeforeRedeem: boolean;
@@ -439,6 +451,9 @@ export class PrimeSubscriptionScene extends BaseScene {
     errorCode?: number;
     source?: IPrimeGiftAnalyticsSource;
     entry?: 'primeGift';
+    // Claim-source option id, so every gift claim can be joined to its answer.
+    // `source` here is already the entry, hence the different name.
+    claimSource?: IPrimeGiftDiscoveryChannel;
   }) {
     return {
       result,
@@ -446,7 +461,40 @@ export class PrimeSubscriptionScene extends BaseScene {
       addedDays,
       errorCode,
       ...(source && entry ? { source, entry } : {}),
+      ...(source && entry && claimSource ? { claimSource } : {}),
     };
+  }
+
+  /** The claim-source question became visible after device verification. */
+  @LogToServer()
+  public primeClaimSourceShown({
+    entry,
+    optionSet,
+  }: {
+    entry: IPrimeGiftAnalyticsSource;
+    optionSet: IPrimeGiftDiscoveryOptionSet;
+  }) {
+    return { entry, optionSet };
+  }
+
+  /**
+   * User pressed claim with an answer selected. `source` is the option id,
+   * never localized text. `position` is the 1-based slot of the answer in
+   * the shuffled list, used to check order bias.
+   */
+  @LogToServer()
+  public primeClaimSourceSubmitted({
+    source,
+    position,
+    optionSet,
+    entry,
+  }: {
+    source: IPrimeGiftDiscoveryChannel;
+    position: number;
+    optionSet: IPrimeGiftDiscoveryOptionSet;
+    entry: IPrimeGiftAnalyticsSource;
+  }) {
+    return { source, position, optionSet, entry };
   }
 
   /** Banner became actually visible for an eligible unclaimed gift. */
@@ -525,17 +573,21 @@ export class PrimeSubscriptionScene extends BaseScene {
     featureName,
     isLoggedIn,
     paymentMethod,
+    freeTrialReason,
   }: {
     subscriptionPeriod: ISubscriptionPeriod;
     featureName?: EPrimeFeatures;
     isLoggedIn: boolean;
     paymentMethod?: IPrimePaymentMethod;
+    // Set when a free-trial entry opened the dashboard
+    freeTrialReason?: IPrimeDashboardFreeTrialReason;
   }) {
     return {
       subscriptionPeriod,
       featureName,
       isLoggedIn,
       paymentMethod,
+      freeTrialReason,
     };
   }
 
@@ -762,10 +814,21 @@ export class PrimeSubscriptionScene extends BaseScene {
   @LogToServer()
   public primeManageSubscriptionClick({
     target,
+    entryPoint,
   }: {
     target: IPrimeManageSubscriptionTarget;
+    entryPoint: IPrimeManageSubscriptionEntryPoint;
   }) {
-    return { target };
+    return { target, entryPoint };
+  }
+
+  /**
+   * Prime billing issue alert shown (renewal charge failed).
+   * Deduplicated by the caller to once per session.
+   */
+  @LogToServer()
+  public primeBillingIssueAlertShow() {
+    return {};
   }
 
   @LogToLocal()

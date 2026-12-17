@@ -217,9 +217,13 @@ export const useReferFriends = ({
   }, []);
 
   const runReferralEntry = useCallback(
-    async (navigate: (isLogin: boolean) => void | Promise<void>) => {
-      if (!mountedRef.current || attemptRef.current || !activeRef.current)
-        return;
+    async (
+      navigate: (isLogin: boolean) => void | boolean | Promise<void | boolean>,
+      isForegroundDelivery?: boolean,
+    ) => {
+      if (!mountedRef.current || attemptRef.current || !activeRef.current) {
+        return false;
+      }
       let cancelWait: () => void = () => undefined;
       let cancelled = false;
       let navigating = false;
@@ -266,7 +270,9 @@ export const useReferFriends = ({
             timeoutTimer = setTimeout(() => resolve('timeout'), 5000);
           }),
         ]);
-        if (cancelled || !activeRef.current || result === 'cancelled') return;
+        if (cancelled || !activeRef.current || result === 'cancelled') {
+          return false;
+        }
         if (result === 'timeout') {
           // Abandon this read so retry can recover even if it never settles.
           loginCheck.invalidate();
@@ -274,16 +280,20 @@ export const useReferFriends = ({
         }
         attempt.committing = true;
         await beforeNavigate?.();
-        if (cancelled) return;
+        if (cancelled) return false;
         navigating = true;
-        await navigate(result);
+        if ((await navigate(result)) === false) return false;
       } catch (error) {
         if (!cancelled && !(error instanceof OverlayCloseCancelledError)) {
+          if (isForegroundDelivery) {
+            throw error;
+          }
           Toast.error({
             title: intl.formatMessage({ id: ETranslations.global_failed }),
             message: intl.formatMessage({ id: ETranslations.global_try_again }),
           });
         }
+        return false;
       } finally {
         clearTimeout(loadingTimer);
         clearTimeout(timeoutTimer);
@@ -358,14 +368,24 @@ export const useReferFriends = ({
   );
 
   const loginForReferral = useCallback(
-    (presentation?: INotificationPresentation) => {
-      void loginOneKeyId({
+    (
+      isForegroundDelivery?: boolean,
+      presentation?: INotificationPresentation,
+    ) => {
+      const login = loginOneKeyId({
         toOneKeyIdPageOnLoginSuccess: false,
+        ...(isForegroundDelivery ? { resolveOnPresentation: true } : {}),
         ...(presentation && { presentation }),
-      }).catch((error) => {
+      });
+      if (isForegroundDelivery) return login;
+      if (!presentation) {
+        void login;
+        return;
+      }
+      void login.catch((error) => {
         if (
           !(error instanceof PrimeLoginDialogCancelError) &&
-          presentation?.canPresent() !== false
+          presentation.canPresent()
         ) {
           errorToastUtils.showToastOfError(error);
         }
@@ -377,28 +397,30 @@ export const useReferFriends = ({
   const toInviteRewardPage = useCallback(
     (
       params?: IInviteRewardRouteParams,
+      isForegroundDelivery?: boolean,
       presentation?: INotificationPresentation,
     ) =>
       runReferralEntry(async (isLogin) => {
-        if (presentation?.canPresent() === false) return;
+        if (presentation?.canPresent() === false) return false;
         if (isLogin) {
           await openReferralPage(true, params);
-        } else {
-          loginForReferral(presentation);
+          presentation?.onPresented();
           return;
         }
-        presentation?.onPresented();
-      }),
+        await loginForReferral(isForegroundDelivery, presentation);
+        return presentation?.canPresent() !== false;
+      }, isForegroundDelivery),
     [loginForReferral, openReferralPage, runReferralEntry],
   );
 
   const toHardwareSalesRewardPage = useCallback(
     async (
       params?: { showOrderDetail?: boolean; orderId?: string },
+      isForegroundDelivery?: boolean,
       presentation?: INotificationPresentation,
     ) => {
       const isLogin = await backgroundApiProxy.servicePrime.isLoggedIn();
-      if (presentation?.canPresent() === false) return;
+      if (presentation?.canPresent() === false) return false;
       if (isLogin) {
         if (shouldOpenReferralInExtensionExpandTab) {
           await openExtensionReferralInExpandTab(
@@ -422,15 +444,15 @@ export const useReferFriends = ({
             navigation.switchTab(ETabRoutes.ReferFriends);
           }
           await timerUtils.wait(50);
-          if (presentation?.canPresent() === false) return;
+          if (presentation?.canPresent() === false) return false;
           rootNavigationRef.current?.navigate(
             ETabReferFriendsRoutes.TabHardwareSalesReward,
             params,
           );
         }
       } else {
-        loginForReferral(presentation);
-        return;
+        await loginForReferral(isForegroundDelivery, presentation);
+        return presentation?.canPresent() !== false;
       }
       presentation?.onPresented();
     },
@@ -438,9 +460,14 @@ export const useReferFriends = ({
   );
 
   const openHardwareSalesOrderDetail = useCallback(
-    (orderId: string, presentation?: INotificationPresentation) =>
+    (
+      orderId: string,
+      isForegroundDelivery?: boolean,
+      presentation?: INotificationPresentation,
+    ) =>
       toHardwareSalesRewardPage(
         { showOrderDetail: true, orderId },
+        isForegroundDelivery,
         presentation,
       ),
     [toHardwareSalesRewardPage],

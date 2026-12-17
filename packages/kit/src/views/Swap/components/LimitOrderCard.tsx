@@ -106,6 +106,8 @@ const LimitOrderCard = ({
         <SwapTxHistoryAvatar
           fromUri={fromTokenInfo?.logoURI ?? ''}
           toUri={toTokenInfo?.logoURI ?? ''}
+          fromSymbol={fromTokenInfo?.symbol}
+          toSymbol={toTokenInfo?.symbol}
         />
         <YStack>
           <XStack alignItems="center" gap="$1" flex={1}>
@@ -338,6 +340,7 @@ const LimitOrderCard = ({
             {label}
           </SizableText>
           <Progress
+            animated={false}
             w={gtMd ? progressWidth : 120}
             h="$1"
             progressColor="$neutral5"

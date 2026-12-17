@@ -129,6 +129,8 @@ import {
 } from '../../utils/mobileLayoutTrace';
 import {
   type IPerpsMarketDataFreshness,
+  PERPS_MARKET_DATA_GRACE_MS,
+  PERPS_MARKET_DATA_STALE_MS,
   getPerpsMarketDataBlockedMessageIds,
   getPerpsMarketDataFreshness,
   isPerpsOrderFormDataOfInstrument,
@@ -261,6 +263,7 @@ async function getLatestPerpsMarketDataFreshness(
         readyState?.readyState === PERPS_WEBSOCKET_OPEN_READY_STATE,
       networkConnected: networkStatus?.connected,
       lastMessageAt: networkStatus?.lastMessageAt ?? null,
+      staleMs: PERPS_MARKET_DATA_STALE_MS + PERPS_MARKET_DATA_GRACE_MS,
     }),
     isDataOfInstrument,
   );
@@ -1375,7 +1378,7 @@ function SideButtonInternal({
         }
         const result = await showEnableTradingStepsDialog({
           accountStatus: latestPerpsAccountStatus,
-          onConfirm: async ({ closeDialog }) => {
+          onConfirm: async ({ closeDialog, signing }) => {
             if (shouldIgnoreResult()) {
               return stopResult;
             }
@@ -1384,6 +1387,7 @@ function SideButtonInternal({
               return stopResult;
             }
             return requestEnableTradingWithDepositFallback({
+              signing,
               beforeDeposit: () => {
                 closeDialog();
                 beforeDeposit?.();
@@ -1651,6 +1655,8 @@ function SideButtonInternal({
         showOrderConfirmDialog({
           sourcePage,
           overrideSide: side,
+          expectedAccountAddress:
+            submitState.perpsAccount?.accountAddress ?? undefined,
           intl,
           aggressiveLimitPriceWarning,
         });
@@ -1788,7 +1794,7 @@ function SideButtonInternal({
         testID={isLong ? PerpTestIDs.LongButton : PerpTestIDs.ShortButton}
         size="medium"
         childrenAsText={false}
-        borderRadius="$4"
+        borderRadius={isMobile ? '$5' : '$4'}
         bg={buttonStyles.bg}
         hoverStyle={!buttonDisabled ? { bg: buttonStyles.hoverBg } : undefined}
         pressStyle={!buttonDisabled ? { bg: buttonStyles.pressBg } : undefined}
@@ -1800,13 +1806,13 @@ function SideButtonInternal({
         }
         opacity={shouldPreserveDisabledButtonStyle ? 1 : undefined}
         onPress={handlePress}
-        h={36}
+        h={isMobile ? 42 : 36}
         py={!orderValue.isZero() && orderValue.isFinite() ? '$0.5' : undefined}
       >
-        <YStack alignItems="center" gap={2}>
+        <YStack alignItems="center" gap={isMobile ? 0 : 2}>
           <SizableText
-            size={isMobile ? '$bodySmMedium' : '$bodyMdMedium'}
-            lineHeight={isMobile ? 16 : 18}
+            size={isMobile ? '$headingSm' : '$bodyMdMedium'}
+            lineHeight={isMobile ? 20 : 18}
             color={labelColor}
             numberOfLines={1}
           >
@@ -1815,10 +1821,10 @@ function SideButtonInternal({
 
           {buttonSecondaryText ? (
             <SizableText
-              fontSize={11}
+              size={isMobile ? '$bodySmMedium' : '$bodyXs'}
               color={labelColor}
-              opacity={0.8}
-              lineHeight={11}
+              opacity={isMobile ? 1 : 0.8}
+              lineHeight={isMobile ? 16 : 11}
               numberOfLines={1}
             >
               {buttonSecondaryText}
@@ -2152,7 +2158,7 @@ function EmptySizeSideButton({
         }
         const result = await showEnableTradingStepsDialog({
           accountStatus: latestPerpsAccountStatus,
-          onConfirm: async ({ closeDialog }) => {
+          onConfirm: async ({ closeDialog, signing }) => {
             if (shouldIgnoreResult()) {
               return stopResult;
             }
@@ -2161,6 +2167,7 @@ function EmptySizeSideButton({
               return stopResult;
             }
             return requestEnableTradingWithDepositFallback({
+              signing,
               beforeDeposit: () => {
                 closeDialog();
                 beforeDeposit?.();
@@ -2357,7 +2364,7 @@ function EmptySizeSideButton({
         testID={isLong ? PerpTestIDs.LongButton : PerpTestIDs.ShortButton}
         size="medium"
         childrenAsText={false}
-        borderRadius="$4"
+        borderRadius={isMobile ? '$5' : '$4'}
         bg={buttonStyles.bg}
         hoverStyle={!buttonDisabled ? { bg: buttonStyles.hoverBg } : undefined}
         pressStyle={!buttonDisabled ? { bg: buttonStyles.pressBg } : undefined}
@@ -2369,12 +2376,12 @@ function EmptySizeSideButton({
         }
         opacity={shouldPreserveDisabledButtonStyle ? 1 : undefined}
         onPress={handlePress}
-        h={36}
+        h={isMobile ? 42 : 36}
       >
         <YStack alignItems="center" gap={2}>
           <SizableText
-            size={isMobile ? '$bodySmMedium' : '$bodyMdMedium'}
-            lineHeight={isMobile ? 16 : 18}
+            size={isMobile ? '$headingSm' : '$bodyMdMedium'}
+            lineHeight={isMobile ? 20 : 18}
             color={labelColor}
             numberOfLines={1}
           >

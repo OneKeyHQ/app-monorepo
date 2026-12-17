@@ -1,4 +1,7 @@
+import { useRef } from 'react';
+
 import { useIntl } from 'react-intl';
+import { StyleSheet } from 'react-native';
 
 import {
   Icon,
@@ -10,6 +13,21 @@ import {
 import type { IIconProps } from '@onekeyhq/components';
 import { SupportUnreadDot } from '@onekeyhq/kit/src/components/SupportUnreadDot';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+
+type ITabKeyEvent = {
+  key: string;
+  altKey?: boolean;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+  preventDefault: () => void;
+};
+
+const FOCUS_VISIBLE_STYLE = {
+  outlineWidth: 2,
+  outlineStyle: 'solid',
+  outlineColor: '$focusRing',
+} as const;
 
 export function SupportNavigation({
   home,
@@ -29,6 +47,7 @@ export function SupportNavigation({
   loading?: boolean;
 }) {
   const intl = useIntl();
+  const tabs = useRef<({ focus?: () => void } | null)[]>([]);
   const items: {
     id: string;
     label: string;
@@ -56,38 +75,67 @@ export function SupportNavigation({
   return (
     <XStack
       testID="support-navigation"
+      role="tablist"
       bg="$bgApp"
-      borderTopWidth={1}
+      borderTopWidth={StyleSheet.hairlineWidth}
       borderTopColor="$borderSubdued"
       px="$2"
       py="$2"
     >
-      {items.map((item) => (
+      {items.map((item, index) => (
         <YStack
           key={item.id}
           testID={item.id}
-          role="button"
-          aria-current={item.selected ? 'page' : undefined}
+          role="tab"
+          aria-selected={item.selected}
           accessibilityState={{ selected: item.selected }}
           accessibilityLabel={`${item.label}${item.badge ? ` (${item.badge})` : ''}`}
+          aria-label={`${item.label}${item.badge ? ` (${item.badge})` : ''}`}
           flex={1}
           // Web sizes a flex item from its content; equal tabs must not move
           // when a label loads or changes length.
           flexBasis={0}
-          minHeight={56}
+          minHeight={52}
           alignItems="center"
           justifyContent="center"
-          gap="$2"
+          gap="$1"
           borderRadius="$2"
           hoverStyle={{ bg: '$bgHover' }}
           pressStyle={{ bg: '$bgActive' }}
           onPress={item.onPress}
+          // Keyboard access is web-only, as a tab list: Tab reaches the
+          // selected tab, the arrow keys move to and open the other one, and
+          // Enter or Space opens the focused one.
+          {...(!platformEnv.isNative && {
+            ref: (element: { focus?: () => void } | null) => {
+              tabs.current[index] = element;
+            },
+            tabIndex: item.selected ? 0 : -1,
+            focusVisibleStyle: FOCUS_VISIBLE_STYLE,
+            onKeyDown: (event: ITabKeyEvent) => {
+              // Leave the browser's and system's own shortcuts alone.
+              if (event.altKey || event.ctrlKey || event.metaKey) return;
+              const count = items.length;
+              let next = -1;
+              if (event.key === 'ArrowRight') next = (index + 1) % count;
+              else if (event.key === 'ArrowLeft')
+                next = (index - 1 + count) % count;
+              else if (event.key === 'Home') next = 0;
+              else if (event.key === 'End') next = count - 1;
+              else if (event.key === 'Enter' || event.key === ' ') next = index;
+              if (next < 0) return;
+              event.preventDefault();
+              items[next].onPress();
+              tabs.current[next]?.focus?.();
+            },
+          })}
         >
           <XStack>
             <Icon
               name={item.icon}
               size="$6"
-              color={item.selected ? '$icon' : '$iconSubdued'}
+              // Same colors as the app's own tab bar.
+              color={item.selected ? '$iconActive' : '$iconSubdued'}
             />
             {item.badge ? (
               // Fixed 8 dp: the default size token shrinks on narrow Android
@@ -102,10 +150,12 @@ export function SupportNavigation({
             ) : null}
           </XStack>
           {loading ? (
-            <Skeleton.BodyMd w={56} />
+            <Skeleton.BodySm w={40} />
           ) : (
+            // Only the color marks the selected tab: a weight change would
+            // reflow the label by a pixel.
             <SizableText
-              size={item.selected ? '$bodyMdMedium' : '$bodyMd'}
+              size="$bodySmMedium"
               color={item.selected ? '$text' : '$textSubdued'}
             >
               {item.label}

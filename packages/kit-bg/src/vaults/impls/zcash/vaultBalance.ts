@@ -15,10 +15,6 @@ import type {
   IZcashPoolDetail,
   IZcashSpendSource,
 } from '@onekeyhq/core/src/chains/zcash/sdkZcash/types/sdk';
-import {
-  EAppEventBusNames,
-  appEventBus,
-} from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { LRUCache } from '@onekeyhq/shared/src/utils/cacheUtils';
 import type { IPrivacyChainComposedBalance } from '@onekeyhq/shared/src/utils/privacyChainBalanceUtils';
@@ -40,6 +36,7 @@ import { sumLocalWalletFrozen } from '../../localWallet/frozen';
 import { fetchLocalWalletNativeTokenQuote } from '../../localWallet/nativeTokenPrice';
 import {
   LOCAL_WALLET_DISPLAY_WAIT_MS,
+  notifyLocalWalletBalanceChanged,
   readLastLocalWalletPublicBalance,
   readLocalWalletBalanceStaleFirst,
   readLocalWalletCacheEpoch,
@@ -432,13 +429,13 @@ export async function zcashReadTransparentForDisplay(
           : current.lastRead,
       });
       const changed = !shown || !zcashTransparentDisplaySame(shown, value);
-      if (changed) {
-        appEventBus.emit(EAppEventBusNames.RefreshTokenList, undefined);
-      }
       if (changed || shown?.stale) {
-        appEventBus.emit(EAppEventBusNames.LocalWalletBalanceLanded, {
+        notifyLocalWalletBalanceChanged({
+          backgroundApi: vault.backgroundApi,
           networkId: vault.networkId,
           accountId: account.id,
+          invalidateDisplay: false,
+          refreshTokenList: changed,
         });
       }
     },

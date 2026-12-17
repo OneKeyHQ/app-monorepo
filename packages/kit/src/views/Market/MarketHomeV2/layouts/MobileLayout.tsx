@@ -7,7 +7,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import type { RefObject } from 'react';
+import type { ReactNode, RefObject } from 'react';
 
 import { IconButton, XStack, YStack } from '@onekeyhq/components';
 import { TabBar } from '@onekeyhq/components/src/composite/TabBar';
@@ -19,12 +19,12 @@ import type {
 } from '@onekeyhq/kit/src/components/AppPager/types';
 import { useMarketWatchListV2Atom } from '@onekeyhq/kit/src/states/jotai/contexts/marketV2';
 import { MARKET_TOP_COINS_CATEGORY_ID } from '@onekeyhq/shared/src/consts/marketConsts';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { MarketHighlightStrip } from '../../MarketHighlights/MarketHighlightStrip';
 import { useMarketHighlights } from '../../MarketHighlights/useMarketHighlights';
 import { MarketBannerList } from '../components/MarketBanner';
 import { MarketFilterBarSmall } from '../components/MarketFilterBarSmall';
-import { MarketListColumnHeader } from '../components/MarketListColumnHeader';
 import { useSyncedMarketPerpsCategory } from '../components/MarketPerpsList/hooks/useSyncedMarketPerpsCategory';
 import { MarketPerpsCategorySelector } from '../components/MarketPerpsList/MarketPerpsCategorySelector';
 import { MobileMarketPerpsFlatList } from '../components/MarketPerpsList/MobileMarketPerpsFlatList';
@@ -65,6 +65,9 @@ interface IMobileLayoutProps {
   tabsRef?: RefObject<IAppPagerRef | null>;
   isFocused?: boolean;
   nestedPager?: boolean;
+  // Search row rendered at the top of the collapsible header, so it scrolls
+  // away with the banners.
+  searchHeader?: ReactNode;
 }
 
 // Context for dynamic tab bar values so renderTabBar stays stable.
@@ -163,6 +166,7 @@ function MarketHomeTabBar({
       />
       <YStack height={secondaryHeaderHeight} position="relative">
         <YStack
+          collapsable={platformEnv.isNativeAndroid ? false : undefined}
           display={
             currentFocusedTabName === watchlistTabName && !ctx.isWatchlistEmpty
               ? 'flex'
@@ -204,9 +208,9 @@ function MarketHomeTabBar({
               />
             ) : null}
           </XStack>
-          <MarketListColumnHeader />
         </YStack>
         <YStack
+          collapsable={platformEnv.isNativeAndroid ? false : undefined}
           display={showSpotSubHeader ? 'flex' : 'none'}
           position={showSpotSubHeader ? 'relative' : 'absolute'}
           height="100%"
@@ -250,9 +254,9 @@ function MarketHomeTabBar({
               }}
             />
           ) : null}
-          <MarketListColumnHeader />
         </YStack>
         <YStack
+          collapsable={platformEnv.isNativeAndroid ? false : undefined}
           display={currentFocusedTabName === perpsTabName ? 'flex' : 'none'}
           position={
             currentFocusedTabName === perpsTabName ? 'relative' : 'absolute'
@@ -277,7 +281,6 @@ function MarketHomeTabBar({
               pb: '$3',
             }}
           />
-          <MarketListColumnHeader />
         </YStack>
       </YStack>
     </YStack>
@@ -291,6 +294,7 @@ function MobileLayoutComponent({
   tabsRef,
   isFocused = true,
   nestedPager: _nestedPager = false,
+  searchHeader,
 }: IMobileLayoutProps) {
   const openMarketWatchlistEditDialog = useOpenMarketWatchlistEditDialog();
   const isTokenCacheReady = useIsWatchlistTokenCacheReady();
@@ -311,8 +315,14 @@ function MobileLayoutComponent({
 
   // Watchlist state — used to hide category selector when empty
   const [watchlistState] = useMarketWatchListV2Atom();
+  // The list also shows its empty state when favorites resolve to no rows,
+  // so it reports that state here for the sub-header.
+  const [watchlistShowsEmptyState, setWatchlistShowsEmptyState] =
+    useState(false);
   const isWatchlistEmpty =
-    !watchlistState.data || watchlistState.data.length === 0;
+    !watchlistState.data ||
+    watchlistState.data.length === 0 ||
+    watchlistShowsEmptyState;
 
   // Watchlist category filter state
   const [watchlistFilter, setWatchlistFilter] = useMarketHomeSelection(
@@ -376,6 +386,7 @@ function MobileLayoutComponent({
     () => ({
       renderHeader: () => (
         <YStack bg="$bgApp" pointerEvents="box-none" minHeight={1}>
+          {searchHeader}
           {hasHighlightSlot ? (
             <MarketHighlightStrip
               highlight={highlight}
@@ -387,7 +398,7 @@ function MobileLayoutComponent({
         </YStack>
       ),
     }),
-    [hasHighlightSlot, highlight, highlights],
+    [hasHighlightSlot, highlight, highlights, searchHeader],
   );
 
   // Stable renderTabBar — reads dynamic values from context, not props.
@@ -471,7 +482,10 @@ function MobileLayoutComponent({
             key: 'watchlist',
             name: watchlistTabName,
             children: (
-              <MobileMarketWatchlistFlatList selectedFilter={watchlistFilter} />
+              <MobileMarketWatchlistFlatList
+                selectedFilter={watchlistFilter}
+                onEmptyStateChange={setWatchlistShowsEmptyState}
+              />
             ),
           },
         ]

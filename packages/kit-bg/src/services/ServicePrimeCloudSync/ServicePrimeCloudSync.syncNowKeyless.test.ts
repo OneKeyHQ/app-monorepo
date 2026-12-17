@@ -50,16 +50,15 @@ jest.mock('@onekeyhq/shared/src/background/backgroundDecorators', () => {
 
 jest.mock('../ServiceBase', () => ({
   __esModule: true,
-  default: class ServiceBaseMock {
-    constructor({ backgroundApi }: { backgroundApi: unknown }) {
-      this.backgroundApi = backgroundApi;
-    }
-
-    backgroundApi: unknown;
-
-    showDialogLoading = jest.fn(async () => undefined);
-
-    hideDialogLoading = jest.fn(async () => undefined);
+  default: function ServiceBaseMock(
+    this: object,
+    { backgroundApi }: { backgroundApi: unknown },
+  ) {
+    Object.assign(this, {
+      backgroundApi,
+      showDialogLoading: jest.fn(async () => undefined),
+      hideDialogLoading: jest.fn(async () => undefined),
+    });
   },
 }));
 
@@ -894,7 +893,6 @@ describe('ServicePrimeCloudSync local writes re-check the Cloud key', () => {
     'a hardware %s change cannot overtake a server write paused at DB credential warm-up',
     async (change) => {
       // Exercise real transaction warm-up with a storage-free agent.
-      // eslint-disable-next-line max-classes-per-file
       class SyncWriteDb extends LocalDbBase {
         private agent = new MaskedLocalDbAgent();
 
@@ -1050,24 +1048,44 @@ describe('ServicePrimeCloudSync local writes re-check the Cloud key', () => {
     ).resolves.toBeUndefined();
   });
 
-  test('a push received without the selected hardware credential preserves local records', async () => {
-    jest.mocked(primeCloudSyncPersistAtom.get).mockResolvedValue({
-      isCloudSyncEnabled: false,
-      isCloudSyncEnabledKeyless: true,
-      hardwareCloudSyncKeySource: hardware.keylessCredential!.source,
-    });
-    const { service, syncToScene } = build(() => undefined);
-    const convert = jest.spyOn(service, 'convertServerItemToLocalItem');
-    await service.saveServerSyncItemsToLocal({
-      serverItems: [{ key: 'server-item' } as ICloudSyncServerItem],
-      syncCredential: undefined,
-      serverPwdHash: 'new-data-key',
-      shouldSyncToScene: true,
-    });
-    expect(convert).not.toHaveBeenCalled();
-    expect(mockedLocalDb.addAndUpdateSyncItems).not.toHaveBeenCalled();
-    expect(syncToScene).not.toHaveBeenCalled();
-  });
+  test.each(['noCredential', 'hardwareCredentialMismatch'] as const)(
+    'a hardware push reports %s and preserves local records',
+    async (reason) => {
+      jest.mocked(primeCloudSyncPersistAtom.get).mockResolvedValue({
+        isCloudSyncEnabled: false,
+        isCloudSyncEnabledKeyless: true,
+        hardwareCloudSyncKeySource: hardware.keylessCredential!.source,
+      });
+      const syncCredential: ICloudSyncCredential | undefined =
+        reason === 'noCredential'
+          ? undefined
+          : {
+              ...hardware,
+              keylessCredential: {
+                ...hardware.keylessCredential!,
+                source: {
+                  ...hardware.keylessCredential!.source!,
+                  credentialId: 'other-credential',
+                },
+              },
+            };
+      const { service, syncToScene } = build(() => syncCredential);
+      const convert = jest.spyOn(service, 'convertServerItemToLocalItem');
+      const onPushDisposition = jest.fn();
+      await service.saveServerSyncItemsToLocal({
+        serverItems: [{ key: 'server-item' } as ICloudSyncServerItem],
+        syncCredential,
+        serverPwdHash: 'new-data-key',
+        shouldSyncToScene: true,
+        onPushDisposition,
+      });
+      expect(onPushDisposition).toHaveBeenCalledTimes(1);
+      expect(onPushDisposition).toHaveBeenCalledWith(reason);
+      expect(convert).not.toHaveBeenCalled();
+      expect(mockedLocalDb.addAndUpdateSyncItems).not.toHaveBeenCalled();
+      expect(syncToScene).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe('ServicePrimeCloudSync App password with a hardware Cloud key', () => {
@@ -1678,6 +1696,46 @@ describe('Cloud sync records from opaque server storage', () => {
       }
     },
   );
+
+  test('legacy flush preserves applied foreign cross-space deletion tombstones with empty rawData', async () => {
+    const service = build();
+    const active = { ...valid, pwdHash: 'synthetic-active-key' };
+    const foreignDeletion: IDBCloudSyncItem = {
+      ...active,
+      id: 'synthetic-foreign-custom-rpc-tombstone',
+      dataType: EPrimeCloudSyncDataType.CustomRpc,
+      pwdHash: 'previous-key',
+      isDeleted: true,
+      localSceneUpdated: true,
+      rawData: '',
+    };
+    const selected = { ...credential, masterPasswordUUID: active.pwdHash };
+    db.getAllSyncItems.mockResolvedValue({
+      syncItems: [active, foreignDeletion],
+    });
+    jest.spyOn(service, 'isCloudSyncIsAvailable').mockResolvedValue(true);
+    jest
+      .spyOn(service, 'ensureCloudSyncIsAvailable')
+      .mockResolvedValue(undefined);
+    jest
+      .spyOn(service, 'getActiveSyncMode')
+      .mockResolvedValue(ECloudSyncMode.OnekeyId);
+    jest
+      .spyOn(service, 'fillingSyncItemsMissingDataFromRawData')
+      .mockResolvedValue(undefined);
+    jest.spyOn(service, 'getSyncCredentialSafe').mockResolvedValue(selected);
+    jest.spyOn(service, 'syncPendingItemsToScene').mockResolvedValue(undefined);
+    jest
+      .spyOn(service, 'startServerSyncFlowForItems')
+      .mockResolvedValue(undefined);
+
+    await service.startServerSyncFlowSilently({
+      isFlush: true,
+      throwError: true,
+    });
+
+    expect(db.pruneWrongKeyCloudSyncPoolItems).not.toHaveBeenCalled();
+  });
 
   test.each(['off', 'legacy-active', 'keyless', 'hardware'] as const)(
     'legacy activation helpers leave credentials and the shared pool untouched (%s)',

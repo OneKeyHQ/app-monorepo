@@ -17,6 +17,7 @@ const MARKET_WIDGET_EDITOR_QUERY_KEYS = new Set([
   'profileId',
   'kind',
   'editorSession',
+  'setup',
 ]);
 
 const validAssetId = (value: unknown): value is string =>
@@ -163,13 +164,35 @@ export function parseMarketWidgetLinkUrl(url: string): {
       if (Object.keys(params).length === 0) {
         return { matches: true, target: { kind: 'editor' } };
       }
-      if (Object.keys(params).length !== 1) return { matches: true };
+      const count = Object.keys(params).length;
+      const uuid =
+        /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/iu;
+      const widgetKind =
+        params.kind === 'single' || params.kind === 'list'
+          ? params.kind
+          : undefined;
       if (
-        params.editorSession &&
-        /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/iu.test(
-          params.editorSession,
-        )
+        params.profileId &&
+        uuid.test(params.profileId) &&
+        (count === 1 || (count === 2 && widgetKind))
       ) {
+        return {
+          matches: true,
+          target: {
+            kind: 'editor',
+            profileId: params.profileId.toLowerCase(),
+            ...(widgetKind && { widgetKind }),
+          },
+        };
+      }
+      if (count !== 1) return { matches: true };
+      if (params.setup === '1') {
+        return {
+          matches: true,
+          target: { kind: 'editor' },
+        };
+      }
+      if (params.editorSession && uuid.test(params.editorSession)) {
         return {
           matches: true,
           target: {
@@ -178,22 +201,8 @@ export function parseMarketWidgetLinkUrl(url: string): {
           },
         };
       }
-      if (
-        params.profileId &&
-        /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/iu.test(
-          params.profileId,
-        )
-      ) {
-        return {
-          matches: true,
-          target: { kind: 'editor', profileId: params.profileId.toLowerCase() },
-        };
-      }
-      if (params.kind === 'single' || params.kind === 'list') {
-        return {
-          matches: true,
-          target: { kind: 'editor', widgetKind: params.kind },
-        };
+      if (widgetKind) {
+        return { matches: true, target: { kind: 'editor', widgetKind } };
       }
       return { matches: true };
     }
@@ -281,4 +290,28 @@ export function createMarketWidgetConfigurationWriter({
       return enqueue(mask);
     },
   };
+}
+
+export function shouldShowMarketWidgetBindingHint({
+  isNativeIOS,
+  kind,
+  routeProfileId,
+  editorSession,
+  instanceNumber,
+  unboundCounts,
+}: {
+  isNativeIOS: boolean;
+  kind: IMarketWidgetKind;
+  routeProfileId?: string;
+  editorSession?: string;
+  instanceNumber?: number;
+  unboundCounts?: Partial<Record<IMarketWidgetKind, number>>;
+}): boolean {
+  return (
+    isNativeIOS &&
+    !routeProfileId &&
+    !editorSession &&
+    !instanceNumber &&
+    (unboundCounts?.[kind] ?? 0) > 1
+  );
 }

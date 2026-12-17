@@ -278,6 +278,23 @@ const openUrlInAppBrowserNative = async (
   });
 };
 
+function openViaSystemBrowser(
+  url: string,
+  parsedUrl: ReturnType<typeof parseUrl>,
+) {
+  trackOpenUrl(parsedUrl, 'system');
+  return linkingOpenURL(url);
+}
+
+export async function openUrlInSystemBrowser(url: string) {
+  const trimmedUrl = url.trim();
+  const parsedUrl = parseUrl(trimmedUrl);
+  if (parsedUrl?.urlSchema !== 'http' && parsedUrl?.urlSchema !== 'https') {
+    return false;
+  }
+  return openViaSystemBrowser(trimmedUrl, parsedUrl);
+}
+
 export const openUrlExternal = (
   url: string,
   options?: IOpenUrlExternalOptions,
@@ -293,9 +310,8 @@ export const openUrlExternal = (
     openUrlOutsideNative(trimmedUrl);
     return;
   }
-  const openViaSystemBrowser = () => {
-    trackOpenUrl(parsedUrl, 'system');
-    const opening = linkingOpenURL(trimmedUrl);
+  const openNativeSystemBrowser = () => {
+    const opening = openViaSystemBrowser(trimmedUrl, parsedUrl);
     if (options?.onNativeSystemBrowserOpened) {
       void opening.then(options.onNativeSystemBrowserOpened, () => undefined);
     }
@@ -308,11 +324,11 @@ export const openUrlExternal = (
     // The background JS runtime cannot present a native view controller.
     platformEnv.isNativeBackgroundThread
   ) {
-    openViaSystemBrowser();
+    openNativeSystemBrowser();
     return;
   }
   if (isSystemBrowserOnlyHost(parsedUrl.hostname)) {
-    openViaSystemBrowser();
+    openNativeSystemBrowser();
     return;
   }
   openUrlInAppBrowserNative(trimmedUrl)
@@ -327,7 +343,7 @@ export const openUrlExternal = (
     .catch(() => {
       // e.g. Android NoMatchingActivityException when no installed browser
       // supports Custom Tabs — fall back to the system browser.
-      openViaSystemBrowser();
+      openNativeSystemBrowser();
     });
 };
 
@@ -479,7 +495,11 @@ export function openFiatCryptoUrl(url: string, title?: string): void {
           url,
           title: title ?? '',
           redirectExternalNavigation: true,
+          // The widget URL is signed for a single load (Onramper Signature
+          // V2): reloading it shows "Invalid Link". Keep both user-facing
+          // reload entries (header menu, pull-to-refresh) off.
           hideHeaderRight: true,
+          pullToRefreshEnabled: false,
         },
       },
     });

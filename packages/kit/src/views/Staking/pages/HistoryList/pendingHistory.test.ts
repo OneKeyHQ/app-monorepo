@@ -4,6 +4,7 @@ import type { IToken } from '@onekeyhq/shared/types/token';
 
 import {
   buildPendingStakeHistory,
+  pendingStakeHistoryType,
   resolvePendingTokenLogo,
 } from './pendingHistory';
 
@@ -30,6 +31,52 @@ function makeInfo(
 ): IStakingInfo {
   return { label: EEarnLabels.Stake, protocol: 'Native', tags: [], ...actions };
 }
+
+describe('pendingStakeHistoryType', () => {
+  const choices = {
+    stake: 'Deposit',
+    queue: 'Queue',
+    instantWithdraw: 'Instant',
+    cancel: 'Cancel',
+    claim: 'Claim',
+  };
+  const info: IStakingInfo = {
+    ...makeInfo({ send: { amount: '1', token: receipt } }),
+    label: EEarnLabels.Withdraw,
+  };
+  it('classifies protocol actions independently of which token was sent', () => {
+    expect(
+      pendingStakeHistoryType(
+        { ...info, label: EEarnLabels.Sell },
+        { withdraw: 'Sell' },
+      ),
+    ).toBe('withdraw');
+    expect(
+      pendingStakeHistoryType({ ...info, label: EEarnLabels.Claim }, choices),
+    ).toBe('claim');
+    expect(
+      pendingStakeHistoryType({ ...info, withdrawType: 'queued' }, choices),
+    ).toBe('queue');
+    expect(
+      pendingStakeHistoryType({ ...info, withdrawType: 'cancel' }, choices),
+    ).toBe('cancel');
+    expect(
+      pendingStakeHistoryType({ ...info, withdrawType: 'instant' }, choices),
+    ).toBe('instantWithdraw');
+  });
+  it('does not guess an ambiguous legacy withdrawal', () => {
+    expect(pendingStakeHistoryType(info, choices)).toBeUndefined();
+    expect(pendingStakeHistoryType(info, { withdraw: 'Withdraw' })).toBe(
+      'withdraw',
+    );
+    expect(
+      pendingStakeHistoryType(
+        { ...info, protocol: 'Bitway', withdrawType: 'queued' },
+        { withdraw: 'Queued withdrawal', instantWithdraw: 'Instant' },
+      ),
+    ).toBe('withdraw');
+  });
+});
 
 describe('buildPendingStakeHistory', () => {
   it('uses the sent asset for a first subscription without remote history tokens', () => {

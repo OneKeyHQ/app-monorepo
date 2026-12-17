@@ -1,12 +1,18 @@
 /** @jest-environment jsdom */
+import type { ContextType } from 'react';
+
 import { act, render, waitFor } from '@testing-library/react';
 
+import type { HomeSwapNetworksContext } from '@onekeyhq/kit/src/components/TokenListView/TokenListViewContext';
 import type { IPortfolioCategoryRefreshResult } from '@onekeyhq/kit-bg/src/services/ServiceHardware/serviceHardwarePortfolioSync/ServiceHardwarePortfolioSync';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { buildMergedAllNetworkSnapshot } from '@onekeyhq/shared/src/utils/buildMergedAllNetworkSnapshot';
+import type { ISwapNetwork } from '@onekeyhq/shared/types/swap/types';
 import type {
   ICustomTokenItem,
   IFetchAccountTokensResp,
@@ -55,7 +61,10 @@ const mockEndPortfolioStage = jest.fn(
 const mockShowPortfolioProcessing = jest.fn<Promise<void>, []>(
   async () => undefined,
 );
-const mockCustomTokens: ICustomTokenItem[] = [];
+let mockCustomTokens: ICustomTokenItem[] = [];
+const mockGetHomeDefaultTokenMap = jest.fn(async () => ({}));
+const mockFetchSwapNetworks = jest.fn<Promise<ISwapNetwork[]>, []>();
+let mockHomeSwapNetworks: ContextType<typeof HomeSwapNetworksContext> = null;
 const mockCurrencyMap = {};
 let mockEpoch = 0;
 let mockTokenWorth = '125';
@@ -199,6 +208,7 @@ jest.mock('@onekeyhq/components', () => ({
   Toast: { loading: mockPortfolioLoading, error: mockPortfolioError },
   Stack: () => null,
   Skeleton: { HeadingLg: () => null },
+  useNetInfo: () => ({ isRawInternetReachable: true }),
   onVisibilityStateChange: (listener: (visible: boolean) => void) => {
     mockVisibilityListener = listener;
     return () => {
@@ -222,9 +232,18 @@ jest.mock('@onekeyhq/kit/src/components/Currency', () => ({
 jest.mock('@onekeyhq/kit/src/components/Empty', () => ({
   EmptyAccount: () => null,
 }));
-jest.mock('@onekeyhq/kit/src/components/TokenListView', () => ({
-  TokenListView: () => null,
-}));
+jest.mock('@onekeyhq/kit/src/components/TokenListView', () => {
+  const { useContext } = jest.requireActual<typeof import('react')>('react');
+  const { HomeSwapNetworksContext } = jest.requireActual<
+    typeof import('@onekeyhq/kit/src/components/TokenListView/TokenListViewContext')
+  >('@onekeyhq/kit/src/components/TokenListView/TokenListViewContext');
+  return {
+    TokenListView: () => {
+      mockHomeSwapNetworks = useContext(HomeSwapNetworksContext);
+      return null;
+    },
+  };
+});
 jest.mock(
   '@onekeyhq/kit/src/components/TokenListView/perfTokenListView',
   () => ({
@@ -435,12 +454,18 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({ defaultLogger: {} }));
 jest.mock('@onekeyhq/kit/src/utils/fiatConvert', () => ({
   convertFiat: ({ value }: { value: string }) => value,
 }));
+jest.mock('../DustSweepBanner/DustSweepBanner', () => ({
+  DustSweepBanner: () => null,
+}));
 jest.mock('../HomeStickyHeaderContext', () => ({
   HomeStickyHeaderContext: jest
     .requireActual<typeof import('react')>('react')
     .createContext(undefined),
 }));
-jest.mock('../RichBlock/RichBlock', () => ({ RichBlock: () => null }));
+const mockRichBlock = jest.fn((_props: { subTitle?: unknown }) => null);
+jest.mock('../RichBlock/RichBlock', () => ({
+  RichBlock: (props: { subTitle?: unknown }) => mockRichBlock(props),
+}));
 jest.mock('./useTokenListReactivePipeline', () => ({
   useTokenListReactivePipeline: () => mockPipeline,
 }));
@@ -457,6 +482,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
         mockNotifySettled(...args),
     },
     serviceToken: {
+      getHomeDefaultTokenMap: mockGetHomeDefaultTokenMap,
       abortFetchAccountTokens: mockAsyncNoop,
       fetchAccountTokens: () => mockFetchTokens(),
       updateCurrentAccount: mockAsyncNoop,
@@ -475,6 +501,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
       }),
     },
     serviceTokenViewModel: { ingestRound: mockAsyncNoop },
+    serviceSwap: { fetchSwapNetworks: mockFetchSwapNetworks },
     serviceAccount: { getAllHdHwQrWallets: async () => ({ wallets: [] }) },
     simpleDb: {
       appStatus: { getWalletAssetStatusAnalytics: mockAsyncNoop },
@@ -545,6 +572,7 @@ describe('Home automatic Portfolio sync', () => {
     });
     mockEpoch = 0;
     mockVisibilityListener = undefined;
+    mockCustomTokens = [];
     platformEnv.isExtensionUi = false;
     platformEnv.isExtensionUiPopup = false;
     mockIndexedAccountReady = true;
@@ -593,6 +621,44 @@ describe('Home automatic Portfolio sync', () => {
     });
   });
 
+  it('shares a Home Swap capability refresh and retries after an empty response', async () => {
+    mockNetwork = { id: 'onekeyall--0', isAllNetworks: true };
+    mockFetchSwapNetworks.mockResolvedValueOnce([]);
+    const isNative = platformEnv.isNative;
+    platformEnv.isNative = true;
+    try {
+      render(<TokenListBlock />);
+      const refreshCapabilities = mockHomeSwapNetworks?.refreshSwapNetworks;
+      if (!refreshCapabilities) {
+        throw new OneKeyLocalError('Missing Home Swap context');
+      }
+      expect(mockFetchSwapNetworks).not.toHaveBeenCalled();
+      await act(async () => {
+        await expect(refreshCapabilities()).resolves.toBeUndefined();
+      });
+      expect(mockHomeSwapNetworks?.swapNetworks).toBeUndefined();
+
+      const solana = {
+        networkId: 'sol--101',
+        name: 'Solana',
+        symbol: 'SOL',
+        logoURI: '',
+        supportCrossChainSwap: true,
+      };
+      mockFetchSwapNetworks.mockResolvedValueOnce([solana]);
+      await act(async () => {
+        await expect(
+          Promise.all([refreshCapabilities(), refreshCapabilities()]),
+        ).resolves.toEqual([[solana], [solana]]);
+      });
+      expect(mockFetchSwapNetworks).toHaveBeenCalledTimes(2);
+      expect(mockHomeSwapNetworks?.swapNetworks).toEqual([solana]);
+    } finally {
+      platformEnv.isNative = isNative;
+      mockHomeSwapNetworks = null;
+    }
+  });
+
   it('does not subscribe the short-lived extension popup to focus refresh', () => {
     platformEnv.isExtensionUi = true;
     platformEnv.isExtensionUiPopup = true;
@@ -601,6 +667,66 @@ describe('Home automatic Portfolio sync', () => {
 
     expect(mockVisibilityListener).toBeUndefined();
     expect(mockRunAllNetworks).not.toHaveBeenCalled();
+  });
+
+  it('only republishes the retained All Networks list when custom tokens change', async () => {
+    platformEnv.isExtensionUi = true;
+    mockNetwork = { id: 'onekeyall--0', isAllNetworks: true };
+    const response = tokenResponse();
+    mockAllNetworkResult = [
+      {
+        ...response,
+        tokenSelectorFilterMode: 'wallet-token',
+        syncTokenFilterToOverview: false,
+        ownerAccountId: mockAccount.id,
+        ownerNetworkId: mockNetwork.id,
+      },
+    ];
+    mockPipeline.buildAuthoritativeSnapshot.mockResolvedValue(
+      buildMergedAllNetworkSnapshot({
+        rounds: [],
+        mergeDeriveAssetsByNetworkId: {},
+      }),
+    );
+    const token = response.tokens.data[0];
+    const other = { ...token, $key: 'other', address: '0xABC' };
+    mockCustomTokens = [token, other];
+    const { rerender } = render(<TokenListBlock />);
+    await waitFor(() =>
+      expect(mockCommitAuthoritativeIngest).toHaveBeenCalledTimes(1),
+    );
+
+    mockCustomTokens = [
+      { ...other, address: '0xabc', name: 'Renamed' },
+      { ...token },
+      { ...token },
+    ];
+    await act(async () => rerender(<TokenListBlock />));
+    expect(mockCommitAuthoritativeIngest).toHaveBeenCalledTimes(1);
+
+    mockCustomTokens = [token, { ...other, networkId: 'evm--10' }];
+    await act(async () => rerender(<TokenListBlock />));
+    expect(mockCommitAuthoritativeIngest).toHaveBeenCalledTimes(2);
+
+    mockCustomTokens = [token];
+    await act(async () => rerender(<TokenListBlock />));
+    expect(mockCommitAuthoritativeIngest).toHaveBeenCalledTimes(3);
+  });
+
+  it('reloads defaults in every mounted extension Home when background writes them', async () => {
+    platformEnv.isExtensionUi = true;
+    render(<TokenListBlock />);
+    const peer = render(<TokenListBlock />);
+    await act(async () => {
+      appEventBus.emit(EAppEventBusNames.HomeDefaultTokensUpdated, undefined);
+    });
+    expect(mockGetHomeDefaultTokenMap).toHaveBeenCalledTimes(2);
+
+    peer.unmount();
+    await act(async () => {
+      appEventBus.emit(EAppEventBusNames.HomeDefaultTokensUpdated, undefined);
+    });
+    expect(mockGetHomeDefaultTokenMap).toHaveBeenCalledTimes(3);
   });
 
   it('does not query categories until a current spot response is available', async () => {
@@ -977,12 +1103,7 @@ describe('Home automatic Portfolio sync', () => {
     expect(mockEndPortfolioStage).toHaveBeenCalledWith({
       doneI18n: { key: 'portfolio_updated__title' },
     });
-    expect(mockPortfolioError).toHaveBeenCalledWith(
-      expect.objectContaining({
-        toastId: expect.stringMatching(/^portfolio-sync-failed-/),
-        title: 'global.update_failed: cosmos--secret-4',
-      }),
-    );
+    expect(mockPortfolioError).not.toHaveBeenCalled();
   });
 
   it('preserves funded aggregate tokens during partial All Networks sync', async () => {
@@ -2417,6 +2538,16 @@ describe('Home automatic Portfolio sync', () => {
     render(<TokenListBlock />);
     await refresh();
     expect(mockNotifySettled).not.toHaveBeenCalled();
+  });
+  it('heads the list with no Tokens title, even beside DeFi or perps value', () => {
+    platformEnv.isNative = false;
+    try {
+      mockHomeDisplay = { ...mockHomeDisplay, defiFiatUsd: '40' };
+      render(<TokenListBlock tableLayout />);
+      expect(mockRichBlock).not.toHaveBeenCalled();
+    } finally {
+      platformEnv.isNative = true;
+    }
   });
 });
 

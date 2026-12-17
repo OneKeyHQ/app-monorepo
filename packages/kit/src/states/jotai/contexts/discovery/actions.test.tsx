@@ -18,6 +18,7 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ERootRoutes, ETabRoutes } from '@onekeyhq/shared/src/routes';
 import { EValidateUrlEnum } from '@onekeyhq/shared/types/dappConnection';
@@ -1192,14 +1193,16 @@ describe('useBrowserTabActions', () => {
     });
 
     act(() => {
-      result.current.handleOpenWebSite({
-        webSite: {
-          title: 'Referral',
-          url: referralUrl,
-          logo: undefined,
-          sortIndex: undefined,
-        },
-      });
+      expect(
+        result.current.handleOpenWebSite({
+          webSite: {
+            title: 'Referral',
+            url: referralUrl,
+            logo: undefined,
+            sortIndex: undefined,
+          },
+        }),
+      ).toBeUndefined();
     });
 
     expect(mockHandleDeepLinkUrl).toHaveBeenCalledWith({ url: referralUrl });
@@ -1825,6 +1828,83 @@ describe('useBrowserTabActions', () => {
         isActive: true,
       }),
     );
+  });
+
+  it('reports a failed notification DApp tab switch and opens the DApp once on retry', async () => {
+    const failure = new Error('Synthetic tab switch failure');
+    mockSwitchTabAsync.mockRejectedValueOnce(failure);
+    mockRootNavigationRef.current.getRootState.mockReturnValue({
+      index: 0,
+      routes: [
+        {
+          name: ERootRoutes.Main,
+          state: { index: 0, routes: [{ name: ETabRoutes.Home }] },
+        },
+      ],
+    });
+    const { result } = renderHook(
+      () => {
+        const actions = useBrowserAction().current;
+        const [webTabs] = useWebTabsAtom();
+        return { actions, tabs: webTabs.tabs };
+      },
+      { wrapper: createWrapper() },
+    );
+    const open = () =>
+      result.current.actions.handleOpenWebSiteAndWait({
+        webSite: {
+          url: 'https://example.com',
+          title: 'Example',
+          logo: undefined,
+          sortIndex: undefined,
+        },
+      });
+    const opened = () =>
+      result.current.tabs.filter((tab) => tab.url === 'https://example.com');
+
+    await act(async () => {
+      await expect(open()).rejects.toBe(failure);
+    });
+    expect(opened()).toHaveLength(0);
+    await act(async () => {
+      await expect(open()).resolves.toBe(true);
+    });
+    expect(opened()).toHaveLength(1);
+  });
+
+  it('logs legacy website navigation failures while keeping the caller synchronous', async () => {
+    mockSwitchTabAsync.mockRejectedValueOnce(new Error('Synthetic failure'));
+    mockRootNavigationRef.current.getRootState.mockReturnValue({
+      index: 0,
+      routes: [
+        {
+          name: ERootRoutes.Main,
+          state: { index: 0, routes: [{ name: ETabRoutes.Home }] },
+        },
+      ],
+    });
+    const { result } = renderHook(() => useBrowserAction().current, {
+      wrapper: createWrapper(),
+    });
+    const logError = jest.spyOn(defaultLogger.app.error, 'log');
+
+    try {
+      await act(async () => {
+        expect(
+          result.current.handleOpenWebSite({
+            webSite: {
+              url: 'https://example.com',
+              title: 'Example',
+              logo: undefined,
+              sortIndex: undefined,
+            },
+          }),
+        ).toBeUndefined();
+      });
+      expect(logError).toHaveBeenCalledWith('Failed to open website');
+    } finally {
+      logError.mockRestore();
+    }
   });
 
   it('opens a native search result when stored browser tabs fail to hydrate', async () => {

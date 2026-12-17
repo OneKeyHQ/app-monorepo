@@ -15,9 +15,17 @@ type IAppNavigation = ReturnType<typeof useAppNavigation>;
 export function useNotificationDappNavigation(navigation: IAppNavigation) {
   const browserAction = useBrowserAction().current;
   return useCallback(
-    (url: string, presentation: INotificationPresentation) => {
+    (
+      url: string,
+      isForegroundDelivery?: boolean,
+      presentation?: INotificationPresentation,
+    ) => {
+      if (presentation?.canPresent() === false) return false;
       if (platformEnv.isNative || platformEnv.isDesktop) {
-        browserAction.handleOpenWebSite({
+        const openWebSite = isForegroundDelivery
+          ? browserAction.handleOpenWebSiteAndWait
+          : browserAction.handleOpenWebSite;
+        return openWebSite({
           webSite: {
             url,
             title: '',
@@ -29,10 +37,9 @@ export function useNotificationDappNavigation(navigation: IAppNavigation) {
           tabId: '',
           presentation,
         });
-      } else {
-        openUrlExternal(url);
-        presentation.onPresented();
       }
+      openUrlExternal(url);
+      presentation?.onPresented();
     },
     [browserAction, navigation],
   );

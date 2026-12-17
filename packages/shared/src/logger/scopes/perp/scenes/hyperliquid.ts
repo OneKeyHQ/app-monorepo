@@ -1,4 +1,5 @@
 // cspell:ignore rews
+import { getSafeErrorIdentifiers } from '@onekeyhq/shared/src/utils/sensitiveErrorMessageUtils';
 import type {
   IApiErrorResponse,
   IApiRequestError,
@@ -12,11 +13,13 @@ import type {
   ITwapCancelResponse,
   ITwapOrderResponse,
 } from '@onekeyhq/shared/types/hyperliquid/sdk';
+import { ETriggerOrderType } from '@onekeyhq/shared/types/hyperliquid/types';
 import type {
   IAgentApprovalRequest,
   IBuilderFeeRequest,
   ICancelTwapOrderParams,
   ILeverageUpdateRequest,
+  IPerpsTradingUiMode,
   IPlaceTwapOrderParams,
   ISetReferrerRequest,
   ISpotDustingOptOutRequest,
@@ -26,6 +29,7 @@ import type {
 
 import { BaseScene } from '../../../base/baseScene';
 import { LogToLocal, LogToServer } from '../../../base/decorators';
+import { redactErrorMessageForLocalLog } from '../../../utils/redactErrorMessage';
 
 import type { IDeviceType } from '@onekeyfe/hd-core';
 
@@ -50,6 +54,7 @@ export interface IHyperLiquidLogParams<TRequest, TResponse>
   error?: Record<string, unknown>;
   extra?: Record<string, unknown>;
   isFirstTime?: boolean;
+  tradingUiMode?: IPerpsTradingUiMode;
   deviceType?: IDeviceType;
 }
 
@@ -69,6 +74,8 @@ const SENSITIVE_ACCOUNT_KEYS = new Set([
   'accountAddress',
   'exchangeAccountAddress',
   'expectedAccountAddress',
+  'expectedSigner',
+  'accountId',
 ]);
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -95,12 +102,97 @@ function omitSensitiveAccountKeys(value: unknown): unknown {
 
 export type IHyperLiquidServerLogPayload<TRequest, TResponse> = Omit<
   IHyperLiquidLogParams<TRequest, TResponse>,
-  'accountAddress' | 'exchangeAccountAddress'
->;
+  'accountAddress' | 'exchangeAccountAddress' | 'request'
+> & { request?: TRequest };
+
+function getEventOutcome({
+  walletType,
+  status,
+  duration,
+  errorCode,
+}: IHyperLiquidLogResult & { walletType: string }) {
+  return {
+    walletType,
+    status,
+    duration,
+    ...(errorCode && { errorCode: redactErrorMessageForLocalLog(errorCode) }),
+  };
+}
+
+function isSafeOrderExtraEntry(
+  entry: [string, unknown],
+): entry is [string, boolean | number | string] {
+  const [key, value] = entry;
+  switch (key) {
+    case 'isMarket':
+    case 'hasTp':
+    case 'hasSl':
+    case 'isSpot':
+    case 'reduceOnly':
+      return typeof value === 'boolean';
+    case 'orderCount':
+    case 'cancelCount':
+      return (
+        typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+      );
+    case 'sizeSkew':
+      return typeof value === 'number' && Number.isFinite(value);
+    case 'tif':
+      return value === 'Gtc' || value === 'Ioc' || value === 'Alo';
+    case 'assetType':
+      return value === 'perp' || value === 'spot';
+    case 'triggerOrderType':
+      return (
+        value === ETriggerOrderType.TRIGGER_MARKET ||
+        value === ETriggerOrderType.TRIGGER_LIMIT
+      );
+    case 'tpsl':
+      return value === 'tp' || value === 'sl';
+    default:
+      return false;
+  }
+}
+
+function getExchangeLogSummary<TRequest, TResponse>(
+  params: IHyperLiquidLogParams<TRequest, TResponse>,
+) {
+  const { errorCode, ...outcome } = getEventOutcome(params);
+  // buildHyperLiquidLogResult combines codes, statuses and error names in one field.
+  const identifiers = getSafeErrorIdentifiers({
+    code: errorCode,
+    name: errorCode,
+    className: errorCode,
+  });
+  const safeCode = identifiers.errorCode ?? identifiers.errorName;
+  return {
+    ...outcome,
+    ...(safeCode && { errorCode: safeCode }),
+    isFirstTime: params.isFirstTime,
+    tradingUiMode: params.tradingUiMode,
+    deviceType: params.deviceType,
+  };
+}
 
 export function stripSensitiveFields<TRequest, TResponse>(
   params: IHyperLiquidLogParams<TRequest, TResponse>,
+) {
+  // Order IDs can appear in both successful responses and cancellation requests.
+  const extra = Object.fromEntries(
+    Object.entries(params.extra ?? {}).filter(isSafeOrderExtraEntry),
+  );
+  return {
+    ...getExchangeLogSummary(params),
+    ...(Object.keys(extra).length > 0 && { extra }),
+  };
+}
+
+function getNonOrderLogPayload<TRequest, TResponse>(
+  params: IHyperLiquidLogParams<TRequest, TResponse>,
 ): IHyperLiquidServerLogPayload<TRequest, TResponse> {
+  // The exchange can echo the wallet or signer in multiple error fields.
+  if (params.status === 'fail') {
+    return getExchangeLogSummary(params);
+  }
   const { accountAddress, exchangeAccountAddress, extra, ...rest } = params;
   void accountAddress;
   void exchangeAccountAddress;
@@ -127,7 +219,12 @@ export interface IHyperLiquidOrderRequestPayload {
 export class HyperLiquidScene extends BaseScene {
   @LogToLocal({ level: 'error' })
   public apiRequestFailure(params: IHyperLiquidApiFailureLogParams) {
-    return params;
+    // Both requests and responses can identify the wallet in exported logs.
+    return {
+      endpoint: params.endpoint,
+      action: params.action,
+      message: redactErrorMessageForLocalLog(params.message),
+    };
   }
 
   @LogToServer()
@@ -147,7 +244,7 @@ export class HyperLiquidScene extends BaseScene {
       IApiRequestResult | IApiErrorResponse
     >,
   ) {
-    return stripSensitiveFields(params);
+    return getNonOrderLogPayload(params);
   }
 
   @LogToServer()
@@ -157,7 +254,7 @@ export class HyperLiquidScene extends BaseScene {
       { success: true } | IApiErrorResponse
     >,
   ) {
-    return stripSensitiveFields(params);
+    return getNonOrderLogPayload(params);
   }
 
   @LogToServer()
@@ -167,7 +264,7 @@ export class HyperLiquidScene extends BaseScene {
       ISuccessResponse | IApiErrorResponse
     >,
   ) {
-    return stripSensitiveFields(params);
+    return getNonOrderLogPayload(params);
   }
 
   @LogToServer()
@@ -177,7 +274,7 @@ export class HyperLiquidScene extends BaseScene {
       IApiRequestResult | IApiErrorResponse
     >,
   ) {
-    return stripSensitiveFields(params);
+    return getNonOrderLogPayload(params);
   }
 
   @LogToServer()
@@ -187,7 +284,7 @@ export class HyperLiquidScene extends BaseScene {
       ISuccessResponse | IApiErrorResponse
     >,
   ) {
-    return stripSensitiveFields(params);
+    return getNonOrderLogPayload(params);
   }
 
   @LogToServer()
@@ -197,7 +294,10 @@ export class HyperLiquidScene extends BaseScene {
       IApiRequestResult | IApiErrorResponse
     >,
   ) {
-    return stripSensitiveFields(params);
+    return {
+      ...getEventOutcome(params),
+      extra: { operation: params.request.authorize ? 'authorize' : 'revoke' },
+    };
   }
 
   @LogToServer()
@@ -207,7 +307,7 @@ export class HyperLiquidScene extends BaseScene {
       IApiRequestResult | IApiErrorResponse
     >,
   ) {
-    return stripSensitiveFields(params);
+    return { ...getEventOutcome(params), extra: { operation: 'remove' } };
   }
 
   @LogToServer()
@@ -241,12 +341,18 @@ export class HyperLiquidScene extends BaseScene {
   }
 
   @LogToServer()
-  public perpTermsAgree(params: { walletType: string }) {
+  public perpTermsAgree(params: {
+    walletType: string;
+    tradingUiMode?: IPerpsTradingUiMode;
+  }) {
     return params;
   }
 
   @LogToServer()
-  public perpTermsReject(params: { walletType: string }) {
+  public perpTermsReject(params: {
+    walletType: string;
+    tradingUiMode?: IPerpsTradingUiMode;
+  }) {
     return params;
   }
 
@@ -287,7 +393,7 @@ export class HyperLiquidScene extends BaseScene {
       IOrderResponse | IApiErrorResponse
     >,
   ) {
-    return params;
+    return stripSensitiveFields(params);
   }
 
   @LogToServer()
@@ -335,11 +441,14 @@ export class HyperLiquidScene extends BaseScene {
     params: IHyperLiquidLogParams<
       // The two new branch points: rails fail differently and charge
       // differently, and neither choice is visible anywhere else.
-      IWithdrawParams & { route?: string; sourceDex?: string },
+      Omit<IWithdrawParams, 'userAccountId'> & {
+        route?: string;
+        sourceDex?: string;
+      },
       { success: true } | IApiErrorResponse
     >,
   ) {
-    return stripSensitiveFields(params);
+    return getNonOrderLogPayload(params);
   }
 
   // ============ Referral Binding Flow Logs ============

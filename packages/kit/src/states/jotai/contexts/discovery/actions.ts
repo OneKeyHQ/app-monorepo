@@ -76,6 +76,15 @@ import type { WebView } from 'react-native-webview';
 
 type IBrowserHistoryInput = Omit<IBrowserHistory, 'id' | 'createdAt'>;
 
+type IOpenWebSiteParams = {
+  presentation?: INotificationPresentation;
+  navigation?: ReturnType<typeof useAppNavigation>;
+  useCurrentWindow?: boolean;
+  tabId?: string;
+  webSite?: IMatchDAppItemType['webSite'];
+  dApp?: IMatchDAppItemType['dApp'];
+};
+
 function loggerForEmptyData(tabs: IWebTab[], fnName: string) {
   if (!tabs || tabs.length === 0) {
     defaultLogger.discovery.browser.setTabsDataFunctionName(fnName);
@@ -1178,6 +1187,7 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
         }
 
         const isBrowserDataReady = await this.ensureBrowserDataReady.call(set);
+        if (canOpen?.() === false) return false;
         if (!isBrowserDataReady) {
           return false;
         }
@@ -1294,27 +1304,20 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
     },
   );
 
-  handleOpenWebSite = contextAtomMethod(
-    (
+  private openWebSite = contextAtomMethod(
+    async (
       get,
       set,
       {
         useCurrentWindow,
         tabId,
-        navigation: _navigation,
         webSite,
         dApp,
         presentation,
-      }: {
-        navigation?: ReturnType<typeof useAppNavigation>;
-        useCurrentWindow?: boolean;
-        tabId?: string;
-        webSite?: IMatchDAppItemType['webSite'];
-        dApp?: IMatchDAppItemType['dApp'];
-        presentation?: INotificationPresentation;
-      },
+      }: IOpenWebSiteParams,
+      awaitOpen: boolean,
     ) => {
-      if (presentation?.canPresent() === false) return;
+      if (presentation?.canPresent() === false) return false;
       const url = dApp?.url ?? webSite?.url;
       if (url && parseReferralLandingUrl(url)) {
         if (presentation) {
@@ -1354,7 +1357,11 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
 
       const openDApp = async () => {
         const isBrowserDataReady = await this.ensureBrowserDataReady.call(set);
-        if (!isBrowserDataReady || presentation?.canPresent() === false) {
+        if (presentation?.canPresent() === false) return false;
+        if (!isBrowserDataReady) {
+          if (awaitOpen) {
+            throw new OneKeyLocalError('Notification browser is not ready');
+          }
           return false;
         }
 
@@ -1399,18 +1406,16 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
           // switching to MultiTabBrowser. Create and activate the destination
           // tab first, then reveal MultiTabBrowser to avoid a visible flash of
           // the old active tab.
-          void (async () => {
-            const opened = await openDApp();
-            if (opened && presentation?.canPresent() !== false) {
-              appEventBus.emit(
-                EAppEventBusNames.ClearSavedBrowserActiveTab,
-                undefined,
-              );
-              await switchToBrowser();
-              if (presentation?.canPresent()) presentation.onPresented();
-            }
-          })();
-          return;
+          const opened = await openDApp();
+          if (opened && presentation?.canPresent() !== false) {
+            appEventBus.emit(
+              EAppEventBusNames.ClearSavedBrowserActiveTab,
+              undefined,
+            );
+            await switchToBrowser();
+            if (presentation?.canPresent()) presentation.onPresented();
+          }
+          return opened;
         }
 
         // Serialize: dismiss any overlay (e.g. UniversalSearchModal) first,
@@ -1419,35 +1424,35 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
         // dismiss + tab switch + Main re-attach in one UIKit tick, creating
         // orphan RNSScreenStack instances on iOS that accumulate across
         // repeated search→open cycles and eventually freeze the UI.
-        void (async () => {
-          await switchToBrowser();
-          if (presentation?.canPresent() === false) return;
-          if (platformEnv.isNative) {
-            clearPendingDiscoveryUrl();
-            appEventBus.emit(EAppEventBusNames.SwitchDiscoveryTabInNative, {
-              tab: ETranslations.global_browser,
-              openUrl: true,
-              shouldConsumePendingUrl: false,
-            });
-          }
-          if (await openDApp()) presentation?.onPresented();
-        })();
-      } else {
-        // Already on Discovery/MultiTabBrowser — still emit the event to
-        // pop inner pages and set the selected browser sub-tab.
-        if (platformEnv.isNative) {
-          clearPendingDiscoveryUrl();
-          appEventBus.emit(EAppEventBusNames.SwitchDiscoveryTabInNative, {
-            tab: ETranslations.global_browser,
-            openUrl: true,
-            shouldConsumePendingUrl: false,
-          });
-        }
-        void openDApp().then((opened) => {
-          if (opened) presentation?.onPresented();
+        await switchToBrowser();
+      }
+      if (presentation?.canPresent() === false) return false;
+      // Also pop inner pages and select the browser sub-tab when already there.
+      if (platformEnv.isNative) {
+        clearPendingDiscoveryUrl();
+        appEventBus.emit(EAppEventBusNames.SwitchDiscoveryTabInNative, {
+          tab: ETranslations.global_browser,
+          openUrl: true,
+          shouldConsumePendingUrl: false,
         });
       }
+      const opened = await openDApp();
+      if (opened) presentation?.onPresented();
+      return opened;
     },
+  );
+
+  handleOpenWebSite = contextAtomMethod(
+    (_, set, params: IOpenWebSiteParams) => {
+      void this.openWebSite.call(set, params, false).catch(() => {
+        defaultLogger.app.error.log('Failed to open website');
+      });
+    },
+  );
+
+  handleOpenWebSiteAndWait = contextAtomMethod(
+    (_, set, params: IOpenWebSiteParams) =>
+      this.openWebSite.call(set, params, true),
   );
 
   onNavigation = contextAtomMethod(
@@ -1755,6 +1760,7 @@ export function useBrowserAction() {
   const gotoSite = actions.gotoSite.use();
   const openMatchDApp = actions.openMatchDApp.use();
   const handleOpenWebSite = actions.handleOpenWebSite.use();
+  const handleOpenWebSiteAndWait = actions.handleOpenWebSiteAndWait.use();
   const onNavigation = actions.onNavigation.use();
   const addUrlToPhishingCache = actions.addUrlToPhishingCache.use();
   const pauseDappInteraction = actions.pauseDappInteraction.use();
@@ -1765,6 +1771,7 @@ export function useBrowserAction() {
     gotoSite,
     openMatchDApp,
     handleOpenWebSite,
+    handleOpenWebSiteAndWait,
     onNavigation,
     addUrlToPhishingCache,
     pauseDappInteraction,

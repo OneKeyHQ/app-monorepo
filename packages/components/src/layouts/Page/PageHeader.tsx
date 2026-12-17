@@ -158,9 +158,11 @@ const usePageHeaderReloadOptions = () => {
           headerTransparent,
           headerStyle,
         }),
+        // setOptions merges with the previous header. Forward an explicit
+        // undefined so a tab can remove its search bar.
         ...(!platformEnv.isNativeIOS &&
-          headerSearchBarOptions && {
-            headerSearchBarOptions: {
+          'headerSearchBarOptions' in props && {
+            headerSearchBarOptions: headerSearchBarOptions && {
               hideNavigationBar: false,
               hideWhenScrolling: false,
               cancelButtonText: intl.formatMessage({

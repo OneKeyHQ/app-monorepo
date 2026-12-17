@@ -8,6 +8,7 @@ import { Dialog } from '@onekeyhq/components';
 import {
   OneKeyLocalError,
   PrimeLoginDialogCancelError,
+  PrimeLoginDialogViewPrimeError,
 } from '@onekeyhq/shared/src/errors';
 import {
   EOneKeyIdLoginWithLocalKeylessPrepareStatus,
@@ -128,6 +129,7 @@ type ILoginDialogContentProps = {
   onReopenAfterOAuthFailure: (options?: {
     showKeylessLogoutAction?: boolean;
   }) => void;
+  onViewPrime: () => Promise<void>;
 };
 
 function getDialogContentProps(index: number): ILoginDialogContentProps {
@@ -238,6 +240,23 @@ describe('useOneKeyAuth login dialog lifecycle', () => {
     expect(onRejected).not.toHaveBeenCalled();
   });
 
+  test('can report that the login prompt opened before the user responds', async () => {
+    const failure = new Error('Synthetic login prompt failure');
+    jest.mocked(Dialog.show).mockImplementationOnce(() => {
+      throw failure;
+    });
+    const { result } = renderHook(() => useOneKeyAuth());
+    const present = () =>
+      result.current.loginOneKeyId({ resolveOnPresentation: true });
+    await expect(present()).rejects.toBe(failure);
+    await expect(present()).resolves.toBeUndefined();
+    expect(Dialog.show).toHaveBeenCalledTimes(2);
+
+    act(() => {
+      getDialogContentProps(1).onCancel();
+    });
+  });
+
   test('rejects as cancel only when the reopened dialog is cancelled', async () => {
     const { result } = renderHook(() => useOneKeyAuth());
     const loginPromise = result.current.loginOneKeyId();
@@ -265,6 +284,26 @@ describe('useOneKeyAuth login dialog lifecycle', () => {
     await expect(loginPromise).rejects.toBeInstanceOf(
       PrimeLoginDialogCancelError,
     );
+  });
+
+  test('settles a Get Prime press as view Prime, not as a cancel', async () => {
+    const { result } = renderHook(() => useOneKeyAuth());
+    const loginError = result.current.loginOneKeyId().catch((e: unknown) => e);
+
+    await waitFor(() => {
+      expect(Dialog.show).toHaveBeenCalledTimes(1);
+    });
+    const dialog = getDialogContentProps(0);
+    const options = jest.mocked(Dialog.show).mock.calls[0]?.[0];
+
+    await act(async () => {
+      await dialog.onViewPrime();
+      // Closing the dialog reports its own close afterwards.
+      await options?.onClose?.();
+    });
+
+    expect(mockDialogCloses[0]).toHaveBeenCalledTimes(1);
+    expect(await loginError).toBeInstanceOf(PrimeLoginDialogViewPrimeError);
   });
 
   test.each([

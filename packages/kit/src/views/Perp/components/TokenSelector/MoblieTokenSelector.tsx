@@ -1,4 +1,5 @@
 import {
+  type ReactElement,
   type ReactNode,
   memo,
   startTransition,
@@ -10,13 +11,12 @@ import {
   useState,
 } from 'react';
 
+import { useHeaderHeight } from '@react-navigation/elements';
 import { useIntl } from 'react-intl';
 
 import {
   type IListViewRef,
-  Icon,
   ListView,
-  NumberSizeableText,
   Page,
   ScrollView,
   SizableText,
@@ -24,59 +24,44 @@ import {
   Stack,
   XStack,
   YStack,
-  usePageMounted,
+  useIsOverlayPage,
+  useSafeAreaInsets,
+  useScrollContentTabBarOffset,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import {
   ScrollableFilterBar,
   useScrollableFilterBar,
 } from '@onekeyhq/kit/src/components/ScrollableFilterBar';
-import { Token } from '@onekeyhq/kit/src/components/Token';
-import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import {
-  usePerpsAllAssetCtxsAtom,
-  usePerpsAllAssetsFilteredAtom,
+  usePerpsAllAssetCtxsByDex,
   usePerpsTokenSearchAliasesAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
 import { prewarmPerpsTokenSelectorImages } from '@onekeyhq/kit/src/utils/coldStartImagePreload';
 import {
-  LeverageBadge,
-  PerpDexBadge,
-  SubtitleText,
-} from '@onekeyhq/kit/src/views/Market/components/PerpsBadges';
-import {
   type ISpotAssetCtxsMap,
+  spotAssetCtxsMapAtom,
   usePerpTokenSelectorConfigPersistAtom,
   usePerpTokenSelectorTabsAtom,
+  usePerpsActiveAccountAtom,
   usePerpsFavoritesOrderPersistAtom,
-  useSpotAssetCtxsMapAtom,
   useSpotExternalMarketCapsAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import {
-  NUMBER_FORMATTER,
-  formatDisplayNumber,
-} from '@onekeyhq/shared/src/utils/numberUtils';
 import { toCtxIndex } from '@onekeyhq/shared/src/utils/perpsDexUtils';
-import perpsUtils, {
-  SPOT_SELECTOR_MIN_VOLUME,
+import {
   compareSpotMarketCapValues,
-  getHyperliquidTokenImageUris,
-  getHyperliquidTokenImageUrl,
   getSpotMarketCapValue,
   getSpotTokenDisplayName,
   getTokenSubtitle,
-  isSpotInstrument,
-  parseDexCoin,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
 import type {
   IPerpTokenSelectorConfig,
   IPerpTokenSortField,
   IPerpsAssetCtx,
-  IPerpsFormattedAssetCtx,
   IPerpsUniverse,
   ISpotUniverse,
 } from '@onekeyhq/shared/types/hyperliquid';
@@ -91,6 +76,12 @@ import {
   usePerpTokenSelector,
   usePerpsFavorites,
 } from '../../hooks';
+import { usePerpsTradingUiMode } from '../../hooks/usePerpsTradingUiMode';
+import { useTokenSelectorSpotQuotes } from '../../hooks/usePerpTokenSelector';
+import {
+  usePerpTokenSelectorOpenAnalytics,
+  usePerpTokenSelectorSelection,
+} from '../../hooks/usePerpTokenSelectorSelection';
 import { PerpsAccountSelectorProviderMirror } from '../../PerpsAccountSelectorProviderMirror';
 import { PerpsProviderMirror } from '../../PerpsProviderMirror';
 import {
@@ -108,57 +99,46 @@ import {
   buildPerpTokenSelectorCategoryTabs,
   buildPerpTokenSelectorTabs,
   buildPrimaryTabs,
+  capturePerpTokenSelectorFrozenSort,
   filterPerpTokenSelectorSpotItemsBySearch,
+  filterPerpTokenSelectorSpotItemsByVolume,
   getNextPerpTokenSelectorActiveTabConfig,
   getNextPerpTokenSelectorSortConfig,
   getPerpTokenSelectorDynamicTabItems,
   getPerpTokenSelectorFallbackTabId,
   getPerpTokenSelectorPrimaryTabId,
   getPerpTokenSelectorSortAssetCtxsByDex,
+  getSpotTokenSelectorVolume24h,
   isPerpTokenSelectorDynamicTabUserSort,
   isPerpTokenSelectorFavoritesTab,
   isPerpTokenSelectorFavoritesTabUserSort,
   isPerpTokenSelectorPerpsTab,
   isPerpTokenSelectorSortFieldActive,
   isPerpTokenSelectorSpotTab,
-  shouldRefreshPerpTokenSelectorSortSnapshot,
 } from '../../utils/tokenSelectorTabs';
 
 import { FavoritesEmptyState } from './FavoritesEmptyState';
+import { PerpNativeTokenSelectorList } from './PerpNativeTokenSelectorList';
 import {
   type ITokenSelectorListItem,
   SPOT_DEX_INDEX,
 } from './PerpTokenSelector';
 import { PerpTokenSelectorRow } from './PerpTokenSelectorRow';
+import { TokenSelectorSortIcon } from './TokenSelectorSortIcon';
 
+import type { NativeListRef } from '@onekeyfe/react-native-native-list';
 import type { LayoutChangeEvent } from 'react-native';
 
 function hasSpotVolumeData(
   spotPriceMap: Record<string, { dayNtlVlm?: string | number } | undefined>,
 ) {
   return Object.values(spotPriceMap).some(
-    (ctx) => Number(ctx?.dayNtlVlm || 0) > 0,
+    (ctx) => getSpotTokenSelectorVolume24h(ctx) > 0,
   );
 }
 
-// Disable visible-content anchoring only for this selector:
-// - Android (OK-54946): sorting must restore the list to the first row.
-// - iOS (OK-57864): clearing search must restore a fully scrollable live list.
-const tokenSelectorScrollBehaviorProps: Record<string, unknown> =
-  platformEnv.isNativeAndroid || platformEnv.isNativeIOS
-    ? {
-        maintainVisibleContentPosition: {
-          disabled: true,
-        },
-      }
-    : {};
-const IOS_INITIAL_ROWS_SNAPSHOT_COUNT = 9;
-const IOS_LIVE_LIST_WINDOW_SIZE = 1;
-const TOKEN_SELECTOR_SNAPSHOT_ROW_HEIGHT = 60;
-type IInitialRowsSnapshotData = {
-  mockedToken: ITokenSelectorListItem;
-  assetCtx?: IPerpsFormattedAssetCtx;
-};
+const TOKEN_SELECTOR_ROW_HEIGHT = 60;
+const EMPTY_SPOT_SORT_SNAPSHOT: ISpotAssetCtxsMap = {};
 
 const PrimaryTabItem = memo(
   ({
@@ -239,226 +219,63 @@ const CategoryTabItem = memo(
 );
 CategoryTabItem.displayName = 'CategoryTabItem';
 
-const InitialRowsSnapshotRow = memo(
-  ({ assetCtx, mockedToken }: IInitialRowsSnapshotData) => {
-    const tokenName = mockedToken.tokenName ?? '';
-    const parsed = useMemo(() => parseDexCoin(tokenName), [tokenName]);
-    const displayName = mockedToken.spotUniverse
-      ? getSpotTokenDisplayName(mockedToken.spotUniverse.baseName)
-      : parsed.displayName;
-    const imageName = mockedToken.spotUniverse
-      ? displayName
-      : parsed.displayName;
-    const dexLabel = mockedToken.spotUniverse ? undefined : parsed.dexLabel;
-    const subtitle = mockedToken.tokenSubtitle;
-    const maxLeverage = mockedToken.tokenMaxLeverage ?? 0;
-    const hasDisplayAssetCtx = Boolean(
-      assetCtx?.markPrice && assetCtx.markPrice !== '0',
-    );
-    const volumeDisplay = hasDisplayAssetCtx
-      ? formatDisplayNumber(
-          NUMBER_FORMATTER.marketCap(assetCtx?.volume24h ?? '0'),
-        )
-      : undefined;
-
-    if (!displayName) {
-      return null;
-    }
-
-    return (
-      <XStack
-        px="$5"
-        py="$2.5"
-        minHeight={TOKEN_SELECTOR_SNAPSHOT_ROW_HEIGHT}
-        width="100%"
-        justifyContent="space-between"
-        alignItems="center"
-        gap="$2.5"
-      >
-        <XStack gap="$2" alignItems="center">
-          <Icon name="StarOutline" size="$5" color="$iconSubdued" />
-          <Token
-            size="lg"
-            borderRadius="$full"
-            {...(mockedToken.spotUniverse
-              ? { tokenImageUri: getHyperliquidTokenImageUrl(imageName) }
-              : { tokenImageUris: getHyperliquidTokenImageUris(tokenName) })}
-            fallbackIcon="CryptoCoinOutline"
-          />
-        </XStack>
-        <YStack gap="$1" flex={1} minWidth={0}>
-          <XStack gap="$1.5" alignItems="center" minWidth={0}>
-            <SizableText size="$bodyMdMedium" numberOfLines={1}>
-              {displayName}
-            </SizableText>
-            <XStack gap="$1">
-              {maxLeverage > 0 ? (
-                <LeverageBadge leverage={maxLeverage} />
-              ) : null}
-              <PerpDexBadge dexLabel={dexLabel} />
-            </XStack>
-          </XStack>
-          <XStack gap="$1" alignItems="center" minWidth={0}>
-            {subtitle ? (
-              <SubtitleText subtitle={subtitle} maxWidth={80} />
-            ) : null}
-            {hasDisplayAssetCtx ? (
-              <SizableText size="$bodySm" color="$textSubdued">
-                ${volumeDisplay}
-              </SizableText>
-            ) : (
-              <Stack
-                width={80}
-                height={16}
-                borderRadius="$full"
-                bg="$bgStrong"
-              />
-            )}
-          </XStack>
-        </YStack>
-        <YStack gap="$1" alignItems="flex-end">
-          {hasDisplayAssetCtx ? (
-            <>
-              <NumberSizeableText
-                formatter="price"
-                size="$bodyMdMedium"
-                color="$text"
-                alignSelf="flex-end"
-              >
-                {assetCtx?.markPrice}
-              </NumberSizeableText>
-              <NumberSizeableText
-                size="$bodySm"
-                alignSelf="flex-end"
-                color={
-                  (assetCtx?.change24hPercent ?? 0) > 0 ? '$green11' : '$red11'
-                }
-                formatter="priceChange"
-                formatterOptions={{ showPlusMinusSigns: true }}
-              >
-                {assetCtx?.change24hPercent.toString()}
-              </NumberSizeableText>
-            </>
-          ) : (
-            <>
-              <Stack
-                width={100}
-                height={16}
-                borderRadius="$full"
-                bg="$bgStrong"
-              />
-              <Stack
-                width={72}
-                height={16}
-                borderRadius="$full"
-                bg="$bgStrong"
-              />
-            </>
-          )}
-        </YStack>
-      </XStack>
-    );
-  },
-);
-InitialRowsSnapshotRow.displayName = 'InitialRowsSnapshotRow';
-
 function MobileTokenSelectorModal({
   onLoadingChange,
 }: {
   onLoadingChange: (isLoading: boolean) => void;
 }) {
+  usePerpTokenSelectorOpenAnalytics();
+  const { bottom } = useSafeAreaInsets();
+  // On a tablet in landscape the pair and order pages open this one inside the
+  // tab, under a translucent header and over the tab bar.
+  const isOverlayPage = useIsOverlayPage();
+  const headerHeight = useHeaderHeight();
+  const headerInset =
+    platformEnv.isNativeIOS26Plus && !isOverlayPage ? headerHeight : 0;
+  const tabBarOffset = useScrollContentTabBarOffset() ?? 0;
+  const tradingUiMode = usePerpsTradingUiMode();
+  const [account] = usePerpsActiveAccountAtom();
   const intl = useIntl();
-  const navigation = useAppNavigation();
   const actions = useHyperliquidActions();
-  const { searchQuery, setSearchQuery } = usePerpTokenSelector();
+  const { assetsByDex, searchQuery, setSearchQuery } = usePerpTokenSelector();
+  const includeSpot = tradingUiMode !== 'simple';
 
   // Spot data — try cache first, fallback to refresh if empty.
   // Loading is gated below so the default Perps selector path does not spend
   // its first popup frames on spot metadata work.
-  const [spotPriceMap] = useSpotAssetCtxsMapAtom();
-  const spotPriceMapRef = useRef<ISpotAssetCtxsMap>(spotPriceMap);
-  spotPriceMapRef.current = spotPriceMap;
   const [spotUniverses, setSpotUniverses] = useState<ISpotUniverse[]>([]);
   const [spotLoading, setSpotLoading] = useState(true);
 
-  const handleSelectToken = useCallback(
-    async (symbol: string) => {
-      const isSpotToken = isSpotInstrument(symbol);
-      try {
-        onLoadingChange(true);
-        const subscriptionRecoveryProof =
-          await actions.current.captureInstrumentSwitchSubscriptionProof({
-            source: 'token-selector',
-          });
-        navigation.popStack();
-        if (isSpotToken) {
-          const universe = spotUniverses.find((u) => u.name === symbol);
-          // universe may be undefined if spotMeta hasn't loaded yet;
-          // switchTradeInstrument has a built-in fallback that fetches spotMeta.
-          await actions.current.switchTradeInstrument({
-            mode: 'spot',
-            coin: symbol,
-            spotUniverse: universe,
-            subscriptionRecoveryProof,
-          });
-        } else {
-          await actions.current.switchTradeInstrument({
-            mode: 'perp',
-            coin: symbol,
-            subscriptionRecoveryProof,
-          });
-        }
-      } catch (error) {
-        console.error('Failed to switch token:', error);
-      } finally {
-        onLoadingChange(false);
-      }
-    },
-    [onLoadingChange, navigation, actions, spotUniverses],
-  );
-
-  const [{ assetsByDex, query: filteredQuery }] =
-    usePerpsAllAssetsFilteredAtom();
-  const [{ assetCtxsByDex }] = usePerpsAllAssetCtxsAtom();
   const [tokenSearchAliases] = usePerpsTokenSearchAliasesAtom();
   const { favoriteItems: perpFavoriteItems, isReady: isPerpFavoritesReady } =
     usePerpsFavorites({ mode: 'perp' });
   const { favoriteItems: spotFavoriteItems, isReady: isSpotFavoritesReady } =
     usePerpsFavorites({ mode: 'spot' });
   const favoriteItems = useMemo(
-    () => [...perpFavoriteItems, ...spotFavoriteItems],
-    [perpFavoriteItems, spotFavoriteItems],
+    () =>
+      includeSpot
+        ? [...perpFavoriteItems, ...spotFavoriteItems]
+        : perpFavoriteItems,
+    [includeSpot, perpFavoriteItems, spotFavoriteItems],
   );
-  const isFavoritesReady = isPerpFavoritesReady && isSpotFavoritesReady;
+  const isFavoritesReady =
+    isPerpFavoritesReady && (!includeSpot || isSpotFavoritesReady);
   const [favoritesOrder] = usePerpsFavoritesOrderPersistAtom();
   const [selectorConfig, setSelectorConfig] =
     usePerpTokenSelectorConfigPersistAtom();
   const [dynamicTabsRaw] = usePerpTokenSelectorTabsAtom();
   const [spotMarketCaps] = useSpotExternalMarketCapsAtom();
   const dynamicTabs = useMemo(() => dynamicTabsRaw ?? [], [dynamicTabsRaw]);
-  const activeTab = selectorConfig?.activeTab ?? DEFAULT_PERP_TOKEN_ACTIVE_TAB;
+  const savedTab = selectorConfig?.activeTab ?? DEFAULT_PERP_TOKEN_ACTIVE_TAB;
+  const activeTab =
+    !includeSpot && isPerpTokenSelectorSpotTab(savedTab)
+      ? DEFAULT_PERP_TOKEN_ACTIVE_TAB
+      : savedTab;
   const listRef = useRef<IListViewRef<ITokenSelectorListItem> | null>(null);
+  const nativeListRef = useRef<NativeListRef | null>(null);
   const cachedInitialListRef = useRef<ITokenSelectorListItem[]>(
     getCachedPerpsTokenSelectorInitialList(),
   );
-  // iOS only (OK-57864): search interaction permanently ends the cold-start
-  // snapshot phase so recycled rows cannot leave a static overlay behind.
-  const [initialRowsSnapshotDismissed, setInitialRowsSnapshotDismissed] =
-    useState(!platformEnv.isNativeIOS);
-  const initialListRenderedRef = useRef(!platformEnv.isNativeIOS);
-  const initialListRenderedIndexesRef = useRef<Set<number>>(new Set());
-  const [hasInitialListRendered, setHasInitialListRendered] = useState(
-    !platformEnv.isNativeIOS,
-  );
-  const dismissInitialRowsSnapshot = useCallback(() => {
-    if (!platformEnv.isNativeIOS) {
-      return;
-    }
-    initialListRenderedRef.current = true;
-    initialListRenderedIndexesRef.current.clear();
-    setHasInitialListRendered(true);
-    setInitialRowsSnapshotDismissed(true);
-  }, []);
   const fixedTabNames = useMemo(
     () => ({
       favorites: intl.formatMessage({ id: ETranslations.perp_tab_favs }),
@@ -471,8 +288,8 @@ function MobileTokenSelectorModal({
     [intl],
   );
   const primaryTabs = useMemo(
-    () => buildPrimaryTabs(fixedTabNames),
-    [fixedTabNames],
+    () => buildPrimaryTabs(fixedTabNames, { includeSpot }),
+    [fixedTabNames, includeSpot],
   );
   const categoryTabs = useMemo(
     () =>
@@ -487,8 +304,9 @@ function MobileTokenSelectorModal({
       buildPerpTokenSelectorTabs({
         serverTabs: dynamicTabs,
         fixedTabNames,
+        includeSpot,
       }),
-    [dynamicTabs, fixedTabNames],
+    [dynamicTabs, fixedTabNames, includeSpot],
   );
   const displayActiveTab = useMemo(() => {
     if (visibleTabs.some((tab) => tab.tabId === activeTab)) {
@@ -496,19 +314,39 @@ function MobileTokenSelectorModal({
     }
     return getPerpTokenSelectorFallbackTabId(visibleTabs);
   }, [activeTab, visibleTabs]);
+  const handleSelectToken = usePerpTokenSelectorSelection({
+    activeTab: displayActiveTab,
+    onLoadingChange,
+    spotUniverses,
+  });
   const displayPrimaryTab = useMemo(
     () => getPerpTokenSelectorPrimaryTabId(displayActiveTab),
     [displayActiveTab],
   );
   const shouldEnableSpotData = useMemo(
     () =>
-      isPerpTokenSelectorSpotTab(displayPrimaryTab) ||
-      isPerpTokenSelectorFavoritesTab(displayPrimaryTab),
-    [displayPrimaryTab],
+      includeSpot &&
+      (isPerpTokenSelectorSpotTab(displayPrimaryTab) ||
+        isPerpTokenSelectorFavoritesTab(displayPrimaryTab)),
+    [displayPrimaryTab, includeSpot],
+  );
+  const spotPriceMap = useTokenSelectorSpotQuotes(
+    shouldEnableSpotData ? 'initial' : 'off',
   );
   const showCategoryTabs = displayPrimaryTab === 'perps';
+  // Rows read quotes themselves, so the modal needs live quotes only for a
+  // dynamic tab sorted by live values. Other pushes would re-render the whole
+  // modal for nothing.
+  const assetCtxsByDex = usePerpsAllAssetCtxsByDex(
+    isPerpTokenSelectorDynamicTabUserSort({
+      activeTab: displayActiveTab,
+      sortSource: selectorConfig?.sortSource,
+      sortSourceTab: selectorConfig?.sortSourceTab,
+    }),
+  );
   const scrollListToTop = useCallback(() => {
     listRef.current?.scrollToOffset?.({ offset: 0, animated: false });
+    nativeListRef.current?.scrollToOffset({ offset: 0, animated: false });
   }, []);
 
   useEffect(() => {
@@ -522,7 +360,10 @@ function MobileTokenSelectorModal({
         const cachedMeta =
           await backgroundApiProxy.serviceHyperliquid.getSpotMeta();
         universes = cachedMeta.universes ?? [];
-        if (!universes.length || !hasSpotVolumeData(spotPriceMapRef.current)) {
+        if (
+          !universes.length ||
+          !hasSpotVolumeData(await spotAssetCtxsMapAtom.get())
+        ) {
           await backgroundApiProxy.serviceHyperliquid.refreshSpotMeta();
           const res = await backgroundApiProxy.serviceHyperliquid.getSpotMeta();
           universes = res.universes ?? universes;
@@ -559,95 +400,35 @@ function MobileTokenSelectorModal({
     });
   }, [actions, displayActiveTab]);
 
-  // iOS keeps cached rows visible through the modal transition, then mounts the
-  // live FlashList after transitionEnd to keep the popup animation off the JS
-  // row-subscription path.
-  const [isListReady, setIsListReady] = useState(!platformEnv.isNativeIOS);
-  usePageMounted(() => setIsListReady(true));
+  const sortInputs = {
+    sort: {
+      field: selectorConfig?.field,
+      direction: selectorConfig?.direction,
+      sortSource: selectorConfig?.sortSource,
+      sortSourceTab: selectorConfig?.sortSourceTab,
+    },
+    perp: assetCtxsByDex,
+    spot: shouldEnableSpotData ? spotPriceMap : undefined,
+  };
+  const [frozenSort, setFrozenSort] = useState(() =>
+    capturePerpTokenSelectorFrozenSort(sortInputs),
+  );
+  const nextSort = capturePerpTokenSelectorFrozenSort({
+    ...sortInputs,
+    previous: frozenSort,
+  });
+  // Commit the frozen data in the same render as the Android adapter key.
+  if (nextSort !== frozenSort) {
+    setFrozenSort(nextSort);
+  }
+  const { key: sortKey, perp: perpSortSnapshot } = nextSort;
+  const spotPriceSnapshot = nextSort.spot ?? EMPTY_SPOT_SORT_SNAPSHOT;
 
-  // Freeze sort order; only refresh on sort config change or first data arrival.
-  // Does NOT track activeTab — tab switches should not refresh the snapshot.
-  const ctxSnapshotRef = useRef(assetCtxsByDex);
-  const [perpSortSnapshot, setPerpSortSnapshot] = useState(assetCtxsByDex);
-  const lastSortRef = useRef<{
-    field?: string;
-    direction?: string;
-    sortSource?: IPerpTokenSelectorConfig['sortSource'];
-    sortSourceTab?: IPerpTokenSelectorConfig['sortSourceTab'];
-  } | null>(null);
   useEffect(() => {
-    const field = selectorConfig?.field;
-    const direction = selectorConfig?.direction;
-    const sortSource = selectorConfig?.sortSource;
-    const sortSourceTab = selectorConfig?.sortSourceTab;
-    const last = lastSortRef.current;
-    // Also refresh when snapshot is empty (first WS data arrival after mount)
-    const snapshotEmpty = !ctxSnapshotRef.current?.some(
-      (arr) => arr?.length > 0,
-    );
-    const shouldRefresh = shouldRefreshPerpTokenSelectorSortSnapshot({
-      lastSort: last,
-      field,
-      direction,
-      sortSource,
-      sortSourceTab,
-      snapshotEmpty,
-    });
-    if (!shouldRefresh) {
-      return;
-    }
-    lastSortRef.current = { field, direction, sortSource, sortSourceTab };
-    ctxSnapshotRef.current = assetCtxsByDex;
-    setPerpSortSnapshot(assetCtxsByDex);
-    if (
-      last?.field !== field ||
-      last?.direction !== direction ||
-      last?.sortSource !== sortSource ||
-      last?.sortSourceTab !== sortSourceTab
-    ) {
+    if (!platformEnv.isNativeAndroid) {
       scrollListToTop();
     }
-  }, [
-    selectorConfig?.direction,
-    selectorConfig?.field,
-    selectorConfig?.sortSource,
-    selectorConfig?.sortSourceTab,
-    assetCtxsByDex,
-    scrollListToTop,
-  ]);
-
-  const [spotPriceSnapshot, setSpotPriceSnapshot] = useState<ISpotAssetCtxsMap>(
-    {},
-  );
-  const spotLastSortRef = useRef<{
-    field?: string;
-    direction?: IPerpTokenSelectorConfig['direction'];
-  } | null>(null);
-  useEffect(() => {
-    if (!shouldEnableSpotData) {
-      return;
-    }
-    const field = selectorConfig?.field;
-    const direction = selectorConfig?.direction;
-    const snapshotEmpty = Object.keys(spotPriceSnapshot).length === 0;
-    const shouldRefresh = shouldRefreshPerpTokenSelectorSortSnapshot({
-      lastSort: spotLastSortRef.current,
-      field,
-      direction,
-      snapshotEmpty,
-    });
-    if (!shouldRefresh) {
-      return;
-    }
-    spotLastSortRef.current = { field, direction };
-    setSpotPriceSnapshot(spotPriceMapRef.current);
-  }, [
-    shouldEnableSpotData,
-    selectorConfig?.direction,
-    selectorConfig?.field,
-    spotPriceMap,
-    spotPriceSnapshot,
-  ]);
+  }, [scrollListToTop, sortKey]);
 
   // Container-level mark instead of per-row
   useEffect(() => {
@@ -674,14 +455,33 @@ function MobileTokenSelectorModal({
     },
     [actions, activeTab, setSelectorConfig],
   );
+  const handleCategoryTabPress = useCallback(
+    (tab: string) => {
+      if (tab === displayActiveTab) return;
+      defaultLogger.perp.tokenSelector.perpTokenSelectorCategoryTabClick({
+        tradingUiMode,
+        tab,
+        previousTab: displayActiveTab,
+        walletType: account.walletType ?? 'unknown',
+      });
+      setActiveTab(tab);
+    },
+    [account.walletType, displayActiveTab, setActiveTab, tradingUiMode],
+  );
   const setPrimaryTab = useCallback(
     (tab: string) => {
       if (tab === displayPrimaryTab) {
         return;
       }
+      defaultLogger.perp.tokenSelector.perpTokenSelectorPrimaryTabClick({
+        tradingUiMode,
+        tab,
+        previousTab: displayPrimaryTab,
+        walletType: account.walletType ?? 'unknown',
+      });
       setActiveTab(tab);
     },
-    [displayPrimaryTab, setActiveTab],
+    [account.walletType, displayPrimaryTab, setActiveTab, tradingUiMode],
   );
 
   const computeSortValues = useCallback(
@@ -855,7 +655,7 @@ function MobileTokenSelectorModal({
       const prevDayPx = Number(ctx?.prevDayPx || 0);
       const change24hPercent =
         prevDayPx > 0 ? ((markPrice - prevDayPx) / prevDayPx) * 100 : 0;
-      const volume24h = Number(ctx?.dayNtlVlm || 0);
+      const volume24h = getSpotTokenSelectorVolume24h(ctx);
       const marketCapValue = getSpotMarketCapValue(
         ctx,
         u.baseName,
@@ -917,10 +717,10 @@ function MobileTokenSelectorModal({
       });
     };
 
-    const hasVolumeData = mappedEntries.some((e) => e.volume24h > 0);
-    const entries = mappedEntries.filter(
-      (e) => !hasVolumeData || e.volume24h >= SPOT_SELECTOR_MIN_VOLUME,
-    );
+    const entries = filterPerpTokenSelectorSpotItemsByVolume({
+      items: mappedEntries,
+      getVolume24h: (e) => e.volume24h,
+    });
     const sortedEntries = sortEntries(entries);
     const sortedFavoriteEntries = sortEntries(mappedEntries);
 
@@ -1007,7 +807,7 @@ function MobileTokenSelectorModal({
               order,
               spotPriceSnapshot,
               spotMarketCaps,
-              perpAssetCtxsByDex: ctxSnapshotRef.current,
+              perpAssetCtxsByDex: perpSortSnapshot,
               computePerpSortValues: computeSortValues,
             }),
         });
@@ -1020,7 +820,7 @@ function MobileTokenSelectorModal({
         const dynamicItems = getPerpTokenSelectorDynamicTabItems({
           items: perpSortedList,
           tokens: dynamicTab.tokens,
-          filteredQuery,
+          filteredQuery: searchQuery,
         });
         if (activeDynamicTabUserSort && sortField) {
           result = dynamicItems
@@ -1082,7 +882,6 @@ function MobileTokenSelectorModal({
   }, [
     displayActiveTab,
     displayPrimaryTab,
-    filteredQuery,
     activeDynamicTabUserSort,
     activeFavoritesTabUserSort,
     assetsByDex,
@@ -1092,6 +891,7 @@ function MobileTokenSelectorModal({
     computeSortValues,
     dynamicSortAssetCtxsByDex,
     perpSortedList,
+    perpSortSnapshot,
     selectorConfig?.direction,
     selectorConfig?.field,
     sortCompare,
@@ -1117,7 +917,6 @@ function MobileTokenSelectorModal({
       DEFAULT_PERP_TOKEN_SORT_DIRECTION;
   const shouldUseCachedInitialList =
     platformEnv.isNativeIOS &&
-    !initialRowsSnapshotDismissed &&
     !searchQuery &&
     isDefaultPerpsSelectorView &&
     mockedListData.length === 0 &&
@@ -1125,15 +924,6 @@ function MobileTokenSelectorModal({
   const displayedListData = shouldUseCachedInitialList
     ? cachedInitialListRef.current
     : mockedListData;
-
-  useEffect(() => {
-    if (!platformEnv.isNativeIOS || initialRowsSnapshotDismissed) {
-      return;
-    }
-    initialListRenderedRef.current = false;
-    initialListRenderedIndexesRef.current.clear();
-    setHasInitialListRendered(false);
-  }, [activeTab, initialRowsSnapshotDismissed, shouldUseCachedInitialList]);
 
   usePerpActiveTabValidation({
     activeTab,
@@ -1148,93 +938,60 @@ function MobileTokenSelectorModal({
     [],
   );
 
-  const markInitialListRowRendered = useCallback(
-    (index: number) => {
-      if (initialListRenderedRef.current) {
-        return;
-      }
-      if (index >= IOS_INITIAL_ROWS_SNAPSHOT_COUNT) {
-        return;
-      }
-      initialListRenderedIndexesRef.current.add(index);
-      const targetCount = Math.min(
-        IOS_INITIAL_ROWS_SNAPSHOT_COUNT,
-        displayedListData.length,
-      );
-      if (initialListRenderedIndexesRef.current.size < targetCount) {
-        return;
-      }
-      initialListRenderedRef.current = true;
-      requestAnimationFrame(() => {
-        setHasInitialListRendered(true);
-      });
-    },
-    [displayedListData.length],
-  );
-
   const renderItem = useCallback(
-    ({
-      item: mockedToken,
-      index,
-    }: {
-      item: ITokenSelectorListItem;
-      index: number;
-    }) => {
-      const row = (
-        <PerpTokenSelectorRow
-          isOnModal
-          mockedToken={mockedToken}
-          onPress={handleSelectToken}
-          skipMarkRequired
-        />
-      );
-      if (
-        !platformEnv.isNativeIOS ||
-        index >= IOS_INITIAL_ROWS_SNAPSHOT_COUNT
-      ) {
-        return row;
-      }
-      return (
-        <Stack width="100%" onLayout={() => markInitialListRowRendered(index)}>
-          {row}
-        </Stack>
-      );
-    },
-    [handleSelectToken, markInitialListRowRendered],
+    ({ item: mockedToken }: { item: ITokenSelectorListItem }) => (
+      <PerpTokenSelectorRow
+        isOnModal
+        mockedToken={mockedToken}
+        onPress={handleSelectToken}
+        skipMarkRequired
+      />
+    ),
+    [handleSelectToken],
   );
 
   const handleSortPress = useCallback(
     (field: IPerpTokenSortField) => {
+      const nextConfig = getNextPerpTokenSelectorSortConfig({
+        prev: selectorConfig,
+        field,
+      });
+      defaultLogger.perp.tokenSelector.perpTokenSelectorSortClick({
+        tradingUiMode,
+        activeTab: displayActiveTab,
+        field: nextConfig.field,
+        direction: nextConfig.direction,
+        previousField: selectorConfig?.field ?? '',
+        previousDirection: selectorConfig?.direction ?? '',
+        walletType: account.walletType ?? 'unknown',
+      });
       setSelectorConfig((prev: IPerpTokenSelectorConfig | null) => {
         return getNextPerpTokenSelectorSortConfig({ prev, field });
       });
     },
-    [setSelectorConfig],
+    [
+      account.walletType,
+      displayActiveTab,
+      selectorConfig,
+      setSelectorConfig,
+      tradingUiMode,
+    ],
   );
-  const activeSortTab =
-    selectorConfig?.activeTab ?? DEFAULT_PERP_TOKEN_ACTIVE_TAB;
   const isVolumeSortActive = isPerpTokenSelectorSortFieldActive({
-    activeTab: activeSortTab,
+    activeTab,
     field: 'volume24h',
     sortField: selectorConfig?.field,
     sortSource: selectorConfig?.sortSource,
     sortSourceTab: selectorConfig?.sortSourceTab,
   });
   const isChangeSortActive = isPerpTokenSelectorSortFieldActive({
-    activeTab: activeSortTab,
+    activeTab,
     field: 'change24hPercent',
     sortField: selectorConfig?.field,
     sortSource: selectorConfig?.sortSource,
     sortSourceTab: selectorConfig?.sortSourceTab,
   });
-  let iconName: string;
-  if (isVolumeSortActive && selectorConfig?.direction === 'asc') {
-    iconName = 'ChevronTopOutline';
-  } else if (isVolumeSortActive) {
-    iconName = 'ChevronBottomOutline';
-  } else {
-    iconName = 'ChevronGrabberVerOutline';
-  }
+  const headerSortDirection = selectorConfig?.direction ?? 'desc';
 
   let listEmptyComponent: ReactNode;
   const shouldShowSpotLoadingEmptyState =
@@ -1243,38 +1000,6 @@ function MobileTokenSelectorModal({
     !searchQuery &&
     isPerpTokenSelectorPerpsTab(displayPrimaryTab) &&
     perpSortedList.length === 0;
-  const shouldShowInitialRowsSnapshot =
-    platformEnv.isNativeIOS &&
-    !initialRowsSnapshotDismissed &&
-    !hasInitialListRendered &&
-    !searchQuery &&
-    isPerpTokenSelectorPerpsTab(displayPrimaryTab) &&
-    displayedListData.length > 0;
-  const initialRowsSnapshotData = useMemo<IInitialRowsSnapshotData[]>(() => {
-    if (!shouldShowInitialRowsSnapshot) {
-      return [];
-    }
-    return displayedListData
-      .slice(0, IOS_INITIAL_ROWS_SNAPSHOT_COUNT)
-      .map((mockedToken) => {
-        const assetId = mockedToken.assetId;
-        const dexIndex = mockedToken.dexIndex;
-        const ctxIndex =
-          typeof assetId === 'number'
-            ? toCtxIndex(assetId, dexIndex)
-            : undefined;
-        const rawAssetCtx =
-          typeof ctxIndex === 'number'
-            ? assetCtxsByDex?.[dexIndex]?.[ctxIndex]
-            : undefined;
-        return {
-          mockedToken,
-          assetCtx: rawAssetCtx
-            ? perpsUtils.formatAssetCtx(rawAssetCtx)
-            : undefined,
-        };
-      });
-  }, [assetCtxsByDex, displayedListData, shouldShowInitialRowsSnapshot]);
   if (shouldShowSpotLoadingEmptyState) {
     listEmptyComponent = (
       <YStack p="$5" alignItems="center">
@@ -1286,7 +1011,9 @@ function MobileTokenSelectorModal({
     !searchQuery &&
     isFavoritesReady
   ) {
-    listEmptyComponent = <FavoritesEmptyState isMobile />;
+    listEmptyComponent = (
+      <FavoritesEmptyState assetsByDex={assetsByDex} isMobile />
+    );
   } else {
     listEmptyComponent = (
       <XStack p="$5" justifyContent="center">
@@ -1304,7 +1031,8 @@ function MobileTokenSelectorModal({
   }
 
   return (
-    <Page>
+    <Page safeAreaEnabled={false}>
+      <Stack h={headerInset} flexShrink={0} />
       <Page.Header
         title={intl.formatMessage({ id: ETranslations.global_search_asset })}
         headerSearchBarOptions={{
@@ -1312,7 +1040,6 @@ function MobileTokenSelectorModal({
             id: ETranslations.global_search,
           }),
           onChangeText: ({ nativeEvent }) => {
-            dismissInitialRowsSnapshot();
             const afterTrim = nativeEvent.text.trim();
             setSearchQuery(afterTrim);
           },
@@ -1360,7 +1087,7 @@ function MobileTokenSelectorModal({
                   id={tab.tabId}
                   name={tab.name}
                   isFocused={displayActiveTab === tab.tabId}
-                  onPress={setActiveTab}
+                  onPress={handleCategoryTabPress}
                 />
               ))}
             </ScrollableFilterBar>
@@ -1387,7 +1114,9 @@ function MobileTokenSelectorModal({
               id: ETranslations.perp_token_selector_volume,
             })}
           </SizableText>
-          <Icon name={iconName as any} size="$3" color="$icon" />
+          <TokenSelectorSortIcon
+            direction={isVolumeSortActive ? headerSortDirection : undefined}
+          />
         </XStack>
         <XStack
           gap="$1"
@@ -1408,42 +1137,44 @@ function MobileTokenSelectorModal({
               id: ETranslations.perp_token_selector_24h_change,
             })}
           </SizableText>
-          {isChangeSortActive ? (
-            <Icon
-              name={
-                selectorConfig?.direction === 'asc'
-                  ? 'ChevronTopOutline'
-                  : 'ChevronBottomOutline'
-              }
-              size="$3"
-              color="$icon"
-            />
-          ) : null}
+          <TokenSelectorSortIcon
+            direction={isChangeSortActive ? headerSortDirection : undefined}
+            alignEnd
+          />
         </XStack>
       </XStack>
       <Page.Body>
         <YStack flex={1}>
-          {isListReady ? (
+          {platformEnv.isNative ? (
+            <PerpNativeTokenSelectorList
+              key={
+                platformEnv.isNativeAndroid
+                  ? `${activeTab}:${sortKey}`
+                  : activeTab
+              }
+              listRef={nativeListRef}
+              items={displayedListData}
+              onSelect={handleSelectToken}
+              listEmpty={
+                shouldHidePerpsHydratingEmptyState
+                  ? null
+                  : (listEmptyComponent as ReactElement)
+              }
+              contentPaddingBottom={Math.max(bottom, tabBarOffset, 10)}
+            />
+          ) : (
             <ListView
               useFlashList
-              key={`${activeTab}-${
-                shouldUseCachedInitialList ? 'cached' : 'live'
-              }`}
+              key={activeTab}
               ref={listRef}
               keyExtractor={keyExtractor}
-              estimatedItemSize={TOKEN_SELECTOR_SNAPSHOT_ROW_HEIGHT}
-              windowSize={
-                platformEnv.isNativeIOS ? IOS_LIVE_LIST_WINDOW_SIZE : 3
-              }
-              initialNumToRender={
-                platformEnv.isNativeIOS ? IOS_INITIAL_ROWS_SNAPSHOT_COUNT : 5
-              }
+              estimatedItemSize={TOKEN_SELECTOR_ROW_HEIGHT}
+              windowSize={3}
+              initialNumToRender={5}
               decelerationRate="normal"
               showsVerticalScrollIndicator={false}
-              nestedScrollEnabled={platformEnv.isNativeAndroid}
-              {...tokenSelectorScrollBehaviorProps}
               contentContainerStyle={{
-                paddingBottom: 10,
+                paddingBottom: Math.max(bottom, 10),
               }}
               data={displayedListData}
               renderItem={renderItem}
@@ -1451,30 +1182,7 @@ function MobileTokenSelectorModal({
                 shouldHidePerpsHydratingEmptyState ? null : listEmptyComponent
               }
             />
-          ) : null}
-          {initialRowsSnapshotData.length > 0 ? (
-            <YStack
-              position="absolute"
-              top={0}
-              left={0}
-              right={0}
-              zIndex={1}
-              bg="$bgApp"
-              pointerEvents="none"
-            >
-              {initialRowsSnapshotData.map(({ assetCtx, mockedToken }) => (
-                <Stack
-                  key={`initial-${getTokenSelectorListItemKey(mockedToken)}`}
-                  width="100%"
-                >
-                  <InitialRowsSnapshotRow
-                    mockedToken={mockedToken}
-                    assetCtx={assetCtx}
-                  />
-                </Stack>
-              ))}
-            </YStack>
-          ) : null}
+          )}
         </YStack>
       </Page.Body>
     </Page>
