@@ -110,6 +110,28 @@ describe('useIsInPageTwoColumn', () => {
       release();
     },
   );
+
+  it.each<[string, number, number, boolean[]]>([
+    ['turns back', 800, 1280, [false]],
+    // Android 16 lets large screens ignore the portrait lock.
+    ['stays turned', 1280, 800, [false, true]],
+  ])(
+    'follows a window that %s after the chart full screen',
+    (_, width, height, expected) => {
+      setDevice('android', 800, 1280);
+      const answers: boolean[] = [];
+      renderHook(() => answers.push(useIsInPageTwoColumn()));
+      let release: () => void = () => undefined;
+      act(() => {
+        release = acquireTransientWindowRotation();
+      });
+      resizeTo(1280, 800);
+      resizeTo(width, height);
+      act(() => release());
+      expect(answers).toEqual(expected);
+      expect(getIsInPageTwoColumn()).toBe(expected[expected.length - 1]);
+    },
+  );
 });
 
 describe('getIsInPageTwoColumn', () => {

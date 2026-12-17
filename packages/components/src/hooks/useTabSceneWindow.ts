@@ -2,6 +2,8 @@ import { createContext, useContext, useSyncExternalStore } from 'react';
 
 import { Dimensions } from 'react-native';
 
+import { subscribeToTransientWindowRotation } from '@onekeyhq/shared/src/utils/transientWindowRotation';
+
 import type { ScaledSize } from 'react-native';
 
 // The window a tab is laid out for. On iPad the tabs behind the one in front
@@ -11,9 +13,15 @@ export const TabSceneWindowContext = createContext<ScaledSize | undefined>(
 );
 
 const getWindow = () => Dimensions.get('window');
+// A window that stays the way a chart turned it is no longer a passing one once
+// the chart lets go, and reports no change then.
 const subscribeToWindow = (onChange: () => void) => {
   const subscription = Dimensions.addEventListener('change', onChange);
-  return () => subscription.remove();
+  const unsubscribe = subscribeToTransientWindowRotation(onChange);
+  return () => {
+    subscription.remove();
+    unsubscribe();
+  };
 };
 const subscribeToNothing = () => () => undefined;
 
