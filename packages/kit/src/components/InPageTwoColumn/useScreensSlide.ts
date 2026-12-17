@@ -7,6 +7,7 @@ import {
   useReducedMotion,
 } from 'react-native-reanimated';
 
+import { getRightColumnSide } from './getInPageColumnWidths';
 import { useSteppedMotion } from './useSteppedMotion';
 
 import type { View } from 'react-native';
@@ -105,6 +106,7 @@ export function useScreensSlide({
     [columnWidth, windowWidth],
   );
   const slideWidth = columnWidth || windowWidth;
+  const side = getRightColumnSide();
   // Closing a detail lays the screens out across the window again, and the
   // offset may follow a few frames later. So once they are off the window,
   // they are off it by its whole width: the column's would leave the closed
@@ -114,13 +116,14 @@ export function useScreensSlide({
       transform: [
         {
           translateX:
-            shown.value === 0
+            side *
+            (shown.value === 0
               ? windowWidth
-              : (1 - shown.value) * slideWidth + left.value * windowWidth,
+              : (1 - shown.value) * slideWidth + left.value * windowWidth),
         },
       ],
     }),
-    [left, slideWidth, windowWidth],
+    [left, side, slideWidth, windowWidth],
   );
 
   return {

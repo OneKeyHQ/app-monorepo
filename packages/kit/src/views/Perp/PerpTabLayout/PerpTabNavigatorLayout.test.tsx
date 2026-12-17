@@ -56,6 +56,7 @@ jest.mock('@onekeyhq/components', () => {
   };
 });
 jest.mock('react-native', () => ({
+  I18nManager: { isRTL: false },
   StyleSheet: { hairlineWidth: 1, create: (styles: object) => styles },
 }));
 jest.mock('react-native-reanimated', () => ({

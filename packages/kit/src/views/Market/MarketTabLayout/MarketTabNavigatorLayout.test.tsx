@@ -36,6 +36,7 @@ jest.mock('@react-navigation/native', () => {
   };
 });
 jest.mock('react-native', () => ({
+  I18nManager: { isRTL: false },
   StyleSheet: { hairlineWidth: 1, create: (styles: object) => styles },
   View: ({ children }: { children?: ReactNode }) => children,
 }));

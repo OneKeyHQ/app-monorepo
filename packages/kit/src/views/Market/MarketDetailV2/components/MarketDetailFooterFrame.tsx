@@ -13,6 +13,7 @@ import {
   usePageFooterTabBarHeight,
   useSafeAreaInsets,
 } from '@onekeyhq/components';
+import { getRightColumnSide } from '@onekeyhq/kit/src/components/InPageTwoColumn/getInPageColumnWidths';
 import { useInPageTabBarSpace } from '@onekeyhq/kit/src/components/InPageTwoColumn/useInPageTabBarSpace';
 import { useSteppedMotion } from '@onekeyhq/kit/src/components/InPageTwoColumn/useSteppedMotion';
 import {
@@ -68,7 +69,8 @@ function TwoColumnFooter({
     TABLET_ACTION_BAR_MAX_WIDTH,
     fullWidth - HORIZONTAL_PADDING * 2,
   );
-  const shift = (fullWidth - wideWidth) / 2 - HORIZONTAL_PADDING;
+  const shift =
+    getRightColumnSide() * ((fullWidth - wideWidth) / 2 - HORIZONTAL_PADDING);
 
   const movedStyle = useAnimatedStyle(
     () => ({

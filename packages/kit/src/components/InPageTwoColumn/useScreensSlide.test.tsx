@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 
 import { act, renderHook } from '@testing-library/react';
+import { I18nManager } from 'react-native';
 
 import { useScreensSlide } from './useScreensSlide';
 
@@ -14,6 +15,10 @@ let mockIsRunning = false;
 // The list's width on screen. Null until the view is there.
 let mockListOnScreen: { width: number } | null = null;
 
+jest.mock('react-native', () => ({
+  ...jest.requireActual<typeof import('react-native')>('react-native'),
+  I18nManager: { isRTL: false },
+}));
 jest.mock('react-native-reanimated', () => {
   const { useRef } = jest.requireActual<typeof import('react')>('react');
   const setActive = (isActive: boolean) => {
@@ -97,6 +102,7 @@ beforeEach(() => {
   mockIsRunning = false;
   mockListOnScreen = null;
   mockLeft.value = 0;
+  I18nManager.isRTL = false;
 });
 
 describe('useScreensSlide', () => {
@@ -119,6 +125,18 @@ describe('useScreensSlide', () => {
     runToEnd();
     expect(getOffset()).toBe(0);
     expect(getListWidth()).toBe(COLUMN_WIDTH);
+  });
+
+  it('slides a detail in from the left where the columns are mirrored', () => {
+    I18nManager.isRTL = true;
+    const { rerender, runFrame, runToEnd, getListWidth, getOffset } =
+      setup(landscapeHome);
+    expect(getOffset()).toBe(-WINDOW_WIDTH);
+    rerender(landscapeDetail);
+    runFrame();
+    expect(COLUMN_WIDTH - getOffset()).toBe(getListWidth());
+    runToEnd();
+    expect(getOffset()).toBeCloseTo(0);
   });
 
   it('waits for the screen to catch up instead of jumping ahead', () => {

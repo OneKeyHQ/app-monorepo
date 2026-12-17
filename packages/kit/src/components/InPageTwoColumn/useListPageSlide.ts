@@ -13,6 +13,7 @@ import {
 
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
+import { getRightColumnSide } from './getInPageColumnWidths';
 import { useSteppedMotion } from './useSteppedMotion';
 
 import type { View } from 'react-native';
@@ -65,24 +66,33 @@ export function useListPageSlide({
     setIsClosing(true);
   }, []);
 
+  const side = getRightColumnSide();
   const pageRef = useAnimatedRef<View>();
+  // How far the page is drawn from its place.
+  const getOffset = useCallback(() => {
+    'worklet';
+
+    const page = measure(pageRef);
+    if (!page) return undefined;
+    return side === 1 ? page.pageX : windowWidth - page.pageX - page.width;
+  }, [pageRef, side, windowWidth]);
   // 0: the page is off the right edge of its column. 1: it is in place.
   const { value: shown, moveTo: slideIn } = useSteppedMotion({
     getOnScreen: useCallback(() => {
       'worklet';
 
-      const page = measure(pageRef);
-      return page ? 1 - page.pageX / width : undefined;
-    }, [pageRef, width]),
+      const offset = getOffset();
+      return offset === undefined ? undefined : 1 - offset / width;
+    }, [getOffset, width]),
   });
   const { moveTo: slideOut } = useSteppedMotion({
     value: left,
     getOnScreen: useCallback(() => {
       'worklet';
 
-      const page = measure(pageRef);
-      return page ? page.pageX / windowWidth : undefined;
-    }, [pageRef, windowWidth]),
+      const offset = getOffset();
+      return offset === undefined ? undefined : offset / windowWidth;
+    }, [getOffset, windowWidth]),
     onEnd: finishClose,
   });
 
@@ -103,8 +113,12 @@ export function useListPageSlide({
       Gesture.Pan()
         // On Android the edge belongs to the system's own back gesture.
         .enabled(!isClosing && !isCovered && !platformEnv.isNativeAndroid)
-        .hitSlop({ left: 0, width: EDGE_SWIPE_WIDTH })
-        .activeOffsetX(10)
+        .hitSlop(
+          side === 1
+            ? { left: 0, width: EDGE_SWIPE_WIDTH }
+            : { right: 0, width: EDGE_SWIPE_WIDTH },
+        )
+        .activeOffsetX(side * 10)
         .failOffsetY([-10, 10])
         .onStart(() => {
           'worklet';
@@ -114,16 +128,18 @@ export function useListPageSlide({
         .onUpdate(({ translationX }) => {
           'worklet';
 
-          left.value = Math.max(0, translationX) / windowWidth;
+          left.value = Math.max(0, side * translationX) / windowWidth;
         })
         // Not a success when the system takes the touch over.
         .onEnd(({ translationX, velocityX }, isSuccess) => {
           'worklet';
 
+          const velocity = side * velocityX;
           const isLeaving =
             isSuccess &&
-            (velocityX > SWIPE_FLICK_VELOCITY ||
-              (velocityX > -SWIPE_FLICK_VELOCITY && translationX > width / 2));
+            (velocity > SWIPE_FLICK_VELOCITY ||
+              (velocity > -SWIPE_FLICK_VELOCITY &&
+                side * translationX > width / 2));
           if (isLeaving) runOnJS(startClose)();
           left.value = withTiming(
             isLeaving ? 1 : 0,
@@ -141,6 +157,7 @@ export function useListPageSlide({
       isCovered,
       left,
       setLeaving,
+      side,
       startClose,
       width,
       windowWidth,
@@ -152,12 +169,13 @@ export function useListPageSlide({
       transform: [
         {
           translateX:
-            (1 - shown.value) * width +
-            (isCovered ? 0 : left.value * windowWidth),
+            side *
+            ((1 - shown.value) * width +
+              (isCovered ? 0 : left.value * windowWidth)),
         },
       ],
     }),
-    [isCovered, left, width, windowWidth],
+    [isCovered, left, side, width, windowWidth],
   );
 
   return { isClosing, closePage, pageRef, pageStyle, edgeSwipe };

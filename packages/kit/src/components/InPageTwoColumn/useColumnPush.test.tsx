@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 
 import { act, renderHook } from '@testing-library/react';
+import { I18nManager } from 'react-native';
 
 import { useColumnPush } from './useColumnPush';
 
@@ -15,6 +16,10 @@ let mockIsRunning = false;
 // Where the columns are on screen. Null until their view is there.
 let mockColumnsOnScreen: { pageX: number } | null = null;
 
+jest.mock('react-native', () => ({
+  ...jest.requireActual<typeof import('react-native')>('react-native'),
+  I18nManager: { isRTL: false },
+}));
 jest.mock('react-native-reanimated', () => {
   const { useRef } = jest.requireActual<typeof import('react')>('react');
   const setActive = (isActive: boolean) => {
@@ -89,6 +94,7 @@ beforeEach(() => {
   mockReducedMotion = false;
   mockIsRunning = false;
   mockColumnsOnScreen = null;
+  I18nManager.isRTL = false;
 });
 
 describe('useColumnPush', () => {
@@ -136,6 +142,29 @@ describe('useColumnPush', () => {
     mockColumnsOnScreen = { pageX: -sent * split.leftWidth };
     runFrame(16);
     expect(pushed.value).toBeGreaterThan(sent);
+  });
+
+  it('pushes the other way where the columns are mirrored', () => {
+    I18nManager.isRTL = true;
+    const { result, rerender, pushed, layOutRight, runFrame, runToEnd } =
+      setup();
+    const getOffset = () =>
+      (
+        result.current.pushStyle as unknown as {
+          transform: { translateX: number }[];
+        }
+      ).transform[0].translateX;
+    rerender(fullscreen);
+    layOutRight(WINDOW_WIDTH);
+    for (let i = 0; i < 5; i += 1) runFrame(16);
+    const sent = pushed.value;
+    mockColumnsOnScreen = { pageX: sent * split.leftWidth };
+    runFrame(16);
+    expect(pushed.value).toBeGreaterThan(sent);
+    mockColumnsOnScreen = null;
+    runToEnd();
+    rerender({ ...fullscreen });
+    expect(getOffset()).toBe(split.leftWidth);
   });
 
   it('keeps the right column at full width until the left one is nearly back', () => {

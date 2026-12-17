@@ -3,6 +3,7 @@ import { useMemo } from 'react';
 import type { ComponentProps, PropsWithChildren } from 'react';
 
 import { act, render, screen } from '@testing-library/react';
+import { I18nManager } from 'react-native';
 
 import { MarketTwoColumnContext } from '../../MarketTabLayout/MarketTwoColumnContext';
 
@@ -42,6 +43,10 @@ jest.mock('@onekeyhq/components', () => {
     usePageFooterTabBarHeight: () => (mockIsTabBarVisible ? TAB_BAR_HEIGHT : 0),
   };
 });
+jest.mock('react-native', () => ({
+  ...jest.requireActual<typeof import('react-native')>('react-native'),
+  I18nManager: { isRTL: false },
+}));
 jest.mock('react-native-reanimated', () => ({
   __esModule: true,
   default: {
@@ -153,6 +158,7 @@ const motionAt = (value: number) => ({
 beforeEach(() => {
   mockIsTablet = true;
   mockIsTabBarVisible = true;
+  I18nManager.isRTL = false;
 });
 
 it('fills the half beside the list, clear of the tab bar', () => {
@@ -183,6 +189,22 @@ it('ends the push centered at a readable width above the home indicator', () => 
   const moved = readProps('market-detail-footer-moved');
   expect(mt).toBeLessThan(0);
   expect(moved.transform?.[0]?.translateY).toBe(-mt);
+});
+
+it('moves the buttons the other way where the columns are mirrored', () => {
+  const getShift = () => {
+    const { unmount } = renderFooter({
+      isListShown: false,
+      detailMotion: motionAt(1),
+    });
+    const { transform } = readProps('market-detail-footer-content');
+    unmount();
+    return transform?.[0]?.translateX ?? 0;
+  };
+  const shift = getShift();
+  expect(shift).toBeGreaterThan(0);
+  I18nManager.isRTL = true;
+  expect(getShift()).toBe(-shift);
 });
 
 it('moves the buttons evenly between the two places', () => {

@@ -8,6 +8,7 @@ import {
   useReducedMotion,
 } from 'react-native-reanimated';
 
+import { getRightColumnSide } from './getInPageColumnWidths';
 import { useSteppedMotion } from './useSteppedMotion';
 
 import type { LayoutChangeEvent, View } from 'react-native';
@@ -41,14 +42,15 @@ export function useColumnPush({
   const wasWindowCoveredRef = useRef(isWindowCovered);
   const [isHeldWide, setIsHeldWide] = useState(false);
   const isReducedMotion = useReducedMotion();
+  const side = getRightColumnSide();
   const isLeftHidden = isFullscreen || isWindowCovered;
   const pushRef = useAnimatedRef<View>();
   const getOnScreen = useCallback(() => {
     'worklet';
 
     const columns = measure(pushRef);
-    return columns ? -columns.pageX / leftWidth : undefined;
-  }, [leftWidth, pushRef]);
+    return columns ? (-side * columns.pageX) / leftWidth : undefined;
+  }, [leftWidth, pushRef, side]);
 
   // 0: the left column is beside the right one. 1: it is off the window.
   const {
@@ -104,8 +106,10 @@ export function useColumnPush({
   );
 
   const pushStyle = useAnimatedStyle(
-    () => ({ transform: [{ translateX: -pushed.value * leftWidth }] }),
-    [leftWidth],
+    () => ({
+      transform: [{ translateX: -side * pushed.value * leftWidth }],
+    }),
+    [leftWidth, side],
   );
 
   // For what sits elsewhere in the wide right column, such as its buttons.

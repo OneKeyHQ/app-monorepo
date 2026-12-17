@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 
 import { act, renderHook } from '@testing-library/react';
+import { I18nManager } from 'react-native';
 
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
@@ -11,6 +12,8 @@ import type { SharedValue } from 'react-native-reanimated';
 type IFrame = { timeSincePreviousFrame: number | null };
 
 let mockReducedMotion = false;
+// Where the page is on screen. Null until its view is there.
+let mockPageOnScreen: { pageX: number; width: number } | null = null;
 // One for the way in, one for the way out.
 const mockFrames: { run: (frame: IFrame) => void; isRunning: boolean }[] = [];
 // What the release of a swipe animates to, run by hand.
@@ -22,6 +25,7 @@ type ISwipeHandlers = {
   onUpdate?: (event: ISwipe) => void;
   onEnd?: (event: ISwipe, isSuccess: boolean) => void;
   isEnabled?: boolean;
+  hitSlop?: object;
 };
 
 jest.mock('react-native-gesture-handler', () => ({
@@ -34,7 +38,10 @@ jest.mock('react-native-gesture-handler', () => ({
           handlers.isEnabled = isEnabled;
           return pan;
         },
-        hitSlop: () => pan,
+        hitSlop: (hitSlop: object) => {
+          handlers.hitSlop = hitSlop;
+          return pan;
+        },
         activeOffsetX: () => pan,
         failOffsetY: () => pan,
         onStart: (handler: ISwipeHandlers['onStart']) => {
@@ -54,6 +61,10 @@ jest.mock('react-native-gesture-handler', () => ({
     },
   },
 }));
+jest.mock('react-native', () => ({
+  ...jest.requireActual<typeof import('react-native')>('react-native'),
+  I18nManager: { isRTL: false },
+}));
 jest.mock('react-native-reanimated', () => {
   const { useRef } = jest.requireActual<typeof import('react')>('react');
   return {
@@ -62,7 +73,7 @@ jest.mock('react-native-reanimated', () => {
       cubic: 'cubic',
       out: () => undefined,
     },
-    measure: () => null,
+    measure: () => mockPageOnScreen,
     runOnJS: (callback: (...args: unknown[]) => void) => callback,
     useAnimatedRef: () => ({ current: null }),
     useAnimatedStyle: (style: () => unknown) => style,
@@ -144,6 +155,8 @@ beforeEach(() => {
   mockReducedMotion = false;
   mockFrames.length = 0;
   mockFinishTiming = undefined;
+  mockPageOnScreen = null;
+  I18nManager.isRTL = false;
 });
 
 describe('useListPageSlide', () => {
@@ -245,6 +258,45 @@ describe('useListPageSlide', () => {
     act(() => result.current.closePage());
     runToEnd();
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  describe('where the columns are mirrored', () => {
+    beforeEach(() => {
+      I18nManager.isRTL = true;
+    });
+
+    it('slides in from the left and leaves the same way', () => {
+      const { result, left, onClose, runToEnd, getOffset } = setup();
+      expect(getOffset()).toBe(-WIDTH);
+      runToEnd();
+      expect(getOffset()).toBeCloseTo(0);
+      act(() => result.current.closePage());
+      // Drawn in place: in the right half of the window.
+      mockPageOnScreen = { pageX: WINDOW_WIDTH - WIDTH, width: WIDTH };
+      act(() =>
+        mockFrames
+          .filter(({ isRunning }) => isRunning)
+          .forEach(({ run }) => run({ timeSincePreviousFrame: 16 })),
+      );
+      expect(left.value).toBeGreaterThan(0);
+      mockPageOnScreen = null;
+      runToEnd();
+      expect(getOffset()).toBe(-WINDOW_WIDTH);
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('is swiped out from its right edge', () => {
+      const { result, getSwipe, runToEnd, getOffset } = setup();
+      runToEnd();
+      expect(getSwipe().hitSlop).toMatchObject({ right: 0 });
+      act(() => getSwipe().onStart?.());
+      getSwipe().onUpdate?.({ translationX: -100 });
+      expect(getOffset()).toBe(-100);
+      act(() =>
+        getSwipe().onEnd?.({ translationX: -100, velocityX: -900 }, true),
+      );
+      expect(result.current.isClosing).toBe(true);
+    });
   });
 
   it('stays in place while the page over it leaves', () => {
