@@ -9,7 +9,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EModalReferFriendsRoutes } from '@onekeyhq/shared/src/routes';
 import type { IModalReferFriendsParamList } from '@onekeyhq/shared/src/routes';
 
-import { PrizeCard } from '../../prize/components/PrizeCard';
+import { PrizeSummary } from '../../prize/components/PrizeCard';
 
 import type { RouteProp } from '@react-navigation/core';
 
@@ -71,8 +71,8 @@ function PrizeClaimSuccessPage() {
             ) : null}
           </YStack>
           {prize.kind === 'physical' ? (
-            <YStack w="100%">
-              <PrizeCard prize={prize} />
+            <YStack w="100%" bg="$bgSubdued" borderRadius="$4" p="$3">
+              <PrizeSummary prize={prize} />
             </YStack>
           ) : null}
         </YStack>

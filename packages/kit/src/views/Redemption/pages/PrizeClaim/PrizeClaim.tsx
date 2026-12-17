@@ -32,7 +32,7 @@ import type { IModalReferFriendsParamList } from '@onekeyhq/shared/src/routes';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 
-import { PrizeCard } from '../../prize/components/PrizeCard';
+import { PrizeSummary } from '../../prize/components/PrizeCard';
 import {
   PrizeFormField,
   emptyPrizeAnswer,
@@ -70,22 +70,26 @@ function formatAddress(a: IPrizeAddressValue, countries: IPrizeCountry[]) {
       .map((part) => part?.trim())
       .filter(Boolean)
       .join(sep);
+  // One part per line, the way it is written on a parcel.
   if (isLargeToSmallAddress(a.country)) {
     return join(
-      [country ?? a.country, a.region, a.city, a.line1, a.line2, a.postalCode],
-      ' ',
+      [
+        join([country ?? a.country, a.region, a.city], ' '),
+        a.line1,
+        a.line2,
+        a.postalCode,
+      ],
+      '\n',
     );
   }
-  // Street first, then city, state and postal code, country last.
   return join(
     [
       a.line1,
       a.line2,
-      a.city,
-      join([a.region, a.postalCode], ' '),
+      join([a.city, join([a.region, a.postalCode], ' ')], ', '),
       country ?? a.country,
     ],
-    ', ',
+    '\n',
   );
 }
 
@@ -237,6 +241,22 @@ function PrizeClaimPage() {
     return 'reloaded';
   }, [code, config.fields, defaultCountry?.code, form, navigation]);
 
+  // A code this device already claimed opens its detail instead of an error.
+  const openExistingClaim = useCallback(async () => {
+    const result =
+      await backgroundApiProxy.serviceReferralCode.resolveRedemptionCode({
+        code,
+      });
+    const myClaim = result.success
+      ? result.data.prizeCampaign?.myClaim
+      : undefined;
+    if (!myClaim) return false;
+    navigation.replace(EModalReferFriendsRoutes.PrizeClaimDetail, {
+      record: myClaim,
+    });
+    return true;
+  }, [code, navigation]);
+
   const submit = useCallback(
     async (answers: IPrizeAnswers, dialog: IDialogInstance) => {
       if (submittingRef.current) return;
@@ -260,6 +280,13 @@ function PrizeClaimPage() {
           await dialog.close();
           // The shared result types codes as BTC errors; prize codes are wider.
           const errorCode: number = result.error.code;
+          // Sent before but the answer never arrived: show what was stored.
+          if (
+            errorCode === EPrizeRedemptionErrorCode.CodeInvalid &&
+            (await openExistingClaim())
+          ) {
+            return;
+          }
           if (errorCode === EPrizeRedemptionErrorCode.ConfigChanged) {
             const reload = await reloadConfig();
             if (reload === 'claimed') return;
@@ -293,7 +320,15 @@ function PrizeClaimPage() {
         setIsSubmitting(false);
       }
     },
-    [code, config, copy, idempotencyKeyFor, navigation, reloadConfig],
+    [
+      code,
+      config,
+      copy,
+      idempotencyKeyFor,
+      navigation,
+      openExistingClaim,
+      reloadConfig,
+    ],
   );
 
   const confirmOpenRef = useRef(false);
@@ -321,13 +356,13 @@ function PrizeClaimPage() {
     <Page scrollEnabled scrollProps={SCROLL_PROPS}>
       <Page.Header title={config.title} />
       <Page.Body px="$5" py="$4">
-        <YStack gap="$5">
-          <PrizeCard prize={config.prize} />
-          {config.description ? (
-            <SizableText size="$bodyMd" color="$textSubdued">
-              {config.description}
-            </SizableText>
-          ) : null}
+        <YStack gap="$6">
+          {/* The prize's own intro wins over the campaign's, so a contact
+              form in a shipping campaign does not talk about shipping. */}
+          <PrizeSummary
+            prize={config.prize}
+            description={config.prize.description || config.description}
+          />
           <Form form={form}>
             {config.fields.map((field) => (
               <PrizeFormField

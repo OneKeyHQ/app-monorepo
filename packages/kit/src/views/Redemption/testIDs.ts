@@ -25,5 +25,8 @@ export const RedemptionTestIDs = {
 
   // --- Prize claim ---
   prizeFieldInput: 'redemption-prize-field-input',
+  prizeCodeCopyBtn: 'redemption-prize-code-copy-btn',
+  prizeContactSupportBtn: 'redemption-prize-contact-support-btn',
+  prizeHistoryRetryBtn: 'redemption-prize-history-retry-btn',
   prizeTrackingCopyBtn: 'redemption-prize-tracking-copy-btn',
 } as const;

@@ -9,7 +9,10 @@ import {
 import type { IImageProps, IStackProps } from '@onekeyhq/components';
 import type { IPrizeItem } from '@onekeyhq/shared/src/referralCode/prizeClaim';
 
-/** A prize photo on a tile, so transparent and white images read alike. */
+/**
+ * A prize photo on a soft tile. The tile shows through transparent images,
+ * and the inset keeps the product off the edges.
+ */
 export function PrizeImage({
   uri,
   size,
@@ -20,36 +23,53 @@ export function PrizeImage({
       w={size}
       h={size}
       flexShrink={0}
-      bg="$bgStrong"
-      borderRadius="$2"
+      bg="$bgSubdued"
+      borderRadius="$3"
+      borderCurve="continuous"
       overflow="hidden"
-      ai="center"
-      jc="center"
+      p="$1.5"
       {...rest}
     >
       <Image
-        size={size}
+        w="100%"
+        h="100%"
         resizeMode="contain"
         source={{ uri }}
-        fallback={<Icon name="GiftOutline" color="$iconSubdued" />}
+        fallback={
+          <Stack flex={1} ai="center" jc="center">
+            <Icon name="GiftOutline" color="$iconSubdued" />
+          </Stack>
+        }
       />
     </Stack>
   );
 }
 
-/** Image, name and description of a physical prize. */
-export function PrizeCard({ prize }: { prize: IPrizeItem }) {
-  if (prize.kind !== 'physical') return null;
+/**
+ * What the code is for, at the top of the claim and success pages: the prize
+ * photo and name when there is one, then the intro text.
+ */
+export function PrizeSummary({
+  prize,
+  description,
+}: {
+  prize: IPrizeItem;
+  description?: string;
+}) {
+  const hasPrize = prize.kind === 'physical' && Boolean(prize.name);
+  if (!hasPrize && !description) return null;
   return (
-    <XStack bg="$bgSubdued" borderRadius="$3" p="$3" gap="$3" ai="center">
-      {prize.imageUrl ? (
-        <PrizeImage uri={prize.imageUrl} size="$16" bg="$bgApp" />
+    <XStack gap="$4" ai="center">
+      {hasPrize && prize.imageUrl ? (
+        <PrizeImage uri={prize.imageUrl} size="$20" />
       ) : null}
       <YStack flex={1} gap="$1">
-        <SizableText size="$bodyLgMedium">{prize.name}</SizableText>
-        {prize.description ? (
+        {hasPrize ? (
+          <SizableText size="$headingMd">{prize.name}</SizableText>
+        ) : null}
+        {description ? (
           <SizableText size="$bodyMd" color="$textSubdued">
-            {prize.description}
+            {description}
           </SizableText>
         ) : null}
       </YStack>

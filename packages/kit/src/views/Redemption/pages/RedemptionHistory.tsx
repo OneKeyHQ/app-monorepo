@@ -6,6 +6,7 @@ import {
   Badge,
   Empty,
   IconButton,
+  Notice,
   Page,
   Spinner,
   YStack,
@@ -71,7 +72,9 @@ function PrizeRecordRow({
       testID={`${RedemptionTestIDs.historyItem}-${record.claimId}`}
       {...(record.prize.imageUrl
         ? {
-            renderAvatar: <PrizeImage uri={record.prize.imageUrl} size="$10" />,
+            renderAvatar: (
+              <PrizeImage uri={record.prize.imageUrl} size="$10" p="$0.5" />
+            ),
           }
         : { icon: 'GiftOutline' as const })}
       title={record.prize.name ?? record.campaignTitle}
@@ -155,6 +158,7 @@ function BtcRewardRecordRow({
 
 function RedemptionHistoryContent() {
   const intl = useIntl();
+  const prizeCopy = usePrizeDemoCopy();
   const navigation = useAppNavigation();
   const statusConfigs = useMemo(() => getBtcRewardStatusConfig(intl), [intl]);
   const recoverTitle = intl.formatMessage({
@@ -187,16 +191,22 @@ function RedemptionHistoryContent() {
   );
 
   // Prize claims are tied to this device (no login), localized by the server.
-  const { result: prizeItems, isLoading: isPrizeLoading } = usePromiseResult(
+  const {
+    result: prizeResult,
+    isLoading: isPrizeLoading,
+    run: reloadPrizeClaims,
+  } = usePromiseResult(
     async () => {
       const result =
         await backgroundApiProxy.serviceReferralCode.getPrizeClaims();
-      return result.success ? result.data : [];
+      return result.success
+        ? { items: result.data, failed: false }
+        : { items: [] as IPrizeClaimRecord[], failed: true };
     },
     [],
     {
       watchLoading: true,
-      initResult: [] as IPrizeClaimRecord[],
+      initResult: { items: [] as IPrizeClaimRecord[], failed: false },
       // Shipping and review happen later; coming back from a detail page
       // shows the current status.
       revalidateOnFocus: true,
@@ -217,7 +227,7 @@ function RedemptionHistoryContent() {
       sortDate: new Date(record.submittedAt),
       data: record,
     }));
-    const prize = (prizeItems ?? []).map<IUnifiedRecord>((record) => ({
+    const prize = (prizeResult?.items ?? []).map<IUnifiedRecord>((record) => ({
       kind: 'prize',
       id: record.claimId,
       sortDate: new Date(record.submittedAt),
@@ -226,7 +236,7 @@ function RedemptionHistoryContent() {
     return [...legacy, ...btc, ...prize].toSorted(
       (a, b) => b.sortDate.getTime() - a.sortDate.getTime(),
     );
-  }, [legacyResult, btcItems, prizeItems]);
+  }, [legacyResult, btcItems, prizeResult]);
 
   const handlePrizePress = useCallback(
     (record: IPrizeClaimRecord) => {
@@ -252,12 +262,17 @@ function RedemptionHistoryContent() {
         testID={RedemptionTestIDs.btcRewardRecoverEntryBtn}
         title={recoverTitle}
         variant="tertiary"
-        icon="RefreshCcwOutline"
+        icon="ListSearchOutline"
         onPress={handleRecoverPress}
       />
     ),
     [handleRecoverPress, recoverTitle],
   );
+
+  const isPrizeFailed = prizeResult?.failed ?? false;
+  const handleRetryPrize = useCallback(() => {
+    void reloadPrizeClaims();
+  }, [reloadPrizeClaims]);
 
   const isLoading =
     isBtcLoading || isPrizeLoading || (isLoggedIn && isLegacyLoading);
@@ -272,6 +287,23 @@ function RedemptionHistoryContent() {
       return (
         <YStack flex={1} justifyContent="center" alignItems="center" py="$20">
           <Spinner size="large" />
+        </YStack>
+      );
+    }
+
+    // A failed prize request must not read as "nothing here".
+    if (unifiedRecords.length === 0 && isPrizeFailed) {
+      return (
+        <YStack flex={1} justifyContent="center" alignItems="center" py="$10">
+          <Empty
+            icon="CloudOffOutline"
+            title={prizeCopy('historyLoadFailed')}
+            buttonProps={{
+              testID: RedemptionTestIDs.prizeHistoryRetryBtn,
+              children: prizeCopy('retry'),
+              onPress: handleRetryPrize,
+            }}
+          />
         </YStack>
       );
     }
@@ -299,6 +331,19 @@ function RedemptionHistoryContent() {
 
     return (
       <YStack py="$2">
+        {isPrizeFailed ? (
+          <Notice
+            mx="$5"
+            mb="$2"
+            type="warning"
+            title={prizeCopy('historyLoadFailed')}
+            action={{
+              primary: prizeCopy('retry'),
+              onPrimaryPress: handleRetryPrize,
+              primaryTestID: RedemptionTestIDs.prizeHistoryRetryBtn,
+            }}
+          />
+        ) : null}
         {unifiedRecords.map((record) => {
           if (record.kind === 'legacy') {
             return <LegacyRecordRow key={record.id} item={record.data} />;

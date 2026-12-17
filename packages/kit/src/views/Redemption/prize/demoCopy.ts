@@ -56,6 +56,13 @@ const COPY = {
     'On its way. Use the tracking number to follow it.',
   ],
   statusCompletedDesc: ['已处理完成。', 'All done.'],
+  rejectedFallback: [
+    '这次领取未通过，可以联系客服了解原因。',
+    'This claim wasn’t approved. Contact support to find out why.',
+  ],
+  contactSupport: ['联系客服', 'Contact Support'],
+  historyLoadFailed: ['奖品记录加载失败', 'Couldn’t load prize claims'],
+  retry: ['重试', 'Retry'],
 } as const;
 
 export type IPrizeDemoCopyKey = keyof typeof COPY;

@@ -16,6 +16,7 @@ import {
   useClipboard,
 } from '@onekeyhq/components';
 import { DescriptionItem } from '@onekeyhq/kit/src/components/DescriptionItem';
+import { showIntercom } from '@onekeyhq/kit/src/views/Intercom/client';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EPrizeClaimStatus } from '@onekeyhq/shared/src/referralCode/prizeClaim';
 import type { IPrizeClaimRecord } from '@onekeyhq/shared/src/referralCode/prizeClaim';
@@ -38,14 +39,16 @@ type IRouteParams = RouteProp<
   EModalReferFriendsRoutes.PrizeClaimDetail
 >;
 
-function TrackingRow({
+function CopyableRow({
   label,
   value,
   copyTitle,
+  testID,
 }: {
   label: string;
   value: string;
   copyTitle: string;
+  testID: string;
 }) {
   const { copyText } = useClipboard();
   const handleCopy = useCallback(() => copyText(value), [copyText, value]);
@@ -59,7 +62,7 @@ function TrackingRow({
           {value}
         </SizableText>
         <IconButton
-          testID={RedemptionTestIDs.prizeTrackingCopyBtn}
+          testID={testID}
           variant="tertiary"
           size="small"
           icon="Copy3Outline"
@@ -80,7 +83,7 @@ function DetailHero({ record }: { record: IPrizeClaimRecord }) {
   return (
     <YStack alignItems="center" gap="$3" pt="$2" pb="$1">
       {prize.imageUrl ? (
-        <PrizeImage uri={prize.imageUrl} size="$24" borderRadius="$4" />
+        <PrizeImage uri={prize.imageUrl} size="$24" borderRadius="$5" />
       ) : (
         <Stack bg="$bgStrong" borderRadius="$full" p="$4">
           <Icon name="GiftOutline" size="$8" color="$icon" />
@@ -115,10 +118,8 @@ function PrizeClaimDetailPage() {
   const { record } = route.params;
   const status = getPrizeStatusConfig(record, copy);
   const isRejected = record.status === EPrizeClaimStatus.Rejected;
-  // A consent checkbox comes back as "true"; it is not something to review.
-  const answers = record.maskedAnswers.filter(
-    (answer) => answer.value && answer.value !== 'true',
-  );
+  const copyTitle = intl.formatMessage({ id: ETranslations.global_copy });
+  const answers = record.maskedAnswers;
 
   return (
     <Page scrollEnabled>
@@ -127,8 +128,20 @@ function PrizeClaimDetailPage() {
         <YStack gap="$4">
           <DetailHero record={record} />
 
-          {isRejected && status.description ? (
-            <Notice type="critical" title={status.description} />
+          {isRejected ? (
+            // A rejected code cannot be sent again; support takes it from here.
+            <Notice
+              type="critical"
+              title={status.description || copy('rejectedFallback')}
+              action={{
+                primary: copy('contactSupport'),
+                onPrimaryPress: () => {
+                  void showIntercom();
+                },
+                primaryTestID: RedemptionTestIDs.prizeContactSupportBtn,
+                placement: 'under',
+              }}
+            />
           ) : null}
 
           <YStack bg="$bgSubdued" borderRadius="$3" p="$4" gap="$3">
@@ -138,20 +151,21 @@ function PrizeClaimDetailPage() {
                   label={copy('carrier')}
                   value={record.shipping.carrier}
                 />
-                <TrackingRow
+                <CopyableRow
                   label={copy('trackingNo')}
                   value={record.shipping.trackingNo}
-                  copyTitle={intl.formatMessage({
-                    id: ETranslations.global_copy,
-                  })}
+                  copyTitle={copyTitle}
+                  testID={RedemptionTestIDs.prizeTrackingCopyBtn}
                 />
               </>
             ) : null}
-            <DescriptionItem
+            <CopyableRow
               label={intl.formatMessage({
                 id: ETranslations.redemption_btc_label_code,
               })}
               value={formatPrizeCode(record.code)}
+              copyTitle={copyTitle}
+              testID={RedemptionTestIDs.prizeCodeCopyBtn}
             />
             <DescriptionItem
               label={copy('submittedAt')}
