@@ -7,6 +7,7 @@ import {
 } from '@onekeyhq/shared/types/message';
 
 import {
+  getMessagePageReview,
   getMessagePageText,
   getMessageViewerText,
   getSignatureConfirmMessageContent,
@@ -379,6 +380,26 @@ describe('local EVM confirmation', () => {
     expect(full).not.toContain('Decoy');
   });
 
+  it('offers the original only for different signing inputs, before display formatting', () => {
+    const signer = { networkId, accountId: 'external--0' };
+    const message = '{"message":{"amount":"5"}}';
+    const unsigned = {
+      type: EMessageTypesEth.TYPED_DATA_V4,
+      message,
+      payload: [OWNER, message],
+    };
+    const unchanged = getMessagePageReview(unsigned, signer);
+    expect(unchanged.text).toContain('\n');
+    expect(unchanged.original).toBeUndefined();
+    const original = ' {"message":{"amount":"3"}} ';
+    expect(
+      getMessagePageReview(unsigned, signer, {
+        ...unsigned,
+        message: original,
+      }),
+    ).toEqual({ ...unchanged, original });
+  });
+
   it.each(signers)(
     'shows and scans the prepared alias for $accountId',
     (signer) => {
@@ -405,6 +426,9 @@ describe('local EVM confirmation', () => {
         ...signer,
         unsignedMessage: unsigned,
       });
+      expect(getMessagePageReview(effective, signer, unsigned).original).toBe(
+        message,
+      );
       expect(
         getSignatureConfirmMessageContent(effective, signer),
       ).toMatchObject({

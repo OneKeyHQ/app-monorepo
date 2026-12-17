@@ -31,7 +31,7 @@ function AllNetworks({ children }: PropsWithChildren) {
 function records(start: number, length: number) {
   return Array.from({ length }, (_, index) => ({
     createdAt: 1_700_000_000_000,
-    id: start + index,
+    id: String(start + index),
   }));
 }
 
@@ -226,6 +226,7 @@ describe('useGetSignatureSections', () => {
         {
           networkId: filter.networkId,
           address: filter.searchContent,
+          ...(offset > 0 && { afterId: String(offset - 1) }),
           offset,
           limit: 10,
         },

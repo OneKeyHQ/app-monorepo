@@ -140,4 +140,6 @@ export type ISignatureItemQueryParams = {
   address?: string;
   limit?: number;
   offset?: number;
+  // Filtered continuation stays anchored across inserts ahead of the page.
+  afterId?: string;
 };

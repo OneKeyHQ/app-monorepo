@@ -8,7 +8,25 @@ import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 import { MessageAdvancedSettings } from './MessageAdvancedSettings';
 
 const mockCopy = jest.fn<void, [string]>();
+jest.mock('react-intl', () => ({
+  useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
+}));
 jest.mock('@onekeyhq/components', () => ({
+  SegmentControl: ({
+    options,
+    onChange,
+  }: {
+    options: { value: string; label: string }[];
+    onChange: (value: string) => void;
+  }) => (
+    <>
+      {options.map(({ value, label }) => (
+        <button type="button" key={value} onClick={() => onChange(value)}>
+          {label}
+        </button>
+      ))}
+    </>
+  ),
   YStack: ({ children }: PropsWithChildren) => <div>{children}</div>,
 }));
 jest.mock('./AdvancedSettings', () => ({
@@ -39,12 +57,22 @@ it.each([EMessageTypesEth.TYPED_DATA_V3, EMessageTypesEth.TYPED_DATA_V4])(
     render(
       <MessageAdvancedSettings
         unsignedMessage={{ type, message: messageText.replace('993', '992') }}
-        messageText={messageText}
+        review={{
+          text: messageText,
+          original: messageText.replace('993', '992'),
+        }}
       />,
     );
-    const copy = screen.getByRole('button');
+    const copy = screen.getByRole('button', { name: messageText });
     expect(copy.textContent).toBe(messageText);
     fireEvent.click(copy);
     expect(mockCopy).toHaveBeenLastCalledWith(messageText);
+    fireEvent.click(screen.getByRole('button', { name: 'raw_data__title' }));
+    const raw = messageText.replace('993', '992');
+    expect(copy.textContent).toBe(raw);
+    fireEvent.click(copy);
+    expect(mockCopy).toHaveBeenLastCalledWith(raw);
+    fireEvent.click(screen.getByRole('button', { name: 'settings.sign_text' }));
+    expect(copy.textContent).toBe(messageText);
   },
 );

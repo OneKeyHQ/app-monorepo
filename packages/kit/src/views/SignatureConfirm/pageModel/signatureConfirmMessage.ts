@@ -177,12 +177,36 @@ export function getMessageViewerText(
 
 // The message as Show more opens it (S7.3): typed data whole, its domain and types included, laid out; anything else
 // as the message viewer reads it.
+export type IMessagePageReview = { text: string; original?: string };
+
+export function getMessagePageReview(
+  request: IUnsignedMessage,
+  signer?: ISignatureConfirmMessageSigner,
+  originalRequest: IUnsignedMessage = request,
+): IMessagePageReview {
+  const { unsignedMessage, verbatim } = getReviewInput(request, signer);
+  const text = verbatim ?? formatMessagePageText(unsignedMessage, signer);
+  if (!isEip712TypedDataMethod(request.type)) return { text };
+  const raw: unknown = originalRequest.message;
+  const original = typeof raw === 'string' ? raw : JSON.stringify(raw);
+  const effective = verbatim ?? unsignedMessage.message;
+  // Compare inputs before pretty printing. Formatting alone needs no switch.
+  return effective === original || text === original
+    ? { text }
+    : { text, original };
+}
+
 export function getMessagePageText(
   request: IUnsignedMessage,
   signer?: ISignatureConfirmMessageSigner,
 ) {
-  const { unsignedMessage, verbatim } = getReviewInput(request, signer);
-  if (verbatim !== undefined) return verbatim;
+  return getMessagePageReview(request, signer).text;
+}
+
+function formatMessagePageText(
+  unsignedMessage: IUnsignedMessage,
+  signer?: ISignatureConfirmMessageSigner,
+) {
   const { message, type } = unsignedMessage;
   if (
     type === EMessageTypesEth.TYPED_DATA_V1 ||

@@ -102,9 +102,10 @@ import { useSignGuardVerdict } from '../../components/SignatureConfirmPage/useSi
 import { SignatureConfirmProviderMirror } from '../../components/SignatureConfirmProvider/SignatureConfirmProviderMirror';
 import SwapInfo from '../../components/SwapInfo';
 import { useMessageConfirmSigner } from '../../hooks/useMessageConfirmSigner';
+import { useMessageReviewSelection } from '../../hooks/useMessageReviewSelection';
 import { useTransactionSecurityCheck } from '../../hooks/useTransactionSecurityCheck';
 import {
-  getMessagePageText,
+  getMessagePageReview,
   getSignatureConfirmMessageContent,
 } from '../../pageModel/signatureConfirmMessage';
 import {
@@ -322,10 +323,14 @@ function MessageConfirm() {
   const showRawTypedData =
     messageContent?.kind === 'raw' &&
     isEip712TypedDataMethod(unsignedMessage.type);
-  const messageText = useMemo(
-    () => (signer ? getMessagePageText(unsignedMessage, signer) : ''),
-    [unsignedMessage, signer],
+  const messageReview = useMemo(
+    () =>
+      signer
+        ? getMessagePageReview(unsignedMessage, signer, originalUnsignedMessage)
+        : { text: '' },
+    [unsignedMessage, signer, originalUnsignedMessage],
   );
+  const messageText = messageReview.text;
   const typedData = useMemo(() => {
     const isTypedData = [
       EMessageTypesEth.TYPED_DATA_V1,
@@ -554,14 +559,17 @@ function MessageConfirm() {
       ? { title: messageTitle, onBack: closeMessage }
       : findingDetails.pushedPage,
   });
-  const messageDataGroup = useMemo(
-    () => [{ title: 'DATA', data: messageText }],
-    [messageText],
-  );
+  const { selector: messageSelector, text: shownText } =
+    useMessageReviewSelection(messageReview, isMessageOpen);
   const inPlaceDetails = useMemo(
     () =>
-      isMessageOpen ? <DataViewerPage dataGroup={messageDataGroup} /> : null,
-    [isMessageOpen, messageDataGroup],
+      isMessageOpen ? (
+        <YStack>
+          {messageSelector}
+          <DataViewerPage dataGroup={[{ title: 'DATA', data: shownText }]} />
+        </YStack>
+      ) : null,
+    [isMessageOpen, messageSelector, shownText],
   );
   // The page's header holds the copy, across from its ‹, as it does for a transaction's data.
   const { copyText } = useClipboard();
@@ -571,11 +579,11 @@ function MessageConfirm() {
         testID={SignatureConfirmTestIDs.DataViewerCopy}
         aria-label={intl.formatMessage({ id: ETranslations.global_copy })}
         icon="Copy3Outline"
-        disabled={!messageText}
-        onPress={() => copyText(messageText)}
+        disabled={!shownText}
+        onPress={() => copyText(shownText)}
       />
     ),
-    [copyText, intl, messageText],
+    [copyText, intl, shownText],
   );
 
   const renderMessageConfirmContent = useCallback(() => {
@@ -669,7 +677,7 @@ function MessageConfirm() {
         {isRead && !isNewConfirmLayout ? (
           <MessageAdvancedSettings
             unsignedMessage={unsignedMessage}
-            messageText={messageText}
+            review={messageReview}
           />
         ) : null}
       </YStack>
@@ -702,7 +710,7 @@ function MessageConfirm() {
     signer,
     parsedMessage,
     showRawTypedData,
-    messageText,
+    messageReview,
     showMessageHeaderInfo,
     sourceInfo,
     urlSecurityInfo,

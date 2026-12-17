@@ -94,7 +94,17 @@ export const useGetSignatureSections = <T extends { createdAt: number }>(
       active.pending = Promise.resolve().then(async () => {
         if (session.current !== active) return;
         try {
-          const items = await request({ ...query, offset, limit: PAGE_SIZE });
+          const last = active.state.items.at(-1);
+          const afterId =
+            last && 'id' in last && typeof last.id === 'string'
+              ? last.id
+              : undefined;
+          const items = await request({
+            ...query,
+            offset,
+            limit: PAGE_SIZE,
+            ...(afterId !== undefined && { afterId }),
+          });
           if (session.current !== active) return;
 
           active.nextOffset += items.length;

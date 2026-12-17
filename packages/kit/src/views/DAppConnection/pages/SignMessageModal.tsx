@@ -154,6 +154,7 @@ function SignMessageModal() {
   if (signer) {
     messageContent = (
       <DAppSignMessageContent
+        originalUnsignedMessage={originalUnsignedMessage}
         unsignedMessage={unsignedMessage}
         signer={signer}
       />

@@ -22,6 +22,11 @@ function getEip712SolidityTypes() {
 const eip712SolidityTypes = getEip712SolidityTypes();
 
 describe('messageUtils', () => {
+  it('consumes an unterminated string once without editing its numeric text', () => {
+    const source = `{"value":"${String.raw`a\"9007199254740993`.repeat(200)}`;
+    expect(messageUtils.normalizeTypedDataJsonNumbers(source)).toBe(source);
+  });
+
   it('serializes the cleaned structure deterministically and preserves the request on lossy serialization', () => {
     const type = EMessageTypesEth.TYPED_DATA_V4;
     const data = {

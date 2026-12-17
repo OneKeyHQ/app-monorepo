@@ -23,8 +23,9 @@ import {
   EMessageTypesSolana,
 } from '@onekeyhq/shared/types/message';
 
+import { useMessageReviewSelection } from '../../../SignatureConfirm/hooks/useMessageReviewSelection';
 import {
-  getMessagePageText,
+  getMessagePageReview,
   getMessageViewerText,
 } from '../../../SignatureConfirm/pageModel/signatureConfirmMessage';
 import { DAppConnectionTestIDs } from '../../testIDs';
@@ -39,8 +40,10 @@ type ITypedDataV1 = {
 
 function DAppSignMessageContent({
   unsignedMessage,
+  originalUnsignedMessage,
   signer,
 }: {
+  originalUnsignedMessage: IUnsignedMessage;
   unsignedMessage: IUnsignedMessage;
   signer: ISignatureConfirmMessageSigner;
 }) {
@@ -124,8 +127,23 @@ function DAppSignMessageContent({
     }
   }, [unsignedMessage, signer]);
 
+  const review = useMemo(() => {
+    const { type, message } = unsignedMessage;
+    if (
+      type === EMessageTypesEth.TYPED_DATA_V1 ||
+      type === EMessageTypesEth.TYPED_DATA_V3 ||
+      type === EMessageTypesEth.TYPED_DATA_V4
+    )
+      return getMessagePageReview(
+        unsignedMessage,
+        signer,
+        originalUnsignedMessage,
+      );
+    return { text: message };
+  }, [unsignedMessage, signer, originalUnsignedMessage]);
+  const { selector, text } = useMessageReviewSelection(review, showRawMessage);
   const renderRawMessage = useCallback(() => {
-    const { message, type } = unsignedMessage;
+    const { type } = unsignedMessage;
     if (
       type === EMessageTypesBtc.ECDSA ||
       type === EMessageTypesBtc.BIP322_SIMPLE ||
@@ -135,12 +153,6 @@ function DAppSignMessageContent({
       return null;
     }
 
-    const text =
-      type === EMessageTypesEth.TYPED_DATA_V1 ||
-      type === EMessageTypesEth.TYPED_DATA_V3 ||
-      type === EMessageTypesEth.TYPED_DATA_V4
-        ? getMessagePageText(unsignedMessage, signer)
-        : message;
     return (
       <YStack gap="$2">
         <Button
@@ -156,12 +168,13 @@ function DAppSignMessageContent({
                 id: ETranslations.dapp_connect_view_full_message,
               })}
         </Button>
+        {selector}
         {showRawMessage ? (
           <TextAreaInput editable={false} numberOfLines={11} value={text} />
         ) : null}
       </YStack>
     );
-  }, [intl, unsignedMessage, signer, showRawMessage]);
+  }, [intl, unsignedMessage, selector, text, showRawMessage]);
 
   const primaryType = usePromiseResult(
     async () => parsePrimaryType({ unsignedMessage }),

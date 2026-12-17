@@ -150,6 +150,51 @@ describe('signature history storage', () => {
     expect(scan).toHaveBeenCalledTimes(4);
   });
 
+  it('continues after the last matching ID when another write refreshes the index', async () => {
+    const record = {
+      networkId,
+      address,
+      contentType: 'text' as const,
+      message: 'test',
+      title: 'app',
+    };
+    const records = Array.from({ length: 12 }, (_, i) => ({
+      ...record,
+      id: String(i),
+      createdAt: i,
+    }));
+    jest
+      .spyOn(localDb, 'getAllRecords')
+      .mockImplementation(async () => ({ records }) as never);
+    jest
+      .spyOn(localDb, 'getRecordsByIds')
+      .mockImplementation(
+        async ({ ids }) =>
+          ({ records: ids.map((id) => records[Number(id)]) }) as never,
+      );
+    jest
+      .spyOn(localDb, 'getRecordsCount')
+      .mockImplementation(async () => ({ count: records.length }));
+    const query = { networkId, address, limit: 10 };
+    const first = await service.getSignedMessages(query);
+    expect(first.at(-1)?.createdAt).toBe(2);
+    records.push({ ...record, id: '12', createdAt: 12 });
+    await service.addSignedMessage(record);
+    const next = await service.getSignedMessages({
+      ...query,
+      afterId: '2',
+      offset: 10,
+    });
+    expect(next.map((item) => item.createdAt)).toEqual([1, 0]);
+    expect(
+      await service.getSignedMessages({
+        ...query,
+        afterId: 'deleted',
+        offset: 10,
+      }),
+    ).toEqual([]);
+  });
+
   const decodeLogger = () =>
     jest
       .spyOn(

@@ -72,6 +72,21 @@ jest.mock('@onekeyhq/components', () => {
   return {
     Page: { Header: () => null, Body: Fragment, Footer: Fragment },
     Badge: () => null,
+    SegmentControl: ({
+      options,
+      onChange,
+    }: {
+      options: { value: string; label: string }[];
+      onChange: (value: string) => void;
+    }) => (
+      <>
+        {options.map(({ value, label }) => (
+          <button type="button" key={value} onClick={() => onChange(value)}>
+            {label}
+          </button>
+        ))}
+      </>
+    ),
     Button,
     Empty: ({ buttonProps }: { buttonProps: Parameters<typeof Button>[0] }) => (
       <Button {...buttonProps} testID={buttonProps.testID} />
@@ -311,6 +326,19 @@ it('shows the external RPC amount unchanged in the summary and expanded message'
       .getAllByRole<HTMLTextAreaElement>('textbox')
       .map((field) => field.value),
   ).toEqual([forwarded, forwarded]);
+  fireEvent.click(screen.getByRole('button', { name: 'raw_data__title' }));
+  expect(screen.getAllByRole<HTMLTextAreaElement>('textbox')[1].value).toBe(
+    unsignedMessage.message,
+  );
+  fireEvent.click(
+    screen.getByTestId(DAppConnectionTestIDs.SignMessageToggleRaw),
+  );
+  fireEvent.click(
+    screen.getByTestId(DAppConnectionTestIDs.SignMessageToggleRaw),
+  );
+  expect(screen.getAllByRole<HTMLTextAreaElement>('textbox')[1].value).toBe(
+    forwarded,
+  );
 });
 
 it('resolves Keystone for non-domain V4 and keeps the forwarded amount in both views', async () => {

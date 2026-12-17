@@ -85,7 +85,7 @@ export function normalizeTypedDataJsonNumbers(
   let hasNonFinite = false;
   // Match whole strings first so quoted numbers and escaped text stay intact.
   const normalized = source.replace(
-    /"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g,
+    /"(?:[^"\\]|\\[\s\S])*"?|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g,
     (token) => {
       if (token.startsWith('"')) return token;
       const value = Number(token);

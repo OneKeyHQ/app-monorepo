@@ -124,9 +124,17 @@ async function getSignaturePage<T extends ISignatureStore>(
     });
   }
   const { ids } = await index.lookup;
+  const { afterId } = params;
+  let start = offset;
+  if (afterId !== undefined && ids[offset - 1] !== afterId) {
+    const anchor = ids.indexOf(afterId);
+    // A clear removed the anchor. Never append an unrelated new history.
+    if (anchor < 0) return [];
+    start = anchor + 1;
+  }
   const page = ids.slice(
-    offset,
-    limit === undefined ? undefined : offset + limit,
+    start,
+    limit === undefined ? undefined : start + limit,
   );
   if (!page.length) return [];
   // Both Realm and IndexedDB return records in requested ID order.
