@@ -10,7 +10,6 @@ import {
 import type { ReactNode, RefObject } from 'react';
 
 import { IconButton, XStack, YStack } from '@onekeyhq/components';
-import { TabBar } from '@onekeyhq/components/src/composite/TabBar';
 import { AppPager } from '@onekeyhq/kit/src/components/AppPager';
 import type {
   IAppPagerPage,
@@ -21,6 +20,7 @@ import { useMarketWatchListV2Atom } from '@onekeyhq/kit/src/states/jotai/context
 import { MARKET_TOP_COINS_CATEGORY_ID } from '@onekeyhq/shared/src/consts/marketConsts';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
+import { MarketMobileTabs } from '../../components/MarketMobileTabs';
 import { MarketHighlightStrip } from '../../MarketHighlights/MarketHighlightStrip';
 import { useMarketHighlights } from '../../MarketHighlights/useMarketHighlights';
 import { MarketBannerList } from '../components/MarketBanner';
@@ -159,10 +159,12 @@ function MarketHomeTabBar({
 
   return (
     <YStack bg="$bgApp" position={'sticky' as any} top={0} zIndex={10}>
-      <TabBar
-        {...tabBarProps}
-        scrollable
-        containerStyle={{ position: 'relative' as any }}
+      <MarketMobileTabs
+        height={44}
+        tabNames={tabBarProps.tabNames}
+        selectedTab={currentFocusedTabName}
+        onTabPress={tabBarProps.onTabPress}
+        testIDPrefix="market-tab"
       />
       <YStack height={secondaryHeaderHeight} position="relative">
         <YStack

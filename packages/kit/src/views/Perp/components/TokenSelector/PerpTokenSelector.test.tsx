@@ -16,6 +16,7 @@ import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import type { ITokenSelectorFavoriteOrderEntry } from '@onekeyhq/shared/src/utils/perpsTokenSelectorFavorites';
 import type { IPerpTokenSelectorConfig } from '@onekeyhq/shared/types/hyperliquid';
 
+import MobileTokenSelector from './MoblieTokenSelector';
 import {
   PerpTokenSelector,
   PerpTokenSelectorSidebar,
@@ -87,6 +88,43 @@ const mockActions = {
 const mockIntl = { formatMessage: ({ id }: { id: string }) => id };
 const mockLog = jest.fn();
 
+const mockPageMounted = jest.fn<void, [() => void]>();
+const mockSpotQuotes = { '@1': { markPx: '1', dayNtlVlm: '30000000' } };
+jest.mock('../../PerpsAccountSelectorProviderMirror', () => ({
+  PerpsAccountSelectorProviderMirror: ({ children }: { children: ReactNode }) =>
+    children,
+}));
+jest.mock('../../PerpsProviderMirror', () => ({
+  PerpsProviderMirror: ({ children }: { children: ReactNode }) => children,
+}));
+jest.mock('../../hooks/usePerpTokenSelectorSelection', () => ({
+  usePerpTokenSelectorSelection: () => mockSwitch,
+  usePerpTokenSelectorOpenAnalytics: jest.fn(),
+}));
+jest.mock('@onekeyhq/kit/src/components/ScrollableFilterBar', () => ({
+  ScrollableFilterBar: ({ children }: { children: ReactNode }) => children,
+  useScrollableFilterBar: () => ({ handleItemLayout: jest.fn() }),
+}));
+jest.mock('@onekeyhq/kit/src/components/TradingTabs', () => ({
+  TradingTabs: ({
+    tabs,
+    activeTab,
+    onTabChange,
+    children,
+  }: import('@onekeyhq/kit/src/components/MobileTradingTabBar').ITradingTabsProps<string>) => (
+    <>
+      {tabs.map((tab) => (
+        <div key={tab} data-testid={tab} data-selected={tab === activeTab}>
+          <button type="button" onClick={() => onTabChange(tab)}>
+            {tab}
+          </button>
+          {children(tab, tab === activeTab)}
+        </div>
+      ))}
+    </>
+  ),
+}));
+
 jest.mock('react-intl', () => ({ useIntl: () => mockIntl }));
 jest.mock('@react-navigation/native', () => ({ useIsFocused: () => true }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
@@ -129,6 +167,7 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms', () => ({
     { routeFocused: useMockState().routeFocused },
   ],
   usePerpsTokenSelectorUniverseAtom: () => [mockUniverse, mockSetUniverse],
+  usePerpsAllAssetCtxsByDex: () => mockContexts.assetCtxsByDex,
   usePerpsAllAssetCtxsAtom: () => [mockContexts],
   usePerpSelectorRankingAtom: () => useMockState().perpRanking,
   useSpotSelectorRankingAtom: () => useMockState().spotRanking,
@@ -142,6 +181,7 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
     return [state.config, state.setConfig];
   },
   usePerpTokenSelectorTabsAtom: () => [mockTabs],
+  useSpotAssetCtxsMapAtom: () => [mockSpotQuotes],
   useSpotExternalMarketCapsAtom: () => [mockEmpty],
   usePerpTokenFavoritesPersistAtom: () => {
     const state = useMockState();
@@ -211,6 +251,8 @@ jest.mock('@onekeyhq/kit/src/utils/coldStartImagePreload', () => ({
 }));
 jest.mock('@onekeyhq/kit/src/components/Token', () => ({ Token: () => null }));
 jest.mock('@onekeyhq/kit/src/views/Market/components/PerpsBadges', () => ({
+  LeverageBadge: () => null,
+  SubtitleText: () => null,
   PerpDexBadge: () => null,
 }));
 jest.mock('../../utils/preloadPerpsTokenSelector', () => ({
@@ -224,6 +266,27 @@ jest.mock('../../utils/tokenSelectorPerf', () => ({
 }));
 jest.mock('./FavoritesEmptyState', () => ({
   FavoritesEmptyState: () => <div>Empty favorites</div>,
+}));
+jest.mock('./PerpNativeTokenSelectorList', () => ({
+  PerpNativeTokenSelectorList: ({
+    items,
+  }: {
+    items: ITokenSelectorListItem[];
+  }) => (
+    <div data-testid="native-selector-list">
+      {items.map((item) => (
+        <span key={item.tokenName ?? item.spotUniverse?.name}>
+          {item.tokenName ?? item.spotUniverse?.name}
+        </span>
+      ))}
+    </div>
+  ),
+}));
+jest.mock('../../hooks/usePerpTokenSelector', () => ({
+  ...jest.requireActual<typeof import('../../hooks/usePerpTokenSelector')>(
+    '../../hooks/usePerpTokenSelector',
+  ),
+  useTokenSelectorSpotQuotes: () => mockSpotQuotes,
 }));
 jest.mock('./PerpTokenSelectorRow', () => ({
   SPOT_TOKEN_SELECTOR_DESKTOP_COLUMN_LAYOUT: {
@@ -251,7 +314,7 @@ jest.mock('./PerpTokenSelectorRow', () => ({
     registerKeyboardRow: (coin: string, node: unknown) => void;
   }) => (
     <div
-      ref={(node) => registerKeyboardRow(mockedToken.tokenName ?? '', node)}
+      ref={(node) => registerKeyboardRow?.(mockedToken.tokenName ?? '', node)}
       data-testid={`row-${mockedToken.tokenName ?? mockedToken.spotUniverse?.baseName ?? ''}`}
       data-layout={desktopLayout}
       aria-current={isCurrentMarket}
@@ -262,6 +325,7 @@ jest.mock('./PerpTokenSelectorRow', () => ({
   ),
 }));
 jest.mock('@onekeyhq/components', () => {
+  const React = jest.requireActual<typeof import('react')>('react');
   const Primitive = ({
     children,
     onPress,
@@ -281,6 +345,10 @@ jest.mock('@onekeyhq/components', () => {
       <div role={role}>{children}</div>
     );
   return {
+    Page: Object.assign(Primitive, { Header: () => null, Body: Primitive }),
+    usePageMounted: (callback: () => void) => mockPageMounted(callback),
+    NumberSizeableText: Primitive,
+    useSafeAreaInsets: () => ({ bottom: 0 }),
     Badge: Object.assign(Primitive, { Text: Primitive }),
     XStack: Primitive,
     YStack: Primitive,
@@ -348,23 +416,43 @@ jest.mock('@onekeyhq/components', () => {
     ),
     usePopoverContext: () => ({ closePopover: mockClosePopover }),
     useMedia: () => ({ gtMd: true }),
-    ListView: ({
+    ListView: function MockListView({
       data,
+      ref,
       renderItem,
       ListEmptyComponent,
     }: {
       data: ITokenSelectorListItem[];
-      renderItem: (props: { item: ITokenSelectorListItem }) => ReactElement;
+      ref?: Ref<{ scrollToOffset: (options: { offset: number }) => void }>;
+      renderItem: (props: {
+        item: ITokenSelectorListItem;
+        index: number;
+      }) => ReactElement;
       ListEmptyComponent: ReactNode;
-    }) => (
-      <div>
-        {data.length
-          ? data.map((item) => (
-              <div key={item.tokenName}>{renderItem({ item })}</div>
-            ))
-          : ListEmptyComponent}
-      </div>
-    ),
+    }) {
+      const list = React.useRef<HTMLDivElement>(null);
+      React.useImperativeHandle(
+        ref,
+        () => ({
+          getScrollableNode: () => null,
+          scrollToOffset: ({ offset }) => {
+            if (list.current) list.current.scrollTop = offset;
+          },
+        }),
+        [],
+      );
+      return (
+        <div ref={list} data-testid="selector-list">
+          {data.length
+            ? data.map((item, index) => (
+                <div key={item.tokenName ?? item.spotUniverse?.name}>
+                  {renderItem({ item, index })}
+                </div>
+              ))
+            : ListEmptyComponent}
+        </div>
+      );
+    },
     SearchBar: ({
       autoFocus,
       id,
@@ -417,13 +505,15 @@ jest.mock('@onekeyhq/components', () => {
 function TestSelector({
   tab = 'perps',
   sidebar = false,
-  ticker = !sidebar,
+  mobile = false,
+  ticker = !sidebar && !mobile,
   routeFocused = true,
   favorites = ['BTC', 'ETH', 'SOL'],
 }: {
   tab?: string;
   favorites?: string[];
   sidebar?: boolean;
+  mobile?: boolean;
   ticker?: boolean;
   routeFocused?: boolean;
 }) {
@@ -454,6 +544,7 @@ function TestSelector({
   );
   return (
     <mockState.Provider value={value}>
+      {mobile ? <MobileTokenSelector /> : null}
       {ticker ? <PerpTokenSelector /> : null}
       {sidebar ? <PerpTokenSelectorSidebar /> : null}
     </mockState.Provider>
@@ -486,6 +577,120 @@ function selected() {
 function key(input: HTMLElement, value: string, extra = {}) {
   fireEvent.keyDown(input, { key: value, ...extra });
 }
+
+it('keeps mobile favorites, perp category and spot lists at their own scroll positions', async () => {
+  mockSpotPrices.mockResolvedValueOnce(mockSpotQuotes);
+  mockGetSpotMeta.mockResolvedValueOnce({
+    universes: [
+      { name: '@1', baseName: 'HYPE', quoteName: 'USDC', assetId: 10_001 },
+    ],
+  });
+  await act(async () => {
+    render(<TestSelector mobile favorites={['SOL']} />);
+  });
+  const list = (tab: string) =>
+    within(screen.getByTestId(tab)).getByTestId('selector-list');
+  const select = (tab: string) =>
+    fireEvent.click(screen.getByRole('button', { name: tab }));
+  select('Stocks');
+  const perps = list('perps');
+  perps.scrollTop = 120;
+  select('favorites');
+  const favorites = list('favorites');
+  favorites.scrollTop = 240;
+  select('spot');
+  const spot = list('spot');
+  spot.scrollTop = 360;
+  select('perps');
+  expect(list('perps')).toBe(perps);
+  expect(list('perps').scrollTop).toBe(120);
+  expect(perps.textContent).toBe('ETH');
+  expect(favorites.textContent).toBe('SOL');
+  expect(within(spot).getByTestId('row-HYPE')).toBeTruthy();
+  select('favorites');
+  expect(list('favorites').scrollTop).toBe(240);
+  select('spot');
+  expect(list('spot').scrollTop).toBe(360);
+  fireEvent.click(
+    within(screen.getByTestId('spot')).getByRole('button', { name: /volume/i }),
+  );
+  expect(list('spot').scrollTop).toBe(0);
+  expect(list('favorites').scrollTop).toBe(240);
+  expect(list('perps').scrollTop).toBe(120);
+});
+
+it('retries a failed mobile spot preload on entry without replacing the list', async () => {
+  mockGetSpotMeta.mockRejectedValueOnce(new Error('offline'));
+  await act(async () => {
+    render(<TestSelector mobile />);
+  });
+  const spot = within(screen.getByTestId('spot'));
+  const list = spot.getByTestId('selector-list');
+  mockSpotPrices.mockResolvedValueOnce(mockSpotQuotes);
+  mockGetSpotMeta.mockResolvedValueOnce({
+    universes: [
+      { name: '@1', baseName: 'HYPE', quoteName: 'USDC', assetId: 10_001 },
+    ],
+  });
+  await act(async () => {
+    fireEvent.click(spot.getByRole('button', { name: 'spot' }));
+  });
+  expect(spot.getByTestId('selector-list')).toBe(list);
+  expect(spot.getByTestId('row-HYPE')).toBeTruthy();
+});
+
+it('replaces only the sorted Android adapter while retaining the other native lists', async () => {
+  const { default: env } = jest.requireMock<{
+    default: { isNativeAndroid?: boolean; isNative: boolean };
+  }>('@onekeyhq/shared/src/platformEnv');
+  env.isNative = true;
+  env.isNativeAndroid = true;
+  try {
+    await act(async () => {
+      render(<TestSelector mobile />);
+    });
+    const perps = within(screen.getByTestId('perps'));
+    const spot = within(screen.getByTestId('spot'));
+    const list = perps.getByTestId('native-selector-list');
+    const other = spot.getByTestId('native-selector-list');
+    fireEvent.click(perps.getByRole('button', { name: /volume/i }));
+    expect(perps.getByTestId('native-selector-list')).not.toBe(list);
+    expect(spot.getByTestId('native-selector-list')).toBe(other);
+  } finally {
+    delete env.isNativeAndroid;
+    env.isNative = false;
+  }
+});
+
+it('retains the iOS native list across modal opening and tab switches', async () => {
+  const { default: env } = jest.requireMock<{
+    default: { isNativeIOS?: boolean; isNative: boolean };
+  }>('@onekeyhq/shared/src/platformEnv');
+  env.isNativeIOS = true;
+  env.isNative = true;
+  try {
+    await act(async () => {
+      render(<TestSelector mobile />);
+    });
+    const perps = within(screen.getByTestId('perps'));
+    expect(perps.queryByTestId('selector-list')).toBeNull();
+    const list = perps.getByTestId('native-selector-list');
+    expect(perps.getByText('BTC')).toBeTruthy();
+    await act(async () => {
+      mockPageMounted.mock.calls.at(-1)?.[0]();
+    });
+    expect(perps.getByTestId('native-selector-list')).toBe(list);
+    list.scrollTop = 600;
+    fireEvent.click(screen.getByRole('button', { name: 'favorites' }));
+    fireEvent.click(screen.getByRole('button', { name: 'perps' }));
+    expect(perps.getByTestId('native-selector-list')).toBe(list);
+    expect(list.scrollTop).toBe(600);
+    expect(perps.getAllByText('BTC')).toHaveLength(1);
+  } finally {
+    delete env.isNativeIOS;
+    env.isNative = false;
+  }
+});
 
 describe('PerpTokenSelector keyboard and pointer interactions', () => {
   beforeEach(() => {

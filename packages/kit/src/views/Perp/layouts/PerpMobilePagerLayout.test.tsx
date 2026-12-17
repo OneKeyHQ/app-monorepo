@@ -117,6 +117,11 @@ jest.mock('@onekeyhq/components', () => {
     useScrollContentTabBarOffset: () => 0,
   };
 });
+jest.mock('@onekeyhq/kit/src/components/TradingTabs', () => ({
+  TradingTabs: () => null,
+}));
+jest.mock('react-native-reanimated', () => ({}));
+jest.mock('@onekeyhq/kit/src/components/ScrollableFilterBar', () => ({}));
 jest.mock('@onekeyhq/kit/src/components/AppPager', () => ({
   AppPager: (props: IAppPagerProps) => {
     const { useImperativeHandle } =

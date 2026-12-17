@@ -5,7 +5,6 @@ import { useIntl } from 'react-intl';
 
 import {
   Badge,
-  Empty,
   Notice,
   Progress,
   ScrollView,
@@ -14,6 +13,7 @@ import {
   Stack,
   XStack,
   YStack,
+  useMedia,
 } from '@onekeyhq/components';
 import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { EAppEventBusNames } from '@onekeyhq/shared/src/eventBus/appEventBusNames';
@@ -22,6 +22,7 @@ import { getSwapTwapOrderProgress } from '@onekeyhq/shared/src/utils/swapTwapUti
 import { ESwapTwapOrderStatus } from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
 
+import { SwapOrdersEmpty } from '../../components/SwapOrdersEmpty';
 import {
   SWAP_DESKTOP_CARD_SHADOW_NATIVE_STYLE,
   SWAP_DESKTOP_CARD_SHADOW_WEB_STYLE,
@@ -295,21 +296,6 @@ const TwapHistoryOrderCard = memo(function TwapHistoryOrderCard({
   );
 });
 
-function TwapOrdersEmpty() {
-  const intl = useIntl();
-  return (
-    <Empty
-      illustration="Orders"
-      title={intl.formatMessage({
-        id: ETranslations.Limit_order_history_empty,
-      })}
-      description={intl.formatMessage({
-        id: ETranslations.Limit_order_history_empty_content,
-      })}
-    />
-  );
-}
-
 export const TwapOrderList = memo(function TwapOrderList({
   type,
   orders,
@@ -321,10 +307,12 @@ export const TwapOrderList = memo(function TwapOrderList({
   warningsByOrderId?: Record<string, ITwapNextPartWarning | undefined>;
   onOrderPress: (order: ISwapTwapLocalOrder) => void;
 }) {
+  const { gtMd } = useMedia();
   if (!orders.length) {
+    if (!gtMd) return <SwapOrdersEmpty />;
     return (
       <YStack py="$8" alignItems="center" justifyContent="center">
-        <TwapOrdersEmpty />
+        <SwapOrdersEmpty />
       </YStack>
     );
   }
@@ -400,7 +388,7 @@ export const TwapOrderListDialogBody = memo(function TwapOrderListDialogBody({
           />
         </ScrollView>
       ) : (
-        <TwapOrdersEmpty />
+        <SwapOrdersEmpty />
       )}
     </YStack>
   );

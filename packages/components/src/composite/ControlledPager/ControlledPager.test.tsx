@@ -6,6 +6,8 @@ import { ControlledPager } from '.';
 
 import { act, render, screen } from '@testing-library/react';
 
+import type { SharedValue } from 'react-native-reanimated';
+
 type IPanEvent = { translationX: number; velocityX: number };
 type IMockPan = {
   isEnabled: boolean;
@@ -15,9 +17,11 @@ type IMockPan = {
 };
 
 const PAGE_WIDTH = 400;
+const mockSnap = jest.fn();
 const mockGesture: { current?: IMockPan } = {};
 // The track's animated translateX, read the way Reanimated would next frame.
 const mockTrackX: { current?: () => number } = {};
+const mockTrackFrame: { current?: () => void } = {};
 // When set, runOnJS calls wait here, as behind a busy JS thread.
 const mockDeferred: { current?: (() => void)[] } = {};
 const mockI18nManager = { isRTL: false };
@@ -31,6 +35,7 @@ jest.mock('react-native', () => {
         testID,
         style,
         onLayout,
+        pointerEvents,
         ...rest
       }: {
         children?: ReactNode;
@@ -47,6 +52,8 @@ jest.mock('react-native', () => {
       }, []);
       const flat = Object.assign({}, ...[style].flat().filter(Boolean)) as {
         direction?: string;
+        position?: string;
+        display?: string;
       };
       return React.createElement(
         'div',
@@ -55,6 +62,9 @@ jest.mock('react-native', () => {
           ref,
           'data-testid': testID,
           'data-direction': flat.direction,
+          'data-position': flat.position,
+          'data-display': flat.display,
+          'data-pointer-events': pointerEvents,
         },
         children,
       );
@@ -98,10 +108,19 @@ jest.mock('react-native-reanimated', () => {
         mockDeferred.current
           ? mockDeferred.current.push(() => fn(...args))
           : fn(...args),
-    useAnimatedReaction: () => undefined,
+    useAnimatedReaction: (
+      read: () => number[],
+      react: (range: number[]) => void,
+    ) => {
+      mockTrackFrame.current = () => react(read());
+    },
     useAnimatedStyle: (factory: () => unknown) => factory,
     useSharedValue: <T,>(initial: T) =>
       React.useRef({ value: initial }).current,
+    withSpring: (value: number, config: unknown) => {
+      mockSnap(value, config);
+      return value;
+    },
     withTiming: <T,>(value: T) => value,
   };
 });
@@ -164,10 +183,20 @@ const renderPage = ({
   isActive: boolean;
 }) => <span data-testid={item} data-active={String(isActive)} />;
 
-function renderPager(index: number, onIndexChange = jest.fn(), data = PAGES) {
+function renderPager(
+  index: number,
+  onIndexChange = jest.fn(),
+  data = PAGES,
+  fitContent = false,
+  onSwipeStart?: () => void,
+  indexDecimal?: SharedValue<number>,
+) {
   const element = (value: number) => (
     <ControlledPager
       testID="pager"
+      fitContent={fitContent}
+      onSwipeStart={onSwipeStart}
+      indexDecimal={indexDecimal}
       data={data}
       index={value}
       onIndexChange={onIndexChange}
@@ -212,6 +241,126 @@ describe('ControlledPager', () => {
     expect(screen.getByTestId('pager').getAttribute('data-direction')).toBe(
       'ltr',
     );
+  });
+
+  it('keeps independent scrollers mounted across distant selections when requested', () => {
+    const pages = PAGES.slice(0, 3);
+    const pager = (index: number) => (
+      <ControlledPager
+        data={pages}
+        index={index}
+        keepPagesMounted
+        onIndexChange={jest.fn()}
+        keyExtractor={keyExtractor}
+        renderItem={renderPage}
+      />
+    );
+    const view = render(pager(0));
+    expect(mountedPages()).toEqual(pages);
+    const first = screen.getByTestId('page-0');
+    first.scrollTop = 125;
+    view.rerender(pager(2));
+    expect(mountedPages()).toEqual(pages);
+    view.rerender(pager(0));
+    expect(screen.getByTestId('page-0')).toBe(first);
+    expect(first.scrollTop).toBe(125);
+  });
+
+  it('previews a neighboring list without activating it and hides it on cancellation', () => {
+    const onSwipeStart = jest.fn();
+    const { onIndexChange } = renderPager(
+      0,
+      jest.fn(),
+      PAGES.slice(0, 3),
+      true,
+      onSwipeStart,
+    );
+    const next = screen.getByTestId('page-1').parentElement;
+    expect(next?.dataset.display).toBe('none');
+    const pan = mockGesture.current as IMockPan;
+    const event = { translationX: -PAGE_WIDTH / 2, velocityX: 0 };
+    act(() => {
+      pan.start();
+      expect(onSwipeStart).toHaveBeenCalledTimes(1);
+      pan.update(event);
+      mockTrackFrame.current?.();
+    });
+    expect(trackX()).toBe(-PAGE_WIDTH / 2);
+    expect(next?.dataset.position).toBe('absolute');
+    expect(next?.dataset.pointerEvents).toBe('none');
+    expect(activePage()).toBe('page-0');
+    act(() => {
+      pan.end(event, false);
+      mockTrackFrame.current?.();
+    });
+    expect(onIndexChange).not.toHaveBeenCalled();
+    expect(onSwipeStart).toHaveBeenCalledTimes(1);
+    expect(next?.dataset.display).toBe('none');
+    expect(activePage()).toBe('page-0');
+  });
+
+  it('shares the track position with the tab indicator during drags, snap-back and taps', () => {
+    const progress = { value: 1 } as SharedValue<number>;
+    const { rerender } = renderPager(
+      1,
+      jest.fn(),
+      PAGES,
+      true,
+      undefined,
+      progress,
+    );
+    const pan = mockGesture.current as IMockPan;
+    const event = { translationX: -PAGE_WIDTH / 4, velocityX: 0 };
+    act(() => {
+      pan.start();
+      pan.update(event);
+    });
+    expect(progress.value).toBe(1.25);
+    expect(trackX()).toBe(-progress.value * PAGE_WIDTH);
+    expect(activePage()).toBe('page-1');
+    act(() => pan.end(event, false));
+    expect(progress.value).toBe(1);
+    expect(mockSnap).toHaveBeenLastCalledWith(
+      1,
+      expect.objectContaining({ velocity: 0 }),
+    );
+    drag(PAGE_WIDTH / 10, 800);
+    expect(mockSnap).toHaveBeenLastCalledWith(
+      0,
+      expect.objectContaining({
+        velocity: -800 / PAGE_WIDTH,
+        overshootClamping: true,
+      }),
+    );
+    rerender(0);
+    expect(progress.value).toBe(0);
+    rerender(2);
+    expect(progress.value).toBe(2);
+  });
+
+  it('lets only the selected list size an embedded pager and keeps its state across swipes', () => {
+    const { onIndexChange, rerender } = renderPager(
+      0,
+      jest.fn(),
+      PAGES.slice(0, 3),
+      true,
+    );
+    const first = screen.getByTestId('page-0');
+    expect(first.parentElement?.dataset.position).toBe('relative');
+    drag(-PAGE_WIDTH / 2);
+    expect(onIndexChange).toHaveBeenLastCalledWith(1);
+    rerender(1);
+    expect(first.parentElement?.dataset.position).toBe('absolute');
+    expect(screen.getByTestId('page-1').parentElement?.dataset.position).toBe(
+      'relative',
+    );
+    drag(-PAGE_WIDTH / 2);
+    expect(onIndexChange).toHaveBeenLastCalledWith(2);
+    rerender(2);
+    act(() => mockTrackFrame.current?.());
+    expect(screen.getByTestId('page-0')).toBe(first);
+    expect(first.parentElement?.dataset.display).toBe('none');
+    expect(trackX()).toBe(-2 * PAGE_WIDTH);
   });
 
   // OK-69494: quick presses on the desktop arrow bounced the page back.

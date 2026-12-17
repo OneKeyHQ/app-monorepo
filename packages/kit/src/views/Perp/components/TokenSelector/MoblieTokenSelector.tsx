@@ -1,6 +1,5 @@
 import {
-  type ReactElement,
-  type ReactNode,
+  createRef,
   memo,
   startTransition,
   useCallback,
@@ -17,12 +16,12 @@ import {
   type IListViewRef,
   ListView,
   Page,
-  ScrollView,
   SizableText,
   Spinner,
   Stack,
   XStack,
   YStack,
+  usePageMounted,
   useSafeAreaInsets,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
@@ -30,6 +29,7 @@ import {
   ScrollableFilterBar,
   useScrollableFilterBar,
 } from '@onekeyhq/kit/src/components/ScrollableFilterBar';
+import { TradingTabs } from '@onekeyhq/kit/src/components/TradingTabs';
 import { useHyperliquidActions } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import {
   usePerpsAllAssetCtxsByDex,
@@ -137,44 +137,6 @@ function hasSpotVolumeData(
 const TOKEN_SELECTOR_ROW_HEIGHT = 60;
 const EMPTY_SPOT_SORT_SNAPSHOT: ISpotAssetCtxsMap = {};
 
-const PrimaryTabItem = memo(
-  ({
-    id,
-    name,
-    isFocused,
-    onPress,
-  }: {
-    id: string;
-    name: string;
-    isFocused: boolean;
-    onPress: (id: string) => void;
-  }) => {
-    const handlePress = useCallback(() => onPress(id), [id, onPress]);
-    return (
-      <XStack
-        pt="$0.5"
-        pb="$2"
-        ml="$4"
-        mr="$2"
-        borderBottomWidth={1.5}
-        borderBottomColor={isFocused ? '$borderActive' : 'transparent'}
-        onPress={handlePress}
-        cursor="pointer"
-      >
-        <SizableText
-          size="$headingXs"
-          textTransform="none"
-          letterSpacing={0}
-          color={isFocused ? '$text' : '$textSubdued'}
-        >
-          {name}
-        </SizableText>
-      </XStack>
-    );
-  },
-);
-PrimaryTabItem.displayName = 'PrimaryTabItem';
-
 const CategoryTabItem = memo(
   ({
     id,
@@ -261,8 +223,16 @@ function MobileTokenSelectorModal({
     !includeSpot && isPerpTokenSelectorSpotTab(savedTab)
       ? DEFAULT_PERP_TOKEN_ACTIVE_TAB
       : savedTab;
-  const listRef = useRef<IListViewRef<ITokenSelectorListItem> | null>(null);
-  const nativeListRef = useRef<NativeListRef | null>(null);
+  const [listRefs] = useState(() => ({
+    favorites: createRef<IListViewRef<ITokenSelectorListItem>>(),
+    perps: createRef<IListViewRef<ITokenSelectorListItem>>(),
+    spot: createRef<IListViewRef<ITokenSelectorListItem>>(),
+  }));
+  const [nativeListRefs] = useState(() => ({
+    favorites: createRef<NativeListRef>(),
+    perps: createRef<NativeListRef>(),
+    spot: createRef<NativeListRef>(),
+  }));
   const cachedInitialListRef = useRef<ITokenSelectorListItem[]>(
     getCachedPerpsTokenSelectorInitialList(),
   );
@@ -313,17 +283,25 @@ function MobileTokenSelectorModal({
     () => getPerpTokenSelectorPrimaryTabId(displayActiveTab),
     [displayActiveTab],
   );
-  const shouldEnableSpotData = useMemo(
-    () =>
-      includeSpot &&
-      (isPerpTokenSelectorSpotTab(displayPrimaryTab) ||
-        isPerpTokenSelectorFavoritesTab(displayPrimaryTab)),
-    [displayPrimaryTab, includeSpot],
+  const [lastPerpCategory, setLastPerpCategory] = useState('perps');
+  const perpCategory =
+    displayPrimaryTab === 'perps'
+      ? displayActiveTab
+      : (categoryTabs.find((tab) => tab.tabId === lastPerpCategory)?.tabId ??
+        'perps');
+
+  const [hasOpened, setHasOpened] = useState(!platformEnv.isNativeIOS);
+  usePageMounted(() => setHasOpened(true));
+  // Prepare adjacent pages after the opening animation, even before a swipe.
+  const shouldEnableSpotData =
+    includeSpot && (hasOpened || displayPrimaryTab !== 'perps');
+  const primaryKeys = useMemo(
+    () => primaryTabs.map((tab) => tab.tabId),
+    [primaryTabs],
   );
   const spotPriceMap = useTokenSelectorSpotQuotes(
     shouldEnableSpotData ? 'initial' : 'off',
   );
-  const showCategoryTabs = displayPrimaryTab === 'perps';
   // Rows read quotes themselves, so the modal needs live quotes only for a
   // dynamic tab sorted by live values. Other pushes would re-render the whole
   // modal for nothing.
@@ -334,13 +312,8 @@ function MobileTokenSelectorModal({
       sortSourceTab: selectorConfig?.sortSourceTab,
     }),
   );
-  const scrollListToTop = useCallback(() => {
-    listRef.current?.scrollToOffset?.({ offset: 0, animated: false });
-    nativeListRef.current?.scrollToOffset({ offset: 0, animated: false });
-  }, []);
-
   useEffect(() => {
-    if (!shouldEnableSpotData) {
+    if (!shouldEnableSpotData || !spotLoading) {
       return;
     }
     let cancelled = false;
@@ -373,7 +346,7 @@ function MobileTokenSelectorModal({
     return () => {
       cancelled = true;
     };
-  }, [shouldEnableSpotData]);
+  }, [shouldEnableSpotData, spotLoading]);
 
   const selectorOwner = useId();
   useEffect(() => {
@@ -411,15 +384,16 @@ function MobileTokenSelectorModal({
   if (nextSort !== frozenSort) {
     setFrozenSort(nextSort);
   }
-  const { key: sortKey, perp: perpSortSnapshot } = nextSort;
+  const { perp: perpSortSnapshot } = nextSort;
   const spotPriceSnapshot = nextSort.spot ?? EMPTY_SPOT_SORT_SNAPSHOT;
 
-  useEffect(() => {
-    if (!platformEnv.isNativeAndroid) {
-      scrollListToTop();
-    }
-  }, [scrollListToTop, sortKey]);
-
+  // Only the sorted page needs a fresh Android adapter. Other pages retain
+  // their list instances and scroll offsets across primary tab switches.
+  const [adapterKeys, setAdapterKeys] = useState({
+    perps: 0,
+    spot: 0,
+    favorites: 0,
+  });
   // Container-level mark instead of per-row
   useEffect(() => {
     actions.current.markAllAssetCtxsRequired();
@@ -454,9 +428,21 @@ function MobileTokenSelectorModal({
         previousTab: displayActiveTab,
         walletType: account.walletType ?? 'unknown',
       });
+      nativeListRefs.perps.current?.scrollToOffset({
+        offset: 0,
+        animated: false,
+      });
+      listRefs.perps.current?.scrollToOffset?.({ offset: 0, animated: false });
       setActiveTab(tab);
     },
-    [account.walletType, displayActiveTab, setActiveTab, tradingUiMode],
+    [
+      account.walletType,
+      displayActiveTab,
+      listRefs,
+      nativeListRefs,
+      setActiveTab,
+      tradingUiMode,
+    ],
   );
   const setPrimaryTab = useCallback(
     (tab: string) => {
@@ -469,9 +455,23 @@ function MobileTokenSelectorModal({
         previousTab: displayPrimaryTab,
         walletType: account.walletType ?? 'unknown',
       });
-      setActiveTab(tab);
+      if (displayPrimaryTab === 'perps') setLastPerpCategory(displayActiveTab);
+      // Retry an unsuccessful preload only when entering a page using spot data.
+      if (includeSpot && tab !== 'perps' && !spotUniverses.length) {
+        setSpotLoading(true);
+      }
+      setActiveTab(tab === 'perps' ? perpCategory : tab);
     },
-    [account.walletType, displayPrimaryTab, setActiveTab, tradingUiMode],
+    [
+      account.walletType,
+      displayActiveTab,
+      displayPrimaryTab,
+      includeSpot,
+      perpCategory,
+      setActiveTab,
+      spotUniverses.length,
+      tradingUiMode,
+    ],
   );
 
   const computeSortValues = useCallback(
@@ -628,7 +628,7 @@ function MobileTokenSelectorModal({
     spotSortedList: ITokenSelectorListItem[];
     spotFavoriteSortedList: ITokenSelectorListItem[];
   } => {
-    if (!shouldEnableSpotData) {
+    if (!spotUniverses.length) {
       return {
         spotSortedList: [],
         spotFavoriteSortedList: [],
@@ -733,7 +733,6 @@ function MobileTokenSelectorModal({
       spotFavoriteSortedList: favoriteResult,
     };
   }, [
-    shouldEnableSpotData,
     spotUniverses,
     spotPriceSnapshot,
     spotMarketCaps,
@@ -756,24 +755,9 @@ function MobileTokenSelectorModal({
     sortSourceTab: selectorConfig?.sortSourceTab,
   });
 
-  // Layer 2: filter — cheap O(n) filter; only dynamic user sort sorts the
-  // filtered dynamic-token subset against live values.
-  // Tab switches and favorites changes only reach here, not the full sort layer.
-  const mockedListData = useMemo(() => {
-    const perfStartTime = startTokenSelectorPerfMeasure();
-    const sortField = selectorConfig?.field ?? '';
-    const sortDirection = selectorConfig?.direction ?? 'desc';
-
-    let result: ITokenSelectorListItem[];
-
-    if (isPerpTokenSelectorSpotTab(displayPrimaryTab)) {
-      result = filterPerpTokenSelectorSpotItemsBySearch({
-        items: spotSortedList,
-        searchQuery,
-        tokenSearchAliases,
-      });
-    } else if (isPerpTokenSelectorFavoritesTab(displayPrimaryTab)) {
-      result = getTokenSelectorFavoriteItems({
+  const favoriteItemsBySearch = useMemo(
+    () =>
+      getTokenSelectorFavoriteItems({
         favoriteItems,
         favoritesOrder: favoritesOrder.sequence,
         perpItems: perpSortedList,
@@ -785,72 +769,105 @@ function MobileTokenSelectorModal({
           searchQuery,
           tokenSearchAliases,
         }),
+      }),
+    [
+      favoriteItems,
+      favoritesOrder.sequence,
+      perpSortedList,
+      spotFavoriteSortedList,
+      searchQuery,
+      tokenSearchAliases,
+    ],
+  );
+
+  // Each primary page owns a live list, even while its neighbor is selected.
+  const spotListData = useMemo(
+    () =>
+      filterPerpTokenSelectorSpotItemsBySearch({
+        items: spotSortedList,
+        searchQuery,
+        tokenSearchAliases,
+      }),
+    [spotSortedList, searchQuery, tokenSearchAliases],
+  );
+
+  const favoritesListData = useMemo(() => {
+    const sortField = selectorConfig?.field;
+    if (!activeFavoritesTabUserSort || !sortField) return favoriteItemsBySearch;
+    return sortTokenSelectorFavoriteItems({
+      items: favoriteItemsBySearch,
+      sortField,
+      sortDirection: selectorConfig?.direction ?? 'desc',
+      getSortEntry: (item, order) =>
+        getTokenSelectorFavoriteSortEntry({
+          item,
+          order,
+          spotPriceSnapshot,
+          spotMarketCaps,
+          perpAssetCtxsByDex: perpSortSnapshot,
+          computePerpSortValues: computeSortValues,
+        }),
+    });
+  }, [
+    activeFavoritesTabUserSort,
+    selectorConfig?.field,
+    selectorConfig?.direction,
+    favoriteItemsBySearch,
+    spotPriceSnapshot,
+    spotMarketCaps,
+    perpSortSnapshot,
+    computeSortValues,
+  ]);
+
+  const listDataByTab = useMemo(() => {
+    const perfStartTime = startTokenSelectorPerfMeasure();
+    const sortField = selectorConfig?.field ?? '';
+    const sortDirection = selectorConfig?.direction ?? 'desc';
+    let perps = perpSortedList;
+    const dynamicTab = categoryTabs.find((t) => t.tabId === perpCategory);
+    if (dynamicTab && !isPerpTokenSelectorPerpsTab(perpCategory)) {
+      const dynamicItems = getPerpTokenSelectorDynamicTabItems({
+        items: perpSortedList,
+        tokens: dynamicTab.tokens,
+        filteredQuery: searchQuery,
       });
-      if (activeFavoritesTabUserSort && sortField) {
-        result = sortTokenSelectorFavoriteItems({
-          items: result,
-          sortField,
-          sortDirection,
-          getSortEntry: (item, order) =>
-            getTokenSelectorFavoriteSortEntry({
+      if (activeDynamicTabUserSort && sortField) {
+        perps = dynamicItems
+          .map((item, index) => {
+            const asset = assetsByDex?.[item.dexIndex]?.[item.index];
+            const normalizedAssetId =
+              item.assetId === undefined
+                ? undefined
+                : toCtxIndex(item.assetId, item.dexIndex);
+            const assetCtx =
+              normalizedAssetId !== undefined
+                ? dynamicSortAssetCtxsByDex?.[item.dexIndex]?.[
+                    normalizedAssetId
+                  ]
+                : undefined;
+            return {
               item,
-              order,
-              spotPriceSnapshot,
-              spotMarketCaps,
-              perpAssetCtxsByDex: perpSortSnapshot,
-              computePerpSortValues: computeSortValues,
-            }),
-        });
-      }
-    } else if (isPerpTokenSelectorPerpsTab(displayActiveTab)) {
-      result = perpSortedList;
-    } else {
-      const dynamicTab = categoryTabs.find((t) => t.tabId === displayActiveTab);
-      if (dynamicTab) {
-        const dynamicItems = getPerpTokenSelectorDynamicTabItems({
-          items: perpSortedList,
-          tokens: dynamicTab.tokens,
-          filteredQuery: searchQuery,
-        });
-        if (activeDynamicTabUserSort && sortField) {
-          result = dynamicItems
-            .map((item, index) => {
-              const asset = assetsByDex?.[item.dexIndex]?.[item.index];
-              const normalizedAssetId =
-                item.assetId === undefined
-                  ? undefined
-                  : toCtxIndex(item.assetId, item.dexIndex);
-              const assetCtx =
-                normalizedAssetId !== undefined
-                  ? dynamicSortAssetCtxsByDex?.[item.dexIndex]?.[
-                      normalizedAssetId
-                    ]
-                  : undefined;
-              return {
-                item,
-                index,
-                sortEntry: asset
-                  ? {
-                      asset,
-                      sortValues: computeSortValues(assetCtx),
-                    }
-                  : undefined,
-              };
-            })
-            .toSorted((a, b) => {
-              if (!a.sortEntry || !b.sortEntry) {
-                return a.index - b.index;
-              }
-              return sortCompare(a.sortEntry, b.sortEntry) || a.index - b.index;
-            })
-            .map(({ item }) => item);
-        } else {
-          result = dynamicItems;
-        }
+              index,
+              sortEntry: asset
+                ? {
+                    asset,
+                    sortValues: computeSortValues(assetCtx),
+                  }
+                : undefined,
+            };
+          })
+          .toSorted((a, b) => {
+            if (!a.sortEntry || !b.sortEntry) {
+              return a.index - b.index;
+            }
+            return sortCompare(a.sortEntry, b.sortEntry) || a.index - b.index;
+          })
+          .map(({ item }) => item);
       } else {
-        result = perpSortedList;
+        perps = dynamicItems;
       }
     }
+    const lists = { perps, favorites: favoritesListData, spot: spotListData };
 
     if (perfStartTime !== undefined) {
       markTokenSelectorPerfMeasure(perfStartTime, {
@@ -862,36 +879,33 @@ function MobileTokenSelectorModal({
         sortDirection,
         perpCount: perpSortedList.length,
         spotCount: spotSortedList.length,
-        resultCount: result.length,
+        resultCount: lists[displayPrimaryTab].length,
         searchQueryLength: searchQuery.length,
         dynamicTabCount: categoryTabs.length,
       });
     }
 
-    return result;
+    return lists;
   }, [
     displayActiveTab,
     displayPrimaryTab,
     activeDynamicTabUserSort,
-    activeFavoritesTabUserSort,
+    favoritesListData,
+    spotListData,
+    perpCategory,
     assetsByDex,
     categoryTabs,
-    favoritesOrder.sequence,
-    favoriteItems,
     computeSortValues,
     dynamicSortAssetCtxsByDex,
     perpSortedList,
-    perpSortSnapshot,
     selectorConfig?.direction,
     selectorConfig?.field,
     sortCompare,
-    spotFavoriteSortedList,
-    spotMarketCaps,
-    spotPriceSnapshot,
     spotSortedList,
     searchQuery,
-    tokenSearchAliases,
   ]);
+
+  const mockedListData = listDataByTab[displayPrimaryTab];
 
   useEffect(() => {
     void prewarmPerpsTokenSelectorImages(mockedListData, {
@@ -911,9 +925,9 @@ function MobileTokenSelectorModal({
     isDefaultPerpsSelectorView &&
     mockedListData.length === 0 &&
     cachedInitialListRef.current.length > 0;
-  const displayedListData = shouldUseCachedInitialList
+  const perpListData = shouldUseCachedInitialList
     ? cachedInitialListRef.current
-    : mockedListData;
+    : listDataByTab.perps;
 
   usePerpActiveTabValidation({
     activeTab,
@@ -942,6 +956,16 @@ function MobileTokenSelectorModal({
 
   const handleSortPress = useCallback(
     (field: IPerpTokenSortField) => {
+      if (platformEnv.isNativeAndroid) {
+        setAdapterKeys((prev) => ({
+          ...prev,
+          [displayPrimaryTab]: prev[displayPrimaryTab] + 1,
+        }));
+      } else {
+        const offset = { offset: 0, animated: false };
+        listRefs[displayPrimaryTab].current?.scrollToOffset?.(offset);
+        nativeListRefs[displayPrimaryTab].current?.scrollToOffset(offset);
+      }
       const nextConfig = getNextPerpTokenSelectorSortConfig({
         prev: selectorConfig,
         field,
@@ -962,6 +986,9 @@ function MobileTokenSelectorModal({
     [
       account.walletType,
       displayActiveTab,
+      displayPrimaryTab,
+      listRefs,
+      nativeListRefs,
       selectorConfig,
       setSelectorConfig,
       tradingUiMode,
@@ -983,29 +1010,24 @@ function MobileTokenSelectorModal({
   });
   const headerSortDirection = selectorConfig?.direction ?? 'desc';
 
-  let listEmptyComponent: ReactNode;
-  const shouldShowSpotLoadingEmptyState =
-    spotLoading && isPerpTokenSelectorSpotTab(displayPrimaryTab);
   const shouldHidePerpsHydratingEmptyState =
-    !searchQuery &&
-    isPerpTokenSelectorPerpsTab(displayPrimaryTab) &&
-    perpSortedList.length === 0;
-  if (shouldShowSpotLoadingEmptyState) {
-    listEmptyComponent = (
-      <YStack p="$5" alignItems="center">
-        <Spinner size="small" />
-      </YStack>
-    );
-  } else if (
-    isPerpTokenSelectorFavoritesTab(displayActiveTab) &&
-    !searchQuery &&
-    isFavoritesReady
-  ) {
-    listEmptyComponent = (
-      <FavoritesEmptyState assetsByDex={assetsByDex} isMobile />
-    );
-  } else {
-    listEmptyComponent = (
+    !searchQuery && perpSortedList.length === 0;
+  const renderEmpty = (page: string) => {
+    if (spotLoading && isPerpTokenSelectorSpotTab(page)) {
+      return (
+        <YStack p="$5" alignItems="center">
+          <Spinner size="small" />
+        </YStack>
+      );
+    }
+    if (
+      isPerpTokenSelectorFavoritesTab(page) &&
+      !searchQuery &&
+      isFavoritesReady
+    ) {
+      return <FavoritesEmptyState assetsByDex={assetsByDex} isMobile />;
+    }
+    return (
       <XStack p="$5" justifyContent="center">
         <SizableText size="$bodySm" color="$textSubdued">
           {searchQuery
@@ -1018,7 +1040,7 @@ function MobileTokenSelectorModal({
         </SizableText>
       </XStack>
     );
-  }
+  };
 
   return (
     <Page safeAreaEnabled={false}>
@@ -1035,144 +1057,144 @@ function MobileTokenSelectorModal({
           searchBarInputValue: undefined, // keep value undefined to make SearchBar Input debounce works
         }}
       />
-      <Stack flexShrink={0}>
-        <XStack borderBottomWidth="$px" borderBottomColor="$borderSubdued">
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            bounces={false}
-            width="100%"
-            contentContainerStyle={{ minWidth: '100%' }}
-          >
-            <XStack minWidth="100%">
-              {primaryTabs.map((tab) => (
-                <PrimaryTabItem
-                  key={tab.tabId}
-                  id={tab.tabId}
-                  name={tab.name}
-                  isFocused={displayPrimaryTab === tab.tabId}
-                  onPress={setPrimaryTab}
-                />
-              ))}
-            </XStack>
-          </ScrollView>
-        </XStack>
-        {showCategoryTabs ? (
-          <Stack>
-            <ScrollableFilterBar
-              selectedItemId={displayActiveTab}
-              itemGap="$2"
-              itemPr="$3"
-              contentContainerStyle={{
-                pl: '$2',
-                pr: '$4',
-                pt: '$2.5',
-                pb: '$1.5',
-              }}
-            >
-              {categoryTabs.map((tab) => (
-                <CategoryTabItem
-                  key={tab.tabId}
-                  id={tab.tabId}
-                  name={tab.name}
-                  isFocused={displayActiveTab === tab.tabId}
-                  onPress={handleCategoryTabPress}
-                />
-              ))}
-            </ScrollableFilterBar>
-          </Stack>
-        ) : null}
-      </Stack>
-      <XStack px="$4" pt="$3" pb="$0.5" justifyContent="space-between">
-        <XStack
-          gap="$1"
-          alignItems="center"
-          onPress={() => handleSortPress('volume24h')}
-          userSelect="none"
-          cursor="default"
-        >
-          <SizableText
-            size="$bodyXs"
-            color={isVolumeSortActive ? '$text' : '$textSubdued'}
-          >
-            {intl.formatMessage({
-              id: ETranslations.perp_token_selector_asset,
-            })}{' '}
-            /{' '}
-            {intl.formatMessage({
-              id: ETranslations.perp_token_selector_volume,
-            })}
-          </SizableText>
-          <TokenSelectorSortIcon
-            direction={isVolumeSortActive ? headerSortDirection : undefined}
-          />
-        </XStack>
-        <XStack
-          gap="$1"
-          alignItems="center"
-          onPress={() => handleSortPress('change24hPercent')}
-          userSelect="none"
-          cursor="default"
-        >
-          <SizableText
-            size="$bodyXs"
-            color={isChangeSortActive ? '$text' : '$textSubdued'}
-          >
-            {intl.formatMessage({
-              id: ETranslations.perp_token_selector_last_price,
-            })}{' '}
-            /{' '}
-            {intl.formatMessage({
-              id: ETranslations.perp_token_selector_24h_change,
-            })}
-          </SizableText>
-          <TokenSelectorSortIcon
-            direction={isChangeSortActive ? headerSortDirection : undefined}
-            alignEnd
-          />
-        </XStack>
-      </XStack>
       <Page.Body>
-        <YStack flex={1}>
-          {platformEnv.isNative ? (
-            <PerpNativeTokenSelectorList
-              key={
-                platformEnv.isNativeAndroid
-                  ? `${activeTab}:${sortKey}`
-                  : activeTab
-              }
-              listRef={nativeListRef}
-              items={displayedListData}
-              onSelect={handleSelectToken}
-              listEmpty={
-                shouldHidePerpsHydratingEmptyState
-                  ? null
-                  : (listEmptyComponent as ReactElement)
-              }
-              contentPaddingBottom={Math.max(bottom, 10)}
-            />
-          ) : (
-            <ListView
-              useFlashList
-              key={activeTab}
-              ref={listRef}
-              keyExtractor={keyExtractor}
-              estimatedItemSize={TOKEN_SELECTOR_ROW_HEIGHT}
-              windowSize={3}
-              initialNumToRender={5}
-              decelerationRate="normal"
-              showsVerticalScrollIndicator={false}
-              contentContainerStyle={{
-                paddingBottom: Math.max(bottom, 10),
-              }}
-              data={displayedListData}
-              renderItem={renderItem}
-              ListEmptyComponent={
-                shouldHidePerpsHydratingEmptyState ? null : listEmptyComponent
-              }
-            />
-          )}
-        </YStack>
+        <TradingTabs
+          keepPagesMounted
+          tabs={primaryKeys}
+          activeTab={displayPrimaryTab}
+          inset="$4"
+          barHeight={34}
+          getLabel={(key) =>
+            primaryTabs.find((tab) => tab.tabId === key)?.name ?? key
+          }
+          onTabChange={setPrimaryTab}
+        >
+          {(page) => {
+            const primary = getPerpTokenSelectorPrimaryTabId(page);
+            const perps = primary === 'perps';
+            const items = perps ? perpListData : listDataByTab[primary];
+            const listEmpty =
+              perps && shouldHidePerpsHydratingEmptyState
+                ? null
+                : renderEmpty(page);
+            return (
+              <YStack flex={1}>
+                {perps ? (
+                  <Stack>
+                    <ScrollableFilterBar
+                      selectedItemId={perpCategory}
+                      itemGap="$2"
+                      itemPr="$3"
+                      contentContainerStyle={{
+                        pl: '$2',
+                        pr: '$4',
+                        pt: '$2.5',
+                        pb: '$1.5',
+                      }}
+                    >
+                      {categoryTabs.map((tab) => (
+                        <CategoryTabItem
+                          key={tab.tabId}
+                          id={tab.tabId}
+                          name={tab.name}
+                          isFocused={perpCategory === tab.tabId}
+                          onPress={handleCategoryTabPress}
+                        />
+                      ))}
+                    </ScrollableFilterBar>
+                  </Stack>
+                ) : null}
+                <XStack
+                  px="$4"
+                  pt="$3"
+                  pb="$0.5"
+                  justifyContent="space-between"
+                >
+                  <XStack
+                    gap="$1"
+                    alignItems="center"
+                    onPress={() => handleSortPress('volume24h')}
+                    userSelect="none"
+                    cursor="default"
+                  >
+                    <SizableText
+                      size="$bodyXs"
+                      color={isVolumeSortActive ? '$text' : '$textSubdued'}
+                    >
+                      {intl.formatMessage({
+                        id: ETranslations.perp_token_selector_asset,
+                      })}{' '}
+                      /{' '}
+                      {intl.formatMessage({
+                        id: ETranslations.perp_token_selector_volume,
+                      })}
+                    </SizableText>
+                    <TokenSelectorSortIcon
+                      direction={
+                        isVolumeSortActive ? headerSortDirection : undefined
+                      }
+                    />
+                  </XStack>
+                  <XStack
+                    gap="$1"
+                    alignItems="center"
+                    onPress={() => handleSortPress('change24hPercent')}
+                    userSelect="none"
+                    cursor="default"
+                  >
+                    <SizableText
+                      size="$bodyXs"
+                      color={isChangeSortActive ? '$text' : '$textSubdued'}
+                    >
+                      {intl.formatMessage({
+                        id: ETranslations.perp_token_selector_last_price,
+                      })}{' '}
+                      /{' '}
+                      {intl.formatMessage({
+                        id: ETranslations.perp_token_selector_24h_change,
+                      })}
+                    </SizableText>
+                    <TokenSelectorSortIcon
+                      direction={
+                        isChangeSortActive ? headerSortDirection : undefined
+                      }
+                      alignEnd
+                    />
+                  </XStack>
+                </XStack>
+                <YStack flex={1}>
+                  {platformEnv.isNative ? (
+                    <PerpNativeTokenSelectorList
+                      key={adapterKeys[primary]}
+                      listRef={nativeListRefs[primary]}
+                      items={items}
+                      onSelect={handleSelectToken}
+                      listEmpty={listEmpty}
+                      contentPaddingBottom={Math.max(bottom, 10)}
+                    />
+                  ) : (
+                    <ListView
+                      useFlashList
+                      ref={listRefs[primary]}
+                      keyExtractor={keyExtractor}
+                      estimatedItemSize={TOKEN_SELECTOR_ROW_HEIGHT}
+                      windowSize={3}
+                      initialNumToRender={5}
+                      decelerationRate="normal"
+                      showsVerticalScrollIndicator={false}
+                      contentContainerStyle={{
+                        paddingBottom: Math.max(bottom, 10),
+                      }}
+                      data={items}
+                      renderItem={renderItem}
+                      ListEmptyComponent={listEmpty}
+                    />
+                  )}
+                </YStack>
+              </YStack>
+            );
+          }}
+        </TradingTabs>
       </Page.Body>
     </Page>
   );

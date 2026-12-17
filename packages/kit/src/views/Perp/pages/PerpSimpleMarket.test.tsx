@@ -2,7 +2,13 @@
 
 import type { ComponentProps, PropsWithChildren, ReactNode } from 'react';
 
-import { act, fireEvent, render, renderHook } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  within,
+} from '@testing-library/react';
 // oxlint-disable-next-line no-restricted-imports -- Test creates isolated Jotai atoms for store fixtures.
 import { atom, createStore } from 'jotai';
 
@@ -52,10 +58,20 @@ const positionItem: IPerpsAssetPosition = {
   },
 };
 let positions: IPerpsAssetPosition[] = [];
+let hideValue = true;
 let hasMarketOrders = false;
 let focused = true;
 const liveQuote = { midPrice: '120', isValid: true };
-const assetCtx = { markPrice: '120', change24h: '20', change24hPercent: 20 };
+let assetLoading = false;
+const assetCtx = {
+  markPrice: '119',
+  change24h: '20',
+  change24hPercent: 20,
+  fundingRate: '0.000013',
+  oraclePrice: '118',
+  openInterest: '30',
+  volume24h: '5000',
+};
 let positionOwner: string | undefined = 'account-a';
 let accountAddress = 'account-a';
 const sdkOrder = perpsTestSdk.order;
@@ -105,16 +121,21 @@ const Box = ({
   testID,
   onPress,
   disabled,
+  justifyContent,
+  display,
 }: PropsWithChildren<{
   testID?: string;
   onPress?: () => void;
   disabled?: boolean;
+  justifyContent?: string;
+  display?: string;
 }>) =>
   onPress ? (
     <button
       type="button"
       disabled={disabled}
       data-testid={testID}
+      data-justify={justifyContent}
       onClick={onPress}
       ref={(element) => {
         if (element && !disabled) pressHandlers.set(element, onPress);
@@ -123,7 +144,9 @@ const Box = ({
       {children}
     </button>
   ) : (
-    <div data-testid={testID}>{children}</div>
+    <div data-testid={testID} hidden={display === 'none'}>
+      {children}
+    </div>
   );
 const Empty = () => null;
 const Mirror = ({ children }: PropsWithChildren) => children;
@@ -144,7 +167,11 @@ const mocks = {
   },
   'react-native-reanimated': { useReducedMotion: () => false },
   'react-intl': {
-    useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
+    useIntl: () => ({
+      formatMessage: ({ id }: { id: string }, values?: { distance?: string }) =>
+        values?.distance ? `${id} ${values.distance}` : id,
+      formatNumber: String,
+    }),
   },
   '@react-navigation/elements': { useHeaderHeight: () => 0 },
   '@react-navigation/native': {
@@ -169,6 +196,22 @@ const mocks = {
       <Box {...props}>{icon}</Box>
     ),
     Tooltip: Empty,
+    Notice: ({
+      type,
+      icon,
+      renderTitle,
+      description,
+    }: {
+      type: string;
+      icon?: string;
+      renderTitle: (props: object) => ReactNode;
+      description?: string;
+    }) => (
+      <div data-testid={`notice-${type}`} data-icon={icon}>
+        {renderTitle({})}
+        {description}
+      </div>
+    ),
     useInPageDialog: () => pageDialog,
     Dialog: {
       show: (params: { renderContent: ReactNode; onClose: () => void }) => {
@@ -181,11 +224,36 @@ const mocks = {
       },
     },
     Page: Object.assign(Box, {
-      Header: Empty,
+      Header: ({ headerTitle }: { headerTitle?: () => ReactNode }) =>
+        headerTitle?.(),
       Body: Box,
       Footer: Box,
     }),
     Button: Box,
+    Badge: Object.assign(
+      ({
+        children,
+        onPress,
+        badgeType,
+        testID,
+      }: PropsWithChildren<{
+        onPress: () => void;
+        badgeType?: string;
+        testID: string;
+      }>) => (
+        <span
+          role="button"
+          tabIndex={0}
+          data-testid={testID}
+          data-tone={badgeType ?? 'default'}
+          onClick={onPress}
+          onKeyDown={onPress}
+        >
+          {children}
+        </span>
+      ),
+      { Text: Box },
+    ),
     Divider: () => <hr data-testid="market-footer-divider" />,
     Icon: Empty,
     ScrollView: Box,
@@ -201,6 +269,7 @@ const mocks = {
     default: {
       isNative: true,
       isNativeIOS: true,
+      isNativeIOSPad: false,
       isNativeMainThread: true,
       enableNativeBackgroundThread: true,
       isWeb: false,
@@ -251,7 +320,7 @@ const mocks = {
     }),
   },
   '@onekeyhq/kit-bg/src/states/jotai/atoms': {
-    useSettingsValuePersistAtom: () => [{ hideValue: true }],
+    useSettingsValuePersistAtom: () => [{ hideValue }],
     usePerpTokenFavoritesPersistAtom: () => [{ favorites: persistedFavorites }],
     useSpotTokenFavoritesPersistAtom: () => [{ favorites: [] }],
     usePerpsFavoritesOrderPersistAtom: () => [{ sequence: [] }],
@@ -290,8 +359,8 @@ const mocks = {
   },
   '../hooks/usePerpsAssetCtx': {
     usePerpsAssetCtx: () => ({
-      assetCtx: assetCtx,
-      isLoading: false,
+      assetCtx,
+      isLoading: assetLoading,
     }),
   },
   '../hooks/useTradingPrice': {
@@ -360,8 +429,21 @@ const mocks = {
     PositionFundingDetails: Empty,
   },
   '../components/PerpActionButton': { PerpActionButton: Box },
-  '../components/Simple/SimpleMarketHeader': {
-    SimpleMarketHeader: Empty,
+  '@onekeyhq/kit/src/views/Market/components/PerpsBadges': {
+    PerpDexBadge: Empty,
+    LeverageBadge: ({
+      leverage,
+      compact,
+      minWidth,
+    }: {
+      leverage: number;
+      compact?: boolean;
+      minWidth?: number;
+    }) => (
+      <span data-compact={compact} style={{ minWidth }}>
+        {leverage}x
+      </span>
+    ),
   },
   '../hooks/usePerpsAccountScopedActiveTwapOrders': {
     usePerpsAccountScopedActiveTwapOrders: () => ({
@@ -392,6 +474,283 @@ const mocks = {
 Object.entries(mocks).forEach(([path, mock]) => jest.doMock(path, () => mock));
 const { default: PerpSimpleMarket } =
   require('./PerpSimpleMarket') as typeof import('./PerpSimpleMarket');
+const { SimplePositionSummary } =
+  require('../components/Simple/SimplePositionCard') as typeof import('../components/Simple/SimplePositionCard');
+
+it('opens live liquidation distance without opening the market and hides it for private or unavailable positions', () => {
+  const close = jest.fn();
+  pageDialog.show.mockClear().mockReturnValueOnce({ close });
+  const onPress = jest.fn();
+  const item = {
+    ...positionItem,
+    position: {
+      ...positionItem.position,
+      szi: '2',
+      positionValue: '200',
+      liquidationPx: '78.09',
+    },
+  };
+  const row = () => (
+    <SimplePositionSummary
+      item={positions[0]}
+      assetId={0}
+      accountAddress={accountAddress}
+      onPress={onPress}
+    />
+  );
+  positions = [item];
+  assetCtx.markPrice = '100';
+  const id = 'perps-simple-liquidation-BTC';
+  try {
+    const view = render(row());
+    expect(view.queryByTestId(id)).toBeNull();
+    hideValue = false;
+    view.rerender(row());
+    const badge = view.getByTestId(id);
+    expect(view.getByText(ETranslations.perp_long)).toBeTruthy();
+    expect(view.getByText('BTC').nextElementSibling?.textContent).toBe('31x');
+    expect(
+      view.getByText(ETranslations.perp_long).nextElementSibling?.textContent,
+    ).toBe('|');
+    expect(badge.previousElementSibling?.textContent).toBe(
+      ETranslations.perp_trade_cross,
+    );
+    expect(view.queryByText(ETranslations.perp_trade_long)).toBeNull();
+    expect(badge.textContent).toBe('21.91%');
+    expect(badge.dataset.tone).toBe('default');
+    fireEvent.click(badge);
+    fireEvent.click(badge);
+    expect(onPress).not.toHaveBeenCalled();
+    expect(pageDialog.show).toHaveBeenCalledTimes(1);
+    const [options] = pageDialog.show.mock.calls[0] as [
+      { renderContent: ReactNode },
+    ];
+    expect(options).toMatchObject({
+      title: `BTC ${ETranslations.perp_liquidation_distance__title}`,
+      showFooter: false,
+    });
+    const sheet = render(<>{options.renderContent}</>);
+    const warning = sheet.getByTestId('notice-warning');
+    expect(warning.textContent).toContain(
+      `${ETranslations.perp_liquidation_distance_long__desc} 21.91%`,
+    );
+    expect(warning.textContent).toContain(
+      ETranslations.perp_cross_liquidation_price__desc,
+    );
+    expect(sheet.container.textContent).not.toContain(
+      ETranslations.perp_trade_margin_type,
+    );
+    expect(sheet.container.textContent).toContain(
+      ETranslations.perp_trade_cross,
+    );
+    assetCtx.markPrice = '90';
+    view.rerender(row());
+    sheet.rerender(<section>{options.renderContent}</section>);
+    expect(badge.textContent).toBe('13.23%');
+    expect(sheet.container.textContent).toContain('13.23%');
+    assetCtx.markPrice = '100';
+    positions = [
+      {
+        ...item,
+        position: {
+          ...item.position,
+          szi: '-2',
+          liquidationPx: '110',
+          leverage: { type: 'isolated', value: 3, rawUsd: '200' },
+        },
+      },
+    ];
+    view.rerender(row());
+    sheet.rerender(<div>{options.renderContent}</div>);
+    expect(view.getByText(ETranslations.perp_short)).toBeTruthy();
+    expect(view.getByText('BTC').nextElementSibling?.textContent).toBe('3x');
+    expect(view.getByText('3x').dataset.compact).toBe('true');
+    expect(view.getByText('3x').style.minWidth).toBe('');
+    expect(badge.previousElementSibling?.textContent).toBe(
+      ETranslations.perp_trade_isolated,
+    );
+    expect(view.queryByText(ETranslations.perp_trade_short)).toBeNull();
+    expect(badge.dataset.tone).toBe('default');
+    expect(sheet.getByTestId('notice-warning').textContent).toContain(
+      `${ETranslations.perp_liquidation_distance_short__desc} 10.00%`,
+    );
+    expect(sheet.container.textContent).not.toContain(
+      ETranslations.perp_cross_liquidation_price__desc,
+    );
+    expect(sheet.container.textContent).not.toContain(
+      ETranslations.perp_trade_cross,
+    );
+    assetLoading = true;
+    for (const [liquidationPx, label] of [
+      ['95', '5.00%'],
+      ['99.999', '<0.01%'],
+      ['101', '0.00%'],
+    ]) {
+      positions[0] = { ...item, position: { ...item.position, liquidationPx } };
+      view.rerender(row());
+      expect(badge.dataset.tone).toBe('default');
+      expect(badge.textContent).toBe(label);
+    }
+    sheet.rerender(<section>{options.renderContent}</section>);
+    expect(sheet.getByTestId('notice-warning').textContent).toContain(
+      ETranslations.perp_liquidation_threshold_reached__msg,
+    );
+    for (const liquidationPx of [null, '0']) {
+      positions[0] = { ...item, position: { ...item.position, liquidationPx } };
+      view.rerender(row());
+      expect(view.getByTestId(id).textContent).toBe('100%');
+      sheet.rerender(
+        <section key={liquidationPx}>{options.renderContent}</section>,
+      );
+      expect(within(sheet.container).getByText('N/A')).toBeTruthy();
+      const notice = sheet.getByTestId('notice-success');
+      expect(notice.dataset.icon).toBe('InfoCircleOutline');
+      expect(notice.textContent).toContain(
+        `${ETranslations.perp_liquidation_distance_long__desc} 100%`,
+      );
+      expect(notice.textContent).toContain(
+        ETranslations.perp_cross_liquidation_price__desc,
+      );
+    }
+    positionOwner = 'account-b';
+    sheet.rerender(<>{options.renderContent}</>);
+    expect(sheet.container.textContent).toBe('');
+    for (const invalid of [
+      { liquidationPx: null, szi: '-2' },
+      {
+        liquidationPx: '0',
+        leverage: { type: 'isolated' as const, value: 3, rawUsd: '200' },
+      },
+      { liquidationPx: null, positionValue: '0' },
+      { liquidationPx: '-1' },
+      { liquidationPx: 'NaN' },
+      { szi: '0' },
+      { positionValue: '0' },
+    ]) {
+      positions[0] = { ...item, position: { ...item.position, ...invalid } };
+      view.rerender(row());
+      expect(view.queryByTestId(id)).toBeNull();
+    }
+    expect(close).toHaveBeenCalledTimes(1);
+    fireEvent.click(view.getByTestId('perps-simple-position-BTC'));
+    expect(onPress).toHaveBeenCalledTimes(1);
+  } finally {
+    positions = [];
+    hideValue = true;
+    assetCtx.markPrice = '119';
+    assetLoading = false;
+    positionOwner = 'account-a';
+  }
+});
+
+it('centers the visible token group only on iPad without reserving hidden quote width', () => {
+  const platform = mocks['@onekeyhq/shared/src/platformEnv'].default;
+  platform.isNativeIOSPad = true;
+  try {
+    const view = render(<PerpSimpleMarket />);
+    const title = view.getByTestId('perps-simple-market-token-selector');
+    expect(title.dataset.justify).toBe('center');
+    expect(title.querySelector('[hidden]')).toBeTruthy();
+    view.unmount();
+  } finally {
+    platform.isNativeIOSPad = false;
+  }
+  const phone = render(<PerpSimpleMarket />);
+  expect(
+    phone.getByTestId('perps-simple-market-token-selector').dataset.justify,
+  ).toBeUndefined();
+});
+
+it('shows mark price and funding and opens all seven live metrics without moving the chart', () => {
+  const close = jest.fn();
+  pageDialog.show.mockClear().mockReturnValueOnce({ close });
+  const view = render(<PerpSimpleMarket />);
+  const row = view.getByTestId('perps-simple-market-metrics');
+  const chart = view.getByTestId('market-chart');
+  try {
+    expect(row.textContent).toBe(
+      `${ETranslations.perp_position_mark_price}119${ETranslations.perp_position_funding}0.0013%`,
+    );
+    fireEvent.click(row);
+    fireEvent.click(row);
+    expect(pageDialog.show).toHaveBeenCalledTimes(1);
+    const [options] = pageDialog.show.mock.calls[0] as [
+      { renderContent: ReactNode },
+    ];
+    expect(options).toMatchObject({
+      title: `BTC ${ETranslations.trade_stock_market_data}`,
+      showFooter: false,
+      contentContainerProps: { pb: '$1' },
+      boundedSheetLayout: true,
+    });
+    assetLoading = true;
+    const sheet = render(<>{options.renderContent}</>);
+    const panel = within(sheet.container);
+    expect(panel.getAllByText('--')).toHaveLength(7);
+    assetLoading = false;
+    sheet.rerender(<div>{options.renderContent}</div>);
+    for (const value of ['119', '0.0013%', '5000', '30', '118', '20', '3570']) {
+      expect(panel.getByText(value)).toBeTruthy();
+    }
+    expect(view.getByTestId('market-chart')).toBe(chart);
+    assetCtx.markPrice = '121';
+    sheet.rerender(<>{options.renderContent}</>);
+    expect(panel.getByText('121')).toBeTruthy();
+    expect(panel.getByText('3630')).toBeTruthy();
+    instrument.coin = 'ETH';
+    view.rerender(<PerpSimpleMarket />);
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(within(row).getAllByText('--')).toHaveLength(2);
+    fireEvent.click(row);
+    expect(pageDialog.show).toHaveBeenCalledTimes(1);
+  } finally {
+    instrument.coin = 'BTC';
+    assetLoading = false;
+    assetCtx.markPrice = '119';
+  }
+});
+
+it('shows a read-only liquidation distance in the market position only when available', () => {
+  pageDialog.show.mockClear();
+  const item = {
+    ...positionItem,
+    position: {
+      ...positionItem.position,
+      szi: '1',
+      positionValue: '95',
+      liquidationPx: '78.09',
+    },
+  };
+  positions = [item];
+  assetCtx.markPrice = '100';
+  try {
+    const view = render(<PerpSimpleMarket />);
+    const row = view.getByTestId('perps-simple-liquidation-BTC');
+    expect(
+      view.getByText(`${ETranslations.perp_trade_cross} 31x`),
+    ).toBeTruthy();
+    expect(
+      within(row).getByText(ETranslations.perp_liquidation_distance__title),
+    ).toBeTruthy();
+    expect(within(row).getByText('21.91%')).toBeTruthy();
+    fireEvent.click(row);
+    expect(pageDialog.show).not.toHaveBeenCalled();
+    expect(row.closest('button')).toBeNull();
+    positions = [
+      { ...item, position: { ...item.position, liquidationPx: null } },
+    ];
+    view.rerender(<PerpSimpleMarket />);
+    expect(view.getByText('N/A')).toBeTruthy();
+    expect(within(row).getByText('100%')).toBeTruthy();
+    expect(row.closest('button')).toBeNull();
+    positions = [item];
+    view.rerender(<PerpSimpleMarket />);
+    expect(within(row).getByText('21.91%')).toBeTruthy();
+  } finally {
+    positions = [];
+    assetCtx.markPrice = '119';
+  }
+});
 
 it('shows the position in both the card and footer with assets hidden on home', () => {
   const { locale, messages } = appLocale.intl;

@@ -25,6 +25,7 @@ export function SimpleMarketHeader({
   onPress,
   testID,
   priceVisibility,
+  centered,
 }: {
   coin: string;
   title?: string;
@@ -36,13 +37,14 @@ export function SimpleMarketHeader({
   onPress?: () => void;
   testID?: string;
   priceVisibility?: { visible: boolean; reducedMotion: boolean };
+  centered?: boolean;
 }) {
   const { displayName, dexLabel } = parseDexCoin(coin);
   const showPrice = priceVisibility?.visible ?? true;
   let transition: '0ms' | 'quick' | undefined;
   let titleOffset: number | undefined;
   let priceOffset: number | undefined;
-  if (priceVisibility) {
+  if (priceVisibility && !centered) {
     transition = priceVisibility.reducedMotion ? '0ms' : 'quick';
     titleOffset = showPrice ? 0 : 10;
     priceOffset = showPrice ? 0 : 4;
@@ -53,6 +55,7 @@ export function SimpleMarketHeader({
       width={width}
       maxWidth="100%"
       alignItems="center"
+      justifyContent={centered ? 'center' : undefined}
       gap="$2"
       onPress={onPress}
     >
@@ -93,6 +96,8 @@ export function SimpleMarketHeader({
         <XStack
           gap="$1"
           alignItems="center"
+          // A transparent quote would still push the centered token off axis.
+          display={centered && !showPrice ? 'none' : undefined}
           opacity={showPrice ? 1 : 0}
           y={priceOffset}
           transition={transition}
