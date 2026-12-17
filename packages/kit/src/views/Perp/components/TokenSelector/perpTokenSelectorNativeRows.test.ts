@@ -69,6 +69,29 @@ describe('buildPerpTokenSelectorNativeRow', () => {
     );
   });
 
+  it.each(['W'.repeat(60), '以太坊'.repeat(20)])(
+    'bounds the alias independently of changing volume for %s',
+    (subtitle) => {
+      const getRow = createPerpTokenSelectorRowCache(presentation);
+      const input = { ...perpInput, subtitle };
+      const before = getRow(
+        input,
+        { markPx: '100', dayNtlVlm: '10000' },
+        false,
+      );
+      const after = getRow(input, { markPx: '101', dayNtlVlm: '20000' }, false);
+      expect(before.subtitleSegments).toHaveLength(2);
+      const alias = before.subtitleSegments?.[0].text;
+      expect(alias).toMatch(/…$/);
+      expect(alias?.length).toBeLessThanOrEqual(10);
+      expect(after.subtitleSegments?.[0].text).toBe(alias);
+      expect(after.subtitleSegments?.[1].text).toContain('$');
+      expect(after.subtitleSegments?.[1].text).not.toBe(
+        before.subtitleSegments?.[1].text,
+      );
+    },
+  );
+
   it('marks a builder-dex perp and a favorite', () => {
     const row = buildPerpTokenSelectorNativeRow({
       input: { ...perpInput, key: 'k', coin: 'xyz:TSLA', maxLeverage: 0 },

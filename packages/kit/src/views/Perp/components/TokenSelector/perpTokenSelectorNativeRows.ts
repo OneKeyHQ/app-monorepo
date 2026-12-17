@@ -33,6 +33,7 @@ export const PERP_TOKEN_SELECTOR_FAVORITE_ACTION = 'favorite';
 
 const TOKEN_IMAGE_SIZE = s(40);
 const FALLBACK_ICON_SIZE = s(28);
+const ALIAS_WIDTH_EM = s(120) / fs(12);
 const PRICE_FORMAT: INumberFormatProps = { formatter: 'price' };
 const CHANGE_FORMAT: INumberFormatProps = {
   formatter: 'priceChange',
@@ -215,6 +216,20 @@ export function getSpotTokenSelectorNativeQuote(
   };
 }
 
+// Identity subtitle segments have independent native labels but no maxWidth.
+// Approximate the React alias's 120dp cap in ems, reserving a final ellipsis
+// for long names. Count wide glyphs as a full em and never split a surrogate.
+function boundTokenAlias(alias: string) {
+  let width = 0;
+  let end = 0;
+  for (const char of alias) {
+    width += /^[a-zA-Z0-9 .-]$/.test(char) && !/[MWmw]/.test(char) ? 0.65 : 1;
+    if (width > ALIAS_WIDTH_EM) return `${alias.slice(0, end)}…`;
+    if (width <= ALIAS_WIDTH_EM - 1) end += char.length;
+  }
+  return alias;
+}
+
 export function buildPerpTokenSelectorNativeRow({
   input,
   quote,
@@ -318,6 +333,9 @@ export function buildPerpTokenSelectorNativeRow({
     title,
     badges,
     subtitle: subtitlePrefix ? `${subtitlePrefix} ${volume}` : volume,
+    subtitleSegments: subtitlePrefix
+      ? [{ text: boundTokenAlias(subtitlePrefix) }, { text: ` ${volume}` }]
+      : undefined,
     trailing: [
       {
         kind: 'valuePair',

@@ -10,7 +10,7 @@ import {
 } from 'react';
 
 import { useIntl } from 'react-intl';
-import { View, type ViewInstance } from 'react-native';
+import { type LayoutChangeEvent, View, type ViewInstance } from 'react-native';
 import {
   NativeScroller,
   type NativeScrollerProps,
@@ -121,12 +121,21 @@ PerpMobilePagerHeader.displayName = 'PerpMobilePagerHeader';
 function createPageScroller() {
   const ref = createRef<NativeScrollerRef>();
   let offsetY = 0;
+  let ordersHeight = 0;
   const onScroll: NativeScrollerProps['onScroll'] = (event) => {
     offsetY = event.nativeEvent.contentOffset.y;
   };
   return {
     ref,
     onScroll,
+    // The inactive Orders page drops its rows. Reserve their last height
+    // so the native scroller does not clamp its offset to the short preview.
+    onOrdersLayout: (event: LayoutChangeEvent) => {
+      ordersHeight = event.nativeEvent.layout.height;
+    },
+    get ordersPreviewStyle() {
+      return { minHeight: ordersHeight };
+    },
     scrollBy(dy: number) {
       ref.current?.scrollTo({ y: offsetY + dy, animated: true });
     },
@@ -176,6 +185,16 @@ const PerpMobilePagerPage = memo(
       }
     >
       <View
+        onLayout={
+          isActive && tab === ETabName.OpenOrders
+            ? scroller.onOrdersLayout
+            : undefined
+        }
+        style={
+          !isActive && tab === ETabName.OpenOrders
+            ? scroller.ordersPreviewStyle
+            : undefined
+        }
         collapsable={platformEnv.isNativeAndroid ? false : undefined}
         pointerEvents={isActive ? 'auto' : 'none'}
         accessibilityElementsHidden={!isActive}

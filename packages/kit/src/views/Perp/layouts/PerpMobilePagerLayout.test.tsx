@@ -15,6 +15,7 @@ import type { ITradingKeypad } from '../components/TradingPanel/inputs/tradingKe
 
 let mockPager: IAppPagerProps;
 let mockKeypad: ITradingKeypad;
+let mockOrdersLayout: ((height: number) => void) | undefined;
 let mockSetChartOverlayOpen: (open: boolean) => void;
 const mockScroll = jest.fn();
 const mockOffsets = new Map<string, (y: number) => void>();
@@ -29,7 +30,20 @@ jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
 jest.mock('react-native', () => ({
-  View: ({ children }: PropsWithChildren) => <div>{children}</div>,
+  View: ({
+    children,
+    onLayout,
+    style,
+  }: PropsWithChildren<{
+    onLayout?: (event: { nativeEvent: { layout: { height: number } } }) => void;
+    style?: { minHeight?: number };
+  }>) => {
+    if (onLayout) {
+      mockOrdersLayout = (height) =>
+        onLayout({ nativeEvent: { layout: { height } } });
+    }
+    return <div style={{ minHeight: style?.minHeight }}>{children}</div>;
+  },
   Dimensions: { get: () => ({ width: 400, height: 800 }) },
   useWindowDimensions: () => ({ width: 400, height: 800 }),
 }));
@@ -280,11 +294,19 @@ it('previews first visits and hidden orders without mounting or activating the d
   selectTab(ETabName.OpenOrders, 1);
   expect(orders.getByRole('button')).toBeTruthy();
   expect(orders.queryByTestId('preview')).toBeNull();
+  act(() => mockOrdersLayout?.(1240));
   selectTab(ETabName.Balances, 2);
-  expect(orders.getByTestId('preview')).toBeTruthy();
+  expect(orders.getByTestId('preview').parentElement?.style.minHeight).toBe(
+    '1240px',
+  );
   expect(orders.queryByRole('button')).toBeNull();
   selectTab(ETabName.OpenOrders, 1);
-  expect(orders.getByRole('button')).toBeTruthy();
+  expect(orders.getByRole('button').parentElement?.style.minHeight).toBe('');
+  act(() => mockOrdersLayout?.(280));
+  selectTab(ETabName.Balances, 2);
+  expect(orders.getByTestId('preview').parentElement?.style.minHeight).toBe(
+    '280px',
+  );
 });
 
 it('reveals the shared order field in only the focused scroller and dismisses on tab change', () => {
