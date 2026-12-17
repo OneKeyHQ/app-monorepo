@@ -7,6 +7,7 @@ import {
   MAX_DISPLAYED_TRANSFERS,
   formatIndexedHistoryTitle,
   formatTransferOverflowLabel,
+  getHistoryApprovalDisplay,
 } from '@onekeyhq/kit/src/components/TxAction/consts';
 import { getTxActionTokenApproveInfo } from '@onekeyhq/kit/src/components/TxAction/TxActionTokenApprove';
 import {
@@ -44,7 +45,6 @@ import { EOnChainHistoryTxType } from '@onekeyhq/shared/types/history';
 import type { IAccountHistoryTx } from '@onekeyhq/shared/types/history';
 import { EKytRiskLevel } from '@onekeyhq/shared/types/kyt';
 import {
-  EApproveType,
   EDecodedTxActionType,
   EDecodedTxStatus,
   EReplaceTxType,
@@ -497,31 +497,21 @@ function buildHistoryActivityRowUnchecked({
       title = decodedTx.actions[0].assetTransfer.internalStakingLabel ?? '';
   } else if (action.type === EDecodedTxActionType.TOKEN_APPROVE) {
     const info = getTxActionTokenApproveInfo(common);
-    const increase =
-      info.approveType === EApproveType.IncreaseAllowance ||
-      info.approveType === EApproveType.IncreaseApproval;
+    const {
+      increase,
+      revoke,
+      title: approvalTitle,
+    } = getHistoryApprovalDisplay(action.tokenApprove, intl);
     const unlimited =
       info.approveIsMax ||
       (increase && !new BigNumber(info.approveAmount).isFinite());
-    const revoke = !increase && new BigNumber(info.approveAmount).eq(0);
-    let approvalTitleKey = ETranslations.global_approve;
-    if (revoke) approvalTitleKey = ETranslations.global_revoke_approve;
-    else if (increase)
-      approvalTitleKey = ETranslations.approve_edit_increase_allowance;
     const approvalLabel =
       history.isLocalCreated === false &&
       decodedTx.payload?.type === EOnChainHistoryTxType.Approve &&
       decodedTx.payload.label === info.approveLabel
         ? undefined
         : info.approveLabel;
-    title =
-      approvalLabel ||
-      intl.formatMessage(
-        {
-          id: approvalTitleKey,
-        },
-        { symbol: info.approveSymbol },
-      );
+    title = approvalLabel || approvalTitle;
     address = info.approveSpender;
     // Table rows draw the approval token as a 20px amount icon.
     leading = tokenVisual(info.approveIcon, false, {

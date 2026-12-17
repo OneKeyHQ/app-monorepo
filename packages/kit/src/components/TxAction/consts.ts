@@ -1,9 +1,30 @@
+import BigNumber from 'bignumber.js';
+
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EOnChainHistoryTxType } from '@onekeyhq/shared/types/history';
 import type { IAccountHistoryTx } from '@onekeyhq/shared/types/history';
 import type { IDecodedTxAction } from '@onekeyhq/shared/types/tx';
+import { EApproveType } from '@onekeyhq/shared/types/tx';
 
 import type { IntlShape } from 'react-intl';
+
+export function getHistoryApprovalDisplay(
+  approval: IDecodedTxAction['tokenApprove'],
+  intl: IntlShape,
+) {
+  const increase =
+    approval?.approveType === EApproveType.IncreaseAllowance ||
+    approval?.approveType === EApproveType.IncreaseApproval;
+  const revoke = !increase && new BigNumber(approval?.amount ?? '').eq(0);
+  let id = ETranslations.global_approve;
+  if (revoke) id = ETranslations.global_revoke_approve;
+  else if (increase) id = ETranslations.approve_edit_increase_allowance;
+  return {
+    increase,
+    revoke,
+    title: intl.formatMessage({ id }, { symbol: approval?.symbol ?? '' }),
+  };
+}
 
 // The indexer copies its localized label into the action. Only replace that
 // copy, never a more specific name supplied by the decoder.
@@ -21,6 +42,12 @@ export function formatIndexedHistoryTitle({
   const payload = history.decodedTx.payload;
   if (history.isLocalCreated !== false || !payload?.label || !action) return;
   const { type, label } = payload;
+  if (
+    type === EOnChainHistoryTxType.Approve &&
+    action.tokenApprove?.label === label
+  ) {
+    return getHistoryApprovalDisplay(action.tokenApprove, intl).title;
+  }
   const actionLabel =
     action.assetTransfer?.label ??
     action.functionCall?.functionName ??

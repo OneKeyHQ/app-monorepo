@@ -20,6 +20,7 @@ import {
   type IOnChainHistoryTxTransfer,
 } from '@onekeyhq/shared/types/history';
 import {
+  EApproveType,
   EDecodedTxActionType,
   EDecodedTxStatus,
 } from '@onekeyhq/shared/types/tx';
@@ -378,6 +379,45 @@ it.each([
             type: EDecodedTxActionType.UNKNOWN,
             unknownAction: { from: 'a', to: 'b', label },
           },
+    ];
+    const result = render(<HistoryDetails />);
+    expect(result.getByRole('heading').textContent).toBe(expected);
+  },
+);
+
+it.each([
+  ['1', EApproveType.Approve, 'Approve'],
+  ['0', EApproveType.Approve, 'Revoke ABC allowance'],
+  ['0', EApproveType.IncreaseAllowance, 'Increase ABC allowance'],
+] as const)(
+  'localizes the cached approval header for %s (%s)',
+  (amount, approveType, expected) => {
+    mockHistory = history('evm--1', '0');
+    mockHistory.isLocalCreated = false;
+    const { decodedTx } = mockHistory;
+    const label = '授权';
+    decodedTx.payload = {
+      type: EOnChainHistoryTxType.Approve,
+      label,
+      value: '0',
+    };
+    decodedTx.actions = [
+      {
+        type: EDecodedTxActionType.TOKEN_APPROVE,
+        tokenApprove: {
+          label,
+          amount,
+          approveType,
+          from: 'a',
+          to: 'b',
+          spender: 'b',
+          symbol: 'ABC',
+          name: 'ABC',
+          decimals: 18,
+          tokenIdOnNetwork: 'abc',
+          isInfiniteAmount: false,
+        },
+      },
     ];
     const result = render(<HistoryDetails />);
     expect(result.getByRole('heading').textContent).toBe(expected);
