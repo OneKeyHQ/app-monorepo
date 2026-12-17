@@ -526,6 +526,8 @@ function PerpSimpleLayoutContent() {
   const positionCount =
     accountScopedAddress && !hasPositionSnapshot ? undefined : positions.length;
   const orderCount = openOrders.length + activeTwapOrders.length;
+  // All active TWAPs share one entry row.
+  const orderRowCount = openOrders.length + (activeTwapOrders.length ? 1 : 0);
   // Without known positions, SimplePortfolioTabs shows only orders.
   // A saved balance alone doesn't imply any open positions.
   let previewRowCount = 0;
@@ -534,7 +536,7 @@ function PerpSimpleLayoutContent() {
     (isAccountSelectionPending && savedAccountValue !== undefined)
   ) {
     previewRowCount = Math.min(
-      positionCount || (isEmptyAccount ? 0 : orderCount),
+      positionCount || (isEmptyAccount ? 0 : orderRowCount),
       6,
     );
   }

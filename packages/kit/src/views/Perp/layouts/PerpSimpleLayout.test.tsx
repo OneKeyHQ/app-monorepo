@@ -634,6 +634,11 @@ it('sizes the native preview from owned positions or visible orders while positi
     ordinaryOrders = [order];
     view.rerender(<PerpSimpleLayout />);
     expect(rows()).toHaveLength(1);
+    // Active TWAPs share one entry row.
+    activeTwapOrders = [twap, twap, twap];
+    view.rerender(<PerpSimpleLayout />);
+    expect(rows()).toHaveLength(2);
+    activeTwapOrders = [];
     positionOwner = 'account-a';
     activePositions = Array.from({ length: 7 }, () => position);
     view.rerender(<PerpSimpleLayout />);
@@ -655,6 +660,7 @@ it('sizes the native preview from owned positions or visible orders while positi
   } finally {
     activeAccount = accountA;
     activePositions = [position];
+    activeTwapOrders = [];
     ordinaryOrders = [order];
     positionOwner = 'account-a';
     native.restore();
