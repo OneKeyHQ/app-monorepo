@@ -158,9 +158,10 @@ function TwapOrderDetailContent({
   const [settings] = useSettingsPersistAtom();
   const [revoking, setRevoking] = useState(false);
   const [approvingNextPart, setApprovingNextPart] = useState(false);
-  const [estimatedCancelFeeText, setEstimatedCancelFeeText] = useState<
-    string | undefined
-  >(undefined);
+  const [cancelFee, setCancelFee] = useState<{
+    scope: string;
+    text: string;
+  }>();
   const [loadPhase, setLoadPhase] = useState<'loading' | 'ready' | 'failed'>(
     initialOrder ? 'ready' : 'loading',
   );
@@ -317,9 +318,20 @@ function TwapOrderDetailContent({
     hasCancelEvidence(order),
   );
 
+  // The order ID includes the network, owner address and order hash. A new
+  // snapshot from the same poll scope can refresh the fee without hiding it.
+  const { id: currencyId, symbol: currencySymbol } = settings.currencyInfo;
+  const cancelFeeScope = canCancel
+    ? `${orderId}:${resolvedAccountId}:${currencyId}:${currencySymbol}`
+    : undefined;
+  const estimatedCancelFeeText =
+    cancelFee?.scope === cancelFeeScope ? cancelFee?.text : undefined;
+
   useEffect(() => {
-    setEstimatedCancelFeeText(undefined);
-    if (!canCancel || !order) return;
+    if (!cancelFeeScope || !order) {
+      setCancelFee(undefined);
+      return;
+    }
     const { networkId: orderNetworkId, userAddress: orderUserAddress } = order;
     let cancelled = false;
     void (async () => {
@@ -369,18 +381,19 @@ function TwapOrderDetailContent({
             fiatBN.gte(1) && fiatBN.decimalPlaces() !== undefined
               ? fiatBN.toFixed(0)
               : fiatBN.toFixed(2);
-          setEstimatedCancelFeeText(
-            `${settings.currencyInfo.symbol}${rounded}`,
-          );
+          setCancelFee({
+            scope: cancelFeeScope,
+            text: `${currencySymbol}${rounded}`,
+          });
         }
       } catch {
-        // Leave fee sub-caption hidden if fee estimation is unavailable.
+        // A failed refresh leaves the last estimate for this order visible.
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [canCancel, order, resolvedAccountId, settings.currencyInfo.symbol]);
+  }, [cancelFeeScope, currencySymbol, order, resolvedAccountId]);
 
   const handleDepositPress = useSwapDepositEntryPress({
     token: order?.fromToken,
