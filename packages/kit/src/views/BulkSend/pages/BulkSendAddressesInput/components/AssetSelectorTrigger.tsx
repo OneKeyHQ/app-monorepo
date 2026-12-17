@@ -28,6 +28,7 @@ import type { IToken } from '@onekeyhq/shared/types/token';
 
 import { parseBulkSendAddressLine } from '../addressLineUtils';
 
+import { prioritizeBulkSendWalletAccountItems } from './AddressesInput/senderSelectorAccountUtils';
 import { useBulkSendAddressesInputContext } from './Context';
 
 type IResolvedSelectorAccount = {
@@ -47,6 +48,7 @@ function AssetSelectorTrigger({
   const intl = useIntl();
   const media = useMedia();
   const {
+    currentWalletId,
     selectedAccountId,
     selectedNetworkId,
     selectedToken,
@@ -201,10 +203,12 @@ function AssetSelectorTrigger({
       address,
       networkId,
       skipValidation = false,
+      preferredWalletId,
     }: {
       address: string;
       networkId: string;
       skipValidation?: boolean;
+      preferredWalletId?: string;
     }): Promise<IResolvedSelectorAccount | undefined> => {
       const trimmedAddress = address.trim();
       if (!trimmedAddress) {
@@ -223,11 +227,13 @@ function AssetSelectorTrigger({
       }
 
       try {
-        const walletAccountItems =
+        const walletAccountItems = prioritizeBulkSendWalletAccountItems(
           await backgroundApiProxy.serviceAccount.getAccountNameFromAddress({
             networkId,
             address: trimmedAddress,
-          });
+          }),
+          preferredWalletId,
+        );
 
         for (const item of walletAccountItems) {
           if (!accountUtils.isWatchingAccount({ accountId: item.accountId })) {
@@ -287,6 +293,11 @@ function AssetSelectorTrigger({
             address,
             networkId,
             skipValidation: Boolean(resolvedEntry),
+            // One-to-many has a single sender picked on this page. When
+            // several wallets own its address, the wallet in use must win
+            // over the address index order, as it does in the sender field
+            // (OK-68603).
+            preferredWalletId: isOneToMany ? currentWalletId : undefined,
           });
 
           if (resolved) {
@@ -303,7 +314,9 @@ function AssetSelectorTrigger({
       return undefined;
     },
     [
+      currentWalletId,
       getSenderAddresses,
+      isOneToMany,
       resolvedSenderAccountIds,
       resolveAccountContextForAddress,
     ],
@@ -345,6 +358,49 @@ function AssetSelectorTrigger({
       };
     },
     [activeAccountId, activeIndexedAccountId],
+  );
+
+  // The account already selected on this page, moved to the picked network.
+  const resolveSelectedAccountContext = useCallback(
+    async (
+      networkId: string,
+    ): Promise<IResolvedSelectorAccount | undefined> => {
+      if (!selectedAccountId) {
+        return undefined;
+      }
+
+      if (
+        accountUtils.isOthersAccount({ accountId: selectedAccountId }) ||
+        networkUtils.isAllNetwork({ networkId: selectedNetworkId })
+      ) {
+        return {
+          accountId: selectedAccountId,
+          indexedAccountId: selectedIndexedAccountId,
+        };
+      }
+
+      if (!selectedIndexedAccountId) {
+        return undefined;
+      }
+
+      const networkAccounts =
+        await backgroundApiProxy.serviceAccount.getNetworkAccountsInSameIndexedAccountId(
+          {
+            networkIds: [networkId],
+            indexedAccountId: selectedIndexedAccountId,
+          },
+        );
+
+      if (!networkAccounts[0]?.account?.id) {
+        return undefined;
+      }
+
+      return {
+        accountId: networkAccounts[0].account.id,
+        indexedAccountId: selectedIndexedAccountId,
+      };
+    },
+    [selectedAccountId, selectedIndexedAccountId, selectedNetworkId],
   );
 
   // Pre-compute whether the selected network supports multiple tokens,
@@ -405,36 +461,21 @@ function AssetSelectorTrigger({
           _network.id,
         );
 
-        if (!resolvedAccountContext) {
-          resolvedAccountContext = await resolveFallbackActiveAccountContext(
-            _network.id,
-          );
-        }
-
-        if (!resolvedAccountContext && selectedAccountId) {
-          if (
-            accountUtils.isOthersAccount({ accountId: selectedAccountId }) ||
-            (networkUtils.isAllNetwork({ networkId: selectedNetworkId }) &&
-              selectedAccountId)
-          ) {
-            resolvedAccountContext = {
-              accountId: selectedAccountId,
-              indexedAccountId: selectedIndexedAccountId,
-            };
-          } else if (selectedIndexedAccountId) {
-            const networkAccounts =
-              await backgroundApiProxy.serviceAccount.getNetworkAccountsInSameIndexedAccountId(
-                {
-                  networkIds: [_network.id],
-                  indexedAccountId: selectedIndexedAccountId,
-                },
-              );
-            if (networkAccounts[0]?.account?.id) {
-              resolvedAccountContext = {
-                accountId: networkAccounts[0].account.id,
-                indexedAccountId: selectedIndexedAccountId,
-              };
-            }
+        // The sender address may not resolve on the picked network (another
+        // address format, or an account missing from the address index).
+        // One-to-many then keeps the sender chosen on this page and only
+        // falls back to the home account when that sender has no account
+        // there; picking a token must not swap the wallet (OK-68603). The
+        // other modes have no single sender and keep starting from home.
+        const fallbackResolvers = isOneToMany
+          ? [resolveSelectedAccountContext, resolveFallbackActiveAccountContext]
+          : [
+              resolveFallbackActiveAccountContext,
+              resolveSelectedAccountContext,
+            ];
+        for (const resolveFallback of fallbackResolvers) {
+          if (!resolvedAccountContext) {
+            resolvedAccountContext = await resolveFallback(_network.id);
           }
         }
 
@@ -496,6 +537,7 @@ function AssetSelectorTrigger({
     isOneToMany,
     resolveAccountContextFromSenders,
     resolveFallbackActiveAccountContext,
+    resolveSelectedAccountContext,
     selectedNetworkId,
     selectedAccountId,
     selectedIndexedAccountId,
