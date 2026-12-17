@@ -24,7 +24,7 @@ import {
   formatRiskPercent,
   getRiskFactorDisplay,
   isLowShareRiskFactor,
-} from '../utils/addressRiskCheckResultUtils';
+} from './riskCheckResultUtils';
 
 const CATEGORY_GLOSSARY: {
   category: string;
@@ -67,10 +67,17 @@ function GlossaryRow({ title, desc }: { title: string; desc: string }) {
   );
 }
 
+type IRiskExposureGlossaryOverrides = {
+  directDesc?: string;
+  shareDesc?: string;
+};
+
 function ExposureGlossaryContent({
   categories,
+  overrides,
 }: {
   categories: typeof CATEGORY_GLOSSARY;
+  overrides?: IRiskExposureGlossaryOverrides;
 }) {
   const intl = useIntl();
   return (
@@ -79,9 +86,12 @@ function ExposureGlossaryContent({
         title={intl.formatMessage({
           id: ETranslations.address_risk_check_exposure_direct__msg,
         })}
-        desc={intl.formatMessage({
-          id: ETranslations.address_risk_check_exposure_direct__desc,
-        })}
+        desc={
+          overrides?.directDesc ??
+          intl.formatMessage({
+            id: ETranslations.address_risk_check_exposure_direct__desc,
+          })
+        }
       />
       <GlossaryRow
         title={intl.formatMessage({
@@ -95,9 +105,12 @@ function ExposureGlossaryContent({
         title={intl.formatMessage({
           id: ETranslations.kyt_risk_factor_share__title,
         })}
-        desc={intl.formatMessage({
-          id: ETranslations.address_risk_check_exposure_share__desc,
-        })}
+        desc={
+          overrides?.shareDesc ??
+          intl.formatMessage({
+            id: ETranslations.address_risk_check_exposure_share__desc,
+          })
+        }
       />
       {categories.length ? <Divider /> : null}
       {categories.map((item) => (
@@ -192,7 +205,15 @@ const EXPOSURE_INFO_TRIGGER_PROPS = {
   testID: 'address-risk-check-exposure-info',
 };
 
-export function RiskExposureList({ factors }: { factors: IKytRiskFactor[] }) {
+export function RiskExposureList({
+  factors,
+  glossaryOverrides,
+}: {
+  factors: IKytRiskFactor[];
+  // The glossary defaults describe an address; other screens (incoming
+  // transfer screening) describe what direct and share mean for them.
+  glossaryOverrides?: IRiskExposureGlossaryOverrides;
+}) {
   const intl = useIntl();
   const [expanded, setExpanded] = useState(false);
   const display = useMemo(() => getRiskFactorDisplay(factors), [factors]);
@@ -205,9 +226,10 @@ export function RiskExposureList({ factors }: { factors: IKytRiskFactor[] }) {
         categories={CATEGORY_GLOSSARY.filter((item) =>
           present.has(item.category),
         )}
+        overrides={glossaryOverrides}
       />
     );
-  }, [factors]);
+  }, [factors, glossaryOverrides]);
   const visibleFactors = expanded
     ? display.sorted
     : display.sorted.slice(0, display.visibleCount);

@@ -5,13 +5,13 @@ import type { IKytRiskFactor } from '@onekeyhq/shared/types/kyt';
 import {
   formatRiskPercent,
   getAddressRiskCheckPendingMessageIds,
-  getAddressRiskSummaryVariant,
   getRiskExposureStats,
   getRiskFactorDisplay,
   getRiskScoreMeterPosition,
+  getRiskSummaryVariant,
   isLowShareRiskFactor,
   isRiskTaggedAddress,
-} from './addressRiskCheckResultUtils';
+} from './riskCheckResultUtils';
 
 describe('getAddressRiskCheckPendingMessageIds', () => {
   it.each([
@@ -52,7 +52,7 @@ describe('getAddressRiskCheckPendingMessageIds', () => {
   });
 });
 
-describe('getAddressRiskSummaryVariant', () => {
+describe('getRiskSummaryVariant', () => {
   it.each([
     [EKytRiskLevel.None, 0, 'clean'],
     [EKytRiskLevel.Low, 0, 'clean'],
@@ -62,7 +62,7 @@ describe('getAddressRiskSummaryVariant', () => {
     [EKytRiskLevel.Severe, 1, 'severe'],
     [EKytRiskLevel.Failed, 0, 'unknown'],
   ] as const)('%s with %d factors -> %s', (level, factorCount, expected) => {
-    expect(getAddressRiskSummaryVariant({ level, factorCount })).toBe(expected);
+    expect(getRiskSummaryVariant({ level, factorCount })).toBe(expected);
   });
 });
 

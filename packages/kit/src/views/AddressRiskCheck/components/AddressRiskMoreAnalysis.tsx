@@ -16,12 +16,11 @@ import {
 } from '@onekeyhq/components';
 import type { IKeyOfIcons } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { formatRiskCheckDate } from '@onekeyhq/kit/src/components/RiskCheck/RiskCheckShared';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IAddressRiskCheckDetails } from '@onekeyhq/shared/types/addressRiskCheck';
 
 import { usePrimeFeatureAccess } from '../../Prime/hooks/usePrimeFeatureAccess';
-
-import { formatRiskCheckDate } from './RiskCheckShared';
 
 function SectionHeader({ title, extra }: { title: string; extra?: string }) {
   return (

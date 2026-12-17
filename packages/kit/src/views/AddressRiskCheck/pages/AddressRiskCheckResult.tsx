@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback } from 'react';
 import type { ReactNode } from 'react';
 
 import { useRoute } from '@react-navigation/core';
@@ -8,10 +8,7 @@ import { StyleSheet } from 'react-native';
 import {
   Dialog,
   Divider,
-  Icon,
   IconButton,
-  Illustration,
-  LottieView,
   Page,
   ScrollView,
   SizableText,
@@ -24,6 +21,18 @@ import { useClipboard } from '@onekeyhq/components/src/hooks/useClipboard';
 import type { IFooterActionsProps } from '@onekeyhq/components/src/layouts/Page/PageFooterActions';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { NetworkAvatar } from '@onekeyhq/kit/src/components/NetworkAvatar';
+import { RiskCheckReportRow } from '@onekeyhq/kit/src/components/RiskCheck/RiskCheckReportRow';
+import {
+  formatRiskPercent,
+  getAddressRiskCheckPendingMessageIds,
+  getRiskExposureStats,
+  getRiskSummaryVariant,
+  isRiskTaggedAddress,
+} from '@onekeyhq/kit/src/components/RiskCheck/riskCheckResultUtils';
+import type { IRiskSummaryVariant } from '@onekeyhq/kit/src/components/RiskCheck/riskCheckResultUtils';
+import { CardRow } from '@onekeyhq/kit/src/components/RiskCheck/RiskCheckShared';
+import { RiskCheckStatusView } from '@onekeyhq/kit/src/components/RiskCheck/RiskCheckStatusView';
+import { RiskExposureList } from '@onekeyhq/kit/src/components/RiskCheck/RiskExposureList';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { formatKytRiskFactorName } from '@onekeyhq/kit/src/utils/kytRiskFactorUtils';
 import { KYT_LEVEL_TEXT_COLOR } from '@onekeyhq/kit/src/utils/kytRiskLevelColorUtils';
@@ -34,28 +43,16 @@ import type {
   IModalAddressRiskCheckParamList,
 } from '@onekeyhq/shared/src/routes/addressRiskCheck';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
-import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
-import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
 import type { IAddressRiskCheckResult } from '@onekeyhq/shared/types/addressRiskCheck';
 
 import { AddressRiskMoreAnalysis } from '../components/AddressRiskMoreAnalysis';
-import { CardRow } from '../components/RiskCheckShared';
-import { RiskExposureList } from '../components/RiskExposureList';
 import { RiskScoreMeter } from '../components/RiskScoreMeter';
 import { useAddressRiskCheckRequest } from '../hooks/useCheckAddressRisk';
-import {
-  formatRiskPercent,
-  getAddressRiskCheckPendingMessageIds,
-  getAddressRiskSummaryVariant,
-  getRiskExposureStats,
-  isRiskTaggedAddress,
-} from '../utils/addressRiskCheckResultUtils';
 
-import type { IAddressRiskSummaryVariant } from '../utils/addressRiskCheckResultUtils';
 import type { RouteProp } from '@react-navigation/core';
 
 const SUMMARY_CONTENT: Record<
-  IAddressRiskSummaryVariant,
+  IRiskSummaryVariant,
   // High and Severe show the exchange warning in place of a description.
   { title: ETranslations; description?: ETranslations }
 > = {
@@ -201,7 +198,7 @@ function AddressRiskCheckResultContent({
   );
 
   const checkedAtText = formatDate(new Date(result.checkedAt * 1000));
-  const variant = getAddressRiskSummaryVariant({
+  const variant = getRiskSummaryVariant({
     level: result.level,
     factorCount: result.reasons.length,
   });
@@ -263,24 +260,6 @@ function AddressRiskCheckResultContent({
       : undefined;
   const providerName: string | undefined =
     PROVIDER_DISPLAY_NAMES[String(result.provider).toLowerCase()];
-
-  // Only trust HTTPS report links from the backend — defense in depth against a
-  // tampered/compromised response opening a deep link or phishing page.
-  const canViewReport = useMemo(
-    () =>
-      Boolean(result.reportUrl) &&
-      uriUtils.parseUrl(result.reportUrl ?? '')?.urlSchema === 'https',
-    [result.reportUrl],
-  );
-
-  const handleViewReport = useCallback(() => {
-    if (!canViewReport || !result.reportUrl) {
-      return;
-    }
-    // The report page is unstable in the in-app WebView, so it opens in the
-    // system browser.
-    openUrlExternal(result.reportUrl, { useSystemBrowser: true });
-  }, [canViewReport, result.reportUrl]);
 
   const handleCopyAddress = useCallback(() => {
     copyText(result.address);
@@ -530,35 +509,10 @@ function AddressRiskCheckResultContent({
                   {checkedAtText}
                 </SizableText>
               </CardRow>
-              {canViewReport ? (
-                <>
-                  <Divider />
-                  <XStack
-                    testID="address-risk-check-view-report"
-                    role="button"
-                    px="$4"
-                    py="$2.5"
-                    ai="center"
-                    jc="space-between"
-                    gap="$2"
-                    userSelect="none"
-                    hoverStyle={{ bg: '$bgHover' }}
-                    pressStyle={{ bg: '$bgActive' }}
-                    onPress={handleViewReport}
-                  >
-                    <SizableText size="$bodyMd">
-                      {intl.formatMessage({
-                        id: ETranslations.kyt_view_report__action,
-                      })}
-                    </SizableText>
-                    <Icon
-                      name="ArrowTopRightOutline"
-                      size="$4"
-                      color="$iconSubdued"
-                    />
-                  </XStack>
-                </>
-              ) : null}
+              <RiskCheckReportRow
+                reportUrl={result.reportUrl}
+                testID="address-risk-check-view-report"
+              />
             </YStack>
 
             {showMoreAnalysis ? (
@@ -604,39 +558,11 @@ function AddressRiskCheckPending({ isFailed }: { isFailed: boolean }) {
         })}
       />
       <Page.Body>
-        <YStack
-          minHeight={320}
-          flex={1}
-          alignItems="center"
-          justifyContent="center"
-          gap="$5"
-          px="$5"
-          py="$8"
-        >
-          {isFailed ? (
-            <Illustration size={110} name="XMark" />
-          ) : (
-            <LottieView
-              source={require('@onekeyhq/kit/assets/animations/swap_order_pending.json')}
-              width={110}
-              height={110}
-              autoPlay
-              loop
-            />
-          )}
-          <YStack gap="$2" alignItems="center" maxWidth={360}>
-            <SizableText size="$headingLg" textAlign="center">
-              {intl.formatMessage({
-                id: messageIds.title,
-              })}
-            </SizableText>
-            <SizableText size="$bodyLg" textAlign="center" color="$textSubdued">
-              {intl.formatMessage({
-                id: messageIds.description,
-              })}
-            </SizableText>
-          </YStack>
-        </YStack>
+        <RiskCheckStatusView
+          isFailed={isFailed}
+          title={intl.formatMessage({ id: messageIds.title })}
+          description={intl.formatMessage({ id: messageIds.description })}
+        />
       </Page.Body>
     </Page>
   );

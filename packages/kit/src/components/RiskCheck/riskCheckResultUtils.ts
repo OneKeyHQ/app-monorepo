@@ -49,7 +49,7 @@ export const RISK_SCORE_BANDS: {
   { level: EKytRiskLevel.Severe, min: 90, max: 100 },
 ];
 
-export type IAddressRiskSummaryVariant =
+export type IRiskSummaryVariant =
   | 'clean'
   | 'low'
   | 'moderate'
@@ -57,13 +57,13 @@ export type IAddressRiskSummaryVariant =
   | 'severe'
   | 'unknown';
 
-export function getAddressRiskSummaryVariant({
+export function getRiskSummaryVariant({
   level,
   factorCount,
 }: {
   level: EKytRiskLevel;
   factorCount: number;
-}): IAddressRiskSummaryVariant {
+}): IRiskSummaryVariant {
   switch (level) {
     case EKytRiskLevel.None:
       return 'clean';
