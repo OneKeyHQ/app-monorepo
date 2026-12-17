@@ -125,6 +125,7 @@ jest.mock('@onekeyhq/kit/src/components/TradingTabs', () => ({
   ),
 }));
 
+jest.mock('@react-navigation/elements', () => ({ useHeaderHeight: () => 0 }));
 jest.mock('react-intl', () => ({ useIntl: () => mockIntl }));
 jest.mock('@react-navigation/native', () => ({ useIsFocused: () => true }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
@@ -346,6 +347,8 @@ jest.mock('@onekeyhq/components', () => {
     );
   return {
     Page: Object.assign(Primitive, { Header: () => null, Body: Primitive }),
+    useIsOverlayPage: () => true,
+    useScrollContentTabBarOffset: () => 0,
     usePageMounted: (callback: () => void) => mockPageMounted(callback),
     NumberSizeableText: Primitive,
     useSafeAreaInsets: () => ({ bottom: 0 }),

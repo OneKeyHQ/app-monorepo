@@ -162,6 +162,7 @@ function MarketHomeTabBar({
       <MarketMobileTabs
         height={44}
         tabNames={tabBarProps.tabNames}
+        indexDecimal={tabBarProps.indexDecimal}
         selectedTab={currentFocusedTabName}
         onTabPress={tabBarProps.onTabPress}
         testIDPrefix="market-tab"

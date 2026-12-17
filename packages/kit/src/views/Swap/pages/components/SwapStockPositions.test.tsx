@@ -20,6 +20,7 @@ import type { WebCollapsiblePagerViewProps } from 'react-native-pager-view';
 const mockPager = {
   swipe: jest.fn<void, [number]>(),
   start: jest.fn<void, []>(),
+  idle: jest.fn<void, []>(),
 };
 let mockFocused = true;
 let mockStockId = 'AAPL';
@@ -94,6 +95,11 @@ jest.mock('react-native-pager-view', () => {
       mockPager.start.mockImplementation(() =>
         onPageScrollStateChanged?.({
           nativeEvent: { pageScrollState: 'dragging' },
+        } as Parameters<NonNullable<typeof onPageScrollStateChanged>>[0]),
+      );
+      mockPager.idle.mockImplementation(() =>
+        onPageScrollStateChanged?.({
+          nativeEvent: { pageScrollState: 'idle' },
         } as Parameters<NonNullable<typeof onPageScrollStateChanged>>[0]),
       );
       return React.Children.map(children, (child, i) => (
@@ -401,6 +407,16 @@ it('switches mobile Stocks between positions and order history without duplicati
   expect(screen.queryByText('Stock orders')).toBeNull();
 });
 
+it('shows the neighboring page during a drag and clears it on cancellation', () => {
+  renderMobilePositions(mockTokens);
+  act(() => mockPager.start());
+  expect(screen.getByText('Recent orders')).toBeTruthy();
+  expect(screen.getByText('Stock orders')).toBeTruthy();
+  act(() => mockPager.idle());
+  expect(screen.queryByText('Stock orders')).toBeNull();
+  expect(screen.getByText('Recent orders')).toBeTruthy();
+});
+
 it('keeps the selected Stocks tab and the list in sync when swiping in both directions', () => {
   renderMobilePositions(mockTokens);
   const tabs = screen.getByRole('tablist');
@@ -498,11 +514,15 @@ it('restores each list depth without scrolling the form to the top', () => {
     () => ({ top: 600 - host.scrollTop, height: 1400 }) as DOMRect,
   );
   act(() => mockPager.swipe(1));
+  expect(host.scrollTop).toBe(600);
   host.scrollTop = 680;
   act(() => mockPager.swipe(0));
   expect(host.scrollTop).toBe(800);
   act(() => mockPager.swipe(1));
   expect(host.scrollTop).toBe(680);
+  host.scrollTop = 0;
+  act(() => mockPager.swipe(0));
+  expect(host.scrollTop).toBe(0);
 });
 
 it('toggles the current stock filter from the mobile checkbox label', () => {

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
@@ -12,11 +12,13 @@ import {
   useMedia,
 } from '@onekeyhq/components';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
+import { useSwapLimitOrdersCancelingAtom } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import {
   useInAppNotificationAtom,
   useSwapLimitOrdersLoadingAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import type {
@@ -56,9 +58,7 @@ const LimitOrderList = ({
 }: ILimitOrderListProps) => {
   const { gtMd } = useMedia();
   const intl = useIntl();
-  const [cancelLoading, setCancelLoading] = useState<Record<string, boolean>>(
-    {},
-  );
+  const [cancelLoading, setCancelLoading] = useSwapLimitOrdersCancelingAtom();
   const { cancelLimitOrder } = useSwapBuildTx();
   const [{ swapLimitOrders, swapLimitOrdersAccountIdKey }] =
     useInAppNotificationAtom();
@@ -83,7 +83,7 @@ const LimitOrderList = ({
         }));
       }
     },
-    [cancelLimitOrder],
+    [cancelLimitOrder, setCancelLoading],
   );
   const onCancel = useCallback(
     async (item: IFetchLimitOrderRes) => {
@@ -213,6 +213,7 @@ const LimitOrderList = ({
   return (
     <SectionList
       flex={1}
+      nestedScrollEnabled={platformEnv.isNativeAndroid}
       borderRadius="$3"
       estimatedItemSize="$20"
       sections={sectionData}

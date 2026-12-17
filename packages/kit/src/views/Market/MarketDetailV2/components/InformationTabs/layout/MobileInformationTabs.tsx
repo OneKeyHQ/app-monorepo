@@ -69,6 +69,7 @@ function MobileInformationTabsHeader({
   holdersTabName,
   detailKind,
   tabNames,
+  indexDecimal,
   focusedTab,
   onTabPress,
 }: IAppPagerTabBarProps & {
@@ -99,6 +100,7 @@ function MobileInformationTabsHeader({
       <MarketMobileTabs
         height={MARKET_DETAIL_TAB_BAR_HEIGHT}
         tabNames={tabNames}
+        indexDecimal={indexDecimal}
         selectedTab={focusedName}
         testIDPrefix="market-detail-information-tab"
         getLabel={(name) => (name === holdersTabName ? holdersTabLabel : name)}

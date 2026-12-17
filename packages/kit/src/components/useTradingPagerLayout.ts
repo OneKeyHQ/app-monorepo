@@ -49,8 +49,8 @@ export function useTradingPagerLayout(
     const top = host?.scrollTop ?? 0;
     measure();
     const saved = depths.current.get(activeTab);
-    if (host && saved !== undefined && (depth > 0 || saved > 0)) {
-      host.scrollTop = top - depth + saved;
+    if (host && depth >= 0) {
+      host.scrollTop = top - depth + (saved ?? 0);
     }
     if (typeof ResizeObserver === 'undefined') return undefined;
     const observer = new ResizeObserver(measure);

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useIntl } from 'react-intl';
 
 import type { IYStackProps } from '@onekeyhq/components';
-import { Button, XStack, YStack } from '@onekeyhq/components';
+import { Button, XStack, YStack, isNativeTablet } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { EWatchlistFrom } from '@onekeyhq/shared/src/logger/scopes/dex';
@@ -24,6 +24,8 @@ import { RecommendItem } from './RecommendItem';
 function getTokenKey(token: { chainId: string; contractAddress: string }) {
   return `${token.chainId}:${token.contractAddress}`;
 }
+
+const CONTENT_MAX_WIDTH = { maxWidth: 480 } as const;
 
 function getRecommendTokenIdentitySignature(token: IMarketBasicConfigToken) {
   const item = toRecommendWatchlistItem(token);
@@ -210,7 +212,11 @@ export function MarketRecommendList({
       <YStack
         gap={compact ? '$2' : '$2.5'}
         width="100%"
-        $gtMd={{ maxWidth: 480 }}
+        // A tablet's media queries never reach `$gtMd`, so it needs the width
+        // directly.
+        {...(isNativeTablet()
+          ? CONTENT_MAX_WIDTH
+          : { $gtMd: CONTENT_MAX_WIDTH })}
         $sm={{
           gap: '$2',
         }}

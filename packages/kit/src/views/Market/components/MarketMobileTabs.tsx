@@ -1,5 +1,6 @@
 import { YStack } from '@onekeyhq/components';
 import {
+  type IMobileTradingTabProgress,
   MOBILE_TRADING_TAB_BAR_PROPS,
   MobileTradingTabBar,
   MobileTradingTabBarItem,
@@ -9,6 +10,7 @@ export const MARKET_TAB_INSET = '$5';
 
 export function MarketMobileTabs({
   tabNames,
+  indexDecimal,
   selectedTab,
   onTabPress,
   getLabel,
@@ -17,6 +19,7 @@ export function MarketMobileTabs({
   nativeOverlay = false,
 }: {
   tabNames: string[];
+  indexDecimal?: IMobileTradingTabProgress['indexDecimal'];
   selectedTab: string;
   onTabPress: (name: string) => void;
   getLabel?: (name: string) => string;
@@ -29,6 +32,7 @@ export function MarketMobileTabs({
       {nativeOverlay ? null : (
         <MobileTradingTabBar
           selectedItemId={selectedTab}
+          progress={indexDecimal ? { tabs: tabNames, indexDecimal } : undefined}
           inset={MARKET_TAB_INSET}
         >
           {tabNames.map((name, index) => (

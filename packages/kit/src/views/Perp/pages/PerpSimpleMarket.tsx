@@ -1,6 +1,7 @@
 import {
   memo,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -14,13 +15,14 @@ import { useHeaderHeight } from '@react-navigation/elements';
 import { useIsFocused, useRoute } from '@react-navigation/native';
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
-import { useWindowDimensions } from 'react-native';
 import { useReducedMotion } from 'react-native-reanimated';
 
 import {
   Button,
   Divider,
   Icon,
+  NavBackButton,
+  NavCloseButton,
   Page,
   ScrollView,
   SizableText,
@@ -29,8 +31,11 @@ import {
   YStack,
   useInPageDialog,
   useIsModalPage,
+  useTabSceneWindow,
   useTheme,
 } from '@onekeyhq/components';
+import { useInPageBackHandler } from '@onekeyhq/kit/src/components/InPageTwoColumn/useInPageBackHandler';
+import { useInPageTabBarSpace } from '@onekeyhq/kit/src/components/InPageTwoColumn/useInPageTabBarSpace';
 import { RollingNumberText } from '@onekeyhq/kit/src/components/RollingNumberText';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
@@ -76,6 +81,7 @@ import { useSimpleMarketFocus } from '../hooks/useSimpleMarketFocus';
 import { useTradingPrice } from '../hooks/useTradingPrice';
 import { PerpsAccountSelectorProviderMirror } from '../PerpsAccountSelectorProviderMirror';
 import { PerpsProviderMirror } from '../PerpsProviderMirror';
+import { PerpSimplePairContext } from '../PerpTabLayout/perpTabLayoutState';
 import { getSimpleChartDisplayPerformance } from '../utils/simpleChart';
 import { simplePrice, simpleUsd } from '../utils/simpleDisplay';
 
@@ -296,6 +302,9 @@ const SimpleMarketInfo = memo(function SimpleMarketInfo({
   );
 });
 
+// Keeps the buttons from touching the tab bar that floats under them.
+const TAB_BAR_GAP = 12;
+
 const SimpleMarketFooter = memo(function SimpleMarketFooter({
   coin,
   currentPosition,
@@ -320,6 +329,10 @@ const SimpleMarketFooter = memo(function SimpleMarketFooter({
       positionAccountAddress.toLowerCase()
       ? positionAccountAddress
       : undefined;
+  const isBesideList = useContext(PerpSimplePairContext)?.isBesideList;
+  // The order page hides the tab bar while it slides in over this one, whose
+  // buttons stay where they are.
+  const tabBarSpace = useInPageTabBarSpace(true);
   const positionPending =
     !currentPosition && Boolean(activeAccount.accountAddress) && !owner;
   const order = (targetCoin: string, side: 'long' | 'short') =>
@@ -328,7 +341,7 @@ const SimpleMarketFooter = memo(function SimpleMarketFooter({
       side,
     });
   return (
-    <Page.Footer>
+    <Page.Footer safeAreaBottomMode={isBesideList ? 'content' : 'container'}>
       <YStack bg={simplePageBackground}>
         <Divider />
         {currentPosition ? (
@@ -341,7 +354,12 @@ const SimpleMarketFooter = memo(function SimpleMarketFooter({
             <SimpleMarketPositionStatus position={currentPosition.position} />
           </YStack>
         ) : null}
-        <XStack px="$5" pb="$5" pt={currentPosition ? '$2.5' : '$5'} gap="$3">
+        <XStack
+          px="$5"
+          pb={isBesideList ? tabBarSpace + TAB_BAR_GAP : '$5'}
+          pt={currentPosition ? '$2.5' : '$5'}
+          gap="$3"
+        >
           {positionPending ? (
             <>
               <Skeleton flex={1} height={48} borderRadius="$full" />
@@ -766,8 +784,11 @@ function SimpleMarketContent({ route }: { route: ISimpleMarketRoute }) {
     [headerBackgroundColor],
   );
   const navigation = useAppNavigation();
+  const { isBesideList, close: closePair } =
+    useContext(PerpSimplePairContext) ?? {};
+  useInPageBackHandler(closePair);
   const focused = useIsFocused();
-  const { width } = useWindowDimensions();
+  const { width } = useTabSceneWindow();
   const [instrument] = useActiveTradeInstrumentAtom();
   const [settings] = usePerpsCustomSettingsAtom();
   const simpleAvailable = isPerpsSimpleModeAvailable();
@@ -846,7 +867,6 @@ function SimpleMarketContent({ route }: { route: ISimpleMarketRoute }) {
     () => (
       <SimpleMarketScrollingHeader
         testID="perps-simple-market-token-selector"
-        centered={platformEnv.isNativeIOSPad}
         coin={route.params.coin}
         width={headerWidth}
         quote={visibility.quote}
@@ -866,6 +886,15 @@ function SimpleMarketContent({ route }: { route: ISimpleMarketRoute }) {
   const renderHeaderRight = useCallback(
     () => <FavoriteButton coin={route.params.coin} iconSize="$6" />,
     [route.params.coin],
+  );
+  const renderHeaderLeft = useCallback(
+    () =>
+      isBesideList ? (
+        <NavCloseButton onPress={closePair} />
+      ) : (
+        <NavBackButton onPress={closePair} />
+      ),
+    [closePair, isBesideList],
   );
   const exitSimpleMode = isModal ? navigation.popStack : navigation.popToTop;
   useEffect(() => {
@@ -891,6 +920,7 @@ function SimpleMarketContent({ route }: { route: ISimpleMarketRoute }) {
         title={parseDexCoin(route.params.coin).displayName}
         headerTitle={renderHeaderTitle}
         headerRight={renderHeaderRight}
+        {...(closePair ? { headerLeft: renderHeaderLeft } : undefined)}
       />
       <Page.Body mt={headerInset}>
         <ScrollView
@@ -958,7 +988,8 @@ function SimpleMarketContent({ route }: { route: ISimpleMarketRoute }) {
   );
 }
 export default function PerpSimpleMarket() {
-  // The split navigator reuses the route. Each coin starts at its own chart.
+  // The column beside the list reuses the route. Each coin starts at its own
+  // chart.
   const route = useRoute<ISimpleMarketRoute>();
   return (
     <PerpsAccountSelectorProviderMirror>

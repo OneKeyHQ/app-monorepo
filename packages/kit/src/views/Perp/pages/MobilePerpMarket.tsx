@@ -9,11 +9,7 @@ import {
 
 import { useHeaderHeight } from '@react-navigation/elements';
 import { useIntl } from 'react-intl';
-import {
-  Dimensions,
-  type LayoutChangeEvent,
-  useWindowDimensions,
-} from 'react-native';
+import { Dimensions, type LayoutChangeEvent } from 'react-native';
 import { NativeScroller } from 'react-native-pager-view';
 
 import {
@@ -26,9 +22,10 @@ import {
   Spinner,
   XStack,
   YStack,
-  useIsSplitDetailActive,
+  useInPagePane,
   usePageWidth,
   useSafeAreaInsets,
+  useTabSceneWindow,
 } from '@onekeyhq/components';
 import { AppPager } from '@onekeyhq/kit/src/components/AppPager';
 import type {
@@ -60,6 +57,7 @@ import {
   requestHideTabBar,
 } from '@onekeyhq/shared/src/tabBar/hideTabBarRequests';
 
+import { getInPageColumnWidths } from '../../../components/InPageTwoColumn/getInPageColumnWidths';
 import { FOLDABLE_IPHONE_TITLE_ITEM_WIDTH } from '../../../components/TabPageHeader/headerLayout';
 import useAppNavigation from '../../../hooks/useAppNavigation';
 import { useAppRoute } from '../../../hooks/useAppRoute';
@@ -98,9 +96,6 @@ import { preloadPerpsMobileTokenSelectorPage } from '../utils/preloadPerpsTokenS
 
 import type { IMobilePerpMarketPageProps } from './MobilePerpMarketRoute';
 import type { NativeStackHeaderItem } from '@react-navigation/native-stack';
-
-// Android can reserve more space for system gestures than for the navigation bar.
-const ANDROID_SPLIT_CHART_MIN_BOTTOM_PADDING = 32;
 
 // Native sub-indicator panes extend the chart downward; the price pane keeps
 // its height.
@@ -417,7 +412,13 @@ function MobilePerpMarket({
   const layoutRectsRef = useRef<
     Record<string, IPerpsMobileLayoutTraceRect | undefined>
   >({});
+  // A tablet's landscape chart column beside the Perps form.
+  const isChartPane = useInPagePane() === 'secondary';
+  const { width: windowWidth } = useTabSceneWindow();
   const effectivePageWidth = useMemo(() => {
+    // Known up front, so the page resizes together with the column, not again
+    // after measuring it.
+    if (isChartPane) return getInPageColumnWidths(windowWidth).rightWidth;
     if (containerWidth > 0) {
       return containerWidth;
     }
@@ -425,7 +426,7 @@ function MobilePerpMarket({
       return pageWidth;
     }
     return Dimensions.get('window').width;
-  }, [containerWidth, pageWidth]);
+  }, [containerWidth, isChartPane, pageWidth, windowWidth]);
   const marketDetailDisplayName = mode === 'spot' ? baseName : displayName;
   const tabs = mode === 'perp' ? MARKET_TABS : SPOT_TABS;
   const resolvedMarketDetail = usePerpResolvedMarketDetail({
@@ -449,27 +450,18 @@ function MobilePerpMarket({
     });
   }, [navigation, prewarmTokenSelectorImages]);
 
-  const isSplitDetailActive = useIsSplitDetailActive();
   const [devSettings] = useDevSettingsPersistAtom();
   // Native phones page with AppPager: swipe between tabs and let each page
-  // scroll on its own. Web and the iPad split detail keep the measured
+  // scroll on its own. Web and a tablet's chart column keep the measured
   // horizontal ScrollView below.
   const usesNativePager =
     Boolean(platformEnv.isNative) &&
-    !isSplitDetailActive &&
+    !isChartPane &&
     !(devSettings.enabled && devSettings.settings?.usePerpsLegacyMobileLayout);
-  const { height: windowHeight } = useWindowDimensions();
-  const { top: safeAreaTop, bottom: safeAreaBottom } = useSafeAreaInsets();
+  const { top: safeAreaTop } = useSafeAreaInsets();
   const isTitleInLeftItem = isFoldableIPhone();
   const usesInPageHeader = Boolean(inPageHeaderGeometry);
-  // Android native tabs measure the inline SUB page by intrinsic content, so
-  // its flex-only chart needs an explicit viewport bound to avoid collapsing.
-  const splitDetailPageMinHeight =
-    isSplitDetailActive && platformEnv.isNativeAndroid
-      ? windowHeight
-      : undefined;
-  const useIntrinsicPagerHeight =
-    !platformEnv.isNativeIOS && !isSplitDetailActive;
+  const useIntrinsicPagerHeight = !platformEnv.isNativeIOS && !isChartPane;
   const handleInteractionOverlayOpenChange = useCallback((isOpen: boolean) => {
     setIsTradingViewInteractionOverlayOpen(isOpen);
   }, []);
@@ -489,9 +481,9 @@ function MobilePerpMarket({
         alignItems="center"
         gap="$2"
         {...(usesInPageHeader ? { minWidth: 0, flexShrink: 1 } : {})}
-        onPress={isSplitDetailActive ? undefined : onPressTokenSelector}
-        hoverStyle={isSplitDetailActive ? undefined : { opacity: 0.8 }}
-        pressStyle={isSplitDetailActive ? undefined : { opacity: 0.6 }}
+        onPress={isChartPane ? undefined : onPressTokenSelector}
+        hoverStyle={isChartPane ? undefined : { opacity: 0.8 }}
+        pressStyle={isChartPane ? undefined : { opacity: 0.6 }}
         cursor="default"
       >
         <SizableText
@@ -501,8 +493,8 @@ function MobilePerpMarket({
           {pairLabel}
         </SizableText>
         <TradingModeBadge isSpot={mode === 'spot'} px="$1.5" />
-        <PerpDexBadge dexLabel={dexLabel} interactive={isSplitDetailActive} />
-        {isSplitDetailActive ? null : (
+        <PerpDexBadge dexLabel={dexLabel} interactive={isChartPane} />
+        {isChartPane ? null : (
           <Icon name="ChevronDownSmallOutline" size="$4" color="$iconSubdued" />
         )}
       </XStack>
@@ -510,19 +502,21 @@ function MobilePerpMarket({
   }, [
     dexLabel,
     displayName,
-    isSplitDetailActive,
+    isChartPane,
     mode,
     onPressTokenSelector,
     usesInPageHeader,
   ]);
   useEffect(() => {
+    // Beside the form the page shares the tab with it, so the tab bar stays.
+    if (isChartPane) return;
     const ownerId = createHideTabBarOwnerId('perp-market');
     requestHideTabBar(ownerId);
 
     return () => {
       releaseHideTabBar(ownerId);
     };
-  }, []);
+  }, [isChartPane]);
 
   const selectTab = useCallback(
     (tab: IMobilePerpMarketTab) => {
@@ -630,6 +624,17 @@ function MobilePerpMarket({
     ),
     [activeTradeInstrument.coin, mode],
   );
+  // For a header the page draws: the native bar brings its own glass.
+  const renderGlassHeaderRight = useCallback(
+    () => (
+      <GlassButtonCapsule circular>
+        <XStack w="$9" h="$9" alignItems="center" justifyContent="center">
+          {renderHeaderRight()}
+        </XStack>
+      </GlassButtonCapsule>
+    ),
+    [renderHeaderRight],
+  );
 
   const buildHeaderLeftItems = useCallback(
     (): NativeStackHeaderItem[] => [
@@ -656,11 +661,11 @@ function MobilePerpMarket({
     [intl, navigation, renderHeaderTitle],
   );
 
-  // Page-owned headers replace the native bar. Split-view detail (SUB) keeps
-  // its inline controls because it is not rendered as a navigator screen.
+  // Page-owned headers replace the native bar. The chart column keeps its
+  // inline controls because it is not rendered as a navigator screen.
   const pageHeader = useMemo(() => {
     if (usesInPageHeader) return null;
-    return isSplitDetailActive ? (
+    return isChartPane ? (
       <Page.Header headerShown={false} />
     ) : (
       <Page.Header
@@ -676,7 +681,7 @@ function MobilePerpMarket({
     );
   }, [
     buildHeaderLeftItems,
-    isSplitDetailActive,
+    isChartPane,
     isTitleInLeftItem,
     renderHeaderTitle,
     renderHeaderRight,
@@ -684,20 +689,22 @@ function MobilePerpMarket({
   ]);
   const inlineHeader = useMemo(
     () =>
-      isSplitDetailActive ? (
+      isChartPane ? (
         <XStack
           px="$4"
-          pt={safeAreaTop + 8}
-          pb="$2"
+          // The chart column's glass buttons are as tall as the bar that the
+          // portrait page draws, so it takes the same insets.
+          pt={safeAreaTop}
+          pb={10}
           alignItems="center"
           justifyContent="space-between"
           bg="$bgApp"
         >
           {renderHeaderTitle()}
-          {renderHeaderRight()}
+          {renderGlassHeaderRight()}
         </XStack>
       ) : null,
-    [isSplitDetailActive, renderHeaderTitle, renderHeaderRight, safeAreaTop],
+    [isChartPane, renderGlassHeaderRight, renderHeaderTitle, safeAreaTop],
   );
 
   useEffect(() => {
@@ -856,7 +863,10 @@ function MobilePerpMarket({
 
   return (
     <Page
-      scrollEnabled={usesNativePager ? false : pageScrollContainerEnabled}
+      // The chart column has a height for its chart to fill.
+      scrollEnabled={
+        !usesNativePager && !isChartPane && pageScrollContainerEnabled
+      }
       scrollProps={pageScrollProps}
     >
       {pageHeader}
@@ -875,23 +885,17 @@ function MobilePerpMarket({
           <XStack flex={1} minWidth={0} justifyContent="center">
             {renderHeaderTitle()}
           </XStack>
-          <GlassButtonCapsule circular>
-            <XStack w="$9" h="$9" alignItems="center" justifyContent="center">
-              {renderHeaderRight()}
-            </XStack>
-          </GlassButtonCapsule>
+          {renderGlassHeaderRight()}
         </XStack>
       ) : null}
-      <Page.Body p="$0" minHeight={splitDetailPageMinHeight}>
+      <Page.Body p="$0">
         {inlineHeader}
         <YStack
           flex={1}
           bg="$bgApp"
           onLayout={handleContainerLayout}
           pt={
-            !isSplitDetailActive &&
-            !usesInPageHeader &&
-            platformEnv.isNativeIOS26Plus
+            !isChartPane && !usesInPageHeader && platformEnv.isNativeIOS26Plus
               ? headerHeight
               : 0
           }
@@ -957,27 +961,16 @@ function MobilePerpMarket({
                   <YStack
                     flex={useIntrinsicPagerHeight ? undefined : 1}
                     minHeight={0}
-                    {...(isSplitDetailActive ? { overflow: 'hidden' } : null)}
+                    {...(isChartPane ? { overflow: 'hidden' } : null)}
                     onLayout={(event) =>
                       handleTraceLayout('orderbookPage', event)
                     }
                   >
                     {/* eslint-disable-next-line no-nested-ternary */}
-                    {isSplitDetailActive ? (
+                    {isChartPane ? (
                       <YStack flex={1}>
                         <MobilePerpMarketHeader />
-                        <YStack
-                          flex={1}
-                          overflow="hidden"
-                          pb={
-                            platformEnv.isNativeAndroid
-                              ? Math.max(
-                                  safeAreaBottom,
-                                  ANDROID_SPLIT_CHART_MIN_BOTTOM_PADDING,
-                                )
-                              : undefined
-                          }
-                        >
+                        <YStack flex={1} overflow="hidden">
                           <PerpCandles
                             onInteractionOverlayOpenChange={
                               handleInteractionOverlayOpenChange
@@ -1009,7 +1002,7 @@ function MobilePerpMarket({
           )}
         </YStack>
       </Page.Body>
-      {isSplitDetailActive ? null : pageFooter}
+      {isChartPane ? null : pageFooter}
     </Page>
   );
 }

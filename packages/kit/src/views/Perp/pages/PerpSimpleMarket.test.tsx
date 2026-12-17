@@ -1,4 +1,5 @@
 /** @jest-environment jsdom */
+/* oxlint-disable react/jsx-no-constructed-context-values */
 
 import type { ComponentProps, PropsWithChildren, ReactNode } from 'react';
 
@@ -123,12 +124,14 @@ const Box = ({
   disabled,
   justifyContent,
   display,
+  accessibilityElementsHidden,
 }: PropsWithChildren<{
   testID?: string;
   onPress?: () => void;
   disabled?: boolean;
   justifyContent?: string;
   display?: string;
+  accessibilityElementsHidden?: boolean;
 }>) =>
   onPress ? (
     <button
@@ -144,7 +147,10 @@ const Box = ({
       {children}
     </button>
   ) : (
-    <div data-testid={testID} hidden={display === 'none'}>
+    <div
+      data-testid={testID}
+      hidden={display === 'none' || accessibilityElementsHidden}
+    >
       {children}
     </div>
   );
@@ -157,14 +163,13 @@ const renderChart = jest.fn(
   ),
 );
 
+let pressBackKey: (() => void) | undefined;
 const mocks = {
   '@nktkas/hyperliquid': perpsTestSdkModule,
   '@onekeyhq/kit-bg/src/services/ServiceHyperLiquid/hyperLiquidApiClients': {
     hyperLiquidApiClients: {},
   },
-  'react-native': {
-    useWindowDimensions: () => ({ width: 390, height: 844 }),
-  },
+  'react-native': {},
   'react-native-reanimated': { useReducedMotion: () => false },
   'react-intl': {
     useIntl: () => ({
@@ -184,8 +189,22 @@ const mocks = {
     OverlayPageHostScope: Mirror,
     OverlayPageOwnerScope: Mirror,
   },
+  '@onekeyhq/kit/src/components/InPageTwoColumn/useInPageBackHandler': {
+    useInPageBackHandler: (goBack?: () => void) => {
+      pressBackKey = goBack;
+    },
+  },
   '@onekeyhq/components': {
+    useTabSceneWindow: () => ({ width: 390, height: 844 }),
     useIsModalPage: () => modalPage,
+    useSafeAreaInsets: () => ({ bottom: 20 }),
+    useScrollContentTabBarOffset: () => 70,
+    NavCloseButton: ({ onPress }: { onPress: () => void }) => (
+      <button type="button" aria-label="close" onClick={onPress} />
+    ),
+    NavBackButton: ({ onPress }: { onPress: () => void }) => (
+      <button type="button" aria-label="back" onClick={onPress} />
+    ),
     Toast: { success: jest.fn(), error: jest.fn() },
     DebugRenderTracker: Box,
     DashText: Box,
@@ -224,8 +243,18 @@ const mocks = {
       },
     },
     Page: Object.assign(Box, {
-      Header: ({ headerTitle }: { headerTitle?: () => ReactNode }) =>
-        headerTitle?.(),
+      Header: ({
+        headerTitle,
+        headerLeft,
+      }: {
+        headerTitle?: () => ReactNode;
+        headerLeft?: () => ReactNode;
+      }) => (
+        <>
+          {headerLeft?.()}
+          {headerTitle?.()}
+        </>
+      ),
       Body: Box,
       Footer: Box,
     }),
@@ -472,6 +501,9 @@ const mocks = {
   },
 };
 Object.entries(mocks).forEach(([path, mock]) => jest.doMock(path, () => mock));
+const { PerpSimplePairContext } = jest.requireActual<
+  typeof import('../PerpTabLayout/perpTabLayoutState')
+>('../PerpTabLayout/perpTabLayoutState');
 const { default: PerpSimpleMarket } =
   require('./PerpSimpleMarket') as typeof import('./PerpSimpleMarket');
 const { SimplePositionSummary } =
@@ -811,7 +843,32 @@ it.each([false, true])(
   },
 );
 
-it('shows the new chart at the top when the split pane reuses the detail route', () => {
+it.each([
+  ['close', true],
+  ['back', false],
+])(
+  'leaves the Perps tab through its layout with a %s button',
+  (name, isBesideList) => {
+    const close = jest.fn();
+    const view = render(
+      <PerpSimplePairContext.Provider value={{ isBesideList, close }}>
+        <PerpSimpleMarket />
+      </PerpSimplePairContext.Provider>,
+    );
+    fireEvent.click(view.getByRole('button', { name }));
+    expect(close).toHaveBeenCalledTimes(1);
+    pressBackKey?.();
+    expect(close).toHaveBeenCalledTimes(2);
+  },
+);
+
+it('keeps the header button of the modal', () => {
+  const view = render(<PerpSimpleMarket />);
+  expect(view.queryByRole('button', { name: /close|back/ })).toBeNull();
+  expect(pressBackKey).toBeUndefined();
+});
+
+it('shows the new chart at the top when the column reuses the detail route', () => {
   const view = render(<PerpSimpleMarket />);
   const previous = view.getByTestId('perps-simple-market-scroll');
   previous.scrollTop = 500;
@@ -963,7 +1020,7 @@ it('holds the displayed quote and both changes until the scrub ends', () => {
   }
 });
 
-it('honors repeated split entries for the same coin without resetting manual tabs on quotes', () => {
+it('honors repeated entries for the same coin without resetting manual tabs on quotes', () => {
   try {
     hasMarketOrders = true;
     positions = [positionItem];

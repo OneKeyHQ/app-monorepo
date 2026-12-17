@@ -53,7 +53,7 @@ export function TradingTabs<T extends string>({
     swipeEnabled,
     setIndex,
   );
-  const [outgoing, setOutgoing] = useState<T>();
+  const [swipeFrom, setSwipeFrom] = useState<number>();
 
   const progress = useMemo(
     () => ({ tabs, indexDecimal }),
@@ -109,11 +109,26 @@ export function TradingTabs<T extends string>({
           onPageScrollStateChanged={({ nativeEvent }) => {
             const state = nativeEvent.pageScrollState;
             if (state === 'dragging') {
+              setSwipeFrom(index);
               dragged.current = true;
               autoHeight?.onSwipeStart();
             }
-            if (state === 'settling') setOutgoing(activeTab);
-            if (state === 'idle') setOutgoing(undefined);
+            if (state === 'settling') setSwipeFrom((from) => from ?? index);
+            if (state === 'idle') {
+              setSwipeFrom(undefined);
+              indexDecimal.value = getCurrentIndex();
+            }
+          }}
+          onPageScroll={({ nativeEvent: { position, offset } }) => {
+            // Web also emits a zero offset immediately after selection.
+            // Let the selection animation finish in that case.
+            if (
+              offset !== 0 ||
+              position !== getCurrentIndex() ||
+              dragged.current
+            ) {
+              indexDecimal.value = position + offset;
+            }
           }}
           onPageSelected={({ nativeEvent: { position } }) => {
             if (!tabs[position]) return;
@@ -121,8 +136,11 @@ export function TradingTabs<T extends string>({
             selectIndex(position);
           }}
         >
-          {tabs.map((tab) => {
+          {tabs.map((tab, i) => {
             const active = tab === activeTab;
+            const visible =
+              active ||
+              (swipeFrom !== undefined && Math.abs(i - swipeFrom) <= 1);
             return (
               <YStack key={tab} flex={1} minHeight={0} overflow="hidden">
                 <TradingTabPressGuard.Provider value={shouldSuppressPress}>
@@ -137,10 +155,10 @@ export function TradingTabs<T extends string>({
                           : autoHeight.previewMinHeight
                       }
                     >
-                      {children(tab, active || tab === outgoing)}
+                      {children(tab, visible)}
                     </YStack>
                   ) : (
-                    children(tab, active || tab === outgoing)
+                    children(tab, visible)
                   )}
                 </TradingTabPressGuard.Provider>
               </YStack>

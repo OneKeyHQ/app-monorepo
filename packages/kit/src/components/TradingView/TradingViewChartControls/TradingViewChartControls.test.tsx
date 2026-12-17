@@ -523,7 +523,7 @@ describe('TradingView chart controls', () => {
       });
     };
 
-    // A tablet split-view pane leaves room beside the trailing tools.
+    // A tablet column leaves room beside the trailing tools.
     layoutIntervalArea(480);
     expect(mockTradingViewNativeIntervalSelector).toHaveBeenLastCalledWith(
       expect.objectContaining({

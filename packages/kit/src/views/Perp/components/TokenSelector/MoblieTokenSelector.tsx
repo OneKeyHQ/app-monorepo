@@ -10,6 +10,7 @@ import {
   useState,
 } from 'react';
 
+import { useHeaderHeight } from '@react-navigation/elements';
 import { useIntl } from 'react-intl';
 
 import {
@@ -21,8 +22,10 @@ import {
   Stack,
   XStack,
   YStack,
+  useIsOverlayPage,
   usePageMounted,
   useSafeAreaInsets,
+  useScrollContentTabBarOffset,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import {
@@ -185,6 +188,13 @@ function MobileTokenSelectorModal({
 }) {
   usePerpTokenSelectorOpenAnalytics();
   const { bottom } = useSafeAreaInsets();
+  // On a tablet in landscape the pair and order pages open this one inside the
+  // tab, under a translucent header and over the tab bar.
+  const isOverlayPage = useIsOverlayPage();
+  const headerHeight = useHeaderHeight();
+  const headerInset =
+    platformEnv.isNativeIOS26Plus && !isOverlayPage ? headerHeight : 0;
+  const tabBarOffset = useScrollContentTabBarOffset() ?? 0;
   const tradingUiMode = usePerpsTradingUiMode();
   const [account] = usePerpsActiveAccountAtom();
   const intl = useIntl();
@@ -1044,6 +1054,7 @@ function MobileTokenSelectorModal({
 
   return (
     <Page safeAreaEnabled={false}>
+      <Stack h={headerInset} flexShrink={0} />
       <Page.Header
         title={intl.formatMessage({ id: ETranslations.global_search_asset })}
         headerSearchBarOptions={{
@@ -1170,7 +1181,7 @@ function MobileTokenSelectorModal({
                       items={items}
                       onSelect={handleSelectToken}
                       listEmpty={listEmpty}
-                      contentPaddingBottom={Math.max(bottom, 10)}
+                      contentPaddingBottom={Math.max(bottom, tabBarOffset, 10)}
                     />
                   ) : (
                     <ListView

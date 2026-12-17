@@ -4,6 +4,24 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { clampPageIndex, resolveWheelStep } from './controlledPagerUtils';
 
+function isNestedScroller(target: EventTarget | null, viewport: HTMLElement) {
+  let element = target instanceof Element ? target : null;
+  while (element && element !== viewport) {
+    if (element.scrollWidth > element.clientWidth) {
+      const { overflowX } = globalThis.getComputedStyle(element);
+      if (
+        overflowX === 'auto' ||
+        overflowX === 'scroll' ||
+        overflowX === 'overlay'
+      ) {
+        return true;
+      }
+    }
+    element = element.parentElement;
+  }
+  return false;
+}
+
 export function usePagerWheel(
   viewportRef: RefObject<unknown>,
   index: number,
@@ -19,6 +37,11 @@ export function usePagerWheel(
     }
     const handleDragStart = (event: Event) => event.preventDefault();
     const handleWheel = (event: WheelEvent) => {
+      if (
+        event.defaultPrevented ||
+        (event.deltaX && isNestedScroller(event.target, node))
+      )
+        return;
       const scale = event.deltaMode === 0 ? 1 : 100;
       const step = resolveWheelStep(wheelRef.current, {
         deltaX: event.deltaX * scale,

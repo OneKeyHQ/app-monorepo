@@ -1,3 +1,5 @@
+import { useState } from 'react';
+
 import {
   Icon,
   SizableText,
@@ -14,6 +16,8 @@ import {
   parseDexCoin,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
 
+import type { LayoutChangeEvent } from 'react-native';
+
 export function SimpleMarketHeader({
   coin,
   title,
@@ -25,7 +29,6 @@ export function SimpleMarketHeader({
   onPress,
   testID,
   priceVisibility,
-  centered,
 }: {
   coin: string;
   title?: string;
@@ -37,14 +40,21 @@ export function SimpleMarketHeader({
   onPress?: () => void;
   testID?: string;
   priceVisibility?: { visible: boolean; reducedMotion: boolean };
-  centered?: boolean;
 }) {
   const { displayName, dexLabel } = parseDexCoin(coin);
   const showPrice = priceVisibility?.visible ?? true;
+  // A phone's header starts beside the back button. An iPad's is much wider
+  // than the title, which sits in the middle of it.
+  const isCentered = platformEnv.isNativeIOSPad;
+  const [titleWidth, setTitleWidth] = useState(0);
+  const [priceWidth, setPriceWidth] = useState(0);
+  // Center the quote under the title without shifting the token on iPad.
+  const isPriceOutOfFlow = isCentered && Boolean(priceVisibility);
+  const priceOverhang = Math.max(0, priceWidth - titleWidth);
   let transition: '0ms' | 'quick' | undefined;
   let titleOffset: number | undefined;
   let priceOffset: number | undefined;
-  if (priceVisibility && !centered) {
+  if (priceVisibility) {
     transition = priceVisibility.reducedMotion ? '0ms' : 'quick';
     titleOffset = showPrice ? 0 : 10;
     priceOffset = showPrice ? 0 : 4;
@@ -55,9 +65,9 @@ export function SimpleMarketHeader({
       width={width}
       maxWidth="100%"
       alignItems="center"
-      justifyContent={centered ? 'center' : undefined}
       gap="$2"
       onPress={onPress}
+      justifyContent={isCentered ? 'center' : undefined}
     >
       <Token
         size="md"
@@ -74,6 +84,12 @@ export function SimpleMarketHeader({
           gap="$1.5"
           transition={transition}
           y={titleOffset}
+          onLayout={
+            isPriceOutOfFlow
+              ? (event: LayoutChangeEvent) =>
+                  setTitleWidth(event.nativeEvent.layout.width)
+              : undefined
+          }
         >
           <SizableText size="$headingMd" numberOfLines={1} flexShrink={1}>
             {title ?? displayName}
@@ -96,8 +112,6 @@ export function SimpleMarketHeader({
         <XStack
           gap="$1"
           alignItems="center"
-          // A transparent quote would still push the centered token off axis.
-          display={centered && !showPrice ? 'none' : undefined}
           opacity={showPrice ? 1 : 0}
           y={priceOffset}
           transition={transition}
@@ -105,6 +119,15 @@ export function SimpleMarketHeader({
           pointerEvents={priceVisibility ? 'none' : undefined}
           accessibilityElementsHidden={!showPrice}
           importantForAccessibility={showPrice ? 'auto' : 'no-hide-descendants'}
+          {...(isPriceOutOfFlow
+            ? {
+                alignSelf: 'flex-start',
+                mr: -width,
+                x: -priceOverhang / 2,
+                onLayout: (event: LayoutChangeEvent) =>
+                  setPriceWidth(event.nativeEvent.layout.width),
+              }
+            : undefined)}
         >
           <SizableText
             key={`${coin}-price`}

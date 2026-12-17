@@ -495,6 +495,20 @@ describe('ControlledPager', () => {
         rerender(index);
         return event.defaultPrevented;
       };
+      const strip = document.createElement('div');
+      strip.style.overflowX = 'auto';
+      Object.defineProperty(strip, 'scrollWidth', { value: 500 });
+      screen.getByTestId('pager').appendChild(strip);
+      const event = new WheelEvent('wheel', {
+        bubbles: true,
+        cancelable: true,
+        deltaX: 65,
+      });
+      act(() => {
+        strip.dispatchEvent(event);
+      });
+      expect(event.defaultPrevented).toBe(false);
+      expect(onIndexChange).not.toHaveBeenCalled();
       // One swipe with its momentum: one page.
       expect([25, 30, 60, 40, 8].map((deltaX) => wheel({ deltaX }))).toEqual([
         true,

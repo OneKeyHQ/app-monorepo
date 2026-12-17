@@ -22,7 +22,7 @@ import {
   Spinner,
   XStack,
   YStack,
-  useIsSplitMainActive,
+  useInPagePane,
   useScrollContentTabBarOffset,
 } from '@onekeyhq/components';
 import { AppPager } from '@onekeyhq/kit/src/components/AppPager';
@@ -76,6 +76,8 @@ import {
   PERP_MOBILE_INFO_TABS,
   getMobileInfoPanelTab,
 } from './perpMobileTabName';
+
+export { PerpMobileLayout } from './PerpMobileLayout';
 
 const noopLayout = () => {};
 
@@ -259,12 +261,11 @@ export function PerpMobilePagerLayout() {
     };
   });
   const tabBarHeight = useScrollContentTabBarOffset();
-  const isSplitMainActive = useIsSplitMainActive();
+  const isBesideChart = useInPagePane() === 'primary';
   const [perpsCustomSettings] = usePerpsCustomSettingsAtom();
   const chartPosition = perpsCustomSettings.chartPosition ?? 'bottom';
-  const shouldShowTopChart = chartPosition === 'top' && !isSplitMainActive;
-  const shouldShowBottomChart =
-    chartPosition === 'bottom' && !isSplitMainActive;
+  const shouldShowTopChart = chartPosition === 'top' && !isBesideChart;
+  const shouldShowBottomChart = chartPosition === 'bottom' && !isBesideChart;
   const [bottomChartScrollInset, setBottomChartScrollInset] = useState(
     PERP_MOBILE_CHART_BAR_SCROLL_INSET,
   );
