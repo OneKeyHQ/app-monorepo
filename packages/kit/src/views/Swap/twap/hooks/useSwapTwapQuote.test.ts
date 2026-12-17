@@ -837,6 +837,31 @@ describe('useSwapTwapQuote', () => {
       });
       expect(result.current.quote).toBeDefined();
       expect(result.current.quoteLoading).toBe(false);
+      // The next background refresh is a full interval away.
+      await elapse(14_900);
+      expect(mockFetchTwapQuote).toHaveBeenCalledTimes(1);
+      await elapse(200);
+      expect(mockFetchTwapQuote).toHaveBeenCalledTimes(2);
+    });
+
+    it('asks again when the one it waits for gets stuck', async () => {
+      const { result } = await renderWithExpiredQuote();
+      await elapse(600);
+      act(() => {
+        expect(result.current.refreshExpiredQuote()).toBe(true);
+      });
+      await elapse(14_000);
+      expect(mockFetchTwapQuote).toHaveBeenCalledTimes(1);
+
+      await elapse(1000);
+      expect(mockFetchTwapQuote).toHaveBeenCalledTimes(2);
+      expect(result.current.quoteLoading).toBe(true);
+      await act(async () => {
+        answers[1]();
+        await Promise.resolve();
+      });
+      expect(result.current.quote).toBeDefined();
+      expect(result.current.quoteLoading).toBe(false);
     });
 
     it('does not wait for one that got stuck', async () => {

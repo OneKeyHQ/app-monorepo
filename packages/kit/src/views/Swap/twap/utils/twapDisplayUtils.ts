@@ -332,11 +332,10 @@ export function formatTwapPartTimes(unixSeconds: number[]): string[] {
 function formatTwapCountdownDuration(
   intl: IntlShape,
   seconds: number,
-  nowMs: number,
+  days: number,
 ): string {
   const minutes = Math.max(1, Math.ceil(seconds / 60));
   const hours = Math.round(seconds / 3600);
-  const days = differenceInCalendarDays(nowMs + seconds * 1000, nowMs);
   let unit: ISwapTwapDurationUnit = 'minute';
   let count = minutes;
   if (hours >= 24 && days > 0) {
@@ -366,9 +365,10 @@ export function formatTwapNextPartCountdown({
     return '--';
   }
   const secondsLeft = Math.max(0, Math.floor(validFromSeconds - nowMs / 1000));
+  const calendarDays = differenceInCalendarDays(validFromSeconds * 1000, nowMs);
   const countdown = intl.formatMessage(
     { id: ETranslations.swap_twap_next_part_in__desc },
-    { duration: formatTwapCountdownDuration(intl, secondsLeft, nowMs) },
+    { duration: formatTwapCountdownDuration(intl, secondsLeft, calendarDays) },
   );
   return `${formatTwapTimeHHmm(validFromSeconds)} · ${countdown}`;
 }

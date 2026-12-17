@@ -385,9 +385,11 @@ describe('twapDisplayUtils', () => {
     ['early in two days', [21, 23, 0], [23, 5, 0], '05:00 · in 2d'],
     ['in a week', [21, 9, 0], [28, 9, 0], '09:00 · in 7d'],
     ['late today', [21, 0, 10], [21, 23, 50], '23:50 · in 24h'],
+    // The clock it is compared with has milliseconds.
+    ['at midnight', [21, 23, 0, 0, 500], [23, 0, 0], '00:00 · in 2d'],
   ])('counts calendar days: %s', (_, from, to, expected) => {
-    const at = ([date, hours, minutes]: number[]) =>
-      new Date(2026, 11, date, hours, minutes).getTime();
+    const at = ([date, hours, minutes, seconds = 0, ms = 0]: number[]) =>
+      new Date(2026, 11, date, hours, minutes, seconds, ms).getTime();
     expect(
       formatTwapNextPartCountdown({
         intl: createIntl({ locale: 'en', messages: enMessages }),

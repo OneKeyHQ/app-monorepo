@@ -464,6 +464,7 @@ export function useSwapTwapQuote({
         if (requestId === requestIdRef.current) {
           requestDueAtRef.current = 0;
           setQuoteLoading(false);
+          clearPollTimer();
           pollTimerRef.current = setTimeout(() => {
             void runFetchQuote({ silent: true });
           }, TWAP_QUOTE_POLL_MS);
@@ -598,13 +599,20 @@ export function useSwapTwapQuote({
       return false;
     }
     keepQuoteForDisplayOnly();
-    if (Date.now() - requestDueAtRef.current < TWAP_QUOTE_POLL_MS) {
+    const pendingMs = Date.now() - requestDueAtRef.current;
+    if (pendingMs < TWAP_QUOTE_POLL_MS) {
       setQuoteLoading(true);
+      // Review is disabled meanwhile, so a request that hangs is not waited for
+      // until it times out.
+      clearPollTimer();
+      pollTimerRef.current = setTimeout(() => {
+        void runFetchQuote({ silent: false });
+      }, TWAP_QUOTE_POLL_MS - pendingMs);
     } else {
       void runFetchQuote({ silent: false });
     }
     return true;
-  }, [keepQuoteForDisplayOnly, quoteReceivedAt, runFetchQuote]);
+  }, [clearPollTimer, keepQuoteForDisplayOnly, quoteReceivedAt, runFetchQuote]);
 
   return {
     fromToken,
