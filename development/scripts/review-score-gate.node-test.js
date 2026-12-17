@@ -172,6 +172,13 @@ test('closed-thread shadow never silently keeps P0 closed on PR-author-only deci
     ],
   };
 
+  for (const mode of ['soft', 'strict']) {
+    const live = evaluateReview(draft, context, { mode });
+    assert.equal(live.verdict, 'REQUEST_CHANGES');
+    assert.equal(live.summaryOnly.length, 2);
+    assert.equal(buildPublishPayload(live).comments.length, 0);
+  }
+
   const result = evaluateReview(draft, context, {
     mode: 'shadow',
     closedThreadShadow: true,
@@ -272,6 +279,7 @@ test('closed-thread shadow keeps a decided issue closed, routes new evidence to 
     id: 'closed-thread',
     isResolved: true,
     path: file,
+    line: 10,
     title: 'P1: [Preserve pending refresh state]',
     reviewerDecision: { id: 'human', byPrAuthor: true },
   };
@@ -368,6 +376,40 @@ test('closed-thread shadow keeps a decided issue closed, routes new evidence to 
   assert.equal(buildPublishPayload(result), null);
   assert.match(renderMarkdownReport(result), /影子判定（只读）/);
   assert.doesNotMatch(renderMarkdownReport(result), /实际透传/);
+
+  for (const changed of [
+    { line: 12 },
+    { isOutdated: true },
+    { diffSide: 'LEFT' },
+  ]) {
+    const moved = evaluateReview(
+      { ...draft, findings: [originalFinding] },
+      { ...context, existingThreads: [{ ...thread, ...changed }] },
+    );
+    assert.equal(moved.published.length, 1);
+  }
+  const live = evaluateReview(draft, context);
+  assert.deepEqual(
+    live.summaryOnly.map((f) => f.title),
+    [originalFinding.title, draft.findings[3].title],
+  );
+  assert.equal(buildPublishPayload(live).comments.length, 2);
+  const fresh = {
+    ...originalFinding,
+    existingThreadId: thread.id,
+    isNewRegressionInLatestPush: true,
+  };
+  assert.equal(
+    evaluateReview({ ...draft, findings: [fresh] }, context).published.length,
+    1,
+  );
+  assert.equal(
+    evaluateReview(draft, {
+      ...context,
+      existingThreads: [{ ...thread, reviewerDecision: null }],
+    }).published.length,
+    4,
+  );
 
   const baseline = evaluateReview(draft, context, { mode: 'shadow' });
   assert.equal(buildPublishPayload(baseline).comments.length, 4);

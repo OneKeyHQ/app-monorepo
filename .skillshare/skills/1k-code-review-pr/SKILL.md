@@ -175,7 +175,7 @@ NEVER report or post comments about any of the following **unless the PR's expli
 For a specified PR, emit structured findings and run `development/scripts/review-score-gate.js` to verify PR characterization against independent `--context` from `collect-context` (run before drafting to capture prior threads and reviewed revisions), compute each finding's `SignalScore (0–100)`, and output score-driven `publishPayload` + a `### 量化门禁评分附录` appendix.
 
 - Supports progressive rollout modes `--mode shadow | soft | strict` (default `soft`: fail-open `exit 0`, high-risk non-speculative P0 safety valve, and collapsible `<details>` audit drawer).
-- Check resolved decisions against current source before drafting. Keep verified P0/P1 findings in the draft even if the author closed the thread. Use prior decisions to avoid duplicate posts. Skip a settled issue only if the code supports the decision and no new evidence contradicts it. For new regressions, set `isNewRegressionInLatestPush: true` and cite the change. When updating an open issue, supply its `existingThreadId`.
+- Check resolved decisions against current source before drafting. Keep verified P0/P1 findings in the draft even if the author closed the thread. Use prior decisions to avoid duplicate posts. Skip a settled issue only if the code supports the decision and no new evidence contradicts it. For new regressions, set `isNewRegressionInLatestPush: true` and cite the change. Supply `existingThreadId` for a known open or resolved issue. Keep unchanged duplicates with explicit decisions in the assessment and honor the gate’s `SUMMARY_ONLY` routing.
 - For the opt-in closed-thread shadow pilot, evaluate with `--mode shadow --closed-thread-shadow`. Report the simulated actions locally. Skip the GH Comment step in this pilot.
 - See [references/score-gate.md](references/score-gate.md) for the exact CLI flags, `--context`/`--input` JSON schemas, `SignalScore` formula, and publishing thresholds.
 
@@ -287,7 +287,7 @@ Use the validated `publishPayload` for the specified repository and PR.
 Attach suggestions only to the relevant changed lines. If the head moved,
 revalidate the finding and anchor before publishing.
 
-Publish all findings that meet both thresholds. If none qualify, post nothing.
+Publish only qualifying entries in `publishPayload.comments`. If none qualify, post nothing.
 Keep unanchored findings in the summary unless the gate supplies a valid
 alternative anchor or routes to an existing thread. Avoid duplicate comments.
 

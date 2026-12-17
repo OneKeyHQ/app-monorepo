@@ -1134,7 +1134,13 @@ function hasCurrentDiffEvidence(evidence, fileHunks, deletionHunks) {
   );
 }
 
-function closedThreadActions(scored, threads, fileHunks, deletionHunks) {
+function closedThreadActions(
+  scored,
+  threads,
+  fileHunks,
+  deletionHunks,
+  { live = false } = {},
+) {
   const closed = threads.filter(
     (thread) => thread?.isResolved === true && thread.reviewerDecision?.id,
   );
@@ -1146,6 +1152,16 @@ function closedThreadActions(scored, threads, fileHunks, deletionHunks) {
       if (normalizePath(thread.path) !== finding.file) return false;
       if (finding.existingThreadId)
         return thread.id === finding.existingThreadId;
+      // Without an explicit thread ID, a title alone may describe a different defect.
+      if (
+        live &&
+        (thread.isOutdated ||
+          !thread.line ||
+          thread.line !== finding.line ||
+          (thread.diffSide || 'RIGHT') !==
+            (finding.side || finding.evidence?.side || 'RIGHT'))
+      )
+        return false;
       const title = normalizeTitleForDedup(finding.title);
       return (
         title.length >= 8 && normalizeTitleForDedup(thread.title) === title
@@ -1300,6 +1316,9 @@ function evaluateReview(draft, prContext = {}, options = {}) {
     safeContext.latestPushFiles.every((name) => normalizePath(name))
       ? new Set(safeContext.latestPushFiles.map(normalizePath))
       : null;
+  const existingThreads = Array.isArray(safeContext.existingThreads)
+    ? safeContext.existingThreads
+    : [];
   const scored = validFindings.map((f) =>
     scoreFinding(f, {
       effectiveType: characterizationCheck.effectiveType,
@@ -1310,9 +1329,7 @@ function evaluateReview(draft, prContext = {}, options = {}) {
       hasDiff,
       repoRoot: options.repoRoot || null,
       latestPushFiles,
-      existingThreads: Array.isArray(safeContext.existingThreads)
-        ? safeContext.existingThreads
-        : [],
+      existingThreads,
       mode,
     }),
   );
@@ -1337,6 +1354,31 @@ function evaluateReview(draft, prContext = {}, options = {}) {
         item.scoreBreakdown.penaltyReasons.push('stale_context_mismatch');
       }
     }
+  }
+
+  // Keep verified blockers in the verdict without spending a live inline slot
+  // on a decided duplicate. Shadow mode continues to show the original baseline.
+  if (mode !== 'shadow' && existingThreads.length > 0) {
+    const actions = closedThreadActions(
+      scored,
+      existingThreads,
+      fileHunks,
+      deletionHunks,
+      { live: true },
+    );
+    scored.forEach((item, index) => {
+      if (
+        item.decision === 'PUBLISH' &&
+        item.publishAction === 'NEW_THREAD' &&
+        item.isNewRegressionInLatestPush !== true &&
+        ['KEEP_CLOSED', 'SUMMARY_ONLY'].includes(actions[index].action)
+      ) {
+        item.decision = 'SUMMARY_ONLY';
+        item.scoreBreakdown.penaltyReasons.push(
+          'closed_thread_without_new_evidence',
+        );
+      }
+    });
   }
 
   // Score-driven publishing: publish all qualifying findings by default; optional caller cap if explicitly set
@@ -1406,9 +1448,7 @@ function evaluateReview(draft, prContext = {}, options = {}) {
         inputErrors.length === 0
           ? closedThreadActions(
               scored,
-              Array.isArray(safeContext.existingThreads)
-                ? safeContext.existingThreads
-                : [],
+              existingThreads,
               fileHunks,
               deletionHunks,
             )

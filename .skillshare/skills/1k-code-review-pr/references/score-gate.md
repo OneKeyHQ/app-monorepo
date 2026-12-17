@@ -72,7 +72,7 @@ $$\text{SignalScore} = \text{clamp}_{0..100}\big(\text{BaseImpact} \times \text{
 2. **`EvidenceScore` (0–40)**: Verifies exact `file:line` (or `anchorFile:anchorLine`) falls inside real `git diff` hunks (`+15`), explicit `executionPath`/`reproduction` (`+15`), and verified repo file references inside `repoRoot` (`+10`).
 3. **`NoisePenalty`**: Penalizes speculative English/Chinese questions without concrete proof (`-25`), pre-existing issues (`-30`), and follow-up round P2 spirals (`-35`). Matching unresolved existing threads are routed to `REPLY_THREAD` (`duplicateOfThreadId`) rather than penalized or dropped.
 4. **Score-Driven Inline Publishing (No Arbitrary Comment Cap)**:
-   - `PUBLISH`: requires eligibility (`P0` any confidence, or `P1` with `high` confidence), valid diff line anchor (or `REPLY_THREAD` match), and `SignalScore >= 70` (`P0 >= 55`). Every qualifying finding is published.
+   - `PUBLISH`: requires eligibility (`P0` any confidence, or `P1` with `high` confidence), valid diff line anchor (or `REPLY_THREAD` match), and `SignalScore >= 70` (`P0 >= 55`). In soft and strict modes, a unique match to a resolved thread with an explicit human decision stays in the summary unless the reviewer supplies valid current-diff evidence or identifies a new regression. The finding still contributes to the verdict.
    - `SUMMARY_ONLY`: `50 <= SignalScore < 70`, or eligible findings without a valid inline diff anchor, or high-scoring `P2`s.
    - `DROP`: `SignalScore < 50` or unproved speculative questions (folded into `<details>` audit drawer).
    - `--out-md` renders a `### 量化门禁评分附录` appendix complementing the Unified Report Format.
