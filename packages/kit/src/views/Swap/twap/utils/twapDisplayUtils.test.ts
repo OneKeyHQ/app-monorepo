@@ -277,11 +277,37 @@ describe('twapDisplayUtils', () => {
     ).toEqual(cancelled);
   });
 
-  it('formats next part countdown in minutes and hours', () => {
-    const countdown = formatTwapNextPartCountdown({
-      validFromSeconds: 1_700_002_280,
-      nowMs: 1_700_000_000_000,
-    });
-    expect(countdown).toContain('in 38 min');
+  it('localizes the next part countdown', () => {
+    const en = createIntl({ locale: 'en', messages: enMessages });
+    const zh = createIntl({ locale: 'zh-CN', messages: zhMessages });
+    const fr = createIntl({ locale: 'fr-FR', messages: frMessages });
+    const nowMs = 1_700_000_000_000;
+    const countdown = (intl: typeof en, secondsLeft: number) =>
+      formatTwapNextPartCountdown({
+        intl,
+        validFromSeconds: nowMs / 1000 + secondsLeft,
+        nowMs,
+      }).split(' · ')[1];
+    const minute = 60;
+    const hour = 60 * minute;
+    const day = 24 * hour;
+
+    expect(countdown(en, 30)).toBe('in <1m');
+    expect(countdown(en, 38 * minute)).toBe('in 38m');
+    expect(countdown(en, 59 * minute + 30)).toBe('in 1h');
+    expect(countdown(en, 2 * hour + 5 * minute)).toBe('in 2h');
+    expect(countdown(en, 23 * hour + 40 * minute)).toBe('in 1d');
+    expect(countdown(en, 8 * day + 3 * hour)).toBe('in 8d');
+
+    expect(countdown(zh, 30)).toBe('<1 分钟后');
+    expect(countdown(zh, 3 * minute)).toBe('3 分钟后');
+    expect(countdown(zh, 2 * hour + 5 * minute)).toBe('2 小时后');
+
+    expect(countdown(fr, 3 * minute)).toBe('dans 3 min');
+  });
+
+  it('shows a placeholder when the next part has no time', () => {
+    const en = createIntl({ locale: 'en', messages: enMessages });
+    expect(formatTwapNextPartCountdown({ intl: en })).toBe('--');
   });
 });

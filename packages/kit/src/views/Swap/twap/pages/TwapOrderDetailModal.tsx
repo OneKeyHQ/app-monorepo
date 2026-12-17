@@ -917,6 +917,7 @@ function TwapOrderDetailContent({
                 isEnded
                   ? formatTwapEndedDate(effectiveState.endTime)
                   : formatTwapNextPartCountdown({
+                      intl,
                       validFromSeconds: progress.nextPartTime,
                       nowMs,
                     })

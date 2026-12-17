@@ -318,37 +318,45 @@ export function formatTwapEndedDate(unixSeconds: number): string {
   });
 }
 
+// Only the largest unit: the clock time shown next to it carries the rest, and
+// two units overflow the cell on phones in most languages.
+function formatTwapCountdownDuration(intl: IntlShape, seconds: number): string {
+  const minutes = Math.max(1, Math.ceil(seconds / 60));
+  const hours = Math.round(minutes / 60);
+  let unit: ISwapTwapDurationUnit = 'minute';
+  let count = minutes;
+  if (hours >= 24) {
+    unit = 'day';
+    count = Math.round(hours / 24);
+  } else if (minutes >= 60) {
+    unit = 'hour';
+    count = hours;
+  }
+  const label = intl.formatMessage(
+    { id: TWAP_DURATION_UNIT_MESSAGE_IDS[unit] },
+    { count: intl.formatNumber(count) },
+  );
+  return seconds < 60 ? `<${label}` : label;
+}
+
 export function formatTwapNextPartCountdown({
+  intl,
   validFromSeconds,
   nowMs = Date.now(),
 }: {
+  intl: IntlShape;
   validFromSeconds?: number;
   nowMs?: number;
 }): string {
   if (!validFromSeconds || !Number.isFinite(validFromSeconds)) {
     return '--';
   }
-  const timeStr = formatTwapTimeHHmm(validFromSeconds);
-  const diffSeconds = Math.max(0, Math.floor(validFromSeconds - nowMs / 1000));
-  if (diffSeconds < 60) {
-    return `${timeStr} · in <1 min`;
-  }
-  const totalMinutes = Math.ceil(diffSeconds / 60);
-  if (totalMinutes < 60) {
-    return `${timeStr} · in ${totalMinutes} min`;
-  }
-  const hours = Math.floor(totalMinutes / 60);
-  const remMinutes = totalMinutes % 60;
-  if (hours < 24) {
-    return remMinutes > 0
-      ? `${timeStr} · in ${hours}h ${remMinutes}m`
-      : `${timeStr} · in ${hours}h`;
-  }
-  const days = Math.floor(hours / 24);
-  const remHours = hours % 24;
-  return remHours > 0
-    ? `${timeStr} · in ${days}d ${remHours}h`
-    : `${timeStr} · in ${days}d`;
+  const secondsLeft = Math.max(0, Math.floor(validFromSeconds - nowMs / 1000));
+  const countdown = intl.formatMessage(
+    { id: ETranslations.swap_twap_next_part_in__desc },
+    { duration: formatTwapCountdownDuration(intl, secondsLeft) },
+  );
+  return `${formatTwapTimeHHmm(validFromSeconds)} · ${countdown}`;
 }
 
 export function getTwapOrderStatusBadgeConfig(status: ESwapTwapOrderStatus): {
