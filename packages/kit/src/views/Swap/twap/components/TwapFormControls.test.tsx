@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 import { useState } from 'react';
-import type { PropsWithChildren } from 'react';
+import type { ComponentProps, PropsWithChildren } from 'react';
 
 import { fireEvent, render, screen } from '@testing-library/react';
 
@@ -321,5 +321,41 @@ describe('TwapProviderAndActionSection schedule sheet', () => {
     expect(showTwapSchedulePreviewSheet).toHaveBeenCalledWith(
       expect.objectContaining({ fromAmount: '6', toAmount: '0.004' }),
     );
+  });
+});
+
+describe('TwapProviderAndActionSection provider row', () => {
+  const section = (
+    props: Partial<ComponentProps<typeof TwapProviderAndActionSection>>,
+  ) => (
+    <TwapProviderAndActionSection
+      fromAmount=""
+      numberOfParts={6}
+      intervalSeconds={3600}
+      totalDurationSeconds={21_600}
+      quoteLoading={false}
+      formError={ESwapTwapFormError.NONE}
+      onReviewPress={jest.fn()}
+      {...props}
+    />
+  );
+
+  it('names the provider only once there is a price, and keeps it while re-quoting', () => {
+    const { rerender } = render(section({}));
+    expect(screen.queryByText('Cow Swap')).toBeNull();
+
+    // First quote still on its way.
+    rerender(section({ fromAmount: '1', quoteLoading: true }));
+    expect(screen.queryByText('Cow Swap')).toBeNull();
+
+    // Priced, or an earlier price shown while a change is being re-quoted.
+    rerender(
+      section({ fromAmount: '2', quoteLoading: true, displayToAmount: '2800' }),
+    );
+    expect(screen.queryByText('Cow Swap')).not.toBeNull();
+
+    // Amount cleared.
+    rerender(section({}));
+    expect(screen.queryByText('Cow Swap')).toBeNull();
   });
 });

@@ -850,106 +850,119 @@ export const TwapProviderAndActionSection = memo(
       Boolean(rawServerError) &&
       !quoteLoading;
 
+    // "To" has a value only after the provider priced this pair, and keeps it
+    // while a change is being re-quoted, so the row does not blink.
+    const showProvider = Boolean(displayToAmount);
+    const showRecipient = Boolean(
+      swapEnableRecipientAddress && onOpenRecipientAddress,
+    );
+
     return (
       <YStack gap="$3">
-        <YStack gap="$2.5">
-          <XStack alignItems="center" justifyContent="space-between">
-            <SizableText size="$bodyMd" color="$textSubdued">
-              {intl.formatMessage({
-                id: ETranslations.swap_page_provider_provider,
-              })}
-            </SizableText>
-            <XStack alignItems="center" gap="$1">
-              <Image
-                src={providerLogoUri}
-                width={20}
-                height={20}
-                borderRadius="$1"
-                fallback={
-                  <Image.Fallback
+        {showProvider || showMobileScheduleRow || showRecipient ? (
+          <YStack gap="$2.5">
+            {showProvider ? (
+              <XStack alignItems="center" justifyContent="space-between">
+                <SizableText size="$bodyMd" color="$textSubdued">
+                  {intl.formatMessage({
+                    id: ETranslations.swap_page_provider_provider,
+                  })}
+                </SizableText>
+                <XStack alignItems="center" gap="$1">
+                  <Image
+                    src={providerLogoUri}
                     width={20}
                     height={20}
                     borderRadius="$1"
-                    bg="$bgInfoSubdued"
-                    alignItems="center"
-                    justifyContent="center"
-                  >
-                    <SizableText size="$bodySmMedium" color="$textInfo">
-                      C
-                    </SizableText>
-                  </Image.Fallback>
-                }
-              />
-              <SizableText size="$bodyMdMedium" color="$text">
-                {COW_SWAP_PROVIDER_NAME}
-              </SizableText>
-            </XStack>
-          </XStack>
+                    fallback={
+                      <Image.Fallback
+                        width={20}
+                        height={20}
+                        borderRadius="$1"
+                        bg="$bgInfoSubdued"
+                        alignItems="center"
+                        justifyContent="center"
+                      >
+                        <SizableText size="$bodySmMedium" color="$textInfo">
+                          C
+                        </SizableText>
+                      </Image.Fallback>
+                    }
+                  />
+                  <SizableText size="$bodyMdMedium" color="$text">
+                    {COW_SWAP_PROVIDER_NAME}
+                  </SizableText>
+                </XStack>
+              </XStack>
+            ) : null}
 
-          {showMobileScheduleRow ? (
-            <XStack
-              alignItems="center"
-              justifyContent="space-between"
-              cursor={
-                !platformEnv.isNativeAndroid && hasPositiveAmount
-                  ? 'pointer'
-                  : undefined
-              }
-              onPress={hasPositiveAmount ? handleOpenScheduleSheet : undefined}
-            >
-              <SizableText size="$bodyMd" color="$textSubdued">
-                {intl.formatMessage({
-                  id: ETranslations.swap_twap_schedule__title,
-                })}
-              </SizableText>
-              <XStack alignItems="center" gap="$1">
-                <SizableText size="$bodyMdMedium" color="$text">
-                  {scheduleSummaryText}
+            {showMobileScheduleRow ? (
+              <XStack
+                alignItems="center"
+                justifyContent="space-between"
+                cursor={
+                  !platformEnv.isNativeAndroid && hasPositiveAmount
+                    ? 'pointer'
+                    : undefined
+                }
+                onPress={
+                  hasPositiveAmount ? handleOpenScheduleSheet : undefined
+                }
+              >
+                <SizableText size="$bodyMd" color="$textSubdued">
+                  {intl.formatMessage({
+                    id: ETranslations.swap_twap_schedule__title,
+                  })}
                 </SizableText>
-                {hasPositiveAmount ? (
+                <XStack alignItems="center" gap="$1">
+                  <SizableText size="$bodyMdMedium" color="$text">
+                    {scheduleSummaryText}
+                  </SizableText>
+                  {hasPositiveAmount ? (
+                    <Icon
+                      name="ChevronRightSmallOutline"
+                      size="$4"
+                      color="$iconSubdued"
+                    />
+                  ) : null}
+                </XStack>
+              </XStack>
+            ) : null}
+
+            {showRecipient ? (
+              <XStack
+                alignItems="center"
+                justifyContent="space-between"
+                cursor="pointer"
+                onPress={onOpenRecipientAddress}
+              >
+                <SizableText size="$bodyMd" color="$textSubdued">
+                  {intl.formatMessage({
+                    id: ETranslations.swap_page_recipient_send_to,
+                  })}
+                </SizableText>
+                <XStack alignItems="center" gap="$1">
+                  <SizableText
+                    size="$bodyMdMedium"
+                    color="$text"
+                    maxWidth={180}
+                    numberOfLines={1}
+                  >
+                    {toAddressInfo.address ||
+                      intl.formatMessage({
+                        id: ETranslations.swap_page_recipient_add,
+                      })}
+                  </SizableText>
                   <Icon
                     name="ChevronRightSmallOutline"
                     size="$4"
                     color="$iconSubdued"
                   />
-                ) : null}
+                </XStack>
               </XStack>
-            </XStack>
-          ) : null}
-
-          {swapEnableRecipientAddress && onOpenRecipientAddress ? (
-            <XStack
-              alignItems="center"
-              justifyContent="space-between"
-              cursor="pointer"
-              onPress={onOpenRecipientAddress}
-            >
-              <SizableText size="$bodyMd" color="$textSubdued">
-                {intl.formatMessage({
-                  id: ETranslations.swap_page_recipient_send_to,
-                })}
-              </SizableText>
-              <XStack alignItems="center" gap="$1">
-                <SizableText
-                  size="$bodyMdMedium"
-                  color="$text"
-                  maxWidth={180}
-                  numberOfLines={1}
-                >
-                  {toAddressInfo.address ||
-                    intl.formatMessage({
-                      id: ETranslations.swap_page_recipient_add,
-                    })}
-                </SizableText>
-                <Icon
-                  name="ChevronRightSmallOutline"
-                  size="$4"
-                  color="$iconSubdued"
-                />
-              </XStack>
-            </XStack>
-          ) : null}
-        </YStack>
+            ) : null}
+          </YStack>
+        ) : null}
 
         {showMinSellSizeAlert ? (
           <Notice
