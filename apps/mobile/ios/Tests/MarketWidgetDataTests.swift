@@ -27,11 +27,59 @@ struct MarketWidgetDataTests {
       return try Data(contentsOf: url)
     }
     let asset = MarketWidgetAsset.defaults[2]
-    expect(reader.permitsRequests(for: asset), "Unpinned Hot Coins widgets permit the fallback asset")
+    expect(reader.permitsRequests(for: asset), "Unedited list widgets permit their default coins")
     expect(reads["trending-v1.json"] == 1 && reads["configuration-v1.json"] == 1,
       "All widget permissions must share one catalog and watchlist read")
+    let ranked = MarketWidgetAsset(kind: .asset, assetId: "ranked", chainId: nil,
+      contractAddress: nil, isNative: nil, symbol: "RANK", name: "Ranked")
+    try store.saveTrending(MarketWidgetCatalog(assets: [ranked], fetchedAt: Date()))
+    expect(reader.permitsRequests(for: ranked), "The next permission check must observe the new catalog")
     try store.saveTrending(MarketWidgetCatalog(assets: [MarketWidgetAsset.defaults[0]], fetchedAt: Date()))
-    expect(!reader.permitsRequests(for: asset), "The next permission check must observe the replaced catalog")
+    expect(!reader.permitsRequests(for: ranked), "The next permission check must observe the replaced catalog")
+    expect(reader.permitsRequests(for: asset), "The default list does not depend on the hot ranking")
+  }
+
+  // OK-68184: an unedited list showed the top three of the hot search ranking.
+  private static func testUneditedListUsesDefaultCoins() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = MarketWidgetStore(directory: directory)
+    try store.saveConfiguration(json: #"{"schemaVersion":1,"assets":[],"greenUp":true,"locale":"en-US"}"#)
+    let ranking = (0..<5).map { index in
+      MarketWidgetAsset(kind: .asset, assetId: "meme-\(index)", chainId: nil,
+        contractAddress: nil, isNative: nil, symbol: "MEME\(index)", name: "Trending")
+    }
+    try store.saveTrending(MarketWidgetCatalog(assets: ranking, fetchedAt: Date()))
+    let defaults = MarketWidgetAsset.defaults.map(\.id)
+    let binding = MarketWidgetInstanceBinding(id: UUID(), kind: .list)
+    try store.bindInstance(binding)
+    expect(store.selection(kind: .list).assets.map(\.id) == defaults
+      && store.selection(kind: .list, instanceID: binding.id).assets.map(\.id) == defaults,
+      "New and already-installed unedited lists show BTC, ETH and SOL instead of the hot ranking")
+    expect(store.selection(kind: .single).assets.map(\.id) == [defaults[0]], "The single-coin default is unchanged")
+    for instance in [nil, binding] {
+      let editor = try store.editorState(instance: instance)
+      expect(editor.settings.first { $0.kind == .list }?.assets?.map(\.id) == defaults,
+        "The editor prefills an unedited list with the default coins")
+      expect(editor.hot.map(\.id) == ranking.map(\.id), "The hot ranking still feeds the coin picker")
+    }
+    let draftJSON = try JSONSerialization.data(withJSONObject: [
+      "assets": try JSONSerialization.jsonObject(with: JSONEncoder().encode(MarketWidgetAsset.defaults)),
+      "visibleAssets": []
+    ])
+    let draft = try store.editorDraft(json: String(decoding: draftJSON, as: UTF8.self), previous: [], instance: binding)
+    let kept = try store.saveSettings(json: settingsJSON(kind: .list, assets: MarketWidgetAsset.defaults),
+      draftAssets: draft, instance: binding)
+    expect(kept.assets?.map(\.id) == defaults, "The prefilled defaults can be saved while absent from the ranking")
+    let picked = [ranking[0], MarketWidgetAsset.defaults[1], ranking[1]]
+    _ = try store.saveSettings(json: settingsJSON(kind: .list, assets: picked), instance: binding)
+    expect(store.selection(kind: .list, instanceID: binding.id).assets.map(\.id) == picked.map(\.id),
+      "A manual selection replaces the default coins")
+    let watchlist = MarketWidgetConfiguration(schemaVersion: 1, assets: Array(ranking.prefix(2)), greenUp: true, locale: "en-US")
+    try store.saveConfiguration(json: String(decoding: JSONEncoder().encode(watchlist), as: UTF8.self))
+    _ = try store.saveSettings(json: settingsJSON(kind: .list, source: .watchlist))
+    expect(store.selection(kind: .list).assets.map(\.id) == ranking.prefix(2).map(\.id),
+      "An unpinned watchlist list keeps following the watchlist")
   }
 
   private static func testLockScreenPermissionDuringMasking() throws {
@@ -1118,6 +1166,7 @@ struct MarketWidgetDataTests {
       expect(preview.editorURL == nil, "Gallery previews do not display a settings link")
     }
     try testQuotePermissionReads()
+    try testUneditedListUsesDefaultCoins()
     try testLockScreenPermissionDuringMasking()
     try testIndependentListSettings()
     try testDesktopStockSearchCandidates()
@@ -1789,8 +1838,8 @@ struct MarketWidgetDataTests {
     let legacy = store.selection(kind: .single, legacySource: .watchlist, legacyAsset: ethereum)
     expect(legacy.profileID == nil && legacy.assets.first?.id == bitcoin.id,
            "Desktop defaults ignore obsolete per-instance coin selection")
-    expect(store.selection(kind: .list, legacySource: .hot).assets.count == 2,
-           "Desktop lists use the shared default Hot source")
+    expect(store.selection(kind: .list, legacySource: .hot).assets == MarketWidgetAsset.defaults,
+           "Unedited desktop lists show the fixed default coins, not the hot ranking")
     expect(!FileManager.default.fileExists(atPath: profileFile.path),
            "Resolving an unbound widget does not generate a profile or UUID")
     let first = try store.saveProfile(json: profileJSON(name: " BTC 1 ", asset: bitcoin))
@@ -1812,8 +1861,8 @@ struct MarketWidgetDataTests {
     expect(reopened.profile(id: first.id, kind: .single) == changed,
            "Profile identity and content survive a fresh native store instance")
     let list = try store.saveProfile(json: profileJSON(kind: "list", name: "Market", source: "hot"))
-    expect(store.selection(kind: .list, profileID: list.id).assets.count == 2,
-           "List profiles resolve the current source without a single-coin selection")
+    expect(store.selection(kind: .list, profileID: list.id).assets == MarketWidgetAsset.defaults,
+           "Hot list profiles without pinned coins resolve to the fixed default coins")
     expect(store.profiles(kind: .single).count == 2 && store.profiles(kind: .list).count == 1,
            "System profile choices are filtered by widget kind")
     for invalidID in ["invalid", UUID().uuidString] {
@@ -2540,10 +2589,12 @@ struct MarketWidgetDataTests {
         expect(result.entries.first?.rows.first?.asset.id == bitcoin.id,
                "\(scenario) keeps a selected coin after it leaves the ranking")
       } else if scenario == "hotList" {
-        expect(detailCount == 3 && chartCount == 3 && trendingCount == 1,
-               "A dynamic Hot list fetches the ranking and all three prices and charts")
+        expect(detailCount == 3 && chartCount == 3 && trendingCount == 0,
+               "An unedited list fetches its three prices and charts without requesting the ranking")
+        expect(result.entries.first?.rows.map(\.asset.id) == MarketWidgetAsset.defaults.map(\.id),
+               "An unedited list shows the fixed default coins instead of the hot ranking")
         expect(result.entries.first?.rows.allSatisfy { $0.quote?.chart?.count == 24 } == true,
-               "Every Hot list row receives its chart")
+               "Every default list row receives its chart")
       } else if scenario == "watchlist" || scenario == "obsoleteBinding" {
         expect(detailCount == 1 && chartCount == 0 && trendingCount == 0,
                "A watchlist single skips the Hot ranking and day chart")
