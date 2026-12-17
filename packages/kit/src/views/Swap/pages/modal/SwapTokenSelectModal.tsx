@@ -1620,12 +1620,10 @@ const SwapTokenSelectPage = ({
     (network) => network.isAllNetworks,
   );
   const favoritesEmptyReason = favoriteView.emptyReason;
-  // Where to go from a Favorites view without rows: every network, or the one
-  // network this selector allows.
+  // Where to go from a Favorites view without rows: every network, which comes
+  // first, or the one network this selector allows.
   const emptyFavoritesNetwork = favoritesEmptyReason
-    ? [allNetwork, ...swapAllSupportNetworks].find(
-        (network) => network && !disableNetworks.includes(network.networkId),
-      )
+    ? favoriteNetworks[0]
     : undefined;
   // Without rows there is nothing to filter: a search typed in that view is a
   // search of the network above. It waits for the keyword to settle, so the
