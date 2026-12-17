@@ -3,6 +3,7 @@ export {
   buildSwapTokenSelectorAssetNetworks,
   buildSwapTokenSelectorNetworkGroups,
   getSwapTokenSelectorTokenKey,
+  removeImeCompositionSpaces,
 } from './SwapTokenSelectorDesktop.utils';
 export type {
   ISwapNetworkAsset,

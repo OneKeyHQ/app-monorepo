@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
-import type { EPageType, IElement } from '@onekeyhq/components';
+import type { EPageType } from '@onekeyhq/components';
 import {
   BUTTON_DISABLED_COLORS,
   Button,
@@ -32,6 +32,7 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import { AmountInput } from '@onekeyhq/kit/src/components/AmountInput';
 import { AmountRejectShake } from '@onekeyhq/kit/src/components/AmountKeypad';
+import { AMOUNT_KEYPAD_INPUT_PROPS } from '@onekeyhq/kit/src/components/AmountKeypad/amountKeypadRules';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useDebounce } from '@onekeyhq/kit/src/hooks/useDebounce';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
@@ -122,7 +123,10 @@ import { isQuoteRequestForStockTrade } from '../../utils/swapStockTradeControl';
 
 import SwapActionsState from './SwapActionsState';
 import { SwapAmountKeypad } from './SwapAmountKeypad';
-import { useSwapAmountKeypadStore } from './SwapAmountKeypadContext';
+import {
+  useSwapAmountKeypadPane,
+  useSwapAmountKeypadStore,
+} from './SwapAmountKeypadContext';
 import {
   SwapSettingsHeaderButton,
   SwapStockHeaderRightActionContainer,
@@ -161,11 +165,16 @@ import {
   SwapStockTradeProvider,
   useSwapStockTradeContext,
 } from './SwapStockTradeProvider';
-import { SWAP_TWO_PANE_FORM_WIDTH } from './SwapSwapMbContainer';
 import SwapTipsContainer from './SwapTipsContainer';
+import {
+  SWAP_TWO_PANE_GAP,
+  SwapTwoPaneForm,
+  SwapTwoPaneSide,
+} from './SwapTwoPane';
 import { useStockEstimatedReceiveModel } from './useStockEstimatedReceiveModel';
 
 import type { ISwapReviewTokens } from '../../utils/buildSwapReviewState';
+import type { ISwapFormPane } from '../../utils/swapTradePaneLayout';
 import type { LayoutChangeEvent, ScrollViewInstance } from 'react-native';
 import type { KeyboardAwareScrollViewRef } from 'react-native-keyboard-controller';
 
@@ -203,13 +212,16 @@ interface ISwapStockDesktopContainerProps {
   stockTradeHeader?: ReactNode;
   stockTradeIdentityLoading?: boolean;
   stockTradeToken?: ISwapToken;
-  // Devices whose screen can become wide (a foldable): when the row is wide
-  // enough, the price chart sits beside the trade ticket, as on desktop, and
-  // the positions span the page below both.
-  chartPanelCapable?: boolean;
+  // Devices whose screen can become wide (a foldable, a tablet): when the row is
+  // wide enough, the price chart sits beside the trade ticket, as on desktop,
+  // and the positions span the page below both.
+  pane?: ISwapFormPane;
 }
 
-type ISwapStockMobileContainerProps = ISwapStockDesktopContainerProps & {
+type ISwapStockMobileContainerProps = Omit<
+  ISwapStockDesktopContainerProps,
+  'embedded' | 'stockTradeHeader'
+> & {
   marketStockTrade?: boolean;
 };
 
@@ -221,27 +233,12 @@ const STOCK_ESTIMATED_RECEIVE_CONTENT_HEIGHT =
 const STOCK_TRADE_SIDE_SWITCH_WIDTH = 176;
 const STOCK_DESKTOP_CONTENT_MAX_WIDTH = 1364;
 const STOCK_RECENT_TOKEN_PAIR_SWAP_TYPES = [ESwapTabSwitchType.STOCK] as const;
-// The $5 gap between the chart and the ticket, in points.
-const STOCK_TWO_PANE_GAP = 20;
-// Narrowest width the chart is shown at. A row without room for it beside the
-// ticket leaves the chart out.
-const STOCK_TWO_PANE_MIN_CHART_WIDTH = 340;
-// Share of a row's free space the chart column and the ticket take. Beside
-// the chart the ticket's share rounds to nothing, so it keeps its width;
-// alone on its line it takes the whole line, as it does on a phone.
-const STOCK_TWO_PANE_CHART_GROW = 100_000;
-const STOCK_TWO_PANE_TICKET_GROW = 1;
 // Height the chart pane is laid out at while it has no room and is clipped
 // away, so the chart inside never has to draw into an empty box. About the
 // height the pane has beside an idle ticket, so the chart is redrawn as little
 // as possible when it comes into view. In view the pane takes the height it
 // is given: a shorter ticket must not push the chart's toolbar out of sight.
 const STOCK_TWO_PANE_HIDDEN_CHART_HEIGHT = 380;
-// Narrowest row the chart and the ticket fit side by side in.
-export const SWAP_STOCK_TWO_PANE_MIN_ROW_WIDTH =
-  SWAP_TWO_PANE_FORM_WIDTH +
-  STOCK_TWO_PANE_GAP +
-  STOCK_TWO_PANE_MIN_CHART_WIDTH;
 
 function StockTradeSideSwitch({
   value,
@@ -1082,9 +1079,7 @@ export function StockAmountInput({
           inputAccessoryViewID: keyboardBarID,
           onFocus: handleAmountInputFocus,
           onBlur: handleAmountInputBlur,
-          // The caret stays and paste still works; the system keyboard
-          // doesn't come up
-          ...(keypadApplies ? { showSoftInputOnFocus: false } : {}),
+          ...(keypadApplies ? AMOUNT_KEYPAD_INPUT_PROPS : {}),
           testID: SwapTestIDs.fromAmountInput,
         }}
         tokenSelectorTriggerProps={{
@@ -1698,7 +1693,6 @@ export function SwapStockDesktopContainer(
 
 function SwapStockMobileContent(props: ISwapStockMobileContainerProps) {
   const {
-    embedded,
     marketStockTrade,
     pageType,
     storeName,
@@ -1716,23 +1710,11 @@ function SwapStockMobileContent(props: ISwapStockMobileContainerProps) {
     alerts,
     supportNetworksList,
     stockTradeConfig,
-    stockTradeHeader,
     showThirdPartyNotice,
-    chartPanelCapable,
+    pane,
   } = props;
   const tabBarHeight = useScrollContentTabBarOffset();
-  const amountKeypadStore = useSwapAmountKeypadStore();
-  // Where this page's column is on screen, so the pay amount's keypad keeps
-  // to it (an iPad split view's left column)
-  const paneRef = useRef<IElement | null>(null);
-  const measurePane = useCallback(() => {
-    paneRef.current?.measureInWindow((x, _y, width) => {
-      amountKeypadStore?.setState({
-        paneX: Math.round(x),
-        paneWidth: Math.round(width),
-      });
-    });
-  }, [amountKeypadStore]);
+  const { keypadStore, pageRef, measurePane } = useSwapAmountKeypadPane(pane);
   const scrollViewRef = useRef<KeyboardAwareScrollViewRef>(null);
   useSwapHistoryScrollToTop(scrollViewRef);
   const bottomOffset = KEYBOARD_AWARE_SCROLL_BOTTOM_OFFSET + 60;
@@ -1792,15 +1774,25 @@ function SwapStockMobileContent(props: ISwapStockMobileContainerProps) {
       onSelectRecentTokenPairs={handleSelectRecentStockTokenPairs}
       compact
       stockTradeConfig={stockTradeConfig}
-      stockTradeHeader={
-        embedded ? (
-          stockTradeHeader
-        ) : (
-          <SwapStockVariantSelector hasMarketPanel={false} />
-        )
-      }
+      stockTradeHeader={<SwapStockVariantSelector hasMarketPanel={false} />}
     />
   );
+
+  const tips = (
+    <SwapTipsContainer pageType={pageType} maxWidth={pane?.maxPageWidth} />
+  );
+  // A tablet has the ticket first, where the other trade tabs have their form, so
+  // switching tabs never moves the form.
+  const isTicketFirst = !!pane?.isEven;
+  const ticketColumn = pane ? (
+    <SwapTwoPaneForm pt={pane.topInset}>
+      {pane.topInset ? tips : null}
+      {isTicketFirst && !pane.isHidden ? (
+        <SwapStockMobileHeader statusBesideTicker />
+      ) : null}
+      {stockTradeTicket}
+    </SwapTwoPaneForm>
+  ) : null;
 
   let tradeModalSettings: ReactNode;
   if (marketStockTrade) {
@@ -1828,9 +1820,9 @@ function SwapStockMobileContent(props: ISwapStockMobileContainerProps) {
       bottomOffset={bottomOffset}
       // The in-app keypad isn't the system keyboard, which on-drag dismissal
       // puts away
-      onScrollBeginDrag={amountKeypadStore?.handleScrollBeginDrag}
+      onScrollBeginDrag={keypadStore?.handleScrollBeginDrag}
     >
-      {embedded ? null : <SwapTipsContainer pageType={pageType} />}
+      {pane?.topInset ? null : tips}
       <YStack
         testID={SwapTestIDs.stockMobileContainer}
         // pt $1 + the header pill's py $1 puts the stock symbol at the same
@@ -1841,8 +1833,17 @@ function SwapStockMobileContent(props: ISwapStockMobileContainerProps) {
         pb="$5"
         gap="$2"
         flex={1}
+        width="100%"
+        maxWidth={pane?.maxPageWidth}
+        alignSelf="center"
       >
-        {chartPanelCapable && !embedded ? (
+        {/* With no chart in view the header spans the page, laid out like on a
+            phone. With one it heads the first column: the company is picked
+            before its issuer, or above the chart when the chart comes first. */}
+        {pane?.isHidden ? (
+          <SwapStockMobileHeader tradeModalSettings={tradeModalSettings} />
+        ) : null}
+        {pane ? (
           // One wrapping row decides the layout, so it is right in the very
           // frame the screen changes: a state read back from onLayout lands
           // several frames late and the ticket would jump. The two columns
@@ -1850,14 +1851,20 @@ function SwapStockMobileContent(props: ISwapStockMobileContainerProps) {
           // under the header and fills the row like on a phone. In a wide row
           // they share a line: the ticket keeps the width it has on the folded
           // screen at the row's end and the first column takes the rest.
-          <XStack flexWrap="wrap" columnGap={STOCK_TWO_PANE_GAP} rowGap="$3">
-            <YStack
-              flexGrow={STOCK_TWO_PANE_CHART_GROW}
-              flexShrink={1}
-              flexBasis={STOCK_TWO_PANE_MIN_CHART_WIDTH}
-              minWidth={0}
+          <XStack
+            flexWrap="wrap"
+            columnGap={SWAP_TWO_PANE_GAP}
+            rowGap={pane.isHidden ? 0 : '$3'}
+          >
+            {isTicketFirst ? ticketColumn : null}
+            <SwapTwoPaneSide
+              pane={pane}
+              // Level with the page's tabs when it starts at the top
+              pt={pane.topInset ? '$1' : '$0'}
             >
-              <SwapStockMobileHeader statusBesideTicker />
+              {isTicketFirst ? null : (
+                <SwapStockMobileHeader statusBesideTicker />
+              )}
               {/* The chart takes the height the ticket leaves under the
                   header, which is none when the ticket has wrapped under it.
                   It stays mounted there, clipped and at a real size, so
@@ -1883,25 +1890,16 @@ function SwapStockMobileContent(props: ISwapStockMobileContainerProps) {
                   <SwapStockMarketPanel chartPane />
                 </YStack>
               </YStack>
-            </YStack>
-            <YStack
-              flexGrow={STOCK_TWO_PANE_TICKET_GROW}
-              flexShrink={1}
-              flexBasis={SWAP_TWO_PANE_FORM_WIDTH}
-              minWidth={0}
-            >
-              {stockTradeTicket}
-            </YStack>
+            </SwapTwoPaneSide>
+            {isTicketFirst ? null : ticketColumn}
           </XStack>
         ) : (
           <>
-            {embedded ? null : (
-              <SwapStockMobileHeader tradeModalSettings={tradeModalSettings} />
-            )}
+            <SwapStockMobileHeader tradeModalSettings={tradeModalSettings} />
             {stockTradeTicket}
           </>
         )}
-        {embedded || isDesktopModalPage ? null : (
+        {isDesktopModalPage ? null : (
           <SwapStockMobilePositions
             networks={supportNetworksList}
             storeName={storeName}
@@ -1911,9 +1909,9 @@ function SwapStockMobileContent(props: ISwapStockMobileContainerProps) {
       </YStack>
     </Keyboard.AwareScrollView>
   );
-  if (!amountKeypadStore) return page;
+  if (!keypadStore) return page;
   return (
-    <YStack flex={1} ref={paneRef} onLayout={measurePane}>
+    <YStack flex={1} ref={pageRef} onLayout={measurePane}>
       {page}
     </YStack>
   );

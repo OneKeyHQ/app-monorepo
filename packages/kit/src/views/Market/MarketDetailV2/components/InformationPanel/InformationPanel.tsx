@@ -261,7 +261,9 @@ export function InformationPanel({
       ai="flex-start"
       width="100%"
     >
-      <YStack>
+      {/* A long price change runs on below the audit badge, which it would
+          otherwise push out of a narrow column. */}
+      <YStack {...(isMobileLayout ? { flexShrink: 1, minWidth: 0 } : null)}>
         <YStack pointerEvents="none">
           {isPreviewTokenDetail || pendingMarketAsset ? (
             <BaseMarketTokenPrice

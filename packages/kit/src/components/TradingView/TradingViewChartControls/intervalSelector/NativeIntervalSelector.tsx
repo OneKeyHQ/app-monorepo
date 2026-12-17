@@ -34,7 +34,7 @@ const FULL_WIDTH_MORE_CONTROL_FLEX = 1.2;
 interface ITradingViewNativeIntervalSelectorProps {
   compactMobileLayout?: boolean;
   // The regular toolbar has room for as many preferred intervals as the
-  // compact chart, e.g. a tablet split-view pane or a full-width tablet window.
+  // compact chart, e.g. a tablet column or a full-width tablet window.
   wideMobileLayout?: boolean;
   renderMobileIntervals?: (
     props: ITradingViewIntervalSegmentsProps,

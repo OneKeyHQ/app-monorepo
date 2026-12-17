@@ -69,6 +69,7 @@ type IMockInputProps = {
   ref?: { current: unknown };
   inputAccessoryViewID?: string;
   showSoftInputOnFocus?: boolean;
+  disableKeyboardShortcuts?: boolean;
   'aria-label'?: string;
   onFocus?: () => void;
   onBlur?: () => void;
@@ -776,6 +777,9 @@ it('with the in-app keypad the pay amount keeps the system keyboard and its bar 
   const view = renderWithKeypad(ESwapDirectionType.FROM);
 
   expect(mockLastInputProps?.showSoftInputOnFocus).toBe(false);
+  // iPadOS would float its shortcut bar there and report it as a keyboard,
+  // which lifts the keys over the page's button
+  expect(mockLastInputProps?.disableKeyboardShortcuts).toBe(true);
   expect(view.queryByTestId('keyboard-stages')).toBeNull();
   expect(
     view.getByTestId('amount').getAttribute('data-accessory-id'),
@@ -798,6 +802,7 @@ it('with the in-app keypad each card names its amount for screen readers', () =>
   renderWithKeypad(ESwapDirectionType.TO);
   expect(mockLastInputProps?.['aria-label']).toBe('swap_page.to');
   expect(mockLastInputProps?.showSoftInputOnFocus).toBeUndefined();
+  expect(mockLastInputProps?.disableKeyboardShortcuts).toBeUndefined();
 });
 
 describe('funding entry looking up its pay token', () => {

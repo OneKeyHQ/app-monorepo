@@ -7,6 +7,7 @@ import {
   buildSwapTokenSelectorAssetNetworks,
   buildSwapTokenSelectorNetworkGroups,
   getSwapTokenSelectorTokenKey,
+  removeImeCompositionSpaces,
   resolveSwapTokenSelectorAssetNetworks,
   resolveSwapTokenSelectorNetworkGroups,
   updateSwapTokenSelectorNetworkSnapshot,
@@ -117,6 +118,11 @@ describe('SwapTokenSelectorDesktop.utils', () => {
         .find(({ network: item }) => item.networkId === 'ethereum')
         ?.children.map((item) => item.networkId),
     ).toEqual(['arbitrum', 'optimism']);
+  });
+
+  it('joins the letters an unfinished iOS pinyin word keeps apart', () => {
+    expect(removeImeCompositionSpaces('e\u2006th')).toBe('eth');
+    expect(removeImeCompositionSpaces('usd coin')).toBe('usd coin');
   });
 
   it('filters networks by name without hardcoding a chain name', () => {

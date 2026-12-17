@@ -24,6 +24,8 @@ let mockFocusedTab: string;
 const mockJump = jest.fn();
 let mockMode: 'perp' | 'spot' = 'perp';
 let mockInfoLoading = false;
+let mockPane: 'primary' | 'secondary' | undefined;
+let mockTopChartEnabled: boolean;
 const mockNavigate = { pop: jest.fn(), pushModal: jest.fn() };
 
 jest.mock('react-intl', () => ({
@@ -109,11 +111,11 @@ jest.mock('@onekeyhq/components', () => {
     Spinner: () => <div data-testid="preview" />,
     usePageWidth: () => 400,
     useSafeAreaInsets: () => ({ top: 0, bottom: 0 }),
-    useIsSplitDetailActive: () => false,
+    useInPagePane: () => mockPane,
+    useTabSceneWindow: () => ({ width: 1133, height: 744 }),
     RefreshControl: () => null,
     XStack: Stack,
     YStack: Stack,
-    useIsSplitMainActive: () => false,
     useScrollContentTabBarOffset: () => 0,
   };
 });
@@ -177,7 +179,13 @@ jest.mock('../components/PerpMobileNetworkAlert', () => ({
   PerpMobileNetworkAlert: () => null,
 }));
 jest.mock('../components/PerpMobileTopChartProvider', () => ({
-  PerpMobileTopChartProvider: ({ children }: PropsWithChildren) => children,
+  PerpMobileTopChartProvider: ({
+    children,
+    isEnabled,
+  }: PropsWithChildren<{ isEnabled: boolean }>) => {
+    mockTopChartEnabled = isEnabled;
+    return children;
+  },
   PerpMobileTopChartTicker: () => <div data-testid="ticker" />,
   PerpMobileTopChartContent: () => null,
 }));
@@ -222,7 +230,12 @@ jest.mock(
 jest.mock('@onekeyhq/kit/src/utils/onboardingEntryGate', () => ({
   shouldRedirectOnboardingToTravelMode: () => false,
 }));
-jest.mock('@onekeyhq/kit/src/views/Market/components/PerpsBadges', () => ({}));
+jest.mock('@onekeyhq/kit/src/views/Market/components/PerpsBadges', () => ({
+  PerpDexBadge: () => null,
+}));
+jest.mock('@onekeyhq/kit/src/components/TradingModeBadge', () => ({
+  TradingModeBadge: () => null,
+}));
 jest.mock('../../../hooks/useAppNavigation', () => ({
   __esModule: true,
   default: () => mockNavigate,
@@ -296,7 +309,9 @@ jest.mock('../components/PerpRecentTrades', () => ({
 jest.mock('../components/TickerBar/MobilePerpMarketHeader', () => ({
   MobilePerpMarketHeader: () => null,
 }));
-jest.mock('../components/TokenSelector/PerpTokenSelectorRow', () => ({}));
+jest.mock('../components/TokenSelector/PerpTokenSelectorRow', () => ({
+  FavoriteButton: () => null,
+}));
 jest.mock('../PerpsProviderMirror', () => ({
   PerpsProviderMirror: ({ children }: PropsWithChildren) => children,
 }));
@@ -308,6 +323,10 @@ jest.mock('../utils/PerpsCensusProfiler', () => ({
   PerpsCensusProfiler: ({ children }: PropsWithChildren) => children,
 }));
 
+afterEach(() => {
+  mockPane = undefined;
+});
+
 it('measures recall impressions inside the clipped pager below the ticker', () => {
   mockFocusedTab = ETabName.Positions;
   const view = render(<PerpMobilePagerLayout />);
@@ -315,6 +334,24 @@ it('measures recall impressions inside the clipped pager below the ticker', () =
   expect(viewport?.contains(view.getByTestId('recall-banner'))).toBe(true);
   expect(viewport?.contains(view.getByTestId('ticker'))).toBe(false);
   expect(viewport?.style.overflow).toBe('hidden');
+});
+
+it('leaves the chart to the column beside the form on a tablet in landscape', () => {
+  mockFocusedTab = ETabName.Positions;
+  const view = render(<PerpMobilePagerLayout />);
+  expect(mockTopChartEnabled).toBe(true);
+  mockPane = 'primary';
+  view.rerender(<PerpMobilePagerLayout />);
+  expect(mockTopChartEnabled).toBe(false);
+  view.unmount();
+
+  // The chart fills that column, so the column has no pages to swipe.
+  mockPane = undefined;
+  const market = render(<MobilePerpMarket />);
+  expect(market.queryByTestId('page-orderbook')).toBeTruthy();
+  mockPane = 'secondary';
+  market.rerender(<MobilePerpMarket />);
+  expect(market.queryByTestId('page-orderbook')).toBeNull();
 });
 
 it('previews first visits and hidden orders without mounting or activating the destination', () => {
