@@ -21,16 +21,27 @@ import { PrimeLoginDialogCancelError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { IRedemptionCenterSource } from '@onekeyhq/shared/src/logger/scopes/referral/scenes/redemption';
+import { EPrizeRedemptionErrorCode } from '@onekeyhq/shared/src/referralCode/prizeClaim';
+import type { IRedemptionCodeResolveData } from '@onekeyhq/shared/src/referralCode/prizeClaim';
 import { EBtcRewardErrorCode } from '@onekeyhq/shared/src/referralCode/type';
+import type { IBtcRewardVerifyCodeData } from '@onekeyhq/shared/src/referralCode/type';
 import {
   EModalReferFriendsRoutes,
   EModalRoutes,
 } from '@onekeyhq/shared/src/routes';
 
-import { isTypedRedemptionCode } from '../prize/utils';
 import { RedemptionTestIDs } from '../testIDs';
 
 import { showRedemptionSuccessDialog } from './RedemptionSuccessDialog';
+
+const PRIZE_ONLY_ERROR_CODES = new Set<number>([
+  EPrizeRedemptionErrorCode.UpgradeRequired,
+  EPrizeRedemptionErrorCode.CodeUsed,
+  EPrizeRedemptionErrorCode.CampaignNotStarted,
+  EPrizeRedemptionErrorCode.CampaignEnded,
+  EPrizeRedemptionErrorCode.CampaignPaused,
+  EPrizeRedemptionErrorCode.ConfigChanged,
+]);
 
 interface IRedemptionFormValues {
   code: string;
@@ -71,188 +82,161 @@ function RedemptionCenterDialogContent({
     });
   }, [navigation, onClose]);
 
-  // Typed codes (OK + type letter) are resolved by the server first. Prize
-  // codes open the claim form here; BTC, rebate and Prime codes return false
-  // and continue down the existing flow.
-  const resolveTypedCode = useCallback(
-    async (code: string, preventClose?: () => void): Promise<boolean> => {
-      const result =
-        await backgroundApiProxy.serviceReferralCode.resolveRedemptionCode({
-          code,
-        });
-      if (!result.success) {
-        form.setError('code', {
-          message:
-            result.error.code === EBtcRewardErrorCode.Unknown ||
-            !result.error.message
-              ? intl.formatMessage({
-                  id: ETranslations.redemption_btc_confirm_error_desc,
-                })
-              : result.error.message,
-        });
-        preventClose?.();
-        return true;
-      }
-      const { type, prizeCampaign, message } = result.data;
-      if (type === 'unsupported') {
-        form.setError('code', {
-          message:
-            message ||
-            intl.formatMessage({
-              id: ETranslations.redemption_invalid_code_error,
-            }),
-        });
-        preventClose?.();
-        return true;
-      }
-      if (type !== 'prizeCampaign' || !prizeCampaign) return false;
-      const { myClaim, ...config } = prizeCampaign;
-      await onClose?.();
-      if (myClaim) {
-        navigation.pushModal(EModalRoutes.ReferFriendsModal, {
-          screen: EModalReferFriendsRoutes.PrizeClaimDetail,
-          params: { record: myClaim },
-        });
-        return true;
-      }
-      navigation.pushModal(EModalRoutes.ReferFriendsModal, {
-        screen: EModalReferFriendsRoutes.PrizeClaim,
-        params: { code, config },
+  const showCodeError = useCallback(
+    (message: string | undefined, preventClose?: () => void) => {
+      form.setError('code', {
+        message:
+          message ||
+          intl.formatMessage({
+            id: ETranslations.redemption_invalid_code_error,
+          }),
       });
-      return true;
+      preventClose?.();
     },
-    [form, intl, navigation, onClose],
+    [form, intl],
   );
 
+  const openPrizeCampaign = useCallback(
+    async (
+      code: string,
+      prizeCampaign: NonNullable<IRedemptionCodeResolveData['prizeCampaign']>,
+    ) => {
+      const { myClaim, ...config } = prizeCampaign;
+      await onClose?.();
+      navigation.pushModal(
+        EModalRoutes.ReferFriendsModal,
+        myClaim
+          ? {
+              screen: EModalReferFriendsRoutes.PrizeClaimDetail,
+              params: { record: myClaim },
+            }
+          : {
+              screen: EModalReferFriendsRoutes.PrizeClaim,
+              params: { code, config },
+            },
+      );
+    },
+    [navigation, onClose],
+  );
+
+  const openBtcReward = useCallback(
+    async (codeInfo: IBtcRewardVerifyCodeData) => {
+      // Resolving only validates the code; the actual redemption is the
+      // commit at the end of the BTC reward flow. Log success there.
+      defaultLogger.referral.redemption.btcRewardCodeVerifyResult({
+        result: 'success',
+        source,
+        hasInitialCode,
+      });
+      await onClose?.();
+      navigation.pushModal(EModalRoutes.ReferFriendsModal, {
+        screen: EModalReferFriendsRoutes.BtcRewardVerifyVoucher,
+        params: {
+          codeInfo: {
+            codeId: codeInfo.codeId,
+            batchName: codeInfo.batchName,
+            rewardUsd: codeInfo.rewardUsd,
+          },
+        },
+      });
+    },
+    [hasInitialCode, navigation, onClose, source],
+  );
+
+  // Rebate level codes need OneKey ID; the redemption center entry itself
+  // does not, so log in only once the code is known to need it.
+  const redeemRebateLevel = useCallback(
+    async (code: string, preventClose?: () => void) => {
+      if (!isLoggedIn) {
+        try {
+          await loginOneKeyId();
+        } catch (loginError) {
+          if (loginError instanceof PrimeLoginDialogCancelError) {
+            preventClose?.();
+            return;
+          }
+          throw loginError;
+        }
+      }
+      defaultLogger.referral.redemption.startRedeem(code);
+      const result = await backgroundApiProxy.serviceReferralCode.redeemCode({
+        code,
+      });
+      if (!result.success) {
+        const message = result.error?.message;
+        defaultLogger.referral.redemption.redeemFailed(
+          code,
+          message ?? 'Redemption failed',
+        );
+        showCodeError(message, preventClose);
+        return;
+      }
+      defaultLogger.referral.redemption.redeemSuccess(code);
+      await onClose?.();
+      showRedemptionSuccessDialog({ upgradeInfo: result.upgradeInfo });
+      onSuccess?.();
+    },
+    [isLoggedIn, loginOneKeyId, onClose, onSuccess, showCodeError],
+  );
+
+  // The server tells what a code is; each type opens its own flow. Types
+  // this version does not know (added later) read as unsupported.
   const performRedeem = useCallback(
     async (code: string, preventClose?: () => void) => {
       setIsSubmitting(true);
       form.clearErrors('code');
-      let isLegacyFallback = false;
-      let hasLoggedBtcVerifyResult = false;
-
+      // Which step threw decides what the catch logs.
+      let stage: 'resolve' | 'open' | 'rebate' = 'resolve';
       try {
-        if (
-          isTypedRedemptionCode(code) &&
-          (await resolveTypedCode(code, preventClose))
-        ) {
-          return;
-        }
-        // Server has no unified endpoint, so dispatch between the two
-        // redemption modes (BTC reward vs legacy rebate level upgrade) by
-        // trying btc-reward first and falling back to redeemCode only when
-        // the server confirms the code is unknown to BTC (CodeNotFound).
-        const btcResult =
-          await backgroundApiProxy.serviceReferralCode.btcRewardVerifyCode({
+        const result =
+          await backgroundApiProxy.serviceReferralCode.resolveRedemptionCode({
             code,
           });
-
-        if (btcResult.success) {
-          defaultLogger.referral.redemption.btcRewardCodeVerifyResult({
-            result: 'success',
-            source,
-            hasInitialCode,
-          });
-          hasLoggedBtcVerifyResult = true;
-
-          // verify-code only validates the code; the actual redemption is the
-          // commit at the end of the BTC reward flow. Log success there.
-          await onClose?.();
-          navigation.pushModal(EModalRoutes.ReferFriendsModal, {
-            screen: EModalReferFriendsRoutes.BtcRewardVerifyVoucher,
-            params: {
-              codeInfo: {
-                codeId: btcResult.data.codeId,
-                batchName: btcResult.data.batchName,
-                rewardUsd: btcResult.data.rewardUsd,
-              },
-            },
-          });
-          return;
-        }
-
-        // Only the server-confirmed "this code is not in the BTC system"
-        // signal (CodeNotFound, 100_304) triggers the legacy fallback.
-        // InvalidCode (100_300) means the code IS a BTC code but is bad
-        // (format/expired/used) — surface that directly instead of
-        // routing the user through a misleading OneKey ID login. Transport
-        // / envelope failures normalize to Unknown and also stay on the
-        // BTC path so a real BTC code during a BTC outage is not sent
-        // down the legacy channel.
-        if (btcResult.error.code !== EBtcRewardErrorCode.CodeNotFound) {
-          defaultLogger.referral.redemption.btcRewardCodeVerifyResult({
-            result: 'failed',
-            source,
-            hasInitialCode,
-            errorCode: btcResult.error.code,
-          });
-          hasLoggedBtcVerifyResult = true;
-
-          const message =
-            btcResult.error.code === EBtcRewardErrorCode.Unknown
+        stage = 'open';
+        if (!result.success) {
+          // Campaign-state errors are prize-only; keep them out of BTC stats.
+          const errorCode: number = result.error.code;
+          if (!PRIZE_ONLY_ERROR_CODES.has(errorCode)) {
+            defaultLogger.referral.redemption.btcRewardCodeVerifyResult({
+              result: 'failed',
+              source,
+              hasInitialCode,
+              errorCode,
+            });
+          }
+          showCodeError(
+            result.error.code === EBtcRewardErrorCode.Unknown
               ? intl.formatMessage({
                   id: ETranslations.redemption_btc_confirm_error_desc,
                 })
-              : btcResult.error.message;
-          form.setError('code', { message });
-          preventClose?.();
-          return;
-        }
-
-        defaultLogger.referral.redemption.btcRewardCodeVerifyResult({
-          result: 'not_found',
-          source,
-          hasInitialCode,
-          errorCode: btcResult.error.code,
-        });
-        hasLoggedBtcVerifyResult = true;
-        isLegacyFallback = true;
-
-        // legacy redeemCode requires OneKey ID auth; prompt login before the
-        // fallback so logged-out users can still redeem a legacy rebate code
-        // (the redemption center entry no longer gates on login).
-        if (!isLoggedIn) {
-          try {
-            await loginOneKeyId();
-          } catch (loginError) {
-            if (loginError instanceof PrimeLoginDialogCancelError) {
-              preventClose?.();
-              return;
-            }
-            throw loginError;
-          }
-        }
-
-        defaultLogger.referral.redemption.startRedeem(code);
-
-        const result = await backgroundApiProxy.serviceReferralCode.redeemCode({
-          code,
-        });
-
-        if (!result.success) {
-          defaultLogger.referral.redemption.redeemFailed(
-            code,
-            result.error?.message ?? 'Redemption failed',
+              : result.error.message,
+            preventClose,
           );
-          form.setError('code', {
-            message:
-              result.error?.message ??
-              intl.formatMessage({
-                id: ETranslations.redemption_invalid_code_error,
-              }),
-          });
-          preventClose?.();
           return;
         }
-
-        defaultLogger.referral.redemption.redeemSuccess(code);
-
-        await onClose?.();
-        showRedemptionSuccessDialog({
-          upgradeInfo: result.upgradeInfo,
-        });
-
-        onSuccess?.();
+        const { type, prizeCampaign, btcReward, message } = result.data;
+        if (type === 'prizeCampaign' && prizeCampaign) {
+          await openPrizeCampaign(code, prizeCampaign);
+          return;
+        }
+        if (type === 'btcReward' && btcReward) {
+          await openBtcReward(btcReward);
+          return;
+        }
+        // Prime codes still go through the rebate redeem as before; sending
+        // them to the Prime page is a follow-up.
+        if (type === 'rebateLevel' || type === 'prime') {
+          defaultLogger.referral.redemption.btcRewardCodeVerifyResult({
+            result: 'not_found',
+            source,
+            hasInitialCode,
+            errorCode: EBtcRewardErrorCode.CodeNotFound,
+          });
+          stage = 'rebate';
+          await redeemRebateLevel(code, preventClose);
+          return;
+        }
+        showCodeError(message, preventClose);
       } catch (error) {
         const axiosError = error as {
           response?: { data?: { message?: string } };
@@ -260,9 +244,9 @@ function RedemptionCenterDialogContent({
         const errorMessage =
           axiosError?.response?.data?.message ??
           (error instanceof Error ? error.message : String(error));
-        if (isLegacyFallback) {
+        if (stage === 'rebate') {
           defaultLogger.referral.redemption.redeemError(code, errorMessage);
-        } else if (!hasLoggedBtcVerifyResult) {
+        } else if (stage === 'resolve') {
           defaultLogger.referral.redemption.btcRewardCodeVerifyResult({
             result: 'failed',
             source,
@@ -270,14 +254,7 @@ function RedemptionCenterDialogContent({
             errorCode: EBtcRewardErrorCode.Unknown,
           });
         }
-        form.setError('code', {
-          message:
-            errorMessage ??
-            intl.formatMessage({
-              id: ETranslations.redemption_invalid_code_error,
-            }),
-        });
-        preventClose?.();
+        showCodeError(errorMessage, preventClose);
       } finally {
         setIsSubmitting(false);
       }
@@ -286,12 +263,10 @@ function RedemptionCenterDialogContent({
       form,
       hasInitialCode,
       intl,
-      isLoggedIn,
-      loginOneKeyId,
-      navigation,
-      onClose,
-      onSuccess,
-      resolveTypedCode,
+      openBtcReward,
+      openPrizeCampaign,
+      redeemRebateLevel,
+      showCodeError,
       source,
     ],
   );

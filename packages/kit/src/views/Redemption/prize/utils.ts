@@ -10,15 +10,6 @@ export function normalizePrizeCode(code: string): string {
   return code.replace(/[\s-]/g, '').toUpperCase();
 }
 
-/**
- * Codes shaped `OK` + type letter + 10 characters (prize `OKG`, Prime `OKP`,
- * types added later) are typed by the server's code/resolve. Older 8- and
- * 16-character codes keep the BTC-then-rebate flow.
- */
-export function isTypedRedemptionCode(code: string): boolean {
-  return /^OK[A-Z][0-9A-Z]{10}$/.test(normalizePrizeCode(code));
-}
-
 function toSubmitAddress(a: IPrizeAddressValue): IPrizeAddressValue {
   const out: IPrizeAddressValue = {
     country: a.country,

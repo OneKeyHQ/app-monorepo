@@ -1,3 +1,5 @@
+import type { IBtcRewardVerifyCodeData } from './type';
+
 // Shapes of the rebate prize-claim endpoints (OK-68864): code resolve,
 // claim submit and claim history.
 
@@ -139,6 +141,8 @@ export interface IRedemptionCodeResolveData {
   requiresLogin: boolean;
   /** Localized hint for `unsupported` codes (e.g. update the App). */
   message?: string;
+  /** Same fields as btc-reward/verify-code, set for an unused BTC code. */
+  btcReward: IBtcRewardVerifyCodeData | null;
   prizeCampaign: (IPrizeClaimConfig & { myClaim?: IPrizeClaimRecord }) | null;
 }
 
