@@ -14,6 +14,7 @@ import { NativeScroller } from 'react-native-pager-view';
 
 import {
   RefreshControl,
+  Spinner,
   XStack,
   YStack,
   useIsSplitMainActive,
@@ -60,6 +61,7 @@ import {
   usePerpMobileInfoTabTitles,
 } from './PerpMobileLayout';
 import {
+  ETabName,
   type IPerpMobileInfoTab,
   PERP_MOBILE_INFO_TABS,
   getMobileInfoPanelTab,
@@ -131,15 +133,24 @@ const PerpMobilePagerPage = memo(
         <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
       }
     >
-      {/* A tab's list mounts on its first visit and then stays mounted, as
-          in the scroll layout, so its local state survives tab switches. */}
-      {isMounted ? (
-        <PerpMobileInfoPanelBody
-          tab={tab}
-          isActive={isActive}
-          onViewTpslOrders={onViewTpslOrders}
-        />
-      ) : null}
+      <View
+        collapsable={platformEnv.isNativeAndroid ? false : undefined}
+        pointerEvents={isActive ? 'auto' : 'none'}
+        accessibilityElementsHidden={!isActive}
+        importantForAccessibility={isActive ? 'auto' : 'no-hide-descendants'}
+      >
+        {isMounted ? (
+          <PerpMobileInfoPanelBody
+            tab={tab}
+            isActive={isActive}
+            onViewTpslOrders={onViewTpslOrders}
+          />
+        ) : null}
+        {/* Inactive orders retain their state but drop their native tree. */}
+        {!isMounted || (!isActive && tab === ETabName.OpenOrders) ? (
+          <Spinner py="$10" />
+        ) : null}
+      </View>
     </NativeScroller>
   ),
 );
@@ -193,7 +204,6 @@ export function PerpMobilePagerLayout() {
     handleRefresh,
   } = usePerpMobileInfoPanel();
   const visitedTabs = useVisitedTabs(activeTab);
-  const [initialTab] = useState(activeTab);
 
   // Route state, a pending tab from a notification and the switch-tab event
   // all change the selection outside the pager; move the pager to it.
@@ -309,7 +319,7 @@ export function PerpMobilePagerLayout() {
               ref={pagerRef}
               testID="perp-mobile-pager"
               pages={pages}
-              initialTabName={initialTab}
+              initialTabName={activeTab}
               renderHeader={renderHeader}
               renderTabBar={renderPagerTabBarDivider}
               getStickyHeaderHeight={getPagerStickyHeight}

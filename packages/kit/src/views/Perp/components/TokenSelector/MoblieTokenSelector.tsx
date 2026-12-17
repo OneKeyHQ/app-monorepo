@@ -95,6 +95,7 @@ import {
   buildPerpTokenSelectorCategoryTabs,
   buildPerpTokenSelectorTabs,
   buildPrimaryTabs,
+  capturePerpTokenSelectorFrozenSort,
   filterPerpTokenSelectorSpotItemsBySearch,
   filterPerpTokenSelectorSpotItemsByVolume,
   getNextPerpTokenSelectorActiveTabConfig,
@@ -110,7 +111,6 @@ import {
   isPerpTokenSelectorPerpsTab,
   isPerpTokenSelectorSortFieldActive,
   isPerpTokenSelectorSpotTab,
-  shouldRefreshPerpTokenSelectorSortSnapshot,
 } from '../../utils/tokenSelectorTabs';
 
 import { FavoritesEmptyState } from './FavoritesEmptyState';
@@ -134,6 +134,7 @@ function hasSpotVolumeData(
 }
 
 const TOKEN_SELECTOR_ROW_HEIGHT = 60;
+const EMPTY_SPOT_SORT_SNAPSHOT: ISpotAssetCtxsMap = {};
 
 const PrimaryTabItem = memo(
   ({
@@ -385,89 +386,35 @@ function MobileTokenSelectorModal({
     });
   }, [actions, displayActiveTab]);
 
-  // Freeze sort order; only refresh on sort config change or first data arrival.
-  // Does NOT track activeTab — tab switches should not refresh the snapshot.
-  const ctxSnapshotRef = useRef(assetCtxsByDex);
-  const [perpSortSnapshot, setPerpSortSnapshot] = useState(assetCtxsByDex);
-  const lastSortRef = useRef<{
-    field?: string;
-    direction?: string;
-    sortSource?: IPerpTokenSelectorConfig['sortSource'];
-    sortSourceTab?: IPerpTokenSelectorConfig['sortSourceTab'];
-  } | null>(null);
+  const sortInputs = {
+    sort: {
+      field: selectorConfig?.field,
+      direction: selectorConfig?.direction,
+      sortSource: selectorConfig?.sortSource,
+      sortSourceTab: selectorConfig?.sortSourceTab,
+    },
+    perp: assetCtxsByDex,
+    spot: shouldEnableSpotData ? spotPriceMap : undefined,
+  };
+  const [frozenSort, setFrozenSort] = useState(() =>
+    capturePerpTokenSelectorFrozenSort(sortInputs),
+  );
+  const nextSort = capturePerpTokenSelectorFrozenSort({
+    ...sortInputs,
+    previous: frozenSort,
+  });
+  // Commit the frozen data in the same render as the Android adapter key.
+  if (nextSort !== frozenSort) {
+    setFrozenSort(nextSort);
+  }
+  const { key: sortKey, perp: perpSortSnapshot } = nextSort;
+  const spotPriceSnapshot = nextSort.spot ?? EMPTY_SPOT_SORT_SNAPSHOT;
+
   useEffect(() => {
-    const field = selectorConfig?.field;
-    const direction = selectorConfig?.direction;
-    const sortSource = selectorConfig?.sortSource;
-    const sortSourceTab = selectorConfig?.sortSourceTab;
-    const last = lastSortRef.current;
-    // Also refresh when snapshot is empty (first WS data arrival after mount)
-    const snapshotEmpty = !ctxSnapshotRef.current?.some(
-      (arr) => arr?.length > 0,
-    );
-    const shouldRefresh = shouldRefreshPerpTokenSelectorSortSnapshot({
-      lastSort: last,
-      field,
-      direction,
-      sortSource,
-      sortSourceTab,
-      snapshotEmpty,
-    });
-    if (!shouldRefresh) {
-      return;
-    }
-    lastSortRef.current = { field, direction, sortSource, sortSourceTab };
-    ctxSnapshotRef.current = assetCtxsByDex;
-    setPerpSortSnapshot(assetCtxsByDex);
-    if (
-      last?.field !== field ||
-      last?.direction !== direction ||
-      last?.sortSource !== sortSource ||
-      last?.sortSourceTab !== sortSourceTab
-    ) {
+    if (!platformEnv.isNativeAndroid) {
       scrollListToTop();
     }
-  }, [
-    selectorConfig?.direction,
-    selectorConfig?.field,
-    selectorConfig?.sortSource,
-    selectorConfig?.sortSourceTab,
-    assetCtxsByDex,
-    scrollListToTop,
-  ]);
-
-  const [spotPriceSnapshot, setSpotPriceSnapshot] = useState<ISpotAssetCtxsMap>(
-    {},
-  );
-  const spotLastSortRef = useRef<{
-    field?: string;
-    direction?: IPerpTokenSelectorConfig['direction'];
-  } | null>(null);
-  useEffect(() => {
-    if (!shouldEnableSpotData) {
-      return;
-    }
-    const field = selectorConfig?.field;
-    const direction = selectorConfig?.direction;
-    const snapshotEmpty = Object.keys(spotPriceSnapshot).length === 0;
-    const shouldRefresh = shouldRefreshPerpTokenSelectorSortSnapshot({
-      lastSort: spotLastSortRef.current,
-      field,
-      direction,
-      snapshotEmpty,
-    });
-    if (!shouldRefresh) {
-      return;
-    }
-    spotLastSortRef.current = { field, direction };
-    setSpotPriceSnapshot(spotPriceMapRef.current);
-  }, [
-    shouldEnableSpotData,
-    selectorConfig?.direction,
-    selectorConfig?.field,
-    spotPriceMap,
-    spotPriceSnapshot,
-  ]);
+  }, [scrollListToTop, sortKey]);
 
   // Container-level mark instead of per-row
   useEffect(() => {
@@ -846,7 +793,7 @@ function MobileTokenSelectorModal({
               order,
               spotPriceSnapshot,
               spotMarketCaps,
-              perpAssetCtxsByDex: ctxSnapshotRef.current,
+              perpAssetCtxsByDex: perpSortSnapshot,
               computePerpSortValues: computeSortValues,
             }),
         });
@@ -930,6 +877,7 @@ function MobileTokenSelectorModal({
     computeSortValues,
     dynamicSortAssetCtxsByDex,
     perpSortedList,
+    perpSortSnapshot,
     selectorConfig?.direction,
     selectorConfig?.field,
     sortCompare,
@@ -1184,8 +1132,11 @@ function MobileTokenSelectorModal({
         <YStack flex={1}>
           {platformEnv.isNative ? (
             <PerpNativeTokenSelectorList
-              // Remount per tab so a new tab starts at the top.
-              key={activeTab}
+              key={
+                platformEnv.isNativeAndroid
+                  ? `${activeTab}:${sortKey}`
+                  : activeTab
+              }
               listRef={nativeListRef}
               items={displayedListData}
               onSelect={handleSelectToken}

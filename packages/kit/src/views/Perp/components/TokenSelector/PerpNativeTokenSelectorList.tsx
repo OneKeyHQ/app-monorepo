@@ -2,7 +2,6 @@ import { memo, useCallback, useMemo, useRef } from 'react';
 import type { ReactElement, RefObject } from 'react';
 
 import { NativeList } from '@onekeyfe/react-native-native-list';
-import { noop } from 'lodash';
 import { useIntl } from 'react-intl';
 import { StyleSheet } from 'react-native';
 
@@ -18,58 +17,23 @@ import { getTokenSelectorListItemKey } from '../../utils/tokenSelectorFavorites'
 
 import {
   PERP_TOKEN_SELECTOR_FAVORITE_ACTION,
-  buildPerpTokenSelectorNativeRow,
   buildPerpTokenSelectorNativeSnapshot,
-  getSpotTokenSelectorNativeQuote,
+  createPerpTokenSelectorRowCache,
 } from './perpTokenSelectorNativeRows';
 import { useTokenSelectorFavoriteToggle } from './useTokenSelectorFavoriteToggle';
 
 import type { ITokenSelectorListItem } from './PerpTokenSelector';
 import type {
   IPerpTokenSelectorNativePresentation,
-  IPerpTokenSelectorNativeQuote,
   IPerpTokenSelectorNativeRowInput,
+  IPerpTokenSelectorQuoteSource,
 } from './perpTokenSelectorNativeRows';
 import type {
-  IdentityRow,
   NativeListRef,
   RowActionEvent,
 } from '@onekeyfe/react-native-native-list';
 
 const styles = StyleSheet.create({ fill: { flex: 1 } });
-
-type IQuoteSource =
-  | { markPx?: string; prevDayPx?: string; dayNtlVlm?: string }
-  | undefined;
-
-type ICachedRow = {
-  source: IQuoteSource;
-  isFavorite: boolean;
-  row: IdentityRow;
-};
-
-function isSameQuoteSource(a: IQuoteSource, b: IQuoteSource) {
-  return (
-    a === b ||
-    (a?.markPx === b?.markPx &&
-      a?.prevDayPx === b?.prevDayPx &&
-      a?.dayNtlVlm === b?.dayNtlVlm)
-  );
-}
-
-function getPerpQuote(
-  source: IQuoteSource,
-): IPerpTokenSelectorNativeQuote | undefined {
-  if (!source?.markPx) return undefined;
-  const markPx = Number(source.markPx);
-  const prevDayPx = Number(source.prevDayPx || 0);
-  return {
-    price: source.markPx,
-    change24hPercent:
-      prevDayPx > 0 ? ((markPx - prevDayPx) / prevDayPx) * 100 : 0,
-    volume24h: source.dayNtlVlm || '0',
-  };
-}
 
 function toRowInput(
   item: ITokenSelectorListItem,
@@ -130,10 +94,10 @@ function PerpNativeTokenSelectorListView({
 
   // Survives renders so an unchanged contract keeps its row object; a new
   // presentation starts a fresh cache.
-  const rowCache = useMemo(() => {
-    noop(presentation);
-    return new Map<string, ICachedRow>();
-  }, [presentation]);
+  const getRow = useMemo(
+    () => createPerpTokenSelectorRowCache(presentation),
+    [presentation],
+  );
 
   const { rows, itemsByKey } = useMemo(() => {
     const perpFavoriteSet = new Set(perpFavorites);
@@ -142,7 +106,7 @@ function PerpNativeTokenSelectorListView({
     const nextRows = items.map((item) => {
       const key = getTokenSelectorListItemKey(item);
       nextItemsByKey.set(key, item);
-      let source: IQuoteSource;
+      let source: IPerpTokenSelectorQuoteSource;
       let isFavorite: boolean;
       if (item.spotUniverse) {
         source = spotPriceMap[item.spotUniverse.name];
@@ -156,32 +120,14 @@ function PerpNativeTokenSelectorListView({
             : undefined;
         isFavorite = perpFavoriteSet.has(item.tokenName ?? '');
       }
-      const cached = rowCache.get(key);
-      if (
-        cached &&
-        cached.isFavorite === isFavorite &&
-        isSameQuoteSource(cached.source, source)
-      ) {
-        return cached.row;
-      }
-      const row = buildPerpTokenSelectorNativeRow({
-        input: toRowInput(item, key),
-        quote: item.spotUniverse
-          ? getSpotTokenSelectorNativeQuote(item.spotUniverse, source)
-          : getPerpQuote(source),
-        isFavorite,
-        presentation,
-      });
-      rowCache.set(key, { source, isFavorite, row });
-      return row;
+      return getRow(toRowInput(item, key), source, isFavorite);
     });
     return { rows: nextRows, itemsByKey: nextItemsByKey };
   }, [
     assetCtxsByDex,
+    getRow,
     items,
     perpFavorites,
-    presentation,
-    rowCache,
     spotFavorites,
     spotPriceMap,
   ]);

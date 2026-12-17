@@ -4,7 +4,7 @@ import { NativeList } from '@onekeyfe/react-native-native-list';
 import { noop } from 'lodash';
 import { useIntl } from 'react-intl';
 
-import { Stack } from '@onekeyhq/components';
+import { Stack, useTheme } from '@onekeyhq/components';
 import { useNativeListSnapshot } from '@onekeyhq/kit/src/hooks/useNativeListSnapshot';
 import { useNativeListTheme } from '@onekeyhq/kit/src/hooks/useNativeListTheme';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -12,12 +12,10 @@ import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 
 import {
   RECENT_TRADES_ROW_HEIGHT,
-  RECENT_TRADE_EXPLORER_ACTION,
   buildRecentTradeRow,
   buildRecentTradesNativeSnapshot,
-  getRecentTradeExplorerUrl,
+  getRecentTradeExplorerActionUrl,
   getRecentTradeKey,
-  getRecentTradeSlotIndex,
   getRecentTradeSlotKey,
   getRecentTradesColumnWidths,
 } from './recentTradeRows';
@@ -42,25 +40,40 @@ function RecentTradesNativeRowsView({
   szDecimals,
 }: IRecentTradesNativeRowsProps) {
   const intl = useIntl();
-  const theme = useNativeListTheme();
+  const nativeTheme = useNativeListTheme();
+  const { bgAccent, bgCriticalStrong } = useTheme();
+  const theme = useMemo(
+    () => ({
+      ...nativeTheme,
+      positive: bgAccent.val,
+      negative: bgCriticalStrong.val,
+    }),
+    [bgAccent.val, bgCriticalStrong.val, nativeTheme],
+  );
   const listRef = useRef<NativeListRef>(null);
   const [width, setWidth] = useState(0);
   const widths = useMemo(() => getRecentTradesColumnWidths(width), [width]);
-  const explorerLabel = intl.formatMessage({
-    id: ETranslations.settings_view_transaction_in_explorer,
-  });
+  const labels = useMemo(
+    () => ({
+      explorer: intl.formatMessage({
+        id: ETranslations.settings_view_transaction_in_explorer,
+      }),
+      buy: intl.formatMessage({ id: ETranslations.global_buy }),
+      sell: intl.formatMessage({ id: ETranslations.global_sell }),
+    }),
+    [intl],
+  );
 
-  // A trade's row content never changes once built, so it stays cached until
-  // the shared precision, the size precision or the layout changes.
+  // Cache row content until its shared formatting or layout changes.
   const rowCache = useMemo(() => {
-    noop(priceDecimals, szDecimals, widths, explorerLabel);
+    noop(priceDecimals, szDecimals, widths, labels);
     return new Map<string, DataRow>();
-  }, [explorerLabel, priceDecimals, szDecimals, widths]);
+  }, [labels, priceDecimals, szDecimals, widths]);
 
   const rows = useMemo(() => {
     const tradeKeys = new Set<string>();
     const nextRows = trades.map((trade, index) => {
-      const tradeKey = getRecentTradeKey(trade);
+      const tradeKey = `${trade.coin}:${getRecentTradeKey(trade)}`;
       tradeKeys.add(tradeKey);
       let row = rowCache.get(tradeKey);
       if (!row) {
@@ -69,7 +82,8 @@ function RecentTradesNativeRowsView({
           priceDecimals,
           szDecimals,
           widths,
-          explorerLabel,
+          explorerLabel: labels.explorer,
+          sideLabel: trade.side === 'B' ? labels.buy : labels.sell,
         });
         rowCache.set(tradeKey, row);
       }
@@ -82,7 +96,7 @@ function RecentTradesNativeRowsView({
       }
     }
     return nextRows;
-  }, [explorerLabel, priceDecimals, rowCache, szDecimals, trades, widths]);
+  }, [labels, priceDecimals, rowCache, szDecimals, trades, widths]);
 
   const snapshot = useMemo(
     () => buildRecentTradesNativeSnapshot({ rows, theme }),
@@ -90,15 +104,10 @@ function RecentTradesNativeRowsView({
   );
   const nativeSnapshot = useNativeListSnapshot({ snapshot, listRef });
 
-  const handleRowAction = useCallback(
-    (event: RowActionEvent) => {
-      if (event.actionKey !== RECENT_TRADE_EXPLORER_ACTION) return;
-      const trade = trades[getRecentTradeSlotIndex(event.rowKey)];
-      const url = trade ? getRecentTradeExplorerUrl(trade.hash) : undefined;
-      if (url) openUrlExternal(url);
-    },
-    [trades],
-  );
+  const handleRowAction = useCallback((event: RowActionEvent) => {
+    const url = getRecentTradeExplorerActionUrl(event.actionKey);
+    if (url) openUrlExternal(url);
+  }, []);
 
   const handleLayout = useCallback((event: LayoutChangeEvent) => {
     const nextWidth = Math.round(event.nativeEvent.layout.width);

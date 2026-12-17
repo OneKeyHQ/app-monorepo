@@ -1,4 +1,7 @@
+import BigNumber from 'bignumber.js';
+
 import { getNativeListTokenFallback } from '@onekeyhq/kit/src/components/Token/nativeListTokenFallback';
+import { toNativeListText } from '@onekeyhq/kit/src/utils/nativeListText';
 import {
   formatLocalizedNumberString,
   numberFormatAsRenderText,
@@ -9,17 +12,19 @@ import {
   formatSpotPriceToValid,
   getHyperliquidTokenImageUris,
   getHyperliquidTokenImageUrl,
+  getPerpPriceChangePercent,
   getSpotTokenDisplayName,
   parseDexCoin,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
 import type { ISpotUniverse } from '@onekeyhq/shared/types/hyperliquid';
+
+import { PerpTestIDs } from '../../testIDs';
 
 import type {
   BadgeModel,
   IdentityRow,
   NativeListSnapshot,
   NativeListTheme,
-  ValueTextSegment,
 } from '@onekeyfe/react-native-native-list';
 
 export const PERP_TOKEN_SELECTOR_NATIVE_ROW_HEIGHT = 60;
@@ -77,7 +82,10 @@ export type IPerpTokenSelectorNativeRowInput =
   | {
       kind: 'spot';
       key: string;
-      spotUniverse: ISpotUniverse;
+      spotUniverse: Pick<
+        ISpotUniverse,
+        'name' | 'baseName' | 'quoteName' | 'baseSzDecimals'
+      >;
     };
 
 export type IPerpTokenSelectorNativeLabels = {
@@ -93,26 +101,98 @@ export type IPerpTokenSelectorNativePresentation = {
   labels: IPerpTokenSelectorNativeLabels;
 };
 
-function toText(
-  value: string,
-  format: INumberFormatProps,
-): { text: string; segments?: readonly ValueTextSegment[] } {
-  const rendered = numberFormatAsRenderText(value, format);
-  if (typeof rendered === 'string') return { text: rendered };
-  const segments = rendered.map<ValueTextSegment>((part) =>
-    typeof part === 'string'
-      ? { text: part }
-      : {
-          text: String(part.value),
-          ...(part.type === 'sub' ? { style: 'subscript' as const } : {}),
-        },
+function toText(value: string, format: INumberFormatProps) {
+  return toNativeListText(numberFormatAsRenderText(value, format));
+}
+
+export type IPerpTokenSelectorQuoteSource =
+  | { markPx?: string; prevDayPx?: string; dayNtlVlm?: string }
+  | undefined;
+
+export function getPerpTokenSelectorNativeQuote(
+  source: IPerpTokenSelectorQuoteSource,
+): IPerpTokenSelectorNativeQuote | undefined {
+  if (!source?.markPx) return undefined;
+  const previousPrice = new BigNumber(source.prevDayPx || '0');
+  return {
+    price: source.markPx,
+    change24hPercent: previousPrice.gt(0)
+      ? getPerpPriceChangePercent(
+          new BigNumber(source.markPx).minus(previousPrice),
+          previousPrice,
+        )
+      : 0,
+    volume24h: source.dayNtlVlm || '0',
+  };
+}
+
+function isSameRowInput(
+  previous: IPerpTokenSelectorNativeRowInput,
+  next: IPerpTokenSelectorNativeRowInput,
+) {
+  if (previous.kind === 'spot' && next.kind === 'spot') {
+    const a = previous.spotUniverse;
+    const b = next.spotUniverse;
+    return (
+      a.name === b.name &&
+      a.baseName === b.baseName &&
+      a.quoteName === b.quoteName &&
+      a.baseSzDecimals === b.baseSzDecimals
+    );
+  }
+  return (
+    previous.kind === 'perp' &&
+    next.kind === 'perp' &&
+    previous.coin === next.coin &&
+    previous.maxLeverage === next.maxLeverage &&
+    previous.subtitle === next.subtitle
   );
-  return { text: segments.map((part) => part.text).join(''), segments };
+}
+
+export function createPerpTokenSelectorRowCache(
+  presentation: IPerpTokenSelectorNativePresentation,
+) {
+  const cache = new Map<
+    string,
+    {
+      input: IPerpTokenSelectorNativeRowInput;
+      source: IPerpTokenSelectorQuoteSource;
+      isFavorite: boolean;
+      row: IdentityRow;
+    }
+  >();
+  return (
+    input: IPerpTokenSelectorNativeRowInput,
+    source: IPerpTokenSelectorQuoteSource,
+    isFavorite: boolean,
+  ) => {
+    const cached = cache.get(input.key);
+    if (
+      cached?.isFavorite === isFavorite &&
+      isSameRowInput(cached.input, input) &&
+      cached.source?.markPx === source?.markPx &&
+      cached.source?.prevDayPx === source?.prevDayPx &&
+      cached.source?.dayNtlVlm === source?.dayNtlVlm
+    ) {
+      return cached.row;
+    }
+    const row = buildPerpTokenSelectorNativeRow({
+      input,
+      quote:
+        input.kind === 'spot'
+          ? getSpotTokenSelectorNativeQuote(input.spotUniverse, source)
+          : getPerpTokenSelectorNativeQuote(source),
+      isFavorite,
+      presentation,
+    });
+    cache.set(input.key, { input, source, isFavorite, row });
+    return row;
+  };
 }
 
 export function getSpotTokenSelectorNativeQuote(
-  spotUniverse: ISpotUniverse,
-  ctx: { markPx?: string; prevDayPx?: string; dayNtlVlm?: string } | undefined,
+  spotUniverse: Pick<ISpotUniverse, 'baseSzDecimals'>,
+  ctx: IPerpTokenSelectorQuoteSource,
 ): IPerpTokenSelectorNativeQuote | undefined {
   if (!ctx) return undefined;
   const markPx = ctx.markPx || '0';
@@ -186,9 +266,11 @@ export function buildPerpTokenSelectorNativeRow({
     type: 'identity',
     height: PERP_TOKEN_SELECTOR_NATIVE_ROW_HEIGHT,
     heightRounding: 'nearest',
-    testID: `perp-token-selector-row-${
-      input.kind === 'spot' ? input.spotUniverse.name : input.coin
-    }`,
+    testID: PerpTestIDs.TokenSelectorRow(
+      input.kind === 'spot'
+        ? getSpotTokenDisplayName(input.spotUniverse.baseName)
+        : input.coin,
+    ),
     leadingAction: {
       kind: 'icon',
       name: isFavorite ? 'StarSolid' : 'StarOutline',
@@ -234,7 +316,7 @@ export function buildPerpTokenSelectorNativeRow({
       {
         kind: 'valuePair',
         primary: price.text,
-        primaryTextSegments: price.segments,
+        primaryTextSegments: price.textSegments,
         primaryFontWeight: 'medium',
         secondary: change.text,
         secondaryTone:

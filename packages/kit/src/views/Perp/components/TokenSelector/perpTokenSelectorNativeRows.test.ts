@@ -1,8 +1,12 @@
+import { formatAssetCtx } from '@onekeyhq/shared/src/utils/perpsUtils';
 import type { ISpotUniverse } from '@onekeyhq/shared/types/hyperliquid';
+import type { IWsActiveAssetCtx } from '@onekeyhq/shared/types/hyperliquid/sdk';
 
 import {
   buildPerpTokenSelectorNativeRow,
   buildPerpTokenSelectorNativeSnapshot,
+  createPerpTokenSelectorRowCache,
+  getPerpTokenSelectorNativeQuote,
   getSpotTokenSelectorNativeQuote,
 } from './perpTokenSelectorNativeRows';
 
@@ -42,6 +46,7 @@ describe('buildPerpTokenSelectorNativeRow', () => {
       presentation,
     });
     expect(row.title).toBe('ETH');
+    expect(row.testID).toBe('perp-token-selector-row-eth');
     expect(row.badges).toEqual([
       { key: 'leverage', text: '25x', tone: 'info' },
     ]);
@@ -70,6 +75,7 @@ describe('buildPerpTokenSelectorNativeRow', () => {
       presentation,
     });
     expect(row.title).toBe('TSLA');
+    expect(row.testID).toBe('perp-token-selector-row-xyz-tsla');
     expect(row.badges).toEqual([{ key: 'dex', text: 'xyz', tone: 'info' }]);
     expect(row.leadingAction).toMatchObject({
       name: 'StarSolid',
@@ -98,6 +104,8 @@ describe('buildPerpTokenSelectorNativeRow', () => {
       presentation,
     });
     expect(row.title).toBe('HYPE/USDC');
+    expect(row.key).toBe('spot-@107');
+    expect(row.testID).toBe('perp-token-selector-row-hype');
     expect(row.badges).toEqual([
       { key: 'spot', text: 'Spot', tone: 'neutral' },
     ]);
@@ -148,6 +156,107 @@ describe('native token selector row updates', () => {
     expect(snapshot).toMatchObject({
       generation: 2,
       layout: { kind: 'linear', contentPaddingBottom: 10 },
+    });
+  });
+});
+
+describe('selector row cache', () => {
+  const quotes = { markPx: '123.4567', prevDayPx: '120' };
+
+  it('refreshes changed metadata and retains unchanged rows through reordering', () => {
+    const getRow = createPerpTokenSelectorRowCache(presentation);
+    const otherInput = { ...perpInput, key: 'BTC', coin: 'BTC' };
+    const first = getRow(perpInput, quotes, false);
+    const other = getRow(otherInput, quotes, true);
+    const changedInput = { ...perpInput, maxLeverage: 50, subtitle: 'Ether' };
+    const reordered = [
+      getRow({ ...otherInput }, { ...quotes }, true),
+      getRow(changedInput, { ...quotes }, false),
+    ];
+    expect(reordered[0]).toBe(other);
+    expect(reordered[1]).not.toBe(first);
+    expect(reordered[1].badges?.[0].text).toBe('50x');
+    expect(reordered[1].subtitle).toMatch(/^Ether /);
+    expect(getRow(changedInput, quotes, false)).toBe(reordered[1]);
+  });
+
+  it('refreshes spot precision and names without changing the selection key', () => {
+    const spotQuotes = { markPx: '1.23456', prevDayPx: '1' };
+    const getRow = createPerpTokenSelectorRowCache(presentation);
+    const spotUniverse = {
+      name: '@1',
+      baseName: 'HYPE',
+      quoteName: 'USDC',
+      baseSzDecimals: 2,
+    };
+    const input = { kind: 'spot' as const, key: 'spot-@1', spotUniverse };
+    const before = getRow(input, spotQuotes, false);
+    const precisionChanged = getRow(
+      {
+        ...input,
+        spotUniverse: { ...spotUniverse, baseSzDecimals: 6 },
+      },
+      spotQuotes,
+      false,
+    );
+    expect(precisionChanged.trailing).not.toEqual(before.trailing);
+    const renamed = getRow(
+      {
+        ...input,
+        spotUniverse: { ...spotUniverse, baseName: 'UBTC', quoteName: 'USDT0' },
+      },
+      spotQuotes,
+      false,
+    );
+    expect(renamed.title).toBe('BTC/USDT0');
+    expect(renamed.testID).toBe('perp-token-selector-row-btc');
+    expect(renamed.key).toBe(before.key);
+  });
+});
+
+describe('native price formatting', () => {
+  it.each([
+    ['1.9997', '2', -0.015, '-0.02%', 'negative'],
+    ['99.985', '100', -0.015, '-0.02%', 'negative'],
+    ['100.005', '100', 0.005, '+0.01%', 'positive'],
+    ['120', '100', 20, '+20.00%', 'positive'],
+    ['100', '100', 0, '+0.00%', 'negative'],
+    ['100', '0', 0, '+0.00%', 'negative'],
+  ])(
+    'formats %s against %s with decimal arithmetic',
+    (markPx, prevDayPx, change, text, tone) => {
+      const ctx = { markPx, prevDayPx };
+      const quote = getPerpTokenSelectorNativeQuote(ctx);
+      expect(quote?.change24hPercent).toBe(change);
+      expect(quote?.change24hPercent).toBe(
+        formatAssetCtx(ctx as IWsActiveAssetCtx['ctx']).change24hPercent,
+      );
+      expect(
+        buildPerpTokenSelectorNativeRow({
+          input: perpInput,
+          quote,
+          isFavorite: false,
+          presentation,
+        }).trailing?.[0],
+      ).toMatchObject({ secondary: text, secondaryTone: tone });
+    },
+  );
+
+  it('preserves empty quotes and price subscript segments', () => {
+    const getRow = createPerpTokenSelectorRowCache(presentation);
+    expect(getRow(perpInput, {}, false).trailing?.[0]).toMatchObject({
+      primary: '--',
+      secondary: '',
+    });
+    expect(
+      getRow(perpInput, { markPx: '123.4567' }, false).trailing?.[0],
+    ).toMatchObject({ primary: '123.46' });
+    expect(
+      getRow(perpInput, { markPx: '0.000000123' }, false).trailing?.[0],
+    ).toMatchObject({
+      primaryTextSegments: expect.arrayContaining([
+        { text: '6', style: 'subscript' },
+      ]),
     });
   });
 });

@@ -24,6 +24,7 @@ import {
   Page,
   ScrollView,
   SizableText,
+  Spinner,
   XStack,
   YStack,
   useIsSplitDetailActive,
@@ -887,7 +888,7 @@ function MobilePerpMarket({
       <PerpMarketIntroContent
         coin={activeTradeInstrument.coin}
         displayName={marketDetailDisplayName}
-        enabled={hasInfoTabMounted}
+        enabled={usesNativePager || hasInfoTabMounted}
         resolvedMarketDetail={resolvedMarketDetail}
       />
     ),
@@ -896,6 +897,7 @@ function MobilePerpMarket({
       hasInfoTabMounted,
       marketDetailDisplayName,
       resolvedMarketDetail,
+      usesNativePager,
     ],
   );
   const fundingContent = useMemo(
@@ -927,19 +929,28 @@ function MobilePerpMarket({
         );
       } else {
         const content = key === 'info' ? infoContent : fundingContent;
-        const mounted = key === 'info' ? hasInfoTabMounted : !!fundingContent;
+        const isActive = activeTab === key;
         children = (
           <MobilePerpMarketScrollPage tab={key}>
-            {mounted ? content : null}
+            <YStack
+              collapsable={platformEnv.isNativeAndroid ? false : undefined}
+              pointerEvents={isActive ? 'auto' : 'none'}
+              accessibilityElementsHidden={!isActive}
+              importantForAccessibility={
+                isActive ? 'auto' : 'no-hide-descendants'
+              }
+            >
+              {content ?? <Spinner py="$10" />}
+            </YStack>
           </MobilePerpMarketScrollPage>
         );
       }
       return { key, name: key, nativeOwnsScroll: true, children };
     });
   }, [
+    activeTab,
     fundingContent,
     handleInteractionOverlayOpenChange,
-    hasInfoTabMounted,
     infoContent,
     isTradingViewInteractionOverlayOpen,
     mobileMarketTabItems,

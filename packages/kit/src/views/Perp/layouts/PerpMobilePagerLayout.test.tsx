@@ -1,0 +1,295 @@
+/** @jest-environment jsdom */
+
+import type { PropsWithChildren } from 'react';
+
+import { act, render, within } from '@testing-library/react';
+
+import type { IAppPagerProps } from '@onekeyhq/kit/src/components/AppPager/types';
+
+import MobilePerpMarket from '../pages/MobilePerpMarket';
+
+import { PerpMobilePagerLayout } from './PerpMobilePagerLayout';
+import { ETabName } from './perpMobileTabName';
+
+let mockPager: IAppPagerProps;
+let mockFocusedTab: string;
+const mockJump = jest.fn();
+let mockMode: 'perp' | 'spot' = 'perp';
+let mockInfoLoading = false;
+const mockNavigate = { pop: jest.fn(), pushModal: jest.fn() };
+
+jest.mock('react-intl', () => ({
+  useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
+}));
+jest.mock('react-native', () => ({
+  View: ({ children }: PropsWithChildren) => <div>{children}</div>,
+  Dimensions: { get: () => ({ width: 400, height: 800 }) },
+  useWindowDimensions: () => ({ width: 400, height: 800 }),
+}));
+jest.mock('react-native-pager-view', () => ({
+  NativeScroller: ({
+    children,
+    pagerScrollKey,
+  }: PropsWithChildren<{ pagerScrollKey: string }>) => (
+    <section data-testid={pagerScrollKey}>{children}</section>
+  ),
+}));
+jest.mock('@onekeyhq/components', () => {
+  const Stack = ({ children }: PropsWithChildren) => <div>{children}</div>;
+  return {
+    Page: Object.assign(Stack, { Header: () => null, Body: Stack }),
+    Button: Stack,
+    GlassButtonCapsule: Stack,
+    Icon: Stack,
+    ScrollView: Stack,
+    SizableText: Stack,
+    Spinner: () => <div data-testid="preview" />,
+    usePageWidth: () => 400,
+    useSafeAreaInsets: () => ({ top: 0, bottom: 0 }),
+    useIsSplitDetailActive: () => false,
+    RefreshControl: () => null,
+    XStack: Stack,
+    YStack: Stack,
+    useIsSplitMainActive: () => false,
+    useScrollContentTabBarOffset: () => 0,
+  };
+});
+jest.mock('@onekeyhq/kit/src/components/AppPager', () => ({
+  AppPager: (props: IAppPagerProps) => {
+    const { useImperativeHandle } =
+      jest.requireActual<typeof import('react')>('react');
+    mockPager = props;
+    useImperativeHandle(props.ref, () => ({
+      jumpToTab: mockJump,
+      getFocusedTab: () => mockFocusedTab,
+      setIndex: jest.fn(),
+      getCurrentIndex: () => 0,
+      syncCurrentPage: jest.fn(),
+    }));
+    return props.pages.map((page) => (
+      <div key={page.key} data-testid={`page-${page.key}`}>
+        {page.children}
+      </div>
+    ));
+  },
+}));
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  usePerpsCustomSettingsAtom: () => [{ chartPosition: 'top' }],
+}));
+jest.mock('../hooks/usePerpMobileInfoPanel', () => ({
+  usePerpMobileInfoPanel: () => {
+    const { useState } = jest.requireActual<typeof import('react')>('react');
+    const [activeTab, handleTabChange] = useState('Positions');
+    return { activeTab, handleTabChange };
+  },
+}));
+jest.mock('./PerpMobileLayout', () => ({
+  tabNameToTranslationKey: {},
+  usePerpMobileInfoTabTitles: () => undefined,
+  PerpMobileInfoPanelBody: ({
+    tab,
+    isActive,
+  }: {
+    tab: string;
+    isActive: boolean;
+  }) =>
+    tab === 'OpenOrders' && !isActive ? null : (
+      <button type="button">{tab}</button>
+    ),
+}));
+jest.mock('../components/perpPagerNativeTabBar', () => ({
+  usePerpPagerNativeTabBarStyle: () => undefined,
+  usePerpPagerToolbarItem: () => undefined,
+}));
+jest.mock('../components/PerpMobileChartPanel', () => ({
+  PerpMobileChartPanel: () => null,
+}));
+jest.mock('../components/PerpMobileNetworkAlert', () => ({}));
+jest.mock('../components/PerpMobileTopChartProvider', () => ({
+  PerpMobileTopChartProvider: ({ children }: PropsWithChildren) => children,
+  PerpMobileTopChartTicker: () => null,
+}));
+jest.mock('../components/PerpsRecallBanner', () => ({}));
+jest.mock('../components/PerpTips', () => ({}));
+jest.mock('../components/TradingPanel/PerpTradingPanel', () => ({}));
+jest.mock('@react-navigation/elements', () => ({ useHeaderHeight: () => 0 }));
+jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => ({
+  useActiveTradeInstrumentAtom: () => [{ coin: 'ETH', mode: mockMode }],
+}));
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings', () => ({
+  useDevSettingsPersistAtom: () => [{ enabled: false }],
+}));
+jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
+  isNative: true,
+  isNativeIOS: true,
+  isJest: true,
+}));
+jest.mock(
+  '@onekeyhq/shared/src/modules/DualScreenInfo/isFoldableIPhone',
+  () => ({
+    isFoldableIPhone: () => false,
+  }),
+);
+jest.mock(
+  '@onekeyhq/kit/src/components/TradingView/TradingViewNative/useTradingViewNativeSettings',
+  () => ({
+    useTradingViewNativeSubIndicatorCount: () => 0,
+  }),
+);
+jest.mock('@onekeyhq/kit/src/utils/onboardingEntryGate', () => ({
+  shouldRedirectOnboardingToTravelMode: () => false,
+}));
+jest.mock('@onekeyhq/kit/src/views/Market/components/PerpsBadges', () => ({}));
+jest.mock('../../../hooks/useAppNavigation', () => ({
+  __esModule: true,
+  default: () => mockNavigate,
+}));
+jest.mock('../../../hooks/useAppRoute', () => ({
+  __esModule: true,
+  useAppRoute: () => ({ params: {} }),
+}));
+jest.mock('../hooks/useActiveTradeDisplay', () => ({
+  useActiveTradeDisplay: () => ({
+    displayName: 'ETH',
+    baseName: 'ETH',
+    mode: mockMode,
+  }),
+}));
+jest.mock('../hooks/usePerpMarketDetail', () => ({
+  usePerpResolvedMarketDetail: () => ({ isLoading: mockInfoLoading }),
+}));
+jest.mock('../hooks/usePrewarmPerpsTokenSelectorImages', () => ({
+  usePrewarmPerpsTokenSelectorImages: () => jest.fn(),
+}));
+jest.mock('../hooks/usePerpMarketTabList', () => ({
+  usePerpMarketTabList: () => ({ getPanelProps: () => ({}) }),
+}));
+jest.mock('../components/MarketDetail/PerpFundingChart', () => ({
+  PerpFundingChart: ({ isActive }: { isActive: boolean }) => (
+    <div data-testid="funding-chart" data-active={String(isActive)} />
+  ),
+}));
+jest.mock('../components/MarketDetail/PerpMarketIntroContent', () => ({
+  PerpMarketIntroContent: ({
+    enabled,
+    resolvedMarketDetail,
+  }: {
+    enabled: boolean;
+    resolvedMarketDetail: { isLoading: boolean };
+  }) =>
+    enabled ? (
+      <div>
+        {resolvedMarketDetail.isLoading
+          ? 'Loading information'
+          : 'Cached information'}
+      </div>
+    ) : null,
+}));
+jest.mock('../components/PerpCandles', () => ({ PerpCandles: () => null }));
+jest.mock('../components/PerpOrderBook', () => ({ PerpOrderBook: () => null }));
+jest.mock('../components/PerpMarketFooter', () => ({
+  __esModule: true,
+  default: () => null,
+}));
+jest.mock('../components/PerpRecentTrades', () => ({}));
+jest.mock('../components/TickerBar/MobilePerpMarketHeader', () => ({
+  MobilePerpMarketHeader: () => null,
+}));
+jest.mock('../components/TokenSelector/PerpTokenSelectorRow', () => ({}));
+jest.mock('../PerpsProviderMirror', () => ({
+  PerpsProviderMirror: ({ children }: PropsWithChildren) => children,
+}));
+jest.mock('../PerpsAccountSelectorProviderMirror', () => ({
+  PerpsAccountSelectorProviderMirror: ({ children }: PropsWithChildren) =>
+    children,
+}));
+jest.mock('../utils/PerpsCensusProfiler', () => ({
+  PerpsCensusProfiler: ({ children }: PropsWithChildren) => children,
+}));
+
+it('previews first visits and hidden orders without mounting or activating the destination', () => {
+  mockFocusedTab = ETabName.Positions;
+  const view = render(<PerpMobilePagerLayout />);
+  const orders = within(view.getByTestId(ETabName.OpenOrders));
+  const balances = within(view.getByTestId(ETabName.Balances));
+  const pressTab = (key: ETabName) =>
+    act(() =>
+      mockPager.onNativeTabPress?.({ nativeEvent: { key } } as Parameters<
+        NonNullable<IAppPagerProps['onNativeTabPress']>
+      >[0]),
+    );
+  const selectTab = (tabName: ETabName, index: number) => {
+    const prevTabName = mockFocusedTab;
+    mockFocusedTab = tabName;
+    act(() =>
+      mockPager.onTabChange?.({ tabName, index, prevIndex: 0, prevTabName }),
+    );
+  };
+
+  // The previews are available during a partial swipe, even with no selection event.
+  expect(orders.getByTestId('preview')).toBeTruthy();
+  expect(orders.queryByRole('button')).toBeNull();
+  expect(balances.getByTestId('preview')).toBeTruthy();
+
+  pressTab(ETabName.Balances);
+  expect(mockJump).toHaveBeenLastCalledWith(ETabName.Balances);
+  expect(mockPager.nativeTabBar?.selectedKey).toBe(ETabName.Positions);
+  expect(balances.queryByRole('button')).toBeNull();
+
+  selectTab(ETabName.OpenOrders, 1);
+  expect(orders.getByRole('button')).toBeTruthy();
+  expect(orders.queryByTestId('preview')).toBeNull();
+  selectTab(ETabName.Balances, 2);
+  expect(orders.getByTestId('preview')).toBeTruthy();
+  expect(orders.queryByRole('button')).toBeNull();
+  selectTab(ETabName.OpenOrders, 1);
+  expect(orders.getByRole('button')).toBeTruthy();
+});
+
+it('previews market information and waits for native selection before starting the funding page', () => {
+  mockInfoLoading = true;
+  const view = render(<MobilePerpMarket />);
+  const info = within(view.getByTestId('page-info'));
+  const funding = within(view.getByTestId('page-funding'));
+  expect(info.getByText('Loading information')).toBeTruthy();
+  expect(funding.getByTestId('preview')).toBeTruthy();
+
+  mockInfoLoading = false;
+  view.rerender(<MobilePerpMarket />);
+  expect(info.getByText('Cached information')).toBeTruthy();
+  act(() =>
+    mockPager.onNativeTabPress?.({
+      nativeEvent: { key: 'funding' },
+    } as Parameters<NonNullable<IAppPagerProps['onNativeTabPress']>>[0]),
+  );
+  expect(mockJump).toHaveBeenLastCalledWith('funding');
+  expect(mockPager.nativeTabBar?.selectedKey).toBe('orderbook');
+  expect(funding.queryByTestId('funding-chart')).toBeNull();
+
+  act(() =>
+    mockPager.onTabChange?.({
+      tabName: 'funding',
+      index: 2,
+      prevIndex: 0,
+      prevTabName: 'orderbook',
+    }),
+  );
+  const chart = funding.getByTestId('funding-chart');
+  expect(chart.getAttribute('data-active')).toBe('true');
+  act(() =>
+    mockPager.onTabChange?.({
+      tabName: 'info',
+      index: 1,
+      prevIndex: 2,
+      prevTabName: 'funding',
+    }),
+  );
+  expect(funding.getByTestId('funding-chart')).toBe(chart);
+  expect(chart.getAttribute('data-active')).toBe('false');
+
+  mockMode = 'spot';
+  view.rerender(<MobilePerpMarket />);
+  expect(view.queryByTestId('page-funding')).toBeNull();
+  expect(info.getByText('Cached information')).toBeTruthy();
+  mockMode = 'perp';
+});

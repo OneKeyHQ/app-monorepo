@@ -12,7 +12,7 @@ import type {
   NativeListTheme,
 } from '@onekeyfe/react-native-native-list';
 
-export const RECENT_TRADE_EXPLORER_ACTION = 'explorer';
+const EXPLORER_ACTION_PREFIX = 'explorer:';
 // Matches the inline React row: px $5 and a 24px row.
 export const RECENT_TRADES_HORIZONTAL_PADDING = 20;
 export const RECENT_TRADES_ROW_HEIGHT = 24;
@@ -27,15 +27,19 @@ export function getRecentTradeSlotKey(index: number) {
   return `${SLOT_KEY_PREFIX}${index}`;
 }
 
-export function getRecentTradeSlotIndex(rowKey: string | undefined) {
-  if (!rowKey?.startsWith(SLOT_KEY_PREFIX)) return -1;
-  const index = Number(rowKey.slice(SLOT_KEY_PREFIX.length));
-  return Number.isInteger(index) ? index : -1;
+function isRecentTradeHash(hash: string | undefined): hash is string {
+  return hash?.length === 66 && /^0x[0-9a-f]{64}$/i.test(hash);
 }
 
 export function getRecentTradeExplorerUrl(hash: string | undefined) {
-  return hash && /^0x[0-9a-f]{64}$/i.test(hash)
+  return isRecentTradeHash(hash)
     ? `${HYPER_LIQUID_ORIGIN}/explorer/tx/${hash}`
+    : undefined;
+}
+
+export function getRecentTradeExplorerActionUrl(actionKey: string | undefined) {
+  return actionKey?.startsWith(EXPLORER_ACTION_PREFIX)
+    ? getRecentTradeExplorerUrl(actionKey.slice(EXPLORER_ACTION_PREFIX.length))
     : undefined;
 }
 
@@ -57,12 +61,14 @@ export function buildRecentTradeRow({
   szDecimals,
   widths,
   explorerLabel,
+  sideLabel,
 }: {
   trade: IRecentTrade;
   priceDecimals: number;
   szDecimals?: number;
   widths: IRecentTradesColumnWidths;
   explorerLabel: string;
+  sideLabel: string;
 }): DataRow {
   const price = formatLocalizedNumberString(
     new BigNumber(trade.px).toFixed(priceDecimals),
@@ -86,7 +92,7 @@ export function buildRecentTradeRow({
     text: size,
     alignment: 'end',
   };
-  const hasExplorer = Boolean(getRecentTradeExplorerUrl(trade.hash));
+  const hasExplorer = isRecentTradeHash(trade.hash);
   return {
     type: 'dataRow',
     key: getRecentTradeKey(trade),
@@ -94,7 +100,7 @@ export function buildRecentTradeRow({
     separator: false,
     // Only the explorer icon is interactive, as in the React row.
     pressDisabled: true,
-    accessibilityLabel: `${time} ${price} ${size}`,
+    accessibilityLabel: `${time} ${sideLabel} ${price} ${size}`,
     columns: [timeColumn, priceColumn, sizeColumn],
     tableColumns: [
       {
@@ -105,7 +111,7 @@ export function buildRecentTradeRow({
               actions: [
                 {
                   name: 'OpenOutline',
-                  actionKey: RECENT_TRADE_EXPLORER_ACTION,
+                  actionKey: `${EXPLORER_ACTION_PREFIX}${trade.hash}`,
                   accessibilityLabel: `${time} · ${explorerLabel}`,
                 },
               ],
