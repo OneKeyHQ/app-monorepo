@@ -1,7 +1,10 @@
 import type { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import type { IAccountDeriveTypes } from '@onekeyhq/kit-bg/src/vaults/types';
 import type { IDustSweepRouteParams } from '@onekeyhq/shared/types/swap/dustSweep';
-import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
+import type {
+  ISwapTwapLocalOrder,
+  ISwapTwapOrderFunding,
+} from '@onekeyhq/shared/types/swap/twapTypes';
 import type {
   EProtocolOfExchange,
   ESwapDirectionType,
@@ -117,6 +120,7 @@ export type IModalSwapParamList = {
   [EModalSwapRoutes.TwapOrderDetail]: {
     orderId: string;
     orderItem?: ISwapTwapLocalOrder;
+    initialFunding?: ISwapTwapOrderFunding;
     storeName: EJotaiContextStoreNames;
     onTradeAgain?: (order: ISwapTwapLocalOrder) => void;
     // False where the form the history belongs to takes no TWAP order.

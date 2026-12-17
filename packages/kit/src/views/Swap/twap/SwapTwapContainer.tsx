@@ -162,10 +162,12 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
   }, [fromToken, swapCurrentSymbolEnable, toToken]);
 
   const {
-    orders,
+    hasOrders,
     openOrders,
     historyOrders,
+    loading: ordersLoading,
     warningsByOrderId,
+    getOrderFunding,
     refreshOrders,
   } = useSwapTwapOrders({
     enabled: true,
@@ -225,12 +227,13 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
         params: {
           orderId: order.id,
           orderItem: order,
+          initialFunding: getOrderFunding(order),
           storeName,
           onTradeAgain: handleApplyTradeAgain,
         },
       });
     },
-    [handleApplyTradeAgain, navigation, storeName],
+    [getOrderFunding, handleApplyTradeAgain, navigation, storeName],
   );
 
   const handleReviewPress = useCallback(() => {
@@ -262,7 +265,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
       onClose: () => {
         setReviewOpen(false);
       },
-      onOrderCreated: () => {
+      onOrderCreated: (createdOrder) => {
         setReviewOpen(false);
         setFromTokenAmount({ value: '', isInput: false });
         setToTokenAmount({ value: '', isInput: false });
@@ -270,7 +273,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
           EAppEventBusNames.SwapLimitOrderBuildSuccess,
           undefined,
         );
-        void refreshOrders();
+        void refreshOrders({ createdOrder });
       },
     });
   }, [
@@ -293,6 +296,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
 
   const showDesktopLayout =
     gtLg && pageType !== EPageType.modal && !platformEnv.isNative;
+  const isWebModal = pageType === EPageType.modal && !platformEnv.isNative;
 
   // Wide desktop shows orders in the right column. Elsewhere the header's own
   // history button opens the shared history page, as on the other tabs.
@@ -358,7 +362,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
   if (showDesktopLayout) {
     const showRightSchedule = hasPositiveAmount && !forceOrdersPanel;
     const showRightOrders =
-      forceOrdersPanel || (!hasPositiveAmount && orders.length > 0);
+      forceOrdersPanel || (!hasPositiveAmount && hasOrders);
 
     let rightColumnContent: ReactNode;
     if (showRightSchedule) {
@@ -377,6 +381,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     } else if (showRightOrders) {
       rightColumnContent = (
         <TwapDesktopOrderPanel
+          loading={ordersLoading}
           openOrders={openOrders}
           historyOrders={historyOrders}
           warningsByOrderId={warningsByOrderId}
@@ -480,24 +485,9 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
         pb={platformEnv.isNative ? tabBarOffset : '$5'}
         gap="$4"
         width="100%"
-        maxWidth={520}
+        maxWidth={isWebModal ? undefined : 520}
         alignSelf="center"
       >
-        {pageType === EPageType.modal && !platformEnv.isNative ? (
-          <XStack alignItems="center" justifyContent="space-between">
-            <SizableText size="$headingLg" color="$text">
-              {intl.formatMessage({ id: ETranslations.swap_twap__title })}
-            </SizableText>
-            <SwapHeaderRightActionContainer
-              storeName={storeName}
-              pageType={pageType}
-              iconSize="$5"
-              iconColor="$iconStrong"
-              routeSwapType={routeSwapType}
-            />
-          </XStack>
-        ) : null}
-
         {renderFormControls(true)}
 
         {platformEnv.isNative && !hasPositiveAmount ? (
@@ -510,6 +500,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
                 <YStack pt="$3">
                   <TwapOrderList
                     type="open"
+                    loading={ordersLoading}
                     orders={openOrders}
                     warningsByOrderId={warningsByOrderId}
                     onOrderPress={handleOpenOrderDetail}
@@ -520,6 +511,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
                 <YStack pt="$3">
                   <TwapOrderList
                     type="history"
+                    loading={ordersLoading}
                     orders={historyOrders}
                     onOrderPress={handleOpenOrderDetail}
                   />
