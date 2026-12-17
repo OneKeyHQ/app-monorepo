@@ -66,8 +66,6 @@ class ServiceSpotlight extends ServiceBase {
         [ESpotlightTour.portfolioMoreMenu]: 0,
         [ESpotlightTour.homeDustSweepBanner]: 0,
         [ESpotlightTour.primeOrdersAlert]: 0,
-        [ESpotlightTour.swapProviderIntroDemo]: 0,
-        [ESpotlightTour.swapTwapIntroDemo]: 0,
       },
     });
   }
