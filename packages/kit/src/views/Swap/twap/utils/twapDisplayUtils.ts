@@ -10,8 +10,7 @@ import {
 } from '@onekeyhq/shared/src/utils/numberUtils';
 import {
   getSwapTwapDuration,
-  getSwapTwapOrderProgress,
-  isSwapTwapOrderEnded,
+  getSwapTwapTopUpAmount,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import type { ISwapTwapDurationUnit } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import {
@@ -468,7 +467,8 @@ export function evaluateTwapNextPartWarning({
   retainedAllowance: string;
 }): ITwapNextPartWarning | undefined {
   const state = order.lastState;
-  if (!state || isSwapTwapOrderEnded(state.status) || order.cancelTxId) {
+  const unsoldAmount = getSwapTwapTopUpAmount(order);
+  if (!state || unsoldAmount === undefined) {
     return undefined;
   }
   const nextPendingPart: ISwapTwapOrderPart | undefined = state.parts.find(
@@ -484,11 +484,6 @@ export function evaluateTwapNextPartWarning({
   if (!partSellDecimal.isFinite() || partSellDecimal.lte(0)) {
     return undefined;
   }
-  const { unsoldSellAmount } = getSwapTwapOrderProgress(state);
-  const unsoldDecimal = BigNumber.max(
-    new BigNumber(unsoldSellAmount).shiftedBy(-decimals),
-    partSellDecimal,
-  );
 
   if (walletBalance !== undefined && walletBalance !== '') {
     const balanceBN = new BigNumber(walletBalance);
@@ -499,7 +494,7 @@ export function evaluateTwapNextPartWarning({
         partNumber: nextPendingPart.index,
         validFrom: nextPendingPart.validFrom,
         deficitDisplayAmount: `${formatTwapNumber(deficit, 6)} ${order.fromToken.symbol}`,
-        unsoldAmount: unsoldDecimal.toFixed(),
+        unsoldAmount,
       };
     }
   }
@@ -517,8 +512,8 @@ export function evaluateTwapNextPartWarning({
         validFrom: nextPendingPart.validFrom,
         // An approval replaces the allowance, so it has to cover every order.
         // It is granted as shown: no rounding, no abbreviation.
-        deficitDisplayAmount: `${formatLocalizedNumberString(unsoldDecimal.plus(retainedAllowance).toFixed())} ${order.fromToken.symbol}`,
-        unsoldAmount: unsoldDecimal.toFixed(),
+        deficitDisplayAmount: `${formatLocalizedNumberString(new BigNumber(unsoldAmount).plus(retainedAllowance).toFixed())} ${order.fromToken.symbol}`,
+        unsoldAmount,
       };
     }
   }

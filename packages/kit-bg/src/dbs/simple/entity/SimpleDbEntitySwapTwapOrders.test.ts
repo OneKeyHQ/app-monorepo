@@ -116,6 +116,17 @@ describe('SimpleDbEntitySwapTwapOrders (tableStore)', () => {
     const orders = await entity.getOrders({ userAddress: valid.userAddress });
     expect(orders.map((item) => item.id)).toEqual(['valid']);
     expect(await entity.getOrder('address')).toBeUndefined();
+
+    await entity.upsertOrder(
+      buildOrder('no address', {
+        fromToken: {
+          ...valid.fromToken,
+          contractAddress: undefined as unknown as string,
+        },
+      }),
+    );
+    const stored = await entity.getOrder('no address');
+    expect(stored?.fromToken.contractAddress).toBe('');
   });
 
   it('stores, filters by case-insensitive owner and network, and patches orders', async () => {

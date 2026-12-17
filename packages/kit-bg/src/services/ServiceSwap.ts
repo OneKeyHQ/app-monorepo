@@ -106,9 +106,10 @@ import { capRecentTokenPairsPreservingOrder } from '@onekeyhq/shared/src/utils/s
 import { buildSwapTokenSearchRequests } from '@onekeyhq/shared/src/utils/swapTokenSearchRequestUtils';
 import {
   getSwapTwapRetainedAllowance,
-  isReadableTwapToken,
+  getSwapTwapTopUpAmount,
   isSwapTwapOrderEnded,
   parseSwapTwapQuote,
+  parseTwapOrderToken,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import {
   hasXmrMainnetPrimaryAddressShape,
@@ -245,6 +246,7 @@ import {
   computeComposableCowOrderHash,
   decodeTwapStaticInput,
   getTwapShed,
+  isNativeTwapToken,
   isSameAddress,
   resolveVerifiedTwapSpender,
   resolveVerifiedTwapWrappedToken,
@@ -6086,6 +6088,8 @@ export default class ServiceSwap extends ServiceBase {
       }
       return {
         ...parsed,
+        // Only the verified wrapper of a native sell may reach the review.
+        shouldWrappedToken: undefined,
         fromTokenInfo: withVerifiedTwapDecimals(parsed.fromTokenInfo),
         toTokenInfo: withVerifiedTwapDecimals(parsed.toTokenInfo),
       };
@@ -6280,6 +6284,15 @@ export default class ServiceSwap extends ServiceBase {
         'TWAP approval rejected: retained amount changed',
       );
     }
+    // The order may have sold a part or ended since the amount was shown.
+    if (
+      action.type === 'approve' &&
+      action.additionalSellAmount !== getSwapTwapTopUpAmount(order)
+    ) {
+      throw new OneKeyLocalError(
+        'TWAP approval rejected: remaining amount changed',
+      );
+    }
     // A revoke must never raise the allowance, and a top-up must never reduce it.
     if (
       action.type === 'revoke'
@@ -6426,6 +6439,9 @@ export default class ServiceSwap extends ServiceBase {
     const reviewedTo = toToken ?? quote.toTokenInfo;
     assertVerifiedTwapDecimals(reviewedFrom);
     assertVerifiedTwapDecimals(reviewedTo);
+    const buyTokenAddress = isNativeTwapToken(reviewedTo)
+      ? ''
+      : reviewedTo.contractAddress;
     assertTwapMinPartLimitInRange({
       cowTwap,
       toAmount: quote.toAmount,
@@ -6485,7 +6501,7 @@ export default class ServiceSwap extends ServiceBase {
         fromNetworkId: networkId,
         toNetworkId: networkId,
         fromTokenAddress: verifiedSellToken.contractAddress,
-        toTokenAddress: reviewedTo.isNative ? '' : reviewedTo.contractAddress,
+        toTokenAddress: buyTokenAddress,
         fromTokenAmount,
         toTokenAmount: quote.toAmount,
         userAddress,
@@ -6509,7 +6525,7 @@ export default class ServiceSwap extends ServiceBase {
       twapStaticInput,
       cowTwap,
       sellToken: verifiedSellToken.contractAddress,
-      buyToken: reviewedTo.isNative ? '' : reviewedTo.contractAddress,
+      buyToken: buyTokenAddress,
       receiver: effectiveReceiver,
       funder: userAddress,
       expectedSpender,
@@ -6796,6 +6812,8 @@ export default class ServiceSwap extends ServiceBase {
   ): ISwapTwapLocalOrder | undefined {
     const atoms = item?.twapState?.totalSellAmount ?? item?.fromAmount;
     const status = item?.twapState?.status ?? item?.status;
+    const listedFrom = parseTwapOrderToken(item?.fromToken);
+    const listedTo = parseTwapOrderToken(item?.toToken);
     if (
       !item ||
       !/^0x[0-9a-f]{64}$/i.test(item.cowTwapHash) ||
@@ -6804,12 +6822,8 @@ export default class ServiceSwap extends ServiceBase {
       (scope.networkId && scope.networkId !== item.networkId) ||
       typeof item.userAddress !== 'string' ||
       item.userAddress.toLowerCase() !== scope.userAddress.toLowerCase() ||
-      !item.fromToken ||
-      !item.toToken ||
-      [item.fromToken, item.toToken].some(
-        (token) =>
-          token.networkId !== item.networkId || !isReadableTwapToken(token),
-      ) ||
+      listedFrom?.networkId !== item.networkId ||
+      listedTo?.networkId !== item.networkId ||
       typeof atoms !== 'string' ||
       !/^[0-9]+$/.test(atoms) ||
       !status ||
@@ -6833,8 +6847,8 @@ export default class ServiceSwap extends ServiceBase {
         staticInput = undefined;
       }
     }
-    const fromToken = withVerifiedTwapDecimals(item.fromToken);
-    const toToken = withVerifiedTwapDecimals(item.toToken);
+    const fromToken = withVerifiedTwapDecimals(listedFrom);
+    const toToken = withVerifiedTwapDecimals(listedTo);
     const createdAt = item.createdAt ? new Date(item.createdAt).getTime() : 0;
     const twapState = item.twapState ?? {
       singleOrderHash: item.cowTwapHash,
@@ -6850,8 +6864,8 @@ export default class ServiceSwap extends ServiceBase {
       minPartLimit: item.minPartLimit || '0',
       t0: item.t0 ?? 0,
       endTime: item.endTime ?? 0,
-      sellToken: fromToken.contractAddress || '',
-      buyToken: toToken.contractAddress || '',
+      sellToken: fromToken.contractAddress,
+      buyToken: toToken.contractAddress,
       receiver: item.receiver || item.userAddress,
       parts: item.parts ?? [],
     };
@@ -6870,11 +6884,11 @@ export default class ServiceSwap extends ServiceBase {
       createdAt: Number.isFinite(createdAt) ? createdAt : 0,
       fromToken: {
         ...fromToken,
-        symbol: fromToken.symbol || fromToken.contractAddress || '',
+        symbol: fromToken.symbol || fromToken.contractAddress,
       },
       toToken: {
         ...toToken,
-        symbol: toToken.symbol || toToken.contractAddress || '',
+        symbol: toToken.symbol || toToken.contractAddress,
       },
       fromTokenAmount: new BigNumber(atoms)
         .shiftedBy(-fromToken.decimals)

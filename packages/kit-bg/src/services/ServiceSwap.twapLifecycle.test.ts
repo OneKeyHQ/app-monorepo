@@ -31,6 +31,7 @@ import {
   COMPOSABLE_COW_ADDRESS,
   COW_SHED_FACTORY_ADDRESS,
   COW_TWAP_HANDLER_ADDRESS,
+  EVM_NATIVE_TOKEN_ADDRESS,
   buildSwapTwapOrderId,
   computeComposableCowOrderHash,
   getTwapShed,
@@ -836,6 +837,7 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     });
     const orders = await service.refreshTwapOrders(scope);
     expect(orders.map((item) => item.cowTwapHash)).toEqual([other.cowTwapHash]);
+    expect(orders[0].toToken.contractAddress).toBe('');
   });
 
   it.each([false, true])(
@@ -1066,6 +1068,38 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     expect(quote?.toTokenInfo.decimals).toBe(18);
   });
 
+  it('drops a wrapper hint from a quote that does not wrap', async () => {
+    const { service } = createService();
+    const client = await service.getClient(EServiceEndpointEnum.Swap);
+    const { fromToken: usdc, toToken: weth } = buildOrder();
+    jest.spyOn(client, 'get').mockResolvedValueOnce({
+      data: {
+        code: 0,
+        data: [
+          {
+            info: { provider: SWAP_TWAP_PROVIDER, providerName: 'CoW Swap' },
+            fromTokenInfo: weth,
+            toTokenInfo: usdc,
+            shouldWrappedToken: { ...weth, decimals: 20 },
+            fromAmount: '1',
+            toAmount: '3000',
+          },
+        ],
+      },
+    });
+    const quote = await service.fetchTwapQuote({
+      fromToken: weth,
+      toToken: usdc,
+      fromTokenAmount: '1',
+      userAddress: USER_ADDRESS,
+      numberOfParts: 2,
+      timeBetweenParts: 3600,
+      priceProtectionPercent: 5,
+    });
+    expect(quote?.toAmount).toBe('3000');
+    expect(quote?.shouldWrappedToken).toBeUndefined();
+  });
+
   it('merges a concurrent cancel on the second order while writing the first list item', async () => {
     const first = buildOrder();
     const hash = `0x${'ac'.repeat(32)}`;
@@ -1160,7 +1194,10 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
   });
 
   it('keeps the approved spender and skips increases, stale previews and mismatched owners', async () => {
-    const order = buildOrder({ allowanceTarget: COW_VAULT_RELAYER_ADDRESS });
+    const order = buildOrder({
+      allowanceTarget: COW_VAULT_RELAYER_ADDRESS,
+      lastState: buildServerState({ status: ESwapTwapOrderStatus.OPEN }),
+    });
     const other = buildOrder({
       id: 'other',
       allowanceTarget: COW_VAULT_RELAYER_ADDRESS,
@@ -1302,6 +1339,40 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
       }),
     ).toMatchObject({ amount: '12', tokenInfo: { decimals: 18 } });
   });
+
+  it.each([
+    ['filled a part', { executedSellAmount: '1500000' }, {}],
+    ['ended', { status: ESwapTwapOrderStatus.EXPIRED }, {}],
+    ['is being cancelled', {}, { cancelTxId: CANCEL_TX_ID }],
+  ])(
+    'rejects a top-up when the order %s after it was shown',
+    async (_, state, changes) => {
+      const open = { status: ESwapTwapOrderStatus.OPEN };
+      const order = buildOrder({
+        lastState: buildServerState({ ...open, ...state }),
+        ...changes,
+      });
+      const { service } = createService([order]);
+      jest.spyOn(service, 'fetchApproveAllowanceForDisplay').mockResolvedValue({
+        isApproved: true,
+        allowanceTarget: COMPOSABLE_COW_POLLER_ADDRESS,
+        approveAmounted: '0',
+        shouldApproveAmount: '0',
+      });
+      await expect(
+        service.prepareTwapOrderApproval({
+          orderId: order.id,
+          accountId: 'account',
+          expectedSpender: COMPOSABLE_COW_POLLER_ADDRESS,
+          action: {
+            type: 'approve',
+            retainedAmount: '0',
+            additionalSellAmount: '3',
+          },
+        }),
+      ).rejects.toThrow('remaining amount changed');
+    },
+  );
 
   it('shares a concurrent list request and excludes drafts', async () => {
     const draft = buildOrder({ isBroadcasted: false });
@@ -1503,6 +1574,11 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
   it.each([
     ['WETH', {}],
     ['ETH', { contractAddress: '', symbol: 'ETH', isNative: true }],
+    ['ETH without the native flag', { contractAddress: '', symbol: 'ETH' }],
+    [
+      'ETH at its placeholder address',
+      { contractAddress: EVM_NATIVE_TOKEN_ADDRESS, symbol: 'ETH' },
+    ],
   ])(
     'rejects %s reviewed with a precision it does not have, even when the quote is right',
     async (_, token) => {

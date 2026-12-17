@@ -42,6 +42,15 @@ export const VERIFIED_COW_TWAP_NETWORK_IDS = new Set([
 // The native token and its wrapper are ETH and WETH on each of these networks.
 const VERIFIED_ETH_DECIMALS = 18;
 
+/** Whether the order contract treats this token as ETH. */
+export function isNativeTwapToken(token: ISwapToken) {
+  return (
+    token.isNative ||
+    !token.contractAddress ||
+    isSameAddress(token.contractAddress, EVM_NATIVE_TOKEN_ADDRESS)
+  );
+}
+
 /**
  * Corrects the precision of ETH and WETH in a server response or a cached
  * order, before any amount is shifted by it.
@@ -49,7 +58,7 @@ const VERIFIED_ETH_DECIMALS = 18;
 export function withVerifiedTwapDecimals(token: ISwapToken): ISwapToken {
   const isEthOrWeth =
     VERIFIED_COW_TWAP_NETWORK_IDS.has(token.networkId) &&
-    (token.isNative ||
+    (isNativeTwapToken(token) ||
       wrappedTokens.some(
         (item) =>
           item.networkId === token.networkId &&

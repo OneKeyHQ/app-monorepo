@@ -364,6 +364,23 @@ function getOrderUnsoldDecimalAmount(order: ISwapTwapLocalOrder): BigNumber {
   return fallback.isFinite() && fallback.gt(0) ? fallback : new BigNumber(0);
 }
 
+/**
+ * What an approval for this order has to cover: all parts it has not sold yet.
+ * Undefined when the order no longer needs one.
+ */
+export function getSwapTwapTopUpAmount(
+  order: ISwapTwapLocalOrder,
+): string | undefined {
+  const { lastState: state, cancelTxId } = order;
+  if (!state || isSwapTwapOrderEnded(state.status) || cancelTxId) {
+    return undefined;
+  }
+  const { unsoldSellAmount } = getSwapTwapOrderProgress(state);
+  return BigNumber.max(unsoldSellAmount, state.partSellAmount)
+    .shiftedBy(-order.fromToken.decimals)
+    .toFixed();
+}
+
 // Figma C4 / B4b / B4d: cancelling or revoking one TWAP must keep enough
 // allowance for any other open TWAP on the same token and network.
 export function getSwapTwapRetainedAllowance({
@@ -543,14 +560,15 @@ function isValidTokenDecimals(value: unknown): value is number {
   );
 }
 
-/** Whether amounts and addresses of an order's token can be read. */
-export function isReadableTwapToken(token: unknown) {
-  return (
-    isRecord(token) &&
-    isValidTokenDecimals(token.decimals) &&
-    // A native token may come without an address.
-    typeof (token.contractAddress ?? '') === 'string'
-  );
+/** A listed or stored order's token, or undefined when it cannot be read. */
+export function parseTwapOrderToken(value: unknown): ISwapToken | undefined {
+  if (!isRecord(value) || !isValidTokenDecimals(value.decimals)) {
+    return undefined;
+  }
+  // A native token may come without an address.
+  const contractAddress = value.contractAddress ?? '';
+  if (typeof contractAddress !== 'string') return undefined;
+  return { ...(value as unknown as ISwapToken), contractAddress };
 }
 
 function parseToken(value: unknown): ISwapToken | undefined {

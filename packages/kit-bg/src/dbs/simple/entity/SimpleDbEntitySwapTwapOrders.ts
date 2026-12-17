@@ -2,8 +2,8 @@ import { Mutex } from 'async-mutex';
 
 import { backgroundMethod } from '@onekeyhq/shared/src/background/backgroundDecorators';
 import {
-  isReadableTwapToken,
   isSwapTwapOrderEnded,
+  parseTwapOrderToken,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import { ESwapTwapOrderStatus } from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
@@ -61,14 +61,16 @@ const legacyParentStatuses = new Map<string, ESwapTwapOrderStatus>([
 function fromOrderRow(row: ISwapTwapOrderRow): ISwapTwapLocalOrder | undefined {
   try {
     const parsed = JSON.parse(row.payloadJson) as Partial<ISwapTwapLocalOrder>;
+    const fromToken = parseTwapOrderToken(parsed?.fromToken);
+    const toToken = parseTwapOrderToken(parsed?.toToken);
     if (
       !parsed ||
       typeof parsed !== 'object' ||
       typeof parsed.id !== 'string' ||
       typeof parsed.networkId !== 'string' ||
       typeof parsed.userAddress !== 'string' ||
-      !isReadableTwapToken(parsed.fromToken) ||
-      !isReadableTwapToken(parsed.toToken)
+      !fromToken ||
+      !toToken
     ) {
       return undefined;
     }
@@ -76,7 +78,7 @@ function fromOrderRow(row: ISwapTwapOrderRow): ISwapTwapLocalOrder | undefined {
       const status = legacyParentStatuses.get(parsed.lastState.status);
       if (status) parsed.lastState.status = status;
     }
-    return parsed as ISwapTwapLocalOrder;
+    return { ...parsed, fromToken, toToken } as ISwapTwapLocalOrder;
   } catch {
     return undefined;
   }
