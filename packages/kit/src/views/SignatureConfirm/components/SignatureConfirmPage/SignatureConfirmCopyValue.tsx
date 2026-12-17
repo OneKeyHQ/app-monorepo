@@ -14,6 +14,8 @@ import {
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
+import { useIsConfirmWide } from '../ConfirmSheet/ConfirmModalSize';
+
 import {
   getSignatureConfirmPressProps,
   useSignatureConfirmValueAlign,
@@ -152,7 +154,7 @@ export function SignatureConfirmCopyValue({
   align,
   lineHeight = LINE_HEIGHT,
   note,
-  noteGap = '$1',
+  noteGap: noteGapProp,
   children,
   onZoom,
 }: {
@@ -173,6 +175,9 @@ export function SignatureConfirmCopyValue({
   const intl = useIntl();
   const valueAlign = useSignatureConfirmValueAlign();
   const isLeft = (align ?? valueAlign.text) === 'left';
+  const isWide = useIsConfirmWide();
+  // In the desktop modal a lit value reaches 4 past its words, so what is under it starts 8 down, clear of it.
+  const noteGap = noteGapProp ?? (isWide ? '$2' : '$1');
   const { copyText } = useClipboard();
   const selectionRef = useRef('');
   const noteSelection = useCallback(() => {

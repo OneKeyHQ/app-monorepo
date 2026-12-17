@@ -4,8 +4,10 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../../../.." && pwd)"
 
-TLA_VERSION="v1.8.0"
-TLA_SHA256="28db9aefb82351b746c3d87cfab58a9c82ae704ebcc9ee7544b79e68462d6f1b"
+# Pin the immutable v1.7.4 release rather than v1.8.0, which tracks tlaplus's
+# mutable rolling build and changes its tla2tools.jar digest on upstream rebuilds.
+TLA_VERSION="v1.7.4"
+TLA_SHA256="936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
 TLA_URL="https://github.com/tlaplus/tlaplus/releases/download/${TLA_VERSION}/tla2tools.jar"
 
 CACHE_DIR="${REPO_ROOT}/node_modules/.cache/tla"

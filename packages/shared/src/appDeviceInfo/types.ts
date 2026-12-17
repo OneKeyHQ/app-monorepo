@@ -1,6 +1,5 @@
-import type { IDesktopSystemInfo } from '@onekeyhq/desktop/app/config';
-
 import type { IExpoDeviceData } from './utils/expoDevice';
+import type { IDesktopSystemInfo } from '../../types/desktop';
 
 export type IBrowserEngine =
   | 'Amaya'

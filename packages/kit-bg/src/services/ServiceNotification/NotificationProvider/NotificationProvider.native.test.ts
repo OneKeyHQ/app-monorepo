@@ -139,6 +139,7 @@ describe('NotificationProvider.native Expo local-tap delivery', () => {
       expect.objectContaining({
         notificationId: 'msg-local-1',
         eventSource: 'notificationClick',
+        nativeSource: 'expo',
       }),
     );
     expect(mockNotificationConsoleLog).toHaveBeenCalledWith(
@@ -173,6 +174,7 @@ describe('NotificationProvider.native Expo local-tap delivery', () => {
       expect.objectContaining({
         notificationId: 'msg-local-1',
         eventSource: 'notificationClick',
+        nativeSource: 'expo',
       }),
     );
   });
@@ -196,6 +198,13 @@ describe('NotificationProvider.native Expo local-tap delivery', () => {
 
     expect(mockPushProviderJPushCtor).toHaveBeenCalledTimes(1);
     expect(clickedSpy).toHaveBeenCalledTimes(1);
+    expect(clickedSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        notificationId: 'msg-local-1',
+        eventSource: 'notificationClick',
+        nativeSource: 'expo',
+      }),
+    );
     expect(cancelScheduledNotificationAsync).toHaveBeenCalledWith(
       'msg-local-1',
     );

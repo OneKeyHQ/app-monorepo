@@ -10,6 +10,7 @@ import {
 import { useIntl } from 'react-intl';
 
 import { SizableText, XStack, YStack, useMedia } from '@onekeyhq/components';
+import { TradingViewDesktopHeaderActionsContext } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/TradingViewDesktopHeaderActionsContext';
 import { usePerpsLayoutStateAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { EAppEventBusNames } from '@onekeyhq/shared/src/eventBus/appEventBusNames';
@@ -19,6 +20,7 @@ import { PERP_LAYOUT_CONFIG } from '@onekeyhq/shared/types/hyperliquid/perp.cons
 
 import { useActiveTradeDisplay } from '../../hooks/useActiveTradeDisplay';
 import { usePerpMarketTabList } from '../../hooks/usePerpMarketTabList';
+import { PerpTestIDs } from '../../testIDs';
 import { PerpCandles } from '../PerpCandles';
 import { PerpOrderBook } from '../PerpOrderBook';
 import {
@@ -31,6 +33,7 @@ import {
   PERP_MARKET_INFO_TAB_KEYS,
   PerpMarketDetailContent,
 } from './PerpMarketDetailContent';
+import { usePerpWorkspaceHeaderActions } from './usePerpWorkspaceHeaderActions';
 
 type IPerpMarketWorkspaceView =
   | 'chart'
@@ -254,6 +257,12 @@ export function PerpMarketWorkspacePanel({
     [mode, showOrderBookTab, showPerpsBookTabs],
   );
   const tabList = usePerpMarketTabList(visibleActiveView, workspaceViewItems);
+  // The chart's expand, floating window and split layout buttons sit at the
+  // end of the tabs, only while the chart is the view.
+  const chartActions = usePerpWorkspaceHeaderActions({
+    isShown: visibleActiveView === 'chart',
+    testID: PerpTestIDs.WorkspaceChartActions,
+  });
   const marketKey = useMemo(
     () => coin || displayName || baseName || 'unknown',
     [baseName, coin, displayName],
@@ -351,6 +360,7 @@ export function PerpMarketWorkspacePanel({
             />
           ))}
         </XStack>
+        {chartActions.slot}
       </XStack>
 
       <YStack flex={1} minHeight={0} position="relative">
@@ -360,11 +370,15 @@ export function PerpMarketWorkspacePanel({
           display={visibleActiveView === 'chart' ? 'flex' : 'none'}
           {...tabList.getPanelProps('chart')}
         >
-          <PerpCandles
-            collapseChartExpandSignal={collapseChartExpandSignal}
-            isVisible={visibleActiveView === 'chart'}
-            onTouchScroll={onTouchScroll}
-          />
+          <TradingViewDesktopHeaderActionsContext.Provider
+            value={chartActions.renderActions}
+          >
+            <PerpCandles
+              collapseChartExpandSignal={collapseChartExpandSignal}
+              isVisible={visibleActiveView === 'chart'}
+              onTouchScroll={onTouchScroll}
+            />
+          </TradingViewDesktopHeaderActionsContext.Provider>
         </YStack>
 
         {showOrderBookTab ? (

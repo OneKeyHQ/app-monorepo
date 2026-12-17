@@ -15,6 +15,7 @@ const mockAddress = '0xCD824b5C22F7501c645aa5abb5424576Dc568619';
 const mockCopyText = jest.fn<void, [string]>();
 const mockClosePopover = jest.fn<void, []>();
 let mockHideBlockExplorer = false;
+let mockMd = false;
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
@@ -28,17 +29,20 @@ jest.mock('@onekeyhq/components', () => {
     role,
     'aria-label': label,
     onPress,
+    flexWrap,
     children,
   }: {
     role?: string;
     'aria-label'?: string;
     onPress?: () => void;
+    flexWrap?: string;
     children?: ReactNode;
   }) => (
     // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- The role comes from the press props.
     <div
       role={role}
       aria-label={label}
+      data-wrap={flexWrap}
       onClick={onPress}
       onKeyDown={onPress ? () => onPress() : undefined}
     >
@@ -49,13 +53,26 @@ jest.mock('@onekeyhq/components', () => {
     Button: ({
       testID,
       onPress,
+      flexBasis,
+      minWidth,
+      textEllipsis,
       children,
     }: {
       testID?: string;
       onPress?: () => void;
+      flexBasis?: number | string;
+      minWidth?: number | string;
+      textEllipsis?: boolean;
       children?: ReactNode;
     }) => (
-      <button type="button" data-testid={testID} onClick={onPress}>
+      <button
+        type="button"
+        data-testid={testID}
+        data-basis={flexBasis}
+        data-min-width={minWidth}
+        data-one-line={textEllipsis ? 'true' : undefined}
+        onClick={onPress}
+      >
         {children}
       </button>
     ),
@@ -86,7 +103,7 @@ jest.mock('@onekeyhq/components', () => {
     YStack: Box,
     preloadLazyTooltip: () => Promise.resolve(),
     useClipboard: () => ({ copyText: mockCopyText }),
-    useMedia: () => ({ md: false }),
+    useMedia: () => ({ md: mockMd }),
     usePopoverContext: () => ({ closePopover: mockClosePopover }),
   };
 });
@@ -135,6 +152,7 @@ describe('SignatureConfirmAddressValue', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockHideBlockExplorer = false;
+    mockMd = false;
   });
 
   it('opens the address large instead of copying it, and copies it from there', () => {
@@ -197,6 +215,45 @@ describe('SignatureConfirmAddressValue', () => {
       }),
     ).toBeNull();
   });
+
+  it('halves the desktop row and keeps its labels on one line, so a long one moves to a row of its own', () => {
+    render(
+      <SignatureConfirmAddressValue
+        label="To"
+        address={ADDRESS}
+        onOpenExplorer={jest.fn<void, []>()}
+      />,
+    );
+    const zoom = openZoom(`To: ${ADDRESS}`);
+    const copy = within(zoom).getByTestId('address-zoom-copy');
+    const explorer = within(zoom).getByTestId('address-zoom-explorer');
+    expect(copy.parentElement?.getAttribute('data-wrap')).toBe('wrap');
+    [copy, explorer].forEach((button) => {
+      expect(button.getAttribute('data-basis')).toBe('0');
+      expect(button.getAttribute('data-min-width')).toBe('auto');
+      expect(button.getAttribute('data-one-line')).toBe('true');
+    });
+  });
+
+  it('starts each button in a sheet from its words, rather than halving a phone row', () => {
+    mockMd = true;
+    render(
+      <SignatureConfirmAddressValue
+        label="To"
+        address={ADDRESS}
+        onOpenExplorer={jest.fn<void, []>()}
+      />,
+    );
+    const zoom = openZoom(`To: ${ADDRESS}`);
+    const copy = within(zoom).getByTestId('address-zoom-copy');
+    const explorer = within(zoom).getByTestId('address-zoom-explorer');
+    expect(copy.parentElement?.getAttribute('data-wrap')).toBe('wrap');
+    [copy, explorer].forEach((button) => {
+      expect(button.getAttribute('data-basis')).toBe('auto');
+      expect(button.getAttribute('data-min-width')).toBeNull();
+      expect(button.getAttribute('data-one-line')).toBeNull();
+    });
+  });
 });
 
 describe('SignatureConfirmAccountValue', () => {
@@ -257,6 +314,45 @@ describe('SignatureConfirmAccountValue', () => {
     expect(within(zoom).queryByRole('button', { name: EXPLORER })).toBeNull();
     fireEvent.click(within(zoom).getByRole('button', { name: COPY }));
     expect(mockCopyText.mock.calls).toEqual([[shielded]]);
+  });
+
+  // OK-69498: a Bitcoin account's current receive address is not the one an older transaction used.
+  it('shows, copies and looks up the address a transaction used in place of the account current one', () => {
+    const used = 'bc1qk8cu7d03c2t4n4lknpvzkxkdufwf8k8e7amuj8';
+    const onOpenExplorer = jest.fn<void, [string]>();
+    render(
+      <SignatureConfirmAccountValue
+        accountId="hd-1--0"
+        networkId="btc--0"
+        label="From"
+        usedAddress={used}
+        onOpenExplorer={onOpenExplorer}
+      />,
+    );
+    expect(
+      screen.queryByRole('button', { name: `From: ${ADDRESS}` }),
+    ).toBeNull();
+    const row = screen.getByRole('button', { name: `From: ${used}` });
+    expect(row.textContent).toBe('Wallet 1 / Account #1');
+    const zoom = openZoom(`From: ${used}`);
+    fireEvent.click(within(zoom).getByRole('button', { name: COPY }));
+    expect(mockCopyText.mock.calls).toEqual([[used]]);
+    fireEvent.click(within(zoom).getByRole('button', { name: EXPLORER }));
+    expect(onOpenExplorer.mock.calls).toEqual([[used]]);
+  });
+
+  it('names the account alone when a transaction used several of its addresses', () => {
+    render(
+      <SignatureConfirmAccountValue
+        accountId="hd-1--0"
+        networkId="btc--0"
+        label="From"
+        usedAddress={null}
+        onOpenExplorer={jest.fn()}
+      />,
+    );
+    expect(screen.getByText('Wallet 1 / Account #1')).toBeTruthy();
+    expect(screen.queryByRole('button')).toBeNull();
   });
 
   it('offers no address while the one a shielded spend leaves from is not known', () => {

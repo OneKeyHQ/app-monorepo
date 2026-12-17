@@ -43,7 +43,6 @@ import { TokenListItem } from '@onekeyhq/kit/src/components/TokenListItem';
 import { TokenSelectorLpTokenSwitch } from '@onekeyhq/kit/src/components/TokenSelectorFilter';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
-import { useWaitForValue } from '@onekeyhq/kit/src/hooks/useWaitForValue';
 import { useAccountSelectorActions } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector/actions';
 import {
   useSwapActions,
@@ -103,12 +102,14 @@ import useConfigurableChainSelector from '../../../ChainSelector/hooks/useChainS
 import { SwapFavoriteSuggestions } from '../../components/SwapFavoriteSuggestions';
 import NetworkToggleGroup from '../../components/SwapNetworkToggleGroup';
 import SwapPopularTokenGroup from '../../components/SwapPopularTokenGroup';
+import { SwapTokenContractLookupSuggestions } from '../../components/SwapTokenContractLookupSuggestions';
 import {
   SwapTokenSelectorDesktop,
   buildSwapTokenSelectorAssetNetworks,
   getSwapTokenSelectorTokenKey,
 } from '../../components/SwapTokenSelectorDesktop';
 import { useSwapAddressInfo } from '../../hooks/useSwapAccount';
+import { useSwapSelectorAssetNetworks } from '../../hooks/useSwapSelectorAssetNetworks';
 import { useSwapTokenRiskCheck } from '../../hooks/useSwapTokenRiskCheck';
 import {
   useSwapTokenList,
@@ -531,9 +532,6 @@ const SwapTokenSelectPage = ({
     hasTokens: selectorAllNetworkTokens !== undefined,
     status: selectorAllNetworkStatus,
     identityVersion: tokenSelectorCacheEpoch.identity,
-    restoresCompleteHoldings: Boolean(
-      platformEnv.isDesktop || platformEnv.isWeb,
-    ),
   });
   const desktopSessionScopeKey = `${selectorAllNetworkTokenListCacheKey}__${tokenSelectorCacheEpoch.identity}`;
   const disableNetworks = useMemo(() => {
@@ -795,17 +793,19 @@ const SwapTokenSelectPage = ({
         : undefined,
     [isSwapStockSelectTarget],
   );
-  const { fetchLoading, currentTokens, searchNetworkId } = useSwapTokenList(
-    type,
-    currentSelectNetwork?.networkId,
-    requestedSearchKeyword,
-    swapTypeSwitch,
-    requestLpToken,
-    searchAnalyticsOverride,
-    swapNetworksIncludeAllNetwork,
-    searchRound,
-    isSearchKeywordSettling,
-  );
+  const { fetchLoading, currentTokens, searchNetworkId, contractLookup } =
+    useSwapTokenList(
+      type,
+      currentSelectNetwork?.networkId,
+      requestedSearchKeyword,
+      swapTypeSwitch,
+      requestLpToken,
+      searchAnalyticsOverride,
+      swapNetworksIncludeAllNetwork,
+      searchRound,
+      isSearchKeywordSettling,
+      disableNetworks,
+    );
   const stockSearchBaseNetworkId = currentSelectNetwork?.networkId;
   const stockSearchBaseTokensRef = useRef<{
     networkId?: string;
@@ -994,7 +994,12 @@ const SwapTokenSelectPage = ({
         ? -1
         : displayTokens.findIndex((item) => {
             const rawItem = getRawSwapToken(item);
-            return !rawItem.price || new BigNumber(rawItem.price).isZero();
+            // A popular token matched by its contract comes from the static
+            // list, which carries no price.
+            return (
+              !rawItem.isPopular &&
+              (!rawItem.price || new BigNumber(rawItem.price).isZero())
+            );
           }),
     [displayTokens, showFavoritesView],
   );
@@ -1648,20 +1653,12 @@ const SwapTokenSelectPage = ({
       swapAllSupportNetworks,
     ],
   );
-  const selectorNetworkValues = useMemo(
-    () =>
-      selectorAssetNetworks &&
-      Object.fromEntries(
-        selectorAssetNetworks.map(({ network, fiatValue }) => [
-          network.networkId,
-          fiatValue,
-        ]),
-      ),
-    [selectorAssetNetworks],
-  );
-  // Right after launch the snapshot is still loading when the "more networks"
-  // page opens, so that page waits for it.
-  const waitForNetworkValues = useWaitForValue(selectorNetworkValues);
+  const { columnAssetNetworks, getMoreNetworksValues } =
+    useSwapSelectorAssetNetworks({
+      assetNetworks: selectorAssetNetworks,
+      status: selectorAllNetworkStatus,
+      refreshVersion: tokenSelectorCacheEpoch.refresh,
+    });
 
   const openChainSelector = useConfigurableChainSelector();
   const { bottom } = useSafeAreaInsets();
@@ -1687,10 +1684,18 @@ const SwapTokenSelectPage = ({
   const showFavoritesEmpty = showFavoritesView && favoriteView.hasNoFavorites;
   const favoriteSuggestions = favoriteView.suggestions;
   const addFavoriteSuggestions = favoriteView.addSuggestions;
+  const {
+    contractAddress: lookupContractAddress,
+    suggestions: lookupSuggestions,
+    lookUp: lookUpByContract,
+  } = contractLookup;
   const tokenListEmptyComponent = useMemo(() => {
     if (tokenListLoading) {
       return <SwapTokenSelectListSkeleton />;
     }
+    // Favorites own their empty state. The lookup rows below belong to a
+    // searched network list: the Favorites view passes that list no search
+    // text, so it has no contract to look up.
     if (showFavoritesEmpty) {
       return (
         <Empty
@@ -1712,6 +1717,21 @@ const SwapTokenSelectPage = ({
         />
       );
     }
+    if (lookupContractAddress && lookupSuggestions.length) {
+      return (
+        <SwapTokenContractLookupSuggestions
+          contractAddress={lookupContractAddress}
+          suggestions={lookupSuggestions}
+          onLookUp={(networkId) => void lookUpByContract(networkId)}
+          {...(useDesktopTokenSelector
+            ? {
+                captionProps: { size: '$bodyMdMedium' },
+                rowProps: { mx: '$4', px: '$1' },
+              }
+            : undefined)}
+        />
+      );
+    }
 
     return (
       <Empty
@@ -1728,8 +1748,12 @@ const SwapTokenSelectPage = ({
     addFavoriteSuggestions,
     favoriteSuggestions,
     intl,
+    lookUpByContract,
+    lookupContractAddress,
+    lookupSuggestions,
     showFavoritesEmpty,
     tokenListLoading,
+    useDesktopTokenSelector,
   ]);
   return (
     <Page safeAreaEnabled={false} onClose={requestSelectedTokenBalanceRefresh}>
@@ -1786,7 +1810,7 @@ const SwapTokenSelectPage = ({
                   }
                 : undefined
             }
-            assetNetworks={selectorAssetNetworks}
+            assetNetworks={columnAssetNetworks}
             disableNetworks={disableNetworks}
             networkSearchValue={networkSearchInputValue}
             tokenSearchValue={searchInputValue}
@@ -1883,15 +1907,12 @@ const SwapTokenSelectPage = ({
                 if (moreNetworkIds.length === 0) return;
                 openChainSelector({
                   networkIds: moreNetworkIds,
-                  // The holdings the desktop column sums up. Until that
-                  // snapshot is ready the page lists no asset section, and it
-                  // adds one when the snapshot arrives. The page counts a
-                  // network as holding assets above 1 unit of the display
-                  // currency, the desktop column above zero.
-                  networkValues: selectorNetworkValues,
-                  networkValuesRequest: selectorNetworkValues
-                    ? undefined
-                    : waitForNetworkValues(),
+                  // The holdings the desktop column sums up. Without any the
+                  // page lists no asset section, and it adds one when they
+                  // arrive. The page counts a network as holding assets above
+                  // 1 unit of the display currency, the desktop column above
+                  // zero.
+                  ...getMoreNetworksValues(),
                   networkValueCurrency: settingsPersistAtom.currencyInfo.id,
                   hideLowValueNetworkValue: true,
                   groupByNetworkValue: true,

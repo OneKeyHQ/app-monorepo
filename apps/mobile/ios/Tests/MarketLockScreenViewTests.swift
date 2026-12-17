@@ -34,6 +34,12 @@ struct MarketLockScreenViewTests {
     }
     expect(MarketLockScreenFormatting.price("0", locale: locale, currency: true, fixedDecimals: true) == "$0.00",
            "A real zero keeps the large-price decimal format")
+    for compact in [false, true] {
+      expect(MarketLockScreenFormatting.price("123.5", locale: locale, compact: compact) == "123.50"
+        && MarketLockScreenFormatting.price("1", locale: locale, compact: compact) == "1.00"
+        && MarketLockScreenFormatting.price("9999.99", locale: locale, compact: compact) == "9,999.99",
+        "Prices from 1 up to the compact threshold keep two fixed decimals like the App")
+    }
     expect(MarketLockScreenFormatting.price("77447.7", locale: locale) == "77,447.7",
            "The watchlist price omits the currency symbol while retaining numeric precision")
     expect(MarketLockScreenFormatting.price("77447.7", locale: locale, currency: true) == "$77,447.7",
@@ -45,16 +51,16 @@ struct MarketLockScreenViewTests {
       for (input, expected) in [
         ("9999.99", "9,999.99"),
         ("9999.994", "9,999.99"),
-        ("9999.99999999999999999999", "10,000"),
+        ("9999.99999999999999999999", "10,000.00"),
         ("10000", "10,000.0"),
         ("10000.04", "10,000.0"),
-        ("10000.05", "10,000.0"),
+        ("10000.05", "10,000.1"),
         ("10000.06", "10,000.1"),
         ("77447.24", "77,447.2"),
         ("77447.26", "77,447.3"),
         ("99999.96", "100,000.0"),
         ("123456789.12", "123,456,789.1"),
-        ("9007199254740993.25", "9,007,199,254,740,993.2"),
+        ("9007199254740993.25", "9,007,199,254,740,993.3"),
       ] {
         expect(MarketLockScreenFormatting.price(input, locale: locale, currency: currency,
           compact: compact) == prefix + expected,
@@ -73,10 +79,19 @@ struct MarketLockScreenViewTests {
         fixedDecimals: true) == expected,
         "The large-price card retains two decimals above the compact-format threshold")
     }
-    expect(MarketLockScreenFormatting.price("0.028765", locale: locale) == "0.028765",
-           "Sub-dollar assets retain their significant fractional digits")
-    expect(MarketLockScreenFormatting.price("0.028765", locale: locale, compact: true) == "0.02876",
-           "The circular price limits significant digits to fit its smaller area")
+    for compact in [false, true] {
+      expect(MarketLockScreenFormatting.price("2.125", locale: locale, compact: compact) == "2.13"
+        && MarketLockScreenFormatting.price("2.135", locale: locale, compact: compact) == "2.14",
+        "Two-decimal prices round half up like the App and the Home Screen widgets")
+    }
+    expect(MarketLockScreenFormatting.price("0.028765", locale: locale) == "0.02877",
+           "Sub-dollar prices keep their leading zeros plus four significant digits, like the App")
+    expect(MarketLockScreenFormatting.price("0.028765", locale: locale, compact: true) == "0.02877",
+           "The circular price follows the same sub-dollar rule")
+    expect(MarketLockScreenFormatting.price("0.54088576", locale: locale) == "0.5409"
+      && MarketLockScreenFormatting.price("0.00303386", locale: locale) == "0.003034"
+      && MarketLockScreenFormatting.price("0.5", locale: locale) == "0.5",
+           "Sub-dollar prices round half up and drop trailing zeros")
     for (price, exponent) in [("0.000000001", "-9"), ("0.000000000000000001", "-18")] {
       expect(MarketLockScreenFormatting.price(price, locale: locale, compact: true) == "1E\(exponent)",
              "Tiny positive circular prices must not display a false zero")

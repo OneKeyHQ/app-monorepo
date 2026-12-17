@@ -343,8 +343,9 @@ function TxFeeMenuChoices({ onClose }: { onClose: () => void }) {
 }
 
 // The network fee's row in the desktop modal: its choices drop down under its value, as a desktop select's do. A mouse
-// button going down on the row opens them, so press, drag and release picks in one move; Enter, Space or ↓ with the row
-// focused opens them too. Everywhere else the row pushes the choices in place.
+// button going down on the value opens them, so press, drag and release picks in one move; Enter, Space or ↓ with the
+// value focused opens them too. Only the value opens them there, as only an address opens its own. Everywhere else the
+// row pushes the choices in place.
 export function TxFeeMenu({
   onOpenPage,
   renderContent,
@@ -363,7 +364,6 @@ export function TxFeeMenu({
   const panelProps = useSignatureConfirmMenuPanelProps();
   const [isOpen, setIsOpen] = useState(false);
   const [anchor, setAnchor] = useState<HTMLElement>();
-  const rowRef = useRef<TamaguiElement | null>(null);
   const valueRef = useRef<TamaguiElement | null>(null);
   const isOpenRef = useRef(isOpen);
   isOpenRef.current = isOpen;
@@ -373,7 +373,7 @@ export function TxFeeMenu({
   }, []);
   const close = useCallback(() => setIsOpen(false), []);
   useEffect(() => {
-    const row = rowRef.current as HTMLElement | null;
+    const row = valueRef.current as HTMLElement | null;
     if (!isWide || !row) {
       return;
     }
@@ -429,7 +429,7 @@ export function TxFeeMenu({
   }
   return (
     <>
-      <YStack ref={rowRef}>{children(handleRowPress, valueRef)}</YStack>
+      {children(handleRowPress, valueRef)}
       <Popover
         title={intl.formatMessage({
           id: ETranslations.swap_history_detail_network_fee,

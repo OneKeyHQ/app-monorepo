@@ -326,10 +326,11 @@ function TokenRow({
       onPick({
         kind: 'token',
         symbol: token.symbol,
+        ...(token.assetId ? { assetId: token.assetId } : {}),
         networkId,
         ...(matchedAddress ? { contractAddress: matchedAddress } : {}),
       }),
-    [networkId, matchedAddress, onPick, token.symbol],
+    [networkId, matchedAddress, onPick, token.assetId, token.symbol],
   );
   // On one network the logo carries its badge, as does a token offered on
   // one network alone; one on several has their logos after its name
@@ -948,7 +949,7 @@ function EarnRouterAssetSelectPage() {
             />
           ) : (
             <TokenRow
-              key={`token-${item.token.symbol}-${item.matchedNetworkId ?? ''}`}
+              key={`token-${item.token.assetId ?? item.token.symbol}-${item.matchedNetworkId ?? ''}`}
               token={
                 item.matchedAddress && item.matchedNetworkId
                   ? scopeAssetSelectContract(
@@ -967,6 +968,7 @@ function EarnRouterAssetSelectPage() {
               isSelected={isPicked({
                 kind: 'token',
                 symbol: item.token.symbol,
+                assetId: item.token.assetId,
                 networkId: item.matchedNetworkId ?? networkId,
                 contractAddress: item.matchedAddress,
               })}

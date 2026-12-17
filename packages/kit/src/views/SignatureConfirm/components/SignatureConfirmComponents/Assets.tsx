@@ -508,7 +508,11 @@ function SignatureAssetDetailItem({
       <>
         {amountBlock}
         {editable ? (
-          <Icon name="PencilOutline" size="$4.5" color="$iconSubdued" />
+          <Icon
+            name="PencilOutline"
+            size={heroStep?.editIconSize ?? '$4.5'}
+            color="$iconSubdued"
+          />
         ) : null}
       </>
     );

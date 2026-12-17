@@ -28,6 +28,11 @@ let mockCtaKind = 'subscribe';
 let mockGtMd = false;
 let mockPackages: IPackage[] = [];
 let mockFailure: IPrimePackagesFetchFailure | undefined;
+let mockIsNative = true;
+const mockPager: {
+  index?: number;
+  onIndexChange?: (index: number) => void;
+} = {};
 let messages: Awaited<ReturnType<typeof loadLocaleMessages>>;
 
 jest.mock('react-native', () => ({
@@ -39,8 +44,20 @@ jest.mock('react-native', () => ({
 
 jest.mock('@onekeyhq/components', () => {
   const React = jest.requireActual<typeof import('react')>('react');
-  const Container = ({ children }: { children?: ReactNode }) =>
-    React.createElement('div', undefined, children);
+  const Container = ({
+    children,
+    testID,
+    onPress,
+  }: {
+    children?: ReactNode;
+    testID?: string;
+    onPress?: () => void;
+  }) =>
+    React.createElement(
+      'div',
+      { 'data-testid': testID, onClick: onPress },
+      children,
+    );
   const Button = ({
     children,
     testID,
@@ -89,14 +106,33 @@ jest.mock('@onekeyhq/components', () => {
     Button,
     Dialog: { Footer },
     Page: { Footer: Container, FooterActions: Footer },
+    ControlledPager: ({
+      index,
+      onIndexChange,
+    }: {
+      index: number;
+      onIndexChange: (index: number) => void;
+    }) => {
+      mockPager.index = index;
+      mockPager.onIndexChange = onIndexChange;
+      return null;
+    },
     Icon: () => null,
-    IconButton: () => null,
+    IconButton: ({
+      testID,
+      onPress,
+    }: {
+      testID?: string;
+      onPress?: () => void;
+    }) =>
+      React.createElement('button', {
+        'data-testid': testID,
+        onClick: onPress,
+      }),
     LinearGradient: Container,
     SizableText: Container,
     Stack: Container,
-    Swiper: () => null,
     Theme: Container,
-    Video: () => null,
     XStack: Container,
     YStack: Container,
     fs: (value: number) => value,
@@ -149,7 +185,11 @@ jest.mock('../../hooks/usePrimeSubscriptionPackages', () => ({
 }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isNative: true },
+  default: {
+    get isNative() {
+      return mockIsNative;
+    },
+  },
 }));
 jest.mock('@onekeyhq/shared/src/utils/networkUtils', () => ({
   __esModule: true,
@@ -326,5 +366,87 @@ describe('Prime priority support introduction', () => {
       fireEvent.click(screen.getByTestId('prime-feature-intro-cta'));
     });
     expect(calls).toEqual(['close', 'support']);
+  });
+});
+
+describe('Prime feature intro paging', () => {
+  const titles = [
+    ETranslations.prime_feature_priority_support__title,
+    ETranslations.prime_app_only__title,
+    ETranslations.prime_available_in_app__title,
+    ETranslations.prime_always_on__title,
+    ETranslations.prime_subscribe,
+    ETranslations.id_prime_soon,
+    ETranslations.prime_start_free_trial,
+    ETranslations.prime_plans_unavailable__title,
+    ETranslations.prime_feature_priority_support_cta__action,
+    ETranslations.prime_feature_priority_support__desc,
+  ];
+
+  beforeEach(async () => {
+    messages = await loadLocaleMessages('en');
+    jest.clearAllMocks();
+    mockCtaKind = 'alwaysOn';
+    mockGtMd = true;
+    mockIsNative = false;
+    mockPackages = [];
+    mockFailure = undefined;
+    mockFeatures = titles.map((title, index) => ({
+      id: `feature-${index}`,
+      title,
+      description: ETranslations.prime_feature_priority_support__desc,
+    }));
+    delete mockPager.index;
+    delete mockPager.onIndexChange;
+  });
+
+  afterAll(() => {
+    mockIsNative = true;
+  });
+
+  function featureTitle(index: number) {
+    return enMessages[titles[index]];
+  }
+
+  // OK-69494: quick presses on the desktop arrow bounced the page back.
+  it('moves one page per arrow press from the latest page', () => {
+    renderIntro('dialog');
+    expect(mockPager.index).toBe(0);
+    act(() => {
+      for (let i = 0; i < 8; i += 1) {
+        fireEvent.click(screen.getByTestId('prime-feature-intro-next'));
+      }
+    });
+    expect(mockPager.index).toBe(8);
+    expect(screen.getByText(featureTitle(8))).toBeTruthy();
+    act(() => {
+      fireEvent.click(screen.getByTestId('prime-feature-intro-previous'));
+      fireEvent.click(screen.getByTestId('prime-feature-intro-previous'));
+    });
+    expect(mockPager.index).toBe(6);
+  });
+
+  it('follows swipes reported by the pager and the indicators', () => {
+    renderIntro('dialog');
+    act(() => {
+      mockPager.onIndexChange?.(1);
+    });
+    expect(mockPager.index).toBe(1);
+    expect(screen.getByText(featureTitle(1))).toBeTruthy();
+    act(() => {
+      fireEvent.click(screen.getByTestId('prime-feature-intro-indicator-5'));
+    });
+    expect(mockPager.index).toBe(5);
+    expect(screen.getByText(featureTitle(5))).toBeTruthy();
+  });
+
+  it('hides the arrows at either end', () => {
+    renderIntro('dialog');
+    expect(screen.queryByTestId('prime-feature-intro-previous')).toBeNull();
+    act(() => {
+      mockPager.onIndexChange?.(titles.length - 1);
+    });
+    expect(screen.queryByTestId('prime-feature-intro-next')).toBeNull();
+    expect(screen.getByTestId('prime-feature-intro-previous')).toBeTruthy();
   });
 });

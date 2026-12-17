@@ -813,6 +813,9 @@ export interface IPerpsAccountDisplayReadyAtom {
   summaryReady: boolean;
   statusReady: boolean;
 }
+// The read runs on every summary / account value push; hand back the previous
+// object while the flags are unchanged so subscribers do not re-render.
+let lastPerpsAccountDisplayReady: IPerpsAccountDisplayReadyAtom | undefined;
 export const {
   target: perpsAccountDisplayReadyAtom,
   use: usePerpsAccountDisplayReadyAtom,
@@ -848,11 +851,20 @@ export const {
       statusInfo?.accountAddress?.toLowerCase() === activeAddress,
     );
 
-    return {
+    const prev = lastPerpsAccountDisplayReady;
+    if (
+      prev?.accountResolved === accountResolved &&
+      prev.summaryReady === summaryReady &&
+      prev.statusReady === statusReady
+    ) {
+      return prev;
+    }
+    lastPerpsAccountDisplayReady = {
       accountResolved,
       summaryReady,
       statusReady,
     };
+    return lastPerpsAccountDisplayReady;
   },
 });
 
@@ -968,6 +980,33 @@ export const {
 } = globalAtom<IPerpsActiveAssetDataAtom>({
   name: EAtomNames.perpsActiveAssetDataAtom,
   initialValue: undefined,
+});
+
+// activeAssetData is pushed with every mark price change (markPx,
+// maxTradeSzs); this keeps the previous tuple while availableToTrade itself
+// is unchanged, for subscribers that only show the available amount.
+let lastPerpsActiveAssetAvailableToTrade: IPerpsActiveAssetAvailableToTrade;
+export type IPerpsActiveAssetAvailableToTrade =
+  | IPerpsActiveAssetData['availableToTrade']
+  | undefined;
+export const {
+  target: perpsActiveAssetAvailableToTradeAtom,
+  use: usePerpsActiveAssetAvailableToTradeAtom,
+} = globalAtomComputedR<IPerpsActiveAssetAvailableToTrade>({
+  read: (get) => {
+    const next = get(perpsActiveAssetDataAtom.atom())?.availableToTrade;
+    const prev = lastPerpsActiveAssetAvailableToTrade;
+    if (
+      next &&
+      prev &&
+      next.length === prev.length &&
+      next.every((value, index) => value === prev[index])
+    ) {
+      return prev;
+    }
+    lastPerpsActiveAssetAvailableToTrade = next;
+    return next;
+  },
 });
 
 const twapMarkPriceAtom = globalAtomComputedR<string | undefined>({
@@ -1287,7 +1326,6 @@ export interface IPerpsLiquidationMapSettings {
   tooltip?: boolean;
   whatIf?: boolean;
   changes?: boolean;
-  palette?: 'standard' | 'colorBlind';
 }
 
 export interface IPerpsCustomSettings {

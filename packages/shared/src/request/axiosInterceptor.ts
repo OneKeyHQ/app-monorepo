@@ -16,7 +16,10 @@ import { getServerApiErrorMessage } from '../errors/utils/serverApiErrorMessage'
 import { ETranslations } from '../locale';
 import { appLocale } from '../locale/appLocale';
 import { defaultLogger } from '../logger/logger';
-import { isEnableLogNetwork } from '../logger/scopes/app/scenes/networkFilter';
+import {
+  getRestrictedNetworkLogRoute,
+  isEnableLogNetwork,
+} from '../logger/scopes/app/scenes/networkFilter';
 import nativeNetworkThrottle, {
   NATIVE_SLOW_4G_LATENCY_MS,
   getNetworkThrottleRuntimeConfig,
@@ -302,6 +305,12 @@ function logNetworkThrottleRequestTiming({
   const durationMs =
     Math.round((getRequestTimingNow() - timing.startedAt) * 10) / 10;
   const throttleConfig = timing.throttleConfig;
+  const target = getSanitizedRequestTarget(config);
+  // As in the request log (getRestrictedNetworkLogRoute): a code of such a
+  // request is kept only when it is a number.
+  const isRestricted = getRestrictedNetworkLogRoute(target) !== undefined;
+  const keepCode = (code: unknown) =>
+    isRestricted && typeof code !== 'number' ? undefined : code;
   debugNetworkThrottleLog('axios.response', {
     durationMs,
     throttleEnabled: throttleConfig.enabled,
@@ -311,10 +320,10 @@ function logNetworkThrottleRequestTiming({
     runtime: platformEnv.runtimeRole,
     nativeRuntimeKind: platformEnv.nativeRuntimeKind,
     method: config.method,
-    target: getSanitizedRequestTarget(config),
+    target,
     statusCode,
-    responseCode,
-    errorCode,
+    responseCode: keepCode(responseCode),
+    errorCode: keepCode(errorCode),
   });
 }
 

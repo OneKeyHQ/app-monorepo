@@ -14,10 +14,8 @@ import { withStaticProperties } from '../../shared/tamagui';
 import { Calendar } from './Calendar';
 import { DatePickerTrigger } from './DatePickerTrigger';
 import { PRESETS_SIDEBAR_WIDTH, PresetsSidebar } from './PresetsSidebar';
-import {
-  SWIPE_PAGER_OFFSETS,
-  useSwipeMonthNavEnabled,
-} from './useSwipeMonthNavEnabled';
+import { useSwipeMonthNavEnabled } from './useSwipeMonthNavEnabled';
+import { createPickerConfig } from './utils';
 
 import type {
   DatePickerMode,
@@ -31,56 +29,6 @@ import type {
   IRangePickerProps,
   IYearPickerProps,
 } from './type';
-
-const WEEK_START_MONDAY = 1 as const;
-
-const createPickerConfig = ({
-  selectedDates,
-  onDatesChange,
-  minDate,
-  maxDate,
-  mode = 'single',
-  calendarMode,
-  locale,
-  showPreviousMonth,
-  enableSwipeMonthNav,
-}: {
-  selectedDates: Date[];
-  onDatesChange: (dates: Date[]) => void;
-  minDate?: Date;
-  maxDate?: Date;
-  mode?: 'single' | 'range' | 'multiple';
-  calendarMode?: 'static';
-  locale?: string;
-  showPreviousMonth?: boolean;
-  enableSwipeMonthNav?: boolean;
-}) => {
-  let offsets: number[] | undefined;
-  if (calendarMode !== 'static' && enableSwipeMonthNav) {
-    offsets = SWIPE_PAGER_OFFSETS;
-  } else if (mode === 'range') {
-    offsets = showPreviousMonth ? [-1] : [1];
-  }
-
-  const config: React.ComponentProps<typeof DatePickerProvider>['config'] = {
-    selectedDates,
-    onDatesChange,
-    dates: {
-      mode,
-      minDate,
-      maxDate,
-      selectSameDate: mode !== 'range' ? true : undefined,
-    },
-    calendar: {
-      startDay: WEEK_START_MONDAY,
-      mode: calendarMode,
-      offsets,
-    },
-    locale: locale ? { locale } : undefined,
-  };
-
-  return config;
-};
 
 function usePickerState({
   disabled,

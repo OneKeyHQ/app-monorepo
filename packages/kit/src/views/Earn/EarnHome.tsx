@@ -62,12 +62,13 @@ import { useEarnPhonePhase } from './earnPhoneRollout';
 import { EarnProviderMirror } from './EarnProviderMirror';
 import { EarnNavigation } from './earnUtils';
 import { useBlockRegion } from './hooks/useBlockRegion';
+import { useEarnHomePortfolio } from './hooks/useEarnHomePortfolio';
+import { useEarnHomeSelectionRequest } from './hooks/useEarnHomeSelectionRequest';
 import {
   getEarnAnalyticsLayout,
   isEarnDesktopDesignPlatform,
   useIsEarnDesktopDesign,
 } from './hooks/useEarnLayout';
-import { useEarnPortfolio } from './hooks/useEarnPortfolio';
 import { useFAQListInfo } from './hooks/useFAQListInfo';
 import {
   STAKING_TX_SETTLE_DELAY_MS,
@@ -285,7 +286,7 @@ function BasicEarnHome({
   // true whenever the Discovery top-level tab is focused — even when the
   // user is on the Browser or Market sub-tab. Also gate on showContent so
   // the per-asset portfolio fan-out only fires when Earn is actually visible.
-  const portfolioData = useEarnPortfolio({
+  const portfolioData = useEarnHomePortfolio({
     isActive: isEarnDataActive && showContent !== false,
   });
   const { refresh: refreshEarnDataRaw, isLoading: portfolioLoading } =
@@ -371,7 +372,9 @@ function BasicEarnHome({
     portfolioData.investments,
   ]);
 
+  const isEarnDesktopDesign = useIsEarnDesktopDesign();
   const prefetchEarnAvailableAssets = useCallback(async () => {
+    if (isEarnDesktopDesign) return;
     const types = [
       EAvailableAssetsTypeEnum.SimpleEarn,
       EAvailableAssetsTypeEnum.FixedRate,
@@ -410,7 +413,7 @@ function BasicEarnHome({
         actions.current.setLoadingState(`availableAssets-${type}`, false);
       }),
     );
-  }, [actions]);
+  }, [actions, isEarnDesktopDesign]);
 
   // The desktop home's lending supply and loans, which the portfolio refresh
   // below does not cover
@@ -478,6 +481,7 @@ function BasicEarnHome({
   // intervals batch). The shared resolver collapses it to 3.
   const sharedPendingTxsMeta = useEarnPendingTxsSharedMeta({
     extraNetworkIds: borrowNetworkIds,
+    positionNetworks: portfolioData.positionNetworks,
   });
 
   const refreshAfterPendingTxs = useCallback(
@@ -494,6 +498,8 @@ function BasicEarnHome({
   const isPendingTxsActive = showContent !== false;
   useStakingPendingTxsByInfo({
     filter: pendingTxsFilter,
+    networkIds: portfolioData.positionNetworks,
+    positionAssets: portfolioData.positionAssets,
     precomputed: sharedPendingTxsMeta,
     onRefresh: refreshAfterPendingTxs,
     onRefreshDelayMs: STAKING_TX_SETTLE_DELAY_MS,
@@ -553,7 +559,6 @@ function BasicEarnHome({
   const hasLoggedEarnModeSwitchRef = useRef(false);
   const defaultModeRef = useRef(defaultMode);
   defaultModeRef.current = defaultMode;
-  const isEarnDesktopDesign = useIsEarnDesktopDesign();
   const isPhoneHome = useEarnPhonePhase('home');
   const homeLayout = getEarnHomeLayout({
     isDesktopDesign: isEarnDesktopDesign,
@@ -642,12 +647,14 @@ function BasicEarnHome({
   const handleListenTabFocusState = useCallback(
     (isFocus: boolean, isHideByModal: boolean) => {
       const wasDataActive = wasDataActiveRef.current;
+      const keepDataActiveWhileCovered =
+        (isEarnDesktopDesign || platformEnv.isDesktop) && wasDataActive;
       const { isVisibleFocus, isDataActive } = getEarnFocusState({
         isFocus,
         isHideByModal,
         // The focus gates pause automatic reads under a modal. Keep the
         // selected tab's data dependencies stable so they don't restart on close.
-        keepDataActiveWhileCovered: platformEnv.isDesktop && wasDataActive,
+        keepDataActiveWhileCovered,
       });
       const wasFocused = wasFocusedRef.current;
       const wasHiddenByModal = wasHiddenByModalRef.current;
@@ -662,7 +669,7 @@ function BasicEarnHome({
       setIsEarnDataActive(isDataActive);
       if (
         !isVisibleFocus ||
-        (platformEnv.isDesktop && wasHiddenByModal && wasDataActive) ||
+        (keepDataActiveWhileCovered && wasHiddenByModal) ||
         showContent === false ||
         defaultModeRef.current !== 'earn'
       ) {
@@ -695,7 +702,13 @@ function BasicEarnHome({
         actions.current.triggerRefresh();
       }
     },
-    [actions, prefetchEarnAvailableAssets, refetchFAQ, showContent],
+    [
+      actions,
+      isEarnDesktopDesign,
+      prefetchEarnAvailableAssets,
+      refetchFAQ,
+      showContent,
+    ],
   );
 
   useListenTabFocusState(earnFocusTabRoutes, handleListenTabFocusState);
@@ -717,6 +730,8 @@ function BasicEarnHome({
   const handleOpenBorrowHome = useCallback(() => {
     BorrowNavigation.pushToBorrowHome(navigation);
   }, [navigation]);
+
+  const earnRequestAt = useEarnHomeSelectionRequest(route);
 
   // The desktop home has no Borrow pane or Positions tab: links that asked
   // for them (notifications, the detail page's way back) open the Loans tab
@@ -960,6 +975,7 @@ function BasicEarnHome({
           onBorrowNetworksChange={handleBorrowNetworksChange}
           openRequest={desktopOpenRequest}
           openCategoryRequest={desktopCategoryRequest}
+          earnRequestAt={earnRequestAt}
           loansRequestAt={loansRequestAt}
         />
       </EarnPageContainer>
