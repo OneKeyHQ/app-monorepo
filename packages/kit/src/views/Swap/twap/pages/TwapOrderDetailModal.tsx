@@ -52,6 +52,7 @@ import {
   ESwapTwapPartStatus,
 } from '@onekeyhq/shared/types/swap/twapTypes';
 import type {
+  ISwapTwapEvmTx,
   ISwapTwapLocalOrder,
   ISwapTwapOrderPart,
 } from '@onekeyhq/shared/types/swap/twapTypes';
@@ -319,8 +320,15 @@ function TwapOrderDetailContent({
     hasCancelEvidence(order),
   );
 
-  // The order ID includes the network, owner address and order hash. A new
-  // snapshot from the same poll scope can refresh the fee without hiding it.
+  // The order ID includes the network, owner address and order hash.
+  const cancelPreviewRef = useRef<
+    | {
+        orderId: string;
+        accountId: string;
+        tx: Promise<ISwapTwapEvmTx | undefined>;
+      }
+    | undefined
+  >(undefined);
   const { id: currencyId, symbol: currencySymbol } = settings.currencyInfo;
   const cancelFeeScope = canCancel
     ? `${orderId}:${resolvedAccountId}:${currencyId}:${currencySymbol}`
@@ -330,18 +338,36 @@ function TwapOrderDetailContent({
 
   useEffect(() => {
     if (!cancelFeeScope || !order) {
+      cancelPreviewRef.current = undefined;
       setCancelFee(undefined);
       return;
     }
+    // Share even an in-flight preview across snapshots. The confirmation dialog
+    // builds its own transaction with fresh authorization data.
+    if (
+      cancelPreviewRef.current?.orderId !== order.id ||
+      cancelPreviewRef.current.accountId !== resolvedAccountId
+    ) {
+      cancelPreviewRef.current = {
+        orderId: order.id,
+        accountId: resolvedAccountId,
+        tx: backgroundApiProxy.serviceSwap
+          .buildTwapRemoveTx(order, { autoHandleError: false })
+          .catch(() => {
+            defaultLogger.app.error.log(
+              '[twap-detail] stage=cancel-preview outcome=unavailable',
+            );
+            return undefined;
+          }),
+      };
+    }
+    const { tx } = cancelPreviewRef.current;
     const { networkId: orderNetworkId, userAddress: orderUserAddress } = order;
     let cancelled = false;
     void (async () => {
       try {
-        const removeTx = await backgroundApiProxy.serviceSwap.buildTwapRemoveTx(
-          order,
-          { autoHandleError: false },
-        );
-        if (cancelled) return;
+        const removeTx = await tx;
+        if (cancelled || !removeTx) return;
         const unsignedTx =
           await backgroundApiProxy.serviceSend.prepareSendConfirmUnsignedTx({
             networkId: orderNetworkId,
