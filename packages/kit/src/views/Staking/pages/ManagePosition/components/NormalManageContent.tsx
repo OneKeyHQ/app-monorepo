@@ -308,7 +308,6 @@ interface INormalManageContentProps {
   preferManagePageActionText?: boolean;
   // The Earn Router page deposits only; withdrawing has an entry of its own
   depositOnly?: boolean;
-  hasDepositReceipt?: boolean;
   // A position's Withdraw, the other way round
   withdrawOnly?: boolean;
   // The Earn lending details page's form: Withdraw keeps to its asset
@@ -365,7 +364,6 @@ export function NormalManageContent({
   type = EManagePositionType.Staking,
   preferManagePageActionText = false,
   depositOnly,
-  hasDepositReceipt,
   withdrawOnly,
   isEarnLending,
   payWith,
@@ -1136,7 +1134,6 @@ export function NormalManageContent({
 
   const stakeSection = withdrawOnly ? null : (
     <StakeSection
-      hasDepositReceipt={hasDepositReceipt}
       onLegacyApprovalCleared={onIndicatorRefresh}
       onTaskRecoveryComplete={() => {
         onIndicatorRefresh?.();

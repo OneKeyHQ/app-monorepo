@@ -15,23 +15,15 @@ import {
 
 type IOrderScope = { accountId: string; networkId: string; orderId: string };
 
-type IDialogOptions = {
-  hideOrderId?: boolean;
-  /** The deposit window owns the receipt and can refresh a dismissed broadcast. */
-  depositScope?: { provider: string; vault?: string };
-};
-
 function ServerExecutedOrderResult({
   scope,
-  hideOrderId,
-  depositScope,
   onOrder,
   onDone,
 }: {
   scope: IOrderScope;
   onOrder: (order: IEarnServerOrderDetail) => void;
   onDone: () => void;
-} & IDialogOptions) {
+}) {
   const intl = useIntl();
   const { copyText } = useClipboard();
   const [order, setOrder] = useState<IEarnServerOrderDetail>();
@@ -49,12 +41,8 @@ function ServerExecutedOrderResult({
       // A later status response can omit a hash already seen for this order.
       broadcastTxId = next.txId || broadcastTxId;
       const receipt = { ...next, txId: broadcastTxId };
-      onOrder(receipt);
-      if (depositScope && receipt.status === 'success') {
-        onDone();
-        return;
-      }
       setOrder(receipt);
+      onOrder(receipt);
     };
     const trackOrder = async () => {
       const timeoutMs = 5 * 60 * 1000;
@@ -72,7 +60,6 @@ function ServerExecutedOrderResult({
           await backgroundApiProxy.serviceStaking.waitForServerExecutedOrder({
             ...scope,
             timeoutMs: remainingMs,
-            refreshScope: depositScope,
           });
         updateOrder(final.order);
       }
@@ -83,7 +70,7 @@ function ServerExecutedOrderResult({
     return () => {
       dismissed = true;
     };
-  }, [depositScope, onDone, onOrder, scope]);
+  }, [onOrder, scope]);
 
   let status = ESwapStepStatus.PENDING;
   if (order?.status === 'success') {
@@ -115,46 +102,35 @@ function ServerExecutedOrderResult({
       allowRetry={false}
       onConfirm={onDone}
     >
-      {hideOrderId ? null : (
-        <Button
-          testID="earn-server-order-id"
-          size="small"
-          variant="tertiary"
-          iconAfter="Copy3Outline"
-          onPress={() => copyText(scope.orderId)}
-        >
-          {`${intl.formatMessage({ id: ETranslations.Limit_order_history_order_id })} · ${truncateMiddle(scope.orderId, 8, 6)}`}
-        </Button>
-      )}
+      <Button
+        testID="earn-server-order-id"
+        size="small"
+        variant="tertiary"
+        iconAfter="Copy3Outline"
+        onPress={() => copyText(scope.orderId)}
+      >
+        {`${intl.formatMessage({ id: ETranslations.Limit_order_history_order_id })} · ${truncateMiddle(scope.orderId, 8, 6)}`}
+      </Button>
     </PreSwapConfirmResult>
   );
 }
 
 export function showServerExecutedOrderDialog(
   scope: IOrderScope,
-  { hideOrderId, depositScope }: IDialogOptions = {},
 ): Promise<IEarnServerOrderDetail | undefined> {
   return new Promise((resolve) => {
     let latestOrder: IEarnServerOrderDetail | undefined;
-    let closing = false;
     const dialog = Dialog.show({
       showExitButton: true,
       showFooter: false,
-      onClose: () => {
-        closing = true;
-        resolve(latestOrder);
-      },
+      onClose: () => resolve(latestOrder),
       renderContent: (
         <ServerExecutedOrderResult
           scope={scope}
-          hideOrderId={hideOrderId}
-          depositScope={depositScope}
           onOrder={(order) => {
-            if (!closing) latestOrder = order;
+            latestOrder = order;
           }}
           onDone={() => {
-            if (closing) return;
-            closing = true;
             void dialog.close();
           }}
         />

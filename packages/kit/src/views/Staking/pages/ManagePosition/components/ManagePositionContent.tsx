@@ -1332,7 +1332,6 @@ export function ManagePositionContent({
       stakeProtocolSwitchConfig={stakeProtocolSwitchConfig}
       suppressPlatformBonus={suppressPlatformBonus}
       depositOnly={depositOnly}
-      hasDepositReceipt={Boolean(depositOnly && onDeposited)}
       withdrawOnly={withdrawOnly}
       isEarnLending={isEarnLending}
       payWith={payWith}

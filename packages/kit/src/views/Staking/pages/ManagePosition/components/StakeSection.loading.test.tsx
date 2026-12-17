@@ -280,12 +280,11 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
   default: { isNative: false, isWeb: true },
 }));
-let mockDesktopLayout = false;
 jest.mock('@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout', () => ({
   ...jest.requireActual<
     typeof import('@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout')
   >('@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout'),
-  useIsEarnDesktopDesign: () => mockDesktopLayout,
+  useIsEarnDesktopDesign: () => false,
 }));
 jest.mock(
   '@onekeyhq/kit/src/views/Earn/hooks/useVerifiedExternalWalletOwner',
@@ -754,7 +753,6 @@ beforeEach(() => {
   mockReserveFunding.mockReset();
   mockReadSwapBalance.mockReset().mockResolvedValue(undefined);
   mockTrackFormLifetime = false;
-  mockDesktopLayout = false;
   mockFormMounted.mockClear();
   mockFormUnmounted.mockClear();
   mockProxyRpc.mockReset();
@@ -4093,48 +4091,6 @@ it('keeps loaded assets when an account render is abandoned (release coverage)',
   expect(screen.getByTestId('confirm').hasAttribute('disabled')).toBe(false);
   expect(mockGetEarnAssetsList).toHaveBeenCalledTimes(1);
 });
-
-it.each([true, false])(
-  'routes a Unitas receipt only to an available desktop receipt view (%s)',
-  async (hasDepositReceipt) => {
-    mockDesktopLayout = true;
-    const onSuccess = jest.fn();
-    mockHandleStake.mockImplementation(async (params) => {
-      expect(params.depositReceipt).toBe(hasDepositReceipt ? 'earn' : 'dialog');
-      params.onSuccess?.(
-        [],
-        hasDepositReceipt
-          ? { status: 'success', networkId: 'evm--1', txId: '0xdeposit' }
-          : undefined,
-      );
-      return true;
-    });
-    render(
-      <StakeSection
-        accountId="account-1"
-        networkId="evm--1"
-        tokenInfo={tokenInfo}
-        protocolInfo={{ ...nativeProtocol, provider: 'unitas' }}
-        hasDepositReceipt={hasDepositReceipt}
-        onSuccess={onSuccess}
-      />,
-    );
-    await waitFor(() => expect(mockConfirmStake).toHaveBeenCalled());
-    const onConfirm = mockConfirmStake.mock.calls.at(-1)?.[1];
-    if (!onConfirm) throw new OneKeyLocalError('Missing deposit callback');
-    await act(async () => {
-      await onConfirm({ amount: '1', taskAccountAddress: '0xowner' });
-    });
-    expect(onSuccess).toHaveBeenCalledWith(
-      expect.objectContaining({
-        amount: '1',
-        serverReceipt: hasDepositReceipt
-          ? { status: 'success', networkId: 'evm--1', txId: '0xdeposit' }
-          : undefined,
-      }),
-    );
-  },
-);
 
 it.each(['fresh', 'empty', 'missing'] as const)(
   'uses the final deposit preparation for the receipt when rewards are %s',

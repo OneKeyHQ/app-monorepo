@@ -1388,7 +1388,6 @@ function EarnOffersDepositContent({
               deposited,
               {
                 amount: deposited,
-                serverReceipt: info?.serverReceipt,
                 symbol: info?.symbol || selectedSymbol,
                 target: selectedReceiptTarget,
                 targetLogoURI: selectedReceiptLogo,

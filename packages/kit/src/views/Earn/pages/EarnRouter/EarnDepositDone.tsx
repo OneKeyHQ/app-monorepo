@@ -1,12 +1,11 @@
 import { useIntl } from 'react-intl';
 import { useReducedMotion } from 'react-native-reanimated';
 
-import { Button, Icon, Page, SizableText, YStack } from '@onekeyhq/components';
+import { Icon, Page, SizableText, YStack } from '@onekeyhq/components';
 import {
   ANIMATE_ONLY_OPACITY,
   ANIMATE_ONLY_OPACITY_TRANSFORM,
 } from '@onekeyhq/components/src/utils/animationConstants';
-import { openTransactionDetailsUrl } from '@onekeyhq/kit/src/utils/explorerUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { numberFormat } from '@onekeyhq/shared/src/utils/numberUtils';
 
@@ -22,11 +21,9 @@ import { useIsEarnDesktopDesign } from '../../hooks/useEarnLayout';
 import { EarnDoneReceiptRow } from './EarnDoneReceiptRow';
 
 import type { IEarnOutcome } from '../../../Staking/components/UniversalStake/EarnFormSummary';
-import type { IServerDepositReceipt } from '../../../Staking/hooks/useUniversalHooks';
 
 export type IEarnDepositDoneInfo = {
   amount: string;
-  serverReceipt?: IServerDepositReceipt;
   symbol: string;
   // Where it went: the protocol, and its vault where it has one
   target?: string;
@@ -50,11 +47,9 @@ export const formatDoneAmount = (amount: string, symbol: string) =>
  */
 export function EarnDoneHeader({
   line,
-  settled,
   titleLineHeight,
 }: {
   line?: string;
-  settled?: boolean;
   titleLineHeight?: number;
 }) {
   const intl = useIntl();
@@ -89,9 +84,7 @@ export function EarnDoneHeader({
           textAlign="center"
         >
           {intl.formatMessage({
-            id: settled
-              ? ETranslations.swap_review_transaction_succeeded
-              : ETranslations.feedback_transaction_submitted,
+            id: ETranslations.feedback_transaction_submitted,
           })}
         </SizableText>
         {line ? (
@@ -147,7 +140,7 @@ export function EarnDepositDone({
   return (
     <>
       <YStack px="$5" pt="$5" pb="$5" gap={isWide ? '$7' : '$8'}>
-        <EarnDoneHeader settled={info.serverReceipt?.status === 'success'} />
+        <EarnDoneHeader />
         <YStack gap="$2" ml="$0.5" mr="$-0.5">
           <EarnDoneReceiptRow
             target={info.target}
@@ -156,25 +149,6 @@ export function EarnDepositDone({
             accessibilityLabel={description}
           />
           {outcomeRow}
-          {info.serverReceipt?.txId ? (
-            <Button
-              testID="earn-deposit-done-explorer"
-              size="small"
-              variant="tertiary"
-              iconAfter="OpenOutline"
-              onPress={() =>
-                openTransactionDetailsUrl({
-                  networkId: info.serverReceipt?.networkId,
-                  txid: info.serverReceipt?.txId,
-                  openInExternal: true,
-                })
-              }
-            >
-              {intl.formatMessage({
-                id: ETranslations.swap_history_detail_view_in_browser,
-              })}
-            </Button>
-          ) : null}
         </YStack>
       </YStack>
       <Page.Footer>

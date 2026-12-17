@@ -730,13 +730,7 @@ const ManagePositionPage = () => {
   // The guide's window comes back as it was after Done (D170)
   const wasWideBeforeDoneRef = useRef(false);
   const showDepositDone = useCallback(
-    (info: IEarnDepositDoneInfo, isReceiptCurrent: () => boolean) => {
-      // Done on the broadcast dialog already acknowledged submission.
-      // Settled deposits use this window's detailed receipt and portfolio link.
-      if (info.serverReceipt?.status === 'submitted') {
-        if (!isGuideWindow && isReceiptCurrent()) navigation.pop();
-        return;
-      }
+    (info: IEarnDepositDoneInfo, isReceiptCurrent: () => boolean) =>
       leaveFormThen(() => {
         if (!isReceiptCurrent()) return;
         setDepositDone(info);
@@ -746,9 +740,8 @@ const ManagePositionPage = () => {
             earnOffers: { ...routeOffers, wide: false },
           });
         }
-      });
-    },
-    [isGuideWindow, leaveFormThen, navigation, routeOffers],
+      }),
+    [leaveFormThen, navigation, routeOffers],
   );
   const handleOffersDeposited = useCallback(
     (
@@ -787,7 +780,6 @@ const ManagePositionPage = () => {
       showDepositDone(
         {
           amount,
-          serverReceipt: info?.serverReceipt,
           symbol: info?.symbol || symbol,
           target: positionOffer
             ? getOfferTarget(positionOffer)
