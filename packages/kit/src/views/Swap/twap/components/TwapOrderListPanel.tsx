@@ -28,7 +28,7 @@ import {
 } from '../../utils/swapDesktopCardShadow';
 import {
   formatTwapAtomAmount,
-  formatTwapEndedDate,
+  formatTwapDateTime,
   getTwapOrderStatusBadgeConfig,
   resolveTwapEffectiveOrderState,
 } from '../utils/twapDisplayUtils';
@@ -255,7 +255,7 @@ const TwapHistoryOrderCard = memo(function TwapHistoryOrderCard({
   ]);
 
   const endTimeText = useMemo(
-    () => formatTwapEndedDate(state.endTime),
+    () => formatTwapDateTime(state.endTime),
     [state.endTime],
   );
 

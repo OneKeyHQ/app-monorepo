@@ -75,10 +75,10 @@ import {
   COW_SWAP_PROVIDER_NAME,
   evaluateTwapNextPartWarning,
   formatTwapAtomAmount,
-  formatTwapEndedDate,
+  formatTwapDateTime,
   formatTwapNextPartCountdown,
   formatTwapNumber,
-  formatTwapTimeHHmm,
+  formatTwapPartTimes,
   getTwapOrderStatusBadgeConfig,
   getTwapPartStatusBadgeConfig,
   resolveTwapEffectiveOrderState,
@@ -587,6 +587,9 @@ function TwapOrderDetailContent({
   }
 
   const displayStatus = effectiveState.status;
+  const partTimes = formatTwapPartTimes(
+    effectiveState.parts.map((part) => part.validFrom),
+  );
   const orderBadge = getTwapOrderStatusBadgeConfig(displayStatus);
 
   const networkInfo = networkUtils.getLocalNetworkInfo(order.networkId);
@@ -915,7 +918,7 @@ function TwapOrderDetailContent({
               })}
               value={
                 isEnded
-                  ? formatTwapEndedDate(effectiveState.endTime)
+                  ? formatTwapDateTime(effectiveState.endTime)
                   : formatTwapNextPartCountdown({
                       intl,
                       validFromSeconds: progress.nextPartTime,
@@ -950,7 +953,7 @@ function TwapOrderDetailContent({
               const partTitle = `${intl.formatMessage(
                 { id: ETranslations.swap_twap_part_number__title },
                 { number: part.index },
-              )} · ${formatTwapTimeHHmm(part.validFrom)}`;
+              )} · ${partTimes[idx]}`;
 
               return (
                 <YStack key={part.index}>

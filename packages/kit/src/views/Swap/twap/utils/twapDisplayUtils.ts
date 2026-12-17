@@ -1,5 +1,5 @@
 import BigNumber from 'bignumber.js';
-import { differenceInCalendarDays } from 'date-fns';
+import { differenceInCalendarDays, isToday } from 'date-fns';
 
 import type { IBadgeType } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -304,19 +304,26 @@ export function buildTwapSchedulePreviewRows({
   }));
 }
 
-export function formatTwapTimeHHmm(unixSeconds: number): string {
+function formatTwapTimeHHmm(unixSeconds: number): string {
   return formatDate(new Date(unixSeconds * 1000), {
     onlyTime: true,
     hideSeconds: true,
   });
 }
 
-export function formatTwapEndedDate(unixSeconds: number): string {
+export function formatTwapDateTime(unixSeconds: number): string {
   if (!unixSeconds || !Number.isFinite(unixSeconds)) return '--';
   return formatDate(new Date(unixSeconds * 1000), {
     hideYear: true,
     hideSeconds: true,
   });
+}
+
+// A time without a date reads as today's. Once any part is on another day, every
+// part gets its date so that the rows stay comparable.
+export function formatTwapPartTimes(unixSeconds: number[]): string[] {
+  const isAllToday = unixSeconds.every((seconds) => isToday(seconds * 1000));
+  return unixSeconds.map(isAllToday ? formatTwapTimeHHmm : formatTwapDateTime);
 }
 
 // Only the largest unit: the clock time shown next to it carries the rest, and
@@ -465,6 +472,7 @@ export function evaluateTwapNextPartWarning({
   if (!nextPendingPart) {
     return undefined;
   }
+  const [timeText] = formatTwapPartTimes([nextPendingPart.validFrom]);
   const decimals = order.fromToken.decimals;
   const partSellDecimal = new BigNumber(state.partSellAmount).shiftedBy(
     -decimals,
@@ -486,7 +494,7 @@ export function evaluateTwapNextPartWarning({
         kind: 'balance',
         partNumber: nextPendingPart.index,
         validFrom: nextPendingPart.validFrom,
-        timeText: formatTwapTimeHHmm(nextPendingPart.validFrom),
+        timeText,
         deficitDisplayAmount: `${formatTwapNumber(deficit, 6)} ${order.fromToken.symbol}`,
         requiredApproveAmount: unsoldDecimal.toFixed(),
       };
@@ -504,7 +512,7 @@ export function evaluateTwapNextPartWarning({
         kind: 'allowance',
         partNumber: nextPendingPart.index,
         validFrom: nextPendingPart.validFrom,
-        timeText: formatTwapTimeHHmm(nextPendingPart.validFrom),
+        timeText,
         deficitDisplayAmount: `${formatTwapNumber(unsoldDecimal, 6)} ${order.fromToken.symbol}`,
         requiredApproveAmount: unsoldDecimal.toFixed(),
       };

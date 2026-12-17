@@ -20,6 +20,7 @@ import {
   formatTwapCurrentRate,
   formatTwapDuration,
   formatTwapNextPartCountdown,
+  formatTwapPartTimes,
   getTwapDurationLabelParts,
   getTwapOrderStatusBadgeConfig,
   getTwapPartStatusBadgeConfig,
@@ -231,6 +232,79 @@ describe('twapDisplayUtils', () => {
         allowance: '20000',
       }),
     ).toBeUndefined();
+  });
+
+  describe('part times', () => {
+    const at = (date: number, hours: number, minutes: number) =>
+      new Date(2026, 11, date, hours, minutes).getTime() / 1000;
+
+    beforeEach(() => {
+      jest.useFakeTimers({ now: at(21, 9, 0) * 1000 });
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it('shows only the clock time when every part is today', () => {
+      expect(formatTwapPartTimes([at(21, 8, 0), at(21, 23, 59)])).toEqual([
+        '08:00',
+        '23:59',
+      ]);
+    });
+
+    it('dates every part once one of them is on another day', () => {
+      expect(formatTwapPartTimes([at(21, 23, 0), at(22, 0, 0)])).toEqual([
+        '12/21 23:00',
+        '12/22 00:00',
+      ]);
+      expect(formatTwapPartTimes([at(14, 4, 59), at(21, 4, 59)])).toEqual([
+        '12/14 04:59',
+        '12/21 04:59',
+      ]);
+    });
+
+    it.each([
+      ['later today', at(21, 10, 0), '10:00'],
+      ['on another day', at(24, 4, 59), '12/24 04:59'],
+    ])('says when to act on a part due %s', (_, validFrom, timeText) => {
+      const order: ISwapTwapLocalOrder = {
+        id: 'order-3',
+        networkId: 'evm--1',
+        userAddress: '0x1111111111111111111111111111111111111111',
+        twapSalt: '0x01',
+        twapStaticInput: '0x02',
+        createTxId: '0x03',
+        createdAt: validFrom * 1000,
+        fromToken: usdcToken,
+        toToken: wbtcToken,
+        fromTokenAmount: '4',
+        numberOfParts: 4,
+        timeBetweenParts: 604_800,
+        priceProtectionPercent: 5,
+      };
+      const state = resolveTwapEffectiveOrderState(order);
+      const lastState = {
+        ...state,
+        parts: state.parts.map((part) => ({
+          ...part,
+          status: ESwapTwapPartStatus.PENDING,
+        })),
+      };
+      const warning = (funds: { walletBalance: string; allowance: string }) =>
+        evaluateTwapNextPartWarning({
+          order: { ...order, lastState },
+          ...funds,
+        });
+      expect(warning({ walletBalance: '0', allowance: '4' })).toMatchObject({
+        kind: 'balance',
+        timeText,
+      });
+      expect(warning({ walletBalance: '4', allowance: '0' })).toMatchObject({
+        kind: 'allowance',
+        timeText,
+      });
+    });
   });
 
   it('maps status badges and fallback order state accurately', () => {
