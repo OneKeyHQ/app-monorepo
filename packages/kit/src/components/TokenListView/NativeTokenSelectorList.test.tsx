@@ -815,7 +815,11 @@ it.each([
           isNativeIOS ? mockTheme.background : undefined,
         );
         if (tableLayout) {
-          expect(syncing.columns).toHaveLength(3);
+          // Web tables hold asset | holdings, with no price column.
+          expect(syncing.columns.map(({ key }) => key)).toEqual([
+            'asset',
+            'balance',
+          ]);
         } else {
           expect(syncing.columns).toHaveLength(2);
           expect(syncing.columns[0].secondaryTextSegments).toBeUndefined();
@@ -1166,18 +1170,20 @@ it('publishes Home cell values into separate table columns and routes the Swap a
     if (first?.type === 'dataRow') {
       expect(first).toMatchObject({ height: 60, heightRounding: 'nearest' });
       expect(first.style?.container?.cornerRadius).toBe(12);
+      // No price column on tablets either.
       expect(first.columns.map(({ key, weight }) => ({ key, weight }))).toEqual(
         [
-          { key: 'asset', weight: 1 },
+          { key: 'asset', weight: 2 },
           { key: 'balance', weight: 1 },
-          { key: 'price', weight: 1 },
           { key: 'swapSpacer', weight: 1 },
         ],
       );
       expect(first.columns[1].text).toBe('414');
       expect(first.columns[1].secondaryText).toContain('0.41');
-      expect(first.columns[2].text).toContain('1.5');
-      expect(first.columns[2].secondaryTone).toBe('positive');
+      // Tablets keep the amount on the right, and no lines between rows.
+      expect(first.columns[1].alignment).toBe('end');
+      expect(first.separator).toBe(false);
+      expect(mockSnapshot?.listStyle).toBeUndefined();
       expect(first.trailing?.[0]).toMatchObject({
         kind: 'button',
         actionKey: 'swap',
@@ -1190,8 +1196,20 @@ it('publishes Home cell values into separate table columns and routes the Swap a
     const initialSnapshotProp = mockSnapshotProps.at(-1);
     mockApplyPatches.mockClear();
 
+    // The table shows no price, so a price change alone leaves the row be.
     mockHomeFiatMap = {
       [ethToken.$key]: { ...mockHomeFiatMap[ethToken.$key]!, price24h: -2 },
+    };
+    rerender(<NativeTokenSelectorList {...props} />);
+    expect(mockSnapshotProps.at(-1)).toBe(initialSnapshotProp);
+    expect(mockApplyPatches).not.toHaveBeenCalled();
+
+    // A new value patches the holdings cell in place.
+    mockHomeFiatMap = {
+      [ethToken.$key]: {
+        ...mockHomeFiatMap[ethToken.$key]!,
+        fiatValue: '0.52',
+      },
     };
     rerender(<NativeTokenSelectorList {...props} />);
     expect(mockSnapshotProps.at(-1)).toBe(initialSnapshotProp);
@@ -1203,7 +1221,7 @@ it('publishes Home cell values into separate table columns and routes the Swap a
     expect(changed?.type).toBe('dataRow');
     if (changed?.type === 'dataRow') {
       expect(changed.columns[1].text).toBe('414');
-      expect(changed.columns[2].secondaryTone).toBe('negative');
+      expect(changed.columns[1].secondaryText).toContain('0.52');
     }
     expect(mockSnapshot?.structuralTransition?.id).toBe('expand-1');
 
@@ -1307,7 +1325,7 @@ it('leaves an enabled Swap button without a hover anchor', () => {
   );
 });
 
-it('ends the wide Web Home row on the holdings, value first', () => {
+it('ends the wide Web Home row on the holdings, value first, with no price', () => {
   mockHomeFiatMap = {
     [ethToken.$key]: {
       balanceParsed: '0.414',
@@ -1342,14 +1360,15 @@ it('ends the wide Web Home row on the holdings, value first', () => {
     if (first?.type === 'dataRow') {
       expect(first.columns.map(({ key, weight }) => ({ key, weight }))).toEqual(
         [
-          { key: 'asset', weight: 1 },
-          { key: 'price', weight: 1 },
+          { key: 'asset', weight: 2 },
           { key: 'balance', weight: 1 },
         ],
       );
-      expect(first.columns[1].text).toContain('1.5');
-      expect(first.columns[2].text).toContain('0.41');
-      expect(first.columns[2].secondaryText).toBe('414');
+      expect(first.columns[1].text).toContain('0.41');
+      expect(first.columns[1].secondaryText).toBe('414');
+      // Lined up on the left, beside 40px token icons.
+      expect(first.columns[1].alignment).toBe('start');
+      expect(first.style?.image).toMatchObject({ width: 40, height: 40 });
       expect(first.trailing?.[0]).toMatchObject({
         kind: 'button',
         actionKey: 'swap',
@@ -1366,6 +1385,35 @@ it('ends the wide Web Home row on the holdings, value first', () => {
   } finally {
     mockHomeFiatMap = {};
   }
+});
+
+it('draws a line between wide Web Home rows, from the text, none under the last', () => {
+  const props = {
+    networkId: 'evm--1',
+    ownerKey: 'owner-A',
+    crossNetworkGroupingActive: false,
+    zeroFillMissingFiat: false,
+    showProcessingState: false,
+    isSearching: false,
+    currentNetworkName: 'Ethereum',
+    empty: <div />,
+    homeCellSeam: true,
+    tableLayout: true,
+    withSwapAction: true,
+    tokenItemTestIDPrefix: 'home-token-item',
+  };
+  const lines = () => mockSnapshot?.rows.map((row) => row.separator);
+  const { rerender } = render(
+    <NativeTokenSelectorList {...props} rows={[ethToken]} />,
+  );
+  expect(lines()).toEqual([false]);
+  // 12px padding, the 40px icon and its 12px gap.
+  expect(mockSnapshot?.listStyle).toEqual({ separator: { inset: 64 } });
+  // A row that was last gets its line back once another follows it.
+  rerender(<NativeTokenSelectorList {...props} rows={[ethToken, arbToken]} />);
+  expect(lines()).toEqual([true, false]);
+  rerender(<NativeTokenSelectorList {...props} rows={[ethToken]} />);
+  expect(lines()).toEqual([false]);
 });
 
 it('shows only the amount for an unpriced zero balance on the wide Web Home row', () => {
@@ -1881,9 +1929,8 @@ it('fills a first-mount Home row from its cell before the mirror reports', () =>
     const first = mockSnapshotProps[firstIndex]?.rows[0];
     expect(first?.type).toBe('dataRow');
     if (first?.type === 'dataRow') {
-      expect(first.columns[1].text).toContain('1.5');
-      expect(first.columns[2].text).toContain('0.41');
-      expect(first.columns[2].secondaryText).toBe('414');
+      expect(first.columns[1].text).toContain('0.41');
+      expect(first.columns[1].secondaryText).toBe('414');
     }
   } finally {
     mockHomeCellStore = undefined;
