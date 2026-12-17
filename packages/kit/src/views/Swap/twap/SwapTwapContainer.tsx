@@ -294,6 +294,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
 
   const showDesktopLayout =
     gtLg && pageType !== EPageType.modal && !platformEnv.isNative;
+  const isWebModal = pageType === EPageType.modal && !platformEnv.isNative;
 
   // Wide desktop shows orders in the right column. Elsewhere the header's own
   // history button opens the shared history page, as on the other tabs.
@@ -482,24 +483,9 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
         pb={platformEnv.isNative ? tabBarOffset : '$5'}
         gap="$4"
         width="100%"
-        maxWidth={520}
+        maxWidth={isWebModal ? undefined : 520}
         alignSelf="center"
       >
-        {pageType === EPageType.modal && !platformEnv.isNative ? (
-          <XStack alignItems="center" justifyContent="space-between">
-            <SizableText size="$headingLg" color="$text">
-              {intl.formatMessage({ id: ETranslations.swap_twap__title })}
-            </SizableText>
-            <SwapHeaderRightActionContainer
-              storeName={storeName}
-              pageType={pageType}
-              iconSize="$5"
-              iconColor="$iconStrong"
-              routeSwapType={routeSwapType}
-            />
-          </XStack>
-        ) : null}
-
         {renderFormControls(true)}
 
         {platformEnv.isNative && !hasPositiveAmount ? (
