@@ -270,21 +270,26 @@ const MOBILE_MARKET_BOOK_TABS = [
 function MobilePerpMarketBookPanel({
   coin,
   isChartActive,
+  usesNativePager,
 }: {
   coin: string;
   isChartActive: boolean;
+  usesNativePager: boolean;
 }) {
   const intl = useIntl();
   const [activeTab, setActiveTab] =
     useState<(typeof MOBILE_MARKET_BOOK_TABS)[number]['key']>('orderBook');
   const [openedTradesCoin, setOpenedTradesCoin] = useState<string>();
-  const tradesVisible = activeTab === 'trades' && isChartActive;
+  const tradesSelected = activeTab === 'trades';
+  const tradesActive = tradesSelected && isChartActive;
+  // Keep the native scroller's content height during swipes, but pause the feed.
+  const tradesVisible = tradesSelected && (isChartActive || usesNativePager);
   const tabList = usePerpMarketTabList(activeTab, MOBILE_MARKET_BOOK_TABS);
   useEffect(() => {
     setOpenedTradesCoin((opened) =>
-      tradesVisible || opened === coin ? coin : undefined,
+      tradesActive || opened === coin ? coin : undefined,
     );
-  }, [coin, tradesVisible]);
+  }, [coin, tradesActive]);
   const [orderBookHeight, setOrderBookHeight] = useState(0);
   const handleOrderBookLayout = useCallback((event: LayoutChangeEvent) => {
     setOrderBookHeight(event.nativeEvent.layout.height);
@@ -332,14 +337,14 @@ function MobilePerpMarketBookPanel({
       </XStack>
       <YStack
         {...tabList.getPanelProps('trades')}
-        display={activeTab === 'trades' ? 'flex' : 'none'}
+        display={tradesSelected ? 'flex' : 'none'}
       >
-        {tradesVisible || openedTradesCoin === coin ? (
+        {tradesActive || openedTradesCoin === coin ? (
           <PerpRecentTrades
             key={coin}
             inline
             visible={tradesVisible}
-            active={tradesVisible}
+            active={tradesActive}
             loadingMinHeight={orderBookHeight}
           />
         ) : null}
@@ -875,13 +880,19 @@ function MobilePerpMarket({
         <MobilePerpMarketBookPanel
           coin={activeTradeInstrument.coin}
           isChartActive={isChartActive}
+          usesNativePager={usesNativePager}
         />
       ) : (
         <YStack bg="$bgApp">
           <PerpOrderBook entry="perpMobileMarket" />
         </YStack>
       ),
-    [activeTradeInstrument.coin, isChartActive, showMarketBookTabs],
+    [
+      activeTradeInstrument.coin,
+      isChartActive,
+      showMarketBookTabs,
+      usesNativePager,
+    ],
   );
   const infoContent = useMemo(
     () => (

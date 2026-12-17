@@ -2,7 +2,7 @@
 
 import type { PropsWithChildren, RefObject } from 'react';
 
-import { act, render, within } from '@testing-library/react';
+import { act, fireEvent, render, within } from '@testing-library/react';
 
 import type { IAppPagerProps } from '@onekeyhq/kit/src/components/AppPager/types';
 
@@ -90,7 +90,18 @@ jest.mock('@onekeyhq/components', () => {
   const Stack = ({ children }: PropsWithChildren) => <div>{children}</div>;
   return {
     Page: Object.assign(Stack, { Header: () => null, Body: Stack }),
-    Button: Stack,
+    Button: ({
+      children,
+      testID,
+      onPress,
+    }: PropsWithChildren<{
+      testID?: string;
+      onPress?: () => void;
+    }>) => (
+      <button type="button" data-testid={testID} onClick={onPress}>
+        {children}
+      </button>
+    ),
     GlassButtonCapsule: Stack,
     Icon: Stack,
     ScrollView: Stack,
@@ -272,7 +283,16 @@ jest.mock('../components/PerpMarketFooter', () => ({
   __esModule: true,
   default: () => null,
 }));
-jest.mock('../components/PerpRecentTrades', () => ({}));
+jest.mock('../components/PerpRecentTrades', () => ({
+  PerpRecentTrades: ({
+    active,
+    visible,
+  }: {
+    active: boolean;
+    visible: boolean;
+  }) =>
+    visible ? <div data-testid="trades" data-active={String(active)} /> : null,
+}));
 jest.mock('../components/TickerBar/MobilePerpMarketHeader', () => ({
   MobilePerpMarketHeader: () => null,
 }));
@@ -436,6 +456,44 @@ it('previews market information and waits for native selection before starting t
   expect(info.getByText('Cached information')).toBeTruthy();
   mockMode = 'perp';
 });
+
+it.each([
+  ['info', 1],
+  ['funding', 2],
+] as const)(
+  'keeps trade rows mounted but pauses the feed while on %s',
+  (tabName, index) => {
+    const view = render(<MobilePerpMarket />);
+    const chart = within(view.getByTestId('page-orderbook'));
+    fireEvent.click(chart.getByTestId('perp-market-recent-trades-tab'));
+    const rows = chart.getByTestId('trades');
+    expect(rows.getAttribute('data-active')).toBe('true');
+
+    act(() =>
+      mockPager.onTabChange?.({
+        tabName,
+        index,
+        prevTabName: 'orderbook',
+        prevIndex: 0,
+      }),
+    );
+    expect(chart.queryByTestId('trades')).toBe(rows);
+    expect(rows.getAttribute('data-active')).toBe('false');
+
+    act(() =>
+      mockPager.onTabChange?.({
+        tabName: 'orderbook',
+        index: 0,
+        prevTabName: tabName,
+        prevIndex: index,
+      }),
+    );
+    expect(chart.getByTestId('trades')).toBe(rows);
+    expect(rows.getAttribute('data-active')).toBe('true');
+    fireEvent.click(chart.getByTestId('perp-market-order-book-tab'));
+    expect(chart.queryByTestId('trades')).toBeNull();
+  },
+);
 
 it.each([
   ['info', 1],
