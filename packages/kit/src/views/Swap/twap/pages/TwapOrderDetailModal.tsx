@@ -54,6 +54,7 @@ import {
 import type {
   ISwapTwapEvmTx,
   ISwapTwapLocalOrder,
+  ISwapTwapOrderFunding,
   ISwapTwapOrderPart,
 } from '@onekeyhq/shared/types/swap/twapTypes';
 import {
@@ -101,6 +102,50 @@ function hasCancelEvidence(order: ISwapTwapLocalOrder) {
   );
 }
 
+async function estimateCancelFee(
+  { networkId, userAddress }: ISwapTwapLocalOrder,
+  accountId: string,
+  removeTx: ISwapTwapEvmTx,
+) {
+  const unsignedTx =
+    await backgroundApiProxy.serviceSend.prepareSendConfirmUnsignedTx({
+      networkId,
+      accountId,
+      encodedTx: {
+        from: userAddress,
+        to: removeTx.to,
+        data: removeTx.data,
+        value: removeTx.value,
+      },
+    });
+  const builtEstimateParams =
+    await backgroundApiProxy.serviceGas.buildEstimateFeeParams({
+      networkId,
+      accountId,
+      encodedTx: unsignedTx.encodedTx,
+    });
+  const feeResp = await backgroundApiProxy.serviceGas.estimateFee({
+    ...builtEstimateParams,
+    accountAddress: userAddress,
+    networkId,
+    accountId,
+    scenario: 'swap',
+  });
+  const unit: IFeeInfoUnit = {
+    common: feeResp.common,
+    gas: feeResp.gas?.[1] ?? feeResp.gas?.[0],
+    gasEIP1559: feeResp.gasEIP1559?.[1] ?? feeResp.gasEIP1559?.[0],
+  };
+  const calc = calculateFeeForSend({
+    feeInfo: unit,
+    nativeTokenPrice: feeResp.common?.nativeTokenPrice ?? 0,
+    txSize: unsignedTx.txSize,
+  });
+  const fiatBN = new BigNumber(calc.totalFiat || '0');
+  if (!fiatBN.isFinite() || !fiatBN.gt(0)) return undefined;
+  return fiatBN.gte(1) ? fiatBN.toFixed(0) : fiatBN.toFixed(2);
+}
+
 function TwapStatCell({
   label,
   value,
@@ -130,12 +175,14 @@ function TwapStatCell({
 function TwapOrderDetailContent({
   orderId,
   initialOrder,
+  initialFunding,
   storeName,
   onTradeAgain,
   canTradeAgain,
 }: {
   orderId: string;
   initialOrder?: ISwapTwapLocalOrder;
+  initialFunding?: ISwapTwapOrderFunding;
   storeName: EJotaiContextStoreNames;
   onTradeAgain?: (order: ISwapTwapLocalOrder) => void;
   canTradeAgain: boolean;
@@ -153,10 +200,14 @@ function TwapOrderDetailContent({
   const [allOrders, setAllOrders] = useState<ISwapTwapLocalOrder[]>(
     initialOrder ? [initialOrder] : [],
   );
-  const [walletBalance, setWalletBalance] = useState<string | undefined>(
-    undefined,
-  );
-  const [allowance, setAllowance] = useState<string | undefined>(undefined);
+  const [walletBalance, setWalletBalance] = useState(initialFunding?.balance);
+  const [allowanceCheck, setAllowanceCheck] = useState<{
+    spender: string;
+    value?: string;
+  }>();
+  const spender = order && getOrderSpender(order);
+  const allowance =
+    allowanceCheck?.spender === spender ? allowanceCheck?.value : undefined;
   const [settings] = useSettingsPersistAtom();
   const [revoking, setRevoking] = useState(false);
   const [approvingNextPart, setApprovingNextPart] = useState(false);
@@ -240,7 +291,10 @@ function TwapOrderDetailContent({
           setWalletBalance(matchedToken?.balanceParsed);
         }
         if (allowanceRes.status === 'fulfilled') {
-          setAllowance(allowanceRes.value?.approveAmounted);
+          setAllowanceCheck({
+            spender: getOrderSpender(currentOrder),
+            value: allowanceRes.value?.approveAmounted,
+          });
         }
         return true;
       }
@@ -326,6 +380,11 @@ function TwapOrderDetailContent({
         orderId: string;
         accountId: string;
         tx: Promise<ISwapTwapEvmTx | undefined>;
+        estimate?: {
+          generation: number;
+          scope: string;
+          amount: Promise<string | undefined>;
+        };
       }
     | undefined
   >(undefined);
@@ -361,56 +420,30 @@ function TwapOrderDetailContent({
           }),
       };
     }
-    const { tx } = cancelPreviewRef.current;
-    const { networkId: orderNetworkId, userAddress: orderUserAddress } = order;
+    const preview = cancelPreviewRef.current;
+    const generation = requestIdRef.current;
     let cancelled = false;
     void (async () => {
       try {
-        const removeTx = await tx;
+        const removeTx = await preview.tx;
         if (cancelled || !removeTx) return;
-        const unsignedTx =
-          await backgroundApiProxy.serviceSend.prepareSendConfirmUnsignedTx({
-            networkId: orderNetworkId,
-            accountId: resolvedAccountId,
-            encodedTx: {
-              from: orderUserAddress,
-              to: removeTx.to,
-              data: removeTx.data,
-              value: removeTx.value,
-            },
-          });
-        const builtEstimateParams =
-          await backgroundApiProxy.serviceGas.buildEstimateFeeParams({
-            networkId: orderNetworkId,
-            accountId: resolvedAccountId,
-            encodedTx: unsignedTx.encodedTx,
-          });
-        const feeResp = await backgroundApiProxy.serviceGas.estimateFee({
-          ...builtEstimateParams,
-          accountAddress: orderUserAddress,
-          networkId: orderNetworkId,
-          accountId: resolvedAccountId,
-          scenario: 'swap',
-        });
-        const unit: IFeeInfoUnit = {
-          common: feeResp.common,
-          gas: feeResp.gas?.[1] ?? feeResp.gas?.[0],
-          gasEIP1559: feeResp.gasEIP1559?.[1] ?? feeResp.gasEIP1559?.[0],
-        };
-        const calc = calculateFeeForSend({
-          feeInfo: unit,
-          nativeTokenPrice: feeResp.common?.nativeTokenPrice ?? 0,
-          txSize: unsignedTx.txSize,
-        });
-        const fiatBN = new BigNumber(calc.totalFiat || '0');
-        if (!cancelled && fiatBN.isFinite() && fiatBN.gt(0)) {
-          const rounded =
-            fiatBN.gte(1) && fiatBN.decimalPlaces() !== undefined
-              ? fiatBN.toFixed(0)
-              : fiatBN.toFixed(2);
+        // The route, local cache and server can each render the same poll.
+        // Share its estimate, but always price the next poll afresh.
+        if (
+          preview.estimate?.generation !== generation ||
+          preview.estimate.scope !== cancelFeeScope
+        ) {
+          preview.estimate = {
+            generation,
+            scope: cancelFeeScope,
+            amount: estimateCancelFee(order, resolvedAccountId, removeTx),
+          };
+        }
+        const amount = await preview.estimate.amount;
+        if (!cancelled && amount !== undefined) {
           setCancelFee({
             scope: cancelFeeScope,
-            text: `${currencySymbol}${rounded}`,
+            text: `${currencySymbol}${amount}`,
           });
         }
       } catch {
@@ -449,20 +482,31 @@ function TwapOrderDetailContent({
     return allowanceBN.isFinite() && allowanceBN.gt(retainedAllowance);
   }, [allowance, isEnded, order, retainedAllowance]);
 
+  // List data can show a warning, but only a detail check can enable approval.
+  const displayAllowance =
+    !allowanceCheck && initialOrder && getOrderSpender(initialOrder) === spender
+      ? initialFunding?.allowance
+      : allowance;
   const nextPartWarning = useMemo(
     () =>
       order
         ? evaluateTwapNextPartWarning({
             order,
             walletBalance,
-            allowance,
+            allowance: displayAllowance,
           })
         : undefined,
-    [allowance, order, walletBalance],
+    [displayAllowance, order, walletBalance],
   );
 
   const handleApproveMissingAllowance = useCallback(async () => {
-    if (!order || !nextPartWarning || !resolvedAccountId || approvingNextPart) {
+    if (
+      !order ||
+      nextPartWarning?.kind !== 'allowance' ||
+      allowance === undefined ||
+      !resolvedAccountId ||
+      approvingNextPart
+    ) {
       return;
     }
     setApprovingNextPart(true);
@@ -504,6 +548,7 @@ function TwapOrderDetailContent({
       setApprovingNextPart(false);
     }
   }, [
+    allowance,
     approvingNextPart,
     intl,
     loadOrderData,
@@ -893,6 +938,7 @@ function TwapOrderDetailContent({
                       id: ETranslations.global_approve,
                     }),
                     isPrimaryLoading: approvingNextPart,
+                    isPrimaryDisabled: allowance === undefined,
                     onPrimaryPress: () => {
                       void handleApproveMissingAllowance();
                     },
@@ -927,7 +973,7 @@ function TwapOrderDetailContent({
             </Badge>
           </XStack>
 
-          <Progress value={progressBarPercent} size="small" />
+          <Progress value={progressBarPercent} size="small" animated={false} />
 
           <XStack flexWrap={gtMd ? 'nowrap' : 'wrap'} gap="$3">
             <TwapStatCell
@@ -1058,7 +1104,7 @@ function TwapOrderDetailContent({
                 { count: Math.max(1, progress.remainingParts) },
               )}
             </Button>
-            {canCancel && estimatedCancelFeeText ? (
+            {canCancel ? (
               <SizableText
                 size="$bodySm"
                 color="$textSubdued"
@@ -1066,7 +1112,7 @@ function TwapOrderDetailContent({
               >
                 {intl.formatMessage(
                   { id: ETranslations.swap_twap_cancel_remaining_parts__desc },
-                  { fee: estimatedCancelFeeText },
+                  { fee: estimatedCancelFeeText ?? '—' },
                 )}
               </SizableText>
             ) : null}
@@ -1124,6 +1170,7 @@ export default function TwapOrderDetailModal() {
   const {
     orderId,
     orderItem,
+    initialFunding,
     storeName = EJotaiContextStoreNames.swap,
     onTradeAgain,
     canTradeAgain = true,
@@ -1139,8 +1186,10 @@ export default function TwapOrderDetailModal() {
     >
       <SwapProviderMirror storeName={storeName}>
         <TwapOrderDetailContent
+          key={orderId}
           orderId={orderId}
           initialOrder={orderItem}
+          initialFunding={initialFunding}
           storeName={storeName}
           onTradeAgain={onTradeAgain}
           canTradeAgain={canTradeAgain}

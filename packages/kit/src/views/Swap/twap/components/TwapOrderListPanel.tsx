@@ -153,7 +153,7 @@ const TwapOpenOrderCard = memo(function TwapOpenOrderCard({
         </Badge>
       </XStack>
 
-      <Progress value={progressPercent} size="small" />
+      <Progress value={progressPercent} size="small" animated={false} />
 
       {warning ? (
         <Notice

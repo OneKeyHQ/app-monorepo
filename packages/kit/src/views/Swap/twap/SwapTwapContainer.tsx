@@ -167,6 +167,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     historyOrders,
     loading: ordersLoading,
     warningsByOrderId,
+    getOrderFunding,
     refreshOrders,
   } = useSwapTwapOrders({
     enabled: true,
@@ -226,12 +227,13 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
         params: {
           orderId: order.id,
           orderItem: order,
+          initialFunding: getOrderFunding(order),
           storeName,
           onTradeAgain: handleApplyTradeAgain,
         },
       });
     },
-    [handleApplyTradeAgain, navigation, storeName],
+    [getOrderFunding, handleApplyTradeAgain, navigation, storeName],
   );
 
   const handleReviewPress = useCallback(() => {

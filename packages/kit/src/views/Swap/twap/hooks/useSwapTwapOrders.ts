@@ -9,7 +9,10 @@ import {
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import { COMPOSABLE_COW_POLLER_ADDRESS } from '@onekeyhq/shared/types/swap/twapTypes';
-import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
+import type {
+  ISwapTwapLocalOrder,
+  ISwapTwapOrderFunding,
+} from '@onekeyhq/shared/types/swap/twapTypes';
 import {
   EProtocolOfExchange,
   ESwapDirectionType,
@@ -28,12 +31,14 @@ type IOrderLoad =
   | { address: string; phase: 'local'; orders?: ISwapTwapLocalOrder[] }
   | { address: string; phase: 'ready' };
 
-function buildOrderFundingKey(
-  networkId: string,
-  contractAddress: string,
-  spenderAddress: string,
-) {
-  return `${networkId}__${contractAddress.toLowerCase()}__${spenderAddress.toLowerCase()}`;
+function buildOrderFundingKey(order: ISwapTwapLocalOrder) {
+  const spender = order.allowanceTarget || COMPOSABLE_COW_POLLER_ADDRESS;
+  return [
+    order.userAddress.toLowerCase(),
+    order.networkId,
+    order.fromToken.contractAddress.toLowerCase(),
+    spender.toLowerCase(),
+  ].join('__');
 }
 
 export function useSwapTwapOrders({
@@ -64,7 +69,7 @@ export function useSwapTwapOrders({
     [address, enabled, snapshot],
   );
   const [fundingMap, setFundingMap] = useState<
-    Record<string, { balance?: string; allowance?: string }>
+    Record<string, ISwapTwapOrderFunding>
   >({});
 
   const requestIdRef = useRef(0);
@@ -98,18 +103,13 @@ export function useSwapTwapOrders({
         }
       >();
       for (const item of openItems) {
-        const spenderAddress =
-          item.allowanceTarget || COMPOSABLE_COW_POLLER_ADDRESS;
-        const key = buildOrderFundingKey(
-          item.networkId,
-          item.fromToken.contractAddress,
-          spenderAddress,
-        );
+        const key = buildOrderFundingKey(item);
         if (!uniqueTokens.has(key)) {
           uniqueTokens.set(key, {
             networkId: item.networkId,
             contractAddress: item.fromToken.contractAddress,
-            spenderAddress,
+            spenderAddress:
+              item.allowanceTarget || COMPOSABLE_COW_POLLER_ADDRESS,
             isNative: item.fromToken.isNative,
           });
         }
@@ -339,15 +339,24 @@ export function useSwapTwapOrders({
     [filteredOrders],
   );
 
+  const getOrderFunding = useCallback(
+    (order: ISwapTwapLocalOrder) => {
+      if (
+        order.userAddress.toLowerCase() !== address ||
+        order.cancelTxId ||
+        isSwapTwapOrderEnded(order.lastState?.status)
+      ) {
+        return undefined;
+      }
+      return fundingMap[buildOrderFundingKey(order)];
+    },
+    [address, fundingMap],
+  );
+
   const warningsByOrderId = useMemo(() => {
     const result: Record<string, ITwapNextPartWarning | undefined> = {};
     for (const order of openOrders) {
-      const key = buildOrderFundingKey(
-        order.networkId,
-        order.fromToken.contractAddress,
-        order.allowanceTarget || COMPOSABLE_COW_POLLER_ADDRESS,
-      );
-      const funding = fundingMap[key];
+      const funding = getOrderFunding(order);
       result[order.id] = evaluateTwapNextPartWarning({
         order,
         walletBalance: funding?.balance,
@@ -355,13 +364,14 @@ export function useSwapTwapOrders({
       });
     }
     return result;
-  }, [fundingMap, openOrders]);
+  }, [getOrderFunding, openOrders]);
 
   return {
     hasOrders: orders.length > 0,
     openOrders,
     historyOrders,
     warningsByOrderId,
+    getOrderFunding,
     loading,
     refreshOrders,
   };

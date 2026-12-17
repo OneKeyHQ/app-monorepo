@@ -49,6 +49,12 @@ const cancelled = {
 type IQuery = { userAddress: string };
 const mockGet = jest.fn<Promise<ISwapTwapLocalOrder[]>, [IQuery]>();
 const mockRefresh = jest.fn<Promise<ISwapTwapLocalOrder[]>, [IQuery]>();
+const mockBalances = jest.fn<
+  Promise<
+    { networkId: string; contractAddress: string; balanceParsed: string }[]
+  >,
+  []
+>();
 let mockAddress: string | undefined;
 let mockFocused: boolean;
 const { atom, createStore, useAtom } =
@@ -69,7 +75,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   serviceSwap: {
     getTwapOrders: (params: IQuery) => mockGet(params),
     refreshTwapOrders: (params: IQuery) => mockRefresh(params),
-    fetchSwapTokenDetails: async () => [],
+    fetchSwapTokenDetails: () => mockBalances(),
     fetchApproveAllowanceForDisplay: async () => undefined,
   },
 }));
@@ -82,6 +88,30 @@ describe('TWAP order list reconciliation', () => {
     mockFocused = true;
     mockGet.mockResolvedValue([]);
     mockRefresh.mockResolvedValue([]);
+    mockBalances.mockResolvedValue([]);
+  });
+
+  it('shares list funding only for an open order in the same wallet, network, token and spender', async () => {
+    mockBalances.mockResolvedValue([{ ...open.fromToken, balanceParsed: '0' }]);
+    mockRefresh.mockResolvedValue([open]);
+    const { result } = renderHook(() => useSwapTwapOrders());
+    await waitFor(() =>
+      expect(result.current.warningsByOrderId[open.id]?.kind).toBe('balance'),
+    );
+    const { getOrderFunding } = result.current;
+    expect(getOrderFunding(open)?.balance).toBe('0');
+    expect(getOrderFunding({ ...open, userAddress: '0xdef' })).toBeUndefined();
+    expect(getOrderFunding({ ...open, networkId: 'evm--10' })).toBeUndefined();
+    expect(
+      getOrderFunding({ ...open, fromToken: open.toToken }),
+    ).toBeUndefined();
+    expect(
+      getOrderFunding({ ...open, allowanceTarget: '0x03' }),
+    ).toBeUndefined();
+    expect(getOrderFunding(cancelling)).toBeUndefined();
+    expect(
+      getOrderFunding({ ...open, lastState: cancelled.lastState }),
+    ).toBeUndefined();
   });
 
   it('never renders the previous open row on remount, even before local storage responds', async () => {
