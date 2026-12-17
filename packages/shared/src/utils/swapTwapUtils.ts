@@ -30,10 +30,8 @@ const WEEK = 7 * DAY;
 export const SWAP_TWAP_INTERVAL_PRESETS_SECONDS = [
   5 * MINUTE,
   15 * MINUTE,
-  30 * MINUTE,
   HOUR,
   4 * HOUR,
-  12 * HOUR,
   DAY,
   WEEK,
 ] as const;
