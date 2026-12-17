@@ -2,6 +2,7 @@ import { HardwareErrorCode } from '@onekeyfe/hd-shared';
 import wordLists from 'bip39/src/wordlists/english.json';
 
 import { PRIME_PURCHASE_COMPLETE_PATH } from '@onekeyhq/shared/src/consts/primeRouteConsts';
+import { PROTOCOLS_SUPPORTED_TO_OPEN } from '@onekeyhq/shared/src/consts/urlProtocolConsts';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
 import { checkPrivateKey } from '@onekeyhq/shared/src/utils/privateKeyFormatUtils';
@@ -199,17 +200,24 @@ export const sanitizeSensitiveNavigationBreadcrumb = <
 // transaction ID, and finer rules for single parameters kept missing another
 // encoding or scheme. As in the request log, such a URL keeps only its origin
 // and path: never its query, fragment, user name or password. The app's own
-// pages (app:///, file:, extension pages and relative routes) stay as they are.
-// A query or fragment kept in a field of its own beside the URL, as Node's
-// fetch in the desktop main process records them, is dropped from every
-// breadcrumb.
+// pages (app:///, file:, extension pages, relative routes and route names) stay
+// as they are. A query or fragment kept in a field of its own beside the URL,
+// as Node's fetch in the desktop main process records them, is dropped from
+// every breadcrumb.
 const REQUEST_BREADCRUMB_CATEGORIES = new Set(['xhr', 'fetch', 'electron.net']);
 const BREADCRUMB_URL_FIELDS = ['url', 'from', 'to'] as const;
 const BREADCRUMB_URL_PART_FIELDS = new Set(['http.query', 'http.fragment']);
+// The schemes of a page a Discovery tab or webview can be at (blob: and about:
+// among them), so a scheme added to PROTOCOLS_SUPPORTED_TO_OPEN is covered too.
+const WEB_PAGE_URL_PROTOCOLS = new Set<string>([
+  'http:',
+  'https:',
+  ...PROTOCOLS_SUPPORTED_TO_OPEN,
+]);
 
-const isAbsoluteHttpUrl = (value: string) => {
+const isWebPageUrl = (value: string) => {
   const protocol = uriUtils.safeParseURL(value)?.protocol;
-  return protocol === 'http:' || protocol === 'https:';
+  return protocol !== undefined && WEB_PAGE_URL_PROTOCOLS.has(protocol);
 };
 
 export const sanitizeBreadcrumbUrls = <
@@ -233,7 +241,7 @@ export const sanitizeBreadcrumbUrls = <
     const value = data[field];
     if (
       typeof value === 'string' &&
-      ((isRequest && field === 'url') || isAbsoluteHttpUrl(value))
+      ((isRequest && field === 'url') || isWebPageUrl(value))
     ) {
       const sanitizedValue = uriUtils.sanitizeUrlForRequestLog(value);
       if (sanitizedValue !== value) {

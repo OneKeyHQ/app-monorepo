@@ -1,5 +1,6 @@
 import { ERRORS, HardwareErrorCode } from '@onekeyfe/hd-shared';
 
+import { PROTOCOLS_SUPPORTED_TO_OPEN } from '@onekeyhq/shared/src/consts/urlProtocolConsts';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import {
@@ -1442,6 +1443,12 @@ describe('buildBasicOptions', () => {
           `https://help.onekey.so/?q=${encodeURIComponent(TEST_MNEMONIC_12)}`,
           'https://help.onekey.so/',
         ],
+        [
+          'the address of a blob page',
+          'blob:https://example.com/0b9a4a8e-6c1d-4d6c-9f2a-3e0f6b1c2d4e#access_token=abc',
+          'blob:',
+        ],
+        ['the address of an about page', 'about:blank#x', '<redacted-url>'],
       ])('drops %s from a Discovery page', (_name, url, recorded) => {
         const options = buildBasicOptions({ onError: jest.fn() });
 
@@ -1451,6 +1458,24 @@ describe('buildBasicOptions', () => {
 
         expect(result.breadcrumbs).toEqual([discoveryPageBreadcrumb(recorded)]);
       });
+
+      // A scheme added to the ones Discovery opens is covered too.
+      test.each(PROTOCOLS_SUPPORTED_TO_OPEN)(
+        'drops the query and fragment of a page address with %s',
+        (protocol) => {
+          const options = buildBasicOptions({ onError: jest.fn() });
+
+          const result = callBeforeSend(options, {
+            breadcrumbs: [
+              discoveryPageBreadcrumb(
+                `${protocol}//example.com/page?q=${TEST_TXID}#${TEST_TXID}`,
+              ),
+            ],
+          });
+
+          expect(JSON.stringify(result.breadcrumbs)).not.toContain(TEST_TXID);
+        },
+      );
 
       test('drops the query of web pages in from and to', () => {
         const options = buildBasicOptions({ onError: jest.fn() });
@@ -1490,6 +1515,11 @@ describe('buildBasicOptions', () => {
           {
             category: 'navigation',
             data: { from: 'Home', to: 'MarketDetail' },
+          },
+          // Parses as a URL with the scheme `modal:`.
+          {
+            category: 'navigation',
+            data: { from: 'Modal:Settings', to: 'Main:Home?tab=wallet' },
           },
           {
             category: 'navigation',
