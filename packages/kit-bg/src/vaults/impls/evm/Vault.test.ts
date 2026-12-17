@@ -87,12 +87,12 @@ describe('EIP-7702 revocation', () => {
   });
 
   it.each([
-    ['8453', '46000', '36800', '25464'],
-    ['42161', '46273', '37027', '45999'],
-    ['11155111', '19816', '19816', '19815'],
+    ['8453', '46000', '36800', '45999', '36800'],
+    ['42161', '46273', '37027', '45999', '36800'],
+    ['11155111', '19816', '19816', '19815', '15853'],
   ])(
-    'checks the gas floor and keeps the self-paid quote on chain %s',
-    async (chainId, gasLimit, gasLimitForDisplay, belowMinimum) => {
+    'checks the gas floors and keeps the self-paid quote on chain %s',
+    async (chainId, gasLimit, gasLimitForDisplay, belowMinimum, displayMin) => {
       const vault = buildVault();
       vault.networkId = `evm--${chainId}`;
       const estimateFeeByApi = jest.fn();
@@ -114,23 +114,34 @@ describe('EIP-7702 revocation', () => {
         gasAccountEnabled: true,
       };
       const fee = { ...rates, gasLimit, gasLimitForDisplay };
-      estimateFeeByApi
-        .mockResolvedValueOnce({
-          data: {
-            data: { gasEIP1559: [fee, { ...fee, gasLimit: belowMinimum }] },
-          },
-        })
-        .mockResolvedValueOnce({
-          data: {
-            data: {
-              gasEIP1559: [fee],
-              payer: 'gasAccount',
-              gasAccountEligible: true,
-              gasAccountQuote: { quoteId: 'unused' },
-            },
-          },
+      const lowestPreview = { ...fee, gasLimitForDisplay: displayMin };
+      // Each rejected tier breaks exactly one floor so neither check can mask
+      // a regression in the other.
+      for (const invalidFee of [
+        { ...fee, gasLimit: belowMinimum, gasLimitForDisplay: belowMinimum },
+        { ...fee, gasLimitForDisplay: String(Number(displayMin) - 1) },
+      ]) {
+        estimateFeeByApi.mockResolvedValueOnce({
+          data: { data: { gasEIP1559: [fee, invalidFee] } },
         });
-      await expect(vault.estimateFee(params)).rejects.toThrow('Fee estimate');
+        await expect(vault.estimateFee(params)).rejects.toThrow('Fee estimate');
+      }
+      estimateFeeByApi.mockResolvedValueOnce({
+        data: { data: { gasEIP1559: [lowestPreview] } },
+      });
+      await expect(vault.estimateFee(params)).resolves.toMatchObject({
+        data: { data: { gasEIP1559: [lowestPreview] } },
+      });
+      estimateFeeByApi.mockResolvedValueOnce({
+        data: {
+          data: {
+            gasEIP1559: [fee],
+            payer: 'gasAccount',
+            gasAccountEligible: true,
+            gasAccountQuote: { quoteId: 'unused' },
+          },
+        },
+      });
       await expect(vault.estimateFee(params)).resolves.toMatchObject({
         data: {
           data: {
@@ -219,7 +230,7 @@ describe('EIP-7702 revocation', () => {
       [],
       [rates],
       [{ ...feeQuote, gasLimit: '28798', gasLimitForDisplay: '28798' }],
-      [{ ...feeQuote, gasLimitForDisplay: '0' }],
+      [{ ...feeQuote, gasLimitForDisplay: '28798' }],
       [{ ...feeQuote, gasLimitForDisplay: '46001' }],
     ]) {
       estimateFeeByApi.mockResolvedValueOnce({

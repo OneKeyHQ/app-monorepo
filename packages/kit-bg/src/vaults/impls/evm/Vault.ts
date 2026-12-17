@@ -2071,6 +2071,9 @@ export default class Vault extends VaultBase {
     const minimumGas = getEip7702RevocationMinGas(
       networkUtils.getNetworkChainId({ networkId: this.networkId }),
     );
+    // EIP-3529 caps refunds at one fifth of the gas used, so a preview below
+    // four fifths of the minimum would understate the fee the user pays.
+    const minimumDisplayGas = Math.ceil((minimumGas * 4) / 5);
     if (
       !fees?.length ||
       fees.some((fee) => {
@@ -2080,7 +2083,7 @@ export default class Vault extends VaultBase {
           !limit.isInteger() ||
           limit.lt(minimumGas) ||
           !display.isInteger() ||
-          display.lte(0) ||
+          display.lt(minimumDisplayGas) ||
           display.gt(limit)
         );
       })
