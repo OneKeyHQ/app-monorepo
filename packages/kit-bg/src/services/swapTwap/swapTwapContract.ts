@@ -15,7 +15,6 @@ import {
 import type {
   ISwapCowTwapQuoteCtx,
   ISwapTwapEvmTx,
-  ISwapTwapQuoteResult,
 } from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
@@ -445,17 +444,14 @@ function getShedAppDataHash(
   return keccak256(Buffer.from(stringUtils.stableStringify(doc), 'utf8'));
 }
 
-// Fail closed unless the create tx registers the exact locally reviewed tokens,
-// total sell amount, and schedule on the verified ComposableCoW TWAP handler.
 // The app may have written the minimum per part into the quote, and the create
 // check below compares the order with that same value. The form allows 0.1% to
 // 50% protection, so anything outside half to all of the quoted amount is wrong.
 export function assertTwapMinPartLimitInRange(
-  quoteResultCtx: ISwapTwapQuoteResult['quoteResultCtx'],
+  cowTwap: ISwapCowTwapQuoteCtx,
+  quoteToAmount?: string,
 ) {
-  const cowTwap = quoteResultCtx?.cowTwap;
-  const quoteToAmount = quoteResultCtx?.cowSwapQuoteToAmount;
-  if (!cowTwap || !quoteToAmount) return;
+  if (!quoteToAmount) return;
   const quotedPerPart = new BigNumber(quoteToAmount).dividedBy(
     cowTwap.numberOfParts,
   );
@@ -468,6 +464,8 @@ export function assertTwapMinPartLimitInRange(
   }
 }
 
+// Fail closed unless the create tx registers the exact locally reviewed tokens,
+// total sell amount, and schedule on the verified ComposableCoW TWAP handler.
 export function assertTwapCreateTxMatchesQuote({
   tx,
   twapSalt,

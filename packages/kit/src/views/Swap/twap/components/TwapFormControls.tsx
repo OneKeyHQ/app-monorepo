@@ -42,7 +42,6 @@ import {
 import {
   ESwapTwapFormError,
   SWAP_TWAP_INTERVAL_PRESETS_SECONDS,
-  getSwapTwapTotalDurationSeconds,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import type { ISwapTwapProtectionTier } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import {
@@ -620,41 +619,17 @@ export const TwapProviderAndActionSection = memo(
       return bn.isFinite() && bn.gt(0);
     }, [fromAmount]);
 
-    const cowTwap = quote?.quoteResultCtx?.cowTwap;
-    const effectiveParts =
-      cowTwap && cowTwap.numberOfParts === numberOfParts
-        ? cowTwap.numberOfParts
-        : numberOfParts;
-    const effectiveIntervalSeconds =
-      cowTwap && cowTwap.timeBetweenParts === intervalSeconds
-        ? cowTwap.timeBetweenParts
-        : intervalSeconds;
-    const effectiveTotalDurationSeconds =
-      cowTwap &&
-      cowTwap.numberOfParts === numberOfParts &&
-      cowTwap.timeBetweenParts === intervalSeconds
-        ? getSwapTwapTotalDurationSeconds({
-            numberOfParts: cowTwap.numberOfParts,
-            intervalSeconds: cowTwap.timeBetweenParts,
-          })
-        : totalDurationSeconds;
-
     const scheduleSummaryText = useMemo(
       () =>
         intl.formatMessage(
           { id: ETranslations.swap_twap_schedule_summary__desc },
           {
-            count: effectiveParts,
-            interval: formatTwapDuration(intl, effectiveIntervalSeconds),
-            duration: formatTwapDuration(intl, effectiveTotalDurationSeconds),
+            count: numberOfParts,
+            interval: formatTwapDuration(intl, intervalSeconds),
+            duration: formatTwapDuration(intl, totalDurationSeconds),
           },
         ),
-      [
-        effectiveIntervalSeconds,
-        effectiveParts,
-        effectiveTotalDurationSeconds,
-        intl,
-      ],
+      [intervalSeconds, numberOfParts, totalDurationSeconds, intl],
     );
 
     const handleOpenScheduleSheet = useCallback(() => {

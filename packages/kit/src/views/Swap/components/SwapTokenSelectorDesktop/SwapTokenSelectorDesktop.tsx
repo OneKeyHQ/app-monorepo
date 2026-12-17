@@ -82,7 +82,7 @@ type ISwapTokenSelectorDesktopProps = {
     index: number;
   }) => ReactElement | null;
   currencySymbol: string;
-  tokenListEmptyComponent?: ReactElement | null;
+  tokenListEmptyComponent: ReactElement;
   // Follows the last native row.
   tokenListFooterComponent?: ReactElement;
   hideNetworkColumn?: boolean;
@@ -241,32 +241,6 @@ function NetworkRow({
 }
 
 function NetworkSearchEmpty({
-  title,
-  description,
-}: {
-  title: string;
-  description: string;
-}) {
-  return (
-    <YStack
-      flex={1}
-      alignItems="center"
-      justifyContent="center"
-      px="$5"
-      gap="$2"
-    >
-      <Icon name="SearchOutline" size="$6" color="$iconSubdued" />
-      <SizableText size="$bodyMd" color="$textSubdued">
-        {title}
-      </SizableText>
-      <SizableText size="$bodySm" color="$textDisabled">
-        {description}
-      </SizableText>
-    </YStack>
-  );
-}
-
-function TokenSearchEmpty({
   title,
   description,
 }: {
@@ -773,18 +747,7 @@ export function SwapTokenSelectorDesktop({
               onRowAction={onNativeRowAction}
               onActionAnchorInvalidated={onNativeAnchorInvalidated}
               listFooter={tokenListFooterComponent}
-              listEmpty={
-                tokenListEmptyComponent ?? (
-                  <TokenSearchEmpty
-                    title={intl.formatMessage({
-                      id: ETranslations.empty_no_tokens_found,
-                    })}
-                    description={intl.formatMessage({
-                      id: ETranslations.description_check_spelling_or_paste_contract_address,
-                    })}
-                  />
-                )
-              }
+              listEmpty={tokenListEmptyComponent}
             />
           ) : (
             <ListView
@@ -793,18 +756,7 @@ export function SwapTokenSelectorDesktop({
               keyExtractor={tokenKeyExtractor}
               renderItem={renderToken}
               estimatedItemSize={60}
-              ListEmptyComponent={
-                tokenListEmptyComponent ?? (
-                  <TokenSearchEmpty
-                    title={intl.formatMessage({
-                      id: ETranslations.empty_no_tokens_found,
-                    })}
-                    description={intl.formatMessage({
-                      id: ETranslations.description_check_spelling_or_paste_contract_address,
-                    })}
-                  />
-                )
-              }
+              ListEmptyComponent={tokenListEmptyComponent}
             />
           )}
         </YStack>

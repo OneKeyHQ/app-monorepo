@@ -1619,9 +1619,7 @@ const SwapTokenSelectPage = ({
   const allNetwork = swapAllSupportNetworks.find(
     (network) => network.isAllNetworks,
   );
-  const favoritesEmptyReason = showFavoritesView
-    ? favoriteView.emptyReason
-    : undefined;
+  const favoritesEmptyReason = favoriteView.emptyReason;
   // Where to go from a Favorites view without rows: every network, or the one
   // network this selector allows.
   const emptyFavoritesNetwork = favoritesEmptyReason
@@ -1691,7 +1689,7 @@ const SwapTokenSelectPage = ({
   // Says why favorites are missing, so a saved token that cannot be chosen
   // here does not look lost.
   let otherNetworkFavoritesText: string | undefined;
-  if (showFavoritesView && favoriteView.otherNetworks !== 'none') {
+  if (favoriteView.otherNetworks !== 'none') {
     otherNetworkFavoritesText = intl.formatMessage({
       id:
         favoriteView.otherNetworks === 'all'

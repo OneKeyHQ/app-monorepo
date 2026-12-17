@@ -340,8 +340,8 @@ export function useSwapTokenSelectorFavorites({
   // Every row is known, and so is what is missing.
   const settled =
     active && favorites !== undefined && networksReady && !hasPendingRequests;
-  // Why there is no row to show. Undefined while there is one, or while that
-  // is not known yet.
+  // Why the view has no row to show. Undefined while there is one, or while
+  // that is not known yet.
   let emptyReason: 'noneSaved' | 'noneAvailable' | undefined;
   if (settled && !entries.length) {
     emptyReason = favorites.length ? 'noneAvailable' : 'noneSaved';
@@ -622,8 +622,8 @@ export function useSwapTokenSelectorFavorites({
     items,
     // Undefined while a search hides every row of a list that has some.
     emptyReason,
-    // How many favorites are left out because of their network, once every row
-    // is known.
+    // How many favorites the view leaves out because of their network, once
+    // every row is known.
     otherNetworks: settled ? otherNetworks : 'none',
     loading:
       favorites === undefined ||

@@ -609,10 +609,10 @@ describe('swapTwapContract', () => {
 describe('assertTwapMinPartLimitInRange', () => {
   // 1392.917562 USDC quoted for 6 parts is 232.152927 per part.
   const check = (minPartLimit: string) => () =>
-    assertTwapMinPartLimitInRange({
-      cowSwapQuoteToAmount: '1392917562',
-      cowTwap: { ...cowTwap, numberOfParts: 6, minPartLimit },
-    });
+    assertTwapMinPartLimitInRange(
+      { ...cowTwap, numberOfParts: 6, minPartLimit },
+      '1392917562',
+    );
 
   it.each([
     ['0.1% protection', '231920775'],

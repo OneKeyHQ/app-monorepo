@@ -1223,7 +1223,6 @@ const SwapActionsState = ({
     const recipientRow = (
       <XStack
         testID="swap-recipient-action-row"
-        gap="$1.5"
         minWidth={0}
         {...(isDesktopModalPage ? { flex: 1 } : { pb: '$4' })}
       >
@@ -1322,9 +1321,7 @@ const SwapActionsState = ({
   }, [
     isDesktopModalPage,
     onOpenRecipientAddress,
-    recipientLabels.account,
-    recipientLabels.address,
-    recipientLabels.sendTo,
+    recipientLabels,
     shouldShowRecipient,
   ]);
 

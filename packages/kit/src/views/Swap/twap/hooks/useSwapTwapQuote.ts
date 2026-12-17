@@ -84,7 +84,7 @@ function isPartTooSmallMessage(rawMessage?: string) {
 }
 
 interface ITwapQuoteAnswer {
-  // Undefined when the request failed.
+  // Undefined when the request failed or found no TWAP quote.
   quote?: ISwapTwapQuoteResult;
   pairKey: string;
   contextKey: string;
@@ -379,10 +379,8 @@ export function useSwapTwapQuote({
     fromAmount: fromTokenAmount.value,
     fromToken,
     intervalSeconds,
-    isFocused,
     numberOfParts,
     pairKey,
-    paused,
     priceProtectionPercent,
     termsKey,
     toAddress: toAddressInfo.address,
@@ -407,12 +405,8 @@ export function useSwapTwapQuote({
 
       const userAddress = form.fromAddress || PREVIEW_FALLBACK_EVM_ADDRESS;
       const buildAnswer = (answer?: ISwapTwapQuoteResult) => ({
+        ...form,
         quote: answer,
-        pairKey: form.pairKey,
-        contextKey: form.contextKey,
-        termsKey: form.termsKey,
-        fromAmount: form.fromAmount,
-        priceProtectionPercent: form.priceProtectionPercent,
         receivedAt: Date.now(),
       });
 
@@ -466,13 +460,9 @@ export function useSwapTwapQuote({
       } finally {
         if (requestId === requestIdRef.current) {
           setQuoteLoading(false);
-          const { isFocused: focusedNow, paused: pausedNow } =
-            latestFormRef.current;
-          if (focusedNow && !pausedNow) {
-            pollTimerRef.current = setTimeout(() => {
-              void runFetchQuote({ silent: true });
-            }, TWAP_QUOTE_POLL_MS);
-          }
+          pollTimerRef.current = setTimeout(() => {
+            void runFetchQuote({ silent: true });
+          }, TWAP_QUOTE_POLL_MS);
         }
       }
     },
