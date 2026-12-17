@@ -1,7 +1,10 @@
 /** @jest-environment jsdom */
-import type { PropsWithChildren } from 'react';
+import type { PropsWithChildren, ReactElement } from 'react';
 
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+
+import { COMPOSABLE_COW_POLLER_ADDRESS } from '@onekeyhq/shared/types/swap/twapTypes';
+import { ESwapTxHistoryStatus } from '@onekeyhq/shared/types/swap/types';
 
 import TwapOrderDetailModal from './TwapOrderDetailModal';
 
@@ -26,12 +29,63 @@ let mockSnapshot: typeof mockOrder & {
 let mockCurrency: { symbol: string; id: string };
 type IFee = { common: { fee: string } };
 const mockEstimate = jest.fn<Promise<IFee>, []>();
+const mockPop = jest.fn();
+const mockFocused = jest.fn();
+const mockSend = jest.fn<Promise<{ txid: string }>, [unknown]>();
+const mockReceipt = jest.fn<Promise<{ state: ESwapTxHistoryStatus }>, []>();
+const mockAllowance = jest.fn<
+  Promise<{ approveAmounted: string; allowanceTarget: string }>,
+  []
+>();
+type ICloseInfo = { flag?: string };
+const mockClose = jest.fn<void, [ICloseInfo?]>();
 
 jest.mock('@onekeyhq/components', () => {
   const Box = ({ children }: PropsWithChildren) => <div>{children}</div>;
   return {
     Page: Object.assign(Box, { Body: Box, Footer: Box, Header: () => null }),
-    Button: Box,
+    Dialog: {
+      show: ({
+        renderContent,
+        onClose,
+      }: {
+        renderContent: ReactElement;
+        onClose?: (extra?: ICloseInfo) => void;
+      }) => {
+        const { unmount } = render(renderContent);
+        mockClose.mockImplementation((extra?: ICloseInfo) => {
+          unmount();
+          onClose?.(extra);
+        });
+        return { close: mockClose };
+      },
+    },
+    Button: ({
+      children,
+      testID,
+      loading,
+      disabled,
+      onPress,
+    }: PropsWithChildren<{
+      testID: string;
+      loading: boolean;
+      disabled: boolean;
+      onPress: () => void;
+    }>) => (
+      <button
+        type="button"
+        data-testid={testID}
+        aria-busy={loading}
+        disabled={disabled}
+        onClick={onPress}
+      >
+        {children}
+      </button>
+    ),
+    Toast: { success: jest.fn(), error: jest.fn() },
+    Image: Object.assign(() => null, { Fallback: Box }),
+    Skeleton: () => null,
+    NumberSizeableText: Box,
     SizableText: Box,
     YStack: Box,
     XStack: Box,
@@ -44,6 +98,7 @@ jest.mock('@onekeyhq/components', () => {
 });
 jest.mock('@react-navigation/core', () => ({
   useRoute: () => ({ params: { orderId: mockOrder.id, orderItem: mockOrder } }),
+  useNavigation: () => ({ isFocused: mockFocused }),
 }));
 jest.mock('react-intl', () => ({
   useIntl: () => ({
@@ -58,7 +113,9 @@ jest.mock('../../pages/SwapProviderMirror', () => ({
   SwapProviderMirror: ({ children }: PropsWithChildren) => children,
 }));
 jest.mock('@onekeyhq/kit/src/components/Token', () => ({ Token: () => null }));
-jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => () => ({}));
+jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => () => ({
+  pop: mockPop,
+}));
 jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
   useRouteIsFocused: () => true,
 }));
@@ -73,8 +130,16 @@ jest.mock('../../hooks/useSwapDepositEntry', () => ({
   useSwapDepositEntryPress: () => undefined,
 }));
 jest.mock('../../utils/swapHistoryTradeAgain', () => ({}));
-jest.mock('../dialogs/TwapCancelDialog', () => ({}));
-jest.mock('../utils/twapDirectSendTx', () => ({}));
+jest.mock('../../components/PreSwapInfoItem', () => () => null);
+jest.mock('../../components/PreSwapStep', () => () => null);
+jest.mock('@onekeyhq/shared/src/utils/accountUtils', () => ({
+  isHwAccount: () => false,
+}));
+jest.mock('../utils/twapDirectSendTx', () => ({
+  sendTwapDirectTransaction: (params: unknown) => mockSend(params),
+  isTwapUserCancelledError: () => false,
+  getSafeTwapErrorToastTitle: () => 'Failed',
+}));
 jest.mock('@onekeyhq/shared/src/utils/networkUtils', () => ({
   getLocalNetworkInfo: () => undefined,
 }));
@@ -91,7 +156,17 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
       return [mockSnapshot];
     },
     fetchSwapTokenDetails: async () => [],
-    fetchApproveAllowanceForDisplay: async () => undefined,
+    fetchApproveAllowanceForDisplay: () => mockAllowance(),
+    computeTwapRequiredAllowance: async () => ({
+      retainedAmount: '0',
+      spender: COMPOSABLE_COW_POLLER_ADDRESS,
+    }),
+    markTwapOrderCancelSent: async ({ cancelTxId }: { cancelTxId: string }) => {
+      mockSnapshot = { ...mockSnapshot, cancelTxId };
+      return mockSnapshot;
+    },
+    fetchTxState: () => mockReceipt(),
+    prepareTwapOrderApproval: async () => ({ amount: '0' }),
     buildTwapRemoveTx: async () => ({ to: '0x02', data: '0x01', value: '0' }),
   },
   serviceSend: { prepareSendConfirmUnsignedTx: async () => ({}) },
@@ -107,16 +182,128 @@ async function poll() {
   });
 }
 
-describe('TWAP detail cancellation fee', () => {
+describe('TWAP order details', () => {
   beforeEach(() => {
     jest.useFakeTimers();
+    jest.resetAllMocks();
+    mockFocused.mockReturnValue(true);
     mockCurrency = { symbol: '$', id: 'usd' };
     mockSnapshot = mockOrder;
-    mockEstimate.mockReset().mockResolvedValue({ common: { fee: '0.45' } });
+    mockEstimate.mockResolvedValue({ common: { fee: '0.45' } });
   });
 
   afterEach(() => {
     jest.useRealTimers();
+  });
+
+  async function openCancel(allowance = '2.5') {
+    mockAllowance.mockResolvedValue({
+      approveAmounted: allowance,
+      allowanceTarget: COMPOSABLE_COW_POLLER_ADDRESS,
+    });
+    mockSend.mockResolvedValue({ txid: '0xcancel' });
+    mockReceipt.mockResolvedValue({ state: ESwapTxHistoryStatus.SUCCESS });
+    await act(async () => {
+      render(<TwapOrderDetailModal />);
+    });
+    const cancel = screen.getByTestId('swap-twap-detail-cancel-btn');
+    await act(async () => {
+      fireEvent.click(cancel);
+    });
+    return {
+      cancel,
+      confirm: screen.getByTestId('swap-twap-cancel-confirm-btn'),
+    };
+  }
+
+  it('returns from details after revoke submission even while the order is still pending', async () => {
+    const { cancel, confirm } = await openCancel();
+    const revoke = Promise.withResolvers<{ txid: string }>();
+    mockSend
+      .mockResolvedValueOnce({ txid: '0xcancel' })
+      .mockReturnValueOnce(revoke.promise);
+    await act(async () => {
+      fireEvent.click(confirm);
+    });
+    expect(mockSend).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ approveInfo: { amount: '0' } }),
+    );
+    expect(cancel.getAttribute('aria-busy')).toBe('true');
+    expect(mockPop).not.toHaveBeenCalled();
+    expect(mockClose).not.toHaveBeenCalled();
+    await act(async () => {
+      revoke.resolve({ txid: '0xrevoke' });
+    });
+    expect(screen.queryByTestId('swap-twap-cancel-confirm-btn')).toBeNull();
+    expect(mockSnapshot.cancelTxId).toBe('0xcancel');
+    expect(mockPop).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns after sending a cancellation that needs no revoke', async () => {
+    const { confirm } = await openCancel('0');
+    await act(async () => {
+      fireEvent.click(confirm);
+    });
+    expect(mockSend).toHaveBeenCalledTimes(1);
+    expect(mockReceipt).not.toHaveBeenCalled();
+    expect(mockPop).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps details open on receipt timeout without sending a revoke', async () => {
+    const { confirm } = await openCancel();
+    mockReceipt.mockResolvedValue({ state: ESwapTxHistoryStatus.PENDING });
+    await act(async () => {
+      fireEvent.click(confirm);
+      await jest.advanceTimersByTimeAsync(30_000);
+    });
+    expect(mockSend).toHaveBeenCalledTimes(1);
+    expect(mockClose).toHaveBeenCalledTimes(1);
+    expect(mockPop).not.toHaveBeenCalled();
+  });
+
+  it('keeps a failed revoke retryable without broadcasting the cancellation twice', async () => {
+    const { confirm } = await openCancel();
+    mockSend
+      .mockResolvedValueOnce({ txid: '0xcancel' })
+      .mockRejectedValueOnce(new Error('failed'));
+    await act(async () => {
+      fireEvent.click(confirm);
+    });
+    expect(mockClose).not.toHaveBeenCalled();
+    expect(mockPop).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.click(confirm);
+    });
+    expect(mockSend).toHaveBeenCalledTimes(3);
+    expect(mockSend).toHaveBeenLastCalledWith(
+      expect.objectContaining({ approveInfo: { amount: '0' } }),
+    );
+    expect(mockPop).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not pop another route after a late submission', async () => {
+    const { confirm } = await openCancel('0');
+    const submission = Promise.withResolvers<{ txid: string }>();
+    mockSend.mockReturnValueOnce(submission.promise);
+    await act(async () => {
+      fireEvent.click(confirm);
+    });
+    mockFocused.mockReturnValue(false);
+    await act(async () => {
+      submission.resolve({ txid: '0xcancel' });
+    });
+    expect(mockClose).toHaveBeenCalledTimes(1);
+    expect(mockPop).not.toHaveBeenCalled();
+  });
+
+  it('keeps details open when the dialog is dismissed', async () => {
+    await openCancel();
+    act(() => {
+      mockClose();
+    });
+    expect(mockPop).not.toHaveBeenCalled();
+    expect(mockSend).not.toHaveBeenCalled();
   });
 
   it('keeps the caption mounted through a poll and replaces the fee when ready', async () => {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { useRoute } from '@react-navigation/core';
+import { useNavigation, useRoute } from '@react-navigation/core';
 import BigNumber from 'bignumber.js';
 import { isEqual } from 'lodash';
 import { useIntl } from 'react-intl';
@@ -142,6 +142,7 @@ function TwapOrderDetailContent({
   const intl = useIntl();
   const { gtMd } = useMedia();
   const navigation = useAppNavigation();
+  const routeNavigation = useNavigation();
   const isFocused = useRouteIsFocused();
   const fromAddressInfo = useSwapAddressInfo(ESwapDirectionType.FROM);
 
@@ -548,8 +549,22 @@ function TwapOrderDetailContent({
       onOrderUpdated: () => {
         void loadOrderData();
       },
+      onSubmitted: () => {
+        if (routeNavigation.isFocused()) {
+          navigation.pop();
+        }
+      },
     });
-  }, [canCancel, intl, loadOrderData, order, resolvedAccountId, storeName]);
+  }, [
+    canCancel,
+    intl,
+    loadOrderData,
+    navigation,
+    order,
+    resolvedAccountId,
+    routeNavigation,
+    storeName,
+  ]);
 
   const handleTradeAgain = useCallback(() => {
     if (!order) return;
