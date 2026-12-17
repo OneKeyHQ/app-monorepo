@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -212,6 +212,16 @@ function PhoneInput({
     dialCode: '',
     number: '',
   };
+  // An open Select keeps the onChange it rendered with, and several inputs
+  // can report in one tick (autofill). Build each change on the latest value,
+  // not on this render's.
+  const latest = useRef(current);
+  latest.current = current;
+  const set = (patch: Partial<IPrizePhoneValue>) => {
+    const next = { ...latest.current, ...patch };
+    latest.current = next;
+    onChange?.(next);
+  };
   return (
     <XStack gap="$2">
       <Stack width={120}>
@@ -227,11 +237,7 @@ function PhoneInput({
           value={current.country}
           onChange={(code: string) => {
             const country = countries.find((c) => c.code === code);
-            onChange?.({
-              ...current,
-              country: code,
-              dialCode: country?.dialCode ?? '',
-            });
+            set({ country: code, dialCode: country?.dialCode ?? '' });
           }}
           renderTrigger={() => (
             <Input
@@ -256,12 +262,7 @@ function PhoneInput({
           accessibilityLabel={label}
           error={hasError}
           value={current.number}
-          onChangeText={(text) =>
-            onChange?.({
-              ...current,
-              number: text.replace(/[^\d]/g, ''),
-            })
-          }
+          onChangeText={(text) => set({ number: text.replace(/[^\d]/g, '') })}
         />
       </Stack>
     </XStack>
@@ -288,8 +289,14 @@ function AddressInput({
     city: '',
     line1: '',
   };
-  const set = (patch: Partial<IPrizeAddressValue>) =>
-    onChange?.({ ...current, ...patch });
+  // See PhoneInput.
+  const latest = useRef(current);
+  latest.current = current;
+  const set = (patch: Partial<IPrizeAddressValue>) => {
+    const next = { ...latest.current, ...patch };
+    latest.current = next;
+    onChange?.(next);
+  };
   // Mark the required parts still empty when the field has an error.
   const isMissing = (
     key: 'region' | 'city' | 'line1' | 'line2' | 'postalCode',

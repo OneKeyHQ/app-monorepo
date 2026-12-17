@@ -334,8 +334,10 @@ function PrizeClaimPage() {
             done = true;
             return;
           }
+          if (!isMounted.current) return;
           if (errorCode === EPrizeRedemptionErrorCode.ConfigChanged) {
             const reload = await reloadConfig();
+            if (!isMounted.current) return;
             if (reload === 'claimed') {
               done = true;
               return;
@@ -367,6 +369,7 @@ function PrizeClaimPage() {
           description: config.successDescription,
         });
       } catch {
+        if (!isMounted.current) return;
         Toast.error({
           title: intl.formatMessage({
             id: ETranslations.redemption_prize_submit_failed__msg,
