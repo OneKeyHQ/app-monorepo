@@ -1,10 +1,14 @@
 /** @jest-environment jsdom */
 
-import { act, renderHook } from '@testing-library/react';
+import { createElement } from 'react';
+import type { HTMLAttributes } from 'react';
+
+import { act, render, renderHook, screen } from '@testing-library/react';
 
 import {
   FEATURE_LINGER_MS,
   FEATURE_SETTLE_MS,
+  FeatureCells,
   useIntroRuns,
 } from './introParts.web';
 import { ENTER_PAUSE_MS } from './introStage.web';
@@ -18,6 +22,32 @@ jest.mock('@onekeyhq/kit/src/hooks/useListenTabFocusState', () => ({
     mockTabListener = listener;
   },
 }));
+
+// Plain elements with what a screen reader gets from the real ones.
+jest.mock('@onekeyhq/components', () => {
+  const element = ({
+    role,
+    children,
+    'aria-labelledby': labelledBy,
+    'aria-describedby': describedBy,
+  }: HTMLAttributes<HTMLElement>) =>
+    jest.requireActual<typeof import('react')>('react').createElement(
+      'div',
+      {
+        role,
+        'aria-labelledby': labelledBy,
+        'aria-describedby': describedBy,
+      },
+      children,
+    );
+  return {
+    Icon: () => null,
+    SizableText: element,
+    Stack: element,
+    XStack: element,
+    YStack: element,
+  };
+});
 
 const renderRuns = (card: 'swap' | 'twap', playsFirst: boolean) =>
   renderHook(() => useIntroRuns(card, playsFirst));
@@ -235,5 +265,34 @@ describe('useIntroRuns', () => {
     wait(FEATURE_LINGER_MS);
     expect(result.current.replay).toBe(2);
     expect(result.current.entering).toBe(true);
+  });
+});
+
+describe('FeatureCells', () => {
+  it('names each cell by its title and describes it by its sentence', () => {
+    const cells = createElement(FeatureCells, {
+      features: [
+        { icon: 'HandCoinsSolid', title: 'Deep liquidity', desc: 'Many DEXs' },
+        { icon: 'Shield2CheckSolid', title: 'MEV protection', desc: 'No bots' },
+      ],
+      activeFeature: 0,
+      // Which of the two texts shows makes no difference.
+      explainedFeature: 1,
+      onHoverFeature: jest.fn(),
+      onFocusFeature: jest.fn(),
+    });
+    // Both tabs can be in the page at once, each with cells of its own.
+    render(createElement('div', null, cells, cells));
+
+    for (const [name, description] of [
+      ['Deep liquidity', 'Many DEXs'],
+      ['MEV protection', 'No bots'],
+    ]) {
+      expect(screen.getAllByRole('group', { name, description })).toHaveLength(
+        2,
+      );
+    }
+    const ids = [...document.querySelectorAll('[id]')].map(({ id }) => id);
+    expect(new Set(ids).size).toBe(ids.length);
   });
 });

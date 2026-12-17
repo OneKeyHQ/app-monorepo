@@ -1,6 +1,13 @@
 // Parts shared by the pre-quote intro cards: the demo's runs, the product
 // features and their cells, and the replay control.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
@@ -362,10 +369,12 @@ const TEXT_GLIDE_EASING = 'cubic-bezier(0.33, 1, 0.68, 1)';
 // One of a cell's two texts. They share a grid area, so the cell is always as
 // tall as the taller one needs and does not move as they change places.
 function CellText({
+  id,
   shown,
   hiddenY,
   children,
 }: {
+  id: string;
   shown: boolean;
   // How far from its place it goes as it leaves, and comes from.
   hiddenY: number;
@@ -377,6 +386,7 @@ function CellText({
     : `opacity ${TEXT_OUT_MS}ms ease-in-out, transform ${TEXT_OUT_MS}ms ease-in`;
   return (
     <div
+      id={id}
       style={{
         gridArea: '1 / 1',
         minWidth: 0,
@@ -394,10 +404,9 @@ function CellText({
 
 // The row under the demo: a cell per feature, in the order the demo tells them.
 // The one it is at lights up, and pointing at one, or reaching it with the
-// keyboard, holds the demo there. A cell
-// shows only its title until the demo is held at it; then its sentence takes
-// the title's place. Inside the card's frame they take the light fill the
-// form's fields have, as the stage does.
+// keyboard, holds the demo there. A cell shows only its title until the demo is
+// held at it; then its sentence takes the title's place. Inside the card's
+// frame they take the light fill the form's fields have, as the stage does.
 export function FeatureCells({
   features,
   activeFeature,
@@ -411,11 +420,14 @@ export function FeatureCells({
   onHoverFeature: (index: number | undefined) => void;
   onFocusFeature: (index: number | undefined) => void;
 }) {
+  const id = useId();
   return (
     <XStack gap="$2">
       {features.map((feature, index) => {
         const active = activeFeature === index;
         const explained = explainedFeature === index;
+        const titleId = `${id}title-${index}`;
+        const descId = `${id}desc-${index}`;
         return (
           <YStack
             key={feature.icon}
@@ -427,6 +439,9 @@ export function FeatureCells({
             bg="$bgSubdued"
             cursor="default"
             role="group"
+            // A group does not take its name from the text in it.
+            aria-labelledby={titleId}
+            aria-describedby={descId}
             tabIndex={0}
             focusVisibleStyle={{
               outlineColor: '$focusRing',
@@ -462,12 +477,12 @@ export function FeatureCells({
                   cell has room for the taller text, and nothing shows what a
                   limit would cut off. */}
               <div style={{ display: 'grid', alignItems: 'end' }}>
-                <CellText shown={!explained} hiddenY={-6}>
+                <CellText id={titleId} shown={!explained} hiddenY={-6}>
                   <SizableText size="$bodyMdMedium">
                     {feature.title}
                   </SizableText>
                 </CellText>
-                <CellText shown={explained} hiddenY={8}>
+                <CellText id={descId} shown={explained} hiddenY={8}>
                   <SizableText size="$bodySm">{feature.desc}</SizableText>
                 </CellText>
               </div>
