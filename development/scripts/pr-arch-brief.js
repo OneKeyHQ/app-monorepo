@@ -66,7 +66,7 @@ const INCONCLUSIVE_VERIFY_RE =
   /(?:仍待验证|尚未完成|待核查|未证实|无法证实|不能排除|未排除|\b(?:not confirmed|unconfirmed|cannot confirm|not by design|needs verification|pending|inconclusive|unverified)\b)/i;
 const PR_WIDE_RULES = new Set(['SCOPE-05']);
 const DEFAULT_MODEL = 'gpt-6.2-sol';
-const DEFAULT_FALLBACK_MODEL = '';
+const DEFAULT_FALLBACK_MODEL = 'gpt-5-mini';
 const DEFAULT_REASONING_EFFORT = 'medium';
 const DEFAULT_MAX_OUTPUT_TOKENS = 12_000;
 const MAX_TOOL_TURNS = 8;
@@ -1816,6 +1816,7 @@ function encodeBriefPayload(brief) {
   const minimal = {
     schema: brief.schema,
     compactedMinimal: true,
+    gateEnabled: brief.gateEnabled,
     prNumber: brief.prNumber,
     baseSha: brief.baseSha,
     headSha: brief.headSha,
@@ -1842,6 +1843,7 @@ function encodeBriefPayload(brief) {
       severity: item.severity,
       owner: item.owner,
       files: (item.files || []).slice(0, 1),
+      diffAnchor: item.diffAnchor || null,
       finding: String(item.finding || '').slice(0, 24),
     })),
     ledger: (lastCompacted.ledger || []).map((entry) => ({
@@ -1913,7 +1915,11 @@ function verifyDiffAnchor(item, filesByPath) {
   return matched ? { path: filePath, line, side, lineDigest } : null;
 }
 
-function buildInlineReviewComments(brief, diffFiles) {
+function buildInlineReviewComments(
+  brief,
+  diffFiles,
+  { allowFileComments = false } = {},
+) {
   const filesByPath = new Map(diffFiles.map((file) => [file.path, file]));
   const ledgerByKey = new Map(
     (brief.ledger || []).map((entry) => [entry.findingKey, entry]),
@@ -1924,8 +1930,11 @@ function buildInlineReviewComments(brief, diffFiles) {
     // instead of posting inline threads that cause bot-vs-fixer reply loops.
     if (status === 'PASS' || status === 'NEEDS_DECISION') return [];
     const anchor = verifyDiffAnchor(item, filesByPath);
-    if (!anchor) return [];
-    const findingKey = buildFindingKey(ruleId, { ...item, diffAnchor: anchor });
+    const filePath = anchor?.path || item.files?.[0];
+    if (!anchor && (!allowFileComments || !filesByPath.has(filePath))) {
+      return [];
+    }
+    const findingKey = buildFindingKey(ruleId, item);
     const ledgerState = ledgerByKey.get(findingKey)?.state;
     if (ledgerState === 'WAIVED' || ledgerState === 'ACKNOWLEDGED') return [];
 
@@ -1939,7 +1948,7 @@ function buildInlineReviewComments(brief, diffFiles) {
     if (!finding || !nextStep) return [];
 
     const evidence = escapeCell(item.changeEvidence);
-    if (status === 'FAIL' && !evidence) return [];
+    if (status === 'FAIL' && !evidence && !allowFileComments) return [];
     const needsVerification = status === 'NEEDS_VERIFY' || !evidence;
     const verifyHint = escapeCell(item.verifyHint);
     const body = [
@@ -1963,19 +1972,94 @@ function buildInlineReviewComments(brief, diffFiles) {
         '请在本线程完整举证。对照基线与当前提交，给出文件和行号、触发条件、受影响的调用链或平台，以及复现结果、测试或源码证据。最后注明结论是「证实」「排除」还是「仍待验证」，并说明原因。',
       );
     }
+    if (!anchor) {
+      body.push('', `**关联文件** ${renderFiles(item.files)}`);
+    }
     body.push('', `**${label}** ${nextStep}`);
     if (verifyHint && verifyHint !== nextStep) {
       body.push('', `**验证** ${verifyHint}`);
     }
+    body.push(
+      '',
+      ...(status === 'NEEDS_VERIFY'
+        ? [
+            '**误报／无需改动**：回复 `结论：排除 — <文件:行号依据>`，再点 Resolve conversation。',
+          ]
+        : [
+            `**无需改动**：在 PR 主评论回复 \`Waive ${ruleId}: <说明原因>\`，再点 Resolve conversation。`,
+          ]),
+      '**确认是问题**：推送修复后，检查账本是否标记为 FIXED，再点 Resolve conversation。',
+    );
     return [
       {
-        path: anchor.path,
-        line: anchor.line,
-        side: anchor.side,
+        path: filePath,
+        ...(anchor
+          ? { line: anchor.line, side: anchor.side }
+          : { subject_type: 'file' }),
         body: body.join('\n'),
       },
     ];
   });
+}
+
+function getOpenGateRuleIds(brief) {
+  if (brief.gateEnabled === false) return [];
+  return [
+    ...new Set(
+      (brief.ledger || [])
+        .filter((entry) => entry.state === 'OPEN')
+        .map((entry) => entry.ruleId),
+    ),
+  ].toSorted();
+}
+
+function refreshArchBriefLedger(brief, issueComments, reviewComments) {
+  const repliesByRoot = new Map();
+  for (const comment of reviewComments) {
+    if (comment.in_reply_to_id && comment.user?.type === 'User') {
+      const entries = repliesByRoot.get(comment.in_reply_to_id) || [];
+      entries.push(comment);
+      repliesByRoot.set(comment.in_reply_to_id, entries);
+    }
+  }
+  const reviewThreads = reviewComments
+    .filter(
+      (comment) => !comment.in_reply_to_id && isTrustedArchBotThread(comment),
+    )
+    .map((comment) => ({
+      path: comment.path,
+      author: comment.user.login,
+      authorType: comment.user.type,
+      ruleId: parseInlineRuleId(comment.body),
+      replies: (repliesByRoot.get(comment.id) || [])
+        .toSorted((a, b) => a.id - b.id)
+        .map((reply) => ({
+          body: reply.body,
+          author: reply.user.login,
+          authorType: reply.user.type,
+          authorAssociation: reply.author_association,
+        })),
+    }));
+  const active = buildFindingLedger(brief.items, {
+    priorContext: {
+      waivers: parseAuthorizedWaivers(issueComments),
+      reviewThreads,
+    },
+  });
+  const activeKeys = new Set(active.map((entry) => entry.findingKey));
+  const ledger = [
+    ...active,
+    ...(brief.ledger || []).filter(
+      (entry) =>
+        !activeKeys.has(entry.findingKey) &&
+        (entry.state === 'FIXED' || entry.state === 'DEFERRED'),
+    ),
+  ];
+  return {
+    ...brief,
+    ledger,
+    gateSignals: buildGateSignals(brief, ledger, brief.prStage),
+  };
 }
 
 const INLINE_CODE_ESCAPE_MAP = {
@@ -2134,6 +2218,17 @@ function renderArchBriefComment(brief) {
       );
     }
     lines.push('', '</details>', '');
+  }
+
+  const openRuleIds = getOpenGateRuleIds(brief);
+  if (openRuleIds.length > 0) {
+    lines.push('#### 🚦 待销账', '');
+    for (const id of openRuleIds) {
+      lines.push(
+        `- \`Approve ${id}\` 或 \`Waive ${id}: <说明原因>\`（在 PR 主评论区回复）`,
+      );
+    }
+    lines.push('');
   }
 
   if (settledLedger.length > 0) {
@@ -2430,7 +2525,9 @@ async function runCli(argv) {
   const markdown = renderArchBriefComment(brief);
 
   if (typeof args['out-json'] === 'string' && args['out-json']) {
-    const inlineComments = buildInlineReviewComments(brief, facts.diffFiles);
+    const inlineComments = buildInlineReviewComments(brief, facts.diffFiles, {
+      allowFileComments: true,
+    });
     const hasAnchoredPrivacyLead = inlineComments.some(
       (comment) =>
         comment.side === 'RIGHT' &&
@@ -2479,6 +2576,8 @@ module.exports = {
   buildHealth,
   buildFindingLedger,
   buildGateSignals,
+  getOpenGateRuleIds,
+  refreshArchBriefLedger,
   relocateDiffAnchor,
   isTrustedArchBotThread,
   isConclusiveVerificationReply,

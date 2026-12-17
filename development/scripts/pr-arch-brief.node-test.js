@@ -17,6 +17,8 @@ const {
   buildFindingKey,
   buildFindingLedger,
   buildInlineReviewComments,
+  getOpenGateRuleIds,
+  refreshArchBriefLedger,
   computeSemanticDigest,
   createRepoTools,
   encodeBriefPayload,
@@ -2512,6 +2514,11 @@ test('workflow report publisher deduplicates inline comments by trusted bot (rul
   ];
   const briefPayload = {
     headSha: 'head-pub-1',
+    baseSha: 'base-pub-1',
+    ledger: [
+      { ruleId: 'ROOT-01', state: 'OPEN' },
+      { ruleId: 'SCOPE-05', state: 'DEFERRED' },
+    ],
     stale: false,
     inlineComments: [
       {
@@ -2538,10 +2545,26 @@ test('workflow report publisher deduplicates inline comments by trusted bot (rul
         side: 'RIGHT',
         body: '<!-- onekey-pr-arch-brief-inline:XPLAT-01:NEEDS_VERIFY -->\nSame rule on different path',
       },
+      {
+        path: 'packages/kit/src/file-level.ts',
+        subject_type: 'file',
+        body: '<!-- onekey-pr-arch-brief-inline:OBS-01:NEEDS_VERIFY -->\nNo line anchor',
+      },
     ],
   };
 
   let createdReview = null;
+  let createdFileComment = null;
+  let gate = null;
+  let sticky = null;
+  let listComments = [];
+  const taggedBot = { login: 'github-actions[bot]', type: 'Bot' };
+  const livePr = {
+    state: 'open',
+    draft: false,
+    base: { ref: 'x', sha: 'base-pub-1' },
+    head: { sha: 'head-pub-1', repo: { full_name: 'OneKeyHQ/app-monorepo' } },
+  };
   const fakeFs = {
     readFileSync(filePath) {
       if (filePath === '/tmp/pr-arch-brief.json') {
@@ -2559,21 +2582,30 @@ test('workflow report publisher deduplicates inline comments by trusted bot (rul
     },
     rest: {
       issues: {
-        listComments: async () => [],
-        createComment: async () => ({
-          data: { id: 1, html_url: 'https://example.test/pr#1' },
-        }),
-        updateComment: async () => ({}),
+        listComments: async () => listComments,
+        createComment: async ({ body }) => {
+          sticky = body;
+          return { data: { id: 1, html_url: 'https://example.test/pr#1' } };
+        },
+        updateComment: async ({ body }) => {
+          sticky = body;
+        },
       },
       pulls: {
-        get: async () => ({
-          data: { state: 'open', draft: false, head: { sha: 'head-pub-1' } },
-        }),
+        get: async () => ({ data: livePr }),
         listReviewComments: async () => existingComments,
         createReview: async (payload) => {
           createdReview = payload;
         },
-        createReviewComment: async () => {},
+        createReviewComment: async (payload) => {
+          createdFileComment = payload;
+        },
+      },
+      checks: {
+        listForRef: async () => ({ data: { check_runs: [] } }),
+        create: async (payload) => {
+          gate = payload;
+        },
       },
     },
   };
@@ -2592,18 +2624,33 @@ test('workflow report publisher deduplicates inline comments by trusted bot (rul
     `(async ({ require, process, context, github, core }) => {\n${scriptBody}\n})`,
     {},
   );
-  await runner({
-    require: (id) => (id === 'fs' ? fakeFs : require(id)),
-    process: { env: { SHOULD_POST: 'true' } },
-    context: {
-      repo: { owner: 'OneKeyHQ', repo: 'app-monorepo' },
-      payload: {
-        pull_request: { number: 15_180, head: { sha: 'head-pub-1' } },
+  const invoke = (eventName, payload, options = {}) =>
+    runner({
+      require(id) {
+        if (id === 'node:fs') return fakeFs;
+        if (id === '/trusted/development/scripts/pr-arch-brief.js') {
+          return options.briefModule || {};
+        }
+        return require(id);
       },
-    },
-    github: fakeGithub,
-    core: fakeCore,
-  });
+      process: {
+        env: {
+          SHOULD_POST: options.shouldPost ?? 'true',
+          GITHUB_WORKSPACE: '/trusted',
+        },
+      },
+      context: {
+        eventName,
+        repo: { owner: 'OneKeyHQ', repo: 'app-monorepo' },
+        payload,
+      },
+      github: fakeGithub,
+      core: fakeCore,
+    });
+  const pullRequestEvent = {
+    pull_request: { number: 15_180, head: { sha: 'head-pub-1' } },
+  };
+  await invoke('pull_request', pullRequestEvent);
 
   assert.ok(createdReview, 'Expected workflow publisher to submit review');
   assert.deepEqual(
@@ -2612,6 +2659,128 @@ test('workflow report publisher deduplicates inline comments by trusted bot (rul
       [pathB, 98],
       [pathC, 42],
     ],
+  );
+  assert.equal(createdFileComment.subject_type, 'file');
+  assert.equal(createdFileComment.line, undefined);
+  assert.equal(gate.head_sha, 'head-pub-1');
+  assert.equal(gate.conclusion, 'failure');
+  assert.match(gate.output.summary, /Approve ROOT-01/);
+  assert.doesNotMatch(gate.output.summary, /SCOPE-05/);
+
+  await invoke('pull_request', pullRequestEvent, { shouldPost: 'false' });
+  assert.equal(gate.conclusion, 'success');
+
+  const maintainer = { login: 'author', type: 'User' };
+  const waiver = {
+    user: maintainer,
+    author_association: 'MEMBER',
+    body: 'Waive ROOT-01: documented',
+  };
+  const refreshEvent = { issue: { number: 15_180 }, comment: waiver };
+  const trustedBrief = {
+    prNumber: 15_180,
+    headSha: 'head-pub-1',
+    baseSha: 'base-pub-1',
+    gateEnabled: true,
+    items: [{ ruleId: 'ROOT-01', status: 'NEEDS_DECISION', files: [] }],
+    ledger: briefPayload.ledger,
+  };
+  listComments = [
+    { user: taggedBot, body: '<!-- onekey-pr-arch-brief -->\ntrusted', id: 1 },
+    waiver,
+  ];
+  const trustedModule = {
+    parseArchBriefComment: () => trustedBrief,
+    refreshArchBriefLedger,
+    renderArchBriefComment: (brief) => JSON.stringify(brief.ledger),
+  };
+  gate = null;
+  await invoke('issue_comment', refreshEvent, { briefModule: trustedModule });
+  assert.equal(gate.conclusion, 'success');
+  assert.equal(gate.head_sha, 'head-pub-1');
+  assert.match(sticky, /WAIVED/);
+
+  listComments.pop();
+  await invoke('issue_comment', refreshEvent, { briefModule: trustedModule });
+  assert.equal(gate.conclusion, 'failure');
+
+  gate = null;
+  livePr.head.sha = 'newer-head';
+  await invoke('issue_comment', refreshEvent, { briefModule: trustedModule });
+  assert.equal(gate, null);
+  livePr.head.sha = 'head-pub-1';
+
+  livePr.head.repo.full_name = 'someone/app-monorepo';
+  await invoke('issue_comment', refreshEvent, { briefModule: trustedModule });
+  assert.equal(gate, null);
+  livePr.head.repo.full_name = 'OneKeyHQ/app-monorepo';
+  await invoke(
+    'issue_comment',
+    {
+      ...refreshEvent,
+      comment: { ...waiver, author_association: 'CONTRIBUTOR' },
+    },
+    { briefModule: trustedModule },
+  );
+  assert.equal(gate, null);
+});
+
+test('publishes static unanchored findings as file comments and settles only authorized replies', () => {
+  const file = 'packages/kit/src/a.ts';
+  const brief = {
+    gateEnabled: true,
+    items: [
+      {
+        ruleId: 'OBS-01',
+        status: 'NEEDS_VERIFY',
+        severity: 'P1',
+        files: [file, 'packages/kit/src/b.ts'],
+        finding: 'Check the source.',
+        questionForFinder: 'Is the behavior expected?',
+      },
+    ],
+  };
+  const reviewComments = buildInlineReviewComments(brief, [{ path: file }], {
+    allowFileComments: true,
+  });
+  assert.equal(reviewComments.length, 1);
+  const [comment] = reviewComments;
+  assert.equal(comment.subject_type, 'file');
+  assert.equal(comment.path, file);
+  assert.equal(comment.line, undefined);
+  assert.match(comment.body, /结论：排除/);
+  assert.match(comment.body, /关联文件.*a\.ts.*b\.ts/);
+
+  const root = {
+    ...comment,
+    id: 1,
+    user: { login: 'github-actions[bot]', type: 'Bot' },
+  };
+  const reply = {
+    id: 2,
+    in_reply_to_id: 1,
+    user: { login: 'author', type: 'User' },
+    author_association: 'CONTRIBUTOR',
+    body: '结论：排除 — packages/kit/src/a.ts:42',
+  };
+  const unresolved = refreshArchBriefLedger(brief, [], [root, reply]);
+  assert.deepEqual(getOpenGateRuleIds(unresolved), ['OBS-01']);
+  const acknowledged = refreshArchBriefLedger(
+    brief,
+    [],
+    [
+      root,
+      {
+        ...reply,
+        author_association: 'MEMBER',
+      },
+    ],
+  );
+  assert.equal(acknowledged.ledger[0].state, 'ACKNOWLEDGED');
+  assert.deepEqual(getOpenGateRuleIds(acknowledged), []);
+  assert.deepEqual(
+    getOpenGateRuleIds({ ...unresolved, gateEnabled: false }),
+    [],
   );
 });
 
@@ -2804,12 +2973,11 @@ test('retries with fallbackModel on quota exhaustion and degrades cleanly to Lay
   });
   const rules = selectTriggeredRules(facts);
 
-  // Case 1: primary hits quota_exhausted -> fallbackModel succeeds.
+  // Case 1: primary is rate-limited -> the default fallback model succeeds.
   const attemptedModels = [];
   const recovered = await analyzeArchWithModel(facts, rules, {
     apiKey: 'mock-key',
     model: 'gpt-6.2-sol',
-    fallbackModel: 'gpt-5-mini',
     fetchImpl: async (_url, init) => {
       const payload = JSON.parse(init.body);
       attemptedModels.push(payload.model);
@@ -2817,7 +2985,7 @@ test('retries with fallbackModel on quota exhaustion and degrades cleanly to Lay
         return {
           ok: false,
           status: 429,
-          text: async () => '{"error":{"code":"insufficient_quota"}}',
+          text: async () => '{"error":{"code":"rate_limit_exceeded"}}',
         };
       }
       return {
