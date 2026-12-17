@@ -9,9 +9,12 @@ import {
   isEip712TypedDataMethod,
   readEip712TypeFields,
 } from '@onekeyhq/shared/src/utils/eip712Utils';
-import { isEvmSoftwareMessageSigner } from '@onekeyhq/shared/src/utils/messageUtils';
+import {
+  getValidUnsignedMessage,
+  isEvmSoftwareMessageSigner,
+} from '@onekeyhq/shared/src/utils/messageUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
-import type { EHardwareVendor } from '@onekeyhq/shared/types/device';
+import { EHardwareVendor } from '@onekeyhq/shared/types/device';
 import {
   EMessageTypesAptos,
   EMessageTypesBtc,
@@ -61,11 +64,17 @@ export function getMessageViewerText(
   unsignedMessage: IUnsignedMessage,
   signer?: ISignatureConfirmMessageSigner,
 ) {
-  const domain = getDomainOnlyMessage(unsignedMessage, signer);
+  const domain = getDomainConfirmation(unsignedMessage, signer);
   if (domain) {
     return domain.kind === 'raw'
       ? domain.raw
-      : JSON.stringify(domain.data, null, 2);
+      : JSON.stringify(
+          domain.message
+            ? { domain: domain.data, message: domain.message }
+            : domain.data,
+          null,
+          2,
+        );
   }
   const { message, type, payload } = unsignedMessage;
 
@@ -172,7 +181,7 @@ export function getMessagePageText(unsignedMessage: IUnsignedMessage) {
   ) {
     try {
       return JSON.stringify(
-        typeof message === 'string' ? JSON.parse(message) : message,
+        typeof message === 'string' ? parseDisplayJson(message) : message,
         null,
         2,
       );
@@ -243,7 +252,22 @@ function projectDomainValue(
   );
 }
 
-function getDomainOnlyMessage(
+// A JSON round trip would silently rewrite large unquoted integers. If the
+// display cannot represent them, let the caller show the verbatim source.
+function parseDisplayJson(source: string): unknown {
+  return JSON.parse(source, (_key, value: unknown) => {
+    if (
+      typeof value === 'number' &&
+      (!Number.isFinite(value) ||
+        (Number.isInteger(value) && !Number.isSafeInteger(value)))
+    ) {
+      throw new OneKeyLocalError('Unsafe display number');
+    }
+    return value;
+  }) as unknown;
+}
+
+function getDomainConfirmation(
   unsignedMessage: IUnsignedMessage,
   signer?: ISignatureConfirmMessageSigner,
 ) {
@@ -255,11 +279,14 @@ function getDomainOnlyMessage(
   const signerKind = isEvmSoftwareMessageSigner(signer)
     ? 'software'
     : hardwareVendor;
-  if (!isEip712DomainOnlySigner(signerKind)) return undefined;
+  const includesMessage = signerKind === EHardwareVendor.onekey;
+  if (!includesMessage && !isEip712DomainOnlySigner(signerKind))
+    return undefined;
   let data: {
     primaryType?: unknown;
     types?: ITypedDataTypes;
     domain?: Record<string, unknown>;
+    message?: Record<string, unknown>;
   } | null;
   try {
     data = typeof message === 'string' ? JSON.parse(message) : message;
@@ -283,10 +310,32 @@ function getDomainOnlyMessage(
     return fallback;
   }
   try {
+    if (
+      hardwareVendor === EHardwareVendor.keystone &&
+      typeof message === 'string'
+    ) {
+      // Keystone verifies the serialized payload. Only a cleanup fallback can
+      // forward the original unsafe literals unchanged.
+      const effective = getValidUnsignedMessage({ ...unsignedMessage });
+      if (effective.message === message) parseDisplayJson(message);
+    }
+    if (
+      includesMessage &&
+      (!data.message ||
+        typeof data.message !== 'object' ||
+        Array.isArray(data.message))
+    )
+      return fallback;
     const projected = projectDomainValue(domain, 'EIP712Domain', types);
     return {
       kind: 'domain',
       data: projected as Record<string, unknown>,
+      message: includesMessage
+        ? (projectDomainValue(data.message, 'EIP712Domain', types) as Record<
+            string,
+            unknown
+          >)
+        : undefined,
       types,
     } as const;
   } catch {
@@ -455,14 +504,24 @@ export function getSignatureConfirmMessageContent(
   unsignedMessage: IUnsignedMessage,
   signer?: ISignatureConfirmMessageSigner,
 ): ISignatureConfirmMessageContent {
-  const domain = getDomainOnlyMessage(unsignedMessage, signer);
+  const domain = getDomainConfirmation(unsignedMessage, signer);
   if (domain) {
     if (domain.kind === 'raw') return domain;
     return {
       kind: 'typedData',
       title: 'EIP712Domain',
       app: typeof domain.data.name === 'string' ? domain.data.name : undefined,
-      fields: toTypedFields(domain.data, 'EIP712Domain', domain.types),
+      fields: domain.message
+        ? [
+            toTypedField('Domain', domain.data, 'EIP712Domain', domain.types),
+            toTypedField(
+              'Message',
+              domain.message,
+              'EIP712Domain',
+              domain.types,
+            ),
+          ]
+        : toTypedFields(domain.data, 'EIP712Domain', domain.types),
     };
   }
   if (TYPED_DATA_TYPES.has(unsignedMessage.type)) {

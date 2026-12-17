@@ -207,16 +207,17 @@ export function prepareEvmSoftwareMessageForConfirmation({
     return unsignedMessage;
   }
   const { message, payload } = unsignedMessage;
-  if (
-    typeof message !== 'string' ||
-    !Array.isArray(payload) ||
-    payload[1] !== message
-  ) {
-    return unsignedMessage;
-  }
+  if (!Array.isArray(payload)) return unsignedMessage;
 
   try {
-    const typedData = JSON.parse(message) as {
+    // The bridge may deserialize the same object twice. Keep the RPC input
+    // check for both representations before deriving the confirmed payload.
+    if (!isEqual(payload[1], message)) return unsignedMessage;
+    // A declared value1 may survive cleanup. The legacy alias only ran when
+    // the signer received a string, including a successfully cleaned object.
+    const source = trySanitizeEip712Message(message) ?? message;
+    if (typeof source !== 'string') return unsignedMessage;
+    const typedData = JSON.parse(source) as {
       primaryType?: string;
       types?: Record<string, unknown>;
       message?: Record<string, unknown>;
@@ -231,8 +232,7 @@ export function prepareEvmSoftwareMessageForConfirmation({
       !body ||
       Array.isArray(body) ||
       !Object.hasOwn(body, 'value1') ||
-      Object.hasOwn(body, 'value') ||
-      trySanitizeEip712Message(message) !== undefined
+      Object.hasOwn(body, 'value')
     ) {
       return unsignedMessage;
     }

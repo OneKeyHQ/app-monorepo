@@ -463,6 +463,31 @@ describe('buildSignedMessageRows', () => {
     ...overrides,
   });
 
+  it.each([1, 5000])(
+    'uses the effective message for the preview and badge (padding %i)',
+    (length) => {
+      const signedPayload = JSON.stringify({
+        primaryType: 'Claim',
+        amount: '9',
+        padding: 'a'.repeat(length),
+      });
+      const preview = getSignedMessagePreview(
+        message({
+          contentType: 'json',
+          message: '{"primaryType":"Original","amount":"3"}',
+          signingContext: {
+            method: EMessageTypesEth.TYPED_DATA_V4,
+            signedPayload,
+          },
+        }),
+      );
+      expect(preview.primaryType).toBe('Claim');
+      expect(preview.body).toContain('"9"');
+      expect(preview.body).not.toContain('Original');
+      expect(preview.body.length).toBeLessThanOrEqual(4096);
+    },
+  );
+
   it('shows pretty JSON with the EIP-712 primary type badge', () => {
     const item = message({
       contentType: 'json',

@@ -580,23 +580,21 @@ export function getSignedMessagePreview(item: ISignedMessage): {
   body: string;
   primaryType?: string;
 } {
-  const body = truncateNativeListText(item.message);
+  const source = item.signingContext?.signedPayload ?? item.message;
+  const body = truncateNativeListText(source);
   if (item.contentType !== 'json') return { body };
 
   const showPrimaryType =
     isEvmTypedDataRecord(item) ||
     (item.network?.impl === IMPL_EVM && item.signingContext === undefined);
-  if (item.message.length > MAX_NATIVE_LIST_TEXT_LENGTH) {
+  if (source.length > MAX_NATIVE_LIST_TEXT_LENGTH) {
     const primaryType = showPrimaryType
-      ? scanSignedJsonPrimaryType(item.message)
+      ? scanSignedJsonPrimaryType(source)
       : undefined;
     return primaryType ? { body, primaryType } : { body };
   }
 
-  const preview = formatSignedJsonPreview(
-    item.message,
-    MAX_NATIVE_LIST_TEXT_LENGTH,
-  );
+  const preview = formatSignedJsonPreview(source, MAX_NATIVE_LIST_TEXT_LENGTH);
   return showPrimaryType && preview ? preview : { body: preview?.body ?? body };
 }
 

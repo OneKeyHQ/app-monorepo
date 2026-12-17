@@ -23,7 +23,10 @@ import {
   EMessageTypesSolana,
 } from '@onekeyhq/shared/types/message';
 
-import { getMessageViewerText } from '../../../SignatureConfirm/pageModel/signatureConfirmMessage';
+import {
+  getMessagePageText,
+  getMessageViewerText,
+} from '../../../SignatureConfirm/pageModel/signatureConfirmMessage';
 import { DAppConnectionTestIDs } from '../../testIDs';
 
 import type { ISignatureConfirmMessageSigner } from '../../../SignatureConfirm/pageModel/signatureConfirmMessage';
@@ -132,19 +135,12 @@ function DAppSignMessageContent({
       return null;
     }
 
-    let text = message;
-    if (
+    const text =
       type === EMessageTypesEth.TYPED_DATA_V1 ||
       type === EMessageTypesEth.TYPED_DATA_V3 ||
       type === EMessageTypesEth.TYPED_DATA_V4
-    ) {
-      try {
-        text = JSON.parse(text);
-      } catch (e) {
-        console.error('Failed to parse typed data v4 message: ', e);
-      }
-      text = JSON.stringify(text, null, 2);
-    }
+        ? getMessagePageText(unsignedMessage)
+        : message;
     return (
       <YStack gap="$2">
         <Button

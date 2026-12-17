@@ -253,6 +253,37 @@ describe('signMessageWithHistory', () => {
       external: KeyringExternal,
     };
 
+    it('retains domain scope for an object when cleanup encounters a null struct', async () => {
+      const { service, signMessage } = createHarness();
+      const vault = await vaultFactory.getVault({ networkId, accountId });
+      Object.assign(vault, {
+        keyringMap,
+        keyring: Object.assign(Object.create(KeyringHd.prototype) as object, {
+          signMessage,
+        }),
+      });
+      const message = {
+        primaryType: 'EIP712Domain',
+        types: { EIP712Domain: [{ name: 'proof', type: 'Proof' }], Proof: [] },
+        domain: { proof: {} },
+        message: { proof: null },
+      };
+      const result = await service.signMessageWithHistory({
+        accountId,
+        networkId,
+        unsignedMessage: {
+          type: method,
+          message: message as unknown as string,
+          payload: [address, message],
+        },
+      });
+      expect(result.history.signingContext).toEqual({
+        method,
+        typedDataScope: 'domain_only',
+      });
+      expect(JSON.parse(result.history.message)).toEqual(message);
+    });
+
     it.each([
       ['HD', KeyringHd, accountId, true],
       ['imported', KeyringImported, 'imported--0', true],
@@ -307,6 +338,64 @@ describe('signMessageWithHistory', () => {
     ['HD', CoreChainHd, accountId],
     ['imported', CoreChainImported, 'imported--0'],
   ] as const)('%s software signer', (_name, Core, signerAccountId) => {
+    it.each(['string', 'object'])(
+      'confirms and signs an alias retained by successful cleanup (%s)',
+      async (encoding) => {
+        const { service, signMessage } = createHarness();
+        const signDigest = useSoftwareSigner(signMessage, new Core());
+        const data = {
+          types: {
+            EIP712Domain: [],
+            Claim: [
+              { name: 'value1', type: 'uint256' },
+              { name: 'value', type: 'uint256' },
+            ],
+          },
+          primaryType: 'Claim',
+          domain: {},
+          message: { value1: '9', extra: 'drop' },
+        };
+        const message = encoding === 'object' ? data : JSON.stringify(data);
+        const request = {
+          accountId: signerAccountId,
+          networkId,
+          unsignedMessage: {
+            type,
+            message: message as string,
+            payload: [address, message],
+          },
+        };
+        const effective = prepareEvmSoftwareMessageForConfirmation(request);
+        const expected = { ...data, message: { value1: '9', value: '9' } };
+        expect(JSON.parse(effective.message)).toEqual(expected);
+        expect(effective.payload).toEqual([address, effective.message]);
+        const mismatch = {
+          ...request.unsignedMessage,
+          payload: [address, { ...data, message: { value1: '10' } }],
+        };
+        expect(
+          prepareEvmSoftwareMessageForConfirmation({
+            ...request,
+            unsignedMessage: mismatch,
+          }),
+        ).toBe(mismatch);
+        const bridged = JSON.parse(JSON.stringify(request)) as typeof request;
+        const result = await service.signMessageWithHistory({
+          ...bridged,
+          confirmedMessage: effective.message,
+        });
+        expect(signDigest).toHaveBeenCalledWith(
+          Buffer.from(
+            hashMessage({ messageType: type, message: expected }).slice(2),
+            'hex',
+          ),
+        );
+        expect(result.history.signingContext.signedPayload).toBe(
+          effective.message,
+        );
+      },
+    );
+
     it('hashes the alias prepared and validated before confirmation', async () => {
       const { service, signMessage } = createHarness();
       const signDigest = useSoftwareSigner(signMessage, new Core());

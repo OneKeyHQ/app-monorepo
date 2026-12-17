@@ -283,6 +283,33 @@ it('waits for the device and shows the signed Trezor domain and the full request
   });
 });
 
+it.each([EHardwareVendor.keystone, EHardwareVendor.trezor])(
+  'waits for %s before displaying an object-valued domain',
+  async (vendor) => {
+    mockRequest = {
+      ...domainOnlyRequest,
+      unsignedMessage: {
+        ...domainOnlyRequest.unsignedMessage,
+        message: JSON.parse(
+          domainOnlyRequest.unsignedMessage.message,
+        ) as string,
+      },
+    };
+    const device = Promise.withResolvers<ISignatureDeviceLookupResult>();
+    mockGetDevice.mockReturnValueOnce(device.promise);
+    await act(async () => {
+      render(<SignMessageModal />);
+    });
+    expect(mockGetDevice).toHaveBeenCalledWith({
+      accountId: domainOnlyRequest.accountId,
+    });
+    expect(footer().confirmButtonProps.disabled).toBe(true);
+    await act(async () => device.resolve({ status: 'resolved', vendor }));
+    expect(readSummary()).toEqual({ name: 'Signed domain' });
+    expect(footer().confirmButtonProps.disabled).toBe(false);
+  },
+);
+
 it.each(['resolved', 'pending'])(
   'waits for the switched account when the previous lookup was %s',
   async (status) => {
@@ -314,7 +341,10 @@ it.each(['resolved', 'pending'])(
       oneKey.resolve({ status: 'resolved', vendor: EHardwareVendor.onekey }),
     );
     expect(footer().confirmButtonProps.disabled).toBe(false);
-    expect(readSummary()).toEqual({ name: 'Decoy' });
+    expect(readSummary()).toEqual({
+      domain: { name: 'Signed domain' },
+      message: { name: 'Decoy' },
+    });
   },
 );
 

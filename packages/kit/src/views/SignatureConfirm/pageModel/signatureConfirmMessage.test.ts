@@ -92,7 +92,6 @@ describe('local EVM confirmation', () => {
       { networkId, accountId: 'external--0' },
       { networkId, accountId: 'qr-1--0' },
       { networkId, accountId: 'hw-1--0' },
-      { ...trezor, hardwareVendor: EHardwareVendor.onekey },
       { ...trezor, hardwareVendor: EHardwareVendor.ledger },
       { ...trezor, networkId: 'btc--0' },
     ])('keeps the existing confirmation content for %j', (signer) => {
@@ -112,6 +111,53 @@ describe('local EVM confirmation', () => {
         verifyingContract: SPENDER,
       });
     });
+  });
+
+  it.each([EMessageTypesEth.TYPED_DATA_V3, EMessageTypesEth.TYPED_DATA_V4])(
+    'shows both signed structures for OneKey %s without undeclared fields',
+    (type) => {
+      const signer = { ...trezor, hardwareVendor: EHardwareVendor.onekey };
+      const data = {
+        primaryType: 'EIP712Domain',
+        types,
+        domain,
+        message: { verifyingContract: SPENDER, extra: OWNER },
+      };
+      for (const message of [JSON.stringify(data), data] as const) {
+        const unsigned = { type, message: message as string };
+        expect(JSON.parse(getMessageViewerText(unsigned, signer))).toEqual({
+          domain: { verifyingContract: OWNER },
+          message: { verifyingContract: SPENDER },
+        });
+        expect(
+          getSignatureConfirmMessageContent(unsigned, signer),
+        ).toMatchObject({
+          kind: 'typedData',
+          fields: [
+            {
+              label: 'Domain',
+              fields: [{ label: 'VerifyingContract', value: OWNER }],
+            },
+            {
+              label: 'Message',
+              fields: [{ label: 'VerifyingContract', value: SPENDER }],
+            },
+          ],
+        });
+      }
+    },
+  );
+
+  it('preserves the verbatim Keystone request when cleanup fails on a nested null and a domain integer is unsafe', () => {
+    const message =
+      '{"primaryType":"EIP712Domain","types":{"EIP712Domain":[{"name":"value","type":"uint256"},{"name":"proof","type":"Proof"}],"Proof":[]},"domain":{"value":9007199254740993,"proof":{}},"message":{"proof":null}}';
+    const unsigned = { type: EMessageTypesEth.TYPED_DATA_V4, message };
+    expect(getSignatureConfirmMessageContent(unsigned, keystone)).toEqual({
+      kind: 'raw',
+      raw: message,
+    });
+    expect(getMessageViewerText(unsigned, keystone)).toBe(message);
+    expect(getMessagePageText(unsigned)).toBe(message);
   });
 
   it.each(signers)(

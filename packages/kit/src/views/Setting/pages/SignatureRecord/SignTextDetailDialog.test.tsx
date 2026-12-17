@@ -364,8 +364,8 @@ it.each([
       signingContext: { method, typedDataScope },
     } as ISignedMessage);
     render(mockShow.mock.calls[0][0].renderContent);
-    expect(screen.getByText('Signed Domain')).toBeTruthy();
     if (typedDataScope) {
+      expect(screen.getByText('Signed Domain')).toBeTruthy();
       expect(screen.queryByText('Unsigned Message')).toBeNull();
       expect(screen.queryByText('message')).toBeNull();
       expect(screen.queryByText('recipient')).toBeNull();
@@ -373,11 +373,13 @@ it.each([
         screen.getByTestId('signature-signed-text-detail-copy-value'),
       );
       expect(mockCopyText).toHaveBeenLastCalledWith(contract);
+      fireEvent.click(screen.getByRole('button', { name: 'Raw Data' }));
     } else {
-      expect(screen.getByText('Unsigned Message')).toBeTruthy();
-      expect(screen.getByText('recipient')).toBeTruthy();
+      expect(
+        screen.queryAllByTestId('signature-signed-text-detail-copy-value'),
+      ).toHaveLength(0);
+      expect(screen.queryByRole('button', { name: 'Overview' })).toBeNull();
     }
-    fireEvent.click(screen.getByRole('button', { name: 'Raw Data' }));
     expect(screen.getByText(source)).toBeTruthy();
     fireEvent.click(screen.getByTestId('signature-signed-text-detail-copy'));
     expect(mockCopyText).toHaveBeenLastCalledWith(source);

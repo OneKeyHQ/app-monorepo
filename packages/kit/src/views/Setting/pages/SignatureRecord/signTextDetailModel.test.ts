@@ -516,7 +516,7 @@ it.each([undefined, {}, { name: 'Other data' }])(
 );
 
 it.each([EMessageTypesEth.TYPED_DATA_V3, EMessageTypesEth.TYPED_DATA_V4])(
-  'keeps all effective EIP712Domain data for %s without recorded signer semantics',
+  'uses plain text for unscoped %s domain records',
   (method) => {
     const raw = 'original request';
     const signedPayload = JSON.stringify({
@@ -533,37 +533,7 @@ it.each([EMessageTypesEth.TYPED_DATA_V3, EMessageTypesEth.TYPED_DATA_V4])(
           signingContext: { method, signedPayload },
         }),
       ),
-    ).toMatchObject({
-      kind: 'json',
-      raw,
-      overview: expect.arrayContaining([
-        {
-          key: 'domain',
-          type: 'group',
-          children: [
-            {
-              key: 'name',
-              type: 'value',
-              value: 'Effective domain',
-              kind: 'text',
-            },
-          ],
-        },
-        {
-          key: 'message',
-          type: 'group',
-          children: [
-            {
-              key: 'name',
-              type: 'value',
-              value: 'Effective message',
-              kind: 'text',
-            },
-          ],
-        },
-        expect.objectContaining({ key: 'types' }),
-      ]),
-    });
+    ).toEqual({ kind: 'text', text: signedPayload, raw });
   },
 );
 

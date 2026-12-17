@@ -19,6 +19,31 @@ export enum EEnterMethod {
   externalNavigation = 'externalNavigation',
 }
 
+// A bridge method is also dApp input. Never forward arbitrary method names,
+// origins, RPC parameters or modal contents to diagnostic archives.
+const diagnosticMethods = new Set([
+  'eth_sign',
+  'personal_sign',
+  'eth_signTypedData',
+  'eth_signTypedData_v1',
+  'eth_signTypedData_v3',
+  'eth_signTypedData_v4',
+  'eth_sendTransaction',
+  'eth_requestAccounts',
+  'wallet_switchEthereumChain',
+  'wallet_addEthereumChain',
+]);
+
+function requestMetadata({ data }: IJsBridgeMessagePayload) {
+  const method = (data as { method?: unknown } | null)?.method;
+  return {
+    method:
+      typeof method === 'string' && diagnosticMethods.has(method)
+        ? method
+        : 'other',
+  };
+}
+
 export class DappScene extends BaseScene {
   @LogToServer()
   @LogToLocal()
@@ -63,17 +88,17 @@ export class DappScene extends BaseScene {
     screens: any[];
     params?: any;
   }) {
-    return params;
+    return requestMetadata(params.request);
   }
 
   @LogToLocal({ level: 'info' })
   public dappRequest(params: { request: IJsBridgeMessagePayload }) {
-    return params;
+    return requestMetadata(params.request);
   }
 
   @LogToLocal({ level: 'info' })
   public dappRequestNotSupport(params: { request: IJsBridgeMessagePayload }) {
-    return params;
+    return requestMetadata(params.request);
   }
 
   @LogToServer()

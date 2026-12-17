@@ -4299,7 +4299,7 @@ class ServiceSend extends ServiceBase {
             : undefined,
       };
     }
-    if (originalMessage === undefined || typeof effectiveMessage !== 'string') {
+    if (originalMessage === undefined) {
       return { signature, signedPayload: undefined };
     }
 
@@ -4322,6 +4322,9 @@ class ServiceSend extends ServiceBase {
       )
         ? ('domain_only' as const)
         : undefined;
+    if (typeof effectiveMessage !== 'string') {
+      return { signature, typedDataScope, signedPayload: undefined };
+    }
     let historyPayload = effectiveMessage;
     if (
       effectiveMessage === originalMessage &&

@@ -33,7 +33,6 @@ import hexUtils from '@onekeyhq/shared/src/utils/hexUtils';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import type { IServerNetwork } from '@onekeyhq/shared/types';
-import type { IHyperLiquidTypedDataApproveAgent } from '@onekeyhq/shared/types/hyperliquid';
 import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 import type {
   IAccountToken,
@@ -783,9 +782,6 @@ class ProviderApiEthereum extends ProviderApiBase {
     ...messages: any[]
   ) {
     defaultLogger.discovery.dapp.dappRequest({ request });
-    if (process.env.NODE_ENV !== 'production') {
-      console.log('eth_signTypedData_v1', messages, request);
-    }
     return this.eth_signTypedData(request, ...messages);
   }
 
@@ -799,9 +795,6 @@ class ProviderApiEthereum extends ProviderApiBase {
       await this.getAccountsInfo(request)
     )[0];
     this.assertAccountAddress(account, messages[0], normalizeSigningAddress);
-    if (process.env.NODE_ENV !== 'production') {
-      console.log('eth_signTypedData_v3', messages, request);
-    }
     return this.backgroundApi.serviceDApp.openSignMessageModal({
       request,
       unsignedMessage: {
@@ -819,42 +812,11 @@ class ProviderApiEthereum extends ProviderApiBase {
     request: IJsBridgeMessagePayload,
     ...messages: any[]
   ) {
-    const isHyperLiquid = request.origin === HYPER_LIQUID_ORIGIN;
-    let isHyperLiquidApproveAgentMessage = false;
-    let hyperLiquidApproveAgentTypedData:
-      | IHyperLiquidTypedDataApproveAgent
-      | undefined;
-    try {
-      if (isHyperLiquid) {
-        hyperLiquidApproveAgentTypedData = JSON.parse(
-          messages?.[1],
-        ) as IHyperLiquidTypedDataApproveAgent;
-        isHyperLiquidApproveAgentMessage =
-          hyperLiquidApproveAgentTypedData?.message?.type === 'approveAgent' &&
-          hyperLiquidApproveAgentTypedData?.primaryType ===
-            'HyperliquidTransaction:ApproveAgent';
-
-        if (process.env.NODE_ENV !== 'production') {
-          console.log(
-            'hyperliquid——eth_signTypedData_v4',
-            messages?.[0],
-            hyperLiquidApproveAgentTypedData,
-            isHyperLiquidApproveAgentMessage,
-          );
-        }
-      }
-    } catch (_e) {
-      // eslint-disable-next-line no-empty
-    }
-
     defaultLogger.discovery.dapp.dappRequest({ request });
     const { account, accountInfo: { accountId, networkId } = {} } = (
       await this.getAccountsInfo(request)
     )[0];
     this.assertAccountAddress(account, messages[0], normalizeSigningAddress);
-    if (process.env.NODE_ENV !== 'production') {
-      console.log('eth_signTypedData_v4', messages, request);
-    }
     const result = await this.backgroundApi.serviceDApp.openSignMessageModal({
       request,
       unsignedMessage: {

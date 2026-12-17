@@ -406,14 +406,10 @@ export function buildSignTextDetail(item: ISignedMessage): ISignTextDetail {
 
     const domain = properties.get('domain');
     if (primaryType === 'EIP712Domain') {
-      if (item.signingContext?.typedDataScope !== 'domain_only') {
-        return {
-          kind: 'json',
-          primaryType,
-          overview: toNodes(root, { source }),
-          raw,
-        };
-      }
+      // Without a recorded scope the request cannot establish which fields
+      // were signed. Keep the whole text, without per-field copy actions.
+      if (item.signingContext?.typedDataScope !== 'domain_only')
+        return fallback;
       if (domain?.type !== 'object') return fallback;
       return {
         kind: 'json',
