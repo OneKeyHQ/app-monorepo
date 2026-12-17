@@ -1,7 +1,10 @@
 /** @jest-environment jsdom */
 
+import type { ReactNode } from 'react';
+
 import { act, fireEvent, render } from '@testing-library/react';
 
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import {
@@ -10,6 +13,69 @@ import {
 } from './HardwareStageOverlayContainer';
 
 import type { IOverlayViewProps } from '@onekeyfe/react-native-native-overlay';
+
+// Keep the pad's input and validation logic. Replace only native controls
+// and animation dependencies unavailable in jsdom.
+jest.mock('react-native', () => ({ StyleSheet: { hairlineWidth: 1 } }));
+jest.mock('react-intl', () => ({
+  useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
+}));
+jest.mock('../../../../../components/src/content/deviceScene', () => ({}));
+jest.mock('../../../../../components/src/forms/Input', () => ({}));
+jest.mock(
+  '../../../../../components/src/hooks/useKeyboardController',
+  () => ({}),
+);
+jest.mock(
+  '../../../../../components/src/composite/DeviceStage/PreferenceCapsule',
+  () => ({}),
+);
+jest.mock('../../../../../components/src/primitives', () => {
+  const Box = ({
+    children,
+    testID,
+    onPress,
+  }: {
+    children?: ReactNode;
+    testID?: string;
+    onPress?: () => void;
+  }) =>
+    onPress ? (
+      <button type="button" data-testid={testID} onClick={onPress}>
+        {children}
+      </button>
+    ) : (
+      <div>{children}</div>
+    );
+  return {
+    Stack: Box,
+    XStack: Box,
+    YStack: Box,
+    SizableText: Box,
+    Haptics: { selection: jest.fn() },
+    Icon: () => null,
+  };
+});
+jest.mock('react-native-reanimated', () => {
+  const transition = { duration: () => ({ easing: jest.fn() }) };
+  return {
+    __esModule: true,
+    default: { View: 'div' },
+    FadeIn: transition,
+    LinearTransition: transition,
+    useAnimatedStyle: () => ({}),
+    useSharedValue: (value: number) => ({ value }),
+  };
+});
+
+// The Jest alias for @onekeyhq/components maps every subpath to a stub.
+const { PinPad } = jest.requireActual<
+  typeof import('@onekeyhq/components/src/composite/DeviceStage/AppInputs')
+>('../../../../../components/src/composite/DeviceStage/AppInputs');
+const { ImperativeOverlayMountBody, ImperativeOverlayMountHost } =
+  jest.requireActual<
+    typeof import('@onekeyhq/components/src/shared/imperativeOverlayMount')
+  >('../../../../../components/src/shared/imperativeOverlayMount');
 
 let mockStage: { step: string } | undefined;
 let mockOverlayProps: IOverlayViewProps;
@@ -88,30 +154,42 @@ describe.each(['iOS', 'Android'])('%s hardware host', (platform) => {
     expect(getByRole('button')).not.toBeNull();
   });
 
-  it('restores an active PIN once and ignores a stale dismissal', () => {
+  it('clears partial input and answers the pending PIN request only on confirmation', () => {
     mockStage = { step: 'pinOnApp' };
-    const onPress = jest.fn();
-    const { getByRole } = render(
-      <HardwareStageOverlayContainer>
-        <button type="button" onClick={onPress}>
-          PIN
-        </button>
-      </HardwareStageOverlayContainer>,
+    const onSubmit = jest.fn();
+    const { getByTestId, getByText, queryByText } = render(
+      <>
+        <ImperativeOverlayMountBody target="hardware-stage">
+          <PinPad onSubmit={onSubmit} />
+        </ImperativeOverlayMountBody>
+        <HardwareStageOverlayContainer>
+          <ImperativeOverlayMountHost target="hardware-stage" />
+        </HardwareStageOverlayContainer>
+      </>,
     );
+    const press = (key: string) =>
+      fireEvent.click(getByTestId(`device-stage-pin-key-${key}`));
+    const hint = ETranslations.device_stage_pin_keypad__desc;
+    press('7');
+    expect(queryByText(hint)).toBeNull();
     const originalClose = mockOverlayProps.onClose;
     act(() => mockHostDismissed());
-    const restored = getByRole('button');
+    expect(getByText(hint)).toBeTruthy();
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    press('1');
     act(() => originalClose?.('system'));
-    expect(getByRole('button')).toBe(restored);
-    expect(onPress).not.toHaveBeenCalled();
-    fireEvent.click(restored);
-    expect(onPress).toHaveBeenCalledTimes(1);
+    press('2');
+    press('3');
+    press('4');
+    expect(onSubmit).not.toHaveBeenCalled();
+    press('confirm');
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onSubmit).toHaveBeenCalledWith('1234');
+
     act(() => mockHostDismissed());
-    const latest = getByRole('button');
-    expect(latest).not.toBe(restored);
-    act(() => originalClose?.('system'));
-    expect(getByRole('button')).toBe(latest);
-    expect(onPress).toHaveBeenCalledTimes(1);
+    expect(getByText(hint)).toBeTruthy();
+    expect(onSubmit).toHaveBeenCalledTimes(1);
   });
 
   it('leaves a healthy host alone on ordinary close callbacks', () => {
