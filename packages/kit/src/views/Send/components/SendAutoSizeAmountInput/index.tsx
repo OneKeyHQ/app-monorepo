@@ -486,7 +486,6 @@ function SendAutoSizeAmountInputComponent(
       inlineSuffixGapPx={inlineSuffixGapPx}
       fontFamily={AMOUNT_FONT_FAMILY}
       selectionColor={selectionColor}
-      bridgeSelectionColor={theme.bgPrimaryActive.val}
       onChangeText={handleChangeText}
       placeholder={placeholder}
       editable={editable}

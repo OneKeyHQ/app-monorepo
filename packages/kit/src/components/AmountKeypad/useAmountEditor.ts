@@ -25,9 +25,9 @@ export function useAmountEditor(value: string) {
     if (latest.current && latest.current.value !== value) reset();
   }, [reset, value]);
   const onSelection = useCallback(
-    (next: ISelection, native = false) => {
+    (next: ISelection) => {
       // A hardware edit can emit a selection in the same batch as the
-      // text change, before TextInput has received the new controlled value.
+      // text change, before native has received the new controlled value.
       const current = latest.current;
       if (next.value !== value || next.end > value.length) return;
       if (current && current.value !== value) return;
@@ -41,7 +41,6 @@ export function useAmountEditor(value: string) {
         !!current?.value.slice(current.start, current.end).includes('.')
       )
         setDecimalSelected(includesDecimal);
-      if (!native) setRange(next);
     },
     [value],
   );
@@ -67,20 +66,17 @@ export function useAmountEditor(value: string) {
     [update],
   );
 
-  return useMemo(() => {
-    const { start, end } =
-      range?.value === value
-        ? range
-        : { start: value.length, end: value.length };
-    return {
+  return useMemo(
+    () => ({
       applyKey,
       onSelection,
       reset,
       decimalSelected,
       revision,
-      selection: { start, end },
-    };
-  }, [applyKey, decimalSelected, onSelection, reset, revision, range, value]);
+      caret: range?.value === value ? range.end : value.length,
+    }),
+    [applyKey, decimalSelected, onSelection, reset, revision, range, value],
+  );
 }
 
 export type IAmountEditor = ReturnType<typeof useAmountEditor>;

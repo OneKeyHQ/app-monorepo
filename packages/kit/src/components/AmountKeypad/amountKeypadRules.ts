@@ -75,6 +75,14 @@ export function applyAmountKey(
     selection,
   }: { maxDecimals?: number; selection?: IAmountSelection } = {},
 ): IAmountKeyResult {
+  // A full-precision Max can exceed the keypad limit. Replacing selected
+  // text with itself must preserve that value before a new key starts over.
+  if (selection && key !== 'backspace' && selection.start !== selection.end) {
+    const replacement = key === '.' && selection.start === 0 ? '0.' : key;
+    if (value.slice(selection.start, selection.end) === replacement) {
+      return { status: 'unchanged', caret: selection.end };
+    }
+  }
   const base =
     key !== 'backspace' && keyStartsNewAmount(value, maxDecimals) ? '' : value;
   const start = Math.min(selection?.start ?? base.length, base.length);
@@ -99,7 +107,7 @@ export function applyAmountKey(
     if (next.startsWith('.')) next = `0${next}`;
   }
   if (next === value) {
-    // Normalization can restore the selected text, e.g. '.' replacing '0.'.
+    // Removing the leading zero before a decimal can restore it.
     return start === end
       ? { status: 'unchanged' }
       : { status: 'unchanged', caret: end };

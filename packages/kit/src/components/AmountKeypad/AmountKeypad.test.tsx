@@ -160,24 +160,53 @@ describe('AmountKeypad amount', () => {
     }
     const view = render(<SendAmount />);
     const before = renders;
-    act(() => editor.onSelection({ value: '0.5029', start: 2, end: 3 }, true));
+    act(() => editor.onSelection({ value: '0.5029', start: 2, end: 3 }));
     expect(renders).toBe(before);
     fireEvent.click(view.getByText('5'));
     expect(editor.revision).toBe(1);
-    expect(editor.selection).toEqual({ start: 3, end: 3 });
-    act(() => editor.onSelection({ value: '0.5029', start: 1, end: 2 }, true));
+    expect(editor.caret).toBe(3);
+    act(() => editor.onSelection({ value: '0.5029', start: 1, end: 2 }));
     expect(editor.decimalSelected).toBe(true);
     fireEvent.click(view.getByText('.'));
     expect(editor.decimalSelected).toBe(false);
     expect(editor.revision).toBe(2);
     // Send clears Max on any amount change, including hardware input.
     expect(onChange).not.toHaveBeenCalled();
-    act(() => editor.onSelection({ value: '0.5029', start: 3, end: 4 }, true));
+    act(() => editor.onSelection({ value: '0.5029', start: 3, end: 4 }));
     act(() => {
       expect(editor.applyKey('0.5029', '0').status).toBe('unchanged');
     });
-    expect(editor.selection).toEqual({ start: 4, end: 4 });
+    expect(editor.caret).toBe(4);
   });
+
+  it.each([
+    ['12.344', 4, 5, '4'],
+    ['0.123', 0, 2, '.'],
+  ] as const)(
+    'keeps the full precision of Max %s on identical replacement',
+    (value, start, end, key) => {
+      let editor!: ReturnType<typeof useAmountEditor>;
+      const onChange = jest.fn();
+      function SendAmount() {
+        editor = useAmountEditor(value);
+        return (
+          <AmountKeypad
+            value={value}
+            maxDecimals={2}
+            editor={editor}
+            onChange={onChange}
+          />
+        );
+      }
+      const view = render(<SendAmount />);
+      act(() => editor.onSelection({ value, start, end }));
+      fireEvent.click(view.getByText(key));
+      expect(onChange).not.toHaveBeenCalled();
+      expect(editor.caret).toBe(end);
+      fireEvent.click(view.getByText('8'));
+      expect(onChange).toHaveBeenCalledWith('8');
+    },
+  );
 
   it('collapses a normalized decimal replacement without clearing Max', () => {
     let editor!: ReturnType<typeof useAmountEditor>;
@@ -189,10 +218,10 @@ describe('AmountKeypad amount', () => {
       );
     }
     const view = render(<SendAmount />);
-    act(() => editor.onSelection({ value: '0.5029', start: 0, end: 2 }, true));
+    act(() => editor.onSelection({ value: '0.5029', start: 0, end: 2 }));
     fireEvent.click(view.getByText('.'));
     expect(onChange).not.toHaveBeenCalled();
-    expect(editor.selection).toEqual({ start: 2, end: 2 });
+    expect(editor.caret).toBe(2);
     expect(editor.decimalSelected).toBe(false);
     expect(editor.revision).toBe(1);
     fireEvent.click(view.getByText('8'));
@@ -210,23 +239,22 @@ describe('AmountKeypad amount', () => {
     const tap = (key: string) => fireEvent.click(view.getByText(key));
     act(() => editor.onSelection({ value: '0.5029', start: 4, end: 4 }));
     tap('backspace');
-    expect(editor.selection.start).toBe(3);
+    expect(editor.caret).toBe(3);
     act(() => {
       tap('6');
       tap('7');
     });
-    expect(editor.selection.start).toBe(5);
+    expect(editor.caret).toBe(5);
     act(() => editor.onSelection({ value: '0.56729', start: 1, end: 4 }));
     expect((view.getByText('.') as HTMLButtonElement).disabled).toBe(false);
     tap('.');
-    expect(editor.selection.start).toBe(2);
+    expect(editor.caret).toBe(2);
     expect((view.getByText('.') as HTMLButtonElement).disabled).toBe(true);
     act(() => editor.onSelection({ value: '0.729', start: 1, end: 2 }));
     tap('.');
-    expect(editor.selection.start).toBe(2);
-    expect(editor.selection.end).toBe(2);
+    expect(editor.caret).toBe(2);
     act(() => editor.reset());
-    expect(editor.selection).toEqual({ start: 5, end: 5 });
+    expect(editor.caret).toBe(5);
   });
 
   it('ignores a native selection event for the value preceding a hardware edit', () => {
@@ -245,7 +273,7 @@ describe('AmountKeypad amount', () => {
     render(<Field />);
     act(() => editor.onSelection({ value: '0.5029', start: 4, end: 4 }));
     act(() => edit());
-    expect(editor.selection).toEqual({ start: 5, end: 5 });
+    expect(editor.caret).toBe(5);
   });
 
   it('builds quick keys on what was typed while the parent shows it late', () => {

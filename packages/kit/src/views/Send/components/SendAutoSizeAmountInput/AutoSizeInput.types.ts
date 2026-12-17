@@ -34,7 +34,6 @@ export type IAutoSizeInputProps = {
   fontFamily: string;
   // Shared selection color for web/native text cursor and selection.
   selectionColor: string;
-  bridgeSelectionColor?: string;
   onChangeText: (text: string) => void;
   placeholder?: string;
   editable?: boolean;
