@@ -415,7 +415,6 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
             pageType={pageType}
             iconSize="$5"
             iconColor="$iconStrong"
-            hideKLine
             routeSwapType={routeSwapType}
             onHistoryPress={handleToggleOrdersPanel}
           />
