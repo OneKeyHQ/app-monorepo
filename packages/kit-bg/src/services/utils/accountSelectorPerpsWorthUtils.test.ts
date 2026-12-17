@@ -1,7 +1,10 @@
+import { AccountSelectorPerpsWorth } from './accountSelectorPerpsWorth';
 import {
   buildAccountsPerpsNetWorthUsd,
   isResolvableIndexedAccountId,
 } from './accountSelectorPerpsWorthUtils';
+
+import type { IBackgroundApi } from '../../apis/IBackgroundApi';
 
 const HL_ADDRESS = '0x92bA0000000000000000000000000000C0DE5178';
 const HL_ADDRESS_LOWER = HL_ADDRESS.toLowerCase();
@@ -127,4 +130,55 @@ describe('buildAccountsPerpsNetWorthUsd', () => {
     });
     expect(result).toEqual([undefined]);
   });
+});
+
+it('only adds snapshots from the current valuation schema and matching address to selector rows', async () => {
+  const addresses = [1, 2, 3].map((n) => `0x${n.toString().padStart(40, '0')}`);
+  const snapshot = {
+    address: addresses[0],
+    fetchedAt: Date.now(),
+    isDegraded: false,
+    perpPositions: [],
+    spotBalances: [],
+    netWorthUsd: '100',
+  };
+  const selector = new AccountSelectorPerpsWorth({
+    backgroundApi: {
+      simpleDb: {
+        perp: {
+          getPerpData: async () => ({
+            hyperliquidPortfolioSnapshotByAddress: {
+              [addresses[0]]: snapshot,
+              [addresses[1]]: { ...snapshot, hasOutcomeBalances: true },
+              [addresses[2]]: {
+                ...snapshot,
+                address: addresses[2],
+                hasOutcomeBalances: false,
+                netWorthUsd: '250',
+              },
+            },
+          }),
+          getUserAbstractionMode: async () => undefined,
+        },
+      },
+    } as unknown as IBackgroundApi,
+  });
+  Object.assign(selector, {
+    _getPerpsSelectorGating: async () => ({
+      isPerpsSupported: true,
+      perpsDeriveType: 'default',
+    }),
+  });
+  const result = await selector.buildDeFiOverviewWithPerps({
+    accounts: addresses.map((accountAddress) => ({
+      accountId: accountAddress,
+      accountAddress,
+    })),
+    accountsDeFiOverview: [],
+  });
+  expect(result.map((item) => item?.perpsNetWorthUsd)).toEqual([
+    undefined,
+    undefined,
+    '250',
+  ]);
 });

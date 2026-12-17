@@ -24,6 +24,12 @@ const DeFiProtocolAction = LazyLoadPage(
   () => import('../pages/DeFiProtocolAction'),
 );
 const KytRiskDetail = LazyLoadPage(() => import('../pages/KytRiskDetail'));
+const HistoryFilter = LazyLoadPage(
+  () => import('../../Home/components/HistoryFilter/HistoryFilterPage'),
+);
+const HistoryFilterTokens = LazyLoadPage(
+  () => import('../../Home/components/HistoryFilter/HistoryFilterTokensPage'),
+);
 
 export const ModalAssetDetailsStack: IModalFlowNavigatorConfig<
   EModalAssetDetailRoutes,
@@ -64,5 +70,13 @@ export const ModalAssetDetailsStack: IModalFlowNavigatorConfig<
   {
     name: EModalAssetDetailRoutes.KytRiskDetail,
     component: KytRiskDetail,
+  },
+  {
+    name: EModalAssetDetailRoutes.HistoryFilter,
+    component: HistoryFilter,
+  },
+  {
+    name: EModalAssetDetailRoutes.HistoryFilterTokens,
+    component: HistoryFilterTokens,
   },
 ];

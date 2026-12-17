@@ -613,6 +613,7 @@ export function useTokenListCellsProducer(
             { ...valuation, storeData: identity.storeData },
             deps,
             (fn) => fn(),
+            !push.isDelta,
           );
           projection.lastRoundProvisional = !!valuation.provisional;
           projection.appliedSlotId = push.slotId ?? projection.appliedSlotId;

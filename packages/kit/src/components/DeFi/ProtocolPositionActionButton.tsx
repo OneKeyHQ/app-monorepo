@@ -41,12 +41,12 @@ import {
   showProtocolLendingActionDialog,
 } from './ProtocolLendingActionDialog';
 import { findSupportedBorrowMarket } from './protocolLendingActionUtils';
+import { showProtocolPositionActionDialog } from './ProtocolPositionActionDialog';
 import {
   type IProtocolPositionActionSuccessParams,
   getActionLabel,
-  showProtocolPositionActionDialog,
   useProtocolPositionActionSubmit,
-} from './ProtocolPositionActionDialog';
+} from './ProtocolPositionActionDialogShared';
 
 export type IProtocolPositionProviderDisplayInfo = {
   providerDisplayName?: string;
@@ -70,7 +70,8 @@ type IProtocolPositionActionButtonProps = {
   // per-asset caller renders them once (e.g. on the first asset) and sets this
   // false on the rest to avoid repeating them under every row.
   showResolvedActions?: boolean;
-  visualVariant?: 'solid' | 'info';
+  // 'secondary': the gray pill of the wide DeFi cards.
+  visualVariant?: 'solid' | 'info' | 'secondary';
   // Render the actions as full-width buttons stacked below the position
   // (unified/simple layout) instead of inline chips. Two actions split the row.
   block?: boolean;
@@ -84,6 +85,9 @@ type IProtocolPositionActionButtonProps = {
   // localized label still grows rather than truncating.
   actionMinWidth?: number;
   containerProps?: Omit<ComponentProps<typeof XStack>, 'children'>;
+  // Read after each button's label ("Withdraw WETH"), so a column of identical
+  // buttons stays tellable apart to screen readers.
+  accessibleTargetName?: string;
   actionPresentation?: 'dialog' | 'modal-route';
   onSuccess?: (
     params: IProtocolPositionActionSuccessParams,
@@ -483,14 +487,23 @@ const BLOCK_OUTLINE_BUTTON_PROPS = {
   pressStyle: { bg: '$bgInfo', borderColor: '$borderInfo' },
 } as const;
 
+// The Spot table's Swap pill.
+const SECONDARY_BUTTON_PROPS = {
+  variant: 'secondary',
+  cursor: 'default',
+} as const;
+
 function getActionButtonFrameProps({
   isInfo,
   isBlock,
+  isSecondary,
 }: {
   isInfo: boolean;
   isBlock: boolean;
+  isSecondary: boolean;
 }) {
   if (isBlock) return BLOCK_OUTLINE_BUTTON_PROPS;
+  if (isSecondary) return SECONDARY_BUTTON_PROPS;
   return isInfo ? INFO_OUTLINE_BUTTON_PROPS : SOLID_BUTTON_PROPS;
 }
 
@@ -531,6 +544,7 @@ const ProtocolPositionActionButton = memo(
     preferLendingDialog = false,
     actionMinWidth,
     containerProps,
+    accessibleTargetName,
     actionPresentation = 'dialog',
     onSuccess,
   }: IProtocolPositionActionButtonProps) => {
@@ -928,6 +942,7 @@ const ProtocolPositionActionButton = memo(
     const actionButtonFrameProps = getActionButtonFrameProps({
       isInfo,
       isBlock,
+      isSecondary: visualVariant === 'secondary',
     });
     const buttonSize = isBlock ? 'medium' : 'small';
     // A shared floor width turns ragged content-width chips into an aligned
@@ -953,26 +968,35 @@ const ProtocolPositionActionButton = memo(
         {...containerProps}
       >
         {shouldShowManage
-          ? manageActionTypes.map((manageType) => (
-              <Button
-                key={manageType}
-                testID={`defi-position-action-manage-${manageType}`}
-                size={buttonSize}
-                {...actionButtonFrameProps}
-                {...fixedActionWidthProps}
-                disabled={Boolean(submittingActionKey)}
-                onPress={() => handleManagePress(manageType)}
-              >
-                {renderActionButtonLabel({
-                  isInfo,
-                  isBlock,
-                  label: getManageActionLabel({ type: manageType, intl }),
-                })}
-              </Button>
-            ))
+          ? manageActionTypes.map((manageType) => {
+              const label = getManageActionLabel({ type: manageType, intl });
+              return (
+                <Button
+                  key={manageType}
+                  testID={`defi-position-action-manage-${manageType}`}
+                  size={buttonSize}
+                  {...actionButtonFrameProps}
+                  {...fixedActionWidthProps}
+                  aria-label={
+                    accessibleTargetName
+                      ? `${label} ${accessibleTargetName}`
+                      : undefined
+                  }
+                  disabled={Boolean(submittingActionKey)}
+                  onPress={() => handleManagePress(manageType)}
+                >
+                  {renderActionButtonLabel({ isInfo, isBlock, label })}
+                </Button>
+              );
+            })
           : null}
         {renderedActions.map((action) => {
           const actionKey = getResolvedActionKey(action);
+          const label = getActionLabel({
+            action: action.action,
+            intl,
+            hasRewards: hasRewards && !action.buildAction,
+          });
           return (
             <Button
               key={actionKey}
@@ -980,19 +1004,16 @@ const ProtocolPositionActionButton = memo(
               size={buttonSize}
               {...actionButtonFrameProps}
               {...fixedActionWidthProps}
+              aria-label={
+                accessibleTargetName
+                  ? `${label} ${accessibleTargetName}`
+                  : undefined
+              }
               disabled={Boolean(submittingActionKey)}
               loading={submittingActionKey === actionKey}
               onPress={() => void handleActionPress(action)}
             >
-              {renderActionButtonLabel({
-                isInfo,
-                isBlock,
-                label: getActionLabel({
-                  action: action.action,
-                  intl,
-                  hasRewards: hasRewards && !action.buildAction,
-                }),
-              })}
+              {renderActionButtonLabel({ isInfo, isBlock, label })}
             </Button>
           );
         })}

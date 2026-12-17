@@ -25,7 +25,11 @@ export async function promptKytNotificationPermissionIfNeeded({
   shouldContinue?: () => boolean;
 }): Promise<IDialogInstance | undefined> {
   try {
-    if (await isNotificationFullyEnabled()) {
+    if (
+      await isNotificationFullyEnabled({
+        category: 'accountActivityPushEnabled',
+      })
+    ) {
       return;
     }
   } catch {
@@ -57,6 +61,8 @@ export async function promptKytNotificationPermissionIfNeeded({
       if (shouldContinue()) {
         await enableNotificationsBestEffort({
           navigation,
+          // KYT risk alerts are part of wallet activity.
+          category: 'accountActivityPushEnabled',
           stayOnCurrentPage,
           shouldContinue,
         });

@@ -67,7 +67,7 @@ export type IFormatterOptions = {
   keepLeadingZero?: boolean;
   /** Minimum leading fractional zeros to render as a subscript. @default 5 */
   minLeadingZeros?: number;
-  /** `priceChangeCapped` only: fraction digits below the cap. @default 2 */
+  /** Fraction digits for marketCap and for priceChangeCapped below the cap. @default 2 */
   fractionDigits?: number;
 };
 
@@ -754,7 +754,7 @@ export const formatValue: IFormatNumberFunc = (value, options) => {
 export const formatMarketCap: IFormatNumberFunc = (value, options) => {
   const val = new BigNumber(value);
   const fmtOpts = {
-    digits: 2,
+    digits: options?.fractionDigits ?? 2,
     removeTrailingZeros: true,
     disableThousandSeparator: options?.disableThousandSeparator,
   };
@@ -974,29 +974,37 @@ export const numberFormatAsRaw = (
     : '';
 };
 
-export const numberFormat = memoizee(
-  (value: string, { formatter, formatterOptions }: INumberFormatProps) => {
-    const result = numberFormatAsRaw(value, { formatter, formatterOptions });
-    if (typeof result === 'string') {
-      return result;
-    }
-    return result
-      .map((r) => {
-        if (typeof r === 'string') {
-          return r;
-        }
-        if (r.type === 'sub') {
-          return new Array(r.value - 1).fill(0).join('');
-        }
-        return '';
-      })
-      .join('');
-  },
-  {
-    max: 200,
-    maxAge: 1000 * 60 * 5, // 5 minutes
-  },
-);
+/**
+ * Same output as `numberFormat`, without its cache. For hot callers that keep
+ * their own cache: `numberFormat` compares the options argument by reference,
+ * so a call with a fresh options object always misses and still pays for a
+ * cache entry and its expiry timer.
+ */
+export const numberFormatUncached = (
+  value: string,
+  { formatter, formatterOptions }: INumberFormatProps,
+) => {
+  const result = numberFormatAsRaw(value, { formatter, formatterOptions });
+  if (typeof result === 'string') {
+    return result;
+  }
+  return result
+    .map((r) => {
+      if (typeof r === 'string') {
+        return r;
+      }
+      if (r.type === 'sub') {
+        return new Array(r.value - 1).fill(0).join('');
+      }
+      return '';
+    })
+    .join('');
+};
+
+export const numberFormat = memoizee(numberFormatUncached, {
+  max: 200,
+  maxAge: 1000 * 60 * 5, // 5 minutes
+});
 
 export const numberFormatAsRenderText = (
   value: string,

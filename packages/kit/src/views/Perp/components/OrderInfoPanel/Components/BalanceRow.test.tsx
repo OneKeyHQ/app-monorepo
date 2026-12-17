@@ -50,7 +50,7 @@ jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
 jest.mock('@onekeyhq/kit/src/components/ListItem', () => ({
-  ListItem: () => null,
+  ListItem: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
 }));
 jest.mock('@onekeyhq/kit/src/components/Token', () => ({ Token: () => null }));
 jest.mock('@onekeyhq/kit/src/utils/explorerUtils', () => ({
@@ -60,26 +60,27 @@ jest.mock('../../../hooks/useShowPositionShare', () => ({
   useShowPositionShare: () => ({ showPositionShare: jest.fn() }),
 }));
 
-describe('desktop holding balance cells', () => {
+const spotItem: IBalanceDisplayItem = {
+  coin: 'MAX',
+  rawCoin: 'MAX',
+  type: 'spot',
+  total: '40',
+  available: '40',
+  usdcValue: '0.00',
+  usdcValueNum: 0,
+  hasPriceSource: false,
+  needsSuffix: false,
+};
+
+describe('holding balance cells', () => {
   it.each([
     ['1.123456789012345678', '0.0000000123456789'],
     ['1234567890123.123456789', '9876543210.987654321'],
     ['0', '4580253.4166670004'],
   ])('preserves exact total %s and available %s', (total, available) => {
-    const item: IBalanceDisplayItem = {
-      coin: 'MAX',
-      rawCoin: 'MAX',
-      type: 'spot',
-      total,
-      available,
-      usdcValue: '0',
-      usdcValueNum: 0,
-      hasPriceSource: false,
-      needsSuffix: false,
-    };
     const { getAllByTestId } = render(
       <BalanceRow
-        item={item}
+        item={{ ...spotItem, total, available }}
         index={0}
         columnConfigs={[
           { key: 'total', title: 'Total', width: 100 },
@@ -98,4 +99,30 @@ describe('desktop holding balance cells', () => {
       expect(text?.getAttribute('data-max-width')).toBe('100%');
     });
   });
+
+  it.each([false, true])(
+    'updates the displayed value as quotes arrive (mobile=%s)',
+    (isMobile) => {
+      const row = (item: IBalanceDisplayItem) => (
+        <BalanceRow
+          item={item}
+          isMobile={isMobile}
+          index={0}
+          columnConfigs={[{ key: 'usdcValue', title: 'Value', width: 100 }]}
+        />
+      );
+      const { getByText, queryByText, rerender } = render(row(spotItem));
+      expect(queryByText('$0.00')).toBeNull();
+
+      const priced = { ...spotItem, hasPriceSource: true };
+      rerender(row(priced));
+      const valueCell = getByText('$0.00');
+
+      rerender(row({ ...priced, usdcValue: '1000.00', usdcValueNum: 1000 }));
+      expect(valueCell.textContent).toBe('$1,000.00');
+
+      rerender(row(spotItem));
+      expect(valueCell.textContent).toBe('--');
+    },
+  );
 });

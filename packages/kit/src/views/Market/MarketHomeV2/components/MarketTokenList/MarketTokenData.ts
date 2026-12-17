@@ -4,6 +4,7 @@ export interface IMarketToken {
   name: string;
   symbol: string;
   address: string;
+  quoteAddress?: string;
   decimals?: number;
   price: number;
   change24h: number;

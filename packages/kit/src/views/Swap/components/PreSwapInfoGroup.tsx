@@ -5,9 +5,9 @@ import { isNil } from 'lodash';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   Icon,
   Image,
+  Notice,
   NumberSizeableText,
   Popover,
   Select,
@@ -17,17 +17,19 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
+import { getSwapDisplayAmount } from '@onekeyhq/kit/src/views/Swap/utils/swapAmountUtils';
 import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { isXmrSwapNetwork } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import {
   ESwapNetworkFeeLevel,
   type ISwapPreSwapData,
 } from '@onekeyhq/shared/types/swap/types';
 
 import { useSwapStepNetFeeLevelAtom } from '../../../states/jotai/contexts/swap';
-import { isSwapGasSponsored } from '../utils/swapGasUtils';
+import { isSwapGasAccountSponsored } from '../utils/swapGasUtils';
 import {
   NATIVE_BTC_MIN_SLIPPAGE_PERCENTAGE,
   shouldShowNativeBtcLowSlippageWarning,
@@ -79,6 +81,8 @@ const PreSwapInfoGroup = ({
   const intl = useIntl();
   const [settings] = useSettingsPersistAtom();
   const [swapStepNetFeeLevel] = useSwapStepNetFeeLevelAtom();
+  const isXmrSource = isXmrSwapNetwork(preSwapData.fromToken?.networkId);
+  const xmrFee = preSwapData.swapBuildResultData?.xmrPrepared?.fee;
 
   const networkFeeLevelArray = useMemo(() => {
     const feeArray = [
@@ -222,24 +226,27 @@ const PreSwapInfoGroup = ({
   const isGasSponsored = useMemo(
     () =>
       !!preSwapData.netWorkFee?.gasInfos?.some(({ gasInfo }) =>
-        isSwapGasSponsored(gasInfo),
+        isSwapGasAccountSponsored(gasInfo),
       ),
     [preSwapData.netWorkFee?.gasInfos],
   );
 
-  // External-wallet accounts pay the fee estimated by the connected wallet
-  // itself, so sponsorship never applies; the estimate source strips the
-  // sponsor state for them and keeps only this raw eligibility flag, which
-  // surfaces as the "zero fee with OneKey wallet" promo hint (OK-61254).
-  const showExternalSponsorPromo = useMemo(
-    () =>
-      !!preSwapData.netWorkFee?.gasInfos?.some(
-        ({ gasInfo }) => gasInfo.externalSponsorPromoEligible,
-      ),
-    [preSwapData.netWorkFee?.gasInfos],
-  );
-
-  const networkFeeSelect = useMemo(() => {
+  const networkFeeValue = useMemo(() => {
+    if (isXmrSource) {
+      if (
+        preSwapData.stepBeforeActionsLoading ||
+        preSwapData.swapBuildLoading
+      ) {
+        return <Skeleton width="$10" height="$4" />;
+      }
+      return (
+        <SizableText testID="swap-review-xmr-network-fee" size="$bodyMd">
+          {xmrFee
+            ? `${xmrFee.totalNative} ${xmrFee.feeInfo.common.feeSymbol}`
+            : '--'}
+        </SizableText>
+      );
+    }
     // OneKey sponsors the network fee: the estimated amount and the fee-level
     // selector are meaningless to the user, so show only the sponsored badge.
     if (isGasSponsored) {
@@ -281,23 +288,12 @@ const PreSwapInfoGroup = ({
         )}
       </XStack>
     );
-    if (showExternalSponsorPromo) {
-      return (
-        <YStack alignItems="flex-end" gap="$0.5">
-          {feeLevelSelect}
-          <SizableText size="$bodySm" color="$textInteractive">
-            {intl.formatMessage({
-              id: ETranslations.wallet_zero_network_fee_with_onekey_wallet__desc,
-            })}
-          </SizableText>
-        </YStack>
-      );
-    }
     return feeLevelSelect;
   }, [
     intl,
+    isXmrSource,
+    xmrFee,
     isGasSponsored,
-    showExternalSponsorPromo,
     activeNetworkFeeSelectValue,
     networkFeeLevelArray,
     networkFeeLevelLabel,
@@ -306,6 +302,7 @@ const PreSwapInfoGroup = ({
     settings.currencyInfo.symbol,
     preSwapData.estimateNetworkFeeLoading,
     preSwapData.stepBeforeActionsLoading,
+    preSwapData.swapBuildLoading,
   ]);
 
   const slippageValue = useMemo(() => {
@@ -434,13 +431,9 @@ const PreSwapInfoGroup = ({
         />
       ) : null}
       {shouldShowLowSlippageWarning ? (
-        <Alert
+        <Notice
           testID="swap-native-btc-low-slippage-alert"
           type="warning"
-          icon="InfoCircleOutline"
-          px="$3"
-          py="$2.5"
-          borderRadius="$3"
           title={intl.formatMessage({
             id: ETranslations.btc_trade_btc_slow_to_confirm,
           })}
@@ -448,7 +441,6 @@ const PreSwapInfoGroup = ({
             primary: intl.formatMessage({
               id: ETranslations.btc_trade_set_to_1_percent,
             }),
-            primaryVariant: 'secondary',
             primaryTestID: 'swap-native-btc-set-min-slippage-btn',
             isPrimaryDisabled: nativeBtcMinSlippageSaving,
             isPrimaryLoading: nativeBtcMinSlippageSaving,
@@ -473,18 +465,21 @@ const PreSwapInfoGroup = ({
                 tokenSymbol: preSwapData?.toToken?.symbol ?? '-',
               }}
             >
-              {preSwapData?.minToAmount}
+              {getSwapDisplayAmount(
+                preSwapData.minToAmount,
+                preSwapData.toToken?.balanceMultiplier,
+              ) ?? '--'}
             </NumberSizeableText>
           }
         />
       ) : null}
 
-      {preSwapData.supportNetworkFeeLevel ? (
+      {isXmrSource || preSwapData.supportNetworkFeeLevel ? (
         <PreSwapInfoItem
           title={intl.formatMessage({
             id: ETranslations.provider_network_fee,
           })}
-          value={networkFeeSelect}
+          value={networkFeeValue}
           popoverContent={intl.formatMessage({
             id: ETranslations.swap_review_network_cost_popover_content,
           })}

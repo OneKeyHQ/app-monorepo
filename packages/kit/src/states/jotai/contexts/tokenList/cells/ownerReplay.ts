@@ -134,6 +134,7 @@ export function replayOwnerFrames({
       { ...valuation, storeData },
       deps,
       (fn) => fn(),
+      !frames.valuation?.isDelta,
     );
     projection.appliedSlotId =
       frames.valuation?.slotId ?? projection.appliedSlotId;

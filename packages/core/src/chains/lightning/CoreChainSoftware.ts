@@ -2,6 +2,7 @@
 import bitcoinMessage from 'bitcoinjs-message';
 import stringify from 'fast-json-stable-stringify';
 
+import { getPbkdf2KdfParamsForNonDbTx } from '@onekeyhq/shared/src/appCrypto/modules/pbkdf2';
 import {
   IMPL_BTC,
   IMPL_LIGHTNING_TESTNET,
@@ -275,6 +276,7 @@ export default class CoreChainSoftware extends CoreChainApiBase {
     const mnemonic = await mnemonicFromEntropy(
       checkIsDefined(credentials.hd),
       password,
+      getPbkdf2KdfParamsForNonDbTx(),
     );
     const root = getBitcoinBip32().fromSeed(mnemonicToSeedSync(mnemonic));
 

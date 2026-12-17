@@ -317,12 +317,15 @@ export async function fetchMarketKLineData({
   timeFrom,
   timeTo,
   autoHandleError,
+  autoToast,
   kLineDataFallback,
   onPointType,
   primaryKLineDataUnavailable,
   onFallbackKLineData,
   onPrimaryKLineDataUnavailable,
-}: IFetchMarketKLineDataParams): Promise<IMarketTokenKLineResponse | null> {
+}: IFetchMarketKLineDataParams & {
+  autoToast?: boolean;
+}): Promise<IMarketTokenKLineResponse | null> {
   if (primaryKLineDataUnavailable) {
     return finalizeKLineResponse(
       await fetchKLineDataFallback({
@@ -347,6 +350,7 @@ export async function fetchMarketKLineData({
         timeFrom,
         timeTo,
         autoHandleError,
+        autoToast,
       }),
     );
 

@@ -174,6 +174,11 @@ describe('Privacy device verification on request', () => {
     expect(withHardwareProcessing).toHaveBeenCalledTimes(1);
     expect(localWalletDoDeviceWork).toHaveBeenCalledWith({ deviceParams });
     expect(promptPasswordVerifyByAccount).not.toHaveBeenCalled();
+    expect(emit).toHaveBeenCalledWith(
+      EAppEventBusNames.LocalWalletBalanceLanded,
+      params,
+    );
+    expect(emit).toHaveBeenCalledTimes(3);
   });
 
   it('does nothing without a device for the wallet', async () => {

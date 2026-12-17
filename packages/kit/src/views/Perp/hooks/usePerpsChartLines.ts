@@ -2,8 +2,14 @@ import { useMemo } from 'react';
 
 import { useIntl } from 'react-intl';
 
+import { useMedia } from '@onekeyhq/components';
 import type { ITVLine } from '@onekeyhq/kit/src/components/TradingView/TradingViewPerpsV2/types';
 import { buildAllLinesForSymbol } from '@onekeyhq/kit/src/components/TradingView/TradingViewPerpsV2/utils/lineBuilder';
+import {
+  filterPerpsChartLines,
+  getPerpsChartLineVisibility,
+  hasPerpsChartLiquidationLineSwitch,
+} from '@onekeyhq/kit/src/utils/perpsChartTradeSettings';
 import {
   usePerpsCustomSettingsAtom,
   useSpotActiveOpenOrdersAtom,
@@ -38,7 +44,12 @@ export function usePerpsChartLines({
   const [
     { openOrders: spotOpenOrders, accountAddress: spotOrdersAccountAddress },
   ] = useSpotActiveOpenOrdersAtom();
-  const [{ showChartLines }] = usePerpsCustomSettingsAtom();
+  const { gtMd } = useMedia();
+  const [customSettings] = usePerpsCustomSettingsAtom();
+  const { showChartLines, showLiquidationLine } = getPerpsChartLineVisibility(
+    customSettings,
+    { hasLiquidationLineSwitch: hasPerpsChartLiquidationLineSwitch({ gtMd }) },
+  );
   const normalizedUserAddress = normalizePerpsAccountAddress(userAddress);
 
   const currentOrders = useMemo(() => {
@@ -83,15 +94,18 @@ export function usePerpsChartLines({
   ]);
 
   return useMemo(() => {
-    if (!normalizedUserAddress || showChartLines === false) {
+    if (!normalizedUserAddress || (!showChartLines && !showLiquidationLine)) {
       return [];
     }
-    return buildAllLinesForSymbol(
-      perpsPositions,
-      currentOrders,
-      symbol,
-      szDecimals,
-      intl,
+    return filterPerpsChartLines(
+      buildAllLinesForSymbol(
+        perpsPositions,
+        currentOrders,
+        symbol,
+        szDecimals,
+        intl,
+      ),
+      { showChartLines, showLiquidationLine },
     );
   }, [
     perpsPositions,
@@ -100,6 +114,7 @@ export function usePerpsChartLines({
     symbol,
     szDecimals,
     showChartLines,
+    showLiquidationLine,
     intl,
   ]);
 }

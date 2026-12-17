@@ -42,7 +42,7 @@ export function PerpsBalancePill({ userAddress }: { userAddress?: string }) {
   }
 
   const isEmptyAccount =
-    !computedValue?.isAccountValuePartial && new BigNumber(accountValue).lte(0);
+    !computedValue?.hasOutcomeBalances && new BigNumber(accountValue).lte(0);
 
   const handlePress = (e: GestureResponderEvent) => {
     e.stopPropagation();
@@ -79,7 +79,6 @@ export function PerpsBalancePill({ userAddress }: { userAddress?: string }) {
       ) : (
         <PerpsAccountNumberValue
           value={accountValue}
-          isPartial={computedValue?.isAccountValuePartial}
           textSize="$bodyLgMedium"
         />
       )}

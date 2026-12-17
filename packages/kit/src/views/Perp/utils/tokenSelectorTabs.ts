@@ -1,5 +1,6 @@
 import type { IPerpDynamicTab } from '@onekeyhq/kit-bg/src/services/ServiceWebviewPerp/ServiceWebviewPerp';
 import {
+  SPOT_SELECTOR_MIN_VOLUME,
   findTokensByAlias,
   formatSpotPairDisplayName,
   getSpotTokenDisplayName,
@@ -58,12 +59,17 @@ function getCanonicalTabId(tabId: string) {
   return tabId.trim();
 }
 
-function buildPrimaryTabs(fixedTabNames: IFixedTabNames): IPerpDynamicTab[] {
-  return PRIMARY_TAB_IDS.map((tabId) => ({
-    tabId,
-    name: fixedTabNames[tabId],
-    tokens: [],
-  }));
+function buildPrimaryTabs(
+  fixedTabNames: IFixedTabNames,
+  { includeSpot = true }: { includeSpot?: boolean } = {},
+): IPerpDynamicTab[] {
+  return PRIMARY_TAB_IDS.filter((tabId) => includeSpot || tabId !== 'spot').map(
+    (tabId) => ({
+      tabId,
+      name: fixedTabNames[tabId],
+      tokens: [],
+    }),
+  );
 }
 
 function normalizeServerTabs(serverTabs: IPerpDynamicTab[] | null | undefined) {
@@ -95,11 +101,13 @@ function normalizeServerTabs(serverTabs: IPerpDynamicTab[] | null | undefined) {
 function buildPerpTokenSelectorTabs({
   serverTabs,
   fixedTabNames,
+  includeSpot = true,
 }: {
   serverTabs: IPerpDynamicTab[] | null | undefined;
   fixedTabNames: IFixedTabNames;
+  includeSpot?: boolean;
 }) {
-  const primaryTabs = buildPrimaryTabs(fixedTabNames);
+  const primaryTabs = buildPrimaryTabs(fixedTabNames, { includeSpot });
   const categoryTabs = buildPerpTokenSelectorCategoryTabs({
     serverTabs,
     fixedTabNames,
@@ -158,6 +166,46 @@ function getPerpTokenSelectorHotTab(
   return normalizeServerTabs(serverTabs).find((tab) =>
     isPerpTokenSelectorHotTab(tab),
   );
+}
+
+function buildSimplePerpMarketTabs({
+  serverTabs,
+  fixedTabNames,
+  availableTokenNames,
+}: {
+  serverTabs: IPerpDynamicTab[] | null | undefined;
+  fixedTabNames: IFixedTabNames;
+  availableTokenNames?: readonly string[];
+}) {
+  const availableTokens = availableTokenNames
+    ? new Set(availableTokenNames.map((name) => name.trim()))
+    : undefined;
+  const tabs = buildPerpTokenSelectorCategoryTabs({
+    serverTabs,
+    fixedTabNames,
+  }).filter(
+    (tab) =>
+      tab.tabId === 'perps' ||
+      tab.tokens.some((token) => {
+        const name = token.trim();
+        return (
+          name && (availableTokens === undefined || availableTokens.has(name))
+        );
+      }),
+  );
+  const hot = tabs.find(isPerpTokenSelectorHotTab);
+  const newList = tabs.find((tab) => normalizeTabId(tab.tabId) === 'newlist');
+  return [
+    { tabId: 'favorites', name: fixedTabNames.favorites, tokens: [] },
+    ...[hot, newList].filter(
+      (tab): tab is IPerpDynamicTab => tab !== undefined,
+    ),
+    ...tabs.filter(
+      (tab) =>
+        !isPerpTokenSelectorHotTab(tab) &&
+        normalizeTabId(tab.tabId) !== 'newlist',
+    ),
+  ];
 }
 
 function getPerpTokenSelectorFallbackTabId(tabs: IPerpDynamicTab[]) {
@@ -405,6 +453,31 @@ function filterPerpTokenSelectorSpotItemsBySearch<
   });
 }
 
+/** A spot pair's 24h volume in USDC; 0 while its context carries none. */
+function getSpotTokenSelectorVolume24h(
+  ctx: { dayNtlVlm?: string | number } | undefined,
+): number {
+  return Number(ctx?.dayNtlVlm || 0);
+}
+
+/**
+ * The spot pairs a token list offers: those trading at least the minimum a
+ * day. Every pair while no volume has arrived, so a list never empties for
+ * lack of data.
+ */
+function filterPerpTokenSelectorSpotItemsByVolume<T>({
+  items,
+  getVolume24h,
+}: {
+  items: T[];
+  getVolume24h: (item: T) => number;
+}): T[] {
+  if (!items.some((item) => getVolume24h(item) > 0)) {
+    return items;
+  }
+  return items.filter((item) => getVolume24h(item) >= SPOT_SELECTOR_MIN_VOLUME);
+}
+
 function isPerpTokenSelectorSortFieldActive({
   activeTab,
   field,
@@ -529,8 +602,10 @@ export {
   buildPrimaryTabs,
   buildPerpTokenSelectorCategoryTabs,
   buildPerpTokenSelectorTabs,
+  buildSimplePerpMarketTabs,
   comparePerpTokenSelectorSortValues,
   filterPerpTokenSelectorSpotItemsBySearch,
+  filterPerpTokenSelectorSpotItemsByVolume,
   getPerpTokenSelectorDynamicTabItems,
   getPerpTokenSelectorFallbackTabId,
   getPerpTokenSelectorHotTab,
@@ -538,6 +613,7 @@ export {
   getNextPerpTokenSelectorSortConfig,
   getPerpTokenSelectorPrimaryTabId,
   getPerpTokenSelectorSortAssetCtxsByDex,
+  getSpotTokenSelectorVolume24h,
   isPerpTokenSelectorDynamicTabUserSort,
   isPerpTokenSelectorAllTab,
   isPerpTokenSelectorFavoritesTab,

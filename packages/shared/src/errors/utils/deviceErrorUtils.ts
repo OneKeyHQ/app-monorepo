@@ -3,6 +3,7 @@ import { HardwareErrorCode as HwkHardwareErrorCode } from '@onekeyfe/hwk-adapter
 import { isArray, isNil } from 'lodash';
 
 import { ETranslations } from '../../locale';
+import { appLocale } from '../../locale/appLocale';
 import platformEnv from '../../platformEnv';
 import * as HardwareErrors from '../errors/hardwareErrors';
 import {
@@ -56,6 +57,30 @@ const HWK_ERROR_CODES: ReadonlySet<number> = new Set<number>([
 
 const REMOTE_CONFIG_REFRESH_ERROR_MESSAGE =
   'Unable to refresh the latest remote config';
+
+function createLocalizedHardwareError({
+  payload,
+  code,
+  key,
+}: {
+  payload: IOneKeyHardwareErrorPayload;
+  code: number;
+  key: ETranslations;
+}) {
+  let message: string | undefined;
+  if (appLocale.intl.formatMessage && !platformEnv.isJest) {
+    const localized = appLocale.intl.formatMessage({ id: key });
+    if (localized && localized !== key) {
+      message = localized;
+    }
+  }
+  return new HardwareErrors.OneKeyHardwareError({
+    payload,
+    code,
+    key,
+    message,
+  });
+}
 
 function isHwkErrorCode(code: unknown): code is number {
   const n = typeof code === 'string' ? Number(code) : code;
@@ -150,7 +175,7 @@ export function convertDeviceError(
       return new HardwareErrors.DeviceInitializeFailed({ payload });
     case HardwareErrorCode.TransportProtocolProbeFailed:
     case HardwareErrorCode.TransportProtocolMismatch:
-      return new HardwareErrors.OneKeyHardwareError({
+      return createLocalizedHardwareError({
         payload,
         code,
         key: ETranslations.hardware_communication_error,
@@ -198,13 +223,13 @@ export function convertDeviceError(
     case HardwareErrorCode.BlePermissionError:
       return new HardwareErrors.NeedBluetoothTurnedOn({ payload });
     case HardwareErrorCode.BlePoweredOff:
-      return new HardwareErrors.OneKeyHardwareError({
+      return createLocalizedHardwareError({
         payload,
         code,
         key: ETranslations.hardware_bluetooth_need_turned_on_error,
       });
     case HardwareErrorCode.BleUnsupported:
-      return new HardwareErrors.OneKeyHardwareError({
+      return createLocalizedHardwareError({
         payload,
         code,
         key: ETranslations.hardware_third_party_transport_not_available,
@@ -307,13 +332,13 @@ export function convertDeviceError(
     case HardwareErrorCode.BridgeDeviceDisconnected:
       return new HardwareErrors.DeviceDisconnectedError({ payload });
     case ONEKEY_WEBUSB_DEVICE_ACCESS_ERROR_CODE:
-      return new HardwareErrors.OneKeyHardwareError({
+      return createLocalizedHardwareError({
         payload,
         code,
         key: ETranslations.global_connection_failed_usb_help_text,
       });
     case HardwareErrorCode.BridgeNeedsPermission:
-      return new HardwareErrors.OneKeyHardwareError({
+      return createLocalizedHardwareError({
         payload,
         code,
         key: ETranslations.device_grant_usb_access,

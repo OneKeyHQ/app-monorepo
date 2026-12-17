@@ -6,6 +6,7 @@ import {
 import { createMemoryStorage } from '@onekeyhq/shared/src/test-utils/mocks/memoryStorage';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import type { IRuntimeEnvironment } from '@onekeyhq/shared/src/travelMode/runtimeEnvironment';
+import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
 
 import { SimpleDbEntityPrivacyChainCache } from '../dbs/simple/entity/SimpleDbEntityPrivacyChainCache';
 import { SimpleDbEntityPrivacyChainState } from '../dbs/simple/entity/SimpleDbEntityPrivacyChainState';
@@ -504,6 +505,29 @@ describe('privacy chain lifecycle executor: failures, timers and Travel Mode', (
     ).toHaveBeenCalledWith({ networkId });
   });
 
+  it('drops the scan database while deferring host writes to full App Reset', async () => {
+    const { service, capability, backgroundApi, calls } = createHarness();
+    jest.spyOn(resetUtils, 'getIsResetting').mockReturnValue(true);
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { privacyChainState, privacyChainKeys } = backgroundApi.simpleDb;
+    jest
+      .mocked(privacyChainState.clearRuntimeOrphans)
+      .mockRejectedValue(
+        new OneKeyLocalError('Cannot perform operation while resetting'),
+      );
+
+    await expect(
+      service.runLocalWalletLifecycle({
+        event: 'appReset',
+        targets: [targetFor('appReset', capability)],
+      }),
+    ).resolves.toEqual({ failedNetworkIds: [] });
+    expect(capability.dropLocalData).toHaveBeenCalledTimes(1);
+    expect(privacyChainState.clearRuntimeOrphans).not.toHaveBeenCalled();
+    expect(privacyChainKeys.removeNetworkKeys).not.toHaveBeenCalled();
+    expect(calls).toContain('memoryCaches');
+  });
+
   it('once runtime data is gone, a later failure still lets cleanup, memory and notify run', async () => {
     const { service, capability, backgroundApi, calls } = createHarness();
     jest.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -760,6 +784,53 @@ describe('privacy chain cache write-back racing a delete', () => {
     await expect(
       backgroundApi.simpleDb.privacyChainCache.getLastBalance({ accountId }),
     ).resolves.toBeUndefined();
+  });
+
+  it('starts fresh balance reads for rescanned aliases and preserves unrelated coalescing', async () => {
+    const { service, capability, privacyChainState } = createRealHarness();
+    await seedRecord(privacyChainState);
+    const alias = 'hd-2--0';
+    const unrelated = 'hd-3--0';
+    const pending: (() => void)[] = [];
+    const getAccountBalance = jest.fn(
+      () =>
+        new Promise<null>((resolve) => {
+          pending.push(() => resolve(null));
+        }),
+    );
+    Object.assign(service, {
+      requireAccountCapability: async () => ({ getAccountBalance }),
+    });
+    const read = (id: string) =>
+      service.getLocalWalletAccountBalance({ networkId, accountId: id });
+    const old = [read(accountId), read(alias), read(unrelated)];
+    await Promise.resolve();
+    expect(getAccountBalance).toHaveBeenCalledTimes(3);
+
+    await service.runLocalWalletLifecycle({
+      event: 'rescan',
+      targets: [
+        {
+          scope: 'accounts',
+          networkId,
+          capability,
+          accountIds: [accountId, alias],
+          runtimeAccountIds: [accountId],
+        },
+      ],
+    });
+    const fresh = [read(accountId), read(alias), read(unrelated)];
+    await Promise.resolve();
+    expect(getAccountBalance).toHaveBeenCalledTimes(5);
+
+    pending[0]();
+    pending[1]();
+    await Promise.all(old.slice(0, 2));
+    const coalesced = [read(accountId), read(alias)];
+    await Promise.resolve();
+    expect(getAccountBalance).toHaveBeenCalledTimes(5);
+    pending.slice(2).forEach((resolve) => resolve());
+    await Promise.all([...old, ...fresh, ...coalesced]);
   });
 
   it('a write-back racing a rescan of an alias is refused too', async () => {

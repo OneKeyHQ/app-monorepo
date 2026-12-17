@@ -20,6 +20,7 @@ import type {
   IOneKeyErrorI18nInfo,
   IOneKeyHardwareErrorPayload,
 } from '@onekeyhq/shared/src/errors/types/errorTypes';
+import type { ILocalSecretEnvelopeCredentialIssue } from '@onekeyhq/shared/src/errors/utils/localSecretEnvelopeErrorData';
 import type { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { EEnterWay } from '@onekeyhq/shared/src/logger/scopes/dex';
 import type { ELogUploadStage } from '@onekeyhq/shared/src/logger/types';
@@ -45,7 +46,12 @@ import type {
 import type { EHardwareVendor } from '../../types/device';
 import type { IDeviceStageWalletTypeValue } from '../../types/deviceStage';
 import type { IFeeSelectorItem } from '../../types/fee';
-import type { ESubscriptionType } from '../../types/hyperliquid/types';
+import type { IBook } from '../../types/hyperliquid/sdk';
+import type {
+  ESubscriptionType,
+  IL2BookOptions,
+  IPerpsPositionSession,
+} from '../../types/hyperliquid/types';
 import type { IMarketWsDataUpdatePayload } from '../../types/marketV2';
 import type {
   INotificationPushMessageInfo,
@@ -135,10 +141,6 @@ export type ILinuxUdevGuideReason =
 
 export type IEventBusPayloadShowLinuxUdevGuide = {
   reason?: ILinuxUdevGuideReason;
-};
-
-export type IEventBusPayloadShowLocalSecretEnvelopeErrorDialog = {
-  technicalMessage: string;
 };
 
 export type IEventBusPayloadAccountDataUpdate =
@@ -290,7 +292,11 @@ export interface IAppEventBusPayload {
   };
   [EAppEventBusNames.ShowToast]: IEventBusPayloadShowToast;
   [EAppEventBusNames.NativeStorageContractViolation]: INativeStorageContractViolation;
-  [EAppEventBusNames.ShowLocalSecretEnvelopeErrorDialog]: IEventBusPayloadShowLocalSecretEnvelopeErrorDialog;
+  [EAppEventBusNames.ShowLocalSecretEnvelopeErrorDialog]: ILocalSecretEnvelopeCredentialIssue;
+  [EAppEventBusNames.ShowLocalSecretEnvelopeRecoveryToast]: ILocalSecretEnvelopeCredentialIssue & {
+    walletName?: string;
+  };
+  [EAppEventBusNames.WalletLocalSecretEnvelopeKeysChanged]: undefined;
   [EAppEventBusNames.ShowAirGapQrcode]: {
     title?: string;
     promiseId?: number;
@@ -488,6 +494,7 @@ export interface IAppEventBusPayload {
     walletId?: string;
     walletType?: string;
   };
+  [EAppEventBusNames.HomeDefaultTokensUpdated]: undefined;
   [EAppEventBusNames.RefreshTokenList]:
     | undefined
     | {
@@ -508,6 +515,11 @@ export interface IAppEventBusPayload {
     accountId: string;
   };
   [EAppEventBusNames.RefreshHistoryList]: undefined;
+  [EAppEventBusNames.RiskApprovalsReviewed]: {
+    accountId: string;
+    networkId: string;
+    indexedAccountId?: string;
+  };
   [EAppEventBusNames.RefreshApprovalList]: undefined;
   [EAppEventBusNames.RefreshBookmarkList]: undefined;
   [EAppEventBusNames.InvalidateDiscoveryHomeBookmarksPrefetch]: undefined;
@@ -682,6 +694,7 @@ export interface IAppEventBusPayload {
     showWatchlistOnly: boolean;
   };
   [EAppEventBusNames.ClearStorageOnExtension]: undefined;
+  [EAppEventBusNames.AppResetIsolating]: undefined;
   [EAppEventBusNames.SupabaseStorageCacheCleared]: {
     sourceId: string;
   };
@@ -698,12 +711,28 @@ export interface IAppEventBusPayload {
   };
   [EAppEventBusNames.ShowHardwareErrorDialog]: IHardwareErrorDialogPayload;
   [EAppEventBusNames.SwapPanelDismissKeyboard]: undefined;
+  [EAppEventBusNames.SwapNetworksCatalogUpdated]: undefined;
   [EAppEventBusNames.HyperliquidDataUpdate]: {
+    receivedAt?: number;
+    positionSession?: IPerpsPositionSession;
+    positionConfirmation?: string;
     type: string;
     subType: ESubscriptionType;
     data: unknown;
+    displayOnly?: boolean;
   };
   [EAppEventBusNames.PerpsReferralBound]: { userAddress: string };
+  [EAppEventBusNames.HyperliquidPublicTradesStatus]: {
+    status: 'connected' | 'disconnected' | 'failed';
+    coin: string;
+  };
+  [EAppEventBusNames.HyperliquidPublicDepthBook]: {
+    coin: string;
+    options: IL2BookOptions;
+  } & (
+    | { status: 'ready'; book: IBook; receivedAt: number }
+    | { status: 'disconnected' | 'error' }
+  );
   [EAppEventBusNames.PerpsWebSocketRecovered]: undefined;
   [EAppEventBusNames.PerpsTvPriceScaleRefreshed]: {
     symbol: string;
@@ -747,10 +776,12 @@ export interface IAppEventBusPayload {
   [EAppEventBusNames.AppUpdateCompleted]: { version: string };
   [EAppEventBusNames.ShowAppUpdateIncompleteDialog]: undefined;
   [EAppEventBusNames.BundleUpdateRestartFailed]: undefined;
+  [EAppEventBusNames.BundleUpdateInstallLockReset]: undefined;
   [EAppEventBusNames.PendingInstallTaskProcessFinished]: undefined;
   [EAppEventBusNames.ShowNotificationViewDialog]: {
     payload: INotificationViewDialogPayload;
   };
+  [EAppEventBusNames.PendingNotificationClick]: undefined;
   [EAppEventBusNames.ShowNotificationPageNavigation]: {
     payload: {
       screen: string;
@@ -785,6 +816,9 @@ export interface IAppEventBusPayload {
   };
   [EAppEventBusNames.ClientLogUploadProgress]: {
     stage: ELogUploadStage;
+    requestId?: string;
+    bytesSent?: number;
+    totalBytes?: number;
     progressPercent?: number;
     retry?: number;
     message?: string;
@@ -808,6 +842,7 @@ export interface IAppEventBusPayload {
     orderId: string;
     status: 'success' | 'failed';
   };
+  [EAppEventBusNames.EarnFundingChanged]: { scope: string };
   [EAppEventBusNames.SwitchEarnMode]: {
     mode: 'earn' | 'borrow';
     switchType?: 'default' | 'tap';
@@ -828,6 +863,7 @@ export interface IAppEventBusPayload {
     from: EEnterWay;
   };
   [EAppEventBusNames.MarketWatchListV2Changed]: undefined;
+  [EAppEventBusNames.MarketWidgetConfigurationSynced]: undefined;
   [EAppEventBusNames.SwapLimitOrderBuildSuccess]: undefined;
   [EAppEventBusNames.RefreshNativeTokenInfo]: undefined;
   [EAppEventBusNames.ShowInAppPushNotification]: {

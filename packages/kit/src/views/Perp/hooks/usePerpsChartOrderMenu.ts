@@ -12,9 +12,11 @@ import type { IDialogInstance } from '@onekeyhq/components';
 import type { ITradingViewNativePriceSelection } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/types';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { useActiveTradeInstrumentAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
+import { getPerpsChartTradeSettings } from '@onekeyhq/kit/src/utils/perpsChartTradeSettings';
 import {
   usePerpsAccountLoadingInfoAtom,
   usePerpsActiveAccountAtom,
+  usePerpsCustomSettingsAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { formatHlPrice } from '@onekeyhq/shared/src/utils/perpsUtils';
@@ -27,18 +29,25 @@ import {
 } from '../utils/accountScopedData';
 
 import { useActiveTradeDisplay } from './useActiveTradeDisplay';
-import { usePerpsAccountScopedActivePositions } from './usePerpsAccountScopedActivePositions';
+import { usePerpsAccountScopedPositionsState } from './usePerpsAccountScopedActivePositions';
 import { usePerpsMidPrice } from './usePerpsMidPrice';
 
-export function usePerpsChartOrderMenu(enabled: boolean) {
+// `canTrade` is whether this chart may place orders at all; the quick order
+// setting then decides whether its price menu is offered.
+export function usePerpsChartOrderMenu(canTrade: boolean) {
   const intl = useIntl();
+  const [customSettings] = usePerpsCustomSettingsAtom();
+  const enabled =
+    canTrade &&
+    getPerpsChartTradeSettings(customSettings).enableChartQuickOrder;
   const sourcePage = useOverlayPageScope();
   const [instrument] = useActiveTradeInstrumentAtom();
   const [account] = usePerpsActiveAccountAtom();
   const [loading] = usePerpsAccountLoadingInfoAtom();
   const { activeAccount } = useActiveAccount({ num: 0 });
   const { displayName, baseName } = useActiveTradeDisplay();
-  const positions = usePerpsAccountScopedActivePositions();
+  const { activePositions: positions, accountAddress: positionsOwner } =
+    usePerpsAccountScopedPositionsState();
   const accountKey = getPerpsAccountKey(account);
   const scope = useMemo(
     () => ({ coin: instrument.coin, accountKey }),
@@ -48,8 +57,10 @@ export function usePerpsChartOrderMenu(enabled: boolean) {
     instrument.mode === 'spot'
       ? instrument.universe?.baseSzDecimals
       : instrument.universe?.szDecimals;
+  // Only a menu that can open needs live prices; a split-view panel that is
+  // not trading must not re-render on every tick of the traded token.
   const { mid: midPrice } = usePerpsMidPrice({
-    coin: instrument.mode === 'perp' ? instrument.coin : '',
+    coin: enabled && instrument.mode === 'perp' ? instrument.coin : '',
     szDecimals,
     allowActiveAssetFallback: true,
   });
@@ -145,6 +156,7 @@ export function usePerpsChartOrderMenu(enabled: boolean) {
       const openTpsl = (tpsl: 'tp' | 'sl') => {
         if (
           !isCurrent() ||
+          !positionsOwner ||
           instrument.mode !== 'perp' ||
           instrument.assetId === undefined
         )
@@ -159,6 +171,7 @@ export function usePerpsChartOrderMenu(enabled: boolean) {
         }
         close();
         dialog.current = showSetTpslDialog({
+          expectedAccountAddress: positionsOwner,
           coin: scope.coin,
           szDecimals,
           assetId: instrument.assetId,
@@ -210,6 +223,7 @@ export function usePerpsChartOrderMenu(enabled: boolean) {
     },
     [
       scope,
+      positionsOwner,
       instrument,
       szDecimals,
       displayName,

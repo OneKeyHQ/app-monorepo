@@ -103,9 +103,11 @@ export type IOnChainHistoryTx = {
   from: string;
   to: string;
   timestamp: number;
-  nonce: number;
-  gasFee: string;
-  gasFeeFiatValue: string;
+  nonce?: number;
+  gasFee?: string;
+  gasFeeFiatValue?: string;
+  /** Actual protocol payment, denominated in the network fee token. */
+  protocolFeeInNative?: string;
   functionCode: string;
   params: string[];
   value: string;
@@ -218,6 +220,8 @@ export type IAccountHistoryTx = {
   privacyChainHistoryPoolIds?: number[];
   // Signed display-unit balance delta for each exact pool ID.
   privacyChainHistoryPoolDeltas?: Record<string, string>;
+  // Explicit fee source when fees are paid outside the selected balance pool.
+  privacyChainHistoryFeePoolId?: number;
 
   originalId?: string; // for ton
 };
@@ -261,6 +265,9 @@ export type IFetchMergeDeriveAccountHistoryParams = {
   indexedAccountId: string;
   networkId: string;
   tokenIdOnNetwork?: string;
+  // Passed to every derive type's request, as for a single account.
+  minTimestampMs?: number;
+  maxTimestampMs?: number;
   isManualRefresh?: boolean;
   filterScam?: boolean;
   filterLowValue?: boolean;

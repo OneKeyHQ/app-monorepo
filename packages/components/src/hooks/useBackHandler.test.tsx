@@ -125,6 +125,40 @@ it.each(['closing', 'finalized'])(
   },
 );
 
+it('keeps the route open when the window listener wrapper drops capture options', () => {
+  const add = globalThis.addEventListener;
+  const remove = globalThis.removeEventListener;
+  globalThis.addEventListener = ((
+    type: string,
+    listener: EventListenerOrEventListenerObject,
+  ) => add(type, listener)) as typeof globalThis.addEventListener;
+  globalThis.removeEventListener = ((
+    type: string,
+    listener: EventListenerOrEventListenerObject,
+  ) => remove(type, listener)) as typeof globalThis.removeEventListener;
+  const pop = jest.fn();
+  const view = renderHook(() => useBackHandler(pop, true, false));
+  try {
+    const entry = overlayStore.request({ blocking: false, dismissible: true });
+    releaseRequesters.push(
+      registerOverlayDismissRequester(entry.id, () => {
+        overlayStore.dismiss(entry.id, 'back');
+        overlayStore.finalize(entry.id);
+      }),
+    );
+    escape('keydown');
+    escape('keyup');
+    expect(pop).not.toHaveBeenCalled();
+    escape('keydown');
+    escape('keyup');
+    expect(pop).toHaveBeenCalledTimes(1);
+  } finally {
+    view.unmount();
+    globalThis.addEventListener = add;
+    globalThis.removeEventListener = remove;
+  }
+});
+
 it('retains ownership across callback rerenders and calls the latest callback on the next pair', () => {
   const oldCallback = jest.fn();
   const latestCallback = jest.fn();
@@ -212,4 +246,59 @@ it('resets pairing on blur, disable and unmount', () => {
   view.unmount();
   escape('keyup');
   expect(pop).toHaveBeenCalledTimes(2);
+});
+
+it('falls back to globalThis listener methods when EventTarget.prototype rejects compartment globalThis', () => {
+  const pop = jest.fn();
+  const realAdd = Object.getOwnPropertyDescriptor(
+    EventTarget.prototype,
+    'addEventListener',
+  )?.value as typeof EventTarget.prototype.addEventListener;
+  const realRemove = Object.getOwnPropertyDescriptor(
+    EventTarget.prototype,
+    'removeEventListener',
+  )?.value as typeof EventTarget.prototype.removeEventListener;
+  const addSpy = jest.spyOn(
+    globalThis as unknown as EventTarget,
+    'addEventListener',
+  );
+  const removeSpy = jest.spyOn(
+    globalThis as unknown as EventTarget,
+    'removeEventListener',
+  );
+  const protoAddSpy = jest
+    .spyOn(EventTarget.prototype, 'addEventListener')
+    .mockImplementation(function (this: EventTarget, ...args) {
+      if (this === (globalThis as unknown as EventTarget)) {
+        throw new TypeError('Illegal invocation');
+      }
+      return realAdd.apply(this, args);
+    });
+  const protoRemoveSpy = jest
+    .spyOn(EventTarget.prototype, 'removeEventListener')
+    .mockImplementation(function (this: EventTarget, ...args) {
+      if (this === (globalThis as unknown as EventTarget)) {
+        throw new TypeError('Illegal invocation');
+      }
+      return realRemove.apply(this, args);
+    });
+
+  try {
+    const view = renderHook(() => useBackHandler(pop, true, false));
+    expect(addSpy).toHaveBeenCalledWith('keydown', expect.any(Function), true);
+    escape('keydown');
+    escape('keyup');
+    expect(pop).toHaveBeenCalledTimes(1);
+    view.unmount();
+    expect(removeSpy).toHaveBeenCalledWith(
+      'keydown',
+      expect.any(Function),
+      true,
+    );
+  } finally {
+    protoAddSpy.mockRestore();
+    protoRemoveSpy.mockRestore();
+    addSpy.mockRestore();
+    removeSpy.mockRestore();
+  }
 });

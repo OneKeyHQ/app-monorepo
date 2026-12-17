@@ -1,5 +1,183 @@
+diff --git a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/OneKeyWebEmbedAssetLoader.java b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/OneKeyWebEmbedAssetLoader.java
+new file mode 100644
+index 0000000..ee41ae1
+--- /dev/null
++++ b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/OneKeyWebEmbedAssetLoader.java
+@@ -0,0 +1,65 @@
++package com.reactnativecommunity.webview;
++
++import android.content.Context;
++import android.net.Uri;
++import android.webkit.WebResourceResponse;
++
++import androidx.annotation.Nullable;
++import androidx.webkit.WebViewAssetLoader;
++
++import java.io.ByteArrayInputStream;
++import java.util.Collections;
++
++/** OneKey patch: no filesystem mounts, configurable roots, or reserved-origin network fallback. */
++public final class OneKeyWebEmbedAssetLoader {
++    private final WebViewAssetLoader loader;
++    private final boolean secureBridgeSupported;
++
++    public OneKeyWebEmbedAssetLoader(Context context, boolean secureBridgeSupported) {
++        this.secureBridgeSupported = secureBridgeSupported;
++        WebViewAssetLoader.AssetsPathHandler assets =
++                new WebViewAssetLoader.AssetsPathHandler(context.getApplicationContext());
++        loader = new WebViewAssetLoader.Builder()
++                .addPathHandler("/web-embed/", suffix -> {
++                    String path = OneKeyWebEmbedUrlPolicy.getAssetPath(
++                            OneKeyWebEmbedUrlPolicy.ORIGIN + "/web-embed/" + suffix);
++                    if (path == null) return denied();
++                    WebResourceResponse response = assets.handle(path);
++                    if (response == null || response.getData() == null) return denied();
++                    if (path.endsWith(".wasm")) response.setMimeType("application/wasm");
++                    if (path.endsWith(".bin")) response.setMimeType("application/octet-stream");
++                    // Each APK supplies its own index and immutable hashed assets.
++                    response.setResponseHeaders(Collections.singletonMap("Cache-Control", "no-store"));
++                    return response;
++                })
++                .build();
++    }
++
++    public boolean canLoadDocument(String url) {
++        return secureBridgeSupported && OneKeyWebEmbedUrlPolicy.isDocumentUrl(url);
++    }
++
++    public boolean canReceiveMessage(String origin, boolean isMainFrame) {
++        return secureBridgeSupported && OneKeyWebEmbedUrlPolicy.isBridgeMessageAllowed(origin, isMainFrame);
++    }
++
++    private static WebResourceResponse denied() {
++        return new WebResourceResponse("text/plain", "UTF-8", 404, "Not Found",
++                Collections.singletonMap("Cache-Control", "no-store"),
++                new ByteArrayInputStream(new byte[0]));
++    }
++
++    public @Nullable WebResourceResponse intercept(String url, String method, boolean isMainFrame) {
++        if (!secureBridgeSupported || (isMainFrame && !canLoadDocument(url))) return denied();
++        if (OneKeyWebEmbedUrlPolicy.isReservedHost(url)) {
++            if (!"GET".equals(method) || OneKeyWebEmbedUrlPolicy.getAssetPath(url) == null) {
++                return denied();
++            }
++            WebResourceResponse response = loader.shouldInterceptRequest(Uri.parse(url));
++            return response == null ? denied() : response;
++        }
++        if (OneKeyWebEmbedUrlPolicy.isLocalFile(url)) return denied();
++        // Unrelated HTTPS subresources retain the existing WebView/CSP/policy checks.
++        return null;
++    }
++}
+diff --git a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/OneKeyWebEmbedUrlPolicy.java b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/OneKeyWebEmbedUrlPolicy.java
+new file mode 100644
+index 0000000..f67d58e
+--- /dev/null
++++ b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/OneKeyWebEmbedUrlPolicy.java
+@@ -0,0 +1,101 @@
++package com.reactnativecommunity.webview;
++
++import java.net.URI;
++import java.net.URISyntaxException;
++
++/** OneKey patch: this origin only represents the immutable APK WebEmbed directory. */
++public final class OneKeyWebEmbedUrlPolicy {
++    public static final String DOMAIN = "appassets.androidplatform.net";
++    public static final String ORIGIN = "https://" + DOMAIN;
++    public static final String DOCUMENT_URL = ORIGIN + "/web-embed/index.html";
++    private static final String PATH_PREFIX = "/web-embed/";
++
++    private OneKeyWebEmbedUrlPolicy() {}
++
++    private static URI parse(String value) {
++        if (value == null) return null;
++        try {
++            return new URI(value);
++        } catch (URISyntaxException exception) {
++            return null;
++        }
++    }
++
++    public static boolean isReservedHost(String value) {
++        if (value == null) return false;
++        int separator = value.indexOf("://");
++        if (separator < 0) return false;
++        String authority = value.substring(separator + 3).split("[/\\\\?#]", 2)[0];
++        // Encoded authorities are never needed by the fixed APK URL. Treat them
++        // as blocked candidates instead of letting Android normalize a fallback.
++        if (authority.indexOf('%') >= 0) return true;
++        String host = authority.substring(authority.lastIndexOf('@') + 1).split(":", 2)[0];
++        while (host.endsWith(".")) host = host.substring(0, host.length() - 1);
++        return DOMAIN.equalsIgnoreCase(host);
++    }
++
++    public static boolean isLocalFile(String value) {
++        if (value == null) return false;
++        int separator = value.indexOf(':');
++        String scheme = separator < 0 ? "" : value.substring(0, separator);
++        return "file".equalsIgnoreCase(scheme) || "content".equalsIgnoreCase(scheme);
++    }
++
++    public static String getAssetPath(String value) {
++        URI uri = parse(value);
++        if (uri == null || !"https".equals(uri.getScheme())
++                || !DOMAIN.equals(uri.getRawAuthority()) || uri.getRawQuery() != null) {
++            return null;
++        }
++        String path = uri.getRawPath();
++        if (path == null || !path.startsWith(PATH_PREFIX)) return null;
++        String suffix = path.substring(PATH_PREFIX.length());
++        // Reject escaped separators/dot segments before Android Uri decodes the path.
++        if (!suffix.matches("[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*")) return null;
++        for (String segment : suffix.split("/")) {
++            if (".".equals(segment) || "..".equals(segment)) return null;
++        }
++        return "web-embed/" + suffix;
++    }
++
++    public static boolean shouldUseScopedLoader(boolean requested, boolean secureBridgeSupported) {
++        return requested && secureBridgeSupported;
++    }
++
++    public static boolean shouldUseWebMessagePortBridge(
++            boolean requested,
++            boolean webMessageListenerSupported,
++            boolean webMessagePortSupported) {
++        return requested && !webMessageListenerSupported && webMessagePortSupported;
++    }
++
++    public static boolean canAttachWebMessagePortBridge(
++            boolean requested,
++            boolean webMessageListenerSupported,
++            boolean webMessagePortSupported,
++            String url) {
++        return shouldUseWebMessagePortBridge(
++                requested, webMessageListenerSupported, webMessagePortSupported)
++                && isDocumentUrl(url);
++    }
++
++    public static boolean canReceivePortBridgeMessage(
++            boolean restricted,
++            boolean activePort,
++            boolean matchingGeneration,
++            String currentUrl) {
++        return restricted && activePort && matchingGeneration && isDocumentUrl(currentUrl);
++    }
++
++    public static boolean isDocumentUrl(String value) {
++        return "web-embed/index.html".equals(getAssetPath(value));
++    }
++
++    public static boolean canDispatchBridgeMessage(boolean restricted, String origin, boolean mainFrame) {
++        return !restricted || isBridgeMessageAllowed(origin, mainFrame);
++    }
++
++    public static boolean isBridgeMessageAllowed(String origin, boolean isMainFrame) {
++        return isMainFrame && ORIGIN.equals(origin);
++    }
++}
 diff --git a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebChromeClient.java b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebChromeClient.java
-index 07f73fd..f808b15 100644
+index 07f73fd..65bd073 100644
 --- a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebChromeClient.java
 +++ b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebChromeClient.java
 @@ -14,6 +14,7 @@ import android.webkit.ConsoleMessage;
@@ -94,7 +272,17 @@ index 07f73fd..f808b15 100644
      protected RNCWebView mWebView;
  
      protected View mVideoView;
-@@ -146,15 +214,35 @@ public class RNCWebChromeClient extends WebChromeClient implements LifecycleEven
+@@ -88,6 +156,9 @@ public class RNCWebChromeClient extends WebChromeClient implements LifecycleEven
+     @Override
+     public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, Message resultMsg) {
+ 
++        // OneKey patch: a protected APK document cannot create an unscoped child WebView.
++        if (mWebView.isOneKeyWebEmbedNavigationRestricted()) return false;
++
+         final WebView newWebView = new WebView(view.getContext());
+ 
+         if(mHasOnOpenWindowEvent) {
+@@ -146,15 +217,35 @@ public class RNCWebChromeClient extends WebChromeClient implements LifecycleEven
      public void onPermissionRequest(final PermissionRequest request) {
  
          grantedPermissions = new ArrayList<>();
@@ -132,11 +320,38 @@ index 07f73fd..f808b15 100644
              } else if(requestedResource.equals(PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID)) {
                  if (mAllowsProtectedMedia) {
                    grantedPermissions.add(requestedResource);
+@@ -369,4 +460,4 @@ public class RNCWebChromeClient extends WebChromeClient implements LifecycleEven
+     public void setHasOnOpenWindowEvent(boolean hasEvent) {
+       mHasOnOpenWindowEvent = hasEvent;
+     }
+-}
+\ No newline at end of file
++}
 diff --git a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
-index 80c6803..9c47bfa 100644
+index 80c6803..d712b46 100644
 --- a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
 +++ b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
-@@ -67,6 +67,9 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+@@ -19,6 +19,7 @@ import androidx.annotation.NonNull;
+ import androidx.annotation.Nullable;
+ import androidx.webkit.JavaScriptReplyProxy;
+ import androidx.webkit.WebMessageCompat;
++import androidx.webkit.WebMessagePortCompat;
+ import androidx.webkit.WebViewCompat;
+ import androidx.webkit.WebViewFeature;
+ 
+@@ -44,7 +45,11 @@ import com.reactnativecommunity.webview.events.TopMessageEvent;
+ import org.json.JSONException;
+ import org.json.JSONObject;
+ 
++import java.security.SecureRandom;
++import java.util.Collections;
++import java.util.HashSet;
+ import java.util.List;
++import java.util.Locale;
+ import java.util.Map;
+ import java.util.Set;
+ 
+@@ -67,6 +72,9 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
      protected boolean injectedJavaScriptBeforeContentLoadedForMainFrameOnly = true;
  
      protected boolean messagingEnabled = false;
@@ -146,7 +361,7 @@ index 80c6803..9c47bfa 100644
      protected @Nullable
      String messagingModuleName;
      protected @Nullable
-@@ -78,6 +81,21 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+@@ -78,6 +86,259 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
      protected boolean hasScrollEvent = false;
      protected boolean nestedScrollEnabled = false;
      protected ProgressChangedFilter progressChangedFilter;
@@ -165,10 +380,248 @@ index 80c6803..9c47bfa 100644
 +            return true;
 +        }
 +    };
++
++    // OneKey patch: immutable loader is safely published to WebView request threads.
++    private volatile @Nullable OneKeyWebEmbedAssetLoader oneKeyWebEmbedAssetLoader;
++
++    private volatile boolean oneKeyWebEmbedNavigationRestricted;
++
++    // OneKey patch: API 23+ WebMessagePort fallback bound to the packaged main frame
++    // when the System WebView lacks WEB_MESSAGE_LISTENER (Chromium 67-81).
++    private static final SecureRandom sOneKeyWebEmbedNonceRandom = new SecureRandom();
++    private @Nullable WebMessagePortCompat oneKeyWebEmbedNativePort;
++    private long oneKeyWebEmbedPortGeneration = 0L;
++
++    public boolean isOneKeyWebEmbedNavigationRestricted() {
++        return oneKeyWebEmbedNavigationRestricted;
++    }
++
++    private static boolean isWebMessagePortSupported() {
++        return WebViewFeature.isFeatureSupported(WebViewFeature.CREATE_WEB_MESSAGE_CHANNEL)
++                && WebViewFeature.isFeatureSupported(WebViewFeature.POST_WEB_MESSAGE)
++                && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_PORT_SET_MESSAGE_CALLBACK)
++                && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_PORT_CLOSE);
++    }
++
++    private boolean isOneKeyWebEmbedPortBridgeActive() {
++        return OneKeyWebEmbedUrlPolicy.shouldUseWebMessagePortBridge(
++                isOneKeyWebEmbedNavigationRestricted(),
++                WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER),
++                isWebMessagePortSupported());
++    }
++
++    public void closeOneKeyWebEmbedPortBridge() {
++        oneKeyWebEmbedPortGeneration++;
++        WebMessagePortCompat port = oneKeyWebEmbedNativePort;
++        oneKeyWebEmbedNativePort = null;
++        if (port != null) {
++            try {
++                port.close();
++            } catch (Throwable ignored) {
++                // Ignore close failures on torn-down WebViews.
++            }
++        }
++    }
++
++    private static String nextOneKeyWebEmbedNonce() {
++        byte[] bytes = new byte[16];
++        sOneKeyWebEmbedNonceRandom.nextBytes(bytes);
++        StringBuilder hex = new StringBuilder(32);
++        for (byte value : bytes) {
++            hex.append(String.format(Locale.ROOT, "%02x", value & 0xff));
++        }
++        return hex.toString();
++    }
++
++    private void injectOneKeyWebEmbedPortQueueShim() {
++        if (!getSettings().getJavaScriptEnabled() || isDestroyed || isRenderProcessGone) {
++            return;
++        }
++        String js = "(function(){"
++                + "var w=window." + JAVASCRIPT_INTERFACE + "=window." + JAVASCRIPT_INTERFACE + "||{};"
++                + "if(typeof w.postMessage==='function'){return;}"
++                + "var q=[];"
++                + "var fn=function(m){if(q.length<256){q.push(String(m));}};"
++                + "fn._q=q;"
++                + "w.postMessage=fn;"
++                + "})();";
++        evaluateJavascriptWithFallback(js);
++    }
++
++    public void onOneKeyWebEmbedPageStarted(@Nullable String url) {
++        closeOneKeyWebEmbedPortBridge();
++        if (messagingEnabled && OneKeyWebEmbedUrlPolicy.canAttachWebMessagePortBridge(
++                isOneKeyWebEmbedNavigationRestricted(),
++                WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER),
++                isWebMessagePortSupported(),
++                url)) {
++            injectOneKeyWebEmbedPortQueueShim();
++        }
++    }
++
++    public void onOneKeyWebEmbedPageFinished(@Nullable String url) {
++        if (!messagingEnabled || isDestroyed || isRenderProcessGone) {
++            return;
++        }
++        if (!OneKeyWebEmbedUrlPolicy.canAttachWebMessagePortBridge(
++                isOneKeyWebEmbedNavigationRestricted(),
++                WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER),
++                isWebMessagePortSupported(),
++                url)) {
++            return;
++        }
++        attachOneKeyWebEmbedPortBridge();
++    }
++
++    private void attachOneKeyWebEmbedPortBridge() {
++        if (!getSettings().getJavaScriptEnabled() || isDestroyed || isRenderProcessGone) {
++            return;
++        }
++        String currentUrl = getUrl();
++        if (!OneKeyWebEmbedUrlPolicy.isDocumentUrl(currentUrl)) {
++            return;
++        }
++        closeOneKeyWebEmbedPortBridge();
++        final WebMessagePortCompat[] channel;
++        try {
++            channel = WebViewCompat.createWebMessageChannel(this);
++        } catch (Throwable e) {
++            FLog.w("RNCWebView", "Failed to create OneKey WebEmbed message channel", e);
++            return;
++        }
++        if (channel == null || channel.length < 2) {
++            return;
++        }
++        final WebMessagePortCompat nativePort = channel[0];
++        final WebMessagePortCompat pagePort = channel[1];
++        final long generation = oneKeyWebEmbedPortGeneration;
++        oneKeyWebEmbedNativePort = nativePort;
++        nativePort.setWebMessageCallback(new WebMessagePortCompat.WebMessageCallbackCompat() {
++            @Override
++            public void onMessage(@NonNull WebMessagePortCompat port, @Nullable WebMessageCompat message) {
++                if (isDestroyed || isRenderProcessGone || message == null) {
++                    return;
++                }
++                if (!OneKeyWebEmbedUrlPolicy.canReceivePortBridgeMessage(
++                        isOneKeyWebEmbedNavigationRestricted(),
++                        oneKeyWebEmbedNativePort == nativePort,
++                        generation == oneKeyWebEmbedPortGeneration,
++                        RNCWebView.this.getUrl())) {
++                    return;
++                }
++                String data = message.getData();
++                if (data != null) {
++                    RNCWebView.this.onMessage(data, OneKeyWebEmbedUrlPolicy.ORIGIN, true);
++                }
++            }
++        });
++
++        final String nonce = nextOneKeyWebEmbedNonce();
++        String handshakeScript = "(function(token){"
++                + "var w=window." + JAVASCRIPT_INTERFACE + "=window." + JAVASCRIPT_INTERFACE + "||{};"
++                + "var q=(typeof w.postMessage==='function'&&w.postMessage._q)?w.postMessage._q:[];"
++                + "var fn=function(m){if(q.length<256){q.push(String(m));}};"
++                + "fn._q=q;"
++                + "w.postMessage=fn;"
++                + "function onMsg(e){"
++                + "if(!e||e.data!==token||!e.ports||!e.ports.length){return;}"
++                + "window.removeEventListener('message',onMsg);"
++                + "token='';"
++                + "var p=e.ports[0];"
++                + "var pending=q.slice();q.length=0;"
++                + "w.postMessage=function(m){p.postMessage(String(m));};"
++                + "for(var i=0;i<pending.length;i++){p.postMessage(pending[i]);}"
++                + "}"
++                + "window.addEventListener('message',onMsg);"
++                + "})('" + nonce + "');";
++        try {
++            evaluateJavascript(handshakeScript, new ValueCallback<String>() {
++                @Override
++                public void onReceiveValue(String value) {
++                    if (isDestroyed || isRenderProcessGone
++                            || generation != oneKeyWebEmbedPortGeneration
++                            || oneKeyWebEmbedNativePort != nativePort
++                            || !OneKeyWebEmbedUrlPolicy.isDocumentUrl(RNCWebView.this.getUrl())) {
++                        return;
++                    }
++                    try {
++                        WebViewCompat.postWebMessage(
++                                RNCWebView.this,
++                                new WebMessageCompat(nonce, new WebMessagePortCompat[]{pagePort}),
++                                Uri.parse(OneKeyWebEmbedUrlPolicy.ORIGIN));
++                    } catch (Throwable e) {
++                        closeOneKeyWebEmbedPortBridge();
++                        FLog.w("RNCWebView", "Failed to post OneKey WebEmbed message port", e);
++                    }
++                }
++            });
++        } catch (OutOfMemoryError | IllegalStateException e) {
++            closeOneKeyWebEmbedPortBridge();
++            FLog.w("RNCWebView", "Failed to install OneKey WebEmbed port handshake", e);
++        }
++    }
++
++    public void setOneKeyWebEmbedAssets(boolean enabled) {
++        oneKeyWebEmbedNavigationRestricted = enabled;
++        closeOneKeyWebEmbedPortBridge();
++        // Older System WebViews keep the original local-file interceptor and use a
++        // main-frame-bound WebMessagePort bridge instead of the legacy JavascriptInterface.
++        boolean useScopedLoader = OneKeyWebEmbedUrlPolicy.shouldUseScopedLoader(enabled,
++                enabled && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER));
++        oneKeyWebEmbedAssetLoader = useScopedLoader
++                ? new OneKeyWebEmbedAssetLoader(getContext(), true)
++                : null;
++        if (enabled && fallbackBridge != null) {
++            // OneKey patch: remove an interface installed before the scoped prop arrived.
++            removeJavascriptInterface(JAVASCRIPT_INTERFACE);
++            fallbackBridge = null;
++        }
++        if (enabled && messagingEnabled && isOneKeyWebEmbedPortBridgeActive()
++                && OneKeyWebEmbedUrlPolicy.isDocumentUrl(getUrl())) {
++            attachOneKeyWebEmbedPortBridge();
++        }
++    }
++
++    public @Nullable OneKeyWebEmbedAssetLoader getOneKeyWebEmbedAssetLoader() {
++        return oneKeyWebEmbedAssetLoader;
++    }
++
++    public boolean isOneKeyWebEmbedNavigationAllowed(String url) {
++        OneKeyWebEmbedAssetLoader loader = oneKeyWebEmbedAssetLoader;
++        return loader != null ? loader.canLoadDocument(url)
++                : !oneKeyWebEmbedNavigationRestricted || OneKeyWebEmbedUrlPolicy.isDocumentUrl(url);
++    }
++
++    public void reportOneKeyWebEmbedNavigationError() {
++        if (mRNCWebViewClient != null) {
++            mRNCWebViewClient.onReceivedError(this, -1,
++                    "Protected WebEmbed requires its fixed local document.",
++                    OneKeyWebEmbedUrlPolicy.DOCUMENT_URL);
++        }
++    }
++
++    @Override
++    public void loadUrl(String url) {
++        if (!isOneKeyWebEmbedNavigationAllowed(url)) {
++            reportOneKeyWebEmbedNavigationError();
++            return;
++        }
++        super.loadUrl(url);
++    }
++
++    @Override
++    public void loadUrl(String url, Map<String, String> additionalHttpHeaders) {
++        if (!isOneKeyWebEmbedNavigationAllowed(url)) {
++            reportOneKeyWebEmbedNavigationError();
++            return;
++        }
++        super.loadUrl(url, additionalHttpHeaders);
++    }
++
  
      /**
       * WebView must be created with an context of the current activity
-@@ -87,10 +105,15 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+@@ -87,10 +348,16 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
       */
      public RNCWebView(ThemedReactContext reactContext) {
          super(reactContext);
@@ -179,12 +632,13 @@ index 80c6803..9c47bfa 100644
  
 +    public void onRenderProcessGone() {
 +        this.isRenderProcessGone = true;
++        closeOneKeyWebEmbedPortBridge();
 +    }
 +
      public void setBasicAuthCredential(RNCBasicAuthCredential credential) {
          mRNCWebViewClient.setBasicAuthCredential(credential);
      }
-@@ -107,6 +130,22 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+@@ -107,6 +374,22 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
          this.nestedScrollEnabled = nestedScrollEnabled;
      }
  
@@ -207,7 +661,38 @@ index 80c6803..9c47bfa 100644
      @Override
      public void onHostResume() {
          // do nothing
-@@ -296,14 +335,41 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+@@ -253,7 +536,13 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+             this.bridgeListener = new WebViewCompat.WebMessageListener() {
+               @Override
+               public void onPostMessage(@NonNull WebView view, @NonNull WebMessageCompat message, @NonNull Uri sourceOrigin, boolean isMainFrame, @NonNull JavaScriptReplyProxy replyProxy) {
+-                RNCWebView.this.onMessage(message.getData(), sourceOrigin.toString());
++                // OneKey patch: a subframe or remote page cannot use the protected APK bridge.
++                OneKeyWebEmbedAssetLoader scopedLoader = oneKeyWebEmbedAssetLoader;
++                if (scopedLoader != null
++                        && !scopedLoader.canReceiveMessage(sourceOrigin.toString(), isMainFrame)) return;
++                // OneKey patch: retain frame provenance through the queued native event.
++                // RNCWebView.this.onMessage(message.getData(), sourceOrigin.toString());
++                RNCWebView.this.onMessage(message.getData(), sourceOrigin.toString(), isMainFrame);
+               }
+             };
+             WebViewCompat.addWebMessageListener(
+@@ -264,6 +553,15 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+             );
+           }
+         } else {
++          // The legacy interface cannot identify the sender. Keep serving the local
++          // document and use a main-frame-bound WebMessagePort channel instead.
++          if (isOneKeyWebEmbedNavigationRestricted()) {
++            if (isOneKeyWebEmbedPortBridgeActive()
++                    && OneKeyWebEmbedUrlPolicy.isDocumentUrl(getUrl())) {
++              attachOneKeyWebEmbedPortBridge();
++            }
++            return;
++          }
+           if (fallbackBridge == null) {
+             fallbackBridge = new RNCWebViewBridge(webView);
+             addJavascriptInterface(fallbackBridge, JAVASCRIPT_INTERFACE);
+@@ -296,14 +594,41 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
      }
  
      protected void evaluateJavascriptWithFallback(String script) {
@@ -251,7 +736,7 @@ index 80c6803..9c47bfa 100644
              injectJavascriptObject(); // re-inject the Javascript object in case it has been overwritten.
          }
      }
-@@ -312,7 +378,26 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+@@ -312,7 +637,26 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
          if (getSettings().getJavaScriptEnabled() &&
                  injectedJSBeforeContentLoaded != null &&
                  !TextUtils.isEmpty(injectedJSBeforeContentLoaded)) {
@@ -279,7 +764,31 @@ index 80c6803..9c47bfa 100644
              injectJavascriptObject();  // re-inject the Javascript object in case it has been overwritten.
          }
      }
-@@ -406,11 +491,26 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+@@ -325,6 +669,13 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+     }
+ 
+     public void onMessage(String message, String sourceUrl) {
++        // OneKey patch: public/legacy entrypoints never carry trusted frame provenance.
++        onMessage(message, sourceUrl, false);
++    }
++
++    private void onMessage(String message, String sourceUrl, boolean isVerifiedMainFrame) {
++        if (!OneKeyWebEmbedUrlPolicy.canDispatchBridgeMessage(
++                isOneKeyWebEmbedNavigationRestricted(), sourceUrl, isVerifiedMainFrame)) return;
+         ThemedReactContext reactContext = getThemedReactContext();
+         RNCWebView mWebView = this;
+ 
+@@ -333,6 +684,9 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+             webView.post(new Runnable() {
+                 @Override
+                 public void run() {
++                    // OneKey patch: the scoped prop may have changed while this event was queued.
++                    if (!OneKeyWebEmbedUrlPolicy.canDispatchBridgeMessage(
++                            isOneKeyWebEmbedNavigationRestricted(), sourceUrl, isVerifiedMainFrame)) return;
+                     if (mRNCWebViewClient == null) {
+                         return;
+                     }
+@@ -406,16 +760,32 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
      protected void dispatchEvent(WebView webView, Event event) {
          ThemedReactContext reactContext = getThemedReactContext();
          int reactTag = RNCWebViewWrapper.getReactTagFromWebView(webView);
@@ -308,11 +817,26 @@ index 80c6803..9c47bfa 100644
          destroy();
      }
  
+     @Override
+     public void destroy() {
++        closeOneKeyWebEmbedPortBridge();
+         if (mWebChromeClient != null) {
+             mWebChromeClient.onHideCustomView();
+         }
+@@ -444,6 +814,8 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+          */
+         @JavascriptInterface
+         public void postMessage(String message) {
++            // OneKey patch: previously retained JS references cannot bypass interface removal.
++            if (mWebView.isOneKeyWebEmbedNavigationRestricted()) return;
+             if (mWebView.getMessagingEnabled()) {
+                 // Post to main thread because `mWebView.getUrl()` requires to be executed on main.
+                 mWebView.post(() -> mWebView.onMessage(message, mWebView.getUrl()));
 diff --git a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewClient.java b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewClient.java
-index 0287e1c..d29ff1b 100644
+index 0287e1c..20f8273 100644
 --- a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewClient.java
 +++ b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewClient.java
-@@ -49,6 +49,36 @@ public class RNCWebViewClient extends WebViewClient {
+@@ -49,6 +49,59 @@ public class RNCWebViewClient extends WebViewClient {
          basicAuthCredential = credential;
      }
  
@@ -336,6 +860,19 @@ index 0287e1c..d29ff1b 100644
 +
 +    @Override
 +    public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
++        RNCWebView rncWebView = (RNCWebView) view;
++        if (request.isForMainFrame() && !rncWebView.isOneKeyWebEmbedNavigationAllowed(request.getUrl().toString())) {
++            WebResourceResponse rejected = new WebResourceResponse("text/plain", "utf-8",
++                    new java.io.ByteArrayInputStream(new byte[0]));
++            rejected.setStatusCodeAndReasonPhrase(403, "Forbidden");
++            return rejected;
++        }
++        OneKeyWebEmbedAssetLoader loader = rncWebView.getOneKeyWebEmbedAssetLoader();
++        if (loader != null) {
++            WebResourceResponse response = loader.intercept(request.getUrl().toString(),
++                    request.getMethod(), request.isForMainFrame());
++            return response != null ? response : super.shouldInterceptRequest(view, request);
++        }
 +        RequestInterceptor interceptor = requestInterceptor;
 +        if (interceptor != null) {
 +            WebResourceResponse response = interceptor.intercept(view, request);
@@ -346,10 +883,44 @@ index 0287e1c..d29ff1b 100644
 +        return super.shouldInterceptRequest(view, request);
 +    }
 +
++    @Override
++    public WebResourceResponse shouldInterceptRequest(WebView view, String url) {
++        OneKeyWebEmbedAssetLoader loader = ((RNCWebView) view).getOneKeyWebEmbedAssetLoader();
++        if (loader != null) {
++            WebResourceResponse response = loader.intercept(url, "GET", false);
++            if (response != null) return response;
++        }
++        return super.shouldInterceptRequest(view, url);
++    }
++
      @Override
      public void onPageFinished(WebView webView, String url) {
          super.onPageFinished(webView, url);
-@@ -297,10 +327,24 @@ public class RNCWebViewClient extends WebViewClient {
+@@ -64,6 +117,7 @@ public class RNCWebViewClient extends WebViewClient {
+         if (!mLastLoadFailed) {
+             RNCWebView reactWebView = (RNCWebView) webView;
+ 
++            reactWebView.onOneKeyWebEmbedPageFinished(url);
+             reactWebView.callInjectedJavaScript();
+ 
+             emitFinishEvent(webView, url);
+@@ -87,12 +141,15 @@ public class RNCWebViewClient extends WebViewClient {
+       mLastLoadFailed = false;
+ 
+       RNCWebView reactWebView = (RNCWebView) webView;
++      reactWebView.onOneKeyWebEmbedPageStarted(url);
+       reactWebView.callInjectedJavaScriptBeforeContentLoaded();
+     }
+ 
+     @Override
+     public boolean shouldOverrideUrlLoading(WebView view, String url) {
+         final RNCWebView rncWebView = (RNCWebView) view;
++        // OneKey patch: native rejection must not depend on a JS callback timeout.
++        if (!rncWebView.isOneKeyWebEmbedNavigationAllowed(url)) return true;
+         final boolean isJsDebugging = rncWebView.getReactApplicationContext().getJavaScriptContextHolder().get() == 0;
+ 
+         if (!isJsDebugging && rncWebView.mMessagingJSModule != null) {
+@@ -297,10 +354,24 @@ public class RNCWebViewClient extends WebViewClient {
              return true;
          }
  
@@ -379,7 +950,7 @@ index 0287e1c..d29ff1b 100644
          // returning false would crash the app.
          return true;
 diff --git a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt
-index f83033b..7102d77 100644
+index f83033b..a448ae9 100644
 --- a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt
 +++ b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt
 @@ -27,6 +27,7 @@ import org.json.JSONObject
@@ -426,7 +997,36 @@ index f83033b..7102d77 100644
                  }
              }
              webChromeClient.setAllowsProtectedMedia(mAllowsProtectedMedia);
-@@ -399,6 +411,8 @@ class RNCWebViewManagerImpl(private val newArch: Boolean = false) {
+@@ -269,6 +281,14 @@ class RNCWebViewManagerImpl(private val newArch: Boolean = false) {
+     }
+ 
+     fun onAfterUpdateTransaction(viewWrapper: RNCWebViewWrapper) {
++        // OneKey patch: no later React prop may broaden the scoped APK loader.
++        if (viewWrapper.webView.oneKeyWebEmbedAssetLoader != null) {
++            viewWrapper.webView.settings.allowFileAccess = false
++            viewWrapper.webView.settings.allowContentAccess = false
++            viewWrapper.webView.settings.allowFileAccessFromFileURLs = false
++            viewWrapper.webView.settings.allowUniversalAccessFromFileURLs = false
++            viewWrapper.webView.settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
++        }
+         mPendingSource?.let { source ->
+             loadSource(viewWrapper, source)
+         }
+@@ -384,6 +404,13 @@ class RNCWebViewManagerImpl(private val newArch: Boolean = false) {
+ 
+     private fun loadSource(viewWrapper: RNCWebViewWrapper, source: ReadableMap?) {
+         val view = viewWrapper.webView
++        // OneKey patch: HTML/baseURL sources must not impersonate the trusted APK origin.
++        if (view.isOneKeyWebEmbedNavigationRestricted &&
++            (source == null || source.hasKey("html") || !source.hasKey("uri") ||
++                !view.isOneKeyWebEmbedNavigationAllowed(source.getString("uri")))) {
++            view.reportOneKeyWebEmbedNavigationError()
++            return
++        }
+         if (source != null) {
+             if (source.hasKey("html")) {
+                 val html = source.getString("html")
+@@ -399,6 +426,8 @@ class RNCWebViewManagerImpl(private val newArch: Boolean = false) {
              }
              if (source.hasKey("uri")) {
                  val url = source.getString("uri")
@@ -435,7 +1035,7 @@ index f83033b..7102d77 100644
                  val previousUrl = view.url
                  if (previousUrl != null && previousUrl == url) {
                      return
-@@ -721,4 +735,19 @@ class RNCWebViewManagerImpl(private val newArch: Boolean = false) {
+@@ -721,4 +750,19 @@ class RNCWebViewManagerImpl(private val newArch: Boolean = false) {
              WebSettingsCompat.setPaymentRequestEnabled(view.settings, enabled)
          }
      }
@@ -456,10 +1056,24 @@ index f83033b..7102d77 100644
 +    }
  }
 diff --git a/node_modules/react-native-webview/android/src/newarch/com/reactnativecommunity/webview/RNCWebViewManager.java b/node_modules/react-native-webview/android/src/newarch/com/reactnativecommunity/webview/RNCWebViewManager.java
-index 4709e28..76faa00 100644
+index 4709e28..6d15981 100644
 --- a/node_modules/react-native-webview/android/src/newarch/com/reactnativecommunity/webview/RNCWebViewManager.java
 +++ b/node_modules/react-native-webview/android/src/newarch/com/reactnativecommunity/webview/RNCWebViewManager.java
-@@ -338,6 +338,16 @@ public class RNCWebViewManager extends ViewGroupManager<RNCWebViewWrapper>
+@@ -63,6 +63,13 @@ public class RNCWebViewManager extends ViewGroupManager<RNCWebViewWrapper>
+         return mRNCWebViewManagerImpl.createViewInstance(context);
+     }
+ 
++    @Override
++    // OneKey patch: keep all stock view creation, commands, and event emitters.
++    @ReactProp(name = "oneKeyWebEmbedAssets", defaultBoolean = false)
++    public void setOneKeyWebEmbedAssets(RNCWebViewWrapper view, boolean enabled) {
++        view.getWebView().setOneKeyWebEmbedAssets(enabled);
++    }
++
+     @Override
+     @ReactProp(name = "allowFileAccess")
+     public void setAllowFileAccess(RNCWebViewWrapper view, boolean value) {
+@@ -338,6 +345,16 @@ public class RNCWebViewManager extends ViewGroupManager<RNCWebViewWrapper>
          mRNCWebViewManagerImpl.setPaymentRequestEnabled(view, value);
      }
  
@@ -476,7 +1090,7 @@ index 4709e28..76faa00 100644
      /* iOS PROPS - no implemented here */
      @Override
      public void setAllowingReadAccessToURL(RNCWebViewWrapper view, @Nullable String value) {}
-@@ -366,6 +376,9 @@ public class RNCWebViewManager extends ViewGroupManager<RNCWebViewWrapper>
+@@ -366,6 +383,9 @@ public class RNCWebViewManager extends ViewGroupManager<RNCWebViewWrapper>
      @Override
      public void setBounces(RNCWebViewWrapper view, boolean value) {}
  
@@ -487,10 +1101,23 @@ index 4709e28..76faa00 100644
      public void setContentInset(RNCWebViewWrapper view, @Nullable ReadableMap value) {}
  
 diff --git a/node_modules/react-native-webview/android/src/oldarch/com/reactnativecommunity/webview/RNCWebViewManager.java b/node_modules/react-native-webview/android/src/oldarch/com/reactnativecommunity/webview/RNCWebViewManager.java
-index 974337f..d4f774d 100644
+index 974337f..8c11152 100644
 --- a/node_modules/react-native-webview/android/src/oldarch/com/reactnativecommunity/webview/RNCWebViewManager.java
 +++ b/node_modules/react-native-webview/android/src/oldarch/com/reactnativecommunity/webview/RNCWebViewManager.java
-@@ -279,6 +279,11 @@ public class RNCWebViewManager extends ViewGroupManager<RNCWebViewWrapper> {
+@@ -46,6 +46,12 @@ public class RNCWebViewManager extends ViewGroupManager<RNCWebViewWrapper> {
+       return mRNCWebViewManagerImpl.createViewInstance(context, view);
+     }
+ 
++    // OneKey patch: keep all stock view creation, commands, and event emitters.
++    @ReactProp(name = "oneKeyWebEmbedAssets", defaultBoolean = false)
++    public void setOneKeyWebEmbedAssets(RNCWebViewWrapper view, boolean enabled) {
++        view.getWebView().setOneKeyWebEmbedAssets(enabled);
++    }
++
+     @ReactProp(name = "allowFileAccess")
+     public void setAllowFileAccess(RNCWebViewWrapper view, boolean value) {
+         mRNCWebViewManagerImpl.setAllowFileAccess(view, value);
+@@ -279,6 +285,11 @@ public class RNCWebViewManager extends ViewGroupManager<RNCWebViewWrapper> {
          mRNCWebViewManagerImpl.setPaymentRequestEnabled(view, value);
      }
  
@@ -503,7 +1130,7 @@ index 974337f..d4f774d 100644
      protected void addEventEmitters(@NonNull ThemedReactContext reactContext, RNCWebViewWrapper viewWrapper) {
          // Do not register default touch emitter and let WebView implementation handle touches
 diff --git a/node_modules/react-native-webview/apple/RNCWebView.mm b/node_modules/react-native-webview/apple/RNCWebView.mm
-index c0816b6..6b224c2 100644
+index c0816b6..17f5fad 100644
 --- a/node_modules/react-native-webview/apple/RNCWebView.mm
 +++ b/node_modules/react-native-webview/apple/RNCWebView.mm
 @@ -65,6 +65,7 @@ @interface RNCWebView () <RCTRNCWebViewViewProtocol>
@@ -540,7 +1167,18 @@ index c0816b6..6b224c2 100644
                  };
                  webViewEventEmitter->onScroll(data);
              }
-@@ -322,6 +326,7 @@ - (void)updateProps:(Props::Shared const &)props oldProps:(Props::Shared const &
+@@ -289,6 +293,10 @@ - (void)updateProps:(Props::Shared const &)props oldProps:(Props::Shared const &
+         _view.name = RCTNSStringFromString(newViewProps.name);      \
+     }
+ 
++    // OneKey patch: configure the scheme before applying source or file-access props.
++    // OneKey patch: reconcile a recycled view even when Fabric props stayed false after a rejected live toggle.
++    // REMAP_WEBVIEW_PROP(oneKeyWebEmbedAssets)
++    _view.oneKeyWebEmbedAssets = newViewProps.oneKeyWebEmbedAssets;
+     REMAP_WEBVIEW_PROP(scrollEnabled)
+     REMAP_WEBVIEW_STRING_PROP(injectedJavaScript)
+     REMAP_WEBVIEW_STRING_PROP(injectedJavaScriptBeforeContentLoaded)
+@@ -322,6 +330,7 @@ - (void)updateProps:(Props::Shared const &)props oldProps:(Props::Shared const &
      REMAP_WEBVIEW_PROP(pullToRefreshEnabled)
      REMAP_WEBVIEW_PROP(refreshControlLightMode)
      REMAP_WEBVIEW_PROP(bounces)
@@ -548,7 +1186,7 @@ index c0816b6..6b224c2 100644
      REMAP_WEBVIEW_PROP(useSharedProcessPool)
      REMAP_WEBVIEW_STRING_PROP(userAgent)
      REMAP_WEBVIEW_PROP(sharedCookiesEnabled)
-@@ -479,6 +484,16 @@ - (void)updateProps:(Props::Shared const &)props oldProps:(Props::Shared const &
+@@ -479,6 +488,16 @@ - (void)updateProps:(Props::Shared const &)props oldProps:(Props::Shared const &
          }
      }
  #endif
@@ -565,7 +1203,7 @@ index c0816b6..6b224c2 100644
      if (oldViewProps.indicatorStyle != newViewProps.indicatorStyle) {
          if (newViewProps.indicatorStyle == RNCWebViewIndicatorStyle::Black) {
              [_view setIndicatorStyle:@"black"];
-@@ -512,7 +527,11 @@ - (void)updateProps:(Props::Shared const &)props oldProps:(Props::Shared const &
+@@ -512,7 +531,11 @@ - (void)updateProps:(Props::Shared const &)props oldProps:(Props::Shared const &
      if (!newViewProps.newSource.method.empty()) {
          [source setValue:RCTNSStringFromString(newViewProps.newSource.method) forKey:@"method"];
      }
@@ -578,7 +1216,7 @@ index c0816b6..6b224c2 100644
  
      [super updateProps:props oldProps:oldProps];
  }
-@@ -540,7 +559,7 @@ - (void)injectJavaScript:(nonnull NSString *)javascript {
+@@ -540,7 +563,7 @@ - (void)injectJavaScript:(nonnull NSString *)javascript {
  }
  
  - (void)loadUrl:(nonnull NSString *)url {
@@ -588,7 +1226,7 @@ index c0816b6..6b224c2 100644
  
  - (void)postMessage:(nonnull NSString *)data {
 diff --git a/node_modules/react-native-webview/apple/RNCWebViewImpl.h b/node_modules/react-native-webview/apple/RNCWebViewImpl.h
-index 1f6bbfd..5aa97b5 100644
+index 1f6bbfd..39fddce 100644
 --- a/node_modules/react-native-webview/apple/RNCWebViewImpl.h
 +++ b/node_modules/react-native-webview/apple/RNCWebViewImpl.h
 @@ -84,6 +84,9 @@ shouldStartLoadForRequest:(NSMutableDictionary<NSString *, id> *)request
@@ -601,7 +1239,16 @@ index 1f6bbfd..5aa97b5 100644
  @property (nonatomic, assign) BOOL mediaPlaybackRequiresUserAction;
  @property (nonatomic, assign) UIEdgeInsets contentInset;
  @property (nonatomic, assign) BOOL automaticallyAdjustContentInsets;
-@@ -112,6 +115,7 @@ shouldStartLoadForRequest:(NSMutableDictionary<NSString *, id> *)request
+@@ -97,6 +100,8 @@ shouldStartLoadForRequest:(NSMutableDictionary<NSString *, id> *)request
+ @property (nonatomic, assign) BOOL cacheEnabled;
+ @property (nonatomic, assign) BOOL javaScriptEnabled;
+ @property (nonatomic, assign) BOOL javaScriptCanOpenWindowsAutomatically;
++// OneKey patch: immutable, bundled-only candidate mode.
++@property (nonatomic, assign) BOOL oneKeyWebEmbedAssets;
+ @property (nonatomic, assign) BOOL allowFileAccessFromFileURLs;
+ @property (nonatomic, assign) BOOL allowUniversalAccessFromFileURLs;
+ @property (nonatomic, assign) BOOL allowsLinkPreview;
+@@ -112,6 +117,7 @@ shouldStartLoadForRequest:(NSMutableDictionary<NSString *, id> *)request
  @property (nonatomic, assign) BOOL enableApplePay;
  @property (nonatomic, copy) NSArray<NSDictionary *> * _Nullable menuItems;
  @property (nonatomic, copy) NSArray<NSString *> * _Nullable suppressMenuItems;
@@ -610,7 +1257,7 @@ index 1f6bbfd..5aa97b5 100644
  #if !TARGET_OS_OSX
  @property (nonatomic, assign) WKDataDetectorTypes dataDetectorTypes;
 diff --git a/node_modules/react-native-webview/apple/RNCWebViewImpl.m b/node_modules/react-native-webview/apple/RNCWebViewImpl.m
-index 7f5c24d..7311c9e 100644
+index 7f5c24d..80c7e82 100644
 --- a/node_modules/react-native-webview/apple/RNCWebViewImpl.m
 +++ b/node_modules/react-native-webview/apple/RNCWebViewImpl.m
 @@ -23,6 +23,61 @@
@@ -683,7 +1330,20 @@ index 7f5c24d..7311c9e 100644
  @end
  
  @implementation RNCWebViewImpl
-@@ -163,6 +219,7 @@ - (instancetype)initWithFrame:(CGRect)frame
+@@ -135,6 +191,12 @@ @implementation RNCWebViewImpl
+ #else
+   RCTUIColor * _savedBackgroundColor;
+ #endif // !TARGET_OS_OSX
++  // OneKey patch: revoke stale navigation/message callbacks independently of JS state.
++  WKNavigation *_oneKeyWebEmbedNavigation;
++  NSUInteger _oneKeyWebEmbedGeneration;
++  BOOL _oneKeyWebEmbedModeLocked;
++  BOOL _oneKeyWebEmbedBlocked;
++  BOOL _oneKeyWebEmbedCommitted;
+   BOOL _savedHideKeyboardAccessoryView;
+   BOOL _savedKeyboardDisplayRequiresUserAction;
+ 
+@@ -163,6 +225,7 @@ - (instancetype)initWithFrame:(CGRect)frame
      super.backgroundColor = [RCTUIColor clearColor];
  #endif // !TARGET_OS_OSX
      _bounces = YES;
@@ -691,7 +1351,47 @@ index 7f5c24d..7311c9e 100644
      _scrollEnabled = YES;
      _showsHorizontalScrollIndicator = YES;
      _javaScriptEnabled = YES;
-@@ -533,6 +590,7 @@ - (void)didMoveToWindow
+@@ -389,6 +452,8 @@ - (BOOL)canPerformAction:(SEL)action withSender:(id)sender
+  */
+ - (WKWebView *)webView:(WKWebView *)webView createWebViewWithConfiguration:(WKWebViewConfiguration *)configuration forNavigationAction:(WKNavigationAction *)navigationAction windowFeatures:(WKWindowFeatures *)windowFeatures
+ {
++  // OneKey patch: a protected document cannot create an unguarded child WebView.
++  if (_oneKeyWebEmbedAssets) return nil;
+   if (!navigationAction.targetFrame.isMainFrame) {
+     NSURL *url = navigationAction.request.URL;
+ 
+@@ -422,7 +487,13 @@ - (void)webView:(WKWebView *)webView runOpenPanelWithParameters:(WKOpenPanelPara
+ 
+ - (WKWebViewConfiguration *)setUpWkWebViewConfig
+ {
++  _oneKeyWebEmbedModeLocked = YES;
+   WKWebViewConfiguration *wkWebViewConfig = [WKWebViewConfiguration new];
++  if (_oneKeyWebEmbedAssets) {
++    if (_allowFileAccessFromFileURLs || _allowUniversalAccessFromFileURLs || _allowingReadAccessToURL.length) {
++      [self oneKeyWebEmbedFailClosed];
++    }
++  }
+   WKPreferences *prefs = [[WKPreferences alloc]init];
+   BOOL _prefsUsed = NO;
+   if (!_javaScriptEnabled) {
+@@ -437,10 +508,14 @@ - (WKWebViewConfiguration *)setUpWkWebViewConfig
+     }
+   }
+ #endif
+-  if (_allowUniversalAccessFromFileURLs) {
++  // OneKey patch: keep the packaged file document on WebKit’s default permissions.
++  // if (_allowUniversalAccessFromFileURLs) {
++  if (_allowUniversalAccessFromFileURLs && !_oneKeyWebEmbedAssets) {
+     [wkWebViewConfig setValue:@TRUE forKey:@"allowUniversalAccessFromFileURLs"];
+   }
+-  if (_allowFileAccessFromFileURLs) {
++  // OneKey patch: keep WK file-origin security defaults intact.
++  // if (_allowFileAccessFromFileURLs) {
++  if (_allowFileAccessFromFileURLs && !_oneKeyWebEmbedAssets) {
+     [prefs setValue:@TRUE forKey:@"allowFileAccessFromFileURLs"];
+     _prefsUsed = YES;
+   }
+@@ -533,6 +608,7 @@ - (void)didMoveToWindow
      _webView.scrollView.pagingEnabled = _pagingEnabled;
      //For UIRefreshControl to work correctly, the bounces should always be true
      _webView.scrollView.bounces = _pullToRefreshEnabled || _bounces;
@@ -699,7 +1399,128 @@ index 7f5c24d..7311c9e 100644
      _webView.scrollView.showsHorizontalScrollIndicator = _showsHorizontalScrollIndicator;
      _webView.scrollView.showsVerticalScrollIndicator = _showsVerticalScrollIndicator;
  
-@@ -874,7 +932,7 @@ - (void)visitSource
+@@ -613,6 +689,8 @@ - (void)destroyWebView
+ - (void)removeFromSuperview
+ #endif
+ {
++  [self resetOneKeyWebEmbedAfterDestroy];
++
+   if (_webView) {
+     [_webView.configuration.userContentController removeScriptMessageHandlerForName:HistoryShimName];
+     [_webView.configuration.userContentController removeScriptMessageHandlerForName:MessageHandlerName];
+@@ -775,6 +853,12 @@ - (void)setAutomaticallyAdjustsScrollIndicatorInsets:(BOOL)automaticallyAdjustsS
+ - (void)userContentController:(WKUserContentController *)userContentController
+       didReceiveScriptMessage:(WKScriptMessage *)message
+ {
++  // Match the existing bundled file, not a new origin: the scan databases live in its storage.
++  if (_oneKeyWebEmbedAssets && (_oneKeyWebEmbedBlocked || !_oneKeyWebEmbedCommitted ||
++      message.webView != _webView || !message.frameInfo.isMainFrame ||
++      ![self isOneKeyWebEmbedFileURL:message.frameInfo.request.URL] ||
++      ![self isOneKeyWebEmbedFileURL:_webView.URL])) return;
++
+   if ([message.name isEqualToString:HistoryShimName]) {
+     if (_onLoadingFinish) {
+       NSMutableDictionary<NSString *, id> *event = [self baseEvent];
+@@ -791,10 +875,72 @@ - (void)userContentController:(WKUserContentController *)userContentController
+   }
+ }
+ 
++// Preserve the legacy loadFileURL path while denying document navigations outside this entry.
++- (BOOL)isOneKeyWebEmbedFileURL:(NSURL *)url {
++  NSURL *entry = [NSBundle.mainBundle.resourceURL URLByAppendingPathComponent:@"web-embed/index.html"];
++  if (!url.isFileURL || url.host.length || url.query != nil) return NO;
++  return [url.path isEqualToString:entry.path];
++}
++
++- (BOOL)isOneKeyWebEmbedFileSource:(NSDictionary *)source {
++  return source[@"html"] == nil &&
++    [self isOneKeyWebEmbedFileURL:[RCTConvert NSURLRequest:source].URL];
++}
++
++// OneKey patch: share the teardown transition with native lifecycle regression tests.
++- (void)resetOneKeyWebEmbedAfterDestroy {
++  // OneKey patch: invalidate the old instance before Fabric can recycle it.
++  _oneKeyWebEmbedGeneration++;
++  _oneKeyWebEmbedCommitted = NO;
++  _oneKeyWebEmbedNavigation = nil;
++  _oneKeyWebEmbedModeLocked = NO;
++  _oneKeyWebEmbedBlocked = NO;
++}
++
++// OneKey patch: configuration changes cannot convert a live WebView into a trusted one.
++- (void)oneKeyWebEmbedFailClosed {
++  _oneKeyWebEmbedBlocked = YES;
++  _oneKeyWebEmbedCommitted = NO;
++  _oneKeyWebEmbedGeneration++;
++  [_webView stopLoading];
++  if (_onLoadingError) {
++    _onLoadingError(@{@"domain": @"OneKeyWebEmbed", @"code": @403,
++      @"description": @"Protected WebEmbed rejected an invalid native configuration or navigation.",
++      @"url": [self requestForSource:_source].URL.absoluteString ?: @""});
++  }
++}
++
++- (void)setOneKeyWebEmbedAssets:(BOOL)enabled {
++  if (_oneKeyWebEmbedModeLocked && _oneKeyWebEmbedAssets != enabled) {
++    _oneKeyWebEmbedAssets = YES;
++    [self oneKeyWebEmbedFailClosed];
++    return;
++  }
++  _oneKeyWebEmbedAssets = enabled;
++}
++
++- (void)setAllowFileAccessFromFileURLs:(BOOL)enabled {
++  if (_oneKeyWebEmbedAssets && enabled) { [self oneKeyWebEmbedFailClosed]; return; }
++  _allowFileAccessFromFileURLs = enabled;
++}
++
++- (void)setAllowUniversalAccessFromFileURLs:(BOOL)enabled {
++  if (_oneKeyWebEmbedAssets && enabled) { [self oneKeyWebEmbedFailClosed]; return; }
++  _allowUniversalAccessFromFileURLs = enabled;
++}
++
+ - (void)setSource:(NSDictionary *)source
+ {
+   if (![_source isEqualToDictionary:source]) {
+     _source = [source copy];
++    if (_oneKeyWebEmbedAssets) {
++      _oneKeyWebEmbedGeneration++;
++      _oneKeyWebEmbedCommitted = NO;
++      if (![self isOneKeyWebEmbedFileSource:source]) {
++        [self oneKeyWebEmbedFailClosed];
++        return;
++      }
++    }
+ 
+     if (_webView != nil) {
+       [self visitSource];
+@@ -804,6 +950,7 @@ - (void)setSource:(NSDictionary *)source
+ 
+ - (void)setAllowingReadAccessToURL:(NSString *)allowingReadAccessToURL
+ {
++  if (_oneKeyWebEmbedAssets && allowingReadAccessToURL.length) { [self oneKeyWebEmbedFailClosed]; return; }
+   if (![_allowingReadAccessToURL isEqualToString:allowingReadAccessToURL]) {
+     _allowingReadAccessToURL = [allowingReadAccessToURL copy];
+ 
+@@ -835,6 +982,8 @@ - (void)refreshContentInset
+ 
+ - (void)visitSource
+ {
++  if (_oneKeyWebEmbedAssets &&
++      (_oneKeyWebEmbedBlocked || ![self isOneKeyWebEmbedFileSource:_source])) return;
+   // Check for a static html source first
+   NSString *html = [RCTConvert NSString:_source[@"html"]];
+   if (html) {
+@@ -866,6 +1015,8 @@ - (void)visitSource
+     // passing the redirect urls back here, so we ignore them if trying to load
+     // the same url. We'll expose a call to 'reload' to allow a user to load
+     // the existing page.
++    if (self->_oneKeyWebEmbedAssets && (self->_oneKeyWebEmbedBlocked || webView != self->_webView ||
++        ![self isOneKeyWebEmbedFileURL:request.URL])) return;
+     if ([request.URL isEqual:webView.URL]) {
+       return;
+     }
+@@ -874,7 +1025,7 @@ - (void)visitSource
        [webView loadHTMLString:@"" baseURL:nil];
        return;
      }
@@ -708,7 +1529,7 @@ index 7f5c24d..7311c9e 100644
        [webView loadRequest:request];
      }
      else {
-@@ -1034,6 +1092,14 @@ - (void)setUserAgent:(NSString*)userAgent
+@@ -1034,6 +1185,14 @@ - (void)setUserAgent:(NSString*)userAgent
    _webView.customUserAgent = userAgent;
  }
  
@@ -723,7 +1544,7 @@ index 7f5c24d..7311c9e 100644
  - (void)setScrollEnabled:(BOOL)scrollEnabled
  {
    _scrollEnabled = scrollEnabled;
-@@ -1050,7 +1116,32 @@ - (void)scrollViewDidScroll:(UIScrollView *)scrollView
+@@ -1050,7 +1209,32 @@ - (void)scrollViewDidScroll:(UIScrollView *)scrollView
    if (!_scrollEnabled) {
      scrollView.bounds = _webView.bounds;
    }
@@ -757,7 +1578,7 @@ index 7f5c24d..7311c9e 100644
      NSDictionary *event = @{
        @"contentOffset": @{
          @"x": @(scrollView.contentOffset.x),
-@@ -1071,6 +1162,7 @@ - (void)scrollViewDidScroll:(UIScrollView *)scrollView
+@@ -1071,6 +1255,7 @@ - (void)scrollViewDidScroll:(UIScrollView *)scrollView
          @"height": @(scrollView.frame.size.height)
        },
        @"zoomScale": @(scrollView.zoomScale ?: 1),
@@ -765,7 +1586,7 @@ index 7f5c24d..7311c9e 100644
      };
      _onScroll(event);
    }
-@@ -1149,6 +1241,11 @@ + (void)setCustomCertificatesForHost:(nullable NSDictionary*)certificates {
+@@ -1149,6 +1334,11 @@ + (void)setCustomCertificatesForHost:(nullable NSDictionary*)certificates {
    customCertificatesForHost = certificates;
  }
  
@@ -777,7 +1598,7 @@ index 7f5c24d..7311c9e 100644
  - (void)                    webView:(WKWebView *)webView
    didReceiveAuthenticationChallenge:(NSURLAuthenticationChallenge *)challenge
                    completionHandler:(void (^)(NSURLSessionAuthChallengeDisposition disposition, NSURLCredential * _Nullable))completionHandler
-@@ -1245,44 +1342,8 @@ - (void)webView:(WKWebView *)webView runJavaScriptConfirmPanelWithMessage:(NSStr
+@@ -1245,44 +1435,8 @@ - (void)webView:(WKWebView *)webView runJavaScriptConfirmPanelWithMessage:(NSStr
   * prompt
   */
  - (void)webView:(WKWebView *)webView runJavaScriptTextInputPanelWithPrompt:(NSString *)prompt defaultText:(NSString *)defaultText initiatedByFrame:(WKFrameInfo *)frame completionHandler:(void (^)(NSString *))completionHandler{
@@ -823,7 +1644,7 @@ index 7f5c24d..7311c9e 100644
  }
  
  #if defined(__IPHONE_OS_VERSION_MAX_ALLOWED) && __IPHONE_OS_VERSION_MAX_ALLOWED >= 150000 /* iOS 15 */
-@@ -1294,6 +1355,12 @@ - (void)                         webView:(WKWebView *)webView
+@@ -1294,6 +1448,12 @@ - (void)                         webView:(WKWebView *)webView
                          initiatedByFrame:(WKFrameInfo *)frame
                                      type:(WKMediaCaptureType)type
                           decisionHandler:(void (^)(WKPermissionDecision decision))decisionHandler {
@@ -836,11 +1657,117 @@ index 7f5c24d..7311c9e 100644
    if (_mediaCapturePermissionGrantType == RNCWebViewPermissionGrantType_GrantIfSameHost_ElsePrompt || _mediaCapturePermissionGrantType == RNCWebViewPermissionGrantType_GrantIfSameHost_ElseDeny) {
      if ([origin.host isEqualToString:webView.URL.host]) {
        decisionHandler(WKPermissionDecisionGrant);
+@@ -1329,6 +1489,19 @@ - (void)                  webView:(WKWebView *)webView
+   decidePolicyForNavigationAction:(WKNavigationAction *)navigationAction
+                   decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler
+ {
++    // OneKey patch: native authorization precedes and cannot be overridden by JS.
++    BOOL protectedNavigation = _oneKeyWebEmbedAssets;
++    NSUInteger protectedGeneration = _oneKeyWebEmbedGeneration;
++    if (protectedNavigation) {
++      if (_oneKeyWebEmbedBlocked ||
++          !navigationAction.targetFrame.isMainFrame ||
++          ![self isOneKeyWebEmbedFileURL:navigationAction.request.URL]) {
++        decisionHandler(WKNavigationActionPolicyCancel);
++        return;
++      }
++      // Preserve the existing JS callback and its ability to deny the safe URL.
++    }
++
+     static NSDictionary<NSNumber *, NSString *> *navigationTypes;
+     static dispatch_once_t onceToken;
+ 
+@@ -1365,6 +1538,15 @@ - (void)                  webView:(WKWebView *)webView
+     if (_onShouldStartLoadWithRequest) {
+         int lockIdentifier = [[RNCWebViewDecisionManager getInstance] setDecisionHandler: ^(BOOL shouldStart){
+             dispatch_async(dispatch_get_main_queue(), ^{
++                // OneKey patch: a delayed JS decision cannot authorize a replaced view or mode.
++                if (protectedNavigation != self->_oneKeyWebEmbedAssets ||
++                    (protectedNavigation && (self->_oneKeyWebEmbedBlocked ||
++                      protectedGeneration != self->_oneKeyWebEmbedGeneration ||
++                      webView != self->_webView ||
++                      ![self isOneKeyWebEmbedFileSource:self->_source]))) {
++                    decisionHandler(WKNavigationActionPolicyCancel);
++                    return;
++                }
+                 if (!shouldStart) {
+                     decisionHandler(WKNavigationActionPolicyCancel);
+                     return;
+@@ -1426,6 +1608,7 @@ - (void)                  webView:(WKWebView *)webView
+  */
+ - (void)webViewWebContentProcessDidTerminate:(WKWebView *)webView
+ {
++  if (_oneKeyWebEmbedAssets) { _oneKeyWebEmbedCommitted = NO; _oneKeyWebEmbedGeneration++; }
+   RCTLogWarn(@"Webview Process Terminated");
+   if (_onContentProcessDidTerminate) {
+     NSMutableDictionary<NSString *, id> *event = [self baseEvent];
+@@ -1441,6 +1624,12 @@ - (void)                    webView:(WKWebView *)webView
+   decidePolicyForNavigationResponse:(WKNavigationResponse *)navigationResponse
+                     decisionHandler:(void (^)(WKNavigationResponsePolicy))decisionHandler
+ {
++  if (_oneKeyWebEmbedAssets && (_oneKeyWebEmbedBlocked || !navigationResponse.forMainFrame ||
++      ![self isOneKeyWebEmbedFileURL:navigationResponse.response.URL])) {
++    decisionHandler(WKNavigationResponsePolicyCancel);
++    return;
++  }
++
+   WKNavigationResponsePolicy policy = WKNavigationResponsePolicyAllow;
+   if ([navigationResponse.response isKindOfClass:[NSHTTPURLResponse class]]) {
+     NSHTTPURLResponse *response = (NSHTTPURLResponse *)navigationResponse.response;
+@@ -1485,6 +1674,7 @@ - (void)               webView:(WKWebView *)webView
+   didFailProvisionalNavigation:(WKNavigation *)navigation
+                      withError:(NSError *)error
+ {
++  if (_oneKeyWebEmbedAssets) { _oneKeyWebEmbedCommitted = NO; _oneKeyWebEmbedGeneration++; }
+   if (_onLoadingError) {
+     if ([error.domain isEqualToString:NSURLErrorDomain] && error.code == NSURLErrorCancelled) {
+       // NSURLErrorCancelled is reported when a page has a redirect OR if you load
+@@ -1565,6 +1755,23 @@ -(void)appWillResignActive
+  * Called when the navigation is complete.
+  * @see https://fburl.com/rtys6jlb
+  */
++// OneKey patch: messages are enabled only after the current allowed document commits.
++- (void)webView:(WKWebView *)webView didStartProvisionalNavigation:(WKNavigation *)navigation {
++  if (_oneKeyWebEmbedAssets && webView == _webView) {
++    _oneKeyWebEmbedNavigation = navigation;
++    _oneKeyWebEmbedCommitted = NO;
++    _oneKeyWebEmbedGeneration++;
++  }
++}
++
++- (void)webView:(WKWebView *)webView didCommitNavigation:(WKNavigation *)navigation {
++  if (_oneKeyWebEmbedAssets) {
++    _oneKeyWebEmbedCommitted = !_oneKeyWebEmbedBlocked && webView == _webView && navigation == _oneKeyWebEmbedNavigation &&
++      [self isOneKeyWebEmbedFileSource:_source] &&
++      [self isOneKeyWebEmbedFileURL:webView.URL];
++  }
++}
++
+ - (void)webView:(WKWebView *)webView
+ didFinishNavigation:(WKNavigation *)navigation
+ {
+@@ -1656,6 +1863,7 @@ - (void)setPullToRefreshEnabled:(BOOL)pullToRefreshEnabled
+ 
+ - (void)stopLoading
+ {
++  if (_oneKeyWebEmbedAssets) { _oneKeyWebEmbedCommitted = NO; _oneKeyWebEmbedGeneration++; }
+   [_webView stopLoading];
+ }
+ 
 diff --git a/node_modules/react-native-webview/apple/RNCWebViewManager.mm b/node_modules/react-native-webview/apple/RNCWebViewManager.mm
-index f8f375f..ac5c437 100644
+index f8f375f..914a5f1 100644
 --- a/node_modules/react-native-webview/apple/RNCWebViewManager.mm
 +++ b/node_modules/react-native-webview/apple/RNCWebViewManager.mm
-@@ -102,6 +102,9 @@ - (RNCView *)view
+@@ -59,6 +59,8 @@ - (RNCView *)view
+ RCT_EXPORT_VIEW_PROPERTY(injectedJavaScriptObject, NSString)
+ RCT_EXPORT_VIEW_PROPERTY(javaScriptEnabled, BOOL)
+ RCT_EXPORT_VIEW_PROPERTY(javaScriptCanOpenWindowsAutomatically, BOOL)
++// OneKey patch: expose the same scoped mode in the legacy manager.
++RCT_EXPORT_VIEW_PROPERTY(oneKeyWebEmbedAssets, BOOL)
+ RCT_EXPORT_VIEW_PROPERTY(allowFileAccessFromFileURLs, BOOL)
+ RCT_EXPORT_VIEW_PROPERTY(allowUniversalAccessFromFileURLs, BOOL)
+ RCT_EXPORT_VIEW_PROPERTY(allowsInlineMediaPlayback, BOOL)
+@@ -102,6 +104,9 @@ - (RNCView *)view
  #if defined(__IPHONE_OS_VERSION_MAX_ALLOWED) && __IPHONE_OS_VERSION_MAX_ALLOWED >= 150000 /* iOS 15 */
  RCT_EXPORT_VIEW_PROPERTY(mediaCapturePermissionGrantType, RNCWebViewPermissionGrantType)
  #endif
@@ -850,7 +1777,7 @@ index f8f375f..ac5c437 100644
  
  #if defined(__IPHONE_OS_VERSION_MAX_ALLOWED) && __IPHONE_OS_VERSION_MAX_ALLOWED >= 130000 /* iOS 13 */
  RCT_EXPORT_VIEW_PROPERTY(fraudulentWebsiteWarningEnabled, BOOL)
-@@ -133,6 +136,10 @@ - (RNCView *)view
+@@ -133,6 +138,10 @@ - (RNCView *)view
    view.bounces = json == nil ? true : [RCTConvert BOOL: json];
  }
  
@@ -861,7 +1788,7 @@ index f8f375f..ac5c437 100644
  RCT_CUSTOM_VIEW_PROPERTY(useSharedProcessPool, BOOL, RNCWebViewImpl) {
    view.useSharedProcessPool = json == nil ? true : [RCTConvert BOOL: json];
  }
-@@ -206,6 +213,19 @@ - (RNCView *)view
+@@ -206,6 +215,19 @@ - (RNCView *)view
    }];                                                                                                                                   \
  }
  
@@ -898,7 +1825,7 @@ index a3eef13..b7c14a1 100644
       * Executes the JavaScript string.
       */
 diff --git a/node_modules/react-native-webview/lib/RNCWebViewNativeComponent.d.ts b/node_modules/react-native-webview/lib/RNCWebViewNativeComponent.d.ts
-index 8dd6cef..d773f55 100644
+index 8dd6cef..57348b8 100644
 --- a/node_modules/react-native-webview/lib/RNCWebViewNativeComponent.d.ts
 +++ b/node_modules/react-native-webview/lib/RNCWebViewNativeComponent.d.ts
 @@ -105,6 +105,7 @@ type ScrollEvent = Readonly<{
@@ -917,7 +1844,15 @@ index 8dd6cef..d773f55 100644
      contentInset?: Readonly<{
          top?: Double;
          left?: Double;
-@@ -226,6 +228,8 @@ export interface NativeProps extends ViewProps {
+@@ -180,6 +182,7 @@ export interface NativeProps extends ViewProps {
+     suppressMenuItems?: Readonly<string>[];
+     hasOnFileDownload?: boolean;
+     fraudulentWebsiteWarningEnabled?: WithDefault<boolean, true>;
++    oneKeyWebEmbedAssets?: WithDefault<boolean, false>;
+     allowFileAccessFromFileURLs?: boolean;
+     allowUniversalAccessFromFileURLs?: boolean;
+     applicationNameForUserAgent?: string;
+@@ -226,6 +229,8 @@ export interface NativeProps extends ViewProps {
      userAgent?: string;
      injectedJavaScriptObject?: string;
      paymentRequestEnabled?: boolean;
@@ -927,7 +1862,7 @@ index 8dd6cef..d773f55 100644
  export interface NativeCommands {
      goBack: (viewRef: React.ElementRef<HostComponent<NativeProps>>) => void;
 diff --git a/node_modules/react-native-webview/lib/WebViewTypes.d.ts b/node_modules/react-native-webview/lib/WebViewTypes.d.ts
-index 998cc88..b2f7260 100644
+index 998cc88..69c394a 100644
 --- a/node_modules/react-native-webview/lib/WebViewTypes.d.ts
 +++ b/node_modules/react-native-webview/lib/WebViewTypes.d.ts
 @@ -98,7 +98,14 @@ export type WebViewTerminatedEvent = NativeSyntheticEvent<WebViewNativeEvent>;
@@ -960,7 +1895,7 @@ index 998cc88..b2f7260 100644
      /**
       * A floating-point number that determines how quickly the scroll view
       * decelerates after the user lifts their finger. You may also use the
-@@ -1113,5 +1127,11 @@ export interface WebViewSharedProps extends ViewProps {
+@@ -1113,5 +1127,13 @@ export interface WebViewSharedProps extends ViewProps {
       * Enables support for the Payment Request API for the WebView
       */
      paymentRequestEnabled?: boolean;
@@ -970,10 +1905,12 @@ index 998cc88..b2f7260 100644
 +     * @platform ios, android
 +     */
 +    mediaPermissionWhitelist?: string[];
++    /** OneKey patch: fixed APK WebEmbed origin; Android and iOS, disabled by default. */
++    oneKeyWebEmbedAssets?: boolean;
  }
  export {};
 diff --git a/node_modules/react-native-webview/src/RNCWebViewNativeComponent.ts b/node_modules/react-native-webview/src/RNCWebViewNativeComponent.ts
-index 7f4e6c4..2bcf96c 100644
+index 7f4e6c4..eb0c0ed 100644
 --- a/node_modules/react-native-webview/src/RNCWebViewNativeComponent.ts
 +++ b/node_modules/react-native-webview/src/RNCWebViewNativeComponent.ts
 @@ -130,6 +130,7 @@ type ScrollEvent = Readonly<{
@@ -992,7 +1929,16 @@ index 7f4e6c4..2bcf96c 100644
    contentInset?: Readonly<{
      top?: Double;
      left?: Double;
-@@ -295,6 +297,8 @@ export interface NativeProps extends ViewProps {
+@@ -248,6 +250,8 @@ export interface NativeProps extends ViewProps {
+   fraudulentWebsiteWarningEnabled?: WithDefault<boolean, true>;
+   // !iOS only
+ 
++  // OneKey patch: explicit protected APK WebEmbed instances only.
++  oneKeyWebEmbedAssets?: WithDefault<boolean, false>;
+   allowFileAccessFromFileURLs?: boolean;
+   allowUniversalAccessFromFileURLs?: boolean;
+   applicationNameForUserAgent?: string;
+@@ -295,6 +299,8 @@ export interface NativeProps extends ViewProps {
    userAgent?: string;
    injectedJavaScriptObject?: string;
    paymentRequestEnabled?: boolean;
@@ -1119,7 +2065,7 @@ index 3b0a38b..52e4bce 100644
        // !patch for Android only
        onLoadProgress?.(event);
 diff --git a/node_modules/react-native-webview/src/WebViewTypes.ts b/node_modules/react-native-webview/src/WebViewTypes.ts
-index eca8141..8fe21a6 100644
+index eca8141..b88cf49 100644
 --- a/node_modules/react-native-webview/src/WebViewTypes.ts
 +++ b/node_modules/react-native-webview/src/WebViewTypes.ts
 @@ -159,7 +159,16 @@ export type WebViewRenderProcessGoneEvent =
@@ -1155,7 +2101,7 @@ index eca8141..8fe21a6 100644
    /**
     * A floating-point number that determines how quickly the scroll view
     * decelerates after the user lifts their finger. You may also use the
-@@ -1357,4 +1374,11 @@ export interface WebViewSharedProps extends ViewProps {
+@@ -1357,4 +1374,14 @@ export interface WebViewSharedProps extends ViewProps {
     * Enables support for the Payment Request API for the WebView
     */
    paymentRequestEnabled?: boolean;
@@ -1166,4 +2112,7 @@ index eca8141..8fe21a6 100644
 +   * @platform ios, android
 +   */
 +  mediaPermissionWhitelist?: string[];
++
++  /** OneKey patch: fixed APK WebEmbed origin; Android only, disabled by default. */
++  oneKeyWebEmbedAssets?: boolean;
  }

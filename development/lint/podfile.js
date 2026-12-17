@@ -13,7 +13,7 @@ function extractSingleVersion(source, pattern, label, errors) {
     errors.push(`${label} must declare exactly one CocoaPods version`);
     return null;
   }
-  return matches[0][1];
+  return matches[0].slice(1).find(Boolean) ?? null;
 }
 
 function checkCocoaPodsVersions({ lockfileSource, workflowSource }) {
@@ -32,7 +32,7 @@ function checkCocoaPodsVersions({ lockfileSource, workflowSource }) {
   );
   const activatedVersion = extractSingleVersion(
     workflowSource,
-    /^\s*pod _(\d+\.\d+\.\d+)_ install --deployment\s*$/gmu,
+    /^\s*(?:pod _(\d+\.\d+\.\d+)_ install --deployment|installIosPods\([^,]+,\s*['"](\d+\.\d+\.\d+)['"]\);?)\s*$/gmu,
     IOS_DEV_SHELL_WORKFLOW_PATH,
     errors,
   );

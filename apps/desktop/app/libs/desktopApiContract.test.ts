@@ -145,6 +145,7 @@ describe('desktopApi contract', () => {
     // `supportsShareImageFile` is the binary-side share capability flag;
     // required on both writers so older-binary skew is detectable renderer-side
     expect(typeof info.supportsShareImageFile).toBe('boolean');
+    expect(typeof info.supportsFloatingChart).toBe('boolean');
     // `channel` is optional — may be undefined outside Linux
     if (info.channel !== undefined) {
       expect(typeof info.channel).toBe('string');

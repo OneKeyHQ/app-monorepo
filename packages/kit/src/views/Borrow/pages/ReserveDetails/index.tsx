@@ -1,5 +1,7 @@
 import { Fragment, useCallback, useMemo } from 'react';
 
+import { useIntl } from 'react-intl';
+
 import {
   IconButton,
   Image,
@@ -8,29 +10,32 @@ import {
   Stack,
   XStack,
   YStack,
-  useMedia,
-  useShare,
+  useScrollContentTabBarOffset,
 } from '@onekeyhq/components';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import { Token } from '@onekeyhq/kit/src/components/Token';
-import { useAppRoute } from '@onekeyhq/kit/src/hooks/useAppRoute';
 import { EarnText } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnText';
-import { useDevSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
-import type {
-  ETabEarnRoutes,
-  ITabEarnParamList,
-} from '@onekeyhq/shared/src/routes';
+import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { ETabRoutes } from '@onekeyhq/shared/src/routes';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import type { IBorrowReserveDetail } from '@onekeyhq/shared/types/staking';
 
+import { DiscoveryBrowserProviderMirror } from '../../../Discovery/components/DiscoveryBrowserProviderMirror';
 import { EarnPageContainer } from '../../../Earn/components/EarnPageContainer';
-import { BorrowNavigation } from '../../borrowUtils';
+import { EarnEarningsPeriodProvider } from '../../../Earn/components/EarnTotalEarned/EarnEarningsPeriodContext';
+import { useEarnPhonePhase } from '../../../Earn/earnPhoneRollout';
+import { EarnProviderMirror } from '../../../Earn/EarnProviderMirror';
+import { useIsEarnDesktopDesign } from '../../../Earn/hooks/useEarnLayout';
+import { StickyFormColumn } from '../../../Earn/pages/EarnProtocolDetails/components/StickyFormColumn';
+import { isUnsupportedAaveNativeReserve } from '../../components/borrowNativeReserve.utils';
 
 import { DetailsPart } from './components/DetailsPart';
-import { ManagePositionPart } from './components/ManagePositionPart';
+import { ReservePositionSection } from './components/ReservePositionSection';
+import { ReserveSideRail } from './components/ReserveSideRail';
 import { useBorrowReserveDetailBreadcrumb } from './hooks/useBorrowReserveDetailBreadcrumb';
-import { useBorrowReserveDetailData } from './hooks/useBorrowReserveDetailData';
+import { useReservePage } from './hooks/useReservePage';
+import { ReserveDetailsPhone } from './phone/ReserveDetailsPhone';
 
 function ManagersSection({
   managers,
@@ -58,140 +63,49 @@ function ManagersSection({
 }
 
 const ReserveDetailsPage = () => {
-  const route = useAppRoute<
-    ITabEarnParamList,
-    | ETabEarnRoutes.BorrowReserveDetails
-    | ETabEarnRoutes.BorrowReserveDetailsShare
-  >();
-  const { gtMd } = useMedia();
-  const { shareText } = useShare();
-  const [devSettings] = useDevSettingsPersistAtom();
-
-  // Parse route params, support both normal and share link routes
-  const resolvedParams = useMemo<{
-    networkId: string;
-    provider: string;
-    marketAddress: string;
-    reserveAddress: string;
-    symbol: string;
-    logoURI?: string;
-    accountId?: string;
-    indexedAccountId?: string;
-  }>(() => {
-    const routeParams = route.params;
-
-    // For share link route, query params are passed as route params
-    // Both path params (:networkId, :symbol, :provider) and query params
-    // (?marketAddress=xxx&reserveAddress=xxx) are in route.params
-    return {
-      networkId: routeParams.networkId,
-      provider: routeParams.provider,
-      marketAddress: routeParams.marketAddress,
-      reserveAddress: routeParams.reserveAddress,
-      symbol: routeParams.symbol,
-      logoURI: routeParams.logoURI,
-      accountId: routeParams.accountId,
-      indexedAccountId: routeParams.indexedAccountId,
-    };
-  }, [route.params]);
-
+  const page = useReservePage();
   const {
     networkId,
     provider,
     marketAddress,
     reserveAddress,
-    symbol: routeSymbol,
-    logoURI: routeLogoURI,
-    accountId: routeAccountId,
-    indexedAccountId,
-  } = resolvedParams;
-
-  const {
-    earnAccount,
+    symbol,
+    logoURI,
+    marketLabel,
     details,
-    reserveToken,
-    userInfo,
     isLoading,
     refreshData,
-  } = useBorrowReserveDetailData({
-    accountId: routeAccountId,
-    networkId,
-    indexedAccountId,
-    provider,
-    marketAddress,
-    reserveAddress,
-    resolveTokenMetadata: !routeLogoURI,
-  });
+    isModalPage,
+    isShareMetadataReady,
+    handleShare,
+    position,
+    hasPosition,
+    health,
+    totalEarned,
+    railSides,
+    showsRail,
+    handleAction,
+    handleOpenPortfolio,
+  } = page;
+  const intl = useIntl();
+  const tabBarHeight = useScrollContentTabBarOffset();
+  const isWide = useIsEarnDesktopDesign();
+  const isSheetsPhaseOn = useEarnPhonePhase('sheets');
+  const shareUrl = page.shareUrl;
 
-  const accountId = routeAccountId || earnAccount?.account?.id || '';
-  const symbol = reserveToken?.symbol || routeSymbol;
-  const logoURI = reserveToken?.logoURI || routeLogoURI;
-  const isShareMetadataReady = Boolean(routeLogoURI || reserveToken?.logoURI);
-
-  const shareUrl = useMemo(() => {
-    if (
-      !symbol ||
-      !provider ||
-      !networkId ||
-      !marketAddress ||
-      reserveAddress === undefined
-    ) {
-      return undefined;
-    }
-    return BorrowNavigation.generateBorrowShareLink({
-      networkId,
-      symbol,
-      provider,
-      marketAddress,
-      reserveAddress,
-      logoURI,
-      isDevMode: devSettings.enabled,
-    });
-  }, [
-    symbol,
-    provider,
-    networkId,
-    marketAddress,
-    reserveAddress,
-    logoURI,
-    devSettings.enabled,
-  ]);
-
-  const handleShare = useCallback(() => {
-    if (!shareUrl || !isShareMetadataReady) return;
-    void shareText(shareUrl);
-  }, [isShareMetadataReady, shareUrl, shareText]);
-
-  const { breadcrumbProps } = useBorrowReserveDetailBreadcrumb({
-    symbol,
-    provider,
-  });
-
-  const pageTitle = useMemo(
-    () => (
-      <XStack gap="$3" ai="center">
-        <Token size="md" tokenImageUri={logoURI} />
-        <SizableText size="$headingXl" numberOfLines={1} flexShrink={1}>
-          {symbol}
-        </SizableText>
-      </XStack>
-    ),
-    [symbol, logoURI],
-  );
-
-  const headerTitle = useCallback(
+  const narrowHeaderTitle = useCallback(
     () => (
       <XStack gap="$2" alignItems="center">
-        <Token size="sm" tokenImageUri={logoURI} />
+        <Token size="sm" tokenImageUri={logoURI} symbol={symbol} />
         <SizableText size="$headingLg" numberOfLines={1}>
           {symbol}
         </SizableText>
       </XStack>
     ),
-    [symbol, logoURI],
+    [logoURI, symbol],
   );
 
-  const headerRight = useCallback(
+  const narrowHeaderRight = useCallback(
     () => (
       <IconButton
         testID="borrow-header-right-icon-btn"
@@ -206,15 +120,130 @@ const ReserveDetailsPage = () => {
     [handleShare, isShareMetadataReady, shareUrl],
   );
 
-  if (!gtMd) {
+  const narrowPageFooter = useMemo(() => {
+    if (isWide || isModalPage || !details) {
+      return null;
+    }
+    const isNativeActionUnsupported = isUnsupportedAaveNativeReserve({
+      networkId,
+      providerName: provider,
+      reserveAddress,
+    });
+    const canBorrow = Boolean(details.borrow?.canBeBorrowed);
+    return (
+      <Page.Footer
+        onConfirmText={intl.formatMessage({ id: ETranslations.defi_supply })}
+        confirmButtonProps={{
+          testID: 'borrow-reserve-footer-supply',
+          variant: 'primary',
+          disabled: isNativeActionUnsupported,
+          onPress: () => handleAction('supply'),
+          mb: tabBarHeight,
+        }}
+        {...(canBorrow
+          ? {
+              onCancelText: intl.formatMessage({
+                id: ETranslations.global_borrow,
+              }),
+              cancelButtonProps: {
+                testID: 'borrow-reserve-footer-borrow',
+                variant: 'secondary',
+                disabled: isNativeActionUnsupported,
+                onPress: () => handleAction('borrow'),
+                mb: tabBarHeight,
+              },
+            }
+          : {})}
+      />
+    );
+  }, [
+    details,
+    handleAction,
+    intl,
+    isModalPage,
+    isWide,
+    networkId,
+    provider,
+    reserveAddress,
+    tabBarHeight,
+  ]);
+
+  const { breadcrumbProps } = useBorrowReserveDetailBreadcrumb({
+    symbol,
+    provider,
+    marketLabel,
+  });
+
+  const pageTitle = useMemo(
+    () => (
+      <XStack gap="$3" ai="center">
+        <Token size="md" tokenImageUri={logoURI} symbol={symbol} />
+        <SizableText size="$headingXl" numberOfLines={1} flexShrink={1}>
+          {symbol}
+        </SizableText>
+      </XStack>
+    ),
+    [symbol, logoURI],
+  );
+
+  // Each holding's way out, on its own row of Your position (12-11)
+  const exits = useMemo(() => {
+    const exitOf = (side: 'supply' | 'borrow') =>
+      railSides.find((item) => item.side === side)?.exit;
+    return { withdraw: exitOf('supply'), repay: exitOf('borrow') };
+  }, [railSides]);
+  // The wide page's Your position; the phone design draws its own
+  const positionBlock = useMemo(
+    () =>
+      hasPosition ? (
+        <ReservePositionSection
+          isWide
+          networkId={networkId}
+          supplied={position.supplied}
+          borrowed={position.borrowed}
+          health={health}
+          totalEarned={totalEarned}
+          onOpenPortfolio={handleOpenPortfolio}
+          exits={exits}
+          onAction={handleAction}
+        />
+      ) : null,
+    [
+      exits,
+      handleAction,
+      handleOpenPortfolio,
+      hasPosition,
+      health,
+      networkId,
+      position.borrowed,
+      position.supplied,
+      totalEarned,
+    ],
+  );
+
+  const rates = useMemo(
+    () => ({
+      supply: details?.supply.apyDetail.apy,
+      borrow: details?.borrow.apyDetail.apy,
+    }),
+    [details],
+  );
+
+  if (!isWide) {
+    if (isSheetsPhaseOn) {
+      return <ReserveDetailsPhone page={page} />;
+    }
     return (
       <Page>
-        <Page.Header headerTitle={headerTitle} headerRight={headerRight} />
+        <Page.Header
+          headerTitle={narrowHeaderTitle}
+          headerRight={narrowHeaderRight}
+        />
         <Page.Body>
           <YStack flex={1}>
             <DetailsPart
               details={details}
-              isLoading={isLoading ?? false}
+              isLoading={isLoading}
               onRefresh={refreshData}
               networkId={networkId}
               provider={provider}
@@ -225,6 +254,7 @@ const ReserveDetailsPage = () => {
             />
           </YStack>
         </Page.Body>
+        {narrowPageFooter}
       </Page>
     );
   }
@@ -243,10 +273,10 @@ const ReserveDetailsPage = () => {
       }
     >
       <XStack flexDirection="row">
-        <Stack w="100%" width="65%">
+        <Stack w="100%" {...(isModalPage ? null : { flex: 1, minWidth: 0 })}>
           <DetailsPart
             details={details}
-            isLoading={isLoading ?? false}
+            isLoading={isLoading}
             onRefresh={refreshData}
             networkId={networkId}
             provider={provider}
@@ -255,20 +285,24 @@ const ReserveDetailsPage = () => {
             symbol={symbol}
             logoURI={logoURI}
             onShare={isShareMetadataReady ? handleShare : undefined}
+            position={positionBlock}
           />
         </Stack>
-        <Stack width="35%">
-          <ManagePositionPart
-            accountId={accountId}
-            userInfo={userInfo}
-            networkId={networkId}
-            provider={provider}
-            marketAddress={marketAddress}
-            reserveAddress={reserveAddress}
-            symbol={symbol}
-            logoURI={logoURI}
-          />
-        </Stack>
+        {isModalPage ? null : (
+          <StickyFormColumn>
+            {showsRail ? (
+              <YStack px="$5">
+                <ReserveSideRail
+                  sides={railSides}
+                  rates={rates}
+                  userInfo={details?.userInfo}
+                  symbol={symbol}
+                  onAction={handleAction}
+                />
+              </YStack>
+            ) : null}
+          </StickyFormColumn>
+        )}
       </XStack>
     </EarnPageContainer>
   );
@@ -283,7 +317,13 @@ function ReserveDetailsPageWithProvider() {
       }}
       enabledNum={[0]}
     >
-      <ReserveDetailsPage />
+      <EarnProviderMirror storeName={EJotaiContextStoreNames.earn}>
+        <DiscoveryBrowserProviderMirror>
+          <EarnEarningsPeriodProvider>
+            <ReserveDetailsPage />
+          </EarnEarningsPeriodProvider>
+        </DiscoveryBrowserProviderMirror>
+      </EarnProviderMirror>
     </AccountSelectorProviderMirror>
   );
 }

@@ -93,12 +93,13 @@ jest.mock('@onekeyhq/components', () => {
       children,
     );
   return {
-    Alert: Container,
+    Notice: Container,
     AnimatePresence: Container,
     Button: Container,
     Icon: () => null,
     LinearGradient: Container,
     SizableText: Container,
+    Stack: Container,
     XStack: Container,
     YStack: Container,
     HeightTransition: ({ children }: { children?: ReactNode }) =>

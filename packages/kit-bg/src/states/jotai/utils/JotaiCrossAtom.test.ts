@@ -11,6 +11,7 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   },
 }));
 
+// oxlint-disable-next-line no-restricted-imports -- Test creates isolated Jotai atoms for store fixtures.
 import { atom } from 'jotai';
 
 import appGlobals from '@onekeyhq/shared/src/appGlobals';

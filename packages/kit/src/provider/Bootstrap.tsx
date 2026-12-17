@@ -19,6 +19,7 @@ import {
   useSplitSubView,
   willTabFocusTransition,
 } from '@onekeyhq/components';
+import { getLastBrowserRoute } from '@onekeyhq/components/src/layouts/Navigation/Tab/TabBar/lastBrowserRoute';
 import { ipcMessageKeys } from '@onekeyhq/desktop/app/config';
 import {
   initIntercom,
@@ -58,7 +59,6 @@ import {
 } from '@onekeyhq/shared/src/logger/scopes/perp/perpPageSource';
 import BootRecovery from '@onekeyhq/shared/src/modules/BootRecovery';
 import nativeNetworkThrottle from '@onekeyhq/shared/src/modules/NetworkThrottle';
-import { electronUpdateListeners } from '@onekeyhq/shared/src/modules3rdParty/auto-update/electronUpdateListeners';
 import performance from '@onekeyhq/shared/src/performance';
 import {
   createDistinctChangeCounter,
@@ -88,6 +88,7 @@ import { ESpotlightTour } from '@onekeyhq/shared/src/spotlight';
 import { devSettingSyncStorage } from '@onekeyhq/shared/src/storage/instance/devSettingSyncStorageInstance';
 import { EDevSettingSyncStorageKeys } from '@onekeyhq/shared/src/storage/syncStorageKeys';
 import { setForceSystemBrowserForDebug } from '@onekeyhq/shared/src/utils/openUrlUtils';
+import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
 import { swrCacheUtils } from '@onekeyhq/shared/src/utils/swrCacheUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
@@ -141,6 +142,25 @@ const LazyExtPrimeSubscriptionHandoffOnMount =
         return { default: ExtPrimeSubscriptionHandoffOnMount };
       })
     : null;
+
+// The Perps tab the sidebar shows for the current config, read when the
+// shortcut acts; undefined when Perps is disabled. Same rule as
+// usePerpTabConfig and the Perps app link.
+async function getPerpTabRoute() {
+  // Loaded on demand: a static import would move the Perps atoms into
+  // Bootstrap's startup path on every platform.
+  const { perpsCommonConfigPersistAtom } =
+    await import('@onekeyhq/kit-bg/src/states/jotai/atoms/perps');
+  const { perpConfigCommon, perpConfigLoaded } =
+    await perpsCommonConfigPersistAtom.get();
+  // Same rule as usePerpTabConfig: the sidebar shows the web Perps tab only
+  // when Perps is enabled and set to web. Otherwise keep the original target.
+  const isPerpDisabled =
+    (perpConfigLoaded ?? false) && perpConfigCommon?.disablePerp;
+  return !isPerpDisabled && perpConfigCommon?.usePerpWeb
+    ? ETabRoutes.WebviewPerpTrade
+    : ETabRoutes.Perp;
+}
 
 const useDesktopEvents = platformEnv.isDesktop
   ? () => {
@@ -342,8 +362,16 @@ const useDesktopEvents = platformEnv.isDesktop
           }
           case EShortcutEvents.TabPerps:
             ensureModalClosedAndNavigate(() => {
-              setPerpPageEnterSource(EPerpPageEnterSource.Shortcut);
-              navigation.switchTab(ETabRoutes.Perp);
+              // Resolved after the modals closed: the Perps tab the sidebar
+              // shows for the current config.
+              void getPerpTabRoute().then((perpTabRoute) => {
+                // Only an actual entry may record the source, or a later
+                // visit would consume it.
+                if (willTabFocusTransition(perpTabRoute)) {
+                  setPerpPageEnterSource(EPerpPageEnterSource.Shortcut);
+                }
+                navigation.switchTab(perpTabRoute);
+              });
             });
             break;
           case EShortcutEvents.TabReferAFriend:
@@ -358,7 +386,8 @@ const useDesktopEvents = platformEnv.isDesktop
             break;
           case EShortcutEvents.TabBrowser:
             ensureModalClosedAndNavigate(() => {
-              navigation.switchTab(ETabRoutes.Discovery);
+              // Back to the browser page the sidebar icon would restore.
+              navigation.switchTab(getLastBrowserRoute());
             });
             break;
           case EShortcutEvents.TabDeveloper:
@@ -623,13 +652,6 @@ export const useCheckUpdateOnDesktop =
   platformEnv.isDesktop && !platformEnv.isDesktopStore
     ? () => {
         useEffect(() => {
-          const subscription = electronUpdateListeners.onDownloadedFileEvent?.(
-            (downloadUrl) => {
-              void backgroundApiProxy.serviceAppUpdate.updateDownloadUrl(
-                downloadUrl,
-              );
-            },
-          );
           setTimeout(async () => {
             const updateInfo =
               await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
@@ -654,31 +676,9 @@ export const useCheckUpdateOnDesktop =
               void backgroundApiProxy.serviceAppUpdate.resetToManualInstall();
             }
           }, 0);
-          return () => {
-            subscription?.();
-          };
         }, []);
       }
     : noop;
-
-export const useClearStorageOnExtension = platformEnv.isExtension
-  ? () => {
-      useEffect(() => {
-        appEventBus.on(EAppEventBusNames.ClearStorageOnExtension, () => {
-          try {
-            globalThis.localStorage.clear();
-          } catch {
-            console.error('window.localStorage.clear() error');
-          }
-          try {
-            globalThis.sessionStorage.clear();
-          } catch {
-            console.error('window.sessionStorage.clear() error');
-          }
-        });
-      }, []);
-    }
-  : noop;
 
 export const useRemindDevelopmentBuildExtension =
   platformEnv.isExtensionDevelopmentBuild
@@ -731,30 +731,28 @@ export const useTabletDetailView = () => {
         }, 10);
       };
       const onCleanTokenDetailInTabletDetailView = () => {
-        appNavigation.dispatch((state) => {
-          // Filter out only token detail pages, keep others (like banner list)
-          const filteredRoutes = state.routes.filter(
-            (route) =>
-              route.name !== ETabMarketRoutes.MarketDetailV2 &&
-              route.name !== ETabMarketRoutes.MarketNativeDetail,
-          );
+        // A tab switch can still be settling on the previous stack. Even POP(0)
+        // can commit that stack again and undo the pending switch to Market.
+        const root = rootNavigationRef.current?.getRootState();
+        const main = root?.routes[root.index];
+        if (main?.name !== ERootRoutes.Main) return;
+        const tabs = main.state;
+        const tab = tabs?.routes[tabs.index ?? 0];
+        if (tab?.name !== ETabRoutes.Market) return;
+        const stack = tab.state;
+        if (stack?.stale !== false) return;
 
-          // If no token detail routes were removed, do nothing
-          if (filteredRoutes.length === state.routes.length) {
-            return StackActions.pop(0);
-          }
+        const routes = stack.routes.filter(
+          (route) =>
+            route.name !== ETabMarketRoutes.MarketDetailV2 &&
+            route.name !== ETabMarketRoutes.MarketNativeDetail,
+        );
+        if (routes.length === stack.routes.length) return;
 
-          // If all routes would be removed, clear all
-          if (filteredRoutes.length === 0) {
-            return StackActions.pop(state.routes.length);
-          }
-
-          return CommonActions.reset({
-            ...state,
-            routes: filteredRoutes,
-            index: filteredRoutes.length - 1,
-          });
-        });
+        const action = routes.length
+          ? CommonActions.reset({ ...stack, routes, index: routes.length - 1 })
+          : StackActions.pop(stack.routes.length);
+        appNavigation.dispatch({ ...action, target: stack.key });
       };
       appEventBus.on(EAppEventBusNames.SwitchTabBar, onSwitchTabBar);
       appEventBus.on(
@@ -1093,7 +1091,13 @@ export function Bootstrap() {
   useIPadMainMenu();
   useLaunchEvents();
   useCheckUpdateOnDesktop();
-  useClearStorageOnExtension();
+  useEffect(() => {
+    const isolate = () => resetUtils.startResetting();
+    appEventBus.on(EAppEventBusNames.AppResetIsolating, isolate);
+    return () => {
+      appEventBus.off(EAppEventBusNames.AppResetIsolating, isolate);
+    };
+  }, []);
   useRemindDevelopmentBuildExtension();
   useTabletDetailView();
   return (

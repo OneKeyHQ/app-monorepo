@@ -9,6 +9,9 @@ import { createSwapReviewQuoteExpiredError } from '@onekeyhq/shared/src/errors/s
 import { EOneKeyErrorClassNames } from '@onekeyhq/shared/src/errors/types/errorTypes';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { createNativeStorageMigrationInconsistentErrorMessage } from '@onekeyhq/shared/src/storage/nativeStorageTypes';
+import { isLeverageUpdateNotApplied } from '@onekeyhq/shared/src/utils/hyperLiquidErrorResolver';
+
+import type { IBackgroundThreadResponsePayload } from './rpcProtocol';
 
 const mockSharedRPCWrite = jest.fn();
 const mockSharedRPCRegisterReadinessKey = jest.fn();
@@ -304,6 +307,41 @@ describe('background thread RPC handler', () => {
   });
 
   it.each([
+    'serviceNotification.handleColdStartByNotification',
+    'serviceNotification.getPendingNotificationClick',
+    'serviceNotification.confirmNotificationClick',
+    'serviceNotification.requestOpenSupportConversation',
+  ])(
+    'preserves failure propagation without logging notification data for %s',
+    async (method) => {
+      const { setBackgroundThreadRequestExecutor } =
+        await import('./setupBackgroundThreadRPCHandler');
+      const privateText = 'Synthetic private title, body and account URL';
+      const error = new Error(privateText);
+      setBackgroundThreadRequestExecutor(() => Promise.reject(error));
+      mockNativeLoggerWrite.mockClear();
+      mockSharedRPCWrite.mockClear();
+
+      dispatchServiceRequest('notification-failure', method, [
+        { title: privateText },
+      ]);
+      await flushRequest();
+
+      expect(getResponse('notification-failure')).toMatchObject({
+        ok: false,
+        error: { message: privateText },
+      });
+      expect(mockNativeLoggerWrite).toHaveBeenCalledWith(
+        'error',
+        expect.stringContaining('message=notification-rpc-failure'),
+      );
+      expect(JSON.stringify(mockNativeLoggerWrite.mock.calls)).not.toContain(
+        privateText,
+      );
+    },
+  );
+
+  it.each([
     ['serviceSend.signAndSendTransaction', true],
     ['serviceSend.batchSignAndSendTransaction', false],
   ])(
@@ -325,6 +363,38 @@ describe('background thread RPC handler', () => {
           },
         },
       });
+    },
+  );
+
+  it.each([
+    {
+      message: 'Cannot lower leverage with an open position',
+      data: { leverageUpdateNotApplied: true, detail: 'must-not-cross' },
+      notApplied: true,
+    },
+    { message: 'Connection reset', data: undefined, notApplied: false },
+  ])(
+    'transports the leverage outcome for "$message"',
+    async ({ message, data, notApplied }) => {
+      const { setBackgroundThreadRequestExecutor } =
+        await import('./setupBackgroundThreadRPCHandler');
+      const error = Object.assign(new Error(message), { data });
+      setBackgroundThreadRequestExecutor(() => Promise.reject(error));
+      dispatchServiceRequest(
+        'leverage',
+        'serviceHyperliquidExchange.updateLeverage',
+        [],
+      );
+      await flushRequest();
+
+      const response = getResponse(
+        'leverage',
+      ) as IBackgroundThreadResponsePayload;
+      expect(response.error?.message).toBe(message);
+      expect(isLeverageUpdateNotApplied(response.error)).toBe(notApplied);
+      expect(response.error?.data).toStrictEqual(
+        notApplied ? { leverageUpdateNotApplied: true } : undefined,
+      );
     },
   );
 

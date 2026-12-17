@@ -4,6 +4,7 @@ import {
   ESecretEncryptPayloadFormat,
   decryptAsyncWithMetadata,
 } from '@onekeyhq/core/src/secret';
+import { getPbkdf2KdfParamsForNonDbTx } from '@onekeyhq/shared/src/appCrypto/modules/pbkdf2';
 import { ECloudBackupProviderType } from '@onekeyhq/shared/src/cloudBackup/cloudBackupTypes';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -13,6 +14,8 @@ import secureStorage from '@onekeyhq/shared/src/storage/instance/secureStorageIn
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 
 import { encryptStringAsyncWithFormat } from '../../utils/secretEncryptFormat';
+
+import { RecoveryCacheErasureError } from './RecoveryCacheErasureError';
 
 // Dedicated device-only recovery material, outside all wallet/settings databases.
 // This item contains only scopes, key references and authenticated ciphertext.
@@ -151,6 +154,7 @@ export class LocalBackupPasswordCache {
           allowRawPassword: true,
           aad: cacheKey,
           dataType: DATA_TYPE,
+          ...getPbkdf2KdfParamsForNonDbTx(),
           enablePbkdf2Cache: false,
         });
         if (result.format !== ESecretEncryptPayloadFormat.v2) return undefined;
@@ -217,6 +221,7 @@ export class LocalBackupPasswordCache {
           format: 'v2',
           aad: cacheKey,
           dataType: DATA_TYPE,
+          ...getPbkdf2KdfParamsForNonDbTx(),
           enablePbkdf2Cache: false,
         });
         // Journal the reference before creating the key, so interrupted writes
@@ -345,24 +350,24 @@ export class LocalBackupPasswordCache {
             failed = true;
           }
         }
-        if (failed) throw new OneKeyLocalError('Recovery cache erasure failed');
+        if (failed) throw new RecoveryCacheErasureError();
         this.assertPersistenceAvailable();
         await secureStorage.removeSecureItem(MANIFEST_KEY);
         this.assertPersistenceAvailable();
         if (await secureStorage.getSecureItem(MANIFEST_KEY)) {
-          throw new OneKeyLocalError('Recovery cache erasure failed');
+          throw new RecoveryCacheErasureError();
         }
         this.assertPersistenceAvailable();
         // Keep the independent intent until every key and the manifest are gone.
         await secureStorage.removeSecureItem(ERASURE_KEY);
         this.assertPersistenceAvailable();
         if (await secureStorage.getSecureItem(ERASURE_KEY)) {
-          throw new OneKeyLocalError('Recovery cache erasure failed');
+          throw new RecoveryCacheErasureError();
         }
         this.assertPersistenceAvailable();
         this.erasurePending = false;
       } catch {
-        throw new OneKeyLocalError('Recovery cache erasure failed');
+        throw new RecoveryCacheErasureError();
       }
     });
   }

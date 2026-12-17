@@ -7,7 +7,6 @@ import {
   closeAllDialogInstances,
   getDialogInstances,
   getFormInstances,
-  isNativeTablet,
   rootNavigationRef,
 } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -17,9 +16,18 @@ import { ERootRoutes } from '@onekeyhq/shared/src/routes';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
 const REFERRAL_BIND_BLOCKED_TOAST_DURATION = 60 * 60 * 1000;
+// While the toast waits, overlays closed by the user (not through its action)
+// are noticed on this interval. Dialogs have no close event to listen to.
+const REFERRAL_OVERLAY_WATCH_INTERVAL = 300;
+// Overlays must stay closed for this many checks in a row, so a modal that is
+// being replaced by another one does not let the binding through.
+const REFERRAL_OVERLAY_CLOSED_CHECKS = 2;
 const REFERRAL_BLOCKING_ROOT_ROUTE_NAMES = new Set<string>([
   ERootRoutes.Modal,
   ERootRoutes.iOSFullScreen,
+  // A confirmation's own sheet on a phone: closing it answers the request.
+  ERootRoutes.ConfirmSheet,
+  ERootRoutes.WalletConnectApproval,
   ERootRoutes.FullScreenPush,
   ERootRoutes.WebView,
   ERootRoutes.Onboarding,
@@ -221,19 +229,28 @@ export function showReferralBlockingOverlayToast({
 
   void referralBlockingToast?.close();
   let isHandlingContinue = false;
+  let overlayWatchTimer: ReturnType<typeof setInterval> | undefined;
   const currentToastRef: {
     current?: ReturnType<typeof Toast.message>;
   } = {};
   const closeCurrentToast = () => {
     void currentToastRef.current?.close();
   };
+  const stopOverlayWatch = () => {
+    if (overlayWatchTimer !== undefined) {
+      clearInterval(overlayWatchTimer);
+      overlayWatchTimer = undefined;
+    }
+  };
   const canContinue = () =>
     currentToken === referralBlockingToastToken && (shouldContinue?.() ?? true);
-  const shouldShowCloseAction = !isNativeTablet();
-  const handleCloseAndContinue = () => {
+  // `closeOverlays`: the toast action closes what is still open first; when
+  // the user already closed everything, the binding goes straight on.
+  const continueBinding = ({ closeOverlays }: { closeOverlays: boolean }) => {
     if (isHandlingContinue) {
       return;
     }
+    stopOverlayWatch();
     if (!canContinue()) {
       closeCurrentToast();
       return;
@@ -242,11 +259,12 @@ export function showReferralBlockingOverlayToast({
     closeCurrentToast();
     void (async () => {
       try {
-        if (
-          !(await closeReferralBlockingOverlays({
-            shouldContinue: canContinue,
-          }))
-        ) {
+        const isReady = closeOverlays
+          ? await closeReferralBlockingOverlays({
+              shouldContinue: canContinue,
+            })
+          : canContinue() && !hasReferralBlockingOverlayOpen();
+        if (!isReady) {
           return;
         }
         await onContinue({ shouldContinue: canContinue });
@@ -271,6 +289,8 @@ export function showReferralBlockingOverlayToast({
       id: ETranslations.referral_close_current_popup_desc,
     }),
     onClose: () => {
+      // Dismissed, replaced by a newer referral, or closed to continue.
+      stopOverlayWatch();
       if (
         currentToken === referralBlockingToastToken &&
         referralBlockingToast === currentToastRef.current
@@ -278,22 +298,35 @@ export function showReferralBlockingOverlayToast({
         referralBlockingToast = undefined;
       }
     },
-    ...(shouldShowCloseAction
-      ? {
-          actionsAlign: 'left' as const,
-          actions: {
-            testID: 'referral-bind-close-current-window-toast-btn',
-            variant: 'primary' as const,
-            // eslint-disable-next-line onekey/no-app-locale-main-thread -- deep-link overlay guard can run outside React render.
-            label: appLocale.intl.formatMessage({
-              id: ETranslations.explore_close_all,
-            }),
-            onPress: handleCloseAndContinue,
-          },
-        }
-      : {}),
+    // On tablets too: the toast stays up for an hour, and short of closing
+    // every overlay by hand this action is the way on to the binding.
+    actions: {
+      testID: 'referral-bind-close-current-window-toast-btn',
+      variant: 'primary',
+      // eslint-disable-next-line onekey/no-app-locale-main-thread -- deep-link overlay guard can run outside React render.
+      label: appLocale.intl.formatMessage({
+        id: ETranslations.explore_close_all,
+      }),
+      onPress: () => {
+        continueBinding({ closeOverlays: true });
+      },
+    },
   });
   referralBlockingToast = currentToastRef.current;
+
+  // OK-68819: closing the overlays by hand also lets the binding go on.
+  let closedChecks = 0;
+  overlayWatchTimer = setInterval(() => {
+    if (!canContinue()) {
+      stopOverlayWatch();
+      closeCurrentToast();
+      return;
+    }
+    closedChecks = hasReferralBlockingOverlayOpen() ? 0 : closedChecks + 1;
+    if (closedChecks >= REFERRAL_OVERLAY_CLOSED_CHECKS) {
+      continueBinding({ closeOverlays: false });
+    }
+  }, REFERRAL_OVERLAY_WATCH_INTERVAL);
 
   return true;
 }

@@ -4,6 +4,7 @@ import {
   getTradingViewNativeChartLegend,
   getTradingViewNativeChartLegendRowLayout,
   getTradingViewNativeChartLegendRowLayouts,
+  getTradingViewNativeDataPanelRows,
   getTradingViewNativeVolumeAxisLabel,
 } from './chartLegend';
 
@@ -286,6 +287,23 @@ describe('TradingViewNative chart legend', () => {
     ]);
   });
 
+  it('scales the picker badge geometry around the same vertical center', () => {
+    const rows = getTradingViewNativeChartLegendRowLayouts({
+      items: [
+        { label: 'Perp', badge: 'market', value: '' },
+        { label: 'xyz', badge: 'dex', value: '' },
+      ],
+      measureTextWidth: (text) => text.length * 5.5,
+      maxX: 64,
+      top: 2,
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].segments.map((segment) => segment.badgeRect)).toEqual([
+      { x: 8, y: 0.5, width: 24.5, height: 14 },
+      { x: 37.75, y: 0.5, width: 23.625, height: 14 },
+    ]);
+  });
+
   it('moves overflowing legend items to a visible second row', () => {
     const layout = getTradingViewNativeChartLegendRowLayout({
       items: [
@@ -340,4 +358,160 @@ describe('TradingViewNative chart legend', () => {
       );
     },
   );
+});
+
+describe('TradingViewNative crosshair data panel rows', () => {
+  const labels = {
+    amplitude: 'Amplitude',
+    change: 'Change',
+    changePercent: 'Change %',
+    close: 'Close',
+    high: 'High',
+    low: 'Low',
+    open: 'Open',
+    price: 'Price',
+    time: 'Time',
+    volume: 'Volume',
+  };
+  const point = { o: 58_934.83, h: 59_639.82, l: 52_200, c: 53_040.6, t: 1 };
+
+  it('lists the candle against the previous close', () => {
+    expect(
+      getTradingViewNativeDataPanelRows({
+        labels,
+        point: { ...point, v: 49_144.53 },
+        previousClose: 58_934.83,
+        showVolume: true,
+        time: '12-03',
+      }),
+    ).toEqual([
+      { key: 'time', label: 'Time', value: '12-03' },
+      { key: 'open', label: 'Open', value: '58934.83' },
+      { key: 'high', label: 'High', value: '59639.82' },
+      { key: 'low', label: 'Low', value: '52200' },
+      { key: 'close', label: 'Close', value: '53040.6' },
+      {
+        key: 'change',
+        label: 'Change',
+        value: '-5894.23',
+        valueColorRole: 'trend',
+      },
+      {
+        key: 'changePercent',
+        label: 'Change %',
+        value: '-10.00%',
+        valueColorRole: 'trend',
+      },
+      { key: 'amplitude', label: 'Amplitude', value: '12.62%' },
+      { key: 'volume', label: 'Volume', value: '49.14K' },
+    ]);
+  });
+
+  it('measures the first candle against its own open', () => {
+    const rows = getTradingViewNativeDataPanelRows({
+      labels,
+      point: { o: 100, h: 110, l: 95, c: 105, t: 1, v: 0 },
+      showVolume: false,
+      time: '12-03 08:00',
+    });
+
+    expect(rows.map((row) => row.value)).toEqual([
+      '12-03 08:00',
+      '100',
+      '110',
+      '95',
+      '105',
+      '+5',
+      '+5.00%',
+      '15.00%',
+    ]);
+  });
+
+  it('leaves the change rows out when the chart hides the price change', () => {
+    expect(
+      getTradingViewNativeDataPanelRows({
+        labels,
+        point: { ...point, v: 1 },
+        previousClose: 58_934.83,
+        showChange: false,
+        showVolume: true,
+        time: '',
+      }).map((row) => row.key),
+    ).toEqual(['time', 'open', 'high', 'low', 'close', 'amplitude', 'volume']);
+  });
+
+  it('reads a zero volume as not reported where the feed says so', () => {
+    const volumeOf = (v: number, zeroVolumeIsMissing?: boolean) =>
+      getTradingViewNativeDataPanelRows({
+        labels,
+        point: { ...point, v },
+        showVolume: true,
+        time: '',
+        zeroVolumeIsMissing,
+      }).at(-1)?.value;
+
+    expect(volumeOf(0, true)).toBe('--');
+    expect(volumeOf(12, true)).toBe('12');
+    // Elsewhere a zero means nothing traded.
+    expect(volumeOf(0)).toBe('0');
+  });
+
+  it('reads the change at the price precision and drops the sign of zero', () => {
+    const valuesFor = (close: number, priceDecimalPlaces?: number) =>
+      getTradingViewNativeDataPanelRows({
+        labels,
+        point: { o: 100, h: 101, l: 99, c: close, t: 1, v: 0 },
+        previousClose: 100,
+        priceDecimalPlaces,
+        showVolume: false,
+        time: '',
+      })
+        .slice(5, 7)
+        .map((row) => row.value);
+
+    expect(valuesFor(103.456_789)).toEqual(['+3.46', '+3.46%']);
+    expect(valuesFor(100.3, 1)).toEqual(['+0.3', '+0.30%']);
+    expect(valuesFor(99.999, 1)).toEqual(['0', '0.00%']);
+    expect(valuesFor(100)).toEqual(['0', '0.00%']);
+  });
+
+  it('keeps the rows of a candle without a usable reference', () => {
+    const rows = getTradingViewNativeDataPanelRows({
+      labels,
+      point: { o: 0, h: 1, l: 0, c: 1, t: 1, v: 0 },
+      showVolume: true,
+      time: '',
+    });
+
+    expect(rows.map((row) => `${row.label} ${row.value}`).slice(5)).toEqual([
+      'Change --',
+      'Change % --',
+      'Amplitude --',
+      'Volume 0',
+    ]);
+  });
+
+  it('lists the close only for a chart type that draws closes', () => {
+    expect(
+      getTradingViewNativeDataPanelRows({
+        chartType: 'line',
+        labels,
+        point: { o: 100, h: 110, l: 95, c: 98, t: 1, v: 1_250_000 },
+        previousClose: 100,
+        showVolume: true,
+        time: '2026-12-03',
+      }),
+    ).toEqual([
+      { key: 'time', label: 'Time', value: '2026-12-03' },
+      { key: 'price', label: 'Price', value: '98' },
+      { key: 'change', label: 'Change', value: '-2', valueColorRole: 'trend' },
+      {
+        key: 'changePercent',
+        label: 'Change %',
+        value: '-2.00%',
+        valueColorRole: 'trend',
+      },
+      { key: 'volume', label: 'Volume', value: '1.25M' },
+    ]);
+  });
 });

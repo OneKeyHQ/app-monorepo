@@ -780,6 +780,58 @@ describe('main thread background runner', () => {
     );
   });
 
+  it('does not log fields from a notification rejection on main', async () => {
+    await import('./setupMainThreadBackgroundRunner');
+    mockNativeLoggerWrite.mockClear();
+    const transport = (
+      globalThis as typeof globalThis & {
+        __onekeyNativeBackgroundThreadTransport: {
+          callServiceRequest: (
+            request: {
+              type: 'service-call';
+              method: string;
+              params: unknown[];
+              sync: boolean;
+            },
+            localFallback: () => Promise<unknown>,
+          ) => Promise<unknown>;
+        };
+      }
+    ).__onekeyNativeBackgroundThreadTransport;
+    const result = transport.callServiceRequest(
+      {
+        type: 'service-call',
+        method: 'serviceNotification.handleColdStartByNotification',
+        params: [],
+        sync: false,
+      },
+      () => Promise.resolve(undefined),
+    );
+    const request = mockSharedRPCWrite.mock.calls
+      .map(([key]) => key as string)
+      .findLast((key) => key.startsWith('onekey:bg:req:'));
+    const callId = request?.slice('onekey:bg:req:'.length);
+    const error = {
+      name: 'synthetic-private-name',
+      code: 'synthetic-private-code',
+      message: 'synthetic-private-message',
+    };
+
+    mockInboundMessageHandler?.(
+      `onekey:bg:res:${callId}`,
+      JSON.stringify({ ok: false, error }),
+    );
+
+    await expect(result).rejects.toMatchObject(error);
+    expect(mockNativeLoggerWrite).toHaveBeenCalledWith(
+      'info',
+      expect.stringContaining(`callId=${callId}, ok=false`),
+    );
+    expect(JSON.stringify(mockNativeLoggerWrite.mock.calls)).not.toContain(
+      'synthetic-private-',
+    );
+  });
+
   it('rehydrates a trusted swap expiry from the background transport', async () => {
     const {
       buildSafeBackgroundThreadErrorData,

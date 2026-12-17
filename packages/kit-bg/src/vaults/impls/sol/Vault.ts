@@ -18,6 +18,7 @@ import {
 } from '@metaplex-foundation/mpl-token-metadata';
 import {
   ASSOCIATED_TOKEN_PROGRAM_ID,
+  AuthorityType,
   TOKEN_2022_PROGRAM_ID,
   TOKEN_PROGRAM_ID,
   TokenInstruction,
@@ -226,6 +227,9 @@ const SOL_SIGNED_TX_MAX_VALIDITY_MS = timerUtils.getTimeDurationMs({
 const SOL_BROADCAST_STATUS_MAX_WAIT_MS = timerUtils.getTimeDurationMs({
   minute: 10,
 });
+// How long a blockhash re-stamped right before signing is said to last: 150 blocks at today's 200 ms slots. Slower
+// cadences only give more time, so the device's countdown never promises more than there is.
+const SOL_SIGN_VALID_MS = timerUtils.getTimeDurationMs({ seconds: 30 });
 const SOL_BROADCAST_STATUS_POLL_INTERVAL_MS = timerUtils.getTimeDurationMs({
   seconds: 2,
 });
@@ -274,6 +278,39 @@ function hasSolBlockhashExpiry(encodedTx: IDecodedTx['encodedTx']): boolean {
   } catch {
     return false;
   }
+}
+
+// The token programs' instruction that carries other instructions inside it.
+const TOKEN_BATCH_INSTRUCTION = 255;
+
+// An instruction that gives another address control of an account: the system program's assign (its owner program),
+// or a token account's owner changed. Drainers ask for either; wallets and sites almost never do.
+export function isAccountHandoverInstruction(
+  instruction: TransactionInstruction,
+) {
+  const programId = instruction.programId.toString();
+  try {
+    if (programId === SystemProgram.programId.toString()) {
+      const type = SystemInstruction.decodeInstructionType(instruction);
+      return type === 'Assign' || type === 'AssignWithSeed';
+    }
+    if (
+      programId === TOKEN_PROGRAM_ID.toString() ||
+      programId === TOKEN_2022_PROGRAM_ID.toString()
+    ) {
+      // Read by its leading bytes, as the token programs read it: they ignore what follows the new owner, so a strict
+      // decoder that rejects extra bytes would miss an owner change the program still makes.
+      const [tag, authorityType] = instruction.data;
+      if (tag === TokenInstruction.SetAuthority) {
+        return authorityType === AuthorityType.AccountOwner;
+      }
+      // A batch's own instructions aren't read here, so it counts as a handover rather than pass unread.
+      return tag === TOKEN_BATCH_INSTRUCTION;
+    }
+  } catch {
+    // Not one this can read.
+  }
+  return false;
 }
 
 export default class Vault extends VaultBase {
@@ -895,8 +932,10 @@ export default class Vault extends VaultBase {
     let fetched: Awaited<ReturnType<Vault['_getRecentBlockHash']>>;
     let recentBlockhash: string;
     let lastValidBlockHeight: number;
+    let fetchedAt: number;
     try {
       fetched = await this._getRecentBlockHash(diagnostic);
+      fetchedAt = Date.now();
       ({ recentBlockhash, lastValidBlockHeight } = fetched);
     } catch (error) {
       // Signing with the original blockhash is still the best effort when
@@ -927,7 +966,12 @@ export default class Vault extends VaultBase {
       status: 'succeeded',
       durationMs: Date.now() - refreshStartedAt,
     });
-    return { ...unsignedTx, encodedTx, solanaTxDiagnostic };
+    return {
+      ...unsignedTx,
+      encodedTx,
+      solanaTxDiagnostic,
+      signValidUntil: fetchedAt + SOL_SIGN_VALID_MS,
+    };
   }
 
   override async checkSignedTxBroadcastStatus({
@@ -1776,6 +1820,7 @@ export default class Vault extends VaultBase {
 
       extraInfo,
       encodedTx,
+      handsOverAccount: instructions.some(isAccountHandoverInstruction),
     };
 
     return decodedTx;

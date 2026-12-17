@@ -21,6 +21,8 @@ jest.mock('@onekeyfe/react-native-bundle-update', () => ({
   ReactNativeBundleUpdate: {
     installBundle: jest.fn(),
     setCurrentUpdateBundleData: jest.fn(),
+    clearBundle: jest.fn(),
+    resetToBuiltInBundle: jest.fn(),
   },
 }));
 jest.mock('@onekeyfe/react-native-app-update', () => ({
@@ -389,5 +391,72 @@ describe('native bundle install concurrency', () => {
       expect.objectContaining(nextTarget),
     );
     expect(restart).toHaveBeenCalledTimes(2);
+  });
+
+  test('rejects empty downloadUrl in downloadASC/verifyASC/verifyPackage instead of silently passing (V1)', async () => {
+    const dlAscErr = await AppUpdate.downloadASC({ downloadUrl: '   ' }).catch(
+      (e: unknown) => e,
+    );
+    expect(getUpdateError(dlAscErr, 'downloadASC')).toEqual({
+      code: EUpdateErrorCode.invalidArgument,
+      step: 'downloadASC',
+    });
+
+    const verifyAscErr = await AppUpdate.verifyASC({ downloadUrl: '' }).catch(
+      (e: unknown) => e,
+    );
+    expect(getUpdateError(verifyAscErr, 'verifyASC')).toEqual({
+      code: EUpdateErrorCode.invalidArgument,
+      step: 'verifyASC',
+    });
+
+    const verifyPkgErr = await AppUpdate.verifyPackage({
+      downloadUrl: '',
+    }).catch((e: unknown) => e);
+    expect(getUpdateError(verifyPkgErr, 'verifyPackage')).toEqual({
+      code: EUpdateErrorCode.invalidArgument,
+      step: 'verifyPackage',
+    });
+  });
+
+  test('clearBundle releases sticky bundleInstallTarget so a new target can install (V6)', async () => {
+    const firstTarget = { latestVersion: '6.6.1', bundleVersion: '24910529' };
+    const nextTarget = { latestVersion: '6.6.1', bundleVersion: '24910530' };
+    await BundleUpdate.installBundle(firstTarget);
+    await BundleUpdate.clearBundle();
+
+    await expect(
+      BundleUpdate.installBundle(nextTarget),
+    ).resolves.toBeUndefined();
+    expect(installBundle).toHaveBeenCalledTimes(2);
+  });
+
+  test('BundleUpdateInstallLockReset clears completed target across runtimes without disrupting an in-flight install', async () => {
+    let resolveInFlight!: () => void;
+    installBundle.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveInFlight = resolve;
+        }),
+    );
+    const firstTarget = { latestVersion: '6.6.1', bundleVersion: '24910529' };
+    const nextTarget = { latestVersion: '6.6.1', bundleVersion: '24910530' };
+
+    const inFlight = BundleUpdate.installBundle(firstTarget);
+    // Cleanup event while install is still in flight must not break serialization.
+    appEventBus.emit(EAppEventBusNames.BundleUpdateInstallLockReset, undefined);
+    await expect(BundleUpdate.installBundle(nextTarget)).rejects.toThrow(
+      'BUNDLE_INSTALL_TARGET_CONFLICT',
+    );
+
+    resolveInFlight();
+    await inFlight;
+
+    // Once settled, a background cleanup event clears the completed sticky lock.
+    appEventBus.emit(EAppEventBusNames.BundleUpdateInstallLockReset, undefined);
+    await expect(
+      BundleUpdate.installBundle(nextTarget),
+    ).resolves.toBeUndefined();
+    expect(installBundle).toHaveBeenCalledTimes(2);
   });
 });

@@ -1972,3 +1972,44 @@ describe('mergeTokenMetadataWithCustomDataBatchSync', () => {
     });
   });
 });
+
+describe('custom token metadata identity', () => {
+  const custom: IAccountToken = {
+    $key: 'custom',
+    networkId: 'sol--101',
+    address: 'MintA',
+    decimals: 6,
+    isNative: false,
+    symbol: 'CUSTOM',
+    name: 'Custom name',
+  };
+
+  it('matches only the row network and honors address case on Solana', () => {
+    const differentMint = { ...custom, address: 'Minta', name: '' };
+    const differentNetwork = { ...custom, networkId: 'evm--1', name: '' };
+    const matchingMint = { ...custom, symbol: 'Existing', name: '' };
+    const result = mergeTokenMetadataWithCustomDataBatchSync({
+      tokens: [differentMint, differentNetwork, matchingMint],
+      customTokens: [custom, { ...custom, networkId: 'onekeyall--0' }],
+      networkId: 'onekeyall--0',
+    });
+    expect(result[0]).toBe(differentMint);
+    expect(result[1]).toBe(differentNetwork);
+    expect(result[2]).toEqual({ ...matchingMint, name: custom.name });
+  });
+
+  it('uses the caller network for rows without a network and ignores case on EVM', () => {
+    const { networkId: _networkId, ...row } = {
+      ...custom,
+      address: '0xABC',
+      name: '',
+    };
+    expect(
+      mergeTokenMetadataWithCustomDataBatchSync({
+        tokens: [row],
+        customTokens: [{ ...custom, networkId: 'evm--1', address: '0xabc' }],
+        networkId: 'evm--1',
+      }),
+    ).toEqual([{ ...row, name: custom.name }]);
+  });
+});

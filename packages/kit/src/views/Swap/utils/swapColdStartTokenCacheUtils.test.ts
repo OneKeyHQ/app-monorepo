@@ -2,7 +2,9 @@ import type { IAccountSelectorSelectedAccount } from '@onekeyhq/kit-bg/src/dbs/s
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { SolanaUSDC } from '@onekeyhq/shared/src/consts/addresses';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { getSwapNetworkDefaultTokenPair } from '@onekeyhq/shared/src/utils/swapEntryUtils';
+import { swapProFeatureConfig } from '@onekeyhq/shared/src/utils/swapTypeUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import type {
   ISwapNetwork,
@@ -25,6 +27,7 @@ import {
   buildSwapSelectedTokensColdStartContext,
   getSelectedTokensColdStartChannelSupport,
   getSwapSelectedTokensColdStartContextNetworkId,
+  getSwapSelectedTokensContextForAnotherHomeOwner,
   getSwapTokenSupportTypes,
   isSwapAccountSelectionSyncAccepted,
   isSwapSelectedTokensColdStartContextMatched,
@@ -70,6 +73,40 @@ describe('isSwapAccountSelectionSyncAccepted', () => {
 });
 
 describe('Swap default configuration readiness', () => {
+  it.each([
+    { isWeb: true, xmrSupported: true, ethSupported: true },
+    { isWeb: false, xmrSupported: false, ethSupported: true },
+    { isWeb: false, xmrSupported: true, ethSupported: false },
+  ])(
+    'requires app support and two cross-chain networks for XMR defaults (%j)',
+    ({ isWeb, xmrSupported, ethSupported }) => {
+      const platform = jest.replaceProperty(platformEnv, 'isWeb', isWeb);
+      try {
+        expect(
+          resolveSwapDefaultTokensState({
+            networkId: 'xmr--0',
+            swapNetworks: [
+              {
+                networkId: 'xmr--0',
+                name: 'Monero',
+                symbol: 'XMR',
+                supportCrossChainSwap: xmrSupported,
+              },
+              {
+                networkId: 'evm--1',
+                name: 'Ethereum',
+                symbol: 'ETH',
+                supportCrossChainSwap: ethSupported,
+              },
+            ],
+          }),
+        ).toEqual({ status: 'empty' });
+      } finally {
+        platform.restore();
+      }
+    },
+  );
+
   const configuredFromToken: ISwapToken = {
     networkId: 'evm--1',
     contractAddress: '0xconfigured-usdt',
@@ -375,12 +412,14 @@ function buildSwapNetwork({
   networkId,
   supportCrossChainSwap,
   supportLimit,
+  supportTwap,
   supportSingleSwap,
   supportStock,
 }: {
   networkId: string;
   supportCrossChainSwap?: boolean;
   supportLimit?: boolean;
+  supportTwap?: boolean;
   supportSingleSwap?: boolean;
   supportStock?: boolean;
 }): ISwapNetwork {
@@ -388,6 +427,7 @@ function buildSwapNetwork({
     networkId,
     supportCrossChainSwap,
     supportLimit,
+    supportTwap,
     supportSingleSwap,
     supportStock,
   } as ISwapNetwork;
@@ -1522,6 +1562,7 @@ describe('swap cold-start selected token context', () => {
       buildSwapNetwork({
         networkId: 'evm--1',
         supportLimit: true,
+        supportTwap: true,
         supportSingleSwap: true,
       }),
       buildSwapNetwork({
@@ -1555,7 +1596,11 @@ describe('swap cold-start selected token context', () => {
         token: buildSwapToken('evm--1'),
         swapNetworks,
       }),
-    ).toEqual([ESwapTabSwitchType.SWAP, ESwapTabSwitchType.LIMIT]);
+    ).toEqual([
+      ESwapTabSwitchType.SWAP,
+      ESwapTabSwitchType.LIMIT,
+      ESwapTabSwitchType.TWAP,
+    ]);
     expect(
       getSwapTokenSupportTypes({
         token: buildSwapToken('evm--56'),
@@ -2217,7 +2262,7 @@ describe('swap cold-start selected token context', () => {
     ).toBe(false);
   });
 
-  it('keeps handling selected token cleanup when the account owner changes before the initial synced flag is committed', () => {
+  it('keeps a chosen pair when the account owner changes before the initial synced flag is committed', () => {
     const cachedContext = buildSwapSelectedTokensColdStartContext({
       activeAccount: buildActiveAccount({
         network: {
@@ -2240,6 +2285,7 @@ describe('swap cold-start selected token context', () => {
       networkId: 'sol--101',
     });
 
+    // The root listener leaves the pair alone; the account still follows Home.
     expect(
       shouldHandleSwapColdStartHomeAccountUpdate({
         cachedContext,
@@ -2247,7 +2293,7 @@ describe('swap cold-start selected token context', () => {
         hasSelectedTokens: true,
         initialSelectedTokensSynced: false,
       }),
-    ).toBe(true);
+    ).toBe(false);
 
     expect(
       shouldSyncSwapSelectedAccountOnHomeAccountUpdate({
@@ -2258,6 +2304,196 @@ describe('swap cold-start selected token context', () => {
         swapSelectedAccount,
       }),
     ).toBe(true);
+  });
+
+  describe('another Home account', () => {
+    const anotherAccount = { indexedAccountId: 'indexed-account-2' };
+    const anotherWallet = {
+      focusedWallet: 'wallet-2',
+      indexedAccountId: 'indexed-account-2',
+      walletId: 'wallet-2',
+    };
+    const chosenContext = buildSwapSelectedTokensColdStartContext({
+      activeAccount: buildActiveAccount(),
+      networkId: 'evm--1',
+      swapType: ESwapTabSwitchType.SWAP,
+      now: 1,
+    });
+    if (!chosenContext) {
+      throw new OneKeyLocalError('Chosen pair context fixture unavailable');
+    }
+    const automaticContext = {
+      ...chosenContext,
+      defaultTokenSeed: buildSwapDefaultTokenSeed({
+        fromToken: buildSwapToken('evm--1'),
+        toToken: buildSwapToken('evm--1'),
+      }),
+    };
+    const swapSelectedAccount = buildSelectedAccount();
+
+    it.each([
+      { label: 'account, same network', home: anotherAccount },
+      { label: 'wallet, same network', home: anotherWallet },
+      {
+        label: 'account, another network',
+        home: { ...anotherAccount, networkId: 'sol--101' },
+      },
+      {
+        label: 'account, All Networks',
+        home: { ...anotherAccount, networkId: 'onekeyall--0' },
+      },
+    ])('keeps the pair the user chose ($label)', ({ home }) => {
+      const homeSelectedAccount = buildSelectedAccount(home);
+      const params = {
+        cachedContext: chosenContext,
+        hasSelectedTokens: true,
+        homeSelectedAccount,
+        swapSelectedAccount,
+        swapType: ESwapTabSwitchType.SWAP,
+      };
+      expect(
+        shouldClearSwapSelectedTokensBeforeHomeAccountSync({
+          ...params,
+          initialSelectedTokensSynced: true,
+        }),
+      ).toBe(false);
+      expect(shouldClearSwapSelectedTokensBeforeHomeAccountSync(params)).toBe(
+        false,
+      );
+      expect(
+        getSwapSelectedTokensHomeAccountSyncAction({
+          ...params,
+          initialSelectedTokensSynced: true,
+        }),
+      ).toEqual({ type: 'preserve' });
+      // The Swap account itself still follows Home.
+      expect(
+        shouldSyncSwapSelectedAccountOnHomeAccountUpdate({
+          cachedContext: chosenContext,
+          hasSelectedTokens: true,
+          initialSelectedTokensSynced: true,
+          swapSelectedAccount,
+          eventPayload: {
+            sceneName: EAccountSelectorSceneName.home,
+            num: 0,
+            selectedAccount: homeSelectedAccount,
+          },
+        }),
+      ).toBe(true);
+    });
+
+    it.each([anotherAccount, anotherWallet])(
+      'keeps an automatic default pair on the same network: %o',
+      (home) => {
+        const homeSelectedAccount = buildSelectedAccount(home);
+        expect(
+          getSwapSelectedTokensHomeAccountSyncAction({
+            cachedContext: automaticContext,
+            hasSelectedTokens: true,
+            homeSelectedAccount,
+            initialSelectedTokensSynced: true,
+            swapSelectedAccount,
+            swapType: ESwapTabSwitchType.SWAP,
+          }),
+        ).toEqual({ type: 'preserve' });
+        expect(
+          shouldHandleSwapColdStartHomeAccountUpdate({
+            cachedContext: automaticContext,
+            eventPayload: {
+              sceneName: EAccountSelectorSceneName.home,
+              num: 0,
+              selectedAccount: homeSelectedAccount,
+            },
+            hasSelectedTokens: true,
+            initialSelectedTokensSynced: false,
+            swapType: ESwapTabSwitchType.SWAP,
+          }),
+        ).toBe(false);
+      },
+    );
+
+    it('moves an automatic default pair to the new account network', () => {
+      const homeSelectedAccount = buildSelectedAccount({
+        ...anotherAccount,
+        networkId: 'sol--101',
+      });
+      expect(
+        getSwapSelectedTokensHomeAccountSyncAction({
+          cachedContext: automaticContext,
+          hasSelectedTokens: true,
+          homeSelectedAccount,
+          initialSelectedTokensSynced: true,
+          swapSelectedAccount,
+          swapType: ESwapTabSwitchType.SWAP,
+          now: 1,
+        }),
+      ).toEqual({
+        type: 'replace-with-defaults',
+        defaultTokens: buildSwapDefaultSelectedTokensFromHomeAccount({
+          homeSelectedAccount,
+          now: 1,
+        }),
+      });
+      expect(
+        shouldHandleSwapColdStartHomeAccountUpdate({
+          cachedContext: automaticContext,
+          eventPayload: {
+            sceneName: EAccountSelectorSceneName.home,
+            num: 0,
+            selectedAccount: homeSelectedAccount,
+          },
+          hasSelectedTokens: true,
+          initialSelectedTokensSynced: false,
+          swapType: ESwapTabSwitchType.SWAP,
+        }),
+      ).toBe(true);
+    });
+
+    it('drops the pair when Home has no account left', () => {
+      expect(
+        shouldHandleSwapColdStartHomeAccountUpdate({
+          cachedContext: chosenContext,
+          eventPayload: {
+            sceneName: EAccountSelectorSceneName.home,
+            num: 0,
+            selectedAccount: undefined,
+          },
+          hasSelectedTokens: true,
+          initialSelectedTokensSynced: false,
+        }),
+      ).toBe(true);
+    });
+
+    it('hands the kept pair to the new account and keeps the rest of its context', () => {
+      const homeSelectedAccount = buildSelectedAccount(anotherAccount);
+      expect(
+        getSwapSelectedTokensContextForAnotherHomeOwner({
+          cachedContext: automaticContext,
+          selectedAccount: homeSelectedAccount,
+        }),
+      ).toEqual({
+        ...automaticContext,
+        accountKey:
+          buildSwapSelectedTokensColdStartAccountKeyFromSelectedAccount(
+            homeSelectedAccount,
+          ),
+      });
+      // Its own account, a derive type change and an unknown owner are not
+      // another account.
+      [
+        { cachedContext: chosenContext, selectedAccount: swapSelectedAccount },
+        {
+          cachedContext: chosenContext,
+          selectedAccount: buildSelectedAccount({ deriveType: 'BIP44' }),
+        },
+        { cachedContext: undefined, selectedAccount: homeSelectedAccount },
+        { cachedContext: chosenContext, selectedAccount: undefined },
+      ].forEach((params) => {
+        expect(
+          getSwapSelectedTokensContextForAnotherHomeOwner(params),
+        ).toBeUndefined();
+      });
+    });
   });
 
   it('keeps the root listener from rewriting selected tokens when preserving user-entered amount', () => {
@@ -2483,46 +2719,56 @@ describe('swap cold-start selected token context', () => {
   });
 
   it('defers shared Swap token sync while Native Pro owns the token UI', () => {
-    expect(
-      shouldDeferSwapDefaultSelectedTokenSyncForNativePro({
-        isNative: true,
-        swapType: ESwapTabSwitchType.LIMIT,
-      }),
-    ).toBe(true);
+    swapProFeatureConfig.enabled = true;
+    try {
+      expect(
+        shouldDeferSwapDefaultSelectedTokenSyncForNativePro({
+          isNative: true,
+          swapType: ESwapTabSwitchType.LIMIT,
+        }),
+      ).toBe(true);
 
-    expect(
-      shouldDeferSwapDefaultSelectedTokenSyncForNativePro({
-        isNative: false,
-        swapType: ESwapTabSwitchType.LIMIT,
-      }),
-    ).toBe(false);
+      expect(
+        shouldDeferSwapDefaultSelectedTokenSyncForNativePro({
+          isNative: false,
+          swapType: ESwapTabSwitchType.LIMIT,
+        }),
+      ).toBe(false);
 
-    expect(
-      shouldDeferSwapDefaultSelectedTokenSyncForNativePro({
-        isNative: true,
-        swapType: ESwapTabSwitchType.SWAP,
-      }),
-    ).toBe(false);
+      expect(
+        shouldDeferSwapDefaultSelectedTokenSyncForNativePro({
+          isNative: true,
+          swapType: ESwapTabSwitchType.SWAP,
+        }),
+      ).toBe(false);
+    } finally {
+      swapProFeatureConfig.enabled = false;
+    }
   });
 
   it('changes the owner dependency only when Native Pro returns to Swap', () => {
-    expect(
-      [ESwapTabSwitchType.LIMIT, ESwapTabSwitchType.SWAP].map((swapType) =>
-        shouldDeferSwapDefaultSelectedTokenSyncForNativePro({
-          isNative: true,
-          swapType,
-        }),
-      ),
-    ).toEqual([true, false]);
+    swapProFeatureConfig.enabled = true;
+    try {
+      expect(
+        [ESwapTabSwitchType.LIMIT, ESwapTabSwitchType.SWAP].map((swapType) =>
+          shouldDeferSwapDefaultSelectedTokenSyncForNativePro({
+            isNative: true,
+            swapType,
+          }),
+        ),
+      ).toEqual([true, false]);
 
-    expect(
-      [ESwapTabSwitchType.LIMIT, ESwapTabSwitchType.SWAP].map((swapType) =>
-        shouldDeferSwapDefaultSelectedTokenSyncForNativePro({
-          isNative: false,
-          swapType,
-        }),
-      ),
-    ).toEqual([false, false]);
+      expect(
+        [ESwapTabSwitchType.LIMIT, ESwapTabSwitchType.SWAP].map((swapType) =>
+          shouldDeferSwapDefaultSelectedTokenSyncForNativePro({
+            isNative: false,
+            swapType,
+          }),
+        ),
+      ).toEqual([false, false]);
+    } finally {
+      swapProFeatureConfig.enabled = false;
+    }
   });
 
   it('preserves parked Swap tokens while Native Pro owns token state', () => {
@@ -3255,5 +3501,79 @@ describe('automatic default ownership boundaries', () => {
         marketSwapDirection: undefined,
       }),
     );
+  });
+
+  it('waits for live TWAP network flags when a stale cache lacks supportTwap, then resolves defaults across All Networks and unsupported chains', () => {
+    const staleCachedEth = buildSwapNetwork({
+      networkId: 'evm--1',
+      supportSingleSwap: true,
+      supportLimit: true,
+    });
+    const freshEth = buildSwapNetwork({
+      networkId: 'evm--1',
+      supportSingleSwap: true,
+      supportLimit: true,
+      supportTwap: true,
+    });
+    const freshBsc = buildSwapNetwork({
+      networkId: 'evm--56',
+      supportSingleSwap: true,
+      supportLimit: false,
+      supportTwap: false,
+    });
+
+    expect(
+      resolveSwapDefaultTokensState({
+        networkId: 'evm--1',
+        swapType: ESwapTabSwitchType.TWAP,
+        swapNetworks: [staleCachedEth],
+        defaultConfigStatus: 'pending',
+      }),
+    ).toEqual({ status: 'loading' });
+
+    expect(
+      getSelectedTokensColdStartChannelSupport({
+        swapType: ESwapTabSwitchType.TWAP,
+        fromToken: buildSwapToken('evm--1'),
+        swapNetworks: [staleCachedEth],
+        networkConfigStatus: 'pending',
+      }),
+    ).toBeUndefined();
+
+    expect(
+      getSelectedTokensColdStartChannelSupport({
+        swapType: ESwapTabSwitchType.TWAP,
+        fromToken: buildSwapToken('evm--1'),
+        swapNetworks: [freshEth],
+        networkConfigStatus: 'success',
+      }),
+    ).toBe(true);
+
+    const allNetDefaults = buildSwapDefaultSelectedTokensForNetwork({
+      networkId: getNetworkIdsMap().onekeyall,
+      swapType: ESwapTabSwitchType.TWAP,
+      swapNetworks: [freshEth, freshBsc],
+      defaultConfigStatus: 'success',
+    });
+    expect(allNetDefaults).toEqual({
+      fromToken: expect.objectContaining({
+        networkId: 'evm--1',
+        symbol: 'WETH',
+        isNative: false,
+      }),
+      toToken: expect.objectContaining({
+        networkId: 'evm--1',
+        symbol: 'USDC',
+      }),
+      swapType: ESwapTabSwitchType.TWAP,
+    });
+
+    const fallbackFromBscDefaults = buildSwapDefaultSelectedTokensForNetwork({
+      networkId: 'evm--56',
+      swapType: ESwapTabSwitchType.TWAP,
+      swapNetworks: [freshEth, freshBsc],
+      defaultConfigStatus: 'success',
+    });
+    expect(fallbackFromBscDefaults).toEqual(allNetDefaults);
   });
 });

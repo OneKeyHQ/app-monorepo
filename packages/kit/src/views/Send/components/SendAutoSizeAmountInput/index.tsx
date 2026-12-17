@@ -34,7 +34,10 @@ import type { NUMBER_FORMATTER } from '@onekeyhq/shared/src/utils/numberUtils';
 import { sanitizeAmountInputText } from './amountInputTextUtils';
 import { AutoSizeInput } from './AutoSizeInput';
 
-import type { IAutoSizeInputRef } from './AutoSizeInput.types';
+import type {
+  IAutoSizeInputProps,
+  IAutoSizeInputRef,
+} from './AutoSizeInput.types';
 
 const INLINE_SYMBOL_MAX_LENGTH = 8;
 const WRAPPED_SYMBOL_FONT_SCALE = 0.5;
@@ -218,6 +221,7 @@ type ISendAmountAutoSizeInputProps = {
   reversible?: boolean;
   tokenSymbol?: string;
   inlineTextAlignMode?: 'auto' | 'center';
+  inputAnimation?: 'typing' | 'instant';
   // Cap the display font (in px). Defaults to the full 56*scale ramp; pass a
   // smaller value to line the amount up with a sibling hero.
   maxFontSize?: number;
@@ -238,6 +242,8 @@ type ISendAmountAutoSizeInputProps = {
   };
   extraContent?: React.ReactNode;
   onLayout?: (event: LayoutChangeEvent) => void;
+  // Paste and hardware keys for a read-only amount
+  onExternalInput?: IAutoSizeInputProps['onExternalInput'];
 } & Omit<IStackProps, 'onChange'>;
 
 function SendAutoSizeAmountInputComponent(
@@ -250,9 +256,11 @@ function SendAutoSizeAmountInputComponent(
     valueProps,
     tokenSymbol,
     inlineTextAlignMode,
+    inputAnimation,
     maxFontSize: maxFontSizeProp,
     extraContent,
     onLayout,
+    onExternalInput,
     ...rest
   }: ISendAmountAutoSizeInputProps,
   ref: React.Ref<ISendAmountAutoSizeInputRef>,
@@ -468,6 +476,7 @@ function SendAutoSizeAmountInputComponent(
       availableInlineWidth={availableInlineWidth}
       isInlineWidthMeasured={layoutWidth > 0}
       inlineTextAlignMode={inlineTextAlignMode}
+      inputAnimation={inputAnimation}
       currencyLabel={currencyLabel}
       inlineTokenSymbol={inlineTokenSymbol}
       inlinePrefixGapPx={inlinePrefixGapPx}
@@ -484,6 +493,7 @@ function SendAutoSizeAmountInputComponent(
       textColor={textColor}
       placeholderColor={placeholderColor}
       backgroundColor={backgroundColor}
+      onExternalInput={onExternalInput}
     />
   );
 

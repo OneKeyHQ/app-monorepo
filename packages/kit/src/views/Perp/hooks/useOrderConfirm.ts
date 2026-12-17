@@ -12,6 +12,7 @@ import {
   useTradingLoadingAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import {
+  type IPerpsOrderSigner,
   usePerpsActiveAccountAtom,
   usePerpsTradingPreferencesAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -48,6 +49,8 @@ import { ETriggerOrderType } from '@onekeyhq/shared/types/hyperliquid/types';
 import { getPerpsMinimumOrderSuggestion } from '../components/TradingPanel/inputs/sizeInputConversion';
 import {
   type IPerpsMarketDataFreshness,
+  getPerpsMarketDataBlockedMessageIds,
+  isPerpsOrderFormDataOfInstrument,
   shouldBlockPerpsTradingForMarketData,
 } from '../utils/perpsMarketDataFreshness';
 import { resolveTpSlTriggerPx } from '../utils/resolveTpSlTriggerPx';
@@ -55,12 +58,14 @@ import { getScaleOrderValidationErrorMessage } from '../utils/scaleOrderValidati
 
 import { useActiveTradeDisplay } from './useActiveTradeDisplay';
 import { useOrderPrice } from './useOrderPrice';
-import { usePerpsMarketDataFreshness } from './usePerpsMarketDataFreshness';
+import { usePerpsOrderFormMarketDataFreshness } from './usePerpsMarketDataFreshness';
 import { useTradingCalculationsForSide } from './useTradingCalculationsForSide';
 import { useTradingPrice } from './useTradingPrice';
 import { useTwapReferencePrice } from './useTwapReferencePrice';
 
 interface IUseOrderConfirmOptions {
+  expectedAccountAddress?: string;
+  expectedSigner?: IPerpsOrderSigner;
   onSuccess?: () => void;
   onError?: (error: unknown) => void;
 }
@@ -103,13 +108,34 @@ function useOrderConfirmWithMarketDataFreshness({
 
   const handleConfirm = useCallback(
     async (overrideSide?: 'long' | 'short') => {
+      const expectedSigner =
+        options.expectedSigner ?? hyperliquidActions.current.getOrderSigner();
+      const expectedAccountAddress =
+        options.expectedAccountAddress ??
+        currentUser?.accountAddress ??
+        undefined;
       if (shouldBlockForMarketData) {
+        const blocked =
+          getPerpsMarketDataBlockedMessageIds(marketDataFreshness);
+        Toast.error({
+          title: intl.formatMessage({ id: blocked.title }),
+          message: blocked.message
+            ? intl.formatMessage({ id: blocked.message })
+            : undefined,
+        });
+        return;
+      }
+
+      // The order takes the page's asset with the price and sizes of the
+      // market the background holds. Another page can have moved that market
+      // on, e.g. an extension tab, so all of them must be this token's now.
+      if (
+        activeTradeInstrument &&
+        !(await isPerpsOrderFormDataOfInstrument(activeTradeInstrument))
+      ) {
         Toast.error({
           title: intl.formatMessage({
-            id: ETranslations.perp_offline,
-          }),
-          message: intl.formatMessage({
-            id: ETranslations.perps_offline_moblie,
+            id: ETranslations.target_market_data_changed__msg,
           }),
         });
         return;
@@ -182,6 +208,8 @@ function useOrderConfirmWithMarketDataFreshness({
         try {
           await hyperliquidActions.current.submitOrder({
             assetId: activeTradeInstrument.assetId,
+            expectedAccountAddress,
+            expectedSigner,
             formData: formDataSnapshot,
             price: '0', // not used for trigger orders
           });
@@ -331,6 +359,8 @@ function useOrderConfirmWithMarketDataFreshness({
         try {
           await hyperliquidActions.current.submitOrder({
             assetId: activeTradeInstrument.assetId,
+            expectedAccountAddress,
+            expectedSigner,
             formData: effectiveFormData,
             price: referencePrice.toFixed(),
           });
@@ -522,6 +552,8 @@ function useOrderConfirmWithMarketDataFreshness({
         try {
           await hyperliquidActions.current.submitOrder({
             assetId: activeTradeInstrument.assetId,
+            expectedAccountAddress,
+            expectedSigner,
             formData: effectiveFormData,
             price: twapReferencePriceBN.toFixed(),
             twapTriggerAbove: triggerAbove,
@@ -606,6 +638,8 @@ function useOrderConfirmWithMarketDataFreshness({
       try {
         await hyperliquidActions.current.submitOrder({
           assetId: activeTradeInstrument.assetId,
+          expectedAccountAddress,
+          expectedSigner,
           formData: effectiveFormData,
           price:
             effectiveFormData.type === 'market'
@@ -634,6 +668,7 @@ function useOrderConfirmWithMarketDataFreshness({
       shortCalculations.computedSizeForSide,
       shortOrderPrice,
       intl,
+      marketDataFreshness,
       shouldBlockForMarketData,
       twapReferencePriceBN,
       twapMarkPriceBN,
@@ -649,7 +684,7 @@ function useOrderConfirmWithMarketDataFreshness({
 export function useOrderConfirm(
   options?: IUseOrderConfirmOptions,
 ): IUseOrderConfirmReturn {
-  const marketDataFreshness = usePerpsMarketDataFreshness();
+  const marketDataFreshness = usePerpsOrderFormMarketDataFreshness();
   return useOrderConfirmWithMarketDataFreshness({
     ...options,
     marketDataFreshness,

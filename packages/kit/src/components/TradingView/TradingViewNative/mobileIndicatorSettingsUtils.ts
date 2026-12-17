@@ -1,6 +1,7 @@
 import type {
   ITradingViewNativeAnyIndicatorId,
   ITradingViewNativeIndicatorSettings,
+  ITradingViewNativeIndicatorSettingsItem,
 } from '@onekeyhq/shared/types/tradingViewNative';
 
 import {
@@ -151,20 +152,19 @@ export function mergeMobileIndicatorSettings(
   indicatorId: ITradingViewNativeAnyIndicatorId,
 ): ITradingViewNativeIndicatorSettings {
   const normalized = normalizeTradingViewNativeIndicatorSettings(current);
-  const scope = next.mainIndicators.some(
-    (indicator) => indicator.id === indicatorId,
-  )
+  // The indicator's own entry. Instances added to a sub-indicator share its
+  // id and keep their own settings.
+  const isEditedIndicator = (
+    indicator: ITradingViewNativeIndicatorSettingsItem,
+  ) => indicator.id === indicatorId && indicator.instanceId === undefined;
+  const scope = next.mainIndicators.some(isEditedIndicator)
     ? 'mainIndicators'
     : 'subIndicators';
-  const updatedIndicator = next[scope].find(
-    (indicator) => indicator.id === indicatorId,
-  );
+  const updatedIndicator = next[scope].find(isEditedIndicator);
   if (!updatedIndicator) {
     return normalized;
   }
-  const existingIndicator = normalized[scope].find(
-    (indicator) => indicator.id === indicatorId,
-  );
+  const existingIndicator = normalized[scope].find(isEditedIndicator);
   const mergedIndicator = {
     ...updatedIndicator,
     active: existingIndicator?.active ?? updatedIndicator.active,
@@ -173,7 +173,7 @@ export function mergeMobileIndicatorSettings(
     ...normalized,
     [scope]: existingIndicator
       ? normalized[scope].map((indicator) =>
-          indicator.id === indicatorId ? mergedIndicator : indicator,
+          indicator === existingIndicator ? mergedIndicator : indicator,
         )
       : [...normalized[scope], mergedIndicator],
   };

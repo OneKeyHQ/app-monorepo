@@ -115,7 +115,7 @@ it.each(['missing', 'wrong base version'])(
     const latest = fullPull(
       structure(2, ['existing', 'added']),
       1,
-      valuation(2, { existing: fiat('2'), added: fiat('3') }),
+      valuation(2, { added: fiat('3') }),
     );
     let finishResync!: (frames: ITokenListFramesPullResult) => void;
     pull
@@ -174,6 +174,8 @@ it.each(['missing', 'wrong base version'])(
       'added',
     ]);
     expect(store.get(cell(store, 'added'))?.fiatValue).toBe('3');
+    expect(store.get(cell(store, 'existing'))).toBeUndefined();
+    expect(ensureStoreProjection(store).appliedValuationVersion).toBe(1);
 
     const pullCount = pull.mock.calls.length;
     appEventBus.emit(EAppEventBusNames.TokenListValuationFrame, {

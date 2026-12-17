@@ -4,6 +4,7 @@ import { isEqual } from 'lodash';
 import { defaultLogger } from '../logger/logger';
 import platformEnv from '../platformEnv';
 
+import resetUtils from './resetUtils';
 import {
   SWR_ACCOUNT_SELECTOR_MAX_ENTRIES,
   SWR_ACCOUNT_SELECTOR_MAX_SERIALIZED_CHARS,
@@ -665,6 +666,11 @@ function flush(includeVerifiedTimestamps = false) {
   ) {
     return;
   }
+  if (resetUtils.isSnapshotWriteSuspended()) {
+    clearPendingIntents();
+    _revalidatedKeys.clear();
+    return;
+  }
   try {
     const startedAt = perfNow();
     const heapBefore = readHermesHeapStats();
@@ -781,6 +787,7 @@ function getCacheableResult(key: string, data: unknown): unknown {
 }
 
 function set<T>(key: string, data: T): void {
+  if (resetUtils.isSnapshotWriteSuspended()) return;
   if (!isValidSWRCacheKey(key)) {
     reportInvalidSWRCacheKey(key);
     return;
@@ -794,7 +801,8 @@ function set<T>(key: string, data: T): void {
     if (
       now > existing.t &&
       (namespace === NS.marketHomeStocks ||
-        namespace === NS.marketTokenSecurity) &&
+        namespace === NS.marketTokenSecurity ||
+        namespace === NS.earnProtocolDetail) &&
       !_updatedKeys.has(key) &&
       !_revalidatedKeys.has(key)
     ) {
@@ -1359,12 +1367,21 @@ export const swrKeys = {
     networkId,
     accountAddress,
     txid,
+    currency,
   }: {
     networkId: string;
     accountAddress?: string;
     txid: string;
+    currency: string;
   }) =>
-    [NS.historyTxDetail, 'v1', networkId, accountAddress ?? '', txid].join(':'),
+    [
+      NS.historyTxDetail,
+      'v1',
+      networkId,
+      accountAddress ?? '',
+      txid,
+      currency,
+    ].join(':'),
   marketHomeBanners: (locale: string, mock: boolean) =>
     [NS.marketHomeBanners, 'v1', locale, mock ? 'mock' : 'live'].join(':'),
   marketHomeConfig: (locale: string) =>

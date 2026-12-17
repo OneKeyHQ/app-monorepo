@@ -311,12 +311,8 @@ export function applyStructureSnapshot(
 }
 
 /**
- * applyValuationFrame (spec §4). Runs on every fetch round. The frame carries
- * the FULL current fiat map (idempotent snapshot, not a delta — see
- * IValuationFrame); this per-cell write loop is what makes it effectively
- * changed-only, skipping a `set` when `fiatEqual` holds so unchanged cells never
- * notify. Guards: identity check + owner guard. NOT gated by generation, NEVER
- * lazy-builds cells (would create orphans).
+ * Applies changed values to existing cells. Full snapshots also clear
+ * values missing from the payload. Deltas use explicit removals.
  *   - changedFiatById: write ONLY existing normal cells (P.cells.has, else
  *     skip) via fiatEqual (no notification when value unchanged).
  *   - changedAggFiat: write ONLY existing per-network sub-cells; the derived
@@ -331,6 +327,7 @@ export function applyValuationFrame(
   frame: IValuationFrame,
   deps: IApplyDeps,
   batch: (fn: () => void) => void = (fn) => fn(),
+  fullSnapshot = false,
 ): void {
   const P = projection;
   if (!P) {
@@ -367,8 +364,13 @@ export function applyValuationFrame(
           }
         }
       }
-      if (frame.removedFiatIds) {
-        for (const k of frame.removedFiatIds) {
+      const removedFiatIds = fullSnapshot
+        ? [...P.cells.keys()].filter(
+            (key) => !Object.hasOwn(frame.changedFiatById, key),
+          )
+        : frame.removedFiatIds;
+      if (removedFiatIds) {
+        for (const k of removedFiatIds) {
           const cellAtom = P.cells.get(k);
           if (cellAtom && deps.get(cellAtom) !== undefined) {
             startFrameUpdate();
@@ -378,17 +380,21 @@ export function applyValuationFrame(
       }
 
       // Publish each aggregate after all its changed sub-cells are written.
-      for (const aggKey of Object.keys(frame.changedAggFiat)) {
+      for (const aggKey of fullSnapshot
+        ? P.aggSubCells.keys()
+        : Object.keys(frame.changedAggFiat)) {
         const byNet = P.aggSubCells.get(aggKey);
         if (byNet) {
           const byNetPayload = frame.changedAggFiat[aggKey];
           const updating = P.aggUpdating.get(aggKey);
           let startedUpdate = false;
           try {
-            for (const netId of Object.keys(byNetPayload)) {
+            for (const netId of fullSnapshot
+              ? byNet.keys()
+              : Object.keys(byNetPayload)) {
               const subAtom = byNet.get(netId);
               if (subAtom) {
-                const next = byNetPayload[netId];
+                const next = byNetPayload?.[netId];
                 if (!deps.fiatEqual(deps.get(subAtom), next)) {
                   startFrameUpdate();
                   if (updating && !startedUpdate && !deps.get(updating)) {
@@ -406,7 +412,7 @@ export function applyValuationFrame(
           }
         }
       }
-      if (frame.removedAggFiat) {
+      if (!fullSnapshot && frame.removedAggFiat) {
         for (const aggKey of Object.keys(frame.removedAggFiat)) {
           const byNet = P.aggSubCells.get(aggKey);
           if (byNet) {

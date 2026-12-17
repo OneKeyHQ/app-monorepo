@@ -13,6 +13,7 @@ import {
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { buildSwapAllNetworkTokenListCacheKey } from '@onekeyhq/shared/src/utils/tokenSelectorFilterUtils';
+import { swapPopularTokens } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 import type {
   IFetchTokensParams,
   ISwapNetwork,
@@ -25,6 +26,7 @@ import {
   ESwapTxHistoryStatus,
 } from '@onekeyhq/shared/types/swap/types';
 
+import useListenTabFocusState from '../../../hooks/useListenTabFocusState';
 import { buildSwapNetworkReadyKey } from '../utils/swapNetworkCacheUtils';
 import {
   buildSwapTokenListCacheKey,
@@ -93,6 +95,8 @@ const mockFetchTokenList = jest.fn<
   [IFetchTokensParams]
 >();
 const mockLoadAllNetworks = jest.fn<Promise<void>, unknown[]>();
+const mockLookUpByContract = jest.fn<Promise<ISwapToken[]>, [unknown]>();
+const mockToastError = jest.fn<void, [unknown]>();
 const mockLoadSelectedToken = jest.fn<Promise<void>, unknown[]>();
 let mockRefreshRequested = { from: false, to: false };
 const mockSetRefreshRequested = jest.fn(
@@ -109,6 +113,7 @@ let mockBalanceAddressInfo:
       address?: string;
       networkId: string;
       isAddressInfoReady: boolean;
+      accountInfo?: { account: { id: string } };
     }
   | undefined;
 const mockActions = {
@@ -125,10 +130,20 @@ let mockGtMd = true;
 jest.mock('@onekeyhq/components', () => ({
   useIsOverlayPage: () => false,
   useMedia: () => ({ gtMd: mockGtMd }),
+  Toast: { error: (params: unknown) => mockToastError(params) },
 }));
+jest.mock('react-intl', () => ({
+  useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
+}));
+const mockLogTokenSelectorSearch = jest.fn<void, [unknown]>();
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
-    swap: { tokenSelectorSearch: { swapTokenSelectorSearch: jest.fn() } },
+    swap: {
+      tokenSelectorSearch: {
+        swapTokenSelectorSearch: (params: unknown) =>
+          mockLogTokenSelectorSearch(params),
+      },
+    },
   },
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
@@ -157,6 +172,8 @@ jest.mock('../../../background/instance/backgroundApiProxy', () => ({
     serviceSwap: {
       getSupportSwapAllAccounts: (params: unknown) =>
         mockGetSupportAccounts(params),
+      fetchSwapTokensByHex64Contract: (params: unknown) =>
+        mockLookUpByContract(params),
     },
   },
 }));
@@ -228,6 +245,57 @@ describe('useSwapSelectedTokenInfo requested refresh', () => {
     }
     expect(mockRefreshRequested).toEqual({ from: false, to: false });
     expect(mockLoadAllNetworks).not.toHaveBeenCalled();
+  });
+
+  it('refreshes the selected XMR balance only for the matching local account', () => {
+    mockBalanceAddressInfo = {
+      address: 'current-monero-wallet',
+      networkId: 'xmr--0',
+      isAddressInfoReady: true,
+      accountInfo: { account: { id: 'current-xmr-account' } },
+    };
+    const xmr = {
+      ...token,
+      networkId: 'xmr--0',
+      contractAddress: '',
+      isNative: true,
+      decimals: 12,
+      symbol: 'XMR',
+    };
+    const { rerender, unmount } = renderHook(() =>
+      useSwapSelectedTokenInfo({ type: ESwapDirectionType.FROM, token: xmr }),
+    );
+    act(() => jest.advanceTimersByTime(300));
+    mockLoadSelectedToken.mockClear();
+    const account = { networkId: 'xmr--0', accountId: 'current-xmr-account' };
+    act(() => {
+      appEventBus.emit(EAppEventBusNames.LocalWalletBalanceLanded, {
+        ...account,
+        accountId: 'other-xmr-account',
+      });
+      appEventBus.emit(EAppEventBusNames.LocalWalletBalanceLanded, {
+        ...account,
+        networkId: 'zec--0',
+      });
+    });
+    expect(mockRefreshRequested.from).toBe(false);
+    act(() => {
+      appEventBus.emit(EAppEventBusNames.LocalWalletBalanceLanded, account);
+    });
+    expect(mockRefreshRequested.from).toBe(true);
+    rerender();
+    act(() => jest.advanceTimersByTime(300));
+    expect(mockLoadSelectedToken).toHaveBeenCalledTimes(1);
+    expect(mockLoadSelectedToken).toHaveBeenCalledWith(
+      ESwapDirectionType.FROM,
+      expect.objectContaining({ address: 'current-monero-wallet' }),
+      true,
+    );
+    unmount();
+    act(() => {
+      appEventBus.emit(EAppEventBusNames.LocalWalletBalanceLanded, account);
+    });
+    expect(mockRefreshRequested.from).toBe(false);
   });
 
   it('retains forced refresh through selector browsing, unresolved address and ordinary debounce replacement', () => {
@@ -334,6 +402,25 @@ describe('useSwapSelectedTokenInfo requested refresh', () => {
     expect(mockLoadSelectedToken.mock.calls[0][2]).toBe(false);
   });
 
+  it('removes its swap history listener on unmount', () => {
+    const listenerCount = () =>
+      appEventBus.listenerCount(EAppEventBusNames.SwapTxHistoryStatusUpdate);
+    const before = listenerCount();
+    const { unmount } = renderHook(() =>
+      useSwapSelectedTokenInfo({ type: ESwapDirectionType.FROM, token }),
+    );
+    const onTabFocus = jest
+      .mocked(useListenTabFocusState)
+      .mock.calls.at(-1)?.[1];
+    act(() => {
+      onTabFocus?.(true, false, undefined);
+      onTabFocus?.(true, false, undefined);
+    });
+    expect(listenerCount()).toBe(before + 1);
+    unmount();
+    expect(listenerCount()).toBe(before);
+  });
+
   it('keeps an undispatched refresh through unmount and consumes it on return', () => {
     mockRefreshRequested = { from: true, to: false };
     const first = renderHook(() =>
@@ -355,6 +442,77 @@ describe('useSwapSelectedTokenInfo requested refresh', () => {
     expect(mockLoadSelectedToken).toHaveBeenCalledTimes(1);
     expect(mockLoadSelectedToken.mock.calls[0][2]).toBe(true);
   });
+
+  it('cancels a pending debounced detail load on focus loss and consumes a preserved refresh on focus return', () => {
+    mockRefreshRequested = { from: true, to: false };
+    const { rerender } = renderHook(() =>
+      useSwapSelectedTokenInfo({ type: ESwapDirectionType.FROM, token }),
+    );
+
+    // SwapModal opens over HomeTradePanel before the 300ms debounce fires.
+    mockFocused = false;
+    rerender();
+    act(() => {
+      jest.advanceTimersByTime(300);
+    });
+    expect(mockLoadSelectedToken).not.toHaveBeenCalled();
+    expect(mockRefreshRequested.from).toBe(true);
+
+    // Closing SwapModal restores focus and consumes the preserved refresh.
+    mockFocused = true;
+    rerender();
+    act(() => {
+      jest.advanceTimersByTime(300);
+    });
+    expect(mockLoadSelectedToken).toHaveBeenCalledTimes(1);
+    expect(mockLoadSelectedToken.mock.calls[0][2]).toBe(true);
+    expect(mockRefreshRequested.from).toBe(false);
+  });
+
+  it('preserves a settled-tx forced balance refresh across focus loss before the 300ms debounce fires', () => {
+    const { rerender, unmount } = renderHook(() =>
+      useSwapSelectedTokenInfo({ type: ESwapDirectionType.FROM, token }),
+    );
+    const onTabFocus = jest
+      .mocked(useListenTabFocusState)
+      .mock.calls.at(-1)?.[1];
+    act(() => {
+      onTabFocus?.(true, false, undefined);
+      jest.advanceTimersByTime(300);
+    });
+    mockLoadSelectedToken.mockClear();
+
+    // Settlement/refund history update arrives while focused, then the route
+    // loses focus 100ms later before the 300ms debounce dispatches.
+    act(() => {
+      appEventBus.emit(EAppEventBusNames.SwapTxHistoryStatusUpdate, {
+        status: ESwapTxHistoryStatus.SUCCESS,
+        fromToken: token,
+      });
+      jest.advanceTimersByTime(100);
+    });
+    expect(mockLoadSelectedToken).not.toHaveBeenCalled();
+    expect(mockRefreshRequested.from).toBe(true);
+
+    mockFocused = false;
+    rerender();
+    act(() => {
+      jest.advanceTimersByTime(500);
+    });
+    expect(mockLoadSelectedToken).not.toHaveBeenCalled();
+    expect(mockRefreshRequested.from).toBe(true);
+
+    // Returning focus consumes the preserved refresh with fetchBalance = true.
+    mockFocused = true;
+    rerender();
+    act(() => {
+      jest.advanceTimersByTime(300);
+    });
+    expect(mockLoadSelectedToken).toHaveBeenCalledTimes(1);
+    expect(mockLoadSelectedToken.mock.calls[0][2]).toBe(true);
+    expect(mockRefreshRequested.from).toBe(false);
+    unmount();
+  });
 });
 
 function deferred() {
@@ -368,10 +526,11 @@ function deferred() {
 function cacheAllNetworks(
   tokens: ISwapToken[],
   protocol = ESwapTabSwitchType.SWAP,
+  lpToken = false,
 ) {
   const key = buildSwapAllNetworkTokenListCacheKey({
     accountId: mockAccountInfo.indexedAccount.id,
-    lpToken: false,
+    lpToken,
     currency: 'usd',
     protocol,
   });
@@ -1422,6 +1581,30 @@ describe('useSwapTokenList loading lifecycle', () => {
     unmount();
   });
 
+  it('logs a finished search without the typed text', async () => {
+    mockSelectedNetwork = network;
+    mockFetchTokenList.mockResolvedValue([token]);
+    const { result, unmount } = renderSearchList(
+      'abandon ability able about above absent',
+      1,
+    );
+    await waitFor(() =>
+      expect(getDisplayedTokens(result.current)).toEqual([token]),
+    );
+    expect(mockLogTokenSelectorSearch).toHaveBeenCalledTimes(1);
+    expect(mockLogTokenSelectorSearch).toHaveBeenCalledWith({
+      resultCount: 1,
+      networkId: network.networkId,
+      networkName: network.name,
+      network: network.name,
+      direction: ESwapDirectionType.FROM,
+      from: ESwapTabSwitchType.SWAP,
+      tokenRole: 'from',
+      tokenListType: 'swap',
+    });
+    unmount();
+  });
+
   it('waits for the new search round to settle even when its debounced text matches the previous round', async () => {
     mockFetchTokenList.mockResolvedValue([token]);
     const { result, rerender, unmount } = renderHook(
@@ -1581,6 +1764,483 @@ describe('useSwapTokenList loading lifecycle', () => {
       request.resolve();
     });
     expect(result.current.currentTokens).toEqual([token]);
+    unmount();
+  });
+});
+
+describe('useSwapTokenList search text that is 32-byte hex', () => {
+  // secp256k1 private key 1: as text it has the form of an Aptos token contract.
+  const contract = `0x${'0'.repeat(63)}1`;
+  const mnemonic =
+    'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+  const aptosNetwork: ISwapNetwork = {
+    ...network,
+    networkId: 'aptos--1',
+    name: 'Aptos',
+    symbol: 'APT',
+    logoURI: 'aptos-logo',
+  };
+  const aptosToken: ISwapToken = {
+    networkId: aptosNetwork.networkId,
+    contractAddress: contract,
+    decimals: 6,
+    symbol: 'FA',
+    price: '1',
+  };
+
+  function renderHexSearch(
+    query: string,
+    {
+      networks = [allNetwork, network, aptosNetwork],
+      from = ESwapTabSwitchType.SWAP,
+      lpToken = false,
+      disabledNetworkIds,
+    }: {
+      networks?: ISwapNetwork[];
+      from?: ESwapTabSwitchType;
+      lpToken?: boolean;
+      disabledNetworkIds?: string[];
+    } = {},
+  ) {
+    mockNetworks = networks;
+    mockSelectedNetwork = network;
+    return renderHook(() =>
+      useSwapTokenList(
+        ESwapDirectionType.FROM,
+        network.networkId,
+        query,
+        from,
+        lpToken,
+        undefined,
+        undefined,
+        1,
+        false,
+        disabledNetworkIds,
+      ),
+    );
+  }
+  const searchedKeywords = () =>
+    mockFetchTokenList.mock.calls.flatMap(([params]) =>
+      params.keywords ? [params.keywords] : [],
+    );
+  async function settle() {
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+  }
+
+  beforeEach(() => {
+    platformEnv.isExtension = false;
+    mockGtMd = true;
+    appEventBus.emit(EAppEventBusNames.GlobalDeriveTypeUpdate, {
+      networkImpl: 'evm',
+    });
+    jest.clearAllMocks();
+    mockDeriveType = undefined;
+    mockFocused = true;
+    mockTokenCatch = {};
+    mockAllNetworkLists = {};
+    mockAllNetworkStatus = {};
+    mockTokenListRequests = {};
+    mockFetchTokenList.mockReset().mockResolvedValue(undefined);
+    mockLookUpByContract.mockReset().mockResolvedValue([]);
+    mockGetSupportAccounts.mockResolvedValue({
+      supportAccountsFetchFailed: false,
+      swapSupportAccounts: [],
+    });
+    mockLoadAllNetworks.mockReset().mockResolvedValue(undefined);
+  });
+
+  afterEach(() => {
+    mockNetworks = [network];
+    mockSelectedNetwork = undefined;
+    platformEnv.isDesktop = originalDesktop;
+    platformEnv.isWeb = originalWeb;
+    platformEnv.isExtension = originalExtension;
+  });
+
+  it('shows a held token with that contract, and sends nothing', async () => {
+    const held = {
+      ...aptosToken,
+      contractAddress: `0x${'ab'.repeat(32)}`,
+      balanceParsed: '3',
+    };
+    cacheAllNetworks([held]);
+    const { result, unmount } = renderHexSearch(`0x${'AB'.repeat(32)}`);
+    await settle();
+
+    expect(getDisplayedTokens(result.current)).toEqual([held]);
+    expect(result.current.contractLookup.suggestions).toEqual([]);
+    expect(result.current.searchNetworkId).toBe(allNetwork.networkId);
+    expect(searchedKeywords()).toEqual([]);
+    expect(mockLookUpByContract).not.toHaveBeenCalled();
+    expect(mockLogTokenSelectorSearch).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  it('hides the match of a contract while the next search text settles', async () => {
+    const held = {
+      ...aptosToken,
+      contractAddress: `0x${'ab'.repeat(32)}`,
+      balanceParsed: '3',
+    };
+    cacheAllNetworks([held]);
+    mockNetworks = [allNetwork, network, aptosNetwork];
+    mockSelectedNetwork = network;
+    // The selector passes the settled text: while other text settles, the
+    // contract is still the requested one, with a new round pending.
+    const { result, rerender, unmount } = renderHook(
+      ({ round, pending }: { round: number; pending: boolean }) =>
+        useSwapTokenList(
+          ESwapDirectionType.FROM,
+          network.networkId,
+          held.contractAddress,
+          ESwapTabSwitchType.SWAP,
+          false,
+          undefined,
+          undefined,
+          round,
+          pending,
+        ),
+      { initialProps: { round: 1, pending: false } },
+    );
+    await settle();
+    expect(getDisplayedTokens(result.current)).toEqual([held]);
+
+    rerender({ round: 2, pending: true });
+    await settle();
+    expect(getDisplayedTokens(result.current)).toEqual([]);
+    unmount();
+  });
+
+  it('shows a token of the list on screen with that contract', async () => {
+    mockNetworks = [allNetwork, network, aptosNetwork];
+    cacheScopedTokens(
+      {
+        networkId: network.networkId,
+        protocol: ESwapTabSwitchType.SWAP,
+        currency: 'usd',
+        lpToken: false,
+      },
+      [token, { ...aptosToken, networkId: network.networkId }],
+    );
+    const { result, unmount } = renderHexSearch(contract);
+    await settle();
+
+    expect(getDisplayedTokens(result.current)).toEqual([
+      { ...aptosToken, networkId: network.networkId },
+    ]);
+    expect(searchedKeywords()).toEqual([]);
+    expect(mockLookUpByContract).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  it('shows a popular token with that contract', async () => {
+    const popular = swapPopularTokens[aptosNetwork.networkId].find(
+      (item) => !item.isNative && /^0x[0-9a-f]{64}$/.test(item.contractAddress),
+    );
+    expect(popular).toBeDefined();
+    const { result, unmount } = renderHexSearch(popular?.contractAddress ?? '');
+    await settle();
+
+    expect(getDisplayedTokens(result.current)).toEqual([popular]);
+    expect(searchedKeywords()).toEqual([]);
+    expect(mockLookUpByContract).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  const aptosSuggestion = {
+    networkId: aptosNetwork.networkId,
+    name: aptosNetwork.name,
+    logoURI: aptosNetwork.logoURI,
+    isLookingUp: false,
+  };
+
+  describe('with the DeFi tokens switch on', () => {
+    it('shows no popular token and suggests no lookup', async () => {
+      const popular = swapPopularTokens[aptosNetwork.networkId].find(
+        (item) =>
+          !item.isNative && /^0x[0-9a-f]{64}$/.test(item.contractAddress),
+      );
+      const { result, unmount } = renderHexSearch(
+        popular?.contractAddress ?? '',
+        { lpToken: true },
+      );
+      await settle();
+
+      expect(getDisplayedTokens(result.current)).toEqual([]);
+      expect(result.current.contractLookup.suggestions).toEqual([]);
+      expect(result.current.fetchLoading).toBe(false);
+      expect(searchedKeywords()).toEqual([]);
+      expect(mockLookUpByContract).not.toHaveBeenCalled();
+      unmount();
+    });
+
+    it('suggests no lookup for an unknown contract', async () => {
+      const { result, unmount } = renderHexSearch(contract, { lpToken: true });
+      await settle();
+
+      expect(getDisplayedTokens(result.current)).toEqual([]);
+      expect(result.current.contractLookup.suggestions).toEqual([]);
+      await act(async () => {
+        await result.current.contractLookup.lookUp(aptosNetwork.networkId);
+      });
+      expect(searchedKeywords()).toEqual([]);
+      expect(mockLookUpByContract).not.toHaveBeenCalled();
+      unmount();
+    });
+
+    it('shows a DeFi token the wallet holds with that contract', async () => {
+      const deFiNetwork: ISwapNetwork = {
+        ...aptosNetwork,
+        backendIndex: true,
+        isDeFiEnabled: true,
+      };
+      const heldDeFi = { ...aptosToken, symbol: 'LP', balanceParsed: '3' };
+      cacheAllNetworks([heldDeFi], ESwapTabSwitchType.SWAP, true);
+      const { result, unmount } = renderHexSearch(contract, {
+        networks: [allNetwork, network, deFiNetwork],
+        lpToken: true,
+      });
+      await settle();
+
+      expect(getDisplayedTokens(result.current)).toEqual([heldDeFi]);
+      expect(result.current.contractLookup.suggestions).toEqual([]);
+      expect(searchedKeywords()).toEqual([]);
+      expect(mockLookUpByContract).not.toHaveBeenCalled();
+      unmount();
+    });
+  });
+
+  it('suggests the lookup for an unknown contract and sends it only when asked', async () => {
+    mockGetSupportAccounts.mockResolvedValue({
+      supportAccountsFetchFailed: false,
+      swapSupportAccounts: [
+        {
+          networkId: aptosNetwork.networkId,
+          apiAddress: 'aptos-account-address',
+          accountId: 'aptos-account-id',
+        } as IAllNetworkAccountInfo,
+      ],
+    });
+    let answerLookup: (tokens: ISwapToken[]) => void = () => undefined;
+    mockLookUpByContract.mockReturnValue(
+      new Promise<ISwapToken[]>((resolve) => {
+        answerLookup = resolve;
+      }),
+    );
+    const { result, unmount } = renderHexSearch(` ${contract} `);
+    await settle();
+
+    expect(getDisplayedTokens(result.current)).toEqual([]);
+    expect(result.current.fetchLoading).toBe(false);
+    expect(result.current.contractLookup.suggestions).toEqual([
+      aptosSuggestion,
+    ]);
+    expect(searchedKeywords()).toEqual([]);
+    expect(mockLookUpByContract).not.toHaveBeenCalled();
+
+    let asked: Promise<void> | undefined;
+    act(() => {
+      asked = result.current.contractLookup.lookUp(aptosNetwork.networkId);
+    });
+    expect(mockLookUpByContract).toHaveBeenCalledTimes(1);
+    expect(mockLookUpByContract).toHaveBeenCalledWith({
+      contractAddress: contract,
+      network: {
+        networkId: aptosNetwork.networkId,
+        accountAddress: 'aptos-account-address',
+        accountId: 'aptos-account-id',
+      },
+      protocol: ESwapTabSwitchType.SWAP,
+      currency: 'usd',
+    });
+    expect(result.current.contractLookup.suggestions).toEqual([
+      { ...aptosSuggestion, isLookingUp: true },
+    ]);
+
+    await act(async () => {
+      answerLookup([aptosToken]);
+      await asked;
+    });
+    expect(getDisplayedTokens(result.current)).toEqual([
+      { ...aptosToken, networkLogoURI: 'aptos-logo' },
+    ]);
+    expect(result.current.contractLookup.suggestions).toEqual([]);
+    expect(searchedKeywords()).toEqual([]);
+    expect(mockLogTokenSelectorSearch).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  it('matches and suggests only on networks this side can choose', async () => {
+    const starknetNetwork: ISwapNetwork = {
+      ...network,
+      networkId: 'starknet--mainnet',
+      name: 'Starknet',
+      symbol: 'STRK',
+      logoURI: 'starknet-logo',
+    };
+    // Held on a network the selector shows but disables, as the To side does
+    // for a bridge-only source network.
+    cacheAllNetworks([{ ...aptosToken, balanceParsed: '3' }]);
+    const { result, unmount } = renderHexSearch(contract, {
+      networks: [allNetwork, network, aptosNetwork, starknetNetwork],
+      disabledNetworkIds: [aptosNetwork.networkId],
+    });
+    await settle();
+
+    expect(getDisplayedTokens(result.current)).toEqual([]);
+    expect(result.current.contractLookup.suggestions).toEqual([
+      {
+        networkId: starknetNetwork.networkId,
+        name: starknetNetwork.name,
+        logoURI: starknetNetwork.logoURI,
+        isLookingUp: false,
+      },
+    ]);
+    expect(searchedKeywords()).toEqual([]);
+    expect(mockLookUpByContract).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  it('asks only the network of the row, and keeps the other rows', async () => {
+    const starknetNetwork: ISwapNetwork = {
+      ...network,
+      networkId: 'starknet--mainnet',
+      name: 'Starknet',
+      symbol: 'STRK',
+      logoURI: 'starknet-logo',
+    };
+    const starknetSuggestion = {
+      networkId: starknetNetwork.networkId,
+      name: starknetNetwork.name,
+      logoURI: starknetNetwork.logoURI,
+      isLookingUp: false,
+    };
+    const { result, unmount } = renderHexSearch(contract, {
+      networks: [allNetwork, network, aptosNetwork, starknetNetwork],
+    });
+    await settle();
+    expect(result.current.contractLookup.suggestions).toEqual([
+      aptosSuggestion,
+      starknetSuggestion,
+    ]);
+
+    await act(async () => {
+      await result.current.contractLookup.lookUp(aptosNetwork.networkId);
+    });
+    expect(mockLookUpByContract).toHaveBeenCalledTimes(1);
+    expect(mockLookUpByContract).toHaveBeenCalledWith(
+      expect.objectContaining({
+        network: expect.objectContaining({ networkId: 'aptos--1' }),
+      }),
+    );
+    // Nothing on Aptos: its row goes, the other stays.
+    expect(getDisplayedTokens(result.current)).toEqual([]);
+    expect(result.current.contractLookup.suggestions).toEqual([
+      starknetSuggestion,
+    ]);
+
+    const onStarknet = { ...aptosToken, networkId: starknetNetwork.networkId };
+    mockLookUpByContract.mockResolvedValue([onStarknet]);
+    await act(async () => {
+      await result.current.contractLookup.lookUp(starknetNetwork.networkId);
+    });
+    expect(getDisplayedTokens(result.current)).toEqual([
+      { ...onStarknet, networkLogoURI: 'starknet-logo' },
+    ]);
+    expect(result.current.contractLookup.suggestions).toEqual([]);
+    unmount();
+  });
+
+  it('shows the ordinary empty result after a lookup that found nothing', async () => {
+    const { result, unmount } = renderHexSearch(contract);
+    await settle();
+    await act(async () => {
+      await result.current.contractLookup.lookUp(aptosNetwork.networkId);
+    });
+
+    expect(getDisplayedTokens(result.current)).toEqual([]);
+    expect(result.current.contractLookup.suggestions).toEqual([]);
+    unmount();
+  });
+
+  it('suggests the lookup again after it failed', async () => {
+    mockLookUpByContract.mockRejectedValue(new OneKeyLocalError('offline'));
+    const { result, unmount } = renderHexSearch(contract);
+    await settle();
+    await act(async () => {
+      await result.current.contractLookup.lookUp(aptosNetwork.networkId);
+    });
+
+    expect(mockToastError).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(mockToastError.mock.calls)).not.toContain(
+      contract.slice(2),
+    );
+    expect(result.current.contractLookup.suggestions).toEqual([
+      aptosSuggestion,
+    ]);
+    unmount();
+  });
+
+  it('suggests nothing where the text is no contract', async () => {
+    const { result, unmount } = renderHexSearch(contract, {
+      networks: [allNetwork, network, solanaNetwork],
+    });
+    await settle();
+
+    expect(getDisplayedTokens(result.current)).toEqual([]);
+    expect(result.current.contractLookup.suggestions).toEqual([]);
+    await act(async () => {
+      await result.current.contractLookup.lookUp(network.networkId);
+    });
+    expect(mockLookUpByContract).not.toHaveBeenCalled();
+    expect(searchedKeywords()).toEqual([]);
+    unmount();
+  });
+
+  it.each([
+    ['recovery phrase', mnemonic],
+    ['AIP-80 private key', `ed25519-priv-${contract}`],
+    ['WIF private key', 'KwDiBf89QgGbjEhKnhXJuH7LrciVrZi3qYjgd9M7rFU73sVHnoWn'],
+    ['128 hex private key', `${'0'.repeat(127)}1`],
+    ['Cardano extended private key', `xprv1${'q'.repeat(160)}`],
+    ['key in quotes', `"${contract}"`],
+    ['key after a label', `PRIVATE_KEY=${contract}`],
+  ])('never suggests the lookup for a %s', async (_, query) => {
+    const { result, unmount } = renderHexSearch(query);
+    await settle();
+
+    expect(result.current.contractLookup.contractAddress).toBeUndefined();
+    expect(result.current.contractLookup.suggestions).toEqual([]);
+    await act(async () => {
+      await result.current.contractLookup.lookUp(aptosNetwork.networkId);
+    });
+    expect(mockLookUpByContract).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  it('takes an upper-case 0X prefix as the same contract', async () => {
+    const { result, unmount } = renderHexSearch(`0X${contract.slice(2)}`);
+    await settle();
+
+    expect(result.current.contractLookup.contractAddress).toBe(contract);
+    expect(result.current.contractLookup.suggestions).toEqual([
+      aptosSuggestion,
+    ]);
+    expect(searchedKeywords()).toEqual([]);
+    unmount();
+  });
+
+  it('leaves the Stock selector as it is', async () => {
+    const { result, unmount } = renderHexSearch(contract, {
+      from: ESwapTabSwitchType.STOCK,
+    });
+    await settle();
+
+    expect(result.current.contractLookup.contractAddress).toBeUndefined();
+    expect(result.current.contractLookup.suggestions).toEqual([]);
     unmount();
   });
 });

@@ -144,15 +144,29 @@ export class WalletConnectDappSide {
 
   handleSessionDelete = async (p: IWalletConnectEventSessionDeleteParams) => {
     console.log('***** session_delete', p);
-    console.log('remove account by topic', p.topic);
     try {
-      // TODO keep account when peer wallet remove this session
-      await this.removeAccount({
-        wcSessionTopic: p.topic,
-      });
+      if (platformEnv.isWebDappMode) {
+        console.log('remove account by topic', p.topic);
+        await this.removeAccount({
+          wcSessionTopic: p.topic,
+        });
+      } else {
+        const { accounts } =
+          await this.backgroundApi.serviceAccount.getWalletConnectDBAccounts({
+            topic: p.topic,
+          });
+        await this.backgroundApi.serviceDappSide.markExternalAccountsDisconnected(
+          {
+            accountIds: accounts.map((account) => account.id),
+          },
+        );
+      }
     } catch (error) {
       console.error(error);
     }
+    this.backgroundApi.serviceDappSide?.clearWalletConnectConnectorCache?.({
+      topic: p.topic,
+    });
     await this.disconnectProvider({ topic: p.topic });
   };
 
@@ -169,14 +183,13 @@ export class WalletConnectDappSide {
   };
 
   async removeAccount({ wcSessionTopic }: { wcSessionTopic: string }) {
-    const accountId = accountUtils.buildExternalAccountId({
-      wcSessionTopic,
-      connectionInfo: undefined,
-    });
-    const account = await this.backgroundApi.serviceAccount.getDBAccount({
-      accountId,
-    });
-    return this.backgroundApi.serviceAccount.removeAccount({ account });
+    const { accounts } =
+      await this.backgroundApi.serviceAccount.getWalletConnectDBAccounts({
+        topic: wcSessionTopic,
+      });
+    for (const account of accounts) {
+      await this.backgroundApi.serviceAccount.removeAccount({ account });
+    }
   }
 
   async updateAccountByNamespaces({
@@ -202,6 +215,13 @@ export class WalletConnectDappSide {
         addressMap,
         // keep networkIds and createAtNetwork when update account namespace
       });
+    }
+    if (accounts.length > 0) {
+      await this.backgroundApi.serviceDappSide?.clearExternalAccountsDisconnected?.(
+        {
+          accountIds: accounts.map((account) => account.id),
+        },
+      );
     }
     appEventBus.emit(EAppEventBusNames.AccountUpdate, undefined);
   }

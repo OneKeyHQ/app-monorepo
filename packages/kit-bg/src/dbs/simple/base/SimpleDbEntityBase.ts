@@ -4,11 +4,17 @@ import { isFunction, isNil, isString } from 'lodash';
 import { backgroundMethod } from '@onekeyhq/shared/src/background/backgroundDecorators';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import {
+  recordPerpsCensus,
+  startPerpsCensusTimer,
+} from '@onekeyhq/shared/src/performance/perpsPerfCensus';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { storageHub } from '@onekeyhq/shared/src/storage/appStorage';
 import type { ITravelModeAwareAsyncStorage } from '@onekeyhq/shared/src/storage/appStorageTypes';
 import appStorageUtils from '@onekeyhq/shared/src/storage/appStorageUtils';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import dbPerfMonitor from '@onekeyhq/shared/src/utils/debug/dbPerfMonitor';
+import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
 
 import {
   type IUnreadableSelfHealLogger,
@@ -22,6 +28,21 @@ type ISimpleDbEntitySavedData<T> = {
   data: T;
   updatedAt: number;
 };
+
+export type ISimpleDbStorage = Pick<
+  ITravelModeAwareAsyncStorage,
+  'getItem' | 'setItem' | 'removeItem'
+>;
+
+export async function withWebEntityLock<T>(
+  entityKey: string,
+  operation: () => Promise<T>,
+): Promise<T> {
+  if (!platformEnv.isWeb) return operation();
+  const locks = globalThis.navigator?.locks;
+  if (!locks) return operation();
+  return locks.request(entityKey, operation);
+}
 
 function buildSimpleDbRollbackError({
   firstRestoreError,
@@ -50,8 +71,12 @@ function buildSimpleDbRollbackError({
 
 abstract class SimpleDbEntityBase<T> {
   // Do not use appStorageInstance directly, use this.appStorage instead
-  appStorage: ITravelModeAwareAsyncStorage =
-    storageHub.$webStorageSimpleDB || storageHub.appStorage;
+  appStorage: ISimpleDbStorage;
+
+  constructor(storage?: ISimpleDbStorage) {
+    this.appStorage =
+      storage ?? (storageHub.$webStorageSimpleDB || storageHub.appStorage);
+  }
 
   mutex = new Semaphore(1);
 
@@ -67,6 +92,10 @@ abstract class SimpleDbEntityBase<T> {
   protected readonly enableUnreadableRecordSelfHeal: boolean = true;
 
   protected readonly rejectInvalidStoredData: boolean = false;
+
+  // Opt-in for entities whose builder callbacks are strictly immutable and
+  // return the exact previous reference on no-op updates.
+  protected readonly enableReferenceEqualityWriteSkip: boolean = false;
 
   protected validateStoredData(_data: unknown): void {}
 
@@ -252,7 +281,10 @@ abstract class SimpleDbEntityBase<T> {
       | ((rawData: T | null | undefined) => T)
       | ((rawData: T | null | undefined) => Promise<T>),
   ): Promise<T | undefined> {
-    return this.setRawDataWithCommitGuard(dataOrBuilder);
+    const write = () => this.setRawDataWithCommitGuard(dataOrBuilder);
+    return resetUtils.simpleDbCredentialEntities.includes(this.entityName)
+      ? resetUtils.runSimpleDbCredentialWrite(write)
+      : write();
   }
 
   protected async setRawDataWithCommitGuard(
@@ -276,6 +308,19 @@ abstract class SimpleDbEntityBase<T> {
             const rawData = await this.getRawDataInner();
             assertCanCommit?.();
             data = await dataOrBuilder(rawData);
+            if (
+              this.enableReferenceEqualityWriteSkip &&
+              rawData !== null &&
+              rawData !== undefined &&
+              Object.is(data, rawData)
+            ) {
+              if (this.enableCache) {
+                this.cachedRawData = data;
+              }
+              this.cachedRawDataPromise = null;
+              onCommitted?.(data);
+              return data;
+            }
           } else {
             data = dataOrBuilder;
           }
@@ -299,12 +344,25 @@ abstract class SimpleDbEntityBase<T> {
           this.readGeneration += 1;
           this.pendingWrites += 1;
           try {
-            await this.appStorage.setItem(
-              this.entityKey,
+            const stopSerializeTimer = startPerpsCensusTimer(
+              `bg.simpledb.${this.entityName}.serializeMs`,
+            );
+            const serialized =
               appStorageUtils.canSaveAsObject() && !isString(savedData)
                 ? (savedData as any)
-                : JSON.stringify(savedData),
+                : JSON.stringify(savedData);
+            stopSerializeTimer();
+            if (typeof serialized === 'string') {
+              recordPerpsCensus(
+                `bg.simpledb.${this.entityName}.writeChars`,
+                serialized.length,
+              );
+            }
+            const stopWriteTimer = startPerpsCensusTimer(
+              `bg.simpledb.${this.entityName}.setItemMs`,
             );
+            await this.appStorage.setItem(this.entityKey, serialized);
+            stopWriteTimer();
           } finally {
             this.pendingWrites -= 1;
           }
@@ -483,6 +541,10 @@ abstract class SimpleDbEntityBase<T> {
     });
   }
 
+  // Entities that keep data outside their record clear it here, under the
+  // same mutex as the record removal, so no in-flight write can restore it.
+  protected onClearRawDataLocked(): void {}
+
   @backgroundMethod()
   async clearRawData(): Promise<void> {
     // Share the entity mutex with setRawData so a "Clear cache" can't interleave
@@ -501,6 +563,7 @@ abstract class SimpleDbEntityBase<T> {
           if (this.enableCache) {
             this.clearRawDataCache();
           }
+          this.onClearRawDataLocked();
           return this.appStorage.removeItem(this.entityKey);
         }),
       onBlocked: () => undefined,

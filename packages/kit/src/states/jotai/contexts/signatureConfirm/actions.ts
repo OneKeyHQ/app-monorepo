@@ -21,6 +21,8 @@ import { ContextJotaiActionsBase } from '../../utils/ContextJotaiActionsBase';
 
 import {
   type ICustomRpcStatusAtomValue,
+  type ITxFeeChoices,
+  type ITxFeeCustomSave,
   contextAtomMethod,
   customFeeAtom,
   customRpcStatusAtom,
@@ -28,19 +30,19 @@ import {
   decodedTxsInitAtom,
   defaultEffectiveFeePayer,
   defaultGasAccountUiState,
-  defaultMegafuelEligible,
   defaultPayWithTokenInfo,
   defaultSendFeeStatus,
   defaultSendSelectedFee,
   defaultTronResourceRentalInfo,
   effectiveFeePayerAtom,
   extraFeeInfoAtom,
+  feeChoicesAtom,
+  feeCustomSaveAtom,
   gasAccountSubmitResultUnknownAtom,
   gasAccountTemporarilyDisabledAtom,
   gasAccountUiStateAtom,
   getGasAccountSubmitResultUnknownKey,
   isSinglePresetAtom,
-  megafuelEligibleAtom,
   nativeTokenInfoAtom,
   nativeTokenTransferAmountAtom,
   nativeTokenTransferAmountToUpdateAtom,
@@ -124,8 +126,6 @@ class ContextJotaiActionsSignatureConfirm extends ContextJotaiActionsBase {
         totalFiat: string;
         totalNativeForDisplay: string;
         totalFiatForDisplay: string;
-        originalTotalNative?: string;
-        originalTotalFiat?: string;
       },
     ) => {
       set(sendSelectedFeeInfoAtom(), payload);
@@ -178,6 +178,8 @@ class ContextJotaiActionsSignatureConfirm extends ContextJotaiActionsBase {
         balance: string;
         isLoading: boolean;
         info: IToken | undefined;
+        price?: number;
+        priceCurrency?: string;
       },
     ) => {
       set(nativeTokenInfoAtom(), payload);
@@ -193,16 +195,30 @@ class ContextJotaiActionsSignatureConfirm extends ContextJotaiActionsBase {
         isInsufficientTokenBalance?: boolean;
         fillUpTokenBalance?: string;
         isSubmitting?: boolean;
+        isSubsidyLoginPending?: boolean;
         isSendNativeTokenOnly?: boolean;
         fillUpNativeBalance?: string;
         maxFeeNative?: string;
         isBaseOnEstimateMaxFee?: boolean;
+        sponsorFallbackReason?: string;
       },
     ) => {
       set(sendTxStatusAtom(), {
         ...get(sendTxStatusAtom()),
         ...status,
       });
+    },
+  );
+
+  updateFeeChoices = contextAtomMethod(
+    (_, set, feeChoices: ITxFeeChoices | undefined) => {
+      set(feeChoicesAtom(), feeChoices);
+    },
+  );
+
+  updateFeeCustomSave = contextAtomMethod(
+    (_, set, feeCustomSave: ITxFeeCustomSave | undefined) => {
+      set(feeCustomSaveAtom(), feeCustomSave);
     },
   );
 
@@ -310,27 +326,6 @@ class ContextJotaiActionsSignatureConfirm extends ContextJotaiActionsBase {
     set(tokenTransferAmountAtom(), amount);
   });
 
-  updateMegafuelEligible = contextAtomMethod(
-    (
-      get,
-      set,
-      payload: {
-        sponsorable?: boolean;
-        sponsorName?: string;
-      },
-    ) => {
-      const megafuelEligible = get(megafuelEligibleAtom());
-      set(megafuelEligibleAtom(), {
-        ...megafuelEligible,
-        ...payload,
-      });
-    },
-  );
-
-  resetMegafuelEligible = contextAtomMethod((_, set) => {
-    set(megafuelEligibleAtom(), { ...defaultMegafuelEligible });
-  });
-
   updateEffectiveFeePayer = contextAtomMethod((_, set, payer: IGasPayer) => {
     set(effectiveFeePayerAtom(), payer);
   });
@@ -409,7 +404,6 @@ class ContextJotaiActionsSignatureConfirm extends ContextJotaiActionsBase {
       ...defaultTronResourceRentalInfo,
     });
     set(payWithTokenInfoAtom(), { ...defaultPayWithTokenInfo });
-    set(megafuelEligibleAtom(), { ...defaultMegafuelEligible });
     set(effectiveFeePayerAtom(), defaultEffectiveFeePayer);
     set(gasAccountUiStateAtom(), { ...defaultGasAccountUiState });
     set(gasAccountTemporarilyDisabledAtom(), false);
@@ -450,6 +444,8 @@ export function useSignatureConfirmActions() {
   const updateNativeTokenInfo = actions.updateNativeTokenInfo.use();
   const updateIsSinglePreset = actions.updateIsSinglePreset.use();
   const updatePreCheckTxStatus = actions.updatePreCheckTxStatus.use();
+  const updateFeeChoices = actions.updateFeeChoices.use();
+  const updateFeeCustomSave = actions.updateFeeCustomSave.use();
   const updateTokenApproveInfo = actions.updateTokenApproveInfo.use();
   const updateTxAdvancedSettings = actions.updateTxAdvancedSettings.use();
   const updateDecodedTxs = actions.updateDecodedTxs.use();
@@ -460,8 +456,6 @@ export function useSignatureConfirmActions() {
   const updatePayWithTokenInfo = actions.updatePayWithTokenInfo.use();
   const resetPayWithTokenInfo = actions.resetPayWithTokenInfo.use();
   const updateTokenTransferAmount = actions.updateTokenTransferAmount.use();
-  const updateMegafuelEligible = actions.updateMegafuelEligible.use();
-  const resetMegafuelEligible = actions.resetMegafuelEligible.use();
   const updateEffectiveFeePayer = actions.updateEffectiveFeePayer.use();
   const resetEffectiveFeePayer = actions.resetEffectiveFeePayer.use();
   const updateGasAccountUiState = actions.updateGasAccountUiState.use();
@@ -492,6 +486,8 @@ export function useSignatureConfirmActions() {
     updateNativeTokenInfo,
     updateIsSinglePreset,
     updatePreCheckTxStatus,
+    updateFeeChoices,
+    updateFeeCustomSave,
     updateTokenApproveInfo,
     updateTxAdvancedSettings,
     updateDecodedTxs,
@@ -501,8 +497,6 @@ export function useSignatureConfirmActions() {
     updatePayWithTokenInfo,
     resetPayWithTokenInfo,
     updateTokenTransferAmount,
-    updateMegafuelEligible,
-    resetMegafuelEligible,
     updateEffectiveFeePayer,
     resetEffectiveFeePayer,
     updateGasAccountUiState,

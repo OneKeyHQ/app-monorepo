@@ -305,6 +305,26 @@ describe('SWR cache persistence', () => {
     mockSWRCacheCapacityLimit.mockClear();
   });
 
+  it('discards queued writes and blocks new writes once Reset App begins', () => {
+    const cache = loadFreshRuntime();
+    const { default: resetUtils } =
+      jest.requireActual<typeof import('./resetUtils')>('./resetUtils');
+
+    cache.set('walletList:before-reset', 'previous wallet');
+    resetUtils.suspendSnapshotWrites();
+    try {
+      cache.set('walletList:after-reset', 'previous wallet');
+      cache.flushNow();
+      expect(cache.get('walletList:after-reset')).toBeUndefined();
+      expect(readDiskStore()).toEqual({});
+    } finally {
+      resetUtils.endResetting();
+    }
+
+    cache.flushNow();
+    expect(readDiskStore()).toEqual({});
+  });
+
   it('reads a key it has never seen from the namespace that holds it', () => {
     disk().set('marketTokenDetail:a', { d: 'from-disk', t: 1000 });
     const cache = loadFreshRuntime();
@@ -494,54 +514,64 @@ describe('SWR cache persistence', () => {
     expect(loadFreshRuntime().get(key)).toEqual(list);
   });
 
-  it('keeps identical stock data fresh after a background flush and cold read', () => {
-    jest.useFakeTimers();
-    try {
-      const cache = loadFreshRuntime();
-      const key = swrKeys.marketHomeStocks('all');
-      const listings = [{ id: 'stock' }];
-      cache.set(key, listings);
-      cache.flushNow();
-      const firstWrite = disk().get(key)?.t;
+  it.each([
+    [swrKeys.marketHomeStocks('all'), 5 * 60 * 1000],
+    ['earnProtocolDetail:v2:evm--1:aave:USDC:0xVault:en-us:usd', 60 * 1000],
+  ])(
+    'keeps identical data for %s fresh after an explicit flush and cold read',
+    (key, ttl) => {
+      jest.useFakeTimers();
+      try {
+        const cache = loadFreshRuntime();
+        const listings = [{ id: 'stock' }];
+        cache.set(key, listings);
+        cache.flushNow();
+        const firstWrite = disk().get(key)?.t;
 
-      jest.advanceTimersByTime(5 * 60 * 1000 + 1);
-      cache.set(key, [{ id: 'stock' }]);
-      const verifiedAt = Date.now();
-      cache.set('marketTokenDetail:other', 'changed');
-      jest.advanceTimersByTime(2000);
-      expect(disk().get(key)?.t).toBe(firstWrite);
+        jest.advanceTimersByTime(ttl + 1);
+        cache.set(key, [{ id: 'stock' }]);
+        const verifiedAt = Date.now();
+        cache.set('marketTokenDetail:other', 'changed');
+        jest.advanceTimersByTime(2000);
+        expect(disk().get(key)?.t).toBe(firstWrite);
 
-      cache.flushNow();
-      const coldCache = loadFreshRuntime();
-      expect(coldCache.getWithTimestamp(key)).toEqual({
-        data: listings,
-        updatedAt: verifiedAt,
-      });
-      expect(coldCache.isFresh(key, 5 * 60 * 1000)).toBe(true);
-    } finally {
-      jest.useRealTimers();
-    }
-  });
+        cache.flushNow();
+        const coldCache = loadFreshRuntime();
+        expect(coldCache.getWithTimestamp(key)).toEqual({
+          data: listings,
+          updatedAt: verifiedAt,
+        });
+        expect(coldCache.isFresh(key, ttl)).toBe(true);
+      } finally {
+        jest.useRealTimers();
+      }
+    },
+  );
 
-  it('does not replace a newer stock payload with a queued revalidation of an older one', () => {
-    jest.useFakeTimers();
-    try {
-      const cache = loadFreshRuntime();
-      const key = swrKeys.marketHomeStocks('all');
-      cache.set(key, 'original');
-      cache.flushNow();
-      jest.advanceTimersByTime(1000);
-      cache.set(key, 'original');
+  it.each([
+    swrKeys.marketHomeStocks('all'),
+    'earnProtocolDetail:v2:evm--1:aave:USDC:0xVault:en-us:usd',
+  ])(
+    'does not replace a newer payload for %s with a queued revalidation',
+    (key) => {
+      jest.useFakeTimers();
+      try {
+        const cache = loadFreshRuntime();
+        cache.set(key, 'original');
+        cache.flushNow();
+        jest.advanceTimersByTime(1000);
+        cache.set(key, 'original');
 
-      const newer = { d: 'other runtime', t: Date.now() + 1 };
-      disk().set(key, newer);
-      cache.flushNow();
+        const newer = { d: 'other runtime', t: Date.now() + 1 };
+        disk().set(key, newer);
+        cache.flushNow();
 
-      expect(disk().get(key)).toBe(newer);
-    } finally {
-      jest.useRealTimers();
-    }
-  });
+        expect(disk().get(key)).toBe(newer);
+      } finally {
+        jest.useRealTimers();
+      }
+    },
+  );
 
   it('adopts serializedChars from disk on cold read without calling JSON.stringify', () => {
     disk().set('marketHomeTokenList:all', {

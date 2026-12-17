@@ -55,7 +55,10 @@ jest.mock('@onekeyhq/kit/src/hooks/useFormatDate', () => ({
 }));
 
 jest.mock('@onekeyhq/kit/src/hooks/useUSMarketStatus', () => ({
-  useUSMarketStatus: () => undefined,
+  useUSMarketStatus: () => ({ open: false, session: 'CLOSED', reason: null }),
+}));
+jest.mock('@onekeyhq/kit/src/hooks/useUSMarketTradingHours', () => ({
+  useUSMarketTradingHours: () => ({ tradingHours: undefined }),
 }));
 
 const mockResolveVariant = jest.fn<
@@ -136,14 +139,16 @@ describe('StockIsOpenBadge last update segment', () => {
       await import('@onekeyhq/kit/src/components/TradingHoursPanel');
     });
     expect(mockShowTradingHoursDialog).toHaveBeenCalledTimes(1);
-    expect(mockShowTradingHoursDialog).toHaveBeenCalledWith(
-      expect.objectContaining({
-        renderContent: expect.objectContaining({
-          props: expect.objectContaining({
-            stock: expect.objectContaining({ title: stock.title }),
-          }),
-        }),
-      }),
+    // The sheet reads the stock through a live store fed by its trigger.
+    const [{ renderContent }] = mockShowTradingHoursDialog.mock.calls[0] as [
+      {
+        renderContent: {
+          props: { liveStock: { get: () => IMarketStockInfo } };
+        };
+      },
+    ];
+    expect(renderContent.props.liveStock.get()).toEqual(
+      expect.objectContaining({ title: stock.title }),
     );
 
     rerender(badges(undefined, replacement));
@@ -161,8 +166,11 @@ describe('StockIsOpenBadge last update segment', () => {
       const actual = jest.requireActual<
         typeof import('@onekeyhq/shared/src/utils/tradingHoursUtils')
       >('@onekeyhq/shared/src/utils/tradingHoursUtils');
-      mockResolveVariant.mockImplementation(
-        actual.resolveUSMarketStatusVariant,
+      mockResolveVariant.mockImplementation((params) =>
+        actual.resolveUSMarketStatusVariant({
+          ...params,
+          status: { open: true, session: 'REGULAR', reason: null },
+        }),
       );
 
       renderBadge({ source, isOpen: true });
