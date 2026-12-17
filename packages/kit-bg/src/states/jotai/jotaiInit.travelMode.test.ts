@@ -436,6 +436,60 @@ describe('Desktop standard Jotai startup', () => {
       }),
   );
 
+  it.each([
+    '{"isPasswordSet":false,"passwordErrorAttempts":2}',
+    { isPasswordSet: false, passwordErrorAttempts: 2 },
+  ])(
+    'syncs only the persisted password flag before Jotai is ready (%j)',
+    async (persisted) =>
+      desktopStartup({
+        test: async ({ storage }) => {
+          const { storageHub } =
+            await import('@onekeyhq/shared/src/storage/appStorage');
+          jest
+            .mocked(storageHub.appStorage.getRawItems!)
+            .mockResolvedValueOnce([persisted, { manualLocking: false }]);
+          await storage.syncDesktopRestoredPasswordState(true);
+          expect(
+            storageHub.appStorage.patchObjectItem,
+          ).toHaveBeenLastCalledWith(
+            password,
+            { isPasswordSet: true },
+            expect.objectContaining({ durability: 'strict' }),
+          );
+          expect(storage.globalJotaiStorageReadyHandler.isReady).toBe(false);
+        },
+      }),
+  );
+
+  it.each([
+    ['password', null, undefined],
+    ['missing password flag', { passwordErrorAttempts: 2 }, undefined],
+    ['manual lock', undefined, '{malformed'],
+  ] as const)(
+    'rejects a malformed %s record before restore writes',
+    async (_name, rawPassword, rawLock) =>
+      desktopStartup({
+        test: async ({ storage }) => {
+          const { storageHub } =
+            await import('@onekeyhq/shared/src/storage/appStorage');
+          const { getRawItems, patchObjectItem } = storageHub.appStorage;
+          if (!getRawItems || !patchObjectItem)
+            throw new OneKeyLocalError('Missing fixture storage');
+          jest.mocked(patchObjectItem).mockClear();
+          jest
+            .mocked(getRawItems)
+            .mockResolvedValueOnce([rawPassword, rawLock]);
+          await expect(
+            storage.preflightDesktopBackupPasswordState(),
+          ).rejects.toMatchObject({
+            name: 'InvalidPersistedPasswordState',
+          });
+          expect(storageHub.appStorage.patchObjectItem).not.toHaveBeenCalled();
+        },
+      }),
+  );
+
   it('skips legacy preferences while a reset is pending and reads them without migrating afterward', async () =>
     desktopStartup({
       test: async ({ storage }) => {
