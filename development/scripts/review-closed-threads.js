@@ -37,6 +37,7 @@ function describeThread(thread, prAuthor) {
     authorType: root?.author?.__typename || '',
     title: root?.body?.split(/\r?\n/, 1)[0],
     body: root?.body || '',
+    originalCommit: root?.originalCommit?.oid ?? null,
     replyCount: replies.length,
     ...(decision && {
       reviewerDecision: {

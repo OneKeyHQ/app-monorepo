@@ -66,8 +66,14 @@ const EXPLICIT_CONCLUSION_LINE_RE =
 const EXCLUSION_VERDICT_RE = /^[「“]?(?:已)?排除(?=$|[」”\s，。,:：;；.(（])/;
 const CONCLUSIVE_VERIFY_RE =
   /(?:结论\s*[:：]?\s*(?:证实|排除)|\b(?:confirmed|by design|false positive|not reproducible|wontfix)\b|证实|排除)/i;
-const INCONCLUSIVE_VERIFY_RE =
-  /(?:仍?待验证|尚未完成|待核查|未证实|无法证实|不能排除|未排除|不排除|无法排除|排除不了|\b(?:not confirmed|unconfirmed|cannot confirm|not by design|needs verification|pending|inconclusive|unverified)\b)/i;
+const INCONCLUSIVE_VERIFY_PATTERNS = [
+  /(?:仍?待验证|尚未完成|待核查|未证实|无法证实|不能排除|未排除|不排除|无法排除|排除不了|\b(?:not confirmed|unconfirmed|cannot confirm|not by design|needs verification|inconclusive|unverified)\b)/i,
+  // A verification status can be followed by a qualifier such as "until QA signs off".
+  /\b(?:verification|this|it|the finding)\s+(?:is|remains)(?:\s+still)?\s+pending\b/i,
+  // A short verdict can name the check, including its platform. Require the
+  // check to end the phrase so evidence like "pending review requests" stays evidence.
+  /\bpending\b(?=\s*(?:$|[.,;:!?—–/()])|\s+(?:on|for|until)\b|\s+(?:(?:further|manual|local|qa|android|ios|desktop|web|extension|windows|macos|linux)\s+)*(?:verification|confirmation|investigation|review|retesting|checks?|testing)\b(?=\s*(?:$|[.,;:!?—–/()])|\s+(?:on|for|until|of|by|in|with|before|after|across)\b))/i,
+];
 const PR_WIDE_RULES = new Set(['SCOPE-05', 'SCOPE-06']);
 const DEFAULT_MODEL = 'gpt-6.2-sol';
 const DEFAULT_FALLBACK_MODEL = '';
@@ -377,18 +383,20 @@ function isTrustedArchBotThread(thread) {
 function startsUncertaintyStatement(line) {
   // Evidence may describe past uncertainty or a pending promise. Only a
   // statement about the current verdict can retract an earlier exclusion.
-  const match = INCONCLUSIVE_VERIFY_RE.exec(line);
-  if (!match) return false;
-  const prefix = line.slice(0, match.index).trim();
   const contrast = /^(?:however|but|yet)\b[,;:—–-]?(?:\s+|$)/i;
-  const statement = prefix.replace(contrast, '');
-  return (
-    !statement ||
-    /^(?:但|不过|目前|现在)?仍?$/.test(prefix) ||
-    /^(?:(?:verification|this|it|the finding) (?:is|remains)(?: still)?|still)$/i.test(
-      statement,
-    )
-  );
+  return INCONCLUSIVE_VERIFY_PATTERNS.some((pattern) => {
+    const match = pattern.exec(line);
+    if (!match) return false;
+    const prefix = line.slice(0, match.index).trim();
+    const statement = prefix.replace(contrast, '');
+    return (
+      !statement ||
+      /^(?:但|不过|目前|现在)?仍?$/.test(prefix) ||
+      /^(?:(?:verification|this|it|the finding) (?:is|remains)(?: still)?|still)$/i.test(
+        statement,
+      )
+    );
+  });
 }
 
 function verificationVerdictLine(text) {
@@ -417,7 +425,8 @@ function evaluateVerificationReplyVerdict(text) {
   const target = verificationVerdictLine(text)
     .replace(EXPLICIT_CONCLUSION_LINE_RE, '')
     .trim();
-  if (INCONCLUSIVE_VERIFY_RE.test(target)) return 'inconclusive';
+  if (INCONCLUSIVE_VERIFY_PATTERNS.some((pattern) => pattern.test(target)))
+    return 'inconclusive';
   if (
     EXCLUSION_VERDICT_RE.test(target) ||
     /^(?:(?:this is (?:a )?)?false positive\b|not reproducible\b)/i.test(target)

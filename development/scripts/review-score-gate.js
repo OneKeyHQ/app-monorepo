@@ -2,6 +2,7 @@
 'use strict';
 
 const fs = require('fs');
+const { execFileSync } = require('node:child_process');
 const path = require('path');
 
 const { collectClosedThreadContext } = require('./review-closed-threads');
@@ -349,12 +350,96 @@ function matchesOpenThreadFinding(thread, finding, options) {
   );
 }
 
+function createDefectLineMapper(repoRoot, head) {
+  const sha = /^[0-9a-f]{40}$/i;
+  if (!repoRoot || typeof head !== 'string' || !sha.test(head)) return null;
+  const history = new Map();
+  const ancestors = new Set();
+  const git = (args) =>
+    execFileSync('git', args, {
+      cwd: repoRoot,
+      env: {
+        ...process.env,
+        GIT_ALLOW_PROTOCOL: '',
+        GIT_NO_LAZY_FETCH: '1',
+        GIT_NO_REPLACE_OBJECTS: '1',
+        GIT_TERMINAL_PROMPT: '0',
+      },
+      encoding: 'latin1',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 3000,
+    });
+  return (original, file, oldLine, newLine) => {
+    if (
+      typeof original !== 'string' ||
+      !sha.test(original) ||
+      original === head ||
+      !Number.isSafeInteger(oldLine) ||
+      !Number.isSafeInteger(newLine) ||
+      oldLine < 1 ||
+      newLine < 1
+    )
+      return false;
+    const key = `${original}:${file}`;
+    if (!history.has(key)) {
+      history.set(key, null);
+      try {
+        if (!ancestors.has(original)) {
+          git(['merge-base', '--is-ancestor', original, head]);
+          ancestors.add(original);
+        }
+        const before = git(['cat-file', 'blob', key]).split('\n');
+        const afterRef = `${head}:${file}`;
+        const after = git(['cat-file', 'blob', afterRef]).split('\n');
+        const diff = git([
+          'diff',
+          '--no-ext-diff',
+          '--no-textconv',
+          '--no-color',
+          '--no-indent-heuristic',
+          '--inter-hunk-context=0',
+          '-U0',
+          key,
+          afterRef,
+          '--',
+        ]);
+        const hunks = [
+          ...diff.matchAll(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gm),
+        ];
+        if (hunks.length) history.set(key, { before, after, hunks });
+      } catch {
+        // Missing objects, divergence or unavailable diffs leave exact matching in place.
+      }
+    }
+    const revision = history.get(key);
+    if (!revision) return false;
+    const { before, after, hunks } = revision;
+    const source = before[oldLine - 1];
+    if (
+      !source?.trim() ||
+      source !== after[newLine - 1] ||
+      before.indexOf(source) !== before.lastIndexOf(source) ||
+      after.indexOf(source) !== after.lastIndexOf(source)
+    )
+      return false;
+    let offset = 0;
+    for (const [, start, oldCount = '1', , newCount = '1'] of hunks) {
+      const firstAffected = Number(start) + (oldCount === '0' ? 1 : 0);
+      if (oldLine < firstAffected) break;
+      if (oldLine < firstAffected + Number(oldCount)) return false;
+      offset += Number(newCount) - Number(oldCount);
+    }
+    return oldLine + offset === newLine;
+  };
+}
+
 function matchesThreadLocation(
   thread,
   finding,
   {
     allowMissingLine = false,
     requireDefectLocationForAlternateAnchor = false,
+    mapDefectLine,
   } = {},
 ) {
   const hasLine = Number.isInteger(thread.line) && thread.line >= 1;
@@ -369,20 +454,34 @@ function matchesThreadLocation(
     defect &&
     ((defect.file !== finding.file &&
       normalizePath(defect.file) !== finding.file) ||
-      defect.line !== finding.line ||
       defect.side !== findingSide)
   ) {
     return false;
   }
+  const alternateAnchor =
+    (!requireDefectLocationForAlternateAnchor || defect) &&
+    finding.hasValidInlineAnchor &&
+    threadPath === finding.anchorFile &&
+    thread.line === finding.anchorLine &&
+    side === 'RIGHT';
+  if (defect && defect.line !== finding.line) {
+    // LEFT coordinates refer to the historical PR base, which is unavailable.
+    return Boolean(
+      alternateAnchor &&
+      findingSide === 'RIGHT' &&
+      mapDefectLine?.(
+        thread.originalCommit,
+        finding.file,
+        defect.line,
+        finding.line,
+      ),
+    );
+  }
   return (
+    alternateAnchor ||
     (threadPath === finding.file &&
       (hasLegacyLocation || thread.line === finding.line) &&
-      side === findingSide) ||
-    ((!requireDefectLocationForAlternateAnchor || defect) &&
-      finding.hasValidInlineAnchor &&
-      threadPath === finding.anchorFile &&
-      thread.line === finding.anchorLine &&
-      side === 'RIGHT')
+      side === findingSide)
   );
 }
 
@@ -872,6 +971,7 @@ function scoreFinding(finding, options = {}) {
     repoRoot = null,
     existingThreads = [],
     latestPushFiles,
+    mapDefectLine,
     mode = 'soft',
   } = options;
 
@@ -1063,7 +1163,7 @@ function scoreFinding(finding, options = {}) {
   }
 
   // Duplicate unresolved thread handling: NEVER penalize score or drop blockers; route to REPLY_THREAD
-  const matchedThread = existingThreads.find((th) => {
+  const matchesOpenThread = (th, mapper) => {
     if (!isPlainObject(th) || th.isResolved || !th.id) return false;
     if (finding.existingThreadId) return th.id === finding.existingThreadId;
     return matchesOpenThreadFinding(
@@ -1077,9 +1177,16 @@ function scoreFinding(finding, options = {}) {
         side: isExplicitLeftSide ? 'LEFT' : 'RIGHT',
         hasValidInlineAnchor,
       },
-      { allowMissingLine: true },
+      { allowMissingLine: true, mapDefectLine: mapper },
     );
-  });
+  };
+  let matchedThread = existingThreads.find((th) => matchesOpenThread(th));
+  if (!matchedThread && mapDefectLine && !finding.existingThreadId) {
+    const mapped = existingThreads.filter((th) =>
+      matchesOpenThread(th, mapDefectLine),
+    );
+    if (mapped.length === 1) [matchedThread] = mapped;
+  }
   const duplicateOfThreadId = matchedThread ? matchedThread.id : null;
 
   const reviewWave = Math.max(
@@ -1248,7 +1355,7 @@ function replyMatchesAnchor(thread, file, line) {
   );
 }
 
-function findOpenFollowUp(finding, threads) {
+function findOpenFollowUp(finding, threads, mapDefectLine) {
   const location = {
     ...finding,
     hasValidInlineAnchor: finding.scoreBreakdown.hasValidInlineAnchor,
@@ -1260,12 +1367,13 @@ function findOpenFollowUp(finding, threads) {
       thread.id &&
       matchesOpenThreadFinding(thread, location, {
         requireDefectLocationForAlternateAnchor: true,
+        mapDefectLine,
       }),
   );
   return matches.length === 1 ? matches[0] : null;
 }
 
-function closedThreadActions(scored, threads) {
+function closedThreadActions(scored, threads, mapDefectLine) {
   const closed = threads.filter(
     (thread) => thread?.isResolved === true && thread.reviewerDecision?.id,
   );
@@ -1281,10 +1389,14 @@ function closedThreadActions(scored, threads) {
           (threadPath === finding.file || threadPath === finding.anchorFile)
         );
       if (
-        !matchesThreadLocation(thread, {
-          ...finding,
-          hasValidInlineAnchor: finding.scoreBreakdown.hasValidInlineAnchor,
-        })
+        !matchesThreadLocation(
+          thread,
+          {
+            ...finding,
+            hasValidInlineAnchor: finding.scoreBreakdown.hasValidInlineAnchor,
+          },
+          { mapDefectLine },
+        )
       )
         return false;
       const title = normalizeTitleForDedup(finding.title);
@@ -1436,6 +1548,7 @@ function evaluateReview(draft, prContext = {}, options = {}) {
   const existingThreads = Array.isArray(safeContext.existingThreads)
     ? safeContext.existingThreads
     : [];
+  const mapDefectLine = createDefectLineMapper(options.repoRoot, contextSha);
   const scored = validFindings.map((f) =>
     scoreFinding(f, {
       effectiveType: characterizationCheck.effectiveType,
@@ -1447,6 +1560,7 @@ function evaluateReview(draft, prContext = {}, options = {}) {
       hasDiff,
       repoRoot: options.repoRoot || null,
       latestPushFiles,
+      mapDefectLine,
       existingThreads,
       mode,
     }),
@@ -1477,7 +1591,7 @@ function evaluateReview(draft, prContext = {}, options = {}) {
   // Keep verified blockers in the verdict without spending a live inline slot
   // on a decided duplicate. Shadow mode continues to show the original baseline.
   if (mode !== 'shadow' && existingThreads.length > 0) {
-    const actions = closedThreadActions(scored, existingThreads);
+    const actions = closedThreadActions(scored, existingThreads, mapDefectLine);
     scored.forEach((item, index) => {
       const { action, threadId, decisionCommentId, requiresNonAuthorConfirm } =
         actions[index];
@@ -1486,7 +1600,7 @@ function evaluateReview(draft, prContext = {}, options = {}) {
         if (action === 'NEW_THREAD') {
           const followUp =
             item.existingThreadId === threadId
-              ? findOpenFollowUp(item, existingThreads)
+              ? findOpenFollowUp(item, existingThreads, mapDefectLine)
               : null;
           if (followUp) {
             item.publishAction = 'REPLY_THREAD';
@@ -1578,7 +1692,7 @@ function evaluateReview(draft, prContext = {}, options = {}) {
     ...(closedThreadShadow && {
       closedThreadShadow:
         inputErrors.length === 0
-          ? closedThreadActions(scored, existingThreads)
+          ? closedThreadActions(scored, existingThreads, mapDefectLine)
           : [],
     }),
     status: gateErrors.length === 0 ? 'ok' : 'validation_errors',

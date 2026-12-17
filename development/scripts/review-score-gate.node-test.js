@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { spawnSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const test = require('node:test');
@@ -794,6 +794,121 @@ test('closed-thread shadow keeps a decided issue closed, simulates a new thread 
           assert.equal(fresh.replyToThreadId, null);
           assert.doesNotMatch(fresh.body, /```suggestion/);
         }
+      }
+    },
+  );
+
+  await t.test(
+    'maps a unique unchanged defect line across reviewed heads',
+    () => {
+      const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'review-git-'));
+      const git = (args, input) =>
+        execFileSync('git', args, {
+          cwd: repoRoot,
+          input,
+          encoding: 'utf8',
+          env: {
+            ...process.env,
+            GIT_CONFIG_GLOBAL: '/dev/null',
+            GIT_CONFIG_NOSYSTEM: '1',
+            GIT_AUTHOR_NAME: 'Fixture',
+            GIT_AUTHOR_EMAIL: 'fixture@example.test',
+            GIT_COMMITTER_NAME: 'Fixture',
+            GIT_COMMITTER_EMAIL: 'fixture@example.test',
+          },
+        }).trim();
+      try {
+        git(['init', '--bare', '--quiet']);
+        const commit = (source, parent) => {
+          const blob = git(['hash-object', '-w', '--stdin'], source);
+          const tree = git(['mktree'], `100644 blob ${blob}\tsource.ts\n`);
+          return git([
+            'commit-tree',
+            tree,
+            ...(parent ? ['-p', parent] : []),
+            '-m',
+            'fixture',
+          ]);
+        };
+        const source = `${'// context\n'.repeat(24)}validateAmount();\n`;
+        const originalCommit = commit(source);
+        const headSha = commit(`// inserted\n${source}`, originalCommit);
+        const finding = {
+          ...originalFinding,
+          file: 'source.ts',
+          line: 25,
+          anchorFile: file,
+          anchorLine: 10,
+        };
+        const [first] = publish(finding);
+        const open = describeThread({
+          id: 'historical',
+          path: first.path,
+          line: first.line,
+          diffSide: first.side,
+          comments: {
+            nodes: [
+              { body: first.body, originalCommit: { oid: originalCommit } },
+            ],
+          },
+        });
+        const comments = (existingThreads, head, candidate) =>
+          buildPublishPayload(
+            evaluateReview(
+              { ...draft, headSha: head, findings: [candidate] },
+              { ...context, headSha: head, existingThreads },
+              { repoRoot },
+            ),
+          ).comments;
+        const action = (previous = open, head = headSha, line = 26) =>
+          comments([previous], head, { ...finding, line })[0].action;
+        const moved = { ...finding, line: 26 };
+        const [reply] = comments([open], headSha, moved);
+        assert.equal(reply.action, 'REPLY_THREAD');
+        assert.equal(reply.replyToThreadId, open.id);
+        assert.equal(
+          comments([open, { ...open, id: 'second' }], headSha, moved)[0].action,
+          'NEW_THREAD',
+        );
+        const closed = {
+          ...open,
+          isResolved: true,
+          reviewerDecision: thread.reviewerDecision,
+        };
+        assert.equal(comments([closed], headSha, moved).length, 0);
+        assert.equal(
+          comments([closed], headSha, {
+            ...moved,
+            newEvidence: draft.findings[1].newEvidence,
+          })[0].action,
+          'NEW_THREAD',
+        );
+        assert.equal(action(open, headSha, 27), 'NEW_THREAD');
+        assert.equal(action({ ...open, isOutdated: true }), 'NEW_THREAD');
+        assert.equal(
+          action({ ...open, originalCommit: undefined }),
+          'NEW_THREAD',
+        );
+        assert.equal(
+          action({ ...open, originalCommit: 'a'.repeat(40) }),
+          'NEW_THREAD',
+        );
+        const rewritten = commit(
+          `// inserted\n${source.replace('validateAmount', 'skipValidation')}`,
+          originalCommit,
+        );
+        assert.equal(action(open, rewritten), 'NEW_THREAD');
+        const ambiguous = commit(
+          `// inserted\n${source}validateAmount();\n`,
+          originalCommit,
+        );
+        assert.equal(action(open, ambiguous), 'NEW_THREAD');
+        assert.equal(
+          action(open, commit(`// inserted\n${source}`)),
+          'NEW_THREAD',
+        );
+      } finally {
+        fs.rmSync(repoRoot, { recursive: true, force: true });
       }
     },
   );

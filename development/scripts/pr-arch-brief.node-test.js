@@ -3159,6 +3159,9 @@ test('enforces strict bot origin, authorized conclusive replies, and explicit ap
     'Conclusion: false positive\nPreviously unconfirmed on Android.',
     'Conclusion: false positive\nHowever, previously unconfirmed on Android.',
     'Conclusion: false positive\nBut the pending promise is cancelled.',
+    'Conclusion: false positive\nBut pending promises are cancelled.',
+    'Conclusion: false positive\nHowever, pending requests are discarded.',
+    'Conclusion: false positive\nHowever, pending review requests are discarded.',
     'Conclusion: false positive\n> However, verification is still pending.',
     'Conclusion: false positive\n“However, verification is still pending.”',
     '结论：排除\n此前仍待验证，已完成复查。',
@@ -3184,6 +3187,11 @@ test('enforces strict bot origin, authorized conclusive replies, and explicit ap
     '结论：已排除\nVerification is still pending.',
     'Conclusion: false positive\nHowever, verification is still pending.',
     'Conclusion: false positive\nBut verification remains pending.',
+    'Conclusion: false positive\nPending further checks.',
+    'Conclusion: false positive\nPending further verification.',
+    'Conclusion: false positive\nHowever, pending Android verification.',
+    'Conclusion: false positive\nVerification remains pending until QA signs off.',
+    'Conclusion: false positive\nVerification remains pending on Android.',
     'Conclusion: false positive\nYet— the finding remains unconfirmed.',
     'Conclusion: false positive\nHowever, pending verification on Android.',
     'Conclusion: false positive\nBut unconfirmed on Android.',
@@ -4158,10 +4166,14 @@ test('SCOPE-06 distinguishes Earn-only hooks from shared Borrow dependencies', (
   const borrow =
     'packages/kit/src/views/Borrow/hooks/useBorrowConfirmationScope.ts';
   const registration = `${hooks}/useEarnRegistrationTask.ts`;
+  const borrowApi = `${hooks}/useBorrowApiParams.ts`;
   for (const [files, expected, body, flagged] of [
     [[borrow, registration], ['Borrow', 'Earn'], 'OK-2', true],
     [[borrow, registration], ['Borrow', 'Earn'], 'ok-1', false],
     [[registration], ['Earn'], 'OK-2', false],
+    [[borrowApi], ['Earn'], 'OK-2', false],
+    [[borrow, borrowApi, registration], ['Borrow', 'Earn'], 'OK-2', true],
+    [[borrow, borrowApi], ['Borrow'], 'OK-2', false],
     ...['useCommittedEarnScopeGuard', 'useEarnAccount', 'useUtilsHooks'].map(
       (hook) => [[borrow, `${hooks}/${hook}.ts`], ['Borrow'], 'OK-2', false],
     ),

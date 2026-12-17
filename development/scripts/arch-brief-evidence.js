@@ -1657,7 +1657,7 @@ function extractPrPuritySignals({
       service === 'Staking' ||
       (view === 'Staking' &&
         (/^(?:components|utils)\//.test(viewFile) ||
-          /^hooks\/(?:useCommittedEarnScopeGuard|useEarnAccount|useUtilsHooks)(?=[./]|$)/.test(
+          /^hooks\/(?:useBorrowApiParams|useCommittedEarnScopeGuard|useEarnAccount|useUtilsHooks)(?=[./]|$)/.test(
             viewFile,
           )))
     ) {
