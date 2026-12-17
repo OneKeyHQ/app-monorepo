@@ -185,12 +185,16 @@ function flatOrder(hash = SINGLE_ORDER_HASH) {
   };
 }
 
-function verifiedOrder() {
+function verifiedOrder(
+  stateOverrides: Partial<ISwapTwapOrderState> = {},
+  orderOverrides: Partial<ISwapTwapLocalOrder> = {},
+) {
   const state = buildServerState({
     active: true,
     status: ESwapTwapOrderStatus.OPEN,
     t0: 1000,
     endTime: 8200,
+    ...stateOverrides,
   });
   const twapStaticInput = defaultAbiCoder.encode(
     [
@@ -220,6 +224,7 @@ function verifiedOrder() {
     cowTwapHash,
     allowanceTarget: COW_VAULT_RELAYER_ADDRESS,
     lastState: { ...state, singleOrderHash: cowTwapHash },
+    ...orderOverrides,
   });
 }
 
@@ -514,6 +519,40 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
       service.buildTwapRemoveTx(order, { autoHandleError: false }),
     ).rejects.toBe(apiError);
     expect(apiError).toMatchObject({ autoToast: false });
+  });
+
+  it('cancels a WETH order that was cached with another precision', async () => {
+    const { fromToken: usdc, toToken: weth } = buildOrder();
+    const order = verifiedOrder(
+      {
+        sellToken: weth.contractAddress,
+        buyToken: usdc.contractAddress,
+        totalSellAmount: '6000000000000000000',
+        partSellAmount: '3000000000000000000',
+        minPartLimit: '9000000000',
+      },
+      // 6 WETH, converted with 16 decimals when it was cached.
+      {
+        fromToken: { ...weth, decimals: 16 },
+        toToken: usdc,
+        fromTokenAmount: '600',
+      },
+    );
+    const { service, post } = createService([order]);
+    const [cached] = await service.getTwapOrders(scope);
+    expect(cached).toMatchObject({
+      fromToken: { decimals: 18 },
+      fromTokenAmount: '6',
+    });
+    const tx = {
+      to: COMPOSABLE_COW_ADDRESS,
+      value: '0',
+      data: composableCowIface.encodeFunctionData('remove', [
+        order.cowTwapHash,
+      ]),
+    };
+    post.mockResolvedValueOnce({ data: { code: 0, data: { tx } } });
+    expect(await service.buildTwapRemoveTx(cached)).toEqual(tx);
   });
 
   it.each([
@@ -972,6 +1011,37 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     ).rejects.toThrow();
   });
 
+  it('returns a quote with the precision of the contracts', async () => {
+    const { service } = createService();
+    const client = await service.getClient(EServiceEndpointEnum.Swap);
+    const { fromToken: usdc, toToken: weth } = buildOrder();
+    jest.spyOn(client, 'get').mockResolvedValueOnce({
+      data: {
+        code: 0,
+        data: [
+          {
+            info: { provider: SWAP_TWAP_PROVIDER, providerName: 'CoW Swap' },
+            fromTokenInfo: usdc,
+            toTokenInfo: { ...weth, decimals: 16 },
+            fromAmount: '3',
+            toAmount: '0.002',
+          },
+        ],
+      },
+    });
+    const quote = await service.fetchTwapQuote({
+      fromToken: usdc,
+      toToken: weth,
+      fromTokenAmount: '3',
+      userAddress: USER_ADDRESS,
+      numberOfParts: 2,
+      timeBetweenParts: 3600,
+      priceProtectionPercent: 5,
+    });
+    expect(quote?.fromTokenInfo.decimals).toBe(6);
+    expect(quote?.toTokenInfo.decimals).toBe(18);
+  });
+
   it('merges a concurrent cancel on the second order while writing the first list item', async () => {
     const first = buildOrder();
     const hash = `0x${'ac'.repeat(32)}`;
@@ -1401,36 +1471,36 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
       service.prepareTwapCreateRegistration({ ...params, fromToken: native }),
     ).rejects.toThrow('sell total mismatch');
     await expect(service.prepareTwapCreateRegistration(params)).rejects.toThrow(
-      'sell total mismatch',
+      'unexpected token precision',
     );
     expect(ordersById.size).toBe(0);
   });
 
-  it('rejects a minimum sized with a wrapper precision the contract does not have', async () => {
-    const base = buildRegistrationParams();
-    const { service, post, ordersById } = createService();
-    const wrapper = { ...base.toToken, decimals: 16 };
-    const cowTwap = {
-      ...base.quote.quoteResultCtx.cowTwap,
-      // 0.00001 WETH for a part quoted at 0.001 WETH.
-      minPartLimit: '10000000000000',
-    };
-    const params = {
-      ...base,
-      toToken: wrapper,
-      quote: {
-        ...base.quote,
-        toTokenInfo: wrapper,
-        quoteResultCtx: { cowTwap },
-        raw: { quoteResultCtx: { cowTwap } },
-      },
-    };
-    post.mockResolvedValue(buildCreateResponse(params));
-    await expect(service.prepareTwapCreateRegistration(params)).rejects.toThrow(
-      'minimum out of range',
-    );
-    expect(ordersById.size).toBe(0);
-  });
+  it.each([
+    ['WETH', {}],
+    ['ETH', { contractAddress: '', symbol: 'ETH', isNative: true }],
+  ])(
+    'rejects %s reviewed with a precision it does not have, even when the quote is right',
+    async (_, token) => {
+      const base = buildRegistrationParams();
+      const buyToken = { ...base.toToken, ...token };
+      const params = {
+        ...base,
+        toToken: buyToken,
+        quote: { ...base.quote, toTokenInfo: buyToken },
+      };
+      const { service, post, ordersById } = createService();
+      // The price cap on the review is 100 times tighter than the signed one.
+      await expect(
+        service.prepareTwapCreateRegistration({
+          ...params,
+          toToken: { ...buyToken, decimals: 16 },
+        }),
+      ).rejects.toThrow('unexpected token precision');
+      expect(post).not.toHaveBeenCalled();
+      expect(ordersById.size).toBe(0);
+    },
+  );
 
   it('sends the interval chosen after the quote and rejects a build that still has the quoted one', async () => {
     const params = buildRegistrationParams();

@@ -39,25 +39,35 @@ export const VERIFIED_COW_TWAP_NETWORK_IDS = new Set([
   'evm--42161',
   'evm--8453',
 ]);
-// The wrapper is WETH on each of these networks.
-const VERIFIED_WRAPPER_DECIMALS = 18;
+// The native token and its wrapper are ETH and WETH on each of these networks.
+const VERIFIED_ETH_DECIMALS = 18;
 
 /**
- * Quotes, listed orders and cached orders all state the precision of their
- * tokens, and amounts are shifted by it before they are signed. The wrapper's
- * is known, so a wrong one is corrected here.
+ * Corrects the precision of ETH and WETH in a server response or a cached
+ * order, before any amount is shifted by it.
  */
-export function withVerifiedTwapDecimals<
-  T extends Pick<ISwapToken, 'networkId' | 'contractAddress' | 'decimals'>,
->(token: T): T {
-  const isWrapper =
+export function withVerifiedTwapDecimals(token: ISwapToken): ISwapToken {
+  const isEthOrWeth =
     VERIFIED_COW_TWAP_NETWORK_IDS.has(token.networkId) &&
-    wrappedTokens.some(
-      (item) =>
-        item.networkId === token.networkId &&
-        isSameAddress(item.address, token.contractAddress),
+    (token.isNative ||
+      wrappedTokens.some(
+        (item) =>
+          item.networkId === token.networkId &&
+          isSameAddress(item.address, token.contractAddress),
+      ));
+  return isEthOrWeth ? { ...token, decimals: VERIFIED_ETH_DECIMALS } : token;
+}
+
+/**
+ * The review already showed amounts and the price cap with the decimals of this
+ * token. Correcting them now would sign something else, so reject instead.
+ */
+export function assertVerifiedTwapDecimals(token: ISwapToken) {
+  if (withVerifiedTwapDecimals(token).decimals !== token.decimals) {
+    throw new OneKeyLocalError(
+      'TWAP order rejected: unexpected token precision',
     );
-  return isWrapper ? { ...token, decimals: VERIFIED_WRAPPER_DECIMALS } : token;
+  }
 }
 
 // ComposableCoW uses a different deployment from the default CoW Shed.
@@ -219,7 +229,7 @@ export function resolveVerifiedTwapWrappedToken(
     ...candidate,
     networkId,
     contractAddress: entry.address,
-    decimals: VERIFIED_WRAPPER_DECIMALS,
+    decimals: VERIFIED_ETH_DECIMALS,
     isNative: false,
   };
 }

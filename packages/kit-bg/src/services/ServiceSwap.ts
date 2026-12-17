@@ -239,6 +239,7 @@ import {
   assertTwapCreateTxMatchesQuote,
   assertTwapMinPartLimitInRange,
   assertTwapRemoveTx,
+  assertVerifiedTwapDecimals,
   assertVerifiedTwapNetwork,
   buildSwapTwapOrderId,
   computeComposableCowOrderHash,
@@ -295,10 +296,16 @@ type IStockFundingScan = {
 function withVerifiedTwapOrderDecimals(
   order: ISwapTwapLocalOrder,
 ): ISwapTwapLocalOrder {
+  const fromToken = withVerifiedTwapDecimals(order.fromToken);
+  const shift = order.fromToken.decimals - fromToken.decimals;
   return {
     ...order,
-    fromToken: withVerifiedTwapDecimals(order.fromToken),
+    fromToken,
     toToken: withVerifiedTwapDecimals(order.toToken),
+    // The cancel proof compares the atoms with the chain, so they stay the same.
+    fromTokenAmount: shift
+      ? new BigNumber(order.fromTokenAmount).shiftedBy(shift).toFixed()
+      : order.fromTokenAmount,
   };
 }
 
@@ -6077,7 +6084,11 @@ export default class ServiceSwap extends ServiceBase {
       ) {
         throw new OneKeyLocalError('TWAP quote token mismatch');
       }
-      return parsed;
+      return {
+        ...parsed,
+        fromTokenInfo: withVerifiedTwapDecimals(parsed.fromTokenInfo),
+        toTokenInfo: withVerifiedTwapDecimals(parsed.toTokenInfo),
+      };
     };
     const initialQuote = await requestQuote(fromToken, true);
     // Native sell tokens must be wrapped first (Figma C7); re-quote with the
@@ -6319,8 +6330,7 @@ export default class ServiceSwap extends ServiceBase {
     const wrappedToken = fromToken.isNative
       ? resolveVerifiedTwapWrappedToken(networkId, quote.shouldWrappedToken)
       : undefined;
-    const effectiveSellToken =
-      wrappedToken ?? withVerifiedTwapDecimals(fromToken);
+    const effectiveSellToken = wrappedToken ?? fromToken;
     const { spender: allowanceTarget, requiredAmount: requiredApproveAmount } =
       await this.computeTwapRequiredAllowance({
         networkId,
@@ -6412,10 +6422,10 @@ export default class ServiceSwap extends ServiceBase {
     if (!cowTwap || !quote.toAmount) {
       throw new OneKeyLocalError('TWAP quote is incomplete');
     }
-    const reviewedFrom = withVerifiedTwapDecimals(
-      fromToken ?? quote.fromTokenInfo,
-    );
-    const reviewedTo = withVerifiedTwapDecimals(toToken ?? quote.toTokenInfo);
+    const reviewedFrom = fromToken ?? quote.fromTokenInfo;
+    const reviewedTo = toToken ?? quote.toTokenInfo;
+    assertVerifiedTwapDecimals(reviewedFrom);
+    assertVerifiedTwapDecimals(reviewedTo);
     assertTwapMinPartLimitInRange({
       cowTwap,
       toAmount: quote.toAmount,
@@ -6580,7 +6590,7 @@ export default class ServiceSwap extends ServiceBase {
     const networkId = fromToken.networkId;
     const effectiveSellToken = fromToken.isNative
       ? resolveVerifiedTwapWrappedToken(networkId, quote.shouldWrappedToken)
-      : withVerifiedTwapDecimals(fromToken);
+      : fromToken;
     const draftOrder: ISwapTwapLocalOrder = {
       id: built.orderId,
       networkId,
@@ -6594,7 +6604,7 @@ export default class ServiceSwap extends ServiceBase {
       isBroadcasted: false,
       createdAt: Date.now(),
       fromToken: effectiveSellToken,
-      toToken: withVerifiedTwapDecimals(toToken),
+      toToken,
       fromTokenAmount,
       numberOfParts,
       timeBetweenParts,
