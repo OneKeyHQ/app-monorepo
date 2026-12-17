@@ -5,6 +5,7 @@ import type { INativeListTokenFallbackTheme } from '@onekeyhq/kit/src/components
 import { TOKEN_ROW_CONTAINER_STYLE } from '@onekeyhq/kit/src/components/TokenListView/tokenListRowLayout';
 import {
   MAX_DISPLAYED_TRANSFERS,
+  formatIndexedHistoryTitle,
   formatTransferOverflowLabel,
 } from '@onekeyhq/kit/src/components/TxAction/consts';
 import { getTxActionTokenApproveInfo } from '@onekeyhq/kit/src/components/TxAction/TxActionTokenApprove';
@@ -274,10 +275,6 @@ function buildHistoryActivityRowUnchecked({
   const status = getHistoryTxDisplayStatus(history);
   const common = { action, decodedTx, intl, isUTXO };
   const label = (id: ETranslations) => intl.formatMessage({ id });
-  // The indexer copies a localized label into each action. Cached rows can
-  // outlive the locale that fetched them, so derive generic titles at render time.
-  const indexedPayload =
-    history.isLocalCreated === false ? decodedTx.payload : undefined;
   let title = '';
   let address = '';
   let shieldedTargetLabel = '';
@@ -483,20 +480,13 @@ function buildHistoryActivityRowUnchecked({
       info.label &&
       !localWallet
     ) {
-      const type = indexedPayload?.type;
-      if (indexedPayload?.label !== info.label) {
-        title = info.label;
-      } else if (type === EOnChainHistoryTxType.Send) {
-        title = label(ETranslations.global_send);
-      } else if (type === EOnChainHistoryTxType.Receive) {
-        title = label(ETranslations.global_receive);
-      } else if (!type && bothDirections) {
-        title = label(ETranslations.transaction__contract_interaction);
-      } else if (type && String(type) !== 'Transfer') {
-        // Plain transfers (empty type or Transfer) already have a direction
-        // title above. Keep the server's name for specific operations.
-        title = info.label;
-      }
+      title =
+        formatIndexedHistoryTitle({
+          history,
+          action,
+          intl,
+          directionTitle: sendOnly || receiveOnly ? title : undefined,
+        }) ?? info.label;
     }
     if (!info.label && decodedTx.actions[0]?.assetTransfer?.isInternalSwap)
       title = label(ETranslations.global_swap);
@@ -519,8 +509,9 @@ function buildHistoryActivityRowUnchecked({
     else if (increase)
       approvalTitleKey = ETranslations.approve_edit_increase_allowance;
     const approvalLabel =
-      indexedPayload?.type === EOnChainHistoryTxType.Approve &&
-      indexedPayload.label === info.approveLabel
+      history.isLocalCreated === false &&
+      decodedTx.payload?.type === EOnChainHistoryTxType.Approve &&
+      decodedTx.payload.label === info.approveLabel
         ? undefined
         : info.approveLabel;
     title =
@@ -573,15 +564,12 @@ function buildHistoryActivityRowUnchecked({
   } else {
     const functionCall = action.functionCall;
     const unknown = action.unknownAction;
-    const unknownLabel =
-      indexedPayload &&
-      !indexedPayload.type &&
-      indexedPayload.label === unknown?.label
-        ? undefined
-        : unknown?.label;
-    title = functionCall
-      ? (functionCall.functionName ?? '')
-      : unknownLabel || label(ETranslations.transaction__contract_interaction);
+    title =
+      formatIndexedHistoryTitle({ history, action, intl }) ??
+      (functionCall
+        ? (functionCall.functionName ?? '')
+        : unknown?.label ||
+          label(ETranslations.transaction__contract_interaction));
     address = functionCall ? (functionCall.to ?? '') : (unknown?.to ?? '');
     leading = {
       kind: 'token',

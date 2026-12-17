@@ -1,6 +1,49 @@
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { EOnChainHistoryTxType } from '@onekeyhq/shared/types/history';
+import type { IAccountHistoryTx } from '@onekeyhq/shared/types/history';
+import type { IDecodedTxAction } from '@onekeyhq/shared/types/tx';
 
 import type { IntlShape } from 'react-intl';
+
+// The indexer copies its localized label into the action. Only replace that
+// copy, never a more specific name supplied by the decoder.
+export function formatIndexedHistoryTitle({
+  history,
+  action,
+  directionTitle,
+  intl,
+}: {
+  history: IAccountHistoryTx;
+  action?: IDecodedTxAction;
+  directionTitle?: string;
+  intl: IntlShape;
+}) {
+  const payload = history.decodedTx.payload;
+  if (history.isLocalCreated !== false || !payload?.label || !action) return;
+  const { type, label } = payload;
+  const transfer = action.assetTransfer;
+  const actionLabel =
+    transfer?.label ??
+    action.functionCall?.functionName ??
+    action.unknownAction?.label;
+  if (actionLabel !== label) return;
+
+  if (type === EOnChainHistoryTxType.Send)
+    return intl.formatMessage({ id: ETranslations.global_send });
+  if (type === EOnChainHistoryTxType.Receive)
+    return intl.formatMessage({ id: ETranslations.global_receive });
+  if (
+    (!type && action.unknownAction) ||
+    (transfer && (!type || String(type) === 'Transfer'))
+  ) {
+    return (
+      directionTitle ??
+      intl.formatMessage({
+        id: ETranslations.transaction__contract_interaction,
+      })
+    );
+  }
+}
 
 // Max number of individual transfer rows rendered for a single transaction —
 // both in the history list row (tableLayout expanded change column) and on the

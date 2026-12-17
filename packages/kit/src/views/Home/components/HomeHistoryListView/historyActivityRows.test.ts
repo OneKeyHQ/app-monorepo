@@ -399,6 +399,7 @@ describe('Home native history financial display parity', () => {
 
   it.each([
     ['', '合约交互', ETranslations.transaction__contract_interaction],
+    ['Transfer', '合约交互', ETranslations.transaction__contract_interaction],
     [EOnChainHistoryTxType.Receive, '接收', ETranslations.global_receive],
     [EOnChainHistoryTxType.Send, '发送', ETranslations.global_send],
     ['Deposit', 'Deposit', 'Deposit'],
@@ -416,6 +417,35 @@ describe('Home native history financial display parity', () => {
       const result = row(tx, true, false);
       expect(result.title).toBe(expected);
       expect(result.amounts).toHaveLength(2);
+    },
+  );
+
+  it.each([
+    [EOnChainHistoryTxType.Send, '发送', ETranslations.global_send],
+    [EOnChainHistoryTxType.Receive, '接收', ETranslations.global_receive],
+    ['Deposit', 'Deposit', 'Deposit'],
+  ])(
+    'localizes indexed calls without transfers (%s)',
+    (type, label, expected) => {
+      const tx = history([], []);
+      tx.isLocalCreated = false;
+      tx.decodedTx.payload = {
+        type: type as EOnChainHistoryTxType,
+        label,
+        value: '0',
+      };
+      const functionCall = {
+        from: 'a',
+        to: 'b',
+        functionName: label,
+        args: [],
+      };
+      tx.decodedTx.actions = [
+        { type: EDecodedTxActionType.FUNCTION_CALL, functionCall },
+      ];
+      expect(row(tx, false).title).toBe(expected);
+      functionCall.functionName = 'claimRewards';
+      expect(row(tx, false).title).toBe('claimRewards');
     },
   );
 
