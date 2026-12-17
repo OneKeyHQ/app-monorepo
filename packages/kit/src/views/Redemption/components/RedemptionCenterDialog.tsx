@@ -27,8 +27,7 @@ import {
   EModalRoutes,
 } from '@onekeyhq/shared/src/routes';
 
-import { mockResolvePrizeCode } from '../prize/mockPrizeApi';
-import { isPrizeCode } from '../prize/utils';
+import { isTypedRedemptionCode } from '../prize/utils';
 import { RedemptionTestIDs } from '../testIDs';
 
 import { showRedemptionSuccessDialog } from './RedemptionSuccessDialog';
@@ -72,58 +71,72 @@ function RedemptionCenterDialogContent({
     });
   }, [navigation, onClose]);
 
-  // Prize codes (OKG prefix) go to the claim form. DEMO: resolved by the
-  // in-memory mock; the real flow calls the unified code/resolve endpoint
-  // for every code and dispatches on its `type`.
-  const redeemPrizeCode = useCallback(
-    async (code: string, preventClose?: () => void) => {
-      const result = await mockResolvePrizeCode(code, intl.locale);
-      if (!result.ok) {
-        form.setError('code', { message: result.message });
+  // Typed codes (OK + type letter) are resolved by the server first. Prize
+  // codes open the claim form here; BTC, rebate and Prime codes return false
+  // and continue down the existing flow.
+  const resolveTypedCode = useCallback(
+    async (code: string, preventClose?: () => void): Promise<boolean> => {
+      const result =
+        await backgroundApiProxy.serviceReferralCode.resolveRedemptionCode({
+          code,
+        });
+      if (!result.success) {
+        form.setError('code', {
+          message:
+            result.error.code === EBtcRewardErrorCode.Unknown
+              ? intl.formatMessage({
+                  id: ETranslations.redemption_btc_confirm_error_desc,
+                })
+              : result.error.message,
+        });
         preventClose?.();
-        return;
+        return true;
       }
+      const { type, prizeCampaign, message } = result.data;
+      if (type === 'unsupported') {
+        form.setError('code', {
+          message:
+            message ??
+            intl.formatMessage({
+              id: ETranslations.redemption_invalid_code_error,
+            }),
+        });
+        preventClose?.();
+        return true;
+      }
+      if (type !== 'prizeCampaign' || !prizeCampaign) return false;
+      const { myClaim, ...config } = prizeCampaign;
       await onClose?.();
-      if (result.myClaim) {
+      if (myClaim) {
         navigation.pushModal(EModalRoutes.ReferFriendsModal, {
           screen: EModalReferFriendsRoutes.PrizeClaimDetail,
-          params: { record: result.myClaim },
+          params: { record: myClaim },
         });
-        return;
+        return true;
       }
       navigation.pushModal(EModalRoutes.ReferFriendsModal, {
         screen: EModalReferFriendsRoutes.PrizeClaim,
-        params: { code, config: result.config },
+        params: { code, config },
       });
+      return true;
     },
-    [form, intl.locale, navigation, onClose],
+    [form, intl, navigation, onClose],
   );
 
   const performRedeem = useCallback(
     async (code: string, preventClose?: () => void) => {
-      if (isPrizeCode(code)) {
-        setIsSubmitting(true);
-        form.clearErrors('code');
-        try {
-          await redeemPrizeCode(code, preventClose);
-        } catch {
-          form.setError('code', {
-            message: intl.formatMessage({
-              id: ETranslations.redemption_btc_confirm_error_desc,
-            }),
-          });
-          preventClose?.();
-        } finally {
-          setIsSubmitting(false);
-        }
-        return;
-      }
       setIsSubmitting(true);
       form.clearErrors('code');
       let isLegacyFallback = false;
       let hasLoggedBtcVerifyResult = false;
 
       try {
+        if (
+          isTypedRedemptionCode(code) &&
+          (await resolveTypedCode(code, preventClose))
+        ) {
+          return;
+        }
         // Server has no unified endpoint, so dispatch between the two
         // redemption modes (BTC reward vs legacy rebate level upgrade) by
         // trying btc-reward first and falling back to redeemCode only when
@@ -277,7 +290,7 @@ function RedemptionCenterDialogContent({
       navigation,
       onClose,
       onSuccess,
-      redeemPrizeCode,
+      resolveTypedCode,
       source,
     ],
   );

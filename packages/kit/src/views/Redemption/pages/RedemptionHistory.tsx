@@ -29,7 +29,6 @@ import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
 
 import { PrizeImage } from '../prize/components/PrizeCard';
 import { usePrizeDemoCopy } from '../prize/demoCopy';
-import { mockListPrizeClaims } from '../prize/mockPrizeApi';
 import { getPrizeStatusConfig } from '../prize/status';
 import {
   formatUsd,
@@ -186,11 +185,14 @@ function RedemptionHistoryContent() {
     { watchLoading: true, initResult: [] as IBtcRewardHistoryItem[] },
   );
 
-  // DEMO: prize claims come from the in-memory mock until
-  // GET /rebate/v1/prize/claims exists.
+  // Prize claims are tied to this device (no login), localized by the server.
   const { result: prizeItems, isLoading: isPrizeLoading } = usePromiseResult(
-    () => mockListPrizeClaims(intl.locale),
-    [intl.locale],
+    async () => {
+      const result =
+        await backgroundApiProxy.serviceReferralCode.getPrizeClaims();
+      return result.success ? result.data : [];
+    },
+    [],
     { watchLoading: true, initResult: [] as IPrizeClaimRecord[] },
   );
 

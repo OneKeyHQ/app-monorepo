@@ -27401,7 +27401,6 @@
     "packages/kit/src/views/Redemption/prize/components/PrizeCard.tsx": 6180,
     "packages/kit/src/views/Redemption/prize/components/PrizeFieldControl.tsx": 20275,
     "packages/kit/src/views/Redemption/prize/demoCopy.ts": 15204,
-    "packages/kit/src/views/Redemption/prize/mockPrizeApi.ts": 2211,
     "packages/kit/src/views/Redemption/prize/status.ts": 21757,
     "packages/kit/src/views/Redemption/prize/utils.ts": 19974,
     "packages/kit/src/views/Redemption/testIDs.ts": 10499,

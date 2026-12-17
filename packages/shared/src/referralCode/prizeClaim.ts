@@ -1,6 +1,5 @@
-// Shapes of the planned rebate prize-claim endpoints (OK-68864): code
-// resolve, claim submit and claim history. Draft until the server contract
-// is final.
+// Shapes of the rebate prize-claim endpoints (OK-68864): code resolve,
+// claim submit and claim history.
 
 export type IPrizeFieldType =
   | 'text'
@@ -113,10 +112,44 @@ export interface IPrizeClaimRecord {
   maskedAnswers: IPrizeMaskedAnswer[];
 }
 
-export type IPrizeResolveResult =
-  | { ok: true; config: IPrizeClaimConfig; myClaim?: IPrizeClaimRecord }
-  | { ok: false; message: string };
+export enum EPrizeRedemptionErrorCode {
+  UpgradeRequired = 100_700,
+  /** Unknown, voided, used elsewhere or campaign not live: one code on purpose. */
+  CodeInvalid = 100_701,
+  /** The form changed since it was resolved; resolve again and resubmit. */
+  ConfigChanged = 100_707,
+}
 
-export type IPrizeSubmitResult =
-  | { ok: true; record: IPrizeClaimRecord }
-  | { ok: false; message: string; fieldErrors?: Record<string, string> };
+export type IRedemptionCodeType =
+  | 'prizeCampaign'
+  | 'btcReward'
+  | 'rebateLevel'
+  | 'prime'
+  | 'unsupported';
+
+/** `POST /rebate/v1/redemption-center/code/resolve`. */
+export interface IRedemptionCodeResolveData {
+  normalizedCode: string;
+  type: IRedemptionCodeType;
+  requiresLogin: boolean;
+  /** Localized hint for `unsupported` codes (e.g. update the App). */
+  message?: string;
+  prizeCampaign: (IPrizeClaimConfig & { myClaim?: IPrizeClaimRecord }) | null;
+}
+
+/** Answers as the server takes them: phone in E.164, empty optionals left out. */
+export type IPrizeSubmitAnswerValue = string | boolean | IPrizeAddressValue;
+
+export interface IPrizeClaimSubmitParams {
+  code: string;
+  configVersion: number;
+  answers: Record<string, IPrizeSubmitAnswerValue>;
+  /** Same key for retries of the same payload (kept 24h by the server). */
+  idempotencyKey: string;
+}
+
+export interface IPrizeClaimSubmitData {
+  claimId: string;
+  status: EPrizeClaimStatus;
+  submittedAt: string;
+}

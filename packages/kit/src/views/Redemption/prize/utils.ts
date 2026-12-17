@@ -1,10 +1,71 @@
+import type {
+  IPrizeAddressValue,
+  IPrizeAnswers,
+  IPrizeClaimField,
+  IPrizePhoneValue,
+  IPrizeSubmitAnswerValue,
+} from '@onekeyhq/shared/src/referralCode/prizeClaim';
+
 export function normalizePrizeCode(code: string): string {
   return code.replace(/[\s-]/g, '').toUpperCase();
 }
 
-/** New prize codes carry the `OKG` prefix (OK + type letter G). */
-export function isPrizeCode(code: string): boolean {
-  return /^OKG[0-9A-Z]{10}$/.test(normalizePrizeCode(code));
+/**
+ * Codes shaped `OK` + type letter + 10 characters (prize `OKG`, Prime `OKP`,
+ * types added later) are typed by the server's code/resolve. Older 8- and
+ * 16-character codes keep the BTC-then-rebate flow.
+ */
+export function isTypedRedemptionCode(code: string): boolean {
+  return /^OK[A-Z][0-9A-Z]{10}$/.test(normalizePrizeCode(code));
+}
+
+function toSubmitAddress(a: IPrizeAddressValue): IPrizeAddressValue {
+  const out: IPrizeAddressValue = {
+    country: a.country,
+    city: a.city.trim(),
+    line1: a.line1.trim(),
+  };
+  const optional = ['region', 'line2', 'postalCode'] as const;
+  optional.forEach((key) => {
+    const value = a[key]?.trim();
+    if (value) out[key] = value;
+  });
+  return out;
+}
+
+/** E.164: dial code plus the local number without its trunk zeros. */
+function toE164(phone: IPrizePhoneValue): string {
+  return `${phone.dialCode}${phone.number.replace(/\D/g, '').replace(/^0+/, '')}`;
+}
+
+function toSubmitValue(
+  field: IPrizeClaimField,
+  value: IPrizeAnswers[string],
+): IPrizeSubmitAnswerValue | undefined {
+  if (value === undefined) return undefined;
+  if (field.type === 'checkbox') return value === true;
+  if (field.type === 'phone') {
+    const phone = value as IPrizePhoneValue;
+    return phone.number.trim() ? toE164(phone) : undefined;
+  }
+  if (field.type === 'address') {
+    const address = value as IPrizeAddressValue;
+    return address.line1.trim() ? toSubmitAddress(address) : undefined;
+  }
+  return String(value).trim() || undefined;
+}
+
+/** Answers in the shape the submit endpoint takes; empty optionals left out. */
+export function toSubmitAnswers(
+  fields: IPrizeClaimField[],
+  answers: IPrizeAnswers,
+): Record<string, IPrizeSubmitAnswerValue> {
+  const out: Record<string, IPrizeSubmitAnswerValue> = {};
+  fields.forEach((field) => {
+    const value = toSubmitValue(field, answers[field.key]);
+    if (value !== undefined) out[field.key] = value;
+  });
+  return out;
 }
 
 /** 13 characters become `OKG-XXXXX-XXXXX`; other shapes are shown as given. */

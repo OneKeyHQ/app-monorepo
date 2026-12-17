@@ -15,7 +15,9 @@ import {
 } from '@onekeyhq/components';
 import type { IDialogInstance } from '@onekeyhq/components';
 import { useForm } from '@onekeyhq/components/src/hooks/useForm';
+import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
+import { EPrizeRedemptionErrorCode } from '@onekeyhq/shared/src/referralCode/prizeClaim';
 import type {
   IPrizeAddressValue,
   IPrizeAnswers,
@@ -24,8 +26,11 @@ import type {
   IPrizeCountry,
   IPrizePhoneValue,
 } from '@onekeyhq/shared/src/referralCode/prizeClaim';
+import { EBtcRewardErrorCode } from '@onekeyhq/shared/src/referralCode/type';
 import { EModalReferFriendsRoutes } from '@onekeyhq/shared/src/routes';
 import type { IModalReferFriendsParamList } from '@onekeyhq/shared/src/routes';
+import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
+import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 
 import { PrizeCard } from '../../prize/components/PrizeCard';
 import {
@@ -33,8 +38,7 @@ import {
   emptyPrizeAnswer,
 } from '../../prize/components/PrizeFieldControl';
 import { usePrizeDemoCopy } from '../../prize/demoCopy';
-import { mockSubmitPrizeClaim } from '../../prize/mockPrizeApi';
-import { isLargeToSmallAddress } from '../../prize/utils';
+import { isLargeToSmallAddress, toSubmitAnswers } from '../../prize/utils';
 
 import type { IPrizeDemoCopy } from '../../prize/demoCopy';
 import type { RouteProp } from '@react-navigation/core';
@@ -168,13 +172,17 @@ function showConfirmDialog({
 
 function PrizeClaimPage() {
   const route = useRoute<IRouteParams>();
-  const { code, config } = route.params;
+  const { code } = route.params;
+  // Replaced when the server says the form changed since it was resolved.
+  const [config, setConfig] = useState(route.params.config);
   const navigation = useAppNavigation();
   const copy = usePrizeDemoCopy();
   const countries = useMemo(() => config.countries ?? [], [config.countries]);
   const defaultCountry = useDefaultCountry(countries);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const submittingRef = useRef(false);
+  // A retry of the same payload reuses its key, so the server stores it once.
+  const idempotencyRef = useRef<{ payload: string; key: string } | null>(null);
 
   const form = useForm<IPrizeAnswers>({
     defaultValues: Object.fromEntries(
@@ -184,14 +192,37 @@ function PrizeClaimPage() {
     reValidateMode: 'onChange',
   });
 
-  const showFieldErrors = useCallback(
-    (fieldErrors: Record<string, string>) => {
-      Object.entries(fieldErrors).forEach(([key, message]) =>
-        form.setError(key, { message }),
-      );
-    },
-    [form],
-  );
+  const idempotencyKeyFor = useCallback((payload: string) => {
+    if (idempotencyRef.current?.payload !== payload) {
+      idempotencyRef.current = { payload, key: generateUUID() };
+    }
+    return idempotencyRef.current.key;
+  }, []);
+
+  // Load the new form, keeping what was typed for fields that still exist.
+  const reloadConfig = useCallback(async () => {
+    const result =
+      await backgroundApiProxy.serviceReferralCode.resolveRedemptionCode({
+        code,
+      });
+    const next = result.success ? result.data.prizeCampaign : null;
+    if (!next) return;
+    const { myClaim: _myClaim, ...nextConfig } = next;
+    const current = form.getValues();
+    const nextCountry =
+      (nextConfig.countries ?? []).find(
+        (c) => c.code === defaultCountry?.code,
+      ) ?? nextConfig.countries?.[0];
+    form.reset(
+      Object.fromEntries(
+        nextConfig.fields.map((f) => [
+          f.key,
+          current[f.key] ?? emptyPrizeAnswer(f, nextCountry),
+        ]),
+      ),
+    );
+    setConfig(nextConfig);
+  }, [code, defaultCountry?.code, form]);
 
   const submit = useCallback(
     async (answers: IPrizeAnswers, dialog: IDialogInstance) => {
@@ -200,11 +231,31 @@ function PrizeClaimPage() {
       setIsSubmitting(true);
       let done = false;
       try {
-        const result = await mockSubmitPrizeClaim({ code, config, answers });
-        if (!result.ok) {
+        const payload = {
+          code,
+          configVersion: config.configVersion,
+          answers: toSubmitAnswers(config.fields, answers),
+        };
+        const result =
+          await backgroundApiProxy.serviceReferralCode.submitPrizeClaim({
+            ...payload,
+            idempotencyKey: idempotencyKeyFor(
+              stringUtils.stableStringify(payload),
+            ),
+          });
+        if (!result.success) {
           await dialog.close();
-          if (result.fieldErrors) showFieldErrors(result.fieldErrors);
-          Toast.error({ title: result.message });
+          // The shared result types codes as BTC errors; prize codes are wider.
+          const errorCode: number = result.error.code;
+          if (errorCode === EPrizeRedemptionErrorCode.ConfigChanged) {
+            await reloadConfig();
+          }
+          Toast.error({
+            title:
+              result.error.code === EBtcRewardErrorCode.Unknown
+                ? copy('submitFailed')
+                : result.error.message,
+          });
           return;
         }
         done = true;
@@ -223,7 +274,7 @@ function PrizeClaimPage() {
         setIsSubmitting(false);
       }
     },
-    [code, config, copy, navigation, showFieldErrors],
+    [code, config, copy, idempotencyKeyFor, navigation, reloadConfig],
   );
 
   const confirmOpenRef = useRef(false);
