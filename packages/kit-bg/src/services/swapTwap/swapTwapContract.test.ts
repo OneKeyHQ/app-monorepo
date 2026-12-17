@@ -629,4 +629,18 @@ describe('assertTwapMinPartLimitInRange', () => {
   ])('rejects %s', (_, minPartLimit) => {
     expect(check(minPartLimit)).toThrow('minimum out of range');
   });
+
+  it('rejects a zero minimum whatever the quoted amount says', () => {
+    const order = { ...cowTwap, numberOfParts: 6, minPartLimit: '0' };
+    [undefined, '', '0'].forEach((quoteToAmount) => {
+      expect(() => assertTwapMinPartLimitInRange(order, quoteToAmount)).toThrow(
+        'minimum out of range',
+      );
+    });
+  });
+
+  it('accepts a minimum when the quote does not say the amount', () => {
+    const order = { ...cowTwap, numberOfParts: 6, minPartLimit: '220545281' };
+    expect(() => assertTwapMinPartLimitInRange(order)).not.toThrow();
+  });
 });

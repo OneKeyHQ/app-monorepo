@@ -447,18 +447,20 @@ function getShedAppDataHash(
 // The app may have written the minimum per part into the quote, and the create
 // check below compares the order with that same value. The form allows 0.1% to
 // 50% protection, so anything outside half to all of the quoted amount is wrong.
+// Without a quoted amount the minimum is the server's own, but never zero.
 export function assertTwapMinPartLimitInRange(
   cowTwap: ISwapCowTwapQuoteCtx,
   quoteToAmount?: string,
 ) {
-  if (!quoteToAmount) return;
-  const quotedPerPart = new BigNumber(quoteToAmount).dividedBy(
-    cowTwap.numberOfParts,
-  );
   const minPartLimit = new BigNumber(cowTwap.minPartLimit);
+  const quotedPerPart = quoteToAmount
+    ? new BigNumber(quoteToAmount).dividedBy(cowTwap.numberOfParts)
+    : undefined;
   if (
-    !minPartLimit.gte(quotedPerPart.dividedBy(2)) ||
-    !minPartLimit.lte(quotedPerPart.integerValue(BigNumber.ROUND_CEIL))
+    !minPartLimit.gt(0) ||
+    (quotedPerPart &&
+      (!minPartLimit.gte(quotedPerPart.dividedBy(2)) ||
+        !minPartLimit.lte(quotedPerPart.integerValue(BigNumber.ROUND_CEIL))))
   ) {
     throw new OneKeyLocalError('TWAP quote rejected: minimum out of range');
   }
