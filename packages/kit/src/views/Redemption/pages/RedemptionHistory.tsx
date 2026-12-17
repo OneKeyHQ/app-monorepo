@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -231,35 +231,40 @@ function RedemptionHistoryContent() {
   );
 
   // Prize claims are tied to this device (no login), localized by the server.
-  const lastPrizeItemsRef = useRef<IPrizeClaimRecord[]>([]);
+  // A failed load resolves to `items: null`; the list keeps showing the last
+  // loaded claims, taken only from results the hook accepted (a slow, older
+  // request it discards cannot overwrite them).
   const {
     result: prizeResult,
     isLoading: isPrizeLoading,
     run: reloadPrizeClaims,
   } = usePromiseResult(
-    async () => {
+    async (): Promise<{ items: IPrizeClaimRecord[] | null }> => {
       try {
         const result =
           await backgroundApiProxy.serviceReferralCode.getPrizeClaims();
-        if (result.success) {
-          lastPrizeItemsRef.current = result.data;
-          return { items: result.data, failed: false };
-        }
+        if (result.success) return { items: result.data };
       } catch {
         // Shown as a failed load below.
       }
-      // A failed refresh keeps the claims already on screen.
-      return { items: lastPrizeItemsRef.current, failed: true };
+      return { items: null };
     },
     [],
     {
       watchLoading: true,
-      initResult: { items: [] as IPrizeClaimRecord[], failed: false },
+      initResult: { items: [] },
       // Shipping and review happen later; coming back from a detail page
       // shows the current status.
       revalidateOnFocus: true,
     },
   );
+
+  const [lastPrizeItems, setLastPrizeItems] = useState<IPrizeClaimRecord[]>([]);
+  useEffect(() => {
+    if (prizeResult?.items) setLastPrizeItems(prizeResult.items);
+  }, [prizeResult?.items]);
+  const isPrizeFailed = prizeResult ? prizeResult.items === null : false;
+  const prizeItems = prizeResult?.items ?? lastPrizeItems;
 
   const unifiedRecords = useMemo<IUnifiedRecord[]>(() => {
     const legacyRecords = legacyResult?.items ?? [];
@@ -275,7 +280,7 @@ function RedemptionHistoryContent() {
       sortDate: new Date(record.submittedAt),
       data: record,
     }));
-    const prize = (prizeResult?.items ?? []).map<IUnifiedRecord>((record) => ({
+    const prize = prizeItems.map<IUnifiedRecord>((record) => ({
       kind: 'prize',
       id: record.claimId,
       sortDate: new Date(record.submittedAt),
@@ -284,7 +289,7 @@ function RedemptionHistoryContent() {
     return [...legacy, ...btc, ...prize].toSorted(
       (a, b) => b.sortDate.getTime() - a.sortDate.getTime(),
     );
-  }, [legacyResult, btcItems, prizeResult]);
+  }, [legacyResult, btcItems, prizeItems]);
 
   const handlePrizePress = useCallback(
     (record: IPrizeClaimRecord) => {
@@ -317,7 +322,6 @@ function RedemptionHistoryContent() {
     [handleRecoverPress, recoverTitle],
   );
 
-  const isPrizeFailed = prizeResult?.failed ?? false;
   const handleRetryPrize = useCallback(() => {
     void reloadPrizeClaims();
   }, [reloadPrizeClaims]);

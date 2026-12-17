@@ -14,11 +14,12 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
-import type { IDialogInstance } from '@onekeyhq/components';
 import { useForm } from '@onekeyhq/components/src/hooks/useForm';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
+import { useIsMounted } from '@onekeyhq/kit/src/hooks/useIsMounted';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EPrizeRedemptionErrorCode } from '@onekeyhq/shared/src/referralCode/prizeClaim';
 import type {
   IPrizeAddressValue,
@@ -39,7 +40,14 @@ import {
   PrizeFormField,
   emptyPrizeAnswer,
 } from '../../prize/components/PrizeFieldControl';
-import { isLargeToSmallAddress, toSubmitAnswers } from '../../prize/utils';
+import {
+  carryOverAnswer,
+  isLargeToSmallAddress,
+  phoneNationalDigits,
+  pickDefaultCountry,
+  splitShippingLabel,
+  toSubmitAnswers,
+} from '../../prize/utils';
 
 import type { RouteProp } from '@react-navigation/core';
 import type { IntlShape } from 'react-intl';
@@ -57,11 +65,10 @@ type IRouteParams = RouteProp<
 
 function useDefaultCountry(countries: IPrizeCountry[]) {
   const { locale } = useIntl();
-  return useMemo(() => {
-    const region = locale.split('-')[1]?.toUpperCase();
-    const guess = region ?? (locale.startsWith('zh') ? 'CN' : 'US');
-    return countries.find((c) => c.code === guess) ?? countries[0];
-  }, [countries, locale]);
+  return useMemo(
+    () => pickDefaultCountry(countries, locale),
+    [countries, locale],
+  );
 }
 
 function formatAddress(a: IPrizeAddressValue, countries: IPrizeCountry[]) {
@@ -101,7 +108,8 @@ function formatAnswer(
   if (value === undefined || typeof value === 'boolean') return undefined;
   if (field.type === 'phone') {
     const phone = value as IPrizePhoneValue;
-    return phone.number ? `${phone.dialCode} ${phone.number}` : undefined;
+    const digits = phoneNationalDigits(phone);
+    return digits ? `${phone.dialCode} ${digits}` : undefined;
   }
   if (field.type === 'address') {
     const a = value as IPrizeAddressValue;
@@ -117,6 +125,7 @@ function formatAnswer(
 }
 
 interface IConfirmRow {
+  key: string;
   field: IPrizeClaimField;
   text: string;
 }
@@ -124,8 +133,8 @@ interface IConfirmRow {
 function ConfirmRows({ rows }: { rows: IConfirmRow[] }) {
   return (
     <YStack gap="$2">
-      {rows.map(({ field, text }) => (
-        <XStack key={field.key} gap="$4" jc="space-between">
+      {rows.map(({ key, field, text }) => (
+        <XStack key={key} gap="$4" jc="space-between">
           <SizableText size="$bodyMd" color="$textSubdued" flexShrink={0}>
             {field.label}
           </SizableText>
@@ -148,19 +157,13 @@ function ConfirmSummary({
 }) {
   const rows: IConfirmRow[] = config.fields
     .map((field) => ({
+      key: field.key,
       field,
       text: formatAnswer(field, answers[field.key], config.countries ?? []),
     }))
     .filter((row): row is IConfirmRow => Boolean(row.text));
-  const pick = (type: IPrizeClaimField['type']) =>
-    config.prize.kind === 'physical'
-      ? rows.find((row) => row.field.type === type)
-      : undefined;
-  const address = pick('address');
-  const phone = address ? pick('phone') : undefined;
-  const name = address ? pick('text') : undefined;
-  const labelled = new Set([address, phone, name]);
-  const rest = rows.filter((row) => !labelled.has(row));
+  // Same split as the claim detail, so both read the same parcel label.
+  const { name, phone, address, rest } = splitShippingLabel(rows);
   return (
     <Dialog.ScrollView maxHeight={320}>
       <YStack bg="$bgSubdued" borderRadius="$3" p="$4" gap="$3">
@@ -188,9 +191,7 @@ function showConfirmDialog({
   config: IPrizeClaimConfig;
   answers: IPrizeAnswers;
   intl: IntlShape;
-  onConfirm: (
-    dialog: IDialogInstance & { preventClose: () => void },
-  ) => Promise<void>;
+  onConfirm: () => void;
   onClose: () => void;
 }) {
   Dialog.show({
@@ -225,6 +226,7 @@ function PrizeClaimPage() {
   const defaultCountry = useDefaultCountry(countries);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const submittingRef = useRef(false);
+  const isMounted = useIsMounted();
   // A retry of the same payload reuses its key, so the server stores it once.
   const idempotencyRef = useRef<{ payload: string; key: string } | null>(null);
 
@@ -243,8 +245,9 @@ function PrizeClaimPage() {
     return idempotencyRef.current.key;
   }, []);
 
-  // Load the new form, keeping what was typed for fields that kept their
-  // key and type. A claim already on this device opens its detail instead.
+  // Load the new form. Answers carry over only where the field did not
+  // change (see carryOverAnswer). A claim already on this device opens its
+  // detail instead.
   const reloadConfig = useCallback(async (): Promise<
     'reloaded' | 'claimed' | 'failed'
   > => {
@@ -253,7 +256,7 @@ function PrizeClaimPage() {
         code,
       });
     const next = result.success ? result.data.prizeCampaign : null;
-    if (!next) return 'failed';
+    if (!next || !isMounted.current) return 'failed';
     const { myClaim, ...nextConfig } = next;
     if (myClaim) {
       navigation.replace(EModalReferFriendsRoutes.PrizeClaimDetail, {
@@ -262,24 +265,23 @@ function PrizeClaimPage() {
       return 'claimed';
     }
     const current = form.getValues();
-    const previousTypes = new Map(config.fields.map((f) => [f.key, f.type]));
-    const nextCountry =
-      (nextConfig.countries ?? []).find(
-        (c) => c.code === defaultCountry?.code,
-      ) ?? nextConfig.countries?.[0];
+    const previous = new Map(config.fields.map((f) => [f.key, f]));
+    const nextCountry = pickDefaultCountry(
+      nextConfig.countries ?? [],
+      intl.locale,
+    );
     form.reset(
       Object.fromEntries(
         nextConfig.fields.map((f) => [
           f.key,
-          previousTypes.get(f.key) === f.type && current[f.key] !== undefined
-            ? current[f.key]
-            : emptyPrizeAnswer(f, nextCountry),
+          carryOverAnswer(previous.get(f.key), f, current[f.key], nextConfig) ??
+            emptyPrizeAnswer(f, nextCountry),
         ]),
       ),
     );
     setConfig(nextConfig);
     return 'reloaded';
-  }, [code, config.fields, defaultCountry?.code, form, navigation]);
+  }, [code, config.fields, form, intl.locale, isMounted, navigation]);
 
   // A code this device already claimed opens its detail instead of an error.
   const openExistingClaim = useCallback(async () => {
@@ -290,15 +292,18 @@ function PrizeClaimPage() {
     const myClaim = result.success
       ? result.data.prizeCampaign?.myClaim
       : undefined;
-    if (!myClaim) return false;
+    if (!myClaim || !isMounted.current) return false;
     navigation.replace(EModalReferFriendsRoutes.PrizeClaimDetail, {
       record: myClaim,
     });
     return true;
-  }, [code, navigation]);
+  }, [code, isMounted, navigation]);
 
   const submit = useCallback(
-    async (answers: IPrizeAnswers, dialog: IDialogInstance) => {
+    // Runs after the confirm dialog has closed: the page owns the request,
+    // and the form stays locked until it settles, so what was confirmed is
+    // what is sent.
+    async (answers: IPrizeAnswers) => {
       if (submittingRef.current) return;
       submittingRef.current = true;
       setIsSubmitting(true);
@@ -316,8 +321,9 @@ function PrizeClaimPage() {
               stringUtils.stableStringify(payload),
             ),
           });
+        // Left the page meanwhile: the claim is stored or not, nothing to show.
+        if (!isMounted.current) return;
         if (!result.success) {
-          await dialog.close();
           // The shared result types codes as BTC errors; prize codes are wider.
           const errorCode: number = result.error.code;
           // Sent before but the answer never arrived: show what was stored.
@@ -355,8 +361,6 @@ function PrizeClaimPage() {
           return;
         }
         done = true;
-        // Close the confirm dialog before leaving the page under it.
-        await dialog.close();
         navigation.replace(EModalReferFriendsRoutes.PrizeClaimSuccess, {
           prize: config.prize,
           title: config.successTitle,
@@ -379,6 +383,7 @@ function PrizeClaimPage() {
       config,
       idempotencyKeyFor,
       intl,
+      isMounted,
       navigation,
       openExistingClaim,
       reloadConfig,
@@ -397,7 +402,9 @@ function PrizeClaimPage() {
           config,
           answers,
           intl,
-          onConfirm: (dialog) => submit(answers, dialog),
+          onConfirm: () => {
+            void submit(answers);
+          },
           onClose: () => {
             confirmOpenRef.current = false;
           },
@@ -417,15 +424,21 @@ function PrizeClaimPage() {
             prize={config.prize}
             description={config.prize.description || config.description}
           />
-          <Form form={form}>
-            {config.fields.map((field) => (
-              <PrizeFormField
-                key={field.key}
-                field={field}
-                countries={countries}
-              />
-            ))}
-          </Form>
+          {/* Locked while the confirmed answers are on their way. */}
+          <YStack
+            pointerEvents={isSubmitting ? 'none' : 'auto'}
+            collapsable={platformEnv.isNativeAndroid ? false : undefined}
+          >
+            <Form form={form}>
+              {config.fields.map((field) => (
+                <PrizeFormField
+                  key={field.key}
+                  field={field}
+                  countries={countries}
+                />
+              ))}
+            </Form>
+          </YStack>
           {/* Icon and text share a 16px line, so top alignment also holds
               when the notice wraps. */}
           <XStack gap="$2" ai="flex-start">

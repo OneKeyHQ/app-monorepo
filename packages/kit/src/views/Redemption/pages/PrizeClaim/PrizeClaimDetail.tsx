@@ -31,7 +31,7 @@ import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
 
 import { PrizeImage, ShippingLabel } from '../../prize/components/PrizeCard';
 import { getPrizeStatusConfig } from '../../prize/status';
-import { formatPrizeCode } from '../../prize/utils';
+import { formatPrizeCode, splitShippingLabel } from '../../prize/utils';
 import { RedemptionTestIDs } from '../../testIDs';
 
 import type { RouteProp } from '@react-navigation/core';
@@ -75,14 +75,6 @@ function CopyableRow({
     </XStack>
   );
 }
-
-// Keys the shipping templates use; their answers read as one parcel label.
-// Forms with other keys fall back to plain label/value rows.
-const LABEL_KEYS = {
-  name: 'recipientName',
-  phone: 'phone',
-  address: 'address',
-} as const;
 
 function DetailCard({ children }: { children: ReactNode }) {
   return (
@@ -241,12 +233,9 @@ function PrizeClaimDetailPage() {
   const route = useRoute<IRouteParams>();
   const { record } = route.params;
   const copyTitle = intl.formatMessage({ id: ETranslations.global_copy });
-  const answers = record.maskedAnswers;
-  const find = (key: string) => answers.find((a) => a.key === key);
-  const address = find(LABEL_KEYS.address);
-  const name = address ? find(LABEL_KEYS.name) : undefined;
-  const phone = address ? find(LABEL_KEYS.phone) : undefined;
-  const rest = answers.filter((a) => ![address, name, phone].includes(a));
+  const { name, phone, address, rest } = splitShippingLabel(
+    record.maskedAnswers,
+  );
   const isRejected = record.status === EPrizeClaimStatus.Rejected;
   // Taking the close argument keeps Page.Footer from popping the page.
   const handleContactSupport = useCallback((_close: () => void) => {

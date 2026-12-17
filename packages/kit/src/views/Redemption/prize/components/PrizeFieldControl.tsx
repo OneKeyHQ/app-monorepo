@@ -1,4 +1,4 @@
-import { useMemo, useRef } from 'react';
+import { useMemo } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -22,7 +22,11 @@ import type {
 } from '@onekeyhq/shared/src/referralCode/prizeClaim';
 
 import { RedemptionTestIDs } from '../../testIDs';
-import { isCityOptional, isLargeToSmallAddress } from '../utils';
+import {
+  isCityOptional,
+  isLargeToSmallAddress,
+  phoneNationalDigits,
+} from '../utils';
 
 import type { IntlShape } from 'react-intl';
 
@@ -111,9 +115,9 @@ export function validatePrizeField(
     }
     case 'phone': {
       const phone = value as IPrizePhoneValue;
-      // Check the digits E.164 keeps: trunk zeros are dropped on submit.
-      const localDigits = phone.number.replace(/\D/g, '').replace(/^0+/, '');
-      if (!phone.dialCode || !localDigits) {
+      // Check the digits that are sent, not the ones typed.
+      const localDigits = phoneNationalDigits(phone);
+      if (!phone.dialCode || !/[1-9]/.test(localDigits)) {
         return intl.formatMessage({
           id: ETranslations.redemption_prize_phone_invalid__msg,
         });
@@ -208,10 +212,6 @@ function PhoneInput({
     dialCode: '',
     number: '',
   };
-  // Select reports its change a moment after closing; read the latest value
-  // then, not the one from the render that opened it.
-  const latest = useRef(current);
-  latest.current = current;
   return (
     <XStack gap="$2">
       <Stack width={120}>
@@ -221,12 +221,14 @@ function PhoneInput({
             id: ETranslations.redemption_prize_dial_code__title,
           })}
           searchable
+          // Apply the choice before closing, so a quick Submit reads it.
+          waitForChangeBeforeClose
           items={items}
           value={current.country}
           onChange={(code: string) => {
             const country = countries.find((c) => c.code === code);
             onChange?.({
-              ...latest.current,
+              ...current,
               country: code,
               dialCode: country?.dialCode ?? '',
             });
@@ -256,7 +258,7 @@ function PhoneInput({
           value={current.number}
           onChangeText={(text) =>
             onChange?.({
-              ...latest.current,
+              ...current,
               number: text.replace(/[^\d]/g, ''),
             })
           }
@@ -286,11 +288,8 @@ function AddressInput({
     city: '',
     line1: '',
   };
-  // See PhoneInput: the country Select reports late.
-  const latest = useRef(current);
-  latest.current = current;
   const set = (patch: Partial<IPrizeAddressValue>) =>
-    onChange?.({ ...latest.current, ...patch });
+    onChange?.({ ...current, ...patch });
   // Mark the required parts still empty when the field has an error.
   const isMissing = (
     key: 'region' | 'city' | 'line1' | 'line2' | 'postalCode',
@@ -335,6 +334,7 @@ function AddressInput({
     <YStack gap="$2">
       <Select
         testID={`${testID}-country`}
+        waitForChangeBeforeClose
         title={intl.formatMessage({
           id: ETranslations.redemption_prize_address_country__title,
         })}
@@ -408,6 +408,7 @@ function renderFieldInput(
       return (
         <Select
           testID={testID}
+          waitForChangeBeforeClose
           title={field.label}
           placeholder={intl.formatMessage({
             id: ETranslations.redemption_prize_select_placeholder__desc,
