@@ -83,6 +83,8 @@ export class NetworkScene extends BaseScene {
     }, requestId: ${requestId || ''}`;
   }
 
+  // The end line takes no message: a service's message can repeat what it was
+  // sent, and the field stays empty.
   @LogToLocal({ level: 'debug' })
   public end({
     requestType,
@@ -91,7 +93,6 @@ export class NetworkScene extends BaseScene {
     statusCode,
     requestId,
     responseCode = 0,
-    responseErrorMessage,
   }: {
     requestType: string;
     method: string;
@@ -99,7 +100,6 @@ export class NetworkScene extends BaseScene {
     statusCode: number;
     requestId?: string;
     responseCode?: number;
-    responseErrorMessage?: string;
   }) {
     const route = getRestrictedNetworkLogRoute(path);
     if (route) {
@@ -116,7 +116,7 @@ export class NetworkScene extends BaseScene {
       statusCode,
     )}, requestId: ${requestId || ''}, responseCode: ${numberOrNothing(
       responseCode,
-    )}, errorMessage: ${responseErrorMessage || ''}`;
+    )}, errorMessage: `;
   }
 
   @LogToLocal({ level: 'debug' })
