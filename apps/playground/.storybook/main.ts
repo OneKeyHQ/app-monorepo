@@ -5,6 +5,7 @@ import path, { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import type { StorybookConfig } from '@storybook/react-native-web-vite';
+import type { PluginBuild } from 'esbuild';
 
 // Sidebar "Open in editor" is served by launch-editor inside this dev-server
 // process. Its lookup order is LAUNCH_EDITOR -> running-editor process scan ->
@@ -89,6 +90,10 @@ const ONEKEY_ALIASES: { find: RegExp; replacement: string }[] = [
     replacement: path.join(ICON_ASSETS_DIR, 'assetUrls.ts'),
   },
   { find: /^react-native$/, replacement: 'react-native-web' },
+  {
+    find: /^@react-native\/assets-registry\/registry$/,
+    replacement: 'react-native-web/dist/modules/AssetRegistry',
+  },
   // react-native/Libraries/* -> react-native-web internals ($ exact match)
   ...RNW_LIBRARIES_REMAPS.map(([id, rnwPath]) => ({
     find: new RegExp(`^${id}$`),
@@ -308,6 +313,22 @@ const config: StorybookConfig = {
           '@onekeyfe/react-native-text-input',
         ],
         esbuildOptions: {
+          // The dependency scan follows native-only sound and type-only
+          // Expo imports that have no JS exports on the web.
+          plugins: [
+            {
+              name: 'playground-web-imports',
+              setup(build: Pick<PluginBuild, 'onLoad'>) {
+                build.onLoad(
+                  {
+                    filter:
+                      /\/(expo-modules-core\/build\/ts-declarations\/global|react-native-svg\/lib\/module\/fabric\/NativeSvgSoundModule)\.js$/,
+                  },
+                  () => ({ contents: 'export default {};' }),
+                );
+              },
+            },
+          ],
           resolveExtensions: ESBUILD_EXTENSIONS,
           mainFields: MAIN_FIELDS,
           loader: { '.js': 'jsx' },
@@ -319,12 +340,6 @@ const config: StorybookConfig = {
         assetsInlineLimit: (filePath: string) =>
           filePath.startsWith(ICON_ASSETS_DIR) ? false : undefined,
       },
-      server: {
-        fs: {
-          // @react-aria aliases point at node_modules TS source; allow it.
-          allow: [REPO_ROOT],
-        },
-      },
     });
 
     // Hard overrides AFTER merge — the RNW-vite framework re-adds `react-native`
@@ -333,6 +348,23 @@ const config: StorybookConfig = {
     // resolution deterministically here. (mergeConfig returns a plain record;
     // pin it back to the input config type so these writes stay type-checked.)
     const typedMerged = merged as typeof viteConfig;
+    // Override the builder's workspace-wide access instead of appending to it.
+    typedMerged.server = {
+      ...typedMerged.server,
+      host: '127.0.0.1',
+      fs: {
+        ...typedMerged.server?.fs,
+        strict: true,
+        allow: [
+          fromRoot('apps/playground'),
+          fromRoot('packages/components'),
+          fromRoot('packages/shared'),
+          fromRoot('node_modules'),
+          fromRoot('development/module-resolver'),
+          ICON_ASSETS_DIR,
+        ],
+      },
+    };
     const resolve = typedMerged.resolve ?? {};
     resolve.mainFields = MAIN_FIELDS;
     resolve.conditions = (resolve.conditions ?? []).filter(
