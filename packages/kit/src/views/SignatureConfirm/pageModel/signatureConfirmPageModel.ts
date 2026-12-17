@@ -110,9 +110,7 @@ export type ISignatureConfirmPageAddressRole =
   | 'spender'
   | 'revokeFrom'
   | 'contract'
-  | 'counterparty'
-  // An address a reply names beside a plain transfer: what part it has is not the reply's to say.
-  | 'other';
+  | 'counterparty';
 
 export type ISignatureConfirmPageTimeRole =
   | 'signatureDeadline'
@@ -199,9 +197,6 @@ export type ISignatureConfirmPageInput = {
   toAddress?: string;
   // Transaction only: what it calls it with (an EVM encodedTx.data).
   callData?: string;
-  // Transaction only: it pays the address it is sent to and calls nothing there by name (isEvmPlainTransfer), so that
-  // address is shown as paid whatever a server's reply names.
-  isPlainTransfer?: boolean;
   // Message only.
   typedData?: {
     domain?: { verifyingContract?: string };
@@ -617,27 +612,6 @@ function getAmountParsed(asset: ISignatureConfirmPageAsset) {
     : asset.amountParsed;
 }
 
-// An EVM transaction that pays the address it is sent to and calls nothing there by name: it carries no call data
-// and sets no delegation (EIP-7702). Code at the address may still run on receipt. One not read yet is not taken for
-// one.
-export function isEvmPlainTransfer(
-  encodedTx:
-    | {
-        to?: string;
-        data?: string;
-        txType?: number;
-        authorizationList?: unknown[];
-      }
-    | undefined,
-) {
-  return Boolean(
-    encodedTx?.to &&
-    (!encodedTx.data || /^0x$/i.test(encodedTx.data)) &&
-    encodedTx.txType !== 4 &&
-    !encodedTx.authorizationList,
-  );
-}
-
 // An EVM call's own value as a line of the network's coin: the least of the coin the page says leaves (the page model).
 export function buildTxValueLine({
   value,
@@ -714,17 +688,6 @@ export function buildSignatureConfirmPageModel(
     localSendAmounts.length > 1 &&
     localRecipientCount === localSendAmounts.length;
   let localRecipientIndex = 0;
-  // A transfer with no call data pays the address it is sent to. A server's reply is not what says who that is: a reply
-  // that named the address paid as the account, and the signer as who is paid, would show the signer's own address as
-  // To. That address's row is built from the transaction, with what the reply knows of it (its tags), and the signer's
-  // own address is the From row alone. Any other address the reply names stays, with its warnings: code at the address
-  // paid may pay on. It stays as an address only, under no role or label of the reply's, so the page has one To.
-  const paidByTx =
-    isTransaction && input.isPlainTransfer && !input.isLocalParsed
-      ? input.toAddress
-      : undefined;
-  let paidByTxRow: IDisplayComponentAddress | undefined;
-  let isPaidByTxRowAccount = false;
 
   // Beside a simulation the top says each asset once. What leaves is drawn as the simulation draws it, at the larger of
   // what the request signs away and what the simulation shows leaving, so the page never shows less than is signed;
@@ -915,28 +878,6 @@ export function buildSignatureConfirmPageModel(
           (component.role === EParseTxComponentRole.Account ||
             isSameAddress(component.address, input.accountAddress));
         accountSeen = accountSeen || isAccount;
-        if (paidByTx) {
-          if (isSameAddress(component.address, paidByTx)) {
-            // In a transfer to the account itself, the row after the account's own is the one about who is paid.
-            if (!paidByTxRow || isPaidByTxRowAccount) {
-              paidByTxRow = component;
-              isPaidByTxRowAccount = isAccount;
-            }
-            break;
-          }
-          if (!isSameAddress(component.address, input.accountAddress)) {
-            counterparts.push({
-              kind: 'address',
-              role: 'other',
-              label: '',
-              address: component.address,
-              networkId: component.networkId,
-              tags: toTags(component),
-              isNavigable: component.isNavigable,
-            });
-          }
-          break;
-        }
         const placed = placeAddress(component, input, isAccount);
         if (
           component.role === EParseTxComponentRole.SwapReceiver &&
@@ -1099,18 +1040,6 @@ export function buildSignatureConfirmPageModel(
   }
   if (isTxValueLeading && input.txValue && !isTxValueTotalled) {
     hero.unshift({ kind: 'asset', asset: input.txValue });
-  }
-  if (paidByTx) {
-    counterparts.unshift({
-      kind: 'address',
-      role: 'recipient',
-      label: '',
-      // The reply's spelling of the same address (its checksum form) where it has one.
-      address: paidByTxRow?.address ?? paidByTx,
-      networkId: paidByTxRow?.networkId,
-      tags: paidByTxRow ? toTags(paidByTxRow) : [],
-      isNavigable: paidByTxRow?.isNavigable ?? true,
-    });
   }
 
   if (!isTransaction && !isDescribedSignature) {

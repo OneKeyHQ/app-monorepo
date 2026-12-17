@@ -1069,8 +1069,6 @@ function SignatureConfirmPageBody(props: IProps) {
         return intl.formatMessage({
           id: ETranslations.sig_interact_contract_label,
         });
-      case 'other':
-        return intl.formatMessage({ id: ETranslations.global_address });
       default:
         return row.label || intl.formatMessage({ id: ETranslations.global_to });
     }

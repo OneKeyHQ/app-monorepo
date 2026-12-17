@@ -25,7 +25,6 @@ import {
   findAddressTags,
   getLeadLines,
   getWalletSendPreview,
-  isEvmPlainTransfer,
   keepWalletSendTokenImage,
 } from './signatureConfirmPageModel';
 
@@ -99,11 +98,6 @@ function toInput(fixture: IFixture): ISignatureConfirmPageInput {
     origin: request.origin,
     toAddress: request.encodedTx?.to,
     callData: request.encodedTx?.data,
-    // As the confirm page sets it.
-    isPlainTransfer:
-      !isMessage &&
-      request.networkId.startsWith('evm--') &&
-      isEvmPlainTransfer(request.encodedTx),
     typedData,
     messageFormat,
     // Only an EVM network shows a transaction's raw data, as its vault settings say.
@@ -1764,146 +1758,6 @@ describe('buildSignatureConfirmPageModel', () => {
       'recipient 0xf39F…',
       'recipient 0x7099…',
     ]);
-  });
-
-  it('says who a transfer with no call data pays from the transaction itself, whatever a server reply names', () => {
-    const sent: IDisplayComponent = {
-      type: EParseTxComponentType.InternalAssets,
-      label: 'Asset',
-      name: 'Ether',
-      icon: '',
-      symbol: 'ETH',
-      amount: '',
-      amountParsed: '1',
-      networkId: 'evm--1',
-      isNFT: false,
-      transferDirection: ETransferDirection.Out,
-    };
-    const named = (address: string) =>
-      addressComponent(address, {
-        role: EParseTxComponentRole.Account,
-        label: 'Account',
-      });
-    const to = (address: string) => addressComponent(address, { label: 'To' });
-    const known = [{ value: 'Transferred', displayType: 'success' as const }];
-    const server: Partial<ISignatureConfirmPageInput> = {
-      isLocalParsed: false,
-      parseType: 'send',
-      toAddress: OTHER,
-      hasTxData: false,
-      isPlainTransfer: true,
-    };
-    const paid = ['network', 'fee', 'from', 'recipient 0x7099…'];
-    // A reply that names the address paid as the account and the signer as who is paid: the page still shows where the
-    // coin goes, and not the signer's own address in its place.
-    expect(page([named(OTHER), sent, to(OWN)], server).rows).toEqual(paid);
-    // The same under any type the reply gives the request, and where it names no address at all.
-    expect(
-      page([named(OTHER), sent, to(OWN)], { ...server, parseType: 'unknown' })
-        .rows,
-    ).toEqual(paid);
-    expect(page([sent], server).rows).toEqual(paid);
-    // The address paid may run code on receipt and pay on: another address the reply names, and what it warns of
-    // it, stays on the page after the address the transaction pays. It is an address only, not a second To: who is
-    // paid is the transaction's to say, whatever role or label the reply gives the row.
-    expect(
-      page(
-        [
-          named(OWN),
-          sent,
-          to(OTHER),
-          addressComponent(CONTRACT, {
-            label: 'To',
-            tags: [{ value: 'Scam', displayType: 'critical' as const }],
-          }),
-        ],
-        server,
-      ).rows,
-    ).toEqual([...paid, 'other 0x3C44… [Scam!]']);
-    expect(
-      page(
-        [
-          named(OWN),
-          sent,
-          to(OTHER),
-          addressComponent(CONTRACT, {
-            label: 'To',
-            role: 'recipient' as EParseTxComponentRole,
-          }),
-        ],
-        server,
-      ).rows,
-    ).toEqual([...paid, 'other 0x3C44…']);
-    // The same where the reply leaves out the address paid, or gives the signer's own a second time.
-    expect(
-      page([named(OWN), sent, to(CONTRACT), to(OWN)], server).rows,
-    ).toEqual([...paid, 'other 0x3C44…']);
-    // What the reply knows of the address paid stays with it, under whichever row it came.
-    const tagged = [
-      'network',
-      'fee',
-      'from',
-      'recipient 0x7099… [Transferred]',
-    ];
-    expect(
-      page([named(OWN), sent, addressComponent(OTHER, { tags: known })], server)
-        .rows,
-    ).toEqual(tagged);
-    expect(
-      page(
-        [
-          addressComponent(OTHER, {
-            role: EParseTxComponentRole.Account,
-            tags: known,
-          }),
-          sent,
-          to(OWN),
-        ],
-        server,
-      ).rows,
-    ).toEqual(tagged);
-    // A transfer to the account itself: the row that follows the account's own is the one that says who is paid.
-    expect(
-      page([to(OWN), sent, addressComponent(OWN, { tags: known })], {
-        ...server,
-        toAddress: OWN,
-      }).rows,
-    ).toEqual(['network', 'fee', 'from', 'recipient 0xf39F… [Transferred]']);
-    // A call with data is read as before: the reply's rows say who it deals with.
-    expect(
-      page([named(OWN), sent, to(CONTRACT)], {
-        ...server,
-        isPlainTransfer: false,
-      }).rows,
-    ).toEqual(['network', 'fee', 'from', 'recipient 0x3C44…']);
-    // A display the app built itself is not second-guessed.
-    expect(
-      page([named(OWN), sent, to(CONTRACT)], { ...server, isLocalParsed: true })
-        .rows,
-    ).toEqual(['network', 'fee', 'from', 'recipient 0x3C44…']);
-  });
-
-  it('takes for a plain transfer only an EVM transaction that pays its address and does nothing else', () => {
-    expect(isEvmPlainTransfer({ to: OTHER })).toBe(true);
-    expect(isEvmPlainTransfer({ to: OTHER, data: '' })).toBe(true);
-    expect(isEvmPlainTransfer({ to: OTHER, data: '0x' })).toBe(true);
-    // Any data may run the code at the address, a selector or not.
-    expect(isEvmPlainTransfer({ to: OTHER, data: '0x00' })).toBe(false);
-    expect(isEvmPlainTransfer({ to: OTHER, data: '0xa9059cbb' })).toBe(false);
-    // A delegation set or cleared (EIP-7702) changes the account's code.
-    expect(isEvmPlainTransfer({ to: OWN, data: '0x', txType: 4 })).toBe(false);
-    expect(
-      isEvmPlainTransfer({
-        to: OWN,
-        data: '0x',
-        authorizationList: [
-          { chainId: '0x1', address: CONTRACT, nonce: '0x1' },
-        ],
-      }),
-    ).toBe(false);
-    // A contract deployed, or a transaction not read yet.
-    expect(isEvmPlainTransfer({ data: '0x' })).toBe(false);
-    expect(isEvmPlainTransfer(undefined)).toBe(false);
   });
 
   it('keeps a Bitcoin signature that commits each input to its own payout out of the bulk layout', () => {
