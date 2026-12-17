@@ -6,6 +6,7 @@ import {
 } from '@onekeyhq/core/src/chains/btc/sdkBtc';
 import appCrypto from '@onekeyhq/shared/src/appCrypto';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
+import { getRetiredPresetNetworks } from '@onekeyhq/shared/src/config/presetNetworks';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
@@ -566,7 +567,11 @@ export function buildPublicAccountSnapshot({
     ({ btc: map.btc, evm: map.eth, sol: map.sol } as Record<string, string>)[
       account.impl
     ] ||
-    Object.values(map).find((id) => id.startsWith(`${account.impl}--`));
+    Object.values(map).find((id) => id.startsWith(`${account.impl}--`)) ||
+    // Retired presets are not in the shortcode map, but accounts already on
+    // them still sync.
+    getRetiredPresetNetworks().find((network) => network.impl === account.impl)
+      ?.id;
   const { idSuffix } = accountUtils.parseAccountId({ accountId: account.id });
   // Realm represents absent optional strings as null, unlike the wire DTO.
   const relPath = account.relPath === null ? undefined : account.relPath;

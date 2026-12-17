@@ -636,7 +636,7 @@ class ServiceUniversalSearch extends ServiceBase {
 
     // Step 2: Check if address belongs to internal wallets for valid networks
     // Deduplicate by address + impl combination
-    // (e.g., same Polkadot address valid on hydration, bifrost-ksm, bifrost, asset-hub should show once)
+    // (e.g., same Polkadot address valid on hydration, bifrost, asset-hub should show once)
     const processedAddressImplKeys = new Set<string>();
 
     for (const validNetworkId of batchValidateResult.networkIds) {
