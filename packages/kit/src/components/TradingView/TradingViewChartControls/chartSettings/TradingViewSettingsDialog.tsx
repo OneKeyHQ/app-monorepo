@@ -3,9 +3,21 @@ import type { ReactNode, RefObject } from 'react';
 import { useIntl } from 'react-intl';
 import { useWindowDimensions } from 'react-native';
 
-import { Button, DialogContainer, YStack } from '@onekeyhq/components';
-import type { IDialogInstance } from '@onekeyhq/components';
+import {
+  ActionList,
+  Button,
+  DialogContainer,
+  IconButton,
+  XStack,
+  YStack,
+  useMedia,
+} from '@onekeyhq/components';
+import type {
+  IActionListItemProps,
+  IDialogInstance,
+} from '@onekeyhq/components';
 import { Footer as DialogFooter } from '@onekeyhq/components/src/composite/Dialog/Footer';
+import { useHostDocument } from '@onekeyhq/shared/src/hostDocument';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 export type ITradingViewSettingsDialogRef = RefObject<IDialogInstance | null>;
@@ -17,6 +29,7 @@ export function TradingViewSettingsDialog({
   testID,
   testIDPrefix,
   isSubmitting = false,
+  resetMenuItems,
   onReset,
   onCancel,
   onClose,
@@ -28,13 +41,35 @@ export function TradingViewSettingsDialog({
   testID: string;
   testIDPrefix: string;
   isSubmitting?: boolean;
+  /** Narrower resets, listed behind a chevron next to the Reset button. */
+  resetMenuItems?: IActionListItemProps[];
   onReset: () => void;
   onCancel?: () => void;
   onClose?: () => void;
   onConfirm?: () => boolean | Promise<boolean>;
 }) {
   const intl = useIntl();
-  const { height: windowHeight } = useWindowDimensions();
+  const { height: appWindowHeight } = useWindowDimensions();
+  // The dialog can open in another window of the page, e.g. a floating chart.
+  const windowHeight =
+    useHostDocument()?.defaultView?.innerHeight ?? appWindowHeight;
+  const { md } = useMedia();
+  const resetLabel = intl.formatMessage({ id: ETranslations.global_reset });
+  const hasResetMenu = Boolean(resetMenuItems?.length);
+  const resetButton = (
+    <Button
+      testID={`${testIDPrefix}-mock-reset`}
+      variant="secondary"
+      $md={{ size: 'large' }}
+      disabled={isSubmitting}
+      onPress={onReset}
+      {...(hasResetMenu
+        ? { borderTopRightRadius: 0, borderBottomRightRadius: 0 }
+        : undefined)}
+    >
+      {resetLabel}
+    </Button>
+  );
   const footer = (
     <DialogFooter
       showFooter
@@ -55,15 +90,36 @@ export function TradingViewSettingsDialog({
         }
       }}
       leadingContent={
-        <Button
-          testID={`${testIDPrefix}-mock-reset`}
-          variant="secondary"
-          $md={{ size: 'large' }}
-          disabled={isSubmitting}
-          onPress={onReset}
-        >
-          {intl.formatMessage({ id: ETranslations.global_reset })}
-        </Button>
+        hasResetMenu ? (
+          <XStack testID={`${testIDPrefix}-reset-split-button`} gap="$px">
+            {resetButton}
+            <ActionList
+              title={resetLabel}
+              placement="top-end"
+              disabled={isSubmitting}
+              items={resetMenuItems}
+              renderTrigger={
+                <IconButton
+                  testID={`${testIDPrefix}-reset-menu-trigger`}
+                  icon="ChevronDownSmallOutline"
+                  variant="secondary"
+                  // IconButton does not resolve `$md`, unlike Button.
+                  size={md ? 'large' : 'medium'}
+                  // IconButton ignores Enter and Space unless it opts in.
+                  hotKey
+                  aria-label={intl.formatMessage({
+                    id: ETranslations.more_options,
+                  })}
+                  borderTopLeftRadius={0}
+                  borderBottomLeftRadius={0}
+                  disabled={isSubmitting}
+                />
+              }
+            />
+          </XStack>
+        ) : (
+          resetButton
+        )
       }
       confirmButtonProps={{
         testID: `${testIDPrefix}-mock-confirm`,
@@ -86,10 +142,10 @@ export function TradingViewSettingsDialog({
       showFooter={false}
       onOpenAutoFocus={(event) => {
         const container = event.currentTarget;
-        if (
-          typeof HTMLElement !== 'undefined' &&
-          container instanceof HTMLElement
-        ) {
+        // Asks the dialog's own window: one of the page's other windows, e.g.
+        // a floating chart's, has classes of its own.
+        const view = (container as Node | null)?.ownerDocument?.defaultView;
+        if (view && container instanceof view.HTMLElement) {
           event.preventDefault();
           container.tabIndex = -1;
           container.focus({ preventScroll: true });

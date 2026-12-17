@@ -59,6 +59,14 @@ networks, products, or sources such as airdrop data. A full refresh may remove
 absent positions only under its completeness contract. Retaining every old
 item hides an exit-to-zero; clearing every old item hides partial failures.
 
+For desktop Portfolio, follow `useEarnPortfolioPositions` through the view
+model into both Assets and Rewards. A failed vault can keep its last amount
+on screen. Suppress actions sourced from that retained position until a
+successful read for the same vault. A failed account/network/provider request
+covers its whole scope. If discovery fails, its cached scopes need fresh reads
+before their actions resume. Preserve actions from successful sibling vaults,
+independent lending markets, and ledger sources.
+
 Keep balance, reward, pending, and distributed stages consistent with the
 surface's server read model. After settlement, verify the matching position
 and action availability change together. A cache hit should preserve usable

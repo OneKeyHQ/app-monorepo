@@ -20,6 +20,11 @@
     <color name="market_widget_background">#FFFFFF</color>
     <color name="market_widget_foreground">#1E2329</color>
     <color name="market_widget_secondary">#707A8A</color>
+    <!-- Header chrome uses design-system grays like iOS: textDisabled / iconSubdued (neutral9,
+         grayA9) and iconDisabled (neutral8, grayA8). -->
+    <color name="market_widget_text_disabled">#72000000</color>
+    <color name="market_widget_icon_subdued">#72000000</color>
+    <color name="market_widget_icon_disabled">#44000000</color>
     <color name="market_widget_green">#049F6C</color>
     <color name="market_widget_red">#E33B54</color>
     <color name="market_widget_separator">#ECEFF1</color>

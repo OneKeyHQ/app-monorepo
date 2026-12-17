@@ -5,6 +5,7 @@ import { colorTokens } from '@tamagui/themes';
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 import {
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -28,8 +29,12 @@ import {
   useThemeName,
 } from '@onekeyhq/components';
 import { BRAND_FONT_NATIVE_FAMILY } from '@onekeyhq/components/src/hocs/Provider/fonts/brandFont';
+import { webFontFamily } from '@onekeyhq/components/src/utils/webFontFamily';
 import { useActiveTradeInstrumentAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
-import { useSpotActiveAssetCtxAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import {
+  usePerpsCustomSettingsAtom,
+  useSpotActiveAssetCtxAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
@@ -49,6 +54,7 @@ import { useTradingPrice } from '../../hooks/useTradingPrice';
 import {
   ORDER_BOOK_SIDE_RATIO_GAP,
   ORDER_BOOK_SIDE_RATIO_RESERVED_HEIGHT,
+  ORDER_BOOK_SUMMARY_HEIGHT,
   getVerticalOrderBookLayout,
 } from '../../layouts/perpLayoutUtils';
 import {
@@ -158,12 +164,13 @@ function calculatePercentage(cumSize: string, totalDepth: BigNumber): number {
 function useOrderBookEpoch(
   coin: string | undefined,
   tickKey: string | undefined,
-  isEmpty: boolean,
+  hasBids: boolean,
+  hasAsks: boolean,
   layoutKey = '',
 ): number {
   const epochRef = useRef(0);
   const keyRef = useRef<string | null>(null);
-  const key = `${coin ?? ''}|${tickKey ?? ''}|${isEmpty ? 1 : 0}|${layoutKey}`;
+  const key = `${coin ?? ''}|${tickKey ?? ''}|${Number(hasBids)}${Number(hasAsks)}|${layoutKey}`;
   if (keyRef.current !== key) {
     keyRef.current = key;
     epochRef.current += 1;
@@ -204,13 +211,13 @@ function areSideRatioPropsEqual(
     animated?: boolean;
     bidDepth: BigNumber;
     askDepth: BigNumber;
-    size?: 'default' | 'compact' | 'mobile';
+    size?: 'default' | 'compact' | 'mobile' | 'summary';
   },
   next: {
     animated?: boolean;
     bidDepth: BigNumber;
     askDepth: BigNumber;
-    size?: 'default' | 'compact' | 'mobile';
+    size?: 'default' | 'compact' | 'mobile' | 'summary';
   },
 ): boolean {
   return (
@@ -260,6 +267,12 @@ interface IOrderBookProps {
   /** The current order book display variant */
   variant: IOrderBookVariant;
 }
+
+const VERTICAL_COLUMN_WIDTHS = {
+  price: '33%',
+  size: '30%',
+  total: '37%',
+} as const;
 
 const styles = StyleSheet.create({
   container: {
@@ -311,7 +324,7 @@ const styles = StyleSheet.create({
     // from a custom family via fontWeight, so name the medium face explicitly.
     fontFamily: platformEnv.isNative
       ? BRAND_FONT_NATIVE_FAMILY.medium
-      : undefined,
+      : webFontFamily,
     fontVariant: TABULAR_NUMS,
     fontSize: 12,
     lineHeight: 16,
@@ -341,34 +354,22 @@ const styles = StyleSheet.create({
   },
   verticalHeaderPrice: {
     paddingLeft: 8,
-    width: '33%',
+    width: VERTICAL_COLUMN_WIDTHS.price,
     alignItems: 'flex-start',
   },
   verticalHeaderSize: {
-    width: '30%',
+    width: VERTICAL_COLUMN_WIDTHS.size,
     alignItems: 'flex-end',
   },
-  desktopVerticalHeaderPrice: {
-    width: 'auto',
-    flexShrink: 0,
-  },
-  // Share unused price-label space according to the two headers' text widths.
   desktopVerticalHeaderSize: {
-    width: 'auto',
-    flexGrow: 1,
-    flexShrink: 1,
-    minWidth: 0,
     paddingLeft: 8,
   },
   verticalHeaderTotal: {
     paddingRight: 8,
-    width: '37%',
+    width: VERTICAL_COLUMN_WIDTHS.total,
     alignItems: 'flex-end',
   },
   desktopVerticalHeaderTotal: {
-    width: 'auto',
-    minWidth: '37%',
-    flexShrink: 1,
     paddingLeft: 8,
   },
   desktopVerticalHeaderText: {
@@ -387,23 +388,34 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
   },
+  desktopVerticalRowContainer: {
+    paddingHorizontal: 0,
+  },
+  desktopVerticalRowCellPrice: {
+    paddingLeft: 8,
+  },
+  desktopVerticalRowCellTotal: {
+    paddingRight: 8,
+  },
   verticalRowCellPrice: {
-    width: '33%',
+    width: VERTICAL_COLUMN_WIDTHS.price,
     alignItems: 'flex-start',
   },
   verticalRowCellSize: {
-    width: '30%',
+    width: VERTICAL_COLUMN_WIDTHS.size,
     alignItems: 'flex-end',
   },
   verticalRowCellTotal: {
-    width: '37%',
+    width: VERTICAL_COLUMN_WIDTHS.total,
     alignItems: 'flex-end',
   },
   bodySm: {
+    fontFamily: platformEnv.isNative ? undefined : webFontFamily,
     fontSize: 12,
     lineHeight: 16,
   },
   desktopTickSelectorText: {
+    fontFamily: webFontFamily,
     fontSize: 13,
     lineHeight: 20,
   },
@@ -480,6 +492,7 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   hoverSummaryValue: {
+    fontFamily: webFontFamily,
     flexShrink: 0,
     fontSize: 12,
     lineHeight: 18,
@@ -521,6 +534,15 @@ const styles = StyleSheet.create({
   sideRatioTrackMobile: {
     gap: 2,
   },
+  sideRatioContainerSummary: {
+    height: ORDER_BOOK_SUMMARY_HEIGHT,
+    gap: 8,
+    marginTop: 0,
+    paddingHorizontal: 0,
+  },
+  sideRatioSegmentSummary: {
+    height: 6,
+  },
   sideRatioSegment: {
     height: 4,
   },
@@ -535,7 +557,7 @@ const styles = StyleSheet.create({
   sideRatioLabel: {
     fontFamily: platformEnv.isNative
       ? BRAND_FONT_NATIVE_FAMILY.medium
-      : undefined,
+      : webFontFamily,
     fontSize: 12,
     lineHeight: 16,
     fontWeight: '500',
@@ -576,15 +598,27 @@ const OrderBookVerticalRow = memo(
     item,
     priceColor,
     sizeColor,
+    desktop,
   }: {
     item: IFormattedOBLevel;
     priceColor: string;
     sizeColor: string;
+    desktop: boolean;
   }) => {
     return (
       <DebugRenderTracker name="OrderBookVerticalRow" position="right-center">
-        <View style={styles.verticalRowContainer}>
-          <View style={styles.verticalRowCellPrice}>
+        <View
+          style={[
+            styles.verticalRowContainer,
+            desktop && styles.desktopVerticalRowContainer,
+          ]}
+        >
+          <View
+            style={[
+              styles.verticalRowCellPrice,
+              desktop && styles.desktopVerticalRowCellPrice,
+            ]}
+          >
             <PerpBookText
               style={[styles.tabularText, { color: priceColor }]}
               numberOfLines={1}
@@ -600,7 +634,12 @@ const OrderBookVerticalRow = memo(
               {item.displaySize}
             </PerpBookText>
           </View>
-          <View style={styles.verticalRowCellTotal}>
+          <View
+            style={[
+              styles.verticalRowCellTotal,
+              desktop && styles.desktopVerticalRowCellTotal,
+            ]}
+          >
             <PerpBookText
               numberOfLines={1}
               style={[styles.tabularText, { color: sizeColor }]}
@@ -612,7 +651,8 @@ const OrderBookVerticalRow = memo(
       </DebugRenderTracker>
     );
   },
-  areLevelRowPropsEqual,
+  (prev, next) =>
+    prev.desktop === next.desktop && areLevelRowPropsEqual(prev, next),
 );
 OrderBookVerticalRow.displayName = 'OrderBookVerticalRow';
 
@@ -620,6 +660,8 @@ const useBlockColors = () => {
   const themeName = useThemeName();
   return useMemo(() => {
     return {
+      flashRed: colorTokens[themeName].red.red5,
+      flashGreen: colorTokens[themeName].green.green5,
       red: colorTokens[themeName].red.red3,
       green: colorTokens[themeName].green.green3,
     };
@@ -876,7 +918,7 @@ const useBlockColorsMobile = () => {
   }, [themeName]);
 };
 
-const OrderBookSideRatio = memo(
+export const OrderBookSideRatio = memo(
   ({
     animated = true,
     bidDepth,
@@ -886,8 +928,9 @@ const OrderBookSideRatio = memo(
     animated?: boolean;
     bidDepth: BigNumber;
     askDepth: BigNumber;
-    size?: 'default' | 'compact' | 'mobile';
+    size?: 'default' | 'compact' | 'mobile' | 'summary';
   }) => {
+    const intl = useIntl();
     const textColor = useTextColor();
     const sideRatioColors = useSideRatioColors();
     const totalDepth = useMemo(
@@ -911,6 +954,7 @@ const OrderBookSideRatio = memo(
     }, [bidDepth, totalDepth]);
     const isCompact = size === 'compact' || size === 'mobile';
     const isMobile = size === 'mobile';
+    const isSummary = size === 'summary';
 
     return (
       <View
@@ -918,19 +962,31 @@ const OrderBookSideRatio = memo(
           styles.sideRatioContainer,
           isCompact ? styles.sideRatioContainerCompact : null,
           isMobile ? styles.sideRatioContainerMobile : null,
+          isSummary ? styles.sideRatioContainerSummary : null,
         ]}
       >
-        <PerpBookText
-          numberOfLines={1}
-          style={[
-            styles.sideRatioLabel,
-            isCompact ? styles.sideRatioLabelCompact : null,
-            isMobile ? styles.sideRatioLabelMobile : null,
-            { color: textColor.green },
-          ]}
-        >
-          B {formatSideRatioPercentage(bidPercentage)}
-        </PerpBookText>
+        {isSummary ? (
+          <SizableText
+            size="$headingSm"
+            numberOfLines={1}
+            style={{ color: textColor.green }}
+          >
+            {intl.formatMessage({ id: ETranslations.perp_position_b })}{' '}
+            {formatSideRatioPercentage(bidPercentage)}
+          </SizableText>
+        ) : (
+          <PerpBookText
+            numberOfLines={1}
+            style={[
+              styles.sideRatioLabel,
+              isCompact ? styles.sideRatioLabelCompact : null,
+              isMobile ? styles.sideRatioLabelMobile : null,
+              { color: textColor.green },
+            ]}
+          >
+            B {formatSideRatioPercentage(bidPercentage)}
+          </PerpBookText>
+        )}
 
         <View
           style={[
@@ -945,26 +1001,41 @@ const OrderBookSideRatio = memo(
             askPercentage={askPercentage}
             longColor={sideRatioColors.long}
             shortColor={sideRatioColors.short}
-            segmentStyle={styles.sideRatioSegment}
+            segmentStyle={
+              isSummary
+                ? styles.sideRatioSegmentSummary
+                : styles.sideRatioSegment
+            }
             startSegmentStyle={styles.sideRatioSegmentStart}
             endSegmentStyle={styles.sideRatioSegmentEnd}
           />
         </View>
 
-        <PerpBookText
-          numberOfLines={1}
-          style={[
-            styles.sideRatioLabel,
-            isCompact ? styles.sideRatioLabelCompact : null,
-            isMobile ? styles.sideRatioLabelMobile : null,
-            {
-              color: textColor.red,
-              textAlign: 'right',
-            },
-          ]}
-        >
-          {formatSideRatioPercentage(askPercentage)} S
-        </PerpBookText>
+        {isSummary ? (
+          <SizableText
+            size="$headingSm"
+            numberOfLines={1}
+            style={{ color: textColor.red }}
+          >
+            {formatSideRatioPercentage(askPercentage)}{' '}
+            {intl.formatMessage({ id: ETranslations.perp_position_s })}
+          </SizableText>
+        ) : (
+          <PerpBookText
+            numberOfLines={1}
+            style={[
+              styles.sideRatioLabel,
+              isCompact ? styles.sideRatioLabelCompact : null,
+              isMobile ? styles.sideRatioLabelMobile : null,
+              {
+                color: textColor.red,
+                textAlign: 'right',
+              },
+            ]}
+          >
+            {formatSideRatioPercentage(askPercentage)} S
+          </PerpBookText>
+        )}
       </View>
     );
   },
@@ -1093,6 +1164,9 @@ export function OrderBook({
 }: IOrderBookProps) {
   const isDesktopVertical =
     variant === 'web' && !platformEnv.isNative && !horizontal;
+  const [settings] = usePerpsCustomSettingsAtom();
+  const flashEnabled =
+    isDesktopVertical && (settings.animateNewOrderBookLevels ?? true);
   const [displayMode, setDisplayMode] = useState<IOrderBookDisplayMode>('both');
   const effectiveDisplayMode = isDesktopVertical ? displayMode : 'both';
   const showAsks = effectiveDisplayMode !== 'bids';
@@ -1188,6 +1262,7 @@ export function OrderBook({
     priceDecimals,
     sizeDecimals,
     verticalExtraBidLevels,
+    flashEnabled,
   );
   // Keep aggregation and the B/S sample stable when changing the visible side.
   const aggregatedData = useMemo(
@@ -1215,7 +1290,8 @@ export function OrderBook({
   const depthEpoch = useOrderBookEpoch(
     _symbol,
     selectedTickOption?.value,
-    isEmpty,
+    !!aggregatedData.bids.length,
+    !!aggregatedData.asks.length,
     isDesktopVertical
       ? `${effectiveDisplayMode}:${resolvedMaxLevelsPerSide}`
       : undefined,
@@ -1339,8 +1415,9 @@ export function OrderBook({
         calculatePercentage(item.cumSize, bidDepth),
       ),
       levels: aggregatedData.bids,
+      bookPrices: fullAggregatedData.bookPrices,
     }),
-    [aggregatedData.bids, bidDepth],
+    [aggregatedData.bids, bidDepth, fullAggregatedData.bookPrices],
   );
   const askLadderRaw = useMemo(
     () => ({
@@ -1363,14 +1440,15 @@ export function OrderBook({
         calculatePercentage(item.cumSize, askDepth),
       ),
       levels,
+      bookPrices: fullAggregatedData.bookPrices,
     };
-  }, [aggregatedData.asks, askDepth]);
+  }, [aggregatedData.asks, askDepth, fullAggregatedData.bookPrices]);
   // Mobile is already throttled to 200ms upstream, so coalescing to the frame
   // can merge nothing and only adds latency. Desktop has no such snapshot —
   // bursts still land within a frame there, which REACT-NATIVE-1JZ was about.
   const verticalVisualEpoch = useMemo(
-    () => ({ depthEpoch, resolvedMaxLevelsPerSide }),
-    [depthEpoch, resolvedMaxLevelsPerSide],
+    () => ({ depthEpoch, resolvedMaxLevelsPerSide, flashEnabled }),
+    [depthEpoch, resolvedMaxLevelsPerSide, flashEnabled],
   );
   const visualEpoch = isDesktopVertical ? verticalVisualEpoch : depthEpoch;
   const bidLadder = useRafCoalesced(
@@ -1547,6 +1625,11 @@ export function OrderBook({
     [onSelectLevel],
   );
 
+  let tickLabel = selectedTickOption?.label || '-';
+  if (!isDesktopVertical && selectedTickOption?.label) {
+    tickLabel = new BigNumber(selectedTickOption.label).toFixed(priceDecimals);
+  }
+
   const tickSelector = showTickSelector ? (
     <Select
       testID="perp-select"
@@ -1562,9 +1645,22 @@ export function OrderBook({
       renderTrigger={({ onPress }) => (
         <TouchableOpacity
           activeOpacity={isDesktopVertical ? 0.8 : undefined}
+          accessibilityRole={isDesktopVertical ? 'button' : undefined}
+          accessibilityLabel={
+            isDesktopVertical
+              ? [
+                  intl.formatMessage({
+                    id: ETranslations.perp_orderbook_spread,
+                  }),
+                  selectedTickOption?.label,
+                ]
+                  .filter(Boolean)
+                  .join(' ')
+              : undefined
+          }
           style={{
             minWidth: 56,
-            maxWidth: 150,
+            maxWidth: isDesktopVertical ? 200 : 150,
             height: isDesktopVertical ? 24 : verticalSpreadControlHeight,
             borderRadius: 4,
             flexDirection: 'row',
@@ -1577,17 +1673,6 @@ export function OrderBook({
           }}
           onPress={onPress}
         >
-          {isDesktopVertical ? (
-            <PerpBookText
-              numberOfLines={1}
-              style={[
-                styles.desktopTickSelectorText,
-                { color: textColor.textSubdued, marginRight: 4 },
-              ]}
-            >
-              {intl.formatMessage({ id: ETranslations.perp_orderbook_spread })}
-            </PerpBookText>
-          ) : null}
           <PerpBookText
             numberOfLines={1}
             ellipsizeMode="tail"
@@ -1598,9 +1683,7 @@ export function OrderBook({
               { color: textColor.text },
             ]}
           >
-            {selectedTickOption?.label
-              ? new BigNumber(selectedTickOption.label).toFixed(priceDecimals)
-              : '-'}
+            {tickLabel}
           </PerpBookText>
           <Icon
             name="ChevronDownSmallOutline"
@@ -1855,12 +1938,7 @@ export function OrderBook({
         position="right-center"
       >
         <View style={{ flexDirection: 'row' }}>
-          <View
-            style={[
-              styles.verticalHeaderPrice,
-              isDesktopVertical && styles.desktopVerticalHeaderPrice,
-            ]}
-          >
+          <View style={styles.verticalHeaderPrice}>
             <PerpBookText
               numberOfLines={isDesktopVertical ? 1 : undefined}
               style={[
@@ -1936,6 +2014,15 @@ export function OrderBook({
             {showAsks ? (
               <View style={verticalAskSideStyle}>
                 <DepthBarColumn
+                  flash={
+                    reversedAskLadder.bookPrices
+                      ? {
+                          bookPrices: reversedAskLadder.bookPrices,
+                          levels: reversedAskLadder.levels,
+                          color: blockColors.flashRed,
+                        }
+                      : undefined
+                  }
                   percents={reversedAskPercents}
                   rowHeight={verticalRowHeight}
                   rowMarginTop={ORDER_BOOK_VERTICAL_ROW_MARGIN_TOP}
@@ -1955,6 +2042,15 @@ export function OrderBook({
             {showBids ? (
               <View style={verticalBidSideStyle}>
                 <DepthBarColumn
+                  flash={
+                    bidLadder.bookPrices
+                      ? {
+                          bookPrices: bidLadder.bookPrices,
+                          levels: bidLadder.levels,
+                          color: blockColors.flashGreen,
+                        }
+                      : undefined
+                  }
                   percents={bidPercents}
                   rowHeight={verticalRowHeight}
                   rowMarginTop={ORDER_BOOK_VERTICAL_ROW_MARGIN_TOP}
@@ -2026,6 +2122,7 @@ export function OrderBook({
                       ]}
                     >
                       <OrderBookVerticalRow
+                        desktop={isDesktopVertical}
                         item={itemData}
                         priceColor={textColor.red}
                         sizeColor={
@@ -2122,6 +2219,7 @@ export function OrderBook({
                       ]}
                     >
                       <OrderBookVerticalRow
+                        desktop={isDesktopVertical}
                         item={itemData}
                         priceColor={textColor.green}
                         sizeColor={
@@ -2380,6 +2478,135 @@ const MOBILE_SPREAD_ROW_HEIGHT = ORDER_BOOK_MOBILE_SPREAD_ROW_HEIGHT;
 const MOBILE_PRICE_FLEX = 0.5;
 const MOBILE_SIZE_FLEX = 0.5;
 
+// Trades arrive independently of the mark price; keeping the latest price in
+// its own component spares the reference price popover those renders.
+function MobileSpreadLatestPrice({
+  coin,
+  onSelectMidPrice,
+  textColor,
+}: {
+  coin: string;
+  onSelectMidPrice?: (price: string) => void;
+  textColor: ReturnType<typeof useTextColor>;
+}) {
+  const foreground = usePerpMarketForeground();
+  const { trade, isInteractive, getSelectablePrice } = usePerpLatestTrade(
+    coin,
+    foreground,
+  );
+  const latestPrice = trade ? formatLocalizedNumberString(trade.px) : '--';
+  let latestPriceColor = textColor.text;
+  if (trade) {
+    latestPriceColor = trade.side === 'B' ? textColor.green : textColor.red;
+  }
+  const handleLatestPricePress = useCallback(() => {
+    const price = getSelectablePrice();
+    if (!price || !onSelectMidPrice) return;
+    if (platformEnv.isNative) Haptics.selection();
+    onSelectMidPrice(price);
+  }, [getSelectablePrice, onSelectMidPrice]);
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      disabled={!isInteractive || !onSelectMidPrice}
+      hitSlop={4}
+      onPress={handleLatestPricePress}
+      testID="perp-orderbook-latest-price"
+      style={
+        isInteractive && onSelectMidPrice && !platformEnv.isNative
+          ? styles.pointer
+          : undefined
+      }
+    >
+      <PerpBookText
+        style={[
+          styles.tabularText,
+          {
+            color: latestPriceColor,
+            fontFamily: platformEnv.isNative
+              ? BRAND_FONT_NATIVE_FAMILY.semibold
+              : webFontFamily,
+            fontSize: 20,
+            fontWeight: '600',
+            lineHeight: 24,
+          },
+        ]}
+      >
+        {latestPrice}
+      </PerpBookText>
+    </Pressable>
+  );
+}
+const MobileSpreadLatestPriceMemo = memo(MobileSpreadLatestPrice);
+
+// Re-renders only when the shown reference price changes, not on every
+// asset context push.
+function MobileSpreadReferencePrice({
+  isSpot,
+  referencePriceDisplay,
+  textColor,
+}: {
+  isSpot: boolean;
+  referencePriceDisplay: string;
+  textColor: ReturnType<typeof useTextColor>;
+}) {
+  const intl = useIntl();
+  return (
+    <Popover
+      title={intl.formatMessage({
+        id: isSpot
+          ? ETranslations.perp_spot_reference_price__title
+          : ETranslations.perp_position_mark_price,
+      })}
+      renderTrigger={
+        isSpot ? (
+          <PerpBookText
+            style={[
+              styles.tabularText,
+              {
+                color: textColor.textSubdued,
+                fontSize: 11,
+                fontWeight: '400',
+                lineHeight: 16,
+              },
+            ]}
+          >
+            {referencePriceDisplay}
+          </PerpBookText>
+        ) : (
+          <DashText
+            style={[
+              styles.tabularText,
+              {
+                color: textColor.textSubdued,
+                fontSize: 10,
+                fontWeight: '400',
+                lineHeight: 14,
+              },
+            ]}
+            dashThickness={0.5}
+          >
+            {referencePriceDisplay}
+          </DashText>
+        )
+      }
+      renderContent={
+        <YStack px="$5" pb="$4">
+          <SizableText>
+            {intl.formatMessage({
+              id: isSpot
+                ? ETranslations.perp_spot_reference_price__desc
+                : ETranslations.perp_mark_price_tooltip,
+            })}
+          </SizableText>
+        </YStack>
+      }
+    />
+  );
+}
+const MobileSpreadReferencePriceMemo = memo(MobileSpreadReferencePrice);
+
 function MobileSpreadInfoContent({
   onSelectMidPrice,
   textColor,
@@ -2387,13 +2614,7 @@ function MobileSpreadInfoContent({
   onSelectMidPrice?: (price: string) => void;
   textColor: ReturnType<typeof useTextColor>;
 }) {
-  const intl = useIntl();
   const [activeTradeInstrument] = useActiveTradeInstrumentAtom();
-  const foreground = usePerpMarketForeground();
-  const { trade, isInteractive, getSelectablePrice } = usePerpLatestTrade(
-    activeTradeInstrument.coin,
-    foreground,
-  );
   const {
     assetCtx,
     source: assetCtxSource,
@@ -2415,17 +2636,6 @@ function MobileSpreadInfoContent({
   if (hasMarkPrice) {
     referencePriceDisplay = isSpot ? `≈$${localizedMarkPrice}` : markPrice;
   }
-  const latestPrice = trade ? formatLocalizedNumberString(trade.px) : '--';
-  let latestPriceColor = textColor.text;
-  if (trade) {
-    latestPriceColor = trade.side === 'B' ? textColor.green : textColor.red;
-  }
-  const handleLatestPricePress = useCallback(() => {
-    const price = getSelectablePrice();
-    if (!price || !onSelectMidPrice) return;
-    if (platformEnv.isNative) Haptics.selection();
-    onSelectMidPrice(price);
-  }, [getSelectablePrice, onSelectMidPrice]);
 
   useEffect(() => {
     tracePerpsMobileLayout('orderBook.mobileReferencePrice.state', {
@@ -2458,84 +2668,15 @@ function MobileSpreadInfoContent({
         paddingBottom: 6,
       }}
     >
-      <Pressable
-        accessibilityRole="button"
-        disabled={!isInteractive || !onSelectMidPrice}
-        hitSlop={4}
-        onPress={handleLatestPricePress}
-        testID="perp-orderbook-latest-price"
-        style={
-          isInteractive && onSelectMidPrice && !platformEnv.isNative
-            ? styles.pointer
-            : undefined
-        }
-      >
-        <PerpBookText
-          style={[
-            styles.tabularText,
-            {
-              color: latestPriceColor,
-              fontFamily: platformEnv.isNative
-                ? BRAND_FONT_NATIVE_FAMILY.semibold
-                : undefined,
-              fontSize: 20,
-              fontWeight: '600',
-              lineHeight: 24,
-            },
-          ]}
-        >
-          {latestPrice}
-        </PerpBookText>
-      </Pressable>
-      <Popover
-        title={intl.formatMessage({
-          id: isSpot
-            ? ETranslations.perp_spot_reference_price__title
-            : ETranslations.perp_position_mark_price,
-        })}
-        renderTrigger={
-          isSpot ? (
-            <PerpBookText
-              style={[
-                styles.tabularText,
-                {
-                  color: textColor.textSubdued,
-                  fontSize: 11,
-                  fontWeight: '400',
-                  lineHeight: 16,
-                },
-              ]}
-            >
-              {referencePriceDisplay}
-            </PerpBookText>
-          ) : (
-            <DashText
-              style={[
-                styles.tabularText,
-                {
-                  color: textColor.textSubdued,
-                  fontSize: 10,
-                  fontWeight: '400',
-                  lineHeight: 14,
-                },
-              ]}
-              dashThickness={0.5}
-            >
-              {referencePriceDisplay}
-            </DashText>
-          )
-        }
-        renderContent={
-          <YStack px="$5" pb="$4">
-            <SizableText>
-              {intl.formatMessage({
-                id: isSpot
-                  ? ETranslations.perp_spot_reference_price__desc
-                  : ETranslations.perp_mark_price_tooltip,
-              })}
-            </SizableText>
-          </YStack>
-        }
+      <MobileSpreadLatestPriceMemo
+        coin={activeTradeInstrument.coin}
+        onSelectMidPrice={onSelectMidPrice}
+        textColor={textColor}
+      />
+      <MobileSpreadReferencePriceMemo
+        isSpot={isSpot}
+        referencePriceDisplay={referencePriceDisplay}
+        textColor={textColor}
       />
     </View>
   );
@@ -2611,7 +2752,106 @@ OrderBookMobileHeader.displayName = 'OrderBookMobileHeader';
 
 // A compact, mobile-friendly order book: two columns (Price/Size),
 // asks on top, bids at bottom, with a prominent spread row in the middle.
-export function OrderBookMobile({
+// The tick selector and mode toggle only change with their own props, so a
+// new book snapshot does not re-render them.
+function OrderBookMobileControls({
+  showTickSelector,
+  tickOptions,
+  selectedTickOption,
+  onTickOptionChange,
+  priceDecimals,
+  spreadBackgroundColor,
+  textColor,
+  displayMode,
+  onDisplayModeChange,
+}: {
+  showTickSelector: boolean;
+  tickOptions: ITickParam[];
+  selectedTickOption?: ITickParam;
+  onTickOptionChange: (value?: string) => void;
+  priceDecimals: number;
+  spreadBackgroundColor: string;
+  textColor: ReturnType<typeof useTextColor>;
+  displayMode: IOrderBookDisplayMode;
+  onDisplayModeChange?: (mode: IOrderBookDisplayMode) => void;
+}) {
+  const intl = useIntl();
+  return (
+    <View
+      style={{
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        marginTop: 2,
+      }}
+    >
+      {showTickSelector ? (
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Select
+            testID="perp-select"
+            floatingPanelProps={{
+              width: 150,
+            }}
+            title={intl.formatMessage({
+              id: ETranslations.perp_order_book_depth,
+            })}
+            items={tickOptions}
+            value={selectedTickOption?.value}
+            onChange={onTickOptionChange}
+            renderTrigger={({ onPress }) => (
+              <TouchableOpacity
+                style={{
+                  height: 24,
+                  borderRadius: 4,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  paddingHorizontal: 5,
+                  gap: 3,
+                  backgroundColor: spreadBackgroundColor,
+                }}
+                onPress={onPress}
+              >
+                <PerpBookText
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                  style={[
+                    styles.bodySm,
+                    {
+                      color: textColor.text,
+                      fontSize: 11,
+                      lineHeight: 14,
+                    },
+                  ]}
+                >
+                  {selectedTickOption?.label
+                    ? new BigNumber(selectedTickOption.label).toFixed(
+                        priceDecimals,
+                      )
+                    : '-'}
+                </PerpBookText>
+                <Icon
+                  name="ChevronDownSmallOutline"
+                  size="$4"
+                  color="$iconSubdued"
+                />
+              </TouchableOpacity>
+            )}
+          />
+        </View>
+      ) : null}
+      {onDisplayModeChange ? (
+        <OrderBookModeToggle
+          mode={displayMode}
+          onChange={onDisplayModeChange}
+        />
+      ) : null}
+    </View>
+  );
+}
+const OrderBookMobileControlsMemo = memo(OrderBookMobileControls);
+
+function OrderBookMobileImpl({
   displayMode = 'both',
   onDisplayModeChange,
   variant,
@@ -2632,7 +2872,6 @@ export function OrderBookMobile({
   displayMode?: IOrderBookDisplayMode;
   onDisplayModeChange?: (mode: IOrderBookDisplayMode) => void;
 }) {
-  const intl = useIntl();
   const [activeTradeInstrument] = useActiveTradeInstrumentAtom();
   const isSpot = activeTradeInstrument.mode === 'spot';
   const sizeDisplaySymbol = getOrderBookSizeDisplaySymbol({
@@ -2645,6 +2884,8 @@ export function OrderBookMobile({
   });
   const visibleLevelsPerSide =
     displayMode === 'both' ? maxLevelsPerSide : maxLevelsPerSide * 2;
+  const ladderHeight =
+    maxLevelsPerSide * 2 * MOBILE_ROW_HEIGHT + MOBILE_SPREAD_ROW_HEIGHT;
   const aggregatedBook = useAggregatedBook(
     variant,
     bids,
@@ -2661,11 +2902,11 @@ export function OrderBookMobile({
     }),
     [aggregatedBook, visibleLevelsPerSide],
   );
-  const isEmpty = !aggregatedData.bids.length && !aggregatedData.asks.length;
   const depthEpoch = useOrderBookEpoch(
     _symbol ?? activeTradeInstrument.coin,
     selectedTickOption?.value,
-    isEmpty,
+    !!aggregatedData.bids.length,
+    !!aggregatedData.asks.length,
     `${displayMode}|${visibleLevelsPerSide}`,
   );
   const bidDepth = useMemo(() => {
@@ -2845,9 +3086,9 @@ export function OrderBookMobile({
         style={[
           styles.relativeContainer,
           {
-            height:
-              maxLevelsPerSide * 2 * MOBILE_ROW_HEIGHT +
-              MOBILE_SPREAD_ROW_HEIGHT,
+            height: ladderHeight,
+            // Web flex layout can shrink the body while its rows stay fixed.
+            minHeight: Platform.select({ web: ladderHeight }),
           },
         ]}
       >
@@ -2938,76 +3179,21 @@ export function OrderBookMobile({
         askDepth={ratioAskDepth}
         size="mobile"
       />
-      <View
-        style={{
-          flexDirection: 'row',
-          alignItems: 'center',
-          gap: 6,
-          marginTop: 2,
-        }}
-      >
-        {showTickSelector ? (
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <Select
-              testID="perp-select"
-              floatingPanelProps={{
-                width: 150,
-              }}
-              title={intl.formatMessage({
-                id: ETranslations.perp_order_book_depth,
-              })}
-              items={tickOptions}
-              value={selectedTickOption?.value}
-              onChange={handleTickOptionChange}
-              renderTrigger={({ onPress }) => (
-                <TouchableOpacity
-                  style={{
-                    height: 24,
-                    borderRadius: 4,
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    paddingHorizontal: 5,
-                    gap: 3,
-                    backgroundColor: spreadColor.backgroundColor,
-                  }}
-                  onPress={onPress}
-                >
-                  <PerpBookText
-                    numberOfLines={1}
-                    ellipsizeMode="tail"
-                    style={[
-                      styles.bodySm,
-                      {
-                        color: textColor.text,
-                        fontSize: 11,
-                        lineHeight: 14,
-                      },
-                    ]}
-                  >
-                    {selectedTickOption?.label
-                      ? new BigNumber(selectedTickOption.label).toFixed(
-                          priceDecimals,
-                        )
-                      : '-'}
-                  </PerpBookText>
-                  <Icon
-                    name="ChevronDownSmallOutline"
-                    size="$4"
-                    color="$iconSubdued"
-                  />
-                </TouchableOpacity>
-              )}
-            />
-          </View>
-        ) : null}
-        {onDisplayModeChange ? (
-          <OrderBookModeToggle
-            mode={displayMode}
-            onChange={onDisplayModeChange}
-          />
-        ) : null}
-      </View>
+      <OrderBookMobileControlsMemo
+        showTickSelector={Boolean(showTickSelector)}
+        tickOptions={tickOptions}
+        selectedTickOption={selectedTickOption}
+        onTickOptionChange={handleTickOptionChange}
+        priceDecimals={priceDecimals}
+        spreadBackgroundColor={spreadColor.backgroundColor}
+        textColor={textColor}
+        displayMode={displayMode}
+        onDisplayModeChange={onDisplayModeChange}
+      />
     </View>
   );
 }
+
+// The ladder parent also re-renders for mid, form and account updates; the
+// book props only change with a new visual snapshot (at most every 200ms).
+export const OrderBookMobile = memo(OrderBookMobileImpl);

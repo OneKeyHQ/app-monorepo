@@ -22,6 +22,7 @@ export type INativeStorageMMKVId =
   | 'onekey-app-storage-v1'
   | 'onekey-app-setting'
   | 'onekey-app-dev-setting'
+  | 'onekey-earn-storage-v1'
   | 'onekey-jotai-states';
 
 interface INativeStorageMigrationModule {

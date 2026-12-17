@@ -1,12 +1,11 @@
 import { useMemo } from 'react';
 
 import { useIntl } from 'react-intl';
-import { Platform, StyleSheet } from 'react-native';
 
-import { Alert, YStack } from '@onekeyhq/components';
+import { Notice, YStack } from '@onekeyhq/components';
+import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
 import { usePerpsCommonConfigPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import {
   openUrlExternal,
@@ -18,6 +17,7 @@ import useParseQRCodeLazy from '../../ScanQrCode/hooks/useParseQRCodeLazy';
 
 export function PerpTips() {
   const intl = useIntl();
+  const themeVariant = useThemeVariant();
   const [{ perpConfigCommon }, setPerpsCommonConfigPersistAtom] =
     usePerpsCommonConfigPersistAtom();
   const parseQRCode = useParseQRCodeLazy();
@@ -70,36 +70,31 @@ export function PerpTips() {
   ) {
     return null;
   }
+
+  const handleClose = () => {
+    if (perpConfigCommon?.perpBannerConfig?.id) {
+      void setPerpsCommonConfigPersistAtom((prev) => ({
+        ...prev,
+        perpConfigCommon: {
+          ...prev.perpConfigCommon,
+          perpBannerClosedIds: [perpConfigCommon?.perpBannerConfig?.id ?? ''],
+        },
+      }));
+    }
+  };
+
   return (
     <YStack>
-      <Alert
+      <Notice
         type="info"
         fullBleed
-        borderWidth={0}
-        {...Platform.select({
-          web: {
-            borderBottomWidth: platformEnv.isWeb ? StyleSheet.hairlineWidth : 0,
-            borderBottomColor: '$borderSubdued',
-          },
-        })}
-        icon="InfoCircleSolid"
+        subdued={themeVariant === 'light'}
         title={perpConfigCommon?.perpBannerConfig?.title}
         description={perpConfigCommon?.perpBannerConfig?.description}
         action={action}
-        closable={!!perpConfigCommon?.perpBannerConfig?.canClose}
-        onClose={() => {
-          if (perpConfigCommon?.perpBannerConfig?.id) {
-            void setPerpsCommonConfigPersistAtom((prev) => ({
-              ...prev,
-              perpConfigCommon: {
-                ...prev.perpConfigCommon,
-                perpBannerClosedIds: [
-                  perpConfigCommon?.perpBannerConfig?.id ?? '',
-                ],
-              },
-            }));
-          }
-        }}
+        onClose={
+          perpConfigCommon.perpBannerConfig.canClose ? handleClose : undefined
+        }
       />
     </YStack>
   );

@@ -1,5 +1,29 @@
 import { isNil, uniqBy } from 'lodash';
 
+export function moveItemByKey<T>(
+  items: readonly T[],
+  key: string,
+  destination: number,
+  getKey: (item: T) => string,
+) {
+  const from = items.findIndex((item) => getKey(item) === key);
+  if (from < 0 || !Number.isInteger(destination)) return undefined;
+  const to = Math.max(0, Math.min(destination, items.length - 1));
+  if (from === to) return undefined;
+
+  const reordered = [...items];
+  const [item] = reordered.splice(from, 1);
+  reordered.splice(to, 0, item);
+  return {
+    items: reordered,
+    from,
+    to,
+    item,
+    prevItem: reordered[to - 1],
+    nextItem: reordered[to + 1],
+  };
+}
+
 function buildNewSortIndex(payload: {
   target: {
     sortIndex?: number;

@@ -1,3 +1,7 @@
+import BigNumber from 'bignumber.js';
+
+import type { IEarnPortfolioReadFailures } from '@onekeyhq/kit/src/states/jotai/contexts/earn';
+import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import type { IEarnAvailableAssetV2 } from '@onekeyhq/shared/types/earn';
 import type {
   IEarnPortfolioPosition,
@@ -33,14 +37,16 @@ export function positionsScopeKey({
 
 /**
  * One request per (account, network, provider) the wallet can hold on: the
- * scope of POST /earn/v1/portfolio/positions. Airdrop entries of the asset
- * list are ledger rewards, served by the Rewards tab's own endpoint.
+ * scope of POST /earn/v1/portfolio/positions. Shared home reads also need
+ * airdrop-only sources, even after principal has been withdrawn.
  */
 export function buildPositionsRequests({
   accountId,
   assets,
   accounts,
+  includeAirdrops = false,
 }: {
+  includeAirdrops?: boolean;
   accountId: string;
   assets: IEarnAvailableAssetV2[];
   accounts: IEarnAccountParams[];
@@ -48,7 +54,11 @@ export function buildPositionsRequests({
   const requests = new Map<string, IPositionsRequest>();
   accounts.forEach((account) => {
     assets.forEach((asset) => {
-      if (asset.type !== 'normal' || asset.networkId !== account.networkId) {
+      if (
+        (asset.type !== 'normal' &&
+          !(includeAirdrops && asset.type === 'airdrop')) ||
+        asset.networkId !== account.networkId
+      ) {
         return;
       }
       const key = positionsScopeKey({ ...account, provider: asset.provider });
@@ -74,6 +84,57 @@ export const EMPTY_POSITIONS_RESPONSE: IEarnPortfolioPositionsResponse = {
   errors: [],
 };
 
+function isFailedVault(
+  networkId: string,
+  position: IEarnPortfolioPosition,
+  response: IEarnPortfolioPositionsResponse,
+) {
+  return response.errors.some(
+    (error) =>
+      sameKey(error.symbol, position.earn.symbol) &&
+      (networkUtils.isEvmNetwork({ networkId })
+        ? sameKey(error.vault, position.earn.vault)
+        : (error.vault ?? '') === (position.earn.vault ?? '')),
+  );
+}
+
+export function hasReadOnlyPrincipal(
+  positions: ReadonlySet<IEarnPortfolioPosition>,
+): boolean {
+  for (const position of positions) {
+    if (
+      position.assets.some(
+        (asset) =>
+          !asset.excludedFromTotals &&
+          asset.category !== 'reward' &&
+          (asset.value > 0 || new BigNumber(asset.amount).gt(0)),
+      )
+    )
+      return true;
+  }
+  return false;
+}
+
+/** Keep source identity so the view can keep values without enabling a cached action. */
+export function getReadOnlyPortfolioPositions(
+  byScope: Record<string, IEarnPortfolioPositionsResponse>,
+  failures?: IEarnPortfolioReadFailures,
+): ReadonlySet<IEarnPortfolioPosition> {
+  const unavailable = new Set(failures?.scopes);
+  const readOnly = new Set<IEarnPortfolioPosition>();
+  Object.entries(byScope).forEach(([key, response]) => {
+    const wholeScope = failures?.discovery || unavailable.has(key);
+    if (!wholeScope && !response.errors.length) return;
+    Object.entries(response.positions).forEach(([networkId, positions]) => {
+      positions.forEach((position) => {
+        if (wholeScope || isFailedVault(networkId, position, response))
+          readOnly.add(position);
+      });
+    });
+  });
+  return readOnly;
+}
+
 /**
  * A scope response with the vaults whose read failed (`errors`) filled in
  * from what the scope showed before: a vault that fails to read keeps its
@@ -91,24 +152,35 @@ export function keepFailedVaultPositions({
   if (!response.errors.length) {
     return response;
   }
-  const failed = (position: IEarnPortfolioPosition) =>
-    response.errors.some(
-      (error) =>
-        sameKey(error.symbol, position.earn.symbol) &&
-        (error.vault
-          ? sameKey(error.vault, position.earn.vault)
-          : !position.earn.vault),
-    );
   const kept = Object.entries(previous.positions).flatMap(
     ([networkId, positions]) =>
       positions
-        .filter(failed)
+        .filter((position) => isFailedVault(networkId, position, response))
         .map((position) => [networkId, position] as const),
   );
   if (!kept.length) {
     return response;
   }
+  // A partial response does not identify whether principal, rewards or an
+  // individual withdrawal failed. Keep one complete generation per vault.
   const positions = { ...response.positions };
+  const identity = (networkId: string, item: IEarnPortfolioPosition) => {
+    const evm = networkUtils.isEvmNetwork({ networkId });
+    const vault = item.earn.vault ?? '';
+    return JSON.stringify([
+      networkId,
+      item.earn.symbol.toLowerCase(),
+      evm ? vault.toLowerCase() : vault,
+    ]);
+  };
+  const keptKeys = new Set(
+    kept.map(([network, item]) => identity(network, item)),
+  );
+  for (const [network, items] of Object.entries(positions)) {
+    positions[network] = items.filter(
+      (item) => !keptKeys.has(identity(network, item)),
+    );
+  }
   kept.forEach(([networkId, position]) => {
     positions[networkId] = [...(positions[networkId] ?? []), position];
   });

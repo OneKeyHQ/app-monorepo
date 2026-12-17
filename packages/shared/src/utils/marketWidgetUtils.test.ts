@@ -3,6 +3,7 @@ import {
   createMarketWidgetConfigurationSync,
   createMarketWidgetConfigurationWriter,
   parseMarketWidgetLinkUrl,
+  shouldShowMarketWidgetBindingHint,
 } from './marketWidgetUtils';
 
 import type { IMarketWidgetConfiguration } from '../modules/MarketWidget/types';
@@ -332,13 +333,63 @@ describe('market widget deep link identity', () => {
     });
   });
 
+  it('recognizes a legacy setup link for an unconfigured placement', () => {
+    expect(
+      parseMarketWidgetLinkUrl('onekey-wallet://market_widget_config?setup=1')
+        .target,
+    ).toEqual({ kind: 'editor' });
+  });
+
+  it('shows the iOS binding hint only for multiple unbound widgets of the active kind', () => {
+    const base = {
+      isNativeIOS: true,
+      kind: 'single' as const,
+      unboundCounts: { single: 2, list: 1 },
+    };
+    expect(shouldShowMarketWidgetBindingHint(base)).toBe(true);
+    expect(shouldShowMarketWidgetBindingHint({ ...base, kind: 'list' })).toBe(
+      false,
+    );
+    expect(
+      shouldShowMarketWidgetBindingHint({
+        ...base,
+        unboundCounts: { single: 1 },
+      }),
+    ).toBe(false);
+    expect(
+      shouldShowMarketWidgetBindingHint({ ...base, routeProfileId: 'id' }),
+    ).toBe(false);
+    expect(
+      shouldShowMarketWidgetBindingHint({ ...base, instanceNumber: 1 }),
+    ).toBe(false);
+    expect(
+      shouldShowMarketWidgetBindingHint({ ...base, isNativeIOS: false }),
+    ).toBe(false);
+  });
+
+  it('opens the editor for the list identified by the tapped gear', () => {
+    const id = '4BDFEB88-A55D-4A91-BEDB-DF13ACFAEA39';
+    expect(
+      parseMarketWidgetLinkUrl(
+        `onekey-wallet://market_widget_config?kind=list&profileId=${id}`,
+      ).target,
+    ).toEqual({
+      kind: 'editor',
+      widgetKind: 'list',
+      profileId: id.toLowerCase(),
+    });
+  });
+
   it.each([
+    '?setup=0',
+    '?setup=1&kind=list',
     '?editorSession=',
     '?editorSession=123',
     '?editorSession=4bdfeb88-a55d-4a91-bedb-df13acfaea39&kind=list',
     '?profileId=',
     '?profileId=bitcoin',
-    '?profileId=4bdfeb88-a55d-4a91-bedb-df13acfaea39&kind=single',
+    '?profileId=4bdfeb88-a55d-4a91-bedb-df13acfaea39&kind=large',
+    '?profileId=bad&kind=list',
     '?kind=single&kind=list',
     '?profileId=4bdfeb88-a55d-4a91-bedb-df13acfaea39&profileId=4bdfeb88-a55d-4a91-bedb-df13acfaea39',
     '?kind=large',

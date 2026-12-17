@@ -1,15 +1,19 @@
 import { memo, useMemo } from 'react';
+import type { ReactNode } from 'react';
 
 import BigNumber from 'bignumber.js';
 
 import { Divider, YStack, useMedia } from '@onekeyhq/components';
 import { useCurrency } from '@onekeyhq/kit/src/components/Currency';
+import { useEarnPhonePhase } from '@onekeyhq/kit/src/views/Earn/earnPhoneRollout';
+import { useIsEarnDesktopDesign } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import {
   PageFrame,
   isErrorState,
   isLoadingState,
 } from '@onekeyhq/kit/src/views/Staking/components/PageFrame';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
+import type { IBorrowReserveSide } from '@onekeyhq/shared/src/routes';
 import {
   LOCALE_SEPARATORS,
   formatLocalizedNumberString,
@@ -24,6 +28,8 @@ import { ReserveDetailsTabs } from './ReserveDetailsTabs';
 import { ReserveProtocolHeader } from './ReserveProtocolHeader';
 import { RiskSection } from './RiskSection';
 
+import type { IReserveInfoTab } from './reserveFormSides';
+
 interface IDetailsPartProps {
   details: IBorrowReserveDetail | undefined;
   isLoading: boolean;
@@ -35,6 +41,11 @@ interface IDetailsPartProps {
   symbol: string;
   logoURI?: string;
   onShare?: () => void;
+  // Your position (12-04): after the figures on the wide page, over the tabs
+  // on the narrow one
+  position?: ReactNode;
+  initialTab?: IBorrowReserveSide;
+  onTabChange?: (tab: IReserveInfoTab) => void;
 }
 
 function formatOraclePrice({
@@ -84,8 +95,15 @@ const DetailsPartComponent = ({
   symbol,
   logoURI,
   onShare,
+  position,
+  initialTab,
+  onTabChange,
 }: IDetailsPartProps) => {
+  // The phone design on native at any width once its phase ships (P290-P296)
   const { gtMd } = useMedia();
+  const isSheetsPhaseOn = useEarnPhonePhase('sheets');
+  const isEarnDesktopDesign = useIsEarnDesktopDesign();
+  const isWide = isSheetsPhaseOn ? isEarnDesktopDesign : gtMd;
   const currencyInfo = useCurrency();
   const formattedOraclePrice = formatOraclePrice({
     oraclePrice: details?.oraclePrice,
@@ -113,6 +131,7 @@ const DetailsPartComponent = ({
           platformBonus={details?.platformBonus}
           managers={details?.managers}
         />
+        {position ? <YStack pb="$6">{position}</YStack> : null}
       </YStack>
     ),
     [
@@ -122,10 +141,11 @@ const DetailsPartComponent = ({
       formattedOraclePrice,
       formattedReserveSize,
       formattedAvailableLiquidity,
+      position,
     ],
   );
 
-  if (!gtMd) {
+  if (!isWide) {
     return (
       <PageFrame
         LoadingSkeleton={BorrowReserveDetailsSkeleton}
@@ -140,6 +160,7 @@ const DetailsPartComponent = ({
               provider,
               marketAddress,
               reserveAddress,
+              initialTab,
             ])}
             networkId={networkId}
             provider={provider}
@@ -147,6 +168,8 @@ const DetailsPartComponent = ({
             reserveAddress={reserveAddress}
             details={details}
             header={mobileHeader}
+            initialTab={initialTab}
+            onTabChange={onTabChange}
           />
         ) : null}
       </PageFrame>
@@ -176,6 +199,12 @@ const DetailsPartComponent = ({
                 managers={details.managers}
               />
               <Divider mb="$8" />
+              {position ? (
+                <>
+                  {position}
+                  <Divider my="$8" />
+                </>
+              ) : null}
               <ChartSection
                 networkId={networkId}
                 provider={provider}

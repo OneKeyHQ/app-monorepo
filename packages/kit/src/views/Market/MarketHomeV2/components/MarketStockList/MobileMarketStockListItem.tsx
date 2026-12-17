@@ -5,6 +5,7 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import { Token } from '@onekeyhq/kit/src/components/Token';
+import { formatMarketStockListingLines } from '@onekeyhq/kit/src/utils/marketStockListingLines';
 import type { IMarketStockPublicItem } from '@onekeyhq/shared/types/marketV2';
 
 import { SubtitleText } from '../../../components/PerpsBadges';
@@ -12,7 +13,8 @@ import { MarketTestIDs } from '../../../testIDs';
 import { MARKET_CELL_LINE_GAP, MARKET_CELL_LOGO_GAP } from '../MarketListCell';
 import { PriceChangeBadge } from '../PriceChangeBadge';
 
-import { parseMarketStockNumber } from './utils';
+import { MarketStockAlwaysOpenIcon } from './MarketStockAlwaysOpenIcon';
+import { isMarketStockAlwaysOpen, parseMarketStockNumber } from './utils';
 
 import type { IBannerDetailColumnMode } from '../../../MarketBannerDetail/BannerDetailListColumnHeader';
 
@@ -30,6 +32,10 @@ export function MobileMarketStockListItem({
   const price = parseMarketStockNumber(item.price);
   const priceChange = parseMarketStockNumber(item.priceChange24hPercent);
   const volume = parseMarketStockNumber(item.volume24h);
+  const lines = formatMarketStockListingLines({
+    name: item.name,
+    ticker: item.symbol,
+  });
   const volumeColumn =
     volume === undefined ? (
       <SizableText
@@ -78,19 +84,31 @@ export function MobileMarketStockListItem({
           size="md"
           borderRadius="$full"
           tokenImageUri={item.logoUrl}
+          symbol={item.symbol}
           fallbackIcon="CryptoCoinOutline"
         />
         <YStack flex={1} minWidth={0} gap={MARKET_CELL_LINE_GAP}>
-          <SizableText size="$bodyLgMedium" numberOfLines={1}>
-            {item.symbol}
-          </SizableText>
-          {/* Same second line as a watchlist stock row (`TokenIdentityItem`):
-              the capped company name, then the 24h volume. */}
-          <XStack alignItems="center" gap="$1.5" minWidth={0} height={16}>
-            {item.name ? (
-              <SubtitleText subtitle={item.name} maxWidth={66} />
+          <XStack alignItems="center" gap="$1" minWidth={0}>
+            <SizableText size="$bodyLgMedium" numberOfLines={1} flexShrink={1}>
+              {lines.title}
+            </SizableText>
+            {isMarketStockAlwaysOpen(item) ? (
+              <MarketStockAlwaysOpenIcon />
             ) : null}
-            {volume && bannerColumnMode !== 'three' ? (
+          </XStack>
+          {/* Compact rows show the ticker alone: the listing volume is the
+              shares' own trading, not the tokenized variants traded in the
+              app. Two-column rows sit under a Name / Volume header and keep
+              the capped ticker before the volume; three-column rows give the
+              volume its own column. */}
+          <XStack alignItems="center" gap="$1.5" minWidth={0} height={16}>
+            {lines.subtitle ? (
+              <SubtitleText
+                subtitle={lines.subtitle}
+                maxWidth={bannerColumnMode === 'compact' ? undefined : 66}
+              />
+            ) : null}
+            {volume && bannerColumnMode === 'two' ? (
               <NumberSizeableText
                 size="$bodySm"
                 color="$textSubdued"
@@ -152,10 +170,10 @@ export function MobileMarketStockListItem({
               {price}
             </NumberSizeableText>
           )}
+          {bannerColumnMode === 'three' ? volumeColumn : null}
           <XStack flex={1} jc="flex-end" minWidth={0}>
             <PriceChangeBadge change={priceChange ?? '--'} />
           </XStack>
-          {bannerColumnMode === 'three' ? volumeColumn : null}
         </>
       )}
     </XStack>

@@ -75,12 +75,6 @@ on:
         required: false
       SENTRY_DSN_EXT:
         required: false
-      APPLEID:
-        required: false
-      APPLEIDPASS:
-        required: false
-      ASC_PROVIDER:
-        required: false
       QA_JS_BUNDLE_SERVER_URL:
         required: false
       QA_JS_BUNDLE_UPLOAD_SECRET:
@@ -122,7 +116,11 @@ jobs:
   # Fetches the licensed brand font without running repository code; build
   # jobs below restore it from an encrypted artifact.
   private-fonts:
-    if: ${{ !github.event.workflow_run || github.event.workflow_run.conclusion == 'success' }}
+    if: >-
+      ${{
+        (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' &&
+          github.event.workflow_run.head_repository.full_name == github.repository))
+      }}
     uses: ./.github/workflows/private-fonts.yml
     secrets:
       PRIVATE_FONTS_TOKEN: ${{ secrets.PRIVATE_FONTS_TOKEN }}
@@ -149,30 +147,42 @@ jobs:
   # ends up grouping them under whichever value the server sees last, and the
   # JS bundle's internal constant disagrees with the URL it was fetched from.
   prepare-bundle-version:
-    if: ${{ !github.event.workflow_run || github.event.workflow_run.conclusion == 'success' }}
+    if: >-
+      ${{
+        (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' &&
+          github.event.workflow_run.head_repository.full_name == github.repository))
+      }}
     runs-on: ubuntu-latest
     outputs:
       build_bundle_version: ${{ steps.compute.outputs.value }}
     steps:
-      - name: Validate workflow_run source
-        if: github.event_name == 'workflow_run'
-        run: |
-          if [ "${{ github.event.workflow_run.head_repository.full_name }}" != "${{ github.repository }}" ]; then
-            echo "::error::Rejecting workflow_run from fork repository"
-            exit 1
-          fi
-
       - name: Download upstream workflow parameters
         # No continue-on-error: under workflow_run we MUST align with
         # daily-build's WORKFLOW_BUNDLE_VERSION; a silent download failure
         # would let Priority 3 recompute a fresh timestamp and re-introduce
         # the cross-platform drift this workflow was changed to fix.
         if: ${{ github.event.workflow_run }}
-        uses: dawidd6/action-download-artifact@268677152d06ba59fcec7a7f0b5d961b6ccd7e1e # v2.28.0
-        with:
-          name: workflow-params
-          run_id: ${{ github.event.workflow_run.id }}
-          path: ${{ runner.temp }}/workflow-params
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+
+          artifact_id=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${UPSTREAM_RUN_ID}/artifacts" \
+            --jq '.artifacts[] | select(((.name | test("^workflow-params-[0-9]+$")) or .name == "workflow-params") and (.expired | not)) | .id' | head -n 1)
+          if [[ -z "$artifact_id" ]]; then
+            echo "::error::Missing active workflow-params artifact from upstream workflow_run ${UPSTREAM_RUN_ID}"
+            exit 1
+          fi
+
+          params_zip="${RUNNER_TEMP}/workflow-params.zip"
+          params_dir="${RUNNER_TEMP}/workflow-params"
+          rm -rf "$params_zip" "$params_dir"
+          mkdir -p "$params_dir"
+          gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${artifact_id}/zip" > "$params_zip"
+          unzip -qo "$params_zip" -d "$params_dir"
+          rm -f "$params_zip"
 
       - name: Compute BUILD_BUNDLE_VERSION
         id: compute
@@ -239,11 +249,15 @@ jobs:
   # buildWebEmbed() in build-bundle-base.js falls back to running Rspack
   # locally per-platform. Acceptable for ad-hoc testing.
   release-native-bundle:
-    # `needs:` alone gives us the right gating: if prepare-bundle-version
-    # skips (workflow_run from a fork) or fails, the matrix arms also skip.
-    # No explicit `if:` here — adding `!cancelled() && !failure()` would
-    # silently bypass the fork-source rejection.
     needs: [prepare-bundle-version, private-fonts]
+    if: >-
+      ${{
+        (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' &&
+          github.event.workflow_run.head_repository.full_name == github.repository)) &&
+        (!inputs.checkout_ref || (github.event_name == 'workflow_dispatch' &&
+          (inputs.checkout_ref == github.sha || (github.repository == 'OneKeyHQ/app-monorepo' &&
+            github.ref_protected && startsWith(github.workflow_ref, 'OneKeyHQ/app-monorepo/.github/workflows/release-app-bundles.yml@refs/heads/')))))
+      }}
     name: release-native-bundle (${{ matrix.platform }})
     runs-on: ubuntu-latest
     # Run iOS and Android JS bundles in parallel. Each platform's build is
@@ -362,10 +376,15 @@ jobs:
         env:
           INPUT_BRANCH: ${{ inputs.branch }}
           INPUT_COMMIT: ${{ inputs.commit }}
+          WR_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          WR_COMMIT: ${{ github.event.workflow_run.head_sha }}
         run: |
           if [ -n "$INPUT_BRANCH" ]; then
             BRANCH="$INPUT_BRANCH"
             COMMIT="$INPUT_COMMIT"
+          elif [ -n "$WR_COMMIT" ]; then
+            BRANCH="$WR_BRANCH"
+            COMMIT="$WR_COMMIT"
           else
             BRANCH="${{ github.ref_name }}"
             COMMIT="${{ github.sha }}"
@@ -470,9 +489,6 @@ jobs:
         env:
           NODE_OPTIONS: '--max_old_space_size=8192'
           JPUSH_KEY: ${{ secrets.JPUSH_KEY }}
-          APPLEID: ${{ secrets.APPLEID }}
-          APPLEIDPASS: ${{ secrets.APPLEIDPASS }}
-          ASC_PROVIDER: ${{ secrets.ASC_PROVIDER }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           UNION_BUILD: 'true'
           ENABLE_NATIVE_BACKGROUND_THREAD: 'true'
@@ -502,7 +518,7 @@ jobs:
         # rerun-failed-jobs only reruns qa-upload, never recreating the
         # bundle artifact.
         with:
-          name: release-native-bundle-${{ matrix.platform }}-zips-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ github.sha }}
+          name: release-native-bundle-${{ matrix.platform }}-zips-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ env.COMMIT }}
           path: |
             ./apps/mobile/out-dir-bundle-zip
             !**/.DS_Store
@@ -511,7 +527,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         continue-on-error: true
         with:
-          name: release-native-bundle-${{ matrix.platform }}-sources-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ github.sha }}
+          name: release-native-bundle-${{ matrix.platform }}-sources-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ env.COMMIT }}
           path: |
             ./apps/mobile/out-dir-bundle/${{ matrix.platform }}
             !**/.DS_Store
@@ -525,7 +541,7 @@ jobs:
         run: |
           mkdir -p ./qa-upload-meta
           jq -n \
-            --arg artifact_name "release-native-bundle-${{ matrix.platform }}-zips-${BUILD_APP_VERSION}-${BUILD_NUMBER}-${BUILD_BUNDLE_VERSION}-${{ github.sha }}" \
+            --arg artifact_name "release-native-bundle-${{ matrix.platform }}-zips-${BUILD_APP_VERSION}-${BUILD_NUMBER}-${BUILD_BUNDLE_VERSION}-${COMMIT}" \
             --arg commit "$COMMIT" \
             --arg branch "$BRANCH" \
             --arg commit_message "$COMMIT_MESSAGE" \

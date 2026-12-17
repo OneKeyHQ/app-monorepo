@@ -20,10 +20,10 @@ import useConfigurableChainSelector from '@onekeyhq/kit/src/views/ChainSelector/
 import { CategoryFilterItem } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/CategoryFilterItem';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { DUST_SWEEP_THRESHOLDS } from '@onekeyhq/shared/types/swap/dustSweep';
 import type { IDustSweepNetwork } from '@onekeyhq/shared/types/swap/dustSweep';
 
 import { useDustSweep } from '../DustSweepProvider';
-import { DUST_SWEEP_THRESHOLDS } from '../utils/candidates';
 
 import type { LayoutChangeEvent } from 'react-native';
 
@@ -390,12 +390,14 @@ function DustSweepDesktopNetworks({
         setContainerWidth(Math.floor(event.nativeEvent.layout.width))
       }
       // While sweeping the chips keep their look but can't be changed.
-      cursor={canSelectNetwork ? undefined : 'not-allowed'}
+      // oxlint-disable-next-line onekey/no-unsafe-android-fabric-flattening -- DustSweepPage only mounts the desktop picker off native.
+      cursor={!canSelectNetwork ? 'not-allowed' : undefined}
     >
       <XStack
         flexWrap={shrinkPinned ? 'nowrap' : 'wrap'}
         alignItems="center"
         gap="$2"
+        // oxlint-disable-next-line onekey/no-unsafe-android-fabric-flattening -- DustSweepPage only mounts the desktop picker off native.
         pointerEvents={canSelectNetwork ? 'auto' : 'none'}
       >
         {loadStatus === 'loading' && !networks.length
@@ -548,6 +550,8 @@ export function DustSweepFilters({ desktop }: { desktop: boolean }) {
       justifyContent="space-between"
     >
       <XStack
+        collapsable={platformEnv.isNativeAndroid ? false : undefined}
+        collapsableChildren={platformEnv.isNativeAndroid ? false : undefined}
         gap="$1"
         cursor={selecting ? undefined : 'not-allowed'}
         pointerEvents={selecting ? 'auto' : 'none'}

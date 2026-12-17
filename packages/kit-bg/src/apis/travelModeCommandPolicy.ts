@@ -56,6 +56,7 @@ const TRAVEL_MODE_ALLOWED_METHODS: Readonly<
     'clearActiveAssetCtxForActiveAssetChange',
     'getActiveTradeInstrumentTarget',
     'getL2BookSnapshotCache',
+    'getRecentSpotAssetCtxsMap',
     'getSpotMeta',
     'getTokenSearchAliases',
     'getTradingUniverse',
@@ -82,6 +83,7 @@ const TRAVEL_MODE_ALLOWED_METHODS: Readonly<
     'reconnect',
     'recoverSubscriptionsAfterLivenessProof',
     'refreshAllPerpsData',
+    'requestAllDexsAssetCtxsSnapshot',
     'resumeSubscriptions',
     'setRouteSubscriptionState',
     'updateSubscriptions',
@@ -143,6 +145,7 @@ const TRAVEL_MODE_ALLOWED_METHODS: Readonly<
     'fetchSpeedSwapConfig',
     'fetchSwapTokenDetails',
     'fetchSwapTokens',
+    'fetchSwapTokensByHex64Contract',
     'fetchSwapTips',
     'getSwapProviderManager',
     'markAllSwapHistoryPreviewRead',
@@ -157,6 +160,11 @@ const TRAVEL_MODE_ALLOWED_METHODS: Readonly<
     'getEarnPageBannerList',
     'getEarnPageBannerListFromCache',
     'getFAQListForHome',
+  ]),
+  // Its table and map stores skip persistence while Travel Mode masks it.
+  serviceTradingViewNativeLayouts: new Set([
+    'loadLayouts',
+    'saveLayoutChanges',
   ]),
   serviceTravelMode: new Set([
     'enterPage',

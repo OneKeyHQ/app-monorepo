@@ -1,6 +1,9 @@
-import { memo, useCallback, useState } from 'react';
+import { memo, useContext } from 'react';
 
-import { IconButton, Stack, YStack } from '@onekeyhq/components';
+import { StyleSheet } from 'react-native';
+
+import { IconButton, Stack, YStack, useTheme } from '@onekeyhq/components';
+import { s } from '@onekeyhq/components/src/utils/scale';
 import {
   useSwapActions,
   useSwapFromTokenAmountAtom,
@@ -16,17 +19,25 @@ import { getSwapDisplayDecimals } from '@onekeyhq/kit/src/views/Swap/utils/swapA
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ESwapDirectionType } from '@onekeyhq/shared/types/swap/types';
 
-import { useSwapFromAccountNetworkSync } from '../../hooks/useSwapAccount';
+import {
+  SwapTabPrefillPendingContext,
+  useSwapFromAccountNetworkSync,
+} from '../../hooks/useSwapAccount';
 import { useSwapLimitPriceCheck } from '../../hooks/useSwapPro';
 import { useSwapQuoteProgressState } from '../../hooks/useSwapState';
 import { SwapTestIDs } from '../../testIDs';
 
-import SwapInputContainer from './SwapInputContainer';
+import { useSwapUsesAmountKeypad } from './SwapAmountKeypadContext';
+import SwapInputContainer, {
+  SWAP_RAISED_DROP_SHADOW,
+  SWAP_RAISED_SHADOW,
+} from './SwapInputContainer';
 
-import type { LayoutChangeEvent } from 'react-native';
-
-// Half of the $2 gap between the two cards.
-const SWAP_CARDS_HALF_GAP = 4;
+const SWAP_CARDS_GAP = s(8);
+// With the in-app keypad the cards drop their From / To row, and the arrow
+// between them carries the direction alone: 44pt rather than about 30pt,
+// its icon 24pt and a step darker
+const KEYPAD_ARROW_SIZE = 44;
 
 interface ISwapQuoteInputProps {
   selectLoading?: boolean;
@@ -43,102 +54,101 @@ const SwapQuoteInput = ({
   onSelectPercentageStage,
   autoFocusFromInput,
 }: ISwapQuoteInputProps) => {
-  const [fromInputAmount, setFromInputAmount] = useSwapFromTokenAmountAtom();
-  const [toInputAmount, setToInputAmount] = useSwapToTokenAmountAtom();
+  const [fromInputAmount] = useSwapFromTokenAmountAtom();
+  const [toInputAmount] = useSwapToTokenAmountAtom();
   const { isQuotePresentationLoading } = useSwapQuoteProgressState();
   const [fromToken] = useSwapSelectFromTokenAtom();
   const [toToken] = useSwapSelectToTokenAtom();
   const [swapTokenDetailLoading] = useSwapSelectTokenDetailFetchingAtom();
-  const { alternationToken } = useSwapActions().current;
+  const { alternationToken, setSwapUserInputAmount } = useSwapActions().current;
   const [fromTokenBalance] = useSwapSelectedFromTokenBalanceAtom();
   const [toTokenBalance] = useSwapSelectedToTokenBalanceAtom();
-  useSwapFromAccountNetworkSync();
+  const prefillPending = useContext(SwapTabPrefillPendingContext);
+  useSwapFromAccountNetworkSync(prefillPending);
+  const theme = useTheme();
+  // Raised like the pay card it overlaps. Native draws the hairline as a ring
+  // so the button keeps its size.
+  const switchButtonRaisedProps = platformEnv.isNative
+    ? {
+        style: {
+          boxShadow: `0 0 0 ${StyleSheet.hairlineWidth}px ${theme.borderSubdued.val}, ${SWAP_RAISED_DROP_SHADOW}`,
+        },
+      }
+    : { boxShadow: SWAP_RAISED_SHADOW };
 
-  const getTransform = useCallback(() => {
-    if (!platformEnv.isNative) {
-      return { transform: 'translate(-50%, -50%)' };
-    }
-    return {
-      transform: [{ translateX: -13 }, { translateY: -13 }], // size small
-    };
-  }, []);
+  const usesAmountKeypad = useSwapUsesAmountKeypad();
 
   useSwapLimitPriceCheck(fromToken, toToken);
 
-  // The cards have different heights, so the seam between them is measured
-  // rather than assumed to be the vertical center.
-  const [cardsSeamY, setCardsSeamY] = useState<number>();
-  const handleFromCardLayout = useCallback((event: LayoutChangeEvent) => {
-    const { y, height } = event.nativeEvent.layout;
-    setCardsSeamY(y + height + SWAP_CARDS_HALF_GAP);
-  }, []);
-
   return (
-    <YStack gap="$2">
-      <Stack onLayout={handleFromCardLayout}>
-        <SwapInputContainer
-          autoFocusOnPageFocus={autoFocusFromInput}
-          token={fromToken}
-          direction={ESwapDirectionType.FROM}
-          inputLoading={isQuotePresentationLoading}
-          selectTokenLoading={selectLoading}
-          onAmountChange={(value) => {
-            if (
-              validateAmountInput(
-                value,
-                getSwapDisplayDecimals(
-                  fromToken?.decimals,
-                  fromToken?.balanceMultiplier,
-                ),
-              )
-            ) {
-              setFromInputAmount({
-                value,
-                isInput: true,
-              });
-            }
+    <YStack>
+      <SwapInputContainer
+        autoFocusOnPageFocus={autoFocusFromInput}
+        token={fromToken}
+        direction={ESwapDirectionType.FROM}
+        inputLoading={isQuotePresentationLoading}
+        selectTokenLoading={selectLoading}
+        onAmountChange={(value) => {
+          if (
+            validateAmountInput(
+              value,
+              getSwapDisplayDecimals(
+                fromToken?.decimals,
+                fromToken?.balanceMultiplier,
+              ),
+            )
+          ) {
+            setSwapUserInputAmount(ESwapDirectionType.FROM, {
+              value,
+              isInput: true,
+            });
+          }
+        }}
+        onSelectPercentageStage={onSelectPercentageStage}
+        amountValue={fromInputAmount.value}
+        onBalanceMaxPress={onBalanceMaxPress}
+        onSelectToken={onSelectToken}
+        balance={fromTokenBalance}
+        balanceLoading={swapTokenDetailLoading.from}
+      />
+      {/* Overlap both cards equally without measuring a scaled modal. */}
+      <Stack
+        alignSelf="center"
+        justifyContent="center"
+        height={KEYPAD_ARROW_SIZE}
+        my={(SWAP_CARDS_GAP - KEYPAD_ARROW_SIZE) / 2}
+        zIndex={10}
+        pointerEvents="box-none"
+      >
+        <IconButton
+          testID={SwapTestIDs.switchTokensButton}
+          alignSelf="center"
+          bg="$bgApp"
+          variant="tertiary"
+          // A one-way arrow shows the trade direction; pressing it still
+          // swaps the two tokens.
+          icon="ArrowBottomOutline"
+          iconProps={{
+            color: usesAmountKeypad ? '$iconActive' : '$icon',
           }}
-          onSelectPercentageStage={onSelectPercentageStage}
-          amountValue={fromInputAmount.value}
-          onBalanceMaxPress={onBalanceMaxPress}
-          onSelectToken={onSelectToken}
-          balance={fromTokenBalance}
-          balanceLoading={swapTokenDetailLoading.from}
+          size="small"
+          {...(usesAmountKeypad && {
+            iconSize: '$6' as const,
+            p: '$0' as const,
+            m: 0,
+            width: KEYPAD_ARROW_SIZE,
+            height: KEYPAD_ARROW_SIZE,
+          })}
+          disabled={swapTokenDetailLoading.from || swapTokenDetailLoading.to}
+          onPress={alternationToken}
+          borderWidth="$1"
+          {...switchButtonRaisedProps}
+          cursor="pointer"
+          hoverStyle={{}}
+          pressStyle={{}}
+          opacity={1}
         />
       </Stack>
-      {cardsSeamY === undefined ? null : (
-        <Stack
-          borderRadius="$full"
-          style={{
-            position: 'absolute',
-            top: cardsSeamY,
-            left: '50%',
-            zIndex: 10,
-            ...getTransform(),
-          }}
-        >
-          <IconButton
-            testID={SwapTestIDs.switchTokensButton}
-            alignSelf="center"
-            bg="$bgApp"
-            variant="tertiary"
-            // A one-way arrow shows the trade direction; pressing it still
-            // swaps the two tokens.
-            icon="ArrowBottomOutline"
-            iconProps={{
-              color: '$icon',
-            }}
-            size="small"
-            disabled={swapTokenDetailLoading.from || swapTokenDetailLoading.to}
-            onPress={alternationToken}
-            borderWidth="$1"
-            cursor="pointer"
-            hoverStyle={{}}
-            pressStyle={{}}
-            opacity={1}
-          />
-        </Stack>
-      )}
       <SwapInputContainer
         token={toToken}
         inputLoading={isQuotePresentationLoading}
@@ -154,7 +164,7 @@ const SwapQuoteInput = ({
               ),
             )
           ) {
-            setToInputAmount({
+            setSwapUserInputAmount(ESwapDirectionType.TO, {
               value,
               isInput: true,
             });

@@ -94,6 +94,9 @@ describe('usePerpsFavorites', () => {
       expect(result.current.favoriteItems[0]?.coinName).toBe('BTC'),
     );
     expect(getUniverse.mock.calls.length).toBeGreaterThan(2);
+    mockFavorites = [];
+    rerender();
+    expect(result.current).toEqual({ favoriteItems: [], isReady: true });
   });
 
   it.each([false, true])(
@@ -123,6 +126,10 @@ describe('usePerpsFavorites', () => {
         }),
       );
       expect(getSpotMeta).toHaveBeenCalledTimes(abortFirstRead ? 2 : 1);
+
+      mockFavorites = [];
+      rerender();
+      expect(result.current).toEqual({ favoriteItems: [], isReady: true });
     },
   );
 });

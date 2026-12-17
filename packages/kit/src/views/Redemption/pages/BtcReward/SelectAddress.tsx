@@ -4,9 +4,9 @@ import { useRoute } from '@react-navigation/core';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   Form,
   Icon,
+  Notice,
   Page,
   SizableText,
   Stack,
@@ -205,14 +205,15 @@ function SelectAddressContent() {
           {hasSelection ? renderSelectedCard() : renderPlaceholderCard()}
 
           {isUnsupportedWalletType ? (
-            <Alert
-              type="critical"
+            <Notice
+              type="warning"
+              announce
               title={intl.formatMessage({
                 id: ETranslations.wallet_bulk_send_error_watching_account,
               })}
             />
           ) : (
-            <Alert
+            <Notice
               type="warning"
               title={intl.formatMessage({
                 id: ETranslations.redemption_btc_select_address_alert_title,
@@ -338,7 +339,7 @@ function ManualInputContent() {
             </Form>
           </AddressInputContext.Provider>
 
-          <Alert
+          <Notice
             type="warning"
             title={intl.formatMessage({
               id: ETranslations.redemption_btc_select_address_alert_title,

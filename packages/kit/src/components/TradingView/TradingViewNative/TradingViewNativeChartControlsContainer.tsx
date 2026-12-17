@@ -1,4 +1,12 @@
-import { type ReactNode, memo, useCallback, useMemo } from 'react';
+import {
+  type ReactNode,
+  memo,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
 
 import { noop } from 'lodash';
 import { useIntl } from 'react-intl';
@@ -13,10 +21,17 @@ import type {
   ITradingViewIndicatorOption,
   ITradingViewNativeIndicatorSelection,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls';
+import type { ITradingViewChartSettingsExtraSection } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/chartSettings';
 import { getTradingViewTimezone } from '@onekeyhq/kit/src/components/TradingView/utils/tradingViewTimezone';
 import { showMarketChartSettingsDialog } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/MarketChartSettingsModal';
+import type { IMarketChartSettingsExtraSectionsSource } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/MarketChartSettingsModal';
+import { useHostDocument } from '@onekeyhq/shared/src/hostDocument';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
+import {
+  TradingViewNativeFullscreenTrailingInsetContext,
+  getTradingViewNativeFullscreenTrailingReach,
+} from './TradingViewNativeFullscreenTrailingInsetContext';
 import {
   type ITradingViewNativeAnyIndicator,
   TRADING_VIEW_NATIVE_INDICATOR_CATALOG,
@@ -32,23 +47,32 @@ import type {
   ITradingViewNativeChartType,
   ITradingViewNativeStorageNamespace,
 } from './types';
+import type { ITradingViewNativeSubIndicatorPaneCounts } from '../TradingViewChartControls/indicatorSelector/indicatorUtils';
 
 interface ITradingViewNativeChartControlsContainerProps {
   storageNamespace?: ITradingViewNativeStorageNamespace;
   activeChartType: ITradingViewNativeChartType;
   activeIndicatorValues: Set<string>;
   calendarAvailableTimeRange?: ITradingViewChartControlsProps['calendarAvailableTimeRange'];
+  getCalendarInitialTimeRange?: ITradingViewChartControlsProps['getCalendarInitialTimeRange'];
   compactMobileLayout?: boolean;
+  renderMobileIntervals?: ITradingViewChartControlsProps['renderMobileIntervals'];
+  mobileControlsPaddingHorizontal?: number;
   mobileSettingsControl?: ReactNode;
   enableNativeChartSettings?: boolean;
   enablePreviousClose?: boolean;
   enableNavigationButtons?: boolean;
+  /** The chart's own sections of the desktop chart settings dialog. */
+  chartSettingsExtraSections?: readonly ITradingViewChartSettingsExtraSection[];
   intervalConfig: ITradingViewChartControlsProps['intervalConfig'];
   maxSelectableSubIndicatorCount?: number;
+  /** Panes of each sub-indicator shown more than once; they count to the limit. */
+  subIndicatorPaneCounts?: ITradingViewNativeSubIndicatorPaneCounts;
   layoutMode?: ITradingViewChartControlsProps['layoutMode'];
   flushDesktopControls?: ITradingViewChartControlsProps['flushDesktopControls'];
   leadingControl?: ITradingViewChartControlsProps['leadingControl'];
   trailingControl?: ITradingViewChartControlsProps['trailingControl'];
+  layoutsControl?: ITradingViewChartControlsProps['layoutsControl'];
   showChartCloseControl?: boolean;
   isFullscreen?: boolean;
   fullscreenHeader?: ReactNode;
@@ -62,6 +86,8 @@ interface ITradingViewNativeChartControlsContainerProps {
     desiredActive: boolean,
   ) => void;
   onIndicatorSettingsPress: () => void;
+  /** Opens Compare; the desktop row shows its button only when set. */
+  onCompareSymbolsPress?: () => void;
   onIndicatorSelectionConfirm: (
     selection: ITradingViewNativeIndicatorSelection,
   ) => void | Promise<void>;
@@ -70,23 +96,53 @@ interface ITradingViewNativeChartControlsContainerProps {
   onFullscreenChange?: (isFullscreen: boolean) => void;
 }
 
+type IExtraSections =
+  | readonly ITradingViewChartSettingsExtraSection[]
+  | undefined;
+
+function createExtraSectionsSource(initialSections: IExtraSections) {
+  let sections = initialSections;
+  const listeners = new Set<() => void>();
+  const source: IMarketChartSettingsExtraSectionsSource = {
+    getSnapshot: () => sections,
+    subscribe: (onChange) => {
+      listeners.add(onChange);
+      return () => {
+        listeners.delete(onChange);
+      };
+    },
+  };
+  const update = (nextSections: IExtraSections) => {
+    if (nextSections === sections) return;
+    sections = nextSections;
+    listeners.forEach((onChange) => onChange());
+  };
+  return { source, update };
+}
+
 export const TradingViewNativeChartControlsContainer = memo(
   ({
     storageNamespace,
     activeChartType,
     activeIndicatorValues,
     calendarAvailableTimeRange,
+    getCalendarInitialTimeRange,
     compactMobileLayout = false,
+    renderMobileIntervals,
+    mobileControlsPaddingHorizontal,
     mobileSettingsControl,
     enableNativeChartSettings = false,
     enablePreviousClose = false,
     enableNavigationButtons = false,
+    chartSettingsExtraSections,
     intervalConfig,
     maxSelectableSubIndicatorCount,
+    subIndicatorPaneCounts,
     layoutMode = 'mobile',
     flushDesktopControls,
     leadingControl,
     trailingControl,
+    layoutsControl,
     showChartCloseControl = true,
     isFullscreen = false,
     fullscreenHeader,
@@ -97,12 +153,18 @@ export const TradingViewNativeChartControlsContainer = memo(
     onChartClose,
     onIndicatorChange,
     onIndicatorSettingsPress,
+    onCompareSymbolsPress,
     onIndicatorSelectionConfirm,
     onCalendarPanelOpen,
     onCalendarPanelSubmit,
     onFullscreenChange,
   }: ITradingViewNativeChartControlsContainerProps) => {
     const intl = useIntl();
+    // Set inside the iOS fullscreen page when the right inset is clear; the
+    // row reaches as far as the rail, keeping the exit control above it.
+    const clearTrailingInset = getTradingViewNativeFullscreenTrailingReach(
+      useContext(TradingViewNativeFullscreenTrailingInsetContext),
+    );
     const chartStyleTitle = intl.formatMessage({
       id: ETranslations.market_chart_style,
     });
@@ -112,21 +174,42 @@ export const TradingViewNativeChartControlsContainer = memo(
       enableNativeChartSettings && layoutMode === 'desktop';
     const mobileSettingsButton =
       layoutMode === 'mobile' && !onChartClose ? mobileSettingsControl : null;
+    const hostDocument = useHostDocument();
+    // An open dialog follows the chart's sections, e.g. a section whose
+    // developer setting goes off or on in another window.
+    const [extraSections] = useState(() =>
+      createExtraSectionsSource(chartSettingsExtraSections),
+    );
+    useEffect(() => {
+      extraSections.update(chartSettingsExtraSections);
+    }, [chartSettingsExtraSections, extraSections]);
     const handleSettingsPress = useCallback(() => {
       showMarketChartSettingsDialog({
+        hostDocument,
         showPreviousClose: enablePreviousClose,
         showNavigationButtons: enableNavigationButtons,
         ...(storageNamespace ? { storageNamespace } : {}),
+        extraSections: extraSections.source,
       });
-    }, [enableNavigationButtons, enablePreviousClose, storageNamespace]);
+    }, [
+      enableNavigationButtons,
+      enablePreviousClose,
+      extraSections,
+      hostDocument,
+      storageNamespace,
+    ]);
     const indicators = useMemo<ITradingViewIndicatorOption[]>(
       () =>
-        TRADING_VIEW_NATIVE_INDICATOR_CATALOG.map(({ id, label }) => ({
-          active: activeIndicatorValues.has(id),
-          label,
-          value: id,
-        })),
-      [activeIndicatorValues],
+        TRADING_VIEW_NATIVE_INDICATOR_CATALOG.map(({ id, label }) => {
+          const paneCount = subIndicatorPaneCounts?.[id];
+          return {
+            active: activeIndicatorValues.has(id),
+            label,
+            value: id,
+            ...(paneCount === undefined ? {} : { paneCount }),
+          };
+        }),
+      [activeIndicatorValues, subIndicatorPaneCounts],
     );
     const indicatorsTitle = intl.formatMessage({
       id: ETranslations.market_indicators,
@@ -209,7 +292,10 @@ export const TradingViewNativeChartControlsContainer = memo(
       <TradingViewChartControls
         backgroundColor="$transparent"
         calendarAvailableTimeRange={calendarAvailableTimeRange}
+        getCalendarInitialTimeRange={getCalendarInitialTimeRange}
         compactMobileLayout={compactMobileLayout}
+        renderMobileIntervals={renderMobileIntervals}
+        mobileControlsPaddingHorizontal={mobileControlsPaddingHorizontal}
         intervalConfig={intervalConfig}
         activeChartType={activeChartTypeValue}
         activeIndicatorValues={activeIndicatorValues}
@@ -240,15 +326,23 @@ export const TradingViewNativeChartControlsContainer = memo(
         flushDesktopControls={flushDesktopControls}
         leadingControl={leadingControl}
         trailingControl={trailingControl}
+        layoutsControl={layoutsControl}
         chartTimezone={getTradingViewTimezone()}
         isFullscreen={isFullscreen}
         fullscreenHeader={fullscreenHeader}
+        clearTrailingInset={clearTrailingInset}
         chartMode={layoutMode === 'desktop' ? 'native' : undefined}
         isChartSwitchDisabled={isChartSwitchDisabled}
         onChartSwitch={layoutMode === 'desktop' ? onChartSwitch : undefined}
         rightControl={closeControl ?? mobileSettingsButton}
         rightControlLabel={shouldShowChartCloseControl ? closeLabel : undefined}
         onIntervalChange={onIntervalChange}
+        onCompareSymbolsPress={
+          layoutMode === 'desktop' ? onCompareSymbolsPress : undefined
+        }
+        compareSymbolsTitle={intl.formatMessage({
+          id: ETranslations.market_chart_compare__title,
+        })}
         onIndicatorPress={handleIndicatorPress}
         onShowIndicatorsDialog={showIndicatorsDialog}
         onChartTypeChange={handleChartTypeChange}

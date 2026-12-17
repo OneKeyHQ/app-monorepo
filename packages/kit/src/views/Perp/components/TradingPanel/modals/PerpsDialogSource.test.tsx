@@ -1,7 +1,9 @@
 /** @jest-environment jsdom */
 
 import { Dialog } from '@onekeyhq/components';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
+import { showAddPositionDialog } from '../../OrderInfoPanel/AddPositionModal';
 import { showLimitOrderDialog } from '../panels/LimitOrderForm';
 
 import { showOrderConfirmDialog } from './OrderConfirmModal';
@@ -30,6 +32,7 @@ jest.mock('@onekeyfe/react-native-native-overlay', () => ({
 }));
 jest.mock('../../../hooks', () => ({}));
 jest.mock('../../../hooks/useActiveTradeDisplay', () => ({}));
+jest.mock('../../../hooks/useCoinOrderBookTop', () => ({}));
 jest.mock('../../../hooks/useTradingPrice', () => ({}));
 jest.mock('../../../hooks/useAggressiveLimitPriceWarning', () => ({}));
 jest.mock('../../../hooks/useEnableTradingWithDepositFallback', () => ({}));
@@ -66,12 +69,37 @@ jest.mock('../../PerpsSlider', () => ({}));
 
 const intl = { formatMessage: ({ id }: { id: string }) => id } as IntlShape;
 const sourcePage = { hostKey: 'main-host', ownerKey: 'perps-page' };
+const orderOptions = { intl, expectedAccountAddress: '0xabc' };
 
 describe('Perps global tickets restore their source page inside content', () => {
   beforeEach(() => jest.clearAllMocks());
 
+  it('opens Add Position above the iOS tab bar without a page host', () => {
+    const ios = jest.replaceProperty(platformEnv, 'isNativeIOS', true);
+    const native = jest.replaceProperty(platformEnv, 'isNative', true);
+    try {
+      showAddPositionDialog({
+        coin: 'BTC',
+        isBuy: true,
+        accountAddress: orderOptions.expectedAccountAddress,
+        intl,
+      });
+      expect(Dialog.show).toHaveBeenCalledTimes(1);
+      const options = jest.mocked(Dialog.show).mock.calls[0][0];
+      expect(options).toMatchObject({
+        disableDrag: true,
+        iosSheetWithInlineKeyboard: true,
+      });
+      expect(options).not.toHaveProperty('overlayPage');
+      expect(options).not.toHaveProperty('portalContainer');
+    } finally {
+      native.restore();
+      ios.restore();
+    }
+  });
+
   it.each([
-    ['order', () => showOrderConfirmDialog({ sourcePage, intl })],
+    ['order', () => showOrderConfirmDialog({ sourcePage, ...orderOptions })],
     [
       'limit',
       () =>
@@ -101,7 +129,7 @@ describe('Perps global tickets restore their source page inside content', () => 
   );
 
   it('rejects missing page ownership without opening a global ticket', () => {
-    expect(() => showOrderConfirmDialog({ intl })).toThrow(
+    expect(() => showOrderConfirmDialog(orderOptions)).toThrow(
       'Order confirmation requires a source page',
     );
     expect(() =>

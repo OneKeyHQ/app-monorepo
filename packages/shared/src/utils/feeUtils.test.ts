@@ -2,8 +2,11 @@ import BigNumber from 'bignumber.js';
 
 import {
   calculateFeeForSend,
+  calculateStarknetTotalFee,
   calculateTotalFeeNative,
   calculateTxExtraFee,
+  getStarknetFeeForBudget,
+  isRetiredMegafuelEstimate,
 } from './feeUtils';
 
 import type { IFeeInfoUnit } from '../../types/fee';
@@ -26,6 +29,65 @@ const ethereumCommon: IFeeInfoUnit['common'] = {
   nativeDecimals: 18,
   nativeSymbol: 'ETH',
 };
+
+describe('getStarknetFeeForBudget', () => {
+  const feeInfo = {
+    common: {
+      feeDecimals: 18,
+      feeSymbol: 'STRK',
+      nativeDecimals: 18,
+      nativeSymbol: 'STRK',
+    },
+    feeStarknet: {
+      l1Gas: {
+        maxAmount: '0',
+        maxPricePerUnit: '9',
+        estimatedPricePerUnit: '6',
+      },
+      l2Gas: {
+        maxAmount: '5',
+        maxPricePerUnit: '8',
+        estimatedPricePerUnit: '5',
+      },
+      l1DataGas: {
+        maxAmount: '9',
+        maxPricePerUnit: '4',
+        estimatedPricePerUnit: '3',
+      },
+      overallFee: '25',
+      deployAccountFee: '10',
+    },
+  };
+
+  it.each([
+    ['0.000000000000000061', undefined, undefined],
+    ['0.000000000000000062', '5', '3'],
+    ['0.000000000000000086', '8', '4'],
+    ['0.000000000000000131', '12', '6'],
+  ])(
+    'respects gas prices and the total cap %s',
+    (maxFee, l2Price, l1DataPrice) => {
+      const feeStarknet = getStarknetFeeForBudget({ feeInfo, maxFee });
+      if (l2Price === undefined) {
+        expect(feeStarknet).toBeUndefined();
+      } else {
+        expect(feeStarknet).toEqual({
+          ...feeInfo.feeStarknet,
+          l2Gas: { ...feeInfo.feeStarknet.l2Gas, maxPricePerUnit: l2Price },
+          l1DataGas: {
+            ...feeInfo.feeStarknet.l1DataGas,
+            maxPricePerUnit: l1DataPrice,
+          },
+        });
+        expect(
+          calculateStarknetTotalFee({
+            feeInfo: { ...feeInfo, feeStarknet },
+          }).lte(maxFee),
+        ).toBe(true);
+      }
+    },
+  );
+});
 
 describe('calculateTxExtraFee', () => {
   const decodedTx = {
@@ -141,5 +203,58 @@ describe('calculateFeeForSend', () => {
     const result = calculateFeeForSend({ feeInfo, nativeTokenPrice: 1000 });
     expect(result.totalNative).toBe('0.00042');
     expect(result.totalFiat).toBe('0.42');
+  });
+});
+
+describe('isRetiredMegafuelEstimate', () => {
+  it.each([
+    ['a MegaFuel payer', { payer: 'megafuel' }],
+    [
+      'a sponsorable eligibility block',
+      { megafuelEligible: { sponsorable: true } },
+    ],
+    [
+      'a zeroed gas price that carries the original price',
+      { gas: [{ gasPrice: '0', gasLimit: '21000', originalGasPrice: '0.05' }] },
+    ],
+    [
+      'an original price on a later fee tier without a payer',
+      {
+        gas: [
+          { gasPrice: '0.05', gasLimit: '21000' },
+          { gasPrice: '0', gasLimit: '21000', originalGasPrice: 0.05 },
+        ],
+      },
+    ],
+  ])('flags %s', (_name, estimate) => {
+    expect(isRetiredMegafuelEstimate(estimate)).toBe(true);
+  });
+
+  it.each([
+    ['a self-paid estimate', { payer: 'user', gas: [{ gasPrice: '0.05' }] }],
+    [
+      'a Gas Account estimate',
+      { payer: 'gasAccount', gasAccountEligible: true, gasEIP1559: [{}] },
+    ],
+    [
+      'an eligibility block that is not sponsorable',
+      { megafuelEligible: { sponsorable: false, sponsorName: '' } },
+    ],
+    [
+      'an empty or zero original price',
+      {
+        gas: [
+          { gasPrice: '0.05', originalGasPrice: '' },
+          { originalGasPrice: '0' },
+        ],
+      },
+    ],
+    [
+      'an estimate without legacy gas tiers',
+      { gasEIP1559: [{}], gas: undefined },
+    ],
+    ['a missing estimate', undefined],
+  ])('accepts %s', (_name, estimate) => {
+    expect(isRetiredMegafuelEstimate(estimate)).toBe(false);
   });
 });

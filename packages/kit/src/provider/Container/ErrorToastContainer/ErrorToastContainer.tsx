@@ -2,8 +2,14 @@ import { useEffect, useRef } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { Dialog, Toast, useClipboard } from '@onekeyhq/components';
+import {
+  Dialog,
+  Toast,
+  subscribeToastsSuppressed,
+  useClipboard,
+} from '@onekeyhq/components';
 import { closeOneKeyIdLoginDialogs } from '@onekeyhq/kit/src/components/OneKeyAuth/oneKeyIdLoginDialogs';
+import { EOneKeyErrorClassNames } from '@onekeyhq/shared/src/errors/types/errorTypes';
 import type { IAppEventBusPayload } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import {
   EAppEventBusNames,
@@ -64,20 +70,27 @@ export function ErrorToastContainer() {
         return;
       }
       if (warnedEpoch === status.epoch) return;
-      warnedEpoch = status.epoch;
-      Toast.warning({
+      const shown = Toast.warning({
         title: 'Emergency storage mode',
         duration: 10_000,
         message:
           'Using current MMKV data, which may be incomplete. Legacy data and old transaction evidence are retained. Migration is not complete. Back up your wallets; future recovery must explicitly choose which snapshot to keep.',
       });
+      // Dropped behind the app lock: warn again once it unlocks.
+      if (shown) warnedEpoch = status.epoch;
     };
     // Locale/provider startup may mount this consumer after the bg snapshot.
     // Subscribe before reading, and repeat the warning on a new app mount.
     const unsubscribe =
       subscribeNativeAppStorageEmergencyStatus(showEmergencyWarning);
+    const unsubscribeSuppressed = subscribeToastsSuppressed((suppressed) => {
+      if (!suppressed) showEmergencyWarning();
+    });
     showEmergencyWarning();
-    return unsubscribe;
+    return () => {
+      unsubscribe();
+      unsubscribeSuppressed();
+    };
   }, []);
 
   useEffect(
@@ -94,12 +107,37 @@ export function ErrorToastContainer() {
   );
 
   useEffect(() => {
+    let active = true;
     const fn = (p: IAppEventBusPayload[EAppEventBusNames.ShowToast]) => {
       const isPrimeUserBanned = Number(p.errorCode) === PRIME_USER_BANNED_CODE;
       if (!p.title && !isPrimeUserBanned) {
         return;
       }
       if (shouldSuppressErrorToast(p)) {
+        return;
+      }
+
+      if (
+        p.errorClassName ===
+          EOneKeyErrorClassNames.LocalSecretEnvelopeUnavailable ||
+        p.errorName === EOneKeyErrorClassNames.LocalSecretEnvelopeUnavailable
+      ) {
+        void import('../../../components/LocalSecretEnvelopeRecovery/localSecretEnvelopeRecovery')
+          .then((recovery) => {
+            if (!active) return;
+            recovery.showLocalSecretEnvelopeDetailsToast({
+              intl,
+              toastId: 'lse-unavailable',
+              onDetails: () =>
+                recovery.showLocalSecretEnvelopeRecoveryDialog({
+                  intl,
+                  context: 'retry',
+                }),
+            });
+          })
+          .catch(() => {
+            if (active) showErrorToast(p);
+          });
         return;
       }
 
@@ -184,6 +222,7 @@ export function ErrorToastContainer() {
     };
     appEventBus.on(EAppEventBusNames.ShowToast, fn);
     return () => {
+      active = false;
       appEventBus.off(EAppEventBusNames.ShowToast, fn);
     };
   }, [intl]);

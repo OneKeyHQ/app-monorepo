@@ -12,6 +12,7 @@ let mockIsNative = false;
 let mockPageFocused = true;
 let mockRouteFocused = true;
 let mockHistoryListProps: {
+  initialized: boolean;
   tableLayout?: boolean;
   showIcon?: boolean;
   refreshEnabled?: boolean;
@@ -23,11 +24,23 @@ let mockPaginationProps: { enabled: boolean; onEndReached?: () => void };
 let mockPromiseOptions: {
   overrideIsFocused: (isPageFocused: boolean) => boolean;
 };
+let mockRequestHistory: () => Promise<unknown>;
+const mockFetchAccountHistory = jest.fn<
+  Promise<{ txs: IAccountHistoryTx[] }>,
+  [{ accountId: string }]
+>();
 const mockOwner = {} as HTMLElement;
 const mockLoadMore = jest.fn();
 const mockResetLoadMore = jest.fn();
 const mockUpdateAddressesInfo = jest.fn();
 const mockRun = jest.fn();
+const mockPrivateHistory = jest.fn<null, [IProps]>(() => null);
+jest.mock(
+  '@onekeyhq/kit/src/views/StarknetPrivacy/components/StarknetPrivateHistory',
+  () => ({
+    StarknetPrivateHistory: (params: IProps) => mockPrivateHistory(params),
+  }),
+);
 const mockPushModal = jest.fn();
 const mockPush = jest.fn();
 const mockMaybeOpenPrivateSendHistoryDetail = jest.fn<
@@ -87,10 +100,11 @@ jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
 }));
 jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
   usePromiseResult: (
-    _request: () => Promise<unknown>,
+    request: () => Promise<unknown>,
     _deps: unknown[],
     options: typeof mockPromiseOptions,
   ) => {
+    mockRequestHistory = request;
     mockPromiseOptions = options;
     return { result: undefined, run: mockRun };
   },
@@ -134,6 +148,10 @@ jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
+    serviceHistory: {
+      fetchAccountHistory: (params: { accountId: string }) =>
+        mockFetchAccountHistory(params),
+    },
     serviceAccount: {
       getAccountAddressForApi: async () => '0xabc',
       getAccountXpub: async () => 'xpub',
@@ -162,6 +180,7 @@ const props = {
 } as IProps;
 
 beforeEach(() => {
+  mockPrivateHistory.mockClear();
   mockIsNative = false;
   mockPageFocused = true;
   mockRouteFocused = true;
@@ -169,7 +188,12 @@ beforeEach(() => {
   mockResetLoadMore.mockClear();
   mockPushModal.mockClear();
   mockPush.mockClear();
+  mockFetchAccountHistory.mockReset();
   mockMaybeOpenPrivateSendHistoryDetail.mockReset();
+});
+
+afterEach(() => {
+  jest.useRealTimers();
 });
 
 it('uses an owned list for standalone details and the pager host for a focused Web tab', () => {
@@ -210,6 +234,39 @@ it('keeps native pagination on the list and gates tab polling on route focus', (
   expect(mockHistoryListProps.webScrollHost).toBeUndefined();
   expect(mockHistoryListProps.onEndReached).toBeUndefined();
   expect(mockPromiseOptions.overrideIsFocused(true)).toBe(false);
+});
+
+it('keeps a new cold history scope loading until its own request completes', async () => {
+  jest.useFakeTimers();
+  const firstAccountId = 'first-cold-history-account';
+  const secondAccountId = 'second-cold-history-account';
+  const secondResponse = Promise.withResolvers<{ txs: IAccountHistoryTx[] }>();
+  mockFetchAccountHistory
+    .mockResolvedValueOnce({ txs: [] })
+    .mockReturnValueOnce(secondResponse.promise);
+
+  const { rerender } = render(
+    <TokenDetailsHistory {...props} accountId={firstAccountId} />,
+  );
+  expect(mockHistoryListProps.initialized).toBe(false);
+  await act(async () => {
+    await mockRequestHistory();
+  });
+  expect(mockHistoryListProps.initialized).toBe(true);
+
+  rerender(<TokenDetailsHistory {...props} accountId={secondAccountId} />);
+  expect(mockHistoryListProps.initialized).toBe(false);
+
+  const pendingRequest = mockRequestHistory();
+  expect(mockFetchAccountHistory).toHaveBeenLastCalledWith(
+    expect.objectContaining({ accountId: secondAccountId }),
+  );
+  expect(mockHistoryListProps.initialized).toBe(false);
+  await act(async () => {
+    secondResponse.resolve({ txs: [] });
+    await pendingRequest;
+  });
+  expect(mockHistoryListProps.initialized).toBe(true);
 });
 
 it('drops a delayed private-detail navigation after the tab loses focus', async () => {
@@ -262,4 +319,11 @@ it('drops a delayed private-detail navigation after the tab loses focus', async 
     await action;
   });
   expect(mockPush).not.toHaveBeenCalled();
+});
+
+it('uses the independent private history stream for the private tab', () => {
+  render(<TokenDetailsHistory {...props} starknetPrivacyMode="private" />);
+  expect(mockPrivateHistory).toHaveBeenCalledWith(
+    expect.objectContaining({ starknetPrivacyMode: 'private' }),
+  );
 });

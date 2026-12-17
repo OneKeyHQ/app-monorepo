@@ -53,6 +53,7 @@ export type IMMKVInstance = {
   getString(key: string): string | undefined;
   getNumber(key: string): number | undefined;
   getBoolean(key: string): boolean | undefined;
+  contains(key: string): boolean;
   set(key: string, value: INativeStorageScalar): void;
   remove(key: string): void;
   clearAll(): void;
@@ -2058,8 +2059,14 @@ async function executeAsyncStorageRequest(request: INativeAsyncStorageRequest) {
   await recoverInterruptedAppStorageBatch(mmkv);
 
   switch (request.operation) {
-    case 'getItem':
-      return mmkv.getString(encodeAppStorageKey(request.key)) ?? null;
+    case 'getItem': {
+      const key = encodeAppStorageKey(request.key);
+      const value = mmkv.getString(key);
+      if (request.strictString && value === undefined && mmkv.contains(key)) {
+        throw new OneKeyLocalError('AppStorage value is unreadable');
+      }
+      return value ?? null;
+    }
     case 'setItem': {
       if (typeof request.value !== 'string') {
         throw new OneKeyLocalError('AsyncStorage value must be a string');

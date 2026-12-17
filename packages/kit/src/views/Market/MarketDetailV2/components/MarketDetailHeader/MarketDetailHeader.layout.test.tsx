@@ -13,6 +13,7 @@ import type { ShareButton } from '../TokenDetailHeader/ShareButton';
 
 let mockWidth = 900;
 let mockHeight = 800;
+let mockContainerWidth: number | undefined;
 let mockSafeAreaTop = 62;
 let mockIsFoldableIPhone = false;
 let mockIsOverlayPage = false;
@@ -167,6 +168,11 @@ jest.mock('@onekeyhq/components', () => {
       left: 0,
       right: 0,
     }),
+    useSettledSafeAreaInsets: () => ({
+      top: mockSafeAreaTop,
+      left: 0,
+      right: 0,
+    }),
     useShare: () => ({ shareText: mockShareText }),
   };
 });
@@ -202,6 +208,9 @@ jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useNetworkLogoUri', () => ({
   useNetworkLogoUri: () => undefined,
+}));
+jest.mock('@onekeyhq/kit/src/hooks/useTabContainerWidth', () => ({
+  useTabContainerWidth: () => mockContainerWidth ?? mockWidth,
 }));
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: {
@@ -293,6 +302,7 @@ describe('Market detail global navigation', () => {
     jest.clearAllMocks();
     mockWidth = 900;
     mockHeight = 800;
+    mockContainerWidth = undefined;
     mockSafeAreaTop = 62;
     mockIsFoldableIPhone = false;
     mockIsOverlayPage = false;
@@ -508,6 +518,30 @@ describe('Market detail global navigation', () => {
     },
   );
 
+  it('sizes the iOS 26 iPad modal title to the modal, not the window', () => {
+    // An iPad landscape window holds a narrower centered modal page.
+    mockWidth = 700;
+    mockHeight = 1000;
+    mockContainerWidth = 540;
+    jest.replaceProperty(platformEnv, 'isWeb', false);
+    jest.replaceProperty(platformEnv, 'isNative', true);
+    jest.replaceProperty(platformEnv, 'isNativeIOS26Plus', true);
+    jest.replaceProperty(platformEnv, 'isNativeIOSPad', true);
+    mockIsOverlayPage = true;
+
+    render(<MarketDetailHeader />);
+
+    const headerProps = mockPageHeader.mock.calls.at(-1)?.[0] as {
+      headerTitle?: () => ReactNode;
+    };
+    render(<>{headerProps.headerTitle?.()}</>);
+    // 540 - margins(40) - back(44) - star and share(100) - gaps(32); the
+    // 700pt window would have given 484 and pushed the title under the back.
+    expect(
+      screen.getByTestId('market-detail-native-header-title').dataset.width,
+    ).toBe('324');
+  });
+
   it('shares the active contract address even while detail is loading', () => {
     mockWidth = 767;
     mockIsNative = false;
@@ -517,6 +551,31 @@ describe('Market detail global navigation', () => {
       expect.objectContaining({ address: '0xactive' }),
     );
   });
+
+  it.each(['ios26', 'native', 'web'])(
+    'hides the native preview alias in the %s detail header',
+    (platform) => {
+      mockWidth = 402;
+      mockHeight = 874;
+      mockNetworkId = 'btc--0';
+      mockTokenAddress = 'native';
+      jest.replaceProperty(platformEnv, 'isWeb', platform === 'web');
+      jest.replaceProperty(platformEnv, 'isNative', platform !== 'web');
+      jest.replaceProperty(
+        platformEnv,
+        'isNativeIOS26Plus',
+        platform === 'ios26',
+      );
+      const view = render(<MarketDetailHeader />);
+      expect(screen.queryByText('native')).toBeNull();
+
+      mockIsNative = false;
+      mockNetworkId = 'evm--1';
+      mockTokenAddress = '0x1234';
+      view.rerender(<MarketDetailHeader />);
+      expect(screen.getByText('0x1234')).toBeTruthy();
+    },
+  );
 
   it('does not share an incomplete contract identity', () => {
     mockWidth = 767;

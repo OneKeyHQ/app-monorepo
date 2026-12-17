@@ -1,7 +1,10 @@
 import { EPrimeCloudSyncDataType } from '@onekeyhq/shared/src/consts/primeConsts';
+import systemTimeUtils from '@onekeyhq/shared/src/utils/systemTimeUtils';
 import type { IKeylessCloudSyncCredential } from '@onekeyhq/shared/types/keylessCloudSync';
 import type { ICloudSyncServerItem } from '@onekeyhq/shared/types/prime/primeCloudSyncTypes';
 import type { ICloudPublicAccountSnapshot } from '@onekeyhq/shared/types/prime/publicAccountSnapshot';
+
+import { CLOUD_SYNC_DATA_TIME_FUTURE_TOLERANCE_MS } from './cloudSyncCheckUtils';
 
 import type { IDBCloudSyncItem } from '../../dbs/local/types';
 
@@ -13,6 +16,7 @@ type IPreviousSnapshotVersion = Pick<
   rawKey?: string;
   pendingPublicAccountDeletionAt?: number;
   pendingPublicAccountDeletionHash?: string;
+  requirePending?: boolean;
 };
 
 // These guards belong to one background operation, never to DB or wire data.
@@ -85,8 +89,12 @@ function versionOf(item: IDBCloudSyncItem): IPreviousSnapshotVersion {
 export function rememberPublicAccountSnapshotWrite(
   item: IDBCloudSyncItem,
   previous?: IDBCloudSyncItem,
+  { requirePending = false }: { requirePending?: boolean } = {},
 ): IDBCloudSyncItem {
-  previousVersions.set(item, previous ? versionOf(previous) : null);
+  previousVersions.set(
+    item,
+    previous ? { ...versionOf(previous), requirePending } : null,
+  );
   return item;
 }
 
@@ -94,6 +102,23 @@ export function hasPublicAccountSnapshotWriteGuard(
   item: IDBCloudSyncItem,
 ): boolean {
   return previousVersions.has(item) || walletTies.has(item);
+}
+
+// Only an explicit local creation may replace an unreadable tombstone with
+// fresh, unsigned public account data.
+const localAccountRecreations = new WeakSet<IDBCloudSyncItem>();
+
+export function rememberLocalAccountRecreation(
+  item: IDBCloudSyncItem,
+  previous: IDBCloudSyncItem,
+) {
+  rememberPublicAccountSnapshotWrite(item, previous);
+  localAccountRecreations.add(item);
+  return item;
+}
+
+export function isLocalAccountRecreation(item: IDBCloudSyncItem) {
+  return localAccountRecreations.has(item);
 }
 
 // Operation-local proof of a prepared, authenticated same-key deletion.
@@ -138,6 +163,40 @@ function sameVersion(
   );
 }
 
+// Only a same-key encrypted version observed before preparation can advance
+// the action time. Guard the exact version so an intervening download wins.
+export function advanceLocalAccountEditTime(
+  item: IDBCloudSyncItem | undefined,
+  observed: IDBCloudSyncItem | undefined,
+  current = observed,
+) {
+  const time = Math.max(
+    observed?.dataTime ?? 0,
+    observed?.pendingPublicAccountDeletionAt ?? 0,
+  );
+  if (
+    !item?.data ||
+    !item.dataTime ||
+    !item.pwdHash ||
+    !observed?.data ||
+    observed.id !== item.id ||
+    observed.dataType !== item.dataType ||
+    observed.pwdHash !== item.pwdHash ||
+    time < item.dataTime ||
+    time <= 0 ||
+    !Number.isSafeInteger(time + 1) ||
+    !current ||
+    !sameVersion(versionOf(observed), current) ||
+    systemTimeUtils.isCloudSyncDataTimeFuturePoisoned({
+      dataTime: time,
+      tolerance: CLOUD_SYNC_DATA_TIME_FUTURE_TOLERANCE_MS,
+    })
+  )
+    return;
+  item.dataTime = time + 1;
+  rememberPublicAccountSnapshotWrite(item, observed);
+}
+
 export function matchesPublicAccountSnapshotWrite(
   item: IDBCloudSyncItem,
   current?: IDBCloudSyncItem,
@@ -177,7 +236,8 @@ export function matchesPublicAccountSnapshotWrite(
   const previous = previousVersions.get(item);
   if (previous === undefined) return true;
   if (previous === null) return current === undefined;
-  if (!current) return false;
+  if (!current || (previous.requirePending && current.serverUploaded))
+    return false;
   if (
     rawPublicAccountFills.has(item) &&
     current.remoteHardwareAccountTombstoneProof !== undefined

@@ -15,11 +15,13 @@ const mockOverlayListeners = new Set<() => void>();
 let mockOverlaySnapshot: IOverlaySnapshot = { entries: [], queued: [] };
 let mockPageHostFocused = true;
 let mockProps: IOverlayViewProps;
-let mockSurfaceProps: { width?: unknown };
+let mockSurfaceProps: { width?: unknown; pb?: unknown };
+let mockScrollProps: { flexGrow?: unknown } | undefined;
 let mockPlatformOS = 'android';
 const mockSafeAreaInsets = { top: 0, right: 0, bottom: 0, left: 0 };
 const mockContentFrame = { x: 0, y: 0, width: 1000, height: 800 };
 jest.mock('react-native', () => ({
+  View: ({ children }: { children?: ReactNode }) => children,
   Platform: {
     select: (spec: Record<string, unknown>) =>
       mockPlatformOS in spec ? spec[mockPlatformOS] : spec.default,
@@ -36,6 +38,9 @@ jest.mock('react-native-gesture-handler', () => ({
   ),
 }));
 jest.mock('@onekeyfe/react-native-native-overlay', () => ({
+  DEFAULT_OVERLAY_ANIMATIONS: {
+    sheet: { enter: { type: 'slide', edge: 'bottom' } },
+  },
   overlayStore: {
     getSnapshot: () => mockOverlaySnapshot,
     isPageHostFocused: () => mockPageHostFocused,
@@ -69,17 +74,33 @@ jest.mock('../../primitives', () => ({
   },
 }));
 jest.mock('../../layouts/ScrollView', () => ({
-  ScrollView: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+  ScrollView: ({
+    children,
+    ...props
+  }: {
+    children?: ReactNode;
+    flexGrow?: unknown;
+  }) => {
+    mockScrollProps = props;
+    return <div>{children}</div>;
+  },
 }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isNative: true, isNativeAndroid: true },
+  default: {
+    isNative: true,
+    isNativeAndroid: true,
+    get isNativeIOS() {
+      return mockPlatformOS === 'ios';
+    },
+  },
 }));
 const nativeEnv = platformEnv as {
   isNative: boolean;
   isNativeAndroid: boolean;
 };
 const pageScope = { hostKey: 'main', ownerKey: 'screen' };
+const autoWidthCard = { width: 'auto' } as const;
 const dialogProps = {
   open: true,
   level: 'modal' as const,
@@ -94,6 +115,7 @@ const dialogProps = {
 beforeEach(() => {
   mockOverlaySnapshot = { entries: [], queued: [] };
   mockPageHostFocused = true;
+  mockScrollProps = undefined;
 });
 
 function setPageSuspended(suspended: boolean) {
@@ -239,6 +261,7 @@ afterEach(() => {
   mockPlatformOS = 'android';
   mockSafeAreaInsets.left = 0;
   mockSafeAreaInsets.right = 0;
+  mockSafeAreaInsets.bottom = 0;
   mockContentFrame.width = 1000;
 });
 it('delivers sheet animation completion only after the host finishes', () => {
@@ -303,6 +326,23 @@ it('leaves page overlays and non-Android presentations without a gesture root', 
   expect(queryByTestId('dialog-gesture-root')).toBeNull();
 });
 
+it.each([
+  ['ios', false],
+  ['android', true],
+])(
+  'keeps a native centered card at the height of its content (%s)',
+  (os, android) => {
+    nativeEnv.isNativeAndroid = android;
+    mockPlatformOS = os;
+    // A card without a fixed width, like the color picker's: React Native's
+    // Yoga grew a growing scroll view to the card's max height.
+    render(
+      <OverlayDialogPresentation {...dialogProps} cardProps={autoWidthCard} />,
+    );
+    expect(mockScrollProps?.flexGrow).toBe(0);
+  },
+);
+
 it('leaves an iOS global sheet to the width the overlay reports', () => {
   nativeEnv.isNativeAndroid = false;
   mockPlatformOS = 'ios';
@@ -312,6 +352,65 @@ it('leaves an iOS global sheet to the width the overlay reports', () => {
   // The overlay lays the content out at the platform's sheet width.
   expect(mockSurfaceProps.width).toBeUndefined();
 });
+
+it('anchors an inline keyboard to the global iOS window with one bottom inset', () => {
+  nativeEnv.isNativeAndroid = false;
+  mockPlatformOS = 'ios';
+  mockSafeAreaInsets.bottom = 34;
+  const props = {
+    ...dialogProps,
+    isSheet: true,
+    disableDrag: true,
+    iosSheetWithInlineKeyboard: true,
+  };
+  const view = render(<OverlayDialogPresentation {...props} />);
+  expect(mockProps.scope).toBe('global');
+  expect(mockProps.presentation).toBe('fullscreen');
+  expect(mockProps.sheet).toBeUndefined();
+  expect(mockProps.animation?.enter).toMatchObject({
+    type: 'slide',
+    edge: 'bottom',
+  });
+  expect(mockProps.children).toMatchObject({
+    props: {
+      style: { flex: 1, justifyContent: 'flex-end' },
+      pointerEvents: 'box-none',
+      collapsable: false,
+    },
+  });
+  expect(mockSurfaceProps.pb).toBe(34);
+  const body = view.getByTestId('dialog-body');
+  mockSafeAreaInsets.bottom = 0;
+  view.rerender(<OverlayDialogPresentation {...props} sheetBodyHeight={816} />);
+  expect(view.getByTestId('dialog-body')).toBe(body);
+  expect(mockSurfaceProps.pb ?? 0).toBe(0);
+});
+
+it.each(['ios', 'android', 'web'])(
+  'keeps other sheets on their existing host on %s',
+  (os) => {
+    mockPlatformOS = os;
+    nativeEnv.isNative = os !== 'web';
+    nativeEnv.isNativeAndroid = os === 'android';
+    const props = {
+      ...dialogProps,
+      isSheet: true,
+      disableDrag: true,
+      iosSheetWithInlineKeyboard: os !== 'ios',
+    };
+    const view = render(<OverlayDialogPresentation {...props} />);
+    expect(mockProps.presentation).toBe('sheet');
+    view.rerender(
+      <OverlayDialogPresentation
+        {...props}
+        iosSheetWithInlineKeyboard
+        page={pageScope}
+      />,
+    );
+    expect(mockProps.presentation).toBe('sheet');
+    expect(mockProps.scope).toBe('page');
+  },
+);
 
 it('fits an Android global sheet to the app content beside a side navigation bar', () => {
   mockContentFrame.width = 952;
@@ -357,4 +456,39 @@ it('paints the sheet safe-area tail with a literal dialog background', () => {
 it('resolves a theme token for the sheet surface', () => {
   render(<OverlayDialogPresentation {...dialogProps} isSheet bg="$bgApp" />);
   expect(mockProps.sheet?.backgroundColor).toBe('#123456');
+});
+
+it('pads iOS page-scoped sheets by the bottom safe-area inset', () => {
+  nativeEnv.isNativeAndroid = false;
+  mockPlatformOS = 'ios';
+  mockSafeAreaInsets.bottom = 34;
+
+  const { rerender } = render(
+    <OverlayDialogPresentation {...dialogProps} isSheet page={pageScope} />,
+  );
+  expect(mockSurfaceProps.pb).toBe(34);
+
+  // Global iOS sheets rely on UISheetPresentationController for safe area.
+  rerender(<OverlayDialogPresentation {...dialogProps} isSheet />);
+  expect(mockSurfaceProps.pb).toBeUndefined();
+
+  // Centered cards do not add sheet bottom padding.
+  rerender(<OverlayDialogPresentation {...dialogProps} page={pageScope} />);
+  expect(mockSurfaceProps.pb).toBeUndefined();
+
+  // Android and web overlays handle bottom insets elsewhere.
+  nativeEnv.isNativeAndroid = true;
+  mockPlatformOS = 'android';
+  rerender(
+    <OverlayDialogPresentation {...dialogProps} isSheet page={pageScope} />,
+  );
+  expect(mockSurfaceProps.pb).toBeUndefined();
+
+  nativeEnv.isNative = false;
+  nativeEnv.isNativeAndroid = false;
+  mockPlatformOS = 'web';
+  rerender(
+    <OverlayDialogPresentation {...dialogProps} isSheet page={pageScope} />,
+  );
+  expect(mockSurfaceProps.pb).toBeUndefined();
 });

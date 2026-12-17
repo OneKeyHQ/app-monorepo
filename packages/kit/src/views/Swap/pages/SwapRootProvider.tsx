@@ -29,12 +29,18 @@ import {
   SWAP_COLD_START_HOME_SCENE_NAME,
   buildSwapAutomaticDefaultTokenContext,
   buildSwapDefaultSelectedTokensFromHomeAccount,
+  getSwapSelectedTokensContextForAnotherHomeOwner,
   isSwapSelectedTokensColdStartContextMatchedWithSelectedAccount,
   shouldHandleSwapColdStartHomeAccountUpdate,
   shouldPreserveSwapUserInputAmountOnAccountSwitch,
   shouldPreserveSwapUserInputOnAccountSwitch,
 } from '../utils/swapColdStartTokenCacheUtils';
+import { isUnsupportedHomeSwapNetwork } from '../utils/swapHomePairUtils';
 import { hydrateSwapDefaultTokensFromGlobalHomeSnapshot } from '../utils/swapRootColdStartUtils';
+import {
+  isSwapSharedPairStore,
+  linkSwapStoreToSharedPair,
+} from '../utils/swapSharedPairUtils';
 import { getVisibleSwapTabSwitchType } from '../utils/swapTypeUtils';
 
 export { hydrateSwapDefaultTokensFromGlobalHomeSnapshot } from '../utils/swapRootColdStartUtils';
@@ -45,7 +51,11 @@ function SwapTokenSelectorColdStartCacheSync() {
   return null;
 }
 
-function SwapColdStartCacheSync() {
+function SwapColdStartCacheSync({
+  isHomeColumn = false,
+}: {
+  isHomeColumn?: boolean;
+}) {
   const [defaultConfigStatus] = useSwapDefaultConfigStatusAtom();
   const [networkConfigStatus] = useSwapNetworkConfigStatusAtom();
   const networkConfigStatusRef = useRef(networkConfigStatus);
@@ -196,13 +206,26 @@ function SwapColdStartCacheSync() {
         markInitialSelectedTokensSynced();
         return;
       }
+      const hasSelectedTokens = Boolean(
+        swapFromTokenRef.current || swapToTokenRef.current,
+      );
+      // The Home column resolves compatibility when its network-keyed form
+      // mounts. A synchronous reset here would blank the outgoing pair first.
+      if (
+        isHomeColumn &&
+        hasSelectedTokens &&
+        isUnsupportedHomeSwapNetwork(
+          eventPayload.selectedAccount?.networkId,
+          swapNetworksRef.current,
+        )
+      ) {
+        return;
+      }
       if (
         shouldHandleSwapColdStartHomeAccountUpdate({
           cachedContext: selectedTokensColdStartContextRef.current,
           eventPayload,
-          hasSelectedTokens: Boolean(
-            swapFromTokenRef.current || swapToTokenRef.current,
-          ),
+          hasSelectedTokens,
           initialSelectedTokensSynced: initialSelectedTokensSyncedRef.current,
           swapType: swapTypeSwitchRef.current,
         })
@@ -225,6 +248,19 @@ function SwapColdStartCacheSync() {
             return;
           }
           clearSelectedTokens();
+        }
+      } else if (hasSelectedTokens && !initialSelectedTokensSyncedRef.current) {
+        // A restored pair stays through another Home account. Until the page
+        // mounts and takes over, record that account as its owner here, or the
+        // next launch reads the pair as another account's and drops it.
+        const nextOwnerContext =
+          getSwapSelectedTokensContextForAnotherHomeOwner({
+            cachedContext: selectedTokensColdStartContextRef.current,
+            selectedAccount: eventPayload.selectedAccount,
+          });
+        if (nextOwnerContext) {
+          selectedTokensColdStartContextRef.current = nextOwnerContext;
+          setSelectedTokensColdStartContext(nextOwnerContext);
         }
       }
     };
@@ -266,6 +302,7 @@ function SwapColdStartCacheSync() {
     };
   }, [
     defaultConfigStatus,
+    isHomeColumn,
     setInitialSelectedTokensSynced,
     setSelectedTokensColdStartContext,
     setSwapFromToken,
@@ -288,6 +325,20 @@ export function useSwapContextStoreInitData(
   return data;
 }
 
+// The Trade tab and the Home trade column show one Swap & Bridge pair: while
+// its store is in use, each hands its pair changes to the other.
+function useSwapSharedPairLink(
+  store: ReturnType<typeof useJotaiContextRootStore>,
+  storeName: EJotaiContextStoreNames,
+) {
+  useEffect(() => {
+    if (!isSwapSharedPairStore(storeName)) {
+      return undefined;
+    }
+    return linkSwapStoreToSharedPair({ store, storeName });
+  }, [store, storeName]);
+}
+
 export const SwapRootProvider = memo(() => {
   const data = useSwapContextStoreInitData(EJotaiContextStoreNames.swap);
   const store = useJotaiContextRootStore(data);
@@ -297,6 +348,7 @@ export const SwapRootProvider = memo(() => {
     jotaiContextStore.prepareStoreForImmediateUse(data);
     hydrateSwapDefaultTokensFromGlobalHomeSnapshot(store);
   }
+  useSwapSharedPairLink(store, EJotaiContextStoreNames.swap);
   return (
     <ProviderJotaiContextSwap store={store}>
       <SwapColdStartCacheSync />
@@ -314,9 +366,14 @@ export const SwapModalRootProvider = memo(
   }) => {
     const data = useSwapContextStoreInitData(storeName);
     const store = useJotaiContextRootStore(data);
+    useSwapSharedPairLink(store, storeName);
     return (
       <ProviderJotaiContextSwap store={store}>
-        <SwapColdStartCacheSync />
+        <SwapColdStartCacheSync
+          isHomeColumn={
+            storeName === EJotaiContextStoreNames.swapHomeTradePanel
+          }
+        />
         <SwapTokenSelectorColdStartCacheSync />
       </ProviderJotaiContextSwap>
     );

@@ -5,6 +5,8 @@ import { type BrowserWindow, ipcMain } from 'electron';
 import logger from 'electron-log/main';
 import RNUUID from 'react-native-uuid';
 
+import { getLocalIPv4Address } from '@onekeyhq/shared/src/utils/getLocalIPv4Address';
+
 import { ipcMessageKeys } from '../config';
 
 import type { IncomingMessage, Server, ServerResponse } from 'http';
@@ -74,11 +76,9 @@ const init = () => {
       if (!server.listening) {
         server.listen(port);
       }
-      const { address } = require('ip');
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-call
-      const ipAddress = address();
+      const ipAddress = getLocalIPv4Address();
       event.reply(ipcMessageKeys.SERVER_START_RES, {
-        data: `${ipAddress as string}:${port}`,
+        data: `${ipAddress}:${port}`,
         success: true,
       });
     } catch (_e: any) {

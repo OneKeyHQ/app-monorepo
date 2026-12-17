@@ -11,6 +11,7 @@ import type {
   ISwapReviewReady,
   ISwapReviewStage,
 } from '@onekeyhq/shared/types/swap/reviewAnalytics';
+import { ESwapQuoteSource } from '@onekeyhq/shared/types/swap/types';
 import type {
   ESwapSource,
   ISwapTxInfo,
@@ -266,7 +267,7 @@ export function logSwapReviewApiResult({
   error?: unknown;
   isBatch?: boolean;
 }) {
-  if (!swapInfo) return;
+  if (!swapInfo || swapInfo.quoteSource === ESwapQuoteSource.SWEEP) return;
   try {
     const quote = swapInfo.swapBuildResData.result;
     const params = {

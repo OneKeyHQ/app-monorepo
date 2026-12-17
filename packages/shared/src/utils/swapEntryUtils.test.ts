@@ -8,6 +8,8 @@ import {
   getSwapConfiguredDefaultToToken,
   getSwapDefaultCounterpartToken,
   getSwapEntryDefaultToToken,
+  getSwapEntryNetworkSupport,
+  getSwapNetworkDefaultTokenPair,
   isSwapEntryDisabledToken,
   shouldReserveSwapGas,
 } from './swapEntryUtils';
@@ -49,6 +51,67 @@ describe('isSwapEntryDisabledToken', () => {
         networkId: 'evm--1',
       }),
     ).toBe(false);
+  });
+});
+
+describe('getSwapEntryNetworkSupport', () => {
+  const ethereum: ISwapNetwork = {
+    networkId: 'evm--1',
+    name: 'Ethereum',
+    symbol: 'ETH',
+    supportSingleSwap: true,
+  };
+  const bitcoin: ISwapNetwork = {
+    networkId: 'btc--0',
+    name: 'Bitcoin',
+    symbol: 'BTC',
+    supportCrossChainSwap: true,
+  };
+  const limitOnly: ISwapNetwork = {
+    networkId: 'evm--100',
+    name: 'Gnosis',
+    symbol: 'XDAI',
+    supportLimit: true,
+  };
+
+  it('supports a network with same-chain or cross-chain Swap', () => {
+    const swapNetworks = [ethereum, bitcoin, limitOnly];
+
+    expect(
+      getSwapEntryNetworkSupport({ networkId: 'evm--1', swapNetworks }),
+    ).toBe('supported');
+    expect(
+      getSwapEntryNetworkSupport({ networkId: 'btc--0', swapNetworks }),
+    ).toBe('supported');
+  });
+
+  it('rules out a network the catalog omits or lists without Swap or Bridge', () => {
+    const swapNetworks = [ethereum, limitOnly];
+
+    expect(
+      getSwapEntryNetworkSupport({ networkId: 'algo--4160', swapNetworks }),
+    ).toBe('unsupported');
+    expect(
+      getSwapEntryNetworkSupport({ networkId: 'evm--100', swapNetworks }),
+    ).toBe('unsupported');
+  });
+
+  it('does not rule a network out before a usable catalog is known', () => {
+    expect(getSwapEntryNetworkSupport({ networkId: 'algo--4160' })).toBe(
+      'unknown',
+    );
+    expect(
+      getSwapEntryNetworkSupport({ networkId: 'algo--4160', swapNetworks: [] }),
+    ).toBe('unknown');
+    expect(
+      getSwapEntryNetworkSupport({
+        networkId: 'algo--4160',
+        swapNetworks: [limitOnly],
+      }),
+    ).toBe('unknown');
+    expect(getSwapEntryNetworkSupport({ swapNetworks: [ethereum] })).toBe(
+      'unknown',
+    );
   });
 });
 
@@ -214,6 +277,36 @@ describe('asset entry counterpart routing', () => {
         isSupportCrossChain: true,
       }),
     ).toEqual(bnb);
+  });
+
+  it('uses native XMR units for a configured BTC counterpart', () => {
+    const xmr = {
+      networkId: 'xmr--0',
+      contractAddress: '',
+      symbol: 'XMR',
+      decimals: 12,
+      isNative: true,
+    };
+    expect(
+      getSwapEntryDefaultToToken({
+        fromToken: btc,
+        swapNetworks: [
+          {
+            ...btcNetwork,
+            defaultSelectTokenDetail: {
+              from: btc,
+              to: { ...xmr, balanceMultiplier: '2' },
+            },
+          },
+          {
+            networkId: xmr.networkId,
+            name: 'Monero',
+            symbol: xmr.symbol,
+            supportCrossChainSwap: true,
+          },
+        ],
+      }),
+    ).toEqual(xmr);
   });
 
   it('allows a configured counterpart with a balance multiplier', () => {
@@ -399,6 +492,67 @@ describe('asset entry counterpart routing', () => {
       }),
     ).toBeUndefined();
   });
+});
+
+describe('configured native XMR defaults', () => {
+  const xmr: ISwapToken = {
+    networkId: 'xmr--0',
+    contractAddress: '',
+    symbol: 'XMR',
+    decimals: 12,
+    isNative: true,
+  };
+
+  it.each([
+    ['native ETH', 'evm--1', '', true, '1', undefined],
+    ['EVM contract token', 'evm--1', '0xtoken', false, '1', undefined],
+    ['Solana contract token', 'sol--101', 'token', false, '1.25', '1.25'],
+    ['TON contract token', 'ton--mainnet', 'token', false, '1.25', '1.25'],
+  ])(
+    'uses canonical XMR units and the correct multiplier for %s',
+    (
+      _label,
+      networkId,
+      contractAddress,
+      isNative,
+      balanceMultiplier,
+      expectedMultiplier,
+    ) => {
+      const toToken = {
+        networkId,
+        contractAddress,
+        isNative,
+        symbol: isNative ? 'ETH' : 'TOKEN',
+        decimals: isNative ? 18 : 9,
+        balanceMultiplier,
+      };
+      const xmrNetwork: ISwapNetwork = {
+        networkId: xmr.networkId,
+        name: 'Monero',
+        symbol: 'XMR',
+        supportCrossChainSwap: true,
+        defaultSelectTokenDetail: {
+          from: { ...xmr, symbol: 'xmr' },
+          to: toToken,
+        },
+      };
+
+      expect(
+        getSwapNetworkDefaultTokenPair(xmrNetwork, [
+          xmrNetwork,
+          {
+            networkId,
+            name: 'Target network',
+            symbol: toToken.symbol,
+            supportCrossChainSwap: true,
+          },
+        ]),
+      ).toEqual({
+        fromToken: xmr,
+        toToken: { ...toToken, balanceMultiplier: expectedMultiplier },
+      });
+    },
+  );
 });
 
 describe('default source preserves ordinary Swap semantics', () => {

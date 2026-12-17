@@ -77,21 +77,18 @@ function harness(accountId = 'hw-restored') {
 }
 
 describe('Lightning read authorization without wallet interaction', () => {
-  test.each(['hw-restored', 'hd-restored'])(
-    'a restored %s reads no token without starting an authorization flow',
-    async (accountId) => {
-      const h = harness(accountId);
-      await expect(h.client.getAuthorization(h.params)).rejects.toThrow(
-        LightningAuthorizationRequiredError,
-      );
-      expect(h.getCredential).toHaveBeenCalledTimes(1);
-      expect(h.exchangeToken).not.toHaveBeenCalled();
-      expect(h.promptPasswordVerifyByAccount).not.toHaveBeenCalled();
-      expect(h.withHardwareProcessing).not.toHaveBeenCalled();
-      expect(h.get).not.toHaveBeenCalled();
-      expect(h.post).not.toHaveBeenCalled();
-    },
-  );
+  test('a restored hardware wallet reads no token without starting an authorization flow', async () => {
+    const h = harness();
+    await expect(h.client.getAuthorization(h.params)).rejects.toThrow(
+      LightningAuthorizationRequiredError,
+    );
+    expect(h.getCredential).toHaveBeenCalledTimes(1);
+    expect(h.exchangeToken).not.toHaveBeenCalled();
+    expect(h.promptPasswordVerifyByAccount).not.toHaveBeenCalled();
+    expect(h.withHardwareProcessing).not.toHaveBeenCalled();
+    expect(h.get).not.toHaveBeenCalled();
+    expect(h.post).not.toHaveBeenCalled();
+  });
 
   test('the automatic auth gate does not turn a missing local token into a signature request', async () => {
     const h = harness();
@@ -155,7 +152,7 @@ describe('Lightning read authorization without wallet interaction', () => {
   });
 
   test('storage failures cannot be mistaken for a request to sign', async () => {
-    const h = harness();
+    const h = harness('hd-restored');
     const failure = new OneKeyLocalError('Synthetic storage failure');
     h.getCredential.mockRejectedValueOnce(failure);
     await expect(h.client.getAuthorization(h.params)).rejects.toBe(failure);
@@ -177,6 +174,34 @@ describe('Lightning read authorization without wallet interaction', () => {
     );
     expect(h.get).toHaveBeenCalledTimes(2);
     expect(h.exchangeToken).not.toHaveBeenCalled();
+  });
+});
+
+describe('software wallets authorize on demand', () => {
+  test('a history read without a token authorizes once and uses the new token', async () => {
+    const h = harness('hd-restored');
+    const vault = Object.assign(Object.create(LightningVault.prototype), {
+      getClient: jest.fn(async () => h.client),
+    }) as LightningVault;
+    const readHistoryParams = () =>
+      vault.buildFetchHistoryListParams({
+        ...h.params,
+        accountAddress: address,
+      } as Parameters<LightningVault['buildFetchHistoryListParams']>[0]);
+    await expect(readHistoryParams()).resolves.toEqual({
+      lightningSignature: localToken,
+    });
+    await readHistoryParams();
+    expect(h.exchangeToken).toHaveBeenCalledTimes(1);
+    expect(h.exchangeToken).toHaveBeenCalledWith(h.params);
+  });
+
+  test('cancelling the password prompt fails the read without another attempt', async () => {
+    const h = harness('hd-restored');
+    const cancelled = new OneKeyLocalError('Synthetic authorization cancelled');
+    h.exchangeToken.mockRejectedValueOnce(cancelled);
+    await expect(h.client.getAuthorization(h.params)).rejects.toBe(cancelled);
+    expect(h.exchangeToken).toHaveBeenCalledTimes(1);
   });
 });
 

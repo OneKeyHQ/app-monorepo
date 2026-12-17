@@ -8,9 +8,15 @@ import {
   YStack,
   useScrollContentTabBarOffset,
 } from '@onekeyhq/components';
+import type { IElement } from '@onekeyhq/components';
 import { ANIMATE_ONLY_OPACITY } from '@onekeyhq/components/src/utils/animationConstants';
+import type { IPrivacyRegionCheck } from '@onekeyhq/kit/src/hooks/usePrivacyRegionCheck';
+import { useSwapTypeSwitchAtom } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import { ESwapDirectionType } from '@onekeyhq/shared/types/swap/types';
+import {
+  ESwapDirectionType,
+  ESwapTabSwitchType,
+} from '@onekeyhq/shared/types/swap/types';
 import type {
   IFetchLimitOrderRes,
   IFetchQuoteResult,
@@ -19,12 +25,16 @@ import type {
   ISwapToken,
 } from '@onekeyhq/shared/types/swap/types';
 
+import LimitDesktopOrderPanel from '../../components/LimitDesktopOrderPanel';
+import SwapOrderTypeSelect from '../../components/SwapOrderTypeSelect';
 import SwapProviderListPanel from '../../components/SwapProviderListPanel';
 import SwapRecentTokenPairsGroup from '../../components/SwapRecentTokenPairsGroup';
 import { SwapThirdPartyNotice } from '../../components/SwapThirdPartyNotice';
 
+import LimitInfoContainer from './LimitInfoContainer';
 import SwapActionsState from './SwapActionsState';
 import SwapAlertContainer from './SwapAlertContainer';
+import { useSwapAmountKeypadStore } from './SwapAmountKeypadContext';
 import { useSwapHistoryScrollToTop } from './SwapHistoryTradeAgainContext';
 import SwapProTabListContainer from './SwapProTabListContainer';
 import SwapQuoteInput from './SwapQuoteInput';
@@ -32,6 +42,7 @@ import SwapQuoteResult from './SwapQuoteResult';
 import { SwapQuoteStockMarketStatusAlert } from './SwapQuoteStockMarketStatusAlert';
 import SwapTipsContainer from './SwapTipsContainer';
 
+import type { IXmrSwapPaymentStatus } from '../../hooks/useSwapXmrPaymentCheck';
 import type { LayoutChangeEvent } from 'react-native';
 import type { KeyboardAwareScrollViewRef } from 'react-native-keyboard-controller';
 
@@ -59,12 +70,15 @@ interface ISwapSwapMbContainerProps {
   onSelectPercentageStage: (stage: number) => void;
   onBalanceMaxPress: () => void;
   onPreSwap: () => void;
+  privacyRegion: IPrivacyRegionCheck;
+  xmrPaymentStatus?: IXmrSwapPaymentStatus;
   onToAnotherAddressModal: () => void;
   onOpenProviderList: () => void;
   refreshAction: () => void;
   quoteResult?: IFetchQuoteResult;
   quoteLoading: boolean;
   quoteEventFetching: boolean;
+  hasXmrQuoteAddresses: boolean;
   alerts: {
     states: ISwapAlertState[];
     quoteId: string;
@@ -83,6 +97,9 @@ interface ISwapSwapMbContainerProps {
   supportNetworksList: ISwapNetwork[];
   supportNetworksReady: boolean;
   showThirdPartyNotice?: boolean;
+  isWrapped?: boolean;
+  /** A swap opened for one job has no Limit to switch to. */
+  hideOrderTypeSelect?: boolean;
   // Devices whose screen can become wide (a foldable): when the row is wide
   // enough, the quote providers sit beside the form instead of behind a modal
   // and the positions list spans the page below both.
@@ -98,12 +115,15 @@ const SwapSwapMbContainer = ({
   onSelectPercentageStage,
   onBalanceMaxPress,
   onPreSwap,
+  privacyRegion,
+  xmrPaymentStatus,
   onToAnotherAddressModal,
   onOpenProviderList,
   refreshAction,
   quoteResult,
   quoteLoading,
   quoteEventFetching,
+  hasXmrQuoteAddresses,
   alerts,
   onTokenPress,
   onSelectRecentTokenPairs,
@@ -113,9 +133,13 @@ const SwapSwapMbContainer = ({
   supportNetworksList,
   supportNetworksReady,
   showThirdPartyNotice,
+  isWrapped,
+  hideOrderTypeSelect,
   providerPanelCapable,
   autoFocusFromInput,
 }: ISwapSwapMbContainerProps) => {
+  const [swapTypeSwitch] = useSwapTypeSwitchAtom();
+  const isLimitMode = swapTypeSwitch === ESwapTabSwitchType.LIMIT;
   // Whether the row has room for the panel beside the form. It is read from
   // the laid out row rather than from the window size: while a foldable folds
   // or unfolds the two disagree for a few frames.
@@ -130,6 +154,18 @@ const SwapSwapMbContainer = ({
   }, []);
   const showProviderPanel = !!providerPanelCapable && panelBeside;
   const tabBarHeight = useScrollContentTabBarOffset();
+  const amountKeypadStore = useSwapAmountKeypadStore();
+  // Where this page's column is on screen, so the pay amount's keypad keeps
+  // to it (an iPad split view's left column)
+  const paneRef = useRef<IElement | null>(null);
+  const measurePane = useCallback(() => {
+    paneRef.current?.measureInWindow((x, _y, width) => {
+      amountKeypadStore?.setState({
+        paneX: Math.round(x),
+        paneWidth: Math.round(width),
+      });
+    });
+  }, [amountKeypadStore]);
   const scrollViewRef = useRef<KeyboardAwareScrollViewRef>(null);
   useSwapHistoryScrollToTop(scrollViewRef);
   const bottomOffset = KEYBOARD_AWARE_SCROLL_BOTTOM_OFFSET + 60;
@@ -152,6 +188,7 @@ const SwapSwapMbContainer = ({
   );
   const formContent = (
     <>
+      {hideOrderTypeSelect ? null : <SwapOrderTypeSelect pageType={pageType} />}
       <SwapQuoteInput
         autoFocusFromInput={autoFocusFromInput}
         onSelectToken={onSelectToken}
@@ -159,12 +196,16 @@ const SwapSwapMbContainer = ({
         onSelectPercentageStage={onSelectPercentageStage}
         onBalanceMaxPress={onBalanceMaxPress}
       />
+      {isLimitMode && !isWrapped ? <LimitInfoContainer /> : null}
       <SwapActionsState
         onPreSwap={onPreSwap}
+        privacyRegion={privacyRegion}
+        xmrPaymentStatus={xmrPaymentStatus}
         onOpenRecipientAddress={onToAnotherAddressModal}
         onSelectPercentageStage={onSelectPercentageStage}
       />
       <SwapQuoteResult
+        hasXmrQuoteAddresses={hasXmrQuoteAddresses}
         refreshAction={refreshAction}
         // The panel beside the form already lists the providers.
         onOpenProviderList={showProviderPanel ? undefined : onOpenProviderList}
@@ -194,10 +235,11 @@ const SwapSwapMbContainer = ({
       supportNetworksReady={supportNetworksReady}
     />
   );
-  return (
+  const page = (
     <Keyboard.AwareScrollView
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
+      onScrollBeginDrag={amountKeypadStore?.handleScrollBeginDrag}
       ref={scrollViewRef}
       showsVerticalScrollIndicator={false}
       contentContainerStyle={{ paddingBottom: tabBarHeight }}
@@ -249,6 +291,7 @@ const SwapSwapMbContainer = ({
               overflow="hidden"
             >
               <YStack
+                collapsable={platformEnv.isNativeAndroid ? false : undefined}
                 position="absolute"
                 top={0}
                 bottom={0}
@@ -259,7 +302,17 @@ const SwapSwapMbContainer = ({
                 transition="quick"
                 animateOnly={ANIMATE_ONLY_OPACITY}
               >
-                <SwapProviderListPanel compact refreshAction={refreshAction} />
+                {isLimitMode ? (
+                  <LimitDesktopOrderPanel
+                    onOpenOrdersClick={onOpenOrdersClick}
+                  />
+                ) : (
+                  <SwapProviderListPanel
+                    compact
+                    refreshAction={refreshAction}
+                    hasXmrQuoteAddresses={hasXmrQuoteAddresses}
+                  />
+                )}
               </YStack>
             </YStack>
           </XStack>
@@ -273,6 +326,12 @@ const SwapSwapMbContainer = ({
           : null}
       </YStack>
     </Keyboard.AwareScrollView>
+  );
+  if (!amountKeypadStore) return page;
+  return (
+    <YStack flex={1} ref={paneRef} onLayout={measurePane}>
+      {page}
+    </YStack>
   );
 };
 

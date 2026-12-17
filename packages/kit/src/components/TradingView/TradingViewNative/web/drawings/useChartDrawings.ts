@@ -2,6 +2,7 @@ import { useCallback, useEffect } from 'react';
 import type { MouseEvent, PointerEvent, RefObject } from 'react';
 
 import { useChartDrawings as useSharedChartDrawings } from '../../drawings/useChartDrawings';
+import { getOwnerWindow, isHTMLElement } from '../ownerWindow';
 
 import { drawChartDrawings } from './geometry';
 
@@ -37,6 +38,15 @@ function drawingEvent(
     },
     preventDefault: () => event.preventDefault(),
   };
+}
+
+// A field, e.g. a drawing's name, keeps the keys typed into it.
+export function isEditableKeyTarget(target: EventTarget | null) {
+  return (
+    isHTMLElement(target) &&
+    (target.isContentEditable ||
+      ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
+  );
 }
 
 type IChartRoots = ReadonlyArray<RefObject<HTMLDivElement | null>>;
@@ -94,29 +104,30 @@ export function useChartDrawings(
     if (!enabled || !takesKeys) return undefined;
     const roots: IChartRoots = toolsRef ? [rootRef, toolsRef] : [rootRef];
     chartRoots.add(roots);
+    // Keys reach the document that shows the chart, e.g. its floating window.
+    const ownerDocument = getOwnerWindow(rootRef.current).document;
     const handle = (event: KeyboardEvent) => {
-      const target = event.target;
-      if (
-        target instanceof HTMLElement &&
-        (target.isContentEditable ||
-          ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
-      )
-        return;
-      if (!rootRef.current) return;
+      if (isEditableKeyTarget(event.target) || !rootRef.current) return;
       // With several charts on screen the key goes to the one under the
       // pointer; a focused chart only takes it when the pointer is over none.
+      // A chart in another window, e.g. the page behind a floating chart,
+      // never gets this key, so its hover holds nothing back.
       const isHovered = (chart: IChartRoots) =>
-        chart.some((ref) => Boolean(ref.current?.matches(':hover')));
+        chart.some(
+          (ref) =>
+            ref.current?.ownerDocument === ownerDocument &&
+            ref.current.matches(':hover'),
+        );
       const isFocused = roots.some((ref) =>
-        Boolean(ref.current?.contains(document.activeElement)),
+        Boolean(ref.current?.contains(ownerDocument.activeElement)),
       );
       if (isHovered(roots) || (isFocused && ![...chartRoots].some(isHovered)))
         onKeyDown(event);
     };
-    document.addEventListener('keydown', handle);
+    ownerDocument.addEventListener('keydown', handle);
     return () => {
       chartRoots.delete(roots);
-      document.removeEventListener('keydown', handle);
+      ownerDocument.removeEventListener('keydown', handle);
     };
   }, [enabled, onKeyDown, rootRef, takesKeys, toolsRef]);
   const draw = useCallback(
@@ -124,6 +135,7 @@ export function useChartDrawings(
       context: CanvasRenderingContext2D,
       projection: IDrawingProjection,
       background: string,
+      fontFamily: string,
     ) => {
       const state = getRenderState();
       drawChartDrawings(
@@ -133,6 +145,7 @@ export function useChartDrawings(
         state.selectedId,
         background,
         state.selectedIds,
+        fontFamily,
       );
     },
     [getRenderState],

@@ -5,7 +5,7 @@ import {
 
 import { parseDrawings } from './model';
 
-import type { IDrawingHistory } from './model';
+import type { IDrawingColorRestorer, IDrawingHistory } from './model';
 
 type IDrawingDocumentState = {
   history: IDrawingHistory;
@@ -21,7 +21,10 @@ type IDrawingDocumentState = {
 // lasts while a chart shows it; afterwards storage is read again.
 const documents = new Map<string, IDrawingDocumentState>();
 
-function createDocumentState(key?: string): IDrawingDocumentState {
+function createDocumentState(
+  key?: string,
+  restoreColor?: IDrawingColorRestorer,
+): IDrawingDocumentState {
   const shared: IDrawingDocumentState = {
     history: { past: [], present: [], future: [] },
     saveFailed: false,
@@ -31,7 +34,10 @@ function createDocumentState(key?: string): IDrawingDocumentState {
   if (key) {
     shared.loaded = (async () => {
       try {
-        const drawings = parseDrawings(await readChartLocalStorage(key));
+        const drawings = parseDrawings(
+          await readChartLocalStorage(key),
+          restoreColor,
+        );
         shared.history = { past: [], present: drawings, future: [] };
       } catch {
         // Drawing remains available when preference storage cannot be read.
@@ -44,15 +50,17 @@ function createDocumentState(key?: string): IDrawingDocumentState {
 /**
  * Joins the drawings saved under `key`; without a key they stay with this
  * chart and are not saved. `onChange` runs when another chart edits them or
- * the save status changes.
+ * the save status changes. `restoreColor` serves the chart that reads the
+ * saved drawings, see `parseDrawings`.
  */
 export function openDrawingDocument(
   key: string | undefined,
   onChange: () => void,
+  restoreColor?: IDrawingColorRestorer,
 ) {
   let state = key ? documents.get(key) : undefined;
   if (!state) {
-    state = createDocumentState(key);
+    state = createDocumentState(key, restoreColor);
     if (key) documents.set(key, state);
   }
   const shared = state;

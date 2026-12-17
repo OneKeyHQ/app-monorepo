@@ -35,20 +35,22 @@ export type IBusinessAuth = {
   authenticate(provider: IProvider, signal: AbortSignal): Promise<string>;
 };
 
-type ILink = { info: ILinkInfo };
+type ILink = {
+  info: ILinkInfo;
+  key?: string;
+  deleteRetryAt?: number;
+};
 type IEmail = ILink & {
   proof: IProof;
   resendAt?: number;
-  deleteRetryAt?: number;
   confirmationUpdated?: boolean;
   confirmationReset?: number;
-  key?: string;
 };
 type IReview = IEmail & {
   challenge: IActiveChallenge;
   resendAt: number;
   challengeExpiresAt: number;
-  uncertainDeletion?: 'unconfirmed' | 'not_found';
+  uncertainDeletion?: 'unconfirmed';
   outcomeCheckAfter?: number;
   outcomeNeedsSignIn?: boolean;
 };
@@ -111,6 +113,13 @@ function isAuthError(cause: unknown) {
     cause instanceof DeletionError &&
     (cause.response.code === 'AUTH_EXPIRED' ||
       cause.response.code === 'AUTH_INVALID')
+  );
+}
+
+function isNetworkFailure(cause: unknown) {
+  return (
+    cause instanceof TypeError ||
+    (cause instanceof DOMException && cause.name === 'TimeoutError')
   );
 }
 
@@ -263,11 +272,9 @@ export function useDeletionFlow(
           autoToast: true,
           code: businessError?.serverCode,
           httpStatusCode: businessError?.httpStatusCode,
-          className:
-            cause instanceof TypeError ||
-            (cause instanceof DOMException && cause.name === 'TimeoutError')
-              ? EOneKeyErrorClassNames.AxiosNetworkError
-              : EOneKeyErrorClassNames.OneKeyServerApiError,
+          className: isNetworkFailure(cause)
+            ? EOneKeyErrorClassNames.AxiosNetworkError
+            : EOneKeyErrorClassNames.OneKeyServerApiError,
           message: getServerApiErrorMessage({
             message: notice?.userMessage,
           }),
@@ -406,7 +413,7 @@ export function useDeletionFlow(
     ) {
       return;
     }
-    const { info } = screen;
+    const { info, key, deleteRetryAt } = screen;
     const { client, signal } = channel.current;
     run(async (isCurrent) => {
       const proof = await authenticate(provider, signal);
@@ -421,7 +428,11 @@ export function useDeletionFlow(
           setScreen({ step: 'identity', info });
         });
       } else {
-        await requestOtp(client, { step: 'email', info, proof }, isCurrent);
+        await requestOtp(
+          client,
+          { step: 'email', info, proof, key, deleteRetryAt },
+          isCurrent,
+        );
       }
     });
   }
@@ -481,7 +492,12 @@ export function useDeletionFlow(
         return;
       }
       if (isAuthError(cause) || cause.response.code === 'IDENTITY_MISMATCH') {
-        setScreen({ step: 'identity', info: email.info });
+        setScreen({
+          step: 'identity',
+          info: email.info,
+          key,
+          deleteRetryAt,
+        });
         showError(cause);
         return;
       }
@@ -505,14 +521,16 @@ export function useDeletionFlow(
       return;
     }
     if (isCurrent() && hasActiveInvitation()) {
+      const receivedAt = globalThis.performance.now();
       setScreen({
         ...email,
         step: 'confirm',
         challenge,
-        resendAt: otpCooldownDeadline(resendAfterSeconds),
+        resendAt: otpCooldownDeadline(resendAfterSeconds, receivedAt),
         challengeExpiresAt: otpCooldownDeadline(
           (Date.parse(challenge.expiresAt) - Date.parse(challenge.serverTime)) /
             1000,
+          receivedAt,
         ),
       });
     }
@@ -607,7 +625,11 @@ export function useDeletionFlow(
     }
   }
 
-  function submitAttempt(attempt: IAttempt, proof: IProof) {
+  function submitAttempt(
+    attempt: IAttempt,
+    proof: IProof,
+    onUnconfirmed?: () => void,
+  ) {
     if (!channel.current || !hasActiveInvitation()) {
       return;
     }
@@ -644,7 +666,12 @@ export function useDeletionFlow(
             });
           } else {
             history.delete(token);
-            setScreen({ step: 'identity', info: attempt.review.info });
+            setScreen({
+              step: 'identity',
+              info: attempt.review.info,
+              key: attempt.key,
+              deleteRetryAt,
+            });
           }
           showError(cause);
           return;
@@ -730,7 +757,21 @@ export function useDeletionFlow(
             ? 'unconfirmed'
             : attempt.review.uncertainDeletion,
         });
-        showError(cause);
+        const notice =
+          cause instanceof DeletionError ||
+          cause instanceof DeletionBusinessError
+            ? cause.notice
+            : undefined;
+        if (
+          uncertain &&
+          onUnconfirmed &&
+          !notice?.userMessage &&
+          !notice?.disableAutoToast
+        ) {
+          onUnconfirmed();
+        } else {
+          showError(cause);
+        }
         return;
       }
       if (isCurrent()) {
@@ -745,7 +786,11 @@ export function useDeletionFlow(
     }, 'delete');
   }
 
-  function submit(code: string, acknowledgements: IWarningCode[]) {
+  function submit(
+    code: string,
+    acknowledgements: IWarningCode[],
+    onUnconfirmed?: () => void,
+  ) {
     if (
       screen.step !== 'confirm' ||
       screen.outcomeNeedsSignIn ||
@@ -770,10 +815,11 @@ export function useDeletionFlow(
         review,
       },
       proof,
+      onUnconfirmed,
     );
   }
 
-  function checkDeleteOutcome() {
+  function checkDeleteOutcome(onNotSubmitted?: () => void) {
     if (
       screen.step !== 'confirm' ||
       !screen.uncertainDeletion ||
@@ -797,10 +843,11 @@ export function useDeletionFlow(
           setScreen({
             ...previous,
             proof,
-            uncertainDeletion: 'not_found',
+            uncertainDeletion: undefined,
             outcomeNeedsSignIn: false,
             outcomeCheckAfter: undefined,
           });
+          onNotSubmitted?.();
           return;
         }
         remember({

@@ -6,6 +6,7 @@ import type { ISwapTxHistory } from '@onekeyhq/shared/types/swap/types';
 import {
   FUNDING_INTENT_APPEARANCE_TIMEOUT_MS,
   type IEModeFundingIntent,
+  getFundingTxKey,
   matchesFundingIntent,
   resolveEModeFundingState,
   shouldDisarmFundingIntentOnFocus,
@@ -316,6 +317,30 @@ describe('useEModeFundingTx', () => {
     expect(result.current.fundingResolved).toBe(false);
   });
 
+  it("returns the armed top-up's own row from the pending list", () => {
+    const { result, rerender } = renderFundingHook();
+    const other = {
+      ...buildHistory({
+        created: 10_000,
+        contractAddress: '0x0000000000000000000000000000000000000001',
+      }),
+      status: ESwapTxHistoryStatus.PENDING,
+      txInfo: { txId: '0xother' },
+    } as unknown as ISwapTxHistory;
+    const topUp = buildPending(ESwapTxHistoryStatus.PENDING);
+    mockPendingList = [other, topUp];
+    rerender({});
+    // Nothing armed: no row is the top-up's
+    expect(result.current.fundingHistory).toBeNull();
+
+    act(() => result.current.armFunding());
+    expect(result.current.fundingHistory).toBe(topUp);
+    expect(getFundingTxKey(topUp)).toBe(result.current.fundingTxKey);
+
+    act(() => result.current.disarmFunding());
+    expect(result.current.fundingHistory).toBeNull();
+  });
+
   it('resolves when a seen top-up is evicted before its terminal status is read', () => {
     const { result, rerender } = renderFundingHook();
 
@@ -405,5 +430,31 @@ describe('useEModeFundingTx', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+});
+
+describe('getFundingTxKey', () => {
+  const withIds = (ids: {
+    txId?: string;
+    orderId?: string;
+    swapOrderId?: string;
+  }) =>
+    ({
+      ...buildHistory({ created: 4242 }),
+      txInfo: { txId: ids.txId, orderId: ids.orderId },
+      swapInfo: { orderId: ids.swapOrderId },
+    }) as unknown as ISwapTxHistory;
+
+  it('keys a top-up by its transaction, then its order, then its creation', () => {
+    expect(
+      getFundingTxKey(
+        withIds({ txId: '0xtx', orderId: 'order', swapOrderId: 'swap' }),
+      ),
+    ).toBe('0xtx');
+    expect(
+      getFundingTxKey(withIds({ orderId: 'order', swapOrderId: 'swap' })),
+    ).toBe('order');
+    expect(getFundingTxKey(withIds({ swapOrderId: 'swap' }))).toBe('swap');
+    expect(getFundingTxKey(withIds({}))).toBe('created:4242');
   });
 });

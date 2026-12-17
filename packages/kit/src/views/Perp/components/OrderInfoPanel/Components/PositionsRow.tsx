@@ -1,6 +1,7 @@
 import { memo, useCallback, useMemo, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
+import { isEqual } from 'lodash';
 import { useIntl } from 'react-intl';
 import { Platform } from 'react-native';
 
@@ -15,6 +16,7 @@ import {
   Tooltip,
   XStack,
   YStack,
+  useInPageDialog,
 } from '@onekeyhq/components';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
@@ -46,6 +48,7 @@ import { usePerpsMidPrice } from '../../../hooks/usePerpsMidPrice';
 import { useShowPositionShare } from '../../../hooks/useShowPositionShare';
 import { PerpTestIDs } from '../../../testIDs';
 import { PERP_TEXT_ACTION_HOVER_STYLE } from '../../../utils/styleUtils';
+import { PositionLeverageBadge } from '../../PositionLeverageBadge';
 import { showAddPositionDialog } from '../AddPositionModal';
 import { showAdjustPositionMarginDialog } from '../AdjustPositionMarginModal';
 import { showClosePositionDialog } from '../ClosePositionModal';
@@ -68,6 +71,7 @@ import type { IColumnConfig, IRenderMode } from '../List/CommonTableListView';
 
 export interface IPositionRowItem {
   index: number;
+  accountAddress: string | undefined;
   activePosition: IPerpsAssetPosition;
   assetId?: number;
 }
@@ -559,6 +563,7 @@ const PositionRowDesktopTPSL = memo(
             <XStack
               alignItems="center"
               gap="$1"
+              // oxlint-disable-next-line onekey/no-unsafe-android-fabric-flattening -- The desktop position row only mounts outside native.
               cursor={canSetTpsl ? 'pointer' : undefined}
               onPress={canSetTpsl ? onSetTpsl : undefined}
             >
@@ -868,15 +873,10 @@ const PositionRowMobileHeader = memo(
           >
             {assetInfo.assetSymbol}
           </SizableText>
-          <SizableText
-            bg="$bgSubdued"
-            borderRadius={2}
-            px="$1"
-            color="$textSubdued"
-            fontSize={10}
-          >
-            {assetInfo.leverageType} {assetInfo.leverage}x
-          </SizableText>
+          <PositionLeverageBadge
+            marginMode={assetInfo.leverageType}
+            leverage={assetInfo.leverage}
+          />
         </XStack>
         <IconButton
           testID="perp-icon-btn"
@@ -1675,18 +1675,34 @@ const PositionRow = memo(
       return pos.leverage?.type === 'isolated';
     }, [pos.leverage?.type]);
 
+    const dialog = useInPageDialog();
+
+    const rowOwner = mockedPosition.accountAddress;
+    const owner =
+      rowOwner &&
+      activeAccount?.accountAddress?.toLowerCase() === rowOwner.toLowerCase()
+        ? rowOwner
+        : undefined;
     const handleAdjustMargin = useCallback(() => {
-      showAdjustPositionMarginDialog({ coin, intl });
-    }, [coin, intl]);
+      if (!owner) return;
+      showAdjustPositionMarginDialog({
+        coin,
+        expectedAccountAddress: owner,
+        dialog,
+        intl,
+      });
+    }, [owner, coin, dialog, intl]);
 
     const handleSetTpsl = useCallback(async () => {
+      if (!owner) return;
       await actions.current.showSetPositionTpslUI({
+        expectedAccountAddress: owner,
         position: pos,
         isMobile: isMobile ?? false,
         onShowDialog: (params) => showSetTpslDialog({ ...params, intl }),
         navigation,
       });
-    }, [isMobile, navigation, actions, pos, intl]);
+    }, [owner, isMobile, navigation, actions, pos, intl]);
 
     const handleAddPosition = useCallback(() => {
       if (!activeAccount?.accountAddress) {
@@ -1720,9 +1736,15 @@ const PositionRow = memo(
 
     const handleClosePosition = useCallback(
       (type: 'market' | 'limit') => {
-        showClosePositionDialog({ position: pos, type, intl });
+        if (!owner) return;
+        showClosePositionDialog({
+          position: pos,
+          type,
+          intl,
+          expectedAccountAddress: owner,
+        });
       },
-      [pos, intl],
+      [pos, intl, owner],
     );
 
     const { showPositionShare } = useShowPositionShare();
@@ -1806,6 +1828,8 @@ const PositionRow = memo(
       />
     );
   },
+  // Native snapshots recreate unchanged positions and the empty funding list.
+  platformEnv.isNative ? isEqual : undefined,
 );
 
 PositionRow.displayName = 'PositionRow';

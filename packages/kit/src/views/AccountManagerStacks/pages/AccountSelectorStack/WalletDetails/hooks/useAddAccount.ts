@@ -20,6 +20,7 @@ import {
   WALLET_TYPE_IMPORTED,
   WALLET_TYPE_WATCHING,
 } from '@onekeyhq/shared/src/consts/dbConsts';
+import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import {
   EAppEventBusNames,
   appEventBus,
@@ -84,14 +85,25 @@ export function useAddAccount({
             screen: EOnboardingPages.ImportAddress,
           });
         } else if (walletId === WALLET_TYPE_IMPORTED) {
-          resetToRoute(ERootRoutes.Onboarding, {
-            screen: EOnboardingV2Routes.OnboardingV2,
-            params: {
-              screen: EOnboardingPagesV2.ImportPhraseOrPrivateKey,
+          return runAddAccountFlowOnce(walletId, async () => {
+            try {
+              await backgroundApiProxy.servicePassword.promptPasswordVerify();
+            } catch (error) {
+              errorToastUtils.toastIfError(error);
+              errorToastUtils.showToastOfError(error);
+              return;
+            }
+
+            resetToRoute(ERootRoutes.Onboarding, {
+              screen: EOnboardingV2Routes.OnboardingV2,
               params: {
-                defaultTab: EOnboardingV2ImportPhraseOrPrivateKeyTab.PrivateKey,
+                screen: EOnboardingPagesV2.ImportPhraseOrPrivateKey,
+                params: {
+                  defaultTab:
+                    EOnboardingV2ImportPhraseOrPrivateKeyTab.PrivateKey,
+                },
               },
-            },
+            });
           });
         } else if (walletId === WALLET_TYPE_EXTERNAL) {
           navigation.pushModal(EModalRoutes.OnboardingModal, {

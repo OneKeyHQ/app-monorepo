@@ -1,6 +1,7 @@
 import {
   DEVICE,
   EConnectorInteraction,
+  UI_REQUEST_DEFAULT_TIMEOUT_MS,
   resolveSearchTargetReusePolicy,
 } from '@onekeyfe/hwk-adapter-core';
 import { HardwareErrorCode } from '@onekeyfe/hwk-adapter-core/errors';
@@ -15,6 +16,8 @@ import {
   EThirdPartyHardwareUiAction,
   type IThirdPartyHardwareUiState,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { IOneKeyDeviceFeatures } from '@onekeyhq/shared/types/device';
 import { EHardwareVendor } from '@onekeyhq/shared/types/device';
@@ -24,6 +27,7 @@ import { registerBleBindingUi } from './registerBleBindingUi';
 
 import type {
   DeviceInfo,
+  IAdapterUiResponse,
   IDeviceManagerOperationContext,
   IHardwareWallet,
   IThirdPartyConnectedDevicePayload,
@@ -38,6 +42,12 @@ import type {
 
 const TREZOR_THP_TRACE_KEY = 'TrezorTHPTrace';
 const TREZOR_FEATURES_EVENT = 'features';
+// Mirror Ledger's retry + connect-and-unlock recovery: some Trezor models
+// stay hidden on USB after replug until unlocked, and OS re-enumeration can
+// lag briefly. Retry twice silently before prompting the user to unlock.
+const TREZOR_DEVICE_NOT_FOUND_SCAN_RETRIES = 2;
+const TREZOR_DEVICE_NOT_FOUND_RETRY_DELAY_MS = 800;
+const TREZOR_DEVICE_NOT_FOUND_MAX_CONFIRMS = 3;
 const TREZOR_PROCESSING_UI_EXCLUDED_HW_METHODS = new Set([
   'cancel',
   'connectDevice',
@@ -172,6 +182,11 @@ export class TrezorAdapter
 
   private readonly _featuresDeviceIdByConnectId = new Map<string, string>();
 
+  private _pendingDeviceNotFoundPrompt:
+    | { resolve: (outcome: 'confirmed' | 'cancelled' | 'timedOut') => void }
+    | undefined;
+
+  private _pendingDeviceNotFoundDelay: { cancel: () => void } | undefined;
   readonly cancelBleBinding: (bindingSessionId: string) => void;
 
   constructor(hw: IHardwareWallet, disposeSdkEvents?: () => void) {
@@ -582,21 +597,206 @@ export class TrezorAdapter
     }
   }
 
+  private _isDeviceNotFoundResult(result: unknown): boolean {
+    if (!result || typeof result !== 'object') {
+      return false;
+    }
+    const response = result as {
+      success?: unknown;
+      payload?: { code?: unknown };
+    };
+    return (
+      response.success === false &&
+      response.payload?.code === HardwareErrorCode.DeviceNotFound
+    );
+  }
+
+  private _abortPendingDeviceNotFoundRecovery(): void {
+    const delay = this._pendingDeviceNotFoundDelay;
+    this._pendingDeviceNotFoundDelay = undefined;
+    delay?.cancel();
+
+    const prompt = this._pendingDeviceNotFoundPrompt;
+    this._pendingDeviceNotFoundPrompt = undefined;
+    prompt?.resolve('cancelled');
+  }
+
+  private _waitForDeviceNotFoundRetryDelay(): Promise<boolean> {
+    return new Promise<boolean>((resolve) => {
+      const state: {
+        settled: boolean;
+        timer?: ReturnType<typeof setTimeout>;
+        entry?: { cancel: () => void };
+      } = { settled: false };
+      const finish = (shouldContinue: boolean) => {
+        if (state.settled) return;
+        state.settled = true;
+        if (state.timer !== undefined) {
+          clearTimeout(state.timer);
+        }
+        if (state.entry && this._pendingDeviceNotFoundDelay === state.entry) {
+          this._pendingDeviceNotFoundDelay = undefined;
+        }
+        resolve(shouldContinue);
+      };
+      state.entry = { cancel: () => finish(false) };
+      this._pendingDeviceNotFoundDelay?.cancel();
+      this._pendingDeviceNotFoundDelay = state.entry;
+      state.timer = setTimeout(
+        () => finish(true),
+        TREZOR_DEVICE_NOT_FOUND_RETRY_DELAY_MS,
+      );
+    });
+  }
+
+  private _waitForDeviceNotFoundConfirm(): Promise<
+    'confirmed' | 'cancelled' | 'timedOut'
+  > {
+    this._pendingDeviceNotFoundPrompt?.resolve('cancelled');
+    return new Promise<'confirmed' | 'cancelled' | 'timedOut'>((resolve) => {
+      const state: {
+        settled: boolean;
+        timeoutId?: ReturnType<typeof setTimeout>;
+      } = { settled: false };
+      const entry = {
+        resolve: (outcome: 'confirmed' | 'cancelled' | 'timedOut') => {
+          if (state.settled) return;
+          state.settled = true;
+          if (state.timeoutId !== undefined) {
+            clearTimeout(state.timeoutId);
+          }
+          if (this._pendingDeviceNotFoundPrompt === entry) {
+            this._pendingDeviceNotFoundPrompt = undefined;
+          }
+          resolve(outcome);
+        },
+      };
+      this._pendingDeviceNotFoundPrompt = entry;
+      state.timeoutId = setTimeout(
+        () => entry.resolve('timedOut'),
+        UI_REQUEST_DEFAULT_TIMEOUT_MS,
+      );
+      this.emitUiEvent({
+        kind: 'request',
+        type: EThirdPartyHardwareUiAction.requestDeviceNotFound,
+        payload: {
+          vendor: EHardwareVendor.trezor,
+          reason: 'device-not-found',
+          message: appLocale.intl.formatMessage(
+            { id: ETranslations.device_stage_connect_vendor__desc },
+            { vendor: 'Trezor' },
+          ),
+        },
+      });
+    });
+  }
+
+  private async _runWithDeviceNotFoundRecovery<T>(
+    invoke: () => Promise<T>,
+  ): Promise<T> {
+    let confirmRound = 0;
+    let lastResult = await invoke();
+    while (this._isDeviceNotFoundResult(lastResult)) {
+      let cancelled = false;
+      for (
+        let retry = 0;
+        retry < TREZOR_DEVICE_NOT_FOUND_SCAN_RETRIES;
+        retry += 1
+      ) {
+        // eslint-disable-next-line no-await-in-loop
+        const shouldContinue = await this._waitForDeviceNotFoundRetryDelay();
+        if (!shouldContinue) {
+          cancelled = true;
+          break;
+        }
+        // eslint-disable-next-line no-await-in-loop
+        lastResult = await invoke();
+        if (!this._isDeviceNotFoundResult(lastResult)) {
+          return lastResult;
+        }
+      }
+      if (cancelled) {
+        return {
+          success: false,
+          payload: {
+            code: HardwareErrorCode.UserAborted,
+            error: 'User cancelled',
+          },
+        } as T;
+      }
+      if (confirmRound >= TREZOR_DEVICE_NOT_FOUND_MAX_CONFIRMS) {
+        return lastResult;
+      }
+      // eslint-disable-next-line no-await-in-loop
+      const outcome = await this._waitForDeviceNotFoundConfirm();
+      if (outcome === 'timedOut') {
+        return lastResult;
+      }
+      if (outcome !== 'confirmed') {
+        return {
+          success: false,
+          payload: {
+            code: HardwareErrorCode.UserAborted,
+            error: 'User cancelled',
+          },
+        } as T;
+      }
+      confirmRound += 1;
+      this._setUiState(EThirdPartyHardwareUiAction.processing);
+      // eslint-disable-next-line no-await-in-loop
+      lastResult = await invoke();
+    }
+    return lastResult;
+  }
+
+  override uiResponse(response: IAdapterUiResponse): void {
+    if (
+      response.type === UI_RESPONSE.RECEIVE_DEVICE_CONNECT &&
+      this._pendingDeviceNotFoundPrompt
+    ) {
+      const confirmed = Boolean(
+        (response.payload as { confirmed?: boolean } | undefined)?.confirmed,
+      );
+      defaultLogger.hardware.sdkLog.log(
+        `[3rdPartyHW][Trezor] uiResponse handled locally type=${response.type} confirmed=${String(confirmed)}`,
+      );
+      const prompt = this._pendingDeviceNotFoundPrompt;
+      this._pendingDeviceNotFoundPrompt = undefined;
+      prompt.resolve(confirmed ? 'confirmed' : 'cancelled');
+      return;
+    }
+    super.uiResponse(response);
+  }
+
+  override cancel(connectId?: string): void {
+    this._abortPendingDeviceNotFoundRecovery();
+    super.cancel(connectId);
+  }
+
   private _createProcessingAwareHw(hw: IHardwareWallet): IHardwareWallet {
     return new Proxy(hw, {
-      get: (target, property, receiver) => {
-        const value: unknown = Reflect.get(target, property, receiver);
+      get: (target, property) => {
+        const value: unknown = Reflect.get(target, property, target);
         if (typeof property !== 'string' || typeof value !== 'function') {
           return value;
         }
         const boundMethod = (value as (...args: unknown[]) => unknown).bind(
           target,
         );
-        if (TREZOR_PROCESSING_UI_EXCLUDED_HW_METHODS.has(property)) {
+        if (
+          property.startsWith('_') ||
+          TREZOR_PROCESSING_UI_EXCLUDED_HW_METHODS.has(property)
+        ) {
           return boundMethod;
         }
         return (...args: unknown[]) =>
-          this._runWithProcessing(() => Promise.resolve(boundMethod(...args)));
+          this._runWithProcessing(() => {
+            const invoke = () => Promise.resolve(boundMethod(...args));
+            if (property === 'bindBleDevice') {
+              return invoke();
+            }
+            return this._runWithDeviceNotFoundRecovery(invoke);
+          });
       },
     });
   }
@@ -1109,7 +1309,9 @@ export class TrezorAdapter
       };
     }
     return this._runWithProcessing(() =>
-      deviceSettings(connectId, params, operationContext),
+      this._runWithDeviceNotFoundRecovery(() =>
+        deviceSettings(connectId, params, operationContext),
+      ),
     );
   }
 
@@ -1130,7 +1332,9 @@ export class TrezorAdapter
       };
     }
     return this._runWithProcessing(() =>
-      setBrightness(connectId, params, operationContext),
+      this._runWithDeviceNotFoundRecovery(() =>
+        setBrightness(connectId, params, operationContext),
+      ),
     );
   }
 
@@ -1151,7 +1355,9 @@ export class TrezorAdapter
       };
     }
     return this._runWithProcessing(() =>
-      changePin(connectId, params, operationContext),
+      this._runWithDeviceNotFoundRecovery(() =>
+        changePin(connectId, params, operationContext),
+      ),
     );
   }
 
@@ -1171,12 +1377,15 @@ export class TrezorAdapter
       };
     }
     return this._runWithProcessing(() =>
-      wipeDevice(connectId, operationContext),
+      this._runWithDeviceNotFoundRecovery(() =>
+        wipeDevice(connectId, operationContext),
+      ),
     );
   }
 
   async reset(): Promise<void> {
     defaultLogger.hardware.sdkLog.log('[3rdPartyHW][Trezor] reset()');
+    this._abortPendingDeviceNotFoundRecovery();
     const operationId = this.activeOperationId;
     this.activeOperationId = undefined;
     if (operationId) {

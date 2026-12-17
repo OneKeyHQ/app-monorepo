@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 
 import { cloneDeep } from 'lodash';
 
@@ -54,6 +54,31 @@ import {
 export const homeResettingFlags: Record<string, number> = {};
 
 const uniqByFn = getMarketWatchlistKey;
+
+function isSameWatchListV2(
+  prev: IMarketWatchListItemV2[] | undefined,
+  next: IMarketWatchListItemV2[],
+): boolean {
+  if (!prev || prev.length !== next.length) {
+    return false;
+  }
+  for (let i = 0; i < prev.length; i += 1) {
+    const a = prev[i];
+    const b = next[i];
+    if (
+      a.chainId !== b.chainId ||
+      a.contractAddress !== b.contractAddress ||
+      a.assetId !== b.assetId ||
+      a.stockId !== b.stockId ||
+      a.perpsCoin !== b.perpsCoin ||
+      a.isNative !== b.isNative ||
+      a.sortIndex !== b.sortIndex
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
 
 let watchQueue: Promise<unknown> = Promise.resolve();
 const watchOps = new Map<string, [boolean, Promise<unknown>]>();
@@ -722,7 +747,12 @@ class ContextJotaiActionsMarketV2 extends ContextJotaiActionsBase {
 
   // Existing WatchList Actions
   flushWatchListV2Atom = contextAtomMethod(
-    (_, set, payload: IMarketWatchListItemV2[]) => {
+    (get, set, payload: IMarketWatchListItemV2[]) => {
+      // Avoid emitting a fresh empty/identical snapshot on focus refreshes;
+      // new array references bypass watchlist hook focus throttling and re-trigger loading.
+      if (isSameWatchListV2(get(marketWatchListV2Atom()).data, payload)) {
+        return;
+      }
       const result = { data: payload };
       set(marketWatchListV2Atom(), result);
     },
@@ -1108,6 +1138,20 @@ export function useWatchListV2Actions() {
     addPerpsIntoWatchListV2,
     removePerpsFromWatchListV2,
   });
+}
+
+export function useRefreshWatchListV2OnEvents(
+  actions: ReturnType<typeof useWatchListV2Actions>,
+) {
+  useEffect(() => {
+    const refresh = () => actions.current.refreshWatchListV2();
+    appEventBus.on(EAppEventBusNames.RefreshMarketWatchList, refresh);
+    appEventBus.on(EAppEventBusNames.MarketWatchListV2Changed, refresh);
+    return () => {
+      appEventBus.off(EAppEventBusNames.RefreshMarketWatchList, refresh);
+      appEventBus.off(EAppEventBusNames.MarketWatchListV2Changed, refresh);
+    };
+  }, [actions]);
 }
 
 export function useTokenDetailActions() {

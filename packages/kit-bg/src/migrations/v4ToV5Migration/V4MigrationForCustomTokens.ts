@@ -34,14 +34,10 @@ export class V4MigrationForCustomTokens extends V4MigrationManagerBase {
   }) {
     await this.v4dbHubs.logger.runAsyncWithCatch(
       async () => {
-        console.log('======>>>>>v4Account: ', v4Account);
-        console.log('======>>>>>v5Account: ', v5Account);
         const v4AccountTokens = await this.getV4AccountTokens();
         if (Object.keys(v4AccountTokens ?? {}).length === 0) {
           return;
         }
-
-        console.log('======>>>>>v4AccountTokens: ', v4AccountTokens);
 
         const matchedTokens: {
           networkId: string;
@@ -84,7 +80,6 @@ export class V4MigrationForCustomTokens extends V4MigrationManagerBase {
           }
         }
 
-        console.log('======>>>>>Matched Tokens: ', matchedTokens);
         for (const { tokens } of matchedTokens) {
           await this.backgroundApi.serviceCustomToken.addCustomTokenBatch({
             tokens,
@@ -92,7 +87,7 @@ export class V4MigrationForCustomTokens extends V4MigrationManagerBase {
         }
       },
       {
-        name: 'migrateCustomTokens',
+        stage: 'customTokens',
         errorResultFn: () => undefined,
       },
     );

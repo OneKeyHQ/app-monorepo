@@ -13,6 +13,7 @@ export const SignatureConfirmTestIDs = {
   // -- MessageConfirm page --
   MessageConfirmPage: 'sig-confirm-msg-page',
   MessageConfirmBody: 'sig-confirm-msg-body',
+  MessageConfirmMessage: 'sig-confirm-msg-message',
 
   // -- MessageConfirm actions --
   MessageConfirmFooter: 'sig-confirm-msg-footer',
@@ -33,6 +34,13 @@ export const SignatureConfirmTestIDs = {
   // -- Fee info --
   TxFeeInfo: 'sig-confirm-fee-info',
   TxFeeSelectorTrigger: 'sig-confirm-fee-selector-trigger',
+  TxFeeSubsidyTopUp: 'sig-confirm-fee-subsidy-top-up',
+  TxFeeSubsidyLogin: 'sig-confirm-fee-subsidy-login',
+  TxFeeRowRetry: 'sig-confirm-fee-row-retry',
+  TxFeeCustomSave: 'sig-confirm-fee-custom-save',
+  TxFeeCustomDefault: 'sig-confirm-fee-custom-default',
+  ApprovalAmountInput: 'sig-confirm-approval-amount-input',
+  ApprovalAmountCustomSave: 'sig-confirm-approval-amount-custom-save',
 
   // -- Advanced settings --
   TxAdvancedSettings: 'sig-confirm-tx-advanced',
@@ -81,6 +89,7 @@ export const SignatureConfirmTestIDs = {
   TaskQueuePrevButton: 'sig-confirm-task-queue-prev-btn',
   TaskQueueNextButton: 'sig-confirm-task-queue-next-btn',
   TaskQueueLabel: 'sig-confirm-task-queue-label',
+  TaskQueueSkipButton: 'sig-confirm-task-queue-skip-btn',
 
   // -- Sponsored fees dialog --
   TxFeeSponsoredGotItButton: 'sig-confirm-fee-sponsored-got-it-btn',

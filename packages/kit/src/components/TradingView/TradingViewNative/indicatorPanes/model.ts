@@ -25,6 +25,16 @@ export type IIndicatorPanePreferences = {
   referenceHeight?: number;
 };
 
+/**
+ * Pane preferences by storage key, as charts last read or saved them. A
+ * chart's owner keeps it across the chart's remounts, so the new chart lays
+ * out its first frame with them: storage answers a few frames later.
+ */
+export type IIndicatorPanePreferencesCache = Map<
+  string,
+  IIndicatorPanePreferences
+>;
+
 function isPositive(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0;
 }
@@ -104,7 +114,9 @@ export function arrangeIndicatorPanes(
         preferredHeight: Platform.select({
           ios: undefined,
           android: undefined,
-          default: height === undefined ? undefined : height * scale,
+          // A pane with a height of its own, e.g. a compared symbol's, keeps
+          // it until the user sizes the pane.
+          default: height === undefined ? pane.preferredHeight : height * scale,
         }),
       };
     })

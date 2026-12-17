@@ -130,6 +130,7 @@ export class PageScene extends BaseScene {
     event: string;
     elapsedMs?: number;
     deadlineMs?: number;
+    detail?: string;
   }) {
     return params;
   }
@@ -199,10 +200,14 @@ export class PageScene extends BaseScene {
     return {};
   }
 
+  /**
+   * Network search after the user stops typing. Never includes the typed
+   * text: a search box takes anything a user pastes.
+   */
   @LogToServer()
   @LogToLocal({ level: 'info' })
-  public chainListSearchPerformed({ keywords }: { keywords: string }) {
-    return { keywords };
+  public chainListSearchPerformed() {
+    return {};
   }
 
   @LogToServer()

@@ -1,6 +1,6 @@
 ---
 name: ui-copy
-description: 编写、精简或审查中英文界面文案：按钮、标题、表单、报错、空状态、toast、确认弹窗、设置项和 i18n 源文案，以及给产品内 AI 生成文案写约束。用于“改下文案”“这个报错怎么写”“界面字太多”“去 AI slop”“审一下这些 key”。长段落的 Slack、文档和文章交给 chinese-writing；翻译交给 gemini-translate。
+description: 编写、精简或审查中英文界面文案（按钮、标题、表单、报错、弹窗、i18n 源文案及产品内 AI 文案约束），用于改文案、审 key、去 AI slop。
 disable-model-invocation: true
 ---
 
@@ -61,6 +61,8 @@ disable-model-invocation: true
 **说明句**：能不出现就不出现。必须有时，中文一句、20 字左右，英文 12 词左右；目的放前面（To get reservation updates, enter your phone number）。背景放展开或 tooltip。
 
 **链接**：链接文字本身说明去向（了解手续费 / Learn about fees），不用「点击这里 / Click here」。
+
+**提示条（Notice）**：正文只写发生了什么、要怎么办，不写动作（查看 / View、了解更多 / Learn more），也不加箭头 ›。动作文字放 `action.primary`，由组件画在句尾或按钮上。
 
 ## 人称和词汇
 

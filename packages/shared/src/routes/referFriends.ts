@@ -3,6 +3,7 @@ import type {
   IEarnWalletHistoryItem,
   IEarnWalletHistoryNetwork,
   IHardwareRecordItem,
+  IInviteSummary,
 } from '../referralCode/type';
 
 export type IReferralPageTab = 'invite' | 'benefits';
@@ -25,7 +26,6 @@ export interface IBtcRewardCodeInfoParam {
 
 export enum EModalReferFriendsRoutes {
   ReferAFriend = 'ReferAFriend',
-  InvitedByFriend = 'InvitedByFriend',
   YourReferred = 'YourReferred',
   InviteCodes = 'InviteCodes',
   YourReferredWalletAddresses = 'YourReferredWalletAddresses',
@@ -53,10 +53,6 @@ export type IModalReferFriendsParamList = {
     code?: string;
     tab?: IReferralPageTab;
     perksEntry?: IPerksOpenEntry;
-  };
-  [EModalReferFriendsRoutes.InvitedByFriend]: {
-    code: string;
-    page?: string;
   };
   [EModalReferFriendsRoutes.YourReferred]: undefined;
   [EModalReferFriendsRoutes.InviteCodes]: {
@@ -94,7 +90,13 @@ export type IModalReferFriendsParamList = {
   [EModalReferFriendsRoutes.EarnReward]: {
     title: string;
   };
-  [EModalReferFriendsRoutes.RewardDistributionHistory]: undefined;
+  [EModalReferFriendsRoutes.RewardDistributionHistory]:
+    | {
+        // The invite home's loaded summary: the payout address row shows at
+        // once and stays when the page's own summary request fails.
+        summaryInfo?: IInviteSummary;
+      }
+    | undefined;
   [EModalReferFriendsRoutes.ReferralLevel]: undefined;
   [EModalReferFriendsRoutes.RedemptionHistory]: undefined;
   [EModalReferFriendsRoutes.PerpsReward]: undefined;

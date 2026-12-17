@@ -429,22 +429,34 @@ describe('DesktopApiSniRequest.uploadFile', () => {
   });
 
   test('times out a stalled upload and releases the archive stream', async () => {
-    requestSpy.mockImplementation(((options: RequestOptions) => {
-      const request = new FakeUploadRequest(options);
-      requests.push(request);
-      return request;
-    }) as unknown as typeof https.request);
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+    try {
+      const firstWrite = new Promise<FakeUploadRequest>((resolve) => {
+        requestSpy.mockImplementation(((options: RequestOptions) => {
+          const request = new FakeUploadRequest(options);
+          request.write.mockImplementation(() => {
+            resolve(request);
+            return false;
+          });
+          return request;
+        }) as unknown as typeof https.request);
+      });
+      const config = baseConfig();
+      const upload = makeApi().uploadFile(config);
+      const request = await Promise.race([
+        firstWrite,
+        upload.then(() => undefined),
+      ]);
 
-    const error = await makeApi()
-      .uploadFile(baseConfig({ timeout: 200 }))
-      .then(
-        () => undefined,
-        (e: unknown) => e,
-      );
+      // Let filesystem validation finish before expiring the stalled write.
+      jest.advanceTimersByTime(config.timeout);
 
-    expect((error as { code?: string }).code).toBe('SNI_TIMEOUT');
-    expect(requests[0].destroy).toHaveBeenCalledTimes(1);
-    expect(streamSpy).toHaveBeenCalled();
+      await expect(upload).rejects.toMatchObject({ code: 'SNI_TIMEOUT' });
+      expect(request?.destroy).toHaveBeenCalledTimes(1);
+      expect(streamSpy).toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   test('cancelRequest aborts an in-flight upload by requestId', async () => {

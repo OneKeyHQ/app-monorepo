@@ -1,51 +1,40 @@
-import { forwardRef, useCallback, useMemo } from 'react';
-import type { ForwardedRef } from 'react';
+import { forwardRef, useCallback } from 'react';
+import type { ForwardedRef, ReactElement } from 'react';
 
-import DraggableFlatList, {
-  OpacityDecorator,
-  ScaleDecorator,
-  ShadowDecorator,
-} from 'react-native-draggable-flatlist';
+import { noop } from 'lodash';
+import { FlatList } from 'react-native';
 
 import {
   usePropsAndStyle,
   useStyle,
-  withStaticProperties,
 } from '@onekeyhq/components/src/shared/tamagui';
-import {
-  EAppEventBusNames,
-  appEventBus,
-} from '@onekeyhq/shared/src/eventBus/appEventBus';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
-
-import { TabsDraggableFlatList } from '../../composite/Tabs/TabsDraggableFlatList';
-
-import sortableListViewUtils from './sortableListViewUtils';
 
 import type { ISortableListViewProps, ISortableListViewRef } from './types';
-import type { StyleProp, ViewStyle } from 'react-native';
 import type {
-  DragEndParams,
-  DraggableFlatListProps,
-  RenderItem,
-} from 'react-native-draggable-flatlist';
-
-const ANIMATION_CONFIG = { damping: 25, stiffness: 400, mass: 0.4 };
+  FlatListProps,
+  ListRenderItem,
+  StyleProp,
+  ViewStyle,
+} from 'react-native';
 
 function BaseSortableListView<T>(
   {
     data,
     keyExtractor,
     renderItem,
-    enabled = true,
-    tabIntegrated,
-    containerStyle = {},
+    enabled: _enabled,
+    tabIntegrated: _tabIntegrated,
+    useFlashList: _useFlashList,
+    containerStyle: _containerStyle,
     contentContainerStyle = {},
     columnWrapperStyle,
     ListHeaderComponentStyle = {},
     ListFooterComponentStyle = {},
-    onDragBegin,
-    onDragEnd,
+    onDragBegin: _onDragBegin,
+    onDragEnd: _onDragEnd,
+    onScrollOffsetChange: _onScrollOffsetChange,
+    renderPlaceholder: _renderPlaceholder,
+    getItemDragDisabled: _getItemDragDisabled,
     ...props
   }: ISortableListViewProps<T>,
   ref: ForwardedRef<ISortableListViewRef<T>> | undefined,
@@ -53,98 +42,59 @@ function BaseSortableListView<T>(
   const [restProps, style] = usePropsAndStyle(props, {
     resolveValues: 'auto',
   });
-  const rawContainerStyle = useStyle(
-    containerStyle as Record<string, unknown>,
-    {
-      resolveValues: 'auto',
-    },
-  );
   const rawContentContainerStyle = useStyle(
     contentContainerStyle as Record<string, unknown>,
-    {
-      resolveValues: 'auto',
-    },
+    { resolveValues: 'auto' },
   );
-
   const columnStyle = useStyle(
     (columnWrapperStyle || {}) as Record<string, unknown>,
-    {
-      resolveValues: 'auto',
-    },
+    { resolveValues: 'auto' },
   );
-
   const listHeaderStyle = useStyle(
     ListHeaderComponentStyle as Record<string, unknown>,
-    {
-      resolveValues: 'auto',
-    },
+    { resolveValues: 'auto' },
   );
-
   const listFooterStyle = useStyle(
     ListFooterComponentStyle as Record<string, unknown>,
-    {
-      resolveValues: 'auto',
-    },
-  );
-  const activeDistance = platformEnv.isNative ? 10 : 1;
-
-  const reloadOnDragBegin = useCallback(
-    (index: number) => {
-      appEventBus.emit(EAppEventBusNames.onDragBeginInListView, undefined);
-      onDragBegin?.(index);
-    },
-    [onDragBegin],
-  );
-  const reloadOnDragEnd = useCallback(
-    (params: DragEndParams<any>) => {
-      const p = sortableListViewUtils.convertToDragEndParamsWithItem(params);
-      onDragEnd?.(p);
-      appEventBus.emit(EAppEventBusNames.onDragEndInListView, undefined);
-    },
-    [onDragEnd],
+    { resolveValues: 'auto' },
   );
 
-  const resolvedContainerStyle = useMemo(
-    () => [{ flex: 1 }, rawContainerStyle],
-    [rawContainerStyle],
+  const handleRenderItem = useCallback<ListRenderItem<T>>(
+    ({ item, index }) =>
+      renderItem({
+        item,
+        index,
+        getIndex: () => index,
+        drag: noop,
+        isActive: false,
+        dragProps: undefined,
+      }) as ReactElement | null,
+    [renderItem],
   );
-
-  const ListComponent = tabIntegrated
-    ? TabsDraggableFlatList
-    : DraggableFlatList;
 
   return (
-    <ListComponent<T>
+    <FlatList<T>
       ref={ref}
       style={style as StyleProp<ViewStyle>}
-      onDragBegin={reloadOnDragBegin}
-      onDragEnd={reloadOnDragEnd}
-      activationDistance={enabled ? activeDistance : 100_000}
-      containerStyle={resolvedContainerStyle}
       columnWrapperStyle={columnWrapperStyle ? columnStyle : undefined}
       ListHeaderComponentStyle={listHeaderStyle}
       ListFooterComponentStyle={listFooterStyle}
       contentContainerStyle={rawContentContainerStyle}
       data={data}
       keyExtractor={keyExtractor}
-      renderItem={renderItem as RenderItem<T>}
+      renderItem={handleRenderItem}
       keyboardDismissMode="on-drag"
       keyboardShouldPersistTaps="handled"
-      animationConfig={ANIMATION_CONFIG}
-      // List slots may be `null`, which the list renders the same as `undefined`.
-      {...(restProps as Partial<DraggableFlatListProps<T>>)}
+      {...(restProps as Partial<FlatListProps<T>>)}
     />
   );
 }
 
 /** @deprecated Use NativeList from @onekeyfe/react-native-native-list for supported content reordering. */
-export const SortableListView = withStaticProperties(
-  forwardRef(BaseSortableListView) as typeof BaseSortableListView,
-  {
-    OpacityDecorator,
-    ScaleDecorator,
-    ShadowDecorator,
+export const SortableListView = forwardRef(BaseSortableListView) as <T>(
+  props: ISortableListViewProps<T> & {
+    ref?: ForwardedRef<ISortableListViewRef<T>>;
   },
-);
+) => ReactElement | null;
 
 export * from './types';
