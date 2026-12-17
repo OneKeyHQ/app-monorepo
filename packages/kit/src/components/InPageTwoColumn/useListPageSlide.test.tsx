@@ -20,7 +20,7 @@ type ISwipe = { translationX: number; velocityX?: number };
 type ISwipeHandlers = {
   onStart?: () => void;
   onUpdate?: (event: ISwipe) => void;
-  onEnd?: (event: ISwipe) => void;
+  onEnd?: (event: ISwipe, isSuccess: boolean) => void;
   isEnabled?: boolean;
 };
 
@@ -206,7 +206,7 @@ describe('useListPageSlide', () => {
     runToEnd();
     act(() => getSwipe().onStart?.());
     getSwipe().onUpdate?.({ translationX: x });
-    act(() => getSwipe().onEnd?.({ translationX: x, velocityX }));
+    act(() => getSwipe().onEnd?.({ translationX: x, velocityX }, true));
     expect(result.current.isClosing).toBe(true);
     expect(getOffset()).toBe(WINDOW_WIDTH);
     act(() => mockFinishTiming?.());
@@ -214,15 +214,27 @@ describe('useListPageSlide', () => {
   });
 
   it.each([
-    { name: 'before the middle of the page', x: 120, velocityX: 0 },
+    { name: 'let go before its middle', x: 120, velocityX: 0 },
     { name: 'flicked back', x: 250, velocityX: -900 },
-  ])('puts the page back when it is let go $name', ({ x, velocityX }) => {
+    {
+      name: 'taken over by the system past its middle',
+      x: 250,
+      velocityX: 0,
+      isSuccess: false,
+    },
+    {
+      name: 'taken over by the system in a flick',
+      x: 60,
+      velocityX: 900,
+      isSuccess: false,
+    },
+  ])('puts the page back when $name', ({ x, velocityX, isSuccess = true }) => {
     const { result, getSwipe, onLeavingChange, onClose, runToEnd, getOffset } =
       setup();
     runToEnd();
     act(() => getSwipe().onStart?.());
     getSwipe().onUpdate?.({ translationX: x });
-    act(() => getSwipe().onEnd?.({ translationX: x, velocityX }));
+    act(() => getSwipe().onEnd?.({ translationX: x, velocityX }, isSuccess));
     expect(onLeavingChange).toHaveBeenLastCalledWith(true);
     act(() => mockFinishTiming?.());
     expect(onLeavingChange).toHaveBeenLastCalledWith(false);

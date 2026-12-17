@@ -116,12 +116,14 @@ export function useListPageSlide({
 
           left.value = Math.max(0, translationX) / windowWidth;
         })
-        .onEnd(({ translationX, velocityX }) => {
+        // Not a success when the system takes the touch over.
+        .onEnd(({ translationX, velocityX }, isSuccess) => {
           'worklet';
 
           const isLeaving =
-            velocityX > SWIPE_FLICK_VELOCITY ||
-            (velocityX > -SWIPE_FLICK_VELOCITY && translationX > width / 2);
+            isSuccess &&
+            (velocityX > SWIPE_FLICK_VELOCITY ||
+              (velocityX > -SWIPE_FLICK_VELOCITY && translationX > width / 2));
           if (isLeaving) runOnJS(startClose)();
           left.value = withTiming(
             isLeaving ? 1 : 0,
