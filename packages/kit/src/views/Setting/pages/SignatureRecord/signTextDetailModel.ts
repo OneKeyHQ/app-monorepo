@@ -377,14 +377,18 @@ export function buildSignTextDetail(item: ISignedMessage): ISignTextDetail {
     text: source,
     ...(source !== raw && { raw }),
   } as const;
-  if (
-    item.contentType !== 'json' ||
-    (item.network?.impl === IMPL_EVM && !item.signingContext?.method)
-  ) {
-    return fallback;
-  }
+  if (item.contentType !== 'json') return fallback;
   try {
     if (!scanSignedJson(source, DETAIL_SCAN_LIMITS)) return fallback;
+    if (item.network?.impl === IMPL_EVM && !item.signingContext?.method) {
+      // Legacy history does not identify a signing method. Only edit whitespace.
+      return {
+        ...fallback,
+        text:
+          formatSignedJsonPreview(source, MAX_SIGNED_JSON_LENGTH)?.body ??
+          source,
+      };
+    }
     const root = parseSignedJson(source);
     if (!root || !isContainer(root)) return fallback;
     if (!isEvmTypedDataRecord(item)) {

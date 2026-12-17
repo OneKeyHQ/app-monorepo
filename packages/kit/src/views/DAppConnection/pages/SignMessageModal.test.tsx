@@ -286,6 +286,60 @@ it('waits for the device and shows the signed Trezor domain and the full request
   });
 });
 
+it('shows the external RPC amount unchanged in the summary and expanded message', async () => {
+  const forwarded =
+    '{"primaryType":"Claim","types":{"EIP712Domain":[],"Claim":[{"name":"amount","type":"uint256"}]},"domain":{},"message":{"amount":9007199254740993}}';
+  const unsignedMessage = {
+    ...softwareRequest.unsignedMessage,
+    message: forwarded.replace('993', '992'),
+    payload: ['0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', forwarded],
+  };
+  mockRequest = {
+    ...softwareRequest,
+    accountId: 'external--0',
+    unsignedMessage,
+  };
+  await act(async () => {
+    render(<SignMessageModal />);
+  });
+  expect(mockGetDevice).not.toHaveBeenCalled();
+  fireEvent.click(
+    screen.getByTestId(DAppConnectionTestIDs.SignMessageToggleRaw),
+  );
+  expect(
+    screen
+      .getAllByRole<HTMLTextAreaElement>('textbox')
+      .map((field) => field.value),
+  ).toEqual([forwarded, forwarded]);
+});
+
+it('resolves Keystone for non-domain V4 and keeps the forwarded amount in both views', async () => {
+  const message =
+    '{"primaryType":"Claim","types":{"EIP712Domain":[],"Claim":[{"name":"amount","type":"uint256"},{"name":"proof","type":"Proof"}],"Proof":[]},"domain":{},"message":{"amount":9007199254740993,"proof":null}}';
+  mockRequest = {
+    ...domainOnlyRequest,
+    unsignedMessage: { ...domainOnlyRequest.unsignedMessage, message },
+  };
+  mockGetDevice.mockResolvedValueOnce({
+    status: 'resolved',
+    vendor: EHardwareVendor.keystone,
+  });
+  await act(async () => {
+    render(<SignMessageModal />);
+  });
+  expect(mockGetDevice).toHaveBeenCalledWith({
+    accountId: domainOnlyRequest.accountId,
+  });
+  fireEvent.click(
+    screen.getByTestId(DAppConnectionTestIDs.SignMessageToggleRaw),
+  );
+  expect(
+    screen
+      .getAllByRole<HTMLTextAreaElement>('textbox')
+      .map((field) => field.value),
+  ).toEqual([message, message]);
+});
+
 it('shows the same effective Keystone integer in the summary and full message after cleanup', async () => {
   const message =
     '{"types":{"EIP712Domain":[{"name":"amount","type":"uint256"}]},"primaryType":"EIP712Domain","domain":{"amount":9007199254740993},"message":{}}';

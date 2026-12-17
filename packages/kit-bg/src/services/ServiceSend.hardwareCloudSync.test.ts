@@ -9,6 +9,7 @@ import {
   prepareEvmSoftwareMessageForConfirmation,
   validateTypedSignMessageDataV3V4,
 } from '@onekeyhq/shared/src/utils/messageUtils';
+import { stableStringify } from '@onekeyhq/shared/src/utils/stringUtils';
 import {
   EMessageTypesBtc,
   EMessageTypesEth,
@@ -139,7 +140,7 @@ describe('final background Cloud key signing boundary', () => {
   });
 
   test.each(['string', 'object'] as const)(
-    'permits large EIP-712 %s messages after normal JSON serialization',
+    'permits large EIP-712 %s messages after stable serialization',
     async (representation) => {
       const h = createHarness();
       const typedData = {
@@ -164,7 +165,7 @@ describe('final background Cloud key signing boundary', () => {
       ).resolves.toBe('synthetic-test-result');
       expect(h.signMessage).toHaveBeenCalledTimes(1);
       expect(h.signMessage.mock.calls[0][0]).toMatchObject({
-        messages: [{ message: JSON.stringify(typedData) }],
+        messages: [{ message: stableStringify(typedData) }],
       });
     },
   );
@@ -470,7 +471,10 @@ describe('signMessageWithHistory', () => {
     );
   });
 
-  it.each([EMessageTypesEth.TYPED_DATA_V3, EMessageTypesEth.TYPED_DATA_V4])(
+  it.each([
+    EMessageTypesEth.TYPED_DATA_V3,
+    EMessageTypesEth.TYPED_DATA_V4,
+  ] as const)(
     'records the normalized payload passed to the software signer for %s',
     async (method) => {
       const { service, signMessage } = createHarness();
@@ -478,10 +482,11 @@ describe('signMessageWithHistory', () => {
       const message = typedSource(
         '{"value":1.00000000000000001,"exact":"9007199254740993","proof":{},"spoof":"ignored"}',
       );
-      const signedPayload = JSON.stringify({
+      const expected = {
         ...typedMessage,
         message: { value: 1, exact: '9007199254740993', proof: {} },
-      });
+      };
+      const signedPayload = stableStringify(expected);
       const unsignedMessage = { type: method, message };
       const result = await service.signMessageWithHistory({
         accountId,
@@ -498,7 +503,7 @@ describe('signMessageWithHistory', () => {
       });
       expect(signDigest).toHaveBeenCalledWith(
         Buffer.from(
-          hashMessage({ messageType: method, message: signedPayload }).slice(2),
+          hashMessage({ messageType: method, message: expected }).slice(2),
           'hex',
         ),
       );
@@ -899,7 +904,7 @@ describe('signMessageWithHistory', () => {
       message: { value1: '5', value: '7', exact: '9007199254740993' },
     };
     const message = JSON.stringify(original);
-    const signedPayload = JSON.stringify({
+    const signedPayload = stableStringify({
       ...typedMessage,
       message: { value: '7', exact: '9007199254740993' },
     });

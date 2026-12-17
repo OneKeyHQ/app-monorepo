@@ -2,6 +2,7 @@
 import { EMessageTypesEth } from '../../types/message';
 
 import * as messageUtils from './messageUtils';
+import { stableStringify } from './stringUtils';
 
 function getEip712SolidityTypes() {
   const types = ['bool', 'address', 'string', 'bytes'];
@@ -21,6 +22,27 @@ function getEip712SolidityTypes() {
 const eip712SolidityTypes = getEip712SolidityTypes();
 
 describe('messageUtils', () => {
+  it('serializes the cleaned structure deterministically and preserves the request on lossy serialization', () => {
+    const type = EMessageTypesEth.TYPED_DATA_V4;
+    const data = {
+      types: { Claim: [{ name: 'amount', type: 'uint256' }] },
+      primaryType: 'Claim',
+      domain: {},
+      message: { amount: '9007199254740993' },
+    };
+    const message = JSON.stringify({
+      ...data,
+      message: { ...data.message, ignored: 'drop' },
+    });
+    expect(
+      messageUtils.getValidUnsignedMessage({ type, message }).message,
+    ).toBe(stableStringify(data));
+    const overflow = message.replace('"9007199254740993"', '1e400');
+    expect(
+      messageUtils.getValidUnsignedMessage({ type, message: overflow }).message,
+    ).toBe(overflow);
+  });
+
   describe('validateSignMessageData', () => {
     test('should throw if no from address', async () => {
       const message = '0x879a05';

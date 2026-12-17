@@ -35,10 +35,20 @@ jest.mock('@onekeyhq/components', () => {
       />
     ),
     ScrollView: Container,
-    SegmentControl: ({ onChange }: { onChange: (value: string) => void }) => (
-      <button type="button" onClick={() => onChange('raw')}>
-        Raw Data
-      </button>
+    SegmentControl: ({
+      onChange,
+      options,
+    }: {
+      onChange: (value: string) => void;
+      options: { value: string; label: string }[];
+    }) => (
+      <>
+        {options.map(({ value, label }) => (
+          <button key={value} type="button" onClick={() => onChange(value)}>
+            {value === 'raw' ? 'Raw Data' : label}
+          </button>
+        ))}
+      </>
     ),
     SizableText: Container,
     XStack: Container,
@@ -69,6 +79,9 @@ it('renders and copies the original signed text from Raw Data', () => {
   render(mockShow.mock.calls[0][0].renderContent);
 
   expect(screen.getByText('9007199254740993')).toBeTruthy();
+  expect(
+    screen.queryByRole('button', { name: 'settings.sign_text' }),
+  ).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Raw Data' }));
   expect(screen.getByText(source, { normalizer: (text) => text })).toBeTruthy();
   fireEvent.click(screen.getByTestId('signature-signed-text-detail-copy'));
@@ -288,6 +301,14 @@ it.each([
     } as ISignedMessage);
     render(mockShow.mock.calls[0][0].renderContent);
     expect(screen.getByText(displayValue)).toBeTruthy();
+    fireEvent.click(screen.getByTestId('signature-signed-text-detail-copy'));
+    expect(mockCopyText).toHaveBeenLastCalledWith(signedPayload);
+    fireEvent.click(screen.getByRole('button', { name: 'settings.sign_text' }));
+    expect(
+      screen.getByText(signedPayload, { normalizer: (text) => text }),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByTestId('signature-signed-text-detail-copy'));
+    expect(mockCopyText).toHaveBeenLastCalledWith(signedPayload);
     fireEvent.click(screen.getByRole('button', { name: 'Raw Data' }));
     expect(screen.getByText(message)).toBeTruthy();
     fireEvent.click(screen.getByTestId('signature-signed-text-detail-copy'));
@@ -315,7 +336,11 @@ it('keeps legacy EVM addresses in the original text and only copies the account 
     network: { impl: 'evm' },
   } as ISignedMessage);
   render(mockShow.mock.calls[0][0].renderContent);
-  expect(screen.getByText(source)).toBeTruthy();
+  expect(
+    screen.getByText(JSON.stringify(JSON.parse(source), null, 2), {
+      normalizer: (text) => text,
+    }),
+  ).toBeTruthy();
   expect(
     screen.queryAllByTestId('signature-signed-text-detail-copy-value'),
   ).toHaveLength(0);

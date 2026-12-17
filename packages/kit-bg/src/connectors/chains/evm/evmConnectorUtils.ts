@@ -1,8 +1,8 @@
-import { addHexPrefix, isValidAddress } from '@ethereumjs/util';
 import { cloneDeep, isNil } from 'lodash';
 
 import type { IEncodedTxEvm } from '@onekeyhq/core/src/chains/evm/types';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { getExternalTypedDataArgument } from '@onekeyhq/shared/src/utils/messageUtils';
 import numberUtils from '@onekeyhq/shared/src/utils/numberUtils';
 import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 
@@ -37,10 +37,6 @@ function parseSendTransactionParams({
     method,
     callParams,
   };
-}
-
-function isSigningAddress(value: unknown) {
-  return typeof value === 'string' && isValidAddress(addHexPrefix(value));
 }
 
 function parseSignMessageParams({
@@ -83,11 +79,8 @@ function parseSignMessageParams({
       messageData = first;
     } else if (method === 'eth_sign') {
       messageData = second;
-    } else if (isSigningAddress(first)) {
-      messageData = second;
-    } else if (isSigningAddress(second)) {
-      // The legacy typed-data RPC accepts data first and can select V4.
-      messageData = first;
+    } else {
+      messageData = getExternalTypedDataArgument(callParams);
     }
   }
   return {

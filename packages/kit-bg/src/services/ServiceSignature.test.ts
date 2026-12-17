@@ -39,14 +39,63 @@ describe('signature history storage', () => {
     servicePrimeCloudSync: { timeNow: async () => 1_700_000_000_000 },
   } as never);
   const service = Object.create(ServiceSignature.prototype) as ServiceSignature;
+  const networkLookup = jest.fn();
   Object.defineProperty(service, 'backgroundApi', {
     value: {
       serviceNetwork: {
-        getNetwork: async () => ({ id: networkId, impl: 'evm' }),
+        getNetwork: async () => {
+          networkLookup();
+          return { id: networkId, impl: 'evm' };
+        },
+        getVaultSettings: async () => ({}),
+      },
+      serviceDiscovery: {
+        buildWebsiteIconUrl: async (url: string) => url,
       },
       serviceAccount: { getAccountAddressForApi: async () => address },
     },
   });
+
+  it.each([
+    'getSignedMessages',
+    'getSignedTransactions',
+    'getConnectedSites',
+  ] as const)(
+    'filters and orders before paging and enriching %s',
+    async (method) => {
+      const records = Array.from({ length: 23 }, (_, index) => {
+        const chain = index === 22 ? 'evm--2' : networkId;
+        const owner = index === 21 ? '0xffff' : '0xabCd';
+        return {
+          id: String(index),
+          createdAt: index,
+          networkId: chain,
+          address: owner,
+          networkIds: [chain],
+          addresses: [owner],
+          contentType: 'text',
+          message: 'test',
+          url: 'https://example.test',
+          dataStringify: '{}',
+        };
+      });
+      jest
+        .spyOn(localDb, 'getAllRecords')
+        .mockResolvedValue({ records } as never);
+      const filter = { networkId, address: 'BC' };
+      const pages = await Promise.all(
+        [0, 10, 20, 21].map((offset) =>
+          service[method]({ ...filter, limit: 10, offset }),
+        ),
+      );
+      expect(pages.map((page) => page.length)).toEqual([10, 10, 1, 0]);
+      expect(
+        pages.flatMap((page) => page.map((item) => item.createdAt)),
+      ).toEqual(Array.from({ length: 21 }, (_, i) => 20 - i));
+      expect(networkLookup).toHaveBeenCalledTimes(21);
+      expect(await service[method](filter)).toHaveLength(21);
+    },
+  );
 
   const decodeLogger = () =>
     jest

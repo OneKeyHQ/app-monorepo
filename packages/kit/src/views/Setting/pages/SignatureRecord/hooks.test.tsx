@@ -189,17 +189,18 @@ describe('useGetSignatureSections', () => {
       expect(result.current.sections[0]?.data).toEqual(items);
       expect(result.current.pageFailures).toBe(0);
       expect(result.current.hasError).toBe(false);
-      expect(result.current.hasMore).toBe(false);
+      expect(result.current.hasMore).toBe(true);
     },
   );
 
   it.each([
     { networkId: 'evm--1' },
     { networkId: 'onekeyall--0', searchContent: '0xabc' },
-  ])('loads all matches in one request for %j', async (filter) => {
-    const items = records(0, 12);
-    const method = jest.fn((_params: ISignatureItemQueryParams) =>
-      Promise.resolve(items),
+  ])('pages matches without gaps for %j', async (filter) => {
+    const items = records(0, 21);
+    const method = jest.fn(
+      ({ offset = 0, limit = 10 }: ISignatureItemQueryParams) =>
+        Promise.resolve(items.slice(offset, offset + limit)),
     );
     const Wrapper = ({ children }: PropsWithChildren) => (
       <SignatureContext.Provider value={filter}>
@@ -211,20 +212,25 @@ describe('useGetSignatureSections', () => {
     });
 
     await waitFor(() => {
-      expect(result.current.sections[0]?.data).toHaveLength(12);
+      expect(result.current.sections[0]?.data).toEqual(items.slice(0, 10));
     });
+    expect(result.current.hasMore).toBe(true);
+    await act(() => result.current.onEndReached());
+    expect(result.current.sections[0]?.data).toEqual(items.slice(0, 20));
+    await act(() => result.current.onEndReached());
+    expect(result.current.sections[0]?.data).toEqual(items);
     expect(result.current.hasMore).toBe(false);
     await act(() => result.current.onEndReached());
-    expect(method.mock.calls).toEqual([
-      [
+    expect(method.mock.calls).toEqual(
+      [0, 10, 20].map((offset) => [
         {
           networkId: filter.networkId,
           address: filter.searchContent,
-          offset: 0,
+          offset,
           limit: 10,
         },
-      ],
-    ]);
+      ]),
+    );
   });
 
   it('deduplicates requests and resumes at the failed offset without gaps', async () => {

@@ -10,7 +10,6 @@ import {
 
 import { useRouteIsFocusedWhenEnabled } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
-import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import type { ISignatureItemQueryParams } from '@onekeyhq/shared/types/signatureRecord';
 
 import { SignatureContext } from './Context';
@@ -98,17 +97,11 @@ export const useGetSignatureSections = <T extends { createdAt: number }>(
           const items = await request({ ...query, offset, limit: PAGE_SIZE });
           if (session.current !== active) return;
 
-          const filtered =
-            Boolean(query.address) ||
-            Boolean(
-              query.networkId &&
-              !networkUtils.isAllNetwork({ networkId: query.networkId }),
-            );
           active.nextOffset += items.length;
           active.state = {
             query,
             items: [...active.state.items, ...items],
-            hasMore: !filtered && items.length >= PAGE_SIZE,
+            hasMore: items.length >= PAGE_SIZE,
             failures: 0,
             isLoading: false,
           };

@@ -139,7 +139,7 @@ function DAppSignMessageContent({
       type === EMessageTypesEth.TYPED_DATA_V1 ||
       type === EMessageTypesEth.TYPED_DATA_V3 ||
       type === EMessageTypesEth.TYPED_DATA_V4
-        ? getMessagePageText(unsignedMessage)
+        ? getMessagePageText(unsignedMessage, signer)
         : message;
     return (
       <YStack gap="$2">
@@ -161,7 +161,7 @@ function DAppSignMessageContent({
         ) : null}
       </YStack>
     );
-  }, [intl, unsignedMessage, showRawMessage]);
+  }, [intl, unsignedMessage, signer, showRawMessage]);
 
   const primaryType = usePromiseResult(
     async () => parsePrimaryType({ unsignedMessage }),

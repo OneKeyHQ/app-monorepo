@@ -315,17 +315,21 @@ function MessageConfirm() {
         : undefined,
     [unsignedMessage, signer],
   );
+  const messageText = useMemo(
+    () => (signer ? getMessagePageText(unsignedMessage, signer) : ''),
+    [unsignedMessage, signer],
+  );
   const typedData = useMemo(() => {
     const isTypedData = [
       EMessageTypesEth.TYPED_DATA_V1,
       EMessageTypesEth.TYPED_DATA_V3,
       EMessageTypesEth.TYPED_DATA_V4,
     ].includes(unsignedMessage.type as EMessageTypesEth);
-    if (!isTypedData) {
+    if (!isTypedData || messageContent?.kind === 'raw') {
       return undefined;
     }
     try {
-      const parsed: unknown = JSON.parse(unsignedMessage.message);
+      const parsed: unknown = JSON.parse(messageText);
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
         return parsed as ISignatureConfirmPageInput['typedData'];
       }
@@ -333,7 +337,7 @@ function MessageConfirm() {
       // Not JSON: the page shows the message as it came.
     }
     return undefined;
-  }, [unsignedMessage.message, unsignedMessage.type]);
+  }, [messageText, messageContent, unsignedMessage.type]);
   const pageModel = useMemo(() => {
     if (!isNewConfirmLayout || isMessageParserPending || !messageContent) {
       return undefined;
@@ -342,8 +346,7 @@ function MessageConfirm() {
       messageContent.kind === 'raw' ? 'hex' : messageContent.kind;
     // What is signed goes beyond the text the page shows (an Aptos message's prefix, address, app, chain and nonce).
     const isMessageInPart =
-      messageContent.kind === 'text' &&
-      getMessagePageText(unsignedMessage) !== messageContent.text;
+      messageContent.kind === 'text' && messageText !== messageContent.text;
     return buildSignatureConfirmPageModel({
       kind: 'message',
       // A fallback display is the app's own placeholder: the page shows the message instead.
@@ -371,7 +374,7 @@ function MessageConfirm() {
     sourceInfo?.origin,
     typedData,
     messageContent,
-    unsignedMessage,
+    messageText,
   ]);
 
   const showMessageHeaderInfo = useMemo(
@@ -542,8 +545,8 @@ function MessageConfirm() {
       : findingDetails.pushedPage,
   });
   const messageDataGroup = useMemo(
-    () => [{ title: 'DATA', data: getMessagePageText(unsignedMessage) }],
-    [unsignedMessage],
+    () => [{ title: 'DATA', data: messageText }],
+    [messageText],
   );
   const inPlaceDetails = useMemo(
     () =>
@@ -552,7 +555,6 @@ function MessageConfirm() {
   );
   // The page's header holds the copy, across from its ‹, as it does for a transaction's data.
   const { copyText } = useClipboard();
-  const messageText = messageDataGroup[0].data;
   const renderMessageCopy = useCallback(
     () => (
       <HeaderIconButton

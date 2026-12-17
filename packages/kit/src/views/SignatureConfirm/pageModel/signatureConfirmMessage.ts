@@ -10,8 +10,10 @@ import {
   readEip712TypeFields,
 } from '@onekeyhq/shared/src/utils/eip712Utils';
 import {
+  getExternalTypedDataArgument,
   getValidUnsignedMessage,
   isEvmSoftwareMessageSigner,
+  normalizeTypedDataJsonNumbers,
 } from '@onekeyhq/shared/src/utils/messageUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { EHardwareVendor } from '@onekeyhq/shared/types/device';
@@ -61,9 +63,11 @@ export function isEvmHardwareMessageSigner({
 }
 
 export function getMessageViewerText(
-  unsignedMessage: IUnsignedMessage,
+  request: IUnsignedMessage,
   signer?: ISignatureConfirmMessageSigner,
 ) {
+  const { unsignedMessage, verbatim } = getReviewInput(request, signer);
+  if (verbatim !== undefined) return verbatim;
   const domain = getDomainConfirmation(unsignedMessage, signer);
   if (domain) {
     return domain.kind === 'raw'
@@ -172,7 +176,12 @@ export function getMessageViewerText(
 
 // The message as Show more opens it (S7.3): typed data whole, its domain and types included, laid out; anything else
 // as the message viewer reads it.
-export function getMessagePageText(unsignedMessage: IUnsignedMessage) {
+export function getMessagePageText(
+  request: IUnsignedMessage,
+  signer?: ISignatureConfirmMessageSigner,
+) {
+  const { unsignedMessage, verbatim } = getReviewInput(request, signer);
+  if (verbatim !== undefined) return verbatim;
   const { message, type } = unsignedMessage;
   if (
     type === EMessageTypesEth.TYPED_DATA_V1 ||
@@ -186,9 +195,10 @@ export function getMessagePageText(unsignedMessage: IUnsignedMessage) {
         2,
       );
     } catch {
-      // If pretty-printing loses precision, use the exact text that reaches
-      // the signer. Cleanup can normalize numbers or preserve the input.
-      return getValidUnsignedMessage({ ...unsignedMessage }).message;
+      // Signer-aware inputs were already resolved before formatting.
+      return signer
+        ? message
+        : getValidUnsignedMessage({ ...unsignedMessage }).message;
     }
   }
   // Aptos signs the full message (prefix, address, application, chain ID, nonce); the page's body is only the site's part.
@@ -269,6 +279,63 @@ function parseDisplayJson(source: string): unknown {
   }) as unknown;
 }
 
+// Confirm the same input as the keyring. An external connector forwards
+// its RPC argument. Local signers get cleanup first, then either parse JSON
+// or forward the string itself (Keystone and QR).
+function getReviewInput(
+  request: IUnsignedMessage,
+  signer?: ISignatureConfirmMessageSigner,
+): { unsignedMessage: IUnsignedMessage; verbatim?: string } {
+  if (
+    !signer ||
+    !isEip712TypedDataMethod(request.type) ||
+    !networkUtils.isEvmNetwork(signer)
+  )
+    return { unsignedMessage: request };
+
+  const external = accountUtils.isExternalAccount(signer);
+  const forwardsText =
+    external ||
+    accountUtils.isQrAccount(signer) ||
+    (isEvmHardwareMessageSigner(signer) &&
+      signer.hardwareVendor === EHardwareVendor.keystone);
+  let { message } = request;
+  if (external) {
+    const argument = getExternalTypedDataArgument(request.payload);
+    if (typeof argument === 'string') {
+      message = argument;
+    } else if (argument && typeof argument === 'object') {
+      // Match the connector's JSON representation for display only.
+      message = JSON.stringify(argument);
+    }
+  } else {
+    message = getValidUnsignedMessage({ ...request }).message;
+  }
+  if (typeof message !== 'string') {
+    // A bridged object can survive a failed cleanup. React text nodes must
+    // still get the JSON representation, never the object itself.
+    message = JSON.stringify(message);
+  } else if (external || message === request.message) {
+    const normalized = normalizeTypedDataJsonNumbers(message);
+    if (forwardsText) {
+      // An ordinary display parse must never round a forwarded literal.
+      if (normalized !== message)
+        return { unsignedMessage: request, verbatim: message };
+      try {
+        parseDisplayJson(message);
+      } catch {
+        return { unsignedMessage: request, verbatim: message };
+      }
+    } else {
+      message = normalized;
+    }
+  }
+  return {
+    unsignedMessage:
+      message === request.message ? request : { ...request, message },
+  };
+}
+
 function getDomainConfirmation(
   unsignedMessage: IUnsignedMessage,
   signer?: ISignatureConfirmMessageSigner,
@@ -312,15 +379,6 @@ function getDomainConfirmation(
     return fallback;
   }
   try {
-    if (
-      hardwareVendor === EHardwareVendor.keystone &&
-      typeof message === 'string'
-    ) {
-      // Keystone verifies the serialized payload. Only a cleanup fallback can
-      // forward the original unsafe literals unchanged.
-      const effective = getValidUnsignedMessage({ ...unsignedMessage });
-      if (effective.message === message) parseDisplayJson(message);
-    }
     if (
       includesMessage &&
       (!data.message ||
@@ -503,9 +561,11 @@ function isReadableText(text: string) {
 // What the page shows for a message: its words when it reads as text, typed data field by field, and the bytes as sent
 // otherwise (an eth_sign hash always).
 export function getSignatureConfirmMessageContent(
-  unsignedMessage: IUnsignedMessage,
+  request: IUnsignedMessage,
   signer?: ISignatureConfirmMessageSigner,
 ): ISignatureConfirmMessageContent {
+  const { unsignedMessage, verbatim } = getReviewInput(request, signer);
+  if (verbatim !== undefined) return { kind: 'raw', raw: verbatim };
   const domain = getDomainConfirmation(unsignedMessage, signer);
   if (domain) {
     if (domain.kind === 'raw') return domain;

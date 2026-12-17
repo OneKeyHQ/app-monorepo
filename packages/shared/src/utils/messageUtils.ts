@@ -19,6 +19,31 @@ import { readEip712TypeFields } from './eip712Utils';
 import networkUtils from './networkUtils';
 import { stableStringify } from './stringUtils';
 
+export function normalizeTypedDataJsonNumbers(source: string): string {
+  // Match whole strings first so quoted numbers and escaped text stay intact.
+  return source.replace(
+    /"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g,
+    (token) => {
+      if (token.startsWith('"')) return token;
+      const value = Number(token);
+      if (!Number.isFinite(value)) return token;
+      return Object.is(value, -0) ? '-0' : String(value);
+    },
+  );
+}
+
+// Keep external confirmation, history and the connector on the same RPC
+// argument. The legacy typed-data RPC also accepts data before the address.
+export function getExternalTypedDataArgument(payload: unknown): unknown {
+  if (!Array.isArray(payload)) return undefined;
+  const [first, second] = payload as unknown[];
+  if (typeof first === 'string' && isValidAddress(addHexPrefix(first)))
+    return second;
+  if (typeof second === 'string' && isValidAddress(addHexPrefix(second)))
+    return first;
+  return undefined;
+}
+
 export function isEvmSoftwareMessageSigner({
   networkId,
   accountId,
@@ -167,10 +192,25 @@ function trySanitizeEip712Message(message: string) {
       primaryType: string;
       message: Record<string, unknown>;
     } = typeof message === 'object' ? message : JSON.parse(message);
-    return JSON.stringify({
+    return {
       ...data,
-      message: sanitizeMessage(data.message, data.primaryType, data.types),
-    });
+      message: sanitizeMessage(
+        data.message,
+        data.primaryType,
+        data.types,
+      ) as Record<string, unknown>,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+// Stable serialization can substitute values (e.g. non-finite numbers).
+// Only pass through a representation that preserves the entire structure.
+function serializeEip712Message(data: unknown) {
+  try {
+    const serialized = stableStringify(data);
+    return isEqual(JSON.parse(serialized), data) ? serialized : undefined;
   } catch {
     return undefined;
   }
@@ -182,7 +222,8 @@ export function getValidUnsignedMessage(unsignedMessage: IUnsignedMessage) {
     type === EMessageTypesEth.TYPED_DATA_V3 ||
     type === EMessageTypesEth.TYPED_DATA_V4
   ) {
-    const sanitized = trySanitizeEip712Message(message);
+    const cleaned = trySanitizeEip712Message(message);
+    const sanitized = cleaned && serializeEip712Message(cleaned);
     if (sanitized !== undefined) unsignedMessage.message = sanitized;
   }
   return unsignedMessage;
@@ -215,13 +256,15 @@ export function prepareEvmSoftwareMessageForConfirmation({
     if (!isEqual(payload[1], message)) return unsignedMessage;
     // A declared value1 may survive cleanup. The legacy alias only ran when
     // the signer received a string, including a successfully cleaned object.
-    const source = trySanitizeEip712Message(message) ?? message;
-    if (typeof source !== 'string') return unsignedMessage;
-    const typedData = JSON.parse(source) as {
-      primaryType?: string;
-      types?: Record<string, unknown>;
-      message?: Record<string, unknown>;
-    };
+    const cleaned = trySanitizeEip712Message(message);
+    if (!cleaned && typeof message !== 'string') return unsignedMessage;
+    const typedData =
+      cleaned ??
+      (JSON.parse(message) as {
+        primaryType?: string;
+        types?: Record<string, unknown>;
+        message?: Record<string, unknown>;
+      });
     const { primaryType, types, message: body } = typedData;
     if (
       typeof primaryType !== 'string' ||
@@ -240,11 +283,8 @@ export function prepareEvmSoftwareMessageForConfirmation({
       ...typedData,
       message: { ...body, value: body.value1 },
     };
-    const effectiveMessage = stableStringify(effectiveData);
-    // Reject serialization that changes any other parsed value.
-    if (!isEqual(JSON.parse(effectiveMessage), effectiveData)) {
-      return unsignedMessage;
-    }
+    const effectiveMessage = serializeEip712Message(effectiveData);
+    if (effectiveMessage === undefined) return unsignedMessage;
     const effectivePayload: unknown[] = [...payload];
     effectivePayload[1] = effectiveMessage;
     return {

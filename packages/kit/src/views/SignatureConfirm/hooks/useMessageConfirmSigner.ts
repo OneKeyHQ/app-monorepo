@@ -4,8 +4,7 @@ import type { IUnsignedMessage } from '@onekeyhq/core/src/types';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
-import { parsePrimaryType } from '@onekeyhq/shared/src/signMessage';
-import { isEip712DomainMessage } from '@onekeyhq/shared/src/utils/eip712Utils';
+import { isEip712TypedDataMethod } from '@onekeyhq/shared/src/utils/eip712Utils';
 
 import { isEvmHardwareMessageSigner } from '../pageModel/signatureConfirmMessage';
 
@@ -20,10 +19,7 @@ export function useMessageConfirmSigner({
 }) {
   const needsVendor =
     isEvmHardwareMessageSigner({ networkId, accountId }) &&
-    isEip712DomainMessage(
-      unsignedMessage.type,
-      parsePrimaryType({ unsignedMessage }),
-    );
+    isEip712TypedDataMethod(unsignedMessage.type);
   // Match results to this lookup, including when the account changes back.
   const lookup = useMemo(
     () => (needsVendor ? { networkId, accountId } : undefined),

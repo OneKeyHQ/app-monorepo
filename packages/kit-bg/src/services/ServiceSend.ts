@@ -83,6 +83,7 @@ import {
 import { assertNoHardwareCloudSyncSigningRequest } from '@onekeyhq/shared/src/utils/hardwareCloudSyncGuards';
 import {
   getValidUnsignedMessage,
+  normalizeTypedDataJsonNumbers,
   prepareEvmSoftwareMessageForConfirmation,
 } from '@onekeyhq/shared/src/utils/messageUtils';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
@@ -299,19 +300,6 @@ const assertAccountCanSign = (accountId: string) => {
     );
   }
 };
-
-function normalizeTypedDataHistoryNumbers(source: string): string {
-  // Match whole strings first so quoted numbers and escaped text stay intact.
-  return source.replace(
-    /"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g,
-    (token) => {
-      if (token.startsWith('"')) return token;
-      const value = Number(token);
-      if (!Number.isFinite(value)) return token;
-      return Object.is(value, -0) ? '-0' : String(value);
-    },
-  );
-}
 
 type ISolanaSendDiagnosticState = {
   context?: IUnsignedTxPro['solanaTxDiagnostic'];
@@ -4335,7 +4323,7 @@ class ServiceSend extends ServiceBase {
       // Software, OneKey, Ledger and Trezor parse this JSON even when cleanup
       // falls back to the original text. Keystone signs the JSON bytes.
       if (!hwKeystone || !(keyring instanceof hwKeystone)) {
-        historyPayload = normalizeTypedDataHistoryNumbers(effectiveMessage);
+        historyPayload = normalizeTypedDataJsonNumbers(effectiveMessage);
       }
     }
     return {

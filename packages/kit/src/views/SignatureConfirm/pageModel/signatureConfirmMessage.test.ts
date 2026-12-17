@@ -160,6 +160,120 @@ describe('local EVM confirmation', () => {
     expect(getMessagePageText(unsigned)).toBe(message);
   });
 
+  it.each([EMessageTypesEth.TYPED_DATA_V3, EMessageTypesEth.TYPED_DATA_V4])(
+    'reviews the %s RPC argument unchanged for external accounts in either parameter order',
+    (type) => {
+      const signer = { networkId, accountId: 'external--0' };
+      const forwarded =
+        '{"types":{"EIP712Domain":[],"Claim":[{"name":"amount","type":"uint256"}]},"primaryType":"Claim","domain":{},"message":{"amount":9007199254740993}}';
+      for (const payload of [
+        [OWNER, forwarded],
+        [forwarded, OWNER],
+      ]) {
+        const unsigned = {
+          type,
+          message: forwarded.replace('993', '992'),
+          payload,
+        };
+        expect(getMessagePageText(unsigned, signer)).toBe(forwarded);
+        expect(getMessageViewerText(unsigned, signer)).toBe(forwarded);
+        expect(getSignatureConfirmMessageContent(unsigned, signer)).toEqual({
+          kind: 'raw',
+          raw: forwarded,
+        });
+        expect(unsigned.message).toContain('9007199254740992');
+      }
+    },
+  );
+
+  it('uses the forwarded external object for summary and full message', () => {
+    const signer = { networkId, accountId: 'external--0' };
+    const forwarded = {
+      primaryType: 'Claim',
+      message: { amount: '9007199254740993' },
+    };
+    const unsigned = {
+      type: EMessageTypesEth.TYPED_DATA_V4,
+      message: '{}',
+      payload: [OWNER, forwarded],
+    };
+    expect(JSON.parse(getMessagePageText(unsigned, signer))).toEqual(forwarded);
+    expect(JSON.parse(getMessageViewerText(unsigned, signer))).toEqual(
+      forwarded.message,
+    );
+    expect(getSignatureConfirmMessageContent(unsigned, signer)).toMatchObject({
+      fields: [{ label: 'Amount', value: '9007199254740993' }],
+    });
+  });
+
+  it('keeps an unsafe signed amount verbatim in both Keystone layouts on cleanup failure', () => {
+    const message =
+      '{"primaryType":"Claim","types":{"EIP712Domain":[],"Claim":[{"name":"amount","type":"uint256"},{"name":"proof","type":"Proof"}],"Proof":[]},"domain":{},"message":{"amount":9007199254740993,"proof":null}}';
+    const unsigned = { type: EMessageTypesEth.TYPED_DATA_V4, message };
+    expect(getSignatureConfirmMessageContent(unsigned, keystone)).toEqual({
+      kind: 'raw',
+      raw: message,
+    });
+    expect(getMessageViewerText(unsigned, keystone)).toBe(message);
+    expect(getMessagePageText(unsigned, keystone)).toBe(message);
+  });
+
+  it('normalizes only JSON-parsed signer inputs when cleanup retains the original string', () => {
+    const message =
+      '{"primaryType":"Claim","types":{"EIP712Domain":[],"Claim":[{"name":"amount","type":"uint256"},{"name":"proof","type":"Proof"},{"name":"fee","type":"uint256"}],"Proof":[]},"domain":{},"message":{"amount":9007199254740993,"proof":null,"fee":1.00000000000000001}}';
+    const unsigned = {
+      type: EMessageTypesEth.TYPED_DATA_V4,
+      message,
+      payload: [OWNER, message],
+    };
+    const parsed = message
+      .replace('993', '992')
+      .replace('1.00000000000000001', '1');
+    for (const signer of [
+      ...signers,
+      trezor,
+      { ...trezor, hardwareVendor: EHardwareVendor.onekey },
+    ]) {
+      expect(getMessagePageText(unsigned, signer)).toBe(parsed);
+      expect(JSON.parse(getMessageViewerText(unsigned, signer))).toMatchObject({
+        amount: 9_007_199_254_740_992,
+        fee: 1,
+      });
+    }
+    for (const signer of [
+      keystone,
+      { networkId, accountId: 'external--0' },
+      { networkId, accountId: 'qr-1--0' },
+    ]) {
+      expect(getMessagePageText(unsigned, signer)).toBe(message);
+      expect(getMessageViewerText(unsigned, signer)).toBe(message);
+    }
+    expect(unsigned.message).toBe(message);
+  });
+
+  it('renders object input as text even if cleanup fails on a nullable struct', () => {
+    const data = {
+      primaryType: 'Claim',
+      types: {
+        EIP712Domain: [],
+        Claim: [{ name: 'proof', type: 'Proof' }],
+        Proof: [],
+      },
+      domain: {},
+      message: { proof: null },
+    };
+    const unsigned = {
+      type: EMessageTypesEth.TYPED_DATA_V4,
+      message: data as unknown as string,
+    };
+    for (const signer of [keystone, ...signers]) {
+      expect(JSON.parse(getMessageViewerText(unsigned, signer))).toEqual(
+        data.message,
+      );
+      expect(JSON.parse(getMessagePageText(unsigned, signer))).toEqual(data);
+    }
+  });
+
   it.each(signers)(
     'shows and scans the prepared alias for $accountId',
     (signer) => {

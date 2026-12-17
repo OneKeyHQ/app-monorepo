@@ -537,6 +537,37 @@ it.each([EMessageTypesEth.TYPED_DATA_V3, EMessageTypesEth.TYPED_DATA_V4])(
   },
 );
 
+it('formats legacy JSON as text while retaining exact numeric literals', () => {
+  const source = '{"amount":9007199254740993,"rate":1.00e-5}';
+  expect(
+    buildSignTextDetail(
+      message({
+        message: source,
+        contentType: 'json',
+        signingContext: undefined,
+      }),
+    ),
+  ).toEqual({
+    kind: 'text',
+    text: '{\n  "amount": 9007199254740993,\n  "rate": 1.00e-5\n}',
+  });
+  for (const invalid of [
+    '{invalid',
+    `[${'0,'.repeat(520)}0]`,
+    `["${'a'.repeat(65_536)}"]`,
+  ]) {
+    expect(
+      buildSignTextDetail(
+        message({
+          message: invalid,
+          contentType: 'json',
+          signingContext: undefined,
+        }),
+      ),
+    ).toEqual({ kind: 'text', text: invalid });
+  }
+});
+
 it.each(['Permit', 'EIP712Domain'])(
   'falls back to original text for missing %s declarations',
   (primaryType) => {

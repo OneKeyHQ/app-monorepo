@@ -34,7 +34,7 @@ const CONTENT_MAX_HEIGHT = 360;
 const MONO_STYLE = { fontFamily: MONO_FONT } as const;
 const TREE_INDENT = 12;
 
-type IContentView = 'overview' | 'raw';
+type IContentView = 'overview' | 'signed' | 'raw';
 
 // A single ellipsis keeps monospace addresses tight (three dots are three cells).
 function shortAddress(address: string) {
@@ -277,22 +277,35 @@ function SignTextDetailContent({ item }: { item: ISignedMessage }) {
   const intl = useIntl();
   const detail = useMemo(() => buildSignTextDetail(item), [item]);
   const [view, setView] = useState<IContentView>('overview');
+  const signed = item.signingContext?.signedPayload ?? item.message;
+  const hasSeparatePayload = signed !== item.message;
+  const selectedText = view === 'raw' ? item.message : signed;
   const options = useMemo(
     () => [
       {
         label: intl.formatMessage({ id: ETranslations.global_overview }),
         value: 'overview',
       },
+      ...(hasSeparatePayload
+        ? [
+            {
+              label: intl.formatMessage({
+                id: ETranslations.settings_sign_text,
+              }),
+              value: 'signed',
+            },
+          ]
+        : []),
       {
         label: intl.formatMessage({ id: ETranslations.raw_data__title }),
         value: 'raw',
       },
     ],
-    [intl],
+    [intl, hasSeparatePayload],
   );
 
   let content: ReactNode;
-  if (view === 'raw' && detail.raw !== undefined) {
+  if (view !== 'overview' && detail.raw !== undefined) {
     content = (
       <SizableText
         style={MONO_STYLE}
@@ -302,7 +315,7 @@ function SignTextDetailContent({ item }: { item: ISignedMessage }) {
         className="break-all"
         selectable
       >
-        {detail.raw}
+        {selectedText}
       </SizableText>
     );
   } else if (detail.kind === 'text') {
@@ -324,6 +337,8 @@ function SignTextDetailContent({ item }: { item: ISignedMessage }) {
         <XStack alignItems="center" justifyContent="space-between" gap="$3">
           {detail.raw !== undefined ? (
             <SegmentControl
+              fullWidth={hasSeparatePayload}
+              flex={hasSeparatePayload ? 1 : undefined}
               value={view}
               options={options}
               onChange={(value) => setView(value as IContentView)}
@@ -334,7 +349,7 @@ function SignTextDetailContent({ item }: { item: ISignedMessage }) {
             </SizableText>
           )}
           <CopyButton
-            text={item.message}
+            text={selectedText}
             testID="signature-signed-text-detail-copy"
           />
         </XStack>
