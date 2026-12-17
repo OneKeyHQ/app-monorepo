@@ -15,10 +15,10 @@ export function useSelectedMarketRow(
 ): readonly MarketRow[] {
   const selectedKey = useContext(SelectedMarketRowContext);
   const activeBackground = useTheme().bgActive.val;
-  const hasSelectedRow =
-    Boolean(selectedKey) && rows.some((row) => row.key === selectedKey);
   return useMemo(() => {
-    if (!hasSelectedRow) return rows;
+    if (!selectedKey || !rows.some((row) => row.key === selectedKey)) {
+      return rows;
+    }
     return rows.map((row) =>
       row.key === selectedKey
         ? {
@@ -33,5 +33,5 @@ export function useSelectedMarketRow(
           }
         : row,
     );
-  }, [activeBackground, hasSelectedRow, rows, selectedKey]);
+  }, [activeBackground, rows, selectedKey]);
 }

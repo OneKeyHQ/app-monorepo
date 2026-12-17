@@ -1714,8 +1714,7 @@ function SwapStockMobileContent(props: ISwapStockMobileContainerProps) {
     pane,
   } = props;
   const tabBarHeight = useScrollContentTabBarOffset();
-  const amountKeypadStore = useSwapAmountKeypadStore();
-  const { pageRef: paneRef, measurePane } = useSwapAmountKeypadPane(pane);
+  const { keypadStore, pageRef, measurePane } = useSwapAmountKeypadPane(pane);
   const scrollViewRef = useRef<KeyboardAwareScrollViewRef>(null);
   useSwapHistoryScrollToTop(scrollViewRef);
   const bottomOffset = KEYBOARD_AWARE_SCROLL_BOTTOM_OFFSET + 60;
@@ -1821,7 +1820,7 @@ function SwapStockMobileContent(props: ISwapStockMobileContainerProps) {
       bottomOffset={bottomOffset}
       // The in-app keypad isn't the system keyboard, which on-drag dismissal
       // puts away
-      onScrollBeginDrag={amountKeypadStore?.handleScrollBeginDrag}
+      onScrollBeginDrag={keypadStore?.handleScrollBeginDrag}
     >
       {pane?.topInset ? null : tips}
       <YStack
@@ -1910,9 +1909,9 @@ function SwapStockMobileContent(props: ISwapStockMobileContainerProps) {
       </YStack>
     </Keyboard.AwareScrollView>
   );
-  if (!amountKeypadStore) return page;
+  if (!keypadStore) return page;
   return (
-    <YStack flex={1} ref={paneRef} onLayout={measurePane}>
+    <YStack flex={1} ref={pageRef} onLayout={measurePane}>
       {page}
     </YStack>
   );

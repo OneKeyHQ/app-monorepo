@@ -135,7 +135,7 @@ export function useSwapAmountKeypadPane(pane: ISwapFormPane | undefined) {
   useEffect(() => {
     store?.setState({ slotPane });
   }, [slotPane, store]);
-  return { hasKeypad: Boolean(store), pageRef, measurePane };
+  return { keypadStore: store, pageRef, measurePane };
 }
 
 // Swap & Bridge types the pay amount on the in-app keypad; Limit keeps the

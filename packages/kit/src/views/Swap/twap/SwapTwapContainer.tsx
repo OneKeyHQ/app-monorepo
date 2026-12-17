@@ -127,7 +127,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
   const desktopScrollViewRef = useRef<ScrollViewInstance>(null);
   const bottomOffset = KEYBOARD_AWARE_SCROLL_BOTTOM_OFFSET + 60;
   const tabBarOffset = useScrollContentTabBarOffset();
-  const { hasKeypad, pageRef, measurePane } = useSwapAmountKeypadPane(pane);
+  const { keypadStore, pageRef, measurePane } = useSwapAmountKeypadPane(pane);
 
   const [reviewOpen, setReviewOpen] = useState(false);
   const [forceOrdersPanel, setForceOrdersPanel] = useState(false);
@@ -584,7 +584,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
       </YStack>
     </Keyboard.AwareScrollView>
   );
-  if (!hasKeypad) return page;
+  if (!keypadStore) return page;
   return (
     <YStack flex={1} ref={pageRef} onLayout={measurePane}>
       {page}

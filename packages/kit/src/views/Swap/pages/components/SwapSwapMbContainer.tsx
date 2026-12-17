@@ -33,10 +33,7 @@ import { SwapThirdPartyNotice } from '../../components/SwapThirdPartyNotice';
 import LimitInfoContainer from './LimitInfoContainer';
 import SwapActionsState from './SwapActionsState';
 import SwapAlertContainer from './SwapAlertContainer';
-import {
-  useSwapAmountKeypadPane,
-  useSwapAmountKeypadStore,
-} from './SwapAmountKeypadContext';
+import { useSwapAmountKeypadPane } from './SwapAmountKeypadContext';
 import { useSwapHistoryScrollToTop } from './SwapHistoryTradeAgainContext';
 import SwapProTabListContainer from './SwapProTabListContainer';
 import SwapQuoteInput from './SwapQuoteInput';
@@ -144,8 +141,7 @@ const SwapSwapMbContainer = ({
   }, []);
   const showPane = !!pane && !pane.isHidden && panelBeside;
   const tabBarHeight = useScrollContentTabBarOffset();
-  const amountKeypadStore = useSwapAmountKeypadStore();
-  const { pageRef: paneRef, measurePane } = useSwapAmountKeypadPane(pane);
+  const { keypadStore, pageRef, measurePane } = useSwapAmountKeypadPane(pane);
   const scrollViewRef = useRef<KeyboardAwareScrollViewRef>(null);
   useSwapHistoryScrollToTop(scrollViewRef);
   const bottomOffset = KEYBOARD_AWARE_SCROLL_BOTTOM_OFFSET + 60;
@@ -228,7 +224,7 @@ const SwapSwapMbContainer = ({
     <Keyboard.AwareScrollView
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
-      onScrollBeginDrag={amountKeypadStore?.handleScrollBeginDrag}
+      onScrollBeginDrag={keypadStore?.handleScrollBeginDrag}
       ref={scrollViewRef}
       showsVerticalScrollIndicator={false}
       contentContainerStyle={{ paddingBottom: tabBarHeight }}
@@ -310,9 +306,9 @@ const SwapSwapMbContainer = ({
       </YStack>
     </Keyboard.AwareScrollView>
   );
-  if (!amountKeypadStore) return page;
+  if (!keypadStore) return page;
   return (
-    <YStack flex={1} ref={paneRef} onLayout={measurePane}>
+    <YStack flex={1} ref={pageRef} onLayout={measurePane}>
       {page}
     </YStack>
   );

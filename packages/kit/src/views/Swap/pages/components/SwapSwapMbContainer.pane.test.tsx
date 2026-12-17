@@ -43,8 +43,7 @@ jest.mock('./SwapQuoteResult', () => ({
   },
 }));
 jest.mock('./SwapAmountKeypadContext', () => ({
-  useSwapAmountKeypadPane: () => ({ hasKeypad: false }),
-  useSwapAmountKeypadStore: () => undefined,
+  useSwapAmountKeypadPane: () => ({}),
 }));
 jest.mock('./SwapHistoryTradeAgainContext', () => ({
   useSwapHistoryScrollToTop: () => undefined,
