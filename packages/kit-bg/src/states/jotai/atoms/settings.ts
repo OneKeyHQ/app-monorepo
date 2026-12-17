@@ -74,9 +74,6 @@ export type ISettingsPersistAtom = {
   enableMenuBarTray?: boolean;
   enableAutoDownloadAppUpdate?: boolean;
   hapticFeedbackEnabled?: boolean;
-  // Split-view layout for tablets / Android foldable devices. Undefined === enabled
-  // (default-on for back-compat). Toggling triggers app restart.
-  enableSplitView?: boolean;
   newBrowserTabPosition?: INewBrowserTabPosition;
   // Desktop browser tab column expands on hover; undefined means it does.
   browserTabsExpandOnHover?: boolean;

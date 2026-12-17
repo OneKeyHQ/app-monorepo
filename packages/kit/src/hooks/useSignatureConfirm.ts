@@ -239,8 +239,7 @@ export function pushOwnConfirmSheet(
 }
 
 // iPhone floats the new confirm page in its own sheet and Android phones attach one to the bottom. Tablets keep the
-// modal: their split view pushes into its detail pane, where a root sheet has no place. The page from before the
-// redesign, which a developer can switch back to, keeps the modal everywhere.
+// modal. The page from before the redesign, which a developer can switch back to, keeps the modal everywhere.
 export function useIsConfirmSheetEnabled() {
   const [devSettings] = useDevSettingsPersistAtom();
   return (

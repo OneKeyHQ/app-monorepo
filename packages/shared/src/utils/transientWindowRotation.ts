@@ -15,6 +15,10 @@ export function isTransientWindowRotationActive() {
   return rotations.isHeld();
 }
 
+export function subscribeToTransientWindowRotation(onChange: () => void) {
+  return rotations.subscribe(onChange);
+}
+
 export function useIsTransientWindowRotationActive() {
   return rotations.useIsHeld();
 }
