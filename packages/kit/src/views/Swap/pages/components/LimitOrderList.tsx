@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
@@ -13,6 +13,7 @@ import {
   useMedia,
 } from '@onekeyhq/components';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
+import { useSwapLimitOrdersCancelingAtom } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import {
   useInAppNotificationAtom,
   useSwapLimitOrdersLoadingAtom,
@@ -57,9 +58,7 @@ const LimitOrderList = ({
 }: ILimitOrderListProps) => {
   const { gtMd } = useMedia();
   const intl = useIntl();
-  const [cancelLoading, setCancelLoading] = useState<Record<string, boolean>>(
-    {},
-  );
+  const [cancelLoading, setCancelLoading] = useSwapLimitOrdersCancelingAtom();
   const { cancelLimitOrder } = useSwapBuildTx();
   const [{ swapLimitOrders, swapLimitOrdersAccountIdKey }] =
     useInAppNotificationAtom();
@@ -84,7 +83,7 @@ const LimitOrderList = ({
         }));
       }
     },
-    [cancelLimitOrder],
+    [cancelLimitOrder, setCancelLoading],
   );
   const onCancel = useCallback(
     async (item: IFetchLimitOrderRes) => {

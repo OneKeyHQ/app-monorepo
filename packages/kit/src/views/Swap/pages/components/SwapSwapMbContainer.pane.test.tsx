@@ -11,6 +11,7 @@ import SwapSwapMbContainer from './SwapSwapMbContainer';
 let mockRowLayout: ((event: unknown) => void) | undefined;
 let mockTab = 'swap';
 let mockOpenProviderList: (() => void) | undefined;
+let mockListsLimitOrders: boolean | undefined;
 
 function mockView(testID?: string) {
   return ({
@@ -62,7 +63,17 @@ jest.mock('../../components/SwapThirdPartyNotice', () => ({
 jest.mock('./LimitInfoContainer', () => () => null);
 jest.mock('./SwapActionsState', () => () => null);
 jest.mock('./SwapAlertContainer', () => () => null);
-jest.mock('./SwapProTabListContainer', () => () => null);
+jest.mock('./SwapProTabListContainer', () => ({
+  __esModule: true,
+  default: ({ showLimitOrders }: { showLimitOrders?: boolean }) => {
+    mockListsLimitOrders = showLimitOrders;
+    return null;
+  },
+}));
+jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
+  __esModule: true,
+  default: { isNative: true },
+}));
 jest.mock('./SwapQuoteInput', () => () => null);
 jest.mock('./SwapQuoteStockMarketStatusAlert', () => ({
   SwapQuoteStockMarketStatusAlert: () => null,
@@ -71,7 +82,13 @@ jest.mock('./SwapTipsContainer', () => () => null);
 
 const openProviderList = jest.fn();
 
-function renderContainer(tab: ESwapTabSwitchType, isHidden = false) {
+const TABLET_PANE = { isHidden: false, isEven: true, topInset: 64 };
+const UPRIGHT_TABLET_PANE = { isHidden: true, isEven: true, topInset: 0 };
+
+function renderContainer(
+  tab: ESwapTabSwitchType,
+  pane: Record<string, unknown> | undefined = TABLET_PANE,
+) {
   mockTab = tab;
   const Container = SwapSwapMbContainer as unknown as (
     props: Record<string, unknown>,
@@ -80,7 +97,7 @@ function renderContainer(tab: ESwapTabSwitchType, isHidden = false) {
     <Container
       alerts={{ states: [] }}
       onOpenProviderList={openProviderList}
-      pane={{ isHidden, isEven: true, topInset: isHidden ? 0 : 64 }}
+      pane={pane}
     />,
   );
   act(() => mockRowLayout?.({ nativeEvent: { layout: { width: 1200 } } }));
@@ -103,7 +120,28 @@ describe('the provider list beside the swap form', () => {
   });
 
   it('opens the providers from the quote row while the panel is hidden', () => {
-    renderContainer(ESwapTabSwitchType.SWAP, true);
+    renderContainer(ESwapTabSwitchType.SWAP, UPRIGHT_TABLET_PANE);
     expect(mockOpenProviderList).toBe(openProviderList);
+  });
+});
+
+describe('the lists below the swap form', () => {
+  it.each([
+    ESwapTabSwitchType.SWAP,
+    ESwapTabSwitchType.BRIDGE,
+    ESwapTabSwitchType.LIMIT,
+  ])('hold the limit orders on a tablet in %s, turned either way', (tab) => {
+    renderContainer(tab);
+    expect(mockListsLimitOrders).toBe(true);
+    renderContainer(tab, UPRIGHT_TABLET_PANE);
+    expect(mockListsLimitOrders).toBe(true);
+  });
+
+  it.each([
+    ['phones', null],
+    ['foldables', { isHidden: false, isEven: false, topInset: 0 }],
+  ])('stay as they are on %s', (_device, pane) => {
+    renderContainer(ESwapTabSwitchType.SWAP, pane as never);
+    expect(mockListsLimitOrders).toBeFalsy();
   });
 });

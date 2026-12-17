@@ -128,7 +128,8 @@ export const TwapSchedulePreviewCard = memo(function TwapSchedulePreviewCard(
 
   return (
     <YStack
-      borderRadius="$5"
+      // The flush title would lose its corner to a rounded clip
+      borderRadius={props.borderless ? '$0' : '$5'}
       borderWidth={props.borderless ? 0 : 1}
       borderColor="$borderSubdued"
       maxHeight={654}

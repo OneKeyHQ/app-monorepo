@@ -218,6 +218,7 @@ const SwapSwapMbContainer = ({
       onSearchClick={onSearchClickCallback}
       supportNetworksList={supportNetworksList}
       supportNetworksReady={supportNetworksReady}
+      showLimitOrders={pane?.isEven}
     />
   );
   const page = (

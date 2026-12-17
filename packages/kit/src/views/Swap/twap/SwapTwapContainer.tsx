@@ -481,6 +481,10 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
   }
 
   const mobileFormControls = renderFormControls(!isBesidePane);
+  const handlePositionPress = (token: ISwapToken) => {
+    onTokenPress(token);
+    scrollViewRef.current?.scrollTo({ y: 0, animated: true });
+  };
   const tips = hideSwapTips ? null : (
     <SwapTipsContainer pageType={pageType} maxWidth={pane?.maxPageWidth} />
   );
@@ -551,10 +555,11 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
           mobileFormControls
         )}
 
-        {platformEnv.isNative && !hasPositiveAmount && !isBesidePane ? (
+        {/* A tablet keeps the lists below the form, as the swap form does. */}
+        {platformEnv.isNative && (pane || !hasPositiveAmount) ? (
           <YStack pt="$2">
             <SwapProTabListContainer
-              onTokenPress={onTokenPress}
+              onTokenPress={pane ? handlePositionPress : onTokenPress}
               supportNetworksList={supportNetworksList}
               supportNetworksReady={supportNetworksReady}
               customOpenOrdersContent={

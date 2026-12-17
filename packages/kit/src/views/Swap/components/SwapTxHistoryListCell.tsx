@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { useMemo } from 'react';
 
 import BigNumber from 'bignumber.js';
@@ -11,6 +12,7 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { getSwapHistoryPreviewBadgeKind } from '@onekeyhq/shared/src/utils/swapHistoryPreviewUtils';
 import {
   getSwapHistoryDisplayFromAmount,
@@ -19,13 +21,19 @@ import {
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import {
   ESwapExtraStatus,
+  ESwapLimitOrderStatus,
   ESwapTxHistoryStatus,
 } from '@onekeyhq/shared/types/swap/types';
-import type { ISwapTxHistory } from '@onekeyhq/shared/types/swap/types';
+import type {
+  IFetchLimitOrderRes,
+  ISwapToken,
+  ISwapTxHistory,
+} from '@onekeyhq/shared/types/swap/types';
 
 import { Token } from '../../../components/Token';
 import { getSwapHistoryStatusTextProps } from '../utils/utils';
 
+import { getLimitOrderDisplayAmounts } from './LimitOrderCard.utils';
 import { SwapHistoryPendingDot } from './SwapHistoryPendingDot';
 
 interface ISwapTxHistoryListCellProps {
@@ -65,6 +73,144 @@ export const SwapTxHistoryAvatar = ({
     </YStack>
   </XStack>
 );
+
+// One finished or pending order: its pair, kind, state and amounts.
+const SwapHistoryRow = ({
+  fromToken,
+  toToken,
+  title,
+  badge,
+  subContent,
+  fromAmount,
+  toAmount,
+  onPress,
+}: {
+  fromToken?: ISwapToken;
+  toToken?: ISwapToken;
+  title: string;
+  badge: ReactNode;
+  subContent: string;
+  fromAmount?: string;
+  toAmount?: string;
+  onPress: () => void;
+}) => (
+  <XStack flex={1} px="$3">
+    <XStack
+      testID="swap-history-item"
+      px="$2"
+      py="$2.5"
+      flex={1}
+      onPress={onPress}
+      userSelect="none"
+      justifyContent="space-between"
+      hoverStyle={{
+        bg: '$bgHover',
+      }}
+      pressStyle={{
+        bg: '$bgActive',
+      }}
+      borderRadius="$3"
+      alignItems="center"
+      cursor="pointer"
+    >
+      <XStack alignItems="center" gap="$8">
+        <SwapTxHistoryAvatar
+          fromUri={fromToken?.logoURI ?? ''}
+          toUri={toToken?.logoURI ?? ''}
+          fromSymbol={fromToken?.symbol}
+          toSymbol={toToken?.symbol}
+        />
+        <YStack>
+          <XStack alignItems="center" gap="$1.5">
+            <SizableText
+              size="$bodyMdMedium"
+              flexShrink={1}
+              numberOfLines={1}
+              pointerEvents="none"
+            >
+              {title}
+            </SizableText>
+            {badge}
+          </XStack>
+          <SizableText
+            size="$bodySm"
+            color="$textSubdued"
+            flexShrink={1}
+            numberOfLines={1}
+            pointerEvents="none"
+          >
+            {subContent}
+          </SizableText>
+        </YStack>
+      </XStack>
+      <YStack alignItems="flex-end" flexShrink={0}>
+        <SizableText
+          size="$bodyMdMedium"
+          color="$textSuccess"
+          textAlign="right"
+          pointerEvents="none"
+        >
+          +
+          <NumberSizeableText
+            size="$bodyMdMedium"
+            color="$textSuccess"
+            formatter="balance"
+            pointerEvents="none"
+          >
+            {toAmount ?? '--'}
+          </NumberSizeableText>{' '}
+          <SizableText
+            size="$bodyMdMedium"
+            color="$textSuccess"
+            pointerEvents="none"
+          >
+            {toToken?.symbol ?? ''}
+          </SizableText>
+        </SizableText>
+        <SizableText
+          size="$bodySm"
+          color="$textSubdued"
+          textAlign="right"
+          pointerEvents="none"
+        >
+          -
+          <NumberSizeableText
+            size="$bodySm"
+            color="$textSubdued"
+            formatter="balance"
+            pointerEvents="none"
+          >
+            {fromAmount}
+          </NumberSizeableText>{' '}
+          <SizableText size="$bodySm" color="$textSubdued" pointerEvents="none">
+            {fromToken?.symbol ?? ''}
+          </SizableText>
+        </SizableText>
+      </YStack>
+    </XStack>
+  </XStack>
+);
+
+// A filled order shows no badge, as a finished trade doesn't.
+const LIMIT_ORDER_BADGES: Partial<
+  Record<
+    ESwapLimitOrderStatus,
+    { type: 'warning' | 'critical' | 'success'; labelId: ETranslations }
+  >
+> = {
+  [ESwapLimitOrderStatus.CANCELLED]: {
+    type: 'warning',
+    labelId: ETranslations.Limit_order_status_cancelled,
+  },
+  [ESwapLimitOrderStatus.EXPIRED]: {
+    type: 'critical',
+    labelId: ETranslations.limit_order_expired,
+  },
+  [ESwapLimitOrderStatus.PARTIALLY_FILLED]: {
+    type: 'success',
+    labelId: ETranslations.Limit_order_history_status_partially_filled,
+  },
+};
 
 const SwapTxHistoryListCell = ({
   item,
@@ -251,105 +397,48 @@ const SwapTxHistoryListCell = ({
     return getSwapHistoryDisplayFromAmount(item, rawAmount);
   }, [item]);
   return (
-    <XStack flex={1} px="$3">
-      <XStack
-        testID="swap-history-item"
-        px="$2"
-        py="$2.5"
-        flex={1}
-        onPress={onClickCell}
-        userSelect="none"
-        justifyContent="space-between"
-        hoverStyle={{
-          bg: '$bgHover',
-        }}
-        pressStyle={{
-          bg: '$bgActive',
-        }}
-        borderRadius="$3"
-        alignItems="center"
-        cursor="pointer"
-      >
-        <XStack alignItems="center" gap="$8">
-          <SwapTxHistoryAvatar
-            fromUri={item.baseInfo.fromToken.logoURI ?? ''}
-            toUri={item.baseInfo.toToken.logoURI ?? ''}
-            fromSymbol={item.baseInfo.fromToken.symbol}
-            toSymbol={item.baseInfo.toToken.symbol}
-          />
-          <YStack>
-            <XStack alignItems="center" gap="$1.5">
-              <SizableText
-                size="$bodyMdMedium"
-                flexShrink={1}
-                numberOfLines={1}
-                pointerEvents="none"
-              >
-                {title}
-              </SizableText>
-              {previewMode ? previewBadge : statusBadge}
-            </XStack>
-            <SizableText
-              size="$bodySm"
-              color="$textSubdued"
-              flexShrink={1}
-              numberOfLines={1}
-              pointerEvents="none"
-            >
-              {subContent}
-            </SizableText>
-          </YStack>
-        </XStack>
-        <YStack alignItems="flex-end" flexShrink={0}>
-          <SizableText
-            size="$bodyMdMedium"
-            color="$textSuccess"
-            textAlign="right"
-            pointerEvents="none"
-          >
-            +
-            <NumberSizeableText
-              size="$bodyMdMedium"
-              color="$textSuccess"
-              formatter="balance"
-              pointerEvents="none"
-            >
-              {getSwapHistoryDisplayToAmount(item) ?? '--'}
-            </NumberSizeableText>{' '}
-            <SizableText
-              size="$bodyMdMedium"
-              color="$textSuccess"
-              pointerEvents="none"
-            >
-              {item.baseInfo?.toToken?.symbol ?? ''}
-            </SizableText>
-          </SizableText>
-          <SizableText
-            size="$bodySm"
-            color="$textSubdued"
-            textAlign="right"
-            pointerEvents="none"
-          >
-            -
-            <NumberSizeableText
-              size="$bodySm"
-              color="$textSubdued"
-              formatter="balance"
-              pointerEvents="none"
-            >
-              {fromTokenAmountFinal}
-            </NumberSizeableText>{' '}
-            <SizableText
-              size="$bodySm"
-              color="$textSubdued"
-              pointerEvents="none"
-            >
-              {item.baseInfo?.fromToken?.symbol ?? ''}
-            </SizableText>
-          </SizableText>
-        </YStack>
-      </XStack>
-    </XStack>
+    <SwapHistoryRow
+      fromToken={item.baseInfo.fromToken}
+      toToken={item.baseInfo.toToken}
+      title={title}
+      badge={previewMode ? previewBadge : statusBadge}
+      subContent={subContent}
+      fromAmount={fromTokenAmountFinal}
+      toAmount={getSwapHistoryDisplayToAmount(item)}
+      onPress={onClickCell}
+    />
+  );
+};
+
+// A finished limit order as a row among the trades.
+export const SwapLimitOrderHistoryListCell = ({
+  item,
+  onClickCell,
+}: {
+  item: IFetchLimitOrderRes;
+  onClickCell: () => void;
+}) => {
+  const intl = useIntl();
+  const { displayFromAmount, displayToAmount } =
+    getLimitOrderDisplayAmounts(item);
+  const badge = LIMIT_ORDER_BADGES[item.status];
+  return (
+    <SwapHistoryRow
+      fromToken={item.fromTokenInfo}
+      toToken={item.toTokenInfo}
+      title={intl.formatMessage({ id: ETranslations.swap_page_limit })}
+      badge={
+        badge ? (
+          <Badge badgeType={badge.type} badgeSize="lg">
+            {intl.formatMessage({ id: badge.labelId })}
+          </Badge>
+        ) : null
+      }
+      subContent={networkUtils.getLocalNetworkInfo(item.networkId)?.name ?? ''}
+      fromAmount={displayFromAmount.toFixed()}
+      toAmount={displayToAmount.toFixed()}
+      onPress={onClickCell}
+    />
   );
 };
 
