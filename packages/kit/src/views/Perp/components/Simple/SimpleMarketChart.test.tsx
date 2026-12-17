@@ -241,7 +241,7 @@ it('replays a late response only when its own market is reopened', async () => {
   });
 });
 
-it('refetches expired data and permits an immediate retry after a failed load', async () => {
+it('keeps recent history visible on reopen and allows retry after a failed refresh', async () => {
   fetchCandles
     .mockResolvedValueOnce(response(10))
     .mockRejectedValueOnce(new Error('offline'))
@@ -252,12 +252,31 @@ it('refetches expired data and permits an immediate retry after a failed load', 
   first.unmount();
   await tick(60_001);
   const reopened = render(chart('DOGE', 3));
-  expect(reopened.queryByTestId('drawn-history')).toBeNull();
+  expect(reopened.getByTestId('drawn-history').textContent).toBe(line(10));
+  expect(reopened.queryByTestId('perps-simple-chart-loading')).toBeNull();
+  expect(fetchCandles).toHaveBeenCalledTimes(2);
   await tick();
-  fireEvent.click(reopened.getByTestId('perps-simple-chart-retry'));
+  expect(reopened.getByTestId('drawn-history').textContent).toBe(line(10));
+  fireEvent.click(reopened.getByTestId('perps-simple-chart-refresh-retry'));
   await tick();
   expect(reopened.getByTestId('drawn-history').textContent).toBe(line(11));
   expect(fetchCandles).toHaveBeenCalledTimes(3);
+});
+
+it('shows the loading mask when 1D history is older than 72 minutes', async () => {
+  fetchCandles
+    .mockResolvedValueOnce(response(30))
+    .mockResolvedValueOnce(response(31));
+  const first = render(chart('AVAX'));
+  await tick();
+  expect(first.getByTestId('drawn-history').textContent).toBe(line(30));
+  first.unmount();
+  await tick(72 * 60_000 + 1);
+  const reopened = render(chart('AVAX'));
+  expect(reopened.getByTestId('perps-simple-chart-loading')).toBeTruthy();
+  expect(reopened.queryByTestId('drawn-history')).toBeNull();
+  await tick();
+  expect(reopened.getByTestId('drawn-history').textContent).toBe(line(31));
 });
 
 it('reserves the saved candle layout before instrument metadata can own its overlays', () => {

@@ -34,6 +34,8 @@ import { ERootRoutes, ETabRoutes } from '@onekeyhq/shared/src/routes';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 import type { ITokenSelectorFavoriteOrderEntry } from '@onekeyhq/shared/src/utils/perpsTokenSelectorFavorites';
 import type { IPerpsAssetCtx } from '@onekeyhq/shared/types/hyperliquid';
+import type { IMarketTokenChart } from '@onekeyhq/shared/types/market';
+import type { IMarketTokenKLineResponse } from '@onekeyhq/shared/types/marketV2';
 
 import { getSimpleMarketQuote } from '../utils/simpleDisplay';
 
@@ -54,6 +56,7 @@ const pushModal = jest.fn();
 const push = jest.fn();
 const useInPagePane = jest.fn((): 'primary' | undefined => undefined);
 const getIsInPageTwoColumn = jest.fn(() => false);
+const fetchCandles = jest.fn().mockResolvedValue({ points: [], total: 0 });
 const navigateRoot = jest.fn();
 const navigation = { push, pushModal, isFocused: () => true };
 const actions = {
@@ -361,6 +364,9 @@ const mocks = {
     ],
   },
   '@onekeyhq/kit-bg/src/states/jotai/atoms': {
+    usePerpsCustomSettingsAtom: () => [{}],
+    useAppIsLockedAtom: () => [false],
+    usePerpsTradingViewIndicatorSettingsPersistAtom: () => [undefined],
     perpsFavoritesOrderPersistAtom: { set: setFavoritesOrder },
     useSettingsValuePersistAtom: () => [{ hideValue }],
     usePerpsActiveAccountAtom: () => [activeAccount],
@@ -452,6 +458,30 @@ const mocks = {
     useEvent: () => undefined,
   },
   '@onekeyhq/kit/src/hooks/useThemeVariant': { useThemeVariant: () => 'light' },
+  '@onekeyhq/kit/src/components/TradingView/TradingViewNative/data/providers/hyperliquid/tradingViewNativeHyperliquidGateway':
+    { tradingViewNativeHyperliquidGateway: { fetchCandles } },
+  '@onekeyhq/kit/src/components/TradingView/TradingViewNative/TradingViewNativeTokenHeader':
+    { TradingViewNativeTokenHeader: Empty },
+  '@onekeyhq/kit/src/components/TradingView/TradingViewChartLoadingMask': {
+    TradingViewChartLoadingMask: Box,
+  },
+  '@onekeyhq/kit/src/components/TradingView/TradingViewV2/components/TradingViewV2ChartControls':
+    { TRADING_VIEW_NATIVE_CHART_CONTROLS_HEIGHT: 40 },
+  '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/StockSimpleChart': {
+    TOKEN_SIMPLE_CHART_RANGES: ['1D'],
+  },
+  '@onekeyhq/kit/src/views/Market/MarketDetailV2/layouts/MobileSimpleChart': {
+    MobileSimpleChartFrame: Box,
+  },
+  '@onekeyhq/kit/src/components/StockPriceLineChart': {
+    StockPriceLineChart: ({ data }: { data: IMarketTokenChart }) => (
+      <span>{data[0][1]}</span>
+    ),
+  },
+  '../hooks/usePerpsMarketDataFreshness': {
+    usePerpsMarketDataFreshness: () => ({ isReady: false }),
+  },
+  '../components/PerpsNativeChart': { PerpsNativeChart: Empty },
   '../components/Simple/SimpleNetworkAlert': { SimpleNetworkAlert: Empty },
   '../components/Simple/SimplePositionCard': {
     SimplePositionSummary: ({ onPress }: { onPress: () => void }) => {
@@ -1115,6 +1145,46 @@ it('reuses unchanged markets after a refresh and still handles new quotes', () =
     publishQuotes({ markPx: '52' });
     expect(view.getByText('$52.00')).toBeTruthy();
   } finally {
+    usePromiseResult.mockReset().mockReturnValue({ run: refresh });
+  }
+});
+
+it('shares the 1D request started by a market press with the opening line chart', async () => {
+  const pending = Promise.withResolvers<IMarketTokenKLineResponse>();
+  fetchCandles.mockClear().mockReturnValueOnce(pending.promise);
+  mockMarketList(['SUI']);
+  try {
+    const home = render(<PerpSimpleLayout />);
+    await act(async () => {
+      fireEvent.click(home.getByTestId('perps-simple-market-SUI'));
+    });
+    expect(fetchCandles).toHaveBeenCalledWith(
+      expect.objectContaining({ coin: 'SUI', interval: '5m' }),
+    );
+    home.unmount();
+
+    const { SimpleMarketChart } = jest.requireActual<
+      typeof import('../components/Simple/SimpleMarketChart')
+    >('../components/Simple/SimpleMarketChart');
+    online = true;
+    usePromiseResult.mockImplementation(
+      jest.requireActual<
+        typeof import('@onekeyhq/kit/src/hooks/usePromiseResult')
+      >('@onekeyhq/kit/src/hooks/usePromiseResult').usePromiseResult,
+    );
+    const detail = render(<SimpleMarketChart coin="SUI" active />);
+    const t = Math.floor(Date.now() / 1000) - 60;
+    await act(async () =>
+      pending.resolve({
+        points: [{ t, o: 4, h: 4, l: 4, c: 4, v: 1 }],
+        total: 1,
+      }),
+    );
+    expect(detail.getByText('4')).toBeTruthy();
+    expect(detail.queryByTestId('perps-simple-chart-loading')).toBeNull();
+    expect(fetchCandles).toHaveBeenCalledTimes(1);
+  } finally {
+    online = false;
     usePromiseResult.mockReset().mockReturnValue({ run: refresh });
   }
 });

@@ -34,6 +34,7 @@ import {
   usePerpTokenSelectorTabsAtom,
   usePerpsActiveAccountAtom,
   usePerpsComputedAccountValueAtom,
+  usePerpsCustomSettingsAtom,
   useSettingsValuePersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
@@ -491,10 +492,20 @@ function PerpSimpleLayoutContent() {
       return { id: tab.tabId, markets: categoryMarkets };
     });
   }, [categoryTabs, favoriteMarkets, markets]);
+  const [{ simpleMarketChartMode }] = usePerpsCustomSettingsAtom();
   const open = useCallback(
     (coin: string, initialPortfolioTab?: IPerpSimplePortfolioTab) => {
       if (!isFocused()) return;
       try {
+        if (simpleMarketChartMode !== 'candles') {
+          void import('../utils/simpleChartHistory')
+            .then(({ getFreshHistory, fetchHistory }) =>
+              getFreshHistory(coin, '1D')
+                ? undefined
+                : fetchHistory(coin, '1D'),
+            )
+            .catch(() => undefined);
+        }
         // The focused destination owns market loading and cancellation. Opening
         // its shell must not wait for background metadata or subscription work.
         const params = { coin, initialPortfolioTab };
@@ -510,7 +521,7 @@ function PerpSimpleLayoutContent() {
         errorToastUtils.toastIfError(error);
       }
     },
-    [isFocused, navigation],
+    [isFocused, navigation, simpleMarketChartMode],
   );
   const isBalancePending =
     isAccountSelectionPending || (hasAccount && value?.isLoading !== false);
