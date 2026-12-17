@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+// cspell:words tokenholder
 import type { ReactNode } from 'react';
 
 import BigNumber from 'bignumber.js';
@@ -1032,6 +1033,9 @@ export function SwapStockMarketPanel({
               stockId && selectedTokenVariant?.contractAddress
                 ? { ...selectedTokenVariant, stockId }
                 : undefined
+            }
+            tokenholderProtections={
+              selectedTokenVariant?.tokenholderProtections
             }
           />
           <XStack justifyContent="center">

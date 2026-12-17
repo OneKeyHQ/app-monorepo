@@ -23578,6 +23578,8 @@
     "packages/kit/src/components/StockPriceLineChart/index.ts": 2291,
     "packages/kit/src/components/StockTokenDividend/index.tsx": 18296,
     "packages/kit/src/components/StockTokenDividend/multiplierChange.ts": 2657,
+    "packages/kit/src/components/StockTokenProtections/index.tsx": 13531,
+    "packages/kit/src/components/StockTokenProtections/protections.ts": 11957,
     "packages/kit/src/components/SupportUnreadDot/index.tsx": 13830,
     "packages/kit/src/components/SystemLocaleTracker/index.tsx": 9265,
     "packages/kit/src/components/TabPageHeader/DappHeader.tsx": 17435,
