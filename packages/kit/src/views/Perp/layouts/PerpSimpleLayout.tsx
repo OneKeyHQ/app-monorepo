@@ -295,13 +295,17 @@ function PerpSimpleLayoutContent() {
   if (pnl !== undefined && pnl < 0) pnlColor = '$textCritical';
   const [value] = usePerpsComputedAccountValueAtom();
   const { displayReady, snapshotEntry } = usePerpsAccountDisplayState();
+  const accountScopedAddress = usePerpsAccountScopedCacheAddress();
   const savedAccountValue =
-    typeof snapshotEntry?.hasOutcomeBalances === 'boolean'
+    typeof snapshotEntry?.hasOutcomeBalances === 'boolean' &&
+    isPerpsAccountAddressMatched({
+      activeAccountAddress: accountScopedAddress,
+      dataAccountAddress: snapshotEntry.account.accountAddress,
+    })
       ? snapshotEntry.accountValue
       : undefined;
   const { activePositions: livePositions, accountAddress: positionOwner } =
     usePerpsAccountScopedPositionsState();
-  const accountScopedAddress = usePerpsAccountScopedCacheAddress();
   // Backgrounding clears positions until a fresh snapshot arrives. Keep showing
   // the same account's last rows meanwhile; the detail still waits for the live
   // position before offering any action.
@@ -491,7 +495,7 @@ function PerpSimpleLayoutContent() {
     isAccountSelectionPending || (hasAccount && value?.isLoading !== false);
   // Like the Pro header, show the saved value for this account until the live balance is ready.
   const snapshotAccountValue =
-    isBalancePending || !displayReady.summaryReady
+    isBalancePending || (hasAccount && !displayReady.summaryReady)
       ? savedAccountValue
       : undefined;
   const isEmptyAccount =
@@ -500,6 +504,21 @@ function PerpSimpleLayoutContent() {
     !value?.hasOutcomeBalances &&
     value?.accountValue !== undefined &&
     new BigNumber(value.accountValue).lte(0);
+  const positionCount =
+    accountScopedAddress && !hasPositionSnapshot ? undefined : positions.length;
+  const orderCount = openOrders.length + activeTwapOrders.length;
+  // Before the first position snapshot, SimplePortfolioTabs shows only orders.
+  // A saved balance alone doesn't imply any open positions.
+  let previewRowCount = 0;
+  if (
+    hasAccount ||
+    (isAccountSelectionPending && savedAccountValue !== undefined)
+  ) {
+    previewRowCount = Math.min(
+      positionCount ?? (isEmptyAccount ? 0 : orderCount),
+      6,
+    );
+  }
   const accountValue = simpleUsd(
     snapshotAccountValue ?? (hasAccount ? value?.accountValue : undefined),
   );
@@ -826,26 +845,23 @@ function PerpSimpleLayoutContent() {
               </XStack>
             )}
           </YStack>
-          {preview ? (
+          {preview && previewRowCount > 0 ? (
             <YStack gap="$3">
               <YStack height={44} justifyContent="center">
                 <Skeleton height="$4" width="$24" />
               </YStack>
-              {Array.from({ length: 6 }, (_, index) => (
+              {Array.from({ length: previewRowCount }, (_, index) => (
                 <Skeleton key={index} height={72} borderRadius="$6" />
               ))}
             </YStack>
-          ) : (
+          ) : null}
+          {!preview ? (
             <>
               <SimpleHomePortfolio
                 key={accountScopedAddress}
                 isHomeFocused={isHomeFocused}
-                positionCount={
-                  accountScopedAddress && !hasPositionSnapshot
-                    ? undefined
-                    : positions.length
-                }
-                orderCount={openOrders.length + activeTwapOrders.length}
+                positionCount={positionCount}
+                orderCount={orderCount}
                 testIDPrefix="perps-simple"
               >
                 {(activePortfolioTab) => (
@@ -878,7 +894,7 @@ function PerpSimpleLayoutContent() {
                 {intl.formatMessage({ id: ETranslations.explore_explore })}
               </SizableText>
             </>
-          )}
+          ) : null}
         </YStack>
       )}
       renderCategories={(onSelect, indexDecimal) => (

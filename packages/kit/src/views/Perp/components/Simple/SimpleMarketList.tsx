@@ -220,13 +220,14 @@ export function SimpleMarketList({
   const [builtDistance, setBuiltDistance] = useState(
     platformEnv.isNative ? -1 : Infinity,
   );
+  const canBuildRows = isPagerVisible && isHomeFocused && !!emptyState;
   useEffect(() => {
-    if (!isPagerVisible || builtDistance >= categories.length) return;
+    if (!canBuildRows || builtDistance >= categories.length) return;
     const frame = requestAnimationFrame(() =>
       setBuiltDistance((distance) => distance + 1),
     );
     return () => cancelAnimationFrame(frame);
-  }, [builtDistance, categories.length, isPagerVisible]);
+  }, [builtDistance, categories.length, canBuildRows]);
   const themeVariant = useThemeVariant();
   const pages = useMemo(
     () => categories.map(({ id }) => ({ key: id, name: id })),
@@ -243,6 +244,12 @@ export function SimpleMarketList({
     onSelectionChange: ({ tabName }) => onCategoryChange(tabName),
   });
   const { jumpToTab, indexDecimal } = controller;
+  // Tabs may reorder before mount. iOS can reapply a changed initialPage
+  // after mount, so leave subsequent navigation to the controller.
+  const initialPage = useRef<number | undefined>(undefined);
+  if (hasShownHome && initialPage.current === undefined) {
+    initialPage.current = controller.selectedIndex;
+  }
   // Native colors track the gesture on the UI thread, even while market data
   // is updating on the JS thread. Web supplies progress from its DOM pager.
   const nativePageScroll = useEvent<
@@ -276,7 +283,7 @@ export function SimpleMarketList({
       importantForAccessibility={
         isPagerVisible ? 'auto' : 'no-hide-descendants'
       }
-      initialPage={controller.initialIndex}
+      initialPage={initialPage.current}
       scrollEnabled={!platformEnv.isNative || isLayoutReady}
       onLayout={({ nativeEvent }) => {
         if (nativeEvent.layout.width > 0 && nativeEvent.layout.height > 0) {
