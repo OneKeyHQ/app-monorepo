@@ -314,7 +314,7 @@ function PrizeClaimPage() {
           const errorCode: number = result.error.code;
           // Sent before but the answer never arrived: show what was stored.
           if (
-            errorCode === EPrizeRedemptionErrorCode.CodeInvalid &&
+            errorCode === EPrizeRedemptionErrorCode.CodeUsed &&
             (await openExistingClaim())
           ) {
             return;

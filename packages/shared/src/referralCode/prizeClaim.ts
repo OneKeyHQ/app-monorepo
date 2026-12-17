@@ -114,8 +114,13 @@ export interface IPrizeClaimRecord {
 
 export enum EPrizeRedemptionErrorCode {
   UpgradeRequired = 100_700,
-  /** Unknown, voided, used elsewhere or campaign not live: one code on purpose. */
+  /** Unknown or voided code, or a draft campaign. */
   CodeInvalid = 100_701,
+  /** Used by another device, or already submitted from this one. */
+  CodeUsed = 100_703,
+  CampaignNotStarted = 100_704,
+  CampaignEnded = 100_705,
+  CampaignPaused = 100_706,
   /** The form changed since it was resolved; resolve again and resubmit. */
   ConfigChanged = 100_707,
 }
