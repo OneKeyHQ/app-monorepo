@@ -1673,7 +1673,7 @@ function TxConfirmActions(props: IProps) {
 
   // Gate by the local `isSubmitting` state to ignore orphan retry events
   // from another TxConfirmActions instance whose background loop is still
-  // running (e.g. stacked confirm flows, side panel, tablet detail view).
+  // running (e.g. stacked confirm flows, side panel).
   // `Cleared` is idempotent so we don't gate it — worst case it clears an
   // already-null state.
   const isSubmittingRef = useRef(sendTxStatus.isSubmitting);

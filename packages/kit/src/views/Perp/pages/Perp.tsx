@@ -5,19 +5,15 @@ import { useIntl } from 'react-intl';
 import { initialWindowMetrics } from 'react-native-safe-area-context';
 
 import {
-  ESplitViewType,
   Page,
   SizableText,
   Stack,
   XStack,
   YStack,
-  useIsSplitView,
   useMedia,
   useSafeAreaInsets,
-  useSplitViewType,
 } from '@onekeyhq/components';
 import { HeaderIconButton } from '@onekeyhq/components/src/layouts/Navigation/Header';
-import { TabletHomeContainer } from '@onekeyhq/kit/src/components/TabletHomeContainer';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
 import { usePerpsActivePositionAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
 import { usePerpsTradingUiMode } from '@onekeyhq/kit/src/views/Perp/hooks/usePerpsTradingUiMode';
@@ -42,7 +38,6 @@ import { ETabRoutes } from '@onekeyhq/shared/src/routes/tab';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 
-import { LazyLoadPage } from '../../../components/LazyLoadPage';
 import { LazyPageContainer } from '../../../components/LazyPageContainer';
 import { TabPageHeader } from '../../../components/TabPageHeader';
 import { useNativePerpFeatureGuard } from '../../../hooks/usePerpFeatureGuard';
@@ -72,22 +67,13 @@ import {
 import { buildPerpAccountStatusAnalyticsParams } from '../utils/perpAccountStatusAnalytics';
 import { preloadPerpsDepositSelectTokenModal } from '../utils/preloadPerpsDepositSelectTokenModal';
 import { preloadPerpsDepositWithdrawModal } from '../utils/preloadPerpsDepositWithdrawModal';
-import {
-  loadPerpsMobileMarketPage,
-  preloadPerpsMobileMarketPage,
-} from '../utils/preloadPerpsMobileMarketPage';
+import { preloadPerpsMobileMarketPage } from '../utils/preloadPerpsMobileMarketPage';
 import { preloadPerpsMobileTokenSelectorPage } from '../utils/preloadPerpsTokenSelector';
 
 import { ExtPerp, shouldOpenExpandExtPerp } from './ExtPerp';
 
 import type { LayoutChangeEvent } from 'react-native';
 
-// MobilePerpMarket is already an async-loaded route via router/index.ts
-// (its own segment). Importing it sync from here would pull that segment's
-// shared sub-components (PerpCandles / PerpOrderBook / PerpTokenSelectorRow)
-// across the seg:Perp ↔ seg:MobilePerpMarket boundary and break the
-// split-bundle integrity check. Lazy-load here too so the edge stays async.
-const MobilePerpMarketInline = LazyLoadPage(loadPerpsMobileMarketPage);
 const PERP_NATIVE_HEADER_TOP_OFFSET = 20;
 
 // Pro mode on iOS/Android uses the pager layout; a dev setting keeps the
@@ -381,35 +367,16 @@ function ExtPerpNull() {
 
 export default function Perp() {
   const canRenderPerp = useNativePerpFeatureGuard();
-  const splitViewType = useSplitViewType();
-  const isLandscape = useIsSplitView();
-  const isFocused = useIsFocused();
 
   if (!canRenderPerp) {
     return shouldOpenExpandExtPerp ? <ExtPerpNull /> : null;
   }
 
-  // In the dual-pane layout the right (SUB) pane would otherwise render the
-  // generic OneKey-logo placeholder from TabletHomeContainer. Fill it with
-  // the chart detail directly so the trading form on the left always sits
-  // beside the active pair's K-line — no navigation, no modal.
-  //
-  // SUB router uses `lazy: false`, so every tab root pre-mounts. Without the
-  // `isFocused` guard MobilePerpMarketWithProvider would boot TradingView, set
-  // up the perps mirror store, and emit `HideTabBar=true` in the background
-  // whenever the user has another tab focused on the SUB pane. Only render
-  // the chart when this tab is actually the active SUB tab.
-  if (splitViewType === ESplitViewType.SUB && isLandscape) {
-    return isFocused ? <MobilePerpMarketInline /> : null;
-  }
-
   return (
-    <TabletHomeContainer>
-      <PerpsAccountSelectorProviderMirror perfDebugName="perp-route">
-        <PerpsProviderMirror>
-          <PerpView />
-        </PerpsProviderMirror>
-      </PerpsAccountSelectorProviderMirror>
-    </TabletHomeContainer>
+    <PerpsAccountSelectorProviderMirror perfDebugName="perp-route">
+      <PerpsProviderMirror>
+        <PerpView />
+      </PerpsProviderMirror>
+    </PerpsAccountSelectorProviderMirror>
   );
 }

@@ -1,9 +1,11 @@
 import {
+  getIsInPageTwoColumn,
   rootNavigationRef,
   switchTabAsync,
   willTabFocusTransition,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { isPerpsSimpleModeEnabled } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/utils/perpsTradingUiMode';
 import { whenAppUnlocked } from '@onekeyhq/kit/src/utils/passwordUtils';
 import {
   spotActiveAssetAtom,
@@ -22,6 +24,8 @@ import { ERootRoutes, ETabRoutes } from '@onekeyhq/shared/src/routes';
 import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 import { isSpotInstrument } from '@onekeyhq/shared/src/utils/perpsUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
+
+import { openPerpPairBesideList } from '../PerpTabLayout/perpTabLayoutState';
 
 // The tab's own stack takes a page only once the tab has come up.
 const TAB_SWITCH_SETTLE_MS = 500;
@@ -59,16 +63,11 @@ async function setActiveInstrument({ mode, coin }: ITradeInstrument) {
   }
 }
 
-/** Brings up the chart page of an instrument, wherever the user is in the app. */
-export async function openPerpsChartPage({
-  coin,
-  getIsSplitDetailActive,
-}: {
-  /** Hyperliquid coin id, e.g. `BTC`, `xyz:NVDA` or `@107`. */
-  coin: string;
-  /** Whether the split view shows the chart beside the trade page. */
-  getIsSplitDetailActive: () => boolean;
-}) {
+/**
+ * Brings up the chart page of an instrument, wherever the user is in the app.
+ * The coin is a Hyperliquid id, e.g. `BTC`, `xyz:NVDA` or `@107`.
+ */
+export async function openPerpsChartPage(coin: string) {
   await whenAppUnlocked();
   const instrument: ITradeInstrument = {
     mode: isSpotInstrument(coin) ? 'spot' : 'perp',
@@ -84,7 +83,18 @@ export async function openPerpsChartPage({
     appEventBus.emit(EAppEventBusNames.PerpSwitchActiveInstrument, instrument);
   }
   await timerUtils.wait(TAB_SWITCH_SETTLE_MS);
-  if (getIsSplitDetailActive()) return;
+  if (getIsInPageTwoColumn()) {
+    // A tablet in landscape. The professional mode already shows the chart
+    // beside the form, or in full screen if the user left it so: the only page
+    // that opens in this tab then. The others are modals, which the tab switch
+    // has closed. The simple mode shows a pair, which is never a spot one: that
+    // one's chart opens over the list.
+    if (!(await isPerpsSimpleModeEnabled())) return;
+    if (instrument.mode === 'perp') {
+      openPerpPairBesideList({ coin });
+      return;
+    }
+  }
   rootNavigationRef.current?.navigate(ERootRoutes.Main, {
     screen: ETabRoutes.Perp,
     // Back to a chart page that is open under another page, instead of

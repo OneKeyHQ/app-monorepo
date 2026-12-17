@@ -6,6 +6,9 @@ export const SWAP_DESKTOP_CARD_SHADOW_WEB_STYLE = {
   boxShadow: '0px 0px 24px 0px rgba(0, 0, 0, 0.06)',
 } as const;
 
+// Not for a card without a background, such as one beside a form: iOS would draw
+// the shadow under each child, a gray halo around every icon and line of text.
+// Its elevationAndroid goes too: Android would frame the card in gray.
 export const SWAP_DESKTOP_CARD_SHADOW_NATIVE_STYLE = {
   shadowColor: 'rgba(0, 0, 0, 0.08)',
   shadowOffset: { width: 0, height: 0 },

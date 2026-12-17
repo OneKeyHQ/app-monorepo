@@ -13,6 +13,7 @@ import { StockAmountInput } from './SwapStockDesktopContainer';
 type IMockInputProps = {
   inputAccessoryViewID?: string;
   showSoftInputOnFocus?: boolean;
+  disableKeyboardShortcuts?: boolean;
   onFocus?: () => void;
   onBlur?: () => void;
 };
@@ -304,6 +305,7 @@ it("on the Trade tab's keypad the pay amount has no keyboard bar and focus raise
     view.getByTestId('amount').getAttribute('data-accessory-id'),
   ).toBeNull();
   expect(mockLastInputProps?.showSoftInputOnFocus).toBe(false);
+  expect(mockLastInputProps?.disableKeyboardShortcuts).toBe(true);
   expect(view.getByTestId('keypad').getAttribute('data-visible')).toBe('false');
 
   act(() => mockLastInputProps?.onFocus?.());
