@@ -284,7 +284,7 @@ describe('the request log of a request whose URL holds a query', () => {
         `axios:get:${PATH}, requestId: request-1`,
         `fetch:GET:${ORIGIN}${PATH}, requestId: request-1`,
         `fetch:GET:${ORIGIN}${PATH}:400, requestId: request-1, responseCode: 0, errorMessage: `,
-        `axios:get:${PATH}:400, requestId: request-1, responseCode: 4000, errorMessage: bad request`,
+        `axios:get:${PATH}:400, requestId: request-1, responseCode: 4000, errorMessage: `,
       ]);
       expectTheQueryOnlyInTheRequest();
     });
@@ -386,7 +386,7 @@ describe('the request log of a request whose URL holds a query', () => {
         `axios:post:${LOGIN_URL_LOGGED}, requestId: `,
         `fetch:POST:${LOGIN_URL_LOGGED}, requestId: `,
         `fetch:POST:${LOGIN_URL_LOGGED}:401, requestId: , responseCode: 0, errorMessage: `,
-        `axios:post:${LOGIN_URL_LOGGED}:401, requestId: , responseCode: 4010, errorMessage: unauthorized`,
+        `axios:post:${LOGIN_URL_LOGGED}:401, requestId: , responseCode: 4010, errorMessage: `,
       ]);
       expect(stubFetch.mock.calls[0][0]).toBe(LOGIN_URL);
       expectNoLoginInTheLog();
@@ -406,6 +406,21 @@ describe('the request log of a request whose URL holds a query', () => {
       ]);
       // The caller still gets the engine's own message.
       expect(failure.message).toContain(`${LOGIN}@`);
+      expectNoLoginInTheLog();
+    });
+
+    it('holds no code of the error that is text', async () => {
+      const failure = Object.assign(new TypeError(`${REFUSAL}${LOGIN_URL}`), {
+        code: `ERR_FAILED ${LOGIN_URL}`,
+      });
+      stubFetch.mockRejectedValue(failure);
+
+      await expect(fetch(LOGIN_URL)).rejects.toBe(failure);
+
+      expect(await requestLogLines()).toEqual([
+        `fetch:GET:${LOGIN_URL_LOGGED}, requestId: `,
+        `fetch:GET:${LOGIN_URL_LOGGED}:, requestId: , responseCode: 0, errorMessage: TypeError`,
+      ]);
       expectNoLoginInTheLog();
     });
 
