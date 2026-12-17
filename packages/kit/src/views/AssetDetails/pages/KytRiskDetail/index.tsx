@@ -20,6 +20,7 @@ import type { IRiskSummaryVariant } from '@onekeyhq/kit/src/components/RiskCheck
 import { CardRow } from '@onekeyhq/kit/src/components/RiskCheck/RiskCheckShared';
 import { RiskCheckStatusView } from '@onekeyhq/kit/src/components/RiskCheck/RiskCheckStatusView';
 import { RiskExposureList } from '@onekeyhq/kit/src/components/RiskCheck/RiskExposureList';
+import { RiskScoreMeter } from '@onekeyhq/kit/src/components/RiskCheck/RiskScoreMeter';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { formatKytRiskFactorName } from '@onekeyhq/kit/src/utils/kytRiskFactorUtils';
@@ -46,6 +47,8 @@ const KYT_COPY_DRAFT = {
   taggedSenderSuffix: '.',
   exposureDirect: 'Linked to the entity with no address in between.',
   exposureShare: "Portion of this transfer's funds traced to the entity.",
+  scoreTooltip:
+    'Based on where these funds came from. Higher scores mean stronger links to risk entities.',
 };
 
 // The exposure glossary defaults describe an address; for an incoming transfer
@@ -137,34 +140,55 @@ function KytRiskDetailContent({ riskDetail }: { riskDetail: IKytRiskDetail }) {
   }
   const isHighOrSevere = variant === 'high' || variant === 'severe';
   const showExposures = riskDetail.factors.length > 0;
+  const score =
+    riskDetail.score !== undefined && Number.isFinite(riskDetail.score)
+      ? riskDetail.score
+      : undefined;
 
   return (
     <ScrollView>
       <YStack gap="$5" px="$5" pt="$5" pb="$8">
-        <YStack gap="$1">
-          <SizableText
-            size="$headingXl"
-            color={KYT_LEVEL_TEXT_COLOR[riskDetail.level]}
-            numberOfLines={2}
-          >
-            {intl.formatMessage({ id: summaryContent.title })}
-          </SizableText>
-          {descriptionText ? (
-            <SizableText size="$bodyMd" color="$textSubdued">
-              {descriptionText}
+        <YStack gap="$4">
+          <YStack gap="$1">
+            <SizableText
+              size="$headingXl"
+              color={KYT_LEVEL_TEXT_COLOR[riskDetail.level]}
+              numberOfLines={2}
+            >
+              {intl.formatMessage({ id: summaryContent.title })}
             </SizableText>
-          ) : null}
-          {/* The funds already arrived; the advice is about what to do with
+            {descriptionText ? (
+              <SizableText size="$bodyMd" color="$textSubdued">
+                {descriptionText}
+              </SizableText>
+            ) : null}
+            {/* The funds already arrived; the advice is about what to do with
               them next. */}
-          {isHighOrSevere ? (
-            <SizableText size="$bodyMd">
-              {variant === 'severe' ? (
-                <SizableText size="$bodyMdMedium">
-                  {`${KYT_COPY_DRAFT.severeAdvice} `}
-                </SizableText>
-              ) : null}
-              {KYT_COPY_DRAFT.exchangeFlag}
-            </SizableText>
+            {isHighOrSevere ? (
+              <SizableText size="$bodyMd">
+                {variant === 'severe' ? (
+                  <SizableText size="$bodyMdMedium">
+                    {`${KYT_COPY_DRAFT.severeAdvice} `}
+                  </SizableText>
+                ) : null}
+                {KYT_COPY_DRAFT.exchangeFlag}
+              </SizableText>
+            ) : null}
+          </YStack>
+
+          {score !== undefined ? (
+            <YStack
+              p="$4"
+              bg="$bgSubdued"
+              borderRadius="$3"
+              borderCurve="continuous"
+            >
+              <RiskScoreMeter
+                score={score}
+                level={riskDetail.level}
+                tooltipDescription={KYT_COPY_DRAFT.scoreTooltip}
+              />
+            </YStack>
           ) : null}
         </YStack>
 

@@ -23588,6 +23588,7 @@
     "packages/kit/src/components/RiskCheck/RiskCheckShared.tsx": 4805,
     "packages/kit/src/components/RiskCheck/RiskCheckStatusView.tsx": 9772,
     "packages/kit/src/components/RiskCheck/RiskExposureList.tsx": 4024,
+    "packages/kit/src/components/RiskCheck/RiskScoreMeter.tsx": 10384,
     "packages/kit/src/components/RiskCheck/riskCheckResultUtils.ts": 7342,
     "packages/kit/src/components/RollingNumberText/RollingDigit.tsx": 20218,
     "packages/kit/src/components/RollingNumberText/index.tsx": 7908,

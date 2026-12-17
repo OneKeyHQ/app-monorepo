@@ -33,6 +33,7 @@ import type { IRiskSummaryVariant } from '@onekeyhq/kit/src/components/RiskCheck
 import { CardRow } from '@onekeyhq/kit/src/components/RiskCheck/RiskCheckShared';
 import { RiskCheckStatusView } from '@onekeyhq/kit/src/components/RiskCheck/RiskCheckStatusView';
 import { RiskExposureList } from '@onekeyhq/kit/src/components/RiskCheck/RiskExposureList';
+import { RiskScoreMeter } from '@onekeyhq/kit/src/components/RiskCheck/RiskScoreMeter';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { formatKytRiskFactorName } from '@onekeyhq/kit/src/utils/kytRiskFactorUtils';
 import { KYT_LEVEL_TEXT_COLOR } from '@onekeyhq/kit/src/utils/kytRiskLevelColorUtils';
@@ -46,7 +47,6 @@ import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
 import type { IAddressRiskCheckResult } from '@onekeyhq/shared/types/addressRiskCheck';
 
 import { AddressRiskMoreAnalysis } from '../components/AddressRiskMoreAnalysis';
-import { RiskScoreMeter } from '../components/RiskScoreMeter';
 import { useAddressRiskCheckRequest } from '../hooks/useCheckAddressRisk';
 
 import type { RouteProp } from '@react-navigation/core';

@@ -39,6 +39,9 @@ export type IKytRiskDetail = {
   };
   transferAmount: string;
   factors: IKytRiskFactor[];
+  // MistTrack risk score (0-100) of the checked transfer, when the server
+  // returns one.
+  score?: number;
   reportUrl?: string;
 };
 
@@ -103,6 +106,7 @@ export type IKytHistoryListItem = {
     accountAddress: string;
   };
   reasons: IKytRiskFactor[];
+  score?: number;
   reportUrl?: string;
 };
 

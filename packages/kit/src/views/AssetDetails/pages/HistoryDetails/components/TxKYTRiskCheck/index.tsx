@@ -118,6 +118,7 @@ function buildRiskDetails({
       },
       transferAmount: amount ? `+${amount} ${symbol}` : '',
       factors: item.reasons ?? [],
+      score: item.score,
       reportUrl: item.reportUrl,
     };
   });

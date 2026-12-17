@@ -1,3 +1,5 @@
+import { useMemo } from 'react';
+
 import { useIntl } from 'react-intl';
 
 import { Popover, SizableText, XStack, YStack } from '@onekeyhq/components';
@@ -19,14 +21,15 @@ function formatBandRange(band: (typeof RISK_SCORE_BANDS)[number]) {
   return `${min}–${band.max}`;
 }
 
-function RiskScoreTooltipContent() {
+function RiskScoreTooltipContent({ description }: { description?: string }) {
   const intl = useIntl();
   return (
     <YStack px="$5" pb="$5" pt={platformEnv.isNative ? '$0' : '$5'} gap="$4">
       <SizableText size="$bodyMd">
-        {intl.formatMessage({
-          id: ETranslations.address_risk_check_score_tooltip__desc,
-        })}
+        {description ??
+          intl.formatMessage({
+            id: ETranslations.address_risk_check_score_tooltip__desc,
+          })}
       </SizableText>
       <YStack gap="$2">
         <SizableText size="$headingSm" color="$textSubdued">
@@ -57,21 +60,27 @@ function RiskScoreTooltipContent() {
   );
 }
 
-// Static element so the popover keeps a stable content reference across
-// parent re-renders.
-const RISK_SCORE_TOOLTIP_CONTENT = <RiskScoreTooltipContent />;
-
 // Stable reference so the tooltip trigger stays memoized.
 const SCORE_INFO_TRIGGER_PROPS = { testID: 'address-risk-check-score-info' };
 
 export function RiskScoreMeter({
   score,
   level,
+  tooltipDescription,
 }: {
   score: number;
   level: EKytRiskLevel;
+  // The default explains an address score; other screens (incoming transfer
+  // screening) say what their score is based on.
+  tooltipDescription?: string;
 }) {
   const intl = useIntl();
+  // Memoized so the popover keeps a stable content reference across parent
+  // re-renders.
+  const tooltipContent = useMemo(
+    () => <RiskScoreTooltipContent description={tooltipDescription} />,
+    [tooltipDescription],
+  );
   const { positionPercent, bandIndex } = getRiskScoreMeterPosition(score);
   // Trust the server level for highlighting; fall back to the score band when
   // the level is outside the four scored bands.
@@ -92,7 +101,7 @@ export function RiskScoreMeter({
             title={scoreTitle}
             placement="bottom"
             iconSize="$4"
-            renderContent={RISK_SCORE_TOOLTIP_CONTENT}
+            renderContent={tooltipContent}
             triggerProps={SCORE_INFO_TRIGGER_PROPS}
           />
         </XStack>
