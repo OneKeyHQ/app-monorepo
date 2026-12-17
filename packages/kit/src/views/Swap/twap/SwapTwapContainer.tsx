@@ -162,9 +162,10 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
   }, [fromToken, swapCurrentSymbolEnable, toToken]);
 
   const {
-    orders,
+    hasOrders,
     openOrders,
     historyOrders,
+    loading: ordersLoading,
     warningsByOrderId,
     refreshOrders,
   } = useSwapTwapOrders({
@@ -262,7 +263,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
       onClose: () => {
         setReviewOpen(false);
       },
-      onOrderCreated: () => {
+      onOrderCreated: (createdOrder) => {
         setReviewOpen(false);
         setFromTokenAmount({ value: '', isInput: false });
         setToTokenAmount({ value: '', isInput: false });
@@ -270,7 +271,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
           EAppEventBusNames.SwapLimitOrderBuildSuccess,
           undefined,
         );
-        void refreshOrders();
+        void refreshOrders({ createdOrder });
       },
     });
   }, [
@@ -358,7 +359,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
   if (showDesktopLayout) {
     const showRightSchedule = hasPositiveAmount && !forceOrdersPanel;
     const showRightOrders =
-      forceOrdersPanel || (!hasPositiveAmount && orders.length > 0);
+      forceOrdersPanel || (!hasPositiveAmount && hasOrders);
 
     let rightColumnContent: ReactNode;
     if (showRightSchedule) {
@@ -377,6 +378,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     } else if (showRightOrders) {
       rightColumnContent = (
         <TwapDesktopOrderPanel
+          loading={ordersLoading}
           openOrders={openOrders}
           historyOrders={historyOrders}
           warningsByOrderId={warningsByOrderId}
@@ -510,6 +512,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
                 <YStack pt="$3">
                   <TwapOrderList
                     type="open"
+                    loading={ordersLoading}
                     orders={openOrders}
                     warningsByOrderId={warningsByOrderId}
                     onOrderPress={handleOpenOrderDetail}
@@ -520,6 +523,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
                 <YStack pt="$3">
                   <TwapOrderList
                     type="history"
+                    loading={ordersLoading}
                     orders={historyOrders}
                     onOrderPress={handleOpenOrderDetail}
                   />

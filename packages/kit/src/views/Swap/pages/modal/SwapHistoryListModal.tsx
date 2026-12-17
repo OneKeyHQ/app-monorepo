@@ -113,6 +113,7 @@ const SwapHistoryListModal = ({
   const {
     openOrders: twapOpenOrders,
     historyOrders: twapHistoryOrders,
+    loading: twapOrdersLoading,
     warningsByOrderId: twapWarningsByOrderId,
   } = useSwapTwapOrders({ enabled: shouldShowTwapHistoryType });
   const visibleHistoryType =
@@ -615,6 +616,7 @@ const SwapHistoryListModal = ({
   } else if (visibleHistoryType === EProtocolOfExchange.TWAP) {
     historyBodyContent = (
       <TwapOrderListDialogBody
+        loading={twapOrdersLoading}
         openOrders={twapOpenOrders}
         historyOrders={twapHistoryOrders}
         warningsByOrderId={twapWarningsByOrderId}
