@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 
-import type { PropsWithChildren } from 'react';
+import type { PropsWithChildren, RefObject } from 'react';
 
 import { act, render, within } from '@testing-library/react';
 
@@ -15,6 +15,7 @@ import type { ITradingKeypad } from '../components/TradingPanel/inputs/tradingKe
 
 let mockPager: IAppPagerProps;
 let mockKeypad: ITradingKeypad;
+let mockBannerViewport: RefObject<HTMLDivElement | null>;
 let mockOrdersLayout: ((height: number) => void) | undefined;
 let mockSetChartOverlayOpen: (open: boolean) => void;
 const mockScroll = jest.fn();
@@ -32,17 +33,23 @@ jest.mock('react-intl', () => ({
 jest.mock('react-native', () => ({
   View: ({
     children,
+    ref,
     onLayout,
     style,
   }: PropsWithChildren<{
     onLayout?: (event: { nativeEvent: { layout: { height: number } } }) => void;
-    style?: { minHeight?: number };
+    ref?: RefObject<HTMLDivElement | null>;
+    style?: React.CSSProperties;
   }>) => {
     if (onLayout) {
       mockOrdersLayout = (height) =>
         onLayout({ nativeEvent: { layout: { height } } });
     }
-    return <div style={{ minHeight: style?.minHeight }}>{children}</div>;
+    return (
+      <div ref={ref} style={style}>
+        {children}
+      </div>
+    );
   },
   Dimensions: { get: () => ({ width: 400, height: 800 }) },
   useWindowDimensions: () => ({ width: 400, height: 800 }),
@@ -112,11 +119,16 @@ jest.mock('@onekeyhq/kit/src/components/AppPager', () => ({
         props.pages.findIndex((page) => page.key === mockFocusedTab),
       syncCurrentPage: jest.fn(),
     }));
-    return props.pages.map((page) => (
-      <div key={page.key} data-testid={`page-${page.key}`}>
-        {page.children}
-      </div>
-    ));
+    return (
+      <>
+        {props.renderHeader?.()}
+        {props.pages.map((page) => (
+          <div key={page.key} data-testid={`page-${page.key}`}>
+            {page.children}
+          </div>
+        ))}
+      </>
+    );
   },
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
@@ -150,14 +162,28 @@ jest.mock('../components/perpPagerNativeTabBar', () => ({
 jest.mock('../components/PerpMobileChartPanel', () => ({
   PerpMobileChartPanel: () => null,
 }));
-jest.mock('../components/PerpMobileNetworkAlert', () => ({}));
+jest.mock('../components/PerpMobileNetworkAlert', () => ({
+  PerpMobileNetworkAlert: () => null,
+}));
 jest.mock('../components/PerpMobileTopChartProvider', () => ({
   PerpMobileTopChartProvider: ({ children }: PropsWithChildren) => children,
-  PerpMobileTopChartTicker: () => null,
+  PerpMobileTopChartTicker: () => <div data-testid="ticker" />,
+  PerpMobileTopChartContent: () => null,
 }));
-jest.mock('../components/PerpsRecallBanner', () => ({}));
-jest.mock('../components/PerpTips', () => ({}));
-jest.mock('../components/TradingPanel/PerpTradingPanel', () => ({}));
+jest.mock('../components/PerpsRecallBanner', () => ({
+  PerpsRecallBanner: ({
+    viewportRef,
+  }: {
+    viewportRef: RefObject<HTMLDivElement | null>;
+  }) => {
+    mockBannerViewport = viewportRef;
+    return <div data-testid="recall-banner" />;
+  },
+}));
+jest.mock('../components/PerpTips', () => ({ PerpTips: () => null }));
+jest.mock('../components/TradingPanel/PerpTradingPanel', () => ({
+  PerpTradingPanel: () => null,
+}));
 jest.mock('@react-navigation/elements', () => ({ useHeaderHeight: () => 0 }));
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => ({
   useActiveTradeInstrumentAtom: () => [{ coin: 'ETH', mode: mockMode }],
@@ -261,6 +287,15 @@ jest.mock('../PerpsAccountSelectorProviderMirror', () => ({
 jest.mock('../utils/PerpsCensusProfiler', () => ({
   PerpsCensusProfiler: ({ children }: PropsWithChildren) => children,
 }));
+
+it('measures recall impressions inside the clipped pager below the ticker', () => {
+  mockFocusedTab = ETabName.Positions;
+  const view = render(<PerpMobilePagerLayout />);
+  const viewport = mockBannerViewport.current;
+  expect(viewport?.contains(view.getByTestId('recall-banner'))).toBe(true);
+  expect(viewport?.contains(view.getByTestId('ticker'))).toBe(false);
+  expect(viewport?.style.overflow).toBe('hidden');
+});
 
 it('previews first visits and hidden orders without mounting or activating the destination', () => {
   mockFocusedTab = ETabName.Positions;

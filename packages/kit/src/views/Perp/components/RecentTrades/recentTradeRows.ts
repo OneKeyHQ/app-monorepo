@@ -1,5 +1,6 @@
 import BigNumber from 'bignumber.js';
 
+import { s } from '@onekeyhq/components/src/utils/scale';
 import { HYPER_LIQUID_ORIGIN } from '@onekeyhq/shared/src/consts/perp';
 import { formatTime } from '@onekeyhq/shared/src/utils/dateUtils';
 import { formatLocalizedNumberString } from '@onekeyhq/shared/src/utils/numberUtils';
@@ -14,7 +15,7 @@ import type {
 
 const EXPLORER_ACTION_PREFIX = 'explorer:';
 // Matches the inline React row: px $5 and a 24px row.
-export const RECENT_TRADES_HORIZONTAL_PADDING = 20;
+export const RECENT_TRADES_HORIZONTAL_PADDING = s(20);
 export const RECENT_TRADES_ROW_HEIGHT = 24;
 
 export function getRecentTradeKey(trade: IRecentTrade) {

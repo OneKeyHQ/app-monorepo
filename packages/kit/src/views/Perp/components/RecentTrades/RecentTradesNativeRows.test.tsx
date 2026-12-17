@@ -41,6 +41,8 @@ jest.mock('@onekeyfe/react-native-native-list', () => ({
   },
 }));
 jest.mock('@onekeyhq/components', () => ({
+  // The Jest mapper also routes components/src/utils/scale here.
+  s: (value: number) => value * 0.9,
   Stack: ({
     children,
     onLayout,
@@ -78,6 +80,23 @@ const buy: IRecentTrade = {
   hash,
   users: [`0x${'00'.repeat(20)}`, `0x${'ff'.repeat(20)}`],
 };
+
+it('aligns native trade columns with the scaled header on a 360dp Android screen', () => {
+  render(<RecentTradesNativeRows trades={[buy]} priceDecimals={2} />);
+  act(() =>
+    mockLayout({
+      nativeEvent: { layout: { width: 360 } },
+    } as LayoutChangeEvent),
+  );
+  expect(mockSnapshot.rows[0]).toMatchObject({
+    style: { horizontalPadding: 18 },
+    tableColumns: [
+      { key: 'time', width: 129 },
+      { key: 'price', width: 77 },
+      { key: 'size', width: 118 },
+    ],
+  });
+});
 
 it('keeps the tapped action and row labels independent of later trades and theme updates', () => {
   const view = render(

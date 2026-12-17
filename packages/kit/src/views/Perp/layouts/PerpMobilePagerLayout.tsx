@@ -383,7 +383,6 @@ export function PerpMobilePagerLayout() {
 
   return (
     <View
-      ref={viewportRef}
       style={{ flex: 1 }}
       onTouchStart={keypad.scrollProps.onTouchStart}
       onTouchEnd={keypad.scrollProps.onTouchEnd}
@@ -398,7 +397,7 @@ export function PerpMobilePagerLayout() {
             </PerpsCensusProfiler>
           </YStack>
           {/* Clip the collapsing header to the pager, below the ticker. */}
-          <View style={{ flex: 1, overflow: 'hidden' }}>
+          <View ref={viewportRef} style={{ flex: 1, overflow: 'hidden' }}>
             <AppPager
               ref={pagerRef}
               testID="perp-mobile-pager"
