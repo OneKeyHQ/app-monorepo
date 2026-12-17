@@ -17,6 +17,7 @@ import {
   isSwapStockTokenSearchMatch,
   isSwapTokenSelectorFromNetworkBridgeOnly,
   normalizeSwapStockSelectableToken,
+  shouldShowSwapTokenSelectorNetworkColumn,
 } from './SwapTokenSelectModal.utils';
 
 const fromToken = {
@@ -55,6 +56,66 @@ function buildSwapNetwork({
     supportStock,
   } as ISwapNetwork;
 }
+
+describe('shouldShowSwapTokenSelectorNetworkColumn', () => {
+  const base = {
+    supportsDesktopSelector: false,
+    gtMd: false,
+    isTablet: false,
+    isSwapStockSelectTarget: false,
+    sheetWidthClass: undefined,
+    windowWidthClass: 'expanded',
+  } as const;
+  const pad = { ...base, isTablet: true } as const;
+  const desktop = { ...base, supportsDesktopSelector: true } as const;
+
+  it('follows the width of an iPad sheet, not its window', () => {
+    expect(
+      shouldShowSwapTokenSelectorNetworkColumn({
+        ...pad,
+        sheetWidthClass: 'medium',
+      }),
+    ).toBe(true);
+    expect(
+      shouldShowSwapTokenSelectorNetworkColumn({
+        ...pad,
+        sheetWidthClass: 'compact',
+      }),
+    ).toBe(false);
+  });
+
+  it('goes by the iPad window until the sheet reports its width', () => {
+    expect(shouldShowSwapTokenSelectorNetworkColumn(pad)).toBe(true);
+    expect(
+      shouldShowSwapTokenSelectorNetworkColumn({
+        ...pad,
+        windowWidthClass: 'compact',
+      }),
+    ).toBe(false);
+  });
+
+  it('keeps the single column on phones and unfolded foldables', () => {
+    expect(shouldShowSwapTokenSelectorNetworkColumn(base)).toBe(false);
+  });
+
+  it('keeps the desktop rule', () => {
+    expect(
+      shouldShowSwapTokenSelectorNetworkColumn({ ...desktop, gtMd: true }),
+    ).toBe(true);
+    expect(shouldShowSwapTokenSelectorNetworkColumn(desktop)).toBe(false);
+  });
+
+  it('keeps the single column for stocks everywhere', () => {
+    for (const params of [pad, { ...desktop, gtMd: true }]) {
+      expect(
+        shouldShowSwapTokenSelectorNetworkColumn({
+          ...params,
+          isSwapStockSelectTarget: true,
+        }),
+      ).toBe(false);
+    }
+  });
+});
 
 describe('SwapTokenSelectModal.utils', () => {
   it('detects bridge-only source networks', () => {

@@ -60,6 +60,7 @@ const tokenDetailActions = {
 >[1]['tokenDetailActions'];
 
 jest.mock('@onekeyhq/components', () => ({
+  getIsInPageTwoColumn: () => false,
   Toast: {
     error: (...args: unknown[]) => {
       mockToastError(...args);

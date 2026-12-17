@@ -28,7 +28,7 @@ export function createLocalDbDowngradeDialogAcknowledgement() {
   };
 }
 
-// Keep acknowledgement at module scope so router/split-view remounts restore an
+// Keep acknowledgement at module scope so router remounts restore an
 // unacknowledged warning but never show it again after the user confirms it.
 const localDbDowngradeDialogAcknowledgement =
   createLocalDbDowngradeDialogAcknowledgement();

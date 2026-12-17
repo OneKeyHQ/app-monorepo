@@ -44,6 +44,9 @@ interface ISwapProTabListContainerProps {
   supportNetworksReady: boolean;
   customOpenOrdersContent?: ReactNode;
   customOrderHistoryContent?: ReactNode;
+  // Lists limit orders whatever the order type: the open ones in their own
+  // tab, the finished ones among the trades.
+  showLimitOrders?: boolean;
 }
 
 function SwapProTabListSkeleton() {
@@ -86,6 +89,7 @@ const SwapProTabListContainer = memo(
     supportNetworksReady,
     customOpenOrdersContent,
     customOrderHistoryContent,
+    showLimitOrders,
   }: ISwapProTabListContainerProps) => {
     const [activeTab, setActiveTab] = useState<ETabName | string>(
       ETabName.Positions,
@@ -120,6 +124,7 @@ const SwapProTabListContainer = memo(
       [swapTypeSwitch],
     );
     const showOpenOrdersTab =
+      showLimitOrders ||
       Boolean(customOpenOrdersContent) ||
       (platformEnv.isNative &&
         (swapTypeSwitch === ESwapTabSwitchType.LIMIT ||
@@ -173,8 +178,9 @@ const SwapProTabListContainer = memo(
       setActiveTab(ETabName.SwapProOpenOrders);
     }, [setActiveTab]);
 
-    // The Open orders tab only exists in Limit or TWAP mode; if the mode switches
-    // away while it is active, fall back to Positions so a valid tab stays shown.
+    // Where the Open orders tab only exists in Limit or TWAP mode, switching the
+    // mode away while it is active falls back to Positions, so a valid tab stays
+    // shown.
     useEffect(() => {
       if (!showOpenOrdersTab && activeTab === ETabName.SwapProOpenOrders) {
         setActiveTab(ETabName.Positions);
@@ -218,6 +224,9 @@ const SwapProTabListContainer = memo(
             <SwapMarketHistoryList
               isPushModal
               siblingRowHeight={currentSymbolRowHeight}
+              onLimitOrderPress={
+                showLimitOrders ? onOpenOrdersClick : undefined
+              }
               firstSectionRightAction={
                 <SwapHistoryClearButton scope="swap" triggerVariant="icon" />
               }

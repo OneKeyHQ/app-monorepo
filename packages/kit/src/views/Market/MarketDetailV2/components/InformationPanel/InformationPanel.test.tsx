@@ -29,8 +29,11 @@ jest.mock('@onekeyhq/components', () => {
   const View = ({
     children,
     testID,
-  }: PropsWithChildren<{ testID?: string }>) => (
-    <div data-testid={testID}>{children}</div>
+    flexShrink,
+  }: PropsWithChildren<{ testID?: string; flexShrink?: number }>) => (
+    <div data-testid={testID} data-shrink={flexShrink}>
+      {children}
+    </div>
   );
   return {
     XStack: View,
@@ -166,6 +169,21 @@ it('shows audit in the native trending price header once security data arrives',
     screen.getByTestId('market-detail-security-row').textContent,
   ).toContain('risk result');
   expect(screen.queryByText(ETranslations.global_market_cap)).toBeNull();
+});
+
+it('lets a long price change give way to the audit badge, not push it off a narrow column', () => {
+  mockDetail = { ...mockDetail, priceChange24hPercent: '3357.06' };
+  mockSecurityData = {
+    check: { value: true, content: 'Test', riskType: 'caution' },
+  };
+  render(<InformationPanel mobileDetailKind="trending" />);
+  const priceColumn = screen
+    .getByTestId('market-mobile-price-change-value')
+    .closest('[data-shrink="1"]');
+  expect(priceColumn).toBeTruthy();
+  expect(
+    priceColumn?.contains(screen.getByTestId('market-detail-security-row')),
+  ).toBe(false);
 });
 
 it('hides audit on the native stock header even with security data', () => {
