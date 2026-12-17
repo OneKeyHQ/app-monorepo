@@ -409,19 +409,20 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
       forceOrdersPanel || (!hasPositiveAmount && orders.length > 0);
 
     let rightColumnContent: ReactNode;
-    if (showRightSchedule) {
-      rightColumnContent = renderSchedule(false);
-    } else if (showRightOrders) {
+    if (showRightOrders) {
       rightColumnContent = renderOrders(false);
     } else {
-      // Before a quote, with no orders to list, the right column explains
-      // TWAP, as the Swap & Bridge tab does with its provider panel.
+      // Before an amount, with no orders to list, the right column explains
+      // TWAP, as the Swap & Bridge tab does with its provider panel. The
+      // schedule then pushes the intro out, which lies over it meanwhile.
       rightColumnContent = (
-        <TwapPreQuoteIntro
-          intervalSeconds={intervalSeconds}
-          numberOfParts={numberOfParts}
-          priceProtectionPercent={priceProtectionPercent}
-        />
+        <YStack position="relative">
+          {showRightSchedule ? renderSchedule(false) : null}
+          <TwapPreQuoteIntro
+            shown={!showRightSchedule}
+            intervalSeconds={intervalSeconds}
+          />
+        </YStack>
       );
     }
 
