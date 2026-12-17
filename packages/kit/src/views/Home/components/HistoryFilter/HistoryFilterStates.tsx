@@ -9,7 +9,11 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
-import { useBlockExplorerNavigation } from '@onekeyhq/kit/src/hooks/useBlockExplorerNavigation';
+import type { IButtonProps } from '@onekeyhq/components';
+import {
+  HistoryExplorerButton,
+  hasHistoryExplorer,
+} from '@onekeyhq/kit/src/components/Empty/EmptyHistory';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
@@ -28,43 +32,17 @@ export function HistoryFilterLoading({ compact }: { compact?: boolean }) {
   );
 }
 
-// The way out to older records All Networks does not load. On All Networks
-// it first asks which network's explorer to open.
-function HistoryExplorerButton() {
-  const intl = useIntl();
-  const {
-    activeAccount: { wallet, account, indexedAccount, network },
-  } = useActiveAccount({ num: 0 });
-  const { requiresNetworkSelection, openExplorer } = useBlockExplorerNavigation(
-    network,
-    wallet?.id,
-  );
-  return (
-    <Button
-      size="medium"
-      variant="secondary"
-      iconAfter={requiresNetworkSelection ? undefined : 'OpenOutline'}
-      focusVisibleStyle={HISTORY_FILTER_FOCUS_RING}
-      testID="history-filter-empty-explorer"
-      onPress={() =>
-        openExplorer({
-          accountId: account?.id,
-          indexedAccountId: indexedAccount?.id,
-          networkId: account?.createAtNetwork ?? network?.id,
-          address: account?.address,
-        })
-      }
-    >
-      {intl.formatMessage({ id: ETranslations.global_block_explorer })}
-    </Button>
-  );
-}
+const EXPLORER_BUTTON_PROPS: IButtonProps = {
+  focusVisibleStyle: HISTORY_FILTER_FOCUS_RING,
+  testID: 'history-filter-empty-explorer',
+};
 
 // No row matched. Laid out like the app's other "no results" screens, minus
 // the illustration. The line under the title says how far the search could
-// look: on a single network, back to the oldest loaded day; on All Networks,
-// recent activity only, in the words the end of the list uses. The way to
-// look further sits beside the way back to everything.
+// look: back to the oldest loaded day while older pages are left to load;
+// once none are (and always on All Networks), recent activity only, in the
+// words and with the block explorer the end of the list has (OK-69641). The
+// way to look further sits beside the way back to everything.
 export function HistoryFilterEmpty({
   scopeStart,
   recentOnly,
@@ -79,8 +57,14 @@ export function HistoryFilterEmpty({
   const intl = useIntl();
   const filter = useHistoryFilterConditions();
   const barVisible = useHistoryFilterBarVisible();
+  const {
+    activeAccount: { wallet, account, indexedAccount, network, vaultSettings },
+  } = useActiveAccount({ num: 0 });
+  // A network without a block explorer ends its list without this line too.
+  const showExplorer =
+    !!recentOnly && hasHistoryExplorer(network, vaultSettings);
   let description: string | undefined;
-  if (recentOnly) {
+  if (showExplorer) {
     description = intl.formatMessage({
       id: ETranslations.wallet_history_footer_view_full_history_in_explorer,
     });
@@ -130,7 +114,18 @@ export function HistoryFilterEmpty({
                 })}
               </Button>
             ) : null}
-            {recentOnly ? <HistoryExplorerButton /> : null}
+            {showExplorer ? (
+              <HistoryExplorerButton
+                walletId={wallet?.id}
+                accountId={account?.id}
+                networkId={network?.id}
+                indexedAccountId={indexedAccount?.id}
+                account={account}
+                network={network}
+                vaultSettings={vaultSettings}
+                buttonProps={EXPLORER_BUTTON_PROPS}
+              />
+            ) : null}
             {/* Small screens clear from the applied row right above. */}
             {filter && barVisible ? (
               <Button
