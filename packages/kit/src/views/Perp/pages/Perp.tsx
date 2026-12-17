@@ -30,6 +30,7 @@ import {
   usePerpsActiveAccountStatusAtom,
   usePerpsComputedAccountValueAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { useDevSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings';
 import { DOWNLOAD_MOBILE_APP_URL } from '@onekeyhq/shared/src/config/appConfig';
 import { FLOAT_NAV_BAR_Z_INDEX } from '@onekeyhq/shared/src/consts/zIndexConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -57,6 +58,7 @@ import { PerpsHeaderRight } from '../components/TradingPanel/components/PerpsHea
 import { resetPerpsRecallImpressions } from '../hooks/usePerpsRecallEntry';
 import { PerpDesktopLayout } from '../layouts/PerpDesktopLayout';
 import { PerpMobileLayout } from '../layouts/PerpMobileLayout';
+import { PerpMobilePagerLayout } from '../layouts/PerpMobilePagerLayout';
 import { PerpsAccountSelectorProviderMirror } from '../PerpsAccountSelectorProviderMirror';
 import { PerpsProviderMirror } from '../PerpsProviderMirror';
 import { PerpSimpleLayout } from '../router/simplePerpPages';
@@ -88,6 +90,18 @@ import type { LayoutChangeEvent } from 'react-native';
 const MobilePerpMarketInline = LazyLoadPage(loadPerpsMobileMarketPage);
 const PERP_NATIVE_HEADER_TOP_OFFSET = 20;
 
+// Pro mode on iOS/Android uses the pager layout; a dev setting keeps the
+// scroll layout available for comparison and as a fallback.
+function PerpNativeProLayout() {
+  const [devSettings] = useDevSettingsPersistAtom();
+  return devSettings.enabled &&
+    devSettings.settings?.usePerpsLegacyMobileLayout ? (
+    <PerpMobileLayout />
+  ) : (
+    <PerpMobilePagerLayout />
+  );
+}
+
 function PerpLayout() {
   const { gtMd } = useMedia();
   if (!platformEnv.isNative) {
@@ -96,7 +110,7 @@ function PerpLayout() {
   return (
     <PerpsMobileMode>
       {(mode) =>
-        mode === 'simple' ? <PerpSimpleLayout /> : <PerpMobileLayout />
+        mode === 'simple' ? <PerpSimpleLayout /> : <PerpNativeProLayout />
       }
     </PerpsMobileMode>
   );

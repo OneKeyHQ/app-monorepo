@@ -105,7 +105,7 @@ jest.mock('@onekeyfe/react-native-native-list', () => {
       path.dirname(
         require.resolve('@onekeyfe/react-native-native-list/package.json'),
       ),
-      'lib/module/validation.js',
+      'lib/module/transform.js',
     ),
   );
   return {
@@ -339,7 +339,7 @@ function validateInstalledSnapshot(snapshot: NativeListSnapshot) {
       dirname(
         require.resolve('@onekeyfe/react-native-native-list/package.json'),
       ),
-      'lib/module/validation.js',
+      'lib/module/transform.js',
     ),
   ).href;
 
@@ -382,15 +382,9 @@ const row = {
   ],
 };
 const snapshot = { ...emptyNativeListSnapshot(), rows: [row] };
-globalThis.__DEV__ = true;
-assert.deepEqual(validateSnapshot(snapshot).rows[0].columns[1].webLeadingBadge, badge);
-const withBadge = (value) => ({ ...snapshot, rows: [{ ...row, columns: [row.columns[0], { ...row.columns[1], webLeadingBadge: value }] }] });
-assert.throws(() => validateSnapshot(withBadge({ ...badge, actionKey: 'verify' })), /web leading badge key/);
-assert.throws(() => validateSnapshot(withBadge({ ...badge, textColor: 'orange' })), /textColor/);
-globalThis.__DEV__ = false;
-assert.deepEqual(validateSnapshot(withBadge({ ...badge, actionKey: 'verify' })).rows[0].columns[1].webLeadingBadge, badge);
-for (const value of [null, [], 'Unverified', { ...badge, text: '' }, { ...badge, textColor: 'orange' }]) {
-  assert.equal(validateSnapshot(withBadge(value)).rows[0].columns[1].webLeadingBadge, undefined);
+for (const dev of [true, false]) {
+  globalThis.__DEV__ = dev;
+  assert.deepEqual(validateSnapshot(snapshot).rows[0].columns[1].webLeadingBadge, badge);
 }
 const document = new JSDOM().window.document;
 const primitives = {
@@ -410,6 +404,13 @@ assert.equal(label.style.pointerEvents, 'none');
 assert.equal(label.style.backgroundColor, 'rgb(255, 246, 213)');
 assert.equal(cell.querySelector('.ok-native-list-data-primary').style.gap, '8px');
 assert.equal(body.querySelector('[data-native-list-action]'), null);
+// The transform passes badges through, so a stray actionKey must stay passive in the renderer.
+const withAction = { ...row, columns: [row.columns[0], { ...row.columns[1], webLeadingBadge: { ...badge, actionKey: 'verify' } }] };
+const actionBody = dataRowRenderer.create(document, withAction, primitives);
+assert.equal(actionBody.querySelector('[data-native-list-action]'), null);
+const actionLabel = actionBody.querySelectorAll('.ok-native-list-data-cell')[1].querySelector('.ok-native-list-data-leading-badge');
+assert.equal(actionLabel.textContent, 'Unverified');
+assert.equal(actionLabel.style.pointerEvents, 'none');
 const verified = { ...row, columns: [row.columns[0], { key: 'balance', text: '2', secondaryText: '$100', alignment: 'end' }] };
 dataRowRenderer.bind(body, verified, primitives);
 assert.equal(label.hidden, true);
@@ -421,7 +422,7 @@ dataRowRenderer.bind(body, row, primitives);
 assert.equal(label.hidden, false);
 assert.equal(label.textContent, 'Unverified');
 `,
-      pathToFileURL(join(packageRoot, 'lib/module/validation.js')).href,
+      pathToFileURL(join(packageRoot, 'lib/module/transform.js')).href,
       pathToFileURL(
         join(packageRoot, 'lib/module/web/templates/DataRowRenderer.js'),
       ).href,
