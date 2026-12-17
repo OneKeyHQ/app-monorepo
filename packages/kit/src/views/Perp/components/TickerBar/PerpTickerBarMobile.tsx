@@ -320,7 +320,9 @@ export function PerpTickerBarMobile({
 
   const content = (
     <XStack
-      flex={1}
+      // Grow, not flex: a zero flex basis collapses the bar outside a scroll
+      // view, where the pager layout places it.
+      flexGrow={1}
       bg="$bgApp"
       gap="$4"
       px="$4"
