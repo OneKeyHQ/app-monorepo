@@ -844,9 +844,12 @@ describe('useSwapTwapQuote', () => {
       expect(mockFetchTwapQuote).toHaveBeenCalledTimes(2);
     });
 
-    it('asks again when the one it waits for gets stuck', async () => {
+    it.each([
+      ['before it is sent', 150],
+      ['once it is on its way', 600],
+    ])('asks again when it gets stuck, waited for %s', async (_, delay) => {
       const { result } = await renderWithExpiredQuote();
-      await elapse(600);
+      await elapse(delay);
       act(() => {
         expect(result.current.refreshExpiredQuote()).toBe(true);
       });
@@ -856,12 +859,28 @@ describe('useSwapTwapQuote', () => {
       await elapse(1000);
       expect(mockFetchTwapQuote).toHaveBeenCalledTimes(2);
       expect(result.current.quoteLoading).toBe(true);
+
+      // The second request may be slow: it is not cut off in turn.
+      await elapse(20_000);
+      expect(mockFetchTwapQuote).toHaveBeenCalledTimes(2);
       await act(async () => {
         answers[1]();
         await Promise.resolve();
       });
       expect(result.current.quote).toBeDefined();
       expect(result.current.quoteLoading).toBe(false);
+    });
+
+    it('drops the retry when the form is left', async () => {
+      const { result, rerender } = await renderWithExpiredQuote();
+      await elapse(600);
+      act(() => {
+        expect(result.current.refreshExpiredQuote()).toBe(true);
+      });
+      mockFocused = false;
+      rerender();
+      await elapse(60_000);
+      expect(mockFetchTwapQuote).toHaveBeenCalledTimes(1);
     });
 
     it('does not wait for one that got stuck', async () => {
@@ -874,6 +893,10 @@ describe('useSwapTwapQuote', () => {
         expect(result.current.refreshExpiredQuote()).toBe(true);
       });
       expect(mockFetchTwapQuote).toHaveBeenCalledTimes(2);
+
+      // The replacement can get stuck as well.
+      await elapse(15_000);
+      expect(mockFetchTwapQuote).toHaveBeenCalledTimes(3);
     });
   });
 

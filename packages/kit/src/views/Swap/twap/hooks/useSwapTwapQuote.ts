@@ -360,6 +360,11 @@ export function useSwapTwapQuote({
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
   );
+  // Replaces a request Review is waiting for. Unlike the poll timer, it outlives
+  // the start of that request.
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
   // When the request for the current form was scheduled or sent, 0 without one.
   const requestDueAtRef = useRef(0);
   const prevContextKeyRef = useRef(contextKey);
@@ -368,6 +373,13 @@ export function useSwapTwapQuote({
     if (pollTimerRef.current) {
       clearTimeout(pollTimerRef.current);
       pollTimerRef.current = undefined;
+    }
+  }, []);
+
+  const clearRetryTimer = useCallback(() => {
+    if (retryTimerRef.current) {
+      clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = undefined;
     }
   }, []);
 
@@ -464,14 +476,14 @@ export function useSwapTwapQuote({
         if (requestId === requestIdRef.current) {
           requestDueAtRef.current = 0;
           setQuoteLoading(false);
-          clearPollTimer();
+          clearRetryTimer();
           pollTimerRef.current = setTimeout(() => {
             void runFetchQuote({ silent: true });
           }, TWAP_QUOTE_POLL_MS);
         }
       }
     },
-    [clearPollTimer, setToTokenAmount],
+    [clearPollTimer, clearRetryTimer, setToTokenAmount],
   );
 
   // A quote only answers the form it was fetched for. Once the form moves on it
@@ -540,10 +552,12 @@ export function useSwapTwapQuote({
       requestDueAtRef.current = 0;
       clearTimeout(debounceTimer);
       clearPollTimer();
+      clearRetryTimer();
     };
   }, [
     canFetchQuote,
     clearPollTimer,
+    clearRetryTimer,
     contextKey,
     isFocused,
     isTwapActive,
@@ -599,20 +613,26 @@ export function useSwapTwapQuote({
       return false;
     }
     keepQuoteForDisplayOnly();
-    const pendingMs = Date.now() - requestDueAtRef.current;
+    let pendingMs = Date.now() - requestDueAtRef.current;
     if (pendingMs < TWAP_QUOTE_POLL_MS) {
       setQuoteLoading(true);
-      // Review is disabled meanwhile, so a request that hangs is not waited for
-      // until it times out.
-      clearPollTimer();
-      pollTimerRef.current = setTimeout(() => {
-        void runFetchQuote({ silent: false });
-      }, TWAP_QUOTE_POLL_MS - pendingMs);
     } else {
+      pendingMs = 0;
       void runFetchQuote({ silent: false });
     }
+    // Review is disabled meanwhile, so a request that hangs is replaced before it
+    // times out. Only once: a slow connection has to get an answer at all.
+    clearRetryTimer();
+    retryTimerRef.current = setTimeout(() => {
+      void runFetchQuote({ silent: false });
+    }, TWAP_QUOTE_POLL_MS - pendingMs);
     return true;
-  }, [clearPollTimer, keepQuoteForDisplayOnly, quoteReceivedAt, runFetchQuote]);
+  }, [
+    clearRetryTimer,
+    keepQuoteForDisplayOnly,
+    quoteReceivedAt,
+    runFetchQuote,
+  ]);
 
   return {
     fromToken,
