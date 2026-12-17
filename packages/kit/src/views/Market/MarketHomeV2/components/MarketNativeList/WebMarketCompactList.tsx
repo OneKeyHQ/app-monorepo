@@ -158,6 +158,7 @@ export function WebMarketCompactList<T>({
       providerAccessibilityLabel: intl.formatMessage({
         id: ETranslations.swap_history_detail_provider,
       }),
+      successIconColor: theme.iconSuccess.val,
       positiveBackground: theme.bgAccent.val,
       negativeBackground: theme.bgCriticalStrong.val,
       neutralBackground: theme.neutral9.val,

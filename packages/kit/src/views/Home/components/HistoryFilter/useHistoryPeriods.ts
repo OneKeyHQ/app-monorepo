@@ -44,6 +44,20 @@ export function formatHistoryFilterDate(time: number) {
   });
 }
 
+// A range drops its years only when both ends fall in this year. One that
+// starts in an earlier year names the year at both ends, so its end doesn't
+// read as a day of that earlier year (OK-69561).
+export function formatHistoryFilterRange(range: IDateRange, separator: string) {
+  if (!range.start) return '';
+  const end = range.end ?? range.start;
+  const thisYear = new Date().getFullYear();
+  const hideYear =
+    range.start.getFullYear() === thisYear && end.getFullYear() === thisYear;
+  const format = (date: Date) =>
+    formatDate(date, { hideTimeForever: true, hideYear });
+  return `${format(range.start)}${separator}${format(end)}`;
+}
+
 function lastDays(from: (now: Date) => Date) {
   return () => {
     const now = new Date();
@@ -159,8 +173,7 @@ export function useHistoryPeriodLabel() {
   const picked = periods.find((p) => isHistoryPeriodSelected(p, range));
   if (picked) return picked.label;
   if (!range?.start) return '';
-  const end = range.end ?? range.start;
-  return `${formatDate(range.start, { hideTimeForever: true, hideTheYear: true })} – ${formatDate(end, { hideTimeForever: true, hideTheYear: true })}`;
+  return formatHistoryFilterRange(range, ' – ');
 }
 
 // Picking the default period is the same as no period, so "Clear" stays away.
