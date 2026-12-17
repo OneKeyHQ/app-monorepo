@@ -380,10 +380,10 @@ function startsUncertaintyStatement(line) {
   const match = INCONCLUSIVE_VERIFY_RE.exec(line);
   if (!match) return false;
   const prefix = line.slice(0, match.index).trim();
-  const contrast = /^(?:however|but|yet)\b[,;:—–-]?\s+/i;
+  const contrast = /^(?:however|but|yet)\b[,;:—–-]?(?:\s+|$)/i;
   const statement = prefix.replace(contrast, '');
   return (
-    !prefix ||
+    !statement ||
     /^(?:但|不过|目前|现在)?仍?$/.test(prefix) ||
     /^(?:(?:verification|this|it|the finding) (?:is|remains)(?: still)?|still)$/i.test(
       statement,

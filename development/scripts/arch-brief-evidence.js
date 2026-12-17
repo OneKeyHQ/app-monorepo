@@ -1655,7 +1655,11 @@ function extractPrPuritySignals({
       .replace(/^Staking$/, 'Earn');
     if (
       service === 'Staking' ||
-      (view === 'Staking' && /^(?:components|hooks|utils)\//.test(viewFile))
+      (view === 'Staking' &&
+        (/^(?:components|utils)\//.test(viewFile) ||
+          /^hooks\/(?:useCommittedEarnScopeGuard|useEarnAccount|useUtilsHooks)(?=[./]|$)/.test(
+            viewFile,
+          )))
     ) {
       sharedStakingFile ??= file;
     } else if (

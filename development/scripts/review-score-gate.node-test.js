@@ -609,6 +609,69 @@ test('closed-thread shadow keeps a decided issue closed, simulates a new thread 
     },
   );
   await t.test(
+    'reuses a unique open follow-up to an explicit closed decision',
+    () => {
+      const finding = {
+        ...draft.findings[1],
+        file: 'source.ts',
+        line: 25,
+        anchorFile: file,
+        anchorLine: 11,
+        autoFix: 'restoreSafely();',
+      };
+      for (const mode of ['soft', 'strict']) {
+        const comments = (candidate, ...openThreads) =>
+          buildPublishPayload(
+            evaluateReview(
+              { ...draft, findings: [candidate] },
+              { ...context, existingThreads: [thread, ...openThreads] },
+              { mode },
+            ),
+          ).comments;
+        const [first] = comments(finding);
+        assert.equal(first.action, 'NEW_THREAD');
+        const open = {
+          id: 'follow-up',
+          path: first.path,
+          line: first.line,
+          diffSide: first.side,
+          body: first.body,
+        };
+        const rerun = comments(finding, open);
+        assert.equal(rerun.length, 1);
+        assert.equal(rerun[0].action, 'REPLY_THREAD');
+        assert.equal(rerun[0].replyToThreadId, open.id);
+        assert.deepEqual(rerun[0].priorClosedDecision, {
+          threadId: thread.id,
+          decisionCommentId: thread.reviewerDecision.id,
+        });
+        assert.ok(rerun[0].body.includes(finding.newEvidence.explanation));
+        assert.doesNotMatch(rerun[0].body, /```suggestion/);
+        assert.equal(
+          comments(finding, { ...open, isOutdated: true })[0].action,
+          'NEW_THREAD',
+        );
+        assert.equal(
+          comments({ ...finding, line: 26 }, open)[0].action,
+          'NEW_THREAD',
+        );
+        assert.equal(
+          comments(finding, open, { ...open, id: 'other' })[0].action,
+          'NEW_THREAD',
+        );
+        assert.equal(
+          comments({ ...finding, existingThreadId: open.id }, open)[0]
+            .priorClosedDecision,
+          undefined,
+        );
+        assert.equal(
+          comments({ ...finding, newEvidence: undefined }, open).length,
+          0,
+        );
+      }
+    },
+  );
+  await t.test(
     'keeps evidence visible when the finding has no current RIGHT anchor',
     () => {
       const finding = { ...draft.findings[1], line: 99, severity: 'P0' };
@@ -686,6 +749,51 @@ test('closed-thread shadow keeps a decided issue closed, simulates a new thread 
           diffSide: coordinates.side,
         };
         assert.equal(publish(finding, original)[0].replyToThreadId, open.id);
+      }
+    },
+  );
+
+  await t.test(
+    'distinguishes actual defects that share a generated RIGHT anchor',
+    () => {
+      const finding = {
+        ...originalFinding,
+        file: 'source.ts',
+        line: 25,
+        side: 'LEFT',
+        anchorFile: file,
+        anchorLine: 10,
+        autoFix: 'restoreSafely();',
+      };
+      const [first] = publish(finding);
+      const open = {
+        id: 'alternate',
+        path: first.path,
+        line: first.line,
+        diffSide: first.side,
+        title: first.body.split('\n', 1)[0],
+        body: first.body,
+      };
+      const closed = {
+        ...open,
+        isResolved: true,
+        reviewerDecision: thread.reviewerDecision,
+      };
+      const [reply] = publish(finding, open);
+      assert.equal(reply.replyToThreadId, open.id);
+      assert.doesNotMatch(reply.body, /```suggestion/);
+      assert.equal(publish(finding, closed).length, 0);
+      for (const change of [
+        { file: 'another.ts' },
+        { line: 26 },
+        { side: 'RIGHT' },
+      ]) {
+        for (const previous of [open, closed]) {
+          const [fresh] = publish({ ...finding, ...change }, previous);
+          assert.equal(fresh.action, 'NEW_THREAD');
+          assert.equal(fresh.replyToThreadId, null);
+          assert.doesNotMatch(fresh.body, /```suggestion/);
+        }
       }
     },
   );

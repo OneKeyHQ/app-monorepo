@@ -322,10 +322,40 @@ function normalizedThreadSide(thread) {
   return String(thread.diffSide || 'RIGHT').toUpperCase();
 }
 
+function recordedDefectLocation(body) {
+  // Read only the location metadata immediately after the generated title.
+  const match =
+    /^\*\*\[P[0-3]\] [^\r\n]+\*\*（SignalScore: \d+\/100）\r?\n\r?\n> 实际缺陷位置：`([^\r\n]+?)(?::(\d+))?`(（base\/LEFT 删除行）)?(?=\r?\n|$)/u.exec(
+      String(body || ''),
+    );
+  if (!match) return null;
+  const [, file, line, left] = match;
+  return {
+    file,
+    line: line ? Number(line) : null,
+    side: left ? 'LEFT' : 'RIGHT',
+  };
+}
+
+function matchesOpenThreadFinding(thread, finding, options) {
+  const title = normalizeTitleForDedup(finding.title);
+  const minDedupLen = /[\u4e00-\u9fff]/.test(title) ? 4 : 8;
+  return (
+    title.length >= minDedupLen &&
+    normalizeTitleForDedup(
+      thread.title || String(thread.body || '').split('\n', 1)[0],
+    ) === title &&
+    matchesThreadLocation(thread, finding, options)
+  );
+}
+
 function matchesThreadLocation(
   thread,
   finding,
-  { allowMissingLine = false } = {},
+  {
+    allowMissingLine = false,
+    requireDefectLocationForAlternateAnchor = false,
+  } = {},
 ) {
   const hasLine = Number.isInteger(thread.line) && thread.line >= 1;
   const hasLegacyLocation = allowMissingLine && thread.line === undefined;
@@ -333,11 +363,23 @@ function matchesThreadLocation(
   const threadPath = normalizePath(thread.path);
   if (!threadPath) return false;
   const side = normalizedThreadSide(thread);
+  const findingSide = normalizedFindingSide(finding);
+  const defect = recordedDefectLocation(thread.body);
+  if (
+    defect &&
+    ((defect.file !== finding.file &&
+      normalizePath(defect.file) !== finding.file) ||
+      defect.line !== finding.line ||
+      defect.side !== findingSide)
+  ) {
+    return false;
+  }
   return (
     (threadPath === finding.file &&
       (hasLegacyLocation || thread.line === finding.line) &&
-      side === normalizedFindingSide(finding)) ||
-    (finding.hasValidInlineAnchor &&
+      side === findingSide) ||
+    ((!requireDefectLocationForAlternateAnchor || defect) &&
+      finding.hasValidInlineAnchor &&
       threadPath === finding.anchorFile &&
       thread.line === finding.anchorLine &&
       side === 'RIGHT')
@@ -1021,28 +1063,21 @@ function scoreFinding(finding, options = {}) {
   }
 
   // Duplicate unresolved thread handling: NEVER penalize score or drop blockers; route to REPLY_THREAD
-  const normTitle = normalizeTitleForDedup(title);
-  const minDedupLen = /[\u4e00-\u9fff]/.test(normTitle) ? 4 : 8;
   const matchedThread = existingThreads.find((th) => {
     if (!isPlainObject(th) || th.isResolved || !th.id) return false;
     if (finding.existingThreadId) return th.id === finding.existingThreadId;
-    return (
-      matchesThreadLocation(
-        th,
-        {
-          file,
-          line,
-          anchorFile,
-          anchorLine,
-          side: isExplicitLeftSide ? 'LEFT' : 'RIGHT',
-          hasValidInlineAnchor,
-        },
-        { allowMissingLine: true },
-      ) &&
-      normTitle.length >= minDedupLen &&
-      normalizeTitleForDedup(
-        th.title || String(th.body || '').split('\n', 1)[0],
-      ) === normTitle
+    return matchesOpenThreadFinding(
+      th,
+      {
+        title,
+        file,
+        line,
+        anchorFile,
+        anchorLine,
+        side: isExplicitLeftSide ? 'LEFT' : 'RIGHT',
+        hasValidInlineAnchor,
+      },
+      { allowMissingLine: true },
     );
   });
   const duplicateOfThreadId = matchedThread ? matchedThread.id : null;
@@ -1211,6 +1246,23 @@ function replyMatchesAnchor(thread, file, line) {
     thread.line === line &&
     normalizedThreadSide(thread) === 'RIGHT',
   );
+}
+
+function findOpenFollowUp(finding, threads) {
+  const location = {
+    ...finding,
+    hasValidInlineAnchor: finding.scoreBreakdown.hasValidInlineAnchor,
+  };
+  const matches = threads.filter(
+    (thread) =>
+      isPlainObject(thread) &&
+      !thread.isResolved &&
+      thread.id &&
+      matchesOpenThreadFinding(thread, location, {
+        requireDefectLocationForAlternateAnchor: true,
+      }),
+  );
+  return matches.length === 1 ? matches[0] : null;
 }
 
 function closedThreadActions(scored, threads) {
@@ -1431,7 +1483,22 @@ function evaluateReview(draft, prContext = {}, options = {}) {
         actions[index];
       if (threadId && item.scoreBreakdown.hasNewEvidence) {
         item.priorClosedDecision = { threadId, decisionCommentId };
-        if (action === 'NEW_THREAD') return;
+        if (action === 'NEW_THREAD') {
+          const followUp =
+            item.existingThreadId === threadId
+              ? findOpenFollowUp(item, existingThreads)
+              : null;
+          if (followUp) {
+            item.publishAction = 'REPLY_THREAD';
+            item.duplicateOfThreadId = followUp.id;
+            item.replyMatchesAnchor = replyMatchesAnchor(
+              followUp,
+              item.anchorFile,
+              item.anchorLine,
+            );
+          }
+          return;
+        }
       }
       if (item.isNewRegressionInLatestPush === true) return;
       if (requiresNonAuthorConfirm) item.requiresNonAuthorConfirm = true;

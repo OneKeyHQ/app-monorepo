@@ -3185,6 +3185,9 @@ test('enforces strict bot origin, authorized conclusive replies, and explicit ap
     'Conclusion: false positive\nHowever, verification is still pending.',
     'Conclusion: false positive\nBut verification remains pending.',
     'Conclusion: false positive\nYet— the finding remains unconfirmed.',
+    'Conclusion: false positive\nHowever, pending verification on Android.',
+    'Conclusion: false positive\nBut unconfirmed on Android.',
+    'Conclusion: false positive\nYet—unverified on Android.',
     '结论：排除\n仍不能排除另一路径',
     '结论：排除\nVerdict: unconfirmed',
     '**结论：**\n证实\n排除：网络重试',
@@ -4147,6 +4150,34 @@ test('SCOPE-06 counts FiatCrypto and separates product changes from shared views
       selectTriggeredRules(facts).some((rule) => rule.id === 'SCOPE-06'),
       expected.length >= 4,
     );
+  }
+});
+
+test('SCOPE-06 distinguishes Earn-only hooks from shared Borrow dependencies', () => {
+  const hooks = 'packages/kit/src/views/Staking/hooks';
+  const borrow =
+    'packages/kit/src/views/Borrow/hooks/useBorrowConfirmationScope.ts';
+  const registration = `${hooks}/useEarnRegistrationTask.ts`;
+  for (const [files, expected, body, flagged] of [
+    [[borrow, registration], ['Borrow', 'Earn'], 'OK-2', true],
+    [[borrow, registration], ['Borrow', 'Earn'], 'ok-1', false],
+    [[registration], ['Earn'], 'OK-2', false],
+    ...['useCommittedEarnScopeGuard', 'useEarnAccount', 'useUtilsHooks'].map(
+      (hook) => [[borrow, `${hooks}/${hook}.ts`], ['Borrow'], 'OK-2', false],
+    ),
+  ]) {
+    for (const ordered of [files, files.toReversed()]) {
+      const facts = extractArchFacts({
+        title: 'fix: OK-1',
+        body,
+        files: ordered,
+      });
+      assert.deepEqual(facts.prPurity.featureDomains, expected);
+      assert.equal(
+        selectTriggeredRules(facts).some((rule) => rule.id === 'SCOPE-06'),
+        flagged,
+      );
+    }
   }
 });
 
