@@ -35,8 +35,8 @@ const { AutoSizeInput } = jest.requireActual<
   typeof import('./AutoSizeInput.native')
 >('./AutoSizeInput.native');
 
-function renderAmount(props: Partial<IAutoSizeInputProps>) {
-  return render(
+function Amount(props: Partial<IAutoSizeInputProps>) {
+  return (
     <AutoSizeInput
       value="12"
       textColor="#111111"
@@ -53,8 +53,12 @@ function renderAmount(props: Partial<IAutoSizeInputProps>) {
       onChangeText={jest.fn()}
       editable={false}
       {...props}
-    />,
+    />
   );
+}
+
+function renderAmount(props: Partial<IAutoSizeInputProps>) {
+  return render(<Amount {...props} />);
 }
 
 function mountEditor(value: string, inputAnimation?: 'typing' | 'instant') {
@@ -123,6 +127,24 @@ it('keeps a one-digit paste after retyping the selected digit', () => {
     [{ type: 'key', key: '1' }],
     [{ type: 'paste', text: '7' }],
   ]);
+});
+
+it('drops the old native selection across Buy review even when the amount is unchanged', () => {
+  const { result } = renderHook(() => useAmountEditor('12'));
+  const input = jest.fn();
+  const edit = () => <Amount editor={result.current} onExternalInput={input} />;
+  const view = render(edit());
+  act(() => mockNativeProps.onKeypadSelection?.('12', 0, 1));
+  view.rerender(<Amount />);
+  expect(mockNativeProps.keypadState).toBeUndefined();
+  view.rerender(edit());
+  expect(mockNativeProps.keypadState?.caret).toBe(2);
+  act(() => {
+    expect(result.current.applyKey('12', '5')).toEqual({
+      status: 'accepted',
+      value: '125',
+    });
+  });
 });
 
 it('accepts hardware keys and paste on an unanimated buy amount', () => {

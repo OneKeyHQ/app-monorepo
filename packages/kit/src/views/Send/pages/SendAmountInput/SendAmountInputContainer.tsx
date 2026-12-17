@@ -4475,9 +4475,22 @@ function SendAmountInputContainer({
   ]);
 
   const openPrivateSendGuide = useCallback(async () => {
+    const restoreKeypadFocus = isInAppKeypadRef.current;
     await dismissAmountInputKeyboardBeforeOverlayOpen();
-    showPrivateSendGuideDialog({ intl });
-  }, [dismissAmountInputKeyboardBeforeOverlayOpen, intl]);
+    showPrivateSendGuideDialog({
+      intl,
+      // Closing a dialog doesn't fire the route focus effect.
+      onClose: () => {
+        if (
+          restoreKeypadFocus &&
+          isInAppKeypadRef.current &&
+          reactNavigation.isFocused()
+        ) {
+          amountInputRef.current?.focus();
+        }
+      },
+    });
+  }, [dismissAmountInputKeyboardBeforeOverlayOpen, intl, reactNavigation]);
 
   // Set once private send is turned on here, so its quote unfolds then and
   // not when the page opens already in private send

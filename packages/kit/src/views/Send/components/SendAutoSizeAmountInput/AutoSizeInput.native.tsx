@@ -1,6 +1,7 @@
 import {
   forwardRef,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -133,6 +134,11 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
           }
         : undefined;
     const keypadInput = keypadState && editor && onExternalInput;
+    // A selection belongs to the mounted native field. Buy keeps the same
+    // amount through review but mounts a new keypad when editing resumes.
+    const resetSelection = keypadInput ? editor?.reset : undefined;
+    useLayoutEffect(() => resetSelection, [resetSelection]);
+
     const keypadRole = keypadInput ? 'keypad' : 'display';
     const sideColor = keypadState && !value ? placeholderColor : textColor;
     return (
