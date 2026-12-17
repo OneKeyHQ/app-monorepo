@@ -1377,6 +1377,46 @@ describe('buildBasicOptions', () => {
           ]);
         },
       );
+
+      // Node's fetch in the desktop main process records the URL without its
+      // query, and the query and fragment in fields of their own.
+      test('drops a query and fragment kept beside the URL, in every breadcrumb', () => {
+        const options = buildBasicOptions({ onError: jest.fn() });
+        const query = `?q=${encodeURIComponent(TEST_MNEMONIC_12)}`;
+
+        const result = callBeforeSend(options, {
+          breadcrumbs: [
+            {
+              type: 'http',
+              category: 'http',
+              data: {
+                url: 'https://example.com/v1/search',
+                'http.method': 'GET',
+                'http.query': query,
+                'http.fragment': '#access_token=abc',
+                status_code: 200,
+              },
+            },
+            {
+              category: 'navigation',
+              data: { from: 'Home', to: 'Search', 'http.query': query },
+            },
+          ],
+        });
+
+        expect(result.breadcrumbs).toEqual([
+          {
+            type: 'http',
+            category: 'http',
+            data: {
+              url: 'https://example.com/v1/search',
+              'http.method': 'GET',
+              status_code: 200,
+            },
+          },
+          { category: 'navigation', data: { from: 'Home', to: 'Search' } },
+        ]);
+      });
     });
 
     describe('web page URLs in other breadcrumbs keep only their origin and path', () => {

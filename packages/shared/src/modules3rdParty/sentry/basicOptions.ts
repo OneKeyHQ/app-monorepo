@@ -200,8 +200,12 @@ export const sanitizeSensitiveNavigationBreadcrumb = <
 // encoding or scheme. As in the request log, such a URL keeps only its origin
 // and path: never its query, fragment, user name or password. The app's own
 // pages (app:///, file:, extension pages and relative routes) stay as they are.
+// A query or fragment kept in a field of its own beside the URL, as Node's
+// fetch in the desktop main process records them, is dropped from every
+// breadcrumb.
 const REQUEST_BREADCRUMB_CATEGORIES = new Set(['xhr', 'fetch', 'electron.net']);
 const BREADCRUMB_URL_FIELDS = ['url', 'from', 'to'] as const;
+const BREADCRUMB_URL_PART_FIELDS = new Set(['http.query', 'http.fragment']);
 
 const isAbsoluteHttpUrl = (value: string) => {
   const protocol = uriUtils.safeParseURL(value)?.protocol;
@@ -236,6 +240,13 @@ export const sanitizeBreadcrumbUrls = <
         sanitizedData = { ...(sanitizedData ?? data), [field]: sanitizedValue };
       }
     }
+  }
+  if (Object.keys(data).some((key) => BREADCRUMB_URL_PART_FIELDS.has(key))) {
+    sanitizedData = Object.fromEntries(
+      Object.entries(sanitizedData ?? data).filter(
+        ([key]) => !BREADCRUMB_URL_PART_FIELDS.has(key),
+      ),
+    );
   }
   return sanitizedData ? { ...breadcrumb, data: sanitizedData } : breadcrumb;
 };

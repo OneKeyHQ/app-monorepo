@@ -287,28 +287,29 @@ describe('initSentry', () => {
     const beforeBreadcrumb = initMock.mock.calls[0][0].beforeBreadcrumb;
     expect(beforeBreadcrumb).toBeDefined();
 
-    // The request URL keeps neither its query nor the hex.
+    // A request keeps neither its query nor the hex, in the URL or beside it.
     const recorded = beforeBreadcrumb?.({
       category: 'xhr',
-      data: { method: 'GET', url: `${detailUrl}${query}` },
+      data: {
+        method: 'GET',
+        url: `${detailUrl}${query}`,
+        'http.query': query,
+        'http.fragment': '#top',
+      },
     });
     expect(recorded?.data).toEqual({ method: 'GET', url: detailUrl });
     expect(JSON.stringify(recorded)).not.toContain(hex64.slice(2));
 
-    // A query kept in a field of its own beside the URL loses the hex.
+    // The contract lookup redaction from #14977 still runs in this hook: a
+    // relative URL of a breadcrumb that is not a request keeps its query, but
+    // not the hex.
     expect(
       beforeBreadcrumb?.({
-        category: 'xhr',
-        data: {
-          method: 'GET',
-          url: `${detailUrl}${query}`,
-          'http.query': query,
-        },
+        category: 'console',
+        data: { url: `/swap/v1/token/detail${query}` },
       })?.data,
     ).toEqual({
-      method: 'GET',
-      url: detailUrl,
-      'http.query': '?networkId=aptos--1&contractAddress=****',
+      url: '/swap/v1/token/detail?networkId=aptos--1&contractAddress=****',
     });
   });
 
