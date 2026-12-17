@@ -6793,6 +6793,7 @@ export enum ETranslations {
   swap_twap_min_sell_size__desc = 'swap_twap_min_sell_size__desc',
   swap_twap_min_sell_size__title = 'swap_twap_min_sell_size__title',
   swap_twap_next_part__title = 'swap_twap_next_part__title',
+  swap_twap_next_part_in__desc = 'swap_twap_next_part_in__desc',
   swap_twap_no_parts_filled__title = 'swap_twap_no_parts_filled__title',
   swap_twap_not_sold_yet__title = 'swap_twap_not_sold_yet__title',
   swap_twap_open_orders_count__title = 'swap_twap_open_orders_count__title',
