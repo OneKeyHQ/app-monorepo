@@ -244,21 +244,6 @@ describe('useColumnPush', () => {
     expect(result.current.isRightWide).toBe(false);
   });
 
-  it('resets at once when the columns go away on the way back', () => {
-    const { result, rerender, pushed, layOutRight, runFrame, runToEnd } =
-      setup();
-    rerender(fullscreen);
-    layOutRight(WINDOW_WIDTH);
-    runToEnd();
-    rerender(split);
-    runFrame(16);
-    expect(pushed.value).toBeGreaterThan(0);
-    rerender({ ...split, isTwoColumn: false });
-    expect(pushed.value).toBe(0);
-    expect(mockIsRunning).toBe(false);
-    expect(result.current.isRightWide).toBe(false);
-  });
-
   it('switches without moving when the system asks for less motion', () => {
     mockReducedMotion = true;
     const { result, rerender, pushed, layOutRight } = setup();

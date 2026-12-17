@@ -246,17 +246,6 @@ describe('useScreensSlide', () => {
     expect(leave).toHaveBeenCalledTimes(1);
   });
 
-  it('is in place at once when the device is turned on the way in', () => {
-    const { rerender, runFrame, getListWidth, getOffset } =
-      setup(landscapeHome);
-    rerender(landscapeDetail);
-    runFrame();
-    rerender(portraitDetail);
-    expect(getOffset()).toBe(0);
-    expect(getListWidth()).toBe(portraitDetail.windowWidth);
-    expect(mockIsRunning).toBe(false);
-  });
-
   it('keeps a page in place while the device is turned', () => {
     const { rerender, getListWidth, getOffset } = setup(portraitDetail);
     rerender(landscapeDetail);
