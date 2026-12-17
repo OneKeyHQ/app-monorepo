@@ -674,6 +674,13 @@ describe('useSwapTwapQuote', () => {
 
   it.each([
     ['an error answer', async () => buildErrorAnswer('twap__interval_invalid')],
+    [
+      'an error answer with a schedule',
+      async (params: ISwapTwapQuoteParams) => ({
+        ...buildScheduledQuote(params),
+        errorMessage: 'twap__interval_invalid',
+      }),
+    ],
     ['a failed request', () => Promise.reject(new Error('Network Error'))],
   ])('asks once more after %s when the interval changes', async (_, answer) => {
     mockFetchTwapQuote.mockImplementation(answer);

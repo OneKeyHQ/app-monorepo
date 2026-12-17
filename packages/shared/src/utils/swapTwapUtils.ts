@@ -202,8 +202,8 @@ export function getSwapTwapMinPartLimit({
 // or protection percent can be written into the quote the user already has.
 // Review and the contract check read the parsed copy and build-tx sends the raw
 // one, so both change together. Returns undefined when the server has to be
-// asked again: the answer has no schedule, or its minimum per part does not
-// follow the formula above.
+// asked again: the answer is an error, has no schedule, or its minimum per part
+// does not follow the formula above.
 export function applySwapTwapTerms({
   quote,
   quotedPercent,
@@ -219,7 +219,12 @@ export function applySwapTwapTerms({
   const { quoteResultCtx, raw } = quote;
   const cowTwap = quoteResultCtx?.cowTwap;
   const rawCtx = raw.quoteResultCtx;
-  if (!cowTwap || !isRecord(rawCtx) || !isRecord(rawCtx.cowTwap)) {
+  if (
+    quote.errorMessage ||
+    !cowTwap ||
+    !isRecord(rawCtx) ||
+    !isRecord(rawCtx.cowTwap)
+  ) {
     return undefined;
   }
   let { minPartLimit } = cowTwap;
