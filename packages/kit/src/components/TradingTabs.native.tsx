@@ -74,11 +74,16 @@ export function TradingTabs<T extends string>({
     from: number;
     to?: number;
   }>();
+  // Keep the full outgoing height during motion. Once selected, a short page
+  // only needs one viewport, otherwise its empty state can sit off screen.
+  const minHeight = autoHeight
+    ? Math.min(autoHeight.minHeight, autoHeight.viewportHeight)
+    : undefined;
   const contentHeight = getTradingPagerHeight({
     activeTab,
     pageHeights: heights,
     useIntrinsicHeight: Boolean(autoHeight),
-    minHeight: autoHeight?.minHeight,
+    minHeight,
   });
   const begin = (to?: number) => {
     autoHeight?.onSwipeStart();
@@ -158,11 +163,7 @@ export function TradingTabs<T extends string>({
         pageRetentionDistance={tabs.length}
         offscreenPageLimit={Math.max(1, tabs.length - 1)}
         onNativeTabPress={({ nativeEvent }) => {
-          if (
-            nativeEvent.position !== index &&
-            Math.abs(nativeEvent.position - index) === 1
-          )
-            begin(nativeEvent.position);
+          if (nativeEvent.position !== index) begin(nativeEvent.position);
         }}
         onPageScrollStateChanged={({ nativeEvent }) => {
           if (nativeEvent.pageScrollState === 'dragging') {
@@ -224,9 +225,7 @@ export function TradingTabs<T extends string>({
               <YStack
                 flex={autoHeight ? undefined : 1}
                 px={autoHeight?.pageInset}
-                minHeight={
-                  active ? autoHeight?.minHeight : autoHeight?.previewMinHeight
-                }
+                minHeight={active ? minHeight : autoHeight?.previewMinHeight}
                 collapsable={false}
                 pointerEvents={active ? 'auto' : 'none'}
                 aria-hidden={!active}

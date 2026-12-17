@@ -664,6 +664,16 @@ it('opens live liquidation distance without opening the market and hides it for 
       expect(view.queryByTestId(id)).toBeNull();
     }
     expect(close).toHaveBeenCalledTimes(1);
+    // A late dismissal from the previous sheet must not unlock its replacement.
+    const first = pageDialog.show.mock.calls[0][0] as { onClose: () => void };
+    positions = [item];
+    positionOwner = accountAddress;
+    view.rerender(row());
+    pageDialog.show.mockReturnValueOnce({ close: jest.fn() });
+    fireEvent.click(view.getByTestId(id));
+    first.onClose();
+    fireEvent.click(view.getByTestId(id));
+    expect(pageDialog.show).toHaveBeenCalledTimes(2);
     fireEvent.click(view.getByTestId('perps-simple-position-BTC'));
     expect(onPress).toHaveBeenCalledTimes(1);
   } finally {
@@ -735,6 +745,14 @@ it('shows mark price and funding and opens all seven live metrics without moving
     expect(within(row).getAllByText('--')).toHaveLength(2);
     fireEvent.click(row);
     expect(pageDialog.show).toHaveBeenCalledTimes(1);
+    instrument.coin = 'BTC';
+    view.rerender(<PerpSimpleMarket />);
+    pageDialog.show.mockReturnValueOnce({ close: jest.fn() });
+    fireEvent.click(row);
+    const first = pageDialog.show.mock.calls[0][0] as { onClose: () => void };
+    first.onClose();
+    fireEvent.click(row);
+    expect(pageDialog.show).toHaveBeenCalledTimes(2);
   } finally {
     instrument.coin = 'BTC';
     assetLoading = false;

@@ -271,10 +271,12 @@ jest.mock('./FavoritesEmptyState', () => ({
 jest.mock('./PerpNativeTokenSelectorList', () => ({
   PerpNativeTokenSelectorList: ({
     items,
+    visible,
   }: {
     items: ITokenSelectorListItem[];
+    visible: boolean;
   }) => (
-    <div data-testid="native-selector-list">
+    <div data-testid="native-selector-list" data-visible={visible}>
       {items.map((item) => (
         <span key={item.tokenName ?? item.spotUniverse?.name}>
           {item.tokenName ?? item.spotUniverse?.name}
@@ -685,7 +687,9 @@ it('retains the iOS native list across modal opening and tab switches', async ()
     expect(perps.getByTestId('native-selector-list')).toBe(list);
     list.scrollTop = 600;
     fireEvent.click(screen.getByRole('button', { name: 'favorites' }));
+    expect(list.dataset.visible).toBe('false');
     fireEvent.click(screen.getByRole('button', { name: 'perps' }));
+    expect(list.dataset.visible).toBe('true');
     expect(perps.getByTestId('native-selector-list')).toBe(list);
     expect(list.scrollTop).toBe(600);
     expect(perps.getAllByText('BTC')).toHaveLength(1);

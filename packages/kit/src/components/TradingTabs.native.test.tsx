@@ -183,6 +183,36 @@ it('retains the visible height if the body briefly measures zero at selection', 
   expect(body.style.height).toBe('500px');
 });
 
+it('prepares a non-adjacent destination even if selection measures zero', () => {
+  render(<Panel />);
+  select(0);
+  const body = screen.getByTestId('body-size');
+  act(() => mockSizes.positions(400, 1100));
+  const rect = jest.spyOn(body, 'getBoundingClientRect');
+  rect.mockReturnValue({ top: 320, height: 1100 } as DOMRect);
+  act(() => mockPager.onNativeTabPress({ nativeEvent: { position: 2 } }));
+  expect(screen.getByText('balances')).toBeTruthy();
+  act(() => mockSizes.balances(400, 180));
+  rect.mockReturnValue({ top: 0, height: 0 } as DOMRect);
+  select(2);
+  expect(body.style.height).toBe('500px');
+});
+
+it('settles a short destination within one viewport after a deep scroll', () => {
+  render(<Panel />);
+  const body = screen.getByTestId('body-size');
+  act(() => mockSizes.orders(400, 3600));
+  jest
+    .spyOn(body, 'getBoundingClientRect')
+    .mockReturnValue({ top: -1800, height: 3600 } as DOMRect);
+  scroll('dragging');
+  act(() => mockSizes.balances(400, 180));
+  select(2);
+  expect(body.style.height).toBe('3600px');
+  scroll('idle');
+  expect(body.style.height).toBe('820px');
+});
+
 it('keeps the measured height stable through a drag, including cancellation and a shorter destination', () => {
   render(<Panel />);
   const body = screen.getByTestId('body-size');

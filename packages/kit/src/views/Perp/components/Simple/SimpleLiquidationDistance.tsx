@@ -197,7 +197,7 @@ export function SimpleLiquidationDistance({
   const testID = `perps-simple-liquidation-${coin}`;
   const openDetails = () => {
     if (dialogRef.current) return;
-    dialogRef.current = dialog.show({
+    const instance = dialog.show({
       title,
       showFooter: false,
       contentContainerProps: { pb: '$1' },
@@ -216,9 +216,10 @@ export function SimpleLiquidationDistance({
         </PerpsAccountSelectorProviderMirror>
       ),
       onClose: () => {
-        dialogRef.current = undefined;
+        if (dialogRef.current === instance) dialogRef.current = undefined;
       },
     });
+    dialogRef.current = instance;
   };
   if (variant === 'row') {
     return (

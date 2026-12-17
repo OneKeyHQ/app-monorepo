@@ -184,6 +184,7 @@ export function useMobileTradingTabs<T extends string>(
     setActiveTab,
     pagerProps: {
       pagerRef: ref,
+      viewportHeight: Math.max(0, height - tabBarHeight - bottomInset),
       onSwipeStart,
       minHeight: sameViewport ? selection.minHeight : 0,
       previewMinHeight: sameViewport ? selection.previewMinHeight : 0,

@@ -721,6 +721,7 @@ function MobilePerpMarket({
   );
 
   const isChartActive = activeTab === 'orderbook';
+  const chartOwnsGesture = isChartActive && isTradingViewInteractionOverlayOpen;
   const showMarketBookTabs =
     mode === 'perp' &&
     (platformEnv.isNative || platformEnv.isWeb) &&
@@ -850,7 +851,7 @@ function MobilePerpMarket({
   const pageFooter = useMemo(() => <PerpMarketFooter />, []);
   const { pageScrollContainerEnabled, pageNativeScrollEnabled } =
     getMobilePerpMarketPageScrollState({
-      isInteractionOverlayOpen: isTradingViewInteractionOverlayOpen,
+      isInteractionOverlayOpen: chartOwnsGesture,
       isNativeIOS: Boolean(platformEnv.isNativeIOS),
     });
   const pageScrollProps = useMemo(
@@ -914,9 +915,7 @@ function MobilePerpMarket({
               onNativeTabPress={handlePagerNativeTabPress}
               onTabChange={handlePagerTabChange}
               // Chart crosshair and drawing gestures own horizontal drags.
-              disableScroll={
-                isChartActive && isTradingViewInteractionOverlayOpen
-              }
+              disableScroll={chartOwnsGesture}
             />
           ) : (
             <TradingTabs
@@ -926,7 +925,7 @@ function MobilePerpMarket({
               barHeight={34}
               onTabChange={selectTab}
               autoHeight={useIntrinsicPagerHeight ? pagerProps : undefined}
-              swipeEnabled={!isTradingViewInteractionOverlayOpen}
+              swipeEnabled={!chartOwnsGesture}
             >
               {(tab, visible) => {
                 if (tab === 'info' || tab === 'funding') {

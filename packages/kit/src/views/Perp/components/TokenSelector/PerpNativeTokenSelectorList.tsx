@@ -55,12 +55,14 @@ function toRowInput(
 // price, change or volume moved instead of re-rendering React rows.
 function PerpNativeTokenSelectorListView({
   items,
+  visible,
   listRef,
   onSelect,
   listEmpty,
   contentPaddingBottom,
 }: {
   items: ITokenSelectorListItem[];
+  visible: boolean;
   listRef: RefObject<NativeListRef | null>;
   onSelect: (coin: string) => void;
   listEmpty?: ReactElement | null;
@@ -69,7 +71,10 @@ function PerpNativeTokenSelectorListView({
   const intl = useIntl();
   const theme = useTheme();
   const nativeTheme = useNativeListTheme();
-  const { assetCtxsByDex, spotPriceMap } = useTokenSelectorListQuotes(items);
+  const { assetCtxsByDex, spotPriceMap } = useTokenSelectorListQuotes(
+    items,
+    visible,
+  );
   const { perpFavorites, spotFavorites, toggleFavorite } =
     useTokenSelectorFavoriteToggle();
 

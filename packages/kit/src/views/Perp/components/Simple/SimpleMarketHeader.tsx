@@ -1,5 +1,3 @@
-import { useState } from 'react';
-
 import {
   Icon,
   SizableText,
@@ -15,8 +13,6 @@ import {
   getHyperliquidTokenImageUris,
   parseDexCoin,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
-
-import type { LayoutChangeEvent } from 'react-native';
 
 export function SimpleMarketHeader({
   coin,
@@ -46,11 +42,9 @@ export function SimpleMarketHeader({
   // A phone's header starts beside the back button. An iPad's is much wider
   // than the title, which sits in the middle of it.
   const isCentered = platformEnv.isNativeIOSPad;
-  const [titleWidth, setTitleWidth] = useState(0);
-  const [priceWidth, setPriceWidth] = useState(0);
-  // Center the quote under the title without shifting the token on iPad.
+  // Start the quote at the title's leading edge, clear of the icon. Its
+  // width must not shift the centered token group when the quote appears.
   const isPriceOutOfFlow = isCentered && Boolean(priceVisibility);
-  const priceOverhang = Math.max(0, priceWidth - titleWidth);
   let transition: '0ms' | 'quick' | undefined;
   let titleOffset: number | undefined;
   let priceOffset: number | undefined;
@@ -84,12 +78,6 @@ export function SimpleMarketHeader({
           gap="$1.5"
           transition={transition}
           y={titleOffset}
-          onLayout={
-            isPriceOutOfFlow
-              ? (event: LayoutChangeEvent) =>
-                  setTitleWidth(event.nativeEvent.layout.width)
-              : undefined
-          }
         >
           <SizableText size="$headingMd" numberOfLines={1} flexShrink={1}>
             {title ?? displayName}
@@ -123,9 +111,7 @@ export function SimpleMarketHeader({
             ? {
                 alignSelf: 'flex-start',
                 mr: -width,
-                x: -priceOverhang / 2,
-                onLayout: (event: LayoutChangeEvent) =>
-                  setPriceWidth(event.nativeEvent.layout.width),
+                maxWidth: width / 2,
               }
             : undefined)}
         >

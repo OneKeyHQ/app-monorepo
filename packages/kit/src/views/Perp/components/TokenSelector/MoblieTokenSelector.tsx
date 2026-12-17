@@ -1080,7 +1080,7 @@ function MobileTokenSelectorModal({
           }
           onTabChange={setPrimaryTab}
         >
-          {(page) => {
+          {(page, visible) => {
             const primary = getPerpTokenSelectorPrimaryTabId(page);
             const perps = primary === 'perps';
             const items = perps ? perpListData : listDataByTab[primary];
@@ -1176,6 +1176,7 @@ function MobileTokenSelectorModal({
                 <YStack flex={1}>
                   {platformEnv.isNative ? (
                     <PerpNativeTokenSelectorList
+                      visible={visible}
                       key={adapterKeys[primary]}
                       listRef={nativeListRefs[primary]}
                       items={items}

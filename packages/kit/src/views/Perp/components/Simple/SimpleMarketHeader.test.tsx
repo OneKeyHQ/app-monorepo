@@ -62,7 +62,9 @@ function renderHeader(
       priceVisibility={priceVisibility}
     />,
   );
-  const { jc, x } = getByTestId('header').dataset;
+  const header = getByTestId('header');
+  const { jc, x } = header.dataset;
+  expect(header.querySelector('[data-x^="-"]')).toBeNull();
   unmount();
   return { jc, x };
 }

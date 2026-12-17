@@ -562,7 +562,7 @@ const SimpleMarketMetrics = memo(function SimpleMarketMetrics({
   );
   const openMetrics = () => {
     if (assetId === undefined || dialogRef.current) return;
-    dialogRef.current = dialog.show({
+    const instance = dialog.show({
       title: `${parseDexCoin(coin).displayName} ${title}`,
       showFooter: false,
       contentContainerProps: { pb: '$1' },
@@ -575,9 +575,10 @@ const SimpleMarketMetrics = memo(function SimpleMarketMetrics({
         </PerpsProviderMirror>
       ),
       onClose: () => {
-        dialogRef.current = undefined;
+        if (dialogRef.current === instance) dialogRef.current = undefined;
       },
     });
+    dialogRef.current = instance;
   };
   return (
     <XStack
