@@ -1010,6 +1010,7 @@ test('desktop release credentials and uploads share the resolved eligibility', (
           UPLOAD_SNAP_TO_STORE: String(upload),
           NOTIFY_RELEASE: 'true',
         },
+        matrix: { arch: 'amd64' },
         steps: Object.fromEntries(
           [mac, win, linux].flatMap((job) =>
             job.steps
@@ -1035,6 +1036,16 @@ test('desktop release credentials and uploads share the resolved eligibility', (
         assert.equal(condition(step(mac, name), context), eligible, name);
       }
       assert.equal(condition(step(mac, 'Upload arm64 Mac DMG'), context), true);
+      for (const name of [
+        'Upload Linux autoupdate metadata',
+        'Notify to Slack - Linux AppImage',
+        'Notify to Slack - Linux Snap',
+      ]) {
+        assert.equal(condition(step(linux, name), context), eligible, name);
+      }
+      for (const name of ['Upload AppImage', 'Upload Snap']) {
+        assert.equal(condition(step(linux, name), context), true, name);
+      }
       for (const name of Object.keys(context.secrets)) {
         assert.equal(
           evaluate(step(mac, 'Package Mac').env[name], context),

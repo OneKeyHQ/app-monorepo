@@ -1511,7 +1511,7 @@ jobs:
             ./apps/desktop/build-electron-appimage/*.AppImage
 
       - name: Upload Linux autoupdate metadata
-        if: always() && steps.phase1_appimage.outcome == 'success' && steps.linux_runtime_integrity.outcome == 'success'
+        if: always() && needs.desktop-release-source.outputs.release_eligible == 'true' && steps.phase1_appimage.outcome == 'success' && steps.linux_runtime_integrity.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: onekey-desktop-linux-autoupdate-${{ matrix.arch }}-${{ env.BUILD_APP_VERSION }}-${{ env.BUILD_NUMBER }}-${{ env.BUILD_BUNDLE_VERSION }}-${{ env.WORKFLOW_GITHUB_SHA }}
@@ -1519,7 +1519,7 @@ jobs:
             ./apps/desktop/build-electron-appimage/*.yml
 
       - name: 'Notify to Slack - Linux AppImage'
-        if: always() && env.NOTIFY_RELEASE == 'true' && steps.phase1_appimage.outcome == 'success' && steps.linux_runtime_integrity.outcome == 'success' && matrix.arch == 'amd64'
+        if: always() && env.NOTIFY_RELEASE == 'true' && needs.desktop-release-source.outputs.release_eligible == 'true' && steps.phase1_appimage.outcome == 'success' && steps.linux_runtime_integrity.outcome == 'success' && matrix.arch == 'amd64'
         uses: onekeyhq/actions/slack-notify-webhook@86ad045e18da7958f659995ee2f9df375dd03ef4
         with:
           web-hook-url: ${{ secrets.SLACK_NOTIFICATION_WEBHOOK }}
@@ -1550,7 +1550,7 @@ jobs:
           snapcraft push ./apps/desktop/build-electron/*.snap --release edge
 
       - name: 'Notify to Slack - Linux Snap'
-        if: always() && env.NOTIFY_RELEASE == 'true' && steps.phase2_snap.outcome == 'success' && steps.linux_runtime_integrity.outcome == 'success' && matrix.arch == 'amd64'
+        if: always() && env.NOTIFY_RELEASE == 'true' && needs.desktop-release-source.outputs.release_eligible == 'true' && steps.phase2_snap.outcome == 'success' && steps.linux_runtime_integrity.outcome == 'success' && matrix.arch == 'amd64'
         uses: onekeyhq/actions/slack-notify-webhook@86ad045e18da7958f659995ee2f9df375dd03ef4
         with:
           web-hook-url: ${{ secrets.SLACK_NOTIFICATION_WEBHOOK }}
