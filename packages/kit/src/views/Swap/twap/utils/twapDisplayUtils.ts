@@ -4,7 +4,10 @@ import { differenceInCalendarDays, isToday } from 'date-fns';
 import type { IBadgeType } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
-import { formatBalance } from '@onekeyhq/shared/src/utils/numberUtils';
+import {
+  formatBalance,
+  formatLocalizedNumberString,
+} from '@onekeyhq/shared/src/utils/numberUtils';
 import {
   getSwapTwapDuration,
   getSwapTwapOrderProgress,
@@ -513,7 +516,8 @@ export function evaluateTwapNextPartWarning({
         partNumber: nextPendingPart.index,
         validFrom: nextPendingPart.validFrom,
         // An approval replaces the allowance, so it has to cover every order.
-        deficitDisplayAmount: `${formatTwapNumber(unsoldDecimal.plus(retainedAllowance), 6)} ${order.fromToken.symbol}`,
+        // It is granted as shown: no rounding, no abbreviation.
+        deficitDisplayAmount: `${formatLocalizedNumberString(unsoldDecimal.plus(retainedAllowance).toFixed())} ${order.fromToken.symbol}`,
         unsoldAmount: unsoldDecimal.toFixed(),
       };
     }

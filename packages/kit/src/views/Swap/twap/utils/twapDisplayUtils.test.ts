@@ -221,13 +221,14 @@ describe('twapDisplayUtils', () => {
       order: baseOrder,
       walletBalance: '50000',
       allowance: '10000',
-      retainedAllowance: '12000',
+      retainedAllowance: '1200000.00004',
     });
     expect(allowanceWarning?.kind).toBe('allowance');
     expect(allowanceWarning?.partNumber).toBe(5);
     expect(allowanceWarning?.unsoldAmount).toBe('80000');
-    // The approval replaces the allowance that other open orders rely on.
-    expect(allowanceWarning?.deficitDisplayAmount).toBe('92,000 USDC');
+    // The approval replaces the allowance that other open orders rely on. Its
+    // amount is neither rounded nor abbreviated.
+    expect(allowanceWarning?.deficitDisplayAmount).toBe('1,280,000.00004 USDC');
 
     expect(
       evaluateTwapNextPartWarning({
