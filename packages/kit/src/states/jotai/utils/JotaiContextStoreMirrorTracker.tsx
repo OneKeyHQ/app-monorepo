@@ -9,6 +9,7 @@ import type {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import {
   EJotaiContextStoreNames,
+  EXT_JOTAI_RUNTIME_PORT_PREFIX,
   JOTAI_CONTEXT_STORE_REGISTRATION_HEARTBEAT_MS,
   getJotaiContextTrackerMap,
   useJotaiContextStoreMapAtom,
@@ -52,6 +53,7 @@ let extensionRuntimeRegistrationUpdateQueue = Promise.resolve();
 let extensionRuntimeRegistrationHeartbeat:
   | ReturnType<typeof setInterval>
   | undefined;
+let extensionRuntimeLifecyclePort: chrome.runtime.Port | undefined;
 
 export type IJotaiContextStoreMirrorRegistrationChange = {
   action: 'add' | 'remove';
@@ -204,12 +206,48 @@ function enqueueExtensionRuntimeRegistrationSnapshot({
       });
 }
 
+function ensureExtensionRuntimeLifecyclePort() {
+  if (
+    extensionRuntimeRegistrations.size > 0 &&
+    !extensionRuntimeLifecyclePort &&
+    typeof chrome !== 'undefined' &&
+    typeof chrome.runtime?.connect === 'function'
+  ) {
+    try {
+      const port = chrome.runtime.connect({
+        name: `${EXT_JOTAI_RUNTIME_PORT_PREFIX}${appEventBus.nodeId}`,
+      });
+      extensionRuntimeLifecyclePort = port;
+      port.onDisconnect?.addListener(() => {
+        if (extensionRuntimeLifecyclePort === port) {
+          extensionRuntimeLifecyclePort = undefined;
+        }
+      });
+    } catch {
+      extensionRuntimeLifecyclePort = undefined;
+    }
+  } else if (
+    extensionRuntimeRegistrations.size === 0 &&
+    extensionRuntimeLifecyclePort
+  ) {
+    const port = extensionRuntimeLifecyclePort;
+    extensionRuntimeLifecyclePort = undefined;
+    try {
+      port.disconnect();
+    } catch {
+      // Ignore disconnect errors when the extension runtime is tearing down.
+    }
+  }
+}
+
 function updateExtensionRuntimeRegistrationHeartbeat() {
+  ensureExtensionRuntimeLifecyclePort();
   if (
     extensionRuntimeRegistrations.size > 0 &&
     !extensionRuntimeRegistrationHeartbeat
   ) {
     extensionRuntimeRegistrationHeartbeat = setInterval(() => {
+      ensureExtensionRuntimeLifecyclePort();
       const firstRegistration = extensionRuntimeRegistrations.values().next()
         .value as IJotaiContextStoreRuntimeRegistration | undefined;
       if (firstRegistration) {

@@ -17,7 +17,13 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 
-import { Badge, IconButton, LinearGradient, Stack } from '@onekeyhq/components';
+import {
+  Badge,
+  IconButton,
+  LinearGradient,
+  ScrollView,
+  Stack,
+} from '@onekeyhq/components';
 import type { IFeaturedItem } from '@onekeyhq/shared/src/appUpdate/featuredChangelog';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
@@ -55,12 +61,20 @@ export interface IFeaturedCarouselProps {
    * so a parent can drive its own explicit-height wrapper for a smooth dialog
    * resize on platforms whose container doesn't transition auto-height. */
   totalHeight?: SharedValue<number>;
+  /** Size the content region to the tallest slide so swiping never resizes
+   * the container (native overlay sheets cannot follow per-frame changes). */
+  lockHeightToTallest?: boolean;
+  /** Locked mode: cap for media + content; taller slides scroll. */
+  maxHeight?: number;
 }
+
+const FILL_REGION_STYLE = { bottom: 0 } as const;
 
 interface ISlideWrapperProps {
   index: number;
   progress: SharedValue<number>;
   slideWidth: number;
+  fillRegion?: boolean;
   children: React.ReactNode;
 }
 
@@ -68,6 +82,7 @@ function SlideWrapper({
   index,
   progress,
   slideWidth,
+  fillRegion,
   children,
 }: ISlideWrapperProps) {
   const animatedStyle = useAnimatedStyle(() => {
@@ -93,6 +108,7 @@ function SlideWrapper({
           right: 0,
           width: '100%',
         },
+        fillRegion ? FILL_REGION_STYLE : null,
         animatedStyle,
       ]}
     >
@@ -109,6 +125,7 @@ interface IJumpSlideWrapperProps {
   jumpFromIndex: SharedValue<number>;
   jumpToIndex: SharedValue<number>;
   jumpProgress: SharedValue<number>;
+  fillRegion?: boolean;
   children: React.ReactNode;
 }
 
@@ -117,6 +134,7 @@ function JumpSlideWrapper({
   jumpFromIndex,
   jumpToIndex,
   jumpProgress,
+  fillRegion,
   children,
 }: IJumpSlideWrapperProps) {
   const animatedStyle = useAnimatedStyle(() => {
@@ -147,6 +165,7 @@ function JumpSlideWrapper({
     <Animated.View
       style={[
         { position: 'absolute', top: 0, left: 0, right: 0, width: '100%' },
+        fillRegion ? FILL_REGION_STYLE : null,
         animatedStyle,
       ]}
     >
@@ -166,6 +185,8 @@ export const FeaturedCarousel = forwardRef<
     onClose,
     onActiveFeatureChange,
     totalHeight,
+    lockHeightToTallest = false,
+    maxHeight,
   }: IFeaturedCarouselProps,
   ref,
 ) {
@@ -196,7 +217,13 @@ export const FeaturedCarousel = forwardRef<
   // leaving the visible slide out of step with the footer CTA and active index.
   const isJumpAnimatingRef = useRef(false);
 
-  const heightSpring = useHeightSpring({ progress, measuredHeights });
+  const heightSpring = useHeightSpring({
+    progress,
+    measuredHeights,
+    lockToTallest: lockHeightToTallest,
+    lockedMaxHeight:
+      maxHeight === undefined ? undefined : maxHeight - MEDIA_HEIGHT,
+  });
 
   // Web-only: cancel the browser's native drag-ghost on the media. RN-web's
   // View doesn't forward onDragStart and the shared Image chain doesn't
@@ -373,6 +400,7 @@ export const FeaturedCarousel = forwardRef<
   function renderSlides(
     keyPrefix: 'media' | 'content',
     renderInner: (feature: IFeaturedItem, idx: number) => React.ReactNode,
+    fillRegion = false,
   ) {
     if (containerWidth === 0) return null;
 
@@ -384,6 +412,7 @@ export const FeaturedCarousel = forwardRef<
           {oldFeature ? (
             <JumpSlideWrapper
               slideRole="old"
+              fillRegion={fillRegion}
               jumpFromIndex={jumpFromIndex}
               jumpToIndex={jumpToIndex}
               jumpProgress={jumpProgress}
@@ -394,6 +423,7 @@ export const FeaturedCarousel = forwardRef<
           {newFeature ? (
             <JumpSlideWrapper
               slideRole="new"
+              fillRegion={fillRegion}
               jumpFromIndex={jumpFromIndex}
               jumpToIndex={jumpToIndex}
               jumpProgress={jumpProgress}
@@ -414,6 +444,7 @@ export const FeaturedCarousel = forwardRef<
           index={i}
           progress={progress}
           slideWidth={containerWidth}
+          fillRegion={fillRegion}
         >
           {renderInner(feature, i)}
         </SlideWrapper>
@@ -553,13 +584,57 @@ export const FeaturedCarousel = forwardRef<
           contentRegionStyle,
         ]}
       >
-        {renderSlides('content', (feature, i) => (
-          <FeaturedContentSlide
-            feature={feature}
-            slideIndex={i}
-            onContentLayout={handleContentLayout}
-          />
-        ))}
+        {/* Locked mode measures every slide up front to find the tallest. */}
+        {lockHeightToTallest && containerWidth > 0
+          ? features.map((feature, i) => (
+              <Stack
+                key={`measure-${i}`}
+                position="absolute"
+                top={0}
+                left={0}
+                right={0}
+                opacity={0}
+                pointerEvents="none"
+                aria-hidden
+                accessibilityElementsHidden
+                importantForAccessibility="no-hide-descendants"
+              >
+                <FeaturedContentSlide
+                  feature={feature}
+                  slideIndex={i}
+                  onContentLayout={handleContentLayout}
+                />
+              </Stack>
+            ))
+          : null}
+        {renderSlides(
+          'content',
+          (feature, i) => {
+            const slide = (
+              <FeaturedContentSlide
+                feature={feature}
+                slideIndex={i}
+                onContentLayout={handleContentLayout}
+              />
+            );
+            // A capped region may be shorter than the slide. Only the active
+            // slide scrolls: Android's BottomSheetBehavior binds the first
+            // nested-scrolling child it finds, which could be offscreen.
+            return lockHeightToTallest && i === activeIndex ? (
+              <ScrollView
+                flex={1}
+                bounces={false}
+                nestedScrollEnabled
+                testID={AppUpdateTestIDs.featuredCarouselContentScroll}
+              >
+                {slide}
+              </ScrollView>
+            ) : (
+              slide
+            );
+          },
+          lockHeightToTallest,
+        )}
       </Animated.View>
     </Animated.View>
   );

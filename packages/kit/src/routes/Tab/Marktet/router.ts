@@ -67,7 +67,10 @@ export const marketRouters: ITabSubNavigatorConfig<any, any>[] = [
   {
     name: ETabMarketRoutes.MarketBannerDetail,
     component: MarketBannerDetail,
-    headerShown: !platformEnv.isNative,
+    // Keep the native UINavigationBar visible from the first frame on iOS 26+
+    // so useHeaderHeight() does not start at 0 before Page.Header mounts.
+    headerShown:
+      !platformEnv.isNative || Boolean(platformEnv.isNativeIOS26Plus),
     rewrite: '/banner/:tokenListId',
   },
 ];

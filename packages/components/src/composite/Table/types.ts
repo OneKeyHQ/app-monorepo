@@ -1,7 +1,6 @@
 import type { ReactElement, ReactNode } from 'react';
 
 import type { IListViewProps } from '../../layouts';
-import type { ISortableListViewProps } from '../../layouts/SortableListView';
 import type { ISizableTextProps, IStackProps } from '../../primitives';
 
 export enum ETableSortType {
@@ -55,12 +54,8 @@ export interface ITableProps<T> {
   estimatedItemSize?: IListViewProps<T>['estimatedItemSize'];
   rowProps?: ITableRowProps;
   headerRowProps?: Omit<IStackProps, 'onPress' | 'onLongPress'>;
-  // Whether the column can be dragged to reorder. default value is false
-  draggable?: boolean;
   // Whether this table is integrated inside a collapsible tab container (native only)
   tabIntegrated?: boolean;
-  onDragBegin?: ISortableListViewProps<T>['onDragBegin'];
-  onDragEnd?: ISortableListViewProps<T>['onDragEnd'];
   keyExtractor: (item: T, index: number) => string;
   onHeaderRow?: (
     column: ITableColumn<T>,

@@ -4,12 +4,16 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalSwapRoutes } from '@onekeyhq/shared/src/routes/swap';
 import type { IModalSwapParamList } from '@onekeyhq/shared/src/routes/swap';
+import { ESwapSource } from '@onekeyhq/shared/types/swap/types';
 
 import { LazyLoadPage } from '../../../components/LazyLoadPage';
 import { createMarketDetailV2Route } from '../../Market/MarketDetailV2/MarketDetailV2Route';
 
 const LimitOrderDetailModal = LazyLoadPage(
   () => import('../pages/modal/LimitOrderDetailModal'),
+);
+const TwapOrderDetailModal = LazyLoadPage(
+  () => import('../twap/pages/TwapOrderDetailModal'),
 );
 const SwapHistoryListModal = LazyLoadPage(
   () => import('../pages/modal/SwapHistoryListModal'),
@@ -79,7 +83,22 @@ export const ModalSwapStack: IModalFlowNavigatorConfig<
   {
     name: EModalSwapRoutes.SwapMainLand,
     component: SwapMainLandModal,
-    translationId: ETranslations.swap_page_swap,
+    translationId: ETranslations.global_trade,
+    // Opened from Earn, it dims the Earn window under it as a window over a
+    // page does
+    options: ({ route }) =>
+      (
+        route.params as
+          | IModalSwapParamList[EModalSwapRoutes.SwapMainLand]
+          | undefined
+      )?.swapSource === ESwapSource.EARN
+        ? { stackBackdrop: 'separate' }
+        : {},
+  },
+  {
+    name: EModalSwapRoutes.SwapStockFunding,
+    component: SwapMainLandModal,
+    translationId: ETranslations.global_trade,
   },
   {
     name: EModalSwapRoutes.SwapProviderSelect,
@@ -100,6 +119,11 @@ export const ModalSwapStack: IModalFlowNavigatorConfig<
     name: EModalSwapRoutes.LimitOrderDetail,
     component: LimitOrderDetailModal,
     translationId: ETranslations.swap_history_detail_title,
+  },
+  {
+    name: EModalSwapRoutes.TwapOrderDetail,
+    component: TwapOrderDetailModal,
+    translationId: ETranslations.swap_twap_order__title,
   },
   {
     name: EModalSwapRoutes.SwapToAnotherAddress,

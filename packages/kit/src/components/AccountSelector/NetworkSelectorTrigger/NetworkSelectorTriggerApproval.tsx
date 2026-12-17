@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo } from 'react';
 
+import { useIntl } from 'react-intl';
+
 import {
   Icon,
   NATIVE_HIT_SLOP,
   SizableText,
   XStack,
 } from '@onekeyhq/components';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { usePromiseResult } from '../../../hooks/usePromiseResult';
@@ -25,6 +28,7 @@ function NetworkSelectorTriggerApproval({
   disabled?: boolean;
   title?: string;
 }) {
+  const intl = useIntl();
   const { result: selectorNetworks } = usePromiseResult(
     async () => {
       if (networkIds) {
@@ -115,7 +119,9 @@ function NetworkSelectorTriggerApproval({
         flexShrink={1}
         numberOfLines={1}
       >
-        {current?.name ?? ''}
+        {current?.isAllNetworks
+          ? intl.formatMessage({ id: ETranslations.global_all_networks })
+          : (current?.name ?? '')}
       </SizableText>
       <Icon
         name="ChevronDownSmallOutline"

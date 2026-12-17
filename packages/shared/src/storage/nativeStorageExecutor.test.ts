@@ -32,6 +32,10 @@ class FakeMMKV {
     return typeof value === 'boolean' ? value : undefined;
   }
 
+  contains(key: string) {
+    return this.values.has(key);
+  }
+
   set(key: string, value: IScalar) {
     if (key === this.failOnSetKey) {
       this.failOnSetKey = undefined;
@@ -81,7 +85,7 @@ const mockSetMigrationLedgerComplete = jest.fn(async (key: string) => {
 const mockSetMigrationLedger = jest.fn(async (key: string, value: string) => {
   mockMigrationLedger.set(key, value);
 });
-const mockSyncNativeStorageMMKV = jest.fn(async () => undefined);
+const mockSyncNativeStorageMMKV = jest.fn(async (_id: string) => undefined);
 const mockLegacyRetryWait = jest.fn(async (_delayMs: number) => undefined);
 const mockSWRCacheCapacityLimit = jest.fn();
 const mockNativeMigrationLog = jest.fn();
@@ -235,6 +239,32 @@ describe('nativeStorageExecutor', () => {
 
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  it('reads existing Earn keys through the default AppStorage migration and keeps strict reads fail-closed', async () => {
+    const { executeNativeStorageRequest } = loadExecutor();
+    const keys = ['earnData', 'earnExtraData', 'earnOrders', 'earnFunding'].map(
+      (name) => `simple_db_v5:${name}`,
+    );
+    for (const key of keys) {
+      mockLegacyData.set(key, key);
+    }
+    const read = (key: string) =>
+      executeNativeStorageRequest({
+        scope: 'asyncStorage',
+        operation: 'getItem',
+        key,
+        strictString: true,
+      });
+    await expect(Promise.all(keys.map(read))).resolves.toEqual(keys);
+    expect(
+      new Set(mockSyncNativeStorageMMKV.mock.calls.map(([id]) => id)),
+    ).toEqual(new Set(['onekey-app-storage-v1']));
+    const [first] = keys;
+    mockAppMMKV.set(`app:${first}`, 42);
+    await expect(read(first)).rejects.toThrow('AppStorage value is unreadable');
+    expect(mockAppMMKV.getNumber(`app:${first}`)).toBe(42);
+    await expect(read('absent-key')).resolves.toBeNull();
   });
 
   describe('lock-screen read-only migration inspection', () => {

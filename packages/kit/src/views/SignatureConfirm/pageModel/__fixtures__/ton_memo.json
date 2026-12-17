@@ -1,0 +1,1 @@
+{"name":"ton_memo","about":"T2.1 SendTag · TON with a comment","request":{"path":"parse-transaction","networkId":"ton--mainnet","accountAddress":"UQAREbi7S-SPuvsRAR_mS8Cx3N_FTfWn8EBI768icVUCFvLQ"},"reply":{"code":0,"message":"Success","data":{}}}

@@ -10,6 +10,7 @@ import { handleDeepLinkUrl } from '@onekeyhq/kit/src/routes/config/deeplink';
 import { HandleRebuildBrowserData } from '@onekeyhq/kit/src/views/Discovery/components/HandleData/HandleRebuildBrowserTabData';
 import type {
   IBrowserBookmark,
+  IBrowserHistory,
   IWebTab,
 } from '@onekeyhq/kit/src/views/Discovery/types';
 import { jotaiDefaultStore } from '@onekeyhq/kit-bg/src/states/jotai/utils/jotaiDefaultStore';
@@ -17,11 +18,16 @@ import {
   EAppEventBusNames,
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ERootRoutes, ETabRoutes } from '@onekeyhq/shared/src/routes';
 import { EValidateUrlEnum } from '@onekeyhq/shared/types/dappConnection';
 
-import { useBrowserAction, useBrowserTabActions } from './actions';
+import {
+  useBrowserAction,
+  useBrowserHistoryAction,
+  useBrowserTabActions,
+} from './actions';
 import {
   ProviderJotaiContextDiscovery,
   activeTabIdAtom,
@@ -40,7 +46,12 @@ const mockGetBrowserTabsRawData = jest.fn(
   async (): Promise<{ tabs: IWebTab[] }> => ({ tabs: [] }),
 );
 const mockSetBrowserTabsRawData = jest.fn();
-const mockSetBrowserHistoryRawData = jest.fn();
+const mockAddBrowserHistoryEntries = jest.fn(
+  async (_entries: IBrowserHistory[]) => true,
+);
+const mockSetBrowserHistoryRawData = jest.fn(
+  async (payload: { data: IBrowserHistory[] }) => payload,
+);
 const mockSetBrowserClosedTabsRawData = jest.fn();
 const mockCrossWebviewLoadUrl = jest.fn();
 const mockFetchDiscoveryHomePageData = jest.fn(async () => ({
@@ -144,8 +155,11 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
       },
       browserHistory: {
         getRawData: jest.fn(async () => ({ data: [] })),
-        setRawData: (payload: unknown) => {
-          mockSetBrowserHistoryRawData(payload);
+        get addEntries() {
+          return mockAddBrowserHistoryEntries;
+        },
+        get setRawData() {
+          return mockSetBrowserHistoryRawData;
         },
       },
       browserBookmarks: {
@@ -764,6 +778,69 @@ describe('useBrowserTabActions', () => {
     }
   });
 
+  it('closes unpinned desktop tabs without waiting for a failing history write', async () => {
+    Object.assign(platformEnv, { isDesktop: true, isNative: false });
+    jest.useFakeTimers();
+    try {
+      const historyWrite = createDeferred<boolean>();
+      mockAddBrowserHistoryEntries.mockReturnValueOnce(historyWrite.promise);
+      const pinnedTab = {
+        id: 'pinned',
+        url: 'https://pinned.example',
+        title: 'Pinned',
+        isPinned: true,
+        timestamp: 0,
+      };
+      const { result } = renderHook(
+        () => {
+          const [activeTabId] = useActiveTabIdAtom();
+          const [webTabs] = useWebTabsAtom();
+          return {
+            actions: useBrowserTabActions().current,
+            activeTabId,
+            tabs: webTabs.tabs,
+          };
+        },
+        { wrapper: createWrapper({ tabs: [pinnedTab, ...tabsFixture] }) },
+      );
+
+      let completion!: Promise<void>;
+      act(() => {
+        completion = result.current.actions.closeAllWebTabs();
+      });
+
+      const activePinnedTab = { ...pinnedTab, isActive: true };
+      expect(result.current.activeTabId).toBe('pinned');
+      expect(result.current.tabs).toEqual([activePinnedTab]);
+      expect(mockSetBrowserTabsRawData).toHaveBeenLastCalledWith({
+        tabs: [activePinnedTab],
+      });
+      expect(mockAddBrowserHistoryEntries).toHaveBeenCalledTimes(1);
+      const [entries] = mockAddBrowserHistoryEntries.mock.calls[0];
+      expect(entries.map(({ url }) => url)).toEqual(
+        tabsFixture.map(({ url }) => url),
+      );
+      expect(
+        mockAddBrowserHistoryEntries.mock.invocationCallOrder[0],
+      ).toBeLessThan(mockSetBrowserTabsRawData.mock.invocationCallOrder[0]);
+
+      await act(async () => {
+        historyWrite.reject(
+          new DOMException('Write rejected', 'QuotaExceededError'),
+        );
+        await completion;
+      });
+
+      expect(mockAddBrowserHistoryEntries).toHaveBeenCalledTimes(1);
+      expect(result.current.tabs).toEqual([activePinnedTab]);
+      act(() => {
+        jest.advanceTimersByTime(50);
+      });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('closes the browser instead of revealing an adjacent tab on native', () => {
     const { result } = renderHook(
       () => {
@@ -1116,14 +1193,16 @@ describe('useBrowserTabActions', () => {
     });
 
     act(() => {
-      result.current.handleOpenWebSite({
-        webSite: {
-          title: 'Referral',
-          url: referralUrl,
-          logo: undefined,
-          sortIndex: undefined,
-        },
-      });
+      expect(
+        result.current.handleOpenWebSite({
+          webSite: {
+            title: 'Referral',
+            url: referralUrl,
+            logo: undefined,
+            sortIndex: undefined,
+          },
+        }),
+      ).toBeUndefined();
     });
 
     expect(mockHandleDeepLinkUrl).toHaveBeenCalledWith({ url: referralUrl });
@@ -1721,6 +1800,83 @@ describe('useBrowserTabActions', () => {
     );
   });
 
+  it('reports a failed notification DApp tab switch and opens the DApp once on retry', async () => {
+    const failure = new Error('Synthetic tab switch failure');
+    mockSwitchTabAsync.mockRejectedValueOnce(failure);
+    mockRootNavigationRef.current.getRootState.mockReturnValue({
+      index: 0,
+      routes: [
+        {
+          name: ERootRoutes.Main,
+          state: { index: 0, routes: [{ name: ETabRoutes.Home }] },
+        },
+      ],
+    });
+    const { result } = renderHook(
+      () => {
+        const actions = useBrowserAction().current;
+        const [webTabs] = useWebTabsAtom();
+        return { actions, tabs: webTabs.tabs };
+      },
+      { wrapper: createWrapper() },
+    );
+    const open = () =>
+      result.current.actions.handleOpenWebSiteAndWait({
+        webSite: {
+          url: 'https://example.com',
+          title: 'Example',
+          logo: undefined,
+          sortIndex: undefined,
+        },
+      });
+    const opened = () =>
+      result.current.tabs.filter((tab) => tab.url === 'https://example.com');
+
+    await act(async () => {
+      await expect(open()).rejects.toBe(failure);
+    });
+    expect(opened()).toHaveLength(0);
+    await act(async () => {
+      await expect(open()).resolves.toBe(true);
+    });
+    expect(opened()).toHaveLength(1);
+  });
+
+  it('logs legacy website navigation failures while keeping the caller synchronous', async () => {
+    mockSwitchTabAsync.mockRejectedValueOnce(new Error('Synthetic failure'));
+    mockRootNavigationRef.current.getRootState.mockReturnValue({
+      index: 0,
+      routes: [
+        {
+          name: ERootRoutes.Main,
+          state: { index: 0, routes: [{ name: ETabRoutes.Home }] },
+        },
+      ],
+    });
+    const { result } = renderHook(() => useBrowserAction().current, {
+      wrapper: createWrapper(),
+    });
+    const logError = jest.spyOn(defaultLogger.app.error, 'log');
+
+    try {
+      await act(async () => {
+        expect(
+          result.current.handleOpenWebSite({
+            webSite: {
+              url: 'https://example.com',
+              title: 'Example',
+              logo: undefined,
+              sortIndex: undefined,
+            },
+          }),
+        ).toBeUndefined();
+      });
+      expect(logError).toHaveBeenCalledWith('Failed to open website');
+    } finally {
+      logError.mockRestore();
+    }
+  });
+
   it('opens a native search result when stored browser tabs fail to hydrate', async () => {
     mockGetBrowserTabsRawData.mockRejectedValueOnce(new Error('read failed'));
     mockRootNavigationRef.current.getRootState.mockReturnValue({
@@ -1876,4 +2032,20 @@ describe('useBrowserTabActions', () => {
       result.current.tabs.find((tab) => tab.id === result.current.activeTabId),
     ).toEqual(expect.objectContaining({ url: 'https://example.com' }));
   });
+});
+
+it('waits for the history clear write before reporting a committed deletion', async () => {
+  const write = createDeferred<{ data: [] }>();
+  mockSetBrowserHistoryRawData.mockReturnValueOnce(write.promise);
+  const { result } = renderHook(() => useBrowserHistoryAction().current, {
+    wrapper: createWrapper(),
+  });
+  const completed = jest.fn();
+  const clear = result.current.removeAllBrowserHistory().then(completed);
+  await flushMicrotasks();
+  expect(mockSetBrowserHistoryRawData).toHaveBeenLastCalledWith({ data: [] });
+  expect(completed).not.toHaveBeenCalled();
+  write.resolve({ data: [] });
+  await clear;
+  expect(completed).toHaveBeenCalledWith(true);
 });

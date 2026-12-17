@@ -32,13 +32,17 @@ export type ICloudPublicAccountImpl =
   | 'tlightning'
   | 'nostr';
 
+export type ICloudPublicAccountQrImpl = 'btc' | 'evm' | 'sol' | 'tron';
+
+export type ICloudPublicAccountWalletKind = 'hardware' | 'hd' | 'qr';
+
 // Public data only. Never add local IDs, device sessions, pairing data, or credentials.
 export type ICloudPublicAccountSnapshot = {
   schema: 'onekey-public-account';
-  version: 1 | 2;
+  version: 1 | 2 | 3;
   capabilities: string[];
   wallet: {
-    kind: 'hardware' | 'hd';
+    kind: ICloudPublicAccountWalletKind;
     xfp: string;
     hidden: boolean;
   };

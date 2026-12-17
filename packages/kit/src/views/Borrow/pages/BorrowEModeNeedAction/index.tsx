@@ -2,12 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import type { IButtonProps } from '@onekeyhq/components';
 import {
-  Alert,
   Button,
   Divider,
   Icon,
+  Notice,
+  NoticeGroup,
   Page,
   SizableText,
   Skeleton,
@@ -22,7 +22,7 @@ import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useAppRoute } from '@onekeyhq/kit/src/hooks/useAppRoute';
 import { usePrevious } from '@onekeyhq/kit/src/hooks/usePrevious';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
-import { buildBorrowTokenFromAsset } from '@onekeyhq/kit/src/views/Borrow/components/borrowRepayPosition.utils';
+import { buildBorrowTokenFromAsset } from '@onekeyhq/kit/src/views/Borrow/components/borrowReserve.utils';
 import { BorrowTestIDs } from '@onekeyhq/kit/src/views/Borrow/testIDs';
 import { useStakingPendingTxsByInfo } from '@onekeyhq/kit/src/views/Earn/hooks/useStakingPendingTxs';
 import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -49,6 +49,10 @@ import {
 
 import { DiscoveryBrowserProviderMirror } from '../../../Discovery/components/DiscoveryBrowserProviderMirror';
 import { EarnProviderMirror } from '../../../Earn/EarnProviderMirror';
+import {
+  EARN_FULL_WIDTH_BUTTONS,
+  EARN_HALF_BUTTON,
+} from '../../../Staking/components/EarnFormFooter';
 import { EarnAmountText } from '../../../Staking/components/ProtocolDetails/EarnAmountText';
 import { useEarnAccount } from '../../../Staking/hooks/useEarnAccount';
 import {
@@ -263,7 +267,11 @@ function StepRow({
       <YStack gap="$3" flex={1}>
         <XStack gap="$2" ai="flex-start">
           {step.kind !== 'switch' ? (
-            <Token size="sm" tokenImageUri={step.logoURI} />
+            <Token
+              size="sm"
+              tokenImageUri={step.logoURI}
+              symbol={step.symbol}
+            />
           ) : (
             <Icon
               testID={BorrowTestIDs.eModeNeedActionSwitchIcon}
@@ -651,11 +659,19 @@ function BorrowEModeNeedActionView() {
   if (failedKey && failedKey === activeStep?.key) {
     confirmText = intl.formatMessage({ id: ETranslations.global_retry });
   }
+  // A pending-transaction read that failed or timed out offers Retry too,
+  // rather than a spinner that never ends
+  const pendingHistoryFailed =
+    pendingHistoryLoading === false && !isPendingHistoryVerified;
   const canRetryCheck =
     isFocused &&
     !focusRevalidating &&
     !isChecking &&
-    (!check || blockerDataUnavailable);
+    (!check || blockerDataUnavailable || pendingHistoryFailed);
+  const retryCheck = useCallback(async () => {
+    if (pendingHistoryFailed) await refreshPending();
+    await refresh();
+  }, [pendingHistoryFailed, refresh, refreshPending]);
   // A retry only rechecks the exact submitted tx and switch state; it never
   // broadcasts. Keep that recovery path available even while serialized
   // history still reports the original transaction as pending.
@@ -682,42 +698,32 @@ function BorrowEModeNeedActionView() {
         })}
       />
       <Page.Body px="$5" gap="$4">
-        <SizableText size="$bodyMd" color="$textSubdued">
-          {intl.formatMessage(
-            { id: ETranslations.defi_emode_need_action_subtitle },
-            { category: categoryLabel },
-          )}{' '}
-          {intl.formatMessage({
-            id: ETranslations.defi_emode_confirm_each_step__desc,
-          })}
-        </SizableText>
+        <NoticeGroup>
+          {isWatchingAccount ? (
+            <Notice
+              type="warning"
+              title={intl.formatMessage({
+                id: ETranslations.wallet_error_trade_with_watched_account,
+              })}
+            />
+          ) : null}
 
-        {isWatchingAccount ? (
-          <Alert
-            type="critical"
-            icon="ErrorOutline"
-            title={intl.formatMessage({
-              id: ETranslations.wallet_error_trade_with_watched_account,
-            })}
-          />
-        ) : null}
-
-        {blockerDataUnavailable ? (
-          <Alert
-            type="critical"
-            icon="ErrorOutline"
-            title={intl.formatMessage({
-              id: ETranslations.defi_emode_load_error,
-            })}
-            action={{
-              primary: intl.formatMessage({
-                id: ETranslations.global_retry,
-              }),
-              primaryTestID: 'borrow-e-mode-blocker-retry',
-              onPrimaryPress: () => void refresh(),
-            }}
-          />
-        ) : null}
+          {blockerDataUnavailable ? (
+            <Notice
+              type="critical"
+              title={intl.formatMessage({
+                id: ETranslations.defi_emode_load_error,
+              })}
+              action={{
+                primary: intl.formatMessage({
+                  id: ETranslations.global_retry,
+                }),
+                primaryTestID: 'borrow-e-mode-blocker-retry',
+                onPrimaryPress: () => void refresh(),
+              }}
+            />
+          ) : null}
+        </NoticeGroup>
         {!blockerDataUnavailable && !hasCheckedOnce && isChecking ? (
           <YStack gap="$3">
             <Skeleton h="$16" w="100%" borderRadius="$3" />
@@ -791,6 +797,7 @@ function BorrowEModeNeedActionView() {
       </Page.Body>
       {showFundingFooter && activeSwapToken ? (
         <Page.Footer
+          buttonContainerProps={EARN_FULL_WIDTH_BUTTONS}
           confirmButton={
             <XStack gap="$2.5" flex={1}>
               <EModeGetFundsAction
@@ -801,16 +808,13 @@ function BorrowEModeNeedActionView() {
               <Button
                 testID={BorrowTestIDs.eModeNeedActionConfirmBtn}
                 disabled
+                size="large"
                 flexGrow={1}
                 flexShrink={1}
+                // An even split with the funds action, the footer's full
+                // width; see EModeGetFundsAction
+                flexBasis={0}
                 textEllipsis
-                $md={
-                  {
-                    size: 'large',
-                    // Even split on phones only; see EModeGetFundsAction.
-                    flexBasis: 0,
-                  } as IButtonProps
-                }
               >
                 {intl.formatMessage({
                   id: ETranslations.insufficient_funds__action,
@@ -826,7 +830,9 @@ function BorrowEModeNeedActionView() {
               ? intl.formatMessage({ id: ETranslations.global_retry })
               : confirmText
           }
+          buttonContainerProps={EARN_FULL_WIDTH_BUTTONS}
           confirmButtonProps={{
+            ...EARN_HALF_BUTTON,
             testID: BorrowTestIDs.eModeNeedActionConfirmBtn,
             loading: isBusy || pendingGuardBlocksAction || isChecking,
             disabled:
@@ -839,7 +845,7 @@ function BorrowEModeNeedActionView() {
                   !!activeUnderfundedRepay ||
                   (activeStep?.kind === 'switch' && !check.canSwitch))),
           }}
-          onConfirm={canRetryCheck ? refresh : run}
+          onConfirm={canRetryCheck ? retryCheck : run}
         />
       )}
     </Page>

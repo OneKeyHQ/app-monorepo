@@ -23,6 +23,11 @@ import {
 } from '@onekeyhq/shared/types/transactionSecurity';
 import type { IDecodedTx } from '@onekeyhq/shared/types/tx';
 
+import {
+  isSafeDelegateCallRequest,
+  isSafeSettingsChangeRequest,
+  readSafeUint,
+} from '../../utils/safeTransaction';
 import { getCustomHexDataAlertTitleIds } from '../CustomHexDataAlert/utils';
 
 import {
@@ -137,6 +142,13 @@ type IBuildSecurityCheckModelParams = {
   isTransactionSecurityPending?: boolean;
   isTransactionSecurityApplicable?: boolean;
   isPrimeUser?: boolean;
+  // The server reads the Permit as a revoke and raises nothing about it: it takes the power to spend away, so a site that
+  // isn't verified asks for nothing on its own (6.10d).
+  isRevoke?: boolean;
+  // The app's own reading of what a request hands over where the server says nothing: a multisig's delegate call or
+  // change of its settings, an account handed to another address. Only the new page asks for it; the old layout stays
+  // as it is today.
+  checksRequestRisks?: boolean;
   intl: IIntl;
 };
 
@@ -649,13 +661,104 @@ function isHostRiskLevel(level?: EHostSecurityLevel) {
   );
 }
 
+// The fields each Permit signs, as EIP-2612 and Permit2 declare them, in their order. A zero is read only from a field
+// the signature commits to: an amount set beside the declared types (a DAI-style Permit that signs `allowed`) is not
+// what is signed.
+type ITypedField = { name: string; type: string };
+const EIP2612_PERMIT_FIELDS: ITypedField[] = [
+  { name: 'owner', type: 'address' },
+  { name: 'spender', type: 'address' },
+  { name: 'value', type: 'uint256' },
+  { name: 'nonce', type: 'uint256' },
+  { name: 'deadline', type: 'uint256' },
+];
+const PERMIT2_DETAILS_FIELDS: ITypedField[] = [
+  { name: 'token', type: 'address' },
+  { name: 'amount', type: 'uint160' },
+  { name: 'expiration', type: 'uint48' },
+  { name: 'nonce', type: 'uint48' },
+];
+const permit2Fields = (detailsType: string): ITypedField[] => [
+  { name: 'details', type: detailsType },
+  { name: 'spender', type: 'address' },
+  { name: 'sigDeadline', type: 'uint256' },
+];
+
+function hasTypedFields(
+  types: unknown,
+  typeName: string,
+  fields: ITypedField[],
+) {
+  const declared = (types as Record<string, unknown> | null | undefined)?.[
+    typeName
+  ];
+  return (
+    Array.isArray(declared) &&
+    declared.length === fields.length &&
+    fields.every((field, index) => {
+      const item = declared[index] as Partial<ITypedField> | null | undefined;
+      return item?.name === field.name && item?.type === field.type;
+    })
+  );
+}
+
+// A Permit that sets an allowance of nothing: an EIP-2612 Permit of value 0, or a Permit2 allowance (single or batch) of
+// amount 0, each in the schema it is signed with. A transfer signature never takes power away, whatever the server calls
+// it.
+function isZeroAllowancePermit(unsignedMessage: IUnsignedMessage | undefined) {
+  if (!unsignedMessage) {
+    return false;
+  }
+  let typedData: { primaryType?: unknown; types?: unknown; message?: unknown };
+  try {
+    typedData = JSON.parse(unsignedMessage.message) as typeof typedData;
+  } catch {
+    return false;
+  }
+  const types = typedData?.types;
+  const message = (typedData?.message ?? {}) as Record<string, unknown>;
+  const isZero = (value: unknown) => Boolean(readSafeUint(value)?.isZero());
+  const isZeroDetails = (details: unknown) =>
+    Boolean(details) &&
+    typeof details === 'object' &&
+    isZero((details as Record<string, unknown>).amount);
+  switch (typedData?.primaryType) {
+    case 'Permit':
+      return (
+        hasTypedFields(types, 'Permit', EIP2612_PERMIT_FIELDS) &&
+        isZero(message.value)
+      );
+    case 'PermitSingle':
+      return (
+        hasTypedFields(types, 'PermitSingle', permit2Fields('PermitDetails')) &&
+        hasTypedFields(types, 'PermitDetails', PERMIT2_DETAILS_FIELDS) &&
+        isZeroDetails(message.details)
+      );
+    case 'PermitBatch':
+      return (
+        hasTypedFields(
+          types,
+          'PermitBatch',
+          permit2Fields('PermitDetails[]'),
+        ) &&
+        hasTypedFields(types, 'PermitDetails', PERMIT2_DETAILS_FIELDS) &&
+        Array.isArray(message.details) &&
+        message.details.length > 0 &&
+        message.details.every(isZeroDetails)
+      );
+    default:
+      return false;
+  }
+}
+
 function getPermitContext({
   kind,
   unsignedMessage,
   urlSecurityInfo,
+  isRevoke,
 }: Pick<
   IBuildSecurityCheckModelParams,
-  'kind' | 'unsignedMessage' | 'urlSecurityInfo'
+  'kind' | 'unsignedMessage' | 'urlSecurityInfo' | 'isRevoke'
 >) {
   const isPermitSignMethod = Boolean(
     kind === 'message' &&
@@ -674,6 +777,11 @@ function getPermitContext({
     isSiteVerified,
     isTrustedAuthorization:
       (isPermitSignMethod || isOrderSignMethod) && isSiteVerified,
+    // Only a Permit whose every amount the app reads as 0, whatever the server says of it.
+    isPermitRevoke:
+      isPermitSignMethod &&
+      Boolean(isRevoke) &&
+      isZeroAllowancePermit(unsignedMessage),
   };
 }
 
@@ -697,16 +805,64 @@ function getValidParserAlerts(
   return dedupeAlertTexts(parserAlerts.filter(Boolean));
 }
 
+type IRequestRisks = {
+  isSafeDelegateCall: boolean;
+  isSafeSettingsChange: boolean;
+  handsOverAccount: boolean;
+};
+
+// What the app reads in the request itself. The server warns of a multisig's delegate call where it reads the call (the
+// signature, T5.12) and not where it doesn't (the submission, T5.13), and of nothing else here; the app speaks for the
+// multisig only where the server hasn't asked for a review. An account handed to another address is said whatever else
+// is: the server reads neither Tron's permission update nor Solana's instructions.
+function getRequestRisks(
+  params: IBuildSecurityCheckModelParams,
+): IRequestRisks {
+  if (!params.checksRequestRisks) {
+    return {
+      isSafeDelegateCall: false,
+      isSafeSettingsChange: false,
+      handsOverAccount: false,
+    };
+  }
+  const request =
+    params.kind === 'message'
+      ? { unsignedMessage: params.unsignedMessage }
+      : { decodedTxs: params.decodedTxs };
+  const isServerReview =
+    params.kind === 'message'
+      ? Boolean(params.isConfirmationRequired)
+      : Boolean(
+          params.decodedTxs?.some(
+            (decodedTx) => decodedTx.isConfirmationRequired,
+          ),
+        );
+  return {
+    isSafeDelegateCall: !isServerReview && isSafeDelegateCallRequest(request),
+    isSafeSettingsChange:
+      !isServerReview && isSafeSettingsChangeRequest(request),
+    handsOverAccount:
+      params.kind === 'transaction' &&
+      Boolean(
+        params.decodedTxs?.some((decodedTx) => decodedTx.handsOverAccount),
+      ),
+  };
+}
+
 function getConfirmationCauses({
   params,
   isTrustedAuthorization,
+  isPermitRevoke,
   validParserAlerts,
   addressRisk,
+  requestRisks,
 }: {
   params: IBuildSecurityCheckModelParams;
   isTrustedAuthorization: boolean;
+  isPermitRevoke: boolean;
   validParserAlerts: string[];
   addressRisk: ReturnType<typeof getAddressRiskItems>;
+  requestRisks: IRequestRisks;
 }) {
   const {
     kind,
@@ -731,6 +887,9 @@ function getConfirmationCauses({
     };
     txConfirmationRequired?: true;
     messageConfirmationRequired?: true;
+    safeDelegateCall?: true;
+    safeSettingsChange?: true;
+    accountHandover?: true;
     isRiskSignMethod?: true;
     parserAlerts?: string[];
     addressRisk?: {
@@ -772,6 +931,16 @@ function getConfirmationCauses({
     causes.txConfirmationRequired = true;
   }
 
+  if (requestRisks.isSafeDelegateCall) {
+    causes.safeDelegateCall = true;
+  }
+  if (requestRisks.isSafeSettingsChange) {
+    causes.safeSettingsChange = true;
+  }
+  if (requestRisks.handsOverAccount) {
+    causes.accountHandover = true;
+  }
+
   if (kind === 'message') {
     if (isTrustedAuthorization) {
       if (addressRisk.length) {
@@ -783,7 +952,8 @@ function getConfirmationCauses({
       }
       // Security-site eth_sign still gates through isRiskSignMethod; that is an
       // intentional strengthening versus the historical Security short-circuit.
-      if (isRiskSignMethod) {
+      // A revoke's risky sign method is only the unverified site, and a revoke hands it nothing.
+      if (isRiskSignMethod && !isPermitRevoke) {
         causes.isRiskSignMethod = true;
       }
       if (
@@ -805,8 +975,10 @@ function getOperationFindings(
     isOrderSignMethod,
     isSiteVerified,
     isTrustedAuthorization,
+    isPermitRevoke,
   }: ReturnType<typeof getPermitContext>,
   validParserAlerts: string[],
+  requestRisks: IRequestRisks,
 ): ISecurityCheckFinding[] {
   const {
     kind,
@@ -826,7 +998,8 @@ function getOperationFindings(
       unsignedMessage.type === EMessageTypesEth.TYPED_DATA_V3 ||
       unsignedMessage.type === EMessageTypesEth.TYPED_DATA_V4;
 
-    if (isTypedData && !isSiteVerified) {
+    // A revoke warns of nothing, as on a verified site.
+    if (isTypedData && !isSiteVerified && !isPermitRevoke) {
       if (isPermitSignMethod) {
         localMessageFindings.push({
           id: 'message-permit',
@@ -904,6 +1077,43 @@ function getOperationFindings(
         description,
       });
     });
+
+  const riskyOperation = intl.formatMessage({
+    id: ETranslations.sign_guard_risky_operation__title,
+  });
+  if (requestRisks.handsOverAccount) {
+    findings.push({
+      id: 'account-handover',
+      category: 'operation',
+      status: 'critical',
+      title: riskyOperation,
+      description: intl.formatMessage({
+        id: ETranslations.sign_guard_account_handover__desc,
+      }),
+    });
+  }
+  if (requestRisks.isSafeDelegateCall) {
+    findings.push({
+      id: 'safe-delegate-call',
+      category: 'operation',
+      status: 'warning',
+      title: riskyOperation,
+      description: intl.formatMessage({
+        id: ETranslations.sign_guard_multisig_delegate_call__desc,
+      }),
+    });
+  }
+  if (requestRisks.isSafeSettingsChange) {
+    findings.push({
+      id: 'safe-settings-change',
+      category: 'operation',
+      status: 'warning',
+      title: riskyOperation,
+      description: intl.formatMessage({
+        id: ETranslations.sign_guard_multisig_settings_change__desc,
+      }),
+    });
+  }
 
   if (
     kind === 'transaction' &&
@@ -1019,15 +1229,22 @@ export function buildSecurityCheckModel(
   const parserCoverage = coverage.find(
     ({ source }) => source === 'parser',
   )?.state;
-  const permitContext = getPermitContext(params);
-  const validParserAlerts = getValidParserAlerts(params, permitContext);
   const addressRisk = getAddressRiskItems(getDisplayComponents(params));
   const hasAddressRisk = addressRisk.length > 0;
+  // A revoke that names a flagged address keeps today's warning.
+  const permitContext = getPermitContext({
+    ...params,
+    isRevoke: params.isRevoke && !hasAddressRisk,
+  });
+  const validParserAlerts = getValidParserAlerts(params, permitContext);
+  const requestRisks = getRequestRisks(params);
   const causes = getConfirmationCauses({
     params,
     isTrustedAuthorization: permitContext.isTrustedAuthorization,
+    isPermitRevoke: permitContext.isPermitRevoke,
     validParserAlerts,
     addressRisk,
+    requestRisks,
   });
   const findings = dedupeFindings(
     [
@@ -1038,7 +1255,12 @@ export function buildSecurityCheckModel(
         requestScanCoverage,
         intl: params.intl,
       }),
-      ...getOperationFindings(params, permitContext, validParserAlerts),
+      ...getOperationFindings(
+        params,
+        permitContext,
+        validParserAlerts,
+        requestRisks,
+      ),
     ].filter((finding): finding is ISecurityCheckFinding => Boolean(finding)),
   ).map((finding) => ({
     ...finding,
@@ -1065,6 +1287,9 @@ export function buildSecurityCheckModel(
     causes.prime ||
     causes.txConfirmationRequired ||
     causes.messageConfirmationRequired ||
+    causes.safeDelegateCall ||
+    causes.safeSettingsChange ||
+    causes.accountHandover ||
     causes.isRiskSignMethod ||
     causes.parserAlerts?.length ||
     causes.addressRisk?.length,

@@ -1,16 +1,13 @@
 import { memo, useCallback, useState } from 'react';
 
 import { useIntl } from 'react-intl';
-import { InputAccessoryView } from 'react-native';
 
 import {
   Badge,
   Button,
   Dialog,
   Icon,
-  Input,
   SizableText,
-  Slider,
   XStack,
   YStack,
   getFontSize,
@@ -42,18 +39,19 @@ import {
   openGuideUrl,
 } from '../../Guide/perpGuideData';
 import {
-  PERP_DIALOG_BUTTON_SIZE,
-  PERP_MOBILE_DIALOG_CONTENT_CONTAINER_PROPS,
+  PERP_KEYBOARD_AWARE_DIALOG_CONTENT_CONTAINER_PROPS,
+  usePerpDialogButtonSize,
 } from '../../PerpDialogLayout';
+import { PerpKeyboardAwareDialogContent } from '../../PerpKeyboardAwareDialogContent';
 import { PerpsSlider } from '../../PerpsSlider';
 import { TradingGuardWrapper } from '../../TradingGuardWrapper';
-import { InputAccessoryDoneButton } from '../inputs/TradingFormInput';
+import { TradingIntegerInput } from '../inputs/TradingIntegerInput';
 
 interface ILeverageContentProps {
   initialValue: number;
   maxLeverage: number;
   tokenInfo: IPerpsActiveAssetAtom;
-  activeAssetData: { leverage?: { type: string } };
+  activeAssetData: { accountAddress: string; leverage?: { type: string } };
   isMobile?: boolean;
 }
 
@@ -65,6 +63,7 @@ const LeverageContent = memo(
     activeAssetData,
   }: ILeverageContentProps) => {
     const [value, setValue] = useDelayedState(initialValue);
+    const dialogButtonSize = usePerpDialogButtonSize();
     const [loading, setLoading] = useState(false);
     const dialogInstance = useDialogInstance();
     const actions = useHyperliquidActions();
@@ -103,6 +102,7 @@ const LeverageContent = memo(
       try {
         await actions.current.updateLeverage({
           asset: tokenInfo.assetId ?? -1,
+          expectedAccountAddress: activeAssetData.accountAddress,
           isCross: activeAssetData?.leverage?.type === 'cross',
           leverage: value,
         });
@@ -118,20 +118,18 @@ const LeverageContent = memo(
       actions,
       value,
       tokenInfo.assetId,
+      activeAssetData.accountAddress,
       activeAssetData?.leverage?.type,
       dialogInstance,
     ]);
     const isDisabled = value <= 0 || loading;
     const intl = useIntl();
-    const nativeInputProps = platformEnv.isNativeIOS
-      ? { inputAccessoryViewID: 'leverage-adjust-input-accessory-view' }
-      : {};
     return (
-      <>
+      <PerpKeyboardAwareDialogContent>
         <YStack gap="$5" flex={1}>
           <YStack p="$1" gap="$4" flex={1}>
             <XStack justifyContent="center" alignItems="center">
-              <Input
+              <TradingIntegerInput
                 testID={PerpTestIDs.LeverageInput}
                 containerProps={{
                   borderRadius: '$3',
@@ -151,7 +149,7 @@ const LeverageContent = memo(
                 alignItems="center"
                 justifyContent="center"
                 value={value ? value.toString() : ''}
-                onChangeText={handleInputChange}
+                onChange={handleInputChange}
                 keyboardType="numeric"
                 textAlign="center"
                 disabled={loading}
@@ -168,39 +166,26 @@ const LeverageContent = memo(
                     ),
                   },
                 ]}
-                {...nativeInputProps}
               />
             </XStack>
             <XStack
-              testID={
-                platformEnv.isNativeIOS ? PerpTestIDs.LeverageSlider : undefined
-              }
+              testID={PerpTestIDs.LeverageSlider}
               flex={1}
               alignItems="center"
               gap="$4"
             >
-              {platformEnv.isNativeIOS ? (
-                <PerpsSlider
-                  value={value || 1}
-                  onChange={handleSliderChange}
-                  min={1}
-                  max={maxLeverage}
-                  segments={0}
-                  disabled={loading}
-                  showBubble={false}
-                />
-              ) : (
-                <Slider
-                  testID={PerpTestIDs.LeverageSlider}
-                  value={value || 1}
-                  onChange={handleSliderChange}
-                  min={1}
-                  max={maxLeverage}
-                  step={1}
-                  disabled={loading}
-                  flex={1}
-                />
-              )}
+              <PerpsSlider
+                accessibilityLabel={intl.formatMessage({
+                  id: ETranslations.perp_trading_adjust_leverage,
+                })}
+                value={value || 1}
+                onChange={handleSliderChange}
+                min={1}
+                max={maxLeverage}
+                segments={0}
+                disabled={loading}
+                showBubble={false}
+              />
             </XStack>
           </YStack>
           <YStack gap="$2">
@@ -267,13 +252,13 @@ const LeverageContent = memo(
                 })}
               </SizableText>
             </XStack>
-            <TradingGuardWrapper buttonSize={PERP_DIALOG_BUTTON_SIZE}>
+            <TradingGuardWrapper buttonSize={dialogButtonSize}>
               <Button
                 testID={PerpTestIDs.LeverageConfirmButton}
                 onPress={handleConfirm}
                 disabled={isDisabled}
                 loading={loading}
-                size={PERP_DIALOG_BUTTON_SIZE}
+                size={dialogButtonSize}
                 variant="primary"
               >
                 {intl.formatMessage({ id: ETranslations.global_confirm })}
@@ -281,12 +266,7 @@ const LeverageContent = memo(
             </TradingGuardWrapper>
           </YStack>
         </YStack>
-        {platformEnv.isNativeIOS ? (
-          <InputAccessoryView nativeID="leverage-adjust-input-accessory-view">
-            <InputAccessoryDoneButton />
-          </InputAccessoryView>
-        ) : null}
-      </>
+      </PerpKeyboardAwareDialogContent>
     );
   },
 );
@@ -342,7 +322,8 @@ export const LeverageAdjustModal = memo(
             />
           </PerpsProviderMirror>
         ),
-        contentContainerProps: PERP_MOBILE_DIALOG_CONTENT_CONTAINER_PROPS,
+        contentContainerProps:
+          PERP_KEYBOARD_AWARE_DIALOG_CONTENT_CONTAINER_PROPS,
         showFooter: false,
       });
     }, [

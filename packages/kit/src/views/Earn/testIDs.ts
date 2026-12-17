@@ -74,12 +74,18 @@ export const EarnTestIDs = {
   riskNoticeConfirmButton: 'earn-risk-notice-confirm',
 
   // Vault detail — Portfolio tab (phone layout)
+  campaignBonusCard: 'earn-portfolio-campaign-bonus',
+  campaignBonusPreviousPage: 'earn-portfolio-campaign-bonus-previous-page',
+  campaignBonusNextPage: 'earn-portfolio-campaign-bonus-next-page',
   portfolioRedeemButton: 'earn-portfolio-redeem-button',
   portfolioRewardManageButton: 'earn-portfolio-reward-manage-button',
 
   // Protocol intro section
   protocolIntroLinkButton: (title: string) =>
     `earn-protocol-intro-link-${title}`,
+  protocolIntroDescriptionToggle: 'earn-protocol-intro-description-toggle',
+  protocolIntroDescriptionFitMeasure:
+    'earn-protocol-intro-description-fit-measure',
   protocolIntroAuditButton: (title: string) =>
     `earn-protocol-intro-audit-${title}`,
 

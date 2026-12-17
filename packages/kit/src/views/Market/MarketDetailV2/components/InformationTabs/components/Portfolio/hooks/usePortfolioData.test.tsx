@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 import { act, renderHook } from '@testing-library/react';
 
+import { useMarketDetailPortfolioData } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/hooks/useMarketDetailPortfolioData';
 import type {
   IMarketAccountPortfolioItem,
   IMarketAccountPortfolioResponse,
@@ -13,6 +14,7 @@ type IScopedPortfolioData = {
   networkId: string;
   tokenAddress: string;
   accountAddress?: string;
+  localAccountId?: string;
 };
 
 type IFetchPortfolioParams = {
@@ -28,7 +30,13 @@ const mockFetchMarketAccountPortfolio = jest.fn<
   [IFetchPortfolioParams]
 >();
 const mockRun = jest.fn();
+type ILocalWalletParams = { accountId: string; networkId: string };
+const mockGetLocalWalletAccountTotalForDisplay = jest.fn<
+  Promise<string>,
+  [ILocalWalletParams]
+>();
 let mockPortfolioResult: IScopedPortfolioData | undefined;
+let mockNetworkAccountId: string;
 let mockCapturedMethod: (() => Promise<IScopedPortfolioData>) | undefined;
 let mockCapturedDeps: unknown[] = [];
 let mockCapturedOptions:
@@ -40,12 +48,33 @@ let mockCapturedOptions:
     }
   | undefined;
 
+jest.mock(
+  '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/InformationTabs/hooks/useNetworkAccount',
+  () => ({
+    useNetworkAccount: () => ({
+      accountAddress: 'local-xmr-address',
+      networkAccount: { id: mockNetworkAccountId },
+    }),
+  }),
+);
+
+jest.mock(
+  '@onekeyhq/kit/src/views/Market/MarketDetailV2/hooks/useStockPortfolioData',
+  () => ({
+    useStockPortfolioData: () => ({}),
+  }),
+);
+
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
     serviceMarketV2: {
       fetchMarketAccountPortfolio: (params: IFetchPortfolioParams) =>
         mockFetchMarketAccountPortfolio(params),
+    },
+    servicePrivacyChain: {
+      getLocalWalletAccountTotalForDisplay: (params: ILocalWalletParams) =>
+        mockGetLocalWalletAccountTotalForDisplay(params),
     },
   },
 }));
@@ -85,6 +114,7 @@ describe('usePortfolioData', () => {
   beforeEach(() => {
     mockFetchMarketAccountPortfolio.mockReset();
     mockRun.mockReset();
+    mockGetLocalWalletAccountTotalForDisplay.mockReset();
     mockPortfolioResult = undefined;
     mockCapturedMethod = undefined;
     mockCapturedDeps = [];
@@ -123,7 +153,67 @@ describe('usePortfolioData', () => {
       'evm--8453',
       '0xaccount',
       'xpub',
+      undefined,
+      false,
+      'evm--8453:0xSAME:0xaccount:',
     ]);
+  });
+
+  it('uses total local XMR balance in Market Detail and scopes late results to the account ID', async () => {
+    mockGetLocalWalletAccountTotalForDisplay.mockResolvedValue(
+      '2.123456789001',
+    );
+    mockNetworkAccountId = 'first-account';
+    const { result, rerender } = renderHook(() =>
+      useMarketDetailPortfolioData({
+        tokenAddress: '',
+        networkId: 'xmr--0',
+        tokenDetail: { networkId: 'xmr--0', address: '', price: '200' },
+        isStock: false,
+      }),
+    );
+    mockPortfolioResult = await mockCapturedMethod?.();
+    expect(mockGetLocalWalletAccountTotalForDisplay).toHaveBeenCalledWith({
+      networkId: 'xmr--0',
+      accountId: 'first-account',
+    });
+    expect(mockFetchMarketAccountPortfolio).not.toHaveBeenCalled();
+    rerender();
+    expect(result.current.portfolioData).toEqual([
+      expect.objectContaining({
+        networkId: 'xmr--0',
+        symbol: 'XMR',
+        amount: '2.123456789001',
+        totalPrice: '424.6913578002',
+      }),
+    ]);
+
+    mockNetworkAccountId = 'second-account';
+    rerender();
+    expect(result.current.portfolioData).toEqual([]);
+    expect(result.current.isPortfolioPending).toBe(true);
+  });
+
+  it('distinguishes a known zero from an unavailable XMR balance', async () => {
+    mockGetLocalWalletAccountTotalForDisplay
+      .mockResolvedValueOnce('0')
+      .mockRejectedValueOnce(new Error('balance unavailable'));
+    const { result } = renderHook(() =>
+      usePortfolioData({
+        tokenAddress: '',
+        networkId: 'xmr--0',
+        accountAddress: 'local-xmr-address',
+        accountId: 'account',
+      }),
+    );
+    await expect(mockCapturedMethod?.()).resolves.toMatchObject({ list: [] });
+    await act(async () => {
+      await expect(mockCapturedMethod?.()).rejects.toThrow(
+        'balance unavailable',
+      );
+    });
+    expect(result.current.isPortfolioFailed).toBe(true);
+    expect(mockFetchMarketAccountPortfolio).not.toHaveBeenCalled();
   });
 
   it('keeps tiny Stock holdings without changing non-Stock portfolio rules', () => {

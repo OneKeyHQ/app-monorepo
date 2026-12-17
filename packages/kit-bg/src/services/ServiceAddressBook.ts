@@ -1,16 +1,29 @@
 import { Semaphore } from 'async-mutex';
+import { bech32, bech32m } from 'bech32';
 
 import { decodeSensitiveTextAsync } from '@onekeyhq/core/src/secret';
 import { hash160 } from '@onekeyhq/core/src/secret/hash';
-import type {
-  IAddressItem,
-  IAddressNetworkItem,
-} from '@onekeyhq/kit/src/views/AddressBook/type';
 import {
   backgroundClass,
   backgroundMethod,
   toastIfError,
 } from '@onekeyhq/shared/src/background/backgroundDecorators';
+import { getRetiredPresetNetwork } from '@onekeyhq/shared/src/config/presetNetworks';
+import {
+  IMPL_ADA,
+  IMPL_BCH,
+  IMPL_BTC,
+  IMPL_CFX,
+  IMPL_CKB,
+  IMPL_COSMOS,
+  IMPL_KASPA,
+  IMPL_LTC,
+  IMPL_NEXA,
+  IMPL_SCDO,
+  IMPL_TBTC,
+  IMPL_TON,
+  IMPL_ZCASH,
+} from '@onekeyhq/shared/src/engine/engineConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
@@ -18,15 +31,109 @@ import {
   EChangeHistoryEntityType,
 } from '@onekeyhq/shared/src/types/changeHistory';
 import bufferUtils from '@onekeyhq/shared/src/utils/bufferUtils';
+import { getUnsupportedMemoAddressMessageKey } from '@onekeyhq/shared/src/utils/memoAddressPolicyUtils';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { stableStringify } from '@onekeyhq/shared/src/utils/stringUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
+import type {
+  IAddressItem,
+  IAddressNetworkItem,
+} from '@onekeyhq/shared/types/addressBook';
 
 import { type IDBCloudSyncItem } from '../dbs/local/types';
 import { addressBookPersistAtom } from '../states/jotai/atoms/addressBooks';
+import { localWalletText } from '../vaults/localWallet/messages';
 
 import ServiceBase from './ServiceBase';
+
+const HEX_ADDRESS = /^0x[0-9a-f]+$/i;
+// Networks that write addresses in bech32, where one address is valid in
+// lower case and in capitals (as a QR code writes it) and in no mix of them.
+const BECH32_ADDRESS_IMPLS = new Set<string>([
+  IMPL_BTC,
+  IMPL_TBTC,
+  IMPL_LTC,
+  IMPL_COSMOS,
+  IMPL_ADA,
+  IMPL_CKB,
+  IMPL_ZCASH,
+]);
+// Above any address here (BIP-173's own 90 is short of Cardano's and Nervos').
+const BECH32_LENGTH_LIMIT = 1023;
+// Read by its checksum, not by how the text looks: a base58 key can be written
+// in one case throughout too.
+const isBech32Text = (text: string) =>
+  Boolean(
+    bech32.decodeUnsafe(text, BECH32_LENGTH_LIMIT) ??
+    bech32m.decodeUnsafe(text, BECH32_LENGTH_LIMIT),
+  );
+// Networks that write addresses as `prefix:payload` in base32 (CashAddr, and
+// Conflux's CIP-37), which their validators take in lower case and in capitals
+// and in no mix of them. The prefix sets these apart from the base58 legacy
+// addresses of the same networks, which never carry one.
+const PREFIXED_BASE32_ADDRESS_IMPLS = new Set<string>([
+  IMPL_BCH,
+  IMPL_NEXA,
+  IMPL_KASPA,
+  IMPL_CFX,
+]);
+const PREFIXED_BASE32_ADDRESS = /^[a-z\d.]+(:[a-z\d.]+)+$/i;
+const isPrefixedBase32Text = (text: string) =>
+  PREFIXED_BASE32_ADDRESS.test(text) &&
+  (text === text.toLowerCase() || text === text.toUpperCase());
+// TON's raw form, `workchain:hex`: hex without the 0x.
+const TON_RAW_ADDRESS = /^-?\d+:[\da-f]{64}$/i;
+// SCDO's own form, the shard and `S` ahead of hex without the 0x: its
+// validator takes the letters in either case and reads no checksum from it.
+const SCDO_ADDRESS = /^\ds[\da-f]{40}$/i;
+
+function isCaseFoldedAddressPair(impl: string, saved: string, address: string) {
+  if (BECH32_ADDRESS_IMPLS.has(impl)) {
+    return isBech32Text(saved) && isBech32Text(address);
+  }
+  if (PREFIXED_BASE32_ADDRESS_IMPLS.has(impl)) {
+    return isPrefixedBase32Text(saved) && isPrefixedBase32Text(address);
+  }
+  if (impl === IMPL_TON) {
+    return TON_RAW_ADDRESS.test(saved) && TON_RAW_ADDRESS.test(address);
+  }
+  if (impl === IMPL_SCDO) {
+    return SCDO_ADDRESS.test(saved) && SCDO_ADDRESS.test(address);
+  }
+  return false;
+}
+
+// Whether `address` names the address a contact holds, asked before the
+// contact's name or allow-list status is put on an address it was not saved
+// with. Case folds only where the encoding of the saved record's network
+// carries none: 0x hex (EVM and the hex addresses of other networks), and
+// bech32, prefixed base32, TON's raw hex and SCDO's hex on the networks that
+// write addresses in them. Everywhere else it is part of the key: Solana takes any
+// 32 bytes as a public key, so a string that differs from a contact's in case
+// alone is another account, even when both are written in one case throughout,
+// and must not be given the contact's name. Which contact a record is stays the lowercased address, as the sync
+// key and the bulk import count it: see `strictAddressMatch`.
+export function isContactAddress(
+  contact: Pick<IAddressItem, 'address' | 'networkId'>,
+  address: string,
+) {
+  const saved = contact.address;
+  if (saved === address) {
+    return true;
+  }
+  if (saved.toLowerCase() !== address.toLowerCase()) {
+    return false;
+  }
+  if (HEX_ADDRESS.test(saved) && HEX_ADDRESS.test(address)) {
+    return true;
+  }
+  return isCaseFoldedAddressPair(
+    networkUtils.getNetworkImpl({ networkId: contact.networkId }),
+    saved,
+    address,
+  );
+}
 
 @backgroundClass()
 class ServiceAddressBook extends ServiceBase {
@@ -74,8 +181,9 @@ class ServiceAddressBook extends ServiceBase {
   async getNetworkItems(params?: {
     networkId?: string;
     exact?: boolean;
+    includeRetiredNetworks?: boolean;
   }): Promise<{ items: IAddressNetworkItem[] }> {
-    const { networkId, exact } = params ?? {};
+    const { networkId, exact, includeRetiredNetworks } = params ?? {};
     let rawItems = await this.getRawItems();
     if (networkId) {
       if (exact) {
@@ -87,16 +195,75 @@ class ServiceAddressBook extends ServiceBase {
         );
       }
     }
+    const networkById = new Map<
+      string,
+      ReturnType<typeof this.backgroundApi.serviceNetwork.getNetworkSafe>
+    >();
+    const vaultSettingsById = new Map<
+      string,
+      ReturnType<typeof this.backgroundApi.serviceNetwork.getVaultSettings>
+    >();
+    const watchingRegexByPattern = new Map<string, RegExp>();
+
+    const getNetworkCached = (id: string) => {
+      let cached = networkById.get(id);
+      if (!cached) {
+        cached = this.backgroundApi.serviceNetwork.getNetworkSafe({
+          networkId: id,
+        });
+        networkById.set(id, cached);
+      }
+      return cached;
+    };
+
+    const getVaultSettingsCached = (id: string) => {
+      let cached = vaultSettingsById.get(id);
+      if (!cached) {
+        cached = this.backgroundApi.serviceNetwork.getVaultSettings({
+          networkId: id,
+        });
+        vaultSettingsById.set(id, cached);
+      }
+      return cached;
+    };
+
+    const getWatchingRegex = (pattern: string) => {
+      let regex = watchingRegexByPattern.get(pattern);
+      if (!regex) {
+        regex = new RegExp(pattern);
+        watchingRegexByPattern.set(pattern, regex);
+      }
+      return regex;
+    };
+
     const promises = rawItems.map(async (item) => {
-      const network = await this.backgroundApi.serviceNetwork.getNetworkSafe({
-        networkId: item.networkId,
-      });
+      const retiredNetwork = getRetiredPresetNetwork(item.networkId);
+      const network = retiredNetwork
+        ? includeRetiredNetworks && retiredNetwork
+        : await getNetworkCached(item.networkId);
       if (!network) {
         return undefined;
+      }
+      let isPortfolioSupported = false;
+      if (!retiredNetwork) {
+        try {
+          const vaultSettings = await getVaultSettingsCached(item.networkId);
+          if (vaultSettings.watchingAccountEnabled) {
+            const watchingPattern =
+              vaultSettings.localWallet?.watchingAddressPattern ??
+              vaultSettings.localWallet?.publicAddressPattern;
+            isPortfolioSupported = watchingPattern
+              ? getWatchingRegex(watchingPattern).test(item.address.trim())
+              : true;
+          }
+        } catch {
+          isPortfolioSupported = false;
+        }
       }
       return {
         ...item,
         network,
+        isPortfolioSupported,
       };
     });
     const items = (await Promise.all(promises)).filter(Boolean);
@@ -109,16 +276,13 @@ class ServiceAddressBook extends ServiceBase {
     networkId?: string;
     address?: string;
     name?: string;
+    // Set where the contact vouches for the address (its name, its allow-list
+    // status). Left out where the record itself is looked for (duplicates,
+    // sync), which goes by the lowercased address.
+    strictAddressMatch?: boolean;
   }): Promise<IAddressItem | undefined> {
-    const { networkId, networkImpl, address, name } = params;
     const items = await this.getRawItems();
-    return this._findItemByConditions({
-      items,
-      networkId,
-      networkImpl,
-      address,
-      name,
-    });
+    return this._findItemByConditions({ items, ...params });
   }
 
   @backgroundMethod()
@@ -152,7 +316,7 @@ class ServiceAddressBook extends ServiceBase {
   // Validation
   // ---------------------------------------------------------------------------
 
-  private async validateItem(item: IAddressItem) {
+  private async validateItem(item: IAddressItem, isUpdate = false) {
     const { serviceValidator } = this.backgroundApi;
     if (item.name.length > 24) {
       throw new OneKeyLocalError('Name is too long');
@@ -165,12 +329,48 @@ class ServiceAddressBook extends ServiceBase {
     if (result && (!item.id || result.id !== item.id)) {
       throw new OneKeyLocalError('Name already exist');
     }
-    const validStatus = await serviceValidator.validateAddress({
-      networkId: item.networkId,
-      address: item.address,
-    });
-    if (validStatus !== 'valid') {
+    const { networkId, address } = item;
+    if (getRetiredPresetNetwork(networkId)) {
+      const previous =
+        isUpdate && item.id && (await this.findItemById({ id: item.id }));
+      if (
+        !previous ||
+        previous.networkId !== networkId ||
+        previous.address !== address ||
+        !(await serviceValidator.localValidateAddress({ networkId, address }))
+          .isValid
+      ) {
+        throw new OneKeyLocalError('Invalid address');
+      }
+      return;
+    }
+    if (
+      (await serviceValidator.validateAddress({ networkId, address })) !==
+      'valid'
+    ) {
       throw new OneKeyLocalError('Invalid address');
+    }
+    if (item.memo) {
+      const vaultSettings =
+        await this.backgroundApi.serviceNetwork.getVaultSettings({
+          networkId: item.networkId,
+        });
+      const unsupportedMemoKey = getUnsupportedMemoAddressMessageKey({
+        vaultSettings,
+        address: item.address,
+        memo: item.memo,
+      });
+      if (unsupportedMemoKey) {
+        const existing = item.id
+          ? await this.findItemById({ id: item.id })
+          : undefined;
+        if (!existing || existing.memo !== item.memo) {
+          throw new OneKeyLocalError({
+            key: unsupportedMemoKey,
+            message: localWalletText(unsupportedMemoKey),
+          });
+        }
+      }
     }
   }
 
@@ -344,7 +544,7 @@ class ServiceAddressBook extends ServiceBase {
       throw new OneKeyLocalError('Missing id');
     }
 
-    await this.validateItem(obj);
+    await this.validateItem(obj, true);
 
     await this.updateItemFn(obj, {
       skipSaveLocalSyncItem: options.skipSaveLocalSyncItem,
@@ -456,12 +656,14 @@ class ServiceAddressBook extends ServiceBase {
     networkImpl,
     address,
     name,
+    strictAddressMatch,
   }: {
     items: IAddressItem[];
     networkId?: string;
     networkImpl?: string;
     address?: string;
     name?: string;
+    strictAddressMatch?: boolean;
   }): IAddressItem | undefined {
     return items.find((item) => {
       const conditions = [];
@@ -480,8 +682,10 @@ class ServiceAddressBook extends ServiceBase {
       }
 
       if (address) {
-        conditions.push(
-          () => item.address.toLowerCase() === address.toLowerCase(),
+        conditions.push(() =>
+          strictAddressMatch
+            ? isContactAddress(item, address)
+            : item.address.toLowerCase() === address.toLowerCase(),
         );
       }
 

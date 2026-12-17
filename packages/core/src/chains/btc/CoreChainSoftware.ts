@@ -12,6 +12,7 @@ import bitcoinMessage from 'bitcoinjs-message';
 import bs58check from 'bs58check';
 import { encode as VaruintBitCoinEncode } from 'varuint-bitcoin';
 
+import { getPbkdf2KdfParamsForNonDbTx } from '@onekeyhq/shared/src/appCrypto/modules/pbkdf2';
 import { presetNetworksMap } from '@onekeyhq/shared/src/config/presetNetworks';
 import { BTC_FIRST_TAPROOT_PATH } from '@onekeyhq/shared/src/consts/chainConsts';
 import { IMPL_TBTC } from '@onekeyhq/shared/src/engine/engineConsts';
@@ -71,6 +72,7 @@ import {
   parseHexContext,
 } from './sdkBtc/deriveContextHash';
 import { buildPsbt } from './sdkBtc/providerUtils';
+import { findBtcPsbtSignPolicyViolation } from './sdkBtc/psbtAuthorization';
 
 import type { IGetAddressFromXpubResult } from './sdkBtc';
 import type { IBtcForkNetwork, IEncodedTxBtc } from './types';
@@ -756,6 +758,17 @@ export default class CoreChainSoftwareBtc extends CoreChainApiBase {
         `SIGHASH_NONE is not supported for input ${sighashNoneInput.index}`,
       );
     }
+    // Last line before the key is used. The signer has no account context, so
+    // only the sighash rules are checked here; the account-aware check runs
+    // where the PSBT is accepted and decoded.
+    const policyViolation = findBtcPsbtSignPolicyViolation({
+      psbt,
+      psbtNetwork: network,
+      inputsToSign,
+    });
+    if (policyViolation) {
+      throw new OneKeyLocalError(policyViolation.message);
+    }
 
     for (let i = 0, len = inputsToSign.length; i < len; i += 1) {
       const input = inputsToSign[i];
@@ -845,18 +858,26 @@ export default class CoreChainSoftwareBtc extends CoreChainApiBase {
     const pathComponents = DERIVE_CONTEXT_HASH_BIP32_PATH.split('/');
     const relPath = pathComponents.pop() as string;
     const prefix = pathComponents.join('/');
+    const kdfParams = getPbkdf2KdfParamsForNonDbTx();
     const keys = await batchGetPrivateKeys(
       curveName,
       credentials.hd,
       password,
       prefix,
       [relPath],
+      undefined,
+      kdfParams.kdfBackend,
+      kdfParams.enablePbkdf2Cache,
     );
     const encryptedKey = keys[0]?.extendedKey.key;
     if (!encryptedKey) {
       throw new OneKeyLocalError('BIP-32 derivation produced no private key');
     }
-    const ikmBuf = await decryptAsync({ password, data: encryptedKey });
+    const ikmBuf = await decryptAsync({
+      password,
+      data: encryptedKey,
+      ...kdfParams,
+    });
     const ikm = new Uint8Array(ikmBuf);
     const pubkeyBytes = Uint8Array.from(Buffer.from(connectedPubkey, 'hex'));
     const contextBytes = parseHexContext(context);

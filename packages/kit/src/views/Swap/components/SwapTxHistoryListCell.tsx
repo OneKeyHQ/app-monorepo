@@ -12,6 +12,10 @@ import {
 } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { getSwapHistoryPreviewBadgeKind } from '@onekeyhq/shared/src/utils/swapHistoryPreviewUtils';
+import {
+  getSwapHistoryDisplayFromAmount,
+  getSwapHistoryDisplayToAmount,
+} from '@onekeyhq/shared/src/utils/swapHistoryUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import {
   ESwapExtraStatus,
@@ -33,9 +37,13 @@ interface ISwapTxHistoryListCellProps {
 export const SwapTxHistoryAvatar = ({
   fromUri,
   toUri,
+  fromSymbol,
+  toSymbol,
 }: {
   fromUri: string;
   toUri: string;
+  fromSymbol?: string;
+  toSymbol?: string;
 }) => (
   <XStack w="$10" h="$10" userSelect="none" alignItems="center" py="$1">
     <YStack
@@ -44,7 +52,7 @@ export const SwapTxHistoryAvatar = ({
       borderColor="$bg"
       bg="$bgSubdued"
     >
-      <Token w="$8" h="$8" tokenImageUri={fromUri} />
+      <Token w="$8" h="$8" tokenImageUri={fromUri} symbol={fromSymbol} />
     </YStack>
     <YStack
       borderWidth={2}
@@ -53,7 +61,7 @@ export const SwapTxHistoryAvatar = ({
       ml="$-3.5"
       bg="$bgSubdued"
     >
-      <Token w="$8" h="$8" tokenImageUri={toUri} />
+      <Token w="$8" h="$8" tokenImageUri={toUri} symbol={toSymbol} />
     </YStack>
   </XStack>
 );
@@ -237,17 +245,15 @@ const SwapTxHistoryListCell = ({
         token2: item.baseInfo.fromToken,
       }),
     )?.amount;
-    return new BigNumber(item.baseInfo.fromAmount)
+    const rawAmount = new BigNumber(item.baseInfo.fromAmount)
       .plus(extraAmount ?? 0)
       .toFixed();
-  }, [
-    item.baseInfo.fromAmount,
-    item.baseInfo.fromToken,
-    item.swapInfo.otherFeeInfos,
-  ]);
+    return getSwapHistoryDisplayFromAmount(item, rawAmount);
+  }, [item]);
   return (
     <XStack flex={1} px="$3">
       <XStack
+        testID="swap-history-item"
         px="$2"
         py="$2.5"
         flex={1}
@@ -268,6 +274,8 @@ const SwapTxHistoryListCell = ({
           <SwapTxHistoryAvatar
             fromUri={item.baseInfo.fromToken.logoURI ?? ''}
             toUri={item.baseInfo.toToken.logoURI ?? ''}
+            fromSymbol={item.baseInfo.fromToken.symbol}
+            toSymbol={item.baseInfo.toToken.symbol}
           />
           <YStack>
             <XStack alignItems="center" gap="$1.5">
@@ -306,7 +314,7 @@ const SwapTxHistoryListCell = ({
               formatter="balance"
               pointerEvents="none"
             >
-              {item.baseInfo.toAmount}
+              {getSwapHistoryDisplayToAmount(item) ?? '--'}
             </NumberSizeableText>{' '}
             <SizableText
               size="$bodyMdMedium"

@@ -1,10 +1,15 @@
+const { existsSync } = require('node:fs');
+const path = require('node:path');
+
 const {
   ALLOCATION_VERSION,
   MODULE_ID_RANGES,
   REGISTRY_EPOCH,
   SCHEMA_VERSION,
   createModuleIdAllocator,
+  createFileToIdMap,
   isModuleIdInDomain,
+  loadRegistry,
 } = require('../../plugins/moduleIdRegistry');
 const {
   checkModuleMaps,
@@ -29,6 +34,51 @@ function createRegistry({ modules = {}, tombstones = {} } = {}) {
 }
 
 describe('module ID registry CLI helpers', () => {
+  const marketDetailTabs =
+    'packages/kit/src/views/Market/MarketDetailV2/components/InformationTabs';
+  it.each([
+    `${marketDetailTabs}/components/Holders/HoldersTableHeader.tsx`,
+    `${marketDetailTabs}/components/Holders/HoldersLayoutContext.tsx`,
+    `${marketDetailTabs}/components/Holders/holderTable.ts`,
+    `${marketDetailTabs}/layout/MarketDetailPager.tsx`,
+    `${marketDetailTabs}/layout/MarketDetailScrollView.native.tsx`,
+    'packages/kit/src/components/AppPager/index.native.tsx',
+    'packages/kit/src/hooks/useNativeListSnapshot.ts',
+    'packages/kit/src/hooks/useNativeListTheme.ts',
+    'packages/kit/src/utils/nativeListText.ts',
+    'packages/kit/src/views/Earn/hooks/useEarnLayout.ts',
+    'packages/kit/src/views/Perp/components/TokenSelector/PerpNativeTokenSelectorList.tsx',
+    'packages/kit/src/views/Perp/components/TokenSelector/perpTokenSelectorNativeRows.ts',
+    'packages/kit/src/views/Perp/components/TokenSelector/useTokenSelectorFavoriteToggle.ts',
+    'packages/kit/src/views/Perp/components/RecentTrades/RecentTradesNativeRows.native.tsx',
+    'packages/kit/src/views/Perp/components/RecentTrades/recentTradeRows.ts',
+    'packages/kit/src/views/Perp/layouts/PerpMobilePagerLayout.tsx',
+    'packages/kit/src/views/Perp/layouts/perpMobileTabName.ts',
+    'packages/kit/src/views/Perp/hooks/usePerpMobileInfoPanel.ts',
+    'packages/kit/src/views/Perp/components/perpPagerNativeTabBar.tsx',
+  ])('resolves %s in strict mobile builds', (filename) => {
+    const map = createFileToIdMap({ registry: loadRegistry(), strict: true });
+    expect(existsSync(path.resolve(__dirname, '../../../..', filename))).toBe(
+      true,
+    );
+    expect(map.get(filename)).toEqual(expect.any(Number));
+  });
+  it('resolves the NativeList transform entry from the locked package', () => {
+    const map = createFileToIdMap({ registry: loadRegistry(), strict: true });
+    expect(
+      map.get(
+        'node_modules/@onekeyfe/react-native-native-list/lib/module/transform.js',
+      ),
+    ).toEqual(expect.any(Number));
+  });
+  it('resolves the legacy favorite hook in strict mobile builds', () => {
+    const map = createFileToIdMap({ registry: loadRegistry(), strict: true });
+    expect(
+      map.get(
+        'packages/kit/src/views/Market/MarketDetailV2/hooks/useLegacyMarketAsset.ts',
+      ),
+    ).toEqual(expect.any(Number));
+  });
   it('collects eager, main, background, common, and segment modules', () => {
     const entries = collectModuleMapEntries({
       common: { 1: 'packages/common.ts' },

@@ -4,6 +4,7 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useMarketBasicConfig } from '@onekeyhq/kit/src/views/Market/hooks';
 import { useMarketBannerListSortAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { isMarketXmrUnavailableOnWeb } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import type {
   IMarketStockPublicItem,
   IMarketTokenListItem,
@@ -125,9 +126,14 @@ export function useMarketBannerDetail({
         const rows = await enrichBannerStockRows(bannerRows);
         return rows.map(mapStockBannerItemToToken);
       }
-      return backgroundApiProxy.serviceMarketV2.fetchMarketBannerTokenList({
-        tokenListId,
-      });
+      const rows =
+        await backgroundApiProxy.serviceMarketV2.fetchMarketBannerTokenList({
+          tokenListId,
+        });
+      return rows.filter(
+        ({ networkId, chainId }) =>
+          !isMarketXmrUnavailableOnWeb({ networkId: networkId || chainId }),
+      );
     },
     [tokenListId, isPerps, isStock, isIndex],
     {

@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 
+// oxlint-disable-next-line no-restricted-imports -- Local derived read-only atom over token list cell projection.
 import { atom, useAtomValue } from 'jotai';
 
 import { isAgg } from '@onekeyhq/kit-bg/src/states/jotai/contexts/tokenList/cellsPure/pure';

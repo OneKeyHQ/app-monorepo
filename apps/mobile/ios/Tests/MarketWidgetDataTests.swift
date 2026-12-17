@@ -15,6 +15,154 @@ struct MarketWidgetDataTests {
 
   static func json(_ value: String) -> Data { Data(value.utf8) }
 
+  private static func testQuotePermissionReads() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = MarketWidgetStore(directory: directory)
+    try store.saveConfiguration(json: #"{"schemaVersion":1,"assets":[],"greenUp":true,"locale":"en-US"}"#)
+    for _ in 0..<3 { try store.bindInstance(MarketWidgetInstanceBinding(id: UUID(), kind: .list)) }
+    var reads: [String: Int] = [:]
+    let reader = MarketWidgetStore(directory: directory) { url in
+      reads[url.lastPathComponent, default: 0] += 1
+      return try Data(contentsOf: url)
+    }
+    let asset = MarketWidgetAsset.defaults[2]
+    expect(reader.permitsRequests(for: asset), "Unedited list widgets permit their default coins")
+    expect(reads["trending-v1.json"] == 1 && reads["configuration-v1.json"] == 1,
+      "All widget permissions must share one catalog and watchlist read")
+    let ranked = MarketWidgetAsset(kind: .asset, assetId: "ranked", chainId: nil,
+      contractAddress: nil, isNative: nil, symbol: "RANK", name: "Ranked")
+    try store.saveTrending(MarketWidgetCatalog(assets: [ranked], fetchedAt: Date()))
+    expect(reader.permitsRequests(for: ranked), "The next permission check must observe the new catalog")
+    try store.saveTrending(MarketWidgetCatalog(assets: [MarketWidgetAsset.defaults[0]], fetchedAt: Date()))
+    expect(!reader.permitsRequests(for: ranked), "The next permission check must observe the replaced catalog")
+    expect(reader.permitsRequests(for: asset), "The default list does not depend on the hot ranking")
+  }
+
+  // OK-68184: an unedited list showed the top three of the hot search ranking.
+  private static func testUneditedListUsesDefaultCoins() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = MarketWidgetStore(directory: directory)
+    try store.saveConfiguration(json: #"{"schemaVersion":1,"assets":[],"greenUp":true,"locale":"en-US"}"#)
+    let ranking = (0..<5).map { index in
+      MarketWidgetAsset(kind: .asset, assetId: "meme-\(index)", chainId: nil,
+        contractAddress: nil, isNative: nil, symbol: "MEME\(index)", name: "Trending")
+    }
+    try store.saveTrending(MarketWidgetCatalog(assets: ranking, fetchedAt: Date()))
+    let defaults = MarketWidgetAsset.defaults.map(\.id)
+    let binding = MarketWidgetInstanceBinding(id: UUID(), kind: .list)
+    try store.bindInstance(binding)
+    expect(store.selection(kind: .list).assets.map(\.id) == defaults
+      && store.selection(kind: .list, instanceID: binding.id).assets.map(\.id) == defaults,
+      "New and already-installed unedited lists show BTC, ETH and SOL instead of the hot ranking")
+    expect(store.selection(kind: .single).assets.map(\.id) == [defaults[0]], "The single-coin default is unchanged")
+    for instance in [nil, binding] {
+      let editor = try store.editorState(instance: instance)
+      expect(editor.settings.first { $0.kind == .list }?.assets?.map(\.id) == defaults,
+        "The editor prefills an unedited list with the default coins")
+      expect(editor.hot.map(\.id) == ranking.map(\.id), "The hot ranking still feeds the coin picker")
+    }
+    let draftJSON = try JSONSerialization.data(withJSONObject: [
+      "assets": try JSONSerialization.jsonObject(with: JSONEncoder().encode(MarketWidgetAsset.defaults)),
+      "visibleAssets": []
+    ])
+    let draft = try store.editorDraft(json: String(decoding: draftJSON, as: UTF8.self), previous: [], instance: binding)
+    let kept = try store.saveSettings(json: settingsJSON(kind: .list, assets: MarketWidgetAsset.defaults),
+      draftAssets: draft, instance: binding)
+    expect(kept.assets?.map(\.id) == defaults, "The prefilled defaults can be saved while absent from the ranking")
+    let picked = [ranking[0], MarketWidgetAsset.defaults[1], ranking[1]]
+    _ = try store.saveSettings(json: settingsJSON(kind: .list, assets: picked), instance: binding)
+    expect(store.selection(kind: .list, instanceID: binding.id).assets.map(\.id) == picked.map(\.id),
+      "A manual selection replaces the default coins")
+    let watchlist = MarketWidgetConfiguration(schemaVersion: 1, assets: Array(ranking.prefix(2)), greenUp: true, locale: "en-US")
+    try store.saveConfiguration(json: String(decoding: JSONEncoder().encode(watchlist), as: UTF8.self))
+    _ = try store.saveSettings(json: settingsJSON(kind: .list, source: .watchlist))
+    expect(store.selection(kind: .list).assets.map(\.id) == ranking.prefix(2).map(\.id),
+      "An unpinned watchlist list keeps following the watchlist")
+  }
+
+  private static func testLockScreenPermissionDuringMasking() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = MarketWidgetStore(directory: directory)
+    let asset = MarketWidgetAsset(kind: .asset, assetId: "lock-only", chainId: nil,
+      contractAddress: nil, isNative: nil, symbol: "LOCK", name: "Lock only")
+    let configuration = directory.appendingPathComponent("configuration-v1.json")
+    try store.saveConfiguration(json: #"{"schemaVersion":1,"assets":[],"greenUp":true,"locale":"en-US"}"#)
+    try store.rememberLockScreenAssets([asset])
+    expect(store.permitsRequests(for: asset), "An unmasked Lock Screen selection permits a quote")
+    let reader = MarketWidgetStore(directory: directory) { url in
+      if url.lastPathComponent == "trending-v1.json" {
+        // Pause the writer after it publishes the mask, before it removes the Lock Screen file.
+        try json(#"{"schemaVersion":1,"assets":[],"greenUp":true,"locale":"en-US","privacyMasked":true}"#)
+          .write(to: configuration, options: .atomic)
+      }
+      return try Data(contentsOf: url)
+    }
+    expect(!reader.permitsRequests(for: asset), "A newly masked selection cannot authorize a quote")
+  }
+
+  private static func testIndependentListSettings() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = MarketWidgetStore(directory: directory)
+    try store.saveConfiguration(json: #"{"schemaVersion":1,"assets":[],"greenUp":true,"locale":"en-US"}"#)
+    let a = MarketWidgetInstanceBinding(id: UUID(), kind: .list)
+    let b = MarketWidgetInstanceBinding(id: UUID(), kind: .list)
+    let original = MarketWidgetAsset.defaults
+    let first = Array(original.reversed())
+    let second = [original[1], original[2], original[0]]
+    rejects("A link alone cannot create an editable configuration") {
+      _ = try store.saveSettings(json: settingsJSON(kind: .list, assets: first), instance: a)
+    }
+    let missing = try store.editorState(instance: a)
+    expect(missing.settings.isEmpty, "An unknown instance cannot open shared settings")
+    let legacy = MarketWidgetProfile(id: a.id.uuidString.lowercased(), kind: .list, name: "Legacy list", source: .hot)
+    try JSONEncoder().encode([legacy]).write(to: directory.appendingPathComponent("desktop-instances-v1.json"))
+    var numberReloads = [Set<MarketWidgetKind>]()
+    let beforeEdits = try store.installedInstancePreviews(for: [a, b]) { numberReloads.append($0) }
+    _ = try store.installedInstancePreviews(for: [a, b]) { numberReloads.append($0) }
+    expect(numberReloads == [[.list]], "Request one reload per kind with new numbers, only when numbering changes")
+    expect(beforeEdits.map(\.instanceNumber) == [1, 2] && beforeEdits.map(\.symbols) == [original, original].map { $0.map(\.displaySymbol) },
+      "Upgraded and new widgets with identical assets receive distinct numbers")
+    let wrongKind = try store.editorState(instance: MarketWidgetInstanceBinding(id: a.id, kind: .single))
+    expect(wrongKind.settings.isEmpty, "A mismatched kind cannot open shared settings")
+    try store.bindInstance(b)
+    _ = try store.saveSettings(json: settingsJSON(kind: .list, assets: [original[0], original[0], original[0]]))
+    expect(store.permitsRequests(for: original[2]), "A bound Hot Coins list permits its fallback quote")
+    _ = try store.saveSettings(json: settingsJSON(kind: .list, assets: original))
+    _ = try store.saveSettings(json: settingsJSON(kind: .list, assets: first), instance: a)
+    expect(store.selection(kind: .list, instanceID: b.id).assets == original, "Editing A leaves B at its initial selection")
+    _ = try store.saveSettings(json: settingsJSON(kind: .list, assets: second), instance: b)
+    let reopened = MarketWidgetStore(directory: directory)
+    try reopened.bindInstance(a)
+    for (binding, assets, number) in [(a, first, 1), (b, second, 2)] {
+      let editor = try reopened.editorState(instance: binding)
+      expect(editor.settings.count == 1 && editor.settings.first?.assets == assets, "Each editor reopens its own saved order")
+      let entry = MarketWidgetEntry.snapshot(isWatchlist: true, instanceID: binding.id, store: reopened)
+      expect(entry.rows.map(\.asset) == assets, "Each widget renders its own saved order")
+      expect(entry.instanceNumber == number, "The widget uses the same number as its App row after an edit")
+      let query = URLComponents(url: entry.editorURL!, resolvingAgainstBaseURL: false)?.queryItems
+      expect(query?.contains(URLQueryItem(name: "profileId", value: binding.id.uuidString.lowercased())) == true,
+        "The gear opens the editor for the same configuration as the timeline")
+    }
+    expect(reopened.selection(kind: .list).assets == original, "Independent edits preserve the existing list default")
+    let newlyInstalled = MarketWidgetInstanceBinding(id: UUID(), kind: .list)
+    let installed = try reopened.installedInstancePreviews(for: [a, newlyInstalled, a])
+    expect(installed.map(\.id) == [a, newlyInstalled].map { $0.id.uuidString.lowercased() },
+      "The settings list uses installed bindings, omits removed widgets, and deduplicates repeated bindings")
+    expect(installed.map(\.symbols) == [first, original].map { $0.map(\.displaySymbol) },
+      "The settings list shows each installed widget's own assets")
+    expect(installed.map(\.instanceNumber) == [1, 3], "Reading installed widgets preserves assigned numbers")
+    let newEditor = try reopened.editorState(instance: newlyInstalled)
+    expect(newEditor.settings.first?.id == newlyInstalled.id.uuidString.lowercased(),
+      "An installed widget is editable in the App before its first timeline runs")
+    rejects("A list editor cannot overwrite a single-coin configuration") {
+      _ = try reopened.saveSettings(json: settingsJSON(asset: original[0]), instance: a)
+    }
+  }
+
   private static func testDesktopStockSearchCandidates() throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -77,6 +225,19 @@ struct MarketWidgetDataTests {
     for batch in 0..<4 { try store.cacheLockScreenCandidates((0..<100).map { stock("S\(batch)X\($0)") }) }
     expect(tryValue { try store.editorState() }?.searchAssets?.contains { $0.id == qqq.id } == false,
       "The bounded candidate cache can evict an unsaved selected stock")
+    var search = MarketWidgetEditorSearch()
+    let initial = search.begin(query: "QQ")
+    try search.publish([qqq], for: initial, masked: false)
+    let retry = search.begin(query: "QQ")
+    try search.publish([apple], for: retry, masked: false)
+    let firstTap = try store.editorDraft(json: encode([qqq]), previous: [], searchCandidates: search.selectable)
+    expect(firstTap.map(\.id) == [qqq.id] && !store.permitsRequests(for: qqq),
+      "A tap on the previous visible result succeeds after a retry replaces the result snapshot")
+    _ = search.begin(query: "AAPL")
+    rejects("An old response cannot restore candidates after the query changes") {
+      try search.publish([qqq], for: retry, masked: false)
+    }
+    expect(search.selectable.isEmpty, "Changing the query clears both retained search snapshots")
     rejects("Closing an editor discards its unsaved trust grant") {
       _ = try store.editorDraft(json: encode([qqq]), previous: [])
     }
@@ -139,6 +300,31 @@ struct MarketWidgetDataTests {
     expect(MarketWidgetTestURLProtocol.recordedPaths.count == 2, "Masking prevents additional search requests")
   }
 
+  private static func testIncompleteSearchCanRetry() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = MarketWidgetStore(directory: directory)
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [MarketWidgetTestURLProtocol.self]
+    let service = MarketWidgetService(store: store, session: URLSession(configuration: configuration))
+    func stockSearch() -> Data { json(#"{"code":0,"data":{"items":[]}}"#) }
+    MarketWidgetTestURLProtocol.configure { request in
+      if request.url?.path == "/utility/v1/stocks/search" { return stockSearch() }
+      throw URLError(.notConnectedToInternet)
+    }
+    let incomplete = try await service.searchCatalog(query: "ETH", locale: "en-US")
+    expect(incomplete.assets.isEmpty && !incomplete.isComplete,
+      "An empty result from one provider plus a failed provider exposes a retryable partial search")
+    MarketWidgetTestURLProtocol.configure { request in
+      if request.url?.path == "/utility/v1/stocks/search" { return stockSearch() }
+      return json(#"{"code":0,"data":[{"assetId":"eth","symbol":"ETH","name":"Ethereum"}]}"#)
+    }
+    let recovered = try await service.searchCatalog(query: "ETH", locale: "en-US")
+    expect(recovered.isComplete && recovered.assets.first?.assetId == "eth"
+      && MarketWidgetTestURLProtocol.recordedPaths.count == 2,
+      "Retrying the same query after recovery requests both providers and returns the missing asset")
+  }
+
   private static func testManualSlots() throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -179,6 +365,48 @@ struct MarketWidgetDataTests {
     }
   }
 
+  private static func testDesktopAssetSearchAndFullLists() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = MarketWidgetStore(directory: directory)
+    let watchlist = (0..<25).map { index in
+      MarketWidgetAsset(kind: .asset, assetId: "watch-\(index)", chainId: nil,
+        contractAddress: nil, isNative: nil, symbol: "WATCH\(index)", name: "Watchlist")
+    }
+    let configuration = MarketWidgetConfiguration(schemaVersion: 1, assets: watchlist, greenUp: true, locale: "en-US")
+    try store.saveConfiguration(json: String(decoding: JSONEncoder().encode(configuration), as: UTF8.self))
+    let trending = (0..<25).map { index in
+      ["assetId": "hot-\(index)", "symbol": "HOT\(index)", "name": "Trending"]
+    }
+    let trendingPayload = try JSONSerialization.data(withJSONObject: ["code": 0, "data": trending])
+    try store.saveTrending(MarketWidgetService.decodeTrending(trendingPayload, fetchedAt: Date()))
+    let editor = try store.editorState()
+    expect(editor.watchlist.map(\.id) == watchlist.map(\.id), "Desktop suggestions retain the full public watchlist")
+    expect(editor.hot.count == 25 && editor.hot.last?.assetId == "hot-24", "Desktop suggestions retain the full trending response")
+
+    let sessionConfiguration = URLSessionConfiguration.ephemeral
+    sessionConfiguration.protocolClasses = [MarketWidgetTestURLProtocol.self]
+    MarketWidgetTestURLProtocol.configure { request in
+      if request.url?.path == "/utility/v2/market/search" {
+        return json(#"{"code":0,"data":[{"assetId":"outside","symbol":"OUT","name":"Off-list token"},{"perpsCoin":"OUT","symbol":"OUT","name":"Perp"}]}"#)
+      }
+      precondition(request.url?.path == "/utility/v1/stocks/search")
+      return json(#"{"code":0,"data":{"items":[{"stockId":"OUT","symbol":"OUT","name":"Outside Stock","currency":"USD"}]}}"#)
+    }
+    let service = MarketWidgetService(store: store, session: URLSession(configuration: sessionConfiguration))
+    let results = try await service.search(query: "OUT", locale: "en-US")
+    expect(results.map(\.id) == ["asset:outside", "stock:OUT"], "Desktop search returns off-list tokens and stocks and excludes perps")
+    guard let asset = results.first else { preconditionFailure("Expected an off-list search result") }
+    expect(!store.permitsRequests(for: asset), "A search result alone does not authorize quote requests")
+    let draftJSON = try JSONSerialization.data(withJSONObject: [
+      "assets": try JSONSerialization.jsonObject(with: JSONEncoder().encode([asset])),
+      "visibleAssets": []
+    ])
+    let draft = try store.editorDraft(json: String(decoding: draftJSON, as: UTF8.self), previous: [])
+    let saved = try store.saveSettings(json: settingsJSON(source: .watchlist, asset: asset, assets: [asset]), draftAssets: draft)
+    expect(saved.asset?.id == asset.id && store.permitsRequests(for: asset), "An off-list token can be pinned from the watchlist tab")
+  }
+
   private static func settingsJSON(kind: MarketWidgetKind = .single, source: MarketWidgetSource = .hot,
                                    asset: MarketWidgetAsset? = nil, id: String? = nil, assets: [MarketWidgetAsset]? = nil) throws -> String {
     var value: [String: Any] = ["kind": kind.rawValue, "name": "Market", "source": source.rawValue]
@@ -210,10 +438,16 @@ struct MarketWidgetDataTests {
     expect(quote.price == "205.25" && quote.marketClosed == true, "A closed exchange still returns its last real quote")
     expect(quote.priceUpdatedAt != nil && quote.priceUpdatedAt! < now.addingTimeInterval(-86400),
       "The last traded price timestamp is not replaced by the fetch timestamp")
-    expect(quote.stockSparkline?.count == 96 && quote.stockSparkline?.first == 200 && quote.stockSparkline?.last == 209.59,
+    expect(quote.stockSparkline?.count == 24 && quote.stockSparkline?.first == 200 && quote.stockSparkline?.last == 209.59,
       "Stock curves are bounded while preserving their endpoints")
-    expect(quote.withFreshChart(at: now).plotPoints?.count == 96,
+    expect(quote.withFreshChart(at: now).plotPoints?.count == 24,
       "A freshly fetched weekend curve does not require eighteen hours of candles")
+    var appSynced = quote
+    appSynced.stockSparkline = (0..<96).map { 200 + Double($0) }
+    let appSyncedPoints = appSynced.withFreshChart(at: now).plotPoints
+    expect(appSyncedPoints?.count == MarketWidgetQuote.maxPlotPoints
+      && appSyncedPoints?.first?.value == 200 && appSyncedPoints?.last?.value == 295,
+      "An App-synced 96-sample stock curve is drawn within the cap with both ends")
     expect(quote.withFreshChart(at: now.addingTimeInterval(3601)).stockSparkline == nil,
       "A stock curve still expires when the client stops receiving updates")
     var wrong = payload
@@ -241,10 +475,708 @@ struct MarketWidgetDataTests {
     expect(reopened.quote(for: stock)?.stockSparkline == quote.stockSparkline, "The native quote cache preserves stock curves")
   }
 
+  private static func testFirstSnapshotAndForegroundPrices() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = MarketWidgetStore(directory: directory)
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [MarketWidgetTestURLProtocol.self]
+    let session = URLSession(configuration: configuration)
+    defer { session.invalidateAndCancel() }
+    let service = MarketWidgetService(store: store, session: session)
+    let btc = MarketWidgetAsset.defaults[0]
+    let eth = MarketWidgetAsset.defaults[1]
+    try store.setChartMode(.simple)
+    MarketWidgetTestURLProtocol.configure { request in
+      if request.url?.path == "/bitcoin.png" {
+        return Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5WQAAAAASUVORK5CYII=")!
+      }
+      let id = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "assetId" }?.value ?? ""
+      return json("{\"code\":0,\"data\":{\"asset\":{\"assetId\":\"\(id)\",\"symbol\":\"BTC\",\"name\":\"Bitcoin\",\"logoUrl\":\"https://coin-images.coingecko.com/bitcoin.png\"},\"market\":{\"price\":\"10\"}}}")
+    }
+    expect(MarketWidgetEntry.snapshot(isWatchlist: false, store: store).rows.first?.quote == nil,
+      "A clean install starts without a fabricated price")
+    let loaded = await MarketWidgetEntry.loadedSnapshot(isWatchlist: false, store: store, service: service)
+    expect(loaded.rows.first?.quote?.price == "10", "The first real snapshot fetches its price without opening the App")
+    expect(MarketWidgetTestURLProtocol.recordedPaths == ["/utility/v1/market/asset/detail", "/bitcoin.png"]
+      && store.icon(for: btc) != nil,
+      "The first snapshot loads its quote and icon without requesting rankings or charts")
+    _ = await MarketWidgetEntry.loadedSnapshot(isWatchlist: false, store: store, service: service)
+    expect(MarketWidgetTestURLProtocol.recordedPaths.count == 2, "A populated snapshot reuses both the quote and icon")
+
+    let offlineStore = MarketWidgetStore(directory: directory.appendingPathComponent("offline"))
+    MarketWidgetTestURLProtocol.configure { _ in throw URLError(.notConnectedToInternet) }
+    let offline = await MarketWidgetEntry.loadedSnapshot(isWatchlist: false, store: offlineStore,
+      service: MarketWidgetService(store: offlineStore, session: session))
+    expect(offline.rows.first?.quote == nil && offline.rows.first?.failed == true,
+      "A failed first snapshot presents an unavailable state instead of an unmarked empty price")
+
+    for scenario in ["writeFailure", "privacyChanged", "selectionChanged", "appQuoteChanged"] {
+      let transientDirectory = directory.appendingPathComponent(scenario)
+      let transientStore = MarketWidgetStore(directory: transientDirectory)
+      try transientStore.saveQuote(MarketWidgetQuote(asset: btc, price: "1", change24h: nil, fetchedAt: Date()))
+      let quoteFile = try FileManager.default.contentsOfDirectory(at: transientDirectory, includingPropertiesForKeys: nil)
+        .first { $0.lastPathComponent.hasPrefix("quote-") }!
+      try FileManager.default.removeItem(at: quoteFile)
+      try FileManager.default.createDirectory(at: quoteFile, withIntermediateDirectories: false)
+      MarketWidgetTestURLProtocol.configure { _ in
+        if scenario == "privacyChanged" {
+          try transientStore.saveConfiguration(json: #"{"schemaVersion":1,"assets":[],"greenUp":true,"locale":"en-US","privacyMasked":true}"#)
+        } else if scenario == "selectionChanged" {
+          _ = try transientStore.saveSettings(json: settingsJSON(asset: eth))
+        } else if scenario == "appQuoteChanged" {
+          let appQuote = MarketWidgetQuote(asset: btc, price: "130", change24h: "2", fetchedAt: Date(),
+            isDetailQuote: nil, chartMode: .pro)
+          let encoder = JSONEncoder()
+          encoder.dateEncodingStrategy = .millisecondsSince1970
+          let value = try encoder.encode(appQuote)
+          _ = try transientStore.syncQuote(json: "{\"currency\":\"usd\",\"quote\":\(String(decoding: value, as: UTF8.self))}")
+        }
+        return json(#"{"code":0,"data":{"asset":{"assetId":"btc","symbol":"BTC","name":"Bitcoin"},"market":{"price":"123"}}}"#)
+      }
+      let transient = await MarketWidgetEntry.loadedSnapshot(isWatchlist: false, store: transientStore,
+        service: MarketWidgetService(store: transientStore, session: session))
+      if scenario == "writeFailure" {
+        expect(transient.rows.first?.quote?.price == "123" && transient.rows.first?.failed == false
+          && transientStore.quote(for: btc) == nil,
+          "A successful first price remains visible when cache persistence fails")
+      } else if scenario == "privacyChanged" {
+        expect(transient.rows.isEmpty && transient.configuration?.privacyMasked == true,
+          "An in-memory first price cannot bypass privacy enabled during its request")
+      } else if scenario == "selectionChanged" {
+        expect(transient.rows.first?.asset.id == eth.id && transient.rows.first?.quote == nil,
+          "An in-memory first price cannot replace a different selection made during its request")
+      } else {
+        expect(transient.rows.first?.quote?.price == "130" && transient.rows.first?.quote?.chartMode == .pro,
+          "An in-memory detail price preserves the current App chart mode's price source")
+      }
+    }
+
+    let foregroundStore = MarketWidgetStore(directory: directory.appendingPathComponent("foreground"))
+    let foregroundService = MarketWidgetService(store: foregroundStore, session: session)
+    let old = Date().addingTimeInterval(-60)
+    try foregroundStore.saveQuote(MarketWidgetQuote(asset: btc, price: "1", change24h: nil, fetchedAt: old))
+    try foregroundStore.saveQuote(MarketWidgetQuote(asset: eth, price: "2", change24h: nil, fetchedAt: old))
+    MarketWidgetTestURLProtocol.configure { request in
+      let id = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "assetId" }?.value ?? ""
+      if id == "eth" { throw URLError(.notConnectedToInternet) }
+      return json("{\"code\":0,\"data\":{\"asset\":{\"assetId\":\"\(id)\",\"symbol\":\"BTC\",\"name\":\"Bitcoin\",\"logoUrl\":\"https://coin-images.coingecko.com/bitcoin.png\"},\"market\":{\"price\":\"20\"}}}")
+    }
+    await foregroundService.refreshPrices(assets: [btc, eth, btc], locale: "en-US")
+    expect(MarketWidgetTestURLProtocol.recordedPaths.count == 2, "Foreground prices bypass the five-minute cache and deduplicate shared coins")
+    expect(foregroundStore.quote(for: btc)?.price == "20" && foregroundStore.quote(for: eth)?.price == "2"
+      && foregroundStore.quote(for: eth)?.fetchedAt == old,
+      "One failed coin preserves its timestamp and cannot block another widget's price")
+    await foregroundService.refreshPrices(assets: [btc], locale: "en-US")
+    expect(MarketWidgetTestURLProtocol.recordedPaths.count == 2,
+      "Repeated foreground triggers retain the short request cooldown without waiting for a missing icon")
+
+    try foregroundStore.saveConfiguration(json: #"{"schemaVersion":1,"assets":[],"greenUp":true,"locale":"en-US","privacyMasked":true}"#)
+    await foregroundService.refreshPrices(assets: [btc, eth], locale: "en-US")
+    expect(MarketWidgetTestURLProtocol.recordedPaths.count == 2, "Foreground refresh cannot request prices after privacy masking")
+  }
+
+  private static func testSelectedTokenSnapshotIcons() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = MarketWidgetStore(directory: directory)
+    let pump = MarketWidgetAsset(kind: .token, assetId: nil, chainId: "sol--101",
+      contractAddress: "pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn", isNative: false, symbol: "PUMP", name: "Pump")
+    let ethereumUSDC = MarketWidgetAsset(kind: .token, assetId: nil, chainId: "evm--1",
+      contractAddress: "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", isNative: false,
+      symbol: "USDC", name: "USD Coin", logoURL: "https://uni.onekey-asset.com/ethereum-usdc.png")
+    let solanaUSDC = MarketWidgetAsset(kind: .token, assetId: nil, chainId: "sol--101",
+      contractAddress: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", isNative: false,
+      symbol: "USDC", name: "USD Coin")
+    let configuration = MarketWidgetConfiguration(schemaVersion: 1, assets: [pump, ethereumUSDC, solanaUSDC],
+      greenUp: true, locale: "en-US")
+    try store.saveConfiguration(json: String(decoding: try JSONEncoder().encode(configuration), as: UTF8.self))
+    let sessionConfiguration = URLSessionConfiguration.ephemeral
+    sessionConfiguration.protocolClasses = [MarketWidgetTestURLProtocol.self]
+    let session = URLSession(configuration: sessionConfiguration)
+    defer { session.invalidateAndCancel() }
+    let service = MarketWidgetService(store: store, session: session)
+    let icons = [
+      "/pump.png": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgONwCAAIOAUhrTNHRAAAAAElFTkSuQmCC",
+      "/ethereum-usdc.png": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGOQC7sDAAHmAVGimmEtAAAAAElFTkSuQmCC",
+      "/solana-usdc.png": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMIt+gFAAIGAR1S1yAhAAAAAElFTkSuQmCC",
+    ]
+
+    _ = try store.saveSettings(json: settingsJSON(source: .watchlist, asset: pump))
+    MarketWidgetTestURLProtocol.configure { request in
+      if let path = request.url?.path, let png = icons[path] { return Data(base64Encoded: png)! }
+      return json(#"{"code":0,"data":{"token":{"networkId":"sol--101","address":"pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn","symbol":"PUMP","price":"0.003","logoUrl":"https://uni.onekey-asset.com/pump.png"}}}"#)
+    }
+    let first = await MarketWidgetEntry.loadedSnapshot(isWatchlist: false, store: store, service: service)
+    expect(first.rows.first?.quote?.asset.id == pump.id && store.icon(for: pump) != nil
+      && MarketWidgetTestURLProtocol.recordedPaths == ["/utility/v2/market/token/detail", "/pump.png"],
+      "A cold PUMP snapshot loads its exact token logo from detail")
+
+    var untrustedLogo = ethereumUSDC
+    untrustedLogo.logoURL = "https://example.invalid/usdc.png"
+    for asset in [untrustedLogo, solanaUSDC] {
+      try store.saveQuote(MarketWidgetQuote(asset: asset, price: "1", change24h: nil, fetchedAt: Date()))
+    }
+    _ = try store.saveSettings(json: settingsJSON(source: .watchlist, asset: ethereumUSDC))
+    MarketWidgetTestURLProtocol.configure { _ in throw URLError(.notConnectedToInternet) }
+    let offline = await MarketWidgetEntry.loadedSnapshot(isWatchlist: false, store: store, service: service)
+    expect(offline.rows.first?.quote?.asset.id == ethereumUSDC.id && store.icon(for: ethereumUSDC) == nil,
+      "An unavailable logo does not hide an already loaded quote")
+
+    MarketWidgetTestURLProtocol.configure { request in
+      if request.url?.path == "/utility/v2/market/token/detail" {
+        return json(#"{"code":0,"data":{"token":{"networkId":"sol--101","address":"EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v","symbol":"USDC","price":"10","logoUrl":"https://uni.onekey-asset.com/solana-usdc.png"}}}"#)
+      }
+      guard let path = request.url?.path, let png = icons[path] else { throw URLError(.unsupportedURL) }
+      if path == "/ethereum-usdc.png" {
+        _ = try store.saveSettings(json: settingsJSON(source: .watchlist, asset: solanaUSDC))
+      }
+      return Data(base64Encoded: png)!
+    }
+    let changed = await MarketWidgetEntry.loadedSnapshot(isWatchlist: false, store: store, service: service)
+    expect(changed.rows.first?.asset.id == solanaUSDC.id && store.icon(for: ethereumUSDC) != nil
+      && store.icon(for: solanaUSDC) == nil,
+      "A recovered icon is keyed to its original chain even if the selected USDC changes")
+    let selected = await MarketWidgetEntry.loadedSnapshot(isWatchlist: false, store: store, service: service)
+    expect(selected.rows.first?.quote?.asset.id == solanaUSDC.id && selected.rows.first?.quote?.price == "1"
+      && store.icon(for: solanaUSDC) != nil
+      && store.icon(for: solanaUSDC) != store.icon(for: ethereumUSDC)
+      && MarketWidgetTestURLProtocol.recordedPaths == ["/ethereum-usdc.png", "/utility/v2/market/token/detail", "/solana-usdc.png"],
+      "Same-symbol tokens get separate logos, keeping cached prices during an icon-only detail lookup")
+
+    let noLogo = MarketWidgetAsset(kind: .token, assetId: nil, chainId: "evm--1",
+      contractAddress: "0x000000000000000000000000000000000000nolo", isNative: false,
+      symbol: "NOLO", name: "No Logo")
+    let coalesced = MarketWidgetAsset(kind: .token, assetId: nil, chainId: "evm--1",
+      contractAddress: "0x000000000000000000000000000000000000coal", isNative: false,
+      symbol: "COAL", name: "Coalesced", logoURL: "https://uni.onekey-asset.com/missing-coal.png")
+    let extendedConfig = MarketWidgetConfiguration(schemaVersion: 1,
+      assets: [pump, ethereumUSDC, solanaUSDC, noLogo, coalesced], greenUp: true, locale: "en-US")
+    try store.saveConfiguration(json: String(decoding: try JSONEncoder().encode(extendedConfig), as: UTF8.self))
+    try store.saveQuote(MarketWidgetQuote(asset: noLogo, price: "1", change24h: nil, fetchedAt: Date()))
+    _ = try store.saveSettings(json: settingsJSON(source: .watchlist, asset: noLogo))
+    MarketWidgetTestURLProtocol.configure { request in
+      guard request.url?.path == "/utility/v2/market/token/detail" else { throw URLError(.unsupportedURL) }
+      return json(#"{"code":0,"data":{"token":{"networkId":"evm--1","address":"0x000000000000000000000000000000000000nolo","symbol":"NOLO","price":"1"}}}"#)
+    }
+    _ = await MarketWidgetEntry.loadedSnapshot(isWatchlist: false, store: store, service: service)
+    _ = await MarketWidgetEntry.loadedSnapshot(isWatchlist: false, store: store, service: service)
+    expect(store.icon(for: noLogo) == nil
+      && MarketWidgetTestURLProtocol.recordedPaths == ["/utility/v2/market/token/detail"],
+      "A logo-less token caches its recent detail lookup instead of re-fetching on every snapshot")
+
+    let (enteredStream, enteredContinuation) = AsyncStream<Void>.makeStream()
+    let releaseMissing = DispatchSemaphore(value: 0)
+    MarketWidgetTestURLProtocol.configure { request in
+      if request.url?.path == "/missing-coal.png" {
+        enteredContinuation.yield()
+        enteredContinuation.finish()
+        _ = releaseMissing.wait(timeout: .now() + 2)
+        throw URLError(.resourceUnavailable)
+      }
+      if request.url?.path == "/pump.png", let png = icons["/pump.png"] {
+        return Data(base64Encoded: png)!
+      }
+      throw URLError(.unsupportedURL)
+    }
+    var coalescedWithLogo = coalesced
+    coalescedWithLogo.logoURL = "https://uni.onekey-asset.com/pump.png"
+    let weakIcon = Task { await service.cacheIcon(for: coalesced, quoteAsset: nil, detailLocale: nil, timeout: 2) }
+    for await _ in enteredStream { break }
+    let strongIcon = Task { await service.cacheIcon(for: coalesced, quoteAsset: coalescedWithLogo, detailLocale: nil, timeout: 6) }
+    try await Task.sleep(nanoseconds: 50_000_000)
+    releaseMissing.signal()
+    let (weakResult, strongResult) = await (weakIcon.value, strongIcon.value)
+    expect(!weakResult && strongResult && store.icon(for: coalesced) != nil,
+      "A stronger concurrent icon request retries with its quoteAsset when an in-flight weaker request fails")
+  }
+
+  private static func testHomeQuoteExpiry() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = MarketWidgetStore(directory: directory)
+    let date = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+    let asset = MarketWidgetAsset.defaults[0]
+    let quote = MarketWidgetQuote(asset: asset, price: "1", change24h: nil, fetchedAt: date)
+    let row = MarketWidgetRow(asset: asset, quote: quote, failed: false)
+    let base = MarketWidgetEntry(date: date, configuration: .initial, rows: [row], isWatchlist: false, selectionUnavailable: false)
+    let timeline = MarketWidgetEntry.homeTimeline(base, store: store)
+    expect(timeline.entries.count == 2 && timeline.entries.first?.rows.first?.cacheDate(at: date) == nil,
+      "A fresh Home Screen quote schedules a future stale state")
+    let expired = timeline.entries.last!
+    expect(expired.date == date.addingTimeInterval(900)
+      && expired.rows.first?.cacheDate(at: expired.date) == date,
+      "The Home Screen marks an expired quote without another network request")
+    let failed = MarketWidgetRow(asset: asset, quote: quote, failed: true)
+    expect(failed.cacheDate(at: date) == date, "A failed refresh marks even a recent cached quote")
+    let stock = MarketWidgetAsset(kind: .stock, assetId: nil, chainId: nil, contractAddress: nil,
+      isNative: nil, symbol: "AAPL", name: "Apple", stockId: "AAPL")
+    let closing = date.addingTimeInterval(-2 * 86400)
+    let stockQuote = MarketWidgetQuote(asset: stock, price: "123", change24h: nil, fetchedAt: date,
+      priceUpdatedAt: closing, marketClosed: true)
+    let stockRow = MarketWidgetRow(asset: stock, quote: stockQuote, failed: false)
+    expect(stockRow.priceDate == closing && stockRow.cacheDate(at: date) == nil
+      && stockRow.cacheDate(at: date.addingTimeInterval(900)) == stockRow.priceDate,
+      "A successful weekend stock refresh and its later cached state show the same source timestamp")
+    for mode in MarketWidgetChartMode.allCases {
+      try store.setChartMode(mode)
+      let appQuote = MarketWidgetQuote(asset: asset, price: "20", change24h: "2", fetchedAt: date,
+        isDetailQuote: nil, chartMode: mode)
+      let encoder = JSONEncoder()
+      encoder.dateEncodingStrategy = .millisecondsSince1970
+      let value = try encoder.encode(appQuote)
+      _ = try store.syncQuote(json: "{\"currency\":\"usd\",\"quote\":\(String(decoding: value, as: UTF8.self))}")
+      var offline = base
+      offline.rows = [failed]
+      let rendered = MarketWidgetEntry.homeTimeline(offline, store: store).entries.first!.rows.first!
+      expect(rendered.quote?.price == "20" && rendered.failed && rendered.cacheDate(at: date) == date,
+        "A failed Home refresh keeps its warning while showing the selected App chart price")
+      expect(!MarketWidgetTimelineQuotes(base: offline, store: store).entry(at: date).rows.first!.failed,
+        "The Home warning does not change Lock Screen handling of a recent App quote")
+    }
+    var missing = base
+    missing.rows = [MarketWidgetRow(asset: asset, quote: nil, failed: true)]
+    expect(MarketWidgetEntry.homeTimeline(missing, store: store).policy == .after(date.addingTimeInterval(60)),
+      "A failed first load requests an earlier retry")
+
+    let assets = MarketWidgetAsset.defaults
+    try store.saveTrending(MarketWidgetCatalog(assets: assets, fetchedAt: Date()))
+    for asset in assets {
+      try store.saveQuote(MarketWidgetQuote(asset: asset, price: "2", change24h: "1", fetchedAt: Date()))
+    }
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [MarketWidgetTestURLProtocol.self]
+    let session = URLSession(configuration: configuration)
+    defer { session.invalidateAndCancel() }
+    let service = MarketWidgetService(store: store, session: session)
+    MarketWidgetTestURLProtocol.configure { _ in throw URLError(.notConnectedToInternet) }
+    for isWatchlist in [false, true] {
+      let timeline = await MarketWidgetEntry.timeline(isWatchlist: isWatchlist, store: store, service: service)
+      let entry = timeline.entries.first!
+      expect(entry.rows.count == (isWatchlist ? assets.count : 1) && entry.rows.allSatisfy { $0.failed },
+        "An offline Home Screen refresh enters the retry state even if every cached quote was just fetched")
+      expect(timeline.policy == .after(entry.date.addingTimeInterval(60)),
+        "A recent cache hit cannot delay the next refresh after going offline")
+    }
+    expect(MarketWidgetTestURLProtocol.recordedPaths.filter { $0 == "/utility/v1/market/asset/detail" }.count == 4,
+      "Explicit offline errors do not trigger extra transport retries")
+  }
+
+  private static func testTransientRefreshRetryAndFallback() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = MarketWidgetStore(directory: directory)
+    let btc = MarketWidgetAsset.defaults[0]
+    try store.saveConfiguration(json: #"{"schemaVersion":1,"assets":[],"greenUp":true,"locale":"en-US"}"#)
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [MarketWidgetTestURLProtocol.self]
+    let session = URLSession(configuration: configuration)
+    defer { session.invalidateAndCancel() }
+    let service = MarketWidgetService(store: store, session: session, retryDelayNanoseconds: 0)
+    let detailPayload = json(#"{"code":0,"data":{"asset":{"assetId":"btc","symbol":"BTC","name":"Bitcoin"},"market":{"price":"90123.45","priceChange24hPercent":"1.5"}}}"#)
+
+    // 1. A single transient timeout self-heals via the built-in retry.
+    var attempt = 0
+    MarketWidgetTestURLProtocol.configure { _ in
+      attempt += 1
+      if attempt == 1 { throw URLError(.timedOut) }
+      return detailPayload
+    }
+    let recovered = await MarketWidgetEntry.timeline(isWatchlist: false, store: store, service: service)
+    let recoveredRow = recovered.entries.first!.rows.first!
+    expect(!recoveredRow.failed && recoveredRow.quote?.price == "90123.45" && attempt == 2,
+      "A transient timeout retries once and recovers live quotes")
+
+    // 2. A transient HTTP 503 retries once and recovers.
+    var statusAttempt = 0
+    MarketWidgetTestURLProtocol.configureResponse { _ in
+      statusAttempt += 1
+      return statusAttempt == 1 ? (503, Data()) : (200, detailPayload)
+    }
+    let recovered503 = await MarketWidgetEntry.timeline(isWatchlist: false, store: store, service: service)
+    expect(!recovered503.entries.first!.rows.first!.failed && statusAttempt == 2,
+      "A transient HTTP 503 retries once and recovers")
+
+    // 3. Persistent transient timeout preserves a fresh cached quote instead of blanking the single widget,
+    //    while keeping the refresh-failure warning, 60s early retry, and 30-minute cutoff entry.
+    let freshDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: freshDirectory) }
+    let freshStore = MarketWidgetStore(directory: freshDirectory)
+    try freshStore.saveConfiguration(json: #"{"schemaVersion":1,"assets":[],"greenUp":true,"locale":"en-US"}"#)
+    let freshService = MarketWidgetService(store: freshStore, session: session, retryDelayNanoseconds: 0)
+    let freshTime = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+    try freshStore.saveQuote(MarketWidgetQuote(asset: btc, price: "88000.00", change24h: "-1.2", fetchedAt: freshTime))
+    var persistentAttempts = 0
+    MarketWidgetTestURLProtocol.configure { _ in
+      persistentAttempts += 1
+      throw URLError(.timedOut)
+    }
+    let preserved = await MarketWidgetEntry.timeline(isWatchlist: false, store: freshStore, service: freshService)
+    let preservedEntry = preserved.entries.first!
+    let preservedRow = preservedEntry.rows.first!
+    expect(persistentAttempts == 2 && preservedRow.failed && preservedRow.preservedTransientFallback
+      && !preservedRow.needsRetry && preservedRow.quote?.price == "88000.00"
+      && preservedRow.cacheDate(at: preservedEntry.date) == freshTime,
+      "A transient failure preserves a fresh cached quote while retaining refresh-failure metadata")
+    expect(preserved.policy == .after(preservedEntry.date.addingTimeInterval(60)),
+      "Preserving a fresh quote after a transient failure still schedules a 60s retry")
+    let cutoffDate = freshTime.addingTimeInterval(MarketWidgetEntry.transientFallbackMaxAge)
+    let cutoffEntry = preserved.entries.first { $0.date == cutoffDate }
+    expect(cutoffEntry != nil && cutoffEntry?.rows.first?.failed == true
+      && cutoffEntry?.rows.first?.preservedTransientFallback == false
+      && cutoffEntry?.rows.first?.needsRetry == true,
+      "A transient fallback schedules a 30-minute cutoff entry that transitions to retryState")
+
+    // 4. Persistent transient HTTP 429 preserves a fresh App-synced quote even when detail cache is stale,
+    //    and re-evaluates freshness at App quote expiry so the stale detail quote enters retryState.
+    let staleDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: staleDirectory) }
+    let appStore = MarketWidgetStore(directory: staleDirectory)
+    try appStore.saveConfiguration(json: #"{"schemaVersion":1,"assets":[],"greenUp":true,"locale":"en-US"}"#)
+    try appStore.setChartMode(.pro)
+    let appQuoteTime = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+    try appStore.saveQuote(MarketWidgetQuote(asset: btc, price: "80000.00", change24h: "0.1",
+      fetchedAt: appQuoteTime.addingTimeInterval(-1800)))
+    let encoder = JSONEncoder()
+    encoder.dateEncodingStrategy = .millisecondsSince1970
+    let appQuoteData = try encoder.encode(MarketWidgetQuote(asset: btc, price: "89500.00", change24h: "-2.15",
+      fetchedAt: appQuoteTime, isDetailQuote: nil, chartMode: .pro))
+    _ = try appStore.syncQuote(json: "{\"currency\":\"usd\",\"quote\":\(String(decoding: appQuoteData, as: UTF8.self))}")
+    let appService = MarketWidgetService(store: appStore, session: session, retryDelayNanoseconds: 0)
+    var rateLimitAttempts = 0
+    MarketWidgetTestURLProtocol.configureResponse { _ in
+      rateLimitAttempts += 1
+      return (429, Data())
+    }
+    let appPreserved = await MarketWidgetEntry.timeline(isWatchlist: false, store: appStore, service: appService)
+    let appPreservedRow = appPreserved.entries.first!.rows.first!
+    expect(rateLimitAttempts == 1 && appPreservedRow.failed && appPreservedRow.preservedTransientFallback
+      && !appPreservedRow.needsRetry && appPreservedRow.quote?.price == "89500.00",
+      "A transient 429 skips immediate retry and does not wipe out a fresh App-synced chart quote")
+    let appExpiryEntry = appPreserved.entries.first {
+      $0.date == appQuoteTime.addingTimeInterval(MarketWidgetQuote.appQuoteLifetime)
+    }
+    expect(appExpiryEntry != nil && appExpiryEntry?.rows.first?.quote?.price == "80000.00"
+      && appExpiryEntry?.rows.first?.preservedTransientFallback == false
+      && appExpiryEntry?.rows.first?.needsRetry == true,
+      "When the fresh App quote expires back to a stale detail quote, the scheduled entry enters retryState")
+
+    // 5. Switching chart mode during a transient retry evaluates fallback eligibility against the rendered mode.
+    let modeSwitchDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: modeSwitchDirectory) }
+    let modeStore = MarketWidgetStore(directory: modeSwitchDirectory)
+    try modeStore.saveConfiguration(json: #"{"schemaVersion":1,"assets":[],"greenUp":true,"locale":"en-US"}"#)
+    try modeStore.setChartMode(.pro)
+    let modeNow = Date()
+    try modeStore.saveQuote(MarketWidgetQuote(asset: btc, price: "80000.00", change24h: "0.1",
+      fetchedAt: modeNow.addingTimeInterval(-3600)))
+    let proQuoteData = try encoder.encode(MarketWidgetQuote(asset: btc, price: "89500.00", change24h: "-2.15",
+      fetchedAt: modeNow, isDetailQuote: nil, chartMode: .pro))
+    _ = try modeStore.syncQuote(json: "{\"currency\":\"usd\",\"quote\":\(String(decoding: proQuoteData, as: UTF8.self))}")
+    let modeService = MarketWidgetService(store: modeStore, session: session, retryDelayNanoseconds: 0)
+    MarketWidgetTestURLProtocol.configure { _ in
+      try modeStore.setChartMode(.simple)
+      throw URLError(.timedOut)
+    }
+    let modeTimeline = await MarketWidgetEntry.timeline(isWatchlist: false, store: modeStore, service: modeService)
+    let modeRow = modeTimeline.entries.first!.rows.first!
+    expect(modeRow.quote?.price == "80000.00" && !modeRow.preservedTransientFallback && modeRow.needsRetry,
+      "Switching from Pro to Simple during a transient failure evaluates freshness against the rendered Simple fallback")
+
+    // 6. On a partially refreshed watchlist, a transient-failed row keeps its cached-price warning indicator.
+    let listDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: listDirectory) }
+    let listStore = MarketWidgetStore(directory: listDirectory)
+    let eth = MarketWidgetAsset.defaults[1]
+    let sol = MarketWidgetAsset.defaults[2]
+    try listStore.saveConfiguration(json: #"{"schemaVersion":1,"assets":[],"greenUp":true,"locale":"en-US"}"#)
+    let tenMinutesAgo = Date().addingTimeInterval(-600)
+    try listStore.saveQuote(MarketWidgetQuote(asset: eth, price: "2500.00", change24h: "0.5", fetchedAt: tenMinutesAgo))
+    try listStore.saveQuote(MarketWidgetQuote(asset: sol, price: "150.00", change24h: "1.0", fetchedAt: tenMinutesAgo))
+    let listService = MarketWidgetService(store: listStore, session: session, retryDelayNanoseconds: 0)
+    MarketWidgetTestURLProtocol.configure { request in
+      let query = request.url?.query ?? ""
+      if query.contains("assetId=btc") { return detailPayload }
+      if query.contains("assetId=eth") { throw URLError(.timedOut) }
+      if query.contains("assetId=sol") {
+        return json(#"{"code":0,"data":{"asset":{"assetId":"sol","symbol":"SOL","name":"Solana"},"market":{"price":"155.00","priceChange24hPercent":"2.0"}}}"#)
+      }
+      return json(#"{"code":0,"data":[]}"#)
+    }
+    let listTimeline = await MarketWidgetEntry.timeline(isWatchlist: true, store: listStore, service: listService)
+    let listEntry = listTimeline.entries.first!
+    let ethRow = listEntry.rows.first { $0.asset.id == eth.id }!
+    expect(ethRow.failed && ethRow.preservedTransientFallback && !ethRow.needsRetry
+      && ethRow.cacheDate(at: listEntry.date) == tenMinutesAgo,
+      "A partially refreshed watchlist keeps the cached-price warning on transient-failed rows")
+
+    // 7. A fresh stock quote synced by the App while a widget request is in flight is merged into the fallback.
+    let stockDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: stockDirectory) }
+    let stockStore = MarketWidgetStore(directory: stockDirectory)
+    let stock = MarketWidgetAsset(kind: .stock, assetId: nil, chainId: nil, contractAddress: nil,
+      isNative: nil, symbol: "AAPL", name: "Apple", stockId: "AAPL")
+    try stockStore.saveConfiguration(json: #"{"schemaVersion":1,"assets":[],"greenUp":true,"locale":"en-US"}"#)
+    try stockStore.cacheLockScreenCandidates([stock])
+    _ = try stockStore.saveSettings(json: settingsJSON(asset: stock, assets: [stock]))
+    try stockStore.saveQuote(MarketWidgetQuote(asset: stock, price: "180.00", change24h: "-0.5",
+      fetchedAt: Date().addingTimeInterval(-3600)))
+    let stockService = MarketWidgetService(store: stockStore, session: session, retryDelayNanoseconds: 0)
+    let freshStockTime = Date()
+    MarketWidgetTestURLProtocol.configure { _ in
+      let synced = try encoder.encode(MarketWidgetQuote(asset: stock, price: "215.00", change24h: "1.8",
+        fetchedAt: freshStockTime))
+      _ = try stockStore.syncQuote(json: "{\"currency\":\"usd\",\"quote\":\(String(decoding: synced, as: UTF8.self))}")
+      throw URLError(.timedOut)
+    }
+    let stockTimeline = await MarketWidgetEntry.timeline(isWatchlist: false, store: stockStore, service: stockService)
+    let stockRow = stockTimeline.entries.first!.rows.first!
+    expect(stockRow.quote?.price == "215.00" && stockRow.failed && stockRow.preservedTransientFallback && !stockRow.needsRetry,
+      "A stock transient fallback merges a fresher stock quote synced while the request was in flight")
+
+    // 8. Once the cached quote exceeds the 30-minute transient grace window with no fresh App quote,
+    //    a transient failure enters retryState.
+    let expiredDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: expiredDirectory) }
+    let staleStore = MarketWidgetStore(directory: expiredDirectory)
+    try staleStore.saveConfiguration(json: #"{"schemaVersion":1,"assets":[],"greenUp":true,"locale":"en-US"}"#)
+    try staleStore.saveQuote(MarketWidgetQuote(asset: btc, price: "80000.00", change24h: "0.1",
+      fetchedAt: Date().addingTimeInterval(-1900)))
+    let staleService = MarketWidgetService(store: staleStore, session: session, retryDelayNanoseconds: 0)
+    MarketWidgetTestURLProtocol.configure { _ in throw URLError(.timedOut) }
+    let staleTimeline = await MarketWidgetEntry.timeline(isWatchlist: false, store: staleStore, service: staleService)
+    expect(staleTimeline.entries.first!.rows.first!.needsRetry,
+      "A transient failure enters retryState when the cached quote is past the transient grace window")
+
+    // 9. Non-retryable HTTP 400 fails immediately without retrying and enters retryState.
+    var badRequestAttempts = 0
+    MarketWidgetTestURLProtocol.configureResponse { _ in
+      badRequestAttempts += 1
+      return (400, Data())
+    }
+    let badRequestTimeline = await MarketWidgetEntry.timeline(isWatchlist: false, store: store, service: service)
+    expect(badRequestAttempts == 1 && badRequestTimeline.entries.first!.rows.first!.needsRetry,
+      "Non-retryable HTTP 400 does not retry and enters retryState")
+
+    // 10. DNS resolution failures (e.g. Wi-Fi without internet) enter retryState rather than masking offline state.
+    var dnsAttempts = 0
+    MarketWidgetTestURLProtocol.configure { _ in
+      dnsAttempts += 1
+      throw URLError(.cannotFindHost)
+    }
+    let dnsTimeline = await MarketWidgetEntry.timeline(isWatchlist: false, store: store, service: service)
+    expect(dnsAttempts == 1 && dnsTimeline.entries.first!.rows.first!.needsRetry,
+      "DNS lookup failures do not preserve cached quotes as transient errors")
+
+    // 11. Enabling Travel Mode during attempt 1 stops any retry from being sent, and optional
+    //     trending/chart/metadata calls stay single-attempt.
+    let privacyDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: privacyDirectory) }
+    let privacyStore = MarketWidgetStore(directory: privacyDirectory)
+    try privacyStore.saveConfiguration(json: #"{"schemaVersion":1,"assets":[],"greenUp":true,"locale":"en-US"}"#)
+    let privacyService = MarketWidgetService(store: privacyStore, session: session, retryDelayNanoseconds: 0)
+    var privacyAttempts = 0
+    MarketWidgetTestURLProtocol.configure { _ in
+      privacyAttempts += 1
+      try privacyStore.saveConfiguration(json: #"{"schemaVersion":1,"assets":[],"greenUp":true,"locale":"en-US","privacyMasked":true}"#)
+      throw URLError(.timedOut)
+    }
+    do {
+      _ = try await privacyService.price(for: btc, locale: "en-US", maximumCacheAge: nil)
+      expect(false, "Travel Mode enabled during attempt 1 must abort quote refresh")
+    } catch {}
+    expect(privacyAttempts == 1,
+      "Enabling Travel Mode during attempt 1 must prevent dispatching a second retry request")
+
+    try privacyStore.saveConfiguration(json: #"{"schemaVersion":1,"assets":[],"greenUp":true,"locale":"en-US"}"#)
+    var trendingAttempts = 0
+    MarketWidgetTestURLProtocol.configure { _ in
+      trendingAttempts += 1
+      throw URLError(.timedOut)
+    }
+    _ = try? await privacyService.trending(locale: "en-US")
+    expect(trendingAttempts == 1, "Optional trending ranking requests stay single-attempt")
+
+    var chartAttempts = 0
+    MarketWidgetTestURLProtocol.configure { request in
+      if request.url?.path.contains("kline") == true {
+        chartAttempts += 1
+        throw URLError(.timedOut)
+      }
+      return detailPayload
+    }
+    _ = try await privacyService.quote(for: btc, locale: "en-US", includingChart: true, maximumCacheAge: nil)
+    expect(chartAttempts == 1, "Optional chart requests stay single-attempt")
+
+    // 12. Managed session leases defer invalidation while concurrent borrowers are active, and retire
+    //     the failed session even when a fresh-session retry recovers.
+    let leaseDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: leaseDirectory) }
+    let leaseStore = MarketWidgetStore(directory: leaseDirectory)
+    try leaseStore.saveConfiguration(json: #"{"schemaVersion":1,"assets":[],"greenUp":true,"locale":"en-US"}"#)
+    final class SessionCounter: @unchecked Sendable {
+      private let lock = NSLock()
+      private var count = 0
+      func increment() { lock.withLock { count += 1 } }
+      func value() -> Int { lock.withLock { count } }
+    }
+    let sessionCounter = SessionCounter()
+    let managedService = MarketWidgetService(store: leaseStore, retryDelayNanoseconds: 0) {
+      sessionCounter.increment()
+      let config = URLSessionConfiguration.ephemeral
+      config.protocolClasses = [MarketWidgetTestURLProtocol.self]
+      return URLSession(configuration: config)
+    }
+    let ethStarted = DispatchSemaphore(value: 0)
+    let releaseEth = DispatchSemaphore(value: 0)
+    var btcManagedAttempts = 0
+    MarketWidgetTestURLProtocol.configure { request in
+      let query = request.url?.query ?? ""
+      if query.contains("assetId=eth") {
+        ethStarted.signal()
+        _ = releaseEth.wait(timeout: .now() + 5)
+        return json(#"{"code":0,"data":{"asset":{"assetId":"eth","symbol":"ETH","name":"Ethereum"},"market":{"price":"2600.00","priceChange24hPercent":"1.0"}}}"#)
+      }
+      if query.contains("assetId=btc") {
+        btcManagedAttempts += 1
+        if btcManagedAttempts == 1 { throw URLError(.timedOut) }
+        return detailPayload
+      }
+      return json(#"{"code":0,"data":{"asset":{"assetId":"sol","symbol":"SOL","name":"Solana"},"market":{"price":"160.00","priceChange24hPercent":"1.0"}}}"#)
+    }
+    let ethTask = Task { try await managedService.price(for: eth, locale: "en-US", maximumCacheAge: nil) }
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      DispatchQueue.global().async {
+        _ = ethStarted.wait(timeout: .now() + 5)
+        continuation.resume()
+      }
+    }
+    let btcRecovered = try await managedService.price(for: btc, locale: "en-US", maximumCacheAge: nil)
+    releaseEth.signal()
+    let ethCompleted = try await ethTask.value
+    let solFollowUp = try await managedService.price(for: sol, locale: "en-US", maximumCacheAge: nil)
+    expect(btcRecovered.price == "90123.45" && ethCompleted.price == "2600.00" && solFollowUp.price == "160.00"
+      && btcManagedAttempts == 2 && sessionCounter.value() == 2,
+      "Transient retry retires the suspect session for new work without invalidating an in-flight borrower")
+
+    // HTTP 429 and 503 prove the transport is working and must not retire the live session.
+    var http429Attempts = 0
+    MarketWidgetTestURLProtocol.configureResponse { _ in
+      http429Attempts += 1
+      return (429, Data())
+    }
+    _ = try? await managedService.price(for: btc, locale: "en-US", maximumCacheAge: nil)
+    var http503Attempts = 0
+    MarketWidgetTestURLProtocol.configureResponse { _ in
+      http503Attempts += 1
+      return http503Attempts == 1 ? (503, Data()) : (200, detailPayload)
+    }
+    let recovered503Managed = try await managedService.price(for: btc, locale: "en-US", maximumCacheAge: nil)
+    expect(http429Attempts == 1 && http503Attempts == 2 && recovered503Managed.price == "90123.45"
+      && sessionCounter.value() == 2,
+      "HTTP 429 skips immediate retry and HTTP 429/503 keep the working session without rotating it")
+
+    // A cache-write failure in fetchIcon must not double-release a shared session's lease.
+    let iconLeaseDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: iconLeaseDirectory) }
+    let iconLeaseStore = MarketWidgetStore(directory: iconLeaseDirectory)
+    try iconLeaseStore.saveConfiguration(json: #"{"schemaVersion":1,"assets":[],"greenUp":true,"locale":"en-US"}"#)
+    let iconPNG = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgONwCAAIOAUhrTNHRAAAAAElFTkSuQmCC")!
+    // Block icon persistence by replacing the target icon file path with a directory so saveIcon throws.
+    try iconLeaseStore.saveIcon(iconPNG, for: btc)
+    let iconFile = try FileManager.default.contentsOfDirectory(at: iconLeaseDirectory, includingPropertiesForKeys: nil)
+      .first { $0.lastPathComponent.hasPrefix("icon-") }!
+    try FileManager.default.removeItem(at: iconFile)
+    try FileManager.default.createDirectory(at: iconFile, withIntermediateDirectories: false)
+    let iconSessionCounter = SessionCounter()
+    let iconManagedService = MarketWidgetService(store: iconLeaseStore, retryDelayNanoseconds: 0) {
+      iconSessionCounter.increment()
+      let config = URLSessionConfiguration.ephemeral
+      config.protocolClasses = [MarketWidgetTestURLProtocol.self]
+      return URLSession(configuration: config)
+    }
+    let ethIconStarted = DispatchSemaphore(value: 0)
+    let releaseEthIcon = DispatchSemaphore(value: 0)
+    MarketWidgetTestURLProtocol.configure { request in
+      if request.url?.path == "/btc.png" { return iconPNG }
+      if request.url?.query?.contains("assetId=eth") == true {
+        ethIconStarted.signal()
+        _ = releaseEthIcon.wait(timeout: .now() + 5)
+        return json(#"{"code":0,"data":{"asset":{"assetId":"eth","symbol":"ETH","name":"Ethereum"},"market":{"price":"2600.00","priceChange24hPercent":"1.0"}}}"#)
+      }
+      throw URLError(.timedOut)
+    }
+    let ethLeaseTask = Task { try await iconManagedService.price(for: eth, locale: "en-US", maximumCacheAge: nil) }
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      DispatchQueue.global().async {
+        _ = ethIconStarted.wait(timeout: .now() + 5)
+        continuation.resume()
+      }
+    }
+    var btcWithLogo = btc
+    btcWithLogo.logoURL = "https://uni.onekey-asset.com/btc.png"
+    let iconSaved = await iconManagedService.cacheIcon(for: btcWithLogo, quoteAsset: btcWithLogo)
+    // Trigger a concurrent transport failure while ethLeaseTask is still holding its lease.
+    _ = try? await iconManagedService.price(for: sol, locale: "en-US", maximumCacheAge: nil)
+    releaseEthIcon.signal()
+    let ethAfterIconFail = try await ethLeaseTask.value
+    expect(!iconSaved && ethAfterIconFail.price == "2600.00" && iconSessionCounter.value() >= 2,
+      "A failed store.saveIcon releases its session lease once and cannot prematurely invalidate another borrower")
+
+    // Revoking permission during session acquisition must abort both quote and icon sends.
+    let revokeDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: revokeDirectory) }
+    let revokeStore = MarketWidgetStore(directory: revokeDirectory)
+    try revokeStore.saveConfiguration(json: #"{"schemaVersion":1,"assets":[],"greenUp":true,"locale":"en-US"}"#)
+    var sentAfterRevoke = 0
+    MarketWidgetTestURLProtocol.configure { _ in
+      sentAfterRevoke += 1
+      return detailPayload
+    }
+    let revokeService = MarketWidgetService(store: revokeStore, retryDelayNanoseconds: 0) {
+      _ = try? revokeStore.saveConfiguration(json: #"{"schemaVersion":1,"assets":[],"greenUp":true,"locale":"en-US","privacyMasked":true}"#)
+      let config = URLSessionConfiguration.ephemeral
+      config.protocolClasses = [MarketWidgetTestURLProtocol.self]
+      return URLSession(configuration: config)
+    }
+    _ = try? await revokeService.price(for: btc, locale: "en-US", maximumCacheAge: nil)
+    try revokeStore.saveConfiguration(json: #"{"schemaVersion":1,"assets":[],"greenUp":true,"locale":"en-US"}"#)
+    let iconRevokeService = MarketWidgetService(store: revokeStore, retryDelayNanoseconds: 0) {
+      _ = try? revokeStore.saveConfiguration(json: #"{"schemaVersion":1,"assets":[],"greenUp":true,"locale":"en-US","privacyMasked":true}"#)
+      let config = URLSessionConfiguration.ephemeral
+      config.protocolClasses = [MarketWidgetTestURLProtocol.self]
+      return URLSession(configuration: config)
+    }
+    let iconAfterRevoke = await iconRevokeService.cacheIcon(for: btcWithLogo, quoteAsset: btcWithLogo)
+    expect(!iconAfterRevoke && sentAfterRevoke == 0,
+      "Enabling Travel Mode while acquiring a session stops both quote and icon requests before dispatch")
+  }
+
   static func main() async throws {
+    try await testFirstSnapshotAndForegroundPrices()
+    try await testSelectedTokenSnapshotIcons()
+    try await testHomeQuoteExpiry()
+    try await testTransientRefreshRetryAndFallback()
+    for isWatchlist in [false, true] {
+      let preview = MarketWidgetEntry.preview(isWatchlist: isWatchlist)
+      expect(preview.isGalleryPreview && preview.rows.count == (isWatchlist ? 3 : 1),
+        "Offline gallery previews contain public sample assets for each home widget size")
+      expect(preview.rows.allSatisfy { $0.asset.previewIconName != nil && $0.quote != nil },
+        "Gallery sample prices and bundled brand icons do not depend on a prior quote or image download")
+      expect(preview.editorURL == nil, "Gallery previews do not display a settings link")
+    }
+    try testQuotePermissionReads()
+    try testUneditedListUsesDefaultCoins()
+    try testLockScreenPermissionDuringMasking()
+    try testIndependentListSettings()
     try testDesktopStockSearchCandidates()
     try testEditorDraftSurvivesCandidateEviction()
     try await testDesktopStockSearchNetwork()
+    try await testIncompleteSearchCanRetry()
+    try await testDesktopAssetSearchAndFullLists()
+    try await testMissingListIcons()
+    try await testMissingIconMetadataRetry()
+    try await testCachedQuoteMissingIcon()
     try testAppQuoteSync()
     try testStocks()
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -369,31 +1301,66 @@ struct MarketWidgetDataTests {
     let nowSeconds = Int(now.timeIntervalSince1970)
     let chartRows = (0..<24).map { index in
       let close = index.isMultiple(of: 2) ? "\"1e-5\"" : "0.00002"
-      return "{\"t\":\(nowSeconds - (23 - index) * 3600),\"c\":\(close)}"
+      return "{\"t\":\(nowSeconds - (23 - index) * 3600 - 300),\"c\":\(close)}"
     }
     let chartResponse = json("{\"code\":0,\"data\":{\"points\":[\((chartRows + [chartRows.last!]).joined(separator: ","))]}}")
-    let chart = try MarketWidgetService.decodeChart(chartResponse, now: now)
+    let chart = try MarketWidgetService.decodeChart(chartResponse, asset: bitcoin, now: now)
     expect(chart.count == 24 && chart[0].value == 0.00001, "Decode scientific and numeric closes and deduplicate timestamps")
     rejects("A single point cannot invent a chart") {
-      _ = try MarketWidgetService.decodeChart(json("{\"code\":0,\"data\":{\"points\":[{\"t\":\(nowSeconds),\"c\":1}]}}"), now: now)
+      _ = try MarketWidgetService.decodeChart(json("{\"code\":0,\"data\":{\"points\":[{\"t\":\(nowSeconds),\"c\":1}]}}"), asset: bitcoin, now: now)
     }
-    rejects("Eleven points cannot represent a daily chart despite a sufficient span") {
-      let rows = stride(from: 0, to: 22, by: 2).map { chartRows[$0] }
-      _ = try MarketWidgetService.decodeChart(json("{\"code\":0,\"data\":{\"points\":[\(rows.joined(separator: ","))]}}"), now: now)
+    let dayRows = (0..<200).map { index in
+      "{\"t\":\(nowSeconds - (200 - index) * 300),\"c\":\(index == 0 ? 60_870.50 : 61_000)}"
     }
-    rejects("A dense one-hour response cannot be stretched into a daily chart") {
-      let rows = (0..<24).map { "{\"t\":\(nowSeconds - (23 - $0) * 120),\"c\":1}" }
-      _ = try MarketWidgetService.decodeChart(json("{\"code\":0,\"data\":{\"points\":[\(rows.joined(separator: ","))]}}"), now: now)
+    let dayResponse = json("{\"code\":0,\"data\":{\"points\":[\(dayRows.joined(separator: ","))]}}")
+    let day = try MarketWidgetService.decodeChart(dayResponse, asset: bitcoin, now: now)
+    expect(day.count == 24 && day.first?.value == 60_870.50 && day.last?.value == 61_000,
+      "Downsampling the App's 5-minute series preserves its opening price")
+    let dailyQuote = MarketWidgetQuote(asset: bitcoin, price: "61222.40", change24h: "2.55402",
+      fetchedAt: now, chart: day, chartFetchedAt: now, chartUsesSimpleDay: true)
+    expect(dailyQuote.plotPoints?.first?.value == 60_870.50
+      && dailyQuote.plotPoints?.last?.value == 61_222.40,
+      "A capped five-minute response keeps the App's day series visible and pins the live price")
+    expect(dailyQuote.plotPoints?.count == MarketWidgetQuote.maxPlotPoints,
+      "Appending the live price keeps the drawn curve within the point cap")
+    let cachedRows = (0..<96).map { index in
+      MarketWidgetChartPoint(timestamp: Double(nowSeconds - (96 - index) * 300 - 300), value: index == 0 ? 60_870.50 : 61_000)
     }
-    rejects("Discarding a zero close must leave sufficient valid daily samples") {
-      var rows = stride(from: 0, to: 24, by: 2).map { chartRows[$0] }
-      rows[0] = "{\"t\":\(nowSeconds - 23 * 3600),\"c\":0}"
-      _ = try MarketWidgetService.decodeChart(json("{\"code\":0,\"data\":{\"points\":[\(rows.joined(separator: ","))]}}"), now: now)
-    }
+    let cachedQuote = MarketWidgetQuote(asset: bitcoin, price: "61222.40", change24h: "2.55402",
+      fetchedAt: now, chart: cachedRows, chartFetchedAt: now, chartUsesSimpleDay: true)
+    expect(cachedQuote.plotPoints?.count == MarketWidgetQuote.maxPlotPoints
+      && cachedQuote.plotPoints?.first?.value == 60_870.50 && cachedQuote.plotPoints?.last?.value == 61_222.40,
+      "A cached 96-point curve is drawn within the cap with its opening and live prices")
+    let nativeBtc = MarketWidgetAsset(kind: .token, assetId: nil, chainId: "btc--0",
+      contractAddress: "", isNative: true, symbol: "BTC", name: "Bitcoin")
+    let nativeRows = (0..<199).map { "{\"t\":\(nowSeconds - 15 - (199 - $0) * 300),\"c\":\($0 == 198 ? 47_887.9 : 47_800)}" }
+      + ["{\"t\":\(nowSeconds - 15),\"c\":47575.4}"]
+    let nativeChart = try MarketWidgetService.decodeChart(
+      json("{\"code\":0,\"data\":{\"points\":[\(nativeRows.joined(separator: ","))]}}"), asset: nativeBtc, now: now)
+    expect(nativeChart.count == 24 && nativeChart.last?.value == 47_887.9, "Decode drops open trailing buckets before downsampling")
+    let healed = MarketWidgetQuote(asset: nativeBtc, price: "47893", change24h: "0.05", fetchedAt: now, chart: [
+      .init(timestamp: Double(nowSeconds - 615), value: 47_880),
+      .init(timestamp: Double(nowSeconds - 315), value: 47_887.9),
+      .init(timestamp: Double(nowSeconds - 15), value: 47_575.4),
+    ], chartFetchedAt: now, chartUsesSimpleDay: true).plotPoints
+    let olderPrice = MarketWidgetQuote(asset: nativeBtc, price: "47000", change24h: "-1",
+      fetchedAt: now.addingTimeInterval(-120), chart: nativeChart, chartFetchedAt: now, chartUsesSimpleDay: true)
+    expect(healed?.count == 3 && healed?[1].value == 47_887.9 && healed?.last?.value == 47_893
+      && olderPrice.plotPoints?.last?.value == 47_887.9,
+      "Plot points strip cached open tail buckets and reject quotes earlier than the last candle close")
+    let withExpiredChart = dailyQuote.withFreshChart(at: now.addingTimeInterval(3600))
+    expect(withExpiredChart.chart == nil && withExpiredChart.change24h == "2.55402",
+      "The fetched day change is available independently of the chart")
     let chartRequest = try MarketWidgetService.chartRequest(for: sui, locale: "zh-CN", now: now)
     let chartQuery = URLComponents(url: chartRequest.url!, resolvingAgainstBaseURL: false)!.queryItems!
     expect(chartRequest.url!.path == "/utility/v2/market/token/kline", "Token curve uses the verified endpoint")
     expect(chartQuery.first { $0.name == "timeFrom" }?.value == String(nowSeconds - 86400), "Chart requests 24 hours in epoch seconds")
+    expect(chartQuery.first { $0.name == "interval" }?.value == "5m", "Token charts use the App's five-minute buckets")
+    let assetRequest = try MarketWidgetService.chartRequest(for: bitcoin, locale: "en-US", now: now)
+    let assetQuery = URLComponents(url: assetRequest.url!, resolvingAgainstBaseURL: false)!.queryItems!
+    expect(assetRequest.url!.path == "/utility/v1/market/asset/kline"
+      && assetQuery.first { $0.name == "timeFrom" }?.value == String(nowSeconds - 86100),
+      "Asset charts use the same sub-day window as the App to get five-minute buckets")
     let trending = try MarketWidgetService.decodeTrending(json(#"{"code":0,"data":[{"network":"btc--0","address":"","isNative":true,"symbol":"BTC","name":"Bitcoin","logoUrl":"https://coin-images.coingecko.com/coins/images/1/small/bitcoin.png?1"},{"network":"evm--1","address":"","isNative":true,"symbol":"ETH","name":"Ethereum"}]}"#), fetchedAt: now)
     expect(trending.assets.count == 2 && trending.assets[0].contractAddress == "", "Trending preserves public native token identities")
     expect(MarketWidgetService.validIconURL(trending.assets[0].logoURL) != nil, "Allow official CDN image query strings")
@@ -445,7 +1412,122 @@ struct MarketWidgetDataTests {
     try await checkLockScreenCatalog()
     try await checkNonblockingLockScreenSuggestions()
     try testManualSlots()
+    try testAppChartMode()
+    try testProDetailFallback()
     print("PASS: \(checks) market widget data checks")
+  }
+
+  private static func testAppChartMode() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = MarketWidgetStore(directory: directory)
+    let asset = MarketWidgetAsset.defaults[0]
+    let now = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+    let config = MarketWidgetConfiguration(schemaVersion: 1, assets: [asset], greenUp: true, locale: "en-US")
+    try store.saveConfiguration(json: String(decoding: JSONEncoder().encode(config), as: UTF8.self))
+    _ = try store.saveSettings(json: settingsJSON(source: .watchlist, asset: asset))
+    let chart = [
+      MarketWidgetChartPoint(timestamp: now.timeIntervalSince1970 - 86_400, value: 50),
+      MarketWidgetChartPoint(timestamp: now.timeIntervalSince1970 - 300, value: 55),
+    ]
+    try store.saveQuote(MarketWidgetQuote(asset: asset, price: "90", change24h: "2",
+      fetchedAt: now, chart: chart, chartFetchedAt: now, chartUsesSimpleDay: true))
+    func sync(_ mode: MarketWidgetChartMode, price: String, change: String,
+              detailAt: Date? = nil, fetchedAt: Date? = nil) throws -> Bool {
+      let quote = MarketWidgetQuote(asset: asset, price: price, change24h: change,
+        fetchedAt: fetchedAt ?? now, isDetailQuote: nil, chartMode: mode, detailFetchedAt: detailAt)
+      let encoder = JSONEncoder()
+      encoder.dateEncodingStrategy = .millisecondsSince1970
+      let value = try encoder.encode(quote)
+      return try store.syncQuote(json: "{\"currency\":\"usd\",\"quote\":\(String(decoding: value, as: UTF8.self))}") == quote.asset.id
+    }
+    func rendered() -> MarketWidgetQuote? {
+      MarketWidgetEntry.snapshot(isWatchlist: false, store: MarketWidgetStore(directory: directory)).rows.first?.quote
+    }
+    expect(tryValue { try store.setChartMode(.simple) } == true, "Persisting a different App mode requests a refresh")
+    expect(rendered()?.price == "90" && rendered()?.change24h == "80",
+      "Simple mode pairs the current detail price with the day opening, not the historical closing price")
+    let withoutChart = store.quoteSnapshot(for: asset, fallback: nil, mode: .simple, at: now)
+      .quote(at: now.addingTimeInterval(MarketWidgetQuote.chartLifetime))
+    expect(withoutChart?.price == "90" && withoutChart?.change24h == "2",
+      "An unavailable day chart preserves both fields from the detail quote")
+    expect(tryValue { try sync(.simple, price: "110", change: "10") } == true
+      && tryValue { try sync(.pro, price: "130", change: "2", detailAt: now.addingTimeInterval(-20)) } == true,
+      "Store App chart pairs by mode, independent of the standalone quote")
+    expect(rendered()?.price == "110" && rendered()?.change24h == "10" && rendered()?.chart?.first?.value == 50,
+      "Simple mode uses both fields from the App's day view and keeps the widget's day chart")
+    expect(tryValue { try store.setChartMode(.pro) } == true && MarketWidgetStore(directory: directory).chartMode() == .pro,
+      "WidgetKit can reload using the latest mode across processes")
+    expect(rendered()?.price == "130" && rendered()?.change24h == "2",
+      "Switching to Pro immediately selects its title price and rolling day change")
+    expect(tryValue { try sync(.pro, price: "130", change: "3", detailAt: now.addingTimeInterval(-10)) } == true
+      && rendered()?.change24h == "3",
+      "A newer detail response can update the Pro percentage without waiting for another price tick")
+    expect(tryValue { try sync(.pro, price: "130", change: "2", detailAt: now.addingTimeInterval(-20)) } == false,
+      "An out-of-order detail response cannot revert the Pro percentage")
+    let lockSnapshot = MarketLockScreenTimeline.snapshot(assets: [asset], isWatchlist: false, store: store, at: now)
+    let timeline = MarketLockScreenTimeline.result(lockSnapshot, includingChart: false, store: store)
+    let expiry = now.addingTimeInterval(MarketWidgetQuote.appQuoteLifetime)
+    expect(timeline.entries.first?.rows.first?.quote?.price == "130"
+      && timeline.entries.first { $0.date == expiry }?.rows.first?.quote?.price == "90",
+      "The Lock Screen schedules a switch to the provider quote when the app quote expires")
+    let expired = store.quoteSnapshot(for: asset, fallback: nil, mode: .pro, at: now)
+      .quote(at: now.addingTimeInterval(301))
+    expect(expired?.price == "90" && expired?.change24h == "2", "A stale Pro title falls back to the standalone detail pair")
+    let captured = MarketWidgetTimelineQuotes(base: lockSnapshot, store: store)
+    let later = now.addingTimeInterval(20)
+    expect(tryValue { try sync(.pro, price: "140", change: "4", fetchedAt: later) } == true,
+      "The App can publish another quote after the timeline captures its sources")
+    _ = try store.setChartMode(.simple)
+    expect(captured.appQuoteExpiryDates == [expiry]
+      && captured.entry(at: later).rows.first?.quote?.price == "130"
+      && captured.entry(at: expiry).rows.first?.quote?.price == "90",
+      "The captured quotes and mode determine both the expiry dates and what future entries show")
+    try store.saveConfiguration(json: #"{"schemaVersion":1,"assets":[],"privacyMasked":true,"greenUp":true,"locale":"en-US"}"#)
+    expect(store.quoteSnapshot(for: asset, fallback: nil, mode: .pro, at: now).quote(at: now) == nil,
+      "Privacy masking clears cached App chart pairs")
+  }
+
+  private static func testProDetailFallback() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = MarketWidgetStore(directory: directory)
+    let assets = Array(MarketWidgetAsset.defaults.prefix(2))
+    let now = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+    let config = MarketWidgetConfiguration(schemaVersion: 1, assets: assets, greenUp: true, locale: "en-US")
+    try store.saveConfiguration(json: String(decoding: JSONEncoder().encode(config), as: UTF8.self))
+    let encoder = JSONEncoder()
+    encoder.dateEncodingStrategy = .millisecondsSince1970
+    func sync(_ quote: MarketWidgetQuote) throws -> Bool {
+      let value = try encoder.encode(quote)
+      return try store.syncQuote(json: "{\"currency\":\"usd\",\"quote\":\(String(decoding: value, as: UTF8.self))}") == quote.asset.id
+    }
+    let fallbackAt = now.addingTimeInterval(-20)
+    for asset in assets {
+      _ = try sync(MarketWidgetQuote(asset: asset, price: "100", change24h: "2", fetchedAt: now.addingTimeInterval(-80),
+        isDetailQuote: nil, chartMode: .pro))
+    }
+    let offline = assets[0]
+    let updated = assets[1]
+    try store.saveQuote(MarketWidgetQuote(asset: updated, price: "120", change24h: "5", fetchedAt: now))
+    for asset in assets {
+      expect(tryValue { try sync(MarketWidgetQuote(asset: asset, price: "110", change24h: "4", fetchedAt: fallbackAt,
+        proFallbackAt: fallbackAt)) } == true, "The ordinary cache records a Pro fallback even if its price is older")
+    }
+    let offlineQuote = store.quoteSnapshot(for: offline, fallback: nil, mode: .pro, at: now)
+      .quote(at: now.addingTimeInterval(MarketWidgetQuote.appQuoteLifetime))
+    expect(offlineQuote?.price == "110" && offlineQuote?.change24h == "4",
+      "The App detail pair remains available offline after the previous chart quote expires")
+    let latestDetail = store.quoteSnapshot(for: updated, fallback: nil, mode: .pro, at: now).quote(at: now)
+    expect(latestDetail?.price == "120" && latestDetail?.change24h == "5",
+      "A previously accepted newer provider pair wins when the Pro chart has fallen back")
+    try store.saveQuote(MarketWidgetQuote(asset: offline, price: "125", change24h: "6", fetchedAt: now))
+    let refreshedDetail = store.quoteSnapshot(for: offline, fallback: nil, mode: .pro, at: now).quote(at: now)
+    expect(refreshedDetail?.price == "125", "A native refresh preserves the Pro fallback observation")
+    _ = try sync(MarketWidgetQuote(asset: offline, price: "130", change24h: "6", fetchedAt: now,
+      isDetailQuote: nil, chartMode: .pro))
+    let resumed = store.quoteSnapshot(for: offline, fallback: nil, mode: .pro, at: now).quote(at: now)
+    expect(resumed?.price == "130", "A live Pro tick newer than the fallback restores chart priority")
   }
 
   private static func testAppQuoteSync() throws {
@@ -457,20 +1539,51 @@ struct MarketWidgetDataTests {
     try store.saveConfiguration(json: String(decoding: JSONEncoder().encode(MarketWidgetConfiguration(
       schemaVersion: 1, assets: [asset], greenUp: true, locale: "en-US")), as: UTF8.self))
     let points = (0..<24).map { MarketWidgetChartPoint(timestamp: now.timeIntervalSince1970 - Double(23 - $0) * 3600, value: 100) }
+    try store.saveQuote(MarketWidgetQuote(asset: asset, price: "500", change24h: "50",
+      fetchedAt: now, isDetailQuote: nil))
+    expect(store.quote(for: asset) == nil, "A cached quote from before the source marker cannot suppress a detail request")
+    let offline = MarketLockScreenTimeline.snapshot(assets: [asset], isWatchlist: false, store: store, at: now)
+      .usingChartMode(in: store)
+    expect(offline.rows.first?.quote?.price == "500" && offline.rows.first?.quote?.fetchedAt == now,
+      "An identity-matched pre-upgrade quote remains available offline with its original observation time")
+    let nativeSOL = MarketWidgetAsset(kind: .token, assetId: nil, chainId: "sol--101", contractAddress: "",
+      isNative: true, symbol: "SOL", name: "Solana")
+    try store.rememberLockScreenAssets([nativeSOL])
+    try store.saveQuote(MarketWidgetQuote(asset: nativeSOL, price: "500", change24h: "50",
+      fetchedAt: now, isDetailQuote: nil))
+    expect(store.quote(for: nativeSOL, allowLegacy: true) == nil,
+      "An unmarked empty-address native quote is excluded even when offline")
     try store.saveQuote(MarketWidgetQuote(asset: asset, price: "100", change24h: "1",
       fetchedAt: now.addingTimeInterval(-20), chart: points, chartFetchedAt: now.addingTimeInterval(-20)))
     var payload: [String: Any] = ["currency": "usd", "quote": [
       "asset": try JSONSerialization.jsonObject(with: JSONEncoder().encode(asset)),
       "price": "105", "change24h": "2", "fetchedAt": now.addingTimeInterval(-5).timeIntervalSince1970 * 1000]]
     func sync() throws -> Bool {
-      try store.syncQuote(json: String(decoding: JSONSerialization.data(withJSONObject: payload), as: UTF8.self))
+      try store.syncQuote(json: String(decoding: JSONSerialization.data(withJSONObject: payload), as: UTF8.self)) == asset.id
     }
-    expect(tryValue { try sync() } == true, "A fresh App quote updates the shared cache")
-    expect(store.quote(for: asset)?.price == "105" && store.quote(for: asset)?.chart?.count == 24,
-      "A price-only App update preserves the 24-hour chart")
+    expect(tryValue { try sync() } == false, "An old bridge payload may contain a live chart price")
+    guard var quoteInput = payload["quote"] as? [String: Any] else { preconditionFailure("Missing App quote") }
+    quoteInput["isDetailQuote"] = true
+    payload["quote"] = quoteInput
+    expect(tryValue { try sync() } == true, "A fresh App detail response updates both quote fields")
+    expect(store.quote(for: asset)?.price == "105" && store.quote(for: asset)?.change24h == "2"
+      && store.quote(for: asset)?.chart?.count == 24, "A new quote pair preserves the 1-day chart")
     expect(tryValue { try sync() } == false, "Duplicate App observations do not spend timeline reloads")
     try store.saveQuote(MarketWidgetQuote(asset: asset, price: "90", change24h: "-1", fetchedAt: now.addingTimeInterval(-10)))
-    expect(store.quote(for: asset)?.price == "105", "A native request started earlier cannot overwrite the App quote")
+    expect(store.quote(for: asset)?.price == "105" && store.quote(for: asset)?.change24h == "2",
+      "A native request started earlier cannot overwrite either field in the App quote")
+    quoteInput["change24h"] = "3"
+    quoteInput["fetchedAt"] = now.addingTimeInterval(-1).timeIntervalSince1970 * 1000
+    payload["quote"] = quoteInput
+    expect(tryValue { try sync() } == true && store.quote(for: asset)?.change24h == "3",
+      "A new detail snapshot refreshes the day change even when its price is unchanged")
+    quoteInput["price"] = "106"
+    quoteInput["change24h"] = nil
+    quoteInput["fetchedAt"] = now.timeIntervalSince1970 * 1000
+    payload["quote"] = quoteInput
+    expect(tryValue { try sync() } == true && store.quote(for: asset)?.price == "106"
+      && store.quote(for: asset)?.change24h == nil,
+      "A newer response with an unavailable change updates the price and clears the previous statistic")
     payload["currency"] = "eur"
     rejects("Converted prices cannot be labeled USD") { _ = try sync() }
     payload["currency"] = "usd"
@@ -725,8 +1838,8 @@ struct MarketWidgetDataTests {
     let legacy = store.selection(kind: .single, legacySource: .watchlist, legacyAsset: ethereum)
     expect(legacy.profileID == nil && legacy.assets.first?.id == bitcoin.id,
            "Desktop defaults ignore obsolete per-instance coin selection")
-    expect(store.selection(kind: .list, legacySource: .hot).assets.count == 2,
-           "Desktop lists use the shared default Hot source")
+    expect(store.selection(kind: .list, legacySource: .hot).assets == MarketWidgetAsset.defaults,
+           "Unedited desktop lists show the fixed default coins, not the hot ranking")
     expect(!FileManager.default.fileExists(atPath: profileFile.path),
            "Resolving an unbound widget does not generate a profile or UUID")
     let first = try store.saveProfile(json: profileJSON(name: " BTC 1 ", asset: bitcoin))
@@ -748,8 +1861,8 @@ struct MarketWidgetDataTests {
     expect(reopened.profile(id: first.id, kind: .single) == changed,
            "Profile identity and content survive a fresh native store instance")
     let list = try store.saveProfile(json: profileJSON(kind: "list", name: "Market", source: "hot"))
-    expect(store.selection(kind: .list, profileID: list.id).assets.count == 2,
-           "List profiles resolve the current source without a single-coin selection")
+    expect(store.selection(kind: .list, profileID: list.id).assets == MarketWidgetAsset.defaults,
+           "Hot list profiles without pinned coins resolve to the fixed default coins")
     expect(store.profiles(kind: .single).count == 2 && store.profiles(kind: .list).count == 1,
            "System profile choices are filtered by widget kind")
     for invalidID in ["invalid", UUID().uuidString] {
@@ -893,7 +2006,11 @@ struct MarketWidgetDataTests {
            "A desktop snapshot reads shared settings despite an obsolete binding and selection")
     let link = URLComponents(url: snapshot.editorURL!, resolvingAgainstBaseURL: false)?.queryItems
     expect(link == [URLQueryItem(name: "kind", value: "single")],
-           "The desktop gear opens its kind directly without exposing profile IDs")
+           "An unbound single-coin gear opens its editable default settings")
+    let listLink = URLComponents(url: MarketWidgetEntry.snapshot(isWatchlist: true, store: store).editorURL!,
+      resolvingAgainstBaseURL: false)?.queryItems
+    expect(listLink == [URLQueryItem(name: "kind", value: "list")],
+           "An unbound list gear opens its own default settings without affecting single-coin settings")
     _ = try store.saveSettings(json: settingsJSON(source: .hot, asset: bitcoin))
     try store.saveTrending(MarketWidgetCatalog(assets: [ethereum], fetchedAt: Date()))
     let retained = try store.saveSettings(json: settingsJSON(asset: bitcoin))
@@ -950,13 +2067,121 @@ struct MarketWidgetDataTests {
            "Migrating a desktop kind leaves legacy profile data intact")
   }
 
+  private static func testMissingListIcons() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = MarketWidgetStore(directory: directory)
+    try store.saveConfiguration(json: #"{"schemaVersion":1,"assets":[],"greenUp":true,"locale":"en-US"}"#)
+    let assets = MarketWidgetAsset.defaults
+    try store.saveTrending(MarketWidgetCatalog(assets: assets, fetchedAt: Date()))
+    let binding = MarketWidgetInstanceBinding(id: UUID(), kind: .list)
+    try store.bindInstance(binding)
+    _ = try store.saveSettings(json: settingsJSON(kind: .list, assets: assets), instance: binding)
+    _ = try store.saveSettings(json: settingsJSON(kind: .list, assets: [assets[0], assets[0], assets[0]]))
+    try store.saveTrending(MarketWidgetCatalog(assets: [assets[0]], fetchedAt: Date()))
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [MarketWidgetTestURLProtocol.self]
+    let session = URLSession(configuration: configuration)
+    defer { session.invalidateAndCancel() }
+    MarketWidgetTestURLProtocol.configure { request in
+      let id = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?
+        .first { $0.name == "assetId" }?.value ?? ""
+      return json("""
+      {"code":0,"data":{"asset":{"assetId":"\(id)","symbol":"\(id.uppercased())","name":"\(id)","logoUrl":"https://coin-images.coingecko.com/\(id).png"},"market":{"price":"1"}}}
+      """)
+    }
+    await MarketWidgetService.prepareEditorMetadata(store: store, session: session)
+    let selected = try store.editorState(instance: binding).settings.first?.assets
+    expect(selected?.last?.assetId == "sol" && selected?.last?.logoURL?.hasSuffix("sol.png") == true,
+      "A named SOL selection receives its missing icon even when only an independent list retains it")
+    expect(MarketWidgetTestURLProtocol.recordedPaths.allSatisfy { $0.hasSuffix("/detail") },
+      "Editor icon metadata does not request prices, charts or image bytes separately")
+    MarketWidgetTestURLProtocol.configure { _ in throw URLError(.notConnectedToInternet) }
+    await MarketWidgetService.prepareEditorMetadata(store: store, session: session)
+    expect(MarketWidgetTestURLProtocol.recordedPaths.isEmpty,
+      "Complete icon metadata is reused without a request on the next editor refresh")
+  }
+
+  private static func testCachedQuoteMissingIcon() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = MarketWidgetStore(directory: directory)
+    var asset = MarketWidgetAsset.defaults[0]
+    asset.logoURL = "https://coin-images.coingecko.com/bitcoin.png"
+    let configuration = MarketWidgetConfiguration(schemaVersion: 1, assets: [asset], greenUp: true, locale: "en-US")
+    try store.saveConfiguration(json: String(decoding: JSONEncoder().encode(configuration), as: UTF8.self))
+    let quote = MarketWidgetQuote(asset: MarketWidgetAsset.defaults[0], price: "100", change24h: "1", fetchedAt: Date())
+    try store.saveQuote(quote)
+    let sessionConfiguration = URLSessionConfiguration.ephemeral
+    sessionConfiguration.protocolClasses = [MarketWidgetTestURLProtocol.self]
+    let session = URLSession(configuration: sessionConfiguration)
+    defer { session.invalidateAndCancel() }
+    MarketWidgetTestURLProtocol.configure { _ in
+      Thread.sleep(forTimeInterval: 0.05)
+      return Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5WQAAAAASUVORK5CYII=")!
+    }
+    let service = MarketWidgetService(store: store, session: session)
+    let results = try await withThrowingTaskGroup(of: MarketWidgetQuote.self) { group in
+      for _ in 0..<3 {
+        group.addTask { try await service.quote(for: asset, locale: "en-US") }
+      }
+      var results: [MarketWidgetQuote] = []
+      for try await result in group { results.append(result) }
+      return results
+    }
+    expect(results.count == 3 && results.allSatisfy { $0.price == quote.price }
+      && MarketWidgetTestURLProtocol.recordedPaths == ["/bitcoin.png"],
+      "Concurrent cached quotes use the selected asset's logo and download it once without fetching prices")
+    expect(store.icon(for: asset) != nil, "The recovered icon is available to WidgetKit rendering")
+  }
+
+  private static func testMissingIconMetadataRetry() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = MarketWidgetStore(directory: directory)
+    let asset = MarketWidgetAsset.defaults[0]
+    try store.saveConfiguration(json: #"{"schemaVersion":1,"assets":[],"greenUp":true,"locale":"en-US"}"#)
+    try store.saveTrending(MarketWidgetCatalog(assets: [asset], fetchedAt: Date()))
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [MarketWidgetTestURLProtocol.self]
+    let session = URLSession(configuration: configuration)
+    defer { session.invalidateAndCancel() }
+    MarketWidgetTestURLProtocol.configure { _ in throw URLError(.notConnectedToInternet) }
+    await MarketWidgetService.prepareEditorMetadata(store: store, session: session)
+    await MarketWidgetService.prepareEditorMetadata(store: store, session: session)
+    expect(MarketWidgetTestURLProtocol.recordedPaths.count == 2,
+      "Failed detail requests remain retryable on the next editor refresh")
+    MarketWidgetTestURLProtocol.configure { _ in
+      json(#"{"code":0,"data":{"asset":{"assetId":"btc","symbol":"BTC","name":"Bitcoin"},"market":{"price":"1"}}}"#)
+    }
+    await MarketWidgetService.prepareEditorMetadata(store: store, session: session)
+    await MarketWidgetService.prepareEditorMetadata(store: MarketWidgetStore(directory: directory), session: session)
+    expect(MarketWidgetTestURLProtocol.recordedPaths.count == 1,
+      "Successful details without a logo are reused across editor refreshes and store instances")
+    let metadataFile = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+      .first { $0.lastPathComponent.hasPrefix("metadata-") }!
+    try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(3600)], ofItemAtPath: metadataFile.path)
+    await MarketWidgetService.prepareEditorMetadata(store: store, session: session)
+    expect(MarketWidgetTestURLProtocol.recordedPaths.count == 2,
+      "Moving the device clock backward cannot extend the missing-logo retry interval")
+    try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-301)], ofItemAtPath: metadataFile.path)
+    MarketWidgetTestURLProtocol.configure { _ in
+      json(#"{"code":0,"data":{"asset":{"assetId":"btc","symbol":"BTC","name":"Bitcoin","logoUrl":"https://coin-images.coingecko.com/bitcoin.png"},"market":{"price":"1"}}}"#)
+    }
+    await MarketWidgetService.prepareEditorMetadata(store: store, session: session)
+    expect(MarketWidgetTestURLProtocol.recordedPaths.count == 1
+      && store.assetWithMetadata(asset).logoURL?.hasSuffix("bitcoin.png") == true,
+      "Missing logos can recover after the five-minute metadata retry interval")
+  }
+
   private static func checkEditorMetadata() async throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
     let store = MarketWidgetStore(directory: directory)
     let assets = (0..<6).map { index in
       MarketWidgetAsset(kind: .asset, assetId: "coin\(index)", chainId: nil,
-        contractAddress: nil, isNative: nil, symbol: "", name: "")
+        contractAddress: nil, isNative: nil,
+        symbol: index == 4 ? "COIN4" : "", name: index == 4 ? "Name coin4" : "")
     }
     func configure(_ values: [MarketWidgetAsset], masked: Bool = false) throws {
       let configuration = MarketWidgetConfiguration(schemaVersion: 1, assets: values,
@@ -985,7 +2210,7 @@ struct MarketWidgetDataTests {
            "Editor resolves names, symbols and logo URLs beyond the three visible widget rows")
     expect(editor.watchlist[5].symbol == "coin5" && !editor.watchlist[5].name.isEmpty,
            "Failed metadata requests retain a recognizable, searchable identity fallback")
-    expect(MarketWidgetTestURLProtocol.recordedPaths.count == 6
+    expect(MarketWidgetTestURLProtocol.recordedPaths.count == 9
       && MarketWidgetTestURLProtocol.recordedPaths.allSatisfy { $0.hasSuffix("/detail") },
            "Editor metadata fetches details only, never charts or image files")
     expect(store.quote(for: assets[4]) == nil,
@@ -1114,7 +2339,7 @@ struct MarketWidgetDataTests {
     defer { session.invalidateAndCancel() }
     let service = MarketWidgetService(store: store, session: session)
     let detail = json(#"{"code":0,"data":{"asset":{"assetId":"btc","symbol":"BTC","name":"Bitcoin"},"market":{"price":"67000.12","priceChange24hPercent":"-2.5"}}}"#)
-    let chart = try MarketWidgetService.decodeChart(chartResponse)
+    let chart = try MarketWidgetService.decodeChart(chartResponse, asset: bitcoin)
     func configure(_ assets: [MarketWidgetAsset], masked: Bool = false) throws {
       let value = MarketWidgetConfiguration(schemaVersion: 1, assets: assets, greenUp: true,
         locale: "en-US", privacyMasked: masked)
@@ -1126,7 +2351,8 @@ struct MarketWidgetDataTests {
       if let priceAge {
         try store.saveQuote(MarketWidgetQuote(asset: bitcoin, price: "66000", change24h: "1",
           fetchedAt: Date().addingTimeInterval(-priceAge), chart: chartAge == nil ? nil : chart,
-          chartFetchedAt: chartAge.map { Date().addingTimeInterval(-$0) }))
+          chartFetchedAt: chartAge.map { Date().addingTimeInterval(-$0) },
+          chartUsesSimpleDay: chartAge == nil ? nil : true))
       }
     }
     func respond(delayDetail: Bool = false) {
@@ -1148,15 +2374,16 @@ struct MarketWidgetDataTests {
     try reset()
     respond()
     let single = try await service.quote(for: bitcoin, locale: "en-US")
-    expect(single.chart == nil && count("/detail") == 1 && count("/kline") == 0,
-           "A single-coin refresh fetches price without an unused chart")
+    expect(single.price == "67000.12" && single.change24h == "-2.5"
+      && single.chart == nil && count("/detail") == 1 && count("/kline") == 0,
+           "A single-coin refresh gets both fields without requesting a chart")
     let list = try await service.quote(for: bitcoin, locale: "en-US", includingChart: true)
     expect(list.chart?.count == 24 && count("/detail") == 1 && count("/kline") == 1,
-           "A list fills the missing chart while reusing a single-coin price")
+           "A list fetches the chart while reusing the quote pair")
     _ = try await service.quote(for: bitcoin, locale: "en-US", includingChart: true)
     expect(count("/detail") == 1 && count("/kline") == 1, "Both cache hits avoid network requests")
 
-    try reset(priceAge: 301, chartAge: 60)
+    try reset(priceAge: 301, chartAge: 20)
     respond()
     let refreshedSingle = try await service.quote(for: bitcoin, locale: "en-US")
     expect(refreshedSingle.price == "67000.12" && refreshedSingle.chart?.count == 24,
@@ -1165,7 +2392,7 @@ struct MarketWidgetDataTests {
     expect(refreshedList.chart?.count == 24 && count("/detail") == 1 && count("/kline") == 0,
            "Refreshing an expired price does not refetch a fresh independent chart")
 
-    try reset(priceAge: 180, chartAge: 901)
+    try reset(priceAge: 180, chartAge: 61)
     respond()
     let chartOnly = try await service.quote(for: bitcoin, locale: "en-US", includingChart: true)
     expect(chartOnly.price == "66000" && count("/detail") == 0 && count("/kline") == 1,
@@ -1195,12 +2422,12 @@ struct MarketWidgetDataTests {
     expect(count("/detail") == 1 && count("/kline") == 1,
            "Concurrent single and list widgets share one detail and one chart request")
 
-    try reset(priceAge: 0, chartAge: 901)
+    try reset(priceAge: 0, chartAge: 61)
     MarketWidgetTestURLProtocol.configure { _ in throw URLError(.notConnectedToInternet) }
     let fallback = try await service.quote(for: bitcoin, locale: "en-US", includingChart: true)
     expect(fallback.chart?.count == 24 && count("/kline") == 1,
            "A failed chart refresh preserves the original chart within its one-hour fallback window")
-    expect(fallback.chartFetchedAt.map { Date().timeIntervalSince($0) > 900 } == true,
+    expect(fallback.chartFetchedAt.map { Date().timeIntervalSince($0) > 60 } == true,
            "A failed chart refresh never marks the old chart fresh")
 
     let newChartDate = Date()
@@ -1209,8 +2436,9 @@ struct MarketWidgetDataTests {
     let lateChart = MarketWidgetQuote(asset: bitcoin, price: "1", change24h: nil,
       fetchedAt: newChartDate.addingTimeInterval(-60), chart: chart, chartFetchedAt: newChartDate)
     try store.saveQuote(lateChart)
-    expect(store.quote(for: bitcoin)?.price == "68000" && store.quote(for: bitcoin)?.chartFetchedAt == newChartDate,
-           "A late chart completion merges without overwriting a newer price")
+    expect(store.quote(for: bitcoin)?.price == "68000" && store.quote(for: bitcoin)?.change24h == "2"
+      && store.quote(for: bitcoin)?.chartFetchedAt == newChartDate,
+           "A late chart completion preserves the newer detail pair")
     try store.saveQuote(MarketWidgetQuote(asset: bitcoin, price: "69000", change24h: "3",
       fetchedAt: newChartDate.addingTimeInterval(1)))
     expect(store.quote(for: bitcoin)?.price == "69000" && store.quote(for: bitcoin)?.chartFetchedAt == newChartDate,
@@ -1241,14 +2469,16 @@ struct MarketWidgetDataTests {
       contractAddress: "", isNative: true, requestTokenAddress: "catalog-address", symbol: "SOL", name: "Solana",
       logoURL: "https://coin-images.coingecko.com/sol.png")
     let localBitcoin = MarketWidgetAsset(kind: .asset, assetId: "btc", chainId: nil,
-      contractAddress: nil, isNative: nil, symbol: "LOCAL", name: "Local Bitcoin")
+      contractAddress: nil, isNative: nil, symbol: "LOCAL", name: "Local Bitcoin",
+      logoURL: "https://coin-images.coingecko.com/bitcoin.png")
     let token = MarketWidgetAsset(kind: .token, assetId: nil, chainId: "evm--1",
       contractAddress: "0xabc", isNative: false, symbol: "", name: "")
     let anotherNetwork = MarketWidgetAsset(kind: .token, assetId: nil, chainId: "evm--10",
-      contractAddress: "0xabc", isNative: false, symbol: "WRONG", name: "Another Network")
+      contractAddress: "0xabc", isNative: false, symbol: "WRONG", name: "Another Network",
+      logoURL: "https://coin-images.coingecko.com/other.png")
     let config = MarketWidgetConfiguration(schemaVersion: 1, assets: [native, localBitcoin, token], greenUp: true, locale: "en-US")
     try store.saveConfiguration(json: String(decoding: JSONEncoder().encode(config), as: UTF8.self))
-    try store.saveTrending(MarketWidgetCatalog(assets: [catalogNative, MarketWidgetAsset.defaults[0], anotherNetwork], fetchedAt: Date()))
+    try store.saveTrending(MarketWidgetCatalog(assets: [catalogNative, localBitcoin, anotherNetwork], fetchedAt: Date()))
     let enriched = store.assetWithMetadata(native)
     expect(enriched.symbol == "SOL" && enriched.name == "Solana" && enriched.logoURL == catalogNative.logoURL,
            "An exact catalog identity supplies missing editor metadata without another detail request")
@@ -1272,7 +2502,7 @@ struct MarketWidgetDataTests {
     let session = URLSession(configuration: configuration)
     defer { session.invalidateAndCancel() }
     MarketWidgetTestURLProtocol.configure { _ in
-      json(#"{"code":0,"data":{"token":{"networkId":"evm--1","address":"0xabc","symbol":"ACTUAL","name":"Actual Token","price":"1"}}}"#)
+      json(#"{"code":0,"data":{"token":{"networkId":"evm--1","address":"0xabc","symbol":"ACTUAL","name":"Actual Token","logoUrl":"https://coin-images.coingecko.com/token.png","price":"1"}}}"#)
     }
     await MarketWidgetService.prepareEditorMetadata(store: store, session: session)
     expect(MarketWidgetTestURLProtocol.recordedPaths.count == 1
@@ -1355,17 +2585,19 @@ struct MarketWidgetDataTests {
       let trendingCount = paths.filter { $0.hasSuffix("/trending") }.count
       if scenario == "savedSingle" || scenario == "legacyFallback" || scenario == "defaultHot" {
         expect(detailCount == 1 && chartCount == 0 && trendingCount == 0,
-               "\(scenario) only requests its fixed coin price, even with an expired ranking")
+               "\(scenario) only requests its fixed coin quote, even with an expired ranking")
         expect(result.entries.first?.rows.first?.asset.id == bitcoin.id,
                "\(scenario) keeps a selected coin after it leaves the ranking")
       } else if scenario == "hotList" {
-        expect(detailCount == 3 && chartCount == 3 && trendingCount == 1,
-               "A dynamic Hot list fetches the ranking and all three prices and charts")
+        expect(detailCount == 3 && chartCount == 3 && trendingCount == 0,
+               "An unedited list fetches its three prices and charts without requesting the ranking")
+        expect(result.entries.first?.rows.map(\.asset.id) == MarketWidgetAsset.defaults.map(\.id),
+               "An unedited list shows the fixed default coins instead of the hot ranking")
         expect(result.entries.first?.rows.allSatisfy { $0.quote?.chart?.count == 24 } == true,
-               "Every Hot list row receives its chart")
+               "Every default list row receives its chart")
       } else if scenario == "watchlist" || scenario == "obsoleteBinding" {
         expect(detailCount == 1 && chartCount == 0 && trendingCount == 0,
-               "A watchlist single never fetches the Hot ranking")
+               "A watchlist single skips the Hot ranking and day chart")
         expect(result.entries.first?.rows.first?.asset.id == ethereum.id
           && result.entries.first?.profileUnavailable == false,
                "An obsolete binding or per-instance coin cannot block the shared watchlist selection")
@@ -1391,10 +2623,14 @@ struct MarketWidgetDataTests {
 
 private final class MarketWidgetTestURLProtocol: URLProtocol, @unchecked Sendable {
   private static let lock = NSLock()
-  private static var handler: ((URLRequest) throws -> Data)?
+  private static var handler: ((URLRequest) throws -> (Int, Data))?
   private static var paths: [String] = []
 
   static func configure(_ handler: @escaping (URLRequest) throws -> Data) {
+    configureResponse { (200, try handler($0)) }
+  }
+
+  static func configureResponse(_ handler: @escaping (URLRequest) throws -> (Int, Data)) {
     lock.lock()
     self.handler = handler
     paths = []
@@ -1415,11 +2651,13 @@ private final class MarketWidgetTestURLProtocol: URLProtocol, @unchecked Sendabl
     let handler = Self.handler
     Self.lock.unlock()
     do {
-      guard let handler, let url = request.url,
-            let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil) else {
+      guard let handler, let url = request.url else {
         throw URLError(.badServerResponse)
       }
-      let data = try handler(request)
+      let (statusCode, data) = try handler(request)
+      guard let response = HTTPURLResponse(url: url, statusCode: statusCode, httpVersion: nil, headerFields: nil) else {
+        throw URLError(.badServerResponse)
+      }
       client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
       client?.urlProtocol(self, didLoad: data)
       client?.urlProtocolDidFinishLoading(self)

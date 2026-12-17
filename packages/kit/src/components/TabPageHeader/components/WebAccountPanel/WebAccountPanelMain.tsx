@@ -23,7 +23,6 @@ import {
   useSelectedAccount,
 } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { useAccountSelectorLazyAction } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector/actionsLazy';
-import { PerpsPartialAccountValueWarning } from '@onekeyhq/kit/src/views/Perp/components/TradingPanel/components/PerpsAccountNumberValue';
 import { useShowDepositWithdrawModal } from '@onekeyhq/kit/src/views/Perp/hooks/useShowDepositWithdrawModal';
 import {
   usePerpsActiveAccountAtom,
@@ -87,12 +86,7 @@ function PerpsSection({
   const { showDepositWithdrawModal } =
     useShowDepositWithdrawModal('webAccountPanel');
 
-  // Prefer the live computed value — it's the exact source the header Trigger
-  // pill renders, and it's correct for unified accounts (spot total). It's only
-  // populated while the perps WebSocket is/was active (PerpsGlobalEffects). When
-  // it hasn't resolved (e.g. a fresh non-perps route), fall back to a REST
-  // clearinghouse fetch with a finite local loading flag — the WebSocket-only
-  // spot total is unavailable there, so this is a best-effort approximation.
+  // Outside Perps the live account may not be subscribed yet.
   const [perpsActiveAccount] = usePerpsActiveAccountAtom();
   const [computedValue] = usePerpsComputedAccountValueAtom();
   // The computed value is scoped to perpsActiveAccountAtom, which can still
@@ -141,19 +135,30 @@ function PerpsSection({
         setIsLoadingRest(true);
       }
       try {
-        const r = await backgroundApiProxy.serviceWebviewPerp.getAccountBalance(
-          { userAddress },
-        );
-        if (r?.accountValue !== undefined) {
-          perpsRestCache.set(userAddress, {
-            value: r.accountValue,
-            fetchedAt: Date.now(),
-          });
-        }
-        if (latestUserAddressRef.current !== userAddress) {
+        const snapshot =
+          await backgroundApiProxy.serviceHyperliquid.getHyperliquidPortfolioSnapshot(
+            {
+              address: userAddress,
+              force,
+              allowStale: false,
+            },
+          );
+        if (
+          !snapshot ||
+          (snapshot.hasCompleteNetWorth ?? !snapshot.isDegraded) === false
+        )
           return;
+        if (
+          (perpsRestCache.get(userAddress)?.fetchedAt ?? 0) > snapshot.fetchedAt
+        )
+          return;
+        perpsRestCache.set(userAddress, {
+          value: snapshot.netWorthUsd,
+          fetchedAt: snapshot.fetchedAt,
+        });
+        if (latestUserAddressRef.current === userAddress) {
+          setRestValue(snapshot.netWorthUsd);
         }
-        setRestValue(r?.accountValue);
       } catch {
         // Keep the previous value on failure; just stop the spinner.
       } finally {
@@ -198,9 +203,6 @@ function PerpsSection({
         >
           {effectiveValue}
         </NumberSizeableText>
-        {atomValue !== undefined && computedValue?.isAccountValuePartial ? (
-          <PerpsPartialAccountValueWarning />
-        ) : null}
       </XStack>
     );
   };
@@ -697,6 +699,7 @@ export function WebAccountPanelMain({
         </XStack>
         <Divider borderColor="$neutral3" />
         <PerpsSection
+          key={realAddress}
           userAddress={realAddress}
           ensureActivePerpsAccount={ensureActivePerpsAccount}
           isDepositDisabled={isDepositDisabled}

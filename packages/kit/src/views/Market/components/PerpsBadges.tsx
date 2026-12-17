@@ -12,32 +12,32 @@ import {
 import { useIntl } from 'react-intl';
 
 import {
+  Dialog,
   Icon,
   Image,
   SizableText,
   Stack,
   XStack,
-  YStack,
   useMedia,
 } from '@onekeyhq/components';
-import type {
-  IColorTokens,
-  IKeyOfIcons,
-  ISizableTextProps,
-} from '@onekeyhq/components';
-import { LazyPopover } from '@onekeyhq/components/src/actions/LazyPopover';
+import type { IColorTokens, IKeyOfIcons } from '@onekeyhq/components';
 import { LazyTooltip } from '@onekeyhq/components/src/actions/LazyTooltip';
-import type { ITooltipRef } from '@onekeyhq/components/src/actions/Tooltip';
 import useFormatDate from '@onekeyhq/kit/src/hooks/useFormatDate';
 import { useUSMarketStatus } from '@onekeyhq/kit/src/hooks/useUSMarketStatus';
+import { useUSMarketTradingHours } from '@onekeyhq/kit/src/hooks/useUSMarketTradingHours';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
   EUSMarketStatusVariant,
   getUSMarketNextOpenCountdown,
+  isAlwaysOpenTradingDays,
+  resolveStockTokenStatusVariant,
   resolveUSMarketStatusVariant,
 } from '@onekeyhq/shared/src/utils/tradingHoursUtils';
-import type { IMarketStockInfo } from '@onekeyhq/shared/types/marketV2';
+import type {
+  IMarketStockInfo,
+  IMarketStockTokenVariant,
+} from '@onekeyhq/shared/types/marketV2';
 
 import { formatStockLastUpdateTime } from '../utils/stockLastUpdate';
 
@@ -50,112 +50,6 @@ const TradingHoursTrigger = lazy(async () => {
     await import('@onekeyhq/kit/src/components/TradingHoursPanel');
   return { default: Component };
 });
-
-const LeverageBadge = memo(
-  ({ leverage, compact }: { leverage: number; compact?: boolean }) => (
-    <XStack
-      borderRadius="$1"
-      bg="$bgInfo"
-      justifyContent="center"
-      alignItems="center"
-      px={compact ? '$1' : '$1.5'}
-    >
-      <SizableText fontSize={10} color="$textInfo" lineHeight={16}>
-        {leverage}x
-      </SizableText>
-    </XStack>
-  ),
-);
-LeverageBadge.displayName = 'LeverageBadge';
-
-function getPerpDexDescriptionId(dexLabel?: string) {
-  switch (dexLabel?.toLowerCase()) {
-    case 'xyz':
-      return ETranslations.perp_xyz_market__desc;
-    case 'para':
-      return ETranslations.perp_para_market__desc;
-    case 'io':
-      return ETranslations.perp_io_market__desc;
-    default:
-      return undefined;
-  }
-}
-
-const PerpDexBadge = memo(
-  ({
-    compact,
-    dexLabel,
-    height,
-    testID,
-    interactive = true,
-  }: {
-    compact?: boolean;
-    dexLabel?: string;
-    height?: number;
-    testID?: string;
-    interactive?: boolean;
-  }) => {
-    const intl = useIntl();
-    const descriptionId = getPerpDexDescriptionId(dexLabel);
-
-    if (!descriptionId || !dexLabel) {
-      return null;
-    }
-
-    const label = dexLabel.toLowerCase();
-    const description = intl.formatMessage({ id: descriptionId });
-    const badgeText = (
-      <SizableText color="$textInfo" fontSize={10} lineHeight={16}>
-        {label}
-      </SizableText>
-    );
-    const badge = (
-      <XStack
-        borderRadius="$1"
-        bg="$bgInfo"
-        justifyContent="center"
-        alignItems="center"
-        px={compact ? '$1' : '$1.5'}
-        height={height}
-        testID={testID}
-      >
-        {badgeText}
-      </XStack>
-    );
-
-    if (!interactive) {
-      return badge;
-    }
-
-    if (platformEnv.isNative) {
-      return (
-        <LazyPopover
-          title={label}
-          placement="top"
-          renderTrigger={badge}
-          renderContent={
-            <YStack px="$5" pb="$4" maxWidth={360}>
-              <SizableText size="$bodyLg">{description}</SizableText>
-            </YStack>
-          }
-        />
-      );
-    }
-
-    return (
-      <LazyTooltip
-        placement="top"
-        renderTrigger={badge}
-        renderContent={
-          <SizableText size="$bodySm" maxWidth={320}>
-            {description}
-          </SizableText>
-        }
-      />
-    );
-  },
-);
-PerpDexBadge.displayName = 'PerpDexBadge';
 
 const SubtitleBadge = memo(
   ({ subtitle, noTruncate }: { subtitle: string; noTruncate?: boolean }) => {
@@ -212,113 +106,6 @@ const SubtitleBadge = memo(
   },
 );
 SubtitleBadge.displayName = 'SubtitleBadge';
-
-/**
- * Unified subtitle size across every Market/Perps list and selector row: 11px
- * on desktop, 12px on mobile. Text that sits beside the localized name (a
- * volume, for one) reads it from here so the pair never diverges.
- */
-function getSubtitleTextSize(gtMd: boolean): ISizableTextProps['size'] {
-  return gtMd ? '$bodyXs' : '$bodySm';
-}
-
-// Localized name rendered as plain subdued text (no badge background).
-// Used in Market/Perps list rows: placed under the symbol on desktop and
-// before the volume on mobile.
-const SubtitleText = memo(
-  ({
-    subtitle,
-    maxWidth,
-    size: sizeOverride,
-  }: {
-    subtitle: string;
-    /**
-     * Caps the name so it can ellipsize, as the selector rows do; only a capped
-     * name gets the full-name hover tooltip. Uncapped, the name fills its row
-     * and already reads in full.
-     */
-    maxWidth?: number;
-    /** Opt out of the shared size where a surface has its own scale — the
-     *  Market list tables run their subtitle at the row's own secondary size. */
-    size?: ISizableTextProps['size'];
-  }) => {
-    const { gtMd } = useMedia();
-    const size = sizeOverride ?? getSubtitleTextSize(gtMd);
-    // The uncapped list rows also skip the layout-driven measurement: it could
-    // record "truncated" mid-layout and never re-measure, popping the tooltip
-    // over a name that fits.
-    const hasTruncationTooltip =
-      !platformEnv.isNative && maxWidth !== undefined;
-    const textRef = useRef<HTMLElement | null>(null);
-    const tooltipRef = useRef<ITooltipRef>({
-      closeTooltip: () => Promise.resolve(),
-      openTooltip: () => Promise.resolve(),
-    });
-    const wasTruncatedRef = useRef(false);
-    const [isTruncated, setIsTruncated] = useState(false);
-
-    useEffect(() => {
-      if (wasTruncatedRef.current && !isTruncated) {
-        void tooltipRef.current.closeTooltip();
-      }
-      wasTruncatedRef.current = isTruncated;
-    }, [isTruncated]);
-
-    // On web the name is clipped via CSS ellipsis, so detect truncation by
-    // comparing the full content width against the clamped layout width.
-    const measureTruncation = useCallback(() => {
-      const el = textRef.current;
-      if (el && typeof el.scrollWidth === 'number') {
-        const nextIsTruncated = el.scrollWidth > el.clientWidth + 1;
-        setIsTruncated((prev) =>
-          prev === nextIsTruncated ? prev : nextIsTruncated,
-        );
-      }
-    }, []);
-
-    // The View wrapper carries onLayout (not exposed on SizableText) so we can
-    // re-measure truncation whenever the row is laid out or resized.
-    const textElement = (
-      <Stack
-        minWidth={0}
-        flexShrink={1}
-        onLayout={hasTruncationTooltip ? measureTruncation : undefined}
-      >
-        <SizableText
-          // SizableText forwards its ref to the underlying DOM node on web, but
-          // the public prop types don't expose `ref`; attach it via spread so
-          // we can read scrollWidth/clientWidth for truncation detection.
-          {...({ ref: textRef } as object)}
-          size={size}
-          color="$textSubdued"
-          numberOfLines={1}
-          ellipsizeMode="tail"
-          minWidth={0}
-          maxWidth={maxWidth}
-          userSelect="none"
-        >
-          {subtitle}
-        </SizableText>
-      </Stack>
-    );
-
-    if (!hasTruncationTooltip) {
-      return textElement;
-    }
-
-    return (
-      <LazyTooltip
-        ref={tooltipRef}
-        disabled={!isTruncated}
-        placement="top"
-        renderContent={subtitle}
-        renderTrigger={textElement}
-        triggerAsChild
-      />
-    );
-  },
-);
-SubtitleText.displayName = 'SubtitleText';
 
 const NEXT_OPEN_TICK_MS = 30 * 1000;
 
@@ -410,8 +197,11 @@ const STOCK_MARKET_STATUS_CHIPS: Record<
   [EUSMarketStatusVariant.PreMarket]: {
     icon: 'SunriseOutline',
     titleId: ETranslations.trading_hours_pre_market,
-    bg: '$bgCaution',
-    color: '$textCaution',
+    // Each extended session gets its own hue, following TradingView's
+    // pre / regular / post / overnight palette (orange, green, blue, purple);
+    // the trading-hours panel mirrors it.
+    bg: '$orange3',
+    color: '$orange11',
   },
   [EUSMarketStatusVariant.Open]: {
     icon: 'SunOutline',
@@ -422,14 +212,14 @@ const STOCK_MARKET_STATUS_CHIPS: Record<
   [EUSMarketStatusVariant.PostMarket]: {
     icon: 'SunDownOutline',
     titleId: ETranslations.trading_hours_post_market,
-    bg: '$bgCaution',
-    color: '$textCaution',
+    bg: '$bgInfo',
+    color: '$textInfo',
   },
   [EUSMarketStatusVariant.Overnight]: {
     icon: 'MoonOutline',
     titleId: ETranslations.trading_hours_overnight,
-    bg: '$bgInfo',
-    color: '$textInfo',
+    bg: '$purple3',
+    color: '$purple11',
   },
   [EUSMarketStatusVariant.Closed]: {
     icon: 'ClockSnoozeOutline',
@@ -455,7 +245,142 @@ const STOCK_MARKET_STATUS_CHIPS: Record<
     bg: '$bgCritical',
     color: '$textCritical',
   },
+  [EUSMarketStatusVariant.TokenTradable]: {
+    icon: 'ChartTrendingOutline',
+    titleId: ETranslations.market_token_trading__title,
+    bg: '$bgSuccess',
+    color: '$textSuccess',
+  },
 };
+
+export function USStockMarketStatusIcon() {
+  const intl = useIntl();
+  const status = useUSMarketStatus();
+  const { tradingHours: marketTradingHours } = useUSMarketTradingHours();
+  if (!marketTradingHours && (!status || status.unavailable)) return null;
+  const variant = resolveUSMarketStatusVariant({
+    isUSListing: true,
+    isOpen: marketTradingHours
+      ? marketTradingHours.activeRow !== 'closed'
+      : status?.open,
+    status,
+    marketTradingHours,
+  });
+  if (!variant) return null;
+  const chip = STOCK_MARKET_STATUS_CHIPS[variant];
+  return (
+    <Icon
+      testID="us-stock-market-status-icon"
+      name={chip.icon}
+      size="$4"
+      color={chip.color}
+      accessibilityLabel={
+        chip.titleId ? intl.formatMessage({ id: chip.titleId }) : chip.title
+      }
+    />
+  );
+}
+
+/**
+ * The selected token's own trading status, shown in place of the underlying
+ * market's while the detail page displays the token price.
+ */
+export type IStockTokenTradingStatus = {
+  tradingHours?: IMarketStockTokenVariant['tradingHours'];
+  /** False when the token is paused, disabled or inactive. */
+  isTradable: boolean;
+  /**
+   * The token list failed to refresh and still holds the last response, so
+   * the token's open flag and next open describe the past.
+   */
+  isStale: boolean;
+};
+
+type IResolvedStockTokenStatus = {
+  variant: EUSMarketStatusVariant | undefined;
+  /** Explains the tradable state; the other token states stay inline. */
+  description?: string;
+  nextOpenTime?: string;
+  nextOpenMinutes?: number;
+};
+
+function useStockTokenStatus(
+  tokenTrading: IStockTokenTradingStatus | undefined,
+  stock: IMarketStockInfo | undefined,
+): IResolvedStockTokenStatus | undefined {
+  const intl = useIntl();
+  const rawTradingHours = tokenTrading?.tradingHours;
+  const { tradingHours: marketTradingHours } = useUSMarketTradingHours({
+    enabled:
+      Boolean(rawTradingHours) &&
+      !isAlwaysOpenTradingDays(rawTradingHours?.days),
+  });
+  const isStale = Boolean(tokenTrading?.isStale);
+  // A failed refresh keeps the cached token, but not its live fields: the
+  // schedule still holds, while the open flag and next open fall back to the
+  // US session like a token that never sent them.
+  const tradingHours = useMemo(
+    () =>
+      rawTradingHours && isStale
+        ? { days: rawTradingHours.days, isPaused: rawTradingHours.isPaused }
+        : rawTradingHours,
+    [isStale, rawTradingHours],
+  );
+  const isTradingDisabled = tokenTrading ? !tokenTrading.isTradable : false;
+  // Only a 24/5 token that reports no open flag of its own falls back to the
+  // US session.
+  const marketStatus = useUSMarketStatus({
+    enabled:
+      Boolean(tradingHours) &&
+      !isTradingDisabled &&
+      !isAlwaysOpenTradingDays(tradingHours?.days) &&
+      typeof tradingHours?.isMarketOpen !== 'boolean',
+  });
+  const variant = useMemo(
+    () =>
+      resolveStockTokenStatusVariant({
+        tradingHours,
+        isTradingDisabled,
+        status: marketStatus,
+        marketTradingHours,
+      }),
+    [isTradingDisabled, marketStatus, tradingHours, marketTradingHours],
+  );
+  if (!tokenTrading || !tradingHours || !variant) {
+    return undefined;
+  }
+  // Take the next open as one set: the countdown prefers a timestamp, so
+  // mixing the token's minutes with the listing's timestamp would show the
+  // listing's reopening instead of the token's.
+  const hasTokenNextOpen =
+    Boolean(tradingHours.nextOpenTime) ||
+    typeof tradingHours.nextOpenMinutes === 'number';
+  return {
+    variant,
+    description:
+      variant === EUSMarketStatusVariant.TokenTradable
+        ? intl.formatMessage({
+            id: getStockTokenTradableDescriptionId(tradingHours.days),
+          })
+        : undefined,
+    // A 24/5 token reopens with the US overnight session, which is what the
+    // listing's next open reports when the token sends none of its own.
+    nextOpenTime: hasTokenNextOpen
+      ? tradingHours.nextOpenTime
+      : stock?.nextOpenTime,
+    nextOpenMinutes: hasTokenNextOpen
+      ? tradingHours.nextOpenMinutes
+      : stock?.nextOpenMinutes,
+  };
+}
+
+function getStockTokenTradableDescriptionId(
+  days: string | undefined,
+): ETranslations {
+  return isAlwaysOpenTradingDays(days)
+    ? ETranslations.market_token_trading_24_7__desc
+    : ETranslations.market_token_trading_24_5__desc;
+}
 
 /**
  * Market status chip for tokenized stocks of every issuer (see OK-58043).
@@ -482,8 +407,11 @@ const StockIsOpenBadge = memo(
     inlineSize = 'md',
     showLastUpdate = true,
     availableWidth: containerWidth,
+    tokenStatus,
   }: {
     stock: IMarketStockInfo;
+    /** Replaces the underlying market's status with the token's own. */
+    tokenStatus?: IResolvedStockTokenStatus;
     disableTooltip?: boolean;
     variant?: 'badge' | 'inline';
     /** Mobile detail headers use the compact `sm` inline row. */
@@ -495,25 +423,36 @@ const StockIsOpenBadge = memo(
   }) => {
     const intl = useIntl();
     const { isUSListing, isOpen, isPaused, description } = stock;
-    // Every isOpen === true resolution (paused or not) may need the backend
-    // status — the 60s poll is also what re-runs the memo below, unfreezing
-    // gap-transient variants once the gap ends. Other isOpen values resolve
-    // clock-free (Closed / Halted / no chip), so skip the fetch for them.
+    const { tradingHours: marketTradingHours } = useUSMarketTradingHours({
+      enabled: !tokenStatus && isUSListing !== false,
+    });
+    // Keep live status as a fallback while the configured windows are unavailable.
     const marketStatus = useUSMarketStatus({
-      enabled: isOpen === true && isUSListing !== false,
+      enabled: !tokenStatus && isOpen === true && isUSListing !== false,
     });
     // The offline fallback path runs Intl-heavy clock math — don't redo it on
     // unrelated parent re-renders.
-    const variant = useMemo(
+    const marketVariant = useMemo(
       () =>
-        resolveUSMarketStatusVariant({
-          isUSListing,
-          isOpen,
-          isPaused,
-          status: marketStatus,
-        }),
-      [isUSListing, isOpen, isPaused, marketStatus],
+        tokenStatus
+          ? undefined
+          : resolveUSMarketStatusVariant({
+              isUSListing,
+              isOpen,
+              isPaused,
+              status: marketStatus,
+              marketTradingHours,
+            }),
+      [
+        isUSListing,
+        isOpen,
+        isPaused,
+        marketStatus,
+        tokenStatus,
+        marketTradingHours,
+      ],
     );
+    const variant = tokenStatus ? tokenStatus.variant : marketVariant;
 
     // Outside regular trading the share price is frozen, so the inline chip
     // reports when it last moved. While the market trades the quote is live
@@ -527,6 +466,11 @@ const StockIsOpenBadge = memo(
       ) {
         return undefined;
       }
+      // A token's price keeps moving even while a 24/5 token is closed, so
+      // only the share price has a meaningful last move to report.
+      if (tokenStatus) {
+        return undefined;
+      }
       const time = formatStockLastUpdateTime(stock.priceUpdatedAt);
       if (!time) {
         return undefined;
@@ -534,7 +478,14 @@ const StockIsOpenBadge = memo(
       return `${intl.formatMessage({
         id: ETranslations.market_last_updated,
       })} ${time}`;
-    }, [displayVariant, intl, showLastUpdate, stock.priceUpdatedAt, variant]);
+    }, [
+      displayVariant,
+      intl,
+      showLastUpdate,
+      stock.priceUpdatedAt,
+      tokenStatus,
+      variant,
+    ]);
 
     // Measured so a translation that outgrows the row drops the countdown
     // instead of running under the trade panel beside it. The text stack is
@@ -573,14 +524,27 @@ const StockIsOpenBadge = memo(
       [],
     );
 
+    let nextOpenTime = stock.nextOpenTime;
+    if (tokenStatus) nextOpenTime = tokenStatus.nextOpenTime;
+    else if (
+      marketTradingHours?.activeRow === 'closed' &&
+      marketTradingHours.closedEndInstant
+    ) {
+      nextOpenTime = new Date(
+        marketTradingHours.closedEndInstant,
+      ).toISOString();
+    }
+
     // Only the inline chip has room for it, and only a closed market has
     // something to count down to.
     const nextOpenText = useNextOpenCountdownText({
       enabled:
         displayVariant === 'inline' &&
         variant === EUSMarketStatusVariant.Closed,
-      nextOpenTime: stock.nextOpenTime,
-      nextOpenMinutes: stock.nextOpenMinutes,
+      nextOpenTime,
+      nextOpenMinutes: tokenStatus
+        ? tokenStatus.nextOpenMinutes
+        : stock.nextOpenMinutes,
     });
 
     // A countdown that ticks down to a shorter string can fit again, so every
@@ -622,7 +586,15 @@ const StockIsOpenBadge = memo(
     const inlineMetaTextSize = isCompactInline ? '$bodySm' : '$bodyMd';
     const badge =
       displayVariant === 'inline' ? (
-        <XStack alignItems="center" gap="$1" onLayout={handleRowLayout}>
+        // A status row, not text or a link: without an explicit cursor the
+        // labels show a text caret and the gaps an arrow, so the cursor
+        // flickers while it moves across the row.
+        <XStack
+          alignItems="center"
+          gap="$1"
+          cursor="default"
+          onLayout={handleRowLayout}
+        >
           {/* Figma 26560:24978 pads the icon box by 2px so the glyph is not
               flush against the label's cap height. */}
           <Stack
@@ -682,15 +654,20 @@ const StockIsOpenBadge = memo(
         </XStack>
       );
 
-    if (disableTooltip || !description || platformEnv.isNative) {
+    const tooltipDescription = tokenStatus
+      ? tokenStatus.description
+      : description;
+    if (disableTooltip || !tooltipDescription || platformEnv.isNative) {
       return badge;
     }
 
     return (
       <LazyTooltip
         hovering
-        placement="bottom"
-        renderContent={description}
+        // The inline row starts the header's left edge; align its tooltip
+        // there too, like the trading-hours panel the share chip opens.
+        placement={displayVariant === 'inline' ? 'bottom-start' : 'bottom'}
+        renderContent={tooltipDescription}
         renderTrigger={<Stack cursor="pointer">{badge}</Stack>}
       />
     );
@@ -709,12 +686,18 @@ const StockMarketStatusBadge = memo(
     variant,
     inlineSize,
     showLastUpdate,
+    tokenTrading,
   }: {
     stock?: IMarketStockInfo;
     variant?: 'badge' | 'inline';
     inlineSize?: 'md' | 'sm';
     showLastUpdate?: boolean;
+    /** Pass while the token price is shown: the chip follows that token. */
+    tokenTrading?: IStockTokenTradingStatus;
   }) => {
+    const intl = useIntl();
+    const media = useMedia();
+    const tokenStatus = useStockTokenStatus(tokenTrading, stock);
     const stockKey =
       stock && stock.isUSListing !== false
         ? `${stock.source ?? ''}:${stock.stockId ?? stock.title ?? stock.subtitle}`
@@ -736,16 +719,65 @@ const StockMarketStatusBadge = memo(
     if (!stock) {
       return null;
     }
+    const isTokenTradable =
+      tokenStatus?.variant === EUSMarketStatusVariant.TokenTradable;
+    const useSheetDialog = platformEnv.isNative || media.md;
     const trigger = (
       <StockIsOpenBadge
         stock={stock}
-        disableTooltip
+        tokenStatus={tokenStatus}
+        // A tradable token explains itself in a hover tooltip on wide screens.
+        disableTooltip={!isTokenTradable || useSheetDialog}
         variant={variant}
         inlineSize={inlineSize}
         showLastUpdate={showLastUpdate}
         availableWidth={variant === 'inline' ? availableWidth : undefined}
       />
     );
+    if (isTokenTradable) {
+      const tradableTrigger = useSheetDialog ? (
+        <Stack
+          cursor="pointer"
+          onPress={(event) => {
+            event.stopPropagation();
+            Dialog.show({
+              icon: 'ChartTrendingOutline',
+              title: intl.formatMessage({
+                id: ETranslations.market_token_trading__title,
+              }),
+              description: tokenStatus?.description,
+              showCancelButton: false,
+              onConfirmText: intl.formatMessage({
+                id: ETranslations.global_ok,
+              }),
+            });
+          }}
+        >
+          {trigger}
+        </Stack>
+      ) : (
+        trigger
+      );
+      return variant === 'inline' ? (
+        <Stack onLayout={handleLayout}>
+          <Stack alignSelf="flex-start">{tradableTrigger}</Stack>
+        </Stack>
+      ) : (
+        tradableTrigger
+      );
+    }
+    if (tokenStatus) {
+      // A closed or halted token says nothing about the listing's sessions,
+      // which can be open meanwhile, so it does not open the listing's
+      // trading-hours panel; the inline countdown carries the reopening.
+      return variant === 'inline' ? (
+        <Stack onLayout={handleLayout}>
+          <Stack alignSelf="flex-start">{trigger}</Stack>
+        </Stack>
+      ) : (
+        trigger
+      );
+    }
     if (stock.isUSListing === false) {
       return trigger;
     }
@@ -753,7 +785,7 @@ const StockMarketStatusBadge = memo(
       <Suspense
         fallback={
           <Stack
-            cursor="pointer"
+            cursor="default"
             onPress={(event) => {
               event.stopPropagation();
               setPendingStockKey(stockKey);
@@ -815,12 +847,15 @@ const StockSourceLogo = memo(
 StockSourceLogo.displayName = 'StockSourceLogo';
 
 export {
-  getSubtitleTextSize,
-  LeverageBadge,
-  PerpDexBadge,
   StockIsOpenBadge,
   StockMarketStatusBadge,
   StockSourceLogo,
   SubtitleBadge,
-  SubtitleText,
 };
+
+export {
+  getSubtitleTextSize,
+  LeverageBadge,
+  PerpDexBadge,
+  SubtitleText,
+} from '@onekeyhq/kit/src/components/MarketPerpsTokenListItem/PerpsRowBadges';

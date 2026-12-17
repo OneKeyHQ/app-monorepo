@@ -13,10 +13,10 @@ import { useIntl } from 'react-intl';
 import { useThrottledCallback } from 'use-debounce';
 
 import {
-  Alert,
   Button,
   Divider,
   Empty,
+  Notice,
   SizableText,
   Skeleton,
   Toast,
@@ -75,6 +75,7 @@ import type {
 } from '@onekeyhq/shared/types/defi';
 
 import { useTabIsRefreshingFocused } from '../../hooks/useHomeTab';
+import { useHomeTradeColumnDocked } from '../../pages/homePageContentMaxWidth';
 import { RichBlock } from '../RichBlock/RichBlock';
 
 import {
@@ -353,13 +354,15 @@ function DeFiListBlock({
   const initDeFiOwnerKeyRef = useRef<string | undefined>(undefined);
 
   const [isSliced, setIsSliced] = useDeFiListSlicedAtom();
+  const tradeColumnDocked = useHomeTradeColumnDocked();
   const overviewCols = useMemo(
     () =>
       resolveOverviewCols({
         gtXl: media.gtXl,
         gtLg: media.gtLg,
+        docked: tradeColumnDocked,
       }),
-    [media.gtXl, media.gtLg],
+    [media.gtXl, media.gtLg, tradeColumnDocked],
   );
   const maxProtocolsOnLargeScreen = useMemo(
     () =>
@@ -2525,9 +2528,11 @@ function DeFiListBlock({
         {hasError &&
         !isRefreshing &&
         confirmedSnapshotOwnerKey !== currentOwnerKey ? (
-          <Alert
-            type="warning"
-            mx="$pagePadding"
+          <Notice
+            type="critical"
+            // The table layout's container already insets its content.
+            mx={tableLayout ? undefined : '$pagePadding'}
+            mb={tableLayout ? '$5' : '$2'}
             title={intl.formatMessage({
               id: ETranslations.global_an_error_occurred,
             })}
@@ -2544,6 +2549,7 @@ function DeFiListBlock({
           />
         ) : null}
         <YStack
+          collapsable={platformEnv.isNativeAndroid ? false : undefined}
           gap={tableLayout ? '$5' : '$0'}
           pt={tableLayout ? '$0' : '$1'}
           flex={platformEnv.isNative ? 1 : undefined}

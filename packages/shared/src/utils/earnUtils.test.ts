@@ -1,15 +1,29 @@
 import { EEarnProviderEnum } from '../../types/earn';
-import { normalizeToEarnProvider } from '../../types/earn/earnProvider.constants';
+import {
+  getEarnProviderDisplayName,
+  getImportFromToken,
+  isSupportStaking,
+  normalizeToEarnProvider,
+  normalizeToEarnSymbol,
+} from '../../types/earn/earnProvider.constants';
 import { EApproveType } from '../../types/staking';
 import { getNetworkIdsMap } from '../config/networkIds';
 import {
+  ArbitrumUSDC,
+  ArbitrumUSDai,
   EtherFiLiquidReferContract,
   MorphoBaseBundlerContract,
   MorphoBundlerContract,
   MorphoKatanaBundlerContract,
+  PendleRouterContract,
 } from '../consts/addresses';
 
 import earnUtils from './earnUtils';
+
+import type {
+  IEarnPermit2ApproveSignData,
+  IStakeProtocolListItem,
+} from '../../types/staking';
 
 describe('earnUtils Spark provider integration', () => {
   it('normalizes Spark provider identity for Earn routes and config lookup', () => {
@@ -23,15 +37,14 @@ describe('earnUtils Spark provider integration', () => {
   });
 
   it('uses the protocol vault for Spark requests and ERC20 approval', () => {
-    const protocolVault = '0x28B3a8fb53B741A8Fd78c0fb9A6B2393d896a43d';
-
+    const protocolVault = '0xf0bb20865277abd641a307ece5ee04e79073416c';
     expect(
       earnUtils.shouldSendEarnProtocolVault({ providerName: 'spark' }),
     ).toBe(true);
     expect(
       earnUtils.resolveEarnApproveSpenderAddress({
         providerName: 'spark',
-        protocolVault,
+        verifiedProtocolVault: protocolVault,
       }),
     ).toBe(protocolVault);
   });
@@ -138,7 +151,7 @@ describe('earnUtils EtherFi vault and Permit targets', () => {
       expect(
         earnUtils.resolveEarnApproveSpenderAddress({
           providerName,
-          protocolVault,
+          verifiedProtocolVault: protocolVault,
           backendApproveTarget: EtherFiLiquidReferContract,
         }),
       ).toBe(EtherFiLiquidReferContract);
@@ -177,16 +190,16 @@ describe('earnUtils EtherFi vault and Permit targets', () => {
     expect(
       earnUtils.resolveEarnApproveSpenderAddress({
         providerName: 'etherfi',
-        protocolVault,
+        verifiedProtocolVault: protocolVault,
       }),
     ).toBe('');
     expect(
       earnUtils.resolveEarnApproveSpenderAddress({
         providerName: 'Morpho',
-        protocolVault,
+        verifiedProtocolVault: protocolVault,
         backendApproveTarget: MorphoBundlerContract,
       }),
-    ).toBe(protocolVault);
+    ).toBe(MorphoBundlerContract);
   });
 
   it.each([
@@ -524,5 +537,327 @@ describe('earnUtils normalizeEarnUtmParams', () => {
     ).toEqual({ utmSource: 'onekey_app' });
     expect(earnUtils.normalizeEarnUtmParams(undefined)).toBeUndefined();
     expect(earnUtils.normalizeEarnUtmParams({ vault: '0x1' })).toBeUndefined();
+  });
+});
+
+describe('Earn approval trust boundary (OK-67371)', () => {
+  const vault = '0xabcdef1234567890123456789012345678901234';
+  const other = '0x2222222222222222222222222222222222222222';
+  const protocol = (overrides = {}): IStakeProtocolListItem =>
+    ({
+      network: { networkId: 'evm--56' },
+      provider: { name: 'Unitas', vault, group: 'withdrawOnly' },
+      ...overrides,
+    }) as IStakeProtocolListItem;
+  const find = (params = {}) =>
+    earnUtils.findEarnProtocol({
+      protocols: [protocol()],
+      networkId: 'evm--56',
+      providerName: 'unitas',
+      protocolVault: vault,
+      ...params,
+    });
+
+  it('accepts a registered checksum vault and retains withdraw-only rows', () => {
+    expect(find({ protocolVault: vault.toUpperCase() })?.provider.vault).toBe(
+      vault,
+    );
+    expect(find({ protocolVault: undefined })?.provider.vault).toBe(vault);
+  });
+  it.each([
+    { protocolVault: other },
+    { networkId: 'evm--1' },
+    { providerName: 'morpho' },
+    { protocols: [] },
+    {
+      protocolVault: undefined,
+      protocols: [
+        protocol(),
+        protocol({ provider: { name: 'Unitas', vault: other } }),
+      ],
+    },
+  ])('rejects unregistered or ambiguous selection %j', (params) => {
+    expect(find(params)).toBeUndefined();
+  });
+  it('does not lowercase case-sensitive non-EVM vaults', () => {
+    expect(
+      find({
+        networkId: 'sol--101',
+        protocolVault: 'abc',
+        protocols: [
+          protocol({
+            network: { networkId: 'sol--101' },
+            provider: { name: 'Unitas', vault: 'Abc' },
+          }),
+        ],
+      }),
+    ).toBeUndefined();
+  });
+  it.each(['unitas', 'spark', 'bitway', 'morpho'])(
+    'uses the server target for %s',
+    (providerName) => {
+      expect(
+        earnUtils.resolveEarnApproveSpenderAddress({
+          providerName,
+          verifiedProtocolVault: vault,
+          backendApproveTarget: other,
+        }),
+      ).toBe(other);
+    },
+  );
+  it('never falls back to the Unitas route vault if approval metadata is missing', () => {
+    expect(
+      earnUtils.resolveEarnApproveSpenderAddress({
+        providerName: 'unitas',
+        verifiedProtocolVault: vault,
+      }),
+    ).toBe('');
+  });
+  it('preserves Lista deposit contracts and the Pendle router', () => {
+    expect(
+      earnUtils.resolveEarnApproveSpenderAddress({
+        providerName: 'lista',
+        verifiedProtocolVault: vault,
+        backendApproveTarget: other,
+      }),
+    ).toBe(vault);
+    expect(
+      earnUtils.resolveEarnApproveSpenderAddress({
+        providerName: 'pendle',
+        verifiedProtocolVault: vault,
+        backendApproveTarget: other,
+      }),
+    ).toBe(PendleRouterContract);
+  });
+  it('blocks missing ERC20 targets while retaining native and non-EVM flows', () => {
+    expect(earnUtils.isEarnApprovalReady({ networkId: 'evm--56' })).toBe(false);
+    expect(
+      earnUtils.isEarnApprovalReady({
+        networkId: 'evm--56',
+        approveSpenderAddress: `0x${'0'.repeat(40)}`,
+      }),
+    ).toBe(false);
+    expect(
+      earnUtils.isEarnApprovalReady({
+        networkId: 'evm--56',
+        approveSpenderAddress: vault,
+      }),
+    ).toBe(true);
+    expect(
+      earnUtils.isEarnApprovalReady({
+        networkId: 'evm--1',
+        tokenIsNative: true,
+      }),
+    ).toBe(true);
+    expect(earnUtils.isEarnApprovalReady({ networkId: 'sol--101' })).toBe(true);
+  });
+});
+
+describe('Earn permit payload verification', () => {
+  const owner = '0x1111111111111111111111111111111111111111';
+  const token = {
+    address: '0x2222222222222222222222222222222222222222',
+    symbol: 'USDC',
+    decimals: 6,
+  };
+  const data = (): IEarnPermit2ApproveSignData => ({
+    domain: {
+      name: 'USD Coin',
+      version: '2',
+      chainId: 1,
+      verifyingContract: token.address,
+    },
+    primaryType: 'Permit',
+    types: {
+      EIP712Domain: [
+        { name: 'name', type: 'string' },
+        { name: 'version', type: 'string' },
+        { name: 'chainId', type: 'uint256' },
+        { name: 'verifyingContract', type: 'address' },
+      ],
+      Permit: [
+        { name: 'owner', type: 'address' },
+        { name: 'spender', type: 'address' },
+        { name: 'value', type: 'uint256' },
+        { name: 'nonce', type: 'uint256' },
+        { name: 'deadline', type: 'uint256' },
+      ],
+    },
+    message: {
+      owner,
+      spender: MorphoBundlerContract,
+      value: '1250000',
+      nonce: '0',
+      deadline: String(Math.floor(Date.now() / 1000) + 3600),
+    },
+  });
+  const check = (message = data(), networkId = 'evm--1') =>
+    earnUtils.assertEarnPermit({
+      providerName: 'Morpho',
+      data: message,
+      networkId,
+      accountAddress: owner,
+      token,
+      amount: '1.25',
+    });
+  it.each([
+    ['evm--1', MorphoBundlerContract],
+    ['evm--8453', MorphoBaseBundlerContract],
+    ['evm--747474', MorphoKatanaBundlerContract],
+  ])('accepts the approved spender on %s', (networkId, spender) => {
+    const payload = data();
+    payload.domain.chainId = Number(networkId.split('--')[1]);
+    payload.message.spender = spender;
+    expect(() => check(payload, networkId)).not.toThrow();
+  });
+  it.each(['owner', 'spender', 'value', 'deadline'] as const)(
+    'rejects changed %s',
+    (field) => {
+      const payload = data();
+      payload.message[field] = '0';
+      expect(() => check(payload)).toThrow();
+    },
+  );
+  it.each(['EIP712Domain', 'Permit'] as const)(
+    'rejects empty, incomplete, reordered, extended or retyped %s fields with unchanged values',
+    (key) => {
+      const payload = data();
+      const fields = payload.types[key];
+      for (const altered of [
+        [],
+        fields.filter(
+          ({ name }) =>
+            name !== (key === 'Permit' ? 'spender' : 'verifyingContract'),
+        ),
+        [...fields].toReversed(),
+        [...fields, { name: 'extra', type: 'bytes32' }],
+        [{ ...fields[0], type: 'bytes32' }, ...fields.slice(1)],
+      ]) {
+        payload.types[key] = altered;
+        expect(() => check(payload)).toThrow(
+          'Invalid Earn permit authorization',
+        );
+      }
+    },
+  );
+  it('rejects another chain or token and unsupported networks', () => {
+    const payload = data();
+    payload.domain.chainId = 56;
+    expect(() => check(payload)).toThrow();
+    payload.domain.chainId = 1;
+    payload.domain.verifyingContract = owner;
+    expect(() => check(payload)).toThrow();
+    expect(() => check(data(), 'evm--56')).toThrow();
+    expect(
+      earnUtils.resolveEarnAllowanceSpenderAddress({
+        providerName: 'Morpho',
+        networkId: 'evm--56',
+        approveType: EApproveType.Permit,
+        approveSpenderAddress: owner,
+      }),
+    ).toBe('');
+  });
+  it('accepts DAI holder/allowed and rejects a different holder', () => {
+    const payload = data();
+    payload.message = {
+      holder: owner,
+      allowed: true,
+      spender: MorphoBundlerContract,
+      expiry: payload.message.deadline,
+      nonce: '0',
+    };
+    const checkDai = () =>
+      earnUtils.assertEarnPermit({
+        providerName: 'Morpho',
+        data: payload,
+        networkId: 'evm--1',
+        accountAddress: owner,
+        token: { ...token, symbol: 'DAI', decimals: 18 },
+        amount: '1',
+      });
+    expect(checkDai).toThrow('Invalid Earn permit authorization');
+    payload.types.Permit = [
+      { name: 'holder', type: 'address' },
+      { name: 'spender', type: 'address' },
+      { name: 'nonce', type: 'uint256' },
+      { name: 'expiry', type: 'uint256' },
+      { name: 'allowed', type: 'bool' },
+    ];
+    expect(checkDai).not.toThrow();
+    payload.message.holder = token.address;
+    expect(checkDai).toThrow();
+  });
+});
+
+// QA 094: a small amount read back out of its display text was "0.0"
+describe('an amount read out of a display text', () => {
+  it('reads the first number', () => {
+    expect(earnUtils.extractAmountFromText({ text: '1,204.5 USDC' })).toBe(
+      '1204.5',
+    );
+    expect(earnUtils.extractAmountFromText({ text: '≈ 7.32 USDC' })).toBe(
+      '7.32',
+    );
+    expect(earnUtils.extractAmountFromText(undefined)).toBe('0');
+    expect(earnUtils.extractAmountFromText({ text: 'USDC' })).toBe('0');
+  });
+
+  it('writes counted zeros back before reading', () => {
+    expect(
+      earnUtils.extractAmountFromText({
+        text: '0.0<subscripts>5</subscripts>182 WBTC',
+      }),
+    ).toBe('0.00000182');
+    expect(earnUtils.extractAmountFromText({ text: '0.0₇918 ETH' })).toBe(
+      '0.0000000918',
+    );
+    expect(earnUtils.expandCountedZeros('0.0₁₂3')).toBe('0.0000000000003');
+    expect(earnUtils.expandCountedZeros('1.25 USDC')).toBe('1.25 USDC');
+  });
+
+  it('leaves a count that is no amount as it is', () => {
+    expect(
+      earnUtils.expandCountedZeros('0.0<subscripts>999</subscripts>1'),
+    ).toBe('0.0<subscripts>999</subscripts>1');
+  });
+});
+
+describe('earnUtils USD.AI provider behavior', () => {
+  it('recognizes usdai as a vault-based queued-withdrawal provider on Arbitrum', () => {
+    expect(earnUtils.getEarnProviderEnumKey('usdai')).toBe('USDai');
+    expect(earnUtils.isUSDaiProvider({ providerName: 'usdai' })).toBe(true);
+    expect(earnUtils.isUSDaiProvider({ providerName: 'USDAI' })).toBe(true);
+    expect(earnUtils.isVaultBasedProvider({ providerName: 'usdai' })).toBe(
+      true,
+    );
+    expect(
+      earnUtils.shouldSendEarnProtocolVault({ providerName: 'usdai' }),
+    ).toBe(true);
+    expect(earnUtils.requiresEarnWithdrawPath({ providerName: 'usdai' })).toBe(
+      true,
+    );
+    expect(
+      earnUtils.isEarnWithdrawPathReady({
+        providerName: 'usdai',
+        isLoading: false,
+      }),
+    ).toBe(false);
+    expect(
+      earnUtils.isEarnWithdrawPathReady({
+        providerName: 'usdai',
+        isLoading: false,
+        withdrawType: 'queued',
+      }),
+    ).toBe(true);
+    expect(normalizeToEarnProvider('usdai')).toBe('USDai');
+    expect(getEarnProviderDisplayName('usdai')).toBe('USD.AI');
+    expect(normalizeToEarnSymbol('usdai')).toBe('USDai');
+    expect(isSupportStaking('USDai')).toBe(true);
+    expect(
+      getImportFromToken({
+        networkId: 'evm--42161',
+        tokenAddress: ArbitrumUSDai,
+      }).importFromToken?.contractAddress.toLowerCase(),
+    ).toBe(ArbitrumUSDC.toLowerCase());
   });
 });

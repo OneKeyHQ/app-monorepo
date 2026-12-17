@@ -1,7 +1,7 @@
 /* eslint-disable  @typescript-eslint/no-unused-vars */
 // import localforage from 'localforage';
 
-import { SystemDiskFullError } from '../errors';
+import { OneKeyLocalError, SystemDiskFullError } from '../errors';
 import errorUtils from '../errors/utils/errorUtils';
 import { EAppEventBusNames, appEventBus } from '../eventBus/appEventBus';
 import { IndexedDBPromised } from '../IndexedDBPromised';
@@ -83,37 +83,37 @@ async function migrateFromLegacyStorage({
   }
   const legacyStorage = await createLegacyStorage();
   const keys = await legacyStorage.getAllKeys(undefined);
-  for (const key of keys) {
-    if (
-      legacyKeyPrefix === EWebStorageKeyPrefix.SimpleDB &&
-      key.startsWith(legacyKeyPrefix)
-    ) {
-      // debugger;
-    }
-    if (key.startsWith(legacyKeyPrefix)) {
+  for (const key of keys.filter((item) => item.startsWith(legacyKeyPrefix))) {
+    const copy = async () => {
       const value = await legacyStorage.getItem(key, undefined);
-      if (value) {
+      if (!value) return;
+      try {
+        await indexed.put(tableName, value, key);
+      } catch (error) {
+        console.error(
+          'migrateFromLegacyStorage put ERROR: ',
+          (error as Error | undefined)?.message,
+        );
         try {
-          await indexed.put(tableName, value, key);
-        } catch (error) {
+          await indexed.add(tableName, value, key);
+        } catch (error2) {
           console.error(
-            'migrateFromLegacyStorage put ERROR: ',
-            (error as Error | undefined)?.message,
+            'migrateFromLegacyStorage add ERROR: ',
+            (error2 as Error | undefined)?.message,
           );
-          try {
-            await indexed.add(tableName, value, key);
-          } catch (error2) {
-            // The transaction was aborted, so the request cannot be fulfilled.
-            // Internal error opening backing store for indexedDB.open.
-            // Encountered disk full while committing transaction.
-            // QuotaExceededError: Encountered full disk while opening backing store for indexedDB.open.
-            console.error(
-              'migrateFromLegacyStorage add ERROR: ',
-              (error2 as Error | undefined)?.message,
-            );
-          }
         }
       }
+    };
+    // Keep the legacy read and destination commit inside the same reset fence.
+    if (
+      legacyKeyPrefix === EWebStorageKeyPrefix.SimpleDB &&
+      resetUtils.simpleDbCredentialEntities.includes(
+        key.slice(legacyKeyPrefix.length),
+      )
+    ) {
+      await resetUtils.runSimpleDbCredentialWrite(copy, () => undefined);
+    } else {
+      await copy();
     }
   }
 }
@@ -256,10 +256,56 @@ class WebStorage implements AsyncStorageStatic {
       const result = (await indexed.get(this.tableName, key)) ?? null;
       return result as unknown as string | null;
     } catch (error) {
+      if (
+        resetUtils.getIsResetting() &&
+        error instanceof DOMException &&
+        error.name === 'AbortError' &&
+        error.message === 'The connection was closed.'
+      ) {
+        // Deleting the storage bucket aborts reads from the old renderer.
+        Object.assign(error, { autoToast: false });
+      }
       console.error(
         'WebStorageError getItem ERROR: ',
         (error as Error | undefined)?.message,
       );
+      throw error;
+    }
+  }
+
+  // Use this for partial persisted settings updates that must not race an
+  // independent read and write. Keep the existing string/object representation.
+  async patchObjectItem(key: string, patch: Record<string, unknown>) {
+    resetUtils.checkNotInResetting();
+    this.checkDiskFull({ method: 'patchObjectItem', key });
+    const indexed = await this.indexed;
+    const tx = await indexed.transactionAsync([this.tableName], 'readwrite');
+    void tx.done.catch(() => undefined);
+    const store = tx.objectStore(this.tableName);
+    try {
+      const stored = await store.get(key);
+      const current: unknown =
+        typeof stored === 'string' ? JSON.parse(stored) : stored;
+      if (
+        current !== null &&
+        current !== undefined &&
+        (typeof current !== 'object' || Array.isArray(current))
+      ) {
+        throw new OneKeyLocalError('Invalid persisted settings record.');
+      }
+      const next = { ...current, ...patch };
+      await store.put(
+        typeof stored === 'string' ? JSON.stringify(next) : next,
+        key,
+      );
+      await tx.done;
+    } catch (error) {
+      try {
+        tx.abort();
+      } catch {
+        // The transaction may have already aborted.
+      }
+      await tx.done.catch(() => undefined);
       throw error;
     }
   }

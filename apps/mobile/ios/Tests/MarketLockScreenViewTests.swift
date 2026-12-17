@@ -1,4 +1,4 @@
-import Foundation
+import SwiftUI
 
 // Compile with the shared widget sources, MarketWidgetProvider, and MarketLockScreenView.
 @main
@@ -10,20 +10,36 @@ struct MarketLockScreenViewTests {
     precondition(condition(), message)
   }
 
-  static func main() {
+  @MainActor static func main() {
     let locale = Locale(identifier: "en-US")
-    let stale = MarketWidgetRow(asset: MarketWidgetAsset.defaults[0], quote: MarketWidgetQuote(
-      asset: MarketWidgetAsset.defaults[0], price: "123.45", change24h: "2.5",
-      fetchedAt: Date().addingTimeInterval(-7 * 86400)), failed: false).withFreshLockScreenQuote()
-    expect(MarketLockScreenFormatting.price(stale.quote?.price, locale: locale) == "—"
-      && MarketLockScreenFormatting.change(stale.quote?.change24h, locale: locale) == "—",
-      "Expired lock-screen quotes render unavailable price and change values")
+    let now = Date()
+    let asset = MarketWidgetAsset.defaults[0]
+    let quote = MarketWidgetQuote(asset: asset, price: "123.45", change24h: "2.5",
+      fetchedAt: now.addingTimeInterval(-7 * 86400))
+    let stale = MarketWidgetRow(asset: asset, quote: quote, failed: false).forLockScreen(at: now)
+    expect(MarketLockScreenFormatting.price(stale.quote?.price, locale: locale) == "123.45"
+      && stale.lockScreenCacheDate(at: now) == quote.fetchedAt,
+      "An old price remains readable with its original timestamp")
+    let stock = MarketWidgetAsset(kind: .stock, assetId: nil, chainId: nil, contractAddress: nil,
+      isNative: nil, symbol: "AAPL", name: "Apple", logoURL: nil, stockId: "AAPL")
+    let stockQuote = MarketWidgetQuote(asset: stock, price: "123.45", change24h: nil, fetchedAt: now,
+      priceUpdatedAt: now.addingTimeInterval(-86400), marketClosed: true)
+    expect(MarketWidgetRow(asset: stock, quote: stockQuote, failed: true).lockScreenCacheDate(at: now) == stockQuote.priceUpdatedAt,
+      "Use the reported market time when available")
+    expect(stale.forLockScreen(at: quote.fetchedAt.addingTimeInterval(-61)).quote == nil,
+      "A quote from the future remains unavailable")
     for invalid in [nil, "", "NaN", "Infinity", "-1", "1garbage", "1\n", "1,234"] as [String?] {
       expect(MarketLockScreenFormatting.price(invalid, locale: locale) == "—",
              "Invalid or missing prices must remain unavailable, not zero")
     }
     expect(MarketLockScreenFormatting.price("0", locale: locale, currency: true, fixedDecimals: true) == "$0.00",
            "A real zero keeps the large-price decimal format")
+    for compact in [false, true] {
+      expect(MarketLockScreenFormatting.price("123.5", locale: locale, compact: compact) == "123.50"
+        && MarketLockScreenFormatting.price("1", locale: locale, compact: compact) == "1.00"
+        && MarketLockScreenFormatting.price("9999.99", locale: locale, compact: compact) == "9,999.99",
+        "Prices from 1 up to the compact threshold keep two fixed decimals like the App")
+    }
     expect(MarketLockScreenFormatting.price("77447.7", locale: locale) == "77,447.7",
            "The watchlist price omits the currency symbol while retaining numeric precision")
     expect(MarketLockScreenFormatting.price("77447.7", locale: locale, currency: true) == "$77,447.7",
@@ -35,16 +51,16 @@ struct MarketLockScreenViewTests {
       for (input, expected) in [
         ("9999.99", "9,999.99"),
         ("9999.994", "9,999.99"),
-        ("9999.99999999999999999999", "10,000"),
+        ("9999.99999999999999999999", "10,000.00"),
         ("10000", "10,000.0"),
         ("10000.04", "10,000.0"),
-        ("10000.05", "10,000.0"),
+        ("10000.05", "10,000.1"),
         ("10000.06", "10,000.1"),
         ("77447.24", "77,447.2"),
         ("77447.26", "77,447.3"),
         ("99999.96", "100,000.0"),
         ("123456789.12", "123,456,789.1"),
-        ("9007199254740993.25", "9,007,199,254,740,993.2"),
+        ("9007199254740993.25", "9,007,199,254,740,993.3"),
       ] {
         expect(MarketLockScreenFormatting.price(input, locale: locale, currency: currency,
           compact: compact) == prefix + expected,
@@ -63,10 +79,19 @@ struct MarketLockScreenViewTests {
         fixedDecimals: true) == expected,
         "The large-price card retains two decimals above the compact-format threshold")
     }
-    expect(MarketLockScreenFormatting.price("0.028765", locale: locale) == "0.028765",
-           "Sub-dollar assets retain their significant fractional digits")
-    expect(MarketLockScreenFormatting.price("0.028765", locale: locale, compact: true) == "0.02876",
-           "The circular price limits significant digits to fit its smaller area")
+    for compact in [false, true] {
+      expect(MarketLockScreenFormatting.price("2.125", locale: locale, compact: compact) == "2.13"
+        && MarketLockScreenFormatting.price("2.135", locale: locale, compact: compact) == "2.14",
+        "Two-decimal prices round half up like the App and the Home Screen widgets")
+    }
+    expect(MarketLockScreenFormatting.price("0.028765", locale: locale) == "0.02877",
+           "Sub-dollar prices keep their leading zeros plus four significant digits, like the App")
+    expect(MarketLockScreenFormatting.price("0.028765", locale: locale, compact: true) == "0.02877",
+           "The circular price follows the same sub-dollar rule")
+    expect(MarketLockScreenFormatting.price("0.54088576", locale: locale) == "0.5409"
+      && MarketLockScreenFormatting.price("0.00303386", locale: locale) == "0.003034"
+      && MarketLockScreenFormatting.price("0.5", locale: locale) == "0.5",
+           "Sub-dollar prices round half up and drop trailing zeros")
     for (price, exponent) in [("0.000000001", "-9"), ("0.000000000000000001", "-18")] {
       expect(MarketLockScreenFormatting.price(price, locale: locale, compact: true) == "1E\(exponent)",
              "Tiny positive circular prices must not display a false zero")
@@ -124,6 +149,31 @@ struct MarketLockScreenViewTests {
     let zeroSize = MarketLockScreenChartGeometry(points: points).coordinates(in: .zero)
     expect(zeroSize.count == 3 && zeroSize.allSatisfy { $0 == .zero },
            "A zero-sized layout keeps coordinates finite")
+    for style in [MarketLockScreenStyle.watchlist, .compact, .price, .chart] {
+      let cached = renderCachedPrice("123.45", age: 86400, at: now, style: style)
+      expect(cached == renderCachedPrice("123.45", age: 3 * 86400, at: now, style: style),
+             "\(style) renders the same layout regardless of the cache date")
+      expect(cached != renderCachedPrice("456.78", age: 86400, at: now, style: style),
+             "\(style) still renders the cached price")
+    }
     print("MarketLockScreenViewTests: \(checks) checks passed")
+  }
+
+  @MainActor private static func renderCachedPrice(_ price: String, age: TimeInterval, at now: Date,
+                                                   style: MarketLockScreenStyle) -> Data {
+    let asset = MarketWidgetAsset.defaults[0]
+    let quote = MarketWidgetQuote(asset: asset, price: price, change24h: "2.5",
+      fetchedAt: now.addingTimeInterval(-age))
+    let row = MarketWidgetRow(asset: asset, quote: quote, failed: true)
+    let entry = MarketWidgetEntry(date: now, configuration: .initial, rows: [row],
+      isWatchlist: style == .watchlist, selectionUnavailable: false, isGalleryPreview: true)
+    let renderer = ImageRenderer(content: MarketLockScreenView(entry: entry, style: style)
+      .frame(width: style == .compact ? 64 : 160, height: 64)
+      .environment(\.colorScheme, .light))
+    renderer.scale = 2
+    guard let data = renderer.cgImage?.dataProvider?.data else {
+      preconditionFailure("Unable to render \(style)")
+    }
+    return data as Data
   }
 }

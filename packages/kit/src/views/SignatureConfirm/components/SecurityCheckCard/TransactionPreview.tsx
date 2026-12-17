@@ -58,7 +58,9 @@ function SimulationAssetText({ asset }: { asset: ISimulationAsset }) {
         overflowWrap: 'break-word',
       }}
     >
-      {`${sign}${amount}  ${getSimulationAssetLabel(asset)}`}
+      {[`${sign}${amount}`, getSimulationAssetLabel(asset)]
+        .filter(Boolean)
+        .join('  ')}
     </SizableText>
   );
 }
@@ -118,6 +120,7 @@ function SimulationAssetGroups({
                 size="xs"
                 flexShrink={0}
                 {...getSimulationAssetIconProps(asset)}
+                symbol={getSimulationAssetLabel(asset)}
               />
               <YStack flex={1} minWidth={0}>
                 <SimulationAssetText asset={asset} />

@@ -16,7 +16,6 @@ import {
   XStack,
   YStack,
   getFontSize,
-  useKeyboardHeight,
 } from '@onekeyhq/components';
 import type { IInputRef } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
@@ -56,8 +55,8 @@ import { getAggressiveLimitPriceWarning } from '../../utils/aggressiveLimitPrice
 import { resolveTpSlTriggerPx } from '../../utils/resolveTpSlTriggerPx';
 import { buildDefaultTpSlPercent } from '../../utils/tpslSeed';
 import {
-  PERP_DIALOG_BUTTON_SIZE,
   PERP_KEYBOARD_AWARE_DIALOG_CONTENT_CONTAINER_PROPS,
+  usePerpDialogButtonSize,
 } from '../PerpDialogLayout';
 import { PerpKeyboardAwareDialogContent } from '../PerpKeyboardAwareDialogContent';
 import { PerpsSlider } from '../PerpsSlider';
@@ -96,15 +95,13 @@ interface IAddPositionFormProps extends IAddPositionParams {
 const AddPositionForm = memo(
   ({ coin, isBuy, accountAddress, onClose }: IAddPositionFormProps) => {
     const intl = useIntl();
-    const keyboardHeight = useKeyboardHeight();
+    const dialogButtonSize = usePerpDialogButtonSize();
     const actions = useHyperliquidActions();
     const ensureTradingEnabled = useEnsureTradingEnabled();
     const [activeAccount] = usePerpsActiveAccountAtom();
     const [{ isConnected }] = useConnectionStateAtom();
     const [tradingPreferences] = usePerpsTradingPreferencesAtom();
     const sizeInputUnit = tradingPreferences.sizeInputUnit ?? 'usd';
-    const tpslButtonPaddingTop =
-      keyboardHeight > 0 || !platformEnv.isNative ? 0 : '$4';
     const [allMids] = usePerpsAllMidsAtom();
     const activePositions = usePerpsAccountScopedActivePositions();
     const currentPosition = useMemo(
@@ -524,6 +521,7 @@ const AddPositionForm = memo(
       }
       setIsSubmitting(true);
       try {
+        const expectedSigner = actions.current.captureOrderSigner();
         await ensureTradingEnabled();
         const latestTargetData = await fetchTargetAssetData();
         const latestAssetData = latestTargetData.data;
@@ -557,18 +555,9 @@ const AddPositionForm = memo(
           leverage: latestPositionSnapshot?.leverage?.value ?? leverage,
           szDecimals: latestSzDecimals,
         });
-        // Re-resolve slider sizes against the refreshed max so a 100% drag
-        // cannot fall out of range while the dialog was open.
-        const latestSize = resolveTradingSize({
-          sizeInputMode,
-          manualSize: amount,
-          sizePercent,
-          side: isBuy ? 'long' : 'short',
-          maxSize: latestMaxSize,
-          szDecimals: latestSzDecimals,
-        });
+        // A new maximum must not resize the quantity used for the cost preview.
         const latestValidation = validateAddPositionOrder({
-          size: latestSize,
+          size: localValidation.size,
           price: latestPrice,
           maxSize: latestMaxSize,
           szDecimals: latestSzDecimals,
@@ -599,6 +588,7 @@ const AddPositionForm = memo(
         const orderParams = {
           coin,
           expectedAccountAddress: accountAddress,
+          expectedSigner,
           isBuy,
           size: latestValidation.size,
           price: latestPrice,
@@ -630,7 +620,6 @@ const AddPositionForm = memo(
     }, [
       accountAddress,
       actions,
-      amount,
       coin,
       effectivePrice,
       ensureTradingEnabled,
@@ -649,8 +638,6 @@ const AddPositionForm = memo(
       orderType,
       resolvedSize,
       showValidationToast,
-      sizeInputMode,
-      sizePercent,
       slType,
       slValue,
       szDecimals,
@@ -750,6 +737,10 @@ const AddPositionForm = memo(
           onChange={handleManualSizeChange}
           sizeInputMode={sizeInputMode}
           sliderPercent={sizePercent}
+          onSliderPercentChange={
+            platformEnv.isNative ? handleSliderPercentChange : undefined
+          }
+          sliderDisabled={isSubmitting || !isTargetAssetReady}
           onRequestManualMode={switchToManual}
           leverage={leverage}
           allowMarginInput
@@ -882,11 +873,11 @@ const AddPositionForm = memo(
             )}
           </XStack>
         </YStack>
-        <YStack pt={tpslButtonPaddingTop}>
-          <TradingGuardWrapper buttonSize={PERP_DIALOG_BUTTON_SIZE}>
+        <YStack pt={platformEnv.isNative ? '$4' : 0}>
+          <TradingGuardWrapper buttonSize={dialogButtonSize}>
             <Button
               testID={PerpTestIDs.AddPositionConfirmButton}
-              size={PERP_DIALOG_BUTTON_SIZE}
+              size={dialogButtonSize}
               variant="primary"
               // Stays pressable on a load failure so the press can explain
               // itself and retry, instead of leaving a dead button after
@@ -918,11 +909,13 @@ export function showAddPositionDialog({
 }: IAddPositionParams & {
   intl: IntlShape;
 }) {
+  // Keep the sheet above the tab bar when the inline keypad expands.
   const dialogInstance = Dialog.show({
     title: intl.formatMessage({
       id: ETranslations.add_position__title,
     }),
     disableDrag: true,
+    iosSheetWithInlineKeyboard: true,
     renderContent: (
       <PerpsAccountSelectorProviderMirror>
         <PerpsProviderMirror>

@@ -68,7 +68,12 @@ export function RecommendItem({
       }}
     >
       <XStack gap={compact ? '$2' : '$3'} ai="center" flexShrink={1}>
-        <MarketTokenIcon uri={icon} size="md" networkId={networkId} />
+        <MarketTokenIcon
+          uri={icon}
+          size="md"
+          networkId={networkId}
+          symbol={symbol}
+        />
         <YStack
           flexShrink={1}
           {...(platformEnv.isNativeAndroid

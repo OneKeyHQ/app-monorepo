@@ -14,6 +14,7 @@ import {
   useMedia,
 } from '@onekeyhq/components';
 import { useMarketWatchListV2Atom } from '@onekeyhq/kit/src/states/jotai/contexts/marketV2/atoms';
+import { formatMarketStockListingLines } from '@onekeyhq/kit/src/utils/marketStockListingLines';
 import { CommunityRecognizedBadge } from '@onekeyhq/kit/src/views/Market/components/CommunityRecognizedBadge';
 import {
   StockSourceLogo,
@@ -207,6 +208,14 @@ export function UniversalSearchV2MarketTokenItem({
     network,
   });
   const listingStockId = isStockListing ? stockId?.trim() : undefined;
+  // A stock listing leads with the company name and puts the ticker under it,
+  // like the Market stock list; tokens keep symbol over name.
+  const displaySymbol = formatTokenSymbolForDisplay(symbol);
+  const stockLines = isStockListing
+    ? formatMarketStockListingLines({ name, ticker: displaySymbol })
+    : undefined;
+  const titleText = stockLines?.title ?? displaySymbol;
+  const subtitleText = stockLines ? stockLines.subtitle : name;
   const isLegacyNavigation = !isStockListing && !network;
   const isContractAddressVisible = shouldRenderContractAddress({
     address,
@@ -286,6 +295,7 @@ export function UniversalSearchV2MarketTokenItem({
             uris={logoUrls}
             size="sm"
             networkId={network}
+            symbol={symbol}
           />
           <YStack flex={1} minWidth={0}>
             <XStack ai="center" gap="$1" minWidth={0}>
@@ -294,7 +304,7 @@ export function UniversalSearchV2MarketTokenItem({
                 numberOfLines={1}
                 flexShrink={1}
               >
-                {formatTokenSymbolForDisplay(symbol)}
+                {titleText}
               </SizableText>
               {isStockListing ? null : (
                 <>
@@ -318,7 +328,7 @@ export function UniversalSearchV2MarketTokenItem({
               )}
             </XStack>
             <XStack ai="center" gap="$0.5" minWidth={0}>
-              {name ? (
+              {subtitleText ? (
                 <SizableText
                   size="$bodySm"
                   color="$textSubdued"
@@ -327,12 +337,12 @@ export function UniversalSearchV2MarketTokenItem({
                   flexShrink={1}
                   maxWidth={isContractAddressVisible ? '52%' : '100%'}
                 >
-                  {name}
+                  {subtitleText}
                 </SizableText>
               ) : null}
               {isContractAddressVisible ? (
                 <>
-                  {name ? (
+                  {subtitleText ? (
                     <SizableText size="$bodySm" color="$textSubdued">
                       |
                     </SizableText>

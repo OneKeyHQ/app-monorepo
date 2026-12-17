@@ -1,6 +1,9 @@
 import { cloneDeep } from 'lodash';
 
+import type { INotificationPushSettings } from '@onekeyhq/shared/types/notification';
+
 import { SimpleDbEntityNotificationSettings } from '../../dbs/simple/entity/SimpleDbEntityNotificationSettings';
+import { notificationsAtom } from '../../states/jotai/atoms';
 
 import ServiceNotification from './ServiceNotification';
 
@@ -9,6 +12,7 @@ import type {
   IAccountActivityNotificationSettings,
   ISimpleDbNotificationSettings,
 } from '../../dbs/simple/entity/SimpleDbEntityNotificationSettings';
+import type { INotificationsPersistAtomData } from '../../states/jotai/atoms/notifications';
 
 jest.mock('@onekeyhq/shared/src/utils/notificationsUtils', () => ({
   __esModule: true,
@@ -270,6 +274,77 @@ describe('ServiceNotification account activity after account removal', () => {
       wallet: buildSettings(['live-account']),
     });
     expect(settings).toEqual(snapshot);
+  });
+
+  const lastAtomUpdate = () => {
+    const { calls } = jest.mocked(notificationsAtom.set).mock;
+    return calls[calls.length - 1][0] as (
+      value: INotificationsPersistAtomData,
+    ) => INotificationsPersistAtomData;
+  };
+  const dismissAt = (maxAccountCount: number) =>
+    ServiceNotification.prototype.dismissAccountLimitAlert.call(
+      {} as ServiceNotification,
+      { maxAccountCount },
+    );
+  const saveLimit = (maxAccount: number) =>
+    ServiceNotification.prototype.saveMaxAccountCount.call(
+      {
+        backgroundApi: {
+          simpleDb: {
+            notificationSettings: {
+              backupPrimeAccountActivityNotificationSettings: jest.fn(),
+            },
+          },
+        },
+      } as unknown as ServiceNotification,
+      { serverSettings: { maxAccount } as INotificationPushSettings },
+    );
+
+  it('records a close of the account-limit notice for the limit in force', async () => {
+    await dismissAt(50);
+    const next = lastAtomUpdate()({
+      maxAccountCount: 50,
+    } as INotificationsPersistAtomData);
+
+    expect(next.accountLimitAlertDismissedFor).toBe(50);
+  });
+
+  it('drops a close from a notice naming a limit the background has replaced', async () => {
+    // The notice the user closes still names 50, while the background has
+    // already moved the limit to 100.
+    await dismissAt(50);
+    const current = { maxAccountCount: 100 } as INotificationsPersistAtomData;
+
+    expect(lastAtomUpdate()(current)).toBe(current);
+  });
+
+  it('shows the account-limit notice again when the limit changes, even back to the closed one', async () => {
+    let state = {
+      maxAccountCount: 50,
+      accountLimitAlertDismissedFor: 50,
+    } as INotificationsPersistAtomData;
+
+    await saveLimit(100);
+    state = lastAtomUpdate()(state);
+    expect(state.maxAccountCount).toBe(100);
+    expect(state.accountLimitAlertDismissedFor).toBeUndefined();
+
+    await saveLimit(50);
+    state = lastAtomUpdate()(state);
+    expect(state.maxAccountCount).toBe(50);
+    expect(state.accountLimitAlertDismissedFor).toBeUndefined();
+  });
+
+  it('keeps the close while the limit stays the same', async () => {
+    const state = {
+      maxAccountCount: 50,
+      accountLimitAlertDismissedFor: 50,
+    } as INotificationsPersistAtomData;
+
+    await saveLimit(50);
+
+    expect(lastAtomUpdate()(state)).toBe(state);
   });
 
   it('filters deleted Prime backup accounts after restoring live preferences', async () => {

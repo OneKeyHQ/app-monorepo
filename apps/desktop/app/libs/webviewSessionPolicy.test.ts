@@ -1,3 +1,7 @@
+import { EventEmitter } from 'node:events';
+
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+
 import {
   NEW_WINDOW_DOWNLOAD_HANDOFF_TTL_MS,
   USER_ACTIVATION_WINDOW_MS,
@@ -112,6 +116,37 @@ describe('webviewSessionPolicy', () => {
     });
     expect(userGesture.preventDefault).not.toHaveBeenCalled();
     expect(onBlocked).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears activation once using the original ID after WebContents is destroyed', () => {
+    const policy = new WebviewDownloadPolicy();
+    const clearWebContents = jest.spyOn(policy, 'clearWebContents');
+    let destroyed = false;
+    const contents = Object.defineProperty(new EventEmitter(), 'id', {
+      get() {
+        if (destroyed) {
+          throw new OneKeyLocalError('WebContents is destroyed');
+        }
+        return 10;
+      },
+    }) as EventEmitter & Pick<WebContents, 'id'>;
+
+    const handoff = {
+      sourceWebContentsId: 10,
+      url: 'https://dapp.example/export.csv',
+    };
+    policy.trackWebContents(contents);
+    contents.emit('input-event', {}, { type: 'mouseDown' });
+    expect(policy.recordNewWindowHandoff(handoff)).toBe(true);
+    contents.emit('input-event', {}, { type: 'mouseDown' });
+
+    destroyed = true;
+    expect(() => contents.emit('destroyed')).not.toThrow();
+    contents.emit('destroyed');
+
+    expect(clearWebContents).toHaveBeenCalledTimes(1);
+    expect(clearWebContents).toHaveBeenCalledWith(10);
+    expect(policy.recordNewWindowHandoff(handoff)).toBe(false);
   });
 
   it('preserves user-initiated new-window downloads across loadURL handoff and redirects once', () => {

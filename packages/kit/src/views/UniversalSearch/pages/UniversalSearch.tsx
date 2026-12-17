@@ -77,6 +77,7 @@ import type {
 } from '@onekeyhq/shared/src/routes/universalSearch';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import { isMarketSearchStockListing } from '@onekeyhq/shared/src/utils/marketSearchStock';
+import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import type { IMarketStockPublicItem } from '@onekeyhq/shared/types/marketV2';
 import type {
@@ -99,11 +100,14 @@ import { useHomeTokenListSnapshot } from '../../../states/jotai/contexts/tokenLi
 import { HomeTokenListProviderMirrorWrapper } from '../../Home/components/HomeTokenListProvider';
 import { MarketWatchListProviderMirror } from '../../Market/MarketWatchListProviderMirror';
 import { MarketWatchListProviderMirrorV2 } from '../../Market/MarketWatchListProviderMirrorV2';
+import { SETTINGS_CONTACT_US_ITEM_ID } from '../../Setting/pages/Tab/settingsSearchUtils';
 import { MarketTableHeader } from '../components/MarketTableHeader';
 import {
   UniversalSearchAccountAssetItem,
   UniversalSearchAddressItem,
+  UniversalSearchCustomerSupportItem,
   UniversalSearchDappItem,
+  UniversalSearchHelpCenterItem,
   UniversalSearchPerpItem,
   UniversalSearchSettingsItem,
   UniversalSearchV2MarketTokenItem,
@@ -114,6 +118,7 @@ import {
   toUniversalSearchStockItem,
   useUniversalSearchSelectorTokens,
 } from '../components/UniversalSearchMarketResults';
+import { isCustomerSupportSearchQuery } from '../customerSupportSearch';
 import { useSettingsSearch } from '../hooks/useSettingsSearch';
 import { useUniversalSearchMarketPress } from '../hooks/useUniversalSearchMarketPress';
 import { UniversalSearchTestIDs } from '../testIDs';
@@ -143,6 +148,10 @@ interface IUniversalSection {
 const SEARCH_DEBOUNCE_MS = 500;
 // The longest the other results wait for the stock search's first page.
 const STOCK_FIRST_PAGE_WAIT_MS = 3000;
+// How long, from the start of a search, the results wait for help center
+// articles. Articles that land before the other rounds finish are always
+// used; a response later than both is left out of that search.
+const HELP_CENTER_RESULT_WAIT_MS = 1500;
 // The modal width every other modal opens at.
 const DEFAULT_MODAL_CONTENT_MAX_WIDTH = 640;
 const LIQUID_GLASS_SEARCH_BAR_CONTAINER_PROPS = {
@@ -159,6 +168,7 @@ const getSearchTypes = (): EUniversalSearchType[] => {
     !platformEnv.isWebDappMode && EUniversalSearchType.AccountAssets,
     !platformEnv.isWebDappMode && EUniversalSearchType.Dapp,
     EUniversalSearchType.Perp,
+    EUniversalSearchType.HelpCenter,
   ].filter(Boolean);
 };
 
@@ -175,12 +185,13 @@ const isBackgroundSearchType = (type: EUniversalSearchType) =>
   type !== EUniversalSearchType.MarketStock;
 
 // Default scope for the global universal search: every bg-searchable category
-// plus Settings, which is injected client-side rather than via the bg search
-// types. A caller can pass a narrower `filterTypes` (e.g. the browser tab uses
-// `[Dapp]`) to restrict which categories appear.
+// plus Settings and customer support, which are injected client-side rather
+// than via the bg search types. A caller can pass a narrower `filterTypes`
+// (e.g. the browser tab uses `[Dapp]`) to restrict which categories appear.
 const getDefaultFilterTypes = (): EUniversalSearchType[] => [
   ...getSearchTypes(),
   EUniversalSearchType.Settings,
+  EUniversalSearchType.CustomerSupport,
 ];
 
 const DEFAULT_SLICE_LIMIT = 5;
@@ -298,9 +309,44 @@ export function UniversalSearch({
   const shouldIncludeSettings = allowedSearchTypeSet.has(
     EUniversalSearchType.Settings,
   );
+  const shouldIncludeHelpCenter = allowedSearchTypeSet.has(
+    EUniversalSearchType.HelpCenter,
+  );
   const shouldIncludeMarketTrending =
     !isTravelMode &&
     allowedSearchTypeSet.has(EUniversalSearchType.V2MarketToken);
+  // Travel mode turns every support entry off, so search offers none either.
+  const shouldIncludeCustomerSupport =
+    !isTravelMode &&
+    allowedSearchTypeSet.has(EUniversalSearchType.CustomerSupport);
+  const customerSupportTitle = intl.formatMessage({
+    id: ETranslations.global_contact_us,
+  });
+  const isCustomerSupportQuery = useCallback(
+    (query: string) =>
+      shouldIncludeCustomerSupport &&
+      isCustomerSupportSearchQuery(query, customerSupportTitle),
+    [customerSupportTitle, shouldIncludeCustomerSupport],
+  );
+  // Answered from the query alone, never by a background round, so a support
+  // query shows it at once. It leads All and never joins a type tab.
+  const customerSupportSection = useMemo<IUniversalSection>(
+    () => ({
+      tabIndex: getUniversalSearchTabIndex(
+        EUniversalSearchType.CustomerSupport,
+      ),
+      type: EUniversalSearchType.CustomerSupport,
+      title: intl.formatMessage({ id: ETranslations.settings_support_hub }),
+      data: [
+        {
+          type: EUniversalSearchType.CustomerSupport,
+          payload: { title: customerSupportTitle },
+        },
+      ],
+    }),
+    [customerSupportTitle, intl],
+  );
+  const showsCustomerSupport = isCustomerSupportQuery(searchValue);
 
   const tabTitles = useMemo(() => {
     return [
@@ -333,6 +379,9 @@ export function UniversalSearch({
         intl.formatMessage({
           id: ETranslations.global_settings,
         }),
+      intl.formatMessage({
+        id: ETranslations.settings_help_center,
+      }),
     ].filter(Boolean);
   }, [intl]);
 
@@ -564,6 +613,9 @@ export function UniversalSearch({
       getSearchTypes().filter(
         (type) =>
           isBackgroundSearchType(type) &&
+          // Help center comes from a separate, slower endpoint; it is
+          // requested alongside these rounds with its own wait budget.
+          type !== EUniversalSearchType.HelpCenter &&
           !PRIMARY_SEARCH_TYPES.includes(type) &&
           allowedSearchTypeSet.has(type),
       ),
@@ -724,10 +776,29 @@ export function UniversalSearch({
         });
       }
 
+      if (result?.[EUniversalSearchType.HelpCenter]?.items?.length) {
+        const data = result[EUniversalSearchType.HelpCenter]
+          .items as IUniversalSearchResultItem[];
+        searchResultSections.push({
+          tabIndex: getUniversalSearchTabIndex(EUniversalSearchType.HelpCenter),
+          type: EUniversalSearchType.HelpCenter,
+          title: intl.formatMessage({
+            id: ETranslations.settings_help_center,
+          }),
+          ...buildSectionData(data),
+        });
+      }
+
       if (includeSettings) {
         const settingsResults = platformEnv.isWeb ? [] : searchSettings(input);
-        if (settingsResults.length > 0) {
-          const data = settingsResults as IUniversalSearchResultItem[];
+        // Support already leads the results of a support search, so its
+        // settings entry would only repeat it.
+        const data: IUniversalSearchResultItem[] = isCustomerSupportQuery(input)
+          ? settingsResults.filter(
+              (item) => item.payload.id !== SETTINGS_CONTACT_US_ITEM_ID,
+            )
+          : settingsResults;
+        if (data.length > 0) {
           searchResultSections.push({
             tabIndex: getUniversalSearchTabIndex(EUniversalSearchType.Settings),
             type: EUniversalSearchType.Settings,
@@ -741,7 +812,13 @@ export function UniversalSearch({
 
       return searchResultSections.toSorted((a, b) => a.tabIndex - b.tabIndex);
     },
-    [buildDappSectionData, buildSectionData, intl, searchSettings],
+    [
+      buildDappSectionData,
+      buildSectionData,
+      intl,
+      isCustomerSupportQuery,
+      searchSettings,
+    ],
   );
 
   const mergeSearchResultSections = useCallback(
@@ -875,6 +952,25 @@ export function UniversalSearch({
         // aggregate sub-token (contract-address) matching is preserved.
         aggregateTokenListCacheMap: undefined,
       };
+      // Requested alongside the other rounds and kept as soon as it lands.
+      let helpCenterResult: IUniversalSearchBatchResult = {};
+      const helpCenterRequest = shouldIncludeHelpCenter
+        ? backgroundApiProxy.serviceUniversalSearch
+            .universalSearchOfHelpCenter({ input })
+            .then((helpCenter) => {
+              helpCenterResult = {
+                [EUniversalSearchType.HelpCenter]: helpCenter,
+              };
+            })
+            .catch((error) => {
+              console.error('[universalSearch] help center failed', error);
+            })
+        : undefined;
+      const helpCenterDeadline = helpCenterRequest
+        ? timerUtils.wait(HELP_CENTER_RESULT_WAIT_MS)
+        : undefined;
+      let paintedSections: IUniversalSection[] = [];
+      let searchFailed = false;
       try {
         // Skip the primary round entirely when the active scope excludes all
         // primary categories (e.g. browser search scoped to `[Dapp]`).
@@ -924,26 +1020,45 @@ export function UniversalSearch({
             includeSettings: shouldIncludeSettings,
           });
         }
-        const mergedSections = mergeSearchResultSections(
+        paintedSections = mergeSearchResultSections(
           primarySections,
           deferredSections,
         );
-        setSections(mergedSections);
-        setSearchStatus(ESearchStatus.done);
-        setPendingAnalytics({ input, run, sections: mergedSections });
       } catch (error) {
         if (isResponseStale()) {
           return;
         }
         console.error('[universalSearch] search failed', error);
-        if (primarySections.length > 0) {
-          setSections(primarySections);
+        searchFailed = true;
+        paintedSections = primarySections;
+      }
+      if (helpCenterRequest && helpCenterDeadline) {
+        // Show what is ready; an empty set keeps the skeleton rather than
+        // flashing "No results" before the articles arrive.
+        if (paintedSections.length > 0) {
+          setSections(paintedSections);
           setSearchStatus(ESearchStatus.done);
-          setPendingAnalytics({ input, run, sections: primarySections });
+        }
+        // Only the wait past the other rounds is capped: a response that has
+        // already landed is used even when the budget has run out.
+        await Promise.race([helpCenterRequest, helpCenterDeadline]);
+        if (isResponseStale()) {
           return;
         }
-        setSections([]);
-        setSearchStatus(ESearchStatus.done);
+        paintedSections = mergeSearchResultSections(
+          paintedSections,
+          buildSearchResultSections({ result: helpCenterResult, input }),
+        );
+      }
+      setSections(paintedSections);
+      setSearchStatus(ESearchStatus.done);
+
+      const shownSections = isCustomerSupportQuery(input)
+        ? [customerSupportSection, ...paintedSections]
+        : paintedSections;
+      // A failed search with nothing to show is not logged as a query.
+      if (!searchFailed || shownSections.length > 0) {
+        setPendingAnalytics({ input, run, sections: shownSections });
       }
     } else {
       setSections([]);
@@ -985,18 +1100,26 @@ export function UniversalSearch({
       }));
 
       // When focused in Market tab, prioritize Stocks, then Tokens, then Perps.
-      if (isFocusInMarketTab) {
-        return prioritizeMarketFocusedSections(sectionsWithSliceData, {
-          stocks: STOCK_TAB_INDEX,
-          market: MARKET_TAB_INDEX,
-          perp: PRIORITIZED_SECONDARY_TAB_INDEX,
-        });
-      }
-
-      return sectionsWithSliceData;
+      const resultSections = isFocusInMarketTab
+        ? prioritizeMarketFocusedSections(sectionsWithSliceData, {
+            stocks: STOCK_TAB_INDEX,
+            market: MARKET_TAB_INDEX,
+            perp: PRIORITIZED_SECONDARY_TAB_INDEX,
+          })
+        : sectionsWithSliceData;
+      return showsCustomerSupport
+        ? [customerSupportSection, ...resultSections]
+        : resultSections;
     }
     return displaySections.filter((i) => i.title === activeTab);
-  }, [activeTab, displaySections, isFocusInMarketTab, isInAllTab]);
+  }, [
+    activeTab,
+    customerSupportSection,
+    displaySections,
+    isFocusInMarketTab,
+    isInAllTab,
+    showsCustomerSupport,
+  ]);
 
   // Searches that cover stocks or tokens follow the Market detail selector on
   // both desktop and mobile: its skeleton under a tab bar that already shows
@@ -1179,6 +1302,22 @@ export function UniversalSearch({
               source={source}
             />
           );
+        case EUniversalSearchType.HelpCenter:
+          return (
+            <UniversalSearchHelpCenterItem
+              item={item}
+              getSearchInput={getSearchInput}
+              source={source}
+            />
+          );
+        case EUniversalSearchType.CustomerSupport:
+          return (
+            <UniversalSearchCustomerSupportItem
+              item={item}
+              getSearchInput={getSearchInput}
+              source={source}
+            />
+          );
         default:
           return null;
       }
@@ -1220,6 +1359,10 @@ export function UniversalSearch({
           return `${type}-${payload.name}-${index}`;
         case EUniversalSearchType.Settings:
           return `${type}-${payload.title}-${index}`;
+        case EUniversalSearchType.HelpCenter:
+          return `${type}-${payload.id}`;
+        case EUniversalSearchType.CustomerSupport:
+          return type;
         default:
           return String(index);
       }
@@ -1437,7 +1580,36 @@ export function UniversalSearch({
           />
         );
 
-      case ESearchStatus.loading:
+      case ESearchStatus.loading: {
+        // Support does not wait for the background rounds: when the search
+        // lands on All, a support query shows it above the skeleton, where
+        // the finished list puts it.
+        let loadingSupport: ReactNode = null;
+        if (showsCustomerSupport && initialTabName === tabTitles[0]) {
+          const section = customerSupportSection;
+          let sectionTitle: ReactNode;
+          if (!isMarketSearch) {
+            sectionTitle = renderSectionHeader({ section });
+          } else if (useMobileListOwner) {
+            sectionTitle = (
+              <MobileMarketSearchSectionTitle title={section.title} />
+            );
+          } else {
+            sectionTitle = (
+              <MarketSearchSectionTitle title={section.title} bg="$bgApp" />
+            );
+          }
+          loadingSupport = (
+            <YStack pt={isMarketSearch ? '$2.5' : undefined}>
+              {sectionTitle}
+              {section.data.map((item, index) => (
+                <Fragment key={keyExtractor(item, index)}>
+                  {renderItem({ item })}
+                </Fragment>
+              ))}
+            </YStack>
+          );
+        }
         if (isMarketSearch) {
           return (
             <>
@@ -1448,6 +1620,7 @@ export function UniversalSearch({
                 onTabPress={noop}
                 focusedTab={loadingFocusedTab}
               />
+              {loadingSupport}
               {useMobileListOwner ? (
                 <MobileSelectorSearchSkeleton tableLayout={tableLayout} />
               ) : (
@@ -1457,12 +1630,16 @@ export function UniversalSearch({
           );
         }
         return (
-          <YStack px="$5" pt="$5">
-            <SkeletonItem />
-            <SkeletonItem />
-            <SkeletonItem />
-          </YStack>
+          <>
+            {loadingSupport}
+            <YStack px="$5" pt="$5">
+              <SkeletonItem />
+              <SkeletonItem />
+              <SkeletonItem />
+            </YStack>
+          </>
         );
+      }
 
       case ESearchStatus.done: {
         let content: ReactNode;
@@ -1607,6 +1784,10 @@ export function UniversalSearch({
     tokensTabTitle,
     renderMarketAll,
     handleStockRowPress,
+    showsCustomerSupport,
+    initialTabName,
+    tabTitles,
+    customerSupportSection,
   ]);
 
   return (

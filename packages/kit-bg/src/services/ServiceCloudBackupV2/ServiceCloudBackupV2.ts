@@ -2,6 +2,7 @@ import { Mutex } from 'async-mutex';
 import { cloneDeep } from 'lodash';
 
 import { decryptAsync } from '@onekeyhq/core/src/secret';
+import { getPbkdf2KdfParamsForNonDbTx } from '@onekeyhq/shared/src/appCrypto/modules/pbkdf2';
 import {
   backgroundClass,
   backgroundMethod,
@@ -16,6 +17,9 @@ import type {
 } from '@onekeyhq/shared/src/cloudBackup/cloudBackupTypes';
 import { ECloudBackupProviderType } from '@onekeyhq/shared/src/cloudBackup/cloudBackupTypes';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { EOneKeyErrorClassNames } from '@onekeyhq/shared/src/errors/types/errorTypes';
+import errorUtils from '@onekeyhq/shared/src/errors/utils/errorUtils';
+import { getLocalSecretEnvelopeCredentialIssue } from '@onekeyhq/shared/src/errors/utils/localSecretEnvelopeErrorData';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 import { ETranslations } from '@onekeyhq/shared/src/locale/enum/translations';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -46,6 +50,11 @@ export type IBackupStatus = {
   hasBackup: boolean;
   lastBackupTime?: number;
   backupSize?: number;
+};
+
+type ICloudBackupRestoreStatus = {
+  success: boolean;
+  localStorageUnavailable?: true;
 };
 
 @backgroundClass()
@@ -115,15 +124,19 @@ class ServiceCloudBackupV2 extends ServiceBase {
     );
   }
 
+  beginLocalRecoveryReset() {
+    this.localRecoveryResetting = true;
+    this.recoveryGeneration += 1;
+    this.clearPreparedLocalRestore();
+  }
+
   @backgroundMethod()
   async prepareLocalRecoveryForReset({
     preserve,
   }: {
     preserve: boolean;
   }): Promise<void> {
-    this.localRecoveryResetting = true;
-    this.recoveryGeneration += 1;
-    this.clearPreparedLocalRestore();
+    if (!this.localRecoveryResetting) this.beginLocalRecoveryReset();
     let cancellationFailed = false;
     for (const taskUUID of this.recoveryImportTasks) {
       try {
@@ -136,11 +149,15 @@ class ServiceCloudBackupV2 extends ServiceBase {
         cancellationFailed = true;
       }
     }
-    await this.recoveryImportMutex.runExclusive(async () => {
-      if (!platformEnv.isNativeIOS && !platformEnv.isNativeAndroid) return;
-      const { default: cache } = await import('./localBackupPasswordCache');
-      await cache.prepareForReset({ preserve });
-    });
+    try {
+      await this.recoveryImportMutex.runExclusive(async () => {
+        if (!platformEnv.isNativeIOS && !platformEnv.isNativeAndroid) return;
+        const { default: cache } = await import('./localBackupPasswordCache');
+        await cache.prepareForReset({ preserve });
+      });
+    } catch (error) {
+      if (!cancellationFailed) throw error;
+    }
     if (cancellationFailed)
       throw new OneKeyLocalError('Recovery import cancellation failed');
   }
@@ -474,6 +491,7 @@ class ServiceCloudBackupV2 extends ServiceBase {
       ),
       allowRawPassword: true,
       sharedScene: EAppCryptoSharedEncryptScene.cloudBackupV2PrivateData,
+      ...getPbkdf2KdfParamsForNonDbTx(),
     });
 
     console.log('serviceCloudBackupV2__toBase64');
@@ -663,6 +681,7 @@ class ServiceCloudBackupV2 extends ServiceBase {
         accountInfo,
       ),
       allowRawPassword: true,
+      ...getPbkdf2KdfParamsForNonDbTx(),
     });
 
     // Parse and return data
@@ -763,7 +782,7 @@ class ServiceCloudBackupV2 extends ServiceBase {
   async restorePreparedLocalBackup(params: {
     taskUUID: string;
     restoreId: string;
-  }): Promise<{ success: boolean } | null> {
+  }): Promise<ICloudBackupRestoreStatus | null> {
     if (!platformEnv.isNativeIOS && !platformEnv.isNativeAndroid) return null;
     const generation = this.recoveryGeneration;
     if (!this.isRecoveryActive(generation)) return null;
@@ -772,7 +791,7 @@ class ServiceCloudBackupV2 extends ServiceBase {
     this.clearPreparedLocalRestore();
     if (prepared.expiresAt <= Date.now()) return null;
     this.recoveryImportTasks.add(params.taskUUID);
-    // Authorization/import failures propagate, rather than retrying with a password.
+    // For a prepared restore, authorization errors propagate to the caller.
     try {
       const accountInfo = await this.getCloudAccountInfo();
       if (
@@ -782,12 +801,19 @@ class ServiceCloudBackupV2 extends ServiceBase {
         accountInfo.userId !== prepared.accountId
       )
         return null;
-      const { success } = await this.importBackup({
+      const result = await this.importBackup({
         transferData: prepared.transferData,
         taskUUID: params.taskUUID,
         generation,
       });
-      return this.isRecoveryActive(generation) ? { success } : null;
+      if (!this.isRecoveryActive(generation)) return null;
+      if (
+        'localStorageUnavailable' in result &&
+        result.localStorageUnavailable === true
+      ) {
+        return { success: false, localStorageUnavailable: true };
+      }
+      return { success: result.success };
     } catch (error) {
       if (this.isRecoveryActive(generation)) {
         await this.recoveryImportMutex.runExclusive(async () => {
@@ -902,8 +928,11 @@ class ServiceCloudBackupV2 extends ServiceBase {
       });
       if (!(await isActive()) || !this.isRecoveryActive(generation))
         return cancelledResult;
-      const { success, errorsInfo, taskUUID } =
-        await this.backgroundApi.servicePrimeTransfer.startImport({
+      let result: Awaited<
+        ReturnType<typeof this.backgroundApi.servicePrimeTransfer.startImport>
+      >;
+      try {
+        result = await this.backgroundApi.servicePrimeTransfer.startImport({
           taskUUID: params.taskUUID,
           selectedTransferData,
           includingDefaultNetworks: true,
@@ -911,10 +940,28 @@ class ServiceCloudBackupV2 extends ServiceBase {
           password: localPassword,
           localPassword,
         });
+      } catch (error) {
+        if (
+          !errorUtils.isErrorByClassName({
+            error,
+            className: EOneKeyErrorClassNames.LocalSecretEnvelopeUnavailable,
+          }) ||
+          getLocalSecretEnvelopeCredentialIssue(error)
+        ) {
+          throw error;
+        }
+        if (!(await isActive()) || !this.isRecoveryActive(generation))
+          return cancelledResult;
+        await this.backgroundApi.servicePrimeTransfer.resetImportProgress({
+          taskUUID: params.taskUUID,
+        });
+        return { ...cancelledResult, localStorageUnavailable: true as const };
+      }
 
       // Once writes start, reset waits for them to settle before erasing wallets.
       if (!(await isActive()) || !this.isRecoveryActive(generation))
         return cancelledResult;
+      const { success, errorsInfo, taskUUID } = result;
       await this.backgroundApi.servicePrimeTransfer.completeImportProgress({
         errorsInfo,
         taskUUID,

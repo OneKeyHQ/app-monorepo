@@ -35,6 +35,15 @@ export type IDownloadItemLike = Pick<
 > &
   Partial<Pick<DownloadItem, 'getURLChain'>>;
 
+type IWebviewInputSource = {
+  readonly id: number;
+  on(
+    event: 'input-event',
+    listener: (event: Event, inputDetails: InputEvent) => void,
+  ): void;
+  once(event: 'destroyed', listener: () => void): void;
+};
+
 export type IWebContentsIdLike = Pick<WebContents, 'id'> | null | undefined;
 
 export function normalizeDownloadHandoffUrl(
@@ -58,6 +67,16 @@ export class WebviewDownloadPolicy {
   private readonly lastUserActivationByContentsId = new Map<number, number>();
 
   private readonly pendingHandoffs: IPendingDownloadHandoff[] = [];
+
+  trackWebContents(contents: IWebviewInputSource): void {
+    const webContentsId = contents.id;
+    contents.on('input-event', (_event, inputDetails) => {
+      this.recordInputEvent(webContentsId, inputDetails);
+    });
+    contents.once('destroyed', () => {
+      this.clearWebContents(webContentsId);
+    });
+  }
 
   recordInputEvent(
     webContentsId: number,

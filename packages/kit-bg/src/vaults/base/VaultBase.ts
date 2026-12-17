@@ -36,6 +36,7 @@ import {
 import { resolveKytDisplayLevel } from '@onekeyhq/shared/src/utils/kytUtils';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
+import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import {
   buildTxActionDirection,
   getStakingActionLabel,
@@ -65,7 +66,6 @@ import type {
   IEstimateGasResp,
   IFeeInfoUnit,
   IServerEstimateFeeResponse,
-  ITronResourceRentalInfo,
 } from '@onekeyhq/shared/types/fee';
 import type {
   IAccountHistoryTx,
@@ -98,6 +98,7 @@ import type {
   IStakeTx,
   IStakingInfo,
 } from '@onekeyhq/shared/types/staking';
+import { EProtocolOfExchange } from '@onekeyhq/shared/types/swap/types';
 import type { ISwapTxInfo } from '@onekeyhq/shared/types/swap/types';
 import type {
   IAccountToken,
@@ -118,6 +119,7 @@ import {
   EDecodedTxDirection,
 } from '@onekeyhq/shared/types/tx';
 
+import { isWalletSecretSearchInput } from '../../utils/walletSecretSearchUtils';
 import { ESignedTxBroadcastStatus } from '../types';
 
 import { VaultContext } from './VaultContext';
@@ -144,6 +146,8 @@ import type {
   IGetPrivateKeyFromImportedParams,
   IGetPrivateKeyFromImportedResult,
   INativeAmountInfo,
+  IPreActionsBeforeSendingParams,
+  ISendConfirmationPreparation,
   ISignTransactionParams,
   ITransferInfo,
   ITransferPayload,
@@ -330,6 +334,14 @@ export abstract class VaultBaseChainOnly extends VaultContext {
 
     result.isValid = Boolean(isValid);
 
+    if (privateKeyResult?.isValid) {
+      const { accountDeriveInfo, accountDeriveMode } =
+        await this.getVaultSettings();
+      if (accountDeriveMode === 'walletContract') {
+        result.deriveInfoItems = Object.values(accountDeriveInfo);
+      }
+    }
+
     return { result, inputDecoded: input };
   }
 
@@ -396,6 +408,9 @@ export abstract class VaultBaseChainOnly extends VaultContext {
   async fetchTokenDetailsByApi(
     params: IFetchServerTokenDetailParams,
   ): Promise<IFetchServerTokenDetailResponse> {
+    if (isWalletSecretSearchInput(params.keywords)) {
+      return { data: { data: [] } };
+    }
     const client = await this.backgroundApi.serviceToken.getClient(
       EServiceEndpointEnum.Wallet,
     );
@@ -425,6 +440,14 @@ export abstract class VaultBaseChainOnly extends VaultContext {
   async fetchTokenDetailsByRpc(
     params: IFetchServerTokenDetailParams,
   ): Promise<IFetchServerTokenDetailResponse> {
+    throw new NotImplemented();
+  }
+
+  // What the account holds of the token an approval sets an allowance for, read from the token's own contract on chain, in
+  // the units the allowance is written in. Chains without that read have none.
+  async getTokenApproveBalanceOnChain(params: {
+    encodedTx: IEncodedTx;
+  }): Promise<string | undefined> {
     throw new NotImplemented();
   }
 
@@ -507,12 +530,36 @@ export abstract class VaultBase extends VaultBaseChainOnly {
     params: IUpdateUnsignedTxParams,
   ): Promise<IUnsignedTxPro>;
 
+  async prepareSendConfirmation(
+    unsignedTxs: IUnsignedTxPro[],
+    _confirmPrerequisites: boolean,
+  ): Promise<ISendConfirmationPreparation> {
+    return {
+      unsignedTxs,
+    };
+  }
+
+  async getSendPrerequisiteProgress(_txid: string): Promise<{
+    status?: EOnChainHistoryTxStatus;
+  }> {
+    return {};
+  }
+
   // Override in chain vaults that need to refresh transaction data (e.g. blockhash)
   // before signing each transaction in a batch send sequence.
   async refreshUnsignedTxBeforeBatchSign(
     unsignedTx: IUnsignedTxPro,
   ): Promise<IUnsignedTxPro> {
     return unsignedTx;
+  }
+
+  // Override in chain vaults whose signer signs a digest the transaction
+  // carries instead of one it derives from the fields: tells whether that
+  // digest covers the fields `buildDecodedTx` reads. A check that relies on
+  // the decode asks this first, as the two can differ in a transaction a
+  // remote service built.
+  async verifyUnsignedTxDigest(_unsignedTx: IUnsignedTxPro): Promise<boolean> {
+    return true;
   }
 
   // Override in chain vaults whose tx carries a short-lived field (e.g. the
@@ -558,6 +605,10 @@ export abstract class VaultBase extends VaultBaseChainOnly {
   // is sent again, because a tx built on fresh inputs or a fresh nonce pays
   // a second time when the first one did land (OK-67090). The default keeps
   // the earlier retry behavior of chains that have no such proof.
+  // An override throws when neither holds: the tx no longer matches the
+  // stored payload, so sending that again would not do what the caller
+  // shows, and signing it could execute next to the earlier one. The retry
+  // then stops and the record is kept.
   async isUnsignedTxConflictingWithSignedTx(_params: {
     unsignedTx: IUnsignedTxPro;
     signedTx: ISignedTxPro;
@@ -599,6 +650,17 @@ export abstract class VaultBase extends VaultBaseChainOnly {
     return isExecuted && onChainTx?.tx?.toLowerCase() === txid.toLowerCase()
       ? ESignedTxBroadcastStatus.Broadcast
       : ESignedTxBroadcastStatus.Unknown;
+  }
+
+  // Max recipients per OneToMany bulk send tx for this account. The vault
+  // setting is the chain-wide limit; a vault lowers it for what the signer
+  // of this account can take.
+  async getBulkSendMaxTransfersPerTx(_params: {
+    isNativeToken: boolean;
+    isSameAmount: boolean;
+  }): Promise<number | undefined> {
+    const { bulkSendMaxTransfersPerTx } = await this.getVaultSettings();
+    return bulkSendMaxTransfersPerTx;
   }
 
   async buildBulkSendEncodedTxs(_params: {
@@ -665,15 +727,21 @@ export abstract class VaultBase extends VaultBaseChainOnly {
   /**
    * Extension point for vault implementations to perform preparatory actions
    * before sending transactions, such as resource rental for Tron.
+   * Return an explicit outcome if an external effect occurred or a previous
+   * attempt may already have sent the transaction. Otherwise a successful
+   * result without preSendTx means no durable external effect was observed.
+   * A thrown error may have an unknown outcome.
    */
-  async preActionsBeforeSending(params: {
-    unsignedTxs: IUnsignedTxPro[];
-    tronResourceRentalInfo?: ITronResourceRentalInfo;
-  }): Promise<
+  async preActionsBeforeSending(
+    params: IPreActionsBeforeSendingParams,
+  ): Promise<
     | {
         preSendTx?: {
           txid: string;
+          orderId?: string;
         };
+        reviewQuoteExpiredBeforeSubmit?: boolean;
+        preActionsOutcome?: 'sideEffect' | 'unknown';
       }
     | undefined
   > {
@@ -975,7 +1043,14 @@ export abstract class VaultBase extends VaultBaseChainOnly {
 
         totalFeeFiatValue: onChainHistoryTx.gasFeeFiatValue,
 
+        ...(onChainHistoryTx.protocolFeeInNative !== undefined
+          ? { protocolFeeInNative: onChainHistoryTx.protocolFeeInNative }
+          : {}),
+
         nativeAmount: vaultSettings.isUtxo ? historyValue : undefined,
+        utxoNetAmount: vaultSettings.isUtxo
+          ? onChainHistoryTx.value
+          : undefined,
 
         extraInfo: await this.buildOnChainHistoryTxExtraInfo({
           onChainHistoryTx,
@@ -1116,7 +1191,7 @@ export abstract class VaultBase extends VaultBaseChainOnly {
     tokens: Record<string, IOnChainHistoryTxToken>;
     nfts: Record<string, IOnChainHistoryTxNFT>;
   }) {
-    const { icon, symbol, name, isNFT, isNative, price } =
+    const { icon, symbol, name, isNFT, isNative, price, balanceMultiplier } =
       getOnChainHistoryTxAssetInfo({
         key: transfer.key,
         tokenAddress: transfer.token,
@@ -1128,7 +1203,12 @@ export abstract class VaultBase extends VaultBaseChainOnly {
       from: transfer.from,
       to: transfer.to,
       tokenIdOnNetwork: transfer.token,
-      amount: transfer.amount,
+      rawAmount: transfer.amount,
+      amount: tokenRebaseUtils.applyBalanceMultiplier({
+        amount: transfer.amount,
+        balanceMultiplier,
+      }),
+      balanceMultiplier: balanceMultiplier ?? '1',
       label: transfer.label,
       isOwn: transfer.isOwn,
       icon,
@@ -1181,6 +1261,7 @@ export abstract class VaultBase extends VaultBaseChainOnly {
     from: string;
     to: string;
     transfers: IDecodedTxTransferInfo[];
+    directionAccountAddress?: string;
     data?: string;
     application?: {
       name: string;
@@ -1196,6 +1277,7 @@ export abstract class VaultBase extends VaultBaseChainOnly {
       from,
       to,
       transfers,
+      directionAccountAddress,
       data,
       application,
       isInternalSwap,
@@ -1208,6 +1290,7 @@ export abstract class VaultBase extends VaultBaseChainOnly {
       this.getAccountAddress(),
       this.getNetwork(),
     ]);
+    const effectiveDirectionAddress = directionAccountAddress ?? accountAddress;
 
     let sendNativeTokenAmountBN = new BigNumber(0);
 
@@ -1229,7 +1312,7 @@ export abstract class VaultBase extends VaultBaseChainOnly {
         buildTxActionDirection({
           from: transfer.from,
           to: transfer.to,
-          accountAddress,
+          accountAddress: effectiveDirectionAddress,
         }) === EDecodedTxDirection.OUT
       ) {
         assetTransfer.sends.push(transfer);
@@ -1269,8 +1352,27 @@ export abstract class VaultBase extends VaultBaseChainOnly {
     const providerInfo = swapInfo.swapBuildResData.result?.info;
     const otherFeeInfos = swapInfo.swapBuildResData.result?.fee?.otherFeeInfos;
     const otherFeeInfoTransfers: IDecodedTxTransferInfo[] = [];
+    const withDisplayAmount = (
+      transfer: IDecodedTxTransferInfo,
+      balanceMultiplier: string | undefined,
+    ): IDecodedTxTransferInfo => {
+      if (
+        swapInfo.protocol === EProtocolOfExchange.PRIVATE_SEND ||
+        !tokenRebaseUtils.isScalingBalanceMultiplier(balanceMultiplier)
+      ) {
+        return transfer;
+      }
+      return {
+        ...transfer,
+        amount: tokenRebaseUtils.applyBalanceMultiplier({
+          amount: transfer.amount,
+          balanceMultiplier,
+        }),
+        balanceMultiplier,
+      };
+    };
 
-    let transfers: IDecodedTxTransferInfo[] = [
+    const transfers: IDecodedTxTransferInfo[] = [
       {
         from: swapInfo.accountAddress,
         to: '',
@@ -1301,29 +1403,37 @@ export abstract class VaultBase extends VaultBaseChainOnly {
 
     if (otherFeeInfos) {
       otherFeeInfos.forEach((feeInfo) => {
-        if (feeInfo.token.contractAddress === transfers[0].tokenIdOnNetwork) {
+        if (
+          equalTokenNoCaseSensitive({
+            token1: feeInfo.token,
+            token2: swapSendToken,
+          })
+        ) {
           transfers[0].amount = new BigNumber(transfers[0].amount)
             .plus(feeInfo.amount)
             .toFixed();
         } else {
-          otherFeeInfoTransfers.push({
-            from: swapInfo.accountAddress,
-            to: '',
-            tokenIdOnNetwork: feeInfo.token.contractAddress,
-            icon: feeInfo.token.logoURI ?? '',
-            name: feeInfo.token.name ?? '',
-            symbol: feeInfo.token.symbol,
-            amount: feeInfo.amount,
-            isNFT: false,
-            isNative: feeInfo.token.isNative,
-            networkId: swapInfo.sender.accountInfo.networkId,
-            price: feeInfo.token.price,
-          });
+          otherFeeInfoTransfers.push(
+            withDisplayAmount(
+              {
+                from: swapInfo.accountAddress,
+                to: '',
+                tokenIdOnNetwork: feeInfo.token.contractAddress,
+                icon: feeInfo.token.logoURI ?? '',
+                name: feeInfo.token.name ?? '',
+                symbol: feeInfo.token.symbol,
+                amount: feeInfo.amount,
+                isNFT: false,
+                isNative: feeInfo.token.isNative,
+                networkId: swapInfo.sender.accountInfo.networkId,
+                price: feeInfo.token.price,
+              },
+              feeInfo.token.balanceMultiplier,
+            ),
+          );
         }
       });
     }
-
-    transfers = [...otherFeeInfoTransfers, ...transfers];
 
     const action = await this.buildTxTransferAssetAction({
       from: swapInfo.accountAddress,
@@ -1338,7 +1448,11 @@ export abstract class VaultBase extends VaultBaseChainOnly {
       isInternalSwap: true,
       swapReceivedAddress: swapInfo.receivingAddress,
       swapReceivedNetworkId: swapInfo.receiver.token.networkId,
-      transfers,
+      transfers: [
+        ...otherFeeInfoTransfers,
+        withDisplayAmount(transfers[0], swapSendToken.balanceMultiplier),
+        withDisplayAmount(transfers[1], swapReceiveToken.balanceMultiplier),
+      ],
     });
     return action;
   }
@@ -1634,6 +1748,17 @@ export abstract class VaultBase extends VaultBaseChainOnly {
   ): Promise<IFetchServerAccountDetailsResponse> {
     throw new NotImplemented();
   }
+
+  /**
+   * Optional non-persistent overlay hook called by `ServiceToken` AFTER public
+   * token data has been persisted to `simpleDb.localTokens`. Used by privacy
+   * chains (e.g. Starknet STRK20) so decrypted private balances only enter the
+   * session-scoped display response and never hit unencrypted disk caches.
+   */
+  overlaySessionTokenListResponse?(
+    response: IFetchServerTokenListResponse,
+    params: IFetchServerTokenListParams,
+  ): Promise<void>;
 
   async fetchTokenList(
     params: IFetchServerTokenListParams,

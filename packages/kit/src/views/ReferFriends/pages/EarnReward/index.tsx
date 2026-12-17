@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { Alert, Page, XStack } from '@onekeyhq/components';
+import { Notice, Page, XStack } from '@onekeyhq/components';
 import type { IDateRange } from '@onekeyhq/components';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import { useSpotlight } from '@onekeyhq/kit/src/components/Spotlight';
@@ -141,14 +141,13 @@ function EarnRewardPageWrapper() {
       <Page.Body>
         <ReferFriendsPageContainer flex={1}>
           {tourTimes === 0 ? (
-            <Alert
-              closable
-              description={intl.formatMessage({
+            <Notice
+              title={intl.formatMessage({
                 id: ETranslations.referral_earn_reward_tips,
               })}
               type="info"
               mx="$5"
-              mb="$2.5"
+              mb="$2"
               onClose={tourVisited}
             />
           ) : null}

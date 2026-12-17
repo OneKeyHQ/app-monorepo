@@ -14,6 +14,7 @@ import { useFirmwareVerifyDialog } from '../../../Onboarding/pages/ConnectHardwa
 import { useDeviceManagerNavigation } from '../../hooks/useDeviceManagerNavigation';
 import { DeviceManagementTestIDs } from '../../testIDs';
 import { ListItemGroup } from '../ListItemGroup';
+import { LIST_ITEM_TITLE_SIZE } from '../listItemGroupLayout';
 
 import { useDialogDeviceAbout } from './dialog/DialogDeviceAbout';
 
@@ -24,6 +25,7 @@ function DeviceSectionSupport({
   onPressCheckForUpdates,
   showFirmwareVerify = true,
   showFirmwareUpdate = true,
+  showTroubleshooting = true,
 }: {
   onPressCheckForUpdates: (
     firmwareType?: EFirmwareType,
@@ -31,6 +33,8 @@ function DeviceSectionSupport({
   ) => void;
   showFirmwareVerify?: boolean;
   showFirmwareUpdate?: boolean;
+  // Off while the help sidebar is on screen; it covers troubleshooting.
+  showTroubleshooting?: boolean;
 }) {
   const intl = useIntl();
   const { pushToTroubleshooting } = useDeviceManagerNavigation();
@@ -39,19 +43,6 @@ function DeviceSectionSupport({
   const [deviceStateSnapshot] = useDeviceStateSnapshotAtom();
 
   const { show: showDialogDeviceAbout } = useDialogDeviceAbout();
-
-  const onPressAboutDevice = useCallback(async () => {
-    const walletWithDevice = await actions.getWalletWithDevice();
-    if (!walletWithDevice) return;
-
-    showDialogDeviceAbout(
-      walletWithDevice,
-      resolveDeviceState({
-        persistedState: walletWithDevice.device?.deviceStateInfo,
-        snapshot: deviceStateSnapshot,
-      }),
-    );
-  }, [actions, deviceStateSnapshot, showDialogDeviceAbout]);
 
   const { showFirmwareVerifyDialog, isLoading: isFirmwareVerifyDialogLoading } =
     useFirmwareVerifyDialog();
@@ -70,6 +61,26 @@ function DeviceSectionSupport({
     });
   }, [showFirmwareVerifyDialog, actions]);
 
+  const onPressAboutDevice = useCallback(async () => {
+    const walletWithDevice = await actions.getWalletWithDevice();
+    if (!walletWithDevice) return;
+
+    showDialogDeviceAbout(
+      walletWithDevice,
+      resolveDeviceState({
+        persistedState: walletWithDevice.device?.deviceStateInfo,
+        snapshot: deviceStateSnapshot,
+      }),
+      showFirmwareVerify ? onPressAuthRequest : undefined,
+    );
+  }, [
+    actions,
+    deviceStateSnapshot,
+    showDialogDeviceAbout,
+    showFirmwareVerify,
+    onPressAuthRequest,
+  ]);
+
   const onPressTroubleshooting = useCallback(async () => {
     const walletWithDevice = await actions.getWalletWithDevice();
     if (!walletWithDevice) return;
@@ -79,13 +90,13 @@ function DeviceSectionSupport({
   }, [pushToTroubleshooting, actions]);
 
   return (
-    <ListItemGroup withSeparator itemProps={{ minHeight: '$12' }}>
+    <ListItemGroup withSeparator>
       <ListItem
         key="aboutDevice"
         title={intl.formatMessage({
           id: ETranslations.global_about_device,
         })}
-        titleProps={{ size: '$bodyMdMedium', color: '$text' }}
+        titleProps={{ size: LIST_ITEM_TITLE_SIZE, color: '$text' }}
         drillIn
         onPress={onPressAboutDevice}
         testID={DeviceManagementTestIDs.aboutDeviceItem}
@@ -96,7 +107,7 @@ function DeviceSectionSupport({
           title={intl.formatMessage({
             id: ETranslations.device_auth_request_title,
           })}
-          titleProps={{ size: '$bodyMdMedium', color: '$text' }}
+          titleProps={{ size: LIST_ITEM_TITLE_SIZE, color: '$text' }}
           drillIn
           onPress={onPressAuthRequest}
           isLoading={isFirmwareVerifyDialogLoading}
@@ -109,22 +120,24 @@ function DeviceSectionSupport({
           title={intl.formatMessage({
             id: ETranslations.global_check_for_updates,
           })}
-          titleProps={{ size: '$bodyMdMedium', color: '$text' }}
+          titleProps={{ size: LIST_ITEM_TITLE_SIZE, color: '$text' }}
           drillIn
           onPress={() => onPressCheckForUpdates()}
           testID={DeviceManagementTestIDs.checkForUpdatesItem}
         />
       ) : null}
-      <ListItem
-        key="troubleshooting"
-        title={intl.formatMessage({
-          id: ETranslations.global_hardware_troubleshooting,
-        })}
-        titleProps={{ size: '$bodyMdMedium', color: '$text' }}
-        drillIn
-        onPress={onPressTroubleshooting}
-        testID={DeviceManagementTestIDs.troubleshootingItem}
-      />
+      {showTroubleshooting ? (
+        <ListItem
+          key="troubleshooting"
+          title={intl.formatMessage({
+            id: ETranslations.global_hardware_troubleshooting,
+          })}
+          titleProps={{ size: LIST_ITEM_TITLE_SIZE, color: '$text' }}
+          drillIn
+          onPress={onPressTroubleshooting}
+          testID={DeviceManagementTestIDs.troubleshootingItem}
+        />
+      ) : null}
     </ListItemGroup>
   );
 }

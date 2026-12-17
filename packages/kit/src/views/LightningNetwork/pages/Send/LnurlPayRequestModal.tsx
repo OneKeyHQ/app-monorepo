@@ -4,7 +4,7 @@ import { useRoute } from '@react-navigation/core';
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
-import { Page, Toast } from '@onekeyhq/components';
+import { Page } from '@onekeyhq/components';
 import { useForm } from '@onekeyhq/components/src/hooks/useForm';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useDappApproveAction from '@onekeyhq/kit/src/hooks/useDappApproveAction';
@@ -133,6 +133,13 @@ function LnurlPayRequestModal() {
           : (formValue.amount ?? 0);
 
       const amount = new BigNumber(amountSats).times(1000).toNumber(); // convert to millisatoshis
+      // Rejecting a site's request drops its callback, so the form closes with it: a retry from a form left open could
+      // pay without the site ever hearing back. A wallet send has no site to answer and stays open for a retry.
+      const rejectRequest = () => {
+        dappApprove.reject({
+          close: routeParams.isSendFlow ? undefined : () => close?.(),
+        });
+      };
       try {
         const params: {
           amount: number;
@@ -148,7 +155,7 @@ function LnurlPayRequestModal() {
       } catch (e: any) {
         console.log('fetchLnurlPayRequestResult error: ', e);
         setIsLoading(false);
-        dappApprove.reject();
+        rejectRequest();
         const message = (e as Error)?.message ?? e;
         throw new OneKeyError({
           message,
@@ -166,8 +173,10 @@ function LnurlPayRequestModal() {
           accountId,
         });
         if (!isValidInvoice) {
-          Toast.error({
-            title: intl.formatMessage({
+          // The callback's invoice differs from the amount or metadata the user approved, so it must never reach the
+          // confirmation; the catch below rejects the request and shows this message.
+          throw new OneKeyError({
+            message: intl.formatMessage({
               id: ETranslations.dapp_connect_msg_invalid_lightning_payment_request,
             }),
           });
@@ -188,6 +197,9 @@ function LnurlPayRequestModal() {
         await signatureConfirm.normalizeTxConfirm({
           transfersInfo: newTransfersInfo,
           sameModal: true,
+          // A Lightning address sent to from the wallet floats over this form as any send does; a site's pay request
+          // keeps the confirmation on its own page, whose close answers the site.
+          floatsOverForm: routeParams.isSendFlow,
           onSuccess: () => {
             if (!routeParams.isSendFlow) {
               void dappApprove.resolve({
@@ -209,7 +221,7 @@ function LnurlPayRequestModal() {
         });
       } catch (e: any) {
         console.log('lnurl withdraw error: ', e);
-        dappApprove.reject();
+        rejectRequest();
         const message = (e as Error)?.message ?? e;
         throw new OneKeyError({
           message,

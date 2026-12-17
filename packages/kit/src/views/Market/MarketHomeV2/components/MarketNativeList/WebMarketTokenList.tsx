@@ -3,7 +3,6 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -25,8 +24,12 @@ import { LazyTooltip } from '@onekeyhq/components/src/actions/LazyTooltip';
 import { useScrollContentRegistration } from '@onekeyhq/components/src/composite/ScrollContentRegistration';
 import type { IDragEndParamsWithItem } from '@onekeyhq/components/src/layouts/SortableListView/types';
 import { useAppPagerPage } from '@onekeyhq/kit/src/components/AppPager/useAppPagerPage';
+import { getNativeListTokenFallback } from '@onekeyhq/kit/src/components/Token/nativeListTokenFallback';
+import { useNativeListSnapshot } from '@onekeyhq/kit/src/hooks/useNativeListSnapshot';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
 import { useMarketWatchListV2Atom } from '@onekeyhq/kit/src/states/jotai/contexts/marketV2';
+import { formatMarketStockListingLines } from '@onekeyhq/kit/src/utils/marketStockListingLines';
+import { getCopyableMarketTokenAddress } from '@onekeyhq/kit/src/views/Market/utils/marketContractAddress';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
@@ -38,19 +41,28 @@ import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { getMarketWatchlistKey } from '@onekeyhq/shared/src/utils/marketWatchlistIdentity';
 import { numberFormatAsRenderText } from '@onekeyhq/shared/src/utils/numberUtils';
 import { parseDexCoin } from '@onekeyhq/shared/src/utils/perpsUtils';
+import { moveItemByKey } from '@onekeyhq/shared/src/utils/sortUtils';
 import type { IMarketAssetListItem } from '@onekeyhq/shared/types/market';
 import type { IMarketStockPublicItem } from '@onekeyhq/shared/types/marketV2';
 
 import { useWatchListV2Action } from '../../../components/watchListHooksV2';
 import { MarketTestIDs } from '../../../testIDs';
 import { DesktopStickyHeaderContext } from '../../layouts/DesktopStickyHeaderContext';
+import { buildMarketStockAlwaysOpenBadge } from '../MarketStockList/alwaysOpenBadge';
 import {
   downsampleStockSparkline,
+  isMarketStockAlwaysOpen,
   parseMarketStockNumber,
 } from '../MarketStockList/utils';
 import { getTokenAgeLabel } from '../MarketTokenList/hooks/useMarketTokenColumns/tokenAgeLabel';
-import { getMarketWatchlistRowKind } from '../MarketTokenList/utils/marketWatchlistRowKind';
-import { marketTokenKey } from '../MarketTokenList/utils/tokenListHelpers';
+import {
+  getMarketWatchlistRowKind,
+  getStockListingLines,
+} from '../MarketTokenList/utils/marketWatchlistRowKind';
+import {
+  marketTokenKey,
+  toMarketRowKey,
+} from '../MarketTokenList/utils/tokenListHelpers';
 
 import { buildMarketNativeRowPatches } from './marketNativeListRows';
 
@@ -76,6 +88,19 @@ type IWebColumn = Pick<
 >;
 
 const ROW_STYLE = { container: { cornerRadius: 12 } } as const;
+// Asset cells draw a 40px logo.
+function webTokenFallback(
+  symbol: string | undefined,
+  nativeTheme: NativeListTheme,
+  tintColor: string,
+) {
+  return getNativeListTokenFallback({
+    symbol,
+    size: 40,
+    theme: nativeTheme,
+    fallbackIcon: { name: 'CryptoCoinOutline', tintColor },
+  });
+}
 function formatted(
   value: number | string,
   formatter: 'marketCap' | 'price' | 'priceChangeCapped',
@@ -389,6 +414,12 @@ export function WebMarketTokenList({
       theme: nativeTheme,
       rows: data.map<MarketRow>((item) => {
         const stock = stockRows?.get(item.id);
+        const stockRowLines = stock
+          ? formatMarketStockListingLines({
+              name: stock.name,
+              ticker: stock.symbol,
+            })
+          : undefined;
         const asset = assetRows?.get(item.id);
         const perp = perpRows?.get(item.id);
         const ageLabel = hasTokenAge
@@ -425,6 +456,7 @@ export function WebMarketTokenList({
           (item.perpsCoin
             ? watchlist.some((entry) => entry.perpsCoin === item.perpsCoin)
             : watched.has(getMarketWatchlistKey(identity)));
+        const copyableAddress = getCopyableMarketTokenAddress(item);
         const cells = webColumns.map<WebMarketTableCell>((column) => {
           const key = column.key;
           if (key === 'star')
@@ -483,6 +515,16 @@ export function WebMarketTokenList({
                     horizontalPadding: 6,
                   },
                 });
+            } else if (
+              kind === 'stock' &&
+              isMarketStockAlwaysOpen({ variants: item.stockVariants })
+            ) {
+              badges.push(
+                buildMarketStockAlwaysOpenBadge({
+                  key: 'always-open',
+                  tintColor: theme.iconSuccess.val,
+                }),
+              );
             } else if (kind === 'token') {
               if (item.stock?.sourceLogoUri)
                 badges.push({
@@ -506,13 +548,17 @@ export function WebMarketTokenList({
                   }),
                 });
             }
+            // Stock listings lead with the company name; the ticker sits
+            // under it, matching the Stocks list.
+            const stockLines = getStockListingLines(item);
             let subtitle: string | undefined = item.name;
             if (kind === 'token') subtitle = item.name?.trim();
             else if (kind === 'perps') subtitle = item.perpsSubtitle;
+            else if (stockLines) subtitle = stockLines.subtitle;
             const address =
-              kind === 'token' && item.address
+              kind === 'token' && copyableAddress
                 ? accountUtils.shortenAddress({
-                    address: item.address,
+                    address: copyableAddress,
                     leadingLength: 6,
                     trailingLength: 4,
                   })
@@ -549,10 +595,11 @@ export function WebMarketTokenList({
                 borderColor:
                   themeVariant === 'dark' ? theme.neutral2Dark.val : undefined,
                 image: webImage(item.tokenImageUri, 40, item.tokenImageUris),
-                fallbackIcon: {
-                  name: 'CryptoCoinOutline',
-                  tintColor: theme.iconSubdued.val,
-                },
+                ...webTokenFallback(
+                  item.symbol,
+                  nativeTheme,
+                  theme.iconSubdued.val,
+                ),
                 overlays:
                   kind === 'token' && item.networkLogoUri
                     ? [
@@ -573,7 +620,8 @@ export function WebMarketTokenList({
               },
               title: {
                 text:
-                  kind === 'asset' ? item.symbol.toUpperCase() : item.symbol,
+                  stockLines?.title ??
+                  (kind === 'asset' ? item.symbol.toUpperCase() : item.symbol),
               },
               lineGap: kind === 'perps' ? 4 : 0,
               badges,
@@ -644,10 +692,11 @@ export function WebMarketTokenList({
                 borderColor:
                   themeVariant === 'dark' ? theme.neutral2Dark.val : undefined,
                 image: webImage(perp.tokenImageUrl, 40),
-                fallbackIcon: {
-                  name: 'CryptoCoinOutline',
-                  tintColor: theme.iconSubdued.val,
-                },
+                ...webTokenFallback(
+                  perp.displayName,
+                  nativeTheme,
+                  theme.iconSubdued.val,
+                ),
               },
               title: { text: perp.displayName },
               badges,
@@ -746,10 +795,11 @@ export function WebMarketTokenList({
                 borderColor:
                   themeVariant === 'dark' ? theme.neutral2Dark.val : undefined,
                 image: webImage(asset.logoUrl, 40),
-                fallbackIcon: {
-                  name: 'CryptoCoinOutline',
-                  tintColor: theme.iconSubdued.val,
-                },
+                ...webTokenFallback(
+                  asset.symbol,
+                  nativeTheme,
+                  theme.iconSubdued.val,
+                ),
               },
               title: { text: asset.symbol.toUpperCase() },
               lineGap: 0,
@@ -832,7 +882,7 @@ export function WebMarketTokenList({
               ],
             };
           }
-          if (stock && key === 'company')
+          if (stock && stockRowLines && key === 'company')
             return {
               key,
               kind: 'asset',
@@ -845,16 +895,31 @@ export function WebMarketTokenList({
                 borderColor:
                   themeVariant === 'dark' ? theme.neutral2Dark.val : undefined,
                 image: webImage(stock.logoUrl, 40),
-                fallbackIcon: {
-                  name: 'CryptoCoinOutline',
-                  tintColor: theme.iconSubdued.val,
-                },
+                ...webTokenFallback(
+                  stock.symbol,
+                  nativeTheme,
+                  theme.iconSubdued.val,
+                ),
               },
-              title: { text: stock.symbol },
+              // The company name leads; the ticker sits under it.
+              title: { text: stockRowLines.title },
+              badges: isMarketStockAlwaysOpen(stock)
+                ? [
+                    buildMarketStockAlwaysOpenBadge({
+                      key: 'always-open',
+                      tintColor: theme.iconSuccess.val,
+                    }),
+                  ]
+                : undefined,
               lineGap: 0,
-              secondary: [
-                { text: stock.name, style: { fontSize: 14, lineHeight: 20 } },
-              ],
+              secondary: stockRowLines.subtitle
+                ? [
+                    {
+                      text: stockRowLines.subtitle,
+                      style: { fontSize: 14, lineHeight: 20 },
+                    },
+                  ]
+                : [],
               secondaryBadges: stock.tags?.filter(Boolean).map((tag) => ({
                 key: tag,
                 text: tag,
@@ -967,7 +1032,7 @@ export function WebMarketTokenList({
                   style: { fontWeight: 'medium' },
                 },
               ];
-            } else if (!item.address) {
+            } else if (!copyableAddress) {
               secondary = [{ text: '--', tone: 'primary' }];
             }
             return {
@@ -981,10 +1046,11 @@ export function WebMarketTokenList({
                     : theme.bgApp.val,
                 borderColor:
                   themeVariant === 'dark' ? theme.neutral2Dark.val : undefined,
-                fallbackIcon: {
-                  name: 'CryptoCoinOutline',
-                  tintColor: theme.iconSubdued.val,
-                },
+                ...webTokenFallback(
+                  item.symbol,
+                  nativeTheme,
+                  theme.iconSubdued.val,
+                ),
                 overlays: item.networkLogoUri
                   ? [
                       {
@@ -1005,19 +1071,21 @@ export function WebMarketTokenList({
               },
               title: { text: item.symbol },
               secondary,
-              hoverSecondary: [
-                {
-                  text: accountUtils.shortenAddress({
-                    address: item.address,
-                    leadingLength: 6,
-                    trailingLength: 4,
-                  }),
-                },
-              ],
-              hoverActionKey: 'copy',
-              hoverActionLabel: intl.formatMessage({
-                id: ETranslations.global_copy,
-              }),
+              hoverSecondary: copyableAddress
+                ? [
+                    {
+                      text: accountUtils.shortenAddress({
+                        address: copyableAddress,
+                        leadingLength: 6,
+                        trailingLength: 4,
+                      }),
+                    },
+                  ]
+                : undefined,
+              hoverActionKey: copyableAddress ? 'copy' : undefined,
+              hoverActionLabel: copyableAddress
+                ? intl.formatMessage({ id: ETranslations.global_copy })
+                : undefined,
               badges: item.communityRecognized
                 ? [
                     {
@@ -1177,28 +1245,11 @@ export function WebMarketTokenList({
       theme.neutral2Dark.val,
     ],
   );
-  const [baseSnapshot, setBaseSnapshot] = useState(snapshot);
-  const appliedRef = useRef<
-    { base: NativeListSnapshot; latest: NativeListSnapshot } | undefined
-  >(undefined);
-  const previous =
-    appliedRef.current?.base === baseSnapshot
-      ? appliedRef.current.latest
-      : baseSnapshot;
-  const patches = useMemo(
-    () => buildMarketNativeRowPatches(previous, snapshot),
-    [previous, snapshot],
-  );
-  if (patches === undefined && baseSnapshot !== snapshot)
-    setBaseSnapshot(snapshot);
-  useLayoutEffect(() => {
-    if (!listRef.current) {
-      appliedRef.current = undefined;
-      return;
-    }
-    if (patches?.length) listRef.current.applyPatches(patches);
-    appliedRef.current = { base: baseSnapshot, latest: snapshot };
-  }, [patches, snapshot, baseSnapshot]);
+  const baseSnapshot = useNativeListSnapshot({
+    snapshot,
+    listRef,
+    planPatches: buildMarketNativeRowPatches,
+  });
   const handleAction = useCallback(
     (event: RowActionEvent) => {
       const index = data.findIndex(
@@ -1251,10 +1302,12 @@ export function WebMarketTokenList({
         return;
       }
       if (event.actionKey === 'copy') {
-        copyText(item.address);
+        const copyableAddress = getCopyableMarketTokenAddress(item);
+        if (!copyableAddress) return;
+        copyText(copyableAddress);
         defaultLogger.dex.actions.dexCopyCA({
           copyFrom,
-          copiedContent: item.address,
+          copiedContent: copyableAddress,
         });
         return;
       }
@@ -1396,21 +1449,22 @@ export function WebMarketTokenList({
           onScrollBegin?.();
         }}
         onReorder={(event) => {
-          const from = data.findIndex(
-            (item) => marketTokenKey(item) === event.key,
+          const move = moveItemByKey(
+            data,
+            event.key,
+            event.toIndex,
+            marketTokenKey,
           );
-          if (from < 0) return;
-          const next = [...data];
-          const [dragItem] = next.splice(from, 1);
-          next.splice(event.toIndex, 0, dragItem);
-          onDragEnd?.({
-            data: next,
+          if (!move) return;
+          const {
+            items: next,
+            item: dragItem,
             from,
-            to: event.toIndex,
-            dragItem,
-            prevItem: next[event.toIndex - 1],
-            nextItem: next[event.toIndex + 1],
-          });
+            to,
+            prevItem,
+            nextItem,
+          } = move;
+          onDragEnd?.({ data: next, from, to, dragItem, prevItem, nextItem });
         }}
         style={{ width: '100%' }}
       />
@@ -1583,13 +1637,16 @@ export function WebMarketPerpsList({
   contentPaddingBottom?: number;
 }) {
   const perpRows = useMemo(
-    () => new Map(items.map((item) => [item.name, item])),
+    () =>
+      new Map(
+        items.map((item) => [toMarketRowKey(`perps:${item.name}`), item]),
+      ),
     [items],
   );
   const data = useMemo<IMarketToken[]>(
     () =>
       items.map((item) => ({
-        id: item.name,
+        id: toMarketRowKey(`perps:${item.name}`),
         perpsCoin: item.name,
         symbol: item.displayName,
         name: item.name,
@@ -1610,7 +1667,9 @@ export function WebMarketPerpsList({
     [items],
   );
   const onRow = useCallback(
-    (item: IMarketToken) => ({ onPress: () => onPress(item.id) }),
+    (item: IMarketToken) => ({
+      onPress: () => onPress(item.perpsCoin ?? item.name),
+    }),
     [onPress],
   );
   return (

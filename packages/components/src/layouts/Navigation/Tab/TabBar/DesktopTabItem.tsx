@@ -1,4 +1,12 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -28,6 +36,10 @@ import type {
   GetProps,
   TamaguiElement,
 } from '@onekeyhq/components/src/shared/tamagui';
+import {
+  EAppEventBusNames,
+  appEventBus,
+} from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
@@ -47,6 +59,31 @@ import type {
 } from 'react-native';
 
 const emptyFragment = <></>;
+const CLOSE_PRESS_MOVE_TOLERANCE_PX = 4;
+const cornerCloseVisibleStyle = { opacity: 1, pointerEvents: 'auto' as const };
+const cornerCloseShadowStyle = { boxShadow: '0 1px 2px rgba(0, 0, 0, 0.12)' };
+// Hover/press tokens are translucent, so they tint a layer above the opaque
+// base instead of replacing it; otherwise the favicon shows through.
+const cornerCloseHoverStyle = { bg: '$bgHover' } as const;
+const cornerClosePressStyle = { bg: '$bgActive' } as const;
+
+// The tooltip content is not plain text, so it cannot use TooltipText's own
+// drag handling; keep it closed while a list row is dragged.
+function useIsListDragging(enabled: boolean) {
+  const [isDragging, setIsDragging] = useState(false);
+  useEffect(() => {
+    if (!enabled) return;
+    const onDragBegin = () => setIsDragging(true);
+    const onDragEnd = () => setIsDragging(false);
+    appEventBus.on(EAppEventBusNames.onDragBeginInListView, onDragBegin);
+    appEventBus.on(EAppEventBusNames.onDragEndInListView, onDragEnd);
+    return () => {
+      appEventBus.off(EAppEventBusNames.onDragBeginInListView, onDragBegin);
+      appEventBus.off(EAppEventBusNames.onDragEndInListView, onDragEnd);
+    };
+  }, [enabled]);
+  return enabled && isDragging;
+}
 
 export interface IDesktopTabItemProps {
   hideCloseButton?: boolean;
@@ -55,6 +92,12 @@ export interface IDesktopTabItemProps {
   showAvatar?: boolean;
   avatarSrc?: GetProps<typeof AvatarImage>['src'];
   label?: string;
+  // Shown on hover when the item has no visible label (sidebar icons only).
+  tooltipLabel?: string;
+  // Rich hover content; takes precedence over tooltipLabel.
+  tooltipContent?: React.ReactNode;
+  // Controlled by the sidebar, which owns the hover for grouped tooltips.
+  tooltipOpen?: boolean;
   selected?: boolean;
   tabBarStyle?: Animated.WithAnimatedValue<StyleProp<ViewStyle>>;
   tabBarItemStyle?: IStackStyle;
@@ -72,6 +115,11 @@ export interface IDesktopTabItemProps {
   closeButtonIcon?: IKeyOfIcons;
   closeButtonTitle?: React.ReactNode;
   alwaysShowCloseButton?: boolean;
+  /**
+   * Show the close button as a badge on the leading icon's top-right corner
+   * while hovered (selected row only), for rows that only show their icon.
+   */
+  cornerCloseButton?: boolean;
 }
 
 function BasicDesktopTabItemImage({
@@ -131,6 +179,9 @@ export function DesktopTabItem(
   const {
     icon,
     label,
+    tooltipLabel,
+    tooltipContent,
+    tooltipOpen,
     selected,
     tabBarStyle,
     tabBarItemStyle,
@@ -153,6 +204,7 @@ export function DesktopTabItem(
     closeButtonIcon,
     closeButtonTitle,
     alwaysShowCloseButton = false,
+    cornerCloseButton = false,
     ...rest
   } = props;
 
@@ -164,7 +216,12 @@ export function DesktopTabItem(
   const [isContextMenuOpened, setIsContextMenuOpened] = useState(false);
   const onOpenContextMenu = useCallback((e: Event) => {
     e.preventDefault();
-    openActionList?.current?.();
+    if (openActionList.current) {
+      // Only items with their own menu keep the right click; the others let it
+      // reach the sidebar's own menu.
+      e.stopPropagation();
+      openActionList.current();
+    }
   }, []);
 
   useEffect(() => {
@@ -238,32 +295,87 @@ export function DesktopTabItem(
     ),
     [intl],
   );
-  const trigger = useMemo(
-    () => (
-      <YStack
-        {...tabBarItemStyle}
-        alignItems="center"
-        py="$2"
-        $gtMd={tabItemGtMdStyle}
-        userSelect="none"
-        {...((!selected && {
-          pressStyle: {
-            bg: '$bgActive',
-          },
-        }) as any)}
-        {...(((isContextMenuOpened || isHovered || isContainerHovered) && {
-          bg: '$bgHover',
-        }) as any)}
-        onMouseEnter={onMouseEnter}
-        onMouseLeave={onMouseLeave}
-        onPress={reloadOnPress}
-        {...rest}
-        testID={
-          selected
-            ? `tab-modal-active-item-${rest.id || icon || ''}`
-            : `tab-modal-no-active-item-${rest.id || icon || ''}`
+  const closeLabel = intl.formatMessage({ id: ETranslations.global_close });
+  const canClose = !hideCloseButton && !!actionList;
+  const showCornerCloseButton = cornerCloseButton && canClose;
+  // A click on the icon that makes this row active must not leave the close
+  // badge under the still pointer: a quick second click would close the tab
+  // it just switched to. Defer the badge until the pointer leaves the icon.
+  const cornerIconRef = useRef<TamaguiElement>(null);
+  const wasSelectedRef = useRef(selected);
+  const [isCornerCloseDeferred, setIsCornerCloseDeferred] = useState(false);
+  useLayoutEffect(() => {
+    const wasSelected = wasSelectedRef.current;
+    wasSelectedRef.current = selected;
+    const iconElement = cornerIconRef.current as HTMLElement | null;
+    if (
+      !selected ||
+      wasSelected ||
+      !showCornerCloseButton ||
+      platformEnv.isNative ||
+      !iconElement?.matches?.(':hover')
+    ) {
+      return undefined;
+    }
+    setIsCornerCloseDeferred(true);
+    const release = () => setIsCornerCloseDeferred(false);
+    iconElement.addEventListener('pointerleave', release, { once: true });
+    return () => {
+      iconElement.removeEventListener('pointerleave', release);
+      release();
+    };
+  }, [selected, showCornerCloseButton]);
+  // The corner button covers part of the icon, where a row is usually grabbed
+  // to reorder it. Drag sorting does not start from a button, so a press that
+  // moved at any point is a drag attempt and must not close the tab.
+  const closePressMovedRef = useRef(false);
+  const closePressTrackingRef = useRef<AbortController | null>(null);
+  useEffect(() => () => closePressTrackingRef.current?.abort(), []);
+  const handleCornerClosePressIn = useCallback((e: GestureResponderEvent) => {
+    closePressTrackingRef.current?.abort();
+    closePressMovedRef.current = false;
+    if (platformEnv.isNative) return;
+    const { pageX, pageY } = e.nativeEvent;
+    const tracking = new AbortController();
+    closePressTrackingRef.current = tracking;
+    const { signal } = tracking;
+    const stopTracking = () => tracking.abort();
+    document.addEventListener(
+      'pointermove',
+      (event: PointerEvent) => {
+        if (
+          Math.hypot(event.pageX - pageX, event.pageY - pageY) >
+          CLOSE_PRESS_MOVE_TOLERANCE_PX
+        ) {
+          closePressMovedRef.current = true;
+          stopTracking();
         }
-      >
+      },
+      { signal },
+    );
+    // Capture phase, so tracking ends before the click that fires onPress.
+    document.addEventListener('pointerup', stopTracking, {
+      capture: true,
+      signal,
+    });
+    document.addEventListener('pointercancel', stopTracking, {
+      capture: true,
+      signal,
+    });
+    globalThis.addEventListener('blur', stopTracking, { signal });
+  }, []);
+  const handleCornerClosePress = useCallback(
+    (e: GestureResponderEvent) => {
+      // Keep the row from also switching to the tab being closed.
+      e.stopPropagation();
+      if (closePressMovedRef.current) return;
+      onClose?.();
+    },
+    [onClose],
+  );
+  const leadingIcon = useMemo(
+    () => (
+      <>
         {icon ? (
           <XStack
             className="sidebar-tab-item-icon"
@@ -298,6 +410,100 @@ export function DesktopTabItem(
         {showAvatar ? (
           <DesktopTabItemImage avatarSrc={avatarSrc} selected={selected} />
         ) : null}
+      </>
+    ),
+    [icon, size, selected, tabBarIconStyle, showDot, showAvatar, avatarSrc],
+  );
+  const trigger = useMemo(
+    () => (
+      <YStack
+        {...tabBarItemStyle}
+        alignItems="center"
+        py="$2"
+        $gtMd={tabItemGtMdStyle}
+        userSelect="none"
+        {...((!selected && {
+          pressStyle: {
+            bg: '$bgActive',
+          },
+        }) as any)}
+        // Corner mode shows the button and the highlight through CSS :hover:
+        // React misses enter/leave when a row slides under a still pointer
+        // after the row above closes, leaving rows without a button.
+        {...((showCornerCloseButton && {
+          group: 'browserTabItem',
+          hoverStyle: { bg: '$bgHover' },
+        }) as any)}
+        {...(((isContextMenuOpened ||
+          (isHovered && !showCornerCloseButton) ||
+          isContainerHovered) && {
+          bg: '$bgHover',
+        }) as any)}
+        onMouseEnter={onMouseEnter}
+        onMouseLeave={onMouseLeave}
+        onPress={reloadOnPress}
+        {...rest}
+        testID={
+          selected
+            ? `tab-modal-active-item-${rest.id || icon || ''}`
+            : `tab-modal-no-active-item-${rest.id || icon || ''}`
+        }
+      >
+        {showCornerCloseButton ? (
+          <Stack ref={cornerIconRef} flexShrink={0}>
+            {leadingIcon}
+            {/* Only the active tab can close from here, as Chrome does for
+                narrow tabs: on other tabs a click on the icon means "switch".
+                A plain div, not a <button>, so drag sorting can still start
+                from the corner of the icon. No fade: it takes clicks as soon
+                as the row is hovered, so it must be fully visible by then. */}
+            {selected && !isCornerCloseDeferred ? (
+              <Stack
+                position="absolute"
+                // Centered on the favicon's top-right corner.
+                top={-7}
+                right={-7}
+                width="$4"
+                height="$4"
+                borderRadius="$full"
+                bg="$bg"
+                borderWidth="$px"
+                borderColor="$borderSubdued"
+                overflow="hidden"
+                alignItems="center"
+                justifyContent="center"
+                opacity={0}
+                pointerEvents="none"
+                group="browserTabClose"
+                $group-browserTabItem-hover={cornerCloseVisibleStyle}
+                style={cornerCloseShadowStyle}
+                role="button"
+                aria-label={closeLabel}
+                testID="browser-bar-options"
+                onPressIn={handleCornerClosePressIn}
+                onPress={handleCornerClosePress}
+              >
+                <Stack
+                  position="absolute"
+                  top={0}
+                  right={0}
+                  bottom={0}
+                  left={0}
+                  $group-browserTabClose-hover={cornerCloseHoverStyle}
+                  $group-browserTabClose-press={cornerClosePressStyle}
+                />
+                <Icon
+                  name="CrossedSmallOutline"
+                  size="$3.5"
+                  color="$icon"
+                  pointerEvents="none"
+                />
+              </Stack>
+            ) : null}
+          </Stack>
+        ) : (
+          leadingIcon
+        )}
         {label ? (
           <SizableText
             flex={1}
@@ -310,12 +516,12 @@ export function DesktopTabItem(
             {label}
           </SizableText>
         ) : null}
-        {!hideCloseButton &&
+        {canClose &&
+        !showCornerCloseButton &&
         (alwaysShowCloseButton ||
           selected ||
           isHovered ||
-          isContainerHovered) &&
-        actionList ? (
+          isContainerHovered) ? (
           <IconButton
             size="small"
             icon={closeButtonIcon ?? 'CrossedSmallOutline'}
@@ -353,14 +559,15 @@ export function DesktopTabItem(
       reloadOnPress,
       rest,
       icon,
-      size,
-      tabBarIconStyle,
-      showDot,
-      showAvatar,
-      avatarSrc,
+      showCornerCloseButton,
+      isCornerCloseDeferred,
+      closeLabel,
+      leadingIcon,
+      handleCornerClosePressIn,
+      handleCornerClosePress,
       label,
       tabBarLabelStyle,
-      hideCloseButton,
+      canClose,
       alwaysShowCloseButton,
       closeButtonIcon,
       closeButtonTitle,
@@ -372,18 +579,25 @@ export function DesktopTabItem(
       children,
     ],
   );
+  const isListDragging = useIsListDragging(!!tooltipContent);
   return (
     <YStack
       testID={rest.testID}
       ref={stackRef}
       style={tabBarStyle as ViewStyle}
     >
-      {platformEnv.isDesktop && shortcutKey && showTooltip ? (
+      {showTooltip &&
+      (tooltipContent ||
+        tooltipLabel ||
+        (platformEnv.isDesktop && shortcutKey)) ? (
         <LazyTooltip
           shortcutKey={shortcutKey}
           renderTrigger={trigger}
-          renderContent={label}
+          renderContent={tooltipContent ?? tooltipLabel ?? label}
           placement="right"
+          open={isListDragging ? false : tooltipOpen}
+          // Rows move under a still pointer when the list scrolls.
+          closeOnScroll={!!tooltipContent}
         />
       ) : (
         trigger

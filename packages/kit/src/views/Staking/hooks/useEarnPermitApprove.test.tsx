@@ -17,6 +17,7 @@ import type { IToken } from '@onekeyhq/shared/types/token';
 import { useEarnPermitApprove } from './useEarnPermitApprove';
 
 const mockGetAccount = jest.fn<Promise<{ address: string }>, [unknown]>();
+const mockGetAccountAddress = jest.fn<Promise<string>, [unknown]>();
 const mockBuildSignData = jest.fn<
   Promise<IEarnPermit2ApproveSignData>,
   [unknown]
@@ -29,6 +30,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   default: {
     serviceAccount: {
       getAccount: (input: unknown) => mockGetAccount(input),
+      getAccountAddressForApi: (input: unknown) => mockGetAccountAddress(input),
     },
     serviceStaking: {
       buildPermit2ApproveSignData: (input: unknown) => mockBuildSignData(input),
@@ -108,7 +110,62 @@ describe('useEarnPermitApprove trusted spender', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockGetAccount.mockResolvedValue({ address: accountAddress });
+    mockGetAccountAddress.mockResolvedValue(accountAddress);
     mockMessageConfirm.mockResolvedValue('0xsignature');
+  });
+
+  it('rejects a changed owner before requesting Permit typed data', async () => {
+    mockGetAccount.mockResolvedValue({ address: vaultAddress });
+    const { result } = renderHook(() => useEarnPermitApprove());
+    await expect(
+      result.current.getPermitSignature({
+        ...params,
+        expectedAccountAddress: accountAddress,
+      }),
+    ).rejects.toThrow('Task account changed before Permit');
+    expect(mockBuildSignData).not.toHaveBeenCalled();
+    expect(mockMessageConfirm).not.toHaveBeenCalled();
+  });
+
+  it('rechecks the owner after building Permit data before signing', async () => {
+    mockBuildSignData.mockResolvedValue(
+      createPermitData(EtherFiLiquidReferContract),
+    );
+    mockGetAccountAddress.mockResolvedValue(vaultAddress);
+    const { result } = renderHook(() => useEarnPermitApprove());
+    await expect(
+      result.current.getPermitSignature({
+        ...params,
+        expectedAccountAddress: accountAddress,
+      }),
+    ).rejects.toThrow('Task account changed before Permit');
+    expect(mockMessageConfirm).not.toHaveBeenCalled();
+  });
+
+  it('fails closed when the pre-sign protocol check rejects', async () => {
+    mockBuildSignData.mockResolvedValue(
+      createPermitData(EtherFiLiquidReferContract),
+    );
+    const beforeSign = jest
+      .fn()
+      .mockRejectedValue(new Error('protocol changed'));
+    const { result } = renderHook(() => useEarnPermitApprove());
+    await expect(
+      result.current.getPermitSignature({ ...params, beforeSign }),
+    ).rejects.toThrow('protocol changed');
+    expect(beforeSign).toHaveBeenCalledTimes(1);
+    expect(mockMessageConfirm).not.toHaveBeenCalled();
+  });
+
+  it('rejects a Morpho permit for a different owner before signing', async () => {
+    const data = createPermitData(MorphoBundlerContract);
+    data.message.owner = vaultAddress;
+    mockBuildSignData.mockResolvedValue(data);
+    const { result } = renderHook(() => useEarnPermitApprove());
+    await expect(
+      result.current.getPermitSignature({ ...params, providerName: 'Morpho' }),
+    ).rejects.toThrow('Invalid Earn permit authorization');
+    expect(mockMessageConfirm).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -166,6 +223,7 @@ describe('useEarnPermitApprove trusted spender', () => {
     'signs the registered spender for %s on %s and preserves the protocol vault',
     async (providerName, networkId, spender) => {
       const permitData = createPermitData(spender.toUpperCase());
+      permitData.domain.chainId = Number(networkId.split('--')[1]);
       mockBuildSignData.mockResolvedValue(permitData);
       const { result } = renderHook(() => useEarnPermitApprove());
 

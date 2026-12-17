@@ -12,11 +12,15 @@ export const PerpTestIDs = {
     `perp-mobile-chart-position-option-${position}`,
 
   // -- Market selector --
+  CollapseMarketSidebar: 'perp-collapse-market-sidebar',
+  ExpandMarketSidebar: 'perp-expand-market-sidebar',
   TokenSelector: 'perp-token-selector',
   TokenSelectorMobile: 'perp-token-selector-mobile',
   TokenSelectorSearch: 'perp-token-selector-search',
   TokenSelectorRow: (coin: string) =>
     `perp-token-selector-row-${coin.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}`,
+  TokenSelectorQuickAddCheckbox: (coin: string) =>
+    `perp-token-selector-quick-add-checkbox-${coin.toLowerCase()}`,
   ActiveDexBadge: 'perp-active-dex-badge',
   TokenSelectorDexBadge: (coin: string) =>
     `perp-token-selector-${coin.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-dex-badge`,
@@ -128,6 +132,8 @@ export const PerpTestIDs = {
 
   // -- Mobile candle chart button --
   CandleChartButton: 'perp-candle-chart-button',
+  LiquidationMapSettings: 'perp-liquidation-map-settings',
+  LiquidationMapCard: 'perp-liquidation-map-card',
   DesktopSplitRoot: 'perp-desktop-split-root',
   DesktopChartSplit: 'perp-desktop-chart-split',
   DesktopChartBoundary: 'perp-desktop-chart-boundary',
@@ -135,8 +141,12 @@ export const PerpTestIDs = {
   DesktopChartDragShield: 'perp-desktop-chart-drag-shield',
   NativeChartSplitView: 'perp-native-chart-split-view',
   NativeChartPanel: 'perp-native-chart-panel',
-  NativeChartPanelTokenSelector: 'perp-native-chart-panel-token-selector',
-  NativeChartPanelTrade: 'perp-native-chart-panel-trade',
+  NativeChartPanelToken: 'perp-native-chart-panel-token',
+  NativeChartPanelHeader: 'perp-native-chart-panel-header',
+  // The chart's view actions at the end of the workspace tabs.
+  WorkspaceChartActions: 'perp-workspace-chart-actions',
+  ChartTradeSettingsTrigger: 'perp-chart-trade-settings-trigger',
+  ChartTradeSettingsOption: (key: string) => `perp-chart-trade-settings-${key}`,
   ResetLayoutButton: 'perp-reset-layout-button',
   MobileChart: 'perp-mobile-chart',
   MobileChartOverlay: 'perp-mobile-chart-overlay',
@@ -145,6 +155,15 @@ export const PerpTestIDs = {
   MobileChartContent: 'perp-mobile-chart-content',
   MobileTopChartToggle: 'perp-mobile-top-chart-toggle',
   MobileTopChartContent: 'perp-mobile-top-chart-content',
+
+  // -- Floating chart --
+  FloatingChartButton: 'perp-floating-chart-button',
+  // In the floating window's document on the web and the desktop app.
+  FloatingChartWindow: 'perp-floating-chart-window',
+  FloatingChartWindowTitle: 'perp-floating-chart-window-title',
+  FloatingChartWindowChart: 'perp-floating-chart-window-chart',
+  FloatingChartWindowDepth: 'perp-floating-chart-window-depth',
+  FloatingChartWindowSplitView: 'perp-floating-chart-window-split-view',
 
   // -- Portfolio --
   PortfolioButton: 'perp-portfolio-button',

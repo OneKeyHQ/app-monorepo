@@ -79,7 +79,7 @@ function setup(requests: Record<string, IRequest>) {
   const aborted = () =>
     Object.keys(controllers)
       .filter((name) => controllers[name].signal.aborted)
-      .sort();
+      .toSorted();
   return { service, aborted };
 }
 
