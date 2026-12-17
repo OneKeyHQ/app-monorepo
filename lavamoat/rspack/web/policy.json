@@ -1263,8 +1263,7 @@
         "queueMicrotask": true,
         "removeEventListener": true,
         "requestAnimationFrame": true,
-        "setTimeout": true,
-        "visualViewport": true
+        "setTimeout": true
       },
       "packages": {
         "external:../../node_modules/react-native-web/dist/exports/StyleSheet/index.js": true,
@@ -2243,7 +2242,6 @@
         "desktopApi.supportsCustomUserAgent": true,
         "desktopApiProxy.dev.getNetworkThrottle": true,
         "desktopApiProxy.system.changeTheme": true,
-        "desktopApiProxy.system.getSystemInfo": true,
         "desktopApiProxy.system.openPreferences": true,
         "desktopApiProxy.system.reload": true,
         "desktopApiProxy.system.reloadBridgeProcess": true,
@@ -4298,7 +4296,9 @@
         "external:../../development/generated/onekey-icons/web/assets/ArrowBottomRightOutline.svg": true,
         "external:../../development/generated/onekey-icons/web/assets/ArrowBottomRightSolid.svg": true,
         "external:../../development/generated/onekey-icons/web/assets/ArrowBottomSolid.svg": true,
+        "external:../../development/generated/onekey-icons/web/assets/ArrowCollapseDiagonalOutline.svg": true,
         "external:../../development/generated/onekey-icons/web/assets/ArrowCornerDownRightSolid.svg": true,
+        "external:../../development/generated/onekey-icons/web/assets/ArrowExpandDiagonalOutline.svg": true,
         "external:../../development/generated/onekey-icons/web/assets/ArrowExpandHoutline.svg": true,
         "external:../../development/generated/onekey-icons/web/assets/ArrowExpandHsolid.svg": true,
         "external:../../development/generated/onekey-icons/web/assets/ArrowExpandVoutline.svg": true,
@@ -34431,6 +34431,12 @@
       }
     },
     "external:../../node_modules/react-native-pager-view/lib/module/PagerView.web.js": {
+      "globals": {
+        "HTMLElement": true,
+        "clearTimeout": true,
+        "matchMedia": true,
+        "setTimeout": true
+      },
       "packages": {
         "external:../../node_modules/react-native-web/dist/exports/I18nManager/index.js": true,
         "external:../../node_modules/react-native-web/dist/exports/Keyboard/index.js": true,
