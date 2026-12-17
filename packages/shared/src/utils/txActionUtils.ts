@@ -19,8 +19,16 @@ import {
 } from '@onekeyhq/shared/types/tx';
 
 import {
+  type EParseTxComponentRole,
   EParseTxComponentType,
   ETransferDirection,
+  type IDisplayComponent,
+  type IDisplayComponentAddress,
+  type IDisplayComponentApprove,
+  type IDisplayComponentDefault,
+  type IDisplayComponentInternalAssets,
+  type IDisplayComponentNetwork,
+  type IDisplayComponentToken,
 } from '../../types/signatureConfirm';
 import { EEarnLabels, type IStakingInfo } from '../../types/staking';
 import { ETranslations } from '../locale';
@@ -28,15 +36,6 @@ import { appLocale } from '../locale/appLocale';
 
 import tokenRebaseUtils from './tokenRebaseUtils';
 
-import type {
-  IDisplayComponent,
-  IDisplayComponentAddress,
-  IDisplayComponentApprove,
-  IDisplayComponentDefault,
-  IDisplayComponentInternalAssets,
-  IDisplayComponentNetwork,
-  IDisplayComponentToken,
-} from '../../types/signatureConfirm';
 import type { ISwapTxInfo } from '../../types/swap/types';
 
 export function buildTxActionDirection({
@@ -444,13 +443,16 @@ export function convertAddressToSignatureConfirmAddress({
   address,
   label,
   showAccountName,
+  role,
 }: {
   address: string;
   label?: string;
   showAccountName?: boolean;
+  role?: EParseTxComponentRole;
 }): IDisplayComponentAddress {
   return {
     type: EParseTxComponentType.Address,
+    ...(role ? { role } : undefined),
     label:
       label ??
       appLocale.intl.formatMessage({

@@ -41,7 +41,9 @@ const TAP_MAX_DISTANCE = 8;
 
 // Each page or dialog owns its focus. Only the panel subscribes to every edit.
 export function createTradingKeypad(
-  scroll: RefObject<ScrollViewInstance | null>,
+  scroll:
+    | RefObject<ScrollViewInstance | null>
+    | { scrollBy: (dy: number) => void },
 ) {
   let active: IField | undefined;
   let input: (HostInstance & { blur: () => void }) | undefined;
@@ -76,6 +78,7 @@ export function createTradingKeypad(
     // Measure within the scroll content. A fitted sheet changes its window
     // position when the keys appear, but its content coordinates stay valid.
     revealInDialog(id: string, viewportHeight: number) {
+      if (!('current' in scroll)) return;
       const view = scroll.current;
       const content = view?.getInnerViewRef();
       if (!view || !content || !input) return;
@@ -135,7 +138,10 @@ export function createTradingKeypad(
       input?.measureInWindow((_x, y, _width, height) => {
         if (active?.id !== id) return;
         const overlap = y + height + 16 - keypadTop;
-        if (overlap > 0) {
+        if (overlap <= 0) return;
+        if ('scrollBy' in scroll) {
+          scroll.scrollBy(overlap);
+        } else {
           scroll.current?.scrollTo({ y: scrollY + overlap, animated: true });
         }
       });
