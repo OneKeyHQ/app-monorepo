@@ -1,0 +1,181 @@
+/** @jest-environment jsdom */
+
+import type { PropsWithChildren } from 'react';
+
+import { act, render, renderHook } from '@testing-library/react';
+
+import { useAmountEditor } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountEditor';
+
+import type {
+  IAutoSizeExternalInput,
+  IAutoSizeInputProps,
+} from './AutoSizeInput.types';
+import type { AutoSizeInputProps } from '@onekeyfe/react-native-auto-size-input';
+
+let mockNativeProps: AutoSizeInputProps;
+
+jest.mock('@onekeyfe/react-native-auto-size-input', () => ({
+  AutoSizeInputView: (props: AutoSizeInputProps) => {
+    mockNativeProps = props;
+    return null;
+  },
+}));
+jest.mock('react-native-nitro-modules', () => ({
+  callback: (fn: unknown) => fn,
+}));
+jest.mock('@onekeyhq/components', () => ({
+  Stack: ({ children }: PropsWithChildren) => <div>{children}</div>,
+  useThemeName: () => 'light',
+}));
+jest.mock('@onekeyhq/shared/src/locale/appLocale', () => ({
+  appLocale: { intl: { locale: 'en-US' }, onLocaleChange: jest.fn() },
+}));
+
+const { AutoSizeInput } = jest.requireActual<
+  typeof import('./AutoSizeInput.native')
+>('./AutoSizeInput.native');
+
+function Amount(props: Partial<IAutoSizeInputProps>) {
+  return (
+    <AutoSizeInput
+      value="12"
+      textColor="#111111"
+      placeholderColor="#888888"
+      fontSize={48}
+      fontFamily="System"
+      maxFontSize={48}
+      minFontSize={24}
+      availableInlineWidth={300}
+      inlinePrefixGapPx={0}
+      inlineTokenSymbol="ETH"
+      inlineSuffixGapPx={10}
+      selectionColor="#009966"
+      onChangeText={jest.fn()}
+      editable={false}
+      {...props}
+    />
+  );
+}
+
+function renderAmount(props: Partial<IAutoSizeInputProps>) {
+  return render(<Amount {...props} />);
+}
+
+function mountEditor(value: string, inputAnimation?: 'typing' | 'instant') {
+  const { result } = renderHook(() => useAmountEditor(value));
+  const input = jest.fn((event: IAutoSizeExternalInput) =>
+    event.type === 'key'
+      ? result.current.applyKey(value, event.key)
+      : undefined,
+  );
+  renderAmount({
+    value,
+    editor: result.current,
+    onExternalInput: input,
+    inputAnimation,
+  });
+  return input;
+}
+
+it('renders native digits for a read-only order without taking keyboard input', () => {
+  renderAmount({ inputAnimation: 'typing' });
+  expect(mockNativeProps.keypadState).toEqual({
+    value: '12',
+    caret: 2,
+    revision: 0,
+    animated: true,
+  });
+  expect(mockNativeProps.editable).toBe(false);
+  expect(mockNativeProps.onKeypadSelection).toBeUndefined();
+  expect(mockNativeProps.onKeypadInput).toBeUndefined();
+  expect(mockNativeProps.text).toBeUndefined();
+});
+
+it('keeps the ordinary controlled field separate from the keypad', () => {
+  const onChangeText = jest.fn();
+  renderAmount({ editable: true, onChangeText });
+  expect(mockNativeProps.keypadState).toBeUndefined();
+  expect(mockNativeProps.text).toBe('12');
+  expect(mockNativeProps.suffixMarginLeft).toBe(2);
+  act(() => mockNativeProps.onChangeText?.('123'));
+  expect(onChangeText).toHaveBeenCalledWith('123');
+  expect(mockNativeProps.mostRecentEventCount).toBe(1);
+});
+
+it.each(['', '12'])(
+  'matches native side labels to the amount "%s"',
+  (value) => {
+    mountEditor(value, 'instant');
+    const color = value ? '#111111' : '#888888';
+    expect(mockNativeProps.prefixColor).toBe(color);
+    expect(mockNativeProps.suffixColor).toBe(color);
+    expect(mockNativeProps.suffixMarginLeft).toBe(10);
+  },
+);
+
+it('keeps a one-digit paste after retyping the selected digit', () => {
+  const input = mountEditor('12', 'typing');
+  expect(mockNativeProps.editable).toBe(true);
+  expect(mockNativeProps.onChangeText).toBeUndefined();
+  expect(mockNativeProps.keypadState?.animated).toBe(true);
+  act(() => {
+    mockNativeProps.onKeypadSelection?.('12', 0, 1);
+    mockNativeProps.onKeypadInput?.('1', false);
+    mockNativeProps.onKeypadInput?.('7', true);
+  });
+  expect(input.mock.calls).toEqual([
+    [{ type: 'key', key: '1' }],
+    [{ type: 'paste', text: '7' }],
+  ]);
+});
+
+it('drops the old native selection across Buy review even when the amount is unchanged', () => {
+  const { result } = renderHook(() => useAmountEditor('12'));
+  const input = jest.fn();
+  const edit = () => <Amount editor={result.current} onExternalInput={input} />;
+  const view = render(edit());
+  act(() => mockNativeProps.onKeypadSelection?.('12', 0, 1));
+  view.rerender(<Amount />);
+  expect(mockNativeProps.keypadState).toBeUndefined();
+  view.rerender(edit());
+  expect(mockNativeProps.keypadState?.caret).toBe(2);
+  act(() => {
+    expect(result.current.applyKey('12', '5')).toEqual({
+      status: 'accepted',
+      value: '125',
+    });
+  });
+});
+
+it('accepts hardware keys and paste on an unanimated buy amount', () => {
+  const input = mountEditor('12');
+  expect(mockNativeProps.keypadState?.animated).toBe(false);
+  expect(mockNativeProps.editable).toBe(true);
+  act(() => {
+    mockNativeProps.onKeypadInput?.(',', false);
+    mockNativeProps.onKeypadInput?.('x', false);
+    mockNativeProps.onKeypadInput?.('5.67', true);
+  });
+  expect(input.mock.calls).toEqual([
+    [{ type: 'key', key: '.' }],
+    [{ type: 'paste', text: '5.67' }],
+  ]);
+});
+
+it.each([
+  [1, 1, '5', '15234'],
+  [2, 3, '', '124'],
+  [1, 2, '', '134'],
+  [0, 1, '', '234'],
+] as const)(
+  'applies the native range %i..%i and key "%s" in the same batch',
+  (start, end, key, expected) => {
+    const input = mountEditor('1234', 'typing');
+    act(() => {
+      mockNativeProps.onKeypadSelection?.('1234', start, end);
+      mockNativeProps.onKeypadInput?.(key, false);
+    });
+    expect(input).toHaveBeenCalledTimes(1);
+    expect(input).toHaveReturnedWith({ status: 'accepted', value: expected });
+  },
+);
