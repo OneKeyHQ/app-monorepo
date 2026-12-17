@@ -1,11 +1,6 @@
-import { EventEmitter } from 'node:events';
-
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 
 import {
-  NEW_WINDOW_DOWNLOAD_HANDOFF_TTL_MS,
-  USER_ACTIVATION_WINDOW_MS,
-  WebviewDownloadPolicy,
   configureOverlaySessionPermissions,
   configureWebviewSessionDeviceAndDownloadPolicy,
 } from './webviewSessionPolicy';
@@ -54,12 +49,14 @@ function createMockSession() {
     getPermissionCheckHandler: () => permissionCheckHandler,
     getPermissionRequestHandler: () => permissionRequestHandler,
     getDevicePermissionHandler: () => devicePermissionHandler,
-    emitWillDownload: (item: Partial<DownloadItem>, webContentsId = 2) => {
+    emitWillDownload: (
+      item: Partial<DownloadItem>,
+      webContents: { readonly id: number } = { id: 2 },
+    ) => {
       const preventDefault = jest.fn();
       const event = { preventDefault } as unknown as Event;
-      const webContents = { id: webContentsId } as unknown as WebContents;
       for (const listener of listeners.get('will-download') ?? []) {
-        listener(event, item as DownloadItem, webContents);
+        listener(event, item as DownloadItem, webContents as WebContents);
       }
       return { preventDefault };
     },
@@ -92,12 +89,10 @@ describe('webviewSessionPolicy', () => {
 
   it('denies device permissions and blocks automatic downloads on webviewSession while allowing user-gesture downloads', () => {
     const mock = createMockSession();
-    const policy = new WebviewDownloadPolicy();
     const onBlocked = jest.fn();
 
     configureWebviewSessionDeviceAndDownloadPolicy({
       webviewSession: mock.session,
-      downloadPolicy: policy,
       onAutomaticDownloadBlocked: onBlocked,
     });
 
@@ -118,143 +113,77 @@ describe('webviewSessionPolicy', () => {
     expect(onBlocked).toHaveBeenCalledTimes(1);
   });
 
-  it('clears activation once using the original ID after WebContents is destroyed', () => {
-    const policy = new WebviewDownloadPolicy();
-    const clearWebContents = jest.spyOn(policy, 'clearWebContents');
-    let destroyed = false;
-    const contents = Object.defineProperty(new EventEmitter(), 'id', {
-      get() {
-        if (destroyed) {
-          throw new OneKeyLocalError('WebContents is destroyed');
-        }
-        return 10;
+  it('replaces the DApp download listener on reconfiguration', () => {
+    const mock = createMockSession();
+    const previousOnBlocked = jest.fn();
+    const onBlocked = jest.fn();
+
+    configureWebviewSessionDeviceAndDownloadPolicy({
+      webviewSession: mock.session,
+      onAutomaticDownloadBlocked: previousOnBlocked,
+    });
+    configureWebviewSessionDeviceAndDownloadPolicy({
+      webviewSession: mock.session,
+      onAutomaticDownloadBlocked: onBlocked,
+    });
+
+    const { preventDefault } = mock.emitWillDownload({
+      hasUserGesture: () => false,
+    });
+    expect(mock.getListenerCount('will-download')).toBe(1);
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+    expect(previousOnBlocked).not.toHaveBeenCalled();
+    expect(onBlocked).toHaveBeenCalledTimes(1);
+  });
+
+  it.each<[string, number]>([
+    ['source', 10],
+    ['new', 11],
+    ['unrelated', 12],
+  ])(
+    'requires a download gesture in the %s tab for redirects and retries',
+    (_tab, id) => {
+      const mock = createMockSession();
+      configureWebviewSessionDeviceAndDownloadPolicy({
+        webviewSession: mock.session,
+      });
+
+      const initialUrl = 'https://dapp.example/export?id=1';
+      const finalUrl = 'https://cdn.dapp.example/export.csv';
+      const getURL = jest.fn(() => finalUrl);
+      const getURLChain = jest.fn(() => [initialUrl, finalUrl]);
+      const item = { getURL, getURLChain, hasUserGesture: () => false };
+
+      const first = mock.emitWillDownload(item, { id });
+      const retry = mock.emitWillDownload(item, { id });
+      const gestured = mock.emitWillDownload(
+        { ...item, hasUserGesture: () => true },
+        { id },
+      );
+
+      expect(first.preventDefault).toHaveBeenCalledTimes(1);
+      expect(retry.preventDefault).toHaveBeenCalledTimes(1);
+      expect(gestured.preventDefault).not.toHaveBeenCalled();
+      expect(getURL).not.toHaveBeenCalled();
+      expect(getURLChain).not.toHaveBeenCalled();
+    },
+  );
+
+  it('blocks a download even when the initiating WebContents is destroyed', () => {
+    const mock = createMockSession();
+    configureWebviewSessionDeviceAndDownloadPolicy({
+      webviewSession: mock.session,
+    });
+
+    const destroyedContents = {
+      get id(): number {
+        throw new OneKeyLocalError('WebContents is destroyed');
       },
-    }) as EventEmitter & Pick<WebContents, 'id'>;
-
-    const handoff = {
-      sourceWebContentsId: 10,
-      url: 'https://dapp.example/export.csv',
     };
-    policy.trackWebContents(contents);
-    contents.emit('input-event', {}, { type: 'mouseDown' });
-    expect(policy.recordNewWindowHandoff(handoff)).toBe(true);
-    contents.emit('input-event', {}, { type: 'mouseDown' });
-
-    destroyed = true;
-    expect(() => contents.emit('destroyed')).not.toThrow();
-    contents.emit('destroyed');
-
-    expect(clearWebContents).toHaveBeenCalledTimes(1);
-    expect(clearWebContents).toHaveBeenCalledWith(10);
-    expect(policy.recordNewWindowHandoff(handoff)).toBe(false);
-  });
-
-  it('preserves user-initiated new-window downloads across loadURL handoff and redirects once', () => {
-    const policy = new WebviewDownloadPolicy();
-    const t0 = 1_000_000;
-
-    expect(policy.recordInputEvent(10, { type: 'mouseDown' }, t0)).toBe(true);
-    expect(
-      policy.recordNewWindowHandoff({
-        sourceWebContentsId: 10,
-        url: 'https://dapp.example/export?id=1',
-        now: t0 + 100,
-      }),
-    ).toBe(true);
-
-    // Same-tab automatic download cannot consume the new-window handoff.
-    expect(
-      policy.shouldAllowDownload({
-        item: {
-          hasUserGesture: () => false,
-          getURL: () => 'https://cdn.dapp.example/export.csv',
-          getURLChain: () => [
-            'https://dapp.example/export?id=1',
-            'https://cdn.dapp.example/export.csv',
-          ],
-        },
-        webContents: { id: 10 },
-        now: t0 + 200,
-      }),
-    ).toBe(false);
-
-    // The newly opened tab (webContents.id = 11) consumes the handoff once.
-    expect(
-      policy.shouldAllowDownload({
-        item: {
-          hasUserGesture: () => false,
-          getURL: () => 'https://cdn.dapp.example/export.csv',
-          getURLChain: () => [
-            'https://dapp.example/export?id=1',
-            'https://cdn.dapp.example/export.csv',
-          ],
-        },
-        webContents: { id: 11 },
-        now: t0 + 200,
-      }),
-    ).toBe(true);
-
-    // Replaying the same download without a new user gesture is blocked.
-    expect(
-      policy.shouldAllowDownload({
-        item: {
-          hasUserGesture: () => false,
-          getURL: () => 'https://cdn.dapp.example/export.csv',
-          getURLChain: () => [
-            'https://dapp.example/export?id=1',
-            'https://cdn.dapp.example/export.csv',
-          ],
-        },
-        webContents: { id: 11 },
-        now: t0 + 300,
-      }),
-    ).toBe(false);
-  });
-
-  it('rejects new-window download handoffs without recent user activation or after expiry', () => {
-    const policy = new WebviewDownloadPolicy();
-    const t0 = 2_000_000;
-
-    // Non-activation input event (mouseMove) must not authorize a handoff.
-    expect(policy.recordInputEvent(20, { type: 'mouseMove' }, t0)).toBe(false);
-    expect(
-      policy.recordNewWindowHandoff({
-        sourceWebContentsId: 20,
-        url: 'https://dapp.example/auto.bin',
-        now: t0 + 50,
-      }),
-    ).toBe(false);
-
-    // Expired user activation must not authorize a handoff.
-    expect(policy.recordInputEvent(20, { type: 'pointerDown' }, t0)).toBe(true);
-    expect(
-      policy.recordNewWindowHandoff({
-        sourceWebContentsId: 20,
-        url: 'https://dapp.example/late.bin',
-        now: t0 + USER_ACTIVATION_WINDOW_MS + 1,
-      }),
-    ).toBe(false);
-
-    // Expired handoff must not authorize a download.
-    expect(policy.recordInputEvent(20, { type: 'keyDown' }, t0 + 10_000)).toBe(
-      true,
+    const { preventDefault } = mock.emitWillDownload(
+      { hasUserGesture: () => false },
+      destroyedContents,
     );
-    expect(
-      policy.recordNewWindowHandoff({
-        sourceWebContentsId: 20,
-        url: 'https://dapp.example/expired.csv',
-        now: t0 + 10_100,
-      }),
-    ).toBe(true);
-    expect(
-      policy.shouldAllowDownload({
-        item: {
-          hasUserGesture: () => false,
-          getURL: () => 'https://dapp.example/expired.csv',
-        },
-        webContents: { id: 21 },
-        now: t0 + 10_100 + NEW_WINDOW_DOWNLOAD_HANDOFF_TTL_MS,
-      }),
-    ).toBe(false);
+    expect(preventDefault).toHaveBeenCalledTimes(1);
   });
 });
