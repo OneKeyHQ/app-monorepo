@@ -360,6 +360,8 @@ export function useSwapTwapQuote({
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
   );
+  // When the request for the current form was scheduled or sent, 0 without one.
+  const requestDueAtRef = useRef(0);
   const prevContextKeyRef = useRef(contextKey);
 
   const clearPollTimer = useCallback(() => {
@@ -398,6 +400,7 @@ export function useSwapTwapQuote({
       }
       requestIdRef.current += 1;
       const requestId = requestIdRef.current;
+      requestDueAtRef.current = Date.now();
       if (!silent) {
         setQuoteLoading(true);
       }
@@ -459,6 +462,7 @@ export function useSwapTwapQuote({
         }
       } finally {
         if (requestId === requestIdRef.current) {
+          requestDueAtRef.current = 0;
           setQuoteLoading(false);
           pollTimerRef.current = setTimeout(() => {
             void runFetchQuote({ silent: true });
@@ -525,12 +529,14 @@ export function useSwapTwapQuote({
       return;
     }
 
+    requestDueAtRef.current = Date.now();
     const debounceTimer = setTimeout(() => {
       void runFetchQuote({ silent: false });
     }, TWAP_QUOTE_DEBOUNCE_MS);
 
     return () => {
       requestIdRef.current += 1;
+      requestDueAtRef.current = 0;
       clearTimeout(debounceTimer);
       clearPollTimer();
     };
@@ -580,8 +586,9 @@ export function useSwapTwapQuote({
   ]);
 
   // Background refreshes replace the quote about every 20 seconds, so an old
-  // one means they kept failing or the app was suspended. Returns true when it
-  // asks for a new quote, and the old one is no longer offered for review.
+  // one means they kept failing or the app was suspended. Returns true when the
+  // quote has to be replaced: it is no longer offered for review, and a new one
+  // is asked for unless a recent request is already bringing it.
   const quoteReceivedAt = quoteState?.receivedAt;
   const refreshExpiredQuote = useCallback(() => {
     if (
@@ -591,7 +598,11 @@ export function useSwapTwapQuote({
       return false;
     }
     keepQuoteForDisplayOnly();
-    void runFetchQuote({ silent: false });
+    if (Date.now() - requestDueAtRef.current < TWAP_QUOTE_POLL_MS) {
+      setQuoteLoading(true);
+    } else {
+      void runFetchQuote({ silent: false });
+    }
     return true;
   }, [keepQuoteForDisplayOnly, quoteReceivedAt, runFetchQuote]);
 

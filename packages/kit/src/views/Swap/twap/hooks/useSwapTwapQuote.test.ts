@@ -33,8 +33,9 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   },
 }));
 
+let mockFocused = true;
 jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
-  useRouteIsFocused: () => true,
+  useRouteIsFocused: () => mockFocused,
 }));
 
 const usdcToken: ISwapToken = {
@@ -240,6 +241,7 @@ describe('useSwapTwapQuote', () => {
   beforeEach(() => {
     jest.useFakeTimers();
     jest.clearAllMocks();
+    mockFocused = true;
     mockFromToken = usdcToken;
     mockToToken = ethToken;
     mockFromAmount = '3';
@@ -779,6 +781,74 @@ describe('useSwapTwapQuote', () => {
     expect(result.current.quote).toBeDefined();
     act(() => {
       expect(result.current.refreshExpiredQuote()).toBe(false);
+    });
+  });
+
+  describe('an expired quote with a refresh already due', () => {
+    let answers: (() => void)[] = [];
+    const elapse = (ms: number) =>
+      act(async () => {
+        jest.advanceTimersByTime(ms);
+        await Promise.resolve();
+      });
+
+    async function renderWithExpiredQuote() {
+      mockFetchTwapQuote.mockImplementationOnce(async (params) =>
+        buildScheduledQuote(params),
+      );
+      const hook = renderHook(() => useSwapTwapQuote());
+      await flushQuoteDebounce();
+      mockFocused = false;
+      hook.rerender();
+      await elapse(121_000);
+
+      answers = [];
+      mockFetchTwapQuote.mockClear();
+      mockFetchTwapQuote.mockImplementation(
+        (params) =>
+          new Promise<ISwapTwapQuoteResult>((resolve) => {
+            answers.push(() => resolve(buildScheduledQuote(params)));
+          }),
+      );
+      mockFocused = true;
+      hook.rerender();
+      return hook;
+    }
+
+    it.each([
+      ['about to be sent', 150],
+      ['on its way', 600],
+    ])('waits for the one that is %s', async (_, delay) => {
+      const { result } = await renderWithExpiredQuote();
+      await elapse(delay);
+      expect(result.current.quote).toBeDefined();
+
+      act(() => {
+        expect(result.current.refreshExpiredQuote()).toBe(true);
+      });
+      expect(result.current.quote).toBeUndefined();
+      expect(result.current.quoteLoading).toBe(true);
+      await elapse(1000);
+      expect(mockFetchTwapQuote).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        answers[0]();
+        await Promise.resolve();
+      });
+      expect(result.current.quote).toBeDefined();
+      expect(result.current.quoteLoading).toBe(false);
+    });
+
+    it('does not wait for one that got stuck', async () => {
+      const { result } = await renderWithExpiredQuote();
+      await elapse(300);
+      expect(mockFetchTwapQuote).toHaveBeenCalledTimes(1);
+
+      await elapse(20_000);
+      act(() => {
+        expect(result.current.refreshExpiredQuote()).toBe(true);
+      });
+      expect(mockFetchTwapQuote).toHaveBeenCalledTimes(2);
     });
   });
 
