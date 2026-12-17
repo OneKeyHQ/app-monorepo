@@ -68,6 +68,7 @@ function PrizeRecordRow({
   const handlePress = useCallback(() => onPress(record), [onPress, record]);
   return (
     <ListItem
+      testID={`${RedemptionTestIDs.historyItem}-${record.claimId}`}
       {...(record.prize.imageUrl
         ? {
             renderAvatar: <PrizeImage uri={record.prize.imageUrl} size="$10" />,

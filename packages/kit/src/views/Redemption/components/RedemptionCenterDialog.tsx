@@ -83,7 +83,8 @@ function RedemptionCenterDialogContent({
       if (!result.success) {
         form.setError('code', {
           message:
-            result.error.code === EBtcRewardErrorCode.Unknown
+            result.error.code === EBtcRewardErrorCode.Unknown ||
+            !result.error.message
               ? intl.formatMessage({
                   id: ETranslations.redemption_btc_confirm_error_desc,
                 })
@@ -96,7 +97,7 @@ function RedemptionCenterDialogContent({
       if (type === 'unsupported') {
         form.setError('code', {
           message:
-            message ??
+            message ||
             intl.formatMessage({
               id: ETranslations.redemption_invalid_code_error,
             }),

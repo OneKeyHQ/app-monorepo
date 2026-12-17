@@ -74,14 +74,24 @@ export function validatePrizeField(
     return field.type === 'checkbox' ? copy('mustCheck') : copy('required');
   }
   switch (field.type) {
-    case 'email':
-      return EMAIL_PATTERN.test(String(value).trim()) || copy('invalidEmail');
-    case 'phone':
+    case 'email': {
+      const email = String(value).trim();
+      return EMAIL_PATTERN.test(email)
+        ? validateLength(field, email, copy)
+        : copy('invalidEmail');
+    }
+    case 'phone': {
+      const phone = value as IPrizePhoneValue;
+      // Trunk zeros are dropped for E.164, so a number of zeros is empty.
+      if (!phone.dialCode || !/[1-9]/.test(phone.number)) {
+        return copy('invalidPhone');
+      }
       return validateLength(
         { ...field, pattern: 'digits' },
-        (value as IPrizePhoneValue).number,
+        phone.number,
         copy,
       );
+    }
     case 'address': {
       const address = value as IPrizeAddressValue;
       return (
@@ -137,12 +147,14 @@ function useCountryItems(countries: IPrizeCountry[], withDialCode: boolean) {
 function PhoneInput({
   value,
   onChange,
+  hasError,
   countries,
   label,
   testID,
 }: {
   value?: IPrizePhoneValue;
   onChange?: (value: IPrizePhoneValue) => void;
+  hasError?: boolean;
   countries: IPrizeCountry[];
   label: string;
   testID: string;
@@ -194,9 +206,13 @@ function PhoneInput({
           size="large"
           keyboardType="phone-pad"
           accessibilityLabel={label}
+          error={hasError}
           value={current.number}
           onChangeText={(text) =>
-            onChange?.({ ...current, number: text.replace(/[^\d]/g, '') })
+            onChange?.({
+              ...latest.current,
+              number: text.replace(/[^\d]/g, ''),
+            })
           }
         />
       </Stack>
@@ -207,11 +223,13 @@ function PhoneInput({
 function AddressInput({
   value,
   onChange,
+  hasError,
   countries,
   testID,
 }: {
   value?: IPrizeAddressValue;
   onChange?: (value: IPrizeAddressValue) => void;
+  hasError?: boolean;
   countries: IPrizeCountry[];
   testID: string;
 }) {
@@ -227,6 +245,13 @@ function AddressInput({
   latest.current = current;
   const set = (patch: Partial<IPrizeAddressValue>) =>
     onChange?.({ ...latest.current, ...patch });
+  // Mark the required parts still empty when the field has an error.
+  const isMissing = (
+    key: 'region' | 'city' | 'line1' | 'line2' | 'postalCode',
+  ) =>
+    Boolean(hasError) &&
+    !current[key]?.trim() &&
+    (key === 'line1' || (key === 'city' && !isCityOptional(current.country)));
   const input = (
     key: 'region' | 'city' | 'line1' | 'line2' | 'postalCode',
     copyKey: IPrizeDemoCopyKey,
@@ -236,6 +261,7 @@ function AddressInput({
       size="large"
       placeholder={copy(copyKey)}
       value={current[key] ?? ''}
+      error={isMissing(key)}
       onChangeText={(text) => set({ [key]: text })}
     />
   );
@@ -351,6 +377,7 @@ export function PrizeFormField({
   const isCheckbox = field.type === 'checkbox';
   return (
     <Form.Field
+      testID={`${RedemptionTestIDs.prizeFieldInput}-${field.key}`}
       name={field.key}
       label={isCheckbox ? undefined : field.label}
       optional={!field.required && !isCheckbox}

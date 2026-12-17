@@ -199,16 +199,26 @@ function PrizeClaimPage() {
     return idempotencyRef.current.key;
   }, []);
 
-  // Load the new form, keeping what was typed for fields that still exist.
-  const reloadConfig = useCallback(async () => {
+  // Load the new form, keeping what was typed for fields that kept their
+  // key and type. A claim already on this device opens its detail instead.
+  const reloadConfig = useCallback(async (): Promise<
+    'reloaded' | 'claimed' | 'failed'
+  > => {
     const result =
       await backgroundApiProxy.serviceReferralCode.resolveRedemptionCode({
         code,
       });
     const next = result.success ? result.data.prizeCampaign : null;
-    if (!next) return;
-    const { myClaim: _myClaim, ...nextConfig } = next;
+    if (!next) return 'failed';
+    const { myClaim, ...nextConfig } = next;
+    if (myClaim) {
+      navigation.replace(EModalReferFriendsRoutes.PrizeClaimDetail, {
+        record: myClaim,
+      });
+      return 'claimed';
+    }
     const current = form.getValues();
+    const previousTypes = new Map(config.fields.map((f) => [f.key, f.type]));
     const nextCountry =
       (nextConfig.countries ?? []).find(
         (c) => c.code === defaultCountry?.code,
@@ -217,12 +227,15 @@ function PrizeClaimPage() {
       Object.fromEntries(
         nextConfig.fields.map((f) => [
           f.key,
-          current[f.key] ?? emptyPrizeAnswer(f, nextCountry),
+          previousTypes.get(f.key) === f.type && current[f.key] !== undefined
+            ? current[f.key]
+            : emptyPrizeAnswer(f, nextCountry),
         ]),
       ),
     );
     setConfig(nextConfig);
-  }, [code, defaultCountry?.code, form]);
+    return 'reloaded';
+  }, [code, config.fields, defaultCountry?.code, form, navigation]);
 
   const submit = useCallback(
     async (answers: IPrizeAnswers, dialog: IDialogInstance) => {
@@ -248,11 +261,17 @@ function PrizeClaimPage() {
           // The shared result types codes as BTC errors; prize codes are wider.
           const errorCode: number = result.error.code;
           if (errorCode === EPrizeRedemptionErrorCode.ConfigChanged) {
-            await reloadConfig();
+            const reload = await reloadConfig();
+            if (reload === 'claimed') return;
+            if (reload === 'failed') {
+              Toast.error({ title: copy('submitFailed') });
+              return;
+            }
           }
           Toast.error({
             title:
-              result.error.code === EBtcRewardErrorCode.Unknown
+              result.error.code === EBtcRewardErrorCode.Unknown ||
+              !result.error.message
                 ? copy('submitFailed')
                 : result.error.message,
           });

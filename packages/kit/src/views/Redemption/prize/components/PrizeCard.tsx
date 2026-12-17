@@ -1,4 +1,5 @@
 import {
+  Icon,
   Image,
   SizableText,
   Stack,
@@ -26,7 +27,12 @@ export function PrizeImage({
       jc="center"
       {...rest}
     >
-      <Image size={size} resizeMode="contain" source={{ uri }} />
+      <Image
+        size={size}
+        resizeMode="contain"
+        source={{ uri }}
+        fallback={<Icon name="GiftOutline" color="$iconSubdued" />}
+      />
     </Stack>
   );
 }

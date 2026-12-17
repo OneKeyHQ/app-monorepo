@@ -17,6 +17,7 @@ const COPY = {
   addressPostalCode: ['邮编', 'Postal code'],
   required: ['必填', 'Required'],
   invalidEmail: ['邮箱格式不对', 'Enter a valid email'],
+  invalidPhone: ['手机号格式不对', 'Enter a valid phone number'],
   tooShort: ['至少 {n} 个字符', 'At least {n} characters'],
   tooLong: ['最多 {n} 个字符', 'At most {n} characters'],
   digitsOnly: ['只能填数字', 'Digits only'],
