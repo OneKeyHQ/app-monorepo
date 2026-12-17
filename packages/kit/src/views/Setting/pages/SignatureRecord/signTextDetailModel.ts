@@ -1,4 +1,4 @@
-import { IMPL_EVM } from '@onekeyhq/shared/src/engine/engineConsts';
+import { IMPL_CFX, IMPL_EVM } from '@onekeyhq/shared/src/engine/engineConsts';
 import type { ISignedMessage } from '@onekeyhq/shared/types/signatureRecord';
 
 import { applyEdits, format, parseTree, visit } from './signedJsonParser';
@@ -200,9 +200,10 @@ export function buildSignTextDetail(item: ISignedMessage): ISignTextDetail {
   if (item.contentType !== 'json') return fallback;
   try {
     if (!scanSignedJson(raw, DETAIL_SCAN_LIMITS)) return fallback;
-    // History does not record the signing method. Preserve the complete
-    // EVM request, including duplicate keys, with whitespace edits only.
-    if (item.network?.impl === IMPL_EVM) {
+    // History lacks the signing method. Keep EVM and Conflux requests
+    // intact without offering copy actions for individual JSON addresses.
+    const impl = item.network?.impl;
+    if (impl === IMPL_EVM || impl === IMPL_CFX) {
       const preview = formatSignedJsonPreview(raw, MAX_SIGNED_JSON_LENGTH);
       return preview ? { kind: 'text', text: preview.body, raw } : fallback;
     }

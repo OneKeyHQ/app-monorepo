@@ -139,41 +139,49 @@ it('can display and copy oversized JSON without mounting structured rows', () =>
   expect(mockCopyText).toHaveBeenLastCalledWith(source);
 });
 
-it('keeps EVM addresses in the original text and only copies the account or whole request', () => {
-  mockShow.mockClear();
-  const recipient = '0x1234567890abcdef1234567890abcdef12345678';
-  const address = '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
-  const source = JSON.stringify({
-    primaryType: 'Claim',
-    types: { Claim: [{ name: 'recipient', type: 'address' }] },
-    domain: { verifyingContract: recipient },
-    message: { recipient, nested: { recipient } },
-  });
-  showSignTextDetailDialog({
-    title: 'example.com',
-    networkId: 'evm--1',
-    address,
-    createdAt: 1_700_000_000_000,
-    contentType: 'json',
-    message: source,
-    network: { impl: 'evm' },
-  } as ISignedMessage);
-  render(mockShow.mock.calls[0][0].renderContent);
-  expect(
-    screen.getByText(JSON.stringify(JSON.parse(source), null, 2), {
-      normalizer: (text) => text,
-    }),
-  ).toBeTruthy();
-  expect(
-    screen.queryAllByTestId('signature-signed-text-detail-copy-value'),
-  ).toHaveLength(0);
-  fireEvent.click(
-    screen.getByTestId('signature-signed-text-detail-copy-address'),
-  );
-  expect(mockCopyText).toHaveBeenLastCalledWith(address);
-  fireEvent.click(screen.getByTestId('signature-signed-text-detail-copy'));
-  expect(mockCopyText).toHaveBeenLastCalledWith(source);
-});
+it.each(['evm', 'cfx'])(
+  'keeps %s addresses in the original text and only copies the account or whole request',
+  (impl) => {
+    mockShow.mockClear();
+    const recipient = '0x1234567890abcdef1234567890abcdef12345678';
+    const address = '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const source = JSON.stringify({
+      primaryType: 'Claim',
+      types: {
+        [impl === 'cfx' ? 'CIP23Domain' : 'EIP712Domain']: [
+          { name: 'name', type: 'string' },
+        ],
+        Claim: [{ name: 'recipient', type: 'address' }],
+      },
+      domain: { name: 'Example', extra: recipient },
+      message: { recipient, nested: { recipient } },
+    });
+    showSignTextDetailDialog({
+      title: 'example.com',
+      networkId: impl === 'cfx' ? 'cfx--1029' : 'evm--1',
+      address,
+      createdAt: 1_700_000_000_000,
+      contentType: 'json',
+      message: source,
+      network: { impl },
+    } as ISignedMessage);
+    render(mockShow.mock.calls[0][0].renderContent);
+    expect(
+      screen.getByText(JSON.stringify(JSON.parse(source), null, 2), {
+        normalizer: (text) => text,
+      }),
+    ).toBeTruthy();
+    expect(
+      screen.queryAllByTestId('signature-signed-text-detail-copy-value'),
+    ).toHaveLength(0);
+    fireEvent.click(
+      screen.getByTestId('signature-signed-text-detail-copy-address'),
+    );
+    expect(mockCopyText).toHaveBeenLastCalledWith(address);
+    fireEvent.click(screen.getByTestId('signature-signed-text-detail-copy'));
+    expect(mockCopyText).toHaveBeenLastCalledWith(source);
+  },
+);
 
 it('shows the complete stored EVM request and copies it verbatim in both views', () => {
   mockShow.mockClear();
