@@ -53,6 +53,7 @@ jest.mock('@onekeyhq/components', () => {
     useSafeAreaInsets: () => ({ top: 0, bottom: 0 }),
   };
 });
+jest.mock('@onekeyhq/kit/src/components/AppPager', () => ({}));
 jest.mock('@onekeyhq/kit/src/components/TradingModeBadge', () => ({
   TradingModeBadge: () => null,
 }));
@@ -72,6 +73,9 @@ jest.mock('@onekeyhq/kit/src/views/Market/components/PerpsBadges', () => ({
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   usePerpsCustomSettingsAtom: () => [{}],
 }));
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings', () => ({
+  useDevSettingsPersistAtom: () => [{ enabled: false }],
+}));
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({ defaultLogger: {} }));
 jest.mock('../../../hooks/useAppNavigation', () => ({
   __esModule: true,
@@ -88,6 +92,9 @@ jest.mock('../components/PerpMarketFooter', () => ({
 }));
 jest.mock('../components/PerpOrderBook', () => ({}));
 jest.mock('../components/PerpRecentTrades', () => ({}));
+jest.mock('../components/perpPagerNativeTabBar', () => ({
+  usePerpPagerNativeTabBarStyle: () => undefined,
+}));
 jest.mock('../components/TickerBar/MobilePerpMarketHeader', () => ({}));
 jest.mock('../components/TokenSelector/PerpTokenSelectorRow', () => ({
   FavoriteButton: () => <div data-testid="favorite" />,
