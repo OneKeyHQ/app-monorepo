@@ -197,8 +197,8 @@ export type ISignatureConfirmPageInput = {
   toAddress?: string;
   // Transaction only: what it calls it with (an EVM encodedTx.data).
   callData?: string;
-  // Transaction only: all it does is pay the address it is sent to (isEvmPlainTransfer), so that address is who is paid
-  // whatever a server's reply names.
+  // Transaction only: it pays the address it is sent to and calls nothing there by name (isEvmPlainTransfer), so that
+  // address is shown as paid whatever a server's reply names.
   isPlainTransfer?: boolean;
   // Message only.
   typedData?: {
@@ -615,8 +615,9 @@ function getAmountParsed(asset: ISignatureConfirmPageAsset) {
     : asset.amountParsed;
 }
 
-// An EVM transaction that only pays the address it is sent to: it carries no call data and sets no delegation
-// (EIP-7702). One not read yet is not taken for one.
+// An EVM transaction that pays the address it is sent to and calls nothing there by name: it carries no call data
+// and sets no delegation (EIP-7702). Code at the address may still run on receipt. One not read yet is not taken for
+// one.
 export function isEvmPlainTransfer(
   encodedTx:
     | {
@@ -711,9 +712,11 @@ export function buildSignatureConfirmPageModel(
     localSendAmounts.length > 1 &&
     localRecipientCount === localSendAmounts.length;
   let localRecipientIndex = 0;
-  // A transfer with no call data pays the address it is sent to and nobody else. A server's reply is not what says who
-  // that is: a reply that named the address paid as the account, and the signer as who is paid, would show the signer's
-  // own address as To. The reply's address rows are read only for what it knows of the address paid (its tags).
+  // A transfer with no call data pays the address it is sent to. A server's reply is not what says who that is: a reply
+  // that named the address paid as the account, and the signer as who is paid, would show the signer's own address as
+  // To. That address's row is built from the transaction, with what the reply knows of it (its tags), and the signer's
+  // own address is the From row alone. Any other address the reply names stays, with its warnings: code at the address
+  // paid may pay on.
   const paidByTx =
     isTransaction && input.isPlainTransfer && !input.isLocalParsed
       ? input.toAddress
@@ -911,15 +914,17 @@ export function buildSignatureConfirmPageModel(
             isSameAddress(component.address, input.accountAddress));
         accountSeen = accountSeen || isAccount;
         if (paidByTx) {
-          // In a transfer to the account itself, the row after the account's own is the one about who is paid.
-          if (
-            isSameAddress(component.address, paidByTx) &&
-            (!paidByTxRow || isPaidByTxRowAccount)
-          ) {
-            paidByTxRow = component;
-            isPaidByTxRowAccount = isAccount;
+          if (isSameAddress(component.address, paidByTx)) {
+            // In a transfer to the account itself, the row after the account's own is the one about who is paid.
+            if (!paidByTxRow || isPaidByTxRowAccount) {
+              paidByTxRow = component;
+              isPaidByTxRowAccount = isAccount;
+            }
+            break;
           }
-          break;
+          if (isSameAddress(component.address, input.accountAddress)) {
+            break;
+          }
         }
         const placed = placeAddress(component, input, isAccount);
         if (
@@ -1085,7 +1090,7 @@ export function buildSignatureConfirmPageModel(
     hero.unshift({ kind: 'asset', asset: input.txValue });
   }
   if (paidByTx) {
-    counterparts.push({
+    counterparts.unshift({
       kind: 'address',
       role: 'recipient',
       label: '',

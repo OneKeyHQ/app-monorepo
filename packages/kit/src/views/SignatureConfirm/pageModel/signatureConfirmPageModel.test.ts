@@ -1803,8 +1803,26 @@ describe('buildSignatureConfirmPageModel', () => {
         .rows,
     ).toEqual(paid);
     expect(page([sent], server).rows).toEqual(paid);
-    // An address the transaction does not pay is not shown as paid.
-    expect(page([named(OWN), sent, to(CONTRACT)], server).rows).toEqual(paid);
+    // The address paid may run code on receipt and pay on: another address the reply names, and what it warns of
+    // it, stays on the page after the address the transaction pays.
+    expect(
+      page(
+        [
+          named(OWN),
+          sent,
+          to(OTHER),
+          addressComponent(CONTRACT, {
+            label: 'To',
+            tags: [{ value: 'Scam', displayType: 'critical' as const }],
+          }),
+        ],
+        server,
+      ).rows,
+    ).toEqual([...paid, 'recipient 0x3C44… [Scam!]']);
+    // The same where the reply leaves out the address paid, or gives the signer's own a second time.
+    expect(
+      page([named(OWN), sent, to(CONTRACT), to(OWN)], server).rows,
+    ).toEqual([...paid, 'recipient 0x3C44…']);
     // What the reply knows of the address paid stays with it, under whichever row it came.
     const tagged = [
       'network',
