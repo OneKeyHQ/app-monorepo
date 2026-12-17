@@ -14,7 +14,6 @@ import { ESwapTxHistoryStatus } from '../../types/swap/types';
 
 import type {
   ISwapCowTwapQuoteCtx,
-  ISwapTwapAllowanceOrder,
   ISwapTwapAllowanceResult,
   ISwapTwapApprovedInfo,
   ISwapTwapLocalOrder,
@@ -356,9 +355,7 @@ export function getSwapTwapAveragePrice({
   return sold.dividedBy(bought).toFixed();
 }
 
-function getOrderUnsoldDecimalAmount(
-  order: ISwapTwapAllowanceOrder,
-): BigNumber {
+function getOrderUnsoldDecimalAmount(order: ISwapTwapLocalOrder): BigNumber {
   if (order.lastState) {
     const { unsoldSellAmount } = getSwapTwapOrderProgress(order.lastState);
     return new BigNumber(unsoldSellAmount).shiftedBy(-order.fromToken.decimals);
@@ -372,7 +369,7 @@ function getOrderUnsoldDecimalAmount(
  * Undefined when the order no longer needs one.
  */
 export function getSwapTwapTopUpAmount(
-  order: ISwapTwapAllowanceOrder,
+  order: ISwapTwapLocalOrder,
 ): string | undefined {
   const { lastState: state, cancelTxId } = order;
   if (!state || isSwapTwapOrderEnded(state.status) || cancelTxId) {
@@ -394,7 +391,7 @@ export function getSwapTwapRetainedAllowance({
   networkId,
   tokenAddress,
 }: {
-  orders: ISwapTwapAllowanceOrder[];
+  orders: ISwapTwapLocalOrder[];
   excludeOrderId?: string;
   userAddress: string;
   spender?: string;
@@ -563,7 +560,7 @@ export function isValidTokenDecimals(value: unknown): value is number {
   );
 }
 
-/** A listed or stored order's token, or undefined when it cannot be read. */
+/** A listed order's token, or undefined when it cannot be read. */
 export function parseTwapOrderToken(value: unknown): ISwapToken | undefined {
   if (!isRecord(value) || !isValidTokenDecimals(value.decimals)) {
     return undefined;

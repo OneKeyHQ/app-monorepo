@@ -54,6 +54,8 @@ const CREATE_TX_ID = `0x${'33'.repeat(32)}`;
 const CANCEL_TX_ID = `0x${'44'.repeat(32)}`;
 const USER_ADDRESS = '0x99f2c780ff000000000000000000000000000001';
 const USDC = '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48';
+const WETH = '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2';
+const DAI = '0x6b175474e89094c44da98b954eedeac495271d0f';
 
 const uint256 = (value: number) => `0x${value.toString(16).padStart(64, '0')}`;
 
@@ -267,9 +269,6 @@ function createService(initialOrders: ISwapTwapLocalOrder[] = []) {
           (includeDrafts || item.isBroadcasted !== false),
       ),
   );
-  const getAllowanceOrders = jest.fn(async (params: { userAddress: string }) =>
-    getOrders(params),
-  );
   const patchOrder = jest.fn(
     async (
       id: string,
@@ -313,7 +312,6 @@ function createService(initialOrders: ISwapTwapLocalOrder[] = []) {
       simpleDb: {
         swapTwapOrders: {
           getOrders,
-          getAllowanceOrders,
           getOrder: jest.fn(async (id: string) => ordersById.get(id)),
           upsertOrder: jest.fn(async (order: ISwapTwapLocalOrder) => {
             ordersById.set(order.id, order);
@@ -333,7 +331,6 @@ function createService(initialOrders: ISwapTwapLocalOrder[] = []) {
     proxyRPCCall,
     patchOrder,
     ordersById,
-    getAllowanceOrders,
     getDelegationCode,
   };
 }
@@ -831,30 +828,102 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     expect(await service.refreshTwapOrders(scope)).toEqual([]);
   });
 
-  it('skips a listed row with a malformed token address and keeps the others', async () => {
+  it.each([
+    ['a malformed buy address', { toToken: { contractAddress: 1 } }],
+    ['no buy address', { toToken: { contractAddress: undefined } }],
+    ['an empty buy address', { toToken: { contractAddress: '' } }],
+    [
+      'a native flag in place of the buy address',
+      { toToken: { contractAddress: '', isNative: true } },
+    ],
+    ['another buy contract', { toToken: { contractAddress: USDC } }],
+    [
+      'a native flag in place of the sell address',
+      { fromToken: { contractAddress: '', isNative: true } },
+    ],
+    ['another sell contract', { fromToken: { contractAddress: WETH } }],
+  ] as [string, { fromToken?: object; toToken?: object }][])(
+    'skips a listed order with %s and keeps the cached one',
+    async (_, changes) => {
+      const cached = verifiedOrder();
+      if (!cached.lastState) throw new OneKeyLocalError('missing state');
+      const { service, post, ordersById } = createService([cached]);
+      const row = buildRemoteOrder(cached, cached.lastState);
+      const other = flatOrder(`0x${'77'.repeat(32)}`);
+      post.mockResolvedValueOnce({
+        data: {
+          data: [
+            {
+              ...row,
+              fromToken: { ...row.fromToken, ...changes.fromToken },
+              toToken: { ...row.toToken, ...changes.toToken },
+            },
+            other,
+          ],
+        },
+      });
+      const orders = await service.refreshTwapOrders(scope);
+      expect(orders).toHaveLength(2);
+      expect(ordersById.get(cached.id)).toEqual(cached);
+      expect(orders.find((item) => item.id === cached.id)).toEqual(cached);
+    },
+  );
+
+  it('needs the native flag for a missing buy address without contract data', async () => {
     const { service, post } = createService();
     const row = flatOrder();
     const other = flatOrder(`0x${'77'.repeat(32)}`);
     post.mockResolvedValueOnce({
       data: {
         data: [
-          { ...row, toToken: { ...row.toToken, contractAddress: 1 } },
-          // The server may leave out the address of a native token.
+          { ...row, toToken: { ...row.toToken, contractAddress: '' } },
           {
             ...other,
-            toToken: {
-              ...other.toToken,
-              contractAddress: undefined,
-              isNative: true,
-            },
+            toToken: { ...row.toToken, contractAddress: '', isNative: true },
           },
         ],
       },
     });
     const orders = await service.refreshTwapOrders(scope);
     expect(orders.map((item) => item.cowTwapHash)).toEqual([other.cowTwapHash]);
-    expect(orders[0].toToken.contractAddress).toBe('');
+    expect(orders[0].toToken.symbol).toBe('ETH');
   });
+
+  it.each([
+    [undefined, true],
+    ['', true],
+    ['', undefined],
+    [EVM_NATIVE_TOKEN_ADDRESS, true],
+  ])(
+    'lists an order that buys ETH with the address %s and the native flag %s',
+    async (contractAddress, isNative) => {
+      const order = verifiedOrder({ buyToken: EVM_NATIVE_TOKEN_ADDRESS });
+      if (!order.lastState) throw new OneKeyLocalError('missing state');
+      const { service, post } = createService();
+      post.mockResolvedValueOnce({
+        data: {
+          data: [
+            {
+              ...buildRemoteOrder(order, order.lastState),
+              toToken: {
+                ...order.toToken,
+                contractAddress,
+                symbol: 'USDT',
+                isNative,
+              },
+            },
+          ],
+        },
+      });
+      const [listed] = await service.refreshTwapOrders(scope);
+      expect(listed.toToken).toMatchObject({
+        contractAddress: contractAddress ?? '',
+        symbol: 'ETH',
+        decimals: 18,
+        isNative: true,
+      });
+    },
+  );
 
   it.each([false, true])(
     'clears only the failed cancel hash when replaced=%s',
@@ -1301,21 +1370,6 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     await expect(service.prepareTwapOrderApproval(params)).rejects.toThrow();
   });
 
-  it('counts the allowance of an order that the list does not show', async () => {
-    const { service, getAllowanceOrders } = createService();
-    getAllowanceOrders.mockResolvedValue([buildOrder()]);
-    expect(await service.getTwapOrders(scope)).toEqual([]);
-    expect(
-      await service.computeTwapRequiredAllowance({
-        ...scope,
-        networkId: 'evm--1',
-        tokenAddress: USDC,
-        tokenDecimals: 6,
-        additionalSellAmount: '1',
-      }),
-    ).toMatchObject({ retainedAmount: '3', requiredAmount: '4' });
-  });
-
   it('reads the precision and native flag of a listed token from its contract address', async () => {
     const { service, post } = createService();
     const row = flatOrder();
@@ -1499,6 +1553,57 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
       tokenInfo: { decimals: 6 },
     });
   });
+
+  it.each(['approve', 'revoke'] as const)(
+    'rejects the approval to %s when the sell contract changes meanwhile',
+    async (type) => {
+      const order = buildOrder({
+        lastState: buildServerState({ status: ESwapTwapOrderStatus.OPEN }),
+      });
+      const { service, ordersById } = createService([order]);
+      jest
+        .spyOn(service, 'fetchApproveAllowanceForDisplay')
+        .mockImplementation(async () => {
+          ordersById.set(order.id, {
+            ...order,
+            fromToken: { ...order.fromToken, contractAddress: DAI },
+          });
+          return {
+            isApproved: true,
+            allowanceTarget: COMPOSABLE_COW_POLLER_ADDRESS,
+            approveAmounted: type === 'approve' ? '0' : '9',
+            shouldApproveAmount: '0',
+          };
+        });
+      await expect(
+        service.prepareTwapOrderApproval({
+          orderId: order.id,
+          accountId: 'account',
+          expectedSpender: COMPOSABLE_COW_POLLER_ADDRESS,
+          action:
+            type === 'approve'
+              ? { type, retainedAmount: '0', additionalSellAmount: '3' }
+              : { type, retainedAmount: '0' },
+        }),
+      ).rejects.toThrow('token changed');
+    },
+  );
+
+  it.each([6.5, -1, 1e9])(
+    'does not size an allowance with a precision of %d',
+    async (tokenDecimals) => {
+      const { service } = createService([buildOrder()]);
+      await expect(
+        service.computeTwapRequiredAllowance({
+          ...scope,
+          networkId: 'evm--1',
+          tokenAddress: USDC,
+          tokenDecimals,
+          additionalSellAmount: '1',
+        }),
+      ).rejects.toThrow('unexpected token precision');
+    },
+  );
 
   it('shares a concurrent list request and excludes drafts', async () => {
     const draft = buildOrder({ isBroadcasted: false });
@@ -1737,7 +1842,7 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
       const base = buildRegistrationParams();
       const dai = {
         ...base.toToken,
-        contractAddress: '0x6b175474e89094c44da98b954eedeac495271d0f',
+        contractAddress: DAI,
         symbol: 'DAI',
         decimals: 'toToken' in decimals ? decimals.toToken : 18,
       };
@@ -1787,12 +1892,32 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
           ...base,
           toToken: {
             ...base.toToken,
-            contractAddress: '0x6b175474e89094c44da98b954eedeac495271d0f',
+            contractAddress: DAI,
             decimals,
           },
         }),
       ).rejects.toThrow('unexpected token precision');
       expect(proxyRPCCall).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ['fromToken', '0.5'],
+    ['toToken', '2'],
+    ['toToken', '0'],
+  ] as const)(
+    'rejects the %s when its shown amount is scaled by %s',
+    async (key, balanceMultiplier) => {
+      const base = buildRegistrationParams();
+      const { service, post, ordersById } = createService();
+      await expect(
+        service.prepareTwapCreateRegistration({
+          ...base,
+          [key]: { ...base[key], balanceMultiplier },
+        }),
+      ).rejects.toThrow('unexpected amount scaling');
+      expect(post).not.toHaveBeenCalled();
+      expect(ordersById.size).toBe(0);
     },
   );
 
@@ -1802,7 +1927,7 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     const weth = base.toToken;
     const dai = {
       ...weth,
-      contractAddress: '0x6b175474e89094c44da98b954eedeac495271d0f',
+      contractAddress: DAI,
       symbol: 'DAI',
     };
     const { service, post } = createService();

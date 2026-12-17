@@ -11,6 +11,7 @@ import {
   getSwapTwapMinPartLimit,
   isValidTokenDecimals,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
+import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
 import { wrappedTokens } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 import {
   COMPOSABLE_COW_POLLER_ADDRESS,
@@ -67,13 +68,15 @@ export function getKnownTwapDecimals(token: ISwapToken): number | undefined {
 }
 
 /**
- * Corrects what the address already tells about a token in a server response or
- * a cached order, before any amount is shifted by its precision.
+ * Corrects what the address already tells about a token, before any amount is
+ * shifted by its precision.
  */
 export function withVerifiedTwapToken(token: ISwapToken): ISwapToken {
+  const isNative = isNativeTwapToken(token);
   return {
     ...token,
-    isNative: isNativeTwapToken(token),
+    isNative,
+    symbol: isNative ? 'ETH' : token.symbol,
     decimals: getKnownTwapDecimals(token) ?? token.decimals,
   };
 }
@@ -96,6 +99,41 @@ export function assertVerifiedTwapToken(token: ISwapToken) {
   if (Boolean(token.isNative) !== verified.isNative) {
     throw new OneKeyLocalError('TWAP order rejected: unexpected native token');
   }
+  // The review multiplies the shown amount. The order is signed without it.
+  if (
+    !tokenRebaseUtils.equalBalanceMultipliers(
+      token.balanceMultiplier,
+      undefined,
+    )
+  ) {
+    throw new OneKeyLocalError(
+      'TWAP order rejected: unexpected amount scaling',
+    );
+  }
+}
+
+/**
+ * Whether a listed order's tokens are the ones that its contract trades. The
+ * contract never sells ETH, so a native sell token means a missing address. A
+ * missing buy address means ETH only if the contract or the native flag says so.
+ */
+export function isTwapOrderPair(
+  fromToken: ISwapToken,
+  toToken: ISwapToken,
+  order?: Pick<ISwapTwapStaticInput, 'sellToken' | 'buyToken'> | null,
+) {
+  const flaggedNative = toToken.isNative ? EVM_NATIVE_TOKEN_ADDRESS : undefined;
+  return (
+    !isNativeTwapToken(fromToken) &&
+    isSameAddress(
+      fromToken.contractAddress,
+      order?.sellToken || fromToken.contractAddress,
+    ) &&
+    isSameAddress(
+      toToken.contractAddress || EVM_NATIVE_TOKEN_ADDRESS,
+      order?.buyToken || toToken.contractAddress || flaggedNative,
+    )
+  );
 }
 
 // ComposableCoW uses a different deployment from the default CoW Shed.

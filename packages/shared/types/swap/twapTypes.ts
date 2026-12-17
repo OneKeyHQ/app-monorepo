@@ -199,6 +199,3 @@ export interface ISwapTwapLocalOrder {
   lastState?: ISwapTwapOrderState;
   lastStateUpdatedAt?: number;
 }
-
-/** The part of an order that decides how much allowance it needs. */
-export type ISwapTwapAllowanceOrder = Omit<ISwapTwapLocalOrder, 'toToken'>;

@@ -108,6 +108,7 @@ import {
   getSwapTwapRetainedAllowance,
   getSwapTwapTopUpAmount,
   isSwapTwapOrderEnded,
+  isValidTokenDecimals,
   parseSwapTwapQuote,
   parseTwapOrderToken,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
@@ -152,7 +153,6 @@ import {
   SWAP_TWAP_PROVIDER,
 } from '@onekeyhq/shared/types/swap/twapTypes';
 import type {
-  ISwapTwapAllowanceOrder,
   ISwapTwapBuildTxResult,
   ISwapTwapEvmTx,
   ISwapTwapLocalOrder,
@@ -251,6 +251,7 @@ import {
   getTwapShed,
   isNativeTwapToken,
   isSameAddress,
+  isTwapOrderPair,
   resolveVerifiedTwapSpender,
   resolveVerifiedTwapWrappedToken,
   withVerifiedTwapToken,
@@ -284,6 +285,7 @@ import {
 } from './utils/swapStockFundingUtils';
 
 import type { IAllNetworkAccountInfo } from './ServiceAllNetwork/ServiceAllNetwork';
+import type { ISwapTwapStaticInput } from './swapTwap/swapTwapContract';
 import type { IStockFundingNetworkHoldings } from './utils/swapStockFundingUtils';
 import type { IApproveInfo } from '../vaults/types';
 
@@ -300,10 +302,10 @@ type IStockFundingScan = {
   canSwapOnTargetNetwork: boolean;
 };
 
-function withTwapSellDecimals<T extends ISwapTwapAllowanceOrder>(
-  order: T,
+function withTwapSellDecimals(
+  order: ISwapTwapLocalOrder,
   decimals: number,
-): T {
+): ISwapTwapLocalOrder {
   const shift = order.fromToken.decimals - decimals;
   if (!shift) return order;
   return {
@@ -6191,11 +6193,12 @@ export default class ServiceSwap extends ServiceBase {
     tokenAddress: string;
     tokenDecimals: number;
   }) {
-    const orders =
-      await this.backgroundApi.simpleDb.swapTwapOrders.getAllowanceOrders({
-        networkId,
-        userAddress,
-      });
+    if (!isValidTokenDecimals(tokenDecimals)) {
+      throw new OneKeyLocalError(
+        'TWAP approval rejected: unexpected token precision',
+      );
+    }
+    const orders = await this.getTwapOrders({ networkId, userAddress });
     return orders.map((order) =>
       isSameAddress(order.fromToken.contractAddress, tokenAddress)
         ? withTwapSellDecimals(order, tokenDecimals)
@@ -6271,7 +6274,7 @@ export default class ServiceSwap extends ServiceBase {
           additionalSellAmount: string;
         };
   }): Promise<IApproveInfo | undefined> {
-    const requireOrder = (order?: ISwapTwapAllowanceOrder) => {
+    const requireOrder = (order?: ISwapTwapLocalOrder) => {
       if (
         !order ||
         order.isBroadcasted === false ||
@@ -6332,6 +6335,10 @@ export default class ServiceSwap extends ServiceBase {
       tokenDecimals,
     });
     const { order } = requireOrder(orders.find((item) => item.id === orderId));
+    // The allowance and the precision were read from this contract.
+    if (!isSameAddress(order.fromToken.contractAddress, tokenAddress)) {
+      throw new OneKeyLocalError('TWAP approval rejected: token changed');
+    }
     const retainedAmount = getSwapTwapRetainedAllowance({
       orders,
       excludeOrderId: orderId,
@@ -6370,10 +6377,11 @@ export default class ServiceSwap extends ServiceBase {
       amount: requiredAmount,
       isMax: false,
       tokenInfo: {
-        ...order.fromToken,
+        ...cachedToken,
+        decimals: tokenDecimals,
         isNative: false,
         address: tokenAddress,
-        name: order.fromToken.name ?? order.fromToken.symbol,
+        name: cachedToken.name ?? cachedToken.symbol,
       },
     };
   }
@@ -6919,15 +6927,20 @@ export default class ServiceSwap extends ServiceBase {
     let timeBetweenParts =
       item.timeBetweenParts ?? item.twapState?.timeBetweenParts ?? 0;
     let staticInput = item.cowTwapStaticInput;
+    let plan: ISwapTwapStaticInput | undefined;
     if (staticInput) {
       try {
-        const plan = decodeTwapStaticInput(staticInput);
+        plan = decodeTwapStaticInput(staticInput);
         numberOfParts = plan.n;
         timeBetweenParts = plan.t;
       } catch (error) {
         this.logTwapDiagnostic('decode-static-input', error);
         staticInput = undefined;
       }
+    }
+    if (!isTwapOrderPair(listedFrom, listedTo, plan ?? item.twapState)) {
+      this.logTwapDiagnostic('list-item');
+      return undefined;
     }
     const fromToken = withVerifiedTwapToken(listedFrom);
     const toToken = withVerifiedTwapToken(listedTo);

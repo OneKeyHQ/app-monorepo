@@ -1,15 +1,9 @@
 import { Mutex } from 'async-mutex';
 
 import { backgroundMethod } from '@onekeyhq/shared/src/background/backgroundDecorators';
-import {
-  isSwapTwapOrderEnded,
-  parseTwapOrderToken,
-} from '@onekeyhq/shared/src/utils/swapTwapUtils';
+import { isSwapTwapOrderEnded } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import { ESwapTwapOrderStatus } from '@onekeyhq/shared/types/swap/twapTypes';
-import type {
-  ISwapTwapAllowanceOrder,
-  ISwapTwapLocalOrder,
-} from '@onekeyhq/shared/types/swap/twapTypes';
+import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
 
 import { createTableStore } from '../tableStore/createTableStore';
 
@@ -61,32 +55,15 @@ const legacyParentStatuses = new Map<string, ESwapTwapOrderStatus>([
   ['cancelled', ESwapTwapOrderStatus.CANCELLED],
 ]);
 
-type ITwapOrderQuery = {
-  networkId?: string;
-  userAddress: string;
-  includeDrafts?: boolean;
-};
-
-type IStoredTwapOrder = ISwapTwapAllowanceOrder &
-  Partial<Pick<ISwapTwapLocalOrder, 'toToken'>>;
-
-function hasBuyToken(
-  order: IStoredTwapOrder | undefined,
-): order is ISwapTwapLocalOrder {
-  return Boolean(order?.toToken);
-}
-
-function fromOrderRow(row: ISwapTwapOrderRow): IStoredTwapOrder | undefined {
+function fromOrderRow(row: ISwapTwapOrderRow): ISwapTwapLocalOrder | undefined {
   try {
     const parsed = JSON.parse(row.payloadJson) as Partial<ISwapTwapLocalOrder>;
-    const fromToken = parseTwapOrderToken(parsed?.fromToken);
     if (
       !parsed ||
       typeof parsed !== 'object' ||
       typeof parsed.id !== 'string' ||
       typeof parsed.networkId !== 'string' ||
-      typeof parsed.userAddress !== 'string' ||
-      !fromToken
+      typeof parsed.userAddress !== 'string'
     ) {
       return undefined;
     }
@@ -94,11 +71,7 @@ function fromOrderRow(row: ISwapTwapOrderRow): IStoredTwapOrder | undefined {
       const status = legacyParentStatuses.get(parsed.lastState.status);
       if (status) parsed.lastState.status = status;
     }
-    return {
-      ...parsed,
-      fromToken,
-      toToken: parseTwapOrderToken(parsed.toToken),
-    } as IStoredTwapOrder;
+    return parsed as ISwapTwapLocalOrder;
   } catch {
     return undefined;
   }
@@ -116,18 +89,11 @@ export class SimpleDbEntitySwapTwapOrders {
   }
 
   @backgroundMethod()
-  async getOrders(params: ITwapOrderQuery): Promise<ISwapTwapLocalOrder[]> {
-    return (await this.getAllowanceOrders(params)).filter(hasBuyToken);
-  }
-
-  /**
-   * Includes orders whose buy token cannot be read. They are not shown, but they
-   * still need their allowance.
-   */
-  @backgroundMethod()
-  async getAllowanceOrders(
-    params: ITwapOrderQuery,
-  ): Promise<ISwapTwapAllowanceOrder[]> {
+  async getOrders(params: {
+    networkId?: string;
+    userAddress: string;
+    includeDrafts?: boolean;
+  }): Promise<ISwapTwapLocalOrder[]> {
     const normalizedAddress = params.userAddress.trim().toLowerCase();
     if (!normalizedAddress) {
       return [];
@@ -136,7 +102,7 @@ export class SimpleDbEntitySwapTwapOrders {
       'userAddressLower',
       normalizedAddress,
     );
-    const orders: IStoredTwapOrder[] = [];
+    const orders: ISwapTwapLocalOrder[] = [];
     for (const row of rows) {
       if (!params.networkId || row.networkId === params.networkId) {
         const parsed = fromOrderRow(row);
@@ -154,8 +120,7 @@ export class SimpleDbEntitySwapTwapOrders {
   @backgroundMethod()
   async getOrder(id: string): Promise<ISwapTwapLocalOrder | undefined> {
     const row = await this.store.getById(id);
-    const order = row ? fromOrderRow(row) : undefined;
-    return hasBuyToken(order) ? order : undefined;
+    return row ? fromOrderRow(row) : undefined;
   }
 
   @backgroundMethod()
@@ -198,7 +163,7 @@ export class SimpleDbEntitySwapTwapOrders {
     return this.mutex.runExclusive(async () => {
       const existingRow = await this.store.getById(id);
       const existing = existingRow ? fromOrderRow(existingRow) : undefined;
-      if (!hasBuyToken(existing)) {
+      if (!existing) {
         return undefined;
       }
       const resolvedPatch =
