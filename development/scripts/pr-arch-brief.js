@@ -67,7 +67,7 @@ const EXCLUSION_VERDICT_RE = /^[「“]?(?:已)?排除(?=$|[」”\s，。,:：;
 const CONCLUSIVE_VERIFY_RE =
   /(?:结论\s*[:：]?\s*(?:证实|排除)|\b(?:confirmed|by design|false positive|not reproducible|wontfix)\b|证实|排除)/i;
 const INCONCLUSIVE_VERIFY_RE =
-  /(?:仍待验证|尚未完成|待核查|未证实|无法证实|不能排除|未排除|不排除|无法排除|排除不了|\b(?:not confirmed|unconfirmed|cannot confirm|not by design|needs verification|pending|inconclusive|unverified)\b)/i;
+  /(?:仍?待验证|尚未完成|待核查|未证实|无法证实|不能排除|未排除|不排除|无法排除|排除不了|\b(?:not confirmed|unconfirmed|cannot confirm|not by design|needs verification|pending|inconclusive|unverified)\b)/i;
 const PR_WIDE_RULES = new Set(['SCOPE-05', 'SCOPE-06']);
 const DEFAULT_MODEL = 'gpt-6.2-sol';
 const DEFAULT_FALLBACK_MODEL = '';
@@ -373,26 +373,45 @@ function isTrustedArchBotThread(thread) {
   return Boolean(thread?.ruleId || parseInlineRuleId(thread?.body));
 }
 
-function evaluateVerificationReplyVerdict(text) {
-  const body = String(text || '').trim();
-  if (!body) return 'neutral';
-  const lines = body
+function startsUncertaintyStatement(line) {
+  // Evidence may describe past uncertainty or a pending promise. Only a
+  // statement about the current verdict can retract an earlier exclusion.
+  const match = INCONCLUSIVE_VERIFY_RE.exec(line);
+  if (!match) return false;
+  const prefix = line.slice(0, match.index).trim();
+  return (
+    !prefix ||
+    /^(?:但|不过|目前|现在)?仍?$/.test(prefix) ||
+    /^(?:(?:verification|this|it|the finding) (?:is|remains)(?: still)?|still)$/i.test(
+      prefix,
+    )
+  );
+}
+
+function verificationVerdictLine(text) {
+  const lines = String(text || '')
     .split(/\r?\n/)
-    .map((line) => line.trim().replaceAll('**', ''))
+    .map((line) => line.replaceAll('**', '').trim())
     .filter((line) => line && !line.startsWith('>'));
-  // A bare exclusion can rule out just one cause after an explicit verdict.
-  // Later uncertainty still prevents dismissal.
-  const hasConclusion = lines.some((line) =>
-    EXPLICIT_CONCLUSION_LINE_RE.test(line),
-  );
-  const explicitLine = lines.findLast(
-    (line) =>
-      EXPLICIT_CONCLUSION_LINE_RE.test(line) ||
-      (!hasConclusion && EXCLUSION_VERDICT_RE.test(line)) ||
-      INCONCLUSIVE_VERIFY_RE.test(line) ||
-      /^证实[。.]?$/.test(line),
-  );
-  const target = (explicitLine || lines.join(' '))
+  let verdict = '';
+  for (const [index, line] of lines.entries()) {
+    if (EXPLICIT_CONCLUSION_LINE_RE.test(line)) {
+      const next = lines[index + 1];
+      if (line.replace(EXPLICIT_CONCLUSION_LINE_RE, '').trim()) verdict = line;
+      else if (next && !EXPLICIT_CONCLUSION_LINE_RE.test(next))
+        verdict = [line, next].join(' ');
+    } else if (/^证实[。.]?$/.test(line) || startsUncertaintyStatement(line)) {
+      verdict = line;
+    } else if (!verdict && EXCLUSION_VERDICT_RE.test(line)) {
+      // Ruling out a cause in the evidence cannot dismiss a pending finding.
+      verdict = line;
+    }
+  }
+  return verdict || lines.join(' ');
+}
+
+function evaluateVerificationReplyVerdict(text) {
+  const target = verificationVerdictLine(text)
     .replace(EXPLICIT_CONCLUSION_LINE_RE, '')
     .trim();
   if (INCONCLUSIVE_VERIFY_RE.test(target)) return 'inconclusive';
@@ -534,16 +553,10 @@ function buildFindingLedger(
         // NEEDS_DECISION can only be settled by explicit authorized Approve/Waive;
         // Sticky commands carry an explicit verdict. Only inline replies need free-text parsing.
         state = 'ACKNOWLEDGED';
-        const lines = String(settlement.body)
-          .split(/\r?\n/)
-          .map((line) => line.trim())
-          .filter(Boolean);
         const verdictLine = settlement.verdict
           ? settlement.body
-          : lines.findLast((line) => isConclusiveVerificationReply(line));
-        resolutionNote = (verdictLine || lines.join(' '))
-          .replace(/\s+/g, ' ')
-          .slice(0, 180);
+          : verificationVerdictLine(settlement.body);
+        resolutionNote = verdictLine.replace(/\s+/g, ' ').slice(0, 180);
         resolvedBy = settlement.author || null;
       }
 

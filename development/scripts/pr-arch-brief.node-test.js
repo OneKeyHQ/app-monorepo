@@ -3155,6 +3155,11 @@ test('enforces strict bot origin, authorized conclusive replies, and explicit ap
     '结论是「排除」',
     '**结论**：排除',
     'Conclusion: this is a false positive',
+    '结论：排除\nThe pending promise is cancelled on unmount.',
+    'Conclusion: false positive\nPreviously unconfirmed on Android.',
+    '结论：排除\n此前仍待验证，已完成复查。',
+    '**结论：**\n已排除。',
+    'Conclusion:\n\n> unconfirmed\nfalse positive',
   ]) {
     assert.equal(state(verdict), 'ACKNOWLEDGED', verdict);
   }
@@ -3168,6 +3173,15 @@ test('enforces strict bot origin, authorized conclusive replies, and explicit ap
     '结论：证实，重复扣款可复现\n排除：网络重试，离线也可复现',
     '结论：已排除\n仍待验证：设备路径',
     '结论：仍待验证\n已排除；仅排除网络重试',
+    '仍待验证\n排除：网络重试',
+    'Pending verification\n排除：网络重试',
+    'Pending further checks\n排除：网络重试',
+    '结论：排除\nVerdict: pending investigation',
+    '结论：已排除\nVerification is still pending.',
+    '结论：排除\n仍不能排除另一路径',
+    '结论：排除\nVerdict: unconfirmed',
+    '**结论：**\n证实\n排除：网络重试',
+    '**结论：**\n> 已排除。',
     '已排除。\n但仍不能排除另一路径',
     '排除；已验证\n仍待验证：设备路径',
     '证据不足\n> 已排除。',

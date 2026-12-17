@@ -431,6 +431,90 @@ test('closed-thread shadow keeps a decided issue closed, routes new evidence to 
     [originalFinding.title, draft.findings[3].title],
   );
   assert.equal(buildPublishPayload(live).comments.length, 2);
+  const publish = (finding, ...existingThreads) =>
+    buildPublishPayload(
+      evaluateReview(
+        { ...draft, findings: [finding] },
+        { ...context, existingThreads },
+      ),
+    ).comments;
+  await t.test(
+    'only suggests a patch on the current single-line reply anchor',
+    () => {
+      const finding = { ...draft.findings[1], autoFix: 'restoreSafely();' };
+      for (const override of [
+        {},
+        { line: 11, isOutdated: true },
+        { line: 11, diffSide: 'LEFT' },
+        { line: 11, startLine: 10 },
+      ]) {
+        const [reply] = publish(finding, { ...thread, ...override });
+        assert.equal(reply.replyToThreadId, thread.id);
+        assert.doesNotMatch(reply.body, /```suggestion/);
+        assert.match(reply.body, /实际缺陷位置.*refresh\.ts:11/);
+        assert.ok(reply.body.includes(finding.newEvidence.explanation));
+        assert.ok(reply.body.includes(finding.autoFix));
+      }
+      assert.match(
+        publish(finding, { ...thread, line: 11 })[0].body,
+        /```suggestion/,
+      );
+    },
+  );
+  await t.test(
+    'accepts explicit closed threads on the alternate file only when related',
+    () => {
+      const finding = {
+        ...originalFinding,
+        file: 'source.ts',
+        line: 25,
+        anchorFile: file,
+        anchorLine: 10,
+        existingThreadId: thread.id,
+      };
+      assert.equal(publish(finding, thread).length, 0);
+      assert.equal(
+        publish(finding, { ...thread, path: 'unrelated.ts' }).length,
+        1,
+      );
+    },
+  );
+  const similar = {
+    ...thread,
+    isResolved: false,
+    id: 'first',
+    title: '**[P1] Validate amount**（SignalScore: 85/100）',
+  };
+  const extended = {
+    ...originalFinding,
+    line: 11,
+    title: 'Validate amount before signing',
+  };
+  await t.test(
+    'chooses the requested thread over an earlier similar title',
+    () => {
+      const target = { ...similar, id: 'target', title: 'Other title' };
+      const [reply] = publish(
+        { ...extended, existingThreadId: target.id, autoFix: 'validate();' },
+        similar,
+        target,
+      );
+      assert.equal(reply.replyToThreadId, target.id);
+      assert.doesNotMatch(reply.body, /```suggestion/);
+    },
+  );
+  await t.test(
+    'keeps independent findings off an unrelated open thread',
+    () => {
+      assert.equal(publish(extended, similar)[0].action, 'NEW_THREAD');
+      const sameTitle = { ...extended, title: 'Validate amount' };
+      assert.equal(publish(sameTitle, similar)[0].action, 'NEW_THREAD');
+      assert.equal(
+        publish(sameTitle, { ...similar, line: 11 })[0].replyToThreadId,
+        similar.id,
+      );
+    },
+  );
   await t.test('routes live evidence to the resolved thread', () => {
     for (const mode of ['soft', 'strict']) {
       const payload = buildPublishPayload(

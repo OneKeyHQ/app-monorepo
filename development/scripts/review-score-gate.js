@@ -993,17 +993,16 @@ function scoreFinding(finding, options = {}) {
   const minDedupLen = /[\u4e00-\u9fff]/.test(normTitle) ? 4 : 8;
   const matchedThread = existingThreads.find((th) => {
     if (!isPlainObject(th) || th.isResolved || !th.id) return false;
-    if (finding.existingThreadId && th.id === finding.existingThreadId) {
-      return true;
-    }
-    const sameFile = normalizePath(th.path) === file;
-    const thTitle = normalizeTitleForDedup(th.title || th.body || '');
-    const thMinLen = /[\u4e00-\u9fff]/.test(thTitle) ? 4 : 8;
+    if (finding.existingThreadId) return th.id === finding.existingThreadId;
     return (
-      sameFile &&
+      !th.isOutdated &&
+      normalizePath(th.path) === file &&
+      (th.line === undefined || th.line === line) &&
+      (th.diffSide || 'RIGHT') === (isExplicitLeftSide ? 'LEFT' : 'RIGHT') &&
       normTitle.length >= minDedupLen &&
-      thTitle.length >= thMinLen &&
-      (thTitle.includes(normTitle) || normTitle.includes(thTitle))
+      normalizeTitleForDedup(
+        th.title || String(th.body || '').split('\n', 1)[0],
+      ) === normTitle
     );
   });
   const duplicateOfThreadId = matchedThread ? matchedThread.id : null;
@@ -1103,6 +1102,11 @@ function scoreFinding(finding, options = {}) {
     effectiveCategory,
     publishAction,
     duplicateOfThreadId,
+    replyMatchesAnchor: replyMatchesAnchor(
+      matchedThread,
+      anchorFile,
+      anchorLine,
+    ),
     // Only the matched review decision can request non-author confirmation.
     requiresNonAuthorConfirm: undefined,
     scoreBreakdown: {
@@ -1156,6 +1160,18 @@ function hasCurrentDiffEvidence(
   );
 }
 
+// GitHub applies suggestions to the original thread's range.
+function replyMatchesAnchor(thread, file, line) {
+  return Boolean(
+    thread?.line &&
+    !thread.isOutdated &&
+    (!thread.startLine || thread.startLine === thread.line) &&
+    normalizePath(thread.path) === file &&
+    thread.line === line &&
+    (thread.diffSide || 'RIGHT') === 'RIGHT',
+  );
+}
+
 function closedThreadActions(scored, threads, { live = false } = {}) {
   const closed = threads.filter(
     (thread) => thread?.isResolved === true && thread.reviewerDecision?.id,
@@ -1165,9 +1181,13 @@ function closedThreadActions(scored, threads, { live = false } = {}) {
       ? finding.publishAction
       : 'UNANCHORED';
     const matches = closed.filter((thread) => {
-      if (normalizePath(thread.path) !== finding.file) return false;
+      const threadPath = normalizePath(thread.path);
       if (finding.existingThreadId)
-        return thread.id === finding.existingThreadId;
+        return (
+          thread.id === finding.existingThreadId &&
+          (threadPath === finding.file || threadPath === finding.anchorFile)
+        );
+      if (threadPath !== finding.file) return false;
       // Without an explicit thread ID, a title alone may describe a different defect.
       if (
         live &&
@@ -1212,6 +1232,14 @@ function closedThreadActions(scored, threads, { live = false } = {}) {
       ...action,
       action: nextAction,
       threadId: thread.id,
+      ...(live &&
+        canReplyThread && {
+          replyMatchesAnchor: replyMatchesAnchor(
+            thread,
+            finding.anchorFile,
+            finding.anchorLine,
+          ),
+        }),
       decisionCommentId: thread.reviewerDecision.id,
       decisionByPrAuthor: thread.reviewerDecision.byPrAuthor,
       ...(requiresNonAuthorConfirm && { requiresNonAuthorConfirm: true }),
@@ -1375,6 +1403,7 @@ function evaluateReview(draft, prContext = {}, options = {}) {
       if (action === 'REPLY_THREAD' && threadId) {
         item.publishAction = action;
         item.duplicateOfThreadId = threadId;
+        item.replyMatchesAnchor = actions[index].replyMatchesAnchor;
         return;
       }
       if (item.isNewRegressionInLatestPush === true) return;
@@ -1485,14 +1514,17 @@ function formatInlineBody(f) {
     'LEFT';
   const isAlternateAnchor =
     isBaseSide || f.anchorFile !== f.file || f.anchorLine !== f.line;
-  const locationNote = isAlternateAnchor
-    ? `> 实际缺陷位置：\`${f.file}${f.line ? `:${f.line}` : ''}\`${isBaseSide ? '（base/LEFT 删除行）' : ''}\n`
-    : '';
+  const isReply = f.publishAction === 'REPLY_THREAD';
+  const locationNote =
+    isAlternateAnchor || isReply
+      ? `> 实际缺陷位置：\`${f.file}${f.line ? `:${f.line}` : ''}\`${isBaseSide ? '（base/LEFT 删除行）' : ''}\n`
+      : '';
   let suggestionBlock = '';
   if (f.autoFix) {
-    suggestionBlock = isAlternateAnchor
-      ? `\n**建议修复（请应用至实际缺陷位置 \`${f.file}${f.line ? `:${f.line}` : ''}\`）:**\n\`\`\`\n${f.autoFix}\n\`\`\``
-      : `\n**建议修复:**\n\`\`\`suggestion\n${f.autoFix}\n\`\`\``;
+    suggestionBlock =
+      isAlternateAnchor || (isReply && !f.replyMatchesAnchor)
+        ? `\n**建议修复（请应用至实际缺陷位置 \`${f.file}${f.line ? `:${f.line}` : ''}\`）:**\n\`\`\`\n${f.autoFix}\n\`\`\``
+        : `\n**建议修复:**\n\`\`\`suggestion\n${f.autoFix}\n\`\`\``;
   } else if (f.suggestedFix) {
     suggestionBlock = `\n**建议修复:** ${f.suggestedFix}`;
   }
@@ -1502,6 +1534,9 @@ function formatInlineBody(f) {
     '',
     locationNote ? locationNote.trim() : null,
     f.problem,
+    isReply && f.scoreBreakdown.hasNewEvidence
+      ? `**新证据** \`${f.newEvidence.file}:${f.newEvidence.line}\` ${f.newEvidence.explanation}`
+      : null,
     f.impact ? `**影响**: ${f.impact}` : null,
     suggestionBlock ? suggestionBlock.trim() : null,
   ]
