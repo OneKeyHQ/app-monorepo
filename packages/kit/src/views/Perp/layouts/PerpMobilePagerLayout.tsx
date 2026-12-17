@@ -1,5 +1,6 @@
 import {
   type RefObject,
+  createRef,
   memo,
   useCallback,
   useEffect,
@@ -10,7 +11,11 @@ import {
 
 import { useIntl } from 'react-intl';
 import { View, type ViewInstance } from 'react-native';
-import { NativeScroller } from 'react-native-pager-view';
+import {
+  NativeScroller,
+  type NativeScrollerProps,
+  type NativeScrollerRef,
+} from 'react-native-pager-view';
 
 import {
   RefreshControl,
@@ -50,6 +55,11 @@ import {
 } from '../components/perpPagerNativeTabBar';
 import { PerpsRecallBanner } from '../components/PerpsRecallBanner';
 import { PerpTips } from '../components/PerpTips';
+import { TradingFormKeypad } from '../components/TradingPanel/inputs/TradingFormKeypad';
+import {
+  type ITradingKeypad,
+  createTradingKeypad,
+} from '../components/TradingPanel/inputs/tradingKeypad';
 import { PerpTradingPanel } from '../components/TradingPanel/PerpTradingPanel';
 import { usePerpMobileInfoPanel } from '../hooks/usePerpMobileInfoPanel';
 import { useVisitedTabs } from '../hooks/useVisitedTabs';
@@ -72,7 +82,13 @@ const noopLayout = () => {};
 // The first screen above the info tabs. The pager collapses it natively as a
 // page scrolls up, while the ticker above the pager stays in place.
 const PerpMobilePagerHeader = memo(
-  ({ viewportRef }: { viewportRef: RefObject<ViewInstance | null> }) => (
+  ({
+    viewportRef,
+    keypad,
+  }: {
+    viewportRef: RefObject<ViewInstance | null>;
+    keypad: ITradingKeypad;
+  }) => (
     <YStack bg="$bgApp">
       <PerpsCensusProfiler id="alerts">
         <PerpTips />
@@ -90,7 +106,7 @@ const PerpMobilePagerHeader = memo(
         </YStack>
         <YStack flex={62} flexBasis={0} minWidth={0}>
           <PerpsCensusProfiler id="tradingPanel">
-            <PerpTradingPanel isMobile />
+            <PerpTradingPanel isMobile keypad={keypad} />
           </PerpsCensusProfiler>
         </YStack>
       </XStack>
@@ -100,11 +116,30 @@ const PerpMobilePagerHeader = memo(
 );
 PerpMobilePagerHeader.displayName = 'PerpMobilePagerHeader';
 
+// The order form lives in the shared header. Keep each page's native offset
+// (including negative iOS insets) so only the focused page reveals the field.
+function createPageScroller() {
+  const ref = createRef<NativeScrollerRef>();
+  let offsetY = 0;
+  const onScroll: NativeScrollerProps['onScroll'] = (event) => {
+    offsetY = event.nativeEvent.contentOffset.y;
+  };
+  return {
+    ref,
+    onScroll,
+    scrollBy(dy: number) {
+      ref.current?.scrollTo({ y: offsetY + dy, animated: true });
+    },
+  };
+}
+
 // One info tab: its own native scroller, so each tab keeps its own scroll
 // position and pull-to-refresh while the shared header collapses above it.
 const PerpMobilePagerPage = memo(
   ({
     tab,
+    scroller,
+    keypad,
     isActive,
     isMounted,
     refreshing,
@@ -113,6 +148,8 @@ const PerpMobilePagerPage = memo(
     onViewTpslOrders,
   }: {
     tab: IPerpMobileInfoTab;
+    scroller: ReturnType<typeof createPageScroller>;
+    keypad: ITradingKeypad;
     isActive: boolean;
     isMounted: boolean;
     refreshing: boolean;
@@ -121,6 +158,11 @@ const PerpMobilePagerPage = memo(
     onViewTpslOrders: () => void;
   }) => (
     <NativeScroller
+      ref={scroller.ref}
+      onScroll={scroller.onScroll}
+      scrollEventThrottle={16}
+      onScrollBeginDrag={keypad.scrollProps.onScrollBeginDrag}
+      keyboardDismissMode={keypad.scrollProps.keyboardDismissMode}
       pagerScrollKey={tab}
       style={{ flex: 1 }}
       showsVerticalScrollIndicator={false}
@@ -185,6 +227,18 @@ export function PerpMobilePagerLayout() {
   recordPerpsCensus('main.render.layoutBody');
   const viewportRef = useRef<ViewInstance>(null);
   const pagerRef = useRef<IAppPagerRef>(null);
+  const [{ keypad, pageScroll }] = useState(() => {
+    const scrollTargets = PERP_MOBILE_INFO_TABS.map(createPageScroller);
+    return {
+      pageScroll: scrollTargets,
+      keypad: createTradingKeypad({
+        scrollBy(dy) {
+          const pager = pagerRef.current;
+          if (pager) scrollTargets[pager.getCurrentIndex()]?.scrollBy(dy);
+        },
+      }),
+    };
+  });
   const tabBarHeight = useScrollContentTabBarOffset();
   const isSplitMainActive = useIsSplitMainActive();
   const [perpsCustomSettings] = usePerpsCustomSettingsAtom();
@@ -212,7 +266,8 @@ export function PerpMobilePagerLayout() {
     if (pager && pager.getFocusedTab() !== activeTab) {
       pager.jumpToTab(activeTab);
     }
-  }, [activeTab]);
+    keypad.dismiss();
+  }, [activeTab, keypad]);
 
   const handlePagerTabChange = useCallback(
     ({ tabName }: IAppPagerChange) => {
@@ -237,13 +292,15 @@ export function PerpMobilePagerLayout() {
 
   const pages = useMemo(
     () =>
-      PERP_MOBILE_INFO_TABS.map((tab) => ({
+      PERP_MOBILE_INFO_TABS.map((tab, index) => ({
         key: tab,
         name: tab,
         nativeOwnsScroll: true,
         children: (
           <PerpMobilePagerPage
             tab={tab}
+            scroller={pageScroll[index]}
+            keypad={keypad}
             isActive={activeTab === tab}
             isMounted={visitedTabs.has(tab)}
             refreshing={refreshing}
@@ -259,13 +316,15 @@ export function PerpMobilePagerLayout() {
       handleViewTpslOrders,
       onRefresh,
       refreshing,
+      keypad,
+      pageScroll,
       visitedTabs,
     ],
   );
 
   const renderHeader = useCallback(
-    () => <PerpMobilePagerHeader viewportRef={viewportRef} />,
-    [],
+    () => <PerpMobilePagerHeader viewportRef={viewportRef} keypad={keypad} />,
+    [keypad],
   );
 
   const intl = useIntl();
@@ -304,7 +363,13 @@ export function PerpMobilePagerLayout() {
   );
 
   return (
-    <View ref={viewportRef} style={{ flex: 1 }}>
+    <View
+      ref={viewportRef}
+      style={{ flex: 1 }}
+      onTouchStart={keypad.scrollProps.onTouchStart}
+      onTouchEnd={keypad.scrollProps.onTouchEnd}
+      onTouchCancel={keypad.scrollProps.onTouchCancel}
+    >
       <YStack flex={1} position="relative" bg="$bgApp">
         <PerpMobileTopChartProvider isEnabled={shouldShowTopChart}>
           {/* The pager takes the rest of the height; the ticker keeps its own. */}
@@ -336,6 +401,7 @@ export function PerpMobilePagerLayout() {
             </PerpsCensusProfiler>
           </View>
         </PerpMobileTopChartProvider>
+        <TradingFormKeypad keypad={keypad} />
         {(platformEnv.isNativeIOS26Plus || platformEnv.isNativeAndroid) &&
         chartPosition === 'bottom' &&
         (tabBarHeight ?? 0) > 0 ? (

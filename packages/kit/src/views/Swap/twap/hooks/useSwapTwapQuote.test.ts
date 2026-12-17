@@ -206,6 +206,18 @@ describe('useSwapTwapQuote', () => {
     jest.useRealTimers();
   });
 
+  it('keeps automatic protection tied to duration when a restored order has no saved percent', () => {
+    const { result, rerender } = renderHook(() => useSwapTwapQuote());
+    act(() => result.current.handlePriceProtectionChange(5, false));
+    mockIntervalSeconds = 86_400;
+    rerender();
+    expect(mockPriceProtectionPercent).toBe(10);
+    act(() => result.current.handlePriceProtectionChange(9));
+    mockIntervalSeconds = 3600;
+    rerender();
+    expect(mockPriceProtectionPercent).toBe(9);
+  });
+
   it('allows small sell amount when server quote succeeds without frontend hardcoded USD minimum block', async () => {
     mockNumberOfParts = 3;
     mockFetchTwapQuote.mockResolvedValue(buildQuoteResult('0.002128'));

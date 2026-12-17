@@ -73,6 +73,12 @@ export function getMarketWatchlistKey(item: IMarketWatchListItemV2): string {
   }`;
 }
 
+export function getMarketWatchlistListKey(
+  items: readonly IMarketWatchListItemV2[] | undefined,
+): string {
+  return items?.map(getMarketWatchlistKey).join('\n') ?? '';
+}
+
 export function findLegacyMarketWatchlistItem(
   items: IMarketWatchListItemV2[],
   identity: { networkId: string; tokenAddress: string; isNative: boolean },

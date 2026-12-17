@@ -1,6 +1,7 @@
 import { memo, useCallback, useMemo, useRef, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
+import { isEqual } from 'lodash';
 import { useIntl } from 'react-intl';
 import { Platform } from 'react-native';
 
@@ -1836,6 +1837,8 @@ const PositionRow = memo(
       />
     );
   },
+  // Native snapshots recreate unchanged positions and the empty funding list.
+  platformEnv.isNative ? isEqual : undefined,
 );
 
 PositionRow.displayName = 'PositionRow';

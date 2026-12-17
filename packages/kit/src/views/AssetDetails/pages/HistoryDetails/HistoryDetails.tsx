@@ -98,9 +98,13 @@ import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { getHistoryFeeDisplayValues } from '@onekeyhq/shared/src/utils/historyFeeUtils';
 import {
   convertHistoryTxFiatCurrency,
+  getHistoryNativeSymbol,
   getHistoryTxDetailInfo,
+  getUtxoHistoryOwnAddress,
   hasIndexedTokenTransfers,
+  setHistoryNativeSymbol,
 } from '@onekeyhq/shared/src/utils/historyUtils';
+import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import {
   collectPrivacyChainOwnAddresses,
   getPrivacyChainEndpointFlow,
@@ -1748,11 +1752,14 @@ function HistoryDetails() {
       networkId,
       tokenInfoOnly: true,
     });
+    setHistoryNativeSymbol(networkId, token?.symbol);
     return { networkId, symbol: token?.symbol };
   }, [accountId, networkId]);
   const feeTokenSymbol =
     historyTx?.decodedTx.feeInfo?.common?.nativeSymbol ||
     (nativeFeeToken?.networkId === networkId && nativeFeeToken?.symbol) ||
+    // The list this was opened from has read it already: the fee shows on open, as in the released app (OK-69449).
+    getHistoryNativeSymbol(networkId) ||
     ([getNetworkIdsMap().eth, getNetworkIdsMap().mantapacific].includes(
       networkId,
     )
@@ -1966,6 +1973,73 @@ function HistoryDetails() {
   const isReceived =
     heroDirections.length > 0 &&
     heroDirections.every((direction) => direction === EDecodedTxDirection.IN);
+  // A Bitcoin account's own row names the address this transaction used, not the account's current receive address
+  // (OK-69498). Only Bitcoin, where the wallet can tell its own addresses; other networks keep the account's address.
+  const ownUtxoAddressRead = useMemo(
+    () =>
+      networkUtils.isBTCNetwork(networkId) && historyTx
+        ? getUtxoHistoryOwnAddress({
+            decodedTx: historyTx.decodedTx,
+            isReceived,
+          })
+        : undefined,
+    [historyTx, isReceived, networkId],
+  );
+  // The history server marks which side is the account's, so an address it names is shown and copied under the
+  // account's name only once the wallet's own data says it is the account's. Until then, or if it doesn't, the row
+  // names the account alone. Only the address the wallet holds for this account on this network counts as its own at
+  // a glance: never one the page was opened with (a notification supplies that one), nor data still held for an
+  // earlier account. A check answers for the account, network and address it was asked about, and no other.
+  const walletAccountAddress =
+    account?.id === accountId && network?.id === networkId
+      ? account.address
+      : undefined;
+  const ownUtxoAddressKey = [accountId, networkId, ownUtxoAddressRead].join(
+    '|',
+  );
+  const { result: ownUtxoAddressChecked, run: recheckOwnUtxoAddress } =
+    usePromiseResult(
+      async () => {
+        if (!ownUtxoAddressRead) return undefined;
+        if (ownUtxoAddressRead === walletAccountAddress) {
+          return ownUtxoAddressKey;
+        }
+        // A check that fails says no.
+        const owned = await backgroundApiProxy.serviceFreshAddress
+          .isBtcAccountAddress({
+            accountId,
+            networkId,
+            address: ownUtxoAddressRead,
+          })
+          .catch(() => false);
+        return owned ? ownUtxoAddressKey : undefined;
+      },
+      [
+        ownUtxoAddressRead,
+        ownUtxoAddressKey,
+        walletAccountAddress,
+        accountId,
+        networkId,
+      ],
+      // A sync that lands while the page is hidden or the wallet is locked is checked when the page comes back.
+      { revalidateOnFocus: true },
+    );
+  // An address the wallet hadn't synced yet when the page opened is checked again once it has.
+  useEffect(() => {
+    const recheck = () => {
+      void recheckOwnUtxoAddress();
+    };
+    appEventBus.on(EAppEventBusNames.BtcFreshAddressUpdated, recheck);
+    return () => {
+      appEventBus.off(EAppEventBusNames.BtcFreshAddressUpdated, recheck);
+    };
+  }, [recheckOwnUtxoAddress]);
+  const ownUtxoAddress =
+    ownUtxoAddressRead &&
+    ownUtxoAddressRead !== walletAccountAddress &&
+    ownUtxoAddressChecked !== ownUtxoAddressKey
+      ? null
+      : ownUtxoAddressRead;
   const newLayoutCounterpartyRead = useMemo(() => {
     const describe = (address: string, addressNetworkId = networkId) => (
       <AddressInfo
@@ -2540,6 +2614,7 @@ function HistoryDetails() {
         ownLabel={intl.formatMessage({
           id: isReceived ? ETranslations.global_to : ETranslations.global_from,
         })}
+        ownAddress={ownUtxoAddress}
         txid={txid}
         notificationAccountId={notificationAccountId}
         onOpenAddressExplorer={

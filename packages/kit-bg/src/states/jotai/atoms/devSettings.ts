@@ -191,6 +191,10 @@ export interface IDevSettings {
   // (OK-68612). The request is on by default while dev mode is enabled and is
   // never made outside it.
   disableSwapGasAccountApproveSequence?: boolean;
+  // Offer the Perps liquidation map (OK-67764) on the desktop-layout chart:
+  // its chart settings section, the map, its hover card and its provider
+  // reads. Off by default; only honored while dev mode is enabled.
+  enablePerpsLiquidationMap?: boolean;
   // Dev builds only: turning on hardware Cloud sync signs with a fixed test
   // key instead of a device, so end-to-end runs need no hardware.
   hardwareCloudSyncSoftwareKey?: boolean;
@@ -263,6 +267,17 @@ export function getDevSettingsSwapGasAccountApproveSequenceEnabled(
     return false;
   }
   return devSettings.settings?.disableSwapGasAccountApproveSequence !== true;
+}
+
+// The liquidation map is a prototype: without dev mode and its own switch the
+// Perps chart neither offers, draws nor reads it.
+export function getDevSettingsPerpsLiquidationMapEnabled(
+  devSettings: IDevSettingsPersistAtom,
+) {
+  if (!devSettings.enabled) {
+    return false;
+  }
+  return devSettings.settings?.enablePerpsLiquidationMap === true;
 }
 
 export const {

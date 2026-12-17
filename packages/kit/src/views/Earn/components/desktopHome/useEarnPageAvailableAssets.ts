@@ -11,6 +11,7 @@ import { EAvailableAssetsTypeEnum } from '@onekeyhq/shared/types/earn';
 import { mergeSimpleEarnWithStakingAssets } from '../../utils/availableAssetsUtils';
 
 import { useContentStable } from './useContentStable';
+import { useDesktopCatalog } from './useDesktopCatalog';
 
 type IEarnCatalogState = 'loading' | 'unavailable' | 'ready';
 export type IEarnTableCatalogStates = Record<
@@ -78,7 +79,22 @@ export function useEarnStableAssetList({ enabled = true } = {}) {
  * straight from its address, before the home ever loaded, the page asks for
  * the lists itself
  */
-export function useEarnPageAvailableAssets({ enabled = true } = {}) {
+export function useEarnPageAvailableAssets({
+  enabled = true,
+  desktopCatalog = false,
+} = {}) {
+  const catalog = useDesktopCatalog({ enabled: enabled && desktopCatalog });
+  const projected = useMemo(
+    () => ({
+      trendingAssets: catalog.rows
+        .filter((row) => row.item.productType === 'flexible')
+        .map((row) => row.asset),
+      fixedRateAssets: catalog.rows
+        .filter((row) => row.item.productType === 'fixed')
+        .map((row) => row.asset),
+    }),
+    [catalog.rows],
+  );
   const actions = useEarnActions();
   const [{ availableAssetsByType: atomAssetsByType, isMounted }] =
     useEarnAtom();
@@ -96,11 +112,11 @@ export function useEarnPageAvailableAssets({ enabled = true } = {}) {
   // Read once the store is in: a list answered before it would be dropped
   // and wait for good
   useEffect(() => {
-    if (!enabled || !isMounted) return;
+    if (desktopCatalog || !enabled || !isMounted) return;
     LIST_TYPES.forEach((type) => {
       void actions.current.readDesktopAssetCategory(type, 'initial');
     });
-  }, [actions, enabled, isMounted]);
+  }, [actions, desktopCatalog, enabled, isMounted]);
 
   const trendingAssets = useMemo(
     () =>
@@ -146,7 +162,26 @@ export function useEarnPageAvailableAssets({ enabled = true } = {}) {
       fixedIncome: getCatalogState(fixedRateLoading, missingFixed),
     };
   }, [fixedRateLoading, missingFixed, missingTrending, trendingLoading]);
+  if (desktopCatalog) {
+    const state = getCatalogState(
+      catalog.isLoading && !catalog.rows.length,
+      catalog.failed,
+    );
+    return {
+      ...projected,
+      catalogRows: catalog.rows,
+      isAssetsLoading: state === 'loading',
+      trendingLoading: state === 'loading',
+      fixedRateLoading: state === 'loading',
+      hasAssetError: catalog.failed,
+      hasMissingAssetError: catalog.failed,
+      isRetryingAssets: catalog.failed && catalog.isLoading,
+      tableStates: { all: state, trending: state, fixedIncome: state },
+      retryAssets: catalog.retry,
+    };
+  }
   return {
+    catalogRows: undefined,
     trendingAssets,
     fixedRateAssets,
     isAssetsLoading: LIST_TYPES.some(isWaiting),

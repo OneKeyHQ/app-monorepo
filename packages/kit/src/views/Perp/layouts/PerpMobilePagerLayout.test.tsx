@@ -11,7 +11,12 @@ import MobilePerpMarket from '../pages/MobilePerpMarket';
 import { PerpMobilePagerLayout } from './PerpMobilePagerLayout';
 import { ETabName } from './perpMobileTabName';
 
+import type { ITradingKeypad } from '../components/TradingPanel/inputs/tradingKeypad';
+
 let mockPager: IAppPagerProps;
+let mockKeypad: ITradingKeypad;
+const mockScroll = jest.fn();
+const mockOffsets = new Map<string, (y: number) => void>();
 let mockFocusedTab: string;
 const mockJump = jest.fn();
 let mockMode: 'perp' | 'spot' = 'perp';
@@ -30,9 +35,33 @@ jest.mock('react-native-pager-view', () => ({
   NativeScroller: ({
     children,
     pagerScrollKey,
-  }: PropsWithChildren<{ pagerScrollKey: string }>) => (
-    <section data-testid={pagerScrollKey}>{children}</section>
-  ),
+    ref,
+    onScroll,
+  }: PropsWithChildren<{
+    pagerScrollKey: string;
+    ref?: React.Ref<{ scrollTo: (options: { y: number }) => void }>;
+    onScroll?: (event: {
+      nativeEvent: { contentOffset: { y: number } };
+    }) => void;
+  }>) => {
+    const { useImperativeHandle } =
+      jest.requireActual<typeof import('react')>('react');
+    useImperativeHandle(ref, () => ({
+      scrollTo: ({ y }) => {
+        mockScroll(pagerScrollKey, y);
+      },
+    }));
+    mockOffsets.set(pagerScrollKey, (y) =>
+      onScroll?.({ nativeEvent: { contentOffset: { y } } }),
+    );
+    return <section data-testid={pagerScrollKey}>{children}</section>;
+  },
+}));
+jest.mock('../components/TradingPanel/inputs/TradingFormKeypad', () => ({
+  TradingFormKeypad: ({ keypad }: { keypad: ITradingKeypad }) => {
+    mockKeypad = keypad;
+    return <div data-testid="keypad" />;
+  },
 }));
 jest.mock('@onekeyhq/components', () => {
   const Stack = ({ children }: PropsWithChildren) => <div>{children}</div>;
@@ -63,7 +92,8 @@ jest.mock('@onekeyhq/kit/src/components/AppPager', () => ({
       jumpToTab: mockJump,
       getFocusedTab: () => mockFocusedTab,
       setIndex: jest.fn(),
-      getCurrentIndex: () => 0,
+      getCurrentIndex: () =>
+        props.pages.findIndex((page) => page.key === mockFocusedTab),
       syncCurrentPage: jest.fn(),
     }));
     return props.pages.map((page) => (
@@ -244,6 +274,51 @@ it('previews first visits and hidden orders without mounting or activating the d
   expect(orders.queryByRole('button')).toBeNull();
   selectTab(ETabName.OpenOrders, 1);
   expect(orders.getByRole('button')).toBeTruthy();
+});
+
+it('reveals the shared order field in only the focused scroller and dismisses on tab change', () => {
+  mockFocusedTab = ETabName.Positions;
+  const view = render(<PerpMobilePagerLayout />);
+  expect(view.getByTestId('keypad')).toBeTruthy();
+  const blur = jest.fn();
+  const focus = () =>
+    mockKeypad.focus(
+      {
+        id: 'size',
+        isEmpty: true,
+        hasDecimal: false,
+        showDecimal: true,
+        onKeyPress: jest.fn(),
+        onClear: jest.fn(),
+      },
+      {
+        currentTarget: {
+          blur,
+          measureInWindow: (
+            callback: (x: number, y: number, w: number, h: number) => void,
+          ) => callback(0, 480, 200, 36),
+        },
+      } as unknown as Parameters<ITradingKeypad['focus']>[1],
+    );
+  mockOffsets.get(ETabName.Positions)?.(-300);
+  mockOffsets.get(ETabName.OpenOrders)?.(65);
+  focus();
+  mockKeypad.reveal('size', 500);
+  expect(mockScroll).toHaveBeenLastCalledWith(ETabName.Positions, -268);
+  mockFocusedTab = ETabName.OpenOrders;
+  act(() =>
+    mockPager.onTabChange?.({
+      prevIndex: 0,
+      index: 1,
+      prevTabName: ETabName.Positions,
+      tabName: mockFocusedTab,
+    }),
+  );
+  expect(blur).toHaveBeenCalledTimes(1);
+  expect(mockKeypad.getActiveId()).toBeUndefined();
+  focus();
+  mockKeypad.reveal('size', 500);
+  expect(mockScroll).toHaveBeenLastCalledWith(ETabName.OpenOrders, 97);
 });
 
 it('previews market information and waits for native selection before starting the funding page', () => {

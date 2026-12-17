@@ -18,6 +18,8 @@ export type IEarnAssetPick =
   | {
       kind: 'token';
       symbol: string;
+      /** Desktop catalog identity, shared by fixed and flexible products. */
+      assetId?: string;
       /** Set only for an exact contract search on this network. */
       contractAddress?: string;
       /** Protocol offers whose public asset metadata matched this exact contract. */
@@ -67,6 +69,7 @@ export type IEarnAssetSelectTokenNetwork = IEarnAssetSelectNetwork & {
 };
 
 export type IEarnAssetSelectToken = {
+  assetId?: string;
   symbol: string;
   name: string;
   logoURI: string;
