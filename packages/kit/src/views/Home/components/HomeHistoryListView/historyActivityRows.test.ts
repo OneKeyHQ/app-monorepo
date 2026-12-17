@@ -423,6 +423,7 @@ describe('Home native history financial display parity', () => {
   it.each([
     [EOnChainHistoryTxType.Send, '发送', ETranslations.global_send],
     [EOnChainHistoryTxType.Receive, '接收', ETranslations.global_receive],
+    ['Transfer', '合约交互', ETranslations.transaction__contract_interaction],
     ['Deposit', 'Deposit', 'Deposit'],
   ])(
     'localizes indexed calls without transfers (%s)',

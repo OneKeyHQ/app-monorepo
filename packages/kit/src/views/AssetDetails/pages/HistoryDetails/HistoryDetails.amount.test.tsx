@@ -353,6 +353,7 @@ function history(networkId: string, amount: string): IAccountHistoryTx {
 
 it.each([
   ['', '合约交互', ETranslations.transaction__contract_interaction],
+  ['Transfer', '合约交互', ETranslations.transaction__contract_interaction],
   [EOnChainHistoryTxType.Send, '发送', ETranslations.global_send],
   [EOnChainHistoryTxType.Receive, '接收', ETranslations.global_receive],
   ['Deposit', 'Deposit', 'Deposit'],

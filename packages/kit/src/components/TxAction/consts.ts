@@ -21,9 +21,8 @@ export function formatIndexedHistoryTitle({
   const payload = history.decodedTx.payload;
   if (history.isLocalCreated !== false || !payload?.label || !action) return;
   const { type, label } = payload;
-  const transfer = action.assetTransfer;
   const actionLabel =
-    transfer?.label ??
+    action.assetTransfer?.label ??
     action.functionCall?.functionName ??
     action.unknownAction?.label;
   if (actionLabel !== label) return;
@@ -32,10 +31,8 @@ export function formatIndexedHistoryTitle({
     return intl.formatMessage({ id: ETranslations.global_send });
   if (type === EOnChainHistoryTxType.Receive)
     return intl.formatMessage({ id: ETranslations.global_receive });
-  if (
-    (!type && action.unknownAction) ||
-    (transfer && (!type || String(type) === 'Transfer'))
-  ) {
+  // Without parsed transfers the same generic label is stored as a function name.
+  if (!type || String(type) === 'Transfer') {
     return (
       directionTitle ??
       intl.formatMessage({
