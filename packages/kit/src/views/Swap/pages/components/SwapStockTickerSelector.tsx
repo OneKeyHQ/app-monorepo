@@ -20,6 +20,7 @@ import {
 } from '@onekeyhq/components';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { useDebounce } from '@onekeyhq/kit/src/hooks/useDebounce';
+import { formatMarketStockListingLines } from '@onekeyhq/kit/src/utils/marketStockListingLines';
 import { PriceChangePercentage } from '@onekeyhq/kit/src/views/Market/components/PriceChangePercentage';
 import { StockSelectorPopover } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/TokenSelector/StockSelectorPopover';
 import { useMarketStockSelectorList } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/TokenSelector/useMarketStockSelectorList';
@@ -160,79 +161,88 @@ function StockTickerList({ closePopover }: { closePopover: () => void }) {
               </SizableText>
             </YStack>
           ) : (
-            items.map((stock) => (
-              <XStack
-                key={stock.stockId}
-                testID={`swap-stock-ticker-${stock.stockId}`}
-                h={60}
-                px="$2.5"
-                gap="$2.5"
-                alignItems="center"
-                borderRadius="$3"
-                bg={stock.stockId === stockId ? '$bgActive' : undefined}
-                hoverStyle={{ bg: '$bgHover' }}
-                cursor="pointer"
-                onPress={() => {
-                  if (!selection) return;
-                  void selection.selectStock(stock, debouncedQuery);
-                  closePopover();
-                }}
-              >
-                {/*
-                 * Token owns a memoized loading placeholder. An inline
-                 * placeholder here changes react-native-web's image callback
-                 * dependencies on every parent render and restarts an unchanged
-                 * logo request, which is visible as a flash after cold start.
-                 */}
-                <Token
-                  size="lg"
-                  tokenImageUri={stock.logoUrl}
-                  symbol={stock.symbol}
-                />
-                <YStack flex={1} minWidth={0}>
-                  <SizableText size="$bodyLgMedium" numberOfLines={1}>
-                    {stock.symbol}
-                  </SizableText>
-                  <XStack alignItems="center" gap="$1" minWidth={0}>
-                    {stock.tags?.filter(Boolean).map((tag) => (
-                      <Badge
-                        key={tag}
-                        badgeType="default"
-                        badgeSize="sm"
-                        px="$1"
-                        py="$0.5"
-                        flexShrink={0}
-                      >
-                        <Badge.Text size="$bodyXs" lineHeight={12}>
-                          {tag}
-                        </Badge.Text>
-                      </Badge>
-                    ))}
-                    <SizableText
-                      size="$bodyMd"
-                      color="$textSubdued"
-                      numberOfLines={1}
-                      ellipsizeMode="tail"
-                      flexShrink={1}
-                    >
-                      {stock.name}
+            items.map((stock) => {
+              // Lead with the company name over the ticker, like Market rows.
+              const lines = formatMarketStockListingLines({
+                name: stock.name,
+                ticker: stock.symbol,
+              });
+              return (
+                <XStack
+                  key={stock.stockId}
+                  testID={`swap-stock-ticker-${stock.stockId}`}
+                  h={60}
+                  px="$2.5"
+                  gap="$2.5"
+                  alignItems="center"
+                  borderRadius="$3"
+                  bg={stock.stockId === stockId ? '$bgActive' : undefined}
+                  hoverStyle={{ bg: '$bgHover' }}
+                  cursor="pointer"
+                  onPress={() => {
+                    if (!selection) return;
+                    void selection.selectStock(stock, debouncedQuery);
+                    closePopover();
+                  }}
+                >
+                  {/*
+                   * Token owns a memoized loading placeholder. An inline
+                   * placeholder here changes react-native-web's image callback
+                   * dependencies on every parent render and restarts an unchanged
+                   * logo request, which is visible as a flash after cold start.
+                   */}
+                  <Token
+                    size="lg"
+                    tokenImageUri={stock.logoUrl}
+                    symbol={stock.symbol}
+                  />
+                  <YStack flex={1} minWidth={0}>
+                    <SizableText size="$bodyLgMedium" numberOfLines={1}>
+                      {lines.title}
                     </SizableText>
-                  </XStack>
-                </YStack>
-                <YStack alignItems="flex-end">
-                  <NumberSizeableText
-                    size="$bodyLgMedium"
-                    formatter="price"
-                    formatterOptions={{ currency: '$' }}
-                  >
-                    {stock.price ?? '--'}
-                  </NumberSizeableText>
-                  <PriceChangePercentage size="$bodySm">
-                    {stock.priceChange24hPercent ?? '--'}
-                  </PriceChangePercentage>
-                </YStack>
-              </XStack>
-            ))
+                    <XStack alignItems="center" gap="$1" minWidth={0}>
+                      {stock.tags?.filter(Boolean).map((tag) => (
+                        <Badge
+                          key={tag}
+                          badgeType="default"
+                          badgeSize="sm"
+                          px="$1"
+                          py="$0.5"
+                          flexShrink={0}
+                        >
+                          <Badge.Text size="$bodyXs" lineHeight={12}>
+                            {tag}
+                          </Badge.Text>
+                        </Badge>
+                      ))}
+                      {lines.subtitle ? (
+                        <SizableText
+                          size="$bodyMd"
+                          color="$textSubdued"
+                          numberOfLines={1}
+                          ellipsizeMode="tail"
+                          flexShrink={1}
+                        >
+                          {lines.subtitle}
+                        </SizableText>
+                      ) : null}
+                    </XStack>
+                  </YStack>
+                  <YStack alignItems="flex-end">
+                    <NumberSizeableText
+                      size="$bodyLgMedium"
+                      formatter="price"
+                      formatterOptions={{ currency: '$' }}
+                    >
+                      {stock.price ?? '--'}
+                    </NumberSizeableText>
+                    <PriceChangePercentage size="$bodySm">
+                      {stock.priceChange24hPercent ?? '--'}
+                    </PriceChangePercentage>
+                  </YStack>
+                </XStack>
+              );
+            })
           )}
           {selection?.selecting ? <Spinner size="small" /> : null}
           {selection?.selectionError ? (
@@ -339,7 +349,16 @@ export function SwapStockTickerSelector({
           tokenName: fallbackToken.name,
         })
       : undefined);
-  const stockNameSize = md ? '$bodyMd' : '$bodyMdMedium';
+  // Lead with the company name over the ticker, like the Market stock rows.
+  // Until the stock resolves the name is unknown, so the ticker waits in the
+  // second line instead of jumping down once the name arrives.
+  const identityResolved = Boolean(listPreview || stock || fallbackToken);
+  const titleLines =
+    identityResolved && stockSymbol
+      ? formatMarketStockListingLines({ name: stockName, ticker: stockSymbol })
+      : undefined;
+  const subtitleText = titleLines ? titleLines.subtitle : stockSymbol;
+  const stockSubtitleSize = md ? '$bodyMd' : '$bodyMdMedium';
   const trigger = (
     // eslint-disable-next-line props-checker/validator -- StockSelectorPopover supplies the trigger handlers.
     <XStack
@@ -366,27 +385,28 @@ export function SwapStockTickerSelector({
         <Skeleton width="$12" height="$12" borderRadius="$full" />
       )}
       <YStack minWidth={0} flexShrink={1}>
-        {stockSymbol ? (
+        {titleLines ? (
           <SizableText
             size={md && !readOnly ? '$headingLg' : '$headingXl'}
             numberOfLines={1}
           >
-            {stockSymbol}
+            {titleLines.title}
           </SizableText>
         ) : (
-          <Skeleton width="$20" height="$6" mb="$1" />
+          <Skeleton width="$24" height="$6" mb="$1" />
         )}
-        {stockName ? (
+        {subtitleText ? (
           <SizableText
-            size={readOnly ? '$bodySm' : stockNameSize}
+            size={readOnly ? '$bodySm' : stockSubtitleSize}
             color="$textSubdued"
             numberOfLines={1}
           >
-            {stockName}
+            {subtitleText}
           </SizableText>
-        ) : (
-          <Skeleton width="$24" height="$4" />
-        )}
+        ) : null}
+        {!titleLines && !subtitleText ? (
+          <Skeleton width="$20" height="$4" />
+        ) : null}
       </YStack>
       {readOnly ? null : (
         <Icon name="ChevronDownSmallOutline" size="$5" color="$iconSubdued" />
