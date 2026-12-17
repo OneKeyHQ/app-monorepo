@@ -107,6 +107,7 @@ import { buildSwapTokenSearchRequests } from '@onekeyhq/shared/src/utils/swapTok
 import {
   getSwapTwapRetainedAllowance,
   isSwapTwapOrderEnded,
+  isValidTwapTokenDecimals,
   parseSwapTwapQuote,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import {
@@ -6782,9 +6783,7 @@ export default class ServiceSwap extends ServiceBase {
       [item.fromToken, item.toToken].some(
         (token) =>
           token.networkId !== item.networkId ||
-          !Number.isInteger(token.decimals) ||
-          token.decimals < 0 ||
-          token.decimals > 255,
+          !isValidTwapTokenDecimals(token.decimals),
       ) ||
       typeof atoms !== 'string' ||
       !/^[0-9]+$/.test(atoms) ||

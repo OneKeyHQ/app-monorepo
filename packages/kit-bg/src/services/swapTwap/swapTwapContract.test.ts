@@ -10,6 +10,7 @@ import {
   COW_SHED_FACTORY_ADDRESS,
   COW_TWAP_HANDLER_ADDRESS,
   EVM_NATIVE_TOKEN_ADDRESS,
+  VERIFIED_COW_TWAP_NETWORK_IDS,
   assertTwapCreateTxMatchesQuote,
   assertTwapMinPartLimitInRange,
   assertTwapRemoveTx,
@@ -584,6 +585,18 @@ describe('swapTwapContract', () => {
         decimals: 18,
       }),
     ).toThrow('unexpected wrapper contract');
+    // The quote may name the wrapper, but not its precision.
+    [...VERIFIED_COW_TWAP_NETWORK_IDS].forEach((networkId) => {
+      const { contractAddress } = resolveVerifiedTwapWrappedToken(networkId);
+      expect(
+        resolveVerifiedTwapWrappedToken(networkId, {
+          networkId,
+          contractAddress,
+          symbol: 'WETH',
+          decimals: 20,
+        }).decimals,
+      ).toBe(18);
+    });
 
     expect(() =>
       assertTwapCreateTxMatchesQuote({

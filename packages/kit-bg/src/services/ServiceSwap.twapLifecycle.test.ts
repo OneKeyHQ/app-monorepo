@@ -1306,6 +1306,48 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     expect(ordersById.size).toBe(0);
   });
 
+  it('rejects a native order sized with a wrapper precision the contract does not have', async () => {
+    const base = buildRegistrationParams();
+    const wrapper = { ...base.toToken, decimals: 20 };
+    const cowTwap = {
+      ...base.quote.quoteResultCtx.cowTwap,
+      // 300 WETH for the 3 ETH the user entered.
+      partSellAmount: '150000000000000000000',
+      totalSellAmount: '300000000000000000000',
+      minPartLimit: '4275000000',
+    };
+    const params = {
+      ...base,
+      fromToken: wrapper,
+      toToken: base.fromToken,
+      quote: {
+        ...base.quote,
+        fromTokenInfo: wrapper,
+        toTokenInfo: base.fromToken,
+        shouldWrappedToken: wrapper,
+        toAmount: '9000',
+        quoteResultCtx: { cowTwap },
+        raw: { quoteResultCtx: { cowTwap } },
+      },
+    };
+    const { service, post, ordersById } = createService();
+    post.mockResolvedValueOnce(buildCreateResponse(params));
+
+    await expect(
+      service.prepareTwapCreateRegistration({
+        ...params,
+        fromToken: {
+          networkId: 'evm--1',
+          contractAddress: '',
+          symbol: 'ETH',
+          decimals: 18,
+          isNative: true,
+        },
+      }),
+    ).rejects.toThrow('sell total mismatch');
+    expect(ordersById.size).toBe(0);
+  });
+
   it('sends the interval chosen after the quote and rejects a build that still has the quoted one', async () => {
     const params = buildRegistrationParams();
     const quote = applySwapTwapTerms({

@@ -532,20 +532,27 @@ function parseQuoteShowTip(value: unknown): IQuoteTip | undefined {
   return value as unknown as IQuoteTip;
 }
 
+// An ERC-20 states its decimals as a uint8. Amounts are shifted by them, which
+// throws for a fraction and writes out every digit for a huge value.
+export function isValidTwapTokenDecimals(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= 0 &&
+    value <= 255
+  );
+}
+
 function parseToken(value: unknown): ISwapToken | undefined {
   if (!isRecord(value)) return undefined;
   const networkId = readString(value.networkId);
   const contractAddress = readString(value.contractAddress);
   const symbol = readString(value.symbol);
-  const { decimals } = value;
   if (
     !networkId ||
     contractAddress === undefined ||
     !symbol ||
-    typeof decimals !== 'number' ||
-    // Amounts are shifted by it, which throws unless it is an integer.
-    !Number.isSafeInteger(decimals) ||
-    decimals < 0
+    !isValidTwapTokenDecimals(value.decimals)
   ) {
     return undefined;
   }

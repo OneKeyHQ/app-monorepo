@@ -280,7 +280,7 @@ describe('swapTwapUtils', () => {
         toTokenInfo: token,
       }),
     ).toBeUndefined();
-    [6.5, -1, Number.NaN, 1e20, '6'].forEach((decimals) => {
+    [6.5, -1, Number.NaN, 256, 100_000_000, '6'].forEach((decimals) => {
       expect(
         parseSwapTwapQuote({
           fromTokenInfo: token,

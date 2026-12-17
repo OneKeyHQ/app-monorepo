@@ -39,6 +39,8 @@ export const VERIFIED_COW_TWAP_NETWORK_IDS = new Set([
   'evm--42161',
   'evm--8453',
 ]);
+// The wrapper is WETH on each of these networks.
+const VERIFIED_WRAPPER_DECIMALS = 18;
 
 // ComposableCoW uses a different deployment from the default CoW Shed.
 // CoW Shed 2.1.0, proxyOf and deployment constants from the official SDK.
@@ -195,11 +197,13 @@ export function resolveVerifiedTwapWrappedToken(
   return {
     name: candidate?.name ?? 'Wrapped Ether',
     symbol: candidate?.symbol ?? 'WETH',
-    decimals: candidate?.decimals ?? 18,
     logoURI: candidate?.logoURI ?? entry.logo,
     ...candidate,
     networkId,
     contractAddress: entry.address,
+    // Wrap, approval and order amounts are shifted by it, so it is never taken
+    // from the quote.
+    decimals: VERIFIED_WRAPPER_DECIMALS,
     isNative: false,
   };
 }
