@@ -3,6 +3,7 @@ import {
   buildPerpTokenSelectorTabs,
   buildPrimaryTabs,
   buildSimplePerpMarketTabs,
+  capturePerpTokenSelectorFrozenSort,
   comparePerpTokenSelectorSortValues,
   filterPerpTokenSelectorSpotItemsBySearch,
   filterPerpTokenSelectorSpotItemsByVolume,
@@ -774,5 +775,71 @@ describe('tokenSelectorTabs', () => {
         }),
       ).toEqual([]);
     });
+  });
+});
+
+describe('frozen sort for the mobile selector adapter', () => {
+  it('commits the adapter key together with quotes for same-count reorders', () => {
+    const initial = capturePerpTokenSelectorFrozenSort({
+      sort: { field: 'markPrice', direction: 'asc' },
+      perp: [[1, 2]],
+      spot: { A: 1, B: 2 },
+    });
+    const next = capturePerpTokenSelectorFrozenSort({
+      previous: initial,
+      sort: { field: 'markPrice', direction: 'desc' },
+      perp: [[3, 4]],
+      spot: { A: 4, B: 3 },
+    });
+    expect(next.key).not.toBe(initial.key);
+    expect(next.perp).toEqual([[3, 4]]);
+    expect(next.spot).toEqual({ A: 4, B: 3 });
+
+    const latest = capturePerpTokenSelectorFrozenSort({
+      previous: next,
+      sort: {
+        field: 'markPrice',
+        direction: 'asc',
+        sortSource: 'user',
+        sortSourceTab: 'favorites',
+      },
+      perp: [[5, 6]],
+      spot: { A: 6, B: 5 },
+    });
+    expect(latest.key).not.toBe(next.key);
+    expect(latest.key).not.toBe(initial.key);
+    expect(latest.perp).toEqual([[5, 6]]);
+    expect(latest.spot).toEqual({ A: 6, B: 5 });
+    expect(
+      capturePerpTokenSelectorFrozenSort({
+        previous: latest,
+        sort: {
+          field: 'markPrice',
+          direction: 'asc',
+          sortSource: 'user',
+          sortSourceTab: 'favorites',
+        },
+        perp: [[7, 8]],
+        spot: { A: 8, B: 7 },
+      }),
+    ).toBe(latest);
+  });
+
+  it('hydrates empty snapshots without changing the adapter key', () => {
+    const sort = { field: 'volume24h', direction: 'desc' };
+    const initial = capturePerpTokenSelectorFrozenSort({
+      sort,
+      perp: [[]],
+      spot: {},
+    });
+    const hydrated = capturePerpTokenSelectorFrozenSort({
+      previous: initial,
+      sort,
+      perp: [[1]],
+      spot: { A: 1 },
+    });
+    expect(hydrated.key).toBe(initial.key);
+    expect(hydrated.perp).toEqual([[1]]);
+    expect(hydrated.spot).toEqual({ A: 1 });
   });
 });
