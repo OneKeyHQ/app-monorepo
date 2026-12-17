@@ -55,6 +55,7 @@ describe('module ID registry CLI helpers', () => {
     'packages/kit/src/views/Earn/hooks/useEarnLayout.ts',
     'packages/kit/src/provider/AppResetStartupGate.tsx',
     'packages/kit/src/provider/Container/DesktopIndexedDbRecovery/index.tsx',
+    'packages/kit/src/provider/Container/DesktopIndexedDbRecovery/localBackupRestoreCopy.ts',
     'packages/kit/src/provider/Container/DesktopIndexedDbRecovery/reloadProfile.ts',
     'packages/kit/src/provider/desktopRecoveryLocale.ts',
     'packages/kit-bg/src/dbs/local/indexed/desktopBackupRestore.ts',

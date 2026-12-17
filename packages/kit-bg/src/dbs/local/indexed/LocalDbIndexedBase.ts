@@ -29,13 +29,18 @@ import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
 
-import { initializeDesktopWalletStorage } from '../../../migrations/indexedToBucketsMigration/desktopLegacyMigration';
+import {
+  hasCurrentAccountData,
+  initializeDesktopWalletStorage,
+  validateDesktopBackupRestoreLayout,
+} from '../../../migrations/indexedToBucketsMigration/desktopLegacyMigration';
 import indexedToBucketsMigration from '../../../migrations/indexedToBucketsMigration/indexedToBucketsMigration';
 import {
   isWalletMigrationBlockedByReset,
   ownsDesktopAppResetLock,
   prepareDesktopWalletBucketErasure,
   readAppResetMarker,
+  readDesktopWalletLayoutCompleted,
   recordDesktopWalletErasure,
   runWithDesktopWalletErasureLock,
 } from '../../../services/appResetState';
@@ -210,6 +215,40 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
     return null;
   }
 
+  private desktopBackupConfirmationRequired = false;
+
+  get needsDesktopBackupConfirmation() {
+    return this.desktopBackupConfirmationRequired;
+  }
+
+  async openDesktopBackupRestoreBuckets() {
+    const environment = await travelModeManager.getRuntimeEnvironment();
+    if (
+      !platformEnv.isDesktop ||
+      !this.desktopBackupConfirmationRequired ||
+      !ownsDesktopAppResetLock() ||
+      resetUtils.getIsResetting() ||
+      environment.commands.isBlocked ||
+      (await readAppResetMarker())
+    ) {
+      throw new OneKeyLocalError('Desktop backup recovery is unavailable');
+    }
+    const validateLayout =
+      this.getWalletBucketSchema().migrationStore &&
+      (await readDesktopWalletLayoutCompleted());
+    const buckets = await this.openWalletBuckets(
+      Object.values(EIndexedDBBucketNames),
+      false,
+    );
+    try {
+      if (validateLayout) await validateDesktopBackupRestoreLayout(buckets);
+      return buckets;
+    } catch (error) {
+      Object.values(buckets).forEach((bucket) => bucket.close());
+      throw error;
+    }
+  }
+
   private getDesktopInitialRecords() {
     return {
       context: this.buildInitialContext(),
@@ -217,6 +256,13 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
         this.buildSingletonWalletRecord({ walletId }),
       ),
     };
+  }
+
+  hasDesktopWalletData(
+    read: Parameters<typeof hasCurrentAccountData>[0],
+    getAll: Parameters<typeof hasCurrentAccountData>[1],
+  ) {
+    return hasCurrentAccountData(read, getAll, this.getDesktopInitialRecords());
   }
 
   private getWalletBucketSchema() {
@@ -335,6 +381,9 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
           initializeRecords: () => this._initDBRecords(db),
         });
       } catch (error) {
+        this.desktopBackupConfirmationRequired =
+          error instanceof DOMException &&
+          error.name === 'WalletBackupConfirmationRequired';
         Object.values(buckets).forEach((bucket) => bucket.close());
         throw error;
       }

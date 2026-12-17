@@ -18,6 +18,7 @@ import {
 import { getLocaleMessages } from '@onekeyhq/shared/src/locale/getDefaultLocale';
 import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
 
+import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { useDesktopRecoveryIntl } from '../../desktopRecoveryLocale';
 
 import { DesktopIndexedDbRecovery } from './index.desktop';
@@ -26,6 +27,11 @@ import { reloadDesktopProfile } from './reloadProfile';
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
   default: { isDesktop: true },
+}));
+
+jest.mock('../../../background/instance/backgroundApiProxy', () => ({
+  __esModule: true,
+  default: { serviceDBBackup: { forceRestoreFromLocalBackup: jest.fn() } },
 }));
 
 jest.mock('../../desktopRecoveryLocale', () => ({
@@ -124,6 +130,45 @@ it.each([
   },
 );
 
+it.each([
+  ['zh-HK', '從本機備份還原', '要使用這份備份還原錢包嗎？', '恢復'],
+  ['zh-TW', '從本機備份還原', '要用這份備份還原錢包嗎？', '恢復'],
+  [
+    'ja-JP',
+    'ローカルバックアップから復元',
+    'このバックアップからウォレットを復元しますか？',
+    '復元',
+  ],
+] as const)(
+  'localizes the second restore prompt in %s',
+  async (locale, button, title, confirm) => {
+    const intl = createIntl({
+      locale,
+      messages: await getLocaleMessages(locale),
+    });
+    jest.mocked(useDesktopRecoveryIntl).withImplementation(
+      () => intl,
+      () => {
+        reportDesktopIndexedDbStartupFault(
+          'OneKeyV5-backup-account',
+          'read',
+          new DOMException('fixture', 'WalletBackupConfirmationRequired'),
+          'Context',
+        );
+        const view = render(<DesktopIndexedDbRecovery />);
+        const restore = jest.spyOn(
+          backgroundApiProxy.serviceDBBackup,
+          'forceRestoreFromLocalBackup',
+        );
+        fireEvent.click(view.getByRole('button', { name: button }));
+        expect(view.getByRole('heading').textContent).toBe(title);
+        expect(view.getByRole('button', { name: confirm })).toBeTruthy();
+        expect(restore).not.toHaveBeenCalled();
+      },
+    );
+  },
+);
+
 it('shows a blocking startup recovery and reports a reload that does not navigate', () => {
   jest.useFakeTimers();
   const view = render(<DesktopIndexedDbRecovery />);
@@ -167,6 +212,11 @@ it('reopens a required dialog after native close and keeps its actions available
     expect(dialog.open).toBe(true);
   }
   expect(view.getByRole('button', { name: 'Retry' })).toHaveProperty(
+    'disabled',
+    false,
+  );
+  fireEvent.click(view.getByRole('button', { name: /restore/i }));
+  expect(view.getByRole('button', { name: 'Cancel' })).toHaveProperty(
     'disabled',
     false,
   );
@@ -340,6 +390,168 @@ it.each([
     expect(getDesktopIndexedDbRecoveryFault()).toBe(specific);
     expect(report).toHaveBeenCalledWith(specific);
     expect(JSON.stringify(report.mock.calls)).not.toContain('fixture-private');
+  },
+);
+
+it('allows explicit restore after a provisional timeout and keeps later wrapper errors from replacing it', async () => {
+  const report = jest.fn();
+  setDesktopIndexedDbFaultReporter(report);
+  report.mockClear();
+  const restore = jest.spyOn(
+    backgroundApiProxy.serviceDBBackup,
+    'forceRestoreFromLocalBackup',
+  );
+  const confirmation = Promise.withResolvers<boolean>();
+  restore.mockReturnValueOnce(confirmation.promise);
+  const view = render(<DesktopIndexedDbRecovery />);
+  act(() => {
+    reportDesktopIndexedDbStartupFault(
+      'OneKeyGlobalStates',
+      'open',
+      new DOMException('fixture idle', 'TimeoutError'),
+      undefined,
+      { provisional: true },
+    );
+    reportDesktopIndexedDbStartupFault(
+      'OneKeyV5-backup-account',
+      'read',
+      new DOMException('fixture backup', 'WalletBackupConfirmationRequired'),
+    );
+    reportDesktopIndexedDbStartupFault(
+      'OneKeyV5-account',
+      'read',
+      new Error('fixture raw wrapper path'),
+    );
+  });
+  expect(report).toHaveBeenCalledWith(
+    expect.objectContaining({ category: 'backup-confirmation' }),
+  );
+  expect(getDesktopIndexedDbRecoveryFault()?.category).toBe(
+    'backup-confirmation',
+  );
+  expect(JSON.stringify(report.mock.calls)).not.toContain(
+    'fixture raw wrapper path',
+  );
+  fireEvent.click(
+    view.getByRole('button', { name: 'Restore from local backup' }),
+  );
+  fireEvent.click(view.getByRole('button', { name: 'Cancel' }));
+  expect(restore).not.toHaveBeenCalled();
+  fireEvent.click(
+    view.getByRole('button', { name: 'Restore from local backup' }),
+  );
+  const confirm = view.getByRole('button', { name: /^Restore$/ });
+  fireEvent.click(confirm);
+  fireEvent.click(confirm);
+  expect(restore).toHaveBeenCalledTimes(1);
+  await act(async () =>
+    confirmation.reject(new Error('fixture restore failure')),
+  );
+  expect(view.getByText('Couldn’t finish restoring the wallet')).toBeTruthy();
+  expect(view.getByRole('button', { name: 'Retry' })).toBeTruthy();
+});
+
+it.each(['early unmount', 'success', 'failure', 'unmounted'] as const)(
+  'offers a profile reload while one backup confirmation is still pending (%s)',
+  async (outcome) => {
+    jest.useFakeTimers();
+    const request = Promise.withResolvers<boolean>();
+    const restore = jest
+      .spyOn(backgroundApiProxy.serviceDBBackup, 'forceRestoreFromLocalBackup')
+      .mockReturnValueOnce(request.promise);
+    act(() => {
+      reportDesktopIndexedDbStartupFault(
+        'OneKeyV5-backup-account',
+        'read',
+        new DOMException(
+          'fixture recovery',
+          'WalletBackupConfirmationRequired',
+        ),
+      );
+    });
+    const view = render(<DesktopIndexedDbRecovery />);
+    fireEvent.click(
+      view.getByRole('button', { name: 'Restore from local backup' }),
+    );
+    const confirm = view.getByRole('button', {
+      name: /^Restore$/,
+    }) as HTMLButtonElement;
+    fireEvent.click(confirm);
+    expect(view.queryByRole('button', { name: 'Retry' })).toBeNull();
+    const report = jest.fn();
+    if (outcome === 'early unmount' || outcome === 'success') {
+      setDesktopIndexedDbFaultReporter(report);
+      report.mockClear();
+    }
+    const dialog = view.getByRole('dialog') as HTMLDialogElement;
+    dialog.close();
+    fireEvent(dialog, new Event('close'));
+    expect(dialog.open).toBe(true);
+    if (outcome === 'early unmount') {
+      view.unmount();
+      fireEvent(dialog, new Event('close'));
+      expect(dialog.open).toBe(false);
+      await act(async () => jest.advanceTimersByTimeAsync(5000));
+      await act(async () => request.resolve(true));
+      expect(report).not.toHaveBeenCalled();
+      expect(restore).toHaveBeenCalledTimes(1);
+      return;
+    }
+    await act(async () => jest.advanceTimersByTimeAsync(5000));
+    if (outcome === 'success') {
+      expect(report.mock.calls).toEqual([
+        [
+          {
+            database: 'desktop-profile',
+            store: 'other',
+            phase: 'backup-restore-request',
+            category: 'timeout',
+            channel: 'other',
+          },
+        ],
+      ]);
+      expect(getDesktopIndexedDbRecoveryFault()?.category).toBe(
+        'backup-confirmation',
+      );
+    }
+    expect(confirm.disabled).toBe(true);
+    fireEvent(
+      view.getByRole('dialog'),
+      new Event('cancel', { cancelable: true }),
+    );
+    fireEvent.click(confirm);
+    expect(restore).toHaveBeenCalledTimes(1);
+    jest.mocked(reloadDesktopProfile).mockImplementationOnce(() => {
+      throw new DOMException(
+        'fixture reload bridge failure',
+        'InvalidStateError',
+      );
+    });
+    fireEvent.click(view.getByRole('button', { name: 'Retry' }));
+    expect(reloadDesktopProfile).toHaveBeenCalledTimes(1);
+    expect(view.getByRole('dialog')).toBeTruthy();
+    if (outcome === 'unmounted') {
+      view.unmount();
+      const schedule = jest.spyOn(globalThis, 'setTimeout');
+      try {
+        await act(async () => request.resolve(true));
+        expect(schedule).not.toHaveBeenCalledWith(expect.any(Function), 5000);
+      } finally {
+        jest.restoreAllMocks();
+      }
+      return;
+    }
+    await act(async () => {
+      if (outcome === 'failure')
+        request.reject(new Error('fixture late response'));
+      else request.resolve(true);
+    });
+    if (outcome === 'success') {
+      expect(confirm.disabled).toBe(true);
+      await act(async () => jest.advanceTimersByTimeAsync(5000));
+    }
+    expect(view.getByText('Couldn’t finish restoring the wallet')).toBeTruthy();
+    expect(view.getByRole('dialog')).toBeTruthy();
   },
 );
 
