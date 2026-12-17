@@ -83,6 +83,7 @@ const SwapHistoryRow = ({
   subContent,
   fromAmount,
   toAmount,
+  isUnfilled,
   onPress,
 }: {
   fromToken?: ISwapToken;
@@ -92,104 +93,113 @@ const SwapHistoryRow = ({
   subContent: string;
   fromAmount?: string;
   toAmount?: string;
+  // Nothing was paid or received: the amounts are only what the order asked for.
+  isUnfilled?: boolean;
   onPress: () => void;
-}) => (
-  <XStack flex={1} px="$3">
-    <XStack
-      testID="swap-history-item"
-      px="$2"
-      py="$2.5"
-      flex={1}
-      onPress={onPress}
-      userSelect="none"
-      justifyContent="space-between"
-      hoverStyle={{
-        bg: '$bgHover',
-      }}
-      pressStyle={{
-        bg: '$bgActive',
-      }}
-      borderRadius="$3"
-      alignItems="center"
-      cursor="pointer"
-    >
-      <XStack alignItems="center" gap="$8">
-        <SwapTxHistoryAvatar
-          fromUri={fromToken?.logoURI ?? ''}
-          toUri={toToken?.logoURI ?? ''}
-          fromSymbol={fromToken?.symbol}
-          toSymbol={toToken?.symbol}
-        />
-        <YStack>
-          <XStack alignItems="center" gap="$1.5">
+}) => {
+  const toColor = isUnfilled ? '$text' : '$textSuccess';
+  return (
+    <XStack flex={1} px="$3">
+      <XStack
+        testID="swap-history-item"
+        px="$2"
+        py="$2.5"
+        flex={1}
+        onPress={onPress}
+        userSelect="none"
+        justifyContent="space-between"
+        hoverStyle={{
+          bg: '$bgHover',
+        }}
+        pressStyle={{
+          bg: '$bgActive',
+        }}
+        borderRadius="$3"
+        alignItems="center"
+        cursor="pointer"
+      >
+        <XStack alignItems="center" gap="$8">
+          <SwapTxHistoryAvatar
+            fromUri={fromToken?.logoURI ?? ''}
+            toUri={toToken?.logoURI ?? ''}
+            fromSymbol={fromToken?.symbol}
+            toSymbol={toToken?.symbol}
+          />
+          <YStack>
+            <XStack alignItems="center" gap="$1.5">
+              <SizableText
+                size="$bodyMdMedium"
+                flexShrink={1}
+                numberOfLines={1}
+                pointerEvents="none"
+              >
+                {title}
+              </SizableText>
+              {badge}
+            </XStack>
             <SizableText
-              size="$bodyMdMedium"
+              size="$bodySm"
+              color="$textSubdued"
               flexShrink={1}
               numberOfLines={1}
               pointerEvents="none"
             >
-              {title}
+              {subContent}
             </SizableText>
-            {badge}
-          </XStack>
+          </YStack>
+        </XStack>
+        <YStack alignItems="flex-end" flexShrink={0}>
+          <SizableText
+            size="$bodyMdMedium"
+            color={toColor}
+            textAlign="right"
+            pointerEvents="none"
+          >
+            {isUnfilled ? null : '+'}
+            <NumberSizeableText
+              size="$bodyMdMedium"
+              color={toColor}
+              formatter="balance"
+              pointerEvents="none"
+            >
+              {toAmount ?? '--'}
+            </NumberSizeableText>{' '}
+            <SizableText
+              size="$bodyMdMedium"
+              color={toColor}
+              pointerEvents="none"
+            >
+              {toToken?.symbol ?? ''}
+            </SizableText>
+          </SizableText>
           <SizableText
             size="$bodySm"
             color="$textSubdued"
-            flexShrink={1}
-            numberOfLines={1}
+            textAlign="right"
             pointerEvents="none"
           >
-            {subContent}
+            {isUnfilled ? null : '-'}
+            <NumberSizeableText
+              size="$bodySm"
+              color="$textSubdued"
+              formatter="balance"
+              pointerEvents="none"
+            >
+              {fromAmount}
+            </NumberSizeableText>{' '}
+            <SizableText
+              size="$bodySm"
+              color="$textSubdued"
+              pointerEvents="none"
+            >
+              {fromToken?.symbol ?? ''}
+            </SizableText>
           </SizableText>
         </YStack>
       </XStack>
-      <YStack alignItems="flex-end" flexShrink={0}>
-        <SizableText
-          size="$bodyMdMedium"
-          color="$textSuccess"
-          textAlign="right"
-          pointerEvents="none"
-        >
-          +
-          <NumberSizeableText
-            size="$bodyMdMedium"
-            color="$textSuccess"
-            formatter="balance"
-            pointerEvents="none"
-          >
-            {toAmount ?? '--'}
-          </NumberSizeableText>{' '}
-          <SizableText
-            size="$bodyMdMedium"
-            color="$textSuccess"
-            pointerEvents="none"
-          >
-            {toToken?.symbol ?? ''}
-          </SizableText>
-        </SizableText>
-        <SizableText
-          size="$bodySm"
-          color="$textSubdued"
-          textAlign="right"
-          pointerEvents="none"
-        >
-          -
-          <NumberSizeableText
-            size="$bodySm"
-            color="$textSubdued"
-            formatter="balance"
-            pointerEvents="none"
-          >
-            {fromAmount}
-          </NumberSizeableText>{' '}
-          <SizableText size="$bodySm" color="$textSubdued" pointerEvents="none">
-            {fromToken?.symbol ?? ''}
-          </SizableText>
-        </SizableText>
-      </YStack>
     </XStack>
-  </XStack>
-);
+  );
+};
 
 // A filled order shows no badge, as a finished trade doesn't.
 const LIMIT_ORDER_BADGES: Partial<
@@ -419,7 +429,7 @@ export const SwapLimitOrderHistoryListCell = ({
   onClickCell: () => void;
 }) => {
   const intl = useIntl();
-  const { displayFromAmount, displayToAmount } =
+  const { isExecuted, displayFromAmount, displayToAmount } =
     getLimitOrderDisplayAmounts(item);
   const badge = LIMIT_ORDER_BADGES[item.status];
   return (
@@ -437,6 +447,11 @@ export const SwapLimitOrderHistoryListCell = ({
       subContent={networkUtils.getLocalNetworkInfo(item.networkId)?.name ?? ''}
       fromAmount={displayFromAmount.toFixed()}
       toAmount={displayToAmount.toFixed()}
+      isUnfilled={
+        !isExecuted &&
+        (item.status === ESwapLimitOrderStatus.CANCELLED ||
+          item.status === ESwapLimitOrderStatus.EXPIRED)
+      }
       onPress={onClickCell}
     />
   );
