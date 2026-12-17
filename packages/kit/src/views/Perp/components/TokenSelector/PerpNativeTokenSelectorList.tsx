@@ -8,11 +8,10 @@ import { StyleSheet } from 'react-native';
 import { useTheme } from '@onekeyhq/components';
 import { useNativeListSnapshot } from '@onekeyhq/kit/src/hooks/useNativeListSnapshot';
 import { useNativeListTheme } from '@onekeyhq/kit/src/hooks/useNativeListTheme';
-import { usePerpsAllAssetCtxsByDex } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
-import { useSpotAssetCtxsMapAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { toCtxIndex } from '@onekeyhq/shared/src/utils/perpsDexUtils';
 
+import { useTokenSelectorListQuotes } from '../../hooks/usePerpTokenSelector';
 import { getTokenSelectorListItemKey } from '../../utils/tokenSelectorFavorites';
 
 import {
@@ -69,8 +68,7 @@ function PerpNativeTokenSelectorListView({
   const intl = useIntl();
   const theme = useTheme();
   const nativeTheme = useNativeListTheme();
-  const assetCtxsByDex = usePerpsAllAssetCtxsByDex(true);
-  const [spotPriceMap] = useSpotAssetCtxsMapAtom();
+  const { assetCtxsByDex, spotPriceMap } = useTokenSelectorListQuotes(items);
   const { perpFavorites, spotFavorites, toggleFavorite } =
     useTokenSelectorFavoriteToggle();
 

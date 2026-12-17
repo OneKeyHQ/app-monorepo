@@ -1,13 +1,24 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 
+import { useStore } from 'jotai';
 import { debounce, isEqual } from 'lodash';
 
 import {
   usePerpsTokenSearchAliasesAtom,
   usePerpsTokenSelectorUniverseAtom,
+  useSimpleMarketAssetCtxs,
 } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/atoms';
 import { usePerpsTradingUiMode } from '@onekeyhq/kit/src/views/Perp/hooks/usePerpsTradingUiMode';
 import {
+  type ISpotAssetCtxsMap,
+  spotAssetCtxsMapAtom,
   usePerpTokenSelectorConfigPersistAtom,
   usePerpsActiveAccountAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -17,6 +28,8 @@ import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import { DEFAULT_PERP_TOKEN_ACTIVE_TAB } from '@onekeyhq/shared/types/hyperliquid/perp.constants';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
+
+import type { ITokenSelectorListItem } from '../components/TokenSelector/PerpTokenSelector';
 
 export interface ITokenItem {
   coin: string;
@@ -235,4 +248,39 @@ export function usePerpTokenSelector() {
     clearSearch,
     refreshAllAssets,
   };
+}
+
+const EMPTY_SPOT_QUOTES: ISpotAssetCtxsMap = {};
+
+// The modal freezes sort order. Wake it for the first prices, then read the
+// latest snapshot on the next user action without following every tick.
+export function useTokenSelectorSpotQuotes(mode: 'live' | 'initial' | 'off') {
+  const store = useStore();
+  const atom = spotAssetCtxsMapAtom.atom();
+  const getSnapshot = useCallback(
+    () => (mode === 'off' ? EMPTY_SPOT_QUOTES : store.get(atom)),
+    [atom, mode, store],
+  );
+  const subscribeToQuotes =
+    mode === 'live' ||
+    (mode === 'initial' && !Object.keys(getSnapshot()).length);
+  const subscribe = useCallback(
+    (notify: () => void) =>
+      subscribeToQuotes ? store.sub(atom, notify) : () => {},
+    [atom, store, subscribeToQuotes],
+  );
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+export function useTokenSelectorListQuotes(items: ITokenSelectorListItem[]) {
+  const { hasPerps, hasSpot } = useMemo(
+    () => ({
+      hasPerps: items.some((item) => !item.spotUniverse),
+      hasSpot: items.some((item) => Boolean(item.spotUniverse)),
+    }),
+    [items],
+  );
+  const assetCtxsByDex = useSimpleMarketAssetCtxs(hasPerps);
+  const spotPriceMap = useTokenSelectorSpotQuotes(hasSpot ? 'live' : 'off');
+  return { assetCtxsByDex, spotPriceMap };
 }

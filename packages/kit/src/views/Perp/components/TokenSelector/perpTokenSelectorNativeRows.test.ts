@@ -45,6 +45,8 @@ describe('buildPerpTokenSelectorNativeRow', () => {
       isFavorite: false,
       presentation,
     });
+    expect(row.height).toBe(60);
+    expect(row.style?.title?.fontSize).toBe(14);
     expect(row.title).toBe('ETH');
     expect(row.testID).toBe('perp-token-selector-row-eth');
     expect(row.badges).toEqual([
@@ -259,4 +261,40 @@ describe('native price formatting', () => {
       ]),
     });
   });
+});
+
+it('scales native token rows on narrow Android screens', () => {
+  jest.isolateModules(() => {
+    // Jest maps the scale module to the identity functions in componentsMock.
+    jest.doMock('@onekeyhq/components/src/utils/scale', () => ({
+      fs: (value: number) => Math.round(value * 0.9),
+      s: (value: number) => Math.round(value * 0.9 * 2) / 2,
+    }));
+    const rows = jest.requireActual<
+      typeof import('./perpTokenSelectorNativeRows')
+    >('./perpTokenSelectorNativeRows');
+    const row = rows.buildPerpTokenSelectorNativeRow({
+      input: perpInput,
+      quote: undefined,
+      isFavorite: false,
+      presentation,
+    });
+    expect(row.height).toBe(54);
+    expect(row.style).toMatchObject({
+      horizontalPadding: 18,
+      verticalPadding: 9,
+      leadingActionSize: 18,
+      image: { width: 36, height: 36, cornerRadius: 18 },
+      title: { fontSize: 13, lineHeight: 18 },
+      subtitle: { fontSize: 11, lineHeight: 14 },
+      badge: { fontSize: 9, lineHeight: 14 },
+      value: { fontSize: 13, lineHeight: 18 },
+      valueSecondary: { fontSize: 11, lineHeight: 14 },
+    });
+    expect(row.leading).toMatchObject({
+      image: { width: 36, height: 36 },
+      fallbackIcon: { size: 25 },
+    });
+  });
+  jest.dontMock('@onekeyhq/components/src/utils/scale');
 });

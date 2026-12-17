@@ -38,11 +38,11 @@ import {
 import { prewarmPerpsTokenSelectorImages } from '@onekeyhq/kit/src/utils/coldStartImagePreload';
 import {
   type ISpotAssetCtxsMap,
+  spotAssetCtxsMapAtom,
   usePerpTokenSelectorConfigPersistAtom,
   usePerpTokenSelectorTabsAtom,
   usePerpsActiveAccountAtom,
   usePerpsFavoritesOrderPersistAtom,
-  useSpotAssetCtxsMapAtom,
   useSpotExternalMarketCapsAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -74,6 +74,7 @@ import {
   usePerpsFavorites,
 } from '../../hooks';
 import { usePerpsTradingUiMode } from '../../hooks/usePerpsTradingUiMode';
+import { useTokenSelectorSpotQuotes } from '../../hooks/usePerpTokenSelector';
 import {
   usePerpTokenSelectorOpenAnalytics,
   usePerpTokenSelectorSelection,
@@ -232,9 +233,6 @@ function MobileTokenSelectorModal({
   // Spot data — try cache first, fallback to refresh if empty.
   // Loading is gated below so the default Perps selector path does not spend
   // its first popup frames on spot metadata work.
-  const [spotPriceMap] = useSpotAssetCtxsMapAtom();
-  const spotPriceMapRef = useRef<ISpotAssetCtxsMap>(spotPriceMap);
-  spotPriceMapRef.current = spotPriceMap;
   const [spotUniverses, setSpotUniverses] = useState<ISpotUniverse[]>([]);
   const [spotLoading, setSpotLoading] = useState(true);
 
@@ -322,6 +320,9 @@ function MobileTokenSelectorModal({
         isPerpTokenSelectorFavoritesTab(displayPrimaryTab)),
     [displayPrimaryTab, includeSpot],
   );
+  const spotPriceMap = useTokenSelectorSpotQuotes(
+    shouldEnableSpotData ? 'initial' : 'off',
+  );
   const showCategoryTabs = displayPrimaryTab === 'perps';
   // Rows read quotes themselves, so the modal needs live quotes only for a
   // dynamic tab sorted by live values. Other pushes would re-render the whole
@@ -349,7 +350,10 @@ function MobileTokenSelectorModal({
         const cachedMeta =
           await backgroundApiProxy.serviceHyperliquid.getSpotMeta();
         universes = cachedMeta.universes ?? [];
-        if (!universes.length || !hasSpotVolumeData(spotPriceMapRef.current)) {
+        if (
+          !universes.length ||
+          !hasSpotVolumeData(await spotAssetCtxsMapAtom.get())
+        ) {
           await backgroundApiProxy.serviceHyperliquid.refreshSpotMeta();
           const res = await backgroundApiProxy.serviceHyperliquid.getSpotMeta();
           universes = res.universes ?? universes;

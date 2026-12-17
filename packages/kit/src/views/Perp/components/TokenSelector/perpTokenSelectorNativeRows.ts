@@ -1,5 +1,6 @@
 import BigNumber from 'bignumber.js';
 
+import { fs, s } from '@onekeyhq/components/src/utils/scale';
 import { getNativeListTokenFallback } from '@onekeyhq/kit/src/components/Token/nativeListTokenFallback';
 import { toNativeListText } from '@onekeyhq/kit/src/utils/nativeListText';
 import {
@@ -27,10 +28,11 @@ import type {
   NativeListTheme,
 } from '@onekeyfe/react-native-native-list';
 
-export const PERP_TOKEN_SELECTOR_NATIVE_ROW_HEIGHT = 60;
+export const PERP_TOKEN_SELECTOR_NATIVE_ROW_HEIGHT = s(60);
 export const PERP_TOKEN_SELECTOR_FAVORITE_ACTION = 'favorite';
 
-const TOKEN_IMAGE_SIZE = 40;
+const TOKEN_IMAGE_SIZE = s(40);
+const FALLBACK_ICON_SIZE = s(28);
 const PRICE_FORMAT: INumberFormatProps = { formatter: 'price' };
 const CHANGE_FORMAT: INumberFormatProps = {
   formatter: 'priceChange',
@@ -43,24 +45,28 @@ const VOLUME_FORMAT: INumberFormatProps = {
 
 // Matches the React row: px $5, py $2.5, $2.5 gaps, 40px logo, 20px star.
 const ROW_STYLE: IdentityRow['style'] = {
-  horizontalPadding: 20,
-  verticalPadding: 10,
-  leadingGap: 10,
-  lineGap: 4,
-  titleBadgeGap: 6,
-  trailingGap: 10,
-  leadingActionSize: 20,
+  horizontalPadding: s(20),
+  verticalPadding: s(10),
+  leadingGap: s(10),
+  lineGap: s(4),
+  titleBadgeGap: s(6),
+  trailingGap: s(10),
+  leadingActionSize: s(20),
   image: {
     width: TOKEN_IMAGE_SIZE,
     height: TOKEN_IMAGE_SIZE,
     shape: 'circle',
     cornerRadius: TOKEN_IMAGE_SIZE / 2,
   },
-  title: { fontSize: 14, lineHeight: 20, fontWeight: 'medium' },
-  subtitle: { fontSize: 12, lineHeight: 16, fontWeight: 'regular' },
-  badge: { fontSize: 10, lineHeight: 16, fontWeight: 'regular' },
-  value: { fontSize: 14, lineHeight: 20, fontWeight: 'medium' },
-  valueSecondary: { fontSize: 12, lineHeight: 16, fontWeight: 'regular' },
+  title: { fontSize: fs(14), lineHeight: fs(20), fontWeight: 'medium' },
+  subtitle: { fontSize: fs(12), lineHeight: fs(16), fontWeight: 'regular' },
+  badge: { fontSize: fs(10), lineHeight: fs(16), fontWeight: 'regular' },
+  value: { fontSize: fs(14), lineHeight: fs(20), fontWeight: 'medium' },
+  valueSecondary: {
+    fontSize: fs(12),
+    lineHeight: fs(16),
+    fontWeight: 'regular',
+  },
 };
 
 export type IPerpTokenSelectorNativeQuote = {
@@ -303,7 +309,7 @@ export function buildPerpTokenSelectorNativeRow({
         fallbackIcon: {
           name: 'CryptoCoinOutline',
           tintColor: theme.iconSubdued,
-          size: 28,
+          size: FALLBACK_ICON_SIZE,
           backgroundColor: theme.strongBackground,
         },
       }),

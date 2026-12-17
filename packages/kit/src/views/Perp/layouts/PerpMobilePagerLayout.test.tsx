@@ -8,7 +8,7 @@ import type { IAppPagerProps } from '@onekeyhq/kit/src/components/AppPager/types
 
 import MobilePerpMarket from '../pages/MobilePerpMarket';
 
-import { PerpMobilePagerLayout } from './PerpMobilePagerLayout';
+import { PerpMobilePagerLayout } from './PerpMobilePagerLayout.tsx';
 import { ETabName } from './perpMobileTabName';
 
 import type { ITradingKeypad } from '../components/TradingPanel/inputs/tradingKeypad';
