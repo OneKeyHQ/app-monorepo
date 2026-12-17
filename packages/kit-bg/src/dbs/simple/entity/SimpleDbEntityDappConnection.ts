@@ -571,6 +571,10 @@ export class SimpleDbEntityDappConnection extends SimpleDbEntityBase<IDappConnec
     networkImpl: string,
     newNetworkId: string,
     storageType: IConnectionStorageType,
+    updates: {
+      previous: IConnectionAccountInfo & { num: number };
+      address: string;
+    }[],
     walletConnectTopic?: string,
   ) {
     await this.setRawData((rawData) => {
@@ -595,30 +599,31 @@ export class SimpleDbEntityDappConnection extends SimpleDbEntityBase<IDappConnec
         return rawData;
       }
 
-      // Find all accountSelectorNumbers for the given networkImpl
-      const accountSelectorNumbers = connectionItem.networkImplMap[networkImpl];
-      if (!accountSelectorNumbers || accountSelectorNumbers.length === 0) {
-        // If no accountSelectorNumbers are found for the networkImpl, return rawData unchanged
-        return rawData;
-      }
-
-      // Update networkId for all matching connectionMap items
       const updatedConnectionMap = { ...connectionItem.connectionMap };
-      accountSelectorNumbers.forEach((num) => {
-        const accountInfo = updatedConnectionMap[num];
-        if (accountInfo) {
-          // Create a new updated accountInfo object
-          updatedConnectionMap[num] = {
-            ...accountInfo,
-            networkId: newNetworkId,
-          };
+      for (const { previous, address } of updates) {
+        const current = updatedConnectionMap[previous.num];
+        // Do not overwrite an approval replaced while deriving its address.
+        if (
+          !current ||
+          current.networkImpl !== networkImpl ||
+          current.networkId !== previous.networkId ||
+          current.accountId !== previous.accountId ||
+          current.address !== previous.address
+        ) {
+          throw new OneKeyLocalError(
+            'Connection changed during network switch',
+          );
         }
-      });
-
-      // Now we can update the connectionItem with the updatedConnectionMap
+        updatedConnectionMap[previous.num] = {
+          ...current,
+          networkId: newNetworkId,
+          address,
+        };
+      }
       const updatedConnectionItem = {
         ...connectionItem,
         connectionMap: updatedConnectionMap,
+        ...generateMaps(updatedConnectionMap),
         updatedAt: Date.now(),
       };
 
