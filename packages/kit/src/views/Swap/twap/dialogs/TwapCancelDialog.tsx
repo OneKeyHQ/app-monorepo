@@ -416,6 +416,7 @@ function TwapCancelDialogContent({
             await backgroundApiProxy.serviceSwap.prepareTwapOrderApproval({
               orderId: order.id,
               accountId,
+              expectedToken: order.fromToken.contractAddress,
               expectedSpender: spenderAddress,
               action: {
                 type: 'revoke',

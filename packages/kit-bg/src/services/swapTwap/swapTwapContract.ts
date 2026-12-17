@@ -22,6 +22,7 @@ import {
 import type {
   ISwapCowTwapQuoteCtx,
   ISwapTwapEvmTx,
+  ISwapTwapLocalOrder,
 } from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
@@ -350,6 +351,25 @@ export function decodeTwapStaticInput(
     span: Number(String(data.span)),
     appData: String(data.appData),
   };
+}
+
+/** The terms that a stored order's ID was derived from, if it kept them. */
+export function readVerifiedTwapPlan(
+  order: ISwapTwapLocalOrder,
+): ISwapTwapStaticInput | undefined {
+  const { id, networkId, userAddress, twapSalt, twapStaticInput } = order;
+  try {
+    const singleOrderHash = computeComposableCowOrderHash({
+      twapSalt,
+      twapStaticInput,
+    });
+    return id ===
+      buildSwapTwapOrderId({ networkId, userAddress, singleOrderHash })
+      ? decodeTwapStaticInput(twapStaticInput)
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 type IShedCall = {

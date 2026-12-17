@@ -252,6 +252,7 @@ import {
   isNativeTwapToken,
   isSameAddress,
   isTwapOrderPair,
+  readVerifiedTwapPlan,
   resolveVerifiedTwapSpender,
   resolveVerifiedTwapWrappedToken,
   withVerifiedTwapToken,
@@ -315,17 +316,6 @@ function withTwapSellDecimals(
     fromTokenAmount: new BigNumber(order.fromTokenAmount)
       .shiftedBy(shift)
       .toFixed(),
-  };
-}
-
-function withVerifiedTwapOrder(
-  order: ISwapTwapLocalOrder,
-): ISwapTwapLocalOrder {
-  const fromToken = withVerifiedTwapToken(order.fromToken);
-  return {
-    ...withTwapSellDecimals(order, fromToken.decimals),
-    fromToken,
-    toToken: withVerifiedTwapToken(order.toToken),
   };
 }
 
@@ -6260,11 +6250,13 @@ export default class ServiceSwap extends ServiceBase {
   async prepareTwapOrderApproval({
     orderId,
     accountId,
+    expectedToken,
     expectedSpender,
     action,
   }: {
     orderId: string;
     accountId: string;
+    expectedToken: string;
     expectedSpender: string;
     action:
       | { type: 'revoke'; retainedAmount: string }
@@ -6282,6 +6274,9 @@ export default class ServiceSwap extends ServiceBase {
         isNativeTwapToken(order.fromToken)
       ) {
         throw new OneKeyLocalError('TWAP approval rejected: unavailable order');
+      }
+      if (!isSameAddress(expectedToken, order.fromToken.contractAddress)) {
+        throw new OneKeyLocalError('TWAP approval rejected: token changed');
       }
       const spender = resolveVerifiedTwapSpender(
         order.networkId,
@@ -6335,10 +6330,6 @@ export default class ServiceSwap extends ServiceBase {
       tokenDecimals,
     });
     const { order } = requireOrder(orders.find((item) => item.id === orderId));
-    // The allowance and the precision were read from this contract.
-    if (!isSameAddress(order.fromToken.contractAddress, tokenAddress)) {
-      throw new OneKeyLocalError('TWAP approval rejected: token changed');
-    }
     const retainedAmount = getSwapTwapRetainedAllowance({
       orders,
       excludeOrderId: orderId,
@@ -6872,9 +6863,8 @@ export default class ServiceSwap extends ServiceBase {
     userAddress: string;
     includeDrafts?: boolean;
   }) {
-    const cached =
+    const orders =
       await this.backgroundApi.simpleDb.swapTwapOrders.getOrders(params);
-    const orders = cached.map(withVerifiedTwapOrder);
     return params.includeDrafts
       ? orders
       : orders.filter(
@@ -7063,7 +7053,18 @@ export default class ServiceSwap extends ServiceBase {
     const db = this.backgroundApi.simpleDb.swapTwapOrders;
     const local = await this.getTwapOrders({ ...scope, includeDrafts: true });
     for (const previous of local) {
-      const indexed = remote.get(previous.id);
+      const listed = remote.get(previous.id);
+      const plan = readVerifiedTwapPlan(previous);
+      // An order ID is a hash of its terms, so the list cannot change the tokens.
+      const indexed =
+        listed &&
+        (!plan || isTwapOrderPair(listed.fromToken, listed.toToken, plan))
+          ? listed
+          : undefined;
+      if (listed && !indexed) {
+        this.logTwapDiagnostic('list-item');
+        remote.delete(previous.id);
+      }
       if (previous.isBroadcasted === false) {
         if (indexed) {
           // A restart can lose the broadcast callback after a successful create.

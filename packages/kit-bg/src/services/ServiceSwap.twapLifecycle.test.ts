@@ -535,40 +535,6 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     expect(apiError).toMatchObject({ autoToast: false });
   });
 
-  it('cancels a WETH order that was cached with another precision', async () => {
-    const { fromToken: usdc, toToken: weth } = buildOrder();
-    const order = verifiedOrder(
-      {
-        sellToken: weth.contractAddress,
-        buyToken: usdc.contractAddress,
-        totalSellAmount: '6000000000000000000',
-        partSellAmount: '3000000000000000000',
-        minPartLimit: '9000000000',
-      },
-      // 6 WETH, converted with 16 decimals when it was cached.
-      {
-        fromToken: { ...weth, decimals: 16 },
-        toToken: usdc,
-        fromTokenAmount: '600',
-      },
-    );
-    const { service, post } = createService([order]);
-    const [cached] = await service.getTwapOrders(scope);
-    expect(cached).toMatchObject({
-      fromToken: { decimals: 18 },
-      fromTokenAmount: '6',
-    });
-    const tx = {
-      to: COMPOSABLE_COW_ADDRESS,
-      value: '0',
-      data: composableCowIface.encodeFunctionData('remove', [
-        order.cowTwapHash,
-      ]),
-    };
-    post.mockResolvedValueOnce({ data: { code: 0, data: { tx } } });
-    expect(await service.buildTwapRemoveTx(cached)).toEqual(tx);
-  });
-
   it.each([
     ['pending', ESwapTwapOrderStatus.OPEN],
     ['success', ESwapTwapOrderStatus.FILLED],
@@ -869,6 +835,61 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     },
   );
 
+  it.each([
+    ['created here', {}],
+    ['recovered from the list', { accountId: undefined }],
+  ])(
+    'does not let the list change the tokens of an order %s',
+    async (_, overrides) => {
+      const cached = verifiedOrder(
+        { active: false, status: ESwapTwapOrderStatus.CANCELLED },
+        overrides,
+      );
+      const replaced = verifiedOrder({
+        buyToken: DAI,
+        active: false,
+        status: ESwapTwapOrderStatus.CANCELLED,
+      });
+      if (!replaced.lastState) throw new OneKeyLocalError('missing state');
+      const { service, post, ordersById } = createService([cached]);
+      // The same order ID and symbol, with another contract everywhere.
+      post.mockResolvedValueOnce({
+        data: {
+          data: [
+            {
+              ...buildRemoteOrder(replaced, replaced.lastState),
+              cowTwapHash: cached.cowTwapHash,
+              toToken: { ...cached.toToken, contractAddress: DAI },
+            },
+          ],
+        },
+      });
+      const [order] = await service.refreshTwapOrders(scope);
+      expect(order).toEqual(cached);
+      expect(ordersById.get(cached.id)).toEqual(cached);
+      expect(getSwapTwapTradeAgainPrefill(order).toToken).toEqual(
+        cached.toToken,
+      );
+    },
+  );
+
+  it('replaces a stored order whose token cannot be read', async () => {
+    const order = verifiedOrder();
+    if (!order.lastState) throw new OneKeyLocalError('missing state');
+    const { service, post } = createService([
+      {
+        ...order,
+        toToken: { ...order.toToken, contractAddress: 1 as unknown as string },
+      },
+    ]);
+    await expect(service.getTwapOrders(scope)).resolves.toHaveLength(1);
+    post.mockResolvedValueOnce({
+      data: { data: [buildRemoteOrder(order, order.lastState)] },
+    });
+    const [refreshed] = await service.refreshTwapOrders(scope);
+    expect(refreshed.toToken).toMatchObject({ contractAddress: WETH });
+  });
+
   it('needs the native flag for a missing buy address without contract data', async () => {
     const { service, post } = createService();
     const row = flatOrder();
@@ -983,6 +1004,7 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
       await service.prepareTwapOrderApproval({
         orderId: order.id,
         accountId: 'account',
+        expectedToken: USDC,
         expectedSpender: COMPOSABLE_COW_POLLER_ADDRESS,
         action: { type: 'revoke', retainedAmount },
       }),
@@ -1306,6 +1328,7 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     const params = {
       orderId: order.id,
       accountId: 'account',
+      expectedToken: USDC,
       expectedSpender: COW_VAULT_RELAYER_ADDRESS,
       action: { type: 'revoke', retainedAmount: '12' } as const,
     };
@@ -1315,6 +1338,9 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
         expectedSpender: COMPOSABLE_COW_POLLER_ADDRESS,
       }),
     ).rejects.toThrow(/spender/);
+    await expect(
+      service.prepareTwapOrderApproval({ ...params, expectedToken: DAI }),
+    ).rejects.toThrow(/token changed/);
     expect(read).not.toHaveBeenCalled();
     expect(await service.prepareTwapOrderApproval(params)).toMatchObject({
       spender: COW_VAULT_RELAYER_ADDRESS,
@@ -1391,61 +1417,27 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     ).toMatchObject({ retainedAmount: '12' });
   });
 
-  it('sizes listed and cached WETH orders with the precision of the contract', async () => {
-    // 6 WETH, listed and cached as if WETH had 16 decimals.
-    const weth = { ...buildOrder().toToken, decimals: 16 };
-    const atoms = '6000000000000000000';
-    const cached = buildOrder({
-      cowTwapHash: `0x${'66'.repeat(32)}`,
-      fromToken: weth,
-      toToken: buildOrder().fromToken,
-      lastState: buildServerState({
-        active: true,
-        status: ESwapTwapOrderStatus.OPEN,
-        totalSellAmount: atoms,
-      }),
-    });
-    const { service, post } = createService([cached]);
+  it('sizes a listed WETH order with the precision of the contract', async () => {
+    // 6 WETH, listed as if WETH had 16 decimals.
+    const { service, post } = createService();
     post.mockResolvedValue({
       data: {
         data: [
           {
             ...flatOrder(),
-            fromToken: weth,
-            toToken: cached.toToken,
-            fromAmount: atoms,
+            fromToken: { ...buildOrder().toToken, decimals: 16 },
+            toToken: buildOrder().fromToken,
+            fromAmount: '6000000000000000000',
           },
         ],
       },
     });
-    const orders = await service.refreshTwapOrders(scope);
-    expect(orders.map((item) => item.fromToken.decimals)).toEqual([18, 18]);
-    const listed = orders.find((item) => item.id !== cached.id);
-    expect(listed?.fromTokenAmount).toBe('6');
-    if (!listed) return;
+    const [listed] = await service.refreshTwapOrders(scope);
+    expect(listed.fromTokenAmount).toBe('6');
     expect(getSwapTwapTradeAgainPrefill(listed)).toMatchObject({
       fromToken: { decimals: 18 },
       fromTokenAmount: '6',
     });
-
-    jest.spyOn(service, 'fetchApproveAllowanceForDisplay').mockResolvedValue({
-      isApproved: true,
-      allowanceTarget: COMPOSABLE_COW_POLLER_ADDRESS,
-      approveAmounted: '0',
-      shouldApproveAmount: '0',
-    });
-    expect(
-      await service.prepareTwapOrderApproval({
-        orderId: cached.id,
-        accountId: 'account',
-        expectedSpender: COMPOSABLE_COW_POLLER_ADDRESS,
-        action: {
-          type: 'approve',
-          retainedAmount: '6',
-          additionalSellAmount: '6',
-        },
-      }),
-    ).toMatchObject({ amount: '12', tokenInfo: { decimals: 18 } });
   });
 
   it.each([
@@ -1471,6 +1463,7 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
         service.prepareTwapOrderApproval({
           orderId: order.id,
           accountId: 'account',
+          expectedToken: USDC,
           expectedSpender: COMPOSABLE_COW_POLLER_ADDRESS,
           action: {
             type: 'approve',
@@ -1515,6 +1508,7 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
         service.prepareTwapOrderApproval({
           orderId: order.id,
           accountId: 'account',
+          expectedToken: USDC,
           expectedSpender: COMPOSABLE_COW_POLLER_ADDRESS,
           action: {
             type: 'approve',
@@ -1543,6 +1537,7 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
       service.prepareTwapOrderApproval({
         orderId: order.id,
         accountId: 'account',
+        expectedToken: USDC,
         expectedSpender: COMPOSABLE_COW_POLLER_ADDRESS,
         action: { type: 'approve', retainedAmount, additionalSellAmount },
       });
@@ -1579,6 +1574,7 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
         service.prepareTwapOrderApproval({
           orderId: order.id,
           accountId: 'account',
+          expectedToken: USDC,
           expectedSpender: COMPOSABLE_COW_POLLER_ADDRESS,
           action:
             type === 'approve'

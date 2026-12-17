@@ -410,6 +410,7 @@ describe('TWAP order details', () => {
     });
     expect(mockPrepareApproval).toHaveBeenCalledWith(
       expect.objectContaining({
+        expectedToken: mockOrder.fromToken.contractAddress,
         action: {
           type: 'approve',
           retainedAmount: '12',

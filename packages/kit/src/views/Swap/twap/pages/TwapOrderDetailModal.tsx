@@ -446,6 +446,7 @@ function TwapOrderDetailContent({
         await backgroundApiProxy.serviceSwap.prepareTwapOrderApproval({
           orderId: order.id,
           accountId: resolvedAccountId,
+          expectedToken: order.fromToken.contractAddress,
           expectedSpender: getOrderSpender(order),
           action: {
             type: 'approve',
@@ -499,6 +500,7 @@ function TwapOrderDetailContent({
         await backgroundApiProxy.serviceSwap.prepareTwapOrderApproval({
           orderId: order.id,
           accountId: resolvedAccountId,
+          expectedToken: order.fromToken.contractAddress,
           expectedSpender: getOrderSpender(order),
           action: { type: 'revoke', retainedAmount: retainedAllowance },
         });
