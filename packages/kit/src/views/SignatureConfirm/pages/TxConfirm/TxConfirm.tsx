@@ -152,6 +152,7 @@ import {
   buildWalletSendPreviewModel,
   combineSignatureConfirmPageModels,
   getWalletSendPreview,
+  isEvmPlainTransfer,
   keepWalletSendTokenImage,
 } from '../../pageModel/signatureConfirmPageModel';
 import { SignatureConfirmTestIDs } from '../../testIDs';
@@ -607,6 +608,11 @@ function TxConfirm({ route }: { route: ITxConfirmRoute }) {
         callData: networkUtils.isEvmNetwork({ networkId })
           ? txCallData
           : undefined,
+        isPlainTransfer:
+          networkUtils.isEvmNetwork({ networkId }) &&
+          isEvmPlainTransfer(
+            unsignedTx?.encodedTx as IEncodedTxEvm | undefined,
+          ),
         // One nonce row can't say which of several it is: their nonces stay as they are built, as on today's page.
         isNonceEditable: isNonceEditable && decodedTxs.length === 1,
         hasTxData,
