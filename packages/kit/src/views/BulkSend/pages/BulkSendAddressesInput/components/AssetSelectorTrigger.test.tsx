@@ -110,13 +110,19 @@ const EVM_PATH = "m/44'/60'/0'/0/0";
 const EARLIER_WALLET_ID = 'hw-earlier';
 const SENDER_WALLET_ID = 'hw-sender';
 const HOME_WALLET_ID = 'hd-1';
+const QR_WALLET_ID = 'qr-sender';
+
+const getWalletType = (walletId: string) => {
+  if (walletId.startsWith('hw-')) return 'hw';
+  return walletId.startsWith('qr-') ? 'qr' : 'hd';
+};
 
 const addressOwner = (walletId: string) => ({
   walletName: walletId,
   accountName: 'Account #1',
   accountId: `${walletId}--0`,
   walletId,
-  walletType: walletId.startsWith('hw-') ? 'hw' : 'hd',
+  walletType: getWalletType(walletId),
 });
 
 const buildNetworkAccountId = (indexedAccountId: string, networkId: string) =>
@@ -227,6 +233,41 @@ describe('AssetSelectorTrigger network pick', () => {
     expect(account).toEqual({
       accountId: buildNetworkAccountId(`${SENDER_WALLET_ID}--0`, 'evm--56'),
       indexedAccountId: `${SENDER_WALLET_ID}--0`,
+    });
+  });
+
+  it('keeps a one-to-many QR sender wallet when a software wallet owns the same address', async () => {
+    mockGetAccountNameFromAddress.mockResolvedValue([
+      addressOwner(QR_WALLET_ID),
+      addressOwner(HOME_WALLET_ID),
+    ]);
+
+    const account = await pickNetwork({
+      senderWalletId: QR_WALLET_ID,
+      networkId: 'evm--56',
+    });
+
+    expect(account).toEqual({
+      accountId: buildNetworkAccountId(`${QR_WALLET_ID}--0`, 'evm--56'),
+      indexedAccountId: `${QR_WALLET_ID}--0`,
+    });
+  });
+
+  it('still skips QR owners in multi-sender modes', async () => {
+    mockGetAccountNameFromAddress.mockResolvedValue([
+      addressOwner(QR_WALLET_ID),
+      addressOwner(HOME_WALLET_ID),
+    ]);
+
+    const account = await pickNetwork({
+      senderWalletId: QR_WALLET_ID,
+      networkId: 'evm--56',
+      bulkSendMode: EBulkSendMode.ManyToOne,
+    });
+
+    expect(account).toEqual({
+      accountId: buildNetworkAccountId(`${HOME_WALLET_ID}--0`, 'evm--56'),
+      indexedAccountId: `${HOME_WALLET_ID}--0`,
     });
   });
 

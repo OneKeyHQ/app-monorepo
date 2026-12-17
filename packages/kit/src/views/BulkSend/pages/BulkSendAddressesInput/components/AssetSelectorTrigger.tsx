@@ -237,9 +237,20 @@ function AssetSelectorTrigger({
 
         for (const item of walletAccountItems) {
           if (!accountUtils.isWatchingAccount({ accountId: item.accountId })) {
+            // A QR owner resolves through its indexed account like a hardware
+            // one, but only for the wallet in use: skipping it there hands
+            // the sender to the next owner of the address (OK-68603). Other
+            // QR owners stay skipped, as before.
+            const isPreferredQrOwner =
+              Boolean(preferredWalletId) &&
+              accountUtils.isQrAccount({ accountId: item.accountId }) &&
+              accountUtils.getWalletIdFromAccountId({
+                accountId: item.accountId,
+              }) === preferredWalletId;
             if (
               accountUtils.isHdAccount({ accountId: item.accountId }) ||
-              accountUtils.isHwAccount({ accountId: item.accountId })
+              accountUtils.isHwAccount({ accountId: item.accountId }) ||
+              isPreferredQrOwner
             ) {
               const networkAccounts =
                 await backgroundApiProxy.serviceAccount.getNetworkAccountsInSameIndexedAccountId(
