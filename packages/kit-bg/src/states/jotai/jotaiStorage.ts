@@ -61,6 +61,13 @@ export function mergeStoredValue<Value>(
 
 const mockStorage = storageHub._mockStorage;
 
+function isPasswordStartupKey(key: string) {
+  return (
+    key === buildJotaiStorageKey(EAtomNames.passwordPersistAtom) ||
+    key === buildJotaiStorageKey(EAtomNames.passwordPersistManualLockStateAtom)
+  );
+}
+
 class JotaiStorage implements AsyncStorage<any> {
   async getItem(key: string, initialValue: any): Promise<any> {
     const read = async () => {
@@ -126,10 +133,21 @@ class JotaiStorage implements AsyncStorage<any> {
               try {
                 parsedMap.set(key, JSON.parse(value));
               } catch {
+                if (platformEnv.isDesktop && isPasswordStartupKey(key)) {
+                  throw new DOMException(
+                    'Invalid persisted password lock state',
+                    'InvalidPersistedPasswordState',
+                  );
+                }
                 parsedMap.set(key, undefined);
               }
             } else {
-              parsedMap.set(key, value ?? undefined);
+              parsedMap.set(
+                key,
+                platformEnv.isDesktop && isPasswordStartupKey(key)
+                  ? value
+                  : (value ?? undefined),
+              );
             }
           }
           return parsedMap;
@@ -142,6 +160,53 @@ class JotaiStorage implements AsyncStorage<any> {
   }
 
   subscribe = undefined;
+}
+
+function invalidDesktopPasswordState() {
+  return new DOMException(
+    'Invalid persisted password lock state',
+    'InvalidPersistedPasswordState',
+  );
+}
+
+export function validateDesktopPasswordRecords(
+  password: unknown,
+  lock: unknown,
+) {
+  if (
+    (password !== undefined &&
+      (!isPlainObject(password) ||
+        typeof (password as { isPasswordSet?: unknown }).isPasswordSet !==
+          'boolean')) ||
+    (lock !== undefined &&
+      (!isPlainObject(lock) ||
+        typeof (lock as { manualLocking?: unknown }).manualLocking !==
+          'boolean'))
+  ) {
+    throw invalidDesktopPasswordState();
+  }
+  return {
+    password: password as
+      | { isPasswordSet: boolean; appLockDuration?: number }
+      | undefined,
+    lock: lock as { manualLocking: boolean } | undefined,
+  };
+}
+
+export async function invalidateDesktopUnlockSession(
+  clearWalletSession: () => Promise<void>,
+) {
+  const security = globalThis.desktopApiProxy?.security;
+  if (!security) {
+    throw new OneKeyLocalError('Unable to invalidate desktop unlock session');
+  }
+  // Attempt both invalidations even if one fails, and settle before proceeding.
+  const results = await Promise.allSettled([
+    Promise.resolve().then(() => security.setAppSessionUnlocked(false)),
+    Promise.resolve().then(clearWalletSession),
+  ]);
+  const failure = results.find((entry) => entry.status === 'rejected');
+  if (failure) throw failure.reason;
 }
 
 function createJotaiStorage() {

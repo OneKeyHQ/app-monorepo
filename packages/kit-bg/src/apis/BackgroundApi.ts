@@ -2,6 +2,7 @@
 /* eslint-disable @typescript-eslint/no-unsafe-member-access */
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { reportDesktopIndexedDbStartupFault } from '@onekeyhq/shared/src/IndexedDBPromised/desktopIndexedDbFaults';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import externalWalletFactory from '../connectors/externalWalletFactory';
@@ -42,9 +43,14 @@ class BackgroundApi extends BackgroundApiBase implements IBackgroundApi {
     vaultFactory.setBackgroundApi(this);
     externalWalletFactory.setBackgroundApi(this);
     localDb.setBackgroundApi(this);
-    void initializeBackgroundApiAfterRuntimeLaunchGate(
+    const boot = initializeBackgroundApiAfterRuntimeLaunchGate(
       () => this.serviceBootstrap,
     );
+    if (platformEnv.isDesktop) {
+      void boot.catch((error: unknown) => {
+        reportDesktopIndexedDbStartupFault('OneKeyV5-account', 'open', error);
+      });
+    }
   }
 
   simpleDb = simpleDb;

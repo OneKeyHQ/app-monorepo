@@ -2,6 +2,12 @@ import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
+export const APP_RESET_CONTROL_NAME = 'onekey-app-reset-control';
+export const APP_RESET_CONTROL_STORE = 'control';
+export const APP_RESET_PENDING_KEY = 'pending';
+export const WALLET_CONNECT_RESET_GENERATION_KEY =
+  'wallet-connect-reset-generation';
+
 let isResetting = false;
 let snapshotWritesSuspended = false;
 
@@ -54,15 +60,16 @@ const setCredentialResetState = (state?: typeof credentialResetState) => {
 };
 
 const getCredentialLocks = () =>
-  platformEnv.isWeb && !platformEnv.isDesktop && !platformEnv.isJest
+  platformEnv.isDesktop || (platformEnv.isWeb && !platformEnv.isJest)
     ? globalThis.navigator?.locks
     : undefined;
 
 const runSimpleDbCredentialWrite = async <T>(
-  write: () => Promise<T>,
+  write: (canCommit: () => Promise<boolean>) => Promise<T>,
   onBlocked?: () => T,
+  readFallback?: () => Promise<ICredentialResetState>,
 ): Promise<T> => {
-  if (platformEnv.isNative) return write();
+  if (platformEnv.isNative) return write(async () => true);
   const blocked = () => {
     if (onBlocked) return onBlocked();
     throw new OneKeyLocalError(RESETTING_ERROR_MESSAGE);
@@ -71,14 +78,21 @@ const runSimpleDbCredentialWrite = async <T>(
   const locks = getCredentialLocks();
   const admit = async () => {
     if (isResetting) return blocked();
-    if (credentialResetState) {
-      const { read, generation } = credentialResetState;
-      const current = await read();
-      if (isResetting || current.pending || current.generation !== generation) {
-        return blocked();
-      }
+    const configured = credentialResetState;
+    const read = configured?.read ?? readFallback;
+    const initial = read ? await read() : undefined;
+    const generation = configured ? configured.generation : initial?.generation;
+    if (isResetting || initial?.pending || initial?.generation !== generation) {
+      return blocked();
     }
-    return write();
+    const canCommit = async () => {
+      if (isResetting) return false;
+      const current = await read?.();
+      return (
+        !isResetting && !current?.pending && current?.generation === generation
+      );
+    };
+    return write(canCommit);
   };
   const pending = locks
     ? locks.request(
@@ -123,6 +137,7 @@ export default {
   isSnapshotWriteSuspended,
   simpleDbCredentialEntities,
   setCredentialResetState,
+  hasSimpleDbCredentialLock: () => Boolean(getCredentialLocks()),
   runSimpleDbCredentialWrite,
   drainSimpleDbCredentialWrites,
   withSimpleDbCredentialResetLock,

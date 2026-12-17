@@ -111,6 +111,10 @@ export function broadcastAppReset(
   _stage: 'isolating' | 'completed' | 'cancelled',
 ) {}
 
+export function ownsDesktopAppResetLock() {
+  return false;
+}
+
 export function runWithAppResetLock<T>(task: () => Promise<T>): Promise<T> {
   return task();
 }

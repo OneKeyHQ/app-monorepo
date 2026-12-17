@@ -1,6 +1,8 @@
+import 'fake-indexeddb/auto';
 import { createMMKV } from 'react-native-mmkv';
 
 import { ELockDuration } from '@onekeyhq/shared/src/consts/appAutoLockConsts';
+import { DEFAULT_VERIFY_STRING } from '@onekeyhq/shared/src/consts/dbConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { RuntimeEnvironment } from '@onekeyhq/shared/src/travelMode/runtimeEnvironment';
@@ -46,13 +48,31 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
     isWebDappMode: false,
   },
 }));
+const mockClearWalletSession = jest.fn(async () => undefined);
+const mockLockMainSession = jest.fn(async (_unlocked: boolean) => undefined);
+const mockWalletContext = jest.fn<Promise<{ verifyString: unknown }>, []>();
+const mockGlobalStateEntries = jest.fn<Promise<Map<string, unknown>>, []>();
+jest.mock('../../dbs/local/localDb', () => ({
+  __esModule: true,
+  default: {
+    getContext: mockWalletContext,
+    clearHyperLiquidAgentSecretSession: mockClearWalletSession,
+    getAllWallets: jest.fn(async () => []),
+    getAllDevices: jest.fn(async () => []),
+    getAllIndexedAccounts: jest.fn(async () => []),
+    getAllAccounts: jest.fn(async () => []),
+  },
+}));
 jest.mock('@onekeyhq/shared/src/storage/appStorage', () => ({
   __esModule: true,
   storageHub: {
     $webStorageGlobalStates: undefined,
     appStorage: {
+      getAllEntries: mockGlobalStateEntries,
+      getRawItems: jest.fn(async () => []),
       getItem: jest.fn(),
       removeItem: jest.fn(),
+      patchObjectItem: jest.fn(),
       setItem: jest.fn(),
     },
     _mockStorage: {},
@@ -299,4 +319,245 @@ describe('Travel Mode Jotai startup', () => {
     expect(mockSyncNativeStorageMMKV).not.toHaveBeenCalled();
     expect(mockReadDustSweepThreshold).not.toHaveBeenCalled();
   });
+});
+
+describe('Desktop standard Jotai startup', () => {
+  const password = 'g_states_v5:passwordPersistAtom';
+  const manualLock = 'g_states_v5:passwordPersistManualLockStateAtom';
+  const prefs = 'g_states_v5:settingsPersistAtom';
+
+  async function desktopStartup({
+    verifyString = 'fixture-protected-wallet',
+    entries = [],
+    test,
+  }: {
+    verifyString?: unknown;
+    entries?: [string, unknown][];
+    test: (modules: {
+      init: typeof import('./jotaiInit');
+      storage: typeof import('./jotaiStorage');
+    }) => Promise<void>;
+  }) {
+    await jest.isolateModulesAsync(async () => {
+      const { default: platformEnv } =
+        await import('@onekeyhq/shared/src/platformEnv');
+      jest.replaceProperty(platformEnv, 'isDesktop', true);
+      jest.replaceProperty(platformEnv, 'isNative', false);
+      jest.replaceProperty(platformEnv, 'isNativeBackgroundThread', false);
+      const { travelModeManager } =
+        await import('@onekeyhq/shared/src/travelMode');
+      jest
+        .spyOn(travelModeManager, 'getRuntimeProfile')
+        .mockResolvedValue(getTravelModeRuntimeProfile(false));
+      jest
+        .spyOn(travelModeManager, 'getRuntimeEnvironment')
+        .mockResolvedValue(
+          RuntimeEnvironment.create(getTravelModeRuntimeProfile(false)),
+        );
+      const proxy = Object.getOwnPropertyDescriptor(
+        globalThis,
+        'desktopApiProxy',
+      );
+      mockClearWalletSession.mockClear();
+      mockLockMainSession.mockClear();
+      Object.defineProperty(globalThis, 'desktopApiProxy', {
+        configurable: true,
+        value: { security: { setAppSessionUnlocked: mockLockMainSession } },
+      });
+      mockWalletContext.mockResolvedValue({ verifyString });
+      mockGlobalStateEntries.mockResolvedValue(
+        new Map([[prefs, '{"locale":"ja-JP"}'], ...entries]),
+      );
+      try {
+        await test({
+          init: await import('./jotaiInit'),
+          storage: await import('./jotaiStorage'),
+        });
+      } finally {
+        if (proxy) Object.defineProperty(globalThis, 'desktopApiProxy', proxy);
+        else Reflect.deleteProperty(globalThis, 'desktopApiProxy');
+        jest.restoreAllMocks();
+      }
+    });
+  }
+
+  it('does not publish an aborted password snapshot and retries initialization', async () =>
+    desktopStartup({
+      test: async ({ init, storage }) => {
+        const error = new DOMException('fixture snapshot abort', 'AbortError');
+        mockGlobalStateEntries.mockRejectedValueOnce(error);
+        await expect(init.jotaiInit()).rejects.toBe(error);
+        expect(storage.globalJotaiStorageReadyHandler.isReady).toBe(false);
+        expect(mockLockMainSession).not.toHaveBeenCalled();
+        expect(mockClearWalletSession).not.toHaveBeenCalled();
+
+        const atoms = await init.jotaiInit();
+        expect(storage.globalJotaiStorageReadyHandler.isReady).toBe(true);
+        await expect(atoms.passwordAtom.get()).resolves.toMatchObject({
+          unLock: false,
+        });
+        expect(mockLockMainSession).toHaveBeenCalledWith(false);
+      },
+    }));
+
+  it.each([undefined, { isPasswordSet: false, passwordErrorAttempts: 2 }])(
+    'repairs the password marker while keeping the wallet locked (%j)',
+    async (value) =>
+      desktopStartup({
+        entries: [
+          [password, value],
+          [manualLock, '{"manualLocking":false}'],
+          ['g_states_v5:currencyPersistAtom', '{fixture-invalid'],
+        ],
+        test: async ({ init, storage }) => {
+          const atoms = await init.jotaiInit();
+          await expect(atoms.passwordPersistAtom.get()).resolves.toMatchObject({
+            ...value,
+            isPasswordSet: true,
+          });
+          await expect(
+            atoms.passwordPersistManualLockStateAtom.get(),
+          ).resolves.toMatchObject({ manualLocking: false });
+          expect(mockLockMainSession).toHaveBeenCalledWith(false);
+          expect(mockClearWalletSession).toHaveBeenCalledTimes(1);
+          await expect(
+            init.getDesktopStartupPasswordState(),
+          ).resolves.toMatchObject({
+            allowSessionUnlock: false,
+          });
+          await expect(atoms.passwordAtom.get()).resolves.toMatchObject({
+            unLock: false,
+          });
+          expect(storage.globalJotaiStorageReadyHandler.isReady).toBe(true);
+        },
+      }),
+  );
+
+  it.each(['none', 'main', 'wallet'] as const)(
+    'invalidates both saved sessions once for a consistent manual lock (%s)',
+    async (failure) =>
+      desktopStartup({
+        entries: [
+          [
+            password,
+            {
+              isPasswordSet: true,
+              appLockDuration: Number(ELockDuration.Never),
+            },
+          ],
+          [manualLock, { manualLocking: true }],
+        ],
+        test: async ({ init, storage }) => {
+          const error = new DOMException(
+            'fixture invalidation failed',
+            'InvalidStateError',
+          );
+          if (failure === 'main')
+            mockLockMainSession.mockRejectedValueOnce(error);
+          if (failure === 'wallet')
+            mockClearWalletSession.mockRejectedValueOnce(error);
+          const startup = init.getDesktopStartupPasswordState();
+          const jotai = init.jotaiInit();
+          try {
+            if (failure === 'none') {
+              await expect(startup).resolves.toMatchObject({
+                allowSessionUnlock: false,
+              });
+              await jotai;
+            } else {
+              await Promise.all([
+                expect(startup).rejects.toBe(error),
+                expect(jotai).rejects.toBe(error),
+              ]);
+              expect(storage.globalJotaiStorageReadyHandler.isReady).toBe(
+                false,
+              );
+            }
+            expect(mockLockMainSession).toHaveBeenCalledTimes(1);
+            expect(mockClearWalletSession).toHaveBeenCalledTimes(1);
+            if (failure !== 'none') {
+              const atoms = await init.jotaiInit();
+              await expect(atoms.passwordAtom.get()).resolves.toMatchObject({
+                unLock: false,
+              });
+              expect(mockLockMainSession).toHaveBeenCalledTimes(2);
+              expect(mockClearWalletSession).toHaveBeenCalledTimes(2);
+            }
+          } finally {
+            await Promise.allSettled([startup, jotai]);
+          }
+        },
+      }),
+  );
+
+  it.each([mockLockMainSession, mockClearWalletSession])(
+    'does not publish password state when either session invalidation fails (%#)',
+    async (failure) =>
+      desktopStartup({
+        test: async ({ init, storage }) => {
+          failure.mockRejectedValueOnce(
+            new DOMException('fixture session failure', 'InvalidStateError'),
+          );
+          await expect(init.jotaiInit()).rejects.toMatchObject({
+            name: 'InvalidStateError',
+          });
+          expect(mockLockMainSession).toHaveBeenCalledWith(false);
+          expect(mockClearWalletSession).toHaveBeenCalledTimes(1);
+          expect(storage.globalJotaiStorageReadyHandler.isReady).toBe(false);
+        },
+      }),
+  );
+
+  it.each([
+    {
+      entries: [[password, '{"isPasswordSet":true}']],
+      verifyString: DEFAULT_VERIFY_STRING,
+      category: 'password-state-mismatch',
+    },
+    {
+      entries: [[password, { isPasswordSet: 'true' }]],
+      category: 'password-state-invalid',
+    },
+    { entries: [[password, null]], category: 'password-state-invalid' },
+    { entries: [[manualLock, null]], category: 'password-state-invalid' },
+    {
+      entries: [[manualLock, { manualLocking: 'fixture-invalid' }]],
+      category: 'password-state-invalid',
+    },
+    {
+      entries: [[password, '{fixture-invalid']],
+      category: 'password-state-invalid',
+    },
+    {
+      entries: [[manualLock, '{fixture-invalid']],
+      category: 'password-state-invalid',
+    },
+    { entries: [], verifyString: '', category: 'wallet-password-verification' },
+    {
+      entries: [],
+      verifyString: null,
+      category: 'wallet-password-verification',
+    },
+  ])(
+    'rejects inconsistent state as $category ($entries, $verifyString)',
+    async ({ entries, verifyString, category }) =>
+      desktopStartup({
+        entries: entries as [string, unknown][],
+        verifyString,
+        test: async ({ init, storage }) => {
+          const faults =
+            await import('@onekeyhq/shared/src/IndexedDBPromised/desktopIndexedDbFaults');
+          const reporter = jest.fn();
+          faults.setDesktopIndexedDbFaultReporter(reporter);
+          await expect(init.jotaiInit()).rejects.toBeInstanceOf(DOMException);
+          expect(storage.globalJotaiStorageReadyHandler.isReady).toBe(false);
+          expect(faults.getDesktopIndexedDbStartupFault()).toMatchObject({
+            category,
+          });
+          expect(JSON.stringify(reporter.mock.calls)).not.toContain(
+            'fixture-invalid',
+          );
+        },
+      }),
+  );
 });

@@ -41,7 +41,8 @@ async function legacyDbExists(): Promise<boolean> {
   try {
     const databases = await globalThis.indexedDB.databases();
     return databases.some((db) => db.name === LEGACY_INDEXED_DB_NAME);
-  } catch (_error) {
+  } catch (error) {
+    if (platformEnv.isDesktop) throw error;
     return false;
   }
 }
@@ -185,7 +186,6 @@ async function migrateOneKeyV5LegacyDBToBucket({
   accountCount,
   walletCount,
   contextCount,
-  context,
 }: ICheckCurrentDBIsMigratedToBucketResult) {
   if (isMigrated) {
     console.log(
@@ -201,6 +201,7 @@ async function migrateOneKeyV5LegacyDBToBucket({
     return;
   }
 
+  if (platformEnv.isDesktop) await legacyIndexedDb.open(true);
   const legacyContextCount = await legacyIndexedDb.count(
     ELocalDBStoreNames.Context,
   );
@@ -276,9 +277,11 @@ async function migrateOneKeyV5LegacyDBToBucket({
     ...(await migrateAccountBucketRecords({
       tx: accountBucketTx,
       records: updateRecords,
+      strict: platformEnv.isDesktop,
     })),
   );
 
+  if (platformEnv.isDesktop) await accountBucketTx.done;
   // Do not update backup data from legacy database, it will overwrite the backup data
   // const backupAccountBucketTx = backupAccountBucket.transaction(
   //   objectStoreNames,
@@ -302,11 +305,13 @@ async function migrateOneKeyV5LegacyDBToBucket({
     await migrateRecords({
       tx: addressBucketTx,
       name: ELocalDBStoreNames.Address,
+      strict: platformEnv.isDesktop,
       records: legacyAddresses,
     }),
   );
   // #endregion
 
+  if (platformEnv.isDesktop) await addressBucketTx.done;
   // #region migrate archive bucket
   const archiveBucketTx = await archiveBucket.transactionAsync(
     INDEXED_DB_BUCKET_PRESET_STORE_NAMES[EIndexedDBBucketNames.archive],
@@ -316,6 +321,7 @@ async function migrateOneKeyV5LegacyDBToBucket({
     await migrateRecords({
       tx: archiveBucketTx,
       name: ELocalDBStoreNames.SignedMessage,
+      strict: platformEnv.isDesktop,
       records: legacySignedMessages,
     }),
   );
@@ -323,6 +329,7 @@ async function migrateOneKeyV5LegacyDBToBucket({
     await migrateRecords({
       tx: archiveBucketTx,
       name: ELocalDBStoreNames.SignedTransaction,
+      strict: platformEnv.isDesktop,
       records: legacySignedTransactions,
     }),
   );
@@ -330,11 +337,13 @@ async function migrateOneKeyV5LegacyDBToBucket({
     await migrateRecords({
       tx: archiveBucketTx,
       name: ELocalDBStoreNames.ConnectedSite,
+      strict: platformEnv.isDesktop,
       records: legacyConnectedSites,
     }),
   );
   // #endregion
 
+  if (platformEnv.isDesktop) await archiveBucketTx.done;
   // #region migrate cloud sync bucket
 
   // const cloudSyncBucketTx = cloudSyncBucket.transaction(
@@ -358,10 +367,7 @@ async function migrateOneKeyV5LegacyDBToBucket({
     accountCount,
     walletCount,
     contextCount,
-    context,
-
     _legacy: {
-      legacyAccounts,
       legacyContextCount,
       legacyAccountCount,
       legacyWalletCount,

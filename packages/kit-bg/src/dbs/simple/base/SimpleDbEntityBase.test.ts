@@ -1,6 +1,7 @@
 import { CanceledError } from 'axios';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import { TravelModeManager } from '@onekeyhq/shared/src/travelMode/TravelModeManager';
 import { waitAsync } from '@onekeyhq/shared/src/utils/promiseUtils';
@@ -29,7 +30,9 @@ const waitAsyncMock = waitAsync as jest.MockedFunction<typeof waitAsync>;
 
 // Single configurable entity over controllable in-memory appStorage mocks —
 // oxlint allows one class per file, so cache/self-heal variants are options.
-class TestEntity extends SimpleDbEntityBase<{ v: number }> {
+type ITestData = { v: number; nested?: { v: number } };
+
+class TestEntity extends SimpleDbEntityBase<ITestData> {
   override readonly entityName: string;
 
   override readonly enableCache: boolean;
@@ -39,7 +42,7 @@ class TestEntity extends SimpleDbEntityBase<{ v: number }> {
   protected override readonly enableReferenceEqualityWriteSkip: boolean;
 
   async writeWithGuard(
-    builder: () => { v: number } | Promise<{ v: number }>,
+    builder: () => ITestData | Promise<ITestData>,
     guard: () => void,
   ) {
     return this.setRawDataWithCommitGuard(async () => builder(), guard);
@@ -69,11 +72,11 @@ class TestEntity extends SimpleDbEntityBase<{ v: number }> {
     build,
     shouldCommit,
   }: {
-    afterPublish?: (data: { v: number }) => boolean;
-    beforePublish?: (data: { v: number }) => Promise<boolean> | boolean;
+    afterPublish?: (data: ITestData) => boolean;
+    beforePublish?: (data: ITestData) => Promise<boolean> | boolean;
     build: (
-      rawData: { v: number } | null | undefined,
-    ) => Promise<{ data: { v: number } } | undefined>;
+      rawData: ITestData | null | undefined,
+    ) => Promise<{ data: ITestData } | undefined>;
     shouldCommit: () => boolean;
   }) {
     return this.setRawDataTransaction({
@@ -1033,5 +1036,193 @@ describe('SimpleDbEntityBase unreadable-record self-heal', () => {
       return { v: 2 };
     });
     expect(defaultSetItem).toHaveBeenCalledTimes(1);
+  });
+});
+
+test.each([
+  new DOMException('Failed to read large IndexedDB value', 'UnknownError'),
+  new DOMException(
+    'Data lost due to missing file. Affected record should be considered irrecoverable',
+    'NotReadableError',
+  ),
+])(
+  'preserves a desktop SimpleDB record on a failed read (%s)',
+  async (error) => {
+    const desktop = platformEnv.isDesktop;
+    platformEnv.isDesktop = true;
+    try {
+      const entity = new TestEntity();
+      const getItem = jest.fn().mockRejectedValue(error);
+      const removeItem = jest.fn();
+      const setItem = jest.fn();
+      entity.appStorage = { getItem, setItem, removeItem };
+      await expect(entity.getRawData()).rejects.toBe(error);
+      expect(removeItem).not.toHaveBeenCalled();
+      expect(setItem).not.toHaveBeenCalled();
+    } finally {
+      platformEnv.isDesktop = desktop;
+    }
+  },
+);
+
+test('a refused desktop SimpleDB write does not publish a default in memory', async () => {
+  const desktop = platformEnv.isDesktop;
+  platformEnv.isDesktop = true;
+  try {
+    const entity = new TestEntity({ enableCache: true });
+    const error = new DOMException('Record unreadable', 'NotReadableError');
+    entity.appStorage = {
+      getItem: jest.fn().mockRejectedValue(error),
+      setItem: jest.fn().mockRejectedValue(error),
+      removeItem: jest.fn(),
+    };
+    await expect(entity.setRawData({ v: 1 })).rejects.toBe(error);
+    await expect(entity.getRawData()).rejects.toBe(error);
+  } finally {
+    platformEnv.isDesktop = desktop;
+  }
+});
+
+describe('desktop SimpleDB cache isolation', () => {
+  beforeEach(() => jest.replaceProperty(platformEnv, 'isDesktop', true));
+  afterEach(() => jest.restoreAllMocks());
+
+  function cachedEntity() {
+    const entity = new TestEntity({ enableCache: true });
+    const unreadable = new DOMException(
+      'fixture read rejected',
+      'NotReadableError',
+    );
+    const getItem = jest.fn(async () =>
+      JSON.stringify({ data: { v: 0, nested: { v: 1 } }, updatedAt: 5 }),
+    );
+    const setItem = jest.fn(async () => undefined);
+    entity.appStorage = { getItem, setItem, removeItem: jest.fn() };
+    return { entity, getItem, setItem, unreadable };
+  }
+
+  test('keeps nested changes private before a rejected write and invalidates the warmed cache', async () => {
+    const { entity, getItem, setItem, unreadable } = cachedEntity();
+    const warmed = await entity.getRawData();
+    const writing = Promise.withResolvers<void>();
+    const write = Promise.withResolvers<undefined>();
+    setItem.mockImplementationOnce(() => {
+      writing.resolve();
+      return write.promise;
+    });
+    const update = entity.setRawData((data) => {
+      if (!data?.nested) throw new OneKeyLocalError('Missing fixture');
+      data.nested.v = 2;
+      return data;
+    });
+    await writing.promise;
+    expect(await entity.getRawData()).toBe(warmed);
+    expect(warmed?.nested?.v).toBe(1);
+    write.reject(unreadable);
+    await expect(update).rejects.toBe(unreadable);
+    getItem.mockRejectedValueOnce(unreadable);
+    await expect(entity.getRawData()).rejects.toBe(unreadable);
+    expect(getItem).toHaveBeenCalledTimes(2);
+    await expect(entity.setRawData({ v: 3 })).resolves.toEqual({ v: 3 });
+    await expect(entity.getRawData()).resolves.toEqual({ v: 3 });
+  });
+
+  test('invalidates a warmed cache after a direct write fails', async () => {
+    const { entity, getItem, setItem, unreadable } = cachedEntity();
+    await entity.getRawData();
+    setItem.mockRejectedValueOnce(unreadable);
+    await expect(entity.setRawData({ v: 2 })).rejects.toBe(unreadable);
+    getItem.mockRejectedValueOnce(unreadable);
+    await expect(entity.getRawData()).rejects.toBe(unreadable);
+  });
+
+  test('keeps the cache unchanged when a mutating builder throws', async () => {
+    const { entity, setItem } = cachedEntity();
+    const warmed = await entity.getRawData();
+    await expect(
+      entity.setRawData((data) => {
+        if (data?.nested) data.nested.v = 2;
+        throw new OneKeyLocalError('fixture builder rejected');
+      }),
+    ).rejects.toThrow('fixture builder rejected');
+    expect(await entity.getRawData()).toBe(warmed);
+    expect(warmed?.nested?.v).toBe(1);
+    expect(setItem).not.toHaveBeenCalled();
+  });
+
+  test.each([false, true])(
+    'leaves a concurrent unreadable record untouched after a refused write (previous=%s)',
+    async (hasPrevious) => {
+      const entity = new TestEntity({ enableCache: true });
+      const error = new DOMException(
+        'fixture unreadable record',
+        'NotReadableError',
+      );
+      const getItem = jest
+        .fn()
+        .mockResolvedValueOnce(
+          hasPrevious ? JSON.stringify({ data: { v: 1 }, updatedAt: 1 }) : null,
+        )
+        .mockRejectedValueOnce(error);
+      const setItem = jest.fn().mockRejectedValueOnce(error);
+      const removeItem = jest.fn();
+      entity.appStorage = { getItem, setItem, removeItem };
+
+      await expect(
+        entity.runTransaction({
+          build: async () => ({ data: { v: 2 } }),
+          shouldCommit: () => true,
+        }),
+      ).rejects.toBe(error);
+      expect(setItem).toHaveBeenCalledTimes(1);
+      expect(removeItem).not.toHaveBeenCalled();
+      await expect(entity.getRawData()).rejects.toBe(error);
+      expect(getItem).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  test('retains compensation on platforms whose storage can reject after writing', async () => {
+    jest.replaceProperty(platformEnv, 'isDesktop', false);
+    const entity = new TestEntity();
+    const error = new Error('fixture write acknowledgement failure');
+    const removeItem = jest.fn();
+    entity.appStorage = {
+      getItem: jest.fn().mockResolvedValue(null),
+      setItem: jest.fn().mockRejectedValueOnce(error),
+      removeItem,
+    };
+    await expect(
+      entity.runTransaction({
+        build: async () => ({ data: { v: 2 } }),
+        shouldCommit: () => true,
+      }),
+    ).rejects.toBe(error);
+    expect(removeItem).toHaveBeenCalledTimes(1);
+  });
+
+  test('rolls back a transactional nested mutation to the original snapshot', async () => {
+    const { entity, setItem } = cachedEntity();
+    const original = await entity.getRawData();
+    const result = await entity.runTransaction({
+      build: async (data) => {
+        if (!data?.nested) throw new OneKeyLocalError('Missing fixture');
+        data.nested.v = 2;
+        return { data };
+      },
+      shouldCommit: () => true,
+      beforePublish: () => false,
+    });
+    expect(result).toEqual({
+      committed: false,
+      data: original,
+      previousData: original,
+    });
+    expect(original?.nested?.v).toBe(1);
+    expect(setItem).toHaveBeenCalledTimes(2);
+    expect(setItem).toHaveBeenLastCalledWith(
+      expect.any(String),
+      expect.stringContaining('"nested":{"v":1}'),
+    );
+    expect(await entity.getRawData()).toBe(original);
   });
 });

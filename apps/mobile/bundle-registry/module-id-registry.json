@@ -28774,6 +28774,7 @@
     "packages/shared/src/IndexedDBPromised/IndexedDBStoreCursorPromised.ts": 12954,
     "packages/shared/src/IndexedDBPromised/IndexedDBStoreIndexPromised.ts": 23006,
     "packages/shared/src/IndexedDBPromised/IndexedDBTransactionPromised.ts": 4581,
+    "packages/shared/src/IndexedDBPromised/desktopIndexedDbFaults.ts": 7560,
     "packages/shared/src/IndexedDBPromised/index.ts": 502,
     "packages/shared/src/IndexedDBPromised/indexedDBPromisedUtils.ts": 2517,
     "packages/shared/src/analytics/deviceInfo.native.ts": 15530,

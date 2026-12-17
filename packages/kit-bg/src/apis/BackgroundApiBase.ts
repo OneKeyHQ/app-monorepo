@@ -577,6 +577,9 @@ class BackgroundApiBase implements IBackgroundApiBridge {
     this.cycleDepsCheck();
     jotaiBgSync.setBackgroundApi(this as any);
     this.allAtoms = jotaiInit();
+    // Keep the original rejection for API callers. Jotai reports the fault to
+    // the desktop recovery dialog even before the first RPC.
+    if (platformEnv.isDesktop) void this.allAtoms.catch(() => undefined);
     if (process.env.NODE_ENV !== 'production') {
       appGlobals.$$backgroundApi = this as any;
     }

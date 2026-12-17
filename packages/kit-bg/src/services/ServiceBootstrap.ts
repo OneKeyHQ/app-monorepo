@@ -17,6 +17,8 @@ import {
   passwordAtom,
   passwordPersistAtom,
 } from '../states/jotai/atoms/password';
+import { passwordAtomInitialValue } from '../states/jotai/atoms/passwordLock';
+import { getDesktopStartupPasswordState } from '../states/jotai/jotaiInit';
 
 import ServiceBase from './ServiceBase';
 import {
@@ -86,7 +88,10 @@ class ServiceBootstrap extends ServiceBase {
   }
 
   private async initStandardRuntimeCritical(): Promise<void> {
-    if (platformEnv.isExtension || platformEnv.isDesktop) {
+    const desktopPasswordState = platformEnv.isDesktop
+      ? await getDesktopStartupPasswordState()
+      : undefined;
+    if (platformEnv.isExtension || desktopPasswordState?.allowSessionUnlock) {
       let desktopAppSessionUnlocked: boolean | undefined;
       let hyperLiquidSessionRestored = false;
       let hyperLiquidSessionUnlocked = false;
@@ -113,11 +118,20 @@ class ServiceBootstrap extends ServiceBase {
         );
       }
       try {
-        const { appLockDuration } = await passwordPersistAtom.get();
+        const { appLockDuration } =
+          desktopPasswordState ?? (await passwordPersistAtom.get());
+        const lockDuration =
+          desktopPasswordState && appLockDuration === undefined
+            ? passwordAtomInitialValue.appLockDuration
+            : appLockDuration;
         const shouldRestoreAppUnlock = platformEnv.isDesktop
           ? (desktopAppSessionUnlocked ?? hyperLiquidSessionUnlocked)
           : hyperLiquidSessionUnlocked;
-        if (shouldRestoreAppUnlock && isNeverLockDuration(appLockDuration)) {
+        if (
+          shouldRestoreAppUnlock &&
+          lockDuration !== undefined &&
+          isNeverLockDuration(lockDuration)
+        ) {
           await passwordAtom.set((value) => ({ ...value, unLock: true }));
         } else if (hyperLiquidSessionRestored) {
           await localDb.clearHyperLiquidAgentSecretSession();

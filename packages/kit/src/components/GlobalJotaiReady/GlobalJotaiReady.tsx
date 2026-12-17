@@ -4,6 +4,10 @@ import { View } from 'react-native';
 
 import { globalColdStartHydrationReadyHandler } from '@onekeyhq/kit-bg/src/states/jotai/coldStartReady';
 import { globalJotaiStorageReadyHandler } from '@onekeyhq/kit-bg/src/states/jotai/jotaiStorage';
+import {
+  clearDesktopIndexedDbStartupFault,
+  reportDesktopIndexedDbStartupFault,
+} from '@onekeyhq/shared/src/IndexedDBPromised/desktopIndexedDbFaults';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { debugLandingLog } from '@onekeyhq/shared/src/performance/init';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -26,10 +30,8 @@ import { primeHomeTokenListCellsFromColdStart } from '../../states/jotai/context
 // current boot semantics.
 const isWebOrDesktop = platformEnv.isWeb || platformEnv.isDesktop;
 
-// Max wait before we force-release the gate. Picked at 5s: long enough for
-// the slowest expected jotaiInit reconcile (200–500ms typical, up to a few
-// seconds on cold IDB), short enough that a stuck handler can never hang
-// the app forever.
+// Stop waiting for the optional display snapshot after five seconds. Desktop
+// still needs a verified wallet DB and persisted atom state before mounting.
 const GATE_SAFETY_TIMEOUT_MS = 5000;
 
 function withTimeout<T>(
@@ -54,18 +56,13 @@ function withTimeout<T>(
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        // Rejection treated as timeout — both downstream consumers tolerate
-        // missing data (fall back to defaults). Currently neither handler
-        // rejects, but guard for safety.
         resolve('timeout');
       },
     );
   });
 }
 
-async function waitForJotaiReadyOnWebOrDesktop(): Promise<void> {
-  // Wait both gates in parallel under a shared 5s safety cap. Either gate
-  // failing to settle is acceptable — consumers degrade to defaults.
+async function waitForJotaiReadyOnWebOrDesktop(): Promise<boolean> {
   const result = await withTimeout(
     Promise.all([
       globalColdStartHydrationReadyHandler.ready,
@@ -73,19 +70,17 @@ async function waitForJotaiReadyOnWebOrDesktop(): Promise<void> {
     ]),
     GATE_SAFETY_TIMEOUT_MS,
   );
-  if (result === 'timeout') {
-    // Degraded boot: neither gate settled within GATE_SAFETY_TIMEOUT_MS, so
-    // the gate is being force-released and React mounts with whatever atom
-    // values are present (likely defaults). This is intentional fail-open
-    // behavior, but we surface it so web/desktop boots are observable.
-    // logGlobalJotaiReady is native-only, so a separate warn is required here.
-    defaultLogger.app.bootRecovery.coldStartGateTimeout(
-      `[GlobalJotaiReady] cold-start gate did not settle within ${GATE_SAFETY_TIMEOUT_MS}ms; force-releasing with default atom values (first render may see default values)`,
-    );
-    // Telemetry flag for downstream readers (matches existing __ONEKEY_* globals).
-    (globalThis as Record<string, unknown>).__ONEKEY_COLD_START_GATE_TIMEOUT__ =
-      true;
-  }
+  if (result !== 'timeout') return true;
+
+  const persistentStateReady = globalJotaiStorageReadyHandler.isReady;
+  const ready = !platformEnv.isDesktop || persistentStateReady;
+  defaultLogger.app.bootRecovery.coldStartGateTimeout(
+    `[GlobalJotaiReady] cold-start gate exceeded ${GATE_SAFETY_TIMEOUT_MS}ms; ${ready ? 'mounting without all startup state' : 'waiting for desktop persistent state'}`,
+  );
+  (globalThis as Record<string, unknown>).__ONEKEY_COLD_START_GATE_TIMEOUT__ =
+    true;
+
+  return ready;
 }
 
 const jsEntryStart: number =
@@ -153,7 +148,31 @@ export function GlobalJotaiReady({ children }: { children: any }) {
       });
     };
     if (isWebOrDesktop) {
-      void waitForJotaiReadyOnWebOrDesktop().then(release, release);
+      void waitForJotaiReadyOnWebOrDesktop().then(async (ready) => {
+        if (!ready) {
+          // A slow migration is not a storage failure. Keep the wallet gated,
+          // and offer a retry only if startup remains stalled.
+          const result = await withTimeout(
+            globalJotaiStorageReadyHandler.ready,
+            25_000,
+          );
+          if (result === 'timeout' && isMounted) {
+            const stalled = reportDesktopIndexedDbStartupFault(
+              'OneKeyGlobalStates',
+              'open',
+              new DOMException(
+                'Persistent startup state is still unavailable',
+                'TimeoutError',
+              ),
+              undefined,
+              { provisional: true },
+            );
+            await globalJotaiStorageReadyHandler.ready;
+            if (stalled) clearDesktopIndexedDbStartupFault(stalled);
+          }
+        }
+        release();
+      });
     } else {
       // Native/extension: single handler, always resolves with `true`.
       void globalJotaiStorageReadyHandler.ready.then(release, release);

@@ -1,6 +1,7 @@
 import { openDB } from 'idb';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import {
   broadcastAppReset,
@@ -202,11 +203,31 @@ export function listenForAppReset(onIsolate: () => void) {
   listenForBrowserAppReset(APP_RESET_CONTROL_NAME, onIsolate);
 }
 
+let desktopAppResetOwnsLock = false;
+
+export function ownsDesktopAppResetLock() {
+  return desktopAppResetOwnsLock;
+}
+
 export async function runWithAppResetLock<T>(
   task: () => Promise<T>,
 ): Promise<T> {
+  const run = async () => {
+    if (!platformEnv.isDesktop) return task();
+    desktopAppResetOwnsLock = true;
+    try {
+      return await task();
+    } finally {
+      desktopAppResetOwnsLock = false;
+    }
+  };
   const locks = globalThis.navigator?.locks;
-  if (!locks) return task();
+  if (!locks) {
+    if (desktopAppResetOwnsLock) {
+      throw new OneKeyLocalError('App reset is already running.');
+    }
+    return run();
+  }
   return locks.request(
     APP_RESET_CONTROL_NAME,
     { ifAvailable: true },
@@ -214,7 +235,7 @@ export async function runWithAppResetLock<T>(
       if (!lock) {
         throw new OneKeyLocalError('App reset is running in another window.');
       }
-      return task();
+      return run();
     },
   );
 }

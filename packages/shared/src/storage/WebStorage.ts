@@ -5,6 +5,8 @@ import { OneKeyLocalError, SystemDiskFullError } from '../errors';
 import errorUtils from '../errors/utils/errorUtils';
 import { EAppEventBusNames, appEventBus } from '../eventBus/appEventBus';
 import { IndexedDBPromised } from '../IndexedDBPromised';
+import { reportDesktopIndexedDbFault } from '../IndexedDBPromised/desktopIndexedDbFaults';
+import { readPersistedAppResetState } from '../IndexedDBPromised/readExistingIndexedDb';
 import platformEnv from '../platformEnv';
 import storageChecker from '../storageChecker/storageChecker';
 import resetUtils from '../utils/resetUtils';
@@ -29,14 +31,18 @@ async function doesLegacyStorageDbExist(): Promise<boolean | undefined> {
     return databases.some(
       (database) => database.name === LEGACY_STORAGE_DB_NAME,
     );
-  } catch {
+  } catch (error) {
+    if (platformEnv.isDesktop) {
+      reportDesktopIndexedDbFault(LEGACY_STORAGE_DB_NAME, 'open', error);
+      throw error;
+    }
     return undefined;
   }
 }
 
 async function createLegacyStorage(): Promise<AsyncStorageStatic> {
   const { default: WebStorageLegacy } = await import('./WebStorageLegacy');
-  return new WebStorageLegacy();
+  return new WebStorageLegacy(platformEnv.isDesktop);
 }
 
 // localforage.config({
@@ -81,9 +87,79 @@ async function migrateFromLegacyStorage({
   if (legacyStorageDbExists === false) {
     return;
   }
-  const legacyStorage = await createLegacyStorage();
-  const keys = await legacyStorage.getAllKeys(undefined);
-  for (const key of keys.filter((item) => item.startsWith(legacyKeyPrefix))) {
+  const isSimpleDb = legacyKeyPrefix === EWebStorageKeyPrefix.SimpleDB;
+  const isCredential = (key: string) =>
+    isSimpleDb &&
+    resetUtils.simpleDbCredentialEntities.includes(
+      key.slice(legacyKeyPrefix.length),
+    );
+  const getSource = async () => {
+    const legacyStorage = await createLegacyStorage();
+    const keys = await legacyStorage.getAllKeys(undefined);
+    return {
+      legacyStorage,
+      matchingKeys: keys.filter((key) => key.startsWith(legacyKeyPrefix)),
+    };
+  };
+
+  if (platformEnv.isDesktop) {
+    const copy = async (canCommit?: () => Promise<boolean>) => {
+      const { legacyStorage, matchingKeys } = await getSource();
+      if (!canCommit && matchingKeys.some(isCredential)) {
+        throw new OneKeyLocalError(
+          'Unable to lock desktop credential migration',
+        );
+      }
+      // Read the entire source before opening the destination transaction.
+      const entries: [string, string][] = [];
+      for (const key of matchingKeys) {
+        const value = await legacyStorage.getItem(key, undefined);
+        if (value) entries.push([key, value]);
+      }
+      // Reset must drain this shared lease before clearing either database.
+      // Recheck the generation outside the destination IDB transaction.
+      if (entries.length === 0) return;
+      if (canCommit && !(await canCommit())) {
+        throw new OneKeyLocalError(
+          'SimpleDB reset state changed during migration',
+        );
+      }
+      const tx = await indexed.transactionAsync([tableName], 'readwrite');
+      const store = tx.objectStore(tableName);
+      const done = tx.done;
+      const settled = done.catch(() => undefined);
+      try {
+        if ((await store.count()) === 0) {
+          await Promise.all(
+            entries.map(([key, value]) => store.add(value, key)),
+          );
+        }
+        await done;
+      } catch (error) {
+        try {
+          tx.abort();
+        } catch {
+          // A failing request may have aborted the transaction already.
+        }
+        await settled;
+        throw error;
+      }
+    };
+    if (isSimpleDb && resetUtils.getIsResetting()) return;
+    if (isSimpleDb && resetUtils.hasSimpleDbCredentialLock()) {
+      await resetUtils.runSimpleDbCredentialWrite(
+        copy,
+        undefined,
+        readPersistedAppResetState,
+      );
+    } else {
+      await copy();
+    }
+    return;
+  }
+
+  const { legacyStorage, matchingKeys } = await getSource();
+  for (const key of matchingKeys) {
     const copy = async () => {
       const value = await legacyStorage.getItem(key, undefined);
       if (!value) return;
@@ -105,12 +181,7 @@ async function migrateFromLegacyStorage({
       }
     };
     // Keep the legacy read and destination commit inside the same reset fence.
-    if (
-      legacyKeyPrefix === EWebStorageKeyPrefix.SimpleDB &&
-      resetUtils.simpleDbCredentialEntities.includes(
-        key.slice(legacyKeyPrefix.length),
-      )
-    ) {
+    if (isCredential(key)) {
       await resetUtils.runSimpleDbCredentialWrite(copy, () => undefined);
     } else {
       await copy();
@@ -318,6 +389,21 @@ class WebStorage implements AsyncStorageStatic {
     this.checkDiskFull({ method: 'setItem', key });
 
     const indexed = await this.indexed;
+    if (platformEnv.isDesktop) {
+      const tx = await indexed.transactionAsync([this.tableName], 'readwrite');
+      const store = tx.objectStore(this.tableName);
+      try {
+        // The write transaction locks this store across renderers. Even a
+        // caller that has never read this key must not replace unreadable data.
+        await store.get(key);
+        await store.put(value, key);
+      } catch (error) {
+        await tx.done.catch(() => undefined);
+        throw error;
+      }
+      await tx.done;
+      return;
+    }
     try {
       await indexed.put(this.tableName, value, key);
       // await localforage.setItem(key, value, callback);

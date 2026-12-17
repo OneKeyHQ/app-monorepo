@@ -1,7 +1,12 @@
 import { cloneDeep, isEqual, isNil, isPlainObject } from 'lodash';
 
 import appGlobals from '@onekeyhq/shared/src/appGlobals';
+import { DEFAULT_VERIFY_STRING } from '@onekeyhq/shared/src/consts/dbConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import {
+  clearDesktopIndexedDbStartupFault,
+  reportDesktopIndexedDbStartupFault,
+} from '@onekeyhq/shared/src/IndexedDBPromised/desktopIndexedDbFaults';
 import { debugLandingLog } from '@onekeyhq/shared/src/performance/init';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
@@ -17,7 +22,9 @@ import {
   getTravelModePasswordControlState,
   getTravelModeSettingsControlState,
   globalJotaiStorageReadyHandler,
+  invalidateDesktopUnlockSession,
   onekeyJotaiStorage,
+  validateDesktopPasswordRecords,
 } from './jotaiStorage';
 import {
   getCloudSyncStorageEnvironment,
@@ -47,7 +54,81 @@ async function initLocalDbForJotaiIfNeeded() {
     return;
   }
 
-  await import('../../dbs/local/localDb');
+  const { default: localDb } = await import('../../dbs/local/localDb');
+  if (platformEnv.isDesktop) {
+    try {
+      // Reading the context starts and awaits the wallet DB open and recovery.
+      // Prime the collections the first account selector will read as well.
+      const [context] = await Promise.all([
+        localDb.getContext(),
+        localDb.getAllWallets(),
+        localDb.getAllDevices(),
+        localDb.getAllIndexedAccounts(),
+        localDb.getAllAccounts(),
+      ]);
+      if (typeof context.verifyString !== 'string' || !context.verifyString) {
+        throw new DOMException(
+          'Invalid wallet password verification state',
+          'InvalidWalletPasswordVerification',
+        );
+      }
+      return context.verifyString !== DEFAULT_VERIFY_STRING;
+    } catch (error) {
+      reportDesktopIndexedDbStartupFault('OneKeyV5-account', 'read', error);
+      throw error;
+    }
+  }
+}
+
+let desktopStartupState:
+  | ReturnType<typeof prepareDesktopStartupState>
+  | undefined;
+
+async function prepareDesktopStartupState() {
+  const walletHasPassword = await initLocalDbForJotaiIfNeeded();
+  const storage = await preloadAtomStorageValues(false);
+  const passwordKey = buildJotaiStorageKey(EAtomNames.passwordPersistAtom);
+  const lockKey = buildJotaiStorageKey(
+    EAtomNames.passwordPersistManualLockStateAtom,
+  );
+  const { password, lock } = validateDesktopPasswordRecords(
+    storage.get(passwordKey),
+    storage.get(lockKey),
+  );
+  if (!walletHasPassword && password?.isPasswordSet) {
+    throw new DOMException(
+      'Wallet and persisted password state do not agree',
+      'WalletPasswordStateMismatch',
+    );
+  }
+  const reconciled = Boolean(walletHasPassword && !password?.isPasswordSet);
+  const allowSessionUnlock = !reconciled && !lock?.manualLocking;
+  if (!allowSessionUnlock) {
+    const { default: localDb } = await import('../../dbs/local/localDb');
+    await invalidateDesktopUnlockSession(() =>
+      localDb.clearHyperLiquidAgentSecretSession(),
+    );
+  }
+  if (reconciled) {
+    storage.set(passwordKey, { ...password, isPasswordSet: true });
+  }
+  return {
+    storage,
+    allowSessionUnlock,
+    appLockDuration: password?.appLockDuration,
+  };
+}
+
+// Bootstrap and Jotai share this storage snapshot without waiting on each
+// other's remaining initialization.
+export function getDesktopStartupPasswordState() {
+  desktopStartupState ??= prepareDesktopStartupState().catch(
+    (error: unknown) => {
+      reportDesktopIndexedDbStartupFault('OneKeyGlobalStates', 'read', error);
+      throw error;
+    },
+  );
+  return desktopStartupState;
 }
 
 function checkAtomNameMatched(key: string, value: string) {
@@ -170,19 +251,24 @@ async function jotaiInitImpl() {
   const isTravelModeActive = runtimeProfile.persistence === 'masked';
 
   if (!isTravelModeActive) {
-    await initLocalDbForJotaiIfNeeded();
-  }
-
-  // Native: proactively migrate AsyncStorage → MMKV per-key before reading.
-  // Must complete before preloadAtomStorageValues() so MMKV has all data.
-  if (!isTravelModeActive) {
+    if (!platformEnv.isDesktop) await initLocalDbForJotaiIfNeeded();
+    // Complete native storage migration before preloading any state.
     await migrateToMMKVIfNeeded();
   }
 
-  // Parallelize: import atoms + preload all storage values at the same time
+  // The existing interrupted-reset UI mounts inside GlobalJotaiReady.
+  // Do not open the wallet while that decision is pending.
+  const checkDesktopWallet =
+    platformEnv.isDesktop &&
+    !isTravelModeActive &&
+    !(await (
+      await import('../../services/appResetState')
+    ).readAppResetMarker());
   const [allAtoms, preloadedStorage] = await Promise.all([
     import('./atoms'),
-    preloadAtomStorageValues(isTravelModeActive),
+    checkDesktopWallet
+      ? getDesktopStartupPasswordState().then(({ storage }) => storage)
+      : preloadAtomStorageValues(isTravelModeActive),
   ]);
   let dustSweepThreshold: IDustSweepThreshold | undefined;
   if (!isTravelModeActive) {
@@ -390,6 +476,7 @@ async function jotaiInitImpl() {
     debugLandingLog('jotaiInit done');
   }
 
+  clearDesktopIndexedDbStartupFault();
   globalJotaiStorageReadyHandler.resolveReady(true);
 
   if (process.env.NODE_ENV !== 'production') {
@@ -401,7 +488,12 @@ async function jotaiInitImpl() {
 
 export async function jotaiInit() {
   jotaiInitPromise ??= jotaiInitImpl().catch((error: unknown) => {
+    // Keep a failed snapshot shared with bootstrap until this attempt ends.
+    desktopStartupState = undefined;
     jotaiInitPromise = undefined;
+    if (platformEnv.isDesktop) {
+      reportDesktopIndexedDbStartupFault('OneKeyGlobalStates', 'read', error);
+    }
     throw error;
   });
   return jotaiInitPromise;

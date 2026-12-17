@@ -1,4 +1,8 @@
 import { OneKeyLocalError } from '../../errors';
+import {
+  observeDesktopIndexedDbRequests,
+  reportDesktopIndexedDbFault,
+} from '../../IndexedDBPromised/desktopIndexedDbFaults';
 import storageChecker from '../../storageChecker/storageChecker';
 import appStorage from '../appStorage';
 
@@ -223,7 +227,26 @@ async function openCryptoKeyDb({
   };
   // Same open-time gap as `IndexedDBPromised`: a full backing store fails the
   // open itself, before any transaction exists.
-  return reportStorageWriteFailure(() => requestToPromise(request), indexedDB);
+  return finishCryptoKeyOpen(request, dbName, indexedDB);
+}
+
+async function finishCryptoKeyOpen(
+  request: IDBOpenDBRequest,
+  dbName: string,
+  factory: IDBFactory,
+  abortIfMissing?: () => boolean,
+): Promise<IDBDatabase> {
+  try {
+    const db = await requestToPromise(request);
+    observeDesktopIndexedDbRequests(db);
+    return db;
+  } catch (error) {
+    if (!abortIfMissing?.()) {
+      storageChecker.handleDiskFullError(error, { indexedDBFactory: factory });
+      reportDesktopIndexedDbFault(dbName, 'open', error);
+    }
+    throw error;
+  }
 }
 
 export async function readCryptoKeyRecord({
@@ -241,7 +264,10 @@ export async function readCryptoKeyRecord({
   if (existingOnly) {
     const indexedDB = getIndexedDBInstance(indexedDBInstance);
     if (typeof indexedDB.databases === 'function') {
-      const databases = await indexedDB.databases();
+      const databases = await indexedDB.databases().catch((error) => {
+        reportDesktopIndexedDbFault(dbName, 'open', error);
+        throw error;
+      });
       if (!databases.some(({ name }) => name === dbName)) {
         return undefined;
       }
@@ -253,7 +279,7 @@ export async function readCryptoKeyRecord({
       request.transaction?.abort();
     };
     try {
-      db = await requestToPromise(request);
+      db = await finishCryptoKeyOpen(request, dbName, indexedDB, () => missing);
     } catch (error) {
       if (missing && request.error?.name === 'AbortError') {
         return undefined;

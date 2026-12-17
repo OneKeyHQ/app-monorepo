@@ -1,9 +1,11 @@
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
 
 describe('SimpleDB credential writes during app reset', () => {
   afterEach(() => {
     resetUtils.setCredentialResetState();
     resetUtils.endResetting();
+    jest.restoreAllMocks();
   });
 
   it('waits for admitted writes and rejects new ones until reset ends', async () => {
@@ -28,6 +30,32 @@ describe('SimpleDB credential writes during app reset', () => {
     resetUtils.endResetting();
     await resetUtils.runSimpleDbCredentialWrite(second);
     expect(second).toHaveBeenCalledTimes(1);
+  });
+
+  it('blocks new desktop credential writes under another renderer’s exclusive lock', async () => {
+    jest.replaceProperty(platformEnv, 'isDesktop', true);
+    const acquired = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const erase = resetUtils.withSimpleDbCredentialResetLock(async () => {
+      acquired.resolve();
+      await release.promise;
+    }, Date.now() + 5000);
+    try {
+      await acquired.promise;
+      const write = jest.fn(async () => 'saved');
+      await expect(
+        resetUtils.runSimpleDbCredentialWrite(write),
+      ).rejects.toThrow('Cannot perform operation while resetting');
+      expect(write).not.toHaveBeenCalled();
+      release.resolve();
+      await erase;
+      await expect(resetUtils.runSimpleDbCredentialWrite(write)).resolves.toBe(
+        'saved',
+      );
+    } finally {
+      release.resolve();
+      await erase;
+    }
   });
 
   it('checks the persisted marker and the startup generation before a write', async () => {

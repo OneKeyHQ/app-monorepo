@@ -1,5 +1,5 @@
 import { Semaphore } from 'async-mutex';
-import { isFunction, isNil, isString } from 'lodash';
+import { cloneDeep, isFunction, isNil, isString } from 'lodash';
 
 import { backgroundMethod } from '@onekeyhq/shared/src/background/backgroundDecorators';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
@@ -191,6 +191,9 @@ abstract class SimpleDbEntityBase<T> {
         savedDataStr = await this.appStorage.getItem(this.entityKey);
       } catch (error) {
         if (
+          // Desktop persistent entities share a store. An unreadable value
+          // is not permission to erase settings, history, or signing state.
+          platformEnv.isDesktop ||
           !this.enableUnreadableRecordSelfHeal ||
           !isUnreadableStorageValueError(error)
         ) {
@@ -307,7 +310,11 @@ abstract class SimpleDbEntityBase<T> {
           if (isFunction(dataOrBuilder)) {
             const rawData = await this.getRawDataInner();
             assertCanCommit?.();
-            data = await dataOrBuilder(rawData);
+            data = await dataOrBuilder(
+              platformEnv.isDesktop && !this.enableReferenceEqualityWriteSkip
+                ? cloneDeep(rawData)
+                : rawData,
+            );
             if (
               this.enableReferenceEqualityWriteSkip &&
               rawData !== null &&
@@ -330,7 +337,7 @@ abstract class SimpleDbEntityBase<T> {
           // The lock, read and builder can all yield after the caller's check.
           // Admit the write only while its owner is still current.
           assertCanCommit?.();
-          if (this.enableCache) {
+          if (this.enableCache && !platformEnv.isDesktop) {
             this.cachedRawData = data;
           }
           this.cachedRawDataPromise = null;
@@ -363,10 +370,18 @@ abstract class SimpleDbEntityBase<T> {
             );
             await this.appStorage.setItem(this.entityKey, serialized);
             stopWriteTimer();
+          } catch (error) {
+            if (platformEnv.isDesktop) this.clearRawDataCache();
+            throw error;
           } finally {
             this.pendingWrites -= 1;
           }
 
+          // A refused desktop write must not make an unreadable record look
+          // recovered from memory when the same entity is read again.
+          if (this.enableCache && platformEnv.isDesktop) {
+            this.cachedRawData = data;
+          }
           this.updatedAt = updatedAt;
           onCommitted?.(data);
           return data;
@@ -399,7 +414,9 @@ abstract class SimpleDbEntityBase<T> {
         this.mutex.runExclusive(async () => {
           const previousData = await this.getRawDataInner();
           const previousUpdatedAt = this.updatedAt;
-          const next = await build(previousData);
+          const next = await build(
+            platformEnv.isDesktop ? cloneDeep(previousData) : previousData,
+          );
           if (!next || !shouldCommit()) {
             return {
               committed: false,
@@ -428,7 +445,7 @@ abstract class SimpleDbEntityBase<T> {
               : JSON.stringify(value);
           let restoreCompleted = false;
           let restoreStarted = false;
-          let writeAttempted = false;
+          let shouldRestore = false;
           const restorePreviousData = async () => {
             this.transactionReadSnapshot = { data: previousData };
             if (this.enableCache) {
@@ -484,11 +501,12 @@ abstract class SimpleDbEntityBase<T> {
           this.readGeneration += 1;
           this.pendingWrites += 1;
           try {
-            writeAttempted = true;
+            shouldRestore = !platformEnv.isDesktop;
             await this.appStorage.setItem(
               this.entityKey,
               serializeSavedData(savedData),
             );
+            shouldRestore = true;
 
             // A background RPC that arrived while setItem was pending runs on a
             // task, not a promise microtask. Yield one task before the final guard
@@ -529,8 +547,12 @@ abstract class SimpleDbEntityBase<T> {
             // A rollback invoked from the guarded path is still inside this try.
             // If its first storage write fails, retry it here instead of treating
             // the attempted rollback as complete and leaving rejected data on disk.
-            if (writeAttempted && !restoreCompleted && !restoreStarted) {
-              await restorePreviousDataWithRetry(error);
+            try {
+              if (shouldRestore && !restoreCompleted && !restoreStarted) {
+                await restorePreviousDataWithRetry(error);
+              }
+            } finally {
+              if (platformEnv.isDesktop) this.clearRawDataCache();
             }
             throw error;
           } finally {

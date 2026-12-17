@@ -47,6 +47,7 @@ describe('module ID registry CLI helpers', () => {
     'packages/kit/src/hooks/useNativeListTheme.ts',
     'packages/kit/src/utils/nativeListText.ts',
     'packages/kit/src/views/Earn/hooks/useEarnLayout.ts',
+    'packages/shared/src/IndexedDBPromised/desktopIndexedDbFaults.ts',
     'packages/kit/src/views/Perp/components/TokenSelector/PerpNativeTokenSelectorList.tsx',
     'packages/kit/src/views/Perp/components/TokenSelector/perpTokenSelectorNativeRows.ts',
     'packages/kit/src/views/Perp/components/TokenSelector/useTokenSelectorFavoriteToggle.ts',

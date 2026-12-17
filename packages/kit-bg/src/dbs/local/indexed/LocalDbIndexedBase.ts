@@ -18,14 +18,29 @@ import type {
   IndexedDBTransactionPromised,
 } from '@onekeyhq/shared/src/IndexedDBPromised';
 import { IndexedDBPromised } from '@onekeyhq/shared/src/IndexedDBPromised';
+import {
+  inheritDesktopIndexedDbStartupFault,
+  reportDesktopIndexedDbStartupFault,
+} from '@onekeyhq/shared/src/IndexedDBPromised/desktopIndexedDbFaults';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
+import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
 
 import indexedToBucketsMigration from '../../../migrations/indexedToBucketsMigration/indexedToBucketsMigration';
-import { isWalletMigrationBlockedByReset } from '../../../services/appResetState';
+import {
+  APP_RESET_CONTROL_NAME,
+  isWalletMigrationBlockedByReset,
+  ownsDesktopAppResetLock,
+  readAppResetMarker,
+} from '../../../services/appResetState';
 import { localDbOpenErrorAtom } from '../../../states/jotai/atoms/localDb';
-import { INDEXED_DB_VERSION, storeNameSupportCreatedAt } from '../consts';
+import {
+  INDEXED_DB_BUCKET_PRESET_STORE_NAMES,
+  INDEXED_DB_VERSION,
+  storeNameSupportCreatedAt,
+} from '../consts';
 import { LocalDbBase } from '../LocalDbBase';
 import { ELocalDBStoreNames } from '../localDBStoreNames';
 import { maskedLocalDbAgent } from '../MaskedLocalDbAgent';
@@ -47,6 +62,8 @@ import type {
 } from '../types';
 
 export abstract class LocalDbIndexedBase extends LocalDbBase {
+  private resetDbPromise: Promise<IndexedDBAgent> | undefined;
+
   private realDbPromise: Promise<IndexedDBAgent> | undefined;
 
   override get readyDb(): Promise<ILocalDBAgent> {
@@ -66,7 +83,20 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
   }
 
   private getRealDb(): Promise<IndexedDBAgent> {
-    this.realDbPromise ??= this._openDb();
+    if (platformEnv.isDesktop && resetUtils.getIsResetting()) {
+      // The existing reset owner may need the wallet IDs for cleanup.
+      // Do not wait on its own lock or run startup migrations.
+      if (!ownsDesktopAppResetLock()) {
+        return Promise.reject(
+          new OneKeyLocalError('Wallet storage reset is pending'),
+        );
+      }
+      this.resetDbPromise ??= this._openDb(true);
+      return this.resetDbPromise;
+    }
+    this.realDbPromise ??= platformEnv.isDesktop
+      ? this.openDesktopWallet()
+      : this._openDb();
     return this.realDbPromise;
   }
 
@@ -156,7 +186,18 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
     return null;
   }
 
-  private async _openDb(): Promise<IndexedDBAgent> {
+  private async openDesktopWallet() {
+    const open = async () => {
+      if (resetUtils.getIsResetting() || (await readAppResetMarker())) {
+        throw new OneKeyLocalError('Wallet storage reset is pending');
+      }
+      return this._openDb();
+    };
+    const locks = globalThis.navigator?.locks;
+    return locks ? locks.request(APP_RESET_CONTROL_NAME, open) : open();
+  }
+
+  private async _openDb(forReset = false): Promise<IndexedDBAgent> {
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const self = this;
 
@@ -170,6 +211,40 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
 
     const bucketNames = Object.values(EIndexedDBBucketNames);
 
+    // open() creates an empty database. Remember the layout first so a
+    // missing primary cannot silently become a new wallet on the next retry.
+    const existing = new Set<EIndexedDBBucketNames>();
+    if (platformEnv.isDesktop && !forReset) {
+      await Promise.all(
+        bucketNames.map(async (bucket) => {
+          const factory =
+            await IndexedDBPromised.getBucketIndexedDBFactory(bucket);
+          if (
+            (await factory.databases()).some(
+              ({ name }) => name === indexedDBUtils.buildDbName(bucket),
+            )
+          ) {
+            existing.add(bucket);
+          }
+        }),
+      );
+      if (
+        existing.size &&
+        !existing.has(EIndexedDBBucketNames.account) &&
+        (!existing.has(EIndexedDBBucketNames.address) ||
+          !existing.has(EIndexedDBBucketNames.archive))
+      ) {
+        throw new DOMException(
+          'Incomplete wallet storage',
+          'WalletBucketMissing',
+        );
+      }
+    }
+    let failed = false;
+    const closeBuckets = () => {
+      failed = true;
+      for (const bucket of bucketNames) buckets[bucket]?.close();
+    };
     // Open all IndexedDB buckets in parallel for faster DB initialization
     await Promise.all(
       bucketNames.map(async (bucketName) => {
@@ -209,12 +284,28 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
             `[LocalDbIndexed] open failed: ${rawMessage}`,
           );
           void localDbOpenErrorAtom.set({ errorMessage: rawMessage });
-          throw new LocalDbOpenError({ message: rawMessage });
+          const failure = new LocalDbOpenError({
+            message: rawMessage,
+            cause: error,
+          });
+          if (platformEnv.isDesktop && !forReset) {
+            reportDesktopIndexedDbStartupFault(
+              indexedDBUtils.buildDbName(bucketName),
+              'open',
+              error,
+            );
+            inheritDesktopIndexedDbStartupFault(failure, error);
+          }
+          throw failure;
         }
 
-        buckets[bucketName] = indexed;
+        if (failed) indexed.close();
+        else buckets[bucketName] = indexed;
       }),
-    );
+    ).catch((error: unknown) => {
+      closeBuckets();
+      throw error;
+    });
     if (process.env.NODE_ENV !== 'production') {
       appGlobals.$$indexedDBBuckets = buckets;
     }
@@ -222,6 +313,16 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
     // add initial records to store
 
     const db = new IndexedDBAgent(buckets);
+    if (forReset) return db;
+    if (platformEnv.isDesktop) {
+      try {
+        await this.prepareDesktopWallet(db, buckets, existing);
+        return db;
+      } catch (error) {
+        closeBuckets();
+        throw error;
+      }
+    }
     try {
       await this._initDBRecords(db);
     } catch (error) {
@@ -270,6 +371,71 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
     return db;
   }
 
+  private async prepareDesktopWallet(
+    db: IndexedDBAgent,
+    buckets: IIndexedBucketsMap,
+    existing: Set<EIndexedDBBucketNames>,
+  ) {
+    const { account, address, archive, backupAccount } = EIndexedDBBucketNames;
+    const primary = buckets[account];
+    const hasRows = async (
+      bucket: EIndexedDBBucketNames,
+      stores: ELocalDBStoreNames[],
+    ) =>
+      (
+        await Promise.all(stores.map((store) => buckets[bucket].count(store)))
+      ).some(Boolean);
+    const context = await primary.get(
+      ELocalDBStoreNames.Context,
+      DB_MAIN_CONTEXT_ID,
+    );
+    const blocked = await isWalletMigrationBlockedByReset();
+    if (
+      !context &&
+      (await hasRows(account, INDEXED_DB_BUCKET_PRESET_STORE_NAMES[account]))
+    ) {
+      throw new DOMException(
+        'Wallet context is missing',
+        'WalletBucketMissing',
+      );
+    }
+    // A completed reset fences old sources, not initialization of an empty DB.
+    // Leave backup import to the existing user-confirmed onboarding action.
+    const empty = !context || context.verifyString === DEFAULT_VERIFY_STRING;
+    const inspect = empty && !blocked;
+    const backup =
+      inspect &&
+      (await hasRows(
+        backupAccount,
+        INDEXED_DB_BUCKET_PRESET_STORE_NAMES[account],
+      ));
+    if (
+      !context &&
+      !blocked &&
+      !backup &&
+      (existing.has(address) || existing.has(archive)) &&
+      ((await hasRows(
+        address,
+        INDEXED_DB_BUCKET_PRESET_STORE_NAMES[address],
+      )) ||
+        (await hasRows(archive, INDEXED_DB_BUCKET_PRESET_STORE_NAMES[archive])))
+    ) {
+      throw new DOMException(
+        'Primary wallet is missing',
+        'WalletBucketMissing',
+      );
+    }
+    await this._initDBRecords(db);
+    if (blocked) return;
+    const state = await indexedToBucketsMigration.checkCurrentDBIsMigrated({
+      buckets,
+    });
+    if (!state.isMigrated && !backup) {
+      await indexedToBucketsMigration.migrateOneKeyV5LegacyDBToBucket(state);
+    }
+    globalThis.$indexedDBIsMigratedToBucket = state;
+  }
+
   private async _addSingletonWalletRecord({
     walletStore,
     walletId,
@@ -291,7 +457,7 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
   }
 
   private async _initDBRecords(db: IndexedDBAgent) {
-    const { tx } = await db._buildTransactionAndStores({
+    const { tx, dbTx } = await db._buildTransactionAndStores({
       bucketName: EIndexedDBBucketNames.account,
       alwaysCreate: true,
     });
@@ -325,6 +491,7 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
         walletStore,
         walletId: WALLET_TYPE_EXTERNAL,
       }),
+      dbTx.done,
     ]);
   }
 
@@ -445,6 +612,15 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
     const environment = await travelModeManager.getRuntimeEnvironment();
     return environment.persistence.run({
       operation: async () => {
+        if (this.resetDbPromise) {
+          const opened = await this.resetDbPromise.catch(() => undefined);
+          this.resetDbPromise = undefined;
+          if (opened) {
+            for (const bucket of Object.values(EIndexedDBBucketNames)) {
+              opened.getIndexedByBucketName(bucket).close();
+            }
+          }
+        }
         const bucketNames = Object.values(EIndexedDBBucketNames);
         const storageBuckets = (globalThis.navigator as INavigator | undefined)
           ?.storageBuckets;
