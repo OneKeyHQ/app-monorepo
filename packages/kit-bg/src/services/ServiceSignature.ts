@@ -6,8 +6,6 @@ import {
 } from '@onekeyhq/shared/src/background/backgroundDecorators';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
-import type { ISignedMessageDecodeFailure } from '@onekeyhq/shared/src/logger/scopes/signatureRecord/scenes/normal';
-import { isEip712TypedDataMethod } from '@onekeyhq/shared/src/utils/eip712Utils';
 import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
 import type { IDappSourceInfo } from '@onekeyhq/shared/types';
 import type {
@@ -27,19 +25,6 @@ import localDb from '../dbs/local/localDb';
 import { ELocalDBStoreNames } from '../dbs/local/localDBStoreNames';
 
 import ServiceBase from './ServiceBase';
-
-import type { IDBSignedMessage } from '../dbs/local/types';
-
-type ISignMessageHistoryParams = Pick<
-  ICreateSignedMessageParams,
-  'networkId' | 'message' | 'signingContext'
-> & {
-  accountId: string;
-  sourceInfo?: IDappSourceInfo;
-};
-
-const SIGNED_MESSAGE_CONTEXT_VERSION = 2;
-const TYPED_DATA_SCOPE_CONTEXT_VERSION = 3;
 
 type ISignatureStore =
   | ELocalDBStoreNames.SignedMessage
@@ -142,68 +127,6 @@ async function getSignaturePage<T extends ISignatureStore>(
   return records.filter((item) => item !== null && item !== undefined);
 }
 
-function signedMessageContextFallback(reason: ISignedMessageDecodeFailure) {
-  defaultLogger.signatureRecord.normal.failToDecodeSignedMessageContext(reason);
-  return { contentType: 'text' } as const;
-}
-
-function readSignedMessageContentType(
-  contentType: string,
-): Pick<ISignedMessage, 'contentType' | 'signingContext'> {
-  if (contentType === 'json' || contentType === 'text') {
-    return { contentType };
-  }
-  let value: unknown;
-  try {
-    value = JSON.parse(contentType);
-  } catch {
-    return signedMessageContextFallback('invalid_json');
-  }
-  if (!Array.isArray(value) || typeof value[0] !== 'number') {
-    return signedMessageContextFallback('invalid_structure');
-  }
-  // V1's optional fourth slot stored the effective SpaceSwap payload.
-  const [version, type, method, signedPayload, scope] = value as unknown[];
-  const hasScope = version === TYPED_DATA_SCOPE_CONTEXT_VERSION;
-  if (
-    version !== 1 &&
-    version !== SIGNED_MESSAGE_CONTEXT_VERSION &&
-    !hasScope
-  ) {
-    return signedMessageContextFallback('unsupported_version');
-  }
-  if (value.length < 3 || value.length > (hasScope ? 5 : 4)) {
-    return signedMessageContextFallback('invalid_structure');
-  }
-  if (
-    (type !== 'json' && type !== 'text') ||
-    typeof method !== 'string' ||
-    !method ||
-    (signedPayload !== undefined &&
-      signedPayload !== null &&
-      typeof signedPayload !== 'string')
-  ) {
-    return signedMessageContextFallback('invalid_field_type');
-  }
-  const typedDataScope =
-    hasScope && scope === 'domain_only' && isEip712TypedDataMethod(method)
-      ? scope
-      : undefined;
-  if (hasScope && !typedDataScope) {
-    defaultLogger.signatureRecord.normal.failToDecodeSignedMessageContext(
-      'invalid_field_type',
-    );
-  }
-  return {
-    contentType: type,
-    signingContext: {
-      method,
-      ...(typeof signedPayload === 'string' && { signedPayload }),
-      ...(typedDataScope && { typedDataScope }),
-    },
-  };
-}
-
 @backgroundClass()
 class ServiceSignature extends ServiceBase {
   private debouncedAddConnectedSite:
@@ -216,27 +139,15 @@ class ServiceSignature extends ServiceBase {
 
   @backgroundMethod()
   public async addSignedMessage(params: ICreateSignedMessageParams) {
-    const { signingContext, ...record } = params;
     try {
-      // Version the existing string slot. The message column stays verbatim.
-      await localDb.addSignedMessage({
-        ...record,
-        contentType: signingContext
-          ? JSON.stringify([
-              signingContext.typedDataScope
-                ? TYPED_DATA_SCOPE_CONTEXT_VERSION
-                : SIGNED_MESSAGE_CONTEXT_VERSION,
-              record.contentType,
-              signingContext.method,
-              signingContext.signedPayload,
-              ...(signingContext.typedDataScope
-                ? [signingContext.typedDataScope]
-                : []),
-            ])
-          : record.contentType,
+      await localDb.addSignedMessage(params);
+    } catch (e) {
+      const errMsg = (e as Error).message;
+      defaultLogger.signatureRecord.normal.failToCreateSignedMessage({
+        params,
+        error: errMsg,
       });
-    } catch {
-      defaultLogger.signatureRecord.normal.failToCreateSignedMessage();
+      console.error(errMsg);
     } finally {
       signatureIndexes.delete(ELocalDBStoreNames.SignedMessage);
     }
@@ -250,18 +161,15 @@ class ServiceSignature extends ServiceBase {
       ELocalDBStoreNames.SignedMessage,
       params,
     );
-    const promises = records.map(
-      async ({ contentType, ...item }: IDBSignedMessage) => {
-        const network = await this.backgroundApi.serviceNetwork.getNetwork({
-          networkId: item.networkId,
-        });
-        return {
-          ...item,
-          ...readSignedMessageContentType(contentType),
-          network,
-        };
-      },
-    );
+    const promises = records.map(async (item) => {
+      const network = await this.backgroundApi.serviceNetwork.getNetwork({
+        networkId: item.networkId,
+      });
+      return {
+        ...item,
+        network,
+      };
+    });
     return Promise.all(promises);
   }
 
@@ -562,8 +470,13 @@ class ServiceSignature extends ServiceBase {
     }
   }
 
-  private async addSignMessageFromDapp(data: ISignMessageHistoryParams) {
-    const { sourceInfo, networkId, accountId, message, signingContext } = data;
+  private async addSignMessageFromDapp(data: {
+    networkId: string;
+    accountId: string;
+    message: string;
+    sourceInfo?: IDappSourceInfo;
+  }) {
+    const { sourceInfo, networkId, accountId, message } = data;
     const title = sourceInfo?.origin
       ? uriUtils.getHostNameFromUrl({ url: sourceInfo?.origin })
       : 'OneKey Wallet';
@@ -585,13 +498,17 @@ class ServiceSignature extends ServiceBase {
       address,
       title,
       message,
-      contentType: getContentType(signingContext?.signedPayload ?? message),
-      signingContext,
+      contentType: getContentType(message),
     });
   }
 
   @backgroundMethod()
-  async addItemFromSignMessage(data: ISignMessageHistoryParams) {
+  async addItemFromSignMessage(data: {
+    networkId: string;
+    accountId: string;
+    message: string;
+    sourceInfo?: IDappSourceInfo;
+  }) {
     try {
       await this.addSignMessageFromDapp(data);
     } catch (e) {

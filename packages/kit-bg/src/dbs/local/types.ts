@@ -492,15 +492,8 @@ export type IDBAddress = IDBBaseObject & {
   wallets: Record<string, string>; // walletId -> indexedAccountId/accountId
 };
 
-export type IStoredSignedMessage = Omit<
-  IBaseSignedMessage,
-  'signingContext' | 'contentType'
-> & {
-  contentType: string;
-};
-
 export type IDBSignedMessage = IDBBaseObject &
-  IStoredSignedMessage &
+  IBaseSignedMessage &
   IBaseCreatedAt;
 export type IDBSignedTransaction = IDBBaseObject &
   IBaseSignedTransaction &

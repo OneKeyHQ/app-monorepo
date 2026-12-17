@@ -95,10 +95,7 @@ const animatedTextStyles = StyleSheet.create({
     fontSize: fs(16),
     fontWeight: '500',
     lineHeight: fs(24),
-    // Web has no native face named after the brand font; use the CSS stack.
-    fontFamily: platformEnv.isNative
-      ? BRAND_FONT_NATIVE_FAMILY.medium
-      : webFontFamily,
+    fontFamily: BRAND_FONT_NATIVE_FAMILY.medium,
   },
 });
 

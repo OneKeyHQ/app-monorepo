@@ -169,11 +169,9 @@ export async function wcPayInlineSignPersonalMessage({
   // Last pre-sign gate: past this point the signing session (hardware
   // especially) must run to completion rather than be abandoned.
   throwIfCancelled();
-  let signed: Awaited<
-    ReturnType<typeof backgroundApiProxy.serviceSend.signMessageWithHistory>
-  >;
+  let signature: string;
   try {
-    signed = await backgroundApiProxy.serviceSend.signMessageWithHistory({
+    signature = await backgroundApiProxy.serviceSend.signMessage({
       networkId,
       accountId,
       unsignedMessage,
@@ -194,12 +192,12 @@ export async function wcPayInlineSignPersonalMessage({
     await backgroundApiProxy.serviceSignature.addItemFromSignMessage({
       networkId,
       accountId,
-      ...signed.history,
+      message,
       sourceInfo,
     });
   } catch (error) {
     console.error('wcPay inline sign message history write failed', error);
   }
 
-  return { status: 'ok', signature: signed.signature };
+  return { status: 'ok', signature };
 }

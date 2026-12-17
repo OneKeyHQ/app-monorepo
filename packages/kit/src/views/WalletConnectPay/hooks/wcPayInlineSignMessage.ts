@@ -180,11 +180,9 @@ export async function wcPayInlineSignTypedData({
   // especially) must run to completion rather than be abandoned.
   throwIfCancelled();
   onPhase?.('signingMessage');
-  let signed: Awaited<
-    ReturnType<typeof backgroundApiProxy.serviceSend.signMessageWithHistory>
-  >;
+  let signature: string;
   try {
-    signed = await backgroundApiProxy.serviceSend.signMessageWithHistory({
+    signature = await backgroundApiProxy.serviceSend.signMessage({
       networkId,
       accountId,
       unsignedMessage,
@@ -205,12 +203,12 @@ export async function wcPayInlineSignTypedData({
     await backgroundApiProxy.serviceSignature.addItemFromSignMessage({
       networkId,
       accountId,
-      ...signed.history,
+      message,
       sourceInfo,
     });
   } catch (error) {
     console.error('wcPay inline sign message history write failed', error);
   }
 
-  return { status: 'ok', signature: signed.signature };
+  return { status: 'ok', signature };
 }

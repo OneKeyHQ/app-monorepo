@@ -107,21 +107,6 @@ function toInput(fixture: IFixture): ISignatureConfirmPageInput {
   };
 }
 
-it('keeps a verbatim typed request visible even when the server returns a decoded permit', () => {
-  const fixture = fixtures.find(
-    (item) => item.name === 'permit2_eoa',
-  ) as IFixture;
-  const input = toInput(fixture);
-  expect(summarize(buildSignatureConfirmPageModel(input)).hero).toEqual([
-    'approve 1000 USDC',
-  ]);
-  const raw = { ...input, messageFormat: 'rawTypedData' as const };
-  const model = buildSignatureConfirmPageModel(raw);
-  expect(model.hero).toEqual([{ kind: 'message' }]);
-  expect(model.rows).toContainEqual({ kind: 'message' });
-  expect(summarize(model).hero).not.toContain('approve 1000 USDC');
-});
-
 const short = (address: string) => `${address.slice(0, 6)}…`;
 
 function assetText(asset: ISignatureConfirmPageAsset) {
@@ -835,26 +820,6 @@ function page(
 }
 
 describe('buildSignatureConfirmPageModel', () => {
-  it('keeps flagged address rows but omits decoded approvals from raw review', () => {
-    const flagged = addressComponent(OTHER, {
-      role: 'spender' as EParseTxComponentRole,
-      tags: [{ displayType: 'critical', value: 'Flagged spender' }],
-    });
-    const risk = addressComponent(CONTRACT, {
-      tags: [
-        { displayType: 'warning', value: 'Suspicious', isRiskReason: true },
-      ],
-    });
-    const raw = page([flagged, risk, addressComponent(OWN)], {
-      kind: 'message',
-      parseType: 'permit',
-      messageFormat: 'rawTypedData',
-    });
-    expect(raw.rows).toContain('spender 0x7099… [Flagged spender!]');
-    expect(raw.rows).toContain('counterparty 0x3C44… [Suspicious?]');
-    expect(raw.rows).toContain('message');
-  });
-
   it('keeps the network an address is on when it is not the one signed on (where a bridge is received)', () => {
     const model = buildSignatureConfirmPageModel({
       kind: 'transaction',

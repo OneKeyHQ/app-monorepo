@@ -1,14 +1,6 @@
 /* cspell:ignore Infini */
 import BigNumber from 'bignumber.js';
-import {
-  clone,
-  cloneDeep,
-  isEqual,
-  isNil,
-  isNumber,
-  max,
-  uniqBy,
-} from 'lodash';
+import { cloneDeep, isEqual, isNil, isNumber, max, uniqBy } from 'lodash';
 import pLimit from 'p-limit';
 import pRetry from 'p-retry';
 
@@ -29,7 +21,6 @@ import {
 } from '@onekeyhq/shared/src/background/backgroundDecorators';
 import {
   HISTORY_CONSTS,
-  IMPL_CFX,
   IMPL_TON,
   SEND_TX_SERVER_ERROR_CODES,
 } from '@onekeyhq/shared/src/engine/engineConsts';
@@ -72,21 +63,11 @@ import {
   createSolanaTxDiagnosticContext,
   logSolanaTxDiagnostic,
 } from '@onekeyhq/shared/src/logger/solanaTxDiagnostics';
-import { parsePrimaryType } from '@onekeyhq/shared/src/signMessage';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import bulkSendUtils from '@onekeyhq/shared/src/utils/bulkSendUtils';
 import cacheUtils from '@onekeyhq/shared/src/utils/cacheUtils';
-import {
-  isEip712DomainMessage,
-  isEip712DomainOnlySigner,
-  isEip712TypedDataMethod,
-} from '@onekeyhq/shared/src/utils/eip712Utils';
 import { assertNoHardwareCloudSyncSigningRequest } from '@onekeyhq/shared/src/utils/hardwareCloudSyncGuards';
-import {
-  getValidUnsignedMessage,
-  normalizeTypedDataJsonNumbers,
-  prepareEvmSoftwareMessageForConfirmation,
-} from '@onekeyhq/shared/src/utils/messageUtils';
+import { getValidUnsignedMessage } from '@onekeyhq/shared/src/utils/messageUtils';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import {
@@ -103,7 +84,6 @@ import { hasUnconfirmedPrimeInfiniPaymentWarnings } from '@onekeyhq/shared/src/u
 import { getSolanaDiagnosticError } from '@onekeyhq/shared/src/utils/solanaTxDiagnostics';
 import { isXmrSwapNetwork } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
-import { EHardwareVendor } from '@onekeyhq/shared/types/device';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 import type {
   ISendSelectedFeeInfo,
@@ -118,7 +98,6 @@ import type { IPrimeInfiniBeforeBroadcastAction } from '@onekeyhq/shared/types/p
 import type { ESendPreCheckTimingEnum } from '@onekeyhq/shared/types/send';
 import { EReasonForNeedPassword } from '@onekeyhq/shared/types/setting';
 import type { IParseTransactionResp } from '@onekeyhq/shared/types/signatureConfirm';
-import type { ISignedMessageContext } from '@onekeyhq/shared/types/signatureRecord';
 import type { IFetchTokenDetailItem } from '@onekeyhq/shared/types/token';
 import {
   EDecodedTxActionType,
@@ -132,7 +111,6 @@ import type {
   ISendTxOnSuccessData,
 } from '@onekeyhq/shared/types/tx';
 
-import evmConnectorUtils from '../connectors/chains/evm/evmConnectorUtils';
 import { vaultFactory } from '../vaults/factory';
 import {
   isLocalWalletNetwork,
@@ -166,13 +144,6 @@ import type {
 
 type IBatchSignedTx = ISignedTxPro & {
   primeInfiniPayment?: IPrimeInfiniBeforeBroadcastAction;
-};
-
-type ISendSignMessageParams = {
-  unsignedMessage?: IUnsignedMessage;
-  networkId: string;
-  accountId: string;
-  useNonBlockingKdf?: boolean;
 };
 
 // A tx that batchSignAndSendTransaction broadcast under a sentTxsTrackingId.
@@ -4138,82 +4109,17 @@ class ServiceSend extends ServiceBase {
 
   @backgroundMethod()
   @toastIfError()
-  async signMessage(params: ISendSignMessageParams) {
-    const { unsignedMessage } = params;
-    const { signature } = await this.signMessageInternal(
-      unsignedMessage && isEip712TypedDataMethod(unsignedMessage.type)
-        ? { ...params, unsignedMessage: cloneDeep(unsignedMessage) }
-        : params,
-    );
-    return signature;
-  }
-
-  @backgroundMethod()
-  @toastIfError()
-  async signMessageWithHistory(
-    params: ISendSignMessageParams & {
-      unsignedMessage: IUnsignedMessage;
-      confirmedMessage?: string;
-    },
-  ) {
-    const { unsignedMessage, networkId, accountId, confirmedMessage } = params;
-    const isEvm = networkUtils.isEvmNetwork({ networkId });
-    const isConfluxTypedData =
-      networkUtils.getNetworkImpl({ networkId }) === IMPL_CFX &&
-      isEip712TypedDataMethod(unsignedMessage.type);
-    const isExternalEvm =
-      isEvm && accountUtils.isExternalAccount({ accountId });
-    // Desktop and web share the caller's heap. Bind the method, history and
-    // signing input to one snapshot before the first asynchronous lookup.
-    let signingMessage =
-      isExternalEvm || isEip712TypedDataMethod(unsignedMessage.type)
-        ? cloneDeep(unsignedMessage)
-        : { ...unsignedMessage, message: clone(unsignedMessage.message) };
-    const method = signingMessage.type;
-    const original: unknown = signingMessage.message;
-    const message =
-      typeof original === 'string' ? original : JSON.stringify(original);
-    if (confirmedMessage !== undefined) {
-      // Verify the narrowly scoped transformation again across the main/bg boundary.
-      const prepared = prepareEvmSoftwareMessageForConfirmation({
-        unsignedMessage: signingMessage,
-        networkId,
-        accountId,
-      });
-      if (
-        prepared === signingMessage ||
-        prepared.message !== confirmedMessage
-      ) {
-        throw new OneKeyLocalError(
-          'Confirmed signing message does not match the request',
-        );
-      }
-      signingMessage = prepared;
-    }
-    const { signature, signedPayload, typedDataScope } =
-      await this.signMessageInternal(
-        { ...params, unsignedMessage: signingMessage },
-        isEvm || isConfluxTypedData ? message : undefined,
-        confirmedMessage !== undefined,
-      );
-    const signingContext: ISignedMessageContext = {
-      method,
-      ...(signedPayload !== undefined && { signedPayload }),
-      ...(typedDataScope && { typedDataScope }),
-    };
-    return { signature, history: { message, signingContext } };
-  }
-
-  private async signMessageInternal(
-    {
-      unsignedMessage,
-      networkId,
-      accountId,
-      useNonBlockingKdf,
-    }: ISendSignMessageParams,
-    originalMessage?: string,
-    hasPreparedMessage = false,
-  ) {
+  async signMessage({
+    unsignedMessage,
+    networkId,
+    accountId,
+    useNonBlockingKdf,
+  }: {
+    unsignedMessage?: IUnsignedMessage;
+    networkId: string;
+    accountId: string;
+    useNonBlockingKdf?: boolean;
+  }) {
     assertAccountCanSign(accountId);
     if (
       networkUtils.isBTCNetwork(networkId) &&
@@ -4226,7 +4132,7 @@ class ServiceSend extends ServiceBase {
       accountId,
     });
     let validUnsignedMessage = unsignedMessage;
-    if (unsignedMessage && !hasPreparedMessage) {
+    if (unsignedMessage) {
       // TODO fix message format and params in vault
       validUnsignedMessage = getValidUnsignedMessage(unsignedMessage);
     }
@@ -4240,32 +4146,6 @@ class ServiceSend extends ServiceBase {
     )
       assertNoHardwareCloudSyncSigningRequest(validUnsignedMessage.message);
 
-    // Validate the same parsed representation used in confirmation before
-    // authorization. Forwarding keyrings intentionally use the input text.
-    const effectiveMessage = validUnsignedMessage.message;
-    const keyring = vault.keyring;
-    let parsedReview: string | undefined;
-    if (
-      isEip712TypedDataMethod(validUnsignedMessage.type) &&
-      typeof effectiveMessage === 'string'
-    ) {
-      const isConflux = networkUtils.getNetworkImpl({ networkId }) === IMPL_CFX;
-      const keystone = vault.keyringMap?.hwKeystone;
-      if (
-        isConflux ||
-        (networkUtils.isEvmNetwork({ networkId }) &&
-          !accountUtils.isQrAccount({ accountId }) &&
-          !accountUtils.isExternalAccount({ accountId }) &&
-          !(keystone && keyring instanceof keystone))
-      ) {
-        parsedReview = normalizeTypedDataJsonNumbers(effectiveMessage, {
-          isConflux,
-        });
-        if (parsedReview === undefined)
-          throw new OneKeyLocalError('Invalid typed data');
-      }
-    }
-
     const kdfParams = useNonBlockingKdf
       ? getPbkdf2KdfParamsForNonDbTxNoCache()
       : undefined;
@@ -4276,30 +4156,10 @@ class ServiceSend extends ServiceBase {
         reason: EReasonForNeedPassword.CreateTransaction,
         kdfParams,
       });
-    const isExternalEvmHistory =
-      originalMessage !== undefined &&
-      networkUtils.isEvmNetwork({ networkId }) &&
-      accountUtils.isExternalAccount({ accountId });
-    let externalHistoryPayload: string | undefined;
-    if (isExternalEvmHistory) {
-      const { messageData } = evmConnectorUtils.parseSignMessageParams({
-        params: { messages: [validUnsignedMessage] },
-      });
-      if (typeof messageData === 'string') {
-        externalHistoryPayload = messageData;
-      } else if (messageData && typeof messageData === 'object') {
-        try {
-          externalHistoryPayload = JSON.stringify(messageData);
-        } catch {
-          // History is optional if the connector's input cannot be represented as JSON.
-          defaultLogger.signatureRecord.normal.failToSerializeExternalSignedPayload();
-        }
-      }
-    }
-    const signature =
+    const signedMessage =
       await this.backgroundApi.serviceHardwareUI.withHardwareProcessing(
         async () => {
-          const [_signedMessage] = await keyring.signMessage({
+          const [_signedMessage] = await vault.keyring.signMessage({
             messages: [validUnsignedMessage],
             password,
             deviceParams,
@@ -4315,58 +4175,7 @@ class ServiceSend extends ServiceBase {
         },
       );
 
-    if (isExternalEvmHistory) {
-      return {
-        signature,
-        signedPayload:
-          externalHistoryPayload !== originalMessage
-            ? externalHistoryPayload
-            : undefined,
-      };
-    }
-    if (originalMessage === undefined) {
-      return { signature, signedPayload: undefined };
-    }
-
-    if (networkUtils.getNetworkImpl({ networkId }) === IMPL_CFX) {
-      // Both Conflux signers parse the local input, including after a failed
-      // cleanup. Conflux has no EVM domain-only history marker.
-      const historyPayload = parsedReview ?? originalMessage;
-      return {
-        signature,
-        signedPayload:
-          historyPayload === originalMessage ? undefined : historyPayload,
-      };
-    }
-    const { hd, imported, hwTrezor, hwKeystone } = vault.keyringMap;
-    const SigningKeyring = keyring.constructor;
-    // Only these EVM implementations are known to omit the message hash.
-    let signerKind: 'software' | EHardwareVendor | undefined;
-    if (SigningKeyring === hd || SigningKeyring === imported) {
-      signerKind = 'software';
-    } else if (SigningKeyring === hwTrezor) {
-      signerKind = EHardwareVendor.trezor;
-    } else if (SigningKeyring === hwKeystone) {
-      signerKind = EHardwareVendor.keystone;
-    }
-    const typedDataScope =
-      isEip712DomainOnlySigner(signerKind) &&
-      isEip712DomainMessage(
-        validUnsignedMessage.type,
-        parsePrimaryType({ unsignedMessage: validUnsignedMessage }),
-      )
-        ? ('domain_only' as const)
-        : undefined;
-    if (typeof effectiveMessage !== 'string') {
-      return { signature, typedDataScope, signedPayload: undefined };
-    }
-    const historyPayload = parsedReview ?? effectiveMessage;
-    return {
-      signature,
-      typedDataScope,
-      signedPayload:
-        historyPayload !== originalMessage ? historyPayload : undefined,
-    };
+    return signedMessage;
   }
 
   @backgroundMethod()

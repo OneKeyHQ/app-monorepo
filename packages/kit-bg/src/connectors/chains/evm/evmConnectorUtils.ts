@@ -2,7 +2,6 @@ import { cloneDeep, isNil } from 'lodash';
 
 import type { IEncodedTxEvm } from '@onekeyhq/core/src/chains/evm/types';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
-import { getExternalTypedDataArgument } from '@onekeyhq/shared/src/utils/messageUtils';
 import numberUtils from '@onekeyhq/shared/src/utils/numberUtils';
 import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 
@@ -39,11 +38,7 @@ function parseSendTransactionParams({
   };
 }
 
-function parseSignMessageParams({
-  params,
-}: {
-  params: Pick<ISignMessageParams, 'messages'>;
-}) {
+function parseSignMessageParams({ params }: { params: ISignMessageParams }) {
   const firstMessageInfo = params.messages[0];
 
   let method:
@@ -72,21 +67,9 @@ function parseSignMessageParams({
       `KeyringExternal signMessage ERROR: method not support, ${firstMessageInfo.type}`,
     );
   }
-  let messageData: unknown;
-  if (Array.isArray(callParams)) {
-    const [first, second] = callParams as unknown[];
-    if (method === 'personal_sign') {
-      messageData = first;
-    } else if (method === 'eth_sign') {
-      messageData = second;
-    } else {
-      messageData = getExternalTypedDataArgument(callParams);
-    }
-  }
   return {
     method,
     callParams,
-    messageData,
   };
 }
 

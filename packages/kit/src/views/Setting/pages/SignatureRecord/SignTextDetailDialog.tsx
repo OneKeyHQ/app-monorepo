@@ -4,7 +4,6 @@ import type { ReactNode } from 'react';
 import { useIntl } from 'react-intl';
 
 import {
-  Badge,
   Dialog,
   Divider,
   IconButton,
@@ -34,7 +33,7 @@ const CONTENT_MAX_HEIGHT = 360;
 const MONO_STYLE = { fontFamily: MONO_FONT } as const;
 const TREE_INDENT = 12;
 
-type IContentView = 'overview' | 'signed' | 'raw';
+type IContentView = 'overview' | 'raw';
 
 // A single ellipsis keeps monospace addresses tight (three dots are three cells).
 function shortAddress(address: string) {
@@ -136,20 +135,11 @@ function NodeValue({
   value: string;
   kind: ISignTextValueKind;
 }) {
-  const intl = useIntl();
   if (kind === 'empty')
     return (
       <SizableText size="$bodyMd" color="$textDisabled">
         -
       </SizableText>
-    );
-  if (kind === 'unlimited')
-    return (
-      <Badge badgeType="info" badgeSize="sm">
-        {intl.formatMessage({
-          id: ETranslations.swap_page_provider_approve_amount_un_limit,
-        })}
-      </Badge>
     );
   if (kind === 'address')
     return (
@@ -177,10 +167,9 @@ function NodeValue({
 }
 
 function NodeList({ nodes }: { nodes: ISignTextNode[] }) {
-  const visibleNodes = nodes.filter((node) => !node.undeclared);
   return (
     <YStack>
-      {visibleNodes.map((node) =>
+      {nodes.map((node) =>
         node.type === 'group' ? (
           <YStack key={node.key} pt="$2">
             <SizableText size="$bodySmMedium" color="$textSubdued" pb="$1">
@@ -222,24 +211,10 @@ function NodeList({ nodes }: { nodes: ISignTextNode[] }) {
   );
 }
 
-function Overview({
-  nodes,
-  primaryType,
-}: {
-  nodes: ISignTextNode[];
-  primaryType?: string;
-}) {
-  const visibleNodes = nodes.filter((node) => !node.undeclared);
+function Overview({ nodes }: { nodes: ISignTextNode[] }) {
   return (
     <YStack gap="$3">
-      {primaryType ? (
-        <XStack>
-          <Badge badgeType="info" badgeSize="lg">
-            {primaryType}
-          </Badge>
-        </XStack>
-      ) : null}
-      {visibleNodes.map((node, index) =>
+      {nodes.map((node, index) =>
         node.type === 'group' ? (
           // Top-level sections (domain, message) read as headed blocks.
           <Fragment key={node.key}>
@@ -277,31 +252,18 @@ function SignTextDetailContent({ item }: { item: ISignedMessage }) {
   const intl = useIntl();
   const detail = useMemo(() => buildSignTextDetail(item), [item]);
   const [view, setView] = useState<IContentView>('overview');
-  const signed = item.signingContext?.signedPayload ?? item.message;
-  const hasSeparatePayload = signed !== item.message;
-  const selectedText = view === 'raw' ? item.message : signed;
   const options = useMemo(
     () => [
       {
         label: intl.formatMessage({ id: ETranslations.global_overview }),
         value: 'overview',
       },
-      ...(hasSeparatePayload
-        ? [
-            {
-              label: intl.formatMessage({
-                id: ETranslations.settings_sign_text,
-              }),
-              value: 'signed',
-            },
-          ]
-        : []),
       {
         label: intl.formatMessage({ id: ETranslations.raw_data__title }),
         value: 'raw',
       },
     ],
-    [intl, hasSeparatePayload],
+    [intl],
   );
 
   let content: ReactNode;
@@ -315,7 +277,7 @@ function SignTextDetailContent({ item }: { item: ISignedMessage }) {
         className="break-all"
         selectable
       >
-        {selectedText}
+        {item.message}
       </SizableText>
     );
   } else if (detail.kind === 'text') {
@@ -325,9 +287,7 @@ function SignTextDetailContent({ item }: { item: ISignedMessage }) {
       </SizableText>
     );
   } else {
-    content = (
-      <Overview nodes={detail.overview} primaryType={detail.primaryType} />
-    );
+    content = <Overview nodes={detail.overview} />;
   }
 
   return (
@@ -338,8 +298,6 @@ function SignTextDetailContent({ item }: { item: ISignedMessage }) {
           {detail.raw !== undefined ? (
             <SegmentControl
               exposePressedState
-              fullWidth={hasSeparatePayload}
-              flex={hasSeparatePayload ? 1 : undefined}
               value={view}
               options={options}
               onChange={(value) => setView(value as IContentView)}
@@ -350,7 +308,7 @@ function SignTextDetailContent({ item }: { item: ISignedMessage }) {
             </SizableText>
           )}
           <CopyButton
-            text={selectedText}
+            text={item.message}
             testID="signature-signed-text-detail-copy"
           />
         </XStack>

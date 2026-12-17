@@ -26,8 +26,6 @@ import type {
   IModalSignatureConfirmParamList,
 } from '@onekeyhq/shared/src/routes';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
-import { isEip712TypedDataMethod } from '@onekeyhq/shared/src/utils/eip712Utils';
-import { prepareEvmSoftwareMessageForConfirmation } from '@onekeyhq/shared/src/utils/messageUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { promiseAllSettledEnhanced } from '@onekeyhq/shared/src/utils/promiseUtils';
 import { buildTransactionSecurityJsonRpc } from '@onekeyhq/shared/src/utils/transactionSecurityUtils';
@@ -61,7 +59,6 @@ import {
   useConfirmSheetHardwareCap,
   useConfirmSheetScrollProps,
 } from '../../components/ConfirmSheet/ConfirmSheetHeight';
-import { MessageSignerLookupError } from '../../components/MessageSignerLookupError';
 import {
   SecurityCheckCard,
   buildSecurityCheckModel,
@@ -101,14 +98,12 @@ import { useInPlaceHeader } from '../../components/SignatureConfirmPage/useInPla
 import { useSignGuardVerdict } from '../../components/SignatureConfirmPage/useSignGuardVerdict';
 import { SignatureConfirmProviderMirror } from '../../components/SignatureConfirmProvider/SignatureConfirmProviderMirror';
 import SwapInfo from '../../components/SwapInfo';
-import { useMessageConfirmSigner } from '../../hooks/useMessageConfirmSigner';
-import { useMessageReviewSelection } from '../../hooks/useMessageReviewSelection';
 import { useTransactionSecurityCheck } from '../../hooks/useTransactionSecurityCheck';
-import { getSignatureConfirmMessageContent } from '../../pageModel/signatureConfirmMessage';
 import {
-  buildSignatureConfirmPageModel,
-  getFlaggedMessageAddresses,
-} from '../../pageModel/signatureConfirmPageModel';
+  getMessagePageText,
+  getSignatureConfirmMessageContent,
+} from '../../pageModel/signatureConfirmMessage';
+import { buildSignatureConfirmPageModel } from '../../pageModel/signatureConfirmPageModel';
 import { SignatureConfirmTestIDs } from '../../testIDs';
 import { isSafeTxDelegateCall } from '../../utils/safeTransaction';
 
@@ -171,7 +166,7 @@ function MessageConfirm() {
     accountId,
     networkId,
     sourceInfo,
-    unsignedMessage: originalUnsignedMessage,
+    unsignedMessage,
     walletInternalSign,
     skipBackupCheck,
     swapInfo,
@@ -179,27 +174,6 @@ function MessageConfirm() {
     onFail,
     onCancel,
   } = route.params;
-
-  const unsignedMessage = useMemo(
-    () =>
-      prepareEvmSoftwareMessageForConfirmation({
-        unsignedMessage: originalUnsignedMessage,
-        networkId,
-        accountId,
-      }),
-    [originalUnsignedMessage, networkId, accountId],
-  );
-  const {
-    signer,
-    review: messageReview,
-    reviewFailed: isMessageReviewFailed,
-    retry: retrySignerLookup,
-  } = useMessageConfirmSigner({
-    unsignedMessage,
-    originalUnsignedMessage,
-    networkId,
-    accountId,
-  });
 
   const dappApprove = useDappApproveAction({
     id: sourceInfo?.id ?? '',
@@ -317,16 +291,9 @@ function MessageConfirm() {
       !skipBackupCheck,
   });
   const messageContent = useMemo(
-    () =>
-      signer
-        ? getSignatureConfirmMessageContent(unsignedMessage, signer)
-        : undefined,
-    [unsignedMessage, signer],
+    () => getSignatureConfirmMessageContent(unsignedMessage),
+    [unsignedMessage],
   );
-  const showRawTypedData =
-    messageContent?.kind === 'raw' &&
-    isEip712TypedDataMethod(unsignedMessage.type);
-  const messageText = messageReview.text;
   const typedData = useMemo(() => {
     const isTypedData = [
       EMessageTypesEth.TYPED_DATA_V1,
@@ -337,7 +304,7 @@ function MessageConfirm() {
       return undefined;
     }
     try {
-      const parsed: unknown = JSON.parse(messageText);
+      const parsed: unknown = JSON.parse(unsignedMessage.message);
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
         return parsed as ISignatureConfirmPageInput['typedData'];
       }
@@ -345,16 +312,17 @@ function MessageConfirm() {
       // Not JSON: the page shows the message as it came.
     }
     return undefined;
-  }, [messageText, unsignedMessage.type]);
+  }, [unsignedMessage.message, unsignedMessage.type]);
   const pageModel = useMemo(() => {
-    if (!isNewConfirmLayout || isMessageParserPending || !messageContent) {
+    if (!isNewConfirmLayout || isMessageParserPending) {
       return undefined;
     }
     const messageFormat: ISignatureConfirmPageInput['messageFormat'] =
       messageContent.kind === 'raw' ? 'hex' : messageContent.kind;
     // What is signed goes beyond the text the page shows (an Aptos message's prefix, address, app, chain and nonce).
     const isMessageInPart =
-      messageContent.kind === 'text' && messageText !== messageContent.text;
+      messageContent.kind === 'text' &&
+      getMessagePageText(unsignedMessage) !== messageContent.text;
     return buildSignatureConfirmPageModel({
       kind: 'message',
       // A fallback display is the app's own placeholder: the page shows the message instead.
@@ -367,7 +335,7 @@ function MessageConfirm() {
           : undefined) ?? '',
       origin: sourceInfo?.origin,
       typedData,
-      messageFormat: showRawTypedData ? 'rawTypedData' : messageFormat,
+      messageFormat,
       isMessageInPart,
       isDeviceSigned:
         accountUtils.isHwAccount({ accountId }) ||
@@ -382,8 +350,7 @@ function MessageConfirm() {
     sourceInfo?.origin,
     typedData,
     messageContent,
-    showRawTypedData,
-    messageText,
+    unsignedMessage,
   ]);
 
   const showMessageHeaderInfo = useMemo(
@@ -423,7 +390,6 @@ function MessageConfirm() {
   // layout keeps today's tick.
   const isRevoke =
     isNewConfirmLayout &&
-    !showRawTypedData &&
     (result && 'parseType' in result ? result.parseType : undefined) ===
       EParseTxType.RevokeApproval &&
     !isConfirmationRequired &&
@@ -468,18 +434,17 @@ function MessageConfirm() {
       urlSecurityInfo,
     ],
   );
-  const displayTitle = showRawTypedData ? undefined : parsedMessage?.title;
   const pageTitle = pageModel
     ? getSignatureConfirmPageTitle({
         intl,
         title: pageModel.title,
         fallback:
-          displayTitle ||
+          parsedMessage?.title ||
           intl.formatMessage({
             id: ETranslations.sig_signature_request_label,
           }),
       })
-    : displayTitle ||
+    : parsedMessage?.title ||
       intl.formatMessage({
         id: ETranslations.sig_signature_request_label,
       });
@@ -497,7 +462,7 @@ function MessageConfirm() {
     components: parsedMessage?.components,
     alerts: parsedMessage?.alerts,
     unsignedMessage,
-    isPlainText: messageContent?.kind === 'text',
+    isPlainText: messageContent.kind === 'text',
     accountAddress:
       result && 'accountAddress' in result ? result.accountAddress : undefined,
     alertTitle: isSafeTxDelegateCall(typedData)
@@ -555,38 +520,33 @@ function MessageConfirm() {
       ? { title: messageTitle, onBack: closeMessage }
       : findingDetails.pushedPage,
   });
-  const { selector: messageSelector, text: shownText } =
-    useMessageReviewSelection(messageReview, isMessageOpen);
+  const messageDataGroup = useMemo(
+    () => [{ title: 'DATA', data: getMessagePageText(unsignedMessage) }],
+    [unsignedMessage],
+  );
   const inPlaceDetails = useMemo(
     () =>
-      isMessageOpen ? (
-        <YStack>
-          {messageSelector}
-          <DataViewerPage dataGroup={[{ title: 'DATA', data: shownText }]} />
-        </YStack>
-      ) : null,
-    [isMessageOpen, messageSelector, shownText],
+      isMessageOpen ? <DataViewerPage dataGroup={messageDataGroup} /> : null,
+    [isMessageOpen, messageDataGroup],
   );
   // The page's header holds the copy, across from its ‹, as it does for a transaction's data.
   const { copyText } = useClipboard();
+  const messageText = messageDataGroup[0].data;
   const renderMessageCopy = useCallback(
     () => (
       <HeaderIconButton
         testID={SignatureConfirmTestIDs.DataViewerCopy}
         aria-label={intl.formatMessage({ id: ETranslations.global_copy })}
         icon="Copy3Outline"
-        disabled={!shownText}
-        onPress={() => copyText(shownText)}
+        disabled={!messageText}
+        onPress={() => copyText(messageText)}
       />
     ),
-    [copyText, intl, shownText],
+    [copyText, intl, messageText],
   );
 
   const renderMessageConfirmContent = useCallback(() => {
-    if (isMessageReviewFailed) {
-      return <MessageSignerLookupError onRetry={retrySignerLookup} />;
-    }
-    if ((!signer || isMessageParserPending) && !isNewConfirmLayout) {
+    if (isMessageParserPending && !isNewConfirmLayout) {
       return <SignatureConfirmLoading />;
     }
 
@@ -631,11 +591,9 @@ function MessageConfirm() {
                 ? () => <WalletBackupNote wallet={backupBlock.wallet} />
                 : undefined
             }
-            renderMessage={
-              messageContent
-                ? () => <SignatureConfirmMessage content={messageContent} />
-                : undefined
-            }
+            renderMessage={() => (
+              <SignatureConfirmMessage content={messageContent} />
+            )}
             renderDetails={() => (
               <SignatureConfirmRow label={messageTitle} onPress={openMessage}>
                 {null}
@@ -647,18 +605,9 @@ function MessageConfirm() {
             <MessageConfirmDetails
               accountId={accountId}
               networkId={networkId}
-              displayComponents={
-                showRawTypedData
-                  ? getFlaggedMessageAddresses(parsedMessage?.components ?? [])
-                  : (parsedMessage?.components ?? [])
-              }
+              displayComponents={parsedMessage?.components ?? []}
             />
-            {signer ? (
-              <MessageDataViewer
-                unsignedMessage={unsignedMessage}
-                signer={signer}
-              />
-            ) : null}
+            <MessageDataViewer unsignedMessage={unsignedMessage} />
           </>
         )}
         {isRead ? (
@@ -671,10 +620,7 @@ function MessageConfirm() {
         {isRead && swapInfo ? <SwapInfo data={swapInfo} /> : null}
         {/* The new page opens the message from Show more instead (S7.3). */}
         {isRead && !isNewConfirmLayout ? (
-          <MessageAdvancedSettings
-            unsignedMessage={unsignedMessage}
-            review={messageReview}
-          />
+          <MessageAdvancedSettings unsignedMessage={unsignedMessage} />
         ) : null}
       </YStack>
     );
@@ -701,12 +647,7 @@ function MessageConfirm() {
     backupBlock.wallet,
     isNewConfirmLayout,
     isMessageParserPending,
-    isMessageReviewFailed,
-    retrySignerLookup,
-    signer,
     parsedMessage,
-    showRawTypedData,
-    messageReview,
     showMessageHeaderInfo,
     sourceInfo,
     urlSecurityInfo,
@@ -767,8 +708,7 @@ function MessageConfirm() {
     }
   }, [sourceInfo, accountId, skipBackupCheck, isNewConfirmLayout]);
 
-  const isHeaderLoading =
-    isNewConfirmLayout && !pageModel && !isMessageReviewFailed;
+  const isHeaderLoading = isNewConfirmLayout && !pageModel;
   const confirmSheetScrollProps = useConfirmSheetScrollProps({
     isHeaderLoading,
   });
@@ -803,11 +743,6 @@ function MessageConfirm() {
               accountId={accountId}
               networkId={networkId}
               unsignedMessage={unsignedMessage}
-              originalUnsignedMessage={
-                unsignedMessage !== originalUnsignedMessage
-                  ? originalUnsignedMessage
-                  : undefined
-              }
               securityCheckConfirmation={securityCheckModel.confirmation}
               securityCheckAcknowledgementKey={
                 securityCheckModel.acknowledgementKey
@@ -815,7 +750,6 @@ function MessageConfirm() {
               isNewLayout={isNewConfirmLayout}
               isWalletNotBackedUp={backupBlock.isNotBackedUp}
               isPageLoading={!pageModel}
-              isMessageSignerBlocked={!signer}
               isInPlacePageOpen={isMessageOpen || findingDetails.isOpen}
               signGuardVerdict={signGuardVerdict}
               sourceInfo={sourceInfo}

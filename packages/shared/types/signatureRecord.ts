@@ -1,7 +1,6 @@
 import type { IVaultSettings } from '@onekeyhq/kit-bg/src/vaults/types';
 
 import type { IServerNetwork } from '.';
-import type { EHardwareVendor } from './device';
 import type { EEarnLabels } from './staking';
 
 export type IBaseToken = {
@@ -17,25 +16,12 @@ export type IBaseCreatedAt = {
 
 export type IBaseSignedMessageContentType = 'text' | 'json';
 
-export type ISignedMessageContext = {
-  method: string;
-  // Effective signing payload when it differs from the original request text.
-  signedPayload?: string;
-  // Set only when the signer is known to omit the message from the signature.
-  typedDataScope?: 'domain_only';
-};
-
-export type ISignatureDeviceLookupResult =
-  | { status: 'resolved'; vendor: EHardwareVendor }
-  | { status: 'missing_device' | 'read_failed' };
-
 export type IBaseSignedMessage = {
   networkId: string;
   title: string;
   address: string;
   contentType: IBaseSignedMessageContentType;
   message: string;
-  signingContext?: ISignedMessageContext;
 };
 
 export type ICreateSignedMessageParams = IBaseSignedMessage;
@@ -140,6 +126,6 @@ export type ISignatureItemQueryParams = {
   address?: string;
   limit?: number;
   offset?: number;
-  // Filtered continuation stays anchored across inserts ahead of the page.
+  // Continue after this record when new matches arrive between pages.
   afterId?: string;
 };

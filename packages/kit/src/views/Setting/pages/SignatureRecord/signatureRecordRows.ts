@@ -20,7 +20,6 @@ import type { EEarnLabels } from '@onekeyhq/shared/types/staking';
 
 import {
   formatSignedJsonPreview,
-  isEvmTypedDataRecord,
   scanSignedJsonPrimaryType,
 } from './signTextDetailModel';
 
@@ -580,13 +579,11 @@ export function getSignedMessagePreview(item: ISignedMessage): {
   body: string;
   primaryType?: string;
 } {
-  const source = item.signingContext?.signedPayload ?? item.message;
+  const source = item.message;
   const body = truncateNativeListText(source);
   if (item.contentType !== 'json') return { body };
 
-  const showPrimaryType =
-    isEvmTypedDataRecord(item) ||
-    (item.network?.impl === IMPL_EVM && item.signingContext === undefined);
+  const showPrimaryType = item.network?.impl === IMPL_EVM;
   if (source.length > MAX_NATIVE_LIST_TEXT_LENGTH) {
     const primaryType = showPrimaryType
       ? scanSignedJsonPrimaryType(source)

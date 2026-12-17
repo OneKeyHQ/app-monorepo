@@ -60,7 +60,6 @@ type IProps = {
   accountId: string;
   networkId: string;
   unsignedMessage: IUnsignedMessage;
-  originalUnsignedMessage?: IUnsignedMessage;
   // A site's message from a wallet that isn't backed up waits for the backup (S5.2).
   isWalletNotBackedUp?: boolean;
   securityCheckConfirmation: ISecurityCheckConfirmation;
@@ -69,7 +68,6 @@ type IProps = {
   isNewLayout?: boolean;
   // The message is still being read: the button waits, so nothing is signed before it is on screen.
   isPageLoading?: boolean;
-  isMessageSignerBlocked?: boolean;
   // The message is open in place of the request (S7.3): the page has no button until ‹ brings the request back.
   isInPlacePageOpen?: boolean;
   // What SignGuard said about the message, once its check has ended.
@@ -93,12 +91,10 @@ function MessageConfirmActions(props: IProps) {
     accountId,
     networkId,
     unsignedMessage,
-    originalUnsignedMessage,
     securityCheckConfirmation,
     securityCheckAcknowledgementKey,
     isNewLayout,
     isPageLoading,
-    isMessageSignerBlocked,
     isInPlacePageOpen,
     signGuardVerdict,
     sourceInfo,
@@ -217,7 +213,6 @@ function MessageConfirmActions(props: IProps) {
 
   const handleSignMessage = useCallback(
     async (close?: (extra?: { flag?: string }) => void) => {
-      if (isMessageSignerBlocked) return;
       if (sourceInfo) {
         const walletId = accountUtils.getWalletIdFromAccountId({
           accountId,
@@ -263,15 +258,11 @@ function MessageConfirmActions(props: IProps) {
       }
 
       try {
-        const { signature: result, history } =
-          await backgroundApiProxy.serviceSend.signMessageWithHistory({
-            unsignedMessage: originalUnsignedMessage ?? unsignedMessage,
-            ...(originalUnsignedMessage && {
-              confirmedMessage: unsignedMessage.message,
-            }),
-            networkId,
-            accountId,
-          });
+        const result = await backgroundApiProxy.serviceSend.signMessage({
+          unsignedMessage,
+          networkId,
+          accountId,
+        });
 
         // Bind referral code BEFORE resolving dappApprove
         // This ensures the referral binding completes before the window closes
@@ -296,7 +287,7 @@ function MessageConfirmActions(props: IProps) {
           await backgroundApiProxy.serviceSignature.addItemFromSignMessage({
             networkId,
             accountId,
-            ...history,
+            message: unsignedMessage.message,
             sourceInfo,
           });
         } catch {
@@ -331,12 +322,10 @@ function MessageConfirmActions(props: IProps) {
       }
     },
     [
-      isMessageSignerBlocked,
       sourceInfo,
       accountId,
       skipBackupCheck,
       unsignedMessage,
-      originalUnsignedMessage,
       network?.impl,
       networkId,
       onFail,
@@ -426,11 +415,7 @@ function MessageConfirmActions(props: IProps) {
           glyph={confirmGlyph}
           isInternalRequest={!sourceInfo?.origin}
           isSending={isLoading}
-          isBlocked={
-            isWatchOnly ||
-            Boolean(props.isWalletNotBackedUp) ||
-            Boolean(isMessageSignerBlocked)
-          }
+          isBlocked={isWatchOnly || Boolean(props.isWalletNotBackedUp)}
           isTicked={isTicked}
           tickTestID={SignatureConfirmTestIDs.MessageConfirmRiskCheckbox}
           onTick={setTicked}
@@ -497,9 +482,7 @@ function MessageConfirmActions(props: IProps) {
         confirmButtonProps={{
           loading: isLoading,
           disabled:
-            isMessageSignerBlocked ||
-            isSecurityCheckPending ||
-            (showTakeRiskAlert && !continueOperate),
+            isSecurityCheckPending || (showTakeRiskAlert && !continueOperate),
           variant: showTakeRiskAlert ? 'destructive' : 'primary',
         }}
       >

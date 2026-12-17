@@ -52,7 +52,6 @@ describe('module ID registry CLI helpers', () => {
     'node_modules/jsonc-parser/lib/esm/impl/format.js',
     'node_modules/jsonc-parser/lib/esm/impl/parser.js',
     'node_modules/jsonc-parser/lib/esm/impl/scanner.js',
-    'node_modules/lodash/clone.js',
     'packages/kit/src/views/Perp/components/TokenSelector/PerpNativeTokenSelectorList.tsx',
     'packages/kit/src/views/Perp/components/TokenSelector/perpTokenSelectorNativeRows.ts',
     'packages/kit/src/views/Perp/components/TokenSelector/useTokenSelectorFavoriteToggle.ts',

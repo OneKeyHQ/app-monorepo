@@ -23,14 +23,7 @@ import {
   EMessageTypesSolana,
 } from '@onekeyhq/shared/types/message';
 
-import { useMessageReviewSelection } from '../../../SignatureConfirm/hooks/useMessageReviewSelection';
-import { getMessageViewerText } from '../../../SignatureConfirm/pageModel/signatureConfirmMessage';
 import { DAppConnectionTestIDs } from '../../testIDs';
-
-import type {
-  IMessagePageReview,
-  ISignatureConfirmMessageSigner,
-} from '../../../SignatureConfirm/pageModel/signatureConfirmMessage';
 
 type ITypedDataV1 = {
   type: string;
@@ -40,12 +33,8 @@ type ITypedDataV1 = {
 
 function DAppSignMessageContent({
   unsignedMessage,
-  review,
-  signer,
 }: {
-  review: IMessagePageReview;
   unsignedMessage: IUnsignedMessage;
-  signer: ISignatureConfirmMessageSigner;
 }) {
   const intl = useIntl();
   const [showRawMessage, setShowRawMessage] = useState(false);
@@ -118,27 +107,30 @@ function DAppSignMessageContent({
 
       case EMessageTypesEth.TYPED_DATA_V3:
       case EMessageTypesEth.TYPED_DATA_V4: {
-        return getMessageViewerText(unsignedMessage, signer);
+        try {
+          let messageObject = JSON.parse(message);
+          // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+          messageObject = messageObject?.message ?? messageObject;
+          return JSON.stringify(
+            typeof messageObject === 'string'
+              ? (JSON.parse(messageObject) ?? {})
+              : messageObject,
+            null,
+            2,
+          );
+        } catch {
+          return message;
+        }
       }
 
       default: {
         return message;
       }
     }
-  }, [unsignedMessage, signer]);
+  }, [unsignedMessage]);
 
-  const { selector, text: reviewText } = useMessageReviewSelection(
-    review,
-    showRawMessage,
-  );
   const renderRawMessage = useCallback(() => {
-    const { type, message } = unsignedMessage;
-    const text =
-      type === EMessageTypesEth.TYPED_DATA_V1 ||
-      type === EMessageTypesEth.TYPED_DATA_V3 ||
-      type === EMessageTypesEth.TYPED_DATA_V4
-        ? reviewText
-        : message;
+    const { message, type } = unsignedMessage;
     if (
       type === EMessageTypesBtc.ECDSA ||
       type === EMessageTypesBtc.BIP322_SIMPLE ||
@@ -148,6 +140,19 @@ function DAppSignMessageContent({
       return null;
     }
 
+    let text = message;
+    if (
+      type === EMessageTypesEth.TYPED_DATA_V1 ||
+      type === EMessageTypesEth.TYPED_DATA_V3 ||
+      type === EMessageTypesEth.TYPED_DATA_V4
+    ) {
+      try {
+        text = JSON.parse(text);
+      } catch (e) {
+        console.error('Failed to parse typed data v4 message: ', e);
+      }
+      text = JSON.stringify(text, null, 2);
+    }
     return (
       <YStack gap="$2">
         <Button
@@ -163,13 +168,12 @@ function DAppSignMessageContent({
                 id: ETranslations.dapp_connect_view_full_message,
               })}
         </Button>
-        {selector}
         {showRawMessage ? (
           <TextAreaInput editable={false} numberOfLines={11} value={text} />
         ) : null}
       </YStack>
     );
-  }, [intl, unsignedMessage, selector, reviewText, showRawMessage]);
+  }, [intl, unsignedMessage, showRawMessage]);
 
   const primaryType = usePromiseResult(
     async () => parsePrimaryType({ unsignedMessage }),

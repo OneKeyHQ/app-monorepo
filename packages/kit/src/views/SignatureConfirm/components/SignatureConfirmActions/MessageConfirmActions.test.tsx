@@ -1,26 +1,13 @@
 /** @jest-environment jsdom */
 
-import type { ComponentProps, PropsWithChildren } from 'react';
-
 import { act, cleanup, render } from '@testing-library/react';
 
-import { validateTypedSignMessageDataV3V4 } from '@onekeyhq/shared/src/utils/messageUtils';
 import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 
 import MessageConfirmActions from './MessageConfirmActions';
 
 const mockFooterActions = jest.fn();
-const mockAddItemFromSignMessage = jest
-  .fn<Promise<void>, [unknown]>()
-  .mockResolvedValue(undefined);
-const mockResolve = jest.fn();
-const mockSignMessage = jest.fn(async (_params: unknown) => ({
-  signature: '0xsigned',
-  history: {
-    message: '0x00',
-    signingContext: { method: EMessageTypesEth.PERSONAL_SIGN },
-  },
-}));
+const mockSignMessage = jest.fn(async (_params: unknown) => '0xsigned');
 let mockIsAccepted = false;
 // The new page's footer: nothing to wait for, nothing found.
 const mockGuardReady = {
@@ -42,10 +29,11 @@ jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
 jest.mock('@onekeyhq/components', () => {
+  const { Fragment } = jest.requireActual<typeof import('react')>('react');
   return {
     Checkbox: () => null,
     Page: {
-      Footer: ({ children }: PropsWithChildren) => <>{children}</>,
+      Footer: Fragment,
       FooterActions: (props: unknown) => {
         mockFooterActions(props);
         return null;
@@ -60,13 +48,8 @@ jest.mock('@onekeyhq/components', () => {
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
-    serviceSend: {
-      signMessageWithHistory: (params: unknown) => mockSignMessage(params),
-    },
-    serviceSignature: {
-      addItemFromSignMessage: (params: unknown) =>
-        mockAddItemFromSignMessage(params),
-    },
+    serviceSend: { signMessage: (params: unknown) => mockSignMessage(params) },
+    serviceSignature: { addItemFromSignMessage: jest.fn() },
   },
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useAccountData', () => ({
@@ -78,7 +61,7 @@ jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useDappApproveAction', () => ({
   __esModule: true,
-  default: () => ({ resolve: mockResolve, reject: jest.fn() }),
+  default: () => ({ resolve: jest.fn(), reject: jest.fn() }),
 }));
 jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
   usePromiseResult: () => ({ result: undefined }),
@@ -142,17 +125,7 @@ describe('MessageConfirmActions on the new page', () => {
   });
   afterEach(cleanup);
 
-  const confirm = async (
-    state: Partial<typeof mockGuardReady>,
-    messageProps?: Pick<
-      ComponentProps<typeof MessageConfirmActions>,
-      'unsignedMessage' | 'originalUnsignedMessage'
-    >,
-    layoutProps?: Pick<
-      ComponentProps<typeof MessageConfirmActions>,
-      'isMessageSignerBlocked' | 'isNewLayout'
-    >,
-  ) => {
+  const confirm = async (state: Partial<typeof mockGuardReady>) => {
     mockGuard = { ...mockGuardReady, ...state };
     render(
       <MessageConfirmActions
@@ -165,69 +138,19 @@ describe('MessageConfirmActions on the new page', () => {
         securityCheckConfirmation="none"
         securityCheckAcknowledgementKey="message-1"
         isNewLayout
-        {...messageProps}
-        {...layoutProps}
       />,
     );
     const calls = mockFooterActions.mock.calls as [
-      {
-        confirmButton?: {
-          props: { onConfirm: () => void; isBlocked: boolean };
-        };
-        confirmButtonProps?: { disabled: boolean };
-        onConfirm?: () => Promise<void>;
-      },
+      { confirmButton?: { props: { onConfirm: () => void } } },
     ][];
-    const footer = calls[calls.length - 1][0];
     await act(async () => {
-      if (footer.confirmButton) {
-        footer.confirmButton.props.onConfirm();
-      } else {
-        await footer.onConfirm?.();
-      }
+      calls[calls.length - 1][0].confirmButton?.props.onConfirm();
     });
-    return footer;
   };
 
   it('signs once the check has ended with nothing to accept', async () => {
     await confirm({});
     expect(mockSignMessage).toHaveBeenCalledTimes(1);
-    expect(mockResolve).toHaveBeenCalledWith({ result: '0xsigned' });
-    expect(mockAddItemFromSignMessage).toHaveBeenCalledWith(
-      expect.objectContaining({
-        message: '0x00',
-        signingContext: { method: EMessageTypesEth.PERSONAL_SIGN },
-      }),
-    );
-  });
-
-  it('validates the displayed typed data and submits it with the original request', async () => {
-    const type = EMessageTypesEth.TYPED_DATA_V4;
-    const address = '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
-    const original = '{"message":{"value1":"5","proof":null}}';
-    const confirmed = '{"message":{"value":"5","value1":"5","proof":null}}';
-    const unsignedMessage = {
-      type,
-      message: confirmed,
-      payload: [address, confirmed],
-    };
-    const originalUnsignedMessage = {
-      type,
-      message: original,
-      payload: [address, original],
-    };
-    await confirm({}, { unsignedMessage, originalUnsignedMessage });
-    expect(validateTypedSignMessageDataV3V4).toHaveBeenCalledWith(
-      unsignedMessage,
-      '1',
-      'evm',
-    );
-    expect(mockSignMessage).toHaveBeenCalledWith({
-      unsignedMessage: originalUnsignedMessage,
-      confirmedMessage: confirmed,
-      networkId: 'evm--1',
-      accountId: 'hd-1--0',
-    });
   });
 
   it.each([
@@ -244,20 +167,4 @@ describe('MessageConfirmActions on the new page', () => {
     await confirm({ isCard: true, isTickNeeded: true });
     expect(mockSignMessage).toHaveBeenCalledTimes(1);
   });
-
-  it.each([true, false])(
-    'blocks signing while the signer lookup is unresolved (new layout: %s)',
-    async (isNewLayout) => {
-      const footer = await confirm({}, undefined, {
-        isNewLayout,
-        isMessageSignerBlocked: true,
-      });
-      expect(
-        isNewLayout
-          ? footer.confirmButton?.props.isBlocked
-          : footer.confirmButtonProps?.disabled,
-      ).toBe(true);
-      expect(mockSignMessage).not.toHaveBeenCalled();
-    },
-  );
 });

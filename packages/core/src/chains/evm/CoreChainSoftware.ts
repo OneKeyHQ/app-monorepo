@@ -2,6 +2,7 @@
 import { hexZeroPad } from '@ethersproject/bytes';
 import { keccak256 } from '@ethersproject/keccak256';
 import * as ethUtil from 'ethereumjs-util';
+import { isString } from 'lodash';
 
 import { decryptAsync, uncompressPublicKey } from '@onekeyhq/core/src/secret';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
@@ -134,15 +135,41 @@ export default class CoreChainSoftware extends CoreChainApiBase {
       payload,
       curve,
     });
+    let finalMessage: any = unsignedMsg.message;
+
+    if (isString(unsignedMsg.message)) {
+      // Special temporary fix for attribute name error on SpaceSwap
+      // https://onekeyhq.atlassian.net/browse/OK-18748
+      try {
+        const finalMessageParsed: {
+          message: { value1?: string; value?: string };
+        } = JSON.parse(unsignedMsg.message);
+        if (
+          finalMessageParsed?.message?.value1 !== undefined &&
+          finalMessageParsed?.message?.value === undefined &&
+          finalMessageParsed?.message
+        ) {
+          finalMessageParsed.message.value =
+            finalMessageParsed?.message?.value1;
+          finalMessage = JSON.stringify(finalMessageParsed);
+        } else {
+          finalMessage = unsignedMsg.message;
+        }
+      } catch (_e) {
+        finalMessage = unsignedMsg.message;
+      }
+    }
+
     const messageHash = hashMessage({
       messageType: unsignedMsg.type,
-      message: unsignedMsg.message,
+      message: finalMessage,
     });
 
     const [sig, recId] = await signer.sign(ethUtil.toBuffer(messageHash));
-    return ethUtil.addHexPrefix(
+    const result = ethUtil.addHexPrefix(
       Buffer.concat([sig, Buffer.from([recId + 27])]).toString('hex'),
     );
+    return result;
   }
 
   override async getAddressFromPrivate(

@@ -1648,31 +1648,6 @@ describe('ServiceSignatureConfirm.parseMessage', () => {
     jest.clearAllMocks();
   });
 
-  it('leaves custom EVM domain-only requests to local confirmation', async () => {
-    const getClient = jest.fn();
-    const service = new ServiceSignatureConfirm({
-      backgroundApi: {
-        serviceNetwork: { isCustomNetwork: jest.fn().mockResolvedValue(true) },
-        serviceGas: { getClient },
-      },
-    });
-    await expect(
-      service.parseMessage({
-        accountId,
-        networkId: 'evm--12345',
-        message: JSON.stringify({
-          primaryType: 'EIP712Domain',
-          types: {
-            EIP712Domain: [{ name: 'verifyingContract', type: 'address' }],
-          },
-          domain: { verifyingContract: evmChecksumAddress },
-          message: { verifyingContract: accountAddress },
-        }),
-      }),
-    ).resolves.toBeNull();
-    expect(getClient).not.toHaveBeenCalled();
-  });
-
   it('checksums EVM addresses on the parsed message display', async () => {
     const post = jest.fn().mockResolvedValue({
       data: {

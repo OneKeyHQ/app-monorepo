@@ -60,11 +60,9 @@ export const parsePrimaryType = ({
 
   try {
     const { message } = unsignedMessage;
-    const result = (
-      typeof message === 'string' ? JSON.parse(message) : message
-    ) as { primaryType?: unknown } | null;
+    const result = JSON.parse(message) as { primaryType?: string };
 
-    if (typeof result?.primaryType === 'string' && result.primaryType) {
+    if (result.primaryType) {
       return result.primaryType;
     }
   } catch {

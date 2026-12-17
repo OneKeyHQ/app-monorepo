@@ -39,7 +39,7 @@ class RealmSchemaSignMessage extends RealmObjectBase<IDBSignedMessage> {
       title: this.title,
       networkId: this.networkId,
       address: this.address,
-      contentType: this.contentType,
+      contentType: this.contentType as 'text' | 'json',
       message: this.message,
       createdAt: this.createdAt,
     };

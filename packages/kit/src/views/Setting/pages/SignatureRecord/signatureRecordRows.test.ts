@@ -3,7 +3,6 @@ import { validateSnapshot } from '@onekeyfe/react-native-native-list';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 import { ETransactionType } from '@onekeyhq/shared/types/signatureRecord';
 import type {
   IConnectedSite,
@@ -459,34 +458,8 @@ describe('buildSignedMessageRows', () => {
     message: 'hello',
     createdAt: 1_700_000_000_000,
     network,
-    signingContext: { method: EMessageTypesEth.TYPED_DATA_V4 },
     ...overrides,
   });
-
-  it.each([1, 5000])(
-    'uses the effective message for the preview and badge (padding %i)',
-    (length) => {
-      const signedPayload = JSON.stringify({
-        primaryType: 'Claim',
-        amount: '9',
-        padding: 'a'.repeat(length),
-      });
-      const preview = getSignedMessagePreview(
-        message({
-          contentType: 'json',
-          message: '{"primaryType":"Original","amount":"3"}',
-          signingContext: {
-            method: EMessageTypesEth.TYPED_DATA_V4,
-            signedPayload,
-          },
-        }),
-      );
-      expect(preview.primaryType).toBe('Claim');
-      expect(preview.body).toContain('"9"');
-      expect(preview.body).not.toContain('Original');
-      expect(preview.body.length).toBeLessThanOrEqual(4096);
-    },
-  );
 
   it('shows pretty JSON with the EIP-712 primary type badge', () => {
     const item = message({
@@ -532,38 +505,29 @@ describe('buildSignedMessageRows', () => {
     expect(body.body).toHaveLength(4096);
   });
 
-  it.each([
-    [{ method: EMessageTypesEth.PERSONAL_SIGN }, 'evm'],
-    [{ method: '' }, 'evm'],
-    [undefined, 'sol'],
-  ] as const)(
-    'keeps ordinary JSON previews free of typed-data badges (%s)',
-    (signingContext, impl) => {
-      const previewNetwork = { impl } as ISignedMessage['network'];
-      const short = '{"primaryType":"Permit","amount":42}';
-      const long = `{"primaryType":"Permit","text":"${'x'.repeat(5000)}"}`;
-      expect(
-        getSignedMessagePreview(
-          message({
-            contentType: 'json',
-            message: short,
-            signingContext,
-            network: previewNetwork,
-          }),
-        ),
-      ).toEqual({ body: '{\n  "primaryType": "Permit",\n  "amount": 42\n}' });
-      expect(
-        getSignedMessagePreview(
-          message({
-            contentType: 'json',
-            message: long,
-            signingContext,
-            network: previewNetwork,
-          }),
-        ),
-      ).toEqual({ body: long.slice(0, 4096) });
-    },
-  );
+  it('keeps non-EVM JSON previews free of typed-data badges', () => {
+    const previewNetwork = { impl: 'sol' } as ISignedMessage['network'];
+    const short = '{"primaryType":"Permit","amount":42}';
+    const long = `{"primaryType":"Permit","text":"${'x'.repeat(5000)}"}`;
+    expect(
+      getSignedMessagePreview(
+        message({
+          contentType: 'json',
+          message: short,
+          network: previewNetwork,
+        }),
+      ),
+    ).toEqual({ body: '{\n  "primaryType": "Permit",\n  "amount": 42\n}' });
+    expect(
+      getSignedMessagePreview(
+        message({
+          contentType: 'json',
+          message: long,
+          network: previewNetwork,
+        }),
+      ),
+    ).toEqual({ body: long.slice(0, 4096) });
+  });
 
   it.each(['', `,"text":"${'x'.repeat(5000)}"`])(
     'restores the legacy EVM primary type badge without changing the original message %#',
@@ -572,7 +536,6 @@ describe('buildSignedMessageRows', () => {
       const legacy = message({
         contentType: 'json',
         message: source,
-        signingContext: undefined,
       });
       expect(getSignedMessagePreview(legacy)).toMatchObject({
         primaryType: 'Permit',
@@ -634,7 +597,6 @@ describe('buildSignedMessageRows', () => {
           message({
             contentType: 'json',
             message: source,
-            signingContext: undefined,
           }),
         ).primaryType,
       ).toBe(expected);
