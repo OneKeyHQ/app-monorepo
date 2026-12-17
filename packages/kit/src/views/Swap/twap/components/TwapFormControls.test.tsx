@@ -7,9 +7,14 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import type { ISwapTwapQuoteResult } from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
-import { TwapRateProviderRow, TwapScheduleControls } from './TwapFormControls';
+import {
+  TwapPriceProtectionCard,
+  TwapRateProviderRow,
+  TwapScheduleControls,
+} from './TwapFormControls';
 
 jest.mock('@onekeyhq/components', () => {
+  const { forwardRef } = jest.requireActual<typeof import('react')>('react');
   function MockBox({
     children,
     onPress,
@@ -25,23 +30,35 @@ jest.mock('@onekeyhq/components', () => {
   function MockText({ children }: PropsWithChildren) {
     return <span>{children}</span>;
   }
-  function MockInput({
-    testID,
-    value,
-    onChangeText,
-    onBlur,
-  }: {
-    testID?: string;
-    value?: string;
-    onChangeText?: (text: string) => void;
-    onBlur?: () => void;
-  }) {
+  const MockInput = forwardRef<
+    HTMLInputElement,
+    {
+      testID?: string;
+      value?: string;
+      onChangeText?: (text: string) => void;
+      onBlur?: () => void;
+    }
+  >(function MockInput({ testID, value, onChangeText, onBlur }, ref) {
     return (
       <input
+        ref={ref}
         data-testid={testID}
         value={value ?? ''}
         onChange={(event) => onChangeText?.(event.target.value)}
         onBlur={() => onBlur?.()}
+      />
+    );
+  });
+  function MockTooltip({
+    triggerProps,
+  }: {
+    triggerProps?: { testID?: string };
+  }) {
+    return (
+      <button
+        type="button"
+        aria-label="info"
+        data-testid={triggerProps?.testID}
       />
     );
   }
@@ -61,7 +78,7 @@ jest.mock('@onekeyhq/components', () => {
     Image: () => null,
     Input: MockInput,
     Notice: MockBox,
-    Popover: MockBox,
+    Popover: { Tooltip: MockTooltip },
     Select: MockSelect,
     SizableText: MockText,
     Stack: MockBox,
@@ -282,6 +299,27 @@ describe('TwapScheduleControls parts input', () => {
       />,
     );
     expect(input.value).toBe('4');
+  });
+});
+
+describe('TwapPriceProtectionCard', () => {
+  it('edits from anywhere on the row, except the info icon', () => {
+    render(
+      <TwapPriceProtectionCard
+        priceProtectionPercent={5}
+        protectionTier={{ defaultPercent: 5, confirmAbovePercent: 20 }}
+        onPriceProtectionChange={jest.fn()}
+        priceProtectionConfirmed={false}
+        onPriceProtectionConfirmedChange={jest.fn()}
+      />,
+    );
+    const input = screen.getByTestId('swap-twap-protection-input');
+
+    fireEvent.click(screen.getByTestId('swap-twap-protection-info'));
+    expect(document.activeElement).not.toBe(input);
+
+    fireEvent.click(screen.getByText('swap_twap_price_protection__title'));
+    expect(document.activeElement).toBe(input);
   });
 });
 

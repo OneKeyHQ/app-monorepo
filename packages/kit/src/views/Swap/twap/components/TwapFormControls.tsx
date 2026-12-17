@@ -319,6 +319,7 @@ export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
   onPriceProtectionConfirmedChange: (confirmed: boolean) => void;
 }) {
   const intl = useIntl();
+  const percentInputRef = useRef<IInputRef>(null);
   const [percentDraft, setPercentDraft] = useState(() =>
     String(priceProtectionPercent),
   );
@@ -376,108 +377,68 @@ export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
     [onPriceProtectionChange, priceProtectionPercent],
   );
 
-  const handleStep = useCallback(
-    (delta: number) => {
-      const next = Math.max(
-        0.1,
-        Math.min(50, Number((priceProtectionPercent + delta).toFixed(2))),
-      );
-      onPriceProtectionChange(next);
-    },
-    [onPriceProtectionChange, priceProtectionPercent],
-  );
-
   const needsHighProtectionConfirm =
     priceProtectionPercent > protectionTier.confirmAbovePercent;
 
   return (
-    <YStack px="$4" py="$3.5" gap="$2.5" bg="$bgSubdued" borderRadius="$3">
-      <XStack alignItems="center" justifyContent="space-between" gap="$2">
+    <YStack bg="$bgSubdued" borderRadius="$3">
+      <XStack
+        p="$4"
+        minHeight={60}
+        alignItems="center"
+        justifyContent="space-between"
+        gap="$2"
+        // As on the parts card, the whole row focuses the field.
+        onPress={() => percentInputRef.current?.focus()}
+      >
         <XStack alignItems="center" gap="$1.5" flexShrink={1}>
-          <Icon name="ShieldCheckDoneOutline" size="$5" color="$icon" />
-          <SizableText size="$bodyLgMedium" color="$text">
+          <Icon
+            name="ShieldCheckDoneOutline"
+            size="$4.5"
+            color="$iconSubdued"
+          />
+          <SizableText size="$bodyMd" color="$textSubdued" flexShrink={1}>
             {intl.formatMessage({
               id: ETranslations.swap_twap_price_protection__title,
             })}
           </SizableText>
-          <Popover.Tooltip
-            title={intl.formatMessage({
-              id: ETranslations.swap_twap_price_protection__title,
-            })}
-            placement="top-start"
-            renderContent={
-              <SizableText p="$5" $gtMd={{ size: '$bodyMd' }}>
-                {intl.formatMessage(
-                  { id: ETranslations.swap_twap_price_protection__desc },
-                  { percent: priceProtectionPercent },
-                )}
-              </SizableText>
-            }
-            triggerProps={{ testID: 'swap-twap-protection-info' }}
-          />
+          {/* Presses on the icon or in its popover must not focus the field. */}
+          <Stack onPress={(event) => event.stopPropagation()}>
+            <Popover.Tooltip
+              title={intl.formatMessage({
+                id: ETranslations.swap_twap_price_protection__title,
+              })}
+              placement="top-start"
+              renderContent={
+                <SizableText p="$5" $gtMd={{ size: '$bodyMd' }}>
+                  {intl.formatMessage(
+                    { id: ETranslations.swap_twap_price_protection__desc },
+                    { percent: priceProtectionPercent },
+                  )}
+                </SizableText>
+              }
+              triggerProps={{ testID: 'swap-twap-protection-info' }}
+            />
+          </Stack>
         </XStack>
 
-        <XStack
-          bg="$bg"
-          borderRadius={10}
-          pl="$3"
-          pr="$3.5"
-          py="$1.5"
-          alignItems="center"
-          gap="$1.5"
-          // Grows for long values such as 12.34 instead of clipping them.
-          minWidth={120}
-          justifyContent="space-between"
-        >
-          <YStack justifyContent="center" alignItems="center">
-            <Stack
-              cursor="pointer"
-              hitSlop={4}
-              onPress={() => handleStep(1)}
-              hoverStyle={{ opacity: 0.7 }}
-            >
-              <Icon
-                name="ChevronTopSmallOutline"
-                size="$4"
-                color="$iconSubdued"
-              />
-            </Stack>
-            <Stack
-              cursor="pointer"
-              hitSlop={4}
-              onPress={() => handleStep(-1)}
-              hoverStyle={{ opacity: 0.7 }}
-            >
-              <Icon
-                name="ChevronDownSmallOutline"
-                size="$4"
-                color="$iconSubdued"
-              />
-            </Stack>
-          </YStack>
-
-          <XStack
-            alignItems="center"
-            justifyContent="flex-end"
-            gap="$0.5"
-            flex={1}
-          >
-            <TwapNumberInput
-              testID="swap-twap-protection-input"
-              value={percentDraft}
-              keyboardType="decimal-pad"
-              onChangeText={handlePercentChangeText}
-              onBlur={() => commitPercentDraft(percentDraft)}
-            />
-            <SizableText size="$bodyLgMedium" color="$textSubdued">
-              %
-            </SizableText>
-          </XStack>
+        <XStack alignItems="center" gap="$0.5" flexShrink={0}>
+          <TwapNumberInput
+            ref={percentInputRef}
+            testID="swap-twap-protection-input"
+            value={percentDraft}
+            keyboardType="decimal-pad"
+            onChangeText={handlePercentChangeText}
+            onBlur={() => commitPercentDraft(percentDraft)}
+          />
+          <SizableText size="$bodyLgMedium" color="$textSubdued">
+            %
+          </SizableText>
         </XStack>
       </XStack>
 
       {needsHighProtectionConfirm ? (
-        <YStack gap="$2.5" pt="$1">
+        <YStack gap="$2.5" px="$4" pb="$4">
           <Notice
             type="warning"
             title={intl.formatMessage(
