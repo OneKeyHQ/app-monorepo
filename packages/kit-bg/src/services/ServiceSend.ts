@@ -4240,6 +4240,32 @@ class ServiceSend extends ServiceBase {
     )
       assertNoHardwareCloudSyncSigningRequest(validUnsignedMessage.message);
 
+    // Validate the same parsed representation used in confirmation before
+    // authorization. Forwarding keyrings intentionally use the input text.
+    const effectiveMessage = validUnsignedMessage.message;
+    const keyring = vault.keyring;
+    let parsedReview: string | undefined;
+    if (
+      isEip712TypedDataMethod(validUnsignedMessage.type) &&
+      typeof effectiveMessage === 'string'
+    ) {
+      const isConflux = networkUtils.getNetworkImpl({ networkId }) === IMPL_CFX;
+      const keystone = vault.keyringMap?.hwKeystone;
+      if (
+        isConflux ||
+        (networkUtils.isEvmNetwork({ networkId }) &&
+          !accountUtils.isQrAccount({ accountId }) &&
+          !accountUtils.isExternalAccount({ accountId }) &&
+          !(keystone && keyring instanceof keystone))
+      ) {
+        parsedReview = normalizeTypedDataJsonNumbers(effectiveMessage, {
+          isConflux,
+        });
+        if (parsedReview === undefined)
+          throw new OneKeyLocalError('Invalid typed data');
+      }
+    }
+
     const kdfParams = useNonBlockingKdf
       ? getPbkdf2KdfParamsForNonDbTxNoCache()
       : undefined;
@@ -4250,7 +4276,6 @@ class ServiceSend extends ServiceBase {
         reason: EReasonForNeedPassword.CreateTransaction,
         kdfParams,
       });
-    const effectiveMessage = validUnsignedMessage.message;
     const isExternalEvmHistory =
       originalMessage !== undefined &&
       networkUtils.isEvmNetwork({ networkId }) &&
@@ -4271,7 +4296,6 @@ class ServiceSend extends ServiceBase {
         }
       }
     }
-    const keyring = vault.keyring;
     const signature =
       await this.backgroundApi.serviceHardwareUI.withHardwareProcessing(
         async () => {
@@ -4307,13 +4331,7 @@ class ServiceSend extends ServiceBase {
     if (networkUtils.getNetworkImpl({ networkId }) === IMPL_CFX) {
       // Both Conflux signers parse the local input, including after a failed
       // cleanup. Conflux has no EVM domain-only history marker.
-      const input =
-        typeof effectiveMessage === 'string'
-          ? effectiveMessage
-          : originalMessage;
-      const historyPayload = normalizeTypedDataJsonNumbers(input, {
-        isConflux: true,
-      });
+      const historyPayload = parsedReview ?? originalMessage;
       return {
         signature,
         signedPayload:
@@ -4342,19 +4360,7 @@ class ServiceSend extends ServiceBase {
     if (typeof effectiveMessage !== 'string') {
       return { signature, typedDataScope, signedPayload: undefined };
     }
-    let historyPayload = effectiveMessage;
-    if (
-      effectiveMessage === originalMessage &&
-      isEip712TypedDataMethod(validUnsignedMessage.type) &&
-      !accountUtils.isQrAccount({ accountId }) &&
-      !accountUtils.isExternalAccount({ accountId })
-    ) {
-      // Software, OneKey, Ledger and Trezor parse this JSON even when cleanup
-      // falls back to the original text. Keystone signs the JSON bytes.
-      if (!hwKeystone || !(keyring instanceof hwKeystone)) {
-        historyPayload = normalizeTypedDataJsonNumbers(effectiveMessage);
-      }
-    }
+    const historyPayload = parsedReview ?? effectiveMessage;
     return {
       signature,
       typedDataScope,

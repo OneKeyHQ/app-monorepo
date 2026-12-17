@@ -146,6 +146,7 @@ function SignMessageModal() {
   );
   const signerLookup = useMessageConfirmSigner({
     unsignedMessage,
+    originalUnsignedMessage,
     networkId,
     accountId,
   });
@@ -154,12 +155,12 @@ function SignMessageModal() {
   if (signer) {
     messageContent = (
       <DAppSignMessageContent
-        originalUnsignedMessage={originalUnsignedMessage}
+        review={signerLookup.review}
         unsignedMessage={unsignedMessage}
         signer={signer}
       />
     );
-  } else if (signerLookup.lookupFailed) {
+  } else if (signerLookup.reviewFailed) {
     messageContent = <MessageSignerLookupError onRetry={signerLookup.retry} />;
   }
 

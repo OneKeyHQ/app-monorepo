@@ -6,14 +6,19 @@ import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { isEip712TypedDataMethod } from '@onekeyhq/shared/src/utils/eip712Utils';
 
-import { isEvmHardwareMessageSigner } from '../pageModel/signatureConfirmMessage';
+import {
+  getMessagePageReview,
+  isEvmHardwareMessageSigner,
+} from '../pageModel/signatureConfirmMessage';
 
 export function useMessageConfirmSigner({
   unsignedMessage,
+  originalUnsignedMessage,
   networkId,
   accountId,
 }: {
   unsignedMessage: IUnsignedMessage;
+  originalUnsignedMessage: IUnsignedMessage;
   networkId: string;
   accountId: string;
 }) {
@@ -56,5 +61,18 @@ export function useMessageConfirmSigner({
     return { networkId, accountId, hardwareVendor: vendor ?? undefined };
   }, [needsVendor, vendor, networkId, accountId]);
 
-  return { signer, lookupFailed: vendor === null, retry };
+  const review = useMemo(
+    () =>
+      signer
+        ? getMessagePageReview(unsignedMessage, signer, originalUnsignedMessage)
+        : { text: '' },
+    [unsignedMessage, signer, originalUnsignedMessage],
+  );
+
+  return {
+    review,
+    signer: review.invalid ? undefined : signer,
+    reviewFailed: vendor === null || Boolean(review.invalid),
+    retry: review.invalid ? undefined : retry,
+  };
 }

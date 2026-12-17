@@ -254,6 +254,37 @@ describe('signMessageWithHistory', () => {
     },
   );
 
+  it.each(['cfx--1029', 'evm--1'])(
+    'matches the parsed review and blocks unrepresentable declared values before authorization on %s',
+    async (chain) => {
+      const { service, prompt, signMessage } = createHarness();
+      const message =
+        '{"types":{"EIP712Domain":[],"Transfer":[{"name":"amount","type":"uint256","metadata":1e400}]},"primaryType":"Transfer","domain":{},"message":{"amount":"5","amount":"7"}}';
+      const params = {
+        networkId: chain,
+        accountId: chain.startsWith('cfx') ? 'hw-1--0' : accountId,
+        unsignedMessage: { type, message: message.replace('"7"', '1e400') },
+      };
+      await expect(service.signMessageWithHistory(params)).rejects.toThrow(
+        'Invalid typed data',
+      );
+      await expect(service.signMessage(params)).rejects.toThrow(
+        'Invalid typed data',
+      );
+      expect(prompt).not.toHaveBeenCalled();
+      expect(signMessage).not.toHaveBeenCalled();
+      const result = await service.signMessageWithHistory({
+        ...params,
+        unsignedMessage: { type, message },
+      });
+      expect(signMessage.mock.calls[0][0].messages[0].message).toBe(message);
+      const payload = result.history.signingContext.signedPayload ?? '';
+      expect(payload).not.toContain('"5"');
+      expect(payload).not.toContain('metadata');
+      expect(JSON.parse(payload)).toMatchObject({ message: { amount: '7' } });
+    },
+  );
+
   const typedMessage = {
     types: {
       EIP712Domain: [],

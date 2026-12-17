@@ -97,9 +97,10 @@ jest.mock('@onekeyhq/components', () => {
       </>
     ),
     Button,
-    Empty: ({ buttonProps }: { buttonProps: Parameters<typeof Button>[0] }) => (
-      <Button {...buttonProps} testID={buttonProps.testID} />
-    ),
+    Empty: ({ buttonProps }: { buttonProps?: Parameters<typeof Button>[0] }) =>
+      buttonProps ? (
+        <Button {...buttonProps} testID={buttonProps.testID} />
+      ) : null,
     TextAreaInput: ({ value }: { value: string }) => (
       <textarea readOnly value={value} />
     ),
@@ -308,6 +309,24 @@ it('waits for the device and shows the signed Trezor domain and the full request
     networkId: domainOnlyRequest.networkId,
     unsignedMessage: domainOnlyRequest.unsignedMessage,
   });
+});
+
+it('blocks approval when the parsed signing amount cannot be displayed', async () => {
+  mockRequest = {
+    ...softwareRequest,
+    unsignedMessage: {
+      type: EMessageTypesEth.TYPED_DATA_V4,
+      message:
+        '{"types":{"EIP712Domain":[],"Transfer":[{"name":"amount","type":"uint256"}]},"primaryType":"Transfer","domain":{},"message":{"amount":"5","amount":1e400}}',
+    },
+  };
+  await act(async () => {
+    render(<SignMessageModal />);
+  });
+  expect(footer().confirmButtonProps.disabled).toBe(true);
+  expect(screen.queryByRole('textbox')).toBeNull();
+  await act(async () => footer().onConfirm(jest.fn()));
+  expect(mockSign).not.toHaveBeenCalled();
 });
 
 it('shows the external RPC amount unchanged in the summary and expanded message', async () => {

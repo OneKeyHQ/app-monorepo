@@ -104,10 +104,7 @@ import SwapInfo from '../../components/SwapInfo';
 import { useMessageConfirmSigner } from '../../hooks/useMessageConfirmSigner';
 import { useMessageReviewSelection } from '../../hooks/useMessageReviewSelection';
 import { useTransactionSecurityCheck } from '../../hooks/useTransactionSecurityCheck';
-import {
-  getMessagePageReview,
-  getSignatureConfirmMessageContent,
-} from '../../pageModel/signatureConfirmMessage';
+import { getSignatureConfirmMessageContent } from '../../pageModel/signatureConfirmMessage';
 import {
   buildSignatureConfirmPageModel,
   getFlaggedMessageAddresses,
@@ -194,9 +191,15 @@ function MessageConfirm() {
   );
   const {
     signer,
-    lookupFailed: isSignerLookupFailed,
+    review: messageReview,
+    reviewFailed: isMessageReviewFailed,
     retry: retrySignerLookup,
-  } = useMessageConfirmSigner({ unsignedMessage, networkId, accountId });
+  } = useMessageConfirmSigner({
+    unsignedMessage,
+    originalUnsignedMessage,
+    networkId,
+    accountId,
+  });
 
   const dappApprove = useDappApproveAction({
     id: sourceInfo?.id ?? '',
@@ -323,13 +326,6 @@ function MessageConfirm() {
   const showRawTypedData =
     messageContent?.kind === 'raw' &&
     isEip712TypedDataMethod(unsignedMessage.type);
-  const messageReview = useMemo(
-    () =>
-      signer
-        ? getMessagePageReview(unsignedMessage, signer, originalUnsignedMessage)
-        : { text: '' },
-    [unsignedMessage, signer, originalUnsignedMessage],
-  );
   const messageText = messageReview.text;
   const typedData = useMemo(() => {
     const isTypedData = [
@@ -587,7 +583,7 @@ function MessageConfirm() {
   );
 
   const renderMessageConfirmContent = useCallback(() => {
-    if (isSignerLookupFailed) {
+    if (isMessageReviewFailed) {
       return <MessageSignerLookupError onRetry={retrySignerLookup} />;
     }
     if ((!signer || isMessageParserPending) && !isNewConfirmLayout) {
@@ -705,7 +701,7 @@ function MessageConfirm() {
     backupBlock.wallet,
     isNewConfirmLayout,
     isMessageParserPending,
-    isSignerLookupFailed,
+    isMessageReviewFailed,
     retrySignerLookup,
     signer,
     parsedMessage,
@@ -772,7 +768,7 @@ function MessageConfirm() {
   }, [sourceInfo, accountId, skipBackupCheck, isNewConfirmLayout]);
 
   const isHeaderLoading =
-    isNewConfirmLayout && !pageModel && !isSignerLookupFailed;
+    isNewConfirmLayout && !pageModel && !isMessageReviewFailed;
   const confirmSheetScrollProps = useConfirmSheetScrollProps({
     isHeaderLoading,
   });

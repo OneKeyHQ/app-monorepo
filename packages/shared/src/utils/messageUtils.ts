@@ -64,8 +64,18 @@ function projectParsedTypedData(source: string, isConflux: boolean) {
     if (!Object.hasOwn(types, primaryType)) return undefined;
     const domainType =
       isConflux && types.CIP23Domain?.length ? 'CIP23Domain' : 'EIP712Domain';
+    // The type hash uses the ordered name/type pairs, never declaration
+    // metadata. Do not reintroduce rejected values through the schema.
+    const declarations = Object.fromEntries(
+      Object.entries(types).map(([key, entries]) => {
+        const fields = readEip712TypeFields(entries);
+        if (!fields)
+          throw new OneKeyLocalError('Invalid typed data declaration');
+        return [key, Array.from(fields, ([name, type]) => ({ name, type }))];
+      }),
+    );
     return serializeEip712Message({
-      types,
+      types: declarations,
       primaryType,
       domain: projectTypedDataValue(domain, domainType, {
         EIP712Domain: [],
@@ -81,7 +91,7 @@ function projectParsedTypedData(source: string, isConflux: boolean) {
 export function normalizeTypedDataJsonNumbers(
   source: string,
   { isConflux = false }: { isConflux?: boolean } = {},
-): string {
+): string | undefined {
   let hasNonFinite = false;
   // Match whole strings first so quoted numbers and escaped text stay intact.
   const normalized = source.replace(
@@ -96,9 +106,9 @@ export function normalizeTypedDataJsonNumbers(
       return Object.is(value, -0) ? '-0' : String(value);
     },
   );
-  return hasNonFinite
-    ? (projectParsedTypedData(source, isConflux) ?? normalized)
-    : normalized;
+  // Never fall back to the unparsed text for a JSON signer. It can
+  // contain duplicate keys and show an amount the signer discarded.
+  return hasNonFinite ? projectParsedTypedData(source, isConflux) : normalized;
 }
 
 // Keep external confirmation, history and the connector on the same RPC

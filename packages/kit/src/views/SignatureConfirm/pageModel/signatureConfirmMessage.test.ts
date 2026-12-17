@@ -369,6 +369,34 @@ describe('local EVM confirmation', () => {
     },
   );
 
+  it.each(['cfx--1029', 'evm--1'])(
+    'reviews only the parsed amount when a type carries overflow metadata on %s',
+    (chain) => {
+      const message =
+        '{"types":{"EIP712Domain":[],"Transfer":[{"name":"amount","type":"uint256","metadata":1e400}]},"primaryType":"Transfer","domain":{},"message":{"amount":"5","amount":"7"}}';
+      const request = { type: EMessageTypesEth.TYPED_DATA_V4, message };
+      const signer = {
+        networkId: chain,
+        accountId: chain.startsWith('cfx') ? 'hw-1--0' : 'hd-1--0',
+      };
+      const review = getMessagePageReview(request, signer);
+      expect(review.text).not.toContain('"5"');
+      expect(JSON.parse(review.text)).toEqual({
+        types: {
+          EIP712Domain: [],
+          Transfer: [{ name: 'amount', type: 'uint256' }],
+        },
+        primaryType: 'Transfer',
+        domain: {},
+        message: { amount: '7' },
+      });
+      expect(JSON.parse(getMessageViewerText(request, signer))).toEqual({
+        amount: '7',
+      });
+      expect(request.message).toBe(message);
+    },
+  );
+
   it('does not use a supplied Conflux declaration for an EVM domain', () => {
     const message =
       '{"primaryType":"Claim","types":{"EIP712Domain":[{"name":"name","type":"string"}],"CIP23Domain":[{"name":"other","type":"string"}],"Claim":[]},"domain":{"name":"EVM","other":"Decoy","unused":1e400},"message":{}}';

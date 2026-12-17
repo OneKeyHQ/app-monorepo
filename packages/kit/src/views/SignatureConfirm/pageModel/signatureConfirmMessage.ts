@@ -177,14 +177,22 @@ export function getMessageViewerText(
 
 // The message as Show more opens it (S7.3): typed data whole, its domain and types included, laid out; anything else
 // as the message viewer reads it.
-export type IMessagePageReview = { text: string; original?: string };
+export type IMessagePageReview = {
+  text: string;
+  original?: string;
+  invalid?: boolean;
+};
 
 export function getMessagePageReview(
   request: IUnsignedMessage,
   signer?: ISignatureConfirmMessageSigner,
   originalRequest: IUnsignedMessage = request,
 ): IMessagePageReview {
-  const { unsignedMessage, verbatim } = getReviewInput(request, signer);
+  const { unsignedMessage, verbatim, invalid } = getReviewInput(
+    request,
+    signer,
+  );
+  if (invalid) return { text: '', invalid: true };
   const text = verbatim ?? formatMessagePageText(unsignedMessage, signer);
   if (!isEip712TypedDataMethod(request.type)) return { text };
   const raw: unknown = originalRequest.message;
@@ -281,7 +289,7 @@ function parseDisplayJson(source: string): unknown {
 function getReviewInput(
   request: IUnsignedMessage,
   signer?: ISignatureConfirmMessageSigner,
-): { unsignedMessage: IUnsignedMessage; verbatim?: string } {
+): { unsignedMessage: IUnsignedMessage; verbatim?: string; invalid?: boolean } {
   if (!signer || !isEip712TypedDataMethod(request.type))
     return { unsignedMessage: request };
   const isEvm = networkUtils.isEvmNetwork(signer);
@@ -325,6 +333,8 @@ function getReviewInput(
       } catch {
         return { unsignedMessage: request, verbatim: message };
       }
+    } else if (normalized === undefined) {
+      return { unsignedMessage: request, verbatim: '', invalid: true };
     } else {
       message = normalized;
     }

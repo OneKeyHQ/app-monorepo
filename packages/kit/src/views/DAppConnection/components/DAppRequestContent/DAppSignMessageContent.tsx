@@ -24,13 +24,13 @@ import {
 } from '@onekeyhq/shared/types/message';
 
 import { useMessageReviewSelection } from '../../../SignatureConfirm/hooks/useMessageReviewSelection';
-import {
-  getMessagePageReview,
-  getMessageViewerText,
-} from '../../../SignatureConfirm/pageModel/signatureConfirmMessage';
+import { getMessageViewerText } from '../../../SignatureConfirm/pageModel/signatureConfirmMessage';
 import { DAppConnectionTestIDs } from '../../testIDs';
 
-import type { ISignatureConfirmMessageSigner } from '../../../SignatureConfirm/pageModel/signatureConfirmMessage';
+import type {
+  IMessagePageReview,
+  ISignatureConfirmMessageSigner,
+} from '../../../SignatureConfirm/pageModel/signatureConfirmMessage';
 
 type ITypedDataV1 = {
   type: string;
@@ -40,10 +40,10 @@ type ITypedDataV1 = {
 
 function DAppSignMessageContent({
   unsignedMessage,
-  originalUnsignedMessage,
+  review,
   signer,
 }: {
-  originalUnsignedMessage: IUnsignedMessage;
+  review: IMessagePageReview;
   unsignedMessage: IUnsignedMessage;
   signer: ISignatureConfirmMessageSigner;
 }) {
@@ -127,23 +127,18 @@ function DAppSignMessageContent({
     }
   }, [unsignedMessage, signer]);
 
-  const review = useMemo(() => {
+  const { selector, text: reviewText } = useMessageReviewSelection(
+    review,
+    showRawMessage,
+  );
+  const renderRawMessage = useCallback(() => {
     const { type, message } = unsignedMessage;
-    if (
+    const text =
       type === EMessageTypesEth.TYPED_DATA_V1 ||
       type === EMessageTypesEth.TYPED_DATA_V3 ||
       type === EMessageTypesEth.TYPED_DATA_V4
-    )
-      return getMessagePageReview(
-        unsignedMessage,
-        signer,
-        originalUnsignedMessage,
-      );
-    return { text: message };
-  }, [unsignedMessage, signer, originalUnsignedMessage]);
-  const { selector, text } = useMessageReviewSelection(review, showRawMessage);
-  const renderRawMessage = useCallback(() => {
-    const { type } = unsignedMessage;
+        ? reviewText
+        : message;
     if (
       type === EMessageTypesBtc.ECDSA ||
       type === EMessageTypesBtc.BIP322_SIMPLE ||
@@ -174,7 +169,7 @@ function DAppSignMessageContent({
         ) : null}
       </YStack>
     );
-  }, [intl, unsignedMessage, selector, text, showRawMessage]);
+  }, [intl, unsignedMessage, selector, reviewText, showRawMessage]);
 
   const primaryType = usePromiseResult(
     async () => parsePrimaryType({ unsignedMessage }),
