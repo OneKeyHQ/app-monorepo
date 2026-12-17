@@ -41,10 +41,10 @@ import type { RouteProp } from '@react-navigation/core';
 // TODO(i18n): draft copy, replace with keys once added to onekey-i18n.
 const KYT_COPY_DRAFT = {
   exchangeFlag: 'Regulated exchanges may flag these funds.',
-  severeAdvice: 'Avoid depositing to an exchange.',
-  taggedSenderPrefix: 'The sender is tagged as ',
+  severeAdvice: "Don't deposit to an exchange.",
+  taggedSenderPrefix: 'The sending address is tagged as ',
   taggedSenderSuffix: '.',
-  exposureDirect: 'The funds came straight from the entity.',
+  exposureDirect: 'Linked to the entity with no address in between.',
   exposureShare: "Portion of this transfer's funds traced to the entity.",
 };
 
@@ -57,7 +57,9 @@ const KYT_EXPOSURE_GLOSSARY = {
 
 const SUMMARY_CONTENT: Record<
   Exclude<IRiskSummaryVariant, 'unknown'>,
-  { title: ETranslations; description: ETranslations }
+  // High and Severe show the advice in place of a description that only
+  // repeats the title.
+  { title: ETranslations; description?: ETranslations }
 > = {
   clean: {
     title: ETranslations.kyt_no_significant_risk_detected__title,
@@ -73,11 +75,9 @@ const SUMMARY_CONTENT: Record<
   },
   high: {
     title: ETranslations.kyt_high_risk_detected__title,
-    description: ETranslations.kyt_high_risk_detail__desc,
   },
   severe: {
     title: ETranslations.kyt_severe_risk_detected__title,
-    description: ETranslations.kyt_severe_risk_detail__desc,
   },
 };
 
@@ -114,7 +114,8 @@ function KytRiskDetailContent({ riskDetail }: { riskDetail: IKytRiskDetail }) {
 
   let descriptionText: ReactNode;
   if (isTaggedSender) {
-    // Name the tag instead of listing exposures that only repeat it.
+    // Name the tag up front; the list below still shows its category and
+    // amount, which the tag alone does not.
     const tags = Array.from(
       new Set(
         riskDetail.factors.map((factor) =>
@@ -131,11 +132,11 @@ function KytRiskDetailContent({ riskDetail }: { riskDetail: IKytRiskDetail }) {
         {KYT_COPY_DRAFT.taggedSenderSuffix}
       </>
     );
-  } else {
+  } else if (summaryContent.description) {
     descriptionText = intl.formatMessage({ id: summaryContent.description });
   }
   const isHighOrSevere = variant === 'high' || variant === 'severe';
-  const showExposures = riskDetail.factors.length > 0 && !isTaggedSender;
+  const showExposures = riskDetail.factors.length > 0;
 
   return (
     <ScrollView>
@@ -148,9 +149,11 @@ function KytRiskDetailContent({ riskDetail }: { riskDetail: IKytRiskDetail }) {
           >
             {intl.formatMessage({ id: summaryContent.title })}
           </SizableText>
-          <SizableText size="$bodyMd" color="$textSubdued">
-            {descriptionText}
-          </SizableText>
+          {descriptionText ? (
+            <SizableText size="$bodyMd" color="$textSubdued">
+              {descriptionText}
+            </SizableText>
+          ) : null}
           {/* The funds already arrived; the advice is about what to do with
               them next. */}
           {isHighOrSevere ? (

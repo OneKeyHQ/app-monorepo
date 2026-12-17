@@ -74,7 +74,7 @@ describe('getKytRiskSummary', () => {
     ).toEqual({ variant: 'severe', isTaggedSender: true });
   });
 
-  it('keeps the exposure list for a partial direct exposure', () => {
+  it('does not treat a partial direct exposure as a tagged sender', () => {
     expect(
       getKytRiskSummary({
         level: EKytRiskLevel.Severe,
