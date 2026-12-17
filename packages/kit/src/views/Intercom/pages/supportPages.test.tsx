@@ -300,6 +300,7 @@ jest.mock('@onekeyhq/components', () => {
   return {
     useSafeAreaInsets: () => ({ bottom: 0 }),
     useTheme: () => ({
+      bg: { val: '#ffffff' },
       bgApp: { val: '#ffffff' },
       bgSubdued: { val: '#eeeeee' },
       text: { val: '#000000' },

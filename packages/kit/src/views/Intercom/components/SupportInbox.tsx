@@ -62,9 +62,10 @@ const ARTICLE_PLACEHOLDER_WIDTHS = ['80%', '60%', '70%', '50%'] as const;
 // One surface for every home card: a hairline edge that carries dark mode and
 // a soft, wide shadow that lifts the card in light mode. The same box shadow
 // on every platform: Android's elevation draws a hard grey band under the card
-// instead.
+// instead. The raised surface ($bg) is the page's white in the light theme and
+// a step lighter than the page in the dark one, where shadows do not show.
 const CARD_STYLE = {
-  bg: '$bgApp',
+  bg: '$bg',
   borderWidth: 1,
   borderColor: '$borderSubdued',
   borderRadius: '$4',
@@ -115,10 +116,10 @@ const SIFU_DARK_FADE_AT = [
   0, 0.55, 0.581, 0.613, 0.644, 0.675, 0.706, 0.738, 0.769, 0.8,
 ] as const;
 const SIFU_DARK_FADE_ALPHA = [
-  1, 1, 0.958, 0.863, 0.718, 0.539, 0.349, 0.175, 0.049, 0,
+  1, 1, 0.965, 0.867, 0.719, 0.539, 0.348, 0.175, 0.049, 0,
 ] as const;
 
-// A 6-digit hex color, such as the theme's background, at an opacity.
+// A 6-digit hex color, such as the card's surface, at an opacity.
 function withAlpha(color: string, alpha: number) {
   const rgb = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(color);
   if (!rgb) return color;
@@ -181,7 +182,7 @@ function SupportSifuBanner() {
         start={[0, 0]}
         end={[1, 0]}
         colors={(dark ? SIFU_DARK_FADE_ALPHA : SIFU_FADE_ALPHA).map((alpha) =>
-          withAlpha(theme.bgApp.val, alpha),
+          withAlpha(theme.bg.val, alpha),
         )}
         locations={dark ? SIFU_DARK_FADE_AT : SIFU_FADE_AT}
       />
@@ -234,6 +235,7 @@ export function SupportInbox({
   const intl = useIntl();
   const { top } = useSafeAreaInsets();
   const theme = useTheme();
+  const dark = useThemeVariant() === 'dark';
   const navigation =
     useAppNavigation<IModalNavigationProp<IIntercomParamList>>();
   const unread = useIntercomUnreadCount();
@@ -683,7 +685,9 @@ export function SupportInbox({
         <YStack flex={1} bg="$bgApp" pt={platformEnv.isNativeAndroid ? top : 0}>
           {/* Both tabs draw their own header. */}
           <Page.Header headerShown={false} />
-          {home ? (
+          {/* The dark theme's subdued background is lighter than its page,
+              so there the page stays flat and the cards stay above it. */}
+          {home && !dark ? (
             <LinearGradient
               pointerEvents="none"
               position="absolute"
