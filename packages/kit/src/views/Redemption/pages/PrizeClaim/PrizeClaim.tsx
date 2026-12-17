@@ -3,6 +3,7 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import { useRoute } from '@react-navigation/core';
 import { useIntl } from 'react-intl';
 
+
 import {
   Dialog,
   Divider,
@@ -18,6 +19,7 @@ import type { IDialogInstance } from '@onekeyhq/components';
 import { useForm } from '@onekeyhq/components/src/hooks/useForm';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EPrizeRedemptionErrorCode } from '@onekeyhq/shared/src/referralCode/prizeClaim';
 import type {
   IPrizeAddressValue,
@@ -38,11 +40,10 @@ import {
   PrizeFormField,
   emptyPrizeAnswer,
 } from '../../prize/components/PrizeFieldControl';
-import { usePrizeDemoCopy } from '../../prize/demoCopy';
 import { isLargeToSmallAddress, toSubmitAnswers } from '../../prize/utils';
 
-import type { IPrizeDemoCopy } from '../../prize/demoCopy';
 import type { RouteProp } from '@react-navigation/core';
+import type { IntlShape } from 'react-intl';
 
 // Taps on a Select or Checkbox go through while the keyboard is up.
 const SCROLL_PROPS = {
@@ -181,13 +182,13 @@ function ConfirmSummary({
 function showConfirmDialog({
   config,
   answers,
-  copy,
+  intl,
   onConfirm,
   onClose,
 }: {
   config: IPrizeClaimConfig;
   answers: IPrizeAnswers;
-  copy: IPrizeDemoCopy;
+  intl: IntlShape;
   onConfirm: (
     dialog: IDialogInstance & { preventClose: () => void },
   ) => Promise<void>;
@@ -197,11 +198,19 @@ function showConfirmDialog({
     onClose,
     title:
       config.prize.kind === 'physical'
-        ? copy('confirmShipTitle')
-        : copy('confirmInfoTitle'),
-    description: copy('confirmDescription'),
+        ? intl.formatMessage({
+            id: ETranslations.redemption_prize_confirm_ship__title,
+          })
+        : intl.formatMessage({
+            id: ETranslations.redemption_prize_confirm_submit__title,
+          }),
+    description: intl.formatMessage({
+      id: ETranslations.redemption_prize_confirm_submit__desc,
+    }),
     renderContent: <ConfirmSummary config={config} answers={answers} />,
-    onConfirmText: copy('submit'),
+    onConfirmText: intl.formatMessage({
+      id: ETranslations.redemption_prize_submit__action,
+    }),
     onConfirm,
   });
 }
@@ -212,7 +221,7 @@ function PrizeClaimPage() {
   // Replaced when the server says the form changed since it was resolved.
   const [config, setConfig] = useState(route.params.config);
   const navigation = useAppNavigation();
-  const copy = usePrizeDemoCopy();
+  const intl = useIntl();
   const countries = useMemo(() => config.countries ?? [], [config.countries]);
   const defaultCountry = useDefaultCountry(countries);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -323,7 +332,11 @@ function PrizeClaimPage() {
             const reload = await reloadConfig();
             if (reload === 'claimed') return;
             if (reload === 'failed') {
-              Toast.error({ title: copy('submitFailed') });
+              Toast.error({
+                title: intl.formatMessage({
+                  id: ETranslations.redemption_prize_submit_failed__msg,
+                }),
+              });
               return;
             }
           }
@@ -331,7 +344,9 @@ function PrizeClaimPage() {
             title:
               result.error.code === EBtcRewardErrorCode.Unknown ||
               !result.error.message
-                ? copy('submitFailed')
+                ? intl.formatMessage({
+                    id: ETranslations.redemption_prize_submit_failed__msg,
+                  })
                 : result.error.message,
           });
           return;
@@ -345,7 +360,11 @@ function PrizeClaimPage() {
           description: config.successDescription,
         });
       } catch {
-        Toast.error({ title: copy('submitFailed') });
+        Toast.error({
+          title: intl.formatMessage({
+            id: ETranslations.redemption_prize_submit_failed__msg,
+          }),
+        });
       } finally {
         // A finished claim stays locked so a late tap cannot send it again.
         submittingRef.current = done;
@@ -355,8 +374,8 @@ function PrizeClaimPage() {
     [
       code,
       config,
-      copy,
       idempotencyKeyFor,
+      intl,
       navigation,
       openExistingClaim,
       reloadConfig,
@@ -374,14 +393,14 @@ function PrizeClaimPage() {
         showConfirmDialog({
           config,
           answers,
-          copy,
+          intl,
           onConfirm: (dialog) => submit(answers, dialog),
           onClose: () => {
             confirmOpenRef.current = false;
           },
         });
       })(),
-    [config, copy, form, submit],
+    [config, form, intl, submit],
   );
 
   return (
@@ -416,7 +435,9 @@ function PrizeClaimPage() {
       </Page.Body>
       <Page.Footer
         onConfirm={handleSubmit}
-        onConfirmText={copy('submit')}
+        onConfirmText={intl.formatMessage({
+          id: ETranslations.redemption_prize_submit__action,
+        })}
         confirmButtonProps={{ loading: isSubmitting, disabled: isSubmitting }}
       />
     </Page>

@@ -30,7 +30,6 @@ import type {
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
 
 import { PrizeImage, ShippingLabel } from '../../prize/components/PrizeCard';
-import { usePrizeDemoCopy } from '../../prize/demoCopy';
 import { getPrizeStatusConfig } from '../../prize/status';
 import { formatPrizeCode } from '../../prize/utils';
 import { RedemptionTestIDs } from '../../testIDs';
@@ -106,11 +105,13 @@ function AnswerRows({ answers }: { answers: IPrizeMaskedAnswer[] }) {
 /** Where the claim stands, as the page heading: no badge, one line of why. */
 function StatusHeader({ record }: { record: IPrizeClaimRecord }) {
   const intl = useIntl();
-  const copy = usePrizeDemoCopy();
-  const status = getPrizeStatusConfig(record, copy, intl);
+  const status = getPrizeStatusConfig(record, intl);
   const isRejected = record.status === EPrizeClaimStatus.Rejected;
   const description = isRejected
-    ? status.description || copy('rejectedFallback')
+    ? status.description ||
+      intl.formatMessage({
+        id: ETranslations.redemption_prize_rejected_fallback__msg,
+      })
     : status.description;
   return (
     <YStack gap="$1.5">
@@ -183,7 +184,6 @@ function ClaimCard({
   copyTitle: string;
 }) {
   const intl = useIntl();
-  const copy = usePrizeDemoCopy();
   const { prize } = record;
   return (
     <DetailCard>
@@ -224,7 +224,9 @@ function ClaimCard({
         testID={RedemptionTestIDs.prizeCodeCopyBtn}
       />
       <DescriptionItem
-        label={copy('submittedAt')}
+        label={intl.formatMessage({
+          id: ETranslations.redemption_prize_submitted_at__title,
+        })}
         value={formatDate(record.submittedAt, { hideSeconds: true })}
       />
       {answers.length ? <AnswerRows answers={answers} /> : null}
@@ -234,7 +236,6 @@ function ClaimCard({
 
 function PrizeClaimDetailPage() {
   const intl = useIntl();
-  const copy = usePrizeDemoCopy();
   const route = useRoute<IRouteParams>();
   const { record } = route.params;
   const copyTitle = intl.formatMessage({ id: ETranslations.global_copy });
@@ -252,7 +253,11 @@ function PrizeClaimDetailPage() {
 
   return (
     <Page scrollEnabled>
-      <Page.Header title={copy('detailTitle')} />
+      <Page.Header
+        title={intl.formatMessage({
+          id: ETranslations.redemption_prize_detail__title,
+        })}
+      />
       <Page.Body px="$5" py="$4">
         <YStack gap="$5">
           <StatusHeader record={record} />
@@ -279,7 +284,9 @@ function PrizeClaimDetailPage() {
         // A rejected code cannot be sent again; support takes it from here.
         <Page.Footer
           onConfirm={handleContactSupport}
-          onConfirmText={copy('contactSupport')}
+          onConfirmText={intl.formatMessage({
+            id: ETranslations.redemption_prize_contact_support__action,
+          })}
           confirmButtonProps={{
             testID: RedemptionTestIDs.prizeContactSupportBtn,
           }}

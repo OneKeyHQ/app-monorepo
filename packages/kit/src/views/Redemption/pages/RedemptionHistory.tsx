@@ -32,7 +32,6 @@ import { EModalReferFriendsRoutes } from '@onekeyhq/shared/src/routes';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
 
 import { PrizeImage } from '../prize/components/PrizeCard';
-import { usePrizeDemoCopy } from '../prize/demoCopy';
 import { getPrizeStatusConfig } from '../prize/status';
 import {
   formatUsd,
@@ -107,8 +106,7 @@ function PrizeRecordRow({
   onPress: (record: IPrizeClaimRecord) => void;
 }) {
   const intl = useIntl();
-  const copy = usePrizeDemoCopy();
-  const status = getPrizeStatusConfig(record, copy, intl);
+  const status = getPrizeStatusConfig(record, intl);
   const handlePress = useCallback(() => onPress(record), [onPress, record]);
   return (
     <ListItem
@@ -201,7 +199,6 @@ function BtcRewardRecordRow({
 
 function RedemptionHistoryContent() {
   const intl = useIntl();
-  const prizeCopy = usePrizeDemoCopy();
   const navigation = useAppNavigation();
   const statusConfigs = useMemo(() => getBtcRewardStatusConfig(intl), [intl]);
   const recoverTitle = intl.formatMessage({
@@ -340,10 +337,12 @@ function RedemptionHistoryContent() {
         <YStack flex={1} justifyContent="center" alignItems="center" py="$10">
           <Empty
             icon="CloudOffOutline"
-            title={prizeCopy('historyLoadFailed')}
+            title={intl.formatMessage({
+              id: ETranslations.redemption_prize_history_load_failed__msg,
+            })}
             buttonProps={{
               testID: RedemptionTestIDs.prizeHistoryRetryBtn,
-              children: prizeCopy('retry'),
+              children: intl.formatMessage({ id: ETranslations.global_retry }),
               onPress: handleRetryPrize,
             }}
           />
@@ -379,9 +378,11 @@ function RedemptionHistoryContent() {
             mx="$5"
             mb="$2"
             type="warning"
-            title={prizeCopy('historyLoadFailed')}
+            title={intl.formatMessage({
+              id: ETranslations.redemption_prize_history_load_failed__msg,
+            })}
             action={{
-              primary: prizeCopy('retry'),
+              primary: intl.formatMessage({ id: ETranslations.global_retry }),
               onPrimaryPress: handleRetryPrize,
               primaryTestID: RedemptionTestIDs.prizeHistoryRetryBtn,
             }}

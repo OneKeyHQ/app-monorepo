@@ -3,7 +3,6 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EPrizeClaimStatus } from '@onekeyhq/shared/src/referralCode/prizeClaim';
 import type { IPrizeClaimRecord } from '@onekeyhq/shared/src/referralCode/prizeClaim';
 
-import type { IPrizeDemoCopy } from './demoCopy';
 import type { IntlShape } from 'react-intl';
 
 export interface IPrizeStatusConfig {
@@ -14,21 +13,24 @@ export interface IPrizeStatusConfig {
 
 export function getPrizeStatusConfig(
   record: IPrizeClaimRecord,
-  copy: IPrizeDemoCopy,
   intl: IntlShape,
 ): IPrizeStatusConfig {
   switch (record.status) {
     case EPrizeClaimStatus.Shipped:
       return {
-        label: copy('statusShipped'),
+        label: intl.formatMessage({
+          id: ETranslations.redemption_prize_status_shipped__title,
+        }),
         badgeType: 'success',
-        description: copy('statusShippedDesc'),
+        description: intl.formatMessage({
+          id: ETranslations.redemption_prize_status_shipped__desc,
+        }),
       };
     case EPrizeClaimStatus.Completed:
       return {
-        label: copy('statusCompleted'),
+        label: intl.formatMessage({ id: ETranslations.referral_completed }),
         badgeType: 'success',
-        description: copy('statusCompletedDesc'),
+        description: '',
       };
     case EPrizeClaimStatus.Rejected:
       return {
@@ -41,12 +43,16 @@ export function getPrizeStatusConfig(
       };
     default:
       return {
-        label: copy('statusSubmitted'),
+        label: intl.formatMessage({
+          id: ETranslations.redemption_prize_status_submitted__title,
+        }),
         badgeType: 'info',
         description:
           record.prize.kind === 'physical'
-            ? copy('statusSubmittedDesc')
-            : copy('statusInfoSubmittedDesc'),
+            ? intl.formatMessage({
+                id: ETranslations.redemption_prize_status_submitted_physical__desc,
+              })
+            : '',
       };
   }
 }

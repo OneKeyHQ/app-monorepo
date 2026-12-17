@@ -1,5 +1,7 @@
 import { useMemo, useRef } from 'react';
 
+import { useIntl } from 'react-intl';
+
 import {
   Checkbox,
   Form,
@@ -10,6 +12,7 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type {
   IPrizeAddressValue,
   IPrizeAnswerValue,
@@ -19,10 +22,9 @@ import type {
 } from '@onekeyhq/shared/src/referralCode/prizeClaim';
 
 import { RedemptionTestIDs } from '../../testIDs';
-import { usePrizeDemoCopy } from '../demoCopy';
 import { isCityOptional, isLargeToSmallAddress } from '../utils';
 
-import type { IPrizeDemoCopy, IPrizeDemoCopyKey } from '../demoCopy';
+import type { IntlShape } from 'react-intl';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -46,19 +48,38 @@ function isBlank(value: IPrizeAnswerValue): boolean {
 function validateLength(
   field: IPrizeClaimField,
   text: string,
-  copy: IPrizeDemoCopy,
+  intl: IntlShape,
 ): string | true {
+  const isDigits = field.pattern === 'digits';
   if (field.minLength && text.length < field.minLength) {
-    return copy('tooShort', { n: field.minLength });
+    return intl.formatMessage(
+      {
+        id: isDigits
+          ? ETranslations.redemption_prize_field_min_digits__msg
+          : ETranslations.redemption_prize_field_min_length__msg,
+      },
+      { count: field.minLength },
+    );
   }
   if (field.maxLength && text.length > field.maxLength) {
-    return copy('tooLong', { n: field.maxLength });
+    return intl.formatMessage(
+      {
+        id: isDigits
+          ? ETranslations.redemption_prize_field_max_digits__msg
+          : ETranslations.redemption_prize_field_max_length__msg,
+      },
+      { count: field.maxLength },
+    );
   }
   if (field.pattern === 'digits' && !/^\d+$/.test(text)) {
-    return copy('digitsOnly');
+    return intl.formatMessage({
+      id: ETranslations.redemption_prize_field_digits_only__msg,
+    });
   }
   if (field.pattern === 'alphanumeric' && !/^[0-9a-z]+$/i.test(text)) {
-    return copy('alphanumericOnly');
+    return intl.formatMessage({
+      id: ETranslations.redemption_prize_field_alphanumeric_only__msg,
+    });
   }
   return true;
 }
@@ -67,44 +88,60 @@ function validateLength(
 export function validatePrizeField(
   field: IPrizeClaimField,
   value: IPrizeAnswerValue,
-  copy: IPrizeDemoCopy,
+  intl: IntlShape,
 ): string | true {
   if (isBlank(value)) {
     if (!field.required) return true;
-    return field.type === 'checkbox' ? copy('mustCheck') : copy('required');
+    return field.type === 'checkbox'
+      ? intl.formatMessage({
+          id: ETranslations.redemption_prize_checkbox_required__msg,
+        })
+      : intl.formatMessage({
+          id: ETranslations.redemption_prize_field_required__msg,
+        });
   }
   switch (field.type) {
     case 'email': {
       const email = String(value).trim();
       return EMAIL_PATTERN.test(email)
-        ? validateLength(field, email, copy)
-        : copy('invalidEmail');
+        ? validateLength(field, email, intl)
+        : intl.formatMessage({
+            id: ETranslations.redemption_prize_email_invalid__msg,
+          });
     }
     case 'phone': {
       const phone = value as IPrizePhoneValue;
       // Trunk zeros are dropped for E.164, so a number of zeros is empty.
       if (!phone.dialCode || !/[1-9]/.test(phone.number)) {
-        return copy('invalidPhone');
+        return intl.formatMessage({
+          id: ETranslations.redemption_prize_phone_invalid__msg,
+        });
       }
       return validateLength(
         { ...field, pattern: 'digits' },
         phone.number,
-        copy,
+        intl,
       );
     }
     case 'address': {
       const address = value as IPrizeAddressValue;
+      const cityOptional = isCityOptional(address.country);
       return (
         Boolean(
           address.country &&
-          (address.city.trim() || isCityOptional(address.country)) &&
+          (address.city.trim() || cityOptional) &&
           address.line1.trim(),
-        ) || copy('addressIncomplete')
+        ) ||
+        intl.formatMessage({
+          id: cityOptional
+            ? ETranslations.redemption_prize_address_incomplete_no_city__msg
+            : ETranslations.redemption_prize_address_incomplete__msg,
+        })
       );
     }
     case 'text':
     case 'textarea':
-      return validateLength(field, String(value).trim(), copy);
+      return validateLength(field, String(value).trim(), intl);
     default:
       return true;
   }
@@ -159,7 +196,7 @@ function PhoneInput({
   label: string;
   testID: string;
 }) {
-  const copy = usePrizeDemoCopy();
+  const intl = useIntl();
   const items = useCountryItems(countries, true);
   const current: IPrizePhoneValue = value ?? {
     country: '',
@@ -175,7 +212,9 @@ function PhoneInput({
       <Stack width={120}>
         <Select
           testID={`${testID}-dial-code`}
-          title={copy('dialCode')}
+          title={intl.formatMessage({
+            id: ETranslations.redemption_prize_dial_code__title,
+          })}
           searchable
           items={items}
           value={current.country}
@@ -193,7 +232,9 @@ function PhoneInput({
               size="large"
               readonly
               value={current.dialCode}
-              placeholder={copy('dialCode')}
+              placeholder={intl.formatMessage({
+                id: ETranslations.redemption_prize_dial_code__title,
+              })}
               InputComponentStyle={{ pr: '$1' }}
               addOns={[{ iconName: 'ChevronDownSmallOutline' }]}
             />
@@ -233,7 +274,7 @@ function AddressInput({
   countries: IPrizeCountry[];
   testID: string;
 }) {
-  const copy = usePrizeDemoCopy();
+  const intl = useIntl();
   const items = useCountryItems(countries, false);
   const current: IPrizeAddressValue = value ?? {
     country: '',
@@ -254,28 +295,47 @@ function AddressInput({
     (key === 'line1' || (key === 'city' && !isCityOptional(current.country)));
   const input = (
     key: 'region' | 'city' | 'line1' | 'line2' | 'postalCode',
-    copyKey: IPrizeDemoCopyKey,
+    placeholder: ETranslations,
   ) => (
     <Input
       testID={`${testID}-${key}`}
       size="large"
-      placeholder={copy(copyKey)}
+      placeholder={intl.formatMessage({ id: placeholder })}
       value={current[key] ?? ''}
       error={isMissing(key)}
       onChangeText={(text) => set({ [key]: text })}
     />
   );
-  const region = input('region', 'addressRegion');
-  const city = input('city', 'addressCity');
-  const line1 = input('line1', 'addressLine1');
-  const line2 = input('line2', 'addressLine2');
-  const postalCode = input('postalCode', 'addressPostalCode');
+  const region = input(
+    'region',
+    ETranslations.redemption_prize_address_region__title,
+  );
+  const city = input(
+    'city',
+    ETranslations.redemption_prize_address_city__title,
+  );
+  const line1 = input(
+    'line1',
+    ETranslations.redemption_prize_address_street__title,
+  );
+  const line2 = input(
+    'line2',
+    ETranslations.redemption_prize_address_unit__title,
+  );
+  const postalCode = input(
+    'postalCode',
+    ETranslations.redemption_prize_address_postal_code__title,
+  );
   return (
     <YStack gap="$2">
       <Select
         testID={`${testID}-country`}
-        title={copy('addressCountry')}
-        placeholder={copy('addressCountry')}
+        title={intl.formatMessage({
+          id: ETranslations.redemption_prize_address_country__title,
+        })}
+        placeholder={intl.formatMessage({
+          id: ETranslations.redemption_prize_address_country__title,
+        })}
         searchable
         items={items}
         value={current.country}
@@ -317,7 +377,7 @@ function AddressInput({
 function renderFieldInput(
   field: IPrizeClaimField,
   countries: IPrizeCountry[],
-  copy: IPrizeDemoCopy,
+  intl: IntlShape,
 ) {
   const testID = `${RedemptionTestIDs.prizeFieldInput}-${field.key}`;
   switch (field.type) {
@@ -344,7 +404,9 @@ function renderFieldInput(
         <Select
           testID={testID}
           title={field.label}
-          placeholder={copy('selectPlaceholder')}
+          placeholder={intl.formatMessage({
+            id: ETranslations.redemption_prize_select_placeholder__desc,
+          })}
           items={(field.options ?? []).map((o) => ({
             value: o.value,
             label: o.label ?? o.value,
@@ -374,7 +436,7 @@ export function PrizeFormField({
   field: IPrizeClaimField;
   countries: IPrizeCountry[];
 }) {
-  const copy = usePrizeDemoCopy();
+  const intl = useIntl();
   const isCheckbox = field.type === 'checkbox';
   return (
     <Form.Field
@@ -384,10 +446,10 @@ export function PrizeFormField({
       optional={!field.required && !isCheckbox}
       rules={{
         validate: (value: IPrizeAnswerValue) =>
-          validatePrizeField(field, value, copy),
+          validatePrizeField(field, value, intl),
       }}
     >
-      {renderFieldInput(field, countries, copy)}
+      {renderFieldInput(field, countries, intl)}
     </Form.Field>
   );
 }
