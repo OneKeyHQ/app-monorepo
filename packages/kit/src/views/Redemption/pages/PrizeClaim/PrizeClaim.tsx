@@ -3,7 +3,6 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import { useRoute } from '@react-navigation/core';
 import { useIntl } from 'react-intl';
 
-
 import {
   Dialog,
   Divider,
@@ -326,11 +325,15 @@ function PrizeClaimPage() {
             errorCode === EPrizeRedemptionErrorCode.CodeUsed &&
             (await openExistingClaim())
           ) {
+            done = true;
             return;
           }
           if (errorCode === EPrizeRedemptionErrorCode.ConfigChanged) {
             const reload = await reloadConfig();
-            if (reload === 'claimed') return;
+            if (reload === 'claimed') {
+              done = true;
+              return;
+            }
             if (reload === 'failed') {
               Toast.error({
                 title: intl.formatMessage({

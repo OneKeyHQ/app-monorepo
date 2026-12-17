@@ -111,17 +111,14 @@ export function validatePrizeField(
     }
     case 'phone': {
       const phone = value as IPrizePhoneValue;
-      // Trunk zeros are dropped for E.164, so a number of zeros is empty.
-      if (!phone.dialCode || !/[1-9]/.test(phone.number)) {
+      // Check the digits E.164 keeps: trunk zeros are dropped on submit.
+      const localDigits = phone.number.replace(/\D/g, '').replace(/^0+/, '');
+      if (!phone.dialCode || !localDigits) {
         return intl.formatMessage({
           id: ETranslations.redemption_prize_phone_invalid__msg,
         });
       }
-      return validateLength(
-        { ...field, pattern: 'digits' },
-        phone.number,
-        intl,
-      );
+      return validateLength({ ...field, pattern: 'digits' }, localDigits, intl);
     }
     case 'address': {
       const address = value as IPrizeAddressValue;
@@ -139,6 +136,14 @@ export function validatePrizeField(
         })
       );
     }
+    case 'select':
+      // An option removed by a config change no longer counts as chosen.
+      return (
+        (field.options ?? []).some((o) => o.value === value) ||
+        intl.formatMessage({
+          id: ETranslations.redemption_prize_field_required__msg,
+        })
+      );
     case 'text':
     case 'textarea':
       return validateLength(field, String(value).trim(), intl);

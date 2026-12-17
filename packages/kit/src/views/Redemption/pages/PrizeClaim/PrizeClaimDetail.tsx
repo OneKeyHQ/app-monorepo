@@ -137,7 +137,7 @@ function ParcelCard({
   record: IPrizeClaimRecord;
   name?: IPrizeMaskedAnswer;
   phone?: IPrizeMaskedAnswer;
-  address: IPrizeMaskedAnswer;
+  address?: IPrizeMaskedAnswer;
   extra: IPrizeMaskedAnswer[];
   copyTitle: string;
 }) {
@@ -160,14 +160,16 @@ function ParcelCard({
               onPress={() => copyText(shipping.trackingNo)}
             />
           </XStack>
-          <Divider />
+          {address || extra.length ? <Divider /> : null}
         </>
       ) : null}
-      <ShippingLabel
-        name={name?.value}
-        phone={phone?.value}
-        address={address.value}
-      />
+      {address ? (
+        <ShippingLabel
+          name={name?.value}
+          phone={phone?.value}
+          address={address.value}
+        />
+      ) : null}
       {extra.length ? <AnswerRows answers={extra} /> : null}
     </DetailCard>
   );
@@ -262,13 +264,13 @@ function PrizeClaimDetailPage() {
         <YStack gap="$5">
           <StatusHeader record={record} />
           <YStack gap="$3">
-            {address ? (
+            {address || record.shipping ? (
               <ParcelCard
                 record={record}
                 name={name}
                 phone={phone}
                 address={address}
-                extra={rest}
+                extra={address ? rest : []}
                 copyTitle={copyTitle}
               />
             ) : null}

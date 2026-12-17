@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -231,17 +231,25 @@ function RedemptionHistoryContent() {
   );
 
   // Prize claims are tied to this device (no login), localized by the server.
+  const lastPrizeItemsRef = useRef<IPrizeClaimRecord[]>([]);
   const {
     result: prizeResult,
     isLoading: isPrizeLoading,
     run: reloadPrizeClaims,
   } = usePromiseResult(
     async () => {
-      const result =
-        await backgroundApiProxy.serviceReferralCode.getPrizeClaims();
-      return result.success
-        ? { items: result.data, failed: false }
-        : { items: [] as IPrizeClaimRecord[], failed: true };
+      try {
+        const result =
+          await backgroundApiProxy.serviceReferralCode.getPrizeClaims();
+        if (result.success) {
+          lastPrizeItemsRef.current = result.data;
+          return { items: result.data, failed: false };
+        }
+      } catch {
+        // Shown as a failed load below.
+      }
+      // A failed refresh keeps the claims already on screen.
+      return { items: lastPrizeItemsRef.current, failed: true };
     },
     [],
     {
@@ -314,16 +322,19 @@ function RedemptionHistoryContent() {
     void reloadPrizeClaims();
   }, [reloadPrizeClaims]);
 
-  const isLoading =
-    isBtcLoading || isPrizeLoading || (isLoggedIn && isLegacyLoading);
+  // Loading flags start undefined, so wait for each to settle to false.
+  const isInitialSettled =
+    isBtcLoading === false &&
+    isPrizeLoading === false &&
+    (!isLoggedIn || isLegacyLoading === false);
   // Only the first load shows the spinner; refreshes keep the list on screen.
   const [hasLoaded, setHasLoaded] = useState(false);
   useEffect(() => {
-    if (!isLoading) setHasLoaded(true);
-  }, [isLoading]);
+    if (isInitialSettled) setHasLoaded(true);
+  }, [isInitialSettled]);
 
   const renderContent = () => {
-    if (isLoading && !hasLoaded) {
+    if (!hasLoaded) {
       return (
         <YStack flex={1} justifyContent="center" alignItems="center" py="$20">
           <Spinner size="large" />
