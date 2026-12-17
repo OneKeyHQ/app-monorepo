@@ -425,6 +425,19 @@ describe('getMessagePageText', () => {
     expect(text).toContain('"domain"');
   });
 
+  it.each([EMessageTypesEth.TYPED_DATA_V3, EMessageTypesEth.TYPED_DATA_V4])(
+    'shows the cleaned %s amount in full text without mutating the request',
+    (type) => {
+      const message =
+        '{"types":{"EIP712Domain":[],"Claim":[{"name":"amount","type":"uint256"}]},"primaryType":"Claim","domain":{},"message":{"amount":9007199254740993}}';
+      const unsigned = { type, message };
+      const text = getMessagePageText(unsigned);
+      expect(text).toContain('9007199254740992');
+      expect(text).not.toContain('9007199254740993');
+      expect(unsigned.message).toBe(message);
+    },
+  );
+
   it('keeps typed data that does not parse as sent', () => {
     expect(
       getMessagePageText({

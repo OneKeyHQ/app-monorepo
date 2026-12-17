@@ -144,15 +144,18 @@ jest.mock('../../../hooks/useDappQuery', () => ({
 jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
   useRouteIsFocusedWhenEnabled: () => true,
 }));
-jest.mock('@onekeyhq/shared/src/utils/messageUtils', () => ({
-  isEvmSoftwareMessageSigner: () => false,
-  prepareEvmSoftwareMessageForConfirmation: ({
-    unsignedMessage,
-  }: {
-    unsignedMessage: typeof mockRequest.unsignedMessage;
-  }) => unsignedMessage,
-  validateTypedSignMessageDataV3V4: jest.fn(),
-}));
+jest.mock('@onekeyhq/shared/src/utils/messageUtils', () => {
+  // jsdom lacks the UTF-8 encoder used by the Ethereum utilities on import.
+  const { TextEncoder } =
+    jest.requireActual<typeof import('node:util')>('node:util');
+  Object.assign(globalThis, { TextEncoder });
+  return {
+    ...jest.requireActual<
+      typeof import('@onekeyhq/shared/src/utils/messageUtils')
+    >('@onekeyhq/shared/src/utils/messageUtils'),
+    validateTypedSignMessageDataV3V4: jest.fn(),
+  };
+});
 jest.mock(
   '../../SignatureConfirm/components/SignatureConfirmExtraInfo',
   () => ({
@@ -281,6 +284,31 @@ it('waits for the device and shows the signed Trezor domain and the full request
     networkId: domainOnlyRequest.networkId,
     unsignedMessage: domainOnlyRequest.unsignedMessage,
   });
+});
+
+it('shows the same effective Keystone integer in the summary and full message after cleanup', async () => {
+  const message =
+    '{"types":{"EIP712Domain":[{"name":"amount","type":"uint256"}]},"primaryType":"EIP712Domain","domain":{"amount":9007199254740993},"message":{}}';
+  mockRequest = {
+    ...domainOnlyRequest,
+    unsignedMessage: { ...domainOnlyRequest.unsignedMessage, message },
+  };
+  mockGetDevice.mockResolvedValueOnce({
+    status: 'resolved',
+    vendor: EHardwareVendor.keystone,
+  });
+  await act(async () => {
+    render(<SignMessageModal />);
+  });
+  fireEvent.click(
+    screen.getByTestId(DAppConnectionTestIDs.SignMessageToggleRaw),
+  );
+  const fields = screen.getAllByRole<HTMLTextAreaElement>('textbox');
+  expect(fields).toHaveLength(2);
+  for (const field of fields) {
+    expect(field.value).toContain('9007199254740992');
+    expect(field.value).not.toContain('9007199254740993');
+  }
 });
 
 it.each([EHardwareVendor.keystone, EHardwareVendor.trezor])(

@@ -186,7 +186,9 @@ export function getMessagePageText(unsignedMessage: IUnsignedMessage) {
         2,
       );
     } catch {
-      return message;
+      // If pretty-printing loses precision, use the exact text that reaches
+      // the signer. Cleanup can normalize numbers or preserve the input.
+      return getValidUnsignedMessage({ ...unsignedMessage }).message;
     }
   }
   // Aptos signs the full message (prefix, address, application, chain ID, nonce); the page's body is only the site's part.
