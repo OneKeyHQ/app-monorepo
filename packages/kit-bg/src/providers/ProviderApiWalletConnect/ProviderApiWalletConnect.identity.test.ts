@@ -422,6 +422,7 @@ describe('WalletConnect topic isolation', () => {
       'evm',
       'evm--137',
       'walletConnect',
+      [{ previous: { ...changed, num }, address: changed.address }],
       'a',
     );
     expect(
@@ -495,6 +496,12 @@ describe('WalletConnect topic isolation', () => {
       'evm',
       'evm--137',
       'walletConnect',
+      [
+        {
+          previous: { ...legacy.connectionMap[1000], num: 1000 },
+          address: legacy.connectionMap[1000].address,
+        },
+      ],
       'legacy',
     );
     expect(

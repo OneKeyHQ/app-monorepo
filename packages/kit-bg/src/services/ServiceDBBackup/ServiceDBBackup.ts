@@ -29,6 +29,7 @@ import {
   LEGACY_INDEXED_DB_NAME,
   desktopPrimaryWalletStores,
 } from '../../dbs/local/consts';
+import { runWithDesktopArchiveLock } from '../../dbs/local/desktopArchiveLock';
 import {
   lockDesktopBackupRestoreSession,
   prepareDesktopBackupRestoreArchive,
@@ -956,104 +957,111 @@ class ServiceDBBackup extends ServiceBase {
           }));
         }
 
-        stage = 'prepare_auxiliary';
-        const calibrateArchiveCounters = platformEnv.isDesktop
-          ? await prepareDesktopBackupRestoreArchive(buckets)
-          : undefined;
-
-        // Intentionally bypasses wallet-migration-block upon explicit user
-        // confirmation. Re-verify inside the same readwrite transaction to
-        // guard against another tab creating or importing a wallet concurrently.
-        stage = 'commit_primary';
         const restoreId = platformEnv.isDesktop
           ? stringUtils.generateUUID()
           : undefined;
-        const writeMigrationMarker =
-          temporaryBuckets &&
-          accountBucket.objectStoreNames.contains(
-            DESKTOP_LEGACY_MIGRATION_STORE,
-          );
-        const stores: IRestoreStore[] = restoreId
-          ? [...desktopPrimaryWalletStores]
-          : INDEXED_DB_BUCKET_PRESET_STORE_NAMES[EIndexedDBBucketNames.account];
-        if (writeMigrationMarker) stores.push(DESKTOP_LEGACY_MIGRATION_STORE);
-        if (restoreId) await authorizeDesktopBackupRestore(restoreId);
-        const tx = await accountBucket.transactionAsync(
-          stores,
-          'readwrite',
-          platformEnv.isDesktop ? { durability: 'strict' } : undefined,
-        );
-        void tx.done.catch(() => undefined);
-        try {
-          const primaryChanged = hasDesktopData
-            ? await hasDesktopData(
-                (store) => tx.objectStore(store).count(),
-                (store) => tx.objectStore(store).getAll(),
-              )
-            : await hasValidWalletDataInTx(tx, Boolean(restoreId));
-          if (
-            restoreId &&
-            (environment.commands.isBlocked || resetUtils.getIsResetting())
-          ) {
-            throw new OneKeyLocalError(
-              'Desktop backup recovery is unavailable',
-            );
-          }
-          if (primaryChanged) {
-            throw new OneKeyLocalError(
-              'Primary wallet database is not empty; local backup restore aborted.',
-            );
-          }
-          const contextStore = tx.objectStore(ELocalDBStoreNames.Context);
-          const previousContext = calibrateArchiveCounters
-            ? await contextStore.get(DB_MAIN_CONTEXT_ID)
+        await runWithDesktopArchiveLock(async () => {
+          stage = 'prepare_auxiliary';
+          const calibrateArchiveCounters = platformEnv.isDesktop
+            ? await prepareDesktopBackupRestoreArchive(buckets)
             : undefined;
-          await migrateAccountBucketRecords({
-            tx,
-            records: backupSnapshot,
-            strict: true,
-          });
-          if (restoreId && calibrateArchiveCounters) {
-            const buildInitialContext =
-              localDb.buildInitialContext?.bind(localDb);
-            if (!buildInitialContext) {
+
+          // Intentionally bypasses wallet-migration-block upon explicit user
+          // confirmation. Re-verify inside the same readwrite transaction to
+          // guard against another tab creating or importing a wallet concurrently.
+          stage = 'commit_primary';
+          const writeMigrationMarker =
+            temporaryBuckets &&
+            accountBucket.objectStoreNames.contains(
+              DESKTOP_LEGACY_MIGRATION_STORE,
+            );
+          const stores: IRestoreStore[] = restoreId
+            ? [...desktopPrimaryWalletStores]
+            : INDEXED_DB_BUCKET_PRESET_STORE_NAMES[
+                EIndexedDBBucketNames.account
+              ];
+          if (writeMigrationMarker) stores.push(DESKTOP_LEGACY_MIGRATION_STORE);
+          if (restoreId) await authorizeDesktopBackupRestore(restoreId);
+          const tx = await accountBucket.transactionAsync(
+            stores,
+            'readwrite',
+            platformEnv.isDesktop ? { durability: 'strict' } : undefined,
+          );
+          void tx.done.catch(() => undefined);
+          try {
+            const primaryChanged = hasDesktopData
+              ? await hasDesktopData(
+                  (store) => tx.objectStore(store).count(),
+                  (store) => tx.objectStore(store).getAll(),
+                )
+              : await hasValidWalletDataInTx(tx, Boolean(restoreId));
+            if (
+              restoreId &&
+              (environment.commands.isBlocked || resetUtils.getIsResetting())
+            ) {
               throw new OneKeyLocalError(
                 'Desktop backup recovery is unavailable',
               );
             }
-            const restoredContext =
-              (await contextStore.get(DB_MAIN_CONTEXT_ID)) ??
-              buildInitialContext();
-            await contextStore.put(
-              calibrateArchiveCounters(restoredContext, previousContext),
-            );
-            await writeDesktopBackupRestoreReceipt(
-              tx,
-              restoreId,
-              buildInitialContext,
-            );
-          }
-          if (writeMigrationMarker) {
-            const progress = tx.objectStore(DESKTOP_LEGACY_MIGRATION_STORE);
-            const existing = validateDesktopWalletBucketMarker(
-              accountBucket,
-              await progress.get(LEGACY_INDEXED_DB_NAME),
-            );
-            if (!existing) {
-              await progress.add({ id: LEGACY_INDEXED_DB_NAME, state: 'kept' });
+            if (primaryChanged) {
+              throw new OneKeyLocalError(
+                'Primary wallet database is not empty; local backup restore aborted.',
+              );
             }
+            const contextStore = tx.objectStore(ELocalDBStoreNames.Context);
+            const previousContext = calibrateArchiveCounters
+              ? await contextStore.get(DB_MAIN_CONTEXT_ID)
+              : undefined;
+            await migrateAccountBucketRecords({
+              tx,
+              records: backupSnapshot,
+              strict: true,
+            });
+            if (restoreId && calibrateArchiveCounters) {
+              const buildInitialContext =
+                localDb.buildInitialContext?.bind(localDb);
+              if (!buildInitialContext) {
+                throw new OneKeyLocalError(
+                  'Desktop backup recovery is unavailable',
+                );
+              }
+              const restoredContext =
+                (await contextStore.get(DB_MAIN_CONTEXT_ID)) ??
+                buildInitialContext();
+              await contextStore.put(
+                calibrateArchiveCounters(restoredContext, previousContext),
+              );
+              await writeDesktopBackupRestoreReceipt(
+                tx,
+                restoreId,
+                buildInitialContext,
+              );
+            }
+            if (writeMigrationMarker) {
+              const progress = tx.objectStore(DESKTOP_LEGACY_MIGRATION_STORE);
+              const existing = validateDesktopWalletBucketMarker(
+                accountBucket,
+                await progress.get(LEGACY_INDEXED_DB_NAME),
+              );
+              if (!existing) {
+                await progress.add({
+                  id: LEGACY_INDEXED_DB_NAME,
+                  state: 'kept',
+                });
+              }
+            }
+          } catch (writeError) {
+            try {
+              tx.abort();
+            } catch {
+              // Transaction may already be aborted or inactive.
+            }
+            await tx.done.catch(() => undefined);
+            throw writeError;
           }
-        } catch (writeError) {
-          try {
-            tx.abort();
-          } catch {
-            // Transaction may already be aborted or inactive.
-          }
-          await tx.done.catch(() => undefined);
-          throw writeError;
-        }
-        await tx.done;
-        committed = true;
+          await tx.done;
+          committed = true;
+        });
 
         stage = 'post_commit_cleanup';
         if (restoreId) {

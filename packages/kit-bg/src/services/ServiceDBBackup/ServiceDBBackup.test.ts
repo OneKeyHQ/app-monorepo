@@ -102,6 +102,7 @@ import {
 import { EAppRestartMode } from '@onekeyhq/shared/src/modules3rdParty/appRestart/types';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
+import { runWithDesktopArchiveLock } from '../../dbs/local/desktopArchiveLock';
 import { ELocalDBStoreNames } from '../../dbs/local/localDBStoreNames';
 import { EIndexedDBBucketNames } from '../../dbs/local/types';
 import {
@@ -827,6 +828,33 @@ describe('ServiceDBBackup', () => {
         expect(serviceApp.restartApp).not.toHaveBeenCalled();
       },
     );
+
+    it('drains archive writers before sampling IDs and holds new writes until primary commit', async () => {
+      const { service, archiveKeys, primaryBucketDb } = createService({
+        startupRecovery: true,
+        backupContext: { verifyString: 'fixture-verifier' },
+      });
+      const release = Promise.withResolvers<void>();
+      const pending = runWithDesktopArchiveLock(() => release.promise);
+      let nextWriter: Promise<unknown> | undefined;
+      archiveKeys.mockImplementationOnce(async () => {
+        nextWriter = runWithDesktopArchiveLock(async () =>
+          primaryBucketDb.get(),
+        );
+        return ['41'];
+      });
+      const restore = service.forceRestoreFromLocalBackup();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      const beforeRelease = archiveKeys.mock.calls.length;
+      release.resolve();
+      await pending;
+      await expect(restore).resolves.toBe(true);
+      expect(beforeRelease).toBe(0);
+      await expect(nextWriter).resolves.toMatchObject({
+        nextSignatureMessageId: 42,
+        desktopBackupRestoreReceipt: expect.anything(),
+      });
+    });
 
     it('keeps the committed restore pending after address cleanup aborts and resumes it', async () => {
       const { service, addressDone, primaryBucketDb, serviceApp } =

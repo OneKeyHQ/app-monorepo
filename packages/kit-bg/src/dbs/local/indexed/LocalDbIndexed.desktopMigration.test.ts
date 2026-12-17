@@ -2199,6 +2199,45 @@ it.each([false, true])(
           name: 'InvalidStateError',
         });
         expect(write).not.toHaveBeenCalled();
+        jest.spyOn(localDb, 'timeNow').mockResolvedValue(200);
+        const archiveDb = ready.getIndexedByBucketName(archive);
+        const base = {
+          networkId: 'evm--1',
+          address: 'fixture',
+          title: 'fixture',
+        };
+        const writes = [
+          () =>
+            localDb.addSignedMessage({
+              ...base,
+              contentType: 'text',
+              message: 'fixture',
+            }),
+          () =>
+            localDb.addSignedTransaction({
+              ...base,
+              hash: 'fixture',
+              data: { type: ETransactionType.CONTRACT_INTERACTION },
+            }),
+          () =>
+            localDb.addConnectedSite({
+              networkIds: [base.networkId],
+              addresses: [base.address],
+              url: 'https://pending.invalid',
+            }),
+        ];
+        for (const add of writes) {
+          await expect(add()).rejects.toMatchObject({
+            name: 'InvalidStateError',
+          });
+        }
+        for (const store of [
+          ELocalDBStoreNames.SignedMessage,
+          ELocalDBStoreNames.SignedTransaction,
+          ELocalDBStoreNames.ConnectedSite,
+        ] as const) {
+          await expect(archiveDb.count(store)).resolves.toBe(0);
+        }
         await expect(primary.get(Account, backupRecord.id)).resolves.toEqual(
           backupRecord,
         );

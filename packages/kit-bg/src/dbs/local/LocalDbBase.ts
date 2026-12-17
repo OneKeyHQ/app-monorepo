@@ -231,6 +231,7 @@ import {
 } from '../../utils/localSecretEnvelopeErrorUtils';
 
 import { EDBAccountType } from './consts';
+import { runWithDesktopArchiveLock } from './desktopArchiveLock';
 import {
   decryptHyperLiquidAgentCredentialWithSessionKey,
   deriveHyperLiquidAgentSecretKey,
@@ -16025,30 +16026,53 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
 
   // #region ---------------------------------------------- signature record
 
+  private async appendArchiveRecord(
+    counter:
+      | 'nextSignatureMessageId'
+      | 'nextSignatureTransactionId'
+      | 'nextConnectedSiteId',
+    append: (tx: ILocalDBTransaction, id: string) => Promise<void>,
+  ) {
+    // Initialization may itself need to recover a pending restore.
+    if (platformEnv.isDesktop) await this.readyDb;
+    return runWithDesktopArchiveLock(async () => {
+      const ctx = await this.getContext();
+      if (
+        platformEnv.isDesktop &&
+        Object.hasOwn(ctx, 'desktopBackupRestoreReceipt')
+      ) {
+        throw new DOMException(
+          'Desktop backup restore is pending',
+          'InvalidStateError',
+        );
+      }
+      await this.withTransaction(EIndexedDBBucketNames.archive, async (tx) =>
+        append(tx, String(ctx[counter])),
+      );
+      await this.withTransaction(EIndexedDBBucketNames.account, async (tx) => {
+        await this.txUpdateContext({
+          tx,
+          updater: (r) => {
+            r[counter] += 1;
+            return r;
+          },
+        });
+      });
+    });
+  }
+
   async addSignedMessage(params: ICreateSignedMessageParams) {
-    const ctx = await this.getContext();
-    await this.withTransaction(EIndexedDBBucketNames.archive, async (tx) => {
+    await this.appendArchiveRecord('nextSignatureMessageId', async (tx, id) => {
       await this.txAddRecords({
         name: ELocalDBStoreNames.SignedMessage,
         tx,
         records: [
           {
             ...params,
-            id: String(ctx.nextSignatureMessageId),
+            id,
             createdAt: await this.timeNow(),
           },
         ],
-      });
-    });
-
-    await this.withTransaction(EIndexedDBBucketNames.account, async (tx) => {
-      await this.txUpdateContext({
-        tx,
-        updater: (r) => {
-          // TODO save nextId to archive bucket store
-          r.nextSignatureMessageId += 1;
-          return r;
-        },
       });
     });
   }
@@ -16056,57 +16080,37 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
   async addSignedTransaction(params: ICreateSignedTransactionParams) {
     const { data, ...rest } = params;
     const dataStringify = JSON.stringify(data);
-    const ctx = await this.getContext();
-    await this.withTransaction(EIndexedDBBucketNames.archive, async (tx) => {
-      await this.txAddRecords({
-        name: ELocalDBStoreNames.SignedTransaction,
-        tx,
-        records: [
-          {
-            ...rest,
-            dataStringify,
-            id: String(ctx.nextSignatureTransactionId),
-            createdAt: await this.timeNow(),
-          },
-        ],
-      });
-    });
-
-    await this.withTransaction(EIndexedDBBucketNames.account, async (tx) => {
-      await this.txUpdateContext({
-        tx,
-        updater: (r) => {
-          r.nextSignatureTransactionId += 1;
-          return r;
-        },
-      });
-    });
+    await this.appendArchiveRecord(
+      'nextSignatureTransactionId',
+      async (tx, id) => {
+        await this.txAddRecords({
+          name: ELocalDBStoreNames.SignedTransaction,
+          tx,
+          records: [
+            {
+              ...rest,
+              dataStringify,
+              id,
+              createdAt: await this.timeNow(),
+            },
+          ],
+        });
+      },
+    );
   }
 
   async addConnectedSite(params: ICreateConnectedSiteParams) {
-    const ctx = await this.getContext();
-
-    await this.withTransaction(EIndexedDBBucketNames.archive, async (tx) => {
+    await this.appendArchiveRecord('nextConnectedSiteId', async (tx, id) => {
       await this.txAddRecords({
         name: ELocalDBStoreNames.ConnectedSite,
         tx,
         records: [
           {
             ...params,
-            id: String(ctx.nextConnectedSiteId),
+            id,
             createdAt: await this.timeNow(),
           },
         ],
-      });
-    });
-
-    await this.withTransaction(EIndexedDBBucketNames.account, async (tx) => {
-      await this.txUpdateContext({
-        tx,
-        updater: (r) => {
-          r.nextConnectedSiteId += 1;
-          return r;
-        },
       });
     });
   }
