@@ -18,6 +18,7 @@ type IFetchSwapTokenDetailsParams = {
   contractAddress: string;
   accountAddress?: string;
   accountId?: string;
+  accountNetworkId?: string;
   currency?: string;
   throwOnError?: boolean;
 };
@@ -27,7 +28,7 @@ type IGetNativeTokenAddressParams = {
 };
 
 const mockFetchSwapTokenDetails: jest.MockedFunction<
-  (params: IFetchSwapTokenDetailsParams) => Promise<{ balanceParsed: string }[]>
+  (params: IFetchSwapTokenDetailsParams) => Promise<Partial<ISwapToken>[]>
 > = jest.fn();
 const mockGetNativeTokenAddress: jest.MockedFunction<
   (params: IGetNativeTokenAddressParams) => Promise<string>
@@ -61,6 +62,14 @@ const usdcToken = {
   symbol: 'USDC',
   decimals: 6,
 } as ISwapToken;
+
+const xmrToken: ISwapToken = {
+  networkId: 'xmr--0',
+  contractAddress: '',
+  symbol: 'XMR',
+  decimals: 12,
+  isNative: true,
+};
 
 const evmGasInfo = {
   common: {
@@ -173,6 +182,51 @@ describe('checkSwapLatestBalanceSufficient', () => {
         accountAddress: '0xabc',
       }),
     ).resolves.toEqual({ isSufficient: true });
+  });
+
+  it('blocks XMR when local spendable balance is unavailable', async () => {
+    mockFetchSwapTokenDetails.mockResolvedValue([xmrToken]);
+
+    await expect(
+      checkSwapLatestBalanceSufficient({
+        token: xmrToken,
+        amount: '0.1',
+        accountId: 'xmr-account',
+        accountAddress: 'XmrAddress',
+      }),
+    ).rejects.toThrow('XMR spendable balance is unavailable');
+  });
+
+  it('uses verified zero XMR balance and does not route it to another network', async () => {
+    mockFetchSwapTokenDetails.mockResolvedValue([
+      { ...xmrToken, balanceParsed: '0' },
+    ]);
+    const account = {
+      accountId: 'xmr-account',
+      accountAddress: 'XmrAddress',
+      accountNetworkId: 'xmr--0',
+    };
+
+    await expect(
+      checkSwapLatestBalanceSufficient({
+        ...account,
+        token: xmrToken,
+        amount: '0.1',
+      }),
+    ).resolves.toEqual({
+      isSufficient: false,
+      balance: '0',
+      requiredAmount: '0.1',
+      tokenSymbol: 'XMR',
+    });
+    await expect(
+      checkSwapLatestBalanceSufficient({
+        ...account,
+        token: ethToken,
+        amount: '0.1',
+      }),
+    ).rejects.toThrow('XMR spendable balance is unavailable');
+    expect(mockFetchSwapTokenDetails).toHaveBeenCalledTimes(1);
   });
 
   it('preserves the original request error when a fresh balance is required', async () => {
@@ -367,7 +421,20 @@ describe('getSwapRequiredNativeBalanceAmount', () => {
   it('retains rent when only the network fee is sponsored', () => {
     expect(
       getSwapRequiredNativeBalanceAmount({
-        gasInfos: [{ gasInfo: { ...solGasInfo, payer: 'megafuel' } }],
+        gasInfos: [
+          {
+            gasInfo: {
+              ...solGasInfo,
+              gasAccountEligible: true,
+              payer: 'gasAccount',
+              gasAccountQuote: {
+                quoteId: 'quote-id',
+                maxFee: '1',
+                expiresAt: String(Date.now() + 60_000),
+              },
+            },
+          },
+        ],
         networkId: solToken.networkId,
         solanaRent,
       })?.amount,
@@ -443,22 +510,49 @@ describe('getSwapRequiredNativeBalanceAmount', () => {
     ).toBeUndefined();
   });
 
-  it('excludes sponsored (megafuelEligible) gas from the requirement', () => {
+  it('requires no native balance for a sponsored approve + swap sequence (OK-68612)', () => {
+    const sponsoredApprove = {
+      ...evmGasInfo,
+      gasAccountEligible: true,
+      payer: 'gasAccount' as const,
+      gasAccountQuote: {
+        quoteId: 'quote-id',
+        maxFee: '1',
+        expiresAt: String(Date.now() + 60_000),
+        sequenceId: 'sequence-id',
+        sequenceLegCount: 2,
+      },
+    };
+    // The swap leg comes back as `payer: 'user'`; the one funding covers it.
     expect(
       getSwapRequiredNativeBalanceAmount({
         gasInfos: [
+          { gasInfo: sponsoredApprove },
           {
             gasInfo: {
               ...evmGasInfo,
-              megafuelEligible: { sponsorable: true, sponsorName: 'OneKey' },
+              payer: 'user',
+              gasAccountSequenceFunded: true,
             },
           },
         ],
-        networkId: 'evm--56',
+        networkId: 'evm--42161',
         fromToken: usdcToken,
         fromAmount: '12',
       }),
     ).toBeUndefined();
+    // Without the mark the swap leg's fee stays the user's to cover.
+    expect(
+      getSwapRequiredNativeBalanceAmount({
+        gasInfos: [
+          { gasInfo: sponsoredApprove },
+          { gasInfo: { ...evmGasInfo, payer: 'user' } },
+        ],
+        networkId: 'evm--42161',
+        fromToken: usdcToken,
+        fromAmount: '12',
+      })?.amount,
+    ).toBe('0.000021');
   });
 
   it('still requires the native sending amount even when gas is sponsored', () => {

@@ -41,8 +41,7 @@ import { MarketDetailPools } from '../../../Market/components/MarketDetailPools'
 import { MarketTokenIcon } from '../../../Market/components/MarketTokenIcon';
 import { MarketTradeButton } from '../../../Market/components/MarketTradeButton';
 import { PriceChangePercentage } from '../../../Market/components/PriceChangePercentage';
-
-import { MarketDetailChart } from './MarketDetailChart';
+import { TokenPriceChart } from '../../../Market/components/TokenPriceChart';
 
 import type { LayoutChangeEvent } from 'react-native';
 
@@ -111,10 +110,10 @@ export function MarketDetailContent({
         name: intl.formatMessage({ id: ETranslations.market_chart }),
         children: fillWebChart ? (
           <Stack height={chartHeight} minHeight={0}>
-            <MarketDetailChart coinGeckoId={coinGeckoId} token={token} />
+            <TokenPriceChart coinGeckoId={coinGeckoId} token={token} />
           </Stack>
         ) : (
-          <MarketDetailChart coinGeckoId={coinGeckoId} token={token} />
+          <TokenPriceChart coinGeckoId={coinGeckoId} token={token} />
         ),
       },
       {
@@ -147,7 +146,11 @@ export function MarketDetailContent({
   const renderHeaderTitle = useCallback(
     () => (
       <XStack gap="$2" ai="center">
-        <MarketTokenIcon uri={token?.image ?? ''} size="sm" />
+        <MarketTokenIcon
+          uri={token?.image ?? ''}
+          size="sm"
+          symbol={token?.symbol}
+        />
         <SizableText>{token?.symbol.toUpperCase()}</SizableText>
       </XStack>
     ),

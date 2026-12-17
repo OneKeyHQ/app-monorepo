@@ -32,6 +32,7 @@ import { initialWindowMetrics } from 'react-native-safe-area-context';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors/errors/localError';
 import errorUtils from '@onekeyhq/shared/src/errors/utils/errorUtils';
+import { HostDocumentProvider } from '@onekeyhq/shared/src/hostDocument';
 import {
   createLazyModuleComponent,
   preloadLazyComponents,
@@ -101,6 +102,7 @@ import type { UseFormReturn } from '../../hooks';
 import type { IYStackProps } from '../../primitives';
 import type { IColorTokens } from '../../types';
 import type { IOverlayLevel } from '@onekeyfe/react-native-native-overlay';
+import type { LayoutChangeEvent } from 'react-native';
 
 type IDialogFormModule = typeof import('./DialogForm');
 type IDialogFormFieldProps = ComponentProps<
@@ -307,6 +309,7 @@ function DialogFrame({
   onConfirmText,
   onCancel,
   onOpen,
+  onVisible,
   onOpenAutoFocus,
   onCancelText,
   tone,
@@ -326,6 +329,7 @@ function DialogFrame({
   testID,
   isAsync,
   nativeCentered = false,
+  iosSheetWithInlineKeyboard,
   overlayLevel: overlayLevelProp,
   overlayPage,
   onExited,
@@ -390,6 +394,11 @@ function DialogFrame({
     overlayWidthClass !== 'expanded' && !isNativeCentered,
   );
   const centeredInset = Math.max(safeAreaTop, safeAreaBottom, 16);
+  const [sheetBodyHeight, setSheetBodyHeight] = useState(0);
+  const measuresSheetBody = useSheetPresentation && platformEnv.isNative;
+  const handleSheetBodyLayout = useCallback((e: LayoutChangeEvent) => {
+    setSheetBodyHeight(e.nativeEvent.layout.height);
+  }, []);
 
   // Native OneKey login opt-in (OK-63232): cap + scroll inside the overlay
   // sheet.
@@ -397,9 +406,10 @@ function DialogFrame({
     (boundedSheetLayout || isNativeCentered) && platformEnv.isNative;
   const hasFixedHeaderFooter =
     isBoundedDialogLayout &&
-    fixedHeaderFooterHeight !== undefined &&
-    Number.isFinite(fixedHeaderFooterHeight) &&
-    fixedHeaderFooterHeight > 0;
+    (fixedHeaderFooterHeight === 'auto' ||
+      (typeof fixedHeaderFooterHeight === 'number' &&
+        Number.isFinite(fixedHeaderFooterHeight) &&
+        fixedHeaderFooterHeight > 0));
   // Header-only drag (OK-61140): the sheet's own frame drag is switched off,
   // so a scrollable body scrolls natively with no hand-off to the sheet, and
   // the grabber + title row (HeaderDragZone) carry a pan of their own that
@@ -618,6 +628,7 @@ function DialogFrame({
       borderTopLeftRadius={isHeaderDragOnly ? '$6' : undefined}
       borderTopRightRadius={isHeaderDragOnly ? '$6' : undefined}
       borderCurve={isHeaderDragOnly ? 'continuous' : undefined}
+      onLayout={measuresSheetBody ? handleSheetBodyLayout : undefined}
     >
       {useSheetPresentation && !disableDrag && !isHeaderDragOnly ? (
         <SheetGrabber />
@@ -649,12 +660,15 @@ function DialogFrame({
       open={Boolean(open)}
       level={overlayLevel}
       isSheet={useSheetPresentation}
+      iosSheetWithInlineKeyboard={iosSheetWithInlineKeyboard}
+      sheetBodyHeight={measuresSheetBody ? sheetBodyHeight : 0}
       bg={contentContainerBg}
       dismissOnOverlayPress={dismissOnOverlayPress}
       dismissOnBackPress={!disableSystemClose}
       disableDrag={isSheetDragDisabled || isHeaderDragOnly}
       onRequestClose={dismissFromHeaderDrag}
       onExited={onExited}
+      onVisible={onVisible}
       onAnimationComplete={sheetProps?.onAnimationComplete}
       page={overlayPage}
       cardProps={cardProps}
@@ -933,6 +947,7 @@ function dialogShow({
   onCloseStart,
   dialogContainer,
   portalContainer,
+  hostDocument,
   ...props
 }: IDialogShowFunctionProps): IDialogInstance {
   assertOverlayProps('Dialog.show', props);
@@ -966,11 +981,17 @@ function dialogShow({
       ? undefined
       : props.overlayPage;
 
+  // The window it shows in can close under it.
+  const hostWindow = hostDocument?.defaultView;
+  const closeWithHostWindow = () => void dialogInstance?.close();
+  hostWindow?.addEventListener('pagehide', closeWithHostWindow, { once: true });
+
   const finalize = (extra?: { flag?: string }) => {
     if (finalized) {
       return;
     }
     finalized = true;
+    hostWindow?.removeEventListener('pagehide', closeWithHostWindow);
     instanceRef = undefined;
     portalRef?.current.destroy();
     portalRef = undefined;
@@ -1073,7 +1094,13 @@ function dialogShow({
     current: renderToContainer(
       portalContainer ??
         EPortalContainerConstantName.FULL_WINDOW_OVERLAY_PORTAL,
-      element,
+      hostDocument ? (
+        <HostDocumentProvider value={hostDocument}>
+          {element}
+        </HostDocumentProvider>
+      ) : (
+        element
+      ),
       overlayPage,
       () => {
         if (

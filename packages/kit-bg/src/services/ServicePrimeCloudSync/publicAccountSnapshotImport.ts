@@ -3,6 +3,9 @@ import {
   getBtcForkNetwork,
 } from '@onekeyhq/core/src/chains/btc/sdkBtc';
 import coreChainApi from '@onekeyhq/core/src/instance/coreChainApi';
+import { DEV_UNKNOWN_AVATAR_DEVICE_ID } from '@onekeyhq/shared/src/consts/dbConsts';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { EHardwareVendor } from '@onekeyhq/shared/types/device';
 import type { ICloudSyncCredential } from '@onekeyhq/shared/types/prime/primeCloudSyncTypes';
 import type {
@@ -21,14 +24,16 @@ import {
   getPublicAccountSnapshotTaprootDescriptor,
   getPublicAccountWalletMatchKey,
   normalizePublicAccountSnapshot,
-  publicAccountIdentityEqual,
   publicAccountSnapshotToAccount,
+  publicAccountSyncIdentityEqual,
 } from './publicAccountSnapshot';
+import { isEligibleSyncedQrWallet } from './qrWalletSyncUtils';
 
 import type { IBackgroundApi } from '../../apis/IBackgroundApi';
 import type {
   IDBAccount,
   IDBCloudSyncItem,
+  IDBDevice,
   IDBWallet,
 } from '../../dbs/local/types';
 import type { VaultBase } from '../../vaults/base/VaultBase';
@@ -38,6 +43,7 @@ const BATCH_SIZE = 50;
 
 export type IPublicAccountSnapshotApplyResult =
   ICloudPublicAccountSnapshotResult & {
+    updated: number;
     deleted: number;
     indexedAccountsChanged: boolean;
     skippedSnapshotIds: string[];
@@ -47,6 +53,7 @@ export type IPublicAccountSnapshotApplyResult =
 function emptyResult(): IPublicAccountSnapshotApplyResult {
   return {
     added: 0,
+    updated: 0,
     deleted: 0,
     indexedAccountsChanged: false,
     issuesBySnapshotId: {},
@@ -64,17 +71,25 @@ async function validatePublicAccount({
   snapshot,
   vault,
   deriveInfo,
+  wallet,
   isCurrent,
 }: {
   snapshot: ICloudPublicAccountSnapshot;
   vault: VaultBase;
   deriveInfo: IAccountDeriveInfo;
+  wallet: IDBWallet;
   isCurrent: () => boolean;
 }): Promise<boolean> {
-  if (snapshot.version === 2) {
+  if (snapshot.version === 2 || snapshot.version === 3) {
     const { validatePublicAccount: validateV2PublicAccount } =
       await import('./publicAccountSnapshotValidation');
-    return validateV2PublicAccount({ snapshot, vault, deriveInfo, isCurrent });
+    return validateV2PublicAccount({
+      snapshot,
+      vault,
+      deriveInfo,
+      wallet,
+      isCurrent,
+    });
   }
   const account = snapshot.account;
   const address = await vault.validateAddress(account.address);
@@ -166,23 +181,60 @@ export async function importPublicAccountSnapshots({
   action?: 'copy' | 'delete';
 }): Promise<IPublicAccountSnapshotApplyResult> {
   const result = emptyResult();
+  const remainingWalletsBySnapshotId = new Map<string, Set<string>>();
+  const finish = (cancelled: boolean): IPublicAccountSnapshotApplyResult => {
+    for (const [id, remainingWallets] of remainingWalletsBySnapshotId) {
+      if (!remainingWallets.size && !result.issuesBySnapshotId[id]) {
+        result.appliedSnapshotIds.push(id);
+      }
+    }
+    return { ...result, cancelled };
+  };
   const recordIssue = (
     snapshot: ICloudPublicAccountSnapshot,
     issue: 'pending' | 'conflicts' | 'rejected',
   ) => {
-    result.issuesBySnapshotId[getPublicAccountSnapshotId(snapshot)] = issue;
+    const id = getPublicAccountSnapshotId(snapshot);
+    const previous = result.issuesBySnapshotId[id];
+    if (!previous || previous === 'pending')
+      result.issuesBySnapshotId[id] = issue;
   };
   if (!isCurrent()) return { ...result, cancelled: true };
   const { localDb } = backgroundApi;
   const { wallets } = await localDb.getAllWallets();
   if (!isCurrent()) return { ...result, cancelled: true };
+  const devicesById = new Map<string, Promise<IDBDevice | undefined>>();
+  const getDeviceCached = (dbDeviceId: string) => {
+    let query = devicesById.get(dbDeviceId);
+    if (!query) {
+      query =
+        typeof localDb.getDeviceSafe === 'function'
+          ? localDb.getDeviceSafe(dbDeviceId)
+          : Promise.resolve(undefined);
+      devicesById.set(dbDeviceId, query);
+    }
+    return query;
+  };
   const walletsByIdentity = new Map<string, IDBWallet[]>();
   for (const wallet of wallets) {
     const key = getLocalPublicAccountWalletMatchKey(wallet);
     if (key) {
-      const matches = walletsByIdentity.get(key) || [];
-      matches.push({ ...wallet });
-      walletsByIdentity.set(key, matches);
+      let skipQaFixtureWallet = false;
+      if (
+        accountUtils.isQrWallet({ walletId: wallet.id }) &&
+        wallet.associatedDevice
+      ) {
+        const device = await getDeviceCached(wallet.associatedDevice);
+        if (!isCurrent()) return { ...result, cancelled: true };
+        if (device?.deviceId === DEV_UNKNOWN_AVATAR_DEVICE_ID) {
+          skipQaFixtureWallet = true;
+        }
+      }
+      if (!skipQaFixtureWallet) {
+        const matches = walletsByIdentity.get(key) || [];
+        matches.push({ ...wallet });
+        walletsByIdentity.set(key, matches);
+      }
     }
   }
 
@@ -193,20 +245,29 @@ export async function importPublicAccountSnapshots({
       credential?: string;
     }>
   >();
-  const getContext = (wallet: IDBWallet, kind: 'hardware' | 'hd') => {
+  const getContext = (
+    wallet: IDBWallet,
+    kind: ICloudPublicAccountSnapshot['wallet']['kind'],
+  ) => {
     let context = contexts.get(wallet.id);
     if (!context) {
       context = (async () => {
-        if (kind === 'hardware') {
+        if (kind === 'hardware' || kind === 'qr') {
           const device = wallet.associatedDevice
-            ? await localDb.getDeviceSafe(wallet.associatedDevice)
+            ? await getDeviceCached(wallet.associatedDevice)
             : undefined;
           return {
             ready: Boolean(
               isCurrent() &&
               device &&
-              (device.vendor ?? EHardwareVendor.onekey) ===
-                EHardwareVendor.onekey,
+              (kind === 'qr'
+                ? isEligibleSyncedQrWallet({
+                    wallet,
+                    dbDevice: device,
+                    requireDevice: false,
+                  })
+                : (device.vendor ?? EHardwareVendor.onekey) ===
+                  EHardwareVendor.onekey),
             ),
           };
         }
@@ -222,7 +283,7 @@ export async function importPublicAccountSnapshots({
 
   try {
     for (let offset = 0; offset < snapshots.length; offset += BATCH_SIZE) {
-      if (!isCurrent()) return { ...result, cancelled: true };
+      if (!isCurrent()) return finish(true);
       const groups = new Map<
         string,
         {
@@ -240,23 +301,43 @@ export async function importPublicAccountSnapshots({
           else result.rejected += 1;
           return;
         }
+        const snapshotId = getPublicAccountSnapshotId(snapshot);
+        if (networkUtils.isLightningNetworkByImpl(snapshot.account.impl)) {
+          result.skippedSnapshotIds.push(snapshotId);
+          return;
+        }
         const matches = walletsByIdentity.get(
           getPublicAccountWalletMatchKey(snapshot.wallet),
         );
         if (!matches?.length) {
-          result.skippedSnapshotIds.push(getPublicAccountSnapshotId(snapshot));
+          result.skippedSnapshotIds.push(snapshotId);
           return;
         }
-        if (matches.length !== 1) {
+        const source = sourceItemsBySnapshotId?.get(snapshotId);
+        // A cross-space cache handoff acknowledges its source inside the
+        // single-wallet transaction. Keep it separate from shared scene replay.
+        if (
+          matches.length > 1 &&
+          ((snapshot.wallet.kind !== 'hardware' &&
+            snapshot.wallet.kind !== 'qr') ||
+            (source && foreignAccountsByWireId?.has(source.id)))
+        ) {
           result.pending += 1;
           recordIssue(snapshot, 'pending');
           return;
         }
-        const wallet = matches[0];
-        const key = `${wallet.id}__${snapshot.account.networkId}__${snapshot.account.template}__${snapshot.account.idSuffix || ''}`;
-        const group = groups.get(key) || { wallet, snapshots: [] };
-        group.snapshots.push(snapshot);
-        groups.set(key, group);
+        if (!remainingWalletsBySnapshotId.has(snapshotId)) {
+          remainingWalletsBySnapshotId.set(
+            snapshotId,
+            new Set(matches.map((wallet) => wallet.id)),
+          );
+        }
+        for (const wallet of matches) {
+          const key = `${wallet.id}__${snapshot.account.networkId}__${snapshot.account.template}__${snapshot.account.idSuffix || ''}`;
+          const group = groups.get(key) || { wallet, snapshots: [] };
+          group.snapshots.push(snapshot);
+          groups.set(key, group);
+        }
       });
 
       const processGroup = async ({
@@ -266,10 +347,10 @@ export async function importPublicAccountSnapshots({
         wallet: IDBWallet;
         snapshots: ICloudPublicAccountSnapshot[];
       }): Promise<IPublicAccountSnapshotApplyResult | undefined> => {
-        if (!isCurrent()) return { ...result, cancelled: true };
+        if (!isCurrent()) return finish(true);
         const first = group[0];
         const context = await getContext(wallet, first.wallet.kind);
-        if (!isCurrent()) return { ...result, cancelled: true };
+        if (!isCurrent()) return finish(true);
         if (!context.ready) {
           result.pending += group.length;
           group.forEach((snapshot) => recordIssue(snapshot, 'pending'));
@@ -284,12 +365,13 @@ export async function importPublicAccountSnapshots({
             walletId: wallet.id,
             networkId: first.account.networkId,
           });
-          if (!isCurrent()) return { ...result, cancelled: true };
+          if (!isCurrent()) return finish(true);
           const settings = await vault.getVaultSettings();
-          if (!isCurrent()) return { ...result, cancelled: true };
+          if (!isCurrent()) return finish(true);
           if (
             settings.impl === first.account.impl &&
-            !(first.wallet.kind === 'hd' && settings.softwareAccountDisabled)
+            !(first.wallet.kind === 'hd' && settings.softwareAccountDisabled) &&
+            !(first.wallet.kind === 'qr' && settings.qrAccountEnabled === false)
           ) {
             deriveInfo = Object.values(settings.accountDeriveInfo).find(
               (info) =>
@@ -313,7 +395,10 @@ export async function importPublicAccountSnapshots({
         const validSnapshots: ICloudPublicAccountSnapshot[] = [];
         const conflictingIds = new Set<string>();
         const existingById = new Map<string, IDBAccount>();
-        if (first.version === 2) {
+        if (
+          (first.version === 2 || first.version === 3) &&
+          typeof localDb.getRecordsByIds === 'function'
+        ) {
           const { records } = await localDb.getRecordsByIds({
             name: ELocalDBStoreNames.Account,
             ids: group.map(
@@ -321,7 +406,7 @@ export async function importPublicAccountSnapshots({
                 publicAccountSnapshotToAccount(snapshot, wallet.id).id,
             ),
           });
-          if (!isCurrent()) return { ...result, cancelled: true };
+          if (!isCurrent()) return finish(true);
           for (const account of records)
             if (account) existingById.set(account.id, account);
         }
@@ -330,11 +415,12 @@ export async function importPublicAccountSnapshots({
             const account = publicAccountSnapshotToAccount(snapshot, wallet.id);
             const existing = existingById.get(account.id);
             if (
-              (existing && publicAccountIdentityEqual(existing, account)) ||
+              (existing && publicAccountSyncIdentityEqual(existing, account)) ||
               (await validatePublicAccount({
                 snapshot,
                 vault,
                 deriveInfo,
+                wallet,
                 isCurrent,
               }))
             ) {
@@ -344,7 +430,7 @@ export async function importPublicAccountSnapshots({
                 recordIssue(snapshot, 'conflicts');
               } else if (
                 previous &&
-                !publicAccountIdentityEqual(previous, account)
+                !publicAccountSyncIdentityEqual(previous, account)
               ) {
                 conflictingIds.add(account.id);
                 result.conflicts +=
@@ -369,10 +455,10 @@ export async function importPublicAccountSnapshots({
             result.pending += 1;
             recordIssue(snapshot, 'pending');
           }
-          if (!isCurrent()) return { ...result, cancelled: true };
+          if (!isCurrent()) return finish(true);
         }
 
-        if (!isCurrent()) return { ...result, cancelled: true };
+        if (!isCurrent()) return finish(true);
         const candidates = valid.filter(
           (account) => !conflictingIds.has(account.id),
         );
@@ -401,7 +487,7 @@ export async function importPublicAccountSnapshots({
                   syncCredential,
                 })
               : undefined;
-          if (!isCurrent()) return { ...result, cancelled: true };
+          if (!isCurrent()) return finish(true);
           const params = {
             indexedNames,
             walletId: wallet.id,
@@ -454,6 +540,7 @@ export async function importPublicAccountSnapshots({
             return undefined;
           }
           result.added += imported.added;
+          result.updated += imported.updated ?? 0;
           result.deleted += imported.deleted ?? 0;
           result.indexedAccountsChanged ||= imported.indexedAccountsChanged;
           result.unchanged += imported.unchanged;
@@ -465,12 +552,9 @@ export async function importPublicAccountSnapshots({
               !conflictingIds.has(account.id) &&
               imported.appliedAccountIds.includes(account.id)
             ) {
-              result.appliedSnapshotIds.push(
-                getPublicAccountSnapshotId(snapshot),
-              );
-              delete result.issuesBySnapshotId[
-                getPublicAccountSnapshotId(snapshot)
-              ];
+              remainingWalletsBySnapshotId
+                .get(getPublicAccountSnapshotId(snapshot))
+                ?.delete(wallet.id);
             } else if (!conflictingIds.has(account.id)) {
               recordIssue(
                 snapshot,
@@ -478,7 +562,7 @@ export async function importPublicAccountSnapshots({
               );
             }
           }
-          if (imported.cancelled) return { ...result, cancelled: true };
+          if (imported.cancelled) return finish(true);
         }
         return undefined;
       };
@@ -514,13 +598,10 @@ export async function importPublicAccountSnapshots({
         await new Promise<void>((resolve) => setTimeout(resolve, 0));
       }
     }
-    return {
-      ...result,
-      appliedSnapshotIds: Array.from(new Set(result.appliedSnapshotIds)),
-      cancelled: !isCurrent(),
-    };
+    return finish(!isCurrent());
   } finally {
     contexts.clear();
+    devicesById.clear();
     walletsByIdentity.clear();
   }
 }

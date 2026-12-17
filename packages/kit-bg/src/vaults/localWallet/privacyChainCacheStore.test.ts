@@ -11,6 +11,8 @@ import { SimpleDbEntityPrivacyChainState } from '../../dbs/simple/entity/SimpleD
 import {
   clearLocalWalletBalances,
   forgetLocalWalletDisplayReads,
+  invalidateLocalWalletDisplayBalance,
+  notifyLocalWalletBalanceChanged,
   readLastLocalWalletPublicBalance,
   readLocalWalletBalanceStaleFirst,
   readLocalWalletCacheEpoch,
@@ -676,6 +678,65 @@ describe('saved balance epochs', () => {
     });
     expect(emit).not.toHaveBeenCalled();
     emit.mockRestore();
+  });
+
+  it('invalidates the short display handoff cache and broadcasts both events via notifyLocalWalletBalanceChanged', async () => {
+    const backgroundApi = createBackgroundApi();
+    await enable(backgroundApi);
+    let state = 'needsPassword';
+    const first = await readLocalWalletBalanceStaleFirst({
+      backgroundApi,
+      ...owner,
+      liveWaitMs: 1000,
+      read: async () => state,
+    });
+    expect(first).toEqual({ value: 'needsPassword', stale: false });
+
+    const emit = jest.spyOn(appEventBus, 'emit');
+    state = 'verified';
+    notifyLocalWalletBalanceChanged({ backgroundApi, ...owner });
+
+    expect(emit).toHaveBeenCalledWith(
+      EAppEventBusNames.RefreshTokenList,
+      undefined,
+    );
+    expect(emit).toHaveBeenCalledWith(
+      EAppEventBusNames.LocalWalletBalanceLanded,
+      owner,
+    );
+    emit.mockRestore();
+
+    const second = await readLocalWalletBalanceStaleFirst({
+      backgroundApi,
+      ...owner,
+      liveWaitMs: 1000,
+      read: async () => state,
+    });
+    expect(second).toEqual({ value: 'verified', stale: false });
+  });
+
+  it('bypasses the short display handoff cache after invalidateLocalWalletDisplayBalance', async () => {
+    const backgroundApi = createBackgroundApi();
+    await enable(backgroundApi);
+    let state = 'needsPassword';
+    const first = await readLocalWalletBalanceStaleFirst({
+      backgroundApi,
+      ...owner,
+      liveWaitMs: 1000,
+      read: async () => state,
+    });
+    expect(first).toEqual({ value: 'needsPassword', stale: false });
+
+    state = 'verified';
+    invalidateLocalWalletDisplayBalance({ backgroundApi, ...owner });
+
+    const second = await readLocalWalletBalanceStaleFirst({
+      backgroundApi,
+      ...owner,
+      liveWaitMs: 1000,
+      read: async () => state,
+    });
+    expect(second).toEqual({ value: 'verified', stale: false });
   });
 
   it('tells no page about a balance dropped as its data was destroyed', async () => {

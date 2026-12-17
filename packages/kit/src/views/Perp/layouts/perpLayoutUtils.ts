@@ -2,8 +2,10 @@ import { PERP_LAYOUT_CONFIG } from '@onekeyhq/shared/types/hyperliquid/perp.cons
 
 export const ORDER_BOOK_SIDE_RATIO_RESERVED_HEIGHT = 36;
 export const ORDER_BOOK_SIDE_RATIO_GAP = 4;
+export const ORDER_BOOK_SUMMARY_HEIGHT = 28;
 export const PERP_DESKTOP_CHART_MIN_HEIGHT = 360;
 export const PERP_DESKTOP_INFO_MIN_HEIGHT = 300;
+export const PERP_DESKTOP_MARKET_SIDEBAR_WIDTH = 288;
 
 const ORDER_BOOK_VERTICAL_PADDING = 2;
 const ORDER_BOOK_VERTICAL_HEADER_HEIGHT = 24;
@@ -33,7 +35,7 @@ const DESKTOP_LAYOUT_HEIGHT_LIMITS = {
 const DESKTOP_LAYOUT_WIDTH_LIMITS = {
   orderBook: {
     min: 280,
-    max: 360,
+    max: PERP_DESKTOP_MARKET_SIDEBAR_WIDTH,
   },
   tradingPanel: {
     min: 320,
@@ -46,11 +48,18 @@ function clampSize(value: number, min: number, max: number) {
 }
 
 export function resetPerpDesktopLeftSplit<
-  T extends { chartHeight?: number; orderBook?: unknown },
->(layoutState: T): Omit<T, 'chartHeight' | 'orderBook'> {
+  T extends {
+    chartHeight?: number;
+    orderBook?: unknown;
+    marketSidebarCollapsed?: boolean;
+  },
+>(
+  layoutState: T,
+): Omit<T, 'chartHeight' | 'orderBook' | 'marketSidebarCollapsed'> {
   const {
     chartHeight: _chartHeight,
     orderBook: _orderBook,
+    marketSidebarCollapsed: _marketSidebarCollapsed,
     ...rest
   } = layoutState;
   return rest;
@@ -146,13 +155,15 @@ export function getVerticalOrderBookLayout(
   containerHeight: number,
   maxLevelsPerSide: number,
   fixedRows = false,
+  middleRowHeight = ORDER_BOOK_VERTICAL_ROW_STEP,
 ) {
   const availableHeight =
     containerHeight - ORDER_BOOK_SIDE_RATIO_RESERVED_HEIGHT;
   const bookBodyHeight =
     availableHeight -
     ORDER_BOOK_VERTICAL_PADDING -
-    ORDER_BOOK_VERTICAL_HEADER_HEIGHT;
+    ORDER_BOOK_VERTICAL_HEADER_HEIGHT -
+    (middleRowHeight - ORDER_BOOK_VERTICAL_ROW_STEP);
 
   if (bookBodyHeight <= 0) {
     return {

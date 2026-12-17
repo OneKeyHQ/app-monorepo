@@ -6,6 +6,7 @@ import { useIntl } from 'react-intl';
 import {
   Badge,
   DebugRenderTracker,
+  GlassButtonCapsule,
   GlassView,
   Icon,
   IconButton,
@@ -15,9 +16,12 @@ import {
   useMedia,
   useTheme,
 } from '@onekeyhq/components';
+import { HeaderIconButton } from '@onekeyhq/components/src/layouts/Navigation/Header';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { WalletConnectionForWeb } from '@onekeyhq/kit/src/components/TabPageHeader/components/WalletConnectionGroup';
+import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
+import { usePerpsTradingUiMode } from '@onekeyhq/kit/src/views/Perp/hooks/usePerpsTradingUiMode';
 import { useShowDepositWithdrawModal } from '@onekeyhq/kit/src/views/Perp/hooks/useShowDepositWithdrawModal';
 import { useShowPortfolio } from '@onekeyhq/kit/src/views/Perp/hooks/useShowPortfolio';
 import {
@@ -35,6 +39,8 @@ import {
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { EModalRoutes } from '@onekeyhq/shared/src/routes';
+import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 import { ETabRoutes } from '@onekeyhq/shared/src/routes/tab';
 
 import { PerpTestIDs } from '../../../testIDs';
@@ -116,7 +122,7 @@ function DepositButton() {
     | {
         accountKey: string;
         value: string;
-        isPartial?: boolean;
+        hasOutcomeBalances: boolean;
       }
     | undefined
   >(undefined);
@@ -171,20 +177,25 @@ function DepositButton() {
     ],
   );
   const isUsingSnapshotValue =
-    !displayReady.summaryReady && snapshotEntry?.accountValue !== undefined;
+    !displayReady.summaryReady &&
+    typeof snapshotEntry?.hasOutcomeBalances === 'boolean' &&
+    snapshotEntry.accountValue !== undefined;
   const liveAccountValue = isActivePerpsAccountForSelectedWallet
     ? computedValue?.accountValue
     : undefined;
   const accountValue = isUsingSnapshotValue
     ? snapshotEntry?.accountValue
     : liveAccountValue;
-  const isAccountValuePartial = isUsingSnapshotValue
-    ? snapshotEntry?.isAccountValuePartial
-    : isActivePerpsAccountForSelectedWallet &&
-      computedValue?.isAccountValuePartial;
   const accountDisplayKey =
     snapshotEntry?.account.accountAddress?.toLowerCase() ??
     (isActivePerpsAccountForSelectedWallet ? activeAccountAddress : undefined);
+  const liveHasOutcomeBalances =
+    isActivePerpsAccountForSelectedWallet &&
+    accountDisplayKey === activeAccountAddress &&
+    Boolean(computedValue?.hasOutcomeBalances);
+  const hasOutcomeBalances =
+    liveHasOutcomeBalances ||
+    (isUsingSnapshotValue && snapshotEntry.hasOutcomeBalances === true);
   const stableAccountValue =
     accountDisplayKey &&
     lastAccountValueRef.current?.accountKey === accountDisplayKey
@@ -193,9 +204,6 @@ function DepositButton() {
   const isUsingStableAccountValue =
     accountValue === undefined && stableAccountValue !== undefined;
   const displayAccountValue = accountValue ?? stableAccountValue;
-  const isDisplayAccountValuePartial = isUsingStableAccountValue
-    ? lastAccountValueRef.current?.isPartial
-    : isAccountValuePartial;
   const hasActiveAccount = Boolean(
     activeAccount?.accountAddress || snapshotEntry?.account.accountAddress,
   );
@@ -205,10 +213,10 @@ function DepositButton() {
       lastAccountValueRef.current = {
         accountKey: accountDisplayKey,
         value: accountValue,
-        isPartial: isAccountValuePartial,
+        hasOutcomeBalances,
       };
     }
-  }, [accountDisplayKey, accountValue, isAccountValuePartial]);
+  }, [accountDisplayKey, accountValue, hasOutcomeBalances]);
 
   // Treat unknown as "still loading" rather than "empty" so the green
   // Deposit badge only appears once we definitively know the account is
@@ -221,8 +229,12 @@ function DepositButton() {
     displayAccountValue !== undefined;
   const isEmptyAccount =
     !isUnknownAccountValue &&
-    !isDisplayAccountValuePartial &&
-    new BigNumber(displayAccountValue ?? '0').lte(0);
+    !hasOutcomeBalances &&
+    !(
+      isUsingStableAccountValue &&
+      lastAccountValueRef.current?.hasOutcomeBalances
+    ) &&
+    new BigNumber(displayAccountValue).lte(0);
   const isDepositVariant = isEmptyAccount && !isDepositDisabled;
   let badgeVariant: 'unknown' | 'deposit' | 'portfolio' = 'portfolio';
   if (isUnknownAccountValue) {
@@ -356,7 +368,6 @@ function DepositButton() {
             <Icon name="ChartLine2Outline" size="$4" />
             <PerpsAccountNumberValue
               value={displayAccountValue ?? ''}
-              isPartial={isDisplayAccountValuePartial}
               skeletonWidth={60}
               textSize="$bodySmMedium"
               allowValueDuringAccountLoading={
@@ -391,11 +402,41 @@ function DepositButton() {
 
 export function PerpsHeaderRight() {
   const { gtMd } = useMedia();
+  const intl = useIntl();
+  const navigation = useAppNavigation();
+  const isSimpleMode = usePerpsTradingUiMode() === 'simple';
+  const showHistory = useCallback(() => {
+    navigation.pushModal(EModalRoutes.PerpModal, {
+      screen: EModalPerpRoutes.PerpTradersHistoryList,
+    });
+  }, [navigation]);
+  const showTokenSelector = useCallback(() => {
+    navigation.pushModal(EModalRoutes.PerpModal, {
+      screen: EModalPerpRoutes.MobileTokenSelector,
+    });
+  }, [navigation]);
   const content = (
     <XStack alignItems="center" gap="$5">
       <WalletConnectionForWeb tabRoute={ETabRoutes.Perp} />
       {process.env.NODE_ENV !== 'production' ? <DebugButton /> : null}
-      <DepositButton />
+      {isSimpleMode ? (
+        <GlassButtonCapsule>
+          <HeaderIconButton
+            icon="ClockTimeHistoryOutline"
+            title={intl.formatMessage({ id: ETranslations.global_history })}
+            onPress={showHistory}
+            testID="perps-simple-header-history"
+          />
+          <HeaderIconButton
+            icon="SearchOutline"
+            title={intl.formatMessage({ id: ETranslations.global_search })}
+            onPress={showTokenSelector}
+            testID="perps-simple-token-search"
+          />
+        </GlassButtonCapsule>
+      ) : (
+        <DepositButton />
+      )}
       {(() => {
         if (platformEnv.isWebDappMode) return null;
         if (gtMd) {

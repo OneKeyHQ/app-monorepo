@@ -8,9 +8,11 @@ import {
 import {
   buildSwapStockSelectableNetworks,
   buildSwapTokenSelectorDisableNetworks,
+  buildSwapTokenSelectorMoreNetworkIds,
   buildSwapTokenSelectorNetworkView,
   getSwapStockTokenDisplayName,
   groupSwapSearchTokensBySelectedNetwork,
+  isSwapSelectorAssetSnapshotReady,
   isSwapStockMetadataPending,
   isSwapStockTokenSearchMatch,
   isSwapTokenSelectorFromNetworkBridgeOnly,
@@ -319,6 +321,35 @@ describe('SwapTokenSelectModal.utils', () => {
   });
 });
 
+describe('buildSwapTokenSelectorMoreNetworkIds', () => {
+  const network = (networkId: string, name: string, isAllNetworks = false) =>
+    ({ networkId, name, isAllNetworks }) as ISwapNetwork;
+  const allNetworks = network('onekeyall--0', 'All Networks', true);
+  const solana = network('sol--101', 'Solana');
+  const base = network('evm--8453', 'Base');
+  const arbitrum = network('evm--42161', 'arbitrum');
+  const bnb = network('evm--56', 'BNB Chain');
+
+  it('lists selectable networks A-Z without the All Networks entry', () => {
+    expect(
+      buildSwapTokenSelectorMoreNetworkIds({
+        networks: [allNetworks, solana, bnb, base, arbitrum],
+        disableNetworks: [],
+      }),
+    ).toEqual(['evm--42161', 'evm--8453', 'evm--56', 'sol--101']);
+  });
+
+  it('drops disabled networks but keeps a disabled same-chain network', () => {
+    expect(
+      buildSwapTokenSelectorMoreNetworkIds({
+        networks: [allNetworks, bnb, base, arbitrum],
+        sameChainNetwork: solana,
+        disableNetworks: ['sol--101', 'evm--8453'],
+      }),
+    ).toEqual(['evm--42161', 'evm--56', 'sol--101']);
+  });
+});
+
 describe('groupSwapSearchTokensBySelectedNetwork', () => {
   const getNetworkId = (token: { networkId: string }) => token.networkId;
   const arb = { networkId: 'evm--42161', symbol: 'DAI' };
@@ -365,5 +396,56 @@ describe('groupSwapSearchTokensBySelectedNetwork', () => {
     });
     expect(result.tokens).toBe(tokens);
     expect(result.otherNetworkStartIndex).toBe(-1);
+  });
+});
+
+describe('isSwapSelectorAssetSnapshotReady', () => {
+  const loaded = { dataReady: true, identityVersion: 0 };
+
+  it('uses the holdings restored at launch before anything has loaded', () => {
+    expect(
+      isSwapSelectorAssetSnapshotReady({
+        hasTokens: true,
+        status: undefined,
+        identityVersion: 0,
+      }),
+    ).toBe(true);
+  });
+
+  it('is ready once a load has finished in this launch', () => {
+    expect(
+      isSwapSelectorAssetSnapshotReady({
+        hasTokens: true,
+        status: loaded,
+        identityVersion: 0,
+      }),
+    ).toBe(true);
+  });
+
+  it('waits while a first load is still publishing progress', () => {
+    expect(
+      isSwapSelectorAssetSnapshotReady({
+        hasTokens: true,
+        status: { dataReady: false, identityVersion: 0 },
+        identityVersion: 0,
+      }),
+    ).toBe(false);
+  });
+
+  it('rejects holdings from another account identity or no holdings', () => {
+    expect(
+      isSwapSelectorAssetSnapshotReady({
+        hasTokens: true,
+        status: loaded,
+        identityVersion: 1,
+      }),
+    ).toBe(false);
+    expect(
+      isSwapSelectorAssetSnapshotReady({
+        hasTokens: false,
+        status: loaded,
+        identityVersion: 0,
+      }),
+    ).toBe(false);
   });
 });

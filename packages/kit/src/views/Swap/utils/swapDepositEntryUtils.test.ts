@@ -61,6 +61,28 @@ describe('openSwapDepositEntry', () => {
     });
   });
 
+  it("hands a stock buy's swap request to the selector, and nothing otherwise", () => {
+    const pushModal = jest.fn();
+    const navigation = { pushModal } as unknown as INavigation;
+    const stockTopUp = {
+      stockFunding: { accountKey: 'wallet|account', indexedAccountId: 'a' },
+      payToken: token,
+      fromAmount: '45.33',
+    };
+    openSwapDepositEntry({ navigation, token, accountInfo, stockTopUp });
+    openSwapDepositEntry({ navigation, token, accountInfo });
+    expect(pushModal.mock.calls[0][1]).toEqual(
+      expect.objectContaining({
+        params: expect.objectContaining({ stockTopUp }),
+      }),
+    );
+    expect(pushModal.mock.calls[1][1]).toEqual(
+      expect.objectContaining({
+        params: expect.not.objectContaining({ stockTopUp: expect.anything() }),
+      }),
+    );
+  });
+
   it('skips the funnel event for always-visible entries', () => {
     const pushModal = jest.fn();
     const navigation = { pushModal } as unknown as INavigation;

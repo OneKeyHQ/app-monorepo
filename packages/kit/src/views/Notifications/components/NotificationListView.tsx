@@ -11,13 +11,13 @@ import type {
   IYStackProps,
 } from '@onekeyhq/components';
 import {
-  Alert,
   Divider,
   Empty,
   HeaderButtonGroup,
   HeaderIconButton,
   Icon,
   Image,
+  Notice,
   Page,
   SectionList,
   SizableText,
@@ -41,6 +41,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalRoutes, EModalSettingRoutes } from '@onekeyhq/shared/src/routes';
 import { EModalNotificationsRoutes } from '@onekeyhq/shared/src/routes/notifications';
+import { formatRelativeTimeAbbr } from '@onekeyhq/shared/src/utils/dateUtils';
 import notificationsUtils, {
   NOTIFICATION_ACCOUNT_ACTIVITY_DEFAULT_MAX_ACCOUNT_COUNT,
 } from '@onekeyhq/shared/src/utils/notificationsUtils';
@@ -52,14 +53,11 @@ import {
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { ListItem } from '../../../components/ListItem';
 import useAppNavigation from '../../../hooks/useAppNavigation';
-import useFormatDate from '../../../hooks/useFormatDate';
 import { usePromiseResult } from '../../../hooks/usePromiseResult';
 import { useVersionCompatible } from '../../../hooks/useVersionCompatible';
 import { NotificationsTestIDs } from '../testIDs';
 
 import type { IListItemProps } from '../../../components/ListItem';
-
-let maxAccountLimitWarningDismissed = false;
 
 const canShowNotificationSettings = (() => {
   if (platformEnv.isWebDappMode) {
@@ -132,41 +130,89 @@ function useNotificationHeaderActions({
   };
 }
 
+// Row padding: ListItem adds py $2 (8); native lists read better a bit looser.
+const NOTIFICATION_ROW_INNER_PY = platformEnv.isNative ? '$2' : '$1';
+const NOTIFICATION_LEADING_SIZE = 32;
+const NOTIFICATION_THUMBNAIL_SIZE = 40;
+// Text column starts after ListItem inset (20) + leading (32) + gap (12).
+const NOTIFICATION_DIVIDER_INSET = 64;
+
+function HairlineOverlay({ borderRadius }: { borderRadius: '$full' | '$2' }) {
+  return (
+    <Stack
+      position="absolute"
+      top={0}
+      left={0}
+      right={0}
+      bottom={0}
+      borderRadius={borderRadius}
+      borderWidth={StyleSheet.hairlineWidth}
+      borderColor="$neutral3"
+      pointerEvents="none"
+    />
+  );
+}
+
 function NotificationItem({
   item,
   ...rest
 }: {
   item: INotificationPushMessageListItem;
 } & IListItemProps) {
-  const { formatDistanceToNow } = useFormatDate();
-
   const { title, content, extras } = item.body;
   const { createdAt, readed, msgId } = item;
   const [{ badge }] = useNotificationsAtom();
   const [readedMap] = useNotificationsReadedAtom();
+  const isSystem = item.topicType === ENotificationPushTopicTypes.system;
+  const thumbnailUri = isSystem ? extras?.image : undefined;
+  // Depends on the current clock, so compute it on every render.
+  const timeText = formatRelativeTimeAbbr(new Date(createdAt));
   const imageElement = useMemo(() => {
     if (item.icon) {
       return (
         <Stack
-          w={24}
-          h={24}
+          w={NOTIFICATION_LEADING_SIZE}
+          h={NOTIFICATION_LEADING_SIZE}
           borderRadius="$full"
-          bg="$bgSubdued"
+          bg="$bgStrong"
           ai="center"
           jc="center"
         >
-          <Icon name={item.icon} color="$icon" size="$4.5" />
+          <Icon name={item.icon} color="$icon" size="$5" />
         </Stack>
       );
     }
     // Only render the left image for non-system topics to avoid duplicates
-    if (
-      extras?.image &&
-      item.topicType !== ENotificationPushTopicTypes.system
-    ) {
-      return <Image size={24} source={{ uri: extras.image }} />;
+    if (extras?.image && !isSystem) {
+      return (
+        <Stack
+          w={NOTIFICATION_LEADING_SIZE}
+          h={NOTIFICATION_LEADING_SIZE}
+          borderRadius="$full"
+          overflow="hidden"
+        >
+          <Image
+            size={NOTIFICATION_LEADING_SIZE}
+            source={{ uri: extras.image }}
+          />
+          <HairlineOverlay borderRadius="$full" />
+        </Stack>
+      );
     }
-  }, [extras?.image, item.icon, item.topicType]);
+    return null;
+  }, [extras?.image, isSystem, item.icon]);
+  const bodyElement = (
+    <SizableText
+      flex={1}
+      size="$bodyMd"
+      color="$textSubdued"
+      numberOfLines={
+        item.topicType === ENotificationPushTopicTypes.accountActivity ? 4 : 3
+      }
+    >
+      {content}
+    </SizableText>
+  );
   return (
     <ListItem
       flexDirection="column"
@@ -174,53 +220,59 @@ function NotificationItem({
       userSelect="none"
       {...rest}
     >
-      <XStack alignItems="flex-start" gap="$3" py="$2">
-        <YStack w={24} h={24}>
+      <XStack alignItems="flex-start" gap="$3" py={NOTIFICATION_ROW_INNER_PY}>
+        <YStack w={NOTIFICATION_LEADING_SIZE} h={NOTIFICATION_LEADING_SIZE}>
           {imageElement}
           {!readed && !!badge && !readedMap?.[msgId] ? (
             <Stack
               position="absolute"
-              top={0}
-              right={0}
+              top={-2}
+              right={-2}
+              w={12}
+              h={12}
               borderRadius="$full"
               bg="$bgCriticalStrong"
-              w="$2"
-              h="$2"
+              borderWidth={2}
+              borderColor="$bg"
             />
           ) : null}
         </YStack>
-        <YStack flex={1} gap="$0.5">
-          <SizableText flex={1} size="$headingSm" numberOfLines={2}>
-            {title}
-          </SizableText>
-
-          <SizableText
-            size="$bodyMd"
-            color="$textSubdued"
-            flex={1}
-            numberOfLines={3}
-          >
-            {content}
-          </SizableText>
-          <SizableText
-            pt="$0.5"
-            size="$bodySm"
-            color="$textDisabled"
-            flexShrink={0}
-          >
-            {formatDistanceToNow(new Date(createdAt))}
-          </SizableText>
+        <YStack flex={1} gap="$1" minWidth={0}>
+          <XStack gap="$3" alignItems="flex-start">
+            <SizableText flex={1} size="$headingSm" numberOfLines={2}>
+              {title}
+            </SizableText>
+            <SizableText
+              size="$bodySm"
+              color="$textSubdued"
+              flexShrink={0}
+              // Vertically centre the 16px line with the title's 20px line.
+              pt="$0.5"
+            >
+              {timeText}
+            </SizableText>
+          </XStack>
+          {thumbnailUri ? (
+            <XStack gap="$3" alignItems="flex-start">
+              {bodyElement}
+              <Stack
+                w={NOTIFICATION_THUMBNAIL_SIZE}
+                h={NOTIFICATION_THUMBNAIL_SIZE}
+                borderRadius="$2"
+                overflow="hidden"
+                flexShrink={0}
+              >
+                <Image
+                  size={NOTIFICATION_THUMBNAIL_SIZE}
+                  source={{ uri: thumbnailUri }}
+                />
+                <HairlineOverlay borderRadius="$2" />
+              </Stack>
+            </XStack>
+          ) : (
+            bodyElement
+          )}
         </YStack>
-        {item.topicType === ENotificationPushTopicTypes.system &&
-        !!extras?.image ? (
-          <Image
-            source={{ uri: extras.image }}
-            size="$16"
-            borderColor="$neutral3"
-            borderWidth={StyleSheet.hairlineWidth}
-            borderRadius={6}
-          />
-        ) : null}
       </XStack>
     </ListItem>
   );
@@ -291,6 +343,7 @@ function MaxAccountLimitWarning() {
     {
       lastSettingsUpdateTime,
       maxAccountCount = NOTIFICATION_ACCOUNT_ACTIVITY_DEFAULT_MAX_ACCOUNT_COUNT,
+      accountLimitAlertDismissedFor,
     },
   ] = useNotificationsAtom();
 
@@ -308,12 +361,14 @@ function MaxAccountLimitWarning() {
 
   const shouldShowMaxAccountLimitWarning = useMemo(
     () =>
-      !maxAccountLimitWarningDismissed &&
+      // Closed for this limit; a new limit is worth telling again.
+      accountLimitAlertDismissedFor !== maxAccountCount &&
       result?.serverSettings?.pushEnabled &&
       result?.serverSettings?.accountActivityPushEnabled &&
       result?.enabledAccountCount &&
       result?.enabledAccountCount >= maxAccountCount,
     [
+      accountLimitAlertDismissedFor,
       result?.enabledAccountCount,
       maxAccountCount,
       result?.serverSettings?.accountActivityPushEnabled,
@@ -326,7 +381,7 @@ function MaxAccountLimitWarning() {
   }
 
   return (
-    <Alert
+    <Notice
       mx="$5"
       mb="$2"
       type="warning"
@@ -341,9 +396,10 @@ function MaxAccountLimitWarning() {
       description={intl.formatMessage({
         id: ETranslations.notifications_account_reached_limit_alert_desc,
       })}
-      closable
       onClose={() => {
-        maxAccountLimitWarningDismissed = true;
+        void backgroundApiProxy.serviceNotification.dismissAccountLimitAlert({
+          maxAccountCount,
+        });
       }}
       action={{
         primary: intl.formatMessage({ id: ETranslations.global_manage }),
@@ -598,8 +654,10 @@ export function NotificationListView({
       <SectionList
         useFlashList
         ref={listRef}
+        // First and last rows sit $2 from the list edges, plus row padding;
+        // the footer only adds the bottom safe area.
         contentContainerStyle={{
-          pb: bottom || '$5',
+          pb: '$2',
         }}
         sections={sectionsData}
         renderSectionHeader={
@@ -615,7 +673,7 @@ export function NotificationListView({
           const itemView = (
             <YStack>
               {index > 0 ? (
-                <XStack pl={56} pr="$3" py="$0.5">
+                <XStack pl={NOTIFICATION_DIVIDER_INSET} pr="$5">
                   {platformEnv.isNativeIOS ? (
                     <Stack
                       flex={1}
@@ -696,7 +754,7 @@ export function NotificationListView({
             />
           )
         }
-        ListFooterComponent={<Stack h={bottom || '$5'} />}
+        ListFooterComponent={<Stack h={bottom} />}
       />
     );
   }, [

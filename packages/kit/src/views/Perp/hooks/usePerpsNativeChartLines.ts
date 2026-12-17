@@ -17,6 +17,10 @@ import type { IPerpsChartInstrument } from './usePerpsChartInstrument';
 export function usePerpsNativeChartLines(
   enableTradingUi: boolean,
   target?: IPerpsChartInstrument,
+  {
+    compactLabels = false,
+    flushLeft = compactLabels,
+  }: { compactLabels?: boolean; flushLeft?: boolean } = {},
 ) {
   const theme = useTheme();
   const labelBackground = theme.bgApp.val;
@@ -79,6 +83,19 @@ export function usePerpsNativeChartLines(
           color = themeColors[TRADING_VIEW_NATIVE_THEME_COLORS.negative];
         }
 
+        const labelStyle = compactLabels
+          ? {
+              backgroundColor: color,
+              color: '#FFFFFF',
+              priceBadgeBackgroundColor: labelBackground,
+            }
+          : {
+              backgroundColor: labelBackground,
+              color: isLimitOrder ? color : labelColor,
+            };
+        const offset = isLimitOrder
+          ? { type: 'chartWidthPercentage' as const, value: 70 }
+          : labelOffset;
         return [
           {
             id,
@@ -94,18 +111,21 @@ export function usePerpsNativeChartLines(
               title: line.label?.left ?? '',
               label: {
                 variant: isLimitOrder ? 'order' : undefined,
-                offset: isLimitOrder
-                  ? { type: 'chartWidthPercentage', value: 70 }
-                  : labelOffset,
-                backgroundColor: labelBackground,
-                color: isLimitOrder ? color : labelColor,
+                offset: flushLeft ? 0 : offset,
+                ...labelStyle,
                 quantity: line.qty
                   ? {
                       text: line.qty,
-                      backgroundColor: isLimitOrder
-                        ? color
-                        : quantityBackground,
-                      color: isLimitOrder ? orderQuantityColor : quantityColor,
+                      ...(compactLabels
+                        ? { backgroundColor: labelBackground, color }
+                        : {
+                            backgroundColor: isLimitOrder
+                              ? color
+                              : quantityBackground,
+                            color: isLimitOrder
+                              ? orderQuantityColor
+                              : quantityColor,
+                          }),
                     }
                   : undefined,
               },
@@ -116,6 +136,8 @@ export function usePerpsNativeChartLines(
     [
       lines,
       themeColors,
+      compactLabels,
+      flushLeft,
       labelBackground,
       labelColor,
       quantityBackground,

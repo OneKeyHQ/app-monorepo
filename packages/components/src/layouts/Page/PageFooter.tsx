@@ -94,33 +94,15 @@ const PageFooterContainer = ({
 
 function PageFooterContext(props: IPageFooterProps) {
   const { footerRef } = useContext(PageContext);
-  const wasDirectFooterActive = !!footerRef.current.directFooterActive;
-  useMemo(() => {
-    // Preserve the registered footer's existing initialization path unless
-    // the page is switching away from an active direct footer.
-    if (!wasDirectFooterActive) {
-      footerRef.current.props = props;
-      footerRef.current.notifyUpdate?.();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
   useLayoutEffect(() => {
     const footer = footerRef.current;
-    if (!wasDirectFooterActive) return;
-    // Do not expose props from an interrupted render while switching paths.
     footer.props = props;
     footer.notifyUpdate?.();
-  }, [footerRef, props, wasDirectFooterActive]);
-
-  useEffect(() => {
-    footerRef.current.props = props;
-    footerRef.current.notifyUpdate?.();
     return () => {
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-      footerRef.current.props = undefined;
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-      footerRef.current.notifyUpdate?.();
+      if (footer.props === props) {
+        footer.props = undefined;
+        footer.notifyUpdate?.();
+      }
     };
   }, [footerRef, props]);
   return null;
@@ -139,7 +121,8 @@ export function BasicPageFooter({
   const { gtMd } = useMedia();
   const [, setCount] = useState(0);
   const hasDirectFooter = !!directProps?.enabled;
-  let footerProps = footerRef.current.props;
+  const registeredProps = footerRef.current.props;
+  let footerProps = registeredProps;
   if (
     directProps &&
     (hasDirectFooter || footerRef.current.directFooterActive)
@@ -162,15 +145,20 @@ export function BasicPageFooter({
       footer.directFooterActive = false;
     };
   }, [footerRef]);
-  useEffect(() => {
-    footerRef.current.notifyUpdate = () => {
-      setCount((i) => i + 1);
-    };
+  useLayoutEffect(() => {
+    const footer = footerRef.current;
+    const notifyUpdate = () => setCount((i) => i + 1);
+    footer.notifyUpdate = notifyUpdate;
+    // Pick up a registration committed before the footer subscribed.
+    if (!hasDirectFooter && footer.props !== registeredProps) {
+      notifyUpdate();
+    }
     return () => {
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-      footerRef.current.notifyUpdate = undefined;
+      if (footer.notifyUpdate === notifyUpdate) {
+        footer.notifyUpdate = undefined;
+      }
     };
-  }, [footerRef]);
+  }, [footerRef, hasDirectFooter, registeredProps]);
 
   const keyboardAnimationDisabled =
     !!footerProps?.disableKeyboardAnimation || gtMd;

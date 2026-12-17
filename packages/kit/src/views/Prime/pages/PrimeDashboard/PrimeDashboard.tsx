@@ -54,12 +54,15 @@ import { PrimeDebugPanel } from './PrimeDebugPanel';
 import { PrimeLottieAnimation } from './PrimeLottieAnimation';
 import { runPrimeSubscribeWithMinimumLoadingDuration } from './primeSubscribeLoadingUtils';
 import { PrimeTermsAndPrivacy } from './PrimeTermsAndPrivacy';
+import { PrimeTopEdgeBlur } from './PrimeTopEdgeBlur';
 import { PrimeUserInfo } from './PrimeUserInfo';
 import { usePrimeSubscribeResume } from './usePrimeSubscribeResume';
 
+import type { IPrimeTopEdgeBlurControl } from './PrimeTopEdgeBlur';
 import type { IPrimePendingSubscribe } from './usePrimeSubscribeResume';
 import type { ISubscriptionPeriod } from '../../hooks/usePrimePaymentTypes';
 import type { RouteProp } from '@react-navigation/core';
+import type { NativeScrollEvent, NativeSyntheticEvent } from 'react-native';
 
 // 'closed': this login already popped the dashboard.
 // 'cancelled': the member is active, but this screen is covered or gone.
@@ -158,6 +161,33 @@ export default function PrimeDashboard({
   // iOS sheets already exclude the status-bar inset from their content frame.
   const safeAreaTop = platformEnv.isNativeIOS && isModalPage ? 0 : top;
   const mobileTopValue = isMobile ? safeAreaTop + 25 : '$10';
+  const topEdgeBlurRef = useRef<IPrimeTopEdgeBlurControl>(null);
+  const isTopEdgeBlurVisibleRef = useRef(false);
+  // Drives the blur through a ref, and only when it flips: scrolling never
+  // re-renders the page.
+  const pageScrollProps = useMemo(() => {
+    const syncTopEdgeBlur = (
+      event: NativeSyntheticEvent<NativeScrollEvent>,
+    ) => {
+      const isVisible = event.nativeEvent.contentOffset.y > 0;
+      if (isVisible !== isTopEdgeBlurVisibleRef.current) {
+        isTopEdgeBlurVisibleRef.current = isVisible;
+        topEdgeBlurRef.current?.setVisible(isVisible);
+      }
+    };
+    return {
+      showsVerticalScrollIndicator: false,
+      scrollEventThrottle: 32,
+      onScroll: syncTopEdgeBlur,
+      // Native drops a throttled scroll frame without a trailing one, so the
+      // frame that lands at the top can be lost: settle on these as well.
+      ...(platformEnv.isNative && {
+        onScrollEndDrag: syncTopEdgeBlur,
+        onMomentumScrollEnd: syncTopEdgeBlur,
+        onScrollToTop: syncTopEdgeBlur,
+      }),
+    };
+  }, []);
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const { ensureOneKeyIDLoggedIn, ensurePrimeSubscriptionActive } =
     usePrimeRequirements({ networkId: networkId ?? network?.id });
@@ -475,6 +505,7 @@ export default function PrimeDashboard({
         subscriptionPeriod: selectedSubscriptionPeriod,
         featureName: fromFeature,
         isLoggedIn,
+        freeTrialReason,
       });
 
       if (isLoggedIn || pendingLogin) {
@@ -504,6 +535,7 @@ export default function PrimeDashboard({
     selectedSubscriptionPeriod,
     subscribeButtonEnabled,
     fromFeature,
+    freeTrialReason,
     isLoggedIn,
     selectedPackage?.freeTrial,
   ]);
@@ -581,7 +613,12 @@ export default function PrimeDashboard({
         >
           <NavCloseButton onPress={() => navigation.popStack()} />
         </Stack>
-        <Page scrollEnabled>
+        <PrimeTopEdgeBlur
+          // Matches the close button's top: the safe area, or $5.
+          closeButtonTop={safeAreaTop || 20}
+          controlRef={topEdgeBlurRef}
+        />
+        <Page scrollEnabled scrollProps={pageScrollProps}>
           <Page.Header headerShown={false} />
           <Page.Body>
             <Stack

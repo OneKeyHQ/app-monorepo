@@ -18,9 +18,6 @@ jest.mock('react-native', () => ({
   },
   StyleSheet: { hairlineWidth: 1 },
 }));
-jest.mock('react-native-draggable-flatlist/src/context/globalRef', () => ({
-  globalRef: {},
-}));
 jest.mock('@onekeyhq/components', () => ({
   useMedia: () => ({ md: true }),
   useThemeName: () => 'light',

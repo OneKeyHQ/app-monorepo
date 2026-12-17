@@ -46,6 +46,85 @@ const SNI_CONNECT_METHODS = [
   ...SNI_CONNECT_OPTIONAL_BODY_METHODS,
 ] as const satisfies readonly SniConnectMethod[];
 
+const PROXY_PREFLIGHT_CACHE_TTL_MS = 3000;
+const PROXY_PREFLIGHT_CACHE_MAX_ENTRIES = 128;
+
+type IProxyPreflightEntry = {
+  expiresAt: number;
+  promise: Promise<boolean | null>;
+};
+
+function getPreflightCacheKey(url: string): string | undefined {
+  try {
+    // Proxy routing can differ per host (PAC rules), never per path.
+    return new URL(url).origin;
+  } catch {
+    return undefined;
+  }
+}
+
+// Native proxy preflight queries the OS on every request. On some Android
+// devices one query costs 150-500ms on the shared native module thread, so
+// bursts of requests queue behind each other. Share one answer per origin for
+// a short window and merge concurrent lookups.
+export function createProxyPreflightCache({
+  ttlMs = PROXY_PREFLIGHT_CACHE_TTL_MS,
+  maxEntries = PROXY_PREFLIGHT_CACHE_MAX_ENTRIES,
+  now = Date.now,
+}: {
+  ttlMs?: number;
+  maxEntries?: number;
+  now?: () => number;
+} = {}) {
+  const entries = new Map<string, IProxyPreflightEntry>();
+  const entryLimit = Math.max(1, maxEntries);
+
+  function get(
+    url: string,
+    query: (targetUrl: string) => Promise<boolean | null>,
+  ): Promise<boolean | null> {
+    const key = getPreflightCacheKey(url);
+    // Let the native side validate and report malformed URLs.
+    if (!key) {
+      return query(url);
+    }
+    const currentTime = now();
+    for (const [entryKey, entry] of entries) {
+      if (entry.expiresAt <= currentTime) {
+        entries.delete(entryKey);
+      }
+    }
+    const cached = entries.get(key);
+    if (cached) {
+      return cached.promise;
+    }
+    while (entries.size >= entryLimit) {
+      const oldestKey = entries.keys().next().value;
+      if (oldestKey === undefined) break;
+      entries.delete(oldestKey);
+    }
+    const promise = query(url);
+    // The window starts when the lookup starts, so an in-flight lookup is
+    // shared, and a slow lookup cannot keep its answer alive longer.
+    const entry: IProxyPreflightEntry = {
+      expiresAt: currentTime + ttlMs,
+      promise,
+    };
+    entries.set(key, entry);
+    promise.catch(() => {
+      // Failures keep their fail-closed handling per request; never reuse them.
+      if (entries.get(key) === entry) {
+        entries.delete(key);
+      }
+    });
+    return promise;
+  }
+
+  return { get };
+}
+
+const proxyPreflightCache = createProxyPreflightCache();
+
 function isSniConnectMethod(method: string): method is SniConnectMethod {
   return (SNI_CONNECT_METHODS as readonly string[]).includes(method);
 }
@@ -89,8 +168,8 @@ export async function sniRequest(
 
 /**
  * Upload a local file over the pinned-IP/SNI transport.
- * Returns null when the installed native binary predates `uploadFile`, so OTA
- * JS can keep the domain upload path on older apps.
+ * Older binaries can still upload files without reporting progress snapshots.
+ * Return null only when native file upload is unavailable.
  */
 export async function sniUploadFile(
   config: ISniUploadFileConfig,
@@ -98,7 +177,8 @@ export async function sniUploadFile(
 ): Promise<ISniResponse | null> {
   const nativeModule = getSniConnectNativeModule();
   const uploadFile = nativeModule?.uploadFile;
-  if (typeof uploadFile !== 'function') {
+  const getUploadProgress = nativeModule?.getUploadProgress;
+  if (!nativeModule || typeof uploadFile !== 'function') {
     logAdapterCapability('warn', {
       adapter: 'native',
       capability: 'upload_file',
@@ -108,13 +188,55 @@ export async function sniUploadFile(
     });
     return null;
   }
-  const response = await executeSniRequestWithAbort(
+  let closed = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let lastBytesSent = -1;
+  const progressDeadline = Date.now() + config.timeout;
+  const poll = async (requestId: string) => {
+    if (
+      closed ||
+      Date.now() >= progressDeadline ||
+      typeof getUploadProgress !== 'function' ||
+      !options?.onUploadProgress
+    )
+      return;
+    try {
+      const progress = await getUploadProgress.call(nativeModule, requestId);
+      if (
+        !closed &&
+        progress &&
+        Number.isFinite(progress.bytesSent) &&
+        Number.isFinite(progress.totalBytes) &&
+        progress.totalBytes > 0 &&
+        progress.bytesSent > lastBytesSent
+      ) {
+        lastBytesSent = progress.bytesSent;
+        options?.onUploadProgress?.(progress.bytesSent, progress.totalBytes);
+      }
+    } catch {
+      // Progress reporting must never change the upload result.
+    }
+    if (!closed && Date.now() < progressDeadline)
+      timer = setTimeout(() => {
+        void poll(requestId);
+      }, 250);
+  };
+  const upload = executeSniRequestWithAbort(
     config,
     options,
-    (requestConfig) => uploadFile.call(nativeModule, requestConfig),
+    (requestConfig) => {
+      const response = uploadFile.call(nativeModule, requestConfig);
+      void poll(requestConfig.requestId);
+      return response;
+    },
     (requestId) => cancelNativeSniRequest(requestId, config.hostname),
   );
-  return toSniResponse(response);
+  try {
+    return toSniResponse(await upload);
+  } finally {
+    closed = true;
+    if (timer) clearTimeout(timer);
+  }
 }
 
 export function isSniUploadFileSupported(): boolean {
@@ -144,6 +266,8 @@ type SniConnectNativeModule = {
   // Added in @onekeyfe/react-native-sni-connect with file upload support;
   // older native binaries do not expose it.
   uploadFile?: (config: ISniUploadFileConfig) => Promise<SniConnectResponse>;
+  // Older native binaries can upload files without exposing a progress snapshot.
+  getUploadProgress?: typeof import('@onekeyfe/react-native-sni-connect').getUploadProgress;
 };
 
 function getSniConnectNativeModule(): SniConnectNativeModule | null {
@@ -276,7 +400,7 @@ export async function isProxyActiveForUrl(
   }
 
   try {
-    return await preflight(url);
+    return await proxyPreflightCache.get(url, preflight);
   } catch (error) {
     logAdapterCapability('error', {
       adapter: 'native',

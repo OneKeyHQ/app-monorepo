@@ -24,6 +24,7 @@ export enum EUniversalSearchType {
   Perp = 'Perp',
   Settings = 'Settings',
   HelpCenter = 'HelpCenter',
+  CustomerSupport = 'CustomerSupport',
 }
 
 export enum EUniversalSearchSource {
@@ -157,6 +158,13 @@ export type IUniversalSearchHelpCenter = {
   payload: IUniversalSearchHelpCenterArticle;
 };
 
+export type IUniversalSearchCustomerSupport = {
+  type: EUniversalSearchType.CustomerSupport;
+  payload: {
+    title: string;
+  };
+};
+
 export type IUniversalSearchResultItem =
   | IUniversalSearchAddress
   | IUniversalSearchMarketToken
@@ -166,7 +174,8 @@ export type IUniversalSearchResultItem =
   | IUniversalSearchDapp
   | IUniversalSearchPerp
   | IUniversalSearchSettings
-  | IUniversalSearchHelpCenter;
+  | IUniversalSearchHelpCenter
+  | IUniversalSearchCustomerSupport;
 
 export type IUniversalSearchMarketTokenResult = {
   items: IUniversalSearchMarketToken[];

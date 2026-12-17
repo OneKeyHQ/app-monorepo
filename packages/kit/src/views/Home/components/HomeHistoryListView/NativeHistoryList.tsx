@@ -43,6 +43,7 @@ import {
   convertToSectionGroups,
   getFilteredHistoryBySearchKey,
   getHistoryTxDisplayStatus,
+  setHistoryNativeSymbol,
 } from '@onekeyhq/shared/src/utils/historyUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { promiseAllSettledEnhanced } from '@onekeyhq/shared/src/utils/promiseUtils';
@@ -82,6 +83,36 @@ import type { LayoutChangeEvent, ViewInstance } from 'react-native';
 // NativeList applies this inset to the rows and to its header and empty slots.
 // Web activity rows carry the same 8px as their own margin instead.
 const getHistoryListContentInset = () => (platformEnv.isNative ? 8 : 0);
+
+type IHistoryNetworkData = {
+  vault: Awaited<
+    ReturnType<typeof backgroundApiProxy.serviceNetwork.getVaultSettings>
+  >;
+  token: Awaited<
+    ReturnType<typeof backgroundApiProxy.serviceToken.getNativeToken>
+  >;
+};
+// A network's vault settings and native asset don't change with the rows shown. The list remounts whenever the
+// history filter changes (its key is the filter identity), so a per-mount cache made every row's fee disappear and
+// come back after each filter change (OK-69450). Keep what was read for the life of the app, for the first frame of
+// the next mount; each mount still reads it again.
+const historyNetworkDataCache = new Map<string, IHistoryNetworkData>();
+// When each kept entry's read started: reads of one network can land out of order (a pull to refresh while a
+// mount's read is still out), and one that started earlier never replaces one that started later.
+const historyNetworkDataReadStarts = new Map<string, number>();
+let historyNetworkDataReadCount = 0;
+
+function readCachedHistoryNetworkData(networkRequestIdentity: string) {
+  const { targets } = JSON.parse(networkRequestIdentity) as {
+    targets: [string, unknown][];
+  };
+  return Object.fromEntries(
+    targets.flatMap(([key]) => {
+      const value = historyNetworkDataCache.get(key);
+      return value ? [[key, value] as const] : [];
+    }),
+  );
+}
 
 type IPendingActions = {
   actions: FooterAction[];
@@ -214,6 +245,7 @@ export function NativeHistoryList(
   props: IHomeHistoryListViewProps & {
     refreshEnabled?: boolean;
     isAllNetworks?: boolean;
+    hideUndatedHeaders?: boolean;
     webScrollHost?: HTMLElement | null;
     webContentPadding?: { top: number; bottom: number };
   },
@@ -300,52 +332,71 @@ export function NativeHistoryList(
     targets: networkTargets.toSorted(([a], [b]) => a.localeCompare(b)),
     retry: networkMetadataRetry,
   });
-  const networkCacheRef = useRef(
-    new Map<
-      string,
-      {
-        vault: Awaited<
-          ReturnType<typeof backgroundApiProxy.serviceNetwork.getVaultSettings>
-        >;
-        token: Awaited<
-          ReturnType<typeof backgroundApiProxy.serviceToken.getNativeToken>
-        >;
-      }
-    >(),
-  );
-  const { result: networkData } = usePromiseResult(
+  // Each mount and each pull to refresh still reads every network once, so an
+  // edited network's symbol or a lookup that came back without one comes right.
+  const revalidatedRef = useRef({
+    retry: networkMetadataRetry,
+    keys: new Set<string>(),
+  });
+  const { result: readNetworkData } = usePromiseResult(
     async () => {
       // This JSON is produced locally above; derive requests from its identity so
       // value-only row updates never restart metadata queries.
-      const { targets } = JSON.parse(networkRequestIdentity) as {
+      const { targets, retry } = JSON.parse(networkRequestIdentity) as {
         targets: [string, { networkId: string; accountId: string }][];
+        retry: number;
       };
-      const cache = networkCacheRef.current;
+      if (revalidatedRef.current.retry !== retry) {
+        revalidatedRef.current = { retry, keys: new Set() };
+      }
+      const revalidated = revalidatedRef.current.keys;
+      const cache = historyNetworkDataCache;
+      // Reads without a native symbol serve this render only and are tried again
+      const incomplete = new Map<string, IHistoryNetworkData>();
       await promiseAllSettledEnhanced(
         targets
-          .filter(([key]) => !cache.has(key))
+          .filter(([key]) => !revalidated.has(key))
           .map(([key, target]) => async () => {
+            historyNetworkDataReadCount += 1;
+            const readStart = historyNetworkDataReadCount;
             const [vault, token] = await Promise.all([
               backgroundApiProxy.serviceNetwork.getVaultSettings({
                 networkId: target.networkId,
               }),
               backgroundApiProxy.serviceToken.getNativeToken(target),
             ]);
+            if (!token?.symbol) {
+              incomplete.set(key, { vault, token });
+              return;
+            }
+            revalidated.add(key);
+            if ((historyNetworkDataReadStarts.get(key) ?? 0) > readStart)
+              return;
+            historyNetworkDataReadStarts.set(key, readStart);
             cache.set(key, { vault, token });
+            setHistoryNativeSymbol(target.networkId, token.symbol);
           }),
         { concurrency: 4, continueOnError: true },
       );
       return Object.fromEntries(
         targets.flatMap(([key]) => {
-          const value = cache.get(key);
+          const value = cache.get(key) ?? incomplete.get(key);
           return value ? [[key, value] as const] : [];
         }),
       );
     },
     [networkRequestIdentity],
-    {
-      revalidateOnReconnect: true,
-    },
+    { revalidateOnReconnect: true },
+  );
+  // What any mount has read draws at once, also for rows that arrive after the
+  // first frame (a filtered list often mounts empty); a read without a native
+  // symbol only fills what nothing has read yet.
+  const networkData = useMemo(
+    () => ({
+      ...readNetworkData,
+      ...readCachedHistoryNetworkData(networkRequestIdentity),
+    }),
+    [networkRequestIdentity, readNetworkData],
   );
   const localNetworkLogos = useMemo(
     () =>
@@ -455,6 +506,10 @@ export function NativeHistoryList(
               textColor: theme.primaryText,
               backgroundColor: theme.rowBackground,
             },
+            tokenFallbackTheme: {
+              inverseBackground: theme.inverseBackground,
+              inverseText: theme.inverseText,
+            },
           }),
         ]),
       ),
@@ -470,6 +525,8 @@ export function NativeHistoryList(
       isAllNetworks,
       theme.primaryText,
       theme.rowBackground,
+      theme.inverseBackground,
+      theme.inverseText,
     ],
   );
   const addressTargets = useMemo(
@@ -553,46 +610,53 @@ export function NativeHistoryList(
         items: filtered,
         formatDate: (date) =>
           formatDate(new Date(date), { hideTimeForever: true }),
+        hideUndatedHeaders: props.hideUndatedHeaders,
       }),
-    [filtered],
+    [filtered, props.hideUndatedHeaders],
   );
   const rows = useMemo<RowModel[]>(
     () =>
       sections.flatMap((section, sectionIndex) => {
-        const sectionKey = historySectionKey(section.data[0].id);
         const pending =
           getHistoryTxDisplayStatus(section.data[0]) ===
           EDecodedTxStatus.Pending;
-        const header: RowModel = {
-          key: sectionKey,
-          type: 'sectionHeader',
-          variant: platformEnv.isNative ? undefined : 'history',
-          sectionKey,
-          height:
-            (sectionIndex === 0 ? 32 : 52) +
-            (pending && platformEnv.isNative ? 4 : 0),
-          // The header pairs its height with unscaled padding and lineHeight,
-          // so it must not take Android's legacy sub-400dp 0.9 scale (OK-66072).
-          heightRounding: 'nearest',
-          ...(!platformEnv.isNative ? { pressDisabled: true } : {}),
-          titleLoading: pending,
-          title: pending
-            ? intl.formatMessage({ id: ETranslations.global_confirming })
-            : section.title || intl.formatMessage({ id: section.titleKey }),
-          style: {
-            container: { contentVerticalAlignment: 'bottom' },
-            horizontalPadding: 20 - getHistoryListContentInset(),
-            verticalPadding: 8,
-            title: {
-              fontSize: 12,
-              lineHeight: 16,
-              fontWeight: 'semibold',
-              color: pending ? theme.caution : theme.secondaryText,
+        const sectionKey =
+          pending || section.title
+            ? historySectionKey(section.data[0].id)
+            : undefined;
+        const headers: RowModel[] = [];
+        if (sectionKey) {
+          headers.push({
+            key: sectionKey,
+            type: 'sectionHeader',
+            variant: platformEnv.isNative ? undefined : 'history',
+            sectionKey,
+            height:
+              (sectionIndex === 0 ? 32 : 52) +
+              (pending && platformEnv.isNative ? 4 : 0),
+            // The header pairs its height with unscaled padding and lineHeight,
+            // so it must not take Android's legacy sub-400dp 0.9 scale (OK-66072).
+            heightRounding: 'nearest',
+            ...(!platformEnv.isNative ? { pressDisabled: true } : {}),
+            titleLoading: pending,
+            title: pending
+              ? intl.formatMessage({ id: ETranslations.global_confirming })
+              : section.title || intl.formatMessage({ id: section.titleKey }),
+            style: {
+              container: { contentVerticalAlignment: 'bottom' },
+              horizontalPadding: 20 - getHistoryListContentInset(),
+              verticalPadding: 8,
+              title: {
+                fontSize: 12,
+                lineHeight: 16,
+                fontWeight: 'semibold',
+                color: pending ? theme.caution : theme.secondaryText,
+              },
             },
-          },
-        };
+          });
+        }
         return [
-          header,
+          ...headers,
           ...section.data.map((history): ActivityRow => {
             const model = models.get(history.id);
             if (!model)
@@ -937,6 +1001,7 @@ export function NativeHistoryList(
     [filtered, onPressHistory, models, addressesInfo],
   );
   const empty = useMemo(() => {
+    if (props.ListEmptyComponent !== undefined) return props.ListEmptyComponent;
     if (!initialized)
       return (
         <Stack mx={-getHistoryListContentInset()}>
@@ -946,7 +1011,7 @@ export function NativeHistoryList(
     if (searchKey && data.length) return <EmptySearch />;
     return (
       <EmptyHistory
-        showViewInExplorer
+        showViewInExplorer={props.showViewInExplorer ?? true}
         walletId={props.walletId}
         accountId={props.accountId}
         networkId={props.networkId}
@@ -966,6 +1031,8 @@ export function NativeHistoryList(
     props.indexedAccountId,
     props.isSingleAccount,
     props.tokenMap,
+    props.showViewInExplorer,
+    props.ListEmptyComponent,
   ]);
   return (
     <View
@@ -1018,17 +1085,21 @@ export function NativeHistoryList(
         }
         listEmpty={empty}
         listFooter={
-          <ListFooterComponent
-            showFooter={props.showFooter}
-            hasItems={filtered.length > 0}
-            accountId={props.accountId}
-            networkId={props.networkId}
-            walletId={props.walletId}
-            indexedAccountId={props.indexedAccountId}
-            isSingleAccount={props.isSingleAccount}
-            isLoadingMore={isLoadingMore}
-            hasMore={hasMore}
-          />
+          props.ListFooterComponent !== undefined ? (
+            props.ListFooterComponent
+          ) : (
+            <ListFooterComponent
+              showFooter={props.showFooter}
+              hasItems={filtered.length > 0}
+              accountId={props.accountId}
+              networkId={props.networkId}
+              walletId={props.walletId}
+              indexedAccountId={props.indexedAccountId}
+              isSingleAccount={props.isSingleAccount}
+              isLoadingMore={isLoadingMore}
+              hasMore={hasMore}
+            />
+          )
         }
         onRefresh={refreshEnabled ? onRefresh : undefined}
         onEndReached={webScrollHost === undefined ? onEndReached : undefined}

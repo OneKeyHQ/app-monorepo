@@ -1,10 +1,20 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { ReactNode, SetStateAction } from 'react';
 
 import { createPortal } from 'react-dom';
 import { useIntl } from 'react-intl';
 
 import { Stack } from '@onekeyhq/components';
+import type { IElement } from '@onekeyhq/components';
+import { useHostDocument } from '@onekeyhq/shared/src/hostDocument';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import type {
@@ -21,10 +31,12 @@ import {
   readDrawingToolsCollapsed,
   saveDrawingToolsCollapsed,
 } from '../web/drawings/DrawingToolbar';
+import { isHTMLCanvasElement, isNode } from '../web/ownerWindow';
 
 import { createTradingViewNativeCrosshairSyncChannel } from './crosshairSync';
 import { createTradingViewNativeIntervalSync } from './intervalSync';
 import {
+  TRADING_VIEW_NATIVE_MULTI_CHART_MAIN_PANEL_ID,
   TRADING_VIEW_NATIVE_MULTI_CHART_MIN_PANEL_HEIGHT,
   TRADING_VIEW_NATIVE_MULTI_CHART_MIN_PANEL_WIDTH,
   fillTradingViewNativeMultiChartPanels,
@@ -52,6 +64,7 @@ import {
 import { TradingViewNativeMultiChartSyncContext } from './TradingViewNativeMultiChartSyncContext';
 import { createTradingViewNativeViewportSyncChannel } from './viewportSync';
 
+import type { ITradingViewNativeIntervalSync } from './intervalSync';
 import type { ITradingViewNativeMultiChartAxis } from './multiChartLayout';
 import type {
   ITradingViewNativeMultiChartPanel,
@@ -66,11 +79,23 @@ import type { LayoutChangeEvent } from 'react-native';
 
 type IOnLayoutChange = ITradingViewNativeMultiChartProps['onLayoutChange'];
 
+type IWriteLayout = (
+  update: Parameters<IOnLayoutChange>[0],
+  /**
+   * Called when the write fails while it is still the one written last. The
+   * write is taken back then: the next one starts from the write before it.
+   * Without it, the next write carries a failed one along, e.g. a selection
+   * that is still on screen.
+   */
+  onFailure?: () => void,
+) => void;
+
 // Whether a press or key on `target` is one on the panel itself. An overlay
 // the panel opened, e.g. a chart's menu, is rendered elsewhere and only reaches
-// the panel through React.
-function isOnPanel(panel: Element, target: EventTarget): target is Element {
-  return target instanceof Element && panel.contains(target);
+// the panel through React. The panel can be in another window of the page,
+// e.g. a floating one, whose nodes are no instances of this window's classes.
+function isOnPanel(panel: Element, target: EventTarget) {
+  return isNode(target) && panel.contains(target);
 }
 
 interface IPendingSwitch {
@@ -121,10 +146,25 @@ interface ILayoutChannel {
   switches: Map<string, IPendingSwitch>;
   /** The selection made last in any grid of the layout. */
   latest: ISelectionStore | null;
+  /**
+   * Another split view was saved in place of this layout's, e.g. an opened
+   * chart layout's: the answers its grids still wait for belong to the one
+   * replaced.
+   */
+  replaced: boolean;
+  /** The `layoutGeneration` of the grids that share it. */
+  generation: number;
 }
 
-function createLayoutChannel(): ILayoutChannel {
-  return { written: null, selectionSeq: 0, switches: new Map(), latest: null };
+function createLayoutChannel(generation = 0): ILayoutChannel {
+  return {
+    written: null,
+    selectionSeq: 0,
+    switches: new Map(),
+    latest: null,
+    replaced: false,
+    generation,
+  };
 }
 
 // What the grids of one saved layout share, by `layoutKey`. One unmounted and
@@ -150,6 +190,38 @@ function hasWrite(
   );
 }
 
+/**
+ * Saves another split view in place of the saved one, e.g. an opened chart
+ * layout's. The writes, selections and switches the grids of `layoutKey` still
+ * have on their way belong to the split view it replaces: the next grid
+ * starts without them, a switch answered late selects no panel in it, and the
+ * replacement outranks a late write of a grid that is gone, which then builds
+ * on it. The trade switch itself is the host's to supersede.
+ */
+export function replaceTradingViewNativeMultiChartLayout({
+  layout,
+  layoutKey,
+  onLayoutChange,
+}: {
+  layout: ITradingViewNativeMultiChartLayout;
+  layoutKey?: string;
+  onLayoutChange: IOnLayoutChange;
+}) {
+  const channel = layoutKey ? layoutChannels.get(layoutKey) : undefined;
+  const pendingRevision = channel?.written ? getRevision(channel.written) : 0;
+  if (channel) channel.replaced = true;
+  if (layoutKey) layoutChannels.delete(layoutKey);
+  return onLayoutChange((current) => ({
+    ...normalizeTradingViewNativeMultiChartLayout(layout),
+    revision:
+      Math.max(
+        getRevision(normalizeTradingViewNativeMultiChartLayout(current)),
+        pendingRevision,
+      ) + 1,
+    writeId: generateUUID(),
+  }));
+}
+
 // Gives the chart inside an extra panel its own indicator settings, stored in
 // the layout snapshot beside the panel's token.
 function PanelScope({
@@ -157,11 +229,14 @@ function PanelScope({
   indicatorSettings,
   onLayoutChange,
   panelId,
+  scopeId,
 }: {
   children: ReactNode;
   indicatorSettings: ITradingViewNativeIndicatorSettings;
   onLayoutChange: IOnLayoutChange;
   panelId: string;
+  /** Scopes the chart's own interval and panes; the panel ID by default. */
+  scopeId: string;
 }) {
   const fallback = useRef(indicatorSettings);
   fallback.current = indicatorSettings;
@@ -181,10 +256,10 @@ function PanelScope({
   );
   const scope = useMemo<ITradingViewNativeMultiChartPanelScope>(
     () => ({
-      panelId,
+      panelId: scopeId,
       indicatorSettingsState: [indicatorSettings, setIndicatorSettings],
     }),
-    [indicatorSettings, panelId, setIndicatorSettings],
+    [indicatorSettings, scopeId, setIndicatorSettings],
   );
   return (
     <TradingViewNativeMultiChartPanelContext.Provider value={scope}>
@@ -198,8 +273,32 @@ type IPanelSync = Pick<
   'crosshair' | 'interval' | 'viewport'
 >;
 
+/** A panel's slot as the grid gives it; the panel adds its interval picker. */
+type IGridControlsSlot = Omit<
+  ITradingViewNativeMultiChartControlsSlot,
+  'renderIntervalControl'
+>;
+
+interface IIntervalSyncState {
+  /** Null while every panel keeps its own interval. */
+  channel: ITradingViewNativeIntervalSync | null;
+  /** More than one chart was on screen when this was worked out. */
+  isSplit: boolean;
+}
+
+/**
+ * The interval option as this page asked for it last, until the saved layout
+ * has all the page wrote since.
+ */
+interface IIntervalSyncIntent {
+  isSynced: boolean;
+  /** Turned on: the interval saved with it, which the panels take at once. */
+  start?: string;
+}
+
 const Panel = memo(
   ({
+    controlsSlot,
     id,
     index,
     indicatorSettings,
@@ -207,12 +306,15 @@ const Panel = memo(
     isSplit,
     isSymbolSynced,
     layoutControl,
+    onIntervalReport,
     onLayoutChange,
     onSelectSource,
     renderPanel,
+    scopePrefix,
     source,
     sync,
   }: {
+    controlsSlot: IGridControlsSlot;
     id: string;
     index: number;
     indicatorSettings: ITradingViewNativeIndicatorSettings;
@@ -220,17 +322,38 @@ const Panel = memo(
     isSplit: boolean;
     isSymbolSynced: boolean;
     layoutControl: ReactNode;
+    onIntervalReport: (panelId: string, interval: string | undefined) => void;
     onLayoutChange: IOnLayoutChange;
     onSelectSource: (panelId: string, source: ITradingViewNativeSource) => void;
     renderPanel: ITradingViewNativeMultiChartProps['renderPanel'];
+    scopePrefix: string;
     source: ITradingViewNativeSource;
     sync: IPanelSync;
   }) => {
     const isMain = index === 0;
     const instrumentKey = getTradingViewNativeSourceKey(source);
+    const reportInterval = useCallback(
+      (interval: string | undefined) => onIntervalReport(id, interval),
+      [id, onIntervalReport],
+    );
     const syncScope = useMemo<ITradingViewNativeMultiChartSyncScope>(
-      () => ({ ...sync, isMain, instrumentKey }),
-      [instrumentKey, isMain, sync],
+      () => ({ ...sync, isMain, panelId: id, reportInterval, instrumentKey }),
+      [id, instrumentKey, isMain, reportInterval, sync],
+    );
+    // Where the host placed `intervalControl`. It generates no box, so the
+    // picker lays out as one of the host's own items, e.g. in its header row.
+    const [intervalSlot, setIntervalSlot] = useState<HTMLElement | null>(null);
+    const intervalControl = useMemo(
+      () => <span ref={setIntervalSlot} style={{ display: 'contents' }} />,
+      [],
+    );
+    const slot = useMemo<ITradingViewNativeMultiChartControlsSlot>(
+      () => ({
+        ...controlsSlot,
+        renderIntervalControl: (control) =>
+          intervalSlot ? createPortal(control, intervalSlot) : null,
+      }),
+      [controlsSlot, intervalSlot],
     );
     const panel = useMemo<ITradingViewNativeMultiChartPanel>(
       () => ({
@@ -242,11 +365,13 @@ const Panel = memo(
         isSymbolSynced,
         source,
         layoutControl: isActive ? layoutControl : null,
+        intervalControl,
         selectSource: (picked) => onSelectSource(id, picked),
       }),
       [
         id,
         index,
+        intervalControl,
         isActive,
         isMain,
         isSplit,
@@ -257,24 +382,27 @@ const Panel = memo(
       ],
     );
     const content = renderPanel(panel);
-    // The provider stays mounted whatever the panels sync, so turning an
-    // option on or off never remounts a chart.
+    // The providers stay mounted whatever the panels sync and whichever is
+    // selected, so neither an option nor a selection remounts a chart.
     return (
-      <TradingViewNativeMultiChartSyncContext.Provider value={syncScope}>
-        {/* The first panel stays outside the scope: it keeps the host's own
-            interval and indicators whether or not the view is split. */}
-        {isMain ? (
-          content
-        ) : (
-          <PanelScope
-            panelId={id}
-            indicatorSettings={indicatorSettings}
-            onLayoutChange={onLayoutChange}
-          >
-            {content}
-          </PanelScope>
-        )}
-      </TradingViewNativeMultiChartSyncContext.Provider>
+      <TradingViewNativeMultiChartControlsContext.Provider value={slot}>
+        <TradingViewNativeMultiChartSyncContext.Provider value={syncScope}>
+          {/* The first panel stays outside the scope: it keeps the host's own
+              interval and indicators whether or not the view is split. */}
+          {isMain ? (
+            content
+          ) : (
+            <PanelScope
+              panelId={id}
+              scopeId={`${scopePrefix}${id}`}
+              indicatorSettings={indicatorSettings}
+              onLayoutChange={onLayoutChange}
+            >
+              {content}
+            </PanelScope>
+          )}
+        </TradingViewNativeMultiChartSyncContext.Provider>
+      </TradingViewNativeMultiChartControlsContext.Provider>
     );
   },
 );
@@ -289,6 +417,9 @@ interface IResizeDraft {
 }
 
 type IKeptSources = Partial<Record<string, ITradingViewNativeSource>>;
+
+// Where a maximized panel goes: over the whole grid.
+const FULL_GRID_RECT = { left: 0, top: 0, width: 1, height: 1 };
 
 interface IPanelSelection {
   /** Tells a selection from the ones made before and after it. */
@@ -340,17 +471,24 @@ interface IPanelSelection {
 export function TradingViewNativeMultiChart({
   activeSource,
   defaultIndicatorSettings,
+  drawingToolsCollapse,
   getDefaultPanelSource,
+  hostSourcePanel = 'selected',
   layout: storedLayout,
+  layoutGeneration = 0,
   layoutKey,
   onLayoutChange: onSavedLayoutChange,
   onSelectPanel,
   onSelectedPanelIdChange,
+  panelScopePrefix = '',
   renderPanel,
   selectedPanelId,
   testID = 'trading-view-multi-chart',
 }: ITradingViewNativeMultiChartProps) {
   const intl = useIntl();
+  // The host's source stays in the first panel, and a selection only moves
+  // the controls; see `hostSourcePanel`.
+  const isHostSourceOnMain = hostSourcePanel === 'main';
   const savedLayout = useMemo(
     () => normalizeTradingViewNativeMultiChartLayout(storedLayout),
     [storedLayout],
@@ -360,12 +498,18 @@ export function TradingViewNativeMultiChart({
   const channel = useMemo(() => {
     if (!layoutKey) return ownChannel;
     let shared = layoutChannels.get(layoutKey);
+    if (shared && shared.generation !== layoutGeneration) {
+      // Another page saved a split view in place of the layout's, as
+      // `replaceTradingViewNativeMultiChartLayout` does on this one.
+      shared.replaced = true;
+      shared = undefined;
+    }
     if (!shared) {
-      shared = createLayoutChannel();
+      shared = createLayoutChannel(layoutGeneration);
       layoutChannels.set(layoutKey, shared);
     }
     return shared;
-  }, [layoutKey, ownChannel]);
+  }, [layoutGeneration, layoutKey, ownChannel]);
   // A selection shows at once: the saved layout catches up asynchronously on
   // split runtimes, and the host can take a moment to switch its source.
   const [selection, setSelectionState] = useState<IPanelSelection | null>(null);
@@ -385,12 +529,28 @@ export function TradingViewNativeMultiChart({
     },
     [channel],
   );
+  // The page that turns the interval option on or off acts on it at once, so
+  // nothing done before the saved layout is back, e.g. picking an interval or
+  // selecting another panel, meets charts that are not synced as the switch
+  // shows. A saved layout that has only an earlier write of the page, e.g. the
+  // option turned on and then off again, is not the page's choice either.
+  const [intervalSyncIntent, setIntervalSyncIntent] =
+    useState<IIntervalSyncIntent | null>(null);
+  // Time and date range follow one chart. Turned on here, they start from the
+  // selected chart, which the user may have just moved, e.g. to a picked date
+  // range; a split view that opens with either on starts from the first panel.
+  const [viewportSyncChannel, setViewportSyncChannel] = useState(() =>
+    createTradingViewNativeViewportSyncChannel(),
+  );
   // A write is on its way until the saved layout has it: the write came back,
   // or a newer revision was saved over it, e.g. by another window.
   useEffect(() => {
     if (channel.written && hasWrite(savedLayout, channel.written)) {
       channel.written = null;
     }
+    // The saved layout has all this grid wrote, or a write of another page
+    // over it: it is what the option is from here.
+    if (!channel.written) setIntervalSyncIntent(null);
   }, [channel, savedLayout]);
   useEffect(
     () => () => {
@@ -407,21 +567,31 @@ export function TradingViewNativeMultiChart({
   // from it, e.g. a selection saved after the preset changed, would undo them.
   // So each write starts from the layout written last while the saved one does
   // not have it, and carries the next revision and an ID of its own.
-  const onLayoutChange = useCallback<IOnLayoutChange>(
-    (update) =>
-      onSavedLayoutChange((current) => {
+  const onLayoutChange = useCallback<IWriteLayout>(
+    (update, onFailure) => {
+      let written: ITradingViewNativeMultiChartLayout | null = null;
+      let builtOn: ITradingViewNativeMultiChartLayout | null = null;
+      const result = onSavedLayoutChange((current) => {
         const pending = channel.written;
         const base = pending && !hasWrite(current, pending) ? pending : current;
         const next = update(base);
         if (next === base) return current;
-        const written: ITradingViewNativeMultiChartLayout = {
+        written = {
           ...normalizeTradingViewNativeMultiChartLayout(next),
           revision: Math.max(getRevision(base), getRevision(current)) + 1,
           writeId: generateUUID(),
         };
+        builtOn = base === pending ? pending : null;
         channel.written = written;
         return written;
-      }),
+      });
+      if (!onFailure) return;
+      void Promise.resolve(result).catch(() => {
+        if (!written || channel.written !== written) return;
+        channel.written = builtOn;
+        onFailure();
+      });
+    },
     [channel, onSavedLayoutChange],
   );
   // The saved layout as this page sees it, with the panel selected here. A
@@ -494,10 +664,12 @@ export function TradingViewNativeMultiChart({
   // The panel the host's own source belongs to: the selected one, also while
   // the preset hides it and the first panel stands in for it, but not one the
   // host has yet to follow or has passed by.
-  const hostPanelId =
-    selection && (awaitsHost || hostPassedSelection)
-      ? selection.hostPanelId
-      : getTradingViewNativeMultiChartSourceOwnerPanelId(layout);
+  let hostPanelId = getTradingViewNativeMultiChartSourceOwnerPanelId(layout);
+  if (isHostSourceOnMain) {
+    hostPanelId = TRADING_VIEW_NATIVE_MULTI_CHART_MAIN_PANEL_ID;
+  } else if (selection && (awaitsHost || hostPassedSelection)) {
+    hostPanelId = selection.hostPanelId;
+  }
   const saveSelection = useCallback(
     (target: IPanelSelection) => {
       onSelectedPanelIdChange?.(target.panelId);
@@ -595,6 +767,9 @@ export function TradingViewNativeMultiChart({
   // which can be one a newer selection has replaced on screen since.
   const settleSwitch = useCallback(
     (settled: IPendingSwitch, switched: boolean) => {
+      // A grid unmounted with the split view it showed saves no selection
+      // into the one that replaced it.
+      if (channel.replaced) return;
       const { switches } = channel;
       const store = channel.latest;
       const current = store?.ref.current ?? null;
@@ -686,6 +861,32 @@ export function TradingViewNativeMultiChart({
         state.layout,
       );
       if (panelId === previousPanelId && !picked) return;
+      if (isHostSourceOnMain) {
+        // A token picked in the first panel, or in any panel while every
+        // panel shows the host's, is the host's to take; one picked in
+        // another panel is that panel's own.
+        const isHostPick =
+          panelId === TRADING_VIEW_NATIVE_MULTI_CHART_MAIN_PANEL_ID ||
+          state.isSymbolSynced;
+        if (picked && isHostPick) {
+          void state.onSelectPanel(picked).catch(() => false);
+        }
+        const ownSource = picked && !isHostPick ? picked : undefined;
+        if (panelId === previousPanelId && !ownSource) return;
+        onSelectedPanelIdChange?.(panelId);
+        onLayoutChange((current) => {
+          const selected = selectTradingViewNativeMultiChartPanel(
+            normalizeTradingViewNativeMultiChartLayout(current),
+            panelId,
+          );
+          return ownSource
+            ? updateTradingViewNativeMultiChartPanel(selected, panelId, {
+                source: ownSource,
+              })
+            : selected;
+        });
+        return;
+      }
       // With the token synced every panel shows the host's, so a selection
       // only moves the controls and keeps each panel's own token for later;
       // a panel without one keeps the token it showed.
@@ -778,8 +979,55 @@ export function TradingViewNativeMultiChart({
         settleSwitch(asked, switched);
       });
     },
-    [channel, saveSelection, selectionStore, setSelection, settleSwitch],
+    [
+      channel,
+      isHostSourceOnMain,
+      onLayoutChange,
+      onSelectedPanelIdChange,
+      saveSelection,
+      selectionStore,
+      setSelection,
+      settleSwitch,
+    ],
   );
+
+  // The panel that fills the grid, and the preset it did so in. A view of
+  // the grid only: it is never saved, so a reload or another window shows the
+  // split as saved.
+  const [maximized, setMaximized] = useState<{
+    panelId: string;
+    preset: ITradingViewNativeMultiChartPreset;
+  } | null>(null);
+  // Only the selected panel stays maximized: the controls row and drawing
+  // tools on screen are its own. Another preset, or a selection that went
+  // elsewhere, e.g. back from a switch the host turned down, ends it.
+  const maximizedPanelId =
+    isSplit &&
+    maximized?.preset === preset &&
+    maximized.panelId === activePanelId
+      ? maximized.panelId
+      : null;
+  useEffect(() => {
+    // For good, so a later selection or preset does not bring it back.
+    if (maximized && maximizedPanelId === null) setMaximized(null);
+  }, [maximized, maximizedPanelId]);
+  const latestMaximize = useRef({ maximizedPanelId, preset });
+  latestMaximize.current = { maximizedPanelId, preset };
+  const toggleMaximized = useCallback(
+    (panelId: string) => {
+      const current = latestMaximize.current;
+      if (current.maximizedPanelId === panelId) {
+        setMaximized(null);
+        return;
+      }
+      // A press on the panel has selected it already; the keyboard has not.
+      handleSelectPanel(panelId);
+      setMaximized({ panelId, preset: current.preset });
+    },
+    [handleSelectPanel],
+  );
+  const maximizedIndex =
+    maximizedPanelId === null ? -1 : panelIds.indexOf(maximizedPanelId);
 
   const defaults = useRef({
     activeSource,
@@ -798,20 +1046,28 @@ export function TradingViewNativeMultiChart({
   latestSelectedPanelId.current = selectedPanelId;
   const fillPanels = useCallback(
     (saved: ITradingViewNativeMultiChartLayout) => {
-      const own = latestSelectedPanelId.current;
+      const own = isHostSourceOnMain
+        ? TRADING_VIEW_NATIVE_MULTI_CHART_MAIN_PANEL_ID
+        : latestSelectedPanelId.current;
       const { panels } = fillTradingViewNativeMultiChartPanels(
         own ? { ...saved, activePanelId: own } : saved,
         defaults.current,
       );
       return panels === saved.panels ? saved : { ...saved, panels };
     },
-    [],
+    [isHostSourceOnMain],
   );
   // Covers a layout saved without a panel's token or indicator settings, e.g.
   // by another build or by a page with another panel selected. The layout
   // picker fills new panels itself.
-  const hasIncompletePanel =
-    hasUnfilledTradingViewNativeMultiChartPanel(pageLayout);
+  const hasIncompletePanel = hasUnfilledTradingViewNativeMultiChartPanel(
+    isHostSourceOnMain
+      ? {
+          ...pageLayout,
+          activePanelId: TRADING_VIEW_NATIVE_MULTI_CHART_MAIN_PANEL_ID,
+        }
+      : pageLayout,
+  );
   useEffect(() => {
     if (!hasIncompletePanel) return;
     onLayoutChange((current) => {
@@ -832,9 +1088,44 @@ export function TradingViewNativeMultiChart({
     },
     [fillPanels, onLayoutChange],
   );
+  // The interval each panel's chart is on, as the charts report it.
+  const panelIntervals = useRef(new Map<string, string>());
+  const handleIntervalReport = useCallback(
+    (panelId: string, interval: string | undefined) => {
+      if (interval === undefined) panelIntervals.current.delete(panelId);
+      else panelIntervals.current.set(panelId, interval);
+    },
+    [],
+  );
   const handleSyncChange = useCallback(
     (option: ITradingViewNativeMultiChartSyncOption, isSynced: boolean) => {
       const state = latestSelectionState.current;
+      // The intervals sync to the chart the option is turned on in: the
+      // selected one, whose controls hold it. Read now and saved with the
+      // option, as the selection can move on before the saved layout is
+      // back, and another page showing the layout has a selection of its own.
+      const readSelectedInterval = () =>
+        panelIntervals.current.get(
+          getTradingViewNativeMultiChartActivePanelId(
+            latestSelectionState.current.layout,
+          ),
+        );
+      const intervalStart =
+        option === 'interval' && isSynced ? readSelectedInterval() : undefined;
+      if (option === 'interval') {
+        setIntervalSyncIntent(
+          isSynced ? { isSynced, start: intervalStart } : { isSynced },
+        );
+      }
+      if (isSynced && (option === 'time' || option === 'dateRange')) {
+        // Started anew, so the selected chart leads as the charts join it,
+        // before any of them lines up with another one.
+        setViewportSyncChannel(
+          createTradingViewNativeViewportSyncChannel(
+            getTradingViewNativeMultiChartActivePanelId(state.layout),
+          ),
+        );
+      }
       // The host can have answered since the last render.
       const latestSelection = selectionRef.current;
       if (option === 'symbol' && isSynced && latestSelection) {
@@ -860,23 +1151,45 @@ export function TradingViewNativeMultiChart({
           }
         }
       }
-      onLayoutChange((current) => {
-        const saved = normalizeTradingViewNativeMultiChartLayout(current);
-        const next = setTradingViewNativeMultiChartSync(
-          saved,
-          option,
-          isSynced,
-        );
-        if (next === saved) return current;
-        // From here every panel shows the host's token and keeps its own for
-        // when that ends. The host's panel shows it without storing it, so
-        // what it stores can date from before it was selected.
-        return option === 'symbol' && isSynced
-          ? updateTradingViewNativeMultiChartPanel(next, state.hostPanelId, {
-              source: state.activeSource,
-            })
-          : next;
-      });
+      onLayoutChange(
+        (current) => {
+          const saved = normalizeTradingViewNativeMultiChartLayout(current);
+          const next = setTradingViewNativeMultiChartSync(
+            saved,
+            option,
+            isSynced,
+            intervalStart,
+          );
+          if (next === saved) return current;
+          // From here every panel shows the host's token and keeps its own for
+          // when that ends. The host's panel shows it without storing it, so
+          // what it stores can date from before it was selected.
+          return option === 'symbol' && isSynced
+            ? updateTradingViewNativeMultiChartPanel(next, state.hostPanelId, {
+                source: state.activeSource,
+              })
+            : next;
+        },
+        // The panels followed the option at the press. If it is not saved,
+        // the option is as the next edit finds it: in the write of this page
+        // still on its way, or in the saved layout, which another page can
+        // have changed meanwhile. Synced again, the panels start from the
+        // selected chart as at a press: the interval saved with the option
+        // can be one they have left since.
+        option === 'interval'
+          ? () => {
+              const saved = latestSelectionState.current.layout;
+              const { written } = channel;
+              const kept =
+                written && !hasWrite(saved, written) ? written : saved;
+              setIntervalSyncIntent(
+                getTradingViewNativeMultiChartSync(kept).interval
+                  ? { isSynced: true, start: readSelectedInterval() }
+                  : { isSynced: false },
+              );
+            }
+          : undefined,
+      );
     },
     [channel, onLayoutChange, setSelection],
   );
@@ -884,19 +1197,42 @@ export function TradingViewNativeMultiChart({
     () => createTradingViewNativeCrosshairSyncChannel(),
     [],
   );
-  const viewportSyncChannel = useMemo(
-    () => createTradingViewNativeViewportSyncChannel(),
-    [],
-  );
   // What every panel shares with the others. A part is rebuilt only when its
   // own option changes, so the charts keep the rest as it is.
   const isCrosshairSynced = isSplit && sync.crosshair;
-  const isIntervalSynced = isSplit && sync.interval;
-  const intervalSync = useMemo(
-    // Started anew each time, from the first panel's interval.
-    () => (isIntervalSynced ? createTradingViewNativeIntervalSync() : null),
-    [isIntervalSynced],
-  );
+  const isIntervalOptionOn = intervalSyncIntent
+    ? intervalSyncIntent.isSynced
+    : sync.interval;
+  const isIntervalSynced = isSplit && isIntervalOptionOn;
+  // A split view that opens with the option on starts from the first panel,
+  // the one chart on screen until then.
+  const [intervalSync, setIntervalSync] = useState<IIntervalSyncState>(() => ({
+    channel: isIntervalSynced ? createTradingViewNativeIntervalSync() : null,
+    isSplit,
+  }));
+  if (
+    intervalSync.isSplit !== isSplit ||
+    (intervalSync.channel !== null) !== isIntervalSynced
+  ) {
+    // Started anew each time. In a view that was split already, it is the
+    // option that was turned on: the panels take the interval saved with it,
+    // at the press on this page and as the option arrives on another one. An
+    // interval saved for an earlier start is not what a view opened since
+    // shows.
+    let start: string | undefined;
+    if (intervalSync.isSplit) {
+      start = intervalSyncIntent
+        ? intervalSyncIntent.start
+        : layout.intervalSyncStart;
+    }
+    setIntervalSync({
+      channel: isIntervalSynced
+        ? createTradingViewNativeIntervalSync(start)
+        : null,
+      isSplit,
+    });
+  }
+  const intervalSyncChannel = intervalSync.channel;
   const isViewportSynced = isSplit && (sync.time || sync.dateRange);
   const fitsDateRange = sync.dateRange;
   const viewportSync = useMemo(
@@ -909,21 +1245,34 @@ export function TradingViewNativeMultiChart({
   const panelSync = useMemo<IPanelSync>(
     () => ({
       crosshair: isCrosshairSynced ? crosshairSyncChannel : null,
-      interval: intervalSync,
+      interval: intervalSyncChannel,
       viewport: viewportSync,
     }),
-    [crosshairSyncChannel, intervalSync, isCrosshairSynced, viewportSync],
+    [
+      crosshairSyncChannel,
+      intervalSyncChannel,
+      isCrosshairSynced,
+      viewportSync,
+    ],
+  );
+  // The interval option shows what the panels do, from the press on.
+  const shownSync = useMemo(
+    () =>
+      sync.interval === isIntervalOptionOn
+        ? sync
+        : { ...sync, interval: isIntervalOptionOn },
+    [isIntervalOptionOn, sync],
   );
   const layoutControl = useMemo(
     () => (
       <TradingViewNativeMultiChartLayoutSelect
         preset={preset}
         onChange={handlePresetChange}
-        sync={sync}
+        sync={shownSync}
         onSyncChange={handleSyncChange}
       />
     ),
-    [handlePresetChange, handleSyncChange, preset, sync],
+    [handlePresetChange, handleSyncChange, preset, shownSync],
   );
 
   // One controls row and one drawing tools column for the whole grid: the
@@ -941,16 +1290,42 @@ export function TradingViewNativeMultiChart({
     },
     [],
   );
+  const drawingToolsCollapsed =
+    drawingToolsCollapse?.isCollapsed ?? isDrawingToolsCollapsed;
+  const onDrawingToolsCollapsedChange =
+    drawingToolsCollapse?.onCollapsedChange ??
+    handleDrawingToolsCollapsedChange;
 
   const [gridSize, setGridSize] = useState({ width: 0, height: 0 });
-  const handleGridLayout = useCallback((event: LayoutChangeEvent) => {
-    const { width, height } = event.nativeEvent.layout;
+  const reportGridSize = useCallback((width: number, height: number) => {
     setGridSize((current) =>
       current.width === width && current.height === height
         ? current
         : { width, height },
     );
   }, []);
+  const handleGridLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      const { width, height } = event.nativeEvent.layout;
+      reportGridSize(width, height);
+    },
+    [reportGridSize],
+  );
+  const hostDocument = useHostDocument();
+  const gridRef = useRef<IElement>(null);
+  useLayoutEffect(() => {
+    // Another window of the page measures for itself: the app's own layout
+    // events stop while its page is in the background.
+    const element = gridRef.current as Element | null;
+    const Observer = hostDocument?.defaultView?.ResizeObserver;
+    if (!element || !Observer) return;
+    const observer = new Observer(([entry]) => {
+      const { width, height } = entry.contentRect;
+      reportGridSize(width, height);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [hostDocument, reportGridSize]);
   const [draft, setDraft] = useState<IResizeDraft | null>(null);
   // Persisting is asynchronous, so the released sizes stay on screen until the
   // saved layout has moved on.
@@ -971,9 +1346,17 @@ export function TradingViewNativeMultiChart({
   const sizes = getSizes(gridSize.width);
   const latest = useRef({ preset, sizes, gridSize, storedLayout });
   latest.current = { preset, sizes, gridSize, storedLayout };
+  // The panels' places for track `sizes`, a maximized panel over the grid.
+  const getRects = (trackSizes: ITradingViewNativeMultiChartSizes) => {
+    const gridRects = getTradingViewNativeMultiChartRects(preset, trackSizes);
+    return maximizedIndex < 0
+      ? gridRects
+      : gridRects.map((rect, index) =>
+          index === maximizedIndex ? FULL_GRID_RECT : rect,
+        );
+  };
   const getPanelWidth = (index: number, width: number) =>
-    (getTradingViewNativeMultiChartRects(preset, getSizes(width))[index]
-      ?.width ?? 0) * width;
+    (getRects(getSizes(width))[index]?.width ?? 0) * width;
   const latestGetPanelWidth = useRef(getPanelWidth);
   latestGetPanelWidth.current = getPanelWidth;
   // Collapsing the column widens the grid, and a panel by what its tracks
@@ -999,15 +1382,21 @@ export function TradingViewNativeMultiChart({
     const createSlot = (
       index: number,
       isActive: boolean,
-    ): ITradingViewNativeMultiChartControlsSlot => ({
+    ): IGridControlsSlot => ({
       renderControls: (controls) =>
         isActive && controlsBar ? createPortal(controls, controlsBar) : null,
       drawingTools: {
         container: isActive ? drawingToolsColumn : null,
-        isCollapsed: isDrawingToolsCollapsed,
-        onCollapsedChange: handleDrawingToolsCollapsedChange,
+        isCollapsed: drawingToolsCollapsed,
+        onCollapsedChange: onDrawingToolsCollapsedChange,
         getCollapseGain: () => getDrawingToolsCollapseGain(index),
       },
+      maximize: isSplit
+        ? {
+            isMaximized: index === maximizedIndex,
+            toggle: () => toggleMaximized(panelIds[index]),
+          }
+        : undefined,
     });
     return panelIds.map((_, index) => ({
       active: createSlot(index, true),
@@ -1015,11 +1404,14 @@ export function TradingViewNativeMultiChart({
     }));
   }, [
     controlsBar,
+    drawingToolsCollapsed,
     drawingToolsColumn,
     getDrawingToolsCollapseGain,
-    handleDrawingToolsCollapsedChange,
-    isDrawingToolsCollapsed,
+    isSplit,
+    maximizedIndex,
+    onDrawingToolsCollapsedChange,
     panelIds,
+    toggleMaximized,
   ]);
   const activeResize = useRef<{
     axis: ITradingViewNativeMultiChartAxis;
@@ -1079,9 +1471,21 @@ export function TradingViewNativeMultiChart({
     },
     [onLayoutChange],
   );
+  // Maximizing takes the dividers away, also one still being dragged, e.g.
+  // when Enter on a focused corner button maximizes mid-drag. That drag never
+  // ends on its own, so it ends here without saving its sizes.
+  useEffect(() => {
+    if (maximizedPanelId !== null && activeResize.current) {
+      handleResizeEnd(false);
+    }
+  }, [handleResizeEnd, maximizedPanelId]);
 
-  const rects = getTradingViewNativeMultiChartRects(preset, sizes);
-  const dividers = getTradingViewNativeMultiChartDividers(preset, sizes);
+  const rects = getRects(sizes);
+  // A maximized panel has no panel beside it to resize against.
+  const dividers =
+    maximizedPanelId === null
+      ? getTradingViewNativeMultiChartDividers(preset, sizes)
+      : [];
   const dividerLabel = intl.formatMessage({
     id: ETranslations.perps_desktop_resize_panels__desc,
   });
@@ -1115,19 +1519,32 @@ export function TradingViewNativeMultiChart({
           style={{ display: 'flex', flexShrink: 0, zIndex: 6 }}
         />
         <Stack
+          ref={gridRef}
           flex={1}
           minWidth={0}
           minHeight={0}
           position="relative"
+          // A stacking context of its own: the outline and dividers are ordered
+          // among the panels only, so a control the page lays over the grid's
+          // edge, e.g. a collapse toggle, stays on top of them.
+          zIndex={0}
           onLayout={handleGridLayout}
         >
           {panelIds.map((id, index) => {
             const rect = rects[index];
             const state = layout.panels[id];
             const isActive = id === activePanelId;
+            const isMaximized = id === maximizedPanelId;
+            // Behind a maximized panel the others stay mounted at their size,
+            // so the split comes back without a chart resizing.
+            const isCovered = maximizedPanelId !== null && !isMaximized;
             // With the token synced, a panel keeps its own for when that ends.
-            const source =
-              isActive || isSymbolSynced ? shownActiveSource : state?.source;
+            const showsHostSource =
+              isSymbolSynced ||
+              (isHostSourceOnMain
+                ? id === TRADING_VIEW_NATIVE_MULTI_CHART_MAIN_PANEL_ID
+                : isActive);
+            const source = showsHostSource ? shownActiveSource : state?.source;
             return (
               // Panels keep their tree position, so neither a preset change nor a
               // selection remounts a chart.
@@ -1140,11 +1557,20 @@ export function TradingViewNativeMultiChart({
                 height={`${rect.height * 100}%`}
                 minHeight={0}
                 overflow="hidden"
+                // A covered panel later in the tree lies over the maximized
+                // one, and its empty box would take the presses meant for it.
+                pointerEvents={isCovered ? 'none' : undefined}
                 testID={`${testID}-panel-${id}`}
                 data-selected={isSplit && isActive ? 'true' : undefined}
+                data-maximized={isMaximized ? 'true' : undefined}
               >
                 <div
-                  style={{ display: 'contents' }}
+                  // Hidden, a covered chart is not painted and takes no
+                  // pointer, hover or focus.
+                  style={{
+                    display: 'contents',
+                    visibility: isCovered ? 'hidden' : undefined,
+                  }}
                   // Capture: a press anywhere in the panel, also on a control of
                   // its chart, selects it before the chart handles the press.
                   onPointerDownCapture={
@@ -1172,7 +1598,7 @@ export function TradingViewNativeMultiChart({
                             event.altKey ||
                             event.ctrlKey ||
                             event.metaKey ||
-                            !(target instanceof HTMLCanvasElement) ||
+                            !isHTMLCanvasElement(target) ||
                             !isOnPanel(event.currentTarget, target)
                           ) {
                             return;
@@ -1183,32 +1609,32 @@ export function TradingViewNativeMultiChart({
                         }
                   }
                 >
-                  <TradingViewNativeMultiChartControlsContext.Provider
-                    value={
-                      controlsSlots[index][isActive ? 'active' : 'inactive']
-                    }
-                  >
-                    {source ? (
-                      <Panel
-                        id={id}
-                        index={index}
-                        isActive={isActive}
-                        isSplit={isSplit}
-                        isSymbolSynced={isSymbolSynced}
-                        source={source}
-                        sync={panelSync}
-                        indicatorSettings={
-                          state?.indicatorSettings ?? defaultIndicatorSettings
-                        }
-                        layoutControl={layoutControl}
-                        onLayoutChange={onLayoutChange}
-                        onSelectSource={handleSelectPanel}
-                        renderPanel={renderPanel}
-                      />
-                    ) : null}
-                  </TradingViewNativeMultiChartControlsContext.Provider>
+                  {source ? (
+                    <Panel
+                      controlsSlot={
+                        controlsSlots[index][isActive ? 'active' : 'inactive']
+                      }
+                      id={id}
+                      index={index}
+                      isActive={isActive}
+                      isSplit={isSplit}
+                      isSymbolSynced={isSymbolSynced}
+                      source={source}
+                      sync={panelSync}
+                      indicatorSettings={
+                        state?.indicatorSettings ?? defaultIndicatorSettings
+                      }
+                      layoutControl={layoutControl}
+                      onIntervalReport={handleIntervalReport}
+                      onLayoutChange={onLayoutChange}
+                      onSelectSource={handleSelectPanel}
+                      renderPanel={renderPanel}
+                      scopePrefix={panelScopePrefix}
+                    />
+                  ) : null}
                 </div>
-                {isSplit && isActive ? (
+                {/* A maximized panel is the only chart on screen. */}
+                {isSplit && isActive && !isMaximized ? (
                   <Stack
                     position="absolute"
                     top={0}
@@ -1220,7 +1646,8 @@ export function TradingViewNativeMultiChart({
                     zIndex={5}
                     pointerEvents="none"
                     borderWidth={1}
-                    borderColor="$borderActive"
+                    // The brand green; the theme has no border token for it.
+                    borderColor="$bgAccent"
                   />
                 ) : null}
               </Stack>

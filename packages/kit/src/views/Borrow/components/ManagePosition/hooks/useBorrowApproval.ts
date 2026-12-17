@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 
 import { useIntl } from 'react-intl';
@@ -14,9 +15,25 @@ import { Dialog, Toast } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useSignatureConfirm } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
 import { waitForTxFinalStatus } from '@onekeyhq/kit/src/utils/waitForTxFinalStatus';
+import { borrowApprovalTaskRegistry } from '@onekeyhq/kit/src/views/Borrow/hooks/borrowApprovalTaskRegistry';
+import type { IBorrowApprovalScope } from '@onekeyhq/kit/src/views/Borrow/hooks/borrowApprovalTaskRegistry';
+import { createBorrowApprovalWorkflow } from '@onekeyhq/kit/src/views/Borrow/hooks/borrowApprovalWorkflow';
+import type {
+  IBorrowWorkflowHandoff,
+  IBorrowWorkflowTransactionStep,
+} from '@onekeyhq/kit/src/views/Borrow/hooks/borrowConfirmationTask';
+import { createEarnConfirmationTaskAdapter } from '@onekeyhq/kit/src/views/Earn/tasks/confirmationTaskAdapter';
+import type { IEarnTaskScope } from '@onekeyhq/kit/src/views/Earn/tasks/earnTaskPlan';
+import {
+  getTaskAccountAddress,
+  isTaskAccountAddress,
+  isTaskAccountCurrent,
+  normalizeTaskAccountAddress,
+} from '@onekeyhq/kit/src/views/Earn/tasks/taskAccount';
 import { useEarnRiskWarningGate } from '@onekeyhq/kit/src/views/Staking/components/EarnRiskWarningDialog';
 import { useTrackTokenAllowance } from '@onekeyhq/kit/src/views/Staking/hooks/useUtilsHooks';
 import type { IApproveInfo } from '@onekeyhq/kit-bg/src/vaults/types';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -29,6 +46,7 @@ import type {
 import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
 
 import {
+  isBorrowAllowanceEnough,
   isBorrowDelegationApprovalEnabled,
   isBorrowTokenApprovalEnabled,
   isBorrowTokenApprovalRequired,
@@ -41,6 +59,7 @@ import type {
   IBorrowApproveTarget,
   IBorrowDelegationApproveTarget,
   IManagePositionApproval,
+  IManagePositionOwnerCapability,
 } from '../types';
 
 type IBorrowApprovalEncodedTx = NonNullable<
@@ -49,10 +68,37 @@ type IBorrowApprovalEncodedTx = NonNullable<
   >[0]['encodedTx']
 >;
 
+type IBorrowApprovalTaskConfirmation<T> = ReturnType<
+  typeof createEarnConfirmationTaskAdapter<
+    IEarnTaskScope & { action: string },
+    IBorrowWorkflowTransactionStep,
+    T,
+    ISendTxOnSuccessData[],
+    Error
+  >
+>;
+
 type IBorrowApprovalRequest = {
   scopeKey: string;
-  submit: () => Promise<void>;
+  submit: (
+    accountAddress?: string,
+    workflowHandoff?: IBorrowWorkflowHandoff,
+  ) => Promise<void>;
+  accountAddress?: string;
+  accountId?: string;
+  networkId?: string;
+  ownerCapability?: IManagePositionOwnerCapability;
 };
+
+function isApprovalOwnerCurrent(request: IBorrowApprovalRequest) {
+  return !request.ownerCapability || request.ownerCapability.isCurrent();
+}
+
+function assertApprovalOwnerCurrent(request: IBorrowApprovalRequest) {
+  if (!isApprovalOwnerCurrent(request)) {
+    throw new OneKeyLocalError('Borrow approval account changed');
+  }
+}
 
 type IBorrowApprovalPhase = 'idle' | 'preparing' | 'confirming' | 'settling';
 
@@ -141,8 +187,11 @@ export function useBorrowApproval({
   refreshAllowanceOnMount = false,
   stakingInfo,
   onApprovedSubmit,
+  onApprovedTaskSubmit,
   onBeforeNavigateConfirm,
   allowApprovalContinuationAfterUnmount = false,
+  accountAddress,
+  ownerCapability,
 }: {
   action: IBorrowActionType;
   // Only used to label the risk-disclaimer analytics; the approve target itself
@@ -158,7 +207,16 @@ export function useBorrowApproval({
   /** Reconcile a seeded allowance with the latest chain value on mount. */
   refreshAllowanceOnMount?: boolean;
   stakingInfo?: IStakingInfo;
-  onApprovedSubmit: () => Promise<void>;
+  onApprovedSubmit: (
+    accountAddress?: string,
+    workflowHandoff?: IBorrowWorkflowHandoff,
+  ) => Promise<void>;
+  onApprovedTaskSubmit?: (
+    accountAddress: string,
+    workflowHandoff: IBorrowWorkflowHandoff,
+  ) => Promise<void>;
+  accountAddress?: string;
+  ownerCapability?: IManagePositionOwnerCapability;
   // Runs right before any approval confirm screen opens, so modal hosts (the
   // DeFi portfolio dialog) can dismiss themselves instead of stacking under it.
   onBeforeNavigateConfirm?: () => void | Promise<void>;
@@ -178,11 +236,27 @@ export function useBorrowApproval({
     (action === 'withdraw' && !!withdrawAll);
   const [approvalPhase, setApprovalPhase] =
     useState<IBorrowApprovalPhase>('idle');
+  const [approvalTask, setApprovalTask] = useState<
+    ReturnType<typeof createBorrowApprovalWorkflow<unknown>> | undefined
+  >(undefined);
   const approvalPhaseRef = useRef<IBorrowApprovalPhase>('idle');
   const [approvalProgressScopeKey, setApprovalProgressScopeKey] = useState<
     string | undefined
   >(undefined);
   const mountedRef = useRef(false);
+  const subscribeApprovalTask = useCallback(
+    (listener: () => void) => approvalTask?.subscribe(listener) ?? (() => {}),
+    [approvalTask],
+  );
+  const getApprovalTaskSnapshot = useCallback(
+    () => approvalTask?.getTask(),
+    [approvalTask],
+  );
+  const taskSnapshot = useSyncExternalStore(
+    subscribeApprovalTask,
+    getApprovalTaskSnapshot,
+    getApprovalTaskSnapshot,
+  );
   const approvalSettlementAbortRef = useRef<AbortController | undefined>(
     undefined,
   );
@@ -193,6 +267,17 @@ export function useBorrowApproval({
   const activeApprovalRequestRef = useRef<IBorrowApprovalRequest | undefined>(
     undefined,
   );
+  const pausedApprovalRef = useRef<
+    | {
+        request: IBorrowApprovalRequest;
+        resume: () => boolean;
+        cancel: () => void;
+      }
+    | undefined
+  >(undefined);
+  // The approval itself: what is approved, from which account, to whom and
+  // for how much. What the page shows beside it (labels, quotes) refreshes
+  // without touching an approval in flight
   const approvalScopeKey = JSON.stringify([
     action,
     amountValue,
@@ -201,30 +286,22 @@ export function useBorrowApproval({
     effectiveApproveType,
     approveTarget?.accountId,
     approveTarget?.networkId,
+    accountAddress
+      ? normalizeTaskAccountAddress(
+          approveTarget?.networkId ??
+            borrowDelegationApproveTarget?.networkId ??
+            '',
+          accountAddress,
+        )
+      : undefined,
     approveTarget?.spenderAddress,
     approveTarget?.token?.networkId,
     approveTarget?.token?.address,
-    approveTarget?.token?.decimals,
-    approveTarget?.token?.isNative,
     borrowDelegationApproveTarget?.accountId,
     borrowDelegationApproveTarget?.networkId,
     borrowDelegationApproveTarget?.provider,
     borrowDelegationApproveTarget?.marketAddress,
     borrowDelegationApproveTarget?.reserveAddress,
-    stakingInfo?.protocol,
-    stakingInfo?.label,
-    stakingInfo?.tags,
-    stakingInfo?.orderId,
-    stakingInfo?.send?.amount,
-    stakingInfo?.send?.token.networkId,
-    stakingInfo?.send?.token.address,
-    stakingInfo?.send?.token.decimals,
-    stakingInfo?.send?.token.isNative,
-    stakingInfo?.receive?.amount,
-    stakingInfo?.receive?.token.networkId,
-    stakingInfo?.receive?.token.address,
-    stakingInfo?.receive?.token.decimals,
-    stakingInfo?.receive?.token.isNative,
     allowApprovalContinuationAfterUnmount,
   ]);
   const latestApprovalRequestRef = useRef<IBorrowApprovalRequest>({
@@ -261,6 +338,8 @@ export function useBorrowApproval({
           detachedRequest.scopeKey &&
         latestApprovalRequestRef.current.submit === detachedRequest.submit;
       if (!shouldContinueDetachedRequest) {
+        pausedApprovalRef.current?.cancel();
+        pausedApprovalRef.current = undefined;
         detachedApprovalRequestRef.current = undefined;
         activeApprovalRequestRef.current = undefined;
         approvalInFlightRef.current = false;
@@ -285,10 +364,13 @@ export function useBorrowApproval({
       submit: onApprovedSubmit,
     };
     if (!isSameRequest) {
+      pausedApprovalRef.current?.cancel();
+      pausedApprovalRef.current = undefined;
       detachedApprovalRequestRef.current = undefined;
       activeApprovalRequestRef.current = undefined;
       approvalInFlightRef.current = false;
       setApprovalProgressScopeKey(undefined);
+      setApprovalTask(undefined);
       stopApprovalSettlement();
       setApprovalPhaseSafe('idle');
     }
@@ -303,8 +385,9 @@ export function useBorrowApproval({
     (): IBorrowApprovalRequest => ({
       scopeKey: approvalScopeKey,
       submit: onApprovedSubmit,
+      ownerCapability,
     }),
-    [approvalScopeKey, onApprovedSubmit],
+    [approvalScopeKey, onApprovedSubmit, ownerCapability],
   );
 
   const isCurrentApprovalRequest = useCallback(
@@ -320,6 +403,88 @@ export function useBorrowApproval({
       activeApprovalRequestRef.current === request &&
       isCurrentApprovalRequest(request),
     [isCurrentApprovalRequest],
+  );
+
+  const bindApprovalAccount = useCallback(
+    async (
+      request: IBorrowApprovalRequest,
+      accountId: string,
+      networkId: string,
+    ) => {
+      const resolved = await getTaskAccountAddress({ accountId, networkId });
+      if (!isActiveApprovalRequest(request)) return false;
+      assertApprovalOwnerCurrent(request);
+      if (
+        accountAddress &&
+        !isTaskAccountAddress({ accountAddress, networkId }, resolved)
+      ) {
+        throw new OneKeyLocalError('Borrow approval account changed');
+      }
+      request.accountId = accountId;
+      request.networkId = networkId;
+      request.accountAddress = accountAddress ?? resolved;
+      return true;
+    },
+    [accountAddress, isActiveApprovalRequest],
+  );
+
+  const verifyApprovalAccount = useCallback(
+    async (request: IBorrowApprovalRequest) => {
+      if (
+        !isActiveApprovalRequest(request) ||
+        !request.accountId ||
+        !request.networkId ||
+        !request.accountAddress ||
+        !isApprovalOwnerCurrent(request)
+      ) {
+        throw new OneKeyLocalError('Borrow approval account changed');
+      }
+      if (
+        request.ownerCapability &&
+        (!(await request.ownerCapability.verifyCurrent()) ||
+          !isApprovalOwnerCurrent(request))
+      ) {
+        throw new OneKeyLocalError('Borrow approval account changed');
+      }
+      const current = await isTaskAccountCurrent({
+        accountId: request.accountId,
+        networkId: request.networkId,
+        accountAddress: request.accountAddress,
+      });
+      if (
+        !current ||
+        !isActiveApprovalRequest(request) ||
+        !isApprovalOwnerCurrent(request)
+      ) {
+        throw new OneKeyLocalError('Borrow approval account changed');
+      }
+    },
+    [isActiveApprovalRequest],
+  );
+
+  const getApprovalTaskScope = useCallback(
+    (address: string): IBorrowApprovalScope | undefined => {
+      if (action === 'borrow' && borrowDelegationApproveTarget)
+        return {
+          accountId: borrowDelegationApproveTarget.accountId,
+          networkId: borrowDelegationApproveTarget.networkId,
+          accountAddress: address,
+          kind: 'delegation',
+          target: borrowDelegationApproveTarget.marketAddress,
+          asset: borrowDelegationApproveTarget.reserveAddress,
+        };
+      if (approveTarget?.token)
+        return {
+          accountId: approveTarget.accountId,
+          networkId: approveTarget.networkId,
+          accountAddress: address,
+          kind: 'token',
+          target: approveTarget.spenderAddress,
+          asset: approveTarget.token.address,
+        };
+      return undefined;
+    },
+    [action, approveTarget, borrowDelegationApproveTarget],
   );
 
   const transitionApprovalPhase = useCallback(
@@ -361,6 +526,7 @@ export function useBorrowApproval({
       approvalInFlightRef.current = false;
       stopApprovalSettlement();
       setApprovalPhaseSafe('idle');
+      if (mountedRef.current) setApprovalTask(undefined);
       return true;
     },
     [
@@ -373,7 +539,11 @@ export function useBorrowApproval({
 
   const beginApprovalRequest = useCallback(
     (request: IBorrowApprovalRequest) => {
-      if (approvalInFlightRef.current || !isCurrentApprovalRequest(request)) {
+      if (
+        approvalInFlightRef.current ||
+        !isCurrentApprovalRequest(request) ||
+        !isApprovalOwnerCurrent(request)
+      ) {
         return false;
       }
       activeApprovalRequestRef.current = request;
@@ -386,14 +556,15 @@ export function useBorrowApproval({
   );
 
   const prepareApprovalConfirmNavigation = useCallback(
-    async (request: IBorrowApprovalRequest) => {
+    async (request: IBorrowApprovalRequest, taskPreparing = false) => {
       if (!isActiveApprovalRequest(request)) {
         return false;
       }
-      if (approvalPhaseRef.current === 'settling') {
+      assertApprovalOwnerCurrent(request);
+      if (!taskPreparing && approvalPhaseRef.current === 'settling') {
         transitionApprovalPhase(request, 'settling', 'preparing');
       }
-      if (approvalPhaseRef.current !== 'preparing') {
+      if (!taskPreparing && approvalPhaseRef.current !== 'preparing') {
         return false;
       }
       const shouldDetach =
@@ -412,6 +583,7 @@ export function useBorrowApproval({
         clearDetachedApprovalRequest(request);
         return false;
       }
+      assertApprovalOwnerCurrent(request);
       return true;
     },
     [
@@ -458,10 +630,13 @@ export function useBorrowApproval({
     });
   }, [intl]);
 
+  // Neutral on purpose: the approval may still land, or may never have been
+  // sent, and the user's action has not gone through either way.
   const showApprovalPending = useCallback(() => {
-    Toast.success({
-      title: intl.formatMessage({
-        id: ETranslations.feedback_transaction_submitted,
+    Toast.message({
+      title: intl.formatMessage({ id: ETranslations.global_pending }),
+      message: intl.formatMessage({
+        id: ETranslations.wallet_transaction_maybe_already_submitted_check_activity__msg,
       }),
     });
   }, [intl]);
@@ -521,6 +696,68 @@ export function useBorrowApproval({
 
     return managePageData.borrowAllowance ?? '0';
   }, [borrowDelegationApproveTarget]);
+
+  const isApprovalCoveredByAllowance = useCallback(
+    async (kind: IBorrowApprovalScope['kind']) => {
+      try {
+        const latestAllowance =
+          kind === 'delegation'
+            ? await fetchBorrowDelegationAllowance()
+            : await fetchTokenAllowanceParsed();
+        return isBorrowAllowanceEnough({
+          amount: amountValue,
+          allowance: latestAllowance || '0',
+          requiresMaxApproval,
+        });
+      } catch (error) {
+        // An unreadable allowance proves nothing, so the reservation holds.
+        defaultLogger.staking.page.workflowDiagnostic(
+          {
+            flow: 'borrow',
+            step: 'verifyApprovalAllowance',
+            reason:
+              kind === 'delegation'
+                ? 'readDelegationAllowanceFailed'
+                : 'readTokenAllowanceFailed',
+          },
+          error,
+        );
+        return false;
+      }
+    },
+    [
+      amountValue,
+      fetchBorrowDelegationAllowance,
+      fetchTokenAllowanceParsed,
+      requiresMaxApproval,
+    ],
+  );
+
+  // Another approval of this token, open or being confirmed, holds the
+  // request back. A request the latest allowance already covers needs no
+  // approval, unless that open one is a reset to zero that would undo it
+  const recoverPendingApproval = useCallback(
+    async (request: IBorrowApprovalRequest, scope: IBorrowApprovalScope) => {
+      if (!borrowApprovalTaskRegistry.find(scope)) return false;
+      if (await isApprovalCoveredByAllowance(scope.kind)) {
+        if (
+          !isCurrentApprovalRequest(request) ||
+          !isApprovalOwnerCurrent(request)
+        )
+          return true;
+        if (!borrowApprovalTaskRegistry.isResetPending(scope)) return false;
+      }
+      if (!borrowApprovalTaskRegistry.find(scope)) return false;
+      if (isCurrentApprovalRequest(request) && isApprovalOwnerCurrent(request))
+        showApprovalPending();
+      return true;
+    },
+    [
+      isApprovalCoveredByAllowance,
+      isCurrentApprovalRequest,
+      showApprovalPending,
+    ],
+  );
 
   const shouldApprove = useMemo(() => {
     // An unloaded allowance reads as zero downstream, which would announce an
@@ -589,6 +826,7 @@ export function useBorrowApproval({
             ? await waitForTxFinalStatus({
                 accountId,
                 networkId,
+                expectedAccountAddress: request.accountAddress,
                 txid,
                 signal: abortController.signal,
               })
@@ -600,11 +838,11 @@ export function useBorrowApproval({
             return;
           }
           if (finalStatus === EOnChainHistoryTxStatus.Failed) {
-            showApprovalFailed();
+            if (isApprovalOwnerCurrent(request)) showApprovalFailed();
             return;
           }
           if (finalStatus !== EOnChainHistoryTxStatus.Success) {
-            showApprovalPending();
+            if (isApprovalOwnerCurrent(request)) showApprovalPending();
             return;
           }
 
@@ -647,24 +885,219 @@ export function useBorrowApproval({
   );
 
   const submitApprovedAction = useCallback(
-    async (request: IBorrowApprovalRequest, signal?: AbortSignal) => {
+    async (
+      request: IBorrowApprovalRequest,
+      signal?: AbortSignal,
+      workflowHandoff?: IBorrowWorkflowHandoff,
+    ) => {
       if (signal?.aborted || !isActiveApprovalRequest(request)) {
         return;
       }
 
       try {
-        await request.submit();
+        await verifyApprovalAccount(request);
+        if (workflowHandoff)
+          await request.submit(request.accountAddress, workflowHandoff);
+        else if (allowApprovalContinuationAfterUnmount)
+          await request.submit(request.accountAddress);
+        else await request.submit();
       } catch (error) {
-        if (isActiveApprovalRequest(request)) {
+        if (
+          isActiveApprovalRequest(request) &&
+          isApprovalOwnerCurrent(request)
+        ) {
           showApprovalError({ error, scope: 'onApprovedSubmit' });
         }
       }
     },
-    [isActiveApprovalRequest, showApprovalError],
+    [
+      allowApprovalContinuationAfterUnmount,
+      isActiveApprovalRequest,
+      showApprovalError,
+      verifyApprovalAccount,
+    ],
+  );
+
+  const startApprovalTask = useCallback(
+    async <T>({
+      request,
+      accountId,
+      networkId,
+      provider,
+      approval,
+      reset,
+      pauseAfterReset = false,
+      reconcileAllowance,
+    }: {
+      request: IBorrowApprovalRequest;
+      accountId: string;
+      networkId: string;
+      provider: string;
+      approval: IBorrowApprovalTaskConfirmation<T>;
+      reset?: IBorrowApprovalTaskConfirmation<T>;
+      pauseAfterReset?: boolean;
+      reconcileAllowance: () => Promise<unknown>;
+    }) => {
+      if (!onApprovedTaskSubmit) return false;
+      assertApprovalOwnerCurrent(request);
+      const withReceipt = (adapter: typeof approval.adapter) => ({
+        ...adapter,
+        waitForFinalStatus: async ({
+          txid,
+          signal,
+        }: {
+          txid: string;
+          signal: AbortSignal;
+        }) => {
+          const status = await waitForTxFinalStatus({
+            accountId,
+            networkId,
+            expectedAccountAddress: request.accountAddress,
+            txid,
+            signal,
+          });
+          if (status === EOnChainHistoryTxStatus.Success)
+            return 'success' as const;
+          return status === EOnChainHistoryTxStatus.Failed
+            ? ('failed' as const)
+            : ('unknown' as const);
+        },
+        verify: async () => {
+          try {
+            await reconcileAllowance();
+          } catch (error) {
+            const message = getBorrowApprovalSubmitErrorMessage(error);
+            defaultLogger.app.error.log(
+              `useBorrowApproval allowance reconciliation failed: ${message ?? String(error)}`,
+            );
+          }
+          return true;
+        },
+      });
+      let unsubscribe = () => {};
+      const workflow = createBorrowApprovalWorkflow({
+        identity: {
+          action,
+          accountId,
+          networkId,
+          accountAddress: request.accountAddress,
+          provider,
+        },
+        approval: withReceipt(approval.adapter),
+        reset: reset ? withReceipt(reset.adapter) : undefined,
+        pauseAfterReset,
+        submit: async (handoff) => {
+          try {
+            await verifyApprovalAccount(request);
+            if (!request.accountAddress)
+              throw new OneKeyLocalError('Borrow approval account changed');
+            await onApprovedTaskSubmit(request.accountAddress, handoff);
+          } catch (error) {
+            if (
+              isActiveApprovalRequest(request) &&
+              isApprovalOwnerCurrent(request)
+            )
+              showApprovalError({ error, scope: 'onApprovedSubmit' });
+          } finally {
+            finishApprovalRequest(request);
+            unsubscribe();
+          }
+        },
+        isCurrent: () => isActiveApprovalRequest(request),
+        onAsyncError: (error) => {
+          if (finishApprovalRequest(request) && isApprovalOwnerCurrent(request))
+            showApprovalError({ error, scope: 'onApprove' });
+          unsubscribe();
+        },
+      });
+      const scope = request.accountAddress
+        ? getApprovalTaskScope(request.accountAddress)
+        : undefined;
+      if (!scope) throw new OneKeyLocalError('Borrow approval account changed');
+      const reservation = borrowApprovalTaskRegistry.reserve(scope, workflow);
+      if (!reservation) {
+        if (isApprovalOwnerCurrent(request)) showApprovalPending();
+        finishApprovalRequest(request);
+        return false;
+      }
+      if (mountedRef.current) setApprovalTask(workflow);
+      unsubscribe = workflow.subscribe(() => {
+        const state = workflow.getTask();
+        const approvalStep = state.steps.find((item) => item.id === 'approve');
+        if (approvalStep?.status.type === 'succeeded')
+          borrowApprovalTaskRegistry.release(scope, reservation);
+        const step = state.steps[state.currentStepIndex];
+        const status = step?.status;
+        if (
+          step?.id === 'resumeApproval' &&
+          (status?.type === 'ready' || status?.type === 'checking') &&
+          !pausedApprovalRef.current
+        ) {
+          pausedApprovalRef.current = {
+            request,
+            resume: workflow.resumeApproval,
+            cancel: () => {
+              workflow.cancel();
+              borrowApprovalTaskRegistry.release(scope, reservation);
+            },
+          };
+          approvalInFlightRef.current = false;
+          setApprovalPhaseSafe('idle');
+          return;
+        }
+        if (
+          status?.type === 'failed' &&
+          'stage' in status &&
+          status.stage === 'onChain'
+        ) {
+          borrowApprovalTaskRegistry.release(scope, reservation);
+          if (
+            isActiveApprovalRequest(request) &&
+            isApprovalOwnerCurrent(request)
+          )
+            showApprovalFailed();
+          finishApprovalRequest(request);
+          unsubscribe();
+        } else if (status?.type === 'unknown') {
+          // Sent, with its outcome lost: it holds nothing, and the user can
+          // approve again at once
+          borrowApprovalTaskRegistry.release(scope, reservation);
+          if (
+            isActiveApprovalRequest(request) &&
+            isApprovalOwnerCurrent(request)
+          )
+            showApprovalPending();
+          finishApprovalRequest(request);
+          unsubscribe();
+        } else if (
+          status?.type === 'cancelled' ||
+          (status?.type === 'failed' &&
+            'stage' in status &&
+            status.stage === 'beforeSend')
+        ) {
+          borrowApprovalTaskRegistry.release(scope, reservation);
+          unsubscribe();
+        }
+      });
+      const result = await (reset ?? approval).start(workflow.run);
+      return result === 'finished';
+    },
+    [
+      action,
+      finishApprovalRequest,
+      isActiveApprovalRequest,
+      onApprovedTaskSubmit,
+      showApprovalError,
+      showApprovalFailed,
+      showApprovalPending,
+      verifyApprovalAccount,
+      setApprovalPhaseSafe,
+      getApprovalTaskScope,
+    ],
   );
 
   const navigateToTokenApproval = useCallback(
-    async (request: IBorrowApprovalRequest) => {
+    async (request: IBorrowApprovalRequest, resetFirst = false) => {
       if (!approveTarget?.token || !isActiveApprovalRequest(request)) {
         finishApprovalRequest(request);
         return false;
@@ -677,8 +1110,107 @@ export function useBorrowApproval({
         if (!isActiveApprovalRequest(request)) {
           return false;
         }
+        await verifyApprovalAccount(request);
+        if (
+          !request.accountAddress ||
+          !isTaskAccountAddress(
+            {
+              accountAddress: request.accountAddress,
+              networkId: approveTarget.networkId,
+            },
+            account.address,
+          )
+        ) {
+          throw new OneKeyLocalError('Borrow approval account changed');
+        }
         if (!(await prepareApprovalConfirmNavigation(request))) {
           return false;
+        }
+        if (onApprovedTaskSubmit) {
+          const token = approveTarget.token;
+          const createConfirmation = (resetStep: boolean) =>
+            createEarnConfirmationTaskAdapter<
+              IEarnTaskScope & { action: string },
+              IBorrowWorkflowTransactionStep,
+              IApproveInfo[],
+              ISendTxOnSuccessData[],
+              Error
+            >({
+              prepare: async () => {
+                if (
+                  !resetStep &&
+                  resetFirst &&
+                  !(await prepareApprovalConfirmNavigation(request, true))
+                )
+                  throw new OneKeyLocalError('Borrow approval account changed');
+                return [
+                  buildBorrowApproveInfo({
+                    owner: account.address,
+                    spenderAddress: approveTarget.spenderAddress,
+                    token,
+                    amount: resetStep ? '0' : amountValue,
+                    isMax: resetStep ? false : requiresMaxApproval,
+                  }),
+                ];
+              },
+              navigate: async (approvesInfo, callbacks) => {
+                await navigationToTxConfirm({
+                  approvesInfo,
+                  stakingInfo,
+                  onBeforeSend: async () => {
+                    // The form this approval belongs to has moved on
+                    if (!isActiveApprovalRequest(request))
+                      throw callbacks.close();
+                    await verifyApprovalAccount(request);
+                    assertApprovalOwnerCurrent(request);
+                    callbacks.onSendObserved();
+                  },
+                  onSuccess: callbacks.onSuccess,
+                  // As any send's, a failed attempt leaves the page open for
+                  // another; closing the page ends the step
+                  onSafePreSendFail: callbacks.onSendBlocked,
+                  onConfirmationFail: callbacks.onSendBlocked,
+                  onFail: callbacks.onFail,
+                  onCancel: callbacks.onCancel,
+                  onLateBroadcastAccepted: (fact) => {
+                    if (
+                      fact.accountId === approveTarget.accountId &&
+                      fact.networkId === approveTarget.networkId &&
+                      fact.uuid.trim() &&
+                      fact.txid.trim()
+                    )
+                      callbacks.onLateBroadcastAccepted(fact.txid);
+                  },
+                });
+              },
+              onFail: () => {
+                finishApprovalRequest(request);
+              },
+              onCancel: () => {
+                finishApprovalRequest(request);
+              },
+              onObserverError: () =>
+                defaultLogger.staking.page.workflowDiagnostic({
+                  flow: 'borrow',
+                  step: 'updateApproval',
+                }),
+              getTxid: getBorrowApprovalTxid,
+            });
+          const confirmation = createConfirmation(false);
+          const resetConfirmation = resetFirst
+            ? createConfirmation(true)
+            : undefined;
+          return startApprovalTask({
+            request,
+            accountId: approveTarget.accountId,
+            networkId: approveTarget.networkId,
+            provider: providerName ?? '',
+            approval: confirmation,
+            reset: resetConfirmation,
+            pauseAfterReset:
+              resetFirst && !allowApprovalContinuationAfterUnmount,
+            reconcileAllowance: fetchTokenAllowanceParsed,
+          });
         }
         await navigationToTxConfirm({
           approvesInfo: [
@@ -691,6 +1223,10 @@ export function useBorrowApproval({
             }),
           ],
           stakingInfo,
+          onBeforeSend: async () => {
+            await verifyApprovalAccount(request);
+            assertApprovalOwnerCurrent(request);
+          },
           onSuccess(data) {
             if (!isActiveApprovalRequest(request)) {
               return;
@@ -715,7 +1251,7 @@ export function useBorrowApproval({
         transitionApprovalPhase(request, 'preparing', 'confirming');
         return true;
       } catch (error) {
-        if (finishApprovalRequest(request)) {
+        if (finishApprovalRequest(request) && isApprovalOwnerCurrent(request)) {
           showApprovalError({ error, scope: 'onApprove' });
         }
         return false;
@@ -723,24 +1259,33 @@ export function useBorrowApproval({
     },
     [
       amountValue,
+      allowApprovalContinuationAfterUnmount,
       approveTarget,
       fetchTokenAllowanceParsed,
       finishApprovalRequest,
       isActiveApprovalRequest,
       navigationToTxConfirm,
+      onApprovedTaskSubmit,
       prepareApprovalConfirmNavigation,
+      providerName,
       requiresMaxApproval,
       showApprovalError,
+      startApprovalTask,
       stakingInfo,
       settleApprovalTransaction,
       submitApprovedAction,
       transitionApprovalPhase,
+      verifyApprovalAccount,
     ],
   );
 
   const resetApproveToZero = useCallback(
     async (request: IBorrowApprovalRequest) => {
       if (!isActiveApprovalRequest(request)) {
+        return;
+      }
+      if (onApprovedTaskSubmit) {
+        await navigateToTokenApproval(request, true);
         return;
       }
       if (!approveTarget?.token) {
@@ -757,6 +1302,20 @@ export function useBorrowApproval({
           return;
         }
 
+        await verifyApprovalAccount(request);
+        if (
+          !request.accountAddress ||
+          !isTaskAccountAddress(
+            {
+              accountAddress: request.accountAddress,
+              networkId: approveTarget.networkId,
+            },
+            account.address,
+          )
+        ) {
+          throw new OneKeyLocalError('Borrow approval account changed');
+        }
+
         if (!(await prepareApprovalConfirmNavigation(request))) {
           return;
         }
@@ -771,6 +1330,10 @@ export function useBorrowApproval({
             }),
           ],
           stakingInfo,
+          onBeforeSend: async () => {
+            await verifyApprovalAccount(request);
+            assertApprovalOwnerCurrent(request);
+          },
           onSuccess(data) {
             if (!isActiveApprovalRequest(request)) {
               return;
@@ -799,7 +1362,7 @@ export function useBorrowApproval({
         });
         transitionApprovalPhase(request, 'preparing', 'confirming');
       } catch (error) {
-        if (finishApprovalRequest(request)) {
+        if (finishApprovalRequest(request) && isApprovalOwnerCurrent(request)) {
           showApprovalError({ error, scope: 'resetApproveToZero' });
         }
       }
@@ -812,11 +1375,13 @@ export function useBorrowApproval({
       isActiveApprovalRequest,
       navigateToTokenApproval,
       navigationToTxConfirm,
+      onApprovedTaskSubmit,
       prepareApprovalConfirmNavigation,
       settleApprovalTransaction,
       showApprovalError,
       stakingInfo,
       transitionApprovalPhase,
+      verifyApprovalAccount,
     ],
   );
 
@@ -852,6 +1417,8 @@ export function useBorrowApproval({
   );
 
   const onApprove = useCallback(async () => {
+    const initialRequest = getApprovalRequest();
+    if (!isApprovalOwnerCurrent(initialRequest)) return;
     // OK-59196: the approve step is the user's first on-chain action in the
     // two-step borrow flow and never reaches the borrow hooks, so the one-time
     // risk disclaimer has to gate here too (mirrors the earn approve step).
@@ -880,6 +1447,28 @@ export function useBorrowApproval({
         return;
       }
     }
+    if (
+      !isCurrentApprovalRequest(initialRequest) ||
+      !isApprovalOwnerCurrent(initialRequest)
+    )
+      return;
+
+    const paused = pausedApprovalRef.current;
+    if (
+      paused &&
+      isActiveApprovalRequest(paused.request) &&
+      isApprovalOwnerCurrent(paused.request)
+    ) {
+      approvalInFlightRef.current = true;
+      setApprovalPhaseSafe('preparing');
+      if (paused.resume()) {
+        pausedApprovalRef.current = undefined;
+        return;
+      }
+      approvalInFlightRef.current = false;
+      setApprovalPhaseSafe('idle');
+      return;
+    }
 
     if (delegationApprovalEnabled && borrowDelegationApproveTarget) {
       const request = getApprovalRequest();
@@ -890,6 +1479,24 @@ export function useBorrowApproval({
       stopApprovalSettlement();
 
       try {
+        if (
+          !(await bindApprovalAccount(
+            request,
+            borrowDelegationApproveTarget.accountId,
+            borrowDelegationApproveTarget.networkId,
+          ))
+        )
+          return;
+        const pendingScope = request.accountAddress
+          ? getApprovalTaskScope(request.accountAddress)
+          : undefined;
+        if (
+          pendingScope &&
+          (await recoverPendingApproval(request, pendingScope))
+        ) {
+          finishApprovalRequest(request);
+          return;
+        }
         let approveAllowance = borrowDelegationApproveTarget.allowance;
         try {
           approveAllowance = await fetchBorrowDelegationAllowance();
@@ -906,6 +1513,7 @@ export function useBorrowApproval({
         if (!isActiveApprovalRequest(request)) {
           return;
         }
+        assertApprovalOwnerCurrent(request);
 
         const approvalActionStep = resolveBorrowApprovalActionStep({
           enabled: delegationApprovalEnabled,
@@ -936,6 +1544,7 @@ export function useBorrowApproval({
               provider: borrowDelegationApproveTarget.provider,
               marketAddress: borrowDelegationApproveTarget.marketAddress,
               reserveAddress: borrowDelegationApproveTarget.reserveAddress,
+              expectedAccountAddress: request.accountAddress,
             },
           );
         if (!isActiveApprovalRequest(request)) {
@@ -945,9 +1554,76 @@ export function useBorrowApproval({
         if (!(await prepareApprovalConfirmNavigation(request))) {
           return;
         }
+        if (onApprovedTaskSubmit) {
+          const confirmation = createEarnConfirmationTaskAdapter<
+            IEarnTaskScope & { action: string },
+            IBorrowWorkflowTransactionStep,
+            IBorrowApprovalEncodedTx,
+            ISendTxOnSuccessData[],
+            Error
+          >({
+            prepare: async () => parseBorrowApprovalEncodedTx(resp.tx),
+            navigate: async (encodedTx, callbacks) =>
+              navigationToTxConfirm({
+                encodedTx,
+                stakingInfo,
+                onBeforeSend: async () => {
+                  // The form this approval belongs to has moved on
+                  if (!isActiveApprovalRequest(request))
+                    throw callbacks.close();
+                  await verifyApprovalAccount(request);
+                  assertApprovalOwnerCurrent(request);
+                  callbacks.onSendObserved();
+                },
+                onSuccess: callbacks.onSuccess,
+                // As any send's, a failed attempt leaves the page open for
+                // another; closing the page ends the step
+                onSafePreSendFail: callbacks.onSendBlocked,
+                onConfirmationFail: callbacks.onSendBlocked,
+                onFail: callbacks.onFail,
+                onCancel: callbacks.onCancel,
+                onLateBroadcastAccepted: (fact) => {
+                  if (
+                    fact.accountId ===
+                      borrowDelegationApproveTarget.accountId &&
+                    fact.networkId ===
+                      borrowDelegationApproveTarget.networkId &&
+                    fact.uuid.trim() &&
+                    fact.txid.trim()
+                  )
+                    callbacks.onLateBroadcastAccepted(fact.txid);
+                },
+              }),
+            onFail: () => {
+              finishApprovalRequest(request);
+            },
+            onCancel: () => {
+              finishApprovalRequest(request);
+            },
+            onObserverError: () =>
+              defaultLogger.staking.page.workflowDiagnostic({
+                flow: 'borrow',
+                step: 'updateApproval',
+              }),
+            getTxid: getBorrowApprovalTxid,
+          });
+          await startApprovalTask({
+            request,
+            accountId: borrowDelegationApproveTarget.accountId,
+            networkId: borrowDelegationApproveTarget.networkId,
+            provider: borrowDelegationApproveTarget.provider,
+            approval: confirmation,
+            reconcileAllowance: fetchBorrowDelegationAllowance,
+          });
+          return;
+        }
         await navigationToTxConfirm({
           encodedTx: parseBorrowApprovalEncodedTx(resp.tx),
           stakingInfo,
+          onBeforeSend: async () => {
+            await verifyApprovalAccount(request);
+            assertApprovalOwnerCurrent(request);
+          },
           onSuccess(data) {
             if (!isActiveApprovalRequest(request)) {
               return;
@@ -971,7 +1647,7 @@ export function useBorrowApproval({
         });
         transitionApprovalPhase(request, 'preparing', 'confirming');
       } catch (error) {
-        if (finishApprovalRequest(request)) {
+        if (finishApprovalRequest(request) && isApprovalOwnerCurrent(request)) {
           showApprovalError({ error, scope: 'borrowDelegationApprove' });
         }
       }
@@ -990,6 +1666,24 @@ export function useBorrowApproval({
     stopApprovalSettlement();
 
     try {
+      if (
+        !(await bindApprovalAccount(
+          request,
+          approveTarget.accountId,
+          approveTarget.networkId,
+        ))
+      )
+        return;
+      const pendingScope = request.accountAddress
+        ? getApprovalTaskScope(request.accountAddress)
+        : undefined;
+      if (
+        pendingScope &&
+        (await recoverPendingApproval(request, pendingScope))
+      ) {
+        finishApprovalRequest(request);
+        return;
+      }
       let approveAllowance = allowance;
       try {
         approveAllowance = await fetchTokenAllowanceParsed();
@@ -1007,6 +1701,7 @@ export function useBorrowApproval({
       if (!isActiveApprovalRequest(request)) {
         return;
       }
+      assertApprovalOwnerCurrent(request);
 
       const approvalActionStep = resolveBorrowApprovalActionStep({
         enabled: approvalEnabled,
@@ -1037,7 +1732,7 @@ export function useBorrowApproval({
 
       await navigateToTokenApproval(request);
     } catch (error) {
-      if (finishApprovalRequest(request)) {
+      if (finishApprovalRequest(request) && isApprovalOwnerCurrent(request)) {
         showApprovalError({ error, scope: 'onApprove' });
       }
     }
@@ -1049,30 +1744,75 @@ export function useBorrowApproval({
     approvalEnabled,
     approveTarget,
     beginApprovalRequest,
+    bindApprovalAccount,
     borrowDelegationApproveTarget,
     delegationApprovalEnabled,
     fetchBorrowDelegationAllowance,
     fetchTokenAllowanceParsed,
     finishApprovalRequest,
     getApprovalRequest,
+    getApprovalTaskScope,
     isActiveApprovalRequest,
+    isCurrentApprovalRequest,
     navigationToTxConfirm,
     navigateToTokenApproval,
+    onApprovedTaskSubmit,
     prepareApprovalConfirmNavigation,
+    recoverPendingApproval,
     requiresMaxApproval,
     settleApprovalTransaction,
+    setApprovalPhaseSafe,
     showApprovalError,
     showResetUSDTApproveValueDialog,
+    startApprovalTask,
     stakingInfo,
     stopApprovalSettlement,
     submitApprovedAction,
     transitionApprovalPhase,
+    verifyApprovalAccount,
   ]);
 
   const ensureReadyToSubmit = useCallback(async () => {
     const request = getApprovalRequest();
-    if (!isCurrentApprovalRequest(request)) {
+    if (
+      !isCurrentApprovalRequest(request) ||
+      !isApprovalOwnerCurrent(request)
+    ) {
       return false;
+    }
+    if (
+      onApprovedTaskSubmit &&
+      (approveTarget || borrowDelegationApproveTarget)
+    ) {
+      const accountId =
+        approveTarget?.accountId ?? borrowDelegationApproveTarget?.accountId;
+      const networkId =
+        approveTarget?.networkId ?? borrowDelegationApproveTarget?.networkId;
+      if (accountId && networkId) {
+        try {
+          const resolvedAddress =
+            accountAddress ??
+            (await getTaskAccountAddress({ accountId, networkId }));
+          if (
+            !isCurrentApprovalRequest(request) ||
+            !isApprovalOwnerCurrent(request)
+          )
+            return false;
+          const pendingScope = getApprovalTaskScope(resolvedAddress);
+          if (
+            pendingScope &&
+            (await recoverPendingApproval(request, pendingScope))
+          )
+            return false;
+        } catch (error) {
+          if (
+            isCurrentApprovalRequest(request) &&
+            isApprovalOwnerCurrent(request)
+          )
+            showApprovalError({ error, scope: 'ensureReadyToSubmit' });
+          return false;
+        }
+      }
     }
     if (shouldApprove) {
       await onApprove();
@@ -1081,7 +1821,10 @@ export function useBorrowApproval({
     try {
       if (approvalEnabled) {
         const approveAllowance = await fetchTokenAllowanceParsed();
-        if (!isCurrentApprovalRequest(request)) {
+        if (
+          !isCurrentApprovalRequest(request) ||
+          !isApprovalOwnerCurrent(request)
+        ) {
           return false;
         }
         const approvalActionStep = resolveBorrowApprovalActionStep({
@@ -1095,10 +1838,15 @@ export function useBorrowApproval({
         });
 
         if (approvalActionStep === 'submit') {
-          return isCurrentApprovalRequest(request);
+          return (
+            isCurrentApprovalRequest(request) && isApprovalOwnerCurrent(request)
+          );
         }
 
-        if (!isCurrentApprovalRequest(request)) {
+        if (
+          !isCurrentApprovalRequest(request) ||
+          !isApprovalOwnerCurrent(request)
+        ) {
           return false;
         }
         await onApprove();
@@ -1107,7 +1855,10 @@ export function useBorrowApproval({
 
       if (delegationApprovalEnabled && borrowDelegationApproveTarget) {
         const approveAllowance = await fetchBorrowDelegationAllowance();
-        if (!isCurrentApprovalRequest(request)) {
+        if (
+          !isCurrentApprovalRequest(request) ||
+          !isApprovalOwnerCurrent(request)
+        ) {
           return false;
         }
         const approvalActionStep = resolveBorrowApprovalActionStep({
@@ -1118,19 +1869,29 @@ export function useBorrowApproval({
         });
 
         if (approvalActionStep === 'submit') {
-          return isCurrentApprovalRequest(request);
+          return (
+            isCurrentApprovalRequest(request) && isApprovalOwnerCurrent(request)
+          );
         }
 
-        if (!isCurrentApprovalRequest(request)) {
+        if (
+          !isCurrentApprovalRequest(request) ||
+          !isApprovalOwnerCurrent(request)
+        ) {
           return false;
         }
         await onApprove();
         return false;
       }
 
-      return isCurrentApprovalRequest(request);
+      return (
+        isCurrentApprovalRequest(request) && isApprovalOwnerCurrent(request)
+      );
     } catch (error) {
-      if (isCurrentApprovalRequest(request)) {
+      if (
+        isCurrentApprovalRequest(request) &&
+        isApprovalOwnerCurrent(request)
+      ) {
         showApprovalError({ error, scope: 'ensureReadyToSubmit' });
       }
       return false;
@@ -1138,22 +1899,43 @@ export function useBorrowApproval({
   }, [
     amountValue,
     approvalEnabled,
-    approveTarget?.token,
+    approveTarget,
     borrowDelegationApproveTarget,
     delegationApprovalEnabled,
     fetchBorrowDelegationAllowance,
     fetchTokenAllowanceParsed,
     getApprovalRequest,
+    getApprovalTaskScope,
     isCurrentApprovalRequest,
     onApprove,
+    onApprovedTaskSubmit,
+    accountAddress,
+    recoverPendingApproval,
     requiresMaxApproval,
     shouldApprove,
     showApprovalError,
   ]);
 
-  const approving = approvalPhase !== 'idle';
+  const currentTaskStep = taskSnapshot?.steps[taskSnapshot.currentStepIndex];
+  let taskPhase: IBorrowApprovalPhase = 'idle';
+  if (currentTaskStep?.id === 'prepareBusiness') taskPhase = 'settling';
+  else if (
+    currentTaskStep &&
+    currentTaskStep.kind !== 'wait' &&
+    currentTaskStep.kind !== 'sign' &&
+    currentTaskStep.kind !== 'external'
+  ) {
+    const status = currentTaskStep.status.type;
+    if (status === 'ready' || status === 'preparing') taskPhase = 'preparing';
+    else if (status === 'awaitingUser' || status === 'sending')
+      taskPhase = 'confirming';
+    else if (status === 'confirming' || status === 'verifying')
+      taskPhase = 'settling';
+  }
+  const effectivePhase = approvalTask ? taskPhase : approvalPhase;
+  const approving = effectivePhase !== 'idle';
   const isFormInteractionLocked =
-    approvalPhase === 'preparing' || approvalPhase === 'settling';
+    effectivePhase === 'preparing' || effectivePhase === 'settling';
 
   return {
     approveType: effectiveApproveType,

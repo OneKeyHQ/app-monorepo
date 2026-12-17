@@ -30,6 +30,7 @@ const mockWaitForHandoff = jest.fn(
     }),
 );
 let mockNative = false;
+let mockIsSheet = false;
 let mockContainerProps: IDialogContainerProps;
 const initialUpdateInfo: Pick<
   IAppUpdateInfo,
@@ -76,6 +77,7 @@ jest.mock('@onekeyhq/components', () => {
       },
     ),
     Toast: { success: jest.fn() },
+    useDialogSheetLayout: () => ({ isSheet: mockIsSheet, bodyHeight: 0 }),
     acquireDeferredGuideBlocker: () => mockRelease,
   };
 });
@@ -142,8 +144,16 @@ jest.mock('../../../routes/config/deeplink', () => ({
   handleDeepLinkUrl: jest.fn(),
 }));
 jest.mock('../components/FeaturedCarousel', () => ({
-  FeaturedCarousel: ({ features }: { features: IFeaturedItem[] }) => (
-    <div>{features[0]?.title}</div>
+  FeaturedCarousel: ({
+    features,
+    lockHeightToTallest,
+  }: {
+    features: IFeaturedItem[];
+    lockHeightToTallest: boolean;
+  }) => (
+    <div data-height-locked={String(lockHeightToTallest)}>
+      {features[0]?.title}
+    </div>
   ),
 }));
 jest.mock('../components/FeaturedFooter', () => ({
@@ -181,6 +191,7 @@ describe.each([false, true])(
   (native) => {
     beforeEach(() => {
       mockNative = native;
+      mockIsSheet = true;
       mockUpdateInfo = initialUpdateInfo;
       jest.clearAllMocks();
       jest.useFakeTimers();
@@ -197,7 +208,9 @@ describe.each([false, true])(
       const props = jest.mocked(Dialog.show).mock.calls[0][0];
       const container = props.dialogContainer?.({ ref: { current: null } });
       const { rerender } = render(<>{container}</>);
-      expect(screen.getByText('Test update')).toBeTruthy();
+      expect(
+        screen.getByText('Test update').getAttribute('data-height-locked'),
+      ).toBe(String(native));
 
       mockUpdateInfo = { ...mockUpdateInfo, featuredChangelog: null };
       rerender(<>{props.dialogContainer?.({ ref: { current: null } })}</>);
@@ -218,6 +231,7 @@ describe.each([false, true])(
     });
 
     it('keeps the installed cards when the next check selects a release without cards', () => {
+      mockIsSheet = false;
       mockUpdateInfo = {
         latestVersion: '1.0.0',
         updateStrategy: 0,
@@ -228,7 +242,9 @@ describe.each([false, true])(
       const { rerender } = render(
         <>{props.dialogContainer?.({ ref: { current: null } })}</>,
       );
-      expect(screen.getByText('Installed update')).toBeTruthy();
+      expect(
+        screen.getByText('Installed update').getAttribute('data-height-locked'),
+      ).toBe('false');
 
       mockUpdateInfo = {
         latestVersion: '2.0.0',

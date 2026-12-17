@@ -73,3 +73,16 @@ export type ITermsConsentPrompt = {
   deadlineAt: number;
   deadlinePassed: boolean;
 };
+
+/**
+ * Earn capabilities that wait on endpoints not live everywhere yet. The
+ * EARN_CLIENT_FEATURES utility setting (a JSON object of booleans) switches
+ * them on per environment; a capability is off unless its value is `true`.
+ */
+export type IEarnClientFeature =
+  | 'portfolioEarnings'
+  | 'sponsorEligibility'
+  | 'apyHistoryRange'
+  | 'withdrawWaysPreview';
+
+export type IEarnClientFeatures = Record<IEarnClientFeature, boolean>;

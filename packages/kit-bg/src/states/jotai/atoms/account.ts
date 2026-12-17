@@ -64,3 +64,12 @@ export const {
   name: EAtomNames.accountSelectorStatusAtom,
   initialValue: { passphraseProtectionChangedAt: undefined },
 });
+
+export type IExternalWalletDisconnectedAccountIdsAtom = Record<string, boolean>;
+export const {
+  target: externalWalletDisconnectedAccountIdsAtom,
+  use: useExternalWalletDisconnectedAccountIdsAtom,
+} = globalAtom<IExternalWalletDisconnectedAccountIdsAtom>({
+  name: EAtomNames.externalWalletDisconnectedAccountIdsAtom,
+  initialValue: {},
+});

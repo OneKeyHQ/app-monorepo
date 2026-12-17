@@ -76,6 +76,7 @@ import {
   copyAccountTokenGroup,
 } from '../utils/accountTokensSnapshotCache';
 import { homeTokenRequestRegistry } from '../utils/homeTokenRequestRegistry';
+import { isWalletSecretSearchInput } from '../utils/walletSecretSearchUtils';
 import { vaultFactory } from '../vaults/factory';
 import { getVaultSettings } from '../vaults/settings';
 
@@ -418,6 +419,7 @@ class ServiceToken extends ServiceBase {
     params: IFetchAccountTokensParams & {
       mergeTokens?: boolean;
       dbAccount?: IDBAccount;
+      expectedAccountAddress?: string;
     },
   ): Promise<IFetchAccountTokensResp> {
     this.claimHomeTokenRequest(params.homeRequest);
@@ -450,6 +452,7 @@ class ServiceToken extends ServiceBase {
     params: IFetchAccountTokensParams & {
       mergeTokens?: boolean;
       dbAccount?: IDBAccount;
+      expectedAccountAddress?: string;
     },
     controller: AbortController,
     cacheRequest?: ReturnType<AccountTokensSnapshotCache['begin']>,
@@ -460,6 +463,7 @@ class ServiceToken extends ServiceBase {
       accountId,
       indexedAccountId,
       dbAccount,
+      expectedAccountAddress,
       isAllNetworks,
       isManualRefresh,
       allNetworksAccountId,
@@ -490,6 +494,8 @@ class ServiceToken extends ServiceBase {
     // method; the wallet API always rejects the all-network mock id, so a
     // direct request with it is a caller bug — drop it before the network layer.
     if (networkUtils.isAllNetwork({ networkId })) {
+      if (expectedAccountAddress !== undefined)
+        throw new OneKeyLocalError('Token balance requires a concrete network');
       defaultLogger.token.request.fetchAccountTokensBlockedAllNetworkRequest({
         params,
       });
@@ -509,11 +515,14 @@ class ServiceToken extends ServiceBase {
       ? this._currentUrlAccountId
       : this._currentAccountId;
 
-    if (isAllNetworks && currentNetworkId !== getNetworkIdsMap().onekeyall)
+    if (isAllNetworks && currentNetworkId !== getNetworkIdsMap().onekeyall) {
+      if (expectedAccountAddress !== undefined)
+        throw new OneKeyLocalError('Token balance request is unavailable');
       return {
         ...getEmptyTokenData(),
         networkId: currentNetworkId,
       };
+    }
 
     const homeContext = homeRequest
       ? await this.getHomeTokenContext(homeRequest)
@@ -532,6 +541,30 @@ class ServiceToken extends ServiceBase {
       this.backgroundApi.serviceAccount.getAccountAddressForApi(accountParams),
     ]);
     throwIfRequestAborted();
+    const assertExpectedAddress = (actual: string | undefined) => {
+      if (expectedAccountAddress === undefined) return;
+      const matches =
+        expectedAccountAddress &&
+        actual &&
+        (networkUtils.isEvmNetwork({ networkId })
+          ? actual.toLowerCase() === expectedAccountAddress.toLowerCase()
+          : actual === expectedAccountAddress);
+      if (!matches) throw new OneKeyLocalError('Token balance account changed');
+    };
+    const verifyCurrentAddress = async () => {
+      if (expectedAccountAddress === undefined) return;
+      const actual =
+        await this.backgroundApi.serviceAccount.getAccountAddressForApi({
+          accountId,
+          networkId,
+        });
+      assertExpectedAddress(actual);
+      throwIfRequestAborted();
+    };
+    assertExpectedAddress(accountAddress);
+    if (expectedAccountAddress !== undefined && dbAccount) {
+      await verifyCurrentAddress();
+    }
     if (!accountAddress && !xpub) {
       console.log(
         `fetchAccountTokens ERROR: accountAddress and xpub are both empty`,
@@ -669,7 +702,7 @@ class ServiceToken extends ServiceBase {
       (await settingsPersistAtom.get())?.currencyInfo?.id ?? USD_CURRENCY_ID;
     throwIfRequestAborted();
 
-    const resp = await vault.fetchTokenList({
+    const fetchTokenListParams = {
       accountId,
       requestApiParams: {
         ...rest,
@@ -684,7 +717,8 @@ class ServiceToken extends ServiceBase {
       // interceptor would otherwise re-read settings.currencyInfo.id at send
       // time, and a mid-flight currency switch would tag the cache wrongly.
       requestCurrency,
-    });
+    };
+    const resp = await vault.fetchTokenList(fetchTokenListParams);
     throwIfRequestAborted();
 
     // OK-66042: a row listed in `data` without a `map` entry reaches Home as a
@@ -826,6 +860,7 @@ class ServiceToken extends ServiceBase {
     }
 
     throwIfRequestAborted();
+    if (expectedAccountAddress !== undefined) await verifyCurrentAddress();
     if (saveToLocal) {
       let tokenListValue = new BigNumber(0);
       tokenListValue = tokenListValue
@@ -921,6 +956,57 @@ class ServiceToken extends ServiceBase {
       }
     }
     throwIfRequestAborted();
+    const publicSnapshot =
+      cacheRequest && (flag === 'home-token-list' || flag === 'dust-sweep')
+        ? {
+            tokens: resp.data.data.tokens,
+            smallBalanceTokens: resp.data.data.smallBalanceTokens,
+            riskTokens: resp.data.data.riskTokens,
+          }
+        : undefined;
+    if (vault.overlaySessionTokenListResponse && !params.withoutWalletToken) {
+      // Clone persisted token groups before overlaying session-only private
+      // balances so `localAccountTokensCache` / `simpleDb.localTokens` stay
+      // strictly public-only even after wallet lock.
+      resp.data.data = {
+        ...resp.data.data,
+        tokens: {
+          ...resp.data.data.tokens,
+          data: [...resp.data.data.tokens.data],
+          map: { ...resp.data.data.tokens.map },
+        },
+        smallBalanceTokens: {
+          ...resp.data.data.smallBalanceTokens,
+          data: [...resp.data.data.smallBalanceTokens.data],
+          map: { ...resp.data.data.smallBalanceTokens.map },
+        },
+        riskTokens: {
+          ...resp.data.data.riskTokens,
+          data: [...resp.data.data.riskTokens.data],
+          map: { ...resp.data.data.riskTokens.map },
+        },
+      };
+      await vault.overlaySessionTokenListResponse(resp, fetchTokenListParams);
+      throwIfRequestAborted();
+    }
+    if (expectedAccountAddress !== undefined) await verifyCurrentAddress();
+    if (
+      cacheRequest &&
+      publicSnapshot &&
+      (flag === 'home-token-list' || flag === 'dust-sweep')
+    ) {
+      // Commit the public-only snapshot only after the post-overlay cancellation
+      // check so neither shielded data nor canceled requests enter the cache.
+      this.accountTokensSnapshotCache.set(cacheRequest, {
+        accountId,
+        networkId,
+        accountAddress,
+        xpub,
+        source: flag,
+        coverage: 'partial',
+        ...publicSnapshot,
+      });
+    }
     resp.data.data.isSameAllNetworksAccountData = !!(
       allNetworksAccountId &&
       allNetworksNetworkId &&
@@ -930,22 +1016,6 @@ class ServiceToken extends ServiceBase {
 
     resp.data.data.accountId = accountId;
     resp.data.data.networkId = networkId;
-
-    if (cacheRequest && (flag === 'home-token-list' || flag === 'dust-sweep')) {
-      // The persistence cap only slices its own lists. These normalized groups
-      // remain untruncated and have not entered Home's aggregate projection.
-      this.accountTokensSnapshotCache.set(cacheRequest, {
-        accountId,
-        networkId,
-        accountAddress,
-        xpub,
-        source: flag,
-        coverage: 'partial',
-        tokens: resp.data.data.tokens,
-        smallBalanceTokens: resp.data.data.smallBalanceTokens,
-        riskTokens: resp.data.data.riskTokens,
-      });
-    }
 
     if (homeRequest && isAllNetworks && homeContext) {
       const groups = aggregateHomeTokenGroups({
@@ -1242,12 +1312,24 @@ class ServiceToken extends ServiceBase {
   public async fetchTokenInfoOnly(params: {
     networkId: string;
     tokenAddress: string;
+    autoHandleError?: boolean;
     forceRefresh?: boolean;
   }) {
-    if (params.forceRefresh) {
-      return this.fetchTokenInfoOnlyUncached(params);
+    try {
+      return await (params.forceRefresh
+        ? this.fetchTokenInfoOnlyUncached(params)
+        : this.fetchTokenInfoOnlyMemo(params));
+    } catch (error) {
+      if (params.autoHandleError === false) {
+        // Callers that wait for the same request share its error object, so
+        // this one leaves it alone and throws its own without a toast.
+        throw new OneKeyLocalError({
+          message: (error as Error | undefined)?.message,
+          autoToast: false,
+        });
+      }
+      throw error;
     }
-    return this.fetchTokenInfoOnlyMemo(params);
   }
 
   private async fetchTokenInfoOnlyUncached({
@@ -1280,7 +1362,16 @@ class ServiceToken extends ServiceBase {
 
   @backgroundMethod()
   public async searchTokens(params: ISearchTokensParams) {
-    const { accountId, networkId, contractList, keywords } = params;
+    const { accountId, networkId, contractList, keywords, typedKeywords } =
+      params;
+    // Checked as typed: the selector may have stripped a network name, and
+    // the alias queries below rewrite single words.
+    if (
+      isWalletSecretSearchInput(keywords) ||
+      isWalletSecretSearchInput(typedKeywords)
+    ) {
+      return [];
+    }
     const controller = new AbortController();
     this._searchTokensControllers.push(controller);
     const vault = await vaultFactory.getChainOnlyVault({ networkId });

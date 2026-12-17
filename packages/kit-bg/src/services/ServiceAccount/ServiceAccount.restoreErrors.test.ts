@@ -1,7 +1,14 @@
+import { encodeAddress } from '@polkadot/util-crypto';
+
+import { WALLET_TYPE_WATCHING } from '@onekeyhq/shared/src/consts/dbConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import type { IPrimeTransferAccount } from '@onekeyhq/shared/types/prime/primeTransferTypes';
 
 import { EDBAccountType } from '../../dbs/local/consts';
+import localDb from '../../dbs/local/localDb';
+import { vaultFactory } from '../../vaults/factory';
+import { KeyringWatching } from '../../vaults/impls/dot/KeyringWatching';
+import VaultDot from '../../vaults/impls/dot/Vault';
 
 import ServiceAccount from './ServiceAccount';
 
@@ -28,6 +35,10 @@ jest.mock('../ServiceBase', () => ({
       this.backgroundApi = backgroundApi;
     }
   },
+}));
+jest.mock('../../dbs/local/localDb', () => ({
+  __esModule: true,
+  default: { addAccountsToWallet: jest.fn() },
 }));
 
 const account: IPrimeTransferAccount = {
@@ -69,7 +80,7 @@ function setup(kind: 'private' | 'watching') {
     backgroundApi: {
       serviceAccount: {
         addImportedAccountWithCredentialBase: addAccount,
-        addWatchingAccount: addAccount,
+        addWatchingAccountBase: addAccount,
       },
       serviceNetwork: {
         getAccountImportingDeriveTypes: deriveTypes,
@@ -84,13 +95,13 @@ function setup(kind: 'private' | 'watching') {
     },
   });
   const onError = jest.fn<void, [{ stage: string; error: unknown }]>();
-  const run = () =>
+  const run = (importedAccount = account, networkId = 'evm--1') =>
     kind === 'private'
       ? service.restoreImportedAccountByInput({
-          importedAccount: account,
+          importedAccount,
           input: 'synthetic input',
           privateKey: 'synthetic key',
-          networkId: 'evm--1',
+          networkId,
           onError,
         })
       : service.restoreWatchingAccountByInput({
@@ -101,6 +112,102 @@ function setup(kind: 'private' | 'watching') {
         });
   return { run, addAccount, deriveTypes, onError };
 }
+
+it('restores a Prime Transfer import on its recorded retired network', async () => {
+  const { run, addAccount, onError } = setup('private');
+  const networkId = 'dot--manta';
+
+  await expect(
+    run({ ...account, createAtNetwork: networkId }, networkId),
+  ).resolves.toEqual({
+    addedAccounts: [restoredAccount],
+  });
+  expect(addAccount).toHaveBeenCalledWith(
+    expect.objectContaining({ networkId }),
+    { allowRetiredNetwork: true },
+  );
+  expect(onError).not.toHaveBeenCalled();
+});
+
+it('restores an Atlantic watch account with its original SS58 prefix', async () => {
+  const networkId = 'dot--manta';
+  const publicKey = new Uint8Array(32).fill(42);
+  const address = encodeAddress(publicKey, 77);
+  const getNetwork = jest.fn(async () => {
+    throw new OneKeyLocalError('Network not found');
+  });
+  const backgroundApi = {
+    serviceAccount: {},
+    serviceNetwork: {
+      getNetwork,
+      getDeriveTypeByAddress: async () => 'default',
+      getDeriveInfoOfNetwork: async () => undefined,
+    },
+    servicePassword: {
+      decodeSensitiveText: async ({ encodedText }: { encodedText: string }) =>
+        encodedText,
+    },
+  };
+  const service = new ServiceAccount({ backgroundApi });
+  backgroundApi.serviceAccount = service;
+  const vault = new VaultDot({
+    backgroundApi: service.backgroundApi,
+    walletId: WALLET_TYPE_WATCHING,
+    networkId,
+    accountId: '',
+    isWalletOnly: true,
+  });
+  vault.keyring = new KeyringWatching(vault);
+  const getWalletOnlyVault = jest
+    .spyOn(vaultFactory, 'getWalletOnlyVault')
+    .mockResolvedValue(vault);
+  const addAccounts = jest.spyOn(localDb, 'addAccountsToWallet');
+  addAccounts.mockResolvedValue({
+    isOverrideAccounts: false,
+    existsAccounts: [],
+  });
+  const onError = jest.fn();
+  const restore = (input: string) =>
+    service.restoreWatchingAccountByInput({
+      watchingAccount: {
+        ...account,
+        address: input,
+        createAtNetwork: networkId,
+      },
+      input,
+      networkId,
+      skipEventEmit: true,
+      onError,
+    });
+
+  try {
+    await expect(restore(address)).resolves.toEqual({
+      addedAccounts: [
+        expect.objectContaining({
+          address,
+          createAtNetwork: networkId,
+          networks: [networkId],
+        }),
+      ],
+    });
+    expect(onError).not.toHaveBeenCalled();
+    expect(getNetwork).not.toHaveBeenCalled();
+    await expect(restore(encodeAddress(publicKey, 0))).resolves.toEqual({
+      addedAccounts: [],
+    });
+    expect(onError).toHaveBeenCalledWith({
+      stage: 'addWatchingAccount',
+      error: expect.objectContaining({ message: 'input not valid' }),
+    });
+    await expect(
+      service.addWatchingAccount({ input: address, networkId }),
+    ).rejects.toThrow('Network not found');
+    expect(addAccounts).toHaveBeenCalledTimes(1);
+  } finally {
+    addAccounts.mockRestore();
+    getWalletOnlyVault.mockRestore();
+  }
+});
 
 for (const kind of ['private', 'watching'] as const) {
   describe(`${kind} restore error propagation`, () => {

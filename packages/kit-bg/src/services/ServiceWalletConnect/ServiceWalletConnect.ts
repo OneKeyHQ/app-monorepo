@@ -25,8 +25,6 @@ import type {
   IWalletConnectChainInfo,
   IWalletConnectChainString,
   IWalletConnectConnectToWalletParams,
-  IWalletConnectOptionalNamespaces,
-  IWalletConnectRequiredNamespaces,
   IWalletConnectSession,
   IWcChainAddress,
 } from '@onekeyhq/shared/src/walletConnect/types';
@@ -39,12 +37,12 @@ import { WalletConnectDappSide } from './WalletConnectDappSide';
 import { walletConnectDiagnostics } from './WalletConnectDiagnostics';
 
 import type { WalletKitTypes } from '@reown/walletkit';
-import type { ProposalTypes, SessionTypes } from '@walletconnect/types';
+import type { SessionTypes } from '@walletconnect/types';
 
-function getSupportedNamespaceImpl(namespace: string): string | undefined {
-  return Object.prototype.hasOwnProperty.call(namespaceToImplsMap, namespace)
-    ? namespaceToImplsMap[namespace as INamespaceUnion]
-    : undefined;
+type IProposalNamespaces = Record<string, { chains?: string[] }>;
+
+function isSupportedNamespace(namespace: string): namespace is INamespaceUnion {
+  return Object.prototype.hasOwnProperty.call(namespaceToImplsMap, namespace);
 }
 
 @backgroundClass()
@@ -198,43 +196,66 @@ class ServiceWalletConnect extends ServiceBase {
 
   // ----------------------------------------------
 
-  @backgroundMethod()
-  async getNotSupportedChains(
-    namespaces:
-      | IWalletConnectRequiredNamespaces
-      | IWalletConnectOptionalNamespaces,
-  ): Promise<string[]> {
-    // Find the supported chains must
-    const required = new Set<string>(); // [eip155:5]
-    // Array to collect chains that are not supported
-    const notSupportedChains: string[] = [];
-    // const namespaces = isOptionalNamespace
-    //   ? proposal.params.optionalNamespaces
-    //   : proposal.params.requiredNamespaces;
-    for (const [key, values] of Object.entries(namespaces)) {
-      if (key.includes(':')) {
-        required.add(key);
-      } else {
-        values.chains?.forEach((chain) => {
-          if (chain.includes(':')) {
-            required.add(chain);
-          } else {
-            // If it does not contain ':', add it directly to notSupportedChains
-            notSupportedChains.push(chain);
+  private async resolveProposalNetworks(
+    requiredNamespaces: IProposalNamespaces,
+    optionalNamespaces: IProposalNamespaces,
+  ) {
+    const networks = new Map<INamespaceUnion, Map<string, string>>();
+    let availableChains: IWalletConnectChainInfo[] | undefined;
+    let firstRequestedChain: string | undefined;
+    let unsupportedRequiredChain: string | undefined;
+
+    for (const [namespaces, required] of [
+      [requiredNamespaces, true],
+      [optionalNamespaces, false],
+    ] as const) {
+      for (const [key, value] of Object.entries(namespaces)) {
+        const [namespace] = key.split(':', 1);
+        // A chain-qualified key specifies a single chain; the SDK ignores its chains list.
+        const chains = key.includes(':') ? [key] : (value.chains ?? []);
+        firstRequestedChain ??= chains[0];
+        if (isSupportedNamespace(namespace) && chains.length) {
+          availableChains ??= await this.getAllChains();
+          const namespaceNetworks =
+            networks.get(namespace) ?? new Map<string, string>();
+          for (const chain of chains) {
+            const network = availableChains.find(
+              (item) =>
+                item.wcChain === chain && item.wcNamespace === namespace,
+            );
+            if (network) {
+              namespaceNetworks.set(chain, network.networkId);
+            } else if (required) {
+              unsupportedRequiredChain ??= chain;
+            }
           }
-        });
+          if (namespaceNetworks.size) {
+            networks.set(namespace, namespaceNetworks);
+          }
+        } else if (required) {
+          unsupportedRequiredChain ??= chains[0] ?? key;
+        }
       }
     }
 
-    // Loop over each chainId and check if the chain data is supported
-    for (const walletConnectChainId of Array.from(required)) {
-      const isSupported = await this.getWcChainInfo(walletConnectChainId);
-      if (!isSupported) {
-        notSupportedChains.push(walletConnectChainId);
-      }
-    }
+    return { networks, firstRequestedChain, unsupportedRequiredChain };
+  }
 
-    return notSupportedChains;
+  async getSessionProposalSupport(proposal: WalletKitTypes.SessionProposal) {
+    const { requiredNamespaces, optionalNamespaces } = proposal.params;
+    const { networks, firstRequestedChain, unsupportedRequiredChain } =
+      await this.resolveProposalNetworks(
+        requiredNamespaces,
+        optionalNamespaces,
+      );
+    const canApprove =
+      unsupportedRequiredChain === undefined && networks.size > 0;
+    return {
+      canApprove,
+      unsupportedChain: canApprove
+        ? undefined
+        : (unsupportedRequiredChain ?? firstRequestedChain),
+    };
   }
 
   @backgroundMethod()
@@ -244,25 +265,23 @@ class ServiceWalletConnect extends ServiceBase {
     );
   }
 
-  @backgroundMethod()
-  async getAvailableNetworkIdsForNamespace(
-    requiredNamespaces: Record<string, { chains?: string[] }>,
-    optionalNamespaces: Record<string, { chains?: string[] }> = {},
+  async getApprovedNetworkIdsForNamespace(
+    namespaces: SessionTypes.Namespaces,
     namespace: string,
   ) {
-    const { chains } = requiredNamespaces[namespace] || {};
-    const { chains: optionalChains } = optionalNamespaces[namespace] || {};
-    const networkIds = (
-      await Promise.all(
-        [...(chains ?? []), ...(optionalChains ?? [])].map(
-          async (walletConnectChainId) =>
-            this.getWcChainInfo(walletConnectChainId),
-        ),
-      )
-    )
-      .map((n) => n?.networkId)
-      .filter(Boolean);
-    return Array.from(new Set(networkIds));
+    if (!isSupportedNamespace(namespace)) {
+      return [];
+    }
+    const { getChainsFromNamespaces } = await import('@walletconnect/utils');
+    const availableChains = await this.getAllChains();
+    return uniq(
+      getChainsFromNamespaces(namespaces).flatMap((chain) => {
+        const network = availableChains.find(
+          (item) => item.wcChain === chain && item.wcNamespace === namespace,
+        );
+        return network ? [network.networkId] : [];
+      }),
+    );
   }
 
   @backgroundMethod()
@@ -270,59 +289,23 @@ class ServiceWalletConnect extends ServiceBase {
     proposal: WalletKitTypes.SessionProposal,
   ) {
     const { requiredNamespaces, optionalNamespaces } = proposal.params;
-    const supported: Array<{
-      accountSelectorNum: number;
-      networkIds: string[];
-      impl: string;
-    }> = [];
-    let index = 0;
-    // Filter supported chains from requiredNamespace
-    for (const namespace of Object.keys(requiredNamespaces)) {
-      const impl = getSupportedNamespaceImpl(namespace);
-      if (!impl) {
-        throw new OneKeyLocalError('Namespace not supported');
-      }
-      // Generate networkIds by merging supported networks from both required and optional namespaces
-      const networkIds = await this.getAvailableNetworkIdsForNamespace(
+    const { networks, unsupportedRequiredChain } =
+      await this.resolveProposalNetworks(
         requiredNamespaces,
         optionalNamespaces,
-        namespace,
       );
-      supported.push({
-        impl,
+    if (unsupportedRequiredChain !== undefined) {
+      throw new OneKeyLocalError('Namespace not supported');
+    }
+
+    return Array.from(
+      networks.entries(),
+      ([namespace, namespaceNetworks], index) => ({
+        impl: namespaceToImplsMap[namespace],
         accountSelectorNum: index + WalletConnectAccountSelectorNumStartAt,
-        networkIds,
-      });
-      index += 1;
-    }
-
-    // Filter supported chains from optionalNamespace
-    for (const namespace of Object.keys(optionalNamespaces)) {
-      const impl = getSupportedNamespaceImpl(namespace);
-      // Skip namespaces not supported by the wallet
-      if (impl) {
-        const existImpl = supported.find((s) => s.impl === impl);
-        // Skip the current namespace if it has already been processed in the required list
-        if (!existImpl) {
-          const networkIds = await this.getAvailableNetworkIdsForNamespace(
-            requiredNamespaces,
-            optionalNamespaces,
-            namespace,
-          );
-          if (networkIds.length > 0) {
-            supported.push({
-              impl,
-              accountSelectorNum:
-                index + WalletConnectAccountSelectorNumStartAt,
-              networkIds,
-            });
-            index += 1;
-          }
-        }
-      }
-    }
-
-    return supported;
+        networkIds: uniq(Array.from(namespaceNetworks.values())),
+      }),
+    );
   }
 
   @backgroundMethod()
@@ -333,68 +316,32 @@ class ServiceWalletConnect extends ServiceBase {
     proposal: WalletKitTypes.SessionProposal;
     accountsInfo: IConnectionAccountInfo[];
   }): Promise<Record<string, SessionTypes.BaseNamespace>> {
-    const supportedNamespaces: Record<string, SessionTypes.BaseNamespace> = {};
-
-    // Utility function to process namespaces
-    const processNamespaces = async (
-      namespaces: ProposalTypes.RequiredNamespaces,
-      notSupportedChains: string[] = [],
-      isOptionalNamespace = false,
-    ) => {
-      for (const [key, value] of Object.entries(namespaces).filter(
-        ([namespaceKey]) => getSupportedNamespaceImpl(namespaceKey),
-      )) {
-        const namespace = key as INamespaceUnion;
-        const { chains } = value;
-        const impl = namespaceToImplsMap[namespace];
-        const account = accountsInfo.find((a) => a.networkImpl === impl);
-
-        const filteredChains =
-          chains?.filter((chain) => !notSupportedChains.includes(chain)) ?? [];
-
-        // Merge with existing chains instead of overwriting
-        const existingNamespace = supportedNamespaces[namespace];
-        const mergedChains = existingNamespace
-          ? [
-              ...new Set([
-                ...(existingNamespace.chains || []),
-                ...filteredChains,
-              ]),
-            ]
-          : filteredChains;
-
-        if (
-          !isOptionalNamespace ||
-          (mergedChains.length > 0 && account?.address)
-        ) {
-          supportedNamespaces[namespace] = {
-            chains: mergedChains,
-            methods: supportMethodsMap[namespace] ?? [],
-            events: supportEventsMap[namespace],
-            accounts:
-              mergedChains.map((c) => `${c}:${account?.address ?? ''}`) ?? [],
-          };
-        }
-      }
-    };
-    // Process required namespaces
-    await processNamespaces(proposal.params.requiredNamespaces);
-
-    // Retrieve list of unsupported optional chains
-    const notSupportedChains = await this.getNotSupportedChains(
-      proposal.params.optionalNamespaces,
-    );
-
-    // Process optional namespaces, considering unsupported chains
-    if (proposal.params.optionalNamespaces) {
-      await processNamespaces(
-        proposal.params.optionalNamespaces,
-        notSupportedChains,
-        true,
+    const { requiredNamespaces, optionalNamespaces } = proposal.params;
+    const { networks, unsupportedRequiredChain } =
+      await this.resolveProposalNetworks(
+        requiredNamespaces,
+        optionalNamespaces,
       );
+    if (unsupportedRequiredChain !== undefined) {
+      throw new OneKeyLocalError('Namespace not supported');
     }
 
-    console.log('supportedNamespaces: ', supportedNamespaces);
+    const supportedNamespaces: Record<string, SessionTypes.BaseNamespace> = {};
+    for (const [namespace, namespaceNetworks] of networks) {
+      const account = accountsInfo.find(
+        (item) => item.networkImpl === namespaceToImplsMap[namespace],
+      );
+      const address = account?.address;
+      if (address) {
+        const chains = Array.from(namespaceNetworks.keys());
+        supportedNamespaces[namespace] = {
+          chains,
+          methods: supportMethodsMap[namespace] ?? [],
+          events: supportEventsMap[namespace],
+          accounts: chains.map((chain) => `${chain}:${address}`),
+        };
+      }
+    }
     return supportedNamespaces;
   }
 

@@ -19,6 +19,8 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { useKeyboardEventWithoutNavigation } from '../../hooks';
 
+import { DialogSheetPresentationContext } from './context';
+
 import type { KeyboardEvent, KeyboardEventName } from 'react-native';
 
 const mockMediaMd = { current: true };
@@ -230,18 +232,21 @@ jest.mock('../../primitives', () => ({
     paddingTop,
     paddingBottom,
     height,
+    maxHeight,
   }: {
     children?: ReactNode;
     testID?: string;
     paddingTop?: number;
     paddingBottom?: number;
     height?: number;
+    maxHeight?: number;
   }) => (
     <div
       data-testid={testID}
       data-padding-top={paddingTop}
       data-padding-bottom={paddingBottom}
       data-height={height}
+      data-max-height={maxHeight}
     >
       {children}
     </div>
@@ -318,6 +323,7 @@ const boundedDialogProps = {
   onClose: noopOnClose,
   renderContent: loginContent,
 };
+const shortSheetLayout = { isSheet: true, maxHeight: 294, bodyHeight: 0 };
 
 beforeEach(() => {
   platformEnv.isNative = true;
@@ -508,6 +514,35 @@ describe('Dialog native centered opt-in', () => {
 });
 
 describe('Dialog bounded sheet layout opt-in', () => {
+  it('fits pinned chrome and scrollable content inside a short native sheet', () => {
+    platformEnv.isNativeAndroid = true;
+    platformEnv.isNativeIOS = false;
+    mockWindowDimensions.current = {
+      height: 320,
+      width: 700,
+      scale: 1,
+      fontScale: 1,
+    };
+    mockSafeAreaInsets.current = { top: 0, bottom: 0, left: 0, right: 24 };
+    render(
+      <DialogSheetPresentationContext.Provider value={shortSheetLayout}>
+        <DialogContainer
+          {...boundedDialogProps}
+          fixedHeaderFooterHeight="auto"
+          sheetDragArea="header"
+        />
+      </DialogSheetPresentationContext.Provider>,
+    );
+    const frame = screen.getByTestId('dialog-bounded-frame');
+    const scroll = screen.getByTestId('dialog-bounded-scroll');
+    expect(frame.getAttribute('data-height')).toBeNull();
+    expect(frame.getAttribute('data-max-height')).toBe('294');
+    expect(scroll.getAttribute('data-min-height')).toBe('0');
+    expect(scroll.contains(screen.getByTestId('dialog-content'))).toBe(true);
+    expect(scroll.contains(screen.getByTestId('dialog-header'))).toBe(false);
+    expect(scroll.contains(screen.getByTestId('dialog-footer'))).toBe(false);
+  });
+
   it('pins the header and actions while only the form body scrolls', () => {
     render(
       <DialogContainer

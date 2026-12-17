@@ -1,4 +1,11 @@
 import type { IInputProps } from '@onekeyhq/components';
+import type { IAmountKeypadKey } from '@onekeyhq/kit/src/components/AmountKeypad/amountKeypadRules';
+
+// What reaches a read-only amount from outside the in-app keypad: a typed
+// hardware key, or a paste
+export type IAutoSizeExternalInput =
+  | { type: 'key'; key: IAmountKeypadKey }
+  | { type: 'paste'; text: string };
 
 export type IAutoSizeInputRef = {
   focus: () => void;
@@ -17,6 +24,7 @@ export type IAutoSizeInputProps = {
   // the real width rather than the window-width seed.
   isInlineWidthMeasured?: boolean;
   inlineTextAlignMode?: 'auto' | 'center';
+  inputAnimation?: 'typing' | 'instant';
   currencyLabel?: string;
   inlineTokenSymbol?: string;
   inlinePrefixGapPx: number;
@@ -36,4 +44,6 @@ export type IAutoSizeInputProps = {
   placeholderColor?: string;
   // Background color is currently used by native auto-size input.
   backgroundColor?: string;
+  // Native only, with the read-only animated amount
+  onExternalInput?: (input: IAutoSizeExternalInput) => void;
 };

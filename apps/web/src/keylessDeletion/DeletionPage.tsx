@@ -2,7 +2,7 @@ import { type ReactNode, useCallback, useRef, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { Alert } from '@onekeyhq/components/src/actions/Alert';
+import { Notice } from '@onekeyhq/components/src/actions/Notice';
 import { Toast } from '@onekeyhq/components/src/actions/Toast';
 import { Checkbox } from '@onekeyhq/components/src/forms/Checkbox';
 import { type IInputRef, Input } from '@onekeyhq/components/src/forms/Input';
@@ -340,7 +340,13 @@ function ConfirmStep({
       return;
     }
     onAction('submit');
-    flow.submit(enteredCode, acknowledgedCodes);
+    flow.submit(enteredCode, acknowledgedCodes, () => {
+      Toast.error({
+        title: intl.formatMessage({
+          id: ETranslations.global_an_error_occurred,
+        }),
+      });
+    });
   }
 
   const consentDescription = { 'aria-describedby': 'deletion-warnings' };
@@ -372,8 +378,6 @@ function ConfirmStep({
       onSubmitEditing={submit}
     />
   );
-  // Remaining validity, not the original lifetime; omitted once expired.
-  const minutes = challengeTime > 0 ? Math.ceil(challengeTime / 60) : 0;
   const delivery = challenge ? (
     <SizableText
       color="$textSubdued"
@@ -381,15 +385,10 @@ function ConfirmStep({
       aria-live="polite"
       testID="otp-delivery-status"
     >
-      {minutes
-        ? intl.formatMessage(
-            { id: ETranslations.keyless_deletion_code_sent__desc },
-            { email: challenge.maskedEmail, minutes },
-          )
-        : intl.formatMessage(
-            { id: ETranslations.prime_sent_to },
-            { email: challenge.maskedEmail },
-          )}
+      {intl.formatMessage(
+        { id: ETranslations.prime_sent_to },
+        { email: challenge.maskedEmail },
+      )}
     </SizableText>
   ) : null;
   // The two core consequences are the consent checkboxes, so the box only
@@ -403,10 +402,8 @@ function ConfirmStep({
     ETranslations.keyless_deletion_precheck__desc,
   ];
   const warnings = (
-    <Alert
+    <Notice
       type="warning"
-      icon="ErrorOutline"
-      alignItems="flex-start"
       id="deletion-warnings"
       title={intl.formatMessage({
         id: ETranslations.keyless_deletion_scope__title,
@@ -415,12 +412,8 @@ function ConfirmStep({
         <YStack gap="$2" testID="deletion-warning-items">
           {warningItems.map((id) => (
             <XStack key={id} gap="$2">
-              <SizableText color="$textCautionStrong" aria-hidden>
-                •
-              </SizableText>
-              <SizableText color="$textCautionStrong" flex={1}>
-                {intl.formatMessage({ id })}
-              </SizableText>
+              <SizableText aria-hidden>•</SizableText>
+              <SizableText flex={1}>{intl.formatMessage({ id })}</SizableText>
             </XStack>
           ))}
         </YStack>
@@ -528,34 +521,35 @@ function ConfirmStep({
           id: ETranslations.keyless_deletion_delete__action,
         })}
       </Action>
-      {review?.uncertainDeletion ? (
-        <YStack gap="$2" testID="uncertain-deletion">
-          <SizableText color="$textSubdued" role="status">
-            {intl.formatMessage({
-              id:
-                review.uncertainDeletion === 'not_found'
-                  ? ETranslations.keyless_deletion_status_unknown__desc
-                  : ETranslations.keyless_deletion_unknown__desc,
-            })}
-          </SizableText>
-          <Action
-            data-testid="check-delete-outcome"
-            variant="secondary"
-            disabled={busy || outcomeCooldown > 0}
-            onClick={flow.checkDeleteOutcome}
-          >
-            {outcomeCooldown > 0
-              ? intl.formatMessage(
-                  {
-                    id: ETranslations.keyless_deletion_check_countdown__action,
-                  },
-                  { seconds: outcomeCooldown },
-                )
-              : intl.formatMessage({
-                  id: ETranslations.keyless_deletion_check_result__title,
-                })}
-          </Action>
-        </YStack>
+      {review?.uncertainDeletion && !flow.submittingDelete ? (
+        <Action
+          data-testid="check-delete-outcome"
+          variant="secondary"
+          disabled={busy || outcomeCooldown > 0}
+          onClick={() =>
+            flow.checkDeleteOutcome(() => {
+              Toast.warning({
+                title: intl.formatMessage({
+                  id: ETranslations.keyless_deletion_not_submitted__title,
+                }),
+                message: intl.formatMessage({
+                  id: ETranslations.keyless_deletion_retry__desc,
+                }),
+              });
+            })
+          }
+        >
+          {outcomeCooldown > 0
+            ? intl.formatMessage(
+                {
+                  id: ETranslations.keyless_deletion_check_countdown__action,
+                },
+                { seconds: outcomeCooldown },
+              )
+            : intl.formatMessage({
+                id: ETranslations.keyless_deletion_check_result__title,
+              })}
+        </Action>
       ) : null}
     </YStack>
   );

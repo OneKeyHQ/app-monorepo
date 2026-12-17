@@ -15,6 +15,7 @@ import {
   Stack,
   XStack,
   YStack,
+  useIsModalPage,
   useIsOverlayPage,
   useMedia,
   useSafeAreaInsets,
@@ -43,6 +44,9 @@ import {
 } from '@onekeyhq/shared/types/marketV2';
 
 import { TabPageHeader } from '../../../components/TabPageHeader';
+import { useHeaderHeightCacheKey } from '../../Earn/hooks/useHeaderHeightCacheKey';
+import { useNativeStackHeaderHeightEstimate } from '../../Earn/hooks/useNativeStackHeaderHeightEstimate';
+import { useSettledHeaderHeight } from '../../Earn/hooks/useSettledHeaderHeight';
 import {
   MARKET_DESKTOP_CONTENT_FRAME_PROPS,
   MARKET_DESKTOP_NO_TOOLBAR_TABLE_INSET,
@@ -144,7 +148,18 @@ function MarketBannerDetailContent({ title }: { title: string }) {
   const { handleBackPress } = useMarketDetailBackNavigation();
   const { top } = useSafeAreaInsets();
   const headerHeight = useHeaderHeight();
+  const isModalPage = useIsModalPage();
   const { gtMd } = useMedia();
+  const usesTranslucentHeader =
+    Boolean(platformEnv.isNativeIOS26Plus) && !isModalPage;
+  const estimatedHeaderHeight = useNativeStackHeaderHeightEstimate();
+  const headerHeightCacheKey = useHeaderHeightCacheKey();
+  const { paddingTop: settledHeaderHeight, isSettled: isHeaderHeightSettled } =
+    useSettledHeaderHeight(headerHeight, {
+      enabled: usesTranslucentHeader,
+      estimatedHeaderHeight,
+      cacheKey: headerHeightCacheKey,
+    });
 
   const isWebDesktop = (platformEnv.isWeb || platformEnv.isDesktop) && gtMd;
   // Non-native wide layouts (web, Electron, extension expanded tab) mirror
@@ -484,10 +499,12 @@ function MarketBannerDetailContent({ title }: { title: string }) {
   }
 
   let bodyTopInset: number;
-  if (gtMd) {
+  if (usesTranslucentHeader) {
+    // Only a pushed page's iOS 26 bar is translucent over the body. A modal
+    // (an iPad overlay) has an opaque bar the body already sits below.
+    bodyTopInset = settledHeaderHeight;
+  } else if (gtMd || platformEnv.isNativeIOS26Plus) {
     bodyTopInset = 0;
-  } else if (platformEnv.isNativeIOS26Plus) {
-    bodyTopInset = headerHeight;
   } else {
     bodyTopInset = top;
   }
@@ -495,7 +512,7 @@ function MarketBannerDetailContent({ title }: { title: string }) {
   return (
     <Page>
       {renderPageHeader}
-      <Page.Body>
+      <Page.Body opacity={isHeaderHeightSettled ? 1 : 0}>
         <Stack
           flex={1}
           pt={bodyTopInset}

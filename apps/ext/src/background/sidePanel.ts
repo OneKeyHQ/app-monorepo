@@ -1,3 +1,4 @@
+import { web3Errors } from '@onekeyfe/cross-inpage-provider-errors';
 import { StackActions } from '@react-navigation/native';
 
 import appGlobals from '@onekeyhq/shared/src/appGlobals';
@@ -511,9 +512,7 @@ export const setupSidePanelPortInBg = () => {
           const backgroundApiProxy = getBackgroundApiProxy();
           void backgroundApiProxy.servicePromise.rejectCallback({
             id: dappRejectId,
-            error: new Error(
-              'Dapp authorization rejected due to SidePanel closure.',
-            ),
+            error: web3Errors.provider.userRejectedRequest(),
           });
         }
       };

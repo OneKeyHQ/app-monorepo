@@ -28,8 +28,6 @@ import {
   Switch,
   XStack,
   YStack,
-  useInModalDialog,
-  useInTabDialog,
   useKeyboardHeight,
   useMedia,
   useSafeAreaInsets,
@@ -48,6 +46,7 @@ import {
   useSwapProSelectTokenAtom,
   useSwapProTradeTypeAtom,
   useSwapQuoteActionLockAtom,
+  useSwapRecipientAddressSetting,
   useSwapSelectFromTokenAtom,
   useSwapSelectToTokenAtom,
   useSwapStockExecutionTokensAtom,
@@ -71,6 +70,7 @@ import { EModalRoutes } from '@onekeyhq/shared/src/routes';
 import { EModalSwapRoutes } from '@onekeyhq/shared/src/routes/swap';
 import type { IModalSwapParamList } from '@onekeyhq/shared/src/routes/swap';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
+import { isSwapProModeActive } from '@onekeyhq/shared/src/utils/swapTypeUtils';
 import {
   swapSlippageCustomDefaultList,
   swapSlippageItems,
@@ -100,7 +100,6 @@ import { useSwapLimitOrdersLocalDataVisibility } from '../../hooks/useSwapLocalD
 import { useSwapMarketDetailToken } from '../../hooks/useSwapMarketDetailToken';
 import { useSwapSlippagePercentageModeInfo } from '../../hooks/useSwapState';
 import { SwapTestIDs } from '../../testIDs';
-import { buildSwapRecipientAddressSettingsUpdate } from '../../utils/incognitoSettings';
 import {
   filterSwapMarketHistoryItems,
   getSwapLimitOpenOrderCount,
@@ -276,58 +275,58 @@ const SwapSlippageCustomContent = ({
     status: ESwapSlippageCustomStatus;
     message: string;
   }>({ status: ESwapSlippageCustomStatus.NORMAL, message: '' });
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const handleSlippageChange = useCallback(
-    debounce((value: string) => {
-      const valueBN = new BigNumber(value);
-      if (
-        valueBN.isNaN() ||
-        valueBN.isNegative() ||
-        valueBN.gt(swapSlippageMaxValue)
-      ) {
+  const handleSlippageChange = useMemo(
+    () =>
+      debounce((value: string) => {
+        const valueBN = new BigNumber(value);
+        if (
+          valueBN.isNaN() ||
+          valueBN.isNegative() ||
+          valueBN.gt(swapSlippageMaxValue)
+        ) {
+          setCustomValueState({
+            status: ESwapSlippageCustomStatus.ERROR,
+            message: intl.formatMessage({
+              id: ETranslations.slippage_tolerance_error_message,
+            }),
+          });
+          return;
+        }
+        setSettings((s) => ({
+          ...s,
+          swapSlippagePercentageMode: ESwapSlippageSegmentKey.CUSTOM,
+          swapSlippagePercentageCustomValue: valueBN.toNumber(),
+        }));
+        if (valueBN.lte(swapSlippageWillFailMinValue)) {
+          setCustomValueState({
+            status: ESwapSlippageCustomStatus.WRONG,
+            message: intl.formatMessage(
+              {
+                id: ETranslations.slippage_tolerance_warning_message_2,
+              },
+              { number: swapSlippageWillFailMinValue },
+            ),
+          });
+          return;
+        }
+        if (valueBN.gte(swapSlippageWillAheadMinValue)) {
+          setCustomValueState({
+            status: ESwapSlippageCustomStatus.WRONG,
+            message: intl.formatMessage(
+              {
+                id: ETranslations.slippage_tolerance_warning_message_1,
+              },
+              { number: swapSlippageWillAheadMinValue },
+            ),
+          });
+          return;
+        }
         setCustomValueState({
-          status: ESwapSlippageCustomStatus.ERROR,
-          message: intl.formatMessage({
-            id: ETranslations.slippage_tolerance_error_message,
-          }),
+          status: ESwapSlippageCustomStatus.NORMAL,
+          message: '',
         });
-        return;
-      }
-      setSettings((s) => ({
-        ...s,
-        swapSlippagePercentageMode: ESwapSlippageSegmentKey.CUSTOM,
-        swapSlippagePercentageCustomValue: valueBN.toNumber(),
-      }));
-      if (valueBN.lte(swapSlippageWillFailMinValue)) {
-        setCustomValueState({
-          status: ESwapSlippageCustomStatus.WRONG,
-          message: intl.formatMessage(
-            {
-              id: ETranslations.slippage_tolerance_warning_message_2,
-            },
-            { number: swapSlippageWillFailMinValue },
-          ),
-        });
-        return;
-      }
-      if (valueBN.gte(swapSlippageWillAheadMinValue)) {
-        setCustomValueState({
-          status: ESwapSlippageCustomStatus.WRONG,
-          message: intl.formatMessage(
-            {
-              id: ETranslations.slippage_tolerance_warning_message_1,
-            },
-            { number: swapSlippageWillAheadMinValue },
-          ),
-        });
-        return;
-      }
-      setCustomValueState({
-        status: ESwapSlippageCustomStatus.NORMAL,
-        message: '',
-      });
-    }, 350),
-    [],
+      }, 350),
+    [intl, setSettings],
   );
   return (
     <YStack gap="$4">
@@ -400,8 +399,9 @@ const SwapSettingsDialogContent = ({
 }) => {
   const intl = useIntl();
   const { slippageItem } = useSwapSlippagePercentageModeInfo();
-  const [{ swapEnableRecipientAddress }, setNoPersistSettings] =
-    useSettingsAtom();
+  const [, setNoPersistSettings] = useSettingsAtom();
+  const [swapEnableRecipientAddress, setRecipientAddressSetting] =
+    useSwapRecipientAddressSetting();
   const [{ swapBatchApproveAndSwap }, setPersistSettings] =
     useSettingsPersistAtom();
   const [swapTypeSwitch] = useSwapTypeSwitchAtom();
@@ -413,18 +413,26 @@ const SwapSettingsDialogContent = ({
   const { top: safeAreaTop } = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const focusSwapPro = useMemo(() => {
-    return (
-      platformEnv.isNative && resolvedSwapType === ESwapTabSwitchType.LIMIT
-    );
+    return isSwapProModeActive(resolvedSwapType, platformEnv.isNative);
   }, [resolvedSwapType]);
   const showSwapProSlippageSetting =
     focusSwapPro &&
     (!marketPresetSettings ||
       (!marketPresetSettings.enabled && !marketPresetSettings.isLoading));
   const showSwapSettingsSlippage =
-    resolvedSwapType !== ESwapTabSwitchType.LIMIT || showSwapProSlippageSetting;
+    (resolvedSwapType !== ESwapTabSwitchType.LIMIT &&
+      resolvedSwapType !== ESwapTabSwitchType.TWAP) ||
+    showSwapProSlippageSetting;
   const showSmartModeSetting =
-    resolvedSwapType !== ESwapTabSwitchType.LIMIT || focusSwapPro;
+    (resolvedSwapType !== ESwapTabSwitchType.LIMIT &&
+      resolvedSwapType !== ESwapTabSwitchType.TWAP) ||
+    focusSwapPro;
+  // TWAP always routes through one provider, so like Limit and Stock it has
+  // no provider list to manage.
+  const showProviderSettings =
+    resolvedSwapType !== ESwapTabSwitchType.LIMIT &&
+    resolvedSwapType !== ESwapTabSwitchType.STOCK &&
+    resolvedSwapType !== ESwapTabSwitchType.TWAP;
   const dialogContentMaxHeight = useMemo(() => {
     if (!platformEnv.isNative || keyboardHeight <= 0) {
       return undefined;
@@ -570,15 +578,10 @@ const SwapSettingsDialogContent = ({
               id: ETranslations.swap_page_settings_recipient_content,
             })}
             value={swapEnableRecipientAddress}
-            onChange={(v) => {
-              setNoPersistSettings((s) =>
-                buildSwapRecipientAddressSettingsUpdate(s, v),
-              );
-            }}
+            onChange={setRecipientAddressSetting}
           />
         )}
-        {resolvedSwapType !== ESwapTabSwitchType.LIMIT &&
-        resolvedSwapType !== ESwapTabSwitchType.STOCK ? (
+        {showProviderSettings ? (
           <>
             <SwapProviderSettingItem
               title={intl.formatMessage({
@@ -722,20 +725,16 @@ const SwapKLineHeaderButton = ({
   iconSize,
   iconColor,
   buttonSize,
-  pageType,
   swapStoreName,
 }: {
   iconSize: number | `$${string}`;
   iconColor?: ColorTokens;
   buttonSize: 'small' | 'medium';
-  pageType?: EPageType;
   swapStoreName: EJotaiContextStoreNames;
 }) => {
   const intl = useIntl();
   const { gtLg } = useMedia();
   const navigation = useAppNavigation();
-  const InTabDialog = useInTabDialog();
-  const InModalDialog = useInModalDialog();
   const [fromToken] = useSwapSelectFromTokenAtom();
   const [toToken] = useSwapSelectToTokenAtom();
   const isKLineDisabled =
@@ -757,9 +756,7 @@ const SwapKLineHeaderButton = ({
     if (showKLineAsDialog) {
       void kLineDialogRef.current?.close();
       let dialog: ReturnType<typeof Dialog.show> | null = null;
-      const dialogController =
-        pageType === EPageType.modal ? InModalDialog : InTabDialog;
-      dialog = dialogController.show({
+      dialog = Dialog.show({
         testID: SwapTestIDs.kLineModal,
         title: intl.formatMessage({
           id: ETranslations.market_chart,
@@ -794,16 +791,7 @@ const SwapKLineHeaderButton = ({
         storeName: swapStoreName,
       },
     });
-  }, [
-    InModalDialog,
-    InTabDialog,
-    intl,
-    isKLineDisabled,
-    navigation,
-    pageType,
-    showKLineAsDialog,
-    swapStoreName,
-  ]);
+  }, [intl, isKLineDisabled, navigation, showKLineAsDialog, swapStoreName]);
 
   return (
     <HeaderIconButton
@@ -909,8 +897,10 @@ export function SwapSettingsHeaderButton({
     (pageType === EPageType.modal
       ? EJotaiContextStoreNames.swapModal
       : EJotaiContextStoreNames.swap);
-  const focusSwapPro =
-    platformEnv.isNative && resolvedSwapType === ESwapTabSwitchType.LIMIT;
+  const focusSwapPro = isSwapProModeActive(
+    resolvedSwapType,
+    platformEnv.isNative,
+  );
   const showSwapProSlippageSetting =
     focusSwapPro &&
     (!marketPresetSettings ||
@@ -919,6 +909,7 @@ export function SwapSettingsHeaderButton({
     showCustomSlippageValue ||
     (!compact &&
       ((resolvedSwapType !== ESwapTabSwitchType.LIMIT &&
+        resolvedSwapType !== ESwapTabSwitchType.TWAP &&
         resolvedSwapType !== ESwapTabSwitchType.STOCK) ||
         showSwapProSlippageSetting));
   const slippageTitle = useMemo(() => {
@@ -1139,6 +1130,7 @@ const SwapHeaderRightActionContainer = ({
   hideKLine,
   marketPresetSettings,
   routeSwapType,
+  onHistoryPress,
 }: {
   storeName?: EJotaiContextStoreNames;
   pageType?: EPageType;
@@ -1148,6 +1140,7 @@ const SwapHeaderRightActionContainer = ({
   hideKLine?: boolean;
   marketPresetSettings?: IMarketPresetSettingsState;
   routeSwapType?: ESwapTabSwitchType;
+  onHistoryPress?: () => void;
 }) => {
   const navigation =
     useAppNavigation<IPageNavigationProp<IModalSwapParamList>>();
@@ -1169,9 +1162,13 @@ const SwapHeaderRightActionContainer = ({
     if (swapTypeSwitch === ESwapTabSwitchType.STOCK) {
       return EProtocolOfExchange.STOCK;
     }
+    if (swapTypeSwitch === ESwapTabSwitchType.TWAP) {
+      return EProtocolOfExchange.TWAP;
+    }
     if (
       swapTypeSwitch !== ESwapTabSwitchType.LIMIT ||
-      (platformEnv.isNative && swapProTradeType === ESwapProTradeType.MARKET)
+      (isSwapProModeActive(swapTypeSwitch, platformEnv.isNative) &&
+        swapProTradeType === ESwapProTradeType.MARKET)
     ) {
       return EProtocolOfExchange.SWAP;
     }
@@ -1196,11 +1193,14 @@ const SwapHeaderRightActionContainer = ({
         : 0,
     [shouldShowSwapLimitOrders, swapLimitOrders],
   );
-  const historyBadgeCount = shouldShowSwapLocalData
-    ? swapPendingStatusList.length + limitOpenOrderCount
-    : 0;
-  const focusSwapPro =
-    platformEnv.isNative && swapTypeSwitch === ESwapTabSwitchType.LIMIT;
+  const historyBadgeCount =
+    shouldShowSwapLocalData && swapTypeSwitch !== ESwapTabSwitchType.TWAP
+      ? swapPendingStatusList.length + limitOpenOrderCount
+      : 0;
+  const focusSwapPro = isSwapProModeActive(
+    swapTypeSwitch,
+    platformEnv.isNative,
+  );
   const resolvedIconSize = iconSize ?? (compact ? 24 : 20);
   const resolvedButtonSize = compact ? 'small' : 'medium';
   const isStockType = swapTypeSwitch === ESwapTabSwitchType.STOCK;
@@ -1223,6 +1223,10 @@ const SwapHeaderRightActionContainer = ({
     swapActivityHubActionPlacement === 'settings';
   const onOpenHistoryListModal = useCallback(() => {
     dismissKeyboard();
+    if (onHistoryPress) {
+      onHistoryPress();
+      return;
+    }
     navigation.pushModal(EModalRoutes.SwapModal, {
       screen: EModalSwapRoutes.SwapHistoryList,
       params: {
@@ -1231,14 +1235,21 @@ const SwapHeaderRightActionContainer = ({
         onTradeAgain,
       },
     });
-  }, [historyProtocolType, navigation, onTradeAgain, swapStoreName]);
+  }, [
+    historyProtocolType,
+    navigation,
+    onHistoryPress,
+    onTradeAgain,
+    swapStoreName,
+  ]);
 
   const showKLineButton =
     !hideKLine &&
     (swapTypeSwitch === ESwapTabSwitchType.SWAP ||
       (platformEnv.isNative && swapTypeSwitch === ESwapTabSwitchType.BRIDGE) ||
       swapTypeSwitch === ESwapTabSwitchType.STOCK ||
-      swapTypeSwitch === ESwapTabSwitchType.LIMIT);
+      swapTypeSwitch === ESwapTabSwitchType.LIMIT ||
+      swapTypeSwitch === ESwapTabSwitchType.TWAP);
 
   let kLineButton: ReactNode = null;
   if (showKLineButton) {
@@ -1264,7 +1275,6 @@ const SwapHeaderRightActionContainer = ({
           iconSize={resolvedIconSize}
           iconColor={iconColor}
           buttonSize={resolvedButtonSize}
-          pageType={pageType}
           swapStoreName={swapStoreName}
         />
       );
@@ -1275,10 +1285,7 @@ const SwapHeaderRightActionContainer = ({
     // iOS 26: the header actions share one Liquid Glass capsule (like the Wallet
     // header's notification/menu capsule). Passthrough off iOS 26 / non-native.
     <GlassButtonCapsule>
-      <HeaderButtonGroup
-        gap={compact && platformEnv.isNativeIOS ? '$2' : '$4'}
-        flexShrink={0}
-      >
+      <HeaderButtonGroup gap={compact ? '$2' : '$4'} flexShrink={0}>
         {kLineButton}
         {showActivityHubInSettings ? (
           <SwapSettingsHeaderButtonWithActivityHub

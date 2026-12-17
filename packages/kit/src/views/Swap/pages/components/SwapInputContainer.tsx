@@ -9,19 +9,23 @@ import {
 } from 'react';
 
 import BigNumber from 'bignumber.js';
+import { useIntl } from 'react-intl';
 import {
-  Dimensions,
-  type LayoutChangeEvent,
   type StyleProp,
+  StyleSheet,
   TextInput,
   type TextStyle,
 } from 'react-native';
 
 import { XStack, YStack, getFontSize } from '@onekeyhq/components';
 import type { IInputRef } from '@onekeyhq/components';
+import { DESKTOP_MODE_UI_PAGE_BORDER_WIDTH } from '@onekeyhq/components/src/utils/sidebar';
+import moneroSymbol from '@onekeyhq/kit/assets/monero-symbol.png';
 import { AmountInput } from '@onekeyhq/kit/src/components/AmountInput';
+import { AmountRejectShake } from '@onekeyhq/kit/src/components/AmountKeypad';
 import { useDebounce } from '@onekeyhq/kit/src/hooks/useDebounce';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
+import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
 import {
   useRateDifferenceAtom,
   useSwapActions,
@@ -35,19 +39,21 @@ import {
   useSwapSelectToTokenAtom,
   useSwapSelectedFromTokenBalanceAtom,
   useSwapSelectedTokenBalanceMetaAtom,
+  useSwapSelectedTokenMultiplierStatusAtom,
   useSwapSelectedTokensColdStartContextAtom,
+  useSwapStockFundingSourceLoadingAtom,
   useSwapTypeSwitchAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import {
   useCurrencyPersistAtom,
-  useInAppNotificationAtom,
   useSettingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
-import { isFoldableIPhone } from '@onekeyhq/shared/src/modules/DualScreenInfo/isFoldableIPhone';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { buildSwapSelectedTokensColdStartAccountKey } from '@onekeyhq/shared/src/utils/swapColdStartCacheSnapshotUtils';
+import { isXmrSwapNetwork } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import { checkWrappedTokenPair } from '@onekeyhq/shared/src/utils/tokenUtils';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 import {
@@ -56,6 +62,10 @@ import {
   ESwapTabSwitchType,
 } from '@onekeyhq/shared/types/swap/types';
 
+import {
+  SwapAmountKeyboardBar,
+  useSwapAmountKeyboardBarID,
+} from '../../components/SwapAmountKeyboardBar';
 import { SwapRateDifferenceText } from '../../components/SwapRateDifferenceText';
 import { getTokenIdentityKey } from '../../hooks/swapStockChannelUtils';
 import { useSwapAddressInfo } from '../../hooks/useSwapAccount';
@@ -63,7 +73,9 @@ import {
   getSwapBalanceDisplayEntryFromGlobalSnapshot,
   useSwapColdStartDisplayTokens,
 } from '../../hooks/useSwapColdStartDisplayTokens';
+import { useSwapPercentageBarFlag } from '../../hooks/useSwapPercentageBarFlag';
 import { useSwapSelectedTokenInfo } from '../../hooks/useSwapTokens';
+import { useSwapXmrBalanceDetails } from '../../hooks/useSwapXmrBalanceDetails';
 import { SwapTestIDs } from '../../testIDs';
 import {
   getSwapDisplayAmount,
@@ -83,75 +95,57 @@ import { isSwapBalanceLoadedZero } from '../../utils/swapDepositActionUtils';
 import { getSwapTokenDisplayFiatValue } from '../../utils/swapDisplayFiatValue';
 
 import SwapAccountAddressContainer from './SwapAccountAddressContainer';
+import { SwapAmountKeypad } from './SwapAmountKeypad';
+import {
+  useSwapAmountKeypadStore,
+  useSwapUsesAmountKeypad,
+} from './SwapAmountKeypadContext';
 import { SwapInitialSelectionTimeoutContext } from './SwapHistoryTradeAgainContext';
-import SwapInputActions, {
-  SWAP_PERCENTAGE_STAGE_IN_CARD_ON_NATIVE,
-} from './SwapInputActions';
+import SwapInputActions from './SwapInputActions';
 
 export { PercentageStageOnKeyboard } from '../../components/PercentageStageOnKeyboard';
 
-// The pay card is where the user types, so it is the larger of the two: a
-// taller input and a bigger amount. Around the input both cards share 68pt of
-// chrome (30 label row, 6 margin, 32 footer), giving 162 against 108: 3:2.
-const SWAP_FROM_AMOUNT_INPUT_HEIGHT = 94;
-const SWAP_TO_AMOUNT_INPUT_HEIGHT = 40;
+// Both cards set their amount in one size and line height, so the space
+// around it matches; the pay card stands out by its raised surface instead of
+// a larger amount.
+const SWAP_AMOUNT_INPUT_HEIGHT = 40;
 
-const SWAP_FROM_AMOUNT_FONT_SIZE_TOKENS = [
-  '$heading5xl',
-  '$heading4xl',
-  '$heading3xl',
-  '$heading2xl',
-  '$headingXl',
-] as const;
-// Width of a character as a share of the font size, on the bundled Inter
-// face: no digit is wider than this, and a decimal point is about half.
-const SWAP_AMOUNT_DIGIT_WIDTH_EM = 0.65;
-const SWAP_AMOUNT_POINT_WIDTH_EM = 0.3;
-// The input's own horizontal padding, which the text cannot use.
-const SWAP_AMOUNT_INPUT_PADDING = 28;
-// Used until the input is measured: the width it has on a 375pt phone, the
-// narrowest layout, so an unmeasured amount is never clipped.
-const SWAP_AMOUNT_INPUT_FALLBACK_WIDTH = 223;
+// The amount keeps one size however long it gets: an amount that changes size
+// while it is typed is harder to read than one that scrolls. This size shows
+// about nine characters beside the token selector on a 375pt phone, which
+// covers the amounts the percentage stages fill in.
+const SWAP_AMOUNT_FONT_SIZE_TOKEN = '$heading4xl';
 
-// The pay amount starts large and steps down until it fits the width the
-// input has beside the token selector. That width differs a lot between a
-// small phone, an extension popup and a desktop card, so it is measured
-// rather than guessed from the number of characters.
-function getSwapFromAmountFontSize(amount: string, inputWidth?: number) {
-  const textWidth =
-    (inputWidth ?? SWAP_AMOUNT_INPUT_FALLBACK_WIDTH) -
-    SWAP_AMOUNT_INPUT_PADDING;
-  let widthEm = 0;
-  for (const char of amount) {
-    widthEm +=
-      char === '.' || char === ','
-        ? SWAP_AMOUNT_POINT_WIDTH_EM
-        : SWAP_AMOUNT_DIGIT_WIDTH_EM;
-  }
-  const fontSizes = SWAP_FROM_AMOUNT_FONT_SIZE_TOKENS.map((token) =>
-    getFontSize(token),
-  );
-  return (
-    fontSizes.find((fontSize) => widthEm * fontSize <= textWidth) ??
-    fontSizes[fontSizes.length - 1]
-  );
-}
+// A raised surface: a crisp hairline and a shadow that falls only below. On
+// dark surfaces the black shadow fades out and the theme-aware hairline
+// remains. Native has no CSS variables, so it draws the hairline itself and
+// takes only the drop shadow.
+export const SWAP_RAISED_DROP_SHADOW =
+  '0 1px 1px -0.5px rgba(0, 0, 0, 0.05), 0 3px 4px -3px rgba(0, 0, 0, 0.07)';
+export const SWAP_RAISED_SHADOW = `0 0 0 ${DESKTOP_MODE_UI_PAGE_BORDER_WIDTH}px var(--borderSubdued), ${SWAP_RAISED_DROP_SHADOW}`;
+// The token pill's edge: the same hairline as the pay card.
+const SWAP_TOKEN_PILL_EDGE = platformEnv.isNative
+  ? ({
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: '$borderSubdued',
+    } as const)
+  : ({
+      boxShadow: `0 0 0 ${DESKTOP_MODE_UI_PAGE_BORDER_WIDTH}px var(--borderSubdued)`,
+    } as const);
+const SWAP_RECEIVE_CARD_SURFACE = {
+  bg: '$bgSubdued',
+  borderWidth: '$0',
+} as const;
+// In dark mode the pay card's shadow is lost against the surface and $bg sits
+// only two steps above the receive card, so a lighter fill does the lifting.
+const SWAP_PAY_CARD_DARK_BG = '$gray3';
 
-// A foldable iPhone's folded screen is phone sized; a window whose shorter
-// side reaches this is the unfolded inner screen, in either orientation.
-const FOLDABLE_IPHONE_UNFOLDED_MIN_SHORT_SIDE = 600;
+// The pay card's own controls keep their presses; anywhere else on the card a
+// press goes to the amount.
+const SWAP_PAY_CARD_CONTROLS =
+  'button, a, input, textarea, select, [role="button"], [role="link"], [role="switch"], [role="checkbox"], [role="slider"], [tabindex]:not([tabindex="-1"])';
 
-// Read when the page gains focus rather than subscribed to: folding the device
-// while the page is open must not raise or dismiss the keyboard.
-function isFoldableIPhoneUnfolded() {
-  if (!isFoldableIPhone()) {
-    return false;
-  }
-  const { width, height } = Dimensions.get('window');
-  return Math.min(width, height) >= FOLDABLE_IPHONE_UNFOLDED_MIN_SHORT_SIDE;
-}
-
-// Lets the page transition settle before the keyboard is raised.
+// Lets the page transition settle before the input takes the focus.
 const SWAP_AMOUNT_AUTO_FOCUS_DELAY_MS = 350;
 
 // The text field that holds the caret right now, if any.
@@ -209,7 +203,16 @@ const SwapInputContainer = ({
   const [{ currencyMap }] = useCurrencyPersistAtom();
   const [alerts] = useSwapAlertsAtom();
   const swapAddressInfo = useSwapAddressInfo(direction);
-  const { address, accountInfo, activeAccount } = swapAddressInfo;
+  const {
+    address,
+    accountInfo,
+    activeAccount,
+    isAddressInfoReady,
+    isImportedSourceAccountUnresolved,
+  } = swapAddressInfo;
+  const isScopedSource =
+    direction === ESwapDirectionType.FROM &&
+    isImportedSourceAccountUnresolved !== undefined;
   const [rateDifference] = useRateDifferenceAtom();
   const amountPrice = useMemo(() => {
     return getSwapTokenDisplayFiatValue({
@@ -225,12 +228,14 @@ const SwapInputContainer = ({
   const [fromTokenAmount] = useSwapFromTokenAmountAtom();
   const [fromTokenBalance] = useSwapSelectedFromTokenBalanceAtom();
   const [swapSelectedTokenBalanceMeta] = useSwapSelectedTokenBalanceMetaAtom();
+  const [multiplierStatus] = useSwapSelectedTokenMultiplierStatusAtom();
   const [swapTypeSwitch] = useSwapTypeSwitchAtom();
   const [swapQuoteActionLock] = useSwapQuoteActionLockAtom();
   const [initialSelectedTokensSynced] =
     useSwapInitialSelectedTokensSyncedAtom();
   const [selectedTokensColdStartContext] =
     useSwapSelectedTokensColdStartContextAtom();
+  const [stockFundingSourceLoading] = useSwapStockFundingSourceLoadingAtom();
   const { fromTokenState, toTokenState } = useSwapColdStartDisplayTokens({
     allowInitialSelectionTimeout: useContext(
       SwapInitialSelectionTimeoutContext,
@@ -249,8 +254,12 @@ const SwapInputContainer = ({
   const selectedTokenImageRecyclingKey = platformEnv.isDesktop
     ? getTokenIdentityKey(tokenSelectorDisplayToken) || undefined
     : undefined;
+  const isNativeXmr =
+    isXmrSwapNetwork(tokenSelectorDisplayToken?.networkId) &&
+    tokenSelectorDisplayToken?.isNative === true &&
+    tokenSelectorDisplayToken.contractAddress === '';
   const balanceDisplayToken = token?.symbol ? token : tokenSelectorDisplayToken;
-  const [, setInAppNotification] = useInAppNotificationAtom();
+  const isXmrBalance = isXmrSwapNetwork(balanceDisplayToken?.networkId);
   const [balanceDisplayCache] = useSwapBalanceDisplayCacheAtom();
   const currentBalanceDisplayAccountKey =
     buildSwapSelectedTokensColdStartAccountKey(activeAccount ?? accountInfo);
@@ -269,7 +278,6 @@ const SwapInputContainer = ({
       }),
     [address, balanceDisplayToken, currentBalanceDisplayAccountKey],
   );
-  const tokenSelectorMinWidth = platformEnv.isNative ? 112 : 132;
   const [swapSupportAllNetwork] = useSwapNetworksIncludeAllNetworkAtom();
   // The network badge on the token icon is the only place the card names the
   // network, so it falls back through every source that may know the logo.
@@ -299,10 +307,17 @@ const SwapInputContainer = ({
     tokenSelectorDisplayToken?.networkId,
     tokenSelectorDisplayToken?.networkLogoURI,
   ]);
+  // A funding entry picks its pay token after opening; until it does, both
+  // the selector and the amount stay skeletons rather than "Select token".
+  const isSourceLookupPending =
+    direction === ESwapDirectionType.FROM &&
+    stockFundingSourceLoading &&
+    !tokenSelectorDisplayToken?.symbol;
   const showTokenSelectorSkeleton =
-    !tokenSelectorDisplayToken?.symbol &&
-    (tokenSelectionState.status === 'loading' ||
-      (selectTokenLoading && swapTypeSwitch !== ESwapTabSwitchType.SWAP));
+    isSourceLookupPending ||
+    (!tokenSelectorDisplayToken?.symbol &&
+      (tokenSelectionState.status === 'loading' ||
+        (selectTokenLoading && swapTypeSwitch !== ESwapTabSwitchType.SWAP)));
   const handleSelectToken = useCallback(() => {
     onSelectToken(direction);
   }, [direction, onSelectToken]);
@@ -312,12 +327,21 @@ const SwapInputContainer = ({
         direction === ESwapDirectionType.FROM
           ? SwapTestIDs.fromTokenSelector
           : SwapTestIDs.toTokenSelector,
-      minWidth: tokenSelectorMinWidth,
-      justifyContent: 'flex-end' as const,
-      // Matches the receive card's shorter input so the row stays compact.
-      ...(direction === ESwapDirectionType.TO ? { py: '$1.5' as const } : {}),
+      // Matches the 40pt amount row so the row stays compact.
+      py: '$1.5' as const,
+      // A pill that reads as its own control at rest, since a press anywhere
+      // else on the pay card types into the amount. Its right edge sits on
+      // the card's 14pt inset, and 6pt around the 28pt token keeps the icon
+      // concentric with the rounded end.
+      bg: '$bg' as const,
+      borderRadius: '$full' as const,
+      mr: '$3.5' as const,
+      pl: '$1.5' as const,
+      pr: '$2.5' as const,
+      ...SWAP_TOKEN_PILL_EDGE,
       loading: showTokenSelectorSkeleton,
       selectedTokenImageUri: tokenSelectorDisplayToken?.logoURI,
+      selectedTokenFallbackImageSource: isNativeXmr ? moneroSymbol : undefined,
       selectedTokenImageRecyclingKey,
       selectedNetworkImageUri: tokenSelectorNetworkLogoURI,
       selectedTokenSymbol: tokenSelectorDisplayToken?.symbol,
@@ -333,16 +357,53 @@ const SwapInputContainer = ({
     [
       direction,
       handleSelectToken,
+      isNativeXmr,
       selectedTokenImageRecyclingKey,
       showTokenSelectorSkeleton,
       tokenSelectorDisplayToken?.logoURI,
       tokenSelectorDisplayToken?.symbol,
-      tokenSelectorMinWidth,
       tokenSelectorNetworkLogoURI,
       tokenSelectorNetworkName,
     ],
   );
+  const verifiedFromBalance =
+    direction === ESwapDirectionType.FROM
+      ? resolveVerifiedSwapBalance({
+          balance: fromTokenBalance,
+          balanceMeta: swapSelectedTokenBalanceMeta.from,
+          token: fromToken,
+          accountAddress: address,
+          accountIdentity: buildSwapBalanceAccountIdentity(activeAccount),
+          isAddressInfoReady,
+          isSourceAccountUnresolved: isImportedSourceAccountUnresolved,
+        })
+      : undefined;
+  const isScopedSourceBalanceUnavailable =
+    isScopedSource && !verifiedFromBalance;
+  const canRefreshScopedSourceBalance =
+    isScopedSourceBalanceUnavailable && isAddressInfoReady && !!address;
   const displayBalance = useMemo(() => {
+    if (isScopedSource) {
+      return verifiedFromBalance
+        ? getSwapDisplayAmount(
+            verifiedFromBalance,
+            balanceDisplayToken?.balanceMultiplier,
+          )
+        : undefined;
+    }
+    if (isXmrBalance) {
+      return resolveVerifiedSwapBalance({
+        balance,
+        token: balanceDisplayToken,
+        balanceMeta:
+          direction === ESwapDirectionType.FROM
+            ? swapSelectedTokenBalanceMeta.from
+            : swapSelectedTokenBalanceMeta.to,
+        accountAddress: address,
+        accountIdentity: buildSwapBalanceAccountIdentity(activeAccount),
+        isAddressInfoReady: swapAddressInfo.isAddressInfoReady,
+      });
+    }
     const cachedBalance =
       resolveSwapBalanceDisplayCacheEntry({
         accountAddress: address,
@@ -365,13 +426,20 @@ const SwapInputContainer = ({
         ) ?? '')
       : rawBalance;
   }, [
+    activeAccount,
     address,
     balance,
     balanceDisplayAccountKey,
     balanceDisplayCache,
     balanceDisplayToken,
     coldStartBalanceDisplayEntry?.balance,
+    direction,
+    isScopedSource,
+    isXmrBalance,
+    swapAddressInfo.isAddressInfoReady,
+    swapSelectedTokenBalanceMeta,
     token,
+    verifiedFromBalance,
   ]);
   const showBalanceSkeleton = useMemo(
     () =>
@@ -379,10 +447,32 @@ const SwapInputContainer = ({
         balanceDisplayToken &&
         address &&
         !displayBalance &&
-        (balanceLoading || !balance),
+        (balanceLoading || (!isScopedSource && !isXmrBalance && !balance)),
       ),
-    [address, balance, balanceDisplayToken, balanceLoading, displayBalance],
+    [
+      address,
+      balance,
+      balanceDisplayToken,
+      balanceLoading,
+      displayBalance,
+      isScopedSource,
+      isXmrBalance,
+    ],
   );
+  // The pay side shows spendable XMR only, which can sit below the wallet
+  // total; the info icon after Max opens the wallet's own breakdown.
+  const xmrBalanceDetails = useSwapXmrBalanceDetails({
+    enabled:
+      direction === ESwapDirectionType.FROM &&
+      isXmrBalance &&
+      !!displayBalance &&
+      // Until the lookup settles the account may be the previous network's.
+      swapAddressInfo.isAddressInfoReady &&
+      swapAddressInfo.networkId === balanceDisplayToken?.networkId,
+    accountId: accountInfo?.account?.id,
+    networkId: swapAddressInfo.networkId,
+    balance: displayBalance,
+  });
 
   const fromInputHasError = useMemo(() => {
     const accountError =
@@ -392,7 +482,13 @@ const SwapInputContainer = ({
         (accountUtils.isHdWallet({ walletId: accountInfo?.wallet?.id }) ||
           accountUtils.isHwWallet({ walletId: accountInfo?.wallet?.id }) ||
           accountUtils.isQrWallet({ walletId: accountInfo?.wallet?.id })));
-    const balanceBN = new BigNumber(fromTokenBalance ?? 0);
+    let fromBalance: string | number = fromTokenBalance ?? 0;
+    if (isScopedSource) {
+      fromBalance = verifiedFromBalance ?? NaN;
+    } else if (direction === ESwapDirectionType.FROM && isXmrBalance) {
+      fromBalance = displayBalance ?? NaN;
+    }
+    const balanceBN = new BigNumber(fromBalance);
     const amountValueBN = new BigNumber(
       fromToken
         ? (getSwapRawInputAmount(fromTokenAmount.value, fromToken, 'down') ??
@@ -413,15 +509,20 @@ const SwapInputContainer = ({
     direction,
     address,
     accountInfo?.wallet?.id,
+    displayBalance,
     fromTokenBalance,
     fromTokenAmount,
     fromToken,
+    isScopedSource,
+    isXmrBalance,
+    verifiedFromBalance,
   ]);
   const valueMoreComponent = useMemo(() => {
     if (
       rateDifference &&
       direction === ESwapDirectionType.TO &&
-      swapTypeSwitch !== ESwapTabSwitchType.LIMIT
+      swapTypeSwitch !== ESwapTabSwitchType.LIMIT &&
+      swapTypeSwitch !== ESwapTabSwitchType.TWAP
     ) {
       return (
         <SwapRateDifferenceText
@@ -435,32 +536,87 @@ const SwapInputContainer = ({
 
   const [percentageInputStageShow, setPercentageInputStageShow] =
     useState(false);
+  const intl = useIntl();
+  // Swap & Bridge on phones and tablets: the pay amount is typed on the
+  // in-app keypad (SwapAmountKeypad), up while the amount holds the focus,
+  // and both cards drop their From / To row
+  const amountKeypadStore = useSwapAmountKeypadStore();
+  const usesAmountKeypad = useSwapUsesAmountKeypad();
+  const keypadApplies =
+    usesAmountKeypad && direction === ESwapDirectionType.FROM;
+  const [amountFocused, setAmountFocused] = useState(false);
+  // Bumped when the keypad refuses a key, which shakes the amount
+  const [keypadRejectTick, setKeypadRejectTick] = useState(0);
+  const handleKeypadChange = useCallback(
+    (value: string) => onAmountChange?.(value),
+    [onAmountChange],
+  );
+  const handleKeypadReject = useCallback(
+    () => setKeypadRejectTick((tick) => tick + 1),
+    [],
+  );
+  // iPhones carry the percentage stages on a bar attached to the pay amount's
+  // keyboard; the in-app keypad has its own.
+  const keyboardBarID = useSwapAmountKeyboardBarID(
+    direction === ESwapDirectionType.FROM && !keypadApplies,
+  );
 
   const amountInputRef = useRef<IInputRef>(null);
-  const [amountInputWidth, setAmountInputWidth] = useState<number>();
-  const handleAmountInputLayout = useCallback((event: LayoutChangeEvent) => {
-    setAmountInputWidth(Math.round(event.nativeEvent.layout.width));
+  // Set each render: true while the amount can't be typed, e.g. while a quote
+  // works it out from the receive amount.
+  const amountLockedRef = useRef(false);
+  // A press anywhere on the pay card types into its amount. On web it lands
+  // on mousedown, so the amount never blurs on the way to it.
+  const handlePayCardPress = useCallback(() => {
+    if (amountLockedRef.current) return;
+    amountInputRef.current?.focus();
   }, []);
+  const handlePayCardMouseDown = useCallback(
+    (event: {
+      button: number;
+      target: unknown;
+      currentTarget: unknown;
+      preventDefault: () => void;
+    }) => {
+      const { target, currentTarget } = event;
+      if (
+        amountLockedRef.current ||
+        event.button !== 0 ||
+        !(target instanceof Element) ||
+        !(currentTarget instanceof HTMLElement) ||
+        target.closest(SWAP_PAY_CARD_CONTROLS)
+      ) {
+        return;
+      }
+      const input = currentTarget.querySelector('input');
+      if (!input) return;
+      event.preventDefault();
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+    },
+    [],
+  );
   const isRouteFocused = useRouteIsFocused();
   const hasAmountValueRef = useRef(!!amountValue);
   hasAmountValueRef.current = !!amountValue;
   useEffect(() => {
-    // An amount already on screen means the user is reviewing a quote; raising
-    // the keyboard then would cover it.
-    if (!autoFocusOnPageFocus || !isRouteFocused || hasAmountValueRef.current) {
-      return;
-    }
-    // The unfolded screen is short for its width, so the keyboard would cover
-    // the action button as soon as the page opens.
-    if (isFoldableIPhoneUnfolded()) {
+    // An amount already on screen means the user is reviewing a quote, not
+    // about to type one.
+    // The amount is a skeleton while the source loads; this runs again once
+    // the input is back.
+    if (
+      !autoFocusOnPageFocus ||
+      !isRouteFocused ||
+      isSourceLookupPending ||
+      hasAmountValueRef.current
+    ) {
       return;
     }
     const focusedInputAtStart = getFocusedTextInput();
     const timer = setTimeout(() => {
       // A preset amount (a jump from Market, a resumed approval) lands just
-      // after the page opens, and the screen can be unfolded meanwhile, so
-      // both are checked again when the delay ends.
-      if (hasAmountValueRef.current || isFoldableIPhoneUnfolded()) {
+      // after the page opens, so it is checked again when the delay ends.
+      if (hasAmountValueRef.current) {
         return;
       }
       // A field the user picked during the delay keeps the caret. A field
@@ -473,30 +629,26 @@ const SwapInputContainer = ({
       amountInputRef.current?.focus();
     }, SWAP_AMOUNT_AUTO_FOCUS_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [autoFocusOnPageFocus, isRouteFocused]);
+  }, [autoFocusOnPageFocus, isRouteFocused, isSourceLookupPending]);
+
+  const { raisePercentageBar, lowerPercentageBar } = useSwapPercentageBarFlag();
 
   const onFromInputFocus = () => {
     setPercentageInputStageShow(true);
-    // The flag raises the percentage bar above the Android keyboard; with
-    // the stages in the card there is no bar to raise.
-    if (
-      direction === ESwapDirectionType.FROM &&
-      !SWAP_PERCENTAGE_STAGE_IN_CARD_ON_NATIVE
-    ) {
-      setInAppNotification((v) => ({
-        ...v,
-        swapPercentageInputStageShowForNative: true,
-      }));
+    if (keypadApplies) {
+      setAmountFocused(true);
+      return;
+    }
+    if (direction === ESwapDirectionType.FROM) {
+      raisePercentageBar();
     }
   };
 
   const onFromInputBlur = () => {
+    setAmountFocused(false);
     // delay to avoid blur when select percentage stage
     if (direction === ESwapDirectionType.FROM) {
-      setInAppNotification((v) => ({
-        ...v,
-        swapPercentageInputStageShowForNative: false,
-      }));
+      lowerPercentageBar();
     }
     setTimeout(() => {
       setPercentageInputStageShow(false);
@@ -528,36 +680,13 @@ const SwapInputContainer = ({
     leading: true,
   });
 
-  // A loaded zero balance keeps the Top up chip visible (subdued, because the
-  // action button already reads "Deposit to Trade") and turns Max into a
+  // A loaded zero balance keeps the Top up chip visible and turns Max into a
   // refresh action so the user can re-check the balance after depositing.
   // The balance atom holds '' until it loads and keeps its last value through
   // a same-token refresh, so the chip and the refresh control stay put while
   // it reloads. A fallback figure, or one still belonging to the previous
   // token or account, is not this row's zero, same as for the action button.
-  const isFromBalanceLoadedZero = useMemo(
-    () =>
-      direction === ESwapDirectionType.FROM &&
-      isSwapBalanceLoadedZero(
-        resolveVerifiedSwapBalance({
-          balance: fromTokenBalance,
-          balanceMeta: swapSelectedTokenBalanceMeta.from,
-          token: fromToken,
-          accountAddress: address,
-          accountIdentity: buildSwapBalanceAccountIdentity(activeAccount),
-          isAddressInfoReady: swapAddressInfo.isAddressInfoReady,
-        }),
-      ),
-    [
-      address,
-      activeAccount,
-      direction,
-      fromToken,
-      fromTokenBalance,
-      swapAddressInfo.isAddressInfoReady,
-      swapSelectedTokenBalanceMeta.from,
-    ],
-  );
+  const isFromBalanceLoadedZero = isSwapBalanceLoadedZero(verifiedFromBalance);
   const { loadSwapSelectTokenDetail } = useSwapActions().current;
   // Forced reload of this row's balance, used by the refresh control and when
   // the deposit modal closes.
@@ -568,20 +697,27 @@ const SwapInputContainer = ({
     direction === ESwapDirectionType.FROM
       ? getSwapBalanceActionProps({
           isLoadedZero: isFromBalanceLoadedZero,
+          isUnavailable:
+            canRefreshScopedSourceBalance ||
+            (isXmrBalance && !!address && !displayBalance),
           refreshing: !!balanceLoading,
           onRefresh: refreshTokenBalance,
-          onMax: onBalanceMaxPress,
+          onMax: isScopedSourceBalanceUnavailable
+            ? undefined
+            : onBalanceMaxPress,
         })
       : undefined;
 
   const showActionBuy = useMemo(
     () =>
       direction === ESwapDirectionType.FROM &&
+      !isScopedSourceBalanceUnavailable &&
       !!accountInfo?.account?.id &&
       !!fromToken &&
       (fromInputHasError.hasBalanceError || isFromBalanceLoadedZero),
     [
       direction,
+      isScopedSourceBalanceUnavailable,
       accountInfo?.account?.id,
       fromToken,
       fromInputHasError,
@@ -599,103 +735,226 @@ const SwapInputContainer = ({
     }
     return false;
   }, [direction, swapTypeSwitch, fromToken, toToken]);
+  amountLockedRef.current = !!(readOnly || inputIsLoading);
   // Subdued only while the receive amount is a computed result; in Limit mode
   // it is editable and must not look disabled.
   const amountInputColor =
     direction === ESwapDirectionType.TO && readOnly
       ? '$textSubdued'
       : undefined;
-  return (
-    <YStack borderRadius="$3" backgroundColor="$bgSubdued" borderWidth="$0">
-      <XStack
-        pt="$2.5"
-        px="$3.5"
-        alignItems="center"
-        justifyContent="space-between"
-      >
-        <SwapAccountAddressContainer type={direction} />
-        {direction === ESwapDirectionType.FROM ? (
-          <SwapInputActions
-            fromToken={fromToken}
-            // Withheld while the cross-network account lookup is pending so
-            // the chip cannot open Receive for the previous network's account;
-            // a tap in that window resolves the account from activeAccount
-            // instead.
-            accountInfo={
-              swapAddressInfo.isAddressInfoReady ? accountInfo : undefined
-            }
-            activeAccount={activeAccount}
-            showPercentageInput={showPercentageInputDebounce}
-            percentageInputOnNative={SWAP_PERCENTAGE_STAGE_IN_CARD_ON_NATIVE}
-            showActionBuy={showActionBuy}
-            actionBuyHighlighted={!isFromBalanceLoadedZero}
-            onDepositClose={refreshTokenBalance}
-            onSelectStage={onSelectPercentageStage}
-          />
-        ) : null}
-      </XStack>
-      <AmountInput
-        borderRadius="$0"
-        borderWidth="$0"
-        onChange={onAmountChange}
-        value={amountValue}
-        hasError={
-          fromInputHasError.accountError || fromInputHasError.hasBalanceError
-        }
-        balanceProps={{
-          value: displayBalance,
-          loading: showBalanceSkeleton,
-          ...balanceActionProps,
-        }}
-        valueProps={{
-          value: amountPrice,
-          color:
-            inputLoading && direction === ESwapDirectionType.TO
-              ? '$textPlaceholder'
-              : undefined,
-          currency: settingsPersistAtom.currencyInfo.symbol,
-          moreComponent: valueMoreComponent,
-        }}
-        inputProps={{
-          ref: amountInputRef,
-          // The receive amount is the quieter of the two: smaller, lighter and
-          // subdued, so the amount the user types stays the focal point.
-          ...(direction === ESwapDirectionType.FROM
-            ? {
-                height: SWAP_FROM_AMOUNT_INPUT_HEIGHT,
-                fontSize: getSwapFromAmountFontSize(
-                  amountValue ?? '',
-                  amountInputWidth,
-                ),
-                onLayout: handleAmountInputLayout,
-              }
-            : {
-                height: SWAP_TO_AMOUNT_INPUT_HEIGHT,
-                fontSize: getFontSize('$heading2xl'),
-                fontWeight: '500' as const,
+  const themeVariant = useThemeVariant();
+  const payCardBg = themeVariant === 'dark' ? SWAP_PAY_CARD_DARK_BG : '$bg';
+  const payCardProps = platformEnv.isNative
+    ? {
+        bg: payCardBg,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: '$borderSubdued',
+        style: { boxShadow: SWAP_RAISED_DROP_SHADOW },
+        onPress: handlePayCardPress,
+      }
+    : {
+        bg: payCardBg,
+        borderWidth: '$0',
+        boxShadow: SWAP_RAISED_SHADOW,
+        onMouseDown: handlePayCardMouseDown,
+      };
+  // Without the From / To row, its address type selector and, short of
+  // balance, its Top up sit before the balance; at zero balance the page's
+  // button already reads Deposit to Trade
+  const balanceLeading = usesAmountKeypad ? (
+    <XStack alignItems="center" gap="$1">
+      {direction === ESwapDirectionType.FROM &&
+      showActionBuy &&
+      !isFromBalanceLoadedZero ? (
+        <SwapInputActions
+          fromToken={fromToken}
+          accountInfo={
+            swapAddressInfo.isAddressInfoReady ? accountInfo : undefined
+          }
+          activeAccount={activeAccount}
+          // As in the From row: Receive keeps the address type being paid
+          // from, and the chip stays subdued but for a stock token
+          preserveAccountForNetwork={isScopedSource}
+          showPercentageInput={false}
+          showActionBuy
+          actionBuyHighlighted={Boolean(fromToken?.isStock)}
+          onDepositClose={refreshTokenBalance}
+        />
+      ) : null}
+      <SwapAccountAddressContainer type={direction} hideLabel />
+    </XStack>
+  ) : undefined;
+  const amountInput = (
+    <AmountInput
+      borderRadius="$0"
+      borderWidth="$0"
+      // The value, balance and Max share the label's size.
+      footerSize="medium"
+      balanceLeading={balanceLeading}
+      onChange={onAmountChange}
+      value={amountValue}
+      hasError={
+        fromInputHasError.accountError || fromInputHasError.hasBalanceError
+      }
+      balanceProps={{
+        value: canRefreshScopedSourceBalance ? '--' : displayBalance,
+        valueText: canRefreshScopedSourceBalance ? '--' : undefined,
+        loading: showBalanceSkeleton,
+        ...balanceActionProps,
+      }}
+      balanceHelperProps={xmrBalanceDetails}
+      valueProps={{
+        value: amountPrice,
+        color:
+          inputLoading && direction === ESwapDirectionType.TO
+            ? '$textPlaceholder'
+            : undefined,
+        currency: settingsPersistAtom.currencyInfo.symbol,
+        moreComponent: valueMoreComponent,
+      }}
+      inputProps={{
+        loading: isSourceLookupPending,
+        ref: amountInputRef,
+        height: SWAP_AMOUNT_INPUT_HEIGHT,
+        fontSize: getFontSize(SWAP_AMOUNT_FONT_SIZE_TOKEN),
+        // Native text fields clip the amount to the box inside their
+        // padding, and the Input's vertical padding leaves that shorter
+        // than the digits.
+        ...(platformEnv.isNative ? { py: '$0' } : {}),
+        placeholder: '0.0',
+        // The receive amount is worked out from the pay amount, so its
+        // empty 0.0 sits lighter than the pay placeholder until a quote
+        // fills it. In Limit mode it is typed in and keeps the usual one.
+        ...(direction === ESwapDirectionType.TO && readOnly
+          ? { placeholderTextColor: '$neutral7' }
+          : {}),
+        readonly: readOnly || inputIsLoading,
+        color: inputIsLoading ? '$textPlaceholder' : amountInputColor,
+        style:
+          !platformEnv.isNative && readOnly
+            ? ({
+                caretColor: 'transparent',
+              } as unknown as StyleProp<TextStyle>)
+            : undefined,
+        inputAccessoryViewID: keyboardBarID,
+        // The caret stays and paste still works; the system keyboard
+        // doesn't come up
+        ...(keypadApplies ? { showSoftInputOnFocus: false } : {}),
+        // The card's label, without its From / To row
+        ...(usesAmountKeypad
+          ? {
+              'aria-label': intl.formatMessage({
+                id:
+                  direction === ESwapDirectionType.FROM
+                    ? ETranslations.swap_page_from
+                    : ETranslations.swap_page_to,
               }),
-          placeholder: '0.0',
-          readonly: readOnly || inputIsLoading,
-          color: inputIsLoading ? '$textPlaceholder' : amountInputColor,
-          style:
-            !platformEnv.isNative && readOnly
-              ? ({
-                  caretColor: 'transparent',
-                } as unknown as StyleProp<TextStyle>)
-              : undefined,
-          autoCorrect: false,
-          spellCheck: false,
-          autoComplete: 'off',
-          onFocus: onFromInputFocus,
-          onBlur: onFromInputBlur,
-          testID:
-            direction === ESwapDirectionType.FROM
-              ? SwapTestIDs.fromAmountInput
-              : SwapTestIDs.toAmountInput,
-        }}
-        tokenSelectorTriggerProps={tokenSelectorTriggerProps}
-        enableMaxAmount={!!(direction === ESwapDirectionType.FROM)}
+            }
+          : {}),
+        autoCorrect: false,
+        spellCheck: false,
+        autoComplete: 'off',
+        onFocus: onFromInputFocus,
+        onBlur: onFromInputBlur,
+        testID:
+          direction === ESwapDirectionType.FROM
+            ? SwapTestIDs.fromAmountInput
+            : SwapTestIDs.toAmountInput,
+      }}
+      tokenSelectorTriggerProps={tokenSelectorTriggerProps}
+      enableMaxAmount={
+        direction === ESwapDirectionType.FROM &&
+        !(isScopedSourceBalanceUnavailable && showBalanceSkeleton)
+      }
+      // The keypad's 100% is Max; a tap on the balance still fills it
+      hideMaxLabel={keypadApplies}
+    />
+  );
+  return (
+    <YStack
+      borderRadius="$3"
+      // An even 14pt inset: the header row's top padding, and under the
+      // footer row its own 8pt plus this.
+      pb="$1.5"
+      {...(direction === ESwapDirectionType.FROM
+        ? payCardProps
+        : SWAP_RECEIVE_CARD_SURFACE)}
+      // Without the From / To row, 8pt on top puts the token pill 14pt in,
+      // as on its right
+      {...(usesAmountKeypad ? { pt: '$2' } : {})}
+      // The keypad's 44pt switch arrow reaches 18pt up into the pay card, so
+      // 22pt under the balance row keeps a Top up or address chip there, which
+      // grows toward the middle with the balance, clear of it
+      {...(keypadApplies ? { pb: '$3.5' } : {})}
+      // Touches here keep the keypad up
+      onTouchStart={
+        keypadApplies ? amountKeypadStore?.markPayCardTouch : undefined
+      }
+    >
+      {usesAmountKeypad ? null : (
+        <XStack
+          pt="$3.5"
+          px="$3.5"
+          alignItems="center"
+          justifyContent="space-between"
+        >
+          <SwapAccountAddressContainer type={direction} />
+          {direction === ESwapDirectionType.FROM ? (
+            <SwapInputActions
+              fromToken={fromToken}
+              // Withheld while the cross-network account lookup is pending so
+              // the chip cannot open Receive for the previous network's account;
+              // a tap in that window resolves the account from activeAccount
+              // instead.
+              accountInfo={
+                swapAddressInfo.isAddressInfoReady ? accountInfo : undefined
+              }
+              activeAccount={activeAccount}
+              preserveAccountForNetwork={isScopedSource}
+              showPercentageInput={showPercentageInputDebounce}
+              percentageInputDisabled={
+                multiplierStatus !== 'ready' || isScopedSourceBalanceUnavailable
+              }
+              showActionBuy={showActionBuy}
+              // The chip shows for a zero or short balance, where the action
+              // button is already the top-up entry, so it stays subdued. Selling
+              // a stock token keeps the disabled insufficient-balance button,
+              // which leaves the chip as the only way to top up.
+              actionBuyHighlighted={Boolean(fromToken?.isStock)}
+              onDepositClose={refreshTokenBalance}
+              onSelectStage={onSelectPercentageStage}
+            />
+          ) : null}
+        </XStack>
+      )}
+      {keypadApplies ? (
+        <AmountRejectShake trigger={keypadRejectTick}>
+          {amountInput}
+        </AmountRejectShake>
+      ) : (
+        amountInput
+      )}
+      <SwapAmountKeyboardBar
+        nativeID={keyboardBarID}
+        disabled={
+          multiplierStatus !== 'ready' || isScopedSourceBalanceUnavailable
+        }
+        onSelectPercentageStage={onSelectPercentageStage}
       />
+      {keypadApplies && isRouteFocused ? (
+        <SwapAmountKeypad
+          visible={amountFocused}
+          token={token}
+          value={amountValue ?? ''}
+          onChange={handleKeypadChange}
+          onReject={handleKeypadReject}
+          disabled={readOnly || inputIsLoading}
+          stagesDisabled={
+            multiplierStatus !== 'ready' || isScopedSourceBalanceUnavailable
+          }
+          onSelectStage={onSelectPercentageStage}
+        />
+      ) : null}
     </YStack>
   );
 };

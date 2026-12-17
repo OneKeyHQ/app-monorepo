@@ -4,9 +4,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
-import type { EPageType } from '@onekeyhq/components';
+import type { EPageType, IElement } from '@onekeyhq/components';
 import {
+  BUTTON_DISABLED_COLORS,
   Button,
+  GlassButtonCapsule,
   Icon,
   KEYBOARD_AWARE_SCROLL_BOTTOM_OFFSET,
   Keyboard,
@@ -29,9 +31,11 @@ import {
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import { AmountInput } from '@onekeyhq/kit/src/components/AmountInput';
+import { AmountRejectShake } from '@onekeyhq/kit/src/components/AmountKeypad';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useDebounce } from '@onekeyhq/kit/src/hooks/useDebounce';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import {
   useSwapActions,
   useSwapFromTokenAmountAtom,
@@ -46,12 +50,17 @@ import { TradeTypeSelector } from '@onekeyhq/kit/src/views/Market/MarketDetailV2
 import { ESwapDirection } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/hooks/useTradeType';
 import type { IToken } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/SwapPanel/types';
 import { useStockDetail } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/hooks/StockDetailContext';
+import { SwapStockGetMore } from '@onekeyhq/kit/src/views/Swap/components/SwapStockGetMore';
 import {
-  type EJotaiContextStoreNames,
+  SwapStockIncomingFunds,
+  useSwapStockIncomingFunds,
+} from '@onekeyhq/kit/src/views/Swap/components/SwapStockIncomingFunds';
+import {
   useCurrencyPersistAtom,
   useInAppNotificationAtom,
   useSettingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms/jotaiContextStoreMap';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
@@ -76,6 +85,10 @@ import {
   type ISwapToken,
 } from '@onekeyhq/shared/types/swap/types';
 
+import {
+  SwapAmountKeyboardBar,
+  useSwapAmountKeyboardBarID,
+} from '../../components/SwapAmountKeyboardBar';
 import { SwapRateDifferenceText } from '../../components/SwapRateDifferenceText';
 import SwapRecentTokenPairsGroup from '../../components/SwapRecentTokenPairsGroup';
 import { SwapThirdPartyNotice } from '../../components/SwapThirdPartyNotice';
@@ -85,6 +98,7 @@ import { useRefreshQuoteWhenStockMarketReopens } from '../../hooks/useRefreshQuo
 import { useSwapAddressInfo } from '../../hooks/useSwapAccount';
 import { getSwapAccountNetworkWarningAccountId } from '../../hooks/useSwapAccount.utils';
 import { useShouldShowSwapLocalData } from '../../hooks/useSwapLocalDataVisibility';
+import { useSwapPercentageBarFlag } from '../../hooks/useSwapPercentageBarFlag';
 import {
   ESwapStockChannelAsyncStatus,
   ESwapStockChannelStage,
@@ -107,11 +121,14 @@ import { resolveSwapStockReviewToken } from '../../utils/swapStockReviewUtils';
 import { isQuoteRequestForStockTrade } from '../../utils/swapStockTradeControl';
 
 import SwapActionsState from './SwapActionsState';
-import { SwapStockHeaderRightActionContainer } from './SwapHeaderRightActionContainer';
+import { SwapAmountKeypad } from './SwapAmountKeypad';
+import { useSwapAmountKeypadStore } from './SwapAmountKeypadContext';
+import {
+  SwapSettingsHeaderButton,
+  SwapStockHeaderRightActionContainer,
+} from './SwapHeaderRightActionContainer';
 import { useSwapHistoryScrollToTop } from './SwapHistoryTradeAgainContext';
-import SwapInputActions, {
-  SWAP_PERCENTAGE_STAGE_IN_CARD_ON_NATIVE,
-} from './SwapInputActions';
+import SwapInputActions from './SwapInputActions';
 import { PercentageStageOnKeyboard } from './SwapInputContainer';
 import SwapPendingHistoryListComponent from './SwapPendingHistoryList';
 import SwapQuoteResult from './SwapQuoteResult';
@@ -191,6 +208,10 @@ interface ISwapStockDesktopContainerProps {
   // the positions span the page below both.
   chartPanelCapable?: boolean;
 }
+
+type ISwapStockMobileContainerProps = ISwapStockDesktopContainerProps & {
+  marketStockTrade?: boolean;
+};
 
 const STOCK_ESTIMATED_RECEIVE_PRIMARY_ROW_HEIGHT = 24;
 const STOCK_ESTIMATED_RECEIVE_SECONDARY_ROW_HEIGHT = 20;
@@ -699,6 +720,12 @@ function StockActionGate({
         disabled
         borderRadius="$full"
         childrenAsText={!hasPositiveInputAmount}
+        // The spinner is custom content, which Button would fade; like the
+        // Swap quote dots, it sits on Button's disabled fill instead.
+        {...(hasPositiveInputAmount && {
+          opacity: 1,
+          bg: BUTTON_DISABLED_COLORS.bg,
+        })}
       >
         {hasPositiveInputAmount ? (
           <Spinner
@@ -706,7 +733,7 @@ function StockActionGate({
             alignItems="center"
             justifyContent="center"
             size="small"
-            color="$iconInverse"
+            color="$icon"
           />
         ) : (
           intl.formatMessage({
@@ -779,12 +806,14 @@ function StockPayTokenPopoverContent({
   disableNativeToken,
   disableCurrentToken = true,
   onTokenPress,
+  stockFundingToken,
 }: {
   tokens: IToken[];
   currentSelectToken?: ISwapToken;
   disableNativeToken?: boolean;
   disableCurrentToken?: boolean;
   onTokenPress: (token: IToken) => void;
+  stockFundingToken?: ISwapToken;
 }) {
   const { closePopover } = usePopoverContext();
   return (
@@ -796,6 +825,11 @@ function StockPayTokenPopoverContent({
       enabledNum={[0]}
     >
       <TokenList
+        footer={
+          stockFundingToken ? (
+            <SwapStockGetMore token={stockFundingToken} />
+          ) : undefined
+        }
         currentSelectToken={
           disableCurrentToken ? currentSelectToken : undefined
         }
@@ -840,24 +874,34 @@ function StockTradeHeaderSkeleton() {
   );
 }
 
-function StockAmountInput({
+// Room for the incoming funds pill under the balance row. A fixed row keeps
+// the card height steady while the pill swaps its spinner for an icon.
+const STOCK_AMOUNT_INPUT_FOOTER_HEIGHT = 32;
+
+// Exported for its wiring test.
+export function StockAmountInput({
   fetchLoading,
   amountInputState,
   deferInitialContent,
   forceLoading,
+  storeName,
+  footer,
 }: Pick<ISwapStockDesktopContainerProps, 'fetchLoading' | 'storeName'> & {
   amountInputState: ReturnType<typeof useSwapStockAmountInputState>;
   deferInitialContent: boolean;
   forceLoading?: boolean;
+  footer?: ReactNode;
 }) {
-  const height = useSwapStockSelection() ? 114 : 124;
+  const height =
+    (useSwapStockSelection() ? 114 : 124) +
+    (footer ? STOCK_AMOUNT_INPUT_FOOTER_HEIGHT : 0);
   const intl = useIntl();
-  const [, setInAppNotification] = useInAppNotificationAtom();
   const {
     amountFiatValue,
     balanceActionsReady,
     balanceLoading,
     balanceRefreshing,
+    balanceRetryAvailable,
     currencySymbol,
     disableNativePayToken,
     displayBalance,
@@ -878,32 +922,46 @@ function StockAmountInput({
     selectPayToken,
     shouldRenderSkeleton,
   } = amountInputState;
+  const stockFundingToken =
+    isBuySide &&
+    storeName !== EJotaiContextStoreNames.swapStockFunding &&
+    (platformEnv.isWeb || platformEnv.isDesktop || platformEnv.isNative)
+      ? payToken
+      : undefined;
   const canOpenBuyPayTokenSelector =
-    isBuySide && selectablePayTokens.length > 1;
+    isBuySide && (selectablePayTokens.length > 1 || Boolean(stockFundingToken));
   const swapFromAddressInfo = useSwapAddressInfo(ESwapDirectionType.FROM);
   const [percentageInputStageShow, setPercentageInputStageShow] =
     useState(false);
+  const { raisePercentageBar, lowerPercentageBar } = useSwapPercentageBarFlag();
+  // On the Trade tab of phones and tablets (its page provides the keypad's
+  // store) the amount is typed on Swap's in-app keypad, up while the amount
+  // holds the focus; a Stocks panel elsewhere keeps the system keyboard
+  const amountKeypadStore = useSwapAmountKeypadStore();
+  const keypadApplies = Boolean(amountKeypadStore);
+  const isRouteFocused = useRouteIsFocused();
+  const [amountFocused, setAmountFocused] = useState(false);
+  // Bumped when the keypad refuses a key, which shakes the card
+  const [keypadRejectTick, setKeypadRejectTick] = useState(0);
+  const handleKeypadReject = useCallback(
+    () => setKeypadRejectTick((tick) => tick + 1),
+    [],
+  );
   const handleAmountInputFocus = useCallback(() => {
-    setPercentageInputStageShow(true);
-    // The flag raises the percentage bar above the Android keyboard; with
-    // the stages in the card there is no bar to raise.
-    if (SWAP_PERCENTAGE_STAGE_IN_CARD_ON_NATIVE) {
+    if (keypadApplies) {
+      setAmountFocused(true);
       return;
     }
-    setInAppNotification((value) => ({
-      ...value,
-      swapPercentageInputStageShowForNative: true,
-    }));
-  }, [setInAppNotification]);
+    setPercentageInputStageShow(true);
+    raisePercentageBar();
+  }, [keypadApplies, raisePercentageBar]);
   const handleAmountInputBlur = useCallback(() => {
-    setInAppNotification((value) => ({
-      ...value,
-      swapPercentageInputStageShowForNative: false,
-    }));
+    setAmountFocused(false);
+    lowerPercentageBar();
     setTimeout(() => {
       setPercentageInputStageShow(false);
     }, 200);
-  }, [setInAppNotification]);
+  }, [lowerPercentageBar]);
   const showPercentageInput = useMemo(
     () => Boolean(inputToken && (percentageInputStageShow || inputValue)),
     [inputToken, inputValue, percentageInputStageShow],
@@ -932,23 +990,37 @@ function StockAmountInput({
   const contentLoading = Boolean(
     forceLoading || shouldRenderSkeleton || deferInitialContent,
   );
+  // iPhones carry the percentage stages on a bar attached to the amount's
+  // keyboard. It mounts together with the text field: the loading skeleton
+  // has no field, and a bar mounted before its field never attaches. Once
+  // mounted it stays, disabled until the balance it works from is ready, so
+  // it does not drop out from under an open keyboard.
+  // The in-app keypad has its own quick amounts
+  const keyboardBarID = useSwapAmountKeyboardBarID(
+    !contentLoading && !keypadApplies,
+  );
   // No balance action while the content is still loading, same as before the
   // refresh control existed.
   const balanceActionProps = getSwapBalanceActionProps({
     isLoadedZero: !contentLoading && isBalanceLoadedZero,
+    isUnavailable: !contentLoading && balanceRetryAvailable,
     refreshing: balanceRefreshing,
     onRefresh: onBalanceRefreshPress,
     onMax:
       !contentLoading && balanceActionsReady ? onBalanceMaxPress : undefined,
   });
 
-  return (
+  const card = (
     <YStack
       testID={contentLoading ? SwapTestIDs.stockAmountInputSkeleton : undefined}
       h={height}
       bg="$bgSubdued"
       borderRadius="$4"
       overflow="hidden"
+      // Touches here keep the keypad up
+      onTouchStart={
+        keypadApplies ? amountKeypadStore?.markPayCardTouch : undefined
+      }
     >
       <XStack
         pt="$3.5"
@@ -973,12 +1045,13 @@ function StockAmountInput({
           activeAccount={swapFromAddressInfo.activeAccount}
           onDepositClose={onBalanceRefreshPress}
           showPercentageInput={Boolean(
-            showPercentageInputDebounce && !contentLoading,
+            showPercentageInputDebounce && !contentLoading && !keypadApplies,
           )}
-          percentageInputOnNative={SWAP_PERCENTAGE_STAGE_IN_CARD_ON_NATIVE}
           percentageInputDisabled={!balanceActionsReady}
           showActionBuy={showActionBuy && !contentLoading}
-          actionBuyHighlighted={!isBalanceLoadedZero}
+          // Buy side only, where a zero or short balance already turns the
+          // action button into the top-up entry.
+          actionBuyHighlighted={false}
           onSelectStage={onSelectPercentageStage}
         />
       </XStack>
@@ -997,7 +1070,7 @@ function StockAmountInput({
         }}
         balanceProps={{
           value: inputToken ? displayBalance : undefined,
-          loading: contentLoading || balanceLoading,
+          loading: contentLoading || (balanceLoading && !balanceRetryAvailable),
           hideIcon: true,
           tokenSymbol: inputToken?.symbol,
           ...balanceActionProps,
@@ -1006,8 +1079,12 @@ function StockAmountInput({
         inputProps={{
           loading: contentLoading,
           placeholder: '0.0',
+          inputAccessoryViewID: keyboardBarID,
           onFocus: handleAmountInputFocus,
           onBlur: handleAmountInputBlur,
+          // The caret stays and paste still works; the system keyboard
+          // doesn't come up
+          ...(keypadApplies ? { showSoftInputOnFocus: false } : {}),
           testID: SwapTestIDs.fromAmountInput,
         }}
         tokenSelectorTriggerProps={{
@@ -1025,15 +1102,14 @@ function StockAmountInput({
           showNetworkIconBorder: false,
           disabled: contentLoading || !canOpenBuyPayTokenSelector,
           popover:
-            !contentLoading &&
-            canOpenBuyPayTokenSelector &&
-            payTokens.length > 1
+            !contentLoading && canOpenBuyPayTokenSelector
               ? {
                   title: intl.formatMessage({
                     id: ETranslations.dexmarket_select_token,
                   }),
                   content: (
                     <StockPayTokenPopoverContent
+                      stockFundingToken={stockFundingToken}
                       tokens={payTokens}
                       currentSelectToken={payToken}
                       disableNativeToken={
@@ -1046,8 +1122,37 @@ function StockAmountInput({
               : undefined,
         }}
         enableMaxAmount={Boolean(inputToken) && !contentLoading}
+        // The keypad's 100% is Max; a tap on the balance still fills it
+        hideMaxLabel={keypadApplies}
       />
+      <SwapAmountKeyboardBar
+        nativeID={keyboardBarID}
+        disabled={!balanceActionsReady}
+        onSelectPercentageStage={onSelectPercentageStage}
+      />
+      {footer ? (
+        <XStack px="$3.5" pb="$3" justifyContent="flex-end">
+          {footer}
+        </XStack>
+      ) : null}
+      {keypadApplies && isRouteFocused ? (
+        <SwapAmountKeypad
+          visible={amountFocused}
+          token={inputToken}
+          value={inputValue ?? ''}
+          onChange={onAmountChange}
+          onReject={handleKeypadReject}
+          disabled={contentLoading}
+          stagesDisabled={!balanceActionsReady}
+          onSelectStage={onSelectPercentageStage}
+        />
+      ) : null}
     </YStack>
+  );
+  return keypadApplies ? (
+    <AmountRejectShake trigger={keypadRejectTick}>{card}</AmountRejectShake>
+  ) : (
+    card
   );
 }
 
@@ -1109,7 +1214,10 @@ function StockTradeTicket({
   );
   const swapFromAddressInfo = useSwapAddressInfo(ESwapDirectionType.FROM);
   const swapToAddressInfo = useSwapAddressInfo(ESwapDirectionType.TO);
-  const amountInputState = useSwapStockAmountInputState({ stockChannel });
+  const amountInputState = useSwapStockAmountInputState({
+    stockChannel,
+    fromAddressInfo: swapFromAddressInfo,
+  });
   const [settings] = useSettingsPersistAtom();
   const [quoteActionLock] = useSwapQuoteActionLockAtom();
   const [{ currencyMap }] = useCurrencyPersistAtom();
@@ -1247,6 +1355,22 @@ function StockTradeTicket({
     quoteMarketClosed: isCurrentQuoteMarketClosed,
     scopeKey: quoteScopeKey,
   });
+  const incomingFundsToken =
+    displayAmountInputState.isBuySide && !showStockTradeIdentitySkeleton
+      ? displayAmountInputState.inputToken
+      : undefined;
+  const incomingFunds = useSwapStockIncomingFunds({
+    token: incomingFundsToken,
+    receiverAddress: displayAmountInputState.balanceAccountAddress,
+  });
+  const incomingFundsPill =
+    incomingFundsToken && incomingFunds.funds ? (
+      <SwapStockIncomingFunds
+        token={incomingFundsToken}
+        funds={incomingFunds.funds}
+        onOpen={incomingFunds.onOpen}
+      />
+    ) : null;
   const stockActionGate = (
     <StockActionGate
       alerts={alerts}
@@ -1275,6 +1399,7 @@ function StockTradeTicket({
           deferInitialContent={deferInitialAmountContent}
           forceLoading={showStockTradeIdentitySkeleton}
           storeName={storeName}
+          footer={incomingFundsPill}
         />
         <StockEstimatedReceive
           model={receiveModel}
@@ -1571,9 +1696,10 @@ export function SwapStockDesktopContainer(
   );
 }
 
-function SwapStockMobileContent(props: ISwapStockDesktopContainerProps) {
+function SwapStockMobileContent(props: ISwapStockMobileContainerProps) {
   const {
     embedded,
+    marketStockTrade,
     pageType,
     storeName,
     onSelectToken,
@@ -1595,6 +1721,18 @@ function SwapStockMobileContent(props: ISwapStockDesktopContainerProps) {
     chartPanelCapable,
   } = props;
   const tabBarHeight = useScrollContentTabBarOffset();
+  const amountKeypadStore = useSwapAmountKeypadStore();
+  // Where this page's column is on screen, so the pay amount's keypad keeps
+  // to it (an iPad split view's left column)
+  const paneRef = useRef<IElement | null>(null);
+  const measurePane = useCallback(() => {
+    paneRef.current?.measureInWindow((x, _y, width) => {
+      amountKeypadStore?.setState({
+        paneX: Math.round(x),
+        paneWidth: Math.round(width),
+      });
+    });
+  }, [amountKeypadStore]);
   const scrollViewRef = useRef<KeyboardAwareScrollViewRef>(null);
   useSwapHistoryScrollToTop(scrollViewRef);
   const bottomOffset = KEYBOARD_AWARE_SCROLL_BOTTOM_OFFSET + 60;
@@ -1664,7 +1802,23 @@ function SwapStockMobileContent(props: ISwapStockDesktopContainerProps) {
     />
   );
 
-  return (
+  let tradeModalSettings: ReactNode;
+  if (marketStockTrade) {
+    tradeModalSettings = isDesktopModalPage ? (
+      <SwapStockHeaderRightActionContainer storeName={storeName} />
+    ) : (
+      <GlassButtonCapsule circular>
+        <SwapSettingsHeaderButton
+          pageType={pageType}
+          storeName={storeName}
+          swapType={ESwapTabSwitchType.STOCK}
+          iconSize="$6"
+        />
+      </GlassButtonCapsule>
+    );
+  }
+
+  const page = (
     <Keyboard.AwareScrollView
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
@@ -1672,6 +1826,9 @@ function SwapStockMobileContent(props: ISwapStockDesktopContainerProps) {
       showsVerticalScrollIndicator={false}
       contentContainerStyle={{ paddingBottom: tabBarHeight }}
       bottomOffset={bottomOffset}
+      // The in-app keypad isn't the system keyboard, which on-drag dismissal
+      // puts away
+      onScrollBeginDrag={amountKeypadStore?.handleScrollBeginDrag}
     >
       {embedded ? null : <SwapTipsContainer pageType={pageType} />}
       <YStack
@@ -1738,7 +1895,9 @@ function SwapStockMobileContent(props: ISwapStockDesktopContainerProps) {
           </XStack>
         ) : (
           <>
-            {embedded ? null : <SwapStockMobileHeader />}
+            {embedded ? null : (
+              <SwapStockMobileHeader tradeModalSettings={tradeModalSettings} />
+            )}
             {stockTradeTicket}
           </>
         )}
@@ -1746,15 +1905,22 @@ function SwapStockMobileContent(props: ISwapStockDesktopContainerProps) {
           <SwapStockMobilePositions
             networks={supportNetworksList}
             storeName={storeName}
+            lockToCurrentStock={marketStockTrade}
           />
         )}
       </YStack>
     </Keyboard.AwareScrollView>
   );
+  if (!amountKeypadStore) return page;
+  return (
+    <YStack flex={1} ref={paneRef} onLayout={measurePane}>
+      {page}
+    </YStack>
+  );
 }
 
 export function SwapStockMobileContainer(
-  props: ISwapStockDesktopContainerProps,
+  props: ISwapStockMobileContainerProps,
 ) {
   const { stockSpeedConfig, stockTradeToken, storeName } = props;
   return (

@@ -1,21 +1,11 @@
 import { useCallback } from 'react';
 
-import {
-  Accordion,
-  Icon,
-  SizableText,
-  Stack,
-  YStack,
-  useMedia,
-} from '@onekeyhq/components';
-import {
-  ANIMATE_ONLY_OPACITY,
-  ANIMATE_ONLY_TRANSFORM,
-} from '@onekeyhq/components/src/utils/animationConstants';
+import { SizableText, YStack, useMedia } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useUserWalletProfile } from '@onekeyhq/kit/src/hooks/useUserWalletProfile';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
+import { useIsEarnDesktopDesign } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { EModalRoutes } from '@onekeyhq/shared/src/routes/modal';
 import { EModalSwapRoutes } from '@onekeyhq/shared/src/routes/swap';
@@ -29,16 +19,21 @@ import {
   ESwapTabSwitchType,
 } from '@onekeyhq/shared/types/swap/types';
 
+import { FAQAccordion } from '../../components/FAQAccordion';
 import { EarnText } from '../../components/ProtocolDetails/EarnText';
 
 export function FAQSection({
   faqs,
   tokenInfo,
+  desktopEarnLayout,
 }: {
   faqs: IStakeEarnDetail['faqs'];
   tokenInfo?: IEarnTokenInfo;
+  desktopEarnLayout?: boolean;
 }) {
   const media = useMedia();
+  const isEarnDesktopDesign = useIsEarnDesktopDesign();
+  const isDesktopEarn = Boolean(desktopEarnLayout && isEarnDesktopDesign);
   const navigation = useAppNavigation();
   const {
     activeAccount: { wallet },
@@ -91,7 +86,7 @@ export function FAQSection({
     ],
   );
   return faqs?.items?.length ? (
-    <YStack pb="$8">
+    <YStack pb={isDesktopEarn ? 0 : '$8'}>
       {/* OK-59335: the server ships a section title alongside the items, it
           just was not rendered — the detail page showed a bare accordion */}
       {faqs.title?.text ? (
@@ -102,74 +97,31 @@ export function FAQSection({
           pb="$2"
         />
       ) : null}
-      <Accordion type="multiple">
-        {faqs.items.map((item, index) => (
-          <YStack key={String(index)}>
-            <Accordion.Item value={String(index)}>
-              <Accordion.Trigger
-                unstyled
-                flexDirection="row"
-                alignItems="center"
-                justifyContent="space-between"
-                borderWidth={0}
-                bg="$transparent"
-                p={0}
-                py="$5"
-                m={0}
-                cursor="pointer"
-              >
-                {({ open }: { open: boolean }) => (
-                  <>
-                    <SizableText
-                      textAlign="left"
-                      flex={1}
-                      size={media.gtMd ? '$headingLg' : '$headingMd'}
-                      color="$text"
-                      pr="$2"
-                    >
-                      {item.title.text}
-                    </SizableText>
-                    <Stack
-                      transition="quick"
-                      animateOnly={ANIMATE_ONLY_TRANSFORM}
-                      rotate={open ? '180deg' : '0deg'}
-                    >
-                      <Icon
-                        name="ChevronDownSmallOutline"
-                        color="$iconSubdued"
-                        size="$6"
-                      />
-                    </Stack>
-                  </>
-                )}
-              </Accordion.Trigger>
-              <Accordion.HeightAnimator transition="quick">
-                <Accordion.Content
-                  unstyled
-                  p={0}
-                  pt="$1"
-                  pb="$5"
-                  pr="$8"
-                  transition="100ms"
-                  animateOnly={ANIMATE_ONLY_OPACITY}
-                  enterStyle={{ opacity: 0 }}
-                  exitStyle={{ opacity: 0 }}
-                >
-                  <EarnText
-                    text={item.description}
-                    size="$bodyLg"
-                    color="$textSubdued"
-                    onAction={handleAction}
-                    underlineTextProps={{
-                      color: '$textInfo',
-                    }}
-                  />
-                </Accordion.Content>
-              </Accordion.HeightAnimator>
-            </Accordion.Item>
-          </YStack>
-        ))}
-      </Accordion>
+      <FAQAccordion
+        items={faqs.items}
+        renderTitle={(item) => (
+          <SizableText
+            textAlign="left"
+            flex={1}
+            size={media.gtMd ? '$headingLg' : '$headingMd'}
+            color="$text"
+            pr="$2"
+          >
+            {item.title.text}
+          </SizableText>
+        )}
+        renderContent={(item) => (
+          <EarnText
+            text={item.description}
+            size="$bodyLg"
+            color="$textSubdued"
+            onAction={handleAction}
+            underlineTextProps={{
+              color: '$textInfo',
+            }}
+          />
+        )}
+      />
     </YStack>
   ) : null;
 }

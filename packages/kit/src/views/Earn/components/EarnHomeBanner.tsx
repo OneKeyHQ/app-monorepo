@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { AppState, StyleSheet } from 'react-native';
+import { AppState, Platform, StyleSheet } from 'react-native';
 import { useReducedMotion } from 'react-native-reanimated';
 
 import {
@@ -21,6 +21,7 @@ import {
   ANIMATE_ONLY_OPACITY,
   ANIMATE_ONLY_TRANSFORM,
 } from '@onekeyhq/components/src/utils/animationConstants';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import type { IEarnPageBannerListItem } from '@onekeyhq/shared/types/earn';
 
@@ -28,7 +29,10 @@ import {
   handleDeepLinkUrl,
   tryHandleOneKeyUniversalLink,
 } from '../../../routes/config/deeplink';
+import { useIsEarnDesktopDesign } from '../hooks/useEarnLayout';
 import { EarnTestIDs } from '../testIDs';
+
+import { buildKeyboardPressProps } from './desktopHome/earnDesktopPressable';
 
 const BANNER_HEIGHT = 200;
 // Card 200 + 8 gap + 6 dot + 16 to the next section. Kept fixed so a cold
@@ -90,6 +94,16 @@ const BANNER_INFO_GLASS_EDGE_COLORS = [
 ];
 const BANNER_INFO_GLASS_EDGE_START = { x: 0, y: 0 } as const;
 const BANNER_INFO_GLASS_EDGE_END = { x: 1, y: 0 } as const;
+// Web: the element carrying the backdrop-filter takes the bottom radii too.
+// Inside a second rounded clip (the desktop app's content panel) Chromium
+// stops clipping the blur to the wrapper's corners, and they show square
+const BANNER_INFO_GLASS_CONTENT_STYLE = Platform.select({
+  web: {
+    flex: 1,
+    borderBottomLeftRadius: '$3',
+    borderBottomRightRadius: '$3',
+  } as const,
+});
 // Half of $bodyMdMedium's extra leading (20 - 14 = 6), which iOS places
 // entirely above the glyphs. Paint-only, so no script can be clipped by it.
 const BANNER_BUTTON_LABEL_NUDGE = {
@@ -122,12 +136,22 @@ const BANNER_SUBTITLE_MAX_BOUND_PAIR = 20;
 // After this long without artwork the bar shows anyway: a stalled image takes
 // ~30s to fail on iOS and never fails on Android (no network timeout).
 const BANNER_ARTWORK_PATIENCE_MS = 3000;
+// The desktop design keeps the card covered until its artwork shows, but not
+// forever: a stalled image would leave it a skeleton no one can tap
+const BANNER_DESKTOP_ARTWORK_PATIENCE_MS = 8000;
 
 type IBannerArtworkState = {
   uri: string;
-  // 'slow': still loading after BANNER_ARTWORK_PATIENCE_MS.
+  // 'slow': still loading after the layout's wait: BANNER_ARTWORK_PATIENCE_MS,
+  // or BANNER_DESKTOP_ARTWORK_PATIENCE_MS on the desktop design.
   status: 'displayed' | 'failed' | 'slow';
 };
+
+// Artwork already shown in this runtime shows at once when a card mounts
+// again: the carousel remounts its pages when its height changes (the hero
+// beside it growing or shrinking) and clones its edge pages to loop, and a
+// fresh card would hide its copy until the cached image reported in
+const displayedArtwork = new Set<string>();
 
 // iOS has no balanced line breaking, so wrapped copy can end on a lone word
 // ("…APR with / Bitway"). A no-break space between the last two words moves
@@ -174,6 +198,7 @@ function EarnHomeBannerInfoGlass() {
         borderBottomLeftRadius="$3"
         borderBottomRightRadius="$3"
         overflow="hidden"
+        contentStyle={BANNER_INFO_GLASS_CONTENT_STYLE}
       />
       <Stack
         position="absolute"
@@ -200,6 +225,7 @@ function EarnHomeBannerInfoGlass() {
 }
 
 function EarnHomeBannerItem({ item }: { item: IEarnPageBannerListItem }) {
+  const isDesktopDesign = useIsEarnDesktopDesign();
   const shouldSuppressPress = useCarouselPressSuppressor();
   const isDarkTheme = useThemeName() === 'dark';
   const reducedMotion = useReducedMotion();
@@ -223,9 +249,14 @@ function EarnHomeBannerItem({ item }: { item: IEarnPageBannerListItem }) {
   // Keyed by URL so a refreshed list that swaps the artwork starts loading
   // again instead of inheriting the old image's state.
   const [artwork, setArtwork] = useState<IBannerArtworkState>();
-  const artworkStatus =
-    artwork?.uri === item.backgroundImage ? artwork.status : 'loading';
+  let artworkStatus: IBannerArtworkState['status'] | 'loading' = 'loading';
+  if (artwork?.uri === item.backgroundImage) {
+    artworkStatus = artwork.status;
+  } else if (displayedArtwork.has(item.backgroundImage)) {
+    artworkStatus = 'displayed';
+  }
   const handleArtworkDisplay = useCallback(() => {
+    displayedArtwork.add(item.backgroundImage);
     setArtwork((current) =>
       current?.uri === item.backgroundImage && current.status === 'displayed'
         ? current
@@ -235,6 +266,9 @@ function EarnHomeBannerItem({ item }: { item: IEarnPageBannerListItem }) {
   const handleArtworkError = useCallback(() => {
     setArtwork({ uri: item.backgroundImage, status: 'failed' });
   }, [item.backgroundImage]);
+  const artworkPatienceMs = isDesktopDesign
+    ? BANNER_DESKTOP_ARTWORK_PATIENCE_MS
+    : BANNER_ARTWORK_PATIENCE_MS;
   useEffect(() => {
     if (artworkStatus !== 'loading') {
       return undefined;
@@ -245,17 +279,17 @@ function EarnHomeBannerItem({ item }: { item: IEarnPageBannerListItem }) {
           ? current
           : { uri: item.backgroundImage, status: 'slow' },
       );
-    }, BANNER_ARTWORK_PATIENCE_MS);
+    }, artworkPatienceMs);
     return () => clearTimeout(timer);
-  }, [artworkStatus, item.backgroundImage]);
-  // Until the artwork shows, the card stays one shimmer, like the cold-start
-  // skeleton. The copy only reads against its artwork, so a failed or slow
-  // image gets just the bar. Hidden layers take no touches or screen-reader
-  // focus, and the card is only a button once it shows something.
-  const showImageCopy = artworkStatus === 'displayed';
+  }, [artworkPatienceMs, artworkStatus, item.backgroundImage]);
+  const hasArtwork = artworkStatus === 'displayed';
   const showInfoContent = artworkStatus !== 'loading';
+  const hideDesktopArtwork = isDesktopDesign && !hasArtwork;
+  const showImageCopy = hasArtwork;
   const isPressable = Boolean(item.href) && showInfoContent;
-  const contentTransition = reducedMotion ? undefined : 'quick';
+  // On desktop the artwork and both text layers replace the placeholder together.
+  const contentTransition =
+    reducedMotion || isDesktopDesign ? undefined : 'quick';
 
   const hasImageCopy = Boolean(item.imageTitle || item.imageSubtitle);
 
@@ -274,7 +308,11 @@ function EarnHomeBannerItem({ item }: { item: IEarnPageBannerListItem }) {
     // responder wins, so it does not fire twice.
     <YStack
       testID={EarnTestIDs.bannerItem(item.bannerId)}
-      h={BANNER_HEIGHT}
+      // The page's height less the shadow's room under the card, not the
+      // height asked for: the pager measures its new height a moment after
+      // the ask, and a card taller than the old page lost its bar to the clip
+      flex={1}
+      mb={BANNER_SHADOW_ROOM_BOTTOM}
       // react-native-pager-view's viewport clips at the page edge, and a page
       // is exactly as wide as the carousel. Without this inset the card's
       // shadow is sliced off flush with its own left/right sides, which is
@@ -293,9 +331,14 @@ function EarnHomeBannerItem({ item }: { item: IEarnPageBannerListItem }) {
       {...(isPressable
         ? {
             role: 'button' as const,
-            cursor: 'pointer' as const,
+            cursor: platformEnv.isNativeAndroid
+              ? undefined
+              : ('pointer' as const),
             pressStyle: { scale: 0.98 },
             onPress: handlePress,
+            // Web only: a tab stop and Enter or Space, which a bare click
+            // handler lacks. The Join pill does the same, so it takes none
+            ...buildKeyboardPressProps(() => void handlePress(), 2),
           }
         : undefined)}
     >
@@ -304,17 +347,29 @@ function EarnHomeBannerItem({ item }: { item: IEarnPageBannerListItem }) {
         borderRadius="$3"
         borderCurve="continuous"
         overflow="hidden"
-        bg="$bgApp"
+        bg={hideDesktopArtwork ? '$bgSubdued' : '$bgApp'}
       >
         {/* Background image fills the card (OK-58503: the bottom bar floats
             over the image instead of splitting the card vertically) */}
-        <YStack position="absolute" top={0} right={0} left={0} bottom={0}>
+        <YStack
+          position="absolute"
+          top={0}
+          right={0}
+          left={0}
+          bottom={0}
+          opacity={hideDesktopArtwork ? 0 : 1}
+        >
           <Image
             w="100%"
             h="100%"
             src={item.backgroundImage}
             resizeMode="cover"
-            placeholder={<Skeleton w="100%" h="100%" radius="square" />}
+            fadeDuration={isDesktopDesign ? 0 : undefined}
+            placeholder={
+              isDesktopDesign ? undefined : (
+                <Skeleton w="100%" h="100%" radius="square" />
+              )
+            }
             fallback={<Stack w="100%" h="100%" bg="$bgSubdued" />}
             onDisplay={handleArtworkDisplay}
             onError={handleArtworkError}
@@ -379,6 +434,7 @@ function EarnHomeBannerItem({ item }: { item: IEarnPageBannerListItem }) {
                 its parents, breaks the effect until the animation ends. */}
             {showInfoContent ? <EarnHomeBannerInfoGlass /> : null}
             <XStack
+              collapsable={platformEnv.isNativeAndroid ? false : undefined}
               flex={1}
               px="$3"
               gap="$3"
@@ -460,6 +516,18 @@ function EarnHomeBannerItem({ item }: { item: IEarnPageBannerListItem }) {
             </XStack>
           </YStack>
         </Theme>
+        {isDesktopDesign && !showInfoContent ? (
+          <Skeleton
+            position="absolute"
+            top={0}
+            right={0}
+            bottom={0}
+            left={0}
+            w="100%"
+            h="100%"
+            radius="square"
+          />
+        ) : null}
       </YStack>
     </YStack>
   );
@@ -469,11 +537,15 @@ export function EarnHomeBanner({
   banners,
   isLoading,
   autoPlayEnabled = true,
+  cardHeight = BANNER_HEIGHT,
 }: {
   banners: IEarnPageBannerListItem[];
   isLoading: boolean;
   autoPlayEnabled?: boolean;
+  /** Height reserved by the desktop home layout. */
+  cardHeight?: number;
 }) {
+  const isDesktopDesign = useIsEarnDesktopDesign();
   const [isAppActive, setIsAppActive] = useState(
     () => AppState.currentState === 'active',
   );
@@ -487,6 +559,8 @@ export function EarnHomeBanner({
     return () => subscription.remove();
   }, []);
 
+  const blockHeight =
+    cardHeight + EARN_HOME_BANNER_BLOCK_HEIGHT - BANNER_HEIGHT;
   const validBanners = useMemo(
     () =>
       banners.filter(
@@ -503,19 +577,19 @@ export function EarnHomeBanner({
     [],
   );
 
+  const cardPlaceholder = (
+    <YStack flex={1} px={BANNER_SHADOW_ROOM}>
+      <Skeleton h={cardHeight} borderRadius="$3" borderCurve="continuous" />
+    </YStack>
+  );
+
   if (isLoading && validBanners.length === 0) {
     return (
-      <YStack
-        h={EARN_HOME_BANNER_BLOCK_HEIGHT}
-        px={BANNER_CONTAINER_PADDING}
-        pb="$3"
-      >
-        <Skeleton
-          h={BANNER_HEIGHT}
-          mx={BANNER_SHADOW_ROOM}
-          borderRadius="$3"
-          borderCurve="continuous"
-        />
+      <YStack h={blockHeight} px={BANNER_CONTAINER_PADDING} pb="$3">
+        {/* The card's inset goes on a box around the skeleton: a skeleton
+            takes its box's full width, so a margin on it would only shift it
+            past the card's right edge */}
+        {cardPlaceholder}
       </YStack>
     );
   }
@@ -527,19 +601,21 @@ export function EarnHomeBanner({
   return (
     <YStack
       testID={EarnTestIDs.banner}
-      h={EARN_HOME_BANNER_BLOCK_HEIGHT}
+      h={blockHeight}
       px={BANNER_CONTAINER_PADDING}
       pb="$3"
     >
       <Carousel
         data={validBanners}
         renderItem={renderItem}
+        layoutPlaceholder={isDesktopDesign ? cardPlaceholder : undefined}
+        preservePageOnHeightChange={isDesktopDesign}
         autoPlayInterval={5000}
         autoPlayEnabled={autoPlayEnabled && isAppActive}
         loop={validBanners.length > 1}
         infinite
         showPagination={validBanners.length > 1}
-        containerStyle={{ height: BANNER_HEIGHT + BANNER_SHADOW_ROOM_BOTTOM }}
+        containerStyle={{ height: cardHeight + BANNER_SHADOW_ROOM_BOTTOM }}
         paginationContainerStyle={{ mt: BANNER_PAGINATION_OFFSET }}
         renderPaginationItem={({ activeDotStyle, onPress }, index) => (
           <YStack

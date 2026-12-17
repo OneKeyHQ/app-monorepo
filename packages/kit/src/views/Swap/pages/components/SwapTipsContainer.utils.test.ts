@@ -91,6 +91,18 @@ describe('SwapTipsContainer utils', () => {
         swapType: ESwapTabSwitchType.STOCK,
       }),
     ).toBe(false);
+    expect(
+      shouldShowSwapTips({
+        effectiveTab: [ESwapTipsEffectiveTab.TWAP],
+        swapType: ESwapTabSwitchType.TWAP,
+      }),
+    ).toBe(true);
+    expect(
+      shouldShowSwapTips({
+        effectiveTab: [ESwapTipsEffectiveTab.TWAP],
+        swapType: ESwapTabSwitchType.SWAP,
+      }),
+    ).toBe(false);
   });
 
   it('supports multiple configured tabs without adding page-level conditions', () => {

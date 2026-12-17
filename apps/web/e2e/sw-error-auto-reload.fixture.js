@@ -1,6 +1,9 @@
 import { syncWebRouteNotFoundState } from '@onekeyhq/kit/src/routes/config/webDappUrlFallback';
 
-import { createServiceWorkerVersionProtocol } from '../src/serviceWorkerVersionProtocol';
+import {
+  createServiceWorkerVersionProtocol,
+  nudgeWaitingServiceWorker,
+} from '../src/serviceWorkerVersionProtocol';
 
 const version = process.env.WEB_E2E_CLIENT_VERSION;
 const protocol = createServiceWorkerVersionProtocol({
@@ -32,7 +35,7 @@ function renderApp() {
     return;
   }
   if (pathname === '/' || pathname === '/swap') {
-    renderTestView('v670-home', 'v6.7.0 Home');
+    renderTestView('recovery-home', 'Route recovery build home');
     return;
   }
   renderTestView('not-found', 'NotFound');
@@ -44,17 +47,48 @@ function renderApp() {
 
 globalThis.addEventListener('load', () => {
   renderApp();
+  const scriptURL = `/service-worker.js?tradingviewEmbedProtocol=1&appBuild=${encodeURIComponent(version)}`;
+  console.info('[sw-fixture] Registering recovery service worker', scriptURL);
   void navigator.serviceWorker
-    .register(
-      `/service-worker.js?tradingviewEmbedProtocol=1&appBuild=${encodeURIComponent(version)}`,
-      { scope: '/', updateViaCache: 'none' },
-    )
-    .then(() => {
-      protocol.setup();
-      return navigator.serviceWorker.ready;
+    .register(scriptURL, { scope: '/', updateViaCache: 'none' })
+    .then((registration) => {
+      nudgeWaitingServiceWorker(registration);
+      const markProtocolReady = ({ data }) => {
+        if (
+          data?.type === 'VERSION_STATE' &&
+          data.payload?.activeVersion === version
+        ) {
+          navigator.serviceWorker.removeEventListener(
+            'message',
+            markProtocolReady,
+          );
+          document.documentElement.dataset.versionProtocolReady = 'true';
+        }
+      };
+      navigator.serviceWorker.addEventListener('message', markProtocolReady);
+      // Do not wake the outgoing worker with a version check while Chrome is
+      // stopping it to activate this release's worker.
+      function startProtocolWhenControlled() {
+        const controller = navigator.serviceWorker.controller;
+        if (controller?.scriptURL !== new URL(scriptURL, location.href).href) {
+          return;
+        }
+        navigator.serviceWorker.removeEventListener(
+          'controllerchange',
+          startProtocolWhenControlled,
+        );
+        protocol.setup();
+      }
+      navigator.serviceWorker.addEventListener(
+        'controllerchange',
+        startProtocolWhenControlled,
+      );
+      startProtocolWhenControlled();
     })
-    .then(() => {
-      protocol.requestVersionCheck();
-      document.documentElement.dataset.versionProtocolReady = 'true';
+    .catch((error) => {
+      console.error(
+        '[sw-fixture] Recovery service worker registration failed',
+        error,
+      );
     });
 });

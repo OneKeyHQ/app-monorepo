@@ -26,6 +26,10 @@ const PANEL_IDS = [
   'panel-4',
 ] as const;
 
+/** Every panel of the largest preset, the first one included. */
+export const TRADING_VIEW_NATIVE_MULTI_CHART_PANEL_IDS: readonly string[] =
+  PANEL_IDS;
+
 export const TRADING_VIEW_NATIVE_MULTI_CHART_MIN_PANEL_WIDTH = 240;
 export const TRADING_VIEW_NATIVE_MULTI_CHART_MIN_PANEL_HEIGHT = 160;
 
@@ -107,7 +111,10 @@ export function isTradingViewNativeMultiChartPreset(
   );
 }
 
-function normalizeSource(value: unknown): ITradingViewNativeSource | undefined {
+/** Persisted sources are untrusted: older builds and other runtimes write them. */
+export function normalizeTradingViewNativeSource(
+  value: unknown,
+): ITradingViewNativeSource | undefined {
   if (!isRecord(value)) return undefined;
   if (value.kind === 'hyperliquid') {
     return isNonEmptyString(value.coin) &&
@@ -182,7 +189,7 @@ export function normalizeTradingViewNativeMultiChartLayout(
     for (const id of PANEL_IDS) {
       const panel = input.panels[id];
       if (isRecord(panel)) {
-        const source = normalizeSource(panel.source);
+        const source = normalizeTradingViewNativeSource(panel.source);
         const next: ITradingViewNativeMultiChartPanelState = {};
         if (source) next.source = source;
         // The first panel keeps the host's own indicators.
@@ -218,6 +225,11 @@ export function normalizeTradingViewNativeMultiChartLayout(
       if (typeof isSynced === 'boolean') sync[option] = isSynced;
     }
   }
+  // Only means something beside the option it was saved with.
+  const intervalSyncStart =
+    sync.interval === true && isNonEmptyString(input.intervalSyncStart)
+      ? input.intervalSyncStart
+      : undefined;
   const activePanelId = PANEL_IDS.find((id) => id === input.activePanelId);
   const revision =
     typeof input.revision === 'number' &&
@@ -237,6 +249,7 @@ export function normalizeTradingViewNativeMultiChartLayout(
     panels,
     ...(Object.keys(sizes).length ? { sizes } : {}),
     ...(Object.keys(sync).length ? { sync } : {}),
+    ...(intervalSyncStart ? { intervalSyncStart } : {}),
     ...(revision ? { revision } : {}),
     ...(writeId ? { writeId } : {}),
   };
@@ -258,14 +271,30 @@ export function getTradingViewNativeMultiChartSync(
   return { ...NOTHING_SYNCED, ...layout.sync };
 }
 
+/**
+ * Turns a sync option on or off. `intervalStart` goes with the interval
+ * option turned on: the interval of the chart it was turned on in, which the
+ * panels then take.
+ */
 export function setTradingViewNativeMultiChartSync(
   layout: ITradingViewNativeMultiChartLayout,
   option: ITradingViewNativeMultiChartSyncOption,
   isSynced: boolean,
+  intervalStart?: string,
 ): ITradingViewNativeMultiChartLayout {
-  return getTradingViewNativeMultiChartSync(layout)[option] === isSynced
-    ? layout
-    : { ...layout, sync: { ...layout.sync, [option]: isSynced } };
+  if (getTradingViewNativeMultiChartSync(layout)[option] === isSynced) {
+    return layout;
+  }
+  const next: ITradingViewNativeMultiChartLayout = {
+    ...layout,
+    sync: { ...layout.sync, [option]: isSynced },
+  };
+  if (option === 'interval') {
+    // An interval saved for an earlier start is never one to start from again.
+    delete next.intervalSyncStart;
+    if (isSynced && intervalStart) next.intervalSyncStart = intervalStart;
+  }
+  return next;
 }
 
 export function getTradingViewNativeMultiChartPanelIds(
@@ -411,16 +440,6 @@ export function getTradingViewNativeMultiChartRects(
   return PRESET_DEFINITIONS[preset].cells.map((item) =>
     getCellRect(item, sizes),
   );
-}
-
-export function getTradingViewNativeMultiChartEqualRects(
-  preset: ITradingViewNativeMultiChartPreset,
-) {
-  const definition = PRESET_DEFINITIONS[preset];
-  return getTradingViewNativeMultiChartRects(preset, {
-    columns: getEqualTracks(definition.columns),
-    rows: getEqualTracks(definition.rows),
-  });
 }
 
 export function getTradingViewNativeMultiChartDividers(

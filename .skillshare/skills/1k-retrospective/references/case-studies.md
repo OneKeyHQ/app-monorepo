@@ -1,6 +1,6 @@
 # Bug Fix Case Studies
 
-Record only bug fixes with non-obvious, reusable lessons that help diagnose or prevent similar failures. Ordinary fixes do not require an entry; follow the selection criteria in `.cursor/rules/self-testing.mdc`. Do NOT reorder or delete entries — the `1k-retrospective` skill reads this file to analyze patterns and propose rule updates.
+Record only bug fixes with non-obvious, reusable lessons that help diagnose or prevent similar failures. Ordinary fixes do not require an entry; follow the selection criteria in [self-testing.md](self-testing.md). Do NOT reorder or delete entries — the `1k-retrospective` skill reads this file to analyze patterns and propose rule updates.
 
 ---
 
@@ -1751,3 +1751,10 @@ Record only bug fixes with non-obvious, reusable lessons that help diagnose or p
 **Root Cause**: Omitted or undefined changelog fields could not overwrite the stale snapshot. Once an explicit clear reached the open dialog, its empty-card branch removed the update and support actions along with the carousel.
 **Fix**: Persist null for cleared cards and keep the existing pre-install actions when the carousel disappears. Regression tests exercise the stale snapshot merge and a force update whose cards disappear while its store action remains available.
 **Catchable by**: Sections 4 and 6: Check both the persisted clear across runtime boundaries and the live transition to empty optional content while a blocking dialog stays open.
+
+## Case: Perps chart blocked the iOS swipe-back that Market detail allowed (OK-68383)
+**Date**: 2026-12-02 | **Platforms**: iOS (main UI runtime), every page hosting the native chart; Android's system back is unaffected.
+**Symptom**: On the Perps market page a drag from the left edge over the chart panned the chart instead of going back, on iOS 26 and before. The same drag on Market detail went back.
+**Root Cause**: The chart's pan activates after 4pt and wins over both the system edge pan and iOS 26's content pop. Only Market detail provided the 32pt start-edge reservation the chart gestures honor (OK-64931), so any other host page, Perps among them, had none.
+**Fix**: `TradingViewNative` derives the reservation itself from the screen it renders on (`useBackSwipeEdgeWidth`: iOS, not the stack root) and provides it to its gestures; Market detail uses the same hook and constant. The fullscreen chart renders outside that provider and keeps the whole width. Before iOS 26 the edge between the system edge and 32pt neither pans the chart nor goes back; Market's `fullScreenGestureEnabled` answer was not reused, because `RNSPanGestureRecognizer` has no direction check and would also claim vertical scrolls that start within its response distance.
+**Catchable by**: Section 4: a gesture contract a shared component needs from its hosts belongs to the component, not to each page. Section 8: verify swipe-back over the chart on each host and on iOS 26 and earlier. On iOS 26 simulators synthesized pans reach the content pop from any x; on iOS 18 the system edge pan needs a drag from x=1 held about 200ms (`agent-device gesture pan 1 <y> 300 0 600 --hold-ms 200`), and agent-device's edge back swipe has no touchscreen HID service there.

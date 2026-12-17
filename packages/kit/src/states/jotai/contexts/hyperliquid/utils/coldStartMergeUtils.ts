@@ -1,10 +1,18 @@
 import { getActivePerpAssetPositions } from '@onekeyhq/shared/src/utils/hyperliquidPortfolioUtils';
+import {
+  isPredictionMarketInstrument,
+  isSpotInstrument,
+} from '@onekeyhq/shared/src/utils/perpsUtils';
 import type {
   IPerpsAssetPosition,
   IPerpsFrontendOrder,
 } from '@onekeyhq/shared/types/hyperliquid/sdk';
 
 import { normalizePerpsAccountAddress } from './accountSwitchCleanup';
+
+export function isPerpOpenOrder({ coin }: IPerpsFrontendOrder) {
+  return !isSpotInstrument(coin) && !isPredictionMarketInstrument(coin);
+}
 
 export function filterCanceledOpenOrders<T extends IPerpsFrontendOrder>(
   openOrders: T[],

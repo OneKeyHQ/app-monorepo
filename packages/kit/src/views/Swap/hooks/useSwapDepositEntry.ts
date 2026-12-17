@@ -3,12 +3,17 @@ import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { useIntl } from 'react-intl';
 
 import { Toast } from '@onekeyhq/components';
+import { blockIfWalletLocalSecretEnvelopeUnavailable } from '@onekeyhq/kit/src/components/LocalSecretEnvelopeRecovery/walletLocalSecretEnvelopeGuard';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import type { IAccountSelectorActiveAccountInfo } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import type { IReceiveStockTopUpParams } from '@onekeyhq/shared/src/routes/receive';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
-import { openSwapDepositEntry } from '../utils/swapDepositEntryUtils';
+import {
+  hasResolvedSwapDepositAccount,
+  openSwapDepositEntry,
+} from '../utils/swapDepositEntryUtils';
 
 import { getTokenIdentityKey } from './swapStockChannelUtils';
 import { resolveSwapNetworkAccount } from './useSwapAccount';
@@ -28,12 +33,16 @@ import { resolveSwapNetworkAccount } from './useSwapAccount';
 // longer selected is discarded.
 function buildSwapDepositSelectionKey({
   token,
+  accountInfo,
   activeAccount,
   enabled,
+  preserveAccountForNetwork,
 }: {
   token?: ISwapToken;
+  accountInfo?: IAccountSelectorActiveAccountInfo;
   activeAccount?: IAccountSelectorActiveAccountInfo;
   enabled: boolean;
+  preserveAccountForNetwork: boolean;
 }) {
   return [
     getTokenIdentityKey(token),
@@ -41,6 +50,8 @@ function buildSwapDepositSelectionKey({
     activeAccount?.indexedAccount?.id,
     activeAccount?.account?.id,
     activeAccount?.dbAccount?.id,
+    preserveAccountForNetwork,
+    preserveAccountForNetwork ? accountInfo?.account?.id : undefined,
     enabled,
   ].join('|');
 }
@@ -51,13 +62,19 @@ export function useSwapDepositEntryPress({
   activeAccount,
   onClose,
   enabled = true,
+  preserveAccountForNetwork = false,
   logLowBalance = true,
+  getStockTopUp,
 }: {
   token?: ISwapToken;
   accountInfo?: IAccountSelectorActiveAccountInfo;
   activeAccount?: IAccountSelectorActiveAccountInfo;
   onClose: () => void;
   enabled?: boolean;
+  preserveAccountForNetwork?: boolean;
+  // Asked when the deposit page opens: a stock buy answers with what the page
+  // needs to also offer a swap into the pay token (see useSwapStockTopUp).
+  getStockTopUp?: () => IReceiveStockTopUpParams | undefined;
   // Passed through to openSwapDepositEntry; always-visible deposit entries
   // (the Pro panel's Top up chip) set false so they do not count the
   // low-balance funnel event.
@@ -71,7 +88,9 @@ export function useSwapDepositEntryPress({
     activeAccount,
     onClose,
     enabled,
+    preserveAccountForNetwork,
     logLowBalance,
+    getStockTopUp,
   });
   latest.current = {
     token,
@@ -79,7 +98,9 @@ export function useSwapDepositEntryPress({
     activeAccount,
     onClose,
     enabled,
+    preserveAccountForNetwork,
     logLowBalance,
+    getStockTopUp,
   };
   // Selection key of the in-flight on-demand lookup. One lookup per selection:
   // repeated taps for the same selection dedupe, while a press for a new
@@ -110,6 +131,14 @@ export function useSwapDepositEntryPress({
     void (async () => {
       const pressed = latest.current;
       if (!pressed.enabled) return;
+      // A form-scoped source has to settle before offering its Receive
+      // address. The ordinary on-demand lookup uses the wallet preference.
+      if (
+        pressed.preserveAccountForNetwork &&
+        !hasResolvedSwapDepositAccount(pressed.token, pressed.accountInfo)
+      ) {
+        return;
+      }
       const pressedKey = buildSwapDepositSelectionKey(pressed);
       if (resolvingKeyRef.current === pressedKey) return;
       const requestId = latestRequestIdRef.current + 1;
@@ -149,11 +178,34 @@ export function useSwapDepositEntryPress({
       }
       if (!mountedRef.current) return;
       if (requestId !== latestRequestIdRef.current) return;
+      if (
+        await blockIfWalletLocalSecretEnvelopeUnavailable({
+          walletId:
+            depositAccountInfo?.wallet?.id ?? pressed.activeAccount?.wallet?.id,
+          accountId:
+            depositAccountInfo?.dbAccount?.id ??
+            depositAccountInfo?.account?.id ??
+            pressed.activeAccount?.dbAccount?.id ??
+            pressed.activeAccount?.account?.id,
+          presentDialog: (show) => {
+            if (!mountedRef.current) return;
+            if (requestId !== latestRequestIdRef.current) return;
+            show();
+          },
+        })
+      ) {
+        return;
+      }
+      if (!mountedRef.current) return;
+      if (requestId !== latestRequestIdRef.current) return;
+      if (buildSwapDepositSelectionKey(latest.current) !== pressedKey) return;
       const opened = openSwapDepositEntry({
         navigation,
         token: pressed.token,
         accountInfo: depositAccountInfo,
         onClose: latest.current.onClose,
+        preserveAccountForNetwork: pressed.preserveAccountForNetwork,
+        stockTopUp: latest.current.getStockTopUp?.(),
         logLowBalance: latest.current.logLowBalance,
       });
       // A pressable entry only ends up here without an account when the

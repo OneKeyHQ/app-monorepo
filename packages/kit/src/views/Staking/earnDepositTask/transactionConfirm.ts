@@ -1,9 +1,6 @@
-import { HardwareErrorCode } from '@onekeyfe/hd-shared';
-
 import type { useSignatureConfirm } from '@onekeyhq/kit/src/hooks/useSignatureConfirm';
-import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
-import type { IOneKeyError } from '@onekeyhq/shared/src/errors/types/errorTypes';
-import { isHardwareErrorByCode } from '@onekeyhq/shared/src/errors/utils/deviceErrorUtils';
+import { createEarnPreActionTracker } from '@onekeyhq/kit/src/views/Earn/tasks/earnPreActionTracker';
+import { BeforeSendAbortError } from '@onekeyhq/shared/src/errors/BeforeSendAbortError';
 import type { ISendTxOnSuccessData } from '@onekeyhq/shared/types/tx';
 
 type INavigateToTxConfirm = ReturnType<
@@ -18,6 +15,7 @@ type ITransactionParams = Pick<
   | 'useFeeInTx'
   | 'feeInfoEditable'
   | 'isNavigationCurrent'
+  | 'onBeforePreActions'
   | 'onLateBroadcastAccepted'
 >;
 
@@ -25,41 +23,54 @@ export type IEarnTxConfirmResult =
   | { status: 'success'; data: ISendTxOnSuccessData[] }
   | { status: 'cancel' };
 
+/**
+ * Opens the confirmation and waits for how it ends: sent, or closed. As any
+ * send's, an attempt that fails leaves the confirmation open, for the user to
+ * try again there or close it; nothing settles until then. Rejects only when
+ * the confirmation could not be opened.
+ */
 export function waitForEarnTransactionConfirm({
   navigationToTxConfirm,
-  expiredMessage,
   signal,
   beforeSendGuard,
   canSendNow,
-  allowDeviceRejectionRetry,
-  allowManualResubmission,
   onSendStarted,
   onSendBlocked,
+  onUncertainFailure,
+  onPreActionsUncertain,
   onSubmitted,
   onConfirmSuccess,
-  onUncertainFailure,
   ...params
 }: ITransactionParams & {
   navigationToTxConfirm: INavigateToTxConfirm;
-  expiredMessage: string;
   signal?: AbortSignal;
-  beforeSendGuard?: () => Promise<void>;
+  beforeSendGuard?: (
+    params?: Parameters<
+      NonNullable<Parameters<INavigateToTxConfirm>[0]['onBeforeSend']>
+    >[0],
+  ) => Promise<void>;
   canSendNow?: () => boolean;
-  allowDeviceRejectionRetry?: boolean;
-  allowManualResubmission?: boolean;
+  // A send of this confirmation is starting; throws when its step is over
   onSendStarted?: () => void;
+  // That send did not go through, and the confirmation is still open
   onSendBlocked?: () => void;
+  onUncertainFailure?: () => void;
+  onPreActionsUncertain?: () => void;
   onSubmitted?: (
     data: ISendTxOnSuccessData[],
     options?: { lateAfterSettlement: boolean },
   ) => void;
   onConfirmSuccess?: () => void;
-  onUncertainFailure?: () => void;
 }): Promise<IEarnTxConfirmResult> {
   return new Promise((resolve, reject) => {
     let settled = false;
-    let sendStarted = false;
-    let sendGuardInProgress = false;
+    let sending = false;
+    const preActions = createEarnPreActionTracker();
+    const notifyUncertain = () => {
+      if (settled) return;
+      if (sending) onUncertainFailure?.();
+      else if (preActions.mayHaveSideEffects) onPreActionsUncertain?.();
+    };
 
     const resolveOnce = (result: IEarnTxConfirmResult) => {
       if (settled) return;
@@ -74,16 +85,25 @@ export function waitForEarnTransactionConfirm({
       reject(error);
     };
     function onAbort() {
-      try {
-        if (!settled && sendStarted) onUncertainFailure?.();
-      } finally {
-        resolveOnce({ status: 'cancel' });
-      }
+      notifyUncertain();
+      resolveOnce({ status: 'cancel' });
     }
-    const isExpired = () =>
+    // The form this confirmation belongs to has moved on
+    const isStale = () =>
       settled ||
-      signal?.aborted ||
-      (params.isNavigationCurrent && !params.isNavigationCurrent());
+      Boolean(signal?.aborted) ||
+      Boolean(params.isNavigationCurrent && !params.isNavigationCurrent());
+    // Such a confirmation closes instead of sending
+    const closeStale = () =>
+      new BeforeSendAbortError('Earn confirmation closed', () => {
+        onAbort();
+        return true;
+      });
+    const rollBack = () => {
+      if (!sending) return;
+      sending = false;
+      if (!settled) onSendBlocked?.();
+    };
     if (signal?.aborted) {
       onAbort();
       return;
@@ -91,106 +111,55 @@ export function waitForEarnTransactionConfirm({
     signal?.addEventListener('abort', onAbort, { once: true });
     void navigationToTxConfirm({
       ...params,
-      onBeforeSend: () => {
-        if (!allowManualResubmission) {
-          if (isExpired() || sendStarted || sendGuardInProgress)
-            throw new OneKeyLocalError(expiredMessage);
-          const markSending = () => {
-            if (
-              isExpired() ||
-              sendStarted ||
-              sendGuardInProgress ||
-              (canSendNow && !canSendNow())
-            )
-              throw new OneKeyLocalError(expiredMessage);
-            sendGuardInProgress = true;
-            try {
-              onSendStarted?.();
-              if (isExpired() || (canSendNow && !canSendNow()))
-                throw new OneKeyLocalError(expiredMessage);
-              sendStarted = true;
-            } catch (error) {
-              onSendBlocked?.();
-              throw error;
-            } finally {
-              sendGuardInProgress = false;
-            }
-          };
-          if (beforeSendGuard) return beforeSendGuard().then(markSending);
-          markSending();
-          return;
-        }
-        if (isExpired() || sendGuardInProgress)
-          throw new OneKeyLocalError(expiredMessage);
-        sendGuardInProgress = true;
-        const markSending = () => {
-          if (isExpired() || (canSendNow && !canSendNow()))
-            throw new OneKeyLocalError(expiredMessage);
-          const firstSend = !sendStarted;
-          try {
-            if (firstSend) onSendStarted?.();
-            if (isExpired() || (canSendNow && !canSendNow()))
-              throw new OneKeyLocalError(expiredMessage);
-            sendStarted = true;
-          } catch (error) {
-            if (firstSend) onSendBlocked?.();
-            throw error;
-          }
-        };
-        if (beforeSendGuard)
-          return Promise.resolve()
-            .then(beforeSendGuard)
-            .then(markSending)
-            .finally(() => {
-              sendGuardInProgress = false;
-            });
+      onBeforePreActions: (...args) => {
+        if (isStale()) throw closeStale();
+        return params.onBeforePreActions?.(...args);
+      },
+      onPreActionsLifecycle: (event) => {
+        preActions.record(event);
+      },
+      onBeforeSend: async (sendParams) => {
+        preActions.beforeSend(sendParams);
+        if (isStale()) throw closeStale();
         try {
-          markSending();
-        } finally {
-          sendGuardInProgress = false;
+          await beforeSendGuard?.(sendParams);
+        } catch (error) {
+          throw isStale() ? closeStale() : error;
+        }
+        if (isStale() || (canSendNow && !canSendNow())) throw closeStale();
+        try {
+          onSendStarted?.();
+        } catch {
+          throw closeStale();
+        }
+        sending = true;
+        // Recording the start can itself end the form's say
+        if (isStale() || (canSendNow && !canSendNow())) {
+          rollBack();
+          throw closeStale();
         }
       },
       onSuccess: (data) => {
         try {
-          if (!settled || sendStarted)
-            onSubmitted?.(data, { lateAfterSettlement: settled });
+          onSubmitted?.(data, { lateAfterSettlement: settled });
           if (!settled) onConfirmSuccess?.();
         } finally {
           resolveOnce({ status: 'success', data });
         }
       },
-      onSafePreSendFail: () => undefined,
-      onFail: (error) => {
-        try {
-          if (!settled) {
-            const rejectedOnDevice =
-              sendStarted &&
-              allowDeviceRejectionRetry &&
-              Boolean(onSendBlocked) &&
-              isHardwareErrorByCode({
-                error: error as IOneKeyError,
-                code: HardwareErrorCode.ActionCancelled,
-              });
-            if (rejectedOnDevice) onSendBlocked?.();
-            else onUncertainFailure?.();
-          }
-        } finally {
-          rejectOnce(error);
-        }
+      onSafePreSendFail: rollBack,
+      onConfirmationFail: () => {
+        notifyUncertain();
+        if (!onUncertainFailure) rollBack();
       },
-      onCancel: () => {
-        try {
-          if (!settled && sendStarted) onUncertainFailure?.();
-        } finally {
-          resolveOnce({ status: 'cancel' });
-        }
-      },
+      onFail: rejectOnce,
+      onCancel: onAbort,
     })
       .then(() => {
         if (params.isNavigationCurrent && !params.isNavigationCurrent()) {
           onAbort();
         }
       })
-      .catch((error: unknown) => rejectOnce(error));
+      .catch(rejectOnce);
   });
 }

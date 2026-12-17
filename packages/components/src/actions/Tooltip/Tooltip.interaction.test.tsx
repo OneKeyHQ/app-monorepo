@@ -14,6 +14,8 @@ import {
 } from '@floating-ui/dom';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
+let mockOverlayRequestDismiss: (() => void) | undefined;
+
 jest.mock('../../primitives', () => {
   const React = jest.requireActual<typeof import('react')>('react');
   const Box = React.forwardRef<
@@ -55,10 +57,28 @@ jest.mock('@onekeyfe/react-native-native-overlay', () => ({
   OverlayView: ({
     visible,
     children,
+    dismissOnBackPress,
+    onRequestDismiss,
   }: {
     visible: boolean;
     children?: ReactNode;
-  }) => (visible ? <div data-testid="tooltip">{children}</div> : null),
+    dismissOnBackPress?: boolean;
+    onRequestDismiss?: () => void;
+  }) => {
+    mockOverlayRequestDismiss = onRequestDismiss;
+    return visible ? (
+      <div
+        data-testid="tooltip"
+        data-dismiss-on-back={
+          dismissOnBackPress === undefined
+            ? undefined
+            : String(dismissOnBackPress)
+        }
+      >
+        {children}
+      </div>
+    ) : null;
+  },
 }));
 
 function pointer(node: HTMLElement, type: string, pointerType = 'mouse') {
@@ -74,6 +94,73 @@ const triggerB = (
     B
   </a>
 );
+
+it('passes the optional back-dismiss behavior to the overlay', () => {
+  const view = render(
+    <Tooltip open renderTrigger={triggerA} renderContent="Hint" />,
+  );
+  expect(
+    screen.getByTestId('tooltip').getAttribute('data-dismiss-on-back'),
+  ).toBeNull();
+  view.rerender(
+    <Tooltip
+      open
+      dismissOnBackPress
+      renderTrigger={triggerA}
+      renderContent="Hint"
+    />,
+  );
+  expect(
+    screen.getByTestId('tooltip').getAttribute('data-dismiss-on-back'),
+  ).toBe('true');
+});
+
+it('requests closure without overriding a controlled open tooltip', () => {
+  const onOpenChange = jest.fn();
+  const view = render(
+    <Tooltip
+      open
+      dismissOnBackPress
+      onOpenChange={onOpenChange}
+      renderTrigger={triggerA}
+      renderContent="Hint"
+    />,
+  );
+  act(() => mockOverlayRequestDismiss?.());
+  expect(onOpenChange).toHaveBeenCalledWith(false);
+  expect(screen.getByTestId('tooltip')).toBeTruthy();
+  view.rerender(
+    <Tooltip
+      open={false}
+      dismissOnBackPress
+      onOpenChange={onOpenChange}
+      renderTrigger={triggerA}
+      renderContent="Hint"
+    />,
+  );
+  expect(screen.queryByTestId('tooltip')).toBeNull();
+});
+
+it('notifies explicit dismissals without treating trigger events as dismissals', () => {
+  const onDismiss = jest.fn();
+  const onOpenChange = jest.fn();
+  render(
+    <Tooltip
+      open
+      onDismiss={onDismiss}
+      onOpenChange={onOpenChange}
+      renderTrigger={triggerA}
+      renderContent="Hint"
+    />,
+  );
+  pointer(screen.getAllByTestId('trigger')[0], 'pointerleave');
+  expect(onOpenChange).toHaveBeenLastCalledWith(false);
+  expect(onDismiss).not.toHaveBeenCalled();
+  pointer(document.body, 'pointerdown');
+  expect(onDismiss).toHaveBeenCalledTimes(1);
+  act(() => mockOverlayRequestDismiss?.());
+  expect(onDismiss).toHaveBeenCalledTimes(2);
+});
 
 it('rebinds hover, touch and focus when asChild replaces button A with anchor B', () => {
   const onOpenChange = jest.fn();

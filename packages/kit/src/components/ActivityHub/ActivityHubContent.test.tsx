@@ -14,6 +14,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
+// oxlint-disable-next-line no-restricted-imports -- Test creates isolated Jotai atoms for store fixtures.
 import { atom, getDefaultStore } from 'jotai';
 
 jest.mock('react-native', () => ({
@@ -238,7 +239,7 @@ jest.mock('@onekeyhq/components', () => {
       mockVisibilityListeners.add(listener);
       return () => mockVisibilityListeners.delete(listener);
     },
-    Alert: ({
+    Notice: ({
       title,
       renderTitle,
       ...props
@@ -399,8 +400,8 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { IPerpsRecallProgress } from '@onekeyhq/shared/src/referralCode/recall';
 
 import {
-  PerpsActivityCenterContent,
   PerpsActivityCenterAction,
+  PerpsActivityCenterContent,
 } from '../../views/Perp/components/PerpsActivityCenterAction';
 import { PerpsRecallBanner } from '../../views/Perp/components/PerpsRecallBanner';
 import {
@@ -418,6 +419,11 @@ import {
 
 import type { IActivityHubCampaign } from './types';
 import type { ViewInstance } from 'react-native';
+
+// The recall dialog and the desktop hint show this English catalog title.
+const RECALL_TITLE = jest.requireActual<Record<string, string>>(
+  '@onekeyhq/shared/src/locale/json/en_US.json',
+).perps_recall__title;
 
 const CAMPAIGNS: IActivityHubCampaign[] = [
   {
@@ -1038,7 +1044,7 @@ describe('Perps recall activity integration', () => {
       expect(mockDialogShow).toHaveBeenCalledTimes(1);
       expect(mockDialogShow).toHaveBeenCalledWith(
         expect.objectContaining({
-          title: 'Comeback rewards',
+          title: RECALL_TITLE,
           showFooter: false,
         }),
       );
@@ -1094,7 +1100,7 @@ describe('Perps recall activity integration', () => {
       fireEvent.click(screen.getByTestId('perps-recall-banner'));
       expect(mockDialogShow).toHaveBeenCalledWith(
         expect.objectContaining({
-          title: 'Comeback rewards',
+          title: RECALL_TITLE,
           showFooter: false,
         }),
       );
@@ -1167,7 +1173,7 @@ describe('Perps recall activity integration', () => {
       hub.unmount();
       resolveClose();
       await waitFor(() => expect(mockDialogShow).toHaveBeenCalledTimes(2));
-      expect(getDialog(1).title).toBe('Comeback rewards');
+      expect(getDialog(1).title).toBe(RECALL_TITLE);
       renderDialog(1);
       expect(screen.getByTestId('perps-recall-progress')).toBeTruthy();
       expect(screen.queryByTestId('perps-activity-dialog-back')).toBeNull();
@@ -1296,7 +1302,7 @@ describe('Perps recall activity integration', () => {
     expect(hint.queryByTestId('icon-ArrowRightOutline')).toBeNull();
     expect(hint.getByText('OneKey')).toBeTruthy();
     expect(hint.getByTestId('icon-ChartLine2Outline')).toBeTruthy();
-    expect(hint.getByText('Comeback rewards')).toBeTruthy();
+    expect(hint.getByText(RECALL_TITLE)).toBeTruthy();
     expect(hint.queryByText('ETHUSDC')).toBeNull();
     expect(
       screen.getByText(
@@ -1822,7 +1828,7 @@ describe('Perps recall activity integration', () => {
         renderTrigger={<span>Open activity center</span>}
         onOpenReferral={jest.fn()}
         detailEntry={{
-          title: 'Comeback rewards',
+          title: 'Welcome back rewards',
           icon: 'GiftOutline',
           onOpen,
         }}
@@ -1857,7 +1863,7 @@ describe('Perps recall activity integration', () => {
           onOpenReferral={jest.fn()}
           campaigns={CAMPAIGNS}
           detailEntry={{
-            title: 'Comeback rewards',
+            title: 'Welcome back rewards',
             subtitle: 'View your rewards and trading progress',
             icon: 'GiftOutline',
             onOpen,

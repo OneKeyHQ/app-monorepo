@@ -8,7 +8,10 @@ import type {
   ISignedMessagePro,
   ISignedTxPro,
 } from '@onekeyhq/core/src/types';
-import { getPbkdf2KdfParamsForNonDbTx } from '@onekeyhq/shared/src/appCrypto/modules/pbkdf2';
+import {
+  getPbkdf2KdfParamsForNonDbTx,
+  getPbkdf2KdfParamsForNonDbTxNoCache,
+} from '@onekeyhq/shared/src/appCrypto/modules/pbkdf2';
 import {
   OneKeyInternalError,
   OneKeyLocalError,
@@ -125,6 +128,7 @@ export abstract class KeyringSoftwareBase extends KeyringBase {
       credentials,
       unsignedTx,
       addressEncoding,
+      ...getPbkdf2KdfParamsForNonDbTx(),
     });
     return result;
   }
@@ -135,12 +139,21 @@ export abstract class KeyringSoftwareBase extends KeyringBase {
     if (!this.coreApi) {
       throw new OneKeyLocalError('coreApi is not defined');
     }
-    const { password, messages, kdfBackend, enablePbkdf2Cache } = params;
+    const {
+      password,
+      messages,
+      kdfBackend,
+      enablePbkdf2Cache,
+      addressEncoding,
+    } = params;
     const account = await this.vault.getAccount();
 
     const credentials = await this.baseGetCredentialsInfo(params);
     const networkInfo = await this.getCoreApiNetworkInfo();
 
+    const kdfParams = kdfBackend
+      ? { kdfBackend, enablePbkdf2Cache }
+      : getPbkdf2KdfParamsForNonDbTx();
     const result = await Promise.all(
       messages.map((msg) =>
         checkIsDefined(this.coreApi).signMessage({
@@ -149,8 +162,8 @@ export abstract class KeyringSoftwareBase extends KeyringBase {
           account,
           password,
           credentials,
-          kdfBackend,
-          enablePbkdf2Cache,
+          ...kdfParams,
+          addressEncoding,
         }),
       ),
     );
@@ -232,7 +245,9 @@ export abstract class KeyringSoftwareBase extends KeyringBase {
       params.deriveInfo?.coinType ||
       settings.coinTypeDefault;
 
-    const networkInfo = await this.getCoreApiNetworkInfo();
+    const networkInfo = await this.getCoreApiNetworkInfo({
+      allowRetiredNetwork: params.allowRetiredNetwork,
+    });
 
     const privateKeyRaw = privateKey;
     const { address, addresses, publicKey } =
@@ -431,7 +446,10 @@ export abstract class KeyringSoftwareBase extends KeyringBase {
   ): Promise<IExportAccountSecretKeysResult> {
     const { password, keyType, relPaths } = params;
     const account = await this.vault.getAccount();
-    const networkInfo = await this.getCoreApiNetworkInfo();
+    const networkInfo = await this.getCoreApiNetworkInfo({
+      allowRetiredNetwork:
+        this.isKeyringImported() && account.createAtNetwork === this.networkId,
+    });
 
     const credentials = await this.baseGetCredentialsInfo({
       password,
@@ -460,13 +478,14 @@ export abstract class KeyringSoftwareBase extends KeyringBase {
 
       keyType,
       addressEncoding,
+      ...getPbkdf2KdfParamsForNonDbTxNoCache(),
     });
   }
 
   async baseGetPrivateKeys(
     params: IGetPrivateKeysParams,
   ): Promise<IGetPrivateKeysResult> {
-    const { password, relPaths } = params;
+    const { password, relPaths, addressEncoding } = params;
     if (!this.coreApi) {
       throw new OneKeyLocalError('coreApi is not defined');
     }
@@ -481,6 +500,7 @@ export abstract class KeyringSoftwareBase extends KeyringBase {
       account,
       relPaths,
       credentials,
+      addressEncoding,
     });
     return privateKeys;
   }

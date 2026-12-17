@@ -1,5 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
+import { NavigationContext } from '@react-navigation/core';
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
@@ -11,6 +20,7 @@ import {
   getSwapDisplayAmount,
   getSwapRawInputAmount,
 } from '@onekeyhq/kit/src/views/Swap/utils/swapAmountUtils';
+import type { IAccountSelectorSelectedAccount } from '@onekeyhq/kit-bg/src/dbs/simple/entity/SimpleDbEntityAccountSelector';
 import { useCurrencyPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { useAppIsLockedAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock';
 import {
@@ -40,6 +50,7 @@ import type {
 } from '@onekeyhq/shared/types/marketV2';
 import {
   SWAP_PRO_QUOTE_INPUT_DEBOUNCE_MS,
+  swapDefaultSetTokens,
   wrappedTokens,
 } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 import type {
@@ -65,9 +76,13 @@ import {
   useSelectedAccount,
 } from '../../../states/jotai/contexts/accountSelector';
 import { useAccountSelectorActions } from '../../../states/jotai/contexts/accountSelector/actions';
+import { ACTIVE_ACCOUNT_RELOAD_SELECTION_FIELDS } from '../../../states/jotai/contexts/accountSelector/selectedAccountCompare';
 import {
   buildSwapProPositionsOwnerKey,
+  swapProSelectTokenAtom,
+  swapTypeSwitchAtom,
   useSwapActions,
+  useSwapContextData,
   useSwapFromTokenAmountAtom,
   useSwapLimitPriceFromAmountAtom,
   useSwapLimitPriceToAmountAtom,
@@ -115,6 +130,7 @@ import {
 import {
   filterSwapProCounterpartyTokens,
   getSwapProDefaultTokens,
+  isSwapProModeActive,
 } from '../utils/swapTypeUtils';
 import { isTradePositionVisible } from '../utils/tradePositionUtils';
 
@@ -169,7 +185,8 @@ export function useSwapProInit() {
   const [, setSwapSwitchType] = useSwapTypeSwitchAtom();
   const [, setSwapProDirection] = useSwapProDirectionAtom();
   const { basicConfig, networkList } = useMarketBasicConfig();
-  const { initializeSwapProSelectToken } = useSwapActions().current;
+  const { initializeSwapProSelectToken, selectFromToken, selectToToken } =
+    useSwapActions().current;
   const [swapProSelectToken] = useSwapProSelectTokenAtom();
   const [swapProJumpToken, setSwapProJumpToken] = useSwapProJumpTokenAtom();
   const swapSwitchProToken = useCallback(
@@ -193,11 +210,35 @@ export function useSwapProInit() {
   }
   useEffect(() => {
     if (swapProJumpToken.token) {
-      swapSwitchProToken({ token: swapProJumpToken.token });
-      if (swapProJumpToken.direction === ESwapProJumpTokenDirection.SELL) {
-        setSwapProDirection(ESwapDirection.SELL);
-      } else {
-        setSwapProDirection(ESwapDirection.BUY);
+      const jumpToken = swapProJumpToken.token;
+      const isSell =
+        swapProJumpToken.direction === ESwapProJumpTokenDirection.SELL;
+      swapSwitchProToken({ token: jumpToken });
+      setSwapProDirection(isSell ? ESwapDirection.SELL : ESwapDirection.BUY);
+      if (
+        !isSwapProModeActive(ESwapTabSwitchType.LIMIT, platformEnv.isNative)
+      ) {
+        const preset = swapDefaultSetTokens[jumpToken.networkId];
+        const counterpart = [
+          preset?.limitToToken,
+          preset?.toToken,
+          preset?.limitFromToken,
+          preset?.fromToken,
+        ].find((item): item is ISwapToken =>
+          Boolean(
+            item &&
+            !item.isNative &&
+            !equalTokenNoCaseSensitive({ token1: item, token2: jumpToken }),
+          ),
+        );
+        const nextFrom = isSell ? jumpToken : counterpart;
+        const nextTo = isSell ? counterpart : jumpToken;
+        if (nextFrom) {
+          void selectFromToken(nextFrom, false, Boolean(nextTo), true);
+        }
+        if (nextTo) {
+          void selectToToken(nextTo, true, true);
+        }
       }
       setSwapProJumpToken({
         token: undefined,
@@ -210,6 +251,8 @@ export function useSwapProInit() {
     swapSwitchProToken,
     setSwapProJumpToken,
     setSwapProDirection,
+    selectFromToken,
+    selectToToken,
   ]);
   return {
     supportNetworksReady: Boolean(basicConfig),
@@ -243,8 +286,22 @@ export function useSwapProToToken() {
   return toToken;
 }
 
-export function useSwapProAccount() {
+function getSwapProNetworkSyncSelectionKey(
+  selectedAccount: IAccountSelectorSelectedAccount,
+) {
+  return JSON.stringify(
+    ACTIVE_ACCOUNT_RELOAD_SELECTION_FIELDS.map(
+      (field) => selectedAccount[field],
+    ),
+  );
+}
+
+export function useSwapProAccount({
+  syncAccountNetwork = false,
+}: { syncAccountNetwork?: boolean } = {}) {
   const isFocused = useIsFocused();
+  const navigation = useContext(NavigationContext);
+  const { store: swapStore } = useSwapContextData();
   const { activeAccount } = useActiveAccount({ num: 0 });
   const { selectedAccount } = useSelectedAccount({ num: 0 });
   const [isAccountSelectorStorageInitDone] =
@@ -252,7 +309,8 @@ export function useSwapProAccount() {
   const [swapTypeSwitch] = useSwapTypeSwitchAtom();
   const inputToken = useSwapProInputToken();
   const [selectMarketToken] = useSwapProSelectTokenAtom();
-  const { updateSelectedAccountNetwork } = useAccountSelectorActions().current;
+  const { getSelectedAccount, updateSelectedAccountNetwork } =
+    useAccountSelectorActions().current;
   const targetNetworkId =
     inputToken?.networkId ?? selectMarketToken?.networkId ?? '';
   const accountNetworkSyncTargetId = selectMarketToken?.networkId ?? '';
@@ -381,7 +439,9 @@ export function useSwapProAccount() {
     account: netAccountStateRes.result.account,
   });
   const isSwapProActive = Boolean(
-    platformEnv.isNative && swapTypeSwitch === ESwapTabSwitchType.LIMIT,
+    syncAccountNetwork &&
+    platformEnv.isNative &&
+    swapTypeSwitch === ESwapTabSwitchType.LIMIT,
   );
   const hasIndexedAccount = Boolean(indexedAccountId);
   const isSingletonAccountReady = Boolean(
@@ -409,18 +469,60 @@ export function useSwapProAccount() {
     isSingletonAccountReady,
     isSingletonAccountCompatible,
   });
+  const accountNetworkSyncSelectionKey = shouldSyncAccountNetwork
+    ? getSwapProNetworkSyncSelectionKey(selectedAccount)
+    : undefined;
 
-  useEffect(() => {
-    if (shouldSyncAccountNetwork) {
-      void updateSelectedAccountNetwork({
-        num: 0,
-        networkId: accountNetworkSyncTargetId,
-        reason: 'swapProNetworkSync',
-      });
+  useLayoutEffect(() => {
+    if (
+      accountNetworkSyncSelectionKey === undefined ||
+      !swapStore ||
+      !navigation
+    ) {
+      return;
     }
+    const typeAtom = swapTypeSwitchAtom();
+    const targetAtom = swapProSelectTokenAtom();
+    const isProTargetCurrent = () =>
+      swapStore.get(typeAtom) === ESwapTabSwitchType.LIMIT &&
+      swapStore.get(targetAtom)?.networkId === accountNetworkSyncTargetId;
+    const ownsNetworkSync = () =>
+      navigation.isFocused() &&
+      isProTargetCurrent() &&
+      getSwapProNetworkSyncSelectionKey(getSelectedAccount({ num: 0 })) ===
+        accountNetworkSyncSelectionKey;
+    if (!ownsNetworkSync()) return;
+
+    let active = true;
+    const invalidate = () => {
+      active = false;
+    };
+    const invalidateIfOwnerChanged = () => {
+      if (!isProTargetCurrent()) invalidate();
+    };
+    // Apply ownership changes even while React is still rendering the next tab.
+    const removeListeners = [
+      navigation.addListener('blur', invalidate),
+      swapStore.sub(typeAtom, invalidateIfOwnerChanged),
+      swapStore.sub(targetAtom, invalidateIfOwnerChanged),
+    ];
+    const dispose = () => {
+      invalidate();
+      removeListeners.splice(0).forEach((unsubscribe) => unsubscribe());
+    };
+    void updateSelectedAccountNetwork({
+      num: 0,
+      networkId: accountNetworkSyncTargetId,
+      reason: 'swapProNetworkSync',
+      shouldCommit: () => active && ownsNetworkSync(),
+    }).finally(dispose);
+    return dispose;
   }, [
+    accountNetworkSyncSelectionKey,
     accountNetworkSyncTargetId,
-    shouldSyncAccountNetwork,
+    getSelectedAccount,
+    navigation,
+    swapStore,
     updateSelectedAccountNetwork,
   ]);
 
@@ -1729,7 +1831,6 @@ export function useSwapProTokenSearch(
               ? finalList.filter((item) => !!item.stock).length
               : finalList.length;
           defaultLogger.swap.tokenSelectorSearch.swapTokenSelectorSearch({
-            query: input,
             resultCount,
             networkId: currentNetworkId,
             networkName,
@@ -2284,7 +2385,7 @@ export function useSwapBuildTxInfo() {
   const [toSelectTokenAtom] = useSwapSelectToTokenAtom();
   const [currentQuote] = useSwapQuoteCurrentSelectAtom();
   const focusSwapPro = useMemo(() => {
-    return platformEnv.isNative && swapTypeSwitch === ESwapTabSwitchType.LIMIT;
+    return isSwapProModeActive(swapTypeSwitch, platformEnv.isNative);
   }, [swapTypeSwitch]);
   const currentQuoteRes = currentQuote;
   const fromSelectToken = useMemo(() => {
@@ -2548,6 +2649,7 @@ export function useSwapProErrorAlert({
     }
     if (alertAction === ESwapProErrorAlertAction.UNSUPPORTED) {
       setSwapProErrorAlert({
+        type: 'warning',
         title: intl.formatMessage({
           id: ETranslations.swap_page_alert_account_does_not_support_swap,
         }),
@@ -2557,6 +2659,7 @@ export function useSwapProErrorAlert({
       currentQuoteRes?.errorMessage
     ) {
       setSwapProErrorAlert({
+        type: 'critical',
         title: currentQuoteRes.errorMessage,
       });
     } else {
@@ -2617,6 +2720,9 @@ export function useSwapLimitPriceCheck(
   ]);
 
   useEffect(() => {
+    if (swapTypeSwitchValue === ESwapTabSwitchType.TWAP) {
+      return;
+    }
     if (
       swapTypeSwitchValue !== ESwapTabSwitchType.LIMIT ||
       checkWrappedTokenPair({

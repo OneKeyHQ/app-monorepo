@@ -197,6 +197,55 @@ async function save({
   });
 }
 
+// Drops the short in-memory display handoff entry so the next display read
+// fetches fresh state from the runtime (e.g. right after key-image verification).
+export function invalidateLocalWalletDisplayBalance({
+  backgroundApi,
+  networkId,
+  accountId,
+}: {
+  backgroundApi: IBackgroundApi;
+  networkId: string;
+  accountId: string;
+}): void {
+  displayBalanceReads
+    .get(backgroundApi)
+    ?.delete([networkId, accountId].join(':'));
+}
+
+// Single broadcast point for local-wallet balance and verification state
+// changes: optionally drops the short display handoff cache so the next read
+// hits the runtime, then notifies both targeted local-wallet subscribers
+// (`LocalWalletBalanceLanded`) and general token lists (`RefreshTokenList`).
+export function notifyLocalWalletBalanceChanged({
+  backgroundApi,
+  networkId,
+  accountId,
+  invalidateDisplay = true,
+  refreshTokenList = true,
+}: {
+  backgroundApi: IBackgroundApi;
+  networkId: string;
+  accountId: string;
+  invalidateDisplay?: boolean;
+  refreshTokenList?: boolean;
+}): void {
+  if (invalidateDisplay) {
+    invalidateLocalWalletDisplayBalance({
+      backgroundApi,
+      networkId,
+      accountId,
+    });
+  }
+  if (refreshTokenList) {
+    appEventBus.emit(EAppEventBusNames.RefreshTokenList, undefined);
+  }
+  appEventBus.emit(EAppEventBusNames.LocalWalletBalanceLanded, {
+    networkId,
+    accountId,
+  });
+}
+
 // For a scanner that holds the runtime for long turns: it saves what it just
 // read, so pages answering from disk during the turn are not left behind.
 // Pages already showing the old figure are told, but only on a change, so a
@@ -223,11 +272,7 @@ export async function saveLastLocalWalletBalance<T>({
     serialized: JSON.stringify(value),
   });
   if (!changed) return;
-  appEventBus.emit(EAppEventBusNames.RefreshTokenList, undefined);
-  appEventBus.emit(EAppEventBusNames.LocalWalletBalanceLanded, {
-    networkId,
-    accountId,
-  });
+  notifyLocalWalletBalanceChanged({ backgroundApi, networkId, accountId });
 }
 
 // `read` resolves null when the account authoritatively has no private
@@ -319,12 +364,13 @@ export async function readLocalWalletBalanceStaleFirst<T>({
             (previous !== undefined && previous.serialized !== serialized);
           current.needsNotification = false;
           if (notify) {
-            if (serialized !== (previous ? previous.serialized : saved)) {
-              appEventBus.emit(EAppEventBusNames.RefreshTokenList, undefined);
-            }
-            appEventBus.emit(EAppEventBusNames.LocalWalletBalanceLanded, {
+            notifyLocalWalletBalanceChanged({
+              backgroundApi,
               networkId,
               accountId,
+              invalidateDisplay: false,
+              refreshTokenList:
+                serialized !== (previous ? previous.serialized : saved),
             });
           }
           return serialized;
