@@ -13,7 +13,6 @@ import type {
   ComponentProps,
   PropsWithChildren,
   ReactElement,
-  ReactNode,
   Ref,
 } from 'react';
 
@@ -120,6 +119,13 @@ let computedValue: {
   hasOutcomeBalances?: boolean;
 } = initialAccountValue;
 let hideValue = false;
+let savedDisplayEntry:
+  | {
+      account: { accountAddress: string };
+      hasOutcomeBalances: boolean;
+      accountValue: string;
+    }
+  | undefined;
 const twap = { twapId: 1, state: { coin: 'BTC', timestamp: 1 } };
 let ordinaryOrders = [order];
 let activeTwapOrders: (typeof twap)[] = [];
@@ -160,12 +166,23 @@ const Empty = () => null;
 const testTheme = new Proxy({}, { get: () => ({ val: '#888888' }) });
 const testIntl = { formatMessage: ({ id }: { id: string }) => id };
 
+type IMeasuredSlot = { onLayout: (event: LayoutChangeEvent) => void };
+let measureSlots: ((slots: IMeasuredSlot['onLayout'][]) => void) | undefined;
+const layoutEvent = (height = 100) =>
+  ({
+    nativeEvent: { layout: { x: 0, y: 0, width: 400, height } },
+  }) as LayoutChangeEvent;
+
 // The native pager keeps neighboring categories mounted and acknowledges page commands.
 const TestMarketPager = forwardRef<
   { setPageWithoutAnimation: (index: number) => void },
   PropsWithChildren<{
-    header: ReactNode;
-    stickyHeader: ReactNode;
+    onLayout: IMeasuredSlot['onLayout'];
+    header: ReactElement<{ children: ReactElement<IMeasuredSlot> }>;
+    style: { opacity?: number };
+    pointerEvents: string;
+    accessibilityElementsHidden: boolean;
+    stickyHeader: ReactElement<IMeasuredSlot>;
     initialPage: number;
     testID: string;
     onPageSelected: (event: { nativeEvent: { position: number } }) => void;
@@ -177,7 +194,11 @@ const TestMarketPager = forwardRef<
   (
     {
       header,
+      style,
+      pointerEvents,
+      accessibilityElementsHidden,
       stickyHeader,
+      onLayout,
       initialPage,
       children,
       onPageSelected,
@@ -187,6 +208,16 @@ const TestMarketPager = forwardRef<
     ref,
   ) => {
     const [selected, setSelected] = useState(initialPage);
+    useLayoutEffect(() => {
+      if (!platformEnv.isNative) return;
+      const slots = [
+        onLayout,
+        header.props.children.props.onLayout,
+        stickyHeader.props.onLayout,
+      ];
+      if (measureSlots) measureSlots(slots);
+      else slots.forEach((measure) => measure(layoutEvent()));
+    }, [header, onLayout, stickyHeader]);
     useImperativeHandle(ref, () => ({
       setPageWithoutAnimation(index) {
         setSelected(index);
@@ -196,6 +227,9 @@ const TestMarketPager = forwardRef<
     return (
       <div
         data-testid={testID}
+        style={{ opacity: style.opacity }}
+        aria-hidden={accessibilityElementsHidden}
+        data-pointer-events={pointerEvents}
         onTouchStart={() =>
           onPageScrollStateChanged({
             nativeEvent: { pageScrollState: 'dragging' },
@@ -244,7 +278,7 @@ const mocks = {
       children,
     }: PropsWithChildren<{ isLoading: boolean }>) =>
       isLoading ? <div role="progressbar" /> : children,
-    Spinner: Empty,
+    Spinner: () => <div data-testid="spinner" />,
     XStack: Box,
     YStack: Box,
     Stack: Box,
@@ -325,7 +359,9 @@ const mocks = {
     usePerpsAccountLoadingInfoAtom: () => [{ selectAccountLoading: false }],
     usePerpsComputedAccountValueAtom: () => [computedValue],
     usePerpsAccountDisplaySnapshotAtom: () => [{ entries: {} }],
-    getPerpsAccountDisplaySnapshotEntry: () => undefined,
+    usePerpsAccountDisplayReadyAtom: () => [{ summaryReady: true }],
+    usePerpsActiveAccountStatusAtom: () => [{}],
+    getPerpsAccountDisplaySnapshotEntry: () => savedDisplayEntry,
     EJotaiContextStoreNames: { marketWatchListV2: 'marketWatchListV2' },
     usePerpTokenSelectorTabsAtom: () => [tabs],
   },
@@ -440,12 +476,13 @@ jest.doMock(
     >('@onekeyhq/kit/src/components/NativePerpsMarketList/NativeMarketList'),
     NativeMarketList: ({
       rows,
+      loading,
       listEmpty,
       onRefresh,
       onRowAction,
       testID,
     }: ComponentProps<typeof NativeMarketList>) => (
-      <div data-testid={testID}>
+      <div data-testid={testID} aria-busy={loading}>
         <Box testID="pull" onPress={onRefresh} />
         {rows.length
           ? rows.map((row) => (
@@ -462,7 +499,7 @@ jest.doMock(
                 <span>{row.change?.text}</span>
               </Box>
             ))
-          : listEmpty}
+          : !loading && listEmpty}
       </div>
     ),
   }),
@@ -549,15 +586,31 @@ it('disables withdrawal for a watch-only account and enables it after switching 
   }
 });
 
-it('masks the account balance when privacy is enabled', () => {
-  const view = render(<PerpSimpleLayout />);
-  const balance = view.getByTestId('perps-simple-toggle-assets');
-  expect(balance.textContent).toBe('$500.00');
+it('masks balances from the first native preview through reveal', () => {
+  jest.useFakeTimers();
+  const native = jest.replaceProperty(platformEnv, 'isNative', true);
   hideValue = true;
   try {
-    view.rerender(<PerpSimpleLayout />);
+    const view = render(<PerpSimpleLayout />);
+    const preview = within(view.getByTestId('perps-simple-home-preview'));
+    expect(preview.getByTestId('perps-simple-toggle-assets').textContent).toBe(
+      '****',
+    );
+    expect(
+      preview.getByTestId('perps-simple-available-balance').textContent,
+    ).toContain('****');
+    expect(preview.queryByText('$500.00')).toBeNull();
+    act(() => {
+      jest.advanceTimersByTime(16);
+    });
+    const balance = view.getByTestId('perps-simple-toggle-assets');
     expect(balance.textContent).toBe('****');
+    hideValue = false;
+    view.rerender(<PerpSimpleLayout />);
+    expect(balance.textContent).toBe('$500.00');
   } finally {
+    native.restore();
+    jest.useRealTimers();
     hideValue = false;
   }
 });
@@ -590,7 +643,7 @@ it('skips covered position rows and opens the latest position on return', () => 
   }
 });
 
-it('keeps the positions tab without stale actions until an owned snapshot arrives', () => {
+it("keeps the account's last positions until a fresh snapshot arrives", () => {
   const view = render(<PerpSimpleLayout />);
   const positionsTab = () => view.queryByTestId('perps-simple-positions-tab');
   const orderRow = () => view.queryByTestId('perps-simple-order-xyz:GOLD');
@@ -601,9 +654,10 @@ it('keeps the positions tab without stale actions until an owned snapshot arrive
   };
   try {
     expect(view.getByTestId('position')).toBeTruthy();
+    // Returning from the background clears the live snapshot.
     updatePositions(undefined);
-    expect(positionsTab()?.textContent).toContain('--');
-    expect(view.queryByTestId('position')).toBeNull();
+    expect(positionsTab()?.textContent).not.toContain('--');
+    expect(view.getByTestId('position')).toBeTruthy();
     expect(orderRow()).toBeNull();
     updatePositions([]);
     expect(positionsTab()).toBeNull();
@@ -791,6 +845,9 @@ it('batches native portfolio rows even when the pager reports a fixed window off
   globalThis.cancelIdleCallback = (id) => globalThis.clearTimeout(id);
   try {
     const view = render(<PerpSimpleLayout />);
+    act(() => {
+      jest.advanceTimersByTime(16);
+    });
     expect(
       view.getByTestId('perps-simple-positions-tab').textContent,
     ).toContain('177');
@@ -1034,7 +1091,7 @@ it('skips native quotes when Market goes straight through the tab to a detail', 
     const view = render(<PerpSimpleLayout />);
     const pager = () => view.queryByTestId('perps-simple-market-pager');
     expect(pager()).toBeNull();
-    expect(view.getByTestId('perps-simple-home-loading')).toBeTruthy();
+    expect(view.queryByTestId('perps-simple-home-preview')).toBeNull();
     homeFocused = true;
     view.rerender(<PerpSimpleLayout />);
     homeFocused = false;
@@ -1046,7 +1103,10 @@ it('skips native quotes when Market goes straight through the tab to a detail', 
     homeFocused = true;
     view.rerender(<PerpSimpleLayout />);
     act(() => {
-      jest.advanceTimersByTime(32);
+      jest.advanceTimersByTime(16);
+    });
+    act(() => {
+      jest.advanceTimersByTime(16);
     });
     expect(view.getByTestId('perps-simple-market-BTC')).toBeTruthy();
     const shown = pager();
@@ -1102,6 +1162,65 @@ it('keeps the last quote on a retained category and reads the latest one on retu
     ).toBeTruthy();
   } finally {
     tabs = [];
+    usePromiseResult.mockReset().mockReturnValue({ run: refresh });
+  }
+});
+
+it('keeps the preview until all native sizes are measured, then builds the selected market first', () => {
+  jest.useFakeTimers();
+  const native = jest.replaceProperty(platformEnv, 'isNative', true);
+  mockMarketList(['BTC', 'ETH']);
+  tabs = [{ tabId: 'majors', name: 'Majors', tokens: ['ETH'] }];
+  let slots: IMeasuredSlot['onLayout'][] = [];
+  measureSlots = (next) => {
+    slots = next;
+  };
+  try {
+    const view = render(<PerpSimpleLayout />);
+    const preview = view.getByTestId('perps-simple-home-preview');
+    const pagerId = 'perps-simple-market-pager';
+    expect(view.queryByTestId(pagerId)).toBeNull();
+    expect(view.queryByTestId('spinner')).toBeNull();
+    act(() => {
+      jest.advanceTimersByTime(16);
+    });
+    const pager = view.getByTestId(pagerId);
+    const majors = view.getByTestId('perps-simple-market-list-majors');
+    for (const measure of slots) {
+      act(() => measure(layoutEvent(0)));
+      act(() => {
+        jest.advanceTimersByTime(16);
+      });
+      expect(pager.style.opacity).toBe('0');
+      expect(pager.getAttribute('aria-hidden')).toBe('true');
+      expect(pager.getAttribute('data-pointer-events')).toBe('none');
+      expect(view.getByTestId('perps-simple-home-preview')).toBe(preview);
+      expect(view.queryByTestId('spinner')).toBeNull();
+      expect(view.queryByText('BTC')).toBeNull();
+      expect(view.queryByText('ETH')).toBeNull();
+      act(() => measure(layoutEvent()));
+    }
+    expect(view.queryByTestId('perps-simple-home-preview')).toBeNull();
+    expect(pager.style.opacity).toBe('');
+    expect(pager.getAttribute('data-pointer-events')).toBe('auto');
+    expect(view.queryByText('BTC')).toBeNull();
+    act(() => {
+      jest.advanceTimersByTime(16);
+    });
+    expect(within(view.getByRole('tabpanel')).getByText('BTC')).toBeTruthy();
+    expect(within(majors).queryByText('ETH')).toBeNull();
+    expect(within(majors).queryByText(ETranslations.global_no_data)).toBeNull();
+    publishQuotes({ markPx: '100' }, { markPx: '250' });
+    act(() => {
+      jest.advanceTimersByTime(16);
+    });
+    expect(view.getByTestId('perps-simple-market-list-majors')).toBe(majors);
+    expect(within(majors).getByText('$250.00')).toBeTruthy();
+  } finally {
+    measureSlots = undefined;
+    tabs = [];
+    native.restore();
+    jest.useRealTimers();
     usePromiseResult.mockReset().mockReturnValue({ run: refresh });
   }
 });
@@ -1212,6 +1331,27 @@ it('holds pending totals while showing confirmed available USDC and zero balance
     expect(total.getByText('$0.00')).toBeTruthy();
     expect(view.getAllByText('$0.00')).toHaveLength(2);
   } finally {
+    computedValue = initialAccountValue;
+  }
+});
+
+it('keeps the saved total until the live balance is ready', () => {
+  try {
+    savedDisplayEntry = {
+      account: { accountAddress: 'account-a' },
+      hasOutcomeBalances: false,
+      accountValue: '95',
+    };
+    computedValue = { isLoading: true };
+    const view = render(<PerpSimpleLayout />);
+    const total = within(view.getByTestId('perps-simple-toggle-assets'));
+    expect(total.getByText('$95.00')).toBeTruthy();
+    expect(total.queryByRole('progressbar')).toBeNull();
+    computedValue = { isLoading: false, accountValue: '112' };
+    view.rerender(<PerpSimpleLayout />);
+    expect(total.getByText('$112.00')).toBeTruthy();
+  } finally {
+    savedDisplayEntry = undefined;
     computedValue = initialAccountValue;
   }
 });
