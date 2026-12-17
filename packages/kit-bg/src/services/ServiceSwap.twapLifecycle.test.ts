@@ -1114,9 +1114,23 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     expect(
       await service.prepareTwapOrderApproval({
         ...params,
-        action: { type: 'approve', additionalSellAmount: '3' },
+        action: {
+          type: 'approve',
+          retainedAmount: '12',
+          additionalSellAmount: '3',
+        },
       }),
     ).toMatchObject({ spender: COW_VAULT_RELAYER_ADDRESS, amount: '15' });
+    await expect(
+      service.prepareTwapOrderApproval({
+        ...params,
+        action: {
+          type: 'approve',
+          retainedAmount: '0',
+          additionalSellAmount: '3',
+        },
+      }),
+    ).rejects.toThrow(/retained amount changed/);
     read.mockResolvedValue(response);
     await expect(
       service.prepareTwapOrderApproval({

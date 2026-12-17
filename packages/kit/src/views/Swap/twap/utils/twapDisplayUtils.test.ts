@@ -211,6 +211,7 @@ describe('twapDisplayUtils', () => {
       order: baseOrder,
       walletBalance: '8240',
       allowance: '80000',
+      retainedAllowance: '12000',
     });
     expect(balanceWarning?.kind).toBe('balance');
     expect(balanceWarning?.partNumber).toBe(5);
@@ -220,16 +221,20 @@ describe('twapDisplayUtils', () => {
       order: baseOrder,
       walletBalance: '50000',
       allowance: '10000',
+      retainedAllowance: '12000',
     });
     expect(allowanceWarning?.kind).toBe('allowance');
     expect(allowanceWarning?.partNumber).toBe(5);
-    expect(allowanceWarning?.requiredApproveAmount).toBe('80000');
+    expect(allowanceWarning?.unsoldAmount).toBe('80000');
+    // The approval replaces the allowance that other open orders rely on.
+    expect(allowanceWarning?.deficitDisplayAmount).toBe('92,000 USDC');
 
     expect(
       evaluateTwapNextPartWarning({
         order: baseOrder,
         walletBalance: '25000',
         allowance: '20000',
+        retainedAllowance: '12000',
       }),
     ).toBeUndefined();
   });
@@ -294,6 +299,7 @@ describe('twapDisplayUtils', () => {
       const warning = (funds: { walletBalance: string; allowance: string }) => {
         const result = evaluateTwapNextPartWarning({
           order: { ...order, lastState },
+          retainedAllowance: '0',
           ...funds,
         });
         return result

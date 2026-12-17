@@ -430,9 +430,10 @@ function TwapOrderDetailContent({
             order,
             walletBalance,
             allowance,
+            retainedAllowance,
           })
         : undefined,
-    [allowance, order, walletBalance],
+    [allowance, order, retainedAllowance, walletBalance],
   );
 
   const handleApproveMissingAllowance = useCallback(async () => {
@@ -448,7 +449,8 @@ function TwapOrderDetailContent({
           expectedSpender: getOrderSpender(order),
           action: {
             type: 'approve',
-            additionalSellAmount: nextPartWarning.requiredApproveAmount,
+            retainedAmount: retainedAllowance,
+            additionalSellAmount: nextPartWarning.unsoldAmount,
           },
         });
       if (!approveInfo) {
@@ -474,6 +476,8 @@ function TwapOrderDetailContent({
           ),
         });
       }
+      // The shown total may be out of date.
+      void loadOrderData();
     } finally {
       setApprovingNextPart(false);
     }
@@ -484,6 +488,7 @@ function TwapOrderDetailContent({
     nextPartWarning,
     order,
     resolvedAccountId,
+    retainedAllowance,
   ]);
 
   const handleRevokeAllowance = useCallback(async () => {

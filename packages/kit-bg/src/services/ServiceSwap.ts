@@ -6191,7 +6191,11 @@ export default class ServiceSwap extends ServiceBase {
     expectedSpender: string;
     action:
       | { type: 'revoke'; retainedAmount: string }
-      | { type: 'approve'; additionalSellAmount: string };
+      | {
+          type: 'approve';
+          retainedAmount: string;
+          additionalSellAmount: string;
+        };
   }): Promise<IApproveInfo | undefined> {
     const order =
       await this.backgroundApi.simpleDb.swapTwapOrders.getOrder(orderId);
@@ -6237,16 +6241,17 @@ export default class ServiceSwap extends ServiceBase {
     ) {
       throw new OneKeyLocalError('TWAP approval rejected: invalid allowance');
     }
-    const { requiredAmount } = await this.computeTwapRequiredAllowance({
-      networkId,
-      userAddress,
-      tokenAddress,
-      excludeOrderId: order.id,
-      candidateSpender: spender,
-      additionalSellAmount:
-        action.type === 'approve' ? action.additionalSellAmount : '0',
-    });
-    if (action.type === 'revoke' && action.retainedAmount !== requiredAmount) {
+    const { requiredAmount, retainedAmount } =
+      await this.computeTwapRequiredAllowance({
+        networkId,
+        userAddress,
+        tokenAddress,
+        excludeOrderId: order.id,
+        candidateSpender: spender,
+        additionalSellAmount:
+          action.type === 'approve' ? action.additionalSellAmount : '0',
+      });
+    if (action.retainedAmount !== retainedAmount) {
       throw new OneKeyLocalError(
         'TWAP approval rejected: retained amount changed',
       );

@@ -449,17 +449,20 @@ export interface ITwapNextPartWarning {
   partNumber: number;
   validFrom: number;
   deficitDisplayAmount: string;
-  requiredApproveAmount: string;
+  unsoldAmount: string;
 }
 
 export function evaluateTwapNextPartWarning({
   order,
   walletBalance,
   allowance,
+  retainedAllowance,
 }: {
   order: ISwapTwapLocalOrder;
   walletBalance?: string;
   allowance?: string;
+  // What other open orders still need from the same allowance.
+  retainedAllowance: string;
 }): ITwapNextPartWarning | undefined {
   const state = order.lastState;
   if (!state || isSwapTwapOrderEnded(state.status) || order.cancelTxId) {
@@ -493,7 +496,7 @@ export function evaluateTwapNextPartWarning({
         partNumber: nextPendingPart.index,
         validFrom: nextPendingPart.validFrom,
         deficitDisplayAmount: `${formatTwapNumber(deficit, 6)} ${order.fromToken.symbol}`,
-        requiredApproveAmount: unsoldDecimal.toFixed(),
+        unsoldAmount: unsoldDecimal.toFixed(),
       };
     }
   }
@@ -509,8 +512,9 @@ export function evaluateTwapNextPartWarning({
         kind: 'allowance',
         partNumber: nextPendingPart.index,
         validFrom: nextPendingPart.validFrom,
-        deficitDisplayAmount: `${formatTwapNumber(unsoldDecimal, 6)} ${order.fromToken.symbol}`,
-        requiredApproveAmount: unsoldDecimal.toFixed(),
+        // An approval replaces the allowance, so it has to cover every order.
+        deficitDisplayAmount: `${formatTwapNumber(unsoldDecimal.plus(retainedAllowance), 6)} ${order.fromToken.symbol}`,
+        unsoldAmount: unsoldDecimal.toFixed(),
       };
     }
   }
