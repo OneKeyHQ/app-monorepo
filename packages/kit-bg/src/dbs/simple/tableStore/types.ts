@@ -8,6 +8,9 @@ export const KNOWN_TABLE_STORE_NAMES = [
 
 export type IKnownTableStoreName = (typeof KNOWN_TABLE_STORE_NAMES)[number];
 
+/** Tables no longer opened. App Reset still deletes them. */
+export const RETIRED_TABLE_STORE_NAMES = ['swap_twap_orders'] as const;
+
 export type ITableColumnType = 'TEXT' | 'INTEGER' | 'REAL';
 
 export type ITableSortDirection = 'asc' | 'desc';
