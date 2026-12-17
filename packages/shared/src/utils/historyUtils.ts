@@ -185,6 +185,21 @@ export function getFilteredHistoryBySearchKey({
   return filteredHistory;
 }
 
+// Native asset symbols the history list has already read, by network, so a detail opened from it can write its fee
+// with a unit on the first frame instead of waiting on the same lookup again (OK-69449).
+const historyNativeSymbolCache = new Map<string, string>();
+
+export function setHistoryNativeSymbol(
+  networkId: string,
+  symbol: string | undefined,
+) {
+  if (networkId && symbol) historyNativeSymbolCache.set(networkId, symbol);
+}
+
+export function getHistoryNativeSymbol(networkId: string) {
+  return historyNativeSymbolCache.get(networkId);
+}
+
 export function getHistoryTxDetailInfo({
   txDetails,
   historyTx,
@@ -683,6 +698,38 @@ export function getUtxoHistoryDisplayValue({
     return value;
   }
   return moved.toFixed();
+}
+
+/**
+ * The address on the account's side of a UTXO history transaction: the owned
+ * inputs of a send, the owned outputs of a receipt. A UTXO account holds many
+ * addresses (fresh receive ones, change), so its current address is often not
+ * the one a transaction used (OK-69498). `null` when it used several, and
+ * `undefined` when none is known, for the caller to name the account alone or
+ * fall back to its address.
+ */
+export function getUtxoHistoryOwnAddress({
+  decodedTx,
+  isReceived,
+}: {
+  decodedTx: IDecodedTx;
+  isReceived: boolean;
+}): string | null | undefined {
+  const transfer = decodedTx.actions[0]?.assetTransfer;
+  let addresses = isReceived
+    ? (transfer?.receives ?? [])
+        .filter((receive) => receive.isOwn === true)
+        .map((receive) => receive.to)
+    : (transfer?.sends ?? [])
+        .filter((send) => send.isOwn === true)
+        .map((send) => send.from);
+  // Built here and not yet marked by the server: every input it spends is the
+  // account's.
+  if (!isReceived && !addresses.length) {
+    addresses = (transfer?.utxoFrom ?? []).map((input) => input.address);
+  }
+  const unique = [...new Set(addresses.filter(Boolean))];
+  return unique.length > 1 ? null : unique[0];
 }
 
 function sumBtcHistoryTransfers(transfers: IDecodedTxTransferInfo[]) {

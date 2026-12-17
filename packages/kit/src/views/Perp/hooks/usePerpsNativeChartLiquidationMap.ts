@@ -20,7 +20,10 @@ import type {
   ITradingViewNativeReferenceLineAction,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
 import { usePerpsCustomSettingsAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
-import { useDevSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings';
+import {
+  getDevSettingsPerpsLiquidationMapEnabled,
+  useDevSettingsPersistAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { TRADING_VIEW_NATIVE_THEME_COLORS } from '@onekeyhq/shared/types/tradingViewNative';
 
@@ -83,8 +86,9 @@ export function usePerpLiquidationMapColors() {
  * components that draw it and its what-if line, and what
  * `PerpLiquidationMapCard` needs to describe the range under the pointer.
  * Its section of the chart settings (`PerpLiquidationMapSettings`) switches
- * and sets it up; only dev mode offers it. It draws sample data, or, on web
- * once the user has entered a publishable key there, the provider's live map.
+ * and sets it up; only the developer setting `enablePerpsLiquidationMap`
+ * offers it. It draws sample data, or, on web once the user has entered a
+ * publishable key there, the provider's live map.
  *
  * Defaults to the active trade instrument; a split-view panel passes its own.
  */
@@ -109,7 +113,10 @@ export function usePerpsNativeChartLiquidationMap(
   const guideColor = theme.text.val;
   const activeInstrument = useActivePerpsChartInstrument();
   const { coin, mode } = target ?? activeInstrument;
-  const isOffered = devSettings.enabled && mode === 'perp' && !!coin;
+  const isOffered =
+    getDevSettingsPerpsLiquidationMapEnabled(devSettings) &&
+    mode === 'perp' &&
+    !!coin;
   const isEnabled = isOffered && showLiquidationMap;
   const publishableKey = getPerpLiquidationMapLiveKey(
     liquidationMapPublishableKey,
@@ -164,6 +171,18 @@ export function usePerpsNativeChartLiquidationMap(
     coin: string;
     price: number;
   }>();
+  // No price reaches the map while it is not offered (see `onPriceUpdate`
+  // below), and the chart does not repeat its price once it is offered again.
+  // A price kept from before would anchor the next sample snapshot where the
+  // market no longer is, so sample data starts over with the next price, as
+  // on mount. The provider's snapshot comes back as it was, and with it the
+  // range its price went through, which is matched by coin and snapshot.
+  useEffect(() => {
+    if (isOffered) return;
+    latestPriceRef.current = undefined;
+    setMockSource(undefined);
+    if (!isLive) setTradedPriceRange(undefined);
+  }, [isLive, isOffered]);
 
   const refreshSnapshot = useCallback(() => {
     const snapshot = getMockPerpLiquidationMapSnapshot(Date.now());
@@ -215,18 +234,19 @@ export function usePerpsNativeChartLiquidationMap(
               ? current
               : {
                   coin,
-                  // A snapshot starts from its mark and from where the price
-                  // was when it arrived.
-                  high: Math.max(source.markPrice, priceBefore),
-                  low: Math.min(source.markPrice, priceBefore),
+                  // A snapshot starts from its mark.
+                  high: source.markPrice,
+                  low: source.markPrice,
                   snapshotId: source.snapshot.snapshotId,
                 };
-          if (price >= base.low && price <= base.high) return base;
-          return {
-            ...base,
-            high: Math.max(base.high, price),
-            low: Math.min(base.low, price),
-          };
+          // A price that came while the snapshot was on its way reached only
+          // `latestPriceRef`, so where the price was until now counts too,
+          // also for a snapshot kept from before the map was off.
+          const high = Math.max(base.high, priceBefore, price);
+          const low = Math.min(base.low, priceBefore, price);
+          return high === base.high && low === base.low
+            ? base
+            : { ...base, high, low };
         });
       }
       if (isWhatIfShown) {

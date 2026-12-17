@@ -198,3 +198,80 @@ describe('batch address validation', () => {
     ).resolves.toEqual({ isValid: true, networkIds: ['zec--0'] });
   });
 });
+
+// Public test vectors: the BIP39 reference phrase and secp256k1 private key 1.
+const TEST_MNEMONIC =
+  'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+const TEST_HEX_KEY = `0x${'0'.repeat(63)}1`;
+
+describe('batch address validation of search text', () => {
+  const setupBatch = () => ({
+    serverBatchValidateAddress: jest.fn(async () => ({
+      isValid: true,
+      networkIds: ['evm--1'],
+    })),
+    localValidateAddress: jest.fn(async () => ({ isValid: false })),
+  });
+  const networkIdList = ['evm--1', 'zec--0'];
+
+  it.each([
+    ['recovery phrase', TEST_MNEMONIC],
+    ['private key', TEST_HEX_KEY],
+  ])('keeps a %s off the server', async (_, accountAddress) => {
+    const context = setupBatch();
+    await expect(
+      ServiceValidator.prototype.validateAddressBatch.call(
+        context as unknown as ServiceValidator,
+        { networkIdList, accountAddress },
+      ),
+    ).resolves.toEqual({ isValid: false, networkIds: [] });
+    expect(context.serverBatchValidateAddress).not.toHaveBeenCalled();
+    // The device still runs its own check.
+    expect(context.localValidateAddress).toHaveBeenCalledWith({
+      networkId: 'zec--0',
+      address: accountAddress,
+    });
+  });
+
+  it('sends a 32-byte hex address that an account link supplies', async () => {
+    const context = setupBatch();
+    await expect(
+      ServiceValidator.prototype.validateAddressBatch.call(
+        context as unknown as ServiceValidator,
+        {
+          networkIdList,
+          accountAddress: TEST_HEX_KEY,
+          allowHex64Address: true,
+        },
+      ),
+    ).resolves.toEqual({ isValid: true, networkIds: ['evm--1'] });
+    expect(context.serverBatchValidateAddress).toHaveBeenCalledWith({
+      networkIdList,
+      accountAddress: TEST_HEX_KEY,
+    });
+  });
+
+  it.each([
+    ['labelled private key', `PRIVATE_KEY=${TEST_HEX_KEY}`],
+    ['private key and other text', `${TEST_HEX_KEY} note`],
+  ])(
+    'keeps a %s off the server although an account link supplies it',
+    async (_, accountAddress) => {
+      const context = setupBatch();
+      await ServiceValidator.prototype.validateAddressBatch.call(
+        context as unknown as ServiceValidator,
+        { networkIdList, accountAddress, allowHex64Address: true },
+      );
+      expect(context.serverBatchValidateAddress).not.toHaveBeenCalled();
+    },
+  );
+
+  it('keeps a recovery phrase off the server whatever the caller allows', async () => {
+    const context = setupBatch();
+    await ServiceValidator.prototype.validateAddressBatch.call(
+      context as unknown as ServiceValidator,
+      { networkIdList, accountAddress: TEST_MNEMONIC, allowHex64Address: true },
+    );
+    expect(context.serverBatchValidateAddress).not.toHaveBeenCalled();
+  });
+});

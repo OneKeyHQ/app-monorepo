@@ -12,7 +12,10 @@ import {
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
-import { EAvailableAssetsTypeEnum } from '@onekeyhq/shared/types/earn';
+import {
+  EAvailableAssetsTypeEnum,
+  type IEarnAvailableAssetV2,
+} from '@onekeyhq/shared/types/earn';
 import type { IAccountHistoryTx } from '@onekeyhq/shared/types/history';
 import type { IStakeTag } from '@onekeyhq/shared/types/staking';
 import { EReplaceTxType } from '@onekeyhq/shared/types/tx';
@@ -377,7 +380,9 @@ export const useStakingPendingTxsByInfo = ({
   indexedAccountId: explicitIndexedAccountId,
   networkAccountTargets,
   activationScope,
+  positionAssets,
 }: {
+  positionAssets?: IEarnAvailableAssetV2[];
   filter?: (tx: IStakePendingTx) => boolean;
   onRefresh?: () => void | Promise<void>;
   networkIds?: string[];
@@ -402,7 +407,8 @@ export const useStakingPendingTxsByInfo = ({
   const activeIndexedAccountId = indexedAccount?.id;
   const activeNetworkId = activeAccount.network?.id;
   const [{ availableAssetsByType = {} }] = useEarnAtom();
-  const shouldUseEarnAssets = !tagMatcher;
+  const discoveredAssets = tagMatcher ? undefined : positionAssets;
+  const shouldUseEarnAssets = !tagMatcher && !discoveredAssets;
   const lastVerifiedPendingTxsByTargetRef = useRef<
     Map<string, { requestId: number; pendingTxs: IAccountHistoryTx[] }>
   >(new Map());
@@ -479,7 +485,12 @@ export const useStakingPendingTxsByInfo = ({
     const seen = new Set<string>();
     const targets: { networkId: string; stakeTag: IStakeTag }[] = [];
 
-    availableAssets.forEach((asset) => {
+    const groups =
+      discoveredAssets?.map((asset) => ({
+        symbol: asset.symbol,
+        protocols: [asset],
+      })) ?? availableAssets;
+    groups.forEach((asset) => {
       asset.protocols?.forEach(({ networkId, provider, vault }) => {
         if (!networkId || !provider) {
           return;
@@ -499,7 +510,7 @@ export const useStakingPendingTxsByInfo = ({
     });
 
     return targets;
-  }, [availableAssets]);
+  }, [availableAssets, discoveredAssets]);
 
   const stakeTagsByNetwork = useMemo(
     () =>
@@ -1342,7 +1353,9 @@ export const useStakingPendingTxsByInfo = ({
  */
 export const useEarnPendingTxsSharedMeta = ({
   extraNetworkIds = [],
+  positionNetworks,
 }: {
+  positionNetworks?: string[];
   extraNetworkIds?: string[];
 } = {}): IStakingPendingTxsPrecomputed => {
   const { activeAccount } = useActiveAccount({ num: 0 });
@@ -1355,6 +1368,7 @@ export const useEarnPendingTxsSharedMeta = ({
   // branch — kept in sync so the union is a strict superset of what
   // either instance will look up.
   const derivedNetworkIds = useMemo<string[]>(() => {
+    if (positionNetworks) return positionNetworks;
     const groupedAssets = [
       EAvailableAssetsTypeEnum.SimpleEarn,
       EAvailableAssetsTypeEnum.FixedRate,
@@ -1373,7 +1387,7 @@ export const useEarnPendingTxsSharedMeta = ({
       });
     });
     return [...set];
-  }, [availableAssetsByType]);
+  }, [availableAssetsByType, positionNetworks]);
 
   const stableExtraKey = useMemo(
     () => [...new Set(extraNetworkIds.filter(Boolean))].toSorted().join('|'),

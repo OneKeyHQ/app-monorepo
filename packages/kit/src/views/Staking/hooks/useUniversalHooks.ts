@@ -468,6 +468,7 @@ const handleTaskStakeSuccess = async ({
 };
 
 export function useUniversalStake({
+  fromDepositCatalog,
   networkId,
   accountId,
   scopeKey,
@@ -475,8 +476,14 @@ export function useUniversalStake({
   networkId: string;
   accountId: string;
   scopeKey?: string;
+  fromDepositCatalog?: boolean;
 }) {
-  const operationScope = [accountId, networkId, scopeKey].join('|');
+  const operationScope = [
+    accountId,
+    networkId,
+    scopeKey,
+    fromDepositCatalog,
+  ].join('|');
   const [scope, setScope] = useState(() => ({ operationScope }));
   if (scope.operationScope !== operationScope) setScope({ operationScope });
   const committedScopeRef = useRef(scope);
@@ -715,6 +722,7 @@ export function useUniversalStake({
       } = {}) => {
         return buildEarnStakeConfirmationOrServerOrder({
           request: {
+            ...(fromDepositCatalog && { fromDepositCatalog }),
             amount,
             networkId,
             accountId,
@@ -826,6 +834,7 @@ export function useUniversalStake({
               type: 'confirm',
               prepared: await buildEarnStakeConfirmation({
                 request: {
+                  ...(fromDepositCatalog && { fromDepositCatalog }),
                   amount,
                   networkId,
                   accountId,
@@ -917,6 +926,7 @@ export function useUniversalStake({
         const assertWrappedApproval = async () => {
           if (!isCurrent()) return false;
           await backgroundApiProxy.serviceStaking.assertEarnApproval({
+            ...(fromDepositCatalog && { fromDepositCatalog }),
             networkId,
             accountId,
             expectedAccountAddress: accountAddress,
@@ -1034,6 +1044,7 @@ export function useUniversalStake({
             accountAddress,
             resumeTaskState,
             request: {
+              ...(fromDepositCatalog && { fromDepositCatalog }),
               amount,
               networkId,
               accountId,
@@ -1766,6 +1777,7 @@ export function useUniversalStake({
     },
     [
       accountId,
+      fromDepositCatalog,
       intl,
       networkId,
       navigationToTxConfirm,

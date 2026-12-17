@@ -567,6 +567,34 @@ describe('useUniversalStake deposits and wrapping', () => {
     expect(onSuccess).not.toHaveBeenCalled();
   });
 
+  it.each([true, undefined])(
+    'preserves the catalog source through stake construction (%s)',
+    async (fromDepositCatalog) => {
+      const { result } = renderHook(() =>
+        useUniversalStake({ ...account, fromDepositCatalog }),
+      );
+      mockNavigate.mockResolvedValue(undefined);
+      await result.current({
+        ...params,
+        provider: 'lido',
+        protocolVault: undefined,
+        stakeType: 'normal',
+      });
+      expect(mockBuildStake).toHaveBeenCalledTimes(1);
+      if (fromDepositCatalog) {
+        expect(mockBuildStake.mock.calls[0][0]).toMatchObject({
+          fromDepositCatalog: true,
+          provider: 'lido',
+        });
+      } else {
+        expect(mockBuildStake.mock.calls[0][0]).not.toHaveProperty(
+          'fromDepositCatalog',
+        );
+      }
+      mockNavigate.mock.calls[0][0].onCancel?.();
+    },
+  );
+
   it('frees the funding of a deposit closed with nothing sent, and keeps it for a send with no result', async () => {
     const { result } = renderHook(() => useUniversalStake(account));
     mockNavigate.mockResolvedValue(undefined);
