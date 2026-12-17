@@ -130,6 +130,45 @@ it.each([
   },
 );
 
+it.each([
+  ['zh-HK', '從本機備份還原', '要使用這份備份還原錢包嗎？', '恢復'],
+  ['zh-TW', '從本機備份還原', '要用這份備份還原錢包嗎？', '恢復'],
+  [
+    'ja-JP',
+    'ローカルバックアップから復元',
+    'このバックアップからウォレットを復元しますか？',
+    '復元',
+  ],
+] as const)(
+  'localizes the second restore prompt in %s',
+  async (locale, button, title, confirm) => {
+    const intl = createIntl({
+      locale,
+      messages: await getLocaleMessages(locale),
+    });
+    jest.mocked(useDesktopRecoveryIntl).withImplementation(
+      () => intl,
+      () => {
+        reportDesktopIndexedDbStartupFault(
+          'OneKeyV5-backup-account',
+          'read',
+          new DOMException('fixture', 'WalletBackupConfirmationRequired'),
+          'Context',
+        );
+        const view = render(<DesktopIndexedDbRecovery />);
+        const restore = jest.spyOn(
+          backgroundApiProxy.serviceDBBackup,
+          'forceRestoreFromLocalBackup',
+        );
+        fireEvent.click(view.getByRole('button', { name: button }));
+        expect(view.getByRole('heading').textContent).toBe(title);
+        expect(view.getByRole('button', { name: confirm })).toBeTruthy();
+        expect(restore).not.toHaveBeenCalled();
+      },
+    );
+  },
+);
+
 it('shows a blocking startup recovery and reports a reload that does not navigate', () => {
   jest.useFakeTimers();
   const view = render(<DesktopIndexedDbRecovery />);
@@ -394,12 +433,12 @@ it('allows explicit restore after a provisional timeout and keeps later wrapper 
     'fixture raw wrapper path',
   );
   fireEvent.click(
-    view.getByRole('button', { name: 'Restore wallet from local backup' }),
+    view.getByRole('button', { name: 'Restore from local backup' }),
   );
   fireEvent.click(view.getByRole('button', { name: 'Cancel' }));
   expect(restore).not.toHaveBeenCalled();
   fireEvent.click(
-    view.getByRole('button', { name: 'Restore wallet from local backup' }),
+    view.getByRole('button', { name: 'Restore from local backup' }),
   );
   const confirm = view.getByRole('button', { name: /^Restore$/ });
   fireEvent.click(confirm);
@@ -408,7 +447,7 @@ it('allows explicit restore after a provisional timeout and keeps later wrapper 
   await act(async () =>
     confirmation.reject(new Error('fixture restore failure')),
   );
-  expect(view.getByText('Failed to restore from local backup')).toBeTruthy();
+  expect(view.getByText('Couldn’t finish restoring the wallet')).toBeTruthy();
   expect(view.getByRole('button', { name: 'Retry' })).toBeTruthy();
 });
 
@@ -432,7 +471,7 @@ it.each(['early unmount', 'success', 'failure', 'unmounted'] as const)(
     });
     const view = render(<DesktopIndexedDbRecovery />);
     fireEvent.click(
-      view.getByRole('button', { name: 'Restore wallet from local backup' }),
+      view.getByRole('button', { name: 'Restore from local backup' }),
     );
     const confirm = view.getByRole('button', {
       name: /^Restore$/,
@@ -511,7 +550,7 @@ it.each(['early unmount', 'success', 'failure', 'unmounted'] as const)(
       expect(confirm.disabled).toBe(true);
       await act(async () => jest.advanceTimersByTimeAsync(5000));
     }
-    expect(view.getByText('Failed to restore from local backup')).toBeTruthy();
+    expect(view.getByText('Couldn’t finish restoring the wallet')).toBeTruthy();
     expect(view.getByRole('dialog')).toBeTruthy();
   },
 );

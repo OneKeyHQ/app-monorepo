@@ -115,8 +115,8 @@ function CreateOrImportWallet() {
   }, [refreshLocalBackupAvailability]);
 
   const localBackupCopy = useMemo(
-    () => getLocalBackupRestoreCopy(intl.locale),
-    [intl.locale],
+    () => getLocalBackupRestoreCopy(intl),
+    [intl],
   );
 
   const handleRestoreLocalBackup = useCallback(() => {

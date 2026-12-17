@@ -57,7 +57,7 @@ function RecoveryDialog({
   dismiss: (() => void) | undefined;
 }) {
   const intl = useDesktopRecoveryIntl();
-  const backupCopy = getLocalBackupRestoreCopy(intl.locale);
+  const backupCopy = getLocalBackupRestoreCopy(intl);
   const [confirmingBackup, setConfirmingBackup] = useState(false);
   const [restoreFailed, setRestoreFailed] = useState(false);
   const restoringBackup = useRef(false);
