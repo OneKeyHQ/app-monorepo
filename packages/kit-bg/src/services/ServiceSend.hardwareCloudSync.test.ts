@@ -223,6 +223,37 @@ describe('signMessageWithHistory', () => {
     return signDigest;
   }
 
+  it.each(['hd-1--0', 'hw-1--0'])(
+    'records Conflux cleanup and fallback without EVM scope for %s',
+    async (signerId) => {
+      const { service, signMessage } = createHarness();
+      const source =
+        '{"types":{"EIP712Domain":[{"name":"value","type":"uint256"},{"name":"proof","type":"Proof"}],"Proof":[]},"primaryType":"EIP712Domain","domain":{"value":9007199254740993},"message":{"value":9007199254740993,"proof":{}}}';
+      for (const message of [
+        source,
+        source.replace('"proof":{}', '"proof":null'),
+      ]) {
+        const result = await service.signMessageWithHistory({
+          networkId: 'cfx--1029',
+          accountId: signerId,
+          unsignedMessage: { type, message },
+        });
+        const input = signMessage.mock.calls.at(-1)?.[0].messages[0].message;
+        expect(result.history.message).toBe(message);
+        expect(result.history.signingContext).toEqual({
+          method: type,
+          signedPayload: input?.replaceAll(
+            '9007199254740993',
+            '9007199254740992',
+          ),
+        });
+        expect(result.history.signingContext.signedPayload).toContain(
+          '9007199254740992',
+        );
+      }
+    },
+  );
+
   const typedMessage = {
     types: {
       EIP712Domain: [],

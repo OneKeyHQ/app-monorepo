@@ -14,7 +14,15 @@ import ServiceSignature from './ServiceSignature';
 
 jest.mock('../dbs/local/localDb', () => ({
   __esModule: true,
-  default: { addSignedMessage: jest.fn(), getAllRecords: jest.fn() },
+  default: {
+    addSignedMessage: jest.fn(),
+    getAllRecords: jest.fn(),
+    getRecordsByIds: jest.fn(),
+    getRecordsCount: jest.fn(),
+    removeAllSignedTransaction: jest.fn(),
+    removeAllSignedMessage: jest.fn(),
+    removeAllConnectedSite: jest.fn(),
+  },
 }));
 
 jest.mock('../dbs/local/realm/base/RealmObjectBase', () => ({
@@ -79,9 +87,18 @@ describe('signature history storage', () => {
           dataStringify: '{}',
         };
       });
-      jest
+      const scan = jest
         .spyOn(localDb, 'getAllRecords')
         .mockResolvedValue({ records } as never);
+      const lookup = jest
+        .spyOn(localDb, 'getRecordsByIds')
+        .mockImplementation(
+          async ({ ids }) =>
+            ({ records: ids.map((id) => records[Number(id)]) }) as never,
+        );
+      jest
+        .spyOn(localDb, 'getRecordsCount')
+        .mockResolvedValue({ count: records.length });
       const filter = { networkId, address: 'BC' };
       const pages = await Promise.all(
         [0, 10, 20, 21].map((offset) =>
@@ -93,9 +110,45 @@ describe('signature history storage', () => {
         pages.flatMap((page) => page.map((item) => item.createdAt)),
       ).toEqual(Array.from({ length: 21 }, (_, i) => 20 - i));
       expect(networkLookup).toHaveBeenCalledTimes(21);
+      expect(scan).toHaveBeenCalledTimes(1);
+      expect(lookup.mock.calls.every(([{ ids }]) => ids.length <= 10)).toBe(
+        true,
+      );
+
       expect(await service[method](filter)).toHaveLength(21);
     },
   );
+
+  it('invalidates cached match IDs after add, filter changes and clearing', async () => {
+    const record = {
+      id: '1',
+      createdAt: 1,
+      networkId,
+      address,
+      contentType: 'text' as const,
+      message: 'test',
+      title: 'app',
+    };
+    const scan = jest
+      .spyOn(localDb, 'getAllRecords')
+      .mockResolvedValue({ records: [record] } as never);
+    jest
+      .spyOn(localDb, 'getRecordsByIds')
+      .mockResolvedValue({ records: [record] } as never);
+    jest.spyOn(localDb, 'getRecordsCount').mockResolvedValue({ count: 1 });
+    const query = { networkId, address, limit: 1 };
+    await service.getSignedMessages(query);
+    await service.getSignedMessages({ ...query, offset: 1 });
+    expect(scan).toHaveBeenCalledTimes(1);
+    await service.addSignedMessage(record);
+    await service.getSignedMessages({ ...query, offset: 1 });
+    expect(scan).toHaveBeenCalledTimes(2);
+    await service.getSignedMessages({ ...query, address: '0xbb', offset: 1 });
+    expect(scan).toHaveBeenCalledTimes(3);
+    await service.deleteAllSignatureRecords();
+    await service.getSignedMessages({ ...query, address: '0xbb', offset: 1 });
+    expect(scan).toHaveBeenCalledTimes(4);
+  });
 
   const decodeLogger = () =>
     jest

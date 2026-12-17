@@ -107,6 +107,21 @@ function toInput(fixture: IFixture): ISignatureConfirmPageInput {
   };
 }
 
+it('keeps a verbatim typed request visible even when the server returns a decoded permit', () => {
+  const fixture = fixtures.find(
+    (item) => item.name === 'permit2_eoa',
+  ) as IFixture;
+  const input = toInput(fixture);
+  expect(summarize(buildSignatureConfirmPageModel(input)).hero).toEqual([
+    'approve 1000 USDC',
+  ]);
+  const raw = { ...input, messageFormat: 'rawTypedData' as const };
+  const model = buildSignatureConfirmPageModel(raw);
+  expect(model.hero).toEqual([{ kind: 'message' }]);
+  expect(model.rows).toContainEqual({ kind: 'message' });
+  expect(summarize(model).hero).not.toContain('approve 1000 USDC');
+});
+
 const short = (address: string) => `${address.slice(0, 6)}…`;
 
 function assetText(asset: ISignatureConfirmPageAsset) {

@@ -26,6 +26,7 @@ import type {
   IModalSignatureConfirmParamList,
 } from '@onekeyhq/shared/src/routes';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
+import { isEip712TypedDataMethod } from '@onekeyhq/shared/src/utils/eip712Utils';
 import { prepareEvmSoftwareMessageForConfirmation } from '@onekeyhq/shared/src/utils/messageUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { promiseAllSettledEnhanced } from '@onekeyhq/shared/src/utils/promiseUtils';
@@ -315,6 +316,9 @@ function MessageConfirm() {
         : undefined,
     [unsignedMessage, signer],
   );
+  const showRawTypedData =
+    messageContent?.kind === 'raw' &&
+    isEip712TypedDataMethod(unsignedMessage.type);
   const messageText = useMemo(
     () => (signer ? getMessagePageText(unsignedMessage, signer) : ''),
     [unsignedMessage, signer],
@@ -325,7 +329,7 @@ function MessageConfirm() {
       EMessageTypesEth.TYPED_DATA_V3,
       EMessageTypesEth.TYPED_DATA_V4,
     ].includes(unsignedMessage.type as EMessageTypesEth);
-    if (!isTypedData || messageContent?.kind === 'raw') {
+    if (!isTypedData) {
       return undefined;
     }
     try {
@@ -337,7 +341,7 @@ function MessageConfirm() {
       // Not JSON: the page shows the message as it came.
     }
     return undefined;
-  }, [messageText, messageContent, unsignedMessage.type]);
+  }, [messageText, unsignedMessage.type]);
   const pageModel = useMemo(() => {
     if (!isNewConfirmLayout || isMessageParserPending || !messageContent) {
       return undefined;
@@ -359,7 +363,7 @@ function MessageConfirm() {
           : undefined) ?? '',
       origin: sourceInfo?.origin,
       typedData,
-      messageFormat,
+      messageFormat: showRawTypedData ? 'rawTypedData' : messageFormat,
       isMessageInPart,
       isDeviceSigned:
         accountUtils.isHwAccount({ accountId }) ||
@@ -374,6 +378,7 @@ function MessageConfirm() {
     sourceInfo?.origin,
     typedData,
     messageContent,
+    showRawTypedData,
     messageText,
   ]);
 
@@ -414,6 +419,7 @@ function MessageConfirm() {
   // layout keeps today's tick.
   const isRevoke =
     isNewConfirmLayout &&
+    !showRawTypedData &&
     (result && 'parseType' in result ? result.parseType : undefined) ===
       EParseTxType.RevokeApproval &&
     !isConfirmationRequired &&
@@ -458,17 +464,18 @@ function MessageConfirm() {
       urlSecurityInfo,
     ],
   );
+  const displayTitle = showRawTypedData ? undefined : parsedMessage?.title;
   const pageTitle = pageModel
     ? getSignatureConfirmPageTitle({
         intl,
         title: pageModel.title,
         fallback:
-          parsedMessage?.title ||
+          displayTitle ||
           intl.formatMessage({
             id: ETranslations.sig_signature_request_label,
           }),
       })
-    : parsedMessage?.title ||
+    : displayTitle ||
       intl.formatMessage({
         id: ETranslations.sig_signature_request_label,
       });
@@ -630,11 +637,13 @@ function MessageConfirm() {
           />
         ) : (
           <>
-            <MessageConfirmDetails
-              accountId={accountId}
-              networkId={networkId}
-              displayComponents={parsedMessage?.components ?? []}
-            />
+            {showRawTypedData ? null : (
+              <MessageConfirmDetails
+                accountId={accountId}
+                networkId={networkId}
+                displayComponents={parsedMessage?.components ?? []}
+              />
+            )}
             {signer ? (
               <MessageDataViewer
                 unsignedMessage={unsignedMessage}
@@ -684,6 +693,7 @@ function MessageConfirm() {
     retrySignerLookup,
     signer,
     parsedMessage,
+    showRawTypedData,
     showMessageHeaderInfo,
     sourceInfo,
     urlSecurityInfo,

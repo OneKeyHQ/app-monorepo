@@ -203,7 +203,7 @@ export type ISignatureConfirmPageInput = {
     primaryType?: string;
     message?: unknown;
   };
-  messageFormat?: 'text' | 'hex' | 'typedData';
+  messageFormat?: 'text' | 'hex' | 'typedData' | 'rawTypedData';
   // Message only: the page's text is part of what the signature covers (Aptos signs a full message around the site's
   // words), so the rest is a row away.
   isMessageInPart?: boolean;
@@ -639,8 +639,20 @@ export function buildTxValueLine({
 }
 
 export function buildSignatureConfirmPageModel(
-  input: ISignatureConfirmPageInput,
+  request: ISignatureConfirmPageInput,
 ): ISignatureConfirmPageModel {
+  // A decoded permit/order could replace the exact message with a rounded
+  // approval. Discard only presentation data, leaving risk checks intact.
+  const input =
+    request.kind === 'message' && request.messageFormat === 'rawTypedData'
+      ? {
+          ...request,
+          display: undefined,
+          parseType: undefined,
+          typedData: undefined,
+          isMessageInPart: true,
+        }
+      : request;
   const { kind, display, parseType } = input;
   const components = display?.components ?? [];
   const isTransaction = kind === 'transaction';

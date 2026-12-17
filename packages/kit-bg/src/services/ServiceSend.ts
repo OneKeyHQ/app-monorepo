@@ -29,6 +29,7 @@ import {
 } from '@onekeyhq/shared/src/background/backgroundDecorators';
 import {
   HISTORY_CONSTS,
+  IMPL_CFX,
   IMPL_TON,
   SEND_TX_SERVER_ERROR_CODES,
 } from '@onekeyhq/shared/src/engine/engineConsts';
@@ -4152,6 +4153,9 @@ class ServiceSend extends ServiceBase {
   ) {
     const { unsignedMessage, networkId, accountId, confirmedMessage } = params;
     const isEvm = networkUtils.isEvmNetwork({ networkId });
+    const isConfluxTypedData =
+      networkUtils.getNetworkImpl({ networkId }) === IMPL_CFX &&
+      isEip712TypedDataMethod(unsignedMessage.type);
     const isExternalEvm =
       isEvm && accountUtils.isExternalAccount({ accountId });
     // Snapshot the request before cleanup, including when main and bg share a heap.
@@ -4181,7 +4185,7 @@ class ServiceSend extends ServiceBase {
     const { signature, signedPayload, typedDataScope } =
       await this.signMessageInternal(
         { ...params, unsignedMessage: signingMessage },
-        isEvm ? message : undefined,
+        isEvm || isConfluxTypedData ? message : undefined,
         confirmedMessage !== undefined,
       );
     const signingContext: ISignedMessageContext = {
@@ -4241,6 +4245,7 @@ class ServiceSend extends ServiceBase {
     const effectiveMessage = validUnsignedMessage.message;
     const isExternalEvmHistory =
       originalMessage !== undefined &&
+      networkUtils.isEvmNetwork({ networkId }) &&
       accountUtils.isExternalAccount({ accountId });
     let externalHistoryPayload: string | undefined;
     if (isExternalEvmHistory) {
@@ -4291,6 +4296,20 @@ class ServiceSend extends ServiceBase {
       return { signature, signedPayload: undefined };
     }
 
+    if (networkUtils.getNetworkImpl({ networkId }) === IMPL_CFX) {
+      // Both Conflux signers parse the local input, including after a failed
+      // cleanup. Conflux has no EVM domain-only history marker.
+      const input =
+        typeof effectiveMessage === 'string'
+          ? effectiveMessage
+          : originalMessage;
+      const historyPayload = normalizeTypedDataJsonNumbers(input);
+      return {
+        signature,
+        signedPayload:
+          historyPayload === originalMessage ? undefined : historyPayload,
+      };
+    }
     const { hd, imported, hwTrezor, hwKeystone } = vault.keyringMap;
     const SigningKeyring = keyring.constructor;
     // Only these EVM implementations are known to omit the message hash.
