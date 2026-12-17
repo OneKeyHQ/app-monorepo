@@ -384,6 +384,25 @@ describe('Desktop standard Jotai startup', () => {
     });
   }
 
+  it('does not publish an aborted password snapshot and retries initialization', async () =>
+    desktopStartup({
+      test: async ({ init, storage }) => {
+        const error = new DOMException('fixture snapshot abort', 'AbortError');
+        mockGlobalStateEntries.mockRejectedValueOnce(error);
+        await expect(init.jotaiInit()).rejects.toBe(error);
+        expect(storage.globalJotaiStorageReadyHandler.isReady).toBe(false);
+        expect(mockLockMainSession).not.toHaveBeenCalled();
+        expect(mockClearWalletSession).not.toHaveBeenCalled();
+
+        const atoms = await init.jotaiInit();
+        expect(storage.globalJotaiStorageReadyHandler.isReady).toBe(true);
+        await expect(atoms.passwordAtom.get()).resolves.toMatchObject({
+          unLock: false,
+        });
+        expect(mockLockMainSession).toHaveBeenCalledWith(false);
+      },
+    }));
+
   it.each([undefined, { isPasswordSet: false, passwordErrorAttempts: 2 }])(
     'repairs the password marker while keeping the wallet locked (%j)',
     async (value) =>

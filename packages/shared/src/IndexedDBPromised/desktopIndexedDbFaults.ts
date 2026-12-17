@@ -140,7 +140,11 @@ type IIndexedDbPhase =
   | 'migration-marker'
   | 'migration-copy'
   | 'boot-success-marker'
+  | 'backup-address-cleanup'
+  | 'backup-migration-block-cleanup-retry'
+  | 'backup-migration-block-cleanup'
   | 'backup-password-sync-retry'
+  | 'backup-password-sync'
   | 'backup-receipt-validation'
   | 'backup-receipt-cleanup'
   | 'backup-restore-request'
@@ -203,8 +207,12 @@ export function reportDesktopIndexedDbStartupFault(
     | 'read'
     | 'migration-marker'
     | 'migration-copy'
+    | 'backup-address-cleanup'
+    | 'backup-password-sync'
+    | 'backup-migration-block-cleanup'
     | 'backup-receipt-validation'
-    | 'backup-receipt-cleanup',
+    | 'backup-receipt-cleanup'
+    | 'reload',
   error: unknown,
   store?: string,
   {

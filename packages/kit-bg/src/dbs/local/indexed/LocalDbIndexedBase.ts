@@ -472,21 +472,18 @@ export abstract class LocalDbIndexedBase extends LocalDbBase {
   }
 
   private async _initDBRecords(db: IndexedDBAgent) {
-    const { tx, dbTx } = await db._buildTransactionAndStores({
-      bucketName: EIndexedDBBucketNames.account,
-      alwaysCreate: true,
+    await db.withTransaction(EIndexedDBBucketNames.account, async (tx) => {
+      if (!tx.stores) {
+        throw new OneKeyLocalError('tx.stores is undefined');
+      }
+      const { Context: contextStore, Wallet: walletStore } = tx.stores;
+      await Promise.all([
+        this._getOrAddRecord(contextStore, this.buildInitialContext()),
+        ...singletonWalletIds.map((walletId) =>
+          this._addSingletonWalletRecord({ walletStore, walletId }),
+        ),
+      ]);
     });
-    if (!tx.stores) {
-      throw new OneKeyLocalError('tx.stores is undefined');
-    }
-    const { Context: contextStore, Wallet: walletStore } = tx.stores;
-    await Promise.all([
-      this._getOrAddRecord(contextStore, this.buildInitialContext()),
-      ...singletonWalletIds.map((walletId) =>
-        this._addSingletonWalletRecord({ walletStore, walletId }),
-      ),
-    ]);
-    await dbTx.done;
   }
 
   private _createObjectStoreAtVersionChange<

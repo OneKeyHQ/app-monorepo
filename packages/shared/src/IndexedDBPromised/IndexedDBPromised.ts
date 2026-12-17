@@ -459,6 +459,7 @@ export class IndexedDBPromised<
     const [keys, values] = await Promise.all([
       store.getAllKeys(),
       store.getAll(),
+      tx.done,
     ]);
     const map = new Map<string, StoreValue<DBTypes, Name>>();
     for (let i = 0; i < keys.length; i += 1) {

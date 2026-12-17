@@ -246,7 +246,7 @@ const makeAccount = (id: string): IConnectionAccountInfo => ({
   walletId: `wallet-${id}`,
   accountId: `account-${id}`,
   networkId: 'evm--1',
-  address: `address-${id}`,
+  address: `0x${Buffer.from(id).toString('hex').padStart(40, '0')}`,
   indexedAccountId: '',
   othersWalletAccountId: '',
   deriveType: 'default',
@@ -259,6 +259,12 @@ function createSessionFixture() {
     simpleDb: { dappConnection: new SimpleDbEntityDappConnection() },
     serviceDiscovery: {
       buildWebsiteIconUrl: jest.fn(async (origin: string) => origin),
+    },
+    serviceAccount: {
+      getAccount: jest.fn(async ({ accountId }: { accountId: string }) => ({
+        id: accountId,
+        address: makeAccount(accountId.slice('account-'.length)).address,
+      })),
     },
     serviceSignature: { addConnectedSite: jest.fn() },
     serviceWalletConnect: {

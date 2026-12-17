@@ -348,6 +348,7 @@ async function initializeAccountBucket(
     );
   }
 
+  if (!hasTargetAccount) await checkDesktopWalletBackup(result, true);
   const [hasTargetAddress, hasTargetArchive] = await Promise.all([
     hasRecords(addressStores, (store) => addressBucket.count(store)),
     hasRecords(archiveStores, (store) => archiveBucket.count(store)),
@@ -367,7 +368,6 @@ async function initializeAccountBucket(
     reportDesktopIndexedDbStartupFault(LEGACY_INDEXED_DB_NAME, 'read', error);
     throw error;
   }
-  if (!hasTargetAccount) await checkDesktopWalletBackup(result);
   if (hasTargetAccount || hasTargetAddress || hasTargetArchive) {
     // An established unmarked target has no proof of an interrupted old
     // migration. Empty stores can also reflect a deletion or revocation.
@@ -592,7 +592,7 @@ export async function initializeDesktopWalletStorage({
     if (await readAppResetMarker()) {
       throw new OneKeyLocalError('Wallet storage reset is pending');
     }
-    await resumeDesktopBackupRestore(buckets[EIndexedDBBucketNames.account]);
+    await resumeDesktopBackupRestore(buckets);
     if (await isWalletMigrationBlockedByReset()) return;
     const result = {
       ...(await indexedToBucketsMigration.checkCurrentDBIsMigrated({

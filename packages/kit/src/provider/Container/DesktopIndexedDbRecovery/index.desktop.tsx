@@ -15,7 +15,6 @@ import {
   subscribeDesktopIndexedDbRecovery,
 } from '@onekeyhq/shared/src/IndexedDBPromised/desktopIndexedDbFaults';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import { ETranslationsMock } from '@onekeyhq/shared/src/locale/enum/translationsMock';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { useDesktopRecoveryIntl } from '../../desktopRecoveryLocale';
@@ -90,15 +89,32 @@ function RecoveryDialog({
     };
   }, []);
 
-  let title: ETranslationsMock;
-  let description = ETranslationsMock.desktop_indexeddb_recovery__desc;
+  let title: { id: ETranslations; defaultMessage: string };
+  let description = {
+    id: ETranslations.desktop_indexeddb_recovery__desc,
+    defaultMessage:
+      'Click Retry to reload OneKey. If that doesn’t work, quit the app. Contact support before resetting OneKey or restoring your wallet.',
+  };
   if (fault.category === 'backup-confirmation') {
-    title = ETranslationsMock.desktop_indexeddb_backup_confirmation__title;
-    description = ETranslationsMock.desktop_indexeddb_backup_confirmation__desc;
+    title = {
+      id: ETranslations.desktop_indexeddb_backup_confirmation__title,
+      defaultMessage: 'Wallet backup found on this device',
+    };
+    description = {
+      id: ETranslations.desktop_indexeddb_backup_confirmation__desc,
+      defaultMessage:
+        'We couldn’t verify that this backup belongs to your current wallet. Don’t delete your data. Contact support before restoring the backup.',
+    };
   } else if (fault.phase === 'read') {
-    title = ETranslationsMock.desktop_indexeddb_read_error__title;
+    title = {
+      id: ETranslations.desktop_indexeddb_read_error__title,
+      defaultMessage: 'Some data couldn’t be read',
+    };
   } else {
-    title = ETranslationsMock.desktop_indexeddb_open_error__title;
+    title = {
+      id: ETranslations.desktop_indexeddb_open_error__title,
+      defaultMessage: 'OneKey couldn’t access local data',
+    };
   }
 
   const retry = () => {
@@ -182,7 +198,7 @@ function RecoveryDialog({
             defaultMessage:
               'Database read error. Please make sure you are using the latest version of the app.',
           })
-        : intl.formatMessage({ id: description, defaultMessage: description });
+        : intl.formatMessage(description);
   }
   return (
     <dialog
@@ -190,6 +206,11 @@ function RecoveryDialog({
       data-testid="desktop-indexeddb-recovery"
       aria-labelledby={titleId}
       aria-describedby={descriptionId}
+      onClose={({ currentTarget: dialog }) => {
+        if (!dismiss && mounted.current && dialog.isConnected && !dialog.open) {
+          dialog.showModal();
+        }
+      }}
       onCancel={(event) => {
         event.preventDefault();
         if (confirmingBackup) {
@@ -210,9 +231,7 @@ function RecoveryDialog({
       }}
     >
       <h2 id={titleId} style={{ margin: 0, fontSize: 20 }}>
-        {confirmingBackup
-          ? backupCopy.title
-          : intl.formatMessage({ id: title, defaultMessage: title })}
+        {confirmingBackup ? backupCopy.title : intl.formatMessage(title)}
       </h2>
       <p id={descriptionId} style={{ lineHeight: 1.5, marginBottom: 20 }}>
         {recoveryDescription}
@@ -221,9 +240,9 @@ function RecoveryDialog({
       {retryFailed ? (
         <p role="status">
           {intl.formatMessage({
-            id: ETranslationsMock.desktop_indexeddb_retry_failed__desc,
+            id: ETranslations.desktop_indexeddb_retry_failed__desc,
             defaultMessage:
-              ETranslationsMock.desktop_indexeddb_retry_failed__desc,
+              'OneKey couldn’t reload. Quit and reopen the app. If it still won’t load, contact support.',
           })}
         </p>
       ) : null}

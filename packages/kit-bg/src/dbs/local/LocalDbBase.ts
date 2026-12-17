@@ -79,6 +79,7 @@ import {
   COINTYPE_ETH,
   FIRST_EVM_ADDRESS_PATH,
   IMPL_EVM,
+  IMPL_TON,
 } from '@onekeyhq/shared/src/engine/engineConsts';
 import {
   LocalDBIndexedAccountIndexConflictError,
@@ -11903,10 +11904,17 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     }>
   > {
     try {
+      const normalized =
+        networkUtils.getNetworkImpl({ networkId }) === IMPL_TON
+          ? await this.normalizeTonIndexAddress(normalizedAddress || address)
+          : normalizedAddress;
       const info = (
         await Promise.all([
           this.getAddressByNetworkId({ networkId, address }),
-          this.getAddressByNetworkImpl({ networkId, normalizedAddress }),
+          this.getAddressByNetworkImpl({
+            networkId,
+            normalizedAddress: normalized,
+          }),
         ])
       ).filter(Boolean);
 
@@ -11925,7 +11933,7 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
         items = await this.scanAccountEntriesByAddress({
           networkId,
           address,
-          normalizedAddress,
+          normalizedAddress: normalized,
         });
       }
 
@@ -11990,23 +11998,14 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
     }
   }
 
-  // Single source of truth for the Address-store record id a db account is
-  // written under, shared by the writer (_saveAccountAddressesBatchByCache) and
-  // the uncreated-derive-path scan fallback below — so the reader can never
-  // drift from the writer's keying. `addressDetail` is only populated on the
-  // INetworkAccount the writer passes; raw db accounts (the scanner's input)
-  // fall back to the stored `address`. EVM index keys are always lowercased, so
-  // we enforce that here regardless of input (covering a checksum-cased address
-  // that lands in the db without an addressDetail). Non-EVM SIMPLE chains whose
-  // stored `address` (displayAddress) differs from their normalizedAddress
-  // (e.g. TON friendly form) only resolve when the addressDetail is present.
-  private buildAddressRecordId({
+  // Shared by the index writer and the missing-index scan.
+  private async buildAddressRecordId({
     account,
     networkId,
   }: {
     account: IDBAccount;
     networkId: string;
-  }): string {
+  }): Promise<string> {
     if (
       !networkId ||
       !accountUtils.isAccountCompatibleWithNetwork({ account, networkId })
@@ -12020,6 +12019,13 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
       let normalizedAddress =
         (account as INetworkAccount).addressDetail?.normalizedAddress ||
         address;
+      if (
+        impl === IMPL_TON &&
+        !(account as INetworkAccount).addressDetail?.normalizedAddress &&
+        address
+      ) {
+        normalizedAddress = await this.normalizeTonIndexAddress(address);
+      }
       if (impl === IMPL_EVM) {
         normalizedAddress = normalizedAddress?.toLowerCase();
       }
@@ -12034,6 +12040,16 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
       }
     }
     return id;
+  }
+
+  private async normalizeTonIndexAddress(address: string) {
+    try {
+      const { genAddressFromAddress } =
+        await import('@onekeyhq/core/src/chains/ton/sdkTon/address');
+      return (await genAddressFromAddress(address)).normalAddress;
+    } catch {
+      return '';
+    }
   }
 
   // Fallback for getAccountNameFromAddress when the Address index is missing
@@ -12086,7 +12102,7 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
         // eslint-disable-next-line no-continue
         continue;
       }
-      const recordId = this.buildAddressRecordId({ account, networkId });
+      const recordId = await this.buildAddressRecordId({ account, networkId });
       if (recordId && queryIds.has(recordId)) {
         matched.push(account);
       }
@@ -15859,16 +15875,21 @@ export abstract class LocalDbBase extends LocalDbBaseContainer {
         }
       > = {};
 
+      const indexEntries = await Promise.all(
+        cacheToProcess.map(async ({ account, networkId }) => ({
+          account,
+          id: await this.buildAddressRecordId({ account, networkId }),
+        })),
+      );
       await this.withTransaction(EIndexedDBBucketNames.address, async (tx) => {
         const existingAddressRecordPairs: Record<
           string,
           ILocalDBTxGetRecordByIdResult<ELocalDBStoreNames.Address>
         > = {};
-        for (const { networkId, account } of cacheToProcess) {
+        for (const { account, id } of indexEntries) {
           const accountId = account.id;
           const { indexedAccountId } = account;
 
-          const id = this.buildAddressRecordId({ account, networkId });
           if (!id) {
             // eslint-disable-next-line no-continue
             continue;

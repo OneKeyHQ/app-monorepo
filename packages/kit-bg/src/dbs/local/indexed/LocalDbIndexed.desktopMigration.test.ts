@@ -163,6 +163,7 @@ it.each([
   { legacy: true, placeholder: true, sibling: undefined, v22: true },
   { legacy: true, placeholder: false, sibling: address, v22: true },
   { legacy: true, placeholder: false, sibling: archive, v22: true },
+  { legacy: true, placeholder: false, sibling: 'both', v22: true },
   { legacy: true, placeholder: true, sibling: undefined, v22: false },
 ])(
   'protects the backup before any automatic migration ($legacy, $placeholder, $sibling, $v22)',
@@ -173,8 +174,9 @@ it.each([
     const seed = await boot();
     await clearWalletMigrationBlock();
     const placeholders = placeholder ? await boot() : undefined;
-    if (sibling === address) await addToBucket(address, Address, addressRecord);
-    if (sibling === archive) {
+    if (sibling === address || sibling === 'both')
+      await addToBucket(address, Address, addressRecord);
+    if (sibling === archive || sibling === 'both') {
       await addToBucket(archive, ConnectedSite, { id: 'fixture-site' });
     }
     await addToBucket(backupAccount, Account, backupRecord);
@@ -189,10 +191,7 @@ it.each([
       'migrateBackupedDataToBucket',
     );
     await expect(boot()).rejects.toMatchObject({
-      name:
-        sibling && legacy
-          ? 'LegacyMigrationStateUnknown'
-          : 'WalletBackupConfirmationRequired',
+      name: 'WalletBackupConfirmationRequired',
     });
     expect(genericBackup).not.toHaveBeenCalled();
     await expect(readDesktopWalletLayoutCompleted()).resolves.toBe(false);
@@ -223,9 +222,10 @@ it.each([
   { addressData: false, archiveData: true, readFails: false },
   { addressData: true, archiveData: true, readFails: false },
   { addressData: true, archiveData: true, readFails: true },
+  { addressData: true, archiveData: true, readFails: true, hasBackup: true },
 ])(
-  'preserves unmarked auxiliary data and the legacy wallet ($addressData/$archiveData, unreadable: $readFails)',
-  async ({ addressData, archiveData, readFails }) => {
+  'preserves unmarked auxiliary data and the legacy wallet ($addressData/$archiveData, unreadable: $readFails, backup: $hasBackup)',
+  async ({ addressData, archiveData, readFails, hasBackup = false }) => {
     setCapability(false);
     await writeWalletMigrationBlock('fixture-mixed-layout');
     closeBuckets(await boot());
@@ -234,6 +234,7 @@ it.each([
     if (addressData) await addToBucket(address, Address, addressRecord);
     if (archiveData) await addToBucket(archive, ConnectedSite, archivedSite);
     const source = await makeLegacy();
+    if (hasBackup) await addToBucket(backupAccount, Account, backupRecord);
     setCapability(true);
     if (readFails) {
       const error = new DOMException(
@@ -253,7 +254,13 @@ it.each([
         return getAll.apply(this, args);
       });
       try {
-        await expect(boot()).rejects.toBe(error);
+        if (hasBackup) {
+          await expect(boot()).rejects.toMatchObject({
+            name: 'WalletBackupConfirmationRequired',
+          });
+        } else {
+          await expect(boot()).rejects.toBe(error);
+        }
       } finally {
         read.mockRestore();
       }
@@ -1095,6 +1102,7 @@ it.each([
 it.each([
   'success',
   'marker write',
+  'commit abort',
   'password sync',
   'concurrent wallet',
   'late auxiliary loss',
@@ -1103,6 +1111,7 @@ it.each([
   async (scenario) => {
     const source = await makeLegacy();
     closeBuckets(await boot());
+    await addToBucket(address, Address, addressRecord);
     await deleteDB(INDEXED_DB_NAME(mainBucket));
     const verifyString = 'fixture-wallet-verifier';
     await addToBucket(backupAccount, Account, backupRecord);
@@ -1144,6 +1153,14 @@ it.each([
           if (this.name === migrationStore) throw injectedError;
           return add.call(this, value, key);
         });
+      } else if (scenario === 'commit abort') {
+        marker.mockImplementation(function (this: IDBObjectStore, value, key) {
+          const request = add.call(this, value, key);
+          if (this.name === migrationStore) {
+            request.addEventListener('success', () => this.transaction.abort());
+          }
+          return request;
+        });
       } else if (scenario === 'password sync') {
         patch
           .mockRejectedValueOnce(injectedError)
@@ -1161,6 +1178,10 @@ it.each([
           await expect(confirmation).resolves.toBe(true);
         else if (scenario === 'marker write' || scenario === 'password sync') {
           await expect(confirmation).rejects.toBe(injectedError);
+        } else if (scenario === 'commit abort') {
+          await expect(confirmation).rejects.toMatchObject({
+            name: 'AbortError',
+          });
         } else if (scenario === 'concurrent wallet') {
           await expect(confirmation).rejects.toThrow(
             'Primary wallet database is not empty',
@@ -1192,6 +1213,16 @@ it.each([
         else if (!committed) expect(context).toBeUndefined();
       } finally {
         primary.close();
+      }
+      if (scenario !== 'late auxiliary loss') {
+        const addresses = await openBucket(address);
+        try {
+          await expect(
+            addresses.get(Address, addressRecord.id),
+          ).resolves.toEqual(committed ? undefined : addressRecord);
+        } finally {
+          addresses.close();
+        }
       }
       expect(restartApp).toHaveBeenCalledTimes(scenario === 'success' ? 1 : 0);
       if (committed) {
@@ -1914,30 +1945,37 @@ it.each(
   },
 );
 
-it(
-  'rebuilds owned addresses and preserves archive history across an explicit desktop restore',
-  async () => {
+it.each(['evm', 'ton'] as const)(
+  'rebuilds owned %s addresses and preserves archive history across an explicit desktop restore',
+  async (impl) => {
     const { IndexedAccount, SignedMessage, SignedTransaction } =
       ELocalDBStoreNames;
     const walletId = 'hd-1';
     const indexedAccountId = 'hd-1--0';
-    const networkId = 'evm--1';
-    const previousAddress = '0x1111111111111111111111111111111111111111';
-    const realAddress = '0x2222222222222222222222222222222222222222';
-    const path = "m/44'/60'/0'/0/0";
+    const ton = impl === 'ton';
+    const networkId = ton ? 'ton--mainnet' : 'evm--1';
+    const previousAddress = ton ? `0:${'1'.repeat(64)}` : `0x${'1'.repeat(40)}`;
+    const realAddress = ton ? `0:${'2'.repeat(64)}` : `0x${'2'.repeat(40)}`;
+    const forms = ton
+      ? await (
+          await import('@onekeyhq/core/src/chains/ton/sdkTon/address')
+        ).genAddressFromAddress(realAddress)
+      : undefined;
+    const coinType = ton ? '607' : '60';
+    const path = `m/44'/${coinType}'/0'/0/0`;
     const account = {
       id: `${walletId}--${path}`,
       name: 'Restored account',
       type: EDBAccountType.SIMPLE,
-      impl: 'evm',
-      address: realAddress,
+      impl,
+      address: forms?.nonBounceAddress ?? realAddress,
       indexedAccountId,
       path,
-      coinType: '60',
+      coinType,
       pub: '',
     };
     const addressRow = {
-      id: `evm--${previousAddress}`,
+      id: `${impl}--${previousAddress}`,
       wallets: { [walletId]: indexedAccountId },
     };
     const prepared = await boot();
@@ -2009,7 +2047,7 @@ it(
         await expect(
           restored.getAccountNameFromAddress({
             networkId,
-            address: realAddress,
+            address: forms?.bounceAddress ?? realAddress,
             normalizedAddress: realAddress,
           }),
         ).resolves.toMatchObject([{ walletId, accountId: indexedAccountId }]);
@@ -2027,6 +2065,15 @@ it(
             normalizedAddress: realAddress,
           }),
         ).resolves.toMatchObject({ wallets: { [walletId]: indexedAccountId } });
+        await expect(
+          restored.getAccountNameFromAddress({
+            networkId,
+            address: realAddress,
+            normalizedAddress: realAddress,
+          }),
+        ).resolves.toMatchObject([{ walletId, accountId: indexedAccountId }]);
+        expect(rebuiltAddress).toHaveBeenCalledTimes(1);
+
         await expect(
           db
             .getIndexedByBucketName(address)
@@ -2080,15 +2127,25 @@ it(
   COLD_START_TEST_TIMEOUT_MS,
 );
 
-it(
-  'resumes an onboarding restore on cold boot after both password writes fail',
-  async () => {
+it.each([false, true])(
+  'fences a second connection after both password writes fail and resumes on boot (protected: %s)',
+  async (protectedBackup) => {
     const prepared = await boot();
     closeBuckets(prepared);
     await addToBucket(backupAccount, Account, backupRecord);
+    if (protectedBackup) {
+      await addToBucket(backupAccount, Context, {
+        ...new LocalDbIndexed().buildInitialContext(),
+        verifyString: 'fixture-protected-wallet',
+      });
+    }
     await addToBucket(address, Address, addressRecord);
     const prefs = createStandaloneGlobalStates();
-    await prefs.setItem(passwordKey, '{"isPasswordSet":true}', undefined);
+    await prefs.setItem(
+      passwordKey,
+      JSON.stringify({ isPasswordSet: !protectedBackup }),
+      undefined,
+    );
     (await prefs.indexed).close();
 
     await jest.isolateModulesAsync(async () => {
@@ -2100,7 +2157,11 @@ it(
         await import('@onekeyhq/shared/src/storage/appStorageBuildFactory');
       const storage = createStandaloneGlobalStates();
       storageHub.$webStorageGlobalStates = buildAppStorageFactory(storage);
-      const { passwordAtom } = await import('../../../states/jotai/atoms');
+      const { desktopBackupRestorePendingAtom, passwordAtom } =
+        await import('../../../states/jotai/atoms');
+      jest
+        .spyOn(desktopBackupRestorePendingAtom, 'set')
+        .mockResolvedValue(undefined);
       jest.spyOn(passwordAtom, 'set').mockResolvedValue(undefined);
       const { LocalDbIndexed: FreshLocalDb } = await import('./LocalDbIndexed');
       const { default: ServiceDBBackup } =
@@ -2108,6 +2169,8 @@ it(
       const localDb = new FreshLocalDb();
       const ready = (await localDb.readyDb) as IndexedDBAgent;
       const primary = ready.getIndexedByBucketName(mainBucket);
+      const secondConnection = (await new FreshLocalDb()
+        .readyDb) as IndexedDBAgent;
       const writeError = new DOMException('fixture', 'QuotaExceededError');
       const patch = jest
         .spyOn(storage, 'patchObjectItem')
@@ -2127,8 +2190,15 @@ it(
           writeError,
         );
         expect(patch).toHaveBeenCalledTimes(2);
-        expect(restartApp).toHaveBeenCalledTimes(1);
-        expect(isOnboardingDone).toHaveBeenCalledTimes(1);
+        expect(restartApp).toHaveBeenCalledTimes(protectedBackup ? 0 : 1);
+        expect(isOnboardingDone).toHaveBeenCalledTimes(protectedBackup ? 0 : 1);
+        const write = jest.fn(async () => undefined);
+        await expect(
+          secondConnection.withTransaction(mainBucket, write),
+        ).rejects.toMatchObject({
+          name: 'InvalidStateError',
+        });
+        expect(write).not.toHaveBeenCalled();
         await expect(primary.get(Account, backupRecord.id)).resolves.toEqual(
           backupRecord,
         );
@@ -2152,10 +2222,19 @@ it(
           accountBucket.get(Context, DB_MAIN_CONTEXT_ID),
         ).resolves.not.toHaveProperty('desktopBackupRestoreReceipt');
         await expect(storage.getItem(passwordKey, undefined)).resolves.toBe(
-          '{"isPasswordSet":false}',
+          JSON.stringify({ isPasswordSet: protectedBackup }),
         );
         expect(patch).toHaveBeenCalledTimes(3);
+        await secondConnection.withTransaction(mainBucket, async (tx) => {
+          const context = await tx.stores?.Context.get(DB_MAIN_CONTEXT_ID);
+          if (!context) throw new OneKeyLocalError('Missing fixture context');
+          await tx.stores?.Context.put({ ...context, nextHD: 2 });
+        });
+        await expect(
+          accountBucket.get(Context, DB_MAIN_CONTEXT_ID),
+        ).resolves.toMatchObject({ nextHD: 2 });
       } finally {
+        closeBuckets(secondConnection);
         closeBuckets(recovered);
         (await storage.indexed).close();
       }

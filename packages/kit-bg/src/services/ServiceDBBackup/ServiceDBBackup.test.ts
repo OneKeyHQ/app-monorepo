@@ -21,6 +21,7 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
 jest.mock('../../states/jotai/jotaiStorage', () => ({
   syncDesktopRestoredPasswordState: jest.fn(),
   preflightDesktopBackupPasswordState: jest.fn(),
+  publishDesktopRestoredPasswordState: jest.fn(),
   invalidateDesktopUnlockSession: jest.fn(async () =>
     globalThis.desktopApiProxy.security.setAppSessionUnlocked(false),
   ),
@@ -42,6 +43,7 @@ jest.mock('../../states/jotai/atoms', () => ({
     get: jest.fn(),
     set: jest.fn(),
   },
+  desktopBackupRestorePendingAtom: { set: jest.fn() },
   settingsPersistAtom: {
     get: jest.fn(),
   },
@@ -93,7 +95,10 @@ import {
   DB_MAIN_CONTEXT_ID,
   DEFAULT_VERIFY_STRING,
 } from '@onekeyhq/shared/src/consts/dbConsts';
-import { setDesktopIndexedDbFaultReporter } from '@onekeyhq/shared/src/IndexedDBPromised/desktopIndexedDbFaults';
+import {
+  clearDesktopIndexedDbStartupFault,
+  setDesktopIndexedDbFaultReporter,
+} from '@onekeyhq/shared/src/IndexedDBPromised/desktopIndexedDbFaults';
 import { EAppRestartMode } from '@onekeyhq/shared/src/modules3rdParty/appRestart/types';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
@@ -101,6 +106,7 @@ import { ELocalDBStoreNames } from '../../dbs/local/localDBStoreNames';
 import { EIndexedDBBucketNames } from '../../dbs/local/types';
 import {
   preflightDesktopBackupPasswordState,
+  publishDesktopRestoredPasswordState,
   syncDesktopRestoredPasswordState,
 } from '../../states/jotai/jotaiStorage';
 
@@ -122,6 +128,9 @@ const mockedLoggerAppErrorLog = (
 ).defaultLogger.app.error.log;
 
 const mockedAtoms = jest.requireMock('../../states/jotai/atoms') as {
+  desktopBackupRestorePendingAtom: {
+    set: jest.MockedFunction<(value: boolean) => Promise<void>>;
+  };
   passwordAtom: {
     get: jest.MockedFunction<() => Promise<{ unLock: boolean }>>;
     set: jest.MockedFunction<
@@ -472,6 +481,7 @@ describe('ServiceDBBackup', () => {
   });
 
   afterEach(() => {
+    clearDesktopIndexedDbStartupFault();
     setDesktopIndexedDbFaultReporter(undefined);
     platformEnv.isExtension = originalPlatformFlags.isExtension;
     platformEnv.isDesktop = originalPlatformFlags.isDesktop;
@@ -658,6 +668,14 @@ describe('ServiceDBBackup', () => {
   });
 
   describe('canRestoreFromLocalBackup', () => {
+    it('excludes a desktop primary containing only account derivations', async () => {
+      const { service } = createService({
+        primaryCounts: { [ELocalDBStoreNames.AccountDerivation]: 1 },
+        backupCounts: { [ELocalDBStoreNames.Account]: 1 },
+      });
+      await expect(service.canRestoreFromLocalBackup()).resolves.toBe(false);
+    });
+
     it('returns true when primary account bucket is empty and backupAccount has wallet data', async () => {
       const { service } = createService({
         primaryContext: {
@@ -810,7 +828,7 @@ describe('ServiceDBBackup', () => {
       },
     );
 
-    it('keeps primary inactive after address cleanup aborts and retries the backup', async () => {
+    it('keeps the committed restore pending after address cleanup aborts and resumes it', async () => {
       const { service, addressDone, primaryBucketDb, serviceApp } =
         createService({
           startupRecovery: true,
@@ -821,11 +839,14 @@ describe('ServiceDBBackup', () => {
         throw abort;
       });
       await expect(service.forceRestoreFromLocalBackup()).rejects.toBe(abort);
-      expect(primaryBucketDb.transactionAsync).not.toHaveBeenCalled();
+      await expect(primaryBucketDb.get()).resolves.toHaveProperty(
+        'desktopBackupRestoreReceipt',
+      );
       expect(serviceApp.restartApp).not.toHaveBeenCalled();
 
       await expect(service.forceRestoreFromLocalBackup()).resolves.toBe(true);
       expect(addressDone).toHaveBeenCalledTimes(2);
+      expect(mockedMigrateAccountBucketRecords).toHaveBeenCalledTimes(1);
       expect(serviceApp.restartApp).toHaveBeenCalledTimes(1);
     });
 
@@ -1097,6 +1118,10 @@ describe('ServiceDBBackup', () => {
         mockedAppResetState.clearWalletMigrationBlock,
       ).toHaveBeenCalledTimes(1);
       expect(syncDesktopRestoredPasswordState).toHaveBeenCalledWith(true);
+      expect(
+        mockedAtoms.desktopBackupRestorePendingAtom.set.mock.calls,
+      ).toEqual([[true]]);
+      expect(publishDesktopRestoredPasswordState).toHaveBeenCalledWith(true);
       expect(mockedAtoms.passwordAtom.set).toHaveBeenCalledTimes(2);
       const passwordUpdater = mockedAtoms.passwordAtom.set.mock.calls[0][0];
       expect(passwordUpdater({ unLock: true })).toEqual({ unLock: false });
@@ -1124,23 +1149,33 @@ describe('ServiceDBBackup', () => {
       expect(serviceApp.restartApp).not.toHaveBeenCalled();
     });
 
-    it('aborts write transaction if another tab populates primary database concurrently', async () => {
-      const { service, primaryBucketTx, serviceApp } = createService({
-        primaryCounts: {},
-        primaryTxCounts: { [ELocalDBStoreNames.Wallet]: 4 },
-        backupCounts: { [ELocalDBStoreNames.Account]: 1 },
-      });
+    it.each([ELocalDBStoreNames.Wallet, ELocalDBStoreNames.AccountDerivation])(
+      'aborts before clearing addresses if another tab writes %s',
+      async (store) => {
+        const { service, primaryBucketTx, serviceApp, addressDone } =
+          createService({
+            primaryCounts: {},
+            primaryTxCounts: {
+              [store]: store === ELocalDBStoreNames.Wallet ? 4 : 1,
+            },
+            backupCounts: { [ELocalDBStoreNames.Account]: 1 },
+          });
 
-      await expect(service.forceRestoreFromLocalBackup()).rejects.toThrow(
-        'Primary wallet database is not empty',
-      );
-      expect(primaryBucketTx.abort).toHaveBeenCalledTimes(1);
-      expect(mockedMigrateAccountBucketRecords).not.toHaveBeenCalled();
-      expect(
-        mockedAppResetState.clearWalletMigrationBlock,
-      ).not.toHaveBeenCalled();
-      expect(serviceApp.restartApp).not.toHaveBeenCalled();
-    });
+        await expect(service.forceRestoreFromLocalBackup()).rejects.toThrow(
+          'Primary wallet database is not empty',
+        );
+        expect(primaryBucketTx.abort).toHaveBeenCalledTimes(1);
+        expect(addressDone).not.toHaveBeenCalled();
+        expect(
+          mockedAtoms.desktopBackupRestorePendingAtom.set.mock.calls,
+        ).toEqual([[true], [false]]);
+        expect(mockedMigrateAccountBucketRecords).not.toHaveBeenCalled();
+        expect(
+          mockedAppResetState.clearWalletMigrationBlock,
+        ).not.toHaveBeenCalled();
+        expect(serviceApp.restartApp).not.toHaveBeenCalled();
+      },
+    );
 
     it('refuses to restore while an app reset marker is still pending', async () => {
       const { service, primaryBucketDb, serviceApp } = createService({
@@ -1224,6 +1259,94 @@ describe('ServiceDBBackup', () => {
       expect(serviceApp.restartApp).toHaveBeenCalledTimes(1);
     });
 
+    it('retains the receipt and runtime lock when the reload rejects', async () => {
+      const { service, serviceApp, primaryBucketDb } = createService({
+        backupContext: { verifyString: 'fixture-verifier' },
+      });
+      const error = new DOMException(
+        'fixture reload rejection',
+        'InvalidStateError',
+      );
+      serviceApp.restartApp.mockRejectedValueOnce(error);
+      await expect(service.forceRestoreFromLocalBackup()).rejects.toBe(error);
+      await expect(primaryBucketDb.get()).resolves.toHaveProperty(
+        'desktopBackupRestoreReceipt',
+      );
+      expect(
+        mockedAtoms.desktopBackupRestorePendingAtom.set.mock.calls,
+      ).toEqual([[true]]);
+      await expect(service.forceRestoreFromLocalBackup()).resolves.toBe(true);
+      expect(mockedMigrateAccountBucketRecords).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(['success', 'AbortError', 'QuotaExceededError'])(
+      'attributes migration block cleanup retry and outcome to the control store (%s)',
+      async (outcome) => {
+        const { service, serviceApp, primaryBucketDb } = createService({
+          backupCounts: { [ELocalDBStoreNames.Account]: 1 },
+        });
+        const report = jest.fn();
+        setDesktopIndexedDbFaultReporter(report);
+        const previousReports = report.mock.calls.length;
+        const first = new DOMException('fixture details', 'AbortError');
+        const final = new DOMException('fixture details', outcome);
+        mockedAppResetState.clearWalletMigrationBlock.mockRejectedValueOnce(
+          first,
+        );
+        if (outcome !== 'success') {
+          mockedAppResetState.clearWalletMigrationBlock.mockRejectedValueOnce(
+            final,
+          );
+          await expect(service.forceRestoreFromLocalBackup()).rejects.toBe(
+            final,
+          );
+          expect(report).toHaveBeenCalledWith(
+            expect.objectContaining({
+              database: 'onekey-app-reset-control',
+              store: 'control',
+              phase: 'backup-migration-block-cleanup',
+              category:
+                outcome === 'AbortError'
+                  ? 'aborted-or-invalid-state'
+                  : 'quota-or-disk-full',
+            }),
+          );
+        } else {
+          await expect(service.forceRestoreFromLocalBackup()).resolves.toBe(
+            true,
+          );
+        }
+        await expect(primaryBucketDb.get()).resolves.toHaveProperty(
+          'desktopBackupRestoreReceipt',
+        );
+        expect(report).toHaveBeenCalledWith(
+          expect.objectContaining({
+            database: 'onekey-app-reset-control',
+            store: 'control',
+            phase: 'backup-migration-block-cleanup-retry',
+            category: 'aborted-or-invalid-state',
+          }),
+        );
+        const newReports = report.mock.calls.slice(previousReports);
+        expect(newReports).toHaveLength(1);
+        expect(newReports[0][0]).toMatchObject({
+          phase:
+            outcome === 'success'
+              ? 'backup-migration-block-cleanup-retry'
+              : 'backup-migration-block-cleanup',
+        });
+        expect(JSON.stringify(report.mock.calls)).not.toContain(
+          'fixture details',
+        );
+        expect(serviceApp.restartApp).toHaveBeenCalledTimes(
+          outcome === 'success' ? 1 : 0,
+        );
+        expect(
+          mockedAppResetState.clearWalletMigrationBlock,
+        ).toHaveBeenCalledTimes(2);
+      },
+    );
+
     it('retries clearWalletMigrationBlock once after commit when the first clear fails', async () => {
       const { service, serviceApp } = createService({
         backupCounts: { [ELocalDBStoreNames.Account]: 1 },
@@ -1252,6 +1375,9 @@ describe('ServiceDBBackup', () => {
         'password verifier read failed',
       );
       expect(syncDesktopRestoredPasswordState).toHaveBeenCalledTimes(2);
+      expect(
+        mockedAtoms.desktopBackupRestorePendingAtom.set.mock.calls,
+      ).toEqual([[true]]);
       expect(serviceApp.restartApp).not.toHaveBeenCalled();
     });
   });

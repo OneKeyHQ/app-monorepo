@@ -11,6 +11,7 @@ import type { IndexedDBPromised } from '@onekeyhq/shared/src/IndexedDBPromised';
 import {
   classifyStorageError,
   reportDesktopIndexedDbFault,
+  reportDesktopIndexedDbStartupFault,
 } from '@onekeyhq/shared/src/IndexedDBPromised/desktopIndexedDbFaults';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { EAppRestartMode } from '@onekeyhq/shared/src/modules3rdParty/appRestart/types';
@@ -30,7 +31,7 @@ import {
 } from '../../dbs/local/consts';
 import {
   lockDesktopBackupRestoreSession,
-  prepareDesktopBackupRestoreAuxiliary,
+  prepareDesktopBackupRestoreArchive,
   resumeDesktopBackupRestore,
   validateDesktopBackupPasswordVerification,
   validateDesktopWalletBucketMarker,
@@ -41,8 +42,15 @@ import { ELocalDBStoreNames } from '../../dbs/local/localDBStoreNames';
 import { EIndexedDBBucketNames } from '../../dbs/local/types';
 import legacyIndexedDb from '../../migrations/indexedToBucketsMigration/legacyIndexedDb';
 import { migrateAccountBucketRecords } from '../../migrations/indexedToBucketsMigration/migrateRecordsFn';
-import { passwordAtom, settingsPersistAtom } from '../../states/jotai/atoms';
-import { preflightDesktopBackupPasswordState } from '../../states/jotai/jotaiStorage';
+import {
+  desktopBackupRestorePendingAtom,
+  passwordAtom,
+  settingsPersistAtom,
+} from '../../states/jotai/atoms';
+import {
+  preflightDesktopBackupPasswordState,
+  publishDesktopRestoredPasswordState,
+} from '../../states/jotai/jotaiStorage';
 import {
   authorizeDesktopBackupRestore,
   clearWalletMigrationBlock,
@@ -110,10 +118,13 @@ function isWalletDataPopulated({
   );
 }
 
-async function hasValidWalletData(reader: {
-  count: (store: ELocalDBStoreNames) => Promise<number>;
-  getContext: () => Promise<IDBContext | undefined>;
-}): Promise<boolean> {
+async function hasValidWalletData(
+  reader: {
+    count: (store: ELocalDBStoreNames) => Promise<number>;
+    getContext: () => Promise<IDBContext | undefined>;
+  },
+  checkDesktopPrimary = false,
+): Promise<boolean> {
   const [
     accountCount,
     indexedAccountCount,
@@ -121,6 +132,7 @@ async function hasValidWalletData(reader: {
     deviceCount,
     credentialCount,
     context,
+    derivationCount,
   ] = await Promise.all([
     reader.count(ELocalDBStoreNames.Account),
     reader.count(ELocalDBStoreNames.IndexedAccount),
@@ -128,7 +140,18 @@ async function hasValidWalletData(reader: {
     reader.count(ELocalDBStoreNames.Device),
     reader.count(ELocalDBStoreNames.Credential),
     reader.getContext(),
+    checkDesktopPrimary
+      ? reader.count(ELocalDBStoreNames.AccountDerivation)
+      : 0,
   ]);
+  if (
+    derivationCount > 0 ||
+    (checkDesktopPrimary &&
+      context &&
+      Object.hasOwn(context, 'desktopBackupRestoreReceipt'))
+  ) {
+    return true;
+  }
 
   return isWalletDataPopulated({
     accountCount,
@@ -248,22 +271,30 @@ async function readBackupAccountSnapshot(
 
 function hasValidWalletDataInBucket(
   bucket: IndexedDBPromised<IIndexedDBSchemaMap>,
+  checkDesktopPrimary = false,
 ): Promise<boolean> {
-  return hasValidWalletData({
-    count: (store) => bucket.count(store),
-    getContext: () =>
-      bucket.get(ELocalDBStoreNames.Context, DB_MAIN_CONTEXT_ID),
-  });
+  return hasValidWalletData(
+    {
+      count: (store) => bucket.count(store),
+      getContext: () =>
+        bucket.get(ELocalDBStoreNames.Context, DB_MAIN_CONTEXT_ID),
+    },
+    checkDesktopPrimary,
+  );
 }
 
 function hasValidWalletDataInTx<Stores extends IRestoreStore[]>(
   tx: IDBPTransaction<IIndexedDBSchemaMap, Stores, 'readwrite'>,
+  checkDesktopPrimary: boolean,
 ): Promise<boolean> {
-  return hasValidWalletData({
-    count: (store) => tx.objectStore(store).count(),
-    getContext: () =>
-      tx.objectStore(ELocalDBStoreNames.Context).get(DB_MAIN_CONTEXT_ID),
-  });
+  return hasValidWalletData(
+    {
+      count: (store) => tx.objectStore(store).count(),
+      getContext: () =>
+        tx.objectStore(ELocalDBStoreNames.Context).get(DB_MAIN_CONTEXT_ID),
+    },
+    checkDesktopPrimary,
+  );
 }
 
 @backgroundClass()
@@ -686,7 +717,9 @@ class ServiceDBBackup extends ServiceBase {
       if (!accountBucket || !backupAccountBucket) {
         return false;
       }
-      if (await hasValidWalletDataInBucket(accountBucket)) {
+      if (
+        await hasValidWalletDataInBucket(accountBucket, platformEnv.isDesktop)
+      ) {
         return false;
       }
       return await hasValidWalletDataInBucket(backupAccountBucket);
@@ -741,6 +774,7 @@ class ServiceDBBackup extends ServiceBase {
 
     const restoreUnderLock = async (readyBuckets?: IIndexedBucketsMap) => {
       stage = 'precheck';
+      let runtimeRestorePending = false;
       let temporaryBuckets: IIndexedBucketsMap | undefined;
       const closeTemporaryBuckets = () => {
         if (temporaryBuckets) {
@@ -750,10 +784,21 @@ class ServiceDBBackup extends ServiceBase {
       };
       const restartAfterRestore = async () => {
         closeTemporaryBuckets();
-        return this.backgroundApi.serviceApp.restartApp({
-          mode: EAppRestartMode.All,
-          reason: 'serviceDBBackup.forceRestoreFromLocalBackup',
-        });
+        try {
+          await this.backgroundApi.serviceApp.restartApp({
+            mode: EAppRestartMode.All,
+            reason: 'serviceDBBackup.forceRestoreFromLocalBackup',
+          });
+        } catch (error) {
+          if (platformEnv.isDesktop && committed) {
+            reportDesktopIndexedDbStartupFault(
+              'desktop-profile',
+              'reload',
+              error,
+            );
+          }
+          throw error;
+        }
       };
       const finishOnboardingRestore = async () => {
         let failure: unknown;
@@ -808,15 +853,27 @@ class ServiceDBBackup extends ServiceBase {
         if (temporaryBuckets && !hasDesktopData) {
           throw new OneKeyLocalError('Desktop backup recovery is unavailable');
         }
-        const resume = async (sessionAlreadyLocked = false) => {
+        const protectRuntime = async () => {
+          if (startupRecovery || runtimeRestorePending) return;
+          await desktopBackupRestorePendingAtom.set(true);
+          runtimeRestorePending = true;
+          await passwordAtom.set((prev) => ({ ...prev, unLock: false }));
+        };
+        const finishDesktopRestore = async (sessionAlreadyLocked = false) => {
+          let resumed: boolean;
           let restartForPasswordSync = false;
           try {
-            return await resumeDesktopBackupRestore(accountBucket, {
+            resumed = await resumeDesktopBackupRestore(buckets, {
+              deferReceiptCleanup: true,
               sessionAlreadyLocked,
-              onReceiptFound: () => {
+              onReceiptFound: async () => {
                 committed = true;
                 stage = 'post_commit_cleanup';
+                await protectRuntime();
               },
+              onPasswordSync: startupRecovery
+                ? undefined
+                : publishDesktopRestoredPasswordState,
               onPasswordSyncFailure: (passwordProtected) => {
                 restartForPasswordSync = !startupRecovery && !passwordProtected;
               },
@@ -828,25 +885,25 @@ class ServiceDBBackup extends ServiceBase {
             }
             throw error;
           }
-        };
-        if (platformEnv.isDesktop && (await resume())) {
+          if (!resumed) return false;
           const onboardingError = !startupRecovery
             ? await finishOnboardingRestore()
             : undefined;
           await restartAfterRestore();
           if (onboardingError) throw onboardingError;
           return true;
-        }
+        };
+        if (platformEnv.isDesktop && (await finishDesktopRestore()))
+          return true;
         const hasPrimaryData = hasDesktopData
           ? await hasDesktopData(
               (store) => accountBucket.count(store),
               (store) => accountBucket.getAll(store),
             )
-          : (await hasValidWalletDataInBucket(accountBucket)) ||
-            (platformEnv.isDesktop &&
-              (await accountBucket.count(
-                ELocalDBStoreNames.AccountDerivation,
-              )) > 0);
+          : await hasValidWalletDataInBucket(
+              accountBucket,
+              platformEnv.isDesktop,
+            );
         if (hasPrimaryData) {
           throw new OneKeyLocalError(
             'Primary wallet database is not empty; local backup restore aborted.',
@@ -891,8 +948,8 @@ class ServiceDBBackup extends ServiceBase {
         stage = 'lock_session';
         if (platformEnv.isDesktop) {
           await lockDesktopBackupRestoreSession();
-        }
-        if (!temporaryBuckets) {
+          await protectRuntime();
+        } else {
           await passwordAtom.set((prev) => ({
             ...prev,
             unLock: false,
@@ -901,7 +958,7 @@ class ServiceDBBackup extends ServiceBase {
 
         stage = 'prepare_auxiliary';
         const calibrateArchiveCounters = platformEnv.isDesktop
-          ? await prepareDesktopBackupRestoreAuxiliary(buckets)
+          ? await prepareDesktopBackupRestoreArchive(buckets)
           : undefined;
 
         // Intentionally bypasses wallet-migration-block upon explicit user
@@ -933,11 +990,7 @@ class ServiceDBBackup extends ServiceBase {
                 (store) => tx.objectStore(store).count(),
                 (store) => tx.objectStore(store).getAll(),
               )
-            : (await hasValidWalletDataInTx(tx)) ||
-              (!!restoreId &&
-                (await tx
-                  .objectStore(ELocalDBStoreNames.AccountDerivation)
-                  .count()) > 0);
+            : await hasValidWalletDataInTx(tx, Boolean(restoreId));
           if (
             restoreId &&
             (environment.commands.isBlocked || resetUtils.getIsResetting())
@@ -1004,17 +1057,12 @@ class ServiceDBBackup extends ServiceBase {
 
         stage = 'post_commit_cleanup';
         if (restoreId) {
-          if (!(await resume(true))) {
+          if (!(await finishDesktopRestore(true))) {
             throw new DOMException(
               'Desktop backup restore receipt is missing',
               'InvalidStateError',
             );
           }
-          const onboardingError = !startupRecovery
-            ? await finishOnboardingRestore()
-            : undefined;
-          await restartAfterRestore();
-          if (onboardingError) throw onboardingError;
           return true;
         }
         let cleanupError: unknown;
@@ -1057,6 +1105,9 @@ class ServiceDBBackup extends ServiceBase {
         return true;
       } finally {
         closeTemporaryBuckets();
+        if (runtimeRestorePending && !committed) {
+          await desktopBackupRestorePendingAtom.set(false);
+        }
       }
     };
 

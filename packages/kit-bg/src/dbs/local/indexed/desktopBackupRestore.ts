@@ -10,6 +10,10 @@ import {
   reportDesktopIndexedDbStartupFault,
 } from '@onekeyhq/shared/src/IndexedDBPromised/desktopIndexedDbFaults';
 import bufferUtils from '@onekeyhq/shared/src/utils/bufferUtils';
+import {
+  APP_RESET_CONTROL_NAME,
+  APP_RESET_CONTROL_STORE,
+} from '@onekeyhq/shared/src/utils/resetUtils';
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 
 import {
@@ -129,11 +133,10 @@ function requireAvailableArchiveId(nextId: number) {
   return nextId;
 }
 
-export async function prepareDesktopBackupRestoreAuxiliary(
+export async function prepareDesktopBackupRestoreArchive(
   buckets: IIndexedBucketsMap,
 ) {
   const archive = buckets[EIndexedDBBucketNames.archive];
-  const address = buckets[EIndexedDBBucketNames.address];
   const stores = Object.keys(archiveCounters) as IArchiveStore[];
   const readTx = await archive.transactionAsync(stores, 'readonly');
   const [nextIds] = await Promise.all([
@@ -145,20 +148,6 @@ export async function prepareDesktopBackupRestoreAuxiliary(
       ),
     ),
     readTx.done,
-  ]);
-
-  // Address rows refer to the old account IDs. The restored accounts will
-  // rebuild them on demand. Leave bucket progress markers and archives intact.
-  const addressTx = await address.transactionAsync(
-    [ELocalDBStoreNames.Address],
-    'readwrite',
-    { durability: 'strict' },
-  );
-  await Promise.all([
-    Promise.resolve().then(() =>
-      addressTx.objectStore(ELocalDBStoreNames.Address).clear(),
-    ),
-    addressTx.done,
   ]);
 
   return (context: IDBContext, previous: IDBContext | undefined) => {
@@ -175,6 +164,22 @@ export async function prepareDesktopBackupRestoreAuxiliary(
     });
     return calibrated;
   };
+}
+
+async function clearDesktopBackupRestoreAddresses(address: IAccountBucket) {
+  // Address rows refer to the old account IDs. The restored accounts will
+  // rebuild them on demand. Leave bucket progress markers and archives intact.
+  const addressTx = await address.transactionAsync(
+    [ELocalDBStoreNames.Address],
+    'readwrite',
+    { durability: 'strict' },
+  );
+  await Promise.all([
+    Promise.resolve().then(() =>
+      addressTx.objectStore(ELocalDBStoreNames.Address).clear(),
+    ),
+    addressTx.done,
+  ]);
 }
 
 async function fingerprintPrimary<Stores extends IRestoreStore[]>(
@@ -240,17 +245,22 @@ async function verifyReceipt(
 
 // Recovery and regular desktop initialization run under the app reset lock.
 export async function resumeDesktopBackupRestore(
-  bucket: IAccountBucket,
+  buckets: IIndexedBucketsMap,
   {
+    deferReceiptCleanup = false,
     sessionAlreadyLocked = false,
     onReceiptFound,
+    onPasswordSync,
     onPasswordSyncFailure,
   }: {
+    deferReceiptCleanup?: boolean;
     sessionAlreadyLocked?: boolean;
-    onReceiptFound?: () => void;
+    onReceiptFound?: () => Promise<void> | void;
+    onPasswordSync?: (isPasswordSet: boolean) => Promise<void>;
     onPasswordSyncFailure?: (passwordProtected: boolean) => void;
   } = {},
 ): Promise<boolean> {
+  const bucket = buckets[EIndexedDBBucketNames.account];
   let id: unknown;
   let isPasswordSet: boolean;
   try {
@@ -261,7 +271,7 @@ export async function resumeDesktopBackupRestore(
     if (!context || !Object.hasOwn(context, 'desktopBackupRestoreReceipt')) {
       return false;
     }
-    onReceiptFound?.();
+    await onReceiptFound?.();
     id = await readDesktopBackupRestoreId();
     const tx = await bucket.transactionAsync(
       desktopPrimaryWalletStores,
@@ -279,6 +289,19 @@ export async function resumeDesktopBackupRestore(
     throw error;
   }
   if (!sessionAlreadyLocked) await lockDesktopBackupRestoreSession();
+  const address = buckets[EIndexedDBBucketNames.address];
+  try {
+    await clearDesktopBackupRestoreAddresses(address);
+  } catch (error) {
+    reportDesktopIndexedDbStartupFault(
+      address.name,
+      'backup-address-cleanup',
+      error,
+      ELocalDBStoreNames.Address,
+    );
+    throw error;
+  }
+
   try {
     await syncDesktopRestoredPasswordState(isPasswordSet);
   } catch (firstError) {
@@ -290,17 +313,43 @@ export async function resumeDesktopBackupRestore(
     try {
       await syncDesktopRestoredPasswordState(isPasswordSet);
     } catch (error) {
+      reportDesktopIndexedDbStartupFault(
+        'OneKeyGlobalStates',
+        'backup-password-sync',
+        error,
+      );
       onPasswordSyncFailure?.(isPasswordSet);
       throw error;
     }
   }
+  await onPasswordSync?.(isPasswordSet);
 
   try {
+    await clearWalletMigrationBlock();
+  } catch (firstError) {
+    reportDesktopIndexedDbFault(
+      APP_RESET_CONTROL_NAME,
+      'backup-migration-block-cleanup-retry',
+      firstError,
+      APP_RESET_CONTROL_STORE,
+    );
     try {
       await clearWalletMigrationBlock();
-    } catch {
-      await clearWalletMigrationBlock();
+    } catch (error) {
+      reportDesktopIndexedDbStartupFault(
+        APP_RESET_CONTROL_NAME,
+        'backup-migration-block-cleanup',
+        error,
+        APP_RESET_CONTROL_STORE,
+      );
+      throw error;
     }
+  }
+
+  // Keep normal writers fenced until startup opens the restored wallet.
+  if (deferReceiptCleanup) return true;
+
+  try {
     const tx = await bucket.transactionAsync(
       desktopPrimaryWalletStores,
       'readwrite',

@@ -3,6 +3,7 @@
 import { DesktopIndexedDbRecovery as PortableRecovery } from '.';
 
 import { act, fireEvent, render } from '@testing-library/react';
+import { createIntl } from 'react-intl';
 
 import {
   clearDesktopIndexedDbBlockedFault,
@@ -14,9 +15,11 @@ import {
   reportDesktopIndexedDbStartupFault,
   setDesktopIndexedDbFaultReporter,
 } from '@onekeyhq/shared/src/IndexedDBPromised/desktopIndexedDbFaults';
+import { getLocaleMessages } from '@onekeyhq/shared/src/locale/getDefaultLocale';
 import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
+import { useDesktopRecoveryIntl } from '../../desktopRecoveryLocale';
 
 import { DesktopIndexedDbRecovery } from './index.desktop';
 import { reloadDesktopProfile } from './reloadProfile';
@@ -32,10 +35,12 @@ jest.mock('../../../background/instance/backgroundApiProxy', () => ({
 }));
 
 jest.mock('../../desktopRecoveryLocale', () => ({
-  useDesktopRecoveryIntl: () =>
-    jest.requireActual<typeof import('@onekeyhq/shared/src/locale/appLocale')>(
-      '@onekeyhq/shared/src/locale/appLocale',
-    ).fallbackAppLocaleIntl,
+  useDesktopRecoveryIntl: jest.fn(
+    () =>
+      jest.requireActual<
+        typeof import('@onekeyhq/shared/src/locale/appLocale')
+      >('@onekeyhq/shared/src/locale/appLocale').fallbackAppLocaleIntl,
+  ),
 }));
 
 jest.mock('./reloadProfile', () => ({
@@ -68,6 +73,63 @@ afterEach(() => {
   jest.clearAllMocks();
 });
 
+it('uses the early desktop locale for storage failures and retry errors', async () => {
+  const intl = createIntl({
+    locale: 'zh-CN',
+    messages: await getLocaleMessages('zh-CN'),
+  });
+  jest.mocked(useDesktopRecoveryIntl).withImplementation(
+    () => intl,
+    () => {
+      reportDesktopIndexedDbStartupFault(
+        'OneKeyGlobalStates',
+        'read',
+        unreadableError,
+      );
+      const view = render(<DesktopIndexedDbRecovery />);
+      expect(view.getByRole('heading').textContent).toBe('无法读取部分数据');
+      expect(view.getByText(/重置应用或恢复钱包前，请先联系客服/)).toBeTruthy();
+      jest.mocked(reloadDesktopProfile).mockImplementationOnce(() => {
+        throw new DOMException('Reload unavailable', 'SecurityError');
+      });
+      fireEvent.click(view.getByRole('button', { name: '重试' }));
+      expect(view.getByRole('status').textContent).toContain(
+        '请退出 OneKey 后再打开',
+      );
+    },
+  );
+});
+
+it.each([
+  ['zh-CN', '在此设备上找到了钱包备份', '请保留现有数据'],
+  ['en-US', 'Wallet backup found on this device', 'Don’t delete your data.'],
+] as const)(
+  'shows the backup warning in %s before the wallet is ready',
+  async (locale, title, warning) => {
+    const intl = createIntl({
+      locale,
+      messages: await getLocaleMessages(locale),
+    });
+    jest.mocked(useDesktopRecoveryIntl).withImplementation(
+      () => intl,
+      () => {
+        reportDesktopIndexedDbStartupFault(
+          'OneKeyV5-backup-account',
+          'read',
+          new DOMException(
+            'fixture backup',
+            'WalletBackupConfirmationRequired',
+          ),
+          'Context',
+        );
+        const view = render(<DesktopIndexedDbRecovery />);
+        expect(view.getByRole('heading').textContent).toBe(title);
+        expect(view.getByRole('dialog').textContent).toContain(warning);
+      },
+    );
+  },
+);
+
 it('shows a blocking startup recovery and reports a reload that does not navigate', () => {
   jest.useFakeTimers();
   const view = render(<DesktopIndexedDbRecovery />);
@@ -81,14 +143,58 @@ it('shows a blocking startup recovery and reports a reload that does not navigat
     );
   });
   expect(view.getByRole('dialog')).toBeTruthy();
-  expect(view.getByText('A local record could not be read')).toBeTruthy();
+  expect(view.getByText('Some data couldn’t be read')).toBeTruthy();
   expect(view.queryByRole('button', { name: 'Close' })).toBeNull();
   expect(reloadDesktopProfile).not.toHaveBeenCalled();
 
   fireEvent.click(view.getByRole('button', { name: 'Retry' }));
   expect(reloadDesktopProfile).toHaveBeenCalledTimes(1);
   act(() => jest.advanceTimersByTime(5000));
-  expect(view.getByText(/Quit and reopen OneKey/)).toBeTruthy();
+  expect(view.getByText(/Quit and reopen the app/)).toBeTruthy();
+});
+
+it('reopens a required dialog after native close and keeps its actions available', () => {
+  const view = render(<DesktopIndexedDbRecovery />);
+  act(() => {
+    reportDesktopIndexedDbStartupFault(
+      'OneKeyV5-backup-account',
+      'read',
+      new DOMException('fixture', 'WalletBackupConfirmationRequired'),
+      'Context',
+    );
+  });
+  const dialog = view.getByRole('dialog') as HTMLDialogElement;
+  expect(fireEvent(dialog, new Event('cancel', { cancelable: true }))).toBe(
+    false,
+  );
+  for (const _ of [1, 2]) {
+    dialog.close();
+    fireEvent(dialog, new Event('close'));
+    expect(dialog.open).toBe(true);
+  }
+  expect(view.getByRole('button', { name: 'Retry' })).toHaveProperty(
+    'disabled',
+    false,
+  );
+  fireEvent.click(view.getByRole('button', { name: /restore/i }));
+  expect(view.getByRole('button', { name: 'Cancel' })).toHaveProperty(
+    'disabled',
+    false,
+  );
+  view.unmount();
+  fireEvent(dialog, new Event('close'));
+  expect(dialog.open).toBe(false);
+});
+
+it('leaves a dismissible runtime dialog closed after native close', () => {
+  const view = render(<DesktopIndexedDbRecovery />);
+  act(() =>
+    reportDesktopIndexedDbFault('OneKeyV5-account', 'read', unreadableError),
+  );
+  const dialog = view.getByRole('dialog') as HTMLDialogElement;
+  dialog.close();
+  fireEvent(dialog, new Event('close'));
+  expect(dialog.open).toBe(false);
 });
 
 it('allows the user to dismiss runtime recovery and reports a failed reload immediately', () => {
@@ -105,7 +211,7 @@ it('allows the user to dismiss runtime recovery and reports a failed reload imme
     throw new DOMException('Reload unavailable', 'SecurityError');
   });
   fireEvent.click(view.getByRole('button', { name: 'Retry' }));
-  expect(view.getByText(/Quit and reopen OneKey/)).toBeTruthy();
+  expect(view.getByText(/Quit and reopen the app/)).toBeTruthy();
   const dismissedFault = getDesktopIndexedDbRecoveryFault();
   fireEvent.click(view.getByRole('button', { name: 'Close' }));
   expect(view.queryByRole('dialog')).toBeNull();
@@ -338,8 +444,14 @@ it.each(['early unmount', 'success', 'failure', 'unmounted'] as const)(
       setDesktopIndexedDbFaultReporter(report);
       report.mockClear();
     }
+    const dialog = view.getByRole('dialog') as HTMLDialogElement;
+    dialog.close();
+    fireEvent(dialog, new Event('close'));
+    expect(dialog.open).toBe(true);
     if (outcome === 'early unmount') {
       view.unmount();
+      fireEvent(dialog, new Event('close'));
+      expect(dialog.open).toBe(false);
       await act(async () => jest.advanceTimersByTimeAsync(5000));
       await act(async () => request.resolve(true));
       expect(report).not.toHaveBeenCalled();

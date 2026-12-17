@@ -926,26 +926,32 @@ class ServiceDApp extends ServiceBase {
     );
   }
 
-  private async isConnectionApprovalAccountAvailable(
+  private async resolveApprovedConnectionAccount(
     accountInfo: IConnectionAccountInfo,
   ) {
-    if (!accountInfo.networkId) {
-      return false;
+    const { accountId, networkId, address } = accountInfo;
+    if (!networkId || typeof address !== 'string' || !address.trim()) {
+      return null;
     }
     try {
       const account = await this.backgroundApi.serviceAccount.getAccount({
-        accountId: accountInfo.accountId,
-        networkId: accountInfo.networkId,
+        accountId,
+        networkId,
       });
-      const addressMatches = networkUtils.isEvmNetwork({
-        networkId: accountInfo.networkId,
-      })
-        ? account.address.toLowerCase() === accountInfo.address.toLowerCase()
-        : account.address === accountInfo.address;
-      return account.id === accountInfo.accountId && addressMatches;
+      const addressMatches = networkUtils.isEvmNetwork({ networkId })
+        ? /^0x[0-9a-f]{40}$/i.test(address) &&
+          account.address.toLowerCase() === address.toLowerCase()
+        : account.address === address;
+      return account.id === accountId && addressMatches ? account : null;
     } catch {
-      return false;
+      return null;
     }
+  }
+
+  private async isConnectionApprovalAccountAvailable(
+    accountInfo: IConnectionAccountInfo,
+  ) {
+    return Boolean(await this.resolveApprovedConnectionAccount(accountInfo));
   }
 
   @backgroundMethod()
@@ -1337,7 +1343,13 @@ class ServiceDApp extends ServiceBase {
   }
 
   @backgroundMethod()
-  async getConnectedAccountsInfo({
+  async getConnectedAccountsInfo(params: IGetDAppAccountInfoParams) {
+    const accounts = await this.getConnectedAccounts(params);
+    return accounts?.map(({ accountInfo }) => accountInfo) ?? null;
+  }
+
+  @backgroundMethod()
+  async getConnectedAccounts({
     origin,
     scope,
     isWalletConnectRequest,
@@ -1365,57 +1377,26 @@ class ServiceDApp extends ServiceBase {
           walletConnectTopic,
         );
       if (Array.isArray(accountsInfo) && accountsInfo.length) {
-        if (shouldAlignPrimaryAccount) {
-          const accountInfo = await this.alignPrimaryAccountToHomeAccount({
-            origin,
-            connectedAccountInfo: accountsInfo[0],
-            storageType: isWalletConnectRequest
-              ? 'walletConnect'
-              : 'injectedProvider',
-          });
-          if (accountInfo) {
-            allAccountsInfo.push(accountInfo);
-          }
-        } else {
-          allAccountsInfo.push(...accountsInfo);
-        }
+        const candidates = shouldAlignPrimaryAccount
+          ? [
+              await this.alignPrimaryAccountToHomeAccount({
+                origin,
+                connectedAccountInfo: accountsInfo[0],
+                storageType,
+              }),
+            ]
+          : accountsInfo;
+        const resolved = await Promise.all(
+          candidates.filter(Boolean).map(async (accountInfo) => {
+            const account =
+              await this.resolveApprovedConnectionAccount(accountInfo);
+            return account ? { account, accountInfo } : null;
+          }),
+        );
+        allAccountsInfo.push(...resolved.filter(Boolean));
       }
     }
-    if (!allAccountsInfo.length) {
-      return null;
-    }
-
-    return allAccountsInfo;
-  }
-
-  @backgroundMethod()
-  async getConnectedAccounts(params: IGetDAppAccountInfoParams) {
-    const accountsInfo = await this.getConnectedAccountsInfo(params);
-    if (!accountsInfo) return null;
-    const result = await Promise.all(
-      accountsInfo.map(async (accountInfo) => {
-        const { accountId, networkId } = accountInfo;
-        try {
-          const account = await this.backgroundApi.serviceAccount.getAccount({
-            accountId,
-            networkId: networkId || '',
-          });
-          return {
-            account,
-            accountInfo,
-          };
-        } catch (e) {
-          console.error('getConnectedAccounts', e);
-          return null;
-        }
-      }),
-    );
-    const finalAccountsInfo = result.filter(Boolean);
-    if (finalAccountsInfo.length !== accountsInfo.length) {
-      console.log('getConnectedAccounts: ===> some accounts not found');
-      return null;
-    }
-    return finalAccountsInfo;
+    return allAccountsInfo.length ? allAccountsInfo : null;
   }
 
   @backgroundMethod()
@@ -2248,6 +2229,9 @@ class ServiceDApp extends ServiceBase {
     connectedAccountInfo: IConnectionAccountInfo;
     storageType: IConnectionStorageType;
   }) {
+    if (!(await this.resolveApprovedConnectionAccount(connectedAccountInfo))) {
+      return null;
+    }
     const currentSettings = await settingsPersistAtom.get();
     if (
       currentSettings.alignPrimaryAccountMode !==
