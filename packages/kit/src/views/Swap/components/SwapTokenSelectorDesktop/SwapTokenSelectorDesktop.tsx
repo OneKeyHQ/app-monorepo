@@ -15,6 +15,7 @@ import {
   Stack,
   XStack,
   YStack,
+  useSafeAreaInsets,
 } from '@onekeyhq/components';
 import NumberSizeableTextWrapper from '@onekeyhq/kit/src/components/NumberSizeableTextWrapper';
 import { TokenSelectorLpTokenSwitch } from '@onekeyhq/kit/src/components/TokenSelectorFilter';
@@ -24,6 +25,7 @@ import {
   useSettingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
 import type {
   ISwapNetwork,
@@ -39,6 +41,7 @@ import SwapPopularTokenGroup from '../SwapPopularTokenGroup';
 
 import { SwapTokenSelectListSkeleton } from './SwapTokenSelectListSkeleton';
 import {
+  removeImeCompositionSpaces,
   resolveSwapTokenSelectorAssetNetworks,
   resolveSwapTokenSelectorNetworkGroups,
   updateSwapTokenSelectorNetworkSnapshot,
@@ -52,6 +55,35 @@ import type {
 import type { ISwapTokenRowsProps } from './SwapTokenSelectorNativeList';
 import type { ISwapFavoriteWatchlist } from '../../hooks/useSwapTokenSelectorFavorites';
 import type { useSwapTokenSelectorSearch } from '../../hooks/useSwapTokenSelectorSearch';
+
+// An iPad's search boxes are tall enough for a finger.
+const SEARCH_BOX_PROPS = platformEnv.isNative
+  ? ({
+      size: 'large',
+      containerProps: {
+        bg: '$bgStrong',
+        borderWidth: 0,
+        borderRadius: '$3',
+      },
+    } as const)
+  : ({
+      size: 'medium',
+      height: 38,
+      pl: 34,
+      containerProps: {
+        height: 38,
+        bg: '$bgStrong',
+        borderWidth: 0,
+        borderRadius: '$3',
+      },
+    } as const);
+// With the keyboard up, the first tap on a network selects it.
+const NETWORK_LIST_KEYBOARD_PROPS = platformEnv.isNative
+  ? ({
+      keyboardShouldPersistTaps: 'handled',
+      keyboardDismissMode: 'on-drag',
+    } as const)
+  : undefined;
 
 type ISwapTokenSelectorDesktopProps = ISwapTokenRowsProps & {
   sessionScopeKey: string;
@@ -170,7 +202,8 @@ function ColumnRow({
           }}
           numberOfLines={1}
           ellipsizeMode="tail"
-          maxWidth="8ch"
+          // Native has no ch unit.
+          maxWidth={platformEnv.isNative ? 64 : '8ch'}
           minWidth={0}
           flexShrink={1}
           textAlign="right"
@@ -319,7 +352,7 @@ function SwapTokenSelectorContent({
   warningIndex,
   searchSectionTitles,
 }: ISwapTokenSelectorDesktopProps & { watchlist?: ISwapFavoriteWatchlist }) {
-  const [networkSearchValue, onNetworkSearchChange] = useState('');
+  const [networkSearchInputValue, onNetworkSearchChange] = useState('');
   const [settings] = useSettingsPersistAtom();
   const favorites = watchlist && !hideNetworkColumn ? favoriteState : undefined;
   const favoritesSelected = favorites?.selected === true;
@@ -329,7 +362,9 @@ function SwapTokenSelectorContent({
     networks: favoriteNetworks,
     walletTokens,
     currency: settings.currencyInfo.id,
-    searchKeyword: tokenSearchValue.trim(),
+    searchKeyword: favoritesSelected
+      ? rowSearchKeyword
+      : tokenSearchValue.trim(),
   });
   const searchNetworkOfEmptyFavorites =
     favoritesSelected && favoriteView.hasNoFavorites && favorites?.searchEmpty
@@ -343,6 +378,7 @@ function SwapTokenSelectorContent({
     }
   }, [onSearchEmptyFavorites, searchNetworkOfEmptyFavorites]);
   const intl = useIntl();
+  const { bottom } = useSafeAreaInsets();
   const [networkSnapshot, setNetworkSnapshot] =
     useState<ISwapTokenSelectorNetworkSnapshot>({ scopeKey: sessionScopeKey });
   const currentSnapshot = updateSwapTokenSelectorNetworkSnapshot({
@@ -357,6 +393,9 @@ function SwapTokenSelectorContent({
   if (currentSnapshot !== networkSnapshot) {
     setNetworkSnapshot(currentSnapshot);
   }
+  const networkSearchValue = removeImeCompositionSpaces(
+    networkSearchInputValue,
+  );
   const networkMap = useMemo(
     () =>
       new Map(
@@ -556,18 +595,10 @@ function SwapTokenSelectorContent({
           <YStack p="$3" pb="$2">
             <Input
               testID="swap-token-selector-network-search"
-              size="medium"
-              height={38}
-              pl={34}
-              containerProps={{
-                height: 38,
-                bg: '$bgStrong',
-                borderWidth: 0,
-                borderRadius: '$3',
-              }}
+              {...SEARCH_BOX_PROPS}
               leftIconName="SearchOutline"
               allowClear
-              value={networkSearchValue}
+              value={networkSearchInputValue}
               placeholder={intl.formatMessage({
                 id: ETranslations.placeholder_search_networks,
               })}
@@ -577,9 +608,10 @@ function SwapTokenSelectorContent({
           {networkListEmpty ?? (
             <ScrollView
               flex={1}
+              {...NETWORK_LIST_KEYBOARD_PROPS}
               contentContainerStyle={{
                 paddingHorizontal: 12,
-                paddingBottom: 4,
+                paddingBottom: 4 + bottom,
               }}
             >
               {allNetworkMatches ? (
@@ -745,15 +777,7 @@ function SwapTokenSelectorContent({
         <YStack px="$4" pt="$3" pb="$2">
           <Input
             testID="swap-token-selector-token-search"
-            size="medium"
-            height={38}
-            pl={34}
-            containerProps={{
-              height: 38,
-              bg: '$bgStrong',
-              borderWidth: 0,
-              borderRadius: '$3',
-            }}
+            {...SEARCH_BOX_PROPS}
             leftIconName="SearchOutline"
             allowPaste={tokenSearchValue.length === 0}
             allowClear
@@ -802,6 +826,7 @@ function SwapTokenSelectorContent({
         <YStack flex={1} minHeight={0}>
           <SwapTokenSelectorNativeList
             desktop
+            listFooter={bottom ? <Stack h={bottom} /> : undefined}
             nativeListRef={nativeListRef}
             tokens={tokens}
             onSelectToken={onSelectToken}

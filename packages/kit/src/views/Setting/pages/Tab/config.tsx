@@ -9,7 +9,6 @@ import type {
   ISizableTextProps,
   IStackStyle,
 } from '@onekeyhq/components';
-import { isNativeTablet } from '@onekeyhq/components';
 import {
   isShowAppUpdateUIWhenUpdating,
   useAppUpdateInfo,
@@ -85,7 +84,6 @@ import {
   ResetAppListItem,
   ResetPinListItem,
   SidebarLabelsListItem,
-  SplitViewListItem,
   ThemeListItem,
   TravelModeListItem,
   UseGasAccountByDefaultListItem,
@@ -519,19 +517,6 @@ export const useSettingsConfig: () => ISettingsConfig = () => {
                     id: ETranslations.settings_menu_bar_tray_desc,
                   }),
                   renderElement: <MenuBarTrayListItem />,
-                }
-              : undefined,
-            isNativeTablet()
-              ? {
-                  id: 'split-view',
-                  icon: 'LayoutColumnOutline',
-                  title: intl.formatMessage({
-                    id: ETranslations.settings_split_view,
-                  }),
-                  subtitle: intl.formatMessage({
-                    id: ETranslations.settings_split_view_desc,
-                  }),
-                  renderElement: <SplitViewListItem />,
                 }
               : undefined,
           ],

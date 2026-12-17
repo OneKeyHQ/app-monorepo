@@ -6,7 +6,7 @@ import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes'
 
 import { resolveTwapEffectiveOrderState } from '../utils/twapDisplayUtils';
 
-import { useSwapTwapOrders } from './useSwapTwapOrders';
+import { filterSwapTwapOrders, useSwapTwapOrders } from './useSwapTwapOrders';
 
 const order: ISwapTwapLocalOrder = {
   id: 'order-1',
@@ -359,7 +359,15 @@ describe('TWAP order list reconciliation', () => {
         .mockResolvedValueOnce([cancelled]);
       const otherToken = { ...order.fromToken, contractAddress: '0x03' };
       const { result, rerender } = renderHook(
-        (filterTokens) => useSwapTwapOrders({ filterTokens }),
+        (filterTokens) => {
+          const { openOrders, historyOrders, loading } = useSwapTwapOrders();
+          return {
+            loading,
+            walletOpenOrders: openOrders,
+            openOrders: filterSwapTwapOrders(openOrders, filterTokens),
+            historyOrders: filterSwapTwapOrders(historyOrders, filterTokens),
+          };
+        },
         { initialProps: [order.fromToken] },
       );
       await waitFor(() =>
@@ -367,6 +375,7 @@ describe('TWAP order list reconciliation', () => {
       );
       expect(result.current.loading).toBe(false);
       rerender([otherToken]);
+      expect(result.current.walletOpenOrders).toEqual([cancelling]);
       expect(result.current.openOrders).toEqual([]);
       await act(async () => jest.advanceTimersByTimeAsync(15_000));
       rerender([order.toToken]);

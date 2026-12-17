@@ -41,12 +41,32 @@ function buildOrderFundingKey(order: ISwapTwapLocalOrder) {
   ].join('__');
 }
 
+export function filterSwapTwapOrders(
+  orders: ISwapTwapLocalOrder[],
+  filterTokens: ISwapToken[] | undefined,
+) {
+  if (!filterTokens?.length) {
+    return orders;
+  }
+  return orders.filter((order) =>
+    filterTokens.some(
+      (filterToken) =>
+        equalTokenNoCaseSensitive({
+          token1: filterToken,
+          token2: order.fromToken,
+        }) ||
+        equalTokenNoCaseSensitive({
+          token1: filterToken,
+          token2: order.toToken,
+        }),
+    ),
+  );
+}
+
 export function useSwapTwapOrders({
   enabled = true,
-  filterTokens,
 }: {
   enabled?: boolean;
-  filterTokens?: ISwapToken[];
 } = {}) {
   const isFocused = useRouteIsFocused();
   const fromAddressInfo = useSwapAddressInfo(ESwapDirectionType.FROM);
@@ -302,41 +322,20 @@ export function useSwapTwapOrders({
     };
   }, [enabled, hasOpenOrders, isFocused, loading, refreshOrders, userAddress]);
 
-  const filteredOrders = useMemo(() => {
-    if (!filterTokens || !filterTokens.length) {
-      return orders;
-    }
-    return orders.filter((order) =>
-      filterTokens.some(
-        (filterToken) =>
-          equalTokenNoCaseSensitive({
-            token1: filterToken,
-            token2: order.fromToken,
-          }) ||
-          equalTokenNoCaseSensitive({
-            token1: filterToken,
-            token2: order.toToken,
-          }),
-      ),
-    );
-  }, [filterTokens, orders]);
-
   const openOrders = useMemo(
     () =>
       loading
         ? []
-        : filteredOrders.filter(
+        : orders.filter(
             (order) => !isSwapTwapOrderEnded(order.lastState?.status),
           ),
-    [filteredOrders, loading],
+    [orders, loading],
   );
 
   const historyOrders = useMemo(
     () =>
-      filteredOrders.filter((order) =>
-        isSwapTwapOrderEnded(order.lastState?.status),
-      ),
-    [filteredOrders],
+      orders.filter((order) => isSwapTwapOrderEnded(order.lastState?.status)),
+    [orders],
   );
 
   const getOrderFunding = useCallback(

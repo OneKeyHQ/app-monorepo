@@ -1,5 +1,6 @@
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 
+import { getAmountKeypadRowHeight } from './AmountKeypadKey.types';
 import {
   applyAmountKey,
   fitAmountKeypadRowHeight,
@@ -197,5 +198,23 @@ describe('fitAmountKeypadRowHeight', () => {
     expect(
       fitAmountKeypadRowHeight({ roomAtFullHeight: 80, minRoom: 240 }),
     ).toBe(48);
+  });
+});
+
+describe('getAmountKeypadRowHeight', () => {
+  // A wide iPad keypad may shorten its rows below the 48pt compact size so a
+  // page's button above it stays clear of the keys
+  it('keeps a fitted row height down to 40pt', () => {
+    expect(getAmountKeypadRowHeight(44)).toBe(44);
+  });
+
+  it('holds a fitted row height to the 40–64pt range', () => {
+    expect(getAmountKeypadRowHeight(30)).toBe(40);
+    expect(getAmountKeypadRowHeight(80)).toBe(64);
+  });
+
+  it('keeps the named sizes', () => {
+    expect(getAmountKeypadRowHeight('compact')).toBe(48);
+    expect(getAmountKeypadRowHeight('default')).toBe(64);
   });
 });
