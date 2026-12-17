@@ -152,7 +152,6 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     setIntervalSeconds,
     numberOfParts,
     setNumberOfParts,
-    totalDurationSeconds,
     protectionTier,
     priceProtectionPercent,
     handlePriceProtectionChange,
@@ -357,7 +356,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     />
   );
 
-  const renderFormControls = (isMobileSurface: boolean) => (
+  const formControls = (
     <YStack gap="$3">
       <SwapQuoteInput
         autoFocusFromInput={autoFocusFromInput}
@@ -383,15 +382,10 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
         fromToken={fromToken}
         toToken={toToken}
         fromAmount={fromAmount}
-        numberOfParts={numberOfParts}
-        intervalSeconds={intervalSeconds}
-        totalDurationSeconds={totalDurationSeconds}
         quote={quote}
-        displayToAmount={displayToAmount}
         quoteLoading={quoteLoading}
         quoteError={quoteError}
         formError={formError}
-        showMobileScheduleRow={isMobileSurface}
         onOpenRecipientAddress={onToAnotherAddressModal}
         onReviewPress={handleReviewPress}
       />
@@ -454,7 +448,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
             onHistoryPress={handleToggleOrdersPanel}
           />
         </XStack>
-        {renderFormControls(false)}
+        {formControls}
       </YStack>
     );
 
@@ -494,7 +488,6 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     );
   }
 
-  const mobileFormControls = renderFormControls(!isBesidePane);
   const handlePositionPress = (token: ISwapToken) => {
     onTokenPress(token);
     scrollViewRef.current?.scrollTo({ y: 0, animated: true });
@@ -545,7 +538,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
           <XStack flexWrap="wrap" columnGap={SWAP_TWO_PANE_GAP}>
             <SwapTwoPaneForm pt={pane.topInset} gap="$4">
               {pane.topInset ? tips : null}
-              {mobileFormControls}
+              {formControls}
               {thirdPartyNotice}
             </SwapTwoPaneForm>
             <SwapTwoPaneSide pane={pane}>
@@ -566,7 +559,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
             </SwapTwoPaneSide>
           </XStack>
         ) : (
-          mobileFormControls
+          formControls
         )}
 
         {/* A tablet keeps the lists below the form, as the swap form does. */}

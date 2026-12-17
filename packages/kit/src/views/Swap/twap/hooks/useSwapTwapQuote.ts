@@ -536,7 +536,6 @@ export function useSwapTwapQuote({
     setIntervalSeconds,
     numberOfParts,
     setNumberOfParts,
-    totalDurationSeconds,
     protectionTier,
     priceProtectionPercent,
     handlePriceProtectionChange,

@@ -4,16 +4,10 @@ import type { PropsWithChildren } from 'react';
 
 import { fireEvent, render, screen } from '@testing-library/react';
 
-import { ESwapTwapFormError } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import type { ISwapTwapQuoteResult } from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
-import {
-  TwapActionSection,
-  TwapRateProviderRow,
-  TwapScheduleControls,
-} from './TwapFormControls';
-import { showTwapSchedulePreviewSheet } from './TwapSchedulePreview';
+import { TwapRateProviderRow, TwapScheduleControls } from './TwapFormControls';
 
 jest.mock('@onekeyhq/components', () => {
   function MockBox({
@@ -117,10 +111,6 @@ jest.mock('../../components/SwapRefreshButton', () => ({
 
 jest.mock('../../hooks/useSwapAccount', () => ({
   useSwapAddressInfo: () => ({ address: undefined }),
-}));
-
-jest.mock('./TwapSchedulePreview', () => ({
-  showTwapSchedulePreviewSheet: jest.fn(),
 }));
 
 function ControlledTwapSchedule({
@@ -292,47 +282,6 @@ describe('TwapScheduleControls parts input', () => {
       />,
     );
     expect(input.value).toBe('4');
-  });
-});
-
-describe('TwapActionSection schedule sheet', () => {
-  const usdc = {
-    networkId: 'evm--1',
-    contractAddress: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',
-    symbol: 'USDC',
-    decimals: 6,
-  } as ISwapToken;
-  const eth = {
-    networkId: 'evm--1',
-    contractAddress: '',
-    symbol: 'ETH',
-    decimals: 18,
-    isNative: true,
-  } as ISwapToken;
-
-  it('estimates the parts from the "to" amount the form shows while a new quote is on its way', () => {
-    render(
-      <TwapActionSection
-        fromToken={usdc}
-        toToken={eth}
-        fromAmount="6"
-        numberOfParts={2}
-        intervalSeconds={3600}
-        totalDurationSeconds={7200}
-        quote={undefined}
-        displayToAmount="0.004"
-        quoteLoading
-        formError={ESwapTwapFormError.NONE}
-        showMobileScheduleRow
-        onReviewPress={jest.fn()}
-      />,
-    );
-
-    fireEvent.click(screen.getByText('swap_twap_schedule__title'));
-
-    expect(showTwapSchedulePreviewSheet).toHaveBeenCalledWith(
-      expect.objectContaining({ fromAmount: '6', toAmount: '0.004' }),
-    );
   });
 });
 

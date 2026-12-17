@@ -46,7 +46,6 @@ import {
 import {
   ESwapTwapFormError,
   SWAP_TWAP_INTERVAL_PRESETS_SECONDS,
-  getSwapTwapTotalDurationSeconds,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import type { ISwapTwapProtectionTier } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import {
@@ -66,8 +65,6 @@ import {
   formatTwapDuration,
   getTwapDurationLabelParts,
 } from '../utils/twapDisplayUtils';
-
-import { showTwapSchedulePreviewSheet } from './TwapSchedulePreview';
 
 // Number field that is exactly as wide as its text. iOS text fields do not
 // grow when their text gets longer, and a field that only gets the space left
@@ -511,31 +508,20 @@ export const TwapActionSection = memo(function TwapActionSection({
   fromToken,
   toToken,
   fromAmount,
-  numberOfParts,
-  intervalSeconds,
-  totalDurationSeconds,
   quote,
-  displayToAmount,
   quoteLoading,
   quoteError,
   formError,
-  showMobileScheduleRow,
   onOpenRecipientAddress,
   onReviewPress,
 }: {
   fromToken?: ISwapToken;
   toToken?: ISwapToken;
   fromAmount: string;
-  numberOfParts: number;
-  intervalSeconds: number;
-  totalDurationSeconds: number;
   quote?: ISwapTwapQuoteResult;
-  // "To" as the form shows it, including the estimate while re-quoting.
-  displayToAmount?: string;
   quoteLoading: boolean;
   quoteError?: string;
   formError: ESwapTwapFormError;
-  showMobileScheduleRow?: boolean;
   onOpenRecipientAddress?: () => void;
   onReviewPress: () => void;
 }) {
@@ -569,73 +555,6 @@ export const TwapActionSection = memo(function TwapActionSection({
     const bn = new BigNumber(fromAmount);
     return bn.isFinite() && bn.gt(0);
   }, [fromAmount]);
-
-  const cowTwap = quote?.quoteResultCtx?.cowTwap;
-  const effectiveParts =
-    cowTwap && cowTwap.numberOfParts === numberOfParts
-      ? cowTwap.numberOfParts
-      : numberOfParts;
-  const effectiveIntervalSeconds =
-    cowTwap && cowTwap.timeBetweenParts === intervalSeconds
-      ? cowTwap.timeBetweenParts
-      : intervalSeconds;
-  const effectiveTotalDurationSeconds =
-    cowTwap &&
-    cowTwap.numberOfParts === numberOfParts &&
-    cowTwap.timeBetweenParts === intervalSeconds
-      ? getSwapTwapTotalDurationSeconds({
-          numberOfParts: cowTwap.numberOfParts,
-          intervalSeconds: cowTwap.timeBetweenParts,
-        })
-      : totalDurationSeconds;
-
-  const scheduleSummaryText = useMemo(
-    () =>
-      intl.formatMessage(
-        { id: ETranslations.swap_twap_schedule_summary__desc },
-        {
-          count: effectiveParts,
-          interval: formatTwapDuration(intl, effectiveIntervalSeconds),
-          duration: formatTwapDuration(intl, effectiveTotalDurationSeconds),
-        },
-      ),
-    [
-      effectiveIntervalSeconds,
-      effectiveParts,
-      effectiveTotalDurationSeconds,
-      intl,
-    ],
-  );
-
-  const handleOpenScheduleSheet = useCallback(() => {
-    showTwapSchedulePreviewSheet({
-      title: intl.formatMessage({
-        id: ETranslations.swap_twap_schedule_preview__title,
-      }),
-      marketEstimateNote: intl.formatMessage({
-        id: ETranslations.swap_twap_estimated_at_market__desc,
-      }),
-      fromToken,
-      toToken,
-      fromAmount,
-      // Same inputs as the wide-screen schedule card, so the parts add up to
-      // the "to" amount on the form.
-      toAmount: displayToAmount,
-      instantRate: quote?.instantRate,
-      quote,
-      numberOfParts,
-      intervalSeconds,
-    });
-  }, [
-    displayToAmount,
-    fromAmount,
-    fromToken,
-    intervalSeconds,
-    intl,
-    numberOfParts,
-    quote,
-    toToken,
-  ]);
 
   const handleCreateAddress = useCallback(async () => {
     const networkId = fromToken?.networkId;
@@ -813,72 +732,37 @@ export const TwapActionSection = memo(function TwapActionSection({
 
   return (
     <YStack gap="$3">
-      {showMobileScheduleRow || showRecipient ? (
-        <YStack gap="$2.5">
-          {showMobileScheduleRow ? (
-            <XStack
-              alignItems="center"
-              justifyContent="space-between"
-              cursor={
-                !platformEnv.isNativeAndroid && hasPositiveAmount
-                  ? 'pointer'
-                  : undefined
-              }
-              onPress={hasPositiveAmount ? handleOpenScheduleSheet : undefined}
+      {showRecipient ? (
+        <XStack
+          alignItems="center"
+          justifyContent="space-between"
+          cursor="pointer"
+          onPress={onOpenRecipientAddress}
+        >
+          <SizableText size="$bodyMd" color="$textSubdued">
+            {intl.formatMessage({
+              id: ETranslations.swap_page_recipient_send_to,
+            })}
+          </SizableText>
+          <XStack alignItems="center" gap="$1">
+            <SizableText
+              size="$bodyMdMedium"
+              color="$text"
+              maxWidth={180}
+              numberOfLines={1}
             >
-              <SizableText size="$bodyMd" color="$textSubdued">
-                {intl.formatMessage({
-                  id: ETranslations.swap_twap_schedule__title,
+              {toAddressInfo.address ||
+                intl.formatMessage({
+                  id: ETranslations.swap_page_recipient_add,
                 })}
-              </SizableText>
-              <XStack alignItems="center" gap="$1">
-                <SizableText size="$bodyMdMedium" color="$text">
-                  {scheduleSummaryText}
-                </SizableText>
-                {hasPositiveAmount ? (
-                  <Icon
-                    name="ChevronRightSmallOutline"
-                    size="$4"
-                    color="$iconSubdued"
-                  />
-                ) : null}
-              </XStack>
-            </XStack>
-          ) : null}
-
-          {showRecipient ? (
-            <XStack
-              alignItems="center"
-              justifyContent="space-between"
-              cursor="pointer"
-              onPress={onOpenRecipientAddress}
-            >
-              <SizableText size="$bodyMd" color="$textSubdued">
-                {intl.formatMessage({
-                  id: ETranslations.swap_page_recipient_send_to,
-                })}
-              </SizableText>
-              <XStack alignItems="center" gap="$1">
-                <SizableText
-                  size="$bodyMdMedium"
-                  color="$text"
-                  maxWidth={180}
-                  numberOfLines={1}
-                >
-                  {toAddressInfo.address ||
-                    intl.formatMessage({
-                      id: ETranslations.swap_page_recipient_add,
-                    })}
-                </SizableText>
-                <Icon
-                  name="ChevronRightSmallOutline"
-                  size="$4"
-                  color="$iconSubdued"
-                />
-              </XStack>
-            </XStack>
-          ) : null}
-        </YStack>
+            </SizableText>
+            <Icon
+              name="ChevronRightSmallOutline"
+              size="$4"
+              color="$iconSubdued"
+            />
+          </XStack>
+        </XStack>
       ) : null}
 
       {showMinSellSizeAlert ? (
