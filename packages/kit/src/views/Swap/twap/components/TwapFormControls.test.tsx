@@ -1,14 +1,16 @@
 /** @jest-environment jsdom */
 import { useState } from 'react';
-import type { ComponentProps, PropsWithChildren } from 'react';
+import type { PropsWithChildren } from 'react';
 
 import { fireEvent, render, screen } from '@testing-library/react';
 
 import { ESwapTwapFormError } from '@onekeyhq/shared/src/utils/swapTwapUtils';
+import type { ISwapTwapQuoteResult } from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
 import {
-  TwapProviderAndActionSection,
+  TwapActionSection,
+  TwapRateProviderRow,
   TwapScheduleControls,
 } from './TwapFormControls';
 import { showTwapSchedulePreviewSheet } from './TwapSchedulePreview';
@@ -65,6 +67,7 @@ jest.mock('@onekeyhq/components', () => {
     Image: () => null,
     Input: MockInput,
     Notice: MockBox,
+    Popover: MockBox,
     Select: MockSelect,
     SizableText: MockText,
     Stack: MockBox,
@@ -99,8 +102,17 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => ({
   }),
 }));
 
-jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
-  useSwapRecipientAddressSetting: () => [false],
+jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => {
+  const { useState: useMockState } =
+    jest.requireActual<typeof import('react')>('react');
+  return {
+    useSwapRecipientAddressSetting: () => [false],
+    useSwapTwapRateInvertedAtom: () => useMockState(false),
+  };
+});
+
+jest.mock('../../components/SwapRefreshButton', () => ({
+  SwapRefreshButtonBase: () => null,
 }));
 
 jest.mock('../../hooks/useSwapAccount', () => ({
@@ -283,7 +295,7 @@ describe('TwapScheduleControls parts input', () => {
   });
 });
 
-describe('TwapProviderAndActionSection schedule sheet', () => {
+describe('TwapActionSection schedule sheet', () => {
   const usdc = {
     networkId: 'evm--1',
     contractAddress: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',
@@ -300,7 +312,7 @@ describe('TwapProviderAndActionSection schedule sheet', () => {
 
   it('estimates the parts from the "to" amount the form shows while a new quote is on its way', () => {
     render(
-      <TwapProviderAndActionSection
+      <TwapActionSection
         fromToken={usdc}
         toToken={eth}
         fromAmount="6"
@@ -324,38 +336,41 @@ describe('TwapProviderAndActionSection schedule sheet', () => {
   });
 });
 
-describe('TwapProviderAndActionSection provider row', () => {
-  const section = (
-    props: Partial<ComponentProps<typeof TwapProviderAndActionSection>>,
-  ) => (
-    <TwapProviderAndActionSection
-      fromAmount=""
-      numberOfParts={6}
-      intervalSeconds={3600}
-      totalDurationSeconds={21_600}
+describe('TwapRateProviderRow', () => {
+  const weth = { networkId: 'evm--1', symbol: 'WETH', price: '1' };
+  const usdc = { networkId: 'evm--1', symbol: 'USDC', price: '1' };
+  const row = (quote?: Partial<ISwapTwapQuoteResult>) => (
+    <TwapRateProviderRow
+      fromToken={weth as ISwapToken}
+      toToken={usdc as ISwapToken}
+      quote={quote as ISwapTwapQuoteResult | undefined}
       quoteLoading={false}
-      formError={ESwapTwapFormError.NONE}
-      onReviewPress={jest.fn()}
-      {...props}
+      autoRefreshActive={false}
+      refreshAction={jest.fn()}
     />
   );
 
-  it('names the provider only once there is a price, and keeps it while re-quoting', () => {
-    const { rerender } = render(section({}));
+  it('shows the quoted rate and the provider once there is a price, and nothing before', () => {
+    const { rerender } = render(row());
     expect(screen.queryByText('Cow Swap')).toBeNull();
+    // Token prices alone are not a quote.
+    expect(screen.queryByText(/^1 WETH =/)).toBeNull();
 
-    // First quote still on its way.
-    rerender(section({ fromAmount: '1', quoteLoading: true }));
-    expect(screen.queryByText('Cow Swap')).toBeNull();
-
-    // Priced, or an earlier price shown while a change is being re-quoted.
-    rerender(
-      section({ fromAmount: '2', quoteLoading: true, displayToAmount: '2800' }),
-    );
+    rerender(row({ fromAmount: '2', toAmount: '2800' }));
     expect(screen.queryByText('Cow Swap')).not.toBeNull();
+    expect(screen.getByText(/^1 WETH =/).textContent).toBe(
+      '1 WETH = 1,400 USDC',
+    );
 
-    // Amount cleared.
-    rerender(section({}));
+    rerender(row());
     expect(screen.queryByText('Cow Swap')).toBeNull();
+  });
+
+  it('switches the rate direction on press', () => {
+    render(row({ fromAmount: '2', toAmount: '2800' }));
+    fireEvent.click(screen.getByText(/^1 WETH =/));
+    expect(screen.getByText(/^1 USDC =/)).toBeTruthy();
+    fireEvent.click(screen.getByText(/^1 USDC =/));
+    expect(screen.getByText(/^1 WETH =/)).toBeTruthy();
   });
 });

@@ -74,7 +74,6 @@ let mockIntervalSeconds = 3600;
 let mockPriceProtectionPercent = 5;
 let mockPriceProtectionEdited = false;
 let mockPriceProtectionConfirmed = false;
-let mockRateInverted = false;
 let mockToTokenAmount = { value: '', isInput: false };
 
 const mockSetNumberOfParts = jest.fn((next: number) => {
@@ -91,9 +90,6 @@ const mockSetPriceProtectionEdited = jest.fn((next: boolean) => {
 });
 const mockSetPriceProtectionConfirmed = jest.fn((next: boolean) => {
   mockPriceProtectionConfirmed = next;
-});
-const mockSetRateInverted = jest.fn((next: boolean) => {
-  mockRateInverted = next;
 });
 const mockSetToTokenAmount = jest.fn(
   (
@@ -144,7 +140,6 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
     mockPriceProtectionConfirmed,
     mockSetPriceProtectionConfirmed,
   ],
-  useSwapTwapRateInvertedAtom: () => [mockRateInverted, mockSetRateInverted],
 }));
 
 jest.mock('../../hooks/useSwapAccount', () => ({
@@ -198,7 +193,6 @@ describe('useSwapTwapQuote', () => {
     mockPriceProtectionPercent = 5;
     mockPriceProtectionEdited = false;
     mockPriceProtectionConfirmed = false;
-    mockRateInverted = false;
     mockToTokenAmount = { value: '', isInput: false };
   });
 

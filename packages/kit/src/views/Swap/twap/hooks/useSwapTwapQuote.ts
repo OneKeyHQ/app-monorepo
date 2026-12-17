@@ -16,7 +16,6 @@ import {
   useSwapTwapPriceProtectionConfirmedAtom,
   useSwapTwapPriceProtectionEditedAtom,
   useSwapTwapPriceProtectionPercentAtom,
-  useSwapTwapRateInvertedAtom,
   useSwapTypeSwitchAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import {
@@ -88,7 +87,6 @@ export function useSwapTwapQuote({
     useSwapTwapPriceProtectionEditedAtom();
   const [priceProtectionConfirmed, setPriceProtectionConfirmed] =
     useSwapTwapPriceProtectionConfirmedAtom();
-  const [rateInverted, setRateInverted] = useSwapTwapRateInvertedAtom();
 
   const [quoteState, setQuoteState] = useState<
     | {
@@ -101,6 +99,8 @@ export function useSwapTwapQuote({
   >(undefined);
   const [quoteLoading, setQuoteLoading] = useState(false);
   const [quoteError, setQuoteError] = useState<string | undefined>(undefined);
+  // True while the next poll is counting down, so the refresh icon runs with it.
+  const [autoRefreshActive, setAutoRefreshActive] = useState(false);
 
   const pairKey = [
     fromToken?.networkId ?? '',
@@ -326,6 +326,7 @@ export function useSwapTwapQuote({
       clearTimeout(pollTimerRef.current);
       pollTimerRef.current = undefined;
     }
+    setAutoRefreshActive(false);
   }, []);
 
   const runFetchQuote = useCallback(
@@ -405,6 +406,7 @@ export function useSwapTwapQuote({
             pollTimerRef.current = setTimeout(() => {
               void runFetchQuote({ silent: true });
             }, TWAP_QUOTE_POLL_MS);
+            setAutoRefreshActive(true);
           }
         }
       }
@@ -540,14 +542,13 @@ export function useSwapTwapQuote({
     handlePriceProtectionChange,
     priceProtectionConfirmed,
     setPriceProtectionConfirmed,
-    rateInverted,
-    setRateInverted,
     quote,
     displayQuote,
     displayToAmount,
     quoteLoading,
     quoteError,
     formError,
+    autoRefreshActive,
     refreshQuote,
   };
 }

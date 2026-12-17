@@ -55,8 +55,9 @@ import {
 } from '../utils/swapDesktopCardShadow';
 
 import {
+  TwapActionSection,
   TwapPriceProtectionCard,
-  TwapProviderAndActionSection,
+  TwapRateProviderRow,
   TwapScheduleControls,
 } from './components/TwapFormControls';
 import {
@@ -142,14 +143,14 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     handlePriceProtectionChange,
     priceProtectionConfirmed,
     setPriceProtectionConfirmed,
-    rateInverted,
-    setRateInverted,
     quote,
     displayQuote,
     displayToAmount,
     quoteLoading,
     quoteError,
     formError,
+    autoRefreshActive,
+    refreshQuote,
   } = useSwapTwapQuote({ paused: reviewOpen });
 
   const mobileFilterTokens = useMemo(() => {
@@ -324,19 +325,13 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
         onPartsChange={setNumberOfParts}
       />
       <TwapPriceProtectionCard
-        fromToken={fromToken}
-        toToken={toToken}
-        fromAmount={fromAmount}
-        quote={displayQuote}
         priceProtectionPercent={priceProtectionPercent}
         protectionTier={protectionTier}
         onPriceProtectionChange={handlePriceProtectionChange}
         priceProtectionConfirmed={priceProtectionConfirmed}
         onPriceProtectionConfirmedChange={setPriceProtectionConfirmed}
-        rateInverted={rateInverted}
-        onToggleRateInverted={() => setRateInverted((prev) => !prev)}
       />
-      <TwapProviderAndActionSection
+      <TwapActionSection
         fromToken={fromToken}
         toToken={toToken}
         fromAmount={fromAmount}
@@ -351,6 +346,14 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
         showMobileScheduleRow={isMobileSurface}
         onOpenRecipientAddress={onToAnotherAddressModal}
         onReviewPress={handleReviewPress}
+      />
+      <TwapRateProviderRow
+        fromToken={fromToken}
+        toToken={toToken}
+        quote={displayQuote}
+        quoteLoading={quoteLoading}
+        autoRefreshActive={autoRefreshActive}
+        refreshAction={refreshQuote}
       />
     </YStack>
   );
