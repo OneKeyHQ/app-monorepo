@@ -459,8 +459,9 @@ function parseUnifiedDiffIndex(diffText) {
   const rightHunks = Object.create(null);
   const deletionHunks = Object.create(null);
   const deletedFiles = new Set();
+  const filesWithAdditions = new Set();
   if (!diffText || typeof diffText !== 'string') {
-    return { rightHunks, deletionHunks, deletedFiles };
+    return { rightHunks, deletionHunks, deletedFiles, filesWithAdditions };
   }
   let currentFile = null;
   let currentLeftFile = null;
@@ -529,6 +530,8 @@ function parseUnifiedDiffIndex(diffText) {
           }
         }
       }
+    } else if (inHunk && currentFile && line.startsWith('+')) {
+      filesWithAdditions.add(currentFile);
     } else if (inHunk && trackInlineDeletions) {
       const delFile = currentLeftFile || currentFile;
       if (line.startsWith('-')) {
@@ -541,7 +544,7 @@ function parseUnifiedDiffIndex(diffText) {
       }
     }
   }
-  return { rightHunks, deletionHunks, deletedFiles };
+  return { rightHunks, deletionHunks, deletedFiles, filesWithAdditions };
 }
 
 /**
@@ -1009,12 +1012,18 @@ function scoreFinding(finding, options = {}) {
     1,
     Number(observed.reviewWave || (observed.isFollowUpRound ? 2 : 1)) || 1,
   );
+  const hasNewEvidence = hasCurrentDiffEvidence(
+    finding.newEvidence,
+    fileHunks,
+    deletionHunks,
+    options.filesWithAdditions,
+  );
   let waveDecayApplied = false;
   if (
     reviewWave >= 3 &&
     severity === 'P1' &&
     !hasConcreteProof &&
-    !hasCurrentDiffEvidence(finding.newEvidence, fileHunks, deletionHunks) &&
+    !hasNewEvidence &&
     finding.isNewRegressionInLatestPush !== true &&
     latestPushFiles instanceof Set &&
     file &&
@@ -1111,15 +1120,26 @@ function scoreFinding(finding, options = {}) {
       safetyValveApplied,
       reviewWave,
       waveDecayApplied,
+      hasNewEvidence,
     },
     signalScore,
     decision: preliminaryDecision,
   };
 }
 
-function hasCurrentDiffEvidence(evidence, fileHunks, deletionHunks) {
+function hasCurrentDiffEvidence(
+  evidence,
+  fileHunks,
+  deletionHunks,
+  filesWithAdditions,
+) {
+  if (!evidence) return false;
   const file = normalizePath(evidence?.file);
-  const side = evidence?.side ?? (fileHunks[file]?.length ? 'RIGHT' : 'LEFT');
+  // Surviving context produces right-side ranges even for a pure deletion.
+  const added =
+    filesWithAdditions?.has(file) ?? Boolean(fileHunks[file]?.length);
+  const side =
+    evidence.side ?? (deletionHunks[file]?.length && !added ? 'LEFT' : 'RIGHT');
   return (
     typeof evidence?.explanation === 'string' &&
     Boolean(evidence.explanation.trim()) &&
@@ -1134,13 +1154,7 @@ function hasCurrentDiffEvidence(evidence, fileHunks, deletionHunks) {
   );
 }
 
-function closedThreadActions(
-  scored,
-  threads,
-  fileHunks,
-  deletionHunks,
-  { live = false } = {},
-) {
+function closedThreadActions(scored, threads, { live = false } = {}) {
   const closed = threads.filter(
     (thread) => thread?.isResolved === true && thread.reviewerDecision?.id,
   );
@@ -1180,12 +1194,8 @@ function closedThreadActions(
       return action;
 
     const [thread] = matches;
-    const hasNewEvidence = hasCurrentDiffEvidence(
-      finding.newEvidence,
-      fileHunks,
-      deletionHunks,
-    );
-    const canReplyThread = hasNewEvidence && finding.decision === 'PUBLISH';
+    const canReplyThread =
+      finding.scoreBreakdown.hasNewEvidence && finding.decision === 'PUBLISH';
     const requiresNonAuthorConfirm =
       !canReplyThread &&
       finding.severity === 'P0' &&
@@ -1288,13 +1298,8 @@ function evaluateReview(draft, prContext = {}, options = {}) {
     rightHunks: fileHunks,
     deletionHunks,
     deletedFiles,
-  } = hasDiff
-    ? parseUnifiedDiffIndex(diffText)
-    : {
-        rightHunks: Object.create(null),
-        deletionHunks: Object.create(null),
-        deletedFiles: new Set(),
-      };
+    filesWithAdditions,
+  } = parseUnifiedDiffIndex(diffText);
 
   const rawFindings = Array.isArray(safeDraft.findings)
     ? safeDraft.findings
@@ -1326,6 +1331,7 @@ function evaluateReview(draft, prContext = {}, options = {}) {
       fileHunks,
       deletionHunks,
       deletedFiles,
+      filesWithAdditions,
       hasDiff,
       repoRoot: options.repoRoot || null,
       latestPushFiles,
@@ -1359,13 +1365,9 @@ function evaluateReview(draft, prContext = {}, options = {}) {
   // Keep verified blockers in the verdict without spending a live inline slot
   // on a decided duplicate. Shadow mode continues to show the original baseline.
   if (mode !== 'shadow' && existingThreads.length > 0) {
-    const actions = closedThreadActions(
-      scored,
-      existingThreads,
-      fileHunks,
-      deletionHunks,
-      { live: true },
-    );
+    const actions = closedThreadActions(scored, existingThreads, {
+      live: true,
+    });
     scored.forEach((item, index) => {
       if (
         item.decision === 'PUBLISH' &&
@@ -1446,12 +1448,7 @@ function evaluateReview(draft, prContext = {}, options = {}) {
     ...(closedThreadShadow && {
       closedThreadShadow:
         inputErrors.length === 0
-          ? closedThreadActions(
-              scored,
-              existingThreads,
-              fileHunks,
-              deletionHunks,
-            )
+          ? closedThreadActions(scored, existingThreads)
           : [],
     }),
     status: gateErrors.length === 0 ? 'ok' : 'validation_errors',

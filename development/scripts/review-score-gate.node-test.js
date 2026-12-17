@@ -1857,6 +1857,24 @@ test('collect-context counts distinct bot heads and protects fresh or evidenced 
       decays,
     );
   }
+  const deletion =
+    'diff --git a/keep.ts b/keep.ts\n--- a/keep.ts\n+++ b/keep.ts\n@@ -5,5 +5,2 @@\n keep();\n-first();\n-second();\n-third();\n next();\n';
+  const mixed = `${deletion}@@ -13,0 +11 @@\n+added();\n`;
+  for (const [diffText, side, line, decays] of [
+    [deletion, undefined, 8, false],
+    [deletion, undefined, 5, true],
+    [deletion, 'RIGHT', 8, true],
+    [mixed, undefined, 8, true],
+    [mixed, 'LEFT', 8, false],
+    [mixed, undefined, 11, false],
+  ]) {
+    const newEvidence = { ...evidence, file: 'keep.ts', side, line };
+    assert.equal(
+      score({ newEvidence }, { diffText: `${context.diffText}\n${diffText}` })
+        .scoreBreakdown.waveDecayApplied,
+      decays,
+    );
+  }
   for (const invalid of [
     { isNewRegressionInLatestPush: 'false' },
     { newEvidence: {} },
