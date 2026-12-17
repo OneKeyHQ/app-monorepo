@@ -44,7 +44,7 @@ jest.mock('@onekeyfe/react-native-native-list', () => {
   >(
     require
       .resolve('@onekeyfe/react-native-native-list/package.json')
-      .replace(/package\.json$/, 'src/validation.ts'),
+      .replace(/package\.json$/, 'src/transform.ts'),
   );
   return {
     NativeList: (props: NativeListProps) => {
