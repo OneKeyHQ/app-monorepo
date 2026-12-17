@@ -509,6 +509,7 @@ export function StockTokenInfoPopover({ label }: { label?: ReactNode }) {
                 size="small"
                 variant="tertiary"
                 accessibilityLabel={triggerTooltipText}
+                hotKey
               />
             ) : (
               <Button

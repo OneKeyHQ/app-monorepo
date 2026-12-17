@@ -30,6 +30,7 @@ jest.mock('@onekeyhq/components', () => {
     onLayout,
     height,
     width,
+    hotKey,
   }: {
     children?: ReactNode;
     testID?: string;
@@ -37,6 +38,7 @@ jest.mock('@onekeyhq/components', () => {
     onLayout?: (event: { nativeEvent: { layout: { height: number } } }) => void;
     height?: number;
     width?: number | string;
+    hotKey?: boolean;
   }) => {
     // jsdom has no layout, so a view reports a fixed height once mounted.
     useEffect(() => {
@@ -53,6 +55,7 @@ jest.mock('@onekeyhq/components', () => {
         data-testid={testID}
         data-height={height}
         data-width={width !== undefined ? String(width) : undefined}
+        data-hot-key={hotKey ? 'true' : undefined}
       >
         {children}
       </div>
@@ -390,7 +393,9 @@ describe('StockTokenInfoPopover tokenholder protections page', () => {
       stockId: 'AAPL',
     });
     const { rerender } = render(<StockTokenInfoPopover />);
-    expect(screen.getByTestId('stock-token-info-trigger').textContent).toBe('');
+    const trigger = screen.getByTestId('stock-token-info-trigger');
+    expect(trigger.textContent).toBe('');
+    expect(trigger.getAttribute('data-hot-key')).toBe('true');
 
     useStockDetailMock.mockReturnValue({
       selectedTokenVariant: undefined as unknown as IMarketStockTokenVariant,
