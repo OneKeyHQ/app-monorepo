@@ -181,17 +181,21 @@ export function getSwapTwapPriceCap({
 }
 
 // The server's rule for `cowTwap.minPartLimit`: the quoted total less the
-// protection percent, split over the parts and rounded up, in atoms.
+// protection percent, split over the parts and rounded up, in atoms. The total
+// is the quote's `toAmount`, the one the user reviews.
 export function getSwapTwapMinPartLimit({
-  quoteToAmount,
+  toAmount,
+  toDecimals,
   priceProtectionPercent,
   numberOfParts,
 }: {
-  quoteToAmount: string;
+  toAmount: string;
+  toDecimals: number;
   priceProtectionPercent: number;
   numberOfParts: number;
 }) {
-  return new BigNumber(quoteToAmount)
+  return new BigNumber(toAmount)
+    .shiftedBy(toDecimals)
     .multipliedBy(new BigNumber(100).minus(priceProtectionPercent))
     .dividedBy(new BigNumber(100).multipliedBy(numberOfParts))
     .integerValue(BigNumber.ROUND_CEIL)
@@ -231,7 +235,8 @@ export function applySwapTwapTerms({
   if (priceProtectionPercent !== quotedPercent) {
     const limitAt = (percent: number) =>
       getSwapTwapMinPartLimit({
-        quoteToAmount: quoteResultCtx.cowSwapQuoteToAmount ?? '',
+        toAmount: quote.toAmount ?? '',
+        toDecimals: quote.toTokenInfo.decimals,
         priceProtectionPercent: percent,
         numberOfParts: cowTwap.numberOfParts,
       });

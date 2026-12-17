@@ -6402,9 +6402,8 @@ export default class ServiceSwap extends ServiceBase {
     const reviewedTo = toToken ?? quote.toTokenInfo;
     assertTwapMinPartLimitInRange({
       cowTwap,
-      quoteToAmount: new BigNumber(quote.toAmount)
-        .shiftedBy(reviewedTo.decimals)
-        .toFixed(),
+      toAmount: quote.toAmount,
+      toDecimals: reviewedTo.decimals,
       priceProtectionPercent,
     });
     const networkId = reviewedFrom.networkId;

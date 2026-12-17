@@ -284,18 +284,19 @@ describe('swapTwapUtils', () => {
 
   // `/swap/v1/quote` answers for 1 WETH -> USDC, recorded 2026-12-17.
   test.each([
-    ['1392917562', 5, 6, '220545281'],
-    ['1392665568', 5, 6, '220505382'],
-    ['1392275226', 10, 6, '208841284'],
-    ['1392379506', 1, 6, '229742619'],
-    ['1393048068', 5, 12, '110282973'],
-    ['1401950700', 5, 60, '22197553'],
+    ['1392.917562', 5, 6, '220545281'],
+    ['1392.665568', 5, 6, '220505382'],
+    ['1392.275226', 10, 6, '208841284'],
+    ['1392.379506', 1, 6, '229742619'],
+    ['1393.048068', 5, 12, '110282973'],
+    ['1401.950700', 5, 60, '22197553'],
   ])(
     'computes the same minimum per part as the server: %s at %s%% in %s parts',
-    (quoteToAmount, priceProtectionPercent, numberOfParts, expected) => {
+    (toAmount, priceProtectionPercent, numberOfParts, expected) => {
       expect(
         getSwapTwapMinPartLimit({
-          quoteToAmount,
+          toAmount,
+          toDecimals: 6,
           priceProtectionPercent,
           numberOfParts,
         }),
@@ -388,6 +389,17 @@ describe('swapTwapUtils', () => {
       expect(
         applySwapTwapTerms({
           quote: buildQuote('219000000'),
+          quotedPercent: 5,
+          intervalSeconds: HOUR,
+          priceProtectionPercent: 10,
+        }),
+      ).toBeUndefined();
+    });
+
+    test('gives up when the minimum follows a total other than the reviewed one', () => {
+      expect(
+        applySwapTwapTerms({
+          quote: { ...buildQuote(), toAmount: '1400' },
           quotedPercent: 5,
           intervalSeconds: HOUR,
           priceProtectionPercent: 10,

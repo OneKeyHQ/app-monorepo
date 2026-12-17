@@ -450,18 +450,20 @@ function getShedAppDataHash(
 // what the chosen protection leaves, at most the quoted amount.
 export function assertTwapMinPartLimitInRange({
   cowTwap,
-  quoteToAmount,
+  toAmount,
+  toDecimals,
   priceProtectionPercent,
 }: {
   cowTwap: ISwapCowTwapQuoteCtx;
-  // Reviewed total in atoms.
-  quoteToAmount: string;
+  toAmount: string;
+  toDecimals: number;
   priceProtectionPercent: number;
 }) {
   const minPartLimit = new BigNumber(cowTwap.minPartLimit);
   const limitAt = (percent: number) =>
     getSwapTwapMinPartLimit({
-      quoteToAmount,
+      toAmount,
+      toDecimals,
       priceProtectionPercent: percent,
       numberOfParts: cowTwap.numberOfParts,
     });

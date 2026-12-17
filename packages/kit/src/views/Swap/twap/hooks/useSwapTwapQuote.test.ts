@@ -188,19 +188,18 @@ function buildQuoteResult(toAmount: string): ISwapTwapQuoteResult {
   };
 }
 
-const QUOTED_ATOMS = '2128000000000000';
+const QUOTED_TOTAL = { toAmount: '0.002128', toDecimals: 18 };
 
 // The server's answer for a request, with its schedule and minimum per part.
 function buildScheduledQuote(
   params: ISwapTwapQuoteParams,
   minPartLimit = getSwapTwapMinPartLimit({
-    quoteToAmount: QUOTED_ATOMS,
+    ...QUOTED_TOTAL,
     priceProtectionPercent: params.priceProtectionPercent,
     numberOfParts: params.numberOfParts,
   }),
 ): ISwapTwapQuoteResult {
   const quoteResultCtx = {
-    cowSwapQuoteToAmount: QUOTED_ATOMS,
     cowTwap: {
       numberOfParts: params.numberOfParts,
       timeBetweenParts: params.timeBetweenParts,
@@ -212,7 +211,7 @@ function buildScheduledQuote(
     },
   };
   return {
-    ...buildQuoteResult('0.002128'),
+    ...buildQuoteResult(QUOTED_TOTAL.toAmount),
     quoteResultCtx,
     raw: { quoteResultCtx },
   };
@@ -224,7 +223,7 @@ function buildErrorAnswer(errorMessage: string): ISwapTwapQuoteResult {
 
 const minPartLimitAt = (priceProtectionPercent: number) =>
   getSwapTwapMinPartLimit({
-    quoteToAmount: QUOTED_ATOMS,
+    ...QUOTED_TOTAL,
     priceProtectionPercent,
     numberOfParts: 2,
   });

@@ -612,12 +612,13 @@ describe('assertTwapMinPartLimitInRange', () => {
     (
       minPartLimit: string,
       priceProtectionPercent: number,
-      quoteToAmount = '1392917562',
+      toAmount = '1392.917562',
     ) =>
     () =>
       assertTwapMinPartLimitInRange({
         cowTwap: { ...cowTwap, numberOfParts: 6, minPartLimit },
-        quoteToAmount,
+        toAmount,
+        toDecimals: 6,
         priceProtectionPercent,
       });
 
@@ -644,9 +645,9 @@ describe('assertTwapMinPartLimitInRange', () => {
 
   it.each(['', '0', 'NaN'])(
     'rejects any minimum when the quoted amount is %p',
-    (quoteToAmount) => {
+    (toAmount) => {
       ['0', '1', '220545281'].forEach((minPartLimit) => {
-        expect(check(minPartLimit, 5, quoteToAmount)).toThrow(
+        expect(check(minPartLimit, 5, toAmount)).toThrow(
           'minimum out of range',
         );
       });
