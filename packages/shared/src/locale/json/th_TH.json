@@ -6862,7 +6862,7 @@
   "swap_twap_paused_security__title": "TWAP หยุดชั่วคราวเพื่อตรวจสอบความปลอดภัย",
   "swap_twap_price_protection__desc": "ข้ามงวดนั้นหากอัตราแย่กว่าปัจจุบันเกิน {percent}%",
   "swap_twap_price_protection__title": "การป้องกันราคา",
-  "swap_twap_price_protection_confirm__action": "ฉันตั้งค่านี้เองและเข้าใจความเสี่ยง",
+  "swap_twap_price_protection_confirm__action": "ฉันเข้าใจความเสี่ยง",
   "swap_twap_price_protection_high__desc": "ดำเนินการต่อเฉพาะเมื่อคุณตั้งค่านี้ด้วยตัวเอง",
   "swap_twap_price_protection_high__title": "{percent}% สูงผิดปกติ",
   "swap_twap_received__title": "ได้รับแล้ว",

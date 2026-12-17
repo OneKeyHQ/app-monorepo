@@ -6862,7 +6862,7 @@
   "swap_twap_paused_security__title": "TWAP tạm dừng để rà soát bảo mật",
   "swap_twap_price_protection__desc": "Bỏ qua một phần nếu tỷ giá kém hơn hiện tại quá {percent}%",
   "swap_twap_price_protection__title": "Bảo vệ giá",
-  "swap_twap_price_protection_confirm__action": "Tôi tự đặt mức này và hiểu rủi ro",
+  "swap_twap_price_protection_confirm__action": "Tôi hiểu rủi ro",
   "swap_twap_price_protection_high__desc": "Chỉ tiếp tục nếu chính bạn đã đặt mức này.",
   "swap_twap_price_protection_high__title": "{percent}% là mức cao bất thường",
   "swap_twap_received__title": "Đã nhận",

@@ -6862,7 +6862,7 @@
   "swap_twap_paused_security__title": "セキュリティ確認のため TWAP を一時停止しています",
   "swap_twap_price_protection__desc": "レートが現在より {percent}% を超えて悪化した場合、その回をスキップします",
   "swap_twap_price_protection__title": "価格保護",
-  "swap_twap_price_protection_confirm__action": "自分で設定し、リスクを理解しています",
+  "swap_twap_price_protection_confirm__action": "リスクを理解しています",
   "swap_twap_price_protection_high__desc": "ご自身で設定した場合のみ続行してください。",
   "swap_twap_price_protection_high__title": "{percent}% は通常より大幅に高い値です",
   "swap_twap_received__title": "受取済み",

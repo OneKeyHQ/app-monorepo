@@ -6862,7 +6862,7 @@
   "swap_twap_paused_security__title": "TWAP dijeda untuk peninjauan keamanan",
   "swap_twap_price_protection__desc": "Lewati satu bagian jika nilai tukar lebih dari {percent}% lebih buruk daripada sekarang",
   "swap_twap_price_protection__title": "Perlindungan harga",
-  "swap_twap_price_protection_confirm__action": "Saya sendiri yang mengaturnya dan memahami risikonya",
+  "swap_twap_price_protection_confirm__action": "Saya memahami risikonya",
   "swap_twap_price_protection_high__desc": "Lanjutkan hanya jika Anda sendiri yang mengaturnya.",
   "swap_twap_price_protection_high__title": "{percent}% luar biasa tinggi",
   "swap_twap_received__title": "Diterima",

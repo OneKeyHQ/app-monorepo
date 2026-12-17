@@ -6862,7 +6862,7 @@
   "swap_twap_paused_security__title": "TWAP приостановлен на время проверки безопасности",
   "swap_twap_price_protection__desc": "Пропустить часть, если курс более чем на {percent}% хуже текущего",
   "swap_twap_price_protection__title": "Защита цены",
-  "swap_twap_price_protection_confirm__action": "Я установил это сам и понимаю риск",
+  "swap_twap_price_protection_confirm__action": "Я понимаю риск",
   "swap_twap_price_protection_high__desc": "Продолжайте, только если вы сами установили это значение.",
   "swap_twap_price_protection_high__title": "{percent}% — необычно высокое значение",
   "swap_twap_received__title": "Получено",

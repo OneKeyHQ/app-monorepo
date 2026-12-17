@@ -6862,7 +6862,7 @@
   "swap_twap_paused_security__title": "보안 점검으로 TWAP가 일시 중지되었습니다",
   "swap_twap_price_protection__desc": "환율이 현재보다 {percent}% 넘게 불리해지면 해당 회차를 건너뜁니다",
   "swap_twap_price_protection__title": "가격 보호",
-  "swap_twap_price_protection_confirm__action": "직접 설정했으며 위험을 이해합니다",
+  "swap_twap_price_protection_confirm__action": "위험을 이해합니다",
   "swap_twap_price_protection_high__desc": "직접 설정한 경우에만 계속하세요.",
   "swap_twap_price_protection_high__title": "{percent}%는 비정상적으로 높습니다",
   "swap_twap_received__title": "수령함",

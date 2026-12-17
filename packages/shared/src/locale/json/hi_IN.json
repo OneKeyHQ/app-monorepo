@@ -6862,7 +6862,7 @@
   "swap_twap_paused_security__title": "सुरक्षा समीक्षा के लिए TWAP रोका गया है",
   "swap_twap_price_protection__desc": "अगर दर अभी की तुलना में {percent}% से ज़्यादा खराब हो, तो वह भाग छोड़ दें",
   "swap_twap_price_protection__title": "मूल्य सुरक्षा",
-  "swap_twap_price_protection_confirm__action": "मैंने इसे खुद सेट किया है और जोखिम समझता/समझती हूँ",
+  "swap_twap_price_protection_confirm__action": "मैं जोखिम समझता/समझती हूँ",
   "swap_twap_price_protection_high__desc": "तभी आगे बढ़ें जब आपने इसे खुद सेट किया हो।",
   "swap_twap_price_protection_high__title": "{percent}% असामान्य रूप से ज़्यादा है",
   "swap_twap_received__title": "प्राप्त",

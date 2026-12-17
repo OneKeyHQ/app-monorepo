@@ -6862,7 +6862,7 @@
   "swap_twap_paused_security__title": "O TWAP está em pausa para uma revisão de segurança",
   "swap_twap_price_protection__desc": "Ignorar uma parte se a taxa for mais de {percent}% pior do que a atual",
   "swap_twap_price_protection__title": "Proteção de preço",
-  "swap_twap_price_protection_confirm__action": "Fui eu que defini este valor e compreendo o risco",
+  "swap_twap_price_protection_confirm__action": "Compreendo o risco",
   "swap_twap_price_protection_high__desc": "Continue apenas se tiver sido você a definir este valor.",
   "swap_twap_price_protection_high__title": "{percent}% é invulgarmente alto",
   "swap_twap_received__title": "Recebido",
