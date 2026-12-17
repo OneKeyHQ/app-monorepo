@@ -380,11 +380,15 @@ function evaluateVerificationReplyVerdict(text) {
     .split(/\r?\n/)
     .map((line) => line.trim().replaceAll('**', ''))
     .filter((line) => line && !line.startsWith('>'));
-  // An explicit final verdict takes precedence over the earlier investigation.
+  // A bare exclusion can rule out just one cause after an explicit verdict.
+  // Later uncertainty still prevents dismissal.
+  const hasConclusion = lines.some((line) =>
+    EXPLICIT_CONCLUSION_LINE_RE.test(line),
+  );
   const explicitLine = lines.findLast(
     (line) =>
       EXPLICIT_CONCLUSION_LINE_RE.test(line) ||
-      EXCLUSION_VERDICT_RE.test(line) ||
+      (!hasConclusion && EXCLUSION_VERDICT_RE.test(line)) ||
       INCONCLUSIVE_VERIFY_RE.test(line) ||
       /^证实[。.]?$/.test(line),
   );
