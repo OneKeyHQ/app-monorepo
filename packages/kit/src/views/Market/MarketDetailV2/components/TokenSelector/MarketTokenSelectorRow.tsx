@@ -17,8 +17,13 @@ import {
 } from '@onekeyhq/components';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { useNetworkLogoUri } from '@onekeyhq/kit/src/hooks/useNetworkLogoUri';
+import { MarketStockAlwaysOpenIcon } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketStockList/MarketStockAlwaysOpenIcon';
+import { isMarketStockAlwaysOpen } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketStockList/utils';
 import { getTokenAgeLabel } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketTokenList/hooks/useMarketTokenColumns/tokenAgeLabel';
-import { getStockListingLines } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketTokenList/utils/marketWatchlistRowKind';
+import {
+  getMarketWatchlistRowKind,
+  getStockListingLines,
+} from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketTokenList/utils/marketWatchlistRowKind';
 import { MarketTestIDs } from '@onekeyhq/kit/src/views/Market/testIDs';
 import { getCopyableMarketTokenAddress } from '@onekeyhq/kit/src/views/Market/utils/marketContractAddress';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
@@ -389,6 +394,10 @@ const MarketTokenSelectorRow = memo(
                   }
                 />
                 {item.communityRecognized ? <CommunityRecognizedBadge /> : null}
+                {getMarketWatchlistRowKind(item) === 'stock' &&
+                isMarketStockAlwaysOpen({ variants: item.stockVariants }) ? (
+                  <MarketStockAlwaysOpenIcon />
+                ) : null}
                 <StockSourceLogo stock={item.stock} />
               </XStack>
               {subtitle}

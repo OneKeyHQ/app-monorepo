@@ -117,6 +117,7 @@ import {
 } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
+import { isHex64TokenContractOnNetwork } from '@onekeyhq/shared/src/utils/tokenSelectorCrossNetworkUtils';
 import { shouldSendSwapLpTokenParam } from '@onekeyhq/shared/src/utils/tokenSelectorFilterUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import type { IServerNetwork } from '@onekeyhq/shared/types';
@@ -210,6 +211,7 @@ import {
   settingsPersistAtom,
   swapLimitOrdersLoadingAtom,
 } from '../states/jotai/atoms';
+import { isWalletSecretSearchInput } from '../utils/walletSecretSearchUtils';
 import { vaultFactory } from '../vaults/factory';
 import { isAddressWithheldFromBackend } from '../vaults/localWallet/isLocalWalletNetwork';
 
@@ -1295,6 +1297,9 @@ export default class ServiceSwap extends ServiceBase {
         throw new axios.CanceledError('Token search canceled');
     };
     throwIfCanceled();
+    if (isWalletSecretSearchInput(keywords)) {
+      return [];
+    }
     const accountContext = resolveSwapRequestAccountContext({
       accountAddress,
       accountId,
@@ -1598,6 +1603,7 @@ export default class ServiceSwap extends ServiceBase {
     throwOnError = false,
     balanceMultiplier,
     requireFreshBalanceMultiplier = false,
+    skipWalletEnrichment = false,
   }: {
     networkId: string;
     accountAddress?: string;
@@ -1610,6 +1616,11 @@ export default class ServiceSwap extends ServiceBase {
     throwOnError?: boolean;
     balanceMultiplier?: string;
     requireFreshBalanceMultiplier?: boolean;
+    // For a contract address that is pasted text no token is known by yet
+    // (fetchSwapTokensByHex64Contract): the Swap service alone is asked, and
+    // its answer cannot send that text on to the Wallet service. A token
+    // whose amounts need Wallet data is returned without a balance.
+    skipWalletEnrichment?: boolean;
   }): Promise<ISwapToken[] | undefined> {
     // Capture this request's controller before any asynchronous preparation.
     // A successor can cancel it even while local balance or headers are pending.
@@ -1749,6 +1760,7 @@ export default class ServiceSwap extends ServiceBase {
       let walletToken: IFetchTokenDetailItem | undefined;
       let walletRawBalance: string | undefined;
       if (
+        !skipWalletEnrichment &&
         requestAccountId &&
         requestAccountAddress &&
         (needsWalletMultiplier ||
@@ -1776,7 +1788,7 @@ export default class ServiceSwap extends ServiceBase {
           throw new OneKeyLocalError('Scaled token balance is unavailable');
         }
         walletRawBalance = balance.toFixed();
-      } else if (needsWalletMultiplier) {
+      } else if (!skipWalletEnrichment && needsWalletMultiplier) {
         walletToken = await this.backgroundApi.serviceToken.fetchTokenInfoOnly({
           networkId,
           tokenAddress: contractAddress,
@@ -1833,6 +1845,68 @@ export default class ServiceSwap extends ServiceBase {
       if (!axios.isCancel(e)) console.error(e);
       return [];
     }
+  }
+
+  // The token selector's lookup by contract address, which runs only when the
+  // user asks for it, on the one network asked. The text is sent as a contract
+  // address, never as search keywords, and only where 32-byte hex is a token
+  // contract format. It is not logged.
+  @backgroundMethod()
+  async fetchSwapTokensByHex64Contract({
+    contractAddress,
+    network,
+    protocol,
+    currency,
+  }: {
+    contractAddress: string;
+    network: {
+      networkId: string;
+      accountAddress?: string;
+      accountId?: string;
+    };
+    protocol?: string;
+    currency?: string;
+  }): Promise<ISwapToken[]> {
+    // The Swap service knows these contracts in lower case.
+    const address = contractAddress.trim().toLowerCase();
+    const { networkId, accountAddress, accountId } = network;
+    if (
+      !isHex64TokenContractOnNetwork({ networkId, contractAddress: address })
+    ) {
+      return [];
+    }
+    const requestCurrency =
+      currency ??
+      (await settingsPersistAtom.get())?.currencyInfo?.id ??
+      USD_CURRENCY_ID;
+    let answer: ISwapToken[] | undefined;
+    try {
+      answer = await this.fetchSwapTokenDetails({
+        networkId,
+        contractAddress: address,
+        accountAddress,
+        accountNetworkId: accountAddress ? networkId : undefined,
+        accountId,
+        currency: requestCurrency,
+        protocol: getProtocolOfExchangeFromSwapTab(protocol),
+        throwOnError: true,
+        skipWalletEnrichment: true,
+      });
+    } catch {
+      // Not the request's own error: it can carry the request's URL.
+      throw new OneKeyLocalError('Token lookup by contract address failed');
+    }
+    return normalizeSwapTokenListCurrency({
+      tokens: (answer ?? [])
+        // An answer is a token on the network that was asked. Its contract is
+        // not compared: the service can name an asset by another id than the
+        // address looked up (a native coin's).
+        .filter((token) => token.networkId === networkId)
+        // For a contract it does not know, the service answers an account's
+        // request with the balance alone: no symbol, no decimals, no token.
+        .filter((token) => token.symbol && Number.isFinite(token.decimals)),
+      currency: requestCurrency,
+    });
   }
 
   @backgroundMethod()

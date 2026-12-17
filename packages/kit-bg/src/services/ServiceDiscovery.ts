@@ -41,6 +41,7 @@ import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 
 import { type IDBCloudSyncItem } from '../dbs/local/types';
 import { getEndpoints } from '../endpoints';
+import { isWalletSecretSearchInput } from '../utils/walletSecretSearchUtils';
 
 import ServiceBase from './ServiceBase';
 
@@ -109,7 +110,7 @@ class ServiceDiscovery extends ServiceBase {
 
   @backgroundMethod()
   async searchDApp(keyword: string) {
-    if (!keyword) {
+    if (!keyword || isWalletSecretSearchInput(keyword)) {
       return [];
     }
     const client = await this.getClient(EServiceEndpointEnum.Utility);

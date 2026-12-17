@@ -318,7 +318,7 @@ describe('MarketChartSettingsModal', () => {
     expect(mockCloseDialog).toHaveBeenCalledTimes(2);
   });
 
-  it("hands the chart's own sections to the dialog", () => {
+  it("keeps an open dialog on the chart's current sections", () => {
     const extraSections = [
       {
         id: 'own',
@@ -327,16 +327,38 @@ describe('MarketChartSettingsModal', () => {
         Component: () => null,
       },
     ];
-    showMarketChartSettingsDialog({ extraSections });
+    let sections: typeof extraSections | undefined = extraSections;
+    const listeners = new Set<() => void>();
+    const setSections = (next: typeof sections) => {
+      sections = next;
+      listeners.forEach((onChange) => onChange());
+    };
+    showMarketChartSettingsDialog({
+      extraSections: {
+        getSnapshot: () => sections,
+        subscribe: (onChange) => {
+          listeners.add(onChange);
+          return () => {
+            listeners.delete(onChange);
+          };
+        },
+      },
+    });
     render(
       mockShowTradingViewChartSettingsDialog.mock.calls[0][0].renderContent(
         mockCloseDialog,
       ),
     );
+    const getShownSections = () =>
+      mockTradingViewChartSettings.mock.calls.at(-1)?.[0].extraSections;
+    expect(getShownSections()).toBe(extraSections);
 
-    expect(mockTradingViewChartSettings.mock.calls[0][0].extraSections).toBe(
-      extraSections,
-    );
+    // The chart stops offering its section while the dialog is open.
+    act(() => setSections(undefined));
+    expect(getShownSections()).toBeUndefined();
+
+    act(() => setSections(extraSections));
+    expect(getShownSections()).toBe(extraSections);
   });
 
   it('exposes the implemented click interaction only on native platforms', () => {
