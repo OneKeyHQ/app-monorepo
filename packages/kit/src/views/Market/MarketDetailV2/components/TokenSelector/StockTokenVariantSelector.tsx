@@ -26,6 +26,7 @@ import {
 } from '@onekeyhq/components';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { getIssuerLabel } from '@onekeyhq/kit/src/utils/stockIssuerLabel';
+import { MarketStockAlwaysOpenIcon } from '@onekeyhq/kit/src/views/Market/MarketHomeV2/components/MarketStockList/MarketStockAlwaysOpenIcon';
 import { useSwapStockIssuerPreferencePersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -88,23 +89,6 @@ const StockTokenVariantResolvedContext = createContext<Set<string>>(
 
 function isAlwaysOpenVariant(variant: IMarketStockTokenVariant) {
   return /^7\s*[x×]\s*24$/i.test(variant.tradingHours?.days?.trim() ?? '');
-}
-
-function AlwaysOpenTag() {
-  return (
-    <Stack
-      minWidth={36}
-      px="$1.5"
-      py="$0.5"
-      borderRadius="$1"
-      bg="$bgStrong"
-      alignItems="center"
-    >
-      <SizableText size="$bodyXsMedium" color="$textSubdued">
-        24/7
-      </SizableText>
-    </Stack>
-  );
 }
 
 function findVariantBalance({
@@ -226,7 +210,7 @@ function StockTokenVariantRow({
           <SizableText size="$bodyMdMedium" numberOfLines={1} flexShrink={1}>
             {variant.symbol || variant.name || VALUE_FALLBACK}
           </SizableText>
-          {isAlwaysOpenVariant(variant) ? <AlwaysOpenTag /> : null}
+          {isAlwaysOpenVariant(variant) ? <MarketStockAlwaysOpenIcon /> : null}
         </XStack>
         {balance ? (
           <NumberSizeableText
@@ -646,8 +630,8 @@ export function StockTokenVariantSelector({
           />
           <XStack alignItems="center" gap="$2">
             <YStack justifyContent="center" minWidth={0}>
-              {/* Same 24/7 tag as the list row, so the always-open token stays
-                  marked after it is picked. */}
+              {/* Same 24/7 icon as the list row, so the always-open token
+                  stays marked after it is picked. */}
               <XStack alignItems="center" gap="$1">
                 <SizableText size="$headingMd" numberOfLines={1} flexShrink={1}>
                   {renderedSelectedVariant.symbol ||
@@ -655,7 +639,7 @@ export function StockTokenVariantSelector({
                     VALUE_FALLBACK}
                 </SizableText>
                 {isAlwaysOpenVariant(renderedSelectedVariant) ? (
-                  <AlwaysOpenTag />
+                  <MarketStockAlwaysOpenIcon />
                 ) : null}
               </XStack>
               {/* Figma 26230:23833 — the issuer sits under the symbol so the

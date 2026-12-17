@@ -1,20 +1,25 @@
 name: 02-unittest
-run-name: ${{ inputs.max_workers && format('Unit test worker benchmark ({0})', inputs.max_workers) || '' }}
+run-name: ${{ (inputs.max_workers && inputs.max_workers != 'default') && format('Unit test worker benchmark ({0})', inputs.max_workers) || '' }}
 
 on:
   workflow_dispatch:
     inputs:
       max_workers:
-        description: Jest workers per shard (100% uses the runner CPU count)
+        description: Jest workers per shard (default uses normal CI worker settings; 100% uses the runner CPU count)
         type: choice
-        default: '1'
+        default: 'default'
         options:
+          - 'default'
           - '1'
           - '2'
           - '3'
           - '4'
           - '5'
           - '100%'
+      collect_coverage:
+        description: Collect Jest V8 coverage and run merged threshold check (same as nightly schedule)
+        type: boolean
+        default: false
   pull_request:
     branches:
       - x
@@ -26,13 +31,17 @@ on:
 # Cancel a currently running workflow from the same PR/branch/tag
 # when a new workflow is triggered
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ inputs.max_workers || 'default' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ inputs.max_workers || 'default' }}-${{ (github.event_name == 'schedule' || inputs.collect_coverage == true) && 'cov' || 'nocov' }}
   cancel-in-progress: true
 
 env:
   YARN_ENABLE_GLOBAL_CACHE: true
-  JEST_SHARD_TOTAL: 3
-  COLLECT_JEST_COVERAGE: ${{ github.event_name == 'schedule' }}
+  COLLECT_JEST_COVERAGE: ${{ github.event_name == 'schedule' || inputs.collect_coverage == true }}
+  # Jest's V8 coverage provider retains per-suite coverage in the coordinator
+  # process until shard completion; split coverage runs across 6 shards (~660
+  # suites/shard) so peak main-process heap stays ~4 GB instead of crossing the
+  # 8 GB cliff on 3 shards, while PR runs keep 3 shards without coverage.
+  JEST_SHARD_TOTAL: ${{ (github.event_name == 'schedule' || inputs.collect_coverage == true) && '6' || '3' }}
   JEST_COVERAGE_THRESHOLD_JSON: '{"statements":10,"branches":35,"functions":10}'
 
 permissions:
@@ -41,7 +50,7 @@ permissions:
 
 jobs:
   unittest:
-    name: Unit Tests (${{ matrix.shard }}/3)
+    name: Unit Tests (${{ matrix.shard }}/${{ (github.event_name == 'schedule' || inputs.collect_coverage == true) && '6' || '3' }})
     runs-on: ubuntu-24.04
     # Allow a cold immutable install and the heaviest shard to finish.
     timeout-minutes: 30
@@ -50,7 +59,7 @@ jobs:
       fail-fast: false
       matrix:
         node-version: [24.x]
-        shard: [1, 2, 3]
+        shard: ${{ fromJSON((github.event_name == 'schedule' || inputs.collect_coverage == true) && '[1,2,3,4,5,6]' || '[1,2,3]') }}
 
     steps:
       - uses: actions/checkout@v4
@@ -89,12 +98,17 @@ jobs:
       - name: Run Tests
         env:
           NODE_OPTIONS: '--max_old_space_size=8192'
-          BENCHMARK_WORKERS: ${{ inputs.max_workers }}
+          BENCHMARK_WORKERS: ${{ inputs.max_workers != 'default' && inputs.max_workers || '' }}
         run: |
           mkdir -p ci-ai
-          # Cold four-core runners have missed prebundle deadlines with three
-          # workers; drop back to two if that recurs.
-          test_command=(yarn test --maxWorkers=3)
+          # Keep the 8 GB heap budget for Jest's coordinator process (V8
+          # coverage aggregation), while capping coverage runs to 2 workers
+          # (each recycled via workerIdleMemoryLimit) on 4-vCPU / 16 GB runners.
+          default_workers=3
+          if [[ "$COLLECT_JEST_COVERAGE" == true ]]; then
+            default_workers=2
+          fi
+          test_command=(yarn test --maxWorkers="$default_workers")
           if [ -n "$BENCHMARK_WORKERS" ]; then
             node <<'NODE' > ci-ai/runner.json
           const os = require('node:os');
@@ -136,7 +150,7 @@ jobs:
           exit "$status"
 
       - name: Upload worker benchmark measurements
-        if: always() && github.event_name == 'workflow_dispatch'
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.max_workers != 'default'
         uses: actions/upload-artifact@v4
         with:
           name: worker-benchmark-${{ inputs.max_workers }}-shard-${{ matrix.shard }}
@@ -195,9 +209,9 @@ jobs:
     needs: unittest
     # Skip cancelled PR/manual runs (e.g. concurrency cancel-in-progress) so a
     # superseded run does not leave a false FAILURE on the PR, while keeping
-    # schedule (nightly) runs on `always()` so 30-minute shard timeouts still
-    # fail coverage and trigger notify-failure.
-    if: ${{ always() && (github.event_name == 'schedule' || (!cancelled() && needs.unittest.result != 'cancelled')) }}
+    # schedule (nightly) and coverage-dispatch runs on `always()` so shard
+    # timeouts still fail coverage and trigger notify-failure.
+    if: ${{ always() && (github.event_name == 'schedule' || inputs.collect_coverage == true || (!cancelled() && needs.unittest.result != 'cancelled')) }}
 
     steps:
       # Design intent (CI performance):
@@ -252,3 +266,4 @@ jobs:
     uses: ./.github/workflows/ci-failure-issue.yml
     with:
       check: unittest
+      jest_shard_total: ${{ (github.event_name == 'schedule' || inputs.collect_coverage == true) && '6' || '3' }}

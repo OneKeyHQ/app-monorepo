@@ -64,6 +64,8 @@ import {
 import { PerpOrderBook } from '../components/PerpOrderBook';
 import { PerpsRecallBanner } from '../components/PerpsRecallBanner';
 import { PerpTips } from '../components/PerpTips';
+import { TradingFormKeypad } from '../components/TradingPanel/inputs/TradingFormKeypad';
+import { createTradingKeypad } from '../components/TradingPanel/inputs/tradingKeypad';
 import { PerpTradingPanel } from '../components/TradingPanel/PerpTradingPanel';
 import { usePerpsAccountScopedActiveTwapOrders } from '../hooks/usePerpsAccountScopedActiveTwapOrders';
 import { usePerpsAccountScopedCacheAddress } from '../hooks/usePerpsAccountScopedCacheAddress';
@@ -332,6 +334,9 @@ PerpMobileInfoTabBar.displayName = 'PerpMobileInfoTabBar';
 export function PerpMobileLayout() {
   recordPerpsCensus('main.render.layoutBody');
   const scrollViewport = useRef<ScrollViewInstance>(null);
+  const [keypad] = useState(() =>
+    platformEnv.isNative ? createTradingKeypad(scrollViewport) : undefined,
+  );
   const tabBarHeight = useScrollContentTabBarOffset();
   const isSplitMainActive = useIsSplitMainActive();
   const [perpsCustomSettings] = usePerpsCustomSettingsAtom();
@@ -478,6 +483,7 @@ export function PerpMobileLayout() {
       <PerpMobileTopChartProvider isEnabled={shouldShowTopChart}>
         <ScrollView
           ref={scrollViewport}
+          {...keypad?.scrollProps}
           style={{ flex: 1, backgroundColor: '$bgApp' }}
           contentContainerStyle={{
             flexGrow: 1,
@@ -534,7 +540,7 @@ export function PerpMobileLayout() {
               }
             >
               <PerpsCensusProfiler id="tradingPanel">
-                <PerpTradingPanel isMobile />
+                <PerpTradingPanel isMobile keypad={keypad} />
               </PerpsCensusProfiler>
             </YStack>
           </XStack>
@@ -597,6 +603,7 @@ export function PerpMobileLayout() {
           </YStack>
         </ScrollView>
       </PerpMobileTopChartProvider>
+      {keypad ? <TradingFormKeypad keypad={keypad} /> : null}
       {(platformEnv.isNativeIOS26Plus || platformEnv.isNativeAndroid) &&
       chartPosition === 'bottom' &&
       (tabBarHeight ?? 0) > 0 ? (

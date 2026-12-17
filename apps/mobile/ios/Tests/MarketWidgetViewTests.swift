@@ -5,6 +5,29 @@ import UIKit
 // Include the widget's en/de Localizable.strings in the test executable's bundle.
 @main
 struct MarketWidgetViewTests {
+  static func testTimeFollowsSystemClock() {
+    // 2027-01-15 16:00 in Shanghai.
+    let date = Date(timeIntervalSince1970: 1_800_000_000)
+    let zone = TimeZone(identifier: "Asia/Shanghai")!
+    func time(_ id: String, _ uses24: Bool, withDate: Bool = false) -> String {
+      let locale = MarketWidgetTimeFormatting.locale(Locale(identifier: id), uses24HourClock: uses24)
+      var style = withDate ? Date.FormatStyle.dateTime.month(.defaultDigits).day().hour().minute()
+        : Date.FormatStyle.dateTime.hour().minute()
+      style.timeZone = zone
+      return date.formatted(style.locale(locale))
+    }
+    for id in ["en-US", "zh-CN", "zh-TW", "ja-JP", "de"] {
+      precondition(time(id, true) == "16:00", "\(id) must use 24-hour time when the system clock does, got \(time(id, true))")
+      precondition(time(id, false) != "16:00" && time(id, false).contains("4:00"),
+        "\(id) must use 12-hour time when the system clock does, got \(time(id, false))")
+    }
+    precondition(time("en-US", false) == "4:00\u{202F}PM" || time("en-US", false) == "4:00 PM",
+      "English keeps its day period wording")
+    precondition(time("zh-TW", false) == "下午4:00", "Traditional Chinese keeps its day period wording")
+    precondition(time("en-US", true, withDate: true) == "1/15, 16:00", "The list keeps the App language's date order")
+    precondition(time("de", true, withDate: true) == "15.1., 16:00", "The list keeps the App language's date order")
+  }
+
   static func testPriceFormatting() {
     let us = Locale(identifier: "en_US")
     for (input, expected) in [
@@ -19,11 +42,36 @@ struct MarketWidgetViewTests {
       currency: false) == "1,235E-9", "Scientific mantissas keep four significant digits in every locale")
   }
 
+  // `Text(_:format:)` re-applies the environment locale and drops the hour cycle, so an English
+  // widget on a 24-hour device showed 4:00 PM. The clock text must render the hour cycle it was given.
+  @MainActor static func testClockTextKeepsTheHourCycle() {
+    let date = Date(timeIntervalSince1970: 1_800_000_000)
+    func image(_ view: some View) -> Data {
+      let renderer = ImageRenderer(content: view.font(.system(size: 10))
+        .environment(\.locale, Locale(identifier: "en_US"))
+        .environment(\.timeZone, TimeZone(identifier: "Asia/Shanghai")!))
+      renderer.scale = 3
+      guard let data = renderer.uiImage?.pngData() else { preconditionFailure("Unable to render the clock text") }
+      return data
+    }
+    for (uses24, expected) in [(true, "16:00"), (false, "4:00\u{202F}PM")] {
+      var style = Date.FormatStyle.dateTime.hour().minute()
+        .locale(MarketWidgetTimeFormatting.locale(Locale(identifier: "en_US"), uses24HourClock: uses24))
+      style.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+      precondition(image(MarketWidgetClockText(date: date, style: style)) == image(Text(verbatim: expected)),
+        "The clock text must render \(expected)")
+    }
+    print("PASS: widget clock text keeps the device hour cycle under the App locale")
+  }
+
   @MainActor static func main() throws {
     let now = Date(timeIntervalSince1970: 1_800_000_000)
     testPriceFormatting()
+    testTimeFollowsSystemClock()
+    testClockTextKeepsTheHourCycle()
     testQuoteAnnouncements(at: now)
     testSingleQuoteFailure(at: now)
+    testRetryStateOpensApp(at: now)
     testLockScreenCachedChange(at: now)
     for size in [CGSize(width: 292, height: 141), CGSize(width: 305.5, height: 141),
                  CGSize(width: 321, height: 148), CGSize(width: 329, height: 155)] {
@@ -95,6 +143,59 @@ struct MarketWidgetViewTests {
       precondition(failedAfterClose == failed, "The retry state must show the refresh time, not the trade time")
     }
     print("PASS: single coin hides cached values after a failed refresh in both themes")
+  }
+
+  @MainActor private static func testRetryStateOpensApp(at now: Date) {
+    let btc = MarketWidgetAsset.defaults[0]
+    let quote = MarketWidgetQuote(asset: btc, price: "44715.00", change24h: "-2.15", fetchedAt: now)
+    let singleFailed = MarketWidgetEntry(
+      date: now,
+      configuration: .initial,
+      rows: [MarketWidgetRow(asset: btc, quote: quote, failed: true)],
+      isWatchlist: false,
+      selectionUnavailable: false,
+      isGalleryPreview: false
+    )
+    let singleView = MarketWidgetView(entry: singleFailed)
+    precondition(singleView.widgetURL == btc.detailURL && singleView.widgetURL != nil,
+      "A failed single widget must keep its asset detail URL so tapping the retry body opens OneKey")
+
+    let listFailed = MarketWidgetEntry(
+      date: now,
+      configuration: .initial,
+      rows: MarketWidgetAsset.defaults.map { MarketWidgetRow(asset: $0, quote: quote, failed: true) },
+      isWatchlist: true,
+      selectionUnavailable: false,
+      isGalleryPreview: false
+    )
+    let listView = MarketWidgetView(entry: listFailed)
+    precondition(listView.widgetURL == URL(string: "onekey-wallet://market_widget"),
+      "A failed list widget must open OneKey Market when tapped")
+
+    // Non-preview retry state keeps the iOS 17+ header refresh and edit controls while
+    // leaving the center retry body free of a Button(intent:) wrapper so taps use widgetURL.
+    let size = CGSize(width: 141, height: 141)
+    let nonPreviewBody = renderImage(singleView, scheme: .light, size: size)
+    if #available(iOS 17.0, *) {
+      var singlePreviewFailed = singleFailed
+      singlePreviewFailed.isGalleryPreview = true
+      let previewBody = renderImage(MarketWidgetView(entry: singlePreviewFailed), scheme: .light, size: size)
+      precondition(nonPreviewBody != previewBody,
+        "Non-preview retry state must still render the header refresh and edit controls")
+    }
+
+    let singlePreserved = MarketWidgetEntry(
+      date: now,
+      configuration: .initial,
+      rows: [MarketWidgetRow(asset: btc, quote: quote, failed: true, preservedTransientFallback: true)],
+      isWatchlist: false,
+      selectionUnavailable: false,
+      isGalleryPreview: false
+    )
+    let preservedBody = renderImage(MarketWidgetView(entry: singlePreserved), scheme: .light, size: size)
+    precondition(preservedBody != nonPreviewBody,
+      "A single widget with a preserved transient fallback renders its price instead of retryState")
+    print("PASS: retry state routes taps to widgetURL for single and list widgets")
   }
 
   @MainActor private static func testLockScreenCachedChange(at now: Date) {
