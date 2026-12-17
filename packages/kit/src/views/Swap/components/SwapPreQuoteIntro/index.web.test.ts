@@ -38,8 +38,15 @@ describe('usePushedIntro', () => {
 });
 
 describe('SwapPreQuoteIntro', () => {
-  it('cannot be reached while it is pushed out', () => {
-    // jsdom has neither; the push then never ends.
+  // jsdom has neither of the two; here a push stays where a test puts it.
+  const pushes: {
+    element: Element;
+    currentTime: number;
+    reverse: jest.Mock;
+  }[] = [];
+
+  beforeEach(() => {
+    pushes.length = 0;
     globalThis.ResizeObserver = class {
       observe() {}
 
@@ -47,17 +54,62 @@ describe('SwapPreQuoteIntro', () => {
 
       disconnect() {}
     };
-    HTMLElement.prototype.animate = () =>
-      ({ reverse() {}, cancel() {} }) as unknown as Animation;
+    HTMLElement.prototype.animate = function animate() {
+      const push = {
+        element: this,
+        currentTime: 0,
+        reverse: jest.fn(),
+        cancel: jest.fn(),
+      };
+      pushes.push(push);
+      return push as unknown as Animation;
+    };
+  });
 
+  const renderIntro = (initiallyShown: boolean) => {
     const { container, rerender } = render(
-      createElement(SwapPreQuoteIntro, { shown: true }),
+      createElement(SwapPreQuoteIntro, { shown: initiallyShown }),
     );
-    const inertPart = () =>
-      container.querySelector('button')?.closest('[inert]');
-    expect(inertPart()).toBeNull();
+    return {
+      show: (shown: boolean) =>
+        rerender(createElement(SwapPreQuoteIntro, { shown })),
+      button: () => container.querySelector('button'),
+      // The moves of the card itself, and not of the panel around it.
+      cardPushes: () =>
+        pushes.filter(
+          ({ element }) =>
+            element !== container &&
+            element.contains(container.querySelector('button')),
+        ),
+    };
+  };
 
-    rerender(createElement(SwapPreQuoteIntro, { shown: false }));
-    expect(inertPart()).toBeInstanceOf(HTMLElement);
+  it('cannot be reached while it is pushed out', () => {
+    const { show, button } = renderIntro(true);
+    expect(button()?.closest('[inert]')).toBeNull();
+
+    show(false);
+    expect(button()?.closest('[inert]')).toBeInstanceOf(HTMLElement);
+  });
+
+  it('turns around where it is when an amount is entered as it comes back', () => {
+    const { show, cardPushes } = renderIntro(false);
+    show(true);
+    expect(cardPushes()).toHaveLength(1);
+    const [push] = cardPushes();
+    expect(push.reverse).toHaveBeenCalledTimes(1);
+
+    push.currentTime = 200;
+    show(false);
+    expect(cardPushes()).toHaveLength(1);
+    expect(push.reverse).toHaveBeenCalledTimes(2);
+  });
+
+  it('is gone at once when it has not started to come back', () => {
+    const { show, button, cardPushes } = renderIntro(false);
+    show(true);
+    cardPushes()[0].currentTime = 320;
+    show(false);
+    expect(button()).toBeNull();
   });
 });

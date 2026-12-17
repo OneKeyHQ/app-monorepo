@@ -61,6 +61,7 @@ function useIntroPush({
   findPanel: IFindPanel;
 }) {
   const reduced = usePrefersReducedMotion();
+  // The push out, forwards as the intro leaves and backwards as it comes back.
   const outRef = useRef<Animation | undefined>(undefined);
   const inRef = useRef<Animation[]>([]);
   const heightRef = useRef(height);
@@ -69,11 +70,25 @@ function useIntroPush({
       heightRef.current = height;
     }
   }, [height, leaving]);
-  useLayoutEffect(() => {
-    if (host && comesBack && !reduced) {
-      host.animate(PUSH_OUT, { ...PUSH_TIMING, direction: 'reverse' });
-    }
-  }, [comesBack, host, reduced]);
+  const pushOut = useCallback(
+    (element: HTMLElement) => {
+      const out = element.animate(PUSH_OUT, {
+        ...PUSH_TIMING,
+        fill: 'forwards',
+      });
+      outRef.current = out;
+      out.onfinish = () => {
+        if (out.playbackRate > 0) {
+          onLeft();
+        } else {
+          out.cancel();
+          outRef.current = undefined;
+        }
+      };
+      return out;
+    },
+    [onLeft],
+  );
   useLayoutEffect(() => {
     if (!leaving) {
       // The amount was cleared before the intro was gone: it turns around. One
@@ -112,21 +127,23 @@ function useIntroPush({
         .filter((child) => child !== layer)
         .map((child) => child.animate(PUSH_IN, PUSH_TIMING)),
     ];
-    if (outRef.current) {
-      outRef.current.reverse();
-      return;
+    const out = outRef.current;
+    if (!out) {
+      pushOut(host);
+    } else if (Number(out.currentTime) < PUSH_TIMING.duration) {
+      out.reverse();
+    } else {
+      // It has not started to come back; reversed there, it would jump to the
+      // intro in full.
+      onLeft();
     }
-    const out = host.animate(PUSH_OUT, { ...PUSH_TIMING, fill: 'forwards' });
-    outRef.current = out;
-    out.onfinish = () => {
-      if (out.playbackRate > 0) {
-        onLeft();
-      } else {
-        out.cancel();
-        outRef.current = undefined;
-      }
-    };
-  }, [findPanel, host, leaving, onLeft, reduced]);
+  }, [findPanel, host, leaving, onLeft, pushOut, reduced]);
+  // After the effect above, which would take it for a push out to turn around.
+  useLayoutEffect(() => {
+    if (host && comesBack && !reduced) {
+      pushOut(host).reverse();
+    }
+  }, [comesBack, host, pushOut, reduced]);
 }
 
 function PushedLayer({
