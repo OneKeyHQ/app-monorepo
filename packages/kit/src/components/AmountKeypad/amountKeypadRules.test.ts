@@ -13,6 +13,48 @@ jest.mock('@onekeyhq/shared/src/locale/appLocale', () => ({
 }));
 
 describe('applyAmountKey', () => {
+  it('edits at the native selection in 0.50|29 (OK-69464)', () => {
+    const selection = { start: 4, end: 4 };
+    expect(applyAmountKey('0.5029', 'backspace', { selection })).toEqual({
+      status: 'accepted',
+      value: '0.529',
+    });
+    expect(applyAmountKey('0.5029', '6', { selection })).toEqual({
+      status: 'accepted',
+      value: '0.50629',
+    });
+  });
+
+  it('replaces a range and validates the complete result', () => {
+    const selection = { start: 2, end: 4 };
+    expect(applyAmountKey('12.34', 'backspace', { selection })).toEqual({
+      status: 'accepted',
+      value: '124',
+    });
+    expect(applyAmountKey('12.34', '.', { selection })).toEqual({
+      status: 'accepted',
+      value: '12.4',
+    });
+    expect(
+      applyAmountKey('12.34', '8', { selection: { start: 0, end: 5 } }),
+    ).toEqual({
+      status: 'accepted',
+      value: '8',
+    });
+    expect(
+      applyAmountKey('1.23', '4', {
+        selection: { start: 3, end: 3 },
+        maxDecimals: 2,
+      }),
+    ).toEqual({ status: 'rejected' });
+    expect(
+      applyAmountKey('12', 'backspace', { selection: { start: 0, end: 0 } }),
+    ).toEqual({ status: 'unchanged' });
+    expect(
+      applyAmountKey('0.05', 'backspace', { selection: { start: 2, end: 2 } }),
+    ).toEqual({ status: 'accepted', value: '5' });
+  });
+
   it('appends digits and replaces a lone leading zero', () => {
     expect(applyAmountKey('', '5')).toEqual({ status: 'accepted', value: '5' });
     expect(applyAmountKey('12', '3')).toEqual({

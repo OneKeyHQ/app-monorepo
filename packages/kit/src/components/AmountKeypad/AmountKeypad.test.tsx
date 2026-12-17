@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 
-import type { PropsWithChildren } from 'react';
+import { type PropsWithChildren, useState } from 'react';
 
 import { act, fireEvent, render } from '@testing-library/react';
 
@@ -12,6 +12,7 @@ import {
 
 import { AmountKeypad } from './AmountKeypad';
 import { AmountKeypadPanel } from './AmountKeypadPanel';
+import { useAmountEditor } from './useAmountEditor';
 
 import type { IAmountKeypadKeyProps } from './AmountKeypadKey.types';
 
@@ -146,6 +147,78 @@ describe('AmountKeypad keys', () => {
 });
 
 describe('AmountKeypad amount', () => {
+  it('moves the native caret without a form render and collapses same-value edits', () => {
+    let editor!: ReturnType<typeof useAmountEditor>;
+    let renders = 0;
+    function SendAmount() {
+      renders += 1;
+      const [value, setValue] = useState('0.5029');
+      editor = useAmountEditor(value);
+      return <AmountKeypad value={value} editor={editor} onChange={setValue} />;
+    }
+    const view = render(<SendAmount />);
+    const before = renders;
+    act(() => editor.onSelection({ value: '0.5029', start: 2, end: 3 }, true));
+    expect(renders).toBe(before);
+    fireEvent.click(view.getByText('5'));
+    expect(editor.revision).toBe(1);
+    expect(editor.selection).toEqual({ start: 3, end: 3 });
+    act(() => editor.onSelection({ value: '0.5029', start: 1, end: 2 }, true));
+    expect(editor.decimalSelected).toBe(true);
+    fireEvent.click(view.getByText('.'));
+    expect(editor.decimalSelected).toBe(false);
+    expect(editor.revision).toBe(2);
+  });
+
+  it('edits at the native selection, including a range with the decimal point', () => {
+    let editor!: ReturnType<typeof useAmountEditor>;
+    function SendAmount() {
+      const [value, setValue] = useState('0.5029');
+      editor = useAmountEditor(value);
+      return <AmountKeypad value={value} editor={editor} onChange={setValue} />;
+    }
+    const view = render(<SendAmount />);
+    const tap = (key: string) => fireEvent.click(view.getByText(key));
+    act(() => editor.onSelection({ value: '0.5029', start: 4, end: 4 }));
+    tap('backspace');
+    expect(editor.selection.start).toBe(3);
+    act(() => {
+      tap('6');
+      tap('7');
+    });
+    expect(editor.selection.start).toBe(5);
+    act(() => editor.onSelection({ value: '0.56729', start: 1, end: 4 }));
+    expect((view.getByText('.') as HTMLButtonElement).disabled).toBe(false);
+    tap('.');
+    expect(editor.selection.start).toBe(2);
+    expect((view.getByText('.') as HTMLButtonElement).disabled).toBe(true);
+    act(() => editor.onSelection({ value: '0.729', start: 1, end: 2 }));
+    tap('.');
+    expect(editor.selection.start).toBe(2);
+    expect(editor.selection.end).toBe(2);
+    act(() => editor.reset());
+    expect(editor.selection).toEqual({ start: 5, end: 5 });
+  });
+
+  it('ignores a native selection event for the value preceding a hardware edit', () => {
+    let editor!: ReturnType<typeof useAmountEditor>;
+    let edit!: () => void;
+    function Field() {
+      const [value, setValue] = useState('0.5029');
+      editor = useAmountEditor(value);
+      edit = () => {
+        const result = editor.applyKey(value, '8');
+        if (result.status === 'accepted') setValue(result.value);
+        editor.onSelection({ value, start: 5, end: 5 });
+      };
+      return null;
+    }
+    render(<Field />);
+    act(() => editor.onSelection({ value: '0.5029', start: 4, end: 4 }));
+    act(() => edit());
+    expect(editor.selection).toEqual({ start: 5, end: 5 });
+  });
+
   it('builds quick keys on what was typed while the parent shows it late', () => {
     const onChange = jest.fn();
     const view = render(<AmountKeypad value="" onChange={onChange} />);

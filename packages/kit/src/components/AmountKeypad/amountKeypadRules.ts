@@ -40,6 +40,8 @@ export function isAmountKeypadKey(key: string): key is IAmountKeypadKey {
   return AMOUNT_KEYPAD_KEYS.has(key);
 }
 
+export type IAmountSelection = { start: number; end: number };
+
 export type IAmountKeyResult =
   | { status: 'accepted'; value: string }
   // The amount can't take the key: one decimal too many, or a decimal point
@@ -68,22 +70,35 @@ export function keyStartsNewAmount(
 export function applyAmountKey(
   value: string,
   key: IAmountKeypadKey,
-  { maxDecimals }: { maxDecimals?: number } = {},
+  {
+    maxDecimals,
+    selection,
+  }: { maxDecimals?: number; selection?: IAmountSelection } = {},
 ): IAmountKeyResult {
   const base =
     key !== 'backspace' && keyStartsNewAmount(value, maxDecimals) ? '' : value;
+  const start = Math.min(selection?.start ?? base.length, base.length);
+  const end = Math.min(selection?.end ?? base.length, base.length);
+  const before = base.slice(0, start);
+  const after = base.slice(end);
   let next: string;
   if (key === 'backspace') {
-    next = value.slice(0, -1);
+    if (start === end && !start) return { status: 'unchanged' };
+    next = (start === end ? before.slice(0, -1) : before) + after;
   } else if (key === '.') {
-    if (base.includes('.')) return { status: 'unchanged' };
+    if (before.includes('.') || after.includes('.'))
+      return { status: 'unchanged' };
     if (maxDecimals === 0) return { status: 'rejected' };
-    next = base ? `${base}.` : '0.';
+    next = `${before || '0'}.${after}`;
   } else {
-    // A leading zero gives way to the digit typed after it
-    next = base === '0' ? key : `${base}${key}`;
+    next = (before === '0' ? key : before + key) + after;
   }
-  if (next === value) return { status: 'unchanged' };
+  if (after) {
+    // Deleting the point or the first digit can expose leading zeros.
+    next = next.replace(/^0+(?=\d)/, '');
+    if (next.startsWith('.')) next = `0${next}`;
+  }
+  if (next === value && start === end) return { status: 'unchanged' };
   const fraction = next.split('.')[1];
   // Deleting only ever shortens the amount, so an amount set longer than
   // the limit still deletes digit by digit
