@@ -28051,6 +28051,7 @@
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmRow.tsx": 17189,
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/SignatureConfirmValues.tsx": 9477,
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/index.tsx": 2177,
+    "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/laidOutWidth.ts": 13879,
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/pendingCopy.ts": 20124,
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/signGuardBeam.ts": 16847,
     "packages/kit/src/views/SignatureConfirm/components/SignatureConfirmPage/signGuardCard.ts": 4664,
