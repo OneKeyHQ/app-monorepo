@@ -29,7 +29,7 @@ export function EarnOffersBesideLayout({
 }: {
   header?: ReactNode;
   form: ReactNode;
-  // The picked offer's facts sit at the bottom when the form fits.
+  // The picked offer's facts, under the form
   facts?: ReactNode;
   column: ReactNode;
 }) {
@@ -40,7 +40,6 @@ export function EarnOffersBesideLayout({
         <ScrollView
           flex={1}
           minWidth={0}
-          contentContainerStyle={{ flexGrow: 1 }}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
@@ -50,7 +49,7 @@ export function EarnOffersBesideLayout({
             {form}
           </EarnFormActionPlacementContext.Provider>
           {facts ? (
-            <YStack mt="auto" flexShrink={0} px="$5" pb="$5">
+            <YStack px="$5" pb="$5">
               {facts}
             </YStack>
           ) : null}
