@@ -15,19 +15,26 @@ import { useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
+  isNativeTablet,
   rootNavigationRef,
   useBackSwipeEdgeWidth,
   useTabSceneWindow,
 } from '@onekeyhq/components';
 import { HeaderScrollGestureContext } from '@onekeyhq/components/src/composite/HeaderScrollGestureContext';
-import { isSpanning } from '@onekeyhq/shared/src/modules/DualScreenInfo';
+import {
+  isDualScreenDevice,
+  isSpanning,
+} from '@onekeyhq/shared/src/modules/DualScreenInfo';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ERootRoutes } from '@onekeyhq/shared/src/routes';
 import { acquireTransientWindowRotation } from '@onekeyhq/shared/src/utils/transientWindowRotation';
 
 import { TradingViewNativeContainer } from './TradingViewNativeContainer';
 import { TradingViewNativeFullscreenTransitionContext } from './TradingViewNativeFullscreenTransitionContext';
-import { shouldHideTradingViewNativeStatusBar } from './utils/fullscreenLayout';
+import {
+  isTradingViewNativePhoneWindow,
+  shouldHideTradingViewNativeStatusBar,
+} from './utils/fullscreenLayout';
 
 import type { ITradingViewNativeFullscreenTransition } from './TradingViewNativeFullscreenTransitionContext';
 import type { ITradingViewNativeProps } from './types';
@@ -69,8 +76,14 @@ function shouldUseCurrentAndroidWindowForFullscreen() {
   if (isSpanning()) {
     return true;
   }
+  // Android 16 and later ignores the landscape lock on a large screen, so a
+  // chart laid out for it would run off the window. A tablet fills its window
+  // as held, in split screen too; a folded foldable still turns like a phone.
+  if (isNativeTablet() && !isDualScreenDevice()) {
+    return true;
+  }
   const { height, width } = Dimensions.get('window');
-  return width > height;
+  return width > height || !isTradingViewNativePhoneWindow({ height, width });
 }
 
 function getDefaultOrientationLock(shouldUseCurrentAndroidWindow: boolean) {
