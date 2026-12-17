@@ -927,6 +927,20 @@ describe('Perps trading signer dialog', () => {
     expect(screen.getByText(/0x111/)).toBeTruthy();
   });
 
+  it('shows only agent management for an external wallet', async () => {
+    mockAccountId = 'external--60--0xabc';
+    await act(async () => {
+      open();
+    });
+    expect(screen.queryByText('main')).toBeNull();
+    expect(
+      screen.getByText(
+        'External wallets can only trade through an agent wallet.',
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText(messages.perp_manage_agents__action)).toBeTruthy();
+  });
+
   it('only manages agents on the agent tab and offers switching back from main', async () => {
     mockMode = 'main';
     await act(async () => {

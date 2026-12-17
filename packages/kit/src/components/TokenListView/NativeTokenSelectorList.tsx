@@ -317,15 +317,16 @@ export function NativeTokenSelectorList({
   const verificationIconColor = uiTheme.iconCaution.val;
   const verificationBadgeTextColor = uiTheme.textCaution.val;
   const verificationBadgeBackgroundColor = uiTheme.bgCautionSubdued.val;
-  // The iOS table renderer keeps title icons on the primary line. Keep this
-  // network-scoped so sync state changes do not switch the list's layout.
-  const useIOSPrivacyTableLayout =
+  // The iOS table renderer keeps title icons next to the symbol. Privacy
+  // networks also need it in compact rows, regardless of sync state.
+  const useIOSTableLayout =
     platformEnv.isNativeIOS &&
     !isAllNetworks &&
     !isTokenSelector &&
     !crossNetworkGroupingActive &&
     !!networkId &&
-    networkUtils.isLocalWalletNetwork({ networkId });
+    ((platformEnv.isNativeIOSPad && tableLayout) ||
+      networkUtils.isLocalWalletNetwork({ networkId }));
   const { gtMd } = useMedia();
   const [settings] = useSettingsPersistAtom();
   const [settingsValue] = useSettingsValuePersistAtom();
@@ -468,7 +469,7 @@ export function NativeTokenSelectorList({
       currencyMap,
       theme,
       swapButtonColors,
-      useIOSPrivacyTableLayout,
+      useIOSTableLayout,
     ];
     const previousCache = rowCacheRef.current;
     const canReuseRows =
@@ -492,7 +493,7 @@ export function NativeTokenSelectorList({
     const targetCurrency = settings.currencyInfo?.id ?? '';
     const iconSize = getTokenRowIconSize(gtMd);
     const columnWeights = getTokenTableColumnWeights(withSwapAction);
-    const dataRowContainerStyle = useIOSPrivacyTableLayout
+    const dataRowContainerStyle = useIOSTableLayout
       ? {
           ...TOKEN_ROW_CONTAINER_STYLE,
           backgroundColor: theme.rowBackground ?? theme.background,
@@ -1245,7 +1246,7 @@ export function NativeTokenSelectorList({
       schemaVersion: 1,
       generation: 1,
       layout: {
-        kind: useIOSPrivacyTableLayout ? 'table' : 'linear',
+        kind: useIOSTableLayout ? 'table' : 'linear',
         contentPaddingHorizontal: TOKEN_LIST_CONTENT_PADDING_HORIZONTAL,
       },
       rows: nativeRows,
@@ -1315,7 +1316,7 @@ export function NativeTokenSelectorList({
     currencyMap,
     theme,
     swapButtonColors,
-    useIOSPrivacyTableLayout,
+    useIOSTableLayout,
   ]);
 
   useLayoutEffect(() => {
