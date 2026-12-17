@@ -2,21 +2,48 @@ import type { BrowserOptions } from '@sentry/browser';
 
 type ISpan = Parameters<NonNullable<BrowserOptions['beforeSendSpan']>>[0];
 
+const URL_PAYLOAD_SPLIT = /[?#]|%23|%3f|query(?:=|%3d|%253d)/iu;
+const LOOKS_LIKE_URL_OR_ROUTE =
+  /(?:^|[\s"'(])(?:[a-z][a-z\d+.-]*:\/\/|\/[^\s?#]*(?:[?#]|%23|%3f)|#\/)|query(?:=|%3d|%253d)/iu;
+const URL_FIELD_KEY =
+  /^(?:(?:http|url|navigation)\.)?(?:url|full|href|referer|referrer|location|from|to)$|^http\.request\.header\.referer$/iu;
+const SENSITIVE_FIELD_KEY =
+  /^(?:(?:user|client|http|url|network(?:\.peer)?)\.)?(?:ip|ip_address|client_ip|user_ip|query|query_string|fragment|search)$|^(?:user|client|network\.peer)\.address$|^(?:http|url)\.hash$|^http\.request\.header\.(?:x-forwarded-for|x-real-ip|forwarded|cf-connecting-ip|true-client-ip|x-client-ip)$/iu;
+const IP_HEADER_KEY =
+  /^(?:x-forwarded-for|x-real-ip|forwarded|cf-connecting-ip|true-client-ip|x-client-ip)$/iu;
+const MAX_SCRUB_DEPTH = 4;
+
 // Both the root transaction and its child spans can carry the full URL.
 // Keep page names for diagnostics, never the fragment or query payload.
 function page(value: string) {
-  return value.split(/[?#]|%23|%3f|query(?:=|%3d|%253d)/iu, 1)[0];
+  return value.split(URL_PAYLOAD_SPLIT, 1)[0];
 }
 
-function scrubFields<T extends Record<string, unknown>>(fields: T) {
+function sanitizeUrlText(value: string) {
+  return LOOKS_LIKE_URL_OR_ROUTE.test(value) ? page(value) : value;
+}
+
+function scrubValue(value: unknown, forceUrl: boolean, depth: number): unknown {
+  if (typeof value === 'string') {
+    return forceUrl ? page(value) : sanitizeUrlText(value);
+  }
+  if (depth >= MAX_SCRUB_DEPTH || !value || typeof value !== 'object') {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => scrubValue(item, forceUrl, depth + 1));
+  }
+  return scrubFields(value as Record<string, unknown>, depth + 1);
+}
+
+function scrubFields<T extends Record<string, unknown>>(
+  fields: T,
+  depth = 0,
+): T {
   const result: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(fields)) {
-    if (
-      !/^(?:(?:user|client|http|url)\.)?(?:ip|ip_address|address|query|query_string|fragment|hash|search)$/iu.test(
-        key,
-      )
-    ) {
-      result[key] = typeof value === 'string' ? page(value) : value;
+    if (!SENSITIVE_FIELD_KEY.test(key)) {
+      result[key] = scrubValue(value, URL_FIELD_KEY.test(key), depth);
     }
   }
   return result as T;
@@ -25,7 +52,7 @@ function scrubFields<T extends Record<string, unknown>>(fields: T) {
 export function sanitizeSpan(span: ISpan): ISpan {
   return {
     ...span,
-    description: span.description && page(span.description),
+    description: span.description && sanitizeUrlText(span.description),
     data: scrubFields(span.data ?? {}),
   };
 }
@@ -50,7 +77,7 @@ export function scrubTraceFields(event: ITraceFields) {
     delete user.ip;
     event.user = user;
   }
-  if (event.transaction) event.transaction = page(event.transaction);
+  if (event.transaction) event.transaction = sanitizeUrlText(event.transaction);
   if (event.request) {
     const request = { ...event.request };
     delete request.query_string;
@@ -58,8 +85,7 @@ export function scrubTraceFields(event: ITraceFields) {
     if (request.headers) {
       request.headers = { ...request.headers };
       for (const key of Object.keys(request.headers)) {
-        if (/^(?:x-forwarded-for|x-real-ip|forwarded)$/iu.test(key))
-          delete request.headers[key];
+        if (IP_HEADER_KEY.test(key)) delete request.headers[key];
         else if (/^referer$/iu.test(key))
           request.headers[key] = page(request.headers[key]);
       }
@@ -86,6 +112,8 @@ export function scrubExtensionBreadcrumb<
   return {
     ...breadcrumb,
     ...(breadcrumb.data && { data: scrubFields(breadcrumb.data) }),
-    ...(breadcrumb.message && { message: page(breadcrumb.message) }),
+    ...(breadcrumb.message && {
+      message: sanitizeUrlText(breadcrumb.message),
+    }),
   };
 }

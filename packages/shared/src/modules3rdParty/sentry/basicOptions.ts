@@ -617,8 +617,12 @@ export const buildBasicOptions = ({
       lastMasIpcReport.set(key, now);
       return sanitized;
     },
-    beforeBreadcrumb: (breadcrumb) =>
-      sanitizeSensitiveHttpBreadcrumb(breadcrumb),
+    beforeBreadcrumb: (breadcrumb) => {
+      const sanitized = sanitizeSensitiveHttpBreadcrumb(breadcrumb);
+      return platformEnv.isExtension
+        ? scrubExtensionBreadcrumb(sanitized)
+        : sanitized;
+    },
   } satisfies BrowserOptions;
 };
 

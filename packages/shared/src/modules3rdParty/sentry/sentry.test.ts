@@ -1332,4 +1332,75 @@ describe('trace privacy', () => {
       platformEnv.isExtension = wasExtension;
     }
   });
+  it('preserves benign non-URL tags and text while scrubbing nested fields and extra IP headers', () => {
+    const event = options.beforeSendTransaction({
+      type: 'transaction',
+      transaction: 'SwapConfirm #1',
+      tags: {
+        release: 'v5.0.0#123',
+        hash: 'commit-abc123',
+        note: 'Are you sure? #root',
+        'network.peer.address': 'private-ip',
+        'http.client_ip': 'private-ip',
+      },
+      request: {
+        url,
+        headers: {
+          Referer: url,
+          'CF-Connecting-IP': 'private-ip',
+          'True-Client-IP': 'private-ip',
+        },
+      },
+      spans: [
+        {
+          description: 'Render #root? ok',
+          span_id: 's1',
+          trace_id: 'trace',
+          start_timestamp: 0,
+          data: {
+            'http.request.header.x-forwarded-for': 'private-ip',
+            nested: {
+              url,
+              label: 'Step #2?',
+              items: [url, 'safe#tag'],
+            } as unknown as string[],
+          },
+        },
+      ],
+    });
+    expect(JSON.stringify(event)).not.toContain('private-');
+    expect(event.transaction).toBe('SwapConfirm #1');
+    expect(event.tags).toEqual({
+      release: 'v5.0.0#123',
+      hash: 'commit-abc123',
+      note: 'Are you sure? #root',
+    });
+    expect(event.request?.headers).toEqual({ Referer: page });
+    expect(event.spans?.[0].description).toBe('Render #root? ok');
+    expect(event.spans?.[0].data).toEqual({
+      nested: {
+        url: page,
+        label: 'Step #2?',
+        items: [page, 'safe#tag'],
+      },
+    });
+  });
+  it('scrubs extension navigation breadcrumbs immediately in beforeBreadcrumb', () => {
+    const wasExtension = platformEnv.isExtension;
+    try {
+      platformEnv.isExtension = true;
+      const breadcrumb = options.beforeBreadcrumb({
+        category: 'navigation',
+        message: `Navigated to ${url}`,
+        data: { from: url, to: '/path%3Fquery%3Dprivate-payload' },
+      });
+      expect(breadcrumb).toEqual({
+        category: 'navigation',
+        message: `Navigated to ${page}`,
+        data: { from: page, to: '/path' },
+      });
+    } finally {
+      platformEnv.isExtension = wasExtension;
+    }
+  });
 });

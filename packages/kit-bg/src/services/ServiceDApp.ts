@@ -377,10 +377,17 @@ class ServiceDApp extends ServiceBase {
         });
       } else {
         // check packages/kit/src/routes/config/getStateFromPath.ext.ts for Ext hash route
-        const extensionWindow = await extUtils.openStandaloneWindow({
-          routes: routeNames,
-          params: routeParams,
-        });
+        const extensionWindow = await extUtils.openStandaloneWindow(
+          {
+            routes: routeNames,
+            params: routeParams,
+          },
+          {
+            onWindowCreated: (windowId) => {
+              this.existingWindowId = windowId;
+            },
+          },
+        );
         this.existingWindowId = extensionWindow.id;
       }
     } else if (appGlobals.$navigationRef?.current) {

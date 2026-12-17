@@ -159,26 +159,37 @@ const getWindowPosition = async () => {
   };
 };
 
-async function openStandaloneWindow(routeInfo: IOpenUrlRouteInfo) {
+export interface IStandaloneApprovalRouteInfo {
+  routes?: string | string[];
+  params: { query: string };
+}
+
+async function openStandaloneWindow(
+  routeInfo: IStandaloneApprovalRouteInfo,
+  options?: { onWindowCreated?: (windowId: number) => void },
+) {
   const query: unknown = routeInfo.params?.query;
   if (typeof query !== 'string' || !query)
     throw new OneKeyLocalError('Missing approval request');
   const { top, left } = await getWindowPosition();
-  return openApprovalWindow(query, (approvalId) =>
-    chrome.windows.create({
-      focused: true,
-      type: 'popup',
-      // init size same to ext ui-popup.html
-      height: UI_HTML_DEFAULT_MIN_HEIGHT + 50, // height including title bar, so should add 50px more
-      width: UI_HTML_DEFAULT_MIN_WIDTH,
-      // check useAutoRedirectToRoute()
-      url: buildExtRouteUrl(EXT_HTML_FILES.uiStandAloneWindow, {
-        routes: routeInfo.routes,
-        params: { approvalId },
+  return openApprovalWindow(
+    query,
+    (approvalId) =>
+      chrome.windows.create({
+        focused: true,
+        type: 'popup',
+        // init size same to ext ui-popup.html
+        height: UI_HTML_DEFAULT_MIN_HEIGHT + 50, // height including title bar, so should add 50px more
+        width: UI_HTML_DEFAULT_MIN_WIDTH,
+        // check useAutoRedirectToRoute()
+        url: buildExtRouteUrl(EXT_HTML_FILES.uiStandAloneWindow, {
+          routes: routeInfo.routes,
+          params: { approvalId },
+        }),
+        top,
+        left,
       }),
-      top,
-      left,
-    }),
+    options,
   );
 }
 
