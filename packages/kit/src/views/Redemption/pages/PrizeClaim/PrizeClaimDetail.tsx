@@ -5,7 +5,6 @@ import { useRoute } from '@react-navigation/core';
 import { useIntl } from 'react-intl';
 
 import {
-  Button,
   Divider,
   Icon,
   IconButton,
@@ -114,26 +113,12 @@ function StatusHeader({ record }: { record: IPrizeClaimRecord }) {
     ? status.description || copy('rejectedFallback')
     : status.description;
   return (
-    <YStack gap="$1.5" alignItems="flex-start">
+    <YStack gap="$1.5">
       <SizableText size="$heading2xl">{status.label}</SizableText>
       {description ? (
         <SizableText size="$bodyLg" color="$textSubdued">
           {description}
         </SizableText>
-      ) : null}
-      {isRejected ? (
-        // A rejected code cannot be sent again; support takes it from here.
-        <Button
-          mt="$2"
-          size="small"
-          variant="secondary"
-          testID={RedemptionTestIDs.prizeContactSupportBtn}
-          onPress={() => {
-            void showIntercom();
-          }}
-        >
-          {copy('contactSupport')}
-        </Button>
       ) : null}
     </YStack>
   );
@@ -259,6 +244,11 @@ function PrizeClaimDetailPage() {
   const name = address ? find(LABEL_KEYS.name) : undefined;
   const phone = address ? find(LABEL_KEYS.phone) : undefined;
   const rest = answers.filter((a) => ![address, name, phone].includes(a));
+  const isRejected = record.status === EPrizeClaimStatus.Rejected;
+  // Taking the close argument keeps Page.Footer from popping the page.
+  const handleContactSupport = useCallback((_close: () => void) => {
+    void showIntercom();
+  }, []);
 
   return (
     <Page scrollEnabled>
@@ -285,6 +275,16 @@ function PrizeClaimDetailPage() {
           </YStack>
         </YStack>
       </Page.Body>
+      {isRejected ? (
+        // A rejected code cannot be sent again; support takes it from here.
+        <Page.Footer
+          onConfirm={handleContactSupport}
+          onConfirmText={copy('contactSupport')}
+          confirmButtonProps={{
+            testID: RedemptionTestIDs.prizeContactSupportBtn,
+          }}
+        />
+      ) : null}
     </Page>
   );
 }
