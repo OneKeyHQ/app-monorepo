@@ -6,16 +6,12 @@ import { useIntl } from 'react-intl';
 
 import {
   Button,
-  Divider,
   SizableText,
   Skeleton,
   Spinner,
   Stack,
   View,
   XStack,
-  YStack,
-  usePageFooterSafeAreaBottom,
-  usePageFooterTabBarHeight,
 } from '@onekeyhq/components';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import { useAccountSelectorTrigger } from '@onekeyhq/kit/src/components/AccountSelector/hooks/useAccountSelectorTrigger';
@@ -46,6 +42,7 @@ import {
   type IMarketMobileDetailKind,
   resolveMarketMobileTradeDestination,
 } from '../../utils/marketMobileDetailKind';
+import { MarketDetailFooterFrame } from '../MarketDetailFooterFrame';
 
 import {
   ESpeedSwapConfigScope,
@@ -167,12 +164,6 @@ export function SwapPanel({
   mobileLayout?: boolean;
 }) {
   const intl = useIntl();
-  // This footer is a plain flex sibling, not a Page.Footer, so it must claim the
-  // same bottom inset itself. A visible tab bar draws over the buttons, which is
-  // the safety net for any missed HideTabBar request.
-  const footerSafeAreaBottom = usePageFooterSafeAreaBottom();
-  const tabBarHeight = usePageFooterTabBarHeight();
-  const bottomInset = footerSafeAreaBottom + tabBarHeight;
   const navigation = useAppNavigation();
   const [{ currencyMap }] = useCurrencyPersistAtom();
   const myPositionInfo = useMemo(() => {
@@ -377,10 +368,8 @@ export function SwapPanel({
     }
 
     return (
-      <YStack>
-        <Divider />
+      <MarketDetailFooterFrame>
         <XStack
-          px="$5"
           // 10pt footer padding plus the row's own 4pt.
           pt="$3.5"
           pb="$1"
@@ -420,7 +409,7 @@ export function SwapPanel({
             </XStack>
           ) : null}
         </XStack>
-        <Stack px="$5" pb={bottomInset || '$4'} pt="$2.5">
+        <Stack pt="$2.5">
           {platformEnv.isWeb ? (
             <AccountSelectorProviderMirror
               config={{
@@ -438,7 +427,7 @@ export function SwapPanel({
             <SwapPanelFooterButtons {...footerButtonProps} />
           )}
         </Stack>
-      </YStack>
+      </MarketDetailFooterFrame>
     );
   }
 

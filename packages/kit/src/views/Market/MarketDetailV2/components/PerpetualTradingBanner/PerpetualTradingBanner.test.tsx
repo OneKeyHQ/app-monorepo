@@ -40,7 +40,7 @@ let mockPress: (() => void) | undefined;
 const mockSwitchTab = jest.fn();
 const mockPushModal = jest.fn();
 const mockNavigate = jest.fn<void, unknown[]>();
-let mockSplitVisible = false;
+let mockIsTwoColumn = false;
 const mockCaptureGuard = jest.fn(() => () => true);
 const mockPreloadModal = jest
   .fn<Promise<unknown>, []>()
@@ -190,8 +190,7 @@ jest.mock('../../../utils/marketDetailNavigation', () => ({
 jest.mock('@onekeyhq/components', () => ({
   switchTabAsync: (...args: unknown[]) => mockSwitchTabAsync(...args),
   useMedia: () => ({ gtMd: false }),
-  useIsSplitView: () => mockSplitVisible,
-  tabletMainViewNavigationRef: { current: {} },
+  getIsInPageTwoColumn: () => mockIsTwoColumn,
   rootNavigationRef: {
     current: {
       navigate: (...args: unknown[]) => mockNavigate(...args),
@@ -232,16 +231,22 @@ function setTabState(tab?: ETabRoutes, modalKey?: string) {
   });
 }
 
-function expectRouteTimeout(stage: string, tab: ETabRoutes, split: boolean) {
+function expectRouteTimeout(
+  stage: string,
+  tab: ETabRoutes,
+  isTwoColumn: boolean,
+) {
   expect(mockLogError.mock.calls).toEqual([
-    [`Perps route timeout stage=${stage} targetTab=${tab} splitView=${split}`],
+    [
+      `Perps route timeout stage=${stage} targetTab=${tab} twoColumn=${isTwoColumn}`,
+    ],
   ]);
 }
 
 beforeEach(() => {
   jest.clearAllMocks();
   mockProxyUnavailable = false;
-  mockSplitVisible = false;
+  mockIsTwoColumn = false;
   mockSwitchTabAsync.mockReset().mockResolvedValue(undefined);
   mockTicker = undefined;
   mockDismissed = false;
@@ -430,7 +435,7 @@ it.each([
   async ({ outcome, tab, modal, noEvent }) => {
     jest.useFakeTimers();
     mockSimpleMode.mockResolvedValueOnce(true);
-    mockSplitVisible = outcome === 'timeout';
+    mockIsTwoColumn = outcome === 'timeout';
     mockTicker = 'BTC';
     mockRouteKey = modal ? 'modal-detail' : 'market-list';
     setTabState(ETabRoutes.Market, modal ? mockRouteKey : undefined);
@@ -477,32 +482,31 @@ it.each([
 );
 
 it.each([true, false])(
-  'opens Easy in the current pane after resizing during preparation (split at open: %s)',
-  async (splitAtOpen) => {
+  'opens Easy in the current layout after resizing during preparation (two columns at open: %s)',
+  async (isTwoColumnAtOpen) => {
     jest.useFakeTimers();
     mockSimpleMode.mockResolvedValueOnce(true);
-    mockSplitVisible = !splitAtOpen;
+    mockIsTwoColumn = !isTwoColumnAtOpen;
     mockRouteKey = 'market-list';
     setTabState(ETabRoutes.Market);
     const preparation = Promise.withResolvers<void>();
     mockPendingInstrument.mockReturnValueOnce(preparation.promise);
-    const { result, rerender } = renderHook(() => usePerpsNavigation());
+    const { result } = renderHook(() => usePerpsNavigation());
     const pending = result.current.navigateToPerpsAsync('BTC');
     await jest.advanceTimersByTimeAsync(0);
     expect(mockPendingInstrument).toHaveBeenCalledTimes(1);
-    mockSplitVisible = splitAtOpen;
-    rerender();
+    mockIsTwoColumn = isTwoColumnAtOpen;
     preparation.resolve();
     await pending;
-    expect(mockNavigate).toHaveBeenCalledTimes(splitAtOpen ? 1 : 0);
-    expect(mockPushModal).toHaveBeenCalledTimes(splitAtOpen ? 0 : 1);
+    expect(mockNavigate).toHaveBeenCalledTimes(isTwoColumnAtOpen ? 1 : 0);
+    expect(mockPushModal).toHaveBeenCalledTimes(isTwoColumnAtOpen ? 0 : 1);
   },
 );
 
-it('opens Easy on the Perp stack in the visible detail pane without preparing Pro actions', async () => {
+it('opens Easy on the Perp stack on iPad landscape without preparing Pro actions', async () => {
   jest.useFakeTimers();
   mockSimpleMode.mockResolvedValueOnce(true);
-  mockSplitVisible = true;
+  mockIsTwoColumn = true;
   mockTicker = 'BTC';
   mockRouteKey = 'market-detail';
   render(<PerpetualTradingBanner />);
@@ -514,6 +518,7 @@ it('opens Easy on the Perp stack in the visible detail pane without preparing Pr
     screen: ETabRoutes.Perp,
     params: {
       initial: false,
+      pop: true,
       screen: EModalPerpRoutes.MobilePerpSimpleMarket,
       params: { coin: 'BTC' },
     },
