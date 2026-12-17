@@ -6286,6 +6286,7 @@ export default class ServiceSwap extends ServiceBase {
     fromTokenAmount,
     numberOfParts,
     timeBetweenParts,
+    priceProtectionPercent,
     userAddress,
     receivingAddress,
     accountId,
@@ -6296,6 +6297,7 @@ export default class ServiceSwap extends ServiceBase {
     fromTokenAmount: string;
     numberOfParts: number;
     timeBetweenParts: number;
+    priceProtectionPercent: number;
     userAddress: string;
     receivingAddress?: string;
     accountId?: string;
@@ -6348,6 +6350,7 @@ export default class ServiceSwap extends ServiceBase {
         fromTokenAmount,
         numberOfParts,
         timeBetweenParts,
+        priceProtectionPercent,
         userAddress,
         receivingAddress,
         accountId,
@@ -6375,6 +6378,7 @@ export default class ServiceSwap extends ServiceBase {
     fromTokenAmount,
     numberOfParts,
     timeBetweenParts,
+    priceProtectionPercent,
     userAddress,
     receivingAddress,
     accountId,
@@ -6385,6 +6389,7 @@ export default class ServiceSwap extends ServiceBase {
     fromTokenAmount: string;
     numberOfParts?: number;
     timeBetweenParts?: number;
+    priceProtectionPercent: number;
     userAddress: string;
     receivingAddress?: string;
     accountId?: string;
@@ -6395,12 +6400,13 @@ export default class ServiceSwap extends ServiceBase {
     }
     const reviewedFrom = fromToken ?? quote.fromTokenInfo;
     const reviewedTo = toToken ?? quote.toTokenInfo;
-    // Both are the quoted total; the reviewed one is always there.
-    assertTwapMinPartLimitInRange(
+    assertTwapMinPartLimitInRange({
       cowTwap,
-      quote.quoteResultCtx?.cowSwapQuoteToAmount ||
-        new BigNumber(quote.toAmount).shiftedBy(reviewedTo.decimals).toFixed(),
-    );
+      quoteToAmount: new BigNumber(quote.toAmount)
+        .shiftedBy(reviewedTo.decimals)
+        .toFixed(),
+      priceProtectionPercent,
+    });
     const networkId = reviewedFrom.networkId;
     assertVerifiedTwapNetwork(networkId);
     if (reviewedTo.networkId !== networkId) {
@@ -6551,6 +6557,7 @@ export default class ServiceSwap extends ServiceBase {
       fromTokenAmount,
       numberOfParts,
       timeBetweenParts,
+      priceProtectionPercent,
       userAddress,
       receivingAddress,
       accountId,

@@ -1274,15 +1274,34 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     expect(ordersById.size).toBe(0);
   });
 
-  it('checks the minimum against the reviewed amount when the quote has no atomic one', async () => {
+  // Reviewed: 0.002 to receive in 2 parts at 5% protection, so at least
+  // 0.00095 per part.
+  it.each([
+    ['a token minimum', '1', undefined],
+    ['a minimum for 50% protection', '500000000000000', undefined],
+    [
+      'a minimum for an atomic total other than the reviewed one',
+      '95000000000000',
+      '200000000000000',
+    ],
+  ])('rejects %s before build-tx', async (_, minPartLimit, atomicTotal) => {
     const params = buildRegistrationParams();
-    params.quote.quoteResultCtx.cowTwap.minPartLimit = '1';
+    params.quote.quoteResultCtx.cowTwap.minPartLimit = minPartLimit;
     const { service, post, ordersById } = createService();
     post.mockResolvedValueOnce(buildCreateResponse(params));
 
-    await expect(service.prepareTwapCreateRegistration(params)).rejects.toThrow(
-      'minimum out of range',
-    );
+    await expect(
+      service.prepareTwapCreateRegistration({
+        ...params,
+        quote: {
+          ...params.quote,
+          quoteResultCtx: {
+            ...params.quote.quoteResultCtx,
+            cowSwapQuoteToAmount: atomicTotal,
+          },
+        },
+      }),
+    ).rejects.toThrow('minimum out of range');
     expect(post).not.toHaveBeenCalled();
     expect(ordersById.size).toBe(0);
   });

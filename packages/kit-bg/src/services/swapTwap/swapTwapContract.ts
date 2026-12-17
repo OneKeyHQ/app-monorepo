@@ -7,6 +7,7 @@ import BigNumber from 'bignumber.js';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
+import { getSwapTwapMinPartLimit } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import { wrappedTokens } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 import {
   COMPOSABLE_COW_POLLER_ADDRESS,
@@ -444,21 +445,30 @@ function getShedAppDataHash(
   return keccak256(Buffer.from(stringUtils.stableStringify(doc), 'utf8'));
 }
 
-// The app may have written the minimum per part into the quote, and the create
-// check below compares the order with that same value. The form allows 0.1% to
-// 50% protection, so anything outside half to all of the quoted amount is wrong.
-export function assertTwapMinPartLimitInRange(
-  cowTwap: ISwapCowTwapQuoteCtx,
-  quoteToAmount: string,
-) {
+// The create check below compares the order with the quote's own minimum per
+// part, so that minimum is checked here against what the user reviewed: at least
+// what the chosen protection leaves, at most the quoted amount.
+export function assertTwapMinPartLimitInRange({
+  cowTwap,
+  quoteToAmount,
+  priceProtectionPercent,
+}: {
+  cowTwap: ISwapCowTwapQuoteCtx;
+  // Reviewed total in atoms.
+  quoteToAmount: string;
+  priceProtectionPercent: number;
+}) {
   const minPartLimit = new BigNumber(cowTwap.minPartLimit);
-  const quotedPerPart = new BigNumber(quoteToAmount).dividedBy(
-    cowTwap.numberOfParts,
-  );
+  const limitAt = (percent: number) =>
+    getSwapTwapMinPartLimit({
+      quoteToAmount,
+      priceProtectionPercent: percent,
+      numberOfParts: cowTwap.numberOfParts,
+    });
   if (
     !minPartLimit.gt(0) ||
-    !minPartLimit.gte(quotedPerPart.dividedBy(2)) ||
-    !minPartLimit.lte(quotedPerPart.integerValue(BigNumber.ROUND_CEIL))
+    !minPartLimit.gte(limitAt(priceProtectionPercent)) ||
+    !minPartLimit.lte(limitAt(0))
   ) {
     throw new OneKeyLocalError('TWAP quote rejected: minimum out of range');
   }
