@@ -54,16 +54,22 @@ function getIsPerpTabInFront() {
   return tabs?.routes[tabs.index ?? 0]?.name === ETabRoutes.Perp;
 }
 
-function getModalPairCoin() {
+function getModalPair(): ISimpleMarketParams | undefined {
   if (!getIsPerpTabInFront()) return undefined;
   const modalPages = getRootRoutes()
     .filter(({ name }) => name === ERootRoutes.Modal)
     .flatMap(({ state }) => state?.routes ?? [])
     .flatMap(({ state }) => state?.routes ?? []);
-  const pairParams = findPerpPairRoute(modalPages)?.params as
-    | ISimpleMarketParams
-    | undefined;
-  return pairParams?.coin;
+  const getParams = (route?: IRouteNode) =>
+    route?.params as ISimpleMarketParams | undefined;
+  const pair = getParams(findPerpPairRoute(modalPages));
+  // An order knows its coin only, not the tab its pair was opened on.
+  const market = getParams(
+    modalPages.findLast(
+      ({ name }) => name === EModalPerpRoutes.MobilePerpSimpleMarket,
+    ),
+  );
+  return market?.coin === pair?.coin ? market : pair;
 }
 
 function subscribeToRootState(onChange: () => void) {
@@ -73,10 +79,10 @@ function subscribeToRootState(onChange: () => void) {
   );
 }
 
-// The coin of the pair in a modal over the Perps tab. Pairs open in a modal in
-// portrait, and the modal stays when the window is turned on its side.
-export function usePerpModalPairCoin() {
-  return useSyncExternalStore(subscribeToRootState, getModalPairCoin);
+// The pair in a modal over the Perps tab. Pairs open in a modal in portrait, and
+// the modal stays when the window is turned on its side.
+export function usePerpModalPair() {
+  return useSyncExternalStore(subscribeToRootState, getModalPair);
 }
 
 // True under a modal or a pushed page as well: on an iPad the tab still shows

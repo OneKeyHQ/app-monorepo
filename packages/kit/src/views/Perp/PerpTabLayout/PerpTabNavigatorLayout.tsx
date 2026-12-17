@@ -34,7 +34,7 @@ import { PagePerp } from '../router';
 import {
   PerpSimplePairContext,
   findPerpPairRoute,
-  usePerpModalPairCoin,
+  usePerpModalPair,
 } from './perpTabLayoutState';
 
 import type { NavigationProp, ParamListBase } from '@react-navigation/native';
@@ -78,7 +78,7 @@ export const PerpTabNavigatorLayout: ITabStackNavigatorLayout = ({
   );
   const pairRoute = findPerpPairRoute(state.routes);
   const pairParams = pairRoute?.params as { coin: string } | undefined;
-  const modalCoin = usePerpModalPairCoin();
+  const { coin: modalCoin, initialPortfolioTab } = usePerpModalPair() ?? {};
   const isModalPairDue = isSimple && isTwoColumn && isOnRoot && !!modalCoin;
   useEffect(() => {
     if (!isModalPairDue) return;
@@ -87,9 +87,10 @@ export const PerpTabNavigatorLayout: ITabStackNavigatorLayout = ({
     rootNavigation.dispatch(
       StackActions.push(EModalPerpRoutes.MobilePerpSimpleMarket, {
         coin: modalCoin,
+        initialPortfolioTab,
       }),
     );
-  }, [isModalPairDue, modalCoin, rootNavigation]);
+  }, [initialPortfolioTab, isModalPairDue, modalCoin, rootNavigation]);
   const isPairUnderModal =
     topRoute.name === EModalPerpRoutes.MobilePerpSimpleMarket && !!modalCoin;
   const isOtherPairInModal =
@@ -98,8 +99,9 @@ export const PerpTabNavigatorLayout: ITabStackNavigatorLayout = ({
     isPairUnderModal &&
     modalCoin !== pairParams?.coin;
   useEffect(() => {
-    if (isOtherPairInModal) topNavigation.setParams({ coin: modalCoin });
-  }, [isOtherPairInModal, modalCoin, topNavigation]);
+    if (!isOtherPairInModal) return;
+    topNavigation.setParams({ coin: modalCoin, initialPortfolioTab });
+  }, [initialPortfolioTab, isOtherPairInModal, modalCoin, topNavigation]);
   // A pair, or an order on its way, stays over the home in a window turned
   // upright. Only a pair that is in a modal as well goes: closing the modal
   // leads back to the home.

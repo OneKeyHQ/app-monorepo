@@ -120,10 +120,10 @@ beforeEach(() => {
 });
 
 const HOME = { key: 'home', name: ETabRoutes.Perp };
-const pair = (coin: string) => ({
+const pair = (coin: string, initialPortfolioTab?: 'orders') => ({
   key: 'pair',
   name: EModalPerpRoutes.MobilePerpSimpleMarket,
-  params: { coin },
+  params: { coin, initialPortfolioTab },
 });
 const ORDER = {
   key: 'order',
@@ -204,26 +204,39 @@ describe('the simple mode', () => {
     };
 
     it.each([
-      ['the pair', [pair('SOL')], 'SOL'],
-      ['the pair of an order', [pair('SOL'), ORDER], 'ETH'],
-    ])('opens %s beside the list once turned on its side', (_, pages, coin) => {
-      mockIsTwoColumn = false;
-      const { setRoutes } = renderSimple(HOME);
-      openModal(ETabRoutes.Perp, ...pages);
-      mockIsTwoColumn = true;
-      setRoutes(HOME);
-      // Its half is there from the start, so nothing slides in.
-      expect(getSlide()).toEqual({ isShown: true, columnWidth: 600 });
-      expect(mockNavigation.dispatch.mock.calls).toEqual([
-        [
-          {
-            type: 'PUSH',
-            name: EModalPerpRoutes.MobilePerpSimpleMarket,
-            params: { coin },
-          },
-        ],
-      ]);
-    });
+      ['the pair', [pair('SOL')], { coin: 'SOL' }],
+      [
+        'the pair on the tab it was opened on',
+        [pair('SOL', 'orders')],
+        { coin: 'SOL', initialPortfolioTab: 'orders' },
+      ],
+      ['the pair of an order', [pair('SOL', 'orders'), ORDER], { coin: 'ETH' }],
+      [
+        'the pair an order was started from',
+        [pair('ETH', 'orders'), ORDER],
+        { coin: 'ETH', initialPortfolioTab: 'orders' },
+      ],
+    ])(
+      'opens %s beside the list once turned on its side',
+      (_, pages, params) => {
+        mockIsTwoColumn = false;
+        const { setRoutes } = renderSimple(HOME);
+        openModal(ETabRoutes.Perp, ...pages);
+        mockIsTwoColumn = true;
+        setRoutes(HOME);
+        // Its half is there from the start, so nothing slides in.
+        expect(getSlide()).toEqual({ isShown: true, columnWidth: 600 });
+        expect(mockNavigation.dispatch.mock.calls).toEqual([
+          [
+            {
+              type: 'PUSH',
+              name: EModalPerpRoutes.MobilePerpSimpleMarket,
+              params,
+            },
+          ],
+        ]);
+      },
+    );
 
     it.each([
       ['another tab', () => openModal(ETabRoutes.Market, pair('SOL'))],
@@ -249,8 +262,11 @@ describe('the simple mode', () => {
 
     it('follows another pair picked in the modal', () => {
       openModal(ETabRoutes.Perp, pair('ETH'));
-      const { setRoutes } = renderSimple(HOME, pair('SOL'));
-      expect(mockNavigation.setParams.mock.calls).toEqual([[{ coin: 'ETH' }]]);
+      const { setRoutes } = renderSimple(HOME, pair('SOL', 'orders'));
+      // Params are merged: a tab left out would stay the other pair's.
+      expect(mockNavigation.setParams.mock.calls).toStrictEqual([
+        [{ coin: 'ETH', initialPortfolioTab: undefined }],
+      ]);
       setRoutes(HOME, pair('ETH'));
       expect(mockNavigation.setParams).toHaveBeenCalledTimes(1);
     });
