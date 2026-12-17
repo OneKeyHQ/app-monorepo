@@ -42,7 +42,6 @@ const COPY = {
   statusSubmitted: ['已提交', 'Submitted'],
   statusShipped: ['已发货', 'Shipped'],
   statusCompleted: ['已完成', 'Completed'],
-  statusRejected: ['已驳回', 'Rejected'],
   statusSubmittedDesc: [
     '我们会分批寄出，发货后这里会显示快递单号。',
     'We ship in batches. The tracking number shows here once it ships.',

@@ -76,8 +76,9 @@ function CopyableRow({
 
 /** What was claimed and where it stands: the prize leads, status follows. */
 function DetailHero({ record }: { record: IPrizeClaimRecord }) {
+  const intl = useIntl();
   const copy = usePrizeDemoCopy();
-  const status = getPrizeStatusConfig(record, copy);
+  const status = getPrizeStatusConfig(record, copy, intl);
   const { prize } = record;
   const isRejected = record.status === EPrizeClaimStatus.Rejected;
   return (
@@ -116,7 +117,7 @@ function PrizeClaimDetailPage() {
   const copy = usePrizeDemoCopy();
   const route = useRoute<IRouteParams>();
   const { record } = route.params;
-  const status = getPrizeStatusConfig(record, copy);
+  const status = getPrizeStatusConfig(record, copy, intl);
   const isRejected = record.status === EPrizeClaimStatus.Rejected;
   const copyTitle = intl.formatMessage({ id: ETranslations.global_copy });
   const answers = record.maskedAnswers;

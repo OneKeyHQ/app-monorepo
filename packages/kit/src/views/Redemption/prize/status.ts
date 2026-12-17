@@ -1,8 +1,10 @@
 import type { IBadgeType } from '@onekeyhq/components';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EPrizeClaimStatus } from '@onekeyhq/shared/src/referralCode/prizeClaim';
 import type { IPrizeClaimRecord } from '@onekeyhq/shared/src/referralCode/prizeClaim';
 
 import type { IPrizeDemoCopy } from './demoCopy';
+import type { IntlShape } from 'react-intl';
 
 export interface IPrizeStatusConfig {
   label: string;
@@ -13,6 +15,7 @@ export interface IPrizeStatusConfig {
 export function getPrizeStatusConfig(
   record: IPrizeClaimRecord,
   copy: IPrizeDemoCopy,
+  intl: IntlShape,
 ): IPrizeStatusConfig {
   switch (record.status) {
     case EPrizeClaimStatus.Shipped:
@@ -29,7 +32,10 @@ export function getPrizeStatusConfig(
       };
     case EPrizeClaimStatus.Rejected:
       return {
-        label: copy('statusRejected'),
+        // Same wording as rejected BTC rewards in the shared history list.
+        label: intl.formatMessage({
+          id: ETranslations.redemption_btc_status_rejected_label,
+        }),
         badgeType: 'critical',
         description: record.rejectReason ?? '',
       };

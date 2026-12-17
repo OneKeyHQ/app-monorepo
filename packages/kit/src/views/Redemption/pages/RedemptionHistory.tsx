@@ -106,8 +106,9 @@ function PrizeRecordRow({
   record: IPrizeClaimRecord;
   onPress: (record: IPrizeClaimRecord) => void;
 }) {
+  const intl = useIntl();
   const copy = usePrizeDemoCopy();
-  const status = getPrizeStatusConfig(record, copy);
+  const status = getPrizeStatusConfig(record, copy, intl);
   const handlePress = useCallback(() => onPress(record), [onPress, record]);
   return (
     <ListItem
