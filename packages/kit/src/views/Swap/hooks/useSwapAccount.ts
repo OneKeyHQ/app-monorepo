@@ -1175,64 +1175,58 @@ export function useSwapRecipientAddressInfo(enable: boolean) {
   const [swapToAnotherAccountSwitchOn] = useSwapToAnotherAccountSwitch();
   const [swapToAnotherAddressInfo] = useSwapToAnotherAccountAddressAtom();
 
-  const getToAddressAccountInfos = usePromiseResult(
+  const { address, networkId } = swapToAnotherAddressInfo;
+  const { result: lookup } = usePromiseResult(
     async () => {
-      if (!enable) {
+      if (!enable || !networkId || !address) {
         return undefined;
       }
-
-      if (
-        swapToAnotherAddressInfo.networkId &&
-        swapToAnotherAddressInfo.address
-      ) {
-        const res =
-          await backgroundApiProxy.serviceAccount.getAccountNameFromAddress({
-            networkId: swapToAnotherAddressInfo.networkId,
-            address: swapToAnotherAddressInfo.address,
-          });
-        if (res.length > 0) {
-          return res[0];
-        }
-      }
+      const names =
+        await backgroundApiProxy.serviceAccount.getAccountNameFromAddress({
+          networkId,
+          address,
+        });
+      return { networkId, address, account: names[0] };
     },
-    [
-      enable,
-      swapToAnotherAddressInfo.address,
-      swapToAnotherAddressInfo.networkId,
-    ],
+    [enable, address, networkId],
     {},
   );
+  // The last answer stays until the next one arrives, so it may still be about
+  // the previous recipient.
+  const currentLookup =
+    lookup?.address === address && lookup?.networkId === networkId
+      ? lookup
+      : undefined;
 
   if (
     enable &&
     shouldShowSwapRecipientAddressInfo({
       swapToAnotherAccountSwitchOn,
-      selectedRecipientAddress: swapToAnotherAddressInfo.address,
-      selectedRecipientNetworkId: swapToAnotherAddressInfo.networkId,
+      selectedRecipientAddress: address,
+      selectedRecipientNetworkId: networkId,
       toTokenNetworkId: toToken?.networkId,
       toAddressNetworkId: swapToAddressInfo.networkId,
     })
   ) {
-    const isRecipientExternalAccount =
-      swapToAnotherAddressInfo.accountInfo?.account?.address !==
-        swapToAnotherAddressInfo.address && !getToAddressAccountInfos.result;
+    const { accountInfo } = swapToAnotherAddressInfo;
+    const isSelectedAccount = accountInfo?.account?.address === address;
 
     return {
-      accountInfo:
-        swapToAnotherAddressInfo.accountInfo?.account?.address ===
-        swapToAnotherAddressInfo.address
-          ? {
-              walletName: swapToAnotherAddressInfo.accountInfo?.wallet?.name,
-              accountName: swapToAnotherAddressInfo.accountInfo?.accountName,
-              accountId: swapToAnotherAddressInfo.accountInfo?.account?.id,
-            }
-          : getToAddressAccountInfos.result,
+      accountInfo: isSelectedAccount
+        ? {
+            walletName: accountInfo?.wallet?.name,
+            accountName: accountInfo?.accountName,
+            accountId: accountInfo?.account?.id,
+          }
+        : currentLookup?.account,
       showAddress: accountUtils.shortenAddress({
-        address: swapToAnotherAddressInfo.address,
+        address,
         leadingLength: 6,
         trailingLength: 6,
       }),
-      isExtAccount: isRecipientExternalAccount,
+      // Unknown until the lookup of this address has answered.
+      isExtAccount:
+        !isSelectedAccount && !!currentLookup && !currentLookup.account,
     };
   }
 }
