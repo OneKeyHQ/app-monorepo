@@ -10,6 +10,7 @@ import {
 } from '@onekeyhq/components';
 import { ANIMATE_ONLY_OPACITY } from '@onekeyhq/components/src/utils/animationConstants';
 import type { IPrivacyRegionCheck } from '@onekeyhq/kit/src/hooks/usePrivacyRegionCheck';
+import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import { useSwapTypeSwitchAtom } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
@@ -29,6 +30,7 @@ import SwapOrderTypeSelect from '../../components/SwapOrderTypeSelect';
 import SwapProviderListPanel from '../../components/SwapProviderListPanel';
 import SwapRecentTokenPairsGroup from '../../components/SwapRecentTokenPairsGroup';
 import { SwapThirdPartyNotice } from '../../components/SwapThirdPartyNotice';
+import { useSwapLimitOrdersVisibilityRefresh } from '../../hooks/useSwapLimitOrdersVisibilityRefresh';
 
 import LimitInfoContainer from './LimitInfoContainer';
 import SwapActionsState from './SwapActionsState';
@@ -130,6 +132,13 @@ const SwapSwapMbContainer = ({
 }: ISwapSwapMbContainerProps) => {
   const [swapTypeSwitch] = useSwapTypeSwitchAtom();
   const isLimitMode = swapTypeSwitch === ESwapTabSwitchType.LIMIT;
+  // A tablet lists the limit orders below the swap form too.
+  const showLimitOrders = !!pane?.isEven;
+  const isFocused = useRouteIsFocused();
+  // SwapMainLand does this on the Limit tab, on every device.
+  useSwapLimitOrdersVisibilityRefresh({
+    enabled: isFocused && showLimitOrders && !isLimitMode,
+  });
   // Whether the row has room for the panel beside the form. It is read from
   // the laid out row rather than from the window size: while a foldable folds
   // or unfolds the two disagree for a few frames.
@@ -218,7 +227,7 @@ const SwapSwapMbContainer = ({
       onSearchClick={onSearchClickCallback}
       supportNetworksList={supportNetworksList}
       supportNetworksReady={supportNetworksReady}
-      showLimitOrders={pane?.isEven}
+      showLimitOrders={showLimitOrders}
     />
   );
   const page = (

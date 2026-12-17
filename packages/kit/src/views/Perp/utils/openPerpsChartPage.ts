@@ -85,8 +85,10 @@ export async function openPerpsChartPage(coin: string) {
   await timerUtils.wait(TAB_SWITCH_SETTLE_MS);
   if (getIsInPageTwoColumn()) {
     // A tablet in landscape. The professional mode already shows the chart
-    // beside the form. The simple mode shows a pair, which is never a spot one:
-    // that one's chart opens over the list.
+    // beside the form, or in full screen if the user left it so: the only page
+    // that opens in this tab then. The others are modals, which the tab switch
+    // has closed. The simple mode shows a pair, which is never a spot one: that
+    // one's chart opens over the list.
     if (!(await isPerpsSimpleModeEnabled())) return;
     if (instrument.mode === 'perp') {
       openPerpPairBesideList({ coin });

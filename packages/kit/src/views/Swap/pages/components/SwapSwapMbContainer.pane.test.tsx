@@ -12,6 +12,8 @@ let mockRowLayout: ((event: unknown) => void) | undefined;
 let mockTab = 'swap';
 let mockOpenProviderList: (() => void) | undefined;
 let mockListsLimitOrders: boolean | undefined;
+let mockRefreshesLimitOrders: boolean | undefined;
+let mockIsFocused = true;
 
 function mockView(testID?: string) {
   return ({
@@ -35,6 +37,14 @@ jest.mock('@onekeyhq/components', () => ({
 }));
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
   useSwapTypeSwitchAtom: () => [mockTab],
+}));
+jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
+  useRouteIsFocused: () => mockIsFocused,
+}));
+jest.mock('../../hooks/useSwapLimitOrdersVisibilityRefresh', () => ({
+  useSwapLimitOrdersVisibilityRefresh: ({ enabled }: { enabled: boolean }) => {
+    mockRefreshesLimitOrders = enabled;
+  },
 }));
 jest.mock('./SwapQuoteResult', () => ({
   __esModule: true,
@@ -126,6 +136,26 @@ describe('the provider list beside the swap form', () => {
 });
 
 describe('the lists below the swap form', () => {
+  beforeEach(() => {
+    mockIsFocused = true;
+  });
+
+  it.each([ESwapTabSwitchType.SWAP, ESwapTabSwitchType.BRIDGE])(
+    'fetch the limit orders anew each time a tablet comes back to %s',
+    (tab) => {
+      renderContainer(tab, UPRIGHT_TABLET_PANE);
+      expect(mockRefreshesLimitOrders).toBe(true);
+      mockIsFocused = false;
+      renderContainer(tab, UPRIGHT_TABLET_PANE);
+      expect(mockRefreshesLimitOrders).toBe(false);
+    },
+  );
+
+  it('leave that to the page on the Limit tab', () => {
+    renderContainer(ESwapTabSwitchType.LIMIT);
+    expect(mockRefreshesLimitOrders).toBe(false);
+  });
+
   it.each([
     ESwapTabSwitchType.SWAP,
     ESwapTabSwitchType.BRIDGE,
@@ -143,5 +173,6 @@ describe('the lists below the swap form', () => {
   ])('stay as they are on %s', (_device, pane) => {
     renderContainer(ESwapTabSwitchType.SWAP, pane as never);
     expect(mockListsLimitOrders).toBeFalsy();
+    expect(mockRefreshesLimitOrders).toBe(false);
   });
 });
