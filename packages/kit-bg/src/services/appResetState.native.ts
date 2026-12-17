@@ -5,7 +5,6 @@ import type {
   IAppResetMarker,
   IAppResetPrivacyCleanup,
 } from './appResetState';
-import type { EIndexedDBBucketNames } from '../dbs/local/types';
 
 export const APP_RESET_CONTROL_NAME = 'onekey-app-reset-control';
 const KEY = 'pending';
@@ -16,10 +15,6 @@ let store: ReturnType<typeof createMMKV> | undefined;
 function getStore() {
   store ??= createMMKV({ id: APP_RESET_CONTROL_NAME });
   return store;
-}
-
-export async function hasExistingAppResetMarker(): Promise<boolean> {
-  return Boolean(await readAppResetMarker());
 }
 
 export async function readAppResetMarker(): Promise<
@@ -38,51 +33,6 @@ export async function writeAppResetMarker(
   } else {
     getStore().remove(KEY);
   }
-}
-
-export async function finishAppResetMarker(
-  _operationId: string,
-  _outcome: 'completed' | 'cancelled',
-): Promise<void> {
-  await writeAppResetMarker();
-}
-
-export async function readDesktopWalletLayoutCompleted(): Promise<boolean> {
-  return false;
-}
-
-export async function completeDesktopWalletLayout(): Promise<void> {}
-
-export async function recordDesktopWalletErasure(
-  _operationId: string,
-  _clearedBucket?: string,
-): Promise<boolean> {
-  return false;
-}
-
-export async function prepareDesktopWalletBucketErasure(
-  _operationId: string,
-  _bucket: EIndexedDBBucketNames,
-  _storageBuckets: IStorageBucketManager | undefined,
-  _allowUnreadableMarker?: boolean,
-): Promise<boolean> {
-  return false;
-}
-
-export function runWithDesktopWalletErasureLock<T>(
-  task: () => Promise<T>,
-): Promise<T> {
-  return task();
-}
-
-export async function readCancelledDesktopWalletErasure(): Promise<undefined> {
-  return undefined;
-}
-
-export async function acknowledgeCancelledDesktopWalletErasure(): Promise<void> {}
-
-export function ownsDesktopAppResetLock() {
-  return false;
 }
 
 export async function readWalletConnectResetState() {
@@ -160,6 +110,10 @@ export function listenForAppReset(_onIsolate: () => void) {}
 export function broadcastAppReset(
   _stage: 'isolating' | 'completed' | 'cancelled',
 ) {}
+
+export function ownsDesktopAppResetLock() {
+  return false;
+}
 
 export function runWithAppResetLock<T>(task: () => Promise<T>): Promise<T> {
   return task();

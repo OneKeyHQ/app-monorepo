@@ -1,7 +1,5 @@
 /** @jest-environment jsdom */
 
-import { DesktopIndexedDbRecovery as PortableRecovery } from '.';
-
 import { act, fireEvent, render } from '@testing-library/react';
 import { createIntl } from 'react-intl';
 
@@ -94,36 +92,6 @@ it('uses the early desktop locale for storage failures and retry errors', async 
   );
 });
 
-it.each([
-  ['zh-CN', '在此设备上找到了钱包备份', '请保留现有数据'],
-  ['en-US', 'Wallet backup found on this device', 'Don’t delete your data.'],
-] as const)(
-  'shows the backup warning in %s before the wallet is ready',
-  async (locale, title, warning) => {
-    const intl = createIntl({
-      locale,
-      messages: await getLocaleMessages(locale),
-    });
-    jest.mocked(useDesktopRecoveryIntl).withImplementation(
-      () => intl,
-      () => {
-        reportDesktopIndexedDbStartupFault(
-          'OneKeyV5-backup-account',
-          'read',
-          new DOMException(
-            'fixture backup',
-            'WalletBackupConfirmationRequired',
-          ),
-          'Context',
-        );
-        const view = render(<DesktopIndexedDbRecovery />);
-        expect(view.getByRole('heading').textContent).toBe(title);
-        expect(view.getByRole('dialog').textContent).toContain(warning);
-      },
-    );
-  },
-);
-
 it('shows a blocking startup recovery and reports a reload that does not navigate', () => {
   jest.useFakeTimers();
   const view = render(<DesktopIndexedDbRecovery />);
@@ -153,7 +121,7 @@ it('reopens a required dialog after native close and keeps its actions available
     reportDesktopIndexedDbStartupFault(
       'OneKeyV5-backup-account',
       'read',
-      new DOMException('fixture', 'WalletBackupConfirmationRequired'),
+      new DOMException('fixture', 'NotReadableError'),
       'Context',
     );
   });
@@ -342,10 +310,6 @@ it.each([
     expect(JSON.stringify(report.mock.calls)).not.toContain('fixture-private');
   },
 );
-
-it('renders nothing on the portable entry point', () => {
-  expect(render(<PortableRecovery />).container.childElementCount).toBe(0);
-});
 
 it('keeps the first startup fault attribution across callers and a local wrapper', () => {
   const original = new DOMException('private fixture', 'NotReadableError');

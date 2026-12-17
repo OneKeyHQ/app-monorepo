@@ -42,11 +42,7 @@ import type {
   IBaseSignedTransactionDataStringify,
 } from '@onekeyhq/shared/types/signatureRecord';
 
-import type {
-  DESKTOP_LEGACY_MIGRATION_STORE,
-  EDBAccountType,
-  EDBCredentialType,
-} from './consts';
+import type { EDBAccountType, EDBCredentialType } from './consts';
 import type { ELocalDBStoreNames } from './localDBStoreNames';
 import type { RealmSchemaAccount } from './realm/schemas/RealmSchemaAccount';
 import type { RealmSchemaAccountDerivation } from './realm/schemas/RealmSchemaAccountDerivation';
@@ -589,8 +585,6 @@ export type IIndexedBucketsMap = Record<
 export type ILocalDBResetOptions = {
   canClear?: () => boolean;
   reportAfterMs: number;
-  desktopWalletErasureOperationId?: string;
-  allowUnreadableDesktopWalletMarker?: boolean;
   onBucketStage: (
     name: string,
     event: 'start' | 'blocked' | 'cleared' | 'failed' | 'timeout',
@@ -614,16 +608,7 @@ export enum EIndexedDBBucketNames {
   // misc = 'misc', // misc
 }
 
-export type IDesktopLegacyMigrationMarker = {
-  id: 'OneKeyV5';
-  state: 'copied' | 'kept';
-};
-
 export interface IIndexedDBSchemaMap extends DBSchema {
-  [DESKTOP_LEGACY_MIGRATION_STORE]: {
-    key: 'OneKeyV5';
-    value: IDesktopLegacyMigrationMarker;
-  };
   [ELocalDBStoreNames.AccountDerivation]: {
     key: string;
     value: IDBAccountDerivation;

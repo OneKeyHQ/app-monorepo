@@ -38,8 +38,8 @@ class ServiceBootstrap extends ServiceBase {
     super({ backgroundApi });
   }
 
-  public async init(onStorageResetReady?: () => void) {
-    await this.initCritical(onStorageResetReady);
+  public async init() {
+    await this.initCritical();
     if (this.resumingAppReset) return;
     if (platformEnv.isNative || platformEnv.isDesktop) {
       void runtimeWalletEffectAdapter
@@ -196,7 +196,7 @@ class ServiceBootstrap extends ServiceBase {
    * Critical init: only what's needed for DB readiness and RPC availability.
    * This runs during cold start and must complete before background is "ready".
    */
-  public async initCritical(onStorageResetReady?: () => void) {
+  public async initCritical() {
     defaultLogger.app.bootstrap.initCriticalStart();
     const criticalStart = Date.now();
     const runtimeProfile = await travelModeManager.getRuntimeProfile();
@@ -207,7 +207,6 @@ class ServiceBootstrap extends ServiceBase {
       this.resumingAppReset = true;
       return;
     }
-    onStorageResetReady?.();
     await this.initRuntimeFoundation(runtimeProfile);
 
     if (runtimeProfile.kind === 'travel-mode') {

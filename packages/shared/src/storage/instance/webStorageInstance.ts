@@ -129,20 +129,16 @@ const webStorageSimpleDB = platformEnv.isJest
       legacyKeyPrefix: EWebStorageKeyPrefix.SimpleDB,
     });
 
-const globalStatesStorage = new WebStorage({
-  dbName: 'OneKeyGlobalStates',
-  bucketName: 'global-states_onekey-bucket',
-  tableName: 'keyvaluepairs',
-  legacyKeyPrefix: EWebStorageKeyPrefix.GlobalStates,
-});
-
 const webStorageGlobalStates = platformEnv.isJest
   ? webStorageLegacy
-  : globalStatesStorage;
-const readExistingGlobalStatesItem = globalStatesStorage.readExistingItem;
+  : new WebStorage({
+      dbName: 'OneKeyGlobalStates',
+      bucketName: 'global-states_onekey-bucket',
+      tableName: 'keyvaluepairs',
+      legacyKeyPrefix: EWebStorageKeyPrefix.GlobalStates,
+    });
 
 export {
-  readExistingGlobalStatesItem,
   webStorageLegacy,
   webStorage,
   webStorageSimpleDB,

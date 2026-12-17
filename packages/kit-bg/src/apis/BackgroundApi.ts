@@ -39,26 +39,16 @@ type ILazyServiceModule<T extends object> = {
 
 class BackgroundApi extends BackgroundApiBase implements IBackgroundApi {
   constructor() {
-    const storageResetReady = platformEnv.isDesktop
-      ? Promise.withResolvers<void>()
-      : undefined;
-    super(storageResetReady?.promise);
+    super();
     vaultFactory.setBackgroundApi(this);
     externalWalletFactory.setBackgroundApi(this);
     localDb.setBackgroundApi(this);
-    const bootstrap = initializeBackgroundApiAfterRuntimeLaunchGate(() => ({
-      init: () => this.serviceBootstrap.init(storageResetReady?.resolve),
-    }));
-    if (storageResetReady) {
-      void bootstrap.catch((error: unknown) => {
-        storageResetReady.reject(error);
-        reportDesktopIndexedDbStartupFault(
-          'OneKeyV5-account',
-          'open',
-          error,
-          undefined,
-          { terminal: true },
-        );
+    const boot = initializeBackgroundApiAfterRuntimeLaunchGate(
+      () => this.serviceBootstrap,
+    );
+    if (platformEnv.isDesktop) {
+      void boot.catch((error: unknown) => {
+        reportDesktopIndexedDbStartupFault('OneKeyV5-account', 'open', error);
       });
     }
   }

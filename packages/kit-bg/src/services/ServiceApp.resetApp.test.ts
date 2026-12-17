@@ -122,7 +122,6 @@ import {
   IDBRequest,
   IDBTransaction,
 } from 'fake-indexeddb';
-import { openDB } from 'idb';
 
 import { ECloudBackupProviderType } from '@onekeyhq/shared/src/cloudBackup/cloudBackupTypes';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
@@ -141,28 +140,17 @@ import { clearAllSnapshotCaches } from '@onekeyhq/shared/src/storage/SnapshotCac
 import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
-import {
-  DESKTOP_LEGACY_MIGRATION_STORE,
-  INDEXED_DB_NAME,
-  LEGACY_INDEXED_DB_NAME,
-} from '../dbs/local/consts';
+import { INDEXED_DB_NAME } from '../dbs/local/consts';
 import localDb from '../dbs/local/localDb';
-import { ELocalDBStoreNames } from '../dbs/local/localDBStoreNames';
 import { EIndexedDBBucketNames } from '../dbs/local/types';
 import { resetNativeEarnStorageForAppReset } from '../dbs/simple/base/nativeEarnStorage';
 
 import {
   beginAppResetSummary,
-  completeDesktopWalletLayout,
   getAppResetSummaryLog,
   isWalletMigrationBlockedByReset,
-  prepareDesktopWalletBucketErasure,
   readAppResetMarker,
   readAppResetPrivacyCleanup,
-  readCancelledDesktopWalletErasure,
-  readDesktopWalletLayoutCompleted,
-  recordDesktopWalletErasure,
-  runWithDesktopWalletErasureLock,
   saveAppResetSummary,
   unblockWalletMigrationAfterReset,
   writeAppResetMarker,
@@ -2802,61 +2790,6 @@ describe('ServiceApp privacy database reset ordering', () => {
     },
   );
 
-  it('drains another renderer before clearing source and destination SimpleDB credentials', async () => {
-    jest.replaceProperty(platformEnv, 'isDesktop', true);
-    const acquired = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
-    const lockManager = globalThis.navigator.locks;
-    const writer = lockManager.request(
-      'onekey-simple-db-credentials',
-      { mode: 'shared' },
-      () => {
-        acquired.resolve();
-        return release.promise;
-      },
-    );
-    const failures = new Map<string, unknown>();
-    let cleanup: Promise<void> | undefined;
-    const clear = jest
-      .spyOn(IndexedDBPromised, 'clearDatabaseForReset')
-      .mockResolvedValue(undefined);
-    try {
-      await acquired.promise;
-      const service = new ServiceApp({ backgroundApi: {} }) as unknown as {
-        clearSimpleDbCredentials: (
-          log: () => void,
-          failedStages: Map<string, unknown>,
-          deadline: number,
-        ) => Promise<void>;
-      };
-      cleanup = service.clearSimpleDbCredentials(
-        () => {},
-        failures,
-        Date.now() + 5000,
-      );
-      const waiting = await lockManager.query();
-      expect(waiting.pending).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            name: 'onekey-simple-db-credentials',
-            mode: 'exclusive',
-          }),
-        ]),
-      );
-      expect(clear).not.toHaveBeenCalled();
-      release.resolve();
-      await Promise.all([writer, cleanup]);
-      expect(failures.size).toBe(0);
-      expect(clear.mock.calls.map(([, name]) => name)).toEqual([
-        'OneKeySimpleDB',
-        'OneKeyStorage',
-      ]);
-    } finally {
-      release.resolve();
-      await Promise.allSettled([writer, cleanup]);
-    }
-  });
-
   it.each(['OneKeySimpleDB', 'OneKeyStorage'])(
     'clears only credential records from %s in the required SimpleDB stage',
     async (name) => {
@@ -3090,280 +3023,6 @@ describe('ServiceApp privacy database reset ordering', () => {
         service.resumeInterruptedAppReset('desktop-sweep-op'),
       ).resolves.toBe(false);
       await expect(readAppResetMarker()).resolves.toBeUndefined();
-    },
-  );
-
-  it('preserves the desktop layout receipt when cancelling and clears it after a completed sweep', async () => {
-    jest.replaceProperty(platformEnv, 'isDesktop', true);
-    jest.spyOn(globalThis.indexedDB, 'databases').mockResolvedValue([]);
-    await completeDesktopWalletLayout();
-    await writeAppResetMarker(
-      { operationId: 'cancel-layout-reset', preserveBackupRecovery: false },
-      true,
-    );
-
-    const cancelling = new ServiceApp({ backgroundApi: {} });
-    jest.spyOn(cancelling, 'restartApp').mockResolvedValue(undefined);
-    // The renderer can request the operation ID before bootstrap has started.
-    const promptId = cancelling.getInterruptedAppResetId();
-    const decision = cancelling.waitForAppResetDecision();
-    await expect(promptId).resolves.toBe('cancel-layout-reset');
-    await expect(
-      cancelling.cancelInterruptedAppReset('cancel-layout-reset'),
-    ).resolves.toBe(true);
-    await expect(decision).resolves.toBe(true);
-    await expect(readDesktopWalletLayoutCompleted()).resolves.toBe(true);
-    await expect(isWalletMigrationBlockedByReset()).resolves.toBe(false);
-
-    resetUtils.endResetting();
-    await writeAppResetMarker(
-      {
-        operationId: 'complete-layout-reset',
-        preserveBackupRecovery: false,
-        desktopIndexedDBCleanup: true,
-      },
-      true,
-    );
-    const continuing = new ServiceApp({ backgroundApi: {} });
-    await expect(continuing.waitForAppResetDecision()).resolves.toBe(false);
-    await expect(readDesktopWalletLayoutCompleted()).resolves.toBe(false);
-    await expect(isWalletMigrationBlockedByReset()).resolves.toBe(false);
-  });
-
-  it.each([21, 22])(
-    'reconciles a v%s bucket erased before completion was recorded across a failed cold cleanup and cancellation',
-    async (version) => {
-      jest.replaceProperty(platformEnv, 'isDesktop', true);
-      const operationId = 'partially-erased-desktop-reset';
-      await completeDesktopWalletLayout();
-      await writeAppResetMarker(
-        {
-          operationId,
-          preserveBackupRecovery: false,
-          desktopIndexedDBCleanup: true,
-        },
-        true,
-      );
-      const addressDbName = INDEXED_DB_NAME(EIndexedDBBucketNames.address);
-      const addressDb = await openDB(addressDbName, version, {
-        upgrade(db) {
-          db.createObjectStore(
-            version === 22
-              ? DESKTOP_LEGACY_MIGRATION_STORE
-              : ELocalDBStoreNames.Address,
-            { keyPath: 'id' },
-          );
-        },
-      });
-      if (version === 22) {
-        await addressDb.put(DESKTOP_LEGACY_MIGRATION_STORE, {
-          id: LEGACY_INDEXED_DB_NAME,
-          state: 'copied',
-        });
-      } else {
-        await addressDb.put(ELocalDBStoreNames.Address, {
-          id: 'fixture-address',
-        });
-      }
-      addressDb.close();
-      await expect(
-        prepareDesktopWalletBucketErasure(
-          operationId,
-          EIndexedDBBucketNames.address,
-          undefined,
-        ),
-      ).resolves.toBe(true);
-      // The prior process exited after the wallet transaction committed.
-      await IndexedDBPromised.clearDatabaseForReset(
-        globalThis.indexedDB,
-        addressDbName,
-      );
-      const originalClear = IndexedDBPromised.clearDatabaseForReset;
-      jest
-        .spyOn(IndexedDBPromised, 'clearDatabaseForReset')
-        .mockImplementation((factory, name, ...args) => {
-          if (name === INDEXED_DB_CRYPTO_KEY_DB_NAME) {
-            return Promise.reject(
-              new OneKeyLocalError('fixture incomplete credential cleanup'),
-            );
-          }
-          return originalClear.call(IndexedDBPromised, factory, name, ...args);
-        });
-      const service = new ServiceApp({ backgroundApi: {} });
-      const restart = jest
-        .spyOn(service, 'restartApp')
-        .mockResolvedValue(undefined);
-      const pendingDecision = service.waitForAppResetDecision();
-      await expect(service.getInterruptedAppResetId()).resolves.toBe(
-        operationId,
-      );
-      await expect(readAppResetMarker()).resolves.toMatchObject({
-        desktopAutoCleanupAttempted: true,
-        desktopWalletErasure: {
-          [version === 22 ? 'preparedBuckets' : 'unmarkedBuckets']: [
-            addressDbName,
-          ],
-          clearedBuckets: [],
-        },
-      });
-      await expect(
-        service.cancelInterruptedAppReset('stale-operation'),
-      ).resolves.toBe(false);
-      await runWithDesktopWalletErasureLock(async () => {
-        // An erase can outlive the deadline of the outer reset operation.
-        await expect(
-          service.cancelInterruptedAppReset(operationId),
-        ).rejects.toThrow('Wallet database cleanup is still running');
-        await expect(readAppResetMarker()).resolves.toMatchObject({
-          operationId,
-        });
-      });
-      await expect(
-        service.cancelInterruptedAppReset(operationId),
-      ).resolves.toBe(true);
-      await expect(
-        service.cancelInterruptedAppReset(operationId),
-      ).resolves.toBe(false);
-      await expect(pendingDecision).resolves.toBe(true);
-      expect(restart).toHaveBeenCalledTimes(1);
-      await expect(readDesktopWalletLayoutCompleted()).resolves.toBe(true);
-      await expect(readCancelledDesktopWalletErasure()).resolves.toEqual({
-        clearedBuckets: [addressDbName],
-      });
-      await expect(
-        recordDesktopWalletErasure(
-          operationId,
-          INDEXED_DB_NAME(EIndexedDBBucketNames.account),
-        ),
-      ).resolves.toBe(false);
-    },
-  );
-
-  it('keeps the reset lock across automatic cleanup and rejects concurrent continuation', async () => {
-    jest.replaceProperty(platformEnv, 'isDesktop', true);
-    jest.spyOn(globalThis.indexedDB, 'databases').mockResolvedValue([]);
-    await writeAppResetMarker({
-      operationId: 'concurrent-desktop-sweep',
-      preserveBackupRecovery: false,
-      desktopIndexedDBCleanup: true,
-    });
-    const started = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
-    const originalClear = IndexedDBPromised.clearDatabaseForReset;
-    const clear = jest
-      .spyOn(IndexedDBPromised, 'clearDatabaseForReset')
-      .mockImplementation(async (factory, name, ...args) => {
-        if (name === INDEXED_DB_CRYPTO_KEY_DB_NAME) {
-          started.resolve();
-          await release.promise;
-        }
-        await originalClear.call(IndexedDBPromised, factory, name, ...args);
-      });
-    const service = new ServiceApp({ backgroundApi: {} });
-    const startup = service.waitForAppResetDecision();
-    await started.promise;
-    try {
-      await expect(
-        service.resumeInterruptedAppReset('concurrent-desktop-sweep'),
-      ).rejects.toThrow(/reset is .*running/i);
-      expect(
-        clear.mock.calls.filter(
-          ([, name]) => name === INDEXED_DB_CRYPTO_KEY_DB_NAME,
-        ),
-      ).toHaveLength(1);
-    } finally {
-      release.resolve();
-    }
-    await expect(startup).resolves.toBe(false);
-    expect(resetUtils.getIsResetting()).toBe(false);
-  });
-
-  it.each([false, true])(
-    'keeps the reset lock until both sweeps settle after journal initialization fails (automatic: %s)',
-    async (automatic) => {
-      jest.replaceProperty(platformEnv, 'isDesktop', true);
-      jest.spyOn(globalThis.indexedDB, 'databases').mockResolvedValue([]);
-      const operationId = 'fixture-sweep-quota';
-      await writeAppResetMarker({
-        operationId,
-        preserveBackupRecovery: false,
-        desktopIndexedDBCleanup: true,
-      });
-      const put = IDBObjectStore.prototype.put;
-      const journalFailed = Promise.withResolvers<void>();
-      jest.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (
-        this: IDBObjectStore,
-        value: unknown,
-        key,
-      ) {
-        if (
-          this.name === 'control' &&
-          key === 'pending' &&
-          value &&
-          Object.hasOwn(value as object, 'desktopWalletErasure')
-        ) {
-          journalFailed.resolve();
-          throw new DOMException(
-            'fixture reset control full',
-            'QuotaExceededError',
-          );
-        }
-        return put.call(this, value, key);
-      });
-
-      const simple = Promise.withResolvers<void>();
-      const browser = Promise.withResolvers<void>();
-      const original = IndexedDBPromised.clearDatabaseForReset;
-      jest
-        .spyOn(IndexedDBPromised, 'clearDatabaseForReset')
-        .mockImplementation(async (factory, name, ...args) => {
-          if (name === 'OneKeySimpleDB') await simple.promise;
-          if (name === INDEXED_DB_CRYPTO_KEY_DB_NAME) await browser.promise;
-          await original.call(IndexedDBPromised, factory, name, ...args);
-        });
-      const service = new ServiceApp({ backgroundApi: {} });
-      const reset = jest.mocked(localDb.reset);
-      reset.mockClear();
-      const restart = jest
-        .spyOn(service, 'restartApp')
-        .mockResolvedValue(undefined);
-      const startup = automatic ? service.waitForAppResetDecision() : undefined;
-      const continuation = automatic
-        ? undefined
-        : service
-            .resumeInterruptedAppReset(operationId)
-            .catch((error: unknown) => error);
-      await journalFailed.promise;
-      try {
-        await expect(
-          service.cancelInterruptedAppReset(operationId),
-        ).rejects.toThrow(/reset is .*running/i);
-        simple.resolve();
-        await expect(
-          service.cancelInterruptedAppReset(operationId),
-        ).rejects.toThrow(/reset is .*running/i);
-        expect(reset).not.toHaveBeenCalled();
-        expect(restart).not.toHaveBeenCalled();
-      } finally {
-        simple.resolve();
-        browser.resolve();
-      }
-      if (automatic)
-        await expect(service.getInterruptedAppResetId()).resolves.toBe(
-          operationId,
-        );
-      else
-        await expect(continuation).resolves.toHaveProperty(
-          'message',
-          expect.stringContaining('QuotaExceededError'),
-        );
-      await expect(readAppResetMarker()).resolves.toMatchObject({
-        operationId,
-      });
-      await expect(
-        service.cancelInterruptedAppReset(operationId),
-      ).resolves.toBe(true);
-      if (startup) await expect(startup).resolves.toBe(true);
     },
   );
 

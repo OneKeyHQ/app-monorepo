@@ -13,22 +13,17 @@ import type {
   IDBWallet,
   IIndexedDBSchemaMap,
 } from '../../dbs/local/types';
-import type { IDBPTransaction, StoreNames } from 'idb';
-
-type IMigrationStore = StoreNames<IIndexedDBSchemaMap>;
+import type { IDBPTransaction } from 'idb';
 
 // TODO try catch, return error and if count matched
-export async function migrateRecords<
-  T extends { id: string },
-  Stores extends IMigrationStore[],
->({
+export async function migrateRecords<T extends { id: string }>({
   records,
   tx,
   name,
   strict = false,
 }: {
   records: T[];
-  tx: IDBPTransaction<IIndexedDBSchemaMap, Stores, 'readwrite'>;
+  tx: IDBPTransaction<IIndexedDBSchemaMap, ELocalDBStoreNames[], 'readwrite'>;
   name: ELocalDBStoreNames;
   strict?: boolean;
 }): Promise<IMigrateRecordsResult> {
@@ -80,14 +75,12 @@ export async function migrateRecords<
   };
 }
 
-export async function migrateAccountBucketRecords<
-  Stores extends IMigrationStore[],
->({
+export async function migrateAccountBucketRecords({
   tx,
   records,
   strict = false,
 }: {
-  tx: IDBPTransaction<IIndexedDBSchemaMap, Stores, 'readwrite'>;
+  tx: IDBPTransaction<IIndexedDBSchemaMap, ELocalDBStoreNames[], 'readwrite'>;
   records: {
     cloudSyncItem: IDBCloudSyncItem[];
     context: IDBContext[];

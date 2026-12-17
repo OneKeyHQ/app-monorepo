@@ -16,7 +16,6 @@ import {
   appEventBus,
 } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { IndexedDBPromised } from '@onekeyhq/shared/src/IndexedDBPromised';
-import { reportDesktopIndexedDbStartupFault } from '@onekeyhq/shared/src/IndexedDBPromised/desktopIndexedDbFaults';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { EEnterWay } from '@onekeyhq/shared/src/logger/scopes/dex';
 import { appRestart } from '@onekeyhq/shared/src/modules3rdParty/appRestart';
@@ -72,11 +71,9 @@ import {
   APP_RESET_CONTROL_NAME,
   beginAppResetSummary,
   broadcastAppReset,
-  finishAppResetMarker,
   listenForAppReset,
   readAppResetMarker,
   readWalletConnectResetState,
-  recordDesktopWalletErasure,
   runWithAppResetLock,
   saveAppResetSummary,
   unblockWalletMigrationAfterReset,
@@ -284,7 +281,6 @@ class ServiceApp extends ServiceBase {
   private async resetData(
     log: IResetStageLogger = () => {},
     failedStages = new Map<string, unknown>(),
-    walletErasure?: { operationId: string; explicitRetry: boolean },
   ) {
     const runCleanup = (
       stage: string,
@@ -402,16 +398,8 @@ class ServiceApp extends ServiceBase {
     );
 
     const browserDbDeadline = Date.now() + RESET_INDEXEDDB_SWEEP_DEADLINE_MS;
-    const walletCleanups: [string, Promise<unknown>][] = [
-      [
-        'walletDatabase',
-        this.clearResetWalletDatabases(
-          log,
-          failedStages,
-          browserDbDeadline,
-          walletErasure,
-        ),
-      ],
+    const walletCleanups = [
+      this.clearResetWalletDatabases(log, failedStages, browserDbDeadline),
     ];
     if (!platformEnv.isNative) {
       if (platformEnv.isRuntimeBrowser || platformEnv.isExtensionBackground) {
@@ -420,29 +408,27 @@ class ServiceApp extends ServiceBase {
           failedStages,
           browserDbDeadline,
         );
-        walletCleanups.push(['simpleDbCredentials', simpleDbCleanup]);
+        walletCleanups.push(simpleDbCleanup);
         if (!failedStages.size) {
-          walletCleanups.push([
-            'storageBuckets',
+          walletCleanups.push(
             this.clearRemainingStorageBuckets(
               log,
               browserDbDeadline,
               simpleDbCleanup,
             ),
-          ]);
+          );
         }
       }
       if (
         !platformEnv.isDesktop &&
         (platformEnv.isRuntimeBrowser || platformEnv.isExtensionBackground)
       ) {
-        walletCleanups.push([
-          'browserDatabases',
+        walletCleanups.push(
           this.clearRemainingBrowserData(log, failedStages, browserDbDeadline),
-        ]);
+        );
       }
     }
-    await this.settleResetCleanups(failedStages, walletCleanups);
+    await Promise.all(walletCleanups);
 
     if (!platformEnv.isNative) {
       if (platformEnv.isRuntimeBrowser) {
@@ -483,7 +469,6 @@ class ServiceApp extends ServiceBase {
     log: IResetStageLogger,
     failedStages: Map<string, unknown>,
     browserDbDeadline: number,
-    walletErasure?: { operationId: string; explicitRetry: boolean },
   ) {
     const walletLogger = this.walletDatabaseResetLogger;
     const logWalletStage: IResetStageLogger = (...args) =>
@@ -519,37 +504,6 @@ class ServiceApp extends ServiceBase {
         );
       }
     };
-    let marker: IAppResetMarker | undefined;
-    if (platformEnv.isDesktop) {
-      const stage = 'walletErasurePreparation';
-      try {
-        marker = await this.runResetStage(
-          log,
-          stage,
-          async (assertTimeRemaining) => {
-            const pending = await readAppResetMarker();
-            if (
-              walletErasure &&
-              pending?.operationId !== walletErasure.operationId
-            ) {
-              throw new OneKeyLocalError('The pending app reset has changed.');
-            }
-            assertTimeRemaining();
-            if (
-              pending &&
-              !(await recordDesktopWalletErasure(pending.operationId))
-            ) {
-              throw new OneKeyLocalError('The pending app reset has changed.');
-            }
-            return pending;
-          },
-          { deadline: browserDbDeadline, rejoinPending: false },
-        );
-      } catch (error) {
-        failedStages.set(stage, error);
-        return;
-      }
-    }
     const walletCleanups = [
       runWalletCleanup('legacyWalletDatabase', async (canClear) => {
         // The browser clear handles missing databases and surfaces open errors.
@@ -572,8 +526,6 @@ class ServiceApp extends ServiceBase {
               reportAfterMs: platformEnv.isNative
                 ? RESET_LOCAL_STAGE_DEADLINE_MS
                 : Math.max(0, browserDbDeadline - Date.now()),
-              desktopWalletErasureOperationId: marker?.operationId,
-              allowUnreadableDesktopWalletMarker: walletErasure?.explicitRetry,
               onBucketStage: (name, event, details) => {
                 if (event === 'cleared')
                   clearedWalletCredentialBuckets.add(name);
@@ -584,10 +536,7 @@ class ServiceApp extends ServiceBase {
               },
             }),
           () =>
-            (marker
-              ? Object.values(EIndexedDBBucketNames)
-              : WALLET_CREDENTIAL_BUCKETS
-            ).some(
+            WALLET_CREDENTIAL_BUCKETS.some(
               (bucket) =>
                 !clearedWalletCredentialBuckets.has(
                   storageBuckets ? bucket : INDEXED_DB_NAME(bucket),
@@ -626,20 +575,6 @@ class ServiceApp extends ServiceBase {
       }
     }
     await Promise.all(walletCleanups);
-  }
-
-  private async settleResetCleanups(
-    failedStages: Map<string, unknown>,
-    cleanups: [string, Promise<unknown>][],
-  ) {
-    const results = await Promise.allSettled(
-      cleanups.map(([, cleanup]) => cleanup),
-    );
-    results.forEach((result, index) => {
-      const stage = cleanups[index]?.[0];
-      if (stage && result.status === 'rejected')
-        failedStages.set(stage, result.reason);
-    });
   }
 
   private throwIfResetStagesFailed(failedStages: Map<string, unknown>) {
@@ -1207,75 +1142,41 @@ class ServiceApp extends ServiceBase {
 
   private readonly resetStartupDecision = Promise.withResolvers<boolean>();
 
-  private readonly desktopStartupResetCheck = platformEnv.isDesktop
-    ? Promise.withResolvers<void>()
-    : undefined;
-
   private startupResetCheckPromise?: Promise<void>;
 
-  private waitingForDesktopResetDecision = false;
-
   private async runDesktopIndexedDBCleanup(
-    operationId: string,
-    automatic = false,
+    marker: IAppResetMarker,
   ): Promise<boolean> {
     return runWithAppResetLock(async () => {
-      const marker = await readAppResetMarker();
-      if (
-        marker?.operationId !== operationId ||
-        !marker.desktopIndexedDBCleanup ||
-        (automatic && marker.desktopAutoCleanupAttempted)
-      ) {
+      if ((await readAppResetMarker())?.operationId !== marker.operationId) {
         return false;
       }
       resetUtils.startResetting();
-      if (automatic) {
-        // Record the attempt under the same lock that protects the sweep.
-        await writeAppResetMarker({
-          ...marker,
-          desktopAutoCleanupAttempted: true,
-        });
-      }
-      if (this.resetMarker?.operationId !== operationId) {
-        this.completedResetCleanups.clear();
-        this.deleteClearedBrowserDatabases = undefined;
-        this.walletDatabaseResetLogger = undefined;
-      }
-      this.resetMarker = marker;
       const log = this.buildResetLogger(marker);
       this.walletDatabaseResetLogger ??= { log };
       this.walletDatabaseResetLogger.log = log;
       const failedStages = new Map<string, unknown>();
       const deadline = Date.now() + RESET_INDEXEDDB_SWEEP_DEADLINE_MS;
-      await this.settleResetCleanups(failedStages, [
-        [
-          'walletDatabase',
-          this.clearResetWalletDatabases(log, failedStages, deadline, {
-            operationId,
-            explicitRetry: !automatic,
-          }),
-        ],
-        [
-          'simpleDbCredentials',
-          this.clearSimpleDbCredentials(log, failedStages, deadline),
-        ],
-        [
-          'browserDatabases',
-          this.clearRemainingBrowserData(log, failedStages, deadline),
-        ],
+      await Promise.all([
+        this.clearResetWalletDatabases(log, failedStages, deadline),
+        this.clearSimpleDbCredentials(log, failedStages, deadline),
+        this.clearRemainingBrowserData(log, failedStages, deadline),
       ]);
       this.throwIfResetStagesFailed(failedStages);
-      await this.finishAppReset(log, operationId);
-      this.resetMarker = undefined;
-      this.waitingForDesktopResetDecision = false;
+      await this.runOptionalResetCleanup(
+        log,
+        'walletMigrationBlock',
+        () => unblockWalletMigrationAfterReset(marker.operationId),
+        { timeoutMs: RESET_INDEXEDDB_SWEEP_DEADLINE_MS },
+      );
+      await this.finishAppReset(log);
       resetUtils.endResetting();
       return true;
     });
   }
 
   async waitForAppResetDecision(): Promise<boolean> {
-    const startupCheck =
-      this.desktopStartupResetCheck ?? Promise.withResolvers<void>();
+    const startupCheck = Promise.withResolvers<void>();
     this.startupResetCheckPromise = startupCheck.promise;
     let pendingDecision = false;
     try {
@@ -1287,7 +1188,7 @@ class ServiceApp extends ServiceBase {
         this.backgroundApi.serviceCloudBackupV2.beginLocalRecoveryReset();
       });
       const browserResetState =
-        platformEnv.isDesktop || (platformEnv.isWeb && !platformEnv.isJest)
+        platformEnv.isWeb && !platformEnv.isDesktop && !platformEnv.isJest
           ? await readWalletConnectResetState()
           : undefined;
       if (browserResetState) {
@@ -1296,42 +1197,37 @@ class ServiceApp extends ServiceBase {
           generation: browserResetState.generation,
         });
       }
-      let marker =
-        platformEnv.isDesktop || !browserResetState
-          ? await readAppResetMarker()
-          : undefined;
+      const marker = browserResetState ? undefined : await readAppResetMarker();
       if (
         platformEnv.isDesktop &&
         marker?.desktopIndexedDBCleanup &&
         !marker.desktopAutoCleanupAttempted
       ) {
+        resetUtils.startResetting();
         try {
-          if (await this.runDesktopIndexedDBCleanup(marker.operationId, true)) {
-            return false;
-          }
+          // Persist the single-attempt flag before running cleanup so a crash
+          // or failure never causes an automatic cleanup/restart loop.
+          await runWithAppResetLock(async () => {
+            const current = await readAppResetMarker();
+            if (
+              current?.operationId === marker.operationId &&
+              !current.desktopAutoCleanupAttempted
+            ) {
+              await writeAppResetMarker({
+                ...current,
+                desktopAutoCleanupAttempted: true,
+              });
+            }
+          });
+          await this.runDesktopIndexedDBCleanup(marker);
         } catch {
           await saveAppResetSummary('reset-failed');
           this.backgroundApi.serviceLogger?.markResetFailed?.();
+          pendingDecision = true;
         }
-        marker = await readAppResetMarker();
-        if (!marker && resetUtils.getIsResetting()) {
-          // Another renderer may have completed the reset while this one was
-          // isolated. This renderer must reload before using wallet storage.
-          await this.restartApp({
-            mode: EAppRestartMode.All,
-            reason: 'auth.resetData',
-          });
-          return true;
-        }
-      }
-      if (
-        platformEnv.isDesktop
-          ? marker?.operationId
-          : (browserResetState?.pending ?? marker?.operationId)
-      ) {
+      } else if (browserResetState?.pending ?? marker?.operationId) {
         resetUtils.startResetting();
         pendingDecision = true;
-        this.waitingForDesktopResetDecision = platformEnv.isDesktop === true;
       }
     } finally {
       startupCheck.resolve();
@@ -1345,30 +1241,8 @@ class ServiceApp extends ServiceBase {
 
   @backgroundMethod()
   async getInterruptedAppResetId(): Promise<string | undefined> {
-    await (this.desktopStartupResetCheck?.promise ??
-      this.startupResetCheckPromise);
-    const marker = await readAppResetMarker();
-    if (!marker && this.waitingForDesktopResetDecision) {
-      // A different renderer finished the operation. This renderer is still
-      // isolated and needs to reload before it can initialize wallet storage.
-      const error = new DOMException(
-        'The pending app reset has changed',
-        'InvalidStateError',
-      );
-      this.reportTerminalResetStartupFault(error);
-      throw error;
-    }
-    return marker?.operationId;
-  }
-
-  private reportTerminalResetStartupFault(error: unknown) {
-    reportDesktopIndexedDbStartupFault(
-      APP_RESET_CONTROL_NAME,
-      'open',
-      error,
-      undefined,
-      { terminal: true },
-    );
+    await this.startupResetCheckPromise;
+    return (await readAppResetMarker())?.operationId;
   }
 
   @backgroundMethod()
@@ -1377,20 +1251,17 @@ class ServiceApp extends ServiceBase {
       if ((await readAppResetMarker())?.operationId !== operationId) {
         return false;
       }
-      await finishAppResetMarker(operationId, 'cancelled');
+      await writeAppResetMarker();
       this.resetMarker = undefined;
-      this.waitingForDesktopResetDecision = false;
+      if (!platformEnv.isNative) {
+        await unblockWalletMigrationAfterReset(operationId);
+      }
       broadcastAppReset('cancelled');
       this.resetStartupDecision.resolve(true);
-      try {
-        await this.restartApp({
-          mode: EAppRestartMode.All,
-          reason: 'auth.resetData',
-        });
-      } catch (error) {
-        this.reportTerminalResetStartupFault(error);
-        throw error;
-      }
+      await this.restartApp({
+        mode: EAppRestartMode.All,
+        reason: 'auth.resetData',
+      });
       return true;
     });
   }
@@ -1400,7 +1271,7 @@ class ServiceApp extends ServiceBase {
     const marker = await readAppResetMarker();
     if (marker?.operationId !== operationId) return false;
     if (marker.desktopIndexedDBCleanup && platformEnv.isDesktop) {
-      const completed = await this.runDesktopIndexedDBCleanup(operationId);
+      const completed = await this.runDesktopIndexedDBCleanup(marker);
       if (completed) this.resetStartupDecision.resolve(false);
       return false;
     }
@@ -1437,11 +1308,7 @@ class ServiceApp extends ServiceBase {
       this.resetMarker = currentMarker;
       this.backgroundApi.serviceLogger?.beginResetAttempt?.();
       try {
-        await this.resetAppInternal(
-          currentMarker,
-          tryRemote && !pendingMarker,
-          Boolean(expectedOperationId),
-        );
+        await this.resetAppInternal(currentMarker, tryRemote && !pendingMarker);
         return true;
       } catch (error) {
         await saveAppResetSummary('reset-failed');
@@ -1470,9 +1337,9 @@ class ServiceApp extends ServiceBase {
     };
   }
 
-  private async finishAppReset(log: IResetStageLogger, operationId: string) {
+  private async finishAppReset(log: IResetStageLogger) {
     await this.runResetStage(log, 'clearResetMarker', () =>
-      finishAppResetMarker(operationId, 'completed'),
+      writeAppResetMarker(),
     );
     const deleteDatabases = this.deleteClearedBrowserDatabases;
     this.deleteClearedBrowserDatabases = undefined;
@@ -1481,11 +1348,7 @@ class ServiceApp extends ServiceBase {
     broadcastAppReset('completed');
   }
 
-  private async resetAppInternal(
-    marker: IAppResetMarker,
-    tryRemote: boolean,
-    explicitRetry = false,
-  ) {
+  private async resetAppInternal(marker: IAppResetMarker, tryRemote: boolean) {
     const log = this.buildResetLogger(marker);
     // Pending wallet erasure can outlive an attempt and be joined by its retry.
     this.walletDatabaseResetLogger ??= { log };
@@ -1608,11 +1471,8 @@ class ServiceApp extends ServiceBase {
     await this.runResetCleanup(log, failedStages, 'keylessStorage', () =>
       this.backgroundApi.serviceKeylessWallet?.eraseKeylessStorageForAppReset(),
     );
-    await this.resetData(log, failedStages, {
-      operationId: marker.operationId,
-      explicitRetry,
-    });
-    if (!platformEnv.isNative && !platformEnv.isDesktop) {
+    await this.resetData(log, failedStages);
+    if (!platformEnv.isNative) {
       // resetData already requires the credential-bearing wallet stores and
       // legacy migration sources (account, backupAccount, OneKeyV5) to be
       // cleared; timeouts on non-credential buckets should not keep future
@@ -1642,7 +1502,7 @@ class ServiceApp extends ServiceBase {
       );
       this.resetMarker = nextMarker;
     } else {
-      await this.finishAppReset(log, marker.operationId);
+      await this.finishAppReset(log);
     }
 
     await this.restartAfterAppReset(log);

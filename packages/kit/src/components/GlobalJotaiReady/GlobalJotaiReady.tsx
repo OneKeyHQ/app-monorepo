@@ -80,18 +80,6 @@ async function waitForJotaiReadyOnWebOrDesktop(): Promise<boolean> {
   (globalThis as Record<string, unknown>).__ONEKEY_COLD_START_GATE_TIMEOUT__ =
     true;
 
-  if (!ready) {
-    reportDesktopIndexedDbStartupFault(
-      'OneKeyGlobalStates',
-      'open',
-      new DOMException(
-        'Persistent startup state is still unavailable',
-        'TimeoutError',
-      ),
-      undefined,
-      { provisional: true },
-    );
-  }
   return ready;
 }
 
@@ -162,8 +150,26 @@ export function GlobalJotaiReady({ children }: { children: any }) {
     if (isWebOrDesktop) {
       void waitForJotaiReadyOnWebOrDesktop().then(async (ready) => {
         if (!ready) {
-          await globalJotaiStorageReadyHandler.ready;
-          clearDesktopIndexedDbStartupFault();
+          // A slow migration is not a storage failure. Keep the wallet gated,
+          // and offer a retry only if startup remains stalled.
+          const result = await withTimeout(
+            globalJotaiStorageReadyHandler.ready,
+            25_000,
+          );
+          if (result === 'timeout' && isMounted) {
+            const stalled = reportDesktopIndexedDbStartupFault(
+              'OneKeyGlobalStates',
+              'open',
+              new DOMException(
+                'Persistent startup state is still unavailable',
+                'TimeoutError',
+              ),
+              undefined,
+              { provisional: true },
+            );
+            await globalJotaiStorageReadyHandler.ready;
+            if (stalled) clearDesktopIndexedDbStartupFault(stalled);
+          }
         }
         release();
       });

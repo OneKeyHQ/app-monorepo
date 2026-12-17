@@ -79,9 +79,6 @@ export type IDesktopApiLegacy = IDesktopApiGlobal & {
   qrScanner?: IDesktopQrScanner;
   // Older binaries omit this capability and cannot consume UA bridge headers.
   supportsCustomUserAgent?: boolean;
-  // The built-in renderer can reopen v22 wallet buckets after an OTA rollback.
-  supportsWalletBucketVersion22?: boolean;
-  maxWalletBucketVersion?: number;
   on: (
     channel: string,
     func: (...args: any[]) => any,

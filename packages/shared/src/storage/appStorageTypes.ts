@@ -61,13 +61,9 @@ export type AsyncStorageStatic = {
 };
 
 export interface IAppStorage extends AsyncStorageStatic {
-  getRawItems?: (keys: readonly string[]) => Promise<unknown[]>;
   patchObjectItem?: (
     key: string,
     patch: Record<string, unknown>,
-    options?: IDBTransactionOptions & {
-      validateCurrent?: (value: unknown) => void;
-    },
   ) => Promise<void>;
   syncStorage: ISyncStorage;
   secureStorage: ISecureStorage;
@@ -82,8 +78,4 @@ export type IAppStorageHub = {
   _webStorageLegacy: IAppStorage | undefined;
   $webStorageSimpleDB: IAppStorage | undefined;
   $webStorageGlobalStates: IAppStorage | undefined;
-  readExistingGlobalStatesItem?: (
-    key: string,
-    signal?: AbortSignal,
-  ) => Promise<unknown>;
 };

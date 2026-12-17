@@ -247,9 +247,6 @@ const desktopApi = {
   supportsShareImageFile: platformInfo.supportsShareImageFile,
   supportsFloatingChart: platformInfo.supportsFloatingChart,
   supportsCustomUserAgent: true,
-  supportsWalletBucketVersion22: true,
-  // Raise with the schema shipped in the built-in renderer.
-  maxWalletBucketVersion: 22,
   isDev,
   channel: platformInfo.channel,
   ready: () => ipcRenderer.send(ipcMessageKeys.APP_READY),

@@ -6,10 +6,7 @@ import errorUtils from '../errors/utils/errorUtils';
 import { EAppEventBusNames, appEventBus } from '../eventBus/appEventBus';
 import { IndexedDBPromised } from '../IndexedDBPromised';
 import { reportDesktopIndexedDbFault } from '../IndexedDBPromised/desktopIndexedDbFaults';
-import {
-  readExistingIndexedDb,
-  readPersistedAppResetState,
-} from '../IndexedDBPromised/readExistingIndexedDb';
+import { readPersistedAppResetState } from '../IndexedDBPromised/readExistingIndexedDb';
 import platformEnv from '../platformEnv';
 import storageChecker from '../storageChecker/storageChecker';
 import resetUtils from '../utils/resetUtils';
@@ -205,61 +202,6 @@ class WebStorage implements AsyncStorageStatic {
     legacyKeyPrefix: EWebStorageKeyPrefix;
   }) {
     this.tableName = tableName;
-    this.readExistingItem = async (key, signal) => {
-      const factory = globalThis.indexedDB;
-      if (!factory || signal?.aborted || !key.startsWith(legacyKeyPrefix)) {
-        return undefined;
-      }
-      const buckets = (globalThis.navigator as INavigator | undefined)
-        ?.storageBuckets;
-      let target: IDBFactory | undefined = factory;
-      if (buckets) {
-        const names = await buckets.keys();
-        if (signal?.aborted) return undefined;
-        target = names.includes(bucketName)
-          ? (await buckets.open(bucketName)).indexedDB
-          : undefined;
-      }
-      if (signal?.aborted) return undefined;
-      const current = target
-        ? await readExistingIndexedDb(
-            target,
-            dbName,
-            async (db) => {
-              if (!db.objectStoreNames.contains(tableName)) {
-                throw new DOMException(
-                  'Storage table is unavailable',
-                  'InvalidStateError',
-                );
-              }
-              const tx = db.transaction(tableName);
-              const [value, count] = await Promise.all([
-                tx.store.get(key) as Promise<unknown>,
-                tx.store.count(),
-                tx.done,
-              ]);
-              return { value, count };
-            },
-            { checkListing: true, signal },
-          )
-        : undefined;
-      if (signal?.aborted) return undefined;
-      if (
-        current?.count ||
-        legacyKeyPrefix === EWebStorageKeyPrefix.AppStorage
-      ) {
-        return current?.value;
-      }
-      return readExistingIndexedDb(
-        factory,
-        LEGACY_STORAGE_DB_NAME,
-        async (db) =>
-          db.objectStoreNames.contains('keyvaluepairs')
-            ? (db.get('keyvaluepairs', key) as Promise<unknown>)
-            : undefined,
-        { checkListing: true, signal },
-      );
-    };
     // eslint-disable-next-line no-async-promise-executor
     this.initIndexed = async () => {
       const indexed = new IndexedDBPromised({
@@ -289,12 +231,6 @@ class WebStorage implements AsyncStorageStatic {
       return indexed;
     };
   }
-
-  // Startup recovery only needs one preference before regular storage is ready.
-  readonly readExistingItem: (
-    key: string,
-    signal?: AbortSignal,
-  ) => Promise<unknown>;
 
   private initIndexed: () => Promise<IndexedDBPromised>;
 
@@ -375,20 +311,6 @@ class WebStorage implements AsyncStorageStatic {
     // return localforage.keys();
   }
 
-  async getRawItems(keys: readonly string[]): Promise<unknown[]> {
-    const indexed = await this.indexed;
-    const tx = await indexed.transactionAsync([this.tableName], 'readonly');
-    const [items] = await Promise.all([
-      Promise.all(
-        keys.map(
-          (key): Promise<unknown> => tx.objectStore(this.tableName).get(key),
-        ),
-      ),
-      tx.done,
-    ]);
-    return items;
-  }
-
   async getAllEntries(): Promise<Map<string, any>> {
     const indexed = await this.indexed;
     return indexed.getAllEntries(this.tableName);
@@ -424,21 +346,11 @@ class WebStorage implements AsyncStorageStatic {
 
   // Use this for partial persisted settings updates that must not race an
   // independent read and write. Keep the existing string/object representation.
-  async patchObjectItem(
-    key: string,
-    patch: Record<string, unknown>,
-    options?: IDBTransactionOptions & {
-      validateCurrent?: (value: unknown) => void;
-    },
-  ) {
+  async patchObjectItem(key: string, patch: Record<string, unknown>) {
     resetUtils.checkNotInResetting();
     this.checkDiskFull({ method: 'patchObjectItem', key });
     const indexed = await this.indexed;
-    const tx = await indexed.transactionAsync(
-      [this.tableName],
-      'readwrite',
-      options,
-    );
+    const tx = await indexed.transactionAsync([this.tableName], 'readwrite');
     void tx.done.catch(() => undefined);
     const store = tx.objectStore(this.tableName);
     try {
@@ -452,7 +364,6 @@ class WebStorage implements AsyncStorageStatic {
       ) {
         throw new OneKeyLocalError('Invalid persisted settings record.');
       }
-      options?.validateCurrent?.(current);
       const next = { ...current, ...patch };
       await store.put(
         typeof stored === 'string' ? JSON.stringify(next) : next,

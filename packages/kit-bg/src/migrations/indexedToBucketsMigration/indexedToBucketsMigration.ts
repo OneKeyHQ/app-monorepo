@@ -41,7 +41,8 @@ async function legacyDbExists(): Promise<boolean> {
   try {
     const databases = await globalThis.indexedDB.databases();
     return databases.some((db) => db.name === LEGACY_INDEXED_DB_NAME);
-  } catch {
+  } catch (error) {
+    if (platformEnv.isDesktop) throw error;
     return false;
   }
 }
@@ -90,7 +91,7 @@ async function checkCurrentDBIsMigrated({
     walletCount > 3 ||
     credentialCount > 0 ||
     accountCount > 0 ||
-    Boolean(context && context.verifyString !== DEFAULT_VERIFY_STRING) ||
+    context?.verifyString !== DEFAULT_VERIFY_STRING ||
     Boolean(context?.nextHD && context?.nextHD > 1) ||
     Boolean(context?.nextWalletNo && context?.nextWalletNo > 1);
 
@@ -108,10 +109,11 @@ async function checkCurrentDBIsMigrated({
   };
 }
 
-async function migrateBackupedDataToBucket(
-  result: ICheckCurrentDBIsMigratedToBucketResult,
-) {
-  const { isMigrated, accountBucket, backupAccountBucket } = result;
+async function migrateBackupedDataToBucket({
+  isMigrated,
+  accountBucket,
+  backupAccountBucket,
+}: ICheckCurrentDBIsMigratedToBucketResult) {
   if (platformEnv.isWebDappMode) {
     return;
   }
@@ -176,18 +178,15 @@ async function migrateBackupedDataToBucket(
   await timerUtils.wait(1000);
 }
 
-async function migrateOneKeyV5LegacyDBToBucket(
-  result: ICheckCurrentDBIsMigratedToBucketResult,
-) {
-  const {
-    isMigrated,
-    accountBucket,
-    addressBucket,
-    archiveBucket,
-    accountCount,
-    walletCount,
-    contextCount,
-  } = result;
+async function migrateOneKeyV5LegacyDBToBucket({
+  isMigrated,
+  accountBucket,
+  addressBucket,
+  archiveBucket,
+  accountCount,
+  walletCount,
+  contextCount,
+}: ICheckCurrentDBIsMigratedToBucketResult) {
   if (isMigrated) {
     console.log(
       'migrateOneKeyV5LegacyDBToBucket skipped:  bucketDB is migrated already',
@@ -202,6 +201,7 @@ async function migrateOneKeyV5LegacyDBToBucket(
     return;
   }
 
+  if (platformEnv.isDesktop) await legacyIndexedDb.open(true);
   const legacyContextCount = await legacyIndexedDb.count(
     ELocalDBStoreNames.Context,
   );
@@ -277,9 +277,11 @@ async function migrateOneKeyV5LegacyDBToBucket(
     ...(await migrateAccountBucketRecords({
       tx: accountBucketTx,
       records: updateRecords,
+      strict: platformEnv.isDesktop,
     })),
   );
 
+  if (platformEnv.isDesktop) await accountBucketTx.done;
   // Do not update backup data from legacy database, it will overwrite the backup data
   // const backupAccountBucketTx = backupAccountBucket.transaction(
   //   objectStoreNames,
@@ -303,11 +305,13 @@ async function migrateOneKeyV5LegacyDBToBucket(
     await migrateRecords({
       tx: addressBucketTx,
       name: ELocalDBStoreNames.Address,
+      strict: platformEnv.isDesktop,
       records: legacyAddresses,
     }),
   );
   // #endregion
 
+  if (platformEnv.isDesktop) await addressBucketTx.done;
   // #region migrate archive bucket
   const archiveBucketTx = await archiveBucket.transactionAsync(
     INDEXED_DB_BUCKET_PRESET_STORE_NAMES[EIndexedDBBucketNames.archive],
@@ -317,6 +321,7 @@ async function migrateOneKeyV5LegacyDBToBucket(
     await migrateRecords({
       tx: archiveBucketTx,
       name: ELocalDBStoreNames.SignedMessage,
+      strict: platformEnv.isDesktop,
       records: legacySignedMessages,
     }),
   );
@@ -324,6 +329,7 @@ async function migrateOneKeyV5LegacyDBToBucket(
     await migrateRecords({
       tx: archiveBucketTx,
       name: ELocalDBStoreNames.SignedTransaction,
+      strict: platformEnv.isDesktop,
       records: legacySignedTransactions,
     }),
   );
@@ -331,11 +337,13 @@ async function migrateOneKeyV5LegacyDBToBucket(
     await migrateRecords({
       tx: archiveBucketTx,
       name: ELocalDBStoreNames.ConnectedSite,
+      strict: platformEnv.isDesktop,
       records: legacyConnectedSites,
     }),
   );
   // #endregion
 
+  if (platformEnv.isDesktop) await archiveBucketTx.done;
   // #region migrate cloud sync bucket
 
   // const cloudSyncBucketTx = cloudSyncBucket.transaction(
@@ -359,7 +367,6 @@ async function migrateOneKeyV5LegacyDBToBucket(
     accountCount,
     walletCount,
     contextCount,
-
     _legacy: {
       legacyContextCount,
       legacyAccountCount,
@@ -368,6 +375,8 @@ async function migrateOneKeyV5LegacyDBToBucket(
   });
 
   await timerUtils.wait(1000);
+
+  return true;
 }
 
 export default {

@@ -10,10 +10,7 @@ import {
   getDefaultLocale,
   getLocaleMessages,
 } from '@onekeyhq/shared/src/locale/getDefaultLocale';
-import { LOCALES_KEYS } from '@onekeyhq/shared/src/locale/localeOptions';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-
-const PREFERENCE_TIMEOUT_MS = 500;
 
 function subscribe(listener: () => void) {
   return appLocale.onLocaleChange(listener);
@@ -24,23 +21,8 @@ function getAppIntl() {
 }
 
 export async function resolveDesktopRecoveryIntl() {
-  const controller = new AbortController();
-  let timeout: ReturnType<typeof setTimeout> | undefined;
-  const preference = await Promise.race([
-    import('@onekeyhq/kit-bg/src/states/jotai/jotaiStorage')
-      .then(({ getDesktopStartupLocalePreference }) =>
-        getDesktopStartupLocalePreference(controller.signal),
-      )
-      .catch(() => undefined),
-    new Promise<undefined>((resolve) => {
-      timeout = setTimeout(() => {
-        controller.abort();
-        resolve(undefined);
-      }, PREFERENCE_TIMEOUT_MS);
-    }),
-  ]).finally(() => clearTimeout(timeout));
-  const locale =
-    LOCALES_KEYS.find((key) => key === preference) ?? getDefaultLocale();
+  // A storage error must not open or migrate a database to render its own UI.
+  const locale = getDefaultLocale();
   const messages = await getLocaleMessages(locale);
   return createIntl({ locale, messages });
 }

@@ -147,8 +147,8 @@ describe('ServiceBootstrap Desktop app session restore', () => {
         localDb,
         'restoreHyperLiquidAgentSecretSession',
       );
-      const storageReady = jest.fn();
-      const initialization = service.initCritical(storageReady);
+      const storageReady = jest.mocked(getDesktopStartupPasswordState);
+      const initialization = service.initCritical();
       await waiting.promise;
       expect(storageReady).not.toHaveBeenCalled();
       expect(restoreSession).not.toHaveBeenCalled();

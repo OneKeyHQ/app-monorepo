@@ -1,7 +1,6 @@
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import BootRecovery from '@onekeyhq/shared/src/modules/BootRecovery';
 
-import { OneKeyLocalError } from '../../errors';
 import platformEnv from '../../platformEnv';
 
 import type { IAppRestart, IAppRestartOptions } from './types';
@@ -35,11 +34,7 @@ export const appRestart: IAppRestart = async (opts: IAppRestartOptions) => {
   }
 
   if (platformEnv.isDesktop) {
-    const system = globalThis.desktopApiProxy?.system;
-    if (typeof system?.reload !== 'function') {
-      throw new OneKeyLocalError('Desktop reload is unavailable');
-    }
-    await system.reload();
+    await globalThis.desktopApiProxy?.system?.reload?.();
     return;
   }
   if (platformEnv.isExtensionBackground) {

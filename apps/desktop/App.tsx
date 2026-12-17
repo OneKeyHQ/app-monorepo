@@ -14,6 +14,7 @@ import {
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { debugLandingLog } from '@onekeyhq/shared/src/performance/init';
 import { ErrorBoundarySimple } from '@onekeyhq/kit/src/components/ErrorBoundary';
+import { DesktopIndexedDbRecovery } from '@onekeyhq/kit/src/provider/Container/DesktopIndexedDbRecovery/index.desktop';
 import { TrayPanel } from '@onekeyhq/kit/src/views/Tray/TrayPanel';
 import { TRAY_IPC } from '@onekeyhq/shared/src/types/desktop/tray';
 import type { ITrayData } from '@onekeyhq/shared/src/types/desktop/tray';
@@ -210,6 +211,7 @@ export default function App(props: ComponentProps<typeof IKitProvider>) {
   }
   return (
     <ErrorBoundarySimple>
+      <DesktopIndexedDbRecovery />
       <KitProvider {...props} />
     </ErrorBoundarySimple>
   );

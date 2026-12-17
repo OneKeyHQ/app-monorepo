@@ -573,17 +573,13 @@ class BackgroundApiBase implements IBackgroundApiBridge {
     return bridgeStates[0];
   }
 
-  constructor(waitForStorageReset?: Promise<void>) {
+  constructor() {
     this.cycleDepsCheck();
     jotaiBgSync.setBackgroundApi(this as any);
-    this.allAtoms = waitForStorageReset
-      ? waitForStorageReset.then(() => jotaiInit())
-      : jotaiInit();
-    if (platformEnv.isDesktop) {
-      // Startup storage failures are surfaced by the recovery gate. Keep this
-      // promise rejected for callers without emitting an unhandled rejection.
-      void this.allAtoms.catch(() => undefined);
-    }
+    this.allAtoms = jotaiInit();
+    // Keep the original rejection for API callers. Jotai reports the fault to
+    // the desktop recovery dialog even before the first RPC.
+    if (platformEnv.isDesktop) void this.allAtoms.catch(() => undefined);
     if (process.env.NODE_ENV !== 'production') {
       appGlobals.$$backgroundApi = this as any;
     }

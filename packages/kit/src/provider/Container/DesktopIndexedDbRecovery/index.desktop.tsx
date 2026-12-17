@@ -77,22 +77,12 @@ function RecoveryDialog({
   }, []);
 
   let title: { id: ETranslations; defaultMessage: string };
-  let description = {
+  const description = {
     id: ETranslations.desktop_indexeddb_recovery__desc,
     defaultMessage:
       'Click Retry to reload OneKey. If that doesn’t work, quit the app. Contact support before resetting OneKey or restoring your wallet.',
   };
-  if (fault.category === 'backup-confirmation') {
-    title = {
-      id: ETranslations.desktop_indexeddb_backup_confirmation__title,
-      defaultMessage: 'Wallet backup found on this device',
-    };
-    description = {
-      id: ETranslations.desktop_indexeddb_backup_confirmation__desc,
-      defaultMessage:
-        'We couldn’t verify that this backup belongs to your current wallet. Don’t delete your data. Contact support before restoring the backup.',
-    };
-  } else if (fault.phase === 'read') {
+  if (fault.phase === 'read') {
     title = {
       id: ETranslations.desktop_indexeddb_read_error__title,
       defaultMessage: 'Some data couldn’t be read',

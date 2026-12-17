@@ -124,7 +124,6 @@ async function prepareDesktopStartupState() {
 export function getDesktopStartupPasswordState() {
   desktopStartupState ??= prepareDesktopStartupState().catch(
     (error: unknown) => {
-      desktopStartupState = undefined;
       reportDesktopIndexedDbStartupFault('OneKeyGlobalStates', 'read', error);
       throw error;
     },
@@ -257,9 +256,17 @@ async function jotaiInitImpl() {
     await migrateToMMKVIfNeeded();
   }
 
+  // The existing interrupted-reset UI mounts inside GlobalJotaiReady.
+  // Do not open the wallet while that decision is pending.
+  const checkDesktopWallet =
+    platformEnv.isDesktop &&
+    !isTravelModeActive &&
+    !(await (
+      await import('../../services/appResetState')
+    ).readAppResetMarker());
   const [allAtoms, preloadedStorage] = await Promise.all([
     import('./atoms'),
-    platformEnv.isDesktop && !isTravelModeActive
+    checkDesktopWallet
       ? getDesktopStartupPasswordState().then(({ storage }) => storage)
       : preloadAtomStorageValues(isTravelModeActive),
   ]);
@@ -481,6 +488,8 @@ async function jotaiInitImpl() {
 
 export async function jotaiInit() {
   jotaiInitPromise ??= jotaiInitImpl().catch((error: unknown) => {
+    // Keep a failed snapshot shared with bootstrap until this attempt ends.
+    desktopStartupState = undefined;
     jotaiInitPromise = undefined;
     if (platformEnv.isDesktop) {
       reportDesktopIndexedDbStartupFault('OneKeyGlobalStates', 'read', error);

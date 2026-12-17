@@ -112,24 +112,12 @@ export const buildAppStorageFactory = (
   };
 
   // The Native AsyncStorage Proxy throws on reads of unsupported methods.
-  const originalGetRawItems =
-    'getRawItems' in storage ? storage.getRawItems : undefined;
-  if (typeof originalGetRawItems === 'function') {
-    storage.getRawItems = async (keys) =>
-      travelModeManager.getRuntimeEnvironmentSync().persistence.run({
-        operation: () => originalGetRawItems.call(storage, keys),
-        onBlocked: () => {
-          throw new OneKeyLocalError('Settings storage is not available.');
-        },
-      });
-  }
   const originalPatchObjectItem =
     'patchObjectItem' in storage ? storage.patchObjectItem : undefined;
   if (typeof originalPatchObjectItem === 'function') {
-    storage.patchObjectItem = async (key, patch, options) =>
+    storage.patchObjectItem = async (key, patch) =>
       travelModeManager.getRuntimeEnvironmentSync().persistence.run({
-        operation: () =>
-          originalPatchObjectItem.call(storage, key, patch, options),
+        operation: () => originalPatchObjectItem.call(storage, key, patch),
         onBlocked: () => {
           throw new OneKeyLocalError('Settings storage is not available.');
         },

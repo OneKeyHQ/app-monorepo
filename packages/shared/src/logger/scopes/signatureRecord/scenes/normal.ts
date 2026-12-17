@@ -1,4 +1,9 @@
-import type { classifyStorageError } from '@onekeyhq/shared/src/IndexedDBPromised/desktopIndexedDbFaults';
+import { devOnlyData } from '@onekeyhq/shared/src/utils/devModeUtils';
+import type {
+  IBaseConnectedSite,
+  ICreateSignedMessageParams,
+  ICreateSignedTransactionParams,
+} from '@onekeyhq/shared/types/signatureRecord';
 
 import { BaseScene } from '../../../base/baseScene';
 import { LogToLocal } from '../../../base/decorators';
@@ -6,28 +11,34 @@ import { LogToLocal } from '../../../base/decorators';
 export class NormalScene extends BaseScene {
   @LogToLocal({ level: 'error' })
   public failToCreateSignedTransaction({
-    category,
+    params,
+    error,
   }: {
-    category: ReturnType<typeof classifyStorageError>;
+    params: ICreateSignedTransactionParams;
+    error: string;
   }) {
-    return [{ category }];
+    return [params, devOnlyData(error)];
   }
 
   @LogToLocal({ level: 'error' })
   public failToCreateSignedMessage({
-    category,
+    params,
+    error,
   }: {
-    category: ReturnType<typeof classifyStorageError>;
+    params: ICreateSignedMessageParams;
+    error: string;
   }) {
-    return [{ category }];
+    return [params, devOnlyData(error)];
   }
 
   @LogToLocal({ level: 'error' })
   public failToAddConnectedSite({
-    category,
+    params,
+    error,
   }: {
-    category: ReturnType<typeof classifyStorageError>;
+    params: IBaseConnectedSite;
+    error: string;
   }) {
-    return [{ category }];
+    return [params, devOnlyData(error)];
   }
 }

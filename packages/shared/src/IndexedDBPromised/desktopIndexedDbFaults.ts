@@ -20,10 +20,10 @@ const archiveStores = [
 const storesByDatabase = new Map<string, readonly string[]>([
   ['desktop-profile', []],
   ['OneKeyV5', [...walletStores, ...archiveStores, 'Address']],
-  ['OneKeyV5-account', [...walletStores, 'LegacyBucketMigration']],
+  ['OneKeyV5-account', [...walletStores]],
   ['OneKeyV5-backup-account', walletStores],
-  ['OneKeyV5-address', ['Address', 'LegacyBucketMigration']],
-  ['OneKeyV5-archive', [...archiveStores, 'LegacyBucketMigration']],
+  ['OneKeyV5-address', ['Address']],
+  ['OneKeyV5-archive', [...archiveStores]],
   ['OneKeyStorage', ['keyvaluepairs']],
   ['onekey-app-reset-control', ['control']],
   ['OneKeyAppStorage', ['keyvaluepairs']],
@@ -66,30 +66,11 @@ export function isIndexedDbUnreadableValue(error: unknown): boolean {
   );
 }
 
-const backupReceiptFailures = new WeakMap<
-  object,
-  'backup-receipt-authorization' | 'backup-receipt-fingerprint'
->();
-
-export function createDesktopBackupReceiptError(
-  reason: 'backup-receipt-authorization' | 'backup-receipt-fingerprint',
-) {
-  const error = new DOMException(
-    'Desktop backup restore receipt does not match the wallet database',
-    'InvalidStateError',
-  );
-  backupReceiptFailures.set(error, reason);
-  return error;
-}
-
 function asErrorObject(error: unknown) {
   return typeof error === 'object' && error !== null ? error : undefined;
 }
 
 export function classifyStorageError(error: unknown) {
-  const errorObject = asErrorObject(error);
-  const receiptFailure = errorObject && backupReceiptFailures.get(errorObject);
-  if (receiptFailure) return receiptFailure;
   const { name, message } = getErrorDetails(error);
   if (isIndexedDbMissingRecordFile(error)) return 'missing-record-file';
   if (isIndexedDbUnreadableValue(error)) return 'unreadable';
@@ -116,11 +97,6 @@ export function classifyStorageError(error: unknown) {
   if (name === 'InvalidPersistedPasswordState') return 'password-state-invalid';
   if (name === 'WalletPasswordStateMismatch') return 'password-state-mismatch';
   if (name === 'WalletBucketMissing') return 'wallet-bucket-missing';
-  if (name === 'WalletBackupConfirmationRequired') return 'backup-confirmation';
-  if (name === 'LegacyMigrationStateUnknown')
-    return 'legacy-migration-ambiguous';
-  if (name === 'LegacyMigrationMarkerInvalid')
-    return 'legacy-migration-marker-invalid';
   if (name === 'LegacyMigrationSourceMissing')
     return 'legacy-migration-source-missing';
   if (name === 'AbortError' || name === 'InvalidStateError')
@@ -137,26 +113,14 @@ type IIndexedDbPhase =
   | 'commit'
   | 'repair'
   | 'legacy-enumeration'
-  | 'migration-marker'
   | 'migration-copy'
   | 'boot-success-marker'
-  | 'backup-address-cleanup'
-  | 'backup-migration-block-cleanup-retry'
-  | 'backup-migration-block-cleanup'
-  | 'backup-password-sync-retry'
-  | 'backup-password-sync'
-  | 'backup-receipt-validation'
-  | 'backup-receipt-cleanup'
-  | 'backup-restore-request'
   | 'reload';
 export type IDesktopIndexedDbFault = {
   database: string;
   store: string;
   phase: IIndexedDbPhase;
-  category:
-    | ReturnType<typeof classifyStorageError>
-    | 'backup-receipt-transaction-aborted'
-    | 'blocked';
+  category: ReturnType<typeof classifyStorageError> | 'blocked';
   channel: 'mas' | 'ms-store' | 'snap' | 'flatpak' | 'appImage' | 'other';
 };
 
@@ -202,17 +166,7 @@ export function inheritDesktopIndexedDbStartupFault(
 
 export function reportDesktopIndexedDbStartupFault(
   database: string,
-  phase:
-    | 'open'
-    | 'read'
-    | 'migration-marker'
-    | 'migration-copy'
-    | 'backup-address-cleanup'
-    | 'backup-password-sync'
-    | 'backup-migration-block-cleanup'
-    | 'backup-receipt-validation'
-    | 'backup-receipt-cleanup'
-    | 'reload',
+  phase: 'open' | 'read' | 'migration-copy' | 'reload',
   error: unknown,
   store?: string,
   {
@@ -303,15 +257,8 @@ function normalizeFault(
   storeName?: string,
 ): IDesktopIndexedDbFault {
   const knownStores = storesByDatabase.get(databaseName);
-  let category: IDesktopIndexedDbFault['category'] =
+  const category: IDesktopIndexedDbFault['category'] =
     phase === 'blocked' ? 'blocked' : classifyStorageError(error);
-  if (
-    (phase === 'backup-receipt-validation' ||
-      phase === 'backup-receipt-cleanup') &&
-    getErrorDetails(error).name === 'AbortError'
-  ) {
-    category = 'backup-receipt-transaction-aborted';
-  }
   return {
     database: knownStores ? databaseName : 'other',
     store: storeName && knownStores?.includes(storeName) ? storeName : 'other',

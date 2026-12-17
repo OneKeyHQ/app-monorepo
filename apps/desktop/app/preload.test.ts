@@ -4,13 +4,9 @@ import { WALLET_SHELL_PRELOAD_ARGUMENT, ipcMessageKeys } from './config';
 
 const mockOn = jest.fn<void, unknown[]>();
 const mockInstallShellSelectAll = jest.fn(() => jest.fn());
-const mockExposeInMainWorld = jest.fn<void, [string, unknown]>();
 
 jest.mock('electron', () => ({
-  contextBridge: {
-    exposeInMainWorld: (key: string, value: unknown) =>
-      mockExposeInMainWorld(key, value),
-  },
+  contextBridge: { exposeInMainWorld: jest.fn() },
   ipcRenderer: {
     on: (...args: unknown[]) => mockOn(...args),
     sendSync: jest.fn(() => ({ platform: 'darwin' })),
@@ -32,20 +28,6 @@ afterEach(() => {
   } else {
     Reflect.deleteProperty(process, 'isMainFrame');
   }
-});
-
-it('advertises wallet bucket v22 support to the renderer', async () => {
-  jest.clearAllMocks();
-  await jest.isolateModulesAsync(async () => {
-    await import('./preload');
-  });
-  expect(mockExposeInMainWorld).toHaveBeenCalledWith(
-    'desktopApi',
-    expect.objectContaining({
-      supportsWalletBucketVersion22: true,
-      maxWalletBucketVersion: 22,
-    }),
-  );
 });
 
 it.each([
