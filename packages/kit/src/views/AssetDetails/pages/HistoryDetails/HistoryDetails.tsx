@@ -32,6 +32,7 @@ import NumberSizeableTextWrapper from '@onekeyhq/kit/src/components/NumberSizeab
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import {
   MAX_DISPLAYED_TRANSFERS,
+  formatIndexedHistoryTitle,
   formatTransferOverflowLabel,
 } from '@onekeyhq/kit/src/components/TxAction/consts';
 import { SpeedUpAction } from '@onekeyhq/kit/src/components/TxHistoryListView/SpeedUpAction';
@@ -926,17 +927,17 @@ function HistoryDetails() {
       return '';
     }
     const { decodedTx } = historyTx;
-    const sends = decodedTx.actions[0]?.assetTransfer?.sends;
-    const receives = decodedTx.actions[0]?.assetTransfer?.receives;
+    const action = decodedTx.actions[0];
+    const sends = action?.assetTransfer?.sends;
+    const receives = action?.assetTransfer?.receives;
     const operation = getStarknetHistoryOperationTitle(decodedTx.extraInfo, {
       isReceive: isEmpty(sends) && !isEmpty(receives),
     });
     if (operation) {
       return formatMockMessage(intl, operation);
     }
-    const label = historyTx.decodedTx.payload?.label;
-    let title = label;
-    const type = historyTx.decodedTx.payload?.type;
+    const { label, type } = decodedTx.payload ?? {};
+    let title: string | undefined;
 
     if (isSendToSelf) {
       title = intl.formatMessage({ id: ETranslations.global_send });
@@ -959,10 +960,15 @@ function HistoryDetails() {
       (!historyTx.isLocalCreated ||
         decodedTx.status !== EDecodedTxStatus.Pending)
     ) {
-      title = label;
+      title =
+        formatIndexedHistoryTitle({
+          history: historyTx,
+          action,
+          intl,
+          directionTitle: title,
+        }) ?? label;
     }
-
-    const action = decodedTx.actions[0];
+    title ??= label;
 
     // Same fallbacks the history list item uses, so the row and its details
     // page never disagree on the action type.

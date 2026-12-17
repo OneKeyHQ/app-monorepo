@@ -47,12 +47,29 @@ describe('module ID registry CLI helpers', () => {
     'packages/kit/src/hooks/useNativeListTheme.ts',
     'packages/kit/src/utils/nativeListText.ts',
     'packages/kit/src/views/Earn/hooks/useEarnLayout.ts',
+    'packages/kit/src/views/Perp/components/TokenSelector/PerpNativeTokenSelectorList.tsx',
+    'packages/kit/src/views/Perp/components/TokenSelector/perpTokenSelectorNativeRows.ts',
+    'packages/kit/src/views/Perp/components/TokenSelector/useTokenSelectorFavoriteToggle.ts',
+    'packages/kit/src/views/Perp/components/RecentTrades/RecentTradesNativeRows.native.tsx',
+    'packages/kit/src/views/Perp/components/RecentTrades/recentTradeRows.ts',
+    'packages/kit/src/views/Perp/layouts/PerpMobilePagerLayout.tsx',
+    'packages/kit/src/views/Perp/layouts/perpMobileTabName.ts',
+    'packages/kit/src/views/Perp/hooks/usePerpMobileInfoPanel.ts',
+    'packages/kit/src/views/Perp/components/perpPagerNativeTabBar.tsx',
   ])('resolves %s in strict mobile builds', (filename) => {
     const map = createFileToIdMap({ registry: loadRegistry(), strict: true });
     expect(existsSync(path.resolve(__dirname, '../../../..', filename))).toBe(
       true,
     );
     expect(map.get(filename)).toEqual(expect.any(Number));
+  });
+  it('resolves the NativeList transform entry from the locked package', () => {
+    const map = createFileToIdMap({ registry: loadRegistry(), strict: true });
+    expect(
+      map.get(
+        'node_modules/@onekeyfe/react-native-native-list/lib/module/transform.js',
+      ),
+    ).toEqual(expect.any(Number));
   });
   it('resolves the legacy favorite hook in strict mobile builds', () => {
     const map = createFileToIdMap({ registry: loadRegistry(), strict: true });

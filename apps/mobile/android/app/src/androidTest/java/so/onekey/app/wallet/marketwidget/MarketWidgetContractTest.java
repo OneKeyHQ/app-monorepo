@@ -22,6 +22,7 @@ import org.junit.runner.RunWith;
 import java.math.BigDecimal;
 import java.util.Date;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
@@ -183,7 +184,6 @@ public final class MarketWidgetContractTest {
         assertEquals(sol.key(), MarketWidgetStore.assets(context, 11, false).get(0).key());
         assertEquals(eth.key(), MarketWidgetStore.assets(context, 11, false).get(2).key());
         assertEquals(eth.key(), MarketWidgetStore.assets(context, 12, true).get(0).key());
-        assertFalse(MarketWidgetStore.needsHotRanking(context, 11, false));
         assertTrue(MarketWidgetStore.contains(context, sol));
         MarketWidgetStore.saveSettings(context, 11, false, list.toString());
         assertEquals(eth.key(), MarketWidgetStore.assets(context, 12, true).get(0).key());
@@ -204,6 +204,55 @@ public final class MarketWidgetContractTest {
         assertFalse(MarketWidgetStore.contains(context, sol));
         MarketWidgetStore.deleteWidget(context, 13);
         assertFalse(MarketWidgetStore.hasManualSelection(context, 13));
+    }
+
+    private static List<String> keys(List<MarketWidgetData.Asset> assets) {
+        List<String> result = new java.util.ArrayList<>();
+        for (MarketWidgetData.Asset asset : assets) result.add(asset.key());
+        return result;
+    }
+
+    // OK-68184: a new list was prefilled with the top three of the hot search ranking.
+    @Test
+    public void uneditedListsUseTheDefaultCoinsInsteadOfTheHotRanking() throws Exception {
+        List<MarketWidgetData.Asset> defaults = MarketWidgetData.defaults().assets;
+        MarketWidgetStore.setConfiguration(context, "{\"schemaVersion\":1,\"assets\":[]}");
+        List<MarketWidgetData.Asset> ranking = java.util.Arrays.asList(
+            token("evm--1", "0xaaa"), token("evm--1", "0xbbb"), token("sol--101", "CCC"), token("evm--56", "0xddd"));
+        MarketWidgetStore.saveHot(context, ranking, System.currentTimeMillis());
+
+        JSONObject fresh = MarketWidgetStore.editorState(context, 21, false, MarketWidgetStore.HOT);
+        JSONArray prefilled = fresh.getJSONArray("settings").getJSONObject(0).getJSONArray("assets");
+        assertEquals(3, prefilled.length());
+        for (int index = 0; index < 3; index++) {
+            assertEquals(defaults.get(index).key(), new MarketWidgetData.Asset(prefilled.getJSONObject(index)).key());
+        }
+        assertEquals(ranking.size(), fresh.getJSONArray("hot").length());
+        // A new single-coin card starts from BTC, and that prefilled coin can be saved as is.
+        JSONArray single = MarketWidgetStore.editorState(context, 22, true, MarketWidgetStore.HOT)
+            .getJSONArray("settings").getJSONObject(0).getJSONArray("assets");
+        assertEquals(1, single.length());
+        assertEquals(defaults.get(0).key(), new MarketWidgetData.Asset(single.getJSONObject(0)).key());
+        MarketWidgetStore.saveSettings(context, 22, true, new JSONObject().put("kind", "single").put("source", "hot")
+            .put("assets", single).toString());
+        assertEquals(keys(defaults.subList(0, 1)), keys(MarketWidgetStore.assets(context, 22, true)));
+
+        // A list saved before manual slots existed switches to the default coins as well.
+        MarketWidgetStore.configure(context, 23, MarketWidgetStore.HOT, null, false);
+        assertEquals(keys(defaults), keys(MarketWidgetStore.assets(context, 23, false)));
+        assertTrue(MarketWidgetStore.contains(context, defaults.get(2)));
+
+        // The prefilled coins can be saved although the ranking does not contain them.
+        MarketWidgetStore.saveSettings(context, 21, false, new JSONObject().put("kind", "list").put("source", "hot")
+            .put("assets", prefilled).toString());
+        assertEquals(keys(defaults), keys(MarketWidgetStore.assets(context, 21, false)));
+
+        // An unpinned watchlist list keeps following the watchlist.
+        MarketWidgetStore.setConfiguration(context, new JSONObject().put("schemaVersion", 1)
+            .put("assets", new JSONArray().put(ranking.get(1).json())).toString());
+        MarketWidgetStore.configure(context, 24, MarketWidgetStore.WATCHLIST, null, false);
+        assertEquals(java.util.Collections.singletonList(ranking.get(1).key()),
+            keys(MarketWidgetStore.assets(context, 24, false)));
     }
 
     @Test
@@ -319,22 +368,20 @@ public final class MarketWidgetContractTest {
     }
 
     @Test
-    public void onlyDynamicHotWidgetsNeedTheRanking() throws Exception {
+    public void hotCardsNeverFollowTheRanking() throws Exception {
         MarketWidgetData.Asset hot = token("evm--1", "0xabc");
+        MarketWidgetData.Asset bitcoin = MarketWidgetData.defaults().assets.get(0);
         MarketWidgetStore.saveHot(context, java.util.Collections.singletonList(hot), 12345L);
         MarketWidgetStore.configure(context, 1, MarketWidgetStore.HOT, hot.key(), true);
-        MarketWidgetStore.configure(context, 2, MarketWidgetStore.HOT, null, false);
-        assertFalse(MarketWidgetStore.needsHotRanking(context, 1, true));
-        assertTrue(MarketWidgetStore.needsHotRanking(context, 2, false));
-        assertFalse(MarketWidgetStore.needsHotRanking(context, 3, true));
+        // A hot card without a chosen coin shows BTC rather than the first ranked coin.
         context.getSharedPreferences(STORE_NAME, Context.MODE_PRIVATE).edit().putString("source_3", MarketWidgetStore.HOT).commit();
-        assertTrue(MarketWidgetStore.needsHotRanking(context, 3, true));
+        assertEquals(bitcoin.key(), MarketWidgetStore.assets(context, 3, true).get(0).key());
+        assertTrue(MarketWidgetStore.contains(context, bitcoin));
         MarketWidgetStore.saveHot(context, java.util.Collections.singletonList(token("sol--101", "Next")), 23456L);
         assertEquals(hot.key(), MarketWidgetStore.assets(context, 1, true).get(0).key());
-        assertFalse(MarketWidgetStore.needsHotRanking(context, 1, true));
+        assertEquals(bitcoin.key(), MarketWidgetStore.assets(context, 3, true).get(0).key());
         MarketWidgetStore.setConfiguration(context, "{\"schemaVersion\":1,\"assets\":[],\"privacyMasked\":true}");
-        assertFalse(MarketWidgetStore.needsHotRanking(context, 2, false));
-        assertFalse(MarketWidgetStore.needsHotRanking(context, 3, true));
+        assertTrue(MarketWidgetStore.assets(context, 3, true).isEmpty());
     }
 
     @Test
@@ -632,7 +679,7 @@ public final class MarketWidgetContractTest {
         MarketWidgetStore.saveHot(context, java.util.Collections.singletonList(next), 23456L);
         assertEquals(first.key(), MarketWidgetStore.assets(context, 1, true).get(0).key());
         assertEquals("eth", MarketWidgetStore.assets(context, 2, true).get(0).assetId);
-        assertEquals(next.key(), MarketWidgetStore.assets(context, 3, false).get(0).key());
+        assertEquals(keys(defaults.assets), keys(MarketWidgetStore.assets(context, 3, false)));
         MarketWidgetStore.restoreWidget(context, 1, 11);
         assertEquals(MarketWidgetStore.HOT, MarketWidgetStore.source(context, 11));
         assertEquals(first.key(), MarketWidgetStore.assets(context, 11, true).get(0).key());
