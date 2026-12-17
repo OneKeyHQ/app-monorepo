@@ -32,7 +32,6 @@ import {
 } from './appResetBrowserEffects';
 
 export { APP_RESET_CONTROL_NAME };
-const DESKTOP_BACKUP_RESTORE_KEY = 'desktop-backup-restore';
 const DESKTOP_WALLET_LAYOUT_KEY = 'desktop-wallet-buckets-ready-v1';
 const WALLET_MIGRATION_BLOCK_KEY = 'wallet-migration-block';
 const CANCELLED_WALLET_ERASURE_KEY = 'desktop-wallet-erasure-cancelled';
@@ -120,22 +119,6 @@ export async function hasExistingAppResetMarker(): Promise<boolean> {
       { checkListing: true },
     ),
   );
-}
-
-export function readDesktopBackupRestoreId() {
-  return readResetControlValue<unknown>(DESKTOP_BACKUP_RESTORE_KEY);
-}
-
-export async function authorizeDesktopBackupRestore(id: string): Promise<void> {
-  return withResetControl(async (db) => {
-    const tx = db.transaction(STORE, 'readwrite', { durability: 'strict' });
-    void tx.done.catch(() => undefined);
-    if (await tx.store.get(KEY)) {
-      await tx.done;
-      throw new OneKeyLocalError('Wallet storage reset is pending');
-    }
-    await Promise.all([tx.store.put(id, DESKTOP_BACKUP_RESTORE_KEY), tx.done]);
-  });
 }
 
 export function readAppResetMarker() {
@@ -516,10 +499,7 @@ async function finishResetControlMarker(
         : undefined;
     const updateCancelledErasure = () => {
       if (outcome === 'completed') {
-        return Promise.all([
-          tx.store.delete(CANCELLED_WALLET_ERASURE_KEY),
-          tx.store.delete(DESKTOP_BACKUP_RESTORE_KEY),
-        ]);
+        return Promise.all([tx.store.delete(CANCELLED_WALLET_ERASURE_KEY)]);
       }
       if (reconciledBuckets) {
         return tx.store.put(

@@ -246,7 +246,7 @@ const makeAccount = (id: string): IConnectionAccountInfo => ({
   walletId: `wallet-${id}`,
   accountId: `account-${id}`,
   networkId: 'evm--1',
-  address: `0x${Buffer.from(id).toString('hex').padStart(40, '0')}`,
+  address: `address-${id}`,
   indexedAccountId: '',
   othersWalletAccountId: '',
   deriveType: 'default',
@@ -259,12 +259,6 @@ function createSessionFixture() {
     simpleDb: { dappConnection: new SimpleDbEntityDappConnection() },
     serviceDiscovery: {
       buildWebsiteIconUrl: jest.fn(async (origin: string) => origin),
-    },
-    serviceAccount: {
-      getAccount: jest.fn(async ({ accountId }: { accountId: string }) => ({
-        id: accountId,
-        address: makeAccount(accountId.slice('account-'.length)).address,
-      })),
     },
     serviceSignature: { addConnectedSite: jest.fn() },
     serviceWalletConnect: {
@@ -422,7 +416,6 @@ describe('WalletConnect topic isolation', () => {
       'evm',
       'evm--137',
       'walletConnect',
-      [{ previous: { ...changed, num }, address: changed.address }],
       'a',
     );
     expect(
@@ -496,12 +489,6 @@ describe('WalletConnect topic isolation', () => {
       'evm',
       'evm--137',
       'walletConnect',
-      [
-        {
-          previous: { ...legacy.connectionMap[1000], num: 1000 },
-          address: legacy.connectionMap[1000].address,
-        },
-      ],
       'legacy',
     );
     expect(

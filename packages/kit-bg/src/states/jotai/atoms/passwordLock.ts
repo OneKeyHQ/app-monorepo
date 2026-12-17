@@ -146,17 +146,8 @@ export const { target: systemIdleLockSupport, use: useSystemIdleLockSupport } =
     );
   });
 
-export const { target: desktopBackupRestorePendingAtom } = globalAtom<boolean>({
-  persist: false,
-  name: EAtomNames.desktopBackupRestorePendingAtom,
-  initialValue: false,
-});
-
 export const { target: appIsLocked, use: useAppIsLockedAtom } =
   globalAtomComputed<boolean>((get) => {
-    if (platformEnv.isDesktop && get(desktopBackupRestorePendingAtom.atom())) {
-      return true;
-    }
     const { isMigrationModalOpen, isProcessing } = get(v4migrationAtom.atom());
     if (
       travelModeManager.getRuntimeEnvironmentSync().profile.kind ===

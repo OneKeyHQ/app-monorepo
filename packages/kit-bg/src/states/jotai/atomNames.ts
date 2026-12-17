@@ -18,7 +18,6 @@ export enum EAtomNames {
   cloudBackupStatusAtom = 'cloudBackupStatusAtom',
   cloudBackupExitPreventAtom = 'cloudBackupExitPreventAtom',
   passwordAtom = 'passwordAtom',
-  desktopBackupRestorePendingAtom = 'desktopBackupRestorePendingAtom',
   hyperLiquidAgentPasswordStatusAtom = 'hyperLiquidAgentPasswordStatusAtom',
   passwordPromptPromiseTriggerAtom = 'passwordPromptPromiseTriggerAtom',
   passwordPersistAtom = 'passwordPersistAtom',

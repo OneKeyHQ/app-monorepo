@@ -18,14 +18,6 @@ function getStore() {
   return store;
 }
 
-export async function readDesktopBackupRestoreId(): Promise<undefined> {
-  return undefined;
-}
-
-export async function authorizeDesktopBackupRestore(
-  _id: string,
-): Promise<void> {}
-
 export async function hasExistingAppResetMarker(): Promise<boolean> {
   return Boolean(await readAppResetMarker());
 }

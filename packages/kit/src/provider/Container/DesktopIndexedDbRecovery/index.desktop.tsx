@@ -16,10 +16,8 @@ import {
 } from '@onekeyhq/shared/src/IndexedDBPromised/desktopIndexedDbFaults';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
-import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { useDesktopRecoveryIntl } from '../../desktopRecoveryLocale';
 
-import { getLocalBackupRestoreCopy } from './localBackupRestoreCopy';
 import { reloadDesktopProfile } from './reloadProfile';
 
 const RELOAD_TIMEOUT_MS = 5000;
@@ -57,19 +55,10 @@ function RecoveryDialog({
   dismiss: (() => void) | undefined;
 }) {
   const intl = useDesktopRecoveryIntl();
-  const backupCopy = getLocalBackupRestoreCopy(intl);
-  const [confirmingBackup, setConfirmingBackup] = useState(false);
-  const [restoreFailed, setRestoreFailed] = useState(false);
-  const restoringBackup = useRef(false);
-  const [restoring, setRestoring] = useState(false);
-  const [restoreTimedOut, setRestoreTimedOut] = useState(false);
-  const canRestoreBackup = !dismiss && fault.category === 'backup-confirmation';
   const [retryFailed, setRetryFailed] = useState(false);
   const [reloading, setReloading] = useState(false);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const mounted = useRef(false);
-  const restoreTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const restartTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const reloadTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const titleId = useId();
   const descriptionId = useId();
@@ -83,8 +72,6 @@ function RecoveryDialog({
     return () => {
       mounted.current = false;
       dialog?.close();
-      clearTimeout(restoreTimer.current);
-      clearTimeout(restartTimer.current);
       clearTimeout(reloadTimer.current);
     };
   }, []);
@@ -143,63 +130,14 @@ function RecoveryDialog({
     }
   };
 
-  const restore = async () => {
-    if (!confirmingBackup || restoring || restoringBackup.current) return;
-    restoringBackup.current = true;
-    setRestoring(true);
-    setRestoreFailed(false);
-    setRestoreTimedOut(false);
-    restoreTimer.current = setTimeout(() => {
-      reportDesktopIndexedDbFault(
-        'desktop-profile',
-        'backup-restore-request',
-        new DOMException(
-          'Desktop backup restore is still pending',
-          'TimeoutError',
-        ),
-      );
-      setRestoreTimedOut(true);
-    }, RELOAD_TIMEOUT_MS);
-    let restored = false;
-    try {
-      restored =
-        await backgroundApiProxy.serviceDBBackup.forceRestoreFromLocalBackup();
-    } catch {
-      // Keep the wallet behind the startup gate after a failed restore.
-    } finally {
-      clearTimeout(restoreTimer.current);
-      restoringBackup.current = false;
-    }
-    if (!mounted.current) return;
-    const failRestore = () => {
-      setRestoreFailed(true);
-      setRestoring(false);
-      setConfirmingBackup(false);
-    };
-    if (restored) {
-      restartTimer.current = setTimeout(() => {
-        reportDesktopIndexedDbFault(
-          'desktop-profile',
-          'reload',
-          new DOMException('Desktop profile did not reload', 'TimeoutError'),
-        );
-        failRestore();
-      }, RELOAD_TIMEOUT_MS);
-    } else {
-      failRestore();
-    }
-  };
-  let recoveryDescription = backupCopy.description;
-  if (!confirmingBackup) {
-    recoveryDescription =
-      fault.category === 'version'
-        ? intl.formatMessage({
-            id: ETranslations.database_read_error_update_app__msg,
-            defaultMessage:
-              'Database read error. Please make sure you are using the latest version of the app.',
-          })
-        : intl.formatMessage(description);
-  }
+  const recoveryDescription =
+    fault.category === 'version'
+      ? intl.formatMessage({
+          id: ETranslations.database_read_error_update_app__msg,
+          defaultMessage:
+            'Database read error. Please make sure you are using the latest version of the app.',
+        })
+      : intl.formatMessage(description);
   return (
     <dialog
       ref={dialogRef}
@@ -213,11 +151,7 @@ function RecoveryDialog({
       }}
       onCancel={(event) => {
         event.preventDefault();
-        if (confirmingBackup) {
-          if (!restoring) setConfirmingBackup(false);
-        } else {
-          dismiss?.();
-        }
+        dismiss?.();
       }}
       style={{
         width: 'min(100% - 32px, 440px)',
@@ -231,12 +165,11 @@ function RecoveryDialog({
       }}
     >
       <h2 id={titleId} style={{ margin: 0, fontSize: 20 }}>
-        {confirmingBackup ? backupCopy.title : intl.formatMessage(title)}
+        {intl.formatMessage(title)}
       </h2>
       <p id={descriptionId} style={{ lineHeight: 1.5, marginBottom: 20 }}>
         {recoveryDescription}
       </p>
-      {restoreFailed ? <p role="status">{backupCopy.error}</p> : null}
       {retryFailed ? (
         <p role="status">
           {intl.formatMessage({
@@ -247,55 +180,20 @@ function RecoveryDialog({
         </p>
       ) : null}
       <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-        {confirmingBackup ? (
-          <>
-            <button
-              type="button"
-              disabled={restoring}
-              onClick={() => setConfirmingBackup(false)}
-            >
-              {intl.formatMessage({
-                id: ETranslations.global_cancel,
-                defaultMessage: 'Cancel',
-              })}
-            </button>
-            <button
-              type="button"
-              disabled={restoring}
-              onClick={() => void restore()}
-            >
-              {backupCopy.confirm}
-            </button>
-          </>
-        ) : (
-          <>
-            {dismiss ? (
-              <button type="button" onClick={dismiss}>
-                {intl.formatMessage({
-                  id: ETranslations.global_close,
-                  defaultMessage: 'Close',
-                })}
-              </button>
-            ) : null}
-            {canRestoreBackup ? (
-              <button
-                type="button"
-                disabled={reloading}
-                onClick={() => setConfirmingBackup(true)}
-              >
-                {backupCopy.button}
-              </button>
-            ) : null}
-          </>
-        )}
-        {!confirmingBackup || restoreTimedOut ? (
-          <button type="button" onClick={retry} disabled={reloading}>
+        {dismiss ? (
+          <button type="button" onClick={dismiss}>
             {intl.formatMessage({
-              id: ETranslations.global_retry,
-              defaultMessage: 'Retry',
+              id: ETranslations.global_close,
+              defaultMessage: 'Close',
             })}
           </button>
         ) : null}
+        <button type="button" onClick={retry} disabled={reloading}>
+          {intl.formatMessage({
+            id: ETranslations.global_retry,
+            defaultMessage: 'Retry',
+          })}
+        </button>
       </div>
     </dialog>
   );

@@ -17,10 +17,8 @@ import {
   desktopPrimaryWalletStores,
 } from '../../dbs/local/consts';
 import {
-  resumeDesktopBackupRestore,
   validateDesktopBackupPasswordVerification,
   validateDesktopWalletBucketMarker,
-  withoutDesktopBackupRestoreReceipt,
 } from '../../dbs/local/indexed/desktopBackupRestore';
 import { ELocalDBStoreNames } from '../../dbs/local/localDBStoreNames';
 import { EIndexedDBBucketNames } from '../../dbs/local/types';
@@ -394,12 +392,7 @@ async function initializeAccountBucket(
     const [source, hasSourceAddress, hasSourceArchive] = await Promise.all([
       readRecords(
         desktopPrimaryWalletStores,
-        async (store) => {
-          const rows = await legacyIndexedDb.getAll(store, true);
-          return store === ELocalDBStoreNames.Context
-            ? (rows as IDBContext[]).map(withoutDesktopBackupRestoreReceipt)
-            : rows;
-        },
+        (store) => legacyIndexedDb.getAll(store, true),
         true,
       ),
       hasRecords(addressStores, (store) => legacyIndexedDb.count(store, true)),
@@ -457,7 +450,7 @@ async function migrateDesktopWalletLayout(
   const archiveKnown = archiveMarker || archiveCleared;
 
   if (!accountKnown && completed) {
-    // Only an isolated loss may enter the explicit backup restore flow.
+    // Only report a recoverable backup if the other buckets are intact.
     requireIntactAuxiliaryBuckets(
       addressBucket,
       archiveBucket,
@@ -537,30 +530,6 @@ function requireIntactAuxiliaryBuckets(
   if (!archiveKnown) throwMissingWalletBucket(archiveBucket);
 }
 
-export async function validateDesktopBackupRestoreLayout(
-  buckets: IIndexedBucketsMap,
-) {
-  const address = buckets[EIndexedDBBucketNames.address];
-  const archive = buckets[EIndexedDBBucketNames.archive];
-  const wasCleared = wasWalletBucketCleared(
-    buckets,
-    await readCancelledDesktopWalletErasure(),
-  );
-  const accountCleared = wasCleared(EIndexedDBBucketNames.account);
-  const [addressMarker, archiveMarker] = await Promise.all([
-    getMarker(address),
-    getMarker(archive),
-  ]);
-  requireIntactAuxiliaryBuckets(
-    address,
-    archive,
-    Boolean(addressMarker) ||
-      (accountCleared && wasCleared(EIndexedDBBucketNames.address)),
-    Boolean(archiveMarker) ||
-      (accountCleared && wasCleared(EIndexedDBBucketNames.archive)),
-  );
-}
-
 function wasWalletBucketCleared(
   buckets: IIndexedBucketsMap,
   cancelledErasure: Awaited<
@@ -592,7 +561,6 @@ export async function initializeDesktopWalletStorage({
     if (await readAppResetMarker()) {
       throw new OneKeyLocalError('Wallet storage reset is pending');
     }
-    await resumeDesktopBackupRestore(buckets);
     if (await isWalletMigrationBlockedByReset()) return;
     const result = {
       ...(await indexedToBucketsMigration.checkCurrentDBIsMigrated({
@@ -666,12 +634,7 @@ async function checkDesktopWalletBackup(
           return Promise.resolve(0);
         return tx.objectStore(store).count();
       },
-      async (store) => {
-        const rows = await tx.objectStore(store).getAll();
-        return store === ELocalDBStoreNames.Context
-          ? (rows as IDBContext[]).map(withoutDesktopBackupRestoreReceipt)
-          : rows;
-      },
+      (store) => tx.objectStore(store).getAll(),
       desktopInitialRecords,
     ),
     verifyPassword

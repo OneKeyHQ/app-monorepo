@@ -7,15 +7,10 @@ import {
 } from '@onekeyhq/shared/src/travelMode';
 
 import { runtimePersistenceAdapter } from '../../../runtime/RuntimeEnvironmentAdapter';
-import {
-  onekeyJotaiStorage,
-  publishDesktopRestoredPasswordState,
-} from '../jotaiStorage';
 import { jotaiDefaultStore } from '../utils/jotaiDefaultStore';
 
 import {
   appIsLocked,
-  desktopBackupRestorePendingAtom,
   passwordAtom,
   passwordAtomInitialValue,
   passwordPersistAtom,
@@ -48,49 +43,6 @@ describe('app lock session semantics', () => {
 
   afterEach(() => {
     jest.restoreAllMocks();
-  });
-
-  it('keeps desktop locked during a pending restore with stale password and unlock state', () => {
-    jest.replaceProperty(platformEnv, 'isDesktop', true);
-    jotaiDefaultStore.set(passwordPersistAtom.atom(), {
-      ...passwordAtomInitialValue,
-      isPasswordSet: false,
-    });
-    jotaiDefaultStore.set(passwordAtom.atom(), (state) => ({
-      ...state,
-      unLock: true,
-    }));
-    jotaiDefaultStore.set(desktopBackupRestorePendingAtom.atom(), true);
-    try {
-      expect(jotaiDefaultStore.get(appIsLocked.atom())).toBe(true);
-    } finally {
-      jotaiDefaultStore.set(desktopBackupRestorePendingAtom.atom(), false);
-    }
-    expect(jotaiDefaultStore.get(appIsLocked.atom())).toBe(false);
-  });
-
-  it('publishes the committed password flag without rewriting persisted lock controls', async () => {
-    const current = {
-      ...passwordAtomInitialValue,
-      isPasswordSet: false,
-      passwordErrorAttempts: 2,
-    };
-    jotaiDefaultStore.set(passwordPersistAtom.atom(), current);
-    jotaiDefaultStore.set(passwordPersistManualLockStateAtom.atom(), {
-      manualLocking: true,
-    });
-    const persist = jest.spyOn(onekeyJotaiStorage, 'setItem');
-    await publishDesktopRestoredPasswordState(true);
-    expect(jotaiDefaultStore.get(passwordPersistAtom.atom())).toEqual({
-      ...current,
-      isPasswordSet: true,
-    });
-    expect(
-      jotaiDefaultStore.get(passwordPersistManualLockStateAtom.atom()),
-    ).toEqual({
-      manualLocking: true,
-    });
-    expect(persist).not.toHaveBeenCalled();
   });
 
   it('requires a fresh unlock on browser-class cold start', () => {

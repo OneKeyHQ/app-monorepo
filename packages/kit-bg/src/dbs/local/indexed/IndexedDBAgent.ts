@@ -1,6 +1,5 @@
 import { isNil, isNumber } from 'lodash';
 
-import { DB_MAIN_CONTEXT_ID } from '@onekeyhq/shared/src/consts/dbConsts';
 import {
   LocalDBRecordNotFoundError,
   OneKeyLocalError,
@@ -17,7 +16,6 @@ import type {
   IndexedDBTransactionPromised,
 } from '@onekeyhq/shared/src/IndexedDBPromised';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import dbPerfMonitor from '@onekeyhq/shared/src/utils/debug/dbPerfMonitor';
 import { noopObject } from '@onekeyhq/shared/src/utils/miscUtils';
 import resetUtils from '@onekeyhq/shared/src/utils/resetUtils';
@@ -458,21 +456,6 @@ export class IndexedDBAgent extends LocalDbAgentBase implements ILocalDBAgent {
       assertCanCommit(false);
     }
     try {
-      if (
-        platformEnv.isDesktop &&
-        bucketName === EIndexedDBBucketNames.account &&
-        !options?.readOnly
-      ) {
-        const context = await dbTx
-          .objectStore(ELocalDBStoreNames.Context)
-          .get(DB_MAIN_CONTEXT_ID);
-        if (context && Object.hasOwn(context, 'desktopBackupRestoreReceipt')) {
-          throw new DOMException(
-            'Desktop backup restore is pending',
-            'InvalidStateError',
-          );
-        }
-      }
       const result = await task(tx);
       if (assertCanCommit) {
         assertCanCommit(true);

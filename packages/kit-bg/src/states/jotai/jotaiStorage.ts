@@ -272,24 +272,6 @@ function parseDesktopPasswordRecord(raw: unknown): unknown {
   }
 }
 
-async function readDesktopPasswordRecords() {
-  if (!appStorage.getRawItems) {
-    throw new OneKeyLocalError('Desktop password storage is unavailable');
-  }
-  const [password, lock] = await appStorage.getRawItems([
-    PASSWORD_CONTROL_STORAGE_KEY,
-    MANUAL_LOCK_CONTROL_STORAGE_KEY,
-  ]);
-  return validateDesktopPasswordRecords(
-    parseDesktopPasswordRecord(password),
-    parseDesktopPasswordRecord(lock),
-  );
-}
-
-export async function preflightDesktopBackupPasswordState() {
-  await withDesktopPasswordStorage(readDesktopPasswordRecords);
-}
-
 async function persistDesktopPasswordFlag(isPasswordSet: boolean) {
   if (!appStorage.patchObjectItem) {
     throw new OneKeyLocalError('Desktop password storage is unavailable');
@@ -303,32 +285,6 @@ async function persistDesktopPasswordFlag(isPasswordSet: boolean) {
         validateDesktopPasswordRecords(current, undefined),
     },
   );
-}
-
-// Apply the already committed flag in the current renderer without writing
-// its potentially stale copy of the other password preferences to disk.
-const restoredPasswordFlag = Symbol('restoredPasswordFlag');
-
-export async function publishDesktopRestoredPasswordState(
-  isPasswordSet: boolean,
-) {
-  const { passwordPersistAtom } = await import('./atoms/passwordLock');
-  const { jotaiDefaultStore } = await import('./utils/jotaiDefaultStore');
-  const password = passwordPersistAtom.atom();
-  const update = {
-    ...jotaiDefaultStore.get(password),
-    [restoredPasswordFlag]: isPasswordSet,
-  };
-  return jotaiDefaultStore.set(password, update);
-}
-
-export function syncDesktopRestoredPasswordState(isPasswordSet: boolean) {
-  return withDesktopPasswordStorage(async () => {
-    const { password } = await readDesktopPasswordRecords();
-    if (password?.isPasswordSet !== isPasswordSet) {
-      await persistDesktopPasswordFlag(isPasswordSet);
-    }
-  });
 }
 
 export function syncDesktopErasedWalletPasswordState() {
@@ -651,19 +607,6 @@ export function atomWithStorage<Value>(
       set,
       update: IJotaiSetStateActionWithReset<Value | Promise<Value>>,
     ) => {
-      if (
-        storageName === EAtomNames.passwordPersistAtom &&
-        typeof update === 'object' &&
-        update !== null &&
-        restoredPasswordFlag in update &&
-        typeof update[restoredPasswordFlag] === 'boolean'
-      ) {
-        const isPasswordSet = update[restoredPasswordFlag];
-        const previous = await get(baseAtom);
-        set(baseAtom, { ...previous, isPasswordSet });
-        return;
-      }
-
       const key = resolveStorageKey();
       jotaiVerify.ensureNotPromise(update);
 
