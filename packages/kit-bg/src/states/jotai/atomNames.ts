@@ -78,6 +78,7 @@ export enum EAtomNames {
   keylessPinConfirmStatusAtom = 'keylessPinConfirmStatusAtom',
   keylessLastCancelVerifyPinTimeAtom = 'keylessLastCancelVerifyPinTimeAtom',
   keylessBackendShareV2MigrationPersistAtom = 'keylessBackendShareV2MigrationPersistAtom',
+  keylessMigrationProgressAtom = 'keylessMigrationProgressAtom',
   accountSelectorAccountsListIsLoadingAtom = 'accountSelectorAccountsListIsLoadingAtom',
   accountSelectorStatusAtom = 'accountSelectorStatusAtom',
   externalWalletDisconnectedAccountIdsAtom = 'externalWalletDisconnectedAccountIdsAtom',

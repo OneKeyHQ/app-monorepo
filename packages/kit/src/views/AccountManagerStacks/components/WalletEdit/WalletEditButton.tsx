@@ -26,6 +26,7 @@ import {
   useActiveAccount,
 } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import { shouldShowMnemonicBackupEntryForWallet } from '@onekeyhq/kit/src/utils/botWalletStatusUtils';
+import { useOpenKeylessMigration } from '@onekeyhq/kit/src/views/KeylessMigration/useOpenKeylessMigration';
 import { useWalletBoundReferralCode } from '@onekeyhq/kit/src/views/ReferFriends/hooks/useWalletBoundReferralCode';
 import type { IDBWallet } from '@onekeyhq/kit-bg/src/dbs/local/types';
 import { useDevSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -164,8 +165,10 @@ function WalletEditButtonView({
 
   const showKeylessPinActions = Boolean(isKeyless && isKeylessRecoveryEnabled);
   const showKeylessCloudSyncAction = Boolean(isKeyless && !isKeylessSunset);
+  const showKeylessMigrationAction = Boolean(isKeyless && isKeylessSunset);
 
   const navigation = useAppNavigation();
+  const { openKeylessMigration } = useOpenKeylessMigration();
 
   const handleKeylessWalletAction = useCallback(
     async ({
@@ -220,6 +223,21 @@ function WalletEditButtonView({
       return (
         // fix missing context in popover
         <AccountSelectorProviderMirror enabledNum={[0]} config={config}>
+          {showKeylessMigrationAction && wallet?.id ? (
+            <ActionList.Item
+              icon="ArrowTopRightOutline"
+              label={
+                intl.locale.toLowerCase().startsWith('zh')
+                  ? '转移全部资产'
+                  : 'Transfer All Assets'
+              }
+              onClose={handleActionListClose}
+              onPress={() => {
+                void openKeylessMigration({ sourceWalletId: wallet.id });
+              }}
+            />
+          ) : null}
+
           {isThirdPartyVendorWallet ? null : (
             <WalletBoundReferralCodeButton
               wallet={wallet}
@@ -341,6 +359,8 @@ function WalletEditButtonView({
       wallet,
       showKeylessPinActions,
       showKeylessCloudSyncAction,
+      showKeylessMigrationAction,
+      openKeylessMigration,
       intl,
       isResetPinLoading,
       isVerifyPinLoading,

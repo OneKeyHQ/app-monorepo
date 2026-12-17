@@ -67,6 +67,8 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { buildWalletCreatedAtISOString } from '@onekeyhq/shared/src/referralCode/creationRecordUtils';
 import type { ICheckWalletBindStatusResponse } from '@onekeyhq/shared/src/referralCode/type';
 import {
+  EAccountManagerStacksRoutes,
+  EModalRoutes,
   type EOnboardingPagesV2,
   type IOnboardingParamListV2,
 } from '@onekeyhq/shared/src/routes';
@@ -82,7 +84,10 @@ import {
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '../../../components/AccountSelector';
-import { getKeylessOnboardingPin } from '../../../components/KeylessWallet/useKeylessWallet';
+import {
+  getKeylessOnboardingPin,
+  useKeylessWalletIsSunset,
+} from '../../../components/KeylessWallet/useKeylessWallet';
 import useAppNavigation from '../../../hooks/useAppNavigation';
 import { useDeviceStageBurst } from '../../../hooks/useDeviceStageBurst';
 import { useUserWalletProfile } from '../../../hooks/useUserWalletProfile';
@@ -398,14 +403,28 @@ function FinalizeWalletSetupPage({
     })();
   }, []);
 
+  const isKeylessSunset = useKeylessWalletIsSunset();
+
   const handleLetsGo = useCallback(() => {
     if (termsVersion) {
       void backgroundApiProxy.serviceSetting
         .acceptTermsConsent({ source: 'wallet_ready', version: termsVersion })
         .catch(() => undefined);
     }
-    return enterWalletAfterOnboarding(route.key);
-  }, [route.key, termsVersion]);
+    const result = enterWalletAfterOnboarding(route.key);
+    const restoredKeylessWalletId = createdWalletRef.current?.id;
+    if (isKeylessWallet && isKeylessSunset && restoredKeylessWalletId) {
+      setTimeout(() => {
+        navigation.pushModal(EModalRoutes.AccountManagerStacks, {
+          screen: EAccountManagerStacksRoutes.KeylessMigrationTargetSetup,
+          params: {
+            sourceWalletId: restoredKeylessWalletId,
+          },
+        });
+      }, 300);
+    }
+    return result;
+  }, [isKeylessSunset, isKeylessWallet, navigation, route.key, termsVersion]);
 
   const processNextStep = useCallback(() => {
     while (stepQueue.current.length > 0) {

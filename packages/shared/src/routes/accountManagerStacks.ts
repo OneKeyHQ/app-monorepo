@@ -18,6 +18,9 @@ export enum EAccountManagerStacksRoutes {
   PageResolveSameWallets = 'PageResolveSameWallets',
   BotWalletManager = 'BotWalletManager',
   PrivacyNetworks = 'PrivacyNetworks',
+  KeylessMigrationTargetSetup = 'KeylessMigrationTargetSetup',
+  KeylessMigrationPreview = 'KeylessMigrationPreview',
+  KeylessMigrationProgress = 'KeylessMigrationProgress',
 }
 
 export type IAccountSelectorRouteParamsExtraConfig = {
@@ -71,5 +74,20 @@ export type IAccountManagerStacksParamList = {
     walletId: string;
     // Set when opened from one chain's token page: show only that chain.
     networkId?: string;
+  };
+  [EAccountManagerStacksRoutes.KeylessMigrationTargetSetup]: {
+    sourceWalletId: string;
+  };
+  [EAccountManagerStacksRoutes.KeylessMigrationPreview]: {
+    sourceWalletId: string;
+    targetWalletId: string;
+    targetIndexedAccountId?: string;
+    planId: string;
+  };
+  [EAccountManagerStacksRoutes.KeylessMigrationProgress]: {
+    planId: string;
+    sourceWalletId: string;
+    targetWalletId: string;
+    includeNativeGasSweep: boolean;
   };
 };

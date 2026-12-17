@@ -55,6 +55,7 @@ import type ServiceIdentityExit from '../services/ServiceIdentityExit/ServiceIde
 import type ServiceInternalSignAndVerify from '../services/ServiceInternalSignAndVerify';
 import type ServiceIpTable from '../services/ServiceIpTable';
 import type ServiceKeylessCloudSync from '../services/ServiceKeylessCloudSync';
+import type ServiceKeylessMigration from '../services/ServiceKeylessMigration';
 import type ServiceKeylessWallet from '../services/ServiceKeylessWallet/ServiceKeylessWallet';
 import type ServiceLightning from '../services/ServiceLightning';
 import type ServiceLiteCardMnemonic from '../services/ServiceLiteCardMnemonic';
@@ -566,6 +567,12 @@ class BackgroundApiProxy
 
   get serviceKeylessWallet(): ServiceKeylessWallet {
     return this.getProxyService<ServiceKeylessWallet>('serviceKeylessWallet');
+  }
+
+  get serviceKeylessMigration(): ServiceKeylessMigration {
+    return this.getProxyService<ServiceKeylessMigration>(
+      'serviceKeylessMigration',
+    );
   }
 
   get serviceIpTable(): ServiceIpTable {

@@ -58,6 +58,7 @@ import type ServiceIdentityExit from '../services/ServiceIdentityExit/ServiceIde
 import type ServiceInternalSignAndVerify from '../services/ServiceInternalSignAndVerify';
 import type ServiceIpTable from '../services/ServiceIpTable';
 import type ServiceKeylessCloudSync from '../services/ServiceKeylessCloudSync';
+import type ServiceKeylessMigration from '../services/ServiceKeylessMigration';
 import type ServiceKeylessWallet from '../services/ServiceKeylessWallet/ServiceKeylessWallet';
 import type ServiceLightning from '../services/ServiceLightning';
 import type ServiceLiteCardMnemonic from '../services/ServiceLiteCardMnemonic';
@@ -289,6 +290,7 @@ export interface IBackgroundApi extends IBackgroundApiBridge {
   serviceHyperliquidSubscription: ServiceHyperliquidSubscription;
 
   serviceKeylessWallet: ServiceKeylessWallet;
+  serviceKeylessMigration: ILazyServiceProxy<ServiceKeylessMigration>;
 
   serviceIpTable: ServiceIpTable;
   serviceNetworkDoctor: ServiceNetworkDoctor;
