@@ -15,7 +15,8 @@ import {
   SkeletonContainer,
   XStack,
   YStack,
-  useIsSplitMainActive,
+  getIsInPageTwoColumn,
+  useInPagePane,
   useTheme,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
@@ -72,6 +73,7 @@ import {
 } from '../hooks/usePerpsAccountScopedCacheAddress';
 import { useShowDepositWithdrawModal } from '../hooks/useShowDepositWithdrawModal';
 import { useShowPortfolio } from '../hooks/useShowPortfolio';
+import { openPerpPairBesideList } from '../PerpTabLayout/perpTabLayoutState';
 import {
   getPerpsAccountScopedListData,
   isPerpsAccountAddressMatched,
@@ -235,7 +237,7 @@ function PerpSimpleLayoutContent() {
     await settingsValuePersistAtom.set({ hideValue: !settings.hideValue });
   }, []);
   const navigation = useAppNavigation();
-  const splitMain = useIsSplitMainActive();
+  const isBesideDetail = useInPagePane() === 'primary';
   const { showAccountSelector } = useAccountSelectorTrigger({
     num: 0,
     showConnectWalletModalInDappMode: true,
@@ -496,8 +498,8 @@ function PerpSimpleLayoutContent() {
         // The focused destination owns market loading and cancellation. Opening
         // its shell must not wait for background metadata or subscription work.
         const params = { coin, initialPortfolioTab };
-        if (splitMain) {
-          navigation.push(EModalPerpRoutes.MobilePerpSimpleMarket, params);
+        if (getIsInPageTwoColumn()) {
+          openPerpPairBesideList(params);
         } else {
           navigation.pushModal(EModalRoutes.PerpModal, {
             screen: EModalPerpRoutes.MobilePerpSimpleMarket,
@@ -508,7 +510,7 @@ function PerpSimpleLayoutContent() {
         errorToastUtils.toastIfError(error);
       }
     },
-    [isFocused, navigation, splitMain],
+    [isFocused, navigation],
   );
   const isBalancePending =
     isAccountSelectionPending || (hasAccount && value?.isLoading !== false);
@@ -583,7 +585,7 @@ function PerpSimpleLayoutContent() {
   // frame. Don't build every native category behind it. Once shown, keep the
   // lists mounted to preserve their scroll positions across later visits.
   const [hasShownHome, setHasShownHome] = useState(
-    !platformEnv.isNative || splitMain,
+    !platformEnv.isNative || isBesideDetail,
   );
   useEffect(() => {
     if (hasShownHome || !isHomeFocused) return;
@@ -592,10 +594,10 @@ function PerpSimpleLayoutContent() {
     });
     return () => cancelAnimationFrame(frame);
   }, [hasShownHome, isFocused, isHomeFocused]);
-  if (!hasShownHome && !splitMain && !isHomeFocused) return null;
+  if (!hasShownHome && !isBesideDetail && !isHomeFocused) return null;
   return (
     <SimpleMarketList
-      hasShownHome={hasShownHome || splitMain}
+      hasShownHome={hasShownHome || isBesideDetail}
       favorites={favorites}
       categories={marketCategories}
       selectedCategoryId={selectedMarketTab.tabId}

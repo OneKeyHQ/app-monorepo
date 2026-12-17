@@ -57,6 +57,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   default: {},
 }));
 jest.mock('@onekeyhq/components', () => ({
+  isNativeTablet: () => false,
   get rootNavigationRef() {
     return mockNavigation;
   },

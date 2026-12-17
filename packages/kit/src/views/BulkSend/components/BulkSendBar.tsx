@@ -1,14 +1,15 @@
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 
 import { NavBackButton, XStack, useMedia } from '@onekeyhq/components';
 import { ETabRoutes } from '@onekeyhq/shared/src/routes';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 
 import { TabPageHeader } from '../../../components/TabPageHeader';
-import { useBulkSendBackNavigation } from '../hooks/useBulkSendBackNavigation';
+import useAppNavigation from '../../../hooks/useAppNavigation';
 
 function BulkSendBar() {
-  const { handleBackPress } = useBulkSendBackNavigation();
+  const navigation = useAppNavigation();
+  const handleBackPress = useCallback(() => navigation.pop(), [navigation]);
   const media = useMedia();
 
   const customHeaderLeft = useMemo(

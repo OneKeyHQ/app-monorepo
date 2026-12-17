@@ -5,11 +5,16 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ETabMarketRoutes, ETabRoutes } from '@onekeyhq/shared/src/routes';
 
 import {
+  createListScreen,
+  getListScreenOptions,
+} from '../../../components/InPageTwoColumn/listScreen';
+import {
   LazyLoadPage,
   LazyLoadRootTabPage,
 } from '../../../components/LazyLoadPage';
 import { createMarketDetailV2Route } from '../../../views/Market/MarketDetailV2/MarketDetailV2Route';
 import { MarketHomeLoadingFallback } from '../../../views/Market/MarketHomeV2/components/MarketHomeLoadingFallback';
+import { getMarketDetailScreenOptions } from '../../../views/Market/MarketTabLayout/marketTabLayoutState';
 import { RootTabLoadingFallback } from '../RootTabLoadingFallback';
 
 import { MarketDetailV2LoadingFallback } from './MarketDetailV2LoadingFallback';
@@ -39,7 +44,8 @@ export const marketRouters: ITabSubNavigatorConfig<any, any>[] = [
     rewrite: '/',
     name: ETabMarketRoutes.TabMarket,
     headerShown: !platformEnv.isNative,
-    component: MarketHome,
+    options: getListScreenOptions,
+    component: createListScreen(MarketHome),
   },
   {
     name: ETabMarketRoutes.MarketDetail,
@@ -50,23 +56,27 @@ export const marketRouters: ITabSubNavigatorConfig<any, any>[] = [
     name: ETabMarketRoutes.MarketDetailV2,
     component: MarketDetailV2,
     headerShown: !platformEnv.isNative,
+    options: getMarketDetailScreenOptions,
     rewrite: '/token/:network/:tokenAddress',
   },
   {
     name: ETabMarketRoutes.MarketStockDetail,
     component: MarketDetailV2,
     headerShown: !platformEnv.isNative,
+    options: getMarketDetailScreenOptions,
     rewrite: '/stock/:stockId',
   },
   {
     name: ETabMarketRoutes.MarketNativeDetail,
     component: MarketDetailV2,
     headerShown: !platformEnv.isNative,
+    options: getMarketDetailScreenOptions,
     rewrite: '/token/:network',
   },
   {
     name: ETabMarketRoutes.MarketBannerDetail,
-    component: MarketBannerDetail,
+    options: getListScreenOptions,
+    component: createListScreen(MarketBannerDetail),
     // Keep the native UINavigationBar visible from the first frame on iOS 26+
     // so useHeaderHeight() does not start at 0 before Page.Header mounts.
     headerShown:
