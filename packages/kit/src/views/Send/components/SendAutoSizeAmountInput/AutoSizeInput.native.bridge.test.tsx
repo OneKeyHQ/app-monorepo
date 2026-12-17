@@ -9,6 +9,8 @@ import type { IAutoSizeExternalInput } from './AutoSizeInput.types';
 type IBridgeProps = {
   onKeyPress: (event: { nativeEvent: { key: string } }) => void;
   onChangeText: (text: string) => void;
+  showSoftInputOnFocus?: boolean;
+  disableKeyboardShortcuts?: boolean;
 };
 
 let mockOS = 'ios';
@@ -113,6 +115,12 @@ beforeEach(() => {
   mockField.blur.mockClear();
   mockField.focus.mockClear();
   mockAppStateListeners.clear();
+});
+
+it('raises neither the system keyboard nor the iPad shortcut bar', () => {
+  renderAmount(jest.fn(), 'instant');
+  expect(mockBridgeProps?.showSoftInputOnFocus).toBe(false);
+  expect(mockBridgeProps?.disableKeyboardShortcuts).toBe(true);
 });
 
 it('takes one pasted digit as a paste that replaces the amount on iOS', () => {

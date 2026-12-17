@@ -79,6 +79,9 @@ export function useAmountKeypadFit({
   return { keypadSize: rowHeight as IAmountKeypadSize, onAmountAreaLayout };
 }
 
+// Room the keys keep under their last row, on top of the window's inset
+export const AMOUNT_KEYPAD_BOTTOM_ROOM = platformEnv.isNativeAndroid ? 12 : 0;
+
 export type IAmountKeypadKeysProps = {
   // A key the finger took. Return false only when the value refused it and
   // the field plays its own cue (a warning): the key then skips its tick. A
@@ -144,7 +147,7 @@ function BasicAmountKeypadKeys({
     <YStack
       testID={testID}
       opacity={disabled ? 0.4 : 1}
-      pb={platformEnv.isNativeAndroid ? '$3' : '$0'}
+      pb={AMOUNT_KEYPAD_BOTTOM_ROOM}
     >
       {AMOUNT_KEYPAD_ROWS.map((row) => (
         // The keys' 4pt inset lines their surfaces up with the content edge

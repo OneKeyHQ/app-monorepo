@@ -9,12 +9,7 @@ import {
 
 import { useHeaderHeight } from '@react-navigation/elements';
 import { useIntl } from 'react-intl';
-import {
-  Dimensions,
-  type LayoutChangeEvent,
-  View,
-  useWindowDimensions,
-} from 'react-native';
+import { Dimensions, type LayoutChangeEvent, View } from 'react-native';
 import PagerView, {
   NativeScroller,
   type PagerViewOnPageScrollEvent,
@@ -24,7 +19,7 @@ import Animated, {
   type SharedValue,
   interpolate,
   useAnimatedStyle,
-  useSharedValue,
+  useEvent,
 } from 'react-native-reanimated';
 
 import type { IScrollViewRef } from '@onekeyhq/components';
@@ -38,9 +33,10 @@ import {
   Spinner,
   XStack,
   YStack,
-  useIsSplitDetailActive,
+  useInPagePane,
   usePageWidth,
   useSafeAreaInsets,
+  useTabSceneWindow,
   useTheme,
 } from '@onekeyhq/components';
 import { AppPager } from '@onekeyhq/kit/src/components/AppPager';
@@ -50,6 +46,7 @@ import type {
   IAppPagerRef,
   IAppPagerTabBarProps,
 } from '@onekeyhq/kit/src/components/AppPager/types';
+import { useAppPagerController } from '@onekeyhq/kit/src/components/AppPager/useAppPagerController';
 import { TradingModeBadge } from '@onekeyhq/kit/src/components/TradingModeBadge';
 import { useTradingViewNativeSubIndicatorCount } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/useTradingViewNativeSettings';
 import { useActiveTradeInstrumentAtom } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid';
@@ -72,6 +69,7 @@ import {
   requestHideTabBar,
 } from '@onekeyhq/shared/src/tabBar/hideTabBarRequests';
 
+import { getInPageColumnWidths } from '../../../components/InPageTwoColumn/getInPageColumnWidths';
 import { FOLDABLE_IPHONE_TITLE_ITEM_WIDTH } from '../../../components/TabPageHeader/headerLayout';
 import useAppNavigation from '../../../hooks/useAppNavigation';
 import { useAppRoute } from '../../../hooks/useAppRoute';
@@ -106,9 +104,6 @@ import { preloadPerpsMobileTokenSelectorPage } from '../utils/preloadPerpsTokenS
 import type { IMobilePerpMarketPageProps } from './MobilePerpMarketRoute';
 import type { NativeStackHeaderItem } from '@react-navigation/native-stack';
 
-// Android can reserve more space for system gestures than for the navigation bar.
-const ANDROID_SPLIT_CHART_MIN_BOTTOM_PADDING = 32;
-
 // Native sub-indicator panes extend the chart downward; the price pane keeps
 // its height.
 function useMobilePerpChartLayout() {
@@ -134,6 +129,8 @@ const MOBILE_PERP_MARKET_TAB_ITEMS: Array<{
   { key: 'info', translationId: ETranslations.global_info },
   { key: 'funding', translationId: ETranslations.settings_data },
 ];
+
+const AnimatedPagerView = Animated.createAnimatedComponent(PagerView);
 
 const MOBILE_PERP_MARKET_TAB_INDEX_MAP: Record<IMobilePerpMarketTab, number> = {
   orderbook: 0,
@@ -179,9 +176,18 @@ function MobilePerpMarketTabBarItem({
     [onMeasure, tab.key],
   );
 
+  const label =
+    tab.label ||
+    (tab.translationId ? intl.formatMessage({ id: tab.translationId }) : '');
+  const isNativeTab = Boolean(onMeasure);
+
   return (
     <XStack
       testID={`perp-market-tab-${tab.key}`}
+      accessible={isNativeTab || undefined}
+      accessibilityRole={isNativeTab ? 'tab' : undefined}
+      accessibilityLabel={isNativeTab ? label : undefined}
+      accessibilityState={isNativeTab ? { selected: isFocused } : undefined}
       pt="$0.5"
       pb="$2"
       ml={isFirst ? '$5' : '$4'}
@@ -198,10 +204,7 @@ function MobilePerpMarketTabBarItem({
         letterSpacing={0}
         color={isFocused ? '$text' : '$textSubdued'}
       >
-        {tab.label ||
-          (tab.translationId
-            ? intl.formatMessage({ id: tab.translationId })
-            : '')}
+        {label}
       </SizableText>
     </XStack>
   );
@@ -315,6 +318,77 @@ function MobilePerpMarketTabBar({
         </XStack>
       </ScrollView>
     </XStack>
+  );
+}
+
+function MobilePerpMarketOuterPager({
+  items,
+  initialTab,
+  onSelectTab,
+  scrollEnabled,
+  children,
+}: {
+  items: typeof MOBILE_PERP_MARKET_TAB_ITEMS;
+  initialTab: IMobilePerpMarketTab;
+  onSelectTab: (tab: IMobilePerpMarketTab) => void;
+  scrollEnabled: boolean;
+  children: ReactNode;
+}) {
+  const pagerRef = useRef<PagerView>(null);
+  const pages = useMemo(
+    () => items.map(({ key }) => ({ key, name: key })),
+    [items],
+  );
+  const onSelectionChange = useCallback(
+    ({ index }: IAppPagerChange) => onSelectTab(items[index].key),
+    [items, onSelectTab],
+  );
+  const { initialIndex, selectedIndex, jumpToTab, selectIndex, indexDecimal } =
+    useAppPagerController({
+      pages,
+      initialTabName: initialTab,
+      pagerRef,
+      onSelectionChange,
+    });
+  const handleTabPress = useCallback(
+    (tab: IMobilePerpMarketTab) => jumpToTab(tab, true),
+    [jumpToTab],
+  );
+  const handlePageSelected = useCallback(
+    ({ nativeEvent }: PagerViewOnPageSelectedEvent) =>
+      selectIndex(nativeEvent.position),
+    [selectIndex],
+  );
+  const handlePageScroll = useEvent(
+    (event: PagerViewOnPageScrollEvent['nativeEvent']) => {
+      'worklet';
+
+      indexDecimal.value = event.position + event.offset;
+    },
+    ['onPageScroll'],
+  ) as unknown as (event: PagerViewOnPageScrollEvent) => void;
+
+  return (
+    <>
+      <MobilePerpMarketTabBar
+        items={items}
+        activeTab={items[selectedIndex].key}
+        onChange={handleTabPress}
+        progress={indexDecimal}
+      />
+      <AnimatedPagerView
+        ref={pagerRef}
+        testID="perp-market-pager"
+        style={{ flex: 1 }}
+        initialPage={initialIndex}
+        offscreenPageLimit={items.length}
+        scrollEnabled={scrollEnabled}
+        onPageScroll={handlePageScroll}
+        onPageSelected={handlePageSelected}
+      >
+        {children}
+      </AnimatedPagerView>
+    </>
   );
 }
 
@@ -688,7 +762,10 @@ function MobilePerpMarketChartPager({
                 isOrderBookActive ? 'auto' : 'no-hide-descendants'
               }
             >
-              <PerpOrderBook entry="perpMobileMarket" />
+              <PerpOrderBook
+                entry="perpMobileMarket"
+                visualUpdatesEnabled={isOrderBookActive}
+              />
             </YStack>
           </NativeScroller>
         ),
@@ -744,6 +821,7 @@ function MobilePerpMarketChartPager({
                 depthChart
                 depthChartShowHeader={false}
                 depthChartVisible={isDepthActive}
+                depthChartPagerPreview
                 entry="perpMobileMarket"
               />
             </YStack>
@@ -789,7 +867,10 @@ function MobilePerpMarket({
   const { baseName, dexLabel, displayName, mode } = useActiveTradeDisplay();
   const intl = useIntl();
   const navigation = useAppNavigation();
-  const [activeTab, setActiveTab] = useState<IMobilePerpMarketTab>(initialTab);
+  const [selectedTab, setSelectedTab] =
+    useState<IMobilePerpMarketTab>(initialTab);
+  const activeTab =
+    mode === 'spot' && selectedTab === 'funding' ? 'orderbook' : selectedTab;
   const [hasInfoTabMounted, setHasInfoTabMounted] = useState(
     initialTab === 'info',
   );
@@ -809,7 +890,13 @@ function MobilePerpMarket({
   const layoutRectsRef = useRef<
     Record<string, IPerpsMobileLayoutTraceRect | undefined>
   >({});
+  // A tablet's landscape chart column beside the Perps form.
+  const isChartPane = useInPagePane() === 'secondary';
+  const { width: windowWidth } = useTabSceneWindow();
   const effectivePageWidth = useMemo(() => {
+    // Known up front, so the page resizes together with the column, not again
+    // after measuring it.
+    if (isChartPane) return getInPageColumnWidths(windowWidth).rightWidth;
     if (containerWidth > 0) {
       return containerWidth;
     }
@@ -817,7 +904,7 @@ function MobilePerpMarket({
       return pageWidth;
     }
     return Dimensions.get('window').width;
-  }, [containerWidth, pageWidth]);
+  }, [containerWidth, isChartPane, pageWidth, windowWidth]);
   const initialPagerContentOffsetRef = useRef({
     x: effectivePageWidth * MOBILE_PERP_MARKET_TAB_INDEX_MAP[initialTab],
     y: 0,
@@ -851,27 +938,18 @@ function MobilePerpMarket({
     });
   }, [navigation, prewarmTokenSelectorImages]);
 
-  const isSplitDetailActive = useIsSplitDetailActive();
   const [devSettings] = useDevSettingsPersistAtom();
   // Native phones page with AppPager: swipe between tabs and let each page
-  // scroll on its own. Web and the iPad split detail keep the measured
+  // scroll on its own. Web and a tablet's chart column keep the measured
   // horizontal ScrollView below.
   const usesNativePager =
     Boolean(platformEnv.isNative) &&
-    !isSplitDetailActive &&
+    !isChartPane &&
     !(devSettings.enabled && devSettings.settings?.usePerpsLegacyMobileLayout);
-  const { height: windowHeight } = useWindowDimensions();
-  const { top: safeAreaTop, bottom: safeAreaBottom } = useSafeAreaInsets();
+  const { top: safeAreaTop } = useSafeAreaInsets();
   const isTitleInLeftItem = isFoldableIPhone();
   const usesInPageHeader = Boolean(inPageHeaderGeometry);
-  // Android native tabs measure the inline SUB page by intrinsic content, so
-  // its flex-only chart needs an explicit viewport bound to avoid collapsing.
-  const splitDetailPageMinHeight =
-    isSplitDetailActive && platformEnv.isNativeAndroid
-      ? windowHeight
-      : undefined;
-  const useIntrinsicPagerHeight =
-    !platformEnv.isNativeIOS && !isSplitDetailActive;
+  const useIntrinsicPagerHeight = !platformEnv.isNativeIOS && !isChartPane;
   const activePagerHeight = getMobilePerpMarketPagerHeight({
     activeTab,
     pageHeights: pageContentHeights,
@@ -911,9 +989,9 @@ function MobilePerpMarket({
         alignItems="center"
         gap="$2"
         {...(usesInPageHeader ? { minWidth: 0, flexShrink: 1 } : {})}
-        onPress={isSplitDetailActive ? undefined : onPressTokenSelector}
-        hoverStyle={isSplitDetailActive ? undefined : { opacity: 0.8 }}
-        pressStyle={isSplitDetailActive ? undefined : { opacity: 0.6 }}
+        onPress={isChartPane ? undefined : onPressTokenSelector}
+        hoverStyle={isChartPane ? undefined : { opacity: 0.8 }}
+        pressStyle={isChartPane ? undefined : { opacity: 0.6 }}
         cursor="default"
       >
         <SizableText
@@ -923,8 +1001,8 @@ function MobilePerpMarket({
           {pairLabel}
         </SizableText>
         <TradingModeBadge isSpot={mode === 'spot'} px="$1.5" />
-        <PerpDexBadge dexLabel={dexLabel} interactive={isSplitDetailActive} />
-        {isSplitDetailActive ? null : (
+        <PerpDexBadge dexLabel={dexLabel} interactive={isChartPane} />
+        {isChartPane ? null : (
           <Icon name="ChevronDownSmallOutline" size="$4" color="$iconSubdued" />
         )}
       </XStack>
@@ -932,19 +1010,21 @@ function MobilePerpMarket({
   }, [
     dexLabel,
     displayName,
-    isSplitDetailActive,
+    isChartPane,
     mode,
     onPressTokenSelector,
     usesInPageHeader,
   ]);
   useEffect(() => {
+    // Beside the form the page shares the tab with it, so the tab bar stays.
+    if (isChartPane) return;
     const ownerId = createHideTabBarOwnerId('perp-market');
     requestHideTabBar(ownerId);
 
     return () => {
       releaseHideTabBar(ownerId);
     };
-  }, []);
+  }, [isChartPane]);
 
   const scrollToTab = useCallback(
     (tab: IMobilePerpMarketTab, animated = true) => {
@@ -957,7 +1037,7 @@ function MobilePerpMarket({
   );
 
   const selectTab = useCallback((tab: IMobilePerpMarketTab) => {
-    setActiveTab(tab);
+    setSelectedTab(tab);
     if (tab === 'info') {
       setHasInfoTabMounted(true);
     }
@@ -975,11 +1055,11 @@ function MobilePerpMarket({
   );
 
   useEffect(() => {
-    if (mode !== 'perp' && activeTab === 'funding') {
-      setActiveTab('orderbook');
+    if (mode === 'spot' && selectedTab === 'funding') {
+      setSelectedTab('orderbook');
       scrollToTab('orderbook', false);
     }
-  }, [activeTab, mode, scrollToTab]);
+  }, [mode, scrollToTab, selectedTab]);
 
   const handleContainerLayout = useCallback(
     (event: LayoutChangeEvent) => {
@@ -1066,6 +1146,17 @@ function MobilePerpMarket({
     ),
     [activeTradeInstrument.coin, mode],
   );
+  // For a header the page draws: the native bar brings its own glass.
+  const renderGlassHeaderRight = useCallback(
+    () => (
+      <GlassButtonCapsule circular>
+        <XStack w="$9" h="$9" alignItems="center" justifyContent="center">
+          {renderHeaderRight()}
+        </XStack>
+      </GlassButtonCapsule>
+    ),
+    [renderHeaderRight],
+  );
 
   const buildHeaderLeftItems = useCallback(
     (): NativeStackHeaderItem[] => [
@@ -1092,11 +1183,11 @@ function MobilePerpMarket({
     [intl, navigation, renderHeaderTitle],
   );
 
-  // Page-owned headers replace the native bar. Split-view detail (SUB) keeps
-  // its inline controls because it is not rendered as a navigator screen.
+  // Page-owned headers replace the native bar. The chart column keeps its
+  // inline controls because it is not rendered as a navigator screen.
   const pageHeader = useMemo(() => {
     if (usesInPageHeader) return null;
-    return isSplitDetailActive ? (
+    return isChartPane ? (
       <Page.Header headerShown={false} />
     ) : (
       <Page.Header
@@ -1112,7 +1203,7 @@ function MobilePerpMarket({
     );
   }, [
     buildHeaderLeftItems,
-    isSplitDetailActive,
+    isChartPane,
     isTitleInLeftItem,
     renderHeaderTitle,
     renderHeaderRight,
@@ -1120,20 +1211,22 @@ function MobilePerpMarket({
   ]);
   const inlineHeader = useMemo(
     () =>
-      isSplitDetailActive ? (
+      isChartPane ? (
         <XStack
           px="$4"
-          pt={safeAreaTop + 8}
-          pb="$2"
+          // The chart column's glass buttons are as tall as the bar that the
+          // portrait page draws, so it takes the same insets.
+          pt={safeAreaTop}
+          pb={10}
           alignItems="center"
           justifyContent="space-between"
           bg="$bgApp"
         >
           {renderHeaderTitle()}
-          {renderHeaderRight()}
+          {renderGlassHeaderRight()}
         </XStack>
       ) : null,
-    [isSplitDetailActive, renderHeaderTitle, renderHeaderRight, safeAreaTop],
+    [isChartPane, renderGlassHeaderRight, renderHeaderTitle, safeAreaTop],
   );
 
   useEffect(() => {
@@ -1204,49 +1297,6 @@ function MobilePerpMarket({
     [activeTab, activeTradeInstrument.coin, hasFundingTabMounted, mode],
   );
 
-  // The tab list changes with the market mode; a stale selection falls back
-  // to the chart page when the pager remounts.
-  const pagerInitialTab = mobileMarketTabItems.some(
-    (item) => item.key === activeTab,
-  )
-    ? activeTab
-    : 'orderbook';
-  const outerInitialPageIndex = Math.max(
-    0,
-    mobileMarketTabItems.findIndex((item) => item.key === pagerInitialTab),
-  );
-  const outerPagerRef = useRef<PagerView>(null);
-  const outerIndexDecimal = useSharedValue(outerInitialPageIndex);
-  useEffect(() => {
-    outerIndexDecimal.value = outerInitialPageIndex;
-  }, [mode, outerIndexDecimal, outerInitialPageIndex]);
-
-  const handleOuterTabPress = useCallback(
-    (tab: IMobilePerpMarketTab) => {
-      const index = mobileMarketTabItems.findIndex((item) => item.key === tab);
-      if (index >= 0) {
-        outerPagerRef.current?.setPage(index);
-      }
-    },
-    [mobileMarketTabItems],
-  );
-  const handleOuterPageScroll = useCallback(
-    ({ nativeEvent }: PagerViewOnPageScrollEvent) => {
-      outerIndexDecimal.value = nativeEvent.position + nativeEvent.offset;
-    },
-    [outerIndexDecimal],
-  );
-  const handleOuterPageSelected = useCallback(
-    ({ nativeEvent }: PagerViewOnPageSelectedEvent) => {
-      const tab = mobileMarketTabItems[nativeEvent.position];
-      if (tab) {
-        selectTab(tab.key);
-        outerIndexDecimal.value = nativeEvent.position;
-      }
-    },
-    [mobileMarketTabItems, outerIndexDecimal, selectTab],
-  );
-
   const pageFooter = useMemo(() => <PerpMarketFooter />, []);
   const { pageScrollContainerEnabled, pageNativeScrollEnabled } =
     getMobilePerpMarketPageScrollState({
@@ -1263,7 +1313,10 @@ function MobilePerpMarket({
 
   return (
     <Page
-      scrollEnabled={usesNativePager ? false : pageScrollContainerEnabled}
+      // The chart column has a height for its chart to fill.
+      scrollEnabled={
+        !usesNativePager && !isChartPane && pageScrollContainerEnabled
+      }
       scrollProps={pageScrollProps}
     >
       {pageHeader}
@@ -1282,116 +1335,97 @@ function MobilePerpMarket({
           <XStack flex={1} minWidth={0} justifyContent="center">
             {renderHeaderTitle()}
           </XStack>
-          <GlassButtonCapsule circular>
-            <XStack w="$9" h="$9" alignItems="center" justifyContent="center">
-              {renderHeaderRight()}
-            </XStack>
-          </GlassButtonCapsule>
+          {renderGlassHeaderRight()}
         </XStack>
       ) : null}
-      <Page.Body p="$0" minHeight={splitDetailPageMinHeight}>
+      <Page.Body p="$0">
         {inlineHeader}
         <YStack
           flex={1}
           bg="$bgApp"
           onLayout={handleContainerLayout}
           pt={
-            !isSplitDetailActive &&
-            !usesInPageHeader &&
-            platformEnv.isNativeIOS26Plus
+            !isChartPane && !usesInPageHeader && platformEnv.isNativeIOS26Plus
               ? headerHeight
               : 0
           }
         >
           {usesNativePager ? (
-            <>
-              <MobilePerpMarketTabBar
-                items={mobileMarketTabItems}
-                activeTab={pagerInitialTab}
-                onChange={handleOuterTabPress}
-                progress={outerIndexDecimal}
-              />
-              <PagerView
-                ref={outerPagerRef}
-                // Spot markets have no Data page; remount when the page set changes.
-                key={mode}
-                testID="perp-market-pager"
-                style={{ flex: 1 }}
-                initialPage={outerInitialPageIndex}
-                offscreenPageLimit={mobileMarketTabItems.length}
-                // Chart crosshair and drawing gestures own horizontal drags.
-                scrollEnabled={
-                  !(isChartActive && isTradingViewInteractionOverlayOpen)
-                }
-                onPageScroll={handleOuterPageScroll}
-                onPageSelected={handleOuterPageSelected}
-              >
-                {mobileMarketTabItems.map(({ key }) => {
-                  let pageNode: ReactNode;
-                  if (key === 'orderbook') {
-                    pageNode = showMarketBookTabs ? (
-                      <MobilePerpMarketChartPager
-                        coin={activeTradeInstrument.coin}
-                        isChartActive={isChartActive}
-                        isInteractionOverlayOpen={
-                          isTradingViewInteractionOverlayOpen
-                        }
-                        onInteractionOverlayOpenChange={
-                          handleInteractionOverlayOpenChange
-                        }
-                      />
-                    ) : (
-                      <MobilePerpCandlesHeader
-                        pagerScrollKey={key}
-                        isInteractionOverlayOpen={
-                          isTradingViewInteractionOverlayOpen
-                        }
-                        onInteractionOverlayOpenChange={
-                          handleInteractionOverlayOpenChange
-                        }
-                      >
-                        <YStack bg="$bgApp">
-                          <PerpOrderBook entry="perpMobileMarket" />
-                        </YStack>
-                      </MobilePerpCandlesHeader>
-                    );
-                  } else {
-                    const content =
-                      key === 'info' ? infoContent : fundingContent;
-                    const isActive = activeTab === key;
-                    pageNode = (
-                      <MobilePerpMarketScrollPage tab={key}>
-                        <YStack
-                          collapsable={
-                            platformEnv.isNativeAndroid ? false : undefined
-                          }
-                          pointerEvents={isActive ? 'auto' : 'none'}
-                          accessibilityElementsHidden={!isActive}
-                          importantForAccessibility={
-                            isActive ? 'auto' : 'no-hide-descendants'
-                          }
-                        >
-                          {content ?? <Spinner py="$10" />}
-                        </YStack>
-                      </MobilePerpMarketScrollPage>
-                    );
-                  }
-                  return (
-                    <View
-                      key={key}
-                      collapsable={false}
-                      style={{ flex: 1 }}
-                      accessibilityElementsHidden={activeTab !== key}
-                      importantForAccessibility={
-                        activeTab === key ? 'auto' : 'no-hide-descendants'
+            <MobilePerpMarketOuterPager
+              // Spot markets have no Data page.
+              key={mode}
+              items={mobileMarketTabItems}
+              initialTab={activeTab}
+              onSelectTab={selectTab}
+              // Chart crosshair and drawing gestures own horizontal drags.
+              scrollEnabled={
+                !(isChartActive && isTradingViewInteractionOverlayOpen)
+              }
+            >
+              {mobileMarketTabItems.map(({ key }) => {
+                let pageNode: ReactNode;
+                if (key === 'orderbook') {
+                  pageNode = showMarketBookTabs ? (
+                    <MobilePerpMarketChartPager
+                      coin={activeTradeInstrument.coin}
+                      isChartActive={isChartActive}
+                      isInteractionOverlayOpen={
+                        isTradingViewInteractionOverlayOpen
+                      }
+                      onInteractionOverlayOpenChange={
+                        handleInteractionOverlayOpenChange
+                      }
+                    />
+                  ) : (
+                    <MobilePerpCandlesHeader
+                      pagerScrollKey={key}
+                      isInteractionOverlayOpen={
+                        isTradingViewInteractionOverlayOpen
+                      }
+                      onInteractionOverlayOpenChange={
+                        handleInteractionOverlayOpenChange
                       }
                     >
-                      {pageNode}
-                    </View>
+                      <YStack bg="$bgApp">
+                        <PerpOrderBook entry="perpMobileMarket" />
+                      </YStack>
+                    </MobilePerpCandlesHeader>
                   );
-                })}
-              </PagerView>
-            </>
+                } else {
+                  const content = key === 'info' ? infoContent : fundingContent;
+                  const isActive = activeTab === key;
+                  pageNode = (
+                    <MobilePerpMarketScrollPage tab={key}>
+                      <YStack
+                        collapsable={
+                          platformEnv.isNativeAndroid ? false : undefined
+                        }
+                        pointerEvents={isActive ? 'auto' : 'none'}
+                        accessibilityElementsHidden={!isActive}
+                        importantForAccessibility={
+                          isActive ? 'auto' : 'no-hide-descendants'
+                        }
+                      >
+                        {content ?? <Spinner py="$10" />}
+                      </YStack>
+                    </MobilePerpMarketScrollPage>
+                  );
+                }
+                return (
+                  <View
+                    key={key}
+                    collapsable={false}
+                    style={{ flex: 1 }}
+                    accessibilityElementsHidden={activeTab !== key}
+                    importantForAccessibility={
+                      activeTab === key ? 'auto' : 'no-hide-descendants'
+                    }
+                  >
+                    {pageNode}
+                  </View>
+                );
+              })}
+            </MobilePerpMarketOuterPager>
           ) : (
             <>
               <MobilePerpMarketTabBar
@@ -1421,27 +1455,16 @@ function MobilePerpMarket({
                   w={effectivePageWidth}
                   flex={useIntrinsicPagerHeight ? undefined : 1}
                   minHeight={0}
-                  {...(isSplitDetailActive ? { overflow: 'hidden' } : null)}
+                  {...(isChartPane ? { overflow: 'hidden' } : null)}
                   onLayout={(event) =>
                     handleTraceLayout('orderbookPage', event)
                   }
                 >
                   {/* eslint-disable-next-line no-nested-ternary */}
-                  {isSplitDetailActive ? (
+                  {isChartPane ? (
                     <YStack flex={1}>
                       <MobilePerpMarketHeader />
-                      <YStack
-                        flex={1}
-                        overflow="hidden"
-                        pb={
-                          platformEnv.isNativeAndroid
-                            ? Math.max(
-                                safeAreaBottom,
-                                ANDROID_SPLIT_CHART_MIN_BOTTOM_PADDING,
-                              )
-                            : undefined
-                        }
-                      >
+                      <YStack flex={1} overflow="hidden">
                         <PerpCandles
                           onInteractionOverlayOpenChange={
                             handleInteractionOverlayOpenChange
@@ -1475,7 +1498,7 @@ function MobilePerpMarket({
                   w={effectivePageWidth}
                   flex={useIntrinsicPagerHeight ? undefined : 1}
                   minHeight={0}
-                  {...(isSplitDetailActive ? { overflow: 'hidden' } : null)}
+                  {...(isChartPane ? { overflow: 'hidden' } : null)}
                   onLayout={(event) => handleTraceLayout('infoPage', event)}
                 >
                   {hasInfoTabMounted ? (
@@ -1493,7 +1516,7 @@ function MobilePerpMarket({
                   w={effectivePageWidth}
                   flex={useIntrinsicPagerHeight ? undefined : 1}
                   minHeight={0}
-                  {...(isSplitDetailActive ? { overflow: 'hidden' } : null)}
+                  {...(isChartPane ? { overflow: 'hidden' } : null)}
                   onLayout={(event) => handleTraceLayout('fundingPage', event)}
                 >
                   {fundingContent ? (
@@ -1512,7 +1535,7 @@ function MobilePerpMarket({
           )}
         </YStack>
       </Page.Body>
-      {isSplitDetailActive ? null : pageFooter}
+      {isChartPane ? null : pageFooter}
     </Page>
   );
 }

@@ -15,12 +15,17 @@ import type { ITradingKeypad } from '../components/TradingPanel/inputs/tradingKe
 
 let mockPager: IAppPagerProps;
 let mockOuterPager: {
+  initialPage?: number;
   scrollEnabled?: boolean;
   onPageSelected?: (event: { nativeEvent: { position: number } }) => void;
-  onPageScroll?: (event: {
-    nativeEvent: { position: number; offset: number };
-  }) => void;
+  onPageScroll?: (event: { position: number; offset: number }) => void;
 };
+type ITabLayoutEvent = {
+  nativeEvent: { layout: { x: number; width: number } };
+};
+const mockTabLayouts = new Map<string, (event: ITabLayoutEvent) => void>();
+let mockInitialTab: 'info' | 'funding' | undefined;
+let mockUnderlineX: number | undefined;
 const mockOuterSetPage = jest.fn();
 let mockKeypad: ITradingKeypad;
 let mockBannerViewport: RefObject<HTMLDivElement | null>;
@@ -32,6 +37,8 @@ let mockFocusedTab: string;
 const mockJump = jest.fn();
 let mockMode: 'perp' | 'spot' = 'perp';
 let mockInfoLoading = false;
+let mockPane: 'primary' | 'secondary' | undefined;
+let mockTopChartEnabled: boolean;
 const mockNavigate = { pop: jest.fn(), pushModal: jest.fn() };
 
 jest.mock('react-intl', () => ({
@@ -68,19 +75,24 @@ jest.mock('react-native-pager-view', () => {
     children,
     ref,
     scrollEnabled,
+    initialPage,
     onPageSelected,
     onPageScroll,
     testID,
   }: PropsWithChildren<{
     ref?: React.Ref<{ setPage: (index: number) => void }>;
     scrollEnabled?: boolean;
+    initialPage?: number;
     onPageSelected?: (event: { nativeEvent: { position: number } }) => void;
-    onPageScroll?: (event: {
-      nativeEvent: { position: number; offset: number };
-    }) => void;
+    onPageScroll?: (event: { position: number; offset: number }) => void;
     testID?: string;
   }>) => {
-    mockOuterPager = { scrollEnabled, onPageSelected, onPageScroll };
+    mockOuterPager = {
+      scrollEnabled,
+      initialPage,
+      onPageSelected,
+      onPageScroll,
+    };
     React.useImperativeHandle(ref, () => ({
       setPage: mockOuterSetPage,
     }));
@@ -129,12 +141,26 @@ jest.mock('react-native-pager-view', () => {
 jest.mock('react-native-reanimated', () => ({
   __esModule: true,
   default: {
+    createAnimatedComponent: (component: unknown) => component,
     View: ({ children }: PropsWithChildren) => <div>{children}</div>,
   },
-  interpolate: (_value: number, _input: number[], output: number[]) =>
-    output[0] ?? 0,
-  useAnimatedStyle: (fn: () => Record<string, unknown>) => fn(),
-  useSharedValue: (initial: number) => ({ value: initial }),
+  interpolate: (value: number, _input: number[], output: number[]) => {
+    const index = Math.min(Math.floor(value), output.length - 1);
+    return (
+      output[index] +
+      (value - index) * ((output[index + 1] ?? output[index]) - output[index])
+    );
+  },
+  useAnimatedStyle: (fn: () => { transform: [{ translateX: number }] }) => {
+    const style = fn();
+    mockUnderlineX = style.transform[0].translateX;
+    return style;
+  },
+  useEvent: (handler: unknown) => handler,
+  useSharedValue: (initial: unknown) =>
+    jest
+      .requireActual<typeof import('react')>('react')
+      .useRef({ value: initial }).current,
 }));
 jest.mock('../components/TradingPanel/inputs/TradingFormKeypad', () => ({
   TradingFormKeypad: ({ keypad }: { keypad: ITradingKeypad }) => {
@@ -165,23 +191,45 @@ jest.mock('@onekeyhq/components', () => {
     Spinner: () => <div data-testid="preview" />,
     usePageWidth: () => 400,
     useSafeAreaInsets: () => ({ top: 0, bottom: 0 }),
-    useIsSplitDetailActive: () => false,
+    useInPagePane: () => mockPane,
+    useTabSceneWindow: () => ({ width: 1133, height: 744 }),
     RefreshControl: () => null,
     XStack: ({
       children,
       testID,
       onPress,
-    }: PropsWithChildren<{ testID?: string; onPress?: () => void }>) =>
-      onPress ? (
-        <button type="button" data-testid={testID} onClick={onPress}>
+      onLayout,
+      accessible,
+      accessibilityRole,
+      accessibilityLabel,
+      accessibilityState,
+    }: PropsWithChildren<{
+      testID?: string;
+      onPress?: () => void;
+      onLayout?: (event: ITabLayoutEvent) => void;
+      accessible?: boolean;
+      accessibilityRole?: string;
+      accessibilityLabel?: string;
+      accessibilityState?: { selected: boolean };
+    }>) => {
+      if (testID && onLayout) mockTabLayouts.set(testID, onLayout);
+      return onPress ? (
+        <button
+          type="button"
+          data-testid={testID}
+          role={accessible ? accessibilityRole : undefined}
+          aria-label={accessibilityLabel}
+          aria-selected={accessibilityState?.selected}
+          onClick={onPress}
+        >
           {children}
         </button>
       ) : (
         <div data-testid={testID}>{children}</div>
-      ),
+      );
+    },
     YStack: Stack,
     useTheme: () => ({ borderActive: { val: '#ffffff' } }),
-    useIsSplitMainActive: () => false,
     useScrollContentTabBarOffset: () => 0,
   };
 });
@@ -267,7 +315,13 @@ jest.mock('../components/PerpMobileNetworkAlert', () => ({
   PerpMobileNetworkAlert: () => null,
 }));
 jest.mock('../components/PerpMobileTopChartProvider', () => ({
-  PerpMobileTopChartProvider: ({ children }: PropsWithChildren) => children,
+  PerpMobileTopChartProvider: ({
+    children,
+    isEnabled,
+  }: PropsWithChildren<{ isEnabled: boolean }>) => {
+    mockTopChartEnabled = isEnabled;
+    return children;
+  },
   PerpMobileTopChartTicker: () => <div data-testid="ticker" />,
   PerpMobileTopChartContent: () => null,
 }));
@@ -312,14 +366,19 @@ jest.mock(
 jest.mock('@onekeyhq/kit/src/utils/onboardingEntryGate', () => ({
   shouldRedirectOnboardingToTravelMode: () => false,
 }));
-jest.mock('@onekeyhq/kit/src/views/Market/components/PerpsBadges', () => ({}));
+jest.mock('@onekeyhq/kit/src/views/Market/components/PerpsBadges', () => ({
+  PerpDexBadge: () => null,
+}));
+jest.mock('@onekeyhq/kit/src/components/TradingModeBadge', () => ({
+  TradingModeBadge: () => null,
+}));
 jest.mock('../../../hooks/useAppNavigation', () => ({
   __esModule: true,
   default: () => mockNavigate,
 }));
 jest.mock('../../../hooks/useAppRoute', () => ({
   __esModule: true,
-  useAppRoute: () => ({ params: {} }),
+  useAppRoute: () => ({ params: { initialTab: mockInitialTab } }),
 }));
 jest.mock('../hooks/useActiveTradeDisplay', () => ({
   useActiveTradeDisplay: () => ({
@@ -368,7 +427,28 @@ jest.mock('../components/PerpCandles', () => ({
     return null;
   },
 }));
-jest.mock('../components/PerpOrderBook', () => ({ PerpOrderBook: () => null }));
+jest.mock('../components/PerpOrderBook', () => ({
+  PerpOrderBook: ({
+    visualUpdatesEnabled = true,
+    depthChartPagerPreview,
+    depthChartVisible,
+    depthChart,
+  }: {
+    visualUpdatesEnabled?: boolean;
+    depthChartPagerPreview?: boolean;
+    depthChartVisible?: boolean;
+    depthChart?: boolean;
+  }) =>
+    depthChart ? (
+      <div
+        data-testid="depth-chart"
+        data-preview={depthChartPagerPreview}
+        data-active={depthChartVisible}
+      />
+    ) : (
+      <div data-testid="ladder" data-active={visualUpdatesEnabled} />
+    ),
+}));
 jest.mock('../components/PerpMarketFooter', () => ({
   __esModule: true,
   default: () => null,
@@ -398,7 +478,9 @@ jest.mock('../components/PerpRecentTrades', () => ({
 jest.mock('../components/TickerBar/MobilePerpMarketHeader', () => ({
   MobilePerpMarketHeader: () => null,
 }));
-jest.mock('../components/TokenSelector/PerpTokenSelectorRow', () => ({}));
+jest.mock('../components/TokenSelector/PerpTokenSelectorRow', () => ({
+  FavoriteButton: () => null,
+}));
 jest.mock('../PerpsProviderMirror', () => ({
   PerpsProviderMirror: ({ children }: PropsWithChildren) => children,
 }));
@@ -410,6 +492,14 @@ jest.mock('../utils/PerpsCensusProfiler', () => ({
   PerpsCensusProfiler: ({ children }: PropsWithChildren) => children,
 }));
 
+afterEach(() => {
+  mockPane = undefined;
+  mockMode = 'perp';
+  mockInitialTab = undefined;
+  mockTabLayouts.clear();
+  mockUnderlineX = undefined;
+});
+
 it('measures recall impressions inside the clipped pager below the ticker', () => {
   mockFocusedTab = ETabName.Positions;
   const view = render(<PerpMobilePagerLayout />);
@@ -417,6 +507,24 @@ it('measures recall impressions inside the clipped pager below the ticker', () =
   expect(viewport?.contains(view.getByTestId('recall-banner'))).toBe(true);
   expect(viewport?.contains(view.getByTestId('ticker'))).toBe(false);
   expect(viewport?.style.overflow).toBe('hidden');
+});
+
+it('leaves the chart to the column beside the form on a tablet in landscape', () => {
+  mockFocusedTab = ETabName.Positions;
+  const view = render(<PerpMobilePagerLayout />);
+  expect(mockTopChartEnabled).toBe(true);
+  mockPane = 'primary';
+  view.rerender(<PerpMobilePagerLayout />);
+  expect(mockTopChartEnabled).toBe(false);
+  view.unmount();
+
+  // The chart fills that column, so the column has no pages to swipe.
+  mockPane = undefined;
+  const market = render(<MobilePerpMarket />);
+  expect(market.queryByTestId('page-orderbook')).toBeTruthy();
+  mockPane = 'secondary';
+  market.rerender(<MobilePerpMarket />);
+  expect(market.queryByTestId('page-orderbook')).toBeNull();
 });
 
 it('previews first visits and hidden orders without mounting or activating the destination', () => {
@@ -511,6 +619,67 @@ it('reveals the shared order field in only the focused scroller and dismisses on
   expect(mockScroll).toHaveBeenLastCalledWith(ETabName.OpenOrders, 97);
 });
 
+it('keeps the native underline on scroll progress while selection events update accessibility', () => {
+  mockInitialTab = 'info';
+  const view = render(<MobilePerpMarket />);
+  const marketTabs = () =>
+    view
+      .getAllByRole('tab')
+      .filter((tab) =>
+        tab.getAttribute('data-testid')?.startsWith('perp-market-tab-'),
+      );
+  const selectedTabs = () =>
+    marketTabs().filter((tab) => tab.getAttribute('aria-selected') === 'true');
+  const info = view.getByTestId('perp-market-tab-info');
+  const data = view.getByTestId('perp-market-tab-funding');
+  act(() =>
+    marketTabs().forEach((tab, index) => {
+      const id = tab.getAttribute('data-testid') ?? '';
+      mockTabLayouts.get(id)?.({
+        nativeEvent: { layout: { x: index * 100, width: 50 } },
+      });
+    }),
+  );
+  expect(mockOuterPager.initialPage).toBe(1);
+  expect(mockUnderlineX).toBe(100);
+  expect(selectedTabs()).toEqual([info]);
+  expect(info.getAttribute('aria-label')).toBe(info.textContent);
+
+  fireEvent.click(data);
+  expect(mockOuterSetPage).toHaveBeenLastCalledWith(2);
+  expect(selectedTabs()).toEqual([info]);
+  const scroll = (position: number, offset: number) => {
+    act(() => mockOuterPager.onPageScroll?.({ position, offset }));
+    view.rerender(<MobilePerpMarket />);
+  };
+  const select = (position: number) =>
+    act(() => mockOuterPager.onPageSelected?.({ nativeEvent: { position } }));
+  scroll(1, 0.25);
+  expect(mockUnderlineX).toBe(125);
+  select(2);
+  expect(selectedTabs()).toEqual([data]);
+  expect(mockUnderlineX).toBe(125);
+  scroll(1, 0.75);
+  expect(mockUnderlineX).toBe(175);
+  scroll(2, 0);
+  expect(mockUnderlineX).toBe(200);
+  scroll(1, 0.5);
+  scroll(2, 0);
+  expect(mockUnderlineX).toBe(200);
+  select(8);
+  expect(selectedTabs()).toEqual([data]);
+
+  mockMode = 'spot';
+  view.rerender(<MobilePerpMarket />);
+  expect(mockOuterPager.initialPage).toBe(0);
+  const spotChart = view.getByTestId('perp-market-tab-orderbook');
+  expect(marketTabs()).toEqual([
+    spotChart,
+    view.getByTestId('perp-market-tab-info'),
+  ]);
+  expect(selectedTabs()).toEqual([spotChart]);
+});
+
 it('previews market information and waits for native selection before starting the funding page', () => {
   mockInfoLoading = true;
   mockOuterSetPage.mockClear();
@@ -567,7 +736,18 @@ it.each([
     expect(rows.getAttribute('data-active')).toBe('false');
     expect(rows.getAttribute('data-visible')).toBe('false');
 
+    const ladder = chart.getByTestId('ladder');
+    const depth = chart.getByTestId('depth-chart');
+    expect(ladder.getAttribute('data-active')).toBe('true');
+    expect(depth.getAttribute('data-preview')).toBe('true');
+    expect(depth.getAttribute('data-active')).toBe('false');
+    fireEvent.click(chart.getByTestId('perp-market-depth-tab'));
+    expect(depth.getAttribute('data-active')).toBe('true');
+    expect(ladder.getAttribute('data-active')).toBe('false');
+
     fireEvent.click(chart.getByTestId('perp-market-recent-trades-tab'));
+    expect(depth.getAttribute('data-active')).toBe('false');
+    expect(ladder.getAttribute('data-active')).toBe('false');
     expect(rows.getAttribute('data-active')).toBe('true');
     expect(rows.getAttribute('data-visible')).toBe('true');
 
@@ -590,6 +770,15 @@ it.each([
     fireEvent.click(chart.getByTestId('perp-market-order-book-tab'));
     expect(chart.getByTestId('trades')).toBe(rows);
     expect(rows.getAttribute('data-active')).toBe('false');
+    expect(ladder.getAttribute('data-active')).toBe('true');
+    act(() =>
+      mockOuterPager.onPageSelected?.({ nativeEvent: { position: index } }),
+    );
+    expect(ladder.getAttribute('data-active')).toBe('false');
+    act(() =>
+      mockOuterPager.onPageSelected?.({ nativeEvent: { position: 0 } }),
+    );
+    expect(ladder.getAttribute('data-active')).toBe('true');
   },
 );
 
