@@ -54,7 +54,8 @@ export function SwapRecipientRow({
           {labels.sendTo}
         </SizableText>
         <SizableText
-          flexShrink={0}
+          flexShrink={labels.account ? 0 : 1}
+          numberOfLines={1}
           size="$bodyMd"
           cursor="pointer"
           textDecorationLine="underline"
