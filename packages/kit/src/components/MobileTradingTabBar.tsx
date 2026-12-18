@@ -131,15 +131,14 @@ export function useMobileTradingTabs<T extends string>(
     width,
     height,
   });
+  const viewportHeight = Math.max(0, height - tabBarHeight - bottomInset);
   const measureVisibleHeight = useCallback(() => {
     const rect = ref.current?.getBoundingClientRect();
-    // Include the distance already scrolled past the body origin. Otherwise
-    // shrinking to the window height clamps the parent offset on deep lists.
-    const available = height - tabBarHeight - bottomInset;
+    // The outgoing page can still be scrolled deep into its content during a swipe.
     return rect?.height
-      ? Math.max(0, Math.min(rect.height, available - rect.top))
+      ? Math.max(0, Math.min(rect.height, viewportHeight - rect.top))
       : undefined;
-  }, [height, tabBarHeight, bottomInset]);
+  }, [viewportHeight]);
   const onSwipeStart = useCallback(() => {
     const previewMinHeight = measureVisibleHeight() ?? 0;
     setSelection((prev) => ({
@@ -184,9 +183,13 @@ export function useMobileTradingTabs<T extends string>(
     setActiveTab,
     pagerProps: {
       pagerRef: ref,
-      viewportHeight: Math.max(0, height - tabBarHeight - bottomInset),
+
       onSwipeStart,
-      minHeight: sameViewport ? selection.minHeight : 0,
+      // Once selected, a short page needs at most one viewport. Including the
+      // old scroll depth would put its centered empty state below the fold.
+      minHeight: sameViewport
+        ? Math.min(selection.minHeight, viewportHeight)
+        : 0,
       previewMinHeight: sameViewport ? selection.previewMinHeight : 0,
     },
   };

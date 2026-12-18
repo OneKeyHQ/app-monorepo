@@ -24,7 +24,15 @@ export function useTradingPagerInput(
     };
     const down = (event: PointerEvent) => {
       reset();
-      if (event.pointerType === 'mouse' && event.button === 0) start = event;
+      if (event.pointerType !== 'mouse' || event.button !== 0) return;
+      if (
+        event.target instanceof Element &&
+        event.target.closest(
+          'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"]',
+        )
+      )
+        return;
+      start = event;
     };
     const up = (event: PointerEvent) => {
       if (!start || start.pointerId !== event.pointerId) return;
@@ -32,11 +40,17 @@ export function useTradingPagerInput(
       const dy = event.clientY - start.clientY;
       start = undefined;
       if (Math.abs(dx) <= Math.max(8, Math.abs(dy))) return;
+      if (node.ownerDocument.getSelection()?.isCollapsed === false) return;
       dragged.current = true;
       if (Math.abs(dx) >= 40) setIndex(index - Math.sign(dx));
     };
     const click = (event: MouseEvent) => {
-      if (!dragged.current || !event.detail) return;
+      // Assistive technology can activate a row without a new pointerdown.
+      if (event.detail === 0) {
+        reset();
+        return;
+      }
+      if (!dragged.current) return;
       event.preventDefault();
       event.stopPropagation();
     };

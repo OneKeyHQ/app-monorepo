@@ -480,13 +480,14 @@ it('keeps the current scroll offset reachable when a swipe replaces a tall list 
   expect(history.style.minHeight).toBe('210px');
 });
 
-it('keeps the scrolled portion of the list reachable when its top is above the window', () => {
+it('keeps the outgoing depth during the swipe but caps the selected page at one viewport', () => {
   renderMobilePositions(mockTokens);
   const { history, rect } = getMobilePageLayout();
-  rect.mockReturnValue({ top: -120, height: 1200 } as DOMRect);
+  rect.mockReturnValue({ top: -1800, height: 3600 } as DOMRect);
   act(() => mockPager.start());
+  expect(history.style.minHeight).toBe('2620px');
   act(() => mockPager.swipe(1));
-  expect(history.style.minHeight).toBe('940px');
+  expect(history.style.minHeight).toBe('820px');
 });
 
 it('sizes the panel from the selected content only', () => {

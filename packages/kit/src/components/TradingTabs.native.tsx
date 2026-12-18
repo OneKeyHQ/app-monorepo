@@ -1,6 +1,13 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  type ComponentRef,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
-import { StyleSheet } from 'react-native';
+import { type ScrollViewInstance, StyleSheet } from 'react-native';
 import { CollapsiblePagerView, NativeScroller } from 'react-native-pager-view';
 
 import { YStack, getTokenValue } from '@onekeyhq/components';
@@ -16,6 +23,30 @@ import { useTradingTabStyle } from './useTradingTabStyle';
 
 const PRESS_RELEASE_GUARD_MS = 180;
 const HORIZONTAL_SWIPE_THRESHOLD = 10;
+
+function isScrollHost(view: object): view is ScrollViewInstance {
+  return (
+    'getNativeScrollRef' in view &&
+    typeof view.getNativeScrollRef === 'function' &&
+    'scrollTo' in view &&
+    typeof view.scrollTo === 'function'
+  );
+}
+
+// Both ScrollView and Keyboard.AwareScrollView expose the native scroll host.
+// Resolve it only on selection, before a shorter page can clamp its offset.
+function getParentScroll(body?: ComponentRef<typeof YStack> | null) {
+  if (!body) return undefined;
+  let host = body.parentElement;
+  while (host) {
+    if (isScrollHost(host)) {
+      const depth =
+        host.getBoundingClientRect().top - body.getBoundingClientRect().top;
+      return { host, depth, origin: host.scrollTop - depth };
+    }
+    host = host.parentElement;
+  }
+}
 
 export function TradingTabs<T extends string>({
   tabs,
@@ -36,6 +67,10 @@ export function TradingTabs<T extends string>({
     [],
   );
   const pagerRef = useRef<CollapsiblePagerView>(null);
+  const scrollState = useRef<{
+    depths: Map<T, number>;
+    pending?: { tab: T; host: ScrollViewInstance; y: number };
+  }>({ depths: new Map() });
   const pages = useMemo(() => tabs.map((key) => ({ key, name: key })), [tabs]);
   const { initialIndex, selectIndex, getCurrentIndex, setIndex } =
     useAppPagerController({
@@ -44,7 +79,23 @@ export function TradingTabs<T extends string>({
       initialTabName: activeTab,
       onSelectionChange: ({ index }) => {
         const next = tabs[index];
-        if (next && next !== activeTab) onTabChange(next);
+        if (!next || next === activeTab) return;
+        const scroll = getParentScroll(autoHeight?.pagerRef.current);
+        const state = scrollState.current;
+        state.pending = undefined;
+        if (scroll) {
+          const { host, depth, origin } = scroll;
+          state.depths.set(activeTab, Math.max(0, depth));
+          // Leave the form in place if the user hasn't scrolled into the list.
+          if (depth >= 0) {
+            state.pending = {
+              tab: next,
+              host,
+              y: origin + (state.depths.get(next) ?? 0),
+            };
+          }
+        }
+        onTabChange(next);
       },
     });
   // Route changes, order submissions and tab removal can move the selection
@@ -74,11 +125,17 @@ export function TradingTabs<T extends string>({
     from: number;
     to?: number;
   }>();
-  // Keep the full outgoing height during motion. Once selected, a short page
-  // only needs one viewport, otherwise its empty state can sit off screen.
-  const minHeight = autoHeight
-    ? Math.min(autoHeight.minHeight, autoHeight.viewportHeight)
-    : undefined;
+  useLayoutEffect(() => {
+    // A swipe holds the outgoing height until idle. Restore only once the
+    // destination has its own height, including for tap-only iOS transitions.
+    if (transition) return;
+    const { pending } = scrollState.current;
+    scrollState.current.pending = undefined;
+    if (pending?.tab === activeTab) {
+      pending.host.scrollTo({ y: pending.y, animated: false });
+    }
+  }, [activeTab, transition]);
+  const minHeight = autoHeight?.minHeight;
   const contentHeight = getTradingPagerHeight({
     activeTab,
     pageHeights: heights,

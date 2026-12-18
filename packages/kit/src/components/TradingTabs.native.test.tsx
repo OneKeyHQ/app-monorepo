@@ -213,6 +213,38 @@ it('settles a short destination within one viewport after a deep scroll', () => 
   expect(body.style.height).toBe('820px');
 });
 
+it('restores the parent scroll depth after visiting a short page', () => {
+  const scrollTo = jest.fn();
+  render(
+    <div data-testid="host">
+      <Panel />
+    </div>,
+  );
+  const host = screen.getByTestId('host');
+  Object.assign(host, {
+    scrollTop: 2100,
+    getNativeScrollRef: () => host,
+    scrollTo,
+  });
+  const body = screen.getByTestId('body-size');
+  const rect = jest.spyOn(body, 'getBoundingClientRect');
+  act(() => mockSizes.orders(400, 3600));
+  rect.mockReturnValue({ top: -1800, height: 3600 } as DOMRect);
+  scroll('dragging');
+  act(() => mockSizes.balances(400, 180));
+  select(2);
+  expect(scrollTo).not.toHaveBeenCalled();
+  scroll('idle');
+  expect(body.style.height).toBe('820px');
+  host.scrollTop = 300;
+  rect.mockReturnValue({ top: 0, height: 820 } as DOMRect);
+  scrollTo.mockClear();
+  act(() => mockPager.onNativeTabPress({ nativeEvent: { position: 1 } }));
+  select(1);
+  expect(body.style.height).toBe('3600px');
+  expect(scrollTo).toHaveBeenCalledWith({ y: 2100, animated: false });
+});
+
 it('keeps the measured height stable through a drag, including cancellation and a shorter destination', () => {
   render(<Panel />);
   const body = screen.getByTestId('body-size');
