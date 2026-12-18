@@ -180,6 +180,39 @@ function isLocalhostUrlAllowedInDAppBrowser() {
   return result;
 }
 
+// Whether the browser opens a web search for this input: `gotoSite` does so
+// for anything that is not a URL.
+export function isBrowserWebSearchInput(input: string): boolean {
+  const allowLocalhostUrl = isLocalhostUrlAllowedInDAppBrowser();
+  return (
+    // A blocked local URL is kept as it is, to show the block page.
+    (allowLocalhostUrl || !uriUtils.isLocalhostUrl(input)) &&
+    uriUtils.isWebSearchInput(input, { allowLocalhostUrl })
+  );
+}
+
+// The web search of each tab that is waiting for its credential check. An
+// entry lives only while its check runs: a later `gotoSite` call for the tab
+// removes it, so the search does not replace what that call opened, and the
+// check removes its own entry when it answers.
+const pendingWebSearchChecks = new Map<string, object>();
+
+async function isWebSearchWithheld(tabKey: string, input: string) {
+  const check = {};
+  pendingWebSearchChecks.set(tabKey, check);
+  try {
+    const isWalletSecret =
+      await backgroundApiProxy.serviceDiscovery.isWalletSecretSearchInput(
+        input,
+      );
+    return isWalletSecret || pendingWebSearchChecks.get(tabKey) !== check;
+  } finally {
+    if (pendingWebSearchChecks.get(tabKey) === check) {
+      pendingWebSearchChecks.delete(tabKey);
+    }
+  }
+}
+
 function normalizeWebNavigationUrlForComparison(
   url: string,
   allowLocalhostUrl: boolean,
@@ -1163,6 +1196,18 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
       if (url) {
         if (parseReferralLandingUrl(url)) {
           handleDeepLinkUrl({ url });
+          return false;
+        }
+
+        // A wallet credential gets no web search: the search engine would
+        // receive it. A search of this tab still being checked is replaced
+        // by this call.
+        const tabKey = id ?? '';
+        pendingWebSearchChecks.delete(tabKey);
+        if (
+          isBrowserWebSearchInput(url) &&
+          (await isWebSearchWithheld(tabKey, url))
+        ) {
           return false;
         }
 

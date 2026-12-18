@@ -1267,6 +1267,20 @@ export function capEarnSwapCredit({
   return capped.gt(0) ? capped.toFixed() : undefined;
 }
 
+// A quote can carry more precision than the deposit accepts. The preview
+// and the pre-funding check must agree on whether anything is spendable.
+export function getEarnSwapDepositPreviewAmount(
+  quotedAmount: string | undefined,
+  decimals: number,
+) {
+  const received = new BigNumber(quotedAmount ?? '');
+  if (!received.isFinite() || !Number.isInteger(decimals) || decimals < 0) {
+    return '';
+  }
+  const spendable = received.decimalPlaces(decimals, BigNumber.ROUND_DOWN);
+  return spendable.gt(0) ? spendable.toFixed() : '';
+}
+
 /**
  * What goes into the deposit after the swap: what its receipt proves it
  * delivered (capped by its quote, capEarnSwapCredit), never more than the

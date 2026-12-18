@@ -4,9 +4,16 @@ import { EPrimeCloudSyncDataType } from '@onekeyhq/shared/src/consts/primeConsts
 import type { IServerNetwork } from '@onekeyhq/shared/types';
 import type { IDBCustomRpc } from '@onekeyhq/shared/types/customRpc';
 import type {
+  ICloudSyncCredential,
   ICloudSyncPayloadCustomNetwork,
   ICloudSyncTargetCustomNetwork,
 } from '@onekeyhq/shared/types/prime/primeCloudSyncTypes';
+
+import {
+  buildMinimalCustomNetworkTombstone,
+  isUnsanitizedCloudSyncLogoUrl,
+  sanitizeCustomNetworkForCloudSync,
+} from '../cloudSyncPayloadSanitizer';
 
 import { CloudSyncFlowManagerBase } from './CloudSyncFlowManagerBase';
 
@@ -29,14 +36,21 @@ export class CloudSyncFlowManagerCustomNetwork extends CloudSyncFlowManagerBase<
   override async buildSyncPayload({
     target,
     _callerName,
+    isDeleted,
   }: {
     target: ICloudSyncTargetCustomNetwork;
     _callerName?: string;
+    isDeleted?: boolean;
   }): Promise<ICloudSyncPayloadCustomNetwork> {
     const { customNetwork, customRpc } = target;
+    if (isDeleted) {
+      return Promise.resolve(
+        buildMinimalCustomNetworkTombstone(customNetwork, customRpc),
+      );
+    }
     return Promise.resolve(
       cloneDeep({
-        customNetwork,
+        customNetwork: sanitizeCustomNetworkForCloudSync(customNetwork),
         customRpc,
       }),
     );
@@ -49,13 +63,21 @@ export class CloudSyncFlowManagerCustomNetwork extends CloudSyncFlowManagerBase<
   }
 
   override async syncToSceneEachItem(params: {
+    isCurrent?: () => boolean;
+    localOnly?: boolean;
+    syncCredential?: ICloudSyncCredential;
     item: IDBCloudSyncItem;
     target: ICloudSyncTargetCustomNetwork;
     payload: ICloudSyncPayloadCustomNetwork;
   }): Promise<boolean> {
     const { payload, item } = params;
 
-    const networkInfo: IServerNetwork = payload.customNetwork;
+    const needsLogoSanitize =
+      !item.isDeleted &&
+      isUnsanitizedCloudSyncLogoUrl(payload.customNetwork?.logoURI);
+    const networkInfo: IServerNetwork = item.isDeleted
+      ? payload.customNetwork
+      : sanitizeCustomNetworkForCloudSync(payload.customNetwork);
     let rpcInfo: IDBCustomRpc | undefined = payload.customRpc;
     if (item.isDeleted) {
       await this.backgroundApi.serviceCustomRpc.deleteCustomNetwork({
@@ -81,6 +103,20 @@ export class CloudSyncFlowManagerCustomNetwork extends CloudSyncFlowManagerBase<
           // avoid infinite loop sync
           skipSaveLocalSyncItem: true,
           skipEventEmit: true,
+        });
+      }
+      if (needsLogoSanitize && rpcInfo) {
+        this.scheduleSanitizedRewrite({
+          target: {
+            targetId: networkInfo.id,
+            dataType: EPrimeCloudSyncDataType.CustomNetwork,
+            customNetwork: networkInfo,
+            customRpc: rpcInfo,
+          },
+          sourceItem: item,
+          localOnly: params.localOnly,
+          syncCredential: params.syncCredential,
+          isCurrent: params.isCurrent,
         });
       }
     }

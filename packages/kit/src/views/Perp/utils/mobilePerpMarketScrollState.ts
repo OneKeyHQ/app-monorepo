@@ -20,25 +20,6 @@ export function getMobilePerpMarketChartHeight({
   );
 }
 
-export function getMobilePerpMarketPagerHeight({
-  activeTab,
-  pageHeights,
-  useIntrinsicHeight,
-}: {
-  activeTab: IMobilePerpMarketTab;
-  pageHeights: Partial<Record<IMobilePerpMarketTab, number>>;
-  useIntrinsicHeight: boolean;
-}) {
-  if (!useIntrinsicHeight) {
-    return undefined;
-  }
-
-  const activePageHeight = pageHeights[activeTab];
-  return activePageHeight && activePageHeight > 0
-    ? activePageHeight
-    : undefined;
-}
-
 export function getMobilePerpMarketPageScrollState({
   isInteractionOverlayOpen,
   isNativeIOS,

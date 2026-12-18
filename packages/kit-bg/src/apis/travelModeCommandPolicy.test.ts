@@ -96,6 +96,7 @@ describe('travelModeCommandPolicy', () => {
     ['serviceDiscovery', 'fetchDiscoveryHomePageData'],
     ['serviceDiscovery', 'getBookmarkData'],
     ['serviceDiscovery', 'buildWebsiteIconUrl'],
+    ['serviceDiscovery', 'isWalletSecretSearchInput'],
     ['serviceMarket', 'fetchMarketAssetList'],
     ['serviceMarketV2', 'fetchMarketBasicConfig'],
     ['serviceMarketV2', 'fetchMarketBannerList'],

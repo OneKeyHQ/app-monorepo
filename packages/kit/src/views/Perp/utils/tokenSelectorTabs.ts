@@ -605,8 +605,8 @@ export function capturePerpTokenSelectorFrozenSort<
   perp: Perp;
   spot?: Spot;
 }): IPerpTokenSelectorFrozenSort<Perp, Spot> {
-  const spotSort = { field: sort.field, direction: sort.direction };
-  if (!previous) return { key: getSortKey(sort), sort, perp, spotSort, spot };
+  if (!previous)
+    return { key: getSortKey(sort), sort, perp, spotSort: sort, spot };
 
   const refreshPerp = shouldRefreshPerpTokenSelectorSortSnapshot({
     lastSort: previous.sort,
@@ -619,7 +619,8 @@ export function capturePerpTokenSelectorFrozenSort<
     spot !== undefined &&
     shouldRefreshPerpTokenSelectorSortSnapshot({
       lastSort: previous.spotSort,
-      ...spotSort,
+      // Favorites can switch from manual order to volume without changing direction.
+      ...sort,
       snapshotEmpty:
         Object.keys(previous.spot ?? {}).length === 0 &&
         Object.keys(spot).length > 0,
@@ -630,7 +631,7 @@ export function capturePerpTokenSelectorFrozenSort<
     key: getSortKey(sort),
     sort,
     perp: refreshPerp ? perp : previous.perp,
-    spotSort: refreshSpot ? spotSort : previous.spotSort,
+    spotSort: refreshSpot ? sort : previous.spotSort,
     spot: refreshSpot ? spot : previous.spot,
   };
 }
