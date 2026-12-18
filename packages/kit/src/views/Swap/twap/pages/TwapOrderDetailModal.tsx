@@ -579,10 +579,11 @@ function TwapOrderDetailContent({
     if (!isEnded || displayStatus === ESwapTwapOrderStatus.FILLED) {
       return null;
     }
-    const unfilledParts = Math.max(
-      1,
-      effectiveState.numberOfParts - effectiveState.filledParts,
-    );
+    const unfilledParts =
+      effectiveState.numberOfParts - effectiveState.filledParts;
+    if (unfilledParts <= 0) {
+      return null;
+    }
     let title: string;
     if (displayStatus === ESwapTwapOrderStatus.CANCELLED) {
       title = intl.formatMessage({

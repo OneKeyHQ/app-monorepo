@@ -9,6 +9,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import {
   COMPOSABLE_COW_POLLER_ADDRESS,
   COW_VAULT_RELAYER_ADDRESS,
+  ESwapTwapOrderStatus,
   ESwapTwapPartStatus,
   type ISwapTwapEvmTx,
   type ISwapTwapLocalOrder,
@@ -171,8 +172,17 @@ jest.mock('react-intl', () => ({
         amount?: string;
         time?: string;
         current?: number;
+        count?: number;
+        filled?: number;
+        total?: number;
       },
     ) => {
+      if (id === ETranslations.swap_twap_parts_filled__desc) {
+        return `${values?.filled}/${values?.total} filled`;
+      }
+      if (id === ETranslations.swap_twap_parts_left_stay__desc) {
+        return `${values?.count} left`;
+      }
       if (id === ETranslations.swap_twap_part_progress__desc) {
         return `Part ${values?.current}`;
       }
@@ -523,6 +533,87 @@ describe('TWAP order details', () => {
       screen.getByText(ETranslations.swap_twap_part_waiting_for_match__desc),
     ).toBeTruthy();
   });
+
+  async function showEndedOrder(
+    status: ESwapTwapOrderStatus,
+    filledParts: number,
+  ) {
+    const state = confirmedSchedule(mockOrder);
+    mockInitialOrder = {
+      ...mockOrder,
+      lastState: {
+        ...state,
+        status,
+        active: false,
+        filledParts,
+        parts: state.parts.map((part, index) => ({
+          ...part,
+          status:
+            index < filledParts
+              ? ESwapTwapPartStatus.FILLED
+              : ESwapTwapPartStatus.SKIPPED,
+        })),
+      },
+    };
+    mockSnapshot = mockInitialOrder;
+    await act(async () => {
+      render(<TwapOrderDetailModal />);
+    });
+  }
+
+  it.each<[ESwapTwapOrderStatus, string]>([
+    [
+      ESwapTwapOrderStatus.CANCELLED,
+      ETranslations.Limit_order_status_cancelled,
+    ],
+    [ESwapTwapOrderStatus.FILLED, ETranslations.Limit_order_status_filled],
+  ])(
+    'keeps the %s badge without a notice when every part filled',
+    async (status, badge) => {
+      await showEndedOrder(status, 6);
+      expect(screen.getAllByText(badge).length).toBeGreaterThan(0);
+      expect(screen.getByText('6/6 filled')).toBeTruthy();
+      expect(screen.getByRole('progressbar').getAttribute('value')).toBe('100');
+      expect(screen.queryByText(/left$/)).toBeNull();
+      expect(
+        screen.queryByText(ETranslations.swap_twap_parts_skipped__title),
+      ).toBeNull();
+      expect(
+        screen.queryByText(ETranslations.limit_toast_order_cancelled),
+      ).toBeNull();
+    },
+  );
+
+  it.each<[ESwapTwapOrderStatus, number, string]>([
+    [
+      ESwapTwapOrderStatus.CANCELLED,
+      2,
+      ETranslations.limit_toast_order_cancelled,
+    ],
+    [
+      ESwapTwapOrderStatus.CANCELLED,
+      0,
+      ETranslations.limit_toast_order_cancelled,
+    ],
+    [
+      ESwapTwapOrderStatus.EXPIRED,
+      0,
+      ETranslations.swap_twap_no_parts_filled__title,
+    ],
+    [
+      ESwapTwapOrderStatus.PARTIALLY_FILLED,
+      5,
+      ETranslations.swap_twap_parts_skipped__title,
+    ],
+  ])(
+    'shows the actual remaining count for %s with %i filled',
+    async (status, filledParts, title) => {
+      await showEndedOrder(status, filledParts);
+      expect(screen.getByText(title)).toBeTruthy();
+      expect(screen.getByText(`${filledParts}/6 filled`)).toBeTruthy();
+      expect(screen.getByText(`${6 - filledParts} left`)).toBeTruthy();
+    },
+  );
 
   it('shows the list warning and progress before the first refresh', async () => {
     mockInitialOrder = {
