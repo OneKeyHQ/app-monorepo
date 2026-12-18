@@ -33,6 +33,7 @@ jest.mock('@onekeyhq/components', () => {
   };
 });
 jest.mock('react-intl', () => ({
+  ...jest.requireActual<typeof import('react-intl')>('react-intl'),
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
 jest.mock('./SwapTxHistoryListCell', () => ({
