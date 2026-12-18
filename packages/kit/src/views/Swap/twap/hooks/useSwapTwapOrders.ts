@@ -86,6 +86,14 @@ export function useSwapTwapOrders({
 
   const requestIdRef = useRef(0);
   const latestAddressRef = useRef<string | undefined>(undefined);
+  const initialRequestRef = useRef<
+    | {
+        generation: number;
+        pending: boolean;
+        recheck: boolean;
+      }
+    | undefined
+  >(undefined);
 
   const refreshOpenOrderFunding = useCallback(
     async (
@@ -233,7 +241,15 @@ export function useSwapTwapOrders({
         });
       }
 
-      let refreshed: ISwapTwapLocalOrder[];
+      // A route return can join the same background request. Check after the
+      // cache read: if it already finished, this fetch is fresh on its own.
+      const prior = initialRequestRef.current;
+      const interrupted = prior?.pending ? prior : undefined;
+      const request = initial
+        ? { generation, pending: true, recheck: false }
+        : undefined;
+      initialRequestRef.current = request;
+      let refreshed: ISwapTwapLocalOrder[] | undefined;
       try {
         refreshed =
           await backgroundApiProxy.serviceSwap.refreshTwapOrders(scope);
@@ -243,6 +259,15 @@ export function useSwapTwapOrders({
           setLoad({ address: owner, phase: 'local', orders: cached });
         }
         return [];
+      } finally {
+        if (request) {
+          request.pending = false;
+          // A failed return while the original fetch is still pending did not
+          // receive its snapshot. Keep the local fallback in that case.
+          if (interrupted && (refreshed || !interrupted.pending)) {
+            request.recheck = true;
+          }
+        }
       }
       if (!isCurrent()) return [];
       setOrders(refreshed);
@@ -260,6 +285,7 @@ export function useSwapTwapOrders({
 
   // A detail modal pauses polling, but it doesn't invalidate this wallet's rows.
   useEffect(() => {
+    initialRequestRef.current = undefined;
     setLoad(undefined);
     setFundingMap({});
   }, [address, enabled]);
@@ -287,8 +313,8 @@ export function useSwapTwapOrders({
     };
   }, [focusedAddress]);
 
-  // Route focus owns the initial load and its offline fallback. Entering the
-  // TWAP tab or returning to the window only refreshes a settled wallet.
+  // Do not supersede the initial load or wait for its funding requests.
+  // A settled snapshot (including the offline fallback) releases one recheck.
   useEffect(() => {
     if (!focusedAddress) return;
     if (
@@ -296,7 +322,14 @@ export function useSwapTwapOrders({
       previous.refreshOrders !== refreshOrders
     ) {
       void refreshOrders({ initial: needsInitialLoad });
-    } else if (watching && !previous.watching && !needsInitialLoad) {
+      return;
+    }
+    if (!watching) return;
+    const request = initialRequestRef.current;
+    const current = request?.generation === requestIdRef.current;
+    if (needsInitialLoad) {
+      if (!previous.watching && current) request.recheck = true;
+    } else if (!previous.watching || (current && request.recheck)) {
       void refreshOrders();
     }
   }, [focusedAddress, needsInitialLoad, previous, refreshOrders, watching]);
