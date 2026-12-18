@@ -96,14 +96,13 @@ const SWAP_PROVIDER_PANEL_COMPACT_PROPS = {
 
 // The desktop columns are a grid; the compact panel shows on native only,
 // outside it. The intro takes the form card's row, so the two are as tall as
-// each other, up to the height the form card has without recent trades or
-// history: past it, the demo only gains empty room. The list runs past the
-// form through all the rows.
-const INTRO_MAX_HEIGHT = 456;
+// each other; the list runs past the form through all the rows.
 const INTRO_FRAME_WEB_STYLE = {
   ...SWAP_DESKTOP_CARD_SHADOW_WEB_STYLE,
   gridRow: '1',
-  maxHeight: INTRO_MAX_HEIGHT,
+  // The form card's height without recent trades or history, where the
+  // intro's flow rows are fully spread: a taller form only adds empty room.
+  maxHeight: 456,
 } as const;
 const LIST_FRAME_WEB_STYLE = {
   ...SWAP_DESKTOP_CARD_SHADOW_WEB_STYLE,

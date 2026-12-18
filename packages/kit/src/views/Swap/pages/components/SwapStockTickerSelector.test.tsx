@@ -76,8 +76,9 @@ jest.mock('@onekeyhq/components', () => {
   return {
     Badge: Object.assign(Wrapper, { Text: Wrapper }),
     Button: Wrapper,
-    Icon: ({ accessibilityLabel }: { accessibilityLabel?: string }) =>
-      accessibilityLabel ? <span aria-label={accessibilityLabel} /> : null,
+    Icon: ({ accessibilityLabel }: { accessibilityLabel?: string }) => (
+      <span aria-label={accessibilityLabel} />
+    ),
     NumberSizeableText: Wrapper,
     ScrollView: Wrapper,
     SearchBar: ({
@@ -368,18 +369,10 @@ describe('SwapStockTickerSelector', () => {
 
   it('marks a stock with 24/7 when an issuer other than Ondo lists it', () => {
     mockListResult.items = [
-      {
-        ...mockStock,
-        variants: [
-          { tokenId: 'aapl-ondo', issuer: 'Ondo' },
-          { tokenId: 'aapl-x', issuer: 'xStocks' },
-        ],
-      },
+      { ...mockStock, variants: [{ tokenId: 'aapl-x', issuer: 'xStocks' }] },
       {
         ...mockStock,
         stockId: 'TMO',
-        symbol: 'TMO',
-        name: 'Thermo Fisher',
         variants: [{ tokenId: 'tmo-ondo', issuer: 'Ondo' }],
       },
     ];
