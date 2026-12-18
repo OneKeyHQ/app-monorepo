@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 
 import type { IModalNavigationProp } from '@onekeyhq/components';
+import { useMobileTradingTabs } from '@onekeyhq/kit/src/components/MobileTradingTabBar';
 import { usePerpsPendingInfoPanelTabAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import {
   EAppEventBusNames,
@@ -21,21 +22,23 @@ import {
 
 // Selection, refresh and history entry shared by the scroll and pager
 // layouts, so both follow the same route state, pending tab and app events.
-export function usePerpMobileInfoPanel() {
+export function usePerpMobileInfoPanel(bottomInset = 0) {
   const navigation =
     useAppNavigation<IModalNavigationProp<IModalPerpParamList>>();
   const actions = useHyperliquidActions();
   const [tradeRouteViewState] = useTradeRouteViewStateAtom();
   const [pendingInfoPanelTab, setPendingInfoPanelTab] =
     usePerpsPendingInfoPanelTabAtom();
-  const [activeTab, setActiveTab] = useState<IPerpMobileInfoTab>(
-    getMobileInfoPanelTab(tradeRouteViewState.infoPanelTab),
-  );
+  const { activeTab, setActiveTab, pagerProps } =
+    useMobileTradingTabs<IPerpMobileInfoTab>(
+      getMobileInfoPanelTab(tradeRouteViewState.infoPanelTab),
+      bottomInset,
+    );
   const [refreshing, setRefreshing] = useState(false);
 
   useEffect(() => {
     setActiveTab(getMobileInfoPanelTab(tradeRouteViewState.infoPanelTab));
-  }, [tradeRouteViewState.infoPanelTab]);
+  }, [tradeRouteViewState.infoPanelTab, setActiveTab]);
 
   useEffect(() => {
     if (!pendingInfoPanelTab) {
@@ -50,7 +53,7 @@ export function usePerpMobileInfoPanel() {
       infoPanelTab: pendingInfoPanelTab,
     });
     void setPendingInfoPanelTab(undefined);
-  }, [actions, pendingInfoPanelTab, setPendingInfoPanelTab]);
+  }, [actions, pendingInfoPanelTab, setPendingInfoPanelTab, setActiveTab]);
 
   useEffect(() => {
     const handler = (payload: { tab: 'Positions' | 'Balances' }) => {
@@ -63,14 +66,14 @@ export function usePerpMobileInfoPanel() {
     return () => {
       appEventBus.off(EAppEventBusNames.PerpSwitchInfoPanelTab, handler);
     };
-  }, [actions]);
+  }, [actions, setActiveTab]);
 
   const handleTabChange = useCallback(
     (tab: IPerpMobileInfoTab) => {
       setActiveTab(tab);
       actions.current.setTradeRouteViewState({ infoPanelTab: tab });
     },
-    [actions],
+    [actions, setActiveTab],
   );
 
   const handleViewTpslOrders = useCallback(() => {
@@ -95,6 +98,7 @@ export function usePerpMobileInfoPanel() {
 
   return {
     activeTab,
+    pagerProps,
     refreshing,
     handleTabChange,
     handleViewTpslOrders,
