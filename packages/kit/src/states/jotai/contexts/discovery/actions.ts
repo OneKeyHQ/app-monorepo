@@ -19,10 +19,6 @@ import type {
   IWebTab,
 } from '@onekeyhq/kit/src/views/Discovery/types';
 import {
-  getInputTextsToCheck,
-  hasWalletSecretInBrowserInput,
-} from '@onekeyhq/kit/src/views/Discovery/utils/browserInputCredentialCheck';
-import {
   browserTypeHandler,
   crossWebviewLoadUrl,
   injectToPauseWebsocket,
@@ -184,13 +180,25 @@ function isLocalhostUrlAllowedInDAppBrowser() {
   return result;
 }
 
-// The texts `gotoSite` checks for a wallet credential before it opens this
-// input: a web search, which it opens for anything that is not a URL, and any
-// input with a localhost host.
-export function getBrowserInputTextsToCheck(input: string): string[] {
-  return getInputTextsToCheck(input, {
-    allowLocalhostUrl: isLocalhostUrlAllowedInDAppBrowser(),
-  });
+// Whether `gotoSite` checks this input for a wallet credential before it opens
+// it: a web search, which it opens for anything that is not a URL, and any
+// input with a localhost host, which it opens as a page. A navigation the page
+// reports is no input: the page is loading already and its tab follows it, so
+// only a web search is checked there.
+export function shouldCheckBrowserInput(
+  input: string,
+  options?: { isPageNavigation?: boolean },
+): boolean {
+  const allowLocalhostUrl = isLocalhostUrlAllowedInDAppBrowser();
+  const isLocalhost = uriUtils.isLocalhostUrl(input);
+  if (isLocalhost && !options?.isPageNavigation) {
+    return true;
+  }
+  return (
+    // A blocked local URL is kept as it is, to show the block page.
+    (allowLocalhostUrl || !isLocalhost) &&
+    uriUtils.isWebSearchInput(input, { allowLocalhostUrl })
+  );
 }
 
 // The input of each tab that is waiting for its credential check. An entry
@@ -199,11 +207,14 @@ export function getBrowserInputTextsToCheck(input: string): string[] {
 // removes its own entry when it answers.
 const pendingInputChecks = new Map<string, object>();
 
-async function isInputWithheld(tabKey: string, texts: string[]) {
+async function isInputWithheld(tabKey: string, input: string) {
   const check = {};
   pendingInputChecks.set(tabKey, check);
   try {
-    const isWalletSecret = await hasWalletSecretInBrowserInput(texts);
+    const isWalletSecret =
+      await backgroundApiProxy.serviceDiscovery.isWalletSecretSearchInput(
+        input,
+      );
     return isWalletSecret || pendingInputChecks.get(tabKey) !== check;
   } finally {
     if (pendingInputChecks.get(tabKey) === check) {
@@ -1190,6 +1201,7 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
         siteMode,
         isNewWindow,
         isInPlace,
+        isPageNavigation,
       }: IGotoSiteFnParams,
     ) => {
       if (url) {
@@ -1203,10 +1215,9 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
         // this tab still being checked is replaced by this call.
         const tabKey = id ?? '';
         pendingInputChecks.delete(tabKey);
-        const textsToCheck = getBrowserInputTextsToCheck(url);
         if (
-          textsToCheck.length > 0 &&
-          (await isInputWithheld(tabKey, textsToCheck))
+          shouldCheckBrowserInput(url, { isPageNavigation }) &&
+          (await isInputWithheld(tabKey, url))
         ) {
           return false;
         }
@@ -1551,6 +1562,7 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
             isNewWindow,
             isInPlace,
             id: tab.id,
+            isPageNavigation: true,
           });
         }
       }

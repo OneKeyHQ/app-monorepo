@@ -28,6 +28,8 @@ export interface IGotoSiteFnParams {
   isInPlace?: boolean;
   id?: string;
   siteMode?: ESiteMode;
+  // A navigation the page itself reports, which is loading already.
+  isPageNavigation?: boolean;
 }
 
 export interface IMatchDAppItemType {

@@ -351,6 +351,40 @@ function getTextsToCheck(input: string): string[] {
     : [joined, text.replace(INVISIBLE_FORMAT_CHARACTERS, ' ')];
 }
 
+// Percent-encoded bytes read as the text they encode. In a run that is no
+// valid UTF-8, the ASCII characters are still decoded, and the other bytes are
+// kept encoded.
+function decodePercentEncoding(text: string): string {
+  return text.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run) => {
+    try {
+      return decodeURIComponent(run);
+    } catch {
+      return run.replace(/%[0-7][0-9A-Fa-f]/g, (byte) =>
+        String.fromCharCode(parseInt(byte.slice(1), 16)),
+      );
+    }
+  });
+}
+
+// Text with a localhost host is also read by its decoded path, query and
+// fragment, with each path segment on its own. A local page is no public site,
+// so 32-byte hex anywhere there is read as a key, a transaction hash included,
+// while in the whole text it reads as part of a link.
+function getLocalhostUrlRest(text: string): string | undefined {
+  if (!uriUtils.isLocalhostUrl(text)) {
+    return undefined;
+  }
+  const parsedUrl = uriUtils.safeParseURL(
+    uriUtils.ensureHttpPrefix(text.trim()),
+  );
+  const rest = parsedUrl
+    ? `${parsedUrl.pathname}${parsedUrl.search}${parsedUrl.hash}`
+    : '';
+  return rest && rest !== '/'
+    ? decodePercentEncoding(rest).replace(/\//g, ' ')
+    : undefined;
+}
+
 // The place of each word on the BIP39 list, built on first use.
 let bip39WordIndexes: Map<string, number> | undefined;
 function getBip39WordIndex(word: string): number | undefined {
@@ -511,6 +545,9 @@ function containsMnemonic(input: string): boolean {
  * contract address, or the address of an account link. `allowXrpKeyForm` is
  * for the contract field of the Add Token form on Cardano, where 00 and 64 hex
  * is an asset unit. Other key formats and recovery phrases stay blocked.
+ *
+ * Text with a localhost host is also read by its decoded path, query and
+ * fragment, where 32-byte hex in any place counts as a key.
  */
 export function isWalletSecretSearchInput(
   input: string | undefined,
@@ -523,12 +560,20 @@ export function isWalletSecretSearchInput(
     hex64: options?.allowHex64 === true,
     xrpKeyForm: options?.allowXrpKeyForm === true,
   };
-  return getTextsToCheck(input).some(
-    (text) =>
-      text
-        .split(KEY_SEPARATORS)
-        .some((part) => containsPrivateKey(part, allowed)) ||
-      containsGroupedHexKey(text, allowed) ||
-      containsMnemonic(text),
-  );
+  const holdsWalletSecret = (text: string) =>
+    text
+      .split(KEY_SEPARATORS)
+      .some((part) => containsPrivateKey(part, allowed)) ||
+    containsGroupedHexKey(text, allowed) ||
+    containsMnemonic(text);
+  return getTextsToCheck(input).some((text) => {
+    if (holdsWalletSecret(text)) {
+      return true;
+    }
+    const localhostUrlRest = getLocalhostUrlRest(text);
+    return (
+      localhostUrlRest !== undefined &&
+      getTextsToCheck(localhostUrlRest).some(holdsWalletSecret)
+    );
+  });
 }

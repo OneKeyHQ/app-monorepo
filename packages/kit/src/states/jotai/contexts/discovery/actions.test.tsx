@@ -1358,7 +1358,11 @@ describe('useBrowserTabActions', () => {
     });
   });
 
-  it.each([`localhost: ${TEST_MNEMONIC}`, `http://localhost/${TEST_HEX_KEY}`])(
+  it.each([
+    `localhost: ${TEST_MNEMONIC}`,
+    `http://localhost/${TEST_HEX_KEY}`,
+    `localhost:3000/tx/0x${TEST_HEX_KEY}`,
+  ])(
     'opens nothing for localhost input that holds a wallet credential: %s',
     async (url) => {
       const { result } = renderHook(
@@ -1435,6 +1439,63 @@ describe('useBrowserTabActions', () => {
       ).toBe(false);
     },
   );
+
+  it('lets the tab follow a localhost navigation the page reports', async () => {
+    // Local pages load only with the developer setting on.
+    (jotaiDefaultStore.get as jest.Mock).mockReturnValue({
+      enabled: true,
+      settings: {
+        allowLocalhostUrlInDAppBrowser: true,
+      },
+    });
+    const { result } = renderHook(
+      () => {
+        const actions = useBrowserAction().current;
+        const [webTabs] = useWebTabsAtom();
+
+        return {
+          actions,
+          tabs: webTabs.tabs,
+        };
+      },
+      {
+        wrapper: createWrapper({
+          tabs: [
+            {
+              id: 'local-tab',
+              url: 'http://localhost:3000/',
+              title: 'Local',
+              isActive: true,
+              timestamp: 1,
+            },
+          ],
+          activeTabId: 'local-tab',
+          displayHomePage: false,
+        }),
+      },
+    );
+    // A public transaction hash in the query has the shape of a private key.
+    const url = `http://localhost:3000/tx?hash=0x${TEST_HEX_KEY}`;
+
+    await act(async () => {
+      result.current.actions.onNavigation({
+        id: 'local-tab',
+        url,
+        title: 'Local',
+        loading: true,
+        canGoBack: true,
+        canGoForward: false,
+      });
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      });
+    });
+
+    expect(mockIsWalletSecretSearchInput).not.toHaveBeenCalled();
+    expect(result.current.tabs.find((tab) => tab.id === 'local-tab')).toEqual(
+      expect.objectContaining({ url }),
+    );
+  });
 
   it('opens a URL without asking whether it is a wallet credential', async () => {
     const { result } = renderHook(() => useBrowserAction().current, {

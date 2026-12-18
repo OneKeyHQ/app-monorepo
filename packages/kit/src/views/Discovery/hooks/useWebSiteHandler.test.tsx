@@ -42,12 +42,13 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/discovery', () => ({
       },
     },
   }),
-  getBrowserInputTextsToCheck: (input: string) =>
-    jest
-      .requireActual<typeof import('../utils/browserInputCredentialCheck')>(
-        '../utils/browserInputCredentialCheck',
-      )
-      .getInputTextsToCheck(input, { allowLocalhostUrl: false }),
+  // As in the browser with the developer setting for local URLs off.
+  shouldCheckBrowserInput: (input: string) => {
+    const uriUtils = jest.requireActual<
+      typeof import('@onekeyhq/shared/src/utils/uriUtils')
+    >('@onekeyhq/shared/src/utils/uriUtils');
+    return uriUtils.isLocalhostUrl(input) || uriUtils.isWebSearchInput(input);
+  },
 }));
 jest.mock('./useWebTabs', () => ({
   useActiveTabId: () => ({ activeTabId: 'tab-1' }),
@@ -164,6 +165,11 @@ describe('useWebSiteHandler', () => {
     ['a submit', `localhost/${TEST_MNEMONIC}`, submit],
     ['a submit', `http://localhost/${TEST_HEX_KEY}`, submit],
     ['the exact URL row', `http://localhost/${TEST_HEX_KEY}`, pressExactUrlRow],
+    [
+      'the exact URL row',
+      `http://localhost:3000/tx/0x${TEST_HEX_KEY}`,
+      pressExactUrlRow,
+    ],
   ])(
     'opens nothing for %s of localhost input that holds a wallet credential: %s',
     async (_, url, open) => {

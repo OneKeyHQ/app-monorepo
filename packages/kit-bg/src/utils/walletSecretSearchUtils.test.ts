@@ -1348,4 +1348,58 @@ describe('isWalletSecretSearchInput', () => {
       );
     });
   });
+
+  describe('localhost URLs', () => {
+    // Every character percent-encoded.
+    const percentEncoded = (text: string) =>
+      text
+        .split('')
+        .map((char) => `%${char.charCodeAt(0).toString(16).padStart(2, '0')}`)
+        .join('');
+
+    it.each([
+      ['recovery phrase after a colon', `localhost: ${MNEMONIC_12}`],
+      ['recovery phrase in the path', `localhost/${MNEMONIC_12}`],
+      ['key alone in the path', `http://localhost/${HEX_KEY}`],
+      ['key with 0x right after the host', `localhost/${HEX_KEY_0X}`],
+      ['key after a path segment', `localhost:3000/tx/${HEX_KEY_0X}`],
+      ['key in the query', `localhost:3000/?key=${HEX_KEY}`],
+      ['key in the fragment', `127.0.0.1:8080/#/tx/${HEX_KEY}`],
+      ['key on the IPv6 loopback', `http://[::1]:3000/tx/${HEX_KEY}`],
+      ['percent-encoded phrase', `localhost/${percentEncoded(MNEMONIC_12)}`],
+      ['percent-encoded key', `localhost/${percentEncoded(HEX_KEY_0X)}`],
+      [
+        'key behind percent-encoding that is no valid UTF-8',
+        `localhost/?k=%FF%20%30%78${HEX_KEY}`,
+      ],
+      [
+        'key after a full-width host',
+        `${toFullWidth('localhost')}/${HEX_KEY_0X}`,
+      ],
+    ])('withholds a %s', (_, input) => {
+      expect(isWalletSecretSearchInput(input)).toBe(true);
+    });
+
+    it.each([
+      // Search text.
+      'how to stake eth',
+      'bitcoin price',
+      'uniswap',
+      // Other hosts: 32-byte hex after a path segment, in a query or in a
+      // fragment of a link reads as a public value, such as a transaction id.
+      `https://etherscan.io/tx/${HEX_KEY_0X}`,
+      `example.com/tx/${HEX_KEY_0X}`,
+      `https://example.com/tx?hash=${HEX_KEY_0X}`,
+      `https://example.com/#/tx/${HEX_KEY_0X}`,
+      // Localhost input without a credential.
+      'localhost:3000',
+      'localhost: how to stake eth',
+      'http://localhost:3000/swap?from=eth&to=btc',
+      'localhost:3000/#/dapp/uniswap',
+      '127.0.0.1:8080/api/v1?limit=20',
+      'http://[::1]:3000/',
+    ])('keeps searching %s', (input) => {
+      expect(isWalletSecretSearchInput(input)).toBe(false);
+    });
+  });
 });
