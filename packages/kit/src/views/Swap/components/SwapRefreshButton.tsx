@@ -1,9 +1,12 @@
 import { memo, useEffect, useMemo, useRef } from 'react';
 
 import { debounce } from 'lodash';
+import { useIntl } from 'react-intl';
 import { Animated } from 'react-native';
 
-import { LottieView, XStack } from '@onekeyhq/components';
+import { ButtonFrame, LottieView } from '@onekeyhq/components';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { useRouteIsFocused } from '../../../hooks/useRouteIsFocused';
 import { useThemeVariant } from '../../../hooks/useThemeVariant';
@@ -33,6 +36,7 @@ function BasicSwapRefreshButton({
   manualRefreshRequired = false,
   autoRefreshTimerActive = false,
 }: ISwapRefreshButtonBaseProps) {
+  const intl = useIntl();
   const loadingAnim = useRef(new Animated.Value(0)).current;
   const themeVariant = useThemeVariant();
   const lottieRef = useRef<any>(null);
@@ -123,12 +127,36 @@ function BasicSwapRefreshButton({
     }
   }, [shouldPlayAutoRefreshAnimation]);
 
+  const isDisabled = !!disabled || !isFocused || isRefreshQuote;
+  const refreshLabel = intl.formatMessage({
+    id: ETranslations.swap_page_button_refresh_quotes,
+  });
   return (
-    <XStack
-      cursor={disabled ? 'default' : 'pointer'}
+    <ButtonFrame
+      testID="swap-refresh-quotes"
+      // Tamagui applies disabled to the stack, not to its custom web element.
+      render={
+        <button type="button" aria-label={refreshLabel} disabled={isDisabled} />
+      }
+      accessible={platformEnv.isNative ? true : undefined}
+      aria-label={refreshLabel}
+      aria-disabled={isDisabled}
+      disabled={isDisabled}
+      focusable={!isDisabled}
+      focusVisibleStyle={{
+        outlineColor: '$focusRing',
+        outlineStyle: 'solid',
+        outlineWidth: 2,
+      }}
+      width={18}
+      height={18}
+      flexShrink={0}
+      p={0}
+      borderWidth={0}
+      bg="$transparent"
+      cursor={isDisabled ? 'default' : 'pointer'}
       opacity={disabled ? 0.4 : 1}
       onPress={(event) => {
-        if (disabled) return;
         event.stopPropagation();
         onRefresh();
       }}
@@ -157,7 +185,7 @@ function BasicSwapRefreshButton({
           autoPlay={shouldPlayAutoRefreshAnimation}
         />
       </Animated.View>
-    </XStack>
+    </ButtonFrame>
   );
 }
 
