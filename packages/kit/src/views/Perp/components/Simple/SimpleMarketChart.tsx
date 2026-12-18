@@ -129,6 +129,13 @@ function SimpleMarketLineChart({
 }) {
   const intl = useIntl();
   const [initialHistory] = useState(() => getRecentHistory(coin, range));
+  // History older than a refresh only draws the line. Its change uses an
+  // outdated baseline, so the header keeps the live day change until then.
+  const [staleSeed] = useState(() =>
+    initialHistory && !getFreshHistory(coin, range, initialHistory)
+      ? initialHistory
+      : undefined,
+  );
   const lastSuccessfulHistory = useRef(initialHistory);
   const requestId = useRef(0);
   const forceRefresh = useRef(false);
@@ -265,9 +272,15 @@ function SimpleMarketLineChart({
     });
   }, [current, isReady, latestHistoryAt, quote]);
   const performance = useMemo(() => getSimpleChartPerformance(data), [data]);
-  const change = performance?.change;
-  const changePercent = performance?.changePercent;
-  const priceLoading = !current || (!data.length && !!isLoading);
+  const showsStaleSeed =
+    !!staleSeed &&
+    current?.coin === staleSeed.coin &&
+    current.range === staleSeed.range &&
+    current.fetchedAt === staleSeed.fetchedAt;
+  const change = showsStaleSeed ? undefined : performance?.change;
+  const changePercent = showsStaleSeed ? undefined : performance?.changePercent;
+  const priceLoading =
+    !current || ((!data.length || showsStaleSeed) && !!isLoading);
   useEffect(() => {
     onPerformanceChange?.(
       active
