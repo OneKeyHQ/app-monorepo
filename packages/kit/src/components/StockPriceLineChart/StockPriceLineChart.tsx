@@ -52,6 +52,9 @@ const HOVER_TOOLTIP_CURSOR_OFFSET = 10;
 const HOVER_TOOLTIP_EDGE_INSET = 8;
 // The card rides above the cursor, far enough that the pointer never covers it.
 const HOVER_TOOLTIP_CURSOR_RISE = 56;
+// Extra rise for the session row ($bodyXs line), so the taller card stays
+// above the cursor and clear of the time axis.
+const HOVER_TOOLTIP_SESSION_ROW_RISE = 16;
 // lightweight-charts stacks its canvases above the container's own
 // z-index:auto children, so the card has to opt into a layer above them.
 const HOVER_TOOLTIP_Z_INDEX = 5;
@@ -750,10 +753,17 @@ export function StockPriceLineChart({
 
   // The card trails the cursor on both axes and flips to whichever side of it
   // has room, then is clamped to the chart so it never hangs off either end.
+  const hoverSegment = hoverData
+    ? findStockPriceLineChartAreaSegment(areaSegments, hoverData.time)
+    : undefined;
+  const hoverSessionText = hoverSegment?.label;
   const tooltipPosition = useMemo(() => {
     if (!hoverData || !chartWidth) {
       return null;
     }
+    const rise =
+      HOVER_TOOLTIP_CURSOR_RISE +
+      (hoverSessionText ? HOVER_TOOLTIP_SESSION_ROW_RISE : 0);
     const isLeftHalf = hoverData.x < chartWidth / 2;
     const translateX = isLeftHalf ? 0 : -HOVER_TOOLTIP_WIDTH;
     const desiredLeft = isLeftHalf
@@ -765,13 +775,10 @@ export function StockPriceLineChart({
     );
     return {
       left: clampedLeft - translateX,
-      top: Math.max(
-        HOVER_TOOLTIP_EDGE_INSET,
-        hoverData.y - HOVER_TOOLTIP_CURSOR_RISE,
-      ),
+      top: Math.max(HOVER_TOOLTIP_EDGE_INSET, hoverData.y - rise),
       translateX,
     };
-  }, [chartWidth, hoverData]);
+  }, [chartWidth, hoverData, hoverSessionText]);
   const hoverTimeText = useMemo(
     () =>
       hoverData
@@ -781,10 +788,6 @@ export function StockPriceLineChart({
         : '',
     [hoverData, formatDate],
   );
-  const hoverSegment = hoverData
-    ? findStockPriceLineChartAreaSegment(areaSegments, hoverData.time)
-    : undefined;
-  const hoverSessionText = hoverSegment?.label;
 
   return (
     <Stack

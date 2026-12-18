@@ -321,6 +321,49 @@ describe('buildStockSimpleChartAreaSegments', () => {
     expect(segmentAt(segments, sevenAm + 300)?.label).toBe('Pre');
   });
 
+  it('keeps a sparse response from stretching a bucket over the weekend', () => {
+    // Friday 19:55 ET post-market, then Monday 04:00 ET pre-market only.
+    const fridayLast = POST_CLOSE + 24 * HOUR - 5 * 60;
+    const mondayPre = PRE_OPEN + 4 * 24 * HOUR;
+    const segments = buildStockSimpleChartAreaSegments({
+      range: '1W',
+      sessionPoints: [
+        { t: fridayLast },
+        { t: mondayPre, session: 'preMarket' },
+      ],
+      untaggedSession: 'postMarket',
+      labels: LABELS,
+    });
+    // Saturday noon ET.
+    expect(
+      segmentAt(segments, PRE_OPEN + 2 * 24 * HOUR + 8 * HOUR)?.label,
+    ).toBe('Closed');
+  });
+
+  it('keeps an empty response closed even inside today’s windows', () => {
+    const segments = buildStockSimpleChartAreaSegments({
+      range: '1D',
+      sessionPoints: [],
+      untaggedSession: 'postMarket',
+      tradingHours: {
+        timeZone: 'America/New_York',
+        validUntil: POST_CLOSE,
+        sessions: [
+          {
+            key: 'regular',
+            description: '',
+            start: REGULAR_OPEN,
+            end: REGULAR_CLOSE,
+          },
+        ],
+      },
+      labels: LABELS,
+    });
+    expect(segmentAt(segments, REGULAR_OPEN + HOUR)).toEqual(
+      expect.objectContaining({ gradient: false, label: 'Closed' }),
+    );
+  });
+
   it('calls the time before a later trading window closed', () => {
     const segments = buildStockSimpleChartAreaSegments({
       range: '1D',

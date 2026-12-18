@@ -49,6 +49,10 @@ const DEFAULT_OVERNIGHT_SECONDS = 7 * 60 * 60;
 // The longest gap inside one session read as missing buckets rather than a
 // break in trading (a multi-day window has hours-long gaps between days).
 const MISSING_BUCKETS_MAX_SECONDS = 30 * 60;
+// The widest bucket a sub-day window serves. A sparse response's smallest
+// step can be a market closure (Friday post-market to Monday pre-market);
+// capping it keeps such a break from becoming one bucket's width.
+const MAX_BUCKET_SECONDS = 60 * 60;
 // The finest bucket the share chart serves.
 const MIN_BUCKET_SECONDS = 60;
 
@@ -158,6 +162,7 @@ export function buildStockSimpleChartSessionSpans(
     if (step > 0 && step < bucket) bucket = step;
   }
   if (!Number.isFinite(bucket)) bucket = MIN_BUCKET_SECONDS;
+  bucket = Math.min(bucket, MAX_BUCKET_SECONDS);
   const spans: IStockSimpleChartSessionSpan[] = [];
   points.forEach((point, index) => {
     const session = point.session ?? untaggedSession;
@@ -203,7 +208,8 @@ function sessionOfTradingWindow(
  *   is closed.
  * - Past the last bucket, today's trading windows from the config name the
  *   time still coming in, such as a live tail or a tokenized price's newer
- *   buckets.
+ *   buckets. With no buckets at all, nothing is extended and it is all
+ *   closed.
  * - Time before the first bucket and after the last window is closed, so a
  *   tokenized price's weekend points still get a session row.
  */
@@ -285,8 +291,10 @@ export function buildStockSimpleChartAreaSegments({
     }
   });
 
+  // Windows only extend sessions the share actually reported: an empty
+  // response stays closed throughout.
   let coveredUntil = stretches.at(-1)?.end ?? Number.NEGATIVE_INFINITY;
-  windows
+  (spans.length > 0 ? windows : [])
     .filter(({ key }) => key !== 'halted')
     .toSorted((a, b) => a.start - b.start)
     .forEach((window) => {

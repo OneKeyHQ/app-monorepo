@@ -612,24 +612,22 @@ export function StockSimpleChartContent({
   const { result: tokenSessionResult } = usePromiseResult(
     async () => {
       if (!active || !stockId || !tokenSessionRange) return undefined;
-      try {
-        return {
+      return {
+        stockId,
+        range: tokenSessionRange,
+        points: await fetchStockSimpleChartSessionPoints({
           stockId,
           range: tokenSessionRange,
-          points: await fetchStockSimpleChartSessionPoints({
-            stockId,
-            range: tokenSessionRange,
-          }),
-        };
-      } catch (_error) {
-        // Without them the tokenized price keeps the dotted area.
-        return undefined;
-      }
+        }),
+      };
     },
     [active, stockId, tokenSessionRange],
     {
       checkIsFocused: false,
       pollingInterval: STOCK_SIMPLE_CHART_SESSION_POLLING_MS,
+      // A failed refresh keeps the last sessions; a failed first load has
+      // none, so the tokenized price keeps the dotted area.
+      keepResultIfError: true,
     },
   );
   const tokenSessionPoints =
