@@ -49,6 +49,7 @@ import {
 } from '@onekeyhq/shared/src/utils/perpsUtils';
 
 import { usePerpsChartCompareSymbolProvider } from '../hooks/usePerpsChartCompareSymbolProvider';
+import { PerpTabInFrontContext } from '../PerpTabLayout/perpTabLayoutState';
 
 import {
   PerpFloatingChartButton,
@@ -68,7 +69,7 @@ const renderNoHeaderActions = () => null;
 export function PerpCandles({
   chartMode,
   collapseChartExpandSignal,
-  isVisible = true,
+  isVisible: isVisibleInPage = true,
   onTouchScroll,
   onInteractionOverlayOpenChange,
   nativeChartGrowsWithSubIndicators,
@@ -82,6 +83,7 @@ export function PerpCandles({
   onTouchScroll?: (deltaY: number) => void;
   onInteractionOverlayOpenChange?: (isOpen: boolean) => void;
 }) {
+  const isVisible = useContext(PerpTabInFrontContext) && isVisibleInPage;
   const intl = useIntl();
   const [activeTradeInstrument] = useActiveTradeInstrumentAtom();
   const [currentAccount] = usePerpsActiveAccountAtom();

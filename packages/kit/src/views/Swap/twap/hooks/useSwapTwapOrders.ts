@@ -7,6 +7,7 @@ import {
   useSwapTwapOrdersLoadingAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import {
+  getSwapTwapOrderRetainedAllowance,
   isSwapTwapOrderEnded,
   shouldListSwapTwapOrder,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
@@ -34,19 +35,43 @@ function buildOrderFundingKey(
   return `${networkId}__${contractAddress.toLowerCase()}__${spenderAddress.toLowerCase()}`;
 }
 
+export function filterSwapTwapOrders(
+  orders: ISwapTwapLocalOrder[],
+  filterTokens: ISwapToken[] | undefined,
+) {
+  if (!filterTokens?.length) {
+    return orders;
+  }
+  return orders.filter((order) =>
+    filterTokens.some(
+      (filterToken) =>
+        equalTokenNoCaseSensitive({
+          token1: filterToken,
+          token2: order.fromToken,
+        }) ||
+        equalTokenNoCaseSensitive({
+          token1: filterToken,
+          token2: order.toToken,
+        }),
+    ),
+  );
+}
+
 export function useSwapTwapOrders({
   enabled = true,
-  filterTokens,
 }: {
   enabled?: boolean;
-  filterTokens?: ISwapToken[];
 } = {}) {
   const isFocused = useRouteIsFocused();
   const fromAddressInfo = useSwapAddressInfo(ESwapDirectionType.FROM);
   const userAddress = fromAddressInfo.address;
   const accountId = fromAddressInfo.accountInfo?.account?.id;
 
-  const [orders, setOrders] = useSwapTwapOrdersAtom();
+  const [allOrders, setOrders] = useSwapTwapOrdersAtom();
+  const orders = useMemo(
+    () => allOrders.filter(shouldListSwapTwapOrder),
+    [allOrders],
+  );
   const [loading, setLoading] = useSwapTwapOrdersLoadingAtom();
   const [fundingMap, setFundingMap] = useState<
     Record<string, { balance?: string; allowance?: string }>
@@ -181,7 +206,7 @@ export function useSwapTwapOrders({
           latestAddressRef.current?.toLowerCase() ===
             targetAddress.toLowerCase()
         ) {
-          setOrders(cached.filter(shouldListSwapTwapOrder));
+          setOrders(cached);
         }
 
         const refreshed =
@@ -193,7 +218,7 @@ export function useSwapTwapOrders({
           latestAddressRef.current?.toLowerCase() ===
             targetAddress.toLowerCase()
         ) {
-          setOrders(refreshed.filter(shouldListSwapTwapOrder));
+          setOrders(refreshed);
           await refreshOpenOrderFunding(
             refreshed,
             targetAddress,
@@ -252,39 +277,16 @@ export function useSwapTwapOrders({
     };
   }, [enabled, hasOpenOrders, isFocused, refreshOrders, userAddress]);
 
-  const filteredOrders = useMemo(() => {
-    if (!filterTokens || !filterTokens.length) {
-      return orders;
-    }
-    return orders.filter((order) =>
-      filterTokens.some(
-        (filterToken) =>
-          equalTokenNoCaseSensitive({
-            token1: filterToken,
-            token2: order.fromToken,
-          }) ||
-          equalTokenNoCaseSensitive({
-            token1: filterToken,
-            token2: order.toToken,
-          }),
-      ),
-    );
-  }, [filterTokens, orders]);
-
   const openOrders = useMemo(
     () =>
-      filteredOrders.filter(
-        (order) => !isSwapTwapOrderEnded(order.lastState?.status),
-      ),
-    [filteredOrders],
+      orders.filter((order) => !isSwapTwapOrderEnded(order.lastState?.status)),
+    [orders],
   );
 
   const historyOrders = useMemo(
     () =>
-      filteredOrders.filter((order) =>
-        isSwapTwapOrderEnded(order.lastState?.status),
-      ),
-    [filteredOrders],
+      orders.filter((order) => isSwapTwapOrderEnded(order.lastState?.status)),
+    [orders],
   );
 
   const warningsByOrderId = useMemo(() => {
@@ -300,10 +302,11 @@ export function useSwapTwapOrders({
         order,
         walletBalance: funding?.balance,
         allowance: funding?.allowance,
+        retainedAllowance: getSwapTwapOrderRetainedAllowance(order, allOrders),
       });
     }
     return result;
-  }, [fundingMap, openOrders]);
+  }, [allOrders, fundingMap, openOrders]);
 
   return {
     orders,

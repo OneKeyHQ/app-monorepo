@@ -15,7 +15,6 @@ jest.mock('react-intl', () => ({
 jest.mock('@onekeyhq/components', () => {
   const Wrapper = ({ children }: PropsWithChildren) => <div>{children}</div>;
   return {
-    HeaderScrollGestureWrapper: Wrapper,
     RefreshControl: () => null,
     ScrollView: ({
       children,
@@ -51,7 +50,6 @@ jest.mock('./AvailableAssetsFlatList', () => ({
   AvailableAssetsFlatList: () => null,
 }));
 jest.mock('./EarnHomeBanner', () => ({
-  EARN_HOME_BANNER_BLOCK_HEIGHT: 230,
   EarnHomeBanner: ({ autoPlayEnabled }: { autoPlayEnabled: boolean }) => (
     <span data-testid="earn-banner" data-autoplay={String(autoPlayEnabled)} />
   ),
