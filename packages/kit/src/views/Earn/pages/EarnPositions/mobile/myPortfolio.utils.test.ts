@@ -558,6 +558,22 @@ describe('canRedeemFromCard', () => {
     }
     return found;
   };
+  // The fixture's maturity is a fixed date. Read the clock a day before it,
+  // so a test about a market before maturity keeps passing after that date.
+  const setClockBeforeMaturity = (position: IEarnPortfolioPosition) => {
+    const { maturityAt } = position.earn;
+    if (maturityAt === undefined) {
+      throw new OneKeyLocalError(
+        `fixture changed: ${position.groupId} has no maturity`,
+      );
+    }
+    jest.useFakeTimers();
+    jest.setSystemTime(maturityAt - 24 * 60 * 60 * 1000);
+  };
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
 
   const etherFiPosition = (groupId: string, disabled = false) => {
     const original = byId(groupId);
@@ -661,6 +677,7 @@ describe('canRedeemFromCard', () => {
 
   it('sells a Pendle PT early until its market matures, then redeems it', () => {
     const pendle = byId('pendle:evm--1:0xusd3');
+    setClockBeforeMaturity(pendle);
     expect(sellsEarly(pendle)).toBe(true);
     expect(
       sellsEarly({ ...pendle, earn: { ...pendle.earn, matured: true } }),
@@ -676,6 +693,7 @@ describe('canRedeemFromCard', () => {
 
   it('reads whether a dated position has matured from the flag, else its date, and nothing for an undated one', () => {
     const pendle = byId('pendle:evm--1:0xusd3');
+    setClockBeforeMaturity(pendle);
     expect(positionMatured(pendle)).toBe(false);
     expect(
       positionMatured({ ...pendle, earn: { ...pendle.earn, matured: true } }),
