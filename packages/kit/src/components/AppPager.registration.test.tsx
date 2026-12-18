@@ -70,6 +70,8 @@ const mockRegisterContent = jest.fn(() => jest.fn());
 const mockRestoreScrollPosition = jest.fn(() => true);
 let mockRouteActive = true;
 let mockScrollOwner: HTMLElement | null = null;
+const mockPageIndex = React.createContext(0);
+let mockFocusedIndex = 0;
 jest.mock('react-native-pager-view', () => ({
   WebCollapsiblePagerView: ({
     children,
@@ -93,12 +95,14 @@ jest.mock('react-native-pager-view', () => ({
       <>
         {header}
         {stickyHeader}
-        {children}
+        {React.Children.map(children, (child, index) => (
+          <mockPageIndex.Provider value={index}>{child}</mockPageIndex.Provider>
+        ))}
       </>
     );
   },
   useWebCollapsiblePagerPage: () => ({
-    isFocused: true,
+    isFocused: React.useContext(mockPageIndex) === mockFocusedIndex,
     isRouteActive: mockRouteActive,
     owner: mockScrollOwner,
     content: null,
@@ -209,6 +213,93 @@ function LegacyContainer({
   );
   return <TabsContext.Provider value={value}>{children}</TabsContext.Provider>;
 }
+
+describe('Web pager header offsets', () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+    mockFocusedIndex = 0;
+    mockScrollOwner = null;
+  });
+
+  function scroll(owner: HTMLElement, top: number) {
+    owner.scrollTop = top;
+    owner.dispatchEvent(new Event('scroll'));
+  }
+
+  function renderPager(
+    props: Pick<
+      React.ComponentProps<typeof AppPager>,
+      'webPerPageHeaderOffset'
+    >,
+  ) {
+    const pages = [
+      { key: 'one', name: 'One', children: 'First' },
+      { key: 'two', name: 'Two', children: 'Second' },
+    ];
+    const screen = render(<AppPager pages={pages} {...props} />);
+    const owners = screen.getAllByTestId('pager-owner');
+    function focus(index: number) {
+      mockFocusedIndex = index;
+      mockScrollOwner = owners[index];
+      screen.rerender(<AppPager pages={pages} {...props} />);
+    }
+    return { focus, owners, unmount: screen.unmount };
+  }
+
+  it('restores each tab after both SDK header writes', () => {
+    const { focus, owners } = renderPager({ webPerPageHeaderOffset: true });
+    const [first, second] = owners;
+    focus(0);
+    jest.advanceTimersByTime(32);
+    scroll(first, 120);
+    focus(1);
+    jest.advanceTimersByTime(32);
+    scroll(second, 240);
+
+    function expectRestored(index: number, expected: number) {
+      const owner = owners[index];
+      focus(index);
+      scroll(owner, 40);
+      requestAnimationFrame(() => scroll(owner, 60));
+      jest.advanceTimersByTime(16);
+      expect(owner.scrollTop).toBe(60);
+      jest.advanceTimersByTime(16);
+      expect(owner.scrollTop).toBe(expected);
+    }
+    expectRestored(0, 120);
+    expectRestored(1, 240);
+  });
+
+  it('cancels pending restoration on blur and unmount', () => {
+    const { focus, owners, unmount } = renderPager({
+      webPerPageHeaderOffset: true,
+    });
+    const [first, second] = owners;
+    focus(0);
+    scroll(first, 40);
+    focus(1);
+    jest.advanceTimersByTime(16);
+    scroll(second, 60);
+    unmount();
+    jest.advanceTimersByTime(32);
+    expect(first.scrollTop).toBe(40);
+    expect(second.scrollTop).toBe(60);
+  });
+
+  it('leaves the shared SDK offset unchanged by default', () => {
+    const { focus, owners } = renderPager({});
+    focus(0);
+    scroll(owners[0], 120);
+    focus(1);
+    scroll(owners[1], 40);
+    jest.advanceTimersByTime(32);
+    expect(owners[1].scrollTop).toBe(40);
+  });
+});
 
 describe('Pager and legacy Table content registration', () => {
   it('keeps standalone Table and a Tab without a Container inert', () => {
