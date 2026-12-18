@@ -14,6 +14,7 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { MobileTradingTabEmpty } from '@onekeyhq/kit/src/components/MobileTradingTabEmpty';
 import { usePerpsActiveAccountAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { PERP_USER_FUNDING_HISTORY_LIMIT } from '@onekeyhq/shared/src/consts/perp';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -28,7 +29,6 @@ import {
   usePerpFundingHistoryViewAllUrl,
   usePerpUserFundingHistory,
 } from '../../../hooks/usePerpOrderInfoPanel';
-import { PerpMobileEmptyState } from '../Components/PerpMobileEmptyState';
 import {
   buildFundingHistoryExportRecords,
   filterFundingHistoryRecords,
@@ -614,8 +614,7 @@ function PerpFundingHistoryList({
         ListEmptyComponent={
           errorState ??
           (isMobile ? (
-            <PerpMobileEmptyState
-              contentOffsetY={-96}
+            <MobileTradingTabEmpty
               title={intl.formatMessage({
                 id:
                   hasActiveFilter && records.length > 0

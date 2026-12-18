@@ -1,17 +1,31 @@
 /** @jest-environment jsdom */
 import type { ReactNode } from 'react';
 
-import { fireEvent, render } from '@testing-library/react';
+import { act, fireEvent, render } from '@testing-library/react';
+import { getDefaultStore } from 'jotai';
 
+import {
+  type IPerpsCustomSettings,
+  perpsCustomSettingsAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import { PositionRow } from './PositionsRow';
 
 import type { IPositionRowItem } from './PositionsRow';
 
-let mockVisibility: Partial<
-  Record<'add' | 'reverse' | 'tpsl' | 'close', boolean>
-> = {};
+function setSettings(
+  positionActionVisibility: IPerpsCustomSettings['positionActionVisibility'],
+  showTradeMarks = true,
+) {
+  getDefaultStore().set(perpsCustomSettingsAtom.atom(), (settings) => ({
+    ...settings,
+    positionActionVisibility,
+    showTradeMarks,
+  }));
+}
+
+const mockActionRender = jest.fn();
 let mockOrder: { orderType: string; reduceOnly: boolean } | undefined;
 const mockShowTpsl = jest.fn();
 const mockViewOrders = jest.fn();
@@ -26,6 +40,7 @@ jest.mock('@onekeyhq/components', () => {
     onPress?: () => void;
     testID?: string;
   }) => {
+    if (testID === 'perp-position-set-tpsl-button') mockActionRender();
     const Element = onPress ? 'button' : 'div';
     return (
       <Element
@@ -66,12 +81,16 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/hyperliquid', () => ({
     current: { showSetPositionTpslUI: mockShowTpsl },
   }),
 }));
-jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
-  usePerpsActiveAccountAtom: () => [{ accountAddress: '0x1111' }],
-  usePerpsCustomSettingsAtom: () => [
-    { positionActionVisibility: mockVisibility },
-  ],
-}));
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => {
+  const { atom, useAtomValue } =
+    jest.requireActual<typeof import('jotai')>('jotai');
+  const settings = atom({});
+  return {
+    usePerpsActiveAccountAtom: () => [{ accountAddress: '0x1111' }],
+    perpsCustomSettingsAtom: { atom: () => settings },
+    usePerpsCustomSettingsAtom: () => [useAtomValue(settings)],
+  };
+});
 jest.mock('../../../hooks/usePerpsAccountScopedOpenOrdersByCoin', () => ({
   usePerpsAccountScopedOpenOrdersByCoin: () =>
     mockOrder ? [{ ...mockOrder, isPositionTpsl: false }] : [],
@@ -123,9 +142,10 @@ const columns = Array.from({ length: 10 }, (_, index) => ({
   title: String(index),
 }));
 
-function renderPosition() {
+function renderPosition(isMobile = false) {
   return render(
     <PositionRow
+      isMobile={isMobile}
       mockedPosition={row}
       cellMinWidth={900}
       columnConfigs={columns}
@@ -139,7 +159,7 @@ function renderPosition() {
 
 describe('desktop position action visibility', () => {
   beforeEach(() => {
-    mockVisibility = {};
+    setSettings({});
     mockOrder = undefined;
     jest.clearAllMocks();
   });
@@ -156,7 +176,7 @@ describe('desktop position action visibility', () => {
   });
 
   it('hides disabled desktop actions and keeps the TP/SL value read-only', () => {
-    mockVisibility = { add: false, reverse: false, close: false, tpsl: false };
+    setSettings({ add: false, reverse: false, close: false, tpsl: false });
     const view = renderPosition();
     expect(view.queryByTestId('perp-position-add-button')).toBeNull();
     expect(view.queryByTestId('perp-position-reverse-button')).toBeNull();
@@ -168,7 +188,7 @@ describe('desktop position action visibility', () => {
   });
 
   it('hides only the disabled action', () => {
-    mockVisibility = { reverse: false };
+    setSettings({ reverse: false });
     const view = renderPosition();
     expect(view.queryByTestId('perp-position-reverse-button')).toBeNull();
     expect(view.getByTestId('perp-position-add-button')).toBeTruthy();
@@ -196,7 +216,7 @@ describe('desktop position action visibility', () => {
   it.each(['Take Profit Market', 'Stop Market'])(
     'keeps viewing %s orders available when TP/SL editing is hidden',
     (orderType) => {
-      mockVisibility = { tpsl: false };
+      setSettings({ tpsl: false });
       mockOrder = { orderType, reduceOnly: true };
       const view = renderPosition();
       expect(view.queryByLabelText('HighlightOutline')).toBeNull();
@@ -205,4 +225,18 @@ describe('desktop position action visibility', () => {
       expect(mockShowTpsl).not.toHaveBeenCalled();
     },
   );
+});
+
+it('skips mobile action renders for chart changes but applies visibility changes', () => {
+  setSettings({});
+  const view = renderPosition(true);
+  expect(view.getByTestId('perp-position-set-tpsl-button')).toBeTruthy();
+  mockActionRender.mockClear();
+
+  act(() => setSettings({}, false));
+  expect(mockActionRender).not.toHaveBeenCalled();
+
+  act(() => setSettings({ tpsl: false }, false));
+  expect(view.queryByTestId('perp-position-set-tpsl-button')).toBeNull();
+  expect(view.getByTestId('perp-position-add-button')).toBeTruthy();
 });
