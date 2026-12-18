@@ -107,8 +107,49 @@ function KytRiskDetailContent({ riskDetail }: { riskDetail: IKytRiskDetail }) {
     level: riskDetail.level,
     factors: riskDetail.factors,
   });
+  const subtitle = [
+    riskDetail.asset.networkName,
+    riskDetail.sender
+      ? intl.formatMessage(
+          { id: ETranslations.kyt_sent_from__title },
+          {
+            address: accountUtils.shortenAddress({
+              address: riskDetail.sender,
+              leadingLength: 6,
+              trailingLength: 4,
+            }),
+          },
+        )
+      : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  // Shown on every state, so a checking or failed asset picked from a
+  // multi-asset transaction still says which transfer it is.
+  const subject = (
+    <RiskCheckSubject
+      avatar={
+        <Token
+          size="lg"
+          tokenImageUri={riskDetail.asset.tokenImageUri}
+          symbol={riskDetail.asset.symbol}
+          networkId={riskDetail.asset.networkId}
+          showNetworkIcon
+        />
+      }
+      title={riskDetail.transferAmount || riskDetail.asset.symbol}
+      subtitle={subtitle}
+    />
+  );
   if (variant === 'unknown') {
-    return <KytRiskDetailStatus level={riskDetail.level} />;
+    return (
+      <YStack flex={1}>
+        <YStack px="$5" pt="$5">
+          {subject}
+        </YStack>
+        <KytRiskDetailStatus level={riskDetail.level} />
+      </YStack>
+    );
   }
   const summaryContent = SUMMARY_CONTENT[variant];
 
@@ -140,40 +181,11 @@ function KytRiskDetailContent({ riskDetail }: { riskDetail: IKytRiskDetail }) {
     riskDetail.score !== undefined && Number.isFinite(riskDetail.score)
       ? riskDetail.score
       : undefined;
-  const subtitle = [
-    riskDetail.asset.networkName,
-    riskDetail.sender
-      ? intl.formatMessage(
-          { id: ETranslations.kyt_sent_from__title },
-          {
-            address: accountUtils.shortenAddress({
-              address: riskDetail.sender,
-              leadingLength: 6,
-              trailingLength: 4,
-            }),
-          },
-        )
-      : '',
-  ]
-    .filter(Boolean)
-    .join(' · ');
 
   return (
     <ScrollView>
       <YStack gap="$5" px="$5" pt="$5" pb="$8">
-        <RiskCheckSubject
-          avatar={
-            <Token
-              size="lg"
-              tokenImageUri={riskDetail.asset.tokenImageUri}
-              symbol={riskDetail.asset.symbol}
-              networkId={riskDetail.asset.networkId}
-              showNetworkIcon
-            />
-          }
-          title={riskDetail.transferAmount || riskDetail.asset.symbol}
-          subtitle={subtitle}
-        />
+        {subject}
 
         <YStack gap="$4">
           <RiskCheckSummary

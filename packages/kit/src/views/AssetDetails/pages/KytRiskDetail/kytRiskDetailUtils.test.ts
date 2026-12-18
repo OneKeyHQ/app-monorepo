@@ -1,7 +1,11 @@
 import { EKytRiskLevel } from '@onekeyhq/shared/types/kyt';
 import type { IKytRiskFactor } from '@onekeyhq/shared/types/kyt';
 
-import { getKytRiskSummary, isKytTaggedSender } from './kytRiskDetailUtils';
+import {
+  getKytRiskSummary,
+  getKytTransferSender,
+  isKytTaggedSender,
+} from './kytRiskDetailUtils';
 
 // Shape of a real test-env result (evm--1 USDT transfer, 2026-12).
 const directTheftPartial: IKytRiskFactor = {
@@ -91,4 +95,23 @@ describe('getKytRiskSummary', () => {
       );
     },
   );
+});
+
+describe('getKytTransferSender', () => {
+  it('names the sender when every matching receive comes from it', () => {
+    expect(getKytTransferSender(['0xAbC', '0xAbC'])).toBe('0xAbC');
+  });
+
+  it('names no sender when the same token came from several addresses', () => {
+    expect(getKytTransferSender(['0xabc', '0xdef'])).toBeUndefined();
+    expect(getKytTransferSender(['0xdef', '0xabc'])).toBeUndefined();
+    // Base58 addresses differing only in case are different addresses.
+    expect(getKytTransferSender(['TAbc', 'Tabc'])).toBeUndefined();
+  });
+
+  it('names no sender without a matching receive or an address', () => {
+    expect(getKytTransferSender([])).toBeUndefined();
+    expect(getKytTransferSender([''])).toBeUndefined();
+    expect(getKytTransferSender(['0xabc', undefined])).toBeUndefined();
+  });
 });

@@ -37,3 +37,18 @@ export function getKytRiskSummary({
       isKytTaggedSender(factors),
   };
 }
+
+// The sender shown for a checked asset. A transaction can receive the same
+// token from several addresses while the result covers the asset as a whole,
+// so a sender is named only when every matching receive comes from it.
+export function getKytTransferSender(
+  senders: (string | undefined)[],
+): string | undefined {
+  // Compared as is: the decoder formats one address the same way within a
+  // transaction, and base58 addresses are case-sensitive.
+  const unique = new Set(senders.map((sender) => sender?.trim() ?? ''));
+  if (unique.size !== 1 || unique.has('')) {
+    return undefined;
+  }
+  return senders[0]?.trim();
+}

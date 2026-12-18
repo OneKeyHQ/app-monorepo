@@ -16,6 +16,7 @@ import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { getKytBadgeColorOverride } from '@onekeyhq/kit/src/utils/kytRiskLevelColorUtils';
+import { getKytTransferSender } from '@onekeyhq/kit/src/views/AssetDetails/pages/KytRiskDetail/kytRiskDetailUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EModalAssetDetailRoutes } from '@onekeyhq/shared/src/routes/assetDetails';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
@@ -97,9 +98,9 @@ function buildRiskDetails({
   networkName?: string;
 }): IKytRiskDetail[] {
   return kyt.list.map((item) => {
-    const transfer = transfers?.find(
-      (t) => t.tokenIdOnNetwork === item.tokenAddress,
-    );
+    const matchingTransfers =
+      transfers?.filter((t) => t.tokenIdOnNetwork === item.tokenAddress) ?? [];
+    const transfer = matchingTransfers[0];
     const symbol = item.asset.tokenSymbol || transfer?.symbol || '';
     const amount = transfer?.amount
       ? new BigNumber(transfer.amount).toFixed()
@@ -117,7 +118,7 @@ function buildRiskDetails({
         networkName: networkName ?? '',
       },
       transferAmount: amount ? `+${amount} ${symbol}` : '',
-      sender: transfer?.from || undefined,
+      sender: getKytTransferSender(matchingTransfers.map((t) => t.from)),
       factors: item.reasons ?? [],
       score: item.score,
       reportUrl: item.reportUrl,
