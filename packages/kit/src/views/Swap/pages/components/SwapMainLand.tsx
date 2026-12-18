@@ -241,6 +241,7 @@ import {
 import {
   getSwapExecutionTypeFromQuoteResult,
   isSwapProModeActive,
+  shouldShowSwapOrderTypeSelect,
 } from '../../utils/swapTypeUtils';
 import {
   readXmrSwapAmountAtomic,
@@ -488,6 +489,10 @@ const SwapMainLoad = ({
   const [quoteActionLock] = useSwapQuoteActionLockAtom();
   const [alerts] = useSwapAlertsAtom();
   const [swapTypeSwitch] = useSwapTypeSwitchAtom();
+  const hideOrderTypeSelect = !shouldShowSwapOrderTypeSelect({
+    pageType,
+    swapType: swapTypeSwitch,
+  });
   // On phones and tablets a focused pay amount raises a keypad (in-app or
   // system) over the positions, history and recent pairs below it, so only
   // pointer platforms focus it on entry; a tap on the pay card raises it.
@@ -2577,7 +2582,7 @@ const SwapMainLoad = ({
           routeSwapType={swapInitParams?.swapTabSwitchType}
           alerts={alerts}
           isWrapped={!!isWrapped}
-          hideOrderTypeSelect={swapBridgeOnly}
+          hideOrderTypeSelect={hideOrderTypeSelect}
           onOpenOrdersClick={onOpenOrdersClick}
           onSelectRecentTokenPairs={onSelectRecentTokenPairs}
           fromTokenAmountValue={fromTokenAmount.value}
@@ -2636,7 +2641,7 @@ const SwapMainLoad = ({
         supportNetworksReady={!fetchLoading}
         showThirdPartyNotice={showThirdPartyNotice}
         isWrapped={!!isWrapped}
-        hideOrderTypeSelect={swapBridgeOnly}
+        hideOrderTypeSelect={hideOrderTypeSelect}
         pane={pane}
         autoFocusFromInput={autoFocusFromInput}
       />
@@ -2677,7 +2682,7 @@ const SwapMainLoad = ({
     swapBridgeSupportNetworksFilterAllNet,
     storeName,
     isWrapped,
-    swapBridgeOnly,
+    hideOrderTypeSelect,
     swapInitParams?.swapTabSwitchType,
     swapInitParams?.swapSource,
     swapInitParams?.tradeAgainFromHistory,
