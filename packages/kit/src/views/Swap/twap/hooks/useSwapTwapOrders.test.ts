@@ -71,20 +71,13 @@ const cancelled = {
   },
 };
 
-type IQuery = { userAddress: string; reportShared?: boolean };
-type IRefreshResult =
-  | ISwapTwapLocalOrder[]
-  | { shared: true; orders?: ISwapTwapLocalOrder[] };
+type IQuery = { userAddress: string };
 const mockGet = jest.fn<Promise<ISwapTwapLocalOrder[]>, [IQuery]>();
-const mockRefresh = jest.fn<Promise<IRefreshResult>, [IQuery]>();
+const mockRefresh = jest.fn<Promise<ISwapTwapLocalOrder[]>, [IQuery]>();
 const mockBalances = jest.fn<
   Promise<
     { networkId: string; contractAddress: string; balanceParsed: string }[]
   >,
-  []
->();
-const mockAllowance = jest.fn<
-  Promise<{ approveAmounted: string } | undefined>,
   []
 >();
 let mockAddress: string | undefined;
@@ -134,7 +127,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
     getTwapOrders: (params: IQuery) => mockGet(params),
     refreshTwapOrders: (params: IQuery) => mockRefresh(params),
     fetchSwapTokenDetails: () => mockBalances(),
-    fetchApproveAllowanceForDisplay: () => mockAllowance(),
+    fetchApproveAllowanceForDisplay: async () => undefined,
   },
 }));
 
@@ -147,7 +140,6 @@ describe('TWAP order list reconciliation', () => {
     mockGet.mockResolvedValue([]);
     mockRefresh.mockResolvedValue([]);
     mockBalances.mockResolvedValue([]);
-    mockAllowance.mockResolvedValue(undefined);
   });
 
   it('shares list funding only for an open order in the same wallet, network, token and spender', async () => {
@@ -548,7 +540,6 @@ describe('TWAP order list visibility and timing', () => {
     mockGet.mockResolvedValue([]);
     mockRefresh.mockResolvedValue([]);
     mockBalances.mockResolvedValue([]);
-    mockAllowance.mockResolvedValue(undefined);
   });
 
   afterEach(() => {
@@ -606,10 +597,7 @@ describe('TWAP order list visibility and timing', () => {
     rerender(true);
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(mockRefresh).toHaveBeenCalledTimes(2);
-    expect(mockRefresh).toHaveBeenLastCalledWith({
-      userAddress: '0xdef',
-      reportShared: true,
-    });
+    expect(mockRefresh).toHaveBeenLastCalledWith({ userAddress: '0xdef' });
   });
 
   it('keeps idle polling through a desktop fullscreen reset without a focus event', async () => {
@@ -651,367 +639,24 @@ describe('TWAP order list visibility and timing', () => {
     expect(mockRefresh.mock.calls.length).toBe(calls + 2);
   });
 
-  async function startUnwatched() {
-    const first = Promise.withResolvers<ISwapTwapLocalOrder[]>();
-    mockRefresh.mockReturnValueOnce(first.promise);
-    const hook = renderHook((options) => useSwapTwapOrders(options), {
-      initialProps: { enabled: true, watchForNewOrders: false },
-    });
-    await act(async () => {});
-    expect(mockRefresh).toHaveBeenCalledTimes(1);
-    const watch = (watchForNewOrders: boolean, enabled = true) =>
-      hook.rerender({ enabled, watchForNewOrders });
-    return { first, watch, result: hook.result, unmount: hook.unmount };
-  }
-
-  it('coalesces entries during the first request and finds a new order without a poll', async () => {
-    jest.useFakeTimers();
-    const { first, watch, result } = await startUnwatched();
-    mockRefresh.mockResolvedValue([open]);
-    watch(true);
-    watch(false);
-    watch(true);
-    setVisibility(false);
-    setVisibility(true);
-    expect(mockRefresh).toHaveBeenCalledTimes(1);
-    await act(async () => first.resolve([]));
-    expect(mockRefresh).toHaveBeenCalledTimes(2);
-    expect(mockGet).toHaveBeenCalledTimes(1);
-    expect(result.current.openOrders).toEqual([open]);
-    await act(async () => jest.advanceTimersByTimeAsync(15_000));
-    expect(mockRefresh).toHaveBeenCalledTimes(3);
-  });
-
-  it('rechecks on window focus without waiting for the first funding request', async () => {
-    mockAppVisible = false;
-    const first = Promise.withResolvers<ISwapTwapLocalOrder[]>();
-    const funding = Promise.withResolvers<[]>();
-    mockRefresh
-      .mockReturnValueOnce(first.promise)
-      .mockResolvedValue([cancelled]);
-    mockBalances.mockReturnValueOnce(funding.promise);
-    const { result } = renderHook(() => useSwapTwapOrders());
-    await act(async () => {});
-    setVisibility(true);
-    expect(mockRefresh).toHaveBeenCalledTimes(1);
-    await act(async () => first.resolve([open]));
-    expect(mockRefresh).toHaveBeenCalledTimes(2);
-    expect(result.current.historyOrders).toEqual([cancelled]);
-    await act(async () => funding.resolve([]));
-    expect(result.current.openOrders).toEqual([]);
-  });
-
-  function delayFunding(balance = '0') {
-    const pending = Promise.withResolvers<void>();
-    mockBalances.mockImplementationOnce(async () => {
-      await pending.promise;
-      return [{ ...open.fromToken, balanceParsed: balance }];
-    });
-    mockAllowance.mockImplementationOnce(async () => {
-      await pending.promise;
-      return { approveAmounted: '0' };
-    });
-    return pending.resolve;
-  }
-
-  it.each(['balance', 'allowance'])(
-    'keeps a late %s warning when the queued recheck fails',
-    async (kind) => {
-      const { first, watch, result } = await startUnwatched();
-      const finishFunding = delayFunding(kind === 'balance' ? '0' : '12');
-      const recheck = Promise.withResolvers<ISwapTwapLocalOrder[]>();
-      mockRefresh.mockReturnValueOnce(recheck.promise);
-      watch(true);
-      await act(async () => first.resolve([open]));
-      expect(mockRefresh).toHaveBeenCalledTimes(2);
-      await act(async () => recheck.reject(new Error('offline')));
-      expect(result.current.openOrders).toEqual([open]);
-      expect(result.current.warningsByOrderId[open.id]).toBeUndefined();
-
-      await act(async () => finishFunding());
-      expect(result.current.warningsByOrderId[open.id]).toMatchObject({
-        kind,
-        partNumber: 1,
-        deadline: open.lastState.parts[0].validTo,
-      });
-      expect(mockBalances).toHaveBeenCalledTimes(1);
-      expect(mockAllowance).toHaveBeenCalledTimes(1);
-      expect(mockRefresh).toHaveBeenCalledTimes(2);
-    },
-  );
-
-  it('rejects late funding after a successful recheck of the same order', async () => {
-    const { first, watch, result } = await startUnwatched();
-    const finishFunding = delayFunding();
-    mockRefresh.mockResolvedValueOnce([open]);
-    mockBalances.mockResolvedValueOnce([
-      { ...open.fromToken, balanceParsed: '12' },
-    ]);
-    mockAllowance.mockResolvedValueOnce({ approveAmounted: '12' });
-    watch(true);
-    await act(async () => first.resolve([open]));
-    expect(mockBalances).toHaveBeenCalledTimes(2);
-    await act(async () => finishFunding());
-    expect(result.current.getOrderFunding(open)).toMatchObject({
-      balance: '12',
-      allowance: '12',
-    });
-    expect(result.current.warningsByOrderId[open.id]).toBeUndefined();
-  });
-
-  it('discards late funding when a broadcast replaces the visible snapshot offline', async () => {
-    const { first, result } = await startUnwatched();
-    const finishFunding = delayFunding();
-    await act(async () => first.resolve([open]));
-    const createdOrder = { ...order, id: 'new', isBroadcasted: true };
-    mockRefresh.mockRejectedValueOnce(new Error('offline'));
-    await act(async () => {
-      await result.current.refreshOrders({ createdOrder });
-      finishFunding();
-    });
-    expect(result.current.openOrders).toEqual([createdOrder, open]);
-    expect(result.current.getOrderFunding(createdOrder)).toBeUndefined();
-    expect(result.current.warningsByOrderId[open.id]).toBeUndefined();
-  });
-
-  it.each(['changing wallets', 'disabling the list'])(
-    'discards late funding after %s and returning to the same cached order',
-    async (reason) => {
-      const { first, watch, result } = await startUnwatched();
-      const finishFunding = delayFunding();
-      await act(async () => first.resolve([open]));
-      if (reason === 'changing wallets') mockAddress = '0xdef';
-      await act(async () => watch(false, reason !== 'disabling the list'));
-      mockAddress = open.userAddress;
-      mockGet.mockResolvedValueOnce([open]);
-      mockRefresh.mockRejectedValueOnce(new Error('offline'));
-      await act(async () => watch(true));
-      await act(async () => finishFunding());
-      expect(result.current.openOrders).toEqual([open]);
-      expect(result.current.getOrderFunding(open)).toBeUndefined();
-      expect(result.current.warningsByOrderId[open.id]).toBeUndefined();
-    },
-  );
-
   it('preserves the first offline fallback across tab and visibility changes', async () => {
+    const first = Promise.withResolvers<ISwapTwapLocalOrder[]>();
     mockGet.mockResolvedValue([open]);
-    const { first, watch, result } = await startUnwatched();
-    const retry = Promise.withResolvers<ISwapTwapLocalOrder[]>();
-    mockRefresh.mockReturnValueOnce(retry.promise);
-    watch(true);
+    // The background shares one request per wallet.
+    mockRefresh.mockReturnValue(first.promise);
+    const { result, rerender } = renderHook(
+      (watchForNewOrders) => useSwapTwapOrders({ watchForNewOrders }),
+      { initialProps: false },
+    );
+    await waitFor(() => expect(mockRefresh).toHaveBeenCalledTimes(1));
+
+    rerender(true);
     setVisibility(false);
     setVisibility(true);
     expect(mockRefresh).toHaveBeenCalledTimes(1);
     await act(async () => first.reject(new Error('offline')));
     expect(result.current.loading).toBe(false);
     expect(result.current.openOrders).toEqual([open]);
-    expect(mockRefresh).toHaveBeenCalledTimes(2);
-    await act(async () => retry.reject(new Error('still offline')));
-    expect(result.current.openOrders).toEqual([open]);
-    expect(mockRefresh).toHaveBeenCalledTimes(2);
-  });
-
-  // Model background single flight, not the identity of the bridge promises.
-  function shareWalletRequests() {
-    const first = Promise.withResolvers<ISwapTwapLocalOrder[]>();
-    const fetch = jest
-      .fn<Promise<ISwapTwapLocalOrder[]>, []>()
-      .mockReturnValueOnce(first.promise)
-      .mockResolvedValue([open]);
-    let pending: Promise<ISwapTwapLocalOrder[]> | undefined;
-    mockRefresh.mockImplementation(async ({ reportShared }) => {
-      if (reportShared && pending) {
-        return { shared: true, orders: await pending.catch(() => undefined) };
-      }
-      pending ??= fetch().finally(() => {
-        pending = undefined;
-      });
-      return [...(await pending)];
-    });
-    return { first, fetch };
-  }
-
-  it.each(['empty', 'failed'])(
-    'revalidates on return after a shared %s request',
-    async (outcome) => {
-      const { first, fetch } = shareWalletRequests();
-      const { result, rerender } = renderHook(() => useSwapTwapOrders());
-      await act(async () => {});
-      mockFocused = false;
-      rerender();
-      mockFocused = true;
-      await act(async () => rerender());
-      expect(fetch).toHaveBeenCalledTimes(1);
-      await act(async () => {
-        if (outcome === 'empty') first.resolve([]);
-        else first.reject(new Error('offline'));
-      });
-      expect(fetch).toHaveBeenCalledTimes(2);
-      expect(result.current.openOrders).toEqual([open]);
-    },
-  );
-
-  it.each(['tab', 'window', 'route'])(
-    'rechecks the in-flight minute poll once on %s return',
-    async (via) => {
-      jest.useFakeTimers();
-      const { result, rerender } = renderHook(
-        (watchForNewOrders) => useSwapTwapOrders({ watchForNewOrders }),
-        { initialProps: true },
-      );
-      await act(async () => {});
-      expect(result.current.loading).toBe(false);
-      const { first, fetch } = shareWalletRequests();
-      await act(async () => jest.advanceTimersByTimeAsync(60_000));
-      expect(fetch).toHaveBeenCalledTimes(1);
-      if (via === 'tab') {
-        rerender(false);
-        rerender(true);
-      } else if (via === 'window') {
-        setVisibility(false);
-        setVisibility(true);
-      } else {
-        mockFocused = false;
-        rerender(true);
-        mockFocused = true;
-        rerender(true);
-      }
-      expect(fetch).toHaveBeenCalledTimes(1);
-      await act(async () => {
-        if (via === 'window') first.reject(new Error('offline'));
-        else first.resolve([]);
-      });
-      expect(fetch).toHaveBeenCalledTimes(2);
-      expect(result.current.openOrders).toEqual([open]);
-    },
-  );
-
-  it.each(['empty', 'failed', 'hidden', 'unmounted'])(
-    'only a still visible list rechecks a request owned by details (%s)',
-    async (outcome) => {
-      const { result, unmount } = renderHook(() => useSwapTwapOrders());
-      await act(async () => {});
-      setVisibility(false);
-      const { first, fetch } = shareWalletRequests();
-      const detail = mockRefresh({ userAddress: order.userAddress }).catch(
-        () => undefined,
-      );
-      setVisibility(true);
-      expect(fetch).toHaveBeenCalledTimes(1);
-      if (outcome === 'hidden') setVisibility(false);
-      if (outcome === 'unmounted') unmount();
-      await act(async () => {
-        if (outcome === 'failed') first.reject(new Error('offline'));
-        else first.resolve([]);
-        await detail;
-      });
-      if (outcome === 'hidden' || outcome === 'unmounted') {
-        expect(fetch).toHaveBeenCalledTimes(1);
-      } else {
-        expect(fetch).toHaveBeenCalledTimes(2);
-        expect(result.current.openOrders).toEqual([open]);
-      }
-    },
-  );
-
-  it('keeps an entry across the open-order poll and stops after one failed replay', async () => {
-    jest.useFakeTimers();
-    mockRefresh.mockResolvedValueOnce([open]);
-    const { result } = renderHook(() => useSwapTwapOrders());
-    await act(async () => {});
-    const { first, fetch } = shareWalletRequests();
-    setVisibility(false);
-    const detail = mockRefresh({ userAddress: order.userAddress });
-    fetch.mockRejectedValueOnce(new Error('offline'));
-    setVisibility(true);
-    await act(async () => jest.advanceTimersByTimeAsync(15_000));
-    expect(fetch).toHaveBeenCalledTimes(1);
-    await act(async () => {
-      first.resolve([cancelled]);
-      await detail;
-    });
-    expect(fetch).toHaveBeenCalledTimes(2);
-    expect(result.current.historyOrders).toEqual([cancelled]);
-    expect(result.current.openOrders).toEqual([]);
-  });
-
-  it('does not repeat a fresh request if the old one ended during the return cache read', async () => {
-    const { first, watch, result } = await startUnwatched();
-    mockFocused = false;
-    watch(false);
-    const local = Promise.withResolvers<ISwapTwapLocalOrder[]>();
-    mockGet.mockReturnValueOnce(local.promise);
-    mockRefresh.mockResolvedValue([open]);
-    mockFocused = true;
-    watch(true);
-    await act(async () => first.resolve([]));
-    expect(mockRefresh).toHaveBeenCalledTimes(1);
-    await act(async () => local.resolve([]));
-    expect(mockRefresh).toHaveBeenCalledTimes(2);
-    expect(result.current.openOrders).toEqual([open]);
-  });
-
-  it('does not replay a watch change before the remote request starts', async () => {
-    const local = Promise.withResolvers<ISwapTwapLocalOrder[]>();
-    mockGet.mockReturnValueOnce(local.promise);
-    const { rerender } = renderHook(
-      (watchForNewOrders) => useSwapTwapOrders({ watchForNewOrders }),
-      { initialProps: false },
-    );
-    rerender(true);
-    expect(mockRefresh).not.toHaveBeenCalled();
-    await act(async () => local.resolve([]));
-    expect(mockRefresh).toHaveBeenCalledTimes(1);
-  });
-
-  it.each(['tab', 'hidden', 'blurred', 'disabled', 'unmounted'])(
-    'drops a pending watch refresh when %s',
-    async (reason) => {
-      const { first, watch, unmount } = await startUnwatched();
-      watch(true);
-      if (reason === 'tab') watch(false);
-      if (reason === 'hidden') setVisibility(false);
-      if (reason === 'blurred') {
-        mockFocused = false;
-        watch(true);
-      }
-      if (reason === 'disabled') watch(true, false);
-      if (reason === 'unmounted') unmount();
-      await act(async () => first.resolve([]));
-      expect(mockRefresh).toHaveBeenCalledTimes(1);
-    },
-  );
-
-  it('does not carry a pending refresh across a wallet change and refocus', async () => {
-    const { first, watch, result } = await startUnwatched();
-    watch(true);
-    mockFocused = false;
-    watch(false);
-    const other = { ...open, userAddress: '0xdef', id: 'other' };
-    mockRefresh.mockResolvedValue([other]);
-    mockAddress = other.userAddress;
-    mockFocused = true;
-    await act(async () => watch(true));
-    await act(async () => first.resolve([open]));
-    expect(mockRefresh).toHaveBeenCalledTimes(2);
-    expect(mockRefresh).toHaveBeenLastCalledWith({
-      userAddress: other.userAddress,
-      reportShared: true,
-    });
-    expect(result.current.openOrders).toEqual([other]);
-  });
-
-  it('does not replay a pending watch refresh after a broadcast takes over', async () => {
-    const { first, watch, result } = await startUnwatched();
-    watch(true);
-    const createdOrder = { ...order, id: 'new', isBroadcasted: true };
-    mockRefresh.mockRejectedValueOnce(new Error('offline'));
-    await act(async () => {
-      await result.current.refreshOrders({ createdOrder });
-      first.resolve([open]);
-    });
-    expect(mockRefresh).toHaveBeenCalledTimes(2);
-    expect(result.current.openOrders).toEqual([createdOrder]);
   });
 
   it('advances deadlines while the window is blurred and polling fails', async () => {

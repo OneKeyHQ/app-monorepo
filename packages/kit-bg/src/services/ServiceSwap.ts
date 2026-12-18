@@ -336,7 +336,6 @@ type ITwapListItem = Partial<ISwapTwapOrderState> & {
 };
 
 type ITwapWalletScope = { networkId?: string; userAddress: string };
-type ISharedTwapSnapshot = { shared: true; orders?: ISwapTwapLocalOrder[] };
 
 type ISwapBuildTxContext = {
   accountId?: string;
@@ -7005,35 +7004,23 @@ export default class ServiceSwap extends ServiceBase {
     Promise<ISwapTwapLocalOrder[]>
   >();
 
-  refreshTwapOrders(
-    params: ITwapWalletScope & { reportShared: true },
-  ): Promise<ISwapTwapLocalOrder[] | ISharedTwapSnapshot>;
-  refreshTwapOrders(params: ITwapWalletScope): Promise<ISwapTwapLocalOrder[]>;
   @backgroundMethod()
-  async refreshTwapOrders({
-    reportShared,
-    ...params
-  }: ITwapWalletScope & { reportShared?: boolean }): Promise<
-    ISwapTwapLocalOrder[] | ISharedTwapSnapshot
-  > {
+  async refreshTwapOrders(
+    params: ITwapWalletScope,
+  ): Promise<ISwapTwapLocalOrder[]> {
     // Detail and list share a wallet snapshot. Filtering here loses sibling allowances.
     const key = `${params.networkId ?? '*'}:${params.userAddress.toLowerCase()}`;
     const current = this.twapListRequests.get(key);
-    // Only the background knows if this snapshot predates a list entry.
-    // Let the caller recheck if still visible, even when the shared fetch failed.
-    if (current && reportShared) {
-      return { shared: true, orders: await current.catch(() => undefined) };
-    }
     if (current) return current;
-    const task = this.refreshTwapWallet(params).finally(() => {
-      this.twapListRequests.delete(key);
-    });
+    const task = this.refreshTwapWallet(params);
     this.twapListRequests.set(key, task);
     try {
       return await task;
     } catch (error) {
       this.logTwapDiagnostic('twap-orders', error);
       throw error;
+    } finally {
+      this.twapListRequests.delete(key);
     }
   }
 
