@@ -143,6 +143,7 @@ function ConfirmSummary({
       text: formatAnswer(field, answers[field.key], config.countries ?? []),
     }))
     .filter((row): row is IConfirmRow => Boolean(row.text));
+  if (!rows.length) return null;
   // Label column on the left, values aligned on one edge, so each line can
   // be checked against what was typed.
   return (
@@ -158,7 +159,8 @@ function ConfirmSummary({
             >
               {field.label}
             </SizableText>
-            <SizableText size="$bodyMdMedium" flex={1}>
+            {/* minWidth lets a long unbroken value (an email) wrap on web. */}
+            <SizableText size="$bodyMdMedium" flex={1} minWidth={0}>
               {text}
             </SizableText>
           </XStack>
