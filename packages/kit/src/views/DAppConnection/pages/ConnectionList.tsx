@@ -18,6 +18,7 @@ import type { IConnectionStorageType } from '@onekeyhq/shared/types/dappConnecti
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { usePromiseResult } from '../../../hooks/usePromiseResult';
 import { useShouldUpdateConnectedAccount } from '../../Discovery/hooks/useDAppNotifyChanges';
+import { useConfigContext } from '../../Setting/pages/Tab/configContext';
 import { SETTINGS_PAGE_BODY_INSET_X } from '../../Setting/pages/Tab/settingsSurface';
 import ConnectionListItem from '../components/ConnectionList/ConnectionListItem';
 import { WalletConnectDiagnosticsPanel } from '../components/WalletConnectDiagnosticsPanel';
@@ -103,6 +104,14 @@ function ConnectionList() {
   );
 
   const { handleAccountInfoChanged } = useShouldUpdateConnectedAccount();
+  // In the iPad settings pane the list is as tall as on desktop, so center the
+  // empty state there too. Phones keep it at the top of their sheet.
+  const { insideTabNavigator } = useConfigContext();
+  const centerNativeEmpty =
+    platformEnv.isNative &&
+    insideTabNavigator &&
+    !showDiagnostics &&
+    data.length === 0;
 
   return (
     <Page testID={DAppConnectionTestIDs.ConnectionList}>
@@ -117,6 +126,7 @@ function ConnectionList() {
         <ListView
           contentContainerStyle={{
             flex: platformEnv.isNative || showDiagnostics ? undefined : 1,
+            flexGrow: centerNativeEmpty ? 1 : undefined,
             pb: '$10',
           }}
           estimatedItemSize={199}
