@@ -350,9 +350,10 @@ function TwapOrderDetailContent({
             walletBalance,
             allowance: displayAllowance,
             retainedAllowance: displayRetainedAllowance,
+            nowMs,
           })
         : undefined,
-    [displayAllowance, displayRetainedAllowance, order, walletBalance],
+    [displayAllowance, displayRetainedAllowance, nowMs, order, walletBalance],
   );
 
   const handleApproveMissingAllowance = useCallback(async () => {
@@ -725,7 +726,7 @@ function TwapOrderDetailContent({
               },
               {
                 amount: nextPartWarning.deficitDisplayAmount,
-                time: formatTwapPartTimes([nextPartWarning.validFrom])[0],
+                time: formatTwapPartTimes([nextPartWarning.deadline])[0],
               },
             )}
             action={

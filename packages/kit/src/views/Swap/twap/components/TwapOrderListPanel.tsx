@@ -145,7 +145,7 @@ const TwapOpenOrderCard = memo(function TwapOpenOrderCard({
             },
             {
               amount: warning.deficitDisplayAmount,
-              time: formatTwapPartTimes([warning.validFrom])[0],
+              time: formatTwapPartTimes([warning.deadline])[0],
             },
           )}
         />

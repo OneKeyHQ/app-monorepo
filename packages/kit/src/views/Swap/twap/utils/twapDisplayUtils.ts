@@ -506,7 +506,8 @@ export function getTwapPartStatusBadgeConfig(
 export interface ITwapNextPartWarning {
   kind: 'balance' | 'allowance';
   partNumber: number;
-  validFrom: number;
+  // Funds must arrive by then or the part is skipped.
+  deadline: number;
   deficitDisplayAmount: string;
   unsoldAmount: string;
 }
@@ -516,12 +517,14 @@ export function evaluateTwapNextPartWarning({
   walletBalance,
   allowance,
   retainedAllowance,
+  nowMs = Date.now(),
 }: {
   order: ISwapTwapLocalOrder;
   walletBalance?: string;
   allowance?: string;
   // What other open orders still need from the same allowance.
   retainedAllowance: string;
+  nowMs?: number;
 }): ITwapNextPartWarning | undefined {
   const state = order.lastState;
   const unsoldAmount = getSwapTwapTopUpAmount(order);
@@ -534,6 +537,12 @@ export function evaluateTwapNextPartWarning({
   if (!nextPendingPart) {
     return undefined;
   }
+  // A part that has started can still fill until its window closes.
+  const deadline =
+    getTwapPartDisplayStatus(nextPendingPart, nowMs) ===
+    ESwapTwapPartStatus.OPEN
+      ? nextPendingPart.validTo
+      : nextPendingPart.validFrom;
   const decimals = order.fromToken.decimals;
   const partSellDecimal = new BigNumber(state.partSellAmount).shiftedBy(
     -decimals,
@@ -549,7 +558,7 @@ export function evaluateTwapNextPartWarning({
       return {
         kind: 'balance',
         partNumber: nextPendingPart.index,
-        validFrom: nextPendingPart.validFrom,
+        deadline,
         deficitDisplayAmount: `${formatTwapNumber(deficit, 6)} ${order.fromToken.symbol}`,
         unsoldAmount,
       };
@@ -566,7 +575,7 @@ export function evaluateTwapNextPartWarning({
       return {
         kind: 'allowance',
         partNumber: nextPendingPart.index,
-        validFrom: nextPendingPart.validFrom,
+        deadline,
         // An approval replaces the allowance, so it has to cover every order.
         // It is granted as shown: no rounding, no abbreviation.
         deficitDisplayAmount: `${formatLocalizedNumberString(new BigNumber(unsoldAmount).plus(retainedAllowance).toFixed())} ${order.fromToken.symbol}`,

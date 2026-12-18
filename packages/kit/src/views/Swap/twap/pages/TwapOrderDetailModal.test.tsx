@@ -503,7 +503,7 @@ describe('TWAP order details', () => {
     });
   }
 
-  it('dates the funding warning once its part is no longer today, even offline', async () => {
+  it('gives a started part until its window closes, even offline', async () => {
     await openUnapproved();
     expect(screen.getByText('3 USDT before 23:58')).toBeTruthy();
 
@@ -511,7 +511,8 @@ describe('TWAP order details', () => {
     await act(async () => {
       await jest.advanceTimersByTimeAsync(6 * 60_000);
     });
-    expect(screen.getByText('3 USDT before 12/17 23:58')).toBeTruthy();
+    // Part 1 runs from 23:58 to 00:58 the next day.
+    expect(screen.getByText('3 USDT before 00:58')).toBeTruthy();
   });
 
   // The endpoint keeps a started part pending until it fills.

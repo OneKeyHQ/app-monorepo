@@ -336,10 +336,12 @@ describe('twapDisplayUtils', () => {
       ]);
     });
 
+    // The clock reads 09:00 on the 21st.
     it.each([
-      ['later today', at(21, 10, 0), '10:00'],
-      ['on another day', at(24, 4, 59), '12/24 04:59'],
-    ])('says when to act on a part due %s', (_, validFrom, timeText) => {
+      ['due later today', at(21, 10, 0), 604_800, '10:00'],
+      ['due on another day', at(24, 4, 59), 604_800, '12/24 04:59'],
+      ['that has started, by its end', at(21, 8, 30), 3600, '09:30'],
+    ])('says when to act on a part %s', (_, validFrom, interval, timeText) => {
       const order: ISwapTwapLocalOrder = {
         id: 'order-3',
         networkId: 'evm--1',
@@ -352,7 +354,7 @@ describe('twapDisplayUtils', () => {
         toToken: wbtcToken,
         fromTokenAmount: '4',
         numberOfParts: 4,
-        timeBetweenParts: 604_800,
+        timeBetweenParts: interval,
         priceProtectionPercent: 5,
       };
       const state = resolveTwapEffectiveOrderState(order);
@@ -370,7 +372,7 @@ describe('twapDisplayUtils', () => {
           ...funds,
         });
         return result
-          ? [result.kind, ...formatTwapPartTimes([result.validFrom])]
+          ? [result.kind, ...formatTwapPartTimes([result.deadline])]
           : undefined;
       };
       expect(warning({ walletBalance: '0', allowance: '4' })).toEqual([
