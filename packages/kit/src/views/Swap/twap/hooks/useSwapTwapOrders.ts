@@ -41,6 +41,13 @@ type IOrderLoad =
   | { address: string; phase: 'local'; orders?: ISwapTwapLocalOrder[] }
   | { address: string; phase: 'ready' };
 
+type IWalletRequests = {
+  address: string;
+  pending?: { recheck: boolean };
+  // A pending or failed recheck doesn't replace the snapshot being displayed.
+  snapshotId?: number;
+};
+
 function buildOrderFundingKey(order: ISwapTwapLocalOrder) {
   const spender = order.allowanceTarget || COMPOSABLE_COW_POLLER_ADDRESS;
   return [
@@ -85,8 +92,7 @@ export function useSwapTwapOrders({
   >({});
 
   const requestIdRef = useRef(0);
-  const latestAddressRef = useRef<string | undefined>(undefined);
-  const listRequestRef = useRef<{ recheck: boolean } | undefined>(undefined);
+  const walletRef = useRef<IWalletRequests | undefined>(undefined);
   const [recheckGeneration, setRecheckGeneration] = useState<number>();
 
   const refreshOpenOrderFunding = useCallback(
@@ -101,9 +107,7 @@ export function useSwapTwapOrders({
           !isSwapTwapOrderEnded(order.lastState?.status) && !order.cancelTxId,
       );
       if (!openItems.length) {
-        if (generation === requestIdRef.current) {
-          setFundingMap({});
-        }
+        setFundingMap({});
         return;
       }
 
@@ -173,10 +177,7 @@ export function useSwapTwapOrders({
         }),
       );
 
-      if (
-        generation === requestIdRef.current &&
-        latestAddressRef.current?.toLowerCase() === targetAddress.toLowerCase()
-      ) {
+      if (generation === walletRef.current?.snapshotId) {
         setFundingMap(Object.fromEntries(entries));
       }
     },
@@ -193,8 +194,9 @@ export function useSwapTwapOrders({
       onEntry?: boolean;
       createdOrder?: ISwapTwapLocalOrder;
     } = {}) => {
-      const targetAddress = latestAddressRef.current;
-      if (!targetAddress) return [];
+      const wallet = walletRef.current;
+      if (!wallet) return [];
+      const targetAddress = wallet.address;
       const owner = targetAddress.toLowerCase();
       if (createdOrder && createdOrder.userAddress.toLowerCase() !== owner) {
         return [];
@@ -202,8 +204,7 @@ export function useSwapTwapOrders({
       requestIdRef.current += 1;
       const generation = requestIdRef.current;
       const isCurrent = () =>
-        generation === requestIdRef.current &&
-        latestAddressRef.current?.toLowerCase() === owner;
+        generation === requestIdRef.current && walletRef.current === wallet;
       const scope = { userAddress: targetAddress };
       let cached: ISwapTwapLocalOrder[] | undefined;
 
@@ -217,6 +218,7 @@ export function useSwapTwapOrders({
           setLoad({ address: owner, phase: 'cached', orders: cached });
         }
       } else if (createdOrder) {
+        wallet.snapshotId = undefined;
         const withCreated = (previous: ISwapTwapLocalOrder[]) => [
           createdOrder,
           ...previous.filter((item) => item.id !== createdOrder.id),
@@ -241,7 +243,7 @@ export function useSwapTwapOrders({
       }
 
       const request = { recheck: false };
-      listRequestRef.current = request;
+      wallet.pending = request;
       let refreshed: ISwapTwapLocalOrder[] | undefined;
       try {
         const result = onEntry
@@ -260,8 +262,9 @@ export function useSwapTwapOrders({
         // Keep the scoped snapshot offline.
       }
       if (!isCurrent()) return [];
-      listRequestRef.current = undefined;
+      wallet.pending = undefined;
       if (refreshed) {
+        wallet.snapshotId = generation;
         setOrders(refreshed);
         setLoad({ address: owner, phase: 'ready' });
       } else if (initial) {
@@ -302,13 +305,14 @@ export function useSwapTwapOrders({
     load?.address !== address || load?.phase === 'cached';
 
   useEffect(() => {
-    latestAddressRef.current = focusedAddress;
+    walletRef.current = focusedAddress
+      ? { address: focusedAddress }
+      : undefined;
     return () => {
-      latestAddressRef.current = undefined;
-      listRequestRef.current = undefined;
+      walletRef.current = undefined;
       requestIdRef.current += 1;
     };
-  }, [focusedAddress]);
+  }, [accountId, focusedAddress]);
 
   // Coalesce returns during our own fetch. Another list or detail screen can
   // also own the background fetch, so ask about reuse on entry, never on replay.
@@ -323,7 +327,7 @@ export function useSwapTwapOrders({
     }
     if (!watching) return;
     if (!previous.watching) {
-      const request = listRequestRef.current;
+      const request = walletRef.current?.pending;
       if (request) request.recheck = true;
       else if (!needsInitialLoad) void refreshOrders({ onEntry: true });
     } else if (
@@ -368,7 +372,7 @@ export function useSwapTwapOrders({
       if (cancelled) return;
       timer = setTimeout(async () => {
         // A poll must not supersede an entry waiting for a shared snapshot.
-        if (!listRequestRef.current) await refreshOrders();
+        if (!walletRef.current?.pending) await refreshOrders();
         scheduleNext();
       }, pollIntervalMs);
     };

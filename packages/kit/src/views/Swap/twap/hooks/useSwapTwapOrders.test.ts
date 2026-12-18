@@ -83,6 +83,10 @@ const mockBalances = jest.fn<
   >,
   []
 >();
+const mockAllowance = jest.fn<
+  Promise<{ approveAmounted: string } | undefined>,
+  []
+>();
 let mockAddress: string | undefined;
 let mockFocused: boolean;
 const { atom, createStore, useAtom } =
@@ -130,7 +134,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
     getTwapOrders: (params: IQuery) => mockGet(params),
     refreshTwapOrders: (params: IQuery) => mockRefresh(params),
     fetchSwapTokenDetails: () => mockBalances(),
-    fetchApproveAllowanceForDisplay: async () => undefined,
+    fetchApproveAllowanceForDisplay: () => mockAllowance(),
   },
 }));
 
@@ -143,6 +147,7 @@ describe('TWAP order list reconciliation', () => {
     mockGet.mockResolvedValue([]);
     mockRefresh.mockResolvedValue([]);
     mockBalances.mockResolvedValue([]);
+    mockAllowance.mockResolvedValue(undefined);
   });
 
   it('shares list funding only for an open order in the same wallet, network, token and spender', async () => {
@@ -543,6 +548,7 @@ describe('TWAP order list visibility and timing', () => {
     mockGet.mockResolvedValue([]);
     mockRefresh.mockResolvedValue([]);
     mockBalances.mockResolvedValue([]);
+    mockAllowance.mockResolvedValue(undefined);
   });
 
   afterEach(() => {
@@ -694,6 +700,98 @@ describe('TWAP order list visibility and timing', () => {
     await act(async () => funding.resolve([]));
     expect(result.current.openOrders).toEqual([]);
   });
+
+  function delayFunding(balance = '0') {
+    const pending = Promise.withResolvers<void>();
+    mockBalances.mockImplementationOnce(async () => {
+      await pending.promise;
+      return [{ ...open.fromToken, balanceParsed: balance }];
+    });
+    mockAllowance.mockImplementationOnce(async () => {
+      await pending.promise;
+      return { approveAmounted: '0' };
+    });
+    return pending.resolve;
+  }
+
+  it.each(['balance', 'allowance'])(
+    'keeps a late %s warning when the queued recheck fails',
+    async (kind) => {
+      const { first, watch, result } = await startUnwatched();
+      const finishFunding = delayFunding(kind === 'balance' ? '0' : '12');
+      const recheck = Promise.withResolvers<ISwapTwapLocalOrder[]>();
+      mockRefresh.mockReturnValueOnce(recheck.promise);
+      watch(true);
+      await act(async () => first.resolve([open]));
+      expect(mockRefresh).toHaveBeenCalledTimes(2);
+      await act(async () => recheck.reject(new Error('offline')));
+      expect(result.current.openOrders).toEqual([open]);
+      expect(result.current.warningsByOrderId[open.id]).toBeUndefined();
+
+      await act(async () => finishFunding());
+      expect(result.current.warningsByOrderId[open.id]).toMatchObject({
+        kind,
+        partNumber: 1,
+        deadline: open.lastState.parts[0].validTo,
+      });
+      expect(mockBalances).toHaveBeenCalledTimes(1);
+      expect(mockAllowance).toHaveBeenCalledTimes(1);
+      expect(mockRefresh).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it('rejects late funding after a successful recheck of the same order', async () => {
+    const { first, watch, result } = await startUnwatched();
+    const finishFunding = delayFunding();
+    mockRefresh.mockResolvedValueOnce([open]);
+    mockBalances.mockResolvedValueOnce([
+      { ...open.fromToken, balanceParsed: '12' },
+    ]);
+    mockAllowance.mockResolvedValueOnce({ approveAmounted: '12' });
+    watch(true);
+    await act(async () => first.resolve([open]));
+    expect(mockBalances).toHaveBeenCalledTimes(2);
+    await act(async () => finishFunding());
+    expect(result.current.getOrderFunding(open)).toMatchObject({
+      balance: '12',
+      allowance: '12',
+    });
+    expect(result.current.warningsByOrderId[open.id]).toBeUndefined();
+  });
+
+  it('discards late funding when a broadcast replaces the visible snapshot offline', async () => {
+    const { first, result } = await startUnwatched();
+    const finishFunding = delayFunding();
+    await act(async () => first.resolve([open]));
+    const createdOrder = { ...order, id: 'new', isBroadcasted: true };
+    mockRefresh.mockRejectedValueOnce(new Error('offline'));
+    await act(async () => {
+      await result.current.refreshOrders({ createdOrder });
+      finishFunding();
+    });
+    expect(result.current.openOrders).toEqual([createdOrder, open]);
+    expect(result.current.getOrderFunding(createdOrder)).toBeUndefined();
+    expect(result.current.warningsByOrderId[open.id]).toBeUndefined();
+  });
+
+  it.each(['changing wallets', 'disabling the list'])(
+    'discards late funding after %s and returning to the same cached order',
+    async (reason) => {
+      const { first, watch, result } = await startUnwatched();
+      const finishFunding = delayFunding();
+      await act(async () => first.resolve([open]));
+      if (reason === 'changing wallets') mockAddress = '0xdef';
+      await act(async () => watch(false, reason !== 'disabling the list'));
+      mockAddress = open.userAddress;
+      mockGet.mockResolvedValueOnce([open]);
+      mockRefresh.mockRejectedValueOnce(new Error('offline'));
+      await act(async () => watch(true));
+      await act(async () => finishFunding());
+      expect(result.current.openOrders).toEqual([open]);
+      expect(result.current.getOrderFunding(open)).toBeUndefined();
+      expect(result.current.warningsByOrderId[open.id]).toBeUndefined();
+    },
+  );
 
   it('preserves the first offline fallback across tab and visibility changes', async () => {
     mockGet.mockResolvedValue([open]);
