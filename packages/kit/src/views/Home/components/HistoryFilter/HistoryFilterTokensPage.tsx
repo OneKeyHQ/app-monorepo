@@ -157,7 +157,7 @@ function HistoryFilterTokensContent({
           >
             {/* The icon slot stays empty so "All" starts where the names do. */}
             <Stack w="$10" />
-            <SizableText size="$bodyLg" flex={1} numberOfLines={1}>
+            <SizableText size="$bodyLgMedium" flex={1} numberOfLines={1}>
               {intl.formatMessage({ id: ETranslations.global_all })}
             </SizableText>
           </PickRow>
