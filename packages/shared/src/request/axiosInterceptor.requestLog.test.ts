@@ -586,3 +586,64 @@ describe('the request log of a service that repeats the account address in its m
     expectNoAddressInTheLog('recipientAddress');
   });
 });
+
+describe('empty-body adapter responses (e.g. SNI non-2xx)', () => {
+  const LIQUIDATION_MAP_PATH = '/utility/v2/market/perps/liquidation-map';
+  const emptyBodySni503Config: AxiosRequestConfig & {
+    autoHandleError: boolean;
+  } = {
+    autoHandleError: false,
+    adapter: async (reqConfig) => ({
+      data: null,
+      status: 503,
+      statusText: 'Service Unavailable',
+      headers: reqConfig.headers,
+      config: reqConfig,
+    }),
+  };
+
+  it('passes through empty-body SNI non-2xx responses on OneKey domains when autoHandleError is false', async () => {
+    const lines = await requestLogOf({
+      path: LIQUIDATION_MAP_PATH,
+      params: { coin: 'BTC' },
+      fetch: answerWith(200, {}),
+      config: emptyBodySni503Config,
+    });
+
+    expect(callerGot.error).toBeUndefined();
+    expect(callerGot.response).toMatchObject({
+      status: 503,
+      data: null,
+    });
+    expect(lines).toContain(
+      `axios:get:${LIQUIDATION_MAP_PATH}:503, requestId: request-1, responseCode: 0, errorMessage: `,
+    );
+  });
+
+  it('passes through empty-body SNI non-2xx responses on non-OneKey domains without throwing', async () => {
+    const { checkRequestIsOneKeyDomain } = jest.requireMock<{
+      checkRequestIsOneKeyDomain: jest.Mock<Promise<boolean>>;
+    }>('./Interceptor');
+    checkRequestIsOneKeyDomain.mockResolvedValue(false);
+
+    try {
+      const lines = await requestLogOf({
+        path: LIQUIDATION_MAP_PATH,
+        params: { coin: 'BTC' },
+        fetch: answerWith(200, {}),
+        config: emptyBodySni503Config,
+      });
+
+      expect(callerGot.error).toBeUndefined();
+      expect(callerGot.response).toMatchObject({
+        status: 503,
+        data: null,
+      });
+      expect(lines).toContain(
+        `axios:get:${LIQUIDATION_MAP_PATH}:503, requestId: , responseCode: 0, errorMessage: `,
+      );
+    } finally {
+      checkRequestIsOneKeyDomain.mockResolvedValue(true);
+    }
+  });
+});

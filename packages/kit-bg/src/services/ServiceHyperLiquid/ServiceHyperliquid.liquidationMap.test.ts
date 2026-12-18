@@ -87,6 +87,9 @@ describe('ServiceHyperliquid.getPerpLiquidationMap', () => {
       {
         params: { coin: 'xyz:AAPL', includePrevious: true },
         timeout: 15_000,
+        ...(typeof AbortController === 'function'
+          ? { signal: expect.any(AbortSignal) }
+          : {}),
       },
     );
   });
@@ -134,5 +137,78 @@ describe('ServiceHyperliquid.getPerpLiquidationMap', () => {
         expectedEndpoint: 'https://utility.onekey-test.test',
       }),
     ).rejects.toThrow('Invalid Perps liquidation map response');
+  });
+
+  it('preserves httpStatusCode on non-2xx resolved SNI responses and rejected Axios errors', async () => {
+    getMock.mockResolvedValueOnce({
+      status: 429,
+      data: { error: 'rate limited' },
+    });
+    await expect(
+      service.getPerpLiquidationMap({
+        coin: 'BTC',
+        expectedEndpoint: 'https://utility.onekey-test.test',
+      }),
+    ).rejects.toMatchObject({ httpStatusCode: 429, autoToast: false });
+
+    getMock.mockResolvedValueOnce({ status: 503, data: null });
+    await expect(
+      service.getPerpLiquidationMap({
+        coin: 'BTC',
+        expectedEndpoint: 'https://utility.onekey-test.test',
+      }),
+    ).rejects.toMatchObject({ httpStatusCode: 503, autoToast: false });
+
+    getMock.mockResolvedValueOnce({ status: 0, data: null });
+    await expect(
+      service.getPerpLiquidationMap({
+        coin: 'BTC',
+        expectedEndpoint: 'https://utility.onekey-test.test',
+      }),
+    ).rejects.toThrow('Perps liquidation map network error');
+
+    const toastSpy = jest
+      .spyOn(errorToastUtils, 'toastIfErrorDisable')
+      .mockImplementation(() => {});
+    const axios429 = Object.assign(new Error('Too Many Requests'), {
+      response: { status: 429 },
+    });
+    getMock.mockRejectedValueOnce(axios429);
+    await expect(
+      service.getPerpLiquidationMap({
+        coin: 'BTC',
+        expectedEndpoint: 'https://utility.onekey-test.test',
+      }),
+    ).rejects.toMatchObject({ httpStatusCode: 429, autoToast: false });
+    expect(toastSpy).toHaveBeenCalledWith(axios429);
+  });
+
+  it('enforces an end-to-end 15s deadline across preflight, client setup, and transport', async () => {
+    jest.useFakeTimers();
+    try {
+      let observedSignal: AbortSignal | undefined;
+      getMock.mockImplementationOnce(
+        (_url: string, options?: { signal?: AbortSignal }) => {
+          observedSignal = options?.signal;
+          return new Promise(() => {});
+        },
+      );
+
+      const caughtPromise = service
+        .getPerpLiquidationMap({
+          coin: 'BTC',
+          expectedEndpoint: 'https://utility.onekey-test.test',
+        })
+        .catch((error: unknown) => error);
+      await jest.advanceTimersByTimeAsync(15_000);
+      const caught = await caughtPromise;
+      expect(caught).toBeInstanceOf(Error);
+      expect((caught as Error).message).toBe(
+        'Perps liquidation map request timeout',
+      );
+      expect(observedSignal?.aborted).toBe(true);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

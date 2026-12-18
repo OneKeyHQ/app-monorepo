@@ -278,6 +278,30 @@ describe('fetchPerpLiquidationMapData', () => {
       ),
     ).toBe('invalidResponse');
 
+    // Mismatched top-level body.coin on ready or noMarket must fail validation & evict.
+    mockGetPerpLiquidationMap.mockResolvedValueOnce({
+      coin: 'ETH',
+      status: 'ready',
+      snapshot: makeSnapshot(),
+      map: makeMap('BTC', REVISION),
+    });
+    expect(
+      await getFailureReason(
+        fetchPerpLiquidationMapData({ coin: 'BTC', endpoint: ENDPOINT }),
+      ),
+    ).toBe('invalidResponse');
+
+    mockGetPerpLiquidationMap.mockResolvedValueOnce({
+      coin: 'ETH',
+      status: 'noMarket',
+      snapshot: makeSnapshot(),
+    });
+    expect(
+      await getFailureReason(
+        fetchPerpLiquidationMapData({ coin: 'BTC', endpoint: ENDPOINT }),
+      ),
+    ).toBe('invalidResponse');
+
     mockGetPerpLiquidationMap.mockResolvedValueOnce({
       coin: 'BTC',
       status: 'ready',
@@ -289,7 +313,38 @@ describe('fetchPerpLiquidationMapData', () => {
       endpoint: ENDPOINT,
     });
     expect(recovered.status).toBe('ready');
-    expect(mockGetPerpLiquidationMap).toHaveBeenCalledTimes(3);
+    expect(mockGetPerpLiquidationMap).toHaveBeenCalledTimes(5);
+  });
+
+  it('rejects and evicts stalled backend reads after the 20s client deadline', async () => {
+    mockGetPerpLiquidationMap.mockImplementationOnce(
+      () => new Promise(() => {}),
+    );
+
+    const firstPromise = getFailureReason(
+      fetchPerpLiquidationMapData({ coin: 'BTC', endpoint: ENDPOINT }),
+    );
+    const secondCaughtPromise = fetchPerpLiquidationMapData({
+      coin: 'BTC',
+      endpoint: ENDPOINT,
+    }).catch((error: unknown) => error);
+
+    await jest.advanceTimersByTimeAsync(20_000);
+    expect(await firstPromise).toBe('timeout');
+    expect(await secondCaughtPromise).toMatchObject({ reason: 'timeout' });
+
+    mockGetPerpLiquidationMap.mockResolvedValueOnce({
+      coin: 'BTC',
+      status: 'ready',
+      snapshot: makeSnapshot(),
+      map: makeMap('BTC', REVISION),
+    });
+    const recovered = await fetchPerpLiquidationMapData({
+      coin: 'BTC',
+      endpoint: ENDPOINT,
+    });
+    expect(recovered.status).toBe('ready');
+    expect(mockGetPerpLiquidationMap).toHaveBeenCalledTimes(2);
   });
 
   it('classifies timeout, rateLimited, network, invalidResponse, and unexpected errors without leaking endpoint', async () => {

@@ -258,17 +258,21 @@ describe('usePerpLiquidationMapLiveData', () => {
     currentSequence = 1;
     const seeded = renderLive({ withPrevious: true });
     await settle();
+    expect(mockFetchData).toHaveBeenCalledTimes(1);
     expect(seeded.result.current.previousMap?.revision).toBe('revision-0');
 
     // Backend cold-starts and omits previousMap on same-revision refresh: seeded R0 remains.
+    // currentSequence = 1 schedules its first refresh at the 15-minute cap.
     provideBackendPrevious = false;
-    await advance(7 * 60_000 + 5000);
+    await advance(15 * 60_000);
+    expect(mockFetchData).toHaveBeenCalledTimes(2);
     expect(seeded.result.current.map?.revision).toBe('revision-1');
     expect(seeded.result.current.previousMap?.revision).toBe('revision-0');
 
     // Skip several snapshots while backend omits previousMap: do not compare across gap.
     currentSequence = 4;
     await advance(INTERVAL_MS);
+    expect(mockFetchData).toHaveBeenCalledTimes(3);
     expect(seeded.result.current.map?.revision).toBe('revision-4');
     expect(seeded.result.current.previousMap).toBeUndefined();
   });

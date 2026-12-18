@@ -11,6 +11,7 @@ import type {
 // the next snapshot is due.
 const MAP_CACHE_SIZE = 8;
 const INDEX_REUSE_MIN_MS = 5000;
+const BACKEND_READ_DEADLINE_MS = 20_000;
 export const PERP_LIQUIDATION_MAP_INDEX_REUSE_MAX_MS = 15 * 60_000;
 
 export type IPerpLiquidationMapClientErrorReason =
@@ -136,7 +137,7 @@ function classifyError(error: unknown): PerpLiquidationMapClientError {
   if (
     code === 'ECONNABORTED' ||
     code === 'ETIMEDOUT' ||
-    /timeout/i.test(message)
+    /timeout|timed out/i.test(message)
   ) {
     return new PerpLiquidationMapClientError('timeout', 'backend');
   }
@@ -173,19 +174,33 @@ async function readLiquidationMapFromBackend({
   includePrevious: boolean;
 }): Promise<IPerpLiquidationMapClientResult> {
   let body: unknown;
-  try {
-    body = await backgroundApiProxy.serviceHyperliquid.getPerpLiquidationMap({
+  let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+  const requestPromise =
+    backgroundApiProxy.serviceHyperliquid.getPerpLiquidationMap({
       coin,
       includePrevious,
       expectedEndpoint: endpoint,
     });
+  // Prevent unhandled rejection if the outer deadline rejects first.
+  void requestPromise.catch(() => undefined);
+  const deadlinePromise = new Promise<never>((_resolve, reject) => {
+    deadlineTimer = setTimeout(() => {
+      reject(new PerpLiquidationMapClientError('timeout', 'backend'));
+    }, BACKEND_READ_DEADLINE_MS);
+  });
+  try {
+    body = await Promise.race([requestPromise, deadlinePromise]);
   } catch (error) {
     throw classifyError(error);
+  } finally {
+    if (deadlineTimer !== undefined) {
+      clearTimeout(deadlineTimer);
+    }
   }
 
   if (
     !isRecord(body) ||
-    typeof body.coin !== 'string' ||
+    body.coin !== coin ||
     (body.status !== 'ready' && body.status !== 'noMarket') ||
     !isSnapshot(body.snapshot)
   ) {

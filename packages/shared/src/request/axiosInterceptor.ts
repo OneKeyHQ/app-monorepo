@@ -427,7 +427,7 @@ axios.interceptors.response.use(
             path: getRequestLogUrl(config.url) as string,
             statusCode: response.status,
             requestId: config.headers[HEADER_REQUEST_ID_KEY],
-            responseCode: response.data.code,
+            responseCode: response.data?.code,
           });
         }
         logNetworkThrottleRequestTiming({
@@ -445,15 +445,15 @@ axios.interceptors.response.use(
       return response;
     }
 
-    const data = response.data as IOneKeyAPIBaseResponse;
+    const data = response.data as IOneKeyAPIBaseResponse | null | undefined;
 
     logNetworkThrottleRequestTiming({
       config,
       statusCode: response.status,
-      responseCode: data.code,
+      responseCode: data?.code,
     });
 
-    if ((config as any).autoHandleError !== false && data.code !== 0) {
+    if ((config as any).autoHandleError !== false && data && data.code !== 0) {
       const requestIdKey = HEADER_REQUEST_ID_KEY;
       if (platformEnv.isDev) {
         console.error(requestIdKey, config.headers[requestIdKey]);
@@ -490,7 +490,7 @@ axios.interceptors.response.use(
         path: getRequestLogUrl(config.url) as string,
         statusCode: response.status,
         requestId: config.headers[HEADER_REQUEST_ID_KEY],
-        responseCode: data.code,
+        responseCode: data?.code,
       });
       (response as IAxiosResponse<any>).$requestId =
         config.headers[HEADER_REQUEST_ID_KEY];

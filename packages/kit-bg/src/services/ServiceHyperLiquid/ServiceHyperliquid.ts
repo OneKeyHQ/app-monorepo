@@ -288,6 +288,39 @@ type IPendingAgentRotation = IAgentRotationPreview &
 const AGENT_ROTATION_PREVIEW_TTL_MS = 15 * 60_000;
 const AGENT_REMOVAL_RETRY_DELAY_MS = 500;
 const AGENT_REMOVAL_MAX_ATTEMPTS = 5;
+const LIQUIDATION_MAP_TIMEOUT_MS = 15_000;
+
+function extractAxiosResponseStatus(error: unknown): number | undefined {
+  if (typeof error !== 'object' || error === null || !('response' in error)) {
+    return undefined;
+  }
+  const { response } = error as { response?: unknown };
+  if (
+    typeof response !== 'object' ||
+    response === null ||
+    !('status' in response)
+  ) {
+    return undefined;
+  }
+  const { status } = response as { status?: unknown };
+  return typeof status === 'number' && Number.isFinite(status)
+    ? status
+    : undefined;
+}
+
+function buildLiquidationMapStatusError(status: number): OneKeyLocalError {
+  if (status === 0) {
+    return new OneKeyLocalError({
+      message: 'Perps liquidation map network error',
+      autoToast: false,
+    });
+  }
+  return new OneKeyLocalError({
+    message: `Perps liquidation map request failed with status ${status}`,
+    httpStatusCode: status,
+    autoToast: false,
+  });
+}
 
 function isPendingAgentRemoval(error: unknown) {
   const response = (error as IApiRequestError | undefined)?.response;
@@ -2431,29 +2464,84 @@ export default class ServiceHyperliquid extends ServiceBase {
     includePrevious?: boolean;
     expectedEndpoint: string;
   }): Promise<IPerpLiquidationMapBackendResponse> {
-    const info = await this.getClientEndpointInfo(EServiceEndpointEnum.Utility);
-    if (info.endpoint !== expectedEndpoint) {
-      throw new OneKeyLocalError({
-        message: 'Utility endpoint changed during liquidation map request',
-        autoToast: false,
-      });
-    }
-    const client = await appApiClient.getBasicClient({
-      ...info,
-      autoHandleError: false,
+    const controller =
+      typeof AbortController === 'function' ? new AbortController() : undefined;
+    let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+    const deadlinePromise = new Promise<never>((_resolve, reject) => {
+      deadlineTimer = setTimeout(() => {
+        controller?.abort();
+        reject(
+          new OneKeyLocalError({
+            message: 'Perps liquidation map request timeout',
+            autoToast: false,
+          }),
+        );
+      }, LIQUIDATION_MAP_TIMEOUT_MS);
     });
-    const { data } = await client
-      .get<IApiClientResponse<IPerpLiquidationMapBackendResponse>>(
-        '/utility/v2/market/perps/liquidation-map',
-        {
-          params: { coin, includePrevious },
-          timeout: 15_000,
-        },
-      )
-      .catch((error: unknown) => {
-        errorToastUtils.toastIfErrorDisable(error);
-        throw error;
+
+    const requestPromise = (async () => {
+      const info = await this.getClientEndpointInfo(
+        EServiceEndpointEnum.Utility,
+      );
+      if (info.endpoint !== expectedEndpoint) {
+        throw new OneKeyLocalError({
+          message: 'Utility endpoint changed during liquidation map request',
+          autoToast: false,
+        });
+      }
+      const client = await appApiClient.getBasicClient({
+        ...info,
+        autoHandleError: false,
       });
+      if (controller?.signal.aborted) {
+        throw new OneKeyLocalError({
+          message: 'Perps liquidation map request timeout',
+          autoToast: false,
+        });
+      }
+      return client
+        .get<IApiClientResponse<IPerpLiquidationMapBackendResponse>>(
+          '/utility/v2/market/perps/liquidation-map',
+          {
+            params: { coin, includePrevious },
+            timeout: LIQUIDATION_MAP_TIMEOUT_MS,
+            ...(controller ? { signal: controller.signal } : {}),
+          },
+        )
+        .catch((error: unknown) => {
+          if (controller?.signal.aborted) {
+            throw new OneKeyLocalError({
+              message: 'Perps liquidation map request timeout',
+              autoToast: false,
+            });
+          }
+          errorToastUtils.toastIfErrorDisable(error);
+          const responseStatus = extractAxiosResponseStatus(error);
+          if (responseStatus !== undefined) {
+            throw buildLiquidationMapStatusError(responseStatus);
+          }
+          throw error;
+        });
+    })();
+    // Prevent unhandled rejection if the outer deadline rejects first.
+    void requestPromise.catch(() => undefined);
+
+    let data: IApiClientResponse<IPerpLiquidationMapBackendResponse>;
+    let status: number | undefined;
+    try {
+      ({ data, status } = await Promise.race([
+        requestPromise,
+        deadlinePromise,
+      ]));
+    } finally {
+      if (deadlineTimer !== undefined) {
+        clearTimeout(deadlineTimer);
+      }
+    }
+
+    if (typeof status === 'number' && (status < 200 || status >= 300)) {
+      throw buildLiquidationMapStatusError(status);
+    }
     if (!data || typeof data !== 'object' || Array.isArray(data)) {
       throw new OneKeyLocalError({
         message: 'Invalid Perps liquidation map response',
