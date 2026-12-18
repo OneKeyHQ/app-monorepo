@@ -8,6 +8,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
+const { stableStringify } = require('fast-safe-stringify');
+
 const RESERVED_METADATA_KEYS = Object.freeze([
   'requiresBackgroundBundle',
   'backgroundProtocolVersion',
@@ -536,7 +538,7 @@ function generateOtaDiffBundle(options) {
   };
 
   const diffManifestBuffer = Buffer.from(
-    JSON.stringify(diffManifest, null, 2),
+    stableStringify(diffManifest, undefined, 2),
     'utf8',
   );
 
@@ -595,12 +597,15 @@ function generateOtaDiffBundle(options) {
   });
 
   fs.mkdirSync(path.dirname(outputDiffZipInfoPath), { recursive: true });
-  fs.writeFileSync(outputDiffZipInfoPath, JSON.stringify(diffZipInfo, null, 2));
+  fs.writeFileSync(
+    outputDiffZipInfoPath,
+    stableStringify(diffZipInfo, undefined, 2),
+  );
 
   fs.mkdirSync(path.dirname(outputDiffManifestInfoPath), { recursive: true });
   fs.writeFileSync(
     outputDiffManifestInfoPath,
-    JSON.stringify(diffManifestInfo, null, 2),
+    stableStringify(diffManifestInfo, undefined, 2),
   );
 
   if (outputDiffManifestPath) {

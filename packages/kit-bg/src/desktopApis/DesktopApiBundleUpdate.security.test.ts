@@ -501,7 +501,9 @@ test.each([
 
     expect(mockExtractAllToSpy).toHaveBeenCalledTimes(1);
     const stagingDir = mockExtractAllToSpy.mock.calls[0][0] as string;
-    expect(path.dirname(stagingDir)).toBe(path.dirname(extractDir));
+    expect(path.dirname(stagingDir)).toBe(
+      path.join(path.dirname(extractDir), '.diff-staging'),
+    );
     expect(stagingDir).not.toBe(extractDir);
     expect(finalVisibilityDuringHash).toEqual([false]);
     expect(fs.existsSync(stagingDir)).toBe(false);

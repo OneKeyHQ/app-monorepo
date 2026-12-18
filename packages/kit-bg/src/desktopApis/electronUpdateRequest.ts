@@ -1,4 +1,5 @@
 import { net } from 'electron';
+import logger from 'electron-log/main';
 
 import {
   EUpdateErrorCode,
@@ -42,8 +43,19 @@ function requireHttpsUrl(value: string, base?: string): URL {
   try {
     const url = new URL(value, base);
     if (url.protocol === 'https:') return url;
-  } catch {
-    // Report malformed URLs through the update error contract.
+    logger.warn(
+      'electron-update-request',
+      `Rejected non-HTTPS update URL (protocol=${url.protocol}, redirect=${Boolean(
+        base,
+      )})`,
+    );
+  } catch (error) {
+    logger.warn(
+      'electron-update-request',
+      `Rejected malformed update URL (redirect=${Boolean(base)}): ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
   }
   throw createUpdateError({
     code: EUpdateErrorCode.securityRejected,

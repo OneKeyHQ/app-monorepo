@@ -302,10 +302,14 @@ class DesktopApiAppBundleUpdate {
   verifyExtractedBundle(
     appVersion: string,
     bundleVersion: string,
-    _signature?: string,
+    signature?: string,
   ) {
     return this.withUpdateError(() =>
-      this.bundleUpdate.verifyExtractedBundle(appVersion, bundleVersion),
+      this.bundleUpdate.verifyExtractedBundle(
+        appVersion,
+        bundleVersion,
+        signature,
+      ),
     );
   }
 
