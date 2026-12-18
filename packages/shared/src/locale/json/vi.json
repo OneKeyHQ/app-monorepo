@@ -2906,7 +2906,7 @@
   "limit.cancel_order_title": "Hủy lệnh",
   "limit.enter_price": "Nhập giá",
   "limit.fill_at": "Dự kiến khớp ở",
-  "limit.fill_at_popover": "Lệnh cần mức giá tốt hơn một chút so với giá giới hạn của bạn để có thể khớp và bù được phí.",
+  "limit.fill_at_popover": "Để bù phí, giá thị trường cần tốt hơn một chút so với giá giới hạn của bạn thì lệnh mới được khớp.",
   "limit.history_fill_sold": "{num1} {token1} đã bán với tổng số tiền là {num2} {token2}",
   "limit.marketable_fill_tip": "Giá thị trường tốt hơn giá giới hạn của bạn — lệnh này có thể được thực hiện ngay lập tức ở giá thị trường",
   "limit.network_cost_dialog_content": "Phí mạng của lệnh này tương đối cao so với tổng giá trị lệnh. Lệnh có thể sẽ không được khớp, hoặc giá khớp có thể chênh lệch nhiều so với giá giới hạn bạn đặt.",

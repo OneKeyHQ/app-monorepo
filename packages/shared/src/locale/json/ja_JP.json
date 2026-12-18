@@ -2906,7 +2906,7 @@
   "limit.cancel_order_title": "注文をキャンセル",
   "limit.enter_price": "価格を入力してください",
   "limit.fill_at": "推定約定価格",
-  "limit.fill_at_popover": "手数料をカバーするため、注文の実行には指値価格を少し上回る金額が必要です。",
+  "limit.fill_at_popover": "手数料をカバーするため、注文の約定には市場価格が指値価格より少し有利になる必要があります。",
   "limit.history_fill_sold": "{num1} {token1}合計{num2}の{token2}で販売されました",
   "limit.marketable_fill_tip": "市場価格がご指定の指値より有利です — この注文は市場価格で即座に約定する可能性があります",
   "limit.network_cost_dialog_content": "この注文のネットワーク手数料は、合計注文金額と比較して比較的高いです。この注文が成立する可能性は低いか、実行価格があなたの指値価格と大きく異なる可能性があります。",

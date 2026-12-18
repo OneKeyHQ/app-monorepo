@@ -2906,7 +2906,7 @@
   "limit.cancel_order_title": "Annulla ordine",
   "limit.enter_price": "Inserisci un prezzo",
   "limit.fill_at": "Riempi a",
-  "limit.fill_at_popover": "L'ordine necessita di un po' più del tuo prezzo limite per essere eseguito in modo da coprire la commissione.",
+  "limit.fill_at_popover": "Per coprire la commissione, il prezzo di mercato deve essere leggermente migliore del tuo prezzo limite affinché questo ordine venga eseguito.",
   "limit.history_fill_sold": "{num1} {token1} venduti per un totale di {num2} {token2}",
   "limit.marketable_fill_tip": "Il prezzo di mercato è migliore del tuo limite — questo ordine potrebbe essere eseguito immediatamente al prezzo di mercato",
   "limit.network_cost_dialog_content": "La commissione di rete per questo ordine è relativamente alta rispetto all'importo totale dell'ordine. È improbabile che questo ordine venga eseguito o il prezzo di esecuzione potrebbe differire molto dal tuo prezzo limite.",

@@ -2906,7 +2906,7 @@
   "limit.cancel_order_title": "Cancelar pedido",
   "limit.enter_price": "Insira um preço",
   "limit.fill_at": "Preenchimentos em",
-  "limit.fill_at_popover": "A ordem precisa de um pouco mais do que o seu preço limite para ser executada, de modo a cobrir a taxa.",
+  "limit.fill_at_popover": "Para cobrir a taxa, o preço de mercado precisa ser um pouco melhor que o seu preço limite para que esta ordem seja executada.",
   "limit.history_fill_sold": "{num1} {token1} vendido por um total de {num2} {token2}",
   "limit.marketable_fill_tip": "O preço de mercado está melhor que o seu limite — esta ordem pode ser executada instantaneamente a preço de mercado",
   "limit.network_cost_dialog_content": "A taxa de rede desta ordem é relativamente alta em comparação com o valor total da ordem. É improvável que a ordem seja executada, ou o preço de execução pode ficar muito distante do seu preço limite.",
