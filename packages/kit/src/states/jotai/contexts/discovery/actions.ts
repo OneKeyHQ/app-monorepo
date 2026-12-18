@@ -19,6 +19,10 @@ import type {
   IWebTab,
 } from '@onekeyhq/kit/src/views/Discovery/types';
 import {
+  getInputTextsToCheck,
+  hasWalletSecretInBrowserInput,
+} from '@onekeyhq/kit/src/views/Discovery/utils/browserInputCredentialCheck';
+import {
   browserTypeHandler,
   crossWebviewLoadUrl,
   injectToPauseWebsocket,
@@ -180,35 +184,30 @@ function isLocalhostUrlAllowedInDAppBrowser() {
   return result;
 }
 
-// Whether the browser opens a web search for this input: `gotoSite` does so
-// for anything that is not a URL.
-export function isBrowserWebSearchInput(input: string): boolean {
-  const allowLocalhostUrl = isLocalhostUrlAllowedInDAppBrowser();
-  return (
-    // A blocked local URL is kept as it is, to show the block page.
-    (allowLocalhostUrl || !uriUtils.isLocalhostUrl(input)) &&
-    uriUtils.isWebSearchInput(input, { allowLocalhostUrl })
-  );
+// The texts `gotoSite` checks for a wallet credential before it opens this
+// input: a web search, which it opens for anything that is not a URL, and any
+// input with a localhost host.
+export function getBrowserInputTextsToCheck(input: string): string[] {
+  return getInputTextsToCheck(input, {
+    allowLocalhostUrl: isLocalhostUrlAllowedInDAppBrowser(),
+  });
 }
 
-// The web search of each tab that is waiting for its credential check. An
-// entry lives only while its check runs: a later `gotoSite` call for the tab
-// removes it, so the search does not replace what that call opened, and the
-// check removes its own entry when it answers.
-const pendingWebSearchChecks = new Map<string, object>();
+// The input of each tab that is waiting for its credential check. An entry
+// lives only while its check runs: a later `gotoSite` call for the tab removes
+// it, so the input does not replace what that call opened, and the check
+// removes its own entry when it answers.
+const pendingInputChecks = new Map<string, object>();
 
-async function isWebSearchWithheld(tabKey: string, input: string) {
+async function isInputWithheld(tabKey: string, texts: string[]) {
   const check = {};
-  pendingWebSearchChecks.set(tabKey, check);
+  pendingInputChecks.set(tabKey, check);
   try {
-    const isWalletSecret =
-      await backgroundApiProxy.serviceDiscovery.isWalletSecretSearchInput(
-        input,
-      );
-    return isWalletSecret || pendingWebSearchChecks.get(tabKey) !== check;
+    const isWalletSecret = await hasWalletSecretInBrowserInput(texts);
+    return isWalletSecret || pendingInputChecks.get(tabKey) !== check;
   } finally {
-    if (pendingWebSearchChecks.get(tabKey) === check) {
-      pendingWebSearchChecks.delete(tabKey);
+    if (pendingInputChecks.get(tabKey) === check) {
+      pendingInputChecks.delete(tabKey);
     }
   }
 }
@@ -1199,14 +1198,15 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
           return false;
         }
 
-        // A wallet credential gets no web search: the search engine would
-        // receive it. A search of this tab still being checked is replaced
-        // by this call.
+        // A wallet credential is not opened, neither as a web search, which
+        // the search engine would receive, nor as a localhost page. Input of
+        // this tab still being checked is replaced by this call.
         const tabKey = id ?? '';
-        pendingWebSearchChecks.delete(tabKey);
+        pendingInputChecks.delete(tabKey);
+        const textsToCheck = getBrowserInputTextsToCheck(url);
         if (
-          isBrowserWebSearchInput(url) &&
-          (await isWebSearchWithheld(tabKey, url))
+          textsToCheck.length > 0 &&
+          (await isInputWithheld(tabKey, textsToCheck))
         ) {
           return false;
         }

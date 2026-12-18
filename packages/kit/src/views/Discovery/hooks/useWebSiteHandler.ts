@@ -1,9 +1,8 @@
 import { useCallback } from 'react';
 
-import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import {
-  isBrowserWebSearchInput,
+  getBrowserInputTextsToCheck,
   useBrowserAction,
 } from '@onekeyhq/kit/src/states/jotai/contexts/discovery';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -11,6 +10,8 @@ import type { EEnterMethod } from '@onekeyhq/shared/src/logger/scopes/discovery/
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
 import type { IDApp } from '@onekeyhq/shared/types/discovery';
+
+import { hasWalletSecretInBrowserInput } from '../utils/browserInputCredentialCheck';
 
 import { useActiveTabId } from './useWebTabs';
 
@@ -75,17 +76,19 @@ export const useWebSiteHandler = () => {
         });
       };
 
-      // Text that is not a URL opens as a web search. A wallet credential
-      // gets none: the submit is dropped as a whole, before any step of
-      // `open` runs.
-      if (isBrowserWebSearchInput(url)) {
-        void backgroundApiProxy.serviceDiscovery
-          .isWalletSecretSearchInput(url)
-          .then((isWalletSecret) => {
+      // Text that is not a URL opens as a web search, and input with a
+      // localhost host as a local page. A wallet credential is opened as
+      // neither: the submit is dropped as a whole, before any step of `open`
+      // runs.
+      const textsToCheck = getBrowserInputTextsToCheck(url);
+      if (textsToCheck.length > 0) {
+        void hasWalletSecretInBrowserInput(textsToCheck).then(
+          (isWalletSecret) => {
             if (!isWalletSecret && openRequest === lastOpenRequest) {
               open();
             }
-          });
+          },
+        );
         return;
       }
       open();

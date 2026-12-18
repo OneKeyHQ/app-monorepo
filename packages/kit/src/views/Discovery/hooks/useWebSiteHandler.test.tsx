@@ -2,7 +2,9 @@
 
 import { renderHook, waitFor } from '@testing-library/react';
 
+import { isWalletSecretSearchInput } from '@onekeyhq/kit-bg/src/utils/walletSecretSearchUtils';
 import { EEnterMethod } from '@onekeyhq/shared/src/logger/scopes/discovery/scenes/dapp';
+import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 
 import { useWebSiteHandler } from './useWebSiteHandler';
 
@@ -10,14 +12,16 @@ import { useWebSiteHandler } from './useWebSiteHandler';
 yarn jest packages/kit/src/views/Discovery/hooks/useWebSiteHandler.test.tsx
 */
 
-// The public BIP39 test vector.
+// Public test vectors: the BIP39 phrase of all-zero entropy, and private key 1.
 const TEST_MNEMONIC =
   'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+const TEST_HEX_KEY = `${'0'.repeat(63)}1`;
 
 const mockHandleOpenWebSite = jest.fn();
 const mockEnterDapp = jest.fn();
-const mockIsWalletSecretSearchInput = jest.fn(
-  async (input: string) => input === TEST_MNEMONIC,
+// The background check, run in place.
+const mockIsWalletSecretSearchInput = jest.fn(async (input: string) =>
+  isWalletSecretSearchInput(input),
 );
 
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
@@ -38,12 +42,12 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/discovery', () => ({
       },
     },
   }),
-  isBrowserWebSearchInput: (input: string) =>
+  getBrowserInputTextsToCheck: (input: string) =>
     jest
-      .requireActual<typeof import('@onekeyhq/shared/src/utils/uriUtils')>(
-        '@onekeyhq/shared/src/utils/uriUtils',
+      .requireActual<typeof import('../utils/browserInputCredentialCheck')>(
+        '../utils/browserInputCredentialCheck',
       )
-      .isWebSearchInput(input),
+      .getInputTextsToCheck(input, { allowLocalhostUrl: false }),
 }));
 jest.mock('./useWebTabs', () => ({
   useActiveTabId: () => ({ activeTabId: 'tab-1' }),
@@ -63,13 +67,37 @@ jest.mock('@onekeyhq/shared/src/utils/openUrlUtils', () => ({
   openUrlExternal: jest.fn(),
 }));
 
-const submit = (text: string) => {
+const submit = (text: string, options?: { useSystemBrowser?: boolean }) => {
   const { result } = renderHook(() => useWebSiteHandler());
   result.current({
     webSite: { url: text, title: text, logo: undefined, sortIndex: undefined },
     enterMethod: EEnterMethod.addressBar,
+    useSystemBrowser: options?.useSystemBrowser,
   });
 };
+
+// The exact URL row of the browser search list.
+const pressExactUrlRow = (url: string) => {
+  const { result } = renderHook(() => useWebSiteHandler());
+  result.current({
+    dApp: {
+      dappId: `exact-url:${url}`,
+      name: url,
+      url,
+      logo: '',
+      description: '',
+      networkIds: [],
+      tags: [],
+    },
+    enterMethod: EEnterMethod.search,
+  });
+};
+
+// Lets the answer of the check be handled.
+const settleCheck = () =>
+  new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
 
 describe('useWebSiteHandler', () => {
   beforeEach(() => {
@@ -131,6 +159,54 @@ describe('useWebSiteHandler', () => {
     );
     expect(mockEnterDapp).toHaveBeenCalledTimes(1);
   });
+
+  it.each([
+    ['a submit', `localhost/${TEST_MNEMONIC}`, submit],
+    ['a submit', `http://localhost/${TEST_HEX_KEY}`, submit],
+    ['the exact URL row', `http://localhost/${TEST_HEX_KEY}`, pressExactUrlRow],
+  ])(
+    'opens nothing for %s of localhost input that holds a wallet credential: %s',
+    async (_, url, open) => {
+      open(url);
+
+      await waitFor(() => {
+        expect(mockIsWalletSecretSearchInput).toHaveBeenCalledWith(url);
+      });
+      await settleCheck();
+      expect(mockHandleOpenWebSite).not.toHaveBeenCalled();
+      expect(mockEnterDapp).not.toHaveBeenCalled();
+    },
+  );
+
+  it('opens no system browser for localhost input that holds a wallet credential', async () => {
+    const url = `http://localhost/${TEST_HEX_KEY}`;
+    submit(url, { useSystemBrowser: true });
+
+    await waitFor(() => {
+      expect(mockIsWalletSecretSearchInput).toHaveBeenCalledWith(url);
+    });
+    await settleCheck();
+    expect(openUrlExternal).not.toHaveBeenCalled();
+    expect(mockEnterDapp).not.toHaveBeenCalled();
+  });
+
+  it.each(['localhost:3000', 'localhost: how to stake eth'])(
+    'opens localhost input without a credential once it is checked: %s',
+    async (url) => {
+      submit(url);
+
+      await waitFor(() => {
+        expect(mockHandleOpenWebSite).toHaveBeenCalledWith(
+          expect.objectContaining({
+            webSite: expect.objectContaining({ url }),
+            tabId: 'tab-1',
+          }),
+        );
+      });
+      expect(mockIsWalletSecretSearchInput).toHaveBeenCalledWith(url);
+      expect(mockEnterDapp).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it('opens a URL at once, without the check', () => {
     // A transaction hash in a URL has the shape of a private key.

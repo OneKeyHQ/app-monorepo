@@ -14,6 +14,7 @@ import type {
   IWebTab,
 } from '@onekeyhq/kit/src/views/Discovery/types';
 import { jotaiDefaultStore } from '@onekeyhq/kit-bg/src/states/jotai/utils/jotaiDefaultStore';
+import { isWalletSecretSearchInput } from '@onekeyhq/kit-bg/src/utils/walletSecretSearchUtils';
 import {
   EAppEventBusNames,
   appEventBus,
@@ -63,12 +64,13 @@ const mockGetDiscoveryBookmarkData = jest.fn(
   async (_options?: unknown): Promise<IBrowserBookmark[]> => [],
 );
 const mockSwrCacheSet = jest.fn<void, [string, unknown]>();
-// Stands in for the background check. The phrase is the public BIP39 test
-// vector.
+// The background check, run in place. The fixtures are public test vectors:
+// the BIP39 phrase of all-zero entropy, and private key 1.
 const TEST_MNEMONIC =
   'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
-const mockIsWalletSecretSearchInput = jest.fn(
-  async (input: string) => input === TEST_MNEMONIC,
+const TEST_HEX_KEY = `${'0'.repeat(63)}1`;
+const mockIsWalletSecretSearchInput = jest.fn(async (input: string) =>
+  isWalletSecretSearchInput(input),
 );
 
 jest.mock('@onekeyhq/components', () => ({
@@ -1355,6 +1357,84 @@ describe('useBrowserTabActions', () => {
       tabId: 'tab-1',
     });
   });
+
+  it.each([`localhost: ${TEST_MNEMONIC}`, `http://localhost/${TEST_HEX_KEY}`])(
+    'opens nothing for localhost input that holds a wallet credential: %s',
+    async (url) => {
+      const { result } = renderHook(
+        () => {
+          const actions = useBrowserAction().current;
+          const [webTabs] = useWebTabsAtom();
+
+          return {
+            actions,
+            tabs: webTabs.tabs,
+          };
+        },
+        {
+          wrapper: createWrapper(),
+        },
+      );
+      const tabsBefore = result.current.tabs;
+
+      let opened!: boolean | void;
+      await act(async () => {
+        opened = await result.current.actions.gotoSite({
+          id: 'tab-1',
+          url,
+          title: url,
+        });
+      });
+
+      expect(opened).toBe(false);
+      expect(result.current.tabs).toEqual(tabsBefore);
+      expect(mockCrossWebviewLoadUrl).not.toHaveBeenCalled();
+      expect(mockSetBrowserTabsRawData).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ['localhost:3000', 'http://localhost:3000'],
+    ['localhost: how to stake eth', 'http://localhost: how to stake eth'],
+  ])(
+    'still opens localhost input without a credential as before: %s',
+    async (url, tabUrl) => {
+      const { result } = renderHook(
+        () => {
+          const actions = useBrowserAction().current;
+          const [webTabs] = useWebTabsAtom();
+
+          return {
+            actions,
+            tabs: webTabs.tabs,
+          };
+        },
+        {
+          wrapper: createWrapper(),
+        },
+      );
+
+      let opened!: boolean | void;
+      await act(async () => {
+        opened = await result.current.actions.gotoSite({
+          id: 'tab-1',
+          url,
+          title: url,
+        });
+      });
+
+      // Blocked, as the developer setting is off: the tab shows the block
+      // page.
+      expect(opened).toBe(true);
+      expect(result.current.tabs.some((tab) => tab.url === tabUrl)).toBe(true);
+      expect(mockCrossWebviewLoadUrl).not.toHaveBeenCalled();
+      expect(
+        result.current.tabs.some((tab) =>
+          tab.url.includes('google.com/search'),
+        ),
+      ).toBe(false);
+    },
+  );
 
   it('opens a URL without asking whether it is a wallet credential', async () => {
     const { result } = renderHook(() => useBrowserAction().current, {
