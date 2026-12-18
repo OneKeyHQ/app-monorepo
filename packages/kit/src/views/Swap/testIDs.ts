@@ -6,6 +6,7 @@ export const SwapTestIDs = {
   // Token selection
   fromTokenSelector: 'swap-from-token-selector',
   toTokenSelector: 'swap-to-token-selector',
+  tokenSelectorSeeAll: 'swap-token-selector-see-all',
   switchTokensButton: 'swap-switch-tokens-button',
 
   // Amount

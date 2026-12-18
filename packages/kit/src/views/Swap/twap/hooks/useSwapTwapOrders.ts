@@ -7,6 +7,7 @@ import {
   useSwapTwapOrdersLoadingAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import {
+  getSwapTwapOrderRetainedAllowance,
   isSwapTwapOrderEnded,
   shouldListSwapTwapOrder,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
@@ -66,7 +67,11 @@ export function useSwapTwapOrders({
   const userAddress = fromAddressInfo.address;
   const accountId = fromAddressInfo.accountInfo?.account?.id;
 
-  const [orders, setOrders] = useSwapTwapOrdersAtom();
+  const [allOrders, setOrders] = useSwapTwapOrdersAtom();
+  const orders = useMemo(
+    () => allOrders.filter(shouldListSwapTwapOrder),
+    [allOrders],
+  );
   const [loading, setLoading] = useSwapTwapOrdersLoadingAtom();
   const [fundingMap, setFundingMap] = useState<
     Record<string, { balance?: string; allowance?: string }>
@@ -201,7 +206,7 @@ export function useSwapTwapOrders({
           latestAddressRef.current?.toLowerCase() ===
             targetAddress.toLowerCase()
         ) {
-          setOrders(cached.filter(shouldListSwapTwapOrder));
+          setOrders(cached);
         }
 
         const refreshed =
@@ -213,7 +218,7 @@ export function useSwapTwapOrders({
           latestAddressRef.current?.toLowerCase() ===
             targetAddress.toLowerCase()
         ) {
-          setOrders(refreshed.filter(shouldListSwapTwapOrder));
+          setOrders(refreshed);
           await refreshOpenOrderFunding(
             refreshed,
             targetAddress,
@@ -297,10 +302,11 @@ export function useSwapTwapOrders({
         order,
         walletBalance: funding?.balance,
         allowance: funding?.allowance,
+        retainedAllowance: getSwapTwapOrderRetainedAllowance(order, allOrders),
       });
     }
     return result;
-  }, [fundingMap, openOrders]);
+  }, [allOrders, fundingMap, openOrders]);
 
   return {
     orders,

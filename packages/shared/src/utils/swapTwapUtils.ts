@@ -5,8 +5,10 @@ import {
   ESwapTwapOrderStatus,
   ESwapTwapPartStatus,
   SWAP_TWAP_MAX_PARTS,
+  SWAP_TWAP_MAX_PROTECTION_PERCENT,
   SWAP_TWAP_MIN_INTERVAL_SECONDS,
   SWAP_TWAP_MIN_PARTS,
+  SWAP_TWAP_MIN_PROTECTION_PERCENT,
 } from '../../types/swap/twapTypes';
 import { ESwapTxHistoryStatus } from '../../types/swap/types';
 
@@ -97,6 +99,13 @@ export function getSwapTwapDuration(seconds: number): {
   };
 }
 
+export function clampSwapTwapProtectionPercent(percent: number) {
+  return Math.max(
+    SWAP_TWAP_MIN_PROTECTION_PERCENT,
+    Math.min(SWAP_TWAP_MAX_PROTECTION_PERCENT, Number(percent.toFixed(2))),
+  );
+}
+
 export enum ESwapTwapFormError {
   NONE = 'none',
   ENTER_AMOUNT = 'enter_amount',
@@ -178,6 +187,85 @@ export function getSwapTwapPriceCap({
     return undefined;
   }
   return sell.dividedBy(minBuy).toFixed();
+}
+
+// The server's rule for `cowTwap.minPartLimit`: the quoted total less the
+// protection percent, split over the parts and rounded up, in atoms. The total
+// is the quote's `toAmount`, the one the user reviews.
+export function getSwapTwapMinPartLimit({
+  toAmount,
+  toDecimals,
+  priceProtectionPercent,
+  numberOfParts,
+}: {
+  toAmount: string;
+  toDecimals: number;
+  priceProtectionPercent: number;
+  numberOfParts: number;
+}) {
+  return new BigNumber(toAmount)
+    .shiftedBy(toDecimals)
+    .multipliedBy(new BigNumber(100).minus(priceProtectionPercent))
+    .dividedBy(new BigNumber(100).multipliedBy(numberOfParts))
+    .integerValue(BigNumber.ROUND_CEIL)
+    .toFixed();
+}
+
+// Only the amount and the number of parts move a TWAP price, so a new interval
+// or protection percent can be written into the quote the user already has.
+// Review and the contract check read the parsed copy and build-tx sends the raw
+// one, so both change together. Returns undefined when the server has to be
+// asked again: the answer is an error, has no schedule, or its minimum per part
+// does not follow the formula above.
+export function applySwapTwapTerms({
+  quote,
+  quotedPercent,
+  intervalSeconds,
+  priceProtectionPercent,
+}: {
+  quote: ISwapTwapQuoteResult;
+  // Protection percent the quote was requested with.
+  quotedPercent: number;
+  intervalSeconds: number;
+  priceProtectionPercent: number;
+}): ISwapTwapQuoteResult | undefined {
+  const { quoteResultCtx, raw } = quote;
+  const cowTwap = quoteResultCtx?.cowTwap;
+  const rawCtx = raw.quoteResultCtx;
+  if (
+    quote.errorMessage ||
+    !cowTwap ||
+    !isRecord(rawCtx) ||
+    !isRecord(rawCtx.cowTwap)
+  ) {
+    return undefined;
+  }
+  let { minPartLimit } = cowTwap;
+  if (priceProtectionPercent !== quotedPercent) {
+    const limitAt = (percent: number) =>
+      getSwapTwapMinPartLimit({
+        toAmount: quote.toAmount ?? '',
+        toDecimals: quote.toTokenInfo.decimals,
+        priceProtectionPercent: percent,
+        numberOfParts: cowTwap.numberOfParts,
+      });
+    if (limitAt(quotedPercent) !== minPartLimit) {
+      return undefined;
+    }
+    minPartLimit = limitAt(priceProtectionPercent);
+  }
+  const terms = { timeBetweenParts: intervalSeconds, minPartLimit };
+  return {
+    ...quote,
+    quoteResultCtx: { ...quoteResultCtx, cowTwap: { ...cowTwap, ...terms } },
+    raw: {
+      ...raw,
+      quoteResultCtx: {
+        ...rawCtx,
+        cowTwap: { ...rawCtx.cowTwap, ...terms },
+      },
+    },
+  };
 }
 
 export function isSwapTwapOrderEnded(status?: ESwapTwapOrderStatus) {
@@ -276,6 +364,23 @@ function getOrderUnsoldDecimalAmount(order: ISwapTwapLocalOrder): BigNumber {
   return fallback.isFinite() && fallback.gt(0) ? fallback : new BigNumber(0);
 }
 
+/**
+ * What an approval for this order has to cover: all parts it has not sold yet.
+ * Undefined when the order no longer needs one.
+ */
+export function getSwapTwapTopUpAmount(
+  order: ISwapTwapLocalOrder,
+): string | undefined {
+  const { lastState: state, cancelTxId } = order;
+  if (!state || isSwapTwapOrderEnded(state.status) || cancelTxId) {
+    return undefined;
+  }
+  const { unsoldSellAmount } = getSwapTwapOrderProgress(state);
+  return BigNumber.max(unsoldSellAmount, state.partSellAmount)
+    .shiftedBy(-order.fromToken.decimals)
+    .toFixed();
+}
+
 // Figma C4 / B4b / B4d: cancelling or revoking one TWAP must keep enough
 // allowance for any other open TWAP on the same token and network.
 export function getSwapTwapRetainedAllowance({
@@ -352,7 +457,7 @@ export function getSwapTwapTradeAgainPrefill(order: ISwapTwapLocalOrder) {
     : order.fromTokenAmount;
   const knownProtection =
     priceProtectionPercent && priceProtectionPercent > 0
-      ? priceProtectionPercent
+      ? clampSwapTwapProtectionPercent(priceProtectionPercent)
       : undefined;
   return {
     fromToken: order.fromToken,
@@ -444,6 +549,28 @@ function parseQuoteShowTip(value: unknown): IQuoteTip | undefined {
   return value as unknown as IQuoteTip;
 }
 
+// An ERC-20 states its decimals as a uint8. Amounts are shifted by them, which
+// throws for a fraction and writes out every digit for a huge value.
+export function isValidTokenDecimals(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= 0 &&
+    value <= 255
+  );
+}
+
+/** A listed order's token, or undefined when it cannot be read. */
+export function parseTwapOrderToken(value: unknown): ISwapToken | undefined {
+  if (!isRecord(value) || !isValidTokenDecimals(value.decimals)) {
+    return undefined;
+  }
+  // A native token may come without an address.
+  const contractAddress = value.contractAddress ?? '';
+  if (typeof contractAddress !== 'string') return undefined;
+  return { ...(value as unknown as ISwapToken), contractAddress };
+}
+
 function parseToken(value: unknown): ISwapToken | undefined {
   if (!isRecord(value)) return undefined;
   const networkId = readString(value.networkId);
@@ -453,7 +580,7 @@ function parseToken(value: unknown): ISwapToken | undefined {
     !networkId ||
     contractAddress === undefined ||
     !symbol ||
-    typeof value.decimals !== 'number'
+    !isValidTokenDecimals(value.decimals)
   ) {
     return undefined;
   }
