@@ -1,5 +1,5 @@
 /** @jest-environment jsdom */
-import type { PropsWithChildren, ReactElement } from 'react';
+import type { PropsWithChildren, ReactElement, ReactNode } from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
@@ -65,6 +65,9 @@ type ICloseInfo = { flag?: string };
 const mockClose = jest.fn<void, [ICloseInfo?]>();
 const mockPrepareApproval = jest.fn<Promise<{ amount: string }>, [unknown]>();
 let mockOtherOrders: ISwapTwapLocalOrder[] = [];
+let mockIncomingFunds:
+  | { totalAmount: string; arrivedKeys: string[] }
+  | undefined;
 
 jest.mock('@onekeyhq/components', () => {
   const Box = ({ children }: PropsWithChildren) => <div>{children}</div>;
@@ -122,10 +125,12 @@ jest.mock('@onekeyhq/components', () => {
     Notice: ({
       title,
       description,
+      descriptionComponent,
       action,
     }: {
       title: string;
       description: string;
+      descriptionComponent?: ReactNode;
       action?: {
         primary: string;
         onPrimaryPress?: () => void;
@@ -135,6 +140,7 @@ jest.mock('@onekeyhq/components', () => {
       <div>
         <div>{title}</div>
         <div>{description}</div>
+        {descriptionComponent}
         <button
           type="button"
           disabled={action?.isPrimaryDisabled}
@@ -206,8 +212,13 @@ jest.mock('../../hooks/useSwapStockTopUp', () => ({
   useSwapStockTopUpSourcePrewarm: () => undefined,
 }));
 jest.mock('../../components/SwapStockIncomingFunds', () => ({
-  useSwapStockIncomingFunds: () => ({ funds: undefined, onOpen: () => {} }),
-  SwapStockIncomingFunds: () => null,
+  useSwapStockIncomingFunds: () => ({
+    funds: mockIncomingFunds,
+    onOpen: () => {},
+  }),
+  SwapStockIncomingFunds: ({ funds }: { funds: { totalAmount: string } }) => (
+    <div>{`incoming ${funds.totalAmount}`}</div>
+  ),
 }));
 jest.mock('../../utils/swapHistoryTradeAgain', () => ({}));
 jest.mock('../../components/PreSwapInfoItem', () => () => null);
@@ -276,6 +287,7 @@ describe('TWAP order details', () => {
     mockSnapshot = mockOrder;
     mockOffline = false;
     mockOtherOrders = [];
+    mockIncomingFunds = undefined;
     mockPrepareApproval.mockResolvedValue({ amount: '0' });
     mockBuildRemoveTx.mockResolvedValue({
       to: '0x02',
@@ -456,6 +468,22 @@ describe('TWAP order details', () => {
         buyToken: mockOrder.toToken,
       }),
     );
+  });
+
+  it('shows a top-up on its way inside the shortfall notice', async () => {
+    mockInitialOrder = {
+      ...mockOrder,
+      lastState: resolveTwapEffectiveOrderState(mockOrder),
+    };
+    mockInitialFunding = { balance: '0', retainedAllowance: '0' };
+    mockIncomingFunds = { totalAmount: '45.02', arrivedKeys: [] };
+    render(<TwapOrderDetailModal />);
+    // Before the wallet refresh, which this mock answers with enough funds.
+    const notice = screen.getByText(
+      ETranslations.swap_twap_insufficient_balance_for_part__title,
+    ).parentElement;
+    expect(notice?.textContent).toContain('incoming 45.02');
+    await act(async () => {});
   });
 
   it('keeps the list total through an empty cache until the wallet refresh confirms no other orders', async () => {

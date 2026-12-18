@@ -541,6 +541,9 @@ function TwapOrderDetailContent({
     token: isEnded ? undefined : order?.fromToken,
     receiverAddress: order?.userAddress,
   });
+  // Shown in the shortfall it is meant to cover.
+  const incomingTopUp =
+    nextPartWarning?.kind === 'balance' ? incomingFunds.funds : undefined;
   const incomingFundsArrived = incomingFunds.funds?.arrivedKeys.join('|');
   useEffect(() => {
     // Funds that landed change what the next part is short of.
@@ -986,6 +989,18 @@ function TwapOrderDetailContent({
                 time: formatTwapPartTimes([nextPartWarning.validFrom])[0],
               },
             )}
+            descriptionComponent={
+              incomingTopUp ? (
+                // A row, so that the pill starts where the text does.
+                <XStack>
+                  <SwapStockIncomingFunds
+                    token={order.fromToken}
+                    funds={incomingTopUp}
+                    onOpen={incomingFunds.onOpen}
+                  />
+                </XStack>
+              ) : undefined
+            }
             action={
               nextPartWarning.kind === 'balance'
                 ? {
@@ -993,6 +1008,10 @@ function TwapOrderDetailContent({
                       id: ETranslations.global_top_up,
                     }),
                     onPrimaryPress: handleDepositPress,
+                    // The pill makes the text three lines, which puts the
+                    // button under it; said here so it doesn't move when the
+                    // pill comes after the notice is laid out.
+                    placement: incomingTopUp ? 'under' : undefined,
                   }
                 : {
                     primary: intl.formatMessage({
@@ -1005,14 +1024,6 @@ function TwapOrderDetailContent({
                     },
                   }
             }
-          />
-        ) : null}
-
-        {!isEnded && order && incomingFunds.funds ? (
-          <SwapStockIncomingFunds
-            token={order.fromToken}
-            funds={incomingFunds.funds}
-            onOpen={incomingFunds.onOpen}
           />
         ) : null}
 
