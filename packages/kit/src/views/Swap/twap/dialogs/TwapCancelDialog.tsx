@@ -7,7 +7,6 @@ import {
   Button,
   Dialog,
   Divider,
-  Image,
   NumberSizeableText,
   SizableText,
   Skeleton,
@@ -48,8 +47,6 @@ import {
   sendTwapDirectTransaction,
 } from '../utils/twapDirectSendTx';
 import {
-  COW_SWAP_DEFAULT_LOGO_URI,
-  COW_SWAP_PROVIDER_NAME,
   formatTwapAtomAmount,
   resolveTwapEffectiveOrderState,
 } from '../utils/twapDisplayUtils';
@@ -72,7 +69,6 @@ function TwapCancelDialogContent({
     () => resolveTwapEffectiveOrderState(order),
     [order],
   );
-  const providerLogoUri = order.providerLogo || COW_SWAP_DEFAULT_LOGO_URI;
   const progress = useMemo(
     () => getSwapTwapOrderProgress(effectiveState),
     [effectiveState],
@@ -342,37 +338,6 @@ function TwapCancelDialogContent({
       <Divider />
 
       <YStack gap="$2.5">
-        <PreSwapInfoItem
-          title={intl.formatMessage({
-            id: ETranslations.swap_page_provider_provider,
-          })}
-          value={
-            <XStack alignItems="center" gap="$1">
-              <Image
-                src={providerLogoUri}
-                width={20}
-                height={20}
-                borderRadius="$1"
-                fallback={
-                  <Image.Fallback
-                    width={20}
-                    height={20}
-                    borderRadius="$1"
-                    bg="$bgInfoSubdued"
-                    alignItems="center"
-                    justifyContent="center"
-                  >
-                    <SizableText size="$bodySmMedium" color="$textInfo">
-                      C
-                    </SizableText>
-                  </Image.Fallback>
-                }
-              />
-              <SizableText size="$bodyMd">{COW_SWAP_PROVIDER_NAME}</SizableText>
-            </XStack>
-          }
-        />
-
         <PreSwapInfoItem
           title={intl.formatMessage({
             id: ETranslations.Limit_order_status_filled,
