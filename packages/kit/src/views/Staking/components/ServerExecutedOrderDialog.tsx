@@ -2,9 +2,10 @@ import { useEffect, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { Dialog } from '@onekeyhq/components';
+import { Button, Dialog, useClipboard } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import PreSwapConfirmResult from '@onekeyhq/kit/src/views/Swap/components/PreSwapConfirmResult';
+import { truncateMiddle } from '@onekeyhq/kit/src/views/Swap/utils/utils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IEarnServerOrderDetail } from '@onekeyhq/shared/types/staking';
 import {
@@ -24,15 +25,24 @@ function ServerExecutedOrderResult({
   onDone: () => void;
 }) {
   const intl = useIntl();
+  const { copyText } = useClipboard();
   const [order, setOrder] = useState<IEarnServerOrderDetail>();
 
   useEffect(() => {
     let dismissed = false;
+    let broadcastTxId: string | undefined;
     const updateOrder = (next?: IEarnServerOrderDetail) => {
-      if (next && !dismissed) {
-        setOrder(next);
-        onOrder(next);
-      }
+      if (
+        dismissed ||
+        next?.orderId !== scope.orderId ||
+        next.networkId !== scope.networkId
+      )
+        return;
+      // A later status response can omit a hash already seen for this order.
+      broadcastTxId = next.txId || broadcastTxId;
+      const receipt = { ...next, txId: broadcastTxId };
+      setOrder(receipt);
+      onOrder(receipt);
     };
     const trackOrder = async () => {
       const timeoutMs = 5 * 60 * 1000;
@@ -91,7 +101,17 @@ function ServerExecutedOrderResult({
       showPendingHistoryHint={Boolean(order?.txId)}
       allowRetry={false}
       onConfirm={onDone}
-    />
+    >
+      <Button
+        testID="earn-server-order-id"
+        size="small"
+        variant="tertiary"
+        iconAfter="Copy3Outline"
+        onPress={() => copyText(scope.orderId)}
+      >
+        {`${intl.formatMessage({ id: ETranslations.Limit_order_history_order_id })} · ${truncateMiddle(scope.orderId, 8, 6)}`}
+      </Button>
+    </PreSwapConfirmResult>
   );
 }
 

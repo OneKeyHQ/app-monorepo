@@ -204,7 +204,10 @@ const downloadPackage: IDownloadPackage = async ({
 const downloadASC: IDownloadASC = async (params) => {
   const nativeDownloadUrl = toNativeString(params?.downloadUrl).trim();
   if (!nativeDownloadUrl) {
-    return;
+    throw createUpdateError({
+      code: EUpdateErrorCode.invalidArgument,
+      step: 'downloadASC',
+    });
   }
   await runUpdateOperation('downloadASC', () =>
     getReactNativeAppUpdate().downloadASC({
@@ -216,7 +219,10 @@ const downloadASC: IDownloadASC = async (params) => {
 const verifyASC: IVerifyASC = async (params) => {
   const nativeDownloadUrl = toNativeString(params?.downloadUrl).trim();
   if (!nativeDownloadUrl) {
-    return;
+    throw createUpdateError({
+      code: EUpdateErrorCode.invalidArgument,
+      step: 'verifyASC',
+    });
   }
   await runUpdateOperation('verifyASC', () =>
     getReactNativeAppUpdate().verifyASC({
@@ -241,7 +247,10 @@ const verifyNativeApk = async (
 const verifyPackage: IVerifyPackage = async (params) => {
   const nativeDownloadUrl = toNativeString(params?.downloadUrl).trim();
   if (!nativeDownloadUrl) {
-    return;
+    throw createUpdateError({
+      code: EUpdateErrorCode.invalidArgument,
+      step: 'verifyPackage',
+    });
   }
   await runUpdateOperation('verifyPackage', async () => {
     const nativeUpdate = getReactNativeAppUpdate();
@@ -260,15 +269,25 @@ const checkPackageAvailability: ICheckPackageAvailability = async () => ({
 const installPackage: IInstallPackage = async ({
   latestVersion,
   downloadUrl,
+  downloadedEvent,
 }) => {
   defaultLogger.update.app.log('install', latestVersion);
   const nativeLatestVersion = toNativeString(latestVersion).trim();
   if (!nativeLatestVersion) {
     return false;
   }
+  const nativeDownloadUrl = toNativeString(
+    downloadedEvent?.downloadUrl ?? downloadUrl,
+  ).trim();
+  if (!nativeDownloadUrl) {
+    throw createUpdateError({
+      code: EUpdateErrorCode.invalidArgument,
+      step: 'install',
+    });
+  }
   await runUpdateOperation('install', async () => {
     const nativeUpdate = getReactNativeAppUpdate();
-    const fileParams = { downloadUrl: toNativeString(downloadUrl) };
+    const fileParams = { downloadUrl: nativeDownloadUrl };
     await verifyNativeApk(nativeUpdate, fileParams);
     await nativeUpdate.installAPK(fileParams);
   });
@@ -355,8 +374,28 @@ export const AppUpdate: IAppUpdate = {
 
 let bundleInstallPromise: Promise<void> | undefined;
 let bundleInstallTarget: string | undefined;
+let bundleInstallSettled = false;
 let bundleRestartPromise: Promise<void> | undefined;
 let bundleRestartFailed = false;
+
+function clearCompletedBundleInstallLock() {
+  // Keep an actively running native install serialized until it settles;
+  // only invalidate a completed lock so cleanup clears stale targets across
+  // the RN main/bg split-runtime boundary.
+  if (bundleInstallPromise && !bundleInstallSettled) {
+    return;
+  }
+  bundleInstallPromise = undefined;
+  bundleInstallTarget = undefined;
+  bundleInstallSettled = false;
+  bundleRestartPromise = undefined;
+  bundleRestartFailed = false;
+}
+
+appEventBus.on(
+  EAppEventBusNames.BundleUpdateInstallLockReset,
+  clearCompletedBundleInstallLock,
+);
 
 const restartBundle = async (reason: string) => {
   await new Promise<void>((resolve) => {
@@ -375,6 +414,7 @@ const restartBundle = async (reason: string) => {
 export function resetBundleInstallLockForTest() {
   bundleInstallPromise = undefined;
   bundleInstallTarget = undefined;
+  bundleInstallSettled = false;
   bundleRestartPromise = undefined;
   bundleRestartFailed = false;
 }
@@ -499,6 +539,7 @@ export const BundleUpdate: IBundleUpdate = {
     bundleRestartFailed = false;
     if (!bundleInstallPromise) {
       bundleInstallTarget = target;
+      bundleInstallSettled = false;
       bundleInstallPromise = (async () => {
         await runUpdateOperation('install', () =>
           ReactNativeBundleUpdate.installBundle({
@@ -507,9 +548,11 @@ export const BundleUpdate: IBundleUpdate = {
             signature: toNativeString(params?.signature),
           }),
         );
+        bundleInstallSettled = true;
       })().catch((error: unknown) => {
         bundleInstallPromise = undefined;
         bundleInstallTarget = undefined;
+        bundleInstallSettled = false;
         throw error;
       });
     }
@@ -519,6 +562,8 @@ export const BundleUpdate: IBundleUpdate = {
         bundleRestartPromise = (async () => {
           defaultLogger.app.appUpdate.restartRNApp();
           await restartBundle('ota.installBundle');
+          // If restart resolved without terminating the JS runtime, allow retries.
+          bundleRestartPromise = undefined;
         })().catch(() => {
           bundleRestartPromise = undefined;
           bundleRestartFailed = true;
@@ -534,26 +579,40 @@ export const BundleUpdate: IBundleUpdate = {
       // Do not await restart: it can terminate this runtime without resolving.
     });
   },
-  clearBundle: () =>
-    runUpdateOperation('cleanup', () => ReactNativeBundleUpdate.clearBundle()),
-  clearDownload: () =>
-    runUpdateOperation('cleanup', () =>
+  clearBundle: async () => {
+    await runUpdateOperation('cleanup', () =>
+      ReactNativeBundleUpdate.clearBundle(),
+    );
+    clearCompletedBundleInstallLock();
+    appEventBus.emit(EAppEventBusNames.BundleUpdateInstallLockReset, undefined);
+  },
+  clearDownload: async () => {
+    await runUpdateOperation('cleanup', () =>
       ReactNativeBundleUpdate.clearDownload(),
-    ),
+    );
+    clearCompletedBundleInstallLock();
+    appEventBus.emit(EAppEventBusNames.BundleUpdateInstallLockReset, undefined);
+  },
   resetToBuiltInBundle: async () => {
     await runUpdateOperation('cleanup', () =>
       ReactNativeBundleUpdate.resetToBuiltInBundle(),
     );
+    clearCompletedBundleInstallLock();
+    appEventBus.emit(EAppEventBusNames.BundleUpdateInstallLockReset, undefined);
   },
   restart: () => restartBundle('ota.restart'),
   isSkipGpgVerificationAllowed: () =>
     Promise.resolve(ReactNativeBundleUpdate.isSkipGpgVerificationAllowed()),
   pruneStaleAppVersionBundles: () =>
     ReactNativeBundleUpdateWithPrune.pruneStaleAppVersionBundles(),
-  clearAllJSBundleData: () =>
-    runUpdateOperation('cleanup', () =>
+  clearAllJSBundleData: async () => {
+    const result = await runUpdateOperation('cleanup', () =>
       ReactNativeBundleUpdate.clearAllJSBundleData(),
-    ),
+    );
+    clearCompletedBundleInstallLock();
+    appEventBus.emit(EAppEventBusNames.BundleUpdateInstallLockReset, undefined);
+    return result;
+  },
   testVerification: () => ReactNativeBundleUpdate.testVerification(),
   testSkipVerification: () => ReactNativeBundleUpdate.testSkipVerification(),
   testDeleteJsBundle: (appVersion, bundleVersion) =>

@@ -43,15 +43,25 @@ jest.mock('@onekeyhq/kit/src/components/Token', () => ({
   Token: () => null,
 }));
 
-jest.mock('../../../components/PerpsBadges', () => ({
-  LeverageBadge: () => null,
-  PerpDexBadge: () => null,
-  SubtitleText: ({ subtitle }: { subtitle: string }) => <span>{subtitle}</span>,
-}));
+jest.mock(
+  '@onekeyhq/kit/src/components/MarketPerpsTokenListItem/PerpsRowBadges',
+  () => ({
+    LeverageBadge: () => null,
+    PerpDexBadge: () => null,
+    SubtitleText: ({ subtitle }: { subtitle: string }) => (
+      <span>{subtitle}</span>
+    ),
+  }),
+);
 
-jest.mock('../PriceChangeBadge', () => ({
-  PriceChangeBadge: () => null,
-}));
+jest.mock(
+  '@onekeyhq/kit/src/components/MarketPerpsTokenListItem/PriceChangeBadge',
+  () => ({
+    PriceChangeBadge: ({ change }: { change: number | string }) => (
+      <span data-testid="perps-change">{String(change)}</span>
+    ),
+  }),
+);
 
 const perp: IMarketPerpsToken = {
   name: 'BTC',
@@ -98,8 +108,8 @@ describe('MarketPerpsTokenListItem', () => {
     expect(screen.getByText('--')).toBeTruthy();
   });
 
-  it('keeps the localized name and shows volume once in three-column mode', () => {
-    render(
+  it('keeps the localized name, shows volume once, and places change last in three-column mode', () => {
+    const { container } = render(
       <MarketPerpsTokenListItem
         item={perp}
         onPress={jest.fn()}
@@ -111,5 +121,10 @@ describe('MarketPerpsTokenListItem', () => {
       '123456789',
     );
     expect(screen.getAllByText('123456789')).toHaveLength(1);
+
+    const rowColumns = Array.from(
+      container.firstElementChild?.children ?? [],
+    ).map((child) => child.textContent);
+    expect(rowColumns).toEqual(['BTCBitcoin', '12345.67', '123456789', '-3.5']);
   });
 });

@@ -71,7 +71,7 @@ jest.mock('@onekeyhq/components', () => {
     </div>
   );
   return {
-    Alert: () => null,
+    Notice: () => null,
     Button: () => null,
     SizableText: Stack,
     Stack,

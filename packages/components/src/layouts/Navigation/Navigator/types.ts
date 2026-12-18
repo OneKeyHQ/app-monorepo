@@ -1,15 +1,19 @@
-import type { ComponentType, ReactElement } from 'react';
+import type { ComponentType, ReactElement, ReactNode } from 'react';
 
 import type { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { EShortcutEvents } from '@onekeyhq/shared/src/shortcuts/shortcuts.enum';
 
 import type { IActionListSection } from '../../../actions';
 import type { IKeyOfIcons } from '../../../primitives';
-import type { RouteProp } from '@react-navigation/core';
-import type { ParamListBase } from '@react-navigation/routers';
+import type { NavigationProp, RouteProp } from '@react-navigation/core';
+import type {
+  ParamListBase,
+  StackNavigationState,
+} from '@react-navigation/routers';
 import type {
   Animated,
   ImageSourcePropType,
+  NativeSyntheticEvent,
   StyleProp,
   ViewStyle,
 } from 'react-native';
@@ -40,8 +44,28 @@ export interface ITabSubNavigatorConfig<
 > extends ICommonNavigatorConfig<RouteName, P> {
   translationId?: ETranslations;
   headerShown?: boolean;
+  // Web: below the md breakpoint the page draws its own header (the tab
+  // pages' small-screen header), so the stack header starts hidden there
+  // rather than showing blank until the page loads and hides it.
+  inPageHeaderOnSmallScreen?: boolean;
   disable?: boolean;
 }
+
+// Wraps a tab's own stack navigator (React Navigation's navigator `layout`),
+// so a tab can lay a second column beside its screens. Only the props both
+// the native and the JS stack pass are typed, since type checking resolves
+// the JS stack while native builds run the native one.
+export type ITabStackNavigatorLayout = (props: {
+  state: StackNavigationState<ParamListBase>;
+  descriptors: Record<
+    string,
+    {
+      navigation: NavigationProp<ParamListBase>;
+      route: RouteProp<ParamListBase>;
+    }
+  >;
+  children: ReactNode;
+}) => ReactElement;
 
 export interface ITabNavigatorConfig<RouteName extends string> {
   name: RouteName;
@@ -51,6 +75,8 @@ export interface ITabNavigatorConfig<RouteName extends string> {
   translationId: ETranslations;
   collapseSideBarTranslationId?: ETranslations;
   children: ITabSubNavigatorConfig<any, any>[] | null;
+  /** Native only: wraps the tab's stack navigator. */
+  navigatorLayout?: ITabStackNavigatorLayout;
   freezeOnBlur?: boolean;
   disable?: boolean;
   hidden?: boolean;
@@ -97,6 +123,8 @@ export interface ITabSubStackNavigatorProps {
   // Set only on a tab's root stack. Stacks nested in a modal already sit inside
   // the modal's own horizontal safe area, so this would inset them twice.
   applyHorizontalSafeArea?: boolean;
+  /** Native only: wraps this stack navigator. */
+  navigatorLayout?: ITabStackNavigatorLayout;
 }
 
 export interface ITabNavigatorExtraConfig<RouteName extends string> {
@@ -113,11 +141,30 @@ export interface ITabBarSideAccessory {
   onPress: () => void;
 }
 
+// The native tab bar's left drawer: it pushes the whole tab container, tab
+// bar included, and owns the motion and gestures. iOS and Android only.
+export interface ITabBarDrawer {
+  renderContent: () => ReactNode;
+  open: boolean;
+  // A finished user open or close; mirror it into `open`.
+  onOpenChange: (open: boolean) => void;
+  // Opening swipes, for root screens only.
+  swipeEnabled?: boolean;
+  // Visual progress (0 closed, 1 open) on every frame the drawer moves; a
+  // Reanimated `useEvent` handler runs it on the UI thread.
+  onProgress?: (
+    event: NativeSyntheticEvent<Readonly<{ progress: number }>>,
+  ) => void;
+}
+
 export interface ITabNavigatorProps<RouteName extends string> {
   config: ITabNavigatorConfig<RouteName>[];
   extraConfig?: ITabNavigatorExtraConfig<RouteName>;
   showTabBar?: boolean;
   bottomMenu: ReactElement;
+  // Drawn over the icon of the desktop rail's device tab.
+  deviceTabBadge?: ReactElement;
   webPageTabBar: ReactElement;
   sideAccessory?: ITabBarSideAccessory;
+  drawer?: ITabBarDrawer;
 }

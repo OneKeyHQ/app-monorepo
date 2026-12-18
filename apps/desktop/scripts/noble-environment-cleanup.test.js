@@ -2,6 +2,7 @@ const { spawnSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const vm = require('vm');
 
 const { transformSync } = require('@swc/core');
 
@@ -21,38 +22,108 @@ function transpileProductionModule(relativePath) {
   }).code;
 }
 
-describeMac('Noble SDK process cleanup', () => {
-  test('bundle restart waits for BLE cleanup through Electron before-quit', () => {
-    const productionSources = {
-      'appQuitHandlers.cjs': transpileProductionModule(
-        '../app/libs/appQuitHandlers.ts',
-      ),
-      'bundleUpdateRestart.cjs': transpileProductionModule(
-        '../app/libs/bundleUpdateRestart.ts',
-      ),
+test.each([
+  ['handleTryAgain', false, []],
+  ['handleTryAgain', true, ['Please reopen the app']],
+  ['handleAutoRepair', false, ['Repair Complete']],
+  ['handleAutoRepair', true, ['Repair Complete', 'Please reopen the app']],
+])(
+  '%s displays the restart hint only for MAS (%s)',
+  async (action, isMas, prompts) => {
+    const html = fs.readFileSync(
+      path.join(__dirname, '../app/recovery.html'),
+      'utf8',
+    );
+    const script = html.split('<script>')[1].split('</script>')[0];
+    const elements = new Map();
+    const getElementById = (id) => {
+      if (!elements.has(id)) elements.set(id, { style: {} });
+      return elements.get(id);
     };
-    // Run the production restart method and quit handler in a real Electron process.
-    // Stub relaunch to avoid spawning another app, and delay BLE disposal to test ordering.
-    const source = `
-      const { app } = require('electron');
+    const desktopApi = {
+      recoveryAutoRepair: jest.fn().mockResolvedValue({}),
+      recoveryTryAgain: jest
+        .fn()
+        .mockResolvedValue(isMas ? { needsManualRestart: true } : {}),
+    };
+    const alert = jest.fn();
+    const context = vm.createContext({
+      document: { getElementById },
+      navigator: { language: 'en' },
+      window: { desktopApi },
+      alert,
+    });
+    vm.runInContext(script, context);
+    await context[action]();
+
+    expect(desktopApi.recoveryTryAgain).toHaveBeenCalledTimes(1);
+    expect(alert.mock.calls.flat()).toEqual(prompts);
+    expect(getElementById('tryAgainBtn').disabled).toBe(!isMas);
+  },
+);
+
+describeMac('Noble SDK process cleanup', () => {
+  test.each([
+    { restart: 'bundle update', ble: 'active' },
+    { restart: 'recovery', ble: 'active' },
+    { restart: 'recovery', ble: 'unused' },
+    { restart: 'recovery', ble: 'timed out' },
+  ])(
+    '$restart waits for $ble BLE cleanup through Electron before-quit',
+    ({ restart, ble }) => {
+      const productionSources = {
+        'appQuitHandlers.cjs': transpileProductionModule(
+          '../app/libs/appQuitHandlers.ts',
+        ),
+        'bootFailRecovery.js': transpileProductionModule(
+          '../app/libs/bootFailRecovery.ts',
+        ),
+        'bundleUpdateRestart.js': transpileProductionModule(
+          '../app/libs/bundleUpdateRestart.ts',
+        ),
+        'recoveryRestart.js': transpileProductionModule(
+          '../app/libs/recoveryRestart.ts',
+        ),
+      };
+      // Run the production restart method and quit handler in a real Electron process.
+      // Stub relaunch to avoid spawning another app, and delay BLE disposal to test ordering.
+      const source = `
+      const path = require('path');
+      const { app, BrowserWindow } = require('electron');
       const { createBeforeQuitHandler } = require('./appQuitHandlers.cjs');
-      const { restartAppForBundleUpdate } = require('./bundleUpdateRestart.cjs');
+      const { prepareRecoveryRetry, resetBootFailCountOnGracefulQuit } = require('./bootFailRecovery');
+      const { restartAppForBundleUpdate } = require('./bundleUpdateRestart');
+      const { createRecoveryRetryHandler } = require('./recoveryRestart');
+      app.setPath('userData', path.join(__dirname, 'data'));
+      const fromRecovery = ${JSON.stringify(restart === 'recovery')};
+      const ble = ${JSON.stringify(ble)};
       const events = [];
-      const logger = { info() {}, warn() {}, error() {} };
+      const logger = { info() {}, warn: () => events.push('dispose-timeout'), error() {} };
+      const selectedOta = { appVersion: '6.7.0', bundleVersion: '2' };
+      let count = 2;
+      const store = {
+        getUpdateBundleData: () => selectedOta,
+        getConsecutiveBootFailCount: () => count,
+        resetConsecutiveBootFailCount: () => { count = 0; },
+      };
       let bleQuitStarted = false, bleQuitReady = false;
-      const nobleBleInitialization = Promise.resolve(), trezorBleSupports = new Set();
-      let systemIdleInterval, disposeContextMenu;
+      let recoveryWindow;
+      const nobleBleInitialization = ble === 'timed out' ? new Promise(() => {}) : Promise.resolve();
+      const trezorBleSupports = new Set();
       const disposeNobleBleSupport = (release) => new Promise(resolve => {
         events.push('dispose-start');
         setTimeout(() => {
-          release({ stop: () => events.push('native-stop') });
+          if (ble !== 'unused') release({ stop: () => events.push('native-stop') });
           events.push('dispose-done');
           resolve();
         }, 30);
       });
       app.relaunch = () => events.push('relaunch');
       app.on('before-quit', () => events.push('before-quit'));
-      app.on('will-quit', () => console.log('QUIT-EVENTS:' + JSON.stringify([...events, 'will-quit'])));
+      app.on('will-quit', () => {
+        if (fromRecovery) events.push('boot-count:' + count);
+        console.log('QUIT-EVENTS:' + JSON.stringify([...events, 'will-quit']));
+      });
       app.on('before-quit', createBeforeQuitHandler({
         app,
         isMac: true,
@@ -67,14 +138,32 @@ describeMac('Noble SDK process cleanup', () => {
         getNobleBleInitialization: () => nobleBleInitialization,
         getTrezorBleSupports: () => trezorBleSupports,
         disposeNobleBleSupport,
-        getSafelyMainWindow: () => null,
+        getSafelyMainWindow: () => recoveryWindow,
         destroyTrayManager: () => {},
-        resetBootFailCountOnGracefulQuit: () => {},
+        resetBootFailCountOnGracefulQuit: () => resetBootFailCountOnGracefulQuit({
+          store,
+          mainRendererBootFailed: fromRecovery,
+        }),
         clearSystemIdleInterval: () => {},
         disposeContextMenu: () => {},
       }));
       app.whenReady().then(async () => {
         app.dock?.hide();
+        if (fromRecovery) {
+          recoveryWindow = new BrowserWindow({ show: false });
+          recoveryWindow.on('close', (event) => event.preventDefault());
+          const event = { sender: recoveryWindow.webContents };
+          const requestRetry = createRecoveryRetryHandler({
+            app,
+            platform: process.platform,
+            isMas: false,
+            isRecoverySender: (source) => source === event,
+            prepareRetry: () => prepareRecoveryRetry(store, { reason: 'renderer-crash', selectedOta }),
+          });
+          requestRetry(event);
+          requestRetry(event);
+          return;
+        }
         await restartAppForBundleUpdate({
           app,
           logger,
@@ -84,44 +173,53 @@ describeMac('Noble SDK process cleanup', () => {
         });
       }).catch(error => { console.error(error); app.exit(1); });
     `;
-    const directory = fs.mkdtempSync(
-      path.join(os.tmpdir(), 'onekey-ble-restart-'),
-    );
-    try {
-      for (const [name, code] of Object.entries(productionSources)) {
-        fs.writeFileSync(path.join(directory, name), code);
-      }
-      const script = path.join(directory, 'restart.cjs');
-      fs.writeFileSync(script, source);
-      const env = { ...process.env };
-      delete env.ELECTRON_RUN_AS_NODE;
-      const result = spawnSync(require('electron'), [script], {
-        encoding: 'utf8',
-        env,
-        timeout: 8000,
-        killSignal: 'SIGKILL',
-      });
-      expect({
-        error: result.error?.message,
-        status: result.status,
-        stderr: result.status === 0 ? '' : result.stderr,
-      }).toEqual({ error: undefined, status: 0, stderr: '' });
-      expect(result.stdout).toContain(
-        `QUIT-EVENTS:${JSON.stringify([
-          'renderer-destroy',
-          'relaunch',
-          'before-quit',
-          'dispose-start',
-          'dispose-done',
-          'native-stop',
-          'before-quit',
-          'will-quit',
-        ])}`,
+      const directory = fs.mkdtempSync(
+        path.join(os.tmpdir(), 'onekey-ble-restart-'),
       );
-    } finally {
-      fs.rmSync(directory, { recursive: true, force: true });
-    }
-  }, 10_000);
+      try {
+        for (const [name, code] of Object.entries(productionSources)) {
+          fs.writeFileSync(path.join(directory, name), code);
+        }
+        const script = path.join(directory, 'restart.cjs');
+        fs.writeFileSync(script, source);
+        const env = { ...process.env };
+        delete env.ELECTRON_RUN_AS_NODE;
+        const result = spawnSync(
+          require('electron'),
+          [`--user-data-dir=${path.join(directory, 'data')}`, script],
+          {
+            encoding: 'utf8',
+            env,
+            timeout: 8000,
+            killSignal: 'SIGKILL',
+          },
+        );
+        expect({
+          error: result.error?.message,
+          signal: result.signal,
+          status: result.status,
+          stderr: result.status === 0 ? '' : result.stderr,
+        }).toEqual({ error: undefined, signal: null, status: 0, stderr: '' });
+        expect(result.stdout).toContain(
+          `QUIT-EVENTS:${JSON.stringify([
+            ...(restart === 'bundle update' ? ['renderer-destroy'] : []),
+            'relaunch',
+            'before-quit',
+            'dispose-start',
+            'dispose-done',
+            ...(ble === 'timed out' ? ['dispose-timeout'] : []),
+            ...(ble === 'unused' ? [] : ['native-stop']),
+            'before-quit',
+            ...(restart === 'recovery' ? ['boot-count:2'] : []),
+            'will-quit',
+          ])}`,
+        );
+      } finally {
+        fs.rmSync(directory, { recursive: true, force: true });
+      }
+    },
+    10_000,
+  );
 
   test('native macOS quit completes when unused BLE cleanup resolves immediately', () => {
     const productionSource = transpileProductionModule(

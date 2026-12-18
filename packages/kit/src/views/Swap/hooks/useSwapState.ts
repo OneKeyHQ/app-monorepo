@@ -6,6 +6,7 @@ import { useIntl } from 'react-intl';
 
 import { useRouteIsFocused as useIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import {
+  useAccountManualCreatingAtom,
   useInAppNotificationAtom,
   useSettingsAtom,
   useSettingsPersistAtom,
@@ -14,6 +15,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { sortSwapQuotes } from '@onekeyhq/shared/src/utils/swapQuoteSortUtils';
+import { isXmrSwapNetwork } from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import {
   ESwapProviderSort,
@@ -69,7 +71,10 @@ import {
 import {
   SWAP_INCOGNITO_QUOTE_PROVIDER_COUNT_CAP,
   getSwapQuoteEventProgressTotalCount,
+  getSwapQuoteInputScope,
   getSwapQuoteProgressState,
+  hasRequiredXmrQuoteAddresses,
+  hasSwapQuoteAllowanceMismatch,
   hasSwapQuoteEventTotalCount,
   isSwapNoProviderSupportsTrade,
   isSwapOrBridgeQuoteType,
@@ -77,6 +82,7 @@ import {
   isSwapQuoteInputAmountMatched,
   isSwapQuoteInputAmountValid,
   isSwapQuoteManualRefreshRequired,
+  isSwapQuotePairMatched,
   isSwapQuoteRequestForCurrentInput,
   isSwapZeroProviderQuoteCompleted,
   selectSwapPreviousActionableQuote,
@@ -86,18 +92,27 @@ import {
 } from '../../../states/jotai/contexts/swap/quoteProgress';
 import { buildSwapBatchTransferType } from '../utils/buildSwapReviewState';
 import {
+  getSwapMinimumDisplayAmount,
+  getSwapRawInputAmount,
+} from '../utils/swapAmountUtils';
+import {
   buildSwapBalanceAccountIdentity,
   resolveVerifiedSwapBalance,
 } from '../utils/swapBalanceOwnerUtils';
-import { shouldOfferSwapDepositAction } from '../utils/swapDepositActionUtils';
+import {
+  getSwapCreateAddressAction,
+  isSwapCreateAddressMarkerPending,
+  isSwapReceiveAddressLookupPending,
+} from '../utils/swapCreateAddressActionUtils';
+import {
+  shouldOfferSwapDepositAction,
+  shouldReportSwapStockSellShortfall,
+} from '../utils/swapDepositActionUtils';
 import {
   isCurrentSwapAccountNetworkUnsupportedAlert,
   shouldAllowSwapNoConnectWalletWarning,
 } from '../utils/swapNoWalletWarningGuard';
-import {
-  getStockQuoteTradeControl,
-  isStockQuoteInputAmountMatched,
-} from '../utils/swapStockTradeControl';
+import { getStockQuoteTradeControl } from '../utils/swapStockTradeControl';
 
 import { hasValidStockBalanceForTrade } from './swapStockChannelUtils';
 import { useSwapAddressInfo } from './useSwapAccount';
@@ -106,6 +121,8 @@ import {
   getSwapRecipientActionState,
   hasSwapFromAddressForVerdict,
 } from './useSwapAccount.utils';
+
+import type { IXmrSwapPaymentStatus } from './useSwapXmrPaymentCheck';
 
 function useSwapWarningCheck() {
   const swapFromAddressInfo = useSwapAddressInfo(ESwapDirectionType.FROM);
@@ -120,6 +137,7 @@ function useSwapWarningCheck() {
   const [fromTokenBalance] = useSwapActiveSelectedFromTokenBalanceAtom();
   const { checkSwapWarning, invalidateSwapWarningCheck } =
     useSwapActions().current;
+  const [alerts] = useSwapAlertsAtom();
   const [swapLimitUseRate] = useSwapLimitPriceUseRateAtom();
   const [accountSelectorStorageInitDone] =
     useAccountSelectorStorageInitDoneAtom();
@@ -164,6 +182,7 @@ function useSwapWarningCheck() {
       activeAccount: undefined,
       isAddressInfoReady: false,
       isRecipientValidationReady: false,
+      usesCustomRecipient: false,
       validationScopeKey: '',
     },
     swapToAddressInfo: {
@@ -173,6 +192,7 @@ function useSwapWarningCheck() {
       activeAccount: undefined,
       isAddressInfoReady: false,
       isRecipientValidationReady: false,
+      usesCustomRecipient: false,
       validationScopeKey: '',
     },
   });
@@ -186,15 +206,37 @@ function useSwapWarningCheck() {
     }
   }, [swapFromAddressInfo, swapToAddressInfo]);
 
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const checkSwapWarningDeb = useCallback(
-    debounce((fromAddressInfo, toAddressInfo, allowNoConnect: boolean) => {
-      void checkSwapWarning(fromAddressInfo, toAddressInfo, {
-        allowNoConnectWallet: allowNoConnect,
-      });
-    }, 300),
-    [],
+  const checkSwapWarningDeb = useMemo(
+    () =>
+      debounce(
+        (
+          fromAddressInfo: ISwapCheckWarningDef['swapFromAddressInfo'],
+          toAddressInfo: ISwapCheckWarningDef['swapToAddressInfo'],
+          allowNoConnect: boolean,
+        ) => {
+          void checkSwapWarning(fromAddressInfo, toAddressInfo, {
+            allowNoConnectWallet: allowNoConnect,
+          });
+        },
+        300,
+      ),
+    [checkSwapWarning],
   );
+
+  // A side lacks an address and the check below has not left its marker yet.
+  const isCreateAddressMarkerPending = isSwapCreateAddressMarkerPending({
+    alerts: alerts.states,
+    fromToken,
+    toToken,
+    from: swapFromAddressInfo,
+    to: swapToAddressInfo,
+  });
+  // Read by the check effect without being one of its triggers: a marker that
+  // arrives must not start another check.
+  const isCreateAddressMarkerPendingRef = useRef(isCreateAddressMarkerPending);
+  useEffect(() => {
+    isCreateAddressMarkerPendingRef.current = isCreateAddressMarkerPending;
+  }, [isCreateAddressMarkerPending]);
 
   useEffect(() => {
     invalidateSwapWarningCheck();
@@ -206,6 +248,12 @@ function useSwapWarningCheck() {
         refContainer.current.swapToAddressInfo,
         allowNoConnectWallet,
       );
+      // The action button waits for the marker of a missing address before
+      // it offers to create it: run the check now. With the marker in place,
+      // typing and quote events are debounced like any other.
+      if (isCreateAddressMarkerPendingRef.current) {
+        checkSwapWarningDeb.flush();
+      }
     }
     return () => {
       invalidateSwapWarningCheck();
@@ -227,6 +275,7 @@ function useSwapWarningCheck() {
     invalidateSwapWarningCheck,
     swapLimitUseRate,
   ]);
+  return { isCreateAddressMarkerPending };
 }
 
 export function useSwapQuoteLoading() {
@@ -279,63 +328,16 @@ export function useSwapQuoteProgressState() {
   const [currentEventProviderKeys] = useSwapQuoteCurrentEventProviderKeysAtom();
 
   const scopedPreviousQuoteList = useMemo(() => {
-    const list = quoteList.filter((quote) => {
-      if (!fromToken || !toToken) {
-        return false;
-      }
-      if (
-        !equalTokenNoCaseSensitive({
-          token1: quote.fromTokenInfo,
-          token2: fromToken,
-        }) ||
-        !equalTokenNoCaseSensitive({
-          token1: quote.toTokenInfo,
-          token2: toToken,
-        })
-      ) {
-        return false;
-      }
-      if (
-        swapTypeSwitch === ESwapTabSwitchType.STOCK &&
-        quote.protocol !== EProtocolOfExchange.STOCK
-      ) {
-        return false;
-      }
-      if (
-        swapTypeSwitch === ESwapTabSwitchType.LIMIT &&
-        quote.protocol !== EProtocolOfExchange.LIMIT
-      ) {
-        return false;
-      }
-      if (
-        swapTypeSwitch !== ESwapTabSwitchType.STOCK &&
-        swapTypeSwitch !== ESwapTabSwitchType.LIMIT &&
-        (quote.protocol === EProtocolOfExchange.STOCK ||
-          quote.protocol === EProtocolOfExchange.LIMIT)
-      ) {
-        return false;
-      }
-      const inputAmountMatched =
-        swapTypeSwitch === ESwapTabSwitchType.STOCK
-          ? isStockQuoteInputAmountMatched({
-              quote,
-              fromAmount: fromTokenAmount.value,
-              toAmount: toTokenAmount.value,
-            })
-          : isSwapQuoteInputAmountMatched({
-              quote,
-              fromAmount: fromTokenAmount.value,
-              toAmount: toTokenAmount.value,
-            });
-      const inputAmount =
-        quote.kind === ESwapQuoteKind.BUY
-          ? toTokenAmount.value
-          : fromTokenAmount.value;
-      return Boolean(inputAmount && inputAmountMatched);
+    const scope = getSwapQuoteInputScope({
+      fromToken,
+      toToken,
+      fromAmount: fromTokenAmount.value,
+      toAmount: toTokenAmount.value,
+      swapType: swapTypeSwitch,
     });
-    return sortSwapQuotes(list, {
+    return sortSwapQuotes(quoteList.filter(scope.matches), {
       sort: ESwapProviderSort.RECOMMENDED,
-      fromTokenAmount: fromTokenAmount.value,
+      fromTokenAmount: scope.rawFromAmount ?? '',
     });
   }, [
     fromToken,
@@ -420,7 +422,7 @@ export function useSwapBatchTransferType(
   });
 }
 
-export function useSwapActionState() {
+export function useSwapActionState(xmrPaymentStatus?: IXmrSwapPaymentStatus) {
   const intl = useIntl();
   const {
     hasActionableQuote,
@@ -443,8 +445,9 @@ export function useSwapActionState() {
   const [quoteEventCompleted] = useSwapQuoteEventCompletedAtom();
   const [swapQuoteApproveAllowanceUnLimit] =
     useSwapQuoteApproveAllowanceUnLimitAtom();
-  useSwapWarningCheck();
+  const { isCreateAddressMarkerPending } = useSwapWarningCheck();
   const [alerts] = useSwapAlertsAtom();
+  const [accountManualCreating] = useAccountManualCreatingAtom();
   const [selectedFromTokenBalance] =
     useSwapActiveSelectedFromTokenBalanceAtom();
   const [swapSelectedTokenBalanceMeta] = useSwapSelectedTokenBalanceMetaAtom();
@@ -456,13 +459,18 @@ export function useSwapActionState() {
   const [{ swapApprovingLoading, swapApprovingTransaction }] =
     useInAppNotificationAtom();
   const isZeroProviderQuoteCompleted = useSwapZeroProviderQuoteCompleted();
+  const rawFromAmount = fromToken
+    ? getSwapRawInputAmount(fromTokenAmount.value, fromToken, 'down')
+    : undefined;
+  const rawToAmount = toToken
+    ? getSwapRawInputAmount(toTokenAmount.value, toToken, 'up')
+    : undefined;
 
   const swapApprovingMatchLoading = useMemo(() => {
     return (
       swapApprovingLoading &&
-      (fromTokenAmount.value === swapApprovingTransaction?.amount ||
-        fromTokenAmount.value ===
-          swapApprovingTransaction?.resetApproveValue) &&
+      (rawFromAmount === swapApprovingTransaction?.amount ||
+        rawFromAmount === swapApprovingTransaction?.resetApproveValue) &&
       equalTokenNoCaseSensitive({
         token1: swapApprovingTransaction?.fromToken,
         token2: fromToken,
@@ -474,7 +482,7 @@ export function useSwapActionState() {
     );
   }, [
     swapApprovingLoading,
-    fromTokenAmount.value,
+    rawFromAmount,
     swapApprovingTransaction?.amount,
     swapApprovingTransaction?.resetApproveValue,
     swapApprovingTransaction?.fromToken,
@@ -526,44 +534,24 @@ export function useSwapActionState() {
       quoteCurrentSelect?.kind === ESwapQuoteKind.BUY
         ? toTokenAmount.value
         : fromTokenAmount.value;
-    const inputAmountMatched =
-      swapTypeSwitchValue === ESwapTabSwitchType.STOCK
-        ? isStockQuoteInputAmountMatched({
-            quote: quoteCurrentSelect,
-            fromAmount: fromTokenAmount.value,
-            toAmount: toTokenAmount.value,
-          })
-        : isSwapQuoteInputAmountMatched({
-            quote: quoteCurrentSelect,
-            fromAmount: fromTokenAmount.value,
-            toAmount: toTokenAmount.value,
-          });
+    const inputAmountMatched = isSwapQuoteInputAmountMatched({
+      quote: quoteCurrentSelect,
+      swapType: swapTypeSwitchValue,
+      fromAmount: rawFromAmount ?? '',
+      toAmount: rawToAmount ?? '',
+    });
     return Boolean(quoteCurrentSelect && inputAmount && !inputAmountMatched);
   }, [
     fromTokenAmount.value,
     quoteCurrentSelect,
+    rawFromAmount,
+    rawToAmount,
     swapTypeSwitchValue,
     toTokenAmount.value,
   ]);
-  // Pair identity must match the quote ingestion path, which accepts quotes
-  // via equalTokenNoCaseSensitive (e.g. checksum vs lowercase EVM contract
-  // addresses); a raw !== compare would flag those quotes as a stale pair.
-  const quoteResultPairNoMatch = useMemo(
-    () =>
-      Boolean(
-        quoteCurrentSelect &&
-        !(
-          equalTokenNoCaseSensitive({
-            token1: quoteCurrentSelect.fromTokenInfo,
-            token2: fromToken,
-          }) &&
-          equalTokenNoCaseSensitive({
-            token1: quoteCurrentSelect.toTokenInfo,
-            token2: toToken,
-          })
-        ),
-      ),
-    [fromToken, quoteCurrentSelect, toToken],
+  const quoteResultPairNoMatch = Boolean(
+    quoteCurrentSelect &&
+    !isSwapQuotePairMatched(quoteCurrentSelect, fromToken, toToken),
   );
   const quoteKind =
     swapTypeSwitchValue === ESwapTabSwitchType.LIMIT &&
@@ -571,6 +559,15 @@ export function useSwapActionState() {
     toTokenAmount.value
       ? ESwapQuoteKind.BUY
       : ESwapQuoteKind.SELL;
+  const isSwapOrBridgeQuote = isSwapOrBridgeQuoteType(swapTypeSwitchValue);
+  const xmrFeeInsufficient = xmrPaymentStatus === 'insufficient';
+  const minimumDisplayAmount =
+    isSwapOrBridgeQuote &&
+    fromToken &&
+    rawFromAmount === '0' &&
+    new BigNumber(fromTokenAmount.value).gt(0)
+      ? getSwapMinimumDisplayAmount(fromToken)
+      : undefined;
   const hasValidQuoteInput = useMemo(
     () =>
       isSwapQuoteInputAmountValid({
@@ -578,28 +575,23 @@ export function useSwapActionState() {
         fromTokenAmount,
         toTokenAmount,
         hasTokenPair: Boolean(fromToken && toToken),
+        rawInputAmount: isSwapOrBridgeQuote ? (rawFromAmount ?? '') : undefined,
       }),
-    [fromToken, fromTokenAmount, quoteKind, toToken, toTokenAmount],
-  );
-  const quoteResultNoMatch = useMemo(
-    () =>
-      Boolean(
-        quoteResultPairNoMatch ||
-        quoteInputAmountNoMatch ||
-        (quoteCurrentSelect?.protocol !== EProtocolOfExchange.LIMIT &&
-          quoteCurrentSelect?.kind === ESwapQuoteKind.SELL &&
-          quoteCurrentSelect?.allowanceResult &&
-          quoteCurrentSelect.allowanceResult.amount !== fromTokenAmount.value),
-      ),
     [
+      fromToken,
       fromTokenAmount,
-      quoteCurrentSelect,
-      quoteInputAmountNoMatch,
-      quoteResultPairNoMatch,
+      isSwapOrBridgeQuote,
+      quoteKind,
+      rawFromAmount,
+      toToken,
+      toTokenAmount,
     ],
   );
+  const quoteResultNoMatch =
+    quoteResultPairNoMatch ||
+    quoteInputAmountNoMatch ||
+    hasSwapQuoteAllowanceMismatch(quoteCurrentSelect, rawFromAmount);
   const quoteResultNoMatchDebounce = useDebounce(quoteResultNoMatch, 10);
-  const isSwapOrBridgeQuote = isSwapOrBridgeQuoteType(swapTypeSwitchValue);
   const isQuoteEventSettlingForAction =
     isSwapOrBridgeQuote &&
     !quoteEventCompleted &&
@@ -696,6 +688,14 @@ export function useSwapActionState() {
     quoteActionLock.actionLock &&
     !quoteEventTotalCount.eventId,
   );
+  const hasXmrQuoteAddresses = hasRequiredXmrQuoteAddresses({
+    swapType: swapTypeSwitchValue,
+    fromNetworkId: fromToken?.networkId,
+    toNetworkId: toToken?.networkId,
+    fromAccountId: swapFromAddressInfo.accountInfo?.account?.id,
+    fromAddress: swapFromAddressInfo.address,
+    toAddress: swapToAddressInfo.address,
+  });
   const isQuoteRequestLoading = Boolean(
     shouldShowSwapQuoteRequestLoading({
       swapType: swapTypeSwitchValue,
@@ -711,15 +711,61 @@ export function useSwapActionState() {
       !quoteResultNoMatchDebounce),
   );
   const isQuoteActionLoading = Boolean(
+    hasXmrQuoteAddresses &&
     !noConnectWallet &&
+    !xmrFeeInsufficient &&
     !hasError &&
     !noProviderSupportsTrade &&
+    !minimumDisplayAmount &&
     (isQuoteReadinessLoading || isQuoteRequestLoading),
   );
   const shouldOfferQuoteRefreshAction =
     canRefreshQuoteFromAction &&
+    hasXmrQuoteAddresses &&
+    !xmrFeeInsufficient &&
     !isQuoteActionLoading &&
     !noProviderSupportsTrade;
+  const createAddressAction = useMemo(
+    () =>
+      getSwapCreateAddressAction({
+        alerts: alerts.states,
+        manualCreating: accountManualCreating,
+        fromToken,
+        toToken,
+        from: swapFromAddressInfo,
+        to: swapToAddressInfo,
+      }),
+    [
+      accountManualCreating,
+      alerts.states,
+      fromToken,
+      swapFromAddressInfo,
+      swapToAddressInfo,
+      toToken,
+    ],
+  );
+  const isCreatingAddress = Boolean(
+    createAddressAction?.key &&
+    accountManualCreating.isLoading &&
+    accountManualCreating.key === createAddressAction.key,
+  );
+  // A missing address may still turn up: its marker is pending or the
+  // receive-side lookup is running.
+  const isMissingAddressUndecided =
+    isCreateAddressMarkerPending ||
+    isSwapReceiveAddressLookupPending({
+      fromToken,
+      toToken,
+      from: swapFromAddressInfo,
+      to: swapToAddressInfo,
+    });
+  const depositOfferKey = [
+    fromToken?.networkId,
+    fromToken?.contractAddress,
+    swapFromAddressInfo.address,
+  ].join('|');
+  // Pay token and account whose top-up entry the button showed last.
+  const shownDepositOfferKeyRef = useRef<string | undefined>(undefined);
   const actionInfo = useMemo(() => {
     const infoRes = {
       disable: !(!hasError && !!quoteCurrentSelect),
@@ -727,11 +773,32 @@ export function useSwapActionState() {
       label: intl.formatMessage({ id: ETranslations.global_review }),
       shouldEnterRecipient: false,
       shouldDepositToTrade: false,
+      isBalanceInsufficient: false,
     };
     const hasNoConnectWalletAlert = alerts.states.some(
       (item) => item.noConnectWallet,
     );
-    if (!swapFromAddressInfo.address || quoteInputAmountNoMatch) {
+    const isXmrFrom = isXmrSwapNetwork(fromToken?.networkId);
+    const isScopedSource =
+      swapFromAddressInfo.isImportedSourceAccountUnresolved !== undefined;
+    const verifiedBalance = resolveVerifiedSwapBalance({
+      balance: selectedFromTokenBalance,
+      balanceMeta: swapSelectedTokenBalanceMeta.from,
+      token: fromToken,
+      accountAddress: swapFromAddressInfo.address,
+      accountIdentity: buildSwapBalanceAccountIdentity(
+        swapFromAddressInfo.activeAccount,
+      ),
+      isAddressInfoReady: swapFromAddressInfo.isAddressInfoReady,
+      isSourceAccountUnresolved:
+        swapFromAddressInfo.isImportedSourceAccountUnresolved,
+    });
+    if (
+      !swapFromAddressInfo.address ||
+      quoteInputAmountNoMatch ||
+      !hasXmrQuoteAddresses ||
+      (isScopedSource && !verifiedBalance)
+    ) {
       infoRes.disable = true;
     }
     if (
@@ -776,8 +843,9 @@ export function useSwapActionState() {
         quoteCurrentSelect?.protocol === EProtocolOfExchange.STOCK
           ? getStockQuoteTradeControl({
               quoteResult: quoteCurrentSelect,
-              fromTokenAmount: fromTokenAmount.value,
+              fromTokenAmount: rawFromAmount ?? '',
               fromTokenSymbol: fromToken?.symbol,
+              balanceMultiplier: fromToken?.balanceMultiplier,
               intl,
             })
           : undefined;
@@ -801,8 +869,14 @@ export function useSwapActionState() {
           });
         }
       }
-      const balanceBN = new BigNumber(selectedFromTokenBalance ?? 0);
-      const fromTokenAmountBN = new BigNumber(fromTokenAmount.value);
+      const balanceBN = new BigNumber(
+        isXmrFrom || isScopedSource
+          ? (verifiedBalance ?? '')
+          : (selectedFromTokenBalance ?? 0),
+      );
+      const fromTokenAmountBN = new BigNumber(rawFromAmount ?? 'NaN');
+      const xmrAmountLeavesNoFee =
+        isXmrFrom && fromTokenAmountBN.gt(0) && balanceBN.eq(fromTokenAmountBN);
       const stockBalanceUnavailable =
         swapTypeSwitchValue === ESwapTabSwitchType.STOCK &&
         !hasValidStockBalanceForTrade(selectedFromTokenBalance);
@@ -811,7 +885,9 @@ export function useSwapActionState() {
       } else if (
         fromToken &&
         swapFromAddressInfo.address &&
-        balanceBN.lt(fromTokenAmountBN)
+        (balanceBN.lt(fromTokenAmountBN) ||
+          xmrAmountLeavesNoFee ||
+          xmrFeeInsufficient)
       ) {
         infoRes.label = networkUtils.isBTCNetwork(fromToken.networkId)
           ? intl.formatMessage({
@@ -836,6 +912,13 @@ export function useSwapActionState() {
         infoRes.label = intl.formatMessage({
           id: ETranslations.swap_page_button_enter_amount,
         });
+        infoRes.disable = true;
+      }
+      if (minimumDisplayAmount) {
+        infoRes.label = intl.formatMessage(
+          { id: ETranslations.swap_page_alert_minimum_amount },
+          { number: minimumDisplayAmount, symbol: fromToken?.symbol ?? '' },
+        );
         infoRes.disable = true;
       }
 
@@ -872,70 +955,129 @@ export function useSwapActionState() {
         });
         infoRes.shouldEnterRecipient = true;
       }
+      if (
+        isXmrFrom &&
+        swapFromAddressInfo.address &&
+        quoteCurrentSelect?.toAmount &&
+        fromTokenAmountBN.gt(0) &&
+        !balanceBN.isFinite() &&
+        !infoRes.shouldEnterRecipient &&
+        !shouldOfferQuoteRefreshAction
+      ) {
+        infoRes.disable = true;
+        infoRes.label = intl.formatMessage({
+          id: ETranslations.privacy_balance_unavailable__msg,
+        });
+      }
     }
     // Decided last so it outranks every disabled reason above, including the
     // "Enter amount" prompt, the quote-loading gate and the recipient prompt:
     // with a loaded zero balance nothing else on this button can help, and the
-    // deposit entry needs no quote (OK-63470). Missing tokens or address, a
-    // disconnected wallet, unsupported pairs and current unsupported-account
-    // errors still win. Ordinary quote errors do not block the deposit entry.
-    if (
+    // deposit entry needs no quote (OK-63470). A balance below the typed
+    // amount gets the same entry instead of the disabled "insufficient
+    // balance" label (OK-65255); selling a stock token keeps that label.
+    // Missing tokens or address, a disconnected wallet, unsupported pairs and
+    // current unsupported-account errors still win. Ordinary quote errors do
+    // not block the deposit entry.
+    const canDecideBalanceVerdict =
       !hasCurrentAccountNetworkUnsupportedError &&
-      shouldOfferSwapDepositAction({
-        // The stock balance comes from its own store with its own owner
-        // checks. The Swap store figure counts only when it is verified and
-        // belongs to the selected token and account: after a token switch it
-        // still holds the previous token's balance until the debounced reload.
-        balance:
-          swapTypeSwitchValue === ESwapTabSwitchType.STOCK
-            ? selectedFromTokenBalance
-            : resolveVerifiedSwapBalance({
-                balance: selectedFromTokenBalance,
-                balanceMeta: swapSelectedTokenBalanceMeta.from,
-                token: fromToken,
-                accountAddress: swapFromAddressInfo.address,
-                accountIdentity: buildSwapBalanceAccountIdentity(
-                  swapFromAddressInfo.activeAccount,
-                ),
-                isAddressInfoReady: swapFromAddressInfo.isAddressInfoReady,
-              }),
-        hasFromToken: !!fromToken,
-        hasToToken: !!toToken,
-        // A pending cross-network lookup keeps the label steady; the press
-        // handler resolves the account on demand in that window
-        // (useSwapDepositEntryPress), so the button is never inert.
-        hasFromAddress: hasSwapFromAddressForVerdict({
-          address: swapFromAddressInfo.address,
-          isAddressInfoReady: swapFromAddressInfo.isAddressInfoReady,
-        }),
-        noConnectWallet: noConnectWallet || hasNoConnectWalletAlert,
-        noProviderSupportsTrade,
-        isStockBalanceUnavailable:
-          swapTypeSwitchValue === ESwapTabSwitchType.STOCK &&
-          !hasValidStockBalanceForTrade(selectedFromTokenBalance),
-      })
-    ) {
-      infoRes.label = intl.formatMessage({
-        id: ETranslations.perp_trade_deposit_to_trade__action,
-      });
+      !swapFromAddressInfo.isImportedSourceAccountUnresolved;
+    // While a missing address may still turn up, a new top-up entry waits:
+    // it would show for a moment and then give way to "Enable trading"
+    // below. One already on the button stays while only the receive token
+    // changes, so it does not blink off and on either.
+    const canOfferDeposit =
+      canDecideBalanceVerdict &&
+      !(
+        isMissingAddressUndecided &&
+        depositOfferKey !== shownDepositOfferKeyRef.current
+      );
+    const balanceVerdictParams = {
+      // The stock balance comes from its own store with its own owner
+      // checks. The Swap store figure counts only when it is verified and
+      // belongs to the selected token and account: after a token switch it
+      // still holds the previous token's balance until the debounced reload.
+      balance:
+        swapTypeSwitchValue === ESwapTabSwitchType.STOCK
+          ? selectedFromTokenBalance
+          : verifiedBalance,
+      amount: rawFromAmount,
+      isStockSell: Boolean(fromToken?.isStock),
+      hasFromToken: !!fromToken,
+      hasToToken: !!toToken,
+      // A pending cross-network lookup keeps the label steady; the press
+      // handler resolves the account on demand in that window
+      // (useSwapDepositEntryPress), so the button is never inert.
+      hasFromAddress: hasSwapFromAddressForVerdict({
+        address: swapFromAddressInfo.address,
+        isAddressInfoReady: swapFromAddressInfo.isAddressInfoReady,
+      }),
+      noConnectWallet: noConnectWallet || hasNoConnectWalletAlert,
+      noProviderSupportsTrade,
+      isStockBalanceUnavailable:
+        swapTypeSwitchValue === ESwapTabSwitchType.STOCK &&
+        !hasValidStockBalanceForTrade(selectedFromTokenBalance),
+    };
+    if (canOfferDeposit && shouldOfferSwapDepositAction(balanceVerdictParams)) {
+      infoRes.label = intl.formatMessage(
+        { id: ETranslations.swap_top_up_token__action },
+        { token: fromToken?.symbol ?? '' },
+      );
       infoRes.disable = false;
       infoRes.shouldEnterRecipient = false;
       infoRes.shouldDepositToTrade = true;
+    } else if (
+      canDecideBalanceVerdict &&
+      shouldReportSwapStockSellShortfall(balanceVerdictParams)
+    ) {
+      // The quote-loading gate above skips the insufficient-balance label, so
+      // set it here: the shortfall does not depend on a quote.
+      infoRes.label = intl.formatMessage(
+        { id: ETranslations.swap_page_toast_insufficient_balance_title },
+        { token: fromToken?.symbol ?? '' },
+      );
+      infoRes.disable = true;
+      infoRes.shouldEnterRecipient = false;
+      infoRes.isBalanceInsufficient = true;
+    }
+    // A missing address outranks everything above, the top-up entry included:
+    // no quote, balance or recipient step can work until it exists, and
+    // creating it needs none of them (OK-69130).
+    if (createAddressAction) {
+      const token =
+        createAddressAction.directionType === ESwapDirectionType.TO
+          ? toToken
+          : fromToken;
+      // The address is missing on a network, not for one token: name the
+      // network, so "USDT on Sui" does not read as if USDT itself were off.
+      infoRes.label = intl.formatMessage(
+        { id: ETranslations.swap_enable_network_trading__action },
+        { network: createAddressAction.networkName || token?.symbol || '' },
+      );
+      infoRes.shouldEnterRecipient = false;
+      infoRes.shouldDepositToTrade = false;
+      infoRes.isBalanceInsufficient = false;
     }
     return infoRes;
   }, [
+    createAddressAction,
+    isMissingAddressUndecided,
+    depositOfferKey,
     hasError,
+    minimumDisplayAmount,
     hasCurrentAccountNetworkUnsupportedError,
     quoteCurrentSelect,
     alerts.states,
     noConnectWallet,
+    hasXmrQuoteAddresses,
     intl,
     swapFromAddressInfo.address,
     swapFromAddressInfo.isAddressInfoReady,
+    swapFromAddressInfo.isImportedSourceAccountUnresolved,
     swapToAddressInfo.address,
     swapToAddressInfo.isAddressInfoReady,
     swapProviderSupportReceiveAddress,
-    fromTokenAmount.value,
+    rawFromAmount,
     quoteInputAmountNoMatch,
     swapTypeSwitchValue,
     isRefreshQuote,
@@ -951,7 +1093,13 @@ export function useSwapActionState() {
     toToken,
     swapUseLimitPrice.rate,
     noProviderSupportsTrade,
+    xmrFeeInsufficient,
   ]);
+  useEffect(() => {
+    shownDepositOfferKeyRef.current = actionInfo.shouldDepositToTrade
+      ? depositOfferKey
+      : undefined;
+  }, [actionInfo.shouldDepositToTrade, depositOfferKey]);
   const stepState: ISwapState = {
     label: actionInfo.label,
     isLoading: buildTxFetching,
@@ -960,9 +1108,15 @@ export function useSwapActionState() {
     noConnectWallet: actionInfo.noConnectWallet,
     // The deposit entry is decided after the quote-loading gate and must stay
     // tappable while quotes load.
-    disabled: actionInfo.shouldDepositToTrade
-      ? false
-      : actionInfo.disable || isQuoteActionLoading || swapApprovingMatchLoading,
+    disabled:
+      actionInfo.shouldDepositToTrade || createAddressAction
+        ? false
+        : actionInfo.disable ||
+          isQuoteActionLoading ||
+          swapApprovingMatchLoading ||
+          (xmrPaymentStatus === 'checking' &&
+            !actionInfo.shouldEnterRecipient &&
+            !shouldOfferQuoteRefreshAction),
     approveUnLimit: swapQuoteApproveAllowanceUnLimit,
     isApprove: !!quoteCurrentSelect?.allowanceResult,
     isCrossChain,
@@ -972,10 +1126,20 @@ export function useSwapActionState() {
     // Excluded for noProviderSupportsTrade so SwapRefreshButton keeps its
     // auto interval and manual tap alive while the action button stays
     // disabled with "no provider supports trade". (OK-57545)
-    isRefreshQuote: shouldOfferQuoteRefreshAction,
+    // Same when the balance verdict owns the action button (top-up entry or
+    // the stock-sell shortfall label): the button no longer refreshes, so the
+    // rate-line refresh must stay tappable.
+    isRefreshQuote:
+      shouldOfferQuoteRefreshAction &&
+      !actionInfo.shouldDepositToTrade &&
+      !actionInfo.isBalanceInsufficient &&
+      !createAddressAction,
     isWaitingAutoSlippage,
     shouldEnterRecipient: actionInfo.shouldEnterRecipient,
     shouldDepositToTrade: actionInfo.shouldDepositToTrade,
+    isBalanceInsufficient: actionInfo.isBalanceInsufficient,
+    createAddressAction,
+    isCreatingAddress,
   };
   return stepState;
 }

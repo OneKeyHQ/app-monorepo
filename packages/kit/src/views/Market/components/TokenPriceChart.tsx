@@ -1,7 +1,5 @@
 import { memo, useMemo } from 'react';
 
-import { useWindowDimensions } from 'react-native';
-
 import {
   Spinner,
   Stack,
@@ -9,6 +7,7 @@ import {
   useMedia,
   useSafeAreaInsets,
   useTabBarHeight,
+  useTabSceneWindow,
 } from '@onekeyhq/components';
 import {
   TradingViewNative,
@@ -28,7 +27,7 @@ interface ITokenPriceChartProps {
 
 function useChartLayout() {
   const isModalPage = useIsOverlayPage();
-  const { height: windowHeight } = useWindowDimensions();
+  const { height: windowHeight } = useTabSceneWindow();
   const { top } = useSafeAreaInsets();
   const { gtMd: gtMdMedia } = useMedia();
   const gtMd = isModalPage ? false : gtMdMedia;
@@ -92,6 +91,7 @@ function BasicTokenPriceChart({ coinGeckoId, token }: ITokenPriceChartProps) {
           testID={MarketTestIDs.detailChart}
           source={source}
           enableNativeChartSettings
+          compactPriceLabels={layoutMode === 'mobile'}
           nativeControlsLayoutMode={layoutMode}
         />
       ) : (

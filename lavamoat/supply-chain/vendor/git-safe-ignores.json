@@ -1,0 +1,6 @@
+[
+  "@reown/appkit-ethers5-react-native@file:lavamoat/supply-chain/vendor/reown-appkit-ethers5-react-native.tgz::locator=%40onekeyhq%2Fapp-monorepo%40workspace%3A.:369ab75d",
+  "@reown/appkit-scaffold-react-native@file:lavamoat/supply-chain/vendor/reown-appkit-scaffold-react-native.tgz::locator=%40onekeyhq%2Fapp-monorepo%40workspace%3A.:bdf6aa9a",
+  "@reown/appkit-scaffold-utils-react-native@file:lavamoat/supply-chain/vendor/reown-appkit-scaffold-utils-react-native.tgz::locator=%40onekeyhq%2Fapp-monorepo%40workspace%3A.:b4809cac",
+  "avsc@file:lavamoat/supply-chain/vendor/avsc.tgz::locator=%40onekeyhq%2Fapp-monorepo%40workspace%3A.:90da20c1"
+]

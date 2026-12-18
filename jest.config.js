@@ -11,6 +11,9 @@ module.exports = async () => {
     // https://jestjs.io/docs/configuration#maxconcurrency-number
     maxConcurrency: 1,
     maxWorkers: 1,
+    // Recycle workers after heavy suites so V8 coverage + module graphs do not
+    // accumulate indefinitely across long sharded CI runs on 16 GB runners.
+    workerIdleMemoryLimit: '1536MB',
     // @swc/jest, react-native, jest-expo, jest-expo/web,
     preset: 'jest-expo/web', // require *.web.ts, do not require *.native.ts
     coverageProvider: 'v8',
@@ -86,7 +89,7 @@ module.exports = async () => {
     },
     // TODO unify with transpile modules
     transformIgnorePatterns: [
-      'node_modules/(?!(@onekeyfe/zcash-keys|react-native-reanimated|react-native-aes-crypto|@onekeyfe/react-native-native-overlay|@onekeyfe/react-native-native-list|@react-navigation/(core|routers)|@keystonehq/bc-ur-registry-eth|@mysten/(sui|bcs|utils)|@noble/hashes|@scure/(base|bip32|bip39)|timeout-signal|p-limit|p-timeout|p-retry|is-network-error|yocto-queue|react-native-webview|react-native-web/dist/(exports|modules))/)',
+      'node_modules/(?!(@onekeyfe/zcash-keys|react-native-reanimated|react-native-aes-crypto|@onekeyfe/react-native-device-utils|@onekeyfe/react-native-native-overlay|@onekeyfe/react-native-native-list|@onekeyfe/react-native-segment-slider|@react-navigation/(core|native|routers)|@keystonehq/bc-ur-registry-eth|@mysten/(sui|bcs|utils)|@noble/hashes|@scure/(base|bip32|bip39)|timeout-signal|p-limit|p-timeout|p-retry|is-network-error|yocto-queue|react-native-webview|react-native-web/dist/(exports|modules))/)',
     ],
     transform: {
       'node_modules/(@mysten/(sui|bcs|utils)|@noble/hashes|@scure/(base|bip32|bip39))/.+\\.m?js$':

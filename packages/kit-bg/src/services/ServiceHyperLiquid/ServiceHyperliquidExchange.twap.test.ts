@@ -17,7 +17,10 @@ jest.mock('./hyperLiquidApiClients', () => ({ hyperLiquidApiClients: {} }));
 jest.mock('../../states/jotai/atoms', () => ({
   perpsActiveAccountAtom: { get: async () => ({}) },
   perpsActiveAccountStatusAtom: {
-    get: async () => ({ canTrade: true, details: { agentOk: true } }),
+    get: async () => ({
+      canTrade: true,
+      details: { signingMode: 'main', agentOk: false },
+    }),
   },
 }));
 jest.mock('@onekeyhq/shared/src/locale/appLocale', () => ({

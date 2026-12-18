@@ -8,9 +8,9 @@ import {
   IconButton,
   Popover,
   SizableText,
+  Stack,
   XStack,
   YStack,
-  useIsSplitMainActive,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
@@ -36,6 +36,7 @@ import {
 } from '../../utils/mobileLayoutTrace';
 import { getTradingButtonStyleValues } from '../../utils/styleUtils';
 import { PerpSettingsButton } from '../PerpSettingsButton';
+import { PerpsRecallAction } from '../PerpsRecallDialog';
 import { PerpTokenSelectorMobile } from '../TokenSelector/PerpTokenSelector';
 
 import type { LayoutChangeEvent } from 'react-native';
@@ -75,15 +76,12 @@ function PerpTopChartButtonMobile({
 
 function PerpCandleChartButtonMobile() {
   const navigation = useAppNavigation();
-  const isSplitMainActive = useIsSplitMainActive();
 
+  // On a tablet in landscape the page covers the form and the chart beside it.
   const onPressCandleChart = useCallback(() => {
-    if (isSplitMainActive) return;
     navigation.push(EModalPerpRoutes.MobilePerpMarket);
-  }, [isSplitMainActive, navigation]);
+  }, [navigation]);
 
-  // The chart is already rendered alongside this form in the sub pane —
-  // tapping the icon would push another instance on top of MAIN's stack.
   return (
     <DebugRenderTracker name="PerpCandleChartButtonMobile">
       <IconButton
@@ -318,7 +316,9 @@ export function PerpTickerBarMobile({
 
   const content = (
     <XStack
-      flex={1}
+      // Grow, not flex: a zero flex basis collapses the bar outside a scroll
+      // view, where the pager layout places it.
+      flexGrow={1}
       bg="$bgApp"
       gap="$4"
       px="$4"
@@ -333,21 +333,28 @@ export function PerpTickerBarMobile({
         <PerpBadgesRow />
       </YStack>
 
-      <XStack pt="$0.5" gap="$4" alignItems="center">
+      <XStack pt="$0.5" gap="$4" alignItems="center" flexShrink={0}>
+        <PerpsRecallAction />
         {showTopChartToggle && onToggleTopChart ? (
-          <PerpTopChartButtonMobile
-            isExpanded={isTopChartExpanded}
-            onPress={onToggleTopChart}
-          />
+          <Stack w="$5" h="$5" alignItems="center" justifyContent="center">
+            <PerpTopChartButtonMobile
+              isExpanded={isTopChartExpanded}
+              onPress={onToggleTopChart}
+            />
+          </Stack>
         ) : null}
-        <PerpCandleChartButtonMobile />
-        <PerpSettingsButton
-          testID={PerpTestIDs.MobileSettingsButton}
-          disabled={shouldRedirectOnboardingToTravelMode()}
-          showActivityCenterEntry
-          showChartPositionSetting
-          showGuideEntry
-        />
+        <Stack w="$5" h="$5" alignItems="center" justifyContent="center">
+          <PerpCandleChartButtonMobile />
+        </Stack>
+        <Stack w="$5" h="$5" alignItems="center" justifyContent="center">
+          <PerpSettingsButton
+            testID={PerpTestIDs.MobileSettingsButton}
+            disabled={shouldRedirectOnboardingToTravelMode()}
+            showActivityCenterEntry
+            showChartPositionSetting
+            showGuideEntry
+          />
+        </Stack>
       </XStack>
     </XStack>
   );

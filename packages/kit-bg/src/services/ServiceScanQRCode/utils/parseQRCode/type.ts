@@ -60,10 +60,7 @@ export interface ISolanaValue extends Omit<IChainValue, 'address'> {
 }
 export type ISuiValue = IChainValue;
 
-export interface ILightningNetworkValue extends IBaseValue {
-  tag?: string;
-  k1?: string;
-}
+export type ILightningNetworkValue = IChainValue;
 export interface IWalletConnectValue extends IBaseValue {
   version: string;
   wcUri: string;
@@ -96,6 +93,7 @@ export interface IAnimationValue extends IBaseValue {
   fullData?: string;
   fullUr?: IAirGapUrJson;
   progress: number;
+  fragmentAccepted?: boolean;
 }
 export type IQRCodeHandlerResult<T extends IBaseValue> = {
   type: EQRCodeHandlerType;

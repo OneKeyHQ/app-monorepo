@@ -12,14 +12,8 @@ import type { MutableRefObject, Ref } from 'react';
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
-import {
-  Button,
-  Divider,
-  Icon,
-  SizableText,
-  XStack,
-} from '@onekeyhq/components';
-import type { IInputRef } from '@onekeyhq/components';
+import { Divider, Icon, SizableText, XStack } from '@onekeyhq/components';
+import type { IInputRef, IToastProps } from '@onekeyhq/components';
 import type { IPerpsActiveAssetAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { usePerpsTradingPreferencesAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -37,6 +31,10 @@ import {
   convertPerpsSizeDisplayValueToToken,
   getPerpsMinimumOrderSuggestion,
 } from './sizeInputConversion';
+import {
+  MINIMUM_ACTION_TEST_ID,
+  getSizeKeypadShortcuts,
+} from './sizeKeypadShortcuts';
 import { TradingFormInput } from './TradingFormInput';
 
 import type { ISide } from '../selectors/TradeSideToggle';
@@ -59,21 +57,17 @@ export type ISizeInputMinimumOrderAction = {
 export function getMinimumOrderToastActionProps(
   action?: ISizeInputMinimumOrderAction,
   actionLabel?: string,
-) {
+): Pick<IToastProps, 'duration' | 'actionsAlign' | 'actions'> {
   if (platformEnv.isNativeIOS || !action || !actionLabel) return {};
   return {
     duration: 3000,
     actionsAlign: 'left' as const,
-    actions: (
-      <Button
-        testID="perp-minimum-order-toast-action"
-        size="small"
-        variant="primary"
-        onPress={action.onPress}
-      >
-        {actionLabel}
-      </Button>
-    ),
+    actions: {
+      testID: 'perp-minimum-order-toast-action',
+      variant: 'primary',
+      label: actionLabel,
+      onPress: action.onPress,
+    },
   };
 }
 
@@ -89,6 +83,8 @@ interface ISizeInputProps {
   referencePrice: string;
   sizeInputMode: EPerpsSizeInputMode;
   sliderPercent: number;
+  onSliderPercentChange?: (percent: number) => void;
+  sliderDisabled?: boolean;
   onRequestManualMode?: () => void;
   error?: string;
   disabled?: boolean;
@@ -116,6 +112,8 @@ export const SizeInput = memo(
     referencePrice,
     sizeInputMode,
     sliderPercent,
+    onSliderPercentChange,
+    sliderDisabled,
     onRequestManualMode,
     error,
     disabled = false,
@@ -162,6 +160,7 @@ export const SizeInput = memo(
     );
 
     const isSliderMode = sizeInputMode === 'slider';
+    const replacePercentage = isSliderMode && Boolean(onSliderPercentChange);
 
     const priceBN = useMemo(
       () => new BigNumber(referencePrice),
@@ -472,14 +471,14 @@ export const SizeInput = memo(
 
     const handleInputChange = useCallback(
       (newValue: string) => {
-        if (isSliderMode) {
+        if (isSliderMode && !replacePercentage) {
           setTokenAmount('');
           onChange('');
           return;
         }
         applyManualInputValue(newValue);
       },
-      [applyManualInputValue, isSliderMode, onChange],
+      [applyManualInputValue, isSliderMode, onChange, replacePercentage],
     );
 
     const minimumOrderSuggestion = useMemo(() => {
@@ -507,7 +506,7 @@ export const SizeInput = memo(
       () =>
         minimumOrderSuggestion
           ? {
-              testID: 'perp-size-input-minimum-action',
+              testID: MINIMUM_ACTION_TEST_ID,
               amountLabel: minimumOrderSuggestion.label,
               label: intl.formatMessage(
                 { id: ETranslations.perp_size_least },
@@ -518,6 +517,17 @@ export const SizeInput = memo(
             }
           : undefined,
       [applyManualInputValue, intl, minimumOrderSuggestion],
+    );
+    const keypadShortcuts = useMemo(
+      () =>
+        onSliderPercentChange
+          ? getSizeKeypadShortcuts({
+              intl,
+              onMinimum: inputAccessoryAction?.onPress,
+              onPercent: sliderDisabled ? undefined : onSliderPercentChange,
+            })
+          : undefined,
+      [inputAccessoryAction, intl, onSliderPercentChange, sliderDisabled],
     );
     useLayoutEffect(() => {
       if (!minimumOrderActionRef) return;
@@ -576,7 +586,7 @@ export const SizeInput = memo(
 
     const validator = useCallback(
       (text: string) => {
-        if (isSliderMode) return true;
+        if (isSliderMode && !replacePercentage) return true;
         if (!validateSizeInput(text, inputMode === 'token' ? szDecimals : 2)) {
           return false;
         }
@@ -588,7 +598,7 @@ export const SizeInput = memo(
 
         return true;
       },
-      [szDecimals, inputMode, isSliderMode],
+      [szDecimals, inputMode, isSliderMode, replacePercentage],
     );
 
     const formatLabel = useMemo(() => {
@@ -682,6 +692,8 @@ export const SizeInput = memo(
             : '0.0'
         }
         ifOnDialog={ifOnDialog}
+        keypadShortcuts={keypadShortcuts}
+        replaceOnKeyPress={replacePercentage}
         inputAccessoryAction={inputAccessoryAction}
         inputRef={inputRef}
       />

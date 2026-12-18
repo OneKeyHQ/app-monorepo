@@ -17,13 +17,17 @@ import {
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
 import { NotificationEnableAlert } from '@onekeyhq/kit/src/components/NotificationEnableAlert';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
-import { useNotificationsAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import {
+  useInAppNotificationAtom,
+  useNotificationsAtom,
+} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IModalSwapParamList } from '@onekeyhq/shared/src/routes';
 import { EModalRoutes, EModalSwapRoutes } from '@onekeyhq/shared/src/routes';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import type {
+  IFetchLimitOrderRes,
   ISwapToken,
   ISwapTxHistory,
 } from '@onekeyhq/shared/types/swap/types';
@@ -32,25 +36,35 @@ import {
   ESwapTxHistoryStatus,
 } from '@onekeyhq/shared/types/swap/types';
 
-import SwapTxHistoryListCell from '../../components/SwapTxHistoryListCell';
+import SwapTxHistoryListCell, {
+  SwapLimitOrderHistoryListCell,
+} from '../../components/SwapTxHistoryListCell';
+import { useSwapLimitOrdersLocalDataVisibility } from '../../hooks/useSwapLocalDataVisibility';
 import { useSwapMarketHistoryList } from '../../hooks/useSwapMarketHistoryList';
 import {
   SWAP_HISTORY_PENDING_STATUSES,
   filterSwapMarketHistoryItems,
+  isLimitOrderHistoryItem,
   isStockSwapHistoryItem,
+  mixSwapHistoryWithLimitOrders,
 } from '../../utils/swapMarketHistory';
+
+import { useSwapHistoryTradeAgainHandler } from './SwapHistoryTradeAgainContext';
 
 interface ISectionData {
   title: string;
   status?: ESwapTxHistoryStatus;
-  data: ISwapTxHistory[];
+  data: (ISwapTxHistory | IFetchLimitOrderRes)[];
 }
 
 interface ISwapMarketHistoryListProps {
+  onTradeAgain?: IModalSwapParamList[EModalSwapRoutes.SwapHistoryDetail]['onTradeAgain'];
   showType?: 'swap' | 'bridge';
   isPushModal?: boolean;
   filterToken?: ISwapToken[];
   protocol?: EProtocolOfExchange;
+  // Lists finished limit orders among the trades and opens the pressed one.
+  onLimitOrderPress?: (item: IFetchLimitOrderRes) => void;
   // Height of a row the caller renders above the sibling lists that share this
   // tab set — Swap Pro renders the "Current token" row for the other two tabs
   // only. The empty state is offset by that row minus this list's own padding so
@@ -67,11 +81,13 @@ interface ISwapMarketHistoryListProps {
 const LIST_PADDING_Y = 8;
 
 const SwapMarketHistoryList = ({
+  onTradeAgain: onTradeAgainProp,
   showType,
   filterToken,
   isPushModal,
   siblingRowHeight,
   protocol,
+  onLimitOrderPress,
   firstSectionRightAction,
 }: ISwapMarketHistoryListProps) => {
   const intl = useIntl();
@@ -79,6 +95,8 @@ const SwapMarketHistoryList = ({
   const [{ swapHistoryAlertDismissed }] = useNotificationsAtom();
   const navigation =
     useAppNavigation<IPageNavigationProp<IModalSwapParamList>>();
+  const onTradeAgainFromContext = useSwapHistoryTradeAgainHandler();
+  const onTradeAgain = onTradeAgainProp ?? onTradeAgainFromContext;
   // The Stock tab pulls from the whole market (SWAP) bucket and then keeps only
   // stock items, because stock-pending updates may not carry protocol === STOCK.
   // Every other protocol filters as-is. Compute it once so the refresh key and
@@ -89,6 +107,15 @@ const SwapMarketHistoryList = ({
       : protocol;
   const { swapTxHistoryList, isLoading } =
     useSwapMarketHistoryList(effectiveProtocol);
+  const [{ swapLimitOrders, swapLimitOrdersAccountIdKey }] =
+    useInAppNotificationAtom();
+  const { shouldShowSwapLimitOrders } = useSwapLimitOrdersLocalDataVisibility(
+    swapLimitOrdersAccountIdKey,
+  );
+  const limitOrders =
+    onLimitOrderPress && shouldShowSwapLimitOrders
+      ? swapLimitOrders
+      : undefined;
   const sectionData = useMemo(() => {
     let filterData = filterSwapMarketHistoryItems({
       items: swapTxHistoryList ?? [],
@@ -141,23 +168,26 @@ const SwapMarketHistoryList = ({
       filterData?.filter(
         (item) => !SWAP_HISTORY_PENDING_STATUSES.includes(item.status),
       ) ?? [];
-    const groupByDay = otherData.reduce<Record<string, ISwapTxHistory[]>>(
-      (acc, item) => {
-        const date = new Date(item.date.created);
-        const monthDay = formatDate(date, {
-          hideTimeForever: true,
-        });
+    const groupByDay = (
+      limitOrders
+        ? mixSwapHistoryWithLimitOrders(otherData, limitOrders)
+        : otherData
+    ).reduce<Record<string, ISectionData['data']>>((acc, item) => {
+      const date = new Date(
+        isLimitOrderHistoryItem(item) ? item.createdAt : item.date.created,
+      );
+      const monthDay = formatDate(date, {
+        hideTimeForever: true,
+      });
 
-        if (!acc[monthDay]) {
-          acc[monthDay] = [];
-        }
+      if (!acc[monthDay]) {
+        acc[monthDay] = [];
+      }
 
-        acc[monthDay].push(item);
+      acc[monthDay].push(item);
 
-        return acc;
-      },
-      {},
-    );
+      return acc;
+    }, {});
 
     let result: ISectionData[] = Object.entries(groupByDay).map(
       ([title, data]) => ({
@@ -182,34 +212,54 @@ const SwapMarketHistoryList = ({
     effectiveProtocol,
     filterToken,
     intl,
+    limitOrders,
     protocol,
     showType,
     swapTxHistoryList,
   ]);
 
   const renderItem = useCallback(
-    ({ item }: { item: ISwapTxHistory }) => (
-      <SwapTxHistoryListCell
-        item={item}
-        onClickCell={() => {
-          if (isPushModal) {
-            navigation.pushModal(EModalRoutes.SwapModal, {
-              screen: EModalSwapRoutes.SwapHistoryDetail,
-              params: {
+    ({ item }: { item: ISwapTxHistory | IFetchLimitOrderRes }) =>
+      isLimitOrderHistoryItem(item) ? (
+        <SwapLimitOrderHistoryListCell
+          item={item}
+          onClickCell={() => onLimitOrderPress?.(item)}
+        />
+      ) : (
+        <SwapTxHistoryListCell
+          item={item}
+          onClickCell={() => {
+            if (isPushModal) {
+              navigation.pushModal(EModalRoutes.SwapModal, {
+                screen: EModalSwapRoutes.SwapHistoryDetail,
+                params: {
+                  txHistoryOrderId: item.swapInfo.orderId,
+                  txHistoryList: [...(swapTxHistoryList ?? [])],
+                  onTradeAgain,
+                },
+              });
+            } else {
+              navigation.push(EModalSwapRoutes.SwapHistoryDetail, {
                 txHistoryOrderId: item.swapInfo.orderId,
                 txHistoryList: [...(swapTxHistoryList ?? [])],
-              },
-            });
-          } else {
-            navigation.push(EModalSwapRoutes.SwapHistoryDetail, {
-              txHistoryOrderId: item.swapInfo.orderId,
-              txHistoryList: [...(swapTxHistoryList ?? [])],
-            });
-          }
-        }}
-      />
-    ),
-    [navigation, isPushModal, swapTxHistoryList],
+                onTradeAgain,
+              });
+            }
+          }}
+        />
+      ),
+    [
+      navigation,
+      isPushModal,
+      onLimitOrderPress,
+      onTradeAgain,
+      swapTxHistoryList,
+    ],
+  );
+  // Clearing removes trades only, so it needs one: limit orders come from the
+  // provider.
+  const hasTrades = sectionData.some(({ data }) =>
+    data.some((item) => !isLimitOrderHistoryItem(item)),
   );
   if (isLoading && !swapTxHistoryList?.length) {
     return (
@@ -270,9 +320,7 @@ const SwapMarketHistoryList = ({
                 {title}
               </Heading>
             </XStack>
-            {isFirstSection && firstSectionRightAction
-              ? firstSectionRightAction
-              : null}
+            {isFirstSection && hasTrades ? firstSectionRightAction : null}
           </XStack>
         );
       }}

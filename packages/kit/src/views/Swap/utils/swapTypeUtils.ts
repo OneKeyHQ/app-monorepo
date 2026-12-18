@@ -1,6 +1,12 @@
 import {
+  SWAP_PRO_ENABLED,
+  canNetworkEnterSwap,
   getSwapSupportCheckType,
+  getSwapTopTabType,
   getVisibleSwapTabSwitchType,
+  isSwapProModeActive,
+  isSwapTwapSupportedNetwork,
+  swapProFeatureConfig,
 } from '@onekeyhq/shared/src/utils/swapTypeUtils';
 import {
   EProtocolOfExchange,
@@ -14,7 +20,15 @@ import type {
 
 import { filterStockPayTokenCandidates } from '../hooks/swapStockChannelUtils';
 
-export { getSwapSupportCheckType, getVisibleSwapTabSwitchType };
+export {
+  SWAP_PRO_ENABLED,
+  getSwapSupportCheckType,
+  getSwapTopTabType,
+  getVisibleSwapTabSwitchType,
+  isSwapProModeActive,
+  isSwapTwapSupportedNetwork,
+  swapProFeatureConfig,
+};
 
 export function getVisibleSwapTabSwitchUpdate({
   currentSwapType,
@@ -40,15 +54,17 @@ export function getSwapNetworkSupportTabSwitchTypes({
   supportSingleSwap,
   supportCrossChainSwap,
   supportLimit,
+  supportTwap,
   supportStock,
 }: {
   supportSingleSwap?: boolean;
   supportCrossChainSwap?: boolean;
   supportLimit?: boolean;
+  supportTwap?: boolean;
   supportStock?: boolean;
 }) {
   const supportTypes: ESwapTabSwitchType[] = [];
-  if (supportSingleSwap || supportCrossChainSwap) {
+  if (canNetworkEnterSwap({ supportSingleSwap, supportCrossChainSwap })) {
     supportTypes.push(ESwapTabSwitchType.SWAP);
   }
   if (supportCrossChainSwap) {
@@ -56,6 +72,9 @@ export function getSwapNetworkSupportTabSwitchTypes({
   }
   if (supportLimit) {
     supportTypes.push(ESwapTabSwitchType.LIMIT);
+  }
+  if (supportTwap) {
+    supportTypes.push(ESwapTabSwitchType.TWAP);
   }
   if (supportStock) {
     supportTypes.push(ESwapTabSwitchType.STOCK);
@@ -74,6 +93,9 @@ export function getSwapExecutionType({
 }) {
   if (protocol === EProtocolOfExchange.LIMIT) {
     return ESwapTabSwitchType.LIMIT;
+  }
+  if (protocol === EProtocolOfExchange.TWAP) {
+    return ESwapTabSwitchType.TWAP;
   }
   if (protocol === EProtocolOfExchange.STOCK) {
     return ESwapTabSwitchType.STOCK;

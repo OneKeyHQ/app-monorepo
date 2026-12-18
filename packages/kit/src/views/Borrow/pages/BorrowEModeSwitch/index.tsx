@@ -3,8 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   Button,
+  Notice,
   Page,
   SizableText,
   Skeleton,
@@ -27,11 +27,14 @@ import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 
 import { DiscoveryBrowserProviderMirror } from '../../../Discovery/components/DiscoveryBrowserProviderMirror';
 import { EarnProviderMirror } from '../../../Earn/EarnProviderMirror';
+import {
+  EARN_FULL_WIDTH_BUTTONS,
+  EARN_HALF_BUTTON,
+} from '../../../Staking/components/EarnFormFooter';
 import { useEarnAccount } from '../../../Staking/hooks/useEarnAccount';
 
 import { EModeAssetsTable } from './EModeAssetsTable';
 import { EModeCategorySelect } from './EModeCategorySelect';
-import { EModeDescription } from './EModeDescription';
 import { EModeImpactSection } from './EModeImpactSection';
 import {
   E_MODE_PENDING_GUARD_ACTIONS,
@@ -196,6 +199,7 @@ function BorrowEModeSwitchView() {
     pendingCount,
     isLoading: pendingHistoryLoading,
     isPendingHistoryVerified,
+    refreshPending,
   } = useStakingPendingTxsByInfo({
     networkIds: [networkId],
     accountId,
@@ -256,6 +260,10 @@ function BorrowEModeSwitchView() {
     pendingCount,
     focusRevalidating: focusActivationPending && !returningFromPicker,
   });
+  // A pending-transaction read that failed or timed out says so and offers
+  // Retry: the footer stays closed, with no spinner that never ends
+  const pendingHistoryFailed =
+    pendingHistoryLoading === false && !isPendingHistoryVerified;
 
   useEffect(() => {
     if (selection.resetTarget && userSelection !== null) {
@@ -525,7 +533,7 @@ function BorrowEModeSwitchView() {
       />
       <Page.Body px="$5" gap="$5">
         {isError && eModeStatus ? (
-          <Alert
+          <Notice
             type="critical"
             title={intl.formatMessage({
               id: ETranslations.defi_emode_load_error,
@@ -537,6 +545,19 @@ function BorrowEModeSwitchView() {
             }}
           />
         ) : null}
+        {pendingHistoryFailed && !isError ? (
+          <Notice
+            type="critical"
+            title={intl.formatMessage({
+              id: ETranslations.defi_emode_load_error,
+            })}
+            action={{
+              primary: intl.formatMessage({ id: ETranslations.global_retry }),
+              primaryTestID: 'borrow-e-mode-pending-retry',
+              onPrimaryPress: () => void refreshPending(),
+            }}
+          />
+        ) : null}
         {showInitialSkeleton ? (
           <YStack gap="$3" py="$4">
             <Skeleton h="$12" w="100%" borderRadius="$3" />
@@ -545,7 +566,6 @@ function BorrowEModeSwitchView() {
         ) : null}
         {!showInitialSkeleton && selectedRow ? (
           <>
-            <EModeDescription />
             {/* The verdict on the selected category belongs to the selector, so
                 it sits right under it on the selector's own tighter spacing
                 rather than out in the page's rhythm. */}
@@ -561,9 +581,9 @@ function BorrowEModeSwitchView() {
                 onOpen={onOpenCategoryPicker}
               />
               {viewState === 'error' ? (
-                <Alert
+                <Notice
                   type="critical"
-                  icon="ErrorOutline"
+                  announce
                   title={intl.formatMessage({
                     id: ETranslations.defi_emode_load_error,
                   })}
@@ -577,11 +597,7 @@ function BorrowEModeSwitchView() {
                 />
               ) : null}
               {viewState === 'blocked' ? (
-                <Alert
-                  type="warning"
-                  icon="ErrorOutline"
-                  title={blockerTitle}
-                />
+                <Notice type="warning" announce title={blockerTitle} />
               ) : null}
             </YStack>
             <EModeImpactSection
@@ -600,11 +616,15 @@ function BorrowEModeSwitchView() {
         <Page.Footer>
           <Page.FooterActions
             onConfirmText={footerText}
+            buttonContainerProps={EARN_FULL_WIDTH_BUTTONS}
             confirmButtonProps={{
+              ...EARN_HALF_BUTTON,
               testID: 'borrow-e-mode-footer-confirm',
               onPress: onFooterConfirm,
               loading:
-                viewState === 'checking' || isSubmitting || pendingGuardActive,
+                viewState === 'checking' ||
+                isSubmitting ||
+                (pendingGuardActive && !pendingHistoryFailed),
               disabled: footerDisabled,
             }}
           />

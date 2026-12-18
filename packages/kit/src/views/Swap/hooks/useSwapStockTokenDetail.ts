@@ -1,12 +1,16 @@
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 
+import { rootNavigationRef } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { useLocaleVariant } from '@onekeyhq/kit/src/hooks/useLocaleVariant';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import { useRouteIsFocusedWhenEnabled } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import {
   buildMarketStockTokenMetadata,
   resolveMarketStockId,
 } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/resolveIsStockToken';
+import type { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { useAppIsLockedAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import {
   swrCacheUtils,
@@ -21,6 +25,7 @@ import {
   getStockTokenDetailDisplaySeed,
   isStockTokenDetailStateLanded,
 } from '../utils/stockTokenDetailFreshness';
+import { isSwapProviderSelectRouteActive } from '../utils/swapProviderSelectRoute';
 
 import { getTokenIdentityKey } from './swapStockChannelUtils';
 
@@ -46,11 +51,42 @@ function nextStockDetailMountId() {
   return `${Date.now()}-${stockDetailMountSerial}`;
 }
 
+type IStockDetailTtlClock = {
+  fetchedAt?: number;
+  pausedAt?: number;
+  pausedMs: number;
+};
+
+// Pauses the clock while polling is paused and restarts it for each fresh
+// detail. Runs during render, so a repeat with the same input is a no-op.
+function tickStockDetailTtlClock(
+  clock: IStockDetailTtlClock,
+  {
+    fetchedAt,
+    isPolling,
+    now,
+  }: { fetchedAt: number | undefined; isPolling: boolean; now: number },
+) {
+  if (clock.fetchedAt !== fetchedAt) {
+    clock.fetchedAt = fetchedAt;
+    clock.pausedMs = 0;
+    clock.pausedAt = clock.pausedAt === undefined ? undefined : now;
+  }
+  if (!isPolling) {
+    clock.pausedAt ??= now;
+  } else if (clock.pausedAt !== undefined) {
+    clock.pausedMs += now - clock.pausedAt;
+    clock.pausedAt = undefined;
+  }
+}
+
 export function useSwapStockTokenDetail({
   enabled = true,
+  providerSelectStoreName,
   token,
 }: {
   enabled?: boolean;
+  providerSelectStoreName?: EJotaiContextStoreNames;
   token?: ISwapToken;
 }) {
   const locale = useLocaleVariant().toLowerCase();
@@ -72,6 +108,40 @@ export function useSwapStockTokenDetail({
   // last-good snapshot used by the new token scope.
   const latestScopeRef = useRef(tokenDetailScope);
   latestScopeRef.current = tokenDetailScope;
+  const [appIsLocked] = useAppIsLockedAtom();
+  const subscribeToProviderSelectRoute = useCallback(
+    (onChange: () => void) => {
+      const unsubscribe =
+        providerSelectStoreName === undefined
+          ? undefined
+          : rootNavigationRef.current?.addListener('state', onChange);
+      return () => unsubscribe?.();
+    },
+    [providerSelectStoreName],
+  );
+  const getProviderSelectRouteActive = useCallback(
+    () =>
+      providerSelectStoreName !== undefined &&
+      isSwapProviderSelectRouteActive(providerSelectStoreName),
+    [providerSelectStoreName],
+  );
+  const isProviderSelectActive = useSyncExternalStore(
+    subscribeToProviderSelectRoute,
+    getProviderSelectRouteActive,
+  );
+  const isRouteFocused = useRouteIsFocusedWhenEnabled({ enabled: true });
+  const isPolling = isRouteFocused || (!appIsLocked && isProviderSelectActive);
+  // The TTL only counts while polling can refresh the detail. Its clock stops
+  // under a modal and resumes where it stopped, so the detail neither expires
+  // behind the modal nor flashes a market check on the way back.
+  const ttlClockRef = useRef<IStockDetailTtlClock>({ pausedMs: 0 });
+  const getTtlNow = (fetchedAt: number | undefined) => {
+    const clock = ttlClockRef.current;
+    const now = Date.now();
+    return clock.fetchedAt === fetchedAt
+      ? (clock.pausedAt ?? now) - clock.pausedMs
+      : now;
+  };
 
   const { result: tokenDetailState, setStopPolling } = usePromiseResult(
     async () => {
@@ -156,7 +226,8 @@ export function useSwapStockTokenDetail({
         if (
           lastGood?.scope === tokenDetailScope &&
           lastGood.fetchedAt &&
-          Date.now() - lastGood.fetchedAt <= SWAP_STOCK_DETAIL_LAST_GOOD_TTL_MS
+          getTtlNow(lastGood.fetchedAt) - lastGood.fetchedAt <=
+            SWAP_STOCK_DETAIL_LAST_GOOD_TTL_MS
         ) {
           return lastGood;
         }
@@ -181,6 +252,7 @@ export function useSwapStockTokenDetail({
       // Keep the interval identity stable so enabling a quote-driven detail
       // check starts immediately instead of preserving the old cadence.
       pollingInterval: SWAP_STOCK_DETAIL_POLLING_INTERVAL_MS,
+      overrideIsFocused: () => isPolling,
       resumeOnEffectReconnect: true,
       swrKey:
         isActive && tokenDetailScope
@@ -201,11 +273,17 @@ export function useSwapStockTokenDetail({
     setStopPolling(!isActive);
   }, [isActive, setStopPolling, tokenKey]);
 
+  tickStockDetailTtlClock(ttlClockRef.current, {
+    fetchedAt: tokenDetailState?.fetchedAt,
+    isPolling,
+    now: Date.now(),
+  });
   const landed = isStockTokenDetailStateLanded({
     state: tokenDetailState,
     scope: tokenDetailScope,
     mountId: mountIdRef.current,
     ttlMs: SWAP_STOCK_DETAIL_LAST_GOOD_TTL_MS,
+    now: getTtlNow(tokenDetailState?.fetchedAt),
   });
   const displayTokenDetail = getStockTokenDetailDisplaySeed({
     state: tokenDetailState,

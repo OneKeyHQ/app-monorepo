@@ -171,6 +171,30 @@ it('keeps the desktop scroll host when initial placeholders become cards', () =>
   expect(screen.getByTestId('banner')).toBeTruthy();
 });
 
+it('shows the rendered headline in the recovery cover instead of restarting it', () => {
+  const header = Object.assign(document.createElement('div'), {
+    measure: jest.fn(),
+    measureInWindow: jest.fn(),
+    measureLayout: jest.fn(),
+  });
+  const headline = document.createElement('div');
+  headline.textContent = 'Currently selected headline';
+  headline.style.transform = 'translateY(-28px)';
+  header.append(headline);
+  render(
+    <MarketBannerLayout
+      active
+      headerRef={{ current: header }}
+      stickyHeaderRef={{ current: null }}
+    >
+      <div>Table</div>
+    </MarketBannerLayout>,
+  );
+  expect(screen.getByText('Currently selected headline').style.transform).toBe(
+    'translateY(-28px)',
+  );
+});
+
 it.each([0, 690])(
   'keeps the banner aligned until pager insets are ready on entry and refocus (scrollLeft=%s)',
   async (scrollLeft) => {
@@ -232,6 +256,13 @@ it.each([0, 690])(
     jest
       .spyOn(stickyHeader, 'getBoundingClientRect')
       .mockReturnValue({ ...headerRect, height: 108, bottom: 108 });
+    const sourceHeader = () => (
+      <MarketBannerProvider>
+        <div data-testid="highlight-header">Selected headline</div>
+        <MarketBannerList compactTopSpacing />
+      </MarketBannerProvider>
+    );
+    const sourceView = render(sourceHeader(), { container: header });
     const page = (active: boolean) => (
       <MarketBannerProvider>
         <MarketBannerLayout
@@ -269,11 +300,19 @@ it.each([0, 690])(
     expect(screen.queryByTestId('skeleton')).toBeNull();
 
     mockState = populated();
+    sourceView.rerender(sourceHeader());
     const scrollHost = within(pager).getByTestId(
       MarketTestIDs.bannerScrollView,
     );
     scrollHost.scrollLeft = scrollLeft;
+    const sourceScroller = header.querySelector<HTMLElement>(
+      `[data-testid="${MarketTestIDs.bannerScrollView}"]`,
+    );
+    if (sourceScroller) sourceScroller.scrollLeft = scrollLeft;
     const expectAlignedCover = () => {
+      expect(
+        screen.getByTestId('highlight-header').closest('[aria-hidden="true"]'),
+      ).toBeTruthy();
       const cover = screen
         .getAllByTestId(MarketTestIDs.bannerScrollView)
         .find((element) => element !== scrollHost);
@@ -310,6 +349,119 @@ it.each([0, 690])(
     paintFrame();
     expect(screen.queryByTestId('banner')).toBeNull();
     expect(scrollHost.scrollLeft).toBe(scrollLeft);
+    expect(screen.queryByTestId('highlight-header')).toBeNull();
+  },
+);
+
+it.each([
+  {
+    label: 'Retina subpixel width drift from untransformedHeight()',
+    rectWidth: 1439.5,
+    offsetWidth: 1440,
+    headerHeight: 284,
+    stickyHeight: 164,
+    headerInset: `${284 / (1439.5 / 1440)}px`,
+    stickyInset: `${164 / (1439.5 / 1440)}px`,
+  },
+  {
+    label: 'exact integer insets with subpixel width layout',
+    rectWidth: 1439.5,
+    offsetWidth: 1440,
+    headerHeight: 284,
+    stickyHeight: 164,
+    headerInset: '284px',
+    stickyInset: '164px',
+  },
+  {
+    label: 'ancestor CSS transform scale with untransformed pager insets',
+    rectWidth: 1296,
+    offsetWidth: 1440,
+    headerHeight: 255.6,
+    stickyHeight: 147.6,
+    headerInset: '284px',
+    stickyInset: '164px',
+  },
+])(
+  'reveals the desktop pager when insets match under $label',
+  async ({
+    rectWidth,
+    offsetWidth,
+    headerHeight,
+    stickyHeight,
+    headerInset,
+    stickyInset,
+  }) => {
+    platformEnv.isNative = false;
+    mockIsSmallScreen = false;
+    mockState = populated();
+    const stackMethods = {
+      measure: jest.fn(),
+      measureInWindow: jest.fn(),
+      measureLayout: jest.fn(),
+    };
+    const header = Object.assign(document.createElement('div'), stackMethods);
+    const stickyHeader = Object.assign(
+      document.createElement('div'),
+      stackMethods,
+    );
+    Object.defineProperty(header, 'offsetWidth', { value: offsetWidth });
+    Object.defineProperty(stickyHeader, 'offsetWidth', { value: offsetWidth });
+    jest.spyOn(header, 'getBoundingClientRect').mockReturnValue({
+      x: 72.5,
+      y: 52.5,
+      top: 52.5,
+      left: 72.5,
+      right: 72.5 + rectWidth,
+      bottom: 52.5 + headerHeight,
+      width: rectWidth,
+      height: headerHeight,
+      toJSON: jest.fn(),
+    });
+    jest.spyOn(stickyHeader, 'getBoundingClientRect').mockReturnValue({
+      x: 72.5,
+      y: 52.5 + headerHeight,
+      top: 52.5 + headerHeight,
+      left: 72.5,
+      right: 72.5 + rectWidth,
+      bottom: 52.5 + headerHeight + stickyHeight,
+      width: rectWidth,
+      height: stickyHeight,
+      toJSON: jest.fn(),
+    });
+    render(
+      <MarketBannerProvider>
+        <MarketBannerLayout
+          headerRef={{ current: header }}
+          stickyHeaderRef={{ current: stickyHeader }}
+          active
+        >
+          <div data-testid="pager" data-collapsible-pager-active="true">
+            Table
+          </div>
+        </MarketBannerLayout>
+      </MarketBannerProvider>,
+    );
+    const pager = screen.getByTestId('pager');
+    expect(pager.closest('[aria-hidden="true"]')).toBeTruthy();
+
+    // Still hidden when insets are stale/mismatched.
+    await act(async () => {
+      pager.style.setProperty('--ok-collapsible-pager-header-inset', '200px');
+      pager.style.setProperty('--ok-collapsible-pager-sticky-inset', '0px');
+    });
+    expect(pager.closest('[aria-hidden="true"]')).toBeTruthy();
+
+    await act(async () => {
+      pager.style.setProperty(
+        '--ok-collapsible-pager-header-inset',
+        headerInset,
+      );
+      pager.style.setProperty(
+        '--ok-collapsible-pager-sticky-inset',
+        stickyInset,
+      );
+    });
+    expect(pager.closest('[aria-hidden="true"]')).toBeNull();
   },
 );
 

@@ -73,8 +73,8 @@ export const SettingTestIDs = {
   tabMenuBarTraySwitch: 'setting-tab-menu-bar-tray-switch',
   tabUseGasAccountByDefaultSwitch:
     'setting-tab-use-gas-account-by-default-switch',
-  tabSplitViewSwitch: 'setting-tab-split-view-switch',
   tabHapticFeedbackSwitch: 'setting-tab-haptic-feedback-switch',
+  tabSidebarLabelsSwitch: 'setting-tab-sidebar-labels-switch',
 
   // Dev split bundle test page
   devSplitBundleRefreshBtn: 'setting-dev-split-bundle-refresh-btn',

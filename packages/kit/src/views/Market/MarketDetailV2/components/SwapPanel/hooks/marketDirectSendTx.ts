@@ -42,7 +42,6 @@ import { calculateFeeForSend } from '@onekeyhq/shared/src/utils/feeUtils';
 import { applyCustomPriorityFeeToGasInfo } from '@onekeyhq/shared/src/utils/marketPresetFeeUtils';
 import type {
   IEstimateFeeParams,
-  IEstimateGasResp,
   IFeeAlgo,
   IFeeCkb,
   IFeeDot,
@@ -107,6 +106,9 @@ type IMarketDirectSendParams = {
     gasInfos: IMarketGasInfoEntry[],
     unsignedTxs?: IUnsignedTxPro[],
   ) => Promise<void>;
+  validateFinalUnsignedTx?: (
+    unsignedTx: IUnsignedTxPro,
+  ) => void | Promise<void>;
   gasAccountAnalytics?: {
     fiatCurrency?: string;
     nativeBalance?: string;
@@ -203,7 +205,6 @@ function buildGasInfo(
     feeAlgo?: IFeeAlgo[];
     feeDot?: IFeeDot[];
     feeBudget?: IFeeSui[];
-    megafuelEligible?: IEstimateGasResp['megafuelEligible'];
     payer?: IGasPayer;
     gasAccountEligible?: boolean;
     gasAccountQuote?: IGasAccountQuote;
@@ -238,10 +239,8 @@ function buildGasInfo(
     customPriorityFee,
     estimateFeeParams,
   });
-  // Preserve both sponsorship formats, including MegaFuel responses without payer.
   return {
     ...gasInfo,
-    megafuelEligible: gasRes.megafuelEligible,
     payer: gasRes.payer,
     gasAccountEligible: gasRes.gasAccountEligible,
     gasAccountQuote: gasRes.gasAccountQuote,
@@ -1225,6 +1224,7 @@ async function updateUnsignedTxAndSendTx({
   onBeforeGasAccountFallback,
   gasAccountAnalytics,
   onBeforeSignAndSend,
+  validateFinalUnsignedTx,
   onBroadcast,
   preserveBroadcastTxIdOnError,
   rejectFeeInfoOverflow,
@@ -1240,6 +1240,7 @@ async function updateUnsignedTxAndSendTx({
   onBeforeGasAccountFallback?: () => Promise<void>;
   gasAccountAnalytics?: IMarketDirectSendParams['gasAccountAnalytics'];
   onBeforeSignAndSend?: IMarketDirectSendParams['onBeforeSignAndSend'];
+  validateFinalUnsignedTx?: IMarketDirectSendParams['validateFinalUnsignedTx'];
   onBroadcast?: IMarketDirectSendParams['onBroadcast'];
   preserveBroadcastTxIdOnError?: boolean;
   rejectFeeInfoOverflow?: boolean;
@@ -1254,6 +1255,7 @@ async function updateUnsignedTxAndSendTx({
       feeInfo,
       tronResourceRentalInfo,
     });
+  await validateFinalUnsignedTx?.(updatedUnsignedTxItem);
 
   const {
     totalNative,
@@ -1360,6 +1362,7 @@ async function updateUnsignedTxAndSendTx({
         context: gasAccountAnalyticsContext,
         gasAccountUiState,
         send: async (uiState) => {
+          await validateFinalUnsignedTx?.(updatedUnsignedTxItem);
           await onBeforeSignAndSend?.();
           return backgroundApiProxy.serviceSend.signAndSendTransaction({
             ...sendTxParams,
@@ -1444,6 +1447,7 @@ export async function sendMarketDirectUnsignedTxs({
   tronResourceRentalInfo,
   useDefaultRpc,
   validateFinalGasInfos,
+  validateFinalUnsignedTx,
   quoteResult,
   gasAccountAnalytics,
   onBeforeSignAndSend,
@@ -1481,7 +1485,7 @@ export async function sendMarketDirectUnsignedTxs({
     isSwapGasAccountCandidate({
       swapInfo: tx.swapInfo,
       quoteResult,
-      hasApproveTx: !!approveUnsignedTxArr?.length,
+      approveTxCount: approveUnsignedTxArr?.length,
     }),
   );
 
@@ -1526,6 +1530,7 @@ export async function sendMarketDirectUnsignedTxs({
       await updateUnsignedTxAndSendTx({
         rejectFeeInfoOverflow,
         onBeforeSignAndSend,
+        validateFinalUnsignedTx,
         onBroadcast,
         preserveBroadcastTxIdOnError,
         shouldReportSendError,
@@ -1548,7 +1553,6 @@ export async function sendMarketDirectUnsignedTxs({
                           payer: 'user',
                           gasAccountEligible: false,
                           gasAccountQuote: undefined,
-                          megafuelEligible: undefined,
                         },
                       }
                     : item,

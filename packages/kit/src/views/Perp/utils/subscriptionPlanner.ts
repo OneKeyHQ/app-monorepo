@@ -35,6 +35,9 @@ export interface ITradeSubscriptionPlan {
 export function planTradeSubscriptions(params: {
   activeInstrument: IActiveTradeInstrument;
   hasAccount: boolean;
+  /** The floating window shows live data wherever the page is. */
+  hasFloatingChart?: boolean;
+  balanceNeedsMarks?: boolean;
   orderBookOptions?: IPerpsActiveOrderBookOptionsAtom;
   viewState: ITradeRouteViewState;
 }): ITradeSubscriptionPlan {
@@ -54,16 +57,20 @@ export function planTradeSubscriptions(params: {
   // (perps + spot) depends on spotTotalUsd from this subscription.
   const spotEnabled = hasAccount;
   const spotAssetCtxsEnabled =
+    Boolean(hasAccount && params.balanceNeedsMarks) ||
     isSpot ||
     isSpotSelectorOpen ||
     isAllSelectorOpen ||
-    viewState.favoritesBarSpotActive;
+    viewState.favoritesBarSpotActive ||
+    viewState.chartPanelsSpotActive ||
+    viewState.floatingChartPanelsSpotActive;
   const enableLedgerUpdates =
     hasAccount && viewState.infoPanelTab === 'Account';
 
-  const shouldSyncSubscriptions = viewState.routeFocused
-    ? shouldSyncSelectorSubscriptions || Boolean(instrumentCoin)
-    : shouldSyncSelectorSubscriptions;
+  const shouldSyncSubscriptions =
+    viewState.routeFocused || params.hasFloatingChart
+      ? shouldSyncSelectorSubscriptions || Boolean(instrumentCoin)
+      : shouldSyncSelectorSubscriptions;
 
   return {
     enableLedgerUpdates,

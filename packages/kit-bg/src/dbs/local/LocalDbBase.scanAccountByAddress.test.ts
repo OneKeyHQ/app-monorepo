@@ -1,0 +1,59 @@
+import { LocalDbBase } from './LocalDbBase';
+import { ELocalDBStoreNames } from './localDBStoreNames';
+
+import type { IDBAccount, ILocalDBGetAllRecordsParams } from './types';
+
+const TRON_ADDRESS = 'TPJkcqRHFfuE2xfgVzs6AA6tbJowz9pmH1';
+
+const TRON_ACCOUNT = {
+  id: "hd-1--m/44'/195'/0'/0/0",
+  name: 'Account #1',
+  type: 'simple',
+  coinType: '195',
+  impl: 'tron',
+  address: TRON_ADDRESS,
+  indexedAccountId: 'hd-1--0',
+} as unknown as IDBAccount;
+
+class ScanTestLocalDb extends LocalDbBase {
+  override readyDb = Promise.resolve(this as any);
+
+  override async reset(): Promise<void> {}
+
+  override async getAllRecords<T extends ELocalDBStoreNames>(
+    params: ILocalDBGetAllRecordsParams<T>,
+  ): Promise<any> {
+    return {
+      records:
+        params.name === ELocalDBStoreNames.Account ? [{ ...TRON_ACCOUNT }] : [],
+    };
+  }
+
+  override async saveAccountAddresses(): Promise<void> {}
+
+  scan(networkId: string) {
+    return (
+      this as unknown as {
+        scanAccountEntriesByAddress: (params: {
+          networkId: string;
+          address: string;
+          normalizedAddress: string;
+        }) => Promise<Array<[string, string]>>;
+      }
+    ).scanAccountEntriesByAddress({
+      networkId,
+      address: TRON_ADDRESS,
+      normalizedAddress: TRON_ADDRESS,
+    });
+  }
+}
+
+describe('LocalDbBase address scan fallback', () => {
+  it('does not match an account of another chain with the same address', async () => {
+    const db = new ScanTestLocalDb();
+    await expect(db.scan('neo--860833102')).resolves.toEqual([]);
+    await expect(db.scan('tron--0x2b6653dc')).resolves.toEqual([
+      ['hd-1', 'hd-1--0'],
+    ]);
+  });
+});

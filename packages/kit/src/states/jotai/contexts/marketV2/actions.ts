@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 
 import { cloneDeep } from 'lodash';
 
@@ -55,6 +55,31 @@ export const homeResettingFlags: Record<string, number> = {};
 
 const uniqByFn = getMarketWatchlistKey;
 
+function isSameWatchListV2(
+  prev: IMarketWatchListItemV2[] | undefined,
+  next: IMarketWatchListItemV2[],
+): boolean {
+  if (!prev || prev.length !== next.length) {
+    return false;
+  }
+  for (let i = 0; i < prev.length; i += 1) {
+    const a = prev[i];
+    const b = next[i];
+    if (
+      a.chainId !== b.chainId ||
+      a.contractAddress !== b.contractAddress ||
+      a.assetId !== b.assetId ||
+      a.stockId !== b.stockId ||
+      a.perpsCoin !== b.perpsCoin ||
+      a.isNative !== b.isNative ||
+      a.sortIndex !== b.sortIndex
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 let watchQueue: Promise<unknown> = Promise.resolve();
 const watchOps = new Map<string, [boolean, Promise<unknown>]>();
 
@@ -109,10 +134,13 @@ class ContextJotaiActionsMarketV2 extends ContextJotaiActionsBase {
         tokenAddress: string;
         networkId: string;
         isNative: boolean;
+        legacyDetail?: { tokenAddress: string; swrKey: string };
       },
     ) => {
       const detail = get(tokenDetailAtom());
       const preview = get(tokenDetailPreviewAtom());
+      const legacyDetail = retainedTarget?.legacyDetail;
+      const detailSwrKey = get(tokenDetailSwrScopeAtom());
       // Retained routes may reconnect their effects without changing identity.
       // Read the shared store now: another route may have owned it while hidden.
       if (
@@ -120,6 +148,9 @@ class ContextJotaiActionsMarketV2 extends ContextJotaiActionsBase {
         get(tokenAddressAtom()) === retainedTarget.tokenAddress &&
         get(networkIdAtom()) === retainedTarget.networkId &&
         get(isNativeAtom()) === Boolean(retainedTarget.isNative) &&
+        (!legacyDetail ||
+          !detailSwrKey ||
+          detailSwrKey === legacyDetail.swrKey) &&
         (!detail ||
           isSameMarketTokenDetail({
             tokenDetail: detail,
@@ -131,9 +162,35 @@ class ContextJotaiActionsMarketV2 extends ContextJotaiActionsBase {
       ) {
         return;
       }
+      const retainedDetail =
+        detail &&
+        retainedTarget &&
+        legacyDetail &&
+        detailSwrKey === legacyDetail.swrKey &&
+        get(networkIdAtom()) === retainedTarget.networkId &&
+        get(tokenAddressAtom()) === legacyDetail.tokenAddress &&
+        get(isNativeAtom()) === retainedTarget.isNative &&
+        (isSameMarketTokenDetail({
+          tokenDetail: detail,
+          tokenAddress: legacyDetail.tokenAddress,
+          networkId: retainedTarget.networkId,
+        }) ||
+          (retainedTarget.isNative &&
+            (isSameMarketTokenDetail({
+              tokenDetail: detail,
+              ...retainedTarget,
+            }) ||
+              (detail.isNative === true &&
+                detail.networkId === retainedTarget.networkId))))
+          ? { ...detail, address: retainedTarget.tokenAddress }
+          : undefined;
       set(tokenDetailRequestIdAtom(), get(tokenDetailRequestIdAtom()) + 1);
-      set(tokenDetailAtom(), undefined);
-      set(tokenDetailPreviewAtom(), payload);
+      set(tokenDetailAtom(), retainedDetail);
+      set(
+        tokenDetailSwrScopeAtom(),
+        retainedDetail ? legacyDetail?.swrKey : undefined,
+      );
+      set(tokenDetailPreviewAtom(), retainedDetail ? undefined : payload);
       set(tokenDetailLoadingAtom(), false);
       set(tokenDetailWebsocketAtom(), undefined);
       set(perpsInfoAtom(), undefined);
@@ -312,6 +369,7 @@ class ContextJotaiActionsMarketV2 extends ContextJotaiActionsBase {
         networkId?: string;
         price: string;
         lastUpdated?: number;
+        chartMode: NonNullable<IMarketTokenDetail['chartPriceMode']>;
       },
     ) => {
       const tokenDetail = get(tokenDetailAtom());
@@ -342,7 +400,7 @@ class ContextJotaiActionsMarketV2 extends ContextJotaiActionsBase {
       set(tokenDetailAtom(), {
         ...tokenDetail,
         price: payload.price,
-        priceObservedAt: chartPriceUpdatedAt,
+        chartPriceMode: payload.chartMode,
         priceConverted: getMarketTokenConvertedPrice(
           payload.price,
           priceConversionRate,
@@ -631,7 +689,10 @@ class ContextJotaiActionsMarketV2 extends ContextJotaiActionsBase {
         set(perpsInfoAtom(), perpsInfo);
         if (options?.swrKey) {
           marketTokenDetailSnapshotCache.set(options.swrKey, {
-            token: tokenData,
+            token: {
+              ...tokenData,
+              widgetDetailQuote: finalTokenData.widgetDetailQuote,
+            },
             websocket: websocketConfig,
             perpsInfo,
           });
@@ -686,7 +747,12 @@ class ContextJotaiActionsMarketV2 extends ContextJotaiActionsBase {
 
   // Existing WatchList Actions
   flushWatchListV2Atom = contextAtomMethod(
-    (_, set, payload: IMarketWatchListItemV2[]) => {
+    (get, set, payload: IMarketWatchListItemV2[]) => {
+      // Avoid emitting a fresh empty/identical snapshot on focus refreshes;
+      // new array references bypass watchlist hook focus throttling and re-trigger loading.
+      if (isSameWatchListV2(get(marketWatchListV2Atom()).data, payload)) {
+        return;
+      }
       const result = { data: payload };
       set(marketWatchListV2Atom(), result);
     },
@@ -1072,6 +1138,20 @@ export function useWatchListV2Actions() {
     addPerpsIntoWatchListV2,
     removePerpsFromWatchListV2,
   });
+}
+
+export function useRefreshWatchListV2OnEvents(
+  actions: ReturnType<typeof useWatchListV2Actions>,
+) {
+  useEffect(() => {
+    const refresh = () => actions.current.refreshWatchListV2();
+    appEventBus.on(EAppEventBusNames.RefreshMarketWatchList, refresh);
+    appEventBus.on(EAppEventBusNames.MarketWatchListV2Changed, refresh);
+    return () => {
+      appEventBus.off(EAppEventBusNames.RefreshMarketWatchList, refresh);
+      appEventBus.off(EAppEventBusNames.MarketWatchListV2Changed, refresh);
+    };
+  }, [actions]);
 }
 
 export function useTokenDetailActions() {

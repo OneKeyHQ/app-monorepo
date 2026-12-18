@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { CONTEXT_ATOM_COLD_START_CACHE_KEYS } from '@onekeyhq/shared/src/consts/jotaiConsts';
@@ -10,6 +10,10 @@ import {
   normalizeSwapColdStartCacheSnapshot,
 } from '@onekeyhq/shared/src/utils/swapColdStartCacheSnapshotUtils';
 import type { ISwapSelectedTokensColdStartContext } from '@onekeyhq/shared/src/utils/swapColdStartCacheSnapshotUtils';
+import {
+  isXmrSwapNetwork,
+  normalizeXmrSwapToken,
+} from '@onekeyhq/shared/src/utils/swapXmrUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
 import type {
@@ -28,12 +32,18 @@ import {
 } from '../utils/swapBalanceDisplayCacheUtils';
 import {
   type ISwapDefaultConfigStatus,
+  SWAP_DEFAULT_CONFIG_WAIT_MS,
   buildSwapDefaultLimitSelectedTokens,
   buildSwapDefaultSelectedTokensFromHomeAccount,
   shouldDeferSwapAutomaticDefaultTokens,
 } from '../utils/swapColdStartTokenCacheUtils';
 
 const COLD_START_SCOPED_KEY_SEPARATOR = '::';
+// Outlasts Swap's own wait for its config (and the empty-account retry, also
+// 2s): with equal deadlines this one, started first, showed "Select token"
+// for a frame before the fallback pair landed and replaced it.
+export const SWAP_INITIAL_SELECTION_WAIT_MS =
+  SWAP_DEFAULT_CONFIG_WAIT_MS + 1000;
 const SWAP_STORE_SCOPE_KEY = 'store:swap';
 const ACCOUNT_SELECTOR_HOME_SCOPE_KEY = 'store:accountSelector@home';
 const ACCOUNT_SELECTOR_SWAP_SCOPE_KEY = 'store:accountSelector@swap';
@@ -493,16 +503,28 @@ export function getSwapColdStartDisplayTokensFromGlobalSnapshot({
     }
 
     if (!displayTokens.fromToken && candidateTokens.fromToken?.symbol) {
-      displayTokens.fromToken = candidateTokens.fromToken;
+      displayTokens.fromToken = normalizeXmrSwapToken(
+        candidateTokens.fromToken,
+      );
     }
     if (!displayTokens.toToken && candidateTokens.toToken?.symbol) {
-      displayTokens.toToken = candidateTokens.toToken;
+      displayTokens.toToken = normalizeXmrSwapToken(candidateTokens.toToken);
     }
     if (displayTokens.fromToken && displayTokens.toToken) {
       break;
     }
   }
 
+  if (
+    displayTokens.toToken?.isNative &&
+    displayTokens.toToken.balanceMultiplier !== undefined &&
+    isXmrSwapNetwork(displayTokens.fromToken?.networkId)
+  ) {
+    displayTokens.toToken = {
+      ...displayTokens.toToken,
+      balanceMultiplier: undefined,
+    };
+  }
   return displayTokens;
 }
 
@@ -597,11 +619,13 @@ function resolveTokenSelectionState(
 }
 
 export function useSwapColdStartDisplayTokens({
+  allowInitialSelectionTimeout = true,
   fromToken,
   initialSelectedTokensSynced = false,
   swapType,
   toToken,
 }: {
+  allowInitialSelectionTimeout?: boolean;
   fromToken?: ISwapToken;
   initialSelectedTokensSynced?: boolean;
   swapType?: ESwapTabSwitchType;
@@ -609,6 +633,24 @@ export function useSwapColdStartDisplayTokens({
 }) {
   const [defaultConfigStatus] = useSwapDefaultConfigStatusAtom();
   const scope = useSwapColdStartScopeKey();
+  const isAwaitingInitialSwapSelection =
+    allowInitialSelectionTimeout &&
+    swapType === ESwapTabSwitchType.SWAP &&
+    !initialSelectedTokensSynced;
+  const [unresolvedPairWaitExpired, setUnresolvedPairWaitExpired] =
+    useState(false);
+  useEffect(() => {
+    setUnresolvedPairWaitExpired(false);
+    if (!isAwaitingInitialSwapSelection) {
+      return;
+    }
+    // Bound only the presentation wait; token/account initialization stays active.
+    const timer = setTimeout(
+      () => setUnresolvedPairWaitExpired(true),
+      SWAP_INITIAL_SELECTION_WAIT_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [isAwaitingInitialSwapSelection, scope]);
   const hasResolvedFromTokenRef = useRef(Boolean(fromToken?.symbol));
   const hasResolvedToTokenRef = useRef(Boolean(toToken?.symbol));
   const previousDisplayFromTokenRef = useRef<ISwapToken | undefined>(
@@ -702,9 +744,11 @@ export function useSwapColdStartDisplayTokens({
   };
   const isInitialFromTokenSelectionPending =
     !displayTokens.displayFromToken?.symbol &&
+    !(isAwaitingInitialSwapSelection && unresolvedPairWaitExpired) &&
     (defaultConfigStatus === 'pending' || !hasResolvedFromTokenRef.current);
   const isInitialToTokenSelectionPending =
     !displayTokens.displayToToken?.symbol &&
+    !(isAwaitingInitialSwapSelection && unresolvedPairWaitExpired) &&
     (defaultConfigStatus === 'pending' || !hasResolvedToTokenRef.current);
 
   return {

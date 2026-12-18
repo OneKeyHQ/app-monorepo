@@ -17,24 +17,54 @@ const Browser = LazyLoadRootTabPage(
 const DiscoveryDashboard = LazyLoadRootTabPage(
   () => import('../../../views/Discovery/pages/Dashboard/DashboardContainer'),
 );
+// The browse routes share list UI and stay lazy as one renderer chunk.
 const EarnProtocols = LazyLoadRootTabPage(
-  () => import('../../../views/Earn/pages/EarnProtocols'),
+  () =>
+    import(
+      /* webpackChunkName: "defi-earn-lists" */ '../../../views/Earn/pages/EarnProtocols'
+    ),
   earnLazyPageFallback,
 );
 const EarnTokens = LazyLoadRootTabPage(
-  () => import('../../../views/Earn/pages/EarnTokens'),
+  () =>
+    import(
+      /* webpackChunkName: "defi-earn-lists" */ '../../../views/Earn/pages/EarnTokens'
+    ),
   earnLazyPageFallback,
 );
 const EarnFixedRateTokens = LazyLoadRootTabPage(
-  () => import('../../../views/Earn/pages/EarnFixedRateTokens'),
+  () =>
+    import(
+      /* webpackChunkName: "defi-earn-lists" */ '../../../views/Earn/pages/EarnFixedRateTokens'
+    ),
   earnLazyPageFallback,
 );
 const EarnAllProtocols = LazyLoadRootTabPage(
-  () => import('../../../views/Earn/pages/EarnAllProtocols'),
+  () =>
+    import(
+      /* webpackChunkName: "defi-earn-lists" */ '../../../views/Earn/pages/EarnAllProtocols'
+    ),
+  earnLazyPageFallback,
+);
+const EarnHoldings = LazyLoadRootTabPage(
+  () =>
+    import(
+      /* webpackChunkName: "defi-earn-lists" */ '../../../views/Earn/pages/EarnHoldings'
+    ),
+  earnLazyPageFallback,
+);
+const EarnLoans = LazyLoadRootTabPage(
+  () =>
+    import(
+      /* webpackChunkName: "defi-earn-lists" */ '../../../views/Earn/pages/EarnLoans'
+    ),
   earnLazyPageFallback,
 );
 const EarnProtocolTokens = LazyLoadRootTabPage(
-  () => import('../../../views/Earn/pages/EarnProtocolTokens'),
+  () =>
+    import(
+      /* webpackChunkName: "defi-earn-lists" */ '../../../views/Earn/pages/EarnProtocolTokens'
+    ),
   earnLazyPageFallback,
 );
 const EarnProtocolDetails = LazyLoadRootTabPage(
@@ -79,6 +109,17 @@ export const discoveryRouters: ITabSubNavigatorConfig<any, any>[] = [
     name: ETabEarnRoutes.EarnAllProtocols,
     component: EarnAllProtocols,
     headerShown: !platformEnv.isNative,
+  },
+  // Their own Page.Header, as My portfolio
+  {
+    name: ETabEarnRoutes.EarnHoldings,
+    component: EarnHoldings,
+    headerShown: true,
+  },
+  {
+    name: ETabEarnRoutes.EarnLoans,
+    component: EarnLoans,
+    headerShown: true,
   },
   {
     name: ETabEarnRoutes.EarnProtocolTokens,

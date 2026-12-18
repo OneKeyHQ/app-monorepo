@@ -19,6 +19,7 @@ import {
   loadPurchasesSdkWeb,
   loadPurchasesSdkWebForEmbeddedPurchase,
 } from '../purchasesSdk/purchasesSdkWebLoader';
+import { purchaseWithStripeLoadingGuard } from '../purchasesSdk/purchaseWithStripeLoadingGuard';
 
 import primePaymentUtils from './primePaymentUtils';
 
@@ -281,8 +282,9 @@ export function usePrimePaymentMethods(): IUsePrimePayment {
         };
         // TODO check package user is Matched to id
         // TODO check if user has already purchased
-        const purchase =
-          await Purchases.getSharedInstance().purchase(purchaseParams);
+        const purchase = await purchaseWithStripeLoadingGuard(() =>
+          Purchases.getSharedInstance().purchase(purchaseParams),
+        );
 
         primePaymentUtils.trackPrimeSubscriptionSuccess({
           ...primePaymentUtils.extractWebPaywallPrice(paywallPackage),
@@ -300,7 +302,6 @@ export function usePrimePaymentMethods(): IUsePrimePayment {
         // visa: 4242424242424242
         return purchase;
       } catch (error) {
-        console.error('purchasePaywallPackage ERROR', error);
         primePaymentUtils.trackPrimeSubscriptionFailed({
           error,
           paymentMethod: 'stripe',
@@ -308,8 +309,6 @@ export function usePrimePaymentMethods(): IUsePrimePayment {
           featureName,
           cardCheckoutFlow: 'embedded',
         });
-        // TODO alert error
-        // errorToastUtils.toastIfError(error);
         throw error;
       } finally {
         // will block stripe modal

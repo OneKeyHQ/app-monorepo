@@ -1,73 +1,28 @@
 #!/usr/bin/env node
-/* cspell:words podspec podspecs */
 /* eslint-disable onekey/no-raw-error */
 
-const { spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
-const yaml = require('yaml');
-
-const devVendorConfig = require('../dev-vendor.config');
-
-const { signAndVerifyIosSimulatorApp } = require('./mobile-dev-shell-resource');
+const {
+  IosBuildCancelledError,
+  buildIosSimulator,
+} = require('./build-ios-dev-shell');
+const { installIosPods } = require('./install-ios-dev-shell-pods');
+const {
+  MOBILE_ROOT,
+  REPO_ROOT,
+  assertDirectory,
+  getNativeBuildEnvironment,
+  runChecked,
+  runForOutput,
+} = require('./mobile-dev-shell-build-utils');
 const {
   getPlatformArtifact,
   getShellCompatibility,
 } = require('./native-dev-shell');
 
-const MOBILE_ROOT = path.resolve(__dirname, '..');
-const REPO_ROOT = path.resolve(MOBILE_ROOT, '../..');
 const WEB_EMBED_BUILD = path.join(REPO_ROOT, 'apps/web-embed/web-build');
-const IOS_PRODUCTION_INFO_PLIST = path.join(
-  MOBILE_ROOT,
-  'ios/OneKeyWallet/Info.plist',
-);
-const IOS_DEV_ONLY_INFO_PLIST_KEYS = [
-  'ONEKEY_DEV_BG_HMR',
-  'ONEKEY_DEV_VENDOR_SCHEMA_VERSION',
-  'ONEKEY_DEV_VENDOR_STRATEGY_VERSION',
-  'ONEKEY_NATIVE_CONTRACT_KEY',
-];
-
-function runChecked(command, args, options = {}) {
-  const result = spawnSync(command, args, {
-    cwd: REPO_ROOT,
-    encoding: 'utf8',
-    stdio: 'inherit',
-    ...options,
-  });
-  if (result.status !== 0 || result.error) {
-    throw new Error(
-      `[buildMobileDevShell] Command failed: ${command} ${args[0] || ''}`,
-      { cause: result.error },
-    );
-  }
-}
-
-function runForOutput(command, args, options = {}) {
-  const result = spawnSync(command, args, {
-    cwd: REPO_ROOT,
-    encoding: 'utf8',
-    ...options,
-  });
-  if (result.status !== 0 || result.error) {
-    throw new Error(
-      `[buildMobileDevShell] Command failed: ${command} ${args[0] || ''}`,
-      { cause: result.error },
-    );
-  }
-  return result.stdout.trim();
-}
-
-function assertDirectory(directoryPath, label) {
-  const stat = fs.lstatSync(directoryPath);
-  if (!stat.isDirectory() || stat.isSymbolicLink()) {
-    throw new Error(
-      `[buildMobileDevShell] ${label} is not a regular directory.`,
-    );
-  }
-}
 
 function syncWebEmbedAssets() {
   assertDirectory(WEB_EMBED_BUILD, 'web-embed build');
@@ -101,93 +56,14 @@ function listFiles(directoryPath) {
   return files;
 }
 
-function getNativeBuildEnvironment(env = process.env) {
-  return {
-    ...env,
-    ANDROID_CHANNEL: 'direct',
-    ENABLE_NATIVE_BACKGROUND_THREAD: 'true',
-    NODE_ENV: 'production',
-    ONEKEY_DEV_BG_HMR: 'false',
-    ONEKEY_DEV_SHELL: 'true',
-    ONEKEY_DEV_VENDOR: 'false',
-    ONEKEY_STARTUP_PROFILE: 'false',
-    SENTRY_DISABLE_AUTO_UPLOAD: 'true',
-  };
-}
-
-function getIosDevShellInfoPlistEntries(nativeContractKey) {
-  if (!/^[0-9a-f]{64}$/u.test(nativeContractKey)) {
-    throw new Error('[buildMobileDevShell] Invalid iOS native contract key.');
-  }
-  return [
-    ['ONEKEY_DEV_BG_HMR', 'bool', 'false'],
-    [
-      'ONEKEY_DEV_VENDOR_SCHEMA_VERSION',
-      'integer',
-      String(devVendorConfig.SCHEMA_VERSION),
-    ],
-    [
-      'ONEKEY_DEV_VENDOR_STRATEGY_VERSION',
-      'integer',
-      String(devVendorConfig.STRATEGY_VERSION),
-    ],
-    ['ONEKEY_NATIVE_CONTRACT_KEY', 'string', nativeContractKey],
-  ];
-}
-
-function assertIosProductionInfoPlistIsolated() {
-  const productionInfoPlist = fs.readFileSync(
-    IOS_PRODUCTION_INFO_PLIST,
-    'utf8',
-  );
-  for (const key of IOS_DEV_ONLY_INFO_PLIST_KEYS) {
-    if (productionInfoPlist.includes(`<key>${key}</key>`)) {
-      throw new Error(
-        `[buildMobileDevShell] Production Info.plist contains dev-only key: ${key}`,
-      );
-    }
-  }
-}
-
-function injectIosDevShellInfoPlist({ appDirectory, nativeContractKey }) {
-  const infoPlistPath = path.join(appDirectory, 'Info.plist');
-  const stat = fs.lstatSync(infoPlistPath);
-  if (!stat.isFile() || stat.isSymbolicLink()) {
-    throw new Error(
-      '[buildMobileDevShell] iOS Simulator app Info.plist is not a regular file.',
-    );
-  }
-  for (const [key, type, value] of getIosDevShellInfoPlistEntries(
-    nativeContractKey,
-  )) {
-    runChecked('/usr/bin/plutil', [
-      '-replace',
-      key,
-      `-${type}`,
-      value,
-      infoPlistPath,
-    ]);
-  }
-  runChecked('/usr/bin/plutil', ['-lint', infoPlistPath]);
-  return infoPlistPath;
-}
-
-function getIosBuildSettings() {
-  return [
-    'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG ONEKEY_DEV_SHELL',
-    // Xcode must embed simulated entitlements before ad-hoc signing.
-    'CODE_SIGNING_ALLOWED=YES',
-    'CODE_SIGN_IDENTITY=-',
-  ];
-}
-
-function buildAndroid({ artifactPath }) {
+function buildAndroid({ artifactPath, refreshGradleDependencies }) {
   runChecked(
     './gradlew',
     [
       'assembleProdDebug',
       '-PreactNativeArchitectures=arm64-v8a',
       '--console=plain',
+      ...(refreshGradleDependencies ? ['--refresh-dependencies'] : []),
     ],
     {
       cwd: path.join(MOBILE_ROOT, 'android'),
@@ -224,106 +100,13 @@ function buildAndroid({ artifactPath }) {
   fs.copyFileSync(apks[0], artifactPath);
 }
 
-function refreshStaleIosPodspecs(iosDirectory) {
-  const lockPath = path.join(iosDirectory, 'Podfile.lock');
-  const manifestPath = path.join(iosDirectory, 'Pods/Manifest.lock');
-  if (!fs.existsSync(lockPath) || !fs.existsSync(manifestPath)) return;
-  const lock = yaml.parse(fs.readFileSync(lockPath, 'utf8'));
-  const installed = yaml.parse(fs.readFileSync(manifestPath, 'utf8'));
-  for (const [name, source] of Object.entries(lock['EXTERNAL SOURCES'] || {})) {
-    if (
-      source[':podspec'] &&
-      /^[A-Za-z0-9_.+-]+$/u.test(name) &&
-      lock['SPEC CHECKSUMS']?.[name] !== installed['SPEC CHECKSUMS']?.[name]
-    ) {
-      // CocoaPods otherwise reuses an obsolete external spec after a branch switch.
-      fs.rmSync(
-        path.join(iosDirectory, 'Pods/Local Podspecs', `${name}.podspec.json`),
-        {
-          force: true,
-        },
-      );
-    }
-  }
-}
-
-function installIosPods() {
-  const iosDirectory = path.join(MOBILE_ROOT, 'ios');
-  refreshStaleIosPodspecs(iosDirectory);
-  runChecked('pod', ['install', '--deployment'], { cwd: iosDirectory });
-}
-
-function buildIosSimulator({ artifactPath, nativeContractKey }) {
-  if (process.platform !== 'darwin') {
-    throw new Error(
-      '[buildMobileDevShell] iOS Simulator shell requires macOS.',
-    );
-  }
-  const iosDirectory = path.join(MOBILE_ROOT, 'ios');
-  assertIosProductionInfoPlistIsolated();
-  runChecked(
-    'xcodebuild',
-    [
-      '-workspace',
-      'OneKeyWallet.xcworkspace',
-      '-configuration',
-      'Debug',
-      '-scheme',
-      'OneKeyWallet',
-      '-destination',
-      'generic/platform=iOS Simulator',
-      '-derivedDataPath',
-      './outputs',
-      'ARCHS=arm64',
-      'ONLY_ACTIVE_ARCH=YES',
-      ...getIosBuildSettings(),
-    ],
-    {
-      cwd: iosDirectory,
-      env: getNativeBuildEnvironment(),
-    },
-  );
-  const appDirectory = path.join(
-    iosDirectory,
-    'outputs/Build/Products/Debug-iphonesimulator/OneKeyWallet.app',
-  );
-  packageIosSimulatorApp({ appDirectory, artifactPath, nativeContractKey });
-}
-
-function packageIosSimulatorApp({
-  appDirectory,
-  artifactPath,
-  nativeContractKey,
-}) {
-  assertDirectory(appDirectory, 'iOS Simulator app');
-  injectIosDevShellInfoPlist({ appDirectory, nativeContractKey });
-  const architectures = runForOutput('lipo', [
-    '-archs',
-    path.join(appDirectory, 'OneKeyWallet'),
-  ]);
-  if (architectures !== 'arm64') {
-    throw new Error(
-      `[buildMobileDevShell] iOS Simulator app architecture is invalid: ${architectures}.`,
-    );
-  }
-  // Injecting Info.plist invalidates Xcode's signature; sign the final archive contents.
-  signAndVerifyIosSimulatorApp(appDirectory);
-  runChecked('ditto', [
-    '-c',
-    '-k',
-    '--sequesterRsrc',
-    '--keepParent',
-    appDirectory,
-    artifactPath,
-  ]);
-}
-
 async function buildMobileDevShell({
   outputDirectory = path.join(MOBILE_ROOT, 'out-dir-bundle/dev-shell'),
   platform,
+  refreshGradleDependencies = false,
   skipPods = false,
 }) {
-  if (platform === 'ios' && !skipPods) installIosPods();
+  if (platform === 'ios' && !skipPods) await installIosPods();
   const compatibility = getShellCompatibility({ platform });
   const platformArtifact = getPlatformArtifact(platform);
   fs.mkdirSync(outputDirectory, { recursive: true });
@@ -333,9 +116,10 @@ async function buildMobileDevShell({
   );
   fs.rmSync(artifactPath, { force: true });
   syncWebEmbedAssets();
-  if (platform === 'android') buildAndroid({ artifactPath });
-  else {
-    buildIosSimulator({
+  if (platform === 'android') {
+    buildAndroid({ artifactPath, refreshGradleDependencies });
+  } else {
+    await buildIosSimulator({
       artifactPath,
       nativeContractKey: compatibility.nativeContractKey,
     });
@@ -344,16 +128,39 @@ async function buildMobileDevShell({
 }
 
 function parseArgs(argv = process.argv.slice(2)) {
-  if (argv[0] !== 'build') {
+  const command = argv[0];
+  if (command === 'install-pods') {
+    const values = { command, deployment: true, podVersion: undefined };
+    for (let index = 1; index < argv.length; index += 1) {
+      const argument = argv[index];
+      if (argument === '--no-deployment') {
+        values.deployment = false;
+      } else if (argument === '--pod-version') {
+        values.podVersion = argv[index + 1];
+        if (!values.podVersion) {
+          throw new Error(
+            '[buildMobileDevShell] --pod-version requires a value.',
+          );
+        }
+        index += 1;
+      } else {
+        throw new Error(`[buildMobileDevShell] Unknown option: ${argument}`);
+      }
+    }
+    return values;
+  }
+  if (command !== 'build') {
     throw new Error(
-      'Usage: build-mobile-dev-shell.js build --platform <android|ios> [--output <directory>] [--result <file>] [--skip-pods]',
+      'Usage: build-mobile-dev-shell.js <build --platform <android|ios> [--output <directory>] [--result <file>] [--skip-pods] [--refresh-gradle-dependencies] | install-pods [--no-deployment] [--pod-version <version>]>',
     );
   }
-  const values = { skipPods: false };
+  const values = { command, skipPods: false };
   for (let index = 1; index < argv.length; index += 1) {
     const argument = argv[index];
     if (argument === '--skip-pods') {
       values.skipPods = true;
+    } else if (argument === '--refresh-gradle-dependencies') {
+      values.refreshGradleDependencies = true;
     } else if (!['--output', '--platform', '--result'].includes(argument)) {
       throw new Error(`[buildMobileDevShell] Unknown option: ${argument}`);
     } else {
@@ -367,9 +174,15 @@ function parseArgs(argv = process.argv.slice(2)) {
   if (!['android', 'ios'].includes(values.platform)) {
     throw new Error('[buildMobileDevShell] --platform must be android or ios.');
   }
+  if (values.refreshGradleDependencies && values.platform !== 'android') {
+    throw new Error(
+      '[buildMobileDevShell] --refresh-gradle-dependencies requires --platform android.',
+    );
+  }
   return {
     outputDirectory: values.output,
     platform: values.platform,
+    refreshGradleDependencies: values.refreshGradleDependencies ?? false,
     resultPath: values.result,
     skipPods: values.skipPods,
   };
@@ -377,6 +190,12 @@ function parseArgs(argv = process.argv.slice(2)) {
 
 async function main() {
   const args = parseArgs();
+  if (args.command === 'install-pods') {
+    await installIosPods(path.join(MOBILE_ROOT, 'ios'), args.podVersion, {
+      deployment: args.deployment,
+    });
+    return;
+  }
   const result = await buildMobileDevShell(args);
   if (args.resultPath) {
     await fs.promises.mkdir(path.dirname(path.resolve(args.resultPath)), {
@@ -392,20 +211,19 @@ async function main() {
 
 if (require.main === module) {
   main().catch((error) => {
+    if (error instanceof IosBuildCancelledError) {
+      process.kill(process.pid, error.signal);
+      return;
+    }
     console.error(error);
-    process.exit(1);
+    // Let queued stdout/stderr writes (such as captured pod output) flush to pipes before exiting.
+    process.exitCode = 1;
   });
 }
 
 module.exports = {
-  assertIosProductionInfoPlistIsolated,
   buildMobileDevShell,
-  getIosBuildSettings,
-  getIosDevShellInfoPlistEntries,
-  getNativeBuildEnvironment,
-  injectIosDevShellInfoPlist,
-  packageIosSimulatorApp,
+  installIosPods,
   parseArgs,
-  refreshStaleIosPodspecs,
   syncWebEmbedAssets,
 };

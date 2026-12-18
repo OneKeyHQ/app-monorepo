@@ -1,5 +1,7 @@
+import { toMarketRowKey } from '@onekeyhq/kit/src/components/NativePerpsMarketList/marketRowKey';
 import { resolveMarketStockId } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/resolveIsStockToken';
 import { getPresetNetworks } from '@onekeyhq/shared/src/config/presetNetworks';
+import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenAddressUtils';
 import type {
   IMarketBasicConfigNetwork,
   IMarketTokenListItem,
@@ -8,13 +10,22 @@ import type {
 import type { IMarketTimeRangeValue } from '../../../types';
 import type { IMarketToken } from '../MarketTokenData';
 
-export function marketTokenKey(item: IMarketToken) {
-  if (item.assetId) return `asset:${item.assetId}`;
-  if (item.stockId) return `stock:${item.stockId}`;
-  return item.perpsCoin
-    ? `perps:${item.perpsCoin}`
-    : `${item.networkId}:${(item.address || '').toLowerCase()}:${item.isNative ? 1 : 0}`;
+export function marketTokenKey(
+  item: Pick<
+    IMarketToken,
+    'assetId' | 'stockId' | 'perpsCoin' | 'networkId' | 'address' | 'isNative'
+  >,
+) {
+  if (item.assetId) return toMarketRowKey(`asset:${item.assetId}`);
+  if (item.stockId) return toMarketRowKey(`stock:${item.stockId}`);
+  return toMarketRowKey(
+    item.perpsCoin
+      ? `perps:${item.perpsCoin}`
+      : `${item.networkId}:${normalizeTokenContractAddress({ networkId: item.networkId, contractAddress: item.address }) ?? ''}:${item.isNative ? 1 : 0}`,
+  );
 }
+
+export { toMarketRowKey };
 
 // Helper function to check if token is native and get normalized address for matching
 // Only uses fallback address length check when isNative field is not present (undefined)
@@ -22,10 +33,19 @@ export function marketTokenKey(item: IMarketToken) {
 export function getNativeTokenInfo(
   isNativeField: boolean | undefined,
   address: string | undefined,
+  networkId?: string,
 ) {
   const isNative =
     isNativeField !== undefined ? isNativeField : (address?.length ?? 0) < 30;
-  const normalizedAddress = isNative ? '' : (address ?? '').toLowerCase();
+  let normalizedAddress = '';
+  if (!isNative) {
+    normalizedAddress = networkId
+      ? (normalizeTokenContractAddress({
+          networkId,
+          contractAddress: address,
+        }) ?? '')
+      : (address ?? '').toLowerCase();
+  }
   return { isNative, normalizedAddress };
 }
 
@@ -361,7 +381,12 @@ export function transformApiItemToToken(
       : undefined;
 
   return {
-    id: `${item.address}${item.name}${tokenNetworkLogoUri}${item.symbol}`,
+    id: marketTokenKey({
+      networkId: tokenNetworkId,
+      address: item.address,
+      isNative: item.isNative,
+      stockId: resolveMarketStockId(item),
+    }),
     name: item.name,
     symbol: item.symbol,
     address: item.address,

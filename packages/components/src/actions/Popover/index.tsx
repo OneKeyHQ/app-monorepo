@@ -1,11 +1,8 @@
 /* cspell:ignore hoverable */
 import type { ReactElement } from 'react';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import {
-  OverlayView,
-  useNestedOverlayLevel,
-} from '@onekeyfe/react-native-native-overlay';
+import { useNestedOverlayLevel } from '@onekeyfe/react-native-native-overlay';
 import { FocusScope } from '@tamagui/focus-scope';
 import { useWindowDimensions } from 'react-native';
 
@@ -18,6 +15,7 @@ import { OVERLAY_SHEET_MAX_WIDTH } from '../../hooks/useOverlayWidthClass';
 import { ScrollView } from '../../layouts/ScrollView';
 import { SizableText, XStack, YStack } from '../../primitives';
 import { assertOverlayProps } from '../../shared/assertOverlayProps';
+import { HostedOverlayView as OverlayView } from '../../shared/HostedOverlayView';
 import { IconButton } from '../IconButton';
 import { Trigger } from '../Trigger';
 
@@ -123,6 +121,7 @@ function RawPopover({
   renderContent,
   floatingPanelProps,
   sheetProps,
+  sheetContentHeight,
   sheetContentScrollable = true,
   openPopover,
   closePopover,
@@ -131,6 +130,7 @@ function RawPopover({
   allowFlip = true,
   showHeader = true,
   offset: offsetProp,
+  webPresentation,
   hoverable,
   keepChildrenMounted: keepChildrenMountedProp,
   nativeAnchorRect,
@@ -139,13 +139,24 @@ function RawPopover({
   const isOpen = Boolean(isOpenProp);
   useDeferredGuideBlocker(isOpen);
   const offset = offsetProp ?? 8;
-  // 'lazy' keeps the content once opened; mounting it up front is equivalent.
-  const keepChildrenMounted = Boolean(keepChildrenMountedProp);
+  const [hasOpened, setHasOpened] = useState(isOpen);
+  useEffect(() => {
+    if (isOpen && !hasOpened) {
+      setHasOpened(true);
+    }
+  }, [hasOpened, isOpen]);
+  // 'lazy' defers mounting parked content until the first open, then keeps it mounted.
+  const keepChildrenMounted =
+    keepChildrenMountedProp === 'lazy'
+      ? hasOpened
+      : Boolean(keepChildrenMountedProp);
   const theme = useTheme();
   const { md } = useMedia();
   const { bottom } = useSafeAreaInsets();
   const { height: viewportHeight } = useWindowDimensions();
-  const isSheet = usingSheet && md;
+  const isSheet = webPresentation
+    ? webPresentation === 'sheet'
+    : usingSheet && md;
   const level = useNestedOverlayLevel();
   const triggerRef = useRef<ViewInstance | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
@@ -188,6 +199,11 @@ function RawPopover({
           1,
           (viewportHeight * (sheetProps?.snapPoints?.[0] ?? 80)) / 100,
         ),
+        sheetContentHeight === undefined
+          ? Infinity
+          : Math.ceil(sheetContentHeight) +
+              sheetHeaderHeight +
+              (bottom || SHEET_BOTTOM_MARGIN),
       )
     : undefined;
   const sheetScrollViewMaxHeight = Math.max(
@@ -211,9 +227,14 @@ function RawPopover({
     offset,
     allowFlip,
   });
+  // Without a trigger, hovering the anchor element opens the panel.
+  const webAnchorRef = useMemo(
+    () => ({ current: webAnchorElement ?? null }),
+    [webAnchorElement],
+  );
   const cancelHover = useHoverOpen({
     hoverable: isSheet ? undefined : (hoverable as IPopoverHoverable),
-    triggerRef,
+    triggerRef: renderTrigger ? triggerRef : webAnchorRef,
     panel,
     open: isOpen,
     onOpen: openPopover ?? noop,

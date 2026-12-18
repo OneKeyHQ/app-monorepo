@@ -323,3 +323,117 @@ it('retries a stalled asset list instead of retaining its pending lookup', async
     jest.useRealTimers();
   }
 });
+
+// Public test vectors: the BIP39 reference phrase and secp256k1 private key 1.
+const TEST_MNEMONIC =
+  'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+const TEST_HEX_KEY = `0x${'0'.repeat(63)}1`;
+
+describe('market search with a wallet credential', () => {
+  beforeEach(() => {
+    mockGet.mockReset();
+  });
+
+  it.each([
+    ['recovery phrase', TEST_MNEMONIC],
+    ['private key', TEST_HEX_KEY],
+  ])('does not send a %s', async (_, query) => {
+    const service = new ServiceMarket({ backgroundApi: {} });
+    await expect(service.searchToken(query)).resolves.toEqual([]);
+    await expect(service.searchV2Token(query)).resolves.toEqual([]);
+    expect(mockGet).not.toHaveBeenCalled();
+  });
+
+  it("sends a token's own 32-byte hex address when the caller allows it", async () => {
+    const service = new ServiceMarket({ backgroundApi: {} });
+    mockGet.mockResolvedValue({ data: { data: [] } });
+    await service.searchV2Token(TEST_HEX_KEY, { allowHex64Query: true });
+    expect(mockGet).toHaveBeenCalledWith(
+      '/utility/v2/market/search',
+      expect.objectContaining({ params: { query: TEST_HEX_KEY } }),
+    );
+
+    // The option covers that shape only.
+    mockGet.mockClear();
+    await expect(
+      service.searchV2Token(TEST_MNEMONIC, { allowHex64Query: true }),
+    ).resolves.toEqual([]);
+    expect(mockGet).not.toHaveBeenCalled();
+  });
+});
+
+describe('resolveNativeMarketAssetId and getCanonicalNativeWatchlistNetworkId', () => {
+  const makeAssetDetail = (
+    assetId: string,
+    symbol: string,
+    networkIds: string[],
+    isNative = true,
+  ): IMarketAssetDetailData => {
+    const variants = networkIds.map((networkId, index) => ({
+      ...bitcoinDetail.selectedVariant,
+      variantId: `${assetId}-${networkId}`,
+      networkId,
+      networkSymbol: symbol,
+      isNative,
+      isDefault: index === 0,
+    }));
+    return {
+      ...bitcoinDetail,
+      asset: { assetId, name: symbol, symbol, logoUrl: '' },
+      selectedVariant: variants[0],
+      variants,
+    };
+  };
+
+  it('resolves native coins via local network metadata and returns canonical native network IDs', async () => {
+    const { service, list, detail } = createService();
+    list.mockResolvedValue({
+      list: [
+        { ...bitcoinAsset, assetId: 'xrp', symbol: 'XRP' },
+        { ...bitcoinAsset, assetId: 'eth', symbol: 'ETH' },
+      ],
+      total: 2,
+    });
+    detail.mockImplementation(async ({ assetId }) => {
+      if (assetId === 'xrp') return makeAssetDetail('xrp', 'XRP', ['xrp--0']);
+      if (assetId === 'bitcoin') return bitcoinDetail;
+      if (assetId === 'usdc') {
+        return makeAssetDetail('usdc', 'USDC', ['evm--1'], false);
+      }
+      return makeAssetDetail('eth', 'ETH', ['evm--1', 'evm--42161']);
+    });
+
+    await expect(
+      service.resolveNativeMarketAssetId({ networkId: 'xrp--0' }),
+    ).resolves.toBe('xrp');
+    await expect(
+      service.resolveNativeMarketAssetId({
+        networkId: 'evm--42161',
+        symbol: 'ETH',
+      }),
+    ).resolves.toBe('eth');
+    await expect(
+      service.getCanonicalNativeWatchlistNetworkId({ assetId: 'xrp' }),
+    ).resolves.toBe('xrp--0');
+    await expect(
+      service.getCanonicalNativeWatchlistNetworkId({ assetId: 'bitcoin' }),
+    ).resolves.toBe('btc--0');
+    await expect(
+      service.getCanonicalNativeWatchlistNetworkId({ assetId: 'eth' }),
+    ).resolves.toBe('evm--1');
+    await expect(
+      service.getCanonicalNativeWatchlistNetworkId({ assetId: 'usdc' }),
+    ).resolves.toBeUndefined();
+  });
+
+  it('skips testnets without querying Market APIs', async () => {
+    const { service, list } = createService();
+    await expect(
+      service.resolveNativeMarketAssetId({
+        networkId: 'evm--11155111',
+        symbol: 'ETH',
+      }),
+    ).resolves.toBeUndefined();
+    expect(list).not.toHaveBeenCalled();
+  });
+});

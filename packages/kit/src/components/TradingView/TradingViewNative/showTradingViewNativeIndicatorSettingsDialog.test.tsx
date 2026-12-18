@@ -97,6 +97,8 @@ describe('showTradingViewNativeIndicatorSettingsDialog', () => {
     expect(props.maxActiveSubIndicatorCount).toBeNull();
     expect(props.displayMode).toBe('focused');
     expect(props.initialIndicatorId).toBe('RSI');
+    // The sheet edits one indicator; it has no list to add instances to.
+    expect(props.enableIndicatorInstances).toBe(false);
     expect(mockShowDialog.mock.calls[0][0].floatingPanelProps).toEqual(
       expect.objectContaining({ maxWidth: '100%', width: '100%' }),
     );
@@ -121,6 +123,20 @@ describe('showTradingViewNativeIndicatorSettingsDialog', () => {
     }).props;
     expect(props?.displayMode).toBe('full');
     expect(props?.dialogRef).toBe(dialogRef);
+  });
+
+  it('lets the full editor add instances and opens on the pressed pane', () => {
+    showTradingViewNativeIndicatorSettingsDialog({
+      initialIndicatorId: 'MACD#2',
+      intl: { formatMessage: ({ id }) => id },
+      onConfirm: jest.fn(),
+      value: { indicators: [], schemaVersion: 1 },
+    });
+    const props = mockShowDialog.mock.calls[0][0].dialogContainer?.({
+      ref: { current: null },
+    }).props;
+    expect(props?.enableIndicatorInstances).toBe(true);
+    expect(props?.initialIndicatorId).toBe('MACD#2');
   });
 
   it.each(['perps', 'market', 'swap'] as const)(

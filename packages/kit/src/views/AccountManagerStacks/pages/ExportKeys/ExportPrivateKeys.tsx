@@ -31,6 +31,7 @@ import useRecoveryPhraseProtected from '@onekeyhq/kit/src/hooks/useRecoveryPhras
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
 import type { IAccountDeriveTypes } from '@onekeyhq/kit-bg/src/vaults/types';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
+import { getRetiredPresetNetwork } from '@onekeyhq/shared/src/config/presetNetworks';
 import {
   EOneKeyErrorClassNames,
   type IOneKeyError,
@@ -346,6 +347,11 @@ function ExportPrivateKeysPage({
               disabled={isImportedAccount}
               editable={!isImportedAccount}
               networkIds={networkIds}
+              fixedNetwork={
+                isImportedAccount
+                  ? getRetiredPresetNetwork(account?.createAtNetwork)
+                  : undefined
+              }
             />
           </Form.Field>
 

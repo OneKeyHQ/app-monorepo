@@ -25,6 +25,44 @@ function desired(entry, records, locales) {
   );
 }
 
+// The approval covers one onekey-i18n branch and release channel.
+function assertTarget(plan, client) {
+  const approved = plan.central;
+  const current = {
+    base: client.base ?? 'main',
+    channel: client.channel ?? 'latest',
+  };
+  if (approved.base !== current.base || approved.channel !== current.channel)
+    throw new Error(
+      `The plan was approved for onekey-i18n ${approved.base} (${approved.channel} release), but this shell targets ${current.base} (${current.channel} release). Set ONEKEY_I18N_BASE and ONEKEY_I18N_CHANNEL as they were for the preview, or prepare another preview.`,
+    );
+}
+
+// The client that checks the project before apply writes or pulls. A plan
+// prepared before targets were recorded has an unknown target, so apply only
+// continues it when an earlier apply opened its PR, and checks it against that
+// PR's pinned commit instead of the shell's release.
+function projectClient(plan, client, proposal, clientAt) {
+  if (plan.central) {
+    assertTarget(plan, client);
+    return client;
+  }
+  if (proposal?.commit && clientAt) return clientAt(proposal.commit);
+  throw new Error(
+    'The plan predates recording its onekey-i18n branch and release channel, so its target is unknown. Prepare another preview.',
+  );
+}
+
+// verifyLocal reads only the plan's languages. A pull that brought another one
+// (or a language added since) means the plan no longer covers the catalog, on
+// the first apply and on a rerun alike.
+function assertPlanLocales(plan, root) {
+  if (digest(loadCatalog(root).locales) !== digest(plan.locales))
+    throw new Error(
+      "Language coverage changed: the local catalog no longer has exactly the plan's languages. Prepare another preview.",
+    );
+}
+
 async function verifyProject(plan, client, root) {
   const project = await client.project();
   const locales = loadCatalog(root).locales;
@@ -121,6 +159,8 @@ async function applyPlan({
   client,
   root = ROOT,
   pullImpl = pull,
+  // Client reading an onekey-i18n commit; resumes plans that predate targets.
+  clientAt,
 }) {
   if (!approval)
     throw new Error(
@@ -148,8 +188,10 @@ async function applyPlan({
     status: 'preflight',
     operations: [],
   };
+  // Set once the receipt file is known to be this plan's and not finished;
+  // until then a failure must leave the file as it is (it may record an open PR).
+  let owned = false;
   try {
-    await verifyProject(plan, client, root);
     if (fs.existsSync(receiptFile)) {
       const previous = readJson(receiptFile);
       if (previous.approval !== approval)
@@ -168,11 +210,18 @@ async function applyPlan({
       // A finished apply opened an onekey-i18n PR whose content main may not
       // have yet; the pulled local files are what can still be checked.
       if (previous.status === 'complete') {
+        // Only re-verifies local files. A plan without a recorded target (which
+        // may have finished without a PR) can't be checked and is left as before.
+        if (plan.central) assertTarget(plan, client);
+        assertPlanLocales(plan, root);
         verifyLocal(plan, root);
         return previous;
       }
       if (previous.proposal) receipt.proposal = previous.proposal;
     }
+    const checked = projectClient(plan, client, receipt.proposal, clientAt);
+    owned = true;
+    await verifyProject(plan, checked, root);
     if (workspace(root).branch !== plan.workspace.branch)
       throw new Error('Current branch differs from the preview.');
     assertHashes(root, plan.sourceFiles, 'Source');
@@ -193,16 +242,19 @@ async function applyPlan({
         commit: receipt.proposal?.commit,
       }),
     );
+    assertPlanLocales(plan, root);
     receipt.verification = verifyLocal(plan, root, before);
     receipt.status = 'complete';
     receipt.finishedAt = new Date().toISOString();
     writeJson(receiptFile, receipt);
     return receipt;
   } catch (error) {
-    receipt.failedStage = receipt.status;
-    receipt.status = 'failed';
-    receipt.error = error.message;
-    writeJson(receiptFile, receipt);
+    if (owned) {
+      receipt.failedStage = receipt.status;
+      receipt.status = 'failed';
+      receipt.error = error.message;
+      writeJson(receiptFile, receipt);
+    }
     throw error;
   } finally {
     fs.closeSync(lock);
@@ -266,19 +318,99 @@ async function writeEntries(plan, client, receipt, receiptFile) {
   }
 }
 
+const JIRA_BROWSE_URL = 'https://onekeyhq.atlassian.net/browse/';
+// Jira project keys that may appear in app-monorepo branch names. Only listed
+// projects are matched: a generic `[A-Z]+-?\d+` pattern would also take words
+// such as `beta2`, `es2022` or `fix-1234` for issue keys.
+const JIRA_PROJECTS = ['OK'];
+const JIRA_KEY = new RegExp(
+  `(?<![A-Za-z0-9])(${JIRA_PROJECTS.join('|')})-?(\\d+)(?![A-Za-z0-9])`,
+  'gi',
+);
+
+/**
+ * Removes Jira issue keys (`OK-123`, `ok123`) from a branch name. GitHub for
+ * Jira links and transitions issues named in a PR's title, commits or branch,
+ * and only app-monorepo / app-modules PRs may do that, so onekey-i18n PRs
+ * carry the keys in their body instead (which it does not scan).
+ */
+// Any key-like run in a finished name, also one only followed by more
+// characters (`ok-12ab`), which is how the plan key may extend a branch hint.
+const JIRA_KEY_PREFIX = new RegExp(
+  `(?<![A-Za-z0-9])(${JIRA_PROJECTS.join('|')})-?\\d`,
+  'i',
+);
+
+function stripJiraKeys(branch) {
+  const keys = [];
+  let current = branch;
+  // Removing a key and its separators can join a new one (`OK-OK-1-2`), so
+  // repeat until nothing is left to remove.
+  for (;;) {
+    let found = false;
+    const stripped = current.replace(JIRA_KEY, (_match, project, number) => {
+      const key = `${project.toUpperCase()}-${number}`;
+      if (!keys.includes(key)) keys.push(key);
+      found = true;
+      return '';
+    });
+    if (!found) break;
+    current = stripped
+      .split('/')
+      .map((part) =>
+        part
+          .replace(/[-_.]{2,}/g, (run) => run[0])
+          .replace(/^[-_.]+|[-_.]+$/g, ''),
+      )
+      .filter(Boolean)
+      .join('/');
+  }
+  return { branch: current, keys };
+}
+
 function proposalFor(plan) {
-  const branch = plan.workspace.branch;
+  const approval = plan.approval.slice(0, 12);
+  const { branch, keys } = stripJiraKeys(plan.workspace.branch);
+  // Names that would still read as a key (an empty branch, or one the hint's
+  // separator rewrite turns into a key, as `OK/1` into `OK-1`) fall back to
+  // stable, key-free ones.
+  const keyFree = (text) => !JIRA_KEY_PREFIX.test(text);
+  const fallback = `plan-${approval}`;
+  const label = branch && keyFree(branch) ? branch : fallback;
+  const hintOf = (name) => `app-${name.replace(/[^A-Za-z0-9._-]+/g, '-')}`;
+  const hint = branch ? hintOf(branch) : 'app';
+  // `i18n/<hint>-<approval>` must stay a valid git ref; with the hint's
+  // characters only `..` can break it.
+  const branchHint =
+    keyFree(`${hint}-${approval}`) && !hint.includes('..') ? hint : 'app';
+  // What apply named this plan's branch and commit before keys were removed,
+  // so a rerun of a plan an earlier version started finds its PR.
+  const legacyHint = hintOf(plan.workspace.branch);
   return {
-    title: `feat: app copy from ${branch}`,
+    title: `feat: app copy from ${label}`,
     body: [
-      `Copy for app-monorepo branch \`${branch}\` (${plan.mode} mode, approval \`${plan.approval.slice(0, 12)}\`).`,
+      branch
+        ? `Copy for app-monorepo branch \`${branch}\` (${plan.mode} mode, approval \`${approval}\`).`
+        : `Copy for app-monorepo (${plan.mode} mode, approval \`${approval}\`).`,
+      ...(keys.length
+        ? ['', ...keys.map((key) => `Jira: ${JIRA_BROWSE_URL}${key}`)]
+        : []),
       '',
       ...plan.entries.map((entry) => `- \`${entry.key}\``),
       '',
     ].join('\n'),
-    branchHint: `app-${branch.replace(/[^A-Za-z0-9._-]+/g, '-')}`,
+    branchHint,
     // One branch per approved plan, so a rerun finds the PR it already opened.
-    key: plan.approval.slice(0, 12),
+    key: approval,
+    previous:
+      legacyHint === branchHint
+        ? []
+        : [
+            {
+              branchHint: legacyHint,
+              title: `feat: app copy from ${plan.workspace.branch}`,
+            },
+          ],
   };
 }
 
@@ -309,4 +441,6 @@ module.exports = {
   verifyRemote,
   verifyProject,
   inspectEntry,
+  proposalFor,
+  stripJiraKeys,
 };

@@ -10,6 +10,7 @@ import {
   handleOneKeyStoreLink,
   openUrlExternal,
   openUrlInApp,
+  openUrlInSystemBrowser,
   setForceSystemBrowserForDebug,
 } from './openUrlUtils';
 
@@ -82,6 +83,21 @@ describe('openUrlExternal (native)', () => {
       IN_APP_BROWSER_OPTIONS,
     );
     expect(mockOpenURL).not.toHaveBeenCalled();
+  });
+
+  test('awaits the OS handoff and distinguishes invalid links from execution failures', async () => {
+    const failure = new Error('Synthetic browser launch failure');
+    mockOpenURL.mockRejectedValueOnce(failure);
+    await expect(openUrlInSystemBrowser('https://')).resolves.toBe(false);
+    expect(mockOpenURL).not.toHaveBeenCalled();
+    await expect(openUrlInSystemBrowser('https://example.com')).rejects.toBe(
+      failure,
+    );
+    await expect(openUrlInSystemBrowser('https://example.com')).resolves.toBe(
+      true,
+    );
+    expect(mockOpenURL).toHaveBeenCalledTimes(2);
+    expect(mockOpenBrowserAsync).not.toHaveBeenCalled();
   });
 
   test('opens http URLs in the in-app browser', async () => {

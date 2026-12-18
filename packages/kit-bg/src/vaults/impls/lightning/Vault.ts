@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
 import { sha256 } from '@noble/hashes/sha256';
 import BigNumber from 'bignumber.js';
-import { isEmpty } from 'lodash';
+import { isEmpty, isNil } from 'lodash';
 
 import {
   getBtcForkNetwork,
@@ -34,6 +34,12 @@ import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import bufferUtils from '@onekeyhq/shared/src/utils/bufferUtils';
 import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
+import type { ILightningInvoiceLocalDecoded } from '@onekeyhq/shared/src/utils/lnUrlUtils';
+import {
+  decodeLightningInvoice,
+  getLightningInvoiceNetwork,
+  normalizeLightningInput,
+} from '@onekeyhq/shared/src/utils/lnUrlUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import type { INetworkAccount } from '@onekeyhq/shared/types/account';
 import type {
@@ -70,7 +76,6 @@ import { KeyringHd } from './KeyringHd';
 import { KeyringImported } from './KeyringImported';
 import { KeyringWatching } from './KeyringWatching';
 import ClientLightning from './sdkLightning/ClientLightning';
-import { findLnurl, isLightningAddress } from './sdkLightning/lnurl';
 
 import type { IDBWalletType } from '../../../dbs/local/types';
 import type { KeyringBase } from '../../base/KeyringBase';
@@ -210,16 +215,12 @@ export default class Vault extends VaultBase {
       tokenIdOnNetwork: '',
     });
 
-    let formattedTo = '';
-    if (encodedTx.lightningAddress) {
-      formattedTo = encodedTx.lightningAddress;
-    } else if (encodedTx.decodedInvoice?.paymentRequest) {
-      formattedTo = accountUtils.shortenAddress({
-        address: encodedTx.decodedInvoice.paymentRequest,
-        leadingLength: 44,
-        trailingLength: 33,
-      });
-    }
+    // Who is paid, whole: the confirm page copies and enlarges this value, so an invoice cut short here could not be
+    // copied in full. A view that has no room for it shortens what it shows.
+    const formattedTo =
+      encodedTx.lightningAddress ||
+      encodedTx.decodedInvoice?.paymentRequest ||
+      '';
 
     let action: IDecodedTxAction = {
       type: EDecodedTxActionType.UNKNOWN,
@@ -400,7 +401,8 @@ export default class Vault extends VaultBase {
     });
   }
 
-  override async validateAddress(address: string): Promise<IAddressValidation> {
+  override async validateAddress(input: string): Promise<IAddressValidation> {
+    const address = normalizeLightningInput(input);
     if (address.startsWith('bc1q') || address.startsWith('tb1q')) {
       try {
         const { isTestnet } = await this.getNetwork();
@@ -413,29 +415,13 @@ export default class Vault extends VaultBase {
       }
     }
 
-    // maybe it's a lnurl
+    const invoiceNetwork = getLightningInvoiceNetwork(address);
+    if (!invoiceNetwork) throw new InvalidLightningPaymentRequest();
     try {
-      const lnurl = findLnurl(address);
-      if (!lnurl) {
-        if (isLightningAddress(address)) {
-          return {
-            isValid: true,
-            normalizedAddress: address,
-            displayAddress: address,
-          };
-        }
-        throw new OneKeyLocalError('not a lnurl');
+      const { isTestnet } = await this.getNetwork();
+      if ((invoiceNetwork === 'testnet') !== Boolean(isTestnet)) {
+        throw new InvalidLightningPaymentRequest();
       }
-      return {
-        isValid: true,
-        normalizedAddress: lnurl,
-        displayAddress: lnurl,
-      };
-    } catch (e) {
-      // ignore parsed lnurl error
-    }
-
-    try {
       await this._decodedInvoiceCache(address);
       return {
         isValid: true,
@@ -712,12 +698,72 @@ export default class Vault extends VaultBase {
     });
   }
 
+  _matchesDecodedInvoice(
+    local: ILightningInvoiceLocalDecoded,
+    decoded: IInvoiceDecodedResponse,
+  ): boolean {
+    if (
+      !decoded ||
+      typeof decoded !== 'object' ||
+      !Array.isArray(decoded.tags) ||
+      decoded.paymentRequest?.toLowerCase() !== local.paymentRequest ||
+      decoded.payeeNodeKey?.toLowerCase() !== local.payeeNodeKey
+    ) {
+      return false;
+    }
+    const hashes = decoded.tags.filter((tag) => tag.tagName === 'payment_hash');
+    if (
+      hashes.length !== 1 ||
+      typeof hashes[0].data !== 'string' ||
+      hashes[0].data.toLowerCase() !== local.paymentHash ||
+      (decoded.tagsObject?.payment_hash !== undefined &&
+        decoded.tagsObject.payment_hash.toLowerCase() !== local.paymentHash)
+    ) {
+      return false;
+    }
+    if (local.millisatoshis === null) {
+      return isNil(decoded.millisatoshis) && isNil(decoded.satoshis);
+    }
+    const expectedMillisatoshis = BigInt(local.millisatoshis);
+    if (
+      typeof decoded.millisatoshis !== 'string' ||
+      !/^\d+$/.test(decoded.millisatoshis) ||
+      BigInt(decoded.millisatoshis) !== expectedMillisatoshis
+    ) {
+      return false;
+    }
+    return (
+      isNil(decoded.satoshis) ||
+      (typeof decoded.satoshis === 'number' &&
+        Number.isSafeInteger(decoded.satoshis) &&
+        expectedMillisatoshis % BigInt(1000) === BigInt(0) &&
+        BigInt(decoded.satoshis) * BigInt(1000) === expectedMillisatoshis)
+    );
+  }
+
   _decodedInvoiceCache = memoizee(
     async (invoice: string) => {
+      const normalized = normalizeLightningInput(invoice);
+      const local = decodeLightningInvoice(normalized);
+      if (!local) {
+        throw new InvalidLightningPaymentRequest();
+      }
+      const { isTestnet } = await this.getNetwork();
+      if ((local.network === 'testnet') !== Boolean(isTestnet)) {
+        throw new InvalidLightningPaymentRequest();
+      }
       const client = await this.getClient();
-      return client.decodedInvoice(invoice);
+      const decoded = await client.decodedInvoice(normalized);
+      if (!this._matchesDecodedInvoice(local, decoded)) {
+        throw new InvalidLightningPaymentRequest();
+      }
+      return {
+        ...decoded,
+        paymentRequest: local.paymentRequest,
+      };
     },
     {
+      promise: true,
       maxAge: timerUtils.getTimeDurationMs({ seconds: 30 }),
     },
   );

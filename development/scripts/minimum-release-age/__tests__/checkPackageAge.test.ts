@@ -106,6 +106,15 @@ describe('matchesAllowlist', () => {
   test('does not match partial names without glob', () => {
     expect(matchesAllowlist('lodash-es', ['lodash'])).toBe(false);
   });
+
+  test('matches exact version-pinned entries only for the pinned version', () => {
+    const allowlist = ['cross-spawn@7.1.0', '@scope/pkg@1.2.3'];
+    expect(matchesAllowlist('cross-spawn', allowlist, '7.1.0')).toBe(true);
+    expect(matchesAllowlist('cross-spawn', allowlist, '7.1.1')).toBe(false);
+    expect(matchesAllowlist('cross-spawn', allowlist)).toBe(false);
+    expect(matchesAllowlist('@scope/pkg', allowlist, '1.2.3')).toBe(true);
+    expect(matchesAllowlist('@scope/pkg', allowlist, '1.2.4')).toBe(false);
+  });
 });
 
 // --- checkPackageAge ---
@@ -176,6 +185,35 @@ describe('checkPackageAge', () => {
     const result = await checkPackageAge(ref, config, deps);
     expect(result.status).toBe('skipped');
     expect(fetchMeta).not.toHaveBeenCalled();
+  });
+
+  test('skips only the exact pinned version for version-pinned allowlist entries', async () => {
+    const config = { ...baseConfig, allowlist: ['cross-spawn@7.1.0'] };
+    const fetchMeta = jest
+      .fn<Promise<INpmPackageMeta>, [string, string]>()
+      .mockResolvedValue({
+        time: { '7.1.1': '2025-06-14T00:00:00Z' },
+      });
+    const deps = makeDeps({
+      now: new Date('2025-06-15T00:00:00Z'),
+      fetchMeta,
+    });
+
+    const pinnedResult = await checkPackageAge(
+      { name: 'cross-spawn', version: '7.1.0' },
+      config,
+      deps,
+    );
+    expect(pinnedResult.status).toBe('skipped');
+    expect(fetchMeta).not.toHaveBeenCalled();
+
+    const newerResult = await checkPackageAge(
+      { name: 'cross-spawn', version: '7.1.1' },
+      config,
+      deps,
+    );
+    expect(newerResult.status).toBe('too_young');
+    expect(fetchMeta).toHaveBeenCalledTimes(1);
   });
 
   test('returns error when no time metadata exists', async () => {

@@ -61,6 +61,7 @@ export default function MarketChart() {
         <Token
           size="sm"
           tokenImageUri={tokenImageUri}
+          symbol={symbol}
           networkImageUri={!gtMd ? network?.logoURI : undefined}
           networkId={networkId}
         />
@@ -92,6 +93,7 @@ export default function MarketChart() {
           <TradingViewNative
             testID={MarketTestIDs.detailChart}
             source={source}
+            compactPriceLabels
             nativeControlsLayoutMode="mobile"
           />
         </Stack>

@@ -4,6 +4,7 @@ export const OnboardingTestIDs = {
   createWalletButton: 'onboarding-create-wallet-button',
   importWalletButton: 'onboarding-import-wallet-button',
   connectHardwareButton: 'onboarding-connect-hardware-button',
+  restoreLocalBackupButton: 'onboarding-restore-local-backup-button',
   googleSignInButton: 'onboarding-google-sign-in-button',
   appleSignInButton: 'onboarding-apple-sign-in-button',
   termsAndPrivacy: 'onboarding-terms-and-privacy',
@@ -16,6 +17,9 @@ export const OnboardingTestIDs = {
 
   // Import wallet
   importPhrasePage: 'onboarding-import-phrase-page',
+  importPhraseTab: 'onboarding-import-phrase-tab',
+  importPrivateKeyTab: 'onboarding-import-private-key-tab',
+  importPrivateKeyInput: 'onboarding-import-private-key-input',
   phraseInput: (index: number) => `phrase-input-index${index}`, // preserve existing
   phraseLengthSelector: 'phrase-length', // preserve existing
   clearAllButton: 'clear-all', // preserve existing
@@ -95,6 +99,8 @@ export const OnboardingTestIDs = {
   iCloudBackupDetailsSettingsBtn:
     'onboarding-icloud-backup-details-settings-btn',
   iCloudBackupDetailsImportBtn: 'onboarding-icloud-backup-details-import-btn',
+  iCloudBackupDetailsImportFromCloudBtn:
+    'onboarding-icloud-backup-details-import-from-cloud-btn',
   iCloudBackupDetailsDeleteBtn: 'onboarding-icloud-backup-details-delete-btn',
   iCloudBackupDetailsDevShowBackupDataBtn:
     'onboarding-icloud-backup-details-dev-show-backup-data-btn',

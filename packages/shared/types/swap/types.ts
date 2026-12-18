@@ -1,7 +1,12 @@
 import type { IKeyOfIcons } from '@onekeyhq/components';
 import type { IEncodedTxTron } from '@onekeyhq/core/src/chains/tron/types';
 import type { IEncodedTxXrp } from '@onekeyhq/core/src/chains/xrp/types';
-import type { EAddressEncodings, IEncodedTx } from '@onekeyhq/core/src/types';
+import type {
+  EAddressEncodings,
+  IEncodedTx,
+  IUnsignedTxPro,
+} from '@onekeyhq/core/src/types';
+// oxlint-disable-next-line no-restricted-imports -- legacy upward import; do not add new @onekeyhq/kit imports
 import type { useSwapAddressInfo } from '@onekeyhq/kit/src/views/Swap/hooks/useSwapAccount';
 import type { IDBWalletId } from '@onekeyhq/kit-bg/src/dbs/local/types';
 import type {
@@ -22,7 +27,6 @@ import type { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import type { ISwapReviewAnalyticsContext } from './reviewAnalytics';
 import type {
-  IEstimateGasResp,
   IFeeAlgo,
   IFeeCkb,
   IFeeDot,
@@ -34,6 +38,7 @@ import type {
   IGasEIP1559,
   IGasLegacy,
   IGasPayer,
+  ISendSelectedFeeInfo,
 } from '../fee';
 import type { IMarketStockInfo } from '../marketV2';
 import type { EMessageTypesEth } from '../message';
@@ -56,6 +61,7 @@ export enum EWrappedType {
 export enum EProtocolOfExchange {
   SWAP = 'Swap', // swap and bridge
   LIMIT = 'Limit', // TODO
+  TWAP = 'Twap',
   PRIVATE_SEND = 'PrivateSend',
   STOCK = 'Stock',
   ALL = 'All',
@@ -65,6 +71,7 @@ export enum ESwapTabSwitchType {
   SWAP = 'swap',
   BRIDGE = 'bridge',
   LIMIT = 'limit',
+  TWAP = 'twap',
   PRIVATE_SEND = 'privateSend',
   STOCK = 'stock',
 }
@@ -74,6 +81,7 @@ export enum ESwapTipsEffectiveTab {
   SWAP_AND_BRIDGE = 'Swap&Bridge',
   STOCKS = 'Stocks',
   LIMIT = 'Limit',
+  TWAP = 'Twap',
 }
 
 export enum ESwapDirectionType {
@@ -101,6 +109,9 @@ export enum ESwapQuoteKind {
 export enum ESwapQuoteSource {
   MARKET = 'Market',
   SWEEP = 'Sweep',
+  // Lowercase on purpose: the swap server tells Earn's orders apart, their
+  // fee tier included, by this exact value
+  EARN = 'earn',
 }
 
 export enum ESwapSource {
@@ -108,6 +119,8 @@ export enum ESwapSource {
   WALLET_HOME = 'wallet_home',
   TOKEN_DETAIL = 'token_detail',
   WALLET_HOME_TOKEN_LIST = 'wallet_home_token_list',
+  // The desktop home's trade column before a token row fills it.
+  WALLET_HOME_TRADE_PANEL = 'wallet_home_trade_panel',
   WALLET_HOME_POPULAR_TRADING = 'wallet_home_popular_trading',
   EARN = 'earn',
   MARKET = 'market',
@@ -121,6 +134,7 @@ export enum ESwapAnalyticsCategory {
   BRIDGE = 'Bridge',
   PRO = 'Pro',
   LIMIT = 'Limit',
+  TWAP = 'TWAP',
   STOCK = 'Stock',
 }
 
@@ -129,6 +143,7 @@ export enum ESwapTradeSource {
   SWAP_PRO = 'swapPro',
   MARKET_DEX = 'marketDex',
   LIMIT = 'limit',
+  TWAP = 'twap',
   STOCK = 'stock',
   PERPS = 'perps',
   UNKNOWN = 'unknown',
@@ -200,17 +215,43 @@ export interface IMarketPresetTokenContext {
   isNative?: boolean;
 }
 
+export interface ISwapTabPrefill {
+  requestId: string;
+  fromToken: IMarketPresetTokenContext;
+  toToken: IMarketPresetTokenContext;
+}
+
 export interface ISwapInitParams {
+  stockFunding?: {
+    accountKey: string;
+    indexedAccountId?: string;
+    otherWalletTypeAccountId?: string;
+  };
+  // Opened from a stock buy's deposit page: From follows the top-up source
+  // order instead of the rule of the pay token list's own swap entry.
+  stockFundingTopUp?: boolean;
   // The current Market token side; resolved using Swap's loaded capabilities.
   marketSwapDirection?: 'from' | 'to';
+  importFromAccount?: {
+    networkId: string;
+    walletId: string;
+    indexedAccountId: string;
+    accountId: string;
+    deriveType: IAccountDeriveTypes;
+  };
   importFromToken?: ISwapToken;
   importToToken?: ISwapToken;
   importAccountKey?: string;
   importNetworkId?: string;
   swapTabSwitchType?: ESwapTabSwitchType;
+  swapTabNavigationId?: string;
+  swapTabPrefill?: ISwapTabPrefill;
+  onSwapTabPrefillHandled?: (requestId: string) => void;
   fromAmount?: string;
   marketPresetToken?: IMarketPresetTokenContext;
   swapSource?: ESwapSource;
+  tradeAgainFromHistory?: boolean;
+  tradeAgainRequestId?: number;
   closeModalAfterSwapBroadcast?: boolean;
   onSwapBroadcast?: () => void | Promise<void>;
 }
@@ -231,6 +272,7 @@ export interface ISwapNetworkBase {
   supportCrossChainSwap?: boolean;
   supportSingleSwap?: boolean;
   supportLimit?: boolean;
+  supportTwap?: boolean;
   supportPrivateSend?: boolean;
   supportStock?: boolean;
 }
@@ -260,10 +302,8 @@ export interface ISwapTokenBase {
   speedSwapDefaultAmount?: number[];
   supportProtocol?: boolean;
   isStock?: boolean;
-  // Scaled-UI (rebase) token multiplier, copied from the wallet token
-  // snapshot at the wallet->swap boundary. Swap has no end-to-end
-  // scaled-UI support; gates use this to fail-close (see swap actions).
-  // /swap/v1 responses do not populate it today.
+  // Display multiplier for scaled-UI tokens. balanceParsed and protocol
+  // amounts remain in raw token units.
   balanceMultiplier?: string;
 }
 
@@ -336,7 +376,9 @@ export interface IFetchTokensParams {
   isAllNetworkFetchAccountTokens?: boolean;
   throwOnError?: boolean;
   isTokenListPrefetch?: boolean;
-  tokenListPriority?: 'foreground' | 'background';
+  // 'unqueued' skips the shared token list queue. Only for reads asked once
+  // per network and account and shared through a cache.
+  tokenListPriority?: 'foreground' | 'background' | 'unqueued';
   lpToken?: boolean;
   currency?: string;
 }
@@ -422,6 +464,8 @@ export interface ISwapApproveTransaction {
   analyticsSwapInfo?: ISwapTxInfo;
   fromToken: ISwapToken;
   toToken: ISwapToken;
+  // An embedded form's flow (Market detail or the desktop home's trade
+  // column), so the approval notice knows its review is on screen.
   marketSwapApprovalFlowId?: string;
   protocol: EProtocolOfExchange;
   swapType: ESwapTabSwitchType;
@@ -593,6 +637,8 @@ export enum ESwapBatchTransferType {
 export interface ISwapStep {
   type: ESwapStepType;
   status: ESwapStepStatus;
+  approvalTrackingRequestId?: string;
+  approvalConfirmedFailed?: boolean;
   stepTitle?: string;
   stepSubTitle?: string;
   stepActionsLabel?: string;
@@ -603,6 +649,7 @@ export interface ISwapStep {
   // Set when a sponsored direct send ended result-unknown (OK-64746): the tx
   // may already be on chain, so this review must not retry or confirm again.
   submitResultUnknown?: boolean;
+  resourceRental?: { txid: string; orderId?: string };
   shouldWaitApproved?: boolean;
   isResetApprove?: boolean;
   skipSendTransAction?: boolean;
@@ -635,19 +682,23 @@ export interface ISwapGasInfo {
   // Gas Account sponsorship result carried over from the estimate-fee response,
   // so the preview UI (sponsored badge) and the send path (broadcast quoteId)
   // can read it from the same gasInfo snapshot.
-  megafuelEligible?: IEstimateGasResp['megafuelEligible'];
   payer?: IGasPayer;
   gasAccountEligible?: boolean;
   gasAccountQuote?: IGasAccountQuote;
   gasAccountScenarioReason?: string;
   gasAccountSkipReason?: string;
-  // Raw megafuel eligibility kept for the external-wallet promo hint
-  // (OK-61254). The effective sponsor state above is stripped at the estimate
-  // source for external-wallet accounts — they always pay the real fee — but
-  // the review UI still advertises "zero network fee with OneKey wallet".
-  externalSponsorPromoEligible?: boolean;
+  // Client-side mark on the later legs of a sequence whose first leg holds a
+  // Gas Account quote (OK-68612): that one quote funds the wallet for every
+  // leg, so this leg's fee is not the user's to cover although its own
+  // estimate reads `payer: 'user'` and it is broadcast without a quoteId.
+  gasAccountSequenceFunded?: boolean;
 }
+export type ISwapReviewQuoteValidity = (() => boolean) & { deadline?: number };
+
 export interface ISwapPreSwapData {
+  /** Identifies the quote request that owns the current review expiry. */
+  reviewQuoteExpiryKey?: string;
+  reviewRequiresConfirmation?: boolean;
   strictCurrencyConversion?: boolean;
   fromToken?: ISwapToken;
   toToken?: ISwapToken;
@@ -674,10 +725,16 @@ export interface ISwapPreSwapData {
     reviewQuoteResult?: IFetchQuoteResult;
     swapInfo?: ISwapTxInfo;
     orderId?: string;
+    orderDeadline?: number;
     slippagePercentage?: number;
     skipSendTransAction?: boolean;
     encodedTx?: IEncodedTx;
     transferInfo?: ITransferInfo;
+    xmrPrepared?: {
+      unsignedTx: IUnsignedTxPro;
+      fee: ISendSelectedFeeInfo;
+      totalAtomic: string;
+    };
   };
   fee?: IFetchQuoteFee;
   supportNetworkFeeLevel?: boolean;
@@ -695,6 +752,7 @@ export interface ISwapPreSwapData {
 
 export interface IFetchSwapQuoteParams {
   source?: ESwapQuoteSource;
+  skipSingleSwapProviderDenyList?: boolean;
   denySingleSwapProvider?: string;
   fromToken: ISwapToken;
   toToken: ISwapToken;
@@ -714,11 +772,15 @@ export interface IFetchSwapQuoteParams {
   toTokenAmount?: string;
   userMarketPriceRate?: string;
   quoteRequestId?: string;
+  /** Keep this request active when a different caller cancels its legacy session. */
+  cancelOnGlobalStop?: boolean;
 }
 
 export interface IFetchQuoteResult {
   quoteId?: string;
   eventId?: string;
+  /** Review quote validity duration in seconds. */
+  expiredTime?: number;
   protocol?: EProtocolOfExchange;
   info: IFetchQuoteInfo;
   isFloating?: boolean;
@@ -827,6 +889,7 @@ export interface IQuoteResultFeeOtherFeeInfo {
     symbol: string;
     price: string;
     decimals: number;
+    balanceMultiplier?: string;
     logoURI?: string;
     name?: string;
     isNative?: boolean;
@@ -874,6 +937,14 @@ export interface ISwapState {
   // From-token balance is a loaded zero: the action button becomes the
   // deposit entry instead of a disabled "insufficient balance" label.
   shouldDepositToTrade?: boolean;
+  // The pay balance cannot fund the typed amount and no top-up is offered
+  // (selling a stock token). Known without a quote, so the disabled label
+  // shows at once instead of the quote-loading state.
+  isBalanceInsufficient?: boolean;
+  // The selected account has no address on a traded network: the action
+  // button creates it ("Enable trading on {network}") before anything else.
+  createAddressAction?: ISwapCreateAddressAction;
+  isCreatingAddress?: boolean;
 }
 
 export interface ISwapApproveAllowanceResponse {
@@ -910,6 +981,8 @@ export enum ESwapAlertActionType {
 export interface ISwapAlertActionData {
   num?: number;
   key?: string;
+  // Display name of the network a CREATE_ADDRESS marker is missing an address on.
+  networkName?: string;
   wrappedToken?: ISwapTokenBase;
   account?: {
     walletId: IDBWalletId | undefined;
@@ -917,6 +990,13 @@ export interface ISwapAlertActionData {
     indexedAccountId: string | undefined;
     deriveType: IAccountDeriveTypes;
   };
+}
+export interface ISwapCreateAddressAction {
+  directionType: ESwapDirectionType;
+  key: string | undefined;
+  num: number;
+  networkName: string | undefined;
+  account: NonNullable<ISwapAlertActionData['account']>;
 }
 export interface ISwapAlertState {
   title?: string;
@@ -934,7 +1014,6 @@ export interface ISwapAlertState {
   };
   action?: {
     actionType: ESwapAlertActionType;
-    actionLabel?: string;
     actionData?: ISwapAlertActionData;
     directionType?: ESwapDirectionType;
   };
@@ -1028,8 +1107,9 @@ export interface ILMTronObject {
 
 export interface IFetchBuildTxResponse {
   result: IFetchBuildTxResult;
+  reviewQuoteExpiredBeforeSubmit?: true;
   supportRebuildTx?: boolean;
-  tx?: ITransaction;
+  tx?: ITransaction | IAptosSwapTransaction;
   thorSwapCallData?: IThorSwapCallData;
   swftOrder?: IFetchBuildTxOrderResponse;
   changellyOrder?: IFetchBuildTxChangellyOrderResponse;
@@ -1083,6 +1163,7 @@ export interface ISwapInfoSide {
   };
 }
 export interface ISwapTxInfo {
+  quoteSource?: ESwapQuoteSource;
   reviewAnalyticsContext?: ISwapReviewAnalyticsContext;
   protocol: EProtocolOfExchange;
   sender: ISwapInfoSide;
@@ -1090,6 +1171,8 @@ export interface ISwapTxInfo {
   accountAddress: string;
   receivingAddress: string;
   swapBuildResData: IFetchBuildTxResponse;
+  /** Safe local order metadata used to track an uncertain Monero broadcast. */
+  xmrPendingHistoryItem?: ISwapTxHistory;
   /** The payer selected by the final estimate-fee/send path. */
   isNetworkFeeSponsored?: boolean;
   swapRequiredApproves?: IDecodedTxActionTokenApprove[];
@@ -1099,6 +1182,13 @@ export interface IEVMTransaction {
   to: string;
   value: string;
   data: string;
+}
+
+export interface IAptosSwapTransaction {
+  type: 'entry_function_payload';
+  function?: string;
+  arguments?: unknown[];
+  type_arguments?: unknown[];
 }
 
 export type ITransaction = IEVMTransaction | string;
@@ -1169,8 +1259,11 @@ export interface ISwapCheckSupportResponse {
 }
 
 export interface ISwapTxHistory {
+  quoteSource?: ESwapQuoteSource;
   protocol?: EProtocolOfExchange;
   status: ESwapTxHistoryStatus;
+  /** A verified failed source transaction cannot later be made pending by stale polling. */
+  sourceTxFailed?: true;
   extraStatus?: ESwapExtraStatus;
   crossChainStatus?: ESwapCrossChainStatus;
   stateDetail?: string;
@@ -1210,6 +1303,8 @@ export interface ISwapTxHistory {
     receiverTransactionId?: string;
   };
   swapInfo: {
+    estimatedTimeSeconds?: number;
+    liveActivityOrderKey?: string;
     provider: IFetchQuoteInfo;
     socketBridgeScanUrl?: string;
     chainFlipExplorerUrl?: string;

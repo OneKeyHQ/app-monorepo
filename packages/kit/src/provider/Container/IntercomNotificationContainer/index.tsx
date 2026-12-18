@@ -9,7 +9,6 @@ import {
 import { useIntl } from 'react-intl';
 
 import {
-  Button,
   Toast,
   rootNavigationRef,
   useOnRouterChange,
@@ -103,17 +102,7 @@ export function IntercomNotificationContainer() {
       onClose: () => {
         if (!disposed) dismissIntercomNotification(notification.id);
       },
-      actions: (
-        <Button
-          testID="support-notification-open"
-          size="small"
-          variant="primary"
-          onPress={open}
-        >
-          {intl.formatMessage({ id: ETranslations.global_view })}
-        </Button>
-      ),
-      actionsAlign: 'left',
+      // The whole card opens the conversation, as a message banner does.
     });
     return () => {
       disposed = true;

@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/unbound-method */
 import { mnemonicFromEntropy } from '@onekeyhq/core/src/secret';
+import { getPbkdf2KdfParamsForNonDbTxNoCache } from '@onekeyhq/shared/src/appCrypto/modules/pbkdf2';
 import {
   LocalSecretEnvelopeUnavailable,
   OneKeyLocalError,
@@ -116,6 +117,7 @@ describe('manual HD mnemonic export', () => {
     expect(mnemonicFromEntropy).toHaveBeenCalledWith(
       'opaque-test-credential',
       'encoded-test-password',
+      getPbkdf2KdfParamsForNonDbTxNoCache(),
     );
     expect(encodeSensitiveText).toHaveBeenCalledWith({ text: 'test-result' });
     expect(simpleDb.botWallet.getMetadata).not.toHaveBeenCalled();

@@ -9,6 +9,7 @@ export interface IDownloadPackageParams {
   bundleVersion?: string;
   fileSize?: number;
   sha256?: string;
+  sha512?: string;
   signature?: string;
   diffDownloadUrl?: string;
   diffFileSize?: number;
@@ -28,6 +29,7 @@ export type IUpdateDownloadedEvent =
       | 'bundleVersion'
       | 'fileSize'
       | 'sha256'
+      | 'sha512'
       | 'signature'
       | 'diffDownloadUrl'
       | 'diffFileSize'
@@ -152,9 +154,6 @@ export type IElectronUpdateListeners = {
   onUpdateError?: (
     callback: (params: { message: string }) => void,
   ) => IDesktopEventUnSubscribe | undefined;
-  onDownloadedFileEvent?: (
-    callback: (fileUrl: string) => void,
-  ) => IDesktopEventUnSubscribe | undefined;
 };
 
 export type IDownloadBundle = (
@@ -235,6 +234,7 @@ export interface IBundleUpdate {
   verifyExtractedBundle: (
     appVersion: string,
     bundleVersion: string,
+    signature?: string,
   ) => Promise<void>;
   listLocalBundles: () => Promise<
     { appVersion: string; bundleVersion: string }[]

@@ -76,6 +76,8 @@ function fakeApi(routes) {
   const calls = [];
   const lookup = (key) => {
     if (!(key in routes)) {
+      if (key.startsWith(`GET ${REPO}/git/ref/heads/`) && routes.refHead)
+        return () => ({ object: { sha: routes.refHead() } });
       const error = new Error(`unexpected ${key}`);
       error.status = 404;
       throw error;
@@ -135,15 +137,25 @@ function sourceFixture() {
   };
 }
 
-function commitRoutes({ main = 'c1', listing, base = 'main' } = {}) {
-  const blobs = [];
+// Files a createCommitOnBranch call adds, as { path, text }.
+const commitAdditions = (body) =>
+  body.variables.input.fileChanges.additions.map((item) => ({
+    path: item.path,
+    text: Buffer.from(item.contents, 'base64').toString('utf8'),
+  }));
+
+function commitRoutes({
+  main = 'c1',
+  listing,
+  base = 'main',
+  proposalHead = 'c2abcdef0123',
+} = {}) {
   const bodies = {};
   return {
-    blobs,
     bodies,
     routes: {
+      refHead: () => proposalHead,
       [`GET ${REPO}/git/ref/heads/${base}`]: { object: { sha: main } },
-      [`GET ${REPO}/git/commits/${main}`]: { tree: { sha: 't1' } },
       ...(listing
         ? {
             [`GET ${REPO}/contents/projects/app?ref=${main}`]: listing.root,
@@ -151,17 +163,11 @@ function commitRoutes({ main = 'c1', listing, base = 'main' } = {}) {
               listing.locales,
           }
         : {}),
-      [`POST ${REPO}/git/blobs`]: (body) => {
-        blobs.push(body.content);
-        return { sha: `b${blobs.length}` };
-      },
-      [`POST ${REPO}/git/trees`]: (body) => {
-        bodies.tree = body;
-        return { sha: 't2' };
-      },
-      [`POST ${REPO}/git/commits`]: (body) => {
+      'POST /graphql': (body) => {
         bodies.commit = body;
-        return { sha: 'c2abcdef0123' };
+        return {
+          data: { createCommitOnBranch: { commit: { oid: 'c2abcdef0123' } } },
+        };
       },
       [`POST ${REPO}/git/refs`]: (body) => {
         bodies.ref = body;
@@ -171,6 +177,9 @@ function commitRoutes({ main = 'c1', listing, base = 'main' } = {}) {
         bodies.pull = body;
         return {
           number: 9,
+          state: 'open',
+          base: { ref: base },
+          head: { sha: proposalHead },
           html_url: 'https://github.com/OneKeyHQ/onekey-i18n/pull/9',
         };
       },
@@ -225,7 +234,7 @@ test('reads release source data through the interface the workflow expects', asy
 });
 
 test('edits commit canonical files to a new onekey-i18n branch and open a PR', async () => {
-  const { routes, blobs, bodies } = commitRoutes();
+  const { routes, bodies } = commitRoutes();
   const api = fakeApi(routes);
   const client = new CentralClient({ api, source: sourceFixture() });
   await client.create(
@@ -247,7 +256,8 @@ test('edits commit canonical files to a new onekey-i18n branch and open a PR', a
     branchHint: 'app-feat-x',
   });
   assert.equal(proposal.number, 9);
-  assert.equal(proposal.branch, 'i18n/app-feat-x-c2abcde');
+  assert.equal(proposal.commit, 'c2abcdef0123');
+  assert.match(proposal.branch, /^i18n\/app-feat-x-[0-9a-f]{7}$/);
   // onekey-i18n stores no key count, so adding and removing keys leaves
   // project.json alone, and two copy PRs don't conflict there.
   assert.deepEqual(proposal.files, [
@@ -256,20 +266,29 @@ test('edits commit canonical files to a new onekey-i18n branch and open a PR', a
     'locales/zh_CN.json',
     'review.json',
   ]);
-  assert.equal(bodies.tree.base_tree, 't1');
+  // The branch starts at main and gets one commit through GraphQL, which
+  // GitHub signs; main requires signed commits.
+  assert.deepEqual(bodies.ref, {
+    ref: `refs/heads/${proposal.branch}`,
+    sha: 'c1',
+  });
+  const input = bodies.commit.variables.input;
+  assert.deepEqual(input.branch, {
+    repositoryNameWithOwner: 'OneKeyHQ/onekey-i18n',
+    branchName: proposal.branch,
+  });
+  assert.equal(input.expectedHeadOid, 'c1');
+  assert.deepEqual(input.message, { headline: 'feat: app copy from feat/x' });
+  const additions = commitAdditions(bodies.commit);
   assert.deepEqual(
-    bodies.tree.tree.map((item) => item.path),
+    additions.map((item) => item.path),
     proposal.files.map((file) => `projects/app/${file}`),
   );
-  assert.deepEqual(bodies.commit.parents, ['c1']);
-  assert.deepEqual(bodies.ref, {
-    ref: 'refs/heads/i18n/app-feat-x-c2abcde',
-    sha: 'c2abcdef0123',
-  });
+  assert.equal(bodies.pull.head, proposal.branch);
   assert.equal(bodies.pull.base, 'main');
 
   const written = Object.fromEntries(
-    proposal.files.map((file, index) => [file, blobs[index]]),
+    proposal.files.map((file, index) => [file, additions[index].text]),
   );
   for (const text of Object.values(written))
     assert.equal(text, toStableJson(JSON.parse(text)));
@@ -325,7 +344,8 @@ test('finalize refuses to overwrite files main changed after the release', async
     '取消',
   );
   assert.equal((await client.finalize({ title: 't' })).number, 9);
-  assert.deepEqual(untouched.bodies.commit.parents, ['c9']);
+  assert.equal(untouched.bodies.ref.sha, 'c9');
+  assert.equal(untouched.bodies.commit.variables.input.expectedHeadOid, 'c9');
 });
 
 test('finalize can open the PR against another onekey-i18n branch', async () => {
@@ -341,13 +361,13 @@ test('finalize can open the PR against another onekey-i18n branch', async () => 
     '取消',
   );
   await client.finalize({ title: 't' });
-  assert.deepEqual(bodies.commit.parents, ['c7']);
+  assert.equal(bodies.commit.variables.input.expectedHeadOid, 'c7');
   assert.equal(bodies.pull.base, base);
 });
 
 test('finalize with a key reuses the PR an earlier run of the plan opened', async () => {
   const branch = 'i18n/app-feat-x-0123456789ab';
-  const lookup = `GET ${REPO}/pulls?state=open&head=${encodeURIComponent(
+  const lookup = `GET ${REPO}/pulls?state=open&base=main&head=${encodeURIComponent(
     `OneKeyHQ:${branch}`,
   )}`;
   const proposal = {
@@ -375,10 +395,19 @@ test('finalize with a key reuses the PR an earlier run of the plan opened', asyn
 
   // GitHub opened the PR but its answer was lost: the rerun finds that PR and
   // reuses it while its branch still holds exactly this change.
-  const openPr = (compared) =>
+  const openPr = (compared, base = 'main') =>
     fakeApi({
       ...commitRoutes().routes,
-      [lookup]: [
+      refHead: () => compared.commits.at(-1).sha,
+      [`GET ${REPO}/pulls/7`]: {
+        number: 7,
+        state: 'open',
+        base: { ref: base },
+        html_url: 'https://github.com/OneKeyHQ/onekey-i18n/pull/7',
+        user: { login: 'originalix' },
+        head: { sha: compared.commits.at(-1).sha },
+      },
+      [lookup.replace('base=main', `base=${encodeURIComponent(base)}`)]: [
         {
           number: 7,
           html_url: 'https://github.com/OneKeyHQ/onekey-i18n/pull/7',
@@ -386,11 +415,13 @@ test('finalize with a key reuses the PR an earlier run of the plan opened', asyn
           head: { sha: compared.commits.at(-1).sha },
         },
       ],
-      [`GET ${REPO}/compare/main...${branch}`]: compared,
+      [`GET ${REPO}/compare/${base}...${branch}`]: compared,
     });
   const opened = openPr(comparison({}));
   const rerun = new CentralClient({ api: opened, source: sourceFixture() });
   await edit(rerun);
+  // A legacy upload needs no new request, even if it exceeds today's cap.
+  rerun.maxCommitBytes = 1;
   assert.deepEqual(await rerun.finalize(proposal), {
     number: 7,
     url: 'https://github.com/OneKeyHQ/onekey-i18n/pull/7',
@@ -402,6 +433,21 @@ test('finalize with a key reuses the PR an earlier run of the plan opened', asyn
   assert.deepEqual(
     opened.calls.filter(([method]) => method !== 'GET'),
     [],
+  );
+
+  // The lookup must select the configured target, including encoded branch names.
+  const customBase = 'release/test';
+  const customApi = openPr(comparison({}), customBase);
+  const customClient = new CentralClient({
+    api: customApi,
+    source: sourceFixture(),
+    base: customBase,
+  });
+  await edit(customClient);
+  assert.equal((await customClient.finalize(proposal)).number, 7);
+  assert.equal(
+    customApi.calls.some(([method]) => method !== 'GET'),
+    false,
   );
 
   // Copy pushed to that PR since: the rerun stops instead of adopting it.
@@ -431,10 +477,13 @@ test('finalize with a key reuses the PR an earlier run of the plan opened', asyn
   // holding exactly this change, even if main has moved on since (behind_by);
   // with anything else on it, it is left alone and apply stops.
   const existingBranch = (compared) => {
-    const { routes, bodies } = commitRoutes();
+    const { routes, bodies } = commitRoutes({
+      proposalHead: compared.ahead_by === 0 ? 'c2abcdef0123' : 'c8',
+    });
     const api = fakeApi({
       ...routes,
       [lookup]: [],
+      [lookup.replace('&base=main', '')]: [],
       [`POST ${REPO}/git/refs`]: () => {
         throw Object.assign(new Error('Reference already exists'), {
           status: 422,
@@ -444,6 +493,7 @@ test('finalize with a key reuses the PR an earlier run of the plan opened', asyn
         commits: [{ sha: 'c8' }],
         ...compared,
       }),
+      [`PATCH ${REPO}/git/refs/heads/${branch}`]: () => ({}),
     });
     return {
       api,
@@ -458,6 +508,36 @@ test('finalize with a key reuses the PR an earlier run of the plan opened', asyn
     [result.number, result.branch, result.commit, same.bodies.pull.head],
     [9, branch, 'c8', branch],
   );
+  assert.equal(same.bodies.commit, undefined);
+  // An earlier run created the branch but not its commit: the branch is
+  // fast-forwarded to main if main moved on, then gets the commit.
+  for (const tip of ['c1', 'c0']) {
+    const empty = existingBranch({
+      ahead_by: 0,
+      commits: [],
+      files: [],
+      merge_base_commit: { sha: tip },
+    });
+    await edit(empty.client);
+    const resumed = await empty.client.finalize(proposal);
+    assert.deepEqual(
+      [resumed.commit, empty.bodies.commit.variables.input.expectedHeadOid],
+      ['c2abcdef0123', 'c1'],
+    );
+    assert.deepEqual(
+      empty.api.calls.filter(([method]) => method === 'PATCH'),
+      tip === 'c1'
+        ? []
+        : [
+            [
+              'PATCH',
+              `${REPO}/git/refs/heads/${branch}`,
+              { sha: 'c1', force: false },
+            ],
+          ],
+    );
+    assert.equal(empty.bodies.pull.head, branch);
+  }
   for (const compared of [
     { ahead_by: 2, commits: [{ sha: 'c8' }, { sha: 'c9' }] },
     { files: [{ filename: zhFile, sha: 'b7' }] },
@@ -493,13 +573,9 @@ test('a plan that adds a key can be rerun after its PR failed to open', async (t
     branchHint: 'app-feat-x',
     key: '0123456789ab',
   };
-  const lookup = `GET ${REPO}/pulls?state=open&head=${encodeURIComponent(
+  const lookup = `GET ${REPO}/pulls?state=open&base=main&head=${encodeURIComponent(
     `OneKeyHQ:${branch}`,
   )}`;
-  // Blob ids depend on content, as in git.
-  const blobsByContent = {
-    [`POST ${REPO}/git/blobs`]: (body) => ({ sha: blobSha(body.content) }),
-  };
   const addKey = (client) =>
     client.create(
       {
@@ -514,7 +590,6 @@ test('a plan that adds a key can be rerun after its PR failed to open', async (t
   const run1 = new CentralClient({
     api: fakeApi({
       ...first.routes,
-      ...blobsByContent,
       [lookup]: [],
       [`POST ${REPO}/pulls`]: () => {
         throw Object.assign(new Error('HTTP 502'), { status: 502 });
@@ -528,12 +603,12 @@ test('a plan that adds a key can be rerun after its PR failed to open', async (t
   // The rerun, a second later, builds the same files and opens the PR from
   // the branch the first run left.
   t.mock.timers.tick(1000);
-  const second = commitRoutes();
+  const second = commitRoutes({ proposalHead: 'c8' });
   const run2 = new CentralClient({
     api: fakeApi({
       ...second.routes,
-      ...blobsByContent,
       [lookup]: [],
+      [lookup.replace('&base=main', '')]: [],
       [`POST ${REPO}/git/refs`]: () => {
         throw Object.assign(new Error('Reference already exists'), {
           status: 422,
@@ -543,9 +618,9 @@ test('a plan that adds a key can be rerun after its PR failed to open', async (t
         ahead_by: 1,
         behind_by: 0,
         commits: [{ sha: 'c8' }],
-        files: first.bodies.tree.tree.map((item) => ({
+        files: commitAdditions(first.bodies.commit).map((item) => ({
           filename: item.path,
-          sha: item.sha,
+          sha: blobSha(item.text),
         })),
       },
     }),
@@ -855,6 +930,24 @@ test('PR previews wait for CI and come from the i18n-preview artifact', async ()
     moved.calls.map(([kind, endpoint]) => `${kind} ${endpoint}`),
     [`GET ${REPO}/pulls/12`],
   );
+
+  // A PR closed without merging is refused before anything is downloaded.
+  const closed = fakeApi({
+    ...routes,
+    [`GET ${REPO}/pulls/12`]: {
+      state: 'closed',
+      merged_at: null,
+      head: { sha: 'h1' },
+    },
+  });
+  await assert.rejects(
+    fromPullRequest({ pr: 12, commit: 'h1', wait: true, api: closed }),
+    /onekey-i18n PR #12 was closed without merging/,
+  );
+  assert.deepEqual(
+    closed.calls.map(([kind, endpoint]) => `${kind} ${endpoint}`),
+    [`GET ${REPO}/pulls/12`],
+  );
   polls = 0;
   const pinned = await fromPullRequest({
     pr: 12,
@@ -1006,4 +1099,502 @@ test('identity names the token source and its GitHub account', async () => {
     source: 'token argument',
     login: 'originalix',
   });
+});
+
+test('large signed commits resume exact batches after an interrupted or lost response', async () => {
+  for (const failure of ['before', 'after']) {
+    const branch = 'i18n/app-batched-approved';
+    const commits = [];
+    let refExists = false;
+    let failed = false;
+    let pullRequest = null;
+    let otherTargetPull = null;
+    const requests = [];
+    const api = fakeApi({
+      [`GET ${REPO}/git/ref/heads/${branch}`]: () => ({
+        object: { sha: commits.at(-1).sha },
+      }),
+      [`GET ${REPO}/pulls/11`]: () => pullRequest,
+      [`GET ${REPO}/pulls?state=open&head=${encodeURIComponent(`OneKeyHQ:${branch}`)}`]:
+        () => (otherTargetPull ? [otherTargetPull] : []),
+      [`GET ${REPO}/pulls?state=open&base=main&head=${encodeURIComponent(`OneKeyHQ:${branch}`)}`]:
+        () => (pullRequest ? [pullRequest] : []),
+      [`GET ${REPO}/git/ref/heads/main`]: { object: { sha: 'c1' } },
+      [`POST ${REPO}/git/refs`]: () => {
+        if (refExists)
+          throw Object.assign(new Error('exists'), { status: 422 });
+        refExists = true;
+        return {};
+      },
+      [`GET ${REPO}/compare/main...${branch}`]: () => ({
+        ahead_by: commits.length,
+        merge_base_commit: { sha: 'c1' },
+        commits,
+        files: commits.flatMap((commit) => commit.files),
+      }),
+      'POST /graphql': (body) => {
+        assert.ok(Buffer.byteLength(JSON.stringify(body)) <= 16 * 1024);
+        const input = body.variables.input;
+        assert.equal(input.expectedHeadOid, commits.at(-1)?.sha ?? 'c1');
+        const interrupt = commits.length === 1 && !failed;
+        if (interrupt && failure === 'before') {
+          failed = true;
+          throw new Error('interrupted before write');
+        }
+        const sha = `batch${commits.length + 1}`;
+        const commit = {
+          sha,
+          parents: [{ sha: input.expectedHeadOid }],
+          commit: {
+            message: `${input.message.headline}\n\n${input.message.body}`,
+            verification: { verified: true },
+            tree: { sha: `tree-${sha}` },
+          },
+          files: commitAdditions(body).map((item) => ({
+            filename: item.path,
+            sha: blobSha(item.text),
+          })),
+        };
+        commits.push(commit);
+        requests.push(body);
+        // Register commit reads for exact per-commit recovery checks.
+        routes[`GET ${REPO}/commits/${sha}`] = commit;
+        routes[`GET ${REPO}/git/trees/tree-${sha}?recursive=1`] = {
+          truncated: false,
+          tree: commit.files.map((file) => ({
+            path: file.filename,
+            sha: file.sha,
+            mode: '100644',
+            type: 'blob',
+          })),
+        };
+        if (interrupt) {
+          failed = true;
+          throw new Error('response lost after write');
+        }
+        return { data: { createCommitOnBranch: { commit: { oid: sha } } } };
+      },
+      [`POST ${REPO}/pulls`]: () => {
+        pullRequest = {
+          number: 11,
+          state: 'open',
+          base: { ref: 'main' },
+          head: { sha: commits.at(-1).sha },
+          html_url: 'https://github.com/OneKeyHQ/onekey-i18n/pull/11',
+        };
+        return pullRequest;
+      },
+    });
+    const routes = {};
+    const originalGet = api.get.bind(api);
+    api.get = (endpoint) => routes[`GET ${endpoint}`] ?? originalGet(endpoint);
+    const makeClient = async () => {
+      const client = new CentralClient({
+        api,
+        source: sourceFixture(),
+        maxCommitBytes: 16 * 1024,
+      });
+      await client.updateTranslation(
+        translationId('global::cancel', 'en_US'),
+        'x'.repeat(8000),
+      );
+      await client.updateTranslation(
+        translationId('global::cancel', 'zh_CN'),
+        '中'.repeat(2600),
+      );
+      return client;
+    };
+    const proposal = {
+      title: 'feat(app): batch copy',
+      branchHint: 'app-batched',
+      key: 'approved',
+    };
+    const first = await makeClient();
+    const files = [...first.changed].toSorted();
+    assert.equal(
+      first.commitBatches(files, {
+        branch,
+        title: proposal.title,
+        changeId: first.changeId(files, 64),
+      }).length,
+      2,
+    );
+    await assert.rejects(first.finalize(proposal), /interrupted|lost/);
+    assert.equal(pullRequest, null);
+    assert.equal(commits.length, failure === 'before' ? 1 : 2);
+    // Recovery must not append commits to a head used by another target PR.
+    otherTargetPull = {
+      number: 12,
+      html_url: 'https://github.com/OneKeyHQ/onekey-i18n/pull/12',
+      base: { ref: 'release/test' },
+    };
+    const uploadsBeforeRecovery = requests.length;
+    const otherTarget = await makeClient();
+    await assert.rejects(
+      otherTarget.finalize(proposal),
+      /already has an open PR #12/,
+    );
+    assert.equal(requests.length, uploadsBeforeRecovery);
+    assert.equal(otherTarget.changed.size, files.length);
+    assert.equal(pullRequest, null);
+    otherTargetPull = null;
+    const saved = commits[0].commit;
+    const tree = routes[`GET ${REPO}/git/trees/tree-batch1?recursive=1`];
+    for (const verified of [false, undefined]) {
+      saved.verification.verified = verified;
+      await assert.rejects(
+        (await makeClient()).finalize(proposal),
+        /holds other content/,
+      );
+      assert.equal(requests.length, commits.length);
+    }
+    saved.verification.verified = true;
+    for (const mode of ['100755', '120000']) {
+      tree.tree[0].mode = mode;
+      await assert.rejects(
+        (await makeClient()).finalize(proposal),
+        /holds other content/,
+      );
+    }
+    tree.tree[0].mode = '100644';
+    tree.truncated = true;
+    await assert.rejects(
+      (await makeClient()).finalize(proposal),
+      /holds other content/,
+    );
+    tree.truncated = false;
+    const originalMessage = saved.message;
+    saved.message += '\nextra content';
+    await assert.rejects(
+      (await makeClient()).finalize(proposal),
+      /holds other content/,
+    );
+    // GitHub currently returns no trailing newline; accept formatting whitespace too.
+    saved.message = `${originalMessage}\n`;
+    const retry = await makeClient();
+    let digestCalls = 0;
+    const computeDigest = retry.changeId.bind(retry);
+    retry.changeId = (...args) => {
+      digestCalls += 1;
+      return computeDigest(...args);
+    };
+    const result = await retry.finalize(proposal);
+    assert.equal(digestCalls, 1);
+    assert.equal(result.commit, 'batch2');
+    assert.equal(requests.length, 2);
+    assert.equal(
+      new Set(
+        requests.flatMap((body) =>
+          commitAdditions(body).map((item) => item.path),
+        ),
+      ).size,
+      files.length,
+    );
+    const again = await makeClient();
+    assert.equal((await again.finalize(proposal)).commit, 'batch2');
+    assert.equal(requests.length, 2);
+    // Reusing the same head must not accept a changed target or a closed PR.
+    pullRequest.base.ref = 'other-target';
+    const changedTarget = await makeClient();
+    await assert.rejects(changedTarget.finalize(proposal), /must target main/);
+    assert.equal(changedTarget.changed.size, files.length);
+    pullRequest.base.ref = 'main';
+    pullRequest.state = 'closed';
+    pullRequest.merged = false;
+    const closed = await makeClient();
+    await assert.rejects(closed.finalize(proposal), /remain open or merged/);
+    assert.equal(closed.changed.size, files.length);
+    pullRequest.merged = true;
+    assert.equal(
+      (await (await makeClient()).finalize(proposal)).commit,
+      'batch2',
+    );
+    pullRequest.state = 'open';
+    pullRequest.merged = false;
+    // The branch can move while the completed prefix is being inspected.
+    const goodPull = pullRequest;
+    pullRequest = null;
+    const stableGet = api.get.bind(api);
+    api.get = (endpoint) =>
+      endpoint === `${REPO}/git/ref/heads/${branch}`
+        ? { object: { sha: 'concurrent-edit' } }
+        : stableGet(endpoint);
+    await assert.rejects(
+      (await makeClient()).finalize(proposal),
+      /moved after verification/,
+    );
+    assert.equal(pullRequest, null);
+    api.get = stableGet;
+    // It can also move after the ref check but before POST /pulls responds.
+    const stableRequest = api.request.bind(api);
+    api.request = async (...args) => {
+      const response = await stableRequest(...args);
+      if (args[1] === `${REPO}/pulls`) response.head.sha = 'concurrent-edit';
+      return response;
+    };
+    const raced = await makeClient();
+    await assert.rejects(raced.finalize(proposal), /PR #11 .* needs review/);
+    assert.equal(raced.changed.size, files.length);
+    assert.equal(requests.length, 2);
+    api.request = stableRequest;
+    // A previously opened PR is also re-read before returning a receipt.
+    await assert.rejects(
+      (await makeClient()).finalize(proposal),
+      /PR #11 .* needs review/,
+    );
+    pullRequest = goodPull;
+    // An extra intermediate change cannot be hidden by the final tree.
+    const originalFiles = commits[0].files;
+    const compareGet = api.get.bind(api);
+    api.get = (endpoint) =>
+      endpoint.includes('/compare/')
+        ? {
+            ahead_by: commits.length,
+            merge_base_commit: { sha: 'c1' },
+            commits,
+            files: [...originalFiles, ...commits[1].files],
+          }
+        : compareGet(endpoint);
+    commits[0].files = [
+      ...originalFiles,
+      { filename: 'unrelated.txt', sha: 'other' },
+    ];
+    await assert.rejects(
+      (await makeClient()).finalize(proposal),
+      /no longer holds exactly/,
+    );
+    assert.equal(requests.length, 2);
+  }
+});
+
+test('an oversized single file fails before creating a branch or uploading', async () => {
+  const { routes } = commitRoutes();
+  const api = fakeApi(routes);
+  const client = new CentralClient({
+    api,
+    source: sourceFixture(),
+    maxCommitBytes: 8192,
+  });
+  await client.updateTranslation(
+    translationId('global::cancel', 'zh_CN'),
+    '中'.repeat(3000),
+  );
+  await assert.rejects(
+    client.finalize({ title: 't' }),
+    /exceeds the signed commit request limit/,
+  );
+  assert.equal(
+    api.calls.some(([method]) => method !== 'GET'),
+    false,
+  );
+});
+
+test('request sizing accepts an exact-fit file and preflights metadata before writes', async () => {
+  const source = sourceFixture();
+  source.commit = '1'.repeat(40);
+  const branch = 'i18n/exact-fit-approved';
+  const proposal = {
+    title: 'feat: exact fit',
+    branchHint: 'exact-fit',
+    key: 'approved',
+  };
+  const { routes, bodies } = commitRoutes({ main: source.commit });
+  routes[
+    `GET ${REPO}/pulls?state=open&base=main&head=${encodeURIComponent(`OneKeyHQ:${branch}`)}`
+  ] = [];
+  const api = fakeApi(routes);
+  const client = new CentralClient({ api, source });
+  await client.updateTranslation(
+    translationId('global::cancel', 'zh_CN'),
+    '中'.repeat(1000),
+  );
+  const files = [...client.changed];
+  const exactBytes = Buffer.byteLength(
+    JSON.stringify(
+      client.commitRequest({
+        branch,
+        parent: source.commit,
+        title: proposal.title,
+        files,
+      }),
+    ),
+  );
+  client.maxCommitBytes = exactBytes;
+  const result = await client.finalize(proposal);
+  assert.equal(result.number, 9);
+  assert.equal(Buffer.byteLength(JSON.stringify(bodies.commit)), exactBytes);
+
+  for (const overrides of [
+    { maxCommitBytes: exactBytes - 1, title: proposal.title },
+    { maxCommitBytes: exactBytes, title: `${proposal.title} extra metadata` },
+  ]) {
+    const rejectedApi = fakeApi(routes);
+    const rejected = new CentralClient({
+      api: rejectedApi,
+      source,
+      maxCommitBytes: overrides.maxCommitBytes,
+    });
+    await rejected.updateTranslation(
+      translationId('global::cancel', 'zh_CN'),
+      '中'.repeat(1000),
+    );
+    await assert.rejects(
+      rejected.finalize({ ...proposal, title: overrides.title }),
+      /exceeds the signed commit request limit/,
+    );
+    assert.equal(
+      rejectedApi.calls.some(([method]) => method !== 'GET'),
+      false,
+    );
+  }
+});
+
+test('finalize finds the PR a plan opened under its earlier branch name', async () => {
+  const key = '0123456789ab';
+  const legacy = `i18n/app-feat-ok-1-x-${key}`;
+  const renamed = `i18n/app-feat-x-${key}`;
+  const proposal = {
+    title: 'feat: app copy from feat/x',
+    branchHint: 'app-feat-x',
+    key,
+    previous: [
+      {
+        branchHint: 'app-feat-ok-1-x',
+        title: 'feat: app copy from feat/ok-1-x',
+      },
+    ],
+  };
+  const lookup = (branch) =>
+    `GET ${REPO}/pulls?state=open&base=main&head=${encodeURIComponent(
+      `OneKeyHQ:${branch}`,
+    )}`;
+  const edit = (client) =>
+    client.updateTranslation(translationId('global::cancel', 'zh_CN'), '取消');
+  const probe = new CentralClient({
+    api: fakeApi({}),
+    source: sourceFixture(),
+  });
+  await edit(probe);
+  const zhSha = blobSha(probe.fileText('locales/zh_CN.json'));
+  const openPull = {
+    number: 7,
+    state: 'open',
+    base: { ref: 'main' },
+    html_url: 'https://github.com/OneKeyHQ/onekey-i18n/pull/7',
+    user: { login: 'originalix' },
+    head: { sha: 'c5' },
+  };
+
+  // An earlier version opened the PR under the old name but its answer was lost.
+  const opened = fakeApi({
+    ...commitRoutes().routes,
+    refHead: () => 'c5',
+    [lookup(renamed)]: [],
+    [lookup(legacy)]: [openPull],
+    [`GET ${REPO}/pulls/7`]: openPull,
+    [`GET ${REPO}/compare/main...${legacy}`]: {
+      behind_by: 0,
+      ahead_by: 1,
+      commits: [{ sha: 'c5' }],
+      files: [{ filename: 'projects/app/locales/zh_CN.json', sha: zhSha }],
+    },
+  });
+  const rerun = new CentralClient({ api: opened, source: sourceFixture() });
+  await edit(rerun);
+  const reused = await rerun.finalize(proposal);
+  assert.equal(reused.number, 7);
+  assert.equal(reused.branch, legacy);
+  assert.deepEqual(
+    opened.calls.filter(([method]) => method !== 'GET'),
+    [],
+  );
+
+  // The old branch exists without a PR. Once it is shown to hold only this
+  // change (all of it or none yet), the change is replayed under the new name
+  // and title; the old branch is left alone.
+  const legacyPulls = `GET ${REPO}/pulls?state=open&head=${encodeURIComponent(
+    `OneKeyHQ:${legacy}`,
+  )}`;
+  const stranded = (compared, pulls = []) => {
+    const { routes, bodies } = commitRoutes();
+    const api = fakeApi({
+      ...routes,
+      [lookup(renamed)]: [],
+      [lookup(legacy)]: [],
+      [legacyPulls]: pulls,
+      [`GET ${REPO}/compare/main...${legacy}`]: {
+        behind_by: 0,
+        ahead_by: 1,
+        commits: [{ sha: 'c8' }],
+        files: [{ filename: 'projects/app/locales/zh_CN.json', sha: zhSha }],
+        merge_base_commit: { sha: 'c1' },
+        ...compared,
+      },
+    });
+    return {
+      api,
+      bodies,
+      client: new CentralClient({ api, source: sourceFixture() }),
+    };
+  };
+  for (const compared of [{}, { ahead_by: 0, commits: [], files: [] }]) {
+    const replayed = stranded(compared);
+    await edit(replayed.client);
+    assert.equal((await replayed.client.finalize(proposal)).branch, renamed);
+    assert.equal(replayed.bodies.ref.ref, `refs/heads/${renamed}`);
+    assert.deepEqual(replayed.bodies.commit.variables.input.message, {
+      headline: 'feat: app copy from feat/x',
+    });
+    assert.equal(replayed.bodies.pull.head, renamed);
+    assert.equal(
+      replayed.api.calls.some(
+        ([method, endpoint]) => method !== 'GET' && endpoint.includes(legacy),
+      ),
+      false,
+    );
+  }
+  for (const [compared, pulls, error] of [
+    [
+      { files: [{ filename: 'projects/app/locales/zh_CN.json', sha: 'b7' }] },
+      [],
+      /i18n\/app-feat-ok-1-x-0123456789ab from an earlier apply of this plan holds other content/,
+    ],
+    [
+      {},
+      [
+        {
+          number: 8,
+          html_url: 'https://github.com/OneKeyHQ/onekey-i18n/pull/8',
+        },
+      ],
+      /has an open PR #8/,
+    ],
+  ]) {
+    const other = stranded(compared, pulls);
+    await edit(other.client);
+    await assert.rejects(other.client.finalize(proposal), error);
+    assert.deepEqual(
+      other.api.calls.filter(([method]) => method !== 'GET'),
+      [],
+    );
+  }
+
+  // No trace of the old name: the PR opens under the new one.
+  const { routes, bodies } = commitRoutes();
+  delete routes.refHead;
+  const fresh = new CentralClient({
+    api: fakeApi({
+      ...routes,
+      [lookup(renamed)]: [],
+      [lookup(legacy)]: [],
+      [`GET ${REPO}/git/ref/heads/${renamed}`]: {
+        object: { sha: 'c2abcdef0123' },
+      },
+    }),
+    source: sourceFixture(),
+  });
+  await edit(fresh);
+  assert.equal((await fresh.finalize(proposal)).branch, renamed);
+  assert.equal(bodies.ref.ref, `refs/heads/${renamed}`);
+  assert.equal(bodies.pull.title, 'feat: app copy from feat/x');
 });

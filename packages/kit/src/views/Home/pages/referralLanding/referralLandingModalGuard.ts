@@ -2,10 +2,13 @@ import { CommonActions } from '@react-navigation/native';
 
 import type { IAppNavigation } from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { showReferralBlockingOverlayToast } from '@onekeyhq/kit/src/routes/config/deeplink/referralLandingOverlayGuard';
+import {
+  prefetchAcceptInvite,
+  showAcceptInviteDialog,
+  takeAcceptInvitePrefetch,
+} from '@onekeyhq/kit/src/views/ReferFriends/components/AcceptInviteDialog';
 import appGlobals from '@onekeyhq/shared/src/appGlobals';
 import {
-  EModalReferFriendsRoutes,
-  EModalRoutes,
   ERootRoutes,
   ETabHomeRoutes,
   ETabRoutes,
@@ -23,22 +26,6 @@ type IReferralNavigationState = {
   routes: IReferralNavigationRoute[];
   [key: string]: unknown;
 };
-
-function buildInvitedByFriendModalParams({
-  code,
-  page,
-}: {
-  code: string | undefined;
-  page: string | undefined;
-}) {
-  return {
-    screen: EModalReferFriendsRoutes.InvitedByFriend,
-    params: {
-      code,
-      page,
-    },
-  };
-}
 
 function resetReferralLandingHomeRoute(route: IReferralNavigationRoute) {
   if (route.name !== ETabRoutes.Home || !route.state) {
@@ -76,13 +63,10 @@ function resetReferralLandingMainRoute(route: IReferralNavigationRoute) {
   };
 }
 
-function openInvitedByFriendModalFromRootNavigation({
-  code,
-  page,
-}: {
-  code: string | undefined;
-  page: string | undefined;
-}) {
+// Drops the landing route from the Home stack through root navigation: once
+// the blocking overlays are closed, the landing page's own navigation may be
+// stale.
+function resetReferralLandingFromRootNavigation() {
   const rootNavigation = appGlobals.$navigationRef?.current;
   const rootState = rootNavigation?.getRootState() as
     | IReferralNavigationState
@@ -91,81 +75,107 @@ function openInvitedByFriendModalFromRootNavigation({
     return false;
   }
 
-  const mainRoutes = rootState.routes
-    .filter((route) => route.name === ERootRoutes.Main)
-    .map(resetReferralLandingMainRoute);
-  if (!mainRoutes.length) {
+  if (!rootState.routes.some((route) => route.name === ERootRoutes.Main)) {
     return false;
   }
 
   rootNavigation.dispatch(
     CommonActions.reset({
       ...rootState,
-      routes: [
-        ...mainRoutes,
-        {
-          name: ERootRoutes.Modal,
-          params: {
-            screen: EModalRoutes.ReferFriendsModal,
-            params: buildInvitedByFriendModalParams({ code, page }),
-          },
-        },
-      ],
-      index: mainRoutes.length,
+      routes: rootState.routes.map(resetReferralLandingMainRoute),
     } as Parameters<typeof CommonActions.reset>[0]),
   );
   return true;
 }
 
-export function openReferralInvitedByFriendModalWithGuard({
+// The "close the current popup" toast can wait up to an hour. A rate read
+// longer ago than this may since have been paused, so it is read again.
+const DEFERRED_PREFETCH_MAX_AGE_MS = 60_000;
+
+// Resolves `true` when the dialog was not opened right away (stale
+// request, or an open overlay put the decision in a toast).
+export async function openReferralAcceptInviteWithGuard({
   code,
-  page,
   navigation,
   shouldContinue,
 }: {
   code: string | undefined;
-  page: string | undefined;
   navigation: IAppNavigation;
   shouldContinue: () => boolean;
-}) {
-  const openInvitedByFriendModal = () => {
-    if (!shouldContinue()) {
-      return;
-    }
-    navigation.pushModal(
-      EModalRoutes.ReferFriendsModal,
-      buildInvitedByFriendModalParams({ code, page }),
-    );
+}): Promise<boolean> {
+  if (!shouldContinue() || !code) {
+    return true;
+  }
+  // Read the header data before anything else: the overlay check below must
+  // see the screen as it is when the dialog would appear, and leaving the
+  // landing page (the reset) unmounts the request that may continue.
+  const prefetched = await takeAcceptInvitePrefetch(code);
+  const prefetchedAt = Date.now();
+  if (!shouldContinue()) {
+    return true;
+  }
+
+  const openAcceptInviteDialog = ({
+    resetLanding,
+    header = prefetched,
+  }: {
+    resetLanding: () => void;
+    header?: typeof prefetched;
+  }) => {
+    resetLanding();
+    showAcceptInviteDialog({ referralCode: code, prefetched: header });
+  };
+  const resetLandingWithLocalNavigation = () => {
     navigation.reset({
       index: 0,
       routes: [{ name: ETabHomeRoutes.TabHome }],
     });
   };
 
-  if (!shouldContinue()) {
-    return true;
-  }
-
-  if (
+  // Puts the decision in a toast while an overlay is open; `false` when none is.
+  const deferUntilOverlaysClosed = (): boolean =>
     showReferralBlockingOverlayToast({
       shouldContinue,
-      onContinue: ({ shouldContinue: shouldContinueToast }) => {
-        if (!shouldContinueToast()) {
+      onContinue: async ({ shouldContinue: shouldContinueToast }) => {
+        if (!shouldContinueToast() || !shouldContinue()) {
           return;
         }
-        if (!shouldContinue()) {
+        const isStale =
+          Date.now() - prefetchedAt > DEFERRED_PREFETCH_MAX_AGE_MS;
+        const header = isStale
+          ? await takeAcceptInvitePrefetch(code)
+          : prefetched;
+        if (!shouldContinueToast() || !shouldContinue()) {
           return;
         }
-        if (openInvitedByFriendModalFromRootNavigation({ code, page })) {
+        // The read takes a moment: an overlay opened meanwhile asks again
+        // rather than having the dialog open on top of it.
+        if (isStale && deferUntilOverlaysClosed()) {
           return;
         }
-        openInvitedByFriendModal();
+        openAcceptInviteDialog({
+          header,
+          resetLanding: () => {
+            if (!resetReferralLandingFromRootNavigation()) {
+              resetLandingWithLocalNavigation();
+            }
+          },
+        });
       },
-    })
-  ) {
+    });
+
+  if (deferUntilOverlaysClosed()) {
     return true;
   }
 
-  openInvitedByFriendModal();
+  openAcceptInviteDialog({ resetLanding: resetLandingWithLocalNavigation });
   return false;
+}
+
+// Starts reading the dialog's header data while the landing page switches
+// tabs, so the dialog opens with it in hand.
+export function prefetchReferralAcceptInvite(code: string | undefined) {
+  if (code) {
+    void prefetchAcceptInvite(code);
+  }
 }

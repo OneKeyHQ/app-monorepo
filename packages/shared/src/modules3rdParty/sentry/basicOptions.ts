@@ -1,31 +1,22 @@
+import { HardwareErrorCode } from '@onekeyfe/hd-shared';
 import wordLists from 'bip39/src/wordlists/english.json';
 
+import { PRIME_PURCHASE_COMPLETE_PATH } from '@onekeyhq/shared/src/consts/primeRouteConsts';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import { PRIME_PURCHASE_COMPLETE_PATH } from '@onekeyhq/shared/src/routes/tabHome';
 import { memoizee } from '@onekeyhq/shared/src/utils/cacheUtils';
+import { checkPrivateKey } from '@onekeyhq/shared/src/utils/privateKeyFormatUtils';
 
 import { EOneKeyErrorClassNames } from '../../errors/types/errorTypes';
+import {
+  DESKTOP_API_UNTRUSTED_SENDER_MESSAGE,
+  getDesktopIpcCallContext,
+} from '../../errors/utils/electronIpcError';
 
 import type { BrowserOptions, Stacktrace } from '@sentry/browser';
 
 export { navigationIntegration } from './navigationIntegration';
 
 // cspell:ignore Sanitizable
-
-// Check for common private key formats
-const PRIVATE_KEY_PATTERNS = [
-  /^0x[a-fA-F0-9]{64}$/, // Ethereum private key (hex with 0x prefix)
-  /^[a-fA-F0-9]{64}$/, // Raw 32-byte hex private key
-  /^[5KL][1-9A-HJ-NP-Za-km-z]{50,51}$/, // Bitcoin WIF format
-  /^[a-fA-F0-9]{128}$/, // 64-byte extended key hex
-];
-
-const checkPrivateKey = (text: string): boolean => {
-  if (typeof text !== 'string' || text.length < 50) {
-    return false;
-  }
-  return PRIVATE_KEY_PATTERNS.some((pattern) => pattern.test(text));
-};
 
 const lazyLoadWordSet = memoizee(() => new Set(wordLists));
 
@@ -199,6 +190,38 @@ export const sanitizeSensitiveNavigationBreadcrumb = <
   };
 };
 
+// A token selector's lookup by contract address sends 32-byte hex as the
+// contract address of this request, and such text may be a private key.
+export const TOKEN_DETAIL_REQUEST_PATH = '/swap/v1/token/detail';
+const HEX_64_CONTRACT_ADDRESS_PARAM =
+  /((?:^|[?&])contractAddress=)(?:0x)?[0-9a-f]{64}(?=[&#]|$)/giu;
+
+export const sanitizeSensitiveHttpBreadcrumb = <
+  T extends { category?: string; data?: Record<string, unknown> },
+>(
+  breadcrumb: T,
+): T => {
+  const { data } = breadcrumb;
+  if (
+    typeof data?.url !== 'string' ||
+    !data.url.includes(TOKEN_DETAIL_REQUEST_PATH)
+  ) {
+    return breadcrumb;
+  }
+  // The query is part of the URL, or a field of its own beside it.
+  return {
+    ...breadcrumb,
+    data: Object.fromEntries(
+      Object.entries(data).map(([key, value]) => [
+        key,
+        typeof value === 'string'
+          ? value.replace(HEX_64_CONTRACT_ADDRESS_PARAM, '$1****')
+          : value,
+      ]),
+    ),
+  };
+};
+
 export type ISentrySanitizationErrorHandler = (
   errorMessage: string,
   stacktrace?: ISentrySanitizableStacktrace,
@@ -269,6 +292,106 @@ const FILTERED_ERROR_TYPES = new Set([
   EOneKeyErrorClassNames.FirmwareUpdateExit,
   EOneKeyErrorClassNames.FirmwareUpdateTasksClear,
 ]);
+
+const USER_REJECTED_REQUEST = 'User rejected the request.';
+const PURCHASE_CANCELLED = 'Purchase was cancelled.';
+const TRAY_IPC_REJECTION =
+  /^DESKTOP_API_CALL not available in tray renderer: [A-Za-z][A-Za-z0-9_]*\.[A-Za-z][A-Za-z0-9_]*$/;
+const EXTENSION_VIEW_TRANSITION_CANCELLATIONS = new Set([
+  'AbortError: Transition was skipped',
+  'AbortError: Transition was skipped. New ViewTransition started',
+  'InvalidStateError: Transition was aborted because of invalid state',
+  'InvalidStateError: Transition was aborted because of invalid state. Document hidden',
+]);
+
+function isExpectedCancellation(error: {
+  name?: unknown;
+  message?: unknown;
+  code?: unknown;
+  errorCode?: unknown;
+  data?: unknown;
+}): boolean {
+  const { name, message, code, errorCode, data } = error;
+  if (
+    name === 'HardwareError' &&
+    errorCode === HardwareErrorCode.PollingStop &&
+    message === 'Polling stop'
+  ) {
+    return true;
+  }
+  if (message === PURCHASE_CANCELLED) return true;
+  if (
+    name === 'ImageCropPickerError' &&
+    (code === 'E_PICKER_CANCELLED' ||
+      (code === undefined && message === 'User cancelled image selection'))
+  ) {
+    return true;
+  }
+  if (
+    data &&
+    typeof data === 'object' &&
+    'revenueCat' in data &&
+    data.revenueCat === true &&
+    'userCancelled' in data &&
+    data.userCancelled === true
+  ) {
+    return true;
+  }
+  if (code === 4001) {
+    return (
+      message === USER_REJECTED_REQUEST ||
+      message === 'User Reject' ||
+      message === 'Reject Session'
+    );
+  }
+  if (code === 5000) {
+    return (
+      message === 'User rejected.' ||
+      message === 'User rejected. User rejected the request.'
+    );
+  }
+  if (
+    message === 'Proposal expired' &&
+    (code === 0 || (code === undefined && name === 'Error'))
+  ) {
+    return true;
+  }
+  return (
+    code === undefined &&
+    ((message === USER_REJECTED_REQUEST &&
+      (name === 'Error' ||
+        name === 'BackgroundThreadError' ||
+        name === 'UserRejectedRequestError')) ||
+      (message === 'User Reject' && name === 'BackgroundThreadError') ||
+      (name === 'Error' &&
+        (message === 'User canceled' || message === 'User cancelled')))
+  );
+}
+
+function shouldDropExpectedCancellation(
+  event: ISentrySanitizableEvent,
+  originalException: unknown,
+): boolean {
+  if (originalException && typeof originalException === 'object') {
+    const original = originalException as Parameters<
+      typeof isExpectedCancellation
+    >[0];
+    if (isExpectedCancellation(original)) return true;
+    // Keep a real error even if its cause was a cancellation.
+    if (
+      original.code !== undefined ||
+      original.errorCode !== undefined ||
+      typeof original.message === 'string'
+    ) {
+      return false;
+    }
+  }
+  const primary = event.exception?.values?.at(-1);
+  return isExpectedCancellation({
+    name: primary?.type,
+    message: primary?.value,
+  });
+}
 
 const isFilteredOriginalException = (originalException: unknown): boolean => {
   let current: unknown = originalException;
@@ -354,7 +477,30 @@ export const sanitizeSentryEvent = <T extends ISentrySanitizableEvent>(
   onError: ISentrySanitizationErrorHandler,
   hint?: { originalException?: unknown },
 ): T | null => {
-  const shouldSkipSentry = isFilteredOriginalException(hint?.originalException);
+  const expectedCancellation = shouldDropExpectedCancellation(
+    event,
+    hint?.originalException,
+  );
+  // WebEmbed forwards errors to its host in onError.
+  if (expectedCancellation && platformEnv.isWebEmbed) return null;
+
+  // Sentry prepends causes and keeps the primary exception last.
+  const primary = event.exception?.values?.at(-1);
+  const expectedTrayRejection =
+    platformEnv.isDesktop &&
+    primary?.type === 'Error' &&
+    typeof primary.value === 'string' &&
+    TRAY_IPC_REJECTION.test(primary.value);
+  const expectedExtensionTransitionCancellation =
+    platformEnv.isExtension &&
+    primary?.type === 'Error' &&
+    typeof primary.value === 'string' &&
+    EXTENSION_VIEW_TRANSITION_CANCELLATIONS.has(primary.value);
+  const shouldSkipSentry =
+    expectedCancellation ||
+    expectedTrayRejection ||
+    expectedExtensionTransitionCancellation ||
+    isFilteredOriginalException(hint?.originalException);
   if (Array.isArray(event.exception?.values)) {
     for (let index = 0; index < event.exception.values.length; index += 1) {
       const exceptionValue = event.exception.values[index];
@@ -394,22 +540,32 @@ export const sanitizeSentryEvent = <T extends ISentrySanitizableEvent>(
   if (shouldSkipSentry) {
     return null;
   }
-  // Filter out duplicate error messages
+  // Filter out duplicate error messages and Lightning invoice decode URLs
   if (Array.isArray(event.breadcrumbs)) {
     event.breadcrumbs = event.breadcrumbs.filter(
-      (e) => e.category !== 'sentry.event' && e.level !== 'error',
+      (e) =>
+        e.category !== 'sentry.event' &&
+        e.level !== 'error' &&
+        !/\/invoices\/decode\//i.test(
+          `${String(e.data?.url ?? '')} ${e.message ?? ''}`,
+        ),
     );
   }
   return event;
 };
 
+const MAS_IPC_REPORT_INTERVAL_MS = 60_000;
+const MAX_MAS_IPC_REPORT_KEYS = 128;
+
 export const buildBasicOptions = ({
   onError,
 }: {
   onError: ISentrySanitizationErrorHandler;
-}) =>
-  ({
+}) => {
+  const lastMasIpcReport = new Map<string, number>();
+  return {
     enabled: true,
+    sendDefaultPii: false,
     maxBreadcrumbs: 100,
     // Performance tracing/profiling disabled: in the long-lived renderer the
     // browser/idle-span tracing leaks unboundedly (heap snapshots show ~300K
@@ -419,8 +575,38 @@ export const buildBasicOptions = ({
     // zeroing the sample rate alone does NOT stop span creation.
     tracesSampleRate: 0,
     profilesSampleRate: 0,
-    beforeSend: (event, hint) => sanitizeSentryEvent(event, onError, hint),
-  }) satisfies BrowserOptions;
+    beforeSend: (event, hint) => {
+      const primary = event.exception?.values?.at(-1);
+      const isMasGateRejection =
+        platformEnv.isMas &&
+        primary?.type === 'UnwrappedIpcError' &&
+        primary.value === DESKTOP_API_UNTRUSTED_SENDER_MESSAGE;
+      const sanitized = sanitizeSentryEvent(event, onError, hint);
+      if (!sanitized || !isMasGateRejection) return sanitized;
+
+      // Keep the first rejection per method so main-window regressions are visible.
+      const call = getDesktopIpcCallContext(hint?.originalException);
+      const key = call ? `${call.ipcModule}.${call.ipcMethod}` : '';
+      const now = Date.now();
+      const last = lastMasIpcReport.get(key);
+      if (last !== undefined && now - last < MAS_IPC_REPORT_INTERVAL_MS) {
+        return null;
+      }
+      if (lastMasIpcReport.size >= MAX_MAS_IPC_REPORT_KEYS) {
+        for (const [oldKey, time] of lastMasIpcReport) {
+          if (now - time >= MAS_IPC_REPORT_INTERVAL_MS) {
+            lastMasIpcReport.delete(oldKey);
+          }
+        }
+        if (lastMasIpcReport.size >= MAX_MAS_IPC_REPORT_KEYS) return sanitized;
+      }
+      lastMasIpcReport.set(key, now);
+      return sanitized;
+    },
+    beforeBreadcrumb: (breadcrumb) =>
+      sanitizeSensitiveHttpBreadcrumb(breadcrumb),
+  } satisfies BrowserOptions;
+};
 
 type ISentryTransportBuilder = Pick<
   typeof import('@sentry/react'),

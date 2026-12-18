@@ -1,5 +1,5 @@
 /** @jest-environment jsdom */
-import type { ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 
 import { act, fireEvent, render } from '@testing-library/react';
 
@@ -54,37 +54,47 @@ jest.mock('@onekeyhq/components', () => {
     children?: ReactNode;
     id?: string;
   }) => <div id={id}>{children}</div>;
+  const MockButton = ({
+    children,
+    onPress,
+    testID,
+    disabled,
+    id,
+    variant,
+    width,
+    'aria-label': ariaLabel,
+    'data-icon': dataIcon,
+  }: {
+    children?: ReactNode;
+    onPress?: () => void;
+    testID?: string;
+    disabled?: boolean;
+    id?: string;
+    variant?: string;
+    width?: number;
+    'aria-label'?: string;
+    'data-icon'?: string;
+  }) => (
+    <button
+      id={id}
+      data-testid={testID}
+      data-variant={variant}
+      data-icon={dataIcon}
+      style={{ width }}
+      aria-label={ariaLabel}
+      onClick={onPress}
+      disabled={disabled}
+    >
+      {children}
+    </button>
+  );
   return {
-    Button: ({
-      children,
-      onPress,
-      testID,
-      disabled,
-      id,
-      variant,
-      width,
-      'aria-label': ariaLabel,
-    }: {
-      children?: ReactNode;
-      onPress?: () => void;
-      testID?: string;
-      disabled?: boolean;
-      id?: string;
-      variant?: string;
-      width?: number;
-      'aria-label'?: string;
-    }) => (
-      <button
-        id={id}
-        data-testid={testID}
-        data-variant={variant}
-        style={{ width }}
-        aria-label={ariaLabel}
-        onClick={onPress}
-        disabled={disabled}
-      >
-        {children}
-      </button>
+    Button: MockButton,
+    IconButton: ({
+      icon,
+      ...props
+    }: ComponentProps<typeof MockButton> & { icon: string }) => (
+      <MockButton {...props} data-icon={icon} />
     ),
     Icon: () => null,
     Spinner: () => null,
@@ -840,6 +850,9 @@ test.each([false, true])('manual download respects wide=%s', (wide) => {
   const button = view.getByTestId('header-update-button');
   expect(button.textContent).toBe(wide ? ETranslations.global_update : '');
   expect(button.style.width).toBe(wide ? '' : '30px');
+  expect(button.getAttribute('data-icon')).toBe(
+    wide ? null : 'ArrowTopCircleOutline',
+  );
   expect(button.getAttribute('aria-label')).toBe(ETranslations.global_update);
 });
 

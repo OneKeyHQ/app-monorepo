@@ -1,21 +1,39 @@
 /** @jest-environment jsdom */
 
-import type { SetStateAction } from 'react';
+import {
+  type PropsWithChildren,
+  type SetStateAction,
+  createElement,
+  useContext,
+} from 'react';
 
 import { act, renderHook, waitFor } from '@testing-library/react';
 
 import type { IAddressQueryResult } from '@onekeyhq/kit/src/components/AddressInput';
 import type { IAccountDeriveTypes } from '@onekeyhq/kit-bg/src/vaults/types';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import {
+  EAppEventBusNames,
+  appEventBus,
+} from '@onekeyhq/shared/src/eventBus/appEventBus';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { EAddressEncodings } from '@onekeyhq/shared/src/types/address';
+import { swapProFeatureConfig } from '@onekeyhq/shared/src/utils/swapTypeUtils';
+import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import type { INetworkAccount } from '@onekeyhq/shared/types/account';
 import type { IQueryCheckAddressArgs } from '@onekeyhq/shared/types/address';
 import {
   ESwapDirectionType,
   ESwapTabSwitchType,
+  type ISwapInitParams,
+  type ISwapToken,
 } from '@onekeyhq/shared/types/swap/types';
 
-import { useSwapAddressInfo } from './useSwapAccount';
+import {
+  SwapFormSourceAccountContext,
+  useSwapAddressInfo,
+  useSwapFormSourceAccountState,
+} from './useSwapAccount';
 import { getSwapRecipientValidationAccountId } from './useSwapAccount.utils';
 import {
   shouldBlockSwapActionForIncognitoRecipientInput,
@@ -29,6 +47,12 @@ const SOURCE_NETWORK = 'evm--42161';
 const TARGET_NETWORK = 'tron--0x2b6653dc';
 const mockGetDeriveType = jest.fn<Promise<IAccountDeriveTypes>, []>();
 const mockSetSettings = jest.fn();
+const mockSetRecipientEnabled = (value: boolean) => {
+  mockSetSettings((prev: { swapToAnotherAccountSwitchOn: boolean }) => ({
+    ...prev,
+    swapToAnotherAccountSwitchOn: value,
+  }));
+};
 const mockSetRecipient = jest.fn();
 const mockQueryAddress = jest.fn<
   Promise<IAddressQueryResult>,
@@ -38,6 +62,18 @@ const mockGetNetworkAccount = jest.fn<
   Promise<INetworkAccount | undefined>,
   [{ networkId: string; accountId?: string }]
 >();
+const mockBuildActiveAccount = jest.fn<
+  Promise<{ activeAccount: IAccountSelectorActiveAccountInfo }>,
+  [
+    {
+      selectedAccount: Omit<
+        NonNullable<ISwapInitParams['importFromAccount']>,
+        'accountId'
+      > & { othersWalletAccountId?: string; focusedWallet?: string };
+      sceneName: EAccountSelectorSceneName;
+    },
+  ]
+>();
 let mockSettings = { swapToAnotherAccountSwitchOn: false };
 type IRecipientState = {
   address?: string;
@@ -46,6 +82,10 @@ type IRecipientState = {
 };
 let mockRecipient: IRecipientState = {};
 let mockTargetNetwork = TARGET_NETWORK;
+let mockFromToken: Pick<ISwapToken, 'networkId' | 'isNative'> = {
+  networkId: SOURCE_NETWORK,
+  isNative: false,
+};
 let mockHasToToken = true;
 let mockSelectorNetwork: { networkId?: string } = {};
 let mockSwapTab: ESwapTabSwitchType = ESwapTabSwitchType.SWAP;
@@ -59,6 +99,7 @@ function buildNetworkAccount(id: string, address: string): INetworkAccount {
 function buildActiveAccount(
   id: string,
   ready = true,
+  networkId = SOURCE_NETWORK,
 ): IAccountSelectorActiveAccountInfo {
   return {
     ready,
@@ -69,7 +110,7 @@ function buildActiveAccount(
     wallet: undefined,
     device: undefined,
     network: {
-      id: SOURCE_NETWORK,
+      id: networkId,
     } as IAccountSelectorActiveAccountInfo['network'],
     vaultSettings: undefined,
     deriveType: 'default',
@@ -95,10 +136,15 @@ jest.mock('../../../background/instance/backgroundApiProxy', () => ({
       getNetworkAccount: (params: { networkId: string; accountId?: string }) =>
         mockGetNetworkAccount(params),
     },
+    serviceAccountSelector: {
+      buildActiveAccountInfoFromSelectedAccount: (
+        ...args: Parameters<typeof mockBuildActiveAccount>
+      ) => mockBuildActiveAccount(...args),
+    },
   },
 }));
 jest.mock('../../../states/jotai/contexts/swap', () => ({
-  useSwapSelectFromTokenAtom: () => [{ networkId: SOURCE_NETWORK }],
+  useSwapSelectFromTokenAtom: () => [mockFromToken],
   useSwapSelectToTokenAtom: () => [
     mockHasToToken ? { networkId: mockTargetNetwork } : undefined,
   ],
@@ -108,6 +154,11 @@ jest.mock('../../../states/jotai/contexts/swap', () => ({
   useSwapProSelectTokenAtom: () => [mockProToken],
   useSwapProUseSelectBuyTokenAtom: () => [undefined],
   useSwapProSellToTokenAtom: () => [undefined],
+  useSwapStockFromAccountRefreshAtom: () => [undefined],
+  useSwapToAnotherAccountSwitch: () => [
+    mockSettings.swapToAnotherAccountSwitchOn,
+    mockSetRecipientEnabled,
+  ],
   useSwapToAnotherAccountAddressAtom: () => [mockRecipient, mockSetRecipient],
 }));
 jest.mock('react-intl', () => ({
@@ -149,6 +200,25 @@ function renderAddressContexts() {
   }));
 }
 
+function setupRecipientValidation() {
+  mockSetSettings.mockImplementation(
+    (updater: SetStateAction<typeof mockSettings>) => {
+      mockSettings =
+        typeof updater === 'function' ? updater(mockSettings) : updater;
+    },
+  );
+  mockSetRecipient.mockImplementation(
+    (updater: SetStateAction<IRecipientState>) => {
+      mockRecipient =
+        typeof updater === 'function' ? updater(mockRecipient) : updater;
+    },
+  );
+  mockQueryAddress.mockReset().mockResolvedValue({
+    validStatus: 'valid',
+    validAddress: 'external-recipient',
+  });
+}
+
 function renderRecipientValidation() {
   return renderHook(() => {
     const validation = useSwapAddressInfo(ESwapDirectionType.TO, {
@@ -184,30 +254,17 @@ describe('useSwapAddressInfo recipient validation context', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockGetDeriveType.mockReset().mockResolvedValue('default');
-    mockSetSettings.mockImplementation(
-      (updater: SetStateAction<typeof mockSettings>) => {
-        mockSettings =
-          typeof updater === 'function' ? updater(mockSettings) : updater;
-      },
-    );
-    mockSetRecipient.mockImplementation(
-      (updater: SetStateAction<IRecipientState>) => {
-        mockRecipient =
-          typeof updater === 'function' ? updater(mockRecipient) : updater;
-      },
-    );
-    mockQueryAddress.mockReset().mockResolvedValue({
-      validStatus: 'valid',
-      validAddress: 'external-recipient',
-    });
+    setupRecipientValidation();
     mockSettings = { swapToAnotherAccountSwitchOn: false };
     mockRecipient = {};
     mockTargetNetwork = TARGET_NETWORK;
+    mockFromToken = { networkId: SOURCE_NETWORK, isNative: false };
     mockHasToToken = true;
     mockSelectorNetwork = {};
     mockSwapTab = ESwapTabSwitchType.SWAP;
     mockProToken = undefined;
     Object.assign(platformEnv, { isNative: false });
+    swapProFeatureConfig.enabled = false;
     mockAccounts = {
       0: buildActiveAccount('source'),
       1: buildActiveAccount('recipient-slot', false),
@@ -220,10 +277,185 @@ describe('useSwapAddressInfo recipient validation context', () => {
   afterEach(() => {
     jest.useRealTimers();
     Object.assign(platformEnv, { isNative: false });
+    swapProFeatureConfig.enabled = false;
+  });
+
+  it('uses the selected wallet primary address for XMR despite a saved custom recipient', async () => {
+    const primaryAddress = `4${'aB'.repeat(47)}`;
+    mockTargetNetwork = 'xmr--0';
+    mockSettings = { swapToAnotherAccountSwitchOn: true };
+    mockRecipient = {
+      address: `4${'Cd'.repeat(47)}`,
+      networkId: mockTargetNetwork,
+    };
+    mockGetNetworkAccount.mockResolvedValue(
+      buildNetworkAccount('xmr-account', primaryAddress),
+    );
+
+    const { result } = renderAddressContexts();
+
+    await waitFor(() => {
+      expect(result.current.execution).toEqual(
+        expect.objectContaining({
+          address: primaryAddress,
+          networkId: mockTargetNetwork,
+          accountInfo: expect.objectContaining({
+            account: expect.objectContaining({ id: 'xmr-account' }),
+          }),
+        }),
+      );
+    });
+    expect(mockGetNetworkAccount).toHaveBeenCalledWith(
+      expect.objectContaining({
+        accountId: 'source',
+        networkId: mockTargetNetwork,
+      }),
+    );
+  });
+
+  it.each(['settled', 'pending'] as const)(
+    'resolves the newly created XMR address after a %s lookup without changing the selected source account',
+    async (initialLookup) => {
+      const walletId = 'hd--wallet';
+      const indexedAccountId = 'hd--wallet--0';
+      mockTargetNetwork = 'xmr--0';
+      mockAccounts[0] = {
+        ...mockAccounts[0],
+        wallet: { id: walletId } as IAccountSelectorActiveAccountInfo['wallet'],
+        indexedAccount: {
+          id: indexedAccountId,
+        } as IAccountSelectorActiveAccountInfo['indexedAccount'],
+      };
+      let resolveInitialLookup: (() => void) | undefined;
+      if (initialLookup === 'pending') {
+        mockGetNetworkAccount.mockReturnValueOnce(
+          new Promise((resolve) => {
+            resolveInitialLookup = () => resolve(undefined);
+          }),
+        );
+      } else {
+        mockGetNetworkAccount.mockResolvedValue(undefined);
+      }
+      const { result } = renderAddressContexts();
+      if (initialLookup === 'settled') {
+        await waitFor(() =>
+          expect(result.current.execution.isAddressInfoReady).toBe(true),
+        );
+      }
+      await waitFor(() =>
+        expect(mockGetNetworkAccount).toHaveBeenCalledTimes(1),
+      );
+      expect(result.current.execution.address).toBeUndefined();
+
+      const address = `4${'aB'.repeat(47)}`;
+      const created = {
+        ...buildNetworkAccount('created-xmr', address),
+        indexedAccountId,
+        impl: 'xmr',
+      };
+      mockGetNetworkAccount.mockResolvedValue(created);
+      act(() => {
+        appEventBus.emit(EAppEventBusNames.AddDBAccountsToWallet, {
+          walletId,
+          accounts: [{ ...created, indexedAccountId: 'hd--wallet--1' }],
+        });
+      });
+      expect(mockGetNetworkAccount).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        appEventBus.emit(EAppEventBusNames.AddDBAccountsToWallet, {
+          walletId,
+          accounts: [created],
+        });
+      });
+      await waitFor(() => {
+        expect(result.current.execution.address).toBe(address);
+        expect(result.current.validation.address).toBe(address);
+      });
+      expect(mockGetNetworkAccount).toHaveBeenCalledTimes(2);
+      await act(async () => resolveInitialLookup?.());
+      expect(result.current.execution.address).toBe(address);
+    },
+  );
+
+  it('resolves an address created on another network without changing the selected source account', async () => {
+    // "Enable trading on {network}" creates the address while the selected
+    // account, and so every input of the lookup, stays the same (OK-69130).
+    const walletId = 'hd--wallet';
+    const indexedAccountId = 'hd--wallet--0';
+    mockAccounts[0] = {
+      ...mockAccounts[0],
+      wallet: { id: walletId } as IAccountSelectorActiveAccountInfo['wallet'],
+      indexedAccount: {
+        id: indexedAccountId,
+      } as IAccountSelectorActiveAccountInfo['indexedAccount'],
+    };
+    mockGetNetworkAccount.mockResolvedValue(undefined);
+    const { result } = renderAddressContexts();
+    await waitFor(() =>
+      expect(result.current.execution.isAddressInfoReady).toBe(true),
+    );
+    expect(mockGetNetworkAccount).toHaveBeenCalledTimes(1);
+    expect(result.current.execution.address).toBeUndefined();
+
+    const created = {
+      ...buildNetworkAccount('created-tron', 'created-tron-address'),
+      indexedAccountId,
+      impl: 'tron',
+    };
+    mockGetNetworkAccount.mockResolvedValue(created);
+    // Another account of the wallet, another wallet and another chain family
+    // do not concern this lookup.
+    act(() => {
+      appEventBus.emit(EAppEventBusNames.AddDBAccountsToWallet, {
+        walletId,
+        accounts: [{ ...created, indexedAccountId: 'hd--wallet--1' }],
+      });
+      appEventBus.emit(EAppEventBusNames.AddDBAccountsToWallet, {
+        walletId: 'hd--other',
+        accounts: [created],
+      });
+      appEventBus.emit(EAppEventBusNames.AddDBAccountsToWallet, {
+        walletId,
+        accounts: [{ ...created, impl: 'sol' }],
+      });
+    });
+    expect(mockGetNetworkAccount).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      appEventBus.emit(EAppEventBusNames.AddDBAccountsToWallet, {
+        walletId,
+        accounts: [created],
+      });
+    });
+    await waitFor(() => {
+      expect(result.current.execution.address).toBe('created-tron-address');
+      expect(result.current.validation.address).toBe('created-tron-address');
+    });
+    expect(mockGetNetworkAccount).toHaveBeenCalledTimes(2);
+  });
+
+  it('marks the receive side as entered by the user only while "send to another address" is on', () => {
+    const { result, rerender } = renderHook(
+      ({ type }: { type: ESwapDirectionType }) => useSwapAddressInfo(type),
+      { initialProps: { type: ESwapDirectionType.TO } },
+    );
+    expect(result.current.usesCustomRecipient).toBe(false);
+
+    mockSettings = { swapToAnotherAccountSwitchOn: true };
+    rerender({ type: ESwapDirectionType.TO });
+    // No recipient is saved for the target network yet: the address is empty
+    // and the wallet must not be asked to create one.
+    expect(result.current.address).toBeUndefined();
+    expect(result.current.usesCustomRecipient).toBe(true);
+
+    rerender({ type: ESwapDirectionType.FROM });
+    expect(result.current.usesCustomRecipient).toBe(false);
   });
 
   it('preserves the prior custom recipient on native LIMIT when the active account network remains compatible', () => {
     Object.assign(platformEnv, { isNative: true });
+    swapProFeatureConfig.enabled = true;
     mockSwapTab = ESwapTabSwitchType.LIMIT;
     mockProToken = { networkId: 'sol--101' };
     mockSettings = { swapToAnotherAccountSwitchOn: true };
@@ -239,6 +471,7 @@ describe('useSwapAddressInfo recipient validation context', () => {
 
   it('preserves the prior TO slot fallback on native LIMIT when the custom recipient is incompatible', async () => {
     Object.assign(platformEnv, { isNative: true });
+    swapProFeatureConfig.enabled = true;
     mockSwapTab = ESwapTabSwitchType.LIMIT;
     mockProToken = { networkId: 'sol--101' };
     mockSettings = { swapToAnotherAccountSwitchOn: true };
@@ -265,6 +498,7 @@ describe('useSwapAddressInfo recipient validation context', () => {
 
   it('preserves the prior custom recipient on native LIMIT without a selected Pro token', () => {
     Object.assign(platformEnv, { isNative: true });
+    swapProFeatureConfig.enabled = true;
     mockSwapTab = ESwapTabSwitchType.LIMIT;
     mockProToken = undefined;
     mockSettings = { swapToAnotherAccountSwitchOn: true };
@@ -280,6 +514,7 @@ describe('useSwapAddressInfo recipient validation context', () => {
 
   it('does not use an all-network account as a compatible custom recipient network on native LIMIT', () => {
     Object.assign(platformEnv, { isNative: true });
+    swapProFeatureConfig.enabled = true;
     mockSwapTab = ESwapTabSwitchType.LIMIT;
     mockProToken = undefined;
     mockSettings = { swapToAnotherAccountSwitchOn: true };
@@ -810,5 +1045,626 @@ describe('useSwapAddressInfo recipient validation context', () => {
     expect(result.current.validation.validationScopeKey).toBe(scope);
     expect(result.current.validation.isAddressInfoReady).toBe(true);
     expect(result.current.validation.isRecipientValidationReady).toBe(true);
+  });
+});
+
+describe('useSwapAddressInfo Wallet Home BTC source', () => {
+  const btcNetwork = 'btc--0';
+  const source = {
+    walletId: 'hd-wallet',
+    indexedAccountId: 'hd-wallet--0',
+    accountId: 'btc-BIP84-account',
+    deriveType: 'BIP84',
+    networkId: btcNetwork,
+  } satisfies NonNullable<ISwapInitParams['importFromAccount']>;
+  const preferredAccountId = 'btc-BIP86-account';
+
+  function buildBtcAccount(
+    accountId: string,
+  ): IAccountSelectorActiveAccountInfo {
+    const isImportedSource = accountId === source.accountId;
+    const deriveType = isImportedSource ? source.deriveType : 'BIP86';
+    const template = isImportedSource ? `m/84'/0'/0'` : `m/86'/0'/0'`;
+
+    return {
+      ...buildActiveAccount(accountId, true, btcNetwork),
+      wallet: {
+        id: source.walletId,
+        name: 'Test wallet',
+        type: 'hd',
+        walletNo: 1,
+        backuped: true,
+        nextIds: {},
+        accounts: [],
+      },
+      indexedAccount: {
+        id: source.indexedAccountId,
+        idHash: '',
+        index: 0,
+        name: 'Test account',
+        walletId: source.walletId,
+      },
+      dbAccount: {
+        id: accountId,
+        address: `${accountId}-address`,
+        pub: '',
+        coinType: '0',
+        impl: 'btc',
+        name: 'Test account',
+        path: template,
+        type: undefined,
+      },
+      deriveType,
+      deriveInfo: {
+        namePrefix: '',
+        template,
+        coinType: '0',
+        addressEncoding: isImportedSource
+          ? EAddressEncodings.P2WPKH
+          : EAddressEncodings.P2TR,
+      },
+    };
+  }
+
+  function FormSourceWrapper({ children }: PropsWithChildren) {
+    const value = useSwapFormSourceAccountState(source);
+    return createElement(
+      SwapFormSourceAccountContext.Provider,
+      { value },
+      children,
+    );
+  }
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockSwapTab = ESwapTabSwitchType.SWAP;
+    mockSettings = { swapToAnotherAccountSwitchOn: false };
+    mockHasToToken = true;
+    mockTargetNetwork = btcNetwork;
+    mockFromToken = { networkId: btcNetwork, isNative: true };
+    mockAccounts = { 0: buildBtcAccount(preferredAccountId) };
+    mockSelectorNetwork = {};
+    mockBuildActiveAccount.mockReset();
+  });
+
+  it('exposes only the imported address, database account and encoding when the read settles', async () => {
+    const matched = buildBtcAccount(source.accountId);
+    let finishLookup:
+      | ((result: { activeAccount: IAccountSelectorActiveAccountInfo }) => void)
+      | undefined;
+    mockBuildActiveAccount.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishLookup = resolve;
+        }),
+    );
+    const { result, rerender } = renderHook(
+      () => useSwapAddressInfo(ESwapDirectionType.FROM),
+      { wrapper: FormSourceWrapper },
+    );
+    expect(result.current.isImportedSourceAccountUnresolved).toBe(true);
+    expect(result.current.address).toBeUndefined();
+    expect(result.current.accountInfo?.account).toBeUndefined();
+    expect(result.current.accountInfo?.dbAccount).toBeUndefined();
+    expect(mockBuildActiveAccount).toHaveBeenCalledWith({
+      sceneName: EAccountSelectorSceneName.swap,
+      selectedAccount: {
+        walletId: source.walletId,
+        indexedAccountId: source.indexedAccountId,
+        networkId: btcNetwork,
+        deriveType: source.deriveType,
+        othersWalletAccountId: undefined,
+        focusedWallet: source.walletId,
+      },
+    });
+
+    await act(async () => finishLookup?.({ activeAccount: matched }));
+
+    expect(result.current.isAddressInfoReady).toBe(true);
+    expect(result.current.isImportedSourceAccountUnresolved).toBe(false);
+    expect(result.current.deriveType).toBe(source.deriveType);
+    expect(result.current.address).toBe(
+      matched.account?.addressDetail?.address,
+    );
+    expect(result.current.accountInfo).toBe(matched);
+    expect(result.current.accountInfo?.deriveInfo?.addressEncoding).toBe(
+      EAddressEncodings.P2WPKH,
+    );
+    expect(result.current.accountInfo?.dbAccount?.id).toBe(source.accountId);
+
+    // Selector's network sync can replace the preferred account independently.
+    mockAccounts[0] = buildBtcAccount('another BTC preferred account');
+    rerender();
+    expect(result.current.accountInfo).toBe(matched);
+    expect(mockBuildActiveAccount).toHaveBeenCalledTimes(1);
+    expect(mockGetNetworkAccount).not.toHaveBeenCalled();
+    expect(mockGetDeriveType).not.toHaveBeenCalled();
+  });
+
+  it('rejects a mismatched source account without falling back to the preferred address', async () => {
+    mockBuildActiveAccount.mockResolvedValue({
+      activeAccount: {
+        ...buildBtcAccount(preferredAccountId),
+        deriveType: source.deriveType,
+      },
+    });
+    const { result } = renderHook(
+      () => useSwapAddressInfo(ESwapDirectionType.FROM),
+      { wrapper: FormSourceWrapper },
+    );
+
+    await waitFor(() =>
+      expect(result.current.isRecipientValidationReady).toBe(true),
+    );
+
+    expect(result.current.isAddressInfoReady).toBe(false);
+    expect(result.current.isImportedSourceAccountUnresolved).toBe(true);
+    expect(result.current.address).toBeUndefined();
+    expect(result.current.activeAccount?.account).toBeUndefined();
+    expect(mockGetNetworkAccount).not.toHaveBeenCalled();
+  });
+
+  it('switches the form to the explicitly selected address type and hides the old pay account while resolving', async () => {
+    const firstAccount = buildBtcAccount(source.accountId);
+    const nextAccount = buildBtcAccount(preferredAccountId);
+    const networkAccount = nextAccount.account;
+    if (!networkAccount) {
+      throw new OneKeyLocalError('Expected a BTC test account');
+    }
+    const selectedAccount: INetworkAccount = {
+      ...networkAccount,
+      indexedAccountId: source.indexedAccountId,
+      addressDetail: { ...networkAccount.addressDetail, networkId: btcNetwork },
+    };
+    let finishLookup:
+      | ((result: { activeAccount: IAccountSelectorActiveAccountInfo }) => void)
+      | undefined;
+    mockBuildActiveAccount
+      .mockResolvedValueOnce({ activeAccount: firstAccount })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishLookup = resolve;
+          }),
+      );
+    const { result } = renderHook(
+      () => ({
+        formSource: useContext(SwapFormSourceAccountContext),
+        pay: useSwapAddressInfo(ESwapDirectionType.FROM),
+      }),
+      { wrapper: FormSourceWrapper },
+    );
+    await waitFor(() =>
+      expect(result.current.pay.accountInfo).toBe(firstAccount),
+    );
+    act(() => {
+      expect(
+        result.current.formSource?.selectAddressType({
+          account: { ...selectedAccount, indexedAccountId: 'another-index' },
+          deriveType: 'BIP86',
+        }),
+      ).toBe(false);
+      expect(
+        result.current.formSource?.selectAddressType({
+          account: selectedAccount,
+          deriveType: 'BIP86',
+        }),
+      ).toBe(true);
+    });
+
+    expect(result.current.formSource?.account.deriveType).toBe('BIP86');
+    expect(result.current.pay.isImportedSourceAccountUnresolved).toBe(true);
+    expect(result.current.pay.accountInfo?.account).toBeUndefined();
+    expect(result.current.pay.address).toBeUndefined();
+
+    await act(async () => finishLookup?.({ activeAccount: nextAccount }));
+    expect(result.current.pay.isImportedSourceAccountUnresolved).toBe(false);
+    expect(result.current.pay.accountInfo?.account?.id).toBe(
+      preferredAccountId,
+    );
+    expect(result.current.pay.deriveType).toBe('BIP86');
+    expect(mockGetDeriveType).not.toHaveBeenCalled();
+  });
+
+  it('ignores the imported lookup result after the selected indexed account changes', async () => {
+    let finishLookup:
+      | ((result: { activeAccount: IAccountSelectorActiveAccountInfo }) => void)
+      | undefined;
+    mockBuildActiveAccount.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishLookup = resolve;
+        }),
+    );
+    const { result, rerender } = renderHook(
+      () => useSwapAddressInfo(ESwapDirectionType.FROM),
+      { wrapper: FormSourceWrapper },
+    );
+    const otherAccount = buildBtcAccount('btc-account-2');
+    if (!otherAccount.indexedAccount) {
+      throw new OneKeyLocalError('Expected a BTC test account');
+    }
+    mockAccounts[0] = {
+      ...otherAccount,
+      indexedAccount: { ...otherAccount.indexedAccount, id: 'hd-wallet--1' },
+    };
+    rerender();
+    await act(async () =>
+      finishLookup?.({ activeAccount: buildBtcAccount(source.accountId) }),
+    );
+
+    expect(result.current.accountInfo?.account?.id).toBe('btc-account-2');
+    expect(result.current.address).toBe(
+      otherAccount.account?.addressDetail?.address,
+    );
+    expect(result.current.isImportedSourceAccountUnresolved).toBeUndefined();
+  });
+
+  it('keeps the ordinary lookup for the recipient, a different wallet, and another source network', () => {
+    const { result: receive } = renderHook(
+      () => useSwapAddressInfo(ESwapDirectionType.TO),
+      { wrapper: FormSourceWrapper },
+    );
+    expect(receive.current.accountInfo?.account?.id).toBe(preferredAccountId);
+
+    const preferred = buildBtcAccount(preferredAccountId);
+    if (!preferred.wallet) {
+      throw new OneKeyLocalError('Expected the BTC test wallet');
+    }
+    mockAccounts[0] = {
+      ...preferred,
+      wallet: { ...preferred.wallet, id: 'other-wallet' },
+    };
+    const { result: otherWallet } = renderHook(
+      () => useSwapAddressInfo(ESwapDirectionType.FROM),
+      { wrapper: FormSourceWrapper },
+    );
+    expect(otherWallet.current.accountInfo?.account?.id).toBe(
+      preferredAccountId,
+    );
+
+    mockFromToken = { networkId: SOURCE_NETWORK, isNative: true };
+    mockAccounts[0] = {
+      ...preferred,
+      ...buildActiveAccount('other-network-source'),
+      wallet: preferred.wallet,
+      indexedAccount: preferred.indexedAccount,
+    };
+    const { result: otherNetwork } = renderHook(
+      () => useSwapAddressInfo(ESwapDirectionType.FROM),
+      { wrapper: FormSourceWrapper },
+    );
+    expect(otherNetwork.current.accountInfo?.account?.id).toBe(
+      'other-network-source',
+    );
+    expect(mockBuildActiveAccount).not.toHaveBeenCalled();
+  });
+});
+
+describe('useSwapAddressInfo cross-surface indexedAccount stability (OK-68861)', () => {
+  function buildIndexedActiveAccount({
+    accountId,
+    address = `${accountId}-address`,
+    deriveType = 'default',
+    indexedAccountId = 'hd-wallet--0',
+    networkId,
+    walletId = 'hd-wallet',
+  }: {
+    accountId: string;
+    address?: string;
+    deriveType?: IAccountDeriveTypes;
+    indexedAccountId?: string;
+    networkId: string;
+    walletId?: string;
+  }): IAccountSelectorActiveAccountInfo {
+    return {
+      ...buildActiveAccount(accountId, true, networkId),
+      account: buildNetworkAccount(accountId, address),
+      wallet: {
+        id: walletId,
+        name: 'HD Wallet',
+        type: 'hd',
+        walletNo: 1,
+        backuped: true,
+        nextIds: {},
+        accounts: [],
+      },
+      indexedAccount: {
+        id: indexedAccountId,
+        idHash: '',
+        index: 0,
+        name: 'Account #1',
+        walletId,
+      },
+      dbAccount: {
+        id: accountId,
+        address,
+        pub: '',
+        coinType: '60',
+        impl: 'evm',
+        name: 'Account #1',
+        path: `m/44'/60'/0'/0/0`,
+        type: undefined,
+      },
+      deriveType,
+    };
+  }
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    setupRecipientValidation();
+    mockAccounts = {
+      0: buildActiveAccount('source'),
+      1: buildActiveAccount('recipient-slot', false),
+    };
+    mockSwapTab = ESwapTabSwitchType.SWAP;
+    mockSettings = { swapToAnotherAccountSwitchOn: false };
+    mockRecipient = {};
+    mockSelectorNetwork = {};
+    mockGetDeriveType.mockReset().mockResolvedValue('default');
+  });
+
+  it('keeps the known direct network address ready when another Swap surface switches activeAccount across networks for the same indexedAccount', async () => {
+    const homeTokenNetwork = 'sol--101';
+    mockFromToken = { networkId: homeTokenNetwork, isNative: false };
+    mockAccounts = {
+      0: buildIndexedActiveAccount({
+        accountId: 'sol-account-0',
+        address: '5UCR1u65directSol',
+        networkId: homeTokenNetwork,
+      }),
+      1: buildActiveAccount('recipient-slot', false),
+    };
+
+    let finishCrossNetworkLookup:
+      | ((account: INetworkAccount) => void)
+      | undefined;
+    const crossNetworkLookup = new Promise<INetworkAccount>((resolve) => {
+      finishCrossNetworkLookup = resolve;
+    });
+    mockGetNetworkAccount.mockImplementation(() => crossNetworkLookup);
+
+    const observed: Array<{ address?: string; ready: boolean }> = [];
+    const { result, rerender } = renderHook(() => {
+      const info = useSwapAddressInfo(ESwapDirectionType.FROM);
+      observed.push({
+        address: info.address,
+        ready: info.isAddressInfoReady,
+      });
+      return info;
+    });
+
+    expect(result.current.address).toBe('5UCR1u65directSol');
+    expect(result.current.isAddressInfoReady).toBe(true);
+
+    // SwapModal opens and syncs the shared EAccountSelectorSceneName.swap
+    // slot to Ethereum while the background lookup is still pending.
+    observed.length = 0;
+    mockAccounts[0] = buildIndexedActiveAccount({
+      accountId: 'evm-account-0',
+      address: '0x99f2c7evm',
+      networkId: 'evm--1',
+    });
+    rerender();
+
+    expect(observed.every((entry) => entry.ready)).toBe(true);
+    expect(
+      observed.every((entry) => entry.address === '5UCR1u65directSol'),
+    ).toBe(true);
+    await waitFor(() => {
+      expect(mockGetNetworkAccount).toHaveBeenCalledTimes(1);
+    });
+
+    await act(async () => {
+      finishCrossNetworkLookup?.(
+        buildNetworkAccount('sol-account-0', '5UCR1u65directSol'),
+      );
+      await crossNetworkLookup;
+    });
+    await waitFor(() => {
+      expect(result.current.address).toBe('5UCR1u65directSol');
+      expect(result.current.isAddressInfoReady).toBe(true);
+    });
+
+    // SwapModal then switches to BTC (different child accountId and deriveType)
+    // and quotes; HomeTradePanel must not re-invalidate or re-query.
+    observed.length = 0;
+    mockAccounts[0] = buildIndexedActiveAccount({
+      accountId: 'btc-bip86-0',
+      address: 'bc1ptaproot',
+      deriveType: 'BIP86',
+      networkId: 'btc--0',
+    });
+    rerender();
+
+    expect(observed.every((entry) => entry.ready)).toBe(true);
+    expect(
+      observed.every((entry) => entry.address === '5UCR1u65directSol'),
+    ).toBe(true);
+    expect(mockGetNetworkAccount).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not rejoin an old BTC lookup after a new direct derivation and a modal switch', async () => {
+    mockFromToken = { networkId: 'btc--0', isNative: true };
+    const evm = buildIndexedActiveAccount({
+      accountId: 'evm',
+      networkId: 'evm--1',
+    });
+    mockAccounts[0] = evm;
+    const old = Promise.withResolvers<INetworkAccount>();
+    const current = buildNetworkAccount('taproot', 'bc1p-current');
+    mockGetDeriveType.mockResolvedValueOnce('BIP84').mockResolvedValue('BIP86');
+    mockGetNetworkAccount
+      .mockReturnValueOnce(old.promise)
+      .mockResolvedValue(current);
+    const { result, rerender } = renderHook(() =>
+      useSwapAddressInfo(ESwapDirectionType.FROM),
+    );
+    await waitFor(() => expect(mockGetNetworkAccount).toHaveBeenCalledTimes(1));
+    mockAccounts[0] = buildIndexedActiveAccount({
+      accountId: 'taproot',
+      address: 'bc1p-current',
+      deriveType: 'BIP86',
+      networkId: 'btc--0',
+    });
+    rerender();
+    const scope = result.current.validationScopeKey;
+    mockAccounts[0] = evm;
+    rerender();
+    expect(result.current.address).toBe('bc1p-current');
+    await act(async () => {
+      old.resolve(buildNetworkAccount('segwit', 'bc1q-old'));
+      await old.promise;
+    });
+    expect(result.current.address).toBe('bc1p-current');
+    expect(result.current.validationScopeKey).toBe(scope);
+    expect(mockGetNetworkAccount).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not reuse an in-flight lookup after changing the derivation between mounts', async () => {
+    mockFromToken = { networkId: 'btc--0', isNative: true };
+    mockAccounts[0] = buildIndexedActiveAccount({
+      accountId: 'evm',
+      networkId: 'evm--1',
+    });
+    const old = Promise.withResolvers<INetworkAccount>();
+    mockGetDeriveType.mockResolvedValueOnce('BIP84').mockResolvedValue('BIP86');
+    mockGetNetworkAccount
+      .mockReturnValueOnce(old.promise)
+      .mockResolvedValue(buildNetworkAccount('taproot', 'bc1p-current'));
+    const mount = () =>
+      renderHook(() => useSwapAddressInfo(ESwapDirectionType.FROM));
+    const first = mount();
+    await waitFor(() => expect(mockGetNetworkAccount).toHaveBeenCalledTimes(1));
+    first.unmount();
+    appEventBus.emit(EAppEventBusNames.GlobalDeriveTypeUpdate, {
+      networkImpl: 'btc',
+    });
+    const { result } = mount();
+    await act(async () =>
+      old.resolve(buildNetworkAccount('segwit', 'bc1q-old')),
+    );
+    await waitFor(() => expect(result.current.address).toBe('bc1p-current'));
+  });
+
+  it('retires a retained address and a pending recipient check on a target derivation change', async () => {
+    jest.useFakeTimers();
+    try {
+      mockTargetNetwork = 'btc--0';
+      mockHasToToken = true;
+      mockAccounts[0] = buildIndexedActiveAccount({
+        accountId: 'segwit',
+        address: 'bc1q-old',
+        networkId: mockTargetNetwork,
+        deriveType: 'BIP84',
+      });
+      const check = Promise.withResolvers<IAddressQueryResult>();
+      mockQueryAddress.mockReturnValueOnce(check.promise);
+      const old = Promise.withResolvers<INetworkAccount>();
+      const next = Promise.withResolvers<INetworkAccount>();
+      mockGetDeriveType
+        .mockResolvedValueOnce('BIP84')
+        .mockResolvedValue('BIP86');
+      mockGetNetworkAccount
+        .mockReturnValueOnce(old.promise)
+        .mockReturnValue(next.promise);
+      const { result, rerender } = renderRecipientValidation();
+      act(() => result.current.input.onInputChange('external-recipient'));
+      await act(async () => jest.advanceTimersByTimeAsync(300));
+      expect(mockQueryAddress).toHaveBeenCalledTimes(1);
+      mockAccounts[0] = buildIndexedActiveAccount({
+        accountId: 'evm',
+        networkId: 'evm--1',
+      });
+      rerender();
+      await act(async () => {
+        appEventBus.emit(EAppEventBusNames.GlobalDeriveTypeUpdate, {
+          networkImpl: 'evm',
+        });
+      });
+      expect(result.current.validation.address).toBe('bc1q-old');
+      expect(mockGetNetworkAccount).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        appEventBus.emit(EAppEventBusNames.GlobalDeriveTypeUpdate, {
+          networkImpl: 'btc',
+        });
+      });
+      const pending = result.current.validation;
+      await act(async () => {
+        check.resolve({
+          validStatus: 'valid',
+          validAddress: 'external-recipient',
+        });
+        old.resolve(buildNetworkAccount('segwit', 'bc1q-old'));
+      });
+      expect(mockRecipient.address).toBeUndefined();
+      expect(pending.address).toBeUndefined();
+      expect(result.current.validation.isAddressInfoReady).toBe(false);
+      await act(async () =>
+        next.resolve(buildNetworkAccount('taproot', 'bc1p-current')),
+      );
+      expect(result.current.validation.address).toBe('bc1p-current');
+      expect(mockGetNetworkAccount).toHaveBeenCalledTimes(2);
+      await act(async () => jest.advanceTimersByTimeAsync(300));
+      expect(mockQueryAddress).toHaveBeenLastCalledWith(
+        expect.objectContaining({ accountId: 'taproot' }),
+      );
+      expect(mockRecipient.address).toBe('external-recipient');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('clears the retained direct address immediately when the selected indexedAccount or wallet changes', async () => {
+    const homeTokenNetwork = 'sol--101';
+    mockFromToken = { networkId: homeTokenNetwork, isNative: false };
+    mockAccounts = {
+      0: buildIndexedActiveAccount({
+        accountId: 'sol-account-0',
+        address: '5UCR1u65account0',
+        indexedAccountId: 'hd-wallet--0',
+        networkId: homeTokenNetwork,
+      }),
+      1: buildActiveAccount('recipient-slot', false),
+    };
+
+    let finishAccount1Lookup: ((account: INetworkAccount) => void) | undefined;
+    const account1Lookup = new Promise<INetworkAccount>((resolve) => {
+      finishAccount1Lookup = resolve;
+    });
+    mockGetNetworkAccount.mockImplementation(() => account1Lookup);
+
+    const { result, rerender } = renderHook(() =>
+      useSwapAddressInfo(ESwapDirectionType.FROM),
+    );
+    expect(result.current.address).toBe('5UCR1u65account0');
+    expect(result.current.isAddressInfoReady).toBe(true);
+
+    // User switches to Account #2 on another active network; Account #1's
+    // retained address must not leak while Account #2 resolves.
+    mockAccounts[0] = buildIndexedActiveAccount({
+      accountId: 'evm-account-1',
+      address: '0xaccount1',
+      indexedAccountId: 'hd-wallet--1',
+      networkId: 'evm--1',
+    });
+    rerender();
+
+    expect(result.current.isAddressInfoReady).toBe(false);
+    expect(result.current.address).toBeUndefined();
+    await waitFor(() => {
+      expect(mockGetNetworkAccount).toHaveBeenCalledTimes(1);
+    });
+
+    await act(async () => {
+      finishAccount1Lookup?.(
+        buildNetworkAccount('sol-account-1', '5UCR1u65account1'),
+      );
+      await account1Lookup;
+    });
+    await waitFor(() => {
+      expect(result.current.isAddressInfoReady).toBe(true);
+      expect(result.current.address).toBe('5UCR1u65account1');
+    });
   });
 });

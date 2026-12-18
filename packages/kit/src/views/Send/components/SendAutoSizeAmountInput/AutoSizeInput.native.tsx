@@ -1,6 +1,7 @@
 import {
   forwardRef,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -13,8 +14,10 @@ import {
 } from 'react-native-nitro-modules';
 
 import { Stack, useThemeName } from '@onekeyhq/components';
+import { isAmountKeypadKey } from '@onekeyhq/kit/src/components/AmountKeypad/amountKeypadRules';
 
 import type {
+  IAutoSizeExternalInput,
   IAutoSizeInputProps,
   IAutoSizeInputRef,
 } from './AutoSizeInput.types';
@@ -47,12 +50,28 @@ const mapAutoSizeKeyboardType = (keyboardType?: string): string | undefined => {
   }
 };
 
+function forwardKeypadInput(
+  text: string,
+  paste: boolean,
+  emit: (input: IAutoSizeExternalInput) => void,
+) {
+  if (paste) {
+    emit({ type: 'paste', text });
+    return;
+  }
+  const key = text === ',' ? '.' : text;
+  if (!key) emit({ type: 'key', key: 'backspace' });
+  else if (isAmountKeypadKey(key)) emit({ type: 'key', key });
+}
+
 export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
   (
     {
       value,
       maxFontSize,
       minFontSize,
+      inputAnimation,
+      editor,
       currencyLabel,
       inlineTokenSymbol,
       inlinePrefixGapPx,
@@ -69,6 +88,7 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
       placeholderColor,
       selectionColor,
       backgroundColor,
+      onExternalInput,
     }: IAutoSizeInputProps,
     ref,
   ) => {
@@ -102,16 +122,51 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
       ? Math.max(inlineSuffixGapPx - NATIVE_CONTENT_AUTO_WIDTH_PADDING, 0)
       : 0;
 
+    // Custom keyboards and display-only amounts share native digit layout.
+    // Ordinary fields keep the system keyboard and controlled text protocol.
+    const keypadState =
+      editable === false && (editor || inputAnimation)
+        ? {
+            value,
+            caret: editor?.caret ?? value.length,
+            revision: editor?.revision ?? 0,
+            animated: inputAnimation === 'typing',
+          }
+        : undefined;
+    const keypadInput = keypadState && editor && onExternalInput;
+    // A selection belongs to the mounted native field. Buy keeps the same
+    // amount through review but mounts a new keypad when editing resumes.
+    const resetSelection = keypadInput ? editor?.reset : undefined;
+    useLayoutEffect(() => resetSelection, [resetSelection]);
+
+    const keypadRole = keypadInput ? 'keypad' : 'display';
+    const sideColor = keypadState && !value ? placeholderColor : textColor;
     return (
       <Stack width="100%" alignItems="center" py="$1" overflow="hidden">
         <AutoSizeInputView
+          key={keypadState ? keypadRole : 'input'}
+          keypadState={keypadState}
+          onKeypadSelection={
+            keypadInput && editor
+              ? wrapNitroCallback((text: string, start: number, end: number) =>
+                  editor.onSelection({ value: text, start, end }),
+                )
+              : undefined
+          }
+          onKeypadInput={
+            keypadInput
+              ? wrapNitroCallback((text: string, paste: boolean) =>
+                  forwardKeypadInput(text, paste, keypadInput),
+                )
+              : undefined
+          }
           contentCentered
           style={{
             width: '100%',
             height: 64,
           }}
-          mostRecentEventCount={mostRecentEventCount}
-          text={value}
+          mostRecentEventCount={keypadState ? undefined : mostRecentEventCount}
+          text={keypadState ? undefined : value}
           placeholder={placeholder ?? '0'}
           prefix={currencyLabel ?? ''}
           suffix={inlineTokenSymbol ?? ''}
@@ -120,34 +175,42 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
           textAlign={autoSizeTextAlign}
           fontFamily={fontFamily}
           fontWeight="500"
-          editable={editable ?? true}
+          editable={keypadInput ? true : (editable ?? true)}
           keyboardType={mapAutoSizeKeyboardType(keyboardType ?? 'decimal-pad')}
           keyboardAppearance={/dark/.test(themeName) ? 'dark' : 'light'}
           returnKeyType={returnKeyType}
           autoCorrect={false}
           autoCapitalize="none"
           textColor={textColor}
-          prefixColor={textColor}
-          suffixColor={textColor}
+          prefixColor={sideColor}
+          suffixColor={sideColor}
           placeholderColor={placeholderColor}
           selectionColor={selectionColor}
           prefixMarginRight={currencyLabel ? inlinePrefixGapPx : 0}
-          suffixMarginLeft={suffixMarginLeft}
+          suffixMarginLeft={
+            keypadState && inlineTokenSymbol
+              ? inlineSuffixGapPx
+              : suffixMarginLeft
+          }
           showBorder={false}
           inputBackgroundColor={backgroundColor}
           contentAutoWidth
-          onChangeText={wrapNitroCallback((text) => {
-            setMostRecentEventCount((eventCount) => eventCount + 1);
-            onChangeText(text);
-          })}
+          onChangeText={
+            keypadState
+              ? undefined
+              : wrapNitroCallback((text) => {
+                  setMostRecentEventCount((eventCount) => eventCount + 1);
+                  onChangeText(text);
+                })
+          }
           onFocus={
             wrapNitroCallback(() => {
-              onFocus?.({} as never);
+              if (!keypadState) onFocus?.({} as never);
             }) as never
           }
           onBlur={
             wrapNitroCallback(() => {
-              onBlur?.({} as never);
+              if (!keypadState) onBlur?.({} as never);
             }) as never
           }
           hybridRef={wrapNitroCallback((hybridViewRef: IAutoSizeNativeRef) => {

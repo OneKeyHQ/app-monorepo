@@ -786,7 +786,6 @@ class ServiceBatchCreateAccount extends ServiceBase {
       getNetworkIdsMap().ada, // too slow
       getNetworkIdsMap().lightning, // network connection required
       getNetworkIdsMap().tlightning,
-      getNetworkIdsMap().dnx, // not support hd
     ];
     if (accountUtils.isHwWallet({ walletId })) {
       excludeNetworkIds = [
@@ -1736,7 +1735,7 @@ class ServiceBatchCreateAccount extends ServiceBase {
     showUIProgress?: boolean;
     hwAllNetworkPrepareAccountsResponse?: IHwAllNetworkPrepareAccountsResponse;
   }) {
-    errorToastUtils.showLocalSecretEnvelopeErrorDialogIfNeeded(error);
+    errorToastUtils.showLocalSecretEnvelopeRecoveryToastIfNeeded(error);
 
     if (this.progressInfo && showUIProgress) {
       appEventBus.emit(EAppEventBusNames.BatchCreateAccount, {

@@ -197,6 +197,51 @@ function EarnPlatformBonusRulesDialogContent({
   );
 }
 
+export function hasEarnPlatformBonusRules(
+  platformBonus?: IEarnPlatformBonus,
+): boolean {
+  return Boolean(platformBonus?.button?.data);
+}
+
+/**
+ * Opens the campaign's rules dialog. The vault page has no bonus block of its
+ * own (G5.20); its rate line's bonus opens the rules through this.
+ */
+export function showEarnPlatformBonusRules({
+  platformBonus,
+  protocolInfo,
+  tokenInfo,
+}: {
+  platformBonus?: IEarnPlatformBonus;
+  protocolInfo?: IProtocolInfo;
+  tokenInfo?: IEarnTokenInfo;
+}) {
+  const dialogData = platformBonus?.button?.data;
+  if (!dialogData) {
+    return;
+  }
+
+  const dialogRef: {
+    close?: () => Promise<void> | void;
+  } = {};
+  const dialog = Dialog.show({
+    title: dialogData.title?.text,
+    showFooter: false,
+    floatingPanelProps: {
+      w: 400,
+    },
+    renderContent: (
+      <EarnPlatformBonusRulesDialogContent
+        data={dialogData}
+        onClose={() => dialogRef.close?.()}
+        protocolInfo={protocolInfo}
+        tokenInfo={tokenInfo}
+      />
+    ),
+  });
+  dialogRef.close = dialog.close;
+}
+
 export function EarnPlatformBonusSection({
   platformBonus,
   footer,
@@ -209,7 +254,7 @@ export function EarnPlatformBonusSection({
   protocolInfo?: IProtocolInfo;
   tokenInfo?: IEarnTokenInfo;
   // 'card': bordered card on app/white background (deposit/withdraw modal).
-  // 'alert': design-system Alert styling, bg-subdued (protocol details page).
+  // 'alert': the Notice's own surface (protocol details page).
   appearance?: 'card' | 'alert';
 }) {
   const media = useMedia();
@@ -224,30 +269,8 @@ export function EarnPlatformBonusSection({
   const shouldInlineRulesButton = Boolean(media.gtSm && hasRulesButton);
 
   const showRulesDialog = useCallback(() => {
-    if (!dialogData) {
-      return;
-    }
-
-    const dialogRef: {
-      close?: () => Promise<void> | void;
-    } = {};
-    const dialog = Dialog.show({
-      title: dialogData.title?.text,
-      showFooter: false,
-      floatingPanelProps: {
-        w: 400,
-      },
-      renderContent: (
-        <EarnPlatformBonusRulesDialogContent
-          data={dialogData}
-          onClose={() => dialogRef.close?.()}
-          protocolInfo={protocolInfo}
-          tokenInfo={tokenInfo}
-        />
-      ),
-    });
-    dialogRef.close = dialog.close;
-  }, [dialogData, protocolInfo, tokenInfo]);
+    showEarnPlatformBonusRules({ platformBonus, protocolInfo, tokenInfo });
+  }, [platformBonus, protocolInfo, tokenInfo]);
 
   if (!platformBonus) {
     return null;
@@ -286,6 +309,15 @@ export function EarnPlatformBonusSection({
           size="small"
           w="100%"
           mt="$3"
+          // The fills the alert gives its own buttons; the standard one is
+          // the alert's surface itself.
+          {...(appearance === 'alert'
+            ? {
+                bg: '$neutral5',
+                hoverStyle: { bg: '$neutral6' },
+                pressStyle: { bg: '$neutral7' },
+              }
+            : undefined)}
           onPress={showRulesDialog}
         >
           {rulesButtonText?.text}
@@ -339,11 +371,12 @@ export function EarnPlatformBonusSection({
       py="$3.5"
       gap="$4"
       borderRadius="$3"
-      borderWidth={StyleSheet.hairlineWidth}
-      borderColor="$borderSubdued"
-      // 'alert': match the design-system Alert styling (bg-subdued) on the
-      // protocol details page; 'card': transparent on the app/white modal.
-      backgroundColor={appearance === 'alert' ? '$bgSubdued' : undefined}
+      {...(appearance === 'alert'
+        ? { backgroundColor: '$bgStrong' }
+        : {
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor: '$borderSubdued',
+          })}
     >
       <XStack gap="$2" ai="center" flexWrap="wrap">
         <XStack gap="$1.5" ai="center">

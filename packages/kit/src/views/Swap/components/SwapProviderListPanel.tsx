@@ -57,21 +57,58 @@ import {
   useSwapQuoteEventFetching,
   useSwapQuoteLoading,
 } from '../hooks/useSwapState';
+import { getSwapRawInputAmount } from '../utils/swapAmountUtils';
 import {
   SWAP_DESKTOP_CARD_SHADOW_NATIVE_STYLE,
   SWAP_DESKTOP_CARD_SHADOW_WEB_STYLE,
+  SWAP_PANEL_ALL_ROWS_WEB_STYLE,
 } from '../utils/swapDesktopCardShadow';
 import {
   getSwapQuoteLimitError,
   isSwapQuoteAvailable,
 } from '../utils/swapErrorUtils';
 
+import { SwapPreQuoteIntro } from './SwapPreQuoteIntro';
 import SwapProviderListItem from './SwapProviderListItem';
 import SwapRefreshButton from './SwapRefreshButton';
 
 interface ISwapProviderListPanelProps {
   refreshAction: (manual?: boolean) => void;
+  hasXmrQuoteAddresses: boolean;
+  // Sits beside the mobile swap form as a third card: fills the host's height
+  // instead of the desktop min/max, and uses the form cards' radius, paddings
+  // and label size so the two columns line up.
+  compact?: boolean;
+  // Compact, with no border or side padding: the panel's title and cards
+  // line up with the page's columns (a tablet in landscape).
+  borderless?: boolean;
 }
+
+// No halo in compact mode. On iOS a shadow on a view without a background is
+// cast by every child, which blurred the panel's text and cards.
+const SWAP_PROVIDER_PANEL_COMPACT_PROPS = {
+  flex: 1,
+  minHeight: 0,
+  maxHeight: undefined,
+  borderRadius: '$3',
+  backgroundColor: '$bgApp',
+} as const;
+
+// The desktop columns are a grid; the compact panel shows on native only,
+// outside it. The intro takes the form card's row, so the
+// two are as tall as each other, and nothing caps it there; the list runs
+// past the form through all the rows.
+const INTRO_FRAME_WEB_STYLE = {
+  ...SWAP_DESKTOP_CARD_SHADOW_WEB_STYLE,
+  gridRow: '1',
+  maxHeight: 'none',
+} as const;
+const LIST_FRAME_WEB_STYLE = {
+  ...SWAP_DESKTOP_CARD_SHADOW_WEB_STYLE,
+  ...SWAP_PANEL_ALL_ROWS_WEB_STYLE,
+  // Limit max height to viewport height minus some spacing
+  maxHeight: 'calc(100vh - 200px)',
+} as const;
 
 // Animated wrapper for each provider item
 const AnimatedProviderItem = memo(
@@ -169,11 +206,11 @@ const SWAP_PANEL_TITLE_IDS = [
 ] as const;
 
 const swapPanelStyles = StyleSheet.create({
-  title: {
-    fontSize: 32,
+  compactTitle: {
+    fontSize: 24,
     fontWeight: '900',
-    lineHeight: 38,
-    letterSpacing: -0.5,
+    lineHeight: 30,
+    letterSpacing: -0.4,
   },
 });
 
@@ -211,12 +248,19 @@ const SwapPanelBadge = ({
 
 const SwapProviderListPanel = ({
   refreshAction,
+  hasXmrQuoteAddresses,
+  compact,
+  borderless,
 }: ISwapProviderListPanelProps) => {
   const intl = useIntl();
+  const compactInsetX = borderless ? '$0' : '$3.5';
   const [swapSortedList] = useSwapSortedQuoteListAtom();
   const [fromTokenAmount] = useSwapFromTokenAmountAtom();
   const [toTokenAmount] = useSwapToTokenAmountAtom();
   const [fromToken] = useSwapSelectFromTokenAtom();
+  const rawFromTokenAmount = fromToken
+    ? getSwapRawInputAmount(fromTokenAmount.value, fromToken, 'down')
+    : fromTokenAmount.value;
   const [toToken] = useSwapSelectToTokenAtom();
   const [manualSelectQuoteProvider, setSwapManualSelect] =
     useSwapManualSelectQuoteProvidersAtom();
@@ -405,17 +449,17 @@ const SwapProviderListPanel = ({
   const availableList = useMemo(
     () =>
       displayList.filter((item) =>
-        isSwapQuoteAvailable(item, fromTokenAmount.value),
+        isSwapQuoteAvailable(item, rawFromTokenAmount),
       ),
-    [displayList, fromTokenAmount.value],
+    [displayList, rawFromTokenAmount],
   );
 
   const unavailableList = useMemo(
     () =>
       displayList.filter(
-        (item) => !isSwapQuoteAvailable(item, fromTokenAmount.value),
+        (item) => !isSwapQuoteAvailable(item, rawFromTokenAmount),
       ),
-    [displayList, fromTokenAmount.value],
+    [displayList, rawFromTokenAmount],
   );
 
   // Auto-scroll to selected provider when loading completes (OK-49778)
@@ -463,11 +507,11 @@ const SwapProviderListPanel = ({
     (item: IFetchQuoteResult) => {
       const hasLimitError = !!getSwapQuoteLimitError({
         limit: item.limit,
-        fromTokenAmount: fromTokenAmount.value,
+        fromTokenAmount: rawFromTokenAmount,
       });
       // Preserve the existing Swap interaction for limited providers.
       const disabled =
-        !hasLimitError && !isSwapQuoteAvailable(item, fromTokenAmount.value);
+        !hasLimitError && !isSwapQuoteAvailable(item, rawFromTokenAmount);
       const itemKey = buildSwapQuoteProviderKey(item);
       const isNewItem = isNewItemRef.current.has(itemKey);
       const selected = Boolean(
@@ -513,6 +557,7 @@ const SwapProviderListPanel = ({
     [
       fromToken,
       fromTokenAmount,
+      rawFromTokenAmount,
       onSelectQuote,
       manualSelectQuoteProvider,
       selectedProviderKey,
@@ -537,12 +582,13 @@ const SwapProviderListPanel = ({
     [intl],
   );
 
+  // Compact only: the desktop panel shows SwapPreQuoteIntro instead.
   const renderInitialState = useCallback(
     () => (
       <XStack
         overflow="hidden"
-        px="$10"
-        py="$12"
+        px={borderless ? '$0' : '$5'}
+        py="$5"
         gap="$4"
         justifyContent="space-between"
       >
@@ -554,7 +600,7 @@ const SwapProviderListPanel = ({
               <SizableText
                 key={id}
                 color="$text"
-                style={swapPanelStyles.title}
+                style={swapPanelStyles.compactTitle}
                 $platform-web={{
                   // @ts-ignore
                   WebkitTextStroke: '0.3px currentColor',
@@ -608,7 +654,7 @@ const SwapProviderListPanel = ({
         </YStack>
       </XStack>
     ),
-    [intl],
+    [borderless, intl],
   );
 
   const hasFromAndToToken = fromToken && toToken;
@@ -646,6 +692,8 @@ const SwapProviderListPanel = ({
     quoteEventTotalCount: quoteEventProgressTotalCount,
     quoteEventCompleted,
   });
+  const isWaitingForTotal =
+    !hasReceivedTotal && (hasXmrQuoteAddresses || isLoading);
   const isZeroProviderFetching = hasZeroProviderEvent && quoteEventFetching;
   // Number of skeleton placeholders for providers not yet received
   const remainingSkeletonCount =
@@ -658,10 +706,10 @@ const SwapProviderListPanel = ({
 
   const contentArea = (
     <AnimatePresence>
-      {/* Phase 1: Spinner - no total event received yet (covers gap before loading starts) */}
+      {/* Cover quote preparation while the required addresses are available. */}
       {shouldShowContent &&
       !hasQuotes &&
-      (!hasReceivedTotal || isZeroProviderFetching) ? (
+      (isWaitingForTotal || isZeroProviderFetching) ? (
         <MotiView
           key="spinner"
           from={{ opacity: 0 }}
@@ -701,7 +749,10 @@ const SwapProviderListPanel = ({
           transition={{ type: 'timing', duration: 150 } as any}
           exitTransition={{ type: 'timing', duration: 0 } as any}
         >
-          <YStack px="$5" pb="$5">
+          <YStack
+            px={compact ? compactInsetX : '$5'}
+            pb={compact ? '$2' : '$5'}
+          >
             {/* Available Providers */}
             {availableList.length > 0 ? (
               <YStack>{availableList.map((item) => renderItem(item))}</YStack>
@@ -753,40 +804,47 @@ const SwapProviderListPanel = ({
         </MotiView>
       ) : null}
 
-      {/* Empty state - total received, all providers responded, no results */}
+      {/* Empty state when no provider results or active requests remain. */}
       {shouldShowContent &&
       !hasQuotes &&
-      hasReceivedTotal &&
+      !isWaitingForTotal &&
       !quoteEventFetching
         ? renderEmptyState()
         : null}
     </AnimatePresence>
   );
 
+  // Before a quote the desktop card explains Swap, in the list's frame.
+  const showIntro = !shouldShowContent && !compact;
+  const frameWebStyle = showIntro
+    ? INTRO_FRAME_WEB_STYLE
+    : LIST_FRAME_WEB_STYLE;
+
   return (
     <YStack
-      minHeight={480}
+      position="relative"
+      minHeight={showIntro ? undefined : 480}
       maxHeight={820}
       borderRadius="$6"
-      borderWidth={1}
+      borderWidth={borderless ? 0 : 1}
       borderColor="$borderSubdued"
-      elevationAndroid="$1"
-      $platform-web={{
-        ...SWAP_DESKTOP_CARD_SHADOW_WEB_STYLE,
-        // Limit max height to viewport height minus some spacing
-        maxHeight: 'calc(100vh - 200px)',
-      }}
-      style={SWAP_DESKTOP_CARD_SHADOW_NATIVE_STYLE}
+      elevationAndroid={compact ? undefined : '$1'}
+      $platform-web={compact ? undefined : frameWebStyle}
+      style={compact ? undefined : SWAP_DESKTOP_CARD_SHADOW_NATIVE_STYLE}
+      {...(compact ? SWAP_PROVIDER_PANEL_COMPACT_PROPS : undefined)}
     >
       {shouldShowContent ? (
         <XStack
-          px="$6"
-          pt="$6"
-          pb="$3"
+          px={compact ? compactInsetX : '$6'}
+          pt={compact ? '$2.5' : '$6'}
+          pb={compact ? '$0' : '$3'}
           alignItems="center"
           justifyContent="space-between"
         >
-          <SizableText size="$headingLg" color="$text">
+          <SizableText
+            size={compact ? '$bodyMd' : '$headingLg'}
+            color={compact ? '$textSubdued' : '$text'}
+          >
             {intl.formatMessage({ id: ETranslations.Limit_info_provider })}
           </SizableText>
           {quoteLoading ? (
@@ -802,7 +860,7 @@ const SwapProviderListPanel = ({
 
       {/* Sort Selector */}
       {shouldShowContent && hasQuotes ? (
-        <XStack px="$5" pt="$3">
+        <XStack px={compact ? compactInsetX : '$5'} pt={compact ? '$2' : '$3'}>
           <Select
             testID="swap-select"
             title={intl.formatMessage({
@@ -830,7 +888,7 @@ const SwapProviderListPanel = ({
       ) : null}
 
       {/* Initial state - no tokens/amount selected - rendered outside ScrollView */}
-      {!shouldShowContent ? (
+      {!shouldShowContent && compact ? (
         <Stack flex={1} justifyContent="center">
           {renderInitialState()}
         </Stack>
@@ -838,10 +896,20 @@ const SwapProviderListPanel = ({
 
       {/* ScrollView only shown when content is available */}
       {shouldShowContent ? (
-        <ScrollView flex={1} ref={scrollViewRef as any} nestedScrollEnabled>
+        <ScrollView
+          flex={1}
+          ref={scrollViewRef as any}
+          nestedScrollEnabled
+          // Beside the form on an unfolded phone the keyboard can be open; a
+          // tap on a provider must select it, not only dismiss the keyboard.
+          keyboardShouldPersistTaps="handled"
+        >
           {contentArea}
         </ScrollView>
       ) : null}
+
+      {/* Last, so it lies over the quotes while they push it out. */}
+      {compact ? null : <SwapPreQuoteIntro shown={showIntro} />}
     </YStack>
   );
 };

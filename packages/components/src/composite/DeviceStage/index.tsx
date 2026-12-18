@@ -90,8 +90,10 @@ import {
   STEP_POSE,
   STEP_TEXT,
   errorNoticeFits,
+  getConfirmSecondsLeft,
   resolveBtcHighIndexSub,
   resolveCapsuleText,
+  resolveConfirmExpiryText,
   resolveDeviceNotFoundText,
   resolveErrorMessage,
   resolveInstallText,
@@ -535,6 +537,36 @@ function fireStepHaptic(step: IDeviceStageStep) {
   Haptics.impact(ImpactFeedbackStyle.Heavy);
 }
 
+// The whole seconds a confirm's request has left, ticking once a second until 0; undefined without a deadline.
+function useConfirmSecondsLeft(expiresAt: number | undefined) {
+  const [secondsLeft, setSecondsLeft] = useState(() =>
+    expiresAt === undefined
+      ? undefined
+      : getConfirmSecondsLeft(expiresAt, Date.now()),
+  );
+  useEffect(() => {
+    if (expiresAt === undefined) {
+      setSecondsLeft(undefined);
+      return undefined;
+    }
+    const tick = () => {
+      const left = getConfirmSecondsLeft(expiresAt, Date.now());
+      setSecondsLeft(left);
+      return left;
+    };
+    if (!tick()) {
+      return undefined;
+    }
+    const timer = setInterval(() => {
+      if (!tick()) {
+        clearInterval(timer);
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [expiresAt]);
+  return secondsLeft;
+}
+
 export function DeviceStage({
   step,
   deviceType,
@@ -551,6 +583,7 @@ export function DeviceStage({
   confirmDescription,
   confirmDescriptionDanger,
   confirmCount,
+  confirmExpiresAt,
   qrValue,
   qrValueUr,
   qrNoticeI18n,
@@ -1430,6 +1463,9 @@ export function DeviceStage({
   const capsuleGlyphRef = useRef<'device' | 'done' | 'error' | 'bluetooth'>(
     'device',
   );
+  const confirmSecondsLeft = useConfirmSecondsLeft(
+    step === 'confirm' ? confirmExpiresAt : undefined,
+  );
   if (pose === 'capsule') {
     // Straight off the live step: the column's words freeze on card
     // steps, but the capsule always speaks the present.
@@ -1437,7 +1473,7 @@ export function DeviceStage({
       step === 'openApp'
         ? resolveWalletMatchOpenAppText(intl, openAppReason, appName, vendor)
         : undefined;
-    const nextCapsuleText =
+    const liveCapsuleText =
       walletMatchText ??
       resolveCapsuleText(
         intl,
@@ -1449,6 +1485,14 @@ export function DeviceStage({
         waitStalled ? (connectionType ?? 'usb') : undefined,
         localizedDoneTitle,
       );
+    // A request that lasts only so long counts down where the device's name was (S6.6).
+    const nextCapsuleText =
+      confirmSecondsLeft === undefined
+        ? liveCapsuleText
+        : {
+            ...liveCapsuleText,
+            sub: resolveConfirmExpiryText(intl, confirmSecondsLeft),
+          };
     // Same words, same object: the capsule row's memo then bails on
     // every render that changed nothing it shows.
     if (

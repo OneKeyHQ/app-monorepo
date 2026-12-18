@@ -299,7 +299,11 @@ class DesktopApiAppBundleUpdate {
     return this.bundleUpdate.pruneStaleAppVersionBundles();
   }
 
-  verifyExtractedBundle(appVersion: string, bundleVersion: string) {
+  verifyExtractedBundle(
+    appVersion: string,
+    bundleVersion: string,
+    _signature?: string,
+  ) {
     return this.withUpdateError(() =>
       this.bundleUpdate.verifyExtractedBundle(appVersion, bundleVersion),
     );

@@ -1,8 +1,9 @@
 import { useCallback, useMemo } from 'react';
 
-import { useFocusEffect } from '@react-navigation/core';
+import { useFocusEffect, useNavigation } from '@react-navigation/core';
 
 import { Page, useMedia } from '@onekeyhq/components';
+import type { IPageNavigationProp } from '@onekeyhq/components';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ETabRoutes } from '@onekeyhq/shared/src/routes';
 import type {
@@ -15,7 +16,6 @@ import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '../../../components/AccountSelector';
-import { TabletHomeContainer } from '../../../components/TabletHomeContainer';
 import { TabPageHeader } from '../../../components/TabPageHeader';
 import { useAppRoute } from '../../../hooks/useAppRoute';
 import { getRootRoutersLength } from '../../../hooks/useRouteIsFocused';
@@ -29,6 +29,7 @@ const TAB_PARAM_MAP: Record<string, ESwapTabSwitchType> = {
   bridge: ESwapTabSwitchType.BRIDGE,
   crosschain: ESwapTabSwitchType.BRIDGE,
   limit: ESwapTabSwitchType.LIMIT,
+  twap: ESwapTabSwitchType.TWAP,
   stock: ESwapTabSwitchType.STOCK,
 };
 
@@ -36,15 +37,47 @@ const SwapPageContainer = () => {
   useDebugComponentRemountLog({ name: 'SwapPageContainer' });
 
   const route = useAppRoute<ITabSwapParamList, ETabSwapRoutes.TabSwap>();
-  const tabParam = route.params?.tab;
+  const {
+    tab: tabParam,
+    swapPrefill,
+    swapTabNavigationId,
+  } = route.params ?? {};
+  const navigation = useNavigation<IPageNavigationProp<ITabSwapParamList>>();
   const { md } = useMedia();
 
+  const onSwapTabPrefillHandled = useCallback(
+    (requestId: string) => {
+      const currentRoute = navigation
+        .getState()
+        .routes.find(({ key }) => key === route.key);
+      if (currentRoute?.params?.swapPrefill?.requestId === requestId) {
+        navigation.setParams({ swapPrefill: undefined });
+      }
+    },
+    [navigation, route.key],
+  );
+
   const swapInitParams = useMemo(() => {
-    if (!tabParam) return undefined;
-    const swapTabSwitchType = TAB_PARAM_MAP[tabParam.toLowerCase()];
-    if (!swapTabSwitchType) return undefined;
-    return { swapTabSwitchType };
-  }, [tabParam]);
+    if (typeof tabParam !== 'string') return undefined;
+    const normalizedTab = tabParam.toLowerCase();
+    if (!Object.hasOwn(TAB_PARAM_MAP, normalizedTab)) return undefined;
+    const swapTabSwitchType = TAB_PARAM_MAP[normalizedTab];
+    return {
+      swapTabSwitchType,
+      swapTabNavigationId:
+        typeof swapTabNavigationId === 'string'
+          ? swapTabNavigationId
+          : undefined,
+      swapTabPrefill:
+        swapTabSwitchType === ESwapTabSwitchType.SWAP &&
+        typeof swapPrefill === 'object' &&
+        swapPrefill?.fromToken &&
+        swapPrefill.toToken
+          ? swapPrefill
+          : undefined,
+      onSwapTabPrefillHandled,
+    };
+  }, [onSwapTabPrefillHandled, swapPrefill, swapTabNavigationId, tabParam]);
 
   const swapActivityHubActionPlacement = useSwapActivityHubActionPlacement({
     isDesktop: Boolean(platformEnv.isDesktop),
@@ -72,31 +105,29 @@ const SwapPageContainer = () => {
 
   return (
     <Page fullPage>
-      <TabletHomeContainer>
-        <TabPageHeader
-          sceneName={EAccountSelectorSceneName.swap}
-          tabRoute={ETabRoutes.Swap}
-          customHeaderRightItems={
-            swapActivityHubActionPlacement === 'desktopHeader' ? (
-              // headerRight mounts in the navigator's header tree, outside this
-              // page's providers, so it must bring its own account-selector
-              // mirror (same as Perp's customHeaderRightItems).
-              <AccountSelectorProviderMirror
-                config={{
-                  sceneName: EAccountSelectorSceneName.swap,
-                  sceneUrl: '',
-                }}
-                enabledNum={[0]}
-              >
-                <SwapActivityHubHeaderAction />
-              </AccountSelectorProviderMirror>
-            ) : undefined
-          }
-        />
-        <Page.Body>
-          <SwapMainLandWithPageType swapInitParams={swapInitParams} />
-        </Page.Body>
-      </TabletHomeContainer>
+      <TabPageHeader
+        sceneName={EAccountSelectorSceneName.swap}
+        tabRoute={ETabRoutes.Swap}
+        customHeaderRightItems={
+          swapActivityHubActionPlacement === 'desktopHeader' ? (
+            // headerRight mounts in the navigator's header tree, outside this
+            // page's providers, so it must bring its own account-selector
+            // mirror (same as Perp's customHeaderRightItems).
+            <AccountSelectorProviderMirror
+              config={{
+                sceneName: EAccountSelectorSceneName.swap,
+                sceneUrl: '',
+              }}
+              enabledNum={[0]}
+            >
+              <SwapActivityHubHeaderAction />
+            </AccountSelectorProviderMirror>
+          ) : undefined
+        }
+      />
+      <Page.Body>
+        <SwapMainLandWithPageType swapInitParams={swapInitParams} />
+      </Page.Body>
     </Page>
   );
 };

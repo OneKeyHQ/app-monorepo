@@ -67,16 +67,30 @@ export async function requestUpdateUrl(
   headers: Record<string, string>,
   signal?: AbortSignal,
   stallMs = 60_000,
+  validateUrl?: (url: URL) => boolean,
 ): Promise<IUpdateResponse> {
   let url = inputUrl;
   let requestHeaders = headers;
+  const assertAllowedUrl = (candidate: URL) => {
+    if (
+      candidate.protocol !== 'https:' ||
+      (validateUrl && !validateUrl(candidate))
+    ) {
+      throw createUpdateError({
+        code: EUpdateErrorCode.securityRejected,
+        step: 'download',
+      });
+    }
+  };
   for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects += 1) {
     if (signal?.aborted)
       throw createUpdateError({
         code: EUpdateErrorCode.cancelled,
         step: 'download',
       });
-    const currentOrigin = requireHttpsUrl(url).origin;
+    const parsedCurrent = requireHttpsUrl(url);
+    assertAllowedUrl(parsedCurrent);
+    const currentOrigin = parsedCurrent.origin;
     const currentUrl = url;
     const currentHeaders = requestHeaders;
     const outcome = await new Promise<
@@ -196,6 +210,7 @@ export async function requestUpdateUrl(
     });
     if ('response' in outcome) return outcome;
     const next = requireHttpsUrl(outcome.redirectUrl, currentUrl);
+    assertAllowedUrl(next);
     requestHeaders =
       next.origin === currentOrigin
         ? requestHeaders

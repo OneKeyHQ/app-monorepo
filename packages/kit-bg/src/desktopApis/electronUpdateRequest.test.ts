@@ -314,3 +314,42 @@ test('sets default Cache-Control: no-cache when not provided and preserves custo
     'max-age=60',
   );
 });
+
+test('validateUrl rejects untrusted initial URL and untrusted HTTPS redirect before sending request', async () => {
+  const allowOneKeyOnly = (url: URL) =>
+    url.hostname.endsWith('.onekey-asset.com');
+
+  await expect(
+    requestUpdateUrl(
+      'https://evil.example/installer.zip',
+      {},
+      undefined,
+      60_000,
+      allowOneKeyOnly,
+    ),
+  ).rejects.toMatchObject({
+    message: expect.stringContaining('"code":"SECURITY_REJECTED"'),
+  });
+  expect(mockRequest).not.toHaveBeenCalled();
+
+  mockRequest.mockImplementation(({ url }: { url: string }) => {
+    const req = requestFor(url);
+    req.end.mockImplementation(() => {
+      req.emit('redirect', 302, 'GET', 'https://evil.example/hijacked.zip');
+    });
+    return req;
+  });
+
+  await expect(
+    requestUpdateUrl(
+      'https://web.onekey-asset.com/installer.zip',
+      {},
+      undefined,
+      60_000,
+      allowOneKeyOnly,
+    ),
+  ).rejects.toMatchObject({
+    message: expect.stringContaining('"code":"SECURITY_REJECTED"'),
+  });
+  expect(mockRequest).toHaveBeenCalledTimes(1);
+});

@@ -1,8 +1,8 @@
 import { useIntl } from 'react-intl';
 
 import {
-  Alert,
   Icon,
+  Notice,
   SizableText,
   Skeleton,
   XStack,
@@ -132,9 +132,9 @@ export function EModeImpactSection({
         )}
       </YStack>
       {atRisk ? (
-        <Alert
+        <Notice
           type="critical"
-          icon="ErrorOutline"
+          announce
           title={intl.formatMessage({
             id: ETranslations.defi_emode_risk_near_liquidation,
           })}

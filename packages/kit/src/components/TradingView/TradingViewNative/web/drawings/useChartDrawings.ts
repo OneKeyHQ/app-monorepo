@@ -2,6 +2,7 @@ import { useCallback, useEffect } from 'react';
 import type { MouseEvent, PointerEvent, RefObject } from 'react';
 
 import { useChartDrawings as useSharedChartDrawings } from '../../drawings/useChartDrawings';
+import { getOwnerWindow, isHTMLElement } from '../ownerWindow';
 
 import { drawChartDrawings } from './geometry';
 
@@ -39,12 +40,34 @@ function drawingEvent(
   };
 }
 
+// A field, e.g. a drawing's name, keeps the keys typed into it.
+export function isEditableKeyTarget(target: EventTarget | null) {
+  return (
+    isHTMLElement(target) &&
+    (target.isContentEditable ||
+      ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
+  );
+}
+
+type IChartRoots = ReadonlyArray<RefObject<HTMLDivElement | null>>;
+
 // Roots of the charts with drawing tools, so a key press reaches one of them.
-const chartRoots = new Set<RefObject<HTMLDivElement | null>>();
+const chartRoots = new Set<IChartRoots>();
 
 export function useChartDrawings(
   options: Parameters<typeof useSharedChartDrawings>[0] & {
     rootRef: RefObject<HTMLDivElement | null>;
+    /**
+     * The chart's drawing tools when they are not inside `rootRef`, e.g. the
+     * column a split view shows at the left of all its charts.
+     */
+    toolsRef?: RefObject<HTMLDivElement | null>;
+    /**
+     * False while the chart's tools are off screen, e.g. in a chart of a split
+     * view that is not selected. Its root then takes no key and does not hold
+     * a key back from the chart that has its tools on screen.
+     */
+    takesKeys?: boolean;
   },
 ) {
   const controller = useSharedChartDrawings(options);
@@ -76,42 +99,43 @@ export function useChartDrawings(
       onDoubleClick(drawingEvent(event)),
     [onDoubleClick],
   );
-  const { enabled, rootRef } = options;
+  const { enabled, rootRef, takesKeys = true, toolsRef } = options;
   useEffect(() => {
-    if (!enabled) return undefined;
-    chartRoots.add(rootRef);
+    if (!enabled || !takesKeys) return undefined;
+    const roots: IChartRoots = toolsRef ? [rootRef, toolsRef] : [rootRef];
+    chartRoots.add(roots);
+    // Keys reach the document that shows the chart, e.g. its floating window.
+    const ownerDocument = getOwnerWindow(rootRef.current).document;
     const handle = (event: KeyboardEvent) => {
-      const target = event.target;
-      if (
-        target instanceof HTMLElement &&
-        (target.isContentEditable ||
-          ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
-      )
-        return;
-      const root = rootRef.current;
-      if (!root) return;
+      if (isEditableKeyTarget(event.target) || !rootRef.current) return;
       // With several charts on screen the key goes to the one under the
       // pointer; a focused chart only takes it when the pointer is over none.
-      const isHovered = (chart: RefObject<HTMLDivElement | null>) =>
-        Boolean(chart.current?.matches(':hover'));
-      if (
-        isHovered(rootRef) ||
-        (root.contains(document.activeElement) &&
-          ![...chartRoots].some(isHovered))
-      )
+      // A chart in another window, e.g. the page behind a floating chart,
+      // never gets this key, so its hover holds nothing back.
+      const isHovered = (chart: IChartRoots) =>
+        chart.some(
+          (ref) =>
+            ref.current?.ownerDocument === ownerDocument &&
+            ref.current.matches(':hover'),
+        );
+      const isFocused = roots.some((ref) =>
+        Boolean(ref.current?.contains(ownerDocument.activeElement)),
+      );
+      if (isHovered(roots) || (isFocused && ![...chartRoots].some(isHovered)))
         onKeyDown(event);
     };
-    document.addEventListener('keydown', handle);
+    ownerDocument.addEventListener('keydown', handle);
     return () => {
-      chartRoots.delete(rootRef);
-      document.removeEventListener('keydown', handle);
+      chartRoots.delete(roots);
+      ownerDocument.removeEventListener('keydown', handle);
     };
-  }, [enabled, onKeyDown, rootRef]);
+  }, [enabled, onKeyDown, rootRef, takesKeys, toolsRef]);
   const draw = useCallback(
     (
       context: CanvasRenderingContext2D,
       projection: IDrawingProjection,
       background: string,
+      fontFamily: string,
     ) => {
       const state = getRenderState();
       drawChartDrawings(
@@ -121,6 +145,7 @@ export function useChartDrawings(
         state.selectedId,
         background,
         state.selectedIds,
+        fontFamily,
       );
     },
     [getRenderState],

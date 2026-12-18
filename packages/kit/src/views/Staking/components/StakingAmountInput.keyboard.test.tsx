@@ -12,6 +12,9 @@ import { StakingAmountInput } from './StakingAmountInput';
 
 const mockFocus = jest.fn();
 const mockCurrentlyFocusedInput = jest.fn<unknown, []>(() => null);
+let mockLastInputProps:
+  | { showSoftInputOnFocus?: boolean; disableKeyboardShortcuts?: boolean }
+  | undefined;
 
 function MockAmountInput({
   inputProps,
@@ -21,8 +24,11 @@ function MockAmountInput({
     ref?: RefObject<{ focus: () => void; blur: () => void } | null>;
     onFocus?: () => void;
     onBlur?: (event: FocusEvent<HTMLInputElement>) => void;
+    showSoftInputOnFocus?: boolean;
+    disableKeyboardShortcuts?: boolean;
   };
 }) {
+  mockLastInputProps = inputProps;
   const { loading, ref } = inputProps;
   useLayoutEffect(() => {
     if (!ref || loading) return;
@@ -64,6 +70,12 @@ jest.mock('@onekeyhq/components', () => {
 jest.mock('@onekeyhq/kit/src/components/AmountInput', () => ({
   AmountInput: MockAmountInput,
 }));
+jest.mock(
+  '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopPressable',
+  () => ({
+    buildKeyboardPressProps: () => ({}),
+  }),
+);
 jest.mock(
   '@onekeyhq/kit/src/views/Swap/components/PercentageStageOnKeyboard',
   () => ({
@@ -200,6 +212,33 @@ describe('StakingAmountInput iOS keyboard accessory', () => {
   });
 });
 
+describe('StakingAmountInput in-app keypad', () => {
+  it('raises neither the system keyboard nor the iPad shortcut bar', () => {
+    render(
+      <StakingAmountInput
+        title="Amount"
+        value=""
+        inAppKeypad
+        onSelectPercentageStage={onSelectPercentageStage}
+      />,
+    );
+    expect(mockLastInputProps?.showSoftInputOnFocus).toBe(false);
+    expect(mockLastInputProps?.disableKeyboardShortcuts).toBe(true);
+  });
+
+  it('keeps the system keyboard and its shortcut bar without the keypad', () => {
+    render(
+      <StakingAmountInput
+        title="Amount"
+        value=""
+        onSelectPercentageStage={onSelectPercentageStage}
+      />,
+    );
+    expect(mockLastInputProps?.showSoftInputOnFocus).toBeUndefined();
+    expect(mockLastInputProps?.disableKeyboardShortcuts).toBeUndefined();
+  });
+});
+
 describe('StakingAmountInput Android focus ownership', () => {
   beforeEach(() => {
     Object.assign(platformEnv, {
@@ -238,7 +277,10 @@ describe('StakingAmountInput Android focus ownership', () => {
     const inputId = onAmountFocusChange.mock.lastCall?.[0];
     fireEvent.blur(input);
     expect(onAmountFocusChange).toHaveBeenLastCalledWith(inputId, false);
-    expect(jest.getTimerCount()).toBeGreaterThan(0);
+    act(() => {
+      jest.advanceTimersByTime(200);
+    });
+    expect(onAmountFocusChange).toHaveBeenLastCalledWith(inputId, false);
     view.unmount();
     jest.clearAllTimers();
     jest.useRealTimers();

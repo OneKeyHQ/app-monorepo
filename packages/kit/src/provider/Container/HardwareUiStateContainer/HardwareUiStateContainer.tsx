@@ -856,7 +856,7 @@ function HardwareUiStateContainerCmpControlled() {
           }),
           description: intl.formatMessage({
             id: isTrezorError
-              ? ETranslations.hardware_third_party_device_not_found
+              ? ETranslations.trezor_onboarding_scan_timeout__msg
               : ETranslations.troubleshooting_show_helper_cta_label,
           }),
           showFooter: false,

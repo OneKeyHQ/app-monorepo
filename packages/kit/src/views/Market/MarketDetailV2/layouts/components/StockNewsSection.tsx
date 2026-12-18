@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { useIntl } from 'react-intl';
 
@@ -6,7 +6,7 @@ import {
   Button,
   Dialog,
   Icon,
-  ScrollView,
+  Popover,
   SizableText,
   Skeleton,
   Stack,
@@ -17,6 +17,7 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import useFormatDate from '@onekeyhq/kit/src/hooks/useFormatDate';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 import type {
   IMarketStockNewsItem,
@@ -24,7 +25,6 @@ import type {
 } from '@onekeyhq/shared/types/marketV2';
 
 import { useStockDetail } from '../../hooks/StockDetailContext';
-import { STAT_FALLBACK_VALUE } from '../../utils/statValue';
 import { STOCK_DETAIL_HORIZONTAL_GUTTER } from '../stockDesktopLayoutConstants';
 
 type IStockNewsRequestState = {
@@ -32,97 +32,177 @@ type IStockNewsRequestState = {
   status: 'pending' | 'success' | 'error';
 };
 
-const NEWS_VISIBLE_COUNT = 3;
-const NEWS_DIALOG_LIST_MAX_HEIGHT = 480;
-const NEWS_META_DIVIDER_HEIGHT = 10;
-// Mobile rows drop the summary: 16pt meta + 8pt gap + two 24pt title lines.
-const NEWS_MOBILE_SKELETON_HEIGHT = 72;
-const NEWS_DESKTOP_SKELETON_HEIGHT = 96;
-
 type IStockNewsSectionVariant = 'desktop' | 'mobile';
-// Dialog defaults to MAX_CONTENT_WIDTH (400) on desktop, which truncates the
-// single-line headlines. Reuse the wide panel width already used by the stock
-// token selector popover on this page (MarketTokenSelector.tsx).
-const NEWS_DIALOG_WIDTH = 800;
-const NEWS_DIALOG_FLOATING_PANEL_PROPS = {
-  width: NEWS_DIALOG_WIDTH,
-  maxWidth: '90%',
-} as const;
 
-function StockNewsRow({
-  item,
-  variant,
-}: {
-  item: IMarketStockNewsItem;
-  variant: IStockNewsSectionVariant;
-}) {
-  const { formatDate } = useFormatDate();
-  const isMobile = variant === 'mobile';
+// Desktop expands in place to everything fetched (twice its collapsed count);
+// mobile shows the same set in a dialog.
+const NEWS_FETCH_LIMIT = 16;
+const NEWS_COLLAPSED_COUNT: Record<IStockNewsSectionVariant, number> = {
+  desktop: 8,
+  mobile: 4,
+};
+// Native sizes the list dialog itself (boundedSheetLayout); web has no cap,
+// so the list scrolls within this height there.
+const NEWS_DIALOG_LIST_WEB_MAX_HEIGHT = 480;
+// Caps press-release summaries so the hover preview stays within the page.
+const NEWS_PREVIEW_SUMMARY_MAX_LINES = 12;
+// Waits for the pointer to settle so scrolling past headlines does not flash
+// previews.
+const NEWS_PREVIEW_HOVER = { delay: { open: 300 } } as const;
+const NEWS_PREVIEW_PANEL_PROPS = { width: 360 } as const;
+// A little more breathing room than the default 8px from the headline's end,
+// and nudged up so the panel lines up closer to the row's meta line.
+const NEWS_PREVIEW_OFFSET = { mainAxis: 16, crossAxis: -8 } as const;
+// Older headlines read better as a date than as "3 months ago".
+const NEWS_RELATIVE_TIME_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const NEWS_META_DIVIDER_HEIGHT = 10;
+// 16pt meta + 4pt gap + two 24pt title lines.
+const NEWS_SKELETON_HEIGHT = 68;
+
+function useNewsPublishedTime() {
+  const { formatDate, formatDistanceToNowStrict } = useFormatDate();
+  return useCallback(
+    (publishedAt: string) => {
+      const publishedDate = new Date(publishedAt);
+      const age = Date.now() - publishedDate.getTime();
+      if (
+        Number.isFinite(age) &&
+        age >= 0 &&
+        age < NEWS_RELATIVE_TIME_MAX_AGE_MS
+      ) {
+        return formatDistanceToNowStrict(publishedDate);
+      }
+      return formatDate(publishedAt, { hideTimeForever: true });
+    },
+    [formatDate, formatDistanceToNowStrict],
+  );
+}
+
+function StockNewsMeta({ source, time }: { source: string; time: string }) {
   return (
-    <XStack
-      height={isMobile ? undefined : 112}
-      minHeight={isMobile ? 48 : undefined}
-      alignItems="center"
-      justifyContent="space-between"
-      gap="$4"
-      py="$2"
-      cursor="pointer"
-      hoverStyle={{ opacity: 0.8 }}
-      pressStyle={{ opacity: 0.8 }}
-      onPress={() => openUrlExternal(item.url)}
-    >
-      <YStack flex={1} minWidth={0} height={isMobile ? undefined : 96} gap="$2">
-        <XStack gap="$2" alignItems="center">
-          <SizableText size="$bodySm" color="$textSubdued">
-            {item.source}
-          </SizableText>
-          <Stack
-            width={1}
-            height={NEWS_META_DIVIDER_HEIGHT}
-            bg="$borderSubdued"
-            flexShrink={0}
-          />
-          <SizableText size="$bodySm" color="$textSubdued">
-            {formatDate(item.publishedAt, { hideTimeForever: true })}
-          </SizableText>
-        </XStack>
-        <SizableText size="$bodyLgMedium" numberOfLines={isMobile ? 2 : 1}>
-          {item.title}
-        </SizableText>
-        {isMobile ? null : (
-          <SizableText size="$bodyMd" color="$textSubdued" numberOfLines={2}>
-            {item.summary ?? STAT_FALLBACK_VALUE}
-          </SizableText>
-        )}
-      </YStack>
-      <Icon
-        name="ChevronRightSmallOutline"
-        size="$5"
-        color="$iconSubdued"
+    <XStack gap="$2" alignItems="center">
+      <SizableText size="$bodySm" color="$textSubdued">
+        {source}
+      </SizableText>
+      <Stack
+        width={1}
+        height={NEWS_META_DIVIDER_HEIGHT}
+        bg="$borderSubdued"
         flexShrink={0}
       />
+      <SizableText size="$bodySm" color="$textSubdued">
+        {time}
+      </SizableText>
     </XStack>
   );
 }
 
-function StockNewsListDialogContent({
+function StockNewsPreviewContent({ item }: { item: IMarketStockNewsItem }) {
+  const intl = useIntl();
+  const { formatDate } = useFormatDate();
+  return (
+    <YStack testID="stock-news-preview" p="$4" gap="$2">
+      <StockNewsMeta
+        source={item.source}
+        time={formatDate(item.publishedAt, { hideSeconds: true })}
+      />
+      {item.summary ? (
+        <SizableText
+          size="$bodyMd"
+          numberOfLines={NEWS_PREVIEW_SUMMARY_MAX_LINES}
+        >
+          {item.summary}
+        </SizableText>
+      ) : null}
+      <XStack
+        gap="$1"
+        alignItems="center"
+        alignSelf="flex-start"
+        cursor="pointer"
+        hoverStyle={{ opacity: 0.8 }}
+        onPress={() => openUrlExternal(item.url)}
+      >
+        <SizableText size="$bodySmMedium" color="$textSubdued">
+          {intl.formatMessage({ id: ETranslations.global_visit_website })}
+        </SizableText>
+        <Icon name="OpenOutline" size="$4" color="$iconSubdued" />
+      </XStack>
+    </YStack>
+  );
+}
+
+function StockNewsItem({
+  item,
+  withPreview,
+  onPress,
+}: {
+  item: IMarketStockNewsItem;
+  withPreview: boolean;
+  onPress: (item: IMarketStockNewsItem) => void;
+}) {
+  const formatPublishedTime = useNewsPublishedTime();
+  const row = (
+    <YStack
+      testID={`stock-news-item-${item.id}`}
+      maxWidth="100%"
+      gap="$1"
+      py="$2"
+      cursor="pointer"
+      hoverStyle={{ opacity: 0.8 }}
+      pressStyle={{ opacity: 0.8 }}
+      onPress={() => {
+        onPress(item);
+        // Returning false keeps the popover trigger from toggling the preview.
+        return false;
+      }}
+    >
+      <StockNewsMeta
+        source={item.source}
+        time={formatPublishedTime(item.publishedAt)}
+      />
+      <SizableText size="$bodyLgMedium">{item.title}</SizableText>
+    </YStack>
+  );
+  if (!withPreview) {
+    return row;
+  }
+  return (
+    <Popover
+      title={item.title}
+      showHeader={false}
+      usingSheet={false}
+      hoverable={NEWS_PREVIEW_HOVER}
+      placement="right-start"
+      offset={NEWS_PREVIEW_OFFSET}
+      floatingPanelProps={NEWS_PREVIEW_PANEL_PROPS}
+      renderTrigger={row}
+      renderContent={<StockNewsPreviewContent item={item} />}
+    />
+  );
+}
+
+function StockNewsList({
   items,
-  variant,
+  withPreview = false,
+  onPress,
 }: {
   items: IMarketStockNewsItem[];
-  variant: IStockNewsSectionVariant;
+  withPreview?: boolean;
+  onPress: (item: IMarketStockNewsItem) => void;
 }) {
   return (
-    <ScrollView
-      testID="stock-news-dialog-list"
-      maxHeight={NEWS_DIALOG_LIST_MAX_HEIGHT}
-    >
-      <YStack>
-        {items.map((item) => (
-          <StockNewsRow key={item.id} item={item} variant={variant} />
-        ))}
-      </YStack>
-    </ScrollView>
+    // With previews, rows hug their headline so the popover opens right next
+    // to the text instead of at the far edge of the column.
+    <YStack gap="$2" alignItems={withPreview ? 'flex-start' : undefined}>
+      {items.map((item) => (
+        <StockNewsItem
+          key={item.id}
+          item={item}
+          withPreview={withPreview}
+          onPress={onPress}
+        />
+      ))}
+    </YStack>
   );
 }
 
@@ -133,6 +213,15 @@ export function StockNewsSection({
 } = {}) {
   const { stockId } = useStockDetail();
   const intl = useIntl();
+  const openNewsUrl = useCallback(
+    (item: IMarketStockNewsItem) => openUrlExternal(item.url),
+    [],
+  );
+  const collapsedCount = NEWS_COLLAPSED_COUNT[variant];
+  const [isExpanded, setIsExpanded] = useState(false);
+  useEffect(() => {
+    setIsExpanded(false);
+  }, [stockId]);
   const {
     result,
     isLoading,
@@ -144,7 +233,7 @@ export function StockNewsSection({
         const data =
           await backgroundApiProxy.serviceMarketV2.fetchMarketStockNews({
             stockId,
-            limit: 20,
+            limit: NEWS_FETCH_LIMIT,
           });
         return { data, status: 'success' };
       } catch (_error) {
@@ -165,19 +254,49 @@ export function StockNewsSection({
     }
     return newsResponse.items;
   }, [newsResponse, stockId]);
-  const news = useMemo(() => allNews.slice(0, NEWS_VISIBLE_COUNT), [allNews]);
+  const isMobile = variant === 'mobile';
+  const news = useMemo(
+    () =>
+      isExpanded && !isMobile ? allNews : allNews.slice(0, collapsedCount),
+    [allNews, collapsedCount, isExpanded, isMobile],
+  );
+
+  let showMoreIcon:
+    | 'ChevronTopSmallOutline'
+    | 'ChevronDownSmallOutline'
+    | undefined;
+  if (!isMobile) {
+    showMoreIcon = isExpanded
+      ? 'ChevronTopSmallOutline'
+      : 'ChevronDownSmallOutline';
+  }
 
   const handleShowMore = useCallback(() => {
+    if (!isMobile) {
+      setIsExpanded((prev) => !prev);
+      return;
+    }
+    // Mobile keeps the full list out of the page: headlines only, and a tap
+    // goes straight to the source.
     Dialog.show({
       title: intl.formatMessage({ id: ETranslations.market_stock_news }),
-      renderContent: (
-        <StockNewsListDialogContent items={allNews} variant={variant} />
+      renderContent: platformEnv.isNative ? (
+        <YStack testID="stock-news-dialog-list">
+          <StockNewsList items={allNews} onPress={openNewsUrl} />
+        </YStack>
+      ) : (
+        <Dialog.ScrollView
+          testID="stock-news-dialog-list"
+          maxHeight={NEWS_DIALOG_LIST_WEB_MAX_HEIGHT}
+        >
+          <StockNewsList items={allNews} onPress={openNewsUrl} />
+        </Dialog.ScrollView>
       ),
       showFooter: false,
       disableDrag: true,
-      floatingPanelProps: NEWS_DIALOG_FLOATING_PANEL_PROPS,
+      boundedSheetLayout: true,
     });
-  }, [allNews, intl, variant]);
+  }, [allNews, intl, isMobile, openNewsUrl]);
 
   // A stock with no headlines hides the section; a failed request keeps it so
   // the reader can retry.
@@ -191,19 +310,9 @@ export function StockNewsSection({
         <SizableText size="$headingXl">
           {intl.formatMessage({ id: ETranslations.market_stock_news })}
         </SizableText>
-        {isLoading && news.length === 0
-          ? Array.from({ length: 3 }).map((_, index) => (
-              <Skeleton
-                key={index}
-                width="100%"
-                height={
-                  variant === 'mobile'
-                    ? NEWS_MOBILE_SKELETON_HEIGHT
-                    : NEWS_DESKTOP_SKELETON_HEIGHT
-                }
-              />
-            ))
-          : null}
+        {isLoading && news.length === 0 ? (
+          <StockNewsSkeleton count={collapsedCount} />
+        ) : null}
         {!isLoading && result.status === 'error' ? (
           <YStack
             height={336}
@@ -226,21 +335,43 @@ export function StockNewsSection({
             </Button>
           </YStack>
         ) : null}
-        {news.map((item) => (
-          <StockNewsRow key={item.id} item={item} variant={variant} />
-        ))}
-        {allNews.length > NEWS_VISIBLE_COUNT ? (
+        {news.length > 0 ? (
+          <StockNewsList
+            items={news}
+            // Desktop previews the summary on hover. Summaries are too thin
+            // to justify an extra step on mobile, so every tap opens the source.
+            withPreview={!isMobile}
+            onPress={openNewsUrl}
+          />
+        ) : null}
+        {allNews.length > collapsedCount ? (
           <Button
             testID="stock-news-more"
             size="small"
             variant="tertiary"
             alignSelf="flex-start"
+            iconAfter={showMoreIcon}
             onPress={handleShowMore}
           >
-            {intl.formatMessage({ id: ETranslations.global_show_more })}
+            {intl.formatMessage({
+              id:
+                isExpanded && !isMobile
+                  ? ETranslations.global_show_less
+                  : ETranslations.global_show_more,
+            })}
           </Button>
         ) : null}
       </YStack>
+    </YStack>
+  );
+}
+
+function StockNewsSkeleton({ count }: { count: number }) {
+  return (
+    <YStack gap="$2">
+      {Array.from({ length: count }).map((_, index) => (
+        <Skeleton key={index} width="100%" height={NEWS_SKELETON_HEIGHT} />
+      ))}
     </YStack>
   );
 }

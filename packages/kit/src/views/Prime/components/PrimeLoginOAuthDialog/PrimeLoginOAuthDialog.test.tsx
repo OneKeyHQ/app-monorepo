@@ -1,5 +1,7 @@
 /** @jest-environment jsdom */
 
+import type { ReactNode } from 'react';
+
 import {
   act,
   fireEvent,
@@ -12,16 +14,28 @@ import {
   OneKeyErrorPrimeUserBanned,
   OneKeyLocalError,
 } from '@onekeyhq/shared/src/errors';
+import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
+import { EPrimeFeatures } from '@onekeyhq/shared/src/routes/prime';
+import type { IPrimeFreeTrialPublicConfig } from '@onekeyhq/shared/types/prime/primeFreeTrialTypes';
 
 import PrimeLoginOAuthDialog from './PrimeLoginOAuthDialog';
 
+const mockUsageOpenChange: { current?: (open: boolean) => void } = {};
+const mockFirstEmailChange: {
+  current?: (email: string | undefined) => void;
+} = {};
 const mockEmailDialogMount = jest.fn();
 const mockEmailDialogUnmount = jest.fn();
 let mockDevSettingsEnabled = true;
+let mockFreeTrialConfig: IPrimeFreeTrialPublicConfig | undefined;
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({
-    formatMessage: ({ id }: { id: string }) => id,
+    // Rich-text messages return their parts, like react-intl does.
+    formatMessage: (
+      { id }: { id: string },
+      values?: { link?: (chunks: string[]) => import('react').ReactNode },
+    ) => (values?.link ? [`${id} `, values.link([`${id}:link`])] : id),
   }),
 }));
 
@@ -234,6 +248,8 @@ jest.mock('@onekeyhq/components', () => {
         },
         children,
       ),
+    DashText: (props: { leadingText?: ReactNode; children?: ReactNode }) =>
+      React.createElement('div', null, props.leadingText, props.children),
     Dialog: {
       Description: Container,
       Footer: () => null,
@@ -241,14 +257,23 @@ jest.mock('@onekeyhq/components', () => {
       Icon: () => null,
       Title: Container,
     },
+    Divider: () => null,
     HeightTransition,
     Icon: () => null,
+    // Keeps the latest onOpenChange: the popover's own closes reach the
+    // dialog through it.
+    Popover: (props: { onOpenChange: (open: boolean) => void }) => {
+      mockUsageOpenChange.current = props.onOpenChange;
+      return null;
+    },
     SizableText: Container,
     Stack: Container,
     Toast: {
       error: jest.fn(),
     },
+    XStack: Container,
     YStack: Container,
+    useMedia: () => ({ md: false }),
   };
 });
 
@@ -295,6 +320,10 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   useDevSettingsPersistAtom: () => [{ enabled: mockDevSettingsEnabled }],
 }));
 
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/prime', () => ({
+  usePrimeFreeTrialAtom: () => [{ config: { data: mockFreeTrialConfig } }],
+}));
+
 jest.mock('../oneKeyIdLoginToastUtils', () => ({
   getSanitizedAuthErrorText: jest.fn(),
   scrubSensitiveErrorMessageText: jest.fn(),
@@ -308,9 +337,17 @@ jest.mock('../PrimeLoginEmailDialogV2/PrimeLoginEmailDialogV2', () => {
 
   function MockPrimeLoginEmailDialog({
     debugPanelOpenCount = 0,
+    onEmbeddedVerificationEmailChange,
   }: {
     debugPanelOpenCount?: number;
+    onEmbeddedVerificationEmailChange?: (email: string | undefined) => void;
   }) {
+    // The real dialog calls back after an awaited write, with the callback of
+    // the render that started the submit.
+    const [firstEmailChange] = React.useState(
+      () => onEmbeddedVerificationEmailChange,
+    );
+    mockFirstEmailChange.current = firstEmailChange;
     React.useEffect(() => {
       mockEmailDialogMount();
       return () => {
@@ -378,6 +415,132 @@ function getBackgroundApiMocks() {
 }
 
 describe('PrimeLoginOAuthDialog', () => {
+  describe('free use login', () => {
+    beforeEach(() => {
+      mockFreeTrialConfig = {
+        enabled: true,
+        features: [
+          {
+            featureId: EPrimeFeatures.AddressRiskCheck,
+            unit: 'count',
+            monthlyQuota: 5,
+          },
+          {
+            featureId: EPrimeFeatures.DAppTranslate,
+            unit: 'token',
+            monthlyQuota: 10_000,
+          },
+        ],
+      };
+    });
+
+    afterEach(() => {
+      mockFreeTrialConfig = undefined;
+    });
+
+    test('names the feature and its monthly free uses, and offers Prime', () => {
+      const onViewPrime = jest.fn();
+      render(
+        <PrimeLoginOAuthDialog
+          onComplete={jest.fn()}
+          freeTrialFeatureId={EPrimeFeatures.AddressRiskCheck}
+          onViewPrime={onViewPrime}
+        />,
+      );
+
+      expect(screen.getByTestId('prime-login-title').textContent).toBe(
+        'prime_free_use_try_address_risk_check__title',
+      );
+      expect(
+        screen.getByTestId('prime-login-free-use-get-prime').textContent,
+      ).toBe('prime_free_use_login_monthly_uses__desc:link');
+      expect(screen.queryByTestId('prime-login-usage-link')).toBeNull();
+
+      fireEvent.click(screen.getByTestId('prime-login-free-use-get-prime'));
+      expect(onViewPrime).toHaveBeenCalledTimes(1);
+    });
+
+    test('drops the count for a feature metered in tokens', () => {
+      render(
+        <PrimeLoginOAuthDialog
+          onComplete={jest.fn()}
+          freeTrialFeatureId={EPrimeFeatures.DAppTranslate}
+          onViewPrime={jest.fn()}
+        />,
+      );
+
+      expect(
+        screen.getByTestId('prime-login-free-use-get-prime').textContent,
+      ).toBe('prime_free_use_login__desc:link');
+    });
+
+    test('hides the Prime row on the email code step', () => {
+      render(
+        <PrimeLoginOAuthDialog
+          onComplete={jest.fn()}
+          freeTrialFeatureId={EPrimeFeatures.AddressRiskCheck}
+          onViewPrime={jest.fn()}
+        />,
+      );
+      act(() => mockFirstEmailChange.current?.('a@example.com'));
+
+      expect(screen.queryByTestId('prime-login-free-use-get-prime')).toBeNull();
+    });
+
+    test('keeps the OneKey ID purpose without a free-trial feature', () => {
+      render(
+        <PrimeLoginOAuthDialog
+          onComplete={jest.fn()}
+          onViewPrime={jest.fn()}
+        />,
+      );
+
+      expect(screen.getByTestId('prime-login-usage-link')).toBeTruthy();
+      expect(screen.queryByTestId('prime-login-free-use-get-prime')).toBeNull();
+    });
+  });
+
+  test('logs one usage panel open per tap, and its close when the email code step takes over', () => {
+    const popoverOpen = jest
+      .spyOn(defaultLogger.ui.popover, 'popoverOpen')
+      .mockImplementation((params) => params);
+    const popoverClose = jest
+      .spyOn(defaultLogger.ui.popover, 'popoverClose')
+      .mockImplementation((params) => params);
+    render(<PrimeLoginOAuthDialog onComplete={jest.fn()} />);
+    const lateEmailChange = mockFirstEmailChange.current;
+
+    const link = screen.getByTestId('prime-login-usage-link');
+    fireEvent.click(link);
+    fireEvent.click(link);
+    expect(popoverOpen).toHaveBeenCalledTimes(1);
+
+    act(() => lateEmailChange?.('a@example.com'));
+    expect(screen.queryByTestId('prime-login-usage-link')).toBeNull();
+    expect(popoverClose).toHaveBeenCalledTimes(1);
+    popoverOpen.mockRestore();
+    popoverClose.mockRestore();
+  });
+
+  test('logs the usage panel close when the dialog closes over it', () => {
+    const popoverClose = jest
+      .spyOn(defaultLogger.ui.popover, 'popoverClose')
+      .mockImplementation((params) => params);
+    const view = render(<PrimeLoginOAuthDialog onComplete={jest.fn()} />);
+    const lateEmailChange = mockFirstEmailChange.current;
+    expect(lateEmailChange).toBeDefined();
+    fireEvent.click(screen.getByTestId('prime-login-usage-link'));
+    const usageOpenChange = mockUsageOpenChange.current;
+    view.unmount();
+    expect(popoverClose).toHaveBeenCalledTimes(1);
+    // Neither the native sheet's own close nor the email dialog's late
+    // callback logs this close again.
+    act(() => usageOpenChange?.(false));
+    act(() => lateEmailChange?.('a@example.com'));
+    expect(popoverClose).toHaveBeenCalledTimes(1);
+    popoverClose.mockRestore();
+  });
+
   test.each(['google', 'apple'])(
     'stops a banned %s login without completing or offering account merging',
     async (provider) => {
