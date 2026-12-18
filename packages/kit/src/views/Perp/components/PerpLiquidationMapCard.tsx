@@ -192,6 +192,7 @@ function CardContent({
   const intl = useIntl();
   const { bucket, distancePercent, side } = data;
   const [height, setHeight] = useState(196);
+  const [distanceWrapped, setDistanceWrapped] = useState(false);
   if (!bucket || !side) return null;
   const isLong = side === 'long';
   const color = isLong ? longColor : shortColor;
@@ -206,7 +207,8 @@ function CardContent({
       {...position}
       onLayout={(event) => setHeight(event.nativeEvent.layout.height)}
       zIndex={10}
-      p={compact ? '$3' : '$5'}
+      px={compact ? '$3' : '$5'}
+      py={compact ? '$3' : '$4'}
       gap={compact ? '$2' : '$4'}
       borderRadius="$4"
       borderCurve="continuous"
@@ -225,7 +227,7 @@ function CardContent({
         >
           <XStack alignItems="center" gap="$1.5">
             <YStack width={6} height={6} borderRadius="$full" bg={color} />
-            <SizableText size="$headingXs">
+            <SizableText size="$headingXs" textTransform="none">
               {intl.formatMessage({
                 id: isLong
                   ? ETranslations.perp_liquidation_map_long__title
@@ -273,7 +275,14 @@ function CardContent({
           </SizableText>
         </YStack>
         {distancePercent === undefined ? null : (
-          <YStack gap="$1" alignItems="flex-end">
+          <YStack
+            gap="$1"
+            alignItems={distanceWrapped ? 'flex-start' : 'flex-end'}
+            onLayout={({ nativeEvent: { layout } }) => {
+              // With space-between, the second column starts at x=0 only on its own line.
+              setDistanceWrapped(layout.x === 0);
+            }}
+          >
             <SizableText size="$bodyXs" color="$textSubdued">
               {intl.formatMessage({ id: ETranslations.limit_price_trigger })}
             </SizableText>

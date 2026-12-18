@@ -847,7 +847,7 @@ function MobileLayoutComponent({
   const getListContainerProps = useMemo(() => {
     const availableHeight = pagerHeight - contentPaddingBottom;
     const createListContainerProps = (pageStickyHeaderHeight: number) => ({
-      // The native pager already offsets the empty ScrollView below its headers.
+      // The native pager already offsets the empty scroller below its headers.
       emptyContentPaddingTop: 16,
       paddingBottom: contentPaddingBottom,
       emptyContentHeight: Math.max(0, availableHeight - pageStickyHeaderHeight),
