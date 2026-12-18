@@ -54,6 +54,12 @@ interface ISwapProTabListContainerProps {
   showLimitOrders?: boolean;
 }
 
+// The positions refresh once per network as they load. Hold the history's
+// props steady so those refreshes do not render every trade again.
+const HISTORY_CLEAR_ACTION = (
+  <SwapHistoryClearButton scope="swap" triggerVariant="icon" />
+);
+
 function SwapProTabListSkeleton() {
   return (
     <YStack gap="$2" minHeight={118} p="$2">
@@ -232,9 +238,7 @@ const SwapProTabListContainer = memo(
               onLimitOrderPress={
                 showLimitOrders ? onOpenOrdersClick : undefined
               }
-              firstSectionRightAction={
-                <SwapHistoryClearButton scope="swap" triggerVariant="icon" />
-              }
+              firstSectionRightAction={HISTORY_CLEAR_ACTION}
             />
           </XStack>
         );
