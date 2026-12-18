@@ -143,6 +143,8 @@ export function LightweightChart({
   crosshairVertLineColor,
   crosshairVertLineStyle,
   patternColor,
+  gradientAreaRanges,
+  dottedAreaGradientTopColor,
   pulseLastPointColor,
   priceFormatter,
   priceTickFormatter,
@@ -261,6 +263,8 @@ export function LightweightChart({
     crosshairVertLineColor,
     crosshairVertLineStyle,
     patternColor,
+    gradientAreaRanges,
+    dottedAreaGradientTopColor,
     pulseLastPointColor,
     priceFormatter,
     priceTickFormatter,
@@ -390,6 +394,9 @@ export function LightweightChart({
               lastValueLabelColor: currentChartConfig.lastValueLabelColor,
               showLastPointMarker: currentChartConfig.showLastPointMarker,
               patternColor: currentChartConfig.patternColor,
+              gradientRanges: currentChartConfig.gradientAreaRanges,
+              dottedGradientTopColor:
+                currentChartConfig.dottedAreaGradientTopColor,
               priceFormatter: currentChartConfig.priceFormatter,
               curved: currentChartConfig.lineType === 'curved',
             }),
@@ -851,6 +858,23 @@ export function LightweightChart({
     priceScaleMinimumWidth,
     secondaryLineDataCreateDependency,
     showLastValue,
+  ]);
+
+  // The fill ranges follow the data, so they are applied in place rather than
+  // rebuilding the chart (see preserveChartInstanceOnDataChange).
+  useEffect(() => {
+    if (chartConfig.seriesType !== 'dotted-area') return;
+    (seriesRef.current as IDottedAreaSeriesApi | null)?.applyOptions({
+      showGradient: chartConfig.gradientAreaRanges !== undefined,
+      gradientRanges: chartConfig.gradientAreaRanges ?? [],
+      dottedGradientTopColor:
+        chartConfig.dottedAreaGradientTopColor ?? chartConfig.theme.bottomColor,
+    });
+  }, [
+    chartConfig.dottedAreaGradientTopColor,
+    chartConfig.gradientAreaRanges,
+    chartConfig.seriesType,
+    chartConfig.theme.bottomColor,
   ]);
 
   useEffect(() => {
