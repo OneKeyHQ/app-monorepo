@@ -28546,6 +28546,7 @@
     "packages/kit/src/views/Swap/pages/components/SwapQuoteResult.tsx": 9579,
     "packages/kit/src/views/Swap/pages/components/SwapQuoteRiskAlert.tsx": 3294,
     "packages/kit/src/views/Swap/pages/components/SwapQuoteStockMarketStatusAlert.tsx": 9171,
+    "packages/kit/src/views/Swap/pages/components/SwapRecipientRow.tsx": 17439,
     "packages/kit/src/views/Swap/pages/components/SwapReviewDialog.tsx": 9070,
     "packages/kit/src/views/Swap/pages/components/SwapReviewInitializer.tsx": 8566,
     "packages/kit/src/views/Swap/pages/components/SwapSlippageTriggerContainer.tsx": 7107,

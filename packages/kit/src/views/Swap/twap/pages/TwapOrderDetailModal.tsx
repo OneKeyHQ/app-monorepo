@@ -75,10 +75,10 @@ import {
   COW_SWAP_PROVIDER_NAME,
   evaluateTwapNextPartWarning,
   formatTwapAtomAmount,
-  formatTwapEndedDate,
+  formatTwapDateTime,
   formatTwapNextPartCountdown,
   formatTwapNumber,
-  formatTwapTimeHHmm,
+  formatTwapPartTimes,
   getTwapOrderStatusBadgeConfig,
   getTwapPartStatusBadgeConfig,
   resolveTwapEffectiveOrderState,
@@ -430,9 +430,10 @@ function TwapOrderDetailContent({
             order,
             walletBalance,
             allowance,
+            retainedAllowance,
           })
         : undefined,
-    [allowance, order, walletBalance],
+    [allowance, order, retainedAllowance, walletBalance],
   );
 
   const handleApproveMissingAllowance = useCallback(async () => {
@@ -445,10 +446,12 @@ function TwapOrderDetailContent({
         await backgroundApiProxy.serviceSwap.prepareTwapOrderApproval({
           orderId: order.id,
           accountId: resolvedAccountId,
+          expectedToken: order.fromToken.contractAddress,
           expectedSpender: getOrderSpender(order),
           action: {
             type: 'approve',
-            additionalSellAmount: nextPartWarning.requiredApproveAmount,
+            retainedAmount: retainedAllowance,
+            additionalSellAmount: nextPartWarning.unsoldAmount,
           },
         });
       if (!approveInfo) {
@@ -474,6 +477,8 @@ function TwapOrderDetailContent({
           ),
         });
       }
+      // The shown total may be out of date.
+      void loadOrderData();
     } finally {
       setApprovingNextPart(false);
     }
@@ -484,6 +489,7 @@ function TwapOrderDetailContent({
     nextPartWarning,
     order,
     resolvedAccountId,
+    retainedAllowance,
   ]);
 
   const handleRevokeAllowance = useCallback(async () => {
@@ -494,6 +500,7 @@ function TwapOrderDetailContent({
         await backgroundApiProxy.serviceSwap.prepareTwapOrderApproval({
           orderId: order.id,
           accountId: resolvedAccountId,
+          expectedToken: order.fromToken.contractAddress,
           expectedSpender: getOrderSpender(order),
           action: { type: 'revoke', retainedAmount: retainedAllowance },
         });
@@ -615,6 +622,9 @@ function TwapOrderDetailContent({
   }
 
   const displayStatus = effectiveState.status;
+  const partTimes = formatTwapPartTimes(
+    effectiveState.parts.map((part) => part.validFrom),
+  );
   const orderBadge = getTwapOrderStatusBadgeConfig(displayStatus);
 
   const networkInfo = networkUtils.getLocalNetworkInfo(order.networkId);
@@ -851,7 +861,7 @@ function TwapOrderDetailContent({
               },
               {
                 amount: nextPartWarning.deficitDisplayAmount,
-                time: nextPartWarning.timeText,
+                time: formatTwapPartTimes([nextPartWarning.validFrom])[0],
               },
             )}
             action={
@@ -943,8 +953,9 @@ function TwapOrderDetailContent({
               })}
               value={
                 isEnded
-                  ? formatTwapEndedDate(effectiveState.endTime)
+                  ? formatTwapDateTime(effectiveState.endTime)
                   : formatTwapNextPartCountdown({
+                      intl,
                       validFromSeconds: progress.nextPartTime,
                       nowMs,
                     })
@@ -977,7 +988,7 @@ function TwapOrderDetailContent({
               const partTitle = `${intl.formatMessage(
                 { id: ETranslations.swap_twap_part_number__title },
                 { number: part.index },
-              )} · ${formatTwapTimeHHmm(part.validFrom)}`;
+              )} · ${partTimes[idx]}`;
 
               return (
                 <YStack key={part.index}>

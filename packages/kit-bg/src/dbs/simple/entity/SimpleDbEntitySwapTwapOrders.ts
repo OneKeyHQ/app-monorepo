@@ -22,7 +22,8 @@ export interface ISwapTwapOrderRow {
 }
 
 const swapTwapOrdersTableStore = createTableStore<ISwapTwapOrderRow>({
-  tableName: 'swap_twap_orders',
+  // v1 was never released. It may hold orders whose tokens were not checked.
+  tableName: 'swap_twap_orders_v2',
   primaryKey: 'id',
   columns: {
     id: 'TEXT',
