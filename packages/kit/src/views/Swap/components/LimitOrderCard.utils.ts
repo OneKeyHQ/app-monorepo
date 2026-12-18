@@ -1,9 +1,14 @@
 import BigNumber from 'bignumber.js';
 
 import { clampLimitRateDecimals } from '@onekeyhq/shared/src/utils/numberUtils';
+import { limitOrderEstimationFeePercent } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
+import { ESwapQuoteKind } from '@onekeyhq/shared/types/swap/types';
 import type { IFetchLimitOrderRes } from '@onekeyhq/shared/types/swap/types';
 
-import { getSwapDisplayAmount } from '../utils/swapAmountUtils';
+import {
+  getSwapDisplayAmount,
+  getSwapDisplayRate,
+} from '../utils/swapAmountUtils';
 import { isSwapUsdStableSymbol } from '../utils/swapStableSymbolUtils';
 
 // An order's limit price starts as "1 X = N <stablecoin>" when the order pays
@@ -121,4 +126,72 @@ export function getLimitOrderDisplayPrice({
         toTokenDecimals,
       );
   return price.isFinite() ? price : new BigNumber(0);
+}
+
+// The order detail's "Fills at" estimate: the rate the market has to reach once
+// the expected fee is folded in, and how far that sits from the limit price.
+// It follows the limit price row's direction so both read in the same units:
+// reversed, it is quoted in the from token and the gap is measured on the
+// inverted rates. Undefined when the order has no fee or the estimate is not a
+// positive finite rate (a zero side, or a fee at least the order size).
+export function getLimitOrderFillsAtPrice({
+  fromAmount,
+  toAmount,
+  kind,
+  fullFeeAmount,
+  fromTokenDecimals,
+  toTokenDecimals,
+  fromMultiplier,
+  toMultiplier,
+  reverse,
+}: {
+  fromAmount: BigNumber;
+  toAmount: BigNumber;
+  kind?: ESwapQuoteKind;
+  fullFeeAmount?: string;
+  fromTokenDecimals?: number;
+  toTokenDecimals?: number;
+  fromMultiplier?: string;
+  toMultiplier?: string;
+  reverse?: boolean;
+}): { price: BigNumber; percentLabel: string } | undefined {
+  if (!fullFeeAmount) {
+    return undefined;
+  }
+  const feeAmount = new BigNumber(fullFeeAmount).multipliedBy(
+    new BigNumber(limitOrderEstimationFeePercent),
+  );
+  const limitRate = toAmount.dividedBy(fromAmount);
+  let runRate: BigNumber | undefined;
+  if (kind === ESwapQuoteKind.SELL) {
+    runRate = toAmount.plus(feeAmount).dividedBy(fromAmount);
+  } else if (kind === ESwapQuoteKind.BUY) {
+    runRate = toAmount.dividedBy(fromAmount.minus(feeAmount));
+  }
+  if (!runRate?.isFinite() || !runRate.gt(0)) {
+    return undefined;
+  }
+  const displayRate = getSwapDisplayRate(
+    runRate.toFixed(),
+    fromMultiplier,
+    toMultiplier,
+  );
+  if (displayRate === undefined || !new BigNumber(displayRate).gt(0)) {
+    return undefined;
+  }
+  let percentLabel = '0%';
+  if (limitRate.gt(0) && limitRate.isFinite()) {
+    // Inverting both rates turns (run - limit) / limit into limit / run - 1.
+    const gap = reverse
+      ? limitRate.dividedBy(runRate).minus(1)
+      : runRate.minus(limitRate).dividedBy(limitRate);
+    percentLabel = `${gap.multipliedBy(100).toFixed(2)}%`;
+  }
+  const price = reverse
+    ? clampLimitRateDecimals(
+        new BigNumber(1).dividedBy(displayRate),
+        fromTokenDecimals,
+      )
+    : clampLimitRateDecimals(new BigNumber(displayRate), toTokenDecimals);
+  return { price, percentLabel };
 }
