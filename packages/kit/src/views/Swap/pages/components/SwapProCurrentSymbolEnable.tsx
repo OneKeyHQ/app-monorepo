@@ -2,7 +2,8 @@ import { useCallback } from 'react';
 
 import { useIntl } from 'react-intl';
 
-import { Checkbox, SizableText, XStack } from '@onekeyhq/components';
+import { Checkbox } from '@onekeyhq/components';
+import { MOBILE_TRADING_FILTER_CHECKBOX_PROPS } from '@onekeyhq/kit/src/components/mobileTradingFilter';
 import { useSwapProEnableCurrentSymbolAtom } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -36,21 +37,19 @@ const SwapProCurrentSymbolEnable = ({
     ? ETranslations.stocks_current_stock
     : ETranslations.swap_current_token;
   return (
-    <XStack
-      gap="$2"
-      alignItems="center"
-      mt="$2"
-      onPress={toggleSwapProEnableCurrentSymbol}
-      cursor="pointer"
-    >
-      <Checkbox
-        testID="swap-toggle-swap-pro-enable-current-symbol-checkbox"
-        value={swapProEnableCurrentSymbol}
-        onChange={toggleSwapProEnableCurrentSymbol}
-        shouldStopPropagation
-      />
-      <SizableText>{intl.formatMessage({ id: labelId })}</SizableText>
-    </XStack>
+    <Checkbox
+      {...MOBILE_TRADING_FILTER_CHECKBOX_PROPS}
+      testID="swap-toggle-swap-pro-enable-current-symbol-checkbox"
+      label={intl.formatMessage({ id: labelId })}
+      value={swapProEnableCurrentSymbol}
+      onChange={toggleSwapProEnableCurrentSymbol}
+      containerProps={{
+        ...MOBILE_TRADING_FILTER_CHECKBOX_PROPS.containerProps,
+        mt: '$2',
+        minHeight: '$10',
+      }}
+      shouldStopPropagation
+    />
   );
 };
 export default SwapProCurrentSymbolEnable;

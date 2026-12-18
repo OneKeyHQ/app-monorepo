@@ -6,6 +6,7 @@
 import type { ReactNode } from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import { useAnimatedStyle } from 'react-native-reanimated';
 
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
@@ -13,6 +14,7 @@ import {
   TabBar as IndependentTabBar,
   TabBarItem as IndependentTabBarItem,
 } from '../TabBar';
+import { AnimatedTabIndicator } from '../TabBar/AnimatedTabIndicator';
 
 import { TabBar, TabBarItem } from './TabBar';
 
@@ -327,6 +329,32 @@ jest.mock('../../utils/scale', () => ({
 jest.mock('../../utils/webFontFamily', () => ({
   webFontFamily: 'sans-serif',
 }));
+
+it('tracks both measured edges of the underline and clamps at the outer tabs', () => {
+  const indexDecimal = { value: 0 };
+  const itemsLayout = [
+    { x: 0, width: 80 },
+    { x: 96, width: 48 },
+    { x: 160, width: 60 },
+  ];
+  render(
+    <AnimatedTabIndicator
+      indexDecimal={indexDecimal}
+      itemsLayout={itemsLayout}
+    />,
+  );
+  const frame = jest.mocked(useAnimatedStyle).mock.calls.at(-1)?.[0];
+  for (const [progress, translateX, width] of [
+    [-0.2, 0, 80],
+    [0.5, 48, 64],
+    [1, 96, 48],
+    [1.25, 112, 51],
+    [2.2, 160, 60],
+  ]) {
+    indexDecimal.value = progress;
+    expect(frame?.()).toEqual({ transform: [{ translateX }], width });
+  }
+});
 
 describe('TabBar scrollable focus handling', () => {
   it('re-exports the single independent UI implementation', () => {

@@ -568,7 +568,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
               supportNetworksList={supportNetworksList}
               supportNetworksReady={supportNetworksReady}
               customOpenOrdersContent={
-                <YStack pt="$3">
+                <YStack flexGrow={1} pt="$3">
                   <TwapOrderList
                     type="open"
                     loading={ordersLoading}
@@ -579,7 +579,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
                 </YStack>
               }
               customOrderHistoryContent={
-                <YStack pt="$3">
+                <YStack flexGrow={1} pt="$3">
                   <TwapOrderList
                     type="history"
                     loading={ordersLoading}

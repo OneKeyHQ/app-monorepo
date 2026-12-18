@@ -454,8 +454,14 @@ const mocks = {
   '@onekeyhq/kit/src/hooks/useThemeVariant': { useThemeVariant: () => 'light' },
   '../components/Simple/SimpleNetworkAlert': { SimpleNetworkAlert: Empty },
   '../components/Simple/SimplePositionCard': {
-    SimplePositionSummary: ({ onPress }: { onPress: () => void }) => {
-      renderPosition();
+    SimplePositionSummary: ({
+      onPress,
+      assetId,
+    }: {
+      onPress: () => void;
+      assetId?: number;
+    }) => {
+      renderPosition(assetId);
       return <Box testID="position" onPress={onPress} />;
     },
   },
@@ -947,13 +953,13 @@ it('batches native portfolio rows even when the pager reports a fixed window off
     activePositions = activePositions.map(({ position: data }, index) => ({
       position: {
         ...data,
-        // A new liquidation price alone is not shown on the summary card.
-        liquidationPx: '123',
+        liquidationPx: index === 1 ? '123' : undefined,
+        positionValue: index === 2 ? '200' : undefined,
         leverage: { value: index === 0 ? 5 : data.leverage.value },
       },
     }));
     view.rerender(<PerpSimpleLayout />);
-    expect(renderPosition).toHaveBeenCalledTimes(1);
+    expect(renderPosition).toHaveBeenCalledTimes(3);
     renderPosition.mockClear();
     activePositions = activePositions.map(({ position: data }, index) => ({
       position: index === 1 ? { ...data, unrealizedPnl: '11' } : data,
@@ -1099,6 +1105,23 @@ function mockMarketList(names: string[]) {
         : { run: refresh },
   );
 }
+
+it('matches liquidation quotes by full coin name when contract metadata arrives', () => {
+  try {
+    activePositions = [
+      { position: { coin: 'xyz:ETH', leverage: { value: 3 } } },
+    ];
+    mockMarketList(['ETH']);
+    const view = render(<PerpSimpleLayout />);
+    expect(renderPosition).toHaveBeenLastCalledWith(undefined);
+    mockMarketList(['ETH', 'xyz:ETH']);
+    view.rerender(<PerpSimpleLayout />);
+    expect(renderPosition).toHaveBeenLastCalledWith(1);
+  } finally {
+    activePositions = [position];
+    usePromiseResult.mockReset().mockReturnValue({ run: refresh });
+  }
+});
 
 it('reuses unchanged markets after a refresh and still handles new quotes', () => {
   try {
