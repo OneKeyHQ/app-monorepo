@@ -19,6 +19,7 @@ import { EarnText } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDet
 import { useSettingsValuePersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import LazyLoad from '@onekeyhq/shared/src/lazyLoad';
 
+import { loadPortfolioActionButton } from '../../EarnProvider';
 import { useIsEarnDesktopDesign } from '../../hooks/useEarnLayout';
 
 import { ANIMATE_ONLY_BG_COLOR } from './earnDesktopColorEase';
@@ -108,9 +109,7 @@ function RewardPillPlaceholder() {
 }
 
 const WrappedActionButton = LazyLoad(
-  async () => ({
-    default: (await import('../PortfolioTabContent')).WrappedActionButton,
-  }),
+  loadPortfolioActionButton,
   0,
   <RewardPillPlaceholder />,
 );

@@ -1597,7 +1597,10 @@ function BasicTokenRowCard({
   // Keep every searchable, focusable row in the document. Only the image
   // trees and network lookups wait until the row approaches the viewport.
   const [showLogos, setShowLogos] = useState(
-    !platformEnv.isWeb || typeof IntersectionObserver === 'undefined',
+    platformEnv.isNative ||
+      typeof document === 'undefined' ||
+      typeof HTMLElement !== 'function' ||
+      typeof IntersectionObserver !== 'function',
   );
   useLayoutEffect(() => {
     if (showLogos) return;

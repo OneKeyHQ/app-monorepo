@@ -17,6 +17,15 @@ export const PortfolioPendingTxsContext = createContext<{
 
 export const PortfolioPendingTxsProvider = PortfolioPendingTxsContext.Provider;
 
+// Load the action from the shared entry, not from inside the home chunk.
+// That lets the renderer reuse the transaction dependencies of other routes.
+export async function loadPortfolioActionButton() {
+  return {
+    default: (await import('./components/PortfolioTabContent'))
+      .WrappedActionButton,
+  };
+}
+
 export function useEarnContextStoreInitData(
   storeName: EJotaiContextStoreNames,
 ) {
