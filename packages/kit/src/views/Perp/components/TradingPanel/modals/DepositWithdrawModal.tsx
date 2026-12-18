@@ -1227,15 +1227,16 @@ function DepositWithdrawContent({
   const canSwitchDepositInputUnit =
     shouldEnableDepositQuote && tokenPriceBN.gt(0);
 
+  const inputDecimals = isUsdInput ? 2 : (amountDecimals ?? 6);
   const handleAmountChange = useCallback(
     (value: string) => {
-      if (!validateAmountInput(value, isUsdInput ? 2 : amountDecimals)) {
+      if (!validateAmountInput(value, inputDecimals)) {
         return false;
       }
       setAmount(value);
       return true;
     },
-    [amountDecimals, isUsdInput, setAmount],
+    [inputDecimals, setAmount],
   );
 
   const acceptKeypadAmount = useCallback(
@@ -1250,6 +1251,7 @@ function DepositWithdrawContent({
     amount,
     acceptKeypadAmount,
     Boolean(shouldUseNativeAmountKeypad && canEditAmount),
+    inputDecimals,
   );
   const handleAmountBlur = useCallback(() => {
     if (amount && !amountBN.isNaN() && amountBN.gt(0)) {

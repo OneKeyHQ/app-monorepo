@@ -687,6 +687,7 @@ function SimpleOrderContent() {
     amount,
     setAmount,
     Boolean(platformEnv.isNative && !submitting),
+    amountDecimals,
   );
   const showSettings = useCallback(() => {
     if (!canEditDialog(scope)) return;

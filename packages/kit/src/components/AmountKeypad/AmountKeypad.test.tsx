@@ -184,7 +184,7 @@ describe('AmountKeypad amount', () => {
       editor.onSelection({ value: '123', start: 1, end: 1 });
       view.getByText('9').click();
       editor.applyKey('123', '8', { accept });
-      editor.applyPaste('123', '00', 6, accept);
+      editor.applyPaste('123', '00', { maxDecimals: 6, accept });
       view.getByText('7').click();
     });
     expect(accept.mock.calls).toEqual([
@@ -229,7 +229,9 @@ describe('AmountKeypad amount', () => {
     const view = render(<Form />);
     act(() => editor.onSelection({ value: '123', start: 1, end: 1 }));
     act(() => {
-      expect(editor.applyPaste('123', '9', 6, () => false)).toEqual({
+      expect(
+        editor.applyPaste('123', '9', { maxDecimals: 6, accept: () => false }),
+      ).toEqual({
         status: 'rejected',
       });
     });

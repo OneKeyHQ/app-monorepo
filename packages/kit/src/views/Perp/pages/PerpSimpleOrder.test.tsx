@@ -1043,6 +1043,42 @@ it('does not insert before a placeholder zero in an empty order', () => {
   expect(amount.textContent).toBe('5');
 });
 
+it('accepts only redundant zeros beyond USD paste precision', () => {
+  setManualAmount('', 'usd');
+  const view = render(<PerpSimpleOrder />);
+  const amount = view.getByTestId('perps-simple-amount');
+  act(() => externalAmountInput?.({ type: 'paste', text: '123.4500' }));
+  expect(amount.textContent).toBe('123.45');
+  expect(amountEditor?.caret).toBe(6);
+  act(() => amountEditor?.onSelection({ value: '123.45', start: 4, end: 6 }));
+  act(() => externalAmountInput?.({ type: 'paste', text: '4510' }));
+  expect(amount.textContent).toBe('123.45');
+  act(() => externalAmountInput?.({ type: 'paste', text: '600' }));
+  expect(amount.textContent).toBe('123.60');
+  expect(amountEditor?.caret).toBe(6);
+});
+
+it('checks precision after joining the pasted fragment to the remaining digits', () => {
+  setManualAmount('1.2', 'margin');
+  const view = render(<PerpSimpleOrder />);
+  const amount = view.getByTestId('perps-simple-amount');
+  act(() => amountEditor?.onSelection({ value: '1.2', start: 2, end: 2 }));
+  act(() => externalAmountInput?.({ type: 'paste', text: '00' }));
+  expect(amount.textContent).toBe('1.2');
+  act(() => externalAmountInput?.({ type: 'paste', text: '0' }));
+  expect(amount.textContent).toBe('1.02');
+  expect(amountEditor?.caret).toBe(3);
+});
+
+it('keeps the caret before remaining digits when trimming an unselected zero', () => {
+  setManualAmount('1.20', 'usd');
+  const view = render(<PerpSimpleOrder />);
+  act(() => amountEditor?.onSelection({ value: '1.20', start: 2, end: 2 }));
+  act(() => externalAmountInput?.({ type: 'paste', text: '3' }));
+  expect(view.getByTestId('perps-simple-amount').textContent).toBe('1.32');
+  expect(amountEditor?.caret).toBe(3);
+});
+
 it('collapses the selection when pasting the same order amount', () => {
   setManualAmount('123', 'margin');
   const view = render(<PerpSimpleOrder />);
@@ -1070,7 +1106,7 @@ it('keeps the native editor attached while the order is locked', () => {
   >('../hooks/usePerpsAmountKeypad');
   const accept = jest.fn(() => true);
   const { result, rerender } = renderHook(
-    (enabled: boolean) => usePerpsAmountKeypad('123', accept, enabled),
+    (enabled: boolean) => usePerpsAmountKeypad('123', accept, enabled, 2),
     { initialProps: true },
   );
   act(() =>

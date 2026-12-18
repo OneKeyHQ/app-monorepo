@@ -12,6 +12,7 @@ export function usePerpsAmountKeypad(
   value: string,
   accept: (next: string) => boolean,
   enabled: boolean,
+  maxDecimals: number,
 ) {
   const editor = useAmountEditor(value);
   const { applyKey, applyPaste, reset } = editor;
@@ -42,11 +43,15 @@ export function usePerpsAmountKeypad(
         onKeyPress(input.key);
         return;
       }
-      const result = applyPaste(latest.current, input.text, undefined, accept);
+      const result = applyPaste(latest.current, input.text, {
+        maxDecimals,
+        trimExcessZeros: true,
+        accept,
+      });
       if (result.status === 'accepted') latest.current = result.value;
       if (result.status === 'rejected') Haptics.warning();
     },
-    [accept, applyPaste, enabled, onKeyPress],
+    [accept, applyPaste, enabled, maxDecimals, onKeyPress],
   );
 
   return {

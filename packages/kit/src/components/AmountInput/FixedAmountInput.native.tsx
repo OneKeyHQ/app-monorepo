@@ -53,7 +53,7 @@ export function FixedAmountInput({
       const accept = (next: string) => onChange(next) !== false;
       const result =
         input.type === 'paste'
-          ? editor.applyPaste(value, input.text, maxDecimals, accept)
+          ? editor.applyPaste(value, input.text, { maxDecimals, accept })
           : editor.applyKey(value, input.key, { maxDecimals, accept });
       if (result.status === 'rejected') Haptics.warning();
     },

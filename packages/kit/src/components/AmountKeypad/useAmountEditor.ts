@@ -89,8 +89,15 @@ export function useAmountEditor(value: string, controlSelection = false) {
     (
       fallback: string,
       pasted: string,
-      maxDecimals?: number,
-      accept?: (value: string) => boolean,
+      {
+        maxDecimals,
+        accept,
+        trimExcessZeros,
+      }: {
+        maxDecimals?: number;
+        accept?: (value: string) => boolean;
+        trimExcessZeros?: boolean;
+      } = {},
     ): IAmountKeyResult => {
       const selection = latest.current;
       const text = selection?.value ?? fallback;
@@ -99,18 +106,29 @@ export function useAmountEditor(value: string, controlSelection = false) {
       const fragment = parseKeypadAmount(pasted);
       if (fragment === undefined) return { status: 'rejected' };
       const suffix = text.slice(end);
-      const next = (text.slice(0, start) + fragment + suffix)
+      const joined = (text.slice(0, start) + fragment + suffix)
         .replace(/^\./, '0.')
         .replace(/^0+(?=\d)/, '');
+      if (!/^\d+(?:\.\d*)?$/.test(joined)) return { status: 'rejected' };
+      let next = joined;
       if (
-        !/^\d+(?:\.\d*)?$/.test(next) ||
-        keyStartsNewAmount(next, maxDecimals)
+        maxDecimals !== undefined &&
+        keyStartsNewAmount(joined, maxDecimals)
       ) {
-        return { status: 'rejected' };
+        // Only trailing zeros of the complete amount are redundant. Zeros
+        // inside a pasted fragment can change the value of the suffix.
+        const point = joined.indexOf('.');
+        const limit = point + 1 + maxDecimals;
+        if (!trimExcessZeros || !/^0+$/.test(joined.slice(limit)))
+          return { status: 'rejected' };
+        next = joined.slice(0, maxDecimals === 0 ? point : limit);
       }
       if (next !== text && accept && !accept(next))
         return { status: 'rejected' };
-      const caret = Math.max(0, next.length - suffix.length);
+      const caret = Math.min(
+        next.length,
+        Math.max(0, joined.length - suffix.length),
+      );
       update({ value: next, start: caret, end: caret });
       return text === next
         ? { status: 'unchanged', caret }
