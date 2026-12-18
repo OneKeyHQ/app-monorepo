@@ -741,7 +741,7 @@ class ServiceUniversalSearch extends ServiceBase {
 
     const items: IUniversalSearchResultItem[] = [];
     // Deduplicate by address + impl combination
-    // (e.g., same Polkadot address valid on hydration, bifrost-ksm, bifrost, asset-hub should show once)
+    // (e.g., same Polkadot address valid on hydration, bifrost, asset-hub should show once)
     const processedAddressImplKeys = new Set<string>();
     for (const [index, validNetworkId] of networkIds.entries()) {
       const validation = validations[index];
