@@ -368,7 +368,11 @@ test('throws descriptive error when a changed file is missing from targetBundleD
     writeTestFile(baseMetadataPath, JSON.stringify({}, null, 2));
     writeTestFile(
       path.join(targetBundleDir, 'metadata.json'),
-      JSON.stringify({ 'static/missing.js': 'abc123' }, null, 2),
+      JSON.stringify(
+        { 'static/missing.js': hashData('missing', 'sha512') },
+        null,
+        2,
+      ),
     );
 
     assert.throws(
@@ -436,10 +440,13 @@ test('works when invoked as a CLI script', () =>
       'zip/android.diff-manifest.json.info',
     );
 
-    writeTestFile(baseMetadataPath, JSON.stringify({ 'a.js': '111' }, null, 2));
+    writeTestFile(
+      baseMetadataPath,
+      JSON.stringify({ 'a.js': hashData('old-a', 'sha256') }, null, 2),
+    );
     writeTestFile(
       path.join(targetBundleDir, 'metadata.json'),
-      JSON.stringify({ 'a.js': '222' }, null, 2),
+      JSON.stringify({ 'a.js': hashData('new-a', 'sha256') }, null, 2),
     );
     writeTestFile(path.join(targetBundleDir, 'a.js'), 'new-a');
 
@@ -472,4 +479,122 @@ test('works when invoked as a CLI script', () =>
     assert.equal(fs.existsSync(outputZipPath), true);
     assert.equal(fs.existsSync(outputDiffZipInfoPath), true);
     assert.equal(fs.existsSync(outputDiffManifestInfoPath), true);
+  }));
+
+test('rejects malformed target hashes and stale changed file contents', () =>
+  withTempDir((tmpDir) => {
+    const baseMetadataPath = path.join(tmpDir, 'base.json');
+    const targetBundleDir = path.join(tmpDir, 'dist');
+    writeTestFile(baseMetadataPath, JSON.stringify({}, null, 2));
+
+    // Malformed hash in target metadata
+    writeTestFile(
+      path.join(targetBundleDir, 'metadata.json'),
+      JSON.stringify({ 'a.js': 'not-a-sha256' }, null, 2),
+    );
+    writeTestFile(path.join(targetBundleDir, 'a.js'), 'content');
+    assert.throws(
+      () =>
+        generateOtaDiffBundle({
+          appType: 'android',
+          appVersion: '6.8.0',
+          buildNumber: '1',
+          bundleVersion: '100',
+          baseMetadataPath,
+          targetBundleDir,
+          outputZipPath: path.join(tmpDir, 'out/malformed.zip'),
+          outputDiffZipInfoPath: path.join(tmpDir, 'out/malformed.zip.info'),
+          outputDiffManifestInfoPath: path.join(
+            tmpDir,
+            'out/malformed-manifest.info',
+          ),
+        }),
+      /invalid sha256 hash/i,
+    );
+
+    // Valid hash format, but file bytes on disk do not match target metadata
+    writeTestFile(
+      path.join(targetBundleDir, 'metadata.json'),
+      JSON.stringify({ 'a.js': hashData('expected-bytes', 'sha256') }, null, 2),
+    );
+    writeTestFile(path.join(targetBundleDir, 'a.js'), 'stale-bytes');
+    assert.throws(
+      () =>
+        generateOtaDiffBundle({
+          appType: 'android',
+          appVersion: '6.8.0',
+          buildNumber: '1',
+          bundleVersion: '100',
+          baseMetadataPath,
+          targetBundleDir,
+          outputZipPath: path.join(tmpDir, 'out/stale.zip'),
+          outputDiffZipInfoPath: path.join(tmpDir, 'out/stale.zip.info'),
+          outputDiffManifestInfoPath: path.join(
+            tmpDir,
+            'out/stale-manifest.info',
+          ),
+        }),
+      /Hash mismatch for changed file/i,
+    );
+  }));
+
+test('produces byte-for-byte identical ZIP archives across repeated builds', () =>
+  withTempDir((tmpDir) => {
+    const baseMetadataPath = path.join(tmpDir, 'base.json');
+    const targetBundleDir = path.join(tmpDir, 'dist');
+    const changed = Buffer.from('console.log("deterministic");');
+    const nested = Buffer.from('export const x = 1;');
+
+    writeTestFile(baseMetadataPath, JSON.stringify({}, null, 2));
+    writeTestFile(path.join(targetBundleDir, 'main.jsbundle.hbc'), changed);
+    writeTestFile(path.join(targetBundleDir, 'segments/1.hbc'), nested);
+    writeTestFile(
+      path.join(targetBundleDir, 'metadata.json'),
+      JSON.stringify(
+        {
+          'main.jsbundle.hbc': hashData(changed, 'sha256'),
+          'segments/1.hbc': hashData(nested, 'sha256'),
+        },
+        null,
+        2,
+      ),
+    );
+
+    const runBuild = (label) =>
+      generateOtaDiffBundle({
+        appType: 'ios',
+        appVersion: '6.9.0',
+        buildNumber: '2026121801',
+        bundleVersion: '9200001',
+        baseMetadataPath,
+        targetBundleDir,
+        outputZipPath: path.join(tmpDir, label, 'ios-diff-bundle.zip'),
+        outputDiffZipInfoPath: path.join(
+          tmpDir,
+          label,
+          'ios-diff-bundle.zip.info',
+        ),
+        outputDiffManifestInfoPath: path.join(
+          tmpDir,
+          label,
+          'ios.diff-manifest.json.info',
+        ),
+        generatedAt: '2026-12-18T00:00:00.000Z',
+      });
+
+    const first = runBuild('run-a');
+    // Touch target files with a different mtime before the second build.
+    const later = new Date(Date.now() + 60_000);
+    fs.utimesSync(
+      path.join(targetBundleDir, 'main.jsbundle.hbc'),
+      later,
+      later,
+    );
+    const second = runBuild('run-b');
+
+    const firstBytes = fs.readFileSync(first.outputZipPath);
+    const secondBytes = fs.readFileSync(second.outputZipPath);
+    assert.equal(firstBytes.equals(secondBytes), true);
+    assert.equal(first.diffZipInfo.sha256, second.diffZipInfo.sha256);
+    assert.equal(first.diffManifestInfo.sha256, second.diffManifestInfo.sha256);
   }));

@@ -15,10 +15,10 @@ permissions:
   # `release-native-bundle.yml`, which declare their own `permissions:` blocks.
   # When a reusable workflow requests a permission the caller did not grant,
   # GitHub blocks the call with "Invalid workflow file ... is requesting
-  # 'X: write', but is only allowed 'X: read'" before any job starts.
-  #   - packages: write → yarn install + GHCR OTA base manifest caching.
-  #   - actions: read   → reading github.event.workflow_run metadata.
-  packages: write
+  # 'X: read', but is only allowed 'X: none'" before any job starts.
+  #   - packages: read → yarn install + read-only GHCR OTA base manifest pull.
+  #   - actions: read  → reading github.event.workflow_run metadata.
+  packages: read
   actions: read
 
 env:

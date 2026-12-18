@@ -6,6 +6,7 @@ const { execFileSync, execSync, spawn, spawnSync } = require('child_process');
 const crypto = require('crypto');
 const path = require('path');
 
+const { stableStringify } = require('fast-safe-stringify');
 const fs = require('fs-extra');
 
 const {
@@ -292,7 +293,10 @@ const generateMetadataJson = async (dirPath, extraMetadata = {}) => {
 
     // Write metadata.json
     const metadataPath = path.join(dirPath, 'metadata.json');
-    fs.writeFileSync(metadataPath, JSON.stringify(sortedMetadata, null, 2));
+    fs.writeFileSync(
+      metadataPath,
+      stableStringify(sortedMetadata, undefined, 2),
+    );
     log(`Generated metadata.json at: ${metadataPath}`);
     log(`Total files processed: ${Object.keys(metadata).length}`);
   } else {
@@ -389,7 +393,7 @@ const generateFileInfo = async (filePath, outputFilePath, appType) => {
     fileInfo.bundleVersion = process.env.BUILD_BUNDLE_VERSION;
   }
 
-  fs.writeFileSync(infoFilePath, JSON.stringify(fileInfo, null, 2));
+  fs.writeFileSync(infoFilePath, stableStringify(fileInfo, undefined, 2));
   log(`Generated info file: ${infoFilePath}`);
   log(`SHA256: ${sha256}`);
   log(`Size: ${size} bytes`);

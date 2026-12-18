@@ -7217,4 +7217,160 @@ describe('update self-healing and startup self-check', () => {
     await expect(service.clearCache()).resolves.toBeUndefined();
     expect((await service.getUpdateInfo()).status).toBe(EAppUpdateStatus.done);
   });
+
+  test('shouldResumeStalledDownload respects freeze/ignored control for non-force verifyASCFailed but allows force', async () => {
+    const targetKey = '1.0.0:21';
+    resetAtom({
+      latestVersion: '1.0.0',
+      jsBundleVersion: '21',
+      status: EAppUpdateStatus.verifyASCFailed,
+      updateStrategy: EUpdateStrategy.seamless,
+      updateError: {
+        code: EUpdateErrorCode.networkError,
+        step: 'verifyASC',
+      },
+      freezeUntil: Date.now() + 60_000,
+      ignoredTargets: {
+        [targetKey]: {
+          reason: 'DOWNLOAD_RETRY_EXHAUSTED',
+          createdAt: Date.now(),
+          expiresAt: Date.now() + 60_000,
+        },
+      },
+    });
+    expect(await service.shouldResumeStalledDownload()).toBeNull();
+
+    resetAtom({
+      latestVersion: '1.0.0',
+      jsBundleVersion: '21',
+      status: EAppUpdateStatus.verifyASCFailed,
+      updateStrategy: EUpdateStrategy.force,
+      updateError: {
+        code: EUpdateErrorCode.networkError,
+        step: 'verifyASC',
+      },
+      freezeUntil: Date.now() + 60_000,
+      ignoredTargets: {
+        [targetKey]: {
+          reason: 'DOWNLOAD_RETRY_EXHAUSTED',
+          createdAt: Date.now(),
+          expiresAt: Date.now() + 60_000,
+        },
+      },
+    });
+    expect(await service.shouldResumeStalledDownload()).toBe('verifyASC');
+  });
+
+  test('fetchAppUpdateInfo resets verifyASCFailed when server drops only diffDownloadUrl while keeping diffSha256/diffSignature', async () => {
+    const fullSha = 'a'.repeat(64);
+    const diffSha = 'b'.repeat(64);
+    resetAtom({
+      latestVersion: '1.0.0',
+      jsBundleVersion: '22',
+      status: EAppUpdateStatus.verifyASCFailed,
+      updateStrategy: EUpdateStrategy.seamless,
+      updateError: {
+        code: EUpdateErrorCode.integrityFailed,
+        step: 'verifyASC',
+      },
+      jsBundle: {
+        downloadUrl: 'https://cdn.onekey.so/full.zip',
+        fileSize: 4096,
+        sha256: fullSha,
+        signature: 'full-sig',
+        diffDownloadUrl: 'https://cdn.onekey.so/diff.zip',
+        diffFileSize: 512,
+        diffSha256: diffSha,
+        diffSignature: 'diff-sig',
+      },
+      downloadedEvent: {
+        latestVersion: '1.0.0',
+        bundleVersion: '22',
+        downloadUrl: 'https://cdn.onekey.so/full.zip',
+        sha256: fullSha,
+        signature: 'full-sig',
+        diffDownloadUrl: 'https://cdn.onekey.so/diff.zip',
+        diffSha256: diffSha,
+        diffSignature: 'diff-sig',
+      },
+    });
+    jest.spyOn(service, 'getClient').mockResolvedValue({
+      get: jest.fn().mockResolvedValue({
+        data: {
+          code: 0,
+          data: {
+            version: '1.0.0',
+            jsBundleVersion: '22',
+            updateStrategy: EUpdateStrategy.seamless,
+            jsBundle: {
+              downloadUrl: 'https://cdn.onekey.so/full.zip',
+              fileSize: 4096,
+              sha256: fullSha,
+              signature: 'full-sig',
+              diffSha256: diffSha,
+              diffSignature: 'diff-sig',
+            },
+          },
+        },
+      }),
+    } as never);
+
+    const updated = await service.fetchAppUpdateInfo(true);
+    expect(updated.status).toBe(EAppUpdateStatus.notify);
+    expect(updated.downloadedEvent).toBeUndefined();
+  });
+
+  test('refreshDownloadUrlForRetry flags transientError on network failure and returns full diff metadata on refresh', async () => {
+    const fullSha = 'a'.repeat(64);
+    resetAtom({
+      latestVersion: '1.0.0',
+      jsBundleVersion: '23',
+      jsBundle: {
+        downloadUrl: 'https://cdn.onekey.so/full-old.zip',
+        fileSize: 4096,
+        sha256: fullSha,
+        signature: 'full-sig',
+        diffDownloadUrl: 'https://cdn.onekey.so/diff-v1.zip',
+        diffFileSize: 512,
+        diffSha256: 'b'.repeat(64),
+        diffSignature: 'diff-sig-v1',
+      },
+    });
+    jest
+      .spyOn(service, 'fetchAppUpdateInfo')
+      .mockRejectedValueOnce(new Error('network down'));
+    const failed = await service.refreshDownloadUrlForRetry();
+    expect(failed.refreshed).toBe(false);
+    expect(failed.transientError).toBe(true);
+    expect(failed.refreshError?.code).toBe(EUpdateErrorCode.networkError);
+
+    jest
+      .spyOn(service, 'fetchAppUpdateInfo')
+      .mockImplementationOnce(async () => {
+        resetAtom({
+          latestVersion: '1.0.0',
+          jsBundleVersion: '23',
+          jsBundle: {
+            downloadUrl: 'https://cdn.onekey.so/full-fresh.zip',
+            fileSize: 4096,
+            sha256: fullSha,
+            signature: 'full-sig',
+            diffDownloadUrl: 'https://cdn.onekey.so/diff-v2.zip',
+            diffFileSize: 768,
+            diffSha256: 'c'.repeat(64),
+            diffSignature: 'diff-sig-v2',
+          },
+        });
+        return service.getUpdateInfo();
+      });
+    const refreshed = await service.refreshDownloadUrlForRetry();
+    expect(refreshed).toMatchObject({
+      refreshed: true,
+      jsBundleDownloadUrl: 'https://cdn.onekey.so/full-fresh.zip',
+      jsBundleDiffDownloadUrl: 'https://cdn.onekey.so/diff-v2.zip',
+      jsBundleDiffFileSize: 768,
+      jsBundleDiffSha256: 'c'.repeat(64),
+      jsBundleDiffSignature: 'diff-sig-v2',
+    });
+  });
 });

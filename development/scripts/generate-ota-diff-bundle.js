@@ -492,7 +492,11 @@ function generateOtaDiffBundle(options) {
   const hashAlgorithm = HASH_ALGORITHMS[appType];
 
   const baseFiles = extractFileHashes(baseMetadata, 'baseMetadata');
-  const targetFiles = extractFileHashes(targetMetadata, 'targetMetadata');
+  const { fileEntries: targetFiles } = validateFullMetadataSpec(
+    targetMetadata,
+    appType,
+    'targetMetadata',
+  );
 
   const changedFiles = {};
   const reusedFiles = {};
@@ -502,11 +506,13 @@ function generateOtaDiffBundle(options) {
     const canReuseFromBuiltin =
       options.allowNonPreservedInReuse === true ||
       !isBuiltinNonPreservedFile(appType, relPath);
-    if (
-      canReuseFromBuiltin &&
-      Object.prototype.hasOwnProperty.call(baseFiles, relPath) &&
-      baseFiles[relPath] === targetHash
-    ) {
+    const normalizedBaseHash = Object.prototype.hasOwnProperty.call(
+      baseFiles,
+      relPath,
+    )
+      ? String(baseFiles[relPath]).toLowerCase()
+      : undefined;
+    if (canReuseFromBuiltin && normalizedBaseHash === targetHash) {
       reusedFiles[relPath] = targetHash;
     } else {
       changedFiles[relPath] = targetHash;
@@ -537,6 +543,14 @@ function generateOtaDiffBundle(options) {
     deletedFiles: sortedDeletedFiles,
   };
 
+  validateDiffManifestSpec(diffManifest, {
+    appType,
+    appVersion,
+    bundleVersion,
+    targetMetadata,
+    targetMetadataSha256,
+  });
+
   const diffManifestBuffer = Buffer.from(
     stableStringify(diffManifest, undefined, 2),
     'utf8',
@@ -544,6 +558,7 @@ function generateOtaDiffBundle(options) {
 
   const resolvedOutputZipPath = path.resolve(outputZipPath);
   const stagingDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ota-diff-bundle-'));
+  const deterministicDate = new Date('2020-01-01T00:00:00.000Z');
 
   try {
     fs.writeFileSync(
@@ -552,11 +567,20 @@ function generateOtaDiffBundle(options) {
     );
     fs.writeFileSync(path.join(stagingDir, 'metadata.json'), targetRawBuffer);
 
-    for (const relPath of Object.keys(sortedChangedFiles)) {
+    for (const [relPath, expectedHash] of Object.entries(sortedChangedFiles)) {
       const srcPath = resolveTargetFilePath(targetBundleDir, appType, relPath);
       if (!fs.existsSync(srcPath) || !fs.statSync(srcPath).isFile()) {
         throw new Error(
           `Missing changed file for ${appType} diff bundle: ${srcPath}`,
+        );
+      }
+      const actualHash = hashFileWithAlgorithm(
+        srcPath,
+        hashAlgorithm,
+      ).toLowerCase();
+      if (actualHash !== expectedHash) {
+        throw new Error(
+          `Hash mismatch for changed file "${relPath}" in ${appType} diff bundle: expected ${expectedHash}, got ${actualHash}`,
         );
       }
       const destPath = resolveStagingFilePath(stagingDir, appType, relPath);
@@ -564,13 +588,49 @@ function generateOtaDiffBundle(options) {
       fs.copyFileSync(srcPath, destPath);
     }
 
+    const stagedEntries = [];
+    const stagedDirs = [];
+    const collectEntries = (dirRelPath) => {
+      const absDir = dirRelPath
+        ? path.join(stagingDir, dirRelPath)
+        : stagingDir;
+      const children = fs.readdirSync(absDir, { withFileTypes: true });
+      for (const child of children) {
+        const relEntry = dirRelPath
+          ? `${dirRelPath}/${child.name}`
+          : child.name;
+        const absEntry = path.join(stagingDir, relEntry);
+        if (child.isDirectory()) {
+          stagedEntries.push(`${relEntry}/`);
+          stagedDirs.push(absEntry);
+          collectEntries(relEntry);
+        } else {
+          fs.chmodSync(absEntry, 0o644);
+          fs.utimesSync(absEntry, deterministicDate, deterministicDate);
+          stagedEntries.push(relEntry);
+        }
+      }
+    };
+    collectEntries('');
+    // Apply deterministic directory modes & timestamps bottom-up after all child writes.
+    for (let i = stagedDirs.length - 1; i >= 0; i -= 1) {
+      fs.chmodSync(stagedDirs[i], 0o755);
+      fs.utimesSync(stagedDirs[i], deterministicDate, deterministicDate);
+    }
+    const canonicalEntries = stagedEntries.toSorted();
+
     fs.mkdirSync(path.dirname(resolvedOutputZipPath), { recursive: true });
     fs.rmSync(resolvedOutputZipPath, { force: true });
 
-    execFileSyncImpl('zip', ['-r', '-q', resolvedOutputZipPath, '.'], {
-      cwd: stagingDir,
-      stdio: 'inherit',
-    });
+    execFileSyncImpl(
+      'zip',
+      ['-X', '-q', resolvedOutputZipPath, ...canonicalEntries],
+      {
+        cwd: stagingDir,
+        stdio: 'inherit',
+        env: { ...process.env, TZ: 'UTC' },
+      },
+    );
   } finally {
     fs.rmSync(stagingDir, { recursive: true, force: true });
   }

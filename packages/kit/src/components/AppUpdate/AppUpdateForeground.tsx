@@ -28,6 +28,7 @@ import {
   EUpdateErrorCode,
   createUpdateError,
   getUpdateError,
+  isRetryableUpdateError,
 } from '@onekeyhq/shared/src/modules3rdParty/auto-update/error';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EAppUpdateRoutes, EModalRoutes } from '@onekeyhq/shared/src/routes';
@@ -603,6 +604,20 @@ export function useAppUpdateForegroundEffects(enabled = true) {
         void verifyASC();
       } else if (info.status === EAppUpdateStatus.verifyPackage) {
         void verifyPackage();
+      } else if (
+        info.status === EAppUpdateStatus.verifyASCFailed &&
+        getUpdateFileType(info) === EUpdateFileType.jsBundle &&
+        info.updateError &&
+        isRetryableUpdateError(info.updateError)
+      ) {
+        const resumeStep =
+          await backgroundApiProxy.serviceAppUpdate.shouldResumeStalledDownload();
+        if (cancelled) return;
+        if (resumeStep === 'verifyASC') {
+          void verifyASC();
+          return;
+        }
+        scheduleFetchUpdateInfo();
       } else if (info.status === EAppUpdateStatus.ready) {
         if (isShowForceUpdatePreviewPage) return;
         const fileType = getUpdateFileType(info);

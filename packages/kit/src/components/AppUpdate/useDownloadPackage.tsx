@@ -66,21 +66,56 @@ const FOREGROUND_VERIFY_STAGE_TIMEOUT_MS = timerUtils.getTimeDurationMs({
   minute: 60,
 });
 
+const FOREGROUND_STAGE_TIMEOUT_CANCEL_GRACE_MS = 5000;
+
 function withForegroundStageTimeout<T>(
   operation: Promise<T>,
   step: 'downloadASC' | 'verifyASC' | 'verifyPackage',
+  options?: {
+    onTimeout?: () => Promise<void> | void;
+    awaitOperationOnTimeout?: boolean;
+  },
 ): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     let settled = false;
+    let operationDone = false;
+    const operationSettled = operation.then(
+      () => {
+        operationDone = true;
+      },
+      () => {
+        operationDone = true;
+      },
+    );
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;
-      reject(
-        createUpdateError({
-          code: EUpdateErrorCode.timeout,
-          step,
-        }),
-      );
+      const timeoutError = createUpdateError({
+        code: EUpdateErrorCode.timeout,
+        step,
+      });
+      void (async () => {
+        if (options?.onTimeout) {
+          try {
+            await options.onTimeout();
+          } catch (cancelError) {
+            defaultLogger.app.appUpdate.log(
+              `withForegroundStageTimeout(${step}): onTimeout cancel failed: ${
+                cancelError instanceof Error
+                  ? cancelError.message
+                  : String(cancelError)
+              }`,
+            );
+          }
+        }
+        if (options?.awaitOperationOnTimeout && !operationDone) {
+          await Promise.race([
+            operationSettled,
+            timerUtils.wait(FOREGROUND_STAGE_TIMEOUT_CANCEL_GRACE_MS),
+          ]);
+        }
+        reject(timeoutError);
+      })();
     }, FOREGROUND_VERIFY_STAGE_TIMEOUT_MS);
     (timer as { unref?: () => void })?.unref?.();
     operation.then(
@@ -186,7 +221,7 @@ async function markDiffFallbackIfPackageMissing({
   error: IUpdateErrorDTO;
   params?: IUpdateDownloadedEvent;
   appUpdateInfo?: IAppUpdateInfo;
-}) {
+}): Promise<boolean> {
   const isDiffEnabled = Boolean(
     params?.diffDownloadUrl ||
     params?.diffSha256 ||
@@ -198,15 +233,25 @@ async function markDiffFallbackIfPackageMissing({
     error.code === EUpdateErrorCode.packageMissing &&
     isDiffEnabled
   ) {
-    diffFallbackTargets.add(
-      getDiffFallbackTargetKey(
-        params?.latestVersion ?? appUpdateInfo?.latestVersion,
-        params?.bundleVersion ?? appUpdateInfo?.jsBundleVersion,
-        params?.sha256 ?? appUpdateInfo?.jsBundle?.sha256,
-      ),
+    const targetKey = getDiffFallbackTargetKey(
+      params?.latestVersion ?? appUpdateInfo?.latestVersion,
+      params?.bundleVersion ?? appUpdateInfo?.jsBundleVersion,
+      params?.sha256 ?? appUpdateInfo?.jsBundle?.sha256,
     );
-    await BundleUpdate.clearDownload?.().catch(() => undefined);
+    diffFallbackTargets.add(targetKey);
+    defaultLogger.app.appUpdate.log(
+      `markDiffFallbackIfPackageMissing: forcing full-bundle fallback for ${targetKey} (step=${error.step})`,
+    );
+    await BundleUpdate.clearDownload?.().catch((clearError: unknown) => {
+      defaultLogger.app.appUpdate.log(
+        `markDiffFallbackIfPackageMissing: clearDownload failed for ${targetKey}: ${
+          clearError instanceof Error ? clearError.message : String(clearError)
+        }`,
+      );
+    });
+    return true;
   }
+  return false;
 }
 
 function getFailure(error: unknown, step: TUpdateErrorStep): IUpdateErrorDTO {
@@ -251,10 +296,12 @@ export const useDownloadPackage = () => {
       fileType,
       error,
       showIncompleteDialog,
+      forceJsBundleFallback = false,
     }: {
       fileType: EUpdateFileType;
       error: IUpdateErrorDTO;
       showIncompleteDialog: boolean;
+      forceJsBundleFallback?: boolean;
     }): Promise<EAppUpdateStatus | undefined> => {
       const isDesktopAppShellInvalid =
         platformEnv.isDesktop &&
@@ -271,7 +318,7 @@ export const useDownloadPackage = () => {
       try {
         let info =
           await backgroundApiProxy.serviceAppUpdate.reconcileAppShellPackage(
-            isNativeMissingFile
+            isNativeMissingFile || forceJsBundleFallback
               ? { forceMissing: true, allowJsBundle: true }
               : undefined,
           );
@@ -599,7 +646,7 @@ export const useDownloadPackage = () => {
         await backgroundApiProxy.serviceAppUpdate.verifyPackageFailed(error);
         return;
       }
-      await markDiffFallbackIfPackageMissing({
+      const markedDiffFallback = await markDiffFallbackIfPackageMissing({
         fileType,
         error,
         params,
@@ -609,6 +656,7 @@ export const useDownloadPackage = () => {
         fileType,
         error,
         showIncompleteDialog: true,
+        forceJsBundleFallback: markedDiffFallback,
       });
       if (recoveredStatus) {
         return;
@@ -651,6 +699,10 @@ export const useDownloadPackage = () => {
       );
       defaultLogger.app.appUpdate.startVerifyASC(params);
       await backgroundApiProxy.serviceAppUpdate.verifyASC();
+      const verifyTargetKey = `${asOptionalString(params.latestVersion) ?? ''}:${
+        params.bundleVersion ?? fileType
+      }`;
+      const stageAbortController = new AbortController();
       let activeVerifyParams = {
         ...params,
         skipGPGVerification,
@@ -663,9 +715,31 @@ export const useDownloadPackage = () => {
                 'verifyASC',
                 {
                   step: 'verifyASC',
+                  signal: stageAbortController.signal,
+                  getBudget: () =>
+                    backgroundApiProxy.serviceAppUpdate.getDownloadAttemptBudget(
+                      { targetKey: verifyTargetKey },
+                    ),
+                  recordAttempt: () =>
+                    backgroundApiProxy.serviceAppUpdate.recordDownloadAttempt({
+                      targetKey: verifyTargetKey,
+                    }),
+                  resetBudget: () =>
+                    backgroundApiProxy.serviceAppUpdate.resetDownloadAttemptBudget(
+                      { targetKey: verifyTargetKey },
+                    ),
                   refreshUrl: async () => {
                     const refreshed =
                       await backgroundApiProxy.serviceAppUpdate.refreshDownloadUrlForRetry();
+                    if (refreshed.transientError) {
+                      return {
+                        refreshed: false,
+                        retryableError: refreshed.refreshError ?? {
+                          code: EUpdateErrorCode.networkError,
+                          step: 'verifyASC',
+                        },
+                      };
+                    }
                     if (
                       !refreshed.refreshed ||
                       !refreshed.jsBundleDownloadUrl
@@ -684,16 +758,42 @@ export const useDownloadPackage = () => {
           timerUtils.wait(MIN_EXECUTION_DURATION),
         ]),
         'verifyASC',
+        fileType === EUpdateFileType.jsBundle
+          ? {
+              onTimeout: async () => {
+                stageAbortController.abort();
+                await BundleUpdate.clearDownload?.().catch(
+                  (clearError: unknown) => {
+                    defaultLogger.app.appUpdate.log(
+                      `verifyASC timeout clearDownload failed: ${
+                        clearError instanceof Error
+                          ? clearError.message
+                          : String(clearError)
+                      }`,
+                    );
+                  },
+                );
+              },
+              awaitOperationOnTimeout: true,
+            }
+          : undefined,
       );
       defaultLogger.app.appUpdate.endVerifyASC(true);
       await verifyPackageInternal();
     } catch (e) {
       const appUpdateInfo =
         await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
-      const failureSource =
-        e instanceof DownloadGaveUpError && e.downloadCause !== undefined
-          ? e.downloadCause
-          : e;
+      let failureSource: unknown = e;
+      if (e instanceof DownloadGaveUpError && e.downloadCause !== undefined) {
+        failureSource = e.downloadCause;
+      } else if (
+        e instanceof DownloadGaveUpError &&
+        (e.reason === 'maxAttempts' || e.reason === 'deadline') &&
+        appUpdateInfo.status === EAppUpdateStatus.verifyASCFailed &&
+        appUpdateInfo.updateError?.step === 'verifyASC'
+      ) {
+        failureSource = createUpdateError(appUpdateInfo.updateError);
+      }
       const error = getFailure(failureSource, 'verifyASC');
       if (error.code === EUpdateErrorCode.cancelled) {
         await backgroundApiProxy.serviceAppUpdate.cancelInFlightUpdate?.({
@@ -714,7 +814,7 @@ export const useDownloadPackage = () => {
         errorCode: error.code,
         httpStatus: error.httpStatus,
       });
-      await markDiffFallbackIfPackageMissing({
+      const markedDiffFallback = await markDiffFallbackIfPackageMissing({
         fileType,
         error,
         params,
@@ -724,6 +824,7 @@ export const useDownloadPackage = () => {
         fileType,
         error,
         showIncompleteDialog: true,
+        forceJsBundleFallback: markedDiffFallback,
       });
       if (recoveredStatus) {
         return;
@@ -991,17 +1092,75 @@ export const useDownloadPackage = () => {
               refreshUrl: async () => {
                 const refreshed =
                   await backgroundApiProxy.serviceAppUpdate.refreshDownloadUrlForRetry();
+                if (refreshed.transientError) {
+                  return {
+                    refreshed: false,
+                    retryableError: refreshed.refreshError ?? {
+                      code: EUpdateErrorCode.networkError,
+                      step: 'download',
+                    },
+                  };
+                }
                 if (!refreshed.refreshed) return false;
                 const freshUrl = isJsBundle
                   ? refreshed.jsBundleDownloadUrl
                   : refreshed.downloadUrl;
                 if (!freshUrl) return false;
+                let refreshedDiffFields: Partial<typeof activeDownloadParams> =
+                  {};
+                if (isJsBundle && allowDiff) {
+                  if (refreshed.jsBundleDiffDownloadUrl) {
+                    const nextDiffSha256 =
+                      refreshed.jsBundleDiffSha256 ??
+                      activeDownloadParams.diffSha256;
+                    const nextDiffSignature =
+                      refreshed.jsBundleDiffSignature ??
+                      activeDownloadParams.diffSignature;
+                    const nextDiffFileSize =
+                      refreshed.jsBundleDiffFileSize ??
+                      activeDownloadParams.diffFileSize;
+                    const diffIdentityChanged =
+                      nextDiffSha256 !== activeDownloadParams.diffSha256 ||
+                      nextDiffSignature !== activeDownloadParams.diffSignature;
+                    if (diffIdentityChanged) {
+                      defaultLogger.app.appUpdate.log(
+                        'downloadPackage refreshUrl: replacement diff identity detected, clearing stale diff download artifacts',
+                      );
+                      await BundleUpdate.clearDownload?.().catch(
+                        (clearError: unknown) => {
+                          defaultLogger.app.appUpdate.log(
+                            `downloadPackage refreshUrl: clearDownload failed: ${
+                              clearError instanceof Error
+                                ? clearError.message
+                                : String(clearError)
+                            }`,
+                          );
+                        },
+                      );
+                    }
+                    refreshedDiffFields = {
+                      diffDownloadUrl: refreshed.jsBundleDiffDownloadUrl,
+                      diffFileSize: nextDiffFileSize,
+                      diffSha256: nextDiffSha256,
+                      diffSignature: nextDiffSignature,
+                    };
+                  } else if (activeDownloadParams.diffDownloadUrl) {
+                    defaultLogger.app.appUpdate.log(
+                      'downloadPackage refreshUrl: server removed diffDownloadUrl, switching retry to full bundle',
+                    );
+                    await BundleUpdate.clearDownload?.().catch(() => undefined);
+                    refreshedDiffFields = {
+                      diffDownloadUrl: undefined,
+                      diffFileSize: undefined,
+                      diffSha256: undefined,
+                      diffSignature: undefined,
+                    };
+                  }
+                }
                 activeDownloadParams = {
                   ...activeDownloadParams,
                   downloadUrl: freshUrl,
-                  ...(allowDiff && refreshed.jsBundleDiffDownloadUrl
-                    ? { diffDownloadUrl: refreshed.jsBundleDiffDownloadUrl }
-                    : null),
+                  ...refreshedDiffFields,
                   ...(!isJsBundle
                     ? {
                         sha256: refreshed.sha256,

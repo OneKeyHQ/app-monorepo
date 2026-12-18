@@ -4930,4 +4930,132 @@ describe('useDownloadPackage incremental diff orchestration', () => {
     expect(svc.readyToInstall).toHaveBeenCalledTimes(1);
     expect(svc.verifyASCFailed).not.toHaveBeenCalled();
   });
+
+  test('desktop verifyASC packageMissing on diff update forces jsBundle reconciliation for full fallback', async () => {
+    const prevDesktop = mockPlatformEnv.isDesktop;
+    const prevNative = mockPlatformEnv.isNative;
+    mockPlatformEnv.isDesktop = true;
+    mockPlatformEnv.isNative = false;
+    try {
+      const jsBundle = {
+        downloadUrl: 'https://cdn.onekey.so/full.zip',
+        fileSize: 1024,
+        sha256: 'a'.repeat(64),
+        signature: 'full-sig',
+        diffDownloadUrl: 'https://cdn.onekey.so/diff.zip',
+        diffFileSize: 256,
+        diffSha256: 'b'.repeat(64),
+        diffSignature: 'diff-sig',
+      };
+      svc.getUpdateInfo.mockResolvedValue({
+        latestVersion: '1.0.0',
+        jsBundleVersion: '54',
+        jsBundle,
+        updateStrategy: EUpdateStrategy.silent,
+      });
+      svc.getDownloadEvent.mockResolvedValue({
+        latestVersion: '1.0.0',
+        bundleVersion: '54',
+        downloadUrl: jsBundle.downloadUrl,
+        fileSize: jsBundle.fileSize,
+        sha256: jsBundle.sha256,
+        signature: jsBundle.signature,
+        diffDownloadUrl: jsBundle.diffDownloadUrl,
+        diffFileSize: jsBundle.diffFileSize,
+        diffSha256: jsBundle.diffSha256,
+        diffSignature: jsBundle.diffSignature,
+      });
+      svc.reconcileAppShellPackage.mockResolvedValueOnce({
+        status: EAppUpdateStatus.notify,
+      });
+      bundleUpd.clearDownload.mockResolvedValueOnce(undefined);
+      bundleUpd.verifyBundleASC.mockRejectedValueOnce(
+        createUpdateError({
+          code: EUpdateErrorCode.packageMissing,
+          step: 'verifyASC',
+        }),
+      );
+
+      const { result } = renderHook(() => useDownloadPackage());
+      await act(async () => {
+        await result.current.verifyASC();
+      });
+
+      expect(svc.reconcileAppShellPackage).toHaveBeenCalledWith({
+        forceMissing: true,
+        allowJsBundle: true,
+      });
+      expect(svc.verifyASCFailed).not.toHaveBeenCalled();
+    } finally {
+      mockPlatformEnv.isDesktop = prevDesktop;
+      mockPlatformEnv.isNative = prevNative;
+    }
+  });
+
+  test('downloadPackage refreshUrl applies replacement diff metadata atomically and clears stale diff download', async () => {
+    const jsBundle = {
+      downloadUrl: 'https://cdn.onekey.so/full-old.zip',
+      fileSize: 1024,
+      sha256: 'a'.repeat(64),
+      signature: 'full-sig',
+      diffDownloadUrl: 'https://cdn.onekey.so/diff-v1.zip',
+      diffFileSize: 256,
+      diffSha256: 'b'.repeat(64),
+      diffSignature: 'diff-sig-v1',
+    };
+    svc.getUpdateInfo.mockResolvedValue({
+      latestVersion: '1.0.0',
+      jsBundleVersion: '55',
+      jsBundle,
+      updateStrategy: EUpdateStrategy.manual,
+    });
+    svc.refreshDownloadUrlForRetry.mockResolvedValueOnce({
+      refreshed: true,
+      jsBundleDownloadUrl: 'https://cdn.onekey.so/full-fresh.zip',
+      jsBundleDiffDownloadUrl: 'https://cdn.onekey.so/diff-v2.zip',
+      jsBundleDiffFileSize: 384,
+      jsBundleDiffSha256: 'c'.repeat(64),
+      jsBundleDiffSignature: 'diff-sig-v2',
+    });
+    bundleUpd.clearDownload.mockResolvedValueOnce(undefined);
+    bundleUpd.downloadBundle
+      .mockRejectedValueOnce(
+        createUpdateError({
+          code: EUpdateErrorCode.httpError,
+          step: 'download',
+          httpStatus: 403,
+        }),
+      )
+      .mockResolvedValueOnce({
+        latestVersion: '1.0.0',
+        bundleVersion: '55',
+        downloadUrl: 'https://cdn.onekey.so/full-fresh.zip',
+        sha256: jsBundle.sha256,
+        signature: jsBundle.signature,
+        diffDownloadUrl: 'https://cdn.onekey.so/diff-v2.zip',
+        diffFileSize: 384,
+        diffSha256: 'c'.repeat(64),
+        diffSignature: 'diff-sig-v2',
+      });
+    bundleUpd.downloadBundleASC.mockResolvedValueOnce(undefined);
+    bundleUpd.verifyBundleASC.mockResolvedValueOnce(undefined);
+    bundleUpd.verifyBundle.mockResolvedValueOnce(undefined);
+
+    const { result } = renderHook(() => useDownloadPackage());
+    await act(async () => {
+      await result.current.downloadPackage({ userInitiated: true });
+    });
+
+    expect(bundleUpd.clearDownload).toHaveBeenCalledTimes(1);
+    expect(bundleUpd.downloadBundle).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        downloadUrl: 'https://cdn.onekey.so/full-fresh.zip',
+        diffDownloadUrl: 'https://cdn.onekey.so/diff-v2.zip',
+        diffFileSize: 384,
+        diffSha256: 'c'.repeat(64),
+        diffSignature: 'diff-sig-v2',
+      }),
+    );
+  });
 });

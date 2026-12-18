@@ -178,4 +178,57 @@ describe('runDownloadWithRetry — OCDS §5.11 service-instance budget', () => {
     // 6 in-memory attempts (0..DOWNLOAD_RETRY_MAX_ATTEMPTS).
     expect(op).toHaveBeenCalledTimes(6);
   });
+
+  test('preserves retryable refresh error instead of urlDead when refreshUrl fails transiently on 403', async () => {
+    const op = jest.fn(async () => {
+      throw createUpdateError({
+        code: EUpdateErrorCode.httpError,
+        step: 'verifyASC',
+        httpStatus: 403,
+      });
+    });
+    let caught: unknown;
+    try {
+      await runDownloadWithRetry(op, 'verifyASC', {
+        step: 'verifyASC',
+        refreshUrl: async () => ({
+          refreshed: false,
+          retryableError: {
+            code: EUpdateErrorCode.networkError,
+            step: 'verifyASC',
+          },
+        }),
+      });
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught).not.toBeInstanceOf(DownloadGaveUpError);
+    expect(getUpdateError(caught, 'verifyASC')).toEqual({
+      code: EUpdateErrorCode.networkError,
+      step: 'verifyASC',
+    });
+    expect(op).toHaveBeenCalledTimes(1);
+  });
+
+  test('exits promptly with timeout when abort signal fires before next attempt', async () => {
+    const controller = new AbortController();
+    const op = jest.fn(async () => {
+      controller.abort();
+      throw transientError();
+    });
+    let caught: unknown;
+    try {
+      await runDownloadWithRetry(op, 'verifyASC', {
+        step: 'verifyASC',
+        signal: controller.signal,
+      });
+    } catch (e) {
+      caught = e;
+    }
+    expect(getUpdateError(caught, 'verifyASC')).toEqual({
+      code: EUpdateErrorCode.timeout,
+      step: 'verifyASC',
+    });
+    expect(op).toHaveBeenCalledTimes(1);
+  });
 });

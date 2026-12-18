@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 
 import { rspack } from '@rspack/core';
+import stringify from 'fast-safe-stringify';
 import { merge } from 'webpack-merge';
 
 import { nodeEnv } from './constant';
@@ -132,7 +133,10 @@ class FileHashMetadataPlugin implements RspackPluginInstance {
           });
 
         const metadataPath = path.join(outputPath, 'metadata.json');
-        fs.writeFileSync(metadataPath, JSON.stringify(sortedMetadata, null, 2));
+        fs.writeFileSync(
+          metadataPath,
+          stringify.stableStringify(sortedMetadata, undefined, 2),
+        );
         callback();
       },
     );

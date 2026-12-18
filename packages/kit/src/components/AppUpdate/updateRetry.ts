@@ -3,6 +3,7 @@ import { globalNetInfo } from '@onekeyhq/components/src/hooks/useNetInfo';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
   EUpdateErrorCode,
+  type IUpdateErrorDTO,
   type TUpdateErrorStep,
   createUpdateError,
   getUpdateError,
@@ -41,24 +42,32 @@ export function computeDownloadRetryDelayMs(attempt: number): number {
 async function waitForOnlineOrTimeout(
   timeoutMs: number,
   context: string,
+  signal?: AbortSignal,
 ): Promise<void> {
+  if (signal?.aborted) return;
   if (globalNetInfo.currentState().isInternetReachable !== false) return;
   const startedAt = Date.now();
   defaultLogger.app.appUpdate.log(
     `${context}: offline-wait start, cap=${timeoutMs}ms`,
   );
   // Default to 'timeout'; only the listener path overrides to 'online'.
-  let exitReason: 'online' | 'timeout' = 'timeout';
+  let exitReason: 'online' | 'timeout' | 'aborted' = 'timeout';
   await new Promise<void>((resolve) => {
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
     let unsubscribe: (() => void) | null = null;
     let resolved = false;
+    let onAbort: (() => void) | null = null;
     const finish = () => {
       if (resolved) return;
       resolved = true;
       if (timeoutId !== null) clearTimeout(timeoutId);
       unsubscribe?.();
+      if (onAbort) signal?.removeEventListener('abort', onAbort);
       resolve();
+    };
+    onAbort = () => {
+      exitReason = 'aborted';
+      finish();
     };
     timeoutId = setTimeout(finish, timeoutMs);
     unsubscribe = globalNetInfo.addEventListener((state) => {
@@ -67,12 +76,41 @@ async function waitForOnlineOrTimeout(
         finish();
       }
     });
+    signal?.addEventListener('abort', onAbort, { once: true });
   });
   defaultLogger.app.appUpdate.log(
     `${context}: offline-wait end reason=${exitReason} elapsed=${
       Date.now() - startedAt
     }ms`,
   );
+}
+
+async function waitWithSignal(
+  delayMs: number,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (!signal) {
+    await timerUtils.wait(delayMs);
+    return;
+  }
+  if (signal.aborted) return;
+  await new Promise<void>((resolve) => {
+    let done = false;
+    let onAbort: (() => void) | null = null;
+    const timerId = setTimeout(() => {
+      if (done) return;
+      done = true;
+      if (onAbort) signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, delayMs);
+    onAbort = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timerId);
+      resolve();
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
 }
 
 /**
@@ -85,16 +123,26 @@ async function waitForOnlineOrTimeout(
 async function waitBeforeRetry(
   attempt: number,
   context: string,
+  signal?: AbortSignal,
 ): Promise<void> {
+  if (signal?.aborted) return;
   const baseDelay = computeDownloadRetryDelayMs(attempt);
   if (globalNetInfo.currentState().isInternetReachable === false) {
-    await waitForOnlineOrTimeout(DOWNLOAD_RETRY_OFFLINE_WAIT_MS, context);
+    await waitForOnlineOrTimeout(
+      DOWNLOAD_RETRY_OFFLINE_WAIT_MS,
+      context,
+      signal,
+    );
+    if (signal?.aborted) return;
     // After the listener fires (or the offline cap expires), give the OS a
     // moment to stabilize the new path before we hammer the CDN again.
-    await timerUtils.wait(Math.min(baseDelay, DOWNLOAD_RETRY_ONLINE_GRACE_MS));
+    await waitWithSignal(
+      Math.min(baseDelay, DOWNLOAD_RETRY_ONLINE_GRACE_MS),
+      signal,
+    );
     return;
   }
-  await timerUtils.wait(baseDelay);
+  await waitWithSignal(baseDelay, signal);
 }
 
 /**
@@ -151,8 +199,14 @@ export interface IDownloadRetryOptions {
   resetBudget?: () => Promise<void>;
   // OCDS §4 — obtain a fresh signed URL after a 401/403 (permanent-this-URL).
   // Returns true if a fresh URL is now available to retry against, false if
-  // the URL could not be refreshed (→ terminal). Called at most once.
-  refreshUrl?: () => Promise<boolean>;
+  // the URL could not be refreshed (→ terminal), or `{ refreshed: false,
+  // retryableError }` when the refresh request itself failed transiently.
+  refreshUrl?: () => Promise<
+    boolean | { refreshed: boolean; retryableError?: IUpdateErrorDTO }
+  >;
+  // Optional abort signal (e.g., from a foreground stage timeout) that stops
+  // any pending backoff/offline wait and prevents further attempts.
+  signal?: AbortSignal;
   // Fallback update step stamped on untyped errors thrown by `operation`.
   step?: TUpdateErrorStep;
   // OCDS §5.11 — classify whether a terminal transport error came from the
@@ -219,6 +273,12 @@ export async function runDownloadWithRetry<T>(
   let lastError: Error | undefined;
 
   for (let attempt = 0; attempt <= DOWNLOAD_RETRY_MAX_ATTEMPTS; attempt += 1) {
+    if (options?.signal?.aborted) {
+      throw createUpdateError({
+        code: EUpdateErrorCode.timeout,
+        step: fallbackStep,
+      });
+    }
     // §5.11 — record before running so every native operation counts against
     // the current service instance's attempt budget.
     if (options?.recordAttempt) {
@@ -256,6 +316,12 @@ export async function runDownloadWithRetry<T>(
       if (updateError.code === EUpdateErrorCode.cancelled) {
         throw createUpdateError(updateError);
       }
+      if (options?.signal?.aborted) {
+        throw createUpdateError({
+          code: EUpdateErrorCode.timeout,
+          step: fallbackStep,
+        });
+      }
       if (
         shouldRefreshUpdateUrl(updateError) &&
         options?.refreshUrl &&
@@ -267,8 +333,31 @@ export async function runDownloadWithRetry<T>(
           `${context}: 401/403 permanent-this-url — refreshing signed URL`,
         );
         // eslint-disable-next-line no-await-in-loop
-        const ok = await options.refreshUrl().catch(() => false);
-        if (!ok) {
+        const refreshOutcome = await options
+          .refreshUrl()
+          .catch((refreshErr: unknown) => {
+            const classified = getUpdateError(refreshErr, fallbackStep);
+            return isRetryableUpdateError(classified)
+              ? { refreshed: false as const, retryableError: classified }
+              : false;
+          });
+        const refreshedOk =
+          typeof refreshOutcome === 'boolean'
+            ? refreshOutcome
+            : refreshOutcome.refreshed;
+        if (!refreshedOk) {
+          if (
+            typeof refreshOutcome === 'object' &&
+            refreshOutcome.retryableError
+          ) {
+            defaultLogger.app.appUpdate.log(
+              `${context}: signed URL refresh failed transiently — preserving retryable error code=${refreshOutcome.retryableError.code}`,
+            );
+            throw createUpdateError({
+              ...refreshOutcome.retryableError,
+              step: fallbackStep,
+            });
+          }
           throw new DownloadGaveUpError({
             reason: 'urlDead',
             cause: e,
@@ -314,7 +403,13 @@ export async function runDownloadWithRetry<T>(
         } — code=${updateError.code}`,
       );
       // eslint-disable-next-line no-await-in-loop
-      await waitBeforeRetry(attempt, context);
+      await waitBeforeRetry(attempt, context, options?.signal);
+      if (options?.signal?.aborted) {
+        throw createUpdateError({
+          code: EUpdateErrorCode.timeout,
+          step: fallbackStep,
+        });
+      }
     }
   }
   // Unreachable: the loop either returns on success or throws on the

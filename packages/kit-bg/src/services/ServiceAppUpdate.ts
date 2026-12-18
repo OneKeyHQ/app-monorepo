@@ -772,6 +772,19 @@ class ServiceAppUpdate extends ServiceBase {
               : EUpdateFileType.appShell
           }`,
         });
+        const isRetryableJsBundleVerifyAscFailed =
+          appInfo.status === EAppUpdateStatus.verifyASCFailed &&
+          getUpdateFileType(appInfo) === EUpdateFileType.jsBundle &&
+          Boolean(appInfo.downloadedEvent);
+        if (isRetryableJsBundleVerifyAscFailed) {
+          // Preserve verifyASCFailed + downloadedEvent so persisted native/desktop
+          // full-bundle fallback state and partial artifacts are resumed directly
+          // via verifyASC instead of restarting downloadPackage().
+          defaultLogger.app.appUpdate.log(
+            'Failed recovery: refreshed attempt budget while preserving retryable jsBundle verifyASCFailed state',
+          );
+          return;
+        }
         const shouldClearDownload =
           ServiceAppUpdate.VERIFY_FAILED_STATUSES.includes(appInfo.status) ||
           appInfo.status === EAppUpdateStatus.failed ||
@@ -1780,7 +1793,20 @@ class ServiceAppUpdate extends ServiceBase {
       updateError &&
       isRetryableUpdateError(updateError)
     ) {
-      step = 'verifyASC';
+      const targetKey = this.computeUpdateTargetKey(snapshot);
+      const isForce = snapshot.updateStrategy === EUpdateStrategy.force;
+      const skippedByControl =
+        Boolean(targetKey) &&
+        (await this.shouldSkipTargetByControl(
+          targetKey!,
+          'resume_stalled_download',
+          await this.nextRequestSeq(),
+          false,
+          { isForceUpdate: isForce },
+        ));
+      if (!skippedByControl) {
+        step = 'verifyASC';
+      }
     }
     if (step === null) {
       // Release the claim so a subsequent foreground transition that DOES
@@ -2523,12 +2549,17 @@ class ServiceAppUpdate extends ServiceBase {
   @backgroundMethod()
   public async refreshDownloadUrlForRetry(): Promise<{
     refreshed: boolean;
+    transientError?: boolean;
+    refreshError?: IUpdateErrorDTO;
     downloadUrl?: string;
     sha256?: string;
     sha512?: string;
     fileSize?: number;
     jsBundleDownloadUrl?: string;
     jsBundleDiffDownloadUrl?: string;
+    jsBundleDiffFileSize?: number;
+    jsBundleDiffSha256?: string;
+    jsBundleDiffSignature?: string;
   }> {
     const before = await appUpdatePersistAtom.get();
     const beforeUrl = before.downloadUrl;
@@ -2547,12 +2578,23 @@ class ServiceAppUpdate extends ServiceBase {
       // actually re-signs.
       await this.fetchAppUpdateInfo(true);
     } catch (e) {
+      const refreshError = getUpdateError(e, 'download');
+      const transientError =
+        isRetryableUpdateError(refreshError) ||
+        refreshError.code === EUpdateErrorCode.unknown;
       defaultLogger.app.appUpdate.log(
-        `refreshDownloadUrlForRetry: fetchAppUpdateInfo failed: ${
-          (e as Error)?.message ?? ''
-        }`,
+        `refreshDownloadUrlForRetry: fetchAppUpdateInfo failed (transient=${String(
+          transientError,
+        )}, code=${refreshError.code}): ${(e as Error)?.message ?? ''}`,
       );
-      return { refreshed: false };
+      return {
+        refreshed: false,
+        transientError,
+        refreshError:
+          refreshError.code === EUpdateErrorCode.unknown
+            ? { ...refreshError, code: EUpdateErrorCode.networkError }
+            : refreshError,
+      };
     }
     const after = await appUpdatePersistAtom.get();
     const sameTarget =
@@ -2565,11 +2607,17 @@ class ServiceAppUpdate extends ServiceBase {
         downloadUrl: undefined,
         jsBundleDownloadUrl: undefined,
         jsBundleDiffDownloadUrl: undefined,
+        jsBundleDiffFileSize: undefined,
+        jsBundleDiffSha256: undefined,
+        jsBundleDiffSignature: undefined,
       };
     }
     const downloadUrl = after.downloadUrl;
     const jsBundleDownloadUrl = after.jsBundle?.downloadUrl;
     const jsBundleDiffDownloadUrl = after.jsBundle?.diffDownloadUrl;
+    const jsBundleDiffFileSize = after.jsBundle?.diffFileSize;
+    const jsBundleDiffSha256 = after.jsBundle?.diffSha256;
+    const jsBundleDiffSignature = after.jsBundle?.diffSignature;
     // "Refreshed" means we actually have a usable HTTPS URL now AND it changed
     // from the dead one (a re-signed URL differs in its query token).
     const appUrlRefreshed =
@@ -2586,7 +2634,9 @@ class ServiceAppUpdate extends ServiceBase {
     const bundleDiffUrlRefreshed =
       !!jsBundleDiffDownloadUrl &&
       jsBundleDiffDownloadUrl.startsWith('https://') &&
-      jsBundleDiffDownloadUrl !== beforeBundleDiffUrl;
+      (jsBundleDiffDownloadUrl !== beforeBundleDiffUrl ||
+        jsBundleDiffSha256 !== before.jsBundle?.diffSha256 ||
+        jsBundleDiffSignature !== before.jsBundle?.diffSignature);
     return {
       refreshed:
         appUrlRefreshed || bundleUrlRefreshed || bundleDiffUrlRefreshed,
@@ -2596,6 +2646,9 @@ class ServiceAppUpdate extends ServiceBase {
       fileSize: appUrlRefreshed ? after.fileSize : undefined,
       jsBundleDownloadUrl,
       jsBundleDiffDownloadUrl,
+      jsBundleDiffFileSize,
+      jsBundleDiffSha256,
+      jsBundleDiffSignature,
     };
   }
 
@@ -3784,6 +3837,12 @@ class ServiceAppUpdate extends ServiceBase {
               ) {
                 return true;
               }
+              const prevDiffUrl =
+                prev.downloadedEvent?.diffDownloadUrl ||
+                prev.jsBundle?.diffDownloadUrl ||
+                undefined;
+              const nextDiffUrl =
+                effectiveJsBundle?.diffDownloadUrl || undefined;
               const prevDiffSha256 =
                 prev.downloadedEvent?.diffSha256 ||
                 prev.jsBundle?.diffSha256 ||
@@ -3795,9 +3854,14 @@ class ServiceAppUpdate extends ServiceBase {
                 undefined;
               const nextDiffSignature =
                 effectiveJsBundle?.diffSignature || undefined;
+              const prevHasDiff = Boolean(
+                prevDiffUrl || prevDiffSha256 || prevDiffSignature,
+              );
+              const nextHasDiff = Boolean(nextDiffUrl);
               if (
-                Boolean(prevDiffSha256 || prevDiffSignature) &&
-                (prevDiffSha256 !== nextDiffSha256 ||
+                prevHasDiff &&
+                (!nextHasDiff ||
+                  prevDiffSha256 !== nextDiffSha256 ||
                   prevDiffSignature !== nextDiffSignature)
               ) {
                 return true;
