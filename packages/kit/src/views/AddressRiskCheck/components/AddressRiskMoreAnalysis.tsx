@@ -16,12 +16,11 @@ import {
 } from '@onekeyhq/components';
 import type { IKeyOfIcons } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { formatRiskCheckDate } from '@onekeyhq/kit/src/components/RiskCheck/RiskCheckShared';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IAddressRiskCheckDetails } from '@onekeyhq/shared/types/addressRiskCheck';
 
 import { usePrimeFeatureAccess } from '../../Prime/hooks/usePrimeFeatureAccess';
-
-import { formatRiskCheckDate } from './RiskCheckShared';
 
 function SectionHeader({ title, extra }: { title: string; extra?: string }) {
   return (
@@ -389,6 +388,7 @@ export function AddressRiskMoreAnalysis({
         borderWidth={StyleSheet.hairlineWidth}
         borderColor="$borderSubdued"
         borderRadius="$3"
+        borderCurve="continuous"
         disabled={isLoading}
         hoverStyle={{ bg: '$bgHover' }}
         pressStyle={{ bg: '$bgActive' }}
@@ -411,10 +411,13 @@ export function AddressRiskMoreAnalysis({
         {isLoading ? (
           <Spinner size="small" />
         ) : (
+          // The chevron glyph sits inside its box; pull it out so it lines
+          // up with the report arrow in the card above.
           <Icon
             name="ChevronRightSmallOutline"
             size="$5"
             color="$iconSubdued"
+            mr="$-1"
           />
         )}
       </XStack>
