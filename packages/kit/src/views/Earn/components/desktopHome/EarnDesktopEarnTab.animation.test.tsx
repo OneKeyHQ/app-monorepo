@@ -1,7 +1,7 @@
 /** @jest-environment jsdom */
 import type { ComponentProps, ReactNode } from 'react';
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
@@ -63,7 +63,7 @@ jest.mock('react-intl', () => ({
 jest.mock('react-native-reanimated', () => ({ useReducedMotion: () => false }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isNative: false },
+  default: { isNative: false, isWeb: true },
 }));
 jest.mock('../../hooks/useEarnLayout', () => ({
   isEarnDesktopDesignPlatform: () => true,
@@ -82,7 +82,9 @@ jest.mock(
     ({ children, testID }: { children?: ReactNode; testID?: string }) =>
       testID ? <span data-testid={testID}>{children}</span> : null,
 );
-jest.mock('@onekeyhq/kit/src/components/Token', () => ({ Token: () => null }));
+jest.mock('@onekeyhq/kit/src/components/Token', () => ({
+  Token: () => <span data-testid="token-logo" />,
+}));
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => () => ({}));
 jest.mock(
   '@onekeyhq/kit/src/states/jotai/contexts/accountSelector',
@@ -218,6 +220,39 @@ afterAll(() => {
   if (originalAnimate)
     Object.defineProperty(HTMLElement.prototype, 'animate', originalAnimate);
   else Reflect.deleteProperty(HTMLElement.prototype, 'animate');
+});
+
+it('keeps offscreen tokens searchable and only mounts their logos once in range', () => {
+  const original = Object.getOwnPropertyDescriptor(
+    globalThis,
+    'IntersectionObserver',
+  );
+  const callbacks: ((entries: { isIntersecting: boolean }[]) => void)[] = [];
+  const disconnect = jest.fn();
+  Object.defineProperty(globalThis, 'IntersectionObserver', {
+    configurable: true,
+    value: jest.fn((callback: (typeof callbacks)[number]) => {
+      callbacks.push(callback);
+      return { observe: jest.fn(), disconnect };
+    }),
+  });
+  try {
+    const view = render(<EarnDesktopEarnTab {...props} />);
+    expect(getRows()).toHaveLength(2);
+    expect(getRows()[0].textContent).toContain('ETH');
+    expect(screen.queryByTestId('token-logo')).toBeNull();
+    act(() => callbacks[0]([{ isIntersecting: false }]));
+    expect(screen.queryByTestId('token-logo')).toBeNull();
+    act(() => callbacks[0]([{ isIntersecting: true }]));
+    expect(screen.getAllByTestId('token-logo')).toHaveLength(1);
+    expect(disconnect).toHaveBeenCalledTimes(1);
+    view.unmount();
+    expect(disconnect).toHaveBeenCalledTimes(2);
+  } finally {
+    if (original)
+      Object.defineProperty(globalThis, 'IntersectionObserver', original);
+    else Reflect.deleteProperty(globalThis, 'IntersectionObserver');
+  }
 });
 
 it('keeps the catalog order until account ranking is ready', () => {

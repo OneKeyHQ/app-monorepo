@@ -10,6 +10,7 @@ import type { IEarnPageBannerListItem } from '@onekeyhq/shared/types/earn';
 
 import { getEarnHomeLayout } from '../../EarnHome.utils';
 import { useEarnPhonePhase } from '../../earnPhoneRollout';
+import { PortfolioPendingTxsProvider } from '../../EarnProvider';
 import { EarnNavigation } from '../../earnUtils';
 import { useIsEarnDesktopDesign } from '../../hooks/useEarnLayout';
 import { EarnHomeBanner } from '../EarnHomeBanner';
@@ -22,7 +23,6 @@ import {
 import { EarnPhoneHomePage } from '../phoneHome/EarnPhoneHomePage';
 import { EarnPhoneHomeLoansTab } from '../phoneHome/EarnPhoneLoansTab';
 import { useEarnHomeModel } from '../phoneHome/useEarnHomeModel';
-import { PortfolioPendingTxsProvider } from '../PortfolioTabContent';
 
 import { EarnAccountMarketsError } from './EarnAccountMarketsError';
 import {

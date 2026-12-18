@@ -162,6 +162,7 @@ const ROW_GAP = '$3';
 // Every row is as tall as one with a "Deposited" line, so the list keeps one
 // rhythm whichever tokens hold deposits
 const ROW_HEIGHT = 56;
+const MAX_VISIBLE_NETWORKS = 3;
 const column = (
   flex: number,
   align: 'flex-start' | 'flex-end' = 'flex-start',
@@ -1593,6 +1594,42 @@ function BasicTokenRowCard({
   };
   const { asset, networkFilter } = row;
   const cardRef = useRef<IElement>(null);
+  // Keep every searchable, focusable row in the document. Only the image
+  // trees and network lookups wait until the row approaches the viewport.
+  const [showLogos, setShowLogos] = useState(
+    !platformEnv.isWeb || typeof IntersectionObserver === 'undefined',
+  );
+  useLayoutEffect(() => {
+    if (showLogos) return;
+    const card = cardRef.current;
+    if (!(card instanceof HTMLElement)) {
+      setShowLogos(true);
+      return;
+    }
+    const margin = 200;
+    const rect = card.getBoundingClientRect();
+    if (
+      rect.height &&
+      rect.bottom >= -margin &&
+      rect.top <= globalThis.innerHeight + margin
+    ) {
+      setShowLogos(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry?.isIntersecting) setShowLogos(true);
+      },
+      {
+        rootMargin: `${margin}px`,
+        scrollMargin: `${margin}px`,
+      } as IntersectionObserverInit,
+    );
+    observer.observe(card);
+    return () => observer.disconnect();
+  }, [showLogos]);
+  const renderLogos = showLogos || isOpen || hasFold;
+  const networkIds = networkFilter?.networkIds ?? row.networkIds;
   const handleToggle = () => onToggle(row.key, cardRef.current);
   return (
     // An open token and its offers read as one card, whose color comes and
@@ -1634,7 +1671,15 @@ function BasicTokenRowCard({
         {...buildKeyboardPressProps(handleToggle)}
       >
         <XStack {...COLUMNS.asset} ai="center" gap="$3">
-          <Token size="md" tokenImageUri={asset.logoURI} borderRadius="$full" />
+          {renderLogos ? (
+            <Token
+              size="md"
+              tokenImageUri={asset.logoURI}
+              borderRadius="$full"
+            />
+          ) : (
+            <Stack w="$8" h="$8" flexShrink={0} />
+          )}
           <YStack flex={1} minWidth={0}>
             <XStack ai="center" gap="$2" minWidth={0}>
               <SizableText
@@ -1662,12 +1707,15 @@ function BasicTokenRowCard({
           </YStack>
         </XStack>
         <Stack {...COLUMNS.network} {...WIDE_ONLY}>
-          <NetworkAvatarGroup
-            networkIds={networkFilter?.networkIds ?? row.networkIds}
-            size="$5"
-            variant="spread"
-            maxVisible={3}
-          />
+          {/* The overflow badge is searchable text, not just a logo. */}
+          {renderLogos || networkIds.length > MAX_VISIBLE_NETWORKS ? (
+            <NetworkAvatarGroup
+              networkIds={networkIds}
+              size="$5"
+              variant="spread"
+              maxVisible={MAX_VISIBLE_NETWORKS}
+            />
+          ) : null}
         </Stack>
         {row.catalog ? (
           <Stack {...COLUMNS.balance} {...WIDE_ONLY}>

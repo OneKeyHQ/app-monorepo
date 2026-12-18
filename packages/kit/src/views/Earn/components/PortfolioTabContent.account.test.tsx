@@ -40,6 +40,8 @@ let mockPendingResult: {
   isPendingHistoryVerified: true,
 };
 
+jest.mock('../../../states/jotai/contexts/earn', () => ({}));
+
 jest.mock('react-intl', () => ({
   useIntl: () => ({
     formatMessage: ({ id }: { id: string }) => {
@@ -270,7 +272,7 @@ describe('portfolio action account resolution', () => {
     mockPendingResult = { filteredTxs: [], isPendingHistoryVerified: true };
   });
 
-  it('blocks only the desktop reward matching a pending claim until it settles', () => {
+  it('blocks only the desktop reward matching a pending claim until it settles', async () => {
     mockInitialAccountResolutionFailed = false;
     mockPendingCandidates = [
       {
@@ -289,7 +291,7 @@ describe('portfolio action account resolution', () => {
       />
     );
     const view = render(renderPills());
-    const pending = screen.getByTestId('earn-desktop-reward-pill-ETH');
+    const pending = await screen.findByTestId('earn-desktop-reward-pill-ETH');
     const available = screen.getByTestId('earn-desktop-reward-pill-MORPHO');
     expect(screen.getByTestId('spinner')).toBeTruthy();
     fireEvent.click(pending);
@@ -307,14 +309,14 @@ describe('portfolio action account resolution', () => {
     expect(mockHandleAction).toHaveBeenCalledTimes(2);
   });
 
-  it('keeps the desktop reward account retry available when no claim is pending', () => {
+  it('keeps the desktop reward account retry available when no claim is pending', async () => {
     render(
       <EarnDesktopRewardPills
         rows={[makeRewardRow('ETH')]}
         onOpenMore={jest.fn()}
       />,
     );
-    const pill = screen.getByTestId('earn-desktop-reward-pill-ETH');
+    const pill = await screen.findByTestId('earn-desktop-reward-pill-ETH');
     fireEvent.click(pill);
     expect(mockRetryAccount).toHaveBeenCalledTimes(1);
     expect(mockHandleAction).not.toHaveBeenCalled();

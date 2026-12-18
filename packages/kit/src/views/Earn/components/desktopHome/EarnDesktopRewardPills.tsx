@@ -17,9 +17,9 @@ import NumberSizeableTextWrapper from '@onekeyhq/kit/src/components/NumberSizeab
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { EarnText } from '@onekeyhq/kit/src/views/Staking/components/ProtocolDetails/EarnText';
 import { useSettingsValuePersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import LazyLoad from '@onekeyhq/shared/src/lazyLoad';
 
 import { useIsEarnDesktopDesign } from '../../hooks/useEarnLayout';
-import { WrappedActionButton } from '../PortfolioTabContent';
 
 import { ANIMATE_ONLY_BG_COLOR } from './earnDesktopColorEase';
 import { buildKeyboardPressProps } from './earnDesktopPressable';
@@ -99,6 +99,21 @@ export function EarnDesktopRewardPillsSkeleton() {
     </XStack>
   );
 }
+
+function RewardPillPlaceholder() {
+  const media = useMedia();
+  return (
+    <Skeleton w={176} h={getRewardPillHeight(media.gtMd)} radius="round" />
+  );
+}
+
+const WrappedActionButton = LazyLoad(
+  async () => ({
+    default: (await import('../PortfolioTabContent')).WrappedActionButton,
+  }),
+  0,
+  <RewardPillPlaceholder />,
+);
 
 function RewardPillToken({
   row,

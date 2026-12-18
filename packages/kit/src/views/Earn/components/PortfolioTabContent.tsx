@@ -1,10 +1,9 @@
-import { createContext, memo, useCallback, useContext } from 'react';
+import { memo, useCallback, useContext } from 'react';
 
 import { useIntl } from 'react-intl';
 
 import { Button } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import type { IEarnAvailableAssetV2 } from '@onekeyhq/shared/types/earn';
 import {
   EEarnLabels,
   EStakingActionType,
@@ -17,6 +16,7 @@ import {
 import { useActiveAccount } from '../../../states/jotai/contexts/accountSelector';
 import { EarnText } from '../../Staking/components/ProtocolDetails/EarnText';
 import { buildLocalTxStatusSyncId } from '../../Staking/utils/utils';
+import { PortfolioPendingTxsContext } from '../EarnProvider';
 import { useIsEarnDesktopDesign } from '../hooks/useEarnLayout';
 import { usePortfolioAction } from '../hooks/usePortfolioAction';
 import {
@@ -29,7 +29,6 @@ import {
   resolvePortfolioClaimProtocolIdentity,
 } from '../utils/portfolioClaimUtils';
 
-import type { IRefreshOptions } from '../hooks/useEarnPortfolio';
 import type { IStakePendingTx } from '../hooks/useStakingPendingTxs';
 
 type IPortfolioAssetStatusItem =
@@ -73,28 +72,7 @@ export const getRewardButtonText = (
   return typeof button.text === 'string' ? { text: button.text } : button.text;
 };
 
-type IPortfolioPendingTxsContext = {
-  positionAssets?: IEarnAvailableAssetV2[];
-  onRefresh?: (options?: IRefreshOptions) => Promise<void>;
-};
-
-const PortfolioPendingTxsContext = createContext<IPortfolioPendingTxsContext>({
-  onRefresh: async () => {},
-});
-
-// What a claim button refreshes once its transaction settles; My portfolio,
-// the protocol detail pages and the desktop home provide it.
-export const PortfolioPendingTxsProvider = ({
-  value,
-  children,
-}: {
-  value: IPortfolioPendingTxsContext;
-  children: React.ReactNode;
-}) => (
-  <PortfolioPendingTxsContext.Provider value={value}>
-    {children}
-  </PortfolioPendingTxsContext.Provider>
-);
+export { PortfolioPendingTxsProvider } from '../EarnProvider';
 
 export const usePortfolioPendingTxs = () =>
   useContext(PortfolioPendingTxsContext);
