@@ -114,6 +114,29 @@ describe('TWAP order list reconciliation', () => {
     ).toBeUndefined();
   });
 
+  it('keeps hidden orders in the same-wallet allowance passed to details', async () => {
+    const hidden = {
+      ...open,
+      id: 'hidden',
+      lastState: {
+        ...open.lastState,
+        status: ESwapTwapOrderStatus.OPEN,
+        active: false,
+        endTime: 1,
+        filledParts: 0,
+        parts: [],
+      },
+    };
+    const other = { ...hidden, id: 'other', userAddress: '0xdef' };
+    mockRefresh.mockResolvedValue([open, hidden, other]);
+    const { result } = renderHook(() => useSwapTwapOrders());
+    await waitFor(() =>
+      expect(result.current.getOrderFunding(open)).toBeDefined(),
+    );
+    expect(result.current.openOrders).toEqual([open]);
+    expect(result.current.getOrderFunding(open)?.retainedAllowance).toBe('12');
+  });
+
   it('never renders the previous open row on remount, even before local storage responds', async () => {
     mockGet.mockResolvedValueOnce([open]);
     mockRefresh.mockResolvedValueOnce([open]);

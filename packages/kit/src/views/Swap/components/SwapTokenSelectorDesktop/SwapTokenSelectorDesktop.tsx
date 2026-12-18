@@ -36,6 +36,7 @@ import {
   useSwapFavoriteWatchlist,
   useSwapTokenSelectorFavorites,
 } from '../../hooks/useSwapTokenSelectorFavorites';
+import { SwapTestIDs } from '../../testIDs';
 import { SwapFavoriteSuggestions } from '../SwapFavoriteSuggestions';
 import SwapPopularTokenGroup from '../SwapPopularTokenGroup';
 
@@ -108,6 +109,7 @@ type ISwapTokenSelectorDesktopProps = ISwapTokenRowsProps & {
   networkListPlaceholder?: ReactElement;
   favorites?: ReturnType<typeof useSwapTokenSelectorSearch>['favorites'];
   favoriteNetworks?: ISwapNetwork[];
+  favoriteNetworksReady?: boolean;
   walletTokens?: ISwapToken[];
   onSearchEmptyFavorites: (network: ISwapNetwork) => void;
 };
@@ -343,7 +345,8 @@ function SwapTokenSelectorContent({
   hideNetworkColumn,
   networkListPlaceholder,
   favorites: favoriteState,
-  favoriteNetworks = networks,
+  favoriteNetworks,
+  favoriteNetworksReady = networksReady,
   walletTokens,
   watchlist,
   onSearchEmptyFavorites,
@@ -359,18 +362,22 @@ function SwapTokenSelectorContent({
   const favoriteView = useSwapTokenSelectorFavorites({
     watchlist,
     active: favoritesSelected,
-    networks: favoriteNetworks,
+    networks: favoriteNetworks ?? networks,
+    networksReady: favoriteNetworksReady,
     walletTokens,
     currency: settings.currencyInfo.id,
     searchKeyword: favoritesSelected
       ? rowSearchKeyword
       : tokenSearchValue.trim(),
   });
+  // Swap supplies the allowed destinations, including All when available.
+  // Earn keeps All separate from its list of payment networks.
+  const emptyFavoritesNetwork = favoriteNetworks
+    ? favoriteNetworks[0]
+    : latestAllNetwork;
   const searchNetworkOfEmptyFavorites =
-    favoritesSelected && favoriteView.hasNoFavorites && favorites?.searchEmpty
-      ? [latestAllNetwork, ...favoriteNetworks].find(
-          (network) => !latestDisableNetworks.includes(network.networkId),
-        )
+    favoriteView.emptyReason && favorites?.searchEmpty
+      ? emptyFavoritesNetwork
       : undefined;
   useEffect(() => {
     if (searchNetworkOfEmptyFavorites) {
@@ -544,11 +551,49 @@ function SwapTokenSelectorContent({
   } else if (selectedNetwork?.isAllNetworks) {
     tokenListTitle = allNetworksLabel;
   }
+  let otherNetworkFavoritesText: string | undefined;
+  if (favoriteView.otherNetworks !== 'none') {
+    otherNetworkFavoritesText = intl.formatMessage({
+      id:
+        favoriteView.otherNetworks === 'all'
+          ? ETranslations.swap_favorites_unavailable__desc
+          : ETranslations.swap_favorites_supported_networks_only__desc,
+    });
+  }
+  const favoritesFooter =
+    otherNetworkFavoritesText &&
+    !favoriteView.emptyReason &&
+    !rowSearchKeyword ? (
+      <SizableText size="$bodySm" color="$textSubdued" px="$3" py="$3">
+        {otherNetworkFavoritesText}
+      </SizableText>
+    ) : undefined;
   let listEmpty = tokenListEmptyComponent;
   if (favoritesSelected) {
     if (favoriteView.loading) {
       listEmpty = <SwapTokenSelectListSkeleton />;
-    } else if (favoriteView.hasNoFavorites) {
+    } else if (favoriteView.emptyReason === 'noneAvailable') {
+      listEmpty = (
+        <Empty
+          illustration="QuestionMark"
+          title={intl.formatMessage({
+            id: ETranslations.swap_favorites_unavailable__title,
+          })}
+          description={otherNetworkFavoritesText}
+          buttonProps={
+            emptyFavoritesNetwork
+              ? {
+                  testID: SwapTestIDs.tokenSelectorSeeAll,
+                  onPress: () => onSearchEmptyFavorites(emptyFavoritesNetwork),
+                  children: intl.formatMessage({
+                    id: ETranslations.explore_see_all,
+                  }),
+                }
+              : undefined
+          }
+        />
+      );
+    } else if (favoriteView.emptyReason === 'noneSaved') {
       listEmpty = (
         <Empty
           illustration="QuestionMark"
@@ -826,7 +871,11 @@ function SwapTokenSelectorContent({
         <YStack flex={1} minHeight={0}>
           <SwapTokenSelectorNativeList
             desktop
-            listFooter={bottom ? <Stack h={bottom} /> : undefined}
+            listFooter={
+              favoritesFooter || bottom ? (
+                <Stack pb={bottom}>{favoritesFooter}</Stack>
+              ) : undefined
+            }
             nativeListRef={nativeListRef}
             tokens={tokens}
             onSelectToken={onSelectToken}

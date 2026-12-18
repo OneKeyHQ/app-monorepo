@@ -64,7 +64,7 @@ export type ISwapTokenRowsProps = {
   otherNetworkStartIndex: number;
   warningIndex: number;
   searchSectionTitles?: { selectedNetwork: string; otherNetworks: string };
-  tokenListEmptyComponent?: ReactElement | null;
+  tokenListEmptyComponent: ReactElement;
 };
 
 export function SwapTokenSelectorNativeList({

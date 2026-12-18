@@ -3,10 +3,12 @@ import type { PropsWithChildren, ReactElement } from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import {
   COMPOSABLE_COW_POLLER_ADDRESS,
   COW_VAULT_RELAYER_ADDRESS,
+  ESwapTwapPartStatus,
   type ISwapTwapEvmTx,
   type ISwapTwapLocalOrder,
   type ISwapTwapOrderFunding,
@@ -42,6 +44,7 @@ const mockOrder: ISwapTwapLocalOrder = {
   numberOfParts: 6,
   timeBetweenParts: 3600,
 };
+let mockOffline = false;
 let mockSnapshot: ISwapTwapLocalOrder;
 let mockInitialOrder: ISwapTwapLocalOrder;
 let mockInitialFunding: ISwapTwapOrderFunding | undefined;
@@ -59,6 +62,8 @@ const mockAllowance = jest.fn<
 >();
 type ICloseInfo = { flag?: string };
 const mockClose = jest.fn<void, [ICloseInfo?]>();
+const mockPrepareApproval = jest.fn<Promise<{ amount: string }>, [unknown]>();
+let mockOtherOrders: ISwapTwapLocalOrder[] = [];
 
 jest.mock('@onekeyhq/components', () => {
   const Box = ({ children }: PropsWithChildren) => <div>{children}</div>;
@@ -115,14 +120,28 @@ jest.mock('@onekeyhq/components', () => {
     ),
     Notice: ({
       title,
+      description,
       action,
     }: {
       title: string;
-      action?: { isPrimaryDisabled?: boolean };
+      description: string;
+      action?: {
+        primary: string;
+        onPrimaryPress?: () => void;
+        isPrimaryDisabled?: boolean;
+      };
     }) => (
-      <button type="button" disabled={action?.isPrimaryDisabled}>
-        {title}
-      </button>
+      <div>
+        <div>{title}</div>
+        <div>{description}</div>
+        <button
+          type="button"
+          disabled={action?.isPrimaryDisabled}
+          onClick={action?.onPrimaryPress}
+        >
+          {action?.primary}
+        </button>
+      </div>
     ),
     Divider: () => null,
     useMedia: () => ({ gtMd: true }),
@@ -140,8 +159,13 @@ jest.mock('@react-navigation/core', () => ({
 }));
 jest.mock('react-intl', () => ({
   useIntl: () => ({
-    formatMessage: ({ id }: { id: string }, values?: { fee?: string }) =>
-      values?.fee ?? id,
+    formatMessage: (
+      { id }: { id: string },
+      values?: { fee?: string; amount?: string; time?: string },
+    ) =>
+      values?.fee ??
+      (values?.time ? `${values.amount} before ${values.time}` : id),
+    formatNumber: (value: number) => String(value),
   }),
 }));
 jest.mock('@onekeyhq/kit/src/components/AccountSelector', () => ({
@@ -188,10 +212,11 @@ jest.mock('@onekeyhq/shared/src/utils/feeUtils', () => ({
 }));
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   serviceSwap: {
-    getTwapOrders: async () => [mockSnapshot],
+    getTwapOrders: async () => [mockSnapshot, ...mockOtherOrders],
     refreshTwapOrders: async () => {
+      if (mockOffline) throw new OneKeyLocalError('offline');
       mockSnapshot = { ...mockSnapshot, lastStateUpdatedAt: Date.now() };
-      return [mockSnapshot];
+      return [mockSnapshot, ...mockOtherOrders];
     },
     fetchSwapTokenDetails: async () => [
       { ...mockOrder.fromToken, balanceParsed: '5' },
@@ -206,7 +231,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
       return mockSnapshot;
     },
     fetchTxState: () => mockReceipt(),
-    prepareTwapOrderApproval: async () => ({ amount: '0' }),
+    prepareTwapOrderApproval: (params: unknown) => mockPrepareApproval(params),
     buildTwapRemoveTx: () => mockBuildRemoveTx(),
   },
   serviceSend: { prepareSendConfirmUnsignedTx: async () => ({}) },
@@ -231,6 +256,9 @@ describe('TWAP order details', () => {
     mockInitialOrder = mockOrder;
     mockInitialFunding = undefined;
     mockSnapshot = mockOrder;
+    mockOffline = false;
+    mockOtherOrders = [];
+    mockPrepareApproval.mockResolvedValue({ amount: '0' });
     mockBuildRemoveTx.mockResolvedValue({
       to: '0x02',
       data: '0x01',
@@ -364,7 +392,7 @@ describe('TWAP order details', () => {
       },
     };
     mockSnapshot = mockInitialOrder;
-    mockInitialFunding = { balance: '0' };
+    mockInitialFunding = { balance: '0', retainedAllowance: '0' };
     const fee = Promise.withResolvers<IFee>();
     mockEstimate.mockReturnValue(fee.promise);
     render(<TwapOrderDetailModal />);
@@ -394,24 +422,30 @@ describe('TWAP order details', () => {
       lastState: resolveTwapEffectiveOrderState(mockOrder),
     };
     mockSnapshot = mockInitialOrder;
-    mockInitialFunding = { allowance: '0' };
+    mockInitialFunding = { allowance: '0', retainedAllowance: '12' };
+    mockOtherOrders = [{ ...mockOrder, id: 'order-2', fromTokenAmount: '12' }];
     const allowance = Promise.withResolvers<{
       approveAmounted: string;
       allowanceTarget: string;
     }>();
     mockAllowance.mockReturnValue(allowance.promise);
     render(<TwapOrderDetailModal />);
-    const warning = screen.getByText(
-      ETranslations.swap_twap_insufficient_allowance_for_part__title,
-    );
-    expect(warning.hasAttribute('disabled')).toBe(true);
+    expect(
+      screen.getByText(
+        ETranslations.swap_twap_insufficient_allowance_for_part__title,
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText(/^15 USDT before /)).toBeTruthy();
+    const approve = screen.getByText(ETranslations.global_approve);
+    expect(approve.hasAttribute('disabled')).toBe(true);
     await act(async () =>
       allowance.resolve({
         approveAmounted: '0',
         allowanceTarget: COMPOSABLE_COW_POLLER_ADDRESS,
       }),
     );
-    expect(warning.hasAttribute('disabled')).toBe(false);
+    expect(approve.hasAttribute('disabled')).toBe(false);
+    expect(screen.getByText(/^15 USDT before /)).toBeTruthy();
     mockSnapshot = {
       ...mockSnapshot,
       allowanceTarget: COW_VAULT_RELAYER_ADDRESS,
@@ -477,6 +511,68 @@ describe('TWAP order details', () => {
         .getAttribute('aria-busy'),
     ).toBe('true');
     expect(mockBuildRemoveTx).toHaveBeenCalledTimes(1);
+  });
+
+  async function openUnapproved() {
+    jest.setSystemTime(new Date(2026, 11, 17, 23, 55));
+    mockAllowance.mockResolvedValue({
+      approveAmounted: '0',
+      allowanceTarget: COMPOSABLE_COW_POLLER_ADDRESS,
+    });
+    const order = {
+      ...mockOrder,
+      createdAt: new Date(2026, 11, 17, 23, 58).getTime(),
+    };
+    const state = resolveTwapEffectiveOrderState(order);
+    mockSnapshot = {
+      ...order,
+      lastState: {
+        ...state,
+        parts: state.parts.map((part) => ({
+          ...part,
+          status: ESwapTwapPartStatus.PENDING,
+        })),
+      },
+    };
+    await act(async () => {
+      render(<TwapOrderDetailModal />);
+    });
+  }
+
+  it('dates the funding warning once its part is no longer today, even offline', async () => {
+    await openUnapproved();
+    expect(screen.getByText('3 USDT before 23:58')).toBeTruthy();
+
+    mockOffline = true;
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(6 * 60_000);
+    });
+    expect(screen.getByText('3 USDT before 12/17 23:58')).toBeTruthy();
+  });
+
+  it('approves the total it shows when another open order shares the allowance', async () => {
+    mockOtherOrders = [{ ...mockOrder, id: 'order-2', fromTokenAmount: '12' }];
+    await openUnapproved();
+    expect(screen.getByText('15 USDT before 23:58')).toBeTruthy();
+
+    // The other order sold a part in the meantime: ask for the new total first.
+    mockPrepareApproval.mockRejectedValue(new Error('changed'));
+    mockOtherOrders = [{ ...mockOrder, id: 'order-2', fromTokenAmount: '10' }];
+    await act(async () => {
+      fireEvent.click(screen.getByText('global.approve'));
+    });
+    expect(mockPrepareApproval).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expectedToken: mockOrder.fromToken.contractAddress,
+        action: {
+          type: 'approve',
+          retainedAmount: '12',
+          additionalSellAmount: '3',
+        },
+      }),
+    );
+    expect(mockSend).not.toHaveBeenCalled();
+    expect(screen.getByText('13 USDT before 23:58')).toBeTruthy();
   });
 
   it('only retains a successful estimate for the same account', async () => {

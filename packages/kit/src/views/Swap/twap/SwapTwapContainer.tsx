@@ -165,6 +165,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     quoteLoading,
     quoteError,
     formError,
+    refreshExpiredQuote,
   } = useSwapTwapQuote({ paused: reviewOpen });
 
   const isBesidePane = !!pane && !pane.isHidden;
@@ -266,6 +267,9 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     if (!accountId || !userAddress || !fromToken || !toToken || !quote) {
       return;
     }
+    if (refreshExpiredQuote()) {
+      return;
+    }
     const receivingAddress = toAddressInfo.address || userAddress;
     dismissKeyboard();
     setReviewOpen(true);
@@ -310,6 +314,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     numberOfParts,
     priceProtectionPercent,
     quote,
+    refreshExpiredQuote,
     refreshOrders,
     setFromTokenAmount,
     setToTokenAmount,
@@ -451,7 +456,6 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
             pageType={pageType}
             iconSize="$5"
             iconColor="$iconStrong"
-            hideKLine
             routeSwapType={routeSwapType}
             onHistoryPress={handleToggleOrdersPanel}
           />

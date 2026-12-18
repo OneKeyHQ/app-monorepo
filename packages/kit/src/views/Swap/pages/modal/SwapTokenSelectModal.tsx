@@ -138,6 +138,7 @@ import {
   buildSwapTokenSelectorNetworkView,
   getSwapStockTokenDisplayName,
   groupSwapSearchTokensBySelectedNetwork,
+  isSwapFavoriteNetworksReady,
   isSwapSelectorAssetSnapshotReady,
   isSwapStockMetadataPending,
   isSwapStockTokenSearchMatch,
@@ -491,6 +492,14 @@ const SwapTokenSelectPage = ({
   const selectorNetworksReady = useMemo(
     () => isSwapNetworkCacheReadyForBasicList(rawSwapNetworks),
     [rawSwapNetworks],
+  );
+  const favoriteNetworksReady = useMemo(
+    () =>
+      isSwapFavoriteNetworksReady({
+        networks: rawSwapNetworks,
+        swapTypeSwitch,
+      }),
+    [rawSwapNetworks, swapTypeSwitch],
   );
   const selectorAccountReady = Boolean(
     selectorAddressInfo.isAddressInfoReady &&
@@ -1422,6 +1431,7 @@ const SwapTokenSelectPage = ({
             {...rowProps}
             favorites={favorites}
             favoriteNetworks={favoriteNetworks}
+            favoriteNetworksReady={favoriteNetworksReady}
             walletTokens={
               selectorAssetSnapshotReady ? selectorAllNetworkTokens : undefined
             }

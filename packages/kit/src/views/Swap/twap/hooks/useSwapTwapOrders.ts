@@ -4,6 +4,7 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import { useSwapTwapOrdersAtom } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import {
+  getSwapTwapOrderRetainedAllowance,
   isSwapTwapOrderEnded,
   shouldListSwapTwapOrder,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
@@ -83,13 +84,15 @@ export function useSwapTwapOrders({
     () =>
       enabled && address
         ? snapshot.filter(
-            (order) => order.userAddress.toLowerCase() === address,
+            (order) =>
+              order.userAddress.toLowerCase() === address &&
+              shouldListSwapTwapOrder(order),
           )
         : [],
     [address, enabled, snapshot],
   );
   const [fundingMap, setFundingMap] = useState<
-    Record<string, ISwapTwapOrderFunding>
+    Record<string, Omit<ISwapTwapOrderFunding, 'retainedAllowance'>>
   >({});
 
   const requestIdRef = useRef(0);
@@ -212,7 +215,6 @@ export function useSwapTwapOrders({
         // Keep the local seed private: a second list can share this store.
         cached = await backgroundApiProxy.serviceSwap
           .getTwapOrders(scope)
-          .then((rows) => rows.filter(shouldListSwapTwapOrder))
           .catch(() => undefined);
         if (!isCurrent()) return [];
         if (cached) {
@@ -254,7 +256,7 @@ export function useSwapTwapOrders({
         return [];
       }
       if (!isCurrent()) return [];
-      setOrders(refreshed.filter(shouldListSwapTwapOrder));
+      setOrders(refreshed);
       setLoad({ address: owner, phase: 'ready' });
       await refreshOpenOrderFunding(
         refreshed,
@@ -347,20 +349,30 @@ export function useSwapTwapOrders({
       ) {
         return undefined;
       }
-      return fundingMap[buildOrderFundingKey(order)];
+      const funding = fundingMap[buildOrderFundingKey(order)];
+      if (!funding) return undefined;
+      // Balances are shared per token, but the retained amount excludes this
+      // order. Even orders hidden from the list can still need allowance.
+      return {
+        ...funding,
+        retainedAllowance: getSwapTwapOrderRetainedAllowance(order, snapshot),
+      };
     },
-    [address, fundingMap],
+    [address, fundingMap, snapshot],
   );
 
   const warningsByOrderId = useMemo(() => {
     const result: Record<string, ITwapNextPartWarning | undefined> = {};
     for (const order of openOrders) {
       const funding = getOrderFunding(order);
-      result[order.id] = evaluateTwapNextPartWarning({
-        order,
-        walletBalance: funding?.balance,
-        allowance: funding?.allowance,
-      });
+      if (funding) {
+        result[order.id] = evaluateTwapNextPartWarning({
+          order,
+          walletBalance: funding.balance,
+          allowance: funding.allowance,
+          retainedAllowance: funding.retainedAllowance,
+        });
+      }
     }
     return result;
   }, [getOrderFunding, openOrders]);
