@@ -232,18 +232,27 @@ export function RiskExposureList({
   // popover stays short; memoized to keep a stable popover content reference.
   const glossaryContent = useMemo(() => {
     const present = new Set(factors.map((factor) => factor.category));
+    const categories = CATEGORY_GLOSSARY.filter((item) =>
+      present.has(item.category),
+    );
+    const terms = {
+      direct: factors.some((factor) => factor.exposureType === 'direct'),
+      indirect: factors.some((factor) => factor.exposureType === 'indirect'),
+      share: factors.some((factor) => factor.percent !== undefined),
+    };
+    // Nothing known to explain: no info button rather than an empty popover.
+    if (
+      categories.length === 0 &&
+      !terms.direct &&
+      !terms.indirect &&
+      !terms.share
+    ) {
+      return null;
+    }
     return (
       <ExposureGlossaryContent
-        categories={CATEGORY_GLOSSARY.filter((item) =>
-          present.has(item.category),
-        )}
-        terms={{
-          direct: factors.some((factor) => factor.exposureType === 'direct'),
-          indirect: factors.some(
-            (factor) => factor.exposureType === 'indirect',
-          ),
-          share: factors.some((factor) => factor.percent !== undefined),
-        }}
+        categories={categories}
+        terms={terms}
         overrides={glossaryOverrides}
       />
     );
@@ -261,13 +270,15 @@ export function RiskExposureList({
         <SizableText size="$headingSm" color="$textSubdued">
           {title}
         </SizableText>
-        <Popover.Tooltip
-          title={title}
-          placement="bottom"
-          iconSize="$4"
-          renderContent={glossaryContent}
-          triggerProps={EXPOSURE_INFO_TRIGGER_PROPS}
-        />
+        {glossaryContent ? (
+          <Popover.Tooltip
+            title={title}
+            placement="bottom"
+            iconSize="$4"
+            renderContent={glossaryContent}
+            triggerProps={EXPOSURE_INFO_TRIGGER_PROPS}
+          />
+        ) : null}
       </XStack>
       <YStack
         borderWidth={StyleSheet.hairlineWidth}
