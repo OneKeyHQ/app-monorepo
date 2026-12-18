@@ -404,7 +404,7 @@ describe('twapDisplayUtils', () => {
     } satisfies ISwapTwapLocalOrder;
 
     const { lastState } = baseOrder;
-    const [openPart] = lastState.parts;
+    const [openPart, nextPart] = lastState.parts;
     const warningAt = (nowMs: number, parts = lastState.parts) =>
       evaluateTwapNextPartWarning({
         order: { ...baseOrder, lastState: { ...lastState, parts } },
@@ -478,14 +478,34 @@ describe('twapDisplayUtils', () => {
     it.each([
       [0, 0],
       [0, 1_700_014_400],
+      [-1, 1_700_014_400],
       [Number.NaN, 1_700_014_400],
       [1_700_010_800, 0],
       [1_700_010_800, Infinity],
+      [1_700_010_800, Number.NaN],
+      [1_700_014_400, 1_700_014_400],
       [1_700_018_000, 1_700_014_400],
-    ])('ignores invalid funding windows [%s, %s)', (validFrom, validTo) => {
+    ])('skips the invalid window [%s, %s)', (validFrom, validTo) => {
+      const nowMs = 1_700_012_000_000;
+      const invalid = { ...openPart, validFrom, validTo };
+      const parts = [invalid, nextPart];
+      const state = { ...lastState, parts };
+      expect(warningAt(nowMs, [invalid])).toBeUndefined();
+      expect(getTwapPartDisplayStatus(invalid, nowMs)).toBe(
+        ESwapTwapPartStatus.PENDING,
+      );
+      expect(getTwapDisplayProgress(state, nowMs)).toMatchObject({
+        currentPartIndex: nextPart.index,
+        nextPartTime: nextPart.validFrom,
+        remainingParts: 2,
+      });
       expect(
-        warningAt(1_700_012_000_000, [{ ...openPart, validFrom, validTo }]),
-      ).toBeUndefined();
+        getNextTwapWindowTime([{ ...baseOrder, lastState: state }], nowMs),
+      ).toBe(nextPart.validFrom * 1000);
+      expect(warningAt(nowMs, parts)).toMatchObject({
+        partNumber: nextPart.index,
+        deadline: nextPart.validFrom,
+      });
     });
   });
 
@@ -618,9 +638,11 @@ describe('twapDisplayUtils', () => {
     expect(fallbackState.partSellAmount).toBe('20000000000');
     const afterApproval = order.createdAt + 3 * 3_600_000;
     expect(getNextTwapWindowTime([order], afterApproval)).toBe(Infinity);
+    const untimedOrder = { ...order, lastState: fallbackState };
+    expect(getNextTwapWindowTime([untimedOrder], afterApproval)).toBe(Infinity);
     expect(
       evaluateTwapNextPartWarning({
-        order: { ...order, lastState: fallbackState },
+        order: untimedOrder,
         nowMs: afterApproval,
         walletBalance: '0',
         retainedAllowance: '0',

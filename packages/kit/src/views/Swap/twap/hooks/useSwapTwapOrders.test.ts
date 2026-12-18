@@ -693,6 +693,55 @@ describe('TWAP order list visibility and timing', () => {
     expect(warning()).toBeUndefined();
   });
 
+  it.each([ESwapTwapPartStatus.OPEN, ESwapTwapPartStatus.PENDING])(
+    'times the valid successor of a cached %s part with no end',
+    async (status) => {
+      jest.useFakeTimers();
+      const state = confirmedState({ ...order, timeBetweenParts: 30 });
+      const [first, second] = state.parts;
+      const parts = [{ ...first, status, validTo: 0 }, second];
+      const lastState = { ...state, parts };
+      jest.setSystemTime(second.validFrom * 1000 - 1);
+      mockBalances.mockResolvedValue([
+        { ...open.fromToken, balanceParsed: '0' },
+      ]);
+      mockRefresh
+        .mockResolvedValueOnce([{ ...open, lastState }])
+        .mockRejectedValue(new Error('offline'));
+      const { result } = renderHook(() => useSwapTwapOrders());
+      const warning = () => result.current.warningsByOrderId[open.id];
+      const progress = () =>
+        getTwapDisplayProgress(lastState, result.current.nowMs);
+      await act(async () => {});
+      expect(warning()).toMatchObject({
+        partNumber: 2,
+        deadline: second.validFrom,
+      });
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(1);
+      });
+      expect(progress()).toMatchObject({
+        currentPartIndex: 2,
+        nextPartTime: second.validFrom,
+      });
+      expect(warning()).toMatchObject({
+        kind: 'balance',
+        partNumber: 2,
+        deadline: second.validTo,
+      });
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(30_000);
+      });
+      expect(warning()).toBeUndefined();
+      expect(progress()).toMatchObject({
+        currentPartIndex: 2,
+        nextPartTime: undefined,
+        remainingParts: 2,
+        skippedParts: 0,
+      });
+    },
+  );
+
   it('advances a card without funding data only at its next window', async () => {
     jest.useFakeTimers();
     const short = { ...order, timeBetweenParts: 30 };

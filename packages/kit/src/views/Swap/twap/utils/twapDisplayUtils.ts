@@ -535,18 +535,23 @@ export function getTwapPartDisplayStatus(
   ) {
     return part.status;
   }
-  return part.validFrom > 0 &&
-    part.validFrom * 1000 <= nowMs &&
-    !isTwapPartWindowClosed(part, nowMs)
+  return hasRemainingTwapWindow(part, nowMs) && part.validFrom * 1000 <= nowMs
     ? ESwapTwapPartStatus.OPEN
     : ESwapTwapPartStatus.PENDING;
 }
 
-function isTwapPartWindowClosed(
-  part: Pick<ISwapTwapOrderPart, 'validTo'>,
+// An incomplete cached window must not block a later executable part.
+function hasRemainingTwapWindow(
+  { validFrom, validTo }: Pick<ISwapTwapOrderPart, 'validFrom' | 'validTo'>,
   nowMs: number,
 ): boolean {
-  return part.validTo > 0 && part.validTo * 1000 <= nowMs;
+  return (
+    Number.isFinite(validFrom) &&
+    Number.isFinite(validTo) &&
+    validFrom > 0 &&
+    validFrom < validTo &&
+    validTo * 1000 > nowMs
+  );
 }
 
 // The window determines which part to show, never how many have settled.
@@ -555,7 +560,7 @@ function getTwapDisplayPart(state: ISwapTwapOrderState, nowMs: number) {
     (part) =>
       (part.status === ESwapTwapPartStatus.PENDING ||
         part.status === ESwapTwapPartStatus.OPEN) &&
-      !isTwapPartWindowClosed(part, nowMs),
+      hasRemainingTwapWindow(part, nowMs),
   );
 }
 
@@ -565,11 +570,18 @@ export function getTwapDisplayProgress(
 ) {
   const progress = getSwapTwapOrderProgress(state);
   if (!state.parts.length) return progress;
+  // Before indexing, keep the first pending part without inventing a countdown.
+  if (
+    state.t0 === 0 &&
+    state.parts.every((part) => part.validFrom === 0 && part.validTo === 0)
+  ) {
+    return { ...progress, nextPartTime: undefined };
+  }
   const part = getTwapDisplayPart(state, nowMs);
   return {
     ...progress,
     currentPartIndex: part?.index ?? state.numberOfParts,
-    nextPartTime: part?.validFrom || undefined,
+    nextPartTime: part?.validFrom,
   };
 }
 
@@ -688,15 +700,8 @@ export function evaluateTwapNextPartWarning({
   if (!state || unsoldAmount === undefined) {
     return undefined;
   }
-  // Progress can show a placeholder, but a funding deadline needs a real window.
   const part = getTwapDisplayPart(state, nowMs);
-  if (
-    !part ||
-    !Number.isFinite(part.validFrom) ||
-    !Number.isFinite(part.validTo) ||
-    part.validFrom <= 0 ||
-    part.validTo <= part.validFrom
-  ) {
+  if (!part) {
     return undefined;
   }
   const deadline =

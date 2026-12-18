@@ -697,6 +697,30 @@ describe('TWAP order details', () => {
     expect(screen.getByText(/ before 01:58$/)).toBeTruthy();
   });
 
+  it('shows only the live window after an incomplete cached OPEN part', async () => {
+    await openUnapproved();
+    const state = resolveTwapEffectiveOrderState(mockSnapshot);
+    mockSnapshot = {
+      ...mockSnapshot,
+      lastState: {
+        ...state,
+        parts: state.parts.map((part, i) =>
+          i === 0
+            ? { ...part, status: ESwapTwapPartStatus.OPEN, validTo: 0 }
+            : part,
+        ),
+      },
+    };
+    jest.setSystemTime(new Date(2026, 11, 18, 0, 59));
+    await poll();
+    expect(screen.getByText('Part 2')).toBeTruthy();
+    expect(
+      screen.getAllByText(ETranslations.device_auth_verifying_component_label),
+    ).toHaveLength(2);
+    expect(screen.getByText('3 USDT before 01:58')).toBeTruthy();
+    expect(screen.getByRole('progressbar').getAttribute('value')).toBe('0');
+  });
+
   it('clears the countdown after the last window without settling the order', async () => {
     await openUnapproved();
     mockOffline = true;
