@@ -10,6 +10,7 @@ import {
 } from '@onekeyhq/shared/src/utils/numberUtils';
 import {
   getSwapTwapDuration,
+  getSwapTwapOrderProgress,
   getSwapTwapTopUpAmount,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import type { ISwapTwapDurationUnit } from '@onekeyhq/shared/src/utils/swapTwapUtils';
@@ -468,18 +469,64 @@ export function getTwapPartStatusBadgeConfig(
 export interface ITwapNextPartWarning {
   kind: 'balance' | 'allowance';
   partNumber: number;
-  validFrom: number;
+  validFrom?: number;
   deficitDisplayAmount: string;
   unsoldAmount: string;
 }
 
+function getTwapPendingWindows(parts: ISwapTwapOrderPart[], nowMs: number) {
+  const nowSeconds = Math.floor(nowMs / 1000);
+  let upcoming: ISwapTwapOrderPart | undefined;
+  let current: ISwapTwapOrderPart | undefined;
+  let previous: ISwapTwapOrderPart | undefined;
+  for (const part of parts) {
+    // The API uses pending for both windows. Older snapshots can retain open.
+    // validTo is inclusive. At a shared second the newer window takes over.
+    const pending = part.status === ESwapTwapPartStatus.PENDING;
+    if (pending && part.validFrom > nowSeconds) {
+      if (!upcoming || part.validFrom < upcoming.validFrom) upcoming = part;
+    } else if (
+      (pending || part.status === ESwapTwapPartStatus.OPEN) &&
+      part.validFrom <= nowSeconds
+    ) {
+      if (nowSeconds > part.validTo) {
+        if (!previous || part.validFrom > previous.validFrom) previous = part;
+      } else if (!current || part.validFrom > current.validFrom) {
+        current = part;
+      }
+    }
+  }
+  return { upcoming, current, previous };
+}
+
+export function formatTwapWarningDescription(
+  intl: IntlShape,
+  warning: ITwapNextPartWarning,
+) {
+  if (warning.validFrom === undefined) return warning.deficitDisplayAmount;
+  return intl.formatMessage(
+    {
+      id:
+        warning.kind === 'balance'
+          ? ETranslations.swap_twap_insufficient_balance_for_part__desc
+          : ETranslations.swap_twap_insufficient_allowance_for_part__desc,
+    },
+    {
+      amount: warning.deficitDisplayAmount,
+      time: formatTwapPartTimes([warning.validFrom])[0],
+    },
+  );
+}
+
 export function evaluateTwapNextPartWarning({
   order,
+  nowMs = Date.now(),
   walletBalance,
   allowance,
   retainedAllowance,
 }: {
   order: ISwapTwapLocalOrder;
+  nowMs?: number;
   walletBalance?: string;
   allowance?: string;
   // What other open orders still need from the same allowance.
@@ -490,12 +537,10 @@ export function evaluateTwapNextPartWarning({
   if (!state || unsoldAmount === undefined) {
     return undefined;
   }
-  const nextPendingPart: ISwapTwapOrderPart | undefined = state.parts.find(
-    (part) => part.status === ESwapTwapPartStatus.PENDING,
-  );
-  if (!nextPendingPart) {
-    return undefined;
-  }
+  const { upcoming, current } = getTwapPendingWindows(state.parts, nowMs);
+  // Keep the funding action during the last window without a past deadline.
+  const target = upcoming ?? current;
+  if (target?.status !== ESwapTwapPartStatus.PENDING) return undefined;
   const decimals = order.fromToken.decimals;
   const partSellDecimal = new BigNumber(state.partSellAmount).shiftedBy(
     -decimals,
@@ -510,8 +555,8 @@ export function evaluateTwapNextPartWarning({
       const deficit = partSellDecimal.minus(BigNumber.max(balanceBN, 0));
       return {
         kind: 'balance',
-        partNumber: nextPendingPart.index,
-        validFrom: nextPendingPart.validFrom,
+        partNumber: target.index,
+        validFrom: upcoming?.validFrom,
         deficitDisplayAmount: `${formatTwapNumber(deficit, 6)} ${order.fromToken.symbol}`,
         unsoldAmount,
       };
@@ -527,8 +572,8 @@ export function evaluateTwapNextPartWarning({
     if (allowanceBN.isFinite() && allowanceBN.lt(partSellDecimal)) {
       return {
         kind: 'allowance',
-        partNumber: nextPendingPart.index,
-        validFrom: nextPendingPart.validFrom,
+        partNumber: target.index,
+        validFrom: upcoming?.validFrom,
         // An approval replaces the allowance, so it has to cover every order.
         // It is granted as shown: no rounding, no abbreviation.
         deficitDisplayAmount: `${formatLocalizedNumberString(new BigNumber(unsoldAmount).plus(retainedAllowance).toFixed())} ${order.fromToken.symbol}`,
@@ -550,8 +595,7 @@ interface ITwapDisplayState extends ISwapTwapOrderState {
 
 function getTwapDisplayPartStatus(
   part: ISwapTwapOrderPart,
-  orderStatus: ESwapTwapOrderStatus,
-  nowSeconds: number,
+  current: ISwapTwapOrderPart | undefined,
 ): ESwapTwapPartStatus {
   switch (part.status) {
     case 'success':
@@ -560,12 +604,11 @@ function getTwapDisplayPartStatus(
       return ESwapTwapPartStatus.SKIPPED;
     case 'canceled':
       return ESwapTwapPartStatus.CANCELLED;
+    case ESwapTwapPartStatus.OPEN:
     case ESwapTwapPartStatus.PENDING:
-      // The API reports both scheduled and open parts as pending. The window
-      // includes validTo. Only an explicit result can end a part.
-      return orderStatus === ESwapTwapOrderStatus.OPEN &&
-        part.validFrom <= nowSeconds &&
-        nowSeconds <= part.validTo
+      // Never reinterpret a settled snapshot or infer a fill from the clock.
+      if (!current) return part.status;
+      return part === current
         ? ESwapTwapPartStatus.OPEN
         : ESwapTwapPartStatus.PENDING;
     default:
@@ -581,12 +624,15 @@ export function resolveTwapEffectiveOrderState(
   if (state) {
     // The raw snapshot also drives funding and approval checks. Only project
     // its parts for the order list, detail and cancellation summary.
-    const nowSeconds = Math.floor(nowMs / 1000);
+    const current =
+      state.status === ESwapTwapOrderStatus.OPEN
+        ? getTwapPendingWindows(state.parts, nowMs).current
+        : undefined;
     return {
       ...state,
       parts: state.parts.map((part) => ({
         ...part,
-        status: getTwapDisplayPartStatus(part, state.status, nowSeconds),
+        status: getTwapDisplayPartStatus(part, current),
       })),
     };
   }
@@ -633,5 +679,31 @@ export function resolveTwapEffectiveOrderState(
     buyToken: order.toToken.contractAddress,
     receiver: order.userAddress,
     parts,
+  };
+}
+
+export function getTwapOrderDisplay(order: ISwapTwapLocalOrder, nowMs: number) {
+  const state = resolveTwapEffectiveOrderState(order, nowMs);
+  const progress = getSwapTwapOrderProgress(state);
+  // The local plan is an estimate until the first indexed schedule arrives.
+  if (
+    !order.lastState?.parts.length ||
+    state.status !== ESwapTwapOrderStatus.OPEN
+  ) {
+    return { state, progress };
+  }
+  const { current, upcoming, previous } = getTwapPendingWindows(
+    order.lastState.parts,
+    nowMs,
+  );
+  // Keep the last known part number while offline without inferring a fill.
+  return {
+    state,
+    progress: {
+      ...progress,
+      currentPartIndex:
+        (current ?? upcoming ?? previous)?.index ?? progress.currentPartIndex,
+      nextPartTime: upcoming?.validFrom,
+    },
   };
 }

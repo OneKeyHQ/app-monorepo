@@ -251,7 +251,7 @@ async function poll() {
 
 describe('TWAP order details', () => {
   beforeEach(() => {
-    jest.useFakeTimers();
+    jest.useFakeTimers({ now: mockOrder.createdAt });
     jest.resetAllMocks();
     mockFocused.mockReturnValue(true);
     mockCurrency = { symbol: '$', id: 'usd' };
@@ -668,15 +668,36 @@ describe('TWAP order details', () => {
     });
   }
 
-  it('dates the funding warning once its part is no longer today, even offline', async () => {
+  it('advances the allowance warning and countdown at the boundary even offline', async () => {
     await openUnapproved();
     expect(screen.getByText('3 USDT before 23:58')).toBeTruthy();
 
     mockOffline = true;
     await act(async () => {
-      await jest.advanceTimersByTimeAsync(6 * 60_000);
+      await jest.advanceTimersByTimeAsync(3 * 60_000);
     });
-    expect(screen.getByText('3 USDT before 12/17 23:58')).toBeTruthy();
+    expect(screen.getByText('3 USDT before 12/18 00:58')).toBeTruthy();
+    expect(screen.getByText(/^00:58 · /)).toBeTruthy();
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(3 * 60_000);
+    });
+    expect(screen.getByText('3 USDT before 00:58')).toBeTruthy();
+    expect(mockSend).not.toHaveBeenCalled();
+  });
+
+  it('keeps the exact allowance and approval action during the last window without a past deadline', async () => {
+    mockOtherOrders = [{ ...mockOrder, id: 'order-2', fromTokenAmount: '12' }];
+    await openUnapproved();
+    const lastStart = mockSnapshot.createdAt + 5 * 3_600_000;
+    jest.setSystemTime(lastStart + 1000);
+    await poll();
+    expect(screen.getByText('15 USDT')).toBeTruthy();
+    expect(screen.queryByText(/USDT before/)).toBeNull();
+    expect(
+      screen.getByText(ETranslations.global_approve).hasAttribute('disabled'),
+    ).toBe(false);
+    expect(mockPrepareApproval).not.toHaveBeenCalled();
+    expect(mockSend).not.toHaveBeenCalled();
   });
 
   it('approves the total it shows when another open order shares the allowance', async () => {

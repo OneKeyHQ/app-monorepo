@@ -23,6 +23,8 @@ import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 import { useSwapAddressInfo } from '../../hooks/useSwapAccount';
 import { evaluateTwapNextPartWarning } from '../utils/twapDisplayUtils';
 
+import { useTwapDisplayClock } from './useTwapDisplayClock';
+
 import type { ITwapNextPartWarning } from '../utils/twapDisplayUtils';
 
 const TWAP_ORDERS_POLL_INTERVAL_MS = 15_000;
@@ -361,6 +363,8 @@ export function useSwapTwapOrders({
     [address, fundingMap, snapshot],
   );
 
+  // The list can remain visible behind a detail modal while polling is paused.
+  const nowMs = useTwapDisplayClock(openOrders);
   const warningsByOrderId = useMemo(() => {
     const result: Record<string, ITwapNextPartWarning | undefined> = {};
     for (const order of openOrders) {
@@ -368,6 +372,7 @@ export function useSwapTwapOrders({
       if (funding) {
         result[order.id] = evaluateTwapNextPartWarning({
           order,
+          nowMs,
           walletBalance: funding.balance,
           allowance: funding.allowance,
           retainedAllowance: funding.retainedAllowance,
@@ -375,7 +380,7 @@ export function useSwapTwapOrders({
       }
     }
     return result;
-  }, [getOrderFunding, openOrders]);
+  }, [getOrderFunding, nowMs, openOrders]);
 
   return {
     hasOrders: orders.length > 0,

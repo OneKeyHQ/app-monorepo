@@ -25,6 +25,7 @@ import {
   formatTwapPartTimes,
   formatTwapScheduleSummary,
   getTwapDurationLabelParts,
+  getTwapOrderDisplay,
   getTwapOrderStatusBadgeConfig,
   getTwapPartStatusBadgeConfig,
   resolveTwapEffectiveOrderState,
@@ -226,6 +227,7 @@ describe('twapDisplayUtils', () => {
 
     const balanceWarning = evaluateTwapNextPartWarning({
       order: baseOrder,
+      nowMs: 1_700_011_000_000,
       walletBalance: '8240',
       allowance: '80000',
       retainedAllowance: '12000',
@@ -236,6 +238,7 @@ describe('twapDisplayUtils', () => {
 
     const allowanceWarning = evaluateTwapNextPartWarning({
       order: baseOrder,
+      nowMs: 1_700_011_000_000,
       walletBalance: '50000',
       allowance: '10000',
       retainedAllowance: '1200000.00004',
@@ -250,6 +253,7 @@ describe('twapDisplayUtils', () => {
     expect(
       evaluateTwapNextPartWarning({
         order: baseOrder,
+        nowMs: 1_700_011_000_000,
         walletBalance: '25000',
         allowance: '20000',
         retainedAllowance: '12000',
@@ -320,7 +324,7 @@ describe('twapDisplayUtils', () => {
           retainedAllowance: '0',
           ...funds,
         });
-        return result
+        return result?.validFrom
           ? [result.kind, ...formatTwapPartTimes([result.validFrom])]
           : undefined;
       };
@@ -431,6 +435,149 @@ describe('twapDisplayUtils', () => {
       expect(lastState.parts.map((part) => part.status)).toEqual(statuses);
     });
 
+    it.each([
+      ['balance', '0', '0', '1 USDC'],
+      ['allowance', '6', '0', '8 USDC'],
+    ])(
+      'moves the %s reminder to the next scheduled part without rewriting stale parts',
+      (kind, walletBalance, allowance, amount) => {
+        const parts = state.parts.map((part, index) => ({
+          ...part,
+          validTo: part.validFrom + 59,
+          status:
+            index === 0 ? ('success' as const) : ESwapTwapPartStatus.PENDING,
+        }));
+        const cached = {
+          ...order,
+          lastState: {
+            ...state,
+            active: true,
+            filledParts: 1,
+            executedSellAmount: '1000000',
+            parts,
+          },
+        };
+        const warningAt = (elapsedMs: number) =>
+          evaluateTwapNextPartWarning({
+            order: cached,
+            walletBalance,
+            allowance,
+            retainedAllowance: '3',
+            nowMs: order.createdAt + elapsedMs,
+          });
+        expect(warningAt(59_999)).toMatchObject({ kind, partNumber: 2 });
+        expect(warningAt(60_000)).toMatchObject({
+          kind,
+          partNumber: 3,
+          validFrom: parts[2].validFrom,
+          deficitDisplayAmount: amount,
+          unsoldAmount: '5',
+        });
+        expect(warningAt(120_000)?.partNumber).toBe(4);
+        expect(warningAt(359_999)).toMatchObject({
+          kind,
+          partNumber: 6,
+          deficitDisplayAmount: amount,
+          validFrom: undefined,
+        });
+        expect(warningAt(360_000)).toBeUndefined();
+        expect(parts[1].status).toBe('pending');
+      },
+    );
+
+    it('does not advance an unindexed order using the estimated local schedule', () => {
+      const nowMs = order.createdAt + 65_000;
+      const display = resolveTwapEffectiveOrderState(order, nowMs);
+      expect(getTwapOrderDisplay(order, nowMs).progress).toEqual(
+        getSwapTwapOrderProgress(display),
+      );
+    });
+
+    it('does not roll the caption back to part 1 when the last window expires offline', () => {
+      const parts = state.parts.map((part) => ({
+        ...part,
+        status: ESwapTwapPartStatus.PENDING,
+      }));
+      const cached = { ...order, lastState: { ...state, parts } };
+      const nowMs = (parts[5].validTo + 1) * 1000;
+      const { state: display, progress } = getTwapOrderDisplay(cached, nowMs);
+      expect(progress).toMatchObject({
+        currentPartIndex: 6,
+        remainingParts: 6,
+        unsoldSellAmount: '6000000',
+        nextPartTime: undefined,
+      });
+      expect(
+        display.parts.every(
+          (part) => part.status === ESwapTwapPartStatus.PENDING,
+        ),
+      ).toBe(true);
+    });
+
+    it('chooses the closest upcoming part even when the cache is out of order', () => {
+      const parts = state.parts
+        .map((part) => ({
+          ...part,
+          status: ESwapTwapPartStatus.PENDING,
+        }))
+        .toReversed();
+      expect(
+        evaluateTwapNextPartWarning({
+          order: { ...order, lastState: { ...state, parts } },
+          nowMs: order.createdAt + 61_000,
+          walletBalance: '0',
+          retainedAllowance: '0',
+        }),
+      ).toMatchObject({ partNumber: 3 });
+      expect(parts[0].index).toBe(6);
+    });
+
+    it.each([ESwapTwapPartStatus.PENDING, ESwapTwapPartStatus.OPEN])(
+      'keeps the active part and the upcoming notice aligned after a cached %s part',
+      (status) => {
+        const parts = state.parts.map((part, i) => ({
+          ...part,
+          status: i === 0 ? status : ESwapTwapPartStatus.PENDING,
+        }));
+        const cached = { ...order, lastState: { ...state, parts } };
+        for (const elapsed of [60_000, 65_000]) {
+          const nowMs = order.createdAt + elapsed;
+          const display = resolveTwapEffectiveOrderState(cached, nowMs);
+          expect(getSwapTwapOrderProgress(display)).toMatchObject({
+            currentPartIndex: 2,
+            remainingParts: 6,
+            unsoldSellAmount: '6000000',
+          });
+          expect(display.parts[0].status).toBe(ESwapTwapPartStatus.PENDING);
+          expect(display.parts[1].status).toBe(ESwapTwapPartStatus.OPEN);
+          expect(
+            evaluateTwapNextPartWarning({
+              order: cached,
+              nowMs,
+              allowance: '0',
+              retainedAllowance: '0',
+            })?.partNumber,
+          ).toBe(3);
+        }
+        expect(parts[0].status).toBe(status);
+      },
+    );
+
+    it('keeps the last reminder on the newly started part when cached windows share a boundary', () => {
+      const parts = state.parts.map((part) => ({
+        ...part,
+        status: ESwapTwapPartStatus.PENDING,
+      }));
+      expect(
+        evaluateTwapNextPartWarning({
+          order: { ...order, lastState: { ...state, parts } },
+          nowMs: parts[5].validFrom * 1000,
+          walletBalance: '0',
+          retainedAllowance: '0',
+        }),
+      ).toMatchObject({ partNumber: 6, validFrom: undefined });
+    });
+
     it('uses the inclusive execution window without predicting fills or changing funding', () => {
       const lastState = {
         ...state,
@@ -457,6 +604,7 @@ describe('twapDisplayUtils', () => {
       expect(
         evaluateTwapNextPartWarning({
           order: cached,
+          nowMs: order.createdAt - 1,
           allowance: '0',
           retainedAllowance: '3',
         }),

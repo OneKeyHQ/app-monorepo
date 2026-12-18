@@ -16,7 +16,6 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import { getSwapTwapOrderProgress } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import { ESwapTwapOrderStatus } from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
 
@@ -24,7 +23,8 @@ import { SwapOrderTabsPanel } from '../../components/SwapOrderTabsPanel';
 import {
   formatTwapAtomAmount,
   formatTwapDateTime,
-  formatTwapPartTimes,
+  formatTwapWarningDescription,
+  getTwapOrderDisplay,
   getTwapOrderStatusBadgeConfig,
   resolveTwapEffectiveOrderState,
 } from '../utils/twapDisplayUtils';
@@ -33,7 +33,8 @@ import type { ITwapNextPartWarning } from '../utils/twapDisplayUtils';
 
 type ITwapOrderPanelTab = 'open' | 'history';
 
-const TwapOpenOrderCard = memo(function TwapOpenOrderCard({
+// The list clock can advance with the same order and no funding warning.
+function TwapOpenOrderCard({
   order,
   warning,
   onPress,
@@ -43,8 +44,7 @@ const TwapOpenOrderCard = memo(function TwapOpenOrderCard({
   onPress: (order: ISwapTwapLocalOrder) => void;
 }) {
   const intl = useIntl();
-  const state = useMemo(() => resolveTwapEffectiveOrderState(order), [order]);
-  const progress = useMemo(() => getSwapTwapOrderProgress(state), [state]);
+  const { state, progress } = getTwapOrderDisplay(order, Date.now());
   const badgeConfig = getTwapOrderStatusBadgeConfig(state.status);
 
   const progressPercent = useMemo(() => {
@@ -134,23 +134,12 @@ const TwapOpenOrderCard = memo(function TwapOpenOrderCard({
               number: warning.partNumber,
             },
           )}
-          description={intl.formatMessage(
-            {
-              id:
-                warning.kind === 'balance'
-                  ? ETranslations.swap_twap_insufficient_balance_for_part__desc
-                  : ETranslations.swap_twap_insufficient_allowance_for_part__desc,
-            },
-            {
-              amount: warning.deficitDisplayAmount,
-              time: formatTwapPartTimes([warning.validFrom])[0],
-            },
-          )}
+          description={formatTwapWarningDescription(intl, warning)}
         />
       ) : null}
     </YStack>
   );
-});
+}
 
 const TwapHistoryOrderCard = memo(function TwapHistoryOrderCard({
   order,

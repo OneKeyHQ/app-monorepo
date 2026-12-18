@@ -1,12 +1,16 @@
 /** @jest-environment jsdom */
 import { act, renderHook, waitFor } from '@testing-library/react';
 
-import { ESwapTwapOrderStatus } from '@onekeyhq/shared/types/swap/twapTypes';
+import {
+  ESwapTwapOrderStatus,
+  ESwapTwapPartStatus,
+} from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
 
 import { resolveTwapEffectiveOrderState } from '../utils/twapDisplayUtils';
 
 import { filterSwapTwapOrders, useSwapTwapOrders } from './useSwapTwapOrders';
+import { useTwapDisplayClock } from './useTwapDisplayClock';
 
 const order: ISwapTwapLocalOrder = {
   id: 'order-1',
@@ -91,7 +95,12 @@ describe('TWAP order list reconciliation', () => {
     mockBalances.mockResolvedValue([]);
   });
 
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   it('shares list funding only for an open order in the same wallet, network, token and spender', async () => {
+    jest.spyOn(Date, 'now').mockReturnValue(order.createdAt);
     mockBalances.mockResolvedValue([{ ...open.fromToken, balanceParsed: '0' }]);
     mockRefresh.mockResolvedValue([open]);
     const { result } = renderHook(() => useSwapTwapOrders());
@@ -113,6 +122,74 @@ describe('TWAP order list reconciliation', () => {
       getOrderFunding({ ...open, lastState: cancelled.lastState }),
     ).toBeUndefined();
   });
+
+  it('wakes the visible list and detail in one callback and releases their last timer', () => {
+    const start = order.createdAt + 3_600_000;
+    jest.useFakeTimers({ now: start - 1000 });
+    try {
+      const orders = [open];
+      const initialTimers = jest.getTimerCount();
+      const list = renderHook(() => useTwapDisplayClock(orders));
+      const detail = renderHook(() => useTwapDisplayClock(orders, true));
+      // Only one boundary timer and the detail countdown.
+      expect(jest.getTimerCount()).toBe(initialTimers + 2);
+      act(() => jest.advanceTimersByTime(1000));
+      expect(list.result.current).toBe(start);
+      expect(detail.result.current).toBe(start);
+      detail.unmount();
+      expect(jest.getTimerCount()).toBe(initialTimers + 1);
+      list.unmount();
+      expect(jest.getTimerCount()).toBe(initialTimers);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it.each([true, false])(
+    'advances the balance notice without a poll when list focus is %s',
+    async (focused) => {
+      jest.useFakeTimers({ now: order.createdAt + 3_599_000 });
+      try {
+        const plan = { ...order, numberOfParts: 3 };
+        const state = resolveTwapEffectiveOrderState(plan);
+        const snapshot = {
+          ...plan,
+          lastState: {
+            ...state,
+            active: true,
+            parts: state.parts.map((part) => ({
+              ...part,
+              validTo: part.validTo - 1,
+              status: ESwapTwapPartStatus.PENDING,
+            })),
+          },
+        };
+        mockRefresh.mockResolvedValue([snapshot]);
+        mockBalances.mockResolvedValue([
+          { ...order.fromToken, balanceParsed: '0' },
+        ]);
+        const { result, rerender, unmount } = renderHook(() =>
+          useSwapTwapOrders(),
+        );
+        await act(async () => jest.advanceTimersByTimeAsync(0));
+        mockFocused = focused;
+        rerender();
+        const warning = () => result.current.warningsByOrderId[order.id];
+        expect(warning()).toMatchObject({ kind: 'balance', partNumber: 2 });
+        await act(async () => jest.advanceTimersByTimeAsync(1000));
+        expect(warning()).toMatchObject({
+          kind: 'balance',
+          partNumber: 3,
+          validFrom: state.parts[2].validFrom,
+        });
+        expect(mockRefresh).toHaveBeenCalledTimes(1);
+        expect(mockBalances).toHaveBeenCalledTimes(1);
+        unmount();
+      } finally {
+        jest.useRealTimers();
+      }
+    },
+  );
 
   it('keeps hidden orders in the same-wallet allowance passed to details', async () => {
     const hidden = {

@@ -38,7 +38,6 @@ import { calculateFeeForSend } from '@onekeyhq/shared/src/utils/feeUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import {
   getSwapTwapAveragePrice,
-  getSwapTwapOrderProgress,
   getSwapTwapOrderRetainedAllowance,
   getSwapTwapPriceCap,
   isSwapTwapOrderEnded,
@@ -68,6 +67,7 @@ import { useSwapDepositEntryPress } from '../../hooks/useSwapDepositEntry';
 import { SwapProviderMirror } from '../../pages/SwapProviderMirror';
 import { buildTwapOrderTradeAgainParams } from '../../utils/swapHistoryTradeAgain';
 import { showTwapCancelDialog } from '../dialogs/TwapCancelDialog';
+import { useTwapDisplayClock } from '../hooks/useTwapDisplayClock';
 import {
   getSafeTwapErrorToastTitle,
   isTwapUserCancelledError,
@@ -81,9 +81,10 @@ import {
   formatTwapNextPartCountdown,
   formatTwapNumber,
   formatTwapPartTimes,
+  formatTwapWarningDescription,
+  getTwapOrderDisplay,
   getTwapOrderStatusBadgeConfig,
   getTwapPartStatusBadgeConfig,
-  resolveTwapEffectiveOrderState,
 } from '../utils/twapDisplayUtils';
 
 import type { RouteProp } from '@react-navigation/core';
@@ -216,7 +217,6 @@ function TwapOrderDetailContent({
   const [loadPhase, setLoadPhase] = useState<'loading' | 'ready' | 'failed'>(
     initialOrder ? 'ready' : 'loading',
   );
-  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const resolvedAccountId =
     order?.accountId ?? fromAddressInfo.accountInfo?.account?.id ?? '';
@@ -256,8 +256,6 @@ function TwapOrderDetailContent({
       if (currentOrder) {
         setAllOrders(refreshedOrders);
         setOrder(currentOrder);
-        // The first indexed window may start after the last countdown tick.
-        setNowMs(Date.now());
         setLoadPhase('ready');
         const [tokenDetailsRes, allowanceRes] = await Promise.allSettled([
           backgroundApiProxy.serviceSwap.fetchSwapTokenDetails({
@@ -318,10 +316,18 @@ function TwapOrderDetailContent({
     void loadOrderData();
   }, [loadOrderData]);
 
-  const effectiveState = useMemo(
-    () => (order ? resolveTwapEffectiveOrderState(order, nowMs) : undefined),
+  const openOrders = useMemo(
+    () =>
+      order && !isSwapTwapOrderEnded(order.lastState?.status) ? [order] : [],
+    [order],
+  );
+  const nowMs = useTwapDisplayClock(openOrders, isFocused);
+  const display = useMemo(
+    () => (order ? getTwapOrderDisplay(order, nowMs) : undefined),
     [nowMs, order],
   );
+  const effectiveState = display?.state;
+  const progress = display?.progress;
 
   const isEnded = useMemo(
     () =>
@@ -342,21 +348,12 @@ function TwapOrderDetailContent({
       }, delayMs);
     };
     scheduleNext(DETAIL_POLL_MS);
-    const countdownTimer = setInterval(() => {
-      setNowMs(Date.now());
-    }, 10_000);
     return () => {
       cancelled = true;
       if (pollTimer) clearTimeout(pollTimer);
-      clearInterval(countdownTimer);
     };
   }, [isEnded, isFocused, loadOrderData]);
 
-  const progress = useMemo(
-    () =>
-      effectiveState ? getSwapTwapOrderProgress(effectiveState) : undefined,
-    [effectiveState],
-  );
   const isCreatePending =
     !order?.everActiveOnChain &&
     order?.createTxStatus === ESwapTxHistoryStatus.PENDING;
@@ -499,12 +496,13 @@ function TwapOrderDetailContent({
       order
         ? evaluateTwapNextPartWarning({
             order,
+            nowMs,
             walletBalance,
             allowance: displayAllowance,
             retainedAllowance: displayRetainedAllowance,
           })
         : undefined,
-    [displayAllowance, displayRetainedAllowance, order, walletBalance],
+    [displayAllowance, displayRetainedAllowance, nowMs, order, walletBalance],
   );
 
   const handleApproveMissingAllowance = useCallback(async () => {
@@ -930,18 +928,7 @@ function TwapOrderDetailContent({
                 number: nextPartWarning.partNumber,
               },
             )}
-            description={intl.formatMessage(
-              {
-                id:
-                  nextPartWarning.kind === 'balance'
-                    ? ETranslations.swap_twap_insufficient_balance_for_part__desc
-                    : ETranslations.swap_twap_insufficient_allowance_for_part__desc,
-              },
-              {
-                amount: nextPartWarning.deficitDisplayAmount,
-                time: formatTwapPartTimes([nextPartWarning.validFrom])[0],
-              },
-            )}
+            description={formatTwapWarningDescription(intl, nextPartWarning)}
             action={
               nextPartWarning.kind === 'balance'
                 ? {
