@@ -277,57 +277,13 @@ describe('TWAP order details', () => {
     expect(mockSend).not.toHaveBeenCalled();
   });
 
-  it('keeps the caption mounted through a poll and replaces the fee when ready', async () => {
-    render(<TwapOrderDetailModal />);
-    const caption = await screen.findByText('$0.45');
-    const refresh = Promise.withResolvers<IFee>();
-    mockEstimate.mockReturnValue(refresh.promise);
-    await poll();
-    expect(screen.queryByText('$0.45')).toBe(caption);
-    await act(async () => {
-      refresh.resolve({ common: { fee: '0.51' } });
-    });
-    expect(screen.getByText('$0.51')).toBe(caption);
-    mockSnapshot = { ...mockSnapshot, cancelTxId: '0x123' };
-    await poll();
-    expect(screen.queryByText('$0.51')).toBeNull();
-  });
-
-  it('only retains a successful estimate for the same account', async () => {
-    mockEstimate.mockRejectedValue(new Error('estimate unavailable'));
+  it('shows no network fee under the cancel button', async () => {
     await act(async () => {
       render(<TwapOrderDetailModal />);
     });
-    expect(screen.queryByText(/^\$/)).toBeNull();
-    mockEstimate.mockResolvedValue({ common: { fee: '0.45' } });
     await poll();
-    const caption = screen.getByText('$0.45');
-    mockEstimate.mockRejectedValue(new Error('refresh unavailable'));
-    await poll();
-    expect(screen.queryByText('$0.45')).toBe(caption);
-    mockSnapshot = { ...mockSnapshot, accountId: 'other' };
-    await poll();
+    expect(screen.getByTestId('swap-twap-detail-cancel-btn')).toBeTruthy();
     expect(screen.queryByText('$0.45')).toBeNull();
-  });
-
-  it('discards a late estimate when the fiat currency changes even with the same symbol', async () => {
-    const { rerender } = render(<TwapOrderDetailModal />);
-    await screen.findByText('$0.45');
-    const old = Promise.withResolvers<IFee>();
-    mockEstimate.mockReturnValue(old.promise);
-    await poll();
-    const current = Promise.withResolvers<IFee>();
-    mockEstimate.mockReturnValue(current.promise);
-    mockCurrency = { symbol: '$', id: 'cad' };
-    rerender(<TwapOrderDetailModal />);
-    expect(screen.queryByText('$0.45')).toBeNull();
-    await act(async () => {
-      current.resolve({ common: { fee: '0.62' } });
-    });
-    await act(async () => {
-      old.resolve({ common: { fee: '0.49' } });
-    });
-    expect(screen.getByText('$0.62')).toBeTruthy();
-    expect(screen.queryByText('$0.49')).toBeNull();
+    expect(mockEstimate).not.toHaveBeenCalled();
   });
 });

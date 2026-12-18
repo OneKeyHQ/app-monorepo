@@ -1,5 +1,6 @@
 import { createIntl } from 'react-intl';
 
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import enMessages from '@onekeyhq/shared/src/locale/json/en_US.json';
 import frMessages from '@onekeyhq/shared/src/locale/json/fr_FR.json';
 import zhMessages from '@onekeyhq/shared/src/locale/json/zh_CN.json';
@@ -284,6 +285,17 @@ describe('twapDisplayUtils', () => {
     ).toBeUndefined();
   });
 
+  it('labels each part from the status the orders endpoint sends', () => {
+    const labelOf = (status: string) =>
+      getTwapPartStatusBadgeConfig(status as ESwapTwapPartStatus).labelKey;
+    expect(labelOf('success')).toBe(ETranslations.Limit_order_status_filled);
+    expect(labelOf('expired')).toBe(ETranslations.label_skipped);
+    expect(labelOf('canceled')).toBe(
+      ETranslations.Limit_order_status_cancelled,
+    );
+    expect(labelOf('pending')).toBe(ETranslations.global_pending);
+  });
+
   it('maps status badges and fallback order state accurately', () => {
     expect(
       getTwapOrderStatusBadgeConfig(ESwapTwapOrderStatus.CANCELLED).badgeType,
@@ -328,11 +340,17 @@ describe('twapDisplayUtils', () => {
     ).toEqual(cancelled);
   });
 
-  it('formats next part countdown in minutes and hours', () => {
-    const countdown = formatTwapNextPartCountdown({
-      validFromSeconds: 1_700_002_280,
-      nowMs: 1_700_000_000_000,
-    });
-    expect(countdown).toContain('in 38 min');
+  it('shows only the time left until the next part', () => {
+    const nowMs = 1_700_000_000_000;
+    const countdown = (secondsLeft: number) =>
+      formatTwapNextPartCountdown({
+        validFromSeconds: nowMs / 1000 + secondsLeft,
+        nowMs,
+      });
+    expect(countdown(2280)).toBe('in 38 minutes');
+    expect(countdown(3700)).toBe('in 2 hours');
+    expect(countdown(20)).toBe('in 1 minute');
+    // A due part can wait to be filled.
+    expect(countdown(-120)).toBe('in 1 minute');
   });
 });

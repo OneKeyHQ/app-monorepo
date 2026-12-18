@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useNavigation, useRoute } from '@react-navigation/core';
-import BigNumber from 'bignumber.js';
 import { isEqual } from 'lodash';
 import { useIntl } from 'react-intl';
 
@@ -24,17 +23,13 @@ import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/Acco
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
-import {
-  EJotaiContextStoreNames,
-  useSettingsPersistAtom,
-} from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
   EModalSwapRoutes,
   type IModalSwapParamList,
 } from '@onekeyhq/shared/src/routes/swap';
-import { calculateFeeForSend } from '@onekeyhq/shared/src/utils/feeUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import {
   getSwapTwapAveragePrice,
@@ -44,7 +39,6 @@ import {
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
-import type { IFeeInfoUnit } from '@onekeyhq/shared/types/fee';
 import {
   COMPOSABLE_COW_POLLER_ADDRESS,
   ESwapTwapOrderStatus,
@@ -152,12 +146,7 @@ function TwapOrderDetailContent({
     undefined,
   );
   const [allowance, setAllowance] = useState<string | undefined>(undefined);
-  const [settings] = useSettingsPersistAtom();
   const [approvingNextPart, setApprovingNextPart] = useState(false);
-  const [cancelFee, setCancelFee] = useState<{
-    scope: string;
-    text: string;
-  }>();
   const [loadPhase, setLoadPhase] = useState<'loading' | 'ready' | 'failed'>(
     initialOrder ? 'ready' : 'loading',
   );
@@ -311,83 +300,6 @@ function TwapOrderDetailContent({
     progress.remainingParts > 0 &&
     hasCancelEvidence(order),
   );
-
-  // The order ID includes the network, owner address and order hash. A new
-  // snapshot from the same poll scope can refresh the fee without hiding it.
-  const { id: currencyId, symbol: currencySymbol } = settings.currencyInfo;
-  const cancelFeeScope = canCancel
-    ? `${orderId}:${resolvedAccountId}:${currencyId}:${currencySymbol}`
-    : undefined;
-  const estimatedCancelFeeText =
-    cancelFee?.scope === cancelFeeScope ? cancelFee?.text : undefined;
-
-  useEffect(() => {
-    if (!cancelFeeScope || !order) {
-      setCancelFee(undefined);
-      return;
-    }
-    const { networkId: orderNetworkId, userAddress: orderUserAddress } = order;
-    let cancelled = false;
-    void (async () => {
-      try {
-        const removeTx = await backgroundApiProxy.serviceSwap.buildTwapRemoveTx(
-          order,
-          { autoHandleError: false },
-        );
-        if (cancelled) return;
-        const unsignedTx =
-          await backgroundApiProxy.serviceSend.prepareSendConfirmUnsignedTx({
-            networkId: orderNetworkId,
-            accountId: resolvedAccountId,
-            encodedTx: {
-              from: orderUserAddress,
-              to: removeTx.to,
-              data: removeTx.data,
-              value: removeTx.value,
-            },
-          });
-        const builtEstimateParams =
-          await backgroundApiProxy.serviceGas.buildEstimateFeeParams({
-            networkId: orderNetworkId,
-            accountId: resolvedAccountId,
-            encodedTx: unsignedTx.encodedTx,
-          });
-        const feeResp = await backgroundApiProxy.serviceGas.estimateFee({
-          ...builtEstimateParams,
-          accountAddress: orderUserAddress,
-          networkId: orderNetworkId,
-          accountId: resolvedAccountId,
-          scenario: 'swap',
-        });
-        const unit: IFeeInfoUnit = {
-          common: feeResp.common,
-          gas: feeResp.gas?.[1] ?? feeResp.gas?.[0],
-          gasEIP1559: feeResp.gasEIP1559?.[1] ?? feeResp.gasEIP1559?.[0],
-        };
-        const calc = calculateFeeForSend({
-          feeInfo: unit,
-          nativeTokenPrice: feeResp.common?.nativeTokenPrice ?? 0,
-          txSize: unsignedTx.txSize,
-        });
-        const fiatBN = new BigNumber(calc.totalFiat || '0');
-        if (!cancelled && fiatBN.isFinite() && fiatBN.gt(0)) {
-          const rounded =
-            fiatBN.gte(1) && fiatBN.decimalPlaces() !== undefined
-              ? fiatBN.toFixed(0)
-              : fiatBN.toFixed(2);
-          setCancelFee({
-            scope: cancelFeeScope,
-            text: `${currencySymbol}${rounded}`,
-          });
-        }
-      } catch {
-        // A failed refresh leaves the last estimate for this order visible.
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [cancelFeeScope, currencySymbol, order, resolvedAccountId]);
 
   const handleDepositPress = useSwapDepositEntryPress({
     token: order?.fromToken,
@@ -949,18 +861,6 @@ function TwapOrderDetailContent({
                 { count: Math.max(1, progress.remainingParts) },
               )}
             </Button>
-            {canCancel && estimatedCancelFeeText ? (
-              <SizableText
-                size="$bodySm"
-                color="$textSubdued"
-                textAlign="center"
-              >
-                {intl.formatMessage(
-                  { id: ETranslations.swap_twap_cancel_remaining_parts__desc },
-                  { fee: estimatedCancelFeeText },
-                )}
-              </SizableText>
-            ) : null}
           </YStack>
         </Page.Footer>
       ) : null}

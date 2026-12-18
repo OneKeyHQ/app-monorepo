@@ -2,7 +2,10 @@ import BigNumber from 'bignumber.js';
 
 import type { IBadgeType } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
+import {
+  formatDate,
+  formatDistanceStrict,
+} from '@onekeyhq/shared/src/utils/dateUtils';
 import { formatBalance } from '@onekeyhq/shared/src/utils/numberUtils';
 import {
   getSwapTwapDuration,
@@ -357,27 +360,14 @@ export function formatTwapNextPartCountdown({
   if (!validFromSeconds || !Number.isFinite(validFromSeconds)) {
     return '--';
   }
-  const timeStr = formatTwapTimeHHmm(validFromSeconds);
-  const diffSeconds = Math.max(0, Math.floor(validFromSeconds - nowMs / 1000));
-  if (diffSeconds < 60) {
-    return `${timeStr} · in <1 min`;
-  }
-  const totalMinutes = Math.ceil(diffSeconds / 60);
-  if (totalMinutes < 60) {
-    return `${timeStr} · in ${totalMinutes} min`;
-  }
-  const hours = Math.floor(totalMinutes / 60);
-  const remMinutes = totalMinutes % 60;
-  if (hours < 24) {
-    return remMinutes > 0
-      ? `${timeStr} · in ${hours}h ${remMinutes}m`
-      : `${timeStr} · in ${hours}h`;
-  }
-  const days = Math.floor(hours / 24);
-  const remHours = hours % 24;
-  return remHours > 0
-    ? `${timeStr} · in ${days}d ${remHours}h`
-    : `${timeStr} · in ${days}d`;
+  // The page ticks every 10 seconds, and a due part can wait to be filled, so
+  // the countdown never reads below one minute.
+  return formatDistanceStrict(
+    Math.max(validFromSeconds * 1000, nowMs + 60_000),
+    nowMs,
+    true,
+    'ceil',
+  );
 }
 
 export function getTwapOrderStatusBadgeConfig(status: ESwapTwapOrderStatus): {
