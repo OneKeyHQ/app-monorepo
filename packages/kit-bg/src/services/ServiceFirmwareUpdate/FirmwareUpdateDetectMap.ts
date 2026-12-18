@@ -29,6 +29,8 @@ export class FirmwareUpdateDetectMap {
 
   detectMapCache: IFirmwareUpdatesDetectMap = {};
 
+  completedDetectConnectIds = new Set<string>();
+
   detectTimeSpan = timerUtils.getTimeDurationMs({ minute: 5 });
 
   firstDetectTimeSpan = timerUtils.getTimeDurationMs({ minute: 1 });
@@ -74,7 +76,37 @@ export class FirmwareUpdateDetectMap {
     return true;
   }
 
-  updateLastDetectAt({ connectId }: { connectId: string }) {
+  hasCompletedDetect({ connectId }: { connectId: string }) {
+    return (
+      this.completedDetectConnectIds.has(connectId) ||
+      this.detectMapCache[connectId]?.detectResultResolved === true
+    );
+  }
+
+  getThrottleReason({
+    connectId,
+  }: {
+    connectId: string;
+  }): 'startup-delay' | 'deferred' | 'cooldown' {
+    if (Date.now() - this.firstDetectAt < this.firstDetectTimeSpan) {
+      return 'startup-delay';
+    }
+    if (this.hasCompletedDetect({ connectId })) {
+      return 'cooldown';
+    }
+    return 'deferred';
+  }
+
+  updateLastDetectAt({
+    connectId,
+    completed = false,
+  }: {
+    connectId: string;
+    completed?: boolean;
+  }) {
+    if (completed) {
+      this.completedDetectConnectIds.add(connectId);
+    }
     this.detectMapCache[connectId] = {
       ...this.detectMapCache[connectId],
       lastDetectAt: Date.now(),
@@ -95,6 +127,7 @@ export class FirmwareUpdateDetectMap {
   }
 
   resetLastDetectAt({ connectId }: { connectId: string }) {
+    this.completedDetectConnectIds.delete(connectId);
     this.detectMapCache[connectId] = {
       ...this.detectMapCache[connectId],
       lastDetectAt: 0,
@@ -322,6 +355,7 @@ export class FirmwareUpdateDetectMap {
   }
 
   async clear() {
+    this.completedDetectConnectIds.clear();
     this.detectMapCache = {};
     await firmwareUpdatesDetectStatusPersistAtom.set(undefined);
     appEventBus.emit(
