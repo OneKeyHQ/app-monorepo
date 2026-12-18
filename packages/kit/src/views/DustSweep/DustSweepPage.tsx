@@ -43,7 +43,7 @@ import {
 import { useIsOverlayPage } from '@onekeyhq/components/src/hocs/PageType';
 import { TabPageHeader } from '@onekeyhq/kit/src/components/TabPageHeader';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
-import { SwapRefreshButtonBase } from '@onekeyhq/kit/src/views/Swap/components/SwapRefreshButton';
+import { SwapRefreshCountdown } from '@onekeyhq/kit/src/views/Swap/components/SwapRefreshButton';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { ETabRoutes } from '@onekeyhq/shared/src/routes';
@@ -99,12 +99,13 @@ function DustSweepRefreshControl() {
   const intl = useIntl();
   if (!selecting) return null;
   const disabled = !isFocused || isRefreshing;
+  const label = intl.formatMessage({ id: ETranslations.global_refresh });
   return (
     <ButtonFrame
       testID="dust-sweep-refresh"
-      aria-label={intl.formatMessage({
-        id: ETranslations.global_refresh,
-      })}
+      render={<button type="button" aria-label={label} disabled={disabled} />}
+      accessible={platformEnv.isNative ? true : undefined}
+      aria-label={label}
       aria-busy={isRefreshing}
       aria-disabled={disabled}
       disabled={disabled}
@@ -125,20 +126,17 @@ function DustSweepRefreshControl() {
         outlineWidth: 2,
       }}
     >
-      {isRefreshing ? (
-        <Spinner size="small" />
-      ) : (
-        <Stack pointerEvents="none">
-          <SwapRefreshButtonBase
-            refreshAction={retry}
-            disabled={!isFocused}
-            isRefreshQuote={false}
-            isLoading={false}
-            isFocused={isFocused}
-            autoRefreshTimerActive={autoRefreshTimerActive}
-          />
-        </Stack>
-      )}
+      <Stack
+        pointerEvents="none"
+        aria-hidden
+        opacity={!isFocused && !isRefreshing ? 0.4 : 1}
+      >
+        {isRefreshing ? (
+          <Spinner size="small" />
+        ) : (
+          <SwapRefreshCountdown active={isFocused && autoRefreshTimerActive} />
+        )}
+      </Stack>
     </ButtonFrame>
   );
 }

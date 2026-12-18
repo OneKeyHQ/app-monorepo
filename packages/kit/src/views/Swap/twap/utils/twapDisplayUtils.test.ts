@@ -638,11 +638,13 @@ describe('twapDisplayUtils', () => {
     expect(fallbackState.partSellAmount).toBe('20000000000');
     const afterApproval = order.createdAt + 3 * 3_600_000;
     expect(getNextTwapWindowTime([order], afterApproval)).toBe(Infinity);
-    const untimedOrder = { ...order, lastState: fallbackState };
-    expect(getNextTwapWindowTime([untimedOrder], afterApproval)).toBe(Infinity);
+    const orderWithFallbackState = { ...order, lastState: fallbackState };
+    expect(getNextTwapWindowTime([orderWithFallbackState], afterApproval)).toBe(
+      Infinity,
+    );
     expect(
       evaluateTwapNextPartWarning({
-        order: untimedOrder,
+        order: orderWithFallbackState,
         nowMs: afterApproval,
         walletBalance: '0',
         retainedAllowance: '0',

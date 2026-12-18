@@ -5,6 +5,7 @@ import { useIntl } from 'react-intl';
 import { Animated } from 'react-native';
 
 import { ButtonFrame, LottieView } from '@onekeyhq/components';
+import type { ILottieViewHandle } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
@@ -27,6 +28,33 @@ type ISwapRefreshButtonBaseProps = {
   autoRefreshTimerActive?: boolean;
 };
 
+// The caller owns the refresh timer and the press target.
+export function SwapRefreshCountdown({ active }: { active: boolean }) {
+  const themeVariant = useThemeVariant();
+  const lottieRef = useRef<ILottieViewHandle>(null);
+  useEffect(() => {
+    if (active) {
+      lottieRef.current?.play();
+    } else {
+      lottieRef.current?.reset();
+    }
+  }, [active]);
+
+  return (
+    <LottieView
+      ref={lottieRef}
+      source={
+        themeVariant === 'light'
+          ? require('@onekeyhq/kit/assets/animations/lottie_onekey_swap_refresh_light.json')
+          : require('@onekeyhq/kit/assets/animations/lottie_onekey_swap_refresh_dark.json')
+      }
+      width={18}
+      height={18}
+      autoPlay={active}
+    />
+  );
+}
+
 function BasicSwapRefreshButton({
   refreshAction,
   disabled,
@@ -38,8 +66,6 @@ function BasicSwapRefreshButton({
 }: ISwapRefreshButtonBaseProps) {
   const intl = useIntl();
   const loadingAnim = useRef(new Animated.Value(0)).current;
-  const themeVariant = useThemeVariant();
-  const lottieRef = useRef<any>(null);
   const isRefreshQuoteRef = useRef(isRefreshQuote);
   if (isRefreshQuoteRef.current !== isRefreshQuote) {
     isRefreshQuoteRef.current = isRefreshQuote;
@@ -115,18 +141,6 @@ function BasicSwapRefreshButton({
     }
   }, [isRefreshQuote]);
 
-  // Auto-refresh is owned by the quote action. The icon only runs while that
-  // owner has a real refresh timer scheduled for the current context.
-  useEffect(() => {
-    if (!shouldPlayAutoRefreshAnimation) {
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call
-      lottieRef.current?.reset();
-    } else {
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call
-      lottieRef.current?.play();
-    }
-  }, [shouldPlayAutoRefreshAnimation]);
-
   const isDisabled = !!disabled || !isFocused || isRefreshQuote;
   const refreshLabel = intl.formatMessage({
     id: ETranslations.swap_page_button_refresh_quotes,
@@ -173,17 +187,7 @@ function BasicSwapRefreshButton({
           ],
         }}
       >
-        <LottieView
-          ref={lottieRef}
-          source={
-            themeVariant === 'light'
-              ? require('@onekeyhq/kit/assets/animations/lottie_onekey_swap_refresh_light.json')
-              : require('@onekeyhq/kit/assets/animations/lottie_onekey_swap_refresh_dark.json')
-          }
-          width={18}
-          height={18}
-          autoPlay={shouldPlayAutoRefreshAnimation}
-        />
+        <SwapRefreshCountdown active={shouldPlayAutoRefreshAnimation} />
       </Animated.View>
     </ButtonFrame>
   );
