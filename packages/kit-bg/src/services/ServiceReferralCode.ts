@@ -1176,6 +1176,21 @@ class ServiceReferralCode extends ServiceBase {
     });
   }
 
+  // Called once the wallet invite from a Perps link is bound on the server.
+  @backgroundMethod()
+  async setAcceptedPerpsInviteCode({
+    walletId,
+    referralCode,
+  }: {
+    walletId: string;
+    referralCode: string;
+  }) {
+    await this.backgroundApi.simpleDb.referralCode.setAcceptedPerpsInviteCode({
+      walletId,
+      referralCode,
+    });
+  }
+
   @backgroundMethod()
   async getCachedInviteCode() {
     const cachedInviteCode =

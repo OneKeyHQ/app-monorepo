@@ -1,8 +1,5 @@
 import { backgroundMethod } from '@onekeyhq/shared/src/background/backgroundDecorators';
-import {
-  HYPERLIQUID_AGENT_TTL_DEFAULT,
-  HYPERLIQUID_REFERRAL_CODE,
-} from '@onekeyhq/shared/src/consts/perp';
+import { HYPERLIQUID_AGENT_TTL_DEFAULT } from '@onekeyhq/shared/src/consts/perp';
 import {
   PERPS_ACCOUNT_DISPLAY_CACHE_MAX_ENTRIES,
   PERPS_ACCOUNT_DISPLAY_CACHE_UNCHANGED_REFRESH_MS,
@@ -171,10 +168,10 @@ export interface ISimpleDbPerpData {
   tradingUniversesUpdatedAt?: number;
   marginTablesMapList?: Array<IMarginTablesMap | undefined>;
   agentTTL?: number; // in milliseconds
-  referralCode?: string; // from the server config, see updatePerpConfig
-  // wallet id -> invite code the wallet accepted from a Perps referral link.
-  // The server config never writes it.
-  acceptedInviteReferralCodes?: Record<string, string>;
+  // Legacy and never read: older builds also stored invite link codes here,
+  // which cannot be told apart from server codes.
+  referralCode?: string;
+  serverReferralCode?: string; // from the server config, see updatePerpConfig
   configVersion?: string;
   tradingviewDisplayPriceScale?: Record<string, number>; // decimal places for price display in tradingview chart
   hyperliquidTermsAccepted?: boolean; // Legacy, migrated to perpsUserConfigPersistAtom.
@@ -370,7 +367,6 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<ISimpleDbPerpData> {
       tradingUniverse: [],
     };
     result.agentTTL = result.agentTTL ?? HYPERLIQUID_AGENT_TTL_DEFAULT;
-    result.referralCode = result.referralCode ?? HYPERLIQUID_REFERRAL_CODE;
     result.hyperliquidCustomSettings = result.hyperliquidCustomSettings ?? {
       skipOrderConfirm: false,
     };
@@ -422,49 +418,6 @@ export class SimpleDbEntityPerp extends SimpleDbEntityBase<ISimpleDbPerpData> {
       // write when only split fields changed.
       return rawCore && isSameShallow(rawCore, nextCore) ? rawCore : nextCore;
     });
-  }
-
-  // Called after the user accepted a Perps invite with this wallet. Plain
-  // arguments: iOS, Android and the extension serialize them on the way here.
-  @backgroundMethod()
-  async setAcceptedInviteReferralCode({
-    walletId,
-    referralCode,
-  }: {
-    walletId: string;
-    referralCode: string;
-  }) {
-    if (!walletId || !referralCode) {
-      return;
-    }
-    await this.setPerpData((prev): ISimpleDbPerpData | undefined =>
-      prev?.acceptedInviteReferralCodes?.[walletId] === referralCode
-        ? undefined
-        : {
-            ...prev,
-            acceptedInviteReferralCodes: {
-              ...prev?.acceptedInviteReferralCodes,
-              [walletId]: referralCode,
-            },
-          },
-    );
-  }
-
-  // The code the Perps account check binds for an account of this wallet:
-  // an invite the wallet accepted, then the server config's code, then the
-  // OneKey default.
-  @backgroundMethod()
-  async getReferralCodeToBind({
-    walletId,
-  }: {
-    walletId: string | undefined;
-  }): Promise<string> {
-    const config = await this.getPerpData();
-    return (
-      (walletId ? config.acceptedInviteReferralCodes?.[walletId] : undefined) ||
-      config.referralCode ||
-      HYPERLIQUID_REFERRAL_CODE
-    );
   }
 
   @backgroundMethod()

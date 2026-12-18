@@ -13,6 +13,7 @@ import { AcceptInviteDialogContent } from './AcceptInviteDialogContent';
 type IConfirmBindParams = {
   referralCode: string;
   walletInfo: { walletId: string };
+  onBound?: () => Promise<void>;
   onSuccess?: () => void;
 };
 type IFooterProps = {
@@ -26,7 +27,7 @@ const mockConfirmBindReferralCode = jest.fn<
   Promise<void>,
   [IConfirmBindParams]
 >();
-const mockSetAcceptedInviteReferralCode = jest.fn<
+const mockSetAcceptedPerpsInviteCode = jest.fn<
   Promise<void>,
   [{ walletId: string; referralCode: string }]
 >(async () => undefined);
@@ -72,14 +73,10 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
     serviceReferralCode: {
       consumeInstallReferralIfBound: jest.fn(async () => false),
       fetchLatestPostConfigQuietly: jest.fn(async () => undefined),
-    },
-    simpleDb: {
-      perp: {
-        setAcceptedInviteReferralCode: (params: {
-          walletId: string;
-          referralCode: string;
-        }) => mockSetAcceptedInviteReferralCode(params),
-      },
+      setAcceptedPerpsInviteCode: (params: {
+        walletId: string;
+        referralCode: string;
+      }) => mockSetAcceptedPerpsInviteCode(params),
     },
   },
 }));
@@ -179,6 +176,7 @@ describe('AcceptInviteDialogContent accept', () => {
 
   it('stores the code for the accepting wallet after a Perps invite is bound', async () => {
     mockConfirmBindReferralCode.mockImplementationOnce(async (params) => {
+      await params.onBound?.();
       params.onSuccess?.();
     });
 
@@ -190,22 +188,41 @@ describe('AcceptInviteDialogContent accept', () => {
         walletInfo: expect.objectContaining({ walletId: 'hd-1' }),
       }),
     );
-    expect(mockSetAcceptedInviteReferralCode).toHaveBeenCalledTimes(1);
-    const args = mockSetAcceptedInviteReferralCode.mock.calls[0];
+    expect(mockSetAcceptedPerpsInviteCode).toHaveBeenCalledTimes(1);
+    const args = mockSetAcceptedPerpsInviteCode.mock.calls[0];
     expect(args).toEqual([{ walletId: 'hd-1', referralCode: 'R7EKUT' }]);
     // iOS, Android and the extension send the arguments as JSON.
     expect(JSON.parse(JSON.stringify(args))).toEqual(args);
   });
 
+  it('keeps the stored code when a local write fails after the server bind', async () => {
+    mockConfirmBindReferralCode.mockImplementationOnce(async (params) => {
+      await params.onBound?.();
+      throw new OneKeyLocalError('local write failed');
+    });
+
+    const { preventClose } = await acceptInvite({ isPerpsInvite: true });
+
+    expect(preventClose).toHaveBeenCalled();
+    expect(mockSetAcceptedPerpsInviteCode).toHaveBeenCalledWith({
+      walletId: 'hd-1',
+      referralCode: 'R7EKUT',
+    });
+  });
+
   it('stores nothing for Perps when the invite came from another page', async () => {
     mockConfirmBindReferralCode.mockImplementationOnce(async (params) => {
+      await params.onBound?.();
       params.onSuccess?.();
     });
 
     await acceptInvite({ isPerpsInvite: false });
 
     expect(mockConfirmBindReferralCode).toHaveBeenCalledTimes(1);
-    expect(mockSetAcceptedInviteReferralCode).not.toHaveBeenCalled();
+    expect(
+      mockConfirmBindReferralCode.mock.calls[0][0].onBound,
+    ).toBeUndefined();
+    expect(mockSetAcceptedPerpsInviteCode).not.toHaveBeenCalled();
   });
 
   it('stores nothing when the bind returns without binding', async () => {
@@ -214,7 +231,7 @@ describe('AcceptInviteDialogContent accept', () => {
     await acceptInvite({ isPerpsInvite: true });
 
     expect(mockConfirmBindReferralCode).toHaveBeenCalledTimes(1);
-    expect(mockSetAcceptedInviteReferralCode).not.toHaveBeenCalled();
+    expect(mockSetAcceptedPerpsInviteCode).not.toHaveBeenCalled();
   });
 
   it('stores nothing when the bind fails', async () => {
@@ -225,6 +242,6 @@ describe('AcceptInviteDialogContent accept', () => {
     const { preventClose } = await acceptInvite({ isPerpsInvite: true });
 
     expect(preventClose).toHaveBeenCalled();
-    expect(mockSetAcceptedInviteReferralCode).not.toHaveBeenCalled();
+    expect(mockSetAcceptedPerpsInviteCode).not.toHaveBeenCalled();
   });
 });

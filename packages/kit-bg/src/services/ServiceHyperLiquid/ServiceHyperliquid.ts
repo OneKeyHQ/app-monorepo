@@ -18,6 +18,7 @@ import {
   FALLBACK_BUILDER_ADDRESS,
   FALLBACK_MAX_BUILDER_FEE,
   HYPERLIQUID_AGENT_TTL_DEFAULT,
+  HYPERLIQUID_REFERRAL_CODE,
   HYPER_LIQUID_CUSTOM_LOCAL_STORAGE_V2_PRESET,
   PERPS_FILTERED_LEDGER_TYPES,
   PERPS_NETWORK_ID,
@@ -1356,7 +1357,8 @@ export default class ServiceHyperliquid extends ServiceBase {
             ? prev?.hyperliquidMaxBuilderFee
             : referrerConfig?.referrerRate,
           agentTTL: referrerConfig.agentTTL ?? prev?.agentTTL,
-          referralCode: referrerConfig.referralCode || prev?.referralCode,
+          serverReferralCode:
+            referrerConfig.referralCode || prev?.serverReferralCode,
           configVersion: referrerConfig.configVersion ?? prev?.configVersion,
           hyperliquidCustomSettings:
             customSettings || prev?.hyperliquidCustomSettings,
@@ -4592,16 +4594,8 @@ export default class ServiceHyperliquid extends ServiceBase {
             );
           return cached?.reason === 'already_has_referrer';
         },
-        // An invite code is used only for accounts of the wallet that
-        // accepted it.
         getReferralCode: () =>
-          this.backgroundApi.simpleDb.perp.getReferralCodeToBind({
-            walletId: selectedAccount.accountId
-              ? accountUtils.getWalletIdFromAccountId({
-                  accountId: selectedAccount.accountId,
-                })
-              : undefined,
-          }),
+          this.getReferrerCodeToBind({ accountId: selectedAccount.accountId }),
         setReferrerCode: async (code) => {
           if (checkSeq !== this.perpsAccountStatusCheckSeq) {
             throw createStaleReferrerBindingError();
@@ -4628,6 +4622,31 @@ export default class ServiceHyperliquid extends ServiceBase {
         },
       });
     }
+  }
+
+  // The code the Perps account check binds for this account: an invite its
+  // wallet accepted, then the server config's code, then the OneKey default.
+  // The legacy referralCode field is never read: older builds also stored
+  // invite link codes there before the user accepted anything.
+  async getReferrerCodeToBind({
+    accountId,
+  }: {
+    accountId: string | null | undefined;
+  }): Promise<string> {
+    const walletId = accountId
+      ? accountUtils.getWalletIdFromAccountId({ accountId })
+      : undefined;
+    const acceptedCode = walletId
+      ? await this.backgroundApi.simpleDb.referralCode.getAcceptedPerpsInviteCode(
+          { walletId },
+        )
+      : undefined;
+    if (acceptedCode) {
+      return acceptedCode;
+    }
+    const { serverReferralCode } =
+      await this.backgroundApi.simpleDb.perp.getPerpData();
+    return serverReferralCode || HYPERLIQUID_REFERRAL_CODE;
   }
 
   fetchExtraAgentsWithCache = cacheUtils.memoizee(

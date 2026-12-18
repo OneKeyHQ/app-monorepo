@@ -289,23 +289,17 @@ export function AcceptInviteDialogContent({
         return navigationToMessageConfirmAsync(params);
       };
       try {
-        let isBound = false;
+        const { walletId } = walletInfo;
         await confirmBindReferralCode({
           referralCode,
           walletInfo,
           source: 'invite_link',
           navigationToMessageConfirmAsync: confirmMessageAfterClosingDialog,
           suppressErrorToast: true,
-          onSuccess: () => {
-            isBound = true;
-          },
+          onBound: isPerpsInvite
+            ? () => saveAcceptedPerpsInvite({ referralCode, walletId })
+            : undefined,
         });
-        if (isBound && isPerpsInvite) {
-          await saveAcceptedPerpsInvite({
-            referralCode,
-            walletId: walletInfo.walletId,
-          });
-        }
         try {
           await backgroundApiProxy.serviceReferralCode.consumeInstallReferralIfBound(
             { referralCode },

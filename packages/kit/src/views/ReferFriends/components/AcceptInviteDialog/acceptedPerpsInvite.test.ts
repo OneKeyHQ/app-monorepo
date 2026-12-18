@@ -2,7 +2,7 @@ import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 
 import { saveAcceptedPerpsInvite } from './acceptedPerpsInvite';
 
-const mockSetAcceptedInviteReferralCode = jest.fn<
+const mockSetAcceptedPerpsInviteCode = jest.fn<
   Promise<void>,
   [{ walletId: string; referralCode: string }]
 >(async () => undefined);
@@ -11,13 +11,11 @@ const mockErrorLog = jest.fn<void, [string]>();
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
   default: {
-    simpleDb: {
-      perp: {
-        setAcceptedInviteReferralCode: (params: {
-          walletId: string;
-          referralCode: string;
-        }) => mockSetAcceptedInviteReferralCode(params),
-      },
+    serviceReferralCode: {
+      setAcceptedPerpsInviteCode: (params: {
+        walletId: string;
+        referralCode: string;
+      }) => mockSetAcceptedPerpsInviteCode(params),
     },
   },
 }));
@@ -36,7 +34,7 @@ describe('saveAcceptedPerpsInvite', () => {
   it('stores the code for the wallet', async () => {
     await saveAcceptedPerpsInvite({ referralCode: 'R7EKUT', walletId: 'hd-1' });
 
-    expect(mockSetAcceptedInviteReferralCode).toHaveBeenCalledWith({
+    expect(mockSetAcceptedPerpsInviteCode).toHaveBeenCalledWith({
       walletId: 'hd-1',
       referralCode: 'R7EKUT',
     });
@@ -44,7 +42,7 @@ describe('saveAcceptedPerpsInvite', () => {
   });
 
   it('logs only the error kind when the write fails, without throwing', async () => {
-    mockSetAcceptedInviteReferralCode.mockRejectedValueOnce(
+    mockSetAcceptedPerpsInviteCode.mockRejectedValueOnce(
       new OneKeyLocalError('storage full for R7EKUT'),
     );
 

@@ -50,6 +50,12 @@ export interface IReferralCodeData {
   myReferralCodeUserId?: string;
   postConfig?: IInvitePostConfig;
   walletReferralCode?: Record<string, IWalletReferralCode>;
+  /**
+   * Wallet id -> invite code the wallet accepted from a Perps referral link.
+   * The Perps account check binds it for that wallet's accounts. Kept here,
+   * not in the Perps record, so clearing the Perps cache keeps the consent.
+   */
+  acceptedPerpsInviteCodes?: Record<string, string>;
   walletCreationRecordTimestamps?: Record<string, string>;
   cachedInviteCode?: string;
   creationRecordsMigrationDone?: boolean;
@@ -147,6 +153,37 @@ export class SimpleDbEntityReferralCode extends SimpleDbEntityBase<IReferralCode
               bindable: referralCodeInfo.bindable,
               bindWindowReason: referralCodeInfo.bindWindowReason,
             },
+          },
+        }) as IReferralCodeData,
+    );
+  }
+
+  async getAcceptedPerpsInviteCode({
+    walletId,
+  }: {
+    walletId: string;
+  }): Promise<string | undefined> {
+    const rawData = await this.getRawData();
+    return rawData?.acceptedPerpsInviteCodes?.[walletId] || undefined;
+  }
+
+  async setAcceptedPerpsInviteCode({
+    walletId,
+    referralCode,
+  }: {
+    walletId: string;
+    referralCode: string;
+  }) {
+    if (!walletId || !referralCode) {
+      return;
+    }
+    await this.setRawData(
+      (rawData) =>
+        ({
+          ...rawData,
+          acceptedPerpsInviteCodes: {
+            ...rawData?.acceptedPerpsInviteCodes,
+            [walletId]: referralCode,
           },
         }) as IReferralCodeData,
     );

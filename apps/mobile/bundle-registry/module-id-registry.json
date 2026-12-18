@@ -27465,6 +27465,7 @@
     "packages/kit/src/views/ReferFriends/components/AcceptInviteDialog/AcceptInviteDialogContent.tsx": 19271,
     "packages/kit/src/views/ReferFriends/components/AcceptInviteDialog/InviterAvatar.tsx": 11332,
     "packages/kit/src/views/ReferFriends/components/AcceptInviteDialog/acceptInvitePrefetch.ts": 14125,
+    "packages/kit/src/views/ReferFriends/components/AcceptInviteDialog/acceptedPerpsInvite.ts": 22557,
     "packages/kit/src/views/ReferFriends/components/AcceptInviteDialog/getAcceptInviteViewState.ts": 6306,
     "packages/kit/src/views/ReferFriends/components/AcceptInviteDialog/index.tsx": 4716,
     "packages/kit/src/views/ReferFriends/components/AcceptInviteDialog/inviteRebatePromise.ts": 9594,
