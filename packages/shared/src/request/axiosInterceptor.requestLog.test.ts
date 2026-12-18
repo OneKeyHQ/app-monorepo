@@ -589,18 +589,41 @@ describe('the request log of a service that repeats the account address in its m
 
 describe('empty-body adapter responses (e.g. SNI non-2xx)', () => {
   const LIQUIDATION_MAP_PATH = '/utility/v2/market/perps/liquidation-map';
+  const emptyBodySni503Adapter: AxiosRequestConfig['adapter'] = async (
+    reqConfig,
+  ) => ({
+    data: null,
+    status: 503,
+    statusText: 'Service Unavailable',
+    headers: reqConfig.headers,
+    config: reqConfig,
+  });
   const emptyBodySni503Config: AxiosRequestConfig & {
     autoHandleError: boolean;
   } = {
     autoHandleError: false,
-    adapter: async (reqConfig) => ({
-      data: null,
-      status: 503,
-      statusText: 'Service Unavailable',
-      headers: reqConfig.headers,
-      config: reqConfig,
-    }),
+    adapter: emptyBodySni503Adapter,
   };
+
+  it('rejects empty-body SNI non-2xx responses on OneKey domains by default when autoHandleError is enabled', async () => {
+    await requestLogOf({
+      path: LIQUIDATION_MAP_PATH,
+      params: { coin: 'BTC' },
+      fetch: answerWith(200, {}),
+      config: {
+        adapter: emptyBodySni503Adapter,
+      },
+    });
+
+    expect(callerGot.response).toBeUndefined();
+    expect(callerGot.error).toMatchObject({
+      className: 'OneKeyServerApiError',
+      httpStatusCode: 503,
+      autoToast: false,
+      message: 'OneKeyServer Unknown Error',
+      requestId: 'request-1',
+    });
+  });
 
   it('passes through empty-body SNI non-2xx responses on OneKey domains when autoHandleError is false', async () => {
     const lines = await requestLogOf({

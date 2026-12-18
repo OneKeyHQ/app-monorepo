@@ -445,7 +445,11 @@ axios.interceptors.response.use(
       return response;
     }
 
-    const data = response.data as IOneKeyAPIBaseResponse | null | undefined;
+    const rawData: unknown = response.data;
+    const data =
+      rawData && typeof rawData === 'object' && !Array.isArray(rawData)
+        ? (rawData as IOneKeyAPIBaseResponse)
+        : undefined;
 
     logNetworkThrottleRequestTiming({
       config,
@@ -453,22 +457,22 @@ axios.interceptors.response.use(
       responseCode: data?.code,
     });
 
-    if ((config as any).autoHandleError !== false && data && data.code !== 0) {
+    if ((config as any).autoHandleError !== false && data?.code !== 0) {
       const requestIdKey = HEADER_REQUEST_ID_KEY;
       if (platformEnv.isDev) {
         console.error(requestIdKey, config.headers[requestIdKey]);
       }
 
       let autoToast = !!data?.message;
-      if (data.disableAutoToast) {
+      if (data?.disableAutoToast) {
         autoToast = false;
       }
 
       const serverApiError = new OneKeyServerApiError({
         autoToast,
         disableFallbackMessage: true,
-        message: getServerApiErrorMessage(data),
-        code: data.code,
+        message: getServerApiErrorMessage(data ?? {}),
+        code: data?.code,
         httpStatusCode: response.status,
         data: {
           ...data,
