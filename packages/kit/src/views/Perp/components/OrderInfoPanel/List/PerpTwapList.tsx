@@ -17,6 +17,7 @@ import {
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
+import { MobileTradingTabEmpty } from '@onekeyhq/kit/src/components/MobileTradingTabEmpty';
 import {
   type IPerpsActiveTwapOrder,
   useHyperliquidActions,
@@ -60,7 +61,6 @@ import { usePerpsAccountScopedActiveTwapOrders } from '../../../hooks/usePerpsAc
 import { PERP_TEXT_ACTION_HOVER_STYLE } from '../../../utils/styleUtils';
 import { OrderInfoSubTabs } from '../Components/OrderInfoSubTabs';
 import { PerpDesktopEmptyState } from '../Components/PerpDesktopEmptyState';
-import { PerpMobileEmptyState } from '../Components/PerpMobileEmptyState';
 import {
   calcCellAlign,
   getColumnStyle,
@@ -354,7 +354,7 @@ function TwapEmptyState({ titleId }: { titleId: ETranslations }) {
   return gtMd ? (
     <PerpDesktopEmptyState title={title} alignToTop />
   ) : (
-    <PerpMobileEmptyState contentOffsetY={-96} title={title} />
+    <MobileTradingTabEmpty title={title} />
   );
 }
 
