@@ -22,7 +22,7 @@ import type {
 } from '@onekeyhq/shared/src/referralCode/prizeClaim';
 
 import { RedemptionTestIDs } from '../../testIDs';
-import { parsePrizePhone } from '../phone';
+import { cleanPhoneInput, parsePrizePhone } from '../phone';
 import { isCityOptional, isLargeToSmallAddress } from '../utils';
 
 import type { IntlShape } from 'react-intl';
@@ -263,7 +263,7 @@ function PhoneInput({
           accessibilityLabel={label}
           error={hasError}
           value={current.number}
-          onChangeText={(text) => set({ number: text.replace(/[^\d]/g, '') })}
+          onChangeText={(text) => set({ number: cleanPhoneInput(text) })}
         />
       </Stack>
     </XStack>
