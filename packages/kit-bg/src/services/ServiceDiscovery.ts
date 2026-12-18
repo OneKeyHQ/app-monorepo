@@ -41,6 +41,7 @@ import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 
 import { type IDBCloudSyncItem } from '../dbs/local/types';
 import { getEndpoints } from '../endpoints';
+import { isWalletSecretSearchInput } from '../utils/walletSecretSearchUtils';
 
 import ServiceBase from './ServiceBase';
 
@@ -107,9 +108,16 @@ class ServiceDiscovery extends ServiceBase {
     },
   );
 
+  // For the browser UI, which asks before it opens a web search for typed
+  // text. The check runs here because it needs the core mnemonic validation.
+  @backgroundMethod()
+  async isWalletSecretSearchInput(input: string): Promise<boolean> {
+    return isWalletSecretSearchInput(input);
+  }
+
   @backgroundMethod()
   async searchDApp(keyword: string) {
-    if (!keyword) {
+    if (!keyword || isWalletSecretSearchInput(keyword)) {
       return [];
     }
     const client = await this.getClient(EServiceEndpointEnum.Utility);

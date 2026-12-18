@@ -109,3 +109,27 @@ export function mergeSwapSearchTokenBalance(
     subtitles: searchToken.subtitles ?? balanceToken.subtitles,
   };
 }
+
+export function sortAllNetworkTokens<T extends ISwapToken>(tokens: T[]) {
+  const havePriceTokens = tokens
+    .filter((token) => {
+      const priceBN = new BigNumber(token.price ?? '0');
+      return !priceBN.isNaN() && !priceBN.isZero();
+    })
+    ?.toSorted((a, b) => {
+      const aBalanceBN = new BigNumber(a.fiatValue ?? '0');
+      const bBalanceBN = new BigNumber(b.fiatValue ?? '0');
+      return bBalanceBN.comparedTo(aBalanceBN);
+    });
+  const noPriceTokens = tokens
+    .filter((token) => {
+      const priceBN = new BigNumber(token.price ?? '0');
+      return priceBN.isNaN() || priceBN.isZero();
+    })
+    ?.toSorted((a, b) => {
+      const aBalanceBN = new BigNumber(a.fiatValue ?? '0');
+      const bBalanceBN = new BigNumber(b.fiatValue ?? '0');
+      return bBalanceBN.comparedTo(aBalanceBN);
+    });
+  return [...havePriceTokens, ...noPriceTokens];
+}

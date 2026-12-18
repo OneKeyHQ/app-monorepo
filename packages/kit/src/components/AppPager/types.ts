@@ -53,6 +53,10 @@ export type IAppPagerProps = {
   // swiping between pages.
   animationEnabled?: boolean;
   isRouteFocused?: boolean;
+  // Web only: each page keeps its own header offset, so switching to a page
+  // that was never scrolled shows the header expanded. By default all pages
+  // share one header offset, as on native.
+  webPerPageHeaderOffset?: boolean;
   testID?: string;
   // The pager's own tab bar (a DOM tab bar on web). It renders above the
   // `renderTabBar` output inside the same sticky slot.

@@ -345,3 +345,108 @@ describe('ServiceDiscovery', () => {
     });
   });
 });
+
+// Public test vectors: the BIP39 reference phrase and secp256k1 private key 1.
+const TEST_MNEMONIC =
+  'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+const TEST_HEX_KEY = `0x${'0'.repeat(63)}1`;
+// That key as a Filecoin BLS export, the shortest one: hex of 74 bytes of JSON.
+const TEST_FILECOIN_BLS_KEY = Buffer.from(
+  JSON.stringify({
+    Type: 'bls',
+    PrivateKey: Buffer.from(TEST_HEX_KEY.slice(2), 'hex').toString('base64'),
+  }),
+).toString('hex');
+
+describe('ServiceDiscovery dApp search', () => {
+  const searchDApp = (keyword: string, getClient: jest.Mock) =>
+    ServiceDiscovery.prototype.searchDApp.call(
+      { getClient } as unknown as ServiceDiscovery,
+      keyword,
+    );
+
+  it.each([
+    ['recovery phrase', TEST_MNEMONIC],
+    [
+      'recovery phrase with zero-width spaces between its words',
+      TEST_MNEMONIC.split(' ').join('\u200B'),
+    ],
+    ['private key', TEST_HEX_KEY],
+    [
+      'private key after a long field name and a colon',
+      `${'walletprivatekeyfield'.repeat(5)}:${TEST_HEX_KEY}`,
+    ],
+    ['Filecoin exported BLS key', TEST_FILECOIN_BLS_KEY],
+  ])('does not send a %s', async (_, keyword) => {
+    const getClient = jest.fn();
+    await expect(searchDApp(keyword, getClient)).resolves.toEqual([]);
+    expect(getClient).not.toHaveBeenCalled();
+  });
+
+  it('sends an ordinary keyword', async () => {
+    const dapps = [{ dappId: 'uniswap' }];
+    const get = jest.fn().mockResolvedValue({ data: { data: dapps } });
+    const getClient = jest.fn().mockResolvedValue({ get });
+    await expect(searchDApp('uniswap', getClient)).resolves.toBe(dapps);
+    expect(get).toHaveBeenCalledWith('/utility/v1/discover/dapp/search', {
+      params: { keyword: 'uniswap' },
+    });
+  });
+});
+
+describe('ServiceDiscovery browser web search check', () => {
+  const isWalletSecretSearchInput = (input: string) =>
+    ServiceDiscovery.prototype.isWalletSecretSearchInput.call(
+      {} as unknown as ServiceDiscovery,
+      input,
+    );
+
+  it.each([
+    ['recovery phrase', TEST_MNEMONIC],
+    ['private key', TEST_HEX_KEY],
+  ])('reports a %s', async (_, input) => {
+    await expect(isWalletSecretSearchInput(input)).resolves.toBe(true);
+  });
+
+  // The export formats of other wallets, with the values of
+  // walletSecretSearchUtils.test.ts: key 1, or filler characters where only
+  // the form is checked.
+  it.each([
+    ['an Aptos AIP-80 private key', `ed25519-priv-${TEST_HEX_KEY}`],
+    [
+      'a TON recovery phrase',
+      [...Array<string>(23).fill('abandon'), 'clean'].join(' '),
+    ],
+    [
+      'an Algorand 25-word private key',
+      [...Array<string>(24).fill('abandon'), 'invest'].join(' '),
+    ],
+    [
+      'a Filecoin exported private key',
+      Buffer.from(
+        JSON.stringify({
+          Type: 'secp256k1',
+          PrivateKey: Buffer.from(TEST_HEX_KEY.slice(2), 'hex').toString(
+            'base64',
+          ),
+        }),
+      ).toString('hex'),
+    ],
+    ['a Stellar secret seed', `S${'A'.repeat(55)}`],
+    ['a Cardano extended private key', `xprv1${'q'.repeat(160)}`],
+    ['an XRP exported private key', `00${TEST_HEX_KEY.slice(2)}`],
+    [
+      'a Nostr private key',
+      'nsec1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqsmhltgl',
+    ],
+  ])('reports %s', async (_, input) => {
+    await expect(isWalletSecretSearchInput(input)).resolves.toBe(true);
+  });
+
+  it.each(['how to stake eth', 'bitcoin price'])(
+    'passes ordinary search text: %s',
+    async (input) => {
+      await expect(isWalletSecretSearchInput(input)).resolves.toBe(false);
+    },
+  );
+});

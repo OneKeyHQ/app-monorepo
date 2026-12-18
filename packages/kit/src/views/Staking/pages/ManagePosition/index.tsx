@@ -1221,6 +1221,7 @@ const ManagePositionPage = () => {
         <HeaderRightView
           {...shownHeaderControls}
           historyIconOnly={isIconOnlyHeader}
+          isDesktopOfferPicker={isNamedWindow || isNarrowDesktopPick}
           eagerHistoryTooltip={isNarrowDesktopPick}
         />
       </YStack>

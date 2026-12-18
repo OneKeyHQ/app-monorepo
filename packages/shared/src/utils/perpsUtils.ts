@@ -1405,6 +1405,15 @@ function calculateProfitLoss(params: IProfitLossParams): string {
     : `${currency}${formattedAmount}`;
 }
 
+export function getPerpPriceChangePercent(
+  change: BigNumber,
+  previousPrice: BigNumber,
+): number {
+  return previousPrice.isZero()
+    ? 0
+    : change.dividedBy(previousPrice).multipliedBy(100).toNumber();
+}
+
 function formatAssetCtx(
   assetCtx: IWsActiveAssetCtx['ctx'] | null,
 ): IPerpsFormattedAssetCtx {
@@ -1428,9 +1437,10 @@ function formatAssetCtx(
   const change24hBN = markPriceBN.minus(prevDayPriceBN);
 
   const change24h = change24hBN.toFixed(priceDecimals);
-  const change24hPercent = prevDayPriceBN.isZero()
-    ? 0
-    : change24hBN.dividedBy(prevDayPriceBN).multipliedBy(100).toNumber();
+  const change24hPercent = getPerpPriceChangePercent(
+    change24hBN,
+    prevDayPriceBN,
+  );
 
   ctx.change24h = change24h;
   ctx.change24hPercent = change24hPercent;

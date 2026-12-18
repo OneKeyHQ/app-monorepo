@@ -1,159 +1,298 @@
 /** @jest-environment jsdom */
 
-import { act, renderHook } from '@testing-library/react';
+import { createElement } from 'react';
+import type { HTMLAttributes } from 'react';
 
-import { ESpotlightTour } from '@onekeyhq/shared/src/spotlight';
-import { EAppSyncStorageKeys } from '@onekeyhq/shared/src/storage/syncStorageKeys';
+import { act, render, renderHook, screen } from '@testing-library/react';
 
-import { forgetIntroExpandedForTest, useIntroRuns } from './introParts.web';
+import {
+  FEATURE_LINGER_MS,
+  FEATURE_SETTLE_MS,
+  FeatureCells,
+  useIntroRuns,
+} from './introParts.web';
+import { ENTER_PAUSE_MS } from './introStage.web';
 
-const mockSpotlight = {
-  isFirstVisit: true,
-  tourVisited: jest.fn(),
-};
+// Whether the app is on its trade tab.
+let mockTabListener: ((isFocus: boolean) => void) | undefined;
 
-// The spotlight module loads the background API and, through it, wagmi's ESM
-// build, which jest does not transform.
-jest.mock('@onekeyhq/kit/src/components/Spotlight', () => ({
-  useSpotlight: () => mockSpotlight,
-}));
-
-const mockSyncStore = new Map<string, boolean>();
-const mockGetBoolean = jest.fn((key: string) => mockSyncStore.get(key));
-
-jest.mock('@onekeyhq/shared/src/storage/appStorage', () => ({
+jest.mock('@onekeyhq/kit/src/hooks/useListenTabFocusState', () => ({
   __esModule: true,
-  default: {
-    syncStorage: {
-      getBoolean: (key: string) => mockGetBoolean(key),
-      set: (key: string, value: boolean) => {
-        mockSyncStore.set(key, value);
-      },
-    },
+  default: (_tab: string, listener: (isFocus: boolean) => void) => {
+    mockTabListener = listener;
   },
 }));
 
-const TOUR = ESpotlightTour.swapTwapIntroDemo;
-const EXPANDED_KEY = EAppSyncStorageKeys.onekey_swap_pre_quote_intro_expanded;
+// Plain elements with what a screen reader gets from the real ones.
+jest.mock('@onekeyhq/components', () => {
+  const element = ({
+    role,
+    children,
+    'aria-labelledby': labelledBy,
+    'aria-describedby': describedBy,
+  }: HTMLAttributes<HTMLElement>) =>
+    jest.requireActual<typeof import('react')>('react').createElement(
+      'div',
+      {
+        role,
+        'aria-labelledby': labelledBy,
+        'aria-describedby': describedBy,
+      },
+      children,
+    );
+  return {
+    Icon: () => null,
+    SizableText: element,
+    Stack: element,
+    XStack: element,
+    YStack: element,
+  };
+});
+
+const renderRuns = (card: 'swap' | 'twap', playsFirst: boolean) =>
+  renderHook(() => useIntroRuns(card, playsFirst));
+type IRuns = ReturnType<typeof renderRuns>['result'];
+
+const endRun = (result: IRuns) =>
+  act(() => result.current.onRunEnd(result.current.replay));
+const wait = (ms: number) =>
+  act(() => {
+    jest.advanceTimersByTime(ms);
+  });
 
 describe('useIntroRuns', () => {
   beforeEach(() => {
-    mockSpotlight.isFirstVisit = true;
-    mockSpotlight.tourVisited = jest.fn();
-    mockSyncStore.clear();
-    mockGetBoolean.mockClear();
-    forgetIntroExpandedForTest();
+    jest.useFakeTimers();
+    mockTabListener = undefined;
   });
 
   afterEach(() => {
     jest.useRealTimers();
   });
 
-  it('plays the first run by itself the first time, and marks the demo seen', () => {
-    const { result } = renderHook(() => useIntroRuns(TOUR));
+  it('plays the first time each card opens, and not when it opens again', () => {
+    // Opened over a quote, or gone before its run began, it has not played yet.
+    renderRuns('swap', false).unmount();
+    const passing = renderRuns('swap', true);
+    wait(ENTER_PAUSE_MS - 1);
+    passing.unmount();
+    // Loaded ahead of time, on another of the app's tabs.
+    const ahead = renderRuns('swap', true);
+    act(() => mockTabListener?.(false));
+    wait(10 * ENTER_PAUSE_MS);
+    ahead.unmount();
 
-    expect(result.current.autoPlay).toBe(true);
-    expect(result.current.playing).toBe(true);
-    expect(mockSpotlight.tourVisited).toHaveBeenCalledTimes(1);
+    const first = renderRuns('swap', true);
+    expect(first.result.current.autoPlay).toBe(true);
+    expect(first.result.current.playing).toBe(true);
+    // Another tab inside the trade page, in the middle of the run.
+    wait(ENTER_PAUSE_MS);
+    first.unmount();
+    const twap = renderRuns('twap', true);
+    expect(twap.result.current.playing).toBe(true);
+    twap.unmount();
+
+    const again = renderRuns('swap', true);
+    expect(again.result.current.autoPlay).toBe(false);
+    expect(again.result.current.playing).toBe(false);
   });
 
-  it('opens on the last moment once the demo has played, as after a reload', () => {
-    mockSpotlight.isFirstVisit = false;
-    const { result } = renderHook(() => useIntroRuns(TOUR));
+  it('does not play by itself after the user has replayed it', () => {
+    // Opened as an amount was cleared, so it has not played yet.
+    const opened = renderRuns('twap', false);
+    act(() => opened.result.current.playAgain());
+    wait(0);
+    opened.unmount();
 
-    expect(result.current.autoPlay).toBe(false);
+    const again = renderRuns('twap', true);
+    expect(again.result.current.playing).toBe(false);
+  });
+
+  it('rests after a run, however long the page is left alone', () => {
+    const { result } = renderRuns('swap', false);
+
+    act(() => result.current.playAgain());
+    endRun(result);
+    wait(10 * 60_000);
     expect(result.current.playing).toBe(false);
-    expect(mockSpotlight.tourVisited).not.toHaveBeenCalled();
   });
 
-  it('keeps the first run going once the demo is marked seen', () => {
-    const { result, rerender } = renderHook(() => useIntroRuns(TOUR));
-    mockSpotlight.isFirstVisit = false;
-    rerender();
+  it('plays when the user comes back from another of the app tabs', () => {
+    const { result } = renderRuns('swap', false);
 
-    expect(result.current.autoPlay).toBe(true);
+    // A dialog opening and closing is a change of route on the same tab.
+    act(() => mockTabListener?.(true));
+    expect(result.current.playing).toBe(false);
+
+    // The run waits at its start until they are back.
+    act(() => mockTabListener?.(false));
+    expect(result.current.replay).toBe(1);
+    expect(result.current.held).toBe(true);
+    act(() => mockTabListener?.(true));
+    expect(result.current.held).toBe(false);
     expect(result.current.playing).toBe(true);
+    expect(result.current.replay).toBe(1);
   });
 
-  it('still plays on replay after opening on the last moment', () => {
-    mockSpotlight.isFirstVisit = false;
-    const { result } = renderHook(() => useIntroRuns(TOUR));
+  it('plays at once on replay', () => {
+    const { result } = renderRuns('swap', false);
 
     act(() => result.current.playAgain());
     expect(result.current.playing).toBe(true);
-
-    act(() => result.current.onRunEnd(result.current.replay));
+    expect(result.current.entering).toBe(false);
+    endRun(result);
     expect(result.current.playing).toBe(false);
   });
 
-  it('starts collapsed when the card was never expanded', () => {
-    const { result } = renderHook(() => useIntroRuns(TOUR));
+  it('starts with a pause as the user comes to the card', () => {
+    const { result } = renderRuns('swap', false);
+    expect(result.current.entering).toBe(true);
 
-    expect(result.current.collapsed).toBe(true);
+    act(() => result.current.playAgain());
+    act(() => mockTabListener?.(false));
+    act(() => mockTabListener?.(true));
+    expect(result.current.entering).toBe(true);
   });
 
-  it('opens expanded when the card was left expanded, as after a reload', () => {
-    mockSyncStore.set(EXPANDED_KEY, true);
-    const { result } = renderHook(() => useIntroRuns(TOUR));
+  it('starts a run over when the pointer leaves a feature that stopped it', () => {
+    const { result } = renderRuns('swap', false);
+    act(() => result.current.playAgain());
 
-    expect(result.current.collapsed).toBe(false);
+    act(() => result.current.setHoveredFeature(1));
+    wait(FEATURE_SETTLE_MS);
+    expect(result.current.settledFeature).toBe(1);
+    expect(result.current.replay).toBe(1);
+
+    act(() => result.current.setHoveredFeature(undefined));
+    wait(FEATURE_LINGER_MS);
+    expect(result.current.settledFeature).toBeUndefined();
+    expect(result.current.replay).toBe(2);
+
+    // After a run has ended, the demo goes back to its last moment instead.
+    endRun(result);
+    act(() => result.current.setHoveredFeature(1));
+    wait(FEATURE_SETTLE_MS);
+    act(() => result.current.setHoveredFeature(undefined));
+    wait(FEATURE_LINGER_MS);
+    expect(result.current.settledFeature).toBeUndefined();
+    expect(result.current.replay).toBe(2);
   });
 
-  it('remembers a toggle on both cards and across a page switch', () => {
-    const swap = renderHook(() =>
-      useIntroRuns(ESpotlightTour.swapProviderIntroDemo),
-    );
-    const twap = renderHook(() => useIntroRuns(TOUR));
+  it('stays with a feature for a while after the pointer has left', () => {
+    const { result } = renderRuns('swap', false);
+    act(() => result.current.setHoveredFeature(0));
+    wait(FEATURE_SETTLE_MS);
 
-    act(() => swap.result.current.toggleCollapsed());
-    expect(swap.result.current.collapsed).toBe(false);
-    expect(twap.result.current.collapsed).toBe(false);
-    expect(mockSyncStore.get(EXPANDED_KEY)).toBe(true);
+    act(() => result.current.setHoveredFeature(undefined));
+    wait(FEATURE_LINGER_MS - 1);
+    expect(result.current.settledFeature).toBe(0);
 
-    // The page switch: the card goes away, and another one comes.
-    swap.unmount();
-    twap.unmount();
-    const next = renderHook(() => useIntroRuns(TOUR));
-    expect(next.result.current.collapsed).toBe(false);
-
-    act(() => next.result.current.toggleCollapsed());
-    expect(next.result.current.collapsed).toBe(true);
-    expect(mockSyncStore.get(EXPANDED_KEY)).toBe(false);
+    // Another feature takes over without that wait.
+    act(() => result.current.setHoveredFeature(2));
+    wait(FEATURE_SETTLE_MS);
+    expect(result.current.settledFeature).toBe(2);
   });
 
-  it('lets go of the step when the card collapses, without a replay', () => {
-    jest.useFakeTimers();
-    mockSyncStore.set(EXPANDED_KEY, true);
-    const { result } = renderHook(() => useIntroRuns(TOUR));
+  it('stays with the feature the keyboard is on as the pointer passes', () => {
+    const { result } = renderRuns('swap', false);
+    act(() => result.current.playAgain());
+    act(() => result.current.setFocusedFeature(1));
+    wait(FEATURE_SETTLE_MS);
+    expect(result.current.settledFeature).toBe(1);
 
-    // The pointer rests on a step while the first run plays.
-    act(() => result.current.setHoveredStep(1));
-    act(() => {
-      jest.advanceTimersByTime(100);
+    act(() => result.current.setHoveredFeature(1));
+    act(() => result.current.setHoveredFeature(undefined));
+    wait(FEATURE_LINGER_MS);
+    expect(result.current.settledFeature).toBe(1);
+    expect(result.current.replay).toBe(1);
+
+    // The pointer goes first on another feature, and then the keyboard's is back.
+    act(() => result.current.setHoveredFeature(2));
+    wait(FEATURE_SETTLE_MS);
+    expect(result.current.settledFeature).toBe(2);
+    act(() => result.current.setHoveredFeature(undefined));
+    wait(FEATURE_LINGER_MS);
+    expect(result.current.settledFeature).toBe(1);
+
+    // The keyboard goes on while the pointer is still there.
+    act(() => result.current.setHoveredFeature(1));
+    act(() => result.current.setFocusedFeature(undefined));
+    wait(FEATURE_LINGER_MS);
+    expect(result.current.settledFeature).toBe(1);
+    act(() => result.current.setHoveredFeature(undefined));
+    wait(FEATURE_LINGER_MS);
+    expect(result.current.settledFeature).toBeUndefined();
+    expect(result.current.replay).toBe(2);
+  });
+
+  it('follows whichever of the pointer and the keyboard moved last', () => {
+    const { result } = renderRuns('swap', false);
+    act(() => result.current.setHoveredFeature(0));
+    wait(FEATURE_SETTLE_MS);
+
+    // The pointer rests there while the keyboard goes through the others.
+    act(() => result.current.setFocusedFeature(1));
+    wait(FEATURE_SETTLE_MS);
+    expect(result.current.settledFeature).toBe(1);
+    act(() => result.current.setFocusedFeature(undefined));
+    act(() => result.current.setFocusedFeature(2));
+    wait(FEATURE_SETTLE_MS);
+    expect(result.current.settledFeature).toBe(2);
+
+    // Out of the cells, it leaves the one the pointer is still on.
+    act(() => result.current.setFocusedFeature(undefined));
+    wait(FEATURE_SETTLE_MS);
+    expect(result.current.settledFeature).toBe(0);
+  });
+
+  it('lets the feature go at once for a new run', () => {
+    const { result } = renderRuns('swap', false);
+    const pointAtFeatureAndLeave = () => {
+      act(() => result.current.setHoveredFeature(1));
+      wait(FEATURE_SETTLE_MS);
+      act(() => result.current.setHoveredFeature(undefined));
+    };
+
+    pointAtFeatureAndLeave();
+    act(() => result.current.playAgain());
+    expect(result.current.settledFeature).toBeUndefined();
+    wait(FEATURE_LINGER_MS);
+    expect(result.current.replay).toBe(1);
+
+    // The run for the user's return keeps its pause.
+    pointAtFeatureAndLeave();
+    act(() => mockTabListener?.(false));
+    wait(FEATURE_LINGER_MS);
+    expect(result.current.replay).toBe(2);
+    expect(result.current.entering).toBe(true);
+  });
+});
+
+describe('FeatureCells', () => {
+  it('names each cell by its title and describes it by its sentence', () => {
+    const cells = createElement(FeatureCells, {
+      features: [
+        { icon: 'HandCoinsSolid', title: 'Deep liquidity', desc: 'Many DEXs' },
+        { icon: 'Shield2CheckSolid', title: 'MEV protection', desc: 'No bots' },
+      ],
+      activeFeature: 0,
+      // Which of the two texts shows makes no difference.
+      explainedFeature: 1,
+      onHoverFeature: jest.fn(),
+      onFocusFeature: jest.fn(),
     });
-    expect(result.current.settledStep).toBe(1);
+    // Both tabs can be in the page at once, each with cells of its own.
+    render(createElement('div', null, cells, cells));
 
-    // Collapsed from the keyboard with the pointer still on the step. The
-    // cells stop answering the pointer, so moving away sends no leave.
-    act(() => result.current.toggleCollapsed());
-    act(() => {
-      jest.advanceTimersByTime(100);
-    });
-
-    // Expanded again with the pointer elsewhere: no step holds the demo.
-    act(() => result.current.toggleCollapsed());
-    expect(result.current.collapsed).toBe(false);
-    expect(result.current.hoveredStep).toBeUndefined();
-    expect(result.current.settledStep).toBeUndefined();
-    // Collapsed, the demo went on from where it was rather than replaying.
-    expect(result.current.replay).toBe(0);
-    expect(result.current.playing).toBe(true);
-  });
-
-  it('reads the storage once, since desktop reads it over blocking IPC', () => {
-    renderHook(() => useIntroRuns(TOUR)).unmount();
-    renderHook(() => useIntroRuns(TOUR));
-
-    expect(mockGetBoolean).toHaveBeenCalledTimes(1);
+    for (const [name, description] of [
+      ['Deep liquidity', 'Many DEXs'],
+      ['MEV protection', 'No bots'],
+    ]) {
+      expect(screen.getAllByRole('group', { name, description })).toHaveLength(
+        2,
+      );
+    }
+    const ids = [...document.querySelectorAll('[id]')].map(({ id }) => id);
+    expect(new Set(ids).size).toBe(ids.length);
   });
 });

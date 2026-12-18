@@ -21,16 +21,19 @@ import {
   useScrollContentTabBarOffset,
   useTheme,
 } from '@onekeyhq/components';
-import { TabBar } from '@onekeyhq/components/src/composite/TabBar';
-import { BRAND_FONT_NATIVE_FAMILY } from '@onekeyhq/components/src/hocs/Provider/fonts/brandFont';
 import { useTabBarHeight } from '@onekeyhq/components/src/layouts/Page/hooks';
 import type { IAppPagerRef } from '@onekeyhq/kit/src/components/AppPager/types';
 import { useAppPagerController } from '@onekeyhq/kit/src/components/AppPager/useAppPagerController';
+import { useTradingTabStyle } from '@onekeyhq/kit/src/components/useTradingTabStyle';
 import { useMarketWatchListV2Atom } from '@onekeyhq/kit/src/states/jotai/contexts/marketV2';
 import { MARKET_TOP_COINS_CATEGORY_ID } from '@onekeyhq/shared/src/consts/marketConsts';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
+import {
+  MARKET_TAB_INSET,
+  MarketMobileTabs,
+} from '../../components/MarketMobileTabs';
 import {
   MARKET_HIGHLIGHT_MOBILE_HEADER_HEIGHT,
   MarketHighlightStrip,
@@ -96,7 +99,6 @@ import type {
   CollapsiblePagerViewOnPageScrollStateChangedEvent,
   CollapsiblePagerViewOnPageSelectedEvent,
 } from 'react-native-pager-view';
-import type { SharedValue } from 'react-native-reanimated';
 
 interface IMobileLayoutProps {
   filterBarProps: IMarketFilterBarProps;
@@ -198,7 +200,6 @@ function getMarketHomeTabBarLayout(
 interface IMarketHomeTabBarProps {
   layout: ReturnType<typeof getMarketHomeTabBarLayout>;
   tabNames: string[];
-  focusedTab: SharedValue<string>;
   onTabPress: (name: string) => void;
   useNativeTabBar: boolean;
   useNativeCategorySubHeader: boolean;
@@ -207,7 +208,6 @@ interface IMarketHomeTabBarProps {
 function MarketHomeTabBar({
   layout,
   tabNames,
-  focusedTab,
   onTabPress,
   useNativeTabBar,
   useNativeCategorySubHeader,
@@ -317,19 +317,14 @@ function MarketHomeTabBar({
 
   return (
     <YStack pointerEvents="box-none" bg="$bgApp">
-      <YStack bg="$bgApp" height={MARKET_TAB_BAR_HEIGHT}>
-        {useNativeTabBar ? null : (
-          <TabBar
-            focusedTab={focusedTab}
-            tabNames={tabNames}
-            onTabPress={onTabPress}
-            scrollable
-            keepFocusedTabVisible
-            directTabPressAnimation
-            directTabPressAnimationMode="instant"
-          />
-        )}
-      </YStack>
+      <MarketMobileTabs
+        height={MARKET_TAB_BAR_HEIGHT}
+        tabNames={tabNames}
+        selectedTab={ctx.activeTabName}
+        onTabPress={onTabPress}
+        testIDPrefix="market-native-tab"
+        nativeOverlay={useNativeTabBar}
+      />
       {secondaryHeaderHeight > 0 ? (
         <YStack
           height={secondaryHeaderHeight}
@@ -447,7 +442,6 @@ function MobileLayoutComponent({
   const {
     initialIndex,
     selectedIndexRef: activeIndexRef,
-    focusedTab,
     focusedName: activeTabName,
     selectIndex: updateActivePage,
     jumpToTab,
@@ -463,6 +457,7 @@ function MobileLayoutComponent({
       ? visibleTabName
       : activeTabName || tabNames[0] || '';
   const theme = useTheme();
+  const tabStyle = useTradingTabStyle(MARKET_TAB_BAR_HEIGHT, MARKET_TAB_INSET);
   const nativeTabBar = useMemo<CollapsiblePagerNativeTabBarConfig | undefined>(
     () =>
       platformEnv.isNative
@@ -473,25 +468,10 @@ function MobileLayoutComponent({
               accessibilityLabel: name,
               testID: `market-native-tab-${index}`,
             })),
-            style: {
-              height: MARKET_TAB_BAR_HEIGHT,
-              // Native tab buttons pad their label 8pt on each side, so a 12pt
-              // bar inset puts the first label on the 20pt edge the chips and
-              // column headers use.
-              contentPaddingHorizontal: 12,
-              itemSpacing: 8,
-              fontSize: 16,
-              fontFamily: BRAND_FONT_NATIVE_FAMILY.medium,
-              backgroundColor: theme.bgApp.val,
-              activeTextColor: theme.text.val,
-              inactiveTextColor: theme.textSubdued.val,
-              indicatorColor: theme.text.val,
-              indicatorHeight: 2,
-              indicatorBottom: 0,
-            },
+            style: tabStyle,
           }
         : undefined,
-    [tabNames, theme.bgApp.val, theme.text.val, theme.textSubdued.val],
+    [tabNames, tabStyle],
   );
   const {
     bannerList,
@@ -955,7 +935,6 @@ function MobileLayoutComponent({
               <MarketHomeTabBar
                 layout={tabBarLayout}
                 tabNames={tabNames}
-                focusedTab={focusedTab}
                 onTabPress={handleTabPress}
                 useNativeTabBar={Boolean(nativeTabBar)}
                 useNativeCategorySubHeader={Boolean(nativeSubHeader)}

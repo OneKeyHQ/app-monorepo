@@ -32,6 +32,10 @@ jest.mock('react-native-reanimated', () => {
   const { useRef } = jest.requireActual<typeof import('react')>('react');
   return { useSharedValue: <T,>(value: T) => useRef({ value }).current };
 });
+jest.mock(
+  '@onekeyhq/kit/src/components/InPageTwoColumn/useSteppedMotion',
+  () => ({}),
+);
 jest.mock('@onekeyhq/components', () => {
   const React = jest.requireActual<typeof import('react')>('react');
   const Stack = ({
@@ -48,6 +52,7 @@ jest.mock('@onekeyhq/components', () => {
     </div>
   );
   return {
+    useTabSceneWindow: () => ({ width: 402, height: 874 }),
     Stack,
     XStack: Stack,
     YStack: Stack,
@@ -76,6 +81,7 @@ jest.mock('@onekeyhq/components', () => {
     useInPageDialog: () => ({}),
     EInPageDialogType: {},
     useSafeAreaInsets: () => ({ top: 0, bottom: 0 }),
+    useScrollContentTabBarOffset: () => undefined,
     usePageWidth: () => 402,
   };
 });

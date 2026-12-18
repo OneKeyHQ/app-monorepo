@@ -44,6 +44,7 @@ jest.mock('../logger/logger', () => ({
 
 jest.mock('../logger/scopes/app/scenes/networkFilter', () => ({
   isEnableLogNetwork: () => false,
+  getRestrictedNetworkLogRoute: () => undefined,
 }));
 
 jest.mock('../locale/appLocale', () => ({

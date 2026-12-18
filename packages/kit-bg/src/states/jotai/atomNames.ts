@@ -45,7 +45,6 @@ export enum EAtomNames {
   spotlightPersistAtom = 'spotlightPersistAtom',
   onboardingConnectWalletLoadingAtom = 'onboardingConnectWalletLoadingAtom',
   onboardingCloudBackupListRefreshAtom = 'onboardingCloudBackupListRefreshAtom',
-  isOnBoardingOpenAtom = 'isOnBoardingOpenAtom',
   inAppNotificationAtom = 'inAppNotificationAtom',
   privacyChainAtom = 'privacyChainAtom',
   swapLimitOrdersLoadingAtom = 'swapLimitOrdersLoadingAtom',

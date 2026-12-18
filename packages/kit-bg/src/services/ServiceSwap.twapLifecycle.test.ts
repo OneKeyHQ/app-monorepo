@@ -2,9 +2,13 @@ import { Interface, defaultAbiCoder } from '@ethersproject/abi';
 import { AddressZero, HashZero } from '@ethersproject/constants';
 import axios from 'axios';
 
-import { OneKeyServerApiError } from '@onekeyhq/shared/src/errors';
+import {
+  OneKeyLocalError,
+  OneKeyServerApiError,
+} from '@onekeyhq/shared/src/errors';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
+  applySwapTwapTerms,
   getSwapTwapOrderRetainedAllowance,
   getSwapTwapTradeAgainPrefill,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
@@ -27,6 +31,7 @@ import {
   COMPOSABLE_COW_ADDRESS,
   COW_SHED_FACTORY_ADDRESS,
   COW_TWAP_HANDLER_ADDRESS,
+  EVM_NATIVE_TOKEN_ADDRESS,
   buildSwapTwapOrderId,
   computeComposableCowOrderHash,
   getTwapShed,
@@ -48,6 +53,11 @@ const TWAP_SALT = `0x${'22'.repeat(32)}`;
 const CREATE_TX_ID = `0x${'33'.repeat(32)}`;
 const CANCEL_TX_ID = `0x${'44'.repeat(32)}`;
 const USER_ADDRESS = '0x99f2c780ff000000000000000000000000000001';
+const USDC = '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48';
+const WETH = '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2';
+const DAI = '0x6b175474e89094c44da98b954eedeac495271d0f';
+
+const uint256 = (value: number) => `0x${value.toString(16).padStart(64, '0')}`;
 
 function buildOrder(
   overrides: Partial<ISwapTwapLocalOrder> = {},
@@ -181,12 +191,16 @@ function flatOrder(hash = SINGLE_ORDER_HASH) {
   };
 }
 
-function verifiedOrder() {
+function verifiedOrder(
+  stateOverrides: Partial<ISwapTwapOrderState> = {},
+  orderOverrides: Partial<ISwapTwapLocalOrder> = {},
+) {
   const state = buildServerState({
     active: true,
     status: ESwapTwapOrderStatus.OPEN,
     t0: 1000,
     endTime: 8200,
+    ...stateOverrides,
   });
   const twapStaticInput = defaultAbiCoder.encode(
     [
@@ -216,6 +230,7 @@ function verifiedOrder() {
     cowTwapHash,
     allowanceTarget: COW_VAULT_RELAYER_ADDRESS,
     lastState: { ...state, singleOrderHash: cowTwapHash },
+    ...orderOverrides,
   });
 }
 
@@ -272,7 +287,15 @@ function createService(initialOrders: ISwapTwapLocalOrder[] = []) {
       return updated;
     },
   );
-  const proxyRPCCall = jest.fn().mockResolvedValue([null]);
+  const proxyRPCCall = jest.fn(
+    async ({ request }: { request: { params: unknown[] } }) => {
+      const call = request.params[0] as { to?: string; data?: string };
+      // decimals()
+      return call.data === '0x313ce567'
+        ? [uint256(call.to === USDC ? 6 : 18)]
+        : [null];
+    },
+  ) as jest.Mock;
   const service = new ServiceSwap({
     backgroundApi: {
       serviceDApp: { proxyRPCCall },
@@ -512,6 +535,38 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     expect(apiError).toMatchObject({ autoToast: false });
   });
 
+  it.each([
+    ['pending', ESwapTwapOrderStatus.OPEN],
+    ['success', ESwapTwapOrderStatus.FILLED],
+    ['partiallyFilled', ESwapTwapOrderStatus.PARTIALLY_FILLED],
+    ['expired', ESwapTwapOrderStatus.EXPIRED],
+    ['canceled', ESwapTwapOrderStatus.CANCELLED],
+  ])(
+    'reconciles a %s parent without remapping its parts',
+    async (status, expected) => {
+      const order = buildOrder();
+      const { service, post, ordersById } = createService([order]);
+      const parts = buildServerState().parts;
+      post.mockResolvedValueOnce({
+        data: { code: 0, data: [{ ...flatOrder(), status, parts }] },
+      });
+
+      const [refreshed] = await service.refreshTwapOrders(scope);
+
+      expect(refreshed.lastState?.status).toBe(expected);
+      expect(ordersById.get(order.id)?.lastState?.status).toBe(expected);
+      expect(refreshed.lastState?.parts[0].status).toBe('cancelled');
+    },
+  );
+
+  it('rejects unsupported parent states even when they are valid for other swaps', async () => {
+    const { service, post } = createService();
+    post.mockResolvedValueOnce({
+      data: { code: 0, data: [{ ...flatOrder(), status: 'refunded' }] },
+    });
+    expect(await service.refreshTwapOrders(scope)).toEqual([]);
+  });
+
   it('loads TWAP orders from the list and uses each item state', async () => {
     const state = buildServerState({
       status: ESwapTwapOrderStatus.OPEN,
@@ -739,6 +794,228 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     expect(await service.refreshTwapOrders(scope)).toEqual([]);
   });
 
+  it.each([
+    ['a malformed buy address', { toToken: { contractAddress: 1 } }],
+    ['no buy address', { toToken: { contractAddress: undefined } }],
+    ['an empty buy address', { toToken: { contractAddress: '' } }],
+    [
+      'a native flag in place of the buy address',
+      { toToken: { contractAddress: '', isNative: true } },
+    ],
+    ['another buy contract', { toToken: { contractAddress: USDC } }],
+    [
+      'a native flag in place of the sell address',
+      { fromToken: { contractAddress: '', isNative: true } },
+    ],
+    ['another sell contract', { fromToken: { contractAddress: WETH } }],
+  ] as [string, { fromToken?: object; toToken?: object }][])(
+    'skips a listed order with %s and keeps the cached one',
+    async (_, changes) => {
+      const cached = verifiedOrder();
+      if (!cached.lastState) throw new OneKeyLocalError('missing state');
+      const { service, post, ordersById } = createService([cached]);
+      const row = buildRemoteOrder(cached, cached.lastState);
+      const other = flatOrder(`0x${'77'.repeat(32)}`);
+      post.mockResolvedValueOnce({
+        data: {
+          data: [
+            {
+              ...row,
+              fromToken: { ...row.fromToken, ...changes.fromToken },
+              toToken: { ...row.toToken, ...changes.toToken },
+            },
+            other,
+          ],
+        },
+      });
+      const orders = await service.refreshTwapOrders(scope);
+      expect(orders).toHaveLength(2);
+      expect(ordersById.get(cached.id)).toEqual(cached);
+      expect(orders.find((item) => item.id === cached.id)).toEqual(cached);
+    },
+  );
+
+  it.each([
+    ['created here', {}],
+    ['recovered from the list', { accountId: undefined }],
+  ])(
+    'does not let the list change the tokens of an order %s',
+    async (_, overrides) => {
+      const cached = verifiedOrder(
+        { active: false, status: ESwapTwapOrderStatus.CANCELLED },
+        overrides,
+      );
+      const replaced = verifiedOrder({
+        buyToken: DAI,
+        active: false,
+        status: ESwapTwapOrderStatus.CANCELLED,
+      });
+      if (!replaced.lastState) throw new OneKeyLocalError('missing state');
+      const { service, post, ordersById } = createService([cached]);
+      // The same order ID and symbol, with another contract everywhere.
+      post.mockResolvedValueOnce({
+        data: {
+          data: [
+            {
+              ...buildRemoteOrder(replaced, replaced.lastState),
+              cowTwapHash: cached.cowTwapHash,
+              toToken: { ...cached.toToken, contractAddress: DAI },
+            },
+          ],
+        },
+      });
+      const [order] = await service.refreshTwapOrders(scope);
+      expect(order).toEqual(cached);
+      expect(ordersById.get(cached.id)).toEqual(cached);
+      expect(getSwapTwapTradeAgainPrefill(order).toToken).toEqual(
+        cached.toToken,
+      );
+    },
+  );
+
+  it('changes the tokens of a known order without terms only when the list proves them', async () => {
+    const proven = verifiedOrder({ buyToken: DAI });
+    if (!proven.lastState) throw new OneKeyLocalError('missing state');
+    const { service, post, ordersById } = createService();
+    const dai = { ...proven.toToken, contractAddress: DAI };
+    const flat = flatOrder(proven.cowTwapHash);
+    const list = async (row: object) => {
+      post.mockResolvedValueOnce({ data: { data: [row] } });
+      const [order] = await service.refreshTwapOrders(scope);
+      return order.toToken.contractAddress;
+    };
+    expect(await list(flat)).toBe(WETH);
+    expect(await list({ ...flat, toToken: dai })).toBe(WETH);
+    expect(ordersById.get(proven.id)?.toToken.contractAddress).toBe(WETH);
+    expect(
+      await list({
+        ...buildRemoteOrder(proven, proven.lastState),
+        toToken: dai,
+      }),
+    ).toBe(DAI);
+  });
+
+  it.each([
+    ['sell', { sellToken: 1 }],
+    ['buy', { buyToken: {} }],
+  ])(
+    'skips only the listed row whose state has a malformed %s address',
+    async (_, addresses) => {
+      const { service, post } = createService();
+      const other = flatOrder(`0x${'77'.repeat(32)}`);
+      post.mockResolvedValueOnce({
+        data: {
+          data: [
+            {
+              ...flatOrder(),
+              twapState: { ...buildServerState(), ...addresses },
+            },
+            other,
+          ],
+        },
+      });
+      const orders = await service.refreshTwapOrders(scope);
+      expect(orders.map((item) => item.cowTwapHash)).toEqual([
+        other.cowTwapHash,
+      ]);
+    },
+  );
+
+  it('lists a flat order whose own buy token says that it buys ETH', async () => {
+    const { service, post } = createService();
+    const row = flatOrder();
+    post.mockResolvedValueOnce({
+      data: {
+        data: [
+          {
+            ...row,
+            buyToken: EVM_NATIVE_TOKEN_ADDRESS,
+            toToken: {
+              ...row.toToken,
+              contractAddress: '',
+              isNative: undefined,
+            },
+          },
+        ],
+      },
+    });
+    const [order] = await service.refreshTwapOrders(scope);
+    expect(order.toToken).toMatchObject({ symbol: 'ETH', isNative: true });
+  });
+
+  it('replaces a stored order whose token cannot be read', async () => {
+    const order = verifiedOrder();
+    if (!order.lastState) throw new OneKeyLocalError('missing state');
+    const { service, post } = createService([
+      {
+        ...order,
+        toToken: { ...order.toToken, contractAddress: 1 as unknown as string },
+      },
+    ]);
+    await expect(service.getTwapOrders(scope)).resolves.toHaveLength(1);
+    post.mockResolvedValueOnce({
+      data: { data: [buildRemoteOrder(order, order.lastState)] },
+    });
+    const [refreshed] = await service.refreshTwapOrders(scope);
+    expect(refreshed.toToken).toMatchObject({ contractAddress: WETH });
+  });
+
+  it('needs the native flag for a missing buy address without contract data', async () => {
+    const { service, post } = createService();
+    const row = flatOrder();
+    const other = flatOrder(`0x${'77'.repeat(32)}`);
+    post.mockResolvedValueOnce({
+      data: {
+        data: [
+          { ...row, toToken: { ...row.toToken, contractAddress: '' } },
+          {
+            ...other,
+            toToken: { ...row.toToken, contractAddress: '', isNative: true },
+          },
+        ],
+      },
+    });
+    const orders = await service.refreshTwapOrders(scope);
+    expect(orders.map((item) => item.cowTwapHash)).toEqual([other.cowTwapHash]);
+    expect(orders[0].toToken.symbol).toBe('ETH');
+  });
+
+  it.each([
+    [undefined, true],
+    ['', true],
+    ['', undefined],
+    [EVM_NATIVE_TOKEN_ADDRESS, true],
+  ])(
+    'lists an order that buys ETH with the address %s and the native flag %s',
+    async (contractAddress, isNative) => {
+      const order = verifiedOrder({ buyToken: EVM_NATIVE_TOKEN_ADDRESS });
+      if (!order.lastState) throw new OneKeyLocalError('missing state');
+      const { service, post } = createService();
+      post.mockResolvedValueOnce({
+        data: {
+          data: [
+            {
+              ...buildRemoteOrder(order, order.lastState),
+              toToken: {
+                ...order.toToken,
+                contractAddress,
+                symbol: 'USDT',
+                isNative,
+              },
+            },
+          ],
+        },
+      });
+      const [listed] = await service.refreshTwapOrders(scope);
+      expect(listed.toToken).toMatchObject({
+        contractAddress: contractAddress ?? '',
+        symbol: 'ETH',
+        decimals: 18,
+        isNative: true,
+      });
+    },
+  );
+
   it.each([false, true])(
     'clears only the failed cancel hash when replaced=%s',
     async (replaced) => {
@@ -797,6 +1074,7 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
       await service.prepareTwapOrderApproval({
         orderId: order.id,
         accountId: 'account',
+        expectedToken: USDC,
         expectedSpender: COMPOSABLE_COW_POLLER_ADDRESS,
         action: { type: 'revoke', retainedAmount },
       }),
@@ -818,6 +1096,7 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
       ...scope,
       networkId: order.networkId,
       tokenAddress: order.fromToken.contractAddress,
+      tokenDecimals: 6,
       additionalSellAmount: '0',
     };
     expect(await service.computeTwapRequiredAllowance(params)).toMatchObject({
@@ -936,6 +1215,69 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     ).rejects.toThrow();
   });
 
+  it('returns a quote with the precision of the contracts', async () => {
+    const { service } = createService();
+    const client = await service.getClient(EServiceEndpointEnum.Swap);
+    const { fromToken: usdc, toToken: weth } = buildOrder();
+    jest.spyOn(client, 'get').mockResolvedValueOnce({
+      data: {
+        code: 0,
+        data: [
+          {
+            info: { provider: SWAP_TWAP_PROVIDER, providerName: 'CoW Swap' },
+            fromTokenInfo: usdc,
+            toTokenInfo: { ...weth, decimals: 16 },
+            fromAmount: '3',
+            toAmount: '0.002',
+          },
+        ],
+      },
+    });
+    const quote = await service.fetchTwapQuote({
+      fromToken: usdc,
+      toToken: weth,
+      fromTokenAmount: '3',
+      userAddress: USER_ADDRESS,
+      numberOfParts: 2,
+      timeBetweenParts: 3600,
+      priceProtectionPercent: 5,
+    });
+    expect(quote?.fromTokenInfo.decimals).toBe(6);
+    expect(quote?.toTokenInfo.decimals).toBe(18);
+  });
+
+  it('drops a wrapper hint from a quote that does not wrap', async () => {
+    const { service } = createService();
+    const client = await service.getClient(EServiceEndpointEnum.Swap);
+    const { fromToken: usdc, toToken: weth } = buildOrder();
+    jest.spyOn(client, 'get').mockResolvedValueOnce({
+      data: {
+        code: 0,
+        data: [
+          {
+            info: { provider: SWAP_TWAP_PROVIDER, providerName: 'CoW Swap' },
+            fromTokenInfo: weth,
+            toTokenInfo: usdc,
+            shouldWrappedToken: { ...weth, decimals: 20 },
+            fromAmount: '1',
+            toAmount: '3000',
+          },
+        ],
+      },
+    });
+    const quote = await service.fetchTwapQuote({
+      fromToken: weth,
+      toToken: usdc,
+      fromTokenAmount: '1',
+      userAddress: USER_ADDRESS,
+      numberOfParts: 2,
+      timeBetweenParts: 3600,
+      priceProtectionPercent: 5,
+    });
+    expect(quote?.toAmount).toBe('3000');
+    expect(quote?.shouldWrappedToken).toBeUndefined();
+  });
+
   it('merges a concurrent cancel on the second order while writing the first list item', async () => {
     const first = buildOrder();
     const hash = `0x${'ac'.repeat(32)}`;
@@ -1019,6 +1361,7 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
       networkId: 'evm--1',
       userAddress: USER_ADDRESS,
       tokenAddress: existingOpenOrder.fromToken.contractAddress,
+      tokenDecimals: 6,
       additionalSellAmount: '100',
     });
 
@@ -1030,7 +1373,10 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
   });
 
   it('keeps the approved spender and skips increases, stale previews and mismatched owners', async () => {
-    const order = buildOrder({ allowanceTarget: COW_VAULT_RELAYER_ADDRESS });
+    const order = buildOrder({
+      allowanceTarget: COW_VAULT_RELAYER_ADDRESS,
+      lastState: buildServerState({ status: ESwapTwapOrderStatus.OPEN }),
+    });
     const other = buildOrder({
       id: 'other',
       allowanceTarget: COW_VAULT_RELAYER_ADDRESS,
@@ -1052,6 +1398,7 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     const params = {
       orderId: order.id,
       accountId: 'account',
+      expectedToken: USDC,
       expectedSpender: COW_VAULT_RELAYER_ADDRESS,
       action: { type: 'revoke', retainedAmount: '12' } as const,
     };
@@ -1061,6 +1408,9 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
         expectedSpender: COMPOSABLE_COW_POLLER_ADDRESS,
       }),
     ).rejects.toThrow(/spender/);
+    await expect(
+      service.prepareTwapOrderApproval({ ...params, expectedToken: DAI }),
+    ).rejects.toThrow(/token changed/);
     expect(read).not.toHaveBeenCalled();
     expect(await service.prepareTwapOrderApproval(params)).toMatchObject({
       spender: COW_VAULT_RELAYER_ADDRESS,
@@ -1078,9 +1428,23 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     expect(
       await service.prepareTwapOrderApproval({
         ...params,
-        action: { type: 'approve', additionalSellAmount: '3' },
+        action: {
+          type: 'approve',
+          retainedAmount: '12',
+          additionalSellAmount: '3',
+        },
       }),
     ).toMatchObject({ spender: COW_VAULT_RELAYER_ADDRESS, amount: '15' });
+    await expect(
+      service.prepareTwapOrderApproval({
+        ...params,
+        action: {
+          type: 'approve',
+          retainedAmount: '0',
+          additionalSellAmount: '3',
+        },
+      }),
+    ).rejects.toThrow(/retained amount changed/);
     read.mockResolvedValue(response);
     await expect(
       service.prepareTwapOrderApproval({
@@ -1101,6 +1465,211 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
       .mockResolvedValue('0xother');
     await expect(service.prepareTwapOrderApproval(params)).rejects.toThrow();
   });
+
+  it('reads the precision and native flag of a listed token from its contract address', async () => {
+    const { service, post } = createService();
+    const row = flatOrder();
+    post.mockResolvedValueOnce({
+      data: {
+        data: [{ ...row, fromToken: { ...row.fromToken, isNative: true } }],
+      },
+    });
+    const [order] = await service.refreshTwapOrders(scope);
+    expect(order.fromToken).toMatchObject({ decimals: 6, isNative: false });
+    expect(
+      await service.computeTwapRequiredAllowance({
+        ...scope,
+        networkId: order.networkId,
+        tokenAddress: order.fromToken.contractAddress,
+        tokenDecimals: 6,
+        additionalSellAmount: '0',
+      }),
+    ).toMatchObject({ retainedAmount: '12' });
+  });
+
+  it('sizes a listed WETH order with the precision of the contract', async () => {
+    // 6 WETH, listed as if WETH had 16 decimals.
+    const { service, post } = createService();
+    post.mockResolvedValue({
+      data: {
+        data: [
+          {
+            ...flatOrder(),
+            fromToken: { ...buildOrder().toToken, decimals: 16 },
+            toToken: buildOrder().fromToken,
+            fromAmount: '6000000000000000000',
+          },
+        ],
+      },
+    });
+    const [listed] = await service.refreshTwapOrders(scope);
+    expect(listed.fromTokenAmount).toBe('6');
+    expect(getSwapTwapTradeAgainPrefill(listed)).toMatchObject({
+      fromToken: { decimals: 18 },
+      fromTokenAmount: '6',
+    });
+  });
+
+  it.each([
+    ['filled a part', { executedSellAmount: '1500000' }, {}],
+    ['ended', { status: ESwapTwapOrderStatus.EXPIRED }, {}],
+    ['is being cancelled', {}, { cancelTxId: CANCEL_TX_ID }],
+  ])(
+    'rejects a top-up when the order %s after it was shown',
+    async (_, state, changes) => {
+      const open = { status: ESwapTwapOrderStatus.OPEN };
+      const order = buildOrder({
+        lastState: buildServerState({ ...open, ...state }),
+        ...changes,
+      });
+      const { service } = createService([order]);
+      jest.spyOn(service, 'fetchApproveAllowanceForDisplay').mockResolvedValue({
+        isApproved: true,
+        allowanceTarget: COMPOSABLE_COW_POLLER_ADDRESS,
+        approveAmounted: '0',
+        shouldApproveAmount: '0',
+      });
+      await expect(
+        service.prepareTwapOrderApproval({
+          orderId: order.id,
+          accountId: 'account',
+          expectedToken: USDC,
+          expectedSpender: COMPOSABLE_COW_POLLER_ADDRESS,
+          action: {
+            type: 'approve',
+            retainedAmount: '0',
+            additionalSellAmount: '3',
+          },
+        }),
+      ).rejects.toThrow('remaining amount changed');
+    },
+  );
+
+  it.each([
+    [
+      'sold a part',
+      {
+        lastState: buildServerState({
+          status: ESwapTwapOrderStatus.OPEN,
+          executedSellAmount: '1500000',
+        }),
+      },
+    ],
+    ['was cancelled', { cancelTxId: CANCEL_TX_ID }],
+  ])(
+    'rejects a top-up when the order %s while the allowance was read',
+    async (_, changes) => {
+      const order = buildOrder({
+        lastState: buildServerState({ status: ESwapTwapOrderStatus.OPEN }),
+      });
+      const { service, ordersById } = createService([order]);
+      jest
+        .spyOn(service, 'fetchApproveAllowanceForDisplay')
+        .mockImplementation(async () => {
+          ordersById.set(order.id, { ...order, ...changes });
+          return {
+            isApproved: true,
+            allowanceTarget: COMPOSABLE_COW_POLLER_ADDRESS,
+            approveAmounted: '0',
+            shouldApproveAmount: '0',
+          };
+        });
+      await expect(
+        service.prepareTwapOrderApproval({
+          orderId: order.id,
+          accountId: 'account',
+          expectedToken: USDC,
+          expectedSpender: COMPOSABLE_COW_POLLER_ADDRESS,
+          action: {
+            type: 'approve',
+            retainedAmount: '0',
+            additionalSellAmount: '3',
+          },
+        }),
+      ).rejects.toThrow('remaining amount changed');
+    },
+  );
+
+  it('rejects an approval sized with a precision the contract does not have', async () => {
+    // 3 USDC, cached and shown as 0.03.
+    const usdc = { ...buildOrder().fromToken, decimals: 8 };
+    const open = buildServerState({ status: ESwapTwapOrderStatus.OPEN });
+    const order = buildOrder({ fromToken: usdc, lastState: open });
+    const other = buildOrder({ id: 'other', fromToken: usdc, lastState: open });
+    const { service } = createService([order, other]);
+    jest.spyOn(service, 'fetchApproveAllowanceForDisplay').mockResolvedValue({
+      isApproved: true,
+      allowanceTarget: COMPOSABLE_COW_POLLER_ADDRESS,
+      approveAmounted: '0',
+      shouldApproveAmount: '0',
+    });
+    const approve = (retainedAmount: string, additionalSellAmount: string) =>
+      service.prepareTwapOrderApproval({
+        orderId: order.id,
+        accountId: 'account',
+        expectedToken: USDC,
+        expectedSpender: COMPOSABLE_COW_POLLER_ADDRESS,
+        action: { type: 'approve', retainedAmount, additionalSellAmount },
+      });
+    await expect(approve('0.03', '0.03')).rejects.toThrow('amount changed');
+    await expect(approve('3', '0.03')).rejects.toThrow('amount changed');
+    expect(await approve('3', '3')).toMatchObject({
+      amount: '6',
+      tokenInfo: { decimals: 6 },
+    });
+  });
+
+  it.each(['approve', 'revoke'] as const)(
+    'rejects the approval to %s when the sell contract changes meanwhile',
+    async (type) => {
+      const order = buildOrder({
+        lastState: buildServerState({ status: ESwapTwapOrderStatus.OPEN }),
+      });
+      const { service, ordersById } = createService([order]);
+      jest
+        .spyOn(service, 'fetchApproveAllowanceForDisplay')
+        .mockImplementation(async () => {
+          ordersById.set(order.id, {
+            ...order,
+            fromToken: { ...order.fromToken, contractAddress: DAI },
+          });
+          return {
+            isApproved: true,
+            allowanceTarget: COMPOSABLE_COW_POLLER_ADDRESS,
+            approveAmounted: type === 'approve' ? '0' : '9',
+            shouldApproveAmount: '0',
+          };
+        });
+      await expect(
+        service.prepareTwapOrderApproval({
+          orderId: order.id,
+          accountId: 'account',
+          expectedToken: USDC,
+          expectedSpender: COMPOSABLE_COW_POLLER_ADDRESS,
+          action:
+            type === 'approve'
+              ? { type, retainedAmount: '0', additionalSellAmount: '3' }
+              : { type, retainedAmount: '0' },
+        }),
+      ).rejects.toThrow('token changed');
+    },
+  );
+
+  it.each([6.5, -1, 1e9])(
+    'does not size an allowance with a precision of %d',
+    async (tokenDecimals) => {
+      const { service } = createService([buildOrder()]);
+      await expect(
+        service.computeTwapRequiredAllowance({
+          ...scope,
+          networkId: 'evm--1',
+          tokenAddress: USDC,
+          tokenDecimals,
+          additionalSellAmount: '1',
+        }),
+      ).rejects.toThrow('unexpected token precision');
+    },
+  );
 
   it('shares a concurrent list request and excludes drafts', async () => {
     const draft = buildOrder({ isBroadcasted: false });
@@ -1150,35 +1719,13 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     };
   }
 
-  it('passes account eligibility to build-tx and propagates a rejection without creating a draft', async () => {
-    const { service, post, ordersById, getDelegationCode } = createService();
-    const apiError = new OneKeyServerApiError({
-      code: 422,
-      message: 'Account not supported',
-    });
-    post.mockRejectedValueOnce(apiError);
-
-    await expect(
-      service.prepareTwapCreateRegistration(buildRegistrationParams()),
-    ).rejects.toBe(apiError);
-    expect(post).toHaveBeenCalledWith(
-      '/swap/v1/build-tx',
-      expect.objectContaining({
-        userAddress: USER_ADDRESS,
-        fromNetworkId: 'evm--1',
-        provider: SWAP_TWAP_PROVIDER,
-      }),
-      { headers: { 'X-OneKey-Wallet-Type': 'hd' } },
-    );
-    expect(getDelegationCode).not.toHaveBeenCalled();
-    expect(ordersById.size).toBe(0);
-  });
-
-  it('accepts a verified server build without a delegation lookup and reuses it on persistence retry', async () => {
+  // What build-tx answers for the quoted schedule.
+  function buildCreateResponse(
+    params: ReturnType<typeof buildRegistrationParams>,
+  ) {
     const fullIface = new Interface([
       'function create((address handler, bytes32 salt, bytes staticInput) params, bool dispatch)',
     ]);
-    const params = buildRegistrationParams();
     const { cowTwap } = params.quote.quoteResultCtx;
     const staticInput = defaultAbiCoder.encode(
       [
@@ -1211,8 +1758,7 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
         true,
       ]),
     };
-    const { service, post, ordersById, getDelegationCode } = createService();
-    post.mockResolvedValueOnce({
+    return {
       data: {
         code: 0,
         data: {
@@ -1220,7 +1766,309 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
           ctx: { twapSalt: TWAP_SALT, twapStaticInput: staticInput },
         },
       },
+    };
+  }
+
+  it('passes account eligibility to build-tx and propagates a rejection without creating a draft', async () => {
+    const { service, post, ordersById, getDelegationCode } = createService();
+    const apiError = new OneKeyServerApiError({
+      code: 422,
+      message: 'Account not supported',
     });
+    post.mockRejectedValueOnce(apiError);
+
+    await expect(
+      service.prepareTwapCreateRegistration(buildRegistrationParams()),
+    ).rejects.toBe(apiError);
+    expect(post).toHaveBeenCalledWith(
+      '/swap/v1/build-tx',
+      expect.objectContaining({
+        userAddress: USER_ADDRESS,
+        fromNetworkId: 'evm--1',
+        provider: SWAP_TWAP_PROVIDER,
+      }),
+      { headers: { 'X-OneKey-Wallet-Type': 'hd' } },
+    );
+    expect(getDelegationCode).not.toHaveBeenCalled();
+    expect(ordersById.size).toBe(0);
+  });
+
+  // Reviewed: 0.002 to receive in 2 parts at 5% protection, so at least
+  // 0.00095 per part.
+  it.each([
+    ['a token minimum', '1', undefined],
+    ['a minimum for 50% protection', '500000000000000', undefined],
+    [
+      'a minimum for an atomic total other than the reviewed one',
+      '95000000000000',
+      '200000000000000',
+    ],
+  ])('rejects %s before build-tx', async (_, minPartLimit, atomicTotal) => {
+    const params = buildRegistrationParams();
+    params.quote.quoteResultCtx.cowTwap.minPartLimit = minPartLimit;
+    const { service, post, ordersById } = createService();
+    post.mockResolvedValueOnce(buildCreateResponse(params));
+
+    await expect(
+      service.prepareTwapCreateRegistration({
+        ...params,
+        quote: {
+          ...params.quote,
+          quoteResultCtx: {
+            ...params.quote.quoteResultCtx,
+            cowSwapQuoteToAmount: atomicTotal,
+          },
+        },
+      }),
+    ).rejects.toThrow('minimum out of range');
+    expect(post).not.toHaveBeenCalled();
+    expect(ordersById.size).toBe(0);
+  });
+
+  it('rejects an order sized with a wrapper precision the contract does not have', async () => {
+    const base = buildRegistrationParams();
+    const wrapper = { ...base.toToken, decimals: 20 };
+    const cowTwap = {
+      ...base.quote.quoteResultCtx.cowTwap,
+      // 300 WETH for the 3 ETH the user entered.
+      partSellAmount: '150000000000000000000',
+      totalSellAmount: '300000000000000000000',
+      minPartLimit: '4275000000',
+    };
+    const params = {
+      ...base,
+      fromToken: wrapper,
+      toToken: base.fromToken,
+      quote: {
+        ...base.quote,
+        fromTokenInfo: wrapper,
+        toTokenInfo: base.fromToken,
+        shouldWrappedToken: wrapper,
+        toAmount: '9000',
+        quoteResultCtx: { cowTwap },
+        raw: { quoteResultCtx: { cowTwap } },
+      },
+    };
+    const { service, post, ordersById } = createService();
+    post.mockResolvedValue(buildCreateResponse(params));
+    const native = {
+      networkId: 'evm--1',
+      contractAddress: '',
+      symbol: 'ETH',
+      decimals: 18,
+      isNative: true,
+    };
+
+    await expect(
+      service.prepareTwapCreateRegistration({ ...params, fromToken: native }),
+    ).rejects.toThrow('sell total mismatch');
+    await expect(service.prepareTwapCreateRegistration(params)).rejects.toThrow(
+      'unexpected token precision',
+    );
+    expect(ordersById.size).toBe(0);
+  });
+
+  it.each([
+    ['WETH', {}],
+    ['ETH', { contractAddress: '', symbol: 'ETH', isNative: true }],
+    ['ETH without the native flag', { contractAddress: '', symbol: 'ETH' }],
+    [
+      'ETH at its placeholder address',
+      { contractAddress: EVM_NATIVE_TOKEN_ADDRESS, symbol: 'ETH' },
+    ],
+  ])(
+    'rejects %s reviewed with a precision it does not have, even when the quote is right',
+    async (_, token) => {
+      const base = buildRegistrationParams();
+      const buyToken = { ...base.toToken, ...token };
+      const params = {
+        ...base,
+        toToken: buyToken,
+        quote: { ...base.quote, toTokenInfo: buyToken },
+      };
+      const { service, post, ordersById } = createService();
+      // The price cap on the review is 100 times tighter than the signed one.
+      await expect(
+        service.prepareTwapCreateRegistration({
+          ...params,
+          toToken: { ...buyToken, decimals: 16 },
+        }),
+      ).rejects.toThrow('unexpected token precision');
+      expect(post).not.toHaveBeenCalled();
+      expect(ordersById.size).toBe(0);
+    },
+  );
+
+  it.each([
+    ['sell', { fromToken: 8 }],
+    ['buy', { toToken: 8 }],
+  ])(
+    'rejects an ERC-20 %s token whose contract reports another precision',
+    async (_, decimals) => {
+      const base = buildRegistrationParams();
+      const dai = {
+        ...base.toToken,
+        contractAddress: DAI,
+        symbol: 'DAI',
+        decimals: 'toToken' in decimals ? decimals.toToken : 18,
+      };
+      const usdc = {
+        ...base.fromToken,
+        decimals: 'fromToken' in decimals ? decimals.fromToken : 6,
+      };
+      const { service, post, ordersById } = createService();
+      await expect(
+        service.prepareTwapCreateRegistration({
+          ...base,
+          fromToken: usdc,
+          toToken: dai,
+          quote: {
+            ...base.quote,
+            fromTokenInfo: usdc,
+            toTokenInfo: dai,
+            // Keeps the quoted minimum valid for the reviewed precision.
+            toAmount: 'toToken' in decimals ? '20000000' : '0.002',
+          },
+        }),
+      ).rejects.toThrow('unexpected token precision');
+      expect(post).not.toHaveBeenCalled();
+      expect(ordersById.size).toBe(0);
+    },
+  );
+
+  it.each([[null], ['0x'], [uint256(256)]])(
+    'rejects an order when the contract precision reads as %s',
+    async (result) => {
+      const { service, post, proxyRPCCall } = createService();
+      proxyRPCCall.mockResolvedValue([result]);
+      await expect(
+        service.prepareTwapCreateRegistration(buildRegistrationParams()),
+      ).rejects.toThrow('unexpected token precision');
+      expect(post).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([6.5, -1, 1e9])(
+    'rejects a reviewed precision of %d before it converts an amount',
+    async (decimals) => {
+      const base = buildRegistrationParams();
+      const { service, proxyRPCCall } = createService();
+      await expect(
+        service.prepareTwapCreateRegistration({
+          ...base,
+          toToken: {
+            ...base.toToken,
+            contractAddress: DAI,
+            decimals,
+          },
+        }),
+      ).rejects.toThrow('unexpected token precision');
+      expect(proxyRPCCall).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ['fromToken', '0.5'],
+    ['toToken', '2'],
+    ['toToken', '0'],
+  ] as const)(
+    'rejects the %s when its shown amount is scaled by %s',
+    async (key, balanceMultiplier) => {
+      const base = buildRegistrationParams();
+      const { service, post, ordersById } = createService();
+      await expect(
+        service.prepareTwapCreateRegistration({
+          ...base,
+          [key]: { ...base[key], balanceMultiplier },
+        }),
+      ).rejects.toThrow('unexpected amount scaling');
+      expect(post).not.toHaveBeenCalled();
+      expect(ordersById.size).toBe(0);
+    },
+  );
+
+  it('never wraps ETH for a token contract that is flagged as native', async () => {
+    const base = buildRegistrationParams();
+    const flagged = { ...base.fromToken, isNative: true };
+    const weth = base.toToken;
+    const dai = {
+      ...weth,
+      contractAddress: DAI,
+      symbol: 'DAI',
+    };
+    const { service, post } = createService();
+    const client = await service.getClient(EServiceEndpointEnum.Swap);
+    const get = jest.spyOn(client, 'get').mockResolvedValue({
+      data: {
+        code: 0,
+        data: [
+          {
+            info: { provider: SWAP_TWAP_PROVIDER, providerName: 'CoW Swap' },
+            fromTokenInfo: flagged,
+            toTokenInfo: dai,
+            shouldWrappedToken: weth,
+          },
+        ],
+      },
+    });
+    const quote = await service.fetchTwapQuote({
+      fromToken: flagged,
+      toToken: dai,
+      fromTokenAmount: '3',
+      userAddress: USER_ADDRESS,
+      numberOfParts: 2,
+      timeBetweenParts: 3600,
+      priceProtectionPercent: 5,
+    });
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(quote?.shouldWrappedToken).toBeUndefined();
+
+    await expect(
+      service.prepareTwapCreateRegistration({
+        ...base,
+        fromToken: flagged,
+        quote: { ...base.quote, shouldWrappedToken: weth },
+      }),
+    ).rejects.toThrow('unexpected native token');
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('sends the interval chosen after the quote and rejects a build that still has the quoted one', async () => {
+    const params = buildRegistrationParams();
+    const quote = applySwapTwapTerms({
+      quote: params.quote,
+      quotedPercent: 5,
+      intervalSeconds: 14_400,
+      priceProtectionPercent: 5,
+    });
+    if (!quote) throw new OneKeyLocalError('fixture must be adjustable');
+    const { service, post, ordersById } = createService();
+    post.mockResolvedValueOnce(buildCreateResponse(params));
+
+    await expect(
+      service.prepareTwapCreateRegistration({
+        ...params,
+        quote,
+        timeBetweenParts: 14_400,
+      }),
+    ).rejects.toThrow('schedule mismatch');
+    expect(post).toHaveBeenCalledWith(
+      '/swap/v1/build-tx',
+      expect.objectContaining({
+        timeBetweenParts: 14_400,
+        quoteResultCtx: {
+          cowTwap: expect.objectContaining({ timeBetweenParts: 14_400 }),
+        },
+      }),
+      expect.anything(),
+    );
+    expect(ordersById.size).toBe(0);
+  });
+
+  it('accepts a verified server build without a delegation lookup and reuses it on persistence retry', async () => {
+    const params = buildRegistrationParams();
+    const { service, post, ordersById, getDelegationCode } = createService();
+    post.mockResolvedValueOnce(buildCreateResponse(params));
     const prep1 = await service.prepareTwapCreateRegistration(params);
     expect(getDelegationCode).not.toHaveBeenCalled();
     expect(prep1.order.id).toContain(`evm--1:${USER_ADDRESS.toLowerCase()}:`);
