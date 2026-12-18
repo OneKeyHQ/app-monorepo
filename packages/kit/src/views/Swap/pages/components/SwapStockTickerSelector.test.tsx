@@ -2,7 +2,7 @@
 
 import type { ComponentType, ReactNode } from 'react';
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IMarketStockPublicItem } from '@onekeyhq/shared/types/marketV2';
@@ -76,7 +76,8 @@ jest.mock('@onekeyhq/components', () => {
   return {
     Badge: Object.assign(Wrapper, { Text: Wrapper }),
     Button: Wrapper,
-    Icon: () => null,
+    Icon: ({ accessibilityLabel }: { accessibilityLabel?: string }) =>
+      accessibilityLabel ? <span aria-label={accessibilityLabel} /> : null,
     NumberSizeableText: Wrapper,
     ScrollView: Wrapper,
     SearchBar: ({
@@ -363,6 +364,37 @@ describe('SwapStockTickerSelector', () => {
     const text = row.textContent ?? '';
     expect(text.indexOf('Apple')).toBeLessThan(text.indexOf('US'));
     expect(text.indexOf('US')).toBeLessThan(text.indexOf('AAPL'));
+  });
+
+  it('marks a stock with 24/7 when an issuer other than Ondo lists it', () => {
+    mockListResult.items = [
+      {
+        ...mockStock,
+        variants: [
+          { tokenId: 'aapl-ondo', issuer: 'Ondo' },
+          { tokenId: 'aapl-x', issuer: 'xStocks' },
+        ],
+      },
+      {
+        ...mockStock,
+        stockId: 'TMO',
+        symbol: 'TMO',
+        name: 'Thermo Fisher',
+        variants: [{ tokenId: 'tmo-ondo', issuer: 'Ondo' }],
+      },
+    ];
+    render(<SwapStockTickerSelector />);
+
+    expect(
+      within(screen.getByTestId('swap-stock-ticker-AAPL')).getByLabelText(
+        '24/7',
+      ),
+    ).toBeTruthy();
+    expect(
+      within(screen.getByTestId('swap-stock-ticker-TMO')).queryByLabelText(
+        '24/7',
+      ),
+    ).toBeNull();
   });
 
   it('uses the ticker as the list row title when the stock has no name', () => {
