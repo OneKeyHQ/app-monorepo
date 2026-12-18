@@ -379,6 +379,19 @@ it('keeps the skeleton for a quote-less preview while initial detail refresh is 
     screen.queryByTestId('market-detail-information-panel-skeleton'),
   ).toBeNull();
   expect(screen.getByTestId('preview-price').textContent).toBe('--');
+
+  // Subsequent polling retries must not flip the settled placeholder back to the skeleton.
+  mockIsLoading = true;
+  rerender(
+    <InformationPanel
+      mobileDetailKind="topCoin"
+      isTokenDetailRequestPending={false}
+    />,
+  );
+  expect(
+    screen.queryByTestId('market-detail-information-panel-skeleton'),
+  ).toBeNull();
+  expect(screen.getByTestId('preview-price').textContent).toBe('--');
 });
 
 it.each(['trending', 'topCoin'] as const)(

@@ -216,7 +216,7 @@ export function InformationPanel({
   const isAwaitingQuoteForPreview =
     isPreviewTokenDetail &&
     !hasPreviewQuote &&
-    Boolean(isTokenDetailRequestPending || isLoading);
+    (isTokenDetailRequestPending ?? isLoading);
 
   if (
     pendingMarketAsset

@@ -1,7 +1,6 @@
 import { cloneDeep, isEqual, isNil, isPlainObject } from 'lodash';
 
 import appGlobals from '@onekeyhq/shared/src/appGlobals';
-import { ELockDuration } from '@onekeyhq/shared/src/consts/appAutoLockConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { debugLandingLog } from '@onekeyhq/shared/src/performance/init';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -24,8 +23,6 @@ import {
   getCloudSyncStorageEnvironment,
   getEnvironmentScopedCloudSyncStorageKey,
   initializeCloudSyncStorageEnvironment,
-  isValidPersistedManualLockState,
-  isValidPersistedPasswordState,
 } from './jotaiStorageConsts';
 import { JotaiCrossAtom } from './utils/JotaiCrossAtom';
 import { jotaiDefaultStore } from './utils/jotaiDefaultStore';
@@ -61,28 +58,8 @@ function checkAtomNameMatched(key: string, value: string) {
   }
 }
 
-type IPreloadedAtomStorage = {
-  storageMap: Map<string, any>;
-  corruptKeys: Set<string>;
-};
-
-async function resolveFallbackPasswordSetForCorruptState(): Promise<boolean> {
-  try {
-    const { default: localDbLazy } = await import('../../dbs/local/localDb');
-    await localDbLazy.readyDb;
-    return await localDbLazy.isPasswordSet();
-  } catch {
-    // Fail closed when neither MMKV nor localDb can confirm whether a password
-    // is configured, instead of assuming the wallet is unlocked.
-    return true;
-  }
-}
-
-// Preload all atom storage values from IndexedDB / native MMKV
-async function preloadAtomStorageValues(
-  isTravelModeActive: boolean,
-): Promise<IPreloadedAtomStorage> {
-  const corruptKeys = new Set<string>();
+// Preload all atom storage values from IndexedDB
+async function preloadAtomStorageValues(isTravelModeActive: boolean) {
   if (isTravelModeActive) {
     const passwordKey = buildJotaiStorageKey(EAtomNames.passwordPersistAtom);
     const manualLockKey = buildJotaiStorageKey(
@@ -97,33 +74,12 @@ async function preloadAtomStorageValues(
         getTravelModeSettingsControlState(undefined),
         getTravelModeCurrencyReferenceState(undefined),
       ]);
-    return {
-      storageMap: new Map([
-        [passwordKey, passwordState],
-        [manualLockKey, manualLockState],
-        [settingsKey, settingsState],
-        [currencyKey, currencyState],
-      ]),
-      corruptKeys,
-    };
-  }
-  if ('getAllEntriesWithCorruptKeys' in onekeyJotaiStorage) {
-    const batchResult = await (
-      onekeyJotaiStorage as {
-        getAllEntriesWithCorruptKeys: () => Promise<{
-          entries: Map<string, any>;
-          corruptKeys: Set<string>;
-        }>;
-      }
-    ).getAllEntriesWithCorruptKeys();
-    const storageMap = new Map<string, any>();
-    for (const key of getJotaiStorageKeys()) {
-      storageMap.set(key, batchResult.entries.get(key));
-    }
-    return {
-      storageMap,
-      corruptKeys: batchResult.corruptKeys,
-    };
+    return new Map([
+      [passwordKey, passwordState],
+      [manualLockKey, manualLockState],
+      [settingsKey, settingsState],
+      [currencyKey, currencyState],
+    ]);
   }
   // Batch read: single IndexedDB transaction instead of 104 individual ones
   if ('getAllEntries' in onekeyJotaiStorage) {
@@ -135,7 +91,7 @@ async function preloadAtomStorageValues(
         const value = batchMap.get(key);
         storageMap.set(key, value);
       }
-      return { storageMap, corruptKeys };
+      return storageMap;
     }
   }
 
@@ -147,7 +103,7 @@ async function preloadAtomStorageValues(
       storageMap.set(key, value);
     }),
   );
-  return { storageMap, corruptKeys };
+  return storageMap;
 }
 
 /**
@@ -224,36 +180,10 @@ async function jotaiInitImpl() {
   }
 
   // Parallelize: import atoms + preload all storage values at the same time
-  const [allAtoms, { storageMap: preloadedStorage, corruptKeys }] =
-    await Promise.all([
-      import('./atoms'),
-      preloadAtomStorageValues(isTravelModeActive),
-    ]);
-
-  const passwordStorageKey = buildJotaiStorageKey(
-    EAtomNames.passwordPersistAtom,
-  );
-  const manualLockStorageKey = buildJotaiStorageKey(
-    EAtomNames.passwordPersistManualLockStateAtom,
-  );
-  const rawPasswordState = preloadedStorage.get(passwordStorageKey);
-  const rawManualLockState = preloadedStorage.get(manualLockStorageKey);
-  const isPasswordStateCorrupt =
-    !isTravelModeActive &&
-    (corruptKeys.has(passwordStorageKey) ||
-      (rawPasswordState !== undefined &&
-        !isValidPersistedPasswordState(rawPasswordState)));
-  const isManualLockStateCorrupt =
-    !isTravelModeActive &&
-    (corruptKeys.has(manualLockStorageKey) ||
-      (rawManualLockState !== undefined &&
-        !isValidPersistedManualLockState(rawManualLockState)));
-  const fallbackPasswordSet = isPasswordStateCorrupt
-    ? await resolveFallbackPasswordSetForCorruptState()
-    : Boolean(
-        isValidPersistedPasswordState(rawPasswordState) &&
-        (rawPasswordState as { isPasswordSet: boolean }).isPasswordSet,
-      );
+  const [allAtoms, preloadedStorage] = await Promise.all([
+    import('./atoms'),
+    preloadAtomStorageValues(isTravelModeActive),
+  ]);
   let dustSweepThreshold: IDustSweepThreshold | undefined;
   if (!isTravelModeActive) {
     try {
@@ -372,27 +302,11 @@ async function jotaiInitImpl() {
 
       // Use preloaded storage value instead of individual reads
       let storageValue = preloadedStorage.get(baseStorageKey);
-      if (isPasswordStateCorrupt && baseStorageKey === passwordStorageKey) {
-        storageValue =
-          fallbackPasswordSet && isPlainObject(initValue)
-            ? {
-                ...initValue,
-                isPasswordSet: true,
-                appLockDuration: Number(ELockDuration.Always),
-              }
-            : initValue;
-      } else if (
-        isManualLockStateCorrupt &&
-        baseStorageKey === manualLockStorageKey
-      ) {
-        storageValue = {
-          manualLocking: fallbackPasswordSet,
-        };
-      }
       if (
         isTravelModeActive &&
-        storageKey !== passwordStorageKey &&
-        storageKey !== manualLockStorageKey &&
+        storageKey !== buildJotaiStorageKey(EAtomNames.passwordPersistAtom) &&
+        storageKey !==
+          buildJotaiStorageKey(EAtomNames.passwordPersistManualLockStateAtom) &&
         storageKey !== buildJotaiStorageKey(EAtomNames.settingsPersistAtom) &&
         storageKey !== buildJotaiStorageKey(EAtomNames.currencyPersistAtom)
       ) {

@@ -7,16 +7,27 @@ import { EAtomNames } from './atomNames';
 import { jotaiInitFromUi } from './jotaiInitFromUi';
 import { buildJotaiStorageKey } from './jotaiStorage';
 import {
-  JOTAI_MIGRATION_REPORT_KEY,
   MMKV_MIGRATION_COMPLETE_KEY,
   getCloudSyncStorageEnvironment,
   getEnvironmentScopedCloudSyncStorageKey,
-  isMigrationReportDegraded,
-  isValidPersistedManualLockState,
-  isValidPersistedPasswordState,
 } from './jotaiStorageConsts';
 
 import type { IJotaiNativeStorageHydration } from './jotaiInitFromNativeStorageTypes';
+
+const JOTAI_MIGRATION_REPORT_KEY = '__mmkv_migration_report_v1__';
+
+function isJsonRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isValidLockControlValue(name: EAtomNames, value: unknown): boolean {
+  if (!isJsonRecord(value)) {
+    return false;
+  }
+  return name === EAtomNames.passwordPersistAtom
+    ? typeof value.isPasswordSet === 'boolean'
+    : typeof value.manualLocking === 'boolean';
+}
 
 /**
  * Hydrate the UI runtime's Jotai store from the persisted states directly.
@@ -57,22 +68,22 @@ export async function hydrateJotaiFromNativeStorage(): Promise<IJotaiNativeStora
   }
 
   // The same marker bg's storage checks before it trusts the file. Without it
-  // the values still live in AsyncStorage, which only bg can read.
+  // the values still live in AsyncStorage, which only bg can read. Also step
+  // aside on a degraded or unreadable migration report so missing or stale
+  // lock-control records wait for canonical background hydration.
   try {
     if (mmkv.getString(MMKV_MIGRATION_COMPLETE_KEY) !== '1') {
       return { hydrated: false, atomCount: 0, reason: 'not-migrated' };
     }
+    const rawReport = mmkv.getString(JOTAI_MIGRATION_REPORT_KEY);
+    if (rawReport !== undefined) {
+      const report: unknown = JSON.parse(rawReport);
+      if (!isJsonRecord(report) || report.status !== 'complete') {
+        return { hydrated: false, atomCount: 0, reason: 'store-unavailable' };
+      }
+    }
   } catch {
     return { hydrated: false, atomCount: 0, reason: 'store-unavailable' };
-  }
-
-  let isDegradedMigration = false;
-  try {
-    isDegradedMigration = isMigrationReportDegraded(
-      mmkv.getString(JOTAI_MIGRATION_REPORT_KEY),
-    );
-  } catch {
-    isDegradedMigration = true;
   }
 
   let cloudSyncEnvironment: 'prod' | 'test' | undefined;
@@ -93,65 +104,49 @@ export async function hydrateJotaiFromNativeStorage(): Promise<IJotaiNativeStora
   }
   const states: Partial<Record<EAtomNames, unknown>> = {};
   let atomCount = 0;
-  let passwordPersistReadOk = false;
-  let manualLockReadOk = false;
-  const markLockControlRead = (name: EAtomNames, valid: boolean) => {
-    if (name === EAtomNames.passwordPersistAtom) {
-      passwordPersistReadOk = valid;
-    } else if (name === EAtomNames.passwordPersistManualLockStateAtom) {
-      manualLockReadOk = valid;
-    }
-  };
-  Object.values(EAtomNames).forEach((name) => {
+  for (const name of Object.values(EAtomNames)) {
+    const isLockControlAtom =
+      name === EAtomNames.passwordPersistAtom ||
+      name === EAtomNames.passwordPersistManualLockStateAtom;
     try {
       const key = buildJotaiStorageKey(name);
       if (
-        name === EAtomNames.primeCloudSyncPersistAtom &&
-        !cloudSyncEnvironment
-      )
-        return;
-      const raw = mmkv?.getString(
-        name === EAtomNames.primeCloudSyncPersistAtom
-          ? getEnvironmentScopedCloudSyncStorageKey(key, cloudSyncEnvironment)
-          : key,
-      );
-      if (raw === undefined) {
-        markLockControlRead(name, !isDegradedMigration);
-        return;
-      }
-      const parsed: unknown = JSON.parse(raw);
-      if (name === EAtomNames.passwordPersistAtom) {
-        const valid = isValidPersistedPasswordState(parsed);
-        markLockControlRead(name, valid);
-        if (!valid) {
-          return;
+        name !== EAtomNames.primeCloudSyncPersistAtom ||
+        cloudSyncEnvironment
+      ) {
+        const raw = mmkv.getString(
+          name === EAtomNames.primeCloudSyncPersistAtom
+            ? getEnvironmentScopedCloudSyncStorageKey(key, cloudSyncEnvironment)
+            : key,
+        );
+        if (raw !== undefined) {
+          const parsed: unknown = JSON.parse(raw);
+          if (isLockControlAtom && !isValidLockControlValue(name, parsed)) {
+            return {
+              hydrated: false,
+              atomCount: 0,
+              reason: 'store-unavailable',
+            };
+          }
+          // An atom left with its hardcoded default is exactly what an absent key
+          // means, so a null payload is skipped rather than injected.
+          if (parsed !== null) {
+            states[name] = parsed;
+            atomCount += 1;
+          }
         }
-      } else if (name === EAtomNames.passwordPersistManualLockStateAtom) {
-        const valid = isValidPersistedManualLockState(parsed);
-        markLockControlRead(name, valid);
-        if (!valid) {
-          return;
-        }
-      }
-      // An atom left with its hardcoded default is exactly what an absent key
-      // means, so a null payload is skipped rather than injected.
-      if (parsed !== null) {
-        states[name] = parsed;
-        atomCount += 1;
       }
     } catch {
-      // A single unreadable atom is a miss, not a failed startup.
+      if (isLockControlAtom) {
+        return { hydrated: false, atomCount: 0, reason: 'store-unavailable' };
+      }
+      // A single unreadable non-lock atom is a miss, not a failed startup.
     }
-  });
+  }
   if (atomCount === 0) {
     return { hydrated: false, atomCount: 0, reason: 'empty' };
   }
 
-  const lockStateHydrated = passwordPersistReadOk && manualLockReadOk;
-  await jotaiInitFromUi({
-    states,
-    useSnapshotInjection: true,
-    lockStateHydrated,
-  });
-  return { hydrated: true, atomCount, lockStateHydrated };
+  await jotaiInitFromUi({ states, useSnapshotInjection: true });
+  return { hydrated: true, atomCount };
 }

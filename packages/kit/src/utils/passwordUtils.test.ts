@@ -19,7 +19,6 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock', () => ({
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/jotaiStorage', () => ({
   globalJotaiStorageReadyHandler: {
     isReady: false,
-    isLockStateHydrated: false,
   },
 }));
 
@@ -77,7 +76,6 @@ describe('whenAppUnlocked', () => {
     platformEnv.isNativeMainThread = false;
     platformEnv.enableNativeBackgroundThread = false;
     globalJotaiStorageReadyHandler.isReady = false;
-    globalJotaiStorageReadyHandler.isLockStateHydrated = false;
     delete (globalThis as IGlobalWithTransport)
       .__onekeyNativeBackgroundThreadTransport;
   });
@@ -93,7 +91,6 @@ describe('whenAppUnlocked', () => {
       platformEnv.isNativeMainThread = true;
       platformEnv.enableNativeBackgroundThread = true;
       globalJotaiStorageReadyHandler.isReady = true;
-      globalJotaiStorageReadyHandler.isLockStateHydrated = true;
       (
         globalThis as IGlobalWithTransport
       ).__onekeyNativeBackgroundThreadTransport = {
@@ -114,7 +111,6 @@ describe('whenAppUnlocked', () => {
     platformEnv.isNativeMainThread = true;
     platformEnv.enableNativeBackgroundThread = true;
     globalJotaiStorageReadyHandler.isReady = true;
-    globalJotaiStorageReadyHandler.isLockStateHydrated = true;
     (
       globalThis as IGlobalWithTransport
     ).__onekeyNativeBackgroundThreadTransport = {
@@ -134,7 +130,6 @@ describe('whenAppUnlocked', () => {
     platformEnv.isNativeMainThread = true;
     platformEnv.enableNativeBackgroundThread = true;
     globalJotaiStorageReadyHandler.isReady = true;
-    globalJotaiStorageReadyHandler.isLockStateHydrated = true;
     (
       globalThis as IGlobalWithTransport
     ).__onekeyNativeBackgroundThreadTransport = {
@@ -163,22 +158,15 @@ describe('whenAppUnlocked', () => {
   });
 
   it.each([
-    ['warm start (transport ready)', true, true, 'ready'],
-    ['broken transport', true, true, 'remote-broken'],
-    ['unhydrated local Jotai', false, true, 'starting'],
-    [
-      'partial hydration missing conclusive lock records',
-      true,
-      false,
-      'starting',
-    ],
+    ['warm start (transport ready)', true, 'ready'],
+    ['broken transport', true, 'remote-broken'],
+    ['unhydrated local Jotai', false, 'starting'],
   ])(
     'falls back to bg serviceApp.isAppLocked on %s',
-    async (_, isJotaiReady, isLockStateHydrated, transportState) => {
+    async (_, isJotaiReady, transportState) => {
       platformEnv.isNativeMainThread = true;
       platformEnv.enableNativeBackgroundThread = true;
       globalJotaiStorageReadyHandler.isReady = isJotaiReady;
-      globalJotaiStorageReadyHandler.isLockStateHydrated = isLockStateHydrated;
       (
         globalThis as IGlobalWithTransport
       ).__onekeyNativeBackgroundThreadTransport = {
@@ -193,11 +181,10 @@ describe('whenAppUnlocked', () => {
     },
   );
 
-  it('falls back to bg while a cold-start lock request is still pending', async () => {
+  it('awaits a pending cold-start lock request before querying bg serviceApp.isAppLocked', async () => {
     platformEnv.isNativeMainThread = true;
     platformEnv.enableNativeBackgroundThread = true;
     globalJotaiStorageReadyHandler.isReady = true;
-    globalJotaiStorageReadyHandler.isLockStateHydrated = true;
     (
       globalThis as IGlobalWithTransport
     ).__onekeyNativeBackgroundThreadTransport = {
@@ -221,12 +208,19 @@ describe('whenAppUnlocked', () => {
 
     await Promise.resolve();
     await Promise.resolve();
+    // Must wait for the in-flight lockApp() promise before querying bg so
+    // concurrent transport dispatch cannot observe the pre-lock state.
     expect(mockLocalIsLocked).not.toHaveBeenCalled();
-    expect(mockBgIsLocked).toHaveBeenCalledTimes(1);
+    expect(mockBgIsLocked).not.toHaveBeenCalled();
     expect(resolved).toBe(false);
 
     finishLock();
     await pendingLock;
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(mockBgIsLocked).toHaveBeenCalledTimes(1);
+    expect(resolved).toBe(false);
+
     appEventBus.emit(EAppEventBusNames.UnlockApp, undefined);
     await gate;
     expect(resolved).toBe(true);

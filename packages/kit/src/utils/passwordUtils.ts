@@ -12,36 +12,33 @@ type INativeBackgroundThreadTransportState = {
   getState?: () => string;
 };
 
-let pendingNativeColdStartLockCount = 0;
+const pendingNativeLockPromises = new Set<Promise<unknown>>();
 
-// Record local lock intent before queuing lockApp() so cold-start unlock checks
-// fall back to bg's FIFO RPC queue while the lock request is still in flight.
+// Track in-flight lockApp() requests so unlock checks wait for them to finish
+// before querying bg, even when native transport dispatches queued RPCs concurrently.
 export async function runWithPendingNativeLock<T>(
   run: () => Promise<T>,
 ): Promise<T> {
-  pendingNativeColdStartLockCount += 1;
+  const pending = Promise.resolve().then(run);
+  pendingNativeLockPromises.add(pending);
   try {
-    return await run();
+    return await pending;
   } finally {
-    pendingNativeColdStartLockCount = Math.max(
-      0,
-      pendingNativeColdStartLockCount - 1,
-    );
+    pendingNativeLockPromises.delete(pending);
   }
 }
 
 // On dual-thread native cold start, NativeStorageBootstrapRoot hydrates the
 // main-thread Jotai store from MMKV before mounting the app while bg boots in
-// the background. When both persisted lock-control atoms were read conclusively
-// and local state is unlocked, release the startup gate without blocking on bg
-// boot. Any locked, inconclusive, or warm/restarted state falls back to bg's
-// canonical RPC so partial hydration cannot bypass lock and main-only restarts
-// cannot strand unlock waiters.
+// the background. hydrateJotaiFromNativeStorage refuses fast hydration whenever
+// lock-control records are unreadable, invalid, or from a degraded migration, so
+// `isReady` with `localLocked === false` can release the startup gate without
+// blocking on bg boot. Locked, incomplete, or warm/restarted states fall back to
+// bg's canonical RPC.
 async function isDefinitelyUnlockedOnNativeColdStart(): Promise<boolean> {
   if (
     !platformEnv.isNativeMainThread ||
-    !platformEnv.enableNativeBackgroundThread ||
-    pendingNativeColdStartLockCount > 0
+    !platformEnv.enableNativeBackgroundThread
   ) {
     return false;
   }
@@ -59,10 +56,7 @@ async function isDefinitelyUnlockedOnNativeColdStart(): Promise<boolean> {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { globalJotaiStorageReadyHandler } =
     require('@onekeyhq/kit-bg/src/states/jotai/jotaiStorage') as typeof import('@onekeyhq/kit-bg/src/states/jotai/jotaiStorage');
-  if (
-    !globalJotaiStorageReadyHandler.isReady ||
-    !globalJotaiStorageReadyHandler.isLockStateHydrated
-  ) {
+  if (!globalJotaiStorageReadyHandler.isReady) {
     return false;
   }
   // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -73,6 +67,12 @@ async function isDefinitelyUnlockedOnNativeColdStart(): Promise<boolean> {
 }
 
 async function readIsAppLocked(): Promise<boolean> {
+  if (pendingNativeLockPromises.size > 0) {
+    while (pendingNativeLockPromises.size > 0) {
+      await Promise.allSettled(pendingNativeLockPromises);
+    }
+    return backgroundApiProxy.serviceApp.isAppLocked();
+  }
   if (await isDefinitelyUnlockedOnNativeColdStart()) {
     return false;
   }

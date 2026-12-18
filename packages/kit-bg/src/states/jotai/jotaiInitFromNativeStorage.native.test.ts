@@ -7,10 +7,9 @@
  */
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 
-import {
-  JOTAI_MIGRATION_REPORT_KEY,
-  MMKV_MIGRATION_COMPLETE_KEY,
-} from './jotaiStorageConsts';
+import { MMKV_MIGRATION_COMPLETE_KEY } from './jotaiStorageConsts';
+
+const JOTAI_MIGRATION_REPORT_KEY = '__mmkv_migration_report_v1__';
 
 const storedValues = new Map<string, string>();
 const throwingKeys = new Set<string>();
@@ -84,12 +83,10 @@ describe('hydrateJotaiFromNativeStorage', () => {
     expect(result).toEqual({
       hydrated: true,
       atomCount: 1,
-      lockStateHydrated: true,
     });
     expect(jotaiInitFromUi).toHaveBeenCalledWith({
       states: { settingsPersistAtom: { theme: 'dark' } },
       useSnapshotInjection: true,
-      lockStateHydrated: true,
     });
   });
 
@@ -147,12 +144,10 @@ describe('hydrateJotaiFromNativeStorage', () => {
     expect(await hydrate()).toEqual({
       hydrated: true,
       atomCount: 1,
-      lockStateHydrated: true,
     });
     expect(jotaiInitFromUi).toHaveBeenCalledWith({
       states: { currencyPersistAtom: 'usd' },
       useSnapshotInjection: true,
-      lockStateHydrated: true,
     });
   });
 
@@ -186,6 +181,14 @@ describe('hydrateJotaiFromNativeStorage', () => {
         ),
     ],
     [
+      'passwordPersistManualLockStateAtom with non-boolean truthy manualLocking',
+      () =>
+        storedValues.set(
+          'g_states_v5:passwordPersistManualLockStateAtom',
+          JSON.stringify({ manualLocking: 1 }),
+        ),
+    ],
+    [
       'read error on passwordPersistAtom',
       () => throwingKeys.add('g_states_v5:passwordPersistAtom'),
     ],
@@ -194,7 +197,7 @@ describe('hydrateJotaiFromNativeStorage', () => {
       () => throwingKeys.add('g_states_v5:passwordPersistManualLockStateAtom'),
     ],
     [
-      'degraded migration report with missing lock records',
+      'degraded migration report',
       () =>
         storedValues.set(
           JOTAI_MIGRATION_REPORT_KEY,
@@ -202,11 +205,11 @@ describe('hydrateJotaiFromNativeStorage', () => {
         ),
     ],
     [
-      'unreadable migration report with missing lock records',
+      'unreadable migration report',
       () => storedValues.set(JOTAI_MIGRATION_REPORT_KEY, '{broken'),
     ],
   ])(
-    'marks lockStateHydrated false on %s',
+    'refuses fast hydration on %s so startup awaits background reconciliation',
     async (_label, configureFailure) => {
       storedValues.set(MMKV_MIGRATION_COMPLETE_KEY, '1');
       storedValues.set(
@@ -217,23 +220,19 @@ describe('hydrateJotaiFromNativeStorage', () => {
       const hydrate = await loadSubject();
 
       expect(await hydrate()).toEqual({
-        hydrated: true,
-        atomCount: 1,
-        lockStateHydrated: false,
+        hydrated: false,
+        atomCount: 0,
+        reason: 'store-unavailable',
       });
-      expect(jotaiInitFromUi).toHaveBeenCalledWith({
-        states: { settingsPersistAtom: { theme: 'dark' } },
-        useSnapshotInjection: true,
-        lockStateHydrated: false,
-      });
+      expect(jotaiInitFromUi).not.toHaveBeenCalled();
     },
   );
 
-  it('keeps lockStateHydrated true when migration is degraded but both lock records are present and valid', async () => {
+  it('hydrates when migration report is complete and lock records are valid', async () => {
     storedValues.set(MMKV_MIGRATION_COMPLETE_KEY, '1');
     storedValues.set(
       JOTAI_MIGRATION_REPORT_KEY,
-      JSON.stringify({ status: 'degraded', failures: [] }),
+      JSON.stringify({ status: 'complete', failures: [] }),
     );
     storedValues.set(
       'g_states_v5:passwordPersistAtom',
@@ -248,7 +247,6 @@ describe('hydrateJotaiFromNativeStorage', () => {
     expect(await hydrate()).toEqual({
       hydrated: true,
       atomCount: 2,
-      lockStateHydrated: true,
     });
   });
 });
