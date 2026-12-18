@@ -5,7 +5,9 @@ import type { INativeListTokenFallbackTheme } from '@onekeyhq/kit/src/components
 import { TOKEN_ROW_CONTAINER_STYLE } from '@onekeyhq/kit/src/components/TokenListView/tokenListRowLayout';
 import {
   MAX_DISPLAYED_TRANSFERS,
+  formatIndexedHistoryTitle,
   formatTransferOverflowLabel,
+  getHistoryApprovalDisplay,
 } from '@onekeyhq/kit/src/components/TxAction/consts';
 import { getTxActionTokenApproveInfo } from '@onekeyhq/kit/src/components/TxAction/TxActionTokenApprove';
 import {
@@ -14,6 +16,7 @@ import {
   getTxActionTransferInfo,
   groupTransfersByToken,
 } from '@onekeyhq/kit/src/components/TxAction/TxActionTransfer';
+import { formatHistoryNumber } from '@onekeyhq/kit/src/utils/nativeListText';
 import {
   resolvePrivacyChainTargetDisplay,
   toPrivacyChainLocalWalletDisplay,
@@ -28,7 +31,6 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { formatTime } from '@onekeyhq/shared/src/utils/dateUtils';
 import { getHistoryTxDisplayStatus } from '@onekeyhq/shared/src/utils/historyUtils';
-import { numberFormatAsRenderText } from '@onekeyhq/shared/src/utils/numberUtils';
 import {
   collectPrivacyChainOwnAddresses,
   getPrivacyChainPublicDisplayAddress,
@@ -43,7 +45,6 @@ import { EOnChainHistoryTxType } from '@onekeyhq/shared/types/history';
 import type { IAccountHistoryTx } from '@onekeyhq/shared/types/history';
 import { EKytRiskLevel } from '@onekeyhq/shared/types/kyt';
 import {
-  EApproveType,
   EDecodedTxActionType,
   EDecodedTxStatus,
   EReplaceTxType,
@@ -57,6 +58,9 @@ import type {
   ValueTextSegment,
 } from '@onekeyfe/react-native-native-list';
 import type { IntlShape } from 'react-intl';
+
+// Kept for existing Home callers; the formatter lives with NativeList text helpers.
+export { formatHistoryNumber };
 
 export type IHistoryAmount = {
   key: string;
@@ -74,45 +78,6 @@ export type IHistoryNetworkBadge = {
   textColor?: string;
   backgroundColor?: string;
 };
-
-export function formatHistoryNumber(
-  value: string | undefined,
-  options: {
-    symbol?: string;
-    currency?: string;
-    balance?: boolean;
-    hideValue?: boolean;
-    signs?: boolean;
-  },
-): Pick<IHistoryAmount, 'text' | 'textSegments'> {
-  if (options.hideValue) {
-    return {
-      text:
-        options.balance && options.symbol ? `**** ${options.symbol}` : '****',
-    };
-  }
-  if (!value || value === '-') return { text: '-' };
-  // Multi-asset summaries contain localized descriptions, not numeric values.
-  if (new BigNumber(value).isNaN()) return { text: value };
-  const rendered = numberFormatAsRenderText(value, {
-    formatter: options.balance ? 'balance' : 'value',
-    formatterOptions: {
-      tokenSymbol: options.symbol,
-      currency: options.currency,
-      showPlusMinusSigns: options.signs,
-    },
-  });
-  if (typeof rendered === 'string') return { text: rendered };
-  const textSegments = rendered.map<ValueTextSegment>((part) =>
-    typeof part === 'string'
-      ? { text: part }
-      : {
-          text: String(part.value),
-          ...(part.type === 'sub' ? { style: 'subscript' as const } : {}),
-        },
-  );
-  return { text: textSegments.map((part) => part.text).join(''), textSegments };
-}
 
 // `letter.size` is the circle the web history renderer draws: 40 for a single
 // token, 24 inside a send/receive pair and 20 for a table amount.
@@ -478,8 +443,15 @@ function buildHistoryActivityRowUnchecked({
       decodedTx.status !== EDecodedTxStatus.Pending &&
       info.label &&
       !localWallet
-    )
-      title = info.label;
+    ) {
+      title =
+        formatIndexedHistoryTitle({
+          history,
+          action,
+          intl,
+          directionTitle: sendOnly || receiveOnly ? title : undefined,
+        }) ?? info.label;
+    }
     if (!info.label && decodedTx.actions[0]?.assetTransfer?.isInternalSwap)
       title = label(ETranslations.global_swap);
     else if (
@@ -489,25 +461,21 @@ function buildHistoryActivityRowUnchecked({
       title = decodedTx.actions[0].assetTransfer.internalStakingLabel ?? '';
   } else if (action.type === EDecodedTxActionType.TOKEN_APPROVE) {
     const info = getTxActionTokenApproveInfo(common);
-    const increase =
-      info.approveType === EApproveType.IncreaseAllowance ||
-      info.approveType === EApproveType.IncreaseApproval;
+    const {
+      increase,
+      revoke,
+      title: approvalTitle,
+    } = getHistoryApprovalDisplay(action.tokenApprove, intl);
     const unlimited =
       info.approveIsMax ||
       (increase && !new BigNumber(info.approveAmount).isFinite());
-    const revoke = !increase && new BigNumber(info.approveAmount).eq(0);
-    let approvalTitleKey = ETranslations.global_approve;
-    if (revoke) approvalTitleKey = ETranslations.global_revoke_approve;
-    else if (increase)
-      approvalTitleKey = ETranslations.approve_edit_increase_allowance;
-    title =
-      info.approveLabel ||
-      intl.formatMessage(
-        {
-          id: approvalTitleKey,
-        },
-        { symbol: info.approveSymbol },
-      );
+    const approvalLabel =
+      history.isLocalCreated === false &&
+      decodedTx.payload?.type === EOnChainHistoryTxType.Approve &&
+      decodedTx.payload.label === info.approveLabel
+        ? undefined
+        : info.approveLabel;
+    title = approvalLabel || approvalTitle;
     address = info.approveSpender;
     // Table rows draw the approval token as a 20px amount icon.
     leading = tokenVisual(info.approveIcon, false, {
@@ -550,10 +518,12 @@ function buildHistoryActivityRowUnchecked({
   } else {
     const functionCall = action.functionCall;
     const unknown = action.unknownAction;
-    title = functionCall
-      ? (functionCall.functionName ?? '')
-      : unknown?.label ||
-        label(ETranslations.transaction__contract_interaction);
+    title =
+      formatIndexedHistoryTitle({ history, action, intl }) ??
+      (functionCall
+        ? (functionCall.functionName ?? '')
+        : unknown?.label ||
+          label(ETranslations.transaction__contract_interaction));
     address = functionCall ? (functionCall.to ?? '') : (unknown?.to ?? '');
     leading = {
       kind: 'token',

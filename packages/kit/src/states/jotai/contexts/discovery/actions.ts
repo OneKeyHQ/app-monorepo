@@ -81,6 +81,7 @@ type IOpenWebSiteParams = {
   tabId?: string;
   webSite?: IMatchDAppItemType['webSite'];
   dApp?: IMatchDAppItemType['dApp'];
+  isLinkOpen?: IMatchDAppItemType['isLinkOpen'];
 };
 
 function loggerForEmptyData(tabs: IWebTab[], fnName: string) {
@@ -178,6 +179,49 @@ function isLocalhostUrlAllowedInDAppBrowser() {
     devSettings.settings?.allowLocalhostUrlInDAppBrowser,
   );
   return result;
+}
+
+// Whether `gotoSite` checks this input for a wallet credential before it opens
+// it: a web search, which it opens for anything that is not a URL, and text
+// with a localhost host that the user typed or submitted, which it opens as a
+// page. A link the app or a page opens, such as a bookmark, a history entry or
+// a page's navigation, is no typed text, so only a web search is checked there.
+export function shouldCheckBrowserInput(
+  input: string,
+  options?: { isLinkOpen?: boolean },
+): boolean {
+  const allowLocalhostUrl = isLocalhostUrlAllowedInDAppBrowser();
+  const isLocalhost = uriUtils.isLocalhostUrl(input);
+  if (isLocalhost && !options?.isLinkOpen) {
+    return true;
+  }
+  return (
+    // A blocked local URL is kept as it is, to show the block page.
+    (allowLocalhostUrl || !isLocalhost) &&
+    uriUtils.isWebSearchInput(input, { allowLocalhostUrl })
+  );
+}
+
+// The input of each tab that is waiting for its credential check. An entry
+// lives only while its check runs: a later `gotoSite` call for the tab removes
+// it, so the input does not replace what that call opened, and the check
+// removes its own entry when it answers.
+const pendingInputChecks = new Map<string, object>();
+
+async function isInputWithheld(tabKey: string, input: string) {
+  const check = {};
+  pendingInputChecks.set(tabKey, check);
+  try {
+    const isWalletSecret =
+      await backgroundApiProxy.serviceDiscovery.isWalletSecretSearchInput(
+        input,
+      );
+    return isWalletSecret || pendingInputChecks.get(tabKey) !== check;
+  } finally {
+    if (pendingInputChecks.get(tabKey) === check) {
+      pendingInputChecks.delete(tabKey);
+    }
+  }
 }
 
 function normalizeWebNavigationUrlForComparison(
@@ -1158,11 +1202,24 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
         siteMode,
         isNewWindow,
         isInPlace,
+        isLinkOpen,
       }: IGotoSiteFnParams,
     ) => {
       if (url) {
         if (parseReferralLandingUrl(url)) {
           handleDeepLinkUrl({ url });
+          return false;
+        }
+
+        // A wallet credential is not opened, neither as a web search, which
+        // the search engine would receive, nor as a localhost page. Input of
+        // this tab still being checked is replaced by this call.
+        const tabKey = id ?? '';
+        pendingInputChecks.delete(tabKey);
+        if (
+          shouldCheckBrowserInput(url, { isLinkOpen }) &&
+          (await isInputWithheld(tabKey, url))
+        ) {
           return false;
         }
 
@@ -1256,7 +1313,7 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
     async (
       _,
       set,
-      { dApp, webSite, isNewWindow, tabId }: IMatchDAppItemType,
+      { dApp, webSite, isNewWindow, tabId, isLinkOpen }: IMatchDAppItemType,
     ) => {
       if (webSite) {
         let favicon: string | undefined;
@@ -1275,6 +1332,7 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
           title: webSite.title,
           favicon,
           isNewWindow,
+          isLinkOpen,
         });
       }
       if (dApp) {
@@ -1285,6 +1343,7 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
           dAppId: dApp.dappId,
           favicon: dApp.logo || dApp.originLogo,
           isNewWindow,
+          isLinkOpen,
         });
       }
     },
@@ -1294,7 +1353,13 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
     async (
       get,
       set,
-      { useCurrentWindow, tabId, webSite, dApp }: IOpenWebSiteParams,
+      {
+        useCurrentWindow,
+        tabId,
+        webSite,
+        dApp,
+        isLinkOpen,
+      }: IOpenWebSiteParams,
       awaitOpen: boolean,
     ) => {
       const url = dApp?.url ?? webSite?.url;
@@ -1357,6 +1422,7 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
           dApp,
           isNewWindow,
           tabId,
+          isLinkOpen,
         });
         if (opened) {
           this.setDisplayHomePage.call(set, false);
@@ -1506,6 +1572,7 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
             isNewWindow,
             isInPlace,
             id: tab.id,
+            isLinkOpen: true,
           });
         }
       }

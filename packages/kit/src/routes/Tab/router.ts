@@ -3,7 +3,11 @@ import { useCallback, useMemo } from 'react';
 
 import { CommonActions } from '@react-navigation/native';
 
-import { rootNavigationRef, useMedia } from '@onekeyhq/components';
+import {
+  isNativeTablet,
+  rootNavigationRef,
+  useMedia,
+} from '@onekeyhq/components';
 import type {
   INativeTabBarIcon,
   ITabNavigatorConfig,
@@ -31,6 +35,10 @@ import { marketRouters } from './Marktet/router';
 import { multiTabBrowserRouters } from './MultiTabBrowser/router';
 import { referFriendsRouters } from './ReferFriends/router';
 import { swapRouters } from './Swap/router';
+import {
+  MarketTabNavigatorLayout,
+  PerpTabNavigatorLayout,
+} from './tabletTabLayouts';
 
 // Native tab icons using packaged OneKeyIcons resource names
 // The native tab bar will tint icons using tabBarActiveTintColor/tabBarInactiveTintColor
@@ -171,6 +179,9 @@ export const useTabRouterConfig = (params?: IGetTabRouterParams) => {
             rewrite: '/market',
             exact: true,
             children: marketRouters,
+            navigatorLayout: isNativeTablet()
+              ? MarketTabNavigatorLayout
+              : undefined,
             trackId: 'global-market',
             // Only apply custom tab press handler for non-mobile platforms
             ...(platformEnv.isDesktop ||
@@ -213,6 +224,7 @@ export const useTabRouterConfig = (params?: IGetTabRouterParams) => {
         nativeTabBarIcon: nativeTabIcons.perp,
         freezeOnBlur: Boolean(params?.freezeOnBlur),
         children: perpRouters,
+        navigatorLayout: isNativeTablet() ? PerpTabNavigatorLayout : undefined,
         rewrite: perpTabShowWeb ? undefined : '/perps',
         exact: true,
         hiddenIcon: perpDisabled || perpTabShowWeb,

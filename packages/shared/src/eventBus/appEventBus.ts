@@ -72,7 +72,7 @@ import type { IAccountToken, ITokenFiat } from '../../types/token';
 import type { EDecodedTxStatus } from '../../types/tx';
 import type { EHomeWalletTab } from '../../types/wallet';
 import type { IOneKeyError } from '../errors/types/errorTypes';
-import type { EModalRoutes, ETabRoutes, IWebViewPageParams } from '../routes';
+import type { IWebViewPageParams } from '../routes';
 import type { INativeStorageContractViolation } from '../storage/nativeStorageTypes';
 import type { IStorageFullDiagnostics } from '../storageChecker/types';
 import type { IPortfolioCategoryFiat } from '../utils/portfolioPayload';
@@ -823,7 +823,6 @@ export interface IAppEventBusPayload {
       | ETranslations.global_earn;
     openUrl?: boolean;
     shouldConsumePendingUrl?: boolean;
-    showWebPage?: boolean;
     switchType?: 'default' | 'tap' | 'swipe';
   };
   [EAppEventBusNames.EarnServerOrderSettled]: {
@@ -843,15 +842,6 @@ export interface IAppEventBusPayload {
   [EAppEventBusNames.SwitchEarnTab]: {
     tab: 'assets' | 'portfolio' | 'faqs';
   };
-  [EAppEventBusNames.SwitchTabBar]: {
-    route: ETabRoutes;
-  };
-  [EAppEventBusNames.PushPageInTabletDetailView]: any;
-  [EAppEventBusNames.PushModalPageInTabletDetailView]: {
-    route: EModalRoutes;
-    params: any;
-  };
-  [EAppEventBusNames.CleanTokenDetailInTabletDetailView]: undefined;
   [EAppEventBusNames.MarketHomePageEnter]: {
     from: EEnterWay;
   };

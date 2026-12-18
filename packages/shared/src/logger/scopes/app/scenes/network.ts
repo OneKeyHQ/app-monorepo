@@ -7,6 +7,9 @@ import type { IAvailabilitySnapshotParams } from '../types';
 
 export { isEnableLogNetwork } from './networkFilter';
 
+// Users export this log, and a code that a service or an engine sends can be
+// text that repeats what it was sent, such as an account address. Every line
+// holds a status or a code only when it is a number.
 const numberOrNothing = (value: unknown) =>
   typeof value === 'number' ? value : '';
 
@@ -31,6 +34,15 @@ const restrictedLine = ({
   )}, requestId: ${requestId || ''}, responseCode: ${numberOrNothing(
     responseCode,
   )}, errorMessage: `;
+
+const LIGHTNING_INVOICE_DECODE_PATH_RE = /(\/invoices\/decode\/)[^/?#]+/i;
+
+const sanitizeLightningDecodePath = (path: string) =>
+  LIGHTNING_INVOICE_DECODE_PATH_RE.test(path)
+    ? path
+        .replace(LIGHTNING_INVOICE_DECODE_PATH_RE, '$1:invoice')
+        .replace(/[?#].*$/, '')
+    : undefined;
 
 export class NetworkScene extends BaseScene {
   /**
@@ -75,11 +87,15 @@ export class NetworkScene extends BaseScene {
     path = '/',
     requestId?: string,
   ) {
+    const redactedPath = sanitizeLightningDecodePath(path);
+    if (redactedPath) return `${requestType}:${method}:${redactedPath}`;
     return `${requestType}:${method}:${
       getRestrictedNetworkLogRoute(path) ?? path
     }, requestId: ${requestId || ''}`;
   }
 
+  // The end line takes no message: a service's message can repeat what it was
+  // sent, and the field stays empty.
   @LogToLocal({ level: 'debug' })
   public end({
     requestType,
@@ -88,7 +104,6 @@ export class NetworkScene extends BaseScene {
     statusCode,
     requestId,
     responseCode = 0,
-    responseErrorMessage,
   }: {
     requestType: string;
     method: string;
@@ -96,8 +111,10 @@ export class NetworkScene extends BaseScene {
     statusCode: number;
     requestId?: string;
     responseCode?: number;
-    responseErrorMessage?: string;
   }) {
+    const redactedPath = sanitizeLightningDecodePath(path);
+    if (redactedPath)
+      return `${requestType}:${method}:${redactedPath}:${numberOrNothing(statusCode)}`;
     const route = getRestrictedNetworkLogRoute(path);
     if (route) {
       return restrictedLine({
@@ -109,11 +126,11 @@ export class NetworkScene extends BaseScene {
         responseCode,
       });
     }
-    return `${requestType}:${method}:${path}:${statusCode}, requestId: ${
-      requestId || ''
-    }, responseCode: ${responseCode}, errorMessage: ${
-      responseErrorMessage || ''
-    }`;
+    return `${requestType}:${method}:${path}:${numberOrNothing(
+      statusCode,
+    )}, requestId: ${requestId || ''}, responseCode: ${numberOrNothing(
+      responseCode,
+    )}, errorMessage: `;
   }
 
   @LogToLocal({ level: 'debug' })
@@ -134,6 +151,9 @@ export class NetworkScene extends BaseScene {
     responseCode?: number;
     errorMessage?: string;
   }) {
+    const redactedPath = sanitizeLightningDecodePath(path);
+    if (redactedPath)
+      return `${requestType}:${method}:${redactedPath}:${numberOrNothing(statusCode)}`;
     const route = getRestrictedNetworkLogRoute(path);
     if (route) {
       return restrictedLine({
@@ -145,8 +165,10 @@ export class NetworkScene extends BaseScene {
         responseCode,
       });
     }
-    return `${requestType}:${method}:${path}:${statusCode}, requestId: ${
-      requestId || ''
-    }, responseCode: ${responseCode}, errorMessage: ${errorMessage || ''}`;
+    return `${requestType}:${method}:${path}:${numberOrNothing(
+      statusCode,
+    )}, requestId: ${requestId || ''}, responseCode: ${numberOrNothing(
+      responseCode,
+    )}, errorMessage: ${errorMessage || ''}`;
   }
 }

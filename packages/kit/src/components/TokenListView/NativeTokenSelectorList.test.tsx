@@ -105,7 +105,7 @@ jest.mock('@onekeyfe/react-native-native-list', () => {
       path.dirname(
         require.resolve('@onekeyfe/react-native-native-list/package.json'),
       ),
-      'lib/module/validation.js',
+      'lib/module/transform.js',
     ),
   );
   return {
@@ -339,7 +339,7 @@ function validateInstalledSnapshot(snapshot: NativeListSnapshot) {
       dirname(
         require.resolve('@onekeyfe/react-native-native-list/package.json'),
       ),
-      'lib/module/validation.js',
+      'lib/module/transform.js',
     ),
   ).href;
 
@@ -382,15 +382,9 @@ const row = {
   ],
 };
 const snapshot = { ...emptyNativeListSnapshot(), rows: [row] };
-globalThis.__DEV__ = true;
-assert.deepEqual(validateSnapshot(snapshot).rows[0].columns[1].webLeadingBadge, badge);
-const withBadge = (value) => ({ ...snapshot, rows: [{ ...row, columns: [row.columns[0], { ...row.columns[1], webLeadingBadge: value }] }] });
-assert.throws(() => validateSnapshot(withBadge({ ...badge, actionKey: 'verify' })), /web leading badge key/);
-assert.throws(() => validateSnapshot(withBadge({ ...badge, textColor: 'orange' })), /textColor/);
-globalThis.__DEV__ = false;
-assert.deepEqual(validateSnapshot(withBadge({ ...badge, actionKey: 'verify' })).rows[0].columns[1].webLeadingBadge, badge);
-for (const value of [null, [], 'Unverified', { ...badge, text: '' }, { ...badge, textColor: 'orange' }]) {
-  assert.equal(validateSnapshot(withBadge(value)).rows[0].columns[1].webLeadingBadge, undefined);
+for (const dev of [true, false]) {
+  globalThis.__DEV__ = dev;
+  assert.deepEqual(validateSnapshot(snapshot).rows[0].columns[1].webLeadingBadge, badge);
 }
 const document = new JSDOM().window.document;
 const primitives = {
@@ -410,6 +404,13 @@ assert.equal(label.style.pointerEvents, 'none');
 assert.equal(label.style.backgroundColor, 'rgb(255, 246, 213)');
 assert.equal(cell.querySelector('.ok-native-list-data-primary').style.gap, '8px');
 assert.equal(body.querySelector('[data-native-list-action]'), null);
+// The transform passes badges through, so a stray actionKey must stay passive in the renderer.
+const withAction = { ...row, columns: [row.columns[0], { ...row.columns[1], webLeadingBadge: { ...badge, actionKey: 'verify' } }] };
+const actionBody = dataRowRenderer.create(document, withAction, primitives);
+assert.equal(actionBody.querySelector('[data-native-list-action]'), null);
+const actionLabel = actionBody.querySelectorAll('.ok-native-list-data-cell')[1].querySelector('.ok-native-list-data-leading-badge');
+assert.equal(actionLabel.textContent, 'Unverified');
+assert.equal(actionLabel.style.pointerEvents, 'none');
 const verified = { ...row, columns: [row.columns[0], { key: 'balance', text: '2', secondaryText: '$100', alignment: 'end' }] };
 dataRowRenderer.bind(body, verified, primitives);
 assert.equal(label.hidden, true);
@@ -421,7 +422,7 @@ dataRowRenderer.bind(body, row, primitives);
 assert.equal(label.hidden, false);
 assert.equal(label.textContent, 'Unverified');
 `,
-      pathToFileURL(join(packageRoot, 'lib/module/validation.js')).href,
+      pathToFileURL(join(packageRoot, 'lib/module/transform.js')).href,
       pathToFileURL(
         join(packageRoot, 'lib/module/web/templates/DataRowRenderer.js'),
       ).href,
@@ -715,6 +716,56 @@ it.each([
     }
   },
 );
+
+it('keeps the gas icon beside the main coin in a wide iPad wallet', () => {
+  const { isNative, isNativeIOS, isNativeIOSPad } = platformEnv;
+  platformEnv.isNative = true;
+  platformEnv.isNativeIOS = true;
+  platformEnv.isNativeIOSPad = true;
+  mockRowLayoutEngine = 'native';
+  try {
+    const token = {
+      ...ethToken,
+      $key: 'tron--0_native',
+      networkId: 'tron--0',
+      symbol: 'TRX',
+      name: 'Tron',
+      isNative: true,
+    };
+    const props = {
+      rows: [token],
+      networkId: token.networkId,
+      crossNetworkGroupingActive: false,
+      zeroFillMissingFiat: false,
+      showProcessingState: false,
+      isSearching: false,
+      currentNetworkName: token.name,
+      empty: <div />,
+    };
+    const { rerender } = render(
+      <NativeTokenSelectorList {...props} tableLayout />,
+    );
+    expect(mockSnapshot?.layout.kind).toBe('table');
+    expect(mockSnapshot?.rows[0]).toMatchObject({
+      type: 'dataRow',
+      columns: expect.arrayContaining([
+        expect.objectContaining({
+          text: 'TRX',
+          titleIcon: expect.objectContaining({ name: 'GasSolid' }),
+        }),
+      ]),
+      style: { container: { backgroundColor: mockTheme.background } },
+    });
+    validateInstalledSnapshot(mockSnapshot!);
+    rerender(<NativeTokenSelectorList {...props} tableLayout={false} />);
+    expect(mockSnapshot?.layout.kind).toBe('linear');
+  } finally {
+    platformEnv.isNative = isNative;
+    platformEnv.isNativeIOS = isNativeIOS;
+    platformEnv.isNativeIOSPad = isNativeIOSPad;
+    mockRowLayoutEngine = 'web';
+  }
+});
 
 it.each([
   { tableLayout: false, isNative: false, withPrice: true },

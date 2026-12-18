@@ -1,5 +1,6 @@
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 
+import { getAmountKeypadRowHeight } from './AmountKeypadKey.types';
 import {
   applyAmountKey,
   fitAmountKeypadRowHeight,
@@ -12,6 +13,59 @@ jest.mock('@onekeyhq/shared/src/locale/appLocale', () => ({
 }));
 
 describe('applyAmountKey', () => {
+  it('edits at the native selection in 0.50|29 (OK-69464)', () => {
+    const selection = { start: 4, end: 4 };
+    expect(applyAmountKey('0.5029', 'backspace', { selection })).toEqual({
+      status: 'accepted',
+      value: '0.529',
+    });
+    expect(applyAmountKey('0.5029', '6', { selection })).toEqual({
+      status: 'accepted',
+      value: '0.50629',
+    });
+  });
+
+  it('replaces a range and validates the complete result', () => {
+    const selection = { start: 2, end: 4 };
+    expect(applyAmountKey('12.34', 'backspace', { selection })).toEqual({
+      status: 'accepted',
+      value: '124',
+    });
+    expect(applyAmountKey('12.34', '.', { selection })).toEqual({
+      status: 'accepted',
+      value: '12.4',
+    });
+    expect(
+      applyAmountKey('12.34', '8', { selection: { start: 0, end: 5 } }),
+    ).toEqual({
+      status: 'accepted',
+      value: '8',
+    });
+    expect(
+      applyAmountKey('1.23', '4', {
+        selection: { start: 3, end: 3 },
+        maxDecimals: 2,
+      }),
+    ).toEqual({ status: 'rejected' });
+    expect(
+      applyAmountKey('12', 'backspace', { selection: { start: 0, end: 0 } }),
+    ).toEqual({ status: 'unchanged' });
+    expect(
+      applyAmountKey('0.05', 'backspace', { selection: { start: 2, end: 2 } }),
+    ).toEqual({ status: 'accepted', value: '5' });
+  });
+
+  it('only moves the caret for a completed same-value replacement', () => {
+    const selection = { start: 0, end: 2 };
+    expect(applyAmountKey('0.50', '.', { selection })).toEqual({
+      status: 'unchanged',
+      caret: 2,
+    });
+    expect(applyAmountKey('12.50', '.', { selection })).toEqual({
+      status: 'unchanged',
+    });
+  });
+
   it('appends digits and replaces a lone leading zero', () => {
     expect(applyAmountKey('', '5')).toEqual({ status: 'accepted', value: '5' });
     expect(applyAmountKey('12', '3')).toEqual({
@@ -197,5 +251,23 @@ describe('fitAmountKeypadRowHeight', () => {
     expect(
       fitAmountKeypadRowHeight({ roomAtFullHeight: 80, minRoom: 240 }),
     ).toBe(48);
+  });
+});
+
+describe('getAmountKeypadRowHeight', () => {
+  // A wide iPad keypad may shorten its rows below the 48pt compact size so a
+  // page's button above it stays clear of the keys
+  it('keeps a fitted row height down to 40pt', () => {
+    expect(getAmountKeypadRowHeight(44)).toBe(44);
+  });
+
+  it('holds a fitted row height to the 40–64pt range', () => {
+    expect(getAmountKeypadRowHeight(30)).toBe(40);
+    expect(getAmountKeypadRowHeight(80)).toBe(64);
+  });
+
+  it('keeps the named sizes', () => {
+    expect(getAmountKeypadRowHeight('compact')).toBe(48);
+    expect(getAmountKeypadRowHeight('default')).toBe(64);
   });
 });

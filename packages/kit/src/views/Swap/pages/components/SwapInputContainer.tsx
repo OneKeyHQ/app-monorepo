@@ -23,6 +23,7 @@ import { DESKTOP_MODE_UI_PAGE_BORDER_WIDTH } from '@onekeyhq/components/src/util
 import moneroSymbol from '@onekeyhq/kit/assets/monero-symbol.png';
 import { AmountInput } from '@onekeyhq/kit/src/components/AmountInput';
 import { AmountRejectShake } from '@onekeyhq/kit/src/components/AmountKeypad';
+import { AMOUNT_KEYPAD_INPUT_PROPS } from '@onekeyhq/kit/src/components/AmountKeypad/amountKeypadRules';
 import { useDebounce } from '@onekeyhq/kit/src/hooks/useDebounce';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
@@ -837,9 +838,7 @@ const SwapInputContainer = ({
               } as unknown as StyleProp<TextStyle>)
             : undefined,
         inputAccessoryViewID: keyboardBarID,
-        // The caret stays and paste still works; the system keyboard
-        // doesn't come up
-        ...(keypadApplies ? { showSoftInputOnFocus: false } : {}),
+        ...(keypadApplies ? AMOUNT_KEYPAD_INPUT_PROPS : {}),
         // The card's label, without its From / To row
         ...(usesAmountKeypad
           ? {

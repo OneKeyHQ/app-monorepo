@@ -18,3 +18,5 @@ export const areToastsSuppressed = () => false;
 export const subscribeToastsSuppressed = () => () => {};
 // A phone, not a tablet, unless a suite says otherwise.
 export const isNativeTablet = () => false;
+// Page-type checks in plain utils need the real enum.
+export { EPageType } from '../packages/components/src/hocs/PageType/pageType';

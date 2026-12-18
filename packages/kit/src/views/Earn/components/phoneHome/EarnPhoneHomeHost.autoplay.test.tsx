@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 
-import type { ComponentProps, PropsWithChildren, ReactElement } from 'react';
+import type { ComponentProps, PropsWithChildren } from 'react';
 
 import { act, render } from '@testing-library/react';
 
@@ -32,25 +32,6 @@ const mockGuideHome = {
 };
 
 jest.mock('@onekeyhq/components', () => ({
-  HeaderScrollGestureWrapper: ({
-    children,
-    onHorizontalSwipe,
-    disableVerticalScroll,
-    excludeBottomEdgeHeight,
-  }: PropsWithChildren<{
-    onHorizontalSwipe?: () => void;
-    disableVerticalScroll?: boolean;
-    excludeBottomEdgeHeight?: number;
-  }>) => (
-    <div
-      data-testid="header-gesture"
-      data-swipe={String(Boolean(onHorizontalSwipe))}
-      data-vertical-disabled={String(Boolean(disableVerticalScroll))}
-      data-exclude-bottom={excludeBottomEdgeHeight}
-    >
-      {children}
-    </div>
-  ),
   RefreshControl: ({ refreshing }: { refreshing: boolean }) => (
     <span data-testid="refresh-control" data-refreshing={String(refreshing)} />
   ),
@@ -84,7 +65,6 @@ jest.mock('@onekeyhq/components', () => ({
   useScrollContentTabBarOffset: () => 83,
 }));
 jest.mock('../EarnHomeBanner', () => ({
-  EARN_HOME_BANNER_BLOCK_HEIGHT: 230,
   EarnHomeBanner: ({ autoPlayEnabled }: { autoPlayEnabled: boolean }) => (
     <span data-testid="earn-banner" data-autoplay={String(autoPlayEnabled)} />
   ),
@@ -99,10 +79,9 @@ jest.mock('./EarnPhoneHomePage', () => ({
   EarnPhoneHomePage: (props: IPageProps) => {
     mockPage.props = props;
     mockLoansRequestAts.push(props.loansRequestAt);
-    const top = <div data-testid="top">{props.banner}</div>;
     return (
       <div data-testid="page">
-        {props.wrapTop ? props.wrapTop(top as ReactElement) : top}
+        {props.banner}
         {props.refreshControl}
       </div>
     );
@@ -122,14 +101,12 @@ function view({
   isActive = true,
   bannerAutoPlayEnabled = true,
   isPullRefreshing = false,
-  onHeaderHorizontalSwipe,
 }: {
   showContent?: boolean;
   keepHiddenLayout?: boolean;
   isActive?: boolean;
   bannerAutoPlayEnabled?: boolean;
   isPullRefreshing?: boolean;
-  onHeaderHorizontalSwipe?: (direction: 'left' | 'right') => void;
 } = {}) {
   return (
     <EarnPhoneHomeHost
@@ -147,7 +124,6 @@ function view({
       onRetryCatalog={retryCatalog}
       onOpenPortfolio={noop}
       onOpenLoans={noop}
-      onHeaderHorizontalSwipe={onHeaderHorizontalSwipe}
     />
   );
 }
@@ -218,19 +194,6 @@ it('keeps other hosts hidden with display:none and pauses while visible during a
   expect(screen.getByTestId('earn-banner').getAttribute('data-autoplay')).toBe(
     'false',
   );
-});
-
-it('leaves vertical drags and the banner to the list and the banner (OK-59963, OK-61516, OK-60606)', () => {
-  const screen = render(view());
-  const gesture = screen.getByTestId('header-gesture');
-  expect(gesture.getAttribute('data-vertical-disabled')).toBe('true');
-  expect(gesture.getAttribute('data-exclude-bottom')).toBe('230');
-  // Under the outer pager the header claims no horizontal drag
-  expect(gesture.getAttribute('data-swipe')).toBe('false');
-  // The hero and the banner swipe the tabs where no pager does
-  screen.rerender(view({ onHeaderHorizontalSwipe: noop }));
-  expect(gesture.getAttribute('data-swipe')).toBe('true');
-  expect(gesture.querySelector('[data-testid="earn-banner"]')).toBeTruthy();
 });
 
 it('refreshes by pulling down, above the tab bar, and polls only while active', () => {

@@ -480,6 +480,10 @@ axios.interceptors.response.use(
       throw serverApiError;
     }
     if (isEnableLogNetwork(config.url)) {
+      // Users export the request log, and a service can repeat in its message
+      // what it was sent, such as an account address. A line holds the
+      // status, the code and the request ID, never the message. The caller
+      // still gets the answer with its message.
       defaultLogger.app.network.end({
         requestType: 'axios',
         method: config.method as string,
@@ -487,7 +491,6 @@ axios.interceptors.response.use(
         statusCode: response.status,
         requestId: config.headers[HEADER_REQUEST_ID_KEY],
         responseCode: data.code,
-        responseErrorMessage: data.code !== 0 ? data.message : '',
       });
       (response as IAxiosResponse<any>).$requestId =
         config.headers[HEADER_REQUEST_ID_KEY];
@@ -512,6 +515,8 @@ axios.interceptors.response.use(
       const isOneKeyDomain = await checkRequestIsOneKeyDomain({
         config,
       });
+      // As in the end line above: the status, the code and the request ID,
+      // never the message of the answer.
       defaultLogger.app.network.error({
         requestType: 'axios',
         method: config.method as string,
@@ -519,7 +524,6 @@ axios.interceptors.response.use(
         statusCode: response?.status,
         requestId: config.headers[HEADER_REQUEST_ID_KEY],
         responseCode: response?.data?.code,
-        errorMessage: response?.data?.message,
       });
       if (isOneKeyDomain && Number(response.status) === 403) {
         // A business ban is independent of regional HTTP 403 restrictions.

@@ -297,7 +297,10 @@ jest.mock('./HeaderDragZone', () => ({
 jest.mock('./renderToContainer', () => ({}));
 jest.mock('react-native', () => ({
   ...jest.requireActual<typeof import('react-native')>('react-native'),
-  Dimensions: { get: () => mockWindowDimensions.current },
+  Dimensions: {
+    get: () => mockWindowDimensions.current,
+    addEventListener: () => ({ remove: () => undefined }),
+  },
   Keyboard: {
     addListener: (
       eventName: KeyboardEventName,

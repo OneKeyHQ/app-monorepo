@@ -18,7 +18,6 @@ import {
 } from '@onekeyhq/components';
 import { useSafeAreaInsets } from '@onekeyhq/components/src/hooks';
 import type { IPageNavigationProp } from '@onekeyhq/components/src/layouts/Navigation';
-import { TabletHomeContainer } from '@onekeyhq/kit/src/components/TabletHomeContainer';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type { ITabDeveloperParamList } from '@onekeyhq/shared/src/routes';
@@ -339,15 +338,4 @@ const TabDeveloper = () => {
   );
 };
 
-function TabDeveloperContainer() {
-  const isModal = useIsModalPage();
-  if (isModal) {
-    return <TabDeveloper />;
-  }
-  return (
-    <TabletHomeContainer>
-      <TabDeveloper />
-    </TabletHomeContainer>
-  );
-}
-export default TabDeveloperContainer;
+export default TabDeveloper;

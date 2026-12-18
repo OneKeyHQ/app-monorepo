@@ -12,6 +12,12 @@ const intl = createIntl({ locale: 'en', onError: () => {} });
 let content: ReactNode;
 let pressKey: (key: string) => void;
 let keysHaveDecimal: boolean | undefined;
+let keysSize: string | undefined;
+let isTabletWindow = false;
+let windowHeight = 874;
+let inputProps:
+  | { showSoftInputOnFocus?: boolean; disableKeyboardShortcuts?: boolean }
+  | undefined;
 const close = jest.fn();
 const dialogInstance = {
   close,
@@ -63,34 +69,44 @@ const mocks = {
     }),
   },
   'react-intl': { useIntl: () => intl },
+  'react-native': {
+    useWindowDimensions: () => ({ width: 1133, height: windowHeight }),
+  },
   '@onekeyhq/components': {
+    useIsTabletWindow: () => isTabletWindow,
     Button: Box,
     Input: ({
       value,
       onChangeText,
       onSelectionChange,
+      ...rest
     }: {
       value: string;
       onChangeText: (text: string) => void;
       onSelectionChange: (event: {
         nativeEvent: { selection: { start: number; end: number } };
       }) => void;
-    }) => (
-      <input
-        value={value}
-        onChange={(event) => onChangeText(event.currentTarget.value)}
-        onSelect={({ currentTarget }) =>
-          onSelectionChange({
-            nativeEvent: {
-              selection: {
-                start: currentTarget.selectionStart ?? 0,
-                end: currentTarget.selectionEnd ?? 0,
+      showSoftInputOnFocus?: boolean;
+      disableKeyboardShortcuts?: boolean;
+    }) => {
+      inputProps = rest;
+      return (
+        <input
+          value={value}
+          onChange={(event) => onChangeText(event.currentTarget.value)}
+          onSelect={({ currentTarget }) =>
+            onSelectionChange({
+              nativeEvent: {
+                selection: {
+                  start: currentTarget.selectionStart ?? 0,
+                  end: currentTarget.selectionEnd ?? 0,
+                },
               },
-            },
-          })
-        }
-      />
-    ),
+            })
+          }
+        />
+      );
+    },
     SizableText: Box,
     XStack: Box,
     YStack: Box,
@@ -120,10 +136,13 @@ const mocks = {
     AmountKeypadKeys: ({
       onKeyPress,
       hasDecimal,
+      size,
     }: {
       onKeyPress: (key: string) => void;
       hasDecimal?: boolean;
+      size?: string;
     }) => {
+      keysSize = size;
       pressKey = onKeyPress;
       keysHaveDecimal = hasDecimal;
       return null;
@@ -258,7 +277,46 @@ it('edits at the native caret and replaces or deletes the selected range', () =>
   expect(input.value).toBe('34');
 });
 
+it('raises neither the system keyboard nor the iPad shortcut bar', () => {
+  showSimpleOrderTypeDialog(
+    {
+      value: { type: 'limit', price: '87' },
+      side: 'long',
+      coin: 'BTC',
+      szDecimals: 2,
+      onConfirm: jest.fn(),
+    },
+    intl,
+  );
+  render(<>{content}</>);
+  expect(inputProps?.showSoftInputOnFocus).toBe(false);
+  expect(inputProps?.disableKeyboardShortcuts).toBe(true);
+});
+
+it.each([
+  ['an iPad mini in landscape', true, 744, 'compact'],
+  ['a taller iPad window', true, 834, 'default'],
+  ['a phone', false, 667, 'default'],
+])('fits the keys of %s', (_, isPad, height, size) => {
+  isTabletWindow = isPad;
+  windowHeight = height;
+  showSimpleOrderTypeDialog(
+    {
+      value: { type: 'limit', price: '87' },
+      side: 'long',
+      coin: 'BTC',
+      szDecimals: 2,
+      onConfirm: jest.fn(),
+    },
+    intl,
+  );
+  render(<>{content}</>);
+  expect(keysSize).toBe(size);
+});
+
 afterEach(() => {
+  isTabletWindow = false;
+  windowHeight = 874;
   mocks['@onekeyhq/shared/src/platformEnv'].default.isNativeAndroid = false;
 });
 

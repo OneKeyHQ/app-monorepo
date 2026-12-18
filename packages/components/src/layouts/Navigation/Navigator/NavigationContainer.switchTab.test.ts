@@ -13,7 +13,6 @@ import {
   rootNavigationRef,
   switchTab,
   switchTabAsync,
-  tabletMainViewNavigationRef,
 } from './NavigationContainer';
 
 jest.mock('@react-navigation/native', () => ({
@@ -24,9 +23,6 @@ jest.mock('@react-navigation/native', () => ({
   DefaultTheme: {},
   DarkTheme: {},
   NavigationContainer: () => null,
-}));
-jest.mock('@onekeyhq/components/src/hooks/useSplitView', () => ({
-  useSplitMainView: jest.fn(),
 }));
 jest.mock('@onekeyhq/components/src/shared/tamagui', () => ({
   useTheme: jest.fn(),
@@ -52,7 +48,6 @@ jest.mock('../../../hocs/Provider/hooks/useProviderValue', () => ({
 }));
 
 const mockRootNavigate = jest.fn();
-const mockTabletNavigate = jest.fn();
 const getRootState = () => ({
   index: 0,
   routes: [
@@ -69,36 +64,30 @@ beforeEach(() => {
   Object.assign(rootNavigationRef, {
     current: { getRootState, navigate: mockRootNavigate },
   });
-  Object.assign(tabletMainViewNavigationRef, {
-    current: { getRootState, navigate: mockTabletNavigate },
-  });
 });
 afterEach(() => {
   jest.clearAllTimers();
   jest.useRealTimers();
 });
 
-it('forwards entry params to root and tablet even when the tab is already selected', () => {
+it('forwards entry params even when the tab is already selected', () => {
   const params = {
     screen: ETabRoutes.WebviewPerpTrade,
     params: { tradeRequest: { requestId: 'own-ui', expiresAt: 2000 } },
   } as const;
   switchTab(ETabRoutes.WebviewPerpTrade, params);
   jest.runAllTimers();
-  for (const navigate of [mockRootNavigate, mockTabletNavigate]) {
-    expect(navigate).toHaveBeenCalledWith(
-      ERootRoutes.Main,
-      { screen: ETabRoutes.WebviewPerpTrade, params },
-      { pop: true },
-    );
-  }
+  expect(mockRootNavigate).toHaveBeenCalledWith(
+    ERootRoutes.Main,
+    { screen: ETabRoutes.WebviewPerpTrade, params },
+    { pop: true },
+  );
 });
 
 it('preserves the selected tab without navigation when no new params are supplied', () => {
   switchTab(ETabRoutes.WebviewPerpTrade);
   jest.runAllTimers();
   expect(mockRootNavigate).not.toHaveBeenCalled();
-  expect(mockTabletNavigate).not.toHaveBeenCalled();
 });
 
 it('dismisses both deposit and history overlays while preserving the trading tab', () => {
@@ -232,12 +221,6 @@ it.each([ETabRoutes.Perp, ETabRoutes.WebviewPerpTrade])(
         navigate: mockRootNavigate,
       },
     });
-    Object.assign(tabletMainViewNavigationRef, {
-      current: {
-        getRootState: () => ({ index: 0, routes: [mainRoute] }),
-        navigate: mockTabletNavigate,
-      },
-    });
 
     const params =
       targetTab === ETabRoutes.WebviewPerpTrade
@@ -263,11 +246,6 @@ it.each([ETabRoutes.Perp, ETabRoutes.WebviewPerpTrade])(
       screen: targetTab,
       ...(params ? { params } : {}),
     });
-    expect(mockTabletNavigate).toHaveBeenCalledWith(
-      ERootRoutes.Main,
-      { screen: targetTab, ...(params ? { params } : {}) },
-      { pop: true },
-    );
   },
 );
 
@@ -282,12 +260,4 @@ it('forwards async entry params even when the trading tab is already selected', 
     screen: ETabRoutes.WebviewPerpTrade,
     params,
   });
-  expect(mockTabletNavigate).toHaveBeenCalledWith(
-    ERootRoutes.Main,
-    {
-      screen: ETabRoutes.WebviewPerpTrade,
-      params,
-    },
-    { pop: true },
-  );
 });

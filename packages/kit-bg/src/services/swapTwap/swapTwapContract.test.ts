@@ -10,7 +10,9 @@ import {
   COW_SHED_FACTORY_ADDRESS,
   COW_TWAP_HANDLER_ADDRESS,
   EVM_NATIVE_TOKEN_ADDRESS,
+  VERIFIED_COW_TWAP_NETWORK_IDS,
   assertTwapCreateTxMatchesQuote,
+  assertTwapMinPartLimitInRange,
   assertTwapRemoveTx,
   buildSwapTwapOrderId,
   computeComposableCowOrderHash,
@@ -583,6 +585,18 @@ describe('swapTwapContract', () => {
         decimals: 18,
       }),
     ).toThrow('unexpected wrapper contract');
+    // The quote may name the wrapper, but not its precision.
+    [...VERIFIED_COW_TWAP_NETWORK_IDS].forEach((networkId) => {
+      const { contractAddress } = resolveVerifiedTwapWrappedToken(networkId);
+      expect(
+        resolveVerifiedTwapWrappedToken(networkId, {
+          networkId,
+          contractAddress,
+          symbol: 'WETH',
+          decimals: 20,
+        }).decimals,
+      ).toBe(18);
+    });
 
     expect(() =>
       assertTwapCreateTxMatchesQuote({
@@ -603,4 +617,55 @@ describe('swapTwapContract', () => {
       }),
     ).toBe('evm--1:0xabcd:0x1234');
   });
+});
+
+describe('assertTwapMinPartLimitInRange', () => {
+  // 1392.917562 USDC quoted for 6 parts is 232.152927 per part.
+  const check =
+    (
+      minPartLimit: string,
+      priceProtectionPercent: number,
+      toAmount = '1392.917562',
+    ) =>
+    () =>
+      assertTwapMinPartLimitInRange({
+        cowTwap: { ...cowTwap, numberOfParts: 6, minPartLimit },
+        toAmount,
+        toDecimals: 6,
+        priceProtectionPercent,
+      });
+
+  it.each([
+    ['the minimum at 0.1%', '231920775', 0.1],
+    ['the minimum at 5%', '220545281', 5],
+    ['the minimum at 50%', '116076464', 50],
+    ['a stricter minimum', '231920775', 5],
+    ['the full quoted amount', '232152927', 5],
+  ])('accepts %s', (_, minPartLimit, percent) => {
+    expect(check(minPartLimit, percent)).not.toThrow();
+  });
+
+  it.each([
+    ['no minimum', '0', 5],
+    ['one atom below the reviewed protection', '220545280', 5],
+    ['the minimum of a weaker protection', '116076464', 5],
+    ['more than the quoted amount', '232152928', 5],
+    ['not a number', 'NaN', 5],
+    ['an unknown protection', '220545281', Number.NaN],
+    ['a protection above 50%', '23215293', 90],
+    ['a protection below 0.1%', '232152927', 0],
+  ])('rejects %s', (_, minPartLimit, percent) => {
+    expect(check(minPartLimit, percent)).toThrow('minimum out of range');
+  });
+
+  it.each(['', '0', 'NaN'])(
+    'rejects any minimum when the quoted amount is %p',
+    (toAmount) => {
+      ['0', '1', '220545281'].forEach((minPartLimit) => {
+        expect(check(minPartLimit, 5, toAmount)).toThrow(
+          'minimum out of range',
+        );
+      });
+    },
+  );
 });

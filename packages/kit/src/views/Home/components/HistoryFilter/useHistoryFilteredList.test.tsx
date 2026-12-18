@@ -122,11 +122,17 @@ function renderList() {
   );
 }
 
+function emptyProps(element: unknown) {
+  return (element as { props: Record<string, unknown> } | undefined)?.props;
+}
+
 describe('useHistoryFilteredList', () => {
   beforeEach(() => {
     mockFilterHistory.mockClear();
+    mockFilterHistory.mockImplementation((txs) => txs);
     mockServer.txs = [tx];
     mockServer.hasMore = false;
+    mockServer.failed = false;
   });
 
   // OK-69403: a whole answer ends like the unfiltered list, with the block
@@ -135,5 +141,33 @@ describe('useHistoryFilteredList', () => {
     const { result } = renderList();
     expect(result.current.data).toEqual([tx]);
     expect(result.current.ListFooterComponent).toBeUndefined();
+  });
+
+  // OK-69641: Kaspa's server keeps 14 days, so a whole answer with no match
+  // ends like the list does, not as a bare "no results".
+  it('says recent activity only when nothing older is left to load', () => {
+    mockFilterHistory.mockImplementation(() => []);
+    const { result } = renderList();
+    const props = emptyProps(result.current.ListEmptyComponent);
+    expect(props?.recentOnly).toBe(true);
+    expect(props?.onLoadMore).toBeUndefined();
+  });
+
+  it('offers Load more, not the explorer, while older pages are left', () => {
+    mockFilterHistory.mockImplementation(() => []);
+    mockServer.hasMore = true;
+    const { result } = renderList();
+    const props = emptyProps(result.current.ListEmptyComponent);
+    expect(props?.recentOnly).toBe(false);
+    expect(props?.onLoadMore).toBe(mockServer.more);
+  });
+
+  it('offers a retry, not the explorer, after the server fails', () => {
+    mockFilterHistory.mockImplementation(() => []);
+    mockServer.failed = true;
+    const { result } = renderList();
+    const props = emptyProps(result.current.ListEmptyComponent);
+    expect(props?.recentOnly).toBe(false);
+    expect(props?.onLoadMore).toBe(mockServer.more);
   });
 });
