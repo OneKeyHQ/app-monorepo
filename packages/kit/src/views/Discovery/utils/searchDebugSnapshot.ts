@@ -195,6 +195,8 @@ interface IBuildDiscoverySearchListParams {
   rankingHistoryData?: IBrowserHistory[];
   localSearchData: IDiscoverySearchLocalData;
   trendingData?: IDApp[];
+  // The search text is a wallet credential: no web search is offered for it.
+  withholdWebSearch?: boolean;
 }
 
 interface IBuildDiscoverySearchDebugSnapshotParams extends IBuildDiscoverySearchListParams {
@@ -363,6 +365,7 @@ export function buildDiscoverySearchListFromFactors({
   rankingHistoryData,
   localSearchData,
   trendingData,
+  withholdWebSearch,
 }: IBuildDiscoverySearchListParams) {
   if (!searchValue) {
     return {
@@ -380,23 +383,24 @@ export function buildDiscoverySearchListFromFactors({
     searchResult,
   });
 
-  const searchList: IDiscoverySearchListItem[] = [
-    ...mergeSearchResultsWithLocalData({
+  const searchList: IDiscoverySearchListItem[] =
+    mergeSearchResultsWithLocalData({
       keyword: searchValue,
       searchResult: searchResultWithExactUrl,
       rankingHistoryData,
       bookmarkSearchData: localSearchData.bookmarkData,
       historySearchData: localSearchData.historyData,
       trendingSearchData,
-    }),
-    {
+    });
+  if (!withholdWebSearch) {
+    searchList.push({
       type: 'search-action',
       key: SEARCH_ITEM_ID,
       title: searchActionTitle,
       url: uriUtils.buildGoogleSearchUrl(searchValue),
       logo: GOOGLE_LOGO_URL,
-    },
-  ];
+    });
+  }
 
   return {
     trendingSearchData,
@@ -415,6 +419,7 @@ export function buildDiscoverySearchDebugSnapshot({
   rankingHistoryData,
   trendingData,
   searchResult,
+  withholdWebSearch,
 }: IBuildDiscoverySearchDebugSnapshotParams): IDiscoverySearchDebugSnapshot {
   const searchResultWithExactUrl = prependSearchValueExactUrlResult({
     searchValue,
@@ -428,6 +433,7 @@ export function buildDiscoverySearchDebugSnapshot({
       rankingHistoryData,
       localSearchData,
       trendingData,
+      withholdWebSearch,
     });
 
   const displaySearchList =
@@ -546,12 +552,14 @@ export async function collectDiscoverySearchDebugSnapshot({
     rankingHistoryData,
     trendingData,
     searchResult,
+    withholdWebSearch,
   ] = await Promise.all([
     localDataPromise,
     localSearchDataPromise,
     rankingHistoryDataPromise,
     trendingDataPromise,
     remoteSearchResultPromise,
+    serviceDiscovery.isWalletSecretSearchInput(searchValue),
   ]);
 
   return buildDiscoverySearchDebugSnapshot({
@@ -565,6 +573,7 @@ export async function collectDiscoverySearchDebugSnapshot({
     rankingHistoryData,
     trendingData,
     searchResult,
+    withholdWebSearch,
   });
 }
 
