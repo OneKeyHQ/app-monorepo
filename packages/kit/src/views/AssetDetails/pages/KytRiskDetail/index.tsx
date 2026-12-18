@@ -17,7 +17,7 @@ import { RiskExposureList } from '@onekeyhq/kit/src/components/RiskCheck/RiskExp
 import { RiskScoreCard } from '@onekeyhq/kit/src/components/RiskCheck/RiskScoreMeter';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
-import { formatKytRiskFactorName } from '@onekeyhq/kit/src/utils/kytRiskFactorUtils';
+import { formatKytRiskTagNames } from '@onekeyhq/kit/src/utils/kytRiskFactorUtils';
 import { RECEIVE_RISK_MONITORING_HELP_LINK } from '@onekeyhq/shared/src/config/appConfig';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EModalRoutes, EModalWebViewRoutes } from '@onekeyhq/shared/src/routes';
@@ -158,13 +158,7 @@ function KytRiskDetailContent({ riskDetail }: { riskDetail: IKytRiskDetail }) {
     : undefined;
   if (isTaggedSender) {
     // The tag says it all; the exposure list would only repeat it.
-    const tags = Array.from(
-      new Set(
-        riskDetail.factors.map((factor) =>
-          formatKytRiskFactorName({ factor, intl }),
-        ),
-      ),
-    );
+    const tags = formatKytRiskTagNames({ factors: riskDetail.factors, intl });
     description = intl.formatMessage(
       { id: ETranslations.kyt_tagged_sender__desc },
       {

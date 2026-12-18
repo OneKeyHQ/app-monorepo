@@ -32,7 +32,7 @@ import { RiskCheckStatusView } from '@onekeyhq/kit/src/components/RiskCheck/Risk
 import { RiskExposureList } from '@onekeyhq/kit/src/components/RiskCheck/RiskExposureList';
 import { RiskScoreCard } from '@onekeyhq/kit/src/components/RiskCheck/RiskScoreMeter';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
-import { formatKytRiskFactorName } from '@onekeyhq/kit/src/utils/kytRiskFactorUtils';
+import { formatKytRiskTagNames } from '@onekeyhq/kit/src/utils/kytRiskFactorUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type {
   EModalAddressRiskCheckRoutes,
@@ -133,13 +133,7 @@ function AddressRiskCheckResultContent({
   let descriptionText: ReactNode;
   if (isTaggedAddress) {
     // Name the tag instead of describing exposures the page no longer lists.
-    const tags = Array.from(
-      new Set(
-        result.reasons.map((factor) =>
-          formatKytRiskFactorName({ factor, intl }),
-        ),
-      ),
-    );
+    const tags = formatKytRiskTagNames({ factors: result.reasons, intl });
     // The tag is the key fact, so it reads stronger than the sentence.
     descriptionText = intl.formatMessage(
       { id: ETranslations.address_risk_check_tagged_address__desc },
