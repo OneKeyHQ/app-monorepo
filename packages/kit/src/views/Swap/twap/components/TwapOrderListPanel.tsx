@@ -10,6 +10,7 @@ import {
   ScrollView,
   SegmentControl,
   SizableText,
+  Spinner,
   XStack,
   YStack,
   useMedia,
@@ -117,7 +118,7 @@ const TwapOpenOrderCard = memo(function TwapOpenOrderCard({
         </Badge>
       </XStack>
 
-      <Progress value={progressPercent} size="small" />
+      <Progress value={progressPercent} size="small" animated={false} />
 
       {warning ? (
         <Notice
@@ -263,20 +264,22 @@ const TwapHistoryOrderCard = memo(function TwapHistoryOrderCard({
 export const TwapOrderList = memo(function TwapOrderList({
   type,
   orders,
+  loading,
   warningsByOrderId,
   onOrderPress,
 }: {
   type: ITwapOrderPanelTab;
   orders: ISwapTwapLocalOrder[];
+  loading: boolean;
   warningsByOrderId?: Record<string, ITwapNextPartWarning | undefined>;
   onOrderPress: (order: ISwapTwapLocalOrder) => void;
 }) {
   const { gtMd } = useMedia();
   if (!orders.length) {
-    if (!gtMd) return <SwapOrdersEmpty />;
+    if (!gtMd && !loading) return <SwapOrdersEmpty />;
     return (
       <YStack py="$8" alignItems="center" justifyContent="center">
-        <SwapOrdersEmpty />
+        {loading ? <Spinner /> : <SwapOrdersEmpty />}
       </YStack>
     );
   }
@@ -309,11 +312,13 @@ export const TwapOrderList = memo(function TwapOrderList({
 export const TwapOrderListDialogBody = memo(function TwapOrderListDialogBody({
   openOrders,
   historyOrders,
+  loading,
   warningsByOrderId,
   onOrderPress,
 }: {
   openOrders: ISwapTwapLocalOrder[];
   historyOrders: ISwapTwapLocalOrder[];
+  loading: boolean;
   warningsByOrderId?: Record<string, ITwapNextPartWarning | undefined>;
   onOrderPress: (order: ISwapTwapLocalOrder) => void;
 }) {
@@ -342,11 +347,12 @@ export const TwapOrderListDialogBody = memo(function TwapOrderListDialogBody({
         value={activeTab}
       />
       {/* The Limit dialog shows its empty state without extra padding. */}
-      {orders.length ? (
+      {orders.length || loading ? (
         <ScrollView flex={1} showsVerticalScrollIndicator={false}>
           <TwapOrderList
             type={activeTab}
             orders={orders}
+            loading={loading}
             warningsByOrderId={warningsByOrderId}
             onOrderPress={onOrderPress}
           />
@@ -361,12 +367,14 @@ export const TwapOrderListDialogBody = memo(function TwapOrderListDialogBody({
 export const TwapDesktopOrderPanel = memo(function TwapDesktopOrderPanel({
   openOrders,
   historyOrders,
+  loading,
   warningsByOrderId,
   onOrderPress,
   borderless,
 }: {
   openOrders: ISwapTwapLocalOrder[];
   historyOrders: ISwapTwapLocalOrder[];
+  loading: boolean;
   warningsByOrderId?: Record<string, ITwapNextPartWarning | undefined>;
   onOrderPress: (order: ISwapTwapLocalOrder) => void;
   borderless?: boolean;
@@ -381,6 +389,7 @@ export const TwapDesktopOrderPanel = memo(function TwapDesktopOrderPanel({
         >
           <TwapOrderList
             type={activeTab}
+            loading={loading}
             orders={activeTab === 'open' ? openOrders : historyOrders}
             warningsByOrderId={warningsByOrderId}
             onOrderPress={onOrderPress}

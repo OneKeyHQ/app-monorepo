@@ -166,6 +166,7 @@ export function USDaiUsdcDepositForm({
     networkId,
     vault,
     logos: tokenMeta.logos,
+    protocolLogoURI,
     isPaymentIntentCurrent,
     currencyInfo,
     beforeSwap,

@@ -4971,6 +4971,13 @@ export function UniversalStake({
         );
       return { id: step.id, label, status, isRunning };
     });
+  const nativeWrapStepLabel =
+    isEarnDesktopDesign &&
+    isWrapStake &&
+    depositTaskLoading &&
+    earnUtils.isNativeProvider({ providerName })
+      ? taskProgressSteps?.find((step) => step.status === 'current')?.label
+      : undefined;
   const completedFundingLabel = completedFunding
     ? intl.formatMessage({
         id:
@@ -5065,6 +5072,7 @@ export function UniversalStake({
     ) {
       return fundingAction;
     }
+    if (nativeWrapStepLabel) return nativeWrapStepLabel;
     if (
       isEarnDesktopDesignPlatform() &&
       activeDepositTask &&
@@ -5125,6 +5133,7 @@ export function UniversalStake({
     approving,
     autoSubmitKey,
     depositTaskLoading,
+    nativeWrapStepLabel,
     hasVisibleTaskSetup,
     useApprove,
     shouldApprove,
