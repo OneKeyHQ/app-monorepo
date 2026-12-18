@@ -243,7 +243,7 @@ const STOCK_MARKET_STATUS_CHIPS: Record<
     icon: 'PauseOutline',
     titleId: ETranslations.trading_hours_trading_halts,
     bg: '$bgCritical',
-    color: '$textCritical',
+    color: STOCK_TRADING_SESSION_COLORS.halted,
   },
   [EUSMarketStatusVariant.TokenTradable]: {
     icon: 'ChartTrendingOutline',

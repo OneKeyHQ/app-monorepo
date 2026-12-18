@@ -659,6 +659,9 @@ export function StockSimpleChartContent({
         id: ETranslations.trading_hours_overnight,
       }),
       closed: intl.formatMessage({ id: ETranslations.market_status_closed }),
+      halted: intl.formatMessage({
+        id: ETranslations.trading_hours_trading_halts,
+      }),
     }),
     [intl],
   );

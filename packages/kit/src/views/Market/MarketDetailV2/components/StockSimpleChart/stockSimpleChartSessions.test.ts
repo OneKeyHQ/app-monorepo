@@ -35,6 +35,7 @@ const LABELS: IStockSimpleChartSessionLabels = {
   postMarket: 'Post',
   overnight: 'Overnight',
   closed: 'Closed',
+  halted: 'Halted',
 };
 
 const HOUR = 60 * 60;
@@ -362,6 +363,47 @@ describe('buildStockSimpleChartAreaSegments', () => {
     expect(segmentAt(segments, REGULAR_OPEN + HOUR)).toEqual(
       expect.objectContaining({ gradient: false, label: 'Closed' }),
     );
+  });
+
+  it('puts a trading halt ahead of the regular window it interrupts', () => {
+    // Share buckets stop at 11:00 ET on a halt; the token keeps trading.
+    const haltStart = REGULAR_OPEN + 1.5 * HOUR;
+    const haltEnd = haltStart + HOUR;
+    const segments = buildStockSimpleChartAreaSegments({
+      range: '1D',
+      sessionPoints: [
+        ...bucketsOf(PRE_OPEN, REGULAR_OPEN, 60, 'preMarket'),
+        ...bucketsOf(REGULAR_OPEN, haltStart, 60, 'regular'),
+      ],
+      untaggedSession: 'postMarket',
+      tradingHours: {
+        timeZone: 'America/New_York',
+        validUntil: POST_CLOSE,
+        sessions: [
+          {
+            key: 'regular',
+            description: '',
+            start: REGULAR_OPEN,
+            end: REGULAR_CLOSE,
+          },
+          { key: 'halted', description: '', start: haltStart, end: haltEnd },
+          // A placeholder, not a halt.
+          { key: 'halted', description: '', start: 0, end: 0 },
+        ],
+      },
+      labels: LABELS,
+    });
+    expect(segmentAt(segments, haltStart + 0.5 * HOUR)).toEqual(
+      expect.objectContaining({
+        gradient: false,
+        label: 'Halted',
+        labelColor: '$textCritical',
+      }),
+    );
+    expect(segmentAt(segments, haltEnd + 0.5 * HOUR)).toEqual(
+      expect.objectContaining({ gradient: true, label: 'Regular' }),
+    );
+    expect(segmentAt(segments, haltStart - 60)?.label).toBe('Regular');
   });
 
   it('calls the time before a later trading window closed', () => {

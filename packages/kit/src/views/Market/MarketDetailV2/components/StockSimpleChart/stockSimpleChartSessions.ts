@@ -22,7 +22,9 @@ export type IStockSimpleChartTradingSession =
   | 'regular'
   | 'postMarket'
   | 'overnight'
-  | 'closed';
+  | 'closed'
+  // From the trading-hours config only; the chart endpoint never tags it.
+  | 'halted';
 
 export type IStockSimpleChartSessionPoint = {
   t: number;
@@ -195,6 +197,30 @@ function sessionOfTradingWindow(
   }
 }
 
+// A projected stretch with every halt inside it cut out as its own halted
+// stretch: a halt takes precedence over the window it interrupts.
+function splitStockSimpleChartStretchByHalts(
+  stretch: IStockSimpleChartSessionSpan,
+  halts: { start: number; end: number }[],
+): IStockSimpleChartSessionSpan[] {
+  const parts: IStockSimpleChartSessionSpan[] = [];
+  let cursor = stretch.start;
+  halts.forEach((halt) => {
+    const start = Math.max(halt.start, cursor);
+    const end = Math.min(halt.end, stretch.end);
+    if (end <= start) return;
+    if (start > cursor) {
+      parts.push({ start: cursor, end: start, session: stretch.session });
+    }
+    parts.push({ start, end, session: 'halted' });
+    cursor = end;
+  });
+  if (stretch.end > cursor) {
+    parts.push({ start: cursor, end: stretch.end, session: stretch.session });
+  }
+  return parts;
+}
+
 /**
  * Where the area is a gradient and what the hover card calls each stretch.
  *
@@ -210,6 +236,9 @@ function sessionOfTradingWindow(
  *   time still coming in, such as a live tail or a tokenized price's newer
  *   buckets. With no buckets at all, nothing is extended and it is all
  *   closed.
+ * - A trading halt in today's config (0/0 placeholders aside) takes
+ *   precedence over the windows projected past the last bucket: dotted, and
+ *   named as halted.
  * - Time before the first bucket and after the last window is closed, so a
  *   tokenized price's weekend points still get a session row.
  */
@@ -293,8 +322,10 @@ export function buildStockSimpleChartAreaSegments({
 
   // Windows only extend sessions the share actually reported: an empty
   // response stays closed throughout.
+  const projectedWindows = spans.length > 0 ? windows : [];
+  const projectedFrom = stretches.length;
   let coveredUntil = stretches.at(-1)?.end ?? Number.NEGATIVE_INFINITY;
-  (spans.length > 0 ? windows : [])
+  projectedWindows
     .filter(({ key }) => key !== 'halted')
     .toSorted((a, b) => a.start - b.start)
     .forEach((window) => {
@@ -319,6 +350,20 @@ export function buildStockSimpleChartAreaSegments({
     end: Number.POSITIVE_INFINITY,
     session: 'closed',
   });
+  // A halt past the share's last bucket (the token keeps trading while the
+  // share is halted) cuts into whatever the windows projected there.
+  const halts = projectedWindows
+    .filter(({ key }) => key === 'halted')
+    .toSorted((a, b) => a.start - b.start);
+  if (halts.length > 0) {
+    stretches.push(
+      ...stretches
+        .splice(projectedFrom)
+        .flatMap((stretch) =>
+          splitStockSimpleChartStretchByHalts(stretch, halts),
+        ),
+    );
+  }
 
   return stretches
     .filter(({ start, end }) => end > start)

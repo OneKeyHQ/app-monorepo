@@ -5,7 +5,8 @@ export type IStockTradingSessionColorKey =
   | 'regular'
   | 'postMarket'
   | 'overnight'
-  | 'closed';
+  | 'closed'
+  | 'halted';
 
 /**
  * Text color of each US trading session, shared by the market-status chip
@@ -24,4 +25,5 @@ export const STOCK_TRADING_SESSION_COLORS: Record<
   postMarket: '$textInfo',
   overnight: '$purple11',
   closed: '$textSubdued',
+  halted: '$textCritical',
 };
