@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -29,12 +30,19 @@ import {
   Toast,
   XStack,
   YStack,
+  isNativeTablet,
   runAfterActionListClose,
   useClipboard,
+  useIPadModalPageWidth,
   useMedia,
   useSafeAreaInsets,
   useTheme,
 } from '@onekeyhq/components';
+import {
+  type IOverlayWidthClass,
+  getOverlayWidthClass,
+  useOverlayWidthClass,
+} from '@onekeyhq/components/src/hooks/useOverlayWidthClass';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
@@ -107,6 +115,7 @@ import {
   SwapTokenSelectorDesktop,
   buildSwapTokenSelectorAssetNetworks,
   getSwapTokenSelectorTokenKey,
+  removeImeCompositionSpaces,
 } from '../../components/SwapTokenSelectorDesktop';
 import { useSwapAddressInfo } from '../../hooks/useSwapAccount';
 import { useSwapSelectorAssetNetworks } from '../../hooks/useSwapSelectorAssetNetworks';
@@ -119,6 +128,7 @@ import {
   useSwapFavoriteWatchlist,
   useSwapTokenSelectorFavorites,
 } from '../../hooks/useSwapTokenSelectorFavorites';
+import { SwapTestIDs } from '../../testIDs';
 import { isSwapNetworkCacheReadyForBasicList } from '../../utils/swapNetworkCacheUtils';
 import {
   SWAP_STOCK_ANALYTICS_TOKEN_LIST_TYPE_STOCK,
@@ -146,11 +156,13 @@ import {
   buildSwapTokenSelectorNetworkView,
   getSwapStockTokenDisplayName,
   groupSwapSearchTokensBySelectedNetwork,
+  isSwapFavoriteNetworksReady,
   isSwapSelectorAssetSnapshotReady,
   isSwapStockMetadataPending,
   isSwapStockTokenSearchMatch,
   isSwapTokenSelectorFromNetworkBridgeOnly,
   normalizeSwapStockSelectableToken,
+  shouldShowSwapTokenSelectorNetworkColumn,
 } from './SwapTokenSelectModal.utils';
 
 import type { ISwapFavoriteWatchlist } from '../../hooks/useSwapTokenSelectorFavorites';
@@ -331,6 +343,21 @@ function useStockMetadata({
   };
 }
 
+// A page knows the width of its iPad sheet only inside Page.
+function SheetWidthClassReporter({
+  onChange,
+}: {
+  onChange: (widthClass: IOverlayWidthClass) => void;
+}) {
+  const width = useIPadModalPageWidth();
+  useLayoutEffect(() => {
+    if (width) {
+      onChange(getOverlayWidthClass(width));
+    }
+  }, [onChange, width]);
+  return null;
+}
+
 function SwapTokenSelectListSkeletonItem() {
   return (
     <ListItem>
@@ -473,8 +500,26 @@ const SwapTokenSelectPage = ({
     return undefined;
   }, [isSwapStockSelectTarget, showLpTokenFilterSwitch, showLpTokensOnly]);
   const { gtMd, md } = useMedia();
-  const useDesktopTokenSelector =
-    SUPPORTS_DESKTOP_TOKEN_SELECTOR && gtMd && !isSwapStockSelectTarget;
+  const windowWidthClass = useOverlayWidthClass();
+  const [sheetWidthClass, setSheetWidthClass] = useState<IOverlayWidthClass>();
+  const onSheetWidthClassChange = useCallback(
+    (widthClass: IOverlayWidthClass) => {
+      setSheetWidthClass(widthClass);
+      // Only the network column has a network search.
+      if (widthClass === 'compact') {
+        setNetworkSearchInputValue('');
+      }
+    },
+    [],
+  );
+  const useDesktopTokenSelector = shouldShowSwapTokenSelectorNetworkColumn({
+    supportsDesktopSelector: SUPPORTS_DESKTOP_TOKEN_SELECTOR,
+    gtMd,
+    isTablet: isNativeTablet(),
+    isSwapStockSelectTarget,
+    sheetWidthClass,
+    windowWidthClass,
+  });
   const favoritesEnabled = Boolean(
     useDesktopTokenSelector && favoriteWatchlist,
   );
@@ -504,7 +549,7 @@ const SwapTokenSelectPage = ({
     ? (selectorAddressInfo.accountInfo?.account?.id ??
       selectorAddressInfo.accountInfo?.dbAccount?.id)
     : undefined;
-  // The desktop sidebar and the compact "more networks" page summarize
+  // The network column and the compact "more networks" page summarize
   // wallet holdings independently of the token filter.
   const selectorAllNetworkTokenListCacheKey = useMemo(
     () =>
@@ -551,10 +596,23 @@ const SwapTokenSelectPage = ({
       ),
     [disableNetworks, swapAllSupportNetworks],
   );
+  const selectorNetworksReady = useMemo(
+    () => isSwapNetworkCacheReadyForBasicList(rawSwapNetworks),
+    [rawSwapNetworks],
+  );
+  const favoriteNetworksReady = useMemo(
+    () =>
+      isSwapFavoriteNetworksReady({
+        networks: rawSwapNetworks,
+        swapTypeSwitch,
+      }),
+    [rawSwapNetworks, swapTypeSwitch],
+  );
   const favoriteView = useSwapTokenSelectorFavorites({
     watchlist: favoritesEnabled ? favoriteWatchlist : undefined,
     active: showFavoritesView,
     networks: favoriteNetworks,
+    networksReady: favoriteNetworksReady,
     // Only the loaded snapshot of the selector's own account: another
     // account's balances never reach the rows.
     walletTokens: selectorAssetSnapshotReady
@@ -563,10 +621,6 @@ const SwapTokenSelectPage = ({
     currency: settingsPersistAtom.currencyInfo.id,
     searchKeyword,
   });
-  const selectorNetworksReady = useMemo(
-    () => isSwapNetworkCacheReadyForBasicList(rawSwapNetworks),
-    [rawSwapNetworks],
-  );
   const selectorAccountReady = Boolean(
     selectorAddressInfo.isAddressInfoReady &&
     selectorAddressInfo.accountInfo?.ready &&
@@ -1617,20 +1671,21 @@ const SwapTokenSelectPage = ({
   const allNetwork = swapAllSupportNetworks.find(
     (network) => network.isAllNetworks,
   );
-  // With nothing saved there is nothing to filter: a search typed in the
-  // empty Favorites view is a search of every network, or of the one network
-  // this selector allows. It waits for the keyword to settle, so the view
-  // changes once, into that search. A search brought in from another list
-  // stays, so choosing Favorites still shows its recommendations.
+  const favoritesEmptyReason = favoriteView.emptyReason;
+  // Where to go from a Favorites view without rows: every network, which comes
+  // first, or the one network this selector allows.
+  const emptyFavoritesNetwork = favoritesEmptyReason
+    ? favoriteNetworks[0]
+    : undefined;
+  // Without rows there is nothing to filter: a search typed in that view is a
+  // search of the network above. It waits for the keyword to settle, so the
+  // view changes once, into that search. A search brought in from another
+  // list stays, so choosing Favorites still shows its own empty state.
   const searchNetworkOfEmptyFavorites =
-    showFavoritesView &&
-    favoriteView.hasNoFavorites &&
     debouncedSearchKeyword &&
     debouncedSearchKeyword !== favoritesEntryKeyword &&
     !isDebouncedSearchKeywordSettling
-      ? [allNetwork, ...swapAllSupportNetworks].find(
-          (network) => network && !disableNetworks.includes(network.networkId),
-        )
+      ? emptyFavoritesNetwork
       : undefined;
   useEffect(() => {
     if (searchNetworkOfEmptyFavorites) {
@@ -1681,7 +1736,17 @@ const SwapTokenSelectPage = ({
     currentNetworkPopularTokens.length > 0 &&
     !requestedSearchKeyword &&
     !showFavoritesView;
-  const showFavoritesEmpty = showFavoritesView && favoriteView.hasNoFavorites;
+  // Says why favorites are missing, so a saved token that cannot be chosen
+  // here does not look lost.
+  let otherNetworkFavoritesText: string | undefined;
+  if (favoriteView.otherNetworks !== 'none') {
+    otherNetworkFavoritesText = intl.formatMessage({
+      id:
+        favoriteView.otherNetworks === 'all'
+          ? ETranslations.swap_favorites_unavailable__desc
+          : ETranslations.swap_favorites_supported_networks_only__desc,
+    });
+  }
   const favoriteSuggestions = favoriteView.suggestions;
   const addFavoriteSuggestions = favoriteView.addSuggestions;
   const {
@@ -1696,7 +1761,29 @@ const SwapTokenSelectPage = ({
     // Favorites own their empty state. The lookup rows below belong to a
     // searched network list: the Favorites view passes that list no search
     // text, so it has no contract to look up.
-    if (showFavoritesEmpty) {
+    if (favoritesEmptyReason === 'noneAvailable') {
+      return (
+        <Empty
+          illustration="QuestionMark"
+          title={intl.formatMessage({
+            id: ETranslations.swap_favorites_unavailable__title,
+          })}
+          description={otherNetworkFavoritesText}
+          buttonProps={
+            emptyFavoritesNetwork
+              ? {
+                  testID: SwapTestIDs.tokenSelectorSeeAll,
+                  onPress: () => onSelectCurrentNetwork(emptyFavoritesNetwork),
+                  children: intl.formatMessage({
+                    id: ETranslations.explore_see_all,
+                  }),
+                }
+              : undefined
+          }
+        />
+      );
+    }
+    if (favoritesEmptyReason === 'noneSaved') {
       return (
         <Empty
           illustration="QuestionMark"
@@ -1746,12 +1833,15 @@ const SwapTokenSelectPage = ({
     );
   }, [
     addFavoriteSuggestions,
+    emptyFavoritesNetwork,
     favoriteSuggestions,
+    favoritesEmptyReason,
     intl,
     lookUpByContract,
     lookupContractAddress,
     lookupSuggestions,
-    showFavoritesEmpty,
+    onSelectCurrentNetwork,
+    otherNetworkFavoritesText,
     tokenListLoading,
     useDesktopTokenSelector,
   ]);
@@ -1761,9 +1851,12 @@ const SwapTokenSelectPage = ({
         title={intl.formatMessage({ id: ETranslations.token_selector_title })}
         modalContentMaxWidth={useDesktopTokenSelector ? 880 : undefined}
         modalContentMaxHeight={useDesktopTokenSelector ? 700 : undefined}
-        {...(!useDesktopTokenSelector
-          ? {
-              headerSearchBarOptions: {
+        // Always passed: the header keeps the last bar it got until told
+        // otherwise, so unfolding would show it above the desktop one
+        headerSearchBarOptions={
+          useDesktopTokenSelector
+            ? undefined
+            : {
                 placeholder: intl.formatMessage({
                   id: ETranslations.token_selector_search_placeholder,
                 }),
@@ -1785,11 +1878,11 @@ const SwapTokenSelectPage = ({
                       ],
                     }
                   : {}),
-              },
-            }
-          : {})}
+              }
+        }
       />
       <Page.Body>
+        <SheetWidthClassReporter onChange={onSheetWidthClassChange} />
         {useDesktopTokenSelector && allNetwork ? (
           <SwapTokenSelectorDesktop
             key={desktopSessionScopeKey}
@@ -1828,7 +1921,7 @@ const SwapTokenSelectPage = ({
             onNetworkSearchChange={setNetworkSearchInputValue}
             onTokenSearchChange={(text) => {
               setSearchInputValue(text);
-              setSearchKeyword(text.trim());
+              setSearchKeyword(removeImeCompositionSpaces(text).trim());
             }}
             onSelectNetwork={(network) => {
               onSelectCurrentNetwork(network);
@@ -1853,6 +1946,20 @@ const SwapTokenSelectPage = ({
             renderToken={renderItem}
             currencySymbol={settingsPersistAtom.currencyInfo.symbol}
             tokenListEmptyComponent={tokenListEmptyComponent}
+            tokenListFooterComponent={
+              otherNetworkFavoritesText &&
+              !favoritesEmptyReason &&
+              !searchKeyword ? (
+                <SizableText
+                  size="$bodySm"
+                  color="$textSubdued"
+                  px="$3"
+                  py="$3"
+                >
+                  {otherNetworkFavoritesText}
+                </SizableText>
+              ) : undefined
+            }
           />
         ) : (
           <>
@@ -2062,7 +2169,7 @@ const SwapTokenSelectPageWithProvider = () => {
   // watchlist store is only mounted where the two-pane selector can show
   // Favorites; like Market, travel mode has none.
   const supportsFavorites =
-    SUPPORTS_DESKTOP_TOKEN_SELECTOR &&
+    (SUPPORTS_DESKTOP_TOKEN_SELECTOR || isNativeTablet()) &&
     selectTarget !== 'swapStock' &&
     travelModeManager.getRuntimeEnvironmentSync().profile.kind !==
       'travel-mode';

@@ -24,7 +24,6 @@ const mockValueSettings = { hideValue: false };
 const mockMedia = { gtMd: false };
 const mockHideValue = createContext(false);
 const mockWide = createContext(false);
-const mockSplit = createContext(false);
 const mockActiveAccount: { account?: { id: string } } = {};
 const mockGetDeriveType = jest.fn();
 const mockNavigate = jest.fn<void, unknown[]>();
@@ -32,7 +31,7 @@ const mockPushModal = jest.fn();
 const mockAccountChange = jest
   .fn<Promise<{ accountAddress: string } | undefined>, []>()
   .mockResolvedValue(undefined);
-let mockSplitMain = false;
+let mockIsTwoColumn = false;
 const mockSettings = {
   currencyInfo: { id: 'cny', symbol: '¥' },
 };
@@ -97,7 +96,7 @@ jest.mock('@onekeyhq/components', () => {
         navigate: (...args: unknown[]) => mockNavigate(...args),
       },
     },
-    useIsSplitMainActive: () => useContext(mockSplit),
+    getIsInPageTwoColumn: () => mockIsTwoColumn,
     useMedia: () => ({ gtMd: useContext(mockWide) }),
     useScrollContentTabBarOffset: () => 0,
   };
@@ -196,11 +195,7 @@ jest.mock('@onekeyhq/shared/src/logger/scopes/perp/perpPageSource', () => ({
 jest.mock('../components/HomeScrollView', () => ({
   HomeScrollView: ({ children }: IBoxProps) => (
     <mockHideValue.Provider value={mockValueSettings.hideValue}>
-      <mockWide.Provider value={mockMedia.gtMd}>
-        <mockSplit.Provider value={mockSplitMain}>
-          {children}
-        </mockSplit.Provider>
-      </mockWide.Provider>
+      <mockWide.Provider value={mockMedia.gtMd}>{children}</mockWide.Provider>
     </mockHideValue.Provider>
   ),
 }));
@@ -260,7 +255,7 @@ describe('PerpsContainer asset values and positions', () => {
     mockSettings.currencyInfo = { id: 'cny', symbol: '¥' };
     mockValueSettings.hideValue = false;
     mockMedia.gtMd = false;
-    mockSplitMain = false;
+    mockIsTwoColumn = false;
     mockActiveAccount.account = undefined;
     mockPortfolioView = undefined;
   });
@@ -450,24 +445,23 @@ describe('PerpsContainer asset values and positions', () => {
       [false, true],
       [true, false],
     ])(
-      'opens a Home position in the current Easy layout (split %s to %s)',
+      'opens a Home position in the current Easy layout (two columns %s to %s)',
       async (atPress, atOpen) => {
         mockNavigate.mockClear();
         mockPushModal.mockClear();
-        mockSplitMain = atPress;
+        mockIsTwoColumn = atPress;
         mockMedia.gtMd = true;
         mockActiveAccount.account = { id: 'account' };
         const account = Promise.withResolvers<{ accountAddress: string }>();
         mockAccountChange.mockReturnValueOnce(account.promise);
         mockPortfolioView = buildView({});
-        const { rerender } = render(<PerpsContainer />);
+        render(<PerpsContainer />);
         await act(async () => {
           fireEvent.keyDown(screen.getByRole('button', { name: /BTC/ }), {
             key: 'Enter',
           });
         });
-        mockSplitMain = atOpen;
-        rerender(<PerpsContainer />);
+        mockIsTwoColumn = atOpen;
         await act(async () => account.resolve({ accountAddress: '0xabc' }));
         const detail = {
           screen: EModalPerpRoutes.MobilePerpSimpleMarket,
@@ -476,7 +470,7 @@ describe('PerpsContainer asset values and positions', () => {
         if (atOpen) {
           expect(mockNavigate).toHaveBeenCalledWith(ERootRoutes.Main, {
             screen: ETabRoutes.Perp,
-            params: { ...detail, initial: false },
+            params: { ...detail, initial: false, pop: true },
           });
           expect(mockPushModal).not.toHaveBeenCalled();
         } else {

@@ -11,6 +11,7 @@ const mockIsCurrentlyInUrlAccountPage = jest.fn<boolean, []>(() => false);
 const mockDispatch = jest.fn<void, [unknown]>();
 
 jest.mock('@onekeyhq/components', () => ({
+  isNativeTablet: () => false,
   rootNavigationRef: {
     current: {
       dispatch: (arg: unknown) => {

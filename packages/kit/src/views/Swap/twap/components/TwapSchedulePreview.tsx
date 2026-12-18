@@ -34,6 +34,10 @@ interface ITwapSchedulePreviewProps {
   quote?: ISwapTwapQuoteResult;
   numberOfParts: number;
   intervalSeconds: number;
+  // No border or side padding: the title and rows line up with the page's
+  // columns and the title sits level with the page's tabs (a tablet in
+  // landscape).
+  borderless?: boolean;
 }
 
 function hasMarketEstimate(rows: ITwapSchedulePreviewRow[]) {
@@ -124,18 +128,21 @@ export const TwapSchedulePreviewCard = memo(function TwapSchedulePreviewCard(
 
   return (
     <YStack
-      borderRadius="$5"
-      borderWidth={1}
+      // The flush title would lose its corner to a rounded clip
+      borderRadius={props.borderless ? '$0' : '$5'}
+      borderWidth={props.borderless ? 0 : 1}
       borderColor="$borderSubdued"
       maxHeight={654}
       overflow="hidden"
-      elevationAndroid="$1"
+      elevationAndroid={props.borderless ? undefined : '$1'}
       $platform-web={SWAP_DESKTOP_CARD_SHADOW_WEB_STYLE}
-      style={SWAP_DESKTOP_CARD_SHADOW_NATIVE_STYLE}
+      style={
+        props.borderless ? undefined : SWAP_DESKTOP_CARD_SHADOW_NATIVE_STYLE
+      }
     >
       <XStack
-        px="$5"
-        pt="$5"
+        px={props.borderless ? '$0' : '$5'}
+        pt={props.borderless ? '$0' : '$5'}
         pb="$3"
         alignItems="center"
         justifyContent="space-between"
@@ -160,7 +167,14 @@ export const TwapSchedulePreviewCard = memo(function TwapSchedulePreviewCard(
         ) : null}
       </XStack>
       <Divider />
-      <ScrollView px="$5" pt="$1" pb="$3" showsVerticalScrollIndicator={false}>
+      <ScrollView
+        px={props.borderless ? '$0' : '$5'}
+        pt="$1"
+        pb="$3"
+        // The page around it scrolls as well
+        nestedScrollEnabled
+        showsVerticalScrollIndicator={false}
+      >
         <TwapSchedulePreviewList rows={rows} />
       </ScrollView>
     </YStack>

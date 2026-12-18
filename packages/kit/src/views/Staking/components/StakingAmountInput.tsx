@@ -23,6 +23,7 @@ import type { IElement, IInputProps, IInputRef } from '@onekeyhq/components';
 import { ANIMATE_ONLY_OPACITY_TRANSFORM } from '@onekeyhq/components/src/utils/animationConstants';
 import type { IAmountInputFormItemProps } from '@onekeyhq/kit/src/components/AmountInput';
 import { AmountInput } from '@onekeyhq/kit/src/components/AmountInput';
+import { AMOUNT_KEYPAD_INPUT_PROPS } from '@onekeyhq/kit/src/components/AmountKeypad/amountKeypadRules';
 import { buildKeyboardPressProps } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopPressable';
 import { PercentageStageOnKeyboard } from '@onekeyhq/kit/src/views/Swap/components/PercentageStageOnKeyboard';
 import SwapPercentageStageBadge from '@onekeyhq/kit/src/views/Swap/components/SwapPercentageStageBadge';
@@ -513,7 +514,7 @@ export function StakingAmountInput({
               : undefined,
           ...(inAppKeypad
             ? {
-                showSoftInputOnFocus: false,
+                ...AMOUNT_KEYPAD_INPUT_PROPS,
                 onSelectionChange: (
                   event: Parameters<
                     NonNullable<IInputProps['onSelectionChange']>
