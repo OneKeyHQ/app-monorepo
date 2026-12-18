@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
 import type { ReactNode } from 'react';
 
 import { useRoute } from '@react-navigation/core';
@@ -33,39 +33,15 @@ import { getKytRiskSummary } from './kytRiskDetailUtils';
 
 import type { RouteProp } from '@react-navigation/core';
 
-// TODO(i18n): draft copy, replace with keys once added to onekey-i18n.
-const KYT_COPY_DRAFT = {
-  lowDesc: 'Only minor links to risk entities.',
-  moderateDesc:
-    'Part of these funds traces back to risk entities. An exchange may ask about them.',
-  highAdvice: 'Check with the sender before depositing to an exchange.',
-  severeAdvice: "Don't deposit to an exchange.",
-  exchangeFlag: 'Regulated exchanges may flag these funds.',
-  taggedSender: 'The sending address is tagged as {tags}.',
-  sender: 'From {address}',
-  exposureDirect: 'Linked to the entity with no address in between.',
-  exposureShare: "Portion of this transfer's funds traced to the entity.",
-  scoreTooltip:
-    'Based on where these funds came from. Higher scores mean stronger links to risk entities.',
-  disclaimer: "For reference only. OneKey doesn't block these funds.",
-};
-
-// The exposure glossary defaults describe an address; for an incoming transfer
-// "direct" and "share" are about where these funds came from.
-const KYT_EXPOSURE_GLOSSARY = {
-  directDesc: KYT_COPY_DRAFT.exposureDirect,
-  shareDesc: KYT_COPY_DRAFT.exposureShare,
-};
-
 // The funds already arrived, so the advice is about what to do with them next.
 // A clean result says nothing more than its title.
 const SUMMARY_CONTENT: Record<
   Exclude<IRiskSummaryVariant, 'unknown'>,
   {
     title: ETranslations;
-    description?: string;
-    adviceLead?: string;
-    advice?: string;
+    description?: ETranslations;
+    adviceLead?: ETranslations;
+    advice?: ETranslations;
   }
 > = {
   clean: {
@@ -73,21 +49,21 @@ const SUMMARY_CONTENT: Record<
   },
   low: {
     title: ETranslations.kyt_low_risk_detected__title,
-    description: KYT_COPY_DRAFT.lowDesc,
+    description: ETranslations.kyt_low_risk_minor_links__desc,
   },
   moderate: {
     title: ETranslations.kyt_moderate_risk_detected__title,
-    description: KYT_COPY_DRAFT.moderateDesc,
+    description: ETranslations.kyt_moderate_risk_trace__desc,
   },
   high: {
     title: ETranslations.kyt_high_risk_detected__title,
-    adviceLead: KYT_COPY_DRAFT.highAdvice,
-    advice: KYT_COPY_DRAFT.exchangeFlag,
+    adviceLead: ETranslations.kyt_high_risk_advice__desc,
+    advice: ETranslations.kyt_exchange_flag__desc,
   },
   severe: {
     title: ETranslations.kyt_severe_risk_detected__title,
-    adviceLead: KYT_COPY_DRAFT.severeAdvice,
-    advice: KYT_COPY_DRAFT.exchangeFlag,
+    adviceLead: ETranslations.kyt_severe_risk_advice__desc,
+    advice: ETranslations.kyt_exchange_flag__desc,
   },
 };
 
@@ -113,6 +89,20 @@ function KytRiskDetailStatus({ level }: { level: EKytRiskLevel }) {
 
 function KytRiskDetailContent({ riskDetail }: { riskDetail: IKytRiskDetail }) {
   const intl = useIntl();
+  // The exposure glossary defaults describe an address; for an incoming
+  // transfer "direct" and "share" are about where these funds came from.
+  // Memoized so the glossary popover keeps a stable content reference.
+  const exposureGlossary = useMemo(
+    () => ({
+      directDesc: intl.formatMessage({
+        id: ETranslations.kyt_exposure_direct__desc,
+      }),
+      shareDesc: intl.formatMessage({
+        id: ETranslations.kyt_exposure_share__desc,
+      }),
+    }),
+    [intl],
+  );
   const { variant, isTaggedSender } = getKytRiskSummary({
     level: riskDetail.level,
     factors: riskDetail.factors,
@@ -122,7 +112,9 @@ function KytRiskDetailContent({ riskDetail }: { riskDetail: IKytRiskDetail }) {
   }
   const summaryContent = SUMMARY_CONTENT[variant];
 
-  let description: ReactNode = summaryContent.description;
+  let description: ReactNode = summaryContent.description
+    ? intl.formatMessage({ id: summaryContent.description })
+    : undefined;
   if (isTaggedSender) {
     // The tag says it all; the exposure list would only repeat it.
     const tags = Array.from(
@@ -132,15 +124,15 @@ function KytRiskDetailContent({ riskDetail }: { riskDetail: IKytRiskDetail }) {
         ),
       ),
     );
-    const [before, after] = KYT_COPY_DRAFT.taggedSender.split('{tags}');
-    description = (
-      <>
-        {before}
-        <SizableText size="$bodyMdMedium" color="$text">
-          {tags.join(', ')}
-        </SizableText>
-        {after}
-      </>
+    description = intl.formatMessage(
+      { id: ETranslations.kyt_tagged_sender__desc },
+      {
+        tags: (
+          <SizableText key="tags" size="$bodyMdMedium" color="$text">
+            {tags.join(', ')}
+          </SizableText>
+        ),
+      },
     );
   }
   const showExposures = riskDetail.factors.length > 0 && !isTaggedSender;
@@ -151,13 +143,15 @@ function KytRiskDetailContent({ riskDetail }: { riskDetail: IKytRiskDetail }) {
   const subtitle = [
     riskDetail.asset.networkName,
     riskDetail.sender
-      ? KYT_COPY_DRAFT.sender.replace(
-          '{address}',
-          accountUtils.shortenAddress({
-            address: riskDetail.sender,
-            leadingLength: 6,
-            trailingLength: 4,
-          }),
+      ? intl.formatMessage(
+          { id: ETranslations.kyt_sent_from__title },
+          {
+            address: accountUtils.shortenAddress({
+              address: riskDetail.sender,
+              leadingLength: 6,
+              trailingLength: 4,
+            }),
+          },
         )
       : '',
   ]
@@ -186,14 +180,24 @@ function KytRiskDetailContent({ riskDetail }: { riskDetail: IKytRiskDetail }) {
             level={riskDetail.level}
             title={intl.formatMessage({ id: summaryContent.title })}
             description={description}
-            adviceLead={summaryContent.adviceLead}
-            advice={summaryContent.advice}
+            adviceLead={
+              summaryContent.adviceLead
+                ? intl.formatMessage({ id: summaryContent.adviceLead })
+                : undefined
+            }
+            advice={
+              summaryContent.advice
+                ? intl.formatMessage({ id: summaryContent.advice })
+                : undefined
+            }
           />
           {score !== undefined ? (
             <RiskScoreCard
               score={score}
               level={riskDetail.level}
-              tooltipDescription={KYT_COPY_DRAFT.scoreTooltip}
+              tooltipDescription={intl.formatMessage({
+                id: ETranslations.kyt_score_tooltip__desc,
+              })}
             />
           ) : null}
         </YStack>
@@ -201,7 +205,7 @@ function KytRiskDetailContent({ riskDetail }: { riskDetail: IKytRiskDetail }) {
         {showExposures ? (
           <RiskExposureList
             factors={riskDetail.factors}
-            glossaryOverrides={KYT_EXPOSURE_GLOSSARY}
+            glossaryOverrides={exposureGlossary}
           />
         ) : null}
 
@@ -212,7 +216,9 @@ function KytRiskDetailContent({ riskDetail }: { riskDetail: IKytRiskDetail }) {
         />
 
         <SizableText size="$bodySm" color="$textSubdued">
-          {KYT_COPY_DRAFT.disclaimer}
+          {intl.formatMessage({
+            id: ETranslations.kyt_result_short_disclaimer__desc,
+          })}
         </SizableText>
       </YStack>
     </ScrollView>

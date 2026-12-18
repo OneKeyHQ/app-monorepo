@@ -46,9 +46,6 @@ import { useAddressRiskCheckRequest } from '../hooks/useCheckAddressRisk';
 
 import type { RouteProp } from '@react-navigation/core';
 
-// TODO(i18n): draft copy, replace with a key once added to onekey-i18n.
-const HIGH_ADVICE_DRAFT = 'Only send if you trust this recipient.';
-
 const SUMMARY_CONTENT: Record<
   IRiskSummaryVariant,
   // High and Severe show what to do and the exchange warning in place of a
@@ -164,7 +161,9 @@ function AddressRiskCheckResultContent({
       id: ETranslations.address_risk_check_severe_advice__desc,
     });
   } else if (variant === 'high') {
-    adviceLead = HIGH_ADVICE_DRAFT;
+    adviceLead = intl.formatMessage({
+      id: ETranslations.address_risk_check_high_advice__desc,
+    });
   }
   const canContinueToSend =
     isSendFlow &&
