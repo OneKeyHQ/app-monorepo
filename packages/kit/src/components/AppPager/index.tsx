@@ -47,13 +47,13 @@ function AppPagerPage({
     const remember = () => {
       ownScrollTop.current = owner.scrollTop;
     };
-    owner.addEventListener('scroll', remember, { passive: true });
-    // The SDK applies the shared header offset on selection and again in the
-    // next frame; put this page's own offset back after both.
+    // The SDK writes a shared offset on selection and again in the next frame.
+    // Start recording only after restoration so a quick switch keeps the saved offset.
     let inner = 0;
     const outer = requestAnimationFrame(() => {
       inner = requestAnimationFrame(() => {
         if (Math.abs(owner.scrollTop - target) > 1) owner.scrollTop = target;
+        owner.addEventListener('scroll', remember, { passive: true });
       });
     });
     return () => {

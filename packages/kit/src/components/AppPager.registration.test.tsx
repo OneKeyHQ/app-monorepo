@@ -274,6 +274,31 @@ describe('Web pager header offsets', () => {
     expectRestored(1, 240);
   });
 
+  it.each([0, 16])(
+    'keeps the last reading position when switching away %i ms into restoration',
+    (delay) => {
+      const { focus, owners } = renderPager({ webPerPageHeaderOffset: true });
+      const [first] = owners;
+      focus(0);
+      jest.advanceTimersByTime(32);
+      scroll(first, 120);
+      focus(1);
+      jest.advanceTimersByTime(32);
+
+      focus(0);
+      scroll(first, 40);
+      const retry = requestAnimationFrame(() => scroll(first, 60));
+      jest.advanceTimersByTime(delay);
+      focus(1);
+      cancelAnimationFrame(retry);
+      jest.advanceTimersByTime(32);
+
+      focus(0);
+      jest.advanceTimersByTime(32);
+      expect(first.scrollTop).toBe(120);
+    },
+  );
+
   it('cancels pending restoration on blur and unmount', () => {
     const { focus, owners, unmount } = renderPager({
       webPerPageHeaderOffset: true,
