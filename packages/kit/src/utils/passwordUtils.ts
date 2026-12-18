@@ -14,17 +14,17 @@ type INativeBackgroundThreadTransportState = {
 
 // On dual-thread native cold start, NativeStorageBootstrapRoot hydrates the
 // main-thread Jotai store from MMKV before mounting the app while bg boots in
-// the background. Reading the hydrated local `appIsLocked` atom avoids stalling
-// cold-start deep links on bg boot, while still deferring to bg's canonical
-// RPC once the background transport is ready (warm starts and post-unlock).
-async function readLocalAppLockStateIfColdStart(): Promise<
-  boolean | undefined
-> {
+// the background. When both persisted lock-control atoms were read conclusively
+// and local state is unlocked, release the startup gate without blocking on bg
+// boot. Any locked, inconclusive, or warm/restarted state falls back to bg's
+// canonical RPC so partial hydration cannot bypass lock and main-only restarts
+// cannot strand unlock waiters.
+async function isDefinitelyUnlockedOnNativeColdStart(): Promise<boolean> {
   if (
     !platformEnv.isNativeMainThread ||
     !platformEnv.enableNativeBackgroundThread
   ) {
-    return undefined;
+    return false;
   }
   const transport = (
     globalThis as {
@@ -33,26 +33,29 @@ async function readLocalAppLockStateIfColdStart(): Promise<
   ).__onekeyNativeBackgroundThreadTransport;
   const state = transport?.getState?.();
   if (state !== 'idle' && state !== 'starting') {
-    return undefined;
+    return false;
   }
   // Lazy require keeps passwordUtils off the jotaiStorage module graph on
   // non-native targets; on native cold start both modules are already resident.
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { globalJotaiStorageReadyHandler } =
     require('@onekeyhq/kit-bg/src/states/jotai/jotaiStorage') as typeof import('@onekeyhq/kit-bg/src/states/jotai/jotaiStorage');
-  if (!globalJotaiStorageReadyHandler.isReady) {
-    return undefined;
+  if (
+    !globalJotaiStorageReadyHandler.isReady ||
+    !globalJotaiStorageReadyHandler.isLockStateHydrated
+  ) {
+    return false;
   }
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { appIsLocked } =
     require('@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock') as typeof import('@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock');
-  return appIsLocked.get();
+  const localLocked = await appIsLocked.get();
+  return localLocked === false;
 }
 
 async function readIsAppLocked(): Promise<boolean> {
-  const localLocked = await readLocalAppLockStateIfColdStart();
-  if (localLocked !== undefined) {
-    return localLocked;
+  if (await isDefinitelyUnlockedOnNativeColdStart()) {
+    return false;
   }
   return backgroundApiProxy.serviceApp.isAppLocked();
 }

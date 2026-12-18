@@ -163,7 +163,7 @@ const handleLink = createMarketWidgetLinkHandler<IWidgetDestination>({
             marketTokenId: target.assetId,
             marketTokenCategory: MARKET_TOP_COINS_CATEGORY_ID,
             pendingMarketAsset: {
-              symbol: target.assetId.toUpperCase(),
+              symbol: '',
             },
             showFavoriteButton: true,
           },

@@ -73,9 +73,11 @@ export async function jotaiUpdateFromUiByBgBroadcast(
 export async function jotaiInitFromUi({
   states,
   useSnapshotInjection,
+  lockStateHydrated,
 }: {
   states: Partial<Record<EAtomNames, any>>;
   useSnapshotInjection?: boolean;
+  lockStateHydrated?: boolean;
 }) {
   // Native main owns the mounted mirrors' reference counts. A background RPC
   // snapshot can predate a mount, but still needs to hydrate the render atom below.
@@ -93,6 +95,8 @@ export async function jotaiInitFromUi({
     // Each atom in crossAtomBuilder checks this and uses the cached value
     // as initialValue instead of the hardcoded default.
     (globalThis as any).__ONEKEY_JOTAI_INIT_STATES__ = states;
+    globalJotaiStorageReadyHandler.isLockStateHydrated =
+      Boolean(lockStateHydrated);
     globalJotaiStorageReadyHandler.resolveReady(true);
     return;
   }

@@ -19,6 +19,7 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock', () => ({
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/jotaiStorage', () => ({
   globalJotaiStorageReadyHandler: {
     isReady: false,
+    isLockStateHydrated: false,
   },
 }));
 
@@ -76,6 +77,7 @@ describe('whenAppUnlocked', () => {
     platformEnv.isNativeMainThread = false;
     platformEnv.enableNativeBackgroundThread = false;
     globalJotaiStorageReadyHandler.isReady = false;
+    globalJotaiStorageReadyHandler.isLockStateHydrated = false;
     delete (globalThis as IGlobalWithTransport)
       .__onekeyNativeBackgroundThreadTransport;
   });
@@ -91,6 +93,7 @@ describe('whenAppUnlocked', () => {
       platformEnv.isNativeMainThread = true;
       platformEnv.enableNativeBackgroundThread = true;
       globalJotaiStorageReadyHandler.isReady = true;
+      globalJotaiStorageReadyHandler.isLockStateHydrated = true;
       (
         globalThis as IGlobalWithTransport
       ).__onekeyNativeBackgroundThreadTransport = {
@@ -107,18 +110,38 @@ describe('whenAppUnlocked', () => {
     },
   );
 
-  it('waits for UnlockApp when local cold-start lock state is locked and verifies via bg after ready', async () => {
+  it('falls back to bg when local lock state is true (including main-only restart while bg stays unlocked)', async () => {
+    platformEnv.isNativeMainThread = true;
+    platformEnv.enableNativeBackgroundThread = true;
+    globalJotaiStorageReadyHandler.isReady = true;
+    globalJotaiStorageReadyHandler.isLockStateHydrated = true;
+    (
+      globalThis as IGlobalWithTransport
+    ).__onekeyNativeBackgroundThreadTransport = {
+      getState: () => 'starting',
+    };
+    mockLocalIsLocked.mockResolvedValue(true);
+    mockBgIsLocked.mockResolvedValue(false);
+
+    await whenAppUnlocked();
+
+    expect(mockLocalIsLocked).toHaveBeenCalledTimes(1);
+    expect(mockBgIsLocked).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for UnlockApp when both local and bg report locked on cold start', async () => {
     let transportState = 'starting';
     platformEnv.isNativeMainThread = true;
     platformEnv.enableNativeBackgroundThread = true;
     globalJotaiStorageReadyHandler.isReady = true;
+    globalJotaiStorageReadyHandler.isLockStateHydrated = true;
     (
       globalThis as IGlobalWithTransport
     ).__onekeyNativeBackgroundThreadTransport = {
       getState: () => transportState,
     };
     mockLocalIsLocked.mockResolvedValue(true);
-    mockBgIsLocked.mockResolvedValue(false);
+    mockBgIsLocked.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
 
     let resolved = false;
     const pending = whenAppUnlocked().then(() => {
@@ -129,26 +152,33 @@ describe('whenAppUnlocked', () => {
     await Promise.resolve();
     expect(resolved).toBe(false);
     expect(mockLocalIsLocked).toHaveBeenCalledTimes(1);
-    expect(mockBgIsLocked).not.toHaveBeenCalled();
+    expect(mockBgIsLocked).toHaveBeenCalledTimes(1);
 
     transportState = 'ready';
     appEventBus.emit(EAppEventBusNames.UnlockApp, undefined);
     await pending;
 
     expect(resolved).toBe(true);
-    expect(mockBgIsLocked).toHaveBeenCalledTimes(1);
+    expect(mockBgIsLocked).toHaveBeenCalledTimes(2);
   });
 
   it.each([
-    ['warm start (transport ready)', true, 'ready'],
-    ['broken transport', true, 'remote-broken'],
-    ['unhydrated local Jotai', false, 'starting'],
+    ['warm start (transport ready)', true, true, 'ready'],
+    ['broken transport', true, true, 'remote-broken'],
+    ['unhydrated local Jotai', false, true, 'starting'],
+    [
+      'partial hydration missing conclusive lock records',
+      true,
+      false,
+      'starting',
+    ],
   ])(
     'falls back to bg serviceApp.isAppLocked on %s',
-    async (_, isJotaiReady, transportState) => {
+    async (_, isJotaiReady, isLockStateHydrated, transportState) => {
       platformEnv.isNativeMainThread = true;
       platformEnv.enableNativeBackgroundThread = true;
       globalJotaiStorageReadyHandler.isReady = isJotaiReady;
+      globalJotaiStorageReadyHandler.isLockStateHydrated = isLockStateHydrated;
       (
         globalThis as IGlobalWithTransport
       ).__onekeyNativeBackgroundThreadTransport = {

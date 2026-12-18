@@ -5,9 +5,12 @@
  * the truth would show the user stale or masked state for as long as the
  * background runtime takes to correct it.
  */
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+
 import { MMKV_MIGRATION_COMPLETE_KEY } from './jotaiStorageConsts';
 
 const storedValues = new Map<string, string>();
+const throwingKeys = new Set<string>();
 let masking = false;
 const jotaiInitFromUi = jest.fn(() => Promise.resolve());
 
@@ -16,7 +19,12 @@ jest.mock(
   () => ({
     __esModule: true,
     default: {
-      getString: (key: string) => storedValues.get(key),
+      getString: (key: string) => {
+        if (throwingKeys.has(key)) {
+          throw new OneKeyLocalError(`read error for ${key}`);
+        }
+        return storedValues.get(key);
+      },
       getNumber: () => undefined,
       getBoolean: () => undefined,
       set: (key: string, value: string) => storedValues.set(key, String(value)),
@@ -55,6 +63,7 @@ describe('hydrateJotaiFromNativeStorage', () => {
   beforeEach(() => {
     jest.resetModules();
     storedValues.clear();
+    throwingKeys.clear();
     masking = false;
     jotaiInitFromUi.mockClear();
   });
@@ -69,10 +78,15 @@ describe('hydrateJotaiFromNativeStorage', () => {
 
     const result = await hydrate();
 
-    expect(result).toEqual({ hydrated: true, atomCount: 1 });
+    expect(result).toEqual({
+      hydrated: true,
+      atomCount: 1,
+      lockStateHydrated: true,
+    });
     expect(jotaiInitFromUi).toHaveBeenCalledWith({
       states: { settingsPersistAtom: { theme: 'dark' } },
       useSnapshotInjection: true,
+      lockStateHydrated: true,
     });
   });
 
@@ -127,10 +141,64 @@ describe('hydrateJotaiFromNativeStorage', () => {
     storedValues.set('g_states_v5:currencyPersistAtom', JSON.stringify('usd'));
     const hydrate = await loadSubject();
 
-    expect(await hydrate()).toEqual({ hydrated: true, atomCount: 1 });
+    expect(await hydrate()).toEqual({
+      hydrated: true,
+      atomCount: 1,
+      lockStateHydrated: true,
+    });
     expect(jotaiInitFromUi).toHaveBeenCalledWith({
       states: { currencyPersistAtom: 'usd' },
       useSnapshotInjection: true,
+      lockStateHydrated: true,
     });
   });
+
+  it.each([
+    [
+      'corrupt passwordPersistAtom JSON',
+      () => storedValues.set('g_states_v5:passwordPersistAtom', '{broken'),
+    ],
+    [
+      'corrupt passwordPersistManualLockStateAtom JSON',
+      () =>
+        storedValues.set(
+          'g_states_v5:passwordPersistManualLockStateAtom',
+          '{broken',
+        ),
+    ],
+    [
+      'null passwordPersistAtom payload',
+      () => storedValues.set('g_states_v5:passwordPersistAtom', 'null'),
+    ],
+    [
+      'read error on passwordPersistAtom',
+      () => throwingKeys.add('g_states_v5:passwordPersistAtom'),
+    ],
+    [
+      'read error on passwordPersistManualLockStateAtom',
+      () => throwingKeys.add('g_states_v5:passwordPersistManualLockStateAtom'),
+    ],
+  ])(
+    'marks lockStateHydrated false on %s',
+    async (_label, configureFailure) => {
+      storedValues.set(MMKV_MIGRATION_COMPLETE_KEY, '1');
+      storedValues.set(
+        'g_states_v5:settingsPersistAtom',
+        JSON.stringify({ theme: 'dark' }),
+      );
+      configureFailure();
+      const hydrate = await loadSubject();
+
+      expect(await hydrate()).toEqual({
+        hydrated: true,
+        atomCount: 1,
+        lockStateHydrated: false,
+      });
+      expect(jotaiInitFromUi).toHaveBeenCalledWith({
+        states: { settingsPersistAtom: { theme: 'dark' } },
+        useSnapshotInjection: true,
+        lockStateHydrated: false,
+      });
+    },
+  );
 });

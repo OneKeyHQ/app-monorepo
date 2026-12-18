@@ -11,7 +11,10 @@ jest.mock('./atoms/jotaiContextStoreMap', () => ({
 }));
 
 jest.mock('./jotaiStorage', () => ({
-  globalJotaiStorageReadyHandler: { resolveReady: jest.fn() },
+  globalJotaiStorageReadyHandler: {
+    isLockStateHydrated: false,
+    resolveReady: jest.fn(),
+  },
 }));
 
 jest.mock('./utils', () => ({
@@ -33,11 +36,13 @@ import {
   jotaiInitFromUi,
   jotaiUpdateFromUiByBgBroadcast,
 } from './jotaiInitFromUi';
+import { globalJotaiStorageReadyHandler } from './jotaiStorage';
 
 describe('jotai context store map hydration', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     platformEnv.isExtensionUi = false;
+    globalJotaiStorageReadyHandler.isLockStateHydrated = false;
   });
 
   it('does not overwrite the native UI memo map from a bg echo', async () => {
@@ -75,5 +80,21 @@ describe('jotai context store map hydration', () => {
     });
 
     expect(mockSyncJotaiContextTrackerMap).toHaveBeenCalledWith(initialMap);
+  });
+
+  it('tracks lockStateHydrated only when explicitly confirmed during snapshot injection', async () => {
+    await jotaiInitFromUi({
+      states: {},
+      useSnapshotInjection: true,
+      lockStateHydrated: true,
+    });
+    expect(globalJotaiStorageReadyHandler.isLockStateHydrated).toBe(true);
+
+    await jotaiInitFromUi({
+      states: {},
+      useSnapshotInjection: true,
+      lockStateHydrated: false,
+    });
+    expect(globalJotaiStorageReadyHandler.isLockStateHydrated).toBe(false);
   });
 });

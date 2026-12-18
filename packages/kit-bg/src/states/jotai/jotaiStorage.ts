@@ -571,6 +571,10 @@ export function atomWithStorage<Value>(
 class GlobalJotaiStorageReadyHandler {
   isReady = false;
 
+  // True only when native main-thread MMKV hydration conclusively read both
+  // persisted lock-control atoms without error. Callers fail closed when false.
+  isLockStateHydrated = false;
+
   resolveReady: (value: boolean | PromiseLike<boolean>) => void = () => {
     // do nothing
     throw new OneKeyLocalError('this is not expected to be called');

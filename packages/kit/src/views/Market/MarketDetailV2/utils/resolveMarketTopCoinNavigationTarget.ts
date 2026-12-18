@@ -5,6 +5,7 @@ import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import type { IMarketAssetListItem } from '@onekeyhq/shared/types/market';
 
 function toFiniteNumber(value: string) {
+  if (value.trim() === '') return undefined;
   const numberValue = Number(value);
   return Number.isFinite(numberValue) ? numberValue : undefined;
 }
@@ -16,6 +17,7 @@ export async function resolveMarketTopCoinNavigationTarget(
       tokenAddress: string;
       isNative?: boolean;
     };
+    skipTokenInfoFetch?: boolean;
   },
 ) {
   const { preferredToken } = item;
@@ -50,7 +52,7 @@ export async function resolveMarketTopCoinNavigationTarget(
   let decimals: number | undefined;
   if (selectedVariant.isNative) {
     decimals = networkInfo?.decimals;
-  } else {
+  } else if (!item.skipTokenInfoFetch) {
     try {
       const tokenInfo =
         await backgroundApiProxy.serviceToken.fetchTokenInfoOnly({

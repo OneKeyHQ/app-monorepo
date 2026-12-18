@@ -80,6 +80,15 @@ export async function hydrateJotaiFromNativeStorage(): Promise<IJotaiNativeStora
   }
   const states: Partial<Record<EAtomNames, unknown>> = {};
   let atomCount = 0;
+  let passwordPersistReadOk = false;
+  let manualLockReadOk = false;
+  const markLockControlRead = (name: EAtomNames, valid: boolean) => {
+    if (name === EAtomNames.passwordPersistAtom) {
+      passwordPersistReadOk = valid;
+    } else if (name === EAtomNames.passwordPersistManualLockStateAtom) {
+      manualLockReadOk = valid;
+    }
+  };
   Object.values(EAtomNames).forEach((name) => {
     try {
       const key = buildJotaiStorageKey(name);
@@ -94,9 +103,13 @@ export async function hydrateJotaiFromNativeStorage(): Promise<IJotaiNativeStora
           : key,
       );
       if (raw === undefined) {
+        markLockControlRead(name, true);
         return;
       }
       const parsed: unknown = JSON.parse(raw);
+      const isPlainObjectRecord =
+        typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed);
+      markLockControlRead(name, isPlainObjectRecord);
       // An atom left with its hardcoded default is exactly what an absent key
       // means, so a null payload is skipped rather than injected.
       if (parsed !== null) {
@@ -111,6 +124,11 @@ export async function hydrateJotaiFromNativeStorage(): Promise<IJotaiNativeStora
     return { hydrated: false, atomCount: 0, reason: 'empty' };
   }
 
-  await jotaiInitFromUi({ states, useSnapshotInjection: true });
-  return { hydrated: true, atomCount };
+  const lockStateHydrated = passwordPersistReadOk && manualLockReadOk;
+  await jotaiInitFromUi({
+    states,
+    useSnapshotInjection: true,
+    lockStateHydrated,
+  });
+  return { hydrated: true, atomCount, lockStateHydrated };
 }

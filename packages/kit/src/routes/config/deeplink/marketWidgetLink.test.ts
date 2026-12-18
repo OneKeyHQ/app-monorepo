@@ -674,13 +674,9 @@ describe('market widget destination mapping', () => {
     });
   });
 
-  it.each([
-    ['btc', 'BTC'],
-    ['eth', 'ETH'],
-    ['sol', 'SOL'],
-  ])(
-    'opens %s detail immediately with a pendingMarketAsset for in-page resolution',
-    async (assetId, symbol) => {
+  it.each(['btc', 'eth', 'sol', 'bitcoin'])(
+    'opens %s detail immediately with a neutral pendingMarketAsset for in-page resolution',
+    async (assetId) => {
       await handleMarketWidgetLink({
         target: { kind: 'asset', assetId },
         shouldContinue: () => true,
@@ -700,7 +696,7 @@ describe('market widget destination mapping', () => {
             tokenAddress: '',
             marketTokenId: assetId,
             marketTokenCategory: MARKET_TOP_COINS_CATEGORY_ID,
-            pendingMarketAsset: { symbol },
+            pendingMarketAsset: { symbol: '' },
             showFavoriteButton: true,
           },
         },
