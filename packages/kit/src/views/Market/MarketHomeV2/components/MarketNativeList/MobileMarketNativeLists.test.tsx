@@ -251,18 +251,6 @@ jest.mock('react-native', () => ({
   Dimensions: { get: () => ({ width: 402, height: 874 }) },
   PixelRatio: { get: () => 3 },
   StyleSheet: { create: (styles: Record<string, unknown>) => styles },
-  ScrollView: ({
-    children,
-    testID,
-    contentContainerStyle,
-  }: PropsWithChildren<{
-    testID?: string;
-    contentContainerStyle?: CSSProperties;
-  }>) => (
-    <div data-testid={testID} style={contentContainerStyle}>
-      {children}
-    </div>
-  ),
 }));
 jest.mock('react-native-pager-view', () => ({
   NativeScroller: ({
