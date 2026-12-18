@@ -2537,11 +2537,11 @@ export function UniversalWithdraw({
   const onChangeAmountValue = useCallback(
     (text: string, isMax = false) => {
       if (isCancelWithdrawal) {
-        return;
+        return false;
       }
       const value = fillLeadingZero(text);
       if (!validateAmountInputForStaking(value, decimals)) {
-        return;
+        return false;
       }
       const valueBN = new BigNumber(value);
       if (valueBN.isNaN()) {
@@ -2560,7 +2560,7 @@ export function UniversalWithdraw({
           setIsWithdrawAll(false);
           withdrawAllRef.current = false;
         }
-        return;
+        return value === '';
       }
       const isOverflowDecimals = Boolean(
         decimals &&
@@ -2581,6 +2581,7 @@ export function UniversalWithdraw({
       }
       withdrawAllRef.current = !!isMax;
       setIsWithdrawAll(!!isMax);
+      return !isOverflowDecimals;
     },
     [decimals, isCancelWithdrawal, amountValue, isWithdrawAll, sendScopeGuard],
   );
@@ -3649,7 +3650,9 @@ export function UniversalWithdraw({
         }}
         enableMaxAmount
         usePercentageKeyboardAccessory
-        keypad={isInAppKeypad ? { editor, maxDecimals: decimals } : undefined}
+        keypad={
+          isInAppKeypad ? { editor, maxDecimals: decimals ?? 6 } : undefined
+        }
         inAppKeypad={isInAppKeypad}
         onAmountFocusChange={onAmountFocusChange}
         onSelectPercentageStage={onSelectPercentageStage}
@@ -3692,7 +3695,7 @@ export function UniversalWithdraw({
             testID="earn-withdraw-amount-keypad"
             value={typedAmountValue}
             onChange={onChangeAmountValue}
-            maxDecimals={decimals}
+            maxDecimals={decimals ?? 6}
             onReject={handleAmountReject}
             // The keys stay on screen while submitting, so they stop with it
             disabled={amountInputDisabled || isTransacting}

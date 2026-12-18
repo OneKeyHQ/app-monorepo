@@ -1,7 +1,6 @@
 import {
   forwardRef,
   useImperativeHandle,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -14,10 +13,9 @@ import {
 } from 'react-native-nitro-modules';
 
 import { Stack, useThemeName } from '@onekeyhq/components';
-import { isAmountKeypadKey } from '@onekeyhq/kit/src/components/AmountKeypad/amountKeypadRules';
+import { useAutoSizeKeypad } from '@onekeyhq/kit/src/components/AmountKeypad/useAutoSizeKeypad';
 
 import type {
-  IAutoSizeExternalInput,
   IAutoSizeInputProps,
   IAutoSizeInputRef,
 } from './AutoSizeInput.types';
@@ -49,20 +47,6 @@ const mapAutoSizeKeyboardType = (keyboardType?: string): string | undefined => {
       return keyboardType;
   }
 };
-
-function forwardKeypadInput(
-  text: string,
-  paste: boolean,
-  emit: (input: IAutoSizeExternalInput) => void,
-) {
-  if (paste) {
-    emit({ type: 'paste', text });
-    return;
-  }
-  const key = text === ',' ? '.' : text;
-  if (!key) emit({ type: 'key', key: 'backspace' });
-  else if (isAmountKeypadKey(key)) emit({ type: 'key', key });
-}
 
 export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
   (
@@ -124,42 +108,20 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
 
     // Custom keyboards and display-only amounts share native digit layout.
     // Ordinary fields keep the system keyboard and controlled text protocol.
-    const keypadState =
-      editable === false && (editor || inputAnimation)
-        ? {
-            value,
-            caret: editor?.caret ?? value.length,
-            revision: editor?.revision ?? 0,
-            animated: inputAnimation === 'typing',
-          }
-        : undefined;
-    const keypadInput = keypadState && editor && onExternalInput;
-    // A selection belongs to the mounted native field. Buy keeps the same
-    // amount through review but mounts a new keypad when editing resumes.
-    const resetSelection = keypadInput ? editor?.reset : undefined;
-    useLayoutEffect(() => resetSelection, [resetSelection]);
-
+    const keypad = useAutoSizeKeypad({
+      value,
+      editor: editable === false ? editor : undefined,
+      animation: editable === false ? inputAnimation : undefined,
+      onExternalInput,
+    });
+    const { keypadState, onKeypadInput: keypadInput } = keypad;
     const keypadRole = keypadInput ? 'keypad' : 'display';
     const sideColor = keypadState && !value ? placeholderColor : textColor;
     return (
       <Stack width="100%" alignItems="center" py="$1" overflow="hidden">
         <AutoSizeInputView
           key={keypadState ? keypadRole : 'input'}
-          keypadState={keypadState}
-          onKeypadSelection={
-            keypadInput && editor
-              ? wrapNitroCallback((text: string, start: number, end: number) =>
-                  editor.onSelection({ value: text, start, end }),
-                )
-              : undefined
-          }
-          onKeypadInput={
-            keypadInput
-              ? wrapNitroCallback((text: string, paste: boolean) =>
-                  forwardKeypadInput(text, paste, keypadInput),
-                )
-              : undefined
-          }
+          {...keypad}
           contentCentered
           style={{
             width: '100%',

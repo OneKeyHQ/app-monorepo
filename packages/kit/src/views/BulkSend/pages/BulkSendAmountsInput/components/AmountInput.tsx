@@ -446,7 +446,7 @@ export function RangeAmountInput() {
               {...minKeypadField}
               flex={1}
               value={localMin}
-              onChangeText={handleMinChange}
+              onChangeText={minKeypadField?.onChangeText ?? handleMinChange}
               placeholder="0"
               keyboardType="decimal-pad"
               containerProps={{
@@ -497,7 +497,7 @@ export function RangeAmountInput() {
               {...maxKeypadField}
               flex={1}
               value={localMax}
-              onChangeText={handleMaxChange}
+              onChangeText={maxKeypadField?.onChangeText ?? handleMaxChange}
               placeholder="0"
               keyboardType="decimal-pad"
               containerProps={{

@@ -23308,6 +23308,7 @@
     "packages/kit/src/components/AmountKeypad/amountKeypadRules.ts": 5886,
     "packages/kit/src/components/AmountKeypad/index.ts": 20444,
     "packages/kit/src/components/AmountKeypad/useAmountEditor.ts": 18582,
+    "packages/kit/src/components/AmountKeypad/useAutoSizeKeypad.ts": 20889,
     "packages/kit/src/components/AppPager/AppPagerContent.native.tsx": 1628,
     "packages/kit/src/components/AppPager/context.ts": 20060,
     "packages/kit/src/components/AppPager/index.native.tsx": 5988,

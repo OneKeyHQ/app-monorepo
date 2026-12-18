@@ -6,6 +6,7 @@ import {
   fitAmountKeypadRowHeight,
   isAmountKeypadKey,
   parseAmountText,
+  parseKeypadAmount,
 } from './amountKeypadRules';
 
 jest.mock('@onekeyhq/shared/src/locale/appLocale', () => ({
@@ -270,4 +271,19 @@ describe('getAmountKeypadRowHeight', () => {
     expect(getAmountKeypadRowHeight('compact')).toBe(48);
     expect(getAmountKeypadRowHeight('default')).toBe(64);
   });
+});
+
+it('reads an ungrouped keypad decimal in German without multiplying it by 1000', () => {
+  const { locale } = appLocale.intl;
+  try {
+    appLocale.intl.locale = 'de';
+    expect(parseKeypadAmount('5.125')).toBe('5.125');
+    expect(parseKeypadAmount('5.125 ETH')).toBe('5.125');
+    expect(parseKeypadAmount('5,125')).toBe('5.125');
+    expect(parseKeypadAmount('1.234,25')).toBe('1234.25');
+    expect(parseKeypadAmount('-5.125')).toBeUndefined();
+    expect(parseAmountText('5.125')).toBe('5125');
+  } finally {
+    appLocale.intl.locale = locale;
+  }
 });

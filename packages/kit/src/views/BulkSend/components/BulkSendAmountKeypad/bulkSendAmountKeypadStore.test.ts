@@ -176,8 +176,10 @@ it('uses the active range field selection even when the two amounts are equal', 
     } as TextInputSelectionChangeEvent),
   );
   expect(store.getActiveField()?.editor?.decimalSelected).toBe(true);
+  const stale = store.getActiveField()?.editor;
   act(() => store.focus('range-max'));
   act(() => {
+    expect(stale?.applyKey('12.34', '8').status).toBe('rejected');
     expect(store.getActiveField()?.editor?.applyKey('12.34', '5')).toEqual({
       status: 'accepted',
       value: '12.345',
@@ -190,4 +192,40 @@ it('uses the active range field selection even when the two amounts are equal', 
       value: '1.4',
     });
   });
+});
+
+it('continues a native paste at its selection before the form echoes the value', () => {
+  const store = createBulkSendAmountKeypadStore();
+  const onChange = jest.fn();
+  const { result, rerender } = renderHook(
+    (value: string) =>
+      useBulkSendAmountKeypadField({ id: 'specified', value, onChange }),
+    {
+      initialProps: '123',
+      wrapper: ({ children }: { children: ReactNode }) =>
+        createElement(
+          BulkSendAmountKeypadContext.Provider,
+          { value: store },
+          children,
+        ),
+    },
+  );
+  act(() => store.focus('specified'));
+  act(() => {
+    result.current?.onChangeText('14523');
+    result.current?.onSelectionChange({
+      nativeEvent: { selection: { start: 3, end: 3 } },
+    } as TextInputSelectionChangeEvent);
+    rerender('14523');
+  });
+  expect(onChange).toHaveBeenCalledWith('14523');
+  expect(result.current?.selection).toEqual({ start: 3, end: 3 });
+  act(() => {
+    expect(store.getActiveField()?.editor?.applyKey('14523', '9')).toEqual({
+      status: 'accepted',
+      value: '145923',
+    });
+  });
+  rerender('0.2');
+  expect(result.current?.selection).toEqual({ start: 3, end: 3 });
 });

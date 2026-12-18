@@ -231,7 +231,7 @@ export function AmountInputSection({
         onRefreshBalance={onRefreshBalance}
         keypad={
           isInAppKeypad && amountInputEditor
-            ? { editor: amountInputEditor, maxDecimals: state.decimals }
+            ? { editor: amountInputEditor, maxDecimals: state.decimals ?? 6 }
             : undefined
         }
         inAppKeypad={isInAppKeypad}

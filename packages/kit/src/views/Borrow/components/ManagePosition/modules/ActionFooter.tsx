@@ -660,7 +660,7 @@ export function ActionFooter({
             testID="borrow-amount-keypad"
             value={amountValue}
             onChange={onChangeAmountValue}
-            maxDecimals={decimals}
+            maxDecimals={decimals ?? 6}
             onReject={onAmountReject}
             // The keys stay on screen while submitting, so they stop with it
             disabled={amountInputDisabled || submitting}

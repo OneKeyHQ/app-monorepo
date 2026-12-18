@@ -148,6 +148,26 @@ describe('AmountKeypad keys', () => {
 });
 
 describe('AmountKeypad amount', () => {
+  it('does not queue or move the caret for an edit refused by the form', () => {
+    let editor!: ReturnType<typeof useAmountEditor>;
+    const onChange = jest.fn((text: string) => text !== '1923');
+    function Form() {
+      editor = useAmountEditor('123');
+      return <AmountKeypad value="123" editor={editor} onChange={onChange} />;
+    }
+    const view = render(<Form />);
+    act(() => editor.onSelection({ value: '123', start: 1, end: 1 }));
+    act(() => {
+      expect(editor.applyPaste('123', '9', 6, () => false)).toEqual({
+        status: 'rejected',
+      });
+    });
+    fireEvent.click(view.getByText('9'));
+    expect(editor.revision).toBe(0);
+    fireEvent.click(view.getByText('8'));
+    expect(onChange.mock.calls).toEqual([['1923'], ['1823']]);
+  });
+
   it('moves the native caret without a form render and collapses same-value edits', () => {
     let editor!: ReturnType<typeof useAmountEditor>;
     let renders = 0;

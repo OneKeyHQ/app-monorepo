@@ -633,10 +633,9 @@ function SimpleOrderContent() {
           : rounded.toFixed();
     }
   }
-  const inputAmount = platformEnv.isNative ? amount || '0' : amount;
   // Advance on every accepted key, even before React commits the draft.
-  const amountRef = useRef(inputAmount);
-  amountRef.current = inputAmount;
+  const amountRef = useRef(amount);
+  amountRef.current = amount;
   const amountShake = useSharedValue(0);
   const amountShakeStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: amountShake.value }],
@@ -671,7 +670,7 @@ function SimpleOrderContent() {
   const setAmount = useCallback(
     (value: string) => {
       if (submitting || !validateAmount(value)) return false;
-      if (value === amountRef.current) return false;
+      if (value === amountRef.current) return true;
       amountRef.current = value;
       setDraft({
         scope,
@@ -685,7 +684,7 @@ function SimpleOrderContent() {
     [inputUnit, scope, setDraft, side, submitting, validateAmount],
   );
   const amountKeypad = usePerpsAmountKeypad(
-    inputAmount,
+    amount,
     setAmount,
     Boolean(platformEnv.isNative && !submitting),
   );
@@ -1233,7 +1232,7 @@ function SimpleOrderContent() {
                     scopedDraft?.source === 'percent' ? 'instant' : 'typing'
                   }
                   inlineTextAlignMode="center"
-                  value={inputAmount}
+                  value={amount}
                   maxFontSize={
                     platformEnv.isNative ? nativeAmountMaxFontSize : undefined
                   }

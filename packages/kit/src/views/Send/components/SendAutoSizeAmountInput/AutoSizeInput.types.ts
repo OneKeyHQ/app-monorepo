@@ -1,12 +1,8 @@
 import type { IInputProps } from '@onekeyhq/components';
-import type { IAmountKeypadKey } from '@onekeyhq/kit/src/components/AmountKeypad/amountKeypadRules';
 import type { IAmountEditor } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountEditor';
+import type { IAutoSizeExternalInput } from '@onekeyhq/kit/src/components/AmountKeypad/useAutoSizeKeypad';
 
-// What reaches a read-only amount from outside the in-app keypad: a typed
-// hardware key, or a paste
-export type IAutoSizeExternalInput =
-  | { type: 'key'; key: IAmountKeypadKey }
-  | { type: 'paste'; text: string };
+export type { IAutoSizeExternalInput };
 
 export type IAutoSizeInputRef = {
   focus: () => void;

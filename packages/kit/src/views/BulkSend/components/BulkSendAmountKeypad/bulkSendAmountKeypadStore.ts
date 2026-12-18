@@ -75,7 +75,19 @@ export function createBulkSendAmountKeypadStore() {
       };
     },
     getVersion: () => version,
-    getActiveField: () => (activeId ? fields.get(activeId) : undefined),
+    getActiveField: (): IBulkSendAmountKeypadField | undefined => {
+      const field = activeId ? fields.get(activeId) : undefined;
+      const editor = field?.editor;
+      if (!field || !editor) return field;
+      const forSession = session;
+      // Check before applying the key. Rejecting just the form change
+      // would still move the old field's caret and queue a pending value.
+      const applyKey: IAmountEditor['applyKey'] = (...args) =>
+        session === forSession
+          ? editor.applyKey(...args)
+          : { status: 'rejected' };
+      return { ...field, editor: { ...editor, applyKey } };
+    },
     getSession: () => session,
     isActive: (id: string) => activeId === id,
     register: (id: string, field: IBulkSendAmountKeypadField) => {
@@ -179,6 +191,10 @@ export function useBulkSendAmountKeypadField({
   if (!store || !isOn) return undefined;
   return {
     ...inputProps,
+    onChangeText: (text: string) => {
+      editor.onNativeChange(text);
+      onChange(text);
+    },
     onTouchStart: store.keepTouch,
     onFocus: (event: TextInputFocusEvent) => {
       const node = event.currentTarget as unknown as IMeasurableNode;

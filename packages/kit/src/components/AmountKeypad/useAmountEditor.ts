@@ -4,7 +4,7 @@ import {
   AMOUNT_KEYPAD_INPUT_PROPS,
   applyAmountKey,
   keyStartsNewAmount,
-  parseAmountText,
+  parseKeypadAmount,
 } from './amountKeypadRules';
 
 import type {
@@ -31,30 +31,50 @@ export function useAmountEditor(value: string, controlSelection = false) {
     // Also collapse a native selection after replacing it with identical text.
     setRevision((previous) => previous + 1);
   }, []);
-  const reset = useCallback(() => update(), [update]);
+  // RN can send text and its new selection together, before the form
+  // echoes the text. Only carry the caret across edits originating in RN.
+  const nativeEdit = useRef<string | undefined>(undefined);
+  const reset = useCallback(() => {
+    nativeEdit.current = undefined;
+    update();
+  }, [update]);
+  const onNativeChange = useCallback(
+    (text: string) => {
+      const previous = latest.current;
+      const suffix = previous ? previous.value.length - previous.end : 0;
+      const caret = Math.max(0, text.length - suffix);
+      nativeEdit.current = text;
+      update({ value: text, start: caret, end: caret });
+    },
+    [update],
+  );
   useLayoutEffect(() => {
+    nativeEdit.current = undefined;
     // A programmatic amount change (e.g. Max) invalidates the previous range.
     if (latest.current && latest.current.value !== value) reset();
   }, [reset, value]);
   const onSelection = useCallback(
-    (next: ISelection) => {
+    (event: ISelection) => {
+      const text = nativeEdit.current ?? value;
+      const next =
+        nativeEdit.current === undefined ? event : { ...event, value: text };
       // A hardware edit can emit a selection in the same batch as the
       // text change, before native has received the new controlled value.
       const current = latest.current;
       if (
-        next.value !== value ||
+        next.value !== text ||
         next.start < 0 ||
         next.start > next.end ||
-        next.end > value.length
+        next.end > text.length
       )
         return;
-      if (current && current.value !== value) return;
+      if (current && current.value !== text) return;
       if (current?.start === next.start && current.end === next.end) return;
       latest.current = next;
       // RN TextInput needs to echo the live selection. AutoSizeInput owns
       // its native range and only needs a caret after a keypad edit.
       if (controlSelection) setRange(next);
-      const includesDecimal = value.slice(next.start, next.end).includes('.');
+      const includesDecimal = text.slice(next.start, next.end).includes('.');
       if (
         includesDecimal !==
         !!current?.value.slice(current.start, current.end).includes('.')
@@ -65,13 +85,20 @@ export function useAmountEditor(value: string, controlSelection = false) {
   );
 
   const applyPaste = useCallback(
-    (text: string, pasted: string, maxDecimals?: number): IAmountKeyResult => {
+    (
+      text: string,
+      pasted: string,
+      maxDecimals?: number,
+      accept?: (value: string) => boolean,
+    ): IAmountKeyResult => {
       const selection =
         latest.current?.value === text ? latest.current : undefined;
       const start = selection?.start ?? text.length;
       const end = selection?.end ?? text.length;
       // A digit fragment can include leading zeros, especially after the decimal.
-      const fragment = /^\d+$/.test(pasted) ? pasted : parseAmountText(pasted);
+      const fragment = /^\d+$/.test(pasted)
+        ? pasted
+        : parseKeypadAmount(pasted);
       if (fragment === undefined) return { status: 'rejected' };
       const suffix = text.slice(end);
       const next = (text.slice(0, start) + fragment + suffix).replace(
@@ -84,6 +111,8 @@ export function useAmountEditor(value: string, controlSelection = false) {
       ) {
         return { status: 'rejected' };
       }
+      if (next !== text && accept && !accept(next))
+        return { status: 'rejected' };
       const caret = Math.max(0, next.length - suffix.length);
       update({ value: next, start: caret, end: caret });
       return text === next
@@ -131,6 +160,7 @@ export function useAmountEditor(value: string, controlSelection = false) {
       blur,
       applyKey,
       applyPaste,
+      onNativeChange,
       onSelection,
       reset,
       decimalSelected,
@@ -144,6 +174,7 @@ export function useAmountEditor(value: string, controlSelection = false) {
     [
       applyKey,
       applyPaste,
+      onNativeChange,
       blur,
       decimalSelected,
       onSelection,

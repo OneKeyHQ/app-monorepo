@@ -3,10 +3,11 @@ import { useCallback, useRef } from 'react';
 import { Haptics } from '@onekeyhq/components';
 import {
   type IAmountKeypadKey,
-  parseAmountText,
+  parseKeypadAmount,
 } from '@onekeyhq/kit/src/components/AmountKeypad/amountKeypadRules';
 import { useAmountEditor } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountEditor';
 import type { IAutoSizeExternalInput } from '@onekeyhq/kit/src/views/Send/components/SendAutoSizeAmountInput/AutoSizeInput.types';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 // Simple orders and transfers validate their own precision and order limits.
 // Only advance the selection once the form has accepted the edit.
@@ -48,7 +49,7 @@ export function usePerpsAmountKeypad(
         onKeyPress(input.key);
         return;
       }
-      const pasted = parseAmountText(input.text);
+      const pasted = parseKeypadAmount(input.text);
       if (pasted === undefined) Haptics.warning();
       else replace(pasted);
     },
@@ -56,7 +57,7 @@ export function usePerpsAmountKeypad(
   );
 
   return {
-    inputProps: enabled ? { editor, onExternalInput } : undefined,
+    inputProps: platformEnv.isNative ? { editor, onExternalInput } : undefined,
     keyProps: {
       onKeyPress,
       onClear: () => replace(''),

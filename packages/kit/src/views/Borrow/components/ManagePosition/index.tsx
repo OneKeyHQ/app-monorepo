@@ -209,7 +209,7 @@ export function ManagePosition(props: IManagePositionProps) {
     (value: string) => {
       inputRevisionRef.current += 1;
       cancelAutoSubmitForEdit();
-      onChangeAmountValue(value);
+      return onChangeAmountValue(value);
     },
     [cancelAutoSubmitForEdit, onChangeAmountValue],
   );

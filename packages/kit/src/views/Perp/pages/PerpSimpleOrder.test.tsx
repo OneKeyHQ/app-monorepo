@@ -1017,7 +1017,7 @@ it.each([
     expect(getByText(selectedAmount)).toBeTruthy();
 
     tapPercentage(view, 0);
-    expect(getByText('0')).toBeTruthy();
+    expect(view.getByTestId('perps-simple-amount').textContent).toBe('');
     act(() => {
       // The second zero changes nothing but is still a key heard (a tick)
       for (const key of '007.25') expect(pressAmountKey(key)).toBe(true);
@@ -1025,6 +1025,63 @@ it.each([
     expect(view.getByTestId('perps-simple-amount').textContent).toBe('7.25');
   },
 );
+
+it('does not insert before a placeholder zero in an empty order', () => {
+  setManualAmount('', 'margin');
+  const view = render(<PerpSimpleOrder />);
+  const amount = view.getByTestId('perps-simple-amount');
+  act(() =>
+    amountEditor?.onSelection({
+      value: amount.textContent ?? '',
+      start: 0,
+      end: 0,
+    }),
+  );
+  act(() => {
+    pressAmountKey('5');
+  });
+  expect(amount.textContent).toBe('5');
+});
+
+it('collapses the selection when pasting the same order amount', () => {
+  setManualAmount('123', 'margin');
+  const view = render(<PerpSimpleOrder />);
+  act(() => amountEditor?.onSelection({ value: '123', start: 1, end: 2 }));
+  act(() => externalAmountInput?.({ type: 'paste', text: '123' }));
+  act(() => {
+    pressAmountKey('9');
+  });
+  expect(view.getByTestId('perps-simple-amount').textContent).toBe('1239');
+});
+
+it('keeps the native editor attached while the order is locked', () => {
+  const { usePerpsAmountKeypad } = jest.requireActual<
+    typeof import('../hooks/usePerpsAmountKeypad')
+  >('../hooks/usePerpsAmountKeypad');
+  const accept = jest.fn(() => true);
+  const { result, rerender } = renderHook(
+    (enabled: boolean) => usePerpsAmountKeypad('123', accept, enabled),
+    { initialProps: true },
+  );
+  act(() =>
+    result.current.inputProps?.editor.onSelection({
+      value: '123',
+      start: 1,
+      end: 1,
+    }),
+  );
+  rerender(false);
+  expect(result.current.inputProps?.editor).toBeDefined();
+  act(() =>
+    result.current.inputProps?.onExternalInput({ type: 'key', key: '8' }),
+  );
+  expect(accept).not.toHaveBeenCalled();
+  rerender(true);
+  act(() => {
+    result.current.keyProps.onKeyPress('9');
+  });
+  expect(accept).toHaveBeenCalledWith('1923');
+});
 
 it('edits a native simple order in the middle and preserves the caret on rejection', () => {
   setManualAmount('123.45', 'margin');
@@ -1790,7 +1847,7 @@ describe('Easy orders at the exchange SDK', () => {
         act(() => finishDismiss?.());
       }
       expect(navigation.replace).toHaveBeenCalledTimes(1);
-      expect(atExit).toBe('0');
+      expect(atExit).toBe('');
       expect(amount.closest('[data-collapsable="false"]')).toBeTruthy();
     },
   );

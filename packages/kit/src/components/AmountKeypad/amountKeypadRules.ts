@@ -230,6 +230,15 @@ export function parseAmountText(
   return amount.toFixed();
 }
 
+// These keypads display ungrouped dot decimals in every language.
+// A copied 5.125 must never be read as 5125 in a comma-decimal locale.
+export function parseKeypadAmount(text: string) {
+  if (!text.includes(',') && text.includes('.')) {
+    return parseAmountText(text, { decimalSeparator: '.' });
+  }
+  return parseAmountText(text);
+}
+
 // The tallest key rows (64pt down to 48pt) that still leave the amount area
 // minRoom, given the room it would have with 64pt rows. Whole points, so a
 // page settles after one layout pass.

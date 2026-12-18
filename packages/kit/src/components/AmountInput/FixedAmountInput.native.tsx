@@ -8,7 +8,7 @@ import { Haptics, useTheme } from '@onekeyhq/components';
 import { BRAND_FONT_NATIVE_FAMILY } from '@onekeyhq/components/src/hocs/Provider/fonts/brandFont';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
-import { isAmountKeypadKey } from '../AmountKeypad/amountKeypadRules';
+import { useAutoSizeKeypad } from '../AmountKeypad/useAutoSizeKeypad';
 
 import type { IFixedAmountInputProps } from './FixedAmountInput';
 
@@ -36,33 +36,31 @@ export function FixedAmountInput({
   accessibilityLabel,
 }: IFixedAmountInputProps) {
   const theme = useTheme();
-  const { fieldRef, reset } = editor;
+  const { fieldRef } = editor;
   const latest = useRef(value);
   latest.current = value;
   useLayoutEffect(
     () => () => {
       fieldRef.current = null;
-      reset();
     },
-    [fieldRef, reset],
+    [fieldRef],
   );
 
-  const onInput = (text: string, paste: boolean) => {
-    if (!editable || !onChange) return;
-    const key = text === ',' ? '.' : text || 'backspace';
-    let result;
-    if (paste) {
-      result = editor.applyPaste(latest.current, text, maxDecimals);
-    } else if (isAmountKeypadKey(key)) {
-      result = editor.applyKey(latest.current, key, { maxDecimals });
-    }
-    if (result?.status === 'accepted') {
-      latest.current = result.value;
-      onChange(result.value);
-    } else if (result?.status === 'rejected') {
-      Haptics.warning();
-    }
-  };
+  const keypad = useAutoSizeKeypad({
+    editor,
+    value,
+    animation: 'instant',
+    onExternalInput(input) {
+      if (!editable || !onChange) return;
+      const accept = (next: string) => onChange(next) !== false;
+      const result =
+        input.type === 'paste'
+          ? editor.applyPaste(latest.current, input.text, maxDecimals, accept)
+          : editor.applyKey(latest.current, input.key, { maxDecimals, accept });
+      if (result.status === 'accepted') latest.current = result.value;
+      else if (result.status === 'rejected') Haptics.warning();
+    },
+  });
 
   return (
     <AutoSizeInputView
@@ -70,17 +68,7 @@ export function FixedAmountInput({
       accessibilityLabel={accessibilityLabel}
       style={{ width: '100%', height }}
       keypadAutoFocus={autoFocus}
-      keypadState={{
-        value,
-        caret: editor.caret,
-        revision: editor.revision,
-        animated: false,
-      }}
-      onKeypadSelection={wrapCallback(
-        (text: string, start: number, end: number) =>
-          editor.onSelection({ value: text, start, end }),
-      )}
-      onKeypadInput={wrapCallback(onInput)}
+      {...keypad}
       hybridRef={wrapCallback((field) => {
         fieldRef.current = field;
       })}

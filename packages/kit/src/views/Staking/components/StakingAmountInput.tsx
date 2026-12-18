@@ -521,8 +521,8 @@ export function StakingAmountInput({
         hideMaxLabel={inAppKeypad || props.hideMaxLabel}
         balanceProps={balanceProps}
         onChange={(val: string) => {
-          if (disabled) return;
-          props.onChange?.(val);
+          if (disabled) return false;
+          return props.onChange?.(val);
         }}
       />
       {bottomContent}

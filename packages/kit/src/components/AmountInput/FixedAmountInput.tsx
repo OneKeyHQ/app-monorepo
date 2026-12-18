@@ -10,7 +10,7 @@ export type IFixedAmountKeypad = {
 export type IFixedAmountInputProps = {
   keypad: IFixedAmountKeypad;
   value: string;
-  onChange?: (value: string) => void;
+  onChange?: (value: string) => void | boolean;
   editable: boolean;
   autoFocus: boolean;
   fontSize: number;

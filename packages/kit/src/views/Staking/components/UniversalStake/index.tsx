@@ -2206,7 +2206,7 @@ export function UniversalStake({
   );
   const onUserChangeAmountValue = useCallback(
     (value: string) => {
-      onChangeAmountValue(value, true);
+      return onChangeAmountValue(value, true);
     },
     [onChangeAmountValue],
   );
@@ -6247,7 +6247,9 @@ export function UniversalStake({
         bottomContent={amountBoxBottom}
         boxTestID={amountBoxTestID}
         onRefreshBalance={onRefreshBalance}
-        keypad={isInAppKeypad ? { editor, maxDecimals: decimals } : undefined}
+        keypad={
+          isInAppKeypad ? { editor, maxDecimals: decimals ?? 6 } : undefined
+        }
         inAppKeypad={isInAppKeypad}
       />
       {amountInputDisabled ? (
@@ -6280,7 +6282,7 @@ export function UniversalStake({
             testID="earn-amount-keypad"
             value={typedAmountValue ?? ''}
             onChange={onUserChangeAmountValue}
-            maxDecimals={decimals}
+            maxDecimals={decimals ?? 6}
             onReject={handleAmountReject}
             disabled={amountInputDisabled}
             accessibilityAnnouncement={`${typedAmountValue || '0'} ${
