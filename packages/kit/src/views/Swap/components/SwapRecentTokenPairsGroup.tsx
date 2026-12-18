@@ -4,7 +4,7 @@ import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 import { StyleSheet } from 'react-native';
 
-import { Icon, SizableText, XStack, YStack } from '@onekeyhq/components';
+import { SizableText, XStack, YStack } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { maxRecentTokenPairs } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 import {
@@ -16,8 +16,18 @@ import { Token } from '../../../components/Token';
 import { useSwapTypeSwitchAtom } from '../../../states/jotai/contexts/swap';
 import { useShouldShowSwapLocalData } from '../hooks/useSwapLocalDataVisibility';
 
-const needFoldingMinCount = 4;
+import type { LayoutChangeEvent } from 'react-native';
+
 const defaultVisibleSwapTypes = [ESwapTabSwitchType.SWAP];
+// Room around the row for a pair's focus outline (2 wide, 2 out), kept clear
+// of the clipping. Less than the gap between lines, so the second line stays
+// fully cut off.
+const FOCUS_OUTLINE_ROOM = 4;
+
+interface IRecentTokenPair {
+  fromToken: ISwapToken;
+  toToken: ISwapToken;
+}
 
 interface ISwapRecentTokenPairsGroupProps {
   fromTokenAmount?: string;
@@ -28,9 +38,91 @@ interface ISwapRecentTokenPairsGroupProps {
     fromToken: ISwapToken;
     toToken: ISwapToken;
   }) => void;
-  tokenPairs: { fromToken: ISwapToken; toToken: ISwapToken }[];
+  tokenPairs: IRecentTokenPair[];
   visibleSwapTypes?: readonly ESwapTabSwitchType[];
 }
+
+const RecentTokenPairChip = ({
+  tokenPair,
+  onPress,
+  onLayout,
+  fillRow,
+  unseen,
+}: {
+  tokenPair: IRecentTokenPair;
+  onPress?: (tokenPair: IRecentTokenPair) => void;
+  onLayout?: (event: LayoutChangeEvent) => void;
+  // Lets a pair wider than the row shrink to it, truncating its symbols
+  fillRow?: boolean;
+  // Out of sight: kept from keyboard focus and screen readers. Taps can't
+  // reach it, as it sits past the clipping.
+  unseen?: boolean;
+}) => {
+  const interactiveProps =
+    onPress && !unseen
+      ? ({
+          role: 'button',
+          hoverStyle: { bg: '$bgHover' },
+          pressStyle: { bg: '$bgActive' },
+          focusable: true,
+          focusVisibleStyle: {
+            outlineColor: '$focusRing',
+            outlineStyle: 'solid',
+            outlineWidth: 2,
+            outlineOffset: 2,
+          },
+          onPress: () => onPress(tokenPair),
+        } as const)
+      : undefined;
+  return (
+    <XStack
+      userSelect="none"
+      alignItems="center"
+      maxWidth={fillRow ? '100%' : undefined}
+      pl="$1"
+      pr="$2.5"
+      py="$1"
+      bg="$bg"
+      borderRadius="$4"
+      borderWidth={StyleSheet.hairlineWidth}
+      borderColor="$borderSubdued"
+      onLayout={onLayout}
+      aria-hidden={unseen || undefined}
+      {...interactiveProps}
+    >
+      <YStack borderWidth={2} borderRadius="$full" borderColor="$bg" my="$-0.5">
+        <Token
+          w="$4.5"
+          h="$4.5"
+          size="sm"
+          tokenImageUri={tokenPair.fromToken.logoURI}
+          symbol={tokenPair.fromToken.symbol}
+        />
+      </YStack>
+      <YStack
+        borderWidth={2}
+        borderRadius="$full"
+        borderColor="$bg"
+        ml="$-2"
+        my="$-0.5"
+      >
+        <Token
+          w="$4.5"
+          h="$4.5"
+          size="sm"
+          tokenImageUri={tokenPair.toToken.logoURI}
+          symbol={tokenPair.toToken.symbol}
+        />
+      </YStack>
+      <SizableText
+        ml="$1"
+        size="$bodyMdMedium"
+        numberOfLines={1}
+        flexShrink={1}
+      >{`${tokenPair.fromToken.symbol} → ${tokenPair.toToken.symbol}`}</SizableText>
+    </XStack>
+  );
+};
 
 const SwapRecentTokenPairsGroup = ({
   onSelectTokenPairs,
@@ -39,7 +131,6 @@ const SwapRecentTokenPairsGroup = ({
   visibleSwapTypes = defaultVisibleSwapTypes,
 }: ISwapRecentTokenPairsGroupProps) => {
   const intl = useIntl();
-  const [openMore, setOpenMore] = useState(false);
   const [swapTypeSwitchAtom] = useSwapTypeSwitchAtom();
   const shouldShowSwapLocalData = useShouldShowSwapLocalData();
   const fromTokenAmountBN = new BigNumber(fromTokenAmount ?? 0);
@@ -62,138 +153,81 @@ const SwapRecentTokenPairsGroup = ({
     tokenPairs,
     visibleSwapTypes,
   ]);
-  const rerenderRecentTokenPairs = useCallback(() => {
-    const tokenPairsToShow =
-      !openMore && tokenPairsInCurrentType.length >= needFoldingMinCount
-        ? tokenPairsInCurrentType.slice(0, needFoldingMinCount - 1)
-        : tokenPairsInCurrentType;
-    return (
-      <XStack pt="$1" pb="$3" gap="$1.5" flexWrap="wrap">
-        <>
-          {tokenPairsToShow.map((tokenPair, index) => (
-            <XStack
-              key={index}
-              role="button"
-              userSelect="none"
-              alignItems="center"
-              pl="$1"
-              pr="$2.5"
-              py="$1"
-              bg="$bg"
-              borderRadius="$4"
-              borderWidth={StyleSheet.hairlineWidth}
-              borderColor="$borderSubdued"
-              hoverStyle={{
-                bg: '$bgHover',
-              }}
-              pressStyle={{
-                bg: '$bgActive',
-              }}
-              focusable
-              focusVisibleStyle={{
-                outlineColor: '$focusRing',
-                outlineStyle: 'solid',
-                outlineWidth: 2,
-                outlineOffset: 2,
-              }}
-              onPress={() => {
-                onSelectTokenPairs(tokenPair);
-              }}
-            >
-              <YStack
-                borderWidth={2}
-                borderRadius="$full"
-                borderColor="$bg"
-                my="$-0.5"
-              >
-                <Token
-                  w="$4.5"
-                  h="$4.5"
-                  size="sm"
-                  tokenImageUri={tokenPair.fromToken.logoURI}
-                  symbol={tokenPair.fromToken.symbol}
-                />
-              </YStack>
-              <YStack
-                borderWidth={2}
-                borderRadius="$full"
-                borderColor="$bg"
-                ml="$-2"
-                my="$-0.5"
-              >
-                <Token
-                  w="$4.5"
-                  h="$4.5"
-                  size="sm"
-                  tokenImageUri={tokenPair.toToken.logoURI}
-                  symbol={tokenPair.toToken.symbol}
-                />
-              </YStack>
-              <SizableText
-                ml="$1"
-                size="$bodyMdMedium"
-              >{`${tokenPair.fromToken.symbol} → ${tokenPair.toToken.symbol}`}</SizableText>
-            </XStack>
-          ))}
-          {tokenPairsInCurrentType.length >= needFoldingMinCount ? (
-            <XStack
-              key="more-token-pairs"
-              role="button"
-              userSelect="none"
-              alignItems="center"
-              pl="$1.5"
-              pr="$2.5"
-              py="$1"
-              bg="$bg"
-              gap="$1"
-              borderRadius="$full"
-              borderWidth={StyleSheet.hairlineWidth}
-              borderColor="$borderSubdued"
-              hoverStyle={{
-                bg: '$bgHover',
-              }}
-              pressStyle={{
-                bg: '$bgActive',
-              }}
-              focusable
-              focusVisibleStyle={{
-                outlineColor: '$focusRing',
-                outlineStyle: 'solid',
-                outlineWidth: 2,
-                outlineOffset: 2,
-              }}
-              onPress={() => {
-                setOpenMore(!openMore);
-              }}
-            >
-              <Icon
-                size="$4.5"
-                name={openMore ? 'MinusSmallOutline' : 'PlusSmallOutline'}
-                color="$iconSubdued"
-              />
-              <SizableText size="$bodyMdMedium">
-                {openMore
-                  ? intl.formatMessage({ id: ETranslations.global_show_less })
-                  : intl.formatMessage({ id: ETranslations.global_show_more })}
-              </SizableText>
-            </XStack>
-          ) : null}
-        </>
-      </XStack>
-    );
-  }, [intl, onSelectTokenPairs, openMore, tokenPairsInCurrentType]);
+
+  // Where each pair landed in the wrapping row, to tell which ones were
+  // pushed to a later, cut-off line
+  const [pairTops, setPairTops] = useState<(number | undefined)[]>([]);
+  const onPairLayout = useCallback(
+    (index: number, event: LayoutChangeEvent) => {
+      const { y } = event.nativeEvent.layout;
+      setPairTops((prev) => {
+        if (prev[index] === y) {
+          return prev;
+        }
+        const next = [...prev];
+        next[index] = y;
+        return next;
+      });
+    },
+    [],
+  );
+
   if (
     (!fromTokenAmountBN.isZero() && !fromTokenAmountBN.isNaN()) ||
     !tokenPairsInCurrentType?.length
   ) {
     return null;
   }
+
+  const firstLineTop = pairTops[0];
   return (
     <YStack gap="$1">
       <SizableText size="$bodyMd" color="$textSubdued">
         {intl.formatMessage({ id: ETranslations.swap_page_recent_trade })}
       </SizableText>
-      {rerenderRecentTokenPairs()}
+      <YStack pt="$1" pb="$3">
+        <YStack position="relative">
+          {/* An unseen pair holds the row at exactly one pair's height */}
+          <XStack opacity={0} aria-hidden pointerEvents="none">
+            <RecentTokenPairChip
+              tokenPair={tokenPairsInCurrentType[0]}
+              fillRow
+              unseen
+            />
+          </XStack>
+          {/* Pairs wrap as the width allows, most recent first; every line
+              after the first is cut off, so only whole pairs show */}
+          <XStack
+            position="absolute"
+            top={-FOCUS_OUTLINE_ROOM}
+            left={-FOCUS_OUTLINE_ROOM}
+            right={-FOCUS_OUTLINE_ROOM}
+            bottom={-FOCUS_OUTLINE_ROOM}
+            p={FOCUS_OUTLINE_ROOM}
+            flexWrap="wrap"
+            gap="$1.5"
+            overflow="hidden"
+          >
+            {tokenPairsInCurrentType.map((tokenPair, index) => {
+              const top = pairTops[index];
+              return (
+                <RecentTokenPairChip
+                  key={index}
+                  tokenPair={tokenPair}
+                  onPress={onSelectTokenPairs}
+                  onLayout={(event) => onPairLayout(index, event)}
+                  fillRow={index === 0}
+                  unseen={
+                    firstLineTop !== undefined &&
+                    top !== undefined &&
+                    top > firstLineTop + 1
+                  }
+                />
+              );
+            })}
+          </XStack>
+        </YStack>
+      </YStack>
     </YStack>
   );
 };
