@@ -125,11 +125,8 @@ export function useSwapTwapQuote({
   );
   const [quoteLoading, setQuoteLoading] = useState(false);
   const [quoteError, setQuoteError] = useState<string | undefined>(undefined);
-  // A silent request locks refresh, not Review. A stalled poll leaves just
-  // manual refresh available, without starting another countdown.
-  const [refreshPhase, setRefreshPhase] = useState<
-    'busy' | 'countdown' | 'manual'
-  >('busy');
+  // True while the next poll is counting down, so the refresh icon runs with it.
+  const [autoRefreshActive, setAutoRefreshActive] = useState(false);
   const [termsRetryCount, setTermsRetryCount] = useState(0);
 
   const totalDurationSeconds = useMemo(
@@ -366,8 +363,8 @@ export function useSwapTwapQuote({
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
   );
-  // Set synchronously from debounce through settlement for the current form.
-  const requestDueAtRef = useRef<number | undefined>(undefined);
+  // When the request for the current form was scheduled or sent, 0 without one.
+  const requestDueAtRef = useRef(0);
   const prevContextKeyRef = useRef(contextKey);
   const usableQuoteReceivedAtRef = useRef<number | undefined>(undefined);
   usableQuoteReceivedAtRef.current = quote ? quoteState?.receivedAt : undefined;
@@ -377,7 +374,7 @@ export function useSwapTwapQuote({
       clearTimeout(pollTimerRef.current);
       pollTimerRef.current = undefined;
     }
-    setRefreshPhase('busy');
+    setAutoRefreshActive(false);
   }, []);
 
   const clearRetryTimer = useCallback(() => {
@@ -417,16 +414,7 @@ export function useSwapTwapQuote({
       requestIdRef.current += 1;
       const requestId = requestIdRef.current;
       requestDueAtRef.current = Date.now();
-      if (silent) {
-        // A hung poll must not lock out manual recovery. Review owns its
-        // separate replacement timer if it is waiting for this request.
-        pollTimerRef.current = setTimeout(() => {
-          if (requestId === requestIdRef.current && !retryTimerRef.current) {
-            requestDueAtRef.current = undefined;
-            setRefreshPhase('manual');
-          }
-        }, TWAP_QUOTE_POLL_MS);
-      } else {
+      if (!silent) {
         setQuoteLoading(true);
       }
       setQuoteError(undefined);
@@ -487,14 +475,13 @@ export function useSwapTwapQuote({
         }
       } finally {
         if (requestId === requestIdRef.current) {
-          requestDueAtRef.current = undefined;
+          requestDueAtRef.current = 0;
           setQuoteLoading(false);
           clearRetryTimer();
-          clearTimeout(pollTimerRef.current);
           pollTimerRef.current = setTimeout(() => {
             void runFetchQuote({ silent: true });
           }, TWAP_QUOTE_POLL_MS);
-          setRefreshPhase('countdown');
+          setAutoRefreshActive(true);
         }
       }
     },
@@ -571,7 +558,7 @@ export function useSwapTwapQuote({
 
     return () => {
       requestIdRef.current += 1;
-      requestDueAtRef.current = undefined;
+      requestDueAtRef.current = 0;
       clearTimeout(debounceTimer);
       clearPollTimer();
       clearRetryTimer();
@@ -627,17 +614,11 @@ export function useSwapTwapQuote({
   const quotingPausedRef = useRef(false);
   quotingPausedRef.current = paused || !isFocused;
   const refreshQuote = useCallback(() => {
-    if (
-      !isMounted.current ||
-      quotingPausedRef.current ||
-      requestDueAtRef.current !== undefined
-    ) {
-      return;
-    }
+    if (!isMounted.current || quotingPausedRef.current) return;
     void runFetchQuote({ silent: false });
   }, [isMounted, runFetchQuote]);
 
-  // Background refreshes replace the quote about every 15 seconds, so an old
+  // Background refreshes replace the quote about every 20 seconds, so an old
   // one means they kept failing or the app was suspended. Returns true when the
   // quote has to be replaced: it is no longer offered for review, and a new one
   // is asked for unless a recent request is already bringing it.
@@ -650,9 +631,8 @@ export function useSwapTwapQuote({
       return false;
     }
     keepQuoteForDisplayOnly();
-    const dueAt = requestDueAtRef.current;
-    let pendingMs = dueAt === undefined ? undefined : Date.now() - dueAt;
-    if (pendingMs !== undefined && pendingMs < TWAP_QUOTE_POLL_MS) {
+    let pendingMs = Date.now() - requestDueAtRef.current;
+    if (pendingMs < TWAP_QUOTE_POLL_MS) {
       setQuoteLoading(true);
     } else {
       pendingMs = 0;
@@ -692,8 +672,7 @@ export function useSwapTwapQuote({
     quoteLoading,
     quoteError,
     formError,
-    autoRefreshActive: refreshPhase === 'countdown',
-    refreshBusy: refreshPhase === 'busy',
+    autoRefreshActive,
     refreshQuote,
     refreshExpiredQuote,
   };

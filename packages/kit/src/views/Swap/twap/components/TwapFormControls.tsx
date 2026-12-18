@@ -792,7 +792,7 @@ export const TwapRateProviderRow = memo(function TwapRateProviderRow({
       <XStack alignItems="center" gap="$1" flexShrink={1} minWidth={0}>
         <SwapRefreshButtonBase
           refreshAction={refreshAction}
-          isRefreshQuote={quoteLoading}
+          isRefreshQuote={false}
           isLoading={quoteLoading}
           autoRefreshTimerActive={autoRefreshActive}
         />

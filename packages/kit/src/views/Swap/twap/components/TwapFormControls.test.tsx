@@ -190,14 +190,8 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => {
 });
 
 jest.mock('../../components/SwapRefreshButton', () => ({
-  SwapRefreshButtonBase: ({
-    refreshAction,
-    isRefreshQuote,
-  }: {
-    refreshAction: () => void;
-    isRefreshQuote: boolean;
-  }) => (
-    <button type="button" disabled={isRefreshQuote} onClick={refreshAction}>
+  SwapRefreshButtonBase: ({ refreshAction }: { refreshAction: () => void }) => (
+    <button type="button" onClick={refreshAction}>
       Refresh
     </button>
   ),
@@ -434,13 +428,13 @@ describe('TwapRateProviderRow', () => {
   const refresh = jest.fn();
   const weth = { networkId: 'evm--1', symbol: 'WETH', price: '1' };
   const usdc = { networkId: 'evm--1', symbol: 'USDC', price: '1' };
-  const row = (quote?: Partial<ISwapTwapQuoteResult>, busy = false) => (
+  const row = (quote?: Partial<ISwapTwapQuoteResult>) => (
     <TamaguiProvider config={config} defaultTheme="light" disableInjectCSS>
       <TwapRateProviderRow
         fromToken={weth as ISwapToken}
         toToken={usdc as ISwapToken}
         quote={quote as ISwapTwapQuoteResult | undefined}
-        quoteLoading={busy}
+        quoteLoading={false}
         autoRefreshActive={false}
         refreshAction={refresh}
       />
@@ -466,22 +460,6 @@ describe('TwapRateProviderRow', () => {
     rerender(row({ fromAmount: '2', toAmount: '0' }));
     expect(screen.queryByText('Cow Swap')).toBeNull();
     expect(screen.queryByRole('button')).toBeNull();
-  });
-
-  it('disables only refresh while another quote is pending', async () => {
-    const user = userEvent.setup();
-    const quote = { fromAmount: '1', toAmount: '2000' };
-    const { rerender } = render(row(quote, true));
-    const button = screen.getByRole('button', { name: 'Refresh' });
-    expect(button.hasAttribute('disabled')).toBe(true);
-    await user.click(button);
-    expect(refresh).not.toHaveBeenCalled();
-    await user.click(
-      screen.getByRole('button', { name: '1 WETH = 2,000 USDC' }),
-    );
-    expect(screen.getByText('1 USDC = 0.0005 WETH')).toBeTruthy();
-    rerender(row(quote));
-    expect(button.hasAttribute('disabled')).toBe(false);
   });
 
   it('tabs from refresh to the rate and toggles only its direction', async () => {

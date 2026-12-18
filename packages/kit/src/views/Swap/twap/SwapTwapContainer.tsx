@@ -159,7 +159,6 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     quoteError,
     formError,
     autoRefreshActive,
-    refreshBusy,
     refreshQuote,
     refreshExpiredQuote,
   } = useSwapTwapQuote({ paused: reviewOpen });
@@ -382,7 +381,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
         fromToken={fromToken}
         toToken={toToken}
         quote={displayQuote}
-        quoteLoading={refreshBusy}
+        quoteLoading={quoteLoading}
         autoRefreshActive={autoRefreshActive}
         refreshAction={refreshQuote}
       />
