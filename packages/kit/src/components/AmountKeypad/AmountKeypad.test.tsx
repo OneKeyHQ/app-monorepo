@@ -195,6 +195,30 @@ describe('AmountKeypad amount', () => {
     ]);
   });
 
+  it.each([
+    { acceptClear: true, expected: '9' },
+    { acceptClear: false, expected: '1923' },
+  ])(
+    'types after a long-press clear before the form echoes it (accepted: $acceptClear)',
+    ({ acceptClear, expected }) => {
+      let editor!: ReturnType<typeof useAmountEditor>;
+      const onChange = jest.fn((text: string) => text !== '' || acceptClear);
+      function Form({ value }: { value: string }) {
+        editor = useAmountEditor(value);
+        return (
+          <AmountKeypad value={value} editor={editor} onChange={onChange} />
+        );
+      }
+      const view = render(<Form value="123" />);
+      act(() => editor.onSelection({ value: '123', start: 1, end: 1 }));
+      fireEvent.doubleClick(view.getByText('backspace'));
+      fireEvent.click(view.getByText('9'));
+      expect(onChange.mock.calls).toEqual([[''], [expected]]);
+      view.rerender(<Form value={expected} />);
+      expect(editor.caret).toBe(acceptClear ? 1 : 2);
+    },
+  );
+
   it('does not queue or move the caret for an edit refused by the form', () => {
     let editor!: ReturnType<typeof useAmountEditor>;
     const onChange = jest.fn((text: string) => text !== '1923');

@@ -36,7 +36,10 @@ import type {
   IAmountKeypadActivation,
   IAmountKeypadSize,
 } from './AmountKeypadKey.types';
-import type { IAmountKeypadKey } from './amountKeypadRules';
+import type {
+  IAmountKeypadAction,
+  IAmountKeypadKey,
+} from './amountKeypadRules';
 import type { IAmountEditor } from './useAmountEditor';
 import type { LayoutChangeEvent } from 'react-native';
 
@@ -281,7 +284,7 @@ function BasicAmountKeypad({
   );
 
   const press = useCallback(
-    (key: IAmountKeypadKey) => {
+    (key: IAmountKeypadAction) => {
       const { editor: activeEditor, maxDecimals: precision } = latest.current;
       const result = activeEditor
         ? activeEditor.applyKey(latestValue.current, key, {
@@ -302,8 +305,9 @@ function BasicAmountKeypad({
   );
 
   const clear = useCallback(() => {
-    if (latestValue.current) commit('');
-  }, [commit]);
+    // The next edit can arrive before the form echoes the empty amount.
+    press('clear');
+  }, [press]);
 
   useEffect(() => {
     if (!pendingAnnouncement.current || !accessibilityAnnouncement) return;

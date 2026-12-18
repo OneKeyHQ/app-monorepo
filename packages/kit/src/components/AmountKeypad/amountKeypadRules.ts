@@ -19,6 +19,8 @@ export type IAmountKeypadKey =
   | '.'
   | 'backspace';
 
+export type IAmountKeypadAction = IAmountKeypadKey | 'clear';
+
 export const AMOUNT_KEYPAD_ROWS: readonly (readonly IAmountKeypadKey[])[] = [
   ['1', '2', '3'],
   ['4', '5', '6'],
@@ -69,12 +71,15 @@ export function keyStartsNewAmount(
 // app language's separator on its key.
 export function applyAmountKey(
   value: string,
-  key: IAmountKeypadKey,
+  key: IAmountKeypadAction,
   {
     maxDecimals,
     selection,
   }: { maxDecimals?: number; selection?: IAmountSelection } = {},
 ): IAmountKeyResult {
+  if (key === 'clear') {
+    return value ? { status: 'accepted', value: '' } : { status: 'unchanged' };
+  }
   // A full-precision Max can exceed the keypad limit. Replacing selected
   // text with itself must preserve that value before a new key starts over.
   if (selection && key !== 'backspace' && selection.start !== selection.end) {

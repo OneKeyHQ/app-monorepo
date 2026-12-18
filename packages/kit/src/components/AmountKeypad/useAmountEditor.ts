@@ -9,7 +9,7 @@ import {
 
 import type {
   IAmountKeyResult,
-  IAmountKeypadKey,
+  IAmountKeypadAction,
   IAmountSelection,
 } from './amountKeypadRules';
 import type { TextInputSelectionChangeEvent } from 'react-native';
@@ -122,7 +122,7 @@ export function useAmountEditor(value: string, controlSelection = false) {
   const applyKey = useCallback(
     (
       fallback: string,
-      key: IAmountKeypadKey,
+      key: IAmountKeypadAction,
       options?: { maxDecimals?: number; accept?: (value: string) => boolean },
     ): IAmountKeyResult => {
       const selection = latest.current;
