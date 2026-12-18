@@ -291,21 +291,29 @@ const AGENT_REMOVAL_MAX_ATTEMPTS = 5;
 const LIQUIDATION_MAP_TIMEOUT_MS = 15_000;
 
 function extractAxiosResponseStatus(error: unknown): number | undefined {
-  if (typeof error !== 'object' || error === null || !('response' in error)) {
+  if (typeof error !== 'object' || error === null) {
     return undefined;
   }
-  const { response } = error as { response?: unknown };
-  if (
-    typeof response !== 'object' ||
-    response === null ||
-    !('status' in response)
-  ) {
-    return undefined;
+  if ('response' in error) {
+    const { response } = error as { response?: unknown };
+    if (
+      typeof response === 'object' &&
+      response !== null &&
+      'status' in response
+    ) {
+      const { status } = response as { status?: unknown };
+      if (typeof status === 'number' && Number.isFinite(status)) {
+        return status;
+      }
+    }
   }
-  const { status } = response as { status?: unknown };
-  return typeof status === 'number' && Number.isFinite(status)
-    ? status
-    : undefined;
+  if ('httpStatusCode' in error) {
+    const { httpStatusCode } = error as { httpStatusCode?: unknown };
+    if (typeof httpStatusCode === 'number' && Number.isFinite(httpStatusCode)) {
+      return httpStatusCode;
+    }
+  }
+  return undefined;
 }
 
 function buildLiquidationMapStatusError(status: number): OneKeyLocalError {

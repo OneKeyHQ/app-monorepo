@@ -457,7 +457,15 @@ axios.interceptors.response.use(
       responseCode: data?.code,
     });
 
-    if ((config as any).autoHandleError !== false && data?.code !== 0) {
+    const isNon2xxWithoutEnvelope =
+      !data &&
+      typeof response.status === 'number' &&
+      (response.status < 200 || response.status >= 300);
+
+    if (
+      ((config as any).autoHandleError !== false && data?.code !== 0) ||
+      isNon2xxWithoutEnvelope
+    ) {
       const requestIdKey = HEADER_REQUEST_ID_KEY;
       if (platformEnv.isDev) {
         console.error(requestIdKey, config.headers[requestIdKey]);

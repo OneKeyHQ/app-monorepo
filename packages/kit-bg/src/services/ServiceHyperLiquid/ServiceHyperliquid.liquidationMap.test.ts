@@ -181,6 +181,38 @@ describe('ServiceHyperliquid.getPerpLiquidationMap', () => {
       }),
     ).rejects.toMatchObject({ httpStatusCode: 429, autoToast: false });
     expect(toastSpy).toHaveBeenCalledWith(axios429);
+
+    const interceptor503 = Object.assign(
+      new Error('OneKeyServer Unknown Error'),
+      {
+        httpStatusCode: 503,
+        autoToast: false,
+      },
+    );
+    getMock.mockRejectedValueOnce(interceptor503);
+    await expect(
+      service.getPerpLiquidationMap({
+        coin: 'BTC',
+        expectedEndpoint: 'https://utility.onekey-test.test',
+      }),
+    ).rejects.toMatchObject({ httpStatusCode: 503, autoToast: false });
+    expect(toastSpy).toHaveBeenCalledWith(interceptor503);
+
+    const interceptorZero = Object.assign(
+      new Error('OneKeyServer Unknown Error'),
+      {
+        httpStatusCode: 0,
+        autoToast: false,
+      },
+    );
+    getMock.mockRejectedValueOnce(interceptorZero);
+    await expect(
+      service.getPerpLiquidationMap({
+        coin: 'BTC',
+        expectedEndpoint: 'https://utility.onekey-test.test',
+      }),
+    ).rejects.toThrow('Perps liquidation map network error');
+    expect(toastSpy).toHaveBeenCalledWith(interceptorZero);
   });
 
   it('enforces an end-to-end 15s deadline across preflight, client setup, and transport', async () => {

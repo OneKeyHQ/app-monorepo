@@ -589,15 +589,19 @@ describe('the request log of a service that repeats the account address in its m
 
 describe('empty-body adapter responses (e.g. SNI non-2xx)', () => {
   const LIQUIDATION_MAP_PATH = '/utility/v2/market/perps/liquidation-map';
-  const emptyBodySni503Adapter: AxiosRequestConfig['adapter'] = async (
-    reqConfig,
-  ) => ({
-    data: null,
-    status: 503,
-    statusText: 'Service Unavailable',
-    headers: reqConfig.headers,
-    config: reqConfig,
-  });
+  const createEmptyBodyAdapter =
+    (status: number, statusText: string): AxiosRequestConfig['adapter'] =>
+    async (reqConfig) => ({
+      data: null,
+      status,
+      statusText,
+      headers: reqConfig.headers,
+      config: reqConfig,
+    });
+  const emptyBodySni503Adapter = createEmptyBodyAdapter(
+    503,
+    'Service Unavailable',
+  );
   const emptyBodySni503Config: AxiosRequestConfig & {
     autoHandleError: boolean;
   } = {
@@ -625,21 +629,55 @@ describe('empty-body adapter responses (e.g. SNI non-2xx)', () => {
     });
   });
 
-  it('passes through empty-body SNI non-2xx responses on OneKey domains when autoHandleError is false', async () => {
-    const lines = await requestLogOf({
+  it('rejects empty-body SNI non-2xx responses on OneKey domains even when autoHandleError is false and recovers on retry', async () => {
+    await requestLogOf({
       path: LIQUIDATION_MAP_PATH,
       params: { coin: 'BTC' },
       fetch: answerWith(200, {}),
       config: emptyBodySni503Config,
     });
 
+    expect(callerGot.response).toBeUndefined();
+    expect(callerGot.error).toMatchObject({
+      className: 'OneKeyServerApiError',
+      httpStatusCode: 503,
+      autoToast: false,
+      message: 'OneKeyServer Unknown Error',
+      requestId: 'request-1',
+    });
+
+    await requestLogOf({
+      path: LIQUIDATION_MAP_PATH,
+      params: { coin: 'BTC' },
+      fetch: answerWith(200, { code: 0, data: [] }),
+      config: { autoHandleError: false },
+    });
+
     expect(callerGot.error).toBeUndefined();
     expect(callerGot.response).toMatchObject({
-      status: 503,
+      status: 200,
+      data: { code: 0, data: [] },
+    });
+  });
+
+  it('passes through empty-body HTTP 204 responses on OneKey domains when autoHandleError is false', async () => {
+    const lines = await requestLogOf({
+      path: LIQUIDATION_MAP_PATH,
+      params: { coin: 'BTC' },
+      fetch: answerWith(200, {}),
+      config: {
+        autoHandleError: false,
+        adapter: createEmptyBodyAdapter(204, 'No Content'),
+      },
+    });
+
+    expect(callerGot.error).toBeUndefined();
+    expect(callerGot.response).toMatchObject({
+      status: 204,
       data: null,
     });
     expect(lines).toContain(
-      `axios:get:${LIQUIDATION_MAP_PATH}:503, requestId: request-1, responseCode: 0, errorMessage: `,
+      `axios:get:${LIQUIDATION_MAP_PATH}:204, requestId: request-1, responseCode: 0, errorMessage: `,
     );
   });
 
