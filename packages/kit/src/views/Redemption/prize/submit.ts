@@ -36,6 +36,8 @@ function toSubmitValue(
     const address = value as IPrizeAddressValue;
     return address.line1.trim() ? toSubmitAddress(address) : undefined;
   }
+  // An option goes back exactly as configured; validation matched it as is.
+  if (field.type === 'select') return String(value);
   return String(value).trim() || undefined;
 }
 

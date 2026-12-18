@@ -195,10 +195,15 @@ function RedemptionCenterDialogContent({
         stage = 'open';
         if (!result.success) {
           // Campaign-state errors are prize-only; keep them out of BTC stats.
+          // An unknown code reads as not_found, as it did before resolve
+          // (resolve answers it, and a used BTC code, with CodeInvalid).
           const errorCode: number = result.error.code;
           if (!PRIZE_ONLY_ERROR_CODES.has(errorCode)) {
             defaultLogger.referral.redemption.btcRewardCodeVerifyResult({
-              result: 'failed',
+              result:
+                errorCode === EPrizeRedemptionErrorCode.CodeInvalid
+                  ? 'not_found'
+                  : 'failed',
               source,
               hasInitialCode,
               errorCode,

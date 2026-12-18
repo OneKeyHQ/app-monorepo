@@ -39,5 +39,7 @@ export function parsePrizePhone(
   }
   if (parsed?.countryCallingCode !== dialDigits) return undefined;
   // All zeros has the right length for some plans but is no number.
-  return /[1-9]/.test(parsed.nationalNumber) ? parsed : undefined;
+  if (!/[1-9]/.test(parsed.nationalNumber)) return undefined;
+  // E.164 allows at most 15 digits; some plans list longer possible lengths.
+  return parsed.number.length <= 16 ? parsed : undefined;
 }
