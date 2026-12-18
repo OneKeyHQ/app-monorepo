@@ -701,6 +701,24 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     expect(receipt).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps the local placed time when the list item has none', async () => {
+    const pending = buildOrder({
+      isBroadcasted: true,
+      createTxStatus: ESwapTxHistoryStatus.PENDING,
+    });
+    const { service, post } = createService([pending]);
+    jest
+      .spyOn(service, 'fetchTxState')
+      .mockResolvedValue({ state: ESwapTxHistoryStatus.SUCCESS });
+    post.mockResolvedValueOnce({ data: { data: [] } }).mockResolvedValueOnce({
+      data: { data: [{ ...flatOrder(), createdAt: undefined }] },
+    });
+    await service.refreshTwapOrders(scope);
+    expect(await service.refreshTwapOrders(scope)).toMatchObject([
+      { id: pending.id, createdAt: pending.createdAt },
+    ]);
+  });
+
   it('does not present a failed create as an open order', async () => {
     const order = buildOrder({
       isBroadcasted: true,

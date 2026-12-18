@@ -7112,6 +7112,8 @@ export default class ServiceSwap extends ServiceBase {
             const patch: Partial<ISwapTwapLocalOrder> = indexed
               ? {
                   ...indexed,
+                  // A list item without a placed time must not erase ours.
+                  createdAt: indexed.createdAt || latest.createdAt,
                   twapSalt: latest.twapSalt || indexed.twapSalt,
                   twapStaticInput:
                     latest.twapStaticInput || indexed.twapStaticInput,

@@ -486,6 +486,16 @@ describe('twapDisplayUtils', () => {
     ]);
     expect(groups[0]?.title).not.toMatch(/:/);
     expect(groupTwapOrdersByDay([])).toEqual([]);
+    // The list sorts an order without a placed time last.
+    expect(
+      groupTwapOrdersByDay([
+        { id: 'a', createdAt: at(18, 12) },
+        { id: 'z', createdAt: 0 },
+      ]).map((group) => group.title),
+    ).toEqual([
+      formatDate(new Date(at(18, 12)), { hideTimeForever: true }),
+      '--',
+    ]);
   });
 
   it('localizes the next part countdown', () => {

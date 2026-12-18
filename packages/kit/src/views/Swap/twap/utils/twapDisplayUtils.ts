@@ -366,9 +366,11 @@ export function groupTwapOrdersByDay<
 >(orders: T[]): { title: string; orders: T[] }[] {
   const groups = new Map<string, T[]>();
   for (const order of orders) {
-    const title = formatDate(new Date(order.createdAt), {
-      hideTimeForever: true,
-    });
+    // Without a placed time, not the 1970 the zero would read as.
+    const title =
+      order.createdAt > 0
+        ? formatDate(new Date(order.createdAt), { hideTimeForever: true })
+        : '--';
     const group = groups.get(title);
     if (group) {
       group.push(order);
