@@ -26,6 +26,7 @@ import {
 import { getChartPriceFormatBase } from '../LightweightChart/utils/priceFormatBase';
 
 import type {
+  ILightweightChartAreaRange,
   ILightweightChartNativeScrubOptions,
   ILightweightChartReferenceLine,
   ILightweightSecondaryLineChart,
@@ -147,6 +148,86 @@ export function buildStockPriceLineChartTimeExtension({
   return times;
 }
 
+// Peak strength of the area gradient, fading to nothing at the bottom of the
+// plot: full under stretches flagged `gradient`, fainter under the dots so the
+// two still read apart.
+const GRADIENT_AREA_TOP_ALPHA = 0.18;
+const DOTTED_GRADIENT_AREA_TOP_ALPHA = 0.08;
+const NO_GRADIENT_AREA_RANGES: ILightweightChartAreaRange[] = [];
+
+/**
+ * A stretch of time the chart treats as one kind of trading: whether the area
+ * under it is filled with a gradient instead of the dot pattern, and what the
+ * hover card calls it.
+ */
+export type IStockPriceLineChartAreaSegment = {
+  // Unix seconds, start inclusive and end exclusive.
+  start: number;
+  end: number;
+  // True keeps the gradient alone (no dots) under this stretch.
+  gradient: boolean;
+  // Hover card row naming the stretch, e.g. "Pre-market". Omit for none.
+  label?: string;
+};
+
+// Segments are sorted by start and do not overlap.
+export function findStockPriceLineChartAreaSegment(
+  segments: IStockPriceLineChartAreaSegment[] | undefined,
+  time: number,
+): IStockPriceLineChartAreaSegment | undefined {
+  if (!segments?.length) return undefined;
+  let low = 0;
+  let high = segments.length - 1;
+  while (low <= high) {
+    const middle = Math.floor((low + high) / 2);
+    const segment = segments[middle];
+    if (time < segment.start) high = middle - 1;
+    else if (time >= segment.end) low = middle + 1;
+    else return segment;
+  }
+  return undefined;
+}
+
+/**
+ * The drawn points' dot-free stretches on the chart's time scale. A stretch
+ * runs from its first gradient point to the next point after it, so the area
+ * between the last gradient point and the next one stays dot-free too. Any
+ * segments at all give an array, possibly empty, so the whole area gets the
+ * gradient under its dots.
+ */
+export function buildStockPriceLineChartGradientRanges({
+  data,
+  chartData,
+  segments,
+}: {
+  // Source (UTC) times, used to look up the segment.
+  data: IMarketTokenChart;
+  // The same points on the chart's own time scale.
+  chartData: IMarketTokenChart;
+  segments?: IStockPriceLineChartAreaSegment[];
+}): ILightweightChartAreaRange[] | undefined {
+  if (!segments?.length || data.length === 0) return undefined;
+  const ranges: ILightweightChartAreaRange[] = [];
+  let runStart: number | undefined;
+  data.forEach(([time], index) => {
+    const gradient =
+      findStockPriceLineChartAreaSegment(segments, time)?.gradient ?? false;
+    if (gradient && runStart === undefined) {
+      runStart = index;
+    } else if (!gradient && runStart !== undefined) {
+      ranges.push({ from: chartData[runStart][0], to: chartData[index][0] });
+      runStart = undefined;
+    }
+  });
+  if (runStart !== undefined) {
+    ranges.push({
+      from: chartData[runStart][0],
+      to: chartData[chartData.length - 1][0],
+    });
+  }
+  return ranges;
+}
+
 function fadeLineColor(color: string) {
   const parsed = colord(color);
   if (!parsed.isValid()) {
@@ -217,8 +298,13 @@ export function StockPriceLineChart({
   onScrubChange,
   timeSpanEnd,
   trend = 'up',
+  areaSegments,
 }: {
   data: IMarketTokenChart;
+  // Trading stretches: which part of the area is a gradient rather than dots,
+  // and the session row of the hover card. Omitted, the whole area is dotted
+  // and the card has no session row.
+  areaSegments?: IStockPriceLineChartAreaSegment[];
   height: number;
   lineColorToken?: 'textSuccess' | 'green9' | 'bgAccent';
   // End (unix seconds) of a window that is still filling in. The time axis
@@ -300,6 +386,17 @@ export function StockPriceLineChart({
     [data],
   );
   const chartData = localTimeScale?.data ?? data;
+  // Every price chart gets the faint gradient under its dots; trading
+  // stretches flagged `gradient` swap the dots for the full gradient.
+  const gradientAreaRanges = useMemo(
+    () =>
+      buildStockPriceLineChartGradientRanges({
+        data,
+        chartData,
+        segments: areaSegments,
+      }) ?? NO_GRADIENT_AREA_RANGES,
+    [areaSegments, chartData, data],
+  );
   // The overlay line carries the blank slots: a null value is a gap on both
   // renderers, and its times join the time scale without drawing anything.
   const overlayData = useMemo<ILightweightSecondaryLineChart>(() => {
@@ -435,6 +532,23 @@ export function StockPriceLineChart({
         : undefined,
     [lineColorOverride],
   );
+  const gradientBaseColor = lineColorOverride ?? solidLineColor;
+  const gradientTopColor = useMemo(
+    () =>
+      colord(gradientBaseColor).alpha(GRADIENT_AREA_TOP_ALPHA).toRgbString(),
+    [gradientBaseColor],
+  );
+  const dottedGradientTopColor = useMemo(
+    () =>
+      colord(gradientBaseColor)
+        .alpha(DOTTED_GRADIENT_AREA_TOP_ALPHA)
+        .toRgbString(),
+    [gradientBaseColor],
+  );
+  const gradientBottomColor = useMemo(
+    () => colord(gradientBaseColor).alpha(0).toRgbString(),
+    [gradientBaseColor],
+  );
   const crosshairVertLineColor = theme.textSubdued.val;
   const pageBackgroundColor = theme.bgApp.val;
   // Figma stock detail (25907:24812 / 25907:24808): the dashed guide is
@@ -520,6 +634,8 @@ export function StockPriceLineChart({
               time: formatDate(new Date(time * 1000), {
                 hideSeconds: true,
               }),
+              session: findStockPriceLineChartAreaSegment(areaSegments, time)
+                ?.label,
               price: hoverLabelShowsPrice ? priceLabel : undefined,
             },
           ];
@@ -534,6 +650,7 @@ export function StockPriceLineChart({
       exitOnTouchEnd: clearHoverOnTouchEnd,
     };
   }, [
+    areaSegments,
     data,
     formatDate,
     hoverLabelShowsPrice,
@@ -596,6 +713,9 @@ export function StockPriceLineChart({
         : '',
     [hoverData, formatDate],
   );
+  const hoverSessionText = hoverData
+    ? findStockPriceLineChartAreaSegment(areaSegments, hoverData.time)?.label
+    : undefined;
 
   return (
     <Stack
@@ -618,6 +738,10 @@ export function StockPriceLineChart({
         // The dot pattern and the live pulse marker stay at full strength: they
         // read as the chart's fill, not as part of the faded tail.
         patternColor={solidLineColor}
+        topColor={gradientTopColor}
+        bottomColor={gradientBottomColor}
+        gradientAreaRanges={gradientAreaRanges}
+        dottedAreaGradientTopColor={dottedGradientTopColor}
         pulseLastPointColor={solidLineColor}
         secondaryLineData={overlayData}
         secondaryLineBlankSlots
@@ -687,6 +811,16 @@ export function StockPriceLineChart({
           <SizableText size="$bodyXs" color="$textDisabled">
             {hoverTimeText}
           </SizableText>
+          {hoverSessionText ? (
+            <SizableText
+              testID="stock-price-line-chart-hover-label-session"
+              size="$bodyXs"
+              color="$textSubdued"
+              numberOfLines={1}
+            >
+              {hoverSessionText}
+            </SizableText>
+          ) : null}
           {hoverLabelShowsPrice ? (
             <NumberSizeableText
               testID="stock-price-line-chart-hover-label-price"

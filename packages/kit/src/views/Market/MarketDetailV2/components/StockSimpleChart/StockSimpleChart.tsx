@@ -58,6 +58,15 @@ import {
   shouldMergeStockSimpleChartLivePrice,
   shouldStoreStockSimpleChartSeries,
 } from './stockSimpleChartData';
+import {
+  buildStockSimpleChartAreaSegments,
+  fetchStockSimpleChartSessionPoints,
+  getStockSimpleChartSessionPoints,
+  isStockSimpleChartDailyRange,
+  resolveStockSimpleChartUntaggedSession,
+} from './stockSimpleChartSessions';
+
+import type { IStockSimpleChartSessionLabels } from './stockSimpleChartSessions';
 
 export type { IStockSimpleChartRange } from './stockSimpleChartData';
 
@@ -94,6 +103,9 @@ const stockSimpleChartSeriesCache = new LRUCache<
 >({ max: 20, ttl: STOCK_SIMPLE_CHART_CACHE_TTL_MS });
 let stockSimpleChartRequestSeq = 0;
 const EMPTY_CHART_POINTS: IMarketTokenChart = [];
+// The share's sessions behind a tokenized price only move when a session
+// changes over; buckets newer than them are named by today's trading windows.
+const STOCK_SIMPLE_CHART_SESSION_POLLING_MS = 5 * 60 * 1000;
 
 function getFreshStockSimpleChartSeries(series?: IStockSimpleChartSeries) {
   if (!series) return undefined;
@@ -585,6 +597,85 @@ export function StockSimpleChartContent({
     [activeSessionWindow, chartData, displayedSession, isSessionLive],
   );
 
+  // US listings only: the area under regular trading is a gradient and the
+  // hover card names each point's session, for the share and its tokens alike.
+  const showSessionAreas =
+    Boolean(stockId) && hasStockSimpleChartSessions(stockDetail);
+  const tokenSessionRange =
+    requestPriceMode === 'token' &&
+    showSessionAreas &&
+    !isStockSimpleChartDailyRange(displayedRange)
+      ? displayedRange
+      : undefined;
+  const { result: tokenSessionPoints } = usePromiseResult(
+    async () => {
+      if (!active || !stockId || !tokenSessionRange) return undefined;
+      try {
+        return await fetchStockSimpleChartSessionPoints({
+          stockId,
+          range: tokenSessionRange,
+        });
+      } catch (_error) {
+        // Without them the tokenized price keeps the dotted area.
+        return undefined;
+      }
+    },
+    [active, stockId, tokenSessionRange],
+    {
+      checkIsFocused: false,
+      pollingInterval: STOCK_SIMPLE_CHART_SESSION_POLLING_MS,
+    },
+  );
+  const sessionPoints =
+    requestPriceMode === 'share'
+      ? getStockSimpleChartSessionPoints(displayedChartState.data)
+      : tokenSessionPoints;
+  const currentTradingHours =
+    tradingHours && tradingHours.validUntil > nowSeconds
+      ? tradingHours
+      : undefined;
+  const sessionLabels = useMemo<IStockSimpleChartSessionLabels>(
+    () => ({
+      preMarket: intl.formatMessage({
+        id: ETranslations.trading_hours_pre_market,
+      }),
+      regular: intl.formatMessage({
+        id: ETranslations.trading_hours_regular_market,
+      }),
+      postMarket: intl.formatMessage({
+        id: ETranslations.trading_hours_post_market,
+      }),
+      overnight: intl.formatMessage({
+        id: ETranslations.trading_hours_overnight,
+      }),
+      closed: intl.formatMessage({ id: ETranslations.market_status_closed }),
+    }),
+    [intl],
+  );
+  const untaggedSession = resolveStockSimpleChartUntaggedSession(
+    requestPriceMode === 'share' ? displayedSession : undefined,
+  );
+  const areaSegments = useMemo(
+    () =>
+      showSessionAreas
+        ? buildStockSimpleChartAreaSegments({
+            range: displayedRange,
+            sessionPoints,
+            untaggedSession,
+            tradingHours: currentTradingHours,
+            labels: sessionLabels,
+          })
+        : undefined,
+    [
+      currentTradingHours,
+      displayedRange,
+      sessionLabels,
+      sessionPoints,
+      showSessionAreas,
+      untaggedSession,
+    ],
+  );
+
   const renderChartError = () => (
     <YStack
       testID="stock-simple-chart-error"
@@ -773,6 +864,7 @@ export function StockSimpleChartContent({
           showCurrentPriceLabel
           priceScaleFormat={priceScaleFormat}
           hoverLabelLargePrice
+          areaSegments={chartPlaceholder ? undefined : areaSegments}
         />
       ) : null}
       {placeholder}

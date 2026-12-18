@@ -94,7 +94,7 @@ export function LightweightChart(
     const text = [
       config.referenceLine?.title ?? '',
       ...Object.values(nativeScrubOptions?.labels ?? {}).map(
-        (label) => `${label.time}${label.price ?? ''}`,
+        (label) => `${label.time}${label.session ?? ''}${label.price ?? ''}`,
       ),
     ].join('');
     return Array.from(new Set(text.replaceAll(/\s/g, '')))
@@ -111,15 +111,29 @@ export function LightweightChart(
       }),
     [config.locale, labelFontSize, labelCharacters],
   );
+  // The tooltip's session row shares this font, so its words pick the font too.
+  const sessionCharacters = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          Object.values(nativeScrubOptions?.labels ?? {})
+            .map((label) => label.session ?? '')
+            .join(''),
+        ),
+      )
+        .toSorted()
+        .join(''),
+    [nativeScrubOptions?.labels],
+  );
   const timeFont = useMemo(
     () =>
       createTradingViewNativeSkiaFontForText({
         fontFamily: FONT_FAMILY,
         fontSize: 12,
         locale: config.locale ?? 'en',
-        requiredText: config.referenceLine?.title ?? '',
+        requiredText: `${config.referenceLine?.title ?? ''}${sessionCharacters}`,
       }),
-    [config.locale, config.referenceLine?.title],
+    [config.locale, config.referenceLine?.title, sessionCharacters],
   );
   const timeAxisFont = useMemo(() => {
     const locale =

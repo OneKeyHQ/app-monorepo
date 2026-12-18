@@ -60,6 +60,14 @@ export interface ILightweightChartTheme {
   bottomColor: string;
 }
 
+// A stretch of the chart's own time scale, from one point's time to another's.
+// Used by the dotted-area series to fill that stretch with a gradient instead
+// of the dot pattern.
+export interface ILightweightChartAreaRange {
+  from: number;
+  to: number;
+}
+
 export type ILightweightChartData = SingleValueData & { color?: string };
 // A point without a value is a gap in the overlay line; see
 // buildSecondaryLineSeries for how the line is kept from bridging it.
@@ -69,7 +77,8 @@ export type ILightweightChartTime = UTCTimestamp;
 export type ILightweightSecondaryLineChart = [number, number | null][];
 
 export interface ILightweightChartNativeScrubOptions {
-  labels: Record<string, { time: string; price?: string }>;
+  // `session` is an optional row between the time and the price.
+  labels: Record<string, { time: string; session?: string; price?: string }>;
   backgroundColor: string;
   borderColor: string;
   textColor: string;
@@ -100,6 +109,9 @@ export interface ILightweightChartConfig {
   crosshairVertLineColor?: string;
   crosshairVertLineStyle?: number;
   patternColor?: string;
+  // `dotted-area` series only; see ILightweightChartProps.gradientAreaRanges.
+  gradientAreaRanges?: ILightweightChartAreaRange[];
+  dottedAreaGradientTopColor?: string;
   pulseLastPointColor?: string;
   priceFormatter?: (price: number) => string;
   priceTickFormatter?: (prices: number[]) => string[];
@@ -179,6 +191,14 @@ export interface ILightweightChartProps {
   // line itself is tinted differently (e.g. a dimmed tail). Defaults to
   // `lineColor`.
   patternColor?: string;
+  // `dotted-area` series only. Given (even empty), the area gets a vertical
+  // gradient: these stretches of the chart's time scale go from `topColor` to
+  // `bottomColor` with no dots, and the rest go from
+  // `dottedAreaGradientTopColor` to `bottomColor` under the dots. Omitted, the
+  // area is the dot pattern alone.
+  gradientAreaRanges?: ILightweightChartAreaRange[];
+  // Top of the gradient under the dots; defaults to `bottomColor` (none).
+  dottedAreaGradientTopColor?: string;
   // Color of the `pulseLastPoint` overlay. Defaults to `lineColor`; set it when
   // the line is dimmed but the live marker should stay at full strength.
   pulseLastPointColor?: string;

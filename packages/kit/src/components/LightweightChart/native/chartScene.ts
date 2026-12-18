@@ -1,4 +1,12 @@
 import {
+  DOTTED_AREA_PATTERN_RADIUS,
+  DOTTED_AREA_PATTERN_SPACING,
+  complementAreaFillXSpans,
+  getDottedAreaPatternOpacity,
+  isXInAreaFillSpans,
+  resolveAreaFillXSpans,
+} from '../utils/areaFillRanges';
+import {
   formatChartTickMarkInTimeZone,
   formatChartTickMarkWithoutUnit,
 } from '../utils/chartOptions';
@@ -452,28 +460,65 @@ function drawSeriesFill(context: IChartDrawingContext) {
   ];
   if (config.seriesType === 'dotted-area') {
     commands.push({ kind: 'clipPolygon', points: polygon });
-    style(
-      'pattern',
-      config.patternColor ?? config.theme.lineColor,
-      undefined,
-      undefined,
-      0.28,
-    );
+    const patternColor = config.patternColor ?? config.theme.lineColor;
     const top = Math.max(0, Math.min(...points.map((p) => p.y)));
-    for (
-      let x = Math.floor(points[0].x / 10) * 10 + 5;
-      x <= lastX + 10;
-      x += 10
-    ) {
-      for (let y = Math.floor(top / 10) * 10 + 5; y <= plotHeight + 10; y += 10)
-        commands.push({
-          kind: 'circle',
-          paint: 'line',
-          customPaintId: 'pattern',
-          cx: x,
-          cy: y,
-          radius: 0.9,
+    const dotSpacing = DOTTED_AREA_PATTERN_SPACING;
+    const gradientSpans = resolveAreaFillXSpans(
+      points,
+      config.gradientAreaRanges,
+    );
+    if (config.gradientAreaRanges) {
+      const fillSpans = (spans: [number, number][], topColor: string) => {
+        spans.forEach(([start, end]) => {
+          commands.push({
+            kind: 'linearGradientRect',
+            rect: {
+              x: start,
+              y: top,
+              width: end - start,
+              height: plotHeight - top,
+            },
+            colors: [topColor, config.theme.bottomColor],
+          });
         });
+      };
+      fillSpans(gradientSpans, config.theme.topColor);
+      fillSpans(
+        complementAreaFillXSpans(gradientSpans, points[0].x, lastX),
+        config.dottedAreaGradientTopColor ?? config.theme.bottomColor,
+      );
+    }
+    for (
+      let x =
+        Math.floor(points[0].x / dotSpacing) * dotSpacing + dotSpacing / 2;
+      x <= lastX + dotSpacing;
+      x += dotSpacing
+    ) {
+      if (!isXInAreaFillSpans(x, gradientSpans)) {
+        for (
+          let y = Math.floor(top / dotSpacing) * dotSpacing + dotSpacing / 2;
+          y <= plotHeight + dotSpacing;
+          y += dotSpacing
+        ) {
+          // Dots fade from the top of the area down, one paint per row.
+          const paintId = `pattern-${Math.round(y)}`;
+          style(
+            paintId,
+            patternColor,
+            undefined,
+            undefined,
+            getDottedAreaPatternOpacity(y, top, plotHeight),
+          );
+          commands.push({
+            kind: 'circle',
+            paint: 'line',
+            customPaintId: paintId,
+            cx: x,
+            cy: y,
+            radius: DOTTED_AREA_PATTERN_RADIUS,
+          });
+        }
+      }
     }
     commands.push({ kind: 'restore' });
   } else if (config.seriesType !== 'histogram') {
@@ -1294,8 +1339,10 @@ function drawScrubTooltip(
   const label = scrub?.labels[point.time];
   if (scrub && scrub.showTooltip !== false && label) {
     const width = 120;
+    const sessionRowHeight = label.session ? 16 : 0;
     let height = 30;
     if (label.price !== undefined) height = scrub.largePrice ? 52 : 48;
+    height += sessionRowHeight;
     const left = Math.max(
       8,
       Math.min(
@@ -1342,6 +1389,16 @@ function drawScrubTooltip(
       x: left + 8,
       y: top + 19,
     });
+    if (label.session)
+      commands.push({
+        kind: 'text',
+        paint: 'axisText',
+        customPaintId: 'tooltipTime',
+        font: 'tradingLineLabel',
+        text: label.session,
+        x: left + 8,
+        y: top + 19 + sessionRowHeight,
+      });
     if (label.price !== undefined)
       commands.push({
         kind: 'text',
