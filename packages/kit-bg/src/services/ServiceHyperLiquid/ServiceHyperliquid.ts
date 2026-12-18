@@ -27,6 +27,7 @@ import {
   PERPS_HL_PORTFOLIO_ACTIVE_MAX_AGE_MS,
   PERPS_HL_PORTFOLIO_STALE_SERVE_MAX_AGE_MS,
 } from '@onekeyhq/shared/src/consts/perpCache';
+import { FIRST_EVM_ADDRESS_PATH } from '@onekeyhq/shared/src/engine/engineConsts';
 import {
   OneKeyLocalError,
   WatchedAccountTradeError,
@@ -4633,12 +4634,12 @@ export default class ServiceHyperliquid extends ServiceBase {
   }: {
     accountId: string | null | undefined;
   }): Promise<string> {
-    const walletId = accountId
-      ? accountUtils.getWalletIdFromAccountId({ accountId })
+    const inviteAddress = accountId
+      ? await this.getWalletInviteAddress({ accountId })
       : undefined;
-    const acceptedCode = walletId
+    const acceptedCode = inviteAddress
       ? await this.backgroundApi.simpleDb.referralCode.getAcceptedPerpsInviteCode(
-          { walletId },
+          { address: inviteAddress },
         )
       : undefined;
     if (acceptedCode) {
@@ -4647,6 +4648,33 @@ export default class ServiceHyperliquid extends ServiceBase {
     const { serverReferralCode } =
       await this.backgroundApi.simpleDb.perp.getPerpData();
     return serverReferralCode || HYPERLIQUID_REFERRAL_CODE;
+  }
+
+  // The address a wallet invite is bound with: the first EVM account of the
+  // account's wallet, as in the invite dialog. Unlike the local wallet id it
+  // survives removing and importing the wallet again. Undefined when it cannot
+  // be read, so no accepted invite applies.
+  private async getWalletInviteAddress({
+    accountId,
+  }: {
+    accountId: string;
+  }): Promise<string | undefined> {
+    const walletId = accountUtils.getWalletIdFromAccountId({ accountId });
+    if (
+      !accountUtils.isHdWallet({ walletId }) &&
+      !accountUtils.isHwWallet({ walletId })
+    ) {
+      return undefined;
+    }
+    try {
+      const account = await this.backgroundApi.serviceAccount.getAccount({
+        accountId: `${walletId}--${FIRST_EVM_ADDRESS_PATH}`,
+        networkId: getNetworkIdsMap().eth,
+      });
+      return account?.address || undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   fetchExtraAgentsWithCache = cacheUtils.memoizee(

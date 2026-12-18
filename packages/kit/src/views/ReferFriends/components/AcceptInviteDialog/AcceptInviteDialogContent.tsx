@@ -289,7 +289,7 @@ export function AcceptInviteDialogContent({
         return navigationToMessageConfirmAsync(params);
       };
       try {
-        const { walletId } = walletInfo;
+        const { address } = walletInfo;
         await confirmBindReferralCode({
           referralCode,
           walletInfo,
@@ -297,7 +297,7 @@ export function AcceptInviteDialogContent({
           navigationToMessageConfirmAsync: confirmMessageAfterClosingDialog,
           suppressErrorToast: true,
           onBound: isPerpsInvite
-            ? () => saveAcceptedPerpsInvite({ referralCode, walletId })
+            ? () => saveAcceptedPerpsInvite({ referralCode, address })
             : undefined,
         });
         try {

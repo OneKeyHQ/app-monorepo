@@ -1452,22 +1452,29 @@ describe('ServiceHyperliquidExchange account guard', () => {
     // Addresses no other test uses: the check caches activation and binding
     // per address for the session.
     const hd1 = {
-      accountId: "hd-1--m/44'/60'/0'/0/0",
+      accountId: "hd-1--m/44'/60'/0'/0/1",
       accountAddress: '0x5555555555555555555555555555555555555555',
     };
     const hd2 = {
-      accountId: "hd-2--m/44'/60'/0'/0/0",
+      accountId: "hd-2--m/44'/60'/0'/0/1",
       accountAddress: '0x6666666666666666666666666666666666666666',
     };
     const noAccountId = {
       accountAddress: '0x7777777777777777777777777777777777777777',
     };
+    // Each wallet's first EVM account, the one its invite is bound with.
+    const inviteAddresses: Record<string, string> = {
+      "hd-1--m/44'/60'/0'/0/0": '0x8888888888888888888888888888888888888888',
+      "hd-2--m/44'/60'/0'/0/0": '0x9999999999999999999999999999999999999999',
+    };
     const setReferrerCode = jest
       .spyOn(service, 'setReferrerCode')
       .mockResolvedValue({ status: 'ok', response: { type: 'default' } });
     const getAcceptedPerpsInviteCode = jest.fn(
-      async ({ walletId }: { walletId: string }) =>
-        walletId === 'hd-1' ? 'R7EKUT' : undefined,
+      async ({ address }: { address: string }) =>
+        address === inviteAddresses["hd-1--m/44'/60'/0'/0/0"]
+          ? 'R7EKUT'
+          : undefined,
     );
     const api = {
       ...backgroundApi,
@@ -1475,6 +1482,9 @@ describe('ServiceHyperliquidExchange account guard', () => {
       serviceHyperliquidReferral: { invalidateBannerCache: jest.fn() },
       serviceAccount: {
         getAccountDeviceSafe: async () => undefined,
+        getAccount: async ({ accountId }: { accountId: string }) => ({
+          address: inviteAddresses[accountId],
+        }),
         getHyperLiquidAgentCredentialInfo: async ({
           userAddress,
         }: {
@@ -1537,8 +1547,8 @@ describe('ServiceHyperliquidExchange account guard', () => {
     // account without an id. With no wallet it binds the server code.
     expect((await checkAndBind(noAccountId))?.[0]).toEqual({ code: 'SERVER' });
     expect(getAcceptedPerpsInviteCode.mock.calls).toEqual([
-      [{ walletId: 'hd-1' }],
-      [{ walletId: 'hd-2' }],
+      [{ address: inviteAddresses["hd-1--m/44'/60'/0'/0/0"] }],
+      [{ address: inviteAddresses["hd-2--m/44'/60'/0'/0/0"] }],
     ]);
   });
 

@@ -51,9 +51,12 @@ export interface IReferralCodeData {
   postConfig?: IInvitePostConfig;
   walletReferralCode?: Record<string, IWalletReferralCode>;
   /**
-   * Wallet id -> invite code the wallet accepted from a Perps referral link.
-   * The Perps account check binds it for that wallet's accounts. Kept here,
-   * not in the Perps record, so clearing the Perps cache keeps the consent.
+   * Invite code a wallet accepted from a Perps referral link, keyed by the
+   * lowercased address the invite was bound with (the wallet's first EVM
+   * account). The Perps account check binds it for that wallet's accounts.
+   * The address, unlike the local wallet id, stays the same when the wallet is
+   * removed and imported again. Kept here, not in the Perps record, so
+   * clearing the Perps cache keeps the consent.
    */
   acceptedPerpsInviteCodes?: Record<string, string>;
   walletCreationRecordTimestamps?: Record<string, string>;
@@ -159,22 +162,27 @@ export class SimpleDbEntityReferralCode extends SimpleDbEntityBase<IReferralCode
   }
 
   async getAcceptedPerpsInviteCode({
-    walletId,
+    address,
   }: {
-    walletId: string;
+    address: string;
   }): Promise<string | undefined> {
+    if (!address) {
+      return undefined;
+    }
     const rawData = await this.getRawData();
-    return rawData?.acceptedPerpsInviteCodes?.[walletId] || undefined;
+    return (
+      rawData?.acceptedPerpsInviteCodes?.[address.toLowerCase()] || undefined
+    );
   }
 
   async setAcceptedPerpsInviteCode({
-    walletId,
+    address,
     referralCode,
   }: {
-    walletId: string;
+    address: string;
     referralCode: string;
   }) {
-    if (!walletId || !referralCode) {
+    if (!address || !referralCode) {
       return;
     }
     await this.setRawData(
@@ -183,7 +191,7 @@ export class SimpleDbEntityReferralCode extends SimpleDbEntityBase<IReferralCode
           ...rawData,
           acceptedPerpsInviteCodes: {
             ...rawData?.acceptedPerpsInviteCodes,
-            [walletId]: referralCode,
+            [address.toLowerCase()]: referralCode,
           },
         }) as IReferralCodeData,
     );

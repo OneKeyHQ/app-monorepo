@@ -4,17 +4,18 @@ import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 
 // The Perps account check signs its referral code without asking, so a code
 // from a Perps invite link is stored only here: once the user accepted the
-// invite and the server bound it, and only for the wallet that accepted it.
+// invite and the server bound it, and only for the wallet that accepted it,
+// keyed by the address the invite was bound with.
 export async function saveAcceptedPerpsInvite({
   referralCode,
-  walletId,
+  address,
 }: {
   referralCode: string;
-  walletId: string;
+  address: string;
 }) {
   try {
     await backgroundApiProxy.serviceReferralCode.setAcceptedPerpsInviteCode({
-      walletId,
+      address,
       referralCode,
     });
   } catch (error) {

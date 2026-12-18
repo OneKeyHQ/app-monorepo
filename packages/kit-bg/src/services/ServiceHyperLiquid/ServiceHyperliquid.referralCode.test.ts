@@ -1,4 +1,6 @@
+import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
 import { HYPERLIQUID_REFERRAL_CODE } from '@onekeyhq/shared/src/consts/perp';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { createMemoryStorage } from '@onekeyhq/shared/src/test-utils/mocks/memoryStorage';
 
 import { SimpleDbEntityPerp } from '../../dbs/simple/entity/SimpleDbEntityPerp';
@@ -18,19 +20,48 @@ jest.mock('../../dbs/simple/entity/perpSplitStorage/perpSplitStores', () => ({
 
 const HD_1_ACCOUNT = "hd-1--m/44'/60'/0'/0/0";
 const HD_2_ACCOUNT = "hd-2--m/44'/60'/0'/0/0";
+// hd-1's recovery phrase, removed and imported again as hd-3.
+const HD_3_ACCOUNT = "hd-3--m/44'/60'/0'/1/0";
+const HD_4_ACCOUNT = "hd-4--m/44'/60'/0'/0/0";
+const ADDRESS_1 = '0x1111111111111111111111111111111111111111';
+const ADDRESS_2 = '0x2222222222222222222222222222222222222222';
+
+// First EVM account of each wallet, the account an invite is bound with.
+// hd-4's cannot be read.
+const firstEvmAddresses: Record<string, string> = {
+  "hd-1--m/44'/60'/0'/0/0": ADDRESS_1,
+  "hd-2--m/44'/60'/0'/0/0": ADDRESS_2,
+  "hd-3--m/44'/60'/0'/0/0": ADDRESS_1,
+};
 
 function start() {
   const perp = new SimpleDbEntityPerp();
   Reflect.set(perp, 'appStorage', createMemoryStorage(null));
   const referralCode = new SimpleDbEntityReferralCode();
   Reflect.set(referralCode, 'appStorage', createMemoryStorage(null));
+  const getAccount = jest.fn(
+    async ({
+      accountId,
+      networkId,
+    }: {
+      accountId: string;
+      networkId: string;
+    }) => {
+      const address = firstEvmAddresses[accountId];
+      if (!address || networkId !== getNetworkIdsMap().eth) {
+        throw new OneKeyLocalError('Account not found');
+      }
+      return { address };
+    },
+  );
   const service = new ServiceHyperliquid({
     backgroundApi: {
       simpleDb: { perp, referralCode },
+      serviceAccount: { getAccount },
       serviceDApp: { notifyHyperliquidPerpConfigChanged: jest.fn() },
     },
   });
-  return { perp, referralCode, service };
+  return { getAccount, perp, referralCode, service };
 }
 
 describe('ServiceHyperliquid.getReferrerCodeToBind', () => {
@@ -47,9 +78,9 @@ describe('ServiceHyperliquid.getReferrerCodeToBind', () => {
   });
 
   it('binds an accepted invite only for accounts of the wallet that accepted it', async () => {
-    const { referralCode, service } = start();
+    const { getAccount, referralCode, service } = start();
     await referralCode.setAcceptedPerpsInviteCode({
-      walletId: 'hd-1',
+      address: ADDRESS_1,
       referralCode: 'R7EKUT',
     });
     await service.updatePerpConfig({
@@ -57,13 +88,51 @@ describe('ServiceHyperliquid.getReferrerCodeToBind', () => {
     });
 
     await expect(
-      service.getReferrerCodeToBind({ accountId: HD_1_ACCOUNT }),
+      service.getReferrerCodeToBind({ accountId: "hd-1--m/44'/60'/0'/0/7" }),
     ).resolves.toBe('R7EKUT');
     await expect(
       service.getReferrerCodeToBind({ accountId: HD_2_ACCOUNT }),
     ).resolves.toBe('SERVER');
     await expect(
       service.getReferrerCodeToBind({ accountId: undefined }),
+    ).resolves.toBe('SERVER');
+    await expect(
+      service.getReferrerCodeToBind({
+        accountId: `external--60--${ADDRESS_1}`,
+      }),
+    ).resolves.toBe('SERVER');
+    // Only HD and hardware wallets can accept an invite.
+    expect(getAccount.mock.calls.map(([params]) => params)).toEqual([
+      { accountId: HD_1_ACCOUNT, networkId: getNetworkIdsMap().eth },
+      { accountId: HD_2_ACCOUNT, networkId: getNetworkIdsMap().eth },
+    ]);
+  });
+
+  it('keeps an accepted invite for a wallet removed and imported again', async () => {
+    const { referralCode, service } = start();
+    // Accepted while the wallet was hd-1.
+    await referralCode.setAcceptedPerpsInviteCode({
+      address: ADDRESS_1,
+      referralCode: 'R7EKUT',
+    });
+
+    await expect(
+      service.getReferrerCodeToBind({ accountId: HD_3_ACCOUNT }),
+    ).resolves.toBe('R7EKUT');
+  });
+
+  it('binds the server code when the first EVM account cannot be read', async () => {
+    const { referralCode, service } = start();
+    await referralCode.setAcceptedPerpsInviteCode({
+      address: ADDRESS_1,
+      referralCode: 'R7EKUT',
+    });
+    await service.updatePerpConfig({
+      referrerConfig: { referralCode: 'SERVER' },
+    });
+
+    await expect(
+      service.getReferrerCodeToBind({ accountId: HD_4_ACCOUNT }),
     ).resolves.toBe('SERVER');
   });
 
@@ -103,7 +172,7 @@ describe('ServiceHyperliquid.getReferrerCodeToBind', () => {
   it('keeps an accepted invite when the Perps cache is cleared', async () => {
     const { perp, referralCode, service } = start();
     await referralCode.setAcceptedPerpsInviteCode({
-      walletId: 'hd-1',
+      address: ADDRESS_1,
       referralCode: 'R7EKUT',
     });
     await service.updatePerpConfig({

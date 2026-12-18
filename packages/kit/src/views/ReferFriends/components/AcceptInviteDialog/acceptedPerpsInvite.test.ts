@@ -4,7 +4,7 @@ import { saveAcceptedPerpsInvite } from './acceptedPerpsInvite';
 
 const mockSetAcceptedPerpsInviteCode = jest.fn<
   Promise<void>,
-  [{ walletId: string; referralCode: string }]
+  [{ address: string; referralCode: string }]
 >(async () => undefined);
 const mockErrorLog = jest.fn<void, [string]>();
 
@@ -13,7 +13,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   default: {
     serviceReferralCode: {
       setAcceptedPerpsInviteCode: (params: {
-        walletId: string;
+        address: string;
         referralCode: string;
       }) => mockSetAcceptedPerpsInviteCode(params),
     },
@@ -31,11 +31,11 @@ describe('saveAcceptedPerpsInvite', () => {
     jest.clearAllMocks();
   });
 
-  it('stores the code for the wallet', async () => {
-    await saveAcceptedPerpsInvite({ referralCode: 'R7EKUT', walletId: 'hd-1' });
+  it('stores the code for the bound address', async () => {
+    await saveAcceptedPerpsInvite({ referralCode: 'R7EKUT', address: '0xabc' });
 
     expect(mockSetAcceptedPerpsInviteCode).toHaveBeenCalledWith({
-      walletId: 'hd-1',
+      address: '0xabc',
       referralCode: 'R7EKUT',
     });
     expect(mockErrorLog).not.toHaveBeenCalled();
@@ -47,7 +47,7 @@ describe('saveAcceptedPerpsInvite', () => {
     );
 
     await expect(
-      saveAcceptedPerpsInvite({ referralCode: 'R7EKUT', walletId: 'hd-1' }),
+      saveAcceptedPerpsInvite({ referralCode: 'R7EKUT', address: '0xabc' }),
     ).resolves.toBeUndefined();
 
     expect(mockErrorLog).toHaveBeenCalledTimes(1);

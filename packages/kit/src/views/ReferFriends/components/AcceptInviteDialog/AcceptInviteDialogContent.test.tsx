@@ -29,9 +29,11 @@ const mockConfirmBindReferralCode = jest.fn<
 >();
 const mockSetAcceptedPerpsInviteCode = jest.fn<
   Promise<void>,
-  [{ walletId: string; referralCode: string }]
+  [{ address: string; referralCode: string }]
 >(async () => undefined);
 let mockFooterProps: IFooterProps | undefined;
+// The address the mocked wallet lookup binds the invite with.
+const BOUND_ADDRESS = '0x0000000000000000000000000000000000000001';
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({
@@ -74,7 +76,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
       consumeInstallReferralIfBound: jest.fn(async () => false),
       fetchLatestPostConfigQuietly: jest.fn(async () => undefined),
       setAcceptedPerpsInviteCode: (params: {
-        walletId: string;
+        address: string;
         referralCode: string;
       }) => mockSetAcceptedPerpsInviteCode(params),
     },
@@ -174,7 +176,7 @@ describe('AcceptInviteDialogContent accept', () => {
     mockFooterProps = undefined;
   });
 
-  it('stores the code for the accepting wallet after a Perps invite is bound', async () => {
+  it('stores the code under the bound address after a Perps invite is bound', async () => {
     mockConfirmBindReferralCode.mockImplementationOnce(async (params) => {
       await params.onBound?.();
       params.onSuccess?.();
@@ -190,7 +192,7 @@ describe('AcceptInviteDialogContent accept', () => {
     );
     expect(mockSetAcceptedPerpsInviteCode).toHaveBeenCalledTimes(1);
     const args = mockSetAcceptedPerpsInviteCode.mock.calls[0];
-    expect(args).toEqual([{ walletId: 'hd-1', referralCode: 'R7EKUT' }]);
+    expect(args).toEqual([{ address: BOUND_ADDRESS, referralCode: 'R7EKUT' }]);
     // iOS, Android and the extension send the arguments as JSON.
     expect(JSON.parse(JSON.stringify(args))).toEqual(args);
   });
@@ -205,7 +207,7 @@ describe('AcceptInviteDialogContent accept', () => {
 
     expect(preventClose).toHaveBeenCalled();
     expect(mockSetAcceptedPerpsInviteCode).toHaveBeenCalledWith({
-      walletId: 'hd-1',
+      address: BOUND_ADDRESS,
       referralCode: 'R7EKUT',
     });
   });

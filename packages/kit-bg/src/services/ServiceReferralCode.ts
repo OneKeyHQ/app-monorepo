@@ -1176,17 +1176,18 @@ class ServiceReferralCode extends ServiceBase {
     });
   }
 
-  // Called once the wallet invite from a Perps link is bound on the server.
+  // Called once the wallet invite from a Perps link is bound on the server,
+  // with the address the invite was bound with.
   @backgroundMethod()
   async setAcceptedPerpsInviteCode({
-    walletId,
+    address,
     referralCode,
   }: {
-    walletId: string;
+    address: string;
     referralCode: string;
   }) {
     await this.backgroundApi.simpleDb.referralCode.setAcceptedPerpsInviteCode({
-      walletId,
+      address,
       referralCode,
     });
   }
