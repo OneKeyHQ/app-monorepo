@@ -388,6 +388,7 @@ export function AddressRiskMoreAnalysis({
         borderWidth={StyleSheet.hairlineWidth}
         borderColor="$borderSubdued"
         borderRadius="$3"
+        borderCurve="continuous"
         disabled={isLoading}
         hoverStyle={{ bg: '$bgHover' }}
         pressStyle={{ bg: '$bgActive' }}
@@ -410,10 +411,13 @@ export function AddressRiskMoreAnalysis({
         {isLoading ? (
           <Spinner size="small" />
         ) : (
+          // The chevron glyph sits inside its box; pull it out so it lines
+          // up with the report arrow in the card above.
           <Icon
             name="ChevronRightSmallOutline"
             size="$5"
             color="$iconSubdued"
+            mr="$-1"
           />
         )}
       </XStack>

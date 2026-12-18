@@ -34,8 +34,10 @@ export function RiskCheckSubject({
   // Long unbroken strings such as addresses wrap at any character.
   breakTitle?: boolean;
 }) {
+  // Top-aligned: a long address wraps to several lines, and a centered
+  // avatar would float between them.
   return (
-    <XStack ai="center" gap="$3">
+    <XStack ai="flex-start" gap="$3">
       {avatar}
       <YStack flex={1} minWidth={0} gap="$0.5">
         <SizableText
@@ -54,7 +56,12 @@ export function RiskCheckSubject({
           </SizableText>
         ) : null}
       </YStack>
-      {action}
+      {action ? (
+        // Centered on the first title line.
+        <XStack h="$6" ai="center">
+          {action}
+        </XStack>
+      ) : null}
     </XStack>
   );
 }

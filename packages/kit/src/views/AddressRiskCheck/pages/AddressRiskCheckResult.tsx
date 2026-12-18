@@ -278,6 +278,7 @@ function AddressRiskCheckResultContent({
                     id: ETranslations.global_copy_address,
                   })}
                   variant="tertiary"
+                  size="small"
                   icon="Copy3Outline"
                   onPress={handleCopyAddress}
                 />
