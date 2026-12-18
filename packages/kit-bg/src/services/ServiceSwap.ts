@@ -279,6 +279,7 @@ import {
   decideStockTopUpSource,
   getStockFundingTokenKey,
   getStockFundingTokenValue,
+  isSameStockTopUpAsset,
   isStockPayNetworkFunded,
   mergeStockFundingHoldings,
   parseStockTopUpShortfall,
@@ -2693,11 +2694,14 @@ export default class ServiceSwap extends ServiceBase {
     stockFunding,
     toToken,
     neededUsd,
+    buyToken,
   }: {
     stockFunding: NonNullable<ISwapInitParams['stockFunding']>;
     toToken: ISwapToken;
     // What the buy is short of, when it said so.
     neededUsd?: string;
+    // What the topped-up funds are to buy; never sold to fund it.
+    buyToken?: ISwapToken;
   }): Promise<ISwapToken | undefined> {
     const { indexedAccountId, otherWalletTypeAccountId } = stockFunding;
     if (!indexedAccountId && !otherWalletTypeAccountId) {
@@ -2729,6 +2733,7 @@ export default class ServiceSwap extends ServiceBase {
         stockFunding,
         targetNetworkId,
         neededUsd,
+        buyToken,
         scan,
       }).then(
         (pick) => (pick?.settled ? pick.token : undefined),
@@ -2769,6 +2774,7 @@ export default class ServiceSwap extends ServiceBase {
       stableTokenKeys,
       targetNetworkId,
       neededUsd,
+      buyToken,
       reserveGasByNetwork: Object.fromEntries(
         // Keyed by the network asked about, not by what the response names.
         reserves.map((config, index) => [
@@ -2778,19 +2784,39 @@ export default class ServiceSwap extends ServiceBase {
       ),
     });
     if (selected || !canSwapOnTargetNetwork) return selected;
-    const heldNative = tokens.find(
-      (token) => token.isNative && token.networkId === targetNetworkId,
-    );
-    if (heldNative) return heldNative;
-    try {
-      // A native token the account holds none of is not among its holdings.
-      const account = await this.getStockFundingNetworkAccount({
+    const native =
+      tokens.find(
+        (token) => token.isNative && token.networkId === targetNetworkId,
+      ) ??
+      (await this.fetchStockFundingNative({
         indexedAccountId,
         otherWalletTypeAccountId,
         networkId: targetNetworkId,
+      }));
+    // Not even as the last resort: the user picks From instead.
+    return native && buyToken && isSameStockTopUpAsset(native, buyToken)
+      ? undefined
+      : native;
+  }
+
+  // A native token the account holds none of is not among its holdings.
+  private async fetchStockFundingNative({
+    indexedAccountId,
+    otherWalletTypeAccountId,
+    networkId,
+  }: {
+    indexedAccountId?: string;
+    otherWalletTypeAccountId?: string;
+    networkId: string;
+  }) {
+    try {
+      const account = await this.getStockFundingNetworkAccount({
+        indexedAccountId,
+        otherWalletTypeAccountId,
+        networkId,
       });
       const details = await this.fetchSwapTokenDetails({
-        networkId: targetNetworkId,
+        networkId,
         contractAddress: '',
         accountId: account.id,
         accountAddress: account.addressDetail?.address ?? account.address,
@@ -2809,11 +2835,13 @@ export default class ServiceSwap extends ServiceBase {
     stockFunding,
     targetNetworkId,
     neededUsd,
+    buyToken,
     scan,
   }: {
     stockFunding: NonNullable<ISwapInitParams['stockFunding']>;
     targetNetworkId: string;
     neededUsd?: string;
+    buyToken?: ISwapToken;
     scan: Promise<IStockFundingScan>;
   }) {
     // One account lookup instead of every network's, so the pay network's
@@ -2858,6 +2886,7 @@ export default class ServiceSwap extends ServiceBase {
       tokens,
       targetNetworkId,
       neededUsd,
+      buyToken,
       reserveGasByNetwork: { [targetNetworkId]: (await reserve)?.reserveGas },
       pendingNetworkIds: accounts
         .map((item) => item.networkId)

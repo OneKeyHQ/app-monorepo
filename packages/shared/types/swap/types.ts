@@ -230,6 +230,8 @@ export interface ISwapInitParams {
   // Opened from a stock buy's deposit page: From follows the top-up source
   // order instead of the rule of the pay token list's own swap entry.
   stockFundingTopUp?: boolean;
+  // What the topped-up funds are to buy: From is never the same asset.
+  stockFundingBuyToken?: ISwapToken;
   // The current Market token side; resolved using Swap's loaded capabilities.
   marketSwapDirection?: 'from' | 'to';
   importFromAccount?: {

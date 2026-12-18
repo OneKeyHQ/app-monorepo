@@ -192,8 +192,22 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
 jest.mock('../../hooks/useSwapAccount', () => ({
   useSwapAddressInfo: () => ({}),
 }));
+const mockDepositEntry = jest.fn<() => void, [unknown]>();
 jest.mock('../../hooks/useSwapDepositEntry', () => ({
-  useSwapDepositEntryPress: () => undefined,
+  useSwapDepositEntryPress: (params: unknown) => mockDepositEntry(params),
+}));
+jest.mock('../../hooks/useSwapStockFundedNetworks', () => ({
+  useSwapStockFundingAccount: () => ({
+    accountKey: 'wallet|account',
+    indexedAccountId: 'account',
+  }),
+}));
+jest.mock('../../hooks/useSwapStockTopUp', () => ({
+  useSwapStockTopUpSourcePrewarm: () => undefined,
+}));
+jest.mock('../../components/SwapStockIncomingFunds', () => ({
+  useSwapStockIncomingFunds: () => ({ funds: undefined, onOpen: () => {} }),
+  SwapStockIncomingFunds: () => null,
 }));
 jest.mock('../../utils/swapHistoryTradeAgain', () => ({}));
 jest.mock('../../components/PreSwapInfoItem', () => () => null);
@@ -419,6 +433,29 @@ describe('TWAP order details', () => {
       ),
     ).toBeNull();
     expect(mockBuildRemoveTx).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers a swap into the sold token that never starts from what the order buys', async () => {
+    mockInitialOrder = {
+      ...mockOrder,
+      lastState: resolveTwapEffectiveOrderState(mockOrder),
+    };
+    mockInitialFunding = { balance: '0', retainedAllowance: '0' };
+    render(<TwapOrderDetailModal />);
+    await act(async () => {});
+    const { getStockTopUp } = mockDepositEntry.mock.lastCall?.[0] as {
+      getStockTopUp: () => unknown;
+    };
+    expect(getStockTopUp()).toEqual(
+      expect.objectContaining({
+        stockFunding: {
+          accountKey: 'wallet|account',
+          indexedAccountId: 'account',
+        },
+        payToken: mockOrder.fromToken,
+        buyToken: mockOrder.toToken,
+      }),
+    );
   });
 
   it('keeps the list total through an empty cache until the wallet refresh confirms no other orders', async () => {

@@ -9,6 +9,7 @@ import {
   buildSwapStockFundingAmount,
   buildSwapStockTopUpRequest,
   buildSwapStockTopUpRoute,
+  buildSwapTwapTopUpRequest,
   isSwapStockTopUpOnTarget,
   resolveSwapStockFundingPrefill,
 } from './swapStockFundingEntryUtils';
@@ -187,6 +188,72 @@ describe('stock top-up request', () => {
     expect(
       buildSwapStockTopUpRequest({ ...stockBuy, account: other })?.stockFunding,
     ).toEqual(other);
+  });
+});
+
+describe('TWAP top-up request', () => {
+  const weth: ISwapToken = {
+    networkId: 'evm--1',
+    contractAddress: '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2',
+    symbol: 'WETH',
+    decimals: 18,
+  };
+  const order = {
+    account,
+    payToken,
+    buyToken: weth,
+    deficit: '0.9235',
+    payTokenUsdPrice: '1',
+  };
+
+  it('names the sold token, what the order buys and the shortfall in dollars', () => {
+    expect(buildSwapTwapTopUpRequest(order)).toEqual({
+      stockFunding: account,
+      payToken,
+      buyToken: weth,
+      fromAmount: '0.95',
+    });
+    // A token worth $2,000 short by 0.01 is $20 short.
+    expect(
+      buildSwapTwapTopUpRequest({
+        ...order,
+        payToken: weth,
+        buyToken: payToken,
+        deficit: '0.01',
+        payTokenUsdPrice: '2000',
+      })?.fromAmount,
+    ).toBe('20.4');
+  });
+
+  it('counts a stable coin as a dollar until its price loads', () => {
+    expect(
+      buildSwapTwapTopUpRequest({ ...order, payTokenUsdPrice: undefined })
+        ?.fromAmount,
+    ).toBe('0.95');
+  });
+
+  it('carries no amount without a price or a shortfall', () => {
+    expect(
+      buildSwapTwapTopUpRequest({
+        ...order,
+        payToken: weth,
+        buyToken: payToken,
+        payTokenUsdPrice: undefined,
+      }),
+    ).toEqual({ stockFunding: account, payToken: weth, buyToken: payToken });
+    expect(buildSwapTwapTopUpRequest({ ...order, deficit: undefined })).toEqual(
+      { stockFunding: account, payToken, buyToken: weth },
+    );
+  });
+
+  it.each([
+    ['a native sold token', { payToken: { ...payToken, isNative: true } }],
+    ['no account key', { account: { ...account, accountKey: '' } }],
+    ['an account with no id', { account: { accountKey: 'wallet|account' } }],
+  ])('is not made for %s', (_name, override) => {
+    expect(
+      buildSwapTwapTopUpRequest({ ...order, ...override }),
+    ).toBeUndefined();
   });
 });
 

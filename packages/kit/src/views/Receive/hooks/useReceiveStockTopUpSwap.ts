@@ -29,6 +29,7 @@ export function useReceiveStockTopUpSwap(request?: IReceiveStockTopUpParams) {
         stockFunding: request.stockFunding,
         toToken: request.payToken,
         neededUsd: request.fromAmount,
+        buyToken: request.buyToken,
       })
       .catch(() => undefined);
   }, [request]);

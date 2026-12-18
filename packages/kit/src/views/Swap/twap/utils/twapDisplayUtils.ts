@@ -431,13 +431,17 @@ export function getTwapPartStatusBadgeConfig(
   }
 }
 
-export interface ITwapNextPartWarning {
-  kind: 'balance' | 'allowance';
+interface ITwapNextPartWarningBase {
   partNumber: number;
   validFrom: number;
   deficitDisplayAmount: string;
   unsoldAmount: string;
 }
+
+export type ITwapNextPartWarning =
+  // `deficit` is what the wallet is short of, in the sold token.
+  | (ITwapNextPartWarningBase & { kind: 'balance'; deficit: string })
+  | (ITwapNextPartWarningBase & { kind: 'allowance' });
 
 export function evaluateTwapNextPartWarning({
   order,
@@ -476,6 +480,7 @@ export function evaluateTwapNextPartWarning({
       const deficit = partSellDecimal.minus(BigNumber.max(balanceBN, 0));
       return {
         kind: 'balance',
+        deficit: deficit.toFixed(),
         partNumber: nextPendingPart.index,
         validFrom: nextPendingPart.validFrom,
         deficitDisplayAmount: `${formatTwapNumber(deficit, 6)} ${order.fromToken.symbol}`,

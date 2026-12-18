@@ -216,6 +216,9 @@ describe('twapDisplayUtils', () => {
     expect(balanceWarning?.kind).toBe('balance');
     expect(balanceWarning?.partNumber).toBe(5);
     expect(balanceWarning?.deficitDisplayAmount).toBe('11,760 USDC');
+    expect(
+      balanceWarning?.kind === 'balance' ? balanceWarning.deficit : undefined,
+    ).toBe('11760');
 
     const allowanceWarning = evaluateTwapNextPartWarning({
       order: baseOrder,

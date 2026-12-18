@@ -3,6 +3,7 @@ import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 import {
   decideStockTopUpSource,
   getStockFundingTokenKey,
+  isSameStockTopUpAsset,
   isStockPayNetworkFunded,
   selectStockFundingToken,
   selectStockTopUpSource,
@@ -358,5 +359,106 @@ describe('stock top-up source decided before every network answers', () => {
     }
     // The property is only meaningful if early answers actually happen.
     expect(earlyAnswers).toBeGreaterThan(500);
+  });
+});
+
+describe('top-up source never sells what the funds will buy', () => {
+  const native = (
+    networkId: string,
+    balance: string,
+    symbol = 'ETH',
+  ): ISwapToken => ({
+    symbol,
+    networkId,
+    contractAddress: '',
+    isNative: true,
+    decimals: 18,
+    balanceParsed: balance,
+    price: '2000',
+  });
+  const erc20 = (
+    symbol: string,
+    networkId: string,
+    contractAddress: string,
+    value = '1',
+  ): ISwapToken => ({
+    symbol,
+    networkId,
+    contractAddress,
+    decimals: 18,
+    balanceParsed: value,
+    fiatValue: value,
+    price: '1',
+  });
+  const ethMainnet = native('evm--1', '0.5');
+  const ethArbitrum = native('evm--42161', '0.25');
+  const usdtBase = erc20('USDT', 'evm--8453', '0xusdt', '300');
+  const usdcEArbitrum = erc20('USDC.e', 'evm--42161', '0xusdce', '500');
+  const holdings = [ethMainnet, ethArbitrum, usdtBase, usdcEArbitrum];
+  // A TWAP order selling USDT on Ethereum is short of it.
+  const select = (buyToken?: ISwapToken, tokens = holdings) =>
+    selectStockTopUpSource({ tokens, targetNetworkId: 'evm--1', buyToken });
+
+  it.each([
+    [
+      'WETH on Ethereum',
+      erc20('WETH', 'evm--1', '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2'),
+    ],
+    ['ETH on Arbitrum', native('evm--42161', '0')],
+    [
+      'WETH on Polygon, not its wrapped native',
+      erc20('WETH', 'evm--137', '0x7ceb23fd6bc0add59e62ac25578270cff1b9f619'),
+    ],
+  ])('skips ETH on every network when buying %s', (_, buyToken) => {
+    // Without the rule the ETH on the pay network would be sold.
+    expect(select()).toEqual(ethMainnet);
+    expect(select(buyToken)).toEqual(usdcEArbitrum);
+  });
+
+  it('skips a bridged form of the stable coin being bought', () => {
+    const usdc = erc20('USDC', 'evm--1', '0xa0b8');
+    expect(select(usdc, [usdtBase, usdcEArbitrum])).toEqual(usdtBase);
+  });
+
+  it('skips a native token whose wrapped form is being bought', () => {
+    const wbnb = erc20(
+      'WBNB',
+      'evm--56',
+      '0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c',
+    );
+    const bnb = native('evm--56', '1', 'BNB');
+    expect(
+      selectStockTopUpSource({
+        tokens: [bnb, usdtBase],
+        targetNetworkId: 'evm--56',
+        buyToken: wbnb,
+      }),
+    ).toEqual(usdtBase);
+  });
+
+  it('keeps the usual choice when buying something else', () => {
+    expect(select(erc20('UNI', 'evm--1', '0x1f98'))).toEqual(ethMainnet);
+    // Staked ETH is a different token from ETH.
+    expect(select(erc20('stETH', 'evm--1', '0xae7a'))).toEqual(ethMainnet);
+  });
+
+  it('settles early only on a holding the buy allows', () => {
+    const decision = decideStockTopUpSource({
+      tokens: [ethMainnet],
+      targetNetworkId: 'evm--1',
+      buyToken: native('evm--1', '0'),
+      pendingNetworkIds: ['evm--42161'],
+    });
+    expect(decision).toEqual({ token: undefined, settled: false });
+  });
+
+  it('tells which holdings are the same asset as the buy', () => {
+    const weth = erc20(
+      'WETH',
+      'evm--8453',
+      '0x4200000000000000000000000000000000000006',
+    );
+    expect(isSameStockTopUpAsset(ethMainnet, weth)).toBe(true);
+    expect(isSameStockTopUpAsset(usdtBase, weth)).toBe(false);
   });
 });

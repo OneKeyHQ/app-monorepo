@@ -27,6 +27,7 @@ import {
   EJotaiContextStoreNames,
   useSettingsPersistAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
+import { USD_CURRENCY_ID } from '@onekeyhq/shared/src/consts/currencyConsts';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
@@ -62,11 +63,18 @@ import {
   ESwapTxHistoryStatus,
 } from '@onekeyhq/shared/types/swap/types';
 
+import {
+  SwapStockIncomingFunds,
+  useSwapStockIncomingFunds,
+} from '../../components/SwapStockIncomingFunds';
 import { SwapTxHistoryAvatar } from '../../components/SwapTxHistoryListCell';
 import { useSwapAddressInfo } from '../../hooks/useSwapAccount';
 import { useSwapDepositEntryPress } from '../../hooks/useSwapDepositEntry';
+import { useSwapStockFundingAccount } from '../../hooks/useSwapStockFundedNetworks';
+import { useSwapStockTopUpSourcePrewarm } from '../../hooks/useSwapStockTopUp';
 import { SwapProviderMirror } from '../../pages/SwapProviderMirror';
 import { buildTwapOrderTradeAgainParams } from '../../utils/swapHistoryTradeAgain';
+import { buildSwapTwapTopUpRequest } from '../../utils/swapStockFundingEntryUtils';
 import { showTwapCancelDialog } from '../dialogs/TwapCancelDialog';
 import {
   getSafeTwapErrorToastTitle,
@@ -199,6 +207,7 @@ function TwapOrderDetailContent({
   );
   const [allOrders, setAllOrders] = useState<ISwapTwapLocalOrder[]>();
   const [walletBalance, setWalletBalance] = useState(initialFunding?.balance);
+  const [fromTokenUsdPrice, setFromTokenUsdPrice] = useState<string>();
   const [allowanceCheck, setAllowanceCheck] = useState<{
     spender: string;
     value?: string;
@@ -264,6 +273,8 @@ function TwapOrderDetailContent({
             accountAddress: currentOrder.userAddress,
             accountId: resolvedAccountId || undefined,
             protocol: EProtocolOfExchange.TWAP,
+            // Priced in dollars for the top-up swap's amount.
+            currency: USD_CURRENCY_ID,
           }),
           currentOrder.fromToken.isNative ||
           !currentOrder.fromToken.contractAddress
@@ -287,6 +298,7 @@ function TwapOrderDetailContent({
             }),
           );
           setWalletBalance(matchedToken?.balanceParsed);
+          setFromTokenUsdPrice(matchedToken?.price);
         }
         if (allowanceRes.status === 'fulfilled') {
           setAllowanceCheck({
@@ -453,15 +465,6 @@ function TwapOrderDetailContent({
     };
   }, [cancelFeeScope, currencySymbol, order, resolvedAccountId]);
 
-  const handleDepositPress = useSwapDepositEntryPress({
-    token: order?.fromToken,
-    accountInfo: fromAddressInfo.accountInfo,
-    activeAccount: fromAddressInfo.activeAccount,
-    onClose: () => {
-      void loadOrderData();
-    },
-  });
-
   const retainedAllowance = useMemo(
     () =>
       order && allOrders
@@ -504,6 +507,45 @@ function TwapOrderDetailContent({
         : undefined,
     [displayAllowance, displayRetainedAllowance, order, walletBalance],
   );
+
+  const stockFundingAccount = useSwapStockFundingAccount();
+  // Without the bought asset the lookup reads every network, which takes
+  // seconds from cold, so it starts while the shortfall is on screen.
+  useSwapStockTopUpSourcePrewarm({
+    enabled: !isEnded && nextPartWarning?.kind === 'balance',
+    payToken: order?.fromToken,
+  });
+  const handleDepositPress = useSwapDepositEntryPress({
+    token: order?.fromToken,
+    accountInfo: fromAddressInfo.accountInfo,
+    activeAccount: fromAddressInfo.activeAccount,
+    onClose: () => {
+      void loadOrderData();
+    },
+    getStockTopUp: () =>
+      order
+        ? buildSwapTwapTopUpRequest({
+            account: stockFundingAccount,
+            payToken: order.fromToken,
+            buyToken: order.toToken,
+            deficit:
+              nextPartWarning?.kind === 'balance'
+                ? nextPartWarning.deficit
+                : undefined,
+            payTokenUsdPrice: fromTokenUsdPrice,
+          })
+        : undefined,
+  });
+  // A top-up swap still on its way, often across networks.
+  const incomingFunds = useSwapStockIncomingFunds({
+    token: isEnded ? undefined : order?.fromToken,
+    receiverAddress: order?.userAddress,
+  });
+  const incomingFundsArrived = incomingFunds.funds?.arrivedKeys.join('|');
+  useEffect(() => {
+    // Funds that landed change what the next part is short of.
+    if (incomingFundsArrived) void loadOrderData();
+  }, [incomingFundsArrived, loadOrderData]);
 
   const handleApproveMissingAllowance = useCallback(async () => {
     if (
@@ -963,6 +1005,14 @@ function TwapOrderDetailContent({
                     },
                   }
             }
+          />
+        ) : null}
+
+        {!isEnded && order && incomingFunds.funds ? (
+          <SwapStockIncomingFunds
+            token={order.fromToken}
+            funds={incomingFunds.funds}
+            onOpen={incomingFunds.onOpen}
           />
         ) : null}
 

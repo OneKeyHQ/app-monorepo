@@ -27,8 +27,13 @@ import { useSwapTokenRiskCheck } from './useSwapTokenRiskCheck';
 const SOURCE_LOADING_MAX_MS = 10_000;
 
 export function useSwapStockFunding(params?: ISwapInitParams) {
-  const { stockFunding, stockFundingTopUp, importToToken, fromAmount } =
-    params ?? {};
+  const {
+    stockFunding,
+    stockFundingTopUp,
+    stockFundingBuyToken,
+    importToToken,
+    fromAmount,
+  } = params ?? {};
   const { store } = useSwapContextData();
   const { getSelectedAccount } = useAccountSelectorActions().current;
   const { selectFromToken } = useSwapActions().current;
@@ -87,6 +92,7 @@ export function useSwapStockFunding(params?: ISwapInitParams) {
             stockFunding,
             toToken: importToToken,
             neededUsd: fromAmount,
+            buyToken: stockFundingBuyToken,
           })
         : await serviceSwap.getStockFundingFromToken({
             stockFunding,
@@ -160,6 +166,7 @@ export function useSwapStockFunding(params?: ISwapInitParams) {
   }, [
     stockFunding,
     stockFundingTopUp,
+    stockFundingBuyToken,
     importToToken,
     fromAmount,
     accountSwitched,

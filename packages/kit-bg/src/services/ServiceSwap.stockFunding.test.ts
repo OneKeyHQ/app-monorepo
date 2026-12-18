@@ -647,6 +647,25 @@ describe('stock top-up source', () => {
     );
   });
 
+  it('never sells the asset the funds are to buy, not even as the fallback', async () => {
+    const wbnb = {
+      ...bnb,
+      contractAddress: '0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c',
+      symbol: 'WBNB',
+      isNative: false,
+    };
+    const { service } = createTopUpService([bnb]);
+    await expect(
+      service.getStockTopUpSourceToken({ ...params, buyToken: wbnb }),
+    ).resolves.toEqual(usdc);
+
+    const onlyBnb = createTopUpService([bnb]);
+    onlyBnb.checkStable.mockResolvedValue([]);
+    await expect(
+      onlyBnb.service.getStockTopUpSourceToken({ ...params, buyToken: wbnb }),
+    ).resolves.toBeUndefined();
+  });
+
   it('leaves From to the user when the pay network cannot swap in place', async () => {
     const { service, checkStable } = createService();
     checkStable.mockResolvedValue([]);

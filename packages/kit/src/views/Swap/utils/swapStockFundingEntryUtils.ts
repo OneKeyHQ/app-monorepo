@@ -128,6 +128,48 @@ export function buildSwapStockTopUpRequest({
   };
 }
 
+// The same offer for a TWAP order short of the token it sells. Whatever that
+// token is, the swap never starts from what the order buys, so topping up does
+// not sell back what is being bought.
+export function buildSwapTwapTopUpRequest({
+  account,
+  payToken,
+  buyToken,
+  deficit,
+  payTokenUsdPrice,
+}: {
+  account: ISwapStockFundingAccount;
+  payToken: ISwapToken;
+  buyToken: ISwapToken;
+  // What the next part is short of, in the sold token.
+  deficit?: string;
+  payTokenUsdPrice?: string;
+}): IReceiveStockTopUpParams | undefined {
+  if (
+    payToken.isNative ||
+    !account.accountKey ||
+    (!account.indexedAccountId && !account.otherWalletTypeAccountId)
+  ) {
+    return undefined;
+  }
+  // The swap asks for the shortfall in dollars. A stable coin whose price has
+  // not loaded yet is still worth about a dollar.
+  const price =
+    payTokenUsdPrice ??
+    (isStockPayTokenSymbol(payToken.symbol) ? '1' : undefined);
+  const deficitUsd = new BigNumber(deficit ?? '').times(price ?? '');
+  const fromAmount = buildSwapStockFundingAmount({
+    amount: deficitUsd.isFinite() ? deficitUsd.toFixed() : undefined,
+    balance: '0',
+  });
+  return {
+    stockFunding: account,
+    payToken,
+    buyToken,
+    ...(fromAmount ? { fromAmount } : {}),
+  };
+}
+
 // For the swap a stock buy's deposit page opens: whether the form still swaps
 // into the pay token it was opened for, to the account that buys. The token
 // selectors, the flip, a history order and a custom recipient can all change
@@ -179,6 +221,7 @@ export function buildSwapStockTopUpRoute({
       params: {
         stockFunding: request.stockFunding,
         stockFundingTopUp: true,
+        stockFundingBuyToken: request.buyToken,
         importAccountKey: request.stockFunding.accountKey,
         importToToken: request.payToken,
         swapTabSwitchType: ESwapTabSwitchType.SWAP,

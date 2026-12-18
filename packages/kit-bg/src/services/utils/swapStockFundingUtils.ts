@@ -2,6 +2,7 @@ import BigNumber from 'bignumber.js';
 
 import { isStockPayTokenSymbol } from '@onekeyhq/shared/src/utils/stockTokenVariant';
 import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenUtils';
+import { wrappedTokens } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
 // Holdings worth less than this are change, not something to fund a buy from.
@@ -25,6 +26,28 @@ export function getStockFundingStablecoinFamily(symbol: string) {
     default:
       return undefined;
   }
+}
+
+// The asset a token is a form of on any network: a wrapped native token is
+// the native one (WETH is ETH everywhere, bridged copies included), and a
+// bridged stable coin its stable coin.
+function getStockTopUpAssetFamily(token: ISwapToken) {
+  const symbol = token.symbol.toUpperCase();
+  const stableFamily = getStockFundingStablecoinFamily(symbol);
+  if (stableFamily) return stableFamily;
+  if (symbol === 'WETH') return 'ETH';
+  const contractAddress = token.contractAddress.toLowerCase();
+  const isWrappedNative = wrappedTokens.some(
+    ({ networkId, address }) =>
+      networkId === token.networkId &&
+      address.toLowerCase() === contractAddress,
+  );
+  return isWrappedNative && symbol.startsWith('W') ? symbol.slice(1) : symbol;
+}
+
+// Whether selling `token` would sell what the topped-up funds are to buy.
+export function isSameStockTopUpAsset(token: ISwapToken, buyToken: ISwapToken) {
+  return getStockTopUpAssetFamily(token) === getStockTopUpAssetFamily(buyToken);
 }
 
 export function getStockFundingTokenKey(
@@ -162,6 +185,9 @@ type IStockTopUpSourceParams = {
   neededUsd?: string;
   // What each network keeps back of its native token for fees.
   reserveGasByNetwork?: Readonly<Record<string, number | undefined>>;
+  // What the topped-up funds are to buy. The same asset is never sold for
+  // them, or the top-up would undo the buy.
+  buyToken?: ISwapToken;
 };
 
 // What one network holds that a stock buy can be funded from.
@@ -214,6 +240,7 @@ export function decideStockTopUpSource({
   stableTokenKeys,
   neededUsd,
   reserveGasByNetwork,
+  buyToken,
   pendingNetworkIds = [],
 }: IStockTopUpSourceParams & {
   // Networks whose holdings are not among `tokens` yet.
@@ -227,7 +254,13 @@ export function decideStockTopUpSource({
     });
     const balance = new BigNumber(token.balanceParsed ?? '0');
     const value = getStockFundingTokenValue(token);
-    if (!kind || !balance.gt(0) || !value.isFinite() || !value.gt(0)) {
+    if (
+      !kind ||
+      !balance.gt(0) ||
+      !value.isFinite() ||
+      !value.gt(0) ||
+      (buyToken && isSameStockTopUpAsset(token, buyToken))
+    ) {
       return [];
     }
     // A native token cannot all be swapped away: part of it pays the fee.
