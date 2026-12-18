@@ -71,7 +71,6 @@ import {
   sendTwapDirectTransaction,
 } from '../utils/twapDirectSendTx';
 import {
-  COW_SWAP_PROVIDER_NAME,
   evaluateTwapNextPartWarning,
   formatTwapAtomAmount,
   formatTwapEndedDate,
@@ -712,7 +711,7 @@ function TwapOrderDetailContent({
                 color="$textSubdued"
                 numberOfLines={1}
               >
-                {`${networkName} · ${COW_SWAP_PROVIDER_NAME}`}
+                {networkName}
               </SizableText>
             </YStack>
           </XStack>
