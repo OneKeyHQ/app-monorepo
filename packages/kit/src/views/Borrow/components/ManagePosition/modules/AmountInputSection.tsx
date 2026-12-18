@@ -141,9 +141,8 @@ export function AmountInputSection({
     () => ({
       placeholder: '0',
       autoFocus: !amountInputDisabled && !isInAppKeypad,
-      ...(isInAppKeypad ? amountInputEditor?.inputProps : {}),
     }),
-    [amountInputDisabled, amountInputEditor, isInAppKeypad],
+    [amountInputDisabled, isInAppKeypad],
   );
 
   // Balance props
@@ -230,6 +229,11 @@ export function AmountInputSection({
         bottomContent={amountBoxBottom}
         boxTestID={amountBoxTestID}
         onRefreshBalance={onRefreshBalance}
+        keypad={
+          isInAppKeypad && amountInputEditor
+            ? { editor: amountInputEditor, maxDecimals: state.decimals }
+            : undefined
+        }
         inAppKeypad={isInAppKeypad}
         onKeypadFocusChange={isInAppKeypad ? onKeypadFocusChange : undefined}
       />

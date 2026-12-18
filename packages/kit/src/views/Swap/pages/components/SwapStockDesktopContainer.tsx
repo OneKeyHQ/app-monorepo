@@ -32,7 +32,7 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import { AmountInput } from '@onekeyhq/kit/src/components/AmountInput';
 import { AmountRejectShake } from '@onekeyhq/kit/src/components/AmountKeypad';
-import { useAmountInputEditor } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountEditor';
+import { useAmountEditor } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountEditor';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useDebounce } from '@onekeyhq/kit/src/hooks/useDebounce';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
@@ -108,6 +108,7 @@ import {
 } from '../../hooks/useSwapStockChannel';
 import { useSwapStockAmountInputState } from '../../hooks/useSwapStockTradeInputs';
 import { SwapTestIDs } from '../../testIDs';
+import { getSwapDisplayDecimals } from '../../utils/swapAmountUtils';
 import { getSwapBalanceActionProps } from '../../utils/swapBalanceActionUtils';
 import {
   SWAP_DESKTOP_CARD_SHADOW_NATIVE_STYLE,
@@ -937,9 +938,7 @@ export function StockAmountInput({
   const amountKeypadStore = useSwapAmountKeypadStore();
   const keypadApplies = Boolean(amountKeypadStore);
   const isRouteFocused = useRouteIsFocused();
-  const { editor, inputProps: keypadInputProps } = useAmountInputEditor(
-    inputValue ?? '',
-  );
+  const editor = useAmountEditor(inputValue ?? '');
   const [amountFocused, setAmountFocused] = useState(false);
   // Bumped when the keypad refuses a key, which shakes the card
   const [keypadRejectTick, setKeypadRejectTick] = useState(0);
@@ -1057,6 +1056,19 @@ export function StockAmountInput({
         />
       </XStack>
       <AmountInput
+        keypad={
+          keypadApplies
+            ? {
+                editor,
+                maxDecimals: getSwapDisplayDecimals(
+                  inputToken?.decimals,
+                  inputToken?.balanceMultiplier,
+                ),
+                onFocus: handleAmountInputFocus,
+                onBlur: handleAmountInputBlur,
+              }
+            : undefined
+        }
         value={inputValue}
         onChange={onAmountChange}
         hasError={hasBalanceError}
@@ -1083,7 +1095,6 @@ export function StockAmountInput({
           inputAccessoryViewID: keyboardBarID,
           onFocus: handleAmountInputFocus,
           onBlur: handleAmountInputBlur,
-          ...(keypadApplies ? keypadInputProps : {}),
           testID: SwapTestIDs.fromAmountInput,
         }}
         tokenSelectorTriggerProps={{

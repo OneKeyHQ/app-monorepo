@@ -161,6 +161,7 @@ export function StakingAmountInput({
   activeStage,
   hideStages,
   inAppKeypad,
+  keypad,
   onKeypadFocusChange,
   ...props
 }: IAmountInputFormItemProps & {
@@ -323,7 +324,8 @@ export function StakingAmountInput({
   const selectionRef = useRef(inputProps?.selection);
   selectionRef.current = inputProps?.selection;
   useEffect(() => {
-    if (!inAppKeypad || !platformEnv.isNativeAndroid) return undefined;
+    if (keypad || !inAppKeypad || !platformEnv.isNativeAndroid)
+      return undefined;
     let refocus: ReturnType<typeof TextInput.State.currentlyFocusedInput>;
     const subscriptions = [
       AppState.addEventListener('blur', () => {
@@ -352,7 +354,7 @@ export function StakingAmountInput({
       }),
     ];
     return () => subscriptions.forEach((subscription) => subscription.remove());
-  }, [inAppKeypad]);
+  }, [inAppKeypad, keypad]);
   useEffect(() => {
     if (!platformEnv.isNativeAndroid) return undefined;
     if (disabled) onAmountFocusChangeRef.current?.(inputId, false);
@@ -406,7 +408,7 @@ export function StakingAmountInput({
   }, [inputId]);
 
   const onFromInputBlur = useCallback(
-    (e: BlurEvent) => {
+    (e?: BlurEvent) => {
       blurredAtRef.current = performance.now();
       inputFocusedRef.current = false;
       if (platformEnv.isNativeAndroid) {
@@ -487,6 +489,11 @@ export function StakingAmountInput({
         </AnimatePresence>
       </XStack>
       <AmountInput
+        keypad={
+          keypad
+            ? { ...keypad, onFocus: onFromInputFocus, onBlur: onFromInputBlur }
+            : undefined
+        }
         borderRadius="$0"
         borderWidth="$0"
         inputProps={{

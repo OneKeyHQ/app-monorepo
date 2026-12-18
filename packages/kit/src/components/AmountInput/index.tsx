@@ -32,6 +32,10 @@ import type { NUMBER_FORMATTER } from '@onekeyhq/shared/src/utils/numberUtils';
 import { LetterAvatar } from '../LetterAvatar';
 import { SpinningIcon } from '../SpinningIcon';
 
+import { FixedAmountInput } from './FixedAmountInput';
+
+import type { IFixedAmountKeypad } from './FixedAmountInput';
+
 export type ITokenSelectorPopoverProps = {
   title: string;
   content:
@@ -43,6 +47,7 @@ export type ITokenSelectorPopoverProps = {
 export type IAmountInputFormItemProps = IFormFieldProps<
   string,
   {
+    keypad?: IFixedAmountKeypad;
     inputProps?: Omit<
       IInputProps,
       'value' | 'onChangeText' | 'onChange' | 'ref'
@@ -121,6 +126,7 @@ export type IAmountInputFormItemProps = IFormFieldProps<
 >;
 
 export function AmountInput({
+  keypad,
   inputProps,
   enableMaxAmount,
   maxAmountText,
@@ -167,6 +173,37 @@ export function AmountInput({
         </Stack>
       );
 
+    if (platformEnv.isNative && keypad) {
+      return (
+        <Stack flex={1} minWidth={0} mt="$1.5" px="$3.5">
+          <FixedAmountInput
+            keypad={keypad}
+            value={value ?? ''}
+            onChange={onChange}
+            autoFocus={Boolean(inputProps?.autoFocus)}
+            editable={
+              !inputProps?.readonly &&
+              !inputProps?.disabled &&
+              inputProps?.editable !== false
+            }
+            fontSize={
+              typeof inputProps?.fontSize === 'number'
+                ? inputProps.fontSize
+                : getFontSize('$heading3xl')
+            }
+            height={
+              typeof inputProps?.height === 'number' ? inputProps.height : 44
+            }
+            placeholder={inputProps?.placeholder ?? '0'}
+            testID={inputProps?.testID}
+            accessibilityLabel={
+              inputProps?.['aria-label'] ?? inputProps?.accessibilityLabel
+            }
+          />
+        </Stack>
+      );
+    }
+
     return (
       <Input
         testID="amount-input-input-element-input"
@@ -210,7 +247,7 @@ export function AmountInput({
           })}
       />
     );
-  }, [inputProps, value, onChange, handleChangeText, selection]);
+  }, [inputProps, keypad, value, onChange, handleChangeText, selection]);
 
   const AmountElement = useMemo(() => {
     if (!valueProps) {

@@ -53,7 +53,7 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - AutoSizeInput (6.9.0-alpha.609):
+  - AutoSizeInput (6.9.0-alpha.612):
     - hermes-engine
     - NitroModules
     - RCTRequired
@@ -4760,7 +4760,7 @@ SPEC CHECKSUMS:
   AppAuth: 3147509b510313b43ce49b34af43c5bded8d2ee7
   AppCheckCore: cc8fd0a3a230ddd401f326489c99990b013f0c4f
   AsyncStorage: 9d3ee87b53c34c37b2215571d2a69ab446ba4c9d
-  AutoSizeInput: 20e664dbf4c0ce4f4d7db8c717be089ef2cfa8ff
+  AutoSizeInput: aad2604223552f55569b8c9bf11efd08089fd504
   BackgroundThread: b8eb56cb629b546917e3d5b6ef61bf2e90ad8f27
   BleUtils: 42d45afffcf4fcbb6b235aa094816117b556aced
   boost: 8502bfdc46e2804408af2e163049ece181009af4

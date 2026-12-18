@@ -49,7 +49,7 @@ import {
   AmountKeypadShortcut,
   AmountRejectShake,
 } from '@onekeyhq/kit/src/components/AmountKeypad';
-import { useAmountInputEditor } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountEditor';
+import { useAmountEditor } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountEditor';
 import {
   PercentageStageOnKeyboard,
   calcPercentBalance,
@@ -5523,9 +5523,7 @@ export function UniversalStake({
   // On native the modal's form types its amount on the in-app keypad
   // (Send's keypad zone) instead of the system keyboard; a form whose
   // button stands inline keeps the system keyboard
-  const { editor, inputProps: keypadInputProps } = useAmountInputEditor(
-    typedAmountValue ?? '',
-  );
+  const editor = useAmountEditor(typedAmountValue ?? '');
   const isInAppKeypad = platformEnv.isNative && !isActionInline;
   const showsWaysRow = canUseWays && ways.visible;
   const confirmText = waysButton?.label ?? effectiveOnConfirmText;
@@ -6237,7 +6235,6 @@ export function UniversalStake({
         inputProps={{
           placeholder: '0',
           autoFocus: !amountInputDisabled,
-          ...(isInAppKeypad ? keypadInputProps : {}),
         }}
         valueProps={{
           value: currentValue,
@@ -6250,6 +6247,7 @@ export function UniversalStake({
         bottomContent={amountBoxBottom}
         boxTestID={amountBoxTestID}
         onRefreshBalance={onRefreshBalance}
+        keypad={isInAppKeypad ? { editor, maxDecimals: decimals } : undefined}
         inAppKeypad={isInAppKeypad}
       />
       {amountInputDisabled ? (

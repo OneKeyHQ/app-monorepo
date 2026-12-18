@@ -86,6 +86,7 @@ type IMockInputProps = {
   onFocus?: () => void;
   onBlur?: () => void;
 };
+let mockFieldEditor: typeof mockKeypadEditor;
 let mockLastInputProps: IMockInputProps | undefined;
 type IMockNotification = { swapPercentageInputStageShowForNative?: boolean };
 const mockSetInAppNotification = jest.fn<
@@ -120,6 +121,7 @@ jest.mock('@onekeyhq/kit/src/components/AmountInput', () => {
       balanceHelperProps,
       balanceProps,
       hasError,
+      keypad,
       inputProps,
       tokenSelectorTriggerProps,
       value,
@@ -127,6 +129,7 @@ jest.mock('@onekeyhq/kit/src/components/AmountInput', () => {
       balanceHelperProps?: { onPress?: () => void };
       balanceProps?: { onPress?: () => void; testID?: string; value?: string };
       hasError?: boolean;
+      keypad?: { editor: typeof mockKeypadEditor };
       inputProps?: IMockInputProps;
       tokenSelectorTriggerProps?: {
         'aria-label'?: string;
@@ -138,8 +141,14 @@ jest.mock('@onekeyhq/kit/src/components/AmountInput', () => {
     }) => {
       // Stand in for the real <Input ref>: expose focus() on the ref the
       // container passes through inputProps.
+      mockFieldEditor = keypad?.editor;
       mockLastInputProps = inputProps;
       React.useLayoutEffect(() => {
+        if (keypad?.editor)
+          keypad.editor.fieldRef.current = {
+            focus: mockFocus,
+            blur: jest.fn(),
+          };
         if (inputProps?.ref) {
           inputProps.ref.current = { focus: mockFocus };
         }
@@ -774,11 +783,8 @@ it('a pay amount that unmounts unfocused leaves the percentage bar flag alone', 
 it('edits the pay amount at the selection reported by the native input', () => {
   renderWithKeypad(ESwapDirectionType.FROM, '12345');
   act(() => mockLastInputProps?.onFocus?.());
-  act(() =>
-    mockLastInputProps?.onSelectionChange?.({
-      nativeEvent: { selection: { start: 2, end: 3 } },
-    }),
-  );
+  expect(mockFieldEditor).toBe(mockKeypadEditor);
+  act(() => mockFieldEditor?.onSelection({ value: '12345', start: 2, end: 3 }));
   let result;
   act(() => {
     result = mockKeypadEditor?.applyKey('12345', '9');
@@ -803,10 +809,8 @@ function renderWithKeypad(direction: ESwapDirectionType, value = '') {
 it('with the in-app keypad the pay amount keeps the system keyboard and its bar down', () => {
   const view = renderWithKeypad(ESwapDirectionType.FROM);
 
-  expect(mockLastInputProps?.showSoftInputOnFocus).toBe(false);
-  // iPadOS would float its shortcut bar there and report it as a keyboard,
-  // which lifts the keys over the page's button
-  expect(mockLastInputProps?.disableKeyboardShortcuts).toBe(true);
+  expect(mockFieldEditor).toBeDefined();
+  expect(mockFieldEditor).toBe(mockKeypadEditor);
   expect(view.queryByTestId('keyboard-stages')).toBeNull();
   expect(
     view.getByTestId('amount').getAttribute('data-accessory-id'),

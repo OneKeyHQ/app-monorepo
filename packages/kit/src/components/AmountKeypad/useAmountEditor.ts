@@ -4,6 +4,7 @@ import {
   AMOUNT_KEYPAD_INPUT_PROPS,
   applyAmountKey,
   keyStartsNewAmount,
+  parseAmountText,
 } from './amountKeypadRules';
 
 import type {
@@ -16,6 +17,8 @@ import type { TextInputSelectionChangeEvent } from 'react-native';
 type ISelection = IAmountSelection & { value: string };
 
 export function useAmountEditor(value: string, controlSelection = false) {
+  const fieldRef = useRef<{ focus: () => void; blur: () => void } | null>(null);
+  const blur = useCallback(() => fieldRef.current?.blur(), []);
   // Two keypad taps can arrive before the form renders the first edit.
   const latest = useRef<ISelection | undefined>(undefined);
   const [range, setRange] = useState<ISelection>();
@@ -61,6 +64,35 @@ export function useAmountEditor(value: string, controlSelection = false) {
     [controlSelection, value],
   );
 
+  const applyPaste = useCallback(
+    (text: string, pasted: string, maxDecimals?: number): IAmountKeyResult => {
+      const selection =
+        latest.current?.value === text ? latest.current : undefined;
+      const start = selection?.start ?? text.length;
+      const end = selection?.end ?? text.length;
+      // A digit fragment can include leading zeros, especially after the decimal.
+      const fragment = /^\d+$/.test(pasted) ? pasted : parseAmountText(pasted);
+      if (fragment === undefined) return { status: 'rejected' };
+      const suffix = text.slice(end);
+      const next = (text.slice(0, start) + fragment + suffix).replace(
+        /^0+(?=\d)/,
+        '',
+      );
+      if (
+        !/^\d+(?:\.\d*)?$/.test(next) ||
+        keyStartsNewAmount(next, maxDecimals)
+      ) {
+        return { status: 'rejected' };
+      }
+      const caret = Math.max(0, next.length - suffix.length);
+      update({ value: next, start: caret, end: caret });
+      return text === next
+        ? { status: 'unchanged', caret }
+        : { status: 'accepted', value: next };
+    },
+    [update],
+  );
+
   const applyKey = useCallback(
     (
       text: string,
@@ -95,7 +127,10 @@ export function useAmountEditor(value: string, controlSelection = false) {
 
   return useMemo(
     () => ({
+      fieldRef,
+      blur,
       applyKey,
+      applyPaste,
       onSelection,
       reset,
       decimalSelected,
@@ -106,7 +141,17 @@ export function useAmountEditor(value: string, controlSelection = false) {
           : { start: value.length, end: value.length },
       caret: range?.value === value ? range.end : value.length,
     }),
-    [applyKey, decimalSelected, onSelection, reset, revision, range, value],
+    [
+      applyKey,
+      applyPaste,
+      blur,
+      decimalSelected,
+      onSelection,
+      reset,
+      revision,
+      range,
+      value,
+    ],
   );
 }
 

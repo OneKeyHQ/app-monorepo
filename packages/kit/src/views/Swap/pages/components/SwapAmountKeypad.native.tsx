@@ -49,6 +49,7 @@ import {
 import type { ISwapAmountKeypadProps } from './SwapAmountKeypad';
 import type { ISwapFormPane } from '../../utils/swapTradePaneLayout';
 
+const dismissKeyboard = () => Keyboard.dismiss();
 const NO_ANIMATION = { enter: { type: 'none' } } as const;
 // As the system keyboard: a quick ease-out up, a little quicker down
 const RISE_MS = 250;
@@ -290,11 +291,12 @@ export function SwapAmountKeypad({
     if (visible) store?.measureAction();
   }, [store, visible]);
 
+  const dismiss = editor?.blur ?? dismissKeyboard;
   // Touches on the page put the keypad away only while it's up
   useEffect(() => {
-    store?.setRaised(visible);
+    store?.setRaised(visible, dismiss);
     return () => store?.setRaised(false);
-  }, [store, visible]);
+  }, [dismiss, store, visible]);
 
   // Android back puts the keys away before it leaves the page, as it does
   // the system keyboard (which isn't up to take it)
@@ -303,12 +305,12 @@ export function SwapAmountKeypad({
     const subscription = BackHandler.addEventListener(
       'hardwareBackPress',
       () => {
-        Keyboard.dismiss();
+        dismiss();
         return true;
       },
     );
     return () => subscription.remove();
-  }, [visible]);
+  }, [dismiss, visible]);
 
   const maxDecimals = getSwapDisplayDecimals(
     token?.decimals,
