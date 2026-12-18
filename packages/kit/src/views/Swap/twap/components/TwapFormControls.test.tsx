@@ -4,10 +4,12 @@ import type { PropsWithChildren } from 'react';
 
 import { fireEvent, render, screen } from '@testing-library/react';
 
+import { ESwapTwapFormError } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import type { ISwapTwapQuoteResult } from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
 import {
+  TwapActionSection,
   TwapPriceProtectionCard,
   TwapRateProviderRow,
   TwapScheduleControls,
@@ -113,11 +115,12 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => ({
   }),
 }));
 
+const mockRecipientSetting = jest.fn(() => [false]);
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => {
   const { useState: useMockState } =
     jest.requireActual<typeof import('react')>('react');
   return {
-    useSwapRecipientAddressSetting: () => [false],
+    useSwapRecipientAddressSetting: () => mockRecipientSetting(),
     useSwapTwapRateInvertedAtom: () => useMockState(false),
   };
 });
@@ -126,8 +129,13 @@ jest.mock('../../components/SwapRefreshButton', () => ({
   SwapRefreshButtonBase: () => null,
 }));
 
+const mockRecipientInfo = jest.fn<
+  { showAddress: string; isExtAccount: boolean } | undefined,
+  []
+>(() => undefined);
 jest.mock('../../hooks/useSwapAccount', () => ({
   useSwapAddressInfo: () => ({ address: undefined }),
+  useSwapRecipientAddressInfo: () => mockRecipientInfo(),
 }));
 
 function ControlledTwapSchedule({
@@ -359,5 +367,67 @@ describe('TwapRateProviderRow', () => {
     expect(screen.getByText(/^1 USDC =/)).toBeTruthy();
     fireEvent.click(screen.getByText(/^1 USDC =/));
     expect(screen.getByText(/^1 WETH =/)).toBeTruthy();
+  });
+});
+
+describe('TwapActionSection recipient row', () => {
+  const usdc = {
+    networkId: 'evm--1',
+    contractAddress: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',
+    symbol: 'USDC',
+    decimals: 6,
+  } as ISwapToken;
+  const eth = {
+    networkId: 'evm--1',
+    contractAddress: '',
+    symbol: 'ETH',
+    decimals: 18,
+    isNative: true,
+  } as ISwapToken;
+  const recipient = { showAddress: '0xd8da...a96045', isExtAccount: true };
+  const renderRow = (
+    settingOn: boolean,
+    info: typeof recipient | undefined,
+  ) => {
+    mockRecipientSetting.mockReturnValue([settingOn]);
+    mockRecipientInfo.mockReturnValue(info);
+    render(
+      <TwapActionSection
+        fromToken={usdc}
+        toToken={eth}
+        fromAmount="6"
+        quoteLoading={false}
+        formError={ESwapTwapFormError.NONE}
+        onOpenRecipientAddress={jest.fn()}
+        onReviewPress={jest.fn()}
+      />,
+    );
+  };
+
+  it('shows the chosen recipient', () => {
+    renderRow(true, recipient);
+
+    expect(screen.getByText('0xd8da...a96045')).toBeTruthy();
+    expect(
+      screen.getByText('(swap_page.recipient_external_account'),
+    ).toBeTruthy();
+  });
+
+  it('offers to add one while none is chosen', () => {
+    renderRow(true, undefined);
+
+    expect(screen.getByText('swap_page.recipient_add')).toBeTruthy();
+  });
+
+  it('still shows a recipient the order would go to while the setting is off', () => {
+    renderRow(false, recipient);
+
+    expect(screen.getByText('0xd8da...a96045')).toBeTruthy();
+  });
+
+  it('is hidden while the setting is off and none is chosen', () => {
+    renderRow(false, undefined);
+
+    expect(screen.queryByText('swap_page.recipient_send_to')).toBeNull();
   });
 });

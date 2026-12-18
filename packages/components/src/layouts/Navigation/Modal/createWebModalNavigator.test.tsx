@@ -301,10 +301,10 @@ describe('a window that asks to be dimmed under whatever covers it', () => {
     act(() => frames.splice(0).forEach((frame) => frame(0)));
     return {
       view,
-      update: (active: IModalFixture[]) => {
+      update: (active: IModalFixture[], mounted = active) => {
         state = activeState(active);
         act(() => listeners.forEach((listener) => listener()));
-        view.rerender(renderModals(root, active));
+        view.rerender(renderModals(root, mounted));
         act(() => frames.splice(0).forEach((frame) => frame(0)));
       },
       inModal: (modal: IModalFixture) => within(view.getByTestId(modal.key)),
@@ -314,6 +314,69 @@ describe('a window that asks to be dimmed under whatever covers it', () => {
       },
     };
   };
+
+  it('keeps the last backdrop through exit renders without relighting it on quick reopen', () => {
+    const { update, inModal, done } = mount([windowUnder]);
+    const replacement = { key: 'replacement' };
+    try {
+      const backdrop = inModal(windowUnder).getByTestId(
+        'app-modal-stacks-backdrop',
+      );
+      // A closing route can still update its header while StackView keeps it mounted.
+      update([], [windowUnder]);
+      expect(
+        inModal(windowUnder).getByTestId('APP-Modal-Screen').style.opacity,
+      ).toBe('0');
+      expect(
+        inModal(windowUnder).queryByTestId('app-modal-stacks-backdrop'),
+      ).toBe(backdrop);
+      expect(backdrop.style.opacity).toBe('0');
+
+      update([replacement], [windowUnder, replacement]);
+      expect(backdrop.style.opacity).toBe('0');
+      const next = inModal(replacement).getByTestId(
+        'app-modal-stacks-backdrop',
+      );
+      expect(next.style.opacity).toBe('1');
+      update([replacement]);
+      expect(backdrop.isConnected).toBe(false);
+      expect(next.isConnected).toBe(true);
+    } finally {
+      done();
+    }
+  });
+
+  it('preserves an inherited backdrop and flat geometry while both windows close', () => {
+    const both = [windowUnder, confirmation];
+    const { update, inModal, done } = mount(both);
+    try {
+      const under = inModal(windowUnder).getByTestId('APP-Modal-Screen');
+      Object.defineProperties(under, {
+        offsetWidth: { value: 1040 },
+        offsetHeight: { value: 700 },
+      });
+      const top = inModal(confirmation);
+      const screen = top.getByTestId('APP-Modal-Screen');
+      const dimmer = top.getByTestId('app-modal-stacked-backdrop');
+      update([windowUnder], both);
+      expect(top.queryByTestId('app-modal-stacked-backdrop')).toBe(dimmer);
+      expect(dimmer.style.opacity).toBe('0');
+      expect(screen.style.maxWidth).toBe('');
+      expect(screen.style.maxHeight).toBe('');
+      expect(under.style.transform).toBe('');
+
+      update([], both);
+      expect(dimmer.isConnected).toBe(true);
+      expect(
+        inModal(windowUnder).getByTestId('app-modal-stacks-backdrop').style
+          .opacity,
+      ).toBe('0');
+      update([]);
+      expect(dimmer.isConnected).toBe(false);
+    } finally {
+      done();
+    }
+  });
 
   it('gives a modal with no flag of its own the backdrop, and keeps the window in place', () => {
     const { update, inModal, done } = mount([windowUnder]);

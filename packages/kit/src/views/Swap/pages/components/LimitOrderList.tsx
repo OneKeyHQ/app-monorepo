@@ -5,7 +5,6 @@ import { useIntl } from 'react-intl';
 
 import {
   Dialog,
-  Empty,
   SectionList,
   SizableText,
   Skeleton,
@@ -28,6 +27,7 @@ import type {
 import { ESwapCancelLimitOrderSource } from '@onekeyhq/shared/types/swap/types';
 
 import LimitOrderListItem from '../../components/LimitOrderListItem';
+import { SwapOrdersEmpty } from '../../components/SwapOrdersEmpty';
 import { useSwapBuildTx } from '../../hooks/useSwapBuiltTx';
 import { useSwapLimitOrdersLocalDataVisibility } from '../../hooks/useSwapLocalDataVisibility';
 import { SwapTestIDs } from '../../testIDs';
@@ -179,11 +179,17 @@ const LimitOrderList = ({
     [gtMd],
   );
 
-  return shouldShowSwapLocalData &&
+  if (
+    shouldShowSwapLocalData &&
     !shouldShowSwapLimitOrders &&
-    (isLoading || swapLimitOrdersLoading) ? (
-    loadingSkeleton
-  ) : (
+    (isLoading || swapLimitOrdersLoading)
+  ) {
+    return loadingSkeleton;
+  }
+  if (!gtMd && !sectionData.length) {
+    return <SwapOrdersEmpty />;
+  }
+  return (
     <SectionList
       flex={1}
       nestedScrollEnabled={platformEnv.isNativeAndroid}
@@ -198,17 +204,7 @@ const LimitOrderList = ({
           </SizableText>
         </XStack>
       )}
-      ListEmptyComponent={
-        <Empty
-          illustration="Orders"
-          title={intl.formatMessage({
-            id: ETranslations.Limit_order_history_empty,
-          })}
-          description={intl.formatMessage({
-            id: ETranslations.Limit_order_history_empty_content,
-          })}
-        />
-      }
+      ListEmptyComponent={<SwapOrdersEmpty />}
     />
   );
 };

@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 
-import type { PropsWithChildren, ReactNode } from 'react';
+import type { PropsWithChildren, ReactNode, Ref } from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
@@ -15,6 +15,13 @@ import {
   useSwapStockPositions,
 } from './SwapStockPositions';
 
+import type { WebCollapsiblePagerViewProps } from 'react-native-pager-view';
+
+const mockPager = {
+  swipe: jest.fn<void, [number]>(),
+  start: jest.fn<void, []>(),
+  idle: jest.fn<void, []>(),
+};
 let mockFocused = true;
 let mockStockId = 'AAPL';
 const mockLoad = jest.fn();
@@ -51,14 +58,108 @@ const mockCurrentStockToken = {
 };
 let mockPositionTokens = mockTokens;
 
-jest.mock('@onekeyhq/components', () => {
-  const { useMemo } = jest.requireActual<typeof import('react')>('react');
-  const Stack = ({ children }: PropsWithChildren) => <div>{children}</div>;
+jest.mock('react-native', () => ({
+  ...jest.requireActual<typeof import('react-native')>('react-native'),
+  useWindowDimensions: () => ({ width: 440, height: 900 }),
+}));
+
+jest.mock('react-native-reanimated', () => {
+  const React = jest.requireActual<typeof import('react')>('react');
   return {
+    useSharedValue: <T,>(value: T) => React.useRef({ value }).current,
+    useAnimatedStyle: () => ({}),
+    withTiming: (value: number) => value,
+    __esModule: true,
+    default: { Text: 'span' },
+  };
+});
+
+jest.mock('react-native-pager-view', () => {
+  const React = jest.requireActual<typeof import('react')>('react');
+  return {
+    WebCollapsiblePagerView: ({
+      ref,
+      children,
+      onPageSelected,
+      onPageScrollStateChanged,
+    }: WebCollapsiblePagerViewProps & { ref: Ref<unknown> }) => {
+      const select = (position: number) =>
+        onPageSelected?.({ nativeEvent: { position } } as Parameters<
+          NonNullable<typeof onPageSelected>
+        >[0]);
+      React.useImperativeHandle(ref, () => ({
+        setPage: select,
+        setPageWithoutAnimation: select,
+      }));
+      mockPager.swipe.mockImplementation(select);
+      mockPager.start.mockImplementation(() =>
+        onPageScrollStateChanged?.({
+          nativeEvent: { pageScrollState: 'dragging' },
+        } as Parameters<NonNullable<typeof onPageScrollStateChanged>>[0]),
+      );
+      mockPager.idle.mockImplementation(() =>
+        onPageScrollStateChanged?.({
+          nativeEvent: { pageScrollState: 'idle' },
+        } as Parameters<NonNullable<typeof onPageScrollStateChanged>>[0]),
+      );
+      return React.Children.map(children, (child, i) => (
+        <div data-testid={`page-${i}`}>{child}</div>
+      ));
+    },
+  };
+});
+
+jest.mock('@onekeyhq/components', () => {
+  const { useMemo, forwardRef } =
+    jest.requireActual<typeof import('react')>('react');
+  const Stack = forwardRef<
+    HTMLDivElement,
+    PropsWithChildren<{ minHeight?: number }>
+  >(({ children, minHeight }, ref) => (
+    <div ref={ref} style={{ minHeight }}>
+      {children}
+    </div>
+  ));
+  Stack.displayName = 'MockStack';
+  return {
+    usePagerWheel: () => {},
+    useScrollContentTabBarOffset: () => 80,
+    useTheme: () => ({ text: { val: '#000' }, textSubdued: { val: '#555' } }),
     YStack: Stack,
-    XStack: Stack,
+    XStack: ({
+      children,
+      onPress,
+      accessibilityState,
+    }: PropsWithChildren<{
+      onPress?: () => void;
+      accessibilityState?: { selected: boolean };
+    }>) =>
+      onPress ? (
+        <button
+          type="button"
+          aria-pressed={accessibilityState?.selected}
+          onClick={onPress}
+        >
+          {children}
+        </button>
+      ) : (
+        <div>{children}</div>
+      ),
     SizableText: Stack,
-    Checkbox: Stack,
+    Checkbox: ({
+      label,
+      value,
+      onChange,
+    }: import('@onekeyhq/components').ICheckboxProps) => (
+      <label>
+        <input
+          type="checkbox"
+          checked={value === true}
+          onChange={(event) => onChange?.(event.target.checked)}
+        />
+        {label}
+      </label>
+    ),
     getCurrentVisibilityState: () => true,
     onVisibilityStateChange: () => () => {},
     useNetInfo: () => ({ isRawInternetReachable: true }),
@@ -120,24 +221,15 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
     },
   },
 }));
-jest.mock('../../../Perp/layouts/PerpMobileLayout', () => ({
-  ETabName: { Positions: 'Positions', SwapOrderHistory: 'SwapOrderHistory' },
-  TabBarItem: ({
-    name,
-    isFocused,
-    onPress,
-  }: {
-    name: string;
-    isFocused: boolean;
-    onPress: (name: string) => void;
-  }) => (
-    <button
-      type="button"
-      aria-pressed={isFocused}
-      onClick={() => onPress(name)}
-    >
-      {name}
-    </button>
+jest.mock('@onekeyhq/kit/src/components/ScrollableFilterBar', () => ({
+  useScrollableFilterBar: () => ({ handleItemLayout: jest.fn() }),
+  ScrollableFilterBar: ({
+    children,
+    selectedItemId,
+  }: PropsWithChildren<{ selectedItemId: string }>) => (
+    <div role="tablist" data-selected={selectedItemId}>
+      {children}
+    </div>
   ),
 }));
 jest.mock('./SwapHistoryClearButton', () => ({
@@ -280,8 +372,14 @@ function renderMobilePositions(
 
 it('switches mobile Stocks between positions and order history without duplicating the preview', () => {
   renderMobilePositions([...mockTokens, otherStock]);
-  const positions = screen.getByRole('button', { name: 'Positions' });
-  const history = screen.getByRole('button', { name: 'SwapOrderHistory' });
+  const positions = screen.getByRole('button', {
+    name: ETranslations.perp_position_title,
+  });
+  const history = screen.getByRole('button', {
+    name: ETranslations.Limit_order_history,
+  });
+  const tabList = screen.getByRole('tablist');
+  expect(tabList.dataset.selected).toBe('Positions');
   expect(positions.getAttribute('aria-pressed')).toBe('true');
   expect(screen.queryByText(ETranslations.stocks_current_stock)).toBeNull();
   expect(screen.getByRole('button', { name: 'MSFTon' })).toBeTruthy();
@@ -290,6 +388,7 @@ it('switches mobile Stocks between positions and order history without duplicati
   expect(screen.queryByText('Stock orders')).toBeNull();
 
   fireEvent.click(history);
+  expect(tabList.dataset.selected).toBe('SwapOrderHistory');
   expect(history.getAttribute('aria-pressed')).toBe('true');
   expect(screen.getByText('Stock orders')).toBeTruthy();
   expect(
@@ -299,8 +398,128 @@ it('switches mobile Stocks between positions and order history without duplicati
   expect(screen.queryByText('Recent orders')).toBeNull();
 
   fireEvent.click(positions);
+  expect(tabList.dataset.selected).toBe('Positions');
   expect(screen.getByText('Stock positions')).toBeTruthy();
   expect(screen.queryByText('Stock orders')).toBeNull();
+});
+
+it('shows the neighboring page during a drag and clears it on cancellation', () => {
+  renderMobilePositions(mockTokens);
+  act(() => mockPager.start());
+  expect(screen.getByText('Recent orders')).toBeTruthy();
+  expect(screen.getByText('Stock orders')).toBeTruthy();
+  act(() => mockPager.idle());
+  expect(screen.queryByText('Stock orders')).toBeNull();
+  expect(screen.getByText('Recent orders')).toBeTruthy();
+});
+
+it('keeps the selected Stocks tab and the list in sync when swiping in both directions', () => {
+  renderMobilePositions(mockTokens);
+  const tabs = screen.getByRole('tablist');
+  act(() => mockPager.swipe(1));
+  expect(tabs.dataset.selected).toBe('SwapOrderHistory');
+  expect(screen.getByText('Stock orders')).toBeTruthy();
+  expect(screen.queryByText('Recent orders')).toBeNull();
+  act(() => mockPager.swipe(0));
+  expect(tabs.dataset.selected).toBe('Positions');
+  expect(screen.getByText('Stock positions')).toBeTruthy();
+});
+
+function getMobilePageLayout() {
+  const positions = screen.getByTestId('page-0').firstElementChild
+    ?.firstElementChild as HTMLElement;
+  const history = screen.getByTestId('page-1').firstElementChild
+    ?.firstElementChild as HTMLElement;
+  const panel = screen.getByTestId('page-0').parentElement as HTMLElement;
+  const rect = jest.spyOn(panel, 'getBoundingClientRect');
+  return { positions, history, panel, rect };
+}
+
+it('centers the history preview at its final height before the swipe commits', () => {
+  renderMobilePositions(mockTokens);
+  const { positions, history, rect } = getMobilePageLayout();
+  const initialHeight = positions.style.minHeight;
+  rect.mockReturnValue({ top: 400, height: 1200 } as DOMRect);
+  act(() => mockPager.start());
+  expect(history.style.minHeight).toBe('420px');
+  expect(positions.style.minHeight).toBe(initialHeight);
+  // Cancel, scroll vertically, then drag again. Only the preview should move.
+  rect.mockReturnValue({ top: 520, height: 1200 } as DOMRect);
+  act(() => mockPager.start());
+  expect(history.style.minHeight).toBe('300px');
+  expect(positions.style.minHeight).toBe(initialHeight);
+  act(() => mockPager.swipe(1));
+  expect(history.style.minHeight).toBe('300px');
+  rect.mockReturnValue({ top: 640, height: 300 } as DOMRect);
+  act(() => mockPager.start());
+  expect(positions.style.minHeight).toBe('180px');
+  act(() => mockPager.swipe(0));
+  expect(history.style.minHeight).toBe('300px');
+  expect(positions.style.minHeight).toBe('180px');
+});
+
+it('keeps the current scroll offset reachable when a swipe replaces a tall list with a short one', () => {
+  renderMobilePositions(mockTokens);
+  const { positions, history, rect } = getMobilePageLayout();
+  expect(positions.contains(screen.getByText('Recent orders'))).toBe(true);
+  rect.mockReturnValue({ top: 500, height: 1200 } as DOMRect);
+  act(() => mockPager.swipe(1));
+  // 900px window minus the 80px bottom bar and 500px above the tabs.
+  expect(history.style.minHeight).toBe('320px');
+  rect.mockReturnValue({ top: 720, height: 320 } as DOMRect);
+  fireEvent.click(
+    screen.getByRole('button', { name: ETranslations.perp_position_title }),
+  );
+  expect(positions.style.minHeight).toBe('100px');
+  rect.mockReturnValue({ top: 300, height: 210 } as DOMRect);
+  act(() => mockPager.swipe(1));
+  expect(history.style.minHeight).toBe('210px');
+});
+
+it('keeps the outgoing depth during the swipe but caps the selected page at one viewport', () => {
+  renderMobilePositions(mockTokens);
+  const { history, rect } = getMobilePageLayout();
+  rect.mockReturnValue({ top: -1800, height: 3600 } as DOMRect);
+  act(() => mockPager.start());
+  expect(history.style.minHeight).toBe('2620px');
+  act(() => mockPager.swipe(1));
+  expect(history.style.minHeight).toBe('820px');
+});
+
+it('sizes the panel from the selected content only', () => {
+  renderMobilePositions(mockTokens);
+  const { positions, history, panel } = getMobilePageLayout();
+  jest
+    .spyOn(positions, 'getBoundingClientRect')
+    .mockReturnValue({ height: 1250 } as DOMRect);
+  jest
+    .spyOn(history, 'getBoundingClientRect')
+    .mockReturnValue({ height: 312.5 } as DOMRect);
+  act(() => mockPager.swipe(1));
+  expect(panel.style.height).toBe('313px');
+  act(() => mockPager.swipe(0));
+  expect(panel.style.height).toBe('1250px');
+});
+
+it('restores each list depth without scrolling the form to the top', () => {
+  renderMobilePositions(mockTokens);
+  const { rect, panel } = getMobilePageLayout();
+  const host = panel.parentElement as HTMLElement;
+  host.style.overflowY = 'auto';
+  host.scrollTop = 800;
+  rect.mockImplementation(
+    () => ({ top: 600 - host.scrollTop, height: 1400 }) as DOMRect,
+  );
+  act(() => mockPager.swipe(1));
+  expect(host.scrollTop).toBe(600);
+  host.scrollTop = 680;
+  act(() => mockPager.swipe(0));
+  expect(host.scrollTop).toBe(800);
+  act(() => mockPager.swipe(1));
+  expect(host.scrollTop).toBe(680);
+  host.scrollTop = 0;
+  act(() => mockPager.swipe(0));
+  expect(host.scrollTop).toBe(0);
 });
 
 it('shows only variants of the current stock in the Market stock trade modal', () => {

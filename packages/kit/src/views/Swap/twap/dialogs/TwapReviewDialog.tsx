@@ -69,6 +69,8 @@ import {
   getTwapDisplayPrice,
 } from '../utils/twapDisplayUtils';
 
+import type { IntlShape } from 'react-intl';
+
 export interface ITwapReviewSnapshot {
   storeName: EJotaiContextStoreNames;
   accountId: string;
@@ -101,27 +103,31 @@ const STEP_TYPE_BY_KIND: Record<ITwapInternalStepKind, ESwapStepType> = {
   create: ESwapStepType.SEND_TX,
 };
 
-async function waitForEvmTxSettled(networkId: string, txId: string) {
+async function waitForEvmTxSettled(
+  intl: IntlShape,
+  networkId: string,
+  txId: string,
+) {
   const maxAttempts = 20;
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    let state: ESwapTxHistoryStatus | undefined;
     try {
-      const state = await backgroundApiProxy.serviceSwap.fetchTxState({
+      ({ state } = await backgroundApiProxy.serviceSwap.fetchTxState({
         txId,
         networkId,
-      });
-      if (state.state === ESwapTxHistoryStatus.SUCCESS) {
-        return;
-      }
-      if (state.state === ESwapTxHistoryStatus.FAILED) {
-        throw new OneKeyLocalError('Prerequisite transaction failed on-chain');
-      }
-    } catch (err) {
-      if (
-        err instanceof Error &&
-        err.message === 'Prerequisite transaction failed on-chain'
-      ) {
-        throw err;
-      }
+      }));
+    } catch {
+      // A failed status read is retried on the next attempt.
+    }
+    if (state === ESwapTxHistoryStatus.SUCCESS) {
+      return;
+    }
+    if (state === ESwapTxHistoryStatus.FAILED) {
+      throw new OneKeyLocalError(
+        intl.formatMessage({
+          id: ETranslations.swap_review_transaction_failed,
+        }),
+      );
     }
     await new Promise((resolve) => setTimeout(resolve, 2000));
   }
@@ -225,6 +231,7 @@ function TwapReviewDialogContent({
           fromTokenAmount: snapshot.fromAmount,
           numberOfParts: snapshot.numberOfParts,
           timeBetweenParts: snapshot.intervalSeconds,
+          priceProtectionPercent: snapshot.priceProtectionPercent,
           userAddress: snapshot.userAddress,
           receivingAddress: effectiveReceivingAddress,
           accountId: snapshot.accountId,
@@ -530,6 +537,7 @@ function TwapReviewDialogContent({
     snapshot.fromToken,
     snapshot.intervalSeconds,
     snapshot.numberOfParts,
+    snapshot.priceProtectionPercent,
     snapshot.quote,
     snapshot.toToken,
     snapshot.userAddress,
@@ -693,7 +701,7 @@ function TwapReviewDialogContent({
           });
           lastBroadcastNonce = wrapRes.nonce ?? lastBroadcastNonce;
           if (wrapRes.txid && stepNumber < plan.kinds.length) {
-            await waitForEvmTxSettled(networkId, wrapRes.txid);
+            await waitForEvmTxSettled(intl, networkId, wrapRes.txid);
           }
           if (!mountedRef.current) return;
           setStepStatuses((prev) => ({
@@ -725,7 +733,7 @@ function TwapReviewDialogContent({
             });
             lastBroadcastNonce = resetRes.nonce ?? lastBroadcastNonce;
             if (resetRes.txid) {
-              await waitForEvmTxSettled(networkId, resetRes.txid);
+              await waitForEvmTxSettled(intl, networkId, resetRes.txid);
             }
           }
           const approveRes = await sendTwapDirectTransaction({
@@ -744,7 +752,7 @@ function TwapReviewDialogContent({
           });
           lastBroadcastNonce = approveRes.nonce ?? lastBroadcastNonce;
           if (approveRes.txid && stepNumber < plan.kinds.length) {
-            await waitForEvmTxSettled(networkId, approveRes.txid);
+            await waitForEvmTxSettled(intl, networkId, approveRes.txid);
           }
           if (!mountedRef.current) return;
           setStepStatuses((prev) => ({
@@ -921,10 +929,6 @@ function TwapReviewDialogContent({
     );
   }
 
-  const hasCustomRecipient =
-    effectiveReceivingAddress.toLowerCase() !==
-    snapshot.userAddress.toLowerCase();
-
   return (
     <YStack gap="$5">
       <YStack gap="$4">
@@ -999,24 +1003,6 @@ function TwapReviewDialogContent({
           })}
           value={priceProtectionSummary}
         />
-
-        {hasCustomRecipient ? (
-          <PreSwapInfoItem
-            title={intl.formatMessage({
-              id: ETranslations.swap_page_recipient_send_to,
-            })}
-            value={
-              <SizableText
-                size="$bodyMd"
-                maxWidth={220}
-                numberOfLines={1}
-                ellipsizeMode="middle"
-              >
-                {effectiveReceivingAddress}
-              </SizableText>
-            }
-          />
-        ) : null}
 
         <PreSwapInfoItem
           title={intl.formatMessage({

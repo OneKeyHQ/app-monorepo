@@ -15,6 +15,7 @@ import {
   useSafeAreaInsets,
 } from '@onekeyhq/components';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
+import { MobileTradingTabEmpty } from '@onekeyhq/kit/src/components/MobileTradingTabEmpty';
 import { NotificationEnableAlert } from '@onekeyhq/kit/src/components/NotificationEnableAlert';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import {
@@ -58,7 +59,7 @@ interface ISectionData {
 interface ISwapMarketHistoryListProps {
   onTradeAgain?: IModalSwapParamList[EModalSwapRoutes.SwapHistoryDetail]['onTradeAgain'];
   showType?: 'swap' | 'bridge';
-  isPushModal?: boolean;
+  isEmbeddedTab?: boolean;
   protocol?: EProtocolOfExchange;
   // Lists finished limit orders among the trades and opens the pressed one.
   onLimitOrderPress?: (item: IFetchLimitOrderRes) => void;
@@ -71,7 +72,7 @@ interface ISwapMarketHistoryListProps {
 const SwapMarketHistoryList = ({
   onTradeAgain: onTradeAgainProp,
   showType,
-  isPushModal,
+  isEmbeddedTab,
   protocol,
   onLimitOrderPress,
   firstSectionRightAction,
@@ -197,7 +198,7 @@ const SwapMarketHistoryList = ({
         <SwapTxHistoryListCell
           item={item}
           onClickCell={() => {
-            if (isPushModal) {
+            if (isEmbeddedTab) {
               navigation.pushModal(EModalRoutes.SwapModal, {
                 screen: EModalSwapRoutes.SwapHistoryDetail,
                 params: {
@@ -218,7 +219,7 @@ const SwapMarketHistoryList = ({
       ),
     [
       navigation,
-      isPushModal,
+      isEmbeddedTab,
       onLimitOrderPress,
       onTradeAgain,
       swapTxHistoryList,
@@ -247,6 +248,12 @@ const SwapMarketHistoryList = ({
         ))}
       </YStack>
     );
+  }
+  const emptyTitle = intl.formatMessage({
+    id: ETranslations.global_no_results,
+  });
+  if (isEmbeddedTab && !sectionData.length) {
+    return <MobileTradingTabEmpty title={emptyTitle} />;
   }
   return (
     <SectionList
@@ -298,14 +305,7 @@ const SwapMarketHistoryList = ({
           <NotificationEnableAlert scene="swapHistory" />
         ) : null
       }
-      ListEmptyComponent={
-        <Empty
-          illustration="Orders"
-          title={intl.formatMessage({
-            id: ETranslations.global_no_results,
-          })}
-        />
-      }
+      ListEmptyComponent={<Empty illustration="Orders" title={emptyTitle} />}
       ListFooterComponent={<Stack h={bottom || '$2'} />}
     />
   );

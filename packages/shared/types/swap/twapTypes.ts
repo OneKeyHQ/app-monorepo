@@ -15,6 +15,8 @@ export const SWAP_TWAP_MIN_PARTS = 2;
 export const SWAP_TWAP_MAX_PARTS = 100;
 export const SWAP_TWAP_MIN_INTERVAL_SECONDS = 60;
 export const SWAP_TWAP_MAX_INTERVAL_SECONDS = 365 * 24 * 60 * 60;
+export const SWAP_TWAP_MIN_PROTECTION_PERCENT = 0.1;
+export const SWAP_TWAP_MAX_PROTECTION_PERCENT = 50;
 
 // The orders endpoint maps parent orders and their parts to EExchangeState.
 export enum ESwapTwapOrderStatus {
@@ -97,7 +99,7 @@ export interface ISwapTwapQuoteResult {
     cowSwapFeeAmount?: string;
     [key: string]: unknown;
   };
-  // Raw quote item; build-tx expects it unchanged.
+  // Raw quote item sent back to build-tx. Only `applySwapTwapTerms` changes it.
   raw: Record<string, unknown>;
 }
 
@@ -168,6 +170,14 @@ export interface ISwapTwapOrderState {
   fromTokenInfo?: ISwapTwapOrderTokenInfo;
   toTokenInfo?: ISwapTwapOrderTokenInfo;
   parts: ISwapTwapOrderPart[];
+}
+
+// Display snapshot for the next-part warning. Never persisted with the order.
+export interface ISwapTwapOrderFunding {
+  balance?: string;
+  allowance?: string;
+  // The other orders sharing this allowance, excluding the selected order.
+  retainedAllowance: string;
 }
 
 // Locally persisted TWAP order. The server list is the cross-device source.

@@ -5586,7 +5586,7 @@
   "redemption_prize_select_placeholder__desc": "Выбрать",
   "redemption_prize_status_shipped__desc": "Используйте номер отслеживания ниже, чтобы отслеживать доставку.",
   "redemption_prize_status_shipped__title": "Отправлено",
-  "redemption_prize_status_submitted__title": "Отправлено",
+  "redemption_prize_status_submitted__title": "Подано",
   "redemption_prize_status_submitted_physical__desc": "Призы отправляются партиями. Номер отслеживания появится здесь после отправки.",
   "redemption_prize_submit__action": "Отправить",
   "redemption_prize_submit_failed__msg": "Не удалось отправить. Попробуйте еще раз.",

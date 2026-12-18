@@ -33,7 +33,8 @@ type ISourceParams = IRequestInvoiceArgs & {
 
 function WeblnMakeInvoiceModal() {
   const intl = useIntl();
-  const { $sourceInfo, accountId, networkId } = useDappQuery<ISourceParams>();
+  const { $sourceInfo, accountId, networkId, ...makeInvoiceParams } =
+    useDappQuery<ISourceParams>();
   const dappApprove = useDappApproveAction({
     id: $sourceInfo?.id ?? '',
     closeWindowAfterResolved: true,
@@ -41,8 +42,6 @@ function WeblnMakeInvoiceModal() {
 
   const [isLoading, setIsLoading] = useState(false);
   const [lnUnit, setLnUnit] = useState<ELightningUnit>(ELightningUnit.SATS);
-
-  const makeInvoiceParams = $sourceInfo?.data.params as IRequestInvoiceArgs;
 
   const {
     showContinueOperate,

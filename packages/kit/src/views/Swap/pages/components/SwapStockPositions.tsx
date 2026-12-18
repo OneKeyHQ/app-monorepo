@@ -5,12 +5,17 @@ import {
   useContext,
   useEffect,
   useMemo,
-  useState,
 } from 'react';
 
 import { useIntl } from 'react-intl';
 
 import { SizableText, XStack, YStack } from '@onekeyhq/components';
+import { useMobileTradingTabs } from '@onekeyhq/kit/src/components/MobileTradingTabBar';
+import {
+  ETabName,
+  tabNameToTranslationKey,
+} from '@onekeyhq/kit/src/components/tradingTabNames';
+import { TradingTabs } from '@onekeyhq/kit/src/components/TradingTabs';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import { useStockDetail } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/hooks/StockDetailContext';
 import {
@@ -27,7 +32,6 @@ import type {
 } from '@onekeyhq/shared/types/swap/types';
 import { EProtocolOfExchange } from '@onekeyhq/shared/types/swap/types';
 
-import { ETabName, TabBarItem } from '../../../Perp/layouts/PerpMobileLayout';
 import {
   useSwapProPositionsListFilter,
   useSwapProSupportNetworksTokenList,
@@ -112,6 +116,8 @@ export function useSwapStockPositions() {
   return useContext(PositionsContext);
 }
 
+const STOCK_TABS = [ETabName.Positions, ETabName.SwapOrderHistory] as const;
+
 export function SwapStockMobilePositions({
   networks,
   storeName,
@@ -121,56 +127,48 @@ export function SwapStockMobilePositions({
   storeName: EJotaiContextStoreNames;
   lockToCurrentStock?: boolean;
 }) {
-  const [activeTab, setActiveTab] = useState(ETabName.Positions);
-  const showPositions = activeTab === ETabName.Positions;
-
+  const intl = useIntl();
+  const { activeTab, setActiveTab, pagerProps } =
+    useMobileTradingTabs<ETabName>(ETabName.Positions);
   return (
-    <>
-      {showPositions ? (
-        <SwapPendingHistoryListComponent
-          storeName={storeName}
-          protocol={EProtocolOfExchange.STOCK}
-        />
-      ) : null}
-      <YStack
-        mt="$2"
-        gap={showPositions && lockToCurrentStock ? '$2' : undefined}
+    <YStack mt="$2">
+      <TradingTabs
+        tabs={STOCK_TABS}
+        autoHeight={{ ...pagerProps, pageInset: '$5' }}
+        getLabel={(tab) =>
+          intl.formatMessage({ id: tabNameToTranslationKey[tab] })
+        }
+        activeTab={activeTab}
+        onTabChange={setActiveTab}
       >
-        <XStack
-          gap="$5"
-          borderBottomWidth="$0.5"
-          borderBottomColor="$borderSubdued"
-        >
-          <TabBarItem
-            name={ETabName.Positions}
-            isFocused={showPositions}
-            onPress={setActiveTab}
-          />
-          <TabBarItem
-            name={ETabName.SwapOrderHistory}
-            isFocused={!showPositions}
-            onPress={setActiveTab}
-          />
-        </XStack>
-        {showPositions ? (
-          <SwapStockPositions
-            mobile
-            networks={networks}
-            lockToCurrentStock={lockToCurrentStock}
-          />
-        ) : (
-          <XStack minHeight={180} mx="$-6">
-            <SwapMarketHistoryList
-              protocol={EProtocolOfExchange.STOCK}
-              isPushModal
-              firstSectionRightAction={
-                <SwapHistoryClearButton scope="stock" triggerVariant="icon" />
-              }
-            />
-          </XStack>
-        )}
-      </YStack>
-    </>
+        {(tab, isVisible) => {
+          if (!isVisible) return null;
+          return tab === ETabName.Positions ? (
+            <YStack gap="$2" pt={lockToCurrentStock ? '$2' : undefined}>
+              <SwapStockPositions
+                mobile
+                networks={networks}
+                lockToCurrentStock={lockToCurrentStock}
+              />
+              <SwapPendingHistoryListComponent
+                storeName={storeName}
+                protocol={EProtocolOfExchange.STOCK}
+              />
+            </YStack>
+          ) : (
+            <XStack flexGrow={1} minHeight={180} mx="$-6">
+              <SwapMarketHistoryList
+                protocol={EProtocolOfExchange.STOCK}
+                isEmbeddedTab
+                firstSectionRightAction={
+                  <SwapHistoryClearButton scope="stock" triggerVariant="icon" />
+                }
+              />
+            </XStack>
+          );
+        }}
+      </TradingTabs>
+    </YStack>
   );
 }
 

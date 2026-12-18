@@ -34,6 +34,7 @@ import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import {
   getSwapTwapAveragePrice,
   getSwapTwapOrderProgress,
+  getSwapTwapOrderRetainedAllowance,
   getSwapTwapPriceCap,
   isSwapTwapOrderEnded,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
@@ -46,6 +47,7 @@ import {
 } from '@onekeyhq/shared/types/swap/twapTypes';
 import type {
   ISwapTwapLocalOrder,
+  ISwapTwapOrderFunding,
   ISwapTwapOrderPart,
 } from '@onekeyhq/shared/types/swap/twapTypes';
 import {
@@ -67,10 +69,10 @@ import {
 import {
   evaluateTwapNextPartWarning,
   formatTwapAtomAmount,
-  formatTwapEndedDate,
+  formatTwapDateTime,
   formatTwapNextPartCountdown,
   formatTwapNumber,
-  formatTwapTimeHHmm,
+  formatTwapPartTimes,
   getTwapDisplayPrice,
   getTwapOrderStatusBadgeConfig,
   getTwapPartStatusBadgeConfig,
@@ -122,12 +124,14 @@ function TwapStatCell({
 function TwapOrderDetailContent({
   orderId,
   initialOrder,
+  initialFunding,
   storeName,
   onTradeAgain,
   canTradeAgain,
 }: {
   orderId: string;
   initialOrder?: ISwapTwapLocalOrder;
+  initialFunding?: ISwapTwapOrderFunding;
   storeName: EJotaiContextStoreNames;
   onTradeAgain?: (order: ISwapTwapLocalOrder) => void;
   canTradeAgain: boolean;
@@ -142,10 +146,15 @@ function TwapOrderDetailContent({
   const [order, setOrder] = useState<ISwapTwapLocalOrder | undefined>(
     initialOrder,
   );
-  const [walletBalance, setWalletBalance] = useState<string | undefined>(
-    undefined,
-  );
-  const [allowance, setAllowance] = useState<string | undefined>(undefined);
+  const [allOrders, setAllOrders] = useState<ISwapTwapLocalOrder[]>();
+  const [walletBalance, setWalletBalance] = useState(initialFunding?.balance);
+  const [allowanceCheck, setAllowanceCheck] = useState<{
+    spender: string;
+    value?: string;
+  }>();
+  const spender = order && getOrderSpender(order);
+  const allowance =
+    allowanceCheck?.spender === spender ? allowanceCheck?.value : undefined;
   const [approvingNextPart, setApprovingNextPart] = useState(false);
   const [loadPhase, setLoadPhase] = useState<'loading' | 'ready' | 'failed'>(
     initialOrder ? 'ready' : 'loading',
@@ -173,6 +182,7 @@ function TwapOrderDetailContent({
         userAddress: targetAddress,
       });
       if (generation !== requestIdRef.current) return true;
+      // The bounded cache can omit other orders sharing this allowance.
       const matchedLocal = localOrders.find((item) => item.id === orderId);
       if (matchedLocal) {
         // Avoid estimating the same cancellation twice on each cache + server poll.
@@ -187,6 +197,7 @@ function TwapOrderDetailContent({
       if (generation !== requestIdRef.current) return true;
       const currentOrder = refreshedOrders.find((item) => item.id === orderId);
       if (currentOrder) {
+        setAllOrders(refreshedOrders);
         setOrder(currentOrder);
         setLoadPhase('ready');
         const [tokenDetailsRes, allowanceRes] = await Promise.allSettled([
@@ -221,7 +232,10 @@ function TwapOrderDetailContent({
           setWalletBalance(matchedToken?.balanceParsed);
         }
         if (allowanceRes.status === 'fulfilled') {
-          setAllowance(allowanceRes.value?.approveAmounted);
+          setAllowanceCheck({
+            spender: getOrderSpender(currentOrder),
+            value: allowanceRes.value?.approveAmounted,
+          });
         }
         return true;
       }
@@ -310,20 +324,44 @@ function TwapOrderDetailContent({
     },
   });
 
+  const retainedAllowance = useMemo(
+    () =>
+      order && allOrders
+        ? getSwapTwapOrderRetainedAllowance(order, allOrders)
+        : '0',
+    [allOrders, order],
+  );
+
+  // List data can show a warning, but only a detail check can enable approval.
+  const displayAllowance =
+    !allowanceCheck && initialOrder && getOrderSpender(initialOrder) === spender
+      ? initialFunding?.allowance
+      : allowance;
+  const displayRetainedAllowance =
+    !allOrders && initialFunding
+      ? initialFunding.retainedAllowance
+      : retainedAllowance;
   const nextPartWarning = useMemo(
     () =>
       order
         ? evaluateTwapNextPartWarning({
             order,
             walletBalance,
-            allowance,
+            allowance: displayAllowance,
+            retainedAllowance: displayRetainedAllowance,
           })
         : undefined,
-    [allowance, order, walletBalance],
+    [displayAllowance, displayRetainedAllowance, order, walletBalance],
   );
 
   const handleApproveMissingAllowance = useCallback(async () => {
-    if (!order || !nextPartWarning || !resolvedAccountId || approvingNextPart) {
+    if (
+      !order ||
+      nextPartWarning?.kind !== 'allowance' ||
+      allowance === undefined ||
+      !resolvedAccountId ||
+      approvingNextPart
+    ) {
       return;
     }
     setApprovingNextPart(true);
@@ -332,8 +370,10 @@ function TwapOrderDetailContent({
         await backgroundApiProxy.serviceSwap.prepareTwapOrderApproval({
           orderId: order.id,
           accountId: resolvedAccountId,
+          expectedToken: order.fromToken.contractAddress,
           expectedSpender: getOrderSpender(order),
-          additionalSellAmount: nextPartWarning.requiredApproveAmount,
+          retainedAmount: retainedAllowance,
+          additionalSellAmount: nextPartWarning.unsoldAmount,
         });
       if (!approveInfo) {
         await loadOrderData();
@@ -358,16 +398,20 @@ function TwapOrderDetailContent({
           ),
         });
       }
+      // The shown total may be out of date.
+      void loadOrderData();
     } finally {
       setApprovingNextPart(false);
     }
   }, [
+    allowance,
     approvingNextPart,
     intl,
     loadOrderData,
     nextPartWarning,
     order,
     resolvedAccountId,
+    retainedAllowance,
   ]);
 
   const handleOpenCancelDialog = useCallback(() => {
@@ -448,6 +492,9 @@ function TwapOrderDetailContent({
   }
 
   const displayStatus = effectiveState.status;
+  const partTimes = formatTwapPartTimes(
+    effectiveState.parts.map((part) => part.validFrom),
+  );
   const orderBadge = getTwapOrderStatusBadgeConfig(displayStatus);
 
   const networkInfo = networkUtils.getLocalNetworkInfo(order.networkId);
@@ -677,7 +724,7 @@ function TwapOrderDetailContent({
               },
               {
                 amount: nextPartWarning.deficitDisplayAmount,
-                time: nextPartWarning.timeText,
+                time: formatTwapPartTimes([nextPartWarning.validFrom])[0],
               },
             )}
             action={
@@ -693,6 +740,7 @@ function TwapOrderDetailContent({
                       id: ETranslations.global_approve,
                     }),
                     isPrimaryLoading: approvingNextPart,
+                    isPrimaryDisabled: allowance === undefined,
                     onPrimaryPress: () => {
                       void handleApproveMissingAllowance();
                     },
@@ -727,7 +775,7 @@ function TwapOrderDetailContent({
             </Badge>
           </XStack>
 
-          <Progress value={progressBarPercent} size="small" />
+          <Progress value={progressBarPercent} size="small" animated={false} />
 
           <XStack flexWrap={gtMd ? 'nowrap' : 'wrap'} gap="$3">
             <TwapStatCell
@@ -772,8 +820,9 @@ function TwapOrderDetailContent({
               })}
               value={
                 isEnded
-                  ? formatTwapEndedDate(effectiveState.endTime)
+                  ? formatTwapDateTime(effectiveState.endTime)
                   : formatTwapNextPartCountdown({
+                      intl,
                       validFromSeconds: progress.nextPartTime,
                       nowMs,
                     })
@@ -806,7 +855,7 @@ function TwapOrderDetailContent({
               const partTitle = `${intl.formatMessage(
                 { id: ETranslations.swap_twap_part_number__title },
                 { number: part.index },
-              )} · ${formatTwapTimeHHmm(part.validFrom)}`;
+              )} · ${partTimes[idx]}`;
 
               return (
                 <YStack key={part.index}>
@@ -885,6 +934,7 @@ export default function TwapOrderDetailModal() {
   const {
     orderId,
     orderItem,
+    initialFunding,
     storeName = EJotaiContextStoreNames.swap,
     onTradeAgain,
     canTradeAgain = true,
@@ -900,8 +950,10 @@ export default function TwapOrderDetailModal() {
     >
       <SwapProviderMirror storeName={storeName}>
         <TwapOrderDetailContent
+          key={orderId}
           orderId={orderId}
           initialOrder={orderItem}
+          initialFunding={initialFunding}
           storeName={storeName}
           onTradeAgain={onTradeAgain}
           canTradeAgain={canTradeAgain}

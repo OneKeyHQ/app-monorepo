@@ -5586,7 +5586,7 @@
   "redemption_prize_select_placeholder__desc": "Selecionar",
   "redemption_prize_status_shipped__desc": "Use o código de rastreamento abaixo para acompanhar a entrega.",
   "redemption_prize_status_shipped__title": "Enviado",
-  "redemption_prize_status_submitted__title": "Enviado",
+  "redemption_prize_status_submitted__title": "Solicitado",
   "redemption_prize_status_submitted_physical__desc": "Os prêmios são enviados em lotes. Um código de rastreamento aparecerá aqui assim que for enviado.",
   "redemption_prize_submit__action": "Enviar",
   "redemption_prize_submit_failed__msg": "Não foi possível enviar. Tente novamente.",

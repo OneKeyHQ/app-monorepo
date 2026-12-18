@@ -1396,8 +1396,3 @@ export const {
 
 export const { atom: swapTwapOrdersAtom, use: useSwapTwapOrdersAtom } =
   contextAtom<ISwapTwapLocalOrder[]>([]);
-
-export const {
-  atom: swapTwapOrdersLoadingAtom,
-  use: useSwapTwapOrdersLoadingAtom,
-} = contextAtom<boolean>(false);
