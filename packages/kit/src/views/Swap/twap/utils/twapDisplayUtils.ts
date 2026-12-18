@@ -118,6 +118,26 @@ function formatTwapRatio(
   return formatLocalizedNumberString(rounded.shiftedBy(-decimals).toFixed());
 }
 
+/**
+ * Whether the TWAP rate reads `1 to = N from` instead of `1 from = N to`. A
+ * stablecoin is written on the right as the unit, so selling one for another
+ * token flips the default; the user's flip turns either way around.
+ */
+export function isTwapRateToBase({
+  fromToken,
+  toToken,
+  inverted,
+}: {
+  fromToken: Pick<ISwapToken, 'symbol'>;
+  toToken: Pick<ISwapToken, 'symbol'>;
+  inverted?: boolean;
+}): boolean {
+  const defaultBaseIsTo =
+    isSwapUsdStableSymbol(fromToken.symbol) &&
+    !isSwapUsdStableSymbol(toToken.symbol);
+  return inverted ? !defaultBaseIsTo : defaultBaseIsTo;
+}
+
 export function formatTwapCurrentRate({
   fromToken,
   toToken,
@@ -142,10 +162,7 @@ export function formatTwapCurrentRate({
     toAmount,
   });
   if (!rate) return undefined;
-  const defaultBaseIsTo =
-    isSwapUsdStableSymbol(fromToken.symbol) &&
-    !isSwapUsdStableSymbol(toToken.symbol);
-  const showToAsBase = inverted ? !defaultBaseIsTo : defaultBaseIsTo;
+  const showToAsBase = isTwapRateToBase({ fromToken, toToken, inverted });
   const { numerator, denominator } = rate;
   return showToAsBase
     ? `1 ${toToken.symbol} = ${formatTwapRatio(denominator, numerator)} ${fromToken.symbol}`

@@ -1,4 +1,5 @@
 import {
+  divideMarketKLineCloses,
   fillMarketKLineGaps,
   getMarketApiKLineIntervalSeconds,
   normalizeMarketApiKLineInterval,
@@ -106,5 +107,74 @@ describe('fillMarketKLineGaps', () => {
       [t0 + 900, 11],
     ];
     expect(fillMarketKLineGaps(points, undefined)).toBe(points);
+  });
+});
+
+describe('divideMarketKLineCloses', () => {
+  const t0 = 1_700_000_000;
+
+  it('divides closes that share their buckets', () => {
+    expect(
+      divideMarketKLineCloses({
+        base: [
+          [t0, 3000],
+          [t0 + 3600, 3300],
+        ],
+        quote: [
+          [t0, 15],
+          [t0 + 3600, 15],
+        ],
+      }),
+    ).toEqual([
+      [t0, 200],
+      [t0 + 3600, 220],
+    ]);
+  });
+
+  it('carries the last close of a leg across buckets it skipped', () => {
+    expect(
+      divideMarketKLineCloses({
+        base: [
+          [t0, 100],
+          [t0 + 3600, 110],
+          [t0 + 7200, 120],
+        ],
+        quote: [
+          [t0, 10],
+          [t0 + 7200, 20],
+        ],
+      }),
+    ).toEqual([
+      [t0, 10],
+      [t0 + 3600, 11],
+      [t0 + 7200, 6],
+    ]);
+  });
+
+  it('leaves out times before either leg has a close', () => {
+    expect(
+      divideMarketKLineCloses({
+        base: [
+          [t0, 100],
+          [t0 + 3600, 110],
+        ],
+        quote: [[t0 + 3600, 10]],
+      }),
+    ).toEqual([[t0 + 3600, 11]]);
+  });
+
+  it('skips a zero quote close and sorts unsorted input', () => {
+    expect(
+      divideMarketKLineCloses({
+        base: [
+          [t0 + 3600, 110],
+          [t0, 100],
+        ],
+        quote: [
+          [t0 + 3600, 10],
+          [t0, 0],
+        ],
+      }),
+    ).toEqual([[t0 + 3600, 11]]);
   });
 });

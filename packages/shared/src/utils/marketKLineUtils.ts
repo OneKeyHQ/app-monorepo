@@ -91,3 +91,55 @@ export function fillMarketKLineGaps(
   }
   return filled;
 }
+
+/**
+ * Divide two close series into one rate series: `base / quote` at each time.
+ *
+ * Two tokens' K-lines rarely share every bucket: a thin market skips buckets
+ * it did not trade in, and a fallback source keeps its own grid. So the legs
+ * are joined on the union of their timestamps, each carrying its last close
+ * forward. A time before either leg's first close has no rate and is left out
+ * rather than guessed.
+ */
+export function divideMarketKLineCloses({
+  base,
+  quote,
+}: {
+  base: readonly [number, number][];
+  quote: readonly [number, number][];
+}): [number, number][] {
+  const sortedBase = base.toSorted((a, b) => a[0] - b[0]);
+  const sortedQuote = quote.toSorted((a, b) => a[0] - b[0]);
+  const times = Array.from(
+    new Set([...sortedBase, ...sortedQuote].map(([t]) => t)),
+  ).toSorted((a, b) => a - b);
+
+  const rates: [number, number][] = [];
+  let baseCursor = 0;
+  let quoteCursor = 0;
+  let baseClose: number | undefined;
+  let quoteClose: number | undefined;
+  for (const t of times) {
+    while (baseCursor < sortedBase.length && sortedBase[baseCursor][0] <= t) {
+      baseClose = sortedBase[baseCursor][1];
+      baseCursor += 1;
+    }
+    while (
+      quoteCursor < sortedQuote.length &&
+      sortedQuote[quoteCursor][0] <= t
+    ) {
+      quoteClose = sortedQuote[quoteCursor][1];
+      quoteCursor += 1;
+    }
+    if (
+      baseClose !== undefined &&
+      quoteClose !== undefined &&
+      Number.isFinite(baseClose) &&
+      Number.isFinite(quoteClose) &&
+      quoteClose > 0
+    ) {
+      rates.push([t, baseClose / quoteClose]);
+    }
+  }
+  return rates;
+}
