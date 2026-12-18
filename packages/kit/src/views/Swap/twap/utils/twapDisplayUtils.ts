@@ -278,6 +278,25 @@ export function formatTwapDuration(intl: IntlShape, seconds: number): string {
   return `${prefix}${count}${suffix}`;
 }
 
+export function formatTwapScheduleSummary(
+  intl: IntlShape,
+  {
+    numberOfParts,
+    intervalSeconds,
+  }: { numberOfParts: number; intervalSeconds: number },
+): string {
+  // The first part starts immediately. Only the order expiry includes the last window.
+  const lastPartOffset = (numberOfParts - 1) * intervalSeconds;
+  return intl.formatMessage(
+    { id: ETranslations.swap_twap_schedule_summary__desc },
+    {
+      count: numberOfParts,
+      interval: formatTwapDuration(intl, intervalSeconds),
+      duration: formatTwapDuration(intl, lastPartOffset),
+    },
+  );
+}
+
 export interface ITwapSchedulePreviewRow {
   partNumber: number;
   // Time after the first part; undefined for the first part itself.
