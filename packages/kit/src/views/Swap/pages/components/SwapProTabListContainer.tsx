@@ -36,7 +36,6 @@ import type {
 import { useSwapProSupportNetworksTokenList } from '../../hooks/useSwapPro';
 
 import LimitOrderList from './LimitOrderList';
-import SwapHistoryClearButton from './SwapHistoryClearButton';
 import SwapMarketHistoryList from './SwapMarketHistoryList';
 import SwapProCurrentSymbolEnable from './SwapProCurrentSymbolEnable';
 import SwapProPositionsList from './SwapProPositionsList';
@@ -53,12 +52,6 @@ interface ISwapProTabListContainerProps {
   // tab, the finished ones among the trades.
   showLimitOrders?: boolean;
 }
-
-// The positions refresh once per network as they load. Hold the history's
-// props steady so those refreshes do not render every trade again.
-const HISTORY_CLEAR_ACTION = (
-  <SwapHistoryClearButton scope="swap" triggerVariant="icon" />
-);
 
 function SwapProTabListSkeleton() {
   return (
@@ -238,7 +231,7 @@ const SwapProTabListContainer = memo(
               onLimitOrderPress={
                 showLimitOrders ? onOpenOrdersClick : undefined
               }
-              firstSectionRightAction={HISTORY_CLEAR_ACTION}
+              clearScope="swap"
             />
           </XStack>
         );

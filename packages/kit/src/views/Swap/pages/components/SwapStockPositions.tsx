@@ -45,7 +45,6 @@ import {
   SWAP_DESKTOP_CARD_SHADOW_WEB_STYLE,
 } from '../../utils/swapDesktopCardShadow';
 
-import SwapHistoryClearButton from './SwapHistoryClearButton';
 import SwapMarketHistoryList from './SwapMarketHistoryList';
 import SwapPendingHistoryListComponent from './SwapPendingHistoryList';
 import SwapProPositionsList from './SwapProPositionsList';
@@ -119,11 +118,6 @@ export function useSwapStockPositions() {
 }
 
 const STOCK_TABS = [ETabName.Positions, ETabName.SwapOrderHistory] as const;
-// The trade form above renders on every keystroke and quote. Hold the
-// history's props steady so those renders do not draw every trade again.
-const STOCK_HISTORY_CLEAR_ACTION = (
-  <SwapHistoryClearButton scope="stock" triggerVariant="icon" />
-);
 
 export function SwapStockMobilePositions({
   networks,
@@ -167,7 +161,7 @@ export function SwapStockMobilePositions({
               <SwapMarketHistoryList
                 protocol={EProtocolOfExchange.STOCK}
                 isEmbeddedTab
-                firstSectionRightAction={STOCK_HISTORY_CLEAR_ACTION}
+                clearScope="stock"
               />
             </XStack>
           );

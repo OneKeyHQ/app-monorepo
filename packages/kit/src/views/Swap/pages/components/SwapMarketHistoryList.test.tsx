@@ -85,6 +85,10 @@ jest.mock('../../hooks/useSwapMarketHistoryList', () => ({
 jest.mock('./SwapHistoryTradeAgainContext', () => ({
   useSwapHistoryTradeAgainHandler: () => undefined,
 }));
+jest.mock('./SwapHistoryClearButton', () => ({
+  __esModule: true,
+  default: () => <b>clear</b>,
+}));
 jest.mock('../../components/SwapTxHistoryListCell', () => ({
   __esModule: true,
   default: ({ item }: { item: ISwapTxHistory }) => (
@@ -168,10 +172,7 @@ describe('SwapMarketHistoryList', () => {
   // Clearing removes trades only: limit orders come from the provider.
   it('offers to clear only while there are trades', () => {
     const list = (
-      <SwapMarketHistoryList
-        onLimitOrderPress={jest.fn()}
-        firstSectionRightAction={<b>clear</b>}
-      />
+      <SwapMarketHistoryList onLimitOrderPress={jest.fn()} clearScope="swap" />
     );
     const view = render(list);
     expect(screen.queryAllByText('clear')).toHaveLength(1);

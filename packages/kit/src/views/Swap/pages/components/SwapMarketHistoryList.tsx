@@ -1,5 +1,4 @@
 import { memo, useCallback, useMemo, useRef } from 'react';
-import type { ReactNode } from 'react';
 
 import { isEqual } from 'lodash';
 import { useIntl } from 'react-intl';
@@ -51,7 +50,10 @@ import {
   mixSwapHistoryWithLimitOrders,
 } from '../../utils/swapMarketHistory';
 
+import SwapHistoryClearButton from './SwapHistoryClearButton';
 import { useSwapHistoryTradeAgainHandler } from './SwapHistoryTradeAgainContext';
+
+import type { ISwapHistoryClearScope } from './SwapHistoryClearButton';
 
 interface ISectionData {
   title: string;
@@ -67,10 +69,10 @@ interface ISwapMarketHistoryListProps {
   protocol?: EProtocolOfExchange;
   // Lists finished limit orders among the trades and opens the pressed one.
   onLimitOrderPress?: (item: IFetchLimitOrderRes) => void;
-  // Rendered on the right of the FIRST section header (the latest date / pending
-  // row), so a list-level action like Clear shares the date's row instead of
-  // taking a dedicated line above the list.
-  firstSectionRightAction?: ReactNode;
+  // Shows a Clear button for this history on the right of the FIRST section
+  // header (the latest date / pending row), so it shares the date's row
+  // instead of taking a dedicated line above the list.
+  clearScope?: ISwapHistoryClearScope;
 }
 
 const SwapMarketHistoryList = ({
@@ -80,7 +82,7 @@ const SwapMarketHistoryList = ({
   isEmbeddedTab,
   protocol,
   onLimitOrderPress,
-  firstSectionRightAction,
+  clearScope,
 }: ISwapMarketHistoryListProps) => {
   const intl = useIntl();
   const { bottom } = useSafeAreaInsets();
@@ -104,17 +106,20 @@ const SwapMarketHistoryList = ({
   const { shouldShowSwapLimitOrders } = useSwapLimitOrdersLocalDataVisibility(
     swapLimitOrdersAccountIdKey,
   );
+  const showsLimitOrders = Boolean(
+    onLimitOrderPress && shouldShowSwapLimitOrders,
+  );
   // Writes to the app-wide atom hand over a new orders array even when the
   // orders are unchanged. Keep the last array until they differ, so such a
   // write does not rebuild every trade.
   const swapLimitOrdersRef = useRef(swapLimitOrders);
-  if (!isEqual(swapLimitOrdersRef.current, swapLimitOrders)) {
+  if (
+    showsLimitOrders &&
+    !isEqual(swapLimitOrdersRef.current, swapLimitOrders)
+  ) {
     swapLimitOrdersRef.current = swapLimitOrders;
   }
-  const limitOrders =
-    onLimitOrderPress && shouldShowSwapLimitOrders
-      ? swapLimitOrdersRef.current
-      : undefined;
+  const limitOrders = showsLimitOrders ? swapLimitOrdersRef.current : undefined;
   const sectionData = useMemo(() => {
     let filterData = filterSwapMarketHistoryItems({
       items: swapTxHistoryList ?? [],
@@ -307,7 +312,12 @@ const SwapMarketHistoryList = ({
                   {title}
                 </Heading>
               </XStack>
-              {isFirstSection && hasTrades ? firstSectionRightAction : null}
+              {isFirstSection && hasTrades && clearScope ? (
+                <SwapHistoryClearButton
+                  scope={clearScope}
+                  triggerVariant="icon"
+                />
+              ) : null}
             </XStack>
           );
         }}
@@ -323,8 +333,8 @@ const SwapMarketHistoryList = ({
     ),
     [
       bottom,
+      clearScope,
       emptyTitle,
-      firstSectionRightAction,
       hasTrades,
       renderItem,
       sectionData,
