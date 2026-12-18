@@ -56,6 +56,7 @@ import { ReferFriendsTestIDs } from '../../testIDs';
 import { formatInviteeDiscountFromConfig } from '../../utils';
 import { collapseNicknameMask } from '../../utils/inviterNickname';
 
+import { saveAcceptedPerpsInvite } from './acceptedPerpsInvite';
 import { getAcceptInviteViewState } from './getAcceptInviteViewState';
 import { InviterAvatar } from './InviterAvatar';
 import {
@@ -150,11 +151,14 @@ export function InvalidInviteDialogContent({
 
 export function AcceptInviteDialogContent({
   referralCode,
+  isPerpsInvite,
   lookup,
   initialPostConfig,
   closeGuard,
 }: {
   referralCode: string;
+  // The link opened Perps: a bound invite also stores the code for Perps.
+  isPerpsInvite: boolean;
   // Read before the dialog opens, so the header is final on first paint.
   lookup: IInviteCodeLookupResult;
   initialPostConfig: IInvitePostConfig | undefined;
@@ -285,13 +289,23 @@ export function AcceptInviteDialogContent({
         return navigationToMessageConfirmAsync(params);
       };
       try {
+        let isBound = false;
         await confirmBindReferralCode({
           referralCode,
           walletInfo,
           source: 'invite_link',
           navigationToMessageConfirmAsync: confirmMessageAfterClosingDialog,
           suppressErrorToast: true,
+          onSuccess: () => {
+            isBound = true;
+          },
         });
+        if (isBound && isPerpsInvite) {
+          await saveAcceptedPerpsInvite({
+            referralCode,
+            walletId: walletInfo.walletId,
+          });
+        }
         try {
           await backgroundApiProxy.serviceReferralCode.consumeInstallReferralIfBound(
             { referralCode },
@@ -333,6 +347,7 @@ export function AcceptInviteDialogContent({
       confirmBindReferralCode,
       dialogInstance,
       intl,
+      isPerpsInvite,
       navigationToMessageConfirmAsync,
       referralCode,
       refreshWalletsWithStatus,

@@ -18,7 +18,6 @@ import {
   FALLBACK_BUILDER_ADDRESS,
   FALLBACK_MAX_BUILDER_FEE,
   HYPERLIQUID_AGENT_TTL_DEFAULT,
-  HYPERLIQUID_REFERRAL_CODE,
   HYPER_LIQUID_CUSTOM_LOCAL_STORAGE_V2_PRESET,
   PERPS_FILTERED_LEDGER_TYPES,
   PERPS_NETWORK_ID,
@@ -4575,11 +4574,16 @@ export default class ServiceHyperliquid extends ServiceBase {
             );
           return cached?.reason === 'already_has_referrer';
         },
-        getReferralCode: async () => {
-          const { referralCode } =
-            await this.backgroundApi.simpleDb.perp.getPerpData();
-          return referralCode || HYPERLIQUID_REFERRAL_CODE;
-        },
+        // An invite code is used only for accounts of the wallet that
+        // accepted it.
+        getReferralCode: () =>
+          this.backgroundApi.simpleDb.perp.getReferralCodeToBind({
+            walletId: selectedAccount.accountId
+              ? accountUtils.getWalletIdFromAccountId({
+                  accountId: selectedAccount.accountId,
+                })
+              : undefined,
+          }),
         setReferrerCode: async (code) => {
           if (checkSeq !== this.perpsAccountStatusCheckSeq) {
             throw createStaleReferrerBindingError();

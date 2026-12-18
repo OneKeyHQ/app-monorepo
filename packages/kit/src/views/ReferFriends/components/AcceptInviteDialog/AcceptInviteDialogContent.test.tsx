@@ -1,0 +1,230 @@
+/**
+ * @jest-environment jsdom
+ */
+
+import type { ReactNode } from 'react';
+
+import { act, render } from '@testing-library/react';
+
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+
+import { AcceptInviteDialogContent } from './AcceptInviteDialogContent';
+
+type IConfirmBindParams = {
+  referralCode: string;
+  walletInfo: { walletId: string };
+  onSuccess?: () => void;
+};
+type IFooterProps = {
+  onConfirm?: (params: {
+    preventClose: () => void;
+    close: () => Promise<void>;
+  }) => Promise<void>;
+};
+
+const mockConfirmBindReferralCode = jest.fn<
+  Promise<void>,
+  [IConfirmBindParams]
+>();
+const mockSetAcceptedInviteReferralCode = jest.fn<
+  Promise<void>,
+  [{ walletId: string; referralCode: string }]
+>(async () => undefined);
+let mockFooterProps: IFooterProps | undefined;
+
+jest.mock('react-intl', () => ({
+  useIntl: () => ({
+    formatMessage: ({ id }: { id: string }) => id,
+  }),
+}));
+
+jest.mock('react-native', () => ({
+  StyleSheet: { hairlineWidth: 1 },
+}));
+
+jest.mock('@onekeyhq/components', () => {
+  const Container = ({ children }: { children?: ReactNode }) => (
+    <div>{children}</div>
+  );
+  return {
+    __esModule: true,
+    Dialog: {
+      Header: () => null,
+      Footer: (props: IFooterProps) => {
+        mockFooterProps = props;
+        return null;
+      },
+    },
+    Icon: () => null,
+    Select: () => null,
+    SizableText: Container,
+    Skeleton: () => null,
+    Toast: { error: jest.fn(), success: jest.fn() },
+    XStack: Container,
+    YStack: Container,
+    useDialogInstance: () => ({ close: jest.fn(async () => undefined) }),
+  };
+});
+
+jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
+  __esModule: true,
+  default: {
+    serviceReferralCode: {
+      consumeInstallReferralIfBound: jest.fn(async () => false),
+      fetchLatestPostConfigQuietly: jest.fn(async () => undefined),
+    },
+    simpleDb: {
+      perp: {
+        setAcceptedInviteReferralCode: (params: {
+          walletId: string;
+          referralCode: string;
+        }) => mockSetAcceptedInviteReferralCode(params),
+      },
+    },
+  },
+}));
+
+jest.mock('@onekeyhq/kit/src/components/WalletAvatar/WalletAvatar', () => ({
+  WalletAvatar: () => null,
+}));
+
+jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
+  __esModule: true,
+  default: () => ({ pushModal: jest.fn() }),
+}));
+
+jest.mock('@onekeyhq/kit/src/hooks/useSignatureConfirm', () => ({
+  useSignatureConfirm: () => ({
+    navigationToMessageConfirmAsync: jest.fn(),
+  }),
+}));
+
+jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => ({
+  useActiveAccount: () => ({
+    activeAccount: { wallet: { id: 'hd-1' } },
+  }),
+}));
+
+jest.mock('@onekeyhq/shared/src/eventBus/appEventBus', () => ({
+  EAppEventBusNames: {
+    ReferralPostConfigUpdated: 'ReferralPostConfigUpdated',
+  },
+  appEventBus: { on: jest.fn(), off: jest.fn() },
+}));
+
+jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
+  defaultLogger: {
+    app: { error: { log: jest.fn() } },
+    referral: { page: { clickAcceptInviteButton: jest.fn() } },
+  },
+}));
+
+jest.mock('../../hooks/useWalletBoundReferralCode', () => {
+  const wallet = { id: 'hd-1', name: 'Wallet 1' };
+  return {
+    useWalletBoundReferralCode: () => ({
+      confirmBindReferralCode: mockConfirmBindReferralCode,
+    }),
+    useFetchWalletsWithBoundStatus: () => ({
+      walletsWithStatus: [
+        {
+          wallet,
+          walletInfo: {
+            wallet,
+            walletId: 'hd-1',
+            accountId: "hd-1--m/44'/60'/0'/0/0",
+            address: '0x0000000000000000000000000000000000000001',
+            networkId: 'evm--1',
+            isBtcOnlyWallet: false,
+          },
+          isBound: false,
+          status: 'bindable',
+        },
+      ],
+      isWalletReadFailed: false,
+      refreshWalletsWithStatus: jest.fn(),
+    }),
+  };
+});
+
+jest.mock('./InviterAvatar', () => ({
+  InviterAvatar: () => null,
+}));
+
+async function acceptInvite({ isPerpsInvite }: { isPerpsInvite: boolean }) {
+  render(
+    <AcceptInviteDialogContent
+      referralCode="R7EKUT"
+      isPerpsInvite={isPerpsInvite}
+      lookup={{ validity: 'valid', profile: null }}
+      initialPostConfig={undefined}
+      closeGuard={{ isBinding: false }}
+    />,
+  );
+  const preventClose = jest.fn();
+  await act(async () => {
+    await mockFooterProps?.onConfirm?.({
+      preventClose,
+      close: async () => undefined,
+    });
+  });
+  return { preventClose };
+}
+
+describe('AcceptInviteDialogContent accept', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockFooterProps = undefined;
+  });
+
+  it('stores the code for the accepting wallet after a Perps invite is bound', async () => {
+    mockConfirmBindReferralCode.mockImplementationOnce(async (params) => {
+      params.onSuccess?.();
+    });
+
+    await acceptInvite({ isPerpsInvite: true });
+
+    expect(mockConfirmBindReferralCode).toHaveBeenCalledWith(
+      expect.objectContaining({
+        referralCode: 'R7EKUT',
+        walletInfo: expect.objectContaining({ walletId: 'hd-1' }),
+      }),
+    );
+    expect(mockSetAcceptedInviteReferralCode).toHaveBeenCalledTimes(1);
+    const args = mockSetAcceptedInviteReferralCode.mock.calls[0];
+    expect(args).toEqual([{ walletId: 'hd-1', referralCode: 'R7EKUT' }]);
+    // iOS, Android and the extension send the arguments as JSON.
+    expect(JSON.parse(JSON.stringify(args))).toEqual(args);
+  });
+
+  it('stores nothing for Perps when the invite came from another page', async () => {
+    mockConfirmBindReferralCode.mockImplementationOnce(async (params) => {
+      params.onSuccess?.();
+    });
+
+    await acceptInvite({ isPerpsInvite: false });
+
+    expect(mockConfirmBindReferralCode).toHaveBeenCalledTimes(1);
+    expect(mockSetAcceptedInviteReferralCode).not.toHaveBeenCalled();
+  });
+
+  it('stores nothing when the bind returns without binding', async () => {
+    mockConfirmBindReferralCode.mockResolvedValueOnce(undefined);
+
+    await acceptInvite({ isPerpsInvite: true });
+
+    expect(mockConfirmBindReferralCode).toHaveBeenCalledTimes(1);
+    expect(mockSetAcceptedInviteReferralCode).not.toHaveBeenCalled();
+  });
+
+  it('stores nothing when the bind fails', async () => {
+    mockConfirmBindReferralCode.mockRejectedValueOnce(
+      new OneKeyLocalError('Failed to sign message'),
+    );
+
+    const { preventClose } = await acceptInvite({ isPerpsInvite: true });
+
+    expect(preventClose).toHaveBeenCalled();
+    expect(mockSetAcceptedInviteReferralCode).not.toHaveBeenCalled();
+  });
+});
