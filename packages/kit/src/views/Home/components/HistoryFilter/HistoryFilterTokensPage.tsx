@@ -30,6 +30,7 @@ import {
   useHistoryFilterDerived,
 } from './HistoryFilterContext';
 import {
+  AllTokensIcon,
   HISTORY_FILTER_MAX_TOKEN_ROWS,
   HISTORY_FILTER_ROW_FOCUS_RING,
   pressableButtonProps,
@@ -155,8 +156,7 @@ function HistoryFilterTokensContent({
             onPress={() => pick(undefined)}
             testID="history-filter-tokens-all"
           >
-            {/* The icon slot stays empty so "All" starts where the names do. */}
-            <Stack w="$10" />
+            <AllTokensIcon tokens={tokens} />
             <SizableText size="$bodyLgMedium" flex={1} numberOfLines={1}>
               {intl.formatMessage({ id: ETranslations.global_all })}
             </SizableText>
