@@ -40,13 +40,13 @@ import {
   PrizeFormField,
   emptyPrizeAnswer,
 } from '../../prize/components/PrizeFieldControl';
+import { parsePrizePhone } from '../../prize/phone';
+import { toSubmitAnswers } from '../../prize/submit';
 import {
   carryOverAnswer,
   isLargeToSmallAddress,
-  phoneNationalDigits,
   pickDefaultCountry,
   splitShippingLabel,
-  toSubmitAnswers,
 } from '../../prize/utils';
 
 import type { RouteProp } from '@react-navigation/core';
@@ -108,8 +108,8 @@ function formatAnswer(
   if (value === undefined || typeof value === 'boolean') return undefined;
   if (field.type === 'phone') {
     const phone = value as IPrizePhoneValue;
-    const digits = phoneNationalDigits(phone);
-    return digits ? `${phone.dialCode} ${digits}` : undefined;
+    // The number as it will be sent, in international form.
+    return parsePrizePhone(phone)?.formatInternational();
   }
   if (field.type === 'address') {
     const a = value as IPrizeAddressValue;

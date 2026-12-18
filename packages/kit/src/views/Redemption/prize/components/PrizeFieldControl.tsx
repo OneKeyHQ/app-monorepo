@@ -22,11 +22,8 @@ import type {
 } from '@onekeyhq/shared/src/referralCode/prizeClaim';
 
 import { RedemptionTestIDs } from '../../testIDs';
-import {
-  isCityOptional,
-  isLargeToSmallAddress,
-  phoneNationalDigits,
-} from '../utils';
+import { parsePrizePhone } from '../phone';
+import { isCityOptional, isLargeToSmallAddress } from '../utils';
 
 import type { IntlShape } from 'react-intl';
 
@@ -115,14 +112,18 @@ export function validatePrizeField(
     }
     case 'phone': {
       const phone = value as IPrizePhoneValue;
-      // Check the digits that are sent, not the ones typed.
-      const localDigits = phoneNationalDigits(phone);
-      if (!phone.dialCode || !/[1-9]/.test(localDigits)) {
+      // Check the number that is sent, not the digits as typed.
+      const parsed = parsePrizePhone(phone);
+      if (!phone.dialCode || !parsed?.isPossible()) {
         return intl.formatMessage({
           id: ETranslations.redemption_prize_phone_invalid__msg,
         });
       }
-      return validateLength({ ...field, pattern: 'digits' }, localDigits, intl);
+      return validateLength(
+        { ...field, pattern: 'digits' },
+        parsed.nationalNumber,
+        intl,
+      );
     }
     case 'address': {
       const address = value as IPrizeAddressValue;
