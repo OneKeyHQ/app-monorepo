@@ -157,10 +157,12 @@ describe('twapDisplayUtils', () => {
       });
 
     it('uses the stablecoin as quote when only the bought token is one', () => {
-      expect(average('WETH', 'USDC', '1', '2000')).toBe('2,000 USDC');
-      expect(average('USDC', 'WBTC', '110500', '1')).toBe('110,500 USDC');
-      expect(average('WETH', 'WBTC', '20', '1')).toBe('20 WETH');
-      expect(average('USDT', 'USDC', '1', '1')).toBe('1 USDT');
+      expect(average('WETH', 'USDC', '1', '2000')).toBe('1 WETH = 2,000 USDC');
+      expect(average('USDC', 'WBTC', '110500', '1')).toBe(
+        '1 WBTC = 110,500 USDC',
+      );
+      expect(average('WETH', 'WBTC', '20', '1')).toBe('1 WBTC = 20 WETH');
+      expect(average('USDT', 'USDC', '1', '1')).toBe('1 USDC = 1 USDT');
       expect(average('WETH', 'USDC', '0', '1')).toBeUndefined();
       expect(average('WETH', 'USDC', '1', '0')).toBeUndefined();
       expect(average('WETH', 'USDC', '1', 'invalid')).toBeUndefined();
@@ -169,13 +171,13 @@ describe('twapDisplayUtils', () => {
     it('rounds actual fills once, keeping small prices and full units', () => {
       const priceOf = (sell: string, buy = '1') =>
         average('XYZ', 'USDC', sell, buy);
-      expect(priceOf('100000')).toBe('0.00001 USDC');
-      expect(priceOf('2500000')).toBe('0.0000004 USDC');
-      expect(priceOf('3')).toBe('0.3333 USDC');
-      expect(priceOf('1000000000', '123456789')).toBe('0.1235 USDC');
-      expect(priceOf('1000000', '1234567891')).toBe('1,234.5679 USDC');
-      expect(priceOf('100000', '123445')).toBe('1.2345 USDC');
-      expect(priceOf('1', '1000000000')).toBe('1,000,000,000 USDC');
+      expect(priceOf('100000')).toBe('1 XYZ = 0.00001 USDC');
+      expect(priceOf('2500000')).toBe('1 XYZ = 0.0000004 USDC');
+      expect(priceOf('3')).toBe('1 XYZ = 0.3333 USDC');
+      expect(priceOf('1000000000', '123456789')).toBe('1 XYZ = 0.1235 USDC');
+      expect(priceOf('1000000', '1234567891')).toBe('1 XYZ = 1,234.5679 USDC');
+      expect(priceOf('100000', '123445')).toBe('1 XYZ = 1.2345 USDC');
+      expect(priceOf('1', '1000000000')).toBe('1 XYZ = 1,000,000,000 USDC');
     });
   });
 

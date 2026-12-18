@@ -111,7 +111,12 @@ jest.mock('@onekeyhq/components', () => {
     Image: Object.assign(() => null, { Fallback: Box }),
     Skeleton: () => null,
     NumberSizeableText: Box,
-    SizableText: Box,
+    SizableText: ({
+      children,
+      numberOfLines,
+    }: PropsWithChildren<{ numberOfLines?: number }>) => (
+      <div data-lines={numberOfLines}>{children}</div>
+    ),
     YStack: Box,
     XStack: Box,
     Badge: Box,
@@ -428,7 +433,8 @@ describe('TWAP order details', () => {
         render(<TwapOrderDetailModal />);
       });
       expect(screen.getByText(wide ? '5% · ≥ 0.00001' : '5%')).toBeTruthy();
-      expect(screen.getByText('0.000012 USDC')).toBeTruthy();
+      const fill = screen.getByText('1 PEPE = 0.000012 USDC');
+      expect(fill.hasAttribute('data-lines')).toBe(false);
     },
   );
 
@@ -452,7 +458,9 @@ describe('TWAP order details', () => {
       await act(async () => {
         render(<TwapOrderDetailModal />);
       });
-      expect(screen.getByText('0.000000000000000000001 USDC')).toBeTruthy();
+      expect(
+        screen.getByText('1 XYZ = 0.000000000000000000001 USDC'),
+      ).toBeTruthy();
     },
   );
 
@@ -494,6 +502,10 @@ describe('TWAP order details', () => {
       render(<TwapOrderDetailModal />);
     });
     expect(screen.getByText('Part 1')).toBeTruthy();
+    expect(
+      screen.getByText(ETranslations.swap_twap_avg_price__title)
+        .nextElementSibling?.textContent,
+    ).toBe('–');
     expect(screen.getByText('--')).toBeTruthy();
     expect(screen.getAllByText(/ · --$/)).toHaveLength(6);
     expect(

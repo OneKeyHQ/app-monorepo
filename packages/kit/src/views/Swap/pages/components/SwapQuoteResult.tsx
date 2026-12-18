@@ -58,6 +58,7 @@ import SwapApprovingItem from '../../components/SwapApprovingItem';
 import SwapCommonInfoItem from '../../components/SwapCommonInfoItem';
 import SwapProviderInfoItem from '../../components/SwapProviderInfoItem';
 import SwapQuoteResultRate from '../../components/SwapQuoteResultRate';
+import SwapRefreshButton from '../../components/SwapRefreshButton';
 import { useSwapAddressInfo } from '../../hooks/useSwapAccount';
 import { useSwapLimitConfigMaps } from '../../hooks/useSwapGlobal';
 import { useSwapSlippageActions } from '../../hooks/useSwapSlippageActions';
@@ -86,11 +87,13 @@ const SWAP_ACCORDION_VALUE = 'swap_accordion_value';
 function SwapQuoteResultAccordion({
   children,
   disabled,
+  refreshAction,
   renderTrigger,
   footer,
 }: {
   children: ReactNode;
   disabled: boolean;
+  refreshAction?: () => void;
   renderTrigger: (open: boolean) => ReactNode;
   footer?: ReactNode;
 }) {
@@ -113,17 +116,25 @@ function SwapQuoteResultAccordion({
         onValueChange={onValueChange}
       >
         <Accordion.Item value={SWAP_ACCORDION_VALUE}>
-          <Accordion.Trigger
-            unstyled
-            testID={SwapTestIDs.quoteDetailsToggle}
-            borderWidth={0}
-            bg="$transparent"
-            p="$0"
-            cursor="pointer"
-            disabled={disabled}
-          >
-            {({ open }: { open: boolean }) => renderTrigger(open)}
-          </Accordion.Trigger>
+          <XStack alignItems="center" gap="$1">
+            {refreshAction ? (
+              <SwapRefreshButton refreshAction={refreshAction} />
+            ) : null}
+            <Accordion.Trigger
+              unstyled
+              {...(platformEnv.isNative ? {} : { type: 'button' })}
+              testID={SwapTestIDs.quoteDetailsToggle}
+              flex={1}
+              minWidth={0}
+              borderWidth={0}
+              bg="$transparent"
+              p="$0"
+              cursor="pointer"
+              disabled={disabled}
+            >
+              {({ open }: { open: boolean }) => renderTrigger(open)}
+            </Accordion.Trigger>
+          </XStack>
           <HeightTransition hide={!isOpen}>
             <Accordion.Content
               forceMount
@@ -391,6 +402,7 @@ const SwapQuoteResult = ({
   ) {
     return (
       <SwapQuoteResultAccordion
+        refreshAction={isQuotePresentationLoading ? undefined : refreshAction}
         disabled={
           !quoteResultForDisplay?.info.provider ||
           swapQuoteLoading ||
@@ -428,7 +440,6 @@ const SwapQuoteResult = ({
             providerIcon={quoteResultForDisplay?.info.providerLogo ?? ''}
             isLoading={isQuotePresentationLoading}
             showNoProvider={showNoProvider}
-            refreshAction={refreshAction}
             canOpenResult={Boolean(quoteResultForDisplay?.info.provider)}
             openResult={open}
           />

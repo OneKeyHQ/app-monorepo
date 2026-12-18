@@ -99,10 +99,12 @@ function TwapStatCell({
   label,
   value,
   flexBasis,
+  wrapValue,
 }: {
   label: string;
   value: string;
   flexBasis?: number | `${number}%`;
+  wrapValue?: boolean;
 }) {
   return (
     <YStack
@@ -114,7 +116,12 @@ function TwapStatCell({
       <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
         {label}
       </SizableText>
-      <SizableText size="$bodyMdMedium" color="$text" numberOfLines={1}>
+      <SizableText
+        size="$bodyMdMedium"
+        color="$text"
+        numberOfLines={wrapValue ? undefined : 1}
+        $platform-web={wrapValue ? { overflowWrap: 'anywhere' } : undefined}
+      >
         {value}
       </SizableText>
     </YStack>
@@ -766,6 +773,7 @@ function TwapOrderDetailContent({
                 id: ETranslations.swap_twap_avg_price__title,
               })}
               value={avgPrice ?? '–'}
+              wrapValue
               flexBasis={gtMd ? undefined : '47%'}
             />
             <TwapStatCell
