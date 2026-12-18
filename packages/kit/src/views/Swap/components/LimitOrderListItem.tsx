@@ -25,6 +25,7 @@ const LimitOrderListItem = ({
   return (
     <XStack mb="$2">
       <LimitOrderCard
+        key={item.orderId}
         testID={testID}
         item={item}
         hiddenCreateTime
