@@ -187,13 +187,11 @@ export function SwapStockPositions({
   const { currentStockToken } = useSwapStockTradeContext();
   const selection = useSwapStockSelection();
   const matchesListing = useCallback(
-    (token: ISwapToken, includeTicker: boolean) =>
+    (token: ISwapToken) =>
       Boolean(
         stockId &&
         (resolveMarketStockId(token) === stockId ||
-          (includeTicker &&
-            token.stock?.underlyingAssetTicker?.trim().toUpperCase() ===
-              stockId)),
+          token.stock?.underlyingAssetTicker?.trim().toUpperCase() === stockId),
       ) ||
       tokenVariants.some((variant) =>
         equalTokenNoCaseSensitive({ token1: variant, token2: token }),
@@ -212,7 +210,7 @@ export function SwapStockPositions({
       const shouldFillStockId =
         !resolveMarketStockId(token) &&
         listingId &&
-        (matchesTicket || (token.stock && matchesListing(token, true)));
+        (matchesTicket || (token.stock && matchesListing(token)));
       void selection?.selectToken(
         shouldFillStockId
           ? {
@@ -233,7 +231,7 @@ export function SwapStockPositions({
                 token1: token,
                 token2: currentStockToken,
               }) ||
-              (Boolean(stockId) && matchesListing(token, true)),
+              (Boolean(stockId) && matchesListing(token)),
           )
         : undefined,
     [
