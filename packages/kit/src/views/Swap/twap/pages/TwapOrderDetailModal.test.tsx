@@ -3,14 +3,16 @@ import type { PropsWithChildren, ReactElement } from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
+import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import {
   COMPOSABLE_COW_POLLER_ADDRESS,
+  COW_VAULT_RELAYER_ADDRESS,
   ESwapTwapPartStatus,
-} from '@onekeyhq/shared/types/swap/twapTypes';
-import type {
-  ISwapTwapLocalOrder,
-  ISwapTwapOrderState,
+  type ISwapTwapEvmTx,
+  type ISwapTwapLocalOrder,
+  type ISwapTwapOrderFunding,
 } from '@onekeyhq/shared/types/swap/twapTypes';
 import { ESwapTxHistoryStatus } from '@onekeyhq/shared/types/swap/types';
 
@@ -18,7 +20,7 @@ import { resolveTwapEffectiveOrderState } from '../utils/twapDisplayUtils';
 
 import TwapOrderDetailModal from './TwapOrderDetailModal';
 
-const mockOrder = {
+const mockOrder: ISwapTwapLocalOrder = {
   id: 'order-1',
   networkId: 'evm--1',
   userAddress: '0x1234',
@@ -26,21 +28,31 @@ const mockOrder = {
   twapSalt: 'salt',
   twapStaticInput: 'input',
   createdAt: 1_700_000_000_000,
-  fromToken: { symbol: 'USDT', decimals: 6, contractAddress: '0x01' },
-  toToken: { symbol: 'USDC', decimals: 6, contractAddress: '0x02' },
+  createTxId: '0xcreate',
+  fromToken: {
+    networkId: 'evm--1',
+    symbol: 'USDT',
+    decimals: 6,
+    contractAddress: '0x01',
+  },
+  toToken: {
+    networkId: 'evm--1',
+    symbol: 'USDC',
+    decimals: 6,
+    contractAddress: '0x02',
+  },
   fromTokenAmount: '3',
   numberOfParts: 6,
   timeBetweenParts: 3600,
 };
-let mockSnapshot: typeof mockOrder & {
-  lastStateUpdatedAt?: number;
-  cancelTxId?: string;
-  lastState?: ISwapTwapOrderState;
-};
 let mockOffline = false;
+let mockSnapshot: ISwapTwapLocalOrder;
+let mockInitialOrder: ISwapTwapLocalOrder;
+let mockInitialFunding: ISwapTwapOrderFunding | undefined;
 let mockCurrency: { symbol: string; id: string };
 type IFee = { common: { fee: string } };
 const mockEstimate = jest.fn<Promise<IFee>, []>();
+const mockBuildRemoveTx = jest.fn<Promise<ISwapTwapEvmTx>, []>();
 const mockPop = jest.fn();
 const mockFocused = jest.fn();
 const mockSend = jest.fn<Promise<{ txid: string }>, [unknown]>();
@@ -52,7 +64,7 @@ const mockAllowance = jest.fn<
 type ICloseInfo = { flag?: string };
 const mockClose = jest.fn<void, [ICloseInfo?]>();
 const mockPrepareApproval = jest.fn<Promise<{ amount: string }>, [unknown]>();
-let mockOtherOrders: (typeof mockOrder)[] = [];
+let mockOtherOrders: ISwapTwapLocalOrder[] = [];
 
 jest.mock('@onekeyhq/components', () => {
   const Box = ({ children }: PropsWithChildren) => <div>{children}</div>;
@@ -104,17 +116,30 @@ jest.mock('@onekeyhq/components', () => {
     YStack: Box,
     XStack: Box,
     Badge: Box,
-    Progress: () => null,
+    Progress: ({ value, animated }: { value: number; animated?: boolean }) => (
+      <progress max={100} value={value} data-animated={String(animated)} />
+    ),
     Notice: ({
+      title,
       description,
       action,
     }: {
+      title: string;
       description: string;
-      action?: { primary: string; onPrimaryPress?: () => void };
+      action?: {
+        primary: string;
+        onPrimaryPress?: () => void;
+        isPrimaryDisabled?: boolean;
+      };
     }) => (
       <div>
+        <div>{title}</div>
         <div>{description}</div>
-        <button type="button" onClick={action?.onPrimaryPress}>
+        <button
+          type="button"
+          disabled={action?.isPrimaryDisabled}
+          onClick={action?.onPrimaryPress}
+        >
           {action?.primary}
         </button>
       </div>
@@ -124,7 +149,13 @@ jest.mock('@onekeyhq/components', () => {
   };
 });
 jest.mock('@react-navigation/core', () => ({
-  useRoute: () => ({ params: { orderId: mockOrder.id, orderItem: mockOrder } }),
+  useRoute: () => ({
+    params: {
+      orderId: mockInitialOrder.id,
+      orderItem: mockInitialOrder,
+      initialFunding: mockInitialFunding,
+    },
+  }),
   useNavigation: () => ({ isFocused: mockFocused }),
 }));
 jest.mock('react-intl', () => ({
@@ -188,7 +219,9 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
       mockSnapshot = { ...mockSnapshot, lastStateUpdatedAt: Date.now() };
       return [mockSnapshot, ...mockOtherOrders];
     },
-    fetchSwapTokenDetails: async () => [],
+    fetchSwapTokenDetails: async () => [
+      { ...mockOrder.fromToken, balanceParsed: '5' },
+    ],
     fetchApproveAllowanceForDisplay: () => mockAllowance(),
     computeTwapRequiredAllowance: async () => ({
       retainedAmount: '0',
@@ -200,7 +233,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
     },
     fetchTxState: () => mockReceipt(),
     prepareTwapOrderApproval: (params: unknown) => mockPrepareApproval(params),
-    buildTwapRemoveTx: async () => ({ to: '0x02', data: '0x01', value: '0' }),
+    buildTwapRemoveTx: () => mockBuildRemoveTx(),
   },
   serviceSend: { prepareSendConfirmUnsignedTx: async () => ({}) },
   serviceGas: {
@@ -221,14 +254,22 @@ describe('TWAP order details', () => {
     jest.resetAllMocks();
     mockFocused.mockReturnValue(true);
     mockCurrency = { symbol: '$', id: 'usd' };
+    mockInitialOrder = mockOrder;
+    mockInitialFunding = undefined;
     mockSnapshot = mockOrder;
     mockOffline = false;
     mockOtherOrders = [];
     mockPrepareApproval.mockResolvedValue({ amount: '0' });
+    mockBuildRemoveTx.mockResolvedValue({
+      to: '0x02',
+      data: '0x01',
+      value: '0',
+    });
     mockEstimate.mockResolvedValue({ common: { fee: '0.45' } });
   });
 
   afterEach(() => {
+    jest.restoreAllMocks();
     jest.useRealTimers();
   });
 
@@ -278,6 +319,8 @@ describe('TWAP order details', () => {
 
   it('returns after sending a cancellation that needs no revoke', async () => {
     const { confirm } = await openCancel('0');
+    // The confirmation dialog must build its own transaction before sending.
+    expect(mockBuildRemoveTx).toHaveBeenCalledTimes(2);
     await act(async () => {
       fireEvent.click(confirm);
     });
@@ -342,20 +385,168 @@ describe('TWAP order details', () => {
     expect(mockSend).not.toHaveBeenCalled();
   });
 
+  it('shows the list warning and progress before the first refresh and keeps the fee line in place', async () => {
+    mockInitialOrder = {
+      ...mockOrder,
+      lastState: {
+        ...resolveTwapEffectiveOrderState(mockOrder),
+        filledParts: 3,
+      },
+    };
+    mockSnapshot = mockInitialOrder;
+    mockInitialFunding = { balance: '0', retainedAllowance: '0' };
+    const fee = Promise.withResolvers<IFee>();
+    mockEstimate.mockReturnValue(fee.promise);
+    render(<TwapOrderDetailModal />);
+    expect(
+      screen.getByText(
+        ETranslations.swap_twap_insufficient_balance_for_part__title,
+      ),
+    ).toBeTruthy();
+    const progress = screen.getByRole('progressbar');
+    expect(progress.getAttribute('value')).toBe('50');
+    expect(progress.getAttribute('data-animated')).toBe('false');
+    const caption = screen.getByText('—');
+    await act(async () => fee.resolve({ common: { fee: '0.51' } }));
+    expect(mockEstimate).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('$0.51')).toBe(caption);
+    expect(
+      screen.queryByText(
+        ETranslations.swap_twap_insufficient_balance_for_part__title,
+      ),
+    ).toBeNull();
+    expect(mockBuildRemoveTx).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the list total through an empty cache until the wallet refresh confirms no other orders', async () => {
+    mockInitialOrder = {
+      ...mockOrder,
+      lastState: resolveTwapEffectiveOrderState(mockOrder),
+    };
+    mockInitialFunding = { allowance: '0', retainedAllowance: '12' };
+    const refresh = Promise.withResolvers<ISwapTwapLocalOrder[]>();
+    jest
+      .spyOn(backgroundApiProxy.serviceSwap, 'getTwapOrders')
+      .mockResolvedValueOnce([]);
+    const refreshOrders = jest
+      .spyOn(backgroundApiProxy.serviceSwap, 'refreshTwapOrders')
+      .mockReturnValueOnce(refresh.promise);
+    mockAllowance.mockResolvedValue({
+      approveAmounted: '0',
+      allowanceTarget: COMPOSABLE_COW_POLLER_ADDRESS,
+    });
+
+    await act(async () => {
+      render(<TwapOrderDetailModal />);
+    });
+    expect(refreshOrders).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/^15 USDT before /)).toBeTruthy();
+    expect(
+      screen.getByText(ETranslations.global_approve).hasAttribute('disabled'),
+    ).toBe(true);
+
+    await act(async () => refresh.resolve([mockInitialOrder]));
+    expect(screen.getByText(/^3 USDT before /)).toBeTruthy();
+    expect(
+      screen.getByText(ETranslations.global_approve).hasAttribute('disabled'),
+    ).toBe(false);
+  });
+
+  it('keeps a list allowance warning display-only until the detail check settles', async () => {
+    mockInitialOrder = {
+      ...mockOrder,
+      lastState: resolveTwapEffectiveOrderState(mockOrder),
+    };
+    mockSnapshot = mockInitialOrder;
+    mockInitialFunding = { allowance: '0', retainedAllowance: '12' };
+    mockOtherOrders = [{ ...mockOrder, id: 'order-2', fromTokenAmount: '12' }];
+    const allowance = Promise.withResolvers<{
+      approveAmounted: string;
+      allowanceTarget: string;
+    }>();
+    mockAllowance.mockReturnValue(allowance.promise);
+    render(<TwapOrderDetailModal />);
+    expect(
+      screen.getByText(
+        ETranslations.swap_twap_insufficient_allowance_for_part__title,
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText(/^15 USDT before /)).toBeTruthy();
+    const approve = screen.getByText(ETranslations.global_approve);
+    expect(approve.hasAttribute('disabled')).toBe(true);
+    await act(async () =>
+      allowance.resolve({
+        approveAmounted: '0',
+        allowanceTarget: COMPOSABLE_COW_POLLER_ADDRESS,
+      }),
+    );
+    expect(approve.hasAttribute('disabled')).toBe(false);
+    expect(screen.getByText(/^15 USDT before /)).toBeTruthy();
+    mockSnapshot = {
+      ...mockSnapshot,
+      allowanceTarget: COW_VAULT_RELAYER_ADDRESS,
+    };
+    mockAllowance.mockRejectedValue(new Error('allowance unavailable'));
+    await poll();
+    expect(
+      screen.queryByText(
+        ETranslations.swap_twap_insufficient_allowance_for_part__title,
+      ),
+    ).toBeNull();
+    expect(mockSend).not.toHaveBeenCalled();
+  });
+
+  it('shares the in-flight cancel preview across the initial refresh and polls', async () => {
+    const build = Promise.withResolvers<ISwapTwapEvmTx>();
+    mockBuildRemoveTx.mockReturnValue(build.promise);
+    await act(async () => {
+      render(<TwapOrderDetailModal />);
+    });
+    await poll();
+    expect(mockBuildRemoveTx).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      build.resolve({ to: '0x02', data: '0x01', value: '0' });
+    });
+    expect(screen.getByText('$0.45')).toBeTruthy();
+    expect(mockEstimate).toHaveBeenCalledTimes(1);
+    expect(mockSend).not.toHaveBeenCalled();
+  });
+
+  it('does not retry a failed preview on every poll and starts fresh on reopen', async () => {
+    mockBuildRemoveTx.mockRejectedValueOnce(new Error('unavailable'));
+    const view = render(<TwapOrderDetailModal />);
+    await poll();
+    expect(mockBuildRemoveTx).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/^\$/)).toBeNull();
+    expect(screen.getByText('—')).toBeTruthy();
+    view.unmount();
+    render(<TwapOrderDetailModal />);
+    expect(await screen.findByText('$0.45')).toBeTruthy();
+    expect(mockBuildRemoveTx).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps the caption mounted through a poll and replaces the fee when ready', async () => {
     render(<TwapOrderDetailModal />);
     const caption = await screen.findByText('$0.45');
     const refresh = Promise.withResolvers<IFee>();
     mockEstimate.mockReturnValue(refresh.promise);
     await poll();
+    expect(mockEstimate).toHaveBeenCalledTimes(2);
     expect(screen.queryByText('$0.45')).toBe(caption);
     await act(async () => {
       refresh.resolve({ common: { fee: '0.51' } });
     });
     expect(screen.getByText('$0.51')).toBe(caption);
+    expect(mockBuildRemoveTx).toHaveBeenCalledTimes(1);
     mockSnapshot = { ...mockSnapshot, cancelTxId: '0x123' };
     await poll();
     expect(screen.queryByText('$0.51')).toBeNull();
+    expect(
+      screen
+        .getByTestId('swap-twap-detail-cancel-btn')
+        .getAttribute('aria-busy'),
+    ).toBe('true');
+    expect(mockBuildRemoveTx).toHaveBeenCalledTimes(1);
   });
 
   async function openUnapproved() {
@@ -368,9 +559,7 @@ describe('TWAP order details', () => {
       ...mockOrder,
       createdAt: new Date(2026, 11, 17, 23, 58).getTime(),
     };
-    const state = resolveTwapEffectiveOrderState(
-      order as unknown as ISwapTwapLocalOrder,
-    );
+    const state = resolveTwapEffectiveOrderState(order);
     mockSnapshot = {
       ...order,
       lastState: {
@@ -402,6 +591,13 @@ describe('TWAP order details', () => {
     await openUnapproved();
     expect(screen.getByText('15 USDT before 23:58')).toBeTruthy();
 
+    // The bounded local cache no longer contains the sibling order.
+    mockOtherOrders = [];
+    mockOffline = true;
+    await poll();
+    expect(screen.getByText('15 USDT before 23:58')).toBeTruthy();
+    mockOffline = false;
+
     // The other order sold a part in the meantime: ask for the new total first.
     mockPrepareApproval.mockRejectedValue(new Error('changed'));
     mockOtherOrders = [{ ...mockOrder, id: 'order-2', fromTokenAmount: '10' }];
@@ -428,15 +624,18 @@ describe('TWAP order details', () => {
       render(<TwapOrderDetailModal />);
     });
     expect(screen.queryByText(/^\$/)).toBeNull();
+    const placeholder = screen.getByText('—');
     mockEstimate.mockResolvedValue({ common: { fee: '0.45' } });
     await poll();
     const caption = screen.getByText('$0.45');
+    expect(caption).toBe(placeholder);
     mockEstimate.mockRejectedValue(new Error('refresh unavailable'));
     await poll();
     expect(screen.queryByText('$0.45')).toBe(caption);
     mockSnapshot = { ...mockSnapshot, accountId: 'other' };
     await poll();
     expect(screen.queryByText('$0.45')).toBeNull();
+    expect(mockBuildRemoveTx).toHaveBeenCalledTimes(2);
   });
 
   it('discards a late estimate when the fiat currency changes even with the same symbol', async () => {
@@ -458,5 +657,6 @@ describe('TWAP order details', () => {
     });
     expect(screen.getByText('$0.62')).toBeTruthy();
     expect(screen.queryByText('$0.49')).toBeNull();
+    expect(mockBuildRemoveTx).toHaveBeenCalledTimes(1);
   });
 });

@@ -154,7 +154,9 @@ jest.mock('./hooks/useSwapTwapOrders', () => ({
     './hooks/useSwapTwapOrders',
   ),
   useSwapTwapOrders: () => ({
-    orders: mockOrders,
+    hasOrders: mockOrders.length > 0,
+    loading: false,
+    getOrderFunding: jest.fn(),
     openOrders: mockOrders.filter((order) => mockOpenOrders.includes(order)),
     historyOrders: mockOrders.filter((order) =>
       mockHistoryOrders.includes(order),

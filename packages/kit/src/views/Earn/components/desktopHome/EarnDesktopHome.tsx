@@ -677,7 +677,8 @@ export function EarnDesktopHome({
       totalFiatValue={totalFiatValue}
       hasUnpricedPosition={hasUnavailableTotal}
       isValueUpdating={isValueUpdating}
-      hasPricedPrincipal={hasPricedPrincipal}
+      // Missing debt can turn a subtotal into an overstatement of net worth.
+      hasPricedPrincipal={hasPricedPrincipal && !hasHeroReadError}
       earnings24h={earnings24h}
       totalEarned={totalEarned}
       isTotalEarnedPaused={!isActive}
