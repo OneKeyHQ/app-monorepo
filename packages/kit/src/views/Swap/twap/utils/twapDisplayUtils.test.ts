@@ -743,8 +743,10 @@ describe('twapDisplayUtils', () => {
     expect(getTwapPartDisplayStatus(fallbackState.parts[1], justPlaced)).toBe(
       ESwapTwapPartStatus.PENDING,
     );
-    // The list's window timer follows indexed orders only.
-    expect(getNextTwapWindowTime([order], justPlaced)).toBe(Infinity);
+    // The list follows the estimated windows too.
+    expect(getNextTwapWindowTime([order], justPlaced)).toBe(
+      order.createdAt + 3_600_000,
+    );
     expect(
       getTwapDisplayProgress({
         ...fallbackState,

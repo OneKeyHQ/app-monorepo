@@ -587,8 +587,11 @@ export function getNextTwapWindowTime(
   nowMs: number,
 ) {
   let nextMs = Infinity;
-  for (const { lastState } of orders) {
-    const part = lastState && getTwapDisplayPart(lastState, nowMs);
+  for (const order of orders) {
+    const part = getTwapDisplayPart(
+      resolveTwapEffectiveOrderState(order),
+      nowMs,
+    );
     if (part) {
       const start = part.validFrom * 1000;
       const boundary = start > nowMs ? start : part.validTo * 1000;
