@@ -23,11 +23,22 @@ const HD_2_ACCOUNT = "hd-2--m/44'/60'/0'/0/0";
 // hd-1's recovery phrase, removed and imported again as hd-3.
 const HD_3_ACCOUNT = "hd-3--m/44'/60'/0'/1/0";
 const HD_4_ACCOUNT = "hd-4--m/44'/60'/0'/0/0";
+// Another account of hd-5, whose first EVM account was removed.
+const HD_5_ACCOUNT = "hd-5--m/44'/60'/0'/0/1";
 const ADDRESS_1 = '0x1111111111111111111111111111111111111111';
 const ADDRESS_2 = '0x2222222222222222222222222222222222222222';
+const ADDRESS_5 = '0x5555555555555555555555555555555555555555';
+
+// The first EVM address each wallet record keeps. hd-1 and hd-4 are older
+// wallets without it.
+const walletFirstEvmAddresses: Record<string, string> = {
+  'hd-2': ADDRESS_2,
+  'hd-3': ADDRESS_1,
+  'hd-5': ADDRESS_5,
+};
 
 // First EVM account of each wallet, the account an invite is bound with.
-// hd-4's cannot be read.
+// hd-4's and hd-5's cannot be read.
 const firstEvmAddresses: Record<string, string> = {
   "hd-1--m/44'/60'/0'/0/0": ADDRESS_1,
   "hd-2--m/44'/60'/0'/0/0": ADDRESS_2,
@@ -54,14 +65,18 @@ function start() {
       return { address };
     },
   );
+  const getWalletSafe = jest.fn(async ({ walletId }: { walletId: string }) => ({
+    id: walletId,
+    firstEvmAddress: walletFirstEvmAddresses[walletId],
+  }));
   const service = new ServiceHyperliquid({
     backgroundApi: {
       simpleDb: { perp, referralCode },
-      serviceAccount: { getAccount },
+      serviceAccount: { getAccount, getWalletSafe },
       serviceDApp: { notifyHyperliquidPerpConfigChanged: jest.fn() },
     },
   });
-  return { getAccount, perp, referralCode, service };
+  return { getAccount, getWalletSafe, perp, referralCode, service };
 }
 
 describe('ServiceHyperliquid.getReferrerCodeToBind', () => {
@@ -78,7 +93,7 @@ describe('ServiceHyperliquid.getReferrerCodeToBind', () => {
   });
 
   it('binds an accepted invite only for accounts of the wallet that accepted it', async () => {
-    const { getAccount, referralCode, service } = start();
+    const { getAccount, getWalletSafe, referralCode, service } = start();
     await referralCode.setAcceptedPerpsInviteCode({
       address: ADDRESS_1,
       referralCode: 'R7EKUT',
@@ -101,11 +116,31 @@ describe('ServiceHyperliquid.getReferrerCodeToBind', () => {
         accountId: `external--60--${ADDRESS_1}`,
       }),
     ).resolves.toBe('SERVER');
-    // Only HD and hardware wallets can accept an invite.
+    // Only HD and hardware wallets can accept an invite. hd-2's record keeps
+    // its first EVM address, so only hd-1's account is read.
+    expect(getWalletSafe.mock.calls.map(([params]) => params)).toEqual([
+      { walletId: 'hd-1' },
+      { walletId: 'hd-2' },
+    ]);
     expect(getAccount.mock.calls.map(([params]) => params)).toEqual([
       { accountId: HD_1_ACCOUNT, networkId: getNetworkIdsMap().eth },
-      { accountId: HD_2_ACCOUNT, networkId: getNetworkIdsMap().eth },
     ]);
+  });
+
+  it('keeps an accepted invite after the first EVM account of the wallet is removed', async () => {
+    const { getAccount, referralCode, service } = start();
+    await referralCode.setAcceptedPerpsInviteCode({
+      address: ADDRESS_5,
+      referralCode: 'R7EKUT',
+    });
+    await service.updatePerpConfig({
+      referrerConfig: { referralCode: 'SERVER' },
+    });
+
+    await expect(
+      service.getReferrerCodeToBind({ accountId: HD_5_ACCOUNT }),
+    ).resolves.toBe('R7EKUT');
+    expect(getAccount).not.toHaveBeenCalled();
   });
 
   it('keeps an accepted invite for a wallet removed and imported again', async () => {
@@ -121,7 +156,7 @@ describe('ServiceHyperliquid.getReferrerCodeToBind', () => {
     ).resolves.toBe('R7EKUT');
   });
 
-  it('binds the server code when the first EVM account cannot be read', async () => {
+  it('binds the server code when neither the wallet record nor the first EVM account has the address', async () => {
     const { referralCode, service } = start();
     await referralCode.setAcceptedPerpsInviteCode({
       address: ADDRESS_1,

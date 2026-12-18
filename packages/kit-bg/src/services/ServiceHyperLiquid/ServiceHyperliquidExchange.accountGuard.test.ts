@@ -1482,8 +1482,9 @@ describe('ServiceHyperliquidExchange account guard', () => {
       serviceHyperliquidReferral: { invalidateBannerCache: jest.fn() },
       serviceAccount: {
         getAccountDeviceSafe: async () => undefined,
-        getAccount: async ({ accountId }: { accountId: string }) => ({
-          address: inviteAddresses[accountId],
+        getWalletSafe: async ({ walletId }: { walletId: string }) => ({
+          id: walletId,
+          firstEvmAddress: inviteAddresses[`${walletId}--m/44'/60'/0'/0/0`],
         }),
         getHyperLiquidAgentCredentialInfo: async ({
           userAddress,

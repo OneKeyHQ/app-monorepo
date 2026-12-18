@@ -4652,8 +4652,10 @@ export default class ServiceHyperliquid extends ServiceBase {
 
   // The address a wallet invite is bound with: the first EVM account of the
   // account's wallet, as in the invite dialog. Unlike the local wallet id it
-  // survives removing and importing the wallet again. Undefined when it cannot
-  // be read, so no accepted invite applies.
+  // survives removing and importing the wallet again. The wallet keeps it in
+  // firstEvmAddress even after that account is removed; older wallets without
+  // the field fall back to reading the account. Undefined when neither can be
+  // read, so no accepted invite applies.
   private async getWalletInviteAddress({
     accountId,
   }: {
@@ -4665,6 +4667,16 @@ export default class ServiceHyperliquid extends ServiceBase {
       !accountUtils.isHwWallet({ walletId })
     ) {
       return undefined;
+    }
+    try {
+      const wallet = await this.backgroundApi.serviceAccount.getWalletSafe({
+        walletId,
+      });
+      if (wallet?.firstEvmAddress) {
+        return wallet.firstEvmAddress;
+      }
+    } catch {
+      // Fall back to the account below.
     }
     try {
       const account = await this.backgroundApi.serviceAccount.getAccount({
