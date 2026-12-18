@@ -498,17 +498,13 @@ describe('TWAP order details', () => {
     expect(screen.queryByText('0.5 USDT → 1 XYZ')).toBeNull();
   });
 
-  it('waits for the actual schedule after a long approval', async () => {
-    jest.setSystemTime(mockOrder.createdAt + 3 * 3_600_000);
+  it('estimates the schedule from the order time until it is indexed', async () => {
+    jest.setSystemTime(mockOrder.createdAt + 60_000);
     await act(async () => {
       render(<TwapOrderDetailModal />);
     });
     expect(screen.getByText('Part 1')).toBeTruthy();
-    expect(screen.getByText('--')).toBeTruthy();
-    expect(screen.getAllByText(/ · --$/)).toHaveLength(6);
-    expect(
-      screen.queryByText(ETranslations.swap_twap_part_waiting_for_match__desc),
-    ).toBeNull();
+    expect(screen.queryAllByText(/ · --$/)).toHaveLength(0);
     mockSnapshot = {
       ...mockOrder,
       lastState: confirmedSchedule(mockOrder, Date.now() - 3_600_000),

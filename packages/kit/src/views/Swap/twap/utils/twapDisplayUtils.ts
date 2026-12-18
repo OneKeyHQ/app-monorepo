@@ -762,14 +762,15 @@ export function resolveTwapEffectiveOrderState(
   const partAtoms = safeTotal.dividedToIntegerBy(
     Math.max(1, order.numberOfParts),
   );
-  // createdAt predates approval and broadcast. Only the indexed order tells
-  // us when a part can execute. Zero times render as unknown until then.
+  // createdAt predates approval and broadcast, so these times are an estimate
+  // until the indexed order replaces them.
+  const t0 = Math.floor(order.createdAt / 1000);
   const parts: ISwapTwapOrderPart[] = Array.from(
     { length: order.numberOfParts },
     (_, idx) => ({
       index: idx + 1,
-      validFrom: 0,
-      validTo: 0,
+      validFrom: t0 + idx * order.timeBetweenParts,
+      validTo: t0 + (idx + 1) * order.timeBetweenParts,
       orderUid: '',
       status: ESwapTwapPartStatus.PENDING,
       sellAmount: partAtoms.toFixed(0),
@@ -791,8 +792,8 @@ export function resolveTwapEffectiveOrderState(
     executedBuyAmount: '0',
     partSellAmount: partAtoms.toFixed(0),
     minPartLimit: '0',
-    t0: 0,
-    endTime: 0,
+    t0,
+    endTime: t0 + order.numberOfParts * order.timeBetweenParts,
     sellToken: order.fromToken.contractAddress,
     buyToken: order.toToken.contractAddress,
     receiver: order.userAddress,

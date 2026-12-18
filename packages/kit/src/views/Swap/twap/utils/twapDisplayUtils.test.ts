@@ -714,30 +714,27 @@ describe('twapDisplayUtils', () => {
     const fallbackState = resolveTwapEffectiveOrderState(order);
     expect(fallbackState.parts).toHaveLength(6);
     expect(fallbackState.partSellAmount).toBe('20000000000');
-    const afterApproval = order.createdAt + 3 * 3_600_000;
-    expect(getNextTwapWindowTime([order], afterApproval)).toBe(Infinity);
-    const orderWithFallbackState = { ...order, lastState: fallbackState };
-    expect(getNextTwapWindowTime([orderWithFallbackState], afterApproval)).toBe(
-      Infinity,
-    );
-    expect(
-      evaluateTwapNextPartWarning({
-        order: orderWithFallbackState,
-        nowMs: afterApproval,
-        walletBalance: '0',
-        retainedAllowance: '0',
-      }),
-    ).toBeUndefined();
-    expect(getTwapDisplayProgress(fallbackState, afterApproval)).toMatchObject({
+    // Times are estimated from createdAt until the indexed order replaces them.
+    const t0 = order.createdAt / 1000;
+    expect(fallbackState.t0).toBe(t0);
+    expect(fallbackState.parts[1]).toMatchObject({
+      validFrom: t0 + 3600,
+      validTo: t0 + 7200,
+    });
+    const justPlaced = order.createdAt + 60_000;
+    expect(getTwapDisplayProgress(fallbackState, justPlaced)).toMatchObject({
       currentPartIndex: 1,
-      nextPartTime: undefined,
+      nextPartTime: t0,
       remainingParts: 6,
     });
-    for (const part of fallbackState.parts) {
-      expect(getTwapPartDisplayStatus(part, afterApproval)).toBe(
-        ESwapTwapPartStatus.PENDING,
-      );
-    }
+    expect(getTwapPartDisplayStatus(fallbackState.parts[0], justPlaced)).toBe(
+      ESwapTwapPartStatus.OPEN,
+    );
+    expect(getTwapPartDisplayStatus(fallbackState.parts[1], justPlaced)).toBe(
+      ESwapTwapPartStatus.PENDING,
+    );
+    // The list's window timer follows indexed orders only.
+    expect(getNextTwapWindowTime([order], justPlaced)).toBe(Infinity);
     expect(
       getTwapDisplayProgress({
         ...fallbackState,
