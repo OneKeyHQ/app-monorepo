@@ -1,11 +1,20 @@
 import type { ReactNode } from 'react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
+import { useIsFocused } from '@react-navigation/native';
 import { isNil } from 'lodash';
 import { useIntl } from 'react-intl';
 import {
   AccessibilityInfo,
   Animated,
+  AppState,
   Easing,
   type GestureResponderEvent,
   type HostInstance,
@@ -19,9 +28,11 @@ import type { ICheckedState, IYStackProps } from '@onekeyhq/components';
 import {
   Checkbox,
   Dialog,
+  Haptics,
   Icon,
   IconButton,
   Image,
+  ImpactFeedbackStyle,
   ScrollView,
   SizableText,
   Skeleton,
@@ -46,6 +57,7 @@ import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accoun
 import { shouldBlockBotWalletReceive } from '@onekeyhq/kit/src/utils/botWalletStatusUtils';
 import { WALLET_BANNER_IMAGE_SIZE } from '@onekeyhq/kit/src/utils/coldStartImagePreload';
 import { beginHomeHeaderMotion } from '@onekeyhq/kit/src/views/Home/pages/homeHeaderMotion';
+import { useAppIsLockedAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock';
 import type { IAccountDeriveTypes } from '@onekeyhq/kit-bg/src/vaults/types';
 import {
   HYPERLIQUID_REFERRAL_CODE,
@@ -66,6 +78,12 @@ import { EAppSyncStorageKeys } from '@onekeyhq/shared/src/storage/syncStorageKey
 import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 import { ERookieTaskType } from '@onekeyhq/shared/types/rookieGuide';
 import type { IWalletBanner } from '@onekeyhq/shared/types/walletBanner';
+
+import {
+  StripDwellFill,
+  useAutoAdvanceTimer,
+  useStripAutoAdvancePause,
+} from './stripAutoAdvance';
 
 const PERPS_REFERRAL_BANNER_ID = 'local-perps-referral';
 
@@ -114,12 +132,12 @@ const readLastShownBannerId = () =>
     EAppSyncStorageKeys.onekey_wallet_banner_last_shown_id,
   );
 
-// No timed rotation: each time the user comes back to the wallet tab (mounting
-// counts as one visit), the strip shows the banner after the one last seen, so
-// every banner gets its turn without motion next to the balance. The pick is
+// Each time the user comes back to the wallet tab (mounting counts as one
+// visit), the strip starts on the banner after the one last seen. The pick is
 // derived during render from the visit's starting point, then holds for the
 // visit while it stays listed, so a banner that lands later (the referral one,
-// once eligibility loads) or a longer list never replaces it.
+// once eligibility loads) or a longer list never replaces it. The strip then
+// moves on by itself (DesktopBannerStrip) through `show`, like a pick.
 function useStripBanner(banners: IWalletBanner[]) {
   const [visitStart, setVisitStart] = useState(() => ({
     visit: 1,
@@ -177,7 +195,7 @@ function useStripBanner(banners: IWalletBanner[]) {
     (id: string) => setPicked({ visit: visitStart.visit, id }),
     [visitStart.visit],
   );
-  return { index: Math.max(0, index), show };
+  return { index: Math.max(0, index), show, visit: visitStart.visit };
 }
 
 function StripContent({
@@ -265,11 +283,27 @@ function DesktopBannerStrip({
 }) {
   const intl = useIntl();
   const reduceMotion = useReducedMotion();
-  const { index, show } = useStripBanner(banners);
+  const { index, show, visit } = useStripBanner(banners);
   const item = banners[index] as IWalletBanner | undefined;
   const count = banners.length;
   const [closingId, setClosingId] = useState<string>();
   const closing = !!item && closingId === item.id;
+  // The strip moves on to the next banner every few seconds, filling the
+  // active indicator bar as it waits, so every banner gets seen during a
+  // visit. It holds while the pointer or focus is on it, the page or window
+  // is in the background, or it is scrolled away, and stops for the rest of
+  // the visit once the user picks or opens a banner themselves. Closing one
+  // only turns it away: the strip goes on with the rest. Reduced motion
+  // keeps it still. It also holds under a modal (token details, Send) and
+  // the lock screen, which cover the strip without moving it out of view.
+  const { ref: pauseRef, paused: pausedOnStrip } = useStripAutoAdvancePause();
+  const screenFocused = useIsFocused();
+  const [appLocked] = useAppIsLockedAtom();
+  const paused = pausedOnStrip || !screenFocused || appLocked;
+  const [stoppedVisit, setStoppedVisit] = useState<number>();
+  const autoAdvancing =
+    count > 1 && !reduceMotion && !closing && stoppedVisit !== visit;
+  const stopAutoAdvance = useCallback(() => setStoppedVisit(visit), [visit]);
   // The row folds away only with motion; otherwise just the card fades out.
   const collapseRow = closing && !reduceMotion;
   // Tracked in JS: a CSS :active state would also fire while the close button
@@ -318,9 +352,24 @@ function DesktopBannerStrip({
   const go = useCallback(
     (delta: number) => {
       if (count < 2) return;
+      stopAutoAdvance();
       switchTo(banners[(index + delta + count) % count].id, 0);
     },
-    [banners, count, index, switchTo],
+    [banners, count, index, stopAutoAdvance, switchTo],
+  );
+
+  // Always onward, from the last banner back to the first too.
+  const advance = useCallback(() => {
+    if (count < 2) return;
+    switchTo(banners[(index + 1) % count].id, 1);
+  }, [banners, count, index, switchTo]);
+
+  const openBanner = useCallback(
+    (banner: IWalletBanner) => {
+      stopAutoAdvance();
+      handleBannerOnPress(banner);
+    },
+    [handleBannerOnPress, stopAutoAdvance],
   );
 
   const onDismiss = useCallback(() => {
@@ -353,13 +402,13 @@ function DesktopBannerStrip({
       if (!item || event.target !== event.currentTarget) return;
       if (event.key === 'Enter' || event.key === ' ') {
         event.preventDefault();
-        handleBannerOnPress(item);
+        openBanner(item);
       } else if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
         event.preventDefault();
         go(event.key === 'ArrowRight' ? 1 : -1);
       }
     },
-    [go, handleBannerOnPress, item],
+    [go, item, openBanner],
   );
 
   // Presses on the controls must not reach the card's press state.
@@ -391,6 +440,7 @@ function DesktopBannerStrip({
       <XStack px="$pagePadding" gap="$3" bg="$bgApp">
         {item ? (
           <XStack
+            ref={pauseRef}
             testID="home-wallet-banner-strip"
             flex={1}
             minWidth={0}
@@ -419,7 +469,7 @@ function DesktopBannerStrip({
             // and screen readers the button is the image and words below.
             onPressIn={() => setPressed(true)}
             onPressOut={() => setPressed(false)}
-            onPress={() => handleBannerOnPress(item)}
+            onPress={() => openBanner(item)}
             userSelect="none"
           >
             {/* The banner's button: the image and words only, so the
@@ -510,6 +560,7 @@ function DesktopBannerStrip({
                     }) => {
                       if (event.key === 'Enter' || event.key === ' ') {
                         event.preventDefault();
+                        stopAutoAdvance();
                         switchTo(banner.id, 0);
                       }
                     }}
@@ -527,15 +578,34 @@ function DesktopBannerStrip({
                     onPressIn={stopPressIn}
                     onPress={(event: GestureResponderEvent) => {
                       event.stopPropagation();
+                      stopAutoAdvance();
                       if (i !== index) switchTo(banner.id, i > index ? 1 : -1);
                     }}
                   >
-                    <Stack
-                      w={12}
-                      h={3}
-                      borderRadius="$full"
-                      bg={i === index ? '$textSubdued' : '$neutral5'}
-                    />
+                    {/* While the strip moves on by itself, the active bar
+                        widens into a track that fills over the dwell. */}
+                    {autoAdvancing && i === index ? (
+                      <Stack
+                        w={20}
+                        h={3}
+                        borderRadius="$full"
+                        overflow="hidden"
+                        bg="$neutral5"
+                      >
+                        <StripDwellFill
+                          key={`${visit}:${banner.id}`}
+                          paused={paused}
+                          onDone={advance}
+                        />
+                      </Stack>
+                    ) : (
+                      <Stack
+                        w={12}
+                        h={3}
+                        borderRadius="$full"
+                        bg={i === index ? '$textSubdued' : '$neutral5'}
+                      />
+                    )}
                   </Stack>
                 ))}
               </XStack>
@@ -617,12 +687,15 @@ function PerpsReferralDialogContent({
   );
 }
 
-// Phones, the extension popup and narrow windows: the banners stack as cards,
-// one in front with the edges of up to two more below it. Swiping the front
-// card away to the left or tapping the edges brings up the next banner; a
-// swipe to the right sends it off to the right and brings up the previous one
-// from under it. As on the wide strip, each visit to the wallet tab starts from
-// the banner after the one last shown, with no timed rotation.
+// Phones, the extension popup and narrow windows: the banners stack as a deck,
+// one card in front with the edges of up to two more below it. Drag the front
+// card aside (or tap the edges) and it goes on to the back: it keeps going the
+// way it was thrown until the next card is in view, then drops behind the
+// others and slides back into place while the card behind rises to the front.
+// A drag to the right brings up the previous banner instead. Every few seconds
+// the deck also moves on by itself, lightly: the front card fades as the cards
+// behind step up one place. As on the wide strip, each visit to the wallet tab
+// starts from the banner after the one last shown.
 const STACK_CARD_HEIGHT = 72;
 // The wallet action buttons' radius above; the art inside, 12 in from every
 // edge, follows it (16 - 12).
@@ -637,40 +710,35 @@ const STACK_HOVER_PEEK = 8;
 const STACK_SCALE_STEP = 0.05;
 // The header stack's gap above the banner; closing the last banner folds it.
 const STACK_HEADER_GAP = 20;
-// A swipe past this share of the card's width, or faster than this (px/s),
-// sends the card away; anything less settles it back.
-const STACK_SWIPE_RATIO = 0.22;
-const STACK_FLING_VELOCITY = 500;
+// A drag past this share of the card's width, or a flick faster than this
+// (px/ms), sends the card on; anything less settles it back.
+const STACK_SWIPE_RATIO = 0.2;
+const STACK_FLICK_SPEED = 0.5;
 const STACK_DRAG_START = 6;
 // Movement past this ends a press as a drag, so it does not open the banner.
 const STACK_TAP_SLOP = 5;
-const STACK_FLY_OVERSHOOT = 32;
-// The fade as a card leaves without moving (reduced motion); a thrown card
-// fades with its travel instead, solid until this share of its width is out.
-const STACK_FLY_MS = 200;
-const STACK_SOLID_RATIO = 0.4;
-// A thrown card leaves at the finger's speed; a tap on the edges sends it at
-// a light toss (px/s).
-const STACK_TOSS_VELOCITY = 1200;
-// Critically damped (no bounce). It counts as done once the card is out of
-// sight (within 24px of its mark, already faded out), about 0.2s after the
-// throw, not when the spring's slow tail settles, so the card takes its new
-// place in the stack before the slot it lands in is uncovered.
-const STACK_FLY_SPRING = {
-  stiffness: 440,
-  damping: 42,
-  mass: 1,
-  overshootClamping: true,
-  restDisplacementThreshold: 24,
-  restSpeedThreshold: 200,
-};
+// The front card tilts with its travel: this much a card's width aside.
+const STACK_TILT_DEG = 4;
+// A card sent on keeps going at its own speed (at least this, px/ms, for no
+// longer than this) until this share of its width is aside and the next card
+// is in view, then drops behind the others there and slides back in about
+// five frames, a sliver of it showing at the side.
+const STACK_THROW_RATIO = 0.4;
+const STACK_THROW_MIN_SPEED = 1;
+const STACK_THROW_MAX_MS = 110;
+const STACK_TUCK_MS = 90;
+const STACK_TUCK_SETTLE_MS = 120;
+// On native the change of places is asked of React this early, so it lands
+// as the card reaches its furthest point (web draws it in the same frame).
+const STACK_SWAP_LEAD_MS = 34;
+// A short drag settles back.
+const STACK_SETTLE_MS = 200;
+// Cards taking new places otherwise: a banner listed or gone, the previous
+// banner coming up under a drag to the right.
+const STACK_REORDER_MS = 150;
 const STACK_MOVE_MS = 300;
 const STACK_CLOSE_MS = 150;
-const STACK_CONTENT_MS = 150;
 const STACK_HOVER_MS = 150;
-// About 3px in on each side of a phone-wide card, like the wide strip's press.
-const STACK_PRESS_SCALE = 0.98;
-const STACK_PRESS_MS = 150;
 // Below the edges lies only the header's bottom padding, so their tap target
 // reaches into it: 40 tall on touch, 24 with a pointer.
 const STACK_EDGE_TOUCH_SLOP = 28;
@@ -679,15 +747,29 @@ const STACK_EDGE_POINTER_SLOP = 12;
 const ANIMATE_ONLY_SHADOW = ['box-shadow'];
 const STACK_EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
 const STACK_EASE_MOVE = Easing.bezier(0.32, 0.72, 0, 1);
-// With reduced motion a press dims the content instead of moving the card.
-const STACK_PRESS_DIM = 0.85;
+// The slide back in after a throw: about half the way in its first frame.
+const STACK_EASE_TUCK = Easing.out((t: number) => Easing.cubic(t));
+// A thrown card is still moving when it drops behind.
+const STACK_EASE_THROW = (t: number) => Easing.linear(t);
 const STACK_NATIVE_DRIVER = !!platformEnv.isNative;
 // Android's home pager takes horizontal drags in its header unless a
 // horizontal scroll view lies under the finger, and its touch lock cancels
 // gesture-handler pans there. On Android the stack therefore sits in a
-// horizontal scroll view that never scrolls, and the card follows the JS
-// responder instead.
+// horizontal scroll view that never scrolls, and the deck follows the JS
+// responder instead. iOS drags go through a gesture-handler pan, which gets
+// along with the pager and the page scroll; web ones through pointer events.
 const STACK_DRAG_WITH_RESPONDER = platformEnv.isNativeAndroid;
+const STACK_DRAG_WITH_PAN =
+  !!platformEnv.isNative && !STACK_DRAG_WITH_RESPONDER;
+
+// iOS rubber band: follows at 0.55 at first, less with every pixel, never past
+// `size`. A lone card gives this way, having nowhere to go.
+function stackRubberBand(over: number, size: number) {
+  const span = Math.max(1, size);
+  return (
+    Math.sign(over) * (1 - 1 / ((Math.abs(over) * 0.55) / span + 1)) * span
+  );
+}
 
 function stackTiming(
   value: Animated.Value,
@@ -719,8 +801,8 @@ function useStackCardShadows() {
   );
 }
 
-// The front card's surface and words without its controls, as the rising
-// face and the thrown copy draw it.
+// The front card's surface and words without its controls, as the copy that
+// fades out over the deck when it moves on by itself draws it.
 function BannerStackFaceBody({
   item,
   shadow,
@@ -766,474 +848,110 @@ function BannerStackFaceBody({
   );
 }
 
-// The previous banner's face rising from the second slot to the front after
-// a swipe to the right, while its own card waits hidden at the front (it sits
-// at the back of the stack until then).
-function BannerStackFace({
-  item,
-  shadow,
-  rise,
-  content,
-}: {
-  item: IWalletBanner;
-  shadow: string;
-  // 1 in the second slot, 0 at the front.
-  rise: Animated.Value;
-  content: Animated.Value;
-}) {
-  return (
-    <Animated.View
-      pointerEvents="none"
-      aria-hidden
-      style={{
-        position: 'absolute',
-        left: 0,
-        right: 0,
-        top: 0,
-        height: STACK_CARD_HEIGHT,
-        transformOrigin: '50% 100%',
-        // Between the front card and the second one.
-        zIndex: 19,
-        transform: [
-          {
-            translateY: rise.interpolate({
-              inputRange: [0, 1],
-              outputRange: [0, STACK_PEEK],
-            }),
-          },
-          {
-            scale: rise.interpolate({
-              inputRange: [0, 1],
-              outputRange: [1, 1 - STACK_SCALE_STEP],
-            }),
-          },
-        ],
-      }}
-    >
-      <BannerStackFaceBody item={item} shadow={shadow} content={content} />
-    </Animated.View>
-  );
-}
+// Each card moves on values of its own, wired to it from the start: a change
+// of places never resets one, and no motion starts before its card is wired
+// to it (on native React draws a change a frame or more after the values
+// move). x: how far aside. base: its place in the deck (0 in front; it can be
+// between places). fade and lift: closing (lift also gives it a little).
+type IStackCardMotion = {
+  x: Animated.Value;
+  base: Animated.Value;
+  fade: Animated.Value;
+  lift: Animated.Value;
+};
+// How a card sent on comes back into the deck, and how the others settle.
+type IStackSwapMotion = {
+  back: number;
+  settle: number;
+  easing: (t: number) => number;
+};
 
-// A copy of a thrown card flying off the screen from where the finger let
-// go, at its release speed (a light toss for a tap on the edges), fading as
-// it nears the edge. The card itself has already taken its new place.
-function BannerStackGhost({
-  ghostKey,
-  item,
-  shadow,
-  dir,
-  from,
-  velocity,
-  width,
-  reduceMotion,
-  onDone,
-}: {
-  ghostKey: number;
-  item: IWalletBanner;
-  shadow: string;
-  dir: 1 | -1;
-  from: number;
-  velocity?: number;
-  width: number;
-  reduceMotion: boolean;
-  onDone: (key: number) => void;
-}) {
-  const [x] = useState(() => new Animated.Value(from));
-  const [fade] = useState(() => new Animated.Value(1));
-  useEffect(() => {
-    let live = true;
-    const flight = reduceMotion
-      ? stackTiming(fade, 0, STACK_FLY_MS, STACK_EASE_OUT)
-      : Animated.spring(x, {
-          toValue: dir * (width + STACK_FLY_OVERSHOOT),
-          velocity:
-            velocity === undefined
-              ? dir * STACK_TOSS_VELOCITY
-              : dir * Math.max(dir * velocity, 0),
-          ...STACK_FLY_SPRING,
-          useNativeDriver: STACK_NATIVE_DRIVER,
-        });
-    // A new width mid-flight restarts it from where it is; only the run that
-    // lands removes the ghost.
-    flight.start(() => {
-      if (live) onDone(ghostKey);
-    });
-    return () => {
-      live = false;
-      flight.stop();
-    };
-  }, [dir, fade, ghostKey, onDone, reduceMotion, velocity, width, x]);
-  const travel = x.interpolate({
-    inputRange: [
-      -(width + STACK_FLY_OVERSHOOT),
-      -width * STACK_SOLID_RATIO,
-      width * STACK_SOLID_RATIO,
-      width + STACK_FLY_OVERSHOOT,
-    ],
-    outputRange: [0, 1, 1, 0],
-    extrapolate: 'clamp',
-  });
-  return (
-    <Animated.View
-      pointerEvents="none"
-      aria-hidden
-      style={{
-        position: 'absolute',
-        left: 0,
-        right: 0,
-        top: 0,
-        height: STACK_CARD_HEIGHT,
-        zIndex: 40,
-        opacity: Animated.multiply(fade, travel),
-        transform: [{ translateX: x }],
-      }}
-    >
-      <BannerStackFaceBody item={item} shadow={shadow} />
-    </Animated.View>
-  );
-}
-
+// One card of the deck, drawn from its values; the deck moves them. Only the
+// front card can be pressed, focused or read out; the ones behind show their
+// edges.
 function BannerStackCard({
   item,
-  depth,
+  front,
+  zIndex,
+  motion,
+  rise,
+  peek,
   width,
-  canStep,
-  jump,
-  arriving,
-  landing,
-  reduceMotion,
   shadows,
-  spread,
-  flyRequest,
+  canStep,
   registerButton,
   onOpen,
   onStep,
-  onThrow,
-  onLeave,
-  onClosed,
-  canPull,
+  onClose,
 }: {
   item: IWalletBanner;
-  depth: number;
+  front: boolean;
+  zIndex: number;
+  motion: IStackCardMotion;
+  // How far the cards behind have risen while the front card is aside; the
+  // front card and one going back follow their own place.
+  rise?: Animated.Value;
+  peek: Animated.AnimatedInterpolation<number>;
   width: number;
-  canStep: boolean;
-  // Keyboard and screen reader picks move the cards at once.
-  jump: boolean;
-  // Brought up as the previous banner: it takes the front at once but stays
-  // hidden while its face rises there.
-  arriving: boolean;
-  // Just thrown: it takes its new place at once while a copy flies off.
-  landing: boolean;
-  reduceMotion: boolean;
   shadows: { rest: string; hover: string };
-  spread: Animated.Value;
-  flyRequest: number;
+  canStep: boolean;
   registerButton: (id: string, node: unknown) => void;
   onOpen: (item: IWalletBanner) => void;
   onStep: (delta: 1 | -1) => void;
-  // Thrown left (next) or right (previous) from where the drag let go.
-  onThrow: (
-    item: IWalletBanner,
-    dir: 1 | -1,
-    from: number,
-    velocity?: number,
-  ) => void;
-  // Closing: the next card comes forward at once while this one fades on top.
-  onLeave: (id: string, reason: 'close') => void;
-  // Close has played out: the banner can go.
-  onClosed: (id: string) => void;
-  // A swipe to the right can bring up a previous banner.
-  canPull: boolean;
+  onClose: (item: IWalletBanner) => void;
 }) {
   const intl = useIntl();
-  const isTop = depth === 0;
   const itemId = item.id;
-  const [depthAnim] = useState(() => new Animated.Value(depth));
-  const [contentAnim] = useState(() => new Animated.Value(isTop ? 1 : 0));
-  const [tx] = useState(() => new Animated.Value(0));
-  const [fade] = useState(() => new Animated.Value(1));
-  const [lift] = useState(() => new Animated.Value(0));
-  const [press] = useState(() => new Animated.Value(0));
-  const [leaving, setLeaving] = useState(false);
-  const leavingRef = useRef(false);
-  const depthRef = useRef(depth);
-  useEffect(() => {
-    depthRef.current = depth;
-  }, [depth]);
-
-  const prevDepth = useRef(depth);
-  useEffect(() => {
-    if (prevDepth.current === depth) return;
-    prevDepth.current = depth;
-    // A closing card keeps its place until it goes.
-    if (leavingRef.current) return;
-    const content = depth === 0 ? 1 : 0;
-    if (jump || arriving || landing || reduceMotion) {
-      depthAnim.setValue(depth);
-      contentAnim.setValue(content);
-      if (arriving) fade.setValue(0);
-      if (landing) {
-        tx.setValue(0);
-        fade.setValue(1);
-      }
-      return;
-    }
-    stackTiming(depthAnim, depth, STACK_MOVE_MS, STACK_EASE_MOVE).start();
-    stackTiming(contentAnim, content, STACK_CONTENT_MS, STACK_EASE_OUT).start();
-  }, [
-    arriving,
-    contentAnim,
-    depth,
-    depthAnim,
-    fade,
-    jump,
-    landing,
-    reduceMotion,
-    tx,
-  ]);
-  // Its face has risen to the front: the card shows in its place.
-  const wasArriving = useRef(false);
-  useEffect(() => {
-    if (arriving) {
-      wasArriving.current = true;
-    } else if (wasArriving.current) {
-      wasArriving.current = false;
-      fade.setValue(1);
-    }
-  }, [arriving, fade]);
-
-  // Thrown left for the next banner, right for the previous one: a copy
-  // flies off from where the drag let go (BannerStackGhost) while this card
-  // takes its new place behind the others at once, under the card moving out
-  // of that place, so no layer of the stack goes missing.
-  const dragX = useRef(0);
-  const throwCard = useCallback(
-    (dir: 1 | -1, velocity?: number) => {
-      onThrow(item, dir, dragX.current, velocity);
-      dragX.current = 0;
-    },
-    [item, onThrow],
-  );
-
-  // A tap on the edges behind sends the front card away.
-  const lastFlyRequest = useRef(flyRequest);
-  useEffect(() => {
-    if (flyRequest === lastFlyRequest.current) return;
-    lastFlyRequest.current = flyRequest;
-    if (isTop && canStep && !arriving && !leavingRef.current) throwCard(-1);
-  }, [arriving, canStep, flyRequest, isTop, throwCard]);
-
-  // A drag picks its direction once and this card follows the finger that
-  // way only: to the left for the next banner, to the right for the previous.
-  const dragMode = useRef<'none' | 'next' | 'prev'>('none');
-  const dragTo = useCallback(
-    (dx: number) => {
-      if (dragMode.current === 'none') {
-        // Web reports the drag's first update at 0: wait for a direction.
-        if (dx === 0) return;
-        dragMode.current = dx > 0 && canStep && canPull ? 'prev' : 'next';
-      }
-      dragX.current =
-        dragMode.current === 'prev' ? Math.max(dx, 0) : Math.min(dx, 0);
-      tx.setValue(dragX.current);
-    },
-    [canPull, canStep, tx],
-  );
-  const dragEnd = useCallback(
-    (dx: number, vx: number) => {
-      const mode = dragMode.current;
-      dragMode.current = 'none';
-      if (
-        mode === 'prev' &&
-        (dx > width * STACK_SWIPE_RATIO || vx > STACK_FLING_VELOCITY)
-      ) {
-        throwCard(1, vx);
-        return;
-      }
-      if (
-        mode === 'next' &&
-        canStep &&
-        (dx < -width * STACK_SWIPE_RATIO || vx < -STACK_FLING_VELOCITY)
-      ) {
-        throwCard(-1, vx);
-        return;
-      }
-      dragX.current = 0;
-      stackTiming(tx, 0, STACK_MOVE_MS, STACK_EASE_MOVE).start();
-    },
-    [canStep, throwCard, tx, width],
-  );
-
-  const pan = useMemo(
-    () =>
-      Gesture.Pan()
-        .runOnJS(true)
-        .enabled(isTop && !leaving && !arriving && !STACK_DRAG_WITH_RESPONDER)
-        .activeOffsetX([-STACK_DRAG_START, STACK_DRAG_START])
-        .failOffsetY([-8, 8])
-        .cancelsTouchesInView(false)
-        .onStart(() => {
-          dragMode.current = 'none';
-        })
-        .onUpdate((e) => {
-          dragTo(e.translationX);
-        })
-        .onEnd((e) => {
-          dragEnd(e.translationX, e.velocityX);
-        }),
-    [arriving, dragEnd, dragTo, isTop, leaving],
-  );
-
-  const dragRef = useRef({ isTop, dragTo, dragEnd });
-  useEffect(() => {
-    dragRef.current = {
-      isTop: isTop && !leaving && !arriving,
-      dragTo,
-      dragEnd,
-    };
-  }, [arriving, dragEnd, dragTo, isTop, leaving]);
-  const responder = useMemo(
-    () =>
-      STACK_DRAG_WITH_RESPONDER
-        ? PanResponder.create({
-            onMoveShouldSetPanResponderCapture: (_event, gesture) =>
-              dragRef.current.isTop &&
-              Math.abs(gesture.dx) > STACK_DRAG_START &&
-              Math.abs(gesture.dx) > Math.abs(gesture.dy),
-            onPanResponderTerminationRequest: () => false,
-            onPanResponderGrant: () => {
-              dragMode.current = 'none';
-            },
-            onPanResponderMove: (_event, gesture) => {
-              dragRef.current.dragTo(gesture.dx);
-            },
-            // `vx` is in px/ms.
-            onPanResponderRelease: (_event, gesture) => {
-              dragRef.current.dragEnd(gesture.dx, gesture.vx * 1000);
-            },
-            // Taken away mid-drag: settle as if let go where it started.
-            onPanResponderTerminate: () => {
-              dragRef.current.dragEnd(0, 0);
-            },
-          })
-        : undefined,
-    [],
-  );
-
-  const close = useCallback(() => {
-    leavingRef.current = true;
-    setLeaving(true);
-    onLeave(itemId, 'close');
-    const leave = [stackTiming(fade, 0, STACK_CLOSE_MS, STACK_EASE_OUT)];
-    if (!reduceMotion) {
-      leave.push(stackTiming(lift, 1, STACK_CLOSE_MS, STACK_EASE_OUT));
-    }
-    Animated.parallel(leave).start(() => onClosed(itemId));
-  }, [fade, itemId, lift, onClosed, onLeave, reduceMotion]);
-
-  // The front card gives a little under the finger or pointer.
-  const pressTo = useCallback(
-    (to: 0 | 1) => {
-      stackTiming(press, to, STACK_PRESS_MS, STACK_EASE_OUT).start();
-    },
-    [press],
-  );
-  const pressIn = useCallback(() => {
-    if (!isTop || leavingRef.current) return;
-    pressTo(1);
-    if (platformEnv.isNative) return;
-    // A web press released off the card never ends on its own.
-    const release = () => {
-      globalThis.removeEventListener('pointerup', release);
-      globalThis.removeEventListener('pointercancel', release);
-      pressTo(0);
-    };
-    globalThis.addEventListener('pointerup', release);
-    globalThis.addEventListener('pointercancel', release);
-  }, [isTop, pressTo]);
-  const pressOut = useCallback(() => pressTo(0), [pressTo]);
-  // Presses on Close must not reach the card.
-  const stopPressIn = useCallback((event: GestureResponderEvent) => {
-    event.stopPropagation();
-  }, []);
-
-  // Depth 0–2 shows; a card further back waits behind the last edge, faded.
-  const cardMotion = useMemo(() => {
-    const shownDepth = depthAnim.interpolate({
-      inputRange: [0, 2, 3],
-      outputRange: [0, 2, 2],
+  const style = useMemo(() => {
+    const level = Animated.subtract(motion.base, rise ?? 0);
+    // Places 0–2 show; a card further back waits behind the third, faded,
+    // so nothing shows below the deck.
+    const shown = level.interpolate({
+      inputRange: [-1, 2, 3],
+      outputRange: [-1, 2, 2],
       extrapolate: 'clamp',
     });
-    const peek = spread.interpolate({
-      inputRange: [0, 1],
-      outputRange: [STACK_PEEK, STACK_HOVER_PEEK],
-    });
-    const depthScale = depthAnim.interpolate({
-      inputRange: [0, 2, 3],
-      outputRange: [1, 1 - 2 * STACK_SCALE_STEP, 1 - 2 * STACK_SCALE_STEP],
+    const waiting = level.interpolate({
+      inputRange: [2, 3],
+      outputRange: [1, 0],
       extrapolate: 'clamp',
     });
-    const depthOpacity = depthAnim.interpolate({
-      inputRange: [0, 2, 3],
-      outputRange: [1, 1, 0],
-      extrapolate: 'clamp',
-    });
-    // Thrown or dragged aside, the card stays solid near the finger and
-    // fades only as it nears the edge of the screen.
-    const travelOpacity = tx.interpolate({
-      inputRange: [
-        -(width + STACK_FLY_OVERSHOOT),
-        -width * STACK_SOLID_RATIO,
-        width * STACK_SOLID_RATIO,
-        width + STACK_FLY_OVERSHOOT,
-      ],
-      outputRange: [0, 1, 1, 0],
-      extrapolate: 'clamp',
-    });
+    const span = Math.max(1, width);
     return {
-      opacity: Animated.multiply(
-        Animated.multiply(fade, depthOpacity),
-        travelOpacity,
-      ),
+      opacity: Animated.multiply(waiting, motion.fade),
       transform: [
-        { translateX: tx },
         {
           translateY: Animated.add(
-            Animated.multiply(shownDepth, peek),
-            lift.interpolate({ inputRange: [0, 1], outputRange: [0, -6] }),
+            Animated.multiply(shown, peek),
+            motion.lift.interpolate({
+              inputRange: [0, 1],
+              outputRange: [0, -6],
+            }),
           ),
+        },
+        { translateX: motion.x },
+        {
+          rotate: motion.x.interpolate({
+            inputRange: [-span, 0, span],
+            outputRange: [
+              `-${STACK_TILT_DEG}deg`,
+              '0deg',
+              `${STACK_TILT_DEG}deg`,
+            ],
+          }),
         },
         {
           scale: Animated.multiply(
-            depthScale,
-            Animated.multiply(
-              lift.interpolate({ inputRange: [0, 1], outputRange: [1, 0.98] }),
-              reduceMotion
-                ? 1
-                : press.interpolate({
-                    inputRange: [0, 1],
-                    outputRange: [1, STACK_PRESS_SCALE],
-                  }),
-            ),
+            Animated.add(1, Animated.multiply(shown, -STACK_SCALE_STEP)),
+            motion.lift.interpolate({
+              inputRange: [0, 1],
+              outputRange: [1, 0.98],
+            }),
           ),
         },
       ],
     };
-  }, [depthAnim, fade, lift, press, reduceMotion, spread, tx, width]);
-  const contentOpacity = useMemo(
-    () =>
-      reduceMotion
-        ? Animated.multiply(
-            contentAnim,
-            press.interpolate({
-              inputRange: [0, 1],
-              outputRange: [1, STACK_PRESS_DIM],
-            }),
-          )
-        : contentAnim,
-    [contentAnim, press, reduceMotion],
-  );
+  }, [motion, peek, rise, width]);
 
   // A drag that started on the card must not open it when released.
   const pressStart = useRef({ x: 0, y: 0 });
@@ -1248,9 +966,9 @@ function BannerStackCard({
     if (Math.max(dx, dy) > STACK_TAP_SLOP) dragged.current = true;
   }, []);
   const handlePress = useCallback(() => {
-    if (dragged.current || !isTop) return;
+    if (dragged.current || !front) return;
     onOpen(item);
-  }, [isTop, item, onOpen]);
+  }, [front, item, onOpen]);
 
   const onKeyDown = useCallback(
     (event: {
@@ -1279,10 +997,15 @@ function BannerStackCard({
     (node: unknown) => registerButton(itemId, node),
     [itemId, registerButton],
   );
+  // Presses on Close must not reach the card.
+  const stopPressIn = useCallback((event: GestureResponderEvent) => {
+    event.stopPropagation();
+  }, []);
 
-  const body = (
+  return (
     <Animated.View
-      pointerEvents={isTop && !leaving ? 'auto' : 'none'}
+      pointerEvents={front ? 'auto' : 'none'}
+      collapsable={platformEnv.isNativeAndroid ? false : undefined}
       style={[
         {
           position: 'absolute',
@@ -1291,26 +1014,23 @@ function BannerStackCard({
           top: 0,
           height: STACK_CARD_HEIGHT,
           transformOrigin: '50% 100%',
-          // A leaving card stays above the one coming forward; steps of two
-          // leave room for the rising face between the first two cards.
-          zIndex: leaving ? 40 : 20 - 2 * depth,
+          zIndex,
         },
-        cardMotion,
+        style,
       ]}
-      {...responder?.panHandlers}
-      collapsable={platformEnv.isNativeAndroid ? false : undefined}
     >
       <XStack
-        testID={isTop ? 'home-wallet-banner-stack-top' : undefined}
+        testID={front ? 'home-wallet-banner-stack-top' : undefined}
         h={STACK_CARD_HEIGHT}
         pl="$3"
         pr={item.closeable ? STACK_CLOSE_PAD : '$4'}
         alignItems="center"
+        gap={12}
         bg="$bg"
         borderRadius={STACK_CARD_RADIUS}
         borderCurve="continuous"
         // Cards behind show only their edges.
-        aria-hidden={isTop ? undefined : true}
+        aria-hidden={front ? undefined : true}
         {...(platformEnv.isNative
           ? {
               style: { boxShadow: shadows.rest },
@@ -1325,7 +1045,7 @@ function BannerStackCard({
           : ({
               // A class, not an inline style, so the hover shadow can win.
               boxShadow: shadows.rest,
-              ...(isTop && {
+              ...(front && {
                 hoverStyle: { boxShadow: shadows.hover },
                 // A banner, not a link: the plain arrow, as asked for.
                 cursor: 'default',
@@ -1338,110 +1058,88 @@ function BannerStackCard({
               onPointerMove: (e: { clientX: number; clientY: number }) =>
                 trackMove(e.clientX, e.clientY),
             } as const))}
-        onPressIn={pressIn}
-        onPressOut={pressOut}
         onPress={handlePress}
         userSelect="none"
       >
-        <Animated.View
-          collapsable={platformEnv.isNativeAndroid ? false : undefined}
-          pointerEvents={isTop && !leaving ? 'auto' : 'none'}
-          style={{
-            flex: 1,
-            minWidth: 0,
-            alignSelf: 'stretch',
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 12,
-            opacity: contentOpacity,
+        {/* The banner's button: the image and words only, reaching back over
+            the card's left padding so its focus ring meets the card's edge
+            there. */}
+        <XStack
+          ref={buttonRef}
+          flex={1}
+          minWidth={0}
+          alignSelf="stretch"
+          alignItems="center"
+          gap="$3"
+          ml="$-3"
+          pl="$3"
+          borderRadius={STACK_CARD_RADIUS}
+          role={front ? 'button' : undefined}
+          aria-label={
+            front
+              ? [item.title, item.description].filter(Boolean).join(', ')
+              : undefined
+          }
+          tabIndex={front ? 0 : undefined}
+          focusVisibleStyle={{
+            outlineColor: '$focusRing',
+            outlineWidth: 2,
+            outlineStyle: 'solid',
+            outlineOffset: -2,
           }}
+          onKeyDown={front ? onKeyDown : undefined}
+          {...(platformEnv.isNative &&
+            front && {
+              accessibilityActions: canStep
+                ? [
+                    { name: 'activate' },
+                    {
+                      name: 'next',
+                      label: intl.formatMessage({
+                        id: ETranslations.global_next,
+                      }),
+                    },
+                  ]
+                : [{ name: 'activate' }],
+              onAccessibilityAction: (event: {
+                nativeEvent: { actionName: string };
+              }) => {
+                if (event.nativeEvent.actionName === 'activate') {
+                  onOpen(item);
+                } else if (event.nativeEvent.actionName === 'next') {
+                  onStep(1);
+                }
+              },
+            })}
         >
-          {/* The banner's button: the image and words only, reaching back
-              over the card's left padding so its focus ring meets the card's
-              edge there. */}
-          <XStack
-            ref={buttonRef}
-            flex={1}
-            minWidth={0}
-            alignSelf="stretch"
-            alignItems="center"
-            gap="$3"
-            ml="$-3"
-            pl="$3"
-            borderRadius={STACK_CARD_RADIUS}
-            role={isTop ? 'button' : undefined}
-            aria-label={
-              isTop
-                ? [item.title, item.description].filter(Boolean).join(', ')
-                : undefined
-            }
-            tabIndex={isTop ? 0 : undefined}
-            focusVisibleStyle={{
-              outlineColor: '$focusRing',
-              outlineWidth: 2,
-              outlineStyle: 'solid',
-              outlineOffset: -2,
+          <StripContent item={item} mediaRadius={STACK_MEDIA_RADIUS} />
+        </XStack>
+        {item.closeable ? (
+          <IconButton
+            testID="home-wallet-banner-stack-close"
+            hotKey
+            variant="tertiary"
+            icon="CrossedSmallOutline"
+            // The 36 circle reaches 44 under a finger.
+            {...(platformEnv.isNative && { hitSlop: 4 })}
+            // A covered card keeps its Close for the layout and the reveal,
+            // out of the tab order, so the keyboard can't dismiss a card the
+            // user hasn't seen.
+            {...(!front && { tabIndex: -1 })}
+            aria-label={intl.formatMessage({
+              id: ETranslations.global_close,
+            })}
+            onPressIn={stopPressIn}
+            onPress={(event: GestureResponderEvent) => {
+              event.stopPropagation();
+              // A drag that started on Close moved the card instead.
+              if (dragged.current) return;
+              onClose(item);
             }}
-            onKeyDown={isTop ? onKeyDown : undefined}
-            {...(platformEnv.isNative &&
-              isTop && {
-                accessibilityActions: canStep
-                  ? [
-                      { name: 'activate' },
-                      {
-                        name: 'next',
-                        label: intl.formatMessage({
-                          id: ETranslations.global_next,
-                        }),
-                      },
-                    ]
-                  : [{ name: 'activate' }],
-                onAccessibilityAction: (event: {
-                  nativeEvent: { actionName: string };
-                }) => {
-                  if (event.nativeEvent.actionName === 'activate') {
-                    onOpen(item);
-                  } else if (event.nativeEvent.actionName === 'next') {
-                    onStep(1);
-                  }
-                },
-              })}
-          >
-            <StripContent item={item} mediaRadius={STACK_MEDIA_RADIUS} />
-          </XStack>
-          {item.closeable ? (
-            <IconButton
-              testID="home-wallet-banner-stack-close"
-              hotKey
-              variant="tertiary"
-              icon="CrossedSmallOutline"
-              // The 36 circle reaches 44 under a finger.
-              {...(platformEnv.isNative && { hitSlop: 4 })}
-              // A covered card keeps its Close for the layout and the reveal,
-              // out of the tab order, so the keyboard can't dismiss a card
-              // the user hasn't seen.
-              {...(!isTop && { tabIndex: -1 })}
-              aria-label={intl.formatMessage({
-                id: ETranslations.global_close,
-              })}
-              onPressIn={stopPressIn}
-              onPress={(event: GestureResponderEvent) => {
-                event.stopPropagation();
-                // A drag that started on Close threw the card instead.
-                if (dragged.current) return;
-                close();
-              }}
-            />
-          ) : null}
-        </Animated.View>
+          />
+        ) : null}
       </XStack>
     </Animated.View>
-  );
-
-  return STACK_DRAG_WITH_RESPONDER ? (
-    body
-  ) : (
-    <GestureDetector gesture={pan}>{body}</GestureDetector>
   );
 }
 
@@ -1499,6 +1197,32 @@ function StackFold({
   );
 }
 
+// VoiceOver and TalkBack. Web cannot tell (react-native-web always answers
+// yes); keyboard focus holds the deck there instead.
+function useScreenReaderOn() {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    if (!platformEnv.isNative) return undefined;
+    let mounted = true;
+    void AccessibilityInfo.isScreenReaderEnabled()
+      .then((value) => {
+        if (mounted) setOn(value);
+      })
+      .catch(() => {
+        // Unknown: the deck keeps moving on as for everyone else.
+      });
+    const subscription = AccessibilityInfo.addEventListener(
+      'screenReaderChanged',
+      (value) => setOn(value),
+    );
+    return () => {
+      mounted = false;
+      subscription.remove();
+    };
+  }, []);
+  return on;
+}
+
 function BannerStack({
   banners,
   handleBannerOnPress,
@@ -1510,7 +1234,7 @@ function BannerStack({
 }) {
   const shadows = useStackCardShadows();
   const reduceMotion = useReducedMotion();
-  const { index, show } = useStripBanner(banners);
+  const { index, show, visit } = useStripBanner(banners);
   // Front to back, starting with the banner shown.
   const order = useMemo(
     () =>
@@ -1522,34 +1246,33 @@ function BannerStack({
   const count = order.length;
   const frontId = order[0]?.id;
   const [width, setWidth] = useState(0);
-  const [flyRequest, setFlyRequest] = useState(0);
-  const [jump, setJump] = useState(false);
   const [spread] = useState(() => new Animated.Value(0));
+  const peek = useMemo(
+    () =>
+      spread.interpolate<number>({
+        inputRange: [0, 1],
+        outputRange: [STACK_PEEK, STACK_HOVER_PEEK],
+      }),
+    [spread],
+  );
 
-  // Each visit shows the next banner as it is, without motion: the cards
-  // mount afresh.
-  const [visitKey, setVisitKey] = useState(0);
-  const homeFocused = useRef(true);
-  useListenTabFocusState(ETabRoutes.Home, (isFocus) => {
-    if (isFocus && !homeFocused.current) setVisitKey((key) => key + 1);
-    homeFocused.current = isFocus;
-  });
   // The band keeps its height while banners close during a visit, so nothing
   // below the stack moves; the closed card's edge just leaves room under the
   // stack. The next visit lays the band out for the banners left. It grows
   // at once when banners arrive.
   const depth = Math.min(count, 3);
-  const [bandDepth, setBandDepth] = useState({ visitKey, depth });
+  const [bandDepth, setBandDepth] = useState({ visit, depth });
   let heldDepth = bandDepth.depth;
-  if (bandDepth.visitKey !== visitKey || depth > bandDepth.depth) {
+  if (bandDepth.visit !== visit || depth > bandDepth.depth) {
     heldDepth = depth;
-    setBandDepth({ visitKey, depth });
+    setBandDepth({ visit, depth });
   }
   const stackHeight = count
     ? STACK_CARD_HEIGHT + STACK_PEEK * (heldDepth - 1)
     : 0;
 
-  // After a keyboard or screen reader pick, focus follows the new front card.
+  // After a keyboard or screen reader pick, or a close that took focus with
+  // it, focus follows the new front card.
   const buttons = useRef(new Map<string, unknown>());
   const registerButton = useCallback((id: string, node: unknown) => {
     if (node) buttons.current.set(id, node);
@@ -1557,7 +1280,6 @@ function BannerStack({
   }, []);
   const focusFront = useRef(false);
   useEffect(() => {
-    if (jump) setJump(false);
     if (!focusFront.current || !frontId) return;
     focusFront.current = false;
     const node = buttons.current.get(frontId);
@@ -1567,108 +1289,567 @@ function BannerStack({
     } else {
       (node as HTMLElement).focus?.();
     }
-  }, [frontId, jump]);
+  }, [frontId]);
 
-  const step = useCallback(
-    (delta: 1 | -1) => {
-      if (count < 2) return;
-      focusFront.current = true;
-      setJump(true);
-      show(order[delta === 1 ? 1 : count - 1].id);
-    },
-    [count, order, show],
+  // The deck moves on by itself every few seconds, as the wide strip does,
+  // so every banner gets seen during a visit. It holds while a finger, the
+  // pointer or keyboard focus is on it, the app or page is in the
+  // background, it is scrolled away, or a modal or the lock screen covers it,
+  // and stops for the rest of the visit once the user moves a card or opens a
+  // banner themselves. Closing one goes on with the rest. Reduced motion
+  // keeps it still, and so does a screen reader: the card being read would
+  // change under it.
+  const screenReaderOn = useScreenReaderOn();
+  const { ref: pauseRef, paused: pausedOnStack } = useStripAutoAdvancePause();
+  const screenFocused = useIsFocused();
+  const [appLocked] = useAppIsLockedAtom();
+  const [appActive, setAppActive] = useState(
+    () => !AppState.currentState || AppState.currentState === 'active',
   );
-
-  const nextAfter = useCallback(
-    (id: string) => {
-      const at = order.findIndex((banner) => banner.id === id);
-      return order[(at + 1) % count];
-    },
-    [count, order],
-  );
-  // A swipe to the right sends the front card off to the right and brings up
-  // the previous banner (the back card): its face rises from the second slot
-  // while its own card waits hidden at the front, then takes over.
-  const prevItem = count > 1 ? order[count - 1] : undefined;
-  const [held, setHeld] = useState<IWalletBanner>();
-  const [arrivingId, setArrivingId] = useState<string>();
-  const [faceRise] = useState(() => new Animated.Value(1));
-  const [faceContent] = useState(() => new Animated.Value(0));
-  const bringPrev = useCallback(() => {
-    const item = prevItem;
-    if (!item) return;
-    if (reduceMotion) {
-      show(item.id);
-      return;
-    }
-    faceRise.setValue(1);
-    faceContent.setValue(0);
-    setHeld(item);
-    setArrivingId(item.id);
-    show(item.id);
-    Animated.parallel([
-      stackTiming(faceRise, 0, STACK_MOVE_MS, STACK_EASE_MOVE),
-      stackTiming(faceContent, 1, STACK_CONTENT_MS, STACK_EASE_OUT),
-    ]).start(() => setArrivingId(undefined));
-  }, [faceContent, faceRise, prevItem, reduceMotion, show]);
-  // The card now shows above its face: let the face go.
   useEffect(() => {
-    if (held && !arrivingId) setHeld(undefined);
-  }, [arrivingId, held]);
+    const subscription = AppState.addEventListener('change', (state) =>
+      setAppActive(state === 'active'),
+    );
+    return () => subscription.remove();
+  }, []);
+  const [touched, setTouched] = useState(false);
+  const [rootNode, setRootNode] = useState<HTMLElement | null>(null);
+  const rootRef = useCallback(
+    (node: unknown) => {
+      pauseRef(node);
+      setRootNode(node as HTMLElement | null);
+    },
+    [pauseRef],
+  );
+  // Web: the drag handling below keeps pointer events to itself, so a press
+  // is caught on the way down; a release anywhere ends it.
+  useEffect(() => {
+    if (!rootNode || platformEnv.isNative) return undefined;
+    const down = () => setTouched(true);
+    const up = () => setTouched(false);
+    rootNode.addEventListener('pointerdown', down, true);
+    globalThis.addEventListener('pointerup', up, true);
+    globalThis.addEventListener('pointercancel', up, true);
+    return () => {
+      rootNode.removeEventListener('pointerdown', down, true);
+      globalThis.removeEventListener('pointerup', up, true);
+      globalThis.removeEventListener('pointercancel', up, true);
+    };
+  }, [rootNode]);
+  const paused =
+    pausedOnStack || touched || !appActive || !screenFocused || appLocked;
+  const [stoppedVisit, setStoppedVisit] = useState<number>();
+  const stopAutoAdvance = useCallback(() => setStoppedVisit(visit), [visit]);
 
-  // Thrown cards: a copy flies off while the card takes its place at once.
-  const [ghosts, setGhosts] = useState<
-    {
-      key: number;
-      item: IWalletBanner;
-      dir: 1 | -1;
-      from: number;
-      velocity?: number;
-    }[]
-  >([]);
-  const ghostSeq = useRef(0);
-  const [landingId, setLandingId] = useState<string>();
-  const onThrow = useCallback(
-    (item: IWalletBanner, dir: 1 | -1, from: number, velocity?: number) => {
-      ghostSeq.current += 1;
-      const key = ghostSeq.current;
-      setGhosts((list) => [...list, { key, item, dir, from, velocity }]);
-      setLandingId(item.id);
-      if (dir > 0) {
-        bringPrev();
+  const busy = useRef(false);
+  const motions = useRef(new Map<string, IStackCardMotion>());
+  const motionOf = useCallback((id: string, place: number) => {
+    let motion = motions.current.get(id);
+    if (!motion) {
+      motion = {
+        x: new Animated.Value(0),
+        base: new Animated.Value(place),
+        fade: new Animated.Value(1),
+        lift: new Animated.Value(0),
+      };
+      motions.current.set(id, motion);
+    }
+    return motion;
+  }, []);
+  // The places the cards were last drawn in.
+  const placed = useRef(new Map<string, number>());
+  // How far the cards behind the front one have risen while it is aside.
+  const [rise] = useState(() => new Animated.Value(0));
+  // A card going back into the deck, drawn at this layer on its way.
+  const [tuck, setTuck] = useState<{ id: string; z: number }>();
+  const [dragDir, setDragDir] = useState<'left' | 'right'>();
+  const dragValue = useRef(0);
+  // Keyboard and screen reader picks move the cards at once.
+  const jump = useRef(false);
+
+  // While dragging right, the card that rises is the previous banner (the
+  // back of the deck), so the card under the finger is the one that comes
+  // forward.
+  const visual = useMemo(() => {
+    if (dragDir !== 'right' || count < 3) return order;
+    return [order[0], order[count - 1], ...order.slice(1, count - 1)];
+  }, [count, dragDir, order]);
+  const visualRef = useRef(visual);
+  const orderRef = useRef(order);
+  useLayoutEffect(() => {
+    visualRef.current = visual;
+    orderRef.current = order;
+  }, [order, visual]);
+  const widthRef = useRef(width);
+  const countRef = useRef(count);
+  useEffect(() => {
+    widthRef.current = width;
+    countRef.current = count;
+  }, [count, width]);
+
+  // Each visit shows its banner as it is, without motion.
+  useLayoutEffect(() => {
+    rise.setValue(0);
+    visualRef.current.forEach((item, place) => {
+      const motion = motionOf(item.id, place);
+      motion.x.setValue(0);
+      motion.base.setValue(place);
+      placed.current.set(item.id, place);
+    });
+  }, [motionOf, rise, visit]);
+
+  // Cards that change places outside a swap or a close move to their new
+  // places: a banner listed or gone, the previous one coming up under a drag
+  // to the right.
+  useLayoutEffect(() => {
+    if (busy.current) return;
+    const atOnce = jump.current || reduceMotion;
+    jump.current = false;
+    visual.forEach((item, place) => {
+      const motion = motionOf(item.id, place);
+      const was = placed.current.get(item.id);
+      if (was === place) return;
+      placed.current.set(item.id, place);
+      if (was === undefined || atOnce) motion.base.setValue(place);
+      else {
+        stackTiming(
+          motion.base,
+          place,
+          STACK_REORDER_MS,
+          STACK_EASE_MOVE,
+        ).start();
+      }
+    });
+  }, [motionOf, reduceMotion, visual]);
+
+  // How far the cards behind have risen with the front card `x` aside.
+  const risenAt = useCallback(
+    (x: number) => Math.min(1, Math.abs(x) / Math.max(1, (width || 1) * 0.5)),
+    [width],
+  );
+  const nextFor = useCallback((dir: 'left' | 'right') => {
+    const list = orderRef.current;
+    return dir === 'left' ? list[1] : list[list.length - 1];
+  }, []);
+
+  // The swap: the front card, `from` aside, drops behind the others right
+  // there and slides back into the deck while the new front finishes rising.
+  // The places change first; the motion starts once React has drawn them. The
+  // change of places is asked of React two frames before the card reaches its
+  // furthest point, so it lands while the card is still going out, and the
+  // way back starts as soon as it has landed: the card turns without stopping.
+  const pendingSwap = useRef<{
+    id: string;
+    from: number;
+    motion: IStackSwapMotion;
+    before: IWalletBanner[];
+    asked: boolean;
+    drawn: boolean;
+    after: IWalletBanner[];
+    // The way out, to tell how far the cards behind have risen at a moment.
+    t0: number;
+    ms: number;
+    easing: (t: number) => number;
+    riseFrom: number;
+  }>(undefined);
+  const askSwap = useCallback(
+    (dir: 'left' | 'right') => {
+      const pending = pendingSwap.current;
+      if (!pending || pending.asked) return;
+      pending.asked = true;
+      setTuck({ id: pending.id, z: dir === 'left' ? 0 : 9 });
+      setDragDir(undefined);
+      const to = nextFor(dir);
+      if (to) show(to.id);
+    },
+    [nextFor, show],
+  );
+  const startBack = useCallback(() => {
+    const pending = pendingSwap.current;
+    if (!pending?.drawn) return;
+    pendingSwap.current = undefined;
+    const moves = pending.after.map((item, place) => {
+      const motion = motionOf(item.id, place);
+      if (item.id !== pending.id) {
+        return stackTiming(
+          motion.base,
+          place,
+          pending.motion.settle,
+          pending.motion.easing,
+        );
+      }
+      return Animated.parallel([
+        stackTiming(motion.x, 0, pending.motion.back, pending.motion.easing),
+        stackTiming(
+          motion.base,
+          place,
+          pending.motion.back,
+          pending.motion.easing,
+        ),
+      ]);
+    });
+    Animated.parallel(moves).start(() => {
+      setTuck(undefined);
+      busy.current = false;
+    });
+  }, [motionOf]);
+  useLayoutEffect(() => {
+    const pending = pendingSwap.current;
+    if (!pending?.asked || pending.drawn || tuck?.id !== pending.id) return;
+    pending.drawn = true;
+    pending.after = visual;
+    // What has risen by now goes into the places, so nothing moves on the
+    // switch (the way out may still be running: work out where it is).
+    const progress = pending.easing(
+      Math.min(1, Math.max(0, (Date.now() - pending.t0) / pending.ms)),
+    );
+    const risen =
+      pending.riseFrom + (risenAt(pending.from) - pending.riseFrom) * progress;
+    pending.before.forEach((item, place) => {
+      if (place > 0) motionOf(item.id, place).base.setValue(place - risen);
+    });
+    rise.setValue(0);
+    visual.forEach((item, place) => placed.current.set(item.id, place));
+    startBack();
+  }, [motionOf, rise, risenAt, startBack, tuck, visual]);
+
+  // Let go: the card carries on the way it was thrown, at the speed it was
+  // going, until it is well aside, so the next card is in view; then swap.
+  const commit = useCallback(
+    (dir: 'left' | 'right', vx = 0) => {
+      const item = orderRef.current[0];
+      if (countRef.current < 2 || busy.current || !item) return;
+      busy.current = true;
+      stopAutoAdvance();
+      Haptics.impact(ImpactFeedbackStyle.Light);
+      const motion = motionOf(item.id, 0);
+      const from = dragValue.current;
+      dragValue.current = 0;
+      if (reduceMotion) {
+        motion.x.setValue(0);
+        rise.setValue(0);
+        setDragDir(undefined);
+        jump.current = true;
+        busy.current = false;
+        const to = nextFor(dir);
+        if (to) show(to.id);
         return;
       }
-      const next = nextAfter(item.id);
-      if (next && next.id !== item.id) show(next.id);
+      const out =
+        Math.max(Math.abs(from), (width || 1) * STACK_THROW_RATIO) *
+        (dir === 'left' ? -1 : 1);
+      // Linear: still moving when it drops behind.
+      const ms = Math.min(
+        STACK_THROW_MAX_MS,
+        Math.max(
+          STACK_SWAP_LEAD_MS,
+          Math.abs(out - from) / Math.max(Math.abs(vx), STACK_THROW_MIN_SPEED),
+        ),
+      );
+      const riseFrom = risenAt(from);
+      pendingSwap.current = {
+        id: item.id,
+        from: out,
+        motion: {
+          back: STACK_TUCK_MS,
+          settle: STACK_TUCK_SETTLE_MS,
+          easing: STACK_EASE_TUCK,
+        },
+        before: visualRef.current,
+        asked: false,
+        drawn: false,
+        after: [],
+        t0: Date.now(),
+        ms,
+        easing: STACK_EASE_THROW,
+        riseFrom,
+      };
+      const lead = platformEnv.isNative ? STACK_SWAP_LEAD_MS : 0;
+      const ask = setTimeout(() => askSwap(dir), Math.max(0, ms - lead));
+      // Apart, not in parallel: the switch stops the rise (it goes into the
+      // places), and that must not stop the card on its way out.
+      stackTiming(rise, risenAt(out), ms, STACK_EASE_THROW).start();
+      stackTiming(motion.x, out, ms, STACK_EASE_THROW).start(() => {
+        clearTimeout(ask);
+        askSwap(dir);
+        startBack();
+      });
     },
-    [bringPrev, nextAfter, show],
+    [
+      askSwap,
+      motionOf,
+      nextFor,
+      reduceMotion,
+      rise,
+      risenAt,
+      show,
+      startBack,
+      stopAutoAdvance,
+      width,
+    ],
   );
-  const onGhostDone = useCallback((key: number) => {
-    setGhosts((list) => list.filter((ghost) => ghost.key !== key));
-  }, []);
-  // The thrown card has taken its new place (child effects run first).
-  useEffect(() => {
-    if (landingId) setLandingId(undefined);
-  }, [landingId]);
 
-  const onLeave = useCallback(
-    (id: string, reason: 'close') => {
-      const next = nextAfter(id);
-      if (!next || next.id === id) return;
-      // Close took keyboard focus with it: hand it to the new front card.
-      const active = globalThis.document?.activeElement;
-      if (
-        reason === 'close' &&
-        active &&
-        active !== globalThis.document?.body
-      ) {
-        focusFront.current = true;
+  // On by itself, lightly: the deck steps up one place. A copy of the front
+  // card stays on top and fades while the cards behind rise one place and the
+  // card moved on fades back in at the back, on the move the cards make when
+  // they close the gap after a close. Nothing goes sideways. The cards change
+  // places only once the copy is drawn, so no frame shows them mid-change.
+  const [ghost, setGhost] = useState<IWalletBanner>();
+  const [ghostFade] = useState(() => new Animated.Value(1));
+  const ghostSwitch = useRef(false);
+  const ghostFrame = useRef(0);
+  useEffect(() => () => cancelAnimationFrame(ghostFrame.current), []);
+  const autoNext = useCallback(() => {
+    const item = orderRef.current[0];
+    if (countRef.current < 2 || busy.current || !item) return;
+    if (reduceMotion) return;
+    busy.current = true;
+    ghostFade.setValue(1);
+    setGhost(item);
+    ghostFrame.current = requestAnimationFrame(() => {
+      ghostFrame.current = requestAnimationFrame(() => {
+        const to = nextFor('left');
+        if (!to) {
+          setGhost(undefined);
+          busy.current = false;
+          return;
+        }
+        ghostSwitch.current = true;
+        show(to.id);
+      });
+    });
+  }, [ghostFade, nextFor, reduceMotion, show]);
+  useLayoutEffect(() => {
+    if (!ghostSwitch.current) return;
+    ghostSwitch.current = false;
+    const moves = [stackTiming(ghostFade, 0, STACK_MOVE_MS, STACK_EASE_MOVE)];
+    visual.forEach((item, place) => {
+      placed.current.set(item.id, place);
+      const motion = motionOf(item.id, place);
+      motion.x.setValue(0);
+      if (item.id === ghost?.id) {
+        // Its copy covers the front; the card itself waits at the back,
+        // unseen, and comes back in there.
+        motion.base.setValue(place);
+        motion.fade.setValue(0);
+        moves.push(stackTiming(motion.fade, 1, STACK_MOVE_MS, STACK_EASE_MOVE));
+      } else {
+        moves.push(
+          stackTiming(motion.base, place, STACK_MOVE_MS, STACK_EASE_MOVE),
+        );
       }
-      show(next.id);
+    });
+    Animated.parallel(moves).start(() => {
+      setGhost(undefined);
+      busy.current = false;
+    });
+  }, [ghost, ghostFade, motionOf, visual]);
+
+  // A drag that did not go far enough settles back.
+  const settle = useCallback(() => {
+    const item = orderRef.current[0];
+    dragValue.current = 0;
+    setDragDir(undefined);
+    const moves = [stackTiming(rise, 0, STACK_SETTLE_MS, STACK_EASE_MOVE)];
+    if (item) {
+      moves.push(
+        stackTiming(
+          motionOf(item.id, 0).x,
+          0,
+          STACK_SETTLE_MS,
+          STACK_EASE_MOVE,
+        ),
+      );
+    }
+    Animated.parallel(moves).start();
+  }, [motionOf, rise]);
+
+  // One drag model for all three engines (see STACK_DRAG_WITH_RESPONDER).
+  // Taps open the banner through the card's own press.
+  const dragging = useRef<'left' | 'right' | undefined>(undefined);
+  const onDragMove = useCallback(
+    (dx: number) => {
+      const item = orderRef.current[0];
+      if (busy.current || !item) return;
+      const dir = dx < 0 ? 'left' : 'right';
+      if (dragging.current !== dir && Math.abs(dx) > STACK_DRAG_START) {
+        dragging.current = dir;
+        setDragDir(dir);
+      }
+      dragValue.current = dx;
+      // A lone card has nothing to bring up: it gives under the finger with
+      // tension instead of following it, and goes back on release.
+      motionOf(item.id, 0).x.setValue(
+        countRef.current < 2 ? stackRubberBand(dx, widthRef.current) : dx,
+      );
+      rise.setValue(
+        Math.min(1, Math.abs(dx) / Math.max(1, widthRef.current * 0.5)),
+      );
     },
-    [nextAfter, show],
+    [motionOf, rise],
   );
-  const onRequestNext = useCallback(() => setFlyRequest((n) => n + 1), []);
+  const onDragEnd = useCallback(
+    (dx: number, vx: number) => {
+      dragging.current = undefined;
+      if (busy.current) return;
+      const far =
+        countRef.current > 1 &&
+        (Math.abs(dx) > widthRef.current * STACK_SWIPE_RATIO ||
+          Math.abs(vx) > STACK_FLICK_SPEED);
+      if (far) commit(dx < 0 ? 'left' : 'right', vx);
+      else settle();
+    },
+    [commit, settle],
+  );
+  const dragRef = useRef({ onDragMove, onDragEnd, settle });
+  useEffect(() => {
+    dragRef.current = { onDragMove, onDragEnd, settle };
+  }, [onDragEnd, onDragMove, settle]);
+
+  const pan = useMemo(
+    () =>
+      Gesture.Pan()
+        .runOnJS(true)
+        .enabled(STACK_DRAG_WITH_PAN)
+        .activeOffsetX([-STACK_DRAG_START, STACK_DRAG_START])
+        .failOffsetY([-8, 8])
+        .cancelsTouchesInView(false)
+        .onStart(() => {
+          dragging.current = undefined;
+        })
+        .onUpdate((e) => dragRef.current.onDragMove(e.translationX))
+        .onEnd((e, success) => {
+          if (success) {
+            dragRef.current.onDragEnd(e.translationX, e.velocityX / 1000);
+            return;
+          }
+          dragging.current = undefined;
+          dragRef.current.settle();
+        }),
+    [],
+  );
+  const responder = useMemo(
+    () =>
+      STACK_DRAG_WITH_RESPONDER
+        ? PanResponder.create({
+            onMoveShouldSetPanResponderCapture: (_event, gesture) =>
+              Math.abs(gesture.dx) > STACK_DRAG_START &&
+              Math.abs(gesture.dx) > Math.abs(gesture.dy),
+            onPanResponderTerminationRequest: () => false,
+            onPanResponderGrant: () => {
+              dragging.current = undefined;
+            },
+            onPanResponderMove: (_event, gesture) =>
+              dragRef.current.onDragMove(gesture.dx),
+            // `vx` is in px/ms.
+            onPanResponderRelease: (_event, gesture) =>
+              dragRef.current.onDragEnd(gesture.dx, gesture.vx),
+            // Taken away mid-drag: settle back.
+            onPanResponderTerminate: () => {
+              dragging.current = undefined;
+              dragRef.current.settle();
+            },
+          })
+        : undefined,
+    [],
+  );
+  // Web: a press on the front card (not its Close) that moves sideways past
+  // the drag start becomes a drag; one that moves more up or down is left to
+  // the page's scroll.
+  const [deckNode, setDeckNode] = useState<HTMLElement | null>(null);
+  const deckRef = useCallback((node: unknown) => {
+    setDeckNode(node as HTMLElement | null);
+  }, []);
+  useEffect(() => {
+    if (!deckNode || platformEnv.isNative) return undefined;
+    let active = false;
+    let moved = false;
+    let startX = 0;
+    let startY = 0;
+    let lastX = 0;
+    let lastT = 0;
+    let vx = 0;
+    const onDown = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (
+        busy.current ||
+        target?.closest?.('[data-testid="home-wallet-banner-stack-close"]') ||
+        !target?.closest?.('[data-testid="home-wallet-banner-stack-top"]')
+      ) {
+        return;
+      }
+      active = true;
+      moved = false;
+      startX = event.clientX;
+      startY = event.clientY;
+      lastX = event.clientX;
+      lastT = event.timeStamp;
+      vx = 0;
+    };
+    const onMove = (event: PointerEvent) => {
+      if (!active) return;
+      const dx = event.clientX - startX;
+      const dy = event.clientY - startY;
+      if (
+        !moved &&
+        Math.abs(dx) > STACK_DRAG_START &&
+        Math.abs(dx) > Math.abs(dy)
+      ) {
+        moved = true;
+      }
+      if (!moved) return;
+      dragRef.current.onDragMove(dx);
+      const dt = Math.max(1, event.timeStamp - lastT);
+      vx = (event.clientX - lastX) / dt;
+      lastX = event.clientX;
+      lastT = event.timeStamp;
+    };
+    const onUp = (event: PointerEvent) => {
+      if (!active) return;
+      active = false;
+      if (moved) dragRef.current.onDragEnd(event.clientX - startX, vx);
+    };
+    const onCancel = () => {
+      if (!active) return;
+      active = false;
+      dragging.current = undefined;
+      if (moved) dragRef.current.settle();
+    };
+    deckNode.addEventListener('pointerdown', onDown);
+    globalThis.addEventListener('pointermove', onMove);
+    globalThis.addEventListener('pointerup', onUp);
+    globalThis.addEventListener('pointercancel', onCancel);
+    return () => {
+      deckNode.removeEventListener('pointerdown', onDown);
+      globalThis.removeEventListener('pointermove', onMove);
+      globalThis.removeEventListener('pointerup', onUp);
+      globalThis.removeEventListener('pointercancel', onCancel);
+    };
+  }, [deckNode]);
+
+  // Keyboard and screen reader picks: the cards take their places at once.
+  const step = useCallback(
+    (delta: 1 | -1) => {
+      if (countRef.current < 2 || busy.current) return;
+      const to = nextFor(delta === 1 ? 'left' : 'right');
+      if (!to) return;
+      stopAutoAdvance();
+      focusFront.current = true;
+      jump.current = true;
+      show(to.id);
+    },
+    [nextFor, show, stopAutoAdvance],
+  );
+  const openBanner = useCallback(
+    (item: IWalletBanner) => {
+      if (busy.current) return;
+      stopAutoAdvance();
+      handleBannerOnPress(item);
+    },
+    [handleBannerOnPress, stopAutoAdvance],
+  );
+  // A tap on the edges sends the front card on, as a throw does.
+  const onRequestNext = useCallback(() => commit('left'), [commit]);
 
   // Closing the last banner folds the band and the gap above it away, then
   // drops it (StackFold).
@@ -1697,27 +1878,6 @@ function BannerStack({
     const timer = setTimeout(end, 1000);
     return () => clearTimeout(timer);
   }, [count, folded]);
-  // A close ends 150ms after its press; it decides on the list as it is then,
-  // which another close or a newly listed banner may have changed.
-  const listRef = useRef(order);
-  useEffect(() => {
-    listRef.current = order;
-  }, [order]);
-  const onClosed = useCallback(
-    (id: string) => {
-      const list = listRef.current;
-      const item = list.find((banner) => banner.id === id);
-      if (!item) return;
-      if (list.length <= 1 && !reduceMotion) {
-        endFoldMotion.current = beginHomeHeaderMotion();
-        foldItem.current = item;
-        setFolding(true);
-        return;
-      }
-      handleDismiss(item);
-    },
-    [handleDismiss, reduceMotion],
-  );
   // A banner listed while the last one folded away brings the band back.
   useEffect(() => {
     if (!folded) return;
@@ -1725,9 +1885,76 @@ function BannerStack({
     endFoldMotion.current?.();
     endFoldMotion.current = undefined;
     foldItem.current = undefined;
+    busy.current = false;
     setFolding(false);
     setFolded(false);
   }, [folded, order]);
+
+  // The closed card lifts and fades in place while the cards behind rise
+  // into its place at once; the band keeps its height. The banner after it
+  // then holds the front for the visit.
+  const close = useCallback(
+    (item: IWalletBanner) => {
+      if (busy.current) return;
+      busy.current = true;
+      const others = visualRef.current.filter((other) => other.id !== item.id);
+      const motion = motionOf(item.id, 0);
+      // Close took keyboard focus with it: hand it to the new front card.
+      const active = globalThis.document?.activeElement;
+      if (active && active !== globalThis.document?.body) {
+        focusFront.current = true;
+      }
+      placed.current.delete(item.id);
+      const rises: Animated.CompositeAnimation[] = [];
+      others.forEach((other, place) => {
+        placed.current.set(other.id, place);
+        const behind = motionOf(other.id, place + 1);
+        if (reduceMotion) behind.base.setValue(place);
+        else {
+          rises.push(
+            stackTiming(behind.base, place, STACK_MOVE_MS, STACK_EASE_MOVE),
+          );
+        }
+      });
+      const done = () => {
+        motions.current.delete(item.id);
+        busy.current = false;
+      };
+      // Reduced motion: it only fades.
+      const leave = [
+        stackTiming(motion.fade, 0, STACK_CLOSE_MS, STACK_EASE_OUT),
+      ];
+      if (!reduceMotion) {
+        leave.push(stackTiming(motion.lift, 1, STACK_CLOSE_MS, STACK_EASE_OUT));
+      }
+      Animated.parallel(leave).start(() => {
+        if (!others.length && !reduceMotion) {
+          endFoldMotion.current = beginHomeHeaderMotion();
+          foldItem.current = item;
+          setFolding(true);
+          return;
+        }
+        if (others[0]) show(others[0].id);
+        handleDismiss(item);
+        if (!rises.length) done();
+      });
+      if (rises.length) Animated.parallel(rises).start(done);
+    },
+    [handleDismiss, motionOf, reduceMotion, show],
+  );
+
+  useAutoAdvanceTimer({
+    enabled:
+      count > 1 &&
+      !reduceMotion &&
+      !screenReaderOn &&
+      stoppedVisit !== visit &&
+      width > 0 &&
+      !folding,
+    paused,
+    runKey: `${visit}:${frontId ?? ''}`,
+    onDone: autoNext,
+  });
 
   const part = useCallback(
     (to: 0 | 1) => {
@@ -1751,57 +1978,62 @@ function BannerStack({
 
   const cards = count ? (
     <Animated.View
-      key={visitKey}
-      style={{
-        height: stackHeight,
-        ...(STACK_DRAG_WITH_RESPONDER && { width }),
-      }}
+      ref={deckRef as never}
+      style={
+        {
+          height: stackHeight,
+          ...(STACK_DRAG_WITH_RESPONDER && { width }),
+          // Web: vertical drags stay the page's scroll.
+          ...(!platformEnv.isNative && {
+            touchAction: 'pan-y',
+            userSelect: 'none',
+          }),
+        } as never
+      }
+      {...responder?.panHandlers}
     >
-      {order.toReversed().map((item, reversedIndex) => (
-        <BannerStackCard
-          key={item.id}
-          item={item}
-          depth={count - 1 - reversedIndex}
-          width={width}
-          canStep={count > 1}
-          jump={jump}
-          arriving={item.id === arrivingId}
-          landing={item.id === landingId}
-          reduceMotion={reduceMotion}
-          shadows={shadows}
-          spread={spread}
-          flyRequest={flyRequest}
-          registerButton={registerButton}
-          onOpen={handleBannerOnPress}
-          onStep={step}
-          onThrow={onThrow}
-          onLeave={onLeave}
-          onClosed={onClosed}
-          canPull={!!prevItem && !held}
-        />
-      ))}
-      {held ? (
-        <BannerStackFace
-          item={held}
-          shadow={shadows.rest}
-          rise={faceRise}
-          content={faceContent}
-        />
+      {visual.map((item, place) => {
+        const tucking = item.id === tuck?.id;
+        // One more card waits behind the third, faded, ready to come in as
+        // the others move up.
+        if (place > 3 && !tucking) return null;
+        const front = place === 0 && !tucking;
+        return (
+          <BannerStackCard
+            key={item.id}
+            item={item}
+            front={front}
+            zIndex={tucking ? (tuck?.z ?? 0) : 10 - place}
+            motion={motionOf(item.id, place)}
+            rise={front || tucking ? undefined : rise}
+            peek={peek}
+            width={width}
+            shadows={shadows}
+            canStep={count > 1}
+            registerButton={registerButton}
+            onOpen={openBanner}
+            onStep={step}
+            onClose={close}
+          />
+        );
+      })}
+      {ghost ? (
+        <Animated.View
+          pointerEvents="none"
+          aria-hidden
+          style={{
+            position: 'absolute',
+            left: 0,
+            right: 0,
+            top: 0,
+            height: STACK_CARD_HEIGHT,
+            zIndex: 20,
+            opacity: ghostFade,
+          }}
+        >
+          <BannerStackFaceBody item={ghost} shadow={shadows.rest} />
+        </Animated.View>
       ) : null}
-      {ghosts.map((ghost) => (
-        <BannerStackGhost
-          key={ghost.key}
-          ghostKey={ghost.key}
-          item={ghost.item}
-          shadow={shadows.rest}
-          dir={ghost.dir}
-          from={ghost.from}
-          velocity={ghost.velocity}
-          width={width}
-          reduceMotion={reduceMotion}
-          onDone={onGhostDone}
-        />
-      ))}
       {count > 1 ? (
         // The edges below the front card are scaled cards whose edges lie
         // outside their own frames, where native hit testing does not reach,
@@ -1831,6 +2063,12 @@ function BannerStack({
       ) : null}
     </Animated.View>
   ) : null;
+  const deck =
+    cards && STACK_DRAG_WITH_PAN ? (
+      <GestureDetector gesture={pan}>{cards}</GestureDetector>
+    ) : (
+      cards
+    );
 
   if (folded) return null;
 
@@ -1839,11 +2077,23 @@ function BannerStack({
       <YStack
         gap="$3"
         bg="$bgApp"
+        // A window narrowing past the stack can lay it out narrower than its
+        // padding for a frame; a negative width would turn the cards' travel
+        // range around and crash the interpolation.
         onLayout={(e) =>
-          setWidth(e.nativeEvent.layout.width - 2 * BANNER_PADDING_H)
+          setWidth(
+            Math.max(0, e.nativeEvent.layout.width - 2 * BANNER_PADDING_H),
+          )
         }
+        {...(platformEnv.isNative
+          ? {
+              onTouchStart: () => setTouched(true),
+              onTouchEnd: () => setTouched(false),
+              onTouchCancel: () => setTouched(false),
+            }
+          : { ref: rootRef })}
       >
-        {cards && STACK_DRAG_WITH_RESPONDER ? (
+        {deck && STACK_DRAG_WITH_RESPONDER ? (
           // Room above and below for the shadows and the lift on Close,
           // which the scroll view would otherwise clip.
           <ScrollView
@@ -1854,10 +2104,10 @@ function BannerStack({
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={{ px: BANNER_PADDING_H, py: 8 }}
           >
-            {cards}
+            {deck}
           </ScrollView>
         ) : null}
-        {cards && !STACK_DRAG_WITH_RESPONDER ? (
+        {deck && !STACK_DRAG_WITH_RESPONDER ? (
           <Stack
             px={BANNER_PADDING_H}
             // Tamagui wires hover events only for these (not onHoverIn).
@@ -1866,7 +2116,7 @@ function BannerStack({
               onMouseLeave: () => part(0),
             })}
           >
-            {cards}
+            {deck}
           </Stack>
         ) : null}
       </YStack>
