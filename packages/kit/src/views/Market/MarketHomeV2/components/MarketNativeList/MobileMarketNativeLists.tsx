@@ -35,6 +35,7 @@ import {
   useWatchlistContextMenus,
   withContextMenu,
 } from '@onekeyhq/kit/src/components/NativePerpsMarketList/useNativeFavoriteMenu';
+import { SelectedMarketRowContext } from '@onekeyhq/kit/src/components/NativePerpsMarketList/useSelectedMarketRow';
 import {
   useMarketWatchListV2Atom,
   useRefreshWatchListV2OnEvents,
@@ -62,6 +63,7 @@ import type { IMarketStockPublicItem } from '@onekeyhq/shared/types/marketV2';
 
 import { useWatchListV2Action } from '../../../components/watchListHooksV2';
 import { usePerpsNavigation } from '../../../hooks/usePerpsNavigation';
+import { marketSelectedRowKeyStore } from '../../../MarketTabLayout/marketTabLayoutState';
 import { MarketTestIDs } from '../../../testIDs';
 import { useMarketPerpsTokenList } from '../MarketPerpsList/hooks/useMarketPerpsTokenList';
 import { MarketRecommendList } from '../MarketRecommendList';
@@ -328,6 +330,7 @@ function MobileMarketNativeTokenListImpl({
         event.actionKey === 'open-detail' &&
         !shouldSuppressItemPress?.()
       ) {
+        marketSelectedRowKeyStore.set(event.rowKey);
         void toMarketDetailPage({
           ...item,
           tokenAddress: item.address,
@@ -618,6 +621,7 @@ function MobileMarketNativeWatchlistImpl({
         if (item.perpsCoin) {
           navigateToPerps(item.perpsCoin);
         } else {
+          marketSelectedRowKeyStore.set(event.rowKey);
           void toMarketDetailPage({
             ...item,
             tokenAddress: item.address,
@@ -813,6 +817,7 @@ function MobileMarketNativeStockListImpl({
         event.actionKey === 'open-detail' &&
         !shouldSuppressItemPress?.()
       ) {
+        marketSelectedRowKeyStore.set(event.rowKey);
         void toMarketStockDetailPage(item);
       }
     },
@@ -920,6 +925,7 @@ function MobileMarketNativeTopCoinsListImpl({
         return;
       }
       if (event.actionKey === 'open-detail' && !shouldSuppressItemPress?.()) {
+        marketSelectedRowKeyStore.set(event.rowKey);
         void handleItemPress(item);
       }
     },
@@ -973,18 +979,22 @@ function MobileMarketNativePerpsListImpl({
     dataCacheRef,
     selectedCategoryId,
   });
+  // A contract opens in the Perps tab, never beside this list. Its row key can
+  // be the same as that of a stock that is open here.
   return (
-    <NativePerpsMarketList
-      favorites={favorites}
-      tokens={tokens}
-      isLoading={Boolean(isLoading)}
-      isError={isError}
-      retry={refresh}
-      onOpen={navigateToPerps}
-      listContainerProps={listContainerProps}
-      onColumnModeChange={onColumnModeChange}
-      shouldSuppressItemPress={shouldSuppressItemPress}
-    />
+    <SelectedMarketRowContext.Provider value={undefined}>
+      <NativePerpsMarketList
+        favorites={favorites}
+        tokens={tokens}
+        isLoading={Boolean(isLoading)}
+        isError={isError}
+        retry={refresh}
+        onOpen={navigateToPerps}
+        listContainerProps={listContainerProps}
+        onColumnModeChange={onColumnModeChange}
+        shouldSuppressItemPress={shouldSuppressItemPress}
+      />
+    </SelectedMarketRowContext.Provider>
   );
 }
 

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
+import { useRoute } from '@react-navigation/native';
 import { useIntl } from 'react-intl';
 
 import {
@@ -27,12 +28,11 @@ import type { IMarketCategoryToSelectResult } from '@onekeyhq/shared/src/logger/
 import { useWindowControlsLeadingOffset } from '@onekeyhq/shared/src/modules/WindowControlsInsets';
 import { debugLandingLog } from '@onekeyhq/shared/src/performance/init';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import { ETabRoutes } from '@onekeyhq/shared/src/routes';
+import { ETabMarketRoutes, ETabRoutes } from '@onekeyhq/shared/src/routes';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 
 import { AccountSelectorProviderMirror } from '../../../components/AccountSelector';
 import { LazyPageContainer } from '../../../components/LazyPageContainer';
-import { TabletHomeContainer } from '../../../components/TabletHomeContainer';
 import { TabPageHeader } from '../../../components/TabPageHeader';
 import {
   HEADER_SEARCH_BAR_HEIGHT,
@@ -468,9 +468,14 @@ function BaseMarketHomeLayout({
   );
 }
 
-function BaseMarketHome() {
+function BaseMarketHome({ isInTabLayout }: { isInTabLayout?: boolean }) {
   const isFocused = useRouteIsFocused();
-  useMarketHomeViewAnalytics(isFocused);
+  // In the tab layout this is also the list beside a detail, which is then
+  // the focused route.
+  const { name: routeName } = useRoute();
+  useMarketHomeViewAnalytics(
+    isFocused && (!isInTabLayout || routeName === ETabMarketRoutes.TabMarket),
+  );
   const rootRoutersLength = getRootRoutersLength();
   const focusedRootRoutersLengthRef = useRef(rootRoutersLength);
   const ownsModalBackgroundRef = useRef(isFocused);
@@ -500,22 +505,43 @@ function BaseMarketHome() {
       getFoldableIPhoneHeaderTop(HEADER_SEARCH_BAR_HEIGHT) || searchTop;
   }
 
+  const nativeSearchHeader = isSearchPinned ? (
+    <YStack bg="$bgApp" pt={searchTop} pb="$2" px="$5" width="100%">
+      <YStack pl={windowControlsOffset}>
+        <MarketHomeSearchInput />
+      </YStack>
+    </YStack>
+  ) : (
+    // Only the gap above the search row stays fixed; the row itself
+    // is the top of the collapsible header below.
+    <YStack bg="$bgApp" height={searchTop} width="100%" />
+  );
+  const layout = (
+    <BaseMarketHomeLayout
+      freeze={!platformEnv.isNative && !isFocused && !isCoveredByModal}
+      searchHeader={
+        platformEnv.isNative && !isSearchPinned
+          ? collapsibleSearchHeader
+          : undefined
+      }
+    />
+  );
+
+  // Not a screen there, so it has no page or navigation header of its own.
+  if (isInTabLayout) {
+    return (
+      <YStack flex={1} bg="$bgApp" testID={MarketTestIDs.marketPage}>
+        {nativeSearchHeader}
+        {layout}
+      </YStack>
+    );
+  }
   return (
     <Page fullPage={platformEnv.isNative}>
       {platformEnv.isNative ? (
         <>
           <Page.Header headerShown={false} />
-          {isSearchPinned ? (
-            <YStack bg="$bgApp" pt={searchTop} pb="$2" px="$5" width="100%">
-              <YStack pl={windowControlsOffset}>
-                <MarketHomeSearchInput />
-              </YStack>
-            </YStack>
-          ) : (
-            // Only the gap above the search row stays fixed; the row itself
-            // is the top of the collapsible header below.
-            <YStack bg="$bgApp" height={searchTop} width="100%" />
-          )}
+          {nativeSearchHeader}
         </>
       ) : (
         <TabPageHeader
@@ -523,43 +549,34 @@ function BaseMarketHome() {
           tabRoute={ETabRoutes.Market}
         />
       )}
-      <Page.Body testID={MarketTestIDs.marketPage}>
-        <BaseMarketHomeLayout
-          freeze={!platformEnv.isNative && !isFocused && !isCoveredByModal}
-          searchHeader={
-            platformEnv.isNative && !isSearchPinned
-              ? collapsibleSearchHeader
-              : undefined
-          }
-        />
-      </Page.Body>
+      <Page.Body testID={MarketTestIDs.marketPage}>{layout}</Page.Body>
     </Page>
   );
 }
 
-export function MarketHomeV2() {
+// On a tablet the Market tab's layout renders it below the tab's screens, so the
+// same list stays when a detail opens beside it.
+export function MarketHomeV2({ isInTabLayout }: { isInTabLayout?: boolean }) {
   markMarketPerf('market-home-render');
   useMarketRenderCommitProbe('MarketHomeV2');
   if (process.env.NODE_ENV !== 'production') {
     debugLandingLog('MarketHomeV2 render');
   }
   return (
-    <TabletHomeContainer>
-      <AccountSelectorProviderMirror
-        config={{
-          sceneName: EAccountSelectorSceneName.home,
-          sceneUrl: '',
-        }}
-        enabledNum={[0]}
-        waitForStorageReady={!platformEnv.isWeb}
+    <AccountSelectorProviderMirror
+      config={{
+        sceneName: EAccountSelectorSceneName.home,
+        sceneUrl: '',
+      }}
+      enabledNum={[0]}
+      waitForStorageReady={!platformEnv.isWeb}
+    >
+      <MarketWatchListProviderMirrorV2
+        storeName={EJotaiContextStoreNames.marketWatchListV2}
       >
-        <MarketWatchListProviderMirrorV2
-          storeName={EJotaiContextStoreNames.marketWatchListV2}
-        >
-          <BaseMarketHome />
-        </MarketWatchListProviderMirrorV2>
-      </AccountSelectorProviderMirror>
-    </TabletHomeContainer>
+        <BaseMarketHome isInTabLayout={isInTabLayout} />
+      </MarketWatchListProviderMirrorV2>
+    </AccountSelectorProviderMirror>
   );
 }
 

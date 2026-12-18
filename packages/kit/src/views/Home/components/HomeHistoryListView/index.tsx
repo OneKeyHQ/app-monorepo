@@ -20,6 +20,7 @@ export function WebHistoryPaginationObserver({
   enabled,
   hasMore,
   isLoadingMore,
+  pageFailed,
   progressKey,
   onEndReached,
   onEndReachedThreshold,
@@ -28,6 +29,7 @@ export function WebHistoryPaginationObserver({
   enabled: boolean;
   hasMore?: boolean;
   isLoadingMore?: boolean;
+  pageFailed?: boolean;
   progressKey: string;
   padding: { top: number; bottom: number };
 }) {
@@ -85,8 +87,10 @@ export function WebHistoryPaginationObserver({
     const shortPage =
       height >= scrollHeight &&
       (attempt.current.count === 0 || (completed && attempt.current.count < 2));
+    const failedPageRetry =
+      pageFailed && completed && attempt.current.count === 1;
     if (
-      (!changed && !shortPage && !retryRequested) ||
+      (!changed && !shortPage && !failedPageRetry && !retryRequested) ||
       (attempt.current.count >= 2 && !retryRequested)
     )
       return;
@@ -122,6 +126,7 @@ export function WebHistoryPaginationObserver({
     enabled,
     hasMore,
     isLoadingMore,
+    pageFailed,
     progressKey,
     isFocusedTab,
     onEndReached,

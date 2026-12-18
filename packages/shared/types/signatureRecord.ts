@@ -126,4 +126,6 @@ export type ISignatureItemQueryParams = {
   address?: string;
   limit?: number;
   offset?: number;
+  // Continue after this record when new matches arrive between pages.
+  afterId?: string;
 };

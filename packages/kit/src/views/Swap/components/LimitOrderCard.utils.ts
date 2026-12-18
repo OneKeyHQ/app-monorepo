@@ -43,6 +43,7 @@ export function getLimitOrderDisplayAmounts({
     : (toAmount ?? '0');
 
   return {
+    isExecuted: shouldUseExecutedAmounts,
     displayFromAmount: new BigNumber(
       getSwapDisplayAmount(
         new BigNumber(displayFromAmount)

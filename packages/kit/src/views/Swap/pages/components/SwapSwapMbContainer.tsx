@@ -8,9 +8,9 @@ import {
   YStack,
   useScrollContentTabBarOffset,
 } from '@onekeyhq/components';
-import type { IElement } from '@onekeyhq/components';
 import { ANIMATE_ONLY_OPACITY } from '@onekeyhq/components/src/utils/animationConstants';
 import type { IPrivacyRegionCheck } from '@onekeyhq/kit/src/hooks/usePrivacyRegionCheck';
+import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import { useSwapTypeSwitchAtom } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
@@ -30,37 +30,29 @@ import SwapOrderTypeSelect from '../../components/SwapOrderTypeSelect';
 import SwapProviderListPanel from '../../components/SwapProviderListPanel';
 import SwapRecentTokenPairsGroup from '../../components/SwapRecentTokenPairsGroup';
 import { SwapThirdPartyNotice } from '../../components/SwapThirdPartyNotice';
+import { useSwapLimitOrdersVisibilityRefresh } from '../../hooks/useSwapLimitOrdersVisibilityRefresh';
 
 import LimitInfoContainer from './LimitInfoContainer';
 import SwapActionsState from './SwapActionsState';
 import SwapAlertContainer from './SwapAlertContainer';
-import { useSwapAmountKeypadStore } from './SwapAmountKeypadContext';
+import { useSwapAmountKeypadPane } from './SwapAmountKeypadContext';
 import { useSwapHistoryScrollToTop } from './SwapHistoryTradeAgainContext';
 import SwapProTabListContainer from './SwapProTabListContainer';
 import SwapQuoteInput from './SwapQuoteInput';
 import SwapQuoteResult from './SwapQuoteResult';
 import { SwapQuoteStockMarketStatusAlert } from './SwapQuoteStockMarketStatusAlert';
 import SwapTipsContainer from './SwapTipsContainer';
+import {
+  SWAP_TWO_PANE_GAP,
+  SWAP_TWO_PANE_MIN_ROW_WIDTH,
+  SwapTwoPaneForm,
+  SwapTwoPaneSide,
+} from './SwapTwoPane';
 
 import type { IXmrSwapPaymentStatus } from '../../hooks/useSwapXmrPaymentCheck';
+import type { ISwapFormPane } from '../../utils/swapTradePaneLayout';
 import type { LayoutChangeEvent } from 'react-native';
 import type { KeyboardAwareScrollViewRef } from 'react-native-keyboard-controller';
-
-// Width of the form beside the provider panel. It equals the form's width on
-// a foldable iPhone's folded screen (466pt screen, 84pt tab bar, 20pt page
-// padding on each side), so the form keeps its size when the device unfolds
-// and nothing inside it shifts.
-export const SWAP_TWO_PANE_FORM_WIDTH = 342;
-// The $5 gap between the form and the panel, in points.
-const SWAP_TWO_PANE_GAP = 20;
-// Narrowest width the panel is shown at. A row without room for it beside the
-// form hides it.
-const SWAP_TWO_PANE_MIN_PANEL_WIDTH = 340;
-// Share of a row's free space the form and the panel take. Beside the panel
-// the form's share rounds to nothing, so it keeps its width; alone on its
-// line it takes the whole line, as it does on a phone.
-const SWAP_TWO_PANE_FORM_GROW = 1;
-const SWAP_TWO_PANE_PANEL_GROW = 100_000;
 
 interface ISwapSwapMbContainerProps {
   pageType: EPageType;
@@ -100,10 +92,10 @@ interface ISwapSwapMbContainerProps {
   isWrapped?: boolean;
   /** A swap opened for one job has no Limit to switch to. */
   hideOrderTypeSelect?: boolean;
-  // Devices whose screen can become wide (a foldable): when the row is wide
-  // enough, the quote providers sit beside the form instead of behind a modal
-  // and the positions list spans the page below both.
-  providerPanelCapable?: boolean;
+  // Devices whose screen can become wide (a foldable, a tablet): when the row is
+  // wide enough, the quote providers sit beside the form instead of behind a
+  // modal and the positions list spans the page below both.
+  pane?: ISwapFormPane;
   autoFocusFromInput?: boolean;
 }
 
@@ -135,37 +127,30 @@ const SwapSwapMbContainer = ({
   showThirdPartyNotice,
   isWrapped,
   hideOrderTypeSelect,
-  providerPanelCapable,
+  pane,
   autoFocusFromInput,
 }: ISwapSwapMbContainerProps) => {
   const [swapTypeSwitch] = useSwapTypeSwitchAtom();
   const isLimitMode = swapTypeSwitch === ESwapTabSwitchType.LIMIT;
+  // A tablet lists the limit orders below the swap form too.
+  const showLimitOrders = !!pane?.isEven;
+  const isFocused = useRouteIsFocused();
+  // SwapMainLand does this on the Limit tab, on every device.
+  useSwapLimitOrdersVisibilityRefresh({
+    enabled: isFocused && showLimitOrders && !isLimitMode,
+  });
   // Whether the row has room for the panel beside the form. It is read from
   // the laid out row rather than from the window size: while a foldable folds
   // or unfolds the two disagree for a few frames.
   const [panelBeside, setPanelBeside] = useState(false);
   const handleRowLayout = useCallback((event: LayoutChangeEvent) => {
     setPanelBeside(
-      event.nativeEvent.layout.width >=
-        SWAP_TWO_PANE_FORM_WIDTH +
-          SWAP_TWO_PANE_GAP +
-          SWAP_TWO_PANE_MIN_PANEL_WIDTH,
+      event.nativeEvent.layout.width >= SWAP_TWO_PANE_MIN_ROW_WIDTH,
     );
   }, []);
-  const showProviderPanel = !!providerPanelCapable && panelBeside;
+  const showPane = !!pane && !pane.isHidden && panelBeside;
   const tabBarHeight = useScrollContentTabBarOffset();
-  const amountKeypadStore = useSwapAmountKeypadStore();
-  // Where this page's column is on screen, so the pay amount's keypad keeps
-  // to it (an iPad split view's left column)
-  const paneRef = useRef<IElement | null>(null);
-  const measurePane = useCallback(() => {
-    paneRef.current?.measureInWindow((x, _y, width) => {
-      amountKeypadStore?.setState({
-        paneX: Math.round(x),
-        paneWidth: Math.round(width),
-      });
-    });
-  }, [amountKeypadStore]);
+  const { keypadStore, pageRef, measurePane } = useSwapAmountKeypadPane(pane);
   const scrollViewRef = useRef<KeyboardAwareScrollViewRef>(null);
   useSwapHistoryScrollToTop(scrollViewRef);
   const bottomOffset = KEYBOARD_AWARE_SCROLL_BOTTOM_OFFSET + 60;
@@ -185,6 +170,12 @@ const SwapSwapMbContainer = ({
       });
     },
     [onTokenPress],
+  );
+  const tips = (
+    <SwapTipsContainer
+      pageType={swapTipsPageType}
+      maxWidth={pane?.maxPageWidth}
+    />
   );
   const formContent = (
     <>
@@ -207,8 +198,11 @@ const SwapSwapMbContainer = ({
       <SwapQuoteResult
         hasXmrQuoteAddresses={hasXmrQuoteAddresses}
         refreshAction={refreshAction}
-        // The panel beside the form already lists the providers.
-        onOpenProviderList={showProviderPanel ? undefined : onOpenProviderList}
+        // The panel beside the form already lists the providers. Beside Limit
+        // it shows the orders instead.
+        onOpenProviderList={
+          showPane && !isLimitMode ? undefined : onOpenProviderList
+        }
         quoteResult={quoteResult}
       />
       <SwapQuoteStockMarketStatusAlert onMarketReopen={refreshAction} />
@@ -233,31 +227,35 @@ const SwapSwapMbContainer = ({
       onSearchClick={onSearchClickCallback}
       supportNetworksList={supportNetworksList}
       supportNetworksReady={supportNetworksReady}
+      showLimitOrders={showLimitOrders}
     />
   );
   const page = (
     <Keyboard.AwareScrollView
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
-      onScrollBeginDrag={amountKeypadStore?.handleScrollBeginDrag}
+      onScrollBeginDrag={keypadStore?.handleScrollBeginDrag}
       ref={scrollViewRef}
       showsVerticalScrollIndicator={false}
       contentContainerStyle={{ paddingBottom: tabBarHeight }}
       bottomOffset={bottomOffset}
     >
-      <SwapTipsContainer pageType={swapTipsPageType} />
+      {pane?.topInset ? null : tips}
       <YStack
         pt="$2.5"
         px="$5"
         gap="$5"
         flex={1}
+        width="100%"
+        maxWidth={pane?.maxPageWidth}
+        alignSelf="center"
         $gtMd={{
           flex: 'unset',
           pt: pageType === EPageType.modal ? '$2.5' : '$5',
         }}
         pb="$5"
       >
-        {providerPanelCapable ? (
+        {pane ? (
           // One wrapping row decides the layout, so it is right in the very
           // frame the screen changes. The form and the panel ask for more
           // than a narrow row has, so there the panel wraps onto a line of
@@ -270,26 +268,15 @@ const SwapSwapMbContainer = ({
             columnGap={SWAP_TWO_PANE_GAP}
             onLayout={handleRowLayout}
           >
-            <YStack
-              flexGrow={SWAP_TWO_PANE_FORM_GROW}
-              flexShrink={1}
-              flexBasis={SWAP_TWO_PANE_FORM_WIDTH}
-              minWidth={0}
-              gap="$5"
-            >
+            <SwapTwoPaneForm pt={pane.topInset} gap="$5">
+              {pane.topInset ? tips : null}
               {formContent}
-            </YStack>
+            </SwapTwoPaneForm>
             {/* The slot has no height of its own, so the form alone sets
                 the line height and the panel matches it and scrolls inside.
                 The panel stays mounted while hidden, so unfolding fades it
                 in without a mount delay. */}
-            <YStack
-              flexGrow={SWAP_TWO_PANE_PANEL_GROW}
-              flexShrink={1}
-              flexBasis={SWAP_TWO_PANE_MIN_PANEL_WIDTH}
-              minWidth={0}
-              overflow="hidden"
-            >
+            <SwapTwoPaneSide pane={pane} overflow="hidden">
               <YStack
                 collapsable={platformEnv.isNativeAndroid ? false : undefined}
                 position="absolute"
@@ -297,39 +284,41 @@ const SwapSwapMbContainer = ({
                 bottom={0}
                 left={0}
                 right={0}
-                opacity={panelBeside ? 1 : 0}
-                pointerEvents={panelBeside ? 'auto' : 'none'}
+                opacity={showPane ? 1 : 0}
+                pointerEvents={showPane ? 'auto' : 'none'}
                 transition="quick"
                 animateOnly={ANIMATE_ONLY_OPACITY}
               >
                 {isLimitMode ? (
                   <LimitDesktopOrderPanel
                     onOpenOrdersClick={onOpenOrdersClick}
+                    borderless={!!pane.topInset}
                   />
                 ) : (
                   <SwapProviderListPanel
                     compact
+                    borderless={!!pane.topInset}
                     refreshAction={refreshAction}
                     hasXmrQuoteAddresses={hasXmrQuoteAddresses}
                   />
                 )}
               </YStack>
-            </YStack>
+            </SwapTwoPaneSide>
           </XStack>
         ) : (
           formContent
         )}
         {/* Phones hide the positions list once an amount is entered. Foldable
             phones keep it in both postures, so folding does not drop it. */}
-        {platformEnv.isNative && (providerPanelCapable || !fromTokenAmountValue)
+        {platformEnv.isNative && (pane || !fromTokenAmountValue)
           ? proTabList
           : null}
       </YStack>
     </Keyboard.AwareScrollView>
   );
-  if (!amountKeypadStore) return page;
+  if (!keypadStore) return page;
   return (
-    <YStack flex={1} ref={paneRef} onLayout={measurePane}>
+    <YStack flex={1} ref={pageRef} onLayout={measurePane}>
       {page}
     </YStack>
   );
