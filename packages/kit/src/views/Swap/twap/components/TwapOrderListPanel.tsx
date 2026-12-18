@@ -23,7 +23,8 @@ import { SwapOrdersEmpty } from '../../components/SwapOrdersEmpty';
 import { SwapOrderTabsPanel } from '../../components/SwapOrderTabsPanel';
 import {
   formatTwapAtomAmount,
-  formatTwapEndedDate,
+  formatTwapDateTime,
+  formatTwapPartTimes,
   getTwapOrderStatusBadgeConfig,
   resolveTwapEffectiveOrderState,
 } from '../utils/twapDisplayUtils';
@@ -142,7 +143,7 @@ const TwapOpenOrderCard = memo(function TwapOpenOrderCard({
             },
             {
               amount: warning.deficitDisplayAmount,
-              time: warning.timeText,
+              time: formatTwapPartTimes([warning.validFrom])[0],
             },
           )}
         />
@@ -219,7 +220,7 @@ const TwapHistoryOrderCard = memo(function TwapHistoryOrderCard({
   ]);
 
   const endTimeText = useMemo(
-    () => formatTwapEndedDate(state.endTime),
+    () => formatTwapDateTime(state.endTime),
     [state.endTime],
   );
 

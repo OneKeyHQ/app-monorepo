@@ -27,6 +27,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { calculateFeeForSend } from '@onekeyhq/shared/src/utils/feeUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
+import { formatLocalizedNumberString } from '@onekeyhq/shared/src/utils/numberUtils';
 import { getSwapTwapOrderProgress } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import type { IFeeInfoUnit } from '@onekeyhq/shared/types/fee';
@@ -54,9 +55,10 @@ import {
   COW_SWAP_DEFAULT_LOGO_URI,
   COW_SWAP_PROVIDER_NAME,
   formatTwapAtomAmount,
-  formatTwapNumber,
   resolveTwapEffectiveOrderState,
 } from '../utils/twapDisplayUtils';
+
+import type { IntlShape } from 'react-intl';
 
 type ITwapCancelStepKind = 'cancel' | 'revoke';
 type ITwapCancelAllowance = {
@@ -64,7 +66,11 @@ type ITwapCancelAllowance = {
   needsRevoke: boolean;
 };
 
-async function waitForCancelSettled(networkId: string, txId: string) {
+async function waitForCancelSettled(
+  intl: IntlShape,
+  networkId: string,
+  txId: string,
+) {
   let readFailures = 0;
   for (let attempt = 0; attempt < 15; attempt += 1) {
     let state: ESwapTxHistoryStatus | undefined;
@@ -88,7 +94,11 @@ async function waitForCancelSettled(networkId: string, txId: string) {
       defaultLogger.app.error.log(
         '[twap-cancel] stage=cancel-receipt outcome=reverted',
       );
-      throw new OneKeyLocalError('Cancel transaction failed on-chain');
+      throw new OneKeyLocalError(
+        intl.formatMessage({
+          id: ETranslations.swap_review_transaction_failed,
+        }),
+      );
     }
     await new Promise((resolve) => setTimeout(resolve, 2000));
   }
@@ -172,6 +182,7 @@ function TwapCancelDialogContent({
               networkId: order.networkId,
               userAddress: order.userAddress,
               tokenAddress: order.fromToken.contractAddress,
+              tokenDecimals: order.fromToken.decimals,
               additionalSellAmount: '0',
               excludeOrderId: order.id,
               candidateSpender: spenderAddress,
@@ -389,7 +400,7 @@ function TwapCancelDialogContent({
           if (
             stepNumber < stepKinds.length &&
             (cancelTxId === 'cancelled' ||
-              !(await waitForCancelSettled(order.networkId, cancelTxId)))
+              !(await waitForCancelSettled(intl, order.networkId, cancelTxId)))
           ) {
             // Keep the pending cancel. Do not revoke or offer to broadcast it twice.
             if (mountedRef.current) onClose('pending');
@@ -405,6 +416,7 @@ function TwapCancelDialogContent({
             await backgroundApiProxy.serviceSwap.prepareTwapOrderApproval({
               orderId: order.id,
               accountId,
+              expectedToken: order.fromToken.contractAddress,
               expectedSpender: spenderAddress,
               action: {
                 type: 'revoke',
@@ -622,9 +634,18 @@ function TwapCancelDialogContent({
               { token: order.fromToken.symbol },
             )}
             value={
-              afterCancel && afterCancel !== '0'
-                ? `${formatTwapNumber(afterCancel, 6)} ${order.fromToken.symbol}`
-                : (afterCancel ?? '–')
+              // It is approved as shown: no rounding, no abbreviation, no clipping.
+              <SizableText
+                size="$bodyMd"
+                flex={1}
+                pl="$2"
+                textAlign="right"
+                $platform-web={{ overflowWrap: 'anywhere' }}
+              >
+                {afterCancel && afterCancel !== '0'
+                  ? `${formatLocalizedNumberString(afterCancel)} ${order.fromToken.symbol}`
+                  : (afterCancel ?? '–')}
+              </SizableText>
             }
           />
         ) : null}

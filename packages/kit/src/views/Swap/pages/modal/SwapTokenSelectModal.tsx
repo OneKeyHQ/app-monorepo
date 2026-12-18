@@ -128,6 +128,7 @@ import {
   useSwapFavoriteWatchlist,
   useSwapTokenSelectorFavorites,
 } from '../../hooks/useSwapTokenSelectorFavorites';
+import { SwapTestIDs } from '../../testIDs';
 import { isSwapNetworkCacheReadyForBasicList } from '../../utils/swapNetworkCacheUtils';
 import {
   SWAP_STOCK_ANALYTICS_TOKEN_LIST_TYPE_STOCK,
@@ -155,6 +156,7 @@ import {
   buildSwapTokenSelectorNetworkView,
   getSwapStockTokenDisplayName,
   groupSwapSearchTokensBySelectedNetwork,
+  isSwapFavoriteNetworksReady,
   isSwapSelectorAssetSnapshotReady,
   isSwapStockMetadataPending,
   isSwapStockTokenSearchMatch,
@@ -594,10 +596,23 @@ const SwapTokenSelectPage = ({
       ),
     [disableNetworks, swapAllSupportNetworks],
   );
+  const selectorNetworksReady = useMemo(
+    () => isSwapNetworkCacheReadyForBasicList(rawSwapNetworks),
+    [rawSwapNetworks],
+  );
+  const favoriteNetworksReady = useMemo(
+    () =>
+      isSwapFavoriteNetworksReady({
+        networks: rawSwapNetworks,
+        swapTypeSwitch,
+      }),
+    [rawSwapNetworks, swapTypeSwitch],
+  );
   const favoriteView = useSwapTokenSelectorFavorites({
     watchlist: favoritesEnabled ? favoriteWatchlist : undefined,
     active: showFavoritesView,
     networks: favoriteNetworks,
+    networksReady: favoriteNetworksReady,
     // Only the loaded snapshot of the selector's own account: another
     // account's balances never reach the rows.
     walletTokens: selectorAssetSnapshotReady
@@ -606,10 +621,6 @@ const SwapTokenSelectPage = ({
     currency: settingsPersistAtom.currencyInfo.id,
     searchKeyword,
   });
-  const selectorNetworksReady = useMemo(
-    () => isSwapNetworkCacheReadyForBasicList(rawSwapNetworks),
-    [rawSwapNetworks],
-  );
   const selectorAccountReady = Boolean(
     selectorAddressInfo.isAddressInfoReady &&
     selectorAddressInfo.accountInfo?.ready &&
@@ -1660,20 +1671,21 @@ const SwapTokenSelectPage = ({
   const allNetwork = swapAllSupportNetworks.find(
     (network) => network.isAllNetworks,
   );
-  // With nothing saved there is nothing to filter: a search typed in the
-  // empty Favorites view is a search of every network, or of the one network
-  // this selector allows. It waits for the keyword to settle, so the view
-  // changes once, into that search. A search brought in from another list
-  // stays, so choosing Favorites still shows its recommendations.
+  const favoritesEmptyReason = favoriteView.emptyReason;
+  // Where to go from a Favorites view without rows: every network, which comes
+  // first, or the one network this selector allows.
+  const emptyFavoritesNetwork = favoritesEmptyReason
+    ? favoriteNetworks[0]
+    : undefined;
+  // Without rows there is nothing to filter: a search typed in that view is a
+  // search of the network above. It waits for the keyword to settle, so the
+  // view changes once, into that search. A search brought in from another
+  // list stays, so choosing Favorites still shows its own empty state.
   const searchNetworkOfEmptyFavorites =
-    showFavoritesView &&
-    favoriteView.hasNoFavorites &&
     debouncedSearchKeyword &&
     debouncedSearchKeyword !== favoritesEntryKeyword &&
     !isDebouncedSearchKeywordSettling
-      ? [allNetwork, ...swapAllSupportNetworks].find(
-          (network) => network && !disableNetworks.includes(network.networkId),
-        )
+      ? emptyFavoritesNetwork
       : undefined;
   useEffect(() => {
     if (searchNetworkOfEmptyFavorites) {
@@ -1724,7 +1736,17 @@ const SwapTokenSelectPage = ({
     currentNetworkPopularTokens.length > 0 &&
     !requestedSearchKeyword &&
     !showFavoritesView;
-  const showFavoritesEmpty = showFavoritesView && favoriteView.hasNoFavorites;
+  // Says why favorites are missing, so a saved token that cannot be chosen
+  // here does not look lost.
+  let otherNetworkFavoritesText: string | undefined;
+  if (favoriteView.otherNetworks !== 'none') {
+    otherNetworkFavoritesText = intl.formatMessage({
+      id:
+        favoriteView.otherNetworks === 'all'
+          ? ETranslations.swap_favorites_unavailable__desc
+          : ETranslations.swap_favorites_supported_networks_only__desc,
+    });
+  }
   const favoriteSuggestions = favoriteView.suggestions;
   const addFavoriteSuggestions = favoriteView.addSuggestions;
   const {
@@ -1739,7 +1761,29 @@ const SwapTokenSelectPage = ({
     // Favorites own their empty state. The lookup rows below belong to a
     // searched network list: the Favorites view passes that list no search
     // text, so it has no contract to look up.
-    if (showFavoritesEmpty) {
+    if (favoritesEmptyReason === 'noneAvailable') {
+      return (
+        <Empty
+          illustration="QuestionMark"
+          title={intl.formatMessage({
+            id: ETranslations.swap_favorites_unavailable__title,
+          })}
+          description={otherNetworkFavoritesText}
+          buttonProps={
+            emptyFavoritesNetwork
+              ? {
+                  testID: SwapTestIDs.tokenSelectorSeeAll,
+                  onPress: () => onSelectCurrentNetwork(emptyFavoritesNetwork),
+                  children: intl.formatMessage({
+                    id: ETranslations.explore_see_all,
+                  }),
+                }
+              : undefined
+          }
+        />
+      );
+    }
+    if (favoritesEmptyReason === 'noneSaved') {
       return (
         <Empty
           illustration="QuestionMark"
@@ -1789,12 +1833,15 @@ const SwapTokenSelectPage = ({
     );
   }, [
     addFavoriteSuggestions,
+    emptyFavoritesNetwork,
     favoriteSuggestions,
+    favoritesEmptyReason,
     intl,
     lookUpByContract,
     lookupContractAddress,
     lookupSuggestions,
-    showFavoritesEmpty,
+    onSelectCurrentNetwork,
+    otherNetworkFavoritesText,
     tokenListLoading,
     useDesktopTokenSelector,
   ]);
@@ -1899,6 +1946,20 @@ const SwapTokenSelectPage = ({
             renderToken={renderItem}
             currencySymbol={settingsPersistAtom.currencyInfo.symbol}
             tokenListEmptyComponent={tokenListEmptyComponent}
+            tokenListFooterComponent={
+              otherNetworkFavoritesText &&
+              !favoritesEmptyReason &&
+              !searchKeyword ? (
+                <SizableText
+                  size="$bodySm"
+                  color="$textSubdued"
+                  px="$3"
+                  py="$3"
+                >
+                  {otherNetworkFavoritesText}
+                </SizableText>
+              ) : undefined
+            }
           />
         ) : (
           <>

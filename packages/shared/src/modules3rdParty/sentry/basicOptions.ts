@@ -540,10 +540,15 @@ export const sanitizeSentryEvent = <T extends ISentrySanitizableEvent>(
   if (shouldSkipSentry) {
     return null;
   }
-  // Filter out duplicate error messages
+  // Filter out duplicate error messages and Lightning invoice decode URLs
   if (Array.isArray(event.breadcrumbs)) {
     event.breadcrumbs = event.breadcrumbs.filter(
-      (e) => e.category !== 'sentry.event' && e.level !== 'error',
+      (e) =>
+        e.category !== 'sentry.event' &&
+        e.level !== 'error' &&
+        !/\/invoices\/decode\//i.test(
+          `${String(e.data?.url ?? '')} ${e.message ?? ''}`,
+        ),
     );
   }
   return event;
