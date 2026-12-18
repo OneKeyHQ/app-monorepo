@@ -1,8 +1,12 @@
 import BigNumber from 'bignumber.js';
 
+import { ESwapQuoteKind } from '@onekeyhq/shared/types/swap/types';
+
 import {
+  getLimitOrderDefaultPriceReverse,
   getLimitOrderDisplayAmounts,
   getLimitOrderDisplayPrice,
+  getLimitOrderFillsAtPrice,
 } from './LimitOrderCard.utils';
 
 describe('LimitOrderCard utils', () => {
@@ -140,5 +144,132 @@ describe('getLimitOrderDisplayPrice', () => {
       toTokenDecimals: 6,
     });
     expect(nan.toFixed()).toBe('0');
+  });
+});
+
+describe('getLimitOrderDefaultPriceReverse', () => {
+  it.each([
+    // Paying a stablecoin: quote the token you get in the stablecoin.
+    ['USDC', 'ETH', true],
+    ['usdt', 'WBTC', true],
+    // Selling into a stablecoin already reads "1 ETH = N USDC".
+    ['ETH', 'USDC', false],
+    // No stablecoin, or both sides stable: keep "1 from = N to".
+    ['ETH', 'WBTC', false],
+    ['USDC', 'USDT', false],
+    [undefined, 'ETH', false],
+  ])('from %s to %s starts reversed: %s', (fromSymbol, toSymbol, expected) => {
+    expect(getLimitOrderDefaultPriceReverse({ fromSymbol, toSymbol })).toBe(
+      expected,
+    );
+  });
+
+  it('quotes a USDC -> ETH order as ETH priced in USDC by default', () => {
+    const reverse = getLimitOrderDefaultPriceReverse({
+      fromSymbol: 'USDC',
+      toSymbol: 'ETH',
+    });
+    expect(
+      getLimitOrderDisplayPrice({
+        fromAmount: new BigNumber('1000'),
+        toAmount: new BigNumber('0.7'),
+        fromTokenDecimals: 6,
+        toTokenDecimals: 18,
+        reverse,
+      }).toFixed(),
+    ).toBe('1428.571429');
+  });
+});
+
+describe('getLimitOrderFillsAtPrice', () => {
+  // 1,000 USDC for 0.7 ETH: the limit price is 0.0007 ETH per USDC.
+  const order = {
+    fromAmount: new BigNumber('1000'),
+    toAmount: new BigNumber('0.7'),
+    fromTokenDecimals: 6,
+    toTokenDecimals: 18,
+  };
+
+  it('keeps the original from -> to estimate when not reversed', () => {
+    // A sell adds the fee (x1.05) to what the order must receive.
+    const fillsAt = getLimitOrderFillsAtPrice({
+      ...order,
+      kind: ESwapQuoteKind.SELL,
+      fullFeeAmount: '0.001',
+    });
+    expect(fillsAt?.price.toFixed()).toBe('0.00070105');
+    expect(fillsAt?.percentLabel).toBe('0.15%');
+  });
+
+  it('quotes the estimate in the from token when the limit price is reversed', () => {
+    // Same order, read as "1 ETH = N USDC" like the limit price row above it.
+    const fillsAt = getLimitOrderFillsAtPrice({
+      ...order,
+      kind: ESwapQuoteKind.SELL,
+      fullFeeAmount: '0.001',
+      reverse: true,
+    });
+    expect(fillsAt?.price.toFixed()).toBe('1426.431781');
+    expect(fillsAt?.percentLabel).toBe('-0.15%');
+  });
+
+  it('takes the fee off the paid side for a buy order in both directions', () => {
+    const base = {
+      ...order,
+      kind: ESwapQuoteKind.BUY,
+      fullFeeAmount: '10',
+    };
+    const fromTo = getLimitOrderFillsAtPrice(base);
+    expect(fromTo?.price.toFixed()).toBe('0.00070742799393633148');
+    expect(fromTo?.percentLabel).toBe('1.06%');
+    const reversed = getLimitOrderFillsAtPrice({ ...base, reverse: true });
+    expect(reversed?.price.toFixed()).toBe('1413.571429');
+    expect(reversed?.percentLabel).toBe('-1.05%');
+  });
+
+  it('shows a gap that rounds to zero without a minus sign', () => {
+    // Buying 1 WBTC with 100,000 USDC, read as "1 WBTC = N USDC": a small fee
+    // puts the estimate a hair under the limit price.
+    const bigOrder = {
+      fromAmount: new BigNumber('100000'),
+      toAmount: new BigNumber('1'),
+      fromTokenDecimals: 6,
+      toTokenDecimals: 8,
+      kind: ESwapQuoteKind.BUY,
+      reverse: true,
+    };
+    // -0.0021% rounds to zero.
+    expect(
+      getLimitOrderFillsAtPrice({ ...bigOrder, fullFeeAmount: '2' })
+        ?.percentLabel,
+    ).toBe('0.00%');
+    // -0.0050085% still rounds away from zero.
+    expect(
+      getLimitOrderFillsAtPrice({ ...bigOrder, fullFeeAmount: '4.77' })
+        ?.percentLabel,
+    ).toBe('-0.01%');
+  });
+
+  it('is hidden without a fee or with a degenerate estimate', () => {
+    expect(
+      getLimitOrderFillsAtPrice({ ...order, kind: ESwapQuoteKind.SELL }),
+    ).toBeUndefined();
+    // A fee at least the paid amount leaves nothing to fill a buy with.
+    expect(
+      getLimitOrderFillsAtPrice({
+        ...order,
+        kind: ESwapQuoteKind.BUY,
+        fullFeeAmount: '1000',
+        reverse: true,
+      }),
+    ).toBeUndefined();
+    expect(
+      getLimitOrderFillsAtPrice({
+        ...order,
+        fromAmount: new BigNumber('0'),
+        kind: ESwapQuoteKind.SELL,
+        fullFeeAmount: '0.001',
+      }),
+    ).toBeUndefined();
   });
 });
