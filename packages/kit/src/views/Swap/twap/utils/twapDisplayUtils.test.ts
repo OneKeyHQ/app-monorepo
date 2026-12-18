@@ -500,6 +500,16 @@ describe('twapDisplayUtils', () => {
         deadline: 1_700_014_400,
         deficitDisplayAmount: '11,760 USDC',
       });
+      // Topping up the shown amount must cover the part.
+      expect(
+        evaluateTwapNextPartWarning({
+          order: baseOrder,
+          nowMs,
+          walletBalance: '8239.99999',
+          allowance: '80000',
+          retainedAllowance: '12000',
+        }),
+      ).toMatchObject({ deficitDisplayAmount: '11,760.0001 USDC' });
       expect(
         evaluateTwapNextPartWarning({
           order: baseOrder,

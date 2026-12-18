@@ -39,13 +39,14 @@ export const COW_SWAP_DEFAULT_LOGO_URI =
 export function formatTwapNumber(
   value: BigNumber.Value | undefined,
   decimals = 6,
+  roundingMode: BigNumber.RoundingMode = BigNumber.ROUND_HALF_UP,
 ): string {
   const bn = new BigNumber(value ?? '');
   if (!bn.isFinite() || bn.isZero()) return '0';
   // Keep the balance display's four digits without its separate unit suffix.
   const digits = countLeadingZeroDecimals(bn) + Math.min(decimals, 4);
   return formatLocalizedNumberString(
-    bn.decimalPlaces(digits, BigNumber.ROUND_HALF_UP).toFixed(),
+    bn.decimalPlaces(digits, roundingMode).toFixed(),
   );
 }
 
@@ -720,7 +721,12 @@ export function evaluateTwapNextPartWarning({
         kind: 'balance',
         partNumber: part.index,
         deadline,
-        deficitDisplayAmount: `${formatTwapNumber(deficit, 6)} ${order.fromToken.symbol}`,
+        // Round up so topping up the shown amount covers the part.
+        deficitDisplayAmount: `${formatTwapNumber(
+          deficit,
+          6,
+          BigNumber.ROUND_UP,
+        )} ${order.fromToken.symbol}`,
         unsoldAmount,
       };
     }
