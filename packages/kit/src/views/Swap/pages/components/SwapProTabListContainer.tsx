@@ -11,6 +11,7 @@ import {
 } from '@onekeyhq/kit/src/components/tradingTabNames';
 import { TradingTabs } from '@onekeyhq/kit/src/components/TradingTabs';
 import {
+  useSwapNetworksAtom,
   useSwapProEnableCurrentSymbolAtom,
   useSwapProSelectTokenAtom,
   useSwapSelectFromTokenAtom,
@@ -21,7 +22,10 @@ import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { EAppEventBusNames } from '@onekeyhq/shared/src/eventBus/appEventBusNames';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import { isSwapProModeActive } from '@onekeyhq/shared/src/utils/swapTypeUtils';
+import {
+  isSwapProModeActive,
+  isSwapTwapSupportedNetwork,
+} from '@onekeyhq/shared/src/utils/swapTypeUtils';
 import type { IMarketBasicConfigNetwork } from '@onekeyhq/shared/types/marketV2';
 import {
   ESwapProAnalyticsTab,
@@ -101,6 +105,7 @@ const SwapProTabListContainer = memo(
     const [swapCurrentSymbolEnable] = useSwapProEnableCurrentSymbolAtom();
     const [swapTypeSwitch] = useSwapTypeSwitchAtom();
     const [swapToToken] = useSwapSelectToTokenAtom();
+    const [swapNetworks] = useSwapNetworksAtom();
     const [shouldRenderLists, setShouldRenderLists] = useState(false);
     const {
       positionLoadError,
@@ -111,6 +116,20 @@ const SwapProTabListContainer = memo(
       supportNetworksList,
       supportNetworksReady,
     );
+    // TWAP shares the Swap positions and lists only those it can sell.
+    const listedPositionTokens = useMemo(() => {
+      if (swapTypeSwitch !== ESwapTabSwitchType.TWAP) {
+        return positionTokenList;
+      }
+      const twapNetworkIds = new Set(
+        swapNetworks
+          .filter((net) => isSwapTwapSupportedNetwork(net))
+          .map((net) => net.networkId),
+      );
+      return positionTokenList.filter((token) =>
+        twapNetworkIds.has(token.networkId),
+      );
+    }, [positionTokenList, swapNetworks, swapTypeSwitch]);
     const focusSwapPro = useMemo(
       () => isSwapProModeActive(swapTypeSwitch, platformEnv.isNative),
       [swapTypeSwitch],
@@ -288,7 +307,7 @@ const SwapProTabListContainer = memo(
                     onTokenPress={onTokenPress}
                     onSearchClick={onSearchClick}
                     filterToken={filterToken}
-                    positionTokenList={positionTokenList}
+                    positionTokenList={listedPositionTokens}
                     positionLoadError={positionLoadError}
                     positionLoading={positionLoading}
                     onRetry={retryPositions}
