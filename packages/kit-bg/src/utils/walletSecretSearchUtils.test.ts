@@ -1398,6 +1398,10 @@ describe('isWalletSecretSearchInput', () => {
         `localhost/${percentEncoded(percentEncoded(percentEncoded(HEX_KEY_0X)))}`,
       ],
       ['key after a backslash', `localhost\\${HEX_KEY_0X}`],
+      [
+        'percent-encoded WIF key before a full-width `..` segment',
+        `http://localhost:3000/${percentEncoded(WIF_COMPRESSED)}/${toFullWidth('..')}/view`,
+      ],
     ])('withholds a %s', (_, input) => {
       expect(isWalletSecretSearchInput(input)).toBe(true);
     });
