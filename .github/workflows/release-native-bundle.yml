@@ -515,6 +515,8 @@ jobs:
         run: node apps/mobile/scripts/check-split-bundle-integrity.js
 
       - name: Install ORAS
+        id: install-oras
+        continue-on-error: true
         uses: oras-project/setup-oras@1d808f7d7f6995cc68b7bf507bfe5c5446e1dc9d # v2.0.1
         with:
           version: 1.3.1
@@ -523,11 +525,17 @@ jobs:
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PLATFORM: ${{ matrix.platform }}
+          INSTALL_ORAS_OUTCOME: ${{ steps.install-oras.outcome }}
         run: |
           set -euo pipefail
 
           if [ "$(node development/scripts/ota-base-bundle-oci.js is-supported --app-version "$BUILD_APP_VERSION")" != "true" ]; then
             echo "Incremental OTA is not enabled for version $BUILD_APP_VERSION (< 6.8.0); skipping diff bundle generation."
+            exit 0
+          fi
+
+          if [ "${INSTALL_ORAS_OUTCOME:-}" != "success" ] || ! command -v oras >/dev/null 2>&1; then
+            echo "::warning::ORAS installation failed or oras CLI is unavailable for ${PLATFORM} ${BUILD_APP_VERSION}; skipping diff bundle and continuing with full-only archive."
             exit 0
           fi
 
@@ -547,7 +555,7 @@ jobs:
           fi
 
           if [ ! -s "$BASE_DIR/base-metadata.json" ]; then
-            echo "No published base manifest found in GHCR for ${PLATFORM} ${BUILD_APP_VERSION}; skipping diff bundle and continuing with full-only archive."
+            echo "::warning::No published base manifest found in GHCR for ${PLATFORM} ${BUILD_APP_VERSION}; skipping diff bundle and continuing with full-only archive."
             exit 0
           fi
 
@@ -695,7 +703,7 @@ jobs:
           path: ./bundle-zip
 
       - name: Upload QA Bundles
-        uses: onekeyhq/actions/qa-bundle-upload@6fdecec4fe7a9cdacaf894ad567ab5097d2042cc # pin to SHA (OneKeyHQ/actions#110)
+        uses: OneKeyHQ/actions/qa-bundle-upload@97a0c852ba9c516cbacd13a97a08b951a4b7a38b # pin to SHA (OneKeyHQ/actions#111)
         with:
           server-url: ${{ secrets.QA_JS_BUNDLE_SERVER_URL }}
           upload-secret: ${{ secrets.QA_JS_BUNDLE_UPLOAD_SECRET }}
