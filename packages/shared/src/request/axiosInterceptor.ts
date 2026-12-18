@@ -457,10 +457,13 @@ axios.interceptors.response.use(
       responseCode: data?.code,
     });
 
-    const isNon2xxWithoutEnvelope =
-      !data &&
+    const isRejectedStatus =
       typeof response.status === 'number' &&
-      (response.status < 200 || response.status >= 300);
+      config.validateStatus !== null &&
+      (typeof config.validateStatus === 'function'
+        ? !config.validateStatus(response.status)
+        : response.status < 200 || response.status >= 300);
+    const isNon2xxWithoutEnvelope = !data && isRejectedStatus;
 
     if (
       ((config as any).autoHandleError !== false && data?.code !== 0) ||

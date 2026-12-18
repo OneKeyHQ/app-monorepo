@@ -590,9 +590,13 @@ describe('the request log of a service that repeats the account address in its m
 describe('empty-body adapter responses (e.g. SNI non-2xx)', () => {
   const LIQUIDATION_MAP_PATH = '/utility/v2/market/perps/liquidation-map';
   const createEmptyBodyAdapter =
-    (status: number, statusText: string): AxiosRequestConfig['adapter'] =>
+    (
+      status: number,
+      statusText: string,
+      data: unknown = null,
+    ): AxiosRequestConfig['adapter'] =>
     async (reqConfig) => ({
-      data: null,
+      data,
       status,
       statusText,
       headers: reqConfig.headers,
@@ -680,6 +684,38 @@ describe('empty-body adapter responses (e.g. SNI non-2xx)', () => {
       `axios:get:${LIQUIDATION_MAP_PATH}:204, requestId: request-1, responseCode: 0, errorMessage: `,
     );
   });
+
+  it.each([
+    ['empty body', null],
+    ['raw text body', 'upstream timeout'],
+  ])(
+    'passes through non-2xx %s on OneKey domains when autoHandleError is false and validateStatus accepts it',
+    async (_, responseData) => {
+      const lines = await requestLogOf({
+        path: LIQUIDATION_MAP_PATH,
+        params: { coin: 'BTC' },
+        fetch: answerWith(200, {}),
+        config: {
+          autoHandleError: false,
+          validateStatus: () => true,
+          adapter: createEmptyBodyAdapter(
+            503,
+            'Service Unavailable',
+            responseData,
+          ),
+        },
+      });
+
+      expect(callerGot.error).toBeUndefined();
+      expect(callerGot.response).toMatchObject({
+        status: 503,
+        data: responseData,
+      });
+      expect(lines).toContain(
+        `axios:get:${LIQUIDATION_MAP_PATH}:503, requestId: request-1, responseCode: 0, errorMessage: `,
+      );
+    },
+  );
 
   it('passes through empty-body SNI non-2xx responses on non-OneKey domains without throwing', async () => {
     const { checkRequestIsOneKeyDomain } = jest.requireMock<{
