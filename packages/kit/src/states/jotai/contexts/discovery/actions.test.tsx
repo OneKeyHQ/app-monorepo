@@ -14,6 +14,7 @@ import type {
   IWebTab,
 } from '@onekeyhq/kit/src/views/Discovery/types';
 import { jotaiDefaultStore } from '@onekeyhq/kit-bg/src/states/jotai/utils/jotaiDefaultStore';
+import { isWalletSecretSearchInput } from '@onekeyhq/kit-bg/src/utils/walletSecretSearchUtils';
 import {
   EAppEventBusNames,
   appEventBus,
@@ -63,12 +64,13 @@ const mockGetDiscoveryBookmarkData = jest.fn(
   async (_options?: unknown): Promise<IBrowserBookmark[]> => [],
 );
 const mockSwrCacheSet = jest.fn<void, [string, unknown]>();
-// Stands in for the background check. The phrase is the public BIP39 test
-// vector.
+// The background check, run in place. The fixtures are public test vectors:
+// the BIP39 phrase of all-zero entropy, and private key 1.
 const TEST_MNEMONIC =
   'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
-const mockIsWalletSecretSearchInput = jest.fn(
-  async (input: string) => input === TEST_MNEMONIC,
+const TEST_HEX_KEY = `${'0'.repeat(63)}1`;
+const mockIsWalletSecretSearchInput = jest.fn(async (input: string) =>
+  isWalletSecretSearchInput(input),
 );
 
 jest.mock('@onekeyhq/components', () => ({
@@ -1354,6 +1356,198 @@ describe('useBrowserTabActions', () => {
       url,
       tabId: 'tab-1',
     });
+  });
+
+  it.each([
+    `localhost: ${TEST_MNEMONIC}`,
+    `http://localhost/${TEST_HEX_KEY}`,
+    `localhost:3000/tx/0x${TEST_HEX_KEY}`,
+  ])(
+    'opens nothing for localhost input that holds a wallet credential: %s',
+    async (url) => {
+      const { result } = renderHook(
+        () => {
+          const actions = useBrowserAction().current;
+          const [webTabs] = useWebTabsAtom();
+
+          return {
+            actions,
+            tabs: webTabs.tabs,
+          };
+        },
+        {
+          wrapper: createWrapper(),
+        },
+      );
+      const tabsBefore = result.current.tabs;
+
+      let opened!: boolean | void;
+      await act(async () => {
+        opened = await result.current.actions.gotoSite({
+          id: 'tab-1',
+          url,
+          title: url,
+        });
+      });
+
+      expect(opened).toBe(false);
+      expect(result.current.tabs).toEqual(tabsBefore);
+      expect(mockCrossWebviewLoadUrl).not.toHaveBeenCalled();
+      expect(mockSetBrowserTabsRawData).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ['localhost:3000', 'http://localhost:3000'],
+    ['localhost: how to stake eth', 'http://localhost: how to stake eth'],
+  ])(
+    'still opens localhost input without a credential as before: %s',
+    async (url, tabUrl) => {
+      const { result } = renderHook(
+        () => {
+          const actions = useBrowserAction().current;
+          const [webTabs] = useWebTabsAtom();
+
+          return {
+            actions,
+            tabs: webTabs.tabs,
+          };
+        },
+        {
+          wrapper: createWrapper(),
+        },
+      );
+
+      let opened!: boolean | void;
+      await act(async () => {
+        opened = await result.current.actions.gotoSite({
+          id: 'tab-1',
+          url,
+          title: url,
+        });
+      });
+
+      // Blocked, as the developer setting is off: the tab shows the block
+      // page.
+      expect(opened).toBe(true);
+      expect(result.current.tabs.some((tab) => tab.url === tabUrl)).toBe(true);
+      expect(mockCrossWebviewLoadUrl).not.toHaveBeenCalled();
+      expect(
+        result.current.tabs.some((tab) =>
+          tab.url.includes('google.com/search'),
+        ),
+      ).toBe(false);
+    },
+  );
+
+  it('lets the tab follow a localhost navigation the page reports', async () => {
+    // Local pages load only with the developer setting on.
+    (jotaiDefaultStore.get as jest.Mock).mockReturnValue({
+      enabled: true,
+      settings: {
+        allowLocalhostUrlInDAppBrowser: true,
+      },
+    });
+    const { result } = renderHook(
+      () => {
+        const actions = useBrowserAction().current;
+        const [webTabs] = useWebTabsAtom();
+
+        return {
+          actions,
+          tabs: webTabs.tabs,
+        };
+      },
+      {
+        wrapper: createWrapper({
+          tabs: [
+            {
+              id: 'local-tab',
+              url: 'http://localhost:3000/',
+              title: 'Local',
+              isActive: true,
+              timestamp: 1,
+            },
+          ],
+          activeTabId: 'local-tab',
+          displayHomePage: false,
+        }),
+      },
+    );
+    // A public transaction hash in the query has the shape of a private key.
+    const url = `http://localhost:3000/tx?hash=0x${TEST_HEX_KEY}`;
+
+    await act(async () => {
+      result.current.actions.onNavigation({
+        id: 'local-tab',
+        url,
+        title: 'Local',
+        loading: true,
+        canGoBack: true,
+        canGoForward: false,
+      });
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      });
+    });
+
+    expect(mockIsWalletSecretSearchInput).not.toHaveBeenCalled();
+    expect(result.current.tabs.find((tab) => tab.id === 'local-tab')).toEqual(
+      expect.objectContaining({ url }),
+    );
+  });
+
+  // A bookmark, a history entry or a page's new-tab request opens with the
+  // link flag, typed or submitted text without it.
+  it.each([
+    ['opens a localhost link with a transaction hash as before', true],
+    ['opens nothing for the same text typed', undefined],
+  ])('%s', async (_, isLinkOpen) => {
+    // Local pages load only with the developer setting on.
+    (jotaiDefaultStore.get as jest.Mock).mockReturnValue({
+      enabled: true,
+      settings: {
+        allowLocalhostUrlInDAppBrowser: true,
+      },
+    });
+    mockRootNavigationRef.current.getRootState.mockReturnValue({
+      index: 0,
+      routes: [
+        {
+          name: ERootRoutes.Main,
+          state: { index: 0, routes: [{ name: ETabRoutes.Discovery }] },
+        },
+      ],
+    });
+    const { result } = renderHook(
+      () => {
+        const actions = useBrowserAction().current;
+        const [webTabs] = useWebTabsAtom();
+        return { actions, tabs: webTabs.tabs };
+      },
+      { wrapper: createWrapper() },
+    );
+    const url = `http://localhost:3000/tx/0x${TEST_HEX_KEY}`;
+
+    let opened!: boolean | void;
+    await act(async () => {
+      opened = await result.current.actions.handleOpenWebSiteAndWait({
+        webSite: { url, title: url, logo: undefined, sortIndex: undefined },
+        isLinkOpen,
+      });
+    });
+
+    if (isLinkOpen) {
+      expect(opened).toBe(true);
+      expect(mockIsWalletSecretSearchInput).not.toHaveBeenCalled();
+      expect(result.current.tabs.filter((tab) => tab.url === url)).toHaveLength(
+        1,
+      );
+    } else {
+      expect(opened).toBe(false);
+      expect(mockIsWalletSecretSearchInput).toHaveBeenCalledWith(url);
+      expect(result.current.tabs.some((tab) => tab.url === url)).toBe(false);
+    }
   });
 
   it('opens a URL without asking whether it is a wallet credential', async () => {
