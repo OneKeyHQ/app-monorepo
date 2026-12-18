@@ -608,7 +608,11 @@ export function useSwapTwapQuote({
     toToken,
   ]);
 
+  // The refresh icon spins before it asks, and review can open meanwhile.
+  const quotingPausedRef = useRef(false);
+  quotingPausedRef.current = paused || !isFocused;
   const refreshQuote = useCallback(() => {
+    if (quotingPausedRef.current) return;
     void runFetchQuote({ silent: false });
   }, [runFetchQuote]);
 

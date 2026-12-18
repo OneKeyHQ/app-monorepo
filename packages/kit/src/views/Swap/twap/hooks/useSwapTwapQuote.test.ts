@@ -610,6 +610,27 @@ describe('useSwapTwapQuote', () => {
     expect(mockFetchTwapQuote).toHaveBeenCalledTimes(1);
   });
 
+  it('ignores a manual refresh that lands after review paused quoting', async () => {
+    mockFetchTwapQuote.mockImplementation(async (params) =>
+      buildScheduledQuote(params),
+    );
+    const { result, rerender } = renderHook(
+      ({ paused }) => useSwapTwapQuote({ paused }),
+      { initialProps: { paused: false } },
+    );
+    await flushQuoteDebounce();
+    expect(mockFetchTwapQuote).toHaveBeenCalledTimes(1);
+
+    // The refresh icon's spin ends after review opened.
+    const { refreshQuote } = result.current;
+    rerender({ paused: true });
+    await act(async () => {
+      refreshQuote();
+      await jest.advanceTimersByTimeAsync(30_000);
+    });
+    expect(mockFetchTwapQuote).toHaveBeenCalledTimes(1);
+  });
+
   it('does not ask again when a refresh only replaces the token objects', async () => {
     mockFetchTwapQuote.mockImplementation(async (params) =>
       buildScheduledQuote(params),
