@@ -35,12 +35,14 @@ import { SimpleTwapEntry } from './SimpleTwapEntry';
 
 export function SimpleMarketPortfolio({
   coin,
+  assetId,
   position,
   positionAccountAddress,
   entry,
   initialTab,
 }: {
   coin: string;
+  assetId?: number;
   position?: IPerpsAssetPosition;
   positionAccountAddress?: string;
   entry?: object;
@@ -143,6 +145,7 @@ export function SimpleMarketPortfolio({
             {activePortfolioTab === 'positions' && position ? (
               <SimplePositionCard
                 item={position}
+                assetId={assetId}
                 accountAddress={positionAccountAddress}
                 onShare={handleShare}
               />

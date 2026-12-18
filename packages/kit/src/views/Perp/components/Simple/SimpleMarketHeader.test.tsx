@@ -62,7 +62,9 @@ function renderHeader(
       priceVisibility={priceVisibility}
     />,
   );
-  const { jc, x } = getByTestId('header').dataset;
+  const header = getByTestId('header');
+  const { jc, x } = header.dataset;
+  expect(header.querySelector('[data-x^="-"]')).toBeNull();
   unmount();
   return { jc, x };
 }
@@ -73,18 +75,14 @@ describe('SimpleMarketHeader', () => {
     platformEnv.isNativeIOSPad = isPad;
   });
 
-  it('centers on an iPad what is on screen', () => {
+  it('keeps the iPad title centered when a wider quote appears', () => {
     platformEnv.isNativeIOSPad = true;
     expect(renderHeader()).toEqual({ jc: 'center' });
-    // The hidden price takes no width: there is nothing to make up for.
     expect(renderHeader({ visible: false, reducedMotion: false })).toEqual({
       jc: 'center',
-      x: '0',
     });
-    // The price is 150 wide and the title 30: the price sticks out by 120.
     expect(renderHeader({ visible: true, reducedMotion: false })).toEqual({
       jc: 'center',
-      x: '-60',
     });
   });
 
