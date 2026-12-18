@@ -387,6 +387,9 @@ export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
 
   const needsHighProtectionConfirm =
     priceProtectionPercent > protectionTier.confirmAbovePercent;
+  const protectionTitle = intl.formatMessage({
+    id: ETranslations.swap_twap_price_protection__title,
+  });
 
   return (
     <YStack bg="$bgSubdued" borderRadius="$3">
@@ -406,16 +409,12 @@ export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
             color="$iconSubdued"
           />
           <SizableText size="$bodyMd" color="$textSubdued" flexShrink={1}>
-            {intl.formatMessage({
-              id: ETranslations.swap_twap_price_protection__title,
-            })}
+            {protectionTitle}
           </SizableText>
           {/* Presses on the icon or in its popover must not focus the field. */}
           <Stack onPress={(event) => event.stopPropagation()}>
             <Popover.Tooltip
-              title={intl.formatMessage({
-                id: ETranslations.swap_twap_price_protection__title,
-              })}
+              title={protectionTitle}
               placement="top-start"
               renderContent={
                 <SizableText p="$5" $gtMd={{ size: '$bodyMd' }}>
@@ -425,7 +424,11 @@ export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
                   )}
                 </SizableText>
               }
-              triggerProps={{ testID: 'swap-twap-protection-info' }}
+              triggerProps={{
+                testID: 'swap-twap-protection-info',
+                'aria-label': protectionTitle,
+                hotKey: true,
+              }}
             />
           </Stack>
         </XStack>
