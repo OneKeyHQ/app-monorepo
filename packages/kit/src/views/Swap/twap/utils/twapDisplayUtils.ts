@@ -5,6 +5,7 @@ import type { IBadgeType } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
 import {
+  countLeadingZeroDecimals,
   formatBalance,
   formatLocalizedNumberString,
 } from '@onekeyhq/shared/src/utils/numberUtils';
@@ -60,6 +61,15 @@ export function formatTwapNumber(
   const rounded = bn.decimalPlaces(decimals, BigNumber.ROUND_HALF_UP);
   const formatted = formatBalance(rounded.toFixed());
   return formatted.formattedValue || rounded.toFixed();
+}
+
+// A price below one keeps four digits past its leading zeros, so a cheap
+// token's price never rounds to 0.
+export function formatTwapPrice(value: BigNumber, decimals: number): string {
+  return formatTwapNumber(
+    value,
+    Math.max(decimals, countLeadingZeroDecimals(value) + 4),
+  );
 }
 
 export function formatTwapAtomAmount(
@@ -138,9 +148,9 @@ export function formatTwapCurrentRate({
   const showToAsBase = inverted ? !defaultBaseIsTo : defaultBaseIsTo;
   if (showToAsBase) {
     const inverse = new BigNumber(1).dividedBy(fromToRate);
-    return `1 ${toToken.symbol} = ${formatTwapNumber(inverse, 6)} ${fromToken.symbol}`;
+    return `1 ${toToken.symbol} = ${formatTwapPrice(inverse, 6)} ${fromToken.symbol}`;
   }
-  return `1 ${fromToken.symbol} = ${formatTwapNumber(fromToRate, 6)} ${toToken.symbol}`;
+  return `1 ${fromToken.symbol} = ${formatTwapPrice(fromToRate, 6)} ${toToken.symbol}`;
 }
 
 // Order prices (price cap, average fill) are `fromToken per 1 toToken`. When

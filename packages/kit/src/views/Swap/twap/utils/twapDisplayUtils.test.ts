@@ -1,3 +1,4 @@
+import BigNumber from 'bignumber.js';
 import { createIntl } from 'react-intl';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -23,6 +24,7 @@ import {
   formatTwapDuration,
   formatTwapNextPartCountdown,
   formatTwapPartTimes,
+  formatTwapPrice,
   getTwapDisplayPrice,
   getTwapDurationLabelParts,
   getTwapOrderStatusBadgeConfig,
@@ -87,7 +89,7 @@ describe('twapDisplayUtils', () => {
         toToken: wbtcToken,
         inverted: true,
       }),
-    ).toBe('1 USDC = 0.000009 WBTC');
+    ).toBe('1 USDC = 0.00000905 WBTC');
   });
 
   it('reads order prices in the stablecoin when only the bought token is one', () => {
@@ -138,6 +140,25 @@ describe('twapDisplayUtils', () => {
         toSymbol: 'USDC',
       }),
     ).toBeUndefined();
+  });
+
+  it('keeps a cheap token price from rounding to zero once read in the stablecoin', () => {
+    // 100,000 and 2,500,000 XYZ per USDC.
+    const priceOf = (fromPerTo: string, decimals: number) => {
+      const display = getTwapDisplayPrice({
+        fromPerTo,
+        fromSymbol: 'XYZ',
+        toSymbol: 'USDC',
+      });
+      return display ? formatTwapPrice(display.price, decimals) : undefined;
+    };
+    expect(priceOf('100000', 4)).toBe('0.00001');
+    expect(priceOf('2500000', 6)).toBe('0.0000004');
+    expect(priceOf('3', 6)).toBe('0.3333');
+    // Prices from one up keep the decimals they had.
+    expect(priceOf('0.0005', 4)).toBe('2,000');
+    expect(formatTwapPrice(new BigNumber('0.123456789'), 6)).toBe('0.1235');
+    expect(formatTwapPrice(new BigNumber('1234.567891'), 4)).toBe('1,234.5679');
   });
 
   it('prefers server cowTwap schedule and cowSwapQuoteToAmount over frontend division when quote is present', () => {

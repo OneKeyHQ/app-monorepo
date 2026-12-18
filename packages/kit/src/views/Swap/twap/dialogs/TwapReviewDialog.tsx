@@ -66,6 +66,7 @@ import {
   COW_SWAP_PROVIDER_NAME,
   formatTwapDuration,
   formatTwapNumber,
+  formatTwapPrice,
   getTwapDisplayPrice,
 } from '../utils/twapDisplayUtils';
 
@@ -581,7 +582,7 @@ function TwapReviewDialogContent({
     if (!cap) {
       return `${snapshot.priceProtectionPercent}%`;
     }
-    return `${snapshot.priceProtectionPercent}% · 1 ${cap.base} ${cap.flipped ? '≥' : '≤'} ${formatTwapNumber(cap.price, 6)} ${cap.quote}`;
+    return `${snapshot.priceProtectionPercent}% · 1 ${cap.base} ${cap.flipped ? '≥' : '≤'} ${formatTwapPrice(cap.price, 6)} ${cap.quote}`;
   }, [
     cowTwap,
     effectiveSellToken.decimals,

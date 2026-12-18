@@ -71,8 +71,8 @@ import {
   formatTwapAtomAmount,
   formatTwapDateTime,
   formatTwapNextPartCountdown,
-  formatTwapNumber,
   formatTwapPartTimes,
+  formatTwapPrice,
   getTwapDisplayPrice,
   getTwapOrderStatusBadgeConfig,
   getTwapPartDisplayStatus,
@@ -793,7 +793,7 @@ function TwapOrderDetailContent({
               })}
               value={
                 avgPrice
-                  ? `${formatTwapNumber(avgPrice.price, 6)} ${avgPrice.quote}`
+                  ? `${formatTwapPrice(avgPrice.price, 6)} ${avgPrice.quote}`
                   : '–'
               }
               flexBasis={gtMd ? undefined : '47%'}
@@ -806,7 +806,7 @@ function TwapOrderDetailContent({
                 !isEnded && priceCap && gtMd
                   ? [
                       protection,
-                      `${priceCap.flipped ? '≥' : '≤'} ${formatTwapNumber(priceCap.price, 4)}`,
+                      `${priceCap.flipped ? '≥' : '≤'} ${formatTwapPrice(priceCap.price, 4)}`,
                     ]
                       .filter(Boolean)
                       .join(' · ')
