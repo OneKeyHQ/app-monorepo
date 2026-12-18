@@ -377,21 +377,29 @@ describe('ServiceDiscovery dApp search', () => {
       `${'walletprivatekeyfield'.repeat(5)}:${TEST_HEX_KEY}`,
     ],
     ['Filecoin exported BLS key', TEST_FILECOIN_BLS_KEY],
+    ['private key in a localhost path', `http://localhost/${TEST_HEX_KEY}`],
+    [
+      'private key after a localhost path segment',
+      `localhost:3000/tx/${TEST_HEX_KEY}`,
+    ],
   ])('does not send a %s', async (_, keyword) => {
     const getClient = jest.fn();
     await expect(searchDApp(keyword, getClient)).resolves.toEqual([]);
     expect(getClient).not.toHaveBeenCalled();
   });
 
-  it('sends an ordinary keyword', async () => {
-    const dapps = [{ dappId: 'uniswap' }];
-    const get = jest.fn().mockResolvedValue({ data: { data: dapps } });
-    const getClient = jest.fn().mockResolvedValue({ get });
-    await expect(searchDApp('uniswap', getClient)).resolves.toBe(dapps);
-    expect(get).toHaveBeenCalledWith('/utility/v1/discover/dapp/search', {
-      params: { keyword: 'uniswap' },
-    });
-  });
+  it.each(['uniswap', 'localhost:3000', 'http://localhost:3000/swap?a=b'])(
+    'sends an ordinary keyword: %s',
+    async (keyword) => {
+      const dapps = [{ dappId: 'uniswap' }];
+      const get = jest.fn().mockResolvedValue({ data: { data: dapps } });
+      const getClient = jest.fn().mockResolvedValue({ get });
+      await expect(searchDApp(keyword, getClient)).resolves.toBe(dapps);
+      expect(get).toHaveBeenCalledWith('/utility/v1/discover/dapp/search', {
+        params: { keyword },
+      });
+    },
+  );
 });
 
 describe('ServiceDiscovery browser web search check', () => {
@@ -443,10 +451,19 @@ describe('ServiceDiscovery browser web search check', () => {
     await expect(isWalletSecretSearchInput(input)).resolves.toBe(true);
   });
 
-  it.each(['how to stake eth', 'bitcoin price'])(
-    'passes ordinary search text: %s',
-    async (input) => {
-      await expect(isWalletSecretSearchInput(input)).resolves.toBe(false);
-    },
-  );
+  it.each([
+    ['localhost input with a recovery phrase', `localhost: ${TEST_MNEMONIC}`],
+    ['private key in a localhost path', `localhost/${TEST_HEX_KEY}`],
+  ])('reports %s', async (_, input) => {
+    await expect(isWalletSecretSearchInput(input)).resolves.toBe(true);
+  });
+
+  it.each([
+    'how to stake eth',
+    'bitcoin price',
+    'localhost:3000',
+    'localhost: how to stake eth',
+  ])('passes ordinary search text: %s', async (input) => {
+    await expect(isWalletSecretSearchInput(input)).resolves.toBe(false);
+  });
 });

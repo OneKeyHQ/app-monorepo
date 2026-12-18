@@ -1348,4 +1348,112 @@ describe('isWalletSecretSearchInput', () => {
       );
     });
   });
+
+  describe('localhost URLs', () => {
+    // Every character percent-encoded.
+    const percentEncoded = (text: string) =>
+      text
+        .split('')
+        .map((char) => `%${char.charCodeAt(0).toString(16).padStart(2, '0')}`)
+        .join('');
+
+    it.each([
+      ['recovery phrase after a colon', `localhost: ${MNEMONIC_12}`],
+      ['recovery phrase in the path', `localhost/${MNEMONIC_12}`],
+      ['key alone in the path', `http://localhost/${HEX_KEY}`],
+      ['key with 0x right after the host', `localhost/${HEX_KEY_0X}`],
+      ['key after a path segment', `localhost:3000/tx/${HEX_KEY_0X}`],
+      ['key in the query', `localhost:3000/?key=${HEX_KEY}`],
+      ['key in the fragment', `127.0.0.1:8080/#/tx/${HEX_KEY}`],
+      ['key on the IPv6 loopback', `http://[::1]:3000/tx/${HEX_KEY}`],
+      ['percent-encoded phrase', `localhost/${percentEncoded(MNEMONIC_12)}`],
+      ['percent-encoded key', `localhost/${percentEncoded(HEX_KEY_0X)}`],
+      [
+        'key behind percent-encoding that is no valid UTF-8',
+        `localhost/?k=%FF%20%30%78${HEX_KEY}`,
+      ],
+      [
+        'key after a full-width host',
+        `${toFullWidth('localhost')}/${HEX_KEY_0X}`,
+      ],
+      ['key before a `..` segment', `localhost/${HEX_KEY_0X}/..`],
+      [
+        'key before `..` segments of a longer path',
+        `http://localhost:3000/tx/${HEX_KEY_0X}/../..`,
+      ],
+      [
+        'key in the query of a link-shaped part',
+        `127.0.0.1/example.com?k=${HEX_KEY}`,
+      ],
+      [
+        'key in the fragment of a link-shaped part',
+        `http://127.0.0.1:8080/a/example.com#${HEX_KEY_0X}`,
+      ],
+      [
+        'key percent-encoded twice',
+        `localhost/${percentEncoded(percentEncoded(HEX_KEY_0X))}`,
+      ],
+      [
+        'key percent-encoded three times',
+        `localhost/${percentEncoded(percentEncoded(percentEncoded(HEX_KEY_0X)))}`,
+      ],
+      ['key after a backslash', `localhost\\${HEX_KEY_0X}`],
+      [
+        'percent-encoded WIF key before a full-width `..` segment',
+        `http://localhost:3000/${percentEncoded(WIF_COMPRESSED)}/${toFullWidth('..')}/view`,
+      ],
+      ['key as the user name', `http://${HEX_KEY}@127.0.0.1/`],
+      ['key as the password', `http://user:${HEX_KEY}@localhost/`],
+      [
+        'key before a `..` segment on 127.0.0.1',
+        `http://127.0.0.1:3000/${HEX_KEY}/..`,
+      ],
+      [
+        'key before an encoded `..` segment',
+        `http://127.0.0.1:3000/${HEX_KEY}/%2e%2e`,
+      ],
+      [
+        'key in the query of a page',
+        `http://127.0.0.1:3000/index.html?key=${HEX_KEY}`,
+      ],
+      [
+        'key in the fragment of a page',
+        `http://127.0.0.1:3000/index.html#${HEX_KEY}`,
+      ],
+      [
+        'percent-encoded key in groups of four',
+        `localhost:3000/?k=${percentEncoded(groupsOf(HEX_KEY, 4).join(' '))}`,
+      ],
+    ])('withholds a %s', (_, input) => {
+      expect(isWalletSecretSearchInput(input)).toBe(true);
+    });
+
+    it.each([
+      // Search text.
+      'how to stake eth',
+      'bitcoin price',
+      'uniswap',
+      // Other hosts: 32-byte hex after a path segment, in a query or in a
+      // fragment of a link reads as a public value, such as a transaction id.
+      `https://etherscan.io/tx/${HEX_KEY_0X}`,
+      `example.com/tx/${HEX_KEY_0X}`,
+      `https://example.com/tx?hash=${HEX_KEY_0X}`,
+      `https://example.com/#/tx/${HEX_KEY_0X}`,
+      `https://example.com/a/../tx?hash=${HEX_KEY_0X}`,
+      // Localhost input without a credential.
+      'localhost:3000',
+      'localhost: how to stake eth',
+      'http://localhost:3000/swap?from=eth&to=btc',
+      'localhost:3000/#/dapp/uniswap',
+      '127.0.0.1:8080/api/v1?limit=20',
+      'http://[::1]:3000/',
+      'localhost:3000/app/../swap?from=eth&to=btc',
+      '127.0.0.1:8080/example.com?ref=home',
+      `localhost:3000/${percentEncoded('how to stake eth')}`,
+      // Two 16-byte IDs side by side are no key.
+      `localhost:3000/assets/${'a1'.repeat(16)}/${'b2'.repeat(16)}`,
+    ])('keeps searching %s', (input) => {
+      expect(isWalletSecretSearchInput(input)).toBe(false);
+    });
+  });
 });
