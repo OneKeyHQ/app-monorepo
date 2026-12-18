@@ -317,6 +317,8 @@ export function useSwapTwapOrders({
   // the page already reloads through the focus effect above.
   const canRefetch = enabled && watchForNewOrders && Boolean(userAddress);
   const refetchSilently = useCallback(() => {
+    // The first load is still on its way and falls back to local rows itself.
+    if (initialLoadRef.current) return;
     void refreshOrders();
   }, [refreshOrders]);
   const appStateHandlers = useMemo(

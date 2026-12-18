@@ -522,6 +522,20 @@ describe('TWAP order list refetching with no open orders', () => {
     await waitFor(() => expect(mockRefresh).toHaveBeenCalledTimes(4));
   });
 
+  it('lets the first load fall back offline when the app comes back meanwhile', async () => {
+    const first = Promise.withResolvers<ISwapTwapLocalOrder[]>();
+    mockGet.mockResolvedValue([open]);
+    // The background shares one request per wallet.
+    mockRefresh.mockReturnValue(first.promise);
+    const { result } = renderHook(() => useSwapTwapOrders());
+    await waitFor(() => expect(mockRefresh).toHaveBeenCalledTimes(1));
+
+    act(() => mockOnActiveFromBlur?.());
+    await act(async () => first.reject(new Error('offline')));
+    expect(result.current.loading).toBe(false);
+    expect(result.current.openOrders).toEqual([open]);
+  });
+
   it('refetches once a minute while no order is open', async () => {
     jest.useFakeTimers();
     renderHook(() => useSwapTwapOrders());
