@@ -72,6 +72,7 @@ import {
   formatTwapNextPartWarning,
   formatTwapPartTimes,
   formatTwapPriceBound,
+  getNextTwapWindowTime,
   getTwapDisplayProgress,
   getTwapOrderStatusBadgeConfig,
   getTwapPartDisplayStatus,
@@ -82,6 +83,7 @@ import {
 import type { RouteProp } from '@react-navigation/core';
 
 const DETAIL_POLL_MS = 15_000;
+const DETAIL_COUNTDOWN_MS = 10_000;
 
 function getOrderSpender(order: ISwapTwapLocalOrder) {
   return order.allowanceTarget || COMPOSABLE_COW_POLLER_ADDRESS;
@@ -290,15 +292,28 @@ function TwapOrderDetailContent({
       }, delayMs);
     };
     scheduleNext(DETAIL_POLL_MS);
-    const countdownTimer = setInterval(() => {
-      setNowMs(Date.now());
-    }, 10_000);
     return () => {
       cancelled = true;
       if (pollTimer) clearTimeout(pollTimer);
-      clearInterval(countdownTimer);
     };
   }, [isEnded, isFocused, loadOrderData]);
+
+  useEffect(() => {
+    if (!isFocused || isEnded) return;
+    const tick = () => setNowMs(Date.now());
+    tick();
+    const timer = setInterval(tick, DETAIL_COUNTDOWN_MS);
+    return () => clearInterval(timer);
+  }, [isEnded, isFocused]);
+
+  // Update rows and funding deadlines together if a window changes between ticks.
+  useEffect(() => {
+    if (!isFocused || isEnded || !order?.lastState) return;
+    const delay = getNextTwapWindowTime([order], nowMs) - Date.now();
+    if (delay >= DETAIL_COUNTDOWN_MS) return;
+    const timer = setTimeout(() => setNowMs(Date.now()), Math.max(0, delay));
+    return () => clearTimeout(timer);
+  }, [isEnded, isFocused, nowMs, order]);
 
   const progress = useMemo(
     () =>

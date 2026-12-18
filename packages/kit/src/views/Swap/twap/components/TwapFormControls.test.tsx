@@ -2,6 +2,8 @@
 import { useState } from 'react';
 import type { ButtonHTMLAttributes, PropsWithChildren, ReactNode } from 'react';
 
+import { defaultConfig } from '@tamagui/config/v4';
+import { TamaguiProvider, createTamagui } from '@tamagui/web';
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
@@ -44,7 +46,20 @@ jest.mock(
   () => ({ useInGlassHeader: () => false }),
 );
 
+// Keep the actual web ButtonFrame so keyboard activation uses browser semantics.
+jest.mock('../../../../../../components/src/primitives/Haptics', () => ({}));
+jest.mock('../../../../../../components/src/primitives/Icon', () => ({}));
+jest.mock(
+  '../../../../../../components/src/primitives/SizeableText',
+  () => ({}),
+);
+jest.mock('../../../../../../components/src/primitives/Spinner', () => ({}));
 jest.mock('@onekeyhq/components', () => {
+  const { styled, withStaticProperties } =
+    jest.requireActual<typeof import('@tamagui/web')>('@tamagui/web');
+  const { ThemeableStack } = jest.requireActual<
+    typeof import('../../../../../../components/src/shared/stacks.web')
+  >('../../../../../../components/src/shared/stacks.web');
   const { forwardRef, useState: useMockState } =
     jest.requireActual<typeof import('react')>('react');
   const { IconButton } = jest.requireActual<
@@ -114,6 +129,14 @@ jest.mock('@onekeyhq/components', () => {
     return <div data-testid={testID}>{renderTrigger?.()}</div>;
   }
   return {
+    styled,
+    withStaticProperties,
+    ThemeableStack,
+    get ButtonFrame() {
+      return jest.requireActual<
+        typeof import('../../../../../../components/src/primitives/Button')
+      >('../../../../../../components/src/primitives/Button').ButtonFrame;
+    },
     Button: MockBox,
     Checkbox: MockBox,
     Icon: () => null,
@@ -167,7 +190,11 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => {
 });
 
 jest.mock('../../components/SwapRefreshButton', () => ({
-  SwapRefreshButtonBase: () => null,
+  SwapRefreshButtonBase: ({ refreshAction }: { refreshAction: () => void }) => (
+    <button type="button" onClick={refreshAction}>
+      Refresh
+    </button>
+  ),
 }));
 
 const mockRecipientInfo = jest.fn<
@@ -397,17 +424,21 @@ describe('TwapPriceProtectionCard', () => {
 });
 
 describe('TwapRateProviderRow', () => {
+  const config = createTamagui(defaultConfig);
+  const refresh = jest.fn();
   const weth = { networkId: 'evm--1', symbol: 'WETH', price: '1' };
   const usdc = { networkId: 'evm--1', symbol: 'USDC', price: '1' };
   const row = (quote?: Partial<ISwapTwapQuoteResult>) => (
-    <TwapRateProviderRow
-      fromToken={weth as ISwapToken}
-      toToken={usdc as ISwapToken}
-      quote={quote as ISwapTwapQuoteResult | undefined}
-      quoteLoading={false}
-      autoRefreshActive={false}
-      refreshAction={jest.fn()}
-    />
+    <TamaguiProvider config={config} defaultTheme="light" disableInjectCSS>
+      <TwapRateProviderRow
+        fromToken={weth as ISwapToken}
+        toToken={usdc as ISwapToken}
+        quote={quote as ISwapTwapQuoteResult | undefined}
+        quoteLoading={false}
+        autoRefreshActive={false}
+        refreshAction={refresh}
+      />
+    </TamaguiProvider>
   );
 
   it('shows the quoted rate and the provider once there is a price, and nothing before', () => {
@@ -428,14 +459,47 @@ describe('TwapRateProviderRow', () => {
     // A zero amount is not a price either.
     rerender(row({ fromAmount: '2', toAmount: '0' }));
     expect(screen.queryByText('Cow Swap')).toBeNull();
+    expect(screen.queryByRole('button')).toBeNull();
   });
 
-  it('switches the rate direction on press', () => {
-    render(row({ fromAmount: '2', toAmount: '2800' }));
-    fireEvent.click(screen.getByText(/^1 WETH =/));
-    expect(screen.getByText(/^1 USDC =/)).toBeTruthy();
-    fireEvent.click(screen.getByText(/^1 USDC =/));
-    expect(screen.getByText(/^1 WETH =/)).toBeTruthy();
+  it('tabs from refresh to the rate and toggles only its direction', async () => {
+    const user = userEvent.setup();
+    const submit = jest.fn();
+    const { container } = render(
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          submit();
+        }}
+      >
+        {row({ fromAmount: '1', toAmount: '2000' })}
+      </form>,
+    );
+    const direct = '1 WETH = 2,000 USDC';
+    const inverse = '1 USDC = 0.0005 WETH';
+    const toggle = screen.getByRole('button', { name: direct, pressed: false });
+    expect(container.querySelector('button button')).toBeNull();
+    expect(toggle.getAttribute('type')).toBe('button');
+    await user.tab();
+    expect(document.activeElement).toBe(
+      screen.getByRole('button', { name: 'Refresh' }),
+    );
+    await user.tab();
+    expect(document.activeElement).toBe(toggle);
+    await user.keyboard('{Enter}');
+    expect(
+      screen.getByRole('button', { name: inverse, pressed: true }).textContent,
+    ).toBe(inverse);
+    await user.keyboard('[Space]');
+    expect(
+      screen.getByRole('button', { name: direct, pressed: false }).textContent,
+    ).toBe(direct);
+    await user.click(toggle);
+    expect(
+      screen.getByRole('button', { name: inverse, pressed: true }).textContent,
+    ).toBe(inverse);
+    expect(refresh).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
   });
 });
 

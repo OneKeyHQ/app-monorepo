@@ -13,6 +13,7 @@ import { useIntl } from 'react-intl';
 
 import {
   Button,
+  ButtonFrame,
   Checkbox,
   Icon,
   Image,
@@ -795,18 +796,36 @@ export const TwapRateProviderRow = memo(function TwapRateProviderRow({
           isLoading={quoteLoading}
           autoRefreshTimerActive={autoRefreshActive}
         />
-        <XStack
+        <ButtonFrame
+          accessible={platformEnv.isNative ? true : undefined}
+          aria-label={rateText}
+          aria-pressed={rateInverted}
+          accessibilityState={
+            platformEnv.isNative ? { selected: rateInverted } : undefined
+          }
+          focusVisibleStyle={{
+            outlineColor: '$focusRing',
+            outlineStyle: 'solid',
+            outlineWidth: 2,
+          }}
+          p={0}
+          borderWidth={0}
+          borderRadius={0}
+          bg="$transparent"
           flexShrink={1}
           minWidth={0}
           userSelect="none"
           cursor="pointer"
           hoverStyle={{ opacity: 0.5 }}
-          onPress={() => setRateInverted((prev) => !prev)}
+          onPress={(event) => {
+            event.stopPropagation();
+            setRateInverted((prev) => !prev);
+          }}
         >
           <SizableText size="$bodyMd" flexShrink={1}>
             {rateText}
           </SizableText>
-        </XStack>
+        </ButtonFrame>
       </XStack>
       <XStack alignItems="center" gap="$1" flexShrink={0}>
         <Image
