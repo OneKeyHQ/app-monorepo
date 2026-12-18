@@ -47,7 +47,6 @@ import {
   useFeeCustomSaveAtom,
   useGasAccountUiStateAtom,
   useIsGasAccountSubmitResultUnknown,
-  useMegafuelEligibleAtom,
   useNativeTokenInfoAtom,
   useNativeTokenTransferAmountToUpdateAtom,
   usePayWithTokenInfoAtom,
@@ -112,7 +111,6 @@ import type { IWcPayPreBroadcastRecord } from '@onekeyhq/shared/src/walletConnec
 import type { IDappSourceInfo } from '@onekeyhq/shared/types';
 import { ESendFeeStatus } from '@onekeyhq/shared/types/fee';
 import type { IGasAccountScenario } from '@onekeyhq/shared/types/fee';
-import type { IEncodedTxLightning } from '@onekeyhq/shared/types/lightning';
 import type { IPrimeFreeTrialBroadcastUsage } from '@onekeyhq/shared/types/prime/primeFreeTrialTypes';
 import type { IPrimeInfiniBeforeBroadcastAction } from '@onekeyhq/shared/types/prime/primeTypes';
 import { ESendPreCheckTimingEnum } from '@onekeyhq/shared/types/send';
@@ -384,7 +382,6 @@ function TxConfirmActions(props: IProps) {
   const [feeCustomSave] = useFeeCustomSaveAtom();
   const [effectiveFeePayer] = useEffectiveFeePayerAtom();
   const [gasAccountUiState] = useGasAccountUiStateAtom();
-  const [megafuelEligible] = useMegafuelEligibleAtom();
   const [unsignedTxs] = useUnsignedTxsAtom();
   const gasAccountSubmitResultUnknown = useIsGasAccountSubmitResultUnknown(
     unsignedTxs[0]?.uuid,
@@ -454,13 +451,10 @@ function TxConfirmActions(props: IProps) {
 
   const toAddress = transferPayload?.originalRecipient;
   const unsignedTx = unsignedTxs[0];
-  const isMegafuelSponsored =
-    effectiveFeePayer === 'megafuel' || megafuelEligible.sponsorable;
-  const isGasAccountSponsored =
+  const isFeeSponsored =
     effectiveFeePayer === 'gasAccount' &&
     gasAccountUiState.selectedPayer === 'gasAccount' &&
     !!gasAccountUiState.gasAccountQuote?.quoteId;
-  const isFeeSponsored = isMegafuelSponsored || isGasAccountSponsored;
   const gasAccountAnalyticsContext = useGasAccountAnalyticsContext({
     networkId,
     gasAccountScenario,
@@ -1316,28 +1310,15 @@ function TxConfirmActions(props: IProps) {
         })),
       );
 
-      // Save recent recipient for all transfer types
-      const isLightningNetwork =
-        networkUtils.isLightningNetworkByNetworkId(networkId);
-      let addressToSave: undefined | string | null =
-        transferPayload?.originalRecipient;
-
-      if (isLightningNetwork) {
-        addressToSave = (unsignedTxs[0].encodedTx as IEncodedTxLightning)
-          ?.lightningAddress;
-
-        if (!addressToSave) {
-          addressToSave = transferInfo?.lnurl;
-        }
-      }
-
-      // Fallback to transferInfo.to only for send flows (transferPayload present)
-      // to avoid saving contract addresses from dApp interactions
-      if (!addressToSave && transferInfo?.to && transferPayload) {
-        addressToSave = transferInfo.to;
-      }
-
-      if (addressToSave) {
+      // Invoices are single-use. Only fall back to the transfer destination
+      // for send flows, to avoid saving contract addresses from dApps.
+      const addressToSave =
+        transferPayload?.originalRecipient ||
+        (transferPayload && transferInfo?.to);
+      if (
+        addressToSave &&
+        !networkUtils.isLightningNetworkByNetworkId(networkId)
+      ) {
         void backgroundApiProxy.serviceSignatureConfirm.updateRecentRecipients({
           networkId,
           accountId,
@@ -1678,7 +1659,7 @@ function TxConfirmActions(props: IProps) {
 
   // Gate by the local `isSubmitting` state to ignore orphan retry events
   // from another TxConfirmActions instance whose background loop is still
-  // running (e.g. stacked confirm flows, side panel, tablet detail view).
+  // running (e.g. stacked confirm flows, side panel).
   // `Cleared` is idempotent so we don't gate it — worst case it clears an
   // already-null state.
   const isSubmittingRef = useRef(sendTxStatus.isSubmitting);

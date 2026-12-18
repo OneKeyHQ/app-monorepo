@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import { useIntl } from 'react-intl';
 import { BackHandler } from 'react-native';
@@ -17,7 +24,9 @@ import {
   TradingViewChartModeSelectContext,
 } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls';
 import { TradingViewDesktopChartToolsContext } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/TradingViewDesktopChartToolsContext';
+import { TradingViewDesktopHeaderActionsContext } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/TradingViewDesktopHeaderActionsContext';
 import { TradingViewMobileChartSettingsHostContext } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/TradingViewMobileChartSettingsHostContext';
+import { HEADER_ICON_BUTTON_STYLE_PROPS } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/utils/NativeChartControlsShared';
 import { getTradingViewNativeSourceKey } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
 import type { ITradingViewNativeSource } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative';
 import { TradingViewNativeTokenHeader } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/TradingViewNativeTokenHeader';
@@ -40,6 +49,7 @@ import {
 } from '@onekeyhq/shared/src/utils/perpsUtils';
 
 import { usePerpsChartCompareSymbolProvider } from '../hooks/usePerpsChartCompareSymbolProvider';
+import { PerpTabInFrontContext } from '../PerpTabLayout/perpTabLayoutState';
 
 import {
   PerpFloatingChartButton,
@@ -54,10 +64,12 @@ import { PerpsMobileMarketChart } from './Simple/SimpleMarketChart';
 import type { IPerpNativeCandlesProps } from './PerpNativeCandles';
 import type { LayoutChangeEvent } from 'react-native';
 
+const renderNoHeaderActions = () => null;
+
 export function PerpCandles({
   chartMode,
   collapseChartExpandSignal,
-  isVisible = true,
+  isVisible: isVisibleInPage = true,
   onTouchScroll,
   onInteractionOverlayOpenChange,
   nativeChartGrowsWithSubIndicators,
@@ -71,6 +83,7 @@ export function PerpCandles({
   onTouchScroll?: (deltaY: number) => void;
   onInteractionOverlayOpenChange?: (isOpen: boolean) => void;
 }) {
+  const isVisible = useContext(PerpTabInFrontContext) && isVisibleInPage;
   const intl = useIntl();
   const [activeTradeInstrument] = useActiveTradeInstrumentAtom();
   const [currentAccount] = usePerpsActiveAccountAtom();
@@ -95,6 +108,15 @@ export function PerpCandles({
   useEffect(() => {
     if (!supportsDepthChart) setDepthSelected(false);
   }, [supportsDepthChart]);
+  // The workspace header, when it shows the chart's view actions.
+  const hostHeaderActions = useContext(TradingViewDesktopHeaderActionsContext);
+  const renderHeaderActions = isDesktopLayout ? hostHeaderActions : null;
+  // The candles stay mounted behind the depth chart, whose own actions are
+  // the only ones the header shows then.
+  const candlesHeaderActions =
+    hostHeaderActions && showDepthChart
+      ? renderNoHeaderActions
+      : hostHeaderActions;
   const enableNativeChartControls = isDesktopLayout || platformEnv.isNative;
   // Perp layouts remount at this breakpoint; keep the legacy WebView URL stable.
   const [enablePerpsTradingUi] = useState(isDesktopLayout);
@@ -372,6 +394,27 @@ export function PerpCandles({
       ) : null}
     </Stack>
   );
+  // Looks like the candles' own expand toggle, which it takes the place of.
+  const depthFullscreenToggle = (
+    <IconButton
+      testID="perp-depth-fullscreen-toggle"
+      size="small"
+      variant="tertiary"
+      icon={
+        chartExpanded
+          ? 'TradingViewExitFullscreenCustom'
+          : 'TradingViewFullscreenCustom'
+      }
+      iconSize="$5"
+      title={intl.formatMessage({
+        id: chartExpanded
+          ? ETranslations.global_collapse
+          : ETranslations.global_expand,
+      })}
+      onPress={() => handleFullscreenChange(!chartExpanded)}
+      {...HEADER_ICON_BUTTON_STYLE_PROPS}
+    />
+  );
   return (
     <DebugRenderTracker
       containerStyle={{
@@ -388,7 +431,11 @@ export function PerpCandles({
             <TradingViewMobileChartSettingsHostContext.Provider
               value={PERP_MOBILE_CHART_TRADE_SETTINGS}
             >
-              {content}
+              <TradingViewDesktopHeaderActionsContext.Provider
+                value={candlesHeaderActions}
+              >
+                {content}
+              </TradingViewDesktopHeaderActionsContext.Provider>
             </TradingViewMobileChartSettingsHostContext.Provider>
           </PerpFloatingChartSizeContext.Provider>
         </TradingViewDesktopChartToolsContext.Provider>
@@ -413,22 +460,9 @@ export function PerpCandles({
                   chartMode={savedChartMode}
                   onChartSwitch={handleChartSwitch}
                 />
-                <IconButton
-                  testID="perp-depth-fullscreen-toggle"
-                  size="small"
-                  variant="tertiary"
-                  icon={
-                    chartExpanded
-                      ? 'TradingViewExitFullscreenCustom'
-                      : 'TradingViewFullscreenCustom'
-                  }
-                  title={intl.formatMessage({
-                    id: chartExpanded
-                      ? ETranslations.global_collapse
-                      : ETranslations.global_expand,
-                  })}
-                  onPress={() => handleFullscreenChange(!chartExpanded)}
-                />
+                {renderHeaderActions
+                  ? renderHeaderActions(depthFullscreenToggle)
+                  : depthFullscreenToggle}
               </XStack>
             ) : null}
             <PerpOrderBook

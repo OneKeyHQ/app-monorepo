@@ -138,6 +138,7 @@ import {
   reserveEarnFunding,
   useEarnFunding,
 } from './earnFundingRegistry';
+import { usePublishEarnOfferPreview } from './EarnOfferPreview';
 import {
   EARN_ROUTER_SWAP_IDLE,
   buildEarnSwapToken,
@@ -145,6 +146,7 @@ import {
   earnRouterSwapReducer,
   getEarnBridgeStepAmount,
   getEarnSwapDepositAmount,
+  getEarnSwapDepositPreviewAmount,
   getEarnSwapFee,
   getEarnSwapPayMax,
   keepPendleMarketRows,
@@ -693,13 +695,19 @@ export function EarnRouterSwapDepositForm({
    * amount that will reach it, so a swap never strands its tokens. False
    * stops the press
    */
-  beforeSwap?: (expectedAmount: string) => Promise<boolean>;
+  beforeSwap?: (
+    expectedAmount: string,
+    quotedAmount?: string,
+  ) => Promise<boolean>;
   /**
    * The same before a whole payment across (or a swap of its own) is sent
    * from this form: the money is checked against the provider before it
    * moves (12-11)
    */
-  beforeTransfer?: (expectedAmount: string) => Promise<boolean>;
+  beforeTransfer?: (
+    expectedAmount: string,
+    quotedAmount?: string,
+  ) => Promise<boolean>;
   /** The guide's preview: the press goes there and nothing is sent */
   footerActionOverride?: IManagePositionFooterAction;
   // In a modal the action goes in the page footer, as the deposit form's does
@@ -1248,21 +1256,10 @@ export function EarnRouterSwapDepositForm({
     depositToken.decimals,
     depositToken.inputDecimals ?? depositToken.decimals,
   );
-  const depositAmount = useMemo(() => {
-    const received = new BigNumber(quote?.toAmount ?? '');
-    if (
-      !received.isFinite() ||
-      !Number.isInteger(depositDecimals) ||
-      depositDecimals < 0
-    ) {
-      return '';
-    }
-    const spendable = received.decimalPlaces(
-      depositDecimals,
-      BigNumber.ROUND_DOWN,
-    );
-    return spendable.gt(0) ? spendable.toFixed() : '';
-  }, [depositDecimals, quote?.toAmount]);
+  const depositAmount = useMemo(
+    () => getEarnSwapDepositPreviewAmount(quote?.toAmount, depositDecimals),
+    [depositDecimals, quote?.toAmount],
+  );
   // The last estimate stays (dimmed) while the next amount is quoted, and the
   // rows keep its figures until the new ones are in
   const lastDepositRef = useRef('');
@@ -1633,6 +1630,7 @@ export function EarnRouterSwapDepositForm({
         !beforeSwap ||
         (await beforeSwap(
           freshQuote.minToAmount || freshQuote.toAmount || '0',
+          freshQuote.toAmount,
         ));
       assertCurrent();
       if (!mayProceed) {
@@ -2470,9 +2468,15 @@ export function EarnRouterSwapDepositForm({
   // provider's rate. With nothing typed the rows keep their places with a
   // dash
   const stakingSummary = depositSummary.staking;
+  const activePreview =
+    isWide && !isDisabled && !depositSummary.isStakingFailed && isSummaryCurrent
+      ? stakingSummary
+      : undefined;
+  usePublishEarnOfferPreview(activePreview);
   const isPendle = summaryRequest?.kind === 'pendle';
   // The tokens a vault's rewards come in, a line each from the first frame
   const offerRewardTokens = useEarnRewardTokens({
+    preview: isWide ? (activePreview ?? null) : undefined,
     networkId,
     providerName: summaryRequest?.provider ?? '',
     symbol: summaryRequest?.kind === 'staking' ? summaryRequest.symbol : '',
@@ -2968,7 +2972,8 @@ export function EarnRouterSwapDepositForm({
                   ? ETranslations.swap_page_bridge
                   : ETranslations.global_swap,
               })}
-              value={<EarnWaysFundingValue ways={ways} />}
+              // Include the network badge's bottom offset in the fold's height.
+              value={<EarnWaysFundingValue ways={ways} pb="$1" />}
             />
           ) : (
             <EarnFormRow

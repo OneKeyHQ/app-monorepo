@@ -12,11 +12,13 @@ import {
   buildSwapTokenSelectorNetworkView,
   getSwapStockTokenDisplayName,
   groupSwapSearchTokensBySelectedNetwork,
+  isSwapFavoriteNetworksReady,
   isSwapSelectorAssetSnapshotReady,
   isSwapStockMetadataPending,
   isSwapStockTokenSearchMatch,
   isSwapTokenSelectorFromNetworkBridgeOnly,
   normalizeSwapStockSelectableToken,
+  shouldShowSwapTokenSelectorNetworkColumn,
 } from './SwapTokenSelectModal.utils';
 
 const fromToken = {
@@ -55,6 +57,66 @@ function buildSwapNetwork({
     supportStock,
   } as ISwapNetwork;
 }
+
+describe('shouldShowSwapTokenSelectorNetworkColumn', () => {
+  const base = {
+    supportsDesktopSelector: false,
+    gtMd: false,
+    isTablet: false,
+    isSwapStockSelectTarget: false,
+    sheetWidthClass: undefined,
+    windowWidthClass: 'expanded',
+  } as const;
+  const pad = { ...base, isTablet: true } as const;
+  const desktop = { ...base, supportsDesktopSelector: true } as const;
+
+  it('follows the width of an iPad sheet, not its window', () => {
+    expect(
+      shouldShowSwapTokenSelectorNetworkColumn({
+        ...pad,
+        sheetWidthClass: 'medium',
+      }),
+    ).toBe(true);
+    expect(
+      shouldShowSwapTokenSelectorNetworkColumn({
+        ...pad,
+        sheetWidthClass: 'compact',
+      }),
+    ).toBe(false);
+  });
+
+  it('goes by the iPad window until the sheet reports its width', () => {
+    expect(shouldShowSwapTokenSelectorNetworkColumn(pad)).toBe(true);
+    expect(
+      shouldShowSwapTokenSelectorNetworkColumn({
+        ...pad,
+        windowWidthClass: 'compact',
+      }),
+    ).toBe(false);
+  });
+
+  it('keeps the single column on phones and unfolded foldables', () => {
+    expect(shouldShowSwapTokenSelectorNetworkColumn(base)).toBe(false);
+  });
+
+  it('keeps the desktop rule', () => {
+    expect(
+      shouldShowSwapTokenSelectorNetworkColumn({ ...desktop, gtMd: true }),
+    ).toBe(true);
+    expect(shouldShowSwapTokenSelectorNetworkColumn(desktop)).toBe(false);
+  });
+
+  it('keeps the single column for stocks everywhere', () => {
+    for (const params of [pad, { ...desktop, gtMd: true }]) {
+      expect(
+        shouldShowSwapTokenSelectorNetworkColumn({
+          ...params,
+          isSwapStockSelectTarget: true,
+        }),
+      ).toBe(false);
+    }
+  });
+});
 
 describe('SwapTokenSelectModal.utils', () => {
   it('detects bridge-only source networks', () => {
@@ -399,55 +461,62 @@ describe('groupSwapSearchTokensBySelectedNetwork', () => {
   });
 });
 
+describe('isSwapFavoriteNetworksReady', () => {
+  const cached = {
+    networkId: 'evm--1',
+    supportSingleSwap: true,
+    supportLimit: true,
+    supportStock: true,
+  } as ISwapNetwork;
+
+  it.each([
+    ['waits for the networks', ESwapTabSwitchType.SWAP, [], false],
+    ['uses a cache without TWAP', ESwapTabSwitchType.SWAP, [cached], true],
+    ['waits for TWAP support', ESwapTabSwitchType.TWAP, [cached], false],
+    [
+      'knows that no network supports TWAP',
+      ESwapTabSwitchType.TWAP,
+      [{ ...cached, supportTwap: false }],
+      true,
+    ],
+  ])('%s in %s', (_, swapTypeSwitch, networks, ready) => {
+    expect(isSwapFavoriteNetworksReady({ networks, swapTypeSwitch })).toBe(
+      ready,
+    );
+  });
+});
+
 describe('isSwapSelectorAssetSnapshotReady', () => {
   const loaded = { dataReady: true, identityVersion: 0 };
 
-  it('does not trust a restored snapshot where it is capped per account', () => {
+  it('uses the holdings restored at launch before anything has loaded', () => {
     expect(
       isSwapSelectorAssetSnapshotReady({
         hasTokens: true,
         status: undefined,
         identityVersion: 0,
-        restoresCompleteHoldings: false,
-      }),
-    ).toBe(false);
-  });
-
-  it('uses a restored snapshot where it is complete', () => {
-    expect(
-      isSwapSelectorAssetSnapshotReady({
-        hasTokens: true,
-        status: undefined,
-        identityVersion: 0,
-        restoresCompleteHoldings: true,
       }),
     ).toBe(true);
   });
 
   it('is ready once a load has finished in this launch', () => {
-    for (const restoresCompleteHoldings of [false, true]) {
-      expect(
-        isSwapSelectorAssetSnapshotReady({
-          hasTokens: true,
-          status: loaded,
-          identityVersion: 0,
-          restoresCompleteHoldings,
-        }),
-      ).toBe(true);
-    }
+    expect(
+      isSwapSelectorAssetSnapshotReady({
+        hasTokens: true,
+        status: loaded,
+        identityVersion: 0,
+      }),
+    ).toBe(true);
   });
 
   it('waits while a first load is still publishing progress', () => {
-    for (const restoresCompleteHoldings of [false, true]) {
-      expect(
-        isSwapSelectorAssetSnapshotReady({
-          hasTokens: true,
-          status: { dataReady: false, identityVersion: 0 },
-          identityVersion: 0,
-          restoresCompleteHoldings,
-        }),
-      ).toBe(false);
-    }
+    expect(
+      isSwapSelectorAssetSnapshotReady({
+        hasTokens: true,
+        status: { dataReady: false, identityVersion: 0 },
+        identityVersion: 0,
+      }),
+    ).toBe(false);
   });
 
   it('rejects holdings from another account identity or no holdings', () => {
@@ -456,7 +525,6 @@ describe('isSwapSelectorAssetSnapshotReady', () => {
         hasTokens: true,
         status: loaded,
         identityVersion: 1,
-        restoresCompleteHoldings: false,
       }),
     ).toBe(false);
     expect(
@@ -464,7 +532,6 @@ describe('isSwapSelectorAssetSnapshotReady', () => {
         hasTokens: false,
         status: loaded,
         identityVersion: 0,
-        restoresCompleteHoldings: true,
       }),
     ).toBe(false);
   });

@@ -37,6 +37,7 @@ import type {
   IAmountKeypadSize,
 } from './AmountKeypadKey.types';
 import type { IAmountKeypadKey } from './amountKeypadRules';
+import type { IAmountEditor } from './useAmountEditor';
 import type { LayoutChangeEvent } from 'react-native';
 
 // Fits the keypad to the page's room: full 64pt rows while the amount area
@@ -78,6 +79,9 @@ export function useAmountKeypadFit({
   useEffect(refit, [refit]);
   return { keypadSize: rowHeight as IAmountKeypadSize, onAmountAreaLayout };
 }
+
+// Room the keys keep under their last row, on top of the window's inset
+export const AMOUNT_KEYPAD_BOTTOM_ROOM = platformEnv.isNativeAndroid ? 12 : 0;
 
 export type IAmountKeypadKeysProps = {
   // A key the finger took. Return false only when the value refused it and
@@ -144,7 +148,7 @@ function BasicAmountKeypadKeys({
     <YStack
       testID={testID}
       opacity={disabled ? 0.4 : 1}
-      pb={platformEnv.isNativeAndroid ? '$3' : '$0'}
+      pb={AMOUNT_KEYPAD_BOTTOM_ROOM}
     >
       {AMOUNT_KEYPAD_ROWS.map((row) => (
         // The keys' 4pt inset lines their surfaces up with the content edge
@@ -193,6 +197,7 @@ export type IAmountKeypadProps = {
   // defaultValue) to let the keypad keep the amount itself.
   value?: string;
   defaultValue?: string;
+  editor?: Pick<IAmountEditor, 'applyKey' | 'decimalSelected'>;
   // Every edit made on the keypad, the long-press clear ('') included. A
   // controlled parent takes the value as sent: the keypad has checked it.
   onChange?: (value: string) => void;
@@ -218,6 +223,7 @@ export type IAmountKeypadProps = {
 function BasicAmountKeypad({
   value: valueProp,
   defaultValue = '',
+  editor,
   onChange,
   maxDecimals,
   onReject,
@@ -252,8 +258,8 @@ function BasicAmountKeypad({
   // next render build on each other
   const latestValue = useRef(current);
   latestValue.current = current;
-  const latest = useRef({ maxDecimals, onChange, onReject });
-  latest.current = { maxDecimals, onChange, onReject };
+  const latest = useRef({ maxDecimals, editor, onChange, onReject });
+  latest.current = { maxDecimals, editor, onChange, onReject };
   const pendingAnnouncement = useRef(false);
   // Renders again after a key, so the dimmed keys follow what was typed
   // before a parent that shows it late does
@@ -274,7 +280,8 @@ function BasicAmountKeypad({
 
   const press = useCallback(
     (key: IAmountKeypadKey) => {
-      const result = applyAmountKey(latestValue.current, key, {
+      const applyKey = latest.current.editor?.applyKey ?? applyAmountKey;
+      const result = applyKey(latestValue.current, key, {
         maxDecimals: latest.current.maxDecimals,
       });
       // The finger was heard even when the amount stays as it is
@@ -317,7 +324,9 @@ function BasicAmountKeypad({
       onKeyPress={press}
       onClear={clear}
       hasDecimal={
-        current.includes('.') && !keyStartsNewAmount(current, maxDecimals)
+        !editor?.decimalSelected &&
+        current.includes('.') &&
+        !keyStartsNewAmount(current, maxDecimals)
       }
       isEmpty={current === ''}
       showDecimal={maxDecimals !== 0}

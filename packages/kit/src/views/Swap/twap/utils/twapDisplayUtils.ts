@@ -1,13 +1,16 @@
 import BigNumber from 'bignumber.js';
+import { differenceInCalendarDays, isToday } from 'date-fns';
 
 import type { IBadgeType } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
-import { formatBalance } from '@onekeyhq/shared/src/utils/numberUtils';
+import {
+  formatBalance,
+  formatLocalizedNumberString,
+} from '@onekeyhq/shared/src/utils/numberUtils';
 import {
   getSwapTwapDuration,
-  getSwapTwapOrderProgress,
-  isSwapTwapOrderEnded,
+  getSwapTwapTopUpAmount,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import type { ISwapTwapDurationUnit } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import {
@@ -303,14 +306,14 @@ export function buildTwapSchedulePreviewRows({
   }));
 }
 
-export function formatTwapTimeHHmm(unixSeconds: number): string {
+function formatTwapTimeHHmm(unixSeconds: number): string {
   return formatDate(new Date(unixSeconds * 1000), {
     onlyTime: true,
     hideSeconds: true,
   });
 }
 
-export function formatTwapEndedDate(unixSeconds: number): string {
+export function formatTwapDateTime(unixSeconds: number): string {
   if (!unixSeconds || !Number.isFinite(unixSeconds)) return '--';
   return formatDate(new Date(unixSeconds * 1000), {
     hideYear: true,
@@ -318,37 +321,58 @@ export function formatTwapEndedDate(unixSeconds: number): string {
   });
 }
 
+// A time without a date reads as today's. Once any part is on another day, every
+// part gets its date so that the rows stay comparable.
+export function formatTwapPartTimes(unixSeconds: number[]): string[] {
+  const isAllToday = unixSeconds.every((seconds) => isToday(seconds * 1000));
+  return unixSeconds.map(isAllToday ? formatTwapTimeHHmm : formatTwapDateTime);
+}
+
+// Only the largest unit: the clock time shown next to it carries the rest, and
+// two units overflow the cell on phones in most languages. That time has no
+// date, so days are calendar days.
+function formatTwapCountdownDuration(
+  intl: IntlShape,
+  seconds: number,
+  days: number,
+): string {
+  const minutes = Math.max(1, Math.ceil(seconds / 60));
+  const hours = Math.round(seconds / 3600);
+  let unit: ISwapTwapDurationUnit = 'minute';
+  let count = minutes;
+  if (hours >= 24 && days > 0) {
+    unit = 'day';
+    count = days;
+  } else if (minutes >= 60) {
+    unit = 'hour';
+    count = hours;
+  }
+  const label = intl.formatMessage(
+    { id: TWAP_DURATION_UNIT_MESSAGE_IDS[unit] },
+    { count: intl.formatNumber(count) },
+  );
+  return seconds < 60 ? `<${label}` : label;
+}
+
 export function formatTwapNextPartCountdown({
+  intl,
   validFromSeconds,
   nowMs = Date.now(),
 }: {
+  intl: IntlShape;
   validFromSeconds?: number;
   nowMs?: number;
 }): string {
   if (!validFromSeconds || !Number.isFinite(validFromSeconds)) {
     return '--';
   }
-  const timeStr = formatTwapTimeHHmm(validFromSeconds);
-  const diffSeconds = Math.max(0, Math.floor(validFromSeconds - nowMs / 1000));
-  if (diffSeconds < 60) {
-    return `${timeStr} · in <1 min`;
-  }
-  const totalMinutes = Math.ceil(diffSeconds / 60);
-  if (totalMinutes < 60) {
-    return `${timeStr} · in ${totalMinutes} min`;
-  }
-  const hours = Math.floor(totalMinutes / 60);
-  const remMinutes = totalMinutes % 60;
-  if (hours < 24) {
-    return remMinutes > 0
-      ? `${timeStr} · in ${hours}h ${remMinutes}m`
-      : `${timeStr} · in ${hours}h`;
-  }
-  const days = Math.floor(hours / 24);
-  const remHours = hours % 24;
-  return remHours > 0
-    ? `${timeStr} · in ${days}d ${remHours}h`
-    : `${timeStr} · in ${days}d`;
+  const secondsLeft = Math.max(0, Math.floor(validFromSeconds - nowMs / 1000));
+  const calendarDays = differenceInCalendarDays(validFromSeconds * 1000, nowMs);
+  const countdown = intl.formatMessage(
+    { id: ETranslations.swap_twap_next_part_in__desc },
+    { duration: formatTwapCountdownDuration(intl, secondsLeft, calendarDays) },
+  );
+  return `${formatTwapTimeHHmm(validFromSeconds)} · ${countdown}`;
 }
 
 export function getTwapOrderStatusBadgeConfig(status: ESwapTwapOrderStatus): {
@@ -426,22 +450,25 @@ export interface ITwapNextPartWarning {
   kind: 'balance' | 'allowance';
   partNumber: number;
   validFrom: number;
-  timeText: string;
   deficitDisplayAmount: string;
-  requiredApproveAmount: string;
+  unsoldAmount: string;
 }
 
 export function evaluateTwapNextPartWarning({
   order,
   walletBalance,
   allowance,
+  retainedAllowance,
 }: {
   order: ISwapTwapLocalOrder;
   walletBalance?: string;
   allowance?: string;
+  // What other open orders still need from the same allowance.
+  retainedAllowance: string;
 }): ITwapNextPartWarning | undefined {
   const state = order.lastState;
-  if (!state || isSwapTwapOrderEnded(state.status) || order.cancelTxId) {
+  const unsoldAmount = getSwapTwapTopUpAmount(order);
+  if (!state || unsoldAmount === undefined) {
     return undefined;
   }
   const nextPendingPart: ISwapTwapOrderPart | undefined = state.parts.find(
@@ -457,11 +484,6 @@ export function evaluateTwapNextPartWarning({
   if (!partSellDecimal.isFinite() || partSellDecimal.lte(0)) {
     return undefined;
   }
-  const { unsoldSellAmount } = getSwapTwapOrderProgress(state);
-  const unsoldDecimal = BigNumber.max(
-    new BigNumber(unsoldSellAmount).shiftedBy(-decimals),
-    partSellDecimal,
-  );
 
   if (walletBalance !== undefined && walletBalance !== '') {
     const balanceBN = new BigNumber(walletBalance);
@@ -471,9 +493,8 @@ export function evaluateTwapNextPartWarning({
         kind: 'balance',
         partNumber: nextPendingPart.index,
         validFrom: nextPendingPart.validFrom,
-        timeText: formatTwapTimeHHmm(nextPendingPart.validFrom),
         deficitDisplayAmount: `${formatTwapNumber(deficit, 6)} ${order.fromToken.symbol}`,
-        requiredApproveAmount: unsoldDecimal.toFixed(),
+        unsoldAmount,
       };
     }
   }
@@ -489,9 +510,10 @@ export function evaluateTwapNextPartWarning({
         kind: 'allowance',
         partNumber: nextPendingPart.index,
         validFrom: nextPendingPart.validFrom,
-        timeText: formatTwapTimeHHmm(nextPendingPart.validFrom),
-        deficitDisplayAmount: `${formatTwapNumber(unsoldDecimal, 6)} ${order.fromToken.symbol}`,
-        requiredApproveAmount: unsoldDecimal.toFixed(),
+        // An approval replaces the allowance, so it has to cover every order.
+        // It is granted as shown: no rounding, no abbreviation.
+        deficitDisplayAmount: `${formatLocalizedNumberString(new BigNumber(unsoldAmount).plus(retainedAllowance).toFixed())} ${order.fromToken.symbol}`,
+        unsoldAmount,
       };
     }
   }
@@ -531,10 +553,9 @@ export function resolveTwapEffectiveOrderState(
   );
   return {
     singleOrderHash: order.id,
-    active: true,
-    status: order.cancelTxId
-      ? ESwapTwapOrderStatus.CANCELLED
-      : ESwapTwapOrderStatus.OPEN,
+    // A broadcast cancel is pending until the indexed order confirms it.
+    active: null,
+    status: ESwapTwapOrderStatus.OPEN,
     numberOfParts: order.numberOfParts,
     timeBetweenParts: order.timeBetweenParts,
     filledParts: 0,

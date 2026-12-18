@@ -31,6 +31,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import chainValueUtils from '@onekeyhq/shared/src/utils/chainValueUtils';
+import { getEip7702RevocationMinGas } from '@onekeyhq/shared/src/utils/evmUtils';
 import hexUtils from '@onekeyhq/shared/src/utils/hexUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import numberUtils, {
@@ -122,7 +123,7 @@ import { KeyringImported } from './KeyringImported';
 import { KeyringQr } from './KeyringQr';
 import { KeyringWatching } from './KeyringWatching';
 import { ClientEvm } from './sdkEvm/ClientEvm';
-import { EvmApiProvider } from './sdkEvm/EvmApiProvider';
+import { EVMMethodIds, EvmApiProvider } from './sdkEvm/EvmApiProvider';
 
 import type { IKeyringMap } from '../../base/VaultBase';
 import type {
@@ -1208,6 +1209,69 @@ export default class Vault extends VaultBase {
     return Promise.resolve(tx);
   }
 
+  // An approval's Wallet balance choice: the token contract's balanceOf for the signer, straight from the chain rather than
+  // the parser's or the token API's figure, in the decimals the allowance is encoded with (_updateTokenApproveInfo), so
+  // picking it approves exactly what's held. Nothing unless the request is the account's own approval of a token whose
+  // allowance can be edited.
+  override async getTokenApproveBalanceOnChain({
+    encodedTx,
+  }: {
+    encodedTx: IEncodedTxEvm;
+  }): Promise<string | undefined> {
+    // A network the user added has only its own RPC to read from and nothing to check that against: no choice there
+    if (
+      await this.backgroundApi.serviceNetwork.isCustomNetwork({
+        networkId: this.networkId,
+      })
+    ) {
+      return undefined;
+    }
+    const owner = await this.getAccountAddress();
+    if (
+      !encodedTx.to ||
+      !owner ||
+      encodedTx.from?.toLowerCase() !== owner.toLowerCase()
+    ) {
+      return undefined;
+    }
+    const action = await this._buildTxActionFromContract({ encodedTx });
+    const tokenApprove =
+      action?.type === EDecodedTxActionType.TOKEN_APPROVE
+        ? action.tokenApprove
+        : undefined;
+    if (
+      !tokenApprove ||
+      tokenApprove.disableAllowanceEditing ||
+      tokenRebaseUtils.isScalingBalanceMultiplier(
+        tokenApprove.balanceMultiplier,
+      )
+    ) {
+      return undefined;
+    }
+    const data = `${EVMMethodIds.balanceOf}${defaultAbiCoder
+      .encode(['address'], [owner])
+      .slice(2)}`;
+    const [raw] =
+      await this.backgroundApi.serviceAccountProfile.sendProxyRequest<string>({
+        isJsonRpc: true,
+        networkId: this.networkId,
+        body: [
+          {
+            route: 'rpc',
+            params: {
+              method: 'eth_call',
+              params: [{ to: encodedTx.to, data }, 'latest'],
+            },
+          },
+        ],
+      });
+    const balance = new BigNumber(raw);
+    if (!balance.isFinite() || balance.isNegative()) {
+      return undefined;
+    }
+    return balance.shiftedBy(-tokenApprove.decimals).toFixed();
+  }
+
   async _updateTokenApproveInfo(params: {
     encodedTx: IEncodedTxEvm;
     tokenApproveInfo: ITokenApproveInfo;
@@ -1998,55 +2062,38 @@ export default class Vault extends VaultBase {
   ): Promise<IServerEstimateFeeResponse> {
     const tx = params.encodedTx as IEncodedTxEvm | undefined;
     if (tx?.txType !== 4) return super.estimateFee(params);
-    let useLocalRevocationGas = false;
-    const auth = tx.authorizationList?.[0];
-    if (
-      this.networkId === getNetworkIdsMap().eth &&
-      auth &&
-      !('r' in auth || 's' in auth || 'yParity' in auth)
-    ) {
-      const { assertDelegationRevocation } =
-        await import('@onekeyhq/core/src/chains/evm/sdkEvm/revokeDelegation');
-      try {
-        assertDelegationRevocation(tx, params.accountAddress, '1');
-        useLocalRevocationGas = true;
-      } catch {
-        // Other type-4 transactions need an execution-aware estimate.
-      }
-    }
     const result = await super.estimateFee({
       ...params,
-      encodedTx: useLocalRevocationGas ? undefined : tx,
       gasAccountEnabled: false,
     });
     const quote = result.data.data;
     const fees = quote.gasEIP1559;
+    const minimumGas = getEip7702RevocationMinGas(
+      networkUtils.getNetworkChainId({ networkId: this.networkId }),
+    );
+    // EIP-3529 caps refunds at one fifth of the gas used, so a preview below
+    // four fifths of the minimum would understate the fee the user pays.
+    const minimumDisplayGas = Math.ceil((minimumGas * 4) / 5);
     if (
       !fees?.length ||
-      (!useLocalRevocationGas &&
-        fees.some((fee) => !new BigNumber(fee.gasLimit ?? 0).gte(46_000)))
+      fees.some((fee) => {
+        const limit = new BigNumber(fee.gasLimit);
+        const display = new BigNumber(fee.gasLimitForDisplay ?? fee.gasLimit);
+        return (
+          !limit.isInteger() ||
+          limit.lt(minimumGas) ||
+          !display.isInteger() ||
+          display.lt(minimumDisplayGas) ||
+          display.gt(limit)
+        );
+      })
     ) {
       throw new OneKeyLocalError({
         message: 'Fee estimate does not cover EIP-7702 authorization',
         key: ETranslations.tx_confirm_fee_unavailable__title,
       });
     }
-    const selfPaidQuote = {
-      ...quote,
-      payer: 'user' as const,
-      megafuelEligible: undefined,
-      gasAccountEligible: false,
-      gasAccountQuote: undefined,
-      gasAccountScenarioReason: undefined,
-      gasAccountSkipReason: undefined,
-    };
-    if (!useLocalRevocationGas) return { data: { data: selfPaidQuote } };
-
-    // The empty self-call runs after the delegation is cleared. EIP-7702 charges
-    // 25,000 for its one authorization; EIP-3529 caps the refund at one fifth.
-    const gasLimit = 21_000 + 25_000;
-    const gasAfterRefund = gasLimit - Math.min(12_500, gasLimit / 5);
-    const gasEIP1559 = fees.map((fee) => {
+    for (const fee of fees) {
       const rates = [
         fee.baseFeePerGas,
         fee.maxPriorityFeePerGas,
@@ -2064,13 +2111,16 @@ export default class Vault extends VaultBase {
           key: ETranslations.tx_confirm_fee_unavailable__title,
         });
       }
-      return {
-        ...fee,
-        gasLimit: String(gasLimit),
-        gasLimitForDisplay: String(gasAfterRefund),
-      };
-    });
-    return { data: { data: { ...selfPaidQuote, gasEIP1559 } } };
+    }
+    const selfPaidQuote = {
+      ...quote,
+      payer: 'user' as const,
+      gasAccountEligible: false,
+      gasAccountQuote: undefined,
+      gasAccountScenarioReason: undefined,
+      gasAccountSkipReason: undefined,
+    };
+    return { data: { data: selfPaidQuote } };
   }
 
   override async estimateFeeByRpc(

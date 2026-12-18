@@ -2,18 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
 
-import {
-  RefreshControl,
-  YStack,
-  useMedia,
-  useThemeName,
-} from '@onekeyhq/components';
+import { RefreshControl, YStack, useThemeName } from '@onekeyhq/components';
 import type { ITabContainerRef } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { EAppEventBusNames } from '@onekeyhq/shared/src/eventBus/appEventBusNames';
-import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
@@ -33,7 +27,6 @@ import { EEarnLabels } from '@onekeyhq/shared/types/staking';
 
 import { AccountSelectorProviderMirror } from '../../components/AccountSelector';
 import { LazyPageContainer } from '../../components/LazyPageContainer';
-import { TabPageHeader } from '../../components/TabPageHeader';
 import useAppNavigation from '../../hooks/useAppNavigation';
 import { useAppRoute } from '../../hooks/useAppRoute';
 import useListenTabFocusState from '../../hooks/useListenTabFocusState';
@@ -62,12 +55,13 @@ import { useEarnPhonePhase } from './earnPhoneRollout';
 import { EarnProviderMirror } from './EarnProviderMirror';
 import { EarnNavigation } from './earnUtils';
 import { useBlockRegion } from './hooks/useBlockRegion';
+import { useEarnHomePortfolio } from './hooks/useEarnHomePortfolio';
+import { useEarnHomeSelectionRequest } from './hooks/useEarnHomeSelectionRequest';
 import {
   getEarnAnalyticsLayout,
   isEarnDesktopDesignPlatform,
   useIsEarnDesktopDesign,
 } from './hooks/useEarnLayout';
-import { useEarnPortfolio } from './hooks/useEarnPortfolio';
 import { useFAQListInfo } from './hooks/useFAQListInfo';
 import {
   STAKING_TX_SETTLE_DELAY_MS,
@@ -97,7 +91,6 @@ function BasicEarnHome({
   bannerAutoPlayEnabled = true,
   overrideDefaultTab,
   tabsRef,
-  useSwipePager,
 }: {
   showHeader?: boolean;
   /** Owns data fetching: only the committed tab requests. */
@@ -113,11 +106,9 @@ function BasicEarnHome({
   bannerAutoPlayEnabled?: boolean;
   overrideDefaultTab?: 'assets' | 'portfolio' | 'faqs';
   tabsRef?: React.RefObject<ITabContainerRef | null>;
-  useSwipePager?: boolean;
 }) {
   const route = useAppRoute<ITabEarnParamList, ETabEarnRoutes.EarnHome>();
   const actions = useEarnActions();
-  const media = useMedia();
 
   const { isFetchingBlockResult, refreshBlockResult, blockResult } =
     useBlockRegion();
@@ -285,7 +276,7 @@ function BasicEarnHome({
   // true whenever the Discovery top-level tab is focused — even when the
   // user is on the Browser or Market sub-tab. Also gate on showContent so
   // the per-asset portfolio fan-out only fires when Earn is actually visible.
-  const portfolioData = useEarnPortfolio({
+  const portfolioData = useEarnHomePortfolio({
     isActive: isEarnDataActive && showContent !== false,
   });
   const { refresh: refreshEarnDataRaw, isLoading: portfolioLoading } =
@@ -371,7 +362,9 @@ function BasicEarnHome({
     portfolioData.investments,
   ]);
 
+  const isEarnDesktopDesign = useIsEarnDesktopDesign();
   const prefetchEarnAvailableAssets = useCallback(async () => {
+    if (isEarnDesktopDesign) return;
     const types = [
       EAvailableAssetsTypeEnum.SimpleEarn,
       EAvailableAssetsTypeEnum.FixedRate,
@@ -410,7 +403,7 @@ function BasicEarnHome({
         actions.current.setLoadingState(`availableAssets-${type}`, false);
       }),
     );
-  }, [actions]);
+  }, [actions, isEarnDesktopDesign]);
 
   // The desktop home's lending supply and loans, which the portfolio refresh
   // below does not cover
@@ -478,6 +471,7 @@ function BasicEarnHome({
   // intervals batch). The shared resolver collapses it to 3.
   const sharedPendingTxsMeta = useEarnPendingTxsSharedMeta({
     extraNetworkIds: borrowNetworkIds,
+    positionNetworks: portfolioData.positionNetworks,
   });
 
   const refreshAfterPendingTxs = useCallback(
@@ -494,6 +488,8 @@ function BasicEarnHome({
   const isPendingTxsActive = showContent !== false;
   useStakingPendingTxsByInfo({
     filter: pendingTxsFilter,
+    networkIds: portfolioData.positionNetworks,
+    positionAssets: portfolioData.positionAssets,
     precomputed: sharedPendingTxsMeta,
     onRefresh: refreshAfterPendingTxs,
     onRefreshDelayMs: STAKING_TX_SETTLE_DELAY_MS,
@@ -553,7 +549,6 @@ function BasicEarnHome({
   const hasLoggedEarnModeSwitchRef = useRef(false);
   const defaultModeRef = useRef(defaultMode);
   defaultModeRef.current = defaultMode;
-  const isEarnDesktopDesign = useIsEarnDesktopDesign();
   const isPhoneHome = useEarnPhonePhase('home');
   const homeLayout = getEarnHomeLayout({
     isDesktopDesign: isEarnDesktopDesign,
@@ -642,12 +637,14 @@ function BasicEarnHome({
   const handleListenTabFocusState = useCallback(
     (isFocus: boolean, isHideByModal: boolean) => {
       const wasDataActive = wasDataActiveRef.current;
+      const keepDataActiveWhileCovered =
+        (isEarnDesktopDesign || platformEnv.isDesktop) && wasDataActive;
       const { isVisibleFocus, isDataActive } = getEarnFocusState({
         isFocus,
         isHideByModal,
         // The focus gates pause automatic reads under a modal. Keep the
         // selected tab's data dependencies stable so they don't restart on close.
-        keepDataActiveWhileCovered: platformEnv.isDesktop && wasDataActive,
+        keepDataActiveWhileCovered,
       });
       const wasFocused = wasFocusedRef.current;
       const wasHiddenByModal = wasHiddenByModalRef.current;
@@ -662,7 +659,7 @@ function BasicEarnHome({
       setIsEarnDataActive(isDataActive);
       if (
         !isVisibleFocus ||
-        (platformEnv.isDesktop && wasHiddenByModal && wasDataActive) ||
+        (keepDataActiveWhileCovered && wasHiddenByModal) ||
         showContent === false ||
         defaultModeRef.current !== 'earn'
       ) {
@@ -695,28 +692,22 @@ function BasicEarnHome({
         actions.current.triggerRefresh();
       }
     },
-    [actions, prefetchEarnAvailableAssets, refetchFAQ, showContent],
+    [
+      actions,
+      isEarnDesktopDesign,
+      prefetchEarnAvailableAssets,
+      refetchFAQ,
+      showContent,
+    ],
   );
 
   useListenTabFocusState(earnFocusTabRoutes, handleListenTabFocusState);
 
-  // Compensating swipe for hosts with no outer pager. Gating happens at the
-  // call site, not here — see the prop below.
-  const handleHeaderHorizontalSwipe = useCallback(
-    (direction: 'left' | 'right') => {
-      if (direction === 'left') {
-        appEventBus.emit(EAppEventBusNames.SwitchDiscoveryTabInNative, {
-          tab: ETranslations.global_browser,
-          switchType: 'swipe',
-        });
-      }
-    },
-    [],
-  );
-
   const handleOpenBorrowHome = useCallback(() => {
     BorrowNavigation.pushToBorrowHome(navigation);
   }, [navigation]);
+
+  const earnRequestAt = useEarnHomeSelectionRequest(route);
 
   // The desktop home has no Borrow pane or Positions tab: links that asked
   // for them (notifications, the detail page's way back) open the Loans tab
@@ -844,20 +835,8 @@ function BasicEarnHome({
   // Web, desktop and the extension get the desktop home at every width; it
   // lays itself out in one column below 768px. The native apps keep theirs.
   if (platformEnv.isNative) {
-    // OK-60606: withholding the handler is what matters, not making it a
-    // no-op. HeaderScrollGestureWrapper only builds its horizontal pan when a
-    // handler exists, and that pan is Race'd rather than Simultaneous with the
-    // native gesture (simultaneousWithNativeGesture defaults to false) and
-    // cancels child touches — so it claims the drag and blocks the pager
-    // underneath. With a handler present but inert, the header swallowed
-    // swipes in both directions; with it absent, horizontal drags fall through
-    // to OuterTabPagerView, which already reaches Market and Browser on its
-    // own. Hosts without an outer pager still get the compensating switch.
-    const headerHorizontalSwipe = useSwipePager
-      ? undefined
-      : handleHeaderHorizontalSwipe;
     const isContentShown = (isVisible ?? showContent) !== false;
-    const keepHiddenLayout = Boolean(platformEnv.isNativeIOS && useSwipePager);
+    const keepHiddenLayout = Boolean(platformEnv.isNativeIOS);
     return (
       <YStack flex={1}>
         {homeLayout === 'phone' ? (
@@ -878,7 +857,6 @@ function BasicEarnHome({
             onRetryCatalog={handleRetryEarnCatalog}
             onOpenPortfolio={handleOpenPortfolio}
             onOpenLoans={handleOpenBorrowHome}
-            onHeaderHorizontalSwipe={headerHorizontalSwipe}
             onRegisterRefresh={handleRegisterDesktopRefresh}
             onRegisterBorrowRefresh={handleRegisterBorrowRefresh}
             onBorrowNetworksChange={handleBorrowNetworksChange}
@@ -902,25 +880,8 @@ function BasicEarnHome({
             onOpenPortfolio={handleOpenPortfolio}
             onOpenTokens={handleOpenTokens}
             onOpenProtocols={handleOpenAllProtocols}
-            onHeaderHorizontalSwipe={headerHorizontalSwipe}
           />
         )}
-
-        {showHeader && showContent && (useSwipePager || media.md) ? (
-          <YStack
-            position="absolute"
-            top={-20}
-            left={0}
-            bg="$bgApp"
-            pt="$5"
-            width="100%"
-          >
-            <TabPageHeader
-              sceneName={EAccountSelectorSceneName.home}
-              tabRoute={ETabRoutes.Earn}
-            />
-          </YStack>
-        ) : null}
       </YStack>
     );
   }
@@ -960,6 +921,7 @@ function BasicEarnHome({
           onBorrowNetworksChange={handleBorrowNetworksChange}
           openRequest={desktopOpenRequest}
           openCategoryRequest={desktopCategoryRequest}
+          earnRequestAt={earnRequestAt}
           loansRequestAt={loansRequestAt}
         />
       </EarnPageContainer>
@@ -974,7 +936,6 @@ export function EarnHomeWithProvider({
   bannerAutoPlayEnabled = true,
   defaultTab,
   tabsRef,
-  useSwipePager,
 }: {
   showHeader?: boolean;
   showContent?: boolean;
@@ -982,7 +943,6 @@ export function EarnHomeWithProvider({
   bannerAutoPlayEnabled?: boolean;
   defaultTab?: 'assets' | 'portfolio' | 'faqs';
   tabsRef?: React.RefObject<ITabContainerRef | null>;
-  useSwipePager?: boolean;
 }) {
   return (
     <AccountSelectorProviderMirror
@@ -1000,7 +960,6 @@ export function EarnHomeWithProvider({
           bannerAutoPlayEnabled={bannerAutoPlayEnabled}
           overrideDefaultTab={defaultTab}
           tabsRef={tabsRef}
-          useSwipePager={useSwipePager}
         />
       </EarnProviderMirror>
     </AccountSelectorProviderMirror>

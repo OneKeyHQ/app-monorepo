@@ -26,19 +26,29 @@ export const AMOUNT_KEYPAD_ROWS: readonly (readonly IAmountKeypadKey[])[] = [
   ['.', '0', 'backspace'],
 ];
 
+// For the input that the in-app keys type into. The caret stays and paste still
+// works; the system keyboard doesn't come up, nor iPadOS's shortcut bar, which
+// it reports as a keyboard the keys would have to clear.
+export const AMOUNT_KEYPAD_INPUT_PROPS = {
+  showSoftInputOnFocus: false,
+  disableKeyboardShortcuts: true,
+} as const;
+
 const AMOUNT_KEYPAD_KEYS = new Set<string>(AMOUNT_KEYPAD_ROWS.flat());
 
 export function isAmountKeypadKey(key: string): key is IAmountKeypadKey {
   return AMOUNT_KEYPAD_KEYS.has(key);
 }
 
+export type IAmountSelection = { start: number; end: number };
+
 export type IAmountKeyResult =
   | { status: 'accepted'; value: string }
   // The amount can't take the key: one decimal too many, or a decimal point
   // where only whole numbers are allowed
   | { status: 'rejected' }
-  // The key changes nothing: a second decimal point, backspace on nothing
-  | { status: 'unchanged' };
+  // A replacement can move the caret without changing the amount.
+  | { status: 'unchanged'; caret?: number };
 
 // An amount with more decimals than the keypad takes was set for the sender,
 // not typed (a switch to fiat, or Max in fiat, keeps every digit): a key
@@ -60,22 +70,48 @@ export function keyStartsNewAmount(
 export function applyAmountKey(
   value: string,
   key: IAmountKeypadKey,
-  { maxDecimals }: { maxDecimals?: number } = {},
+  {
+    maxDecimals,
+    selection,
+  }: { maxDecimals?: number; selection?: IAmountSelection } = {},
 ): IAmountKeyResult {
+  // A full-precision Max can exceed the keypad limit. Replacing selected
+  // text with itself must preserve that value before a new key starts over.
+  if (selection && key !== 'backspace' && selection.start !== selection.end) {
+    const replacement = key === '.' && selection.start === 0 ? '0.' : key;
+    if (value.slice(selection.start, selection.end) === replacement) {
+      return { status: 'unchanged', caret: selection.end };
+    }
+  }
   const base =
     key !== 'backspace' && keyStartsNewAmount(value, maxDecimals) ? '' : value;
+  const start = Math.min(selection?.start ?? base.length, base.length);
+  const end = Math.min(selection?.end ?? base.length, base.length);
+  const before = base.slice(0, start);
+  const after = base.slice(end);
   let next: string;
   if (key === 'backspace') {
-    next = value.slice(0, -1);
+    if (start === end && !start) return { status: 'unchanged' };
+    next = (start === end ? before.slice(0, -1) : before) + after;
   } else if (key === '.') {
-    if (base.includes('.')) return { status: 'unchanged' };
+    if (before.includes('.') || after.includes('.'))
+      return { status: 'unchanged' };
     if (maxDecimals === 0) return { status: 'rejected' };
-    next = base ? `${base}.` : '0.';
+    next = `${before || '0'}.${after}`;
   } else {
-    // A leading zero gives way to the digit typed after it
-    next = base === '0' ? key : `${base}${key}`;
+    next = (before === '0' ? key : before + key) + after;
   }
-  if (next === value) return { status: 'unchanged' };
+  if (after) {
+    // Deleting the point or the first digit can expose leading zeros.
+    next = next.replace(/^0+(?=\d)/, '');
+    if (next.startsWith('.')) next = `0${next}`;
+  }
+  if (next === value) {
+    // Removing the leading zero before a decimal can restore it.
+    return start === end
+      ? { status: 'unchanged' }
+      : { status: 'unchanged', caret: end };
+  }
   const fraction = next.split('.')[1];
   // Deleting only ever shortens the amount, so an amount set longer than
   // the limit still deletes digit by digit

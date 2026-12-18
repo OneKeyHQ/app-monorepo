@@ -1,3 +1,5 @@
+import { useState } from 'react';
+
 import {
   Icon,
   SizableText,
@@ -13,6 +15,8 @@ import {
   getHyperliquidTokenImageUris,
   parseDexCoin,
 } from '@onekeyhq/shared/src/utils/perpsUtils';
+
+import type { LayoutChangeEvent } from 'react-native';
 
 export function SimpleMarketHeader({
   coin,
@@ -39,6 +43,15 @@ export function SimpleMarketHeader({
 }) {
   const { displayName, dexLabel } = parseDexCoin(coin);
   const showPrice = priceVisibility?.visible ?? true;
+  // A phone's header starts beside the back button. An iPad's is much wider
+  // than the title, which sits in the middle of it.
+  const isCentered = platformEnv.isNativeIOSPad;
+  const [titleWidth, setTitleWidth] = useState(0);
+  const [priceWidth, setPriceWidth] = useState(0);
+  // A price that comes and goes takes no width, so that it cannot move the
+  // title while it is hidden. On screen, the title makes room for it.
+  const isPriceOutOfFlow = isCentered && Boolean(priceVisibility);
+  const priceOverhang = Math.max(0, priceWidth - titleWidth);
   let transition: '0ms' | 'quick' | undefined;
   let titleOffset: number | undefined;
   let priceOffset: number | undefined;
@@ -55,6 +68,10 @@ export function SimpleMarketHeader({
       alignItems="center"
       gap="$2"
       onPress={onPress}
+      justifyContent={isCentered ? 'center' : undefined}
+      {...(isPriceOutOfFlow
+        ? { x: showPrice ? -priceOverhang / 2 : 0, transition }
+        : undefined)}
     >
       <Token
         size="md"
@@ -71,6 +88,12 @@ export function SimpleMarketHeader({
           gap="$1.5"
           transition={transition}
           y={titleOffset}
+          onLayout={
+            isPriceOutOfFlow
+              ? (event: LayoutChangeEvent) =>
+                  setTitleWidth(event.nativeEvent.layout.width)
+              : undefined
+          }
         >
           <SizableText size="$headingMd" numberOfLines={1} flexShrink={1}>
             {title ?? displayName}
@@ -100,6 +123,14 @@ export function SimpleMarketHeader({
           pointerEvents={priceVisibility ? 'none' : undefined}
           accessibilityElementsHidden={!showPrice}
           importantForAccessibility={showPrice ? 'auto' : 'no-hide-descendants'}
+          {...(isPriceOutOfFlow
+            ? {
+                alignSelf: 'flex-start',
+                mr: -width,
+                onLayout: (event: LayoutChangeEvent) =>
+                  setPriceWidth(event.nativeEvent.layout.width),
+              }
+            : undefined)}
         >
           <SizableText
             key={`${coin}-price`}

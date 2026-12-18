@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
+import { MarketListWidthContext } from '@onekeyhq/kit/src/components/NativePerpsMarketList/MarketListWidthContext';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { isTabBarHiddenByRequest } from '@onekeyhq/shared/src/tabBar/hideTabBarRequests';
 import { EMarketBannerType } from '@onekeyhq/shared/types/marketV2';
@@ -9,12 +10,16 @@ import {
   HEADER_HEIGHT_SETTLE_MS,
   resetDeviceSettledHeaderHeightForTest,
 } from '../../Earn/hooks/useSettledHeaderHeight';
+import { marketSelectedRowKeyStore } from '../MarketTabLayout/marketTabLayoutState';
 
 import {
   BannerDetailListColumnHeader,
   resolveBannerDetailColumnMode,
 } from './BannerDetailListColumnHeader';
-import { MarketBannerDetail } from './MarketBannerDetail';
+import {
+  MarketBannerDetail,
+  MarketBannerDetailPage,
+} from './MarketBannerDetail';
 import { useMarketBannerDetail } from './useMarketBannerDetail';
 
 let mockType = EMarketBannerType.Mixed;
@@ -48,18 +53,24 @@ it('chooses banner metric columns from the list width', () => {
   expect(resolveBannerDetailColumnMode(1024)).toBe('three');
 });
 
-it('moves volume out of the identity header in three-column mode', () => {
+it('moves volume out of the identity header and keeps change last in three-column mode', () => {
   const props = {
     primaryColumnTitle: 'Name / Volume',
     change24hColumnTitle: 'Change',
     onChangeSortPress: jest.fn(),
   };
-  const { rerender } = render(
+  const { container, rerender } = render(
     <BannerDetailListColumnHeader {...props} columnMode="two" />,
   );
-  expect(screen.getByText('Name / Volume')).toBeTruthy();
+  const getColumnLabels = () =>
+    Array.from(container.firstElementChild?.children ?? []).map(
+      (child) => child.textContent,
+    );
+  expect(getColumnLabels()).toEqual(['Name / Volume', 'Price', 'Change']);
+
   rerender(<BannerDetailListColumnHeader {...props} columnMode="three" />);
   expect(screen.queryByText('Name / Volume')).toBeNull();
+  expect(getColumnLabels()).toEqual(['Name', 'Price', 'Volume', 'Change']);
 });
 jest.mock('@react-navigation/core', () => ({
   useRoute: () => ({
@@ -79,13 +90,17 @@ jest.mock('@react-navigation/native', () => ({
 }));
 jest.mock('react-intl', () => ({
   useIntl: () => ({
-    formatMessage: ({ id }: { id: string }) =>
-      id === ETranslations.global_no_data ? 'No data' : 'Change',
+    formatMessage: ({ id }: { id: string }) => {
+      if (id === ETranslations.global_no_data) return 'No data';
+      if (id === ETranslations.global_name) return 'Name';
+      if (id === ETranslations.global_price) return 'Price';
+      if (id === ETranslations.market_stock_volume__title) return 'Volume';
+      return 'Change';
+    },
   }),
 }));
 jest.mock('react-native', () => ({
   Platform: { OS: 'ios', isPad: false },
-  useWindowDimensions: () => ({ width: 390, height: 844 }),
   FlatList: ({
     data,
     ListEmptyComponent,
@@ -114,6 +129,7 @@ jest.mock('@onekeyhq/components', () => {
       children,
     );
   return {
+    useTabSceneWindow: () => ({ width: 390, height: 844 }),
     TabBarItem: ({
       name,
       tabItemStyle,
@@ -152,7 +168,10 @@ jest.mock('@onekeyhq/components', () => {
     YStack: Frame,
     SizableText: Container,
     Icon: () => null,
-    NavBackButton: () => null,
+    NavBackButton: ({ onPress }: { onPress: () => void }) =>
+      React.createElement('button', { onClick: onPress }, 'back'),
+    GlassButtonCapsule: Container,
+    LIQUID_GLASS_HEADER_BAR_HEIGHT: 54,
     HeaderButtonGroup: () => null,
     rootNavigationRef: { current: undefined },
     useIsModalPage: () => mockIsModalPage,
@@ -253,6 +272,27 @@ jest.mock(
   '../MarketHomeV2/components/MarketTokenList/components/TokenListSkeleton',
   () => ({ TokenListSkeleton: () => <div data-testid="banner-skeleton" /> }),
 );
+jest.mock(
+  '../MarketHomeV2/components/MarketNativeList/marketNativeListRows',
+  () => ({}),
+);
+jest.mock('../MarketDetailV2/utils/marketDetailImagePreload', () => ({}));
+jest.mock('./BannerDetailNativeList', () => ({
+  BannerDetailNativeList: ({
+    items,
+    onItemPress,
+  }: {
+    items: { stockId: string }[];
+    onItemPress: (item: { stockId: string }) => void;
+  }) => (
+    <button
+      data-testid="native-stock-list"
+      onClick={() => onItemPress(items[0])}
+    >
+      {items.map((item) => item.stockId).join(',')}
+    </button>
+  ),
+}));
 jest.mock('./BannerDetailStockFlatList', () => {
   const { BannerDetailStockFlatList } = jest.requireActual<
     typeof import('./BannerDetailStockFlatList')
@@ -697,4 +737,74 @@ it.each([
       screen.getByTestId('tokens').getAttribute('data-column-variant'),
     ).toBe('trending');
   }
+});
+
+describe('MarketBannerDetailPage in the tab layout', () => {
+  const params = {
+    title: 'Robinhood',
+    type: EMarketBannerType.Stock,
+    tokenListId: 'robinhood',
+  };
+
+  beforeEach(() => {
+    mockIsNative = true;
+    mockIsWeb = false;
+    mockIsNativeIOS26Plus = true;
+    mockStockTokens = true;
+  });
+
+  function renderInTabLayout({
+    hidesTabBar = false,
+    onBack = jest.fn(),
+  }: { hidesTabBar?: boolean; onBack?: () => void } = {}) {
+    render(
+      <MarketListWidthContext.Provider value={370}>
+        <MarketBannerDetailPage
+          params={params}
+          hidesTabBar={hidesTabBar}
+          onBack={onBack}
+        />
+      </MarketListWidthContext.Provider>,
+    );
+  }
+
+  it('shows the banner it is given under its own title and back button', () => {
+    const onBack = jest.fn();
+    renderInTabLayout({ onBack });
+    expect(screen.getByText('Robinhood')).toBeTruthy();
+    expect(useMarketBannerDetail).toHaveBeenLastCalledWith(
+      expect.objectContaining({ tokenListId: 'robinhood', isStock: true }),
+    );
+    expect(screen.getByTestId('native-stock-list').textContent).toBe(
+      'AAPL,TSLA',
+    );
+    fireEvent.click(screen.getByText('back'));
+    expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([true, false])(
+    'leaves the title and the top inset to its own header (iOS 26: %s)',
+    (isIOS26Plus) => {
+      mockIsNativeIOS26Plus = isIOS26Plus;
+      mockSafeAreaTop = 24;
+      mockWide = true;
+      renderInTabLayout();
+      expect(screen.getAllByText('Robinhood')).toHaveLength(1);
+      expect(screen.getAllByText('back')).toHaveLength(1);
+      expect(
+        screen.getByTestId('market-banner-detail-body').getAttribute('data-pt'),
+      ).toBe('0');
+    },
+  );
+
+  it('highlights the row it opens', () => {
+    renderInTabLayout();
+    fireEvent.click(screen.getByTestId('native-stock-list'));
+    expect(marketSelectedRowKeyStore.get()).toBe('AAPL');
+  });
+
+  it.each([true, false])('hides the tab bar only when told (%s)', (hides) => {
+    renderInTabLayout({ hidesTabBar: hides });
+    expect(isTabBarHiddenByRequest()).toBe(hides);
+  });
 });

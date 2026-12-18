@@ -3,11 +3,14 @@ import {
   ESwapTwapPartSkipReason,
   ESwapTwapPartStatus,
 } from '../../types/swap/twapTypes';
+import { OneKeyLocalError } from '../errors';
 
 import {
   ESwapTwapFormError,
+  applySwapTwapTerms,
   getSwapTwapAveragePrice,
   getSwapTwapDuration,
+  getSwapTwapMinPartLimit,
   getSwapTwapOrderProgress,
   getSwapTwapPriceCap,
   getSwapTwapProtectionTier,
@@ -15,10 +18,14 @@ import {
   getSwapTwapTradeAgainPrefill,
   isSwapTwapOrderEnded,
   parseSwapTwapQuote,
+  shouldListSwapTwapOrder,
   validateSwapTwapForm,
 } from './swapTwapUtils';
 
-import type { ISwapTwapOrderState } from '../../types/swap/twapTypes';
+import type {
+  ISwapTwapLocalOrder,
+  ISwapTwapOrderState,
+} from '../../types/swap/twapTypes';
 
 const HOUR = 3600;
 const DAY = 24 * HOUR;
@@ -198,6 +205,17 @@ describe('swapTwapUtils', () => {
         part(4, ESwapTwapPartStatus.PENDING),
       ],
     };
+    expect(getSwapTwapOrderProgress({ ...state, parts: [] })).toMatchObject({
+      remainingParts: 3,
+      currentPartIndex: 2,
+    });
+    expect(
+      getSwapTwapOrderProgress({
+        ...state,
+        status: ESwapTwapOrderStatus.CANCELLED,
+        parts: [],
+      }),
+    ).toMatchObject({ remainingParts: 0 });
     expect(getSwapTwapOrderProgress(state)).toEqual({
       skippedParts: 1,
       remainingParts: 2,
@@ -262,6 +280,152 @@ describe('swapTwapUtils', () => {
         toTokenInfo: token,
       }),
     ).toBeUndefined();
+    [6.5, -1, Number.NaN, 256, 100_000_000, '6'].forEach((decimals) => {
+      expect(
+        parseSwapTwapQuote({
+          fromTokenInfo: token,
+          toTokenInfo: { ...token, contractAddress: '0xb', decimals },
+        }),
+      ).toBeUndefined();
+    });
+  });
+
+  // `/swap/v1/quote` answers for 1 WETH -> USDC, recorded 2026-12-17.
+  test.each([
+    ['1392.917562', 5, 6, '220545281'],
+    ['1392.665568', 5, 6, '220505382'],
+    ['1392.275226', 10, 6, '208841284'],
+    ['1392.379506', 1, 6, '229742619'],
+    ['1393.048068', 5, 12, '110282973'],
+    ['1401.950700', 5, 60, '22197553'],
+  ])(
+    'computes the same minimum per part as the server: %s at %s%% in %s parts',
+    (toAmount, priceProtectionPercent, numberOfParts, expected) => {
+      expect(
+        getSwapTwapMinPartLimit({
+          toAmount,
+          toDecimals: 6,
+          priceProtectionPercent,
+          numberOfParts,
+        }),
+      ).toBe(expected);
+    },
+  );
+
+  describe('applySwapTwapTerms', () => {
+    const buildQuote = (minPartLimit = '220545281') => {
+      const usdc = {
+        networkId: 'evm--1',
+        contractAddress: '0xa',
+        symbol: 'USDC',
+        decimals: 6,
+      };
+      const parsed = parseSwapTwapQuote({
+        info: { provider: 'TwapCow' },
+        fromTokenInfo: {
+          ...usdc,
+          contractAddress: '0xb',
+          symbol: 'WETH',
+          decimals: 18,
+        },
+        toTokenInfo: usdc,
+        toAmount: '1392.917562',
+        quoteId: 'quote-1',
+        quoteResultCtx: {
+          cowSwapQuoteId: 1,
+          cowSwapQuoteToAmount: '1392917562',
+          cowTwap: {
+            numberOfParts: 6,
+            timeBetweenParts: HOUR,
+            partSellAmount: '166666666666666666',
+            minPartLimit,
+            totalSellAmount: '999999999999999996',
+            appDataHash: '0xhash',
+            fullAppData: '{}',
+            serverOnly: 'kept',
+          },
+        },
+      });
+      if (!parsed) throw new OneKeyLocalError('fixture must parse');
+      return parsed;
+    };
+
+    test('writes the interval and minimum into both the parsed and the raw quote', () => {
+      const quote = buildQuote();
+      const before = JSON.stringify(quote);
+      const adjusted = applySwapTwapTerms({
+        quote,
+        quotedPercent: 5,
+        intervalSeconds: DAY,
+        priceProtectionPercent: 10,
+      });
+      const terms = { timeBetweenParts: DAY, minPartLimit: '208937635' };
+      expect(adjusted?.quoteResultCtx?.cowTwap).toMatchObject(terms);
+      expect(adjusted?.raw).toEqual({
+        ...quote.raw,
+        quoteResultCtx: {
+          cowSwapQuoteId: 1,
+          cowSwapQuoteToAmount: '1392917562',
+          cowTwap: {
+            numberOfParts: 6,
+            partSellAmount: '166666666666666666',
+            totalSellAmount: '999999999999999996',
+            appDataHash: '0xhash',
+            fullAppData: '{}',
+            serverOnly: 'kept',
+            ...terms,
+          },
+        },
+      });
+      expect(JSON.stringify(quote)).toBe(before);
+    });
+
+    test('keeps the server minimum when only the interval changes', () => {
+      const adjusted = applySwapTwapTerms({
+        quote: buildQuote('219000000'),
+        quotedPercent: 5,
+        intervalSeconds: DAY,
+        priceProtectionPercent: 5,
+      });
+      expect(adjusted?.quoteResultCtx?.cowTwap).toMatchObject({
+        timeBetweenParts: DAY,
+        minPartLimit: '219000000',
+      });
+    });
+
+    test('gives up when the server minimum no longer follows the formula', () => {
+      expect(
+        applySwapTwapTerms({
+          quote: buildQuote('219000000'),
+          quotedPercent: 5,
+          intervalSeconds: HOUR,
+          priceProtectionPercent: 10,
+        }),
+      ).toBeUndefined();
+    });
+
+    test('gives up when the minimum follows a total other than the reviewed one', () => {
+      expect(
+        applySwapTwapTerms({
+          quote: { ...buildQuote(), toAmount: '1400' },
+          quotedPercent: 5,
+          intervalSeconds: HOUR,
+          priceProtectionPercent: 10,
+        }),
+      ).toBeUndefined();
+    });
+
+    test('gives up on an answer without a schedule', () => {
+      const { quoteResultCtx: _, ...quote } = buildQuote();
+      expect(
+        applySwapTwapTerms({
+          quote,
+          quotedPercent: 5,
+          intervalSeconds: DAY,
+          priceProtectionPercent: 5,
+        }),
+      ).toBeUndefined();
+    });
   });
 
   test('retains allowance needed by other open TWAP orders on the same token', () => {
@@ -330,6 +494,7 @@ describe('swapTwapUtils', () => {
       getSwapTwapRetainedAllowance({
         orders,
         excludeOrderId: '1',
+        userAddress: '0xuser',
         networkId: 'evm--1',
         tokenAddress: '0xA',
       }),
@@ -338,6 +503,7 @@ describe('swapTwapUtils', () => {
       getSwapTwapRetainedAllowance({
         orders: [orders[0], orders[2]],
         excludeOrderId: '1',
+        userAddress: '0xuser',
         networkId: 'evm--1',
         tokenAddress: '0xa',
       }),
@@ -385,6 +551,19 @@ describe('swapTwapUtils', () => {
         parts: [],
       },
     };
+    expect(
+      getSwapTwapTradeAgainPrefill({
+        ...partial,
+        priceProtectionPercent: 0,
+        timeBetweenParts: DAY,
+      }),
+    ).toMatchObject({ priceProtectionPercent: 10, numberOfParts: 3 });
+    expect(
+      getSwapTwapTradeAgainPrefill({ ...partial, priceProtectionPercent: 90 }),
+    ).toMatchObject({
+      priceProtectionEdited: true,
+      priceProtectionPercent: 50,
+    });
     expect(getSwapTwapTradeAgainPrefill(partial)).toMatchObject({
       fromTokenAmount: '60000',
       numberOfParts: 3,
@@ -394,6 +573,7 @@ describe('swapTwapUtils', () => {
     expect(
       getSwapTwapTradeAgainPrefill({
         ...partial,
+        fromTokenAmount: '120000000000',
         lastState: {
           ...partial.lastState,
           status: ESwapTwapOrderStatus.FILLED,
@@ -405,5 +585,50 @@ describe('swapTwapUtils', () => {
       fromTokenAmount: '120000',
       numberOfParts: 6,
     });
+  });
+
+  test('only hides stale open orders when no part was posted', () => {
+    const now = Math.floor(Date.now() / 1000);
+    const makeOrder = (status: ESwapTwapOrderStatus) =>
+      ({
+        everActiveOnChain: false,
+        lastState: {
+          active: status === ESwapTwapOrderStatus.OPEN ? null : false,
+          status,
+          filledParts: 0,
+          endTime: now - 60,
+          parts: [
+            {
+              orderUid: '',
+              status: ESwapTwapPartStatus.SKIPPED,
+              reason: ESwapTwapPartSkipReason.NOT_POSTED,
+            },
+          ],
+        },
+      }) as ISwapTwapLocalOrder;
+    const order = makeOrder(ESwapTwapOrderStatus.OPEN);
+    expect(shouldListSwapTwapOrder(order)).toBe(false);
+    expect(
+      shouldListSwapTwapOrder(makeOrder(ESwapTwapOrderStatus.CANCELLED)),
+    ).toBe(true);
+    expect(
+      shouldListSwapTwapOrder(makeOrder(ESwapTwapOrderStatus.EXPIRED)),
+    ).toBe(true);
+    expect(
+      shouldListSwapTwapOrder({
+        ...order,
+        lastState: {
+          ...order.lastState,
+          endTime: now + 3600,
+          parts: [{ orderUid: '', status: ESwapTwapPartStatus.PENDING }],
+        },
+      } as ISwapTwapLocalOrder),
+    ).toBe(true);
+    expect(
+      shouldListSwapTwapOrder({
+        ...order,
+        everActiveOnChain: true,
+      }),
+    ).toBe(true);
   });
 });

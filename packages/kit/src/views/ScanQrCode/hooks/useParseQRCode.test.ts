@@ -2,7 +2,7 @@
 
 import { renderHook } from '@testing-library/react';
 
-import { Dialog, resetAboveMainRoute } from '@onekeyhq/components';
+import { Dialog, Toast, resetAboveMainRoute } from '@onekeyhq/components';
 import {
   OneKeyErrorScanQrCodeCancel,
   OneKeyLocalError,
@@ -13,6 +13,7 @@ import {
   EScanQrCodeModalPages,
   type IScanQrCodeModalParamList,
 } from '@onekeyhq/shared/src/routes';
+import { LNURL } from '@onekeyhq/shared/src/utils/lnUrlUtils.testFixtures';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import type { INetworkAccount } from '@onekeyhq/shared/types/account';
 import { EQRCodeHandlerType } from '@onekeyhq/shared/types/qrCode';
@@ -124,6 +125,26 @@ beforeEach(() => {
   mockGetRootState.mockReset();
   mockPushUrlAccountPage.mockReset();
 });
+
+it.each([
+  LNURL,
+  'lightning:alice@example.com',
+  'lnurlw://example.com/withdraw',
+])(
+  'shows invoice guidance for an unsupported payment code %s',
+  async (value) => {
+    mockParse.mockResolvedValueOnce({
+      type: EQRCodeHandlerType.UNKNOWN,
+      raw: value,
+    });
+    await parseQRCodeWithDeps(value, { autoExecuteParsedAction: true }, deps);
+    expect(Toast.error).toHaveBeenCalledWith({
+      title: ETranslations.send_invalid_lightning_payment_request,
+    });
+    expect(Dialog.confirm).not.toHaveBeenCalled();
+    expect(mockPushModal).not.toHaveBeenCalled();
+  },
+);
 
 it.each([
   [false, EQRCodeHandlerType.LIGHTNING_NETWORK],

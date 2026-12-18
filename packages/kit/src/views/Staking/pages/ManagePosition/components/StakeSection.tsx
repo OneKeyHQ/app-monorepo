@@ -53,6 +53,7 @@ import {
   refreshEarnFunding,
   useEarnFunding,
 } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnFundingRegistry';
+import { createEarnRpcReader } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnFundingTxReaders';
 import {
   readPayWithPickerAccountAddress,
   readPayWithPickerNetwork,
@@ -62,6 +63,7 @@ import {
   buildEarnSwapToken,
   findOffer,
   findPayToken,
+  getEarnSwapDepositPreviewAmount,
   getPayTokenAddress,
   normalizeEarnPayTokenAddress,
   pickDefaultPayTokenAcrossNetworks,
@@ -151,7 +153,10 @@ import {
 } from '../../../utils/utils';
 import { isVerifiedEarnBalance } from '../hooks/verifiedBalance';
 
-import { resolveStakeInitialAllowanceTarget } from './StakeSection.utils';
+import {
+  canFundSparkVault,
+  resolveStakeInitialAllowanceTarget,
+} from './StakeSection.utils';
 
 import type {
   IManagePositionFooterAction,
@@ -335,6 +340,11 @@ const StakeSectionContent = ({
     borrowApiCtx.isBorrow &&
     (borrowApiCtx.borrowApiParams.action === 'supply' ||
       borrowApiCtx.borrowApiParams.action === 'borrow');
+  // Direct supply renders Borrow's own footer. Keep the receipt mounted, but
+  // remove the submit handler too in case a pending amount check completes.
+  const catalogSupplyBlocked =
+    borrowAction === 'supply' &&
+    footerActionOverride?.isCatalogOfferUnavailable;
   const borrowDelegationApproveTarget = useMemo(() => {
     if (
       !borrowApiCtx.isBorrow ||
@@ -1852,6 +1862,7 @@ const StakeSectionContent = ({
       : undefined;
 
   const handleStake = useUniversalStake({
+    fromDepositCatalog: protocolInfo?.fromDepositCatalog,
     accountId,
     networkId,
     scopeKey: [
@@ -2256,10 +2267,57 @@ const StakeSectionContent = ({
       providerName,
     ],
   );
-  // USD.AI direct swaps deliver vault shares. Only the mint route deposits,
-  // and its provider checks the balance of each actual input after settlement.
   const validateStakeAmount = useCallback(
-    async (expectedAmount: string, usdAiInput?: IUSDaiStakeInput) => {
+    async (
+      expectedAmount: string,
+      usdAiInput?: IUSDaiStakeInput,
+      quotedAmount = expectedAmount,
+    ) => {
+      // Only the destination balance is expected to be missing before funding.
+      // Check the full quote against caps, even when slippage lowers the minimum.
+      const isVaultFunding =
+        isEarnDesktopDesignPlatform() && !isBorrowStake && !usdAiInput;
+      const isMorphoFunding =
+        isVaultFunding && earnUtils.isMorphoProvider({ providerName });
+      const isSparkFunding =
+        isVaultFunding &&
+        networkId === getNetworkIdsMap().eth &&
+        earnUtils.isSparkProvider({ providerName });
+      const decimals = payWithDepositToken?.decimals;
+      let amount = expectedAmount;
+      if (isMorphoFunding || isSparkFunding) {
+        const precision =
+          decimals === undefined
+            ? 0
+            : Math.min(
+                decimals,
+                protocolInfo?.protocolInputDecimals ?? decimals,
+              );
+        const minimum = getEarnSwapDepositPreviewAmount(
+          expectedAmount,
+          precision,
+        );
+        amount = getEarnSwapDepositPreviewAmount(quotedAmount, precision);
+        const cap = protocolInfo?.remainingCap;
+        if (
+          !protocolInfo?.vault ||
+          decimals === undefined ||
+          !minimum ||
+          !amount ||
+          new BigNumber(amount).lt(minimum) ||
+          (cap !== undefined &&
+            (!new BigNumber(cap).isFinite() || new BigNumber(amount).gt(cap)))
+        ) {
+          Toast.error({
+            title: intl.formatMessage({
+              id: ETranslations.defi_action_unavailable__msg,
+            }),
+          });
+          return false;
+        }
+      }
+      // USD.AI direct swaps deliver vault shares. Only the mint route deposits,
+      // and its provider checks the balance of each actual input after settlement.
       let failure: string | undefined;
       const failureMessage = (value: unknown) =>
         typeof value === 'string' && value.trim()
@@ -2292,7 +2350,7 @@ const StakeSectionContent = ({
             symbol: usdAiInput ? 'USDai' : stakeRequestSymbol || depositSymbol,
             provider: providerName,
             action: ECheckAmountActionType.STAKING,
-            amount: expectedAmount,
+            amount,
             protocolVault: earnUtils.shouldSendEarnProtocolVault({
               providerName,
             })
@@ -2319,12 +2377,31 @@ const StakeSectionContent = ({
           // The deposit form holds its button on an alert as on an error
           const success = isEarnSuccessCode(response.code);
           const alerts = response.data?.alerts;
-          if (!success) {
-            failure = failureMessage(response.message);
-          } else if (alerts !== undefined && !Array.isArray(alerts)) {
+          if (alerts !== undefined && !Array.isArray(alerts)) {
             failure = failureMessage(undefined);
           } else if (alerts?.length) {
             failure = failureMessage(alerts[0]?.text?.text);
+          } else if (!success) {
+            // 70006 is checked again by UniversalStake after delivery.
+            if (
+              response.code !== 70_006 ||
+              !(isMorphoFunding || isSparkFunding)
+            ) {
+              failure = failureMessage(response.message);
+            } else if (
+              isSparkFunding &&
+              !(await canFundSparkVault({
+                readRpc: createEarnRpcReader(networkId),
+                vault: protocolInfo?.vault,
+                owner: destinationAccountAddress,
+                amount,
+                decimals,
+              }))
+            ) {
+              failure = intl.formatMessage({
+                id: ETranslations.defi_action_unavailable__msg,
+              });
+            }
           }
         }
       } catch {
@@ -2340,12 +2417,16 @@ const StakeSectionContent = ({
       accountId,
       borrowApiCtx.borrowApiParams,
       depositSymbol,
+      destinationAccountAddress,
       intl,
       isBorrowStake,
       isPendleProvider,
       stakeType,
       networkId,
+      payWithDepositToken?.decimals,
       pendleSlippage,
+      protocolInfo?.protocolInputDecimals,
+      protocolInfo?.remainingCap,
       protocolInfo?.vault,
       providerName,
       receiveInputConfig?.tokenAddress,
@@ -2354,15 +2435,16 @@ const StakeSectionContent = ({
     ],
   );
   const handleBeforeSwap = useCallback(
-    async (expectedAmount: string) =>
-      (await handleBeforeFunding()) && validateStakeAmount(expectedAmount),
+    async (expectedAmount: string, quotedAmount?: string) =>
+      (await handleBeforeFunding()) &&
+      validateStakeAmount(expectedAmount, undefined, quotedAmount),
     [handleBeforeFunding, validateStakeAmount],
   );
   const handleBeforeTransfer = useCallback(
-    async (expectedAmount: string) =>
+    async (expectedAmount: string, quotedAmount?: string) =>
       !isUSDai &&
       (await handleBeforeFunding(false)) &&
-      validateStakeAmount(expectedAmount),
+      validateStakeAmount(expectedAmount, undefined, quotedAmount),
     [isUSDai, handleBeforeFunding, validateStakeAmount],
   );
   // The balance the swap left, read on chain, until the page's own catches up
@@ -2967,7 +3049,7 @@ const StakeSectionContent = ({
       tokenImageUri={tokenInfo?.token.logoURI || fallbackTokenImageUri}
       tokenSymbol={tokenInfo?.token.symbol}
       price={tokenInfo?.price ? String(tokenInfo.price) : '0'}
-      onConfirm={onBorrowConfirm}
+      onConfirm={catalogSupplyBlocked ? undefined : onBorrowConfirm}
       approveType={
         borrowApiCtx.borrowApiParams.action === 'supply'
           ? EApproveType.Legacy
@@ -2982,6 +3064,7 @@ const StakeSectionContent = ({
       tokenInfo={tokenInfo}
       isDisabled={
         isDisabled ||
+        catalogSupplyBlocked ||
         unsupportedAaveNativeReserve ||
         isRecoveryBlocked ||
         (isExternalForm &&

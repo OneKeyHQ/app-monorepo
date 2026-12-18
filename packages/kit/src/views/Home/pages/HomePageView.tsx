@@ -13,7 +13,7 @@ import type { MutableRefObject } from 'react';
 import { useFocusEffect } from '@react-navigation/core';
 import { CanceledError } from 'axios';
 import { useIntl } from 'react-intl';
-import { I18nManager, useWindowDimensions } from 'react-native';
+import { I18nManager } from 'react-native';
 
 import {
   DelayedFreeze,
@@ -29,6 +29,8 @@ import {
   useNetInfo,
   useSafeAreaInsets,
   useScrollContentTabBarOffset,
+  useTabContainerWidth,
+  useTabSceneWindow,
   useTheme,
 } from '@onekeyhq/components';
 import { BRAND_FONT_NATIVE_FAMILY } from '@onekeyhq/components/src/hocs/Provider/fonts/brandFont';
@@ -36,7 +38,6 @@ import { fs, s } from '@onekeyhq/components/src/utils/scale';
 import { webFontFamily } from '@onekeyhq/components/src/utils/webFontFamily';
 import { useAppPager } from '@onekeyhq/kit/src/components/AppPager/context';
 import type { IAppPagerRef } from '@onekeyhq/kit/src/components/AppPager/types';
-import { useTabContainerWidth } from '@onekeyhq/kit/src/hooks/useTabContainerWidth';
 import { getNetworksSupportBulkRevokeApproval } from '@onekeyhq/shared/src/config/presetNetworks';
 import {
   WALLET_TYPE_HD,
@@ -679,7 +680,7 @@ function BaseHomePageView({
   // sticky tab bar. Native alerts belong to the collapsible header and move
   // away with the rest of its content.
   const homeHeaderLayout = useHomeHeaderLayout();
-  const { fontScale } = useWindowDimensions();
+  const { fontScale } = useTabSceneWindow();
   const availableWidth = useTabContainerWidth();
   const safeAreaInsets = useSafeAreaInsets();
   const { isInternetReachable } = useNetInfo();
@@ -1785,10 +1786,13 @@ function BaseHomePageView({
   }, [handleSwitchWalletHomeTab, refreshWalletList]);
 
   const homePageContent = useMemo(() => {
+    // The native tab bar overlays the scene on iOS and the floating Android
+    // bar, so these empty states center in what stays visible above it, as
+    // NoWalletContent does. Elsewhere the offset is undefined.
     if (accountNetworkNotSupported) {
       return (
         <YStack height="100%">
-          <Stack flex={1} justifyContent="center">
+          <Stack flex={1} justifyContent="center" pb={tabBarHeight}>
             <NetworkUnsupportedWarning
               networkId={network?.id ?? ''}
               emptyStyle
@@ -1832,7 +1836,7 @@ function BaseHomePageView({
             accountId={activeAccount.dbAccount?.id}
             credentialId={localSecretEnvelopeCredentialId}
           />
-          <Stack flex={1} justifyContent="center">
+          <Stack flex={1} justifyContent="center" pb={tabBarHeight}>
             {emptyAccountView}
           </Stack>
         </YStack>
@@ -1868,6 +1872,7 @@ function BaseHomePageView({
     network?.id,
     network?.isAllNetworks,
     tabs,
+    tabBarHeight,
   ]);
 
   const hasNoUsableWallet = accountUtils.hasNoUsableWallet({

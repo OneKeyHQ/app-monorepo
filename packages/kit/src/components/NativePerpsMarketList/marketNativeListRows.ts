@@ -58,6 +58,8 @@ export type IMarketNativeListPresentation = Readonly<{
   tokenBorderColor?: string;
   androidPixelRatio?: number;
   webImageSources?: boolean;
+  /** `$iconSuccess`, for success-toned badge icons such as the stock 24/7 mark. */
+  successIconColor?: string;
   // Labels a volume subtitle (e.g. "Vol $5.06K") for lists without a column
   // header to name it; unset leaves the bare figure.
   volumeSubtitleLabel?: (volume: string) => string;
@@ -70,6 +72,7 @@ export const TOKEN_ROW_STYLE: MarketRowStyle = {
   lineGap: 4,
   titleBadgeGap: 4,
   titleBadgeLayout: 'inline',
+  contentTrailingGap: 8,
   trailingGap: 8,
   image: {
     width: 32,
@@ -178,6 +181,7 @@ export function buildQuoteMetrics(
 ): readonly IMarketMetric[] {
   return [
     { key: 'price', ...price, alignment: 'end' },
+    { key: 'volume', text: volume ?? '--', alignment: 'end' },
     {
       key: 'change',
       text: change.text,
@@ -185,7 +189,6 @@ export function buildQuoteMetrics(
       alignment: 'end',
       tone: change.tone === 'neutral' ? 'secondary' : change.tone,
     },
-    { key: 'volume', text: volume ?? '--', alignment: 'end' },
   ];
 }
 
@@ -639,8 +642,8 @@ const MARKET_PATCH_FIELDS = new Set<keyof IResponsiveMarketRow>([
   'contextMenu',
 ]);
 
-// Quote fields this planner emits that @onekeyfe/react-native-native-list
-// 6.9.0-2 routes through its cross-fading quote path (marketQuoteFields).
+// Quote fields emitted by this planner that NativeList on iOS cross-fades
+// via marketQuoteFields in RNCNativeListView.swift.
 const MARKET_QUOTE_PATCH_FIELDS = new Set<keyof IResponsiveMarketRow>([
   'price',
   'priceSegments',

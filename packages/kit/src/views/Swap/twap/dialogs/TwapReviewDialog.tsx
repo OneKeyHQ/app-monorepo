@@ -35,7 +35,7 @@ import {
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import type { IFeeInfoUnit } from '@onekeyhq/shared/types/fee';
-import { COW_VAULT_RELAYER_ADDRESS } from '@onekeyhq/shared/types/swap/twapTypes';
+import { COMPOSABLE_COW_POLLER_ADDRESS } from '@onekeyhq/shared/types/swap/twapTypes';
 import type {
   ISwapTwapBuildTxResult,
   ISwapTwapLocalOrder,
@@ -67,6 +67,8 @@ import {
   formatTwapDuration,
   formatTwapNumber,
 } from '../utils/twapDisplayUtils';
+
+import type { IntlShape } from 'react-intl';
 
 export interface ITwapReviewSnapshot {
   storeName: EJotaiContextStoreNames;
@@ -100,27 +102,31 @@ const STEP_TYPE_BY_KIND: Record<ITwapInternalStepKind, ESwapStepType> = {
   create: ESwapStepType.SEND_TX,
 };
 
-async function waitForEvmTxSettled(networkId: string, txId: string) {
+async function waitForEvmTxSettled(
+  intl: IntlShape,
+  networkId: string,
+  txId: string,
+) {
   const maxAttempts = 20;
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    let state: ESwapTxHistoryStatus | undefined;
     try {
-      const state = await backgroundApiProxy.serviceSwap.fetchTxState({
+      ({ state } = await backgroundApiProxy.serviceSwap.fetchTxState({
         txId,
         networkId,
-      });
-      if (state.state === ESwapTxHistoryStatus.SUCCESS) {
-        return;
-      }
-      if (state.state === ESwapTxHistoryStatus.FAILED) {
-        throw new OneKeyLocalError('Prerequisite transaction failed on-chain');
-      }
-    } catch (err) {
-      if (
-        err instanceof Error &&
-        err.message === 'Prerequisite transaction failed on-chain'
-      ) {
-        throw err;
-      }
+      }));
+    } catch {
+      // A failed status read is retried on the next attempt.
+    }
+    if (state === ESwapTxHistoryStatus.SUCCESS) {
+      return;
+    }
+    if (state === ESwapTxHistoryStatus.FAILED) {
+      throw new OneKeyLocalError(
+        intl.formatMessage({
+          id: ETranslations.swap_review_transaction_failed,
+        }),
+      );
     }
     await new Promise((resolve) => setTimeout(resolve, 2000));
   }
@@ -190,7 +196,10 @@ function TwapReviewDialogContent({
       'create',
     ],
     shouldResetApprove: false,
-    allowanceTarget: COW_VAULT_RELAYER_ADDRESS,
+    allowanceTarget:
+      snapshot.quote.allowanceResult?.allowanceTarget ||
+      snapshot.quote.approvedInfo?.allowanceTarget ||
+      COMPOSABLE_COW_POLLER_ADDRESS,
     requiredApproveAmount: snapshot.fromAmount,
     wrappedToken: snapshot.quote.shouldWrappedToken,
     effectiveSellToken: snapshot.quote.shouldWrappedToken ?? snapshot.fromToken,
@@ -221,6 +230,7 @@ function TwapReviewDialogContent({
           fromTokenAmount: snapshot.fromAmount,
           numberOfParts: snapshot.numberOfParts,
           timeBetweenParts: snapshot.intervalSeconds,
+          priceProtectionPercent: snapshot.priceProtectionPercent,
           userAddress: snapshot.userAddress,
           receivingAddress: effectiveReceivingAddress,
           accountId: snapshot.accountId,
@@ -251,11 +261,55 @@ function TwapReviewDialogContent({
         ...(needsApprove ? (['approve'] as const) : []),
         'create',
       ];
+      // USDT reset is sent before the real approve, same as other swap
+      // providers. The preview fee has to include that extra transaction.
+      const previewTxCount =
+        kinds.length + (needsApprove && shouldResetApprove ? 1 : 0);
 
       let totalNativeFee = new BigNumber(0);
       let totalFiatFee = new BigNumber(0);
       let nativeSymbol = 'ETH';
       let hasFeeEstimate = false;
+
+      const recordFee = (
+        unit: IFeeInfoUnit,
+        nativeTokenPrice: number | undefined,
+        txSize: number | undefined,
+        feeNativeSymbol?: string,
+      ) => {
+        const calc = calculateFeeForSend({
+          feeInfo: unit,
+          nativeTokenPrice: nativeTokenPrice ?? 0,
+          txSize,
+        });
+        if (feeNativeSymbol) {
+          nativeSymbol = feeNativeSymbol;
+        }
+        const nativeBN = new BigNumber(calc.totalNative || '0');
+        const fiatBN = new BigNumber(calc.totalFiat || '0');
+        if (nativeBN.isFinite() && nativeBN.gt(0)) {
+          totalNativeFee = totalNativeFee.plus(nativeBN);
+          hasFeeEstimate = true;
+        }
+        if (fiatBN.isFinite() && fiatBN.gt(0)) {
+          totalFiatFee = totalFiatFee.plus(fiatBN);
+        }
+      };
+
+      const feeUnit = (
+        fee: {
+          gas?: IFeeInfoUnit['gas'][];
+          gasEIP1559?: IFeeInfoUnit['gasEIP1559'][];
+        },
+        common: IFeeInfoUnit['common'],
+      ): IFeeInfoUnit => ({
+        common,
+        gas: fee.gas?.[feePresetIndex] ?? fee.gas?.[1] ?? fee.gas?.[0],
+        gasEIP1559:
+          fee.gasEIP1559?.[feePresetIndex] ??
+          fee.gasEIP1559?.[1] ??
+          fee.gasEIP1559?.[0],
+      });
 
       const estimateSingleTx = async (
         buildParams: Parameters<
@@ -279,32 +333,78 @@ function TwapReviewDialogContent({
           accountId: snapshot.accountId,
           scenario: 'swap',
         });
-        const unit: IFeeInfoUnit = {
-          common: feeResp.common,
-          gas:
-            feeResp.gas?.[feePresetIndex] ??
-            feeResp.gas?.[1] ??
-            feeResp.gas?.[0],
-          gasEIP1559:
-            feeResp.gasEIP1559?.[feePresetIndex] ??
-            feeResp.gasEIP1559?.[1] ??
-            feeResp.gasEIP1559?.[0],
+        recordFee(
+          feeUnit(feeResp, feeResp.common),
+          feeResp.common?.nativeTokenPrice,
+          unsignedTx.txSize,
+          feeResp.common?.nativeSymbol,
+        );
+      };
+
+      const estimateApproveFees = async () => {
+        const tokenInfo = {
+          ...resolvedSellToken,
+          isNative: false,
+          address: resolvedSellToken.contractAddress,
+          name: resolvedSellToken.name ?? resolvedSellToken.symbol,
         };
-        const calc = calculateFeeForSend({
-          feeInfo: unit,
-          nativeTokenPrice: feeResp.common?.nativeTokenPrice ?? 0,
-          txSize: unsignedTx.txSize,
+        const approveBuild = {
+          networkId,
+          accountId: snapshot.accountId,
+          approveInfo: {
+            owner: snapshot.userAddress,
+            spender: allowanceTarget,
+            amount: requiredApproveAmount,
+            isMax: false,
+            tokenInfo,
+          },
+        };
+        if (!shouldResetApprove) {
+          await estimateSingleTx(approveBuild);
+          return;
+        }
+        // Same order as other providers: approve(0), then the real amount,
+        // estimated together so the second call sees a zero allowance.
+        const resetUnsigned =
+          await backgroundApiProxy.serviceSend.prepareSendConfirmUnsignedTx({
+            ...approveBuild,
+            approveInfo: { ...approveBuild.approveInfo, amount: '0' },
+          });
+        const approveUnsigned =
+          await backgroundApiProxy.serviceSend.prepareSendConfirmUnsignedTx({
+            ...approveBuild,
+            prevNonce: resetUnsigned.nonce,
+          });
+        const unsignedTxs = [resetUnsigned, approveUnsigned];
+        const built = await Promise.all(
+          unsignedTxs.map((unsignedTx) =>
+            backgroundApiProxy.serviceGas.buildEstimateFeeParams({
+              networkId,
+              accountId: snapshot.accountId,
+              encodedTx: unsignedTx.encodedTx,
+            }),
+          ),
+        );
+        const batch = await backgroundApiProxy.serviceGas.batchEstimateFee({
+          networkId,
+          accountId: snapshot.accountId,
+          accountAddress: snapshot.userAddress,
+          encodedTxs: built.map((item) => item.encodedTx ?? {}),
+          scenario: 'swap',
+          ...(typeof resetUnsigned.nonce === 'number'
+            ? { lockedUserNonce: resetUnsigned.nonce }
+            : {}),
         });
-        nativeSymbol = feeResp.common?.nativeSymbol || nativeSymbol;
-        const nativeBN = new BigNumber(calc.totalNative || '0');
-        const fiatBN = new BigNumber(calc.totalFiat || '0');
-        if (nativeBN.isFinite() && nativeBN.gt(0)) {
-          totalNativeFee = totalNativeFee.plus(nativeBN);
-          hasFeeEstimate = true;
-        }
-        if (fiatBN.isFinite() && fiatBN.gt(0)) {
-          totalFiatFee = totalFiatFee.plus(fiatBN);
-        }
+        unsignedTxs.forEach((unsignedTx, index) => {
+          const fee = batch.txFees[index];
+          if (!fee) return;
+          recordFee(
+            feeUnit(fee, batch.common),
+            batch.common?.nativeTokenPrice,
+            unsignedTx.txSize,
+            batch.common?.nativeSymbol,
+          );
+        });
       };
 
       await Promise.allSettled([
@@ -322,26 +422,7 @@ function TwapReviewDialogContent({
               }),
             ]
           : []),
-        ...(needsApprove
-          ? [
-              estimateSingleTx({
-                networkId,
-                accountId: snapshot.accountId,
-                approveInfo: {
-                  owner: snapshot.userAddress,
-                  spender: allowanceTarget,
-                  amount: requiredApproveAmount,
-                  isMax: false,
-                  tokenInfo: {
-                    ...resolvedSellToken,
-                    isNative: false,
-                    address: resolvedSellToken.contractAddress,
-                    name: resolvedSellToken.name ?? resolvedSellToken.symbol,
-                  },
-                },
-              }),
-            ]
-          : []),
+        ...(needsApprove ? [estimateApproveFees()] : []),
         ...(preBuiltCreate
           ? [
               estimateSingleTx({
@@ -378,7 +459,7 @@ function TwapReviewDialogContent({
         const fallbackPerTx = new BigNumber(nativeConfig?.reserveGas ?? 0);
         const requiredGasNative = hasFeeEstimate
           ? totalNativeFee
-          : fallbackPerTx.multipliedBy(kinds.length);
+          : fallbackPerTx.multipliedBy(previewTxCount);
         const sellNative = snapshot.fromToken.isNative
           ? new BigNumber(snapshot.fromAmount)
           : new BigNumber(0);
@@ -455,6 +536,7 @@ function TwapReviewDialogContent({
     snapshot.fromToken,
     snapshot.intervalSeconds,
     snapshot.numberOfParts,
+    snapshot.priceProtectionPercent,
     snapshot.quote,
     snapshot.toToken,
     snapshot.userAddress,
@@ -614,7 +696,7 @@ function TwapReviewDialogContent({
           });
           lastBroadcastNonce = wrapRes.nonce ?? lastBroadcastNonce;
           if (wrapRes.txid && stepNumber < plan.kinds.length) {
-            await waitForEvmTxSettled(networkId, wrapRes.txid);
+            await waitForEvmTxSettled(intl, networkId, wrapRes.txid);
           }
           if (!mountedRef.current) return;
           setStepStatuses((prev) => ({
@@ -638,7 +720,7 @@ function TwapReviewDialogContent({
               prevNonce: lastBroadcastNonce,
               approveInfo: {
                 owner: snapshot.userAddress,
-                spender: COW_VAULT_RELAYER_ADDRESS,
+                spender: plan.allowanceTarget,
                 amount: '0',
                 isMax: false,
                 tokenInfo: sellTokenInfo,
@@ -646,7 +728,7 @@ function TwapReviewDialogContent({
             });
             lastBroadcastNonce = resetRes.nonce ?? lastBroadcastNonce;
             if (resetRes.txid) {
-              await waitForEvmTxSettled(networkId, resetRes.txid);
+              await waitForEvmTxSettled(intl, networkId, resetRes.txid);
             }
           }
           const approveRes = await sendTwapDirectTransaction({
@@ -657,7 +739,7 @@ function TwapReviewDialogContent({
             prevNonce: lastBroadcastNonce,
             approveInfo: {
               owner: snapshot.userAddress,
-              spender: COW_VAULT_RELAYER_ADDRESS,
+              spender: plan.allowanceTarget,
               amount: plan.requiredApproveAmount,
               isMax: false,
               tokenInfo: sellTokenInfo,
@@ -665,7 +747,7 @@ function TwapReviewDialogContent({
           });
           lastBroadcastNonce = approveRes.nonce ?? lastBroadcastNonce;
           if (approveRes.txid && stepNumber < plan.kinds.length) {
-            await waitForEvmTxSettled(networkId, approveRes.txid);
+            await waitForEvmTxSettled(intl, networkId, approveRes.txid);
           }
           if (!mountedRef.current) return;
           setStepStatuses((prev) => ({
@@ -842,10 +924,6 @@ function TwapReviewDialogContent({
     );
   }
 
-  const hasCustomRecipient =
-    effectiveReceivingAddress.toLowerCase() !==
-    snapshot.userAddress.toLowerCase();
-
   return (
     <YStack gap="$5">
       <YStack gap="$4">
@@ -920,24 +998,6 @@ function TwapReviewDialogContent({
           })}
           value={priceProtectionSummary}
         />
-
-        {hasCustomRecipient ? (
-          <PreSwapInfoItem
-            title={intl.formatMessage({
-              id: ETranslations.swap_page_recipient_send_to,
-            })}
-            value={
-              <SizableText
-                size="$bodyMd"
-                maxWidth={220}
-                numberOfLines={1}
-                ellipsizeMode="middle"
-              >
-                {effectiveReceivingAddress}
-              </SizableText>
-            }
-          />
-        ) : null}
 
         <PreSwapInfoItem
           title={intl.formatMessage({

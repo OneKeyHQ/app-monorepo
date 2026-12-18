@@ -1,4 +1,5 @@
 /** @jest-environment jsdom */
+import { colorTokens } from '@tamagui/themes';
 import { act, renderHook } from '@testing-library/react';
 
 import type {
@@ -16,7 +17,10 @@ import type { IPerpLiquidationMapLiveData } from './usePerpLiquidationMapLiveDat
 import type { IPerpsChartInstrument } from './usePerpsChartInstrument';
 import type { IHydromancerLiquidationMap } from '../utils/perpLiquidationMap';
 
+let mockThemeName: 'light' | 'dark' = 'light';
 let mockDevModeEnabled = true;
+// The developer setting that offers the map.
+let mockIsMapDevSettingOn: boolean | undefined = true;
 let mockShowLiquidationMap: boolean | undefined;
 let mockSettings: IPerpsLiquidationMapSettings | undefined;
 let mockPublishableKey: string | undefined;
@@ -25,7 +29,18 @@ let mockLive: IPerpLiquidationMapLiveData = { status: 'idle' };
 const mockLiveParams = jest.fn();
 
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/devSettings', () => ({
-  useDevSettingsPersistAtom: () => [{ enabled: mockDevModeEnabled }],
+  getDevSettingsPerpsLiquidationMapEnabled: (devSettings: {
+    enabled: boolean;
+    settings?: { enablePerpsLiquidationMap?: boolean };
+  }) =>
+    devSettings.enabled &&
+    devSettings.settings?.enablePerpsLiquidationMap === true,
+  useDevSettingsPersistAtom: () => [
+    {
+      enabled: mockDevModeEnabled,
+      settings: { enablePerpsLiquidationMap: mockIsMapDevSettingOn },
+    },
+  ],
 }));
 
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
@@ -51,6 +66,7 @@ jest.mock('../utils/perpLiquidationMapClient', () => ({
 }));
 
 jest.mock('@onekeyhq/components', () => ({
+  useThemeName: () => mockThemeName,
   useTheme: () => ({ text: { val: '#111111' } }),
 }));
 
@@ -71,7 +87,6 @@ jest.mock(
       '$bgApp': '#ffffff',
       '$blue9': '#0000ff',
       '$neutral9': '#888888',
-      '$orange9': '#ff8800',
       '$red9': '#ff0000',
       '$green9': '#00ff00',
     };
@@ -89,6 +104,25 @@ const SPOT: IPerpsChartInstrument = { mode: 'spot', coin: '@107' };
 const SNAPSHOT_INTERVAL_MS = 12 * 60 * 1000;
 // Two minutes into a snapshot.
 const NOW = Date.UTC(2026, 11, 1, 6, 50);
+// The ways the map stops being offered and is offered again.
+const AWAY_AND_BACK = [
+  {
+    away: 'its developer setting went off',
+    leave: () => {
+      mockIsMapDevSettingOn = false;
+      return BTC;
+    },
+    back: () => {
+      mockIsMapDevSettingOn = true;
+      return BTC;
+    },
+  },
+  {
+    away: 'the chart showed a spot market',
+    leave: () => SPOT,
+    back: () => BTC,
+  },
+];
 
 function renderMap(target?: IPerpsChartInstrument) {
   return renderHook(
@@ -151,6 +185,7 @@ function expectMapAround(result: IRenderedMap, price: number) {
 
 beforeEach(() => {
   mockDevModeEnabled = true;
+  mockIsMapDevSettingOn = true;
   mockShowLiquidationMap = true;
   mockSettings = undefined;
   mockPublishableKey = undefined;
@@ -173,6 +208,35 @@ describe('usePerpsNativeChartLiquidationMap', () => {
     expect(result.current.onPriceUpdate).toBeUndefined();
     expect(result.current.chartComponents).toEqual([]);
     expect(result.current.card.groups).toEqual([]);
+  });
+
+  it('draws nothing in dev mode until its developer setting is on', () => {
+    // Switched on in the chart settings, with its what-if line.
+    mockIsMapDevSettingOn = undefined;
+    mockSettings = { whatIf: true };
+    const { result } = renderMap(BTC);
+    reportPrice(result, 60_000);
+    act(() => {
+      jest.advanceTimersByTime(SNAPSHOT_INTERVAL_MS);
+    });
+
+    expect(result.current.onPriceUpdate).toBeUndefined();
+    expect(result.current.chartComponents).toEqual([]);
+    expect(result.current.card.groups).toEqual([]);
+    expect(result.current.card.snapshot).toBeUndefined();
+    expect(result.current.whatIfLineId).toBeUndefined();
+  });
+
+  it('shows the map the chart settings switched on once its developer setting is turned on', () => {
+    mockIsMapDevSettingOn = false;
+    const { result, rerender } = renderMap(BTC);
+    expect(result.current.chartComponents).toEqual([]);
+
+    mockIsMapDevSettingOn = true;
+    rerender(BTC);
+    reportPrice(result, 60_000);
+
+    expectMapAround(result, 60_000);
   });
 
   it('draws nothing in the spot market', () => {
@@ -231,7 +295,8 @@ describe('usePerpsNativeChartLiquidationMap', () => {
   it('keeps a snapshot on its price until the next one is due', () => {
     const { result } = renderMap(BTC);
     reportPrice(result, 60_000);
-    const { groups } = result.current.card;
+    const { groups, snapshot } = result.current.card;
+    expect(snapshot?.nextAtEstimate).toBeGreaterThan(Date.now());
 
     reportPrice(result, 57_000);
     act(() => {
@@ -242,22 +307,45 @@ describe('usePerpsNativeChartLiquidationMap', () => {
     act(() => {
       jest.advanceTimersByTime(SNAPSHOT_INTERVAL_MS);
     });
+    expect(result.current.card.snapshot?.snapshotId).not.toBe(
+      snapshot?.snapshotId,
+    );
     expectMapAround(result, 57_000);
   });
 
-  it('counts down to the next snapshot', () => {
-    const { result } = renderMap(BTC);
-    expect(result.current.card.snapshotLabel).toBe(
-      'Updates every 12 min · next in ~10 min',
-    );
+  // No price reaches the map while it is not offered, and the chart does not
+  // repeat its price when it is offered again.
+  it.each(AWAY_AND_BACK)(
+    'starts over with the next price when offered again after $away',
+    ({ leave, back }) => {
+      const { result, rerender } = renderMap(BTC);
+      const tradedPriceRange = () =>
+        findMap(result.current.chartComponents)?.props.tradedPriceRange;
+      reportPrice(result, 60_000);
+      reportPrice(result, 59_400);
+      expect(tradedPriceRange()).toEqual({ high: 60_000, low: 59_400 });
 
-    act(() => {
-      jest.advanceTimersByTime(3 * 60_000);
-    });
-    expect(result.current.card.snapshotLabel).toBe(
-      'Updates every 12 min · next in ~7 min',
-    );
-  });
+      // Back within the snapshot: measured from the next price only.
+      rerender(leave());
+      expect(result.current.onPriceUpdate).toBeUndefined();
+      rerender(back());
+      expect(result.current.chartComponents).toEqual([]);
+      reportPrice(result, 63_000);
+      expectMapAround(result, 63_000);
+      reportPrice(result, 63_100);
+      expect(tradedPriceRange()).toEqual({ high: 63_100, low: 63_000 });
+
+      // Back after the next snapshot was due.
+      rerender(leave());
+      act(() => {
+        jest.advanceTimersByTime(SNAPSHOT_INTERVAL_MS);
+      });
+      rerender(back());
+      expect(result.current.chartComponents).toEqual([]);
+      reportPrice(result, 66_000);
+      expectMapAround(result, 66_000);
+    },
+  );
 
   it('hands the hovered range to the card', () => {
     const { result } = renderMap(BTC);
@@ -269,13 +357,13 @@ describe('usePerpsNativeChartLiquidationMap', () => {
     expect(setHover).toHaveBeenCalledWith(null);
   });
 
-  it('draws the standard preset until set up otherwise', () => {
+  it('draws the cumulative area by default when enabled', () => {
     const { result } = renderMap(BTC);
     reportPrice(result, 60_000);
 
     expect(findMap(result.current.chartComponents)?.props).toMatchObject({
       backgroundColor: '#ffffff',
-      cumulative: { longLabel: 'Longs', shortLabel: 'Shorts', style: 'line' },
+      cumulative: { longLabel: 'Longs', shortLabel: 'Shorts', style: 'area' },
       groupIndex: undefined,
       guideColor: '#111111',
       layout: 'dock',
@@ -289,13 +377,36 @@ describe('usePerpsNativeChartLiquidationMap', () => {
     expect(result.current.card.isEnabled).toBe(true);
   });
 
+  it('respects a saved cumulative line style', () => {
+    mockSettings = { cumulativeStyle: 'line' };
+    const { result } = renderMap(BTC);
+    reportPrice(result, 60_000);
+    expect(
+      findMap(result.current.chartComponents)?.props.cumulative?.style,
+    ).toBe('line');
+  });
+
+  it('uses the order book depth colors when the area chart changes theme', () => {
+    const { result, rerender } = renderMap(BTC);
+    reportPrice(result, 60_000);
+    for (const name of ['light', 'dark', 'light'] as const) {
+      mockThemeName = name;
+      rerender(BTC);
+      expect(
+        findMap(result.current.chartComponents)?.props.cumulative?.areaColors,
+      ).toEqual({
+        long: colorTokens[name].red.red3,
+        short: colorTokens[name].green.green3,
+      });
+    }
+  });
+
   it('follows its settings', () => {
     mockSettings = {
       changes: true,
       cumulative: false,
       grouping: 10,
       layout: 'rail',
-      palette: 'colorBlind',
       side: 'left',
       tooltip: false,
       widthPercent: 40,
@@ -307,10 +418,9 @@ describe('usePerpsNativeChartLiquidationMap', () => {
     expect(map?.props).toMatchObject({
       cumulative: undefined,
       layout: 'rail',
-      // Orange longs and blue shorts.
-      longColor: '#ff8800',
+      longColor: '#ff0000',
       maxWidthRatio: 0.4,
-      shortColor: '#0000ff',
+      shortColor: '#00ff00',
       showChanges: true,
       side: 'left',
     });
@@ -491,19 +601,9 @@ describe('usePerpsNativeChartLiquidationMap', () => {
       expect(findMap(result.current.chartComponents)?.props.groups).toEqual(
         getPerpLiquidationMapBucketGroups(MAP),
       );
+      expect(result.current.card.snapshot).toEqual(SNAPSHOT);
       expect(result.current.card.groups).toEqual(
         getPerpLiquidationMapBucketGroups(MAP),
-      );
-      expect(result.current.card.snapshotLabel).toBe(
-        'Updates every 12 min · next in ~10 min',
-      );
-
-      // It counts down as the sample map's label does.
-      act(() => {
-        jest.advanceTimersByTime(60_000);
-      });
-      expect(result.current.card.snapshotLabel).toBe(
-        'Updates every 12 min · next in ~9 min',
       );
     });
 
@@ -520,7 +620,7 @@ describe('usePerpsNativeChartLiquidationMap', () => {
 
       expect(result.current.chartComponents).toEqual([]);
       expect(result.current.card.groups).toEqual([]);
-      expect(result.current.card.snapshotLabel).toBeUndefined();
+      expect(result.current.card.snapshot).toBeUndefined();
     });
 
     it('asks for the snapshot before only for change marks', () => {
@@ -564,6 +664,50 @@ describe('usePerpsNativeChartLiquidationMap', () => {
       ).toEqual({ low: MARK, high: MARK * 1.003 });
     });
 
+    it('keeps what the price went through when offered again within the snapshot', () => {
+      mockLive = READY;
+      const { result, rerender } = renderMap(BTC);
+      reportPrice(result, MARK);
+      reportPrice(result, MARK * 0.99);
+
+      mockIsMapDevSettingOn = false;
+      mockLive = { status: 'idle' };
+      rerender(BTC);
+      // The provider's snapshot again.
+      mockIsMapDevSettingOn = true;
+      mockLive = { ...READY };
+      rerender(BTC);
+      reportPrice(result, MARK * 1.002);
+
+      expect(
+        findMap(result.current.chartComponents)?.props.tradedPriceRange,
+      ).toEqual({ low: MARK * 0.99, high: MARK * 1.002 });
+    });
+
+    it.each(AWAY_AND_BACK)(
+      'counts a price that came while its snapshot reloaded after $away',
+      ({ leave, back }) => {
+        mockLive = READY;
+        const { result, rerender } = renderMap(BTC);
+        reportPrice(result, MARK);
+        reportPrice(result, MARK * 0.99);
+
+        mockLive = { status: 'idle' };
+        rerender(leave());
+        mockLive = { status: 'loading', coin: 'BTC' };
+        rerender(back());
+        reportPrice(result, MARK * 1.01);
+        // The same snapshot, with the price back right after it arrived.
+        mockLive = { ...READY };
+        rerender(BTC);
+        reportPrice(result, MARK);
+
+        expect(
+          findMap(result.current.chartComponents)?.props.tradedPriceRange,
+        ).toEqual({ low: MARK * 0.99, high: MARK * 1.01 });
+      },
+    );
+
     it('starts the what-if line 1% above the price of the snapshot', () => {
       mockSettings = { whatIf: true };
       mockLive = READY;
@@ -572,6 +716,18 @@ describe('usePerpsNativeChartLiquidationMap', () => {
       expect(
         findMap(result.current.chartComponents)?.props.whatIf?.price,
       ).toBeCloseTo(MARK * 1.01, 6);
+    });
+
+    it('stays off the provider until its developer setting is on', () => {
+      mockIsMapDevSettingOn = undefined;
+      mockLive = READY;
+      const { result } = renderMap(BTC);
+
+      expect(mockLiveParams).toHaveBeenLastCalledWith(
+        expect.objectContaining({ isEnabled: false }),
+      );
+      expect(result.current.chartComponents).toEqual([]);
+      expect(result.current.card.groups).toEqual([]);
     });
 
     it('stays off the provider while the map is off', () => {

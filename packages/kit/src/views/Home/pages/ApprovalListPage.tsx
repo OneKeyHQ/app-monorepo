@@ -485,6 +485,9 @@ function ApprovalListPageContent() {
               listViewStyleProps={{
                 contentContainerStyle: {
                   pb: tabBarHeight,
+                  ...(platformEnv.isDesktop && approvals.length === 0
+                    ? { flexGrow: 1, justifyContent: 'center' }
+                    : {}),
                 },
               }}
               tableLayout={tableLayout}

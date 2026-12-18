@@ -44,12 +44,17 @@ import {
   isPerpsMobileLayoutTraceRectChanged,
   tracePerpsMobileLayout,
 } from '../../utils/mobileLayoutTrace';
+import { PerpsCensusProfiler } from '../../utils/PerpsCensusProfiler';
 import {
   getPerpsOrderPanelEnableTradingModeByAccount,
   shouldReservePerpsMobileEnableTradingLayout,
   shouldShowPerpsOrderPanelTradingButtons,
 } from '../../utils/perpsOrderPanelEnableTrading';
 
+import {
+  type ITradingKeypad,
+  TradingKeypadContext,
+} from './inputs/tradingKeypad';
 import { showOrderConfirmDialog } from './modals/OrderConfirmModal';
 import { PerpTradingForm } from './panels/PerpTradingForm';
 import { PerpTradingButton } from './PerpTradingButton';
@@ -240,7 +245,13 @@ function PerpConnectWalletPromptCard() {
   );
 }
 
-function PerpTradingPanel({ isMobile = false }: { isMobile?: boolean }) {
+function PerpTradingPanel({
+  isMobile = false,
+  keypad,
+}: {
+  isMobile?: boolean;
+  keypad?: ITradingKeypad;
+}) {
   const sizeInputRef = useRef<IInputRef>(null);
   const minimumOrderActionRef = useRef<
     ISizeInputMinimumOrderAction | undefined
@@ -446,18 +457,26 @@ function PerpTradingPanel({ isMobile = false }: { isMobile?: boolean }) {
       }
       onLayout={handleLayout}
     >
-      <PerpTradingForm
-        sizeInputRef={sizeInputRef}
-        minimumOrderActionRef={minimumOrderActionRef}
-        isSubmitting={isSubmitting}
-        isMobile={isMobile}
-        reserveMobileEnableTradingLayout={
-          shouldShowConnectWalletPrompt
-            ? false
-            : reserveMobileEnableTradingLayout
-        }
-      />
-      {tradingActionContent}
+      <PerpsCensusProfiler id="tradingPanel.form">
+        <TradingKeypadContext.Provider
+          value={tradingMode === 'perp' ? keypad : undefined}
+        >
+          <PerpTradingForm
+            sizeInputRef={sizeInputRef}
+            minimumOrderActionRef={minimumOrderActionRef}
+            isSubmitting={isSubmitting}
+            isMobile={isMobile}
+            reserveMobileEnableTradingLayout={
+              shouldShowConnectWalletPrompt
+                ? false
+                : reserveMobileEnableTradingLayout
+            }
+          />
+        </TradingKeypadContext.Provider>
+      </PerpsCensusProfiler>
+      <PerpsCensusProfiler id="tradingPanel.action">
+        {tradingActionContent}
+      </PerpsCensusProfiler>
     </YStack>
   );
   return (

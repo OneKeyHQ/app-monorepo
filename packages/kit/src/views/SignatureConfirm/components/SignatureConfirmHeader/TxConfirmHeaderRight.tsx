@@ -72,12 +72,12 @@ export function getTxConfirmMevProtectionProvider({
     return null;
   }
 
-  // Hide the MEV badge whenever the fee is sponsored (gas account or BNB
-  // gas-free / megafuel). Sponsored transactions are relayed through a
-  // sponsor-bound RPC rather than the MEV-protected RPC, so the badge would
-  // be misleading. Only user-paid transactions go through the MEV-protected
-  // RPC and keep the badge.
-  if (effectiveFeePayer === 'gasAccount' || effectiveFeePayer === 'megafuel') {
+  // Hide the MEV badge whenever the fee is sponsored by Gas Account.
+  // Sponsored transactions are relayed through a sponsor-bound RPC rather
+  // than the MEV-protected RPC, so the badge would be misleading. Only
+  // user-paid transactions go through the MEV-protected RPC and keep the
+  // badge.
+  if (effectiveFeePayer === 'gasAccount') {
     return null;
   }
 

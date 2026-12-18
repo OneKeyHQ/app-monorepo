@@ -1,10 +1,17 @@
 import { useEffect, useState } from 'react';
 
 // Count down to the provided funding settlement, or the next full UTC hour.
-export function useFundingCountdown(nextFundingTime?: number | null) {
+export function useFundingCountdown(
+  nextFundingTime?: number | null,
+  // While disabled the countdown keeps its last value and stops ticking.
+  { enabled = true }: { enabled?: boolean } = {},
+) {
   const [countdown, setCountdown] = useState('00:00');
 
   useEffect(() => {
+    if (!enabled) {
+      return undefined;
+    }
     const updateCountdown = () => {
       const now = new Date();
       const nextHour = new Date(now);
@@ -28,7 +35,7 @@ export function useFundingCountdown(nextFundingTime?: number | null) {
     updateCountdown();
     const interval = setInterval(updateCountdown, 1000);
     return () => clearInterval(interval);
-  }, [nextFundingTime]);
+  }, [enabled, nextFundingTime]);
 
   return countdown;
 }

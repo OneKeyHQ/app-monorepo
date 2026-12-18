@@ -8,9 +8,11 @@ import {
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 
 import { preloadManagePosition } from '../../../Staking/router';
+import { earnPortfolioAccountScope } from '../../utils/portfolioAccountScope';
 
 import {
   buildOffersFirstFrameKey,
+  catalogFrameKey,
   keepFirstFrame,
 } from './earnFirstFrameCache';
 import { getOfferNetworkId } from './useEarnNetworkAssets';
@@ -50,6 +52,10 @@ function useDepositPageAccounts() {
   const { activeAccount } = useActiveAccount({ num: 0 });
   const { selectedAccount } = useSelectedAccount({ num: 0 });
   return {
+    scope: earnPortfolioAccountScope({
+      account: activeAccount.account,
+      indexedAccountId: activeAccount.indexedAccount?.id,
+    }),
     accountId: activeAccount.account?.id,
     othersWalletAccountId: selectedAccount.othersWalletAccountId,
     indexedAccountId:
@@ -88,7 +94,7 @@ export function useWarmDepositForm() {
  * request
  */
 export function useWarmOffersDeposit() {
-  const { accountId, othersWalletAccountId, indexedAccountId } =
+  const { scope, accountId, othersWalletAccountId, indexedAccountId } =
     useDepositPageAccounts();
 
   return useCallback(
@@ -97,6 +103,11 @@ export function useWarmOffersDeposit() {
       { withData = true }: { withData?: boolean } = {},
     ) => {
       preloadDepositPage();
+      if (offers[0]?.catalogOffer) {
+        if (offerKey)
+          keepFirstFrame(catalogFrameKey(scope, symbol, offerKey), offers);
+        return;
+      }
       // The network's own offers under its key, so a read for that network
       // alone never lists another network's
       const networkOffers = allNetworks
@@ -120,7 +131,12 @@ export function useWarmOffersDeposit() {
       const offer =
         offers.find((item) => item.key === offerKey) ?? offers.at(0);
       // A lending market's form reads its account first; it loads on open
-      if (!withData || !offer || offer.kind === 'lending') {
+      if (
+        !withData ||
+        !offer ||
+        offer.catalogOffer ||
+        offer.kind === 'lending'
+      ) {
         return;
       }
       const providerName = offer.item.provider.name;
@@ -136,6 +152,6 @@ export function useWarmOffersDeposit() {
         vault,
       });
     },
-    [accountId, indexedAccountId, othersWalletAccountId],
+    [scope, accountId, indexedAccountId, othersWalletAccountId],
   );
 }

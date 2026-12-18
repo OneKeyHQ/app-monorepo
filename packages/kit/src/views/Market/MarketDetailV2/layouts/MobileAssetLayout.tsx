@@ -11,13 +11,12 @@ import {
 import type { ComponentProps, ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
-import { Keyboard, View, useWindowDimensions } from 'react-native';
+import { Keyboard, View } from 'react-native';
 
 import type { IDialogInstance } from '@onekeyhq/components';
 import {
   Button,
   DelayedFreeze,
-  Divider,
   EInPageDialogType,
   HeaderScrollGestureContext,
   IconButton,
@@ -31,6 +30,7 @@ import {
   useIsOverlayPage,
   usePageWidth,
   useSafeAreaInsets,
+  useTabSceneWindow,
 } from '@onekeyhq/components';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import { TradingViewChartLoadingMask } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartLoadingMask';
@@ -75,12 +75,17 @@ import type { IMarketAssetDetailData } from '@onekeyhq/shared/types/market';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
 import { usePerpsNavigation } from '../../hooks/usePerpsNavigation';
+import { useIsMarketDetailAboveTabBar } from '../../MarketTabLayout/MarketTwoColumnContext';
 import { MarketWatchListProviderMirrorV2 } from '../../MarketWatchListProviderMirrorV2';
 import { MarketTestIDs } from '../../testIDs';
 import { useMarketDetailChartAnalytics } from '../../utils/marketDetailAnalytics';
 import { InformationPanel } from '../components/InformationPanel/InformationPanel';
 import { STOCK_MOBILE_PRICE_HEADER_HEIGHT } from '../components/InformationPanel/StockMobilePriceHeader';
 import { MobileInformationTabs } from '../components/InformationTabs/layout/MobileInformationTabs';
+import {
+  MarketDetailFooterFrame,
+  MarketDetailTabBarSpacer,
+} from '../components/MarketDetailFooterFrame';
 import { resolveMarketDetailHeaderIdentity } from '../components/MarketDetailHeader/marketDetailHeaderIdentity';
 import { LazyMobileMarketTradingView } from '../components/MarketTradingView/LazyMarketTradingView';
 import { useStockDetail } from '../hooks/StockDetailContext';
@@ -169,26 +174,26 @@ function ChartControlsSkeleton() {
 // height while the token detail (and the panel module) load.
 function SwapPanelFooterSkeleton() {
   const intl = useIntl();
-  const { bottom } = useSafeAreaInsets();
   return (
     <YStack testID="market-detail-swap-panel-skeleton">
-      <Divider />
-      <XStack px="$5" pt="$3.5" pb="$1" gap="$1" alignItems="center">
-        <SizableText size="$bodyMd" color="$textSubdued">
-          {intl.formatMessage({
-            id: ETranslations.dexmarket_details_myposition,
-          })}
-        </SizableText>
-        <Skeleton.BodyMd w={40} />
-      </XStack>
-      <XStack px="$5" pb={bottom || '$4'} pt="$2.5" gap="$2.5">
-        <Stack flex={1}>
-          <Skeleton h={SWAP_PANEL_BUTTON_HEIGHT} radius="round" />
-        </Stack>
-        <Stack flex={1}>
-          <Skeleton h={SWAP_PANEL_BUTTON_HEIGHT} radius="round" />
-        </Stack>
-      </XStack>
+      <MarketDetailFooterFrame isPlaceholder>
+        <XStack pt="$3.5" pb="$1" gap="$1" alignItems="center">
+          <SizableText size="$bodyMd" color="$textSubdued">
+            {intl.formatMessage({
+              id: ETranslations.dexmarket_details_myposition,
+            })}
+          </SizableText>
+          <Skeleton.BodyMd w={40} />
+        </XStack>
+        <XStack pt="$2.5" gap="$2.5">
+          <Stack flex={1}>
+            <Skeleton h={SWAP_PANEL_BUTTON_HEIGHT} radius="round" />
+          </Stack>
+          <Stack flex={1}>
+            <Skeleton h={SWAP_PANEL_BUTTON_HEIGHT} radius="round" />
+          </Stack>
+        </XStack>
+      </MarketDetailFooterFrame>
     </YStack>
   );
 }
@@ -208,17 +213,20 @@ function getPageViewportCacheKey({
   windowHeight,
   isModalPage,
   hasFooter,
+  isAboveTabBar,
 }: {
   windowWidth: number;
   windowHeight: number;
   isModalPage: boolean;
   hasFooter: boolean;
+  isAboveTabBar: boolean;
 }) {
   return [
     windowWidth,
     windowHeight,
     isModalPage ? 'modal' : 'page',
     hasFooter ? 'footer' : 'plain',
+    isAboveTabBar ? 'tabBar' : 'noTabBar',
   ].join(':');
 }
 
@@ -646,7 +654,7 @@ export function MobileLayout({
   );
   const dialogRef = useRef<IDialogInstance>(null);
 
-  const { height: windowHeight, width: windowWidth } = useWindowDimensions();
+  const { height: windowHeight, width: windowWidth } = useTabSceneWindow();
   const { excludeStartEdgeWidth } = useContext(HeaderScrollGestureContext);
   const [containerWidth, setContainerWidth] = useState(0);
   const [containerHeight, setContainerHeight] = useState(0);
@@ -655,6 +663,7 @@ export function MobileLayout({
     windowHeight,
     isModalPage,
     hasFooter: !disableTrade,
+    isAboveTabBar: useIsMarketDetailAboveTabBar(),
   });
   const [pageViewportHeight, setPageViewportHeight] = useState(() =>
     platformEnv.isNativeIOS
@@ -1260,7 +1269,7 @@ export function MobileLayout({
 
   // Resolve the complete button group before revealing it. Chart rendering
   // remains independent, and unknown support never creates a phantom entry.
-  let swapPanelFooter: ReactNode = null;
+  let swapPanelFooter: ReactNode = <MarketDetailTabBarSpacer />;
   if (!disableTrade) {
     swapPanelFooter =
       footerMode && !pendingMarketAsset ? (

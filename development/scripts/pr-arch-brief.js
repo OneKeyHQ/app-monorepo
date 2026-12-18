@@ -6,7 +6,7 @@
  *
  * Layer A (deterministic, $0): extracts objective diff facts, platform parity,
  * storage/logging/import signals, and activates only relevant rules from the
- * 24-rule OneKey checkup catalog (`arch-brief-rules.js`).
+ * OneKey checkup catalog (`arch-brief-rules.js`).
  *
  * Layer B (optional, `gpt-6.2-sol` with fallback model support): performs read-only
  * repository-grounded architectural inspection over the activated rules, maintains
@@ -18,6 +18,7 @@
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 
+const { collectPullDiff } = require('./agent-github-review');
 const {
   GENERATED_DIFF_RE,
   uniq,
@@ -30,14 +31,16 @@ const {
   createRepoTools,
 } = require('./arch-brief-evidence');
 const {
+  ARCH_BRIEF_RULES,
   DIMENSIONS,
   TEST_FILE_RE,
   isClientRuntimeFile,
+  getRuleInlinePolicy,
   selectTriggeredRules,
 } = require('./arch-brief-rules');
 
 const SCHEMA_VERSION = 'onekey-arch-brief:v2';
-const REVIEW_EVIDENCE_VERSION = 16;
+const REVIEW_EVIDENCE_VERSION = 18;
 const SUPPORTED_SCHEMAS = new Set([
   'onekey-arch-brief:v1',
   'onekey-arch-brief:v2',
@@ -59,12 +62,19 @@ const TRUSTED_ARCH_BOT_LOGINS = new Set([
   'github-actions[bot]',
 ]);
 const EXPLICIT_CONCLUSION_LINE_RE =
-  /^(?:[-*>\s]*)?(?:conclusion|verdict|结论)\s*[:：]/i;
+  /^(?:[-*]\s+)?(?:(?:conclusion|verdict|结论)\s*[:：]|结论是)/i;
+const EXCLUSION_VERDICT_RE = /^[「“]?(?:已)?排除(?=$|[」”\s，。,:：;；.(（])/;
 const CONCLUSIVE_VERIFY_RE =
   /(?:结论\s*[:：]?\s*(?:证实|排除)|\b(?:confirmed|by design|false positive|not reproducible|wontfix)\b|证实|排除)/i;
-const INCONCLUSIVE_VERIFY_RE =
-  /(?:仍待验证|尚未完成|待核查|未证实|无法证实|不能排除|未排除|\b(?:not confirmed|unconfirmed|cannot confirm|not by design|needs verification|pending|inconclusive|unverified)\b)/i;
-const PR_WIDE_RULES = new Set(['SCOPE-05']);
+const INCONCLUSIVE_VERIFY_PATTERNS = [
+  /(?:仍?待验证|尚未完成|待核查|未证实|无法证实|不能排除|未排除|不排除|无法排除|排除不了|\b(?:not confirmed|unconfirmed|cannot confirm|not by design|needs verification|inconclusive|unverified)\b)/i,
+  // A verification status can be followed by a qualifier such as "until QA signs off".
+  /\b(?:verification|this|it|the finding)\s+(?:is|remains)(?:\s+still)?\s+pending\b/i,
+  // A short verdict can name the check, including its platform. Require the
+  // check to end the phrase so evidence like "pending review requests" stays evidence.
+  /\bpending\b(?=\s*(?:$|[.,;:!?—–/()])|\s+(?:on|for|until)\b|\s+(?:(?:further|manual|local|qa|android|ios|desktop|web|extension|windows|macos|linux)\s+)*(?:verification|confirmation|investigation|review|retesting|checks?|testing)\b(?=\s*(?:$|[.,;:!?—–/()])|\s+(?:on|for|until|of|by|in|with|before|after|across)\b))/i,
+];
+const PR_WIDE_RULES = new Set(['SCOPE-05', 'SCOPE-06']);
 const DEFAULT_MODEL = 'gpt-6.2-sol';
 const DEFAULT_FALLBACK_MODEL = '';
 const DEFAULT_REASONING_EFFORT = 'medium';
@@ -168,6 +178,8 @@ function computeSemanticDigest(facts, triggeredRules) {
       reviewEvidence: REVIEW_EVIDENCE_VERSION,
       title: facts.title || '',
       body: facts.body || '',
+      jiraKeys: facts.prPurity?.jiraKeys,
+      isSyncOrReleasePr: facts.prPurity?.isSyncOrReleasePr,
       changedFiles: [...(facts.changedFiles || [])].toSorted(),
       triggeredRules: triggeredRules.map((rule) => rule.id).toSorted(),
       signalFiles,
@@ -203,6 +215,27 @@ function buildFindingKey(ruleId, itemOrPath) {
     );
   }
   return `${ruleId}:${targetPath || 'PR'}`;
+}
+
+// Thread deduplication stays rule/path based. A verification only applies to
+// the particular risk and evidence shown to the reviewer.
+function stickyFingerprint(item) {
+  return (
+    item.stickyFingerprint ??
+    sha256(
+      stableStringify({
+        finding: item.finding,
+        question: item.questionForFinder || item.verifyHint,
+        evidence: item.changeEvidence,
+        anchor: item.diffAnchor,
+        files: item.files,
+      }),
+    ).slice(0, 16)
+  );
+}
+
+function stickyVerificationKey(item) {
+  return `${buildFindingKey(item.ruleId, item)}#${stickyFingerprint(item)}`;
 }
 
 function parseInlineRuleId(body) {
@@ -244,10 +277,47 @@ function parseAuthorizedWaivers(issueComments) {
   return [...byRuleId.values()];
 }
 
-function detectPrStage(priorContext, cache) {
+// Only explicit, single-command issue comments can settle a sticky lead.
+// Bind to the reviewed revision so a later push cannot inherit a dismissal.
+function parseStickyVerifications(comments, headSha) {
+  const latest = new Map();
+  for (const comment of comments || []) {
+    const match = String(comment?.body || '')
+      .trim()
+      .match(
+        /^Verify ([a-f0-9]{12}) ([A-Z]+-\d{2}:.+?#[a-f0-9]{16}) (排除|证实|仍待验证)\s+(\S[\s\S]*)$/,
+      );
+    if (
+      match &&
+      !/^\s*Verify [a-f0-9]{12} /m.test(match[4]) &&
+      match[1] === headSha?.slice(0, 12) &&
+      comment.user?.type === 'User' &&
+      comment.user.login &&
+      AUTHORIZED_WAIVER_ASSOCIATIONS.has(comment.author_association)
+    ) {
+      latest.set(match[2], {
+        verificationKey: match[2],
+        headSha,
+        verdict: match[3],
+        createdAt: comment.created_at,
+        author: comment.user.login,
+        body: `${match[3]} ${match[4]}`,
+      });
+    }
+  }
+  return [...latest.values()];
+}
+
+// Re-evaluating the same revision after a title/body edit is still one review.
+function priorReviewCount(cache, headSha) {
+  const runs = Number(cache?.runCount || 0);
+  return headSha && cache?.headSha === headSha ? Math.max(0, runs - 1) : runs;
+}
+
+function detectPrStage(priorContext, cache, headSha) {
   const totalThreads = Number(priorContext?.totalReviewThreads || 0);
   const commitCount = Number(priorContext?.commitCount || 0);
-  const priorRuns = Number(cache?.runCount || 0);
+  const priorRuns = priorReviewCount(cache, headSha);
   if (totalThreads >= 6 || commitCount >= 12 || priorRuns >= 2) {
     return 'converging';
   }
@@ -310,21 +380,58 @@ function isTrustedArchBotThread(thread) {
   return Boolean(thread?.ruleId || parseInlineRuleId(thread?.body));
 }
 
-function evaluateVerificationReplyVerdict(text) {
-  const body = String(text || '').trim();
-  if (!body) return 'neutral';
-  const lines = body
+function startsUncertaintyStatement(line) {
+  // Evidence may describe past uncertainty or a pending promise. Only a
+  // statement about the current verdict can retract an earlier exclusion.
+  const contrast = /^(?:however|but|yet)\b[,;:—–-]?(?:\s+|$)/i;
+  return INCONCLUSIVE_VERIFY_PATTERNS.some((pattern) => {
+    const match = pattern.exec(line);
+    if (!match) return false;
+    const prefix = line.slice(0, match.index).trim();
+    const statement = prefix.replace(contrast, '');
+    return (
+      !statement ||
+      /^(?:但|不过|目前|现在)?仍?$/.test(prefix) ||
+      /^(?:(?:verification|this|it|the finding) (?:is|remains)(?: still)?|still)$/i.test(
+        statement,
+      )
+    );
+  });
+}
+
+function verificationVerdictLine(text) {
+  const lines = String(text || '')
     .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
-  // Prefer the final explicit Conclusion/结论 line when present so earlier prose
-  // describing past uncertainty does not override the final verdict.
-  const explicitLine = lines.findLast((line) =>
-    EXPLICIT_CONCLUSION_LINE_RE.test(line),
-  );
-  const target = explicitLine || body;
-  if (INCONCLUSIVE_VERIFY_RE.test(target)) {
+    .map((line) => line.replaceAll('**', '').trim())
+    .filter((line) => line && !line.startsWith('>'));
+  let verdict = '';
+  for (const [index, line] of lines.entries()) {
+    if (EXPLICIT_CONCLUSION_LINE_RE.test(line)) {
+      const next = lines[index + 1];
+      if (line.replace(EXPLICIT_CONCLUSION_LINE_RE, '').trim()) verdict = line;
+      else if (next && !EXPLICIT_CONCLUSION_LINE_RE.test(next))
+        verdict = [line, next].join(' ');
+    } else if (/^证实[。.]?$/.test(line) || startsUncertaintyStatement(line)) {
+      verdict = line;
+    } else if (!verdict && EXCLUSION_VERDICT_RE.test(line)) {
+      // Ruling out a cause in the evidence cannot dismiss a pending finding.
+      verdict = line;
+    }
+  }
+  return verdict || lines.join(' ');
+}
+
+function evaluateVerificationReplyVerdict(text) {
+  const target = verificationVerdictLine(text)
+    .replace(EXPLICIT_CONCLUSION_LINE_RE, '')
+    .trim();
+  if (INCONCLUSIVE_VERIFY_PATTERNS.some((pattern) => pattern.test(target)))
     return 'inconclusive';
+  if (
+    EXCLUSION_VERDICT_RE.test(target) ||
+    /^(?:(?:this is (?:a )?)?false positive\b|not reproducible\b)/i.test(target)
+  ) {
+    return 'excluded';
   }
   if (CONCLUSIVE_VERIFY_RE.test(target)) {
     return 'conclusive';
@@ -333,10 +440,12 @@ function evaluateVerificationReplyVerdict(text) {
 }
 
 function isConclusiveVerificationReply(text) {
-  return evaluateVerificationReplyVerdict(text) === 'conclusive';
+  return ['conclusive', 'excluded'].includes(
+    evaluateVerificationReplyVerdict(text),
+  );
 }
 
-function findAuthorizedVerificationSettlement(thread) {
+function findAuthorizedVerificationReply(thread) {
   let candidates = [];
   if (Array.isArray(thread?.replies) && thread.replies.length > 0) {
     candidates = [...thread.replies].toReversed();
@@ -359,25 +468,66 @@ function findAuthorizedVerificationSettlement(thread) {
       AUTHORIZED_WAIVER_ASSOCIATIONS.has(association)
     ) {
       const verdict = evaluateVerificationReplyVerdict(reply.body);
-      // A newer authorized retraction/pending reply immediately reopens the finding.
-      if (verdict === 'inconclusive') {
-        return null;
-      }
-      if (verdict === 'conclusive') {
-        return reply;
-      }
+      // A confirmed risk or pending verdict supersedes an earlier exclusion.
+      if (verdict !== 'neutral')
+        return { ...reply, excluded: verdict === 'excluded' };
     }
   }
   return null;
 }
 
-function isAuthorizedVerificationSettlement(thread) {
-  return Boolean(findAuthorizedVerificationSettlement(thread));
+function inlineBodyHash(item) {
+  const body = inlineCommentBody(item, buildFindingKey(item.ruleId, item));
+  return body ? sha256(body) : null;
+}
+
+function findInlineReply(item, threads, headSha) {
+  const anchor = item.diffAnchor;
+  if (!headSha || !anchor) return null;
+  // Rule/path is sufficient for publication deduplication, never for dismissal.
+  // A retry after the sticky update may publish the clipped cached body.
+  const expected = new Set(
+    [item.inlineBodyHash, inlineBodyHash(item)].filter(Boolean),
+  );
+  const thread =
+    expected.size > 0 &&
+    threads.findLast(
+      (t) =>
+        t.originalCommit === headSha &&
+        t.isOutdated === false &&
+        t.path === anchor.path &&
+        t.line === anchor.line &&
+        t.side === anchor.side &&
+        isTrustedArchBotThread(t) &&
+        expected.has(sha256(t.body)),
+    );
+  return findAuthorizedVerificationReply(thread);
+}
+
+function findExclusion(item, priorContext, headSha) {
+  const key = stickyVerificationKey(item);
+  const command = headSha
+    ? priorContext?.stickyVerifications?.find(
+        (entry) => entry.headSha === headSha && entry.verificationKey === key,
+      )
+    : null;
+  const reply =
+    getRuleInlinePolicy(item.ruleId) === 'inline'
+      ? findInlineReply(item, priorContext?.reviewThreads || [], headSha)
+      : null;
+  // A later confirmation or retraction must also supersede the other channel.
+  if (!reply) return command?.verdict === '排除' ? command : null;
+  if (!command) return reply.excluded ? reply : null;
+  const order = Date.parse(command.createdAt) - Date.parse(reply.createdAt);
+  if (order > 0) return command.verdict === '排除' ? command : null;
+  if (order < 0) return reply.excluded ? reply : null;
+  return command.verdict === '排除' && reply.excluded ? command : null;
 }
 
 function buildFindingLedger(
   items,
   {
+    headSha = null,
     cache = null,
     priorContext = null,
     skippedRuleIds = null,
@@ -392,32 +542,6 @@ function buildFindingLedger(
   const waiversByRule = new Map(
     (priorContext?.waivers || []).map((entry) => [entry.ruleId, entry]),
   );
-  const priorThreads = priorContext?.reviewThreads || [];
-  const archThreadsByKey = new Map();
-  const archThreadsByRule = new Map();
-  for (const thread of priorThreads) {
-    // Verify trusted bot origin strictly; never trust a marker pasted by a non-bot user.
-    if (isTrustedArchBotThread(thread)) {
-      const ruleId = thread.ruleId || parseInlineRuleId(thread.body);
-      const key = buildFindingKey(ruleId, thread.path);
-      const existing = archThreadsByKey.get(key);
-      if (
-        !existing ||
-        isAuthorizedVerificationSettlement(thread) ||
-        (!isAuthorizedVerificationSettlement(existing) &&
-          thread.isResolved &&
-          !existing.isResolved)
-      ) {
-        archThreadsByKey.set(key, { ...thread, ruleId });
-      }
-      if (ruleId) {
-        const list = archThreadsByRule.get(ruleId) || [];
-        list.push({ ...thread, ruleId });
-        archThreadsByRule.set(ruleId, list);
-      }
-    }
-  }
-
   const ledgerByKey = new Map();
   const activeKeys = new Set();
 
@@ -426,23 +550,13 @@ function buildFindingLedger(
       const findingKey = buildFindingKey(item.ruleId, item);
       activeKeys.add(findingKey);
       const waiver = waiversByRule.get(item.ruleId);
-      const matchedThread =
-        archThreadsByKey.get(findingKey) ||
-        (archThreadsByRule.get(item.ruleId) || []).find(
-          (t) =>
-            !t.path ||
-            item.diffAnchor?.path === t.path ||
-            (item.files || []).includes(t.path),
-        ) ||
-        null;
-
       let state = 'OPEN';
       let resolutionNote = null;
       let resolvedBy = null;
 
       const settlement =
-        item.status === 'NEEDS_VERIFY' && matchedThread
-          ? findAuthorizedVerificationSettlement(matchedThread)
+        item.status === 'NEEDS_VERIFY'
+          ? findExclusion(item, priorContext, headSha)
           : null;
 
       if (waiver) {
@@ -451,18 +565,12 @@ function buildFindingLedger(
         resolvedBy = waiver.by;
       } else if (settlement) {
         // NEEDS_DECISION can only be settled by explicit authorized Approve/Waive;
-        // NEEDS_VERIFY requires a conclusive reply from an authorized reviewer on a trusted bot thread.
+        // Sticky commands carry an explicit verdict. Only inline replies need free-text parsing.
         state = 'ACKNOWLEDGED';
-        const lines = String(settlement.body)
-          .split(/\r?\n/)
-          .map((line) => line.trim())
-          .filter(Boolean);
-        const verdictLine = lines.findLast((line) =>
-          isConclusiveVerificationReply(line),
-        );
-        resolutionNote = (verdictLine || lines.join(' '))
-          .replace(/\s+/g, ' ')
-          .slice(0, 180);
+        const verdictLine = settlement.verdict
+          ? settlement.body
+          : verificationVerdictLine(settlement.body);
+        resolutionNote = verdictLine.replace(/\s+/g, ' ').slice(0, 180);
         resolvedBy = settlement.author || null;
       }
 
@@ -1060,6 +1168,7 @@ function buildLayerAFallbackBrief(
     scanCoverage: facts.scanCoverage,
   });
   const ledger = buildFindingLedger(items, {
+    headSha: facts.headSha,
     cache,
     priorContext,
     skippedRuleIds,
@@ -1074,7 +1183,7 @@ function buildLayerAFallbackBrief(
     inputDigest: computeInputDigest(facts, triggeredRules),
     semanticDigest,
     prStage,
-    runCount: (cache?.runCount || 0) + 1,
+    runCount: priorReviewCount(cache, facts.headSha) + 1,
     mode: 'layer_a_only',
     model: null,
     fallbackReason: reason,
@@ -1386,10 +1495,10 @@ async function analyzeArchWithModel(
     fetchImpl = fetch,
   } = {},
 ) {
-  const prStage = detectPrStage(priorContext, cache);
+  const prStage = detectPrStage(priorContext, cache, facts.headSha);
   const skippedRuleIds = new Set();
   const effectiveRules = triggeredRules.filter((rule) => {
-    if (prStage === 'converging' && rule.id === 'SCOPE-05') {
+    if (prStage === 'converging' && PR_WIDE_RULES.has(rule.id)) {
       skippedRuleIds.add(rule.id);
       return false;
     }
@@ -1445,6 +1554,7 @@ async function analyzeArchWithModel(
         : item.diffAnchor || null,
     }));
     const ledger = buildFindingLedger(relocatedItems, {
+      headSha: facts.headSha,
       cache,
       priorContext,
       skippedRuleIds,
@@ -1463,6 +1573,7 @@ async function analyzeArchWithModel(
       inputDigest,
       semanticDigest,
       prStage,
+      runCount: priorReviewCount(cache, facts.headSha) + 1,
       items: relocatedItems,
       ledger,
       health,
@@ -1605,6 +1716,7 @@ async function analyzeArchWithModel(
   }
 
   const ledger = buildFindingLedger(finalResult.items, {
+    headSha: facts.headSha,
     cache,
     priorContext,
     skippedRuleIds,
@@ -1626,7 +1738,7 @@ async function analyzeArchWithModel(
     inputDigest,
     semanticDigest,
     prStage,
-    runCount: (cache?.runCount || 0) + 1,
+    runCount: priorReviewCount(cache, facts.headSha) + 1,
     mode: finalResult.mode,
     model: finalResult.model,
     fallbackReason: finalResult.fallbackReason,
@@ -1663,7 +1775,7 @@ function compactBriefForEmbedding(
     dropGateSignals = false,
     minimalLedger = false,
     dropOptionalText = false,
-    maxLedger = 24,
+    maxLedger = ARCH_BRIEF_RULES.length,
   } = {},
 ) {
   const clip = (val, limit = maxTextLen) =>
@@ -1688,6 +1800,15 @@ function compactBriefForEmbedding(
       owner: item.owner,
       files: (item.files || []).slice(0, maxFiles),
       diffAnchor: item.diffAnchor || null,
+      // Preserve the original verification target when the cache clips long text.
+      ...(item.status === 'NEEDS_VERIFY'
+        ? {
+            stickyFingerprint: stickyFingerprint(item),
+            ...(item.diffAnchor && getRuleInlinePolicy(item.ruleId) === 'inline'
+              ? { inlineBodyHash: item.inlineBodyHash || inlineBodyHash(item) }
+              : {}),
+          }
+        : {}),
       changeEvidence: dropOptionalText
         ? null
         : clip(item.changeEvidence, Math.min(maxTextLen, 140)),
@@ -1913,6 +2034,49 @@ function verifyDiffAnchor(item, filesByPath) {
   return matched ? { path: filePath, line, side, lineDigest } : null;
 }
 
+function inlineCommentBody(item, findingKey) {
+  const { ruleId, status } = item;
+  const [label, action] =
+    {
+      FAIL: ['修复', item.directive],
+      NEEDS_VERIFY: ['待核查', item.questionForFinder],
+    }[status] || [];
+  const finding = escapeCell(item.finding);
+  const nextStep = escapeCell(action);
+  if (!finding || !nextStep) return null;
+
+  const evidence = escapeCell(item.changeEvidence);
+  if (status === 'FAIL' && !evidence) return null;
+  const needsVerification = status === 'NEEDS_VERIFY' || !evidence;
+  const verifyHint = escapeCell(item.verifyHint);
+  const body = [
+    `${INLINE_MARKER_PREFIX}${ruleId}:${status} -->`,
+    `<!-- onekey-pr-arch-brief-key:${findingKey} -->`,
+    ...(needsVerification
+      ? ['<!-- onekey-pr-arch-brief-evidence:pending -->']
+      : []),
+    `**[${escapeCell(ruleId)}] ${escapeCell(item.severity)} · ${escapeCell(item.title)}** (${escapeCell(item.owner)})`,
+    '',
+    finding,
+  ];
+  if (evidence) {
+    body.push('', `**改动依据** ${evidence}`);
+  }
+  if (needsVerification) {
+    body.push(
+      '',
+      '**证据状态** 证据可能不足以确认该问题，请先核查。',
+      '',
+      '请在本线程完整举证。对照基线与当前提交，给出文件和行号、触发条件、受影响的调用链或平台，以及复现结果、测试或源码证据。最后注明结论是「证实」「排除」还是「仍待验证」，并说明原因。',
+    );
+  }
+  body.push('', `**${label}** ${nextStep}`);
+  if (verifyHint && verifyHint !== nextStep) {
+    body.push('', `**验证** ${verifyHint}`);
+  }
+  return body.join('\n');
+}
+
 function buildInlineReviewComments(brief, diffFiles) {
   const filesByPath = new Map(diffFiles.map((file) => [file.path, file]));
   const ledgerByKey = new Map(
@@ -1920,59 +2084,26 @@ function buildInlineReviewComments(brief, diffFiles) {
   );
   return (brief.items || []).flatMap((item) => {
     const { ruleId, status } = item;
-    // Keep NEEDS_DECISION strictly in the sticky Architect table + gateSignals
-    // instead of posting inline threads that cause bot-vs-fixer reply loops.
+    // Keep NEEDS_DECISION and sticky-only/unverified fail-only rules strictly in
+    // the sticky Architect table + gateSignals instead of posting noisy inline threads.
     if (status === 'PASS' || status === 'NEEDS_DECISION') return [];
+    const inlinePolicy = getRuleInlinePolicy(ruleId);
+    if (inlinePolicy === 'sticky_only') return [];
+    if (inlinePolicy === 'fail_only' && status !== 'FAIL') return [];
     const anchor = verifyDiffAnchor(item, filesByPath);
     if (!anchor) return [];
     const findingKey = buildFindingKey(ruleId, { ...item, diffAnchor: anchor });
     const ledgerState = ledgerByKey.get(findingKey)?.state;
     if (ledgerState === 'WAIVED' || ledgerState === 'ACKNOWLEDGED') return [];
 
-    const [label, action] =
-      {
-        FAIL: ['修复', item.directive],
-        NEEDS_VERIFY: ['待核查', item.questionForFinder],
-      }[status] || [];
-    const finding = escapeCell(item.finding);
-    const nextStep = escapeCell(action);
-    if (!finding || !nextStep) return [];
-
-    const evidence = escapeCell(item.changeEvidence);
-    if (status === 'FAIL' && !evidence) return [];
-    const needsVerification = status === 'NEEDS_VERIFY' || !evidence;
-    const verifyHint = escapeCell(item.verifyHint);
-    const body = [
-      `${INLINE_MARKER_PREFIX}${ruleId}:${status} -->`,
-      `<!-- onekey-pr-arch-brief-key:${findingKey} -->`,
-      ...(needsVerification
-        ? ['<!-- onekey-pr-arch-brief-evidence:pending -->']
-        : []),
-      `**[${escapeCell(ruleId)}] ${escapeCell(item.severity)} · ${escapeCell(item.title)}** (${escapeCell(item.owner)})`,
-      '',
-      finding,
-    ];
-    if (evidence) {
-      body.push('', `**改动依据** ${evidence}`);
-    }
-    if (needsVerification) {
-      body.push(
-        '',
-        '**证据状态** 证据可能不足以确认该问题，请先核查。',
-        '',
-        '请在本线程完整举证。对照基线与当前提交，给出文件和行号、触发条件、受影响的调用链或平台，以及复现结果、测试或源码证据。最后注明结论是「证实」「排除」还是「仍待验证」，并说明原因。',
-      );
-    }
-    body.push('', `**${label}** ${nextStep}`);
-    if (verifyHint && verifyHint !== nextStep) {
-      body.push('', `**验证** ${verifyHint}`);
-    }
+    const body = inlineCommentBody(item, findingKey);
+    if (!body) return [];
     return [
       {
         path: anchor.path,
         line: anchor.line,
         side: anchor.side,
-        body: body.join('\n'),
+        body,
       },
     ];
   });
@@ -2039,7 +2170,7 @@ function renderArchBriefComment(brief) {
   );
   const isItemSettled = (item) => {
     const state = ledgerByKey.get(buildFindingKey(item.ruleId, item))?.state;
-    return state === 'WAIVED';
+    return state === 'WAIVED' || state === 'ACKNOWLEDGED';
   };
   const fixerItems = brief.items.filter(
     (item) => item.status === 'FAIL' && !isItemSettled(item),
@@ -2061,7 +2192,7 @@ function renderArchBriefComment(brief) {
   lines.push(
     `- **一句话意图**: ${escapeCell(brief.summary.oneLineIntent)}`,
     `- **根因判定**: \`${brief.summary.rootCauseAssessment}\` · **整体风险**: **${brief.summary.overallRisk}** · **Head**: ${headShort} · **模式**: ${modeLabel}`,
-    `- **改动画像**: **${brief.stats.changedFiles}** 文件（\`+${brief.stats.additions}/-${brief.stats.deletions}\`）· 包范围：${brief.stats.packages.map((pkg) => `\`${pkg}\``).join(' ')} · 命中规则 **${brief.stats.triggeredRuleCount} / 24** 条`,
+    `- **改动画像**: **${brief.stats.changedFiles}** 文件（\`+${brief.stats.additions}/-${brief.stats.deletions}\`）· 包范围：${brief.stats.packages.map((pkg) => `\`${pkg}\``).join(' ')} · 命中规则 **${brief.stats.triggeredRuleCount} / ${ARCH_BRIEF_RULES.length}** 条`,
     `- **分流汇总**: ❌ Fixer 必改 **${fixerItems.length}** · 🔍 Finder 深挖 **${finderItems.length}** · ⚖️ Architect 拍板 **${architectItems.length}** · ✅ 通过 **${passedItems.length}**`,
     '',
   );
@@ -2097,11 +2228,20 @@ function renderArchBriefComment(brief) {
 
   if (finderItems.length > 0) {
     lines.push('#### 🔍 Finder 定向侦察线索（`owner: finder`）', '');
+    if (brief.headSha) {
+      lines.push(
+        '仓库成员可单独发一条 PR 评论，按表中 Verify 格式写明结论和依据，再重跑当前提交的架构简报。',
+        '',
+      );
+    }
     lines.push('| Rule | 级别 | 涉及文件 | 风险点 | Finder 核查问题 |');
     lines.push('|---|---|---|---|---|');
     for (const item of finderItems) {
+      const command = brief.headSha
+        ? ` · \`Verify ${brief.headSha?.slice(0, 12)} ${escapeInlineCode(stickyVerificationKey(item))} <证实/排除/仍待验证> <依据>\``
+        : '';
       lines.push(
-        `| \`${item.ruleId}\` | **${item.severity}** | ${renderFiles(item.files)} | ${escapeCell(item.finding)} | ${escapeCell(item.questionForFinder || item.verifyHint)} |`,
+        `| \`${item.ruleId}\` | **${item.severity}** | ${renderFiles(item.files)} | ${escapeCell(item.finding)} | ${escapeCell(item.questionForFinder || item.verifyHint)}${command} |`,
       );
     }
     lines.push('');
@@ -2181,27 +2321,6 @@ function renderArchBriefComment(brief) {
 // GitHub PR context collector + CLI
 // ---------------------------------------------------------------------------
 
-function buildDiffFromPullFiles(pullFiles) {
-  const chunks = [];
-  for (const entry of pullFiles) {
-    const file = normalizePath(entry?.filename || '');
-    if (file) {
-      const oldPath =
-        entry.status === 'added'
-          ? '/dev/null'
-          : `a/${normalizePath(entry.previous_filename || file)}`;
-      const newPath = entry.status === 'removed' ? '/dev/null' : `b/${file}`;
-      chunks.push(`diff --git a/${file} b/${file}`);
-      chunks.push(`--- ${oldPath}`);
-      chunks.push(`+++ ${newPath}`);
-      if (typeof entry.patch === 'string' && entry.patch.trim()) {
-        chunks.push(entry.patch);
-      }
-    }
-  }
-  return chunks.join('\n');
-}
-
 function collectPrContext(repository, prNumber) {
   if (
     !/^[\w.-]+\/[\w.-]+$/.test(repository) ||
@@ -2218,29 +2337,12 @@ function collectPrContext(repository, prNumber) {
   const metadata = view(
     'number,title,body,baseRefOid,headRefOid,author,labels,files',
   );
-  let diffText = '';
-  let files = metadata.files;
-  try {
-    diffText = gh(['pr', 'diff', pr, '--repo', repository]);
-  } catch {
-    // GitHub rejects .diff with HTTP 406 on PRs >300 files; fall back to paginated /files API.
-    const pages = JSON.parse(
-      gh([
-        'api',
-        '--paginate',
-        '--slurp',
-        `repos/${repository}/pulls/${pr}/files?per_page=100`,
-      ]),
-    );
-    const pullFiles = pages.flat();
-    diffText = buildDiffFromPullFiles(pullFiles);
-    files = pullFiles.map(({ filename, status, additions, deletions }) => ({
-      path: filename,
-      status,
-      additions,
-      deletions,
-    }));
-  }
+  const { files, diffText } = collectPullDiff(
+    gh,
+    repository,
+    pr,
+    metadata.files,
+  );
   const current = view('baseRefOid,headRefOid');
   if (
     current.headRefOid !== metadata.headRefOid ||
@@ -2475,6 +2577,7 @@ module.exports = {
   buildFindingKey,
   parseInlineRuleId,
   parseAuthorizedWaivers,
+  parseStickyVerifications,
   detectPrStage,
   buildHealth,
   buildFindingLedger,

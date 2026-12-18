@@ -12,6 +12,10 @@ import {
   resetEarnOfferDetails,
   warmEarnOfferFacts,
 } from './EarnOfferFacts';
+import {
+  EarnOfferPreviewProvider,
+  usePublishEarnOfferPreview,
+} from './EarnOfferPreview';
 
 import type { IEarnDesktopHoldOffer } from '../../components/desktopHome/earnDesktopHome.utils';
 
@@ -165,6 +169,7 @@ jest.mock('../EarnProtocolDetails/mobile/yieldSegments.utils', () => ({
 }));
 jest.mock('./EarnRouterOffer', () => ({
   getOfferSymbol: (_offer: unknown, symbol: string) => symbol,
+  getOfferWaitLabel: () => 'Up to 2 days',
 }));
 
 const vault = {
@@ -344,6 +349,45 @@ describe('the lead tip in the card under the form', () => {
     delete proxy.serviceStaking;
     mockApyParts = undefined;
     jest.useRealTimers();
+  });
+
+  it('shows catalog withdrawal facts and the active confirmation without a detail read', async () => {
+    const offer: IEarnDesktopHoldOffer = {
+      ...vault,
+      catalogOffer: {
+        kind: 'protocol',
+        offerId: 'test',
+        logoURI: '',
+        networkId: 'evm--1',
+        provider: 'morpho',
+        symbol: 'USDC',
+        token: { address: '0xtoken', decimals: 6 },
+        rate: { kind: 'apy', value: '4' },
+        actions: ['deposit'],
+        tvlFiatValue: null,
+        withdrawal: [
+          { kind: 'instant' },
+          { kind: 'queue', waitSeconds: 86_401 },
+        ],
+      },
+    };
+    const getProtocolDetailsV2 = jest.fn();
+    proxy.serviceStaking = { getProtocolDetailsV2 };
+    function Form() {
+      usePublishEarnOfferPreview(twoTips);
+      return null;
+    }
+    warmEarnOfferFacts({ offer, symbol: 'USDC' });
+    render(
+      <EarnOfferPreviewProvider>
+        <Form />
+        {draw(offer)}
+      </EarnOfferPreviewProvider>,
+    );
+    await settle();
+    expect(getProtocolDetailsV2).not.toHaveBeenCalled();
+    expect(strip().textContent).toContain('Up to 2 days');
+    expect(toggle().textContent).toBe('About redemption');
   });
 
   it("shows the page's lead tip under the row: its title on a line, its text on two", async () => {

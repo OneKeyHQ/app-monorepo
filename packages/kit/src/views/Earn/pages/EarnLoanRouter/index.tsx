@@ -1183,15 +1183,17 @@ function EarnLoanRouterPage() {
     });
     return byToken;
   }, [wallet.networkGroups]);
+  const directoryRouteKey = isEarnDesktopDesign ? routeKey : undefined;
   const supplyTokens = useMemo(
     () =>
       buildLoanSelectTokens({
         markets,
+        directoryRouteKey,
         side: 'supply',
         stableSymbols,
         holdings,
       }),
-    [holdings, markets, stableSymbols],
+    [directoryRouteKey, holdings, markets, stableSymbols],
   );
   // What is lent against the collateral on any network: the selector's
   // network column narrows it
@@ -1199,11 +1201,12 @@ function EarnLoanRouterPage() {
     () =>
       buildLoanSelectTokens({
         markets,
+        directoryRouteKey,
         side: 'borrow',
         collateral: collateralPick,
         stableSymbols,
       }),
-    [collateralPick, markets, stableSymbols],
+    [collateralPick, directoryRouteKey, markets, stableSymbols],
   );
   // Each side's network column, in one order: where the wallet holds the
   // most collateral first, then by name
@@ -1238,8 +1241,9 @@ function EarnLoanRouterPage() {
         collateral: collateralScoped,
         borrow: borrowScoped,
         stableSymbols,
+        directoryRouteKey,
       }),
-    [borrowScoped, collateralScoped, markets, stableSymbols],
+    [borrowScoped, collateralScoped, directoryRouteKey, markets, stableSymbols],
   );
   const {
     byRoute,
@@ -2106,6 +2110,7 @@ function EarnLoanRouterPage() {
       const current = changeLoanPickNetwork(borrowPick, pick.networkId);
       const nextBorrow = pickLoanBorrowPick({
         markets,
+        directoryRouteKey,
         collateral: pick,
         current,
         stableSymbols,
@@ -2116,6 +2121,7 @@ function EarnLoanRouterPage() {
     [
       borrowPick,
       clearActiveHandoff,
+      directoryRouteKey,
       markets,
       payWith,
       resetLoan,
@@ -2177,6 +2183,7 @@ function EarnLoanRouterPage() {
       const nextBorrow = scopeLoanPick(
         pickLoanBorrowPick({
           markets,
+          directoryRouteKey,
           collateral: nextCollateral,
           current,
           stableSymbols,
@@ -2195,6 +2202,7 @@ function EarnLoanRouterPage() {
       borrowPick,
       clearActiveHandoff,
       collateralPick,
+      directoryRouteKey,
       markets,
       pickedKey,
       resetLoan,
@@ -4816,20 +4824,24 @@ function EarnLoanRouterPage() {
       scrollEnabled={!isBeside}
       scrollProps={isDoneFrame ? DONE_FRAME_SCROLL_PROPS : FORM_SCROLL_PROPS}
     >
-      <Page.Header
-        headerShown={isDoneFrame ? false : undefined}
-        title={done ? undefined : windowTitle}
-        headerTitle={
-          // eslint-disable-next-line no-nested-ternary
-          done
-            ? renderDoneTitle
-            : isBeside || isPhoneSheet
-              ? renderPickTitle
-              : undefined
-        }
-        headerRight={renderHeaderRight}
-        headerStyle={isBeside && !done ? EARN_HEADER_PICK_STYLE : undefined}
-      />
+      {/* On desktop Page.Header writes navigation options. Leave the last
+          header in place while the window is covered or animating out. */}
+      {!isEarnDesktopDesign || isFocused ? (
+        <Page.Header
+          headerShown={isDoneFrame ? false : undefined}
+          title={done ? undefined : windowTitle}
+          headerTitle={
+            // eslint-disable-next-line no-nested-ternary
+            done
+              ? renderDoneTitle
+              : isBeside || isPhoneSheet
+                ? renderPickTitle
+                : undefined
+          }
+          headerRight={renderHeaderRight}
+          headerStyle={isBeside && !done ? EARN_HEADER_PICK_STYLE : undefined}
+        />
+      ) : null}
       <Page.Body>
         <YStack flex={isBeside || isDoneFrame ? 1 : undefined}>
           {isBeside && !done ? (

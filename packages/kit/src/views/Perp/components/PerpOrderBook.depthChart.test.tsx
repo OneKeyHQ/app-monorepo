@@ -2,7 +2,7 @@
 
 import type { ReactNode } from 'react';
 
-import { act, render } from '@testing-library/react';
+import { act, render, renderHook } from '@testing-library/react';
 
 import { markPerpsL2BookReceived } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/utils/l2BookUtils';
 import type { IPerpsL2BookWithLocalReceivedAt } from '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/utils/l2BookUtils';
@@ -16,7 +16,7 @@ import type { IBook } from '@onekeyhq/shared/types/hyperliquid/sdk';
 
 import { PERPS_ORDER_BOOK_MOBILE_VISUAL_FRAME_MS } from '../utils/orderBookVisualScheduler';
 
-import { PerpOrderBook } from './PerpOrderBook';
+import { PerpOrderBook, usePublishVisualL2BookSnapshot } from './PerpOrderBook';
 
 const mockInstrument = {
   coin: 'BTC',
@@ -350,3 +350,108 @@ it.each([0, 60_000])(
     expect(depth.textContent).toBe('60300');
   },
 );
+
+it('keeps a noninteractive pager preview through the warm period and resets it for a new market', async () => {
+  const pagerDepthChart = (visible: boolean) => (
+    <PerpOrderBook
+      depthChart
+      depthChartPagerPreview
+      depthChartVisible={visible}
+      depthChartShowHeader={false}
+      entry="perpMobileMarket"
+    />
+  );
+  mockReadBook.mockReturnValue(createBook(59_999));
+  const view = render(pagerDepthChart(false));
+  const chart = view.getByTestId('depth');
+  expect(chart.getAttribute('data-status')).toBe('loading');
+  expect(chart.getAttribute('data-interaction-enabled')).toBe('false');
+  expect(mockBookListeners.size).toBe(0);
+  expect(mockSubscribe).not.toHaveBeenCalled();
+
+  view.rerender(pagerDepthChart(true));
+  expect(chart.textContent).toBe('60000');
+  expect(chart.getAttribute('data-interactive')).toBe('true');
+  view.rerender(pagerDepthChart(false));
+  updateSharedBook(createBook(60_999));
+  await advanceTime(PERPS_ORDER_BOOK_MOBILE_VISUAL_FRAME_MS);
+  expect(chart.textContent).toBe('60000');
+  expect(chart.getAttribute('data-interaction-enabled')).toBe('false');
+  view.rerender(pagerDepthChart(true));
+  expect(chart.textContent).toBe('61000');
+
+  view.rerender(pagerDepthChart(false));
+  await advanceTime(60_000);
+  expect(mockBookListeners.size).toBe(0);
+  expect(chart.textContent).toBe('61000');
+  mockForeground = false;
+  view.rerender(pagerDepthChart(true));
+  expect(chart.getAttribute('data-interaction-enabled')).toBe('false');
+  mockForeground = true;
+  mockReadBook.mockReturnValue(createBook(61_999));
+  view.rerender(pagerDepthChart(true));
+  expect(chart.textContent).toBe('62000');
+  expect(chart.getAttribute('data-interactive')).toBe('true');
+
+  const previousCoin = mockInstrument.coin;
+  try {
+    mockInstrument.coin = 'ETH';
+    view.rerender(pagerDepthChart(false));
+    const nextChart = view.getByTestId('depth');
+    expect(nextChart.textContent).toBe('');
+    expect(nextChart.getAttribute('data-status')).toBe('loading');
+    expect(nextChart.getAttribute('data-interaction-enabled')).toBe('false');
+    expect(mockBookListeners.size).toBe(0);
+  } finally {
+    mockInstrument.coin = previousCoin;
+  }
+});
+
+it('holds the mobile ladder while the screen is hidden and publishes the latest book when it shows again', () => {
+  jest.useFakeTimers();
+  try {
+    const level = (px: string) => ({ px, sz: '1', n: 1 });
+    const bookAt = (px: string, coin = 'BTC') => ({
+      coin,
+      time: 1,
+      levels: [[level(px)], [level('70000')]] as IBook['levels'],
+      bids: [level(px)],
+      asks: [level('70000')],
+    });
+    const onPublish = jest.fn();
+    const first = bookAt('60000');
+    const { rerender } = renderHook(
+      ({
+        book,
+        paused,
+      }: {
+        book: ReturnType<typeof bookAt>;
+        paused: boolean;
+      }) =>
+        usePublishVisualL2BookSnapshot({
+          book,
+          enabled: true,
+          paused,
+          onPublish,
+        }),
+      { initialProps: { book: first, paused: false } },
+    );
+    expect(onPublish).toHaveBeenLastCalledWith(first);
+    onPublish.mockClear();
+
+    rerender({ book: bookAt('60100'), paused: false });
+    rerender({ book: bookAt('60100'), paused: true });
+    const latest = bookAt('60200', 'ETH');
+    rerender({ book: latest, paused: true });
+    act(() => {
+      jest.advanceTimersByTime(PERPS_ORDER_BOOK_MOBILE_VISUAL_FRAME_MS * 5);
+    });
+    expect(onPublish).not.toHaveBeenCalled();
+
+    rerender({ book: latest, paused: false });
+    expect(onPublish).toHaveBeenCalledTimes(1);
+    expect(onPublish).toHaveBeenLastCalledWith(latest);
+  } finally {
+    jest.useRealTimers();
+  }
+});

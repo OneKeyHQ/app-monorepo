@@ -19,12 +19,24 @@ import { EarnPhoneContentWidthContext } from '../../Earn/pages/EarnRouter/phone/
 import { EarnFooterFade } from './EarnFooterFade';
 import { EARN_BUTTON_LOOK_TRANSITION } from './UniversalStake/EarnFormSummary';
 
+import type { GestureResponderEvent } from 'react-native';
+
 /**
  * A number reserves the side column's width in the modal footer.
  */
 export const EarnFormActionPlacementContext = createContext<
   'footer' | 'inline' | 'fixed' | number
 >('footer');
+
+// The page's body hands its form the touches that land anywhere on it, the
+// empty room under the form included, so a form whose in-app keypad comes up
+// only for the amount puts it away on a touch off the amount (OK-69465)
+export type IEarnFormPageTouchTarget = {
+  current: ((event: GestureResponderEvent) => void) | undefined;
+};
+export const EarnFormPageTouchContext = createContext<
+  IEarnFormPageTouchTarget | undefined
+>(undefined);
 
 export function useIsEarnActionInline(isInModalContext: boolean) {
   const placement = useContext(EarnFormActionPlacementContext);

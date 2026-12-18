@@ -94,6 +94,7 @@ import {
 } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import { useEarnSelectorRevision } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnSelectorRevision';
 import { useReportEarnFormRunning } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnFormRunning';
+import { usePublishEarnOfferPreview } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/EarnOfferPreview';
 import { getEarnProtocol } from '@onekeyhq/kit/src/views/Earn/protocols';
 import { isEarnSignatureReusable } from '@onekeyhq/kit/src/views/Earn/tasks/earnSignatureExpiry';
 import {
@@ -1095,8 +1096,18 @@ export function UniversalStake({
     usePermitApprove: usePermit2Approve,
   });
   const isPreparationStep = isWrapStake || confirmationAction === 'approve';
+  // A permit is consumed by the deposit, but signing it is still a setup
+  // step. Keep the preview gate separate from fee and submission actions.
+  const awaitingApproval =
+    isEarnDesktopDesign &&
+    useApprove &&
+    (shouldApprove ||
+      approving ||
+      loadingAllowance ||
+      (Boolean(approveTarget.token && !approveTarget.token.isNative) &&
+        !allowanceAvailable));
   const isPreparationQuoteDeferred = Boolean(
-    preparationPolicy && isPreparationStep,
+    awaitingApproval || (preparationPolicy && isPreparationStep),
   );
   const estimateFeeScope = useCommittedEarnScopeGuard(
     JSON.stringify([
@@ -1142,7 +1153,7 @@ export function UniversalStake({
     fee?: IEarnEstimateFeeResp;
   }>();
   const hideYieldPreview = Boolean(
-    preparationPolicy && (isPreparationStep || shouldApprove),
+    isPreparationQuoteDeferred || (preparationPolicy && shouldApprove),
   );
 
   const [transactionConfirmation, setTransactionConfirmation] = useState<
@@ -1278,6 +1289,11 @@ export function UniversalStake({
 
   const debouncedFetchTransactionConfirmation = useDebouncedCallback(
     async (amount?: string) => {
+      if (
+        isEarnDesktopDesign &&
+        transactionConfirmationScopeRef.current.isPreparationQuoteDeferred
+      )
+        return;
       const fetchConfirmation = fetchTransactionConfirmation;
       const generation = transactionConfirmationScopeRef.current.generation;
       const isCurrentRequest = () =>
@@ -1316,10 +1332,18 @@ export function UniversalStake({
   useEffect(() => {
     // Switching ETH/WETH can keep the same amount, but the old quote describes a different action.
     transactionConfirmationDataScopeRef.current = undefined;
+    if (awaitingApproval) {
+      setDisplayQuote(undefined);
+      setFailedQuote(undefined);
+    }
     setTransactionConfirmation(undefined);
     setTransactionConfirmationLoading(false);
     setTransactionConfirmationSettled(false);
-  }, [fetchTransactionConfirmation, isPreparationQuoteDeferred]);
+  }, [
+    awaitingApproval,
+    fetchTransactionConfirmation,
+    isPreparationQuoteDeferred,
+  ]);
 
   const protocolVault = shouldSendProtocolVault
     ? protocolInfo?.vault || ''
@@ -1687,6 +1711,7 @@ export function UniversalStake({
   const { quoteRefreshing, handleLocalRefreshQuote } = useQuoteRefresh({
     enabled:
       stakePresentation.quoteRefresh === 'periodic' &&
+      !awaitingApproval &&
       !isRetainedTask &&
       !isAmountPrecisionInvalid,
     refreshKey,
@@ -2701,6 +2726,7 @@ export function UniversalStake({
           ? actionSymbol
           : (protocolInfo?.symbol ?? actionSymbol),
         vault: protocolInfo?.vault,
+        ...(protocolInfo?.fromDepositCatalog && { fromDepositCatalog: true }),
         action: 'stake',
         tokenAddress: target.token.address,
         spenderAddress: target.spenderAddress,
@@ -2725,6 +2751,7 @@ export function UniversalStake({
       approveTarget.networkId,
       networkId,
       protocolInfo?.symbol,
+      protocolInfo?.fromDepositCatalog,
       protocolInfo?.vault,
       providerName,
       taskAccountAddress,
@@ -4703,7 +4730,8 @@ export function UniversalStake({
   // During approve/submit flow, don't show expired refresh — the transaction is in progress.
   // After swap completes, onQuoteReset will restart the countdown.
   const isTransacting = approving || submitting;
-  const effectiveShowExpiredRefresh = showExpiredRefresh && !isTransacting;
+  const effectiveShowExpiredRefresh =
+    showExpiredRefresh && !isTransacting && !awaitingApproval;
 
   const accordionContent = useMemo(() => {
     const items: ReactElement[] = [];
@@ -4943,6 +4971,13 @@ export function UniversalStake({
         );
       return { id: step.id, label, status, isRunning };
     });
+  const nativeWrapStepLabel =
+    isEarnDesktopDesign &&
+    isWrapStake &&
+    depositTaskLoading &&
+    earnUtils.isNativeProvider({ providerName })
+      ? taskProgressSteps?.find((step) => step.status === 'current')?.label
+      : undefined;
   const completedFundingLabel = completedFunding
     ? intl.formatMessage({
         id:
@@ -5037,6 +5072,7 @@ export function UniversalStake({
     ) {
       return fundingAction;
     }
+    if (nativeWrapStepLabel) return nativeWrapStepLabel;
     if (
       isEarnDesktopDesignPlatform() &&
       activeDepositTask &&
@@ -5097,6 +5133,7 @@ export function UniversalStake({
     approving,
     autoSubmitKey,
     depositTaskLoading,
+    nativeWrapStepLabel,
     hasVisibleTaskSetup,
     useApprove,
     shouldApprove,
@@ -5848,6 +5885,14 @@ export function UniversalStake({
   const hasFailedCurrentQuote =
     failedQuote?.fetchConfirmation === fetchTransactionConfirmation &&
     failedQuote.amount === amountValue;
+  const activePreview =
+    isEarnDesktopDesign &&
+    !hideYieldPreview &&
+    !hasFailedCurrentQuote &&
+    shownQuoteScope?.amount === amountValue
+      ? shownConfirmation
+      : undefined;
+  usePublishEarnOfferPreview(activePreview);
   const hasSummaryValues =
     (isPositiveAmount || isEmptiedHolding) &&
     Boolean(shownConfirmation) &&
@@ -5883,6 +5928,7 @@ export function UniversalStake({
     providerName: providerName ?? '',
     symbol: actionSymbol,
     vault: protocolInfo?.vault,
+    preview: isEarnDesktopDesign ? (activePreview ?? null) : undefined,
     enabled: !isPendleLikeLayout && !hideYieldPreview,
   });
   const outcome = hideYieldPreview

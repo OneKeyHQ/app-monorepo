@@ -17,6 +17,7 @@ import type { TamaguiElement } from '../../shared/tamagui';
 
 type IMockBoxProps = {
   children?: ReactNode;
+  bg?: string;
   testID?: string;
   role?: string;
   tabIndex?: number;
@@ -63,6 +64,7 @@ jest.mock('@onekeyhq/components/src/shared/tamagui', () => ({
 jest.mock('../../primitives', () => {
   const Box = ({
     children,
+    bg,
     testID,
     role,
     tabIndex,
@@ -79,6 +81,7 @@ jest.mock('../../primitives', () => {
       role={role}
       tabIndex={tabIndex}
       data-testid={testID}
+      data-bg={bg}
       data-basis={flexBasis}
       data-direction={flexDirection}
       data-label={accessibilityLabel}
@@ -244,6 +247,28 @@ describe('Notice icon', () => {
     expect(screen.getByText('Title')).toBeTruthy();
     expect(screen.queryByTestId(/^icon-/)).toBeNull();
   });
+});
+
+describe('Notice background', () => {
+  it.each([true, false])(
+    'uses the requested surface with subdued=%s',
+    (subdued) => {
+      const props = {
+        fullBleed: true,
+        title: 'Title',
+        subdued,
+        testID: 'notice',
+      };
+      const { rerender } = render(<Notice type="info" {...props} />);
+      const expected = subdued ? '$bgSubdued' : '$bgStrong';
+      expect(screen.getByTestId('notice').dataset.bg).toBe(expected);
+      rerender(
+        <Notice type="info" {...props} action={action} onClose={noop} />,
+      );
+      expect(screen.getByTestId('notice').dataset.bg).toBe('transparent');
+      expect(screen.getByTestId('alert-primary-btn').dataset.bg).toBe(expected);
+    },
+  );
 });
 
 describe('Notice text', () => {

@@ -135,8 +135,9 @@ final class MarketWidgetImages {
         area.lineTo(inset, height);
         area.close();
         Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        // Matches the App's market list: a line-colored fill fading from 20% to clear.
         fill.setShader(new LinearGradient(0, inset, 0, height,
-            Color.argb(64, Color.red(color), Color.green(color), Color.blue(color)),
+            Color.argb(51, Color.red(color), Color.green(color), Color.blue(color)),
             Color.TRANSPARENT, Shader.TileMode.CLAMP));
         canvas.drawPath(area, fill);
         Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);

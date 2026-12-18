@@ -345,6 +345,8 @@ jobs:
               const heads = new Map();
               const failures = [];
               const unknownHistory = [];
+              let interruptedAttempts = 0;
+              let unlinkedForkPasses = 0;
               let pagesScanned = 0;
               let historyComplete = !commentsReadFailed;
 
@@ -430,6 +432,12 @@ jobs:
                       const scopedFailure = verdict === 'REFACTOR_REQUIRED' &&
                         (!origin.head || head === origin.head) && (!origin.runNumber || runNumber === origin.runNumber);
                       if (version === '2' && head && runNumber && resultAt && (matchesRun || scopedFailure)) {
+                        // Fork runs can have an empty PR list. A matching v2 PASS accounts
+                        // for this job only. Never use it to clear a failure or unknown history.
+                        if (verdict === 'PASS' && origin.unlinkedFork) {
+                          unlinkedForkPasses += 1;
+                          return;
+                        }
                         recordVerdict({ ...origin, verdict, head, runNumber, at: resultAt });
                         return;
                       }
@@ -449,29 +457,67 @@ jobs:
                 unknownHistory.push({ ...origin, at });
               };
 
+              // Concurrency cancellation can leave an empty downstream job. Require
+              // evidence from both jobs in this attempt before treating it as a no-op.
+              const cancelledBeforeReport = (jobs) => {
+                const analyze = jobs.find((job) => job.name === 'analyze');
+                const report = jobs.find((job) => job.name === 'report-and-gate');
+                if (jobs.length !== 2 || !analyze || !report ||
+                    !jobs.every((job) => job.status === 'completed' && job.conclusion === 'cancelled') ||
+                    report.runner_id !== null || report.runner_name !== null ||
+                    !Array.isArray(report.steps) || report.steps.length !== 0) return false;
+                if (analyze.steps?.filter((step) => step.name.startsWith('Bloat comparison ')).length !== 1) return false;
+                const outcome = (name) => analyze.steps?.find((step) =>
+                  step.name.trimEnd() === name && step.status === 'completed')?.conclusion;
+                return ['cancelled', 'skipped'].includes(outcome('Run review-fix bloat analysis (read-only)')) &&
+                  outcome(`Bloat comparison v2 for PR #${prNumber}:`) === 'skipped' &&
+                  outcome('Upload bloat report artifact') === 'skipped';
+              };
+
+              const readAttemptJobs = async (runId, attempt) => {
+                const jobs = [];
+                try {
+                  for await (const batch of readPages(github.rest.actions.listJobsForWorkflowRunAttempt, {
+                    run_id: runId,
+                    attempt_number: attempt,
+                  }, 'jobs')) {
+                    jobs.push(...batch);
+                  }
+                } catch (err) {
+                  // Keep any explicit failures already read even if a later page is unavailable.
+                  historyError(err);
+                }
+                return jobs;
+              };
+
               const inspectRun = async (run, lastAttempt, exclusive) => {
                 const origin = {
                   runId: run.id,
                   runNumber: positiveInteger(run.run_number),
                   head: run.id === context.runId ? eventHead : commitSha(run.head_sha),
                   exclusive,
+                  unlinkedFork: Array.isArray(run.pull_requests) && run.pull_requests.length === 0 &&
+                    run.event === 'pull_request' && run.head_branch === pullRequest.head.ref &&
+                    pullRequest.head.repo?.fork === true && positiveInteger(pullRequest.head.repo.id) &&
+                    run.head_repository?.id === pullRequest.head.repo.id &&
+                    Boolean(repoName(run.head_repository)) && repoName(run.head_repository) === repoName(pullRequest.head.repo),
                   source: 'workflow-runs',
                 };
                 for (let attempt = lastAttempt; attempt > 0; attempt -= 1) {
                   try {
-                    let foundGate = false;
                     // The run's final status only describes its latest attempt.
-                    for await (const jobs of readPages(github.rest.actions.listJobsForWorkflowRunAttempt, {
-                      run_id: run.id,
-                      attempt_number: attempt,
-                    }, 'jobs')) {
-                      for (const job of jobs) {
-                        const cleanPass = job.name === 'analyze' && job.steps?.some((step) =>
-                          step.name.startsWith('Bloat comparison v2 for PR #') && step.conclusion === 'success');
-                        if (job.name !== 'report-and-gate' && !cleanPass) continue;
-                        foundGate = true;
-                        inspectJob(job, { ...origin, attempt });
-                      }
+                    const jobs = await readAttemptJobs(run.id, attempt);
+                    if (cancelledBeforeReport(jobs)) {
+                      interruptedAttempts += 1;
+                      continue;
+                    }
+                    let foundGate = false;
+                    for (const job of jobs) {
+                      const cleanPass = job.name === 'analyze' && job.steps?.some((step) =>
+                        step.name.startsWith('Bloat comparison v2 for PR #') && step.conclusion === 'success');
+                      if (job.name !== 'report-and-gate' && !cleanPass) continue;
+                      foundGate = true;
+                      inspectJob(job, { ...origin, attempt });
                     }
                     if (!foundGate) unknownHistory.push({ ...origin, at: evidenceTime(run.updated_at) });
                   } catch (err) {
@@ -569,6 +615,8 @@ jobs:
                   runId: context.runId,
                   historySource: latestVerdict?.source || 'workflow-runs',
                   pagesScanned,
+                  interruptedAttempts,
+                  unlinkedForkPasses,
                   historyComplete,
                   commentsReadFailed,
                   latestMatchedRunId: latestVerdict?.runId ?? null,

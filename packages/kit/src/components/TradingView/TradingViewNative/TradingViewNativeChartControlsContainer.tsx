@@ -1,4 +1,12 @@
-import { type ReactNode, memo, useCallback, useContext, useMemo } from 'react';
+import {
+  type ReactNode,
+  memo,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
 
 import { noop } from 'lodash';
 import { useIntl } from 'react-intl';
@@ -16,6 +24,7 @@ import type {
 import type { ITradingViewChartSettingsExtraSection } from '@onekeyhq/kit/src/components/TradingView/TradingViewChartControls/chartSettings';
 import { getTradingViewTimezone } from '@onekeyhq/kit/src/components/TradingView/utils/tradingViewTimezone';
 import { showMarketChartSettingsDialog } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/MarketChartSettingsModal';
+import type { IMarketChartSettingsExtraSectionsSource } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/MarketChartSettingsModal';
 import { useHostDocument } from '@onekeyhq/shared/src/hostDocument';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
@@ -87,6 +96,30 @@ interface ITradingViewNativeChartControlsContainerProps {
   onFullscreenChange?: (isFullscreen: boolean) => void;
 }
 
+type IExtraSections =
+  | readonly ITradingViewChartSettingsExtraSection[]
+  | undefined;
+
+function createExtraSectionsSource(initialSections: IExtraSections) {
+  let sections = initialSections;
+  const listeners = new Set<() => void>();
+  const source: IMarketChartSettingsExtraSectionsSource = {
+    getSnapshot: () => sections,
+    subscribe: (onChange) => {
+      listeners.add(onChange);
+      return () => {
+        listeners.delete(onChange);
+      };
+    },
+  };
+  const update = (nextSections: IExtraSections) => {
+    if (nextSections === sections) return;
+    sections = nextSections;
+    listeners.forEach((onChange) => onChange());
+  };
+  return { source, update };
+}
+
 export const TradingViewNativeChartControlsContainer = memo(
   ({
     storageNamespace,
@@ -142,20 +175,26 @@ export const TradingViewNativeChartControlsContainer = memo(
     const mobileSettingsButton =
       layoutMode === 'mobile' && !onChartClose ? mobileSettingsControl : null;
     const hostDocument = useHostDocument();
+    // An open dialog follows the chart's sections, e.g. a section whose
+    // developer setting goes off or on in another window.
+    const [extraSections] = useState(() =>
+      createExtraSectionsSource(chartSettingsExtraSections),
+    );
+    useEffect(() => {
+      extraSections.update(chartSettingsExtraSections);
+    }, [chartSettingsExtraSections, extraSections]);
     const handleSettingsPress = useCallback(() => {
       showMarketChartSettingsDialog({
         hostDocument,
         showPreviousClose: enablePreviousClose,
         showNavigationButtons: enableNavigationButtons,
         ...(storageNamespace ? { storageNamespace } : {}),
-        ...(chartSettingsExtraSections
-          ? { extraSections: chartSettingsExtraSections }
-          : {}),
+        extraSections: extraSections.source,
       });
     }, [
-      chartSettingsExtraSections,
       enableNavigationButtons,
       enablePreviousClose,
+      extraSections,
       hostDocument,
       storageNamespace,
     ]);

@@ -20,6 +20,7 @@ import {
   formatTwapCurrentRate,
   formatTwapDuration,
   formatTwapNextPartCountdown,
+  formatTwapPartTimes,
   getTwapDurationLabelParts,
   getTwapOrderStatusBadgeConfig,
   getTwapPartStatusBadgeConfig,
@@ -210,6 +211,7 @@ describe('twapDisplayUtils', () => {
       order: baseOrder,
       walletBalance: '8240',
       allowance: '80000',
+      retainedAllowance: '12000',
     });
     expect(balanceWarning?.kind).toBe('balance');
     expect(balanceWarning?.partNumber).toBe(5);
@@ -219,18 +221,101 @@ describe('twapDisplayUtils', () => {
       order: baseOrder,
       walletBalance: '50000',
       allowance: '10000',
+      retainedAllowance: '1200000.00004',
     });
     expect(allowanceWarning?.kind).toBe('allowance');
     expect(allowanceWarning?.partNumber).toBe(5);
-    expect(allowanceWarning?.requiredApproveAmount).toBe('80000');
+    expect(allowanceWarning?.unsoldAmount).toBe('80000');
+    // The approval replaces the allowance that other open orders rely on. Its
+    // amount is neither rounded nor abbreviated.
+    expect(allowanceWarning?.deficitDisplayAmount).toBe('1,280,000.00004 USDC');
 
     expect(
       evaluateTwapNextPartWarning({
         order: baseOrder,
         walletBalance: '25000',
         allowance: '20000',
+        retainedAllowance: '12000',
       }),
     ).toBeUndefined();
+  });
+
+  describe('part times', () => {
+    const at = (date: number, hours: number, minutes: number) =>
+      new Date(2026, 11, date, hours, minutes).getTime() / 1000;
+
+    beforeEach(() => {
+      jest.useFakeTimers({ now: at(21, 9, 0) * 1000 });
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it('shows only the clock time when every part is today', () => {
+      expect(formatTwapPartTimes([at(21, 8, 0), at(21, 23, 59)])).toEqual([
+        '08:00',
+        '23:59',
+      ]);
+    });
+
+    it('dates every part once one of them is on another day', () => {
+      expect(formatTwapPartTimes([at(21, 23, 0), at(22, 0, 0)])).toEqual([
+        '12/21 23:00',
+        '12/22 00:00',
+      ]);
+      expect(formatTwapPartTimes([at(14, 4, 59), at(21, 4, 59)])).toEqual([
+        '12/14 04:59',
+        '12/21 04:59',
+      ]);
+    });
+
+    it.each([
+      ['later today', at(21, 10, 0), '10:00'],
+      ['on another day', at(24, 4, 59), '12/24 04:59'],
+    ])('says when to act on a part due %s', (_, validFrom, timeText) => {
+      const order: ISwapTwapLocalOrder = {
+        id: 'order-3',
+        networkId: 'evm--1',
+        userAddress: '0x1111111111111111111111111111111111111111',
+        twapSalt: '0x01',
+        twapStaticInput: '0x02',
+        createTxId: '0x03',
+        createdAt: validFrom * 1000,
+        fromToken: usdcToken,
+        toToken: wbtcToken,
+        fromTokenAmount: '4',
+        numberOfParts: 4,
+        timeBetweenParts: 604_800,
+        priceProtectionPercent: 5,
+      };
+      const state = resolveTwapEffectiveOrderState(order);
+      const lastState = {
+        ...state,
+        parts: state.parts.map((part) => ({
+          ...part,
+          status: ESwapTwapPartStatus.PENDING,
+        })),
+      };
+      const warning = (funds: { walletBalance: string; allowance: string }) => {
+        const result = evaluateTwapNextPartWarning({
+          order: { ...order, lastState },
+          retainedAllowance: '0',
+          ...funds,
+        });
+        return result
+          ? [result.kind, ...formatTwapPartTimes([result.validFrom])]
+          : undefined;
+      };
+      expect(warning({ walletBalance: '0', allowance: '4' })).toEqual([
+        'balance',
+        timeText,
+      ]);
+      expect(warning({ walletBalance: '4', allowance: '0' })).toEqual([
+        'allowance',
+        timeText,
+      ]);
+    });
   });
 
   it('maps status badges and fallback order state accurately', () => {
@@ -244,7 +329,7 @@ describe('twapDisplayUtils', () => {
       getTwapPartStatusBadgeConfig(ESwapTwapPartStatus.PENDING, true).badgeType,
     ).toBe('warning');
 
-    const fallbackState = resolveTwapEffectiveOrderState({
+    const order: ISwapTwapLocalOrder = {
       id: 'order-2',
       networkId: 'evm--1',
       userAddress: '0x1111111111111111111111111111111111111111',
@@ -258,16 +343,75 @@ describe('twapDisplayUtils', () => {
       numberOfParts: 6,
       timeBetweenParts: 3600,
       priceProtectionPercent: 5,
-    });
+    };
+    const fallbackState = resolveTwapEffectiveOrderState(order);
     expect(fallbackState.parts).toHaveLength(6);
     expect(fallbackState.partSellAmount).toBe('20000000000');
+
+    const cancelling = { ...order, cancelTxId: '0x04' };
+    expect(resolveTwapEffectiveOrderState(cancelling).status).toBe(
+      ESwapTwapOrderStatus.OPEN,
+    );
+    const cancelled = {
+      ...fallbackState,
+      active: false,
+      status: ESwapTwapOrderStatus.CANCELLED,
+    };
+    expect(
+      resolveTwapEffectiveOrderState({ ...cancelling, lastState: cancelled }),
+    ).toEqual(cancelled);
   });
 
-  it('formats next part countdown in minutes and hours', () => {
-    const countdown = formatTwapNextPartCountdown({
-      validFromSeconds: 1_700_002_280,
-      nowMs: 1_700_000_000_000,
-    });
-    expect(countdown).toContain('in 38 min');
+  it('localizes the next part countdown', () => {
+    const en = createIntl({ locale: 'en', messages: enMessages });
+    const zh = createIntl({ locale: 'zh-CN', messages: zhMessages });
+    const fr = createIntl({ locale: 'fr-FR', messages: frMessages });
+    const nowMs = 1_700_000_000_000;
+    const countdown = (intl: typeof en, secondsLeft: number) =>
+      formatTwapNextPartCountdown({
+        intl,
+        validFromSeconds: nowMs / 1000 + secondsLeft,
+        nowMs,
+      }).split(' · ')[1];
+    const minute = 60;
+    const hour = 60 * minute;
+
+    expect(countdown(en, 30)).toBe('in <1m');
+    expect(countdown(en, 38 * minute)).toBe('in 38m');
+    expect(countdown(en, 59 * minute + 30)).toBe('in 1h');
+    expect(countdown(en, 89 * minute + 1)).toBe('in 1h');
+    expect(countdown(en, 2 * hour + 5 * minute)).toBe('in 2h');
+
+    expect(countdown(zh, 30)).toBe('<1 分钟后');
+    expect(countdown(zh, 3 * minute)).toBe('3 分钟后');
+    expect(countdown(zh, 2 * hour + 5 * minute)).toBe('2 小时后');
+
+    expect(countdown(fr, 3 * minute)).toBe('dans 3 min');
+  });
+
+  // The clock time is shown without a date, so the days have to lead to it.
+  it.each([
+    ['tomorrow at the same time', [21, 9, 0], [22, 9, 0], '09:00 · in 1d'],
+    ['late tomorrow', [21, 0, 0], [22, 23, 0], '23:00 · in 1d'],
+    ['early in two days', [21, 23, 0], [23, 5, 0], '05:00 · in 2d'],
+    ['in a week', [21, 9, 0], [28, 9, 0], '09:00 · in 7d'],
+    ['late today', [21, 0, 10], [21, 23, 50], '23:50 · in 24h'],
+    // The clock it is compared with has milliseconds.
+    ['at midnight', [21, 23, 0, 0, 500], [23, 0, 0], '00:00 · in 2d'],
+  ])('counts calendar days: %s', (_, from, to, expected) => {
+    const at = ([date, hours, minutes, seconds = 0, ms = 0]: number[]) =>
+      new Date(2026, 11, date, hours, minutes, seconds, ms).getTime();
+    expect(
+      formatTwapNextPartCountdown({
+        intl: createIntl({ locale: 'en', messages: enMessages }),
+        validFromSeconds: at(to) / 1000,
+        nowMs: at(from),
+      }),
+    ).toBe(expected);
+  });
+
+  it('shows a placeholder when the next part has no time', () => {
+    const en = createIntl({ locale: 'en', messages: enMessages });
+    expect(formatTwapNextPartCountdown({ intl: en })).toBe('--');
   });
 });

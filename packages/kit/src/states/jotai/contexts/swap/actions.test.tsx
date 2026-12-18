@@ -5383,6 +5383,45 @@ describe('useSwapActions', () => {
     },
   );
 
+  it('puts the holdings in use last when the selector reopens without a reload', async () => {
+    mockGetSupportSwapAllAccounts.mockResolvedValue({
+      supportAccountsFetchFailed: false,
+      swapSupportAccounts: [],
+    });
+    const { Wrapper } = createWrapperWithStore(() => undefined);
+    const { result } = renderHook(() => useSwapActions().current, {
+      wrapper: Wrapper,
+    });
+    const open = (accountId: string) =>
+      act(async () => {
+        await result.current.swapLoadAllNetworkTokenList(
+          undefined,
+          accountId,
+          false,
+          'usd',
+          { background: true },
+        );
+      });
+    const accountsInOrder = () =>
+      Object.keys(
+        getSwapTokenSelectorStore().get(swapAllNetworkTokenListMapAtom()),
+      ).map((key) => key.split('__')[0]);
+
+    await open('account-1');
+    await open('account-2');
+    await open('account-3');
+    await open('account-4');
+    await open('account-1');
+
+    expect(mockGetSupportSwapAllAccounts).toHaveBeenCalledTimes(4);
+    expect(accountsInOrder()).toEqual([
+      'account-2',
+      'account-3',
+      'account-4',
+      'account-1',
+    ]);
+  });
+
   it('retries cold account discovery without caching the failure as empty', async () => {
     const cacheKey = buildSwapAllNetworkTokenListCacheKey({
       accountId: 'account-1',

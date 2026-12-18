@@ -60,6 +60,7 @@ afterEach(() => {
   globalThis.matchMedia = initialMatchMedia;
   mockOpenExtensionExpandTab.mockReset();
   mockClosePopup.mockReset();
+  jest.restoreAllMocks();
 });
 
 describe('extension Earn handoff', () => {
@@ -285,7 +286,13 @@ describe('extension Earn handoff', () => {
     await openExtensionEarnHomeInExpandTab();
     expect(mockOpenExtensionExpandTab).toHaveBeenLastCalledWith({
       path: '/defi',
-      params: { openAt: '8' },
+      params: { openAt: '9' },
+    });
+
+    await openExtensionEarnHomeInExpandTab();
+    expect(mockOpenExtensionExpandTab).toHaveBeenLastCalledWith({
+      path: '/defi',
+      params: { openAt: '10' },
     });
   });
 });

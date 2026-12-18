@@ -2669,6 +2669,24 @@ export function UniversalWithdraw({
     : checkAmountMessage;
   const hasCurrentCheckAmountAlerts =
     hasCurrentCheckAmountResult && checkAmountAlerts.length > 0;
+  // Unitas rechecks the amount after the quote selects a withdrawal path.
+  // Present that verdict and the path's tips together. A failed quote must
+  // still let the first check explain why the amount cannot be sent.
+  const syncPathFeedback =
+    isEarnDesktopDesign &&
+    isProtocolExecutedWithdraw &&
+    areWithdrawAssetsReady &&
+    !isDisabled &&
+    !isCancelWithdrawal &&
+    !isOverBalance &&
+    new BigNumber(amountForRequest).gt(0);
+  const waitForPathVerdict =
+    syncPathFeedback &&
+    !checkAmountFetchFailed &&
+    quoteSettlement.status === 'pending';
+  const showAmountError = isCheckAmountMessageError && !waitForPathVerdict;
+  const holdFormTips =
+    waitForPathVerdict || (syncPathFeedback && isCurrentCheckAmountPending);
 
   const isDisable = useMemo<boolean>(
     () =>
@@ -3058,7 +3076,11 @@ export function UniversalWithdraw({
     ) {
       shownQuoteRef.current = undefined;
     }
-    if (isTransactionConfirmationCurrent && transactionConfirmation) {
+    if (
+      !holdFormTips &&
+      isTransactionConfirmationCurrent &&
+      transactionConfirmation
+    ) {
       shownQuoteRef.current = {
         scope: summaryScope,
         path: selectedWithdrawType,
@@ -3066,6 +3088,7 @@ export function UniversalWithdraw({
       };
     }
   }, [
+    holdFormTips,
     summaryScope,
     selectedWithdrawType,
     isTransactionConfirmationCurrent,
@@ -3110,10 +3133,10 @@ export function UniversalWithdraw({
   // and came back a second later, the rows jumping up and down (QA 096).
   // Held, a tip takes no press, as a held way takes none (WD-04)
   const shownTips = getWithdrawFormTips(
-    displayConfirmation,
+    holdFormTips ? heldConfirmation : displayConfirmation,
     effectiveSelectedWithdrawPathIndex,
   );
-  const isShownTipHeld = !isTransactionConfirmationCurrent;
+  const isShownTipHeld = holdFormTips || !isTransactionConfirmationCurrent;
   const displaySelectedPath =
     displayConfirmation?.withdrawPath?.data?.confirmBoxes?.find(
       (box) => box.withdrawType === selectedWithdrawType,
@@ -3596,7 +3619,7 @@ export function UniversalWithdraw({
           intl.formatMessage({ id: ETranslations.global_withdraw })
         }
         disabled={amountInputDisabled}
-        hasError={isCheckAmountMessageError}
+        hasError={showAmountError}
         value={typedAmountValue}
         onChange={onChangeAmountValue}
         onBlur={onBlurAmountValue}
@@ -3759,7 +3782,7 @@ export function UniversalWithdraw({
   // the form needs, with Retry where one helps (GLOBAL-12), then the server's
   // warnings, then its tips
   const formLines: ReactElement[] = [];
-  if (isCheckAmountMessageError && amountErrorText) {
+  if (showAmountError && amountErrorText) {
     formLines.push(
       <WithdrawFormLine
         key="amount-error"

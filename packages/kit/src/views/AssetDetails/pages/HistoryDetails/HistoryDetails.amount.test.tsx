@@ -6,6 +6,7 @@ import { render, within } from '@testing-library/react';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { setHistoryNativeSymbol } from '@onekeyhq/shared/src/utils/historyUtils';
 import {
   buildLocalWalletHistoryAddressGate,
   gateLocalWalletHistoryDetail,
@@ -13,11 +14,13 @@ import {
 } from '@onekeyhq/shared/src/utils/privacyChainHistoryAddressGate';
 import {
   EOnChainHistoryTransferType,
+  EOnChainHistoryTxType,
   type IAccountHistoryTx,
   type IOnChainHistoryTx,
   type IOnChainHistoryTxTransfer,
 } from '@onekeyhq/shared/types/history';
 import {
+  EApproveType,
   EDecodedTxActionType,
   EDecodedTxStatus,
 } from '@onekeyhq/shared/types/tx';
@@ -118,7 +121,12 @@ jest.mock('@onekeyhq/components', () => {
     Divider: () => null,
     Icon: () => null,
     IconButton: ({ title }: { title?: string }) => <button>{title}</button>,
-    Page: Object.assign(container, { Header: () => null, Body: container }),
+    Page: Object.assign(container, {
+      Header: ({ headerTitle }: { headerTitle: string }) => (
+        <h1>{headerTitle}</h1>
+      ),
+      Body: container,
+    }),
     SizableText: container,
     Spinner: () => null,
     Stack: container,
@@ -343,6 +351,78 @@ function history(networkId: string, amount: string): IAccountHistoryTx {
     },
   };
 }
+
+it.each([
+  ['', '合约交互', ETranslations.transaction__contract_interaction],
+  ['Transfer', '合约交互', ETranslations.transaction__contract_interaction],
+  [EOnChainHistoryTxType.Send, '发送', ETranslations.global_send],
+  [EOnChainHistoryTxType.Receive, '接收', ETranslations.global_receive],
+  ['Deposit', 'Deposit', 'Deposit'],
+])(
+  'localizes cached generic headers and preserves named operations (%s)',
+  (type, label, expected) => {
+    mockHistory = history('evm--1', '0');
+    mockHistory.isLocalCreated = false;
+    const { decodedTx } = mockHistory;
+    decodedTx.payload = {
+      type: type as EOnChainHistoryTxType,
+      label,
+      value: '0',
+    };
+    decodedTx.actions = [
+      type
+        ? {
+            type: EDecodedTxActionType.FUNCTION_CALL,
+            functionCall: { from: 'a', to: 'b', functionName: label, args: [] },
+          }
+        : {
+            type: EDecodedTxActionType.UNKNOWN,
+            unknownAction: { from: 'a', to: 'b', label },
+          },
+    ];
+    const result = render(<HistoryDetails />);
+    expect(result.getByRole('heading').textContent).toBe(expected);
+  },
+);
+
+it.each([
+  ['1', EApproveType.Approve, 'Approve'],
+  ['0', EApproveType.Approve, 'Revoke ABC allowance'],
+  ['0', EApproveType.IncreaseAllowance, 'Increase ABC allowance'],
+] as const)(
+  'localizes the cached approval header for %s (%s)',
+  (amount, approveType, expected) => {
+    mockHistory = history('evm--1', '0');
+    mockHistory.isLocalCreated = false;
+    const { decodedTx } = mockHistory;
+    const label = '授权';
+    decodedTx.payload = {
+      type: EOnChainHistoryTxType.Approve,
+      label,
+      value: '0',
+    };
+    decodedTx.actions = [
+      {
+        type: EDecodedTxActionType.TOKEN_APPROVE,
+        tokenApprove: {
+          label,
+          amount,
+          approveType,
+          from: 'a',
+          to: 'b',
+          spender: 'b',
+          symbol: 'ABC',
+          name: 'ABC',
+          decimals: 18,
+          tokenIdOnNetwork: 'abc',
+          isInfiniteAmount: false,
+        },
+      },
+    ];
+    const result = render(<HistoryDetails />);
+    expect(result.getByRole('heading').textContent).toBe(expected);
+  },
+);
 
 it('continues to show an exact known payment and its fiat value', () => {
   mockHistory = history('xmr--0', '1');
@@ -773,6 +853,16 @@ it.each(['evm--1', 'evm--169'])(
     expect(result.getByText('0.007').getAttribute('data-unit')).toBe('ETH');
   },
 );
+
+// OK-69449: opened from the list, which has read the native asset, the fee shows before the detail's own lookup answers.
+it('shows the fee on open with the native asset the history list read', () => {
+  mockHistory = history('evm--56', '1');
+  mockHistory.decodedTx.totalFeeInNative = '0.007';
+  mockNativeSymbol = undefined;
+  setHistoryNativeSymbol('evm--56', 'BNB');
+  const result = render(<HistoryDetails />);
+  expect(result.getByText('0.007').getAttribute('data-unit')).toBe('BNB');
+});
 
 it('waits for the native asset on an unknown network', () => {
   mockHistory = history('evm--12345678', '1');

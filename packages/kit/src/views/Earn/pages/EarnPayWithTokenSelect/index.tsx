@@ -7,7 +7,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import type { ReactNode } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 
 import { useIsFocused } from '@react-navigation/core';
 import { useNavigation } from '@react-navigation/native';
@@ -25,7 +25,6 @@ import {
   Notice,
   Page,
   SizableText,
-  Skeleton,
   Stack,
   Toast,
   XStack,
@@ -44,19 +43,25 @@ import { TokenListItem } from '@onekeyhq/kit/src/components/TokenListItem';
 import { TokenSelectorLpTokenSwitch } from '@onekeyhq/kit/src/components/TokenSelectorFilter';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useAppRoute } from '@onekeyhq/kit/src/hooks/useAppRoute';
-import { useDebounce } from '@onekeyhq/kit/src/hooks/useDebounce';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { openTokenDetailsUrl } from '@onekeyhq/kit/src/utils/explorerUtils';
 import { convertFiat } from '@onekeyhq/kit/src/utils/fiatConvert';
 import useConfigurableChainSelector from '@onekeyhq/kit/src/views/ChainSelector/hooks/useChainSelector';
 import SwapPopularTokenGroup from '@onekeyhq/kit/src/views/Swap/components/SwapPopularTokenGroup';
+import { SwapTokenContractLookupSuggestions } from '@onekeyhq/kit/src/views/Swap/components/SwapTokenContractLookupSuggestions';
 import { SwapTokenSelectorDesktop } from '@onekeyhq/kit/src/views/Swap/components/SwapTokenSelectorDesktop';
+import { SwapTokenSelectListSkeleton } from '@onekeyhq/kit/src/views/Swap/components/SwapTokenSelectorDesktop/SwapTokenSelectListSkeleton';
 import {
   buildSwapTokenSelectorAssetNetworks,
   getSwapTokenSelectorTokenKey,
 } from '@onekeyhq/kit/src/views/Swap/components/SwapTokenSelectorDesktop/SwapTokenSelectorDesktop.utils';
+import { resolveSwapTokenSearchNetworkId } from '@onekeyhq/kit/src/views/Swap/hooks/swapTokenFetchParamsUtils';
+import { useSwapTokenContractLookup } from '@onekeyhq/kit/src/views/Swap/hooks/useSwapTokenContractLookup';
 import { useSwapTokenRiskCheck } from '@onekeyhq/kit/src/views/Swap/hooks/useSwapTokenRiskCheck';
 import { buildServerAuthoritativeSearchResults } from '@onekeyhq/kit/src/views/Swap/hooks/useSwapTokens.utils';
+import { useSwapTokenSelectorSearch } from '@onekeyhq/kit/src/views/Swap/hooks/useSwapTokenSelectorSearch';
+import { groupSwapSearchTokensBySelectedNetwork } from '@onekeyhq/kit/src/views/Swap/pages/modal/SwapTokenSelectModal.utils';
+import { getSwapTokenContractKeyword } from '@onekeyhq/kit/src/views/Swap/utils/swapTokenContractLookupUtils';
 import {
   EJotaiContextStoreNames,
   useCurrencyPersistAtom,
@@ -79,7 +84,12 @@ import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import tokenRebaseUtils from '@onekeyhq/shared/src/utils/tokenRebaseUtils';
 import { isTokenContractAddressKeywords } from '@onekeyhq/shared/src/utils/tokenSelectorCrossNetworkUtils';
+import { SWAP_LP_TOKEN_FILTER_SERVER_SUPPORTED } from '@onekeyhq/shared/src/utils/tokenSelectorFilterUtils';
 import { swapPopularTokens } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
+import {
+  ESwapFetchCancelCause,
+  ESwapTabSwitchType,
+} from '@onekeyhq/shared/types/swap/types';
 import type {
   ISwapNetwork,
   ISwapToken,
@@ -112,12 +122,15 @@ import {
   matchesPayTokenKeyword,
   normalizeEarnPayTokenAddress,
 } from '../EarnRouter/earnRouter.utils';
+import { getEarnPayWithPickerModalSize } from '../EarnRouter/earnRouterModalSize';
 import {
-  EARN_PAY_WITH_PICKER_ACROSS_WIDTH,
-  EARN_PAY_WITH_PICKER_SIZE,
-} from '../EarnRouter/earnRouterModalSize';
-import { PAY_WITH_TRIGGER_TEST_ID } from '../EarnRouter/EarnRouterPayWith';
+  PAY_WITH_TRIGGER_TEST_ID,
+  getCachedPayWithSwapNetworks,
+} from '../EarnRouter/EarnRouterPayWith';
 
+import { getPayWithNetworkTokens } from './payWithNetworkTokens';
+
+import type { NativeListRef } from '@onekeyfe/react-native-native-list';
 import type { FlatList } from 'react-native';
 
 type ITokenItem = IEarnPayWithToken | IFuseResult<IEarnPayWithToken>;
@@ -130,7 +143,6 @@ const getPayWithTokenKey = (item: ITokenItem) => {
   return payWithAccountId ? `${payWithAccountId}:${tokenKey}` : tokenKey;
 };
 
-const LOADING_ROW_COUNT = 5;
 // The rows drawn as the list first shows, in this long after it, fade in:
 // from dim, so no frame between the placeholder rows and them is blank
 const ROWS_REVEAL_MS = 300;
@@ -148,10 +160,9 @@ const isNoOwnerCurrent = () => true;
 // The phone's row of network icons before the one that opens them all
 const PHONE_VISIBLE_NETWORKS = 5;
 
-// The token search: the hidden network column's comes first
 const findPickerSearch = (screen?: HTMLElement) =>
-  Array.from(screen?.querySelectorAll('input') ?? []).find(
-    (input) => input.offsetParent !== null,
+  screen?.querySelector<HTMLInputElement>(
+    '[data-testid="swap-token-selector-token-search"]',
   );
 
 const focusPickerSearch = (screen?: HTMLElement) => {
@@ -160,26 +171,6 @@ const focusPickerSearch = (screen?: HTMLElement) => {
 
 const isFocusOnPage = () =>
   !document.activeElement || document.activeElement === document.body;
-
-function ListSkeleton() {
-  return (
-    <>
-      {Array.from({ length: LOADING_ROW_COUNT }).map((_, index) => (
-        <ListItem key={`earn-pay-with-skeleton-${index}`}>
-          <Skeleton w="$10" h="$10" radius="round" />
-          <YStack>
-            <YStack py="$1">
-              <Skeleton h="$4" w="$32" />
-            </YStack>
-            <YStack py="$1">
-              <Skeleton h="$3" w="$24" />
-            </YStack>
-          </YStack>
-        </ListItem>
-      ))}
-    </>
-  );
-}
 
 // The phone's empty list, the selector's own as Swap's: a search icon and
 // one line (P453, P454)
@@ -252,12 +243,8 @@ function useLockedNetwork(networkId: string) {
   return result ?? getPayWithPickerNetwork(networkId);
 }
 
-/**
- * Pay with's token picker: Swap's picker kept to the deposit's network, with
- * no network to switch to. Every token on the network shows, the wallet's
- * with their balances, as in Swap, and the wallet's tokens Pay with offers
- * even where Swap files them under DeFi tokens
- */
+// Swap owns desktop selection and search interactions. The form owns the
+// eligible payment accounts, verified balances and final selection.
 function EarnPayWithTokenSelectPage() {
   const earnCopy = useEarnDesktopHomeCopy();
   const intl = useIntl();
@@ -332,24 +319,46 @@ function EarnPayWithTokenSelectPage() {
     useTokenSelectorFilterPersistAtom();
   const listViewRef = useRef<FlatList<ITokenItem>>(null);
   const useDesktopTokenSelector = useIsEarnDesktopDesign();
+  const nativeListRef = useRef<NativeListRef>(null);
+  const {
+    input: searchInput,
+    onChangeText: setSearchInput,
+    requestedSearchKeyword: keyword,
+    rowSearchKeyword,
+    isSearchKeywordSettling: isSearchSettling,
+    searchRound,
+    leaveFavorites,
+    favorites,
+  } = useSwapTokenSelectorSearch(
+    useDesktopTokenSelector,
+    useDesktopTokenSelector ? undefined : SEARCH_DEBOUNCE_MS,
+  );
   // The phone design's selector (P420, P451-P454), with the Earn sheet's
   // phase; with the phase off, the phone keeps Swap's picker as it was
   const isPhoneDesign = useIsEarnPhoneSheet();
 
-  // Across networks (the Earn window, 11-05): Swap's networks in a column,
-  // All Networks listing what the wallet holds on each; a token elsewhere
-  // is bridged to the deposit's network. Else the deposit's network alone
-  const { result: swapNetworks = NO_NETWORKS, isLoading: isLoadingNetworks } =
-    usePromiseResult(
-      async () =>
-        acrossNetworks
-          ? backgroundApiProxy.serviceSwap
-              .fetchSwapNetworks()
-              .catch(() => NO_NETWORKS)
+  // The route determines the layout. Only the contents of the left column
+  // depend on the catalog, which the form usually has already loaded.
+  const {
+    result: swapNetworks,
+    isLoading: isLoadingNetworks,
+    run: retryNetworks,
+  } = usePromiseResult(
+    async () =>
+      acrossNetworks
+        ? backgroundApiProxy.serviceSwap
+            .fetchSwapNetworks()
+            .catch(() => NO_NETWORKS)
+        : NO_NETWORKS,
+    [acrossNetworks],
+    {
+      initResult:
+        acrossNetworks && useDesktopTokenSelector
+          ? (getCachedPayWithSwapNetworks() ?? NO_NETWORKS)
           : NO_NETWORKS,
-      [acrossNetworks],
-      { watchLoading: true },
-    );
+      watchLoading: true,
+    },
+  );
   // Swap's own entry for every network, as its picker builds it, named in
   // the app's own words as the Earn window's token selector names it
   const allNetworksLabel = intl.formatMessage({
@@ -396,22 +405,47 @@ function EarnPayWithTokenSelectPage() {
     [acrossNetworks, heldTokens, networkId, payTokenAddresses],
   );
   // The wallet's account on the network listed, for its balances there
-  const selectedListAccountId =
-    acrossNetworks && selectedToken?.networkId === networkId
-      ? selectedToken.payWithAccountId
-      : undefined;
-  const accountId =
-    networkId === depositNetworkId
-      ? depositAccountId
-      : (selectedListAccountId ?? accountIdByNetwork?.[networkId] ?? '');
-  const payWithAccountId =
-    acrossNetworks && !isAllNetworksView ? accountId : '';
+  const getPayerId = useCallback(
+    (id: string) => {
+      if (id === depositNetworkId) return depositAccountId;
+      const selectedId =
+        acrossNetworks && selectedToken?.networkId === id
+          ? selectedToken.payWithAccountId
+          : undefined;
+      return selectedId ?? accountIdByNetwork?.[id] ?? '';
+    },
+    [
+      accountIdByNetwork,
+      acrossNetworks,
+      depositAccountId,
+      depositNetworkId,
+      selectedToken,
+    ],
+  );
+  const accountId = isAllNetworksView ? '' : getPayerId(networkId);
+  const heldByPayer = useMemo(
+    () => new Map(heldTokens?.map((item) => [getPayWithTokenKey(item), item])),
+    [heldTokens],
+  );
   const withPayWithAccount = useCallback(
-    (token: IEarnPayWithToken): IEarnPayWithToken =>
-      payWithAccountId && token.networkId === networkId
-        ? { ...token, payWithAccountId }
-        : token,
-    [networkId, payWithAccountId],
+    (token: IEarnPayWithToken): IEarnPayWithToken => {
+      // Only the form can supply a payer identity. A directory result may
+      // supply the token, never a different wallet or derivation.
+      const payer =
+        acrossNetworks && token.payWithAccountId
+          ? heldByPayer.get(getPayWithTokenKey(token))
+          : undefined;
+      const payWithAccountId = acrossNetworks
+        ? (payer?.payWithAccountId ?? getPayerId(token.networkId)) || undefined
+        : undefined;
+      if (
+        payWithAccountId === token.payWithAccountId &&
+        payer?.payerLabel === token.payerLabel
+      )
+        return token;
+      return { ...token, payWithAccountId, payerLabel: payer?.payerLabel };
+    },
+    [acrossNetworks, getPayerId, heldByPayer],
   );
   const selectorScopeKey = JSON.stringify([
     route.key,
@@ -421,18 +455,26 @@ function EarnPayWithTokenSelectPage() {
     networkId,
     ownerScope,
   ]);
-  const handleSelectNetwork = useCallback((item: ISwapNetwork) => {
-    setListNetworkId(item.networkId);
-    listViewRef.current?.scrollToOffset({ offset: 0, animated: false });
-  }, []);
+  const handleSelectNetwork = useCallback(
+    (item: ISwapNetwork) => {
+      leaveFavorites();
+      setListNetworkId(item.networkId);
+      nativeListRef.current?.scrollToOffset({ offset: 0, animated: false });
+      listViewRef.current?.scrollToOffset({ offset: 0, animated: false });
+    },
+    [leaveFavorites],
+  );
 
   const network = useLockedNetwork(
     isAllNetworksView ? depositNetworkId : networkId,
   );
-  const supportsLpFilter = isPayWithPickerLpFilterShown({
-    networkId,
-    network,
-  });
+  const supportsLpFilter =
+    useDesktopTokenSelector && isAllNetworksView
+      ? SWAP_LP_TOKEN_FILTER_SERVER_SUPPORTED
+      : isPayWithPickerLpFilterShown({
+          networkId,
+          network,
+        });
   const showLpTokenFilterSwitch = supportsLpFilter && !usdAiOnly;
   const showLpTokensOnly = showLpTokenFilterSwitch
     ? tokenSelectorFilter.swapShowLpTokensOnly
@@ -444,6 +486,7 @@ function EarnPayWithTokenSelectPage() {
         ...prev,
         swapShowLpTokensOnly: value,
       }));
+      nativeListRef.current?.scrollToOffset({ offset: 0, animated: false });
       listViewRef.current?.scrollToOffset({ offset: 0, animated: false });
     },
     [setTokenSelectorFilter],
@@ -452,7 +495,9 @@ function EarnPayWithTokenSelectPage() {
   // The rows, the costly part to draw, come a frame after the picker: its
   // frame (title, search, placeholder rows) shows at once with the modal's
   // fade and scale, and the rows fade in after it
-  const [isListShown, setIsListShown] = useState(!platformEnv.isRuntimeBrowser);
+  const [isListShown, setIsListShown] = useState(
+    useDesktopTokenSelector || !platformEnv.isRuntimeBrowser,
+  );
   const rowsFadeInRef = useRef(false);
   useEffect(() => {
     if (isListShown) {
@@ -478,19 +523,32 @@ function EarnPayWithTokenSelectPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const [searchInput, setSearchInput] = useState('');
-  const [networkSearch, setNetworkSearch] = useState('');
-  const typedKeyword = searchInput.trim();
-  const debouncedKeyword = useDebounce(typedKeyword, SEARCH_DEBOUNCE_MS);
-  // A cleared field shows the full list again at once, as in Swap
-  const keyword = typedKeyword ? debouncedKeyword : '';
-  const isSearchSettling = typedKeyword !== keyword;
+  // Search text that is 32-byte hex may be a private key and is not searched:
+  // the list is asked for without it, and the text is matched against that
+  // list on the device (below)
+  const requestKeyword = getSwapTokenContractKeyword(keyword) ? '' : keyword;
+  const allNetworksId =
+    useDesktopTokenSelector && acrossNetworks
+      ? allNetwork?.networkId
+      : undefined;
+  const searchNetworkId = resolveSwapTokenSearchNetworkId({
+    selectedNetworkId: networkId,
+    keywords: requestKeyword,
+    allNetworksId,
+    swapType: ESwapTabSwitchType.SWAP,
+  });
+  const queryAllNetworks = Boolean(
+    allNetworksId && searchNetworkId === allNetworksId,
+  );
+  const pendingSearch = useDesktopTokenSelector && isSearchSettling;
+  const requestedRound =
+    requestKeyword && useDesktopTokenSelector ? searchRound : undefined;
   const handlePaste = useCallback(async () => {
     const text = await getClipboard();
     if (text) {
       setSearchInput(text.trim());
     }
-  }, [getClipboard]);
+  }, [getClipboard, setSearchInput]);
 
   // The wallet's address on the network, so the list carries its balances
   const { result: readAccount, run: retryAccount } =
@@ -529,15 +587,21 @@ function EarnPayWithTokenSelectPage() {
   const currencyId = settingsPersist.currencyInfo.id;
   const request = useMemo(
     () =>
-      accountAddress === undefined || !network || isAllNetworksView
+      accountAddress === undefined ||
+      !network ||
+      (isAllNetworksView && !queryAllNetworks) ||
+      pendingSearch
         ? undefined
         : {
-            accountId,
-            networkId,
-            accountAddress,
+            accountId: queryAllNetworks ? '' : accountId,
+            networkId: queryAllNetworks
+              ? getNetworkIdsMap().onekeyall
+              : networkId,
+            accountAddress: queryAllNetworks ? '' : accountAddress,
             lpToken: requestLpToken,
             currencyId,
-            keyword,
+            keyword: requestKeyword,
+            searchRound: requestedRound,
             ...(externalOwner
               ? {
                   ownerScope,
@@ -551,7 +615,10 @@ function EarnPayWithTokenSelectPage() {
       accountId,
       currencyId,
       isAllNetworksView,
-      keyword,
+      queryAllNetworks,
+      pendingSearch,
+      requestKeyword,
+      requestedRound,
       network,
       networkId,
       requestLpToken,
@@ -576,12 +643,20 @@ function EarnPayWithTokenSelectPage() {
     let tokens: ISwapToken[];
     try {
       tokens = await fetchTokens();
-    } catch {
-      // Cancelled: by a newer request here, whose answer replaces this
-      // one, or by Swap's own, which shares the request; the latest one
-      // asks once more
+    } catch (error) {
       if (lastRequestKeyRef.current !== requestKey) {
         return undefined;
+      }
+      // Swap may cancel a shared read. An actual search failure already
+      // raised a toast in the service, so leave retry to the user.
+      if (
+        request.searchRound !== undefined &&
+        !(
+          error instanceof Error &&
+          error.cause === ESwapFetchCancelCause.SWAP_TOKENS_CANCEL
+        )
+      ) {
+        return { requestKey, tokens: [], hasError: true };
       }
       await timerUtils.wait(RETRY_AFTER_CANCEL_MS);
       if (lastRequestKeyRef.current !== requestKey) {
@@ -592,8 +667,11 @@ function EarnPayWithTokenSelectPage() {
       } catch {
         return {
           requestKey,
-          tokens: (!keyword && payWithPickerTokenLists.get(requestKey)) || [],
-          hasError: Boolean(externalOwner),
+          tokens:
+            (!requestKeyword && payWithPickerTokenLists.get(requestKey)) || [],
+          hasError: Boolean(
+            externalOwner || requestKeyword || queryAllNetworks,
+          ),
         };
       }
     }
@@ -605,9 +683,7 @@ function EarnPayWithTokenSelectPage() {
     )
       return undefined;
     return { requestKey, tokens };
-  }, [externalOwner, keyword, request, requestKey]);
-  // The answer to this request; before it, the last full list of the network
-  // shows at once, as Swap shows its last complete list
+  }, [externalOwner, queryAllNetworks, request, requestKey, requestKeyword]);
   // The wallet's tokens on every network, in the currency the app shows,
   // each with its network's logo: All Networks lists them, and the column
   // sums them by network
@@ -679,17 +755,42 @@ function EarnPayWithTokenSelectPage() {
         : NO_ASSET_NETWORKS,
     [acrossNetworks, columnNetworks, heldSwapTokens],
   );
-  const answered = isAllNetworksView || result?.requestKey === requestKey;
+  const answered =
+    (isAllNetworksView && !queryAllNetworks) ||
+    Boolean(requestKey && result?.requestKey === requestKey);
   const cachedTokens =
-    requestKey && !keyword
+    requestKey && !requestKeyword
       ? payWithPickerTokenLists.get(requestKey)
       : undefined;
-  let listTokens = answered ? result?.tokens : cachedTokens;
-  if (isAllNetworksView) {
-    listTokens = keyword
-      ? heldSwapTokens.filter((token) => matchesPayTokenKeyword(token, keyword))
-      : heldSwapTokens;
-  }
+  const requestTokens = answered ? result?.tokens : cachedTokens;
+  const networkRows = useMemo(() => {
+    if (queryAllNetworks) {
+      if (!requestTokens && (keyword || requestLpToken)) return undefined;
+      return getPayWithNetworkTokens({
+        tokens: requestTokens ?? NO_TOKENS,
+        held: heldSwapTokens,
+        networks: columnNetworks,
+        keyword,
+        lpToken: requestLpToken,
+      });
+    }
+    if (isAllNetworksView) {
+      return keyword
+        ? heldSwapTokens.filter((token) =>
+            matchesPayTokenKeyword(token, keyword),
+          )
+        : heldSwapTokens;
+    }
+    return requestTokens;
+  }, [
+    columnNetworks,
+    heldSwapTokens,
+    isAllNetworksView,
+    keyword,
+    queryAllNetworks,
+    requestLpToken,
+    requestTokens,
+  ]);
 
   // With DeFi tokens off, the wallet's tokens Swap files there, read beside
   // the list: the ones Pay with offers (sUSDe, sUSD3) show in it, in a search
@@ -700,7 +801,8 @@ function EarnPayWithTokenSelectPage() {
       requestLpToken === false &&
       accountAddress &&
       hasPayTokens &&
-      !isAllNetworksView
+      !isAllNetworksView &&
+      !queryAllNetworks
         ? {
             accountId,
             networkId,
@@ -721,6 +823,7 @@ function EarnPayWithTokenSelectPage() {
       currencyId,
       hasPayTokens,
       isAllNetworksView,
+      queryAllNetworks,
       networkId,
       requestLpToken,
       externalOwner,
@@ -758,6 +861,105 @@ function EarnPayWithTokenSelectPage() {
         ? heldDeFiResult.tokens
         : payWithPickerHeldDeFiLists.get(heldDeFiKey);
   }
+  // Hex64 input never goes to the search endpoint. Only the explicit
+  // per-network lookup below may query that contract.
+  const fullList = requestKeyword ? undefined : requestTokens;
+  // While the switch is off, the list shows only those of the wallet's DeFi
+  // tokens that Pay with offers. A match by contract follows the same rule.
+  const offeredHeldDeFiTokens = useMemo(
+    () =>
+      heldDeFiTokens &&
+      listWithPayTokens({
+        list: NO_TOKENS,
+        candidates: heldDeFiTokens,
+        payTokenAddresses: scopedPayTokenAddresses,
+      }),
+    [heldDeFiTokens, scopedPayTokenAddresses],
+  );
+  const contractKnownTokenSources = useMemo(
+    () =>
+      requestLpToken
+        ? [fullList]
+        : [
+            allNetworksId
+              ? heldSwapTokens
+              : heldSwapTokens.filter((token) => token.networkId === networkId),
+            offeredHeldDeFiTokens,
+            fullList,
+            ...(allNetworksId
+              ? columnNetworks.map((item) => swapPopularTokens[item.networkId])
+              : [swapPopularTokens[networkId]]),
+          ],
+    [
+      allNetworksId,
+      columnNetworks,
+      fullList,
+      heldSwapTokens,
+      networkId,
+      offeredHeldDeFiTokens,
+      requestLpToken,
+    ],
+  );
+  const contractLookupNetworks = useMemo(() => {
+    if (
+      accountAddress === undefined ||
+      requestLpToken ||
+      (isAllNetworksView && !allNetworksId)
+    )
+      return [];
+    const current = {
+      networkId,
+      name: network?.name,
+      logoURI: network?.logoURI,
+      accountAddress: accountAddress || undefined,
+      accountId: accountAddress ? accountId : undefined,
+    };
+    return allNetworksId
+      ? columnNetworks.map((item) =>
+          item.networkId === networkId
+            ? current
+            : {
+                networkId: item.networkId,
+                name: item.name,
+                logoURI: item.logoURI,
+              },
+        )
+      : [current];
+  }, [
+    accountAddress,
+    accountId,
+    allNetworksId,
+    columnNetworks,
+    isAllNetworksView,
+    network,
+    networkId,
+    requestLpToken,
+  ]);
+  const isContractAnswerCurrent = useCallback(
+    async () =>
+      !externalOwner ||
+      (externalOwner.isCurrent() &&
+        (await externalOwner.verifyCurrent()) &&
+        externalOwner.isCurrent()),
+    [externalOwner],
+  );
+  const contractLookup = useSwapTokenContractLookup({
+    keywords: keyword,
+    enabled: !isAllNetworksView || Boolean(allNetworksId),
+    knownTokenSources: contractKnownTokenSources,
+    networks: contractLookupNetworks,
+    protocol: ESwapTabSwitchType.SWAP,
+    currency: currencyId,
+    isAnswerCurrent: isContractAnswerCurrent,
+  });
+  const {
+    contractAddress: lookupContractAddress,
+    suggestions: lookupSuggestions,
+    lookUp: lookUpByContract,
+  } = contractLookup;
+  const listTokens = lookupContractAddress
+    ? contractLookup.tokens
+    : networkRows;
   const hasAddressError = Boolean(
     externalOwner &&
     !isAllNetworksView &&
@@ -766,20 +968,24 @@ function EarnPayWithTokenSelectPage() {
     !readAccount.address,
   );
   const hasTokenReadError = Boolean(
-    externalOwner &&
-    ((requestKey && result?.requestKey === requestKey && result.hasError) ||
-      (heldDeFiKey &&
-        heldDeFiResult?.heldDeFiKey === heldDeFiKey &&
-        heldDeFiResult.hasError)),
+    (requestKey && result?.requestKey === requestKey && result.hasError) ||
+    (heldDeFiKey &&
+      heldDeFiResult?.heldDeFiKey === heldDeFiKey &&
+      heldDeFiResult.hasError),
   );
   // The rows show once both are in: Pay with's tokens go in among the
   // wallet's, and coming later they would push the rows under them down
   const shownTokens = useMemo(() => {
-    if (hasAddressError || hasTokenReadError) return NO_TOKENS;
+    if (pendingSearch || hasAddressError || hasTokenReadError) return NO_TOKENS;
     if (!listTokens || !heldDeFiTokens) {
       return undefined;
     }
-    if (!heldDeFiTokens.length || !scopedPayTokenAddresses.length) {
+    if (
+      queryAllNetworks ||
+      lookupContractAddress ||
+      !heldDeFiTokens.length ||
+      !scopedPayTokenAddresses.length
+    ) {
       return listTokens;
     }
     return listWithPayTokens({
@@ -792,6 +998,9 @@ function EarnPayWithTokenSelectPage() {
       payTokenAddresses: scopedPayTokenAddresses,
     });
   }, [
+    pendingSearch,
+    queryAllNetworks,
+    lookupContractAddress,
     hasAddressError,
     hasTokenReadError,
     heldDeFiTokens,
@@ -806,23 +1015,29 @@ function EarnPayWithTokenSelectPage() {
     const list = shownTokens ?? NO_TOKENS;
     const tokens = usdAiOnly ? list.filter(acceptsToken) : list;
     return tokens.map((token) => {
-      const current = withPayWithAccount(
-        !isAllNetworksView && accountId === depositAccountId
-          ? withVerifiedBalance(token)
-          : token,
-      );
-      return current.networkLogoURI || !networkLogoURI
-        ? current
-        : { ...current, networkLogoURI };
+      const current = withVerifiedBalance(withPayWithAccount(token));
+      const logoURI =
+        current.networkId === networkId && !isAllNetworksView
+          ? networkLogoURI
+          : columnNetworks.find((item) => item.networkId === current.networkId)
+              ?.logoURI;
+      return {
+        ...current,
+        networkLogoURI: current.networkLogoURI || logoURI,
+        ...(useDesktopTokenSelector && current.isNative && current.payerLabel
+          ? { name: current.payerLabel }
+          : {}),
+      };
     });
   }, [
     acceptsToken,
-    accountId,
-    depositAccountId,
+    columnNetworks,
     isAllNetworksView,
+    networkId,
     networkLogoURI,
     shownTokens,
     usdAiOnly,
+    useDesktopTokenSelector,
     withPayWithAccount,
     withVerifiedBalance,
   ]);
@@ -832,7 +1047,7 @@ function EarnPayWithTokenSelectPage() {
     shouldSort: false,
     keys: ['symbol', 'name', 'contractAddress', 'subtitles'],
   });
-  const displayTokens = useMemo<ITokenItem[]>(() => {
+  const matchedTokens = useMemo<ITokenItem[]>(() => {
     if (!keyword) {
       return badgedTokens;
     }
@@ -841,6 +1056,28 @@ function EarnPayWithTokenSelectPage() {
     );
     return buildServerAuthoritativeSearchResults(badgedTokens, matchesByToken);
   }, [badgedTokens, fuseTokens, keyword]);
+  const { tokens: displayTokens, otherNetworkStartIndex } = useMemo(
+    () =>
+      groupSwapSearchTokensBySelectedNetwork({
+        tokens: matchedTokens,
+        selectedNetworkId:
+          !isAllNetworksView &&
+          (queryAllNetworks || (allNetworksId && lookupContractAddress))
+            ? networkId
+            : undefined,
+        getNetworkId: (item) => getRawToken(item).networkId,
+      }),
+    [
+      allNetworksId,
+      isAllNetworksView,
+      lookupContractAddress,
+      matchedTokens,
+      networkId,
+      queryAllNetworks,
+    ],
+  );
+  // For 32-byte hex too: no lookup is offered before the list it is matched
+  // against is in
   const listLoading = !answered || isSearchSettling || !heldDeFiTokens;
 
   const popularTokens = useMemo(() => {
@@ -848,18 +1085,19 @@ function EarnPayWithTokenSelectPage() {
       ? NO_TOKENS
       : (swapPopularTokens[networkId] ?? []);
     if (usdAiOnly) return tokens.filter(acceptsToken);
-    return payWithAccountId ? tokens.map(withPayWithAccount) : tokens;
+    return acrossNetworks ? tokens.map(withPayWithAccount) : tokens;
   }, [
     acceptsToken,
     isAllNetworksView,
     networkId,
-    payWithAccountId,
+    acrossNetworks,
     usdAiOnly,
     withPayWithAccount,
   ]);
   const showPopularTokens =
     popularTokens.length > 0 &&
     !keyword &&
+    !pendingSearch &&
     !hasAddressError &&
     !hasTokenReadError;
   // One note above the first token with no price, as Swap has it
@@ -867,7 +1105,11 @@ function EarnPayWithTokenSelectPage() {
     () =>
       displayTokens.findIndex((item) => {
         const raw = getRawToken(item);
-        return !raw.price || new BigNumber(raw.price).isZero();
+        // A popular token matched by its contract comes from the static list,
+        // which carries no price
+        return (
+          !raw.isPopular && (!raw.price || new BigNumber(raw.price).isZero())
+        );
       }),
     [displayTokens],
   );
@@ -1010,8 +1252,33 @@ function EarnPayWithTokenSelectPage() {
 
   const checkRiskToken = useSwapTokenRiskCheck();
   const handleSelectToken = useCallback(
-    async (token: IEarnPayWithToken) => {
-      if (!acceptsToken(token)) return;
+    async (picked: IEarnPayWithToken, isFavoriteCurrent?: () => boolean) => {
+      if (!acceptsToken(picked) || pendingSearch) return;
+      if (
+        useDesktopTokenSelector &&
+        picked.networkId !== depositNetworkId &&
+        (!acrossNetworks ||
+          !columnNetworks.some((item) => item.networkId === picked.networkId))
+      )
+        return;
+      // Favorite details are refreshed without a payer. Restore the same
+      // holding the watchlist used to display the balance, including BTC.
+      const payer = isFavoriteCurrent
+        ? heldSwapTokens.find(
+            (item) =>
+              getSwapTokenSelectorTokenKey(item) ===
+              getSwapTokenSelectorTokenKey(picked),
+          )
+        : undefined;
+      const token = withPayWithAccount(
+        payer
+          ? {
+              ...picked,
+              payWithAccountId: payer.payWithAccountId,
+              payerLabel: payer.payerLabel,
+            }
+          : picked,
+      );
       if (
         externalOwner &&
         (ownerSelectionPending.current || !screenNavigation.isFocused())
@@ -1063,7 +1330,11 @@ function EarnPayWithTokenSelectPage() {
                 (fromRisk ? !isRiskFocused() : !screenNavigation.isFocused()))
             )
               return;
-            if (!acceptsToken(token)) return;
+            if (
+              !acceptsToken(token) ||
+              (!fromRisk && isFavoriteCurrent && !isFavoriteCurrent())
+            )
+              return;
             ownerSelectionRevision.current += 1;
             navigation.popStack();
             onSelect(token);
@@ -1074,6 +1345,7 @@ function EarnPayWithTokenSelectPage() {
         // Swap's risk reminder, in this modal as in Swap's: its OK closes the
         // two together, its Cancel goes back to the list
         if (await checkRiskToken(token)) {
+          if (isFavoriteCurrent && !isFavoriteCurrent()) return;
           if (
             externalOwner &&
             (!isSelectionCurrent() || !screenNavigation.isFocused())
@@ -1096,6 +1368,11 @@ function EarnPayWithTokenSelectPage() {
     [
       acceptsToken,
       acrossNetworks,
+      columnNetworks,
+      depositNetworkId,
+      heldSwapTokens,
+      pendingSearch,
+      withPayWithAccount,
       checkRiskToken,
       externalOwner,
       intl,
@@ -1216,7 +1493,7 @@ function EarnPayWithTokenSelectPage() {
         <PickerRow fadesIn={rowsFadeInRef.current}>
           {searchTitle && index === 0 ? (
             <SizableText
-              size={useDesktopTokenSelector ? '$bodyMdMedium' : '$bodyMd'}
+              size="$bodyMd"
               color="$textSubdued"
               px="$5"
               pt="$3"
@@ -1226,11 +1503,7 @@ function EarnPayWithTokenSelectPage() {
             </SizableText>
           ) : null}
           {alertIndex === index ? (
-            <Stack
-              pt={useDesktopTokenSelector ? '$0' : '$3'}
-              pb={useDesktopTokenSelector ? '$0' : '$2'}
-              mx={useDesktopTokenSelector ? '$4' : '$0'}
-            >
+            <Stack pt="$3" pb="$2" mx="$0">
               <Notice
                 fullBleed
                 type="default"
@@ -1243,7 +1516,6 @@ function EarnPayWithTokenSelectPage() {
           ) : null}
           <TokenListItem
             {...tokenItem}
-            {...(useDesktopTokenSelector ? { mx: '$4', px: '$1' } : {})}
             // The menu's dots end 20 px in, as the page's other edges do
             {...(isPhoneDesign ? { pr: '$0.5' } : {})}
             {...(isSelected ? { bg: '$bgHover' } : undefined)}
@@ -1294,7 +1566,6 @@ function EarnPayWithTokenSelectPage() {
       searchTitle,
       selectedToken,
       settingsPersist.currencyInfo.symbol,
-      useDesktopTokenSelector,
     ],
   );
   // The phone's row of networks, as Swap's: the ones the wallet holds most
@@ -1367,7 +1638,22 @@ function EarnPayWithTokenSelectPage() {
       );
     }
     if (listLoading) {
-      return <ListSkeleton />;
+      return <SwapTokenSelectListSkeleton />;
+    }
+    if (lookupContractAddress && lookupSuggestions.length) {
+      return (
+        <SwapTokenContractLookupSuggestions
+          contractAddress={lookupContractAddress}
+          suggestions={lookupSuggestions}
+          onLookUp={(id) => void lookUpByContract(id)}
+          {...(useDesktopTokenSelector
+            ? {
+                captionProps: { size: '$bodyMdMedium' },
+                rowProps: { mx: '$4', px: '$1' },
+              }
+            : undefined)}
+        />
+      );
     }
     if (isPhoneDesign) {
       // A pasted address that is no token here names the network the list
@@ -1409,6 +1695,10 @@ function EarnPayWithTokenSelectPage() {
     retryAccount,
     retryHeldDeFi,
     retryTokens,
+    lookUpByContract,
+    lookupContractAddress,
+    lookupSuggestions,
+    useDesktopTokenSelector,
   ]);
 
   // The same word in every selector, the phone's too (P452)
@@ -1418,12 +1708,17 @@ function EarnPayWithTokenSelectPage() {
         ? ETranslations.global_search
         : ETranslations.token_selector_search_placeholder,
   });
-  // Swap's token column alone; across networks, with its network column
-  let desktopPickerWidth: number | undefined;
-  if (useDesktopTokenSelector) {
-    desktopPickerWidth = acrossNetworks
-      ? EARN_PAY_WITH_PICKER_ACROSS_WIDTH
-      : EARN_PAY_WITH_PICKER_SIZE.width;
+  let networkListPlaceholder: ReactElement | undefined;
+  if (useDesktopTokenSelector && acrossNetworks && !allNetwork) {
+    networkListPlaceholder =
+      isLoadingNetworks === false ? (
+        <EarnAccountMarketsError
+          testID="earn-pay-with-networks-retry"
+          onRetry={() => retryNetworks({ alwaysSetState: true })}
+        />
+      ) : (
+        <SwapTokenSelectListSkeleton />
+      );
   }
 
   if (externalOwner && !isCapturedOwnerCurrent) {
@@ -1451,12 +1746,9 @@ function EarnPayWithTokenSelectPage() {
       <Page.Header
         // Named for what it picks, as the Deposit picker is (demo 10-29)
         title={earnCopy.payWith}
-        // Swap's token column alone: the app's usual modal width, at the
-        // picker's own height (as on the route)
-        modalContentMaxWidth={desktopPickerWidth}
-        modalContentMaxHeight={
-          useDesktopTokenSelector ? EARN_PAY_WITH_PICKER_SIZE.height : undefined
-        }
+        {...(useDesktopTokenSelector
+          ? getEarnPayWithPickerModalSize(route.params)
+          : {})}
         {...(!useDesktopTokenSelector
           ? {
               headerSearchBarOptions: {
@@ -1483,9 +1775,9 @@ function EarnPayWithTokenSelectPage() {
         {useDesktopTokenSelector && network ? (
           <SwapTokenSelectorDesktop
             sessionScopeKey={selectorScopeKey}
-            networksReady={!acrossNetworks || isLoadingNetworks === false}
-            useNativeTokenRows={false}
-            hideNetworkColumn={!acrossNetworks || !allNetwork}
+            networksReady={!acrossNetworks || Boolean(allNetwork)}
+            hideNetworkColumn={!acrossNetworks}
+            networkListPlaceholder={networkListPlaceholder}
             allNetwork={(acrossNetworks && allNetwork) || network}
             networks={acrossNetworks ? columnNetworks : NO_NETWORKS}
             selectedNetwork={
@@ -1493,36 +1785,39 @@ function EarnPayWithTokenSelectPage() {
             }
             assetNetworks={assetNetworks}
             disableNetworks={NO_NETWORK_IDS}
-            networkSearchValue={networkSearch}
             tokenSearchValue={searchInput}
-            tokenSearchPlaceholder={searchPlaceholder}
+            rowSearchKeyword={rowSearchKeyword}
             allNetworksLabel={allNetworksLabel}
-            // The order shows itself: the label alone, with no "A–Z" joined
-            // on as Swap's has it
-            allSectionLabel={allNetworksLabel}
             sameChainLabel=""
-            onNetworkSearchChange={setNetworkSearch}
             onTokenSearchChange={setSearchInput}
             onSelectNetwork={acrossNetworks ? handleSelectNetwork : noop}
             onDisableNetworksClick={noop}
             onSelectToken={handleSelectToken}
-            listViewRef={listViewRef}
+            nativeListRef={nativeListRef}
+            favorites={acrossNetworks ? favorites : undefined}
+            walletTokens={heldSwapTokens}
+            onSearchEmptyFavorites={handleSelectNetwork}
             popularTokens={popularTokens}
             showPopularTokens={showPopularTokens}
-            earnDesktopPopularTokens
-            // The wallet's own list on every network: nothing to filter
-            showLpTokenFilterSwitch={
-              showLpTokenFilterSwitch && !isAllNetworksView
-            }
+            enablePopularTokenKeyboard
+            showLpTokenFilterSwitch={showLpTokenFilterSwitch}
             showLpTokensOnly={showLpTokensOnly}
             onLpTokenFilterChange={handleLpTokenFilterChange}
-            tokens={isListShown ? displayTokens : NO_TOKENS}
-            tokenKeyExtractor={acrossNetworks ? getPayWithTokenKey : undefined}
-            renderToken={renderItem}
-            currencySymbol={settingsPersist.currencyInfo.symbol}
-            tokenListEmptyComponent={
-              isListShown ? tokenListEmptyComponent : <ListSkeleton />
+            tokens={displayTokens}
+            warningIndex={alertIndex}
+            otherNetworkStartIndex={otherNetworkStartIndex}
+            searchSectionTitles={
+              searchTitle
+                ? {
+                    selectedNetwork: searchTitle,
+                    otherNetworks: intl.formatMessage({
+                      id: ETranslations.title_tokens_on_other,
+                    }),
+                  }
+                : undefined
             }
+            currencySymbol={settingsPersist.currencyInfo.symbol}
+            tokenListEmptyComponent={tokenListEmptyComponent}
           />
         ) : null}
         {!useDesktopTokenSelector ? (
