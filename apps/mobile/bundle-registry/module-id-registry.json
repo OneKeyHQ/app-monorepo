@@ -27182,6 +27182,7 @@
     "packages/kit/src/views/Perp/utils/resolveTpSlTriggerPx.ts": 22619,
     "packages/kit/src/views/Perp/utils/scaleOrderValidation.ts": 16048,
     "packages/kit/src/views/Perp/utils/simpleChart.ts": 9441,
+    "packages/kit/src/views/Perp/utils/simpleChartHistory.ts": 4858,
     "packages/kit/src/views/Perp/utils/simpleDisplay.ts": 19104,
     "packages/kit/src/views/Perp/utils/simpleOrderSummary.ts": 24074,
     "packages/kit/src/views/Perp/utils/simpleTrading.ts": 15097,
