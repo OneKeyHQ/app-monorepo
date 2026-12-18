@@ -75,6 +75,7 @@ import {
   formatTwapPartTimes,
   getTwapDisplayPrice,
   getTwapOrderStatusBadgeConfig,
+  getTwapPartDisplayStatus,
   getTwapPartStatusBadgeConfig,
   resolveTwapEffectiveOrderState,
 } from '../utils/twapDisplayUtils';
@@ -616,20 +617,20 @@ function TwapOrderDetailContent({
       });
     }
 
-    if (part.status === ESwapTwapPartStatus.OPEN) {
-      return intl.formatMessage(
-        { id: ETranslations.swap_twap_part_waiting_for_match__desc },
-        { amount: partSellText },
-      );
-    }
-
+    // The warning only ever names a pending part, which may be in progress.
     if (
-      part.status === ESwapTwapPartStatus.PENDING &&
       nextPartWarning?.partNumber === part.index &&
       nextPartWarning.kind === 'balance'
     ) {
       return intl.formatMessage(
         { id: ETranslations.swap_twap_part_balance_too_low__desc },
+        { amount: partSellText },
+      );
+    }
+
+    if (part.status === ESwapTwapPartStatus.OPEN) {
+      return intl.formatMessage(
+        { id: ETranslations.swap_twap_part_waiting_for_match__desc },
         { amount: partSellText },
       );
     }
@@ -844,10 +845,10 @@ function TwapOrderDetailContent({
             overflow="hidden"
           >
             {effectiveState.parts.map((part, idx) => {
-              const effectivePartStatus = part.status;
-              const hasPartWarning =
-                effectivePartStatus === ESwapTwapPartStatus.PENDING &&
-                nextPartWarning?.partNumber === part.index;
+              const effectivePartStatus = isEnded
+                ? part.status
+                : getTwapPartDisplayStatus(part, nowMs);
+              const hasPartWarning = nextPartWarning?.partNumber === part.index;
               const partBadge = getTwapPartStatusBadgeConfig(
                 effectivePartStatus,
                 hasPartWarning,

@@ -26,6 +26,7 @@ import {
   getTwapDisplayPrice,
   getTwapDurationLabelParts,
   getTwapOrderStatusBadgeConfig,
+  getTwapPartDisplayStatus,
   getTwapPartStatusBadgeConfig,
   groupTwapOrdersByDay,
   resolveTwapEffectiveOrderState,
@@ -393,6 +394,9 @@ describe('twapDisplayUtils', () => {
     expect(
       getTwapPartStatusBadgeConfig(ESwapTwapPartStatus.PENDING, true).badgeType,
     ).toBe('warning');
+    expect(
+      getTwapPartStatusBadgeConfig(ESwapTwapPartStatus.OPEN, true).badgeType,
+    ).toBe('warning');
 
     const order: ISwapTwapLocalOrder = {
       id: 'order-2',
@@ -498,6 +502,35 @@ describe('twapDisplayUtils', () => {
         nowMs,
       }),
     ).toBe(expected);
+  });
+
+  it('shows a part whose window has opened as in progress', () => {
+    const en = createIntl({ locale: 'en', messages: enMessages });
+    const zh = createIntl({ locale: 'zh-CN', messages: zhMessages });
+    const nowMs = 1_700_000_000_000;
+    const nowSeconds = nowMs / 1000;
+    const countdown = (intl: typeof en, validFromSeconds: number) =>
+      formatTwapNextPartCountdown({ intl, validFromSeconds, nowMs });
+
+    expect(countdown(zh, nowSeconds)).toBe('进行中');
+    expect(countdown(zh, nowSeconds - 30 * 60)).toBe('进行中');
+    expect(countdown(en, nowSeconds - 30 * 60)).toBe('Open');
+    expect(countdown(en, nowSeconds + 1)).toBe('in <1m');
+
+    const part = (status: ESwapTwapPartStatus, validFrom: number) =>
+      getTwapPartDisplayStatus({ status, validFrom }, nowMs);
+    expect(part(ESwapTwapPartStatus.PENDING, nowSeconds - 60)).toBe(
+      ESwapTwapPartStatus.OPEN,
+    );
+    expect(part(ESwapTwapPartStatus.PENDING, nowSeconds + 60)).toBe(
+      ESwapTwapPartStatus.PENDING,
+    );
+    expect(part(ESwapTwapPartStatus.FILLED, nowSeconds - 60)).toBe(
+      ESwapTwapPartStatus.FILLED,
+    );
+    expect(part(ESwapTwapPartStatus.SKIPPED, nowSeconds - 60)).toBe(
+      ESwapTwapPartStatus.SKIPPED,
+    );
   });
 
   it('shows a placeholder when the next part has no time', () => {

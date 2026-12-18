@@ -409,8 +409,12 @@ export function formatTwapNextPartCountdown({
   if (!validFromSeconds || !Number.isFinite(validFromSeconds)) {
     return '--';
   }
+  // A pending part whose window has opened is in progress, not upcoming.
+  if (validFromSeconds * 1000 <= nowMs) {
+    return intl.formatMessage({ id: ETranslations.Limit_order_status_open });
+  }
   // Only the time left: each part's row already shows its time.
-  const secondsLeft = Math.max(0, Math.floor(validFromSeconds - nowMs / 1000));
+  const secondsLeft = Math.floor(validFromSeconds - nowMs / 1000);
   return intl.formatMessage(
     { id: ETranslations.swap_twap_next_part_in__desc },
     { duration: formatTwapCountdownDuration(intl, secondsLeft) },
@@ -451,6 +455,17 @@ export function getTwapOrderStatusBadgeConfig(status: ESwapTwapOrderStatus): {
   }
 }
 
+// The endpoint keeps a part pending until it fills, also once its window opens.
+export function getTwapPartDisplayStatus(
+  part: Pick<ISwapTwapOrderPart, 'status' | 'validFrom'>,
+  nowMs: number,
+): ESwapTwapPartStatus {
+  return part.status === ESwapTwapPartStatus.PENDING &&
+    part.validFrom * 1000 <= nowMs
+    ? ESwapTwapPartStatus.OPEN
+    : part.status;
+}
+
 export function getTwapPartStatusBadgeConfig(
   status: ESwapTwapPartStatus,
   hasWarning = false,
@@ -471,7 +486,7 @@ export function getTwapPartStatusBadgeConfig(
       };
     case ESwapTwapPartStatus.OPEN:
       return {
-        badgeType: 'info',
+        badgeType: hasWarning ? 'warning' : 'info',
         labelKey: ETranslations.Limit_order_status_open,
       };
     case ESwapTwapPartStatus.CANCELLED:

@@ -514,6 +514,25 @@ describe('TWAP order details', () => {
     expect(screen.getByText('3 USDT before 12/17 23:58')).toBeTruthy();
   });
 
+  // The endpoint keeps a started part pending until it fills.
+  it('shows the next part and its row as in progress once its window opens', async () => {
+    await openUnapproved();
+    const inProgress = () =>
+      screen.queryAllByText(ETranslations.Limit_order_status_open).length;
+    const before = inProgress();
+    expect(
+      screen.getByText(ETranslations.swap_twap_next_part_in__desc),
+    ).toBeTruthy();
+
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(4 * 60_000);
+    });
+    expect(
+      screen.queryByText(ETranslations.swap_twap_next_part_in__desc),
+    ).toBeNull();
+    expect(inProgress()).toBe(before + 2);
+  });
+
   it('approves the total it shows when another open order shares the allowance', async () => {
     mockOtherOrders = [{ ...mockOrder, id: 'order-2', fromTokenAmount: '12' }];
     await openUnapproved();
