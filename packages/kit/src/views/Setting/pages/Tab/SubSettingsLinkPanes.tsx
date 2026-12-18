@@ -72,4 +72,10 @@ function makeLinkPane(component: ComponentType<any>) {
 
 export const SubNotificationsSettings = makeLinkPane(NotificationsSettingsPage);
 
-export const SubConnectionsSettings = makeLinkPane(ConnectionListPage);
+// The pane is as tall as the desktop one, so the empty list centers its empty
+// state; the modal routes keep the default.
+function ConnectionListPane() {
+  return <ConnectionListPage centerEmpty />;
+}
+
+export const SubConnectionsSettings = makeLinkPane(ConnectionListPane);

@@ -18,7 +18,6 @@ import type { IConnectionStorageType } from '@onekeyhq/shared/types/dappConnecti
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { usePromiseResult } from '../../../hooks/usePromiseResult';
 import { useShouldUpdateConnectedAccount } from '../../Discovery/hooks/useDAppNotifyChanges';
-import { useConfigContext } from '../../Setting/pages/Tab/configContext';
 import { SETTINGS_PAGE_BODY_INSET_X } from '../../Setting/pages/Tab/settingsSurface';
 import ConnectionListItem from '../components/ConnectionList/ConnectionListItem';
 import { WalletConnectDiagnosticsPanel } from '../components/WalletConnectDiagnosticsPanel';
@@ -44,7 +43,12 @@ function ConnectionListEmpty() {
 
 const { serviceDApp } = backgroundApiProxy;
 
-function ConnectionList() {
+function ConnectionList({
+  centerEmpty = false,
+}: {
+  // Set by the iPad settings pane, which is as tall as the desktop one.
+  centerEmpty?: boolean;
+}) {
   const intl = useIntl();
   const [showDiagnostics, setShowDiagnostics] = useState(false);
   const renderHeaderTitle = useCallback(
@@ -104,14 +108,10 @@ function ConnectionList() {
   );
 
   const { handleAccountInfoChanged } = useShouldUpdateConnectedAccount();
-  // In the iPad settings pane the list is as tall as on desktop, so center the
-  // empty state there too. Phones keep it at the top of their sheet.
-  const { insideTabNavigator } = useConfigContext();
+  // Desktop already centers the empty state; on native only the settings
+  // pane asks for it. Phones keep it at the top of their sheet.
   const centerNativeEmpty =
-    platformEnv.isNative &&
-    insideTabNavigator &&
-    !showDiagnostics &&
-    data.length === 0;
+    platformEnv.isNative && centerEmpty && !showDiagnostics && !data.length;
 
   return (
     <Page testID={DAppConnectionTestIDs.ConnectionList}>
