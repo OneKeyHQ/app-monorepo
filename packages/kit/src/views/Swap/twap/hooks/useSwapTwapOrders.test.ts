@@ -1,10 +1,16 @@
 /** @jest-environment jsdom */
 import { act, renderHook, waitFor } from '@testing-library/react';
 
-import { ESwapTwapOrderStatus } from '@onekeyhq/shared/types/swap/twapTypes';
+import {
+  ESwapTwapOrderStatus,
+  ESwapTwapPartStatus,
+} from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
 
-import { resolveTwapEffectiveOrderState } from '../utils/twapDisplayUtils';
+import {
+  getTwapDisplayProgress,
+  resolveTwapEffectiveOrderState,
+} from '../utils/twapDisplayUtils';
 
 import { useSwapTwapOrders } from './useSwapTwapOrders';
 
@@ -69,21 +75,32 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
 jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
   useRouteIsFocused: () => mockFocused,
 }));
-let mockOnActiveFromBackground: (() => void) | undefined;
-let mockOnActiveFromBlur: (() => void) | undefined;
 let mockAppVisible = true;
+let mockCachedVisible = true;
+let mockVisibilityListener: ((visible?: boolean) => void) | undefined;
 jest.mock('@onekeyhq/shared/src/utils/appVisibility', () => ({
-  isAppVisible: () => mockAppVisible,
-}));
-jest.mock('@onekeyhq/kit/src/hooks/useHandleAppStateActive', () => ({
-  useHandleAppStateActive: (
-    onHandler?: () => void,
-    handlers?: { onActiveFromBlur?: () => void },
+  isAppVisible: () => mockCachedVisible,
+  getCurrentVisibilityState: () => mockAppVisible,
+  onVisibilityStateChange: (
+    listener: (visible: boolean) => void,
+    options?: { ignoreUnknownDesktopState?: boolean },
   ) => {
-    mockOnActiveFromBackground = onHandler;
-    mockOnActiveFromBlur = handlers?.onActiveFromBlur;
+    mockVisibilityListener = (visible) => {
+      if (visible === undefined && options?.ignoreUnknownDesktopState) return;
+      listener(Boolean(visible));
+    };
+    return () => {
+      mockVisibilityListener = undefined;
+    };
   },
 }));
+
+function setVisibility(visible?: boolean) {
+  mockCachedVisible = Boolean(visible);
+  if (visible !== undefined) mockAppVisible = visible;
+  act(() => mockVisibilityListener?.(visible));
+}
+
 jest.mock('../../hooks/useSwapAccount', () => ({
   useSwapAddressInfo: () => ({ address: mockAddress }),
 }));
@@ -494,9 +511,10 @@ describe('TWAP order list reconciliation', () => {
   });
 });
 
-describe('TWAP order list refetching with no open orders', () => {
+describe('TWAP order list visibility and timing', () => {
   beforeEach(() => {
     mockAppVisible = true;
+    mockCachedVisible = true;
     jest.resetAllMocks();
     mockStore = createStore();
     mockAddress = order.userAddress;
@@ -510,21 +528,69 @@ describe('TWAP order list refetching with no open orders', () => {
     jest.useRealTimers();
   });
 
-  it('refetches when the page or the app becomes active again', async () => {
-    const { rerender } = renderHook(() => useSwapTwapOrders());
+  it('refreshes once on route or window focus and unsubscribes on unmount', async () => {
+    const { rerender, unmount } = renderHook(() => useSwapTwapOrders());
     await waitFor(() => expect(mockRefresh).toHaveBeenCalledTimes(1));
 
     mockFocused = false;
     rerender();
+    setVisibility(false);
+    setVisibility(true);
+    expect(mockRefresh).toHaveBeenCalledTimes(1);
     mockFocused = true;
     rerender();
     await waitFor(() => expect(mockRefresh).toHaveBeenCalledTimes(2));
 
-    act(() => mockOnActiveFromBackground?.());
+    setVisibility(false);
+    setVisibility(true);
+    setVisibility(true);
     await waitFor(() => expect(mockRefresh).toHaveBeenCalledTimes(3));
+    unmount();
+    expect(mockVisibilityListener).toBeUndefined();
+  });
 
-    act(() => mockOnActiveFromBlur?.());
-    await waitFor(() => expect(mockRefresh).toHaveBeenCalledTimes(4));
+  it('reloads immediately when switching into the visible TWAP history tab', async () => {
+    const { rerender, result } = renderHook(
+      (watchForNewOrders) => useSwapTwapOrders({ watchForNewOrders }),
+      { initialProps: false },
+    );
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    mockRefresh.mockResolvedValue([open]);
+    rerender(true);
+    await waitFor(() => expect(result.current.openOrders).toEqual([open]));
+    rerender(true);
+    expect(mockRefresh).toHaveBeenCalledTimes(2);
+    expect(mockGet).toHaveBeenCalledTimes(1);
+    rerender(false);
+    setVisibility(false);
+    rerender(true);
+    expect(mockRefresh).toHaveBeenCalledTimes(2);
+    setVisibility(true);
+    await waitFor(() => expect(mockRefresh).toHaveBeenCalledTimes(3));
+  });
+
+  it('does not double load when changing wallet and entering TWAP together', async () => {
+    const { rerender, result } = renderHook(
+      (watchForNewOrders) => useSwapTwapOrders({ watchForNewOrders }),
+      { initialProps: false },
+    );
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    mockAddress = '0xdef';
+    rerender(true);
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(mockRefresh).toHaveBeenCalledTimes(2);
+    expect(mockRefresh).toHaveBeenLastCalledWith({ userAddress: '0xdef' });
+  });
+
+  it('keeps idle polling through a desktop fullscreen reset without a focus event', async () => {
+    jest.useFakeTimers();
+    renderHook(() => useSwapTwapOrders());
+    await waitFor(() => expect(mockRefresh).toHaveBeenCalledTimes(1));
+    setVisibility(undefined);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(60_000);
+    });
+    expect(mockRefresh).toHaveBeenCalledTimes(2);
   });
 
   it('stops looking for new orders while the app is hidden, but not polling open ones', async () => {
@@ -532,16 +598,13 @@ describe('TWAP order list refetching with no open orders', () => {
     const { rerender } = renderHook(() => useSwapTwapOrders());
     await waitFor(() => expect(mockRefresh).toHaveBeenCalledTimes(1));
 
-    mockAppVisible = false;
+    setVisibility(false);
     await act(async () => {
       await jest.advanceTimersByTimeAsync(3 * 60_000);
     });
     expect(mockRefresh).toHaveBeenCalledTimes(1);
 
-    mockAppVisible = true;
-    await act(async () => {
-      await jest.advanceTimersByTimeAsync(60_000);
-    });
+    await act(async () => setVisibility(true));
     expect(mockRefresh).toHaveBeenCalledTimes(2);
 
     // An open order keeps its 15-second poll while hidden.
@@ -550,7 +613,7 @@ describe('TWAP order list refetching with no open orders', () => {
       await jest.advanceTimersByTimeAsync(60_000);
     });
     const calls = mockRefresh.mock.calls.length;
-    mockAppVisible = false;
+    setVisibility(false);
     rerender();
     await act(async () => {
       await jest.advanceTimersByTimeAsync(30_000);
@@ -558,18 +621,89 @@ describe('TWAP order list refetching with no open orders', () => {
     expect(mockRefresh.mock.calls.length).toBe(calls + 2);
   });
 
-  it('lets the first load fall back offline when the app comes back meanwhile', async () => {
+  it('preserves the first offline fallback across tab and visibility changes', async () => {
     const first = Promise.withResolvers<ISwapTwapLocalOrder[]>();
     mockGet.mockResolvedValue([open]);
     // The background shares one request per wallet.
     mockRefresh.mockReturnValue(first.promise);
-    const { result } = renderHook(() => useSwapTwapOrders());
+    const { result, rerender } = renderHook(
+      (watchForNewOrders) => useSwapTwapOrders({ watchForNewOrders }),
+      { initialProps: false },
+    );
     await waitFor(() => expect(mockRefresh).toHaveBeenCalledTimes(1));
 
-    act(() => mockOnActiveFromBlur?.());
+    rerender(true);
+    setVisibility(false);
+    setVisibility(true);
+    expect(mockRefresh).toHaveBeenCalledTimes(1);
     await act(async () => first.reject(new Error('offline')));
     expect(result.current.loading).toBe(false);
     expect(result.current.openOrders).toEqual([open]);
+  });
+
+  it('moves funding deadlines at window boundaries even when every poll fails', async () => {
+    jest.useFakeTimers();
+    const start = open.lastState.t0;
+    jest.setSystemTime((start - 20) * 1000);
+    const parts = open.lastState.parts.map((part) => ({
+      ...part,
+      status: ESwapTwapPartStatus.PENDING,
+      validFrom: start + (part.index - 1) * 30,
+      validTo: start + part.index * 30,
+    }));
+    mockBalances.mockResolvedValue([{ ...open.fromToken, balanceParsed: '0' }]);
+    mockRefresh
+      .mockResolvedValueOnce([
+        { ...open, lastState: { ...open.lastState, parts } },
+      ])
+      .mockRejectedValue(new Error('offline'));
+    const { result } = renderHook(() => useSwapTwapOrders());
+    const warning = () => result.current.warningsByOrderId[open.id];
+    await act(async () => {});
+    expect(warning()?.deadline).toBe(start);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(20_000);
+    });
+    expect(mockRefresh).toHaveBeenCalledTimes(2);
+    expect(warning()).toMatchObject({ partNumber: 1, deadline: start + 30 });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(30_000);
+    });
+    expect(warning()).toMatchObject({ partNumber: 2, deadline: start + 60 });
+    setVisibility(false);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(31_000);
+    });
+    setVisibility(true);
+    await act(async () => {});
+    expect(warning()).toBeUndefined();
+  });
+
+  it('advances a card without funding data only at its next window', async () => {
+    jest.useFakeTimers();
+    const short = { ...order, timeBetweenParts: 30 };
+    const state = resolveTwapEffectiveOrderState(short);
+    jest.setSystemTime(state.t0 * 1000);
+    mockRefresh
+      .mockResolvedValueOnce([{ ...short, lastState: state }])
+      .mockRejectedValue(new Error('offline'));
+    const { result } = renderHook(() => useSwapTwapOrders());
+    await act(async () => {});
+    const progress = () => getTwapDisplayProgress(state, result.current.nowMs);
+    expect(progress().currentPartIndex).toBe(1);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(29_999);
+    });
+    expect(result.current.nowMs).toBe(state.t0 * 1000);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(1);
+    });
+    expect(progress()).toMatchObject({
+      currentPartIndex: 2,
+      nextPartTime: state.t0 + 30,
+      skippedParts: 0,
+      remainingParts: 2,
+    });
   });
 
   it('refetches once a minute while no order is open', async () => {
@@ -592,8 +726,8 @@ describe('TWAP order list refetching with no open orders', () => {
     jest.useFakeTimers();
     renderHook(() => useSwapTwapOrders({ watchForNewOrders: false }));
     await waitFor(() => expect(mockRefresh).toHaveBeenCalledTimes(1));
-    expect(mockOnActiveFromBackground).toBeUndefined();
-    expect(mockOnActiveFromBlur).toBeUndefined();
+    setVisibility(false);
+    setVisibility(true);
 
     await act(async () => {
       await jest.advanceTimersByTimeAsync(5 * 60_000);
@@ -603,8 +737,8 @@ describe('TWAP order list refetching with no open orders', () => {
 
   it('does not refetch while disabled', async () => {
     renderHook(() => useSwapTwapOrders({ enabled: false }));
-    expect(mockOnActiveFromBackground).toBeUndefined();
-    expect(mockOnActiveFromBlur).toBeUndefined();
+    setVisibility(false);
+    setVisibility(true);
     await act(async () => {});
     expect(mockRefresh).not.toHaveBeenCalled();
   });

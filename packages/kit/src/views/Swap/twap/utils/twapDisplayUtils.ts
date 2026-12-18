@@ -11,6 +11,7 @@ import {
 } from '@onekeyhq/shared/src/utils/numberUtils';
 import {
   getSwapTwapDuration,
+  getSwapTwapOrderProgress,
   getSwapTwapTopUpAmount,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import type { ISwapTwapDurationUnit } from '@onekeyhq/shared/src/utils/swapTwapUtils';
@@ -542,6 +543,49 @@ function isTwapPartWindowClosed(
   nowMs: number,
 ): boolean {
   return part.validTo > 0 && part.validTo * 1000 <= nowMs;
+}
+
+// The window determines which part to show, never how many have settled.
+function getTwapDisplayPart(state: ISwapTwapOrderState, nowMs: number) {
+  return state.parts.find(
+    (part) =>
+      (part.status === ESwapTwapPartStatus.PENDING ||
+        part.status === ESwapTwapPartStatus.OPEN) &&
+      !isTwapPartWindowClosed(part, nowMs),
+  );
+}
+
+export function getTwapDisplayProgress(
+  state: ISwapTwapOrderState,
+  nowMs = Date.now(),
+) {
+  const progress = getSwapTwapOrderProgress(state);
+  if (!state.parts.length) return progress;
+  const part = getTwapDisplayPart(state, nowMs);
+  return {
+    ...progress,
+    currentPartIndex: part?.index ?? state.numberOfParts,
+    nextPartTime: part?.validFrom,
+  };
+}
+
+export function getNextTwapWindowTime(
+  orders: ISwapTwapLocalOrder[],
+  nowMs: number,
+) {
+  let nextMs = Infinity;
+  for (const order of orders) {
+    const part = getTwapDisplayPart(
+      resolveTwapEffectiveOrderState(order),
+      nowMs,
+    );
+    if (part) {
+      const start = part.validFrom * 1000;
+      const boundary = start > nowMs ? start : part.validTo * 1000;
+      if (boundary > nowMs) nextMs = Math.min(nextMs, boundary);
+    }
+  }
+  return nextMs;
 }
 
 export function getTwapPartStatusBadgeConfig(

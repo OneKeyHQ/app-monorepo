@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import BigNumber from 'bignumber.js';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { useIsMounted } from '@onekeyhq/kit/src/hooks/useIsMounted';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import {
   useSwapFromTokenAmountAtom,
@@ -608,13 +609,14 @@ export function useSwapTwapQuote({
     toToken,
   ]);
 
-  // The refresh icon spins before it asks, and review can open meanwhile.
+  // The refresh animation can finish after review opens or the form unmounts.
+  const isMounted = useIsMounted();
   const quotingPausedRef = useRef(false);
   quotingPausedRef.current = paused || !isFocused;
   const refreshQuote = useCallback(() => {
-    if (quotingPausedRef.current) return;
+    if (!isMounted.current || quotingPausedRef.current) return;
     void runFetchQuote({ silent: false });
-  }, [runFetchQuote]);
+  }, [isMounted, runFetchQuote]);
 
   // Background refreshes replace the quote about every 20 seconds, so an old
   // one means they kept failing or the app was suspended. Returns true when the

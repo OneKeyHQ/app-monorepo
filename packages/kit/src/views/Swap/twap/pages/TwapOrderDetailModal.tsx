@@ -33,7 +33,6 @@ import {
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import {
   getSwapTwapAveragePrice,
-  getSwapTwapOrderProgress,
   getSwapTwapOrderRetainedAllowance,
   isSwapTwapOrderEnded,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
@@ -75,6 +74,7 @@ import {
   formatTwapPrice,
   formatTwapPriceBound,
   getTwapDisplayPrice,
+  getTwapDisplayProgress,
   getTwapOrderStatusBadgeConfig,
   getTwapPartDisplayStatus,
   getTwapPartStatusBadgeConfig,
@@ -297,8 +297,10 @@ function TwapOrderDetailContent({
 
   const progress = useMemo(
     () =>
-      effectiveState ? getSwapTwapOrderProgress(effectiveState) : undefined,
-    [effectiveState],
+      effectiveState
+        ? getTwapDisplayProgress(effectiveState, nowMs)
+        : undefined,
+    [effectiveState, nowMs],
   );
   const isCreatePending =
     !order?.everActiveOnChain &&

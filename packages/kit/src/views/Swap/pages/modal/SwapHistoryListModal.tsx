@@ -114,6 +114,7 @@ const SwapHistoryListModal = ({
     openOrders: twapOpenOrders,
     historyOrders: twapHistoryOrders,
     loading: twapOrdersLoading,
+    nowMs: twapNowMs,
     warningsByOrderId: twapWarningsByOrderId,
     getOrderFunding: getTwapOrderFunding,
   } = useSwapTwapOrders({
@@ -630,6 +631,7 @@ const SwapHistoryListModal = ({
         loading={twapOrdersLoading}
         openOrders={twapOpenOrders}
         historyOrders={twapHistoryOrders}
+        nowMs={twapNowMs}
         warningsByOrderId={twapWarningsByOrderId}
         onOrderPress={handleOpenTwapOrderDetail}
       />

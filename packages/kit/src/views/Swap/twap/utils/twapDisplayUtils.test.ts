@@ -28,6 +28,7 @@ import {
   formatTwapPrice,
   formatTwapPriceBound,
   getTwapDisplayPrice,
+  getTwapDisplayProgress,
   getTwapDurationLabelParts,
   getTwapOrderStatusBadgeConfig,
   getTwapPartDisplayStatus,
@@ -533,6 +534,17 @@ describe('twapDisplayUtils', () => {
     const fallbackState = resolveTwapEffectiveOrderState(order);
     expect(fallbackState.parts).toHaveLength(6);
     expect(fallbackState.partSellAmount).toBe('20000000000');
+    expect(
+      getTwapDisplayProgress({
+        ...fallbackState,
+        parts: [],
+        filledParts: 2,
+      }),
+    ).toMatchObject({
+      currentPartIndex: 3,
+      nextPartTime: undefined,
+      remainingParts: 4,
+    });
 
     const cancelling = { ...order, cancelTxId: '0x04' };
     expect(resolveTwapEffectiveOrderState(cancelling).status).toBe(

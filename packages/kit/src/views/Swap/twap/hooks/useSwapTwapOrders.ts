@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
-import { useHandleAppStateActive } from '@onekeyhq/kit/src/hooks/useHandleAppStateActive';
+import { usePrevious } from '@onekeyhq/kit/src/hooks/usePrevious';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import { useSwapTwapOrdersAtom } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
-import { isAppVisible } from '@onekeyhq/shared/src/utils/appVisibility';
+import {
+  getCurrentVisibilityState,
+  onVisibilityStateChange,
+} from '@onekeyhq/shared/src/utils/appVisibility';
 import {
   getSwapTwapOrderRetainedAllowance,
   isSwapTwapOrderEnded,
@@ -22,7 +25,10 @@ import {
 } from '@onekeyhq/shared/types/swap/types';
 
 import { useSwapAddressInfo } from '../../hooks/useSwapAccount';
-import { evaluateTwapNextPartWarning } from '../utils/twapDisplayUtils';
+import {
+  evaluateTwapNextPartWarning,
+  getNextTwapWindowTime,
+} from '../utils/twapDisplayUtils';
 
 import type { ITwapNextPartWarning } from '../utils/twapDisplayUtils';
 
@@ -258,24 +264,42 @@ export function useSwapTwapOrders({
     setFundingMap({});
   }, [address, enabled]);
 
-  // Read the current phase on focus without restarting requests when they settle.
+  const [appVisible, setAppVisible] = useState(getCurrentVisibilityState);
+  useEffect(() => {
+    setAppVisible(getCurrentVisibilityState());
+    // Desktop fullscreen resets the app state without losing focus.
+    return onVisibilityStateChange(setAppVisible, {
+      ignoreUnknownDesktopState: true,
+    });
+  }, []);
+
+  const focusedAddress = enabled && isFocused ? userAddress : undefined;
+  const watching = appVisible && watchForNewOrders;
+  const previous = usePrevious({ focusedAddress, watching, refreshOrders });
   const needsInitialLoad =
     load?.address !== address || load?.phase === 'cached';
-  const initialLoadRef = useRef(needsInitialLoad);
-  useEffect(() => {
-    initialLoadRef.current = needsInitialLoad;
-  }, [needsInitialLoad]);
 
   useEffect(() => {
-    if (enabled && isFocused && userAddress) {
-      latestAddressRef.current = userAddress;
-      void refreshOrders({ initial: initialLoadRef.current });
-    }
+    latestAddressRef.current = focusedAddress;
     return () => {
       latestAddressRef.current = undefined;
       requestIdRef.current += 1;
     };
-  }, [enabled, isFocused, refreshOrders, userAddress]);
+  }, [focusedAddress]);
+
+  // Route focus owns the initial load and its offline fallback. Entering the
+  // TWAP tab or returning to the window only refreshes a settled wallet.
+  useEffect(() => {
+    if (!focusedAddress) return;
+    if (
+      previous?.focusedAddress !== focusedAddress ||
+      previous.refreshOrders !== refreshOrders
+    ) {
+      void refreshOrders({ initial: needsInitialLoad });
+    } else if (watching && !previous.watching && !needsInitialLoad) {
+      void refreshOrders();
+    }
+  }, [focusedAddress, needsInitialLoad, previous, refreshOrders, watching]);
 
   const hasOpenOrders = useMemo(
     () =>
@@ -290,12 +314,12 @@ export function useSwapTwapOrders({
   let pollIntervalMs: number | undefined;
   if (hasOpenOrders) {
     pollIntervalMs = TWAP_ORDERS_POLL_INTERVAL_MS;
-  } else if (watchForNewOrders) {
+  } else if (watching) {
     pollIntervalMs = TWAP_ORDERS_IDLE_POLL_INTERVAL_MS;
   }
 
   useEffect(() => {
-    if (!enabled || !isFocused || !userAddress || !pollIntervalMs || loading) {
+    if (!focusedAddress || !pollIntervalMs || needsInitialLoad) {
       return;
     }
     let cancelled = false;
@@ -303,11 +327,7 @@ export function useSwapTwapOrders({
     const scheduleNext = () => {
       if (cancelled) return;
       timer = setTimeout(async () => {
-        // Looking for new orders waits until the app is seen again, which
-        // reloads them at once.
-        if (hasOpenOrders || isAppVisible()) {
-          await refreshOrders();
-        }
+        await refreshOrders();
         scheduleNext();
       }, pollIntervalMs);
     };
@@ -316,32 +336,7 @@ export function useSwapTwapOrders({
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [
-    enabled,
-    hasOpenOrders,
-    isFocused,
-    loading,
-    pollIntervalMs,
-    refreshOrders,
-    userAddress,
-  ]);
-
-  // Coming back to the app should not wait for the next poll. Coming back to
-  // the page already reloads through the focus effect above.
-  const canRefetch = enabled && watchForNewOrders && Boolean(userAddress);
-  const refetchSilently = useCallback(() => {
-    // The first load is still on its way and falls back to local rows itself.
-    if (initialLoadRef.current) return;
-    void refreshOrders();
-  }, [refreshOrders]);
-  const appStateHandlers = useMemo(
-    () => ({ onActiveFromBlur: refetchSilently }),
-    [refetchSilently],
-  );
-  useHandleAppStateActive(
-    canRefetch ? refetchSilently : undefined,
-    canRefetch ? appStateHandlers : undefined,
-  );
+  }, [focusedAddress, needsInitialLoad, pollIntervalMs, refreshOrders]);
 
   const openOrders = useMemo(
     () =>
@@ -380,6 +375,22 @@ export function useSwapTwapOrders({
     [address, fundingMap, snapshot],
   );
 
+  // Rows and funding deadlines advance together even when polling fails.
+  const [nowMs, setNowMs] = useState(Date.now);
+  useEffect(() => {
+    if (focusedAddress && watching) setNowMs(Date.now());
+  }, [focusedAddress, watching]);
+  useEffect(() => {
+    if (!focusedAddress || !watching) return;
+    const nextMs = getNextTwapWindowTime(openOrders, nowMs);
+    if (!Number.isFinite(nextMs)) return;
+    const timer = setTimeout(
+      () => setNowMs(Date.now()),
+      Math.min(Math.max(0, nextMs - Date.now()), 2_147_483_647),
+    );
+    return () => clearTimeout(timer);
+  }, [focusedAddress, nowMs, openOrders, watching]);
+
   const warningsByOrderId = useMemo(() => {
     const result: Record<string, ITwapNextPartWarning | undefined> = {};
     for (const order of openOrders) {
@@ -390,16 +401,18 @@ export function useSwapTwapOrders({
           walletBalance: funding.balance,
           allowance: funding.allowance,
           retainedAllowance: funding.retainedAllowance,
+          nowMs,
         });
       }
     }
     return result;
-  }, [getOrderFunding, openOrders]);
+  }, [getOrderFunding, nowMs, openOrders]);
 
   return {
     hasOrders: orders.length > 0,
     openOrders,
     historyOrders,
+    nowMs,
     warningsByOrderId,
     getOrderFunding,
     loading,

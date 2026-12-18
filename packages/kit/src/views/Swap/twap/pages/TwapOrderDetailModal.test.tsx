@@ -161,10 +161,21 @@ jest.mock('react-intl', () => ({
   useIntl: () => ({
     formatMessage: (
       { id }: { id: string },
-      values?: { fee?: string; amount?: string; time?: string },
-    ) =>
-      values?.fee ??
-      (values?.time ? `${values.amount} before ${values.time}` : id),
+      values?: {
+        fee?: string;
+        amount?: string;
+        time?: string;
+        current?: number;
+      },
+    ) => {
+      if (id === ETranslations.swap_twap_part_progress__desc) {
+        return `Part ${values?.current}`;
+      }
+      return (
+        values?.fee ??
+        (values?.time ? `${values.amount} before ${values.time}` : id)
+      );
+    },
     formatNumber: (value: number) => String(value),
   }),
 }));
@@ -592,7 +603,21 @@ describe('TWAP order details', () => {
     // 00:59: part 1 (23:58-00:58) is over, part 2 runs until 01:58. Only part
     // 2 and the next-part cell read as in progress.
     expect(inProgress()).toBe(before + 2);
+    expect(screen.getByText('Part 2')).toBeTruthy();
     expect(screen.getByText(/ before 01:58$/)).toBeTruthy();
+  });
+
+  it('clears the countdown after the last window without settling the order', async () => {
+    await openUnapproved();
+    mockOffline = true;
+    jest.setSystemTime(new Date(2026, 11, 18, 5, 58));
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(10_000);
+    });
+    expect(screen.getByText('--')).toBeTruthy();
+    expect(screen.getByText('Part 6')).toBeTruthy();
+    expect(screen.getByRole('progressbar').getAttribute('value')).toBe('0');
+    expect(screen.getByTestId('swap-twap-detail-cancel-btn')).toBeTruthy();
   });
 
   it('approves the total it shows when another open order shares the allowance', async () => {
