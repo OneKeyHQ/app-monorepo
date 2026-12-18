@@ -44,6 +44,7 @@ const mockOrder: ISwapTwapLocalOrder = {
   numberOfParts: 6,
   timeBetweenParts: 3600,
 };
+let mockGtMd = true;
 let mockOffline = false;
 let mockSnapshot: ISwapTwapLocalOrder;
 let mockInitialOrder: ISwapTwapLocalOrder;
@@ -143,7 +144,7 @@ jest.mock('@onekeyhq/components', () => {
       </div>
     ),
     Divider: () => null,
-    useMedia: () => ({ gtMd: true }),
+    useMedia: () => ({ gtMd: mockGtMd }),
   };
 });
 jest.mock('@react-navigation/core', () => ({
@@ -256,6 +257,7 @@ describe('TWAP order details', () => {
     mockInitialOrder = mockOrder;
     mockInitialFunding = undefined;
     mockSnapshot = mockOrder;
+    mockGtMd = true;
     mockOffline = false;
     mockOtherOrders = [];
     mockPrepareApproval.mockResolvedValue({ amount: '0' });
@@ -370,6 +372,36 @@ describe('TWAP order details', () => {
     expect(screen.queryByText('$0.45')).toBeNull();
     expect(mockEstimate).not.toHaveBeenCalled();
   });
+
+  it.each([true, false])(
+    'does not overstate the PEPE floor or change the average fill (gtMd: %s)',
+    async (wide) => {
+      mockGtMd = wide;
+      const order = {
+        ...mockOrder,
+        fromToken: { ...mockOrder.fromToken, symbol: 'PEPE', decimals: 18 },
+        fromTokenAmount: '60000000',
+        priceProtectionPercent: 5,
+      };
+      const state = resolveTwapEffectiveOrderState(order);
+      mockSnapshot = {
+        ...order,
+        lastState: {
+          ...state,
+          minPartLimit: '100080000',
+          executedSellAmount: state.partSellAmount,
+          executedBuyAmount: '120000000',
+        },
+      };
+      mockInitialOrder = mockSnapshot;
+      await act(async () => {
+        render(<TwapOrderDetailModal />);
+      });
+      expect(screen.getByText(wide ? '5% · ≥ 0.00001' : '5%')).toBeTruthy();
+      expect(screen.getByText('0.000012 USDC')).toBeTruthy();
+    },
+  );
+
   it('shows the list warning and progress before the first refresh', async () => {
     mockInitialOrder = {
       ...mockOrder,

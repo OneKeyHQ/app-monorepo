@@ -35,7 +35,6 @@ import {
   getSwapTwapAveragePrice,
   getSwapTwapOrderProgress,
   getSwapTwapOrderRetainedAllowance,
-  getSwapTwapPriceCap,
   isSwapTwapOrderEnded,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
@@ -74,6 +73,7 @@ import {
   formatTwapNextPartWarning,
   formatTwapPartTimes,
   formatTwapPrice,
+  formatTwapPriceBound,
   getTwapDisplayPrice,
   getTwapOrderStatusBadgeConfig,
   getTwapPartDisplayStatus,
@@ -535,21 +535,15 @@ function TwapOrderDetailContent({
   const protection = order.priceProtectionPercent
     ? `${order.priceProtectionPercent}%`
     : undefined;
-  const priceCap = getTwapDisplayPrice({
-    fromPerTo:
-      effectiveState.minPartLimit !== '0'
-        ? getSwapTwapPriceCap({
-            cowTwap: {
-              partSellAmount: effectiveState.partSellAmount,
-              minPartLimit: effectiveState.minPartLimit,
-            },
-            fromDecimals: order.fromToken.decimals,
-            toDecimals: order.toToken.decimals,
-          })
-        : undefined,
-    fromSymbol: order.fromToken.symbol,
-    toSymbol: order.toToken.symbol,
-  });
+  const priceBound =
+    !isEnded && gtMd
+      ? formatTwapPriceBound({
+          part: effectiveState,
+          fromToken: order.fromToken,
+          toToken: order.toToken,
+          compact: true,
+        })
+      : undefined;
 
   const progressBarPercent =
     effectiveState.numberOfParts > 0
@@ -788,13 +782,8 @@ function TwapOrderDetailContent({
                 id: ETranslations.swap_twap_price_protection__title,
               })}
               value={
-                !isEnded && priceCap && gtMd
-                  ? [
-                      protection,
-                      `${priceCap.flipped ? '≥' : '≤'} ${formatTwapPrice(priceCap.price, 4)}`,
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')
+                priceBound
+                  ? [protection, priceBound].filter(Boolean).join(' · ')
                   : (protection ?? '–')
               }
               flexBasis={gtMd ? undefined : '47%'}

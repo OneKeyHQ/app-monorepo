@@ -153,10 +153,67 @@ export function formatTwapCurrentRate({
   return `1 ${fromToken.symbol} = ${formatTwapPrice(fromToRate, 6)} ${toToken.symbol}`;
 }
 
-// Order prices (price cap, average fill) are `fromToken per 1 toToken`. When
-// only the toToken is a USD stablecoin, flip to `toToken per 1 fromToken` so
-// a price always reads in the stablecoin ("1 ETH ≥ 2,950 USDC"). Flipping
-// turns a price cap into a price floor.
+// Order prices are fromToken per toToken. When only the bought token is
+// a stablecoin, flip the pair to put it on the right and show a floor.
+function getTwapPricePair(fromSymbol: string, toSymbol: string) {
+  const flipped =
+    isTwapUsdStableToken(toSymbol) && !isTwapUsdStableToken(fromSymbol);
+  return {
+    flipped,
+    base: flipped ? fromSymbol : toSymbol,
+    quote: flipped ? toSymbol : fromSymbol,
+  };
+}
+
+function getTwapPartAmount(atoms: string, decimals: number) {
+  const amount = new BigNumber(atoms);
+  return amount.isInteger() && amount.gt(0)
+    ? amount.shiftedBy(-decimals)
+    : undefined;
+}
+
+export function formatTwapPriceBound({
+  part,
+  fromToken,
+  toToken,
+  compact = false,
+}: {
+  part?: Pick<ISwapTwapOrderState, 'partSellAmount' | 'minPartLimit'>;
+  fromToken: Pick<ISwapToken, 'symbol' | 'decimals'>;
+  toToken: Pick<ISwapToken, 'symbol' | 'decimals'>;
+  compact?: boolean;
+}): string | undefined {
+  if (!part) return undefined;
+  const sell = getTwapPartAmount(part.partSellAmount, fromToken.decimals);
+  const minBuy = getTwapPartAmount(part.minPartLimit, toToken.decimals);
+  if (!sell || !minBuy) return undefined;
+
+  const { flipped, base, quote } = getTwapPricePair(
+    fromToken.symbol,
+    toToken.symbol,
+  );
+  const numerator = flipped ? minBuy : sell;
+  const denominator = flipped ? sell : minBuy;
+
+  // Keep four digits past leading zeros without first dividing. At equal
+  // exponents the numerator may already reach the denominator (1/100 vs 1/101).
+  const gap = Math.max(0, (denominator.e ?? 0) - (numerator.e ?? 0));
+  const leadingZeros =
+    gap > 0 && numerator.shiftedBy(gap).gte(denominator) ? gap - 1 : gap;
+  const decimals = Math.max(compact ? 4 : 6, leadingZeros + 4);
+
+  // Truncate a floor. Raise a cap by one display unit only for a remainder.
+  const scaled = numerator.shiftedBy(decimals);
+  const units = scaled.dividedToIntegerBy(denominator);
+  const rounded =
+    !flipped && units.times(denominator).lt(scaled) ? units.plus(1) : units;
+  const price = formatLocalizedNumberString(
+    rounded.shiftedBy(-decimals).toFixed(),
+  );
+  const bound = `${flipped ? '≥' : '≤'} ${price}`;
+  return compact ? bound : `1 ${base} ${bound} ${quote}`;
+}
+
 export function getTwapDisplayPrice({
   fromPerTo,
   fromSymbol,
@@ -170,16 +227,11 @@ export function getTwapDisplayPrice({
   | undefined {
   const value = new BigNumber(fromPerTo ?? '');
   if (!value.isFinite() || value.lte(0)) return undefined;
-  const flipped =
-    isTwapUsdStableToken(toSymbol) && !isTwapUsdStableToken(fromSymbol);
-  return flipped
-    ? {
-        price: new BigNumber(1).dividedBy(value),
-        base: fromSymbol,
-        quote: toSymbol,
-        flipped,
-      }
-    : { price: value, base: toSymbol, quote: fromSymbol, flipped };
+  const pair = getTwapPricePair(fromSymbol, toSymbol);
+  return {
+    ...pair,
+    price: pair.flipped ? new BigNumber(1).dividedBy(value) : value,
+  };
 }
 
 const TWAP_DURATION_UNIT_MESSAGE_IDS: Record<

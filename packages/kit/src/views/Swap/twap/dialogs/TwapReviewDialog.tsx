@@ -29,10 +29,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { calculateFeeForSend } from '@onekeyhq/shared/src/utils/feeUtils';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
-import {
-  getSwapTwapPriceCap,
-  getSwapTwapTotalDurationSeconds,
-} from '@onekeyhq/shared/src/utils/swapTwapUtils';
+import { getSwapTwapTotalDurationSeconds } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import type { IFeeInfoUnit } from '@onekeyhq/shared/types/fee';
 import { COMPOSABLE_COW_POLLER_ADDRESS } from '@onekeyhq/shared/types/swap/twapTypes';
@@ -66,8 +63,7 @@ import {
   COW_SWAP_PROVIDER_NAME,
   formatTwapDuration,
   formatTwapNumber,
-  formatTwapPrice,
-  getTwapDisplayPrice,
+  formatTwapPriceBound,
 } from '../utils/twapDisplayUtils';
 
 import type { IntlShape } from 'react-intl';
@@ -568,28 +564,18 @@ function TwapReviewDialogContent({
   ]);
 
   const priceProtectionSummary = useMemo(() => {
-    const cap = getTwapDisplayPrice({
-      fromPerTo: cowTwap
-        ? getSwapTwapPriceCap({
-            cowTwap,
-            fromDecimals: effectiveSellToken.decimals,
-            toDecimals: snapshot.toToken.decimals,
-          })
-        : undefined,
-      fromSymbol: effectiveSellToken.symbol,
-      toSymbol: snapshot.toToken.symbol,
+    const bound = formatTwapPriceBound({
+      part: cowTwap,
+      fromToken: effectiveSellToken,
+      toToken: snapshot.toToken,
     });
-    if (!cap) {
-      return `${snapshot.priceProtectionPercent}%`;
-    }
-    return `${snapshot.priceProtectionPercent}% · 1 ${cap.base} ${cap.flipped ? '≥' : '≤'} ${formatTwapPrice(cap.price, 6)} ${cap.quote}`;
+    const protection = `${snapshot.priceProtectionPercent}%`;
+    return bound ? `${protection} · ${bound}` : protection;
   }, [
     cowTwap,
-    effectiveSellToken.decimals,
-    effectiveSellToken.symbol,
+    effectiveSellToken,
     snapshot.priceProtectionPercent,
-    snapshot.toToken.decimals,
-    snapshot.toToken.symbol,
+    snapshot.toToken,
   ]);
 
   const steps = useMemo<ISwapStep[]>(

@@ -2,6 +2,7 @@ import BigNumber from 'bignumber.js';
 import { createIntl } from 'react-intl';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 import enMessages from '@onekeyhq/shared/src/locale/json/en_US.json';
 import frMessages from '@onekeyhq/shared/src/locale/json/fr_FR.json';
 import zhMessages from '@onekeyhq/shared/src/locale/json/zh_CN.json';
@@ -25,6 +26,7 @@ import {
   formatTwapNextPartCountdown,
   formatTwapPartTimes,
   formatTwapPrice,
+  formatTwapPriceBound,
   getTwapDisplayPrice,
   getTwapDurationLabelParts,
   getTwapOrderStatusBadgeConfig,
@@ -159,6 +161,93 @@ describe('twapDisplayUtils', () => {
     expect(priceOf('0.0005', 4)).toBe('2,000');
     expect(formatTwapPrice(new BigNumber('0.123456789'), 6)).toBe('0.1235');
     expect(formatTwapPrice(new BigNumber('1234.567891'), 4)).toBe('1,234.5679');
+  });
+
+  describe('formatTwapPriceBound', () => {
+    it('never promises more than 100.08 USDC for 10,000,000 PEPE', () => {
+      const pepe = { symbol: 'PEPE', decimals: 18 };
+      const pepeAtoms = '10000000000000000000000000';
+      expect(
+        formatTwapPriceBound({
+          fromToken: pepe,
+          toToken: usdcToken,
+          part: { partSellAmount: pepeAtoms, minPartLimit: '100080000' },
+        }),
+      ).toBe('1 PEPE ≥ 0.00001 USDC');
+      expect(
+        formatTwapPriceBound({
+          fromToken: usdcToken,
+          toToken: pepe,
+          part: { partSellAmount: '100010000', minPartLimit: pepeAtoms },
+        }),
+      ).toBe('1 PEPE ≤ 0.00001001 USDC');
+    });
+
+    // Same decimals on both sides so the atomic ratio is the price.
+    const token = { symbol: 'XYZ', decimals: 6 };
+    const large = new BigNumber('1e30');
+    const tiny = `0.${'0'.repeat(30)}`;
+    it.each([
+      ['1', '8', '0.125', '0.125'],
+      ['2', '3', '0.666666', '0.666667'],
+      ['1', '10001', '0.00009999', '0.0001'],
+      // A preliminary division at 20 decimal places would lose the remainder.
+      [large.minus(1).toFixed(), large.toFixed(), '0.999999', '1'],
+      [large.plus(1).toFixed(), large.toFixed(), '1', '1.000001'],
+      ['1', large.times(3).toFixed(), `${tiny}3333`, `${tiny}3334`],
+    ])('rounds %s / %s outward only once', (num, den, floor, cap) => {
+      expect(
+        formatTwapPriceBound({
+          fromToken: token,
+          toToken: usdcToken,
+          part: { partSellAmount: den, minPartLimit: num },
+        }),
+      ).toBe(`1 XYZ ≥ ${floor} USDC`);
+      expect(
+        formatTwapPriceBound({
+          fromToken: usdcToken,
+          toToken: token,
+          part: { partSellAmount: num, minPartLimit: den },
+        }),
+      ).toBe(`1 XYZ ≤ ${cap} USDC`);
+    });
+
+    it('localizes separators without rounding the review or detail again', () => {
+      const { locale, messages } = appLocale.intl;
+      const params = {
+        fromToken: wbtcToken,
+        toToken: usdcToken,
+        part: { partSellAmount: '100000000', minPartLimit: '1234567891' },
+      };
+      try {
+        appLocale.setLocale('de', messages);
+        expect(formatTwapPriceBound(params)).toBe('1 WBTC ≥ 1.234,567891 USDC');
+        expect(formatTwapPriceBound({ ...params, compact: true })).toBe(
+          '≥ 1.234,5678',
+        );
+      } finally {
+        appLocale.setLocale(locale, messages);
+      }
+    });
+
+    it('omits missing or invalid atomic amounts', () => {
+      const pair = { fromToken: usdcToken, toToken: wbtcToken };
+      expect(formatTwapPriceBound(pair)).toBeUndefined();
+      for (const invalid of ['', '0', '-1', '0.5', 'NaN', 'Infinity']) {
+        expect(
+          formatTwapPriceBound({
+            ...pair,
+            part: { partSellAmount: invalid, minPartLimit: '1' },
+          }),
+        ).toBeUndefined();
+        expect(
+          formatTwapPriceBound({
+            ...pair,
+            part: { partSellAmount: '1', minPartLimit: invalid },
+          }),
+        ).toBeUndefined();
+      }
+    });
   });
 
   it('prefers server cowTwap schedule and cowSwapQuoteToAmount over frontend division when quote is present', () => {
