@@ -308,6 +308,7 @@ function WebContent({
             void gotoSite({
               url: targetUrl,
               siteMode,
+              isLinkOpen: true,
             });
           }
         }}
