@@ -1,3 +1,4 @@
+import type { IColorTokens } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import type { IStockPriceLineChartAreaSegment } from '@onekeyhq/kit/src/components/StockPriceLineChart';
 import type { IMarketTokenChart } from '@onekeyhq/shared/types/market';
@@ -32,6 +33,19 @@ export type IStockSimpleChartSessionLabels = Record<
   IStockSimpleChartTradingSession,
   string
 >;
+
+// The hover row of each session takes the color of that session's
+// market-status label (PerpsBadges STOCK_MARKET_STATUS_CHIPS).
+const STOCK_SIMPLE_CHART_SESSION_LABEL_COLORS: Record<
+  IStockSimpleChartTradingSession,
+  IColorTokens
+> = {
+  preMarket: '$orange11',
+  regular: '$textSuccess',
+  postMarket: '$textInfo',
+  overnight: '$purple11',
+  closed: '$textSubdued',
+};
 
 // Ranges drawn from daily buckets: their closes are regular-session closes.
 const STOCK_SIMPLE_CHART_DAILY_RANGES: ReadonlySet<IStockSimpleChartRange> =
@@ -280,5 +294,6 @@ export function buildStockSimpleChartAreaSegments({
     end,
     gradient: session === 'regular',
     label: labels[session],
+    labelColor: STOCK_SIMPLE_CHART_SESSION_LABEL_COLORS[session],
   }));
 }

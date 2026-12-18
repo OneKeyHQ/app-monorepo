@@ -161,8 +161,14 @@ describe('buildStockSimpleChartAreaSegments', () => {
       expect.objectContaining({ gradient: false, label: 'Pre' }),
     );
     expect(segmentAt(segments, REGULAR_OPEN)).toEqual(
-      expect.objectContaining({ gradient: true, label: 'Regular' }),
+      expect.objectContaining({
+        gradient: true,
+        label: 'Regular',
+        labelColor: '$textSuccess',
+      }),
     );
+    expect(segmentAt(segments, PRE_OPEN + HOUR)?.labelColor).toBe('$orange11');
+    expect(segmentAt(segments, REGULAR_CLOSE)?.labelColor).toBe('$textInfo');
     // The 16:00 closing auction comes untagged, so it reads as post-market.
     expect(segmentAt(segments, REGULAR_CLOSE)).toEqual(
       expect.objectContaining({ gradient: false, label: 'Post' }),

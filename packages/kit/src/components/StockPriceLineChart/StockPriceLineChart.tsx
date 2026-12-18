@@ -5,6 +5,7 @@ import { colord } from 'colord';
 import { useIntl } from 'react-intl';
 
 import { NumberSizeableText, SizableText, Stack } from '@onekeyhq/components';
+import type { IColorTokens } from '@onekeyhq/components';
 import useFormatDate from '@onekeyhq/kit/src/hooks/useFormatDate';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -151,7 +152,7 @@ export function buildStockPriceLineChartTimeExtension({
 // Peak strength of the area gradient, fading to nothing at the bottom of the
 // plot: full under stretches flagged `gradient`, fainter under the dots so the
 // two still read apart.
-const GRADIENT_AREA_TOP_ALPHA = 0.18;
+const GRADIENT_AREA_TOP_ALPHA = 0.2;
 const DOTTED_GRADIENT_AREA_TOP_ALPHA = 0.08;
 const NO_GRADIENT_AREA_RANGES: ILightweightChartAreaRange[] = [];
 
@@ -168,6 +169,8 @@ export type IStockPriceLineChartAreaSegment = {
   gradient: boolean;
   // Hover card row naming the stretch, e.g. "Pre-market". Omit for none.
   label?: string;
+  // Theme color of that row, e.g. `$orange11`.
+  labelColor?: IColorTokens;
 };
 
 // Segments are sorted by start and do not overlap.
@@ -549,6 +552,39 @@ export function StockPriceLineChart({
     () => colord(gradientBaseColor).alpha(0).toRgbString(),
     [gradientBaseColor],
   );
+  // Theme values of the segments' session colors, for the native tooltip. The
+  // signature string changes with the theme, so the map follows a theme
+  // switch without depending on the whole theme object.
+  const sessionColorSignature = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          (areaSegments ?? []).flatMap((segment) =>
+            segment.labelColor ? [segment.labelColor] : [],
+          ),
+        ),
+      ),
+    [areaSegments],
+  )
+    .map(
+      (token) =>
+        `${token}\t${
+          (theme as unknown as Record<string, { val?: string } | undefined>)[
+            token.slice(1)
+          ]?.val ?? ''
+        }`,
+    )
+    .join('\n');
+  const sessionColorByToken = useMemo(
+    () =>
+      new Map(
+        sessionColorSignature
+          .split('\n')
+          .filter(Boolean)
+          .map((entry) => entry.split('\t') as [string, string]),
+      ),
+    [sessionColorSignature],
+  );
   const crosshairVertLineColor = theme.textSubdued.val;
   const pageBackgroundColor = theme.bgApp.val;
   // Figma stock detail (25907:24812 / 25907:24808): the dashed guide is
@@ -628,14 +664,20 @@ export function StockPriceLineChart({
                         ),
                   )
                   .join('');
+          const segment = findStockPriceLineChartAreaSegment(
+            areaSegments,
+            time,
+          );
           return [
             time,
             {
               time: formatDate(new Date(time * 1000), {
                 hideSeconds: true,
               }),
-              session: findStockPriceLineChartAreaSegment(areaSegments, time)
-                ?.label,
+              session: segment?.label,
+              sessionColor: segment?.labelColor
+                ? sessionColorByToken.get(segment.labelColor)
+                : undefined,
               price: hoverLabelShowsPrice ? priceLabel : undefined,
             },
           ];
@@ -653,6 +695,7 @@ export function StockPriceLineChart({
     areaSegments,
     data,
     formatDate,
+    sessionColorByToken,
     hoverLabelShowsPrice,
     hoverLabelLargePrice,
     showHoverLabel,
@@ -713,9 +756,10 @@ export function StockPriceLineChart({
         : '',
     [hoverData, formatDate],
   );
-  const hoverSessionText = hoverData
-    ? findStockPriceLineChartAreaSegment(areaSegments, hoverData.time)?.label
+  const hoverSegment = hoverData
+    ? findStockPriceLineChartAreaSegment(areaSegments, hoverData.time)
     : undefined;
+  const hoverSessionText = hoverSegment?.label;
 
   return (
     <Stack
@@ -815,7 +859,7 @@ export function StockPriceLineChart({
             <SizableText
               testID="stock-price-line-chart-hover-label-session"
               size="$bodyXs"
-              color="$textSubdued"
+              color={hoverSegment?.labelColor ?? '$textSubdued'}
               numberOfLines={1}
             >
               {hoverSessionText}

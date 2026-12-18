@@ -1359,6 +1359,10 @@ function drawScrubTooltip(
       strokeWidth: 1,
     };
     customPaintStyles.tooltipTime = { color: scrub.timeColor, opacity: 1 };
+    customPaintStyles.tooltipSession = {
+      color: label.sessionColor ?? scrub.timeColor,
+      opacity: 1,
+    };
     customPaintStyles.tooltipPrice = { color: scrub.textColor, opacity: 1 };
     commands.push({
       kind: 'roundRect',
@@ -1393,7 +1397,7 @@ function drawScrubTooltip(
       commands.push({
         kind: 'text',
         paint: 'axisText',
-        customPaintId: 'tooltipTime',
+        customPaintId: 'tooltipSession',
         font: 'tradingLineLabel',
         text: label.session,
         x: left + 8,
