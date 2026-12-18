@@ -61,6 +61,7 @@ import {
   InfoItemGroup,
 } from '../../../AssetDetails/pages/HistoryDetails/components/TxDetailsInfoItem';
 import {
+  getLimitOrderDefaultPriceReverse,
   getLimitOrderDisplayAmounts,
   getLimitOrderDisplayPrice,
 } from '../../components/LimitOrderCard.utils';
@@ -235,12 +236,17 @@ const LimitOrderDetailModal = () => {
     ],
   );
 
+  const limitPriceReverse = getLimitOrderDefaultPriceReverse({
+    fromSymbol: orderItemState?.fromTokenInfo?.symbol,
+    toSymbol: orderItemState?.toTokenInfo?.symbol,
+  });
   const limitPrice = useMemo(() => {
     const calculateLimitPrice = getLimitOrderDisplayPrice({
       fromAmount: decimalsAmount.fromAmount,
       toAmount: decimalsAmount.toAmount,
       fromTokenDecimals: orderItemState?.fromTokenInfo.decimals,
       toTokenDecimals: orderItemState?.toTokenInfo.decimals,
+      reverse: limitPriceReverse,
       fromMultiplier: orderItemState?.fromTokenInfo.balanceMultiplier,
       toMultiplier: orderItemState?.toTokenInfo.balanceMultiplier,
     }).toFixed();
@@ -249,6 +255,7 @@ const LimitOrderDetailModal = () => {
   }, [
     decimalsAmount.fromAmount,
     decimalsAmount.toAmount,
+    limitPriceReverse,
     orderItemState?.fromTokenInfo.decimals,
     orderItemState?.fromTokenInfo.balanceMultiplier,
     orderItemState?.toTokenInfo.decimals,
@@ -519,16 +526,17 @@ const LimitOrderDetailModal = () => {
     return null;
   }, [orderItemState]);
 
-  const renderLimitOrderPrice = useCallback(
-    () => (
+  const renderLimitOrderPrice = useCallback(() => {
+    const fromSymbol = orderItemState?.fromTokenInfo?.symbol ?? '-';
+    const toSymbol = orderItemState?.toTokenInfo?.symbol ?? '-';
+    return (
       <SizableText size="$bodyMd" color="$textSubdued">
-        {`1 ${orderItemState?.fromTokenInfo?.symbol ?? '-'} = ${
-          limitPrice ?? '-'
-        } ${orderItemState?.toTokenInfo?.symbol ?? '-'}`}
+        {limitPriceReverse
+          ? `1 ${toSymbol} = ${limitPrice ?? '-'} ${fromSymbol}`
+          : `1 ${fromSymbol} = ${limitPrice ?? '-'} ${toSymbol}`}
       </SizableText>
-    ),
-    [orderItemState, limitPrice],
-  );
+    );
+  }, [orderItemState, limitPrice, limitPriceReverse]);
 
   const renderFillsAt = useCallback(() => {
     const { totalFee, kind } = orderItemState ?? {};

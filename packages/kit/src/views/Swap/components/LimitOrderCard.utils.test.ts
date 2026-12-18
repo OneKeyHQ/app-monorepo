@@ -1,6 +1,7 @@
 import BigNumber from 'bignumber.js';
 
 import {
+  getLimitOrderDefaultPriceReverse,
   getLimitOrderDisplayAmounts,
   getLimitOrderDisplayPrice,
 } from './LimitOrderCard.utils';
@@ -140,5 +141,39 @@ describe('getLimitOrderDisplayPrice', () => {
       toTokenDecimals: 6,
     });
     expect(nan.toFixed()).toBe('0');
+  });
+});
+
+describe('getLimitOrderDefaultPriceReverse', () => {
+  it.each([
+    // Paying a stablecoin: quote the token you get in the stablecoin.
+    ['USDC', 'ETH', true],
+    ['usdt', 'WBTC', true],
+    // Selling into a stablecoin already reads "1 ETH = N USDC".
+    ['ETH', 'USDC', false],
+    // No stablecoin, or both sides stable: keep "1 from = N to".
+    ['ETH', 'WBTC', false],
+    ['USDC', 'USDT', false],
+    [undefined, 'ETH', false],
+  ])('from %s to %s starts reversed: %s', (fromSymbol, toSymbol, expected) => {
+    expect(getLimitOrderDefaultPriceReverse({ fromSymbol, toSymbol })).toBe(
+      expected,
+    );
+  });
+
+  it('quotes a USDC -> ETH order as ETH priced in USDC by default', () => {
+    const reverse = getLimitOrderDefaultPriceReverse({
+      fromSymbol: 'USDC',
+      toSymbol: 'ETH',
+    });
+    expect(
+      getLimitOrderDisplayPrice({
+        fromAmount: new BigNumber('1000'),
+        toAmount: new BigNumber('0.7'),
+        fromTokenDecimals: 6,
+        toTokenDecimals: 18,
+        reverse,
+      }).toFixed(),
+    ).toBe('1428.571429');
   });
 });

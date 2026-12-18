@@ -3,7 +3,23 @@ import BigNumber from 'bignumber.js';
 import { clampLimitRateDecimals } from '@onekeyhq/shared/src/utils/numberUtils';
 import type { IFetchLimitOrderRes } from '@onekeyhq/shared/types/swap/types';
 
+import { isTwapUsdStableToken } from '../twap/utils/twapDisplayUtils';
 import { getSwapDisplayAmount } from '../utils/swapAmountUtils';
+
+// An order's limit price starts as "1 X = N <stablecoin>" when the order pays
+// a USD stablecoin, so a USDC -> ETH order reads "1 ETH = 1,428 USDC" rather
+// than "1 USDC = 0.0007 ETH". It is only the starting direction: the order
+// card keeps its flip button. Pairs without a paid stablecoin stay
+// "1 from = N to".
+export function getLimitOrderDefaultPriceReverse({
+  fromSymbol,
+  toSymbol,
+}: {
+  fromSymbol?: string;
+  toSymbol?: string;
+}): boolean {
+  return isTwapUsdStableToken(fromSymbol) && !isTwapUsdStableToken(toSymbol);
+}
 
 type ILimitOrderDisplayAmountInput = {
   executedBuyAmount?: IFetchLimitOrderRes['executedBuyAmount'];
