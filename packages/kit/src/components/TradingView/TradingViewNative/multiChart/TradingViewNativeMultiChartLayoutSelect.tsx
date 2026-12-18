@@ -163,6 +163,7 @@ export const TradingViewNativeMultiChartLayoutSelect = memo(
           <IconButton
             testID="trading-view-multi-chart-layout-trigger"
             aria-label={title}
+            hotKey
             size="small"
             variant="tertiary"
             icon={PRESET_ICONS[preset]}

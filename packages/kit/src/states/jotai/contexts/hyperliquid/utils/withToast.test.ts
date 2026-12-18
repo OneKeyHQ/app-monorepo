@@ -32,6 +32,7 @@ import { waitFor } from '@testing-library/react-native';
 
 import { Toast } from '@onekeyhq/components';
 import { OneKeyLocalError, UserCancel } from '@onekeyhq/shared/src/errors';
+import { ThirdPartyUserRejected } from '@onekeyhq/shared/src/errors/errors/thirdPartyHardwareErrors';
 import { toPlainErrorObject } from '@onekeyhq/shared/src/errors/utils/errorUtils';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { hyperLiquidErrorResolver } from '@onekeyhq/shared/src/utils/hyperLiquidErrorResolver';
@@ -49,16 +50,21 @@ describe('withToast', () => {
     jest.clearAllTimers();
   });
 
-  it.each([false, true])(
-    'closes TP/SL loading without another toast on device cancellation (RPC=%s)',
-    async (rpc) => {
+  it.each([
+    [UserCancel, false],
+    [UserCancel, true],
+    [ThirdPartyUserRejected, false],
+    [ThirdPartyUserRejected, true],
+  ] as const)(
+    'closes TP/SL loading without another toast on %p (RPC=%s)',
+    async (Cancellation, rpc) => {
       jest.useFakeTimers();
       try {
         const close = jest.fn();
         const settle = jest.fn();
         jest.mocked(Toast.loading).mockReturnValueOnce({ close, settle });
         const operation = Promise.withResolvers<void>();
-        const cancel = new UserCancel();
+        const cancel = new Cancellation();
         const error = rpc ? toPlainErrorObject(cancel) : cancel;
         const result = withToast({
           actionType: EActionType.SET_POSITION_TPSL,

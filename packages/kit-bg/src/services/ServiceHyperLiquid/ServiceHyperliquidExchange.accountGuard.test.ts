@@ -8,6 +8,7 @@ import {
   UserCancel,
   WatchedAccountTradeError,
 } from '@onekeyhq/shared/src/errors';
+import { ThirdPartyUserRejected } from '@onekeyhq/shared/src/errors/errors/thirdPartyHardwareErrors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import { EHyperLiquidAbstractionMode } from '@onekeyhq/shared/types/hyperliquid';
@@ -374,10 +375,15 @@ describe('ServiceHyperliquidExchange account guard', () => {
     expectedAccountAddress: ADDRESS_A,
   };
 
-  it.each(['order', 'TP/SL'])(
-    'preserves device cancellation through the SDK for %s',
-    async (operation) => {
-      const error = new UserCancel();
+  it.each([
+    ['order', UserCancel],
+    ['TP/SL', UserCancel],
+    ['order', ThirdPartyUserRejected],
+    ['TP/SL', ThirdPartyUserRejected],
+  ] as const)(
+    'preserves device cancellation through the SDK for %s (%p)',
+    async (operation, Cancellation) => {
+      const error = new Cancellation();
       mockExchangeClients[0].order.mockRejectedValueOnce(
         Object.assign(new Error('Signing failed'), {
           name: 'AbstractWalletError',

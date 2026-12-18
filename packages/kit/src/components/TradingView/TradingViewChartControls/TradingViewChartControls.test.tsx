@@ -49,12 +49,14 @@ jest.mock('react-intl', () => ({
 jest.mock('@onekeyhq/components', () => ({
   Icon: () => null,
   IconButton: ({
+    hotKey,
     hoverStyle,
     iconSize,
     onPress,
     testID,
     title,
   }: {
+    hotKey?: boolean;
     hoverStyle?: { bg?: string };
     iconSize?: string;
     onPress?: () => void;
@@ -63,6 +65,7 @@ jest.mock('@onekeyhq/components', () => ({
   }) => (
     <button
       data-testid={testID}
+      data-hot-key={hotKey}
       data-hover-bg={hoverStyle?.bg}
       data-icon-size={iconSize}
       onClick={onPress}
@@ -959,6 +962,7 @@ describe('view actions in a host header', () => {
       'trading-view-multi-chart-layout-trigger',
     );
     expect(layout.tagName).toBe('BUTTON');
+    expect(layout.dataset.hotKey).toBe('true');
     expect(layout.dataset.iconSize).toBe(expand.dataset.iconSize);
     expect(layout.dataset.hoverBg).toBe(expand.dataset.hoverBg);
   });

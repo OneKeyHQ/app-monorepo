@@ -674,10 +674,25 @@ function SubsidyRecordsPanel({
     />
   );
   const noticeIssue = visible?.items.length ? issue : undefined;
+  const notice = noticeIssue ? (
+    <Notice
+      type="critical"
+      testID={noticeIssue.testID}
+      title={intl.formatMessage({ id: noticeIssue.message })}
+      action={{
+        primary: intl.formatMessage({ id: ETranslations.global_retry }),
+        primaryTestID: `${noticeIssue.testID}-retry`,
+        onPrimaryPress: retry,
+        isPrimaryLoading: isFetching,
+        isPrimaryDisabled: isFetching,
+      }}
+    />
+  ) : null;
 
   if (compact) {
     return (
       <YStack flex={1} minHeight={0} gap="$3" testID="subsidy-records-panel">
+        {notice}
         <YStack flex={1} minHeight={0} onLayout={handleLayout} gap={pagerGap}>
           <YStack flex={1} minHeight={0}>
             {content}
@@ -692,13 +707,6 @@ function SubsidyRecordsPanel({
             </XStack>
           ) : null}
         </YStack>
-        {noticeIssue ? (
-          <SubsidyRecordsNotice
-            issue={noticeIssue}
-            onRetry={retry}
-            isRetrying={isFetching}
-          />
-        ) : null}
       </YStack>
     );
   }
@@ -710,20 +718,7 @@ function SubsidyRecordsPanel({
       />
       <Page.Body px="$5" pt="$2">
         <YStack flex={1} minHeight={0} gap="$3" testID="subsidy-records-panel">
-          {noticeIssue ? (
-            <Notice
-              type="critical"
-              testID={noticeIssue.testID}
-              title={intl.formatMessage({ id: noticeIssue.message })}
-              action={{
-                primary: intl.formatMessage({ id: ETranslations.global_retry }),
-                primaryTestID: `${noticeIssue.testID}-retry`,
-                onPrimaryPress: retry,
-                isPrimaryLoading: isFetching,
-                isPrimaryDisabled: isFetching,
-              }}
-            />
-          ) : null}
+          {notice}
           <YStack flex={1} minHeight={0} onLayout={handleLayout}>
             {content}
           </YStack>

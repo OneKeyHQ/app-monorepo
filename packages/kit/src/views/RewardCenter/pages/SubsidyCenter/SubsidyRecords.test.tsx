@@ -480,18 +480,21 @@ describe('SubsidyRecordsPaged', () => {
     expect(screen.queryByTestId('subsidy-history-pagination')).toBeNull();
   });
 
-  it('keeps the partial notice above mobile records and prevents a second retry', () => {
-    const query = historyQuery({ isPartial: true }, { isFetching: true });
-    mockUseSubsidyHistoryPage.mockReturnValue(query);
-    render(<SubsidyRecordsPaged identity="user-1" />);
-    expect(screen.getByTestId('subsidy-records-panel').firstElementChild).toBe(
-      screen.getByTestId('subsidy-records-partial'),
-    );
-    const retry = screen.getByTestId(PARTIAL_RETRY);
-    expect(retry).toHaveProperty('disabled', true);
-    fireEvent.click(retry);
-    expect(query.reload).not.toHaveBeenCalled();
-  });
+  it.each([false, true])(
+    'keeps the partial notice above records and prevents a second retry (compact: %s)',
+    (compact) => {
+      const query = historyQuery({ isPartial: true }, { isFetching: true });
+      mockUseSubsidyHistoryPage.mockReturnValue(query);
+      render(<SubsidyRecordsPaged compact={compact} identity="user-1" />);
+      expect(
+        screen.getByTestId('subsidy-records-panel').firstElementChild,
+      ).toBe(screen.getByTestId('subsidy-records-partial'));
+      const retry = screen.getByTestId(PARTIAL_RETRY);
+      expect(retry).toHaveProperty('disabled', true);
+      fireEvent.click(retry);
+      expect(query.reload).not.toHaveBeenCalled();
+    },
+  );
 
   it('fills a mobile page across dates and repeats the split date on the next page', () => {
     // Two headings, one gap and three rows fit exactly.
@@ -637,6 +640,9 @@ describe('SubsidyRecordsPaged', () => {
     const query = historyQuery({}, { isRefreshError: true });
     mockUseSubsidyHistoryPage.mockReturnValue(query);
     render(<SubsidyRecordsPaged compact identity="user-1" />);
+    expect(screen.getByTestId('subsidy-records-panel').firstElementChild).toBe(
+      screen.getByTestId('subsidy-records-stale'),
+    );
     expect(screen.getAllByTestId('subsidy-record-row')).toHaveLength(1);
     fireEvent.click(screen.getByTestId(STALE_RETRY));
     expect(query.reload).toHaveBeenCalledTimes(1);
