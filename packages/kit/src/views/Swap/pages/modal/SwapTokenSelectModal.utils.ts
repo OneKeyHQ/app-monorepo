@@ -8,6 +8,7 @@ import {
 } from '@onekeyhq/shared/types/swap/types';
 
 import { compareNetworkName } from '../../components/SwapTokenSelectorDesktop/SwapTokenSelectorDesktop.utils';
+import { isSwapNetworkCacheReadyForBasicList } from '../../utils/swapNetworkCacheUtils';
 
 export const TOKENIZED_STOCK_SOURCE_NAME_PATTERN = /\s*\(Ondo Tokenized\)\s*$/i;
 
@@ -296,6 +297,22 @@ export function shouldShowSwapTokenSelectorNetworkColumn({
   if (isSwapStockSelectTarget) return false;
   if (supportsDesktopSelector) return gtMd;
   return isTablet && (sheetWidthClass ?? windowWidthClass) !== 'compact';
+}
+
+// Whether it is known which networks a favorite can be chosen on. Networks
+// cached before TWAP existed do not say whether they support it.
+export function isSwapFavoriteNetworksReady({
+  networks,
+  swapTypeSwitch,
+}: {
+  networks: ISwapNetwork[];
+  swapTypeSwitch: ESwapTabSwitchType;
+}) {
+  return (
+    isSwapNetworkCacheReadyForBasicList(networks) &&
+    (swapTypeSwitch !== ESwapTabSwitchType.TWAP ||
+      networks.some((network) => typeof network.supportTwap === 'boolean'))
+  );
 }
 
 // Whether the all-network holdings can be summed per network: the last launch's

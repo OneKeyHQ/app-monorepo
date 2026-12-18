@@ -49,7 +49,6 @@ import {
 } from '@onekeyhq/shared/types/swap/types';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
-import { useDebounce } from '../../../hooks/useDebounce';
 import useListenTabFocusState from '../../../hooks/useListenTabFocusState';
 import {
   useSwapActions,
@@ -95,6 +94,7 @@ import {
   isSwapSupportAllAccountsRequestCurrent,
   mergeSwapSearchTokenBalance,
   shouldLoadSwapAllNetworkTokenList,
+  sortAllNetworkTokens,
 } from './useSwapTokens.utils';
 
 import type { ISwapTokenContractLookupNetwork } from './useSwapTokenContractLookup';
@@ -140,32 +140,7 @@ appEventBus.on(
   invalidateSwapSupportAllAccounts,
 );
 
-export function useSwapTokenSearchKeyword() {
-  const [searchIntent, setSearchIntent] = useState({
-    keyword: '',
-    revision: 0,
-  });
-  const debouncedIntent = useDebounce(searchIntent, 500);
-  const setSearchKeyword = useCallback((text: string) => {
-    const keyword = text.trim();
-    setSearchIntent((previous) =>
-      previous.keyword === keyword
-        ? previous
-        : { keyword, revision: previous.revision + 1 },
-    );
-  }, []);
-  // A new round can have the same text as an earlier completed search. Debounce
-  // the round as well so clearing and retyping cannot reuse the old timer value.
-  return {
-    searchKeyword: searchIntent.keyword,
-    setSearchKeyword,
-    requestedSearchKeyword: searchIntent.keyword ? debouncedIntent.keyword : '',
-    searchRound: searchIntent.revision,
-    isSearchKeywordSettling:
-      Boolean(searchIntent.keyword) &&
-      searchIntent.revision !== debouncedIntent.revision,
-  };
-}
+export { useSwapTokenSearchKeyword } from './useSwapTokenSelectorSearch';
 
 export function useSwapTokenList(
   selectTokenModalType: ESwapDirectionType,
@@ -543,29 +518,6 @@ export function useSwapTokenList(
       ?.identityVersion ?? 0) === cacheEpoch.identity
       ? swapAllNetworkTokenListMap[swapAllNetworkTokenListCacheKey]
       : undefined;
-  const sortAllNetworkTokens = useCallback((tokens: ISwapToken[]) => {
-    const havePriceTokens = tokens
-      .filter((token) => {
-        const priceBN = new BigNumber(token.price ?? '0');
-        return !priceBN.isNaN() && !priceBN.isZero();
-      })
-      ?.toSorted((a, b) => {
-        const aBalanceBN = new BigNumber(a.fiatValue ?? '0');
-        const bBalanceBN = new BigNumber(b.fiatValue ?? '0');
-        return bBalanceBN.comparedTo(aBalanceBN);
-      });
-    const noPriceTokens = tokens
-      .filter((token) => {
-        const priceBN = new BigNumber(token.price ?? '0');
-        return priceBN.isNaN() || priceBN.isZero();
-      })
-      ?.toSorted((a, b) => {
-        const aBalanceBN = new BigNumber(a.fiatValue ?? '0');
-        const bBalanceBN = new BigNumber(b.fiatValue ?? '0');
-        return bBalanceBN.comparedTo(aBalanceBN);
-      });
-    return [...havePriceTokens, ...noPriceTokens];
-  }, []);
   const filterSupportedAllNetworkTokens = useCallback(
     (tokens: ISwapToken[]) => {
       const supportedTokens = tokens.filter((token) =>
@@ -663,7 +615,6 @@ export function useSwapTokenList(
     [
       filterSupportedAllNetworkTokens,
       isTokenListFetchSettled,
-      sortAllNetworkTokens,
       swapAllNetworkTokenList,
       swapNetworks,
     ],

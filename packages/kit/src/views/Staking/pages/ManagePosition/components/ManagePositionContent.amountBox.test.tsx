@@ -9,7 +9,11 @@ import { EManagePositionType } from '@onekeyhq/shared/types/staking';
 
 import { EarnAmountBoxCarryContext } from '../../../components/StakingAmountInput';
 
-import { ManageSectionShell } from './ManagePositionContent';
+import { LOADING_HEADER_CONTROLS } from './HeaderRight';
+import {
+  ManagePositionContent,
+  ManageSectionShell,
+} from './ManagePositionContent';
 
 import type { IEarnAmountBoxCarry } from '../../../components/StakingAmountInput';
 
@@ -46,7 +50,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
 }));
 jest.mock(
   '@onekeyhq/kit/src/components/AccountSelector/hooks/useAccountSelectorTrigger',
-  () => ({ useAccountSelectorTrigger: jest.fn() }),
+  () => ({ useAccountSelectorTrigger: () => ({}) }),
 );
 jest.mock('@onekeyhq/kit/src/components/PercentageStageOnKeyboard', () => ({
   PercentageStageOnKeyboard: () => null,
@@ -59,7 +63,7 @@ jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
   default: jest.fn(),
 }));
 jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
-  usePromiseResult: jest.fn(),
+  usePromiseResult: () => ({}),
 }));
 jest.mock('@onekeyhq/kit/src/views/Borrow/borrowUtils', () => ({
   BorrowNavigation: {},
@@ -94,7 +98,7 @@ jest.mock(
   () => ({ getBorrowDoneInfo: jest.fn() }),
 );
 jest.mock('@onekeyhq/kit/src/views/Earn/protocols', () => ({
-  getEarnProtocol: jest.fn(),
+  getEarnProtocol: () => ({ getStakePresentation: () => ({}) }),
 }));
 jest.mock('../../../components/EarnFormFooter', () => ({
   EarnFormFooter: () => null,
@@ -133,7 +137,7 @@ jest.mock('../hooks/useManagePage', () => {
   >('@onekeyhq/shared/types/staking');
   return {
     EManagePositionType: staking.EManagePositionType,
-    useManagePage: jest.fn(),
+    useManagePage: () => ({ isStaleData: true, isLoading: false }),
   };
 });
 jest.mock('../hooks/useManagePage.utils', () => ({
@@ -242,4 +246,29 @@ describe('the loading form’s amount box', () => {
     view.rerender(shell(carry, { depositOnly: false, defaultTab: 'withdraw' }));
     expect(view.queryByTestId('amount-box')).toBeNull();
   });
+});
+
+const SWITCH_CARRY = { box: { current: LAST_BOX }, keepsToken: true };
+
+it('keeps the desktop clock in place before the new offer starts loading', () => {
+  const onHeaderRightChange = jest.fn();
+  const view = render(
+    <EarnAmountBoxCarryContext.Provider value={SWITCH_CARRY}>
+      <ManagePositionContent
+        networkId="evm--1"
+        symbol="ETH"
+        provider="Stakefish"
+        accountId="account-1"
+        isInModalContext
+        depositOnly
+        payWith={{ preferSymbol: 'USDT' }}
+        offerSwitch={<div />}
+        onHeaderRightChange={onHeaderRightChange}
+      />
+    </EarnAmountBoxCarryContext.Provider>,
+  );
+  expect(onHeaderRightChange).toHaveBeenLastCalledWith(LOADING_HEADER_CONTROLS);
+  expect(view.getByTestId('amount-box')).toBeTruthy();
+  view.unmount();
+  expect(onHeaderRightChange).toHaveBeenLastCalledWith(null);
 });

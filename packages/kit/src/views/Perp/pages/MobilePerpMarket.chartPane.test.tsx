@@ -2,8 +2,9 @@
 
 import type { PropsWithChildren } from 'react';
 
-import { render } from '@testing-library/react';
+import { fireEvent, render } from '@testing-library/react';
 
+import type { ITradingTabsProps } from '@onekeyhq/kit/src/components/MobileTradingTabBar';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { tracePerpsMobileLayout } from '../utils/mobileLayoutTrace';
@@ -11,10 +12,17 @@ import { tracePerpsMobileLayout } from '../utils/mobileLayoutTrace';
 import MobilePerpMarket from './MobilePerpMarket';
 
 jest.mock('react-native', () => ({
+  useWindowDimensions: () => ({ width: 1372, height: 896 }),
   Dimensions: { get: () => ({ width: 1372, height: 896 }) },
 }));
 jest.mock('react-native-pager-view', () => ({
+  __esModule: true,
+  default: () => null,
   NativeScroller: ({ children }: PropsWithChildren) => children,
+}));
+jest.mock('react-native-reanimated', () => ({
+  __esModule: true,
+  default: { createAnimatedComponent: (component: unknown) => component },
 }));
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
@@ -49,10 +57,27 @@ jest.mock('@onekeyhq/components', () => {
     XStack: Box,
     YStack: Box,
     useInPagePane: () => 'secondary',
+    useScrollContentTabBarOffset: () => 0,
     usePageWidth: () => 1372,
     useSafeAreaInsets: () => ({ top: 0, bottom: 0 }),
   };
 });
+jest.mock('@onekeyhq/kit/src/components/TradingTabs', () => ({
+  TradingTabs: ({
+    children,
+    activeTab,
+    onTabChange,
+    swipeEnabled,
+  }: ITradingTabsProps<string>) => (
+    <div data-testid="pager" data-swipe={swipeEnabled}>
+      {children('orderbook', activeTab === 'orderbook')}
+      <button type="button" onClick={() => onTabChange('info')}>
+        Info
+      </button>
+    </div>
+  ),
+}));
+jest.mock('@onekeyhq/kit/src/components/ScrollableFilterBar', () => ({}));
 jest.mock('@onekeyhq/kit/src/components/AppPager', () => ({}));
 jest.mock('@onekeyhq/kit/src/components/TradingModeBadge', () => ({
   TradingModeBadge: () => null,
@@ -85,7 +110,17 @@ jest.mock('../../../hooks/useAppRoute', () => ({ useAppRoute: () => ({}) }));
 jest.mock('../../../components/TabPageHeader/headerLayout', () => ({}));
 jest.mock('../components/MarketDetail/PerpFundingChart', () => ({}));
 jest.mock('../components/MarketDetail/PerpMarketIntroContent', () => ({}));
-jest.mock('../components/PerpCandles', () => ({}));
+jest.mock('../components/PerpCandles', () => ({
+  PerpCandles: ({
+    onInteractionOverlayOpenChange,
+  }: {
+    onInteractionOverlayOpenChange: (open: boolean) => void;
+  }) => (
+    <button type="button" onClick={() => onInteractionOverlayOpenChange(true)}>
+      Draw
+    </button>
+  ),
+}));
 jest.mock('../components/PerpMarketFooter', () => ({
   __esModule: true,
   default: () => null,
@@ -95,7 +130,9 @@ jest.mock('../components/PerpRecentTrades', () => ({}));
 jest.mock('../components/perpPagerNativeTabBar', () => ({
   usePerpPagerNativeTabBarStyle: () => undefined,
 }));
-jest.mock('../components/TickerBar/MobilePerpMarketHeader', () => ({}));
+jest.mock('../components/TickerBar/MobilePerpMarketHeader', () => ({
+  MobilePerpMarketHeader: () => null,
+}));
 jest.mock('../components/TokenSelector/PerpTokenSelectorRow', () => ({
   FavoriteButton: () => <div data-testid="favorite" />,
 }));
@@ -124,6 +161,14 @@ jest.mock('../utils/mobileLayoutTrace', () => ({
 jest.mock('../utils/preloadPerpsTokenSelector', () => ({}));
 
 describe('the chart column of the Perps tab', () => {
+  it('releases the swipe lock when leaving a chart with a drawing tool selected', () => {
+    const view = render(<MobilePerpMarket />);
+    fireEvent.click(view.getByText('Draw'));
+    expect(view.getByTestId('pager').dataset.swipe).toBe('false');
+    fireEvent.click(view.getByText('Info'));
+    expect(view.getByTestId('pager').dataset.swipe).toBe('true');
+  });
+
   it('has only the favorite button, in the glass of a native header', () => {
     const { getByTestId } = render(<MobilePerpMarket />);
     expect(

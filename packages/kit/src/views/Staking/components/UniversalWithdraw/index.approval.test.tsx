@@ -19,6 +19,7 @@ import {
 } from '@testing-library/react';
 
 import { keepFirstFrame } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnFirstFrameCache';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EOnChainHistoryTxStatus } from '@onekeyhq/shared/types/history';
@@ -5082,6 +5083,86 @@ describe('UniversalWithdraw share approval continuation', () => {
     };
     const footerButton = (screen: ReturnType<typeof render>) =>
       within(screen.getByTestId('form-footer')).getByRole('button');
+
+    const goldProps: IProps = {
+      ...underlyingProps,
+      providerName: 'unitas',
+      requestSymbol: 'XAUt',
+      tokenSymbol: 'XGLD',
+      balance: '0.000196',
+      decimals: 18,
+      minAmount: '0.0001',
+      initialAmount: '0.000049',
+      showSingleWithdrawPath: false,
+      withdrawalSafetyPolicy: undefined,
+      protocolInfo: {
+        stakeTag: '',
+        networkId: 'evm--1',
+        vault: '0xvault',
+        provider: 'unitas',
+        providerDetail: { name: 'Unitas', logoURI: '' },
+        symbol: 'XAUt',
+      },
+    };
+    const goldQuote = {
+      tip: { type: 'info', text: { text: 'Next settlement cycle' } },
+      withdrawPath: {
+        data: {
+          confirmBoxes: [
+            {
+              withdrawType: 'queued',
+              title: { text: 'Queued' },
+              description: { text: '0.000049 XAUt' },
+            },
+          ],
+        },
+      },
+    };
+    const belowMinimum = { code: 1, message: 'Minimum 0.0001 XGLD' };
+
+    it('presents the Unitas tip and minimum together when the quote arrives first', async () => {
+      const check = deferred<unknown>();
+      mockCheckAmount.mockReturnValue(check.promise);
+      mockQuote.mockResolvedValue(goldQuote);
+      const screen = render(<UniversalWithdraw {...goldProps} />);
+      await waitFor(
+        () =>
+          expect(mockQuote).toHaveBeenCalledWith(
+            expect.objectContaining({ withdrawType: 'queued' }),
+          ),
+        { timeout: 3000 },
+      );
+      expect(screen.queryByTestId('earn-withdraw-form-tip')).toBeNull();
+      expect(footerButton(screen).hasAttribute('disabled')).toBe(true);
+      await act(async () => check.resolve(belowMinimum));
+      await screen.findByText(belowMinimum.message);
+      expect(
+        screen.getByTestId('earn-withdraw-form-tip').textContent,
+      ).toContain('Next settlement cycle');
+      expect(footerButton(screen).hasAttribute('disabled')).toBe(true);
+      fireEvent.change(screen.getByRole('textbox', { name: 'amount' }), {
+        target: { value: '' },
+      });
+      expect(screen.queryByText(belowMinimum.message)).toBeNull();
+      await waitFor(() =>
+        expect(screen.queryByTestId('earn-withdraw-form-tip')).toBeNull(),
+      );
+    });
+
+    it('waits for the Unitas path recheck but releases the error on quote failure', async () => {
+      const quote = deferred<unknown>();
+      mockQuote.mockImplementation(async () => {
+        await quote.promise;
+        throw new OneKeyLocalError('Quote failed');
+      });
+      mockCheckAmount.mockResolvedValue(belowMinimum);
+      const screen = render(<UniversalWithdraw {...goldProps} />);
+      await waitFor(() => expect(mockQuote).toHaveBeenCalled());
+      expect(screen.queryByText(belowMinimum.message)).toBeNull();
+      await act(async () => quote.resolve(undefined));
+      await screen.findByText(belowMinimum.message);
+      expect(footerButton(screen).hasAttribute('disabled')).toBe(true);
+    });
 
     // WD-08: the way picked says what the done view starts from
     it("hands the picked way's You receive to the withdrawal", async () => {

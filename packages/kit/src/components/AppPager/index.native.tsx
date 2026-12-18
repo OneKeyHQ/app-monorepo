@@ -101,9 +101,12 @@ export function AppPager({
   const resolvedHeaderHeight = renderHeader ? headerHeight : 0;
   const isLayoutReady =
     hasViewport && resolvedHeaderHeight !== null && stickyHeaderHeight !== null;
-  // Android uses scrollEnabled only for horizontal paging.
+  // An iOS native tab bar creates the horizontal pager on the first mount.
+  // Starting in legacy mode makes the page pan wait for that pager to fail,
+  // a UIKit dependency that survives enabling smooth headers after layout.
   const nativeSmoothHeaderScrollEnabled =
-    isLayoutReady && (!platformEnv.isNativeAndroid || !disableVerticalScroll);
+    (platformEnv.isNativeIOS && !!nativeTabBar?.items.length) ||
+    (isLayoutReady && (!platformEnv.isNativeAndroid || !disableVerticalScroll));
   const canShowInitialLayout =
     initialHeaderHeight !== undefined &&
     initialStickyHeaderHeight !== undefined;

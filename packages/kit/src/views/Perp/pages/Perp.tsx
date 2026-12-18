@@ -52,8 +52,10 @@ import {
 import { PerpsHeaderRight } from '../components/TradingPanel/components/PerpsHeaderRight';
 import { resetPerpsRecallImpressions } from '../hooks/usePerpsRecallEntry';
 import { PerpDesktopLayout } from '../layouts/PerpDesktopLayout';
-import { PerpMobileLayout } from '../layouts/PerpMobileLayout';
-import { PerpMobilePagerLayout } from '../layouts/PerpMobilePagerLayout';
+import {
+  PerpMobileLayout,
+  PerpMobilePagerLayout,
+} from '../layouts/PerpMobilePagerLayout';
 import { PerpsAccountSelectorProviderMirror } from '../PerpsAccountSelectorProviderMirror';
 import { PerpsProviderMirror } from '../PerpsProviderMirror';
 import { PerpSimpleLayout } from '../router/simplePerpPages';

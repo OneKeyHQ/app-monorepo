@@ -69,10 +69,10 @@ import {
   AmountKeypadPanel,
   AmountKeypadShortcut,
   AmountRejectShake,
-  applyAmountKey,
   parseAmountText,
   useAmountKeypadFit,
 } from '@onekeyhq/kit/src/components/AmountKeypad';
+import { useAmountEditor } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountEditor';
 import { calcPercentBalance } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard';
 import { PrivacyRegionNotice } from '@onekeyhq/kit/src/components/PrivacyRegionNotice';
 import { useReviewControl } from '@onekeyhq/kit/src/components/ReviewControl';
@@ -1125,6 +1125,8 @@ function SendAmountInputContainer({
   });
 
   const amount = form.watch('amount');
+  const amountEditor = useAmountEditor(amount ?? '');
+  const resetSelection = amountEditor.reset;
   const nftAmount = form.watch('nftAmount');
   const currentSendIntent = useRef({ accountId: currentAccountId, amount });
   currentSendIntent.current = { accountId: currentAccountId, amount };
@@ -2201,6 +2203,7 @@ function SendAmountInputContainer({
         amountValue = valueBN.toFixed(decimals, BigNumber.ROUND_FLOOR);
       }
     }
+    resetSelection();
     setIsUseFiat((prev) => !prev);
     // Don't validate here — the validator closes over the stale isUseFiat
     // value, causing false min-amount errors (OK-52679). A useEffect below
@@ -2210,6 +2213,7 @@ function SendAmountInputContainer({
     // makes the next keystroke flash as "01" on native.
     form.setValue('amount', amount ? amountValue : '');
   }, [
+    resetSelection,
     amount,
     form,
     hasUsablePrice,
@@ -4471,9 +4475,22 @@ function SendAmountInputContainer({
   ]);
 
   const openPrivateSendGuide = useCallback(async () => {
+    const restoreKeypadFocus = isInAppKeypadRef.current;
     await dismissAmountInputKeyboardBeforeOverlayOpen();
-    showPrivateSendGuideDialog({ intl });
-  }, [dismissAmountInputKeyboardBeforeOverlayOpen, intl]);
+    showPrivateSendGuideDialog({
+      intl,
+      // Closing a dialog doesn't fire the route focus effect.
+      onClose: () => {
+        if (
+          restoreKeypadFocus &&
+          isInAppKeypadRef.current &&
+          reactNavigation.isFocused()
+        ) {
+          amountInputRef.current?.focus();
+        }
+      },
+    });
+  }, [dismissAmountInputKeyboardBeforeOverlayOpen, intl, reactNavigation]);
 
   // Set once private send is turned on here, so its quote unfolds then and
   // not when the page opens already in private send
@@ -4486,9 +4503,9 @@ function SendAmountInputContainer({
         if (nextMode === ESendMode.PRIVATE) {
           isPrivateSendTurnedOnRef.current = true;
         }
-        // The shared Android input survives mode changes, so dismiss its
-        // keyboard explicitly instead of relying on the previous remount.
-        if (platformEnv.isNativeAndroid) {
+        // Only the system input needs dismissal. The keypad keeps focus
+        // across modes so external keyboards can continue editing.
+        if (platformEnv.isNativeAndroid && !isInAppKeypadRef.current) {
           // Apply the unfocused layout in the same render as the new mode;
           // the native blur callback can arrive after that render.
           setIsAmountInputFocused(false);
@@ -5053,6 +5070,7 @@ function SendAmountInputContainer({
       // An emptied amount isn't an error while editing. Validating it adds
       // the blank hint row that pushes the centered amount up (as OK-63409).
       if (!next) {
+        resetSelection();
         form.setValue('amount', '', { shouldDirty: true });
         form.clearErrors('amount');
         return;
@@ -5062,16 +5080,15 @@ function SendAmountInputContainer({
         shouldDirty: true,
       });
     },
-    [form],
+    [form, resetSelection],
   );
-  // Paste and a hardware keyboard reach the read-only amount through an
-  // invisible native field over it. A paste replaces the amount, and only
-  // when it reads as one number in the app's format.
+  // The native field forwards external edits for the same validation as
+  // keypad taps. A valid paste always replaces the entire amount.
   const handleAmountExternalInput = useCallback(
     (input: IAutoSizeExternalInput) => {
       if (isSubmitting) return;
       if (input.type === 'key') {
-        const result = applyAmountKey(
+        const result = amountEditor.applyKey(
           form.getValues('amount') ?? '',
           input.key,
           { maxDecimals: keypadMaxDecimals },
@@ -5091,6 +5108,7 @@ function SendAmountInputContainer({
       }
       setIsMaxSend(false);
       setIsAmountTyped(false);
+      resetSelection();
       form.setValue('amount', pasted, {
         shouldValidate: true,
         shouldDirty: true,
@@ -5100,6 +5118,8 @@ function SendAmountInputContainer({
       form,
       handleAmountReject,
       handleKeypadAmountChange,
+      amountEditor,
+      resetSelection,
       isSubmitting,
       keypadMaxDecimals,
     ],
@@ -5133,6 +5153,7 @@ function SendAmountInputContainer({
   const handleKeypadShortcut = useCallback(
     (stage: number) => {
       setIsAmountTyped(false);
+      resetSelection();
       if (stage === 100) {
         applyMax();
         return;
@@ -5147,7 +5168,7 @@ function SendAmountInputContainer({
         });
       }
     },
-    [applyMax, form, isUseFiat, onSelectPercentageStage],
+    [applyMax, form, isUseFiat, onSelectPercentageStage, resetSelection],
   );
   const keypadAmountValue: string = form.watch('amount') ?? '';
   let amountInputAnimation: 'typing' | 'instant' | undefined;
@@ -5171,6 +5192,7 @@ function SendAmountInputContainer({
           <SendAutoSizeAmountInput
             ref={amountInputRef}
             inputAnimation={amountInputAnimation}
+            editor={isInAppKeypad ? amountEditor : undefined}
             onExternalInput={
               isInAppKeypad ? handleAmountExternalInput : undefined
             }
@@ -5250,6 +5272,7 @@ function SendAmountInputContainer({
       tokenSymbol,
       isInAppKeypad,
       amountInputAnimation,
+      amountEditor,
       keypadAmountHint,
       handleAmountExternalInput,
       handleAmountInputLayout,
@@ -7026,6 +7049,7 @@ function SendAmountInputContainer({
             testID="send-amount-keypad"
             size={keypadSize}
             value={keypadAmountValue}
+            editor={amountEditor}
             onChange={handleKeypadAmountChange}
             maxDecimals={keypadMaxDecimals}
             onReject={handleAmountReject}

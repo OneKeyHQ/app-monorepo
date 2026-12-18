@@ -221,6 +221,7 @@ type ISendAmountAutoSizeInputProps = {
   reversible?: boolean;
   tokenSymbol?: string;
   inlineTextAlignMode?: 'auto' | 'center';
+  editor?: IAutoSizeInputProps['editor'];
   inputAnimation?: 'typing' | 'instant';
   // Cap the display font (in px). Defaults to the full 56*scale ramp; pass a
   // smaller value to line the amount up with a sibling hero.
@@ -257,6 +258,7 @@ function SendAutoSizeAmountInputComponent(
     tokenSymbol,
     inlineTextAlignMode,
     inputAnimation,
+    editor,
     maxFontSize: maxFontSizeProp,
     extraContent,
     onLayout,
@@ -477,6 +479,7 @@ function SendAutoSizeAmountInputComponent(
       isInlineWidthMeasured={layoutWidth > 0}
       inlineTextAlignMode={inlineTextAlignMode}
       inputAnimation={inputAnimation}
+      editor={editor}
       currencyLabel={currencyLabel}
       inlineTokenSymbol={inlineTokenSymbol}
       inlinePrefixGapPx={inlinePrefixGapPx}
