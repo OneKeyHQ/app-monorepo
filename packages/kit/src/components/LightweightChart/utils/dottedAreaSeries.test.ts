@@ -29,6 +29,8 @@ function renderRange(
     arc: jest.fn(),
     fill: jest.fn(),
     stroke: jest.fn(),
+    fillRect: jest.fn(),
+    createLinearGradient: jest.fn(() => ({ addColorStop: jest.fn() })),
   };
   // Outside the visible range, the library retains coordinates from before resize.
   const data: PaneRendererCustomData<Time, IDottedAreaData> = {
@@ -156,5 +158,120 @@ describe('dotted area curve', () => {
     });
     expect(context.clip).not.toHaveBeenCalled();
     expect(context.bezierCurveTo).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('dotted area gradient ranges', () => {
+  function renderGradient(
+    gradientRanges: IDottedAreaSeriesOptions['gradientRanges'] | undefined,
+  ) {
+    const pane = createDottedAreaSeriesPaneView();
+    const context = {
+      save: jest.fn(),
+      restore: jest.fn(),
+      beginPath: jest.fn(),
+      moveTo: jest.fn(),
+      lineTo: jest.fn(),
+      bezierCurveTo: jest.fn(),
+      closePath: jest.fn(),
+      clip: jest.fn(),
+      arc: jest.fn(),
+      fill: jest.fn(),
+      stroke: jest.fn(),
+      fillRect: jest.fn(),
+      createLinearGradient: jest.fn(() => ({ addColorStop: jest.fn() })),
+    };
+    // Like the library, each point reaches the renderer without its `time`.
+    const data = {
+      bars: [0, 40, 80, 120].map((x, index) => ({
+        x,
+        time: index,
+        originalData: { value: 10 + index, chartTime: 1000 + index * 60 },
+        barColor: '#008000',
+      })),
+      visibleRange: { from: 0, to: 4 },
+      barSpacing: 40,
+      conflationFactor: 1,
+    } as unknown as PaneRendererCustomData<Time, IDottedAreaData>;
+    pane.update(data, {
+      ...pane.defaultOptions(),
+      patternSpacing: 10,
+      showGradient: gradientRanges !== undefined,
+      gradientRanges: gradientRanges ?? [],
+      gradientTopColor: 'strong',
+      dottedGradientTopColor: 'faint',
+    });
+    const target = {
+      useBitmapCoordinateSpace: (draw: (scope: unknown) => void) =>
+        draw({
+          context,
+          horizontalPixelRatio: 1,
+          verticalPixelRatio: 1,
+          bitmapSize: { width: 160, height: 100 },
+        }),
+    } as unknown as Parameters<ICustomSeriesPaneRenderer['draw']>[0];
+    pane.renderer().draw(target, (price) => price as Coordinate, false);
+    return context;
+  }
+
+  it('fills the whole area with the gradient and leaves dots out of ranges', () => {
+    const context = renderGradient([{ from: 1060, to: 1120 }]);
+    const spans = context.fillRect.mock.calls.map(
+      ([x, , width]) => [x, (x as number) + (width as number)] as number[],
+    );
+    // The range at full strength, then the dotted rest at its own strength.
+    expect(spans).toEqual([
+      [40, 80],
+      [0, 40],
+      [80, 120],
+    ]);
+    // Two area gradients, then the dots' own fade.
+    expect(context.createLinearGradient).toHaveBeenCalledTimes(3);
+    const stops = context.createLinearGradient.mock.results.flatMap(
+      (result) =>
+        (result.value as { addColorStop: jest.Mock<void, [number, string]> })
+          .addColorStop.mock.calls,
+    );
+    expect(stops).toEqual(
+      expect.arrayContaining([
+        [0, 'strong'],
+        [0, 'faint'],
+      ]),
+    );
+    const dotXs = context.arc.mock.calls.map(([dotX]) => dotX as number);
+    expect(dotXs.some((dotX) => dotX < 40)).toBe(true);
+    expect(dotXs.some((dotX) => dotX >= 80)).toBe(true);
+    expect(dotXs.some((dotX) => dotX >= 40 && dotX < 80)).toBe(false);
+  });
+
+  it('keeps the gradient under dots everywhere with an empty range list', () => {
+    const context = renderGradient([]);
+    expect(context.fillRect).toHaveBeenCalledTimes(1);
+    expect(context.arc).toHaveBeenCalled();
+  });
+
+  it('draws the dots alone without ranges', () => {
+    const context = renderGradient(undefined);
+    expect(context.fillRect).not.toHaveBeenCalled();
+    expect(context.arc).toHaveBeenCalled();
+  });
+});
+
+describe('dotted area dot fade', () => {
+  it('fades the dots from the pattern opacity down to the bottom one', () => {
+    const context = renderRange({ from: 0, to: 4 }, undefined, {
+      patternColor: '#008000',
+      patternOpacity: 0.28,
+      patternBottomOpacity: 0.08,
+    });
+    const stops = context.createLinearGradient.mock.results.flatMap(
+      (result) =>
+        (result.value as { addColorStop: jest.Mock<void, [number, string]> })
+          .addColorStop.mock.calls,
+    );
+    expect(stops).toEqual([
+      [0, 'rgba(0, 128, 0, 0.28)'],
+      [1, 'rgba(0, 128, 0, 0.08)'],
+    ]);
   });
 });
