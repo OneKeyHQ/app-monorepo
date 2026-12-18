@@ -71,6 +71,7 @@ import {
   formatTwapAtomAmount,
   formatTwapDateTime,
   formatTwapNextPartCountdown,
+  formatTwapNextPartWarning,
   formatTwapPartTimes,
   formatTwapPrice,
   getTwapDisplayPrice,
@@ -708,30 +709,11 @@ function TwapOrderDetailContent({
         {!isEnded && nextPartWarning ? (
           <Notice
             type="warning"
-            title={intl.formatMessage(
-              {
-                id:
-                  nextPartWarning.kind === 'balance'
-                    ? ETranslations.swap_twap_insufficient_balance_for_part__title
-                    : ETranslations.swap_twap_insufficient_allowance_for_part__title,
-              },
-              {
-                token: order.fromToken.symbol,
-                number: nextPartWarning.partNumber,
-              },
-            )}
-            description={intl.formatMessage(
-              {
-                id:
-                  nextPartWarning.kind === 'balance'
-                    ? ETranslations.swap_twap_insufficient_balance_for_part__desc
-                    : ETranslations.swap_twap_insufficient_allowance_for_part__desc,
-              },
-              {
-                amount: nextPartWarning.deficitDisplayAmount,
-                time: formatTwapPartTimes([nextPartWarning.deadline])[0],
-              },
-            )}
+            {...formatTwapNextPartWarning({
+              intl,
+              warning: nextPartWarning,
+              tokenSymbol: order.fromToken.symbol,
+            })}
             action={
               nextPartWarning.kind === 'balance'
                 ? {

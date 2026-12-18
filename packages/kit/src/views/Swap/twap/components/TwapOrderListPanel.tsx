@@ -25,7 +25,7 @@ import { SwapOrdersEmpty } from '../../components/SwapOrdersEmpty';
 import { SwapOrderTabsPanel } from '../../components/SwapOrderTabsPanel';
 import {
   formatTwapAtomAmount,
-  formatTwapPartTimes,
+  formatTwapNextPartWarning,
   getTwapOrderStatusBadgeConfig,
   groupTwapOrdersByDay,
   resolveTwapEffectiveOrderState,
@@ -124,30 +124,11 @@ const TwapOpenOrderCard = memo(function TwapOpenOrderCard({
       {warning ? (
         <Notice
           type="warning"
-          title={intl.formatMessage(
-            {
-              id:
-                warning.kind === 'balance'
-                  ? ETranslations.swap_twap_insufficient_balance_for_part__title
-                  : ETranslations.swap_twap_insufficient_allowance_for_part__title,
-            },
-            {
-              token: order.fromToken.symbol,
-              number: warning.partNumber,
-            },
-          )}
-          description={intl.formatMessage(
-            {
-              id:
-                warning.kind === 'balance'
-                  ? ETranslations.swap_twap_insufficient_balance_for_part__desc
-                  : ETranslations.swap_twap_insufficient_allowance_for_part__desc,
-            },
-            {
-              amount: warning.deficitDisplayAmount,
-              time: formatTwapPartTimes([warning.deadline])[0],
-            },
-          )}
+          {...formatTwapNextPartWarning({
+            intl,
+            warning,
+            tokenSymbol: order.fromToken.symbol,
+          })}
         />
       ) : null}
     </YStack>

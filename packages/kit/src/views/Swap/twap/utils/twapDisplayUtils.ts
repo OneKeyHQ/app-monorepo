@@ -538,6 +538,40 @@ export interface ITwapNextPartWarning {
   unsoldAmount: string;
 }
 
+// The order list and the order details word a warning the same way.
+export function formatTwapNextPartWarning({
+  intl,
+  warning,
+  tokenSymbol,
+}: {
+  intl: IntlShape;
+  warning: ITwapNextPartWarning;
+  tokenSymbol: string;
+}): { title: string; description: string } {
+  const isBalance = warning.kind === 'balance';
+  return {
+    title: intl.formatMessage(
+      {
+        id: isBalance
+          ? ETranslations.swap_twap_insufficient_balance_for_part__title
+          : ETranslations.swap_twap_insufficient_allowance_for_part__title,
+      },
+      { token: tokenSymbol, number: warning.partNumber },
+    ),
+    description: intl.formatMessage(
+      {
+        id: isBalance
+          ? ETranslations.swap_twap_insufficient_balance_for_part__desc
+          : ETranslations.swap_twap_insufficient_allowance_for_part__desc,
+      },
+      {
+        amount: warning.deficitDisplayAmount,
+        time: formatTwapPartTimes([warning.deadline])[0],
+      },
+    ),
+  };
+}
+
 export function evaluateTwapNextPartWarning({
   order,
   walletBalance,
