@@ -34,6 +34,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
 }));
 
 let mockFocused = true;
+let mockTab = ESwapTabSwitchType.TWAP;
 jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
   useRouteIsFocused: () => mockFocused,
 }));
@@ -116,7 +117,7 @@ const mockSetToTokenAmount = jest.fn(
 );
 
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
-  useSwapTypeSwitchAtom: () => [ESwapTabSwitchType.TWAP],
+  useSwapTypeSwitchAtom: () => [mockTab],
   useSwapSelectFromTokenAtom: () => [mockFromToken],
   useSwapSelectToTokenAtom: () => [mockToToken],
   useSwapFromTokenAmountAtom: () => [{ value: mockFromAmount, isInput: true }],
@@ -236,6 +237,7 @@ describe('useSwapTwapQuote', () => {
     jest.useFakeTimers();
     jest.clearAllMocks();
     mockFocused = true;
+    mockTab = ESwapTabSwitchType.TWAP;
     mockFromToken = usdcToken;
     mockToToken = ethToken;
     mockFromAmount = '3';
@@ -608,6 +610,159 @@ describe('useSwapTwapQuote', () => {
     });
     await flushQuoteDebounce();
     expect(mockFetchTwapQuote).toHaveBeenCalledTimes(1);
+  });
+
+  describe('manual refresh', () => {
+    const elapse = (ms: number) =>
+      act(async () => {
+        await jest.advanceTimersByTimeAsync(ms);
+      });
+
+    async function startWithQuote() {
+      mockFetchTwapQuote
+        .mockReset()
+        .mockResolvedValueOnce(buildQuoteResult('0.002'));
+      const hook = renderHook(() => useSwapTwapQuote());
+      await flushQuoteDebounce();
+      return hook;
+    }
+
+    function delayNextQuote() {
+      let finish!: (quote: ISwapTwapQuoteResult) => void;
+      mockFetchTwapQuote.mockReturnValueOnce(
+        new Promise<ISwapTwapQuoteResult>((resolve) => {
+          finish = resolve;
+        }),
+      );
+      return () => finish(buildQuoteResult('0.003'));
+    }
+
+    it('keeps a silent poll when the refresh animation ends during it', async () => {
+      const { result } = await startWithQuote();
+      const finish = delayNextQuote();
+      mockFetchTwapQuote.mockRejectedValueOnce(new Error('duplicate failed'));
+      await elapse(14_800);
+      setTimeout(result.current.refreshQuote, 500);
+      await elapse(500);
+      expect(mockFetchTwapQuote).toHaveBeenCalledTimes(2);
+      expect(result.current.quoteLoading).toBe(false);
+      expect(result.current.refreshBusy).toBe(true);
+      await act(async () => finish());
+      expect(result.current.quote?.toAmount).toBe('0.003');
+      expect(mockToTokenAmount.value).toBe('0.003');
+      expect(result.current.refreshBusy).toBe(false);
+      expect(result.current.autoRefreshActive).toBe(true);
+    });
+
+    it('coalesces repeated manual requests and allows retry after failure', async () => {
+      const { result } = await startWithQuote();
+      mockFetchTwapQuote.mockRejectedValueOnce(new Error('offline'));
+      const refresh = result.current.refreshQuote;
+      await act(async () => {
+        refresh();
+        refresh();
+      });
+      expect(mockFetchTwapQuote).toHaveBeenCalledTimes(2);
+      expect(result.current.quoteError).toBe('offline');
+      expect(result.current.refreshBusy).toBe(false);
+      const finish = delayNextQuote();
+      act(refresh);
+      await elapse(600);
+      act(refresh);
+      expect(mockFetchTwapQuote).toHaveBeenCalledTimes(3);
+      expect(result.current.refreshBusy).toBe(true);
+      await act(async () => finish());
+      expect(result.current.quote?.toAmount).toBe('0.003');
+    });
+
+    it('lets a new amount own its debounce and supersede an older poll', async () => {
+      const { result, rerender } = await startWithQuote();
+      const finishOld = delayNextQuote();
+      await elapse(14_900);
+      setTimeout(result.current.refreshQuote, 500);
+      await elapse(300);
+      mockFromAmount = '6';
+      rerender();
+      mockFetchTwapQuote.mockResolvedValueOnce({
+        ...buildQuoteResult('0.004'),
+        fromAmount: '6',
+      });
+      await elapse(299);
+      expect(mockFetchTwapQuote).toHaveBeenCalledTimes(2);
+      expect(result.current.refreshBusy).toBe(true);
+      await elapse(1);
+      expect(mockFetchTwapQuote).toHaveBeenCalledTimes(3);
+      expect(mockFetchTwapQuote.mock.calls[2][0].fromTokenAmount).toBe('6');
+      await act(async () => finishOld());
+      expect(result.current.quote?.toAmount).toBe('0.004');
+      expect(mockToTokenAmount.value).toBe('0.004');
+    });
+
+    it('allows manual recovery after one stuck poll interval without starting a retry loop', async () => {
+      const { result } = await startWithQuote();
+      const finishOld = delayNextQuote();
+      await elapse(29_999);
+      act(result.current.refreshQuote);
+      expect(mockFetchTwapQuote).toHaveBeenCalledTimes(2);
+      expect(result.current.refreshBusy).toBe(true);
+      await elapse(1);
+      expect(result.current.refreshBusy).toBe(false);
+      expect(result.current.autoRefreshActive).toBe(false);
+      expect(mockFetchTwapQuote).toHaveBeenCalledTimes(2);
+      mockFetchTwapQuote.mockResolvedValueOnce(buildQuoteResult('0.004'));
+      await act(async () => result.current.refreshQuote());
+      await act(async () => finishOld());
+      expect(mockFetchTwapQuote).toHaveBeenCalledTimes(3);
+      expect(result.current.quote?.toAmount).toBe('0.004');
+    });
+
+    it('lets expired Review replace a silent poll once without unlocking manual refresh', async () => {
+      const { result } = await startWithQuote();
+      mockFetchTwapQuote.mockRejectedValue(new Error('offline'));
+      await elapse(105_000);
+      mockFetchTwapQuote.mockClear();
+      const finishPoll = delayNextQuote();
+      const finishRetry = delayNextQuote();
+      await elapse(15_001);
+      expect(result.current.quoteLoading).toBe(false);
+      act(() => {
+        expect(result.current.refreshExpiredQuote()).toBe(true);
+      });
+      await elapse(14_998);
+      expect(mockFetchTwapQuote).toHaveBeenCalledTimes(1);
+      await elapse(1);
+      expect(result.current.refreshBusy).toBe(true);
+      act(result.current.refreshQuote);
+      await elapse(15_000);
+      expect(mockFetchTwapQuote).toHaveBeenCalledTimes(2);
+      await act(async () => finishPoll());
+      expect(result.current.quote).toBeUndefined();
+      await act(async () => finishRetry());
+      expect(result.current.quote?.toAmount).toBe('0.003');
+      expect(result.current.refreshBusy).toBe(false);
+    });
+
+    it.each(['focus', 'tab'])(
+      'discards a stale callback and resumes once after a %s change',
+      async (scope) => {
+        const { result, rerender } = await startWithQuote();
+        const refresh = result.current.refreshQuote;
+        if (scope === 'focus') mockFocused = false;
+        else mockTab = ESwapTabSwitchType.SWAP;
+        rerender();
+        act(refresh);
+        expect(mockFetchTwapQuote).toHaveBeenCalledTimes(1);
+        mockFocused = true;
+        mockTab = ESwapTabSwitchType.TWAP;
+        rerender();
+        act(refresh);
+        expect(mockFetchTwapQuote).toHaveBeenCalledTimes(1);
+        mockFetchTwapQuote.mockResolvedValueOnce(buildQuoteResult('0.003'));
+        await flushQuoteDebounce();
+        expect(mockFetchTwapQuote).toHaveBeenCalledTimes(2);
+        expect(result.current.quote?.toAmount).toBe('0.003');
+      },
+    );
   });
 
   it('ignores a manual refresh that lands after review paused quoting', async () => {
