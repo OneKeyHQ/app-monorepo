@@ -89,6 +89,37 @@ export function usePerpPagerNativeTabBarStyle(
   );
 }
 
+export function usePerpMarketBookTabBarStyle(): CollapsiblePagerNativeTabBarStyle {
+  const theme = useTheme();
+  const bgApp = theme.bgApp.val;
+  const bgActive = theme.bgActive.val;
+  const bgHover = theme.bgHover.val;
+  const text = theme.text.val;
+  const textSubdued = theme.textSubdued.val;
+  return useMemo(
+    () => ({
+      variant: 'pill',
+      height: 28 + 2 * s(6),
+      contentPaddingHorizontal: s(16),
+      contentPaddingVertical: s(6),
+      itemSpacing: s(4),
+      // Match the small Button's px="$2.5" and transparent 1pt border.
+      itemPaddingHorizontal: s(10) + 1,
+      itemMinWidth: 0,
+      fontSize: fs(14),
+      fontFamily: BRAND_FONT_NATIVE_FAMILY.medium,
+      backgroundColor: bgApp,
+      activeTextColor: text,
+      inactiveTextColor: textSubdued,
+      indicatorColor: bgActive,
+      itemHoverBackgroundColor: bgHover,
+      itemPressedBackgroundColor: bgActive,
+      indicatorAnimationEnabled: false,
+    }),
+    [bgActive, bgApp, bgHover, text, textSubdued],
+  );
+}
+
 // A small tertiary IconButton: a $5 icon in a $1-padded bordered circle whose
 // icon sits $4 from the trailing edge.
 export function usePerpPagerToolbarItem(
