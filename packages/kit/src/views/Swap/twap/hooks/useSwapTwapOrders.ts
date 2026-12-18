@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { useHandleAppStateActive } from '@onekeyhq/kit/src/hooks/useHandleAppStateActive';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import {
   useSwapTwapOrdersAtom,
@@ -248,6 +249,30 @@ export function useSwapTwapOrders({
       if (timer) clearTimeout(timer);
     };
   }, [enabled, hasOpenOrders, isFocused, refreshOrders, userAddress]);
+
+  // The poll above only runs once this device knows of an open order, so an
+  // order placed on another device appears when the user comes back to the
+  // page or the app.
+  const canRefetch = enabled && Boolean(userAddress);
+  const refetchSilently = useCallback(() => {
+    void refreshOrders({ silent: true });
+  }, [refreshOrders]);
+  const wasFocusedRef = useRef(isFocused);
+  useEffect(() => {
+    const regainedFocus = isFocused && !wasFocusedRef.current;
+    wasFocusedRef.current = isFocused;
+    if (canRefetch && regainedFocus) {
+      refetchSilently();
+    }
+  }, [canRefetch, isFocused, refetchSilently]);
+  const appStateHandlers = useMemo(
+    () => ({ onActiveFromBlur: refetchSilently }),
+    [refetchSilently],
+  );
+  useHandleAppStateActive(
+    canRefetch ? refetchSilently : undefined,
+    canRefetch ? appStateHandlers : undefined,
+  );
 
   const openOrders = useMemo(
     () =>
