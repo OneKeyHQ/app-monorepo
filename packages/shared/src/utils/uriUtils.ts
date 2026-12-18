@@ -597,10 +597,12 @@ export function isValidDeepLink(url: string) {
   );
 }
 
-export const validateUrl = (
+// The URL that browser input stands for, or undefined when the input is not a
+// URL and can only be searched for.
+const resolveUrlInput = (
   url: string,
   options?: ILocalhostUrlOptions,
-): string => {
+): string | undefined => {
   if (options?.allowLocalhostUrl) {
     const localUrl = normalizeHttpLocalUrl(url);
     if (localUrl) {
@@ -656,10 +658,19 @@ export const validateUrl = (
     return httpsUrl;
   }
 
-  // If still not valid, return Google search URL
-  const searchUrl = buildGoogleSearchUrl(url);
-  return searchUrl;
+  return undefined;
 };
+
+// Whether `validateUrl` turns this input into a web search.
+export const isWebSearchInput = (
+  url: string,
+  options?: ILocalhostUrlOptions,
+): boolean => resolveUrlInput(url, options) === undefined;
+
+export const validateUrl = (
+  url: string,
+  options?: ILocalhostUrlOptions,
+): string => resolveUrlInput(url, options) ?? buildGoogleSearchUrl(url);
 
 export const containsPunycode = (url: string) => {
   const validatedUrl = validateUrl(url);
@@ -984,6 +995,7 @@ export default {
   isValidDeepLink,
   EDAppOpenActionEnum,
   validateUrl,
+  isWebSearchInput,
   containsPunycode,
   buildUrl,
   buildDeepLinkUrl,

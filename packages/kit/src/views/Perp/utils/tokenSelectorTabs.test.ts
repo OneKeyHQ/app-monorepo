@@ -825,6 +825,23 @@ describe('frozen sort for the mobile selector adapter', () => {
     ).toBe(latest);
   });
 
+  it('refreshes both markets on the first Favorites volume sort even when the direction is unchanged', () => {
+    const volume = { field: 'volume24h', direction: 'desc' };
+    const manual = capturePerpTokenSelectorFrozenSort({
+      sort: { ...volume, sortSource: 'default' },
+      perp: [[1]],
+      spot: { A: 2 },
+    });
+    const ranked = capturePerpTokenSelectorFrozenSort({
+      previous: manual,
+      sort: { ...volume, sortSource: 'user', sortSourceTab: 'favorites' },
+      perp: [[3]],
+      spot: { A: 4 },
+    });
+    expect(ranked.perp).toEqual([[3]]);
+    expect(ranked.spot).toEqual({ A: 4 });
+  });
+
   it('hydrates empty snapshots without changing the adapter key', () => {
     const sort = { field: 'volume24h', direction: 'desc' };
     const initial = capturePerpTokenSelectorFrozenSort({

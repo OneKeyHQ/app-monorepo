@@ -58,7 +58,10 @@ export async function sendEarnTransfer({
   // A stale window cannot initiate a send. Accepted broadcasts still belong to this order.
   isCurrent: () => boolean;
   // The provider's own check of the least that will arrive; false stops it
-  beforeSend?: (expectedAmount: string) => Promise<boolean>;
+  beforeSend?: (
+    expectedAmount: string,
+    quotedAmount?: string,
+  ) => Promise<boolean>;
   // The quote the wallet is asked to confirm, for the window to show
   onQuote?: (quote: IFetchQuoteResult) => void;
   // The moment the wallet has sent it
@@ -120,7 +123,10 @@ export async function sendEarnTransfer({
   onQuote?.(quote);
   const mayProceed =
     !beforeSend ||
-    (await beforeSend(quote.minToAmount || quote.toAmount || '0'));
+    (await beforeSend(
+      quote.minToAmount || quote.toAmount || '0',
+      quote.toAmount,
+    ));
   if (!mayProceed || !isCurrent()) return false;
   const prepared = await prepareEarnSwap({
     quote,

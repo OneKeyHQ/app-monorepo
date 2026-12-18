@@ -9,6 +9,7 @@ import {
   YStack,
   useMedia,
 } from '@onekeyhq/components';
+import { MobileTradingTabEmptyContent } from '@onekeyhq/kit/src/components/MobileTradingTabEmpty';
 import { usePerpsActiveAccountAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
@@ -81,6 +82,10 @@ export function PerpHoldingsEmptyState({ isMobile }: { isMobile?: boolean }) {
     />
   );
 
+  const title = intl.formatMessage({
+    id: ETranslations.perp_holdings_empty_message,
+  });
+
   return (
     <YStack
       flex={1}
@@ -95,18 +100,21 @@ export function PerpHoldingsEmptyState({ isMobile }: { isMobile?: boolean }) {
         gap="$3"
         alignItems="center"
       >
-        <Illustration name="Orders" size={isMobile ? 88 : 100} mb={-24} />
-
-        <SizableText
-          size={isMobile ? '$bodyXs' : '$headingSm'}
-          color={isMobile ? '$textSubdued' : '$text'}
-          textAlign="center"
-          maxWidth={isMobile ? 280 : 360}
-        >
-          {intl.formatMessage({
-            id: ETranslations.perp_holdings_empty_message,
-          })}
-        </SizableText>
+        {isMobile ? (
+          <MobileTradingTabEmptyContent title={title} />
+        ) : (
+          <>
+            <Illustration name="Orders" size={100} mb={-24} />
+            <SizableText
+              size="$headingSm"
+              color="$text"
+              textAlign="center"
+              maxWidth={360}
+            >
+              {title}
+            </SizableText>
+          </>
+        )}
 
         <XStack
           gap="$2"

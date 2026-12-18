@@ -4824,20 +4824,24 @@ function EarnLoanRouterPage() {
       scrollEnabled={!isBeside}
       scrollProps={isDoneFrame ? DONE_FRAME_SCROLL_PROPS : FORM_SCROLL_PROPS}
     >
-      <Page.Header
-        headerShown={isDoneFrame ? false : undefined}
-        title={done ? undefined : windowTitle}
-        headerTitle={
-          // eslint-disable-next-line no-nested-ternary
-          done
-            ? renderDoneTitle
-            : isBeside || isPhoneSheet
-              ? renderPickTitle
-              : undefined
-        }
-        headerRight={renderHeaderRight}
-        headerStyle={isBeside && !done ? EARN_HEADER_PICK_STYLE : undefined}
-      />
+      {/* On desktop Page.Header writes navigation options. Leave the last
+          header in place while the window is covered or animating out. */}
+      {!isEarnDesktopDesign || isFocused ? (
+        <Page.Header
+          headerShown={isDoneFrame ? false : undefined}
+          title={done ? undefined : windowTitle}
+          headerTitle={
+            // eslint-disable-next-line no-nested-ternary
+            done
+              ? renderDoneTitle
+              : isBeside || isPhoneSheet
+                ? renderPickTitle
+                : undefined
+          }
+          headerRight={renderHeaderRight}
+          headerStyle={isBeside && !done ? EARN_HEADER_PICK_STYLE : undefined}
+        />
+      ) : null}
       <Page.Body>
         <YStack flex={isBeside || isDoneFrame ? 1 : undefined}>
           {isBeside && !done ? (
