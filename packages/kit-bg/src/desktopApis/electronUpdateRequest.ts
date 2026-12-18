@@ -1,3 +1,4 @@
+import { stripSensitiveHeaders } from '@onekeyfe/react-native-range-downloader/node';
 import { net } from 'electron';
 import logger from 'electron-log/main';
 
@@ -6,7 +7,7 @@ import {
   createUpdateError,
 } from '@onekeyhq/shared/src/modules3rdParty/auto-update/error';
 
-import { classifyNodeError, stripSensitiveHeaders } from './nodeDownload';
+import { classifyNodeError } from './nodeDownload';
 
 import type { IncomingHttpHeaders } from 'http';
 import type { Readable } from 'stream';

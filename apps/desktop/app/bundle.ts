@@ -25,7 +25,7 @@ import type { IVerifiedFileCache } from './libs/verifiedFileCache';
 
 export const readMetadataFileSha256 = async (
   signature: string,
-  expected?: { appVersion?: string; bundleVersion?: string; fileName?: string },
+  expected?: { appVersion?: string; bundleVersion?: string },
 ) => {
   let json: {
     fileName?: unknown;
@@ -80,10 +80,9 @@ export const readMetadataFileSha256 = async (
   if (typeof json?.sha256 !== 'string' || !json.sha256) {
     throw new OneKeyLocalError('Invalid signed metadata sha256');
   }
-  const expectedFileName = expected?.fileName ?? 'metadata.json';
   if (
     (expected !== undefined || json.fileName !== undefined) &&
-    json.fileName !== expectedFileName
+    json.fileName !== 'metadata.json'
   ) {
     throw new OneKeyLocalError('Invalid signed metadata fileName');
   }
@@ -478,48 +477,18 @@ export const verifyMetadataFileSha256 = async ({
   expectedAppVersion,
   bundleVersion,
   signature,
-  metadataFilePath: customMetadataFilePath,
 }: {
   appVersion: string;
   expectedAppVersion?: string;
   bundleVersion: string;
   signature: string;
-  metadataFilePath?: string;
 }) => {
   await readAndVerifyMetadataBuffer({
     appVersion,
     expectedAppVersion,
     bundleVersion,
     signature,
-    metadataPath: customMetadataFilePath,
   });
-  return true;
-};
-
-export const verifyDiffManifestFileSha256 = async ({
-  appVersion,
-  expectedAppVersion,
-  bundleVersion,
-  diffSignature,
-  diffManifestPath,
-}: {
-  appVersion: string;
-  expectedAppVersion?: string;
-  bundleVersion: string;
-  diffSignature: string;
-  diffManifestPath: string;
-}) => {
-  logger.info('bundle-verifyDiffManifestASC', diffManifestPath);
-  const targetAppVersion = expectedAppVersion ?? appVersion;
-  const diffManifestSha256 = await readMetadataFileSha256(diffSignature, {
-    appVersion: targetAppVersion,
-    bundleVersion,
-    fileName: 'diff-manifest.json',
-  });
-  const isVerified = verifySha256(diffManifestPath, diffManifestSha256);
-  if (!isVerified) {
-    throw new OneKeyLocalError('Invalid diff asc file');
-  }
   return true;
 };
 

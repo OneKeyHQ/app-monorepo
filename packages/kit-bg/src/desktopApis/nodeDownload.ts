@@ -3,6 +3,8 @@ import fs from 'fs';
 import https from 'https';
 import path from 'path';
 
+import { stripSensitiveHeaders } from '@onekeyfe/react-native-range-downloader/node';
+
 import {
   EUpdateErrorCode,
   createUpdateError,
@@ -11,6 +13,8 @@ import {
 } from '@onekeyhq/shared/src/modules3rdParty/auto-update/error';
 
 import type { IUpdateResponse } from './electronUpdateRequest';
+
+export { stripSensitiveHeaders };
 
 const SEGMENTS = 8;
 const MIN_PARALLEL_BYTES = 2 * 1024 * 1024;
@@ -167,19 +171,6 @@ function contentRange(value: string | string[] | undefined) {
     end: Number(match[2]),
     total: Number(match[3]),
   };
-}
-
-export function stripSensitiveHeaders(headers: Record<string, string>) {
-  const allowed = new Set([
-    'user-agent',
-    'accept',
-    'accept-encoding',
-    'range',
-    'if-range',
-  ]);
-  return Object.fromEntries(
-    Object.entries(headers).filter(([name]) => allowed.has(name.toLowerCase())),
-  );
 }
 
 async function get(

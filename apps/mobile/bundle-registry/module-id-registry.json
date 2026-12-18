@@ -5692,6 +5692,7 @@
     "node_modules/@onekeyfe/react-native-qr-scanner/lib/module/ur/limits.js": 32417,
     "node_modules/@onekeyfe/react-native-qr-scanner/lib/module/ur/session.js": 24616,
     "node_modules/@onekeyfe/react-native-qr-scanner/lib/nitrogen/generated/shared/json/QrScannerConfig.json": 41365,
+    "node_modules/@onekeyfe/react-native-range-downloader/lib/commonjs/index.js": 48004,
     "node_modules/@onekeyfe/react-native-range-downloader/lib/module/index.js": 56965,
     "node_modules/@onekeyfe/react-native-scroll-guard/lib/module/ScrollGuard.nitro.js": 55312,
     "node_modules/@onekeyfe/react-native-scroll-guard/lib/module/index.js": 27789,
