@@ -1,7 +1,7 @@
 import type { IPrizeClaimField } from '@onekeyhq/shared/src/referralCode/prizeClaim';
+
 import { cleanPhoneInput, parsePrizePhone } from './phone';
 import { toSubmitAnswers } from './submit';
-
 
 const PHONE_FIELD: IPrizeClaimField = {
   key: 'phone',
