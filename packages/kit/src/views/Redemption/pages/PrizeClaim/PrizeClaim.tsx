@@ -5,7 +5,6 @@ import { useIntl } from 'react-intl';
 
 import {
   Dialog,
-  Divider,
   Form,
   Icon,
   Page,
@@ -35,7 +34,7 @@ import type { IModalReferFriendsParamList } from '@onekeyhq/shared/src/routes';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
 import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 
-import { PrizeSummary, ShippingLabel } from '../../prize/components/PrizeCard';
+import { PrizeSummary } from '../../prize/components/PrizeCard';
 import {
   PrizeFormField,
   emptyPrizeAnswer,
@@ -46,7 +45,6 @@ import {
   carryOverAnswer,
   isLargeToSmallAddress,
   pickDefaultCountry,
-  splitShippingLabel,
 } from '../../prize/utils';
 
 import type { RouteProp } from '@react-navigation/core';
@@ -130,23 +128,6 @@ interface IConfirmRow {
   text: string;
 }
 
-function ConfirmRows({ rows }: { rows: IConfirmRow[] }) {
-  return (
-    <YStack gap="$2">
-      {rows.map(({ key, field, text }) => (
-        <XStack key={key} gap="$4" jc="space-between">
-          <SizableText size="$bodyMd" color="$textSubdued" flexShrink={0}>
-            {field.label}
-          </SizableText>
-          <SizableText size="$bodyMdMedium" flex={1} textAlign="right">
-            {text}
-          </SizableText>
-        </XStack>
-      ))}
-    </YStack>
-  );
-}
-
 /** What the user is about to send, shown once more before submitting. */
 function ConfirmSummary({
   config,
@@ -162,20 +143,26 @@ function ConfirmSummary({
       text: formatAnswer(field, answers[field.key], config.countries ?? []),
     }))
     .filter((row): row is IConfirmRow => Boolean(row.text));
-  // Same split as the claim detail, so both read the same parcel label.
-  const { name, phone, address, rest } = splitShippingLabel(rows);
+  // Label column on the left, values aligned on one edge, so each line can
+  // be checked against what was typed.
   return (
     <Dialog.ScrollView maxHeight={320}>
       <YStack bg="$bgSubdued" borderRadius="$3" p="$4" gap="$3">
-        {address ? (
-          <ShippingLabel
-            name={name?.text}
-            phone={phone?.text}
-            address={address.text}
-          />
-        ) : null}
-        {address && rest.length ? <Divider /> : null}
-        {rest.length ? <ConfirmRows rows={rest} /> : null}
+        {rows.map(({ key, field, text }) => (
+          <XStack key={key} gap="$3">
+            <SizableText
+              size="$bodyMd"
+              color="$textSubdued"
+              width="28%"
+              flexShrink={0}
+            >
+              {field.label}
+            </SizableText>
+            <SizableText size="$bodyMdMedium" flex={1}>
+              {text}
+            </SizableText>
+          </XStack>
+        ))}
       </YStack>
     </Dialog.ScrollView>
   );

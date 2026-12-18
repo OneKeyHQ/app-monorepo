@@ -4,8 +4,8 @@ import {
 } from 'libphonenumber-js/min';
 
 import type { IPrizePhoneValue } from '@onekeyhq/shared/src/referralCode/prizeClaim';
-import type { PhoneNumber } from 'libphonenumber-js/min';
 
+import type { PhoneNumber } from 'libphonenumber-js/min';
 
 /** Digits, keeping a leading `+` so a pasted international number stays one. */
 export function cleanPhoneInput(text: string): string {
