@@ -6,6 +6,7 @@ import { useIntl } from 'react-intl';
 import {
   Badge,
   Empty,
+  Heading,
   Notice,
   Progress,
   ScrollView,
@@ -22,8 +23,8 @@ import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes'
 import { SwapOrderTabsPanel } from '../../components/SwapOrderTabsPanel';
 import {
   formatTwapAtomAmount,
-  formatTwapEndedDate,
   getTwapOrderStatusBadgeConfig,
+  groupTwapOrdersByDay,
   resolveTwapEffectiveOrderState,
 } from '../utils/twapDisplayUtils';
 
@@ -217,11 +218,6 @@ const TwapHistoryOrderCard = memo(function TwapHistoryOrderCard({
     state.totalSellAmount,
   ]);
 
-  const endTimeText = useMemo(
-    () => formatTwapEndedDate(state.endTime),
-    [state.endTime],
-  );
-
   return (
     <YStack
       px="$4"
@@ -245,14 +241,9 @@ const TwapHistoryOrderCard = memo(function TwapHistoryOrderCard({
             {soldSummaryText}
           </SizableText>
         </YStack>
-        <YStack gap="$0.5" alignItems="flex-end" flexShrink={0}>
-          <Badge badgeSize="sm" badgeType={badgeConfig.badgeType}>
-            {intl.formatMessage({ id: badgeConfig.labelKey })}
-          </Badge>
-          <SizableText size="$bodySm" color="$textSubdued">
-            {endTimeText}
-          </SizableText>
-        </YStack>
+        <Badge badgeSize="sm" badgeType={badgeConfig.badgeType}>
+          {intl.formatMessage({ id: badgeConfig.labelKey })}
+        </Badge>
       </XStack>
     </YStack>
   );
@@ -284,6 +275,11 @@ export const TwapOrderList = memo(function TwapOrderList({
   warningsByOrderId?: Record<string, ITwapNextPartWarning | undefined>;
   onOrderPress: (order: ISwapTwapLocalOrder) => void;
 }) {
+  const historyGroups = useMemo(
+    () => (type === 'history' ? groupTwapOrdersByDay(orders) : []),
+    [orders, type],
+  );
+
   if (!orders.length) {
     return (
       <YStack py="$8" alignItems="center" justifyContent="center">
@@ -292,24 +288,37 @@ export const TwapOrderList = memo(function TwapOrderList({
     );
   }
 
+  if (type === 'history') {
+    return (
+      <YStack gap="$5">
+        {historyGroups.map((group) => (
+          <YStack key={group.title} gap="$3">
+            <Heading size="$headingXs" color="$textSubdued">
+              {group.title}
+            </Heading>
+            {group.orders.map((order) => (
+              <TwapHistoryOrderCard
+                key={order.id}
+                order={order}
+                onPress={onOrderPress}
+              />
+            ))}
+          </YStack>
+        ))}
+      </YStack>
+    );
+  }
+
   return (
     <YStack gap="$3">
-      {orders.map((order) =>
-        type === 'open' ? (
-          <TwapOpenOrderCard
-            key={order.id}
-            order={order}
-            warning={warningsByOrderId?.[order.id]}
-            onPress={onOrderPress}
-          />
-        ) : (
-          <TwapHistoryOrderCard
-            key={order.id}
-            order={order}
-            onPress={onOrderPress}
-          />
-        ),
-      )}
+      {orders.map((order) => (
+        <TwapOpenOrderCard
+          key={order.id}
+          order={order}
+          warning={warningsByOrderId?.[order.id]}
+          onPress={onOrderPress}
+        />
+      ))}
     </YStack>
   );
 });

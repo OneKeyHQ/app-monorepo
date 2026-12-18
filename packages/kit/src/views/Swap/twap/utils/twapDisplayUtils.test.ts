@@ -4,6 +4,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import enMessages from '@onekeyhq/shared/src/locale/json/en_US.json';
 import frMessages from '@onekeyhq/shared/src/locale/json/fr_FR.json';
 import zhMessages from '@onekeyhq/shared/src/locale/json/zh_CN.json';
+import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
 import {
   ESwapTwapOrderStatus,
   ESwapTwapPartStatus,
@@ -25,6 +26,7 @@ import {
   getTwapDurationLabelParts,
   getTwapOrderStatusBadgeConfig,
   getTwapPartStatusBadgeConfig,
+  groupTwapOrdersByDay,
   resolveTwapEffectiveOrderState,
 } from './twapDisplayUtils';
 
@@ -352,5 +354,34 @@ describe('twapDisplayUtils', () => {
     expect(countdown(20)).toBe('in 1 minute');
     // A due part can wait to be filled.
     expect(countdown(-120)).toBe('in 1 minute');
+  });
+
+  it('groups orders under the day they were placed, newest first', () => {
+    const at = (day: number, hour: number) =>
+      new Date(2026, 11, day, hour, 0).getTime();
+    const groups = groupTwapOrdersByDay([
+      { id: 'a', createdAt: at(18, 12) },
+      { id: 'b', createdAt: at(18, 1) },
+      { id: 'c', createdAt: at(17, 23) },
+      { id: 'd', createdAt: at(17, 9) },
+    ]);
+    expect(groups).toEqual([
+      {
+        title: formatDate(new Date(at(18, 12)), { hideTimeForever: true }),
+        orders: [
+          { id: 'a', createdAt: at(18, 12) },
+          { id: 'b', createdAt: at(18, 1) },
+        ],
+      },
+      {
+        title: formatDate(new Date(at(17, 23)), { hideTimeForever: true }),
+        orders: [
+          { id: 'c', createdAt: at(17, 23) },
+          { id: 'd', createdAt: at(17, 9) },
+        ],
+      },
+    ]);
+    expect(groups[0]?.title).not.toMatch(/:/);
+    expect(groupTwapOrdersByDay([])).toEqual([]);
   });
 });

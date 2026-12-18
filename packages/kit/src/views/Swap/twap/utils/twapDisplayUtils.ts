@@ -350,6 +350,25 @@ export function formatTwapEndedDate(unixSeconds: number): string {
   });
 }
 
+// Groups by the day an order was placed, as Swap & Bridge history does.
+export function groupTwapOrdersByDay<
+  T extends Pick<ISwapTwapLocalOrder, 'createdAt'>,
+>(orders: T[]): { title: string; orders: T[] }[] {
+  const groups = new Map<string, T[]>();
+  for (const order of orders) {
+    const title = formatDate(new Date(order.createdAt), {
+      hideTimeForever: true,
+    });
+    const group = groups.get(title);
+    if (group) {
+      group.push(order);
+    } else {
+      groups.set(title, [order]);
+    }
+  }
+  return Array.from(groups, ([title, items]) => ({ title, orders: items }));
+}
+
 export function formatTwapNextPartCountdown({
   validFromSeconds,
   nowMs = Date.now(),
