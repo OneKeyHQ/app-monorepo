@@ -1,4 +1,4 @@
-/* cspell:ignore aapt xhdpi uncrunched udev onekeyd icns */
+/* cspell:ignore aapt mdpi xhdpi uncrunched udev onekeyd icns */
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -564,7 +564,7 @@ test('Special File Locations Catalog (All 6 Cases across iOS, Android, and Deskt
     ['main.jsbundle.hbc', 'index.android.bundle'],
   );
 
-  // Case 5 (Android): assets/drawable-* and assets/raw/* -> APK res/ lookup + aapt2 non-preserved classification
+  // Case 5 (Android): assets/drawable*/* and assets/raw/* -> APK res/ lookup + aapt2 non-preserved classification
   assert.deepEqual(
     resolveBuiltinCandidateRelPaths('android', 'assets/raw/notification.mp3'),
     [
@@ -575,18 +575,47 @@ test('Special File Locations Catalog (All 6 Cases across iOS, Android, and Deskt
       'res/raw-v4/notification.mp3',
     ],
   );
-  assert.equal(
-    isBuiltinNonPreservedFile('android', 'assets/raw/keep.xml'),
-    true,
-  );
-  assert.equal(
-    isBuiltinNonPreservedFile('android', 'assets/drawable-xhdpi/logo.png'),
-    true,
-  );
-  assert.equal(
-    isBuiltinNonPreservedFile('android', 'assets/raw/notification.mp3'),
-    false,
-  );
+  for (const androidNonPreserved of [
+    'assets/raw/keep.xml',
+    'assets/raw/notification.mp3',
+    'assets/raw/brand_font.ttf',
+    'assets/raw/onboarding_guide.mp4',
+    'assets/raw/badge_dark.svg',
+    'assets/raw/injected_script.txt',
+    'assets/drawable/bg_card.webp',
+    'assets/drawable-mdpi/onboarding_animated.gif',
+    'assets/drawable-mdpi/private_send_guide.webp',
+    'assets/drawable-xhdpi/logo.png',
+  ]) {
+    assert.equal(
+      isBuiltinNonPreservedFile('android', androidNonPreserved),
+      true,
+      `expected Android ${androidNonPreserved} to be non-preserved`,
+    );
+    assert.equal(
+      isBuiltinNonPreservedFile('ios', androidNonPreserved),
+      false,
+      `expected iOS ${androidNonPreserved} to remain reusable`,
+    );
+    assert.equal(
+      isBuiltinNonPreservedFile('electron', androidNonPreserved),
+      false,
+      `expected electron ${androidNonPreserved} to remain reusable`,
+    );
+  }
+  for (const androidPreserved of [
+    'common.bundle',
+    'main.jsbundle.hbc',
+    'segments/1.seg.hbc',
+    'web-embed/index.html',
+    'assets/fonts/custom.ttf',
+  ]) {
+    assert.equal(
+      isBuiltinNonPreservedFile('android', androidPreserved),
+      false,
+      `expected Android ${androidPreserved} to remain reusable`,
+    );
+  }
 
   // Case 6 (Desktop electron): 7 asar-excluded installer icons & static/bin/** + extraResources bin/bridge lookup
   for (const excludedIcon of ELECTRON_ASAR_EXCLUDED_ICON_PATHS) {
@@ -685,8 +714,9 @@ test('Special File Locations Catalog (All 6 Cases across iOS, Android, and Deskt
     fs.rmSync(tmpIos, { recursive: true, force: true });
   }
 
-  // Verify E2E reconstruction for Android when built-in APK has no assets/raw/keep.xml,
-  // crunched res/drawable-*, and un-crunched res/raw/notification.mp3
+  // Verify E2E reconstruction for Android when built-in release APK strips
+  // keep.xml, crunches PNGs, and shortens all res/raw/* and res/drawable*/*
+  // resource paths (GIF/WEBP/MP4/TTF/SVG/TXT/MP3) into opaque res/<short> names
   const tmpAndroid = fs.mkdtempSync(
     path.join(os.tmpdir(), 'ota-special-android-'),
   );
@@ -696,8 +726,14 @@ test('Special File Locations Catalog (All 6 Cases across iOS, Android, and Deskt
       'main.jsbundle.hbc': 'main-and',
       'background.bundle': 'bg-and',
       'assets/raw/keep.xml': '<resources tools:keep="@drawable/*"/>',
-      'assets/drawable-xhdpi/icon.png': 'uncrunched-png-bytes',
       'assets/raw/notification.mp3': 'mp3-audio-bytes',
+      'assets/raw/brand_font.ttf': 'ttf-font-bytes',
+      'assets/raw/onboarding_guide.mp4': 'mp4-video-bytes',
+      'assets/raw/badge_dark.svg': '<svg/>',
+      'assets/raw/injected_script.txt': 'window.__ok=1;',
+      'assets/drawable-mdpi/onboarding_animated.gif': 'gif-anim-bytes',
+      'assets/drawable-mdpi/private_send_guide.webp': 'webp-guide-bytes',
+      'assets/drawable-xhdpi/icon.png': 'uncrunched-png-bytes',
       'web-embed/index.html': '<html>android-web-embed</html>',
     };
     const meta = {
@@ -715,17 +751,23 @@ test('Special File Locations Catalog (All 6 Cases across iOS, Android, and Deskt
       JSON.stringify(meta, null, 2),
     );
 
-    // Built-in Android APK has:
+    // Built-in Android release APK has:
     // - `index.android.bundle` instead of `main.jsbundle.hbc`
-    // - `res/raw/notification.mp3` instead of `assets/raw/notification.mp3`
     // - NO `assets/raw/keep.xml` (stripped by aapt2)
     // - Crunched `res/drawable-xhdpi-v4/icon.png` (different bytes from uncrunched)
+    // - Shortened opaque `res/<short>.<ext>` paths for all other raw & drawable assets
     const builtinAndroidDir = path.join(tmpAndroid, 'builtin-android');
     writeFiles(builtinAndroidDir, {
       'common.bundle': 'common-and',
       'index.android.bundle': 'main-and',
       'background.bundle': 'bg-and',
-      'res/raw/notification.mp3': 'mp3-audio-bytes',
+      'res/VT.gif': 'gif-anim-bytes',
+      'res/gV.webp': 'webp-guide-bytes',
+      'res/qO.ttf': 'ttf-font-bytes',
+      'res/W2.mp4': 'mp4-video-bytes',
+      'res/A4.svg': '<svg/>',
+      'res/O-.txt': 'window.__ok=1;',
+      'res/n0.mp3': 'mp3-audio-bytes',
       'res/drawable-xhdpi-v4/icon.png': 'aapt2-crunched-different-bytes',
       'web-embed/index.html': '<html>android-web-embed</html>',
     });
@@ -733,7 +775,7 @@ test('Special File Locations Catalog (All 6 Cases across iOS, Android, and Deskt
     const zipPath = path.join(tmpAndroid, 'android-diff.zip');
     const diffRes = generateOtaDiffBundle({
       appType: 'android',
-      appVersion: '6.8.0',
+      appVersion: '6.9.0',
       buildNumber: '1',
       bundleVersion: '2',
       baseMetadataPath: baseMetaPath,
@@ -746,20 +788,45 @@ test('Special File Locations Catalog (All 6 Cases across iOS, Android, and Deskt
       },
     });
 
-    // keep.xml and drawable PNG must be forced into changedFiles!
-    assert.ok('assets/raw/keep.xml' in diffRes.diffManifest.changedFiles);
-    assert.ok(
-      'assets/drawable-xhdpi/icon.png' in diffRes.diffManifest.changedFiles,
-    );
-    // raw/notification.mp3 is preserved and found via APK res/raw/notification.mp3!
-    assert.ok(
-      'assets/raw/notification.mp3' in diffRes.diffManifest.reusedFiles,
-    );
+    // All Android assets/raw/* and assets/drawable*/* must be forced into changedFiles!
+    for (const forcedChanged of [
+      'assets/raw/keep.xml',
+      'assets/raw/notification.mp3',
+      'assets/raw/brand_font.ttf',
+      'assets/raw/onboarding_guide.mp4',
+      'assets/raw/badge_dark.svg',
+      'assets/raw/injected_script.txt',
+      'assets/drawable-mdpi/onboarding_animated.gif',
+      'assets/drawable-mdpi/private_send_guide.webp',
+      'assets/drawable-xhdpi/icon.png',
+    ]) {
+      assert.ok(
+        forcedChanged in diffRes.diffManifest.changedFiles,
+        `expected ${forcedChanged} in Android changedFiles`,
+      );
+      assert.equal(
+        forcedChanged in diffRes.diffManifest.reusedFiles,
+        false,
+        `expected ${forcedChanged} NOT in Android reusedFiles`,
+      );
+    }
+    // Core bundles and web-embed remain reusable from built-in APK assets/
+    for (const preserved of [
+      'common.bundle',
+      'main.jsbundle.hbc',
+      'background.bundle',
+      'web-embed/index.html',
+    ]) {
+      assert.ok(
+        preserved in diffRes.diffManifest.reusedFiles,
+        `expected ${preserved} in Android reusedFiles`,
+      );
+    }
 
     const outDir = path.join(tmpAndroid, 'out');
     reconstructFromDiffBundle({
       appType: 'android',
-      appVersion: '6.8.0',
+      appVersion: '6.9.0',
       bundleVersion: '2',
       diffExtractedDir: `${zipPath}.extracted`,
       outputDir: outDir,

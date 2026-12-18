@@ -41,10 +41,14 @@ const FORBIDDEN_BUNDLE_FILE_NAMES = new Set([
 ]);
 
 // Files present in Rspack/Metro bundle output (and hashed into metadata.json)
-// that are excluded or byte-altered by the native app packager (electron-builder
-// or Android aapt2) when building the built-in 6.8.0 app without modifying
-// native packaging scripts. These files are always included in `changedFiles`
-// so a fresh built-in install can reconstruct 100% of `metadata.json`.
+// that are excluded, byte-altered, or path-shortened by the native app packager
+// (electron-builder or Android aapt2 / AGP resource optimization) when building
+// the built-in app without modifying native packaging scripts. On Android,
+// release APKs strip keep.xml, crunch PNGs, and shorten res/raw/* and
+// res/drawable*/* paths to opaque names like res/VT.gif or res/qO.ttf, so all
+// Android assets/raw/* and assets/drawable*/* entries are included in
+// `changedFiles` so a fresh built-in install can reconstruct 100% of
+// `metadata.json`.
 const ELECTRON_ASAR_EXCLUDED_ICON_PATHS = new Set([
   'static/images/icons/512x512.icns',
   'static/images/icons/512x512@2x.png',
@@ -66,10 +70,10 @@ function isBuiltinNonPreservedFile(appType, relPath) {
     return false;
   }
   if (appType === 'android') {
-    if (relPath === 'assets/raw/keep.xml') {
+    if (/^assets\/raw(?:-[^/]+)?\/.+/.test(relPath)) {
       return true;
     }
-    if (/^assets\/drawable[^/]*\/.+\.png$/i.test(relPath)) {
+    if (/^assets\/drawable(?:-[^/]+)?\/.+/.test(relPath)) {
       return true;
     }
     return false;

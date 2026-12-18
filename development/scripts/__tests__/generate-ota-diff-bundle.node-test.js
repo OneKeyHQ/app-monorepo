@@ -1,3 +1,4 @@
+/* cspell:ignore mdpi xhdpi */
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
 const crypto = require('node:crypto');
@@ -597,4 +598,96 @@ test('produces byte-for-byte identical ZIP archives across repeated builds', () 
     assert.equal(firstBytes.equals(secondBytes), true);
     assert.equal(first.diffZipInfo.sha256, second.diffZipInfo.sha256);
     assert.equal(first.diffManifestInfo.sha256, second.diffManifestInfo.sha256);
+  }));
+
+test('forces Android assets/raw/* and assets/drawable*/* (including non-PNG and non-keep.xml) into changedFiles without affecting iOS or electron', () =>
+  withTempDir((tmpDir) => {
+    const sharedResources = {
+      'assets/drawable-mdpi/onboarding_animated.gif': Buffer.from('gif-bytes'),
+      'assets/drawable-mdpi/private_send_guide.webp': Buffer.from('webp-bytes'),
+      'assets/drawable-xhdpi/icon.png': Buffer.from('png-bytes'),
+      'assets/drawable/fallback_banner.webp': Buffer.from('banner-webp'),
+      'assets/raw/keep.xml': Buffer.from('<resources/>'),
+      'assets/raw/brand_sans_regular.ttf': Buffer.from('ttf-bytes'),
+      'assets/raw/onboarding_connect.mp4': Buffer.from('mp4-bytes'),
+      'assets/raw/powered_by_dark.svg': Buffer.from('<svg/>'),
+      'assets/raw/injected_native.txt': Buffer.from('injected-js'),
+      'common.bundle': Buffer.from('common-bundle-bytes'),
+      'web-embed/index.html': Buffer.from('<html>ok</html>'),
+    };
+    const androidResourceKeys = Object.keys(sharedResources)
+      .filter(
+        (key) =>
+          key.startsWith('assets/raw/') || key.startsWith('assets/drawable'),
+      )
+      .toSorted();
+
+    for (const appType of ['android', 'ios', 'electron']) {
+      const alg = HASH_ALGORITHMS[appType];
+      const platformRoot = path.join(tmpDir, appType);
+      const baseMetadataPath = path.join(platformRoot, 'base.json');
+      const targetBundleDir = path.join(platformRoot, 'target');
+      const contentRoot =
+        appType === 'electron'
+          ? path.join(targetBundleDir, 'build')
+          : targetBundleDir;
+
+      const metadata = {};
+      for (const [relPath, buf] of Object.entries(sharedResources)) {
+        metadata[relPath] = hashData(buf, alg);
+        writeTestFile(path.join(contentRoot, relPath), buf);
+      }
+      writeTestFile(baseMetadataPath, JSON.stringify(metadata, null, 2));
+      writeTestFile(
+        path.join(targetBundleDir, 'metadata.json'),
+        JSON.stringify(metadata, null, 2),
+      );
+
+      const outputZipPath = path.join(
+        platformRoot,
+        `out/${appType}-diff-bundle.zip`,
+      );
+      const result = generateOtaDiffBundle({
+        appType,
+        appVersion: '6.9.0',
+        buildNumber: '302',
+        bundleVersion: '9200302',
+        baseMetadataPath,
+        targetBundleDir,
+        outputZipPath,
+        outputDiffZipInfoPath: path.join(
+          platformRoot,
+          `out/${appType}-diff-bundle.zip.info`,
+        ),
+        outputDiffManifestInfoPath: path.join(
+          platformRoot,
+          `out/${appType}.diff-manifest.json.info`,
+        ),
+      });
+
+      if (appType === 'android') {
+        assert.deepEqual(
+          Object.keys(result.diffManifest.changedFiles),
+          androidResourceKeys,
+        );
+        assert.deepEqual(Object.keys(result.diffManifest.reusedFiles), [
+          'common.bundle',
+          'web-embed/index.html',
+        ]);
+        const zipEntries = listZipEntries(outputZipPath);
+        for (const relPath of androidResourceKeys) {
+          assert.equal(
+            zipEntries.includes(relPath),
+            true,
+            `expected ${relPath} to be packaged in android diff zip`,
+          );
+        }
+      } else {
+        assert.deepEqual(result.diffManifest.changedFiles, {});
+        assert.deepEqual(
+          Object.keys(result.diffManifest.reusedFiles),
+          Object.keys(sharedResources).toSorted(),
+        );
+      }
+    }
   }));
