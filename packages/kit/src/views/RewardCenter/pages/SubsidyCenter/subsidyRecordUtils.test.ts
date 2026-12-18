@@ -19,10 +19,8 @@ import {
   buildSubsidySummaryView,
   formatSubsidyCount,
   getSubsidyCurrencyUnit,
-  getSubsidyPageCount,
-  getSubsidyPageSize,
+  getSubsidyRecordPages,
   hasPendingSubsidyRecord,
-  isSubsidyPagePastEnd,
 } from './subsidyRecordUtils';
 
 function gaRecord(ga: Partial<ISubsidyGaRecord['ga']> = {}): ISubsidyGaRecord {
@@ -426,70 +424,40 @@ describe('getSubsidyCurrencyUnit', () => {
   });
 });
 
-describe('getSubsidyPageSize', () => {
-  it('fits whole rows into the list area', () => {
-    expect(getSubsidyPageSize(340, 52)).toBe(6);
-    expect(getSubsidyPageSize(700, 64)).toBe(10);
+describe('getSubsidyRecordPages', () => {
+  const items = [7, 6, 6, 6, 6, 6].map((day, index) => ({
+    ...buildSubsidyRecordRow(gaRecord()),
+    id: String(index),
+    createdAt: new Date(2026, 11, day, 12).toISOString(),
+  }));
+
+  it.each([52, 64])(
+    'packs whole rows of height %i and counts a heading on every page',
+    (height) => {
+      // A second day costs another heading and a gap. A continuation only
+      // needs its heading, so the next page can fit one more row.
+      const available = 3 * height + 20;
+      const pages = getSubsidyRecordPages(items, available, height);
+      expect(pages.map((page) => page.length)).toEqual([2, 3, 1]);
+      expect(pages.flat()).toEqual(items);
+      expect(
+        getSubsidyRecordPages(items, available - 1, height).map(
+          (page) => page.length,
+        ),
+      ).toEqual([2, 2, 2]);
+    },
+  );
+
+  it('never leaves a date heading alone at the bottom', () => {
+    const pages = getSubsidyRecordPages(items, 20 + 64 + 16 + 20, 64);
+    expect(pages[0]).toEqual([items[0]]);
+    expect(pages.flat()).toEqual(items);
   });
 
-  it('stays within what the server accepts (1-50)', () => {
-    expect(getSubsidyPageSize(10, 52)).toBe(1);
-    expect(getSubsidyPageSize(5000, 52)).toBe(50);
-  });
-});
-
-describe('getSubsidyPageCount', () => {
-  it('rounds the last partial page up', () => {
-    expect(getSubsidyPageCount(15, 7)).toBe(3);
-    expect(getSubsidyPageCount(14, 7)).toBe(2);
-  });
-
-  it('is one page for an empty list', () => {
-    expect(getSubsidyPageCount(0, 7)).toBe(1);
-  });
-
-  it('is unknown when the total or the page size is unknown', () => {
-    expect(getSubsidyPageCount(null, 7)).toBeUndefined();
-    expect(getSubsidyPageCount(undefined, 7)).toBeUndefined();
-    expect(getSubsidyPageCount(15, undefined)).toBeUndefined();
-  });
-});
-
-describe('isSubsidyPagePastEnd', () => {
-  const emptyPage = {
-    page: 3,
-    isSettled: true,
-    itemCount: 0,
-    isPartial: false,
-    hasMore: false,
-  };
-
-  it('is past the end for a settled, complete, empty later page', () => {
-    expect(isSubsidyPagePastEnd(emptyPage)).toBe(true);
-  });
-
-  it('never applies to the first page, which is simply empty', () => {
-    expect(isSubsidyPagePastEnd({ ...emptyPage, page: 1 })).toBe(false);
-  });
-
-  it('waits for the page to settle before judging a cached or kept copy', () => {
-    expect(isSubsidyPagePastEnd({ ...emptyPage, isSettled: false })).toBe(
-      false,
+  it('handles an empty list and keeps at least one row on a short screen', () => {
+    expect(getSubsidyRecordPages([], 1, 64)).toEqual([]);
+    expect(getSubsidyRecordPages(items, 1, 64)).toEqual(
+      items.map((item) => [item]),
     );
-    expect(isSubsidyPagePastEnd({ ...emptyPage, itemCount: undefined })).toBe(
-      false,
-    );
-  });
-
-  it('keeps an empty page whose source failed, so it can be retried in place', () => {
-    expect(isSubsidyPagePastEnd({ ...emptyPage, isPartial: true })).toBe(false);
-  });
-
-  it('keeps an empty page that still has a successor', () => {
-    expect(isSubsidyPagePastEnd({ ...emptyPage, hasMore: true })).toBe(false);
-  });
-
-  it('is not past the end while the page has records', () => {
-    expect(isSubsidyPagePastEnd({ ...emptyPage, itemCount: 4 })).toBe(false);
   });
 });
