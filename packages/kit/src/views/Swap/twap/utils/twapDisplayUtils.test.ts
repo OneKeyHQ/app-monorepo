@@ -97,6 +97,84 @@ describe('twapDisplayUtils', () => {
     ).toBe('1 USDC = 0.00000905 WBTC');
   });
 
+  it.each(['USDT0', 'USD₮0', 'USD₮', 'USD1', 'RLUSD'])(
+    'quotes WETH in %s for both trade directions without rounding inward',
+    (symbol) => {
+      const usd = { ...usdcToken, symbol };
+      const weth = { ...wbtcToken, symbol: 'WETH', decimals: 18 };
+      const ether = '3000000000000000000';
+      const dollars = '2000000';
+      const sell = {
+        fromToken: weth,
+        toToken: usd,
+        fromAmount: '3',
+        toAmount: '2',
+      };
+      const buy = {
+        fromToken: usd,
+        toToken: weth,
+        fromAmount: '2',
+        toAmount: '3',
+      };
+      const price = `1 WETH = 0.6667 ${symbol}`;
+      for (const pair of [sell, buy]) {
+        expect(formatTwapCurrentRate(pair)).toBe(price);
+        expect(formatTwapCurrentRate({ ...pair, inverted: true })).toBe(
+          `1 ${symbol} = 1.5 WETH`,
+        );
+      }
+      expect(
+        formatTwapAveragePrice({
+          ...sell,
+          state: { executedSellAmount: ether, executedBuyAmount: dollars },
+        }),
+      ).toBe(price);
+      expect(
+        formatTwapAveragePrice({
+          ...buy,
+          state: { executedSellAmount: dollars, executedBuyAmount: ether },
+        }),
+      ).toBe(price);
+      const floor = {
+        ...sell,
+        part: { partSellAmount: ether, minPartLimit: dollars },
+      };
+      const cap = {
+        ...buy,
+        part: { partSellAmount: dollars, minPartLimit: ether },
+      };
+      expect(formatTwapPriceBound(floor)).toBe(`1 WETH ≥ 0.666666 ${symbol}`);
+      expect(formatTwapPriceBound(cap)).toBe(`1 WETH ≤ 0.666667 ${symbol}`);
+      expect(formatTwapPriceBound({ ...floor, compact: true })).toBe(
+        '≥ 0.6666',
+      );
+      expect(formatTwapPriceBound({ ...cap, compact: true })).toBe('≤ 0.6667');
+    },
+  );
+
+  it.each([
+    ['USDC', 'USDT0'],
+    ['WETH', 'USDT00'],
+    ['RLUSDx', 'WBTC'],
+  ])(
+    'keeps the default directions for %s and %s when neither side is preferred',
+    (from, to) => {
+      const pair = {
+        fromToken: { ...usdcToken, symbol: from },
+        toToken: { ...usdcToken, symbol: to },
+      };
+      expect(formatTwapCurrentRate({ ...pair, instantRate: '2' })).toBe(
+        `1 ${from} = 2 ${to}`,
+      );
+      expect(
+        formatTwapPriceBound({
+          ...pair,
+          part: { partSellAmount: '1', minPartLimit: '2' },
+        }),
+      ).toBe(`1 ${to} ≤ 0.5 ${from}`);
+    },
+  );
+
   it('keeps full units, small fills and genuine zero distinct', () => {
     expect(formatTwapAtomAmount('1000000000000000', 6)).toBe('1,000,000,000');
     expect(formatTwapAtomAmount('10000000000', 18)).toBe('0.00000001');
