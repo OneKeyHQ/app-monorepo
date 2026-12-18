@@ -1,6 +1,6 @@
-import { useCallback, useMemo } from 'react';
-import type { ReactNode } from 'react';
+import { memo, useCallback, useMemo, useRef } from 'react';
 
+import { isEqual } from 'lodash';
 import { useIntl } from 'react-intl';
 
 import type { IPageNavigationProp } from '@onekeyhq/components';
@@ -48,7 +48,10 @@ import {
   mixSwapHistoryWithLimitOrders,
 } from '../../utils/swapMarketHistory';
 
+import SwapHistoryClearButton from './SwapHistoryClearButton';
 import { useSwapHistoryTradeAgainHandler } from './SwapHistoryTradeAgainContext';
+
+import type { ISwapHistoryClearScope } from './SwapHistoryClearButton';
 
 interface ISectionData {
   title: string;
@@ -63,10 +66,10 @@ interface ISwapMarketHistoryListProps {
   protocol?: EProtocolOfExchange;
   // Lists finished limit orders among the trades and opens the pressed one.
   onLimitOrderPress?: (item: IFetchLimitOrderRes) => void;
-  // Rendered on the right of the FIRST section header (the latest date / pending
-  // row), so a list-level action like Clear shares the date's row instead of
-  // taking a dedicated line above the list.
-  firstSectionRightAction?: ReactNode;
+  // Shows a Clear button for this history on the right of the FIRST section
+  // header (the latest date / pending row), so it shares the date's row
+  // instead of taking a dedicated line above the list.
+  clearScope?: ISwapHistoryClearScope;
 }
 
 const SwapMarketHistoryList = ({
@@ -75,7 +78,7 @@ const SwapMarketHistoryList = ({
   isEmbeddedTab,
   protocol,
   onLimitOrderPress,
-  firstSectionRightAction,
+  clearScope,
 }: ISwapMarketHistoryListProps) => {
   const intl = useIntl();
   const { bottom } = useSafeAreaInsets();
@@ -99,10 +102,18 @@ const SwapMarketHistoryList = ({
   const { shouldShowSwapLimitOrders } = useSwapLimitOrdersLocalDataVisibility(
     swapLimitOrdersAccountIdKey,
   );
-  const limitOrders =
+  const shownLimitOrders =
     onLimitOrderPress && shouldShowSwapLimitOrders
       ? swapLimitOrders
       : undefined;
+  // Writes to the app-wide atom hand over a new orders array even when the
+  // orders are unchanged. Keep the last array until they differ, so such a
+  // write does not rebuild every trade.
+  const limitOrdersRef = useRef(shownLimitOrders);
+  if (!isEqual(limitOrdersRef.current, shownLimitOrders)) {
+    limitOrdersRef.current = shownLimitOrders;
+  }
+  const limitOrders = limitOrdersRef.current;
   const sectionData = useMemo(() => {
     let filterData = filterSwapMarketHistoryItems({
       items: swapTxHistoryList ?? [],
@@ -230,6 +241,83 @@ const SwapMarketHistoryList = ({
   const hasTrades = sectionData.some(({ data }) =>
     data.some((item) => !isLimitOrderHistoryItem(item)),
   );
+  const emptyTitle = intl.formatMessage({
+    id: ETranslations.global_no_results,
+  });
+  // The app-wide atoms read above also change for reasons unrelated to this
+  // list. Build the rows again only when what they show changes: a full
+  // history is 300 trades, all laid out inside the page.
+  const historyList = useMemo(
+    () => (
+      <SectionList
+        key={`swap-history-${swapHistoryAlertDismissed ? 'dismissed' : 'shown'}`}
+        renderItem={renderItem}
+        sections={sectionData}
+        py={8}
+        renderSectionHeader={({ section }) => {
+          const { title, status } = section;
+          // Section titles are unique (per-day dates + a single "Pending"), so
+          // match by title rather than object identity, which can change when
+          // sectionData is rebuilt.
+          const isFirstSection = sectionData[0]?.title === title;
+          return (
+            <XStack
+              px="$6"
+              py="$2"
+              gap="$3"
+              alignItems="center"
+              justifyContent="space-between"
+            >
+              <XStack gap="$3" alignItems="center" flex={1} minWidth={0}>
+                {status === ESwapTxHistoryStatus.PENDING ? (
+                  <Stack
+                    w="$2"
+                    h="$2"
+                    backgroundColor="$textInfo"
+                    borderRadius="$full"
+                  />
+                ) : null}
+                <Heading
+                  size="$headingXs"
+                  color={
+                    status === ESwapTxHistoryStatus.PENDING
+                      ? '$textInfo'
+                      : '$textSubdued'
+                  }
+                >
+                  {title}
+                </Heading>
+              </XStack>
+              {isFirstSection && hasTrades && clearScope ? (
+                <SwapHistoryClearButton
+                  scope={clearScope}
+                  triggerVariant="icon"
+                />
+              ) : null}
+            </XStack>
+          );
+        }}
+        estimatedItemSize="$10"
+        ListHeaderComponent={
+          sectionData.length > 0 && !showType ? (
+            <NotificationEnableAlert scene="swapHistory" />
+          ) : null
+        }
+        ListEmptyComponent={<Empty illustration="Orders" title={emptyTitle} />}
+        ListFooterComponent={<Stack h={bottom || '$2'} />}
+      />
+    ),
+    [
+      bottom,
+      clearScope,
+      emptyTitle,
+      hasTrades,
+      renderItem,
+      sectionData,
+      showType,
+      swapHistoryAlertDismissed,
+    ],
+  );
   if (isLoading && !swapTxHistoryList?.length) {
     return (
       <YStack flex={1}>
@@ -249,66 +337,10 @@ const SwapMarketHistoryList = ({
       </YStack>
     );
   }
-  const emptyTitle = intl.formatMessage({
-    id: ETranslations.global_no_results,
-  });
   if (isEmbeddedTab && !sectionData.length) {
     return <MobileTradingTabEmpty title={emptyTitle} />;
   }
-  return (
-    <SectionList
-      key={`swap-history-${swapHistoryAlertDismissed ? 'dismissed' : 'shown'}`}
-      renderItem={renderItem}
-      sections={sectionData}
-      py={8}
-      renderSectionHeader={({ section }) => {
-        const { title, status } = section;
-        // Section titles are unique (per-day dates + a single "Pending"), so
-        // match by title rather than object identity, which can change when
-        // sectionData is rebuilt.
-        const isFirstSection = sectionData[0]?.title === title;
-        return (
-          <XStack
-            px="$6"
-            py="$2"
-            gap="$3"
-            alignItems="center"
-            justifyContent="space-between"
-          >
-            <XStack gap="$3" alignItems="center" flex={1} minWidth={0}>
-              {status === ESwapTxHistoryStatus.PENDING ? (
-                <Stack
-                  w="$2"
-                  h="$2"
-                  backgroundColor="$textInfo"
-                  borderRadius="$full"
-                />
-              ) : null}
-              <Heading
-                size="$headingXs"
-                color={
-                  status === ESwapTxHistoryStatus.PENDING
-                    ? '$textInfo'
-                    : '$textSubdued'
-                }
-              >
-                {title}
-              </Heading>
-            </XStack>
-            {isFirstSection && hasTrades ? firstSectionRightAction : null}
-          </XStack>
-        );
-      }}
-      estimatedItemSize="$10"
-      ListHeaderComponent={
-        sectionData.length > 0 && !showType ? (
-          <NotificationEnableAlert scene="swapHistory" />
-        ) : null
-      }
-      ListEmptyComponent={<Empty illustration="Orders" title={emptyTitle} />}
-      ListFooterComponent={<Stack h={bottom || '$2'} />}
-    />
-  );
+  return historyList;
 };
 
-export default SwapMarketHistoryList;
+export default memo(SwapMarketHistoryList);

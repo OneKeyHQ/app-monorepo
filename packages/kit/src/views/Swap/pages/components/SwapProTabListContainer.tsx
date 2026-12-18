@@ -30,7 +30,6 @@ import type {
 import { useSwapProSupportNetworksTokenList } from '../../hooks/useSwapPro';
 
 import LimitOrderList from './LimitOrderList';
-import SwapHistoryClearButton from './SwapHistoryClearButton';
 import SwapMarketHistoryList from './SwapMarketHistoryList';
 import SwapProPositionsList from './SwapProPositionsList';
 
@@ -206,9 +205,7 @@ const SwapProTabListContainer = memo(
               onLimitOrderPress={
                 showLimitOrders ? onOpenOrdersClick : undefined
               }
-              firstSectionRightAction={
-                <SwapHistoryClearButton scope="swap" triggerVariant="icon" />
-              }
+              clearScope="swap"
             />
           </XStack>
         );
