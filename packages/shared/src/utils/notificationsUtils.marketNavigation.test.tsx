@@ -480,7 +480,7 @@ describe('notify through real nested navigators', () => {
       await dismiss;
     });
 
-    let earlierNavigation: Promise<void> | undefined;
+    let earlierNavigation: ReturnType<typeof navigation.deliver> | undefined;
     await act(async () => {
       earlierNavigation = navigation.deliver(swapNotificationParams);
     });

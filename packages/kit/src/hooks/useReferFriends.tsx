@@ -3,12 +3,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StackActions } from '@react-navigation/native';
 import { useIntl } from 'react-intl';
 
-import { Toast, rootNavigationRef } from '@onekeyhq/components';
+import { Toast, rootNavigationRef, switchTabAsync } from '@onekeyhq/components';
 import { OverlayCloseCancelledError } from '@onekeyhq/components/src/shared/overlayCloseCancellation';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { primePersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/prime';
 import { jotaiDefaultStore } from '@onekeyhq/kit-bg/src/states/jotai/utils/jotaiDefaultStore';
-import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import {
+  OneKeyLocalError,
+  PrimeLoginDialogCancelError,
+} from '@onekeyhq/shared/src/errors';
+import errorToastUtils from '@onekeyhq/shared/src/errors/utils/errorToastUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
@@ -25,6 +29,7 @@ import type {
 } from '@onekeyhq/shared/src/routes';
 import { EFullScreenPushRoutes } from '@onekeyhq/shared/src/routes/fullScreenPush';
 import { closeExtensionPopupAfterExpandTabOpen } from '@onekeyhq/shared/src/utils/extUtils';
+import type { INotificationPresentation } from '@onekeyhq/shared/src/utils/notificationsUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 
 import { useOneKeyAuth } from '../components/OneKeyAuth/useOneKeyAuth';
@@ -213,7 +218,7 @@ export const useReferFriends = ({
 
   const runReferralEntry = useCallback(
     async (
-      navigate: (isLogin: boolean) => void | Promise<void>,
+      navigate: (isLogin: boolean) => void | boolean | Promise<void | boolean>,
       isForegroundDelivery?: boolean,
     ) => {
       if (!mountedRef.current || attemptRef.current || !activeRef.current) {
@@ -277,7 +282,7 @@ export const useReferFriends = ({
         await beforeNavigate?.();
         if (cancelled) return false;
         navigating = true;
-        await navigate(result);
+        if ((await navigate(result)) === false) return false;
       } catch (error) {
         if (!cancelled && !(error instanceof OverlayCloseCancelledError)) {
           if (isForegroundDelivery) {
@@ -362,36 +367,67 @@ export const useReferFriends = ({
     [navigation],
   );
 
-  const toInviteRewardPage = useCallback(
-    (params?: IInviteRewardRouteParams, isForegroundDelivery?: boolean) =>
-      runReferralEntry((isLogin) => {
-        if (isLogin) {
-          return openReferralPage(true, params);
-        }
-        const login = loginOneKeyId({
-          toOneKeyIdPageOnLoginSuccess: false,
-          ...(isForegroundDelivery ? { resolveOnPresentation: true } : {}),
-        });
-        if (isForegroundDelivery) {
-          return login;
-        }
+  const loginForReferral = useCallback(
+    (
+      isForegroundDelivery?: boolean,
+      presentation?: INotificationPresentation,
+    ) => {
+      const login = loginOneKeyId({
+        toOneKeyIdPageOnLoginSuccess: false,
+        ...(isForegroundDelivery ? { resolveOnPresentation: true } : {}),
+        ...(presentation && { presentation }),
+      });
+      if (isForegroundDelivery) return login;
+      if (!presentation) {
         void login;
+        return;
+      }
+      void login.catch((error) => {
+        if (
+          !(error instanceof PrimeLoginDialogCancelError) &&
+          presentation.canPresent()
+        ) {
+          errorToastUtils.showToastOfError(error);
+        }
+      });
+    },
+    [loginOneKeyId],
+  );
+
+  const toInviteRewardPage = useCallback(
+    (
+      params?: IInviteRewardRouteParams,
+      isForegroundDelivery?: boolean,
+      presentation?: INotificationPresentation,
+    ) =>
+      runReferralEntry(async (isLogin) => {
+        if (presentation?.canPresent() === false) return false;
+        if (isLogin) {
+          await openReferralPage(true, params);
+          presentation?.onPresented();
+          return;
+        }
+        await loginForReferral(isForegroundDelivery, presentation);
+        return presentation?.canPresent() !== false;
       }, isForegroundDelivery),
-    [loginOneKeyId, openReferralPage, runReferralEntry],
+    [loginForReferral, openReferralPage, runReferralEntry],
   );
 
   const toHardwareSalesRewardPage = useCallback(
     async (
       params?: { showOrderDetail?: boolean; orderId?: string },
       isForegroundDelivery?: boolean,
+      presentation?: INotificationPresentation,
     ) => {
       const isLogin = await backgroundApiProxy.servicePrime.isLoggedIn();
+      if (presentation?.canPresent() === false) return false;
       if (isLogin) {
         if (shouldOpenReferralInExtensionExpandTab) {
           await openExtensionReferralInExpandTab(
             '/refer-friends/hardware-sales-reward',
             params,
           );
+          presentation?.onPresented();
           return;
         }
         if (shouldUseReferralModalNav) {
@@ -400,33 +436,39 @@ export const useReferFriends = ({
             params,
           });
         } else {
-          navigation.switchTab(ETabRoutes.ReferFriends);
+          if (presentation) {
+            await switchTabAsync(ETabRoutes.ReferFriends, {
+              shouldContinue: presentation.canPresent,
+            });
+          } else {
+            navigation.switchTab(ETabRoutes.ReferFriends);
+          }
           await timerUtils.wait(50);
+          if (presentation?.canPresent() === false) return false;
           rootNavigationRef.current?.navigate(
             ETabReferFriendsRoutes.TabHardwareSalesReward,
             params,
           );
         }
       } else {
-        const login = loginOneKeyId({
-          toOneKeyIdPageOnLoginSuccess: false,
-          ...(isForegroundDelivery ? { resolveOnPresentation: true } : {}),
-        });
-        if (isForegroundDelivery) {
-          await login;
-        } else {
-          void login;
-        }
+        await loginForReferral(isForegroundDelivery, presentation);
+        return presentation?.canPresent() !== false;
       }
+      presentation?.onPresented();
     },
-    [loginOneKeyId, navigation],
+    [loginForReferral, navigation],
   );
 
   const openHardwareSalesOrderDetail = useCallback(
-    (orderId: string, isForegroundDelivery?: boolean) =>
+    (
+      orderId: string,
+      isForegroundDelivery?: boolean,
+      presentation?: INotificationPresentation,
+    ) =>
       toHardwareSalesRewardPage(
         { showOrderDetail: true, orderId },
         isForegroundDelivery,
+        presentation,
       ),
     [toHardwareSalesRewardPage],
   );

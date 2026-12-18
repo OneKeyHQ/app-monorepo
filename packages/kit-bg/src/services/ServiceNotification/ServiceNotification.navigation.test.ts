@@ -97,6 +97,7 @@ describe('ServiceNotification legacy navigation intent', () => {
         },
       },
       navigationAction: 'push',
+      isNativeBackgroundNavigation: true,
     });
     await expect(
       service.consumePendingLegacyNavigation(),
@@ -291,6 +292,31 @@ describe('iOS notification click delivery', () => {
       }
     },
   );
+
+  it('cleans up a force-update-blocked click once without marking it read', async () => {
+    const { service, showAndFocusApp, ack, remove } = initService();
+    await service.handleColdStartByNotification(click);
+    const pending = await service.getPendingNotificationClick();
+    if (!pending) throw new OneKeyLocalError('Expected a pending click');
+    const confirmation = {
+      deliveryId: pending.deliveryId,
+      handled: false,
+      blockedByForceUpdate: true,
+    };
+    await service.confirmNotificationClick(confirmation);
+    await service.confirmNotificationClick(confirmation);
+    expect(showAndFocusApp).toHaveBeenCalledTimes(1);
+    expect(ack).toHaveBeenCalledTimes(1);
+    expect(ack).toHaveBeenCalledWith({
+      msgId: click.notificationId,
+      action: ENotificationPushMessageAckAction.clicked,
+    });
+    expect(remove).toHaveBeenCalledTimes(1);
+    expect(service.isColdStartByNotificationDone).toBe(true);
+    await expect(
+      service.getPendingNotificationClick(),
+    ).resolves.toBeUndefined();
+  });
 
   it('coalesces a focus failure, then keeps different clicks queued across confirmation', async () => {
     const { service, showAndFocusApp, ack, remove } = initService();

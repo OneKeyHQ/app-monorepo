@@ -205,6 +205,7 @@ export interface IOpenUrlExternalOptions {
    * "open in external browser" user actions.
    */
   useSystemBrowser?: boolean;
+  onNativeSystemBrowserOpened?: () => void;
 }
 
 // Store/social links must reach the native app via universal links;
@@ -309,6 +310,12 @@ export const openUrlExternal = (
     openUrlOutsideNative(trimmedUrl);
     return;
   }
+  const openNativeSystemBrowser = () => {
+    const opening = openViaSystemBrowser(trimmedUrl, parsedUrl);
+    if (options?.onNativeSystemBrowserOpened) {
+      void opening.then(options.onNativeSystemBrowserOpened, () => undefined);
+    }
+  };
   if (
     !parsedUrl ||
     !isHttpUrl ||
@@ -317,11 +324,11 @@ export const openUrlExternal = (
     // The background JS runtime cannot present a native view controller.
     platformEnv.isNativeBackgroundThread
   ) {
-    void openViaSystemBrowser(trimmedUrl, parsedUrl);
+    openNativeSystemBrowser();
     return;
   }
   if (isSystemBrowserOnlyHost(parsedUrl.hostname)) {
-    void openViaSystemBrowser(trimmedUrl, parsedUrl);
+    openNativeSystemBrowser();
     return;
   }
   openUrlInAppBrowserNative(trimmedUrl)
@@ -336,7 +343,7 @@ export const openUrlExternal = (
     .catch(() => {
       // e.g. Android NoMatchingActivityException when no installed browser
       // supports Custom Tabs — fall back to the system browser.
-      void openViaSystemBrowser(trimmedUrl, parsedUrl);
+      openNativeSystemBrowser();
     });
 };
 

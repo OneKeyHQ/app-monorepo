@@ -5,7 +5,8 @@ import { cloneDeep } from 'lodash';
 import { useIntl } from 'react-intl';
 
 import type { IToastAction } from '@onekeyhq/components';
-import { Toast, rootNavigationRef } from '@onekeyhq/components';
+import { Toast, rootNavigationRef, switchTabAsync } from '@onekeyhq/components';
+import { isForceUpdateUiActive } from '@onekeyhq/kit/src/views/AppUpdate/hooks/forceUpdateSurfaces';
 import { useInAppNotificationAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/InAppNotification';
 import {
   EAppEventBusNames,
@@ -477,6 +478,7 @@ const InAppNotification = () => {
       icon: string | undefined;
       remotePushMessageInfo: INotificationPushMessageInfo;
     }) => {
+      if (isForceUpdateUiActive()) return;
       // `extras.topic` is typed as account activity but carries any topic.
       const topicType = remotePushMessageInfo?.extras?.topic as
         | ENotificationPushTopicTypes
@@ -522,6 +524,7 @@ const InAppNotification = () => {
                   : ETranslations.global_earn,
               }),
               onPress: async () => {
+                if (isForceUpdateUiActive()) return;
                 const mode = isBorrowTransaction ? 'borrow' : 'earn';
                 // The extension shows no tab bar there: the home, on the
                 // Loans tab for a loan, opens in the expand tab
@@ -540,8 +543,11 @@ const InAppNotification = () => {
                   void EarnNavigation.popToEarnHome(navigation, { mode });
                   return;
                 }
-                navigation.switchTab(ETabRoutes.Earn);
+                await switchTabAsync(ETabRoutes.Earn, {
+                  shouldContinue: () => !isForceUpdateUiActive(),
+                });
                 await timerUtils.wait(50);
+                if (isForceUpdateUiActive()) return;
                 appEventBus.emit(EAppEventBusNames.SwitchEarnMode, { mode });
               },
             };
@@ -559,6 +565,7 @@ const InAppNotification = () => {
         source,
         fallbackReason,
       });
+      if (isForceUpdateUiActive()) return;
       const toast = Toast.notification({
         title,
         message: description,
@@ -568,8 +575,12 @@ const InAppNotification = () => {
         actions: earnAction,
         actionsAlign: 'left',
         onPress: async () => {
+          if (isForceUpdateUiActive()) return;
           setTimeout(async () => {
             await whenAppUnlocked();
+            if (isForceUpdateUiActive()) {
+              return;
+            }
             await notificationsUtils.navigateToNotificationDetail({
               message: remotePushMessageInfo,
               isFromNotificationClick: true,

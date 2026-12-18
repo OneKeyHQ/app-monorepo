@@ -192,6 +192,7 @@ export async function navigateToNotificationDetailByLocalParams({
   navigationAction,
   localParams: originalLocalParams,
   getEarnAccount,
+  canNavigate = canPresentNotification,
 }: {
   payload: {
     screen: string;
@@ -200,6 +201,7 @@ export async function navigateToNotificationDetailByLocalParams({
   navigationAction?: 'push';
   localParams: Record<string, string | undefined>;
   getEarnAccount: IGetEarnAccountFunc;
+  canNavigate?: () => boolean;
 }) {
   const { screen } = payload;
   let navigationParams = payload.params;
@@ -308,13 +310,18 @@ export async function navigateToNotificationDetailByLocalParams({
     }
   }
 
+  const navigation = appGlobals.$navigationRef?.current;
+  if (!canNavigate() || !navigation) return false;
+  const rootRouteNames = navigation.getRootState?.()?.routeNames;
+  if (rootRouteNames && !rootRouteNames.includes(screen)) return false;
+
   // Guard WebView navigation: enforce URL safety and source tag after template
   // replacement so an attacker cannot smuggle a blocked URL via {local_xxx}
   // variables, and so mode=dialog callers (which bypass parseNotificationPayload)
   // are also protected here — the single authoritative check before dispatch.
   if (screen === ERootRoutes.WebView) {
     if (!targetParams || !isAllowedWebViewUrl(targetParams.url as string)) {
-      return;
+      return false;
     }
     targetParams.source = 'notification';
   }
@@ -389,6 +396,7 @@ export async function navigateToNotificationDetailByLocalParams({
     return () => {
       if (tab) {
         setTimeout(() => {
+          if (!canNavigate()) return;
           appEventBus.emit(EAppEventBusNames.SwitchDiscoveryTabInNative, {
             tab,
           });
@@ -426,14 +434,14 @@ export async function navigateToNotificationDetailByLocalParams({
         screen: EModalRoutes.ReferFriendsModal,
         params: { screen: modalScreen },
       });
-      return;
+      return true;
     }
 
-    if (isStaleSwapTabNavigation()) return;
+    if (!canNavigate() || isStaleSwapTabNavigation()) return false;
     await popToMainRoute();
     await timerUtils.wait(350);
-    if (isStaleSwapTabNavigation()) return;
     const rootView = appGlobals.$navigationRef.current;
+    if (!canNavigate() || isStaleSwapTabNavigation() || !rootView) return false;
     if (isSwapTabNavigation) {
       const pending = getSwapTabRoute(rootView)?.params?.swapPrefill;
       if (pending) markSwapTabPrefillRetired(pending);
@@ -468,13 +476,13 @@ export async function navigateToNotificationDetailByLocalParams({
             EAppEventBusNames.UpdateNotificationBadge,
             undefined,
           );
-          return;
+          return true;
         }
       }
       appGlobals.$navigationRef.current?.dispatch(
         StackActions.push(screen, navigationParams),
       );
-      return;
+      return true;
     }
     let rootNavigator = appGlobals.$navigationRef.current;
     const rootState = appGlobals.$navigationRef.current?.getRootState();
@@ -489,6 +497,7 @@ export async function navigateToNotificationDetailByLocalParams({
       StackActions.push(screen, navigationParams),
     );
   }
+  return true;
 }
 export interface INavigateToNotificationDetailParams {
   notificationId: string;
@@ -542,9 +551,31 @@ type INotificationPageNavigationRegistration = {
   processor: INotificationPageNavigationProcessor;
   consumePendingLegacyNavigation?: IConsumePendingLegacyNavigation;
   foregroundProcessors?: Partial<INotificationUiProcessors>;
+  canPresent?: () => boolean;
   retryCount: number;
   retryTimer?: ReturnType<typeof setTimeout>;
 };
+
+export type INotificationPresentation = {
+  canPresent: () => boolean;
+  onPresented: () => void;
+};
+
+export function ackNotificationRead(notificationId?: string) {
+  if (notificationId) {
+    void appGlobals.$backgroundApiProxy?.serviceNotification
+      .ackNotificationMessage({
+        msgId: notificationId,
+        action: ENotificationPushMessageAckAction.readed,
+      })
+      .catch(() => {
+        defaultLogger.notification.common.notificationClicked(
+          'foreground',
+          'ackFailed',
+        );
+      });
+  }
+}
 
 const LEGACY_NAVIGATION_RETRY_DELAYS = [250, 1000, 3000];
 
@@ -558,6 +589,10 @@ let pendingTakenLegacyNavigationEvent:
   | undefined;
 let legacyNavigationDrainPromise: Promise<void> | undefined;
 let legacyNavigationDrainDirty = false;
+
+function canPresentNotification() {
+  return notificationPageNavigationRegistration?.canPresent?.() !== false;
+}
 
 export function takePendingLegacyNavigationEvent() {
   const pending = pendingLegacyNavigationEvent;
@@ -661,10 +696,21 @@ function requestLegacyNavigationDrain() {
   startLegacyNavigationDrain();
 }
 
+function publishNotificationPageNavigation(
+  event: INotificationPageNavigationEvent,
+) {
+  if (platformEnv.isNativeBackgroundThread) {
+    // Main treats the broadcast as a wake for the BG-owned slot.
+    event.isNativeBackgroundNavigation = true;
+    pendingLegacyNavigationEvent = event;
+  }
+  appEventBus.emit(EAppEventBusNames.ShowNotificationPageNavigation, event);
+}
+
 function deliverNotificationPageNavigation(
   event: INotificationPageNavigationEvent,
 ) {
-  if (event.navigationAction === 'push' || event.isNativeBackgroundNavigation) {
+  if (event.isNativeBackgroundNavigation) {
     requestLegacyNavigationDrain();
     return;
   }
@@ -680,6 +726,7 @@ export function registerNotificationPageNavigationProcessor(
   processor: INotificationPageNavigationProcessor,
   consumePendingLegacyNavigation?: IConsumePendingLegacyNavigation,
   foregroundProcessors?: Partial<INotificationUiProcessors>,
+  canPresent?: () => boolean,
 ) {
   const previousRegistration = notificationPageNavigationRegistration;
   if (previousRegistration?.retryTimer !== undefined) {
@@ -690,6 +737,7 @@ export function registerNotificationPageNavigationProcessor(
     processor,
     consumePendingLegacyNavigation,
     foregroundProcessors,
+    canPresent,
     retryCount: 0,
   };
   notificationPageNavigationRegistration = registration;
@@ -927,28 +975,48 @@ export function parseNotificationPayload(
   payload: string | undefined,
   fallbackHandler: () => void,
   extras?: INotificationPageNavigationEvent['extras'],
+  readNotificationId?: string,
 ): boolean {
-  return dispatchNotificationPayload(mode, payload, fallbackHandler, extras, {
-    dispatch: (name, event) => {
-      appEventBus.emit(name, event);
-      return true;
+  return dispatchNotificationPayload(
+    mode,
+    payload,
+    fallbackHandler,
+    extras,
+    {
+      dispatch: (name, event) => {
+        appEventBus.emit(name, {
+          ...event,
+          ...(readNotificationId && { readNotificationId }),
+        });
+        return true;
+      },
+      openInBrowser: (url) => {
+        if (platformEnv.isNative) {
+          publishNotificationPageNavigation({
+            browserUrl: url,
+            readNotificationId,
+          });
+        } else {
+          openUrlExternal(url, { useSystemBrowser: true });
+          ackNotificationRead(readNotificationId);
+        }
+        return true;
+      },
+      openSupportConversation: (conversationId) => {
+        void appGlobals.$backgroundApiProxy.serviceNotification
+          .requestOpenSupportConversation({
+            sourceNodeId: platformEnv.isExtensionUi
+              ? appEventBus.nodeId
+              : undefined,
+            conversationId,
+            ...(readNotificationId && { readNotificationId }),
+          })
+          .catch(fallbackHandler);
+        return true;
+      },
     },
-    openInBrowser: (url) => {
-      openUrlExternal(url, { useSystemBrowser: true });
-      return true;
-    },
-    openSupportConversation: (conversationId) => {
-      void appGlobals.$backgroundApiProxy.serviceNotification
-        .requestOpenSupportConversation({
-          sourceNodeId: platformEnv.isExtensionUi
-            ? appEventBus.nodeId
-            : undefined,
-          conversationId,
-        })
-        .catch(fallbackHandler);
-      return true;
-    },
-  });
+    readNotificationId,
+  );
 }
 
 function dispatchNotificationPayload<T extends boolean | Promise<boolean>>(
@@ -961,6 +1029,7 @@ function dispatchNotificationPayload<T extends boolean | Promise<boolean>>(
     openInBrowser,
     openSupportConversation,
   }: INotificationPayloadHandlers<T>,
+  readNotificationId?: string,
 ): boolean | T {
   // The `false` branches include deliberate no-ops (blocked WebView URL,
   // empty payload, unknown mode) that never run `fallbackHandler`, so callers
@@ -976,16 +1045,11 @@ function dispatchNotificationPayload<T extends boolean | Promise<boolean>>(
       if (!event) {
         return false;
       }
-      if (platformEnv.isNative && platformEnv.isNativeBackgroundThread) {
-        // Main treats this broadcast only as a wake for the BG-owned slot.
-        event.isNativeBackgroundNavigation = true;
-        pendingLegacyNavigationEvent = event;
-      }
       try {
-        appEventBus.emit(
-          EAppEventBusNames.ShowNotificationPageNavigation,
-          event,
-        );
+        publishNotificationPageNavigation({
+          ...event,
+          ...(readNotificationId && { readNotificationId }),
+        });
         return true;
       } catch {
         fallbackHandler();
@@ -1076,12 +1140,12 @@ function dispatchNotificationPayload<T extends boolean | Promise<boolean>>(
         // (same one `openInBrowser` already uses) so the link still opens.
         if (platformEnv.isExtensionBackground) {
           openUrlExternal(webViewParams.url);
+          ackNotificationRead(readNotificationId);
           return true;
         }
-        return dispatch(
-          EAppEventBusNames.ShowNotificationInWebViewOverlay,
-          webViewParams,
-        );
+        return dispatch(EAppEventBusNames.ShowNotificationInWebViewOverlay, {
+          params: webViewParams,
+        });
       }
     case ENotificationPushMessageMode.openInDapp:
       if (typeof payload !== 'string' || !payload) {
@@ -1093,7 +1157,9 @@ function dispatchNotificationPayload<T extends boolean | Promise<boolean>>(
         );
         return false;
       }
-      return dispatch(EAppEventBusNames.ShowNotificationInDappPage, payload);
+      return dispatch(EAppEventBusNames.ShowNotificationInDappPage, {
+        url: payload,
+      });
     case ENotificationPushMessageMode.command: {
       try {
         const parsedPayload = parseNotificationCommandPayload(payload);
@@ -1146,6 +1212,8 @@ async function navigateToNotificationDetail({
   recordClick = true,
   openSupportConversation,
 }: INavigateToNotificationDetailParams) {
+  if (!canPresentNotification()) return false;
+
   let routes: string[] = [];
   let params: any = {};
   let shouldAckRead = true;
@@ -1238,20 +1306,10 @@ async function navigateToNotificationDetail({
     });
   };
 
-  // For new versions with mode set, handle the mode properly
-  if (shouldAckRead && notificationId && !isForegroundDelivery) {
-    void appGlobals?.$backgroundApiProxy?.serviceNotification
-      .ackNotificationMessage({
-        msgId: notificationId,
-        action: ENotificationPushMessageAckAction.readed,
-      })
-      .catch(() => {
-        defaultLogger.notification.common.notificationClicked(
-          'foreground',
-          'ackFailed',
-        );
-      });
-  }
+  const readNotificationId =
+    shouldAckRead && !isRead && !isForegroundDelivery
+      ? notificationId
+      : undefined;
 
   if (mode) {
     if (
@@ -1286,6 +1344,7 @@ async function navigateToNotificationDetail({
           payload,
           showFallbackUpdateDialog,
           message?.extras,
+          readNotificationId,
         );
   }
 
@@ -1296,6 +1355,7 @@ async function navigateToNotificationDetail({
   // eslint-disable-next-line import/no-named-as-default-member, no-lonely-if
 
   if (routes.length === 0) {
+    ackNotificationRead(readNotificationId);
     return true;
   }
 
@@ -1305,6 +1365,7 @@ async function navigateToNotificationDetail({
       routes,
       params,
     });
+    ackNotificationRead(readNotificationId);
     // await chrome.tabs.create({
     //   url: `https://example.com?notificationId=`,
     // });
@@ -1314,12 +1375,11 @@ async function navigateToNotificationDetail({
       routeParams: params,
     });
     if (platformEnv.isNativeBackgroundThread) {
-      const event: INotificationPageNavigationEvent = {
+      publishNotificationPageNavigation({
         payload: modalParams,
         navigationAction: 'push',
-      };
-      pendingLegacyNavigationEvent = event;
-      appEventBus.emit(EAppEventBusNames.ShowNotificationPageNavigation, event);
+        ...(readNotificationId && { readNotificationId }),
+      });
     } else if (isForegroundDelivery) {
       return processForegroundPageNavigation({
         payload: modalParams,
@@ -1335,12 +1395,14 @@ async function navigateToNotificationDetail({
         screen: screen2,
         params,
       });
-    } else {
+      ackNotificationRead(readNotificationId);
+    } else if (appGlobals.$navigationRef.current) {
       const pushAction = StackActions.push(
         modalParams.screen,
         modalParams.params,
       );
-      appGlobals.$navigationRef.current?.dispatch(pushAction);
+      appGlobals.$navigationRef.current.dispatch(pushAction);
+      ackNotificationRead(readNotificationId);
     }
   }
   return true;
