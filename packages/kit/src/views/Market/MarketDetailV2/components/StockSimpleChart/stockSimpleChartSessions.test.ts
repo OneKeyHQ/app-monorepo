@@ -406,6 +406,48 @@ describe('buildStockSimpleChartAreaSegments', () => {
     expect(segmentAt(segments, haltStart - 60)?.label).toBe('Regular');
   });
 
+  it('keeps a halt halted after the share resumes trading', () => {
+    // A 20-minute halt at 11:00 ET; regular buckets resume at 11:20.
+    const haltStart = REGULAR_OPEN + 1.5 * HOUR;
+    const haltEnd = haltStart + 20 * 60;
+    const segments = buildStockSimpleChartAreaSegments({
+      range: '1D',
+      sessionPoints: [
+        ...bucketsOf(REGULAR_OPEN, haltStart, 60, 'regular'),
+        ...bucketsOf(haltEnd, REGULAR_CLOSE, 60, 'regular'),
+      ],
+      untaggedSession: 'postMarket',
+      tradingHours: {
+        timeZone: 'America/New_York',
+        validUntil: POST_CLOSE,
+        sessions: [
+          { key: 'halted', description: '', start: haltStart, end: haltEnd },
+        ],
+      },
+      labels: LABELS,
+    });
+    expect(segmentAt(segments, haltStart + 10 * 60)).toEqual(
+      expect.objectContaining({ gradient: false, label: 'Halted' }),
+    );
+    expect(segmentAt(segments, haltEnd + 60)?.label).toBe('Regular');
+  });
+
+  it('does not stretch a sparse response’s last bucket into the closure', () => {
+    // Friday 19:55 ET post-market, then nothing until Monday pre-market.
+    const fridayLast = POST_CLOSE + 24 * HOUR - 5 * 60;
+    const segments = buildStockSimpleChartAreaSegments({
+      range: '1W',
+      sessionPoints: [
+        { t: fridayLast },
+        { t: PRE_OPEN + 4 * 24 * HOUR, session: 'preMarket' },
+      ],
+      untaggedSession: 'postMarket',
+      labels: LABELS,
+    });
+    // Friday 20:30 ET.
+    expect(segmentAt(segments, fridayLast + 35 * 60)?.label).toBe('Closed');
+  });
+
   it('calls the time before a later trading window closed', () => {
     const segments = buildStockSimpleChartAreaSegments({
       range: '1D',

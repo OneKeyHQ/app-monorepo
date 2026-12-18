@@ -53,7 +53,7 @@ const DEFAULT_OVERNIGHT_SECONDS = 7 * 60 * 60;
 const MISSING_BUCKETS_MAX_SECONDS = 30 * 60;
 // The widest bucket a sub-day window serves. A sparse response's smallest
 // step can be a market closure (Friday post-market to Monday pre-market);
-// capping it keeps such a break from becoming one bucket's width.
+// a wider step is not a bucket, so the narrowest bucket is assumed instead.
 const MAX_BUCKET_SECONDS = 60 * 60;
 // The finest bucket the share chart serves.
 const MIN_BUCKET_SECONDS = 60;
@@ -164,7 +164,7 @@ export function buildStockSimpleChartSessionSpans(
     if (step > 0 && step < bucket) bucket = step;
   }
   if (!Number.isFinite(bucket)) bucket = MIN_BUCKET_SECONDS;
-  bucket = Math.min(bucket, MAX_BUCKET_SECONDS);
+  if (bucket > MAX_BUCKET_SECONDS) bucket = MIN_BUCKET_SECONDS;
   const spans: IStockSimpleChartSessionSpan[] = [];
   points.forEach((point, index) => {
     const session = point.session ?? untaggedSession;
@@ -237,8 +237,7 @@ function splitStockSimpleChartStretchByHalts(
  *   buckets. With no buckets at all, nothing is extended and it is all
  *   closed.
  * - A trading halt in today's config (0/0 placeholders aside) takes
- *   precedence over the windows projected past the last bucket: dotted, and
- *   named as halted.
+ *   precedence over everything it overlaps: dotted, and named as halted.
  * - Time before the first bucket and after the last window is closed, so a
  *   tokenized price's weekend points still get a session row.
  */
@@ -323,7 +322,6 @@ export function buildStockSimpleChartAreaSegments({
   // Windows only extend sessions the share actually reported: an empty
   // response stays closed throughout.
   const projectedWindows = spans.length > 0 ? windows : [];
-  const projectedFrom = stretches.length;
   let coveredUntil = stretches.at(-1)?.end ?? Number.NEGATIVE_INFINITY;
   projectedWindows
     .filter(({ key }) => key !== 'halted')
@@ -350,15 +348,17 @@ export function buildStockSimpleChartAreaSegments({
     end: Number.POSITIVE_INFINITY,
     session: 'closed',
   });
-  // A halt past the share's last bucket (the token keeps trading while the
-  // share is halted) cuts into whatever the windows projected there.
+  // A halt takes precedence wherever it falls: past the share's last bucket
+  // (the token keeps trading while the share is halted) and in the gap it
+  // left once the share resumed, which would otherwise read as missing
+  // buckets of the interrupted session.
   const halts = projectedWindows
     .filter(({ key }) => key === 'halted')
     .toSorted((a, b) => a.start - b.start);
   if (halts.length > 0) {
     stretches.push(
       ...stretches
-        .splice(projectedFrom)
+        .splice(0)
         .flatMap((stretch) =>
           splitStockSimpleChartStretchByHalts(stretch, halts),
         ),
