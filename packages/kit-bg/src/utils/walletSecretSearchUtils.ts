@@ -351,38 +351,40 @@ function getTextsToCheck(input: string): string[] {
     : [joined, text.replace(INVISIBLE_FORMAT_CHARACTERS, ' ')];
 }
 
-// Percent-encoded bytes read as the text they encode. In a run that is no
-// valid UTF-8, the ASCII characters are still decoded, and the other bytes are
-// kept encoded.
+// Percent-encoded bytes read as the text they encode, decoded again while that
+// changes the text, 3 rounds at most. In a run that is no valid UTF-8, the
+// ASCII characters are still decoded, and the other bytes are kept encoded.
+const PERCENT_DECODE_ROUNDS = 3;
 function decodePercentEncoding(text: string): string {
-  return text.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run) => {
-    try {
-      return decodeURIComponent(run);
-    } catch {
-      return run.replace(/%[0-7][0-9A-Fa-f]/g, (byte) =>
-        String.fromCharCode(parseInt(byte.slice(1), 16)),
-      );
+  let decoded = text;
+  for (let round = 0; round < PERCENT_DECODE_ROUNDS; round += 1) {
+    const next = decoded.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run) => {
+      try {
+        return decodeURIComponent(run);
+      } catch {
+        return run.replace(/%[0-7][0-9A-Fa-f]/g, (byte) =>
+          String.fromCharCode(parseInt(byte.slice(1), 16)),
+        );
+      }
+    });
+    if (next === decoded) {
+      break;
     }
-  });
+    decoded = next;
+  }
+  return decoded;
 }
 
-// Text with a localhost host is also read by its decoded path, query and
-// fragment, with each path segment on its own. A local page is no public site,
-// so 32-byte hex anywhere there is read as a key, a transaction hash included,
-// while in the whole text it reads as part of a link.
-function getLocalhostUrlRest(text: string): string | undefined {
+// Text with a localhost host is also read in parts, as typed: percent-encoding
+// decoded, and every URL delimiter read as a space. It is not parsed as a URL,
+// so no segment is dropped the way a parser drops `..`, and no part reads as a
+// link: 32-byte hex anywhere in it counts as a key, a transaction hash
+// included, while in the whole text it reads as part of a link.
+function getLocalhostUrlParts(text: string): string | undefined {
   if (!uriUtils.isLocalhostUrl(text)) {
     return undefined;
   }
-  const parsedUrl = uriUtils.safeParseURL(
-    uriUtils.ensureHttpPrefix(text.trim()),
-  );
-  const rest = parsedUrl
-    ? `${parsedUrl.pathname}${parsedUrl.search}${parsedUrl.hash}`
-    : '';
-  return rest && rest !== '/'
-    ? decodePercentEncoding(rest).replace(/\//g, ' ')
-    : undefined;
+  return decodePercentEncoding(text).replace(/[/\\?#&=@.]/g, ' ');
 }
 
 // The place of each word on the BIP39 list, built on first use.
@@ -546,8 +548,8 @@ function containsMnemonic(input: string): boolean {
  * for the contract field of the Add Token form on Cardano, where 00 and 64 hex
  * is an asset unit. Other key formats and recovery phrases stay blocked.
  *
- * Text with a localhost host is also read by its decoded path, query and
- * fragment, where 32-byte hex in any place counts as a key.
+ * Text with a localhost host is also read in its parts, decoded, where 32-byte
+ * hex in any place counts as a key.
  */
 export function isWalletSecretSearchInput(
   input: string | undefined,
@@ -570,10 +572,10 @@ export function isWalletSecretSearchInput(
     if (holdsWalletSecret(text)) {
       return true;
     }
-    const localhostUrlRest = getLocalhostUrlRest(text);
+    const localhostUrlParts = getLocalhostUrlParts(text);
     return (
-      localhostUrlRest !== undefined &&
-      getTextsToCheck(localhostUrlRest).some(holdsWalletSecret)
+      localhostUrlParts !== undefined &&
+      getTextsToCheck(localhostUrlParts).some(holdsWalletSecret)
     );
   });
 }

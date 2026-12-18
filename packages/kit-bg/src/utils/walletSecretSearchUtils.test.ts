@@ -1376,6 +1376,28 @@ describe('isWalletSecretSearchInput', () => {
         'key after a full-width host',
         `${toFullWidth('localhost')}/${HEX_KEY_0X}`,
       ],
+      ['key before a `..` segment', `localhost/${HEX_KEY_0X}/..`],
+      [
+        'key before `..` segments of a longer path',
+        `http://localhost:3000/tx/${HEX_KEY_0X}/../..`,
+      ],
+      [
+        'key in the query of a link-shaped part',
+        `127.0.0.1/example.com?k=${HEX_KEY}`,
+      ],
+      [
+        'key in the fragment of a link-shaped part',
+        `http://127.0.0.1:8080/a/example.com#${HEX_KEY_0X}`,
+      ],
+      [
+        'key percent-encoded twice',
+        `localhost/${percentEncoded(percentEncoded(HEX_KEY_0X))}`,
+      ],
+      [
+        'key percent-encoded three times',
+        `localhost/${percentEncoded(percentEncoded(percentEncoded(HEX_KEY_0X)))}`,
+      ],
+      ['key after a backslash', `localhost\\${HEX_KEY_0X}`],
     ])('withholds a %s', (_, input) => {
       expect(isWalletSecretSearchInput(input)).toBe(true);
     });
@@ -1391,6 +1413,7 @@ describe('isWalletSecretSearchInput', () => {
       `example.com/tx/${HEX_KEY_0X}`,
       `https://example.com/tx?hash=${HEX_KEY_0X}`,
       `https://example.com/#/tx/${HEX_KEY_0X}`,
+      `https://example.com/a/../tx?hash=${HEX_KEY_0X}`,
       // Localhost input without a credential.
       'localhost:3000',
       'localhost: how to stake eth',
@@ -1398,6 +1421,9 @@ describe('isWalletSecretSearchInput', () => {
       'localhost:3000/#/dapp/uniswap',
       '127.0.0.1:8080/api/v1?limit=20',
       'http://[::1]:3000/',
+      'localhost:3000/app/../swap?from=eth&to=btc',
+      '127.0.0.1:8080/example.com?ref=home',
+      `localhost:3000/${percentEncoded('how to stake eth')}`,
     ])('keeps searching %s', (input) => {
       expect(isWalletSecretSearchInput(input)).toBe(false);
     });
