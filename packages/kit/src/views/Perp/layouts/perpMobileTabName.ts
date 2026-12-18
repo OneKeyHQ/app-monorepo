@@ -1,10 +1,6 @@
-export enum ETabName {
-  Positions = 'Positions',
-  OpenOrders = 'OpenOrders',
-  Balances = 'Balances',
-  SwapProOpenOrders = 'SwapProOpenOrders',
-  SwapOrderHistory = 'SwapOrderHistory',
-}
+import { ETabName } from '@onekeyhq/kit/src/components/tradingTabNames';
+
+export { ETabName };
 
 // Info panel tabs shown under the mobile Perps trading form, in order.
 export const PERP_MOBILE_INFO_TABS = [

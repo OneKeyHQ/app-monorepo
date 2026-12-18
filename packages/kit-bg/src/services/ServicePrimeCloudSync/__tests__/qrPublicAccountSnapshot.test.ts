@@ -37,7 +37,6 @@ import {
 import { CloudSyncFlowManagerAccount } from '../CloudSyncFlowManager/CloudSyncFlowManagerAccount';
 import { CloudSyncFlowManagerAccount as V1Reader } from '../CloudSyncFlowManager/CloudSyncFlowManagerAccount.v1.test-utils';
 import cloudSyncItemBuilder from '../cloudSyncItemBuilder';
-import { withPublicAccountCreationContext } from '../publicAccountCreationContext';
 import {
   PUBLIC_ACCOUNT_QR_IMPLS,
   PublicAccountSnapshotUnsupportedError,
@@ -370,6 +369,9 @@ function createQrSyncHarness(
   const backgroundApi = {
     localDb: {
       getAllWallets: jest.fn(async () => ({ wallets: [...wallets] })),
+      getAllAccounts: jest.fn(async () => ({
+        accounts: Array.from(storedAccounts.values()),
+      })),
       getWalletSafe: jest.fn(async ({ walletId }: { walletId: string }) =>
         wallets.find((item) => item.id === walletId),
       ),
@@ -1216,8 +1218,9 @@ describe('QR public account snapshot v3 & CloudSyncFlowManagerAccount CRUD', () 
         }),
       );
 
-      // Batch 2: ONLY QrWallet sync item arrives -> ServicePrimeCloudSync materializes
-      // the QR wallet and automatically queues pending Account items in the same batch!
+      // Batch 2: QrWallet cross-device wallet creation sync is retired (OK-69412).
+      // Sending an incoming QrWallet item does not materialize a wallet; once the
+      // user adds the QR wallet locally, pending Account items replay cleanly.
       const qrKeyInfo = cloudSyncItemBuilder.buildQrWalletSyncKey({
         deviceType: qrDevice.deviceType,
         rawDeviceId: qrDevice.deviceId,
@@ -1253,6 +1256,15 @@ describe('QR public account snapshot v3 & CloudSyncFlowManagerAccount CRUD', () 
       await service._syncToSceneWithLocalSyncItems({
         syncCredential: TEST_CREDENTIAL,
         items: [{ ...incomingQrWallet }],
+      });
+      expect(harness.storedAccounts.get(qrSolAccount.id)).toBeUndefined();
+
+      // Now the user pairs/imports the QR wallet locally and replays pending items.
+      harness.wallets.push(qrWallet);
+      harness.devices.set(qrDevice.id, qrDevice);
+      await service._syncToSceneWithLocalSyncItems({
+        syncCredential: TEST_CREDENTIAL,
+        items: [{ ...incoming }],
       });
 
       expect(harness.storedAccounts.get(qrSolAccount.id)?.address).toBe(
@@ -1385,7 +1397,9 @@ describe('QR public account snapshot v3 & CloudSyncFlowManagerAccount CRUD', () 
         isDeleted: true,
       }),
     );
-    expect(tombstoneBuilt.isDeleted).toBe(true);
+    // Under wallet-accounts-v4, the outer aggregate record stays live while
+    // the deleted account is represented as an internal minimal tombstone.
+    expect(tombstoneBuilt.isDeleted).toBe(false);
     const tombstoneItem = { ...tombstoneBuilt, serverUploaded: true };
     senderHarness.syncPool.set(tombstoneItem.id, tombstoneItem);
 
@@ -1398,15 +1412,11 @@ describe('QR public account snapshot v3 & CloudSyncFlowManagerAccount CRUD', () 
     expect(receiverHarness.storedAccounts.has(expectedReceiverAccountId)).toBe(
       false,
     );
-    // Sticky tombstone remains in CloudSyncItem pool so full scan cannot resurrect it
-    expect(receiverHarness.syncPool.get(receiverTombstone.id)?.isDeleted).toBe(
-      true,
-    );
     expect(
       receiverHarness.syncPool.get(receiverTombstone.id)?.localSceneUpdated,
     ).toBe(true);
 
-    // Even if an account record still existed during a full scan, sticky tombstone blocks rebuild
+    // Full scan skips wallets that already have a wallet-accounts-v4 item for this space.
     const rescanItems = await senderManager.buildInitSyncDBItems({
       dbRecords: [renamedAccount],
       allDevices: [senderDevice],
@@ -1415,22 +1425,22 @@ describe('QR public account snapshot v3 & CloudSyncFlowManagerAccount CRUD', () 
     });
     expect(rescanItems).toHaveLength(0);
 
-    // 4. EXPLICIT RE-CREATION REVIVAL: user explicitly re-adds the deleted QR account
-    const revived = checkIsDefined(
-      await withPublicAccountCreationContext(async (creationContext) =>
-        senderManager.buildSyncItemForExplicitAccountCreation({
-          target: {
-            dataType: EPrimeCloudSyncDataType.Account,
-            targetId: renamedAccount.id,
-            account: renamedAccount,
-            wallet: senderWallet,
-            dbDevice: senderDevice,
-          },
-          syncCredential: TEST_CREDENTIAL,
-          creationContext,
-        }),
-      ),
+    // 4. EXPLICIT RE-CREATION REVIVAL: user re-adds the deleted QR account into wallet-accounts-v4
+    const revivedItem = checkIsDefined(
+      await senderManager.buildSyncItem({
+        target: {
+          dataType: EPrimeCloudSyncDataType.Account,
+          targetId: renamedAccount.id,
+          account: renamedAccount,
+          wallet: senderWallet,
+          dbDevice: senderDevice,
+        },
+        syncCredential: TEST_CREDENTIAL,
+        dataTime: undefined,
+        isDeleted: false,
+      }),
     );
+    const revived = { item: revivedItem, name: renamedAccount.name };
     expect(revived.item.isDeleted).toBe(false);
     expect(checkIsDefined(revived.item.dataTime)).toBeGreaterThan(
       checkIsDefined(tombstoneItem.dataTime),

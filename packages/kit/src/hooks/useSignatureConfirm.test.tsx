@@ -8,12 +8,17 @@ import type {
   ITransferInfo,
 } from '@onekeyhq/kit-bg/src/vaults/types';
 import { getNetworkIdsMap } from '@onekeyhq/shared/src/config/networkIds';
+import { InvalidLightningPaymentRequest } from '@onekeyhq/shared/src/errors';
 import {
   EModalRoutes,
   EModalSignatureConfirmRoutes,
   ERootRoutes,
 } from '@onekeyhq/shared/src/routes';
 import type { IModalSignatureConfirmParamList } from '@onekeyhq/shared/src/routes';
+import {
+  INVOICE,
+  LNURL,
+} from '@onekeyhq/shared/src/utils/lnUrlUtils.testFixtures';
 import { EMessageTypesEth } from '@onekeyhq/shared/types/message';
 import { EEarnLabels } from '@onekeyhq/shared/types/staking';
 import type {
@@ -54,10 +59,6 @@ const mockPrepareUnsignedTxs = jest.fn<
 const mockPrerequisite = jest.fn<
   ISendConfirmationPreparation['prerequisite'],
   []
->();
-const mockFindLnurl = jest.fn<
-  Promise<{ tag: 'payRequest' | 'withdrawRequest' } | null>,
-  [unknown]
 >();
 
 jest.mock('react-intl', () => ({
@@ -136,9 +137,6 @@ jest.mock('../background/instance/backgroundApiProxy', () => ({
         prepareSendConfirmation: networkId.startsWith('starknet--'),
       }),
     },
-    serviceLightning: {
-      findAndValidateLnurl: (params: unknown) => mockFindLnurl(params),
-    },
     serviceSignatureConfirm: {
       preActionsBeforeConfirm: async (
         params: unknown,
@@ -167,7 +165,6 @@ describe('useSignatureConfirm', () => {
     mockPrepareUnsignedTxs.mockImplementation(
       async (params) => params.unsignedTxs,
     );
-    mockFindLnurl.mockResolvedValue(null);
   });
 
   it.each(['deposit', 'withdraw', 'transfer'] as const)(
@@ -532,32 +529,25 @@ describe('useSignatureConfirm', () => {
     },
   );
 
-  it.each(['payRequest', 'withdrawRequest'] as const)(
-    'routes lightning %s confirmation failures without changing its setup failure callback',
-    async (tag) => {
-      const error = new Error('lightning confirmation failed');
-      const onFail = jest.fn();
-      const onConfirmationFail = jest.fn();
-      mockFindLnurl.mockResolvedValueOnce({ tag });
-      const { result } = renderHook(() =>
-        useSignatureConfirm({
-          accountId: 'account-id',
-          networkId: getNetworkIdsMap().lightning,
-        }),
-      );
-      mockPush.mockImplementationOnce(
-        (_route: unknown, args: { onFail?: (e: Error) => void }) =>
-          args.onFail?.(error),
-      );
-      await result.current.navigationToTxConfirm({
-        transfersInfo: [{ to: 'lnurl' } as ITransferInfo],
-        onFail,
-        onConfirmationFail,
-      });
-      expect(onConfirmationFail).toHaveBeenCalledWith(error);
-      expect(onFail).not.toHaveBeenCalled();
-    },
-  );
+  it('keeps BOLT11 confirmation and its failure observer', async () => {
+    const onConfirmationFail = jest.fn();
+    const { result } = renderHook(() =>
+      useSignatureConfirm({
+        accountId: 'account-id',
+        networkId: getNetworkIdsMap().lightning,
+      }),
+    );
+    await result.current.navigationToTxConfirm({
+      transfersInfo: [{ to: INVOICE } as ITransferInfo],
+      unsignedTxs: [unsignedTx],
+      sameModal: true,
+      onConfirmationFail,
+    });
+    expect(mockPush).toHaveBeenCalledWith(
+      EModalSignatureConfirmRoutes.TxConfirm,
+      expect.objectContaining({ onFail: onConfirmationFail }),
+    );
+  });
 
   it('keeps the legacy confirmation failure handler when no observer is provided', async () => {
     const onFail = jest.fn();
@@ -591,50 +581,33 @@ describe('useSignatureConfirm', () => {
     );
   });
 
-  it('keeps lightning setup errors separate from confirmation failures', async () => {
-    const failure = new Error('invalid LNURL');
-    const onConfirmationFail = jest.fn();
-    mockFindLnurl.mockRejectedValueOnce(failure);
-    const { result } = renderHook(() =>
-      useSignatureConfirm({
-        accountId: 'account-id',
-        networkId: getNetworkIdsMap().lightning,
-      }),
-    );
-    await expect(
-      result.current.navigationToTxConfirm({
-        transfersInfo: [{ to: 'lnurl' } as ITransferInfo],
+  it.each([LNURL, 'lightning:satoshi@example.com'])(
+    'stops %s before preparing or confirming any transaction',
+    async (to) => {
+      const onFail = jest.fn();
+      const onConfirmationFail = jest.fn();
+      const { result } = renderHook(() =>
+        useSignatureConfirm({
+          accountId: 'account-id',
+          networkId: getNetworkIdsMap().lightning,
+        }),
+      );
+      const params = {
+        transfersInfo: [{ to } as ITransferInfo],
         onConfirmationFail,
-      }),
-    ).rejects.toBe(failure);
-    expect(onConfirmationFail).not.toHaveBeenCalled();
-  });
-
-  it('preserves lightning setup error callback and invoice fallback', async () => {
-    const failure = new Error('invalid LNURL');
-    const onFail = jest.fn();
-    const onConfirmationFail = jest.fn();
-    mockFindLnurl.mockRejectedValueOnce(failure);
-    const { result } = renderHook(() =>
-      useSignatureConfirm({
-        accountId: 'account-id',
-        networkId: getNetworkIdsMap().lightning,
-      }),
-    );
-    await result.current.navigationToTxConfirm({
-      transfersInfo: [{ to: 'lnurl' } as ITransferInfo],
-      unsignedTxs: [unsignedTx],
-      sameModal: true,
-      onFail,
-      onConfirmationFail,
-    });
-    expect(onFail).toHaveBeenCalledWith(failure);
-    expect(onConfirmationFail).not.toHaveBeenCalled();
-    expect(mockPush).toHaveBeenCalledWith(
-      EModalSignatureConfirmRoutes.TxConfirm,
-      expect.objectContaining({ onFail: onConfirmationFail }),
-    );
-  });
+      };
+      await expect(
+        result.current.navigationToTxConfirm(params),
+      ).rejects.toBeInstanceOf(InvalidLightningPaymentRequest);
+      await result.current.navigationToTxConfirm({ ...params, onFail });
+      expect(onFail).toHaveBeenCalledWith(
+        expect.any(InvalidLightningPaymentRequest),
+      );
+      expect(onConfirmationFail).not.toHaveBeenCalled();
+      expect(mockPrepareUnsigned).not.toHaveBeenCalled();
+      expect(mockPush).not.toHaveBeenCalled();
+    },
+  );
 
   it('opens Private Send directly in TxConfirm', async () => {
     const { result } = renderHook(() =>

@@ -8,6 +8,8 @@ import type {
   ICloudSyncTargetAddressBook,
 } from '@onekeyhq/shared/types/prime/primeCloudSyncTypes';
 
+import { buildMinimalAddressBookTombstone } from '../cloudSyncPayloadSanitizer';
+
 import { CloudSyncFlowManagerBase } from './CloudSyncFlowManagerBase';
 
 import type { IDBCloudSyncItem, IDBDevice } from '../../../dbs/local/types';
@@ -39,14 +41,21 @@ export class CloudSyncFlowManagerAddressBook extends CloudSyncFlowManagerBase<
   override async buildSyncPayload({
     target,
     _callerName,
+    isDeleted,
   }: {
     target: ICloudSyncTargetAddressBook;
     _callerName?: string;
+    isDeleted?: boolean;
   }): Promise<ICloudSyncPayloadAddressBook> {
     const { addressBookItem } = target;
     const networkImpl: string = networkUtils.getNetworkImpl({
       networkId: addressBookItem.networkId,
     });
+    if (isDeleted) {
+      return Promise.resolve(
+        buildMinimalAddressBookTombstone(networkImpl, addressBookItem),
+      );
+    }
     return Promise.resolve({
       networkImpl,
       addressBookItem: {

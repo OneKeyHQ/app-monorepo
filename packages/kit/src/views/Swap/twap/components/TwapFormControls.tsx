@@ -42,7 +42,7 @@ import {
 import {
   ESwapTwapFormError,
   SWAP_TWAP_INTERVAL_PRESETS_SECONDS,
-  getSwapTwapTotalDurationSeconds,
+  clampSwapTwapProtectionPercent,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import type { ISwapTwapProtectionTier } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import {
@@ -53,7 +53,14 @@ import type { ISwapTwapQuoteResult } from '@onekeyhq/shared/types/swap/twapTypes
 import { ESwapDirectionType } from '@onekeyhq/shared/types/swap/types';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
-import { useSwapAddressInfo } from '../../hooks/useSwapAccount';
+import {
+  useSwapAddressInfo,
+  useSwapRecipientAddressInfo,
+} from '../../hooks/useSwapAccount';
+import {
+  SwapRecipientRow,
+  useSwapRecipientLabels,
+} from '../../pages/components/SwapRecipientRow';
 import {
   COW_SWAP_DEFAULT_LOGO_URI,
   COW_SWAP_PROVIDER_NAME,
@@ -371,7 +378,7 @@ export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
         setPercentDraft(String(priceProtectionPercent));
         return;
       }
-      const clamped = Math.max(0.1, Math.min(50, Number(parsed.toFixed(2))));
+      const clamped = clampSwapTwapProtectionPercent(parsed);
       setPercentDraft(String(clamped));
       if (clamped !== priceProtectionPercent) {
         onPriceProtectionChange(clamped);
@@ -382,11 +389,9 @@ export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
 
   const handleStep = useCallback(
     (delta: number) => {
-      const next = Math.max(
-        0.1,
-        Math.min(50, Number((priceProtectionPercent + delta).toFixed(2))),
+      onPriceProtectionChange(
+        clampSwapTwapProtectionPercent(priceProtectionPercent + delta),
       );
-      onPriceProtectionChange(next);
     },
     [onPriceProtectionChange, priceProtectionPercent],
   );
@@ -534,6 +539,8 @@ export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
             label={intl.formatMessage({
               id: ETranslations.swap_twap_price_protection_confirm__action,
             })}
+            labelProps={{ variant: '$bodyMd' }}
+            containerProps={{ alignItems: 'center' }}
           />
         </YStack>
       ) : null}
@@ -579,8 +586,14 @@ export const TwapProviderAndActionSection = memo(
     const { createAddress } = useAccountSelectorCreateAddress();
     const { activeAccount } = useActiveAccount({ num: 0 });
     const fromAddressInfo = useSwapAddressInfo(ESwapDirectionType.FROM);
-    const toAddressInfo = useSwapAddressInfo(ESwapDirectionType.TO);
     const [swapEnableRecipientAddress] = useSwapRecipientAddressSetting();
+    // Looked up even while the setting is off: a recipient typed in the Swap
+    // tab's private mode still receives this order, so it has to be visible.
+    const recipientInfo = useSwapRecipientAddressInfo(true);
+    const recipientLabels = useSwapRecipientLabels(recipientInfo);
+    const showRecipient =
+      Boolean(fromToken && toToken) &&
+      (swapEnableRecipientAddress || Boolean(recipientInfo));
     const [creatingAddress, setCreatingAddress] = useState(false);
 
     const handleConnectWallet = useCallback(() => {
@@ -605,41 +618,17 @@ export const TwapProviderAndActionSection = memo(
       return bn.isFinite() && bn.gt(0);
     }, [fromAmount]);
 
-    const cowTwap = quote?.quoteResultCtx?.cowTwap;
-    const effectiveParts =
-      cowTwap && cowTwap.numberOfParts === numberOfParts
-        ? cowTwap.numberOfParts
-        : numberOfParts;
-    const effectiveIntervalSeconds =
-      cowTwap && cowTwap.timeBetweenParts === intervalSeconds
-        ? cowTwap.timeBetweenParts
-        : intervalSeconds;
-    const effectiveTotalDurationSeconds =
-      cowTwap &&
-      cowTwap.numberOfParts === numberOfParts &&
-      cowTwap.timeBetweenParts === intervalSeconds
-        ? getSwapTwapTotalDurationSeconds({
-            numberOfParts: cowTwap.numberOfParts,
-            intervalSeconds: cowTwap.timeBetweenParts,
-          })
-        : totalDurationSeconds;
-
     const scheduleSummaryText = useMemo(
       () =>
         intl.formatMessage(
           { id: ETranslations.swap_twap_schedule_summary__desc },
           {
-            count: effectiveParts,
-            interval: formatTwapDuration(intl, effectiveIntervalSeconds),
-            duration: formatTwapDuration(intl, effectiveTotalDurationSeconds),
+            count: numberOfParts,
+            interval: formatTwapDuration(intl, intervalSeconds),
+            duration: formatTwapDuration(intl, totalDurationSeconds),
           },
         ),
-      [
-        effectiveIntervalSeconds,
-        effectiveParts,
-        effectiveTotalDurationSeconds,
-        intl,
-      ],
+      [intervalSeconds, numberOfParts, totalDurationSeconds, intl],
     );
 
     const handleOpenScheduleSheet = useCallback(() => {
@@ -911,36 +900,12 @@ export const TwapProviderAndActionSection = memo(
             </XStack>
           ) : null}
 
-          {swapEnableRecipientAddress && onOpenRecipientAddress ? (
-            <XStack
-              alignItems="center"
-              justifyContent="space-between"
-              cursor="pointer"
-              onPress={onOpenRecipientAddress}
-            >
-              <SizableText size="$bodyMd" color="$textSubdued">
-                {intl.formatMessage({
-                  id: ETranslations.swap_page_recipient_send_to,
-                })}
-              </SizableText>
-              <XStack alignItems="center" gap="$1">
-                <SizableText
-                  size="$bodyMdMedium"
-                  color="$text"
-                  maxWidth={180}
-                  numberOfLines={1}
-                >
-                  {toAddressInfo.address ||
-                    intl.formatMessage({
-                      id: ETranslations.swap_page_recipient_add,
-                    })}
-                </SizableText>
-                <Icon
-                  name="ChevronRightSmallOutline"
-                  size="$4"
-                  color="$iconSubdued"
-                />
-              </XStack>
+          {showRecipient && onOpenRecipientAddress ? (
+            <XStack testID="swap-twap-recipient-row" minWidth={0}>
+              <SwapRecipientRow
+                labels={recipientLabels}
+                onOpenRecipientAddress={onOpenRecipientAddress}
+              />
             </XStack>
           ) : null}
         </YStack>

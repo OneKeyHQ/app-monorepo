@@ -238,6 +238,27 @@ it('keeps the catalog order until account ranking is ready', () => {
   expect(rows[1]).toBe(usdc);
 });
 
+it('switches asset categories without fading the entire list', () => {
+  const view = render(<EarnDesktopEarnTab {...props} />);
+  const [eth, usdc] = getRows();
+  view.rerender(
+    <EarnDesktopEarnTab
+      {...props}
+      categoryRequest={{ category: 'stable', at: 1 }}
+    />,
+  );
+  expect(eth.closest('[hidden]')).toBeTruthy();
+  expect(usdc.closest('[hidden]')).toBeNull();
+  view.rerender(
+    <EarnDesktopEarnTab
+      {...props}
+      categoryRequest={{ category: 'all', at: 2 }}
+    />,
+  );
+  expect(eth.closest('[hidden]')).toBeNull();
+  expect(animated).toHaveLength(0);
+});
+
 it('keeps painted rows through a background ranking change and fades a user search', () => {
   const view = render(<EarnDesktopEarnTab {...props} />);
   const [eth, usdc] = getRows();

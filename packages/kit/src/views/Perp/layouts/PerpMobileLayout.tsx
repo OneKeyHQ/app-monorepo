@@ -9,7 +9,6 @@ import {
 } from 'react-native';
 
 import {
-  DebugRenderTracker,
   IconButton,
   RefreshControl,
   XStack,
@@ -17,6 +16,9 @@ import {
   useInPagePane,
   useScrollContentTabBarOffset,
 } from '@onekeyhq/components';
+import { type ITradingTabsProps } from '@onekeyhq/kit/src/components/MobileTradingTabBar';
+import { tabNameToTranslationKey } from '@onekeyhq/kit/src/components/tradingTabNames';
+import { TradingTabs } from '@onekeyhq/kit/src/components/TradingTabs';
 import {
   usePerpsAbstractionModeAtom,
   usePerpsActiveAccountAtom,
@@ -26,7 +28,6 @@ import {
   useSpotActiveOpenOrdersAtom,
   useSpotBalancesAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
-import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { recordPerpsCensus } from '@onekeyhq/shared/src/performance/perpsPerfCensus';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { isSpotInstrument } from '@onekeyhq/shared/src/utils/perpsUtils';
@@ -43,7 +44,6 @@ import {
   PerpMobileChartPanel,
 } from '../components/PerpMobileChartPanel';
 import { PerpMobileNetworkAlert } from '../components/PerpMobileNetworkAlert';
-import { PerpMobileTabBarItem } from '../components/PerpMobileTabBarItem';
 import {
   PerpMobileTopChartContent,
   PerpMobileTopChartProvider,
@@ -76,58 +76,7 @@ import {
   PERP_MOBILE_INFO_TABS,
 } from './perpMobileTabName';
 
-export { ETabName };
-
-export const tabNameToTranslationKey: Record<
-  ETabName,
-  | ETranslations.perp_position_title
-  | ETranslations.perp_open_orders_title
-  | ETranslations.perp_holdings_tokens
-  | ETranslations.Limit_open_order
-  | ETranslations.Limit_order_history
-> = {
-  [ETabName.Positions]: ETranslations.perp_position_title,
-  [ETabName.OpenOrders]: ETranslations.perp_open_orders_title,
-  [ETabName.Balances]: ETranslations.perp_holdings_tokens,
-  [ETabName.SwapProOpenOrders]: ETranslations.Limit_open_order,
-  [ETabName.SwapOrderHistory]: ETranslations.Limit_order_history,
-};
-
-export const TabBarItem = memo(
-  ({
-    name,
-    isFocused,
-    onPress,
-    tabCount,
-  }: {
-    name: ETabName;
-    isFocused: boolean;
-    onPress: (name: ETabName) => void;
-    tabCount?: string;
-  }) => {
-    const intl = useIntl();
-    const tabTitle = intl.formatMessage({
-      id: tabNameToTranslationKey[name],
-    });
-    const displayTitle = `${tabTitle}${tabCount ? ` ${tabCount}` : ''}`;
-
-    return (
-      <DebugRenderTracker
-        position="bottom-center"
-        name={`PerpMobileLayout_TabBarItem_${name}`}
-      >
-        <PerpMobileTabBarItem
-          label={displayTitle}
-          isFocused={isFocused}
-          onPress={() => onPress(name)}
-        />
-      </DebugRenderTracker>
-    );
-  },
-);
-
-TabBarItem.displayName = 'TabBarItem';
-
+export { ETabName, tabNameToTranslationKey };
 // Titles of the three info tabs with their counts, e.g. "Positions (3)".
 // The account-scoped subscriptions live here so only the component that
 // calls this re-renders on account pushes.
@@ -221,62 +170,58 @@ export function usePerpMobileInfoTabTitles(
   }, [holdingsCount, intl, openOrdersLength, positionsLength]);
 }
 
-// The scroll layout's tab bar. Owns the count subscriptions so account pushes
-// re-render only the tab bar, not the whole first screen.
-export const PerpMobileInfoTabBar = memo(
+const PerpMobileInfoTabs = memo(
   ({
     activeTab,
+    autoHeight,
+    children,
     onTabChange,
     onViewTradesHistory,
     onTraceLayout,
   }: {
     activeTab: IPerpMobileInfoTab;
+    autoHeight: ITradingTabsProps<IPerpMobileInfoTab>['autoHeight'];
+    children: ITradingTabsProps<IPerpMobileInfoTab>['children'];
     onTabChange: (tab: IPerpMobileInfoTab) => void;
     onViewTradesHistory: () => void;
-    onTraceLayout?: (name: string, event: LayoutChangeEvent) => void;
+    onTraceLayout: (name: string, event: LayoutChangeEvent) => void;
   }) => {
     const titles = usePerpMobileInfoTabTitles(activeTab);
-
+    const getLabel = useCallback(
+      (tab: IPerpMobileInfoTab) => titles[tab],
+      [titles],
+    );
     return (
-      <XStack
-        bg="$bgApp"
-        borderBottomWidth="$px"
-        borderBottomColor="$borderSubdued"
-        justifyContent="space-between"
-        alignItems="center"
-        pr="$4"
-        pl="$4"
-        onLayout={(event) => onTraceLayout?.('positionsTabBar', event)}
+      <YStack
+        flexGrow={1}
+        onLayout={(event) => onTraceLayout('tabContent', event)}
       >
-        <XStack gap="$5">
-          {PERP_MOBILE_INFO_TABS.map((tab) => (
-            <DebugRenderTracker
-              key={tab}
-              position="bottom-center"
-              name={`PerpMobileLayout_TabBarItem_${tab}`}
-            >
-              <PerpMobileTabBarItem
-                label={titles[tab]}
-                isFocused={activeTab === tab}
-                onPress={() => onTabChange(tab)}
-              />
-            </DebugRenderTracker>
-          ))}
-        </XStack>
-        <IconButton
-          testID="perp-icon-btn"
-          variant="tertiary"
-          size="small"
-          borderRadius="$full"
-          icon="ClockTimeHistoryOutline"
-          onPress={onViewTradesHistory}
-        />
-      </XStack>
+        <TradingTabs
+          keepPagesMounted
+          tabs={PERP_MOBILE_INFO_TABS}
+          getLabel={getLabel}
+          activeTab={activeTab}
+          autoHeight={autoHeight}
+          onTabChange={onTabChange}
+          inset="$4"
+          trailing={
+            <IconButton
+              testID="perp-icon-btn"
+              variant="tertiary"
+              size="small"
+              borderRadius="$full"
+              icon="ClockTimeHistoryOutline"
+              onPress={onViewTradesHistory}
+            />
+          }
+        >
+          {children}
+        </TradingTabs>
+      </YStack>
     );
   },
 );
-PerpMobileInfoTabBar.displayName = 'PerpMobileInfoTabBar';
-
+PerpMobileInfoTabs.displayName = 'PerpMobileInfoTabs';
 const PANEL_TRACE_NAMES: Record<IPerpMobileInfoTab, string> = {
   [ETabName.Positions]: 'positionsPanel',
   [ETabName.OpenOrders]: 'openOrdersPanel',
@@ -340,14 +285,17 @@ export function PerpMobileLayout() {
   );
   const {
     activeTab,
+    pagerProps,
     refreshing,
     handleTabChange,
     handleViewTpslOrders,
     handleViewTradesHistory,
     handleRefresh,
-  } = usePerpMobileInfoPanel();
+  } = usePerpMobileInfoPanel(
+    shouldShowBottomChart ? bottomChartScrollInset : 0,
+  );
   // The panels keep local state (chase guards, page, size unit, loaded spot
-  // metadata); once shown they stay mounted and hide with display instead.
+  // metadata); once shown they stay mounted across tab changes.
   const visitedTabs = useVisitedTabs(activeTab);
   const layoutRectsRef = useRef<
     Record<string, IPerpsMobileLayoutTraceRect | undefined>
@@ -474,36 +422,30 @@ export function PerpMobileLayout() {
           </XStack>
           <PerpsRecallBanner viewportRef={scrollViewport} />
           <PerpsCensusProfiler id="tabBar">
-            <PerpMobileInfoTabBar
+            <PerpMobileInfoTabs
               activeTab={activeTab}
+              autoHeight={pagerProps}
               onTabChange={handleTabChange}
               onViewTradesHistory={handleViewTradesHistory}
               onTraceLayout={handleTraceLayout}
-            />
+            >
+              {(tab, visible) =>
+                visible || visitedTabs.has(tab) ? (
+                  <YStack
+                    onLayout={(event) =>
+                      handleTraceLayout(PANEL_TRACE_NAMES[tab], event)
+                    }
+                  >
+                    <PerpMobileInfoPanelBody
+                      tab={tab}
+                      isActive={activeTab === tab}
+                      onViewTpslOrders={handleViewTpslOrders}
+                    />
+                  </YStack>
+                ) : null
+              }
+            </PerpMobileInfoTabs>
           </PerpsCensusProfiler>
-          <YStack
-            flex={1}
-            onLayout={(event) => handleTraceLayout('tabContent', event)}
-          >
-            {PERP_MOBILE_INFO_TABS.map((tab) =>
-              visitedTabs.has(tab) ? (
-                <YStack
-                  key={tab}
-                  display={activeTab === tab ? 'flex' : 'none'}
-                  flex={1}
-                  onLayout={(event) =>
-                    handleTraceLayout(PANEL_TRACE_NAMES[tab], event)
-                  }
-                >
-                  <PerpMobileInfoPanelBody
-                    tab={tab}
-                    isActive={activeTab === tab}
-                    onViewTpslOrders={handleViewTpslOrders}
-                  />
-                </YStack>
-              ) : null,
-            )}
-          </YStack>
         </ScrollView>
       </PerpMobileTopChartProvider>
       {keypad ? <TradingFormKeypad keypad={keypad} /> : null}

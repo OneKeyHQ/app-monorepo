@@ -6,6 +6,7 @@ import { useIntl } from 'react-intl';
 import { StyleSheet } from 'react-native';
 
 import { useTheme } from '@onekeyhq/components';
+import { useTradingTabPress } from '@onekeyhq/kit/src/components/useTradingTabPress';
 import { useNativeListSnapshot } from '@onekeyhq/kit/src/hooks/useNativeListSnapshot';
 import { useNativeListTheme } from '@onekeyhq/kit/src/hooks/useNativeListTheme';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -54,12 +55,14 @@ function toRowInput(
 // price, change or volume moved instead of re-rendering React rows.
 function PerpNativeTokenSelectorListView({
   items,
+  visible,
   listRef,
   onSelect,
   listEmpty,
   contentPaddingBottom,
 }: {
   items: ITokenSelectorListItem[];
+  visible: boolean;
   listRef: RefObject<NativeListRef | null>;
   onSelect: (coin: string) => void;
   listEmpty?: ReactElement | null;
@@ -68,7 +71,10 @@ function PerpNativeTokenSelectorListView({
   const intl = useIntl();
   const theme = useTheme();
   const nativeTheme = useNativeListTheme();
-  const { assetCtxsByDex, spotPriceMap } = useTokenSelectorListQuotes(items);
+  const { assetCtxsByDex, spotPriceMap } = useTokenSelectorListQuotes(
+    items,
+    visible,
+  );
   const { perpFavorites, spotFavorites, toggleFavorite } =
     useTokenSelectorFavoriteToggle();
 
@@ -167,6 +173,7 @@ function PerpNativeTokenSelectorListView({
     [itemsByKey, onSelect, toggleFavorite],
   );
 
+  const onRowAction = useTradingTabPress(handleRowAction);
   return (
     <NativeList
       ref={listRef}
@@ -175,7 +182,7 @@ function PerpNativeTokenSelectorListView({
       keyboardDismissMode="on-drag"
       keyboardShouldPersistTaps="handled"
       listEmpty={listEmpty ?? undefined}
-      onRowAction={handleRowAction}
+      onRowAction={onRowAction}
       testID="perp-native-token-selector-list"
     />
   );
