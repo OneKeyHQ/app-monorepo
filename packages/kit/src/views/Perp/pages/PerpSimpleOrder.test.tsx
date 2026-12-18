@@ -1046,12 +1046,22 @@ it('does not insert before a placeholder zero in an empty order', () => {
 it('collapses the selection when pasting the same order amount', () => {
   setManualAmount('123', 'margin');
   const view = render(<PerpSimpleOrder />);
-  act(() => amountEditor?.onSelection({ value: '123', start: 1, end: 2 }));
+  act(() => amountEditor?.onSelection({ value: '123', start: 0, end: 3 }));
   act(() => externalAmountInput?.({ type: 'paste', text: '123' }));
   act(() => {
     pressAmountKey('9');
   });
   expect(view.getByTestId('perps-simple-amount').textContent).toBe('1239');
+});
+
+it('pastes over just the selected digits of a Perps order', () => {
+  setManualAmount('123', 'margin');
+  const view = render(<PerpSimpleOrder />);
+  act(() => amountEditor?.onSelection({ value: '123', start: 1, end: 2 }));
+  act(() => externalAmountInput?.({ type: 'paste', text: '123' }));
+  expect(view.getByTestId('perps-simple-amount').textContent).toBe('11233');
+  act(() => externalAmountInput?.({ type: 'key', key: '9' }));
+  expect(view.getByTestId('perps-simple-amount').textContent).toBe('112393');
 });
 
 it('keeps the native editor attached while the order is locked', () => {
@@ -1106,6 +1116,7 @@ it('checks native paste and hardware keys against the same order limits', () => 
   expect(amount.textContent).toBe('123.45');
   act(() => externalAmountInput?.({ type: 'key', key: '9' }));
   expect(amount.textContent).toBe('19.45');
+  act(() => amountEditor?.onSelection({ value: '19.45', start: 0, end: 5 }));
   act(() => externalAmountInput?.({ type: 'paste', text: '56.78' }));
   expect(amount.textContent).toBe('56.78');
   act(() => {

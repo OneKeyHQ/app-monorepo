@@ -1060,10 +1060,11 @@ export function StockAmountInput({
           keypadApplies
             ? {
                 editor,
-                maxDecimals: getSwapDisplayDecimals(
-                  inputToken?.decimals,
-                  inputToken?.balanceMultiplier,
-                ),
+                maxDecimals:
+                  getSwapDisplayDecimals(
+                    inputToken?.decimals,
+                    inputToken?.balanceMultiplier,
+                  ) ?? 6,
                 onFocus: handleAmountInputFocus,
                 onBlur: handleAmountInputBlur,
               }

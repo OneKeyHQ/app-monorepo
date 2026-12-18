@@ -187,6 +187,20 @@ export function parseAmountText(
     decimalSeparator,
   }: { maxDecimals?: number; decimalSeparator?: string } = {},
 ): string | undefined {
+  const digits = readAmountDigits(text, decimalSeparator);
+  if (digits === undefined) return undefined;
+  const amount = new BigNumber(digits);
+  if (amount.isNaN()) return undefined;
+  if (
+    maxDecimals !== undefined &&
+    (amount.decimalPlaces() ?? 0) > maxDecimals
+  ) {
+    return amount.toFixed(maxDecimals, BigNumber.ROUND_FLOOR);
+  }
+  return amount.toFixed();
+}
+
+function readAmountDigits(text: string, decimalSeparator?: string) {
   if (MINUS_SIGN.test(text) || PARENTHESIZED_NUMBER.test(text))
     return undefined;
   // An explicit decimal separator brings only its counterpart as the group
@@ -218,25 +232,16 @@ export function parseAmountText(
           groupSeparator: counterpart,
           indianGrouping: false,
         }));
-  if (digits === undefined) return undefined;
-  const amount = new BigNumber(digits);
-  if (amount.isNaN()) return undefined;
-  if (
-    maxDecimals !== undefined &&
-    (amount.decimalPlaces() ?? 0) > maxDecimals
-  ) {
-    return amount.toFixed(maxDecimals, BigNumber.ROUND_FLOOR);
-  }
-  return amount.toFixed();
+  return digits;
 }
 
 // These keypads display ungrouped dot decimals in every language.
 // A copied 5.125 must never be read as 5125 in a comma-decimal locale.
 export function parseKeypadAmount(text: string) {
-  if (!text.includes(',') && text.includes('.')) {
-    return parseAmountText(text, { decimalSeparator: '.' });
-  }
-  return parseAmountText(text);
+  // Paste edits a fragment. Keep its leading dot and all zeros until the
+  // fragment has been joined to the unselected digits on both sides.
+  const decimal = !text.includes(',') && text.includes('.') ? '.' : undefined;
+  return readAmountDigits(text, decimal);
 }
 
 // The tallest key rows (64pt down to 48pt) that still leave the amount area

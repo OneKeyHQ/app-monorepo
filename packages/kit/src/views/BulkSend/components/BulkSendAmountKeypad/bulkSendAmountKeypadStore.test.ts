@@ -211,10 +211,28 @@ it('continues a native paste at its selection before the form echoes the value',
     },
   );
   act(() => store.focus('specified'));
-  act(() => {
-    result.current?.onChangeText('14523');
+  act(() => result.current?.onChangeText('1x23'));
+  act(() =>
     result.current?.onSelectionChange({
-      nativeEvent: { selection: { start: 3, end: 3 } },
+      nativeEvent: { selection: { start: 1, end: 1 } },
+    } as TextInputSelectionChangeEvent),
+  );
+  act(() => {
+    expect(
+      store
+        .getActiveField()
+        ?.editor?.applyKey('123', '8', { accept: () => false }),
+    ).toEqual({ status: 'rejected' });
+    expect(store.getActiveField()?.editor?.applyKey('123', '9')).toEqual({
+      status: 'accepted',
+      value: '1923',
+    });
+  });
+  rerender('1923');
+  act(() => {
+    result.current?.onChangeText('14x523');
+    result.current?.onSelectionChange({
+      nativeEvent: { selection: { start: 4, end: 4 } },
     } as TextInputSelectionChangeEvent);
     rerender('14523');
   });

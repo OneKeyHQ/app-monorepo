@@ -148,6 +148,53 @@ describe('AmountKeypad keys', () => {
 });
 
 describe('AmountKeypad amount', () => {
+  it.each([
+    ['123', 1, '1.0', '11.023'],
+    ['1234', 2, '1.00', '121.0034'],
+    ['12', 2, '.5', '12.5'],
+    ['', 0, '.5', '0.5'],
+  ] as const)(
+    'inserts a decimal fragment into %s at %i',
+    (value, start, pasted, expected) => {
+      let editor!: ReturnType<typeof useAmountEditor>;
+      function Form() {
+        editor = useAmountEditor(value);
+        return null;
+      }
+      render(<Form />);
+      act(() => editor.onSelection({ value, start, end: start }));
+      act(() => {
+        expect(editor.applyPaste(value, pasted)).toEqual({
+          status: 'accepted',
+          value: expected,
+        });
+      });
+    },
+  );
+
+  it('mixes overlay keys, hardware keys and paste before a form echo', () => {
+    let editor!: ReturnType<typeof useAmountEditor>;
+    const accept = jest.fn(() => true);
+    function Form() {
+      editor = useAmountEditor('123');
+      return <AmountKeypad value="123" editor={editor} onChange={accept} />;
+    }
+    const view = render(<Form />);
+    act(() => {
+      editor.onSelection({ value: '123', start: 1, end: 1 });
+      view.getByText('9').click();
+      editor.applyKey('123', '8', { accept });
+      editor.applyPaste('123', '00', 6, accept);
+      view.getByText('7').click();
+    });
+    expect(accept.mock.calls).toEqual([
+      ['1923'],
+      ['19823'],
+      ['1980023'],
+      ['19800723'],
+    ]);
+  });
+
   it('does not queue or move the caret for an edit refused by the form', () => {
     let editor!: ReturnType<typeof useAmountEditor>;
     const onChange = jest.fn((text: string) => text !== '1923');

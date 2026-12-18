@@ -1,4 +1,10 @@
-import { createContext, useContext, useEffect } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+} from 'react';
 import type { ReactNode } from 'react';
 
 import { Keyboard } from 'react-native';
@@ -9,7 +15,13 @@ import {
   useAmountInputEditor,
 } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountEditor';
 
-import type { GestureResponderEvent, TextInputFocusEvent } from 'react-native';
+import { filterNumericInput } from '../../utils';
+
+import type {
+  GestureResponderEvent,
+  TextInputFocusEvent,
+  TextInputSelectionChangeEvent,
+} from 'react-native';
 
 // An amount the keys type into: the value as its field holds it and the field's own change handler, so a key goes
 // through the checks typing does.
@@ -174,6 +186,10 @@ export function useBulkSendAmountKeypadField({
   const store = useBulkSendAmountKeypadStore();
   const { scrollViewRef, pageOffsetRef } = useScrollView();
   const { editor, inputProps } = useAmountInputEditor(value ?? '');
+  const rawEdit = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    rawEdit.current = undefined;
+  });
   const isOn = Boolean(store) && !disabled;
   // The keys read the amount as it is now
   useEffect(() => {
@@ -192,8 +208,25 @@ export function useBulkSendAmountKeypadField({
   return {
     ...inputProps,
     onChangeText: (text: string) => {
-      editor.onNativeChange(text);
-      onChange(text);
+      const filtered = filterNumericInput(text);
+      rawEdit.current = filtered === text ? undefined : text;
+      editor.onNativeChange(filtered);
+      onChange(filtered);
+    },
+    onSelectionChange: (event: TextInputSelectionChangeEvent) => {
+      const raw = rawEdit.current;
+      if (raw === undefined) {
+        inputProps.onSelectionChange(event);
+        return;
+      }
+      // A selection delivered with the edit is indexed in the unfiltered
+      // text. After render, RN reports offsets in the controlled value.
+      const { start, end } = event.nativeEvent.selection;
+      editor.onSelection({
+        value: filterNumericInput(raw),
+        start: filterNumericInput(raw.slice(0, start)).length,
+        end: filterNumericInput(raw.slice(0, end)).length,
+      });
     },
     onTouchStart: store.keepTouch,
     onFocus: (event: TextInputFocusEvent) => {

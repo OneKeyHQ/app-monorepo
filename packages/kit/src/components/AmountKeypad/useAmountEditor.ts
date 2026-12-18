@@ -19,7 +19,8 @@ type ISelection = IAmountSelection & { value: string };
 export function useAmountEditor(value: string, controlSelection = false) {
   const fieldRef = useRef<{ focus: () => void; blur: () => void } | null>(null);
   const blur = useCallback(() => fieldRef.current?.blur(), []);
-  // Two keypad taps can arrive before the form renders the first edit.
+  // Overlay taps, hardware keys and paste share one accepted value and
+  // selection. Either input surface may still be rendering an older amount.
   const latest = useRef<ISelection | undefined>(undefined);
   const [range, setRange] = useState<ISelection>();
   const [revision, setRevision] = useState(0);
@@ -86,25 +87,21 @@ export function useAmountEditor(value: string, controlSelection = false) {
 
   const applyPaste = useCallback(
     (
-      text: string,
+      fallback: string,
       pasted: string,
       maxDecimals?: number,
       accept?: (value: string) => boolean,
     ): IAmountKeyResult => {
-      const selection =
-        latest.current?.value === text ? latest.current : undefined;
+      const selection = latest.current;
+      const text = selection?.value ?? fallback;
       const start = selection?.start ?? text.length;
       const end = selection?.end ?? text.length;
-      // A digit fragment can include leading zeros, especially after the decimal.
-      const fragment = /^\d+$/.test(pasted)
-        ? pasted
-        : parseKeypadAmount(pasted);
+      const fragment = parseKeypadAmount(pasted);
       if (fragment === undefined) return { status: 'rejected' };
       const suffix = text.slice(end);
-      const next = (text.slice(0, start) + fragment + suffix).replace(
-        /^0+(?=\d)/,
-        '',
-      );
+      const next = (text.slice(0, start) + fragment + suffix)
+        .replace(/^\./, '0.')
+        .replace(/^0+(?=\d)/, '');
       if (
         !/^\d+(?:\.\d*)?$/.test(next) ||
         keyStartsNewAmount(next, maxDecimals)
@@ -124,12 +121,12 @@ export function useAmountEditor(value: string, controlSelection = false) {
 
   const applyKey = useCallback(
     (
-      text: string,
+      fallback: string,
       key: IAmountKeypadKey,
       options?: { maxDecimals?: number; accept?: (value: string) => boolean },
     ): IAmountKeyResult => {
-      const selection =
-        latest.current?.value === text ? latest.current : undefined;
+      const selection = latest.current;
+      const text = selection?.value ?? fallback;
       const result = applyAmountKey(text, key, {
         maxDecimals: options?.maxDecimals,
         selection,

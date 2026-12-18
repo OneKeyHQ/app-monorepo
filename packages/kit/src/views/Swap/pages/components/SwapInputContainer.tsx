@@ -800,10 +800,11 @@ const SwapInputContainer = ({
         keypadApplies
           ? {
               editor,
-              maxDecimals: getSwapDisplayDecimals(
-                token?.decimals,
-                token?.balanceMultiplier,
-              ),
+              maxDecimals:
+                getSwapDisplayDecimals(
+                  token?.decimals,
+                  token?.balanceMultiplier,
+                ) ?? 6,
               onFocus: onFromInputFocus,
               onBlur: onFromInputBlur,
             }

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect } from 'react';
 import type { ComponentProps } from 'react';
 
 import { AutoSizeInputView } from '@onekeyfe/react-native-auto-size-input';
@@ -37,8 +37,6 @@ export function FixedAmountInput({
 }: IFixedAmountInputProps) {
   const theme = useTheme();
   const { fieldRef } = editor;
-  const latest = useRef(value);
-  latest.current = value;
   useLayoutEffect(
     () => () => {
       fieldRef.current = null;
@@ -55,10 +53,9 @@ export function FixedAmountInput({
       const accept = (next: string) => onChange(next) !== false;
       const result =
         input.type === 'paste'
-          ? editor.applyPaste(latest.current, input.text, maxDecimals, accept)
-          : editor.applyKey(latest.current, input.key, { maxDecimals, accept });
-      if (result.status === 'accepted') latest.current = result.value;
-      else if (result.status === 'rejected') Haptics.warning();
+          ? editor.applyPaste(value, input.text, maxDecimals, accept)
+          : editor.applyKey(value, input.key, { maxDecimals, accept });
+      if (result.status === 'rejected') Haptics.warning();
     },
   });
 

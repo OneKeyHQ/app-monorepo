@@ -312,10 +312,8 @@ export function SwapAmountKeypad({
     return () => subscription.remove();
   }, [dismiss, visible]);
 
-  const maxDecimals = getSwapDisplayDecimals(
-    token?.decimals,
-    token?.balanceMultiplier,
-  );
+  const maxDecimals =
+    getSwapDisplayDecimals(token?.decimals, token?.balanceMultiplier) ?? 6;
   const tokenSymbol = token?.symbol;
   const slotAction = giveWay ? fit.slotAction : null;
   const { paneX, paneWidth, slotPane } = fit;

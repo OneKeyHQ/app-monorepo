@@ -1,10 +1,7 @@
 import { useCallback, useRef } from 'react';
 
 import { Haptics } from '@onekeyhq/components';
-import {
-  type IAmountKeypadKey,
-  parseKeypadAmount,
-} from '@onekeyhq/kit/src/components/AmountKeypad/amountKeypadRules';
+import type { IAmountKeypadKey } from '@onekeyhq/kit/src/components/AmountKeypad/amountKeypadRules';
 import { useAmountEditor } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountEditor';
 import type { IAutoSizeExternalInput } from '@onekeyhq/kit/src/views/Send/components/SendAutoSizeAmountInput/AutoSizeInput.types';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -17,7 +14,7 @@ export function usePerpsAmountKeypad(
   enabled: boolean,
 ) {
   const editor = useAmountEditor(value);
-  const { applyKey, reset } = editor;
+  const { applyKey, applyPaste, reset } = editor;
   const latest = useRef(value);
   latest.current = value;
 
@@ -31,16 +28,12 @@ export function usePerpsAmountKeypad(
     [accept, applyKey, enabled],
   );
 
-  const replace = useCallback(
-    (text: string) => {
-      if (!enabled) return;
-      if (accept(text)) {
-        latest.current = text;
-        reset();
-      }
-    },
-    [accept, enabled, reset],
-  );
+  const onClear = useCallback(() => {
+    if (enabled && accept('')) {
+      latest.current = '';
+      reset();
+    }
+  }, [accept, enabled, reset]);
 
   const onExternalInput = useCallback(
     (input: IAutoSizeExternalInput) => {
@@ -49,18 +42,18 @@ export function usePerpsAmountKeypad(
         onKeyPress(input.key);
         return;
       }
-      const pasted = parseKeypadAmount(input.text);
-      if (pasted === undefined) Haptics.warning();
-      else replace(pasted);
+      const result = applyPaste(latest.current, input.text, undefined, accept);
+      if (result.status === 'accepted') latest.current = result.value;
+      if (result.status === 'rejected') Haptics.warning();
     },
-    [enabled, onKeyPress, replace],
+    [accept, applyPaste, enabled, onKeyPress],
   );
 
   return {
     inputProps: platformEnv.isNative ? { editor, onExternalInput } : undefined,
     keyProps: {
       onKeyPress,
-      onClear: () => replace(''),
+      onClear,
       hasDecimal: value.includes('.') && !editor.decimalSelected,
     },
   };
