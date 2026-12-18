@@ -591,7 +591,7 @@ jobs:
           path: ./bundle-zip
 
       - name: Upload QA Bundles
-        uses: OneKeyHQ/actions/qa-bundle-upload@97a0c852ba9c516cbacd13a97a08b951a4b7a38b # pin to SHA (OneKeyHQ/actions#111)
+        uses: OneKeyHQ/actions/qa-bundle-upload@a11b54b3db245525ba8bfe5a3ed6d4245e634c87 # pin to SHA (OneKeyHQ/actions#111)
         with:
           server-url: ${{ secrets.QA_JS_BUNDLE_SERVER_URL }}
           upload-secret: ${{ secrets.QA_JS_BUNDLE_UPLOAD_SECRET }}
