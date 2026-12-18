@@ -78,6 +78,7 @@ import {
   formatTwapNextPartCountdown,
   formatTwapNumber,
   formatTwapTimeHHmm,
+  getTwapDisplayPrice,
   getTwapOrderStatusBadgeConfig,
   getTwapPartStatusBadgeConfig,
   resolveTwapEffectiveOrderState,
@@ -559,27 +560,35 @@ function TwapOrderDetailContent({
     6,
   );
 
-  const avgPrice = getSwapTwapAveragePrice({
-    executedSellAmount: effectiveState.executedSellAmount,
-    executedBuyAmount: effectiveState.executedBuyAmount,
-    fromDecimals: order.fromToken.decimals,
-    toDecimals: order.toToken.decimals,
+  const avgPrice = getTwapDisplayPrice({
+    fromPerTo: getSwapTwapAveragePrice({
+      executedSellAmount: effectiveState.executedSellAmount,
+      executedBuyAmount: effectiveState.executedBuyAmount,
+      fromDecimals: order.fromToken.decimals,
+      toDecimals: order.toToken.decimals,
+    }),
+    fromSymbol: order.fromToken.symbol,
+    toSymbol: order.toToken.symbol,
   });
 
   const protection = order.priceProtectionPercent
     ? `${order.priceProtectionPercent}%`
     : undefined;
-  const priceCap =
-    effectiveState.minPartLimit !== '0'
-      ? getSwapTwapPriceCap({
-          cowTwap: {
-            partSellAmount: effectiveState.partSellAmount,
-            minPartLimit: effectiveState.minPartLimit,
-          },
-          fromDecimals: order.fromToken.decimals,
-          toDecimals: order.toToken.decimals,
-        })
-      : undefined;
+  const priceCap = getTwapDisplayPrice({
+    fromPerTo:
+      effectiveState.minPartLimit !== '0'
+        ? getSwapTwapPriceCap({
+            cowTwap: {
+              partSellAmount: effectiveState.partSellAmount,
+              minPartLimit: effectiveState.minPartLimit,
+            },
+            fromDecimals: order.fromToken.decimals,
+            toDecimals: order.toToken.decimals,
+          })
+        : undefined,
+    fromSymbol: order.fromToken.symbol,
+    toSymbol: order.toToken.symbol,
+  });
 
   const progressBarPercent =
     effectiveState.numberOfParts > 0
@@ -823,7 +832,7 @@ function TwapOrderDetailContent({
               })}
               value={
                 avgPrice
-                  ? `${formatTwapNumber(avgPrice, 6)} ${order.fromToken.symbol}`
+                  ? `${formatTwapNumber(avgPrice.price, 6)} ${avgPrice.quote}`
                   : '–'
               }
               flexBasis={gtMd ? undefined : '47%'}
@@ -834,7 +843,10 @@ function TwapOrderDetailContent({
               })}
               value={
                 !isEnded && priceCap && gtMd
-                  ? [protection, `≤ ${formatTwapNumber(priceCap, 4)}`]
+                  ? [
+                      protection,
+                      `${priceCap.flipped ? '≥' : '≤'} ${formatTwapNumber(priceCap.price, 4)}`,
+                    ]
                       .filter(Boolean)
                       .join(' · ')
                   : (protection ?? '–')

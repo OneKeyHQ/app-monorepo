@@ -20,6 +20,7 @@ import {
   formatTwapCurrentRate,
   formatTwapDuration,
   formatTwapNextPartCountdown,
+  getTwapDisplayPrice,
   getTwapDurationLabelParts,
   getTwapOrderStatusBadgeConfig,
   getTwapPartStatusBadgeConfig,
@@ -82,6 +83,56 @@ describe('twapDisplayUtils', () => {
         inverted: true,
       }),
     ).toBe('1 USDC = 0.000009 WBTC');
+  });
+
+  it('reads order prices in the stablecoin when only the bought token is one', () => {
+    // Selling WETH for USDC: the cap of 0.0005 WETH per USDC reads as a
+    // floor of 2,000 USDC per WETH.
+    const sellForStable = getTwapDisplayPrice({
+      fromPerTo: '0.0005',
+      fromSymbol: 'WETH',
+      toSymbol: 'USDC',
+    });
+    expect(sellForStable?.flipped).toBe(true);
+    expect(
+      `1 ${sellForStable?.base ?? ''} = ${sellForStable?.price.toFixed() ?? ''} ${sellForStable?.quote ?? ''}`,
+    ).toBe('1 WETH = 2000 USDC');
+
+    // Buying WBTC with USDC already reads "1 WBTC = N USDC".
+    const buyWithStable = getTwapDisplayPrice({
+      fromPerTo: '110500',
+      fromSymbol: 'USDC',
+      toSymbol: 'WBTC',
+    });
+    expect(buyWithStable).toMatchObject({
+      base: 'WBTC',
+      quote: 'USDC',
+      flipped: false,
+    });
+    expect(buyWithStable?.price.toFixed()).toBe('110500');
+
+    // No stablecoin, or a stablecoin on both sides: unchanged.
+    expect(
+      getTwapDisplayPrice({
+        fromPerTo: '20',
+        fromSymbol: 'WETH',
+        toSymbol: 'WBTC',
+      })?.flipped,
+    ).toBe(false);
+    expect(
+      getTwapDisplayPrice({
+        fromPerTo: '1',
+        fromSymbol: 'USDT',
+        toSymbol: 'USDC',
+      })?.flipped,
+    ).toBe(false);
+    expect(
+      getTwapDisplayPrice({
+        fromPerTo: undefined,
+        fromSymbol: 'WETH',
+        toSymbol: 'USDC',
+      }),
+    ).toBeUndefined();
   });
 
   it('prefers server cowTwap schedule and cowSwapQuoteToAmount over frontend division when quote is present', () => {

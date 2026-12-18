@@ -140,6 +140,35 @@ export function formatTwapCurrentRate({
   return `1 ${fromToken.symbol} = ${formatTwapNumber(fromToRate, 6)} ${toToken.symbol}`;
 }
 
+// Order prices (price cap, average fill) are `fromToken per 1 toToken`. When
+// only the toToken is a USD stablecoin, flip to `toToken per 1 fromToken` so
+// a price always reads in the stablecoin ("1 ETH ≥ 2,950 USDC"). Flipping
+// turns a price cap into a price floor.
+export function getTwapDisplayPrice({
+  fromPerTo,
+  fromSymbol,
+  toSymbol,
+}: {
+  fromPerTo: BigNumber.Value | undefined;
+  fromSymbol: string;
+  toSymbol: string;
+}):
+  | { price: BigNumber; base: string; quote: string; flipped: boolean }
+  | undefined {
+  const value = new BigNumber(fromPerTo ?? '');
+  if (!value.isFinite() || value.lte(0)) return undefined;
+  const flipped =
+    isTwapUsdStableToken(toSymbol) && !isTwapUsdStableToken(fromSymbol);
+  return flipped
+    ? {
+        price: new BigNumber(1).dividedBy(value),
+        base: fromSymbol,
+        quote: toSymbol,
+        flipped,
+      }
+    : { price: value, base: toSymbol, quote: fromSymbol, flipped };
+}
+
 const TWAP_DURATION_UNIT_MESSAGE_IDS: Record<
   ISwapTwapDurationUnit,
   ETranslations

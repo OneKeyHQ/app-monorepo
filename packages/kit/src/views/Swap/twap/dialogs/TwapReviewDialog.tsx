@@ -66,6 +66,7 @@ import {
   COW_SWAP_PROVIDER_NAME,
   formatTwapDuration,
   formatTwapNumber,
+  getTwapDisplayPrice,
 } from '../utils/twapDisplayUtils';
 
 export interface ITwapReviewSnapshot {
@@ -558,17 +559,21 @@ function TwapReviewDialogContent({
   ]);
 
   const priceProtectionSummary = useMemo(() => {
-    const cap = cowTwap
-      ? getSwapTwapPriceCap({
-          cowTwap,
-          fromDecimals: effectiveSellToken.decimals,
-          toDecimals: snapshot.toToken.decimals,
-        })
-      : undefined;
+    const cap = getTwapDisplayPrice({
+      fromPerTo: cowTwap
+        ? getSwapTwapPriceCap({
+            cowTwap,
+            fromDecimals: effectiveSellToken.decimals,
+            toDecimals: snapshot.toToken.decimals,
+          })
+        : undefined,
+      fromSymbol: effectiveSellToken.symbol,
+      toSymbol: snapshot.toToken.symbol,
+    });
     if (!cap) {
       return `${snapshot.priceProtectionPercent}%`;
     }
-    return `${snapshot.priceProtectionPercent}% · 1 ${snapshot.toToken.symbol} ≤ ${formatTwapNumber(cap, 6)} ${effectiveSellToken.symbol}`;
+    return `${snapshot.priceProtectionPercent}% · 1 ${cap.base} ${cap.flipped ? '≥' : '≤'} ${formatTwapNumber(cap.price, 6)} ${cap.quote}`;
   }, [
     cowTwap,
     effectiveSellToken.decimals,
