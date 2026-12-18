@@ -529,7 +529,9 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
 
       expect(refreshed.lastState?.status).toBe(expected);
       expect(ordersById.get(order.id)?.lastState?.status).toBe(expected);
-      expect(refreshed.lastState?.parts[0].status).toBe('cancelled');
+      expect(refreshed.lastState?.parts[0].status).toBe(
+        ESwapTwapPartStatus.CANCELLED,
+      );
     },
   );
 
