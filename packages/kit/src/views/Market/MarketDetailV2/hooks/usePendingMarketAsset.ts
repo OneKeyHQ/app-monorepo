@@ -54,9 +54,6 @@ export function usePendingMarketAsset({
     void resolveMarketTopCoinNavigationTarget({
       assetId: lookup.assetId,
       preferredToken,
-      // Let useAutoRefreshTokenDetail fetch contract decimals in parallel so
-      // non-native assets do not block quote and chart loading on metadata.
-      skipTokenInfoFetch: true,
     })
       .then((token) => {
         if (!isCurrent()) return;

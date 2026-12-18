@@ -17,7 +17,6 @@ export async function resolveMarketTopCoinNavigationTarget(
       tokenAddress: string;
       isNative?: boolean;
     };
-    skipTokenInfoFetch?: boolean;
   },
 ) {
   const { preferredToken } = item;
@@ -52,7 +51,7 @@ export async function resolveMarketTopCoinNavigationTarget(
   let decimals: number | undefined;
   if (selectedVariant.isNative) {
     decimals = networkInfo?.decimals;
-  } else if (!item.skipTokenInfoFetch) {
+  } else {
     try {
       const tokenInfo =
         await backgroundApiProxy.serviceToken.fetchTokenInfoOnly({
