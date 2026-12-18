@@ -1402,6 +1402,28 @@ describe('isWalletSecretSearchInput', () => {
         'percent-encoded WIF key before a full-width `..` segment',
         `http://localhost:3000/${percentEncoded(WIF_COMPRESSED)}/${toFullWidth('..')}/view`,
       ],
+      ['key as the user name', `http://${HEX_KEY}@127.0.0.1/`],
+      ['key as the password', `http://user:${HEX_KEY}@localhost/`],
+      [
+        'key before a `..` segment on 127.0.0.1',
+        `http://127.0.0.1:3000/${HEX_KEY}/..`,
+      ],
+      [
+        'key before an encoded `..` segment',
+        `http://127.0.0.1:3000/${HEX_KEY}/%2e%2e`,
+      ],
+      [
+        'key in the query of a page',
+        `http://127.0.0.1:3000/index.html?key=${HEX_KEY}`,
+      ],
+      [
+        'key in the fragment of a page',
+        `http://127.0.0.1:3000/index.html#${HEX_KEY}`,
+      ],
+      [
+        'percent-encoded key in groups of four',
+        `localhost:3000/?k=${percentEncoded(groupsOf(HEX_KEY, 4).join(' '))}`,
+      ],
     ])('withholds a %s', (_, input) => {
       expect(isWalletSecretSearchInput(input)).toBe(true);
     });
@@ -1428,6 +1450,8 @@ describe('isWalletSecretSearchInput', () => {
       'localhost:3000/app/../swap?from=eth&to=btc',
       '127.0.0.1:8080/example.com?ref=home',
       `localhost:3000/${percentEncoded('how to stake eth')}`,
+      // Two 16-byte IDs side by side are no key.
+      `localhost:3000/assets/${'a1'.repeat(16)}/${'b2'.repeat(16)}`,
     ])('keeps searching %s', (input) => {
       expect(isWalletSecretSearchInput(input)).toBe(false);
     });

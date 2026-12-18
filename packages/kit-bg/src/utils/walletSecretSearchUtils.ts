@@ -376,15 +376,15 @@ function decodePercentEncoding(text: string): string {
 }
 
 // Text with a localhost host is also read in parts, as typed: percent-encoding
-// decoded, and every URL delimiter read as a space. It is not parsed as a URL,
-// so no segment is dropped the way a parser drops `..`, and no part reads as a
-// link: 32-byte hex anywhere in it counts as a key, a transaction hash
-// included, while in the whole text it reads as part of a link.
-function getLocalhostUrlParts(text: string): string | undefined {
+// decoded, and split at every URL delimiter. It is not parsed as a URL, so no
+// segment is dropped the way a parser drops `..`, and no part reads as a link:
+// 32-byte hex anywhere in it counts as a key, a transaction hash included,
+// while in the whole text it reads as part of a link.
+function getLocalhostUrlParts(text: string): string[] | undefined {
   if (!uriUtils.isLocalhostUrl(text)) {
     return undefined;
   }
-  return decodePercentEncoding(text).replace(/[/\\?#&=@.]/g, ' ');
+  return decodePercentEncoding(text).split(/[/\\?#&=@.]/);
 }
 
 // The place of each word on the BIP39 list, built on first use.
@@ -562,20 +562,28 @@ export function isWalletSecretSearchInput(
     hex64: options?.allowHex64 === true,
     xrpKeyForm: options?.allowXrpKeyForm === true,
   };
-  const holdsWalletSecret = (text: string) =>
+  const holdsKeyOrPhrase = (text: string) =>
     text
       .split(KEY_SEPARATORS)
       .some((part) => containsPrivateKey(part, allowed)) ||
-    containsGroupedHexKey(text, allowed) ||
     containsMnemonic(text);
+  const holdsGroupedHexKey = (text: string) =>
+    containsGroupedHexKey(text, allowed);
   return getTextsToCheck(input).some((text) => {
-    if (holdsWalletSecret(text)) {
+    if (holdsKeyOrPhrase(text) || holdsGroupedHexKey(text)) {
       return true;
     }
     const localhostUrlParts = getLocalhostUrlParts(text);
+    if (!localhostUrlParts) {
+      return false;
+    }
+    // Hex groups are joined only within one part, so two IDs side by side,
+    // such as in `/assets/<id>/<id>`, do not read as one key.
     return (
-      localhostUrlParts !== undefined &&
-      getTextsToCheck(localhostUrlParts).some(holdsWalletSecret)
+      getTextsToCheck(localhostUrlParts.join(' ')).some(holdsKeyOrPhrase) ||
+      localhostUrlParts.some((part) =>
+        getTextsToCheck(part).some(holdsGroupedHexKey),
+      )
     );
   });
 }
