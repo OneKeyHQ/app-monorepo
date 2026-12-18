@@ -6,15 +6,13 @@ import { StyleSheet } from 'react-native';
 
 import { SizableText, XStack, YStack } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import {
-  ESwapTabSwitchType,
-  type ISwapToken,
-} from '@onekeyhq/shared/types/swap/types';
+import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
 
 import { Token } from '../../../components/Token';
 import { useSwapTypeSwitchAtom } from '../../../states/jotai/contexts/swap';
 import { useShouldShowSwapLocalData } from '../hooks/useSwapLocalDataVisibility';
 
+import type { ISwapRecentTokenPair } from '../utils/swapMarketHistory';
 import type { LayoutChangeEvent } from 'react-native';
 
 const defaultVisibleSwapTypes = [ESwapTabSwitchType.SWAP];
@@ -25,21 +23,10 @@ const MAX_VISIBLE_RECENT_PAIRS = 4;
 // fully cut off.
 const FOCUS_OUTLINE_ROOM = 4;
 
-interface IRecentTokenPair {
-  fromToken: ISwapToken;
-  toToken: ISwapToken;
-}
-
 interface ISwapRecentTokenPairsGroupProps {
   fromTokenAmount?: string;
-  onSelectTokenPairs: ({
-    fromToken,
-    toToken,
-  }: {
-    fromToken: ISwapToken;
-    toToken: ISwapToken;
-  }) => void;
-  tokenPairs: IRecentTokenPair[];
+  onSelectTokenPairs: (tokenPair: ISwapRecentTokenPair) => void;
+  tokenPairs: ISwapRecentTokenPair[];
   visibleSwapTypes?: readonly ESwapTabSwitchType[];
 }
 
@@ -50,12 +37,12 @@ const RecentTokenPairChip = ({
   fillRow,
   unseen,
 }: {
-  tokenPair: IRecentTokenPair;
-  onPress?: (tokenPair: IRecentTokenPair) => void;
+  tokenPair: ISwapRecentTokenPair;
+  onPress?: (tokenPair: ISwapRecentTokenPair) => void;
   onLayout?: (event: LayoutChangeEvent) => void;
   // Lets a pair wider than the row shrink to it, truncating its symbols
   fillRow?: boolean;
-  // Out of sight: kept from keyboard focus and screen readers
+  // Out of sight: hidden from screen readers and not offered as a button
   unseen?: boolean;
 }) => {
   // Presses stay on even while `unseen`: a pair past the clipping can't be
