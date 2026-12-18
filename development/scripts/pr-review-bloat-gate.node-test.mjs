@@ -320,6 +320,161 @@ test('ignores conclusively foreign PR history even when it shares the same head 
   );
 });
 
+const forkRepo = { id: 123, full_name: 'fork/app', fork: true };
+const forkRun = (options = {}) =>
+  run(2, {
+    pull_requests: [],
+    head_branch: pullRequest.head.ref,
+    head_repository: forkRepo,
+    event: 'pull_request',
+    ...options,
+  });
+
+function interruptedAnalysis(conclusion = 'cancelled') {
+  const skippedStep = (name) => ({
+    name,
+    status: 'completed',
+    conclusion: 'skipped',
+  });
+  return [
+    {
+      ...job(31, 8, {
+        conclusion: 'cancelled',
+        steps: [
+          {
+            ...skippedStep('Run review-fix bloat analysis (read-only)'),
+            conclusion,
+          },
+          skippedStep(`Bloat comparison v2 for PR #${pullRequest.number}: `),
+          skippedStep('Upload bloat report artifact'),
+        ],
+      }),
+      name: 'analyze',
+    },
+    {
+      ...job(32, 8, { conclusion: 'cancelled', steps: [] }),
+      runner_id: null,
+      runner_name: null,
+    },
+  ];
+}
+
+function assertIncompleteOnly(result) {
+  assert.equal(result.outputs.history_unverified, undefined);
+  assert.equal(result.outputs.comparison, undefined);
+  assert.equal(result.history().latestMatchedVerdict, null);
+  assert.deepEqual(result.failures, []);
+  assert.match(result.writes[0], /Gate: Incomplete\n/);
+}
+
+test('#15310: cancellation before upload between NONE comparisons leaves no verdict', async () => {
+  const result = fixture({
+    headRepo: forkRepo,
+    runs: () =>
+      page('workflow_runs', [
+        forkRun({ id: 4, run_number: 4, conclusion: 'failure' }),
+        forkRun({ id: 3, run_number: 3, conclusion: 'cancelled' }),
+        forkRun(),
+      ]),
+    jobs: {
+      '4/1': [comparison(41, 10, 'NONE', { conclusion: 'failure' })],
+      '3/1': interruptedAnalysis().toReversed(),
+      '2/1': [comparison(21, 6, 'NONE')],
+    },
+  });
+  await result.enforce();
+  assertIncompleteOnly(result);
+  assert.equal(result.history().interruptedAttempts, 1);
+});
+
+const cleanForkJobs = () => [
+  { ...comparison(21, 6, 'PASS'), name: 'analyze' },
+  job(22, 6, { conclusion: 'skipped' }),
+];
+
+test('#15280: a matching fork PASS and cancelled setup leave an incomplete comparison neutral', async () => {
+  const result = fixture({
+    headRepo: forkRepo,
+    runs: () =>
+      page('workflow_runs', [forkRun(), run(1, { conclusion: 'cancelled' })]),
+    jobs: { '2/1': cleanForkJobs(), '1/1': interruptedAnalysis('skipped') },
+  });
+  await result.enforce();
+  assertIncompleteOnly(result);
+  assert.equal(result.history().interruptedAttempts, 1);
+  assert.equal(result.history().unlinkedForkPasses, 1);
+});
+
+test('a matching fork PASS cannot clear a failure or an unknown attempt', async () => {
+  for (const previous of [comparison(11, 4, 'REFACTOR_REQUIRED'), job(11, 4)]) {
+    const result = fixture({
+      headRepo: forkRepo,
+      runs: () => page('workflow_runs', [forkRun(), run(1)]),
+      jobs: { '2/1': cleanForkJobs(), '1/1': [previous] },
+    });
+    await result.enforce();
+    if (previous.conclusion === 'failure') assertRetainedFailure(result);
+    else assertUnverified(result);
+  }
+});
+
+test('missing or inconsistent fork identity never authenticates an unlinked PASS', async () => {
+  for (const overrides of [
+    { head_repository: { ...forkRepo, id: 456 } },
+    { head_branch: 'other' },
+    { head_sha: nextHead },
+    { run_number: 8 },
+    { pull_requests: null },
+    { pull_requests: [{ number: 42 }, { number: 43 }] },
+  ]) {
+    const result = fixture({
+      headRepo: forkRepo,
+      runs: () => page('workflow_runs', [forkRun(overrides)]),
+      jobs: { '2/1': cleanForkJobs() },
+    });
+    await result.enforce();
+    assertUnverified(result);
+  }
+});
+
+test('cancellation needs evidence of interrupted analysis and an unstarted report in the same attempt', async () => {
+  const [analysis, report] = interruptedAnalysis();
+  for (const jobs of [
+    [report],
+    [analysis, { ...report, runner_id: 10 }],
+    [analysis, { ...report, steps: undefined }],
+    [analysis, { ...report, steps: [{ name: 'Set up job' }] }],
+    interruptedAnalysis('success'),
+    [{ ...analysis, steps: analysis.steps.slice(0, 2) }, report],
+  ]) {
+    const result = fixture({
+      runs: () => page('workflow_runs', [run(3, { conclusion: 'cancelled' })]),
+      jobs: { '3/1': jobs },
+    });
+    await result.enforce();
+    assertUnverified(result);
+  }
+});
+
+test('a cancelled retry cannot hide failure evidence on a partially read earlier attempt', async () => {
+  const result = fixture({
+    runs: () =>
+      page('workflow_runs', [
+        run(2, { run_attempt: 2, conclusion: 'cancelled' }),
+      ]),
+    jobs: {
+      '2/2': interruptedAnalysis(),
+      '2/1': (currentPage) => {
+        if (currentPage > 1) throw new Error('missing page');
+        return page('jobs', [comparison(21, 6, 'REFACTOR_REQUIRED')], 2, true);
+      },
+    },
+  });
+  await result.enforce();
+  assertRetainedFailure(result);
+  assert.equal(result.history().historyComplete, false);
+});
+
 test('keeps fork history without PR association or a scoped verdict unverified', async () => {
   const result = fixture({
     runs: () =>
