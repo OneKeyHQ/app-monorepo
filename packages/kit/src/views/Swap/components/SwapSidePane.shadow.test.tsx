@@ -95,6 +95,7 @@ const PANELS = {
   ),
   'the TWAP orders': (beside: boolean) => (
     <TwapDesktopOrderPanel
+      loading={false}
       openOrders={[]}
       historyOrders={[]}
       onOrderPress={jest.fn()}

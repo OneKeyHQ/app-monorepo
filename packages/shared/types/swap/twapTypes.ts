@@ -170,6 +170,14 @@ export interface ISwapTwapOrderState {
   parts: ISwapTwapOrderPart[];
 }
 
+// Display snapshot for the next-part warning. Never persisted with the order.
+export interface ISwapTwapOrderFunding {
+  balance?: string;
+  allowance?: string;
+  // The other orders sharing this allowance, excluding the selected order.
+  retainedAllowance: string;
+}
+
 // Locally persisted TWAP order. The server list is the cross-device source.
 // cowTwapHash is the conditional order hash used to cancel.
 export interface ISwapTwapLocalOrder {

@@ -46,6 +46,12 @@ const pickedPayTokenRefreshes = new WeakMap<IEarnRouterPayToken, symbol>();
 let payWithSwapNetworks: ISwapNetwork[] | undefined;
 let payWithSwapNetworksRead: Promise<ISwapNetwork[] | undefined> | undefined;
 
+// The form has already read the catalog before the picker normally opens.
+// The picker filters this metadata against its own captured payment accounts.
+export function getCachedPayWithSwapNetworks() {
+  return payWithSwapNetworks;
+}
+
 function readPayWithSwapNetworks() {
   if (!payWithSwapNetworksRead) {
     payWithSwapNetworksRead = backgroundApiProxy.serviceSwap

@@ -2110,17 +2110,11 @@ function BasicEarnDesktopEarnTab({
       (a, b) => sign * (getSortApr(a) - getSortApr(b)) || b.tvl - a.tvl,
     );
   }, [catalogRows, shownRows, tokenSort]);
-  // A user changing the view may fade the list. Background valuations and
-  // reserve updates also reorder rows, but must leave painted content visible.
+  // Category switches only hide or reveal mounted rows. Keep the list painted
+  // through those switches and background reorders.
   const listOrderKey = useMemo(
-    () =>
-      JSON.stringify([
-        category,
-        searchText.trim(),
-        selectedNetworkIds,
-        tokenSort,
-      ]),
-    [category, searchText, selectedNetworkIds, tokenSort],
+    () => JSON.stringify([searchText.trim(), selectedNetworkIds, tokenSort]),
+    [searchText, selectedNetworkIds, tokenSort],
   );
   const listRef = useEarnDesktopFadeIn(listOrderKey);
   const handleTokenSort = useCallback((key: ITokenSort) => {
