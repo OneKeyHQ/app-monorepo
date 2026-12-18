@@ -49,7 +49,7 @@ export const RISK_SCORE_BANDS: {
   { level: EKytRiskLevel.Severe, min: 90, max: 100 },
 ];
 
-export type IAddressRiskSummaryVariant =
+export type IRiskSummaryVariant =
   | 'clean'
   | 'low'
   | 'moderate'
@@ -57,13 +57,13 @@ export type IAddressRiskSummaryVariant =
   | 'severe'
   | 'unknown';
 
-export function getAddressRiskSummaryVariant({
+export function getRiskSummaryVariant({
   level,
   factorCount,
 }: {
   level: EKytRiskLevel;
   factorCount: number;
-}): IAddressRiskSummaryVariant {
+}): IRiskSummaryVariant {
   switch (level) {
     case EKytRiskLevel.None:
       return 'clean';
@@ -139,20 +139,6 @@ export function isRiskTaggedAddress(factors: IKytRiskFactor[]) {
         !factor.amountUsd,
     )
   );
-}
-
-export function getRiskExposureStats(factors: IKytRiskFactor[]) {
-  return {
-    total: factors.length,
-    direct: factors.filter((factor) => factor.exposureType === 'direct').length,
-    // Same comparator as the breakdown list, so the top item matches its
-    // first row.
-    top: factors.reduce<IKytRiskFactor | undefined>(
-      (best, factor) =>
-        !best || compareRiskFactors(factor, best) < 0 ? factor : best,
-      undefined,
-    ),
-  };
 }
 
 export function formatRiskPercent(percent: number | undefined) {

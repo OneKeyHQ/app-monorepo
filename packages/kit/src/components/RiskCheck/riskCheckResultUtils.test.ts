@@ -5,13 +5,12 @@ import type { IKytRiskFactor } from '@onekeyhq/shared/types/kyt';
 import {
   formatRiskPercent,
   getAddressRiskCheckPendingMessageIds,
-  getAddressRiskSummaryVariant,
-  getRiskExposureStats,
   getRiskFactorDisplay,
   getRiskScoreMeterPosition,
+  getRiskSummaryVariant,
   isLowShareRiskFactor,
   isRiskTaggedAddress,
-} from './addressRiskCheckResultUtils';
+} from './riskCheckResultUtils';
 
 describe('getAddressRiskCheckPendingMessageIds', () => {
   it.each([
@@ -52,7 +51,7 @@ describe('getAddressRiskCheckPendingMessageIds', () => {
   });
 });
 
-describe('getAddressRiskSummaryVariant', () => {
+describe('getRiskSummaryVariant', () => {
   it.each([
     [EKytRiskLevel.None, 0, 'clean'],
     [EKytRiskLevel.Low, 0, 'clean'],
@@ -62,7 +61,7 @@ describe('getAddressRiskSummaryVariant', () => {
     [EKytRiskLevel.Severe, 1, 'severe'],
     [EKytRiskLevel.Failed, 0, 'unknown'],
   ] as const)('%s with %d factors -> %s', (level, factorCount, expected) => {
-    expect(getAddressRiskSummaryVariant({ level, factorCount })).toBe(expected);
+    expect(getRiskSummaryVariant({ level, factorCount })).toBe(expected);
   });
 });
 
@@ -113,27 +112,6 @@ describe('getRiskFactorDisplay', () => {
     expect(display.visibleCount).toBe(2);
     expect(display.hiddenCount).toBe(0);
     expect(display.hiddenAllMinor).toBe(false);
-  });
-});
-
-describe('getRiskExposureStats', () => {
-  it('counts direct exposures and picks the largest share', () => {
-    const top = factor({
-      entity: 'Theft',
-      exposureType: 'indirect',
-      percent: 3.1,
-    });
-    expect(
-      getRiskExposureStats([
-        factor({ exposureType: 'direct', percent: 1.97 }),
-        top,
-        factor({ exposureType: 'indirect' }),
-      ]),
-    ).toEqual({ total: 3, direct: 1, top });
-  });
-
-  it('has no top exposure when the list is empty', () => {
-    expect(getRiskExposureStats([]).top).toBeUndefined();
   });
 });
 
