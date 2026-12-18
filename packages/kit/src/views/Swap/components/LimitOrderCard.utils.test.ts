@@ -227,6 +227,29 @@ describe('getLimitOrderFillsAtPrice', () => {
     expect(reversed?.percentLabel).toBe('-1.05%');
   });
 
+  it('shows a gap that rounds to zero without a minus sign', () => {
+    // Buying 1 WBTC with 100,000 USDC, read as "1 WBTC = N USDC": a small fee
+    // puts the estimate a hair under the limit price.
+    const bigOrder = {
+      fromAmount: new BigNumber('100000'),
+      toAmount: new BigNumber('1'),
+      fromTokenDecimals: 6,
+      toTokenDecimals: 8,
+      kind: ESwapQuoteKind.BUY,
+      reverse: true,
+    };
+    // -0.0021% rounds to zero.
+    expect(
+      getLimitOrderFillsAtPrice({ ...bigOrder, fullFeeAmount: '2' })
+        ?.percentLabel,
+    ).toBe('0.00%');
+    // -0.0050085% still rounds away from zero.
+    expect(
+      getLimitOrderFillsAtPrice({ ...bigOrder, fullFeeAmount: '4.77' })
+        ?.percentLabel,
+    ).toBe('-0.01%');
+  });
+
   it('is hidden without a fee or with a degenerate estimate', () => {
     expect(
       getLimitOrderFillsAtPrice({ ...order, kind: ESwapQuoteKind.SELL }),

@@ -144,16 +144,9 @@ export function getLimitOrderFillsAtPrice({
   fromMultiplier,
   toMultiplier,
   reverse,
-}: {
-  fromAmount: BigNumber;
-  toAmount: BigNumber;
+}: ILimitOrderDisplayPriceInput & {
   kind?: ESwapQuoteKind;
   fullFeeAmount?: string;
-  fromTokenDecimals?: number;
-  toTokenDecimals?: number;
-  fromMultiplier?: string;
-  toMultiplier?: string;
-  reverse?: boolean;
 }): { price: BigNumber; percentLabel: string } | undefined {
   if (!fullFeeAmount) {
     return undefined;
@@ -185,7 +178,8 @@ export function getLimitOrderFillsAtPrice({
     const gap = reverse
       ? limitRate.dividedBy(runRate).minus(1)
       : runRate.minus(limitRate).dividedBy(limitRate);
-    percentLabel = `${gap.multipliedBy(100).toFixed(2)}%`;
+    // Round first so a tiny negative gap reads "0.00%", not "-0.00%".
+    percentLabel = `${gap.multipliedBy(100).decimalPlaces(2).toFixed(2)}%`;
   }
   const price = reverse
     ? clampLimitRateDecimals(
