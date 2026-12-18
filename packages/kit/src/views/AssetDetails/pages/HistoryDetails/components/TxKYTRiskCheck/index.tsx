@@ -1,6 +1,5 @@
 import { useCallback, useMemo } from 'react';
 
-import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
 import {
@@ -16,7 +15,10 @@ import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { getKytBadgeColorOverride } from '@onekeyhq/kit/src/utils/kytRiskLevelColorUtils';
-import { getKytTransferSender } from '@onekeyhq/kit/src/views/AssetDetails/pages/KytRiskDetail/kytRiskDetailUtils';
+import {
+  getKytTransferAmount,
+  getKytTransferSender,
+} from '@onekeyhq/kit/src/views/AssetDetails/pages/KytRiskDetail/kytRiskDetailUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EModalAssetDetailRoutes } from '@onekeyhq/shared/src/routes/assetDetails';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
@@ -98,13 +100,14 @@ function buildRiskDetails({
   networkName?: string;
 }): IKytRiskDetail[] {
   return kyt.list.map((item) => {
+    // UTXO receives also list outputs to other addresses (isOwn false).
     const matchingTransfers =
-      transfers?.filter((t) => t.tokenIdOnNetwork === item.tokenAddress) ?? [];
+      transfers?.filter(
+        (t) => t.tokenIdOnNetwork === item.tokenAddress && t.isOwn !== false,
+      ) ?? [];
     const transfer = matchingTransfers[0];
     const symbol = item.asset.tokenSymbol || transfer?.symbol || '';
-    const amount = transfer?.amount
-      ? new BigNumber(transfer.amount).toFixed()
-      : undefined;
+    const amount = getKytTransferAmount(matchingTransfers.map((t) => t.amount));
     return {
       level: resolveKytItemLevel(item.status, item.level),
       checkedAt: item.checkedAt

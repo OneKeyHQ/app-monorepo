@@ -1,3 +1,5 @@
+import BigNumber from 'bignumber.js';
+
 import { getRiskSummaryVariant } from '@onekeyhq/kit/src/components/RiskCheck/riskCheckResultUtils';
 import type { IRiskSummaryVariant } from '@onekeyhq/kit/src/components/RiskCheck/riskCheckResultUtils';
 import type { EKytRiskLevel, IKytRiskFactor } from '@onekeyhq/shared/types/kyt';
@@ -51,4 +53,24 @@ export function getKytTransferSender(
     return undefined;
   }
   return senders[0]?.trim();
+}
+
+// The amount shown for a checked asset: every receive of that token in the
+// transaction, since the result covers them together. Unknown when any of
+// them has no readable amount, rather than showing part of it.
+export function getKytTransferAmount(
+  amounts: (string | undefined)[],
+): string | undefined {
+  if (amounts.length === 0) {
+    return undefined;
+  }
+  let total = new BigNumber(0);
+  for (const amount of amounts) {
+    const value = new BigNumber(amount ?? NaN);
+    if (!value.isFinite()) {
+      return undefined;
+    }
+    total = total.plus(value);
+  }
+  return total.toFixed();
 }

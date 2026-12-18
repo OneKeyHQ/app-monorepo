@@ -3,6 +3,7 @@ import type { IKytRiskFactor } from '@onekeyhq/shared/types/kyt';
 
 import {
   getKytRiskSummary,
+  getKytTransferAmount,
   getKytTransferSender,
   isKytTaggedSender,
 } from './kytRiskDetailUtils';
@@ -113,5 +114,20 @@ describe('getKytTransferSender', () => {
     expect(getKytTransferSender([])).toBeUndefined();
     expect(getKytTransferSender([''])).toBeUndefined();
     expect(getKytTransferSender(['0xabc', undefined])).toBeUndefined();
+  });
+});
+
+describe('getKytTransferAmount', () => {
+  it('adds up every receive of the checked token', () => {
+    expect(getKytTransferAmount(['0.1'])).toBe('0.1');
+    expect(getKytTransferAmount(['0.1', '0.2', '1000000.000000000001'])).toBe(
+      '1000000.300000000001',
+    );
+  });
+
+  it('shows no amount rather than part of it', () => {
+    expect(getKytTransferAmount([])).toBeUndefined();
+    expect(getKytTransferAmount(['0.1', undefined])).toBeUndefined();
+    expect(getKytTransferAmount(['0.1', ''])).toBeUndefined();
   });
 });
