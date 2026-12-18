@@ -1678,6 +1678,59 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     expect(post).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['empty', 'failed'])(
+    'reports a shared %s wallet request only after it releases the slot',
+    async (outcome) => {
+      const { service, post } = createService();
+      const pending = Promise.withResolvers<{ data: { data: never[] } }>();
+      post
+        .mockReturnValueOnce(pending.promise)
+        .mockResolvedValue({ data: { data: [flatOrder()] } });
+      const detail = service.refreshTwapOrders(scope).catch(() => undefined);
+      const entry = {
+        userAddress: USER_ADDRESS.toUpperCase(),
+        reportShared: true,
+      } as const;
+      const refreshList = async () => {
+        const result = await service.refreshTwapOrders(entry);
+        if (Array.isArray(result)) return result;
+        expect(result.shared).toBe(true);
+        expect(result.orders).toEqual(outcome === 'empty' ? [] : undefined);
+        return service.refreshTwapOrders(scope);
+      };
+      const lists = [refreshList(), refreshList()];
+      await Promise.resolve();
+      expect(post).toHaveBeenCalledTimes(1);
+      if (outcome === 'failed') pending.reject(new OneKeyLocalError('offline'));
+      else pending.resolve({ data: { data: [] } });
+      expect(await detail).toEqual(outcome === 'empty' ? [] : undefined);
+      const results = await Promise.all(lists);
+      expect(post).toHaveBeenCalledTimes(2);
+      for (const rows of results) {
+        expect(rows).toMatchObject([{ cowTwapHash: SINGLE_ORDER_HASH }]);
+      }
+    },
+  );
+
+  it('keeps independent wallet and network requests fresh without a replay', async () => {
+    const { service, post } = createService();
+    post.mockResolvedValue({ data: { data: [] } });
+    const results = await Promise.all([
+      service.refreshTwapOrders(scope),
+      service.refreshTwapOrders({
+        userAddress: AddressZero,
+        reportShared: true,
+      }),
+      service.refreshTwapOrders({
+        ...scope,
+        networkId: 'evm--1',
+        reportShared: true,
+      }),
+    ]);
+    expect(results).toEqual([[], [], []]);
+    expect(post).toHaveBeenCalledTimes(3);
+  });
+
   function buildRegistrationParams() {
     const orderTemplate = buildOrder();
     const cowTwap = {

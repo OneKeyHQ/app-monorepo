@@ -86,14 +86,8 @@ export function useSwapTwapOrders({
 
   const requestIdRef = useRef(0);
   const latestAddressRef = useRef<string | undefined>(undefined);
-  const initialRequestRef = useRef<
-    | {
-        generation: number;
-        pending: boolean;
-        recheck: boolean;
-      }
-    | undefined
-  >(undefined);
+  const listRequestRef = useRef<{ recheck: boolean } | undefined>(undefined);
+  const [recheckGeneration, setRecheckGeneration] = useState<number>();
 
   const refreshOpenOrderFunding = useCallback(
     async (
@@ -192,8 +186,13 @@ export function useSwapTwapOrders({
   const refreshOrders = useCallback(
     async ({
       initial,
+      onEntry,
       createdOrder,
-    }: { initial?: boolean; createdOrder?: ISwapTwapLocalOrder } = {}) => {
+    }: {
+      initial?: boolean;
+      onEntry?: boolean;
+      createdOrder?: ISwapTwapLocalOrder;
+    } = {}) => {
       const targetAddress = latestAddressRef.current;
       if (!targetAddress) return [];
       const owner = targetAddress.toLowerCase();
@@ -241,37 +240,35 @@ export function useSwapTwapOrders({
         });
       }
 
-      // A route return can join the same background request. Check after the
-      // cache read: if it already finished, this fetch is fresh on its own.
-      const prior = initialRequestRef.current;
-      const interrupted = prior?.pending ? prior : undefined;
-      const request = initial
-        ? { generation, pending: true, recheck: false }
-        : undefined;
-      initialRequestRef.current = request;
+      const request = { recheck: false };
+      listRequestRef.current = request;
       let refreshed: ISwapTwapLocalOrder[] | undefined;
       try {
-        refreshed =
-          await backgroundApiProxy.serviceSwap.refreshTwapOrders(scope);
+        const result = onEntry
+          ? await backgroundApiProxy.serviceSwap.refreshTwapOrders({
+              ...scope,
+              reportShared: true,
+            })
+          : await backgroundApiProxy.serviceSwap.refreshTwapOrders(scope);
+        if (Array.isArray(result)) {
+          refreshed = result;
+        } else {
+          request.recheck = true;
+          refreshed = result.orders;
+        }
       } catch {
-        // An offline list can still use its scoped snapshot and retry open orders.
-        if (initial && isCurrent()) {
-          setLoad({ address: owner, phase: 'local', orders: cached });
-        }
-        return [];
-      } finally {
-        if (request) {
-          request.pending = false;
-          // A failed return while the original fetch is still pending did not
-          // receive its snapshot. Keep the local fallback in that case.
-          if (interrupted && (refreshed || !interrupted.pending)) {
-            request.recheck = true;
-          }
-        }
+        // Keep the scoped snapshot offline.
       }
       if (!isCurrent()) return [];
-      setOrders(refreshed);
-      setLoad({ address: owner, phase: 'ready' });
+      listRequestRef.current = undefined;
+      if (refreshed) {
+        setOrders(refreshed);
+        setLoad({ address: owner, phase: 'ready' });
+      } else if (initial) {
+        setLoad({ address: owner, phase: 'local', orders: cached });
+      }
+      if (request.recheck) setRecheckGeneration(generation);
+      if (!refreshed) return [];
       await refreshOpenOrderFunding(
         refreshed,
         targetAddress,
@@ -285,7 +282,6 @@ export function useSwapTwapOrders({
 
   // A detail modal pauses polling, but it doesn't invalidate this wallet's rows.
   useEffect(() => {
-    initialRequestRef.current = undefined;
     setLoad(undefined);
     setFundingMap({});
   }, [address, enabled]);
@@ -309,30 +305,41 @@ export function useSwapTwapOrders({
     latestAddressRef.current = focusedAddress;
     return () => {
       latestAddressRef.current = undefined;
+      listRequestRef.current = undefined;
       requestIdRef.current += 1;
     };
   }, [focusedAddress]);
 
-  // Do not supersede the initial load or wait for its funding requests.
-  // A settled snapshot (including the offline fallback) releases one recheck.
+  // Coalesce returns during our own fetch. Another list or detail screen can
+  // also own the background fetch, so ask about reuse on entry, never on replay.
   useEffect(() => {
     if (!focusedAddress) return;
     if (
       previous?.focusedAddress !== focusedAddress ||
       previous.refreshOrders !== refreshOrders
     ) {
-      void refreshOrders({ initial: needsInitialLoad });
+      void refreshOrders({ initial: needsInitialLoad, onEntry: true });
       return;
     }
     if (!watching) return;
-    const request = initialRequestRef.current;
-    const current = request?.generation === requestIdRef.current;
-    if (needsInitialLoad) {
-      if (!previous.watching && current) request.recheck = true;
-    } else if (!previous.watching || (current && request.recheck)) {
+    if (!previous.watching) {
+      const request = listRequestRef.current;
+      if (request) request.recheck = true;
+      else if (!needsInitialLoad) void refreshOrders({ onEntry: true });
+    } else if (
+      recheckGeneration === requestIdRef.current &&
+      !needsInitialLoad
+    ) {
       void refreshOrders();
     }
-  }, [focusedAddress, needsInitialLoad, previous, refreshOrders, watching]);
+  }, [
+    focusedAddress,
+    needsInitialLoad,
+    previous,
+    recheckGeneration,
+    refreshOrders,
+    watching,
+  ]);
 
   const hasOpenOrders = useMemo(
     () =>
@@ -360,7 +367,8 @@ export function useSwapTwapOrders({
     const scheduleNext = () => {
       if (cancelled) return;
       timer = setTimeout(async () => {
-        await refreshOrders();
+        // A poll must not supersede an entry waiting for a shared snapshot.
+        if (!listRequestRef.current) await refreshOrders();
         scheduleNext();
       }, pollIntervalMs);
     };
