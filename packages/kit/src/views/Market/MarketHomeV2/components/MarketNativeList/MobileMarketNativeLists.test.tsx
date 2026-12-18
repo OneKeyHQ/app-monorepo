@@ -750,7 +750,7 @@ describe('MobileMarketNativeTokenList refresh', () => {
 });
 
 it.each([false, true])(
-  'keeps empty favorites content filling the viewport only on iOS (Android=%s)',
+  'renders empty favorites in the pager scroller on every native platform (Android=%s)',
   (isAndroid) => {
     mockEmptyWatchlist = true;
     mockIsNativeAndroid = isAndroid;
@@ -765,7 +765,7 @@ it.each([false, true])(
         />,
       );
       const content = getByTestId('market-favorites-empty-scroll');
-      expect(content.hasAttribute('data-native-scroller')).toBe(isAndroid);
+      expect(content.hasAttribute('data-native-scroller')).toBe(true);
       expect(content.style.flexGrow).toBe(isAndroid ? '' : '1');
       expect(content.style.paddingTop).toBe('20px');
       expect(content.style.paddingBottom).toBe(isAndroid ? '20px' : '');
