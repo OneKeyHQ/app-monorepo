@@ -13,6 +13,8 @@ import type {
 
 import { getMarketStockPreviousClose } from '../../utils/marketStockPreviousClose';
 
+import { attachStockSimpleChartSessionPoints } from './stockSimpleChartSessions';
+
 export type IStockSimpleChartRange =
   | '1H'
   | '1D'
@@ -1090,6 +1092,7 @@ export async function fetchStockSimpleChartPoints(
           Number.isFinite(timestamp) && Number.isFinite(price),
       )
       .toSorted((a, b) => a[0] - b[0]);
+    attachStockSimpleChartSessionPoints(points, response.points);
 
     return points;
   }
