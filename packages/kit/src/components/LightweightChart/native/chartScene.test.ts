@@ -1,6 +1,7 @@
 import {
   buildNativeChartCrosshair,
   buildNativeChartScene,
+  fitNativeScrubSessionLabels,
   formatNativeChartPrice,
   getNativeChartHover,
 } from './chartScene';
@@ -779,4 +780,66 @@ it('keeps the taller session card above the touch point in its own color', () =>
     }),
   );
   expect(overlay.customPaintStyles.tooltipSession?.color).toBe('#8e4ec6');
+});
+
+describe('fitNativeScrubSessionLabels', () => {
+  const scrub = (session: string) => ({
+    labels: { 100: { time: '12/17 11:00', session, price: '$1' } },
+    backgroundColor: '#fff',
+    borderColor: '#ddd',
+    textColor: '#000',
+    timeColor: '#999',
+    largePrice: false,
+  });
+  const measure = (text: string) => text.length * 6;
+
+  it('widens the card for a long translated session row', () => {
+    const chart = scene({ seriesType: 'dotted-area' });
+    const point = chart.hoverPoints[1];
+    // A 26-character label: 156px at 6px each.
+    const fitted = fitNativeScrubSessionLabels(
+      {
+        ...scrub('Trading halted for the day'),
+        labels: {
+          [point.time]: {
+            time: '12/17 11:00',
+            session: 'Trading halted for the day',
+            price: '$1',
+          },
+        },
+      },
+      measure,
+      chart.plot.width,
+    );
+    expect(fitted?.labels[point.time].sessionWidth).toBe(156);
+    const overlay = buildNativeChartCrosshair(chart, point.x, point.y, fitted);
+    const card = overlay.commands.find(
+      (c) => c.kind === 'roundRect' && c.customPaintId === 'tooltip',
+    );
+    expect(card?.kind === 'roundRect' && card.width).toBe(156 + 16);
+    if (card?.kind !== 'roundRect') return;
+    expect(card.x).toBeGreaterThanOrEqual(8);
+    expect(card.x + card.width).toBeLessThanOrEqual(
+      chart.plot.x + chart.plot.width,
+    );
+  });
+
+  it('cuts a row wider than the plot allows with an ellipsis', () => {
+    const fitted = fitNativeScrubSessionLabels(
+      scrub('Trading halted for the day'),
+      measure,
+      // Room for (100 - 32) / 6 = 11 characters.
+      100,
+    );
+    const label = fitted?.labels[100];
+    expect(label?.session).toBe('Trading ha…');
+    expect(label?.sessionWidth).toBeLessThanOrEqual(100 - 32);
+  });
+
+  it('keeps a short row as it is and the card at its usual width', () => {
+    const fitted = fitNativeScrubSessionLabels(scrub('Halted'), measure, 400);
+    expect(fitted?.labels[100]).toEqual(
+      expect.objectContaining({ session: 'Halted', sessionWidth: 36 }),
+    );
+  });
 });

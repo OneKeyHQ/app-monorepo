@@ -1331,6 +1331,56 @@ function drawCrosshairPrice(
   }
 }
 
+// The scrub card: its usual width, the gap to its text and to the plot edges.
+const SCRUB_TOOLTIP_WIDTH = 120;
+const SCRUB_TOOLTIP_PADDING = 8;
+const SCRUB_TOOLTIP_INSET = 8;
+const SCRUB_TOOLTIP_ELLIPSIS = '…';
+
+/**
+ * Measures each session row in the tooltip's font so the card can widen for
+ * a long translation (some locales spell "Trading halt" in 25+ letters). A row
+ * wider than the widest card the plot allows is cut to end in an ellipsis.
+ * Runs on the JS thread; the worklet only reads the result.
+ */
+export function fitNativeScrubSessionLabels(
+  scrub: ILightweightChartConfig['nativeScrubOptions'],
+  measure: (text: string) => number,
+  plotWidth: number,
+): ILightweightChartConfig['nativeScrubOptions'] {
+  if (!scrub) return scrub;
+  const maxTextWidth =
+    plotWidth - 2 * SCRUB_TOOLTIP_INSET - 2 * SCRUB_TOOLTIP_PADDING;
+  const fitted = new Map<string, { text: string; width: number }>();
+  const fit = (session: string) => {
+    const cached = fitted.get(session);
+    if (cached) return cached;
+    let text = session;
+    let width = measure(text);
+    if (width > maxTextWidth) {
+      const characters = Array.from(session);
+      do {
+        characters.pop();
+        text = `${characters.join('').trimEnd()}${SCRUB_TOOLTIP_ELLIPSIS}`;
+        width = measure(text);
+      } while (characters.length > 0 && width > maxTextWidth);
+    }
+    const result = { text, width };
+    fitted.set(session, result);
+    return result;
+  };
+  return {
+    ...scrub,
+    labels: Object.fromEntries(
+      Object.entries(scrub.labels).map(([time, label]) => {
+        if (!label.session) return [time, label];
+        const { text, width } = fit(label.session);
+        return [time, { ...label, session: text, sessionWidth: width }];
+      }),
+    ),
+  };
+}
+
 function drawScrubTooltip(
   scene: INativeChartScene,
   point: IHoverPoint,
@@ -1343,7 +1393,14 @@ function drawScrubTooltip(
   const { commands, customPaintStyles } = overlay;
   const label = scrub?.labels[point.time];
   if (scrub && scrub.showTooltip !== false && label) {
-    const width = 120;
+    // Wider for a long session row, never wider than the plot allows.
+    const width = Math.min(
+      Math.max(
+        SCRUB_TOOLTIP_WIDTH,
+        (label.sessionWidth ?? 0) + 2 * SCRUB_TOOLTIP_PADDING,
+      ),
+      Math.max(SCRUB_TOOLTIP_WIDTH, scene.plot.width - 2 * SCRUB_TOOLTIP_INSET),
+    );
     const sessionRowHeight = label.session ? 16 : 0;
     let height = 30;
     if (label.price !== undefined) height = scrub.largePrice ? 52 : 48;

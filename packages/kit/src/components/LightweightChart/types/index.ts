@@ -78,10 +78,17 @@ export type ILightweightSecondaryLineChart = [number, number | null][];
 
 export interface ILightweightChartNativeScrubOptions {
   // `session` is an optional row between the time and the price, drawn in
-  // `sessionColor` (the time color when omitted).
+  // `sessionColor` (the time color when omitted). `sessionWidth` is its
+  // measured width, filled in by the native chart so the card can widen.
   labels: Record<
     string,
-    { time: string; session?: string; sessionColor?: string; price?: string }
+    {
+      time: string;
+      session?: string;
+      sessionColor?: string;
+      sessionWidth?: number;
+      price?: string;
+    }
   >;
   backgroundColor: string;
   borderColor: string;

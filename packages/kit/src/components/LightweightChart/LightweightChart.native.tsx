@@ -46,6 +46,7 @@ import { useChartConfig } from './hooks/useChartConfig';
 import {
   buildNativeChartCrosshair,
   buildNativeChartScene,
+  fitNativeScrubSessionLabels,
   getNativeChartHover,
 } from './native/chartScene';
 import { useChartTypeface } from './native/useChartTypeface';
@@ -131,7 +132,8 @@ export function LightweightChart(
         fontFamily: FONT_FAMILY,
         fontSize: 12,
         locale: config.locale ?? 'en',
-        requiredText: `${config.referenceLine?.title ?? ''}${sessionCharacters}`,
+        // The ellipsis ends a session row too long for the card.
+        requiredText: `${config.referenceLine?.title ?? ''}${sessionCharacters}…`,
       }),
     [config.locale, config.referenceLine?.title, sessionCharacters],
   );
@@ -178,6 +180,15 @@ export function LightweightChart(
         },
       }),
     [config, width, height, axisFont, digitWidth, referenceFont, timeAxisFont],
+  );
+  const scrubOptions = useMemo(
+    () =>
+      fitNativeScrubSessionLabels(
+        nativeScrubOptions,
+        (text) => timeFont.measureText(text).width,
+        scene.plot.width,
+      ),
+    [nativeScrubOptions, timeFont, scene.plot.width],
   );
   const { textSubduedColor, lineColor } = config.theme;
   const gridColor = config.horzLineColor ?? '#E5E5EA';
@@ -257,7 +268,7 @@ export function LightweightChart(
             scene,
             touch.value.x,
             touch.value.y,
-            nativeScrubOptions,
+            scrubOptions,
             pulseLastPoint,
           )
         : { commands: [], customPaintStyles: scene.customPaintStyles };
@@ -269,7 +280,7 @@ export function LightweightChart(
       });
     },
     [active, touch, resources],
-    [scene, width, height, nativeScrubOptions, pulseLastPoint],
+    [scene, width, height, scrubOptions, pulseLastPoint],
     onSkiaError,
   );
   const onHoverRef = useRef(onHover);
