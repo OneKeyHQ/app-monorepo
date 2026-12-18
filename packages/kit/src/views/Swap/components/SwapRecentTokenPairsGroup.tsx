@@ -55,16 +55,23 @@ const RecentTokenPairChip = ({
   onLayout?: (event: LayoutChangeEvent) => void;
   // Lets a pair wider than the row shrink to it, truncating its symbols
   fillRow?: boolean;
-  // Out of sight: kept from keyboard focus and screen readers. Taps can't
-  // reach it, as it sits past the clipping.
+  // Out of sight: kept from keyboard focus and screen readers
   unseen?: boolean;
 }) => {
-  const interactiveProps =
+  // Presses stay on even while `unseen`: a pair past the clipping can't be
+  // tapped anyway, and `unseen` trails layout by a few frames on web, so a
+  // pair that just moved into view would otherwise ignore taps for a moment
+  const pressProps = onPress
+    ? ({
+        hoverStyle: { bg: '$bgHover' },
+        pressStyle: { bg: '$bgActive' },
+        onPress: () => onPress(tokenPair),
+      } as const)
+    : undefined;
+  const focusProps =
     onPress && !unseen
       ? ({
           role: 'button',
-          hoverStyle: { bg: '$bgHover' },
-          pressStyle: { bg: '$bgActive' },
           focusable: true,
           focusVisibleStyle: {
             outlineColor: '$focusRing',
@@ -72,7 +79,6 @@ const RecentTokenPairChip = ({
             outlineWidth: 2,
             outlineOffset: 2,
           },
-          onPress: () => onPress(tokenPair),
         } as const)
       : undefined;
   return (
@@ -89,7 +95,8 @@ const RecentTokenPairChip = ({
       borderColor="$borderSubdued"
       onLayout={onLayout}
       aria-hidden={unseen || undefined}
-      {...interactiveProps}
+      {...pressProps}
+      {...focusProps}
     >
       <YStack borderWidth={2} borderRadius="$full" borderColor="$bg" my="$-0.5">
         <Token
