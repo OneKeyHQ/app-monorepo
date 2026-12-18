@@ -9,6 +9,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import {
   COMPOSABLE_COW_POLLER_ADDRESS,
   COW_VAULT_RELAYER_ADDRESS,
+  ESwapTwapOrderStatus,
   ESwapTwapPartStatus,
   type ISwapTwapEvmTx,
   type ISwapTwapLocalOrder,
@@ -383,6 +384,98 @@ describe('TWAP order details', () => {
     });
     expect(mockPop).not.toHaveBeenCalled();
     expect(mockSend).not.toHaveBeenCalled();
+  });
+
+  it('keeps the first part in progress and the next time stable on the first indexed response', async () => {
+    const createdAt = new Date(2026, 11, 17, 17, 47).getTime();
+    jest.setSystemTime(createdAt + 10_000);
+    mockInitialOrder = { ...mockOrder, createdAt, numberOfParts: 2 };
+    mockSnapshot = mockInitialOrder;
+    const refresh = Promise.withResolvers<ISwapTwapLocalOrder[]>();
+    jest
+      .spyOn(backgroundApiProxy.serviceSwap, 'refreshTwapOrders')
+      .mockReturnValueOnce(refresh.promise);
+    await act(async () => {
+      render(<TwapOrderDetailModal />);
+    });
+    const assertCurrentPart = () => {
+      expect(
+        screen.getAllByText(ETranslations.Limit_order_status_open),
+      ).toHaveLength(2);
+      expect(screen.getAllByText(ETranslations.global_pending)).toHaveLength(1);
+      expect(screen.getByText(/^18:47 · /)).toBeTruthy();
+    };
+    assertCurrentPart();
+    // The indexed schedule starts a few seconds later than the local draft.
+    jest.setSystemTime(createdAt + 17_000);
+    const state = resolveTwapEffectiveOrderState({
+      ...mockInitialOrder,
+      createdAt: createdAt + 12_000,
+    });
+    const parts = state.parts.map((part) => ({
+      ...part,
+      status: ESwapTwapPartStatus.PENDING,
+    }));
+    await act(async () => {
+      refresh.resolve([
+        { ...mockInitialOrder, lastState: { ...state, active: true, parts } },
+      ]);
+    });
+    assertCurrentPart();
+    expect(parts[0].status).toBe(ESwapTwapPartStatus.PENDING);
+    expect(mockSend).not.toHaveBeenCalled();
+  });
+
+  it('shows a completed part while cancellation is pending', async () => {
+    const state = resolveTwapEffectiveOrderState(mockOrder);
+    mockSnapshot = {
+      ...mockOrder,
+      cancelTxId: '0xcancel',
+      lastState: {
+        ...state,
+        filledParts: 1,
+        parts: [
+          { ...state.parts[0], status: 'success', executedBuyAmount: '420000' },
+          ...state.parts.slice(1),
+        ],
+      },
+    };
+    await act(async () => {
+      render(<TwapOrderDetailModal />);
+    });
+    expect(
+      screen.getByText(ETranslations.Limit_order_status_filled),
+    ).toBeTruthy();
+    expect(screen.getByText('0.5 USDT → 0.42 USDC')).toBeTruthy();
+    expect(screen.getAllByText(ETranslations.global_pending)).toHaveLength(5);
+    expect(
+      screen
+        .getByTestId('swap-twap-detail-cancel-btn')
+        .getAttribute('aria-busy'),
+    ).toBe('true');
+  });
+
+  it('shows expired parts as skipped without changing the expired parent', async () => {
+    const state = resolveTwapEffectiveOrderState(mockOrder);
+    mockSnapshot = {
+      ...mockOrder,
+      lastState: {
+        ...state,
+        status: ESwapTwapOrderStatus.EXPIRED,
+        parts: state.parts.map((part) => ({ ...part, status: 'expired' })),
+      },
+    };
+    await act(async () => {
+      render(<TwapOrderDetailModal />);
+    });
+    expect(
+      screen.getByText(ETranslations.Limit_order_status_expired),
+    ).toBeTruthy();
+    expect(screen.getAllByText(ETranslations.label_skipped)).toHaveLength(6);
+    expect(
+      screen.getAllByText(ETranslations.swap_twap_skip_reason_not_filled__desc),
+    ).toHaveLength(6);
+    expect(screen.queryByText(ETranslations.global_pending)).toBeNull();
   });
 
   it('shows the list warning and progress before the first refresh and keeps the fee line in place', async () => {

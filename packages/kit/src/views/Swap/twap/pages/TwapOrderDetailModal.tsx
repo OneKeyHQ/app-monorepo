@@ -256,6 +256,8 @@ function TwapOrderDetailContent({
       if (currentOrder) {
         setAllOrders(refreshedOrders);
         setOrder(currentOrder);
+        // The first indexed window may start after the last countdown tick.
+        setNowMs(Date.now());
         setLoadPhase('ready');
         const [tokenDetailsRes, allowanceRes] = await Promise.allSettled([
           backgroundApiProxy.serviceSwap.fetchSwapTokenDetails({
@@ -317,8 +319,8 @@ function TwapOrderDetailContent({
   }, [loadOrderData]);
 
   const effectiveState = useMemo(
-    () => (order ? resolveTwapEffectiveOrderState(order) : undefined),
-    [order],
+    () => (order ? resolveTwapEffectiveOrderState(order, nowMs) : undefined),
+    [nowMs, order],
   );
 
   const isEnded = useMemo(
@@ -777,16 +779,16 @@ function TwapOrderDetailContent({
       title = intl.formatMessage({
         id: ETranslations.swap_twap_no_parts_filled__title,
       });
-    } else {
+    } else if (progress.skippedParts > 0) {
       title = intl.formatMessage(
         { id: ETranslations.swap_twap_parts_skipped__title },
-        {
-          count: Math.max(
-            1,
-            effectiveState.numberOfParts - effectiveState.filledParts,
-          ),
-        },
+        { count: progress.skippedParts },
       );
+    } else {
+      // A partially filled order may have been cancelled before the rest ran.
+      title = intl.formatMessage({
+        id: ETranslations.Limit_order_history_status_partially_filled,
+      });
     }
     const unsoldTokenText = `${unsoldFormatted} ${order.fromToken.symbol}`;
     const description = canRevokeUnusedAllowance
@@ -1054,10 +1056,10 @@ function TwapOrderDetailContent({
             overflow="hidden"
           >
             {effectiveState.parts.map((part, idx) => {
-              const effectivePartStatus = part.status;
-              const hasPartWarning =
-                effectivePartStatus === ESwapTwapPartStatus.PENDING &&
-                nextPartWarning?.partNumber === part.index;
+              const hasPartWarning = nextPartWarning?.partNumber === part.index;
+              const effectivePartStatus = hasPartWarning
+                ? ESwapTwapPartStatus.PENDING
+                : part.status;
               const partBadge = getTwapPartStatusBadgeConfig(
                 effectivePartStatus,
                 hasPartWarning,

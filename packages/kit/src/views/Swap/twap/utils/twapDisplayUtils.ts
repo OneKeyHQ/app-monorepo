@@ -540,11 +540,55 @@ export function evaluateTwapNextPartWarning({
   return undefined;
 }
 
+interface ITwapDisplayPart extends ISwapTwapOrderPart {
+  status: ESwapTwapPartStatus;
+}
+
+interface ITwapDisplayState extends ISwapTwapOrderState {
+  parts: ITwapDisplayPart[];
+}
+
+function getTwapDisplayPartStatus(
+  part: ISwapTwapOrderPart,
+  orderStatus: ESwapTwapOrderStatus,
+  nowSeconds: number,
+): ESwapTwapPartStatus {
+  switch (part.status) {
+    case 'success':
+      return ESwapTwapPartStatus.FILLED;
+    case 'expired':
+      return ESwapTwapPartStatus.SKIPPED;
+    case 'canceled':
+      return ESwapTwapPartStatus.CANCELLED;
+    case ESwapTwapPartStatus.PENDING:
+      // The API reports both scheduled and open parts as pending. The window
+      // includes validTo. Only an explicit result can end a part.
+      return orderStatus === ESwapTwapOrderStatus.OPEN &&
+        part.validFrom <= nowSeconds &&
+        nowSeconds <= part.validTo
+        ? ESwapTwapPartStatus.OPEN
+        : ESwapTwapPartStatus.PENDING;
+    default:
+      return part.status;
+  }
+}
+
 export function resolveTwapEffectiveOrderState(
   order: ISwapTwapLocalOrder,
-): ISwapTwapOrderState {
-  if (order.lastState) {
-    return order.lastState;
+  nowMs = Date.now(),
+): ITwapDisplayState {
+  const state = order.lastState;
+  if (state) {
+    // The raw snapshot also drives funding and approval checks. Only project
+    // its parts for the order list, detail and cancellation summary.
+    const nowSeconds = Math.floor(nowMs / 1000);
+    return {
+      ...state,
+      parts: state.parts.map((part) => ({
+        ...part,
+        status: getTwapDisplayPartStatus(part, state.status, nowSeconds),
+      })),
+    };
   }
   const totalAtoms = new BigNumber(order.fromTokenAmount || '0')
     .shiftedBy(order.fromToken.decimals)
@@ -555,7 +599,7 @@ export function resolveTwapEffectiveOrderState(
     Math.max(1, order.numberOfParts),
   );
   const t0 = Math.floor(order.createdAt / 1000);
-  const parts: ISwapTwapOrderPart[] = Array.from(
+  const parts: ITwapDisplayPart[] = Array.from(
     { length: order.numberOfParts },
     (_, idx) => ({
       index: idx + 1,

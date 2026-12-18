@@ -3,6 +3,7 @@ import { createIntl } from 'react-intl';
 import enMessages from '@onekeyhq/shared/src/locale/json/en_US.json';
 import frMessages from '@onekeyhq/shared/src/locale/json/fr_FR.json';
 import zhMessages from '@onekeyhq/shared/src/locale/json/zh_CN.json';
+import { getSwapTwapOrderProgress } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import {
   ESwapTwapOrderStatus,
   ESwapTwapPartStatus,
@@ -10,6 +11,7 @@ import {
 } from '@onekeyhq/shared/types/swap/twapTypes';
 import type {
   ISwapTwapLocalOrder,
+  ISwapTwapOrderPart,
   ISwapTwapQuoteResult,
 } from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
@@ -375,6 +377,96 @@ describe('twapDisplayUtils', () => {
     expect(
       resolveTwapEffectiveOrderState({ ...cancelling, lastState: cancelled }),
     ).toEqual(cancelled);
+  });
+
+  describe('cached and refreshed TWAP parts', () => {
+    const order: ISwapTwapLocalOrder = {
+      id: 'display',
+      networkId: 'evm--1',
+      userAddress: '0x01',
+      twapSalt: '0x02',
+      twapStaticInput: '0x03',
+      createTxId: '0x04',
+      createdAt: 1_700_000_000_000,
+      fromToken: usdcToken,
+      toToken: wbtcToken,
+      fromTokenAmount: '6',
+      numberOfParts: 6,
+      timeBetweenParts: 60,
+      priceProtectionPercent: 5,
+    };
+    const state = resolveTwapEffectiveOrderState(order);
+
+    it('renders current and SDK statuses alike without rewriting the cached order', () => {
+      const statuses: ISwapTwapOrderPart['status'][] = [
+        'success',
+        'expired',
+        'canceled',
+        ESwapTwapPartStatus.FILLED,
+        ESwapTwapPartStatus.SKIPPED,
+        ESwapTwapPartStatus.CANCELLED,
+      ];
+      const lastState = {
+        ...state,
+        status: ESwapTwapOrderStatus.PARTIALLY_FILLED,
+        filledParts: 2,
+        parts: state.parts.map((part, index) => ({
+          ...part,
+          status: statuses[index],
+        })),
+      };
+      const display = resolveTwapEffectiveOrderState({ ...order, lastState });
+      expect(display.parts.map((part) => part.status)).toEqual([
+        'filled',
+        'skipped',
+        'cancelled',
+        'filled',
+        'skipped',
+        'cancelled',
+      ]);
+      expect(getSwapTwapOrderProgress(display)).toMatchObject({
+        skippedParts: 2,
+        remainingParts: 0,
+      });
+      expect(lastState.parts.map((part) => part.status)).toEqual(statuses);
+    });
+
+    it('uses the inclusive execution window without predicting fills or changing funding', () => {
+      const lastState = {
+        ...state,
+        active: true,
+        parts: state.parts.map((part) => ({
+          ...part,
+          validTo: part.validFrom + 59,
+          status: ESwapTwapPartStatus.PENDING,
+        })),
+      };
+      const cached = { ...order, lastState };
+      const at = (ms: number) =>
+        resolveTwapEffectiveOrderState(cached, order.createdAt + ms);
+      expect(at(-1).parts[0].status).toBe(ESwapTwapPartStatus.PENDING);
+      expect(at(0).parts[0].status).toBe(ESwapTwapPartStatus.OPEN);
+      expect(at(59_999).parts[0].status).toBe(ESwapTwapPartStatus.OPEN);
+      expect(at(60_000).parts[0].status).toBe(ESwapTwapPartStatus.PENDING);
+      expect(at(60_000).parts[1].status).toBe(ESwapTwapPartStatus.OPEN);
+      expect(getSwapTwapOrderProgress(at(0))).toMatchObject({
+        nextPartTime: state.parts[1].validFrom,
+        remainingParts: 6,
+        unsoldSellAmount: '6000000',
+      });
+      expect(
+        evaluateTwapNextPartWarning({
+          order: cached,
+          allowance: '0',
+          retainedAllowance: '3',
+        }),
+      ).toMatchObject({
+        kind: 'allowance',
+        partNumber: 1,
+        unsoldAmount: '6',
+        deficitDisplayAmount: '9 USDC',
+      });
+    });
   });
 
   it('localizes the next part countdown', () => {

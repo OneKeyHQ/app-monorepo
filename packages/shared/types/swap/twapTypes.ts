@@ -18,7 +18,7 @@ export const SWAP_TWAP_MAX_INTERVAL_SECONDS = 365 * 24 * 60 * 60;
 export const SWAP_TWAP_MIN_PROTECTION_PERCENT = 0.1;
 export const SWAP_TWAP_MAX_PROTECTION_PERCENT = 50;
 
-// The orders endpoint maps parent orders to EExchangeState. Parts use SDK statuses.
+// The orders endpoint maps parent orders to EExchangeState.
 export enum ESwapTwapOrderStatus {
   OPEN = 'pending',
   FILLED = 'success',
@@ -27,6 +27,7 @@ export enum ESwapTwapOrderStatus {
   CANCELLED = 'canceled',
 }
 
+// SDK statuses used for display and by older cached orders.
 export enum ESwapTwapPartStatus {
   PENDING = 'pending',
   OPEN = 'open',
@@ -140,7 +141,8 @@ export interface ISwapTwapOrderPart {
   validFrom: number;
   validTo: number;
   orderUid: string;
-  status: ESwapTwapPartStatus;
+  // Current responses use pending, success, expired and canceled.
+  status: ESwapTwapPartStatus | 'success' | 'expired' | 'canceled';
   reason?: ESwapTwapPartSkipReason;
   sellAmount: string;
   buyAmount: string;
