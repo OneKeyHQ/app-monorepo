@@ -7,6 +7,7 @@ import { act, fireEvent, render } from '@testing-library/react';
 
 import { AppPager } from '@onekeyhq/kit/src/components/AppPager';
 import { AppPagerPageContext } from '@onekeyhq/kit/src/components/AppPager/context';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { MarketDetailPager } from './MarketDetailPager';
 
@@ -29,7 +30,7 @@ jest.mock('@onekeyhq/components', () => ({
 }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isNative: true, isNativeAndroid: true },
+  default: { isNative: true, isNativeAndroid: true, isNativeIOS: false },
 }));
 jest.mock('react-native', () => ({
   View: ({
@@ -111,6 +112,51 @@ jest.mock('react-native-pager-view', () => {
     ),
   };
 });
+
+it.each(['ios', 'android'])(
+  'enables smooth headers before measuring native tabs only on iOS (%s)',
+  (platform) => {
+    const isIOS = platform === 'ios';
+    const ios = jest.replaceProperty(platformEnv, 'isNativeIOS', isIOS);
+    const android = jest.replaceProperty(
+      platformEnv,
+      'isNativeAndroid',
+      !isIOS,
+    );
+    const items = [
+      { key: 'positions', title: 'Positions' },
+      { key: 'orders', title: 'Orders' },
+    ];
+    try {
+      const { getByTestId } = render(
+        <AppPager
+          testID="pro-pager"
+          pages={items.map(({ key, title }) => ({
+            key,
+            name: title,
+            children: title,
+          }))}
+          renderHeader={() => <span>Order book</span>}
+          nativeTabBar={{ items }}
+        />,
+      );
+      const pager = getByTestId('native-pager');
+      expect(pager.dataset.smooth).toBe(String(isIOS));
+      expect(pager.style.opacity).toBe('0');
+      const measure = (id: string, height: number) =>
+        act(() =>
+          mockLayouts[id]({ nativeEvent: { layout: { width: 402, height } } }),
+        );
+      measure('pro-pager-container', 704);
+      measure('pro-header', 573);
+      expect(pager.dataset.smooth).toBe('true');
+      expect(pager.style.opacity).toBe('1');
+    } finally {
+      ios.restore();
+      android.restore();
+    }
+  },
+);
 
 it.each([
   [undefined, 44],
