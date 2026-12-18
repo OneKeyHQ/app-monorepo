@@ -31,12 +31,14 @@ jest.mock('@onekeyhq/components', () => {
     onPress,
     onKeyDown,
     tabIndex,
+    hotKey,
   }: {
     children?: ReactNode;
     testID?: string;
     onPress?: () => void;
     onKeyDown?: (event: unknown) => void;
     tabIndex?: number;
+    hotKey?: boolean;
   }) {
     if (onPress) {
       return (
@@ -44,6 +46,7 @@ jest.mock('@onekeyhq/components', () => {
           role="button"
           tabIndex={tabIndex}
           data-testid={testID}
+          data-hot-key={hotKey ? 'true' : undefined}
           onClick={onPress}
           onKeyDown={onKeyDown}
         >
@@ -215,7 +218,9 @@ describe('StockTokenProtectionsContent', () => {
       />,
     );
 
-    fireEvent.click(screen.getByTestId('stock-protections-back'));
+    const backButton = screen.getByTestId('stock-protections-back');
+    expect(backButton.getAttribute('data-hot-key')).toBe('true');
+    fireEvent.click(backButton);
     expect(onBack).toHaveBeenCalledTimes(1);
 
     rerender(

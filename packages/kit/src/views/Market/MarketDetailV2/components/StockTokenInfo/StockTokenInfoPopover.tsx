@@ -469,6 +469,7 @@ export function StockTokenInfoPopover({ label }: { label?: ReactNode }) {
                 accessibilityLabel={intl.formatMessage({
                   id: ETranslations.global_back,
                 })}
+                hotKey
                 onPress={goBack}
               />
             </Stack>

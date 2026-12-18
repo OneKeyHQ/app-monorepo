@@ -92,6 +92,7 @@ export function StockTokenProtectionsContent({
               accessibilityLabel={intl.formatMessage({
                 id: ETranslations.global_back,
               })}
+              hotKey
               position="absolute"
               left={0}
               zIndex={1}

@@ -47,7 +47,12 @@ jest.mock('@onekeyhq/components', () => {
       });
     }, [onLayout]);
     return onPress ? (
-      <button type="button" data-testid={testID} onClick={onPress}>
+      <button
+        type="button"
+        data-testid={testID}
+        data-hot-key={hotKey ? 'true' : undefined}
+        onClick={onPress}
+      >
         {children}
       </button>
     ) : (
@@ -277,7 +282,9 @@ describe('StockTokenInfoPopover dividends page', () => {
     ).toBe(String(MOCK_INFO_PAGE_HEIGHT));
     expect(screen.queryByTestId('content-back')).toBeNull();
 
-    fireEvent.click(screen.getByTestId('stock-token-info-back'));
+    const backButton = screen.getByTestId('stock-token-info-back');
+    expect(backButton.getAttribute('data-hot-key')).toBe('true');
+    fireEvent.click(backButton);
     expect(screen.getByTestId('stock-token-info-content')).toBeTruthy();
     expect(screen.getByTestId('popover-title').textContent).toBe(
       'trade_stocks.token_details',
@@ -357,7 +364,9 @@ describe('StockTokenInfoPopover tokenholder protections page', () => {
     ).toBe('100%');
     expect(screen.queryByTestId('protections-back')).toBeNull();
 
-    fireEvent.click(screen.getByTestId('stock-token-info-back'));
+    const backButton = screen.getByTestId('stock-token-info-back');
+    expect(backButton.getAttribute('data-hot-key')).toBe('true');
+    fireEvent.click(backButton);
     expect(screen.getByTestId('stock-token-info-content')).toBeTruthy();
     expect(screen.getByTestId('popover-title').textContent).toBe(
       'trade_stocks.token_details',
