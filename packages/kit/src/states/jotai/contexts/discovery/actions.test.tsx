@@ -63,6 +63,13 @@ const mockGetDiscoveryBookmarkData = jest.fn(
   async (_options?: unknown): Promise<IBrowserBookmark[]> => [],
 );
 const mockSwrCacheSet = jest.fn<void, [string, unknown]>();
+// Stands in for the background check. The phrase is the public BIP39 test
+// vector.
+const TEST_MNEMONIC =
+  'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+const mockIsWalletSecretSearchInput = jest.fn(
+  async (input: string) => input === TEST_MNEMONIC,
+);
 
 jest.mock('@onekeyhq/components', () => ({
   Toast: {
@@ -176,6 +183,8 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
       fetchDiscoveryHomePageData: () => mockFetchDiscoveryHomePageData(),
       getBookmarkData: (options: unknown) =>
         mockGetDiscoveryBookmarkData(options),
+      isWalletSecretSearchInput: (input: string) =>
+        mockIsWalletSecretSearchInput(input),
     },
   },
 }));
@@ -1242,6 +1251,133 @@ describe('useBrowserTabActions', () => {
     expect(
       result.current.tabs.some((tab) => tab.url.includes('google.com/search')),
     ).toBe(false);
+  });
+
+  it('opens no web search for text that is a wallet credential', async () => {
+    const { result } = renderHook(
+      () => {
+        const actions = useBrowserAction().current;
+        const [webTabs] = useWebTabsAtom();
+
+        return {
+          actions,
+          tabs: webTabs.tabs,
+        };
+      },
+      {
+        wrapper: createWrapper(),
+      },
+    );
+    const tabsBefore = result.current.tabs;
+
+    let opened!: boolean | void;
+    await act(async () => {
+      opened = await result.current.actions.gotoSite({
+        id: 'tab-1',
+        url: TEST_MNEMONIC,
+        title: TEST_MNEMONIC,
+      });
+    });
+
+    expect(opened).toBe(false);
+    expect(mockIsWalletSecretSearchInput).toHaveBeenCalledWith(TEST_MNEMONIC);
+    expect(result.current.tabs).toEqual(tabsBefore);
+    expect(mockCrossWebviewLoadUrl).not.toHaveBeenCalled();
+  });
+
+  it('still opens a web search for ordinary text', async () => {
+    const { result } = renderHook(
+      () => {
+        const actions = useBrowserAction().current;
+        const [webTabs] = useWebTabsAtom();
+
+        return {
+          actions,
+          tabs: webTabs.tabs,
+        };
+      },
+      {
+        wrapper: createWrapper(),
+      },
+    );
+
+    let opened!: boolean | void;
+    await act(async () => {
+      opened = await result.current.actions.gotoSite({
+        id: 'tab-1',
+        url: 'how to stake eth',
+        title: 'how to stake eth',
+      });
+    });
+
+    expect(opened).toBe(true);
+    expect(mockIsWalletSecretSearchInput).toHaveBeenCalledWith(
+      'how to stake eth',
+    );
+    expect(mockCrossWebviewLoadUrl).toHaveBeenCalledWith({
+      url: 'https://www.google.com/search?q=how%20to%20stake%20eth',
+      tabId: 'tab-1',
+    });
+  });
+
+  it('drops a web search whose check answers after the tab opened something else', async () => {
+    const { result } = renderHook(() => useBrowserAction().current, {
+      wrapper: createWrapper(),
+    });
+    let answerCheck: (isWalletSecret: boolean) => void = () => {};
+    mockIsWalletSecretSearchInput.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          answerCheck = resolve;
+        }),
+    );
+    const url = 'https://example.com/page';
+
+    let searched!: Promise<boolean | void>;
+    await act(async () => {
+      searched = result.current.gotoSite({
+        id: 'tab-1',
+        url: 'how to stake eth',
+        title: 'how to stake eth',
+      });
+      await result.current.gotoSite({ id: 'tab-1', url, title: 'Example' });
+    });
+    let opened!: boolean | void;
+    await act(async () => {
+      answerCheck(false);
+      opened = await searched;
+    });
+
+    expect(opened).toBe(false);
+    expect(mockCrossWebviewLoadUrl).toHaveBeenCalledTimes(1);
+    expect(mockCrossWebviewLoadUrl).toHaveBeenCalledWith({
+      url,
+      tabId: 'tab-1',
+    });
+  });
+
+  it('opens a URL without asking whether it is a wallet credential', async () => {
+    const { result } = renderHook(() => useBrowserAction().current, {
+      wrapper: createWrapper(),
+    });
+    // A transaction hash in a URL has the shape of a private key.
+    const url = `https://example.com/tx?hash=0x${'0'.repeat(63)}1`;
+
+    let opened!: boolean | void;
+    await act(async () => {
+      opened = await result.current.gotoSite({
+        id: 'tab-1',
+        url,
+        title: 'Example',
+      });
+    });
+
+    expect(opened).toBe(true);
+    expect(mockIsWalletSecretSearchInput).not.toHaveBeenCalled();
+    expect(mockCrossWebviewLoadUrl).toHaveBeenCalledWith({
+      url,
+      tabId: 'tab-1',
+    });
   });
 
   it('hydrates browser tab data before opening a desktop search result from cold start', async () => {

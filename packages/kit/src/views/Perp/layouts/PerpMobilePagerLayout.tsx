@@ -77,6 +77,8 @@ import {
   getMobileInfoPanelTab,
 } from './perpMobileTabName';
 
+export { PerpMobileLayout } from './PerpMobileLayout';
+
 const noopLayout = () => {};
 
 // The first screen above the info tabs. The pager collapses it natively as a

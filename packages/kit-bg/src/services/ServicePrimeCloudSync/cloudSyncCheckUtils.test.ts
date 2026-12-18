@@ -23,10 +23,13 @@ describe('cloudSyncCheckUtils', () => {
     clock.mockRestore();
   });
 
-  it('allows full checks to discover public accounts and BotWallet records', () => {
+  it('restricts wallet-scoped types in full checks while still discovering BotWallet and global records', () => {
     expect(buildOnlyCheckLocalDataTypes({ isFullDBChecking: true })).toEqual([
       EPrimeCloudSyncDataType.Lock,
       EPrimeCloudSyncDataType.Wallet,
+      EPrimeCloudSyncDataType.Account,
+      EPrimeCloudSyncDataType.IndexedAccount,
+      EPrimeCloudSyncDataType.QrWallet,
     ]);
   });
 
@@ -40,7 +43,7 @@ describe('cloudSyncCheckUtils', () => {
     expect(dataTypes).toContain(EPrimeCloudSyncDataType.Account);
   });
 
-  it('matches the server missing-record filter for a second device with no accounts', () => {
+  it('matches the server missing-record filter so non-local wallets and scattered accounts return 0 bytes', () => {
     const remote = Array.from({ length: 60 }, (_, index) => [
       {
         key: `account-${index}`,
@@ -59,11 +62,21 @@ describe('cloudSyncCheckUtils', () => {
         dataType: EPrimeCloudSyncDataType.Wallet,
         isDeleted: false,
       },
+      {
+        key: 'qr-wallet',
+        dataType: EPrimeCloudSyncDataType.QrWallet,
+        isDeleted: false,
+      },
       { key: 'lock', dataType: EPrimeCloudSyncDataType.Lock, isDeleted: false },
       {
         key: 'deleted-account',
         dataType: EPrimeCloudSyncDataType.Account,
         isDeleted: true,
+      },
+      {
+        key: 'bookmark-1',
+        dataType: EPrimeCloudSyncDataType.BrowserBookmark,
+        isDeleted: false,
       },
     );
     const localKeys = new Set<string>();
@@ -80,7 +93,13 @@ describe('cloudSyncCheckUtils', () => {
           !item.isDeleted,
       );
     };
-    expect(updatedFor(true)).toEqual(remote.slice(0, 120));
+    expect(updatedFor(true)).toEqual([
+      {
+        key: 'bookmark-1',
+        dataType: EPrimeCloudSyncDataType.BrowserBookmark,
+        isDeleted: false,
+      },
+    ]);
     expect(updatedFor(false)).toEqual([]);
   });
 });
