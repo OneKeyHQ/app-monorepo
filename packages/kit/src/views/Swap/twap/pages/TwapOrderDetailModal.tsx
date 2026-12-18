@@ -21,7 +21,6 @@ import {
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
-import { Token } from '@onekeyhq/kit/src/components/Token';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import {
@@ -63,6 +62,7 @@ import {
   ESwapTxHistoryStatus,
 } from '@onekeyhq/shared/types/swap/types';
 
+import { SwapTxHistoryAvatar } from '../../components/SwapTxHistoryListCell';
 import { useSwapAddressInfo } from '../../hooks/useSwapAccount';
 import { useSwapDepositEntryPress } from '../../hooks/useSwapDepositEntry';
 import { SwapProviderMirror } from '../../pages/SwapProviderMirror';
@@ -705,8 +705,6 @@ function TwapOrderDetailContent({
 
   const networkInfo = networkUtils.getLocalNetworkInfo(order.networkId);
   const networkName = networkInfo?.name ?? order.networkId;
-  const networkLogoUri =
-    order.fromToken.networkLogoURI ?? networkInfo?.logoURI ?? '';
 
   const soldFormatted = formatTwapAtomAmount(
     effectiveState.executedSellAmount,
@@ -865,14 +863,20 @@ function TwapOrderDetailContent({
           minHeight={44}
           py="$1"
         >
-          <XStack alignItems="center" gap="$3" flex={1}>
-            <Token
-              tokenImageUri={
-                effectiveState.fromTokenInfo?.logoURI || order.fromToken.logoURI
+          <XStack alignItems="center" gap="$8" flex={1}>
+            <SwapTxHistoryAvatar
+              fromUri={
+                effectiveState.fromTokenInfo?.logoURI ||
+                order.fromToken.logoURI ||
+                ''
               }
-              symbol={order.fromToken.symbol}
-              networkImageUri={networkLogoUri}
-              size="lg"
+              toUri={
+                effectiveState.toTokenInfo?.logoURI ||
+                order.toToken.logoURI ||
+                ''
+              }
+              fromSymbol={order.fromToken.symbol}
+              toSymbol={order.toToken.symbol}
             />
             <YStack flex={1}>
               <SizableText size="$bodyLgMedium" color="$text" numberOfLines={1}>

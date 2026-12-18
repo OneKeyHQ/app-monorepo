@@ -176,6 +176,9 @@ jest.mock('../../pages/SwapProviderMirror', () => ({
   SwapProviderMirror: ({ children }: PropsWithChildren) => children,
 }));
 jest.mock('@onekeyhq/kit/src/components/Token', () => ({ Token: () => null }));
+jest.mock('../../components/SwapTxHistoryListCell', () => ({
+  SwapTxHistoryAvatar: () => null,
+}));
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => () => ({
   pop: mockPop,
 }));
