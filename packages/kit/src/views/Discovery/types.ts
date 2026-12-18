@@ -28,8 +28,10 @@ export interface IGotoSiteFnParams {
   isInPlace?: boolean;
   id?: string;
   siteMode?: ESiteMode;
-  // A navigation the page itself reports, which is loading already.
-  isPageNavigation?: boolean;
+  // A link the app or a page opens, such as a bookmark or a page's navigation,
+  // not text the user typed or submitted. A localhost URL is not checked for a
+  // wallet credential then, only a web search is.
+  isLinkOpen?: boolean;
 }
 
 export interface IMatchDAppItemType {
@@ -39,6 +41,7 @@ export interface IMatchDAppItemType {
   clicks?: number;
   timestamp?: number;
   isNewWindow?: boolean;
+  isLinkOpen?: boolean;
 }
 
 export interface IOnWebviewNavigationFnParams {

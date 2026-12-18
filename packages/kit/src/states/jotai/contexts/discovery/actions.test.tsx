@@ -1497,6 +1497,59 @@ describe('useBrowserTabActions', () => {
     );
   });
 
+  // A bookmark, a history entry or a page's new-tab request opens with the
+  // link flag, typed or submitted text without it.
+  it.each([
+    ['opens a localhost link with a transaction hash as before', true],
+    ['opens nothing for the same text typed', undefined],
+  ])('%s', async (_, isLinkOpen) => {
+    // Local pages load only with the developer setting on.
+    (jotaiDefaultStore.get as jest.Mock).mockReturnValue({
+      enabled: true,
+      settings: {
+        allowLocalhostUrlInDAppBrowser: true,
+      },
+    });
+    mockRootNavigationRef.current.getRootState.mockReturnValue({
+      index: 0,
+      routes: [
+        {
+          name: ERootRoutes.Main,
+          state: { index: 0, routes: [{ name: ETabRoutes.Discovery }] },
+        },
+      ],
+    });
+    const { result } = renderHook(
+      () => {
+        const actions = useBrowserAction().current;
+        const [webTabs] = useWebTabsAtom();
+        return { actions, tabs: webTabs.tabs };
+      },
+      { wrapper: createWrapper() },
+    );
+    const url = `http://localhost:3000/tx/0x${TEST_HEX_KEY}`;
+
+    let opened!: boolean | void;
+    await act(async () => {
+      opened = await result.current.actions.handleOpenWebSiteAndWait({
+        webSite: { url, title: url, logo: undefined, sortIndex: undefined },
+        isLinkOpen,
+      });
+    });
+
+    if (isLinkOpen) {
+      expect(opened).toBe(true);
+      expect(mockIsWalletSecretSearchInput).not.toHaveBeenCalled();
+      expect(result.current.tabs.filter((tab) => tab.url === url)).toHaveLength(
+        1,
+      );
+    } else {
+      expect(opened).toBe(false);
+      expect(mockIsWalletSecretSearchInput).toHaveBeenCalledWith(url);
+      expect(result.current.tabs.some((tab) => tab.url === url)).toBe(false);
+    }
+  });
+
   it('opens a URL without asking whether it is a wallet credential', async () => {
     const { result } = renderHook(() => useBrowserAction().current, {
       wrapper: createWrapper(),

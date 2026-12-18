@@ -81,6 +81,7 @@ type IOpenWebSiteParams = {
   tabId?: string;
   webSite?: IMatchDAppItemType['webSite'];
   dApp?: IMatchDAppItemType['dApp'];
+  isLinkOpen?: IMatchDAppItemType['isLinkOpen'];
 };
 
 function loggerForEmptyData(tabs: IWebTab[], fnName: string) {
@@ -181,17 +182,17 @@ function isLocalhostUrlAllowedInDAppBrowser() {
 }
 
 // Whether `gotoSite` checks this input for a wallet credential before it opens
-// it: a web search, which it opens for anything that is not a URL, and any
-// input with a localhost host, which it opens as a page. A navigation the page
-// reports is no input: the page is loading already and its tab follows it, so
-// only a web search is checked there.
+// it: a web search, which it opens for anything that is not a URL, and text
+// with a localhost host that the user typed or submitted, which it opens as a
+// page. A link the app or a page opens, such as a bookmark, a history entry or
+// a page's navigation, is no typed text, so only a web search is checked there.
 export function shouldCheckBrowserInput(
   input: string,
-  options?: { isPageNavigation?: boolean },
+  options?: { isLinkOpen?: boolean },
 ): boolean {
   const allowLocalhostUrl = isLocalhostUrlAllowedInDAppBrowser();
   const isLocalhost = uriUtils.isLocalhostUrl(input);
-  if (isLocalhost && !options?.isPageNavigation) {
+  if (isLocalhost && !options?.isLinkOpen) {
     return true;
   }
   return (
@@ -1201,7 +1202,7 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
         siteMode,
         isNewWindow,
         isInPlace,
-        isPageNavigation,
+        isLinkOpen,
       }: IGotoSiteFnParams,
     ) => {
       if (url) {
@@ -1216,7 +1217,7 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
         const tabKey = id ?? '';
         pendingInputChecks.delete(tabKey);
         if (
-          shouldCheckBrowserInput(url, { isPageNavigation }) &&
+          shouldCheckBrowserInput(url, { isLinkOpen }) &&
           (await isInputWithheld(tabKey, url))
         ) {
           return false;
@@ -1312,7 +1313,7 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
     async (
       _,
       set,
-      { dApp, webSite, isNewWindow, tabId }: IMatchDAppItemType,
+      { dApp, webSite, isNewWindow, tabId, isLinkOpen }: IMatchDAppItemType,
     ) => {
       if (webSite) {
         let favicon: string | undefined;
@@ -1331,6 +1332,7 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
           title: webSite.title,
           favicon,
           isNewWindow,
+          isLinkOpen,
         });
       }
       if (dApp) {
@@ -1341,6 +1343,7 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
           dAppId: dApp.dappId,
           favicon: dApp.logo || dApp.originLogo,
           isNewWindow,
+          isLinkOpen,
         });
       }
     },
@@ -1350,7 +1353,13 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
     async (
       get,
       set,
-      { useCurrentWindow, tabId, webSite, dApp }: IOpenWebSiteParams,
+      {
+        useCurrentWindow,
+        tabId,
+        webSite,
+        dApp,
+        isLinkOpen,
+      }: IOpenWebSiteParams,
       awaitOpen: boolean,
     ) => {
       const url = dApp?.url ?? webSite?.url;
@@ -1413,6 +1422,7 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
           dApp,
           isNewWindow,
           tabId,
+          isLinkOpen,
         });
         if (opened) {
           this.setDisplayHomePage.call(set, false);
@@ -1562,7 +1572,7 @@ class ContextJotaiActionsDiscovery extends ContextJotaiActionsBase {
             isNewWindow,
             isInPlace,
             id: tab.id,
-            isPageNavigation: true,
+            isLinkOpen: true,
           });
         }
       }

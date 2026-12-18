@@ -43,11 +43,17 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/discovery', () => ({
     },
   }),
   // As in the browser with the developer setting for local URLs off.
-  shouldCheckBrowserInput: (input: string) => {
+  shouldCheckBrowserInput: (
+    input: string,
+    options?: { isLinkOpen?: boolean },
+  ) => {
     const uriUtils = jest.requireActual<
       typeof import('@onekeyhq/shared/src/utils/uriUtils')
     >('@onekeyhq/shared/src/utils/uriUtils');
-    return uriUtils.isLocalhostUrl(input) || uriUtils.isWebSearchInput(input);
+    if (uriUtils.isLocalhostUrl(input)) {
+      return !options?.isLinkOpen;
+    }
+    return uriUtils.isWebSearchInput(input);
   },
 }));
 jest.mock('./useWebTabs', () => ({
@@ -68,14 +74,22 @@ jest.mock('@onekeyhq/shared/src/utils/openUrlUtils', () => ({
   openUrlExternal: jest.fn(),
 }));
 
-const submit = (text: string, options?: { useSystemBrowser?: boolean }) => {
+const openWebSite = (
+  text: string,
+  enterMethod: EEnterMethod,
+  options?: { useSystemBrowser?: boolean },
+) => {
   const { result } = renderHook(() => useWebSiteHandler());
   result.current({
     webSite: { url: text, title: text, logo: undefined, sortIndex: undefined },
-    enterMethod: EEnterMethod.addressBar,
+    enterMethod,
     useSystemBrowser: options?.useSystemBrowser,
   });
 };
+
+// The submit of the search modal.
+const submit = (text: string, options?: { useSystemBrowser?: boolean }) =>
+  openWebSite(text, EEnterMethod.addressBar, options);
 
 // The exact URL row of the browser search list.
 const pressExactUrlRow = (url: string) => {
@@ -93,6 +107,32 @@ const pressExactUrlRow = (url: string) => {
     enterMethod: EEnterMethod.search,
   });
 };
+
+// Each entry for typed or submitted text, with what it passes at its call
+// site. The web search row checks its text before it opens the search URL.
+const TYPED_ENTRIES: [string, (url: string) => void][] = [
+  ['the search modal submit', (url) => submit(url)],
+  [
+    'Enter in the address bar popover or the Discover search box',
+    (url) => openWebSite(url, EEnterMethod.search),
+  ],
+  ['the exact URL row', pressExactUrlRow],
+];
+
+// Entries that open a saved or listed link.
+const LINK_ENTER_METHODS = [
+  EEnterMethod.banner,
+  EEnterMethod.trending,
+  EEnterMethod.dashboard,
+  EEnterMethod.history,
+  EEnterMethod.bookmark,
+  EEnterMethod.bookmarkInSearch,
+  EEnterMethod.historyInSearch,
+  EEnterMethod.externalNavigation,
+];
+
+// A local explorer link: the transaction hash has the shape of a private key.
+const LOCAL_TX_LINK = `http://localhost:3000/tx/0x${TEST_HEX_KEY}`;
 
 // Lets the answer of the check be handled.
 const settleCheck = () =>
@@ -165,11 +205,6 @@ describe('useWebSiteHandler', () => {
     ['a submit', `localhost/${TEST_MNEMONIC}`, submit],
     ['a submit', `http://localhost/${TEST_HEX_KEY}`, submit],
     ['the exact URL row', `http://localhost/${TEST_HEX_KEY}`, pressExactUrlRow],
-    [
-      'the exact URL row',
-      `http://localhost:3000/tx/0x${TEST_HEX_KEY}`,
-      pressExactUrlRow,
-    ],
   ])(
     'opens nothing for %s of localhost input that holds a wallet credential: %s',
     async (_, url, open) => {
@@ -177,6 +212,54 @@ describe('useWebSiteHandler', () => {
 
       await waitFor(() => {
         expect(mockIsWalletSecretSearchInput).toHaveBeenCalledWith(url);
+      });
+      await settleCheck();
+      expect(mockHandleOpenWebSite).not.toHaveBeenCalled();
+      expect(mockEnterDapp).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(TYPED_ENTRIES)(
+    'opens nothing for %s of a localhost URL that holds a key',
+    async (_, open) => {
+      open(LOCAL_TX_LINK);
+
+      await waitFor(() => {
+        expect(mockIsWalletSecretSearchInput).toHaveBeenCalledWith(
+          LOCAL_TX_LINK,
+        );
+      });
+      await settleCheck();
+      expect(mockHandleOpenWebSite).not.toHaveBeenCalled();
+      expect(mockEnterDapp).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(LINK_ENTER_METHODS)(
+    'opens a localhost link with a transaction hash from %s as before',
+    (enterMethod) => {
+      openWebSite(LOCAL_TX_LINK, enterMethod);
+
+      expect(mockIsWalletSecretSearchInput).not.toHaveBeenCalled();
+      expect(mockHandleOpenWebSite).toHaveBeenCalledWith(
+        expect.objectContaining({
+          webSite: expect.objectContaining({ url: LOCAL_TX_LINK }),
+          isLinkOpen: true,
+        }),
+      );
+      expect(mockEnterDapp).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each(LINK_ENTER_METHODS)(
+    'still opens no web search for a wallet credential from %s',
+    async (enterMethod) => {
+      openWebSite(TEST_MNEMONIC, enterMethod);
+
+      await waitFor(() => {
+        expect(mockIsWalletSecretSearchInput).toHaveBeenCalledWith(
+          TEST_MNEMONIC,
+        );
       });
       await settleCheck();
       expect(mockHandleOpenWebSite).not.toHaveBeenCalled();
@@ -206,6 +289,7 @@ describe('useWebSiteHandler', () => {
           expect.objectContaining({
             webSite: expect.objectContaining({ url }),
             tabId: 'tab-1',
+            isLinkOpen: false,
           }),
         );
       });
