@@ -22,6 +22,7 @@ import { BorrowInfoSectionSkeleton } from '@onekeyhq/kit/src/views/Borrow/compon
 import { EarnAccountMarketsError } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/EarnAccountMarketsError';
 import { useEarnDesktopHomeCopy } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopHomeCopy';
 import { isEarnOwnerGuardedAccount } from '@onekeyhq/kit/src/views/Earn/hooks/earnOwnerGuard';
+import { isEarnWideDesktopDesign } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
 import { useVerifiedExternalWalletOwner } from '@onekeyhq/kit/src/views/Earn/hooks/useVerifiedExternalWalletOwner';
 import { getBorrowDoneInfo } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnBorrowDone';
 import type { IBorrowDoneInfo } from '@onekeyhq/kit/src/views/Earn/pages/EarnRouter/earnBorrowDone';
@@ -1144,7 +1145,11 @@ export function ManagePositionContent({
     );
   }
 
-  if (isLoading && !managePageData) {
+  // A new offer invalidates the old data during render, before the load
+  // effect runs. Keep the picker's inactive clock in place for that frame.
+  const isSwitchingOffer =
+    isStaleData && depositOnly && offerSwitch && isEarnWideDesktopDesign();
+  if ((isLoading || isSwitchingOffer) && !managePageData) {
     if (isSpecialManage) {
       return (
         <SpecialManageSectionShell

@@ -12,6 +12,7 @@ import {
   buildSwapTokenSelectorNetworkView,
   getSwapStockTokenDisplayName,
   groupSwapSearchTokensBySelectedNetwork,
+  isSwapFavoriteNetworksReady,
   isSwapSelectorAssetSnapshotReady,
   isSwapStockMetadataPending,
   isSwapStockTokenSearchMatch,
@@ -457,6 +458,31 @@ describe('groupSwapSearchTokensBySelectedNetwork', () => {
     });
     expect(result.tokens).toBe(tokens);
     expect(result.otherNetworkStartIndex).toBe(-1);
+  });
+});
+
+describe('isSwapFavoriteNetworksReady', () => {
+  const cached = {
+    networkId: 'evm--1',
+    supportSingleSwap: true,
+    supportLimit: true,
+    supportStock: true,
+  } as ISwapNetwork;
+
+  it.each([
+    ['waits for the networks', ESwapTabSwitchType.SWAP, [], false],
+    ['uses a cache without TWAP', ESwapTabSwitchType.SWAP, [cached], true],
+    ['waits for TWAP support', ESwapTabSwitchType.TWAP, [cached], false],
+    [
+      'knows that no network supports TWAP',
+      ESwapTabSwitchType.TWAP,
+      [{ ...cached, supportTwap: false }],
+      true,
+    ],
+  ])('%s in %s', (_, swapTypeSwitch, networks, ready) => {
+    expect(isSwapFavoriteNetworksReady({ networks, swapTypeSwitch })).toBe(
+      ready,
+    );
   });
 });
 

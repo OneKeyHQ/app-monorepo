@@ -113,7 +113,9 @@ const SwapHistoryListModal = ({
   const {
     openOrders: twapOpenOrders,
     historyOrders: twapHistoryOrders,
+    loading: twapOrdersLoading,
     warningsByOrderId: twapWarningsByOrderId,
+    getOrderFunding: getTwapOrderFunding,
   } = useSwapTwapOrders({ enabled: shouldShowTwapHistoryType });
   const visibleHistoryType =
     (historyType === EProtocolOfExchange.LIMIT &&
@@ -576,12 +578,19 @@ const SwapHistoryListModal = ({
       navigation.push(EModalSwapRoutes.TwapOrderDetail, {
         orderId: order.id,
         orderItem: order,
+        initialFunding: getTwapOrderFunding(order),
         storeName,
         onTradeAgain: handleTwapTradeAgain,
         canTradeAgain: isTwapTradeAgainAllowed(order),
       });
     },
-    [handleTwapTradeAgain, isTwapTradeAgainAllowed, navigation, storeName],
+    [
+      getTwapOrderFunding,
+      handleTwapTradeAgain,
+      isTwapTradeAgainAllowed,
+      navigation,
+      storeName,
+    ],
   );
 
   const headerSelectType = useCallback(
@@ -615,6 +624,7 @@ const SwapHistoryListModal = ({
   } else if (visibleHistoryType === EProtocolOfExchange.TWAP) {
     historyBodyContent = (
       <TwapOrderListDialogBody
+        loading={twapOrdersLoading}
         openOrders={twapOpenOrders}
         historyOrders={twapHistoryOrders}
         warningsByOrderId={twapWarningsByOrderId}

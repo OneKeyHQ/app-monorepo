@@ -14,7 +14,13 @@ jest.mock('react-native', () => ({
   Dimensions: { get: () => ({ width: 1372, height: 896 }) },
 }));
 jest.mock('react-native-pager-view', () => ({
+  __esModule: true,
+  default: () => null,
   NativeScroller: ({ children }: PropsWithChildren) => children,
+}));
+jest.mock('react-native-reanimated', () => ({
+  __esModule: true,
+  default: { createAnimatedComponent: (component: unknown) => component },
 }));
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),

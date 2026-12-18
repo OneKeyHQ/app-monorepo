@@ -35,6 +35,15 @@ const restrictedLine = ({
     responseCode,
   )}, errorMessage: `;
 
+const LIGHTNING_INVOICE_DECODE_PATH_RE = /(\/invoices\/decode\/)[^/?#]+/i;
+
+const sanitizeLightningDecodePath = (path: string) =>
+  LIGHTNING_INVOICE_DECODE_PATH_RE.test(path)
+    ? path
+        .replace(LIGHTNING_INVOICE_DECODE_PATH_RE, '$1:invoice')
+        .replace(/[?#].*$/, '')
+    : undefined;
+
 export class NetworkScene extends BaseScene {
   /**
    * Aggregated client API availability counters for one or more time windows.
@@ -78,6 +87,8 @@ export class NetworkScene extends BaseScene {
     path = '/',
     requestId?: string,
   ) {
+    const redactedPath = sanitizeLightningDecodePath(path);
+    if (redactedPath) return `${requestType}:${method}:${redactedPath}`;
     return `${requestType}:${method}:${
       getRestrictedNetworkLogRoute(path) ?? path
     }, requestId: ${requestId || ''}`;
@@ -101,6 +112,9 @@ export class NetworkScene extends BaseScene {
     requestId?: string;
     responseCode?: number;
   }) {
+    const redactedPath = sanitizeLightningDecodePath(path);
+    if (redactedPath)
+      return `${requestType}:${method}:${redactedPath}:${numberOrNothing(statusCode)}`;
     const route = getRestrictedNetworkLogRoute(path);
     if (route) {
       return restrictedLine({
@@ -137,6 +151,9 @@ export class NetworkScene extends BaseScene {
     responseCode?: number;
     errorMessage?: string;
   }) {
+    const redactedPath = sanitizeLightningDecodePath(path);
+    if (redactedPath)
+      return `${requestType}:${method}:${redactedPath}:${numberOrNothing(statusCode)}`;
     const route = getRestrictedNetworkLogRoute(path);
     if (route) {
       return restrictedLine({

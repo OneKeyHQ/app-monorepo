@@ -1258,5 +1258,42 @@ describe('buildBasicOptions', () => {
       expect(event.exception.values[0].value).toBe('Secret: **** **** ****');
       expect(onError).toHaveBeenCalledWith('Secret: **** **** ****', undefined);
     });
+
+    test('should drop Sentry breadcrumbs containing Lightning invoice decode URLs', () => {
+      const onError = jest.fn();
+      const options = buildBasicOptions({ onError });
+      const event: any = {
+        message: 'Renderer error',
+        breadcrumbs: [
+          {
+            category: 'fetch',
+            level: 'info',
+            data: {
+              url: 'https://api.example/lightning/v1/invoices/decode/lnbc1secretinvoice',
+            },
+          },
+          {
+            category: 'xhr',
+            level: 'info',
+            message: 'GET /lightning/v1/invoices/decode/lnbc1secretinvoice',
+          },
+          {
+            category: 'fetch',
+            level: 'info',
+            data: { url: 'https://api.example/v1/market/prices' },
+          },
+        ],
+      };
+
+      const result = callBeforeSend(options, event);
+
+      expect(result?.breadcrumbs).toEqual([
+        {
+          category: 'fetch',
+          level: 'info',
+          data: { url: 'https://api.example/v1/market/prices' },
+        },
+      ]);
+    });
   });
 });
