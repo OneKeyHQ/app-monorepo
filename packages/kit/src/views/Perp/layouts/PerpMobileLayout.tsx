@@ -8,14 +8,13 @@ import {
   type ScrollViewInstance,
 } from 'react-native';
 
-import type { IModalNavigationProp } from '@onekeyhq/components';
 import {
   DebugRenderTracker,
   IconButton,
   RefreshControl,
   XStack,
   YStack,
-  useIsSplitMainActive,
+  useInPagePane,
   useScrollContentTabBarOffset,
 } from '@onekeyhq/components';
 import {
@@ -23,29 +22,18 @@ import {
   usePerpsActiveAccountAtom,
   usePerpsActiveAccountSummaryAtom,
   usePerpsCustomSettingsAtom,
-  usePerpsPendingInfoPanelTabAtom,
   usePerpsSpotBalancesAtom,
   useSpotActiveOpenOrdersAtom,
   useSpotBalancesAtom,
 } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
-import {
-  EAppEventBusNames,
-  appEventBus,
-} from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { recordPerpsCensus } from '@onekeyhq/shared/src/performance/perpsPerfCensus';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
-import { EModalRoutes } from '@onekeyhq/shared/src/routes';
-import type { IModalPerpParamList } from '@onekeyhq/shared/src/routes/perp';
-import { EModalPerpRoutes } from '@onekeyhq/shared/src/routes/perp';
 import { isSpotInstrument } from '@onekeyhq/shared/src/utils/perpsUtils';
 
-import useAppNavigation from '../../../hooks/useAppNavigation';
-import { useHyperliquidActions } from '../../../states/jotai/contexts/hyperliquid';
 import {
   usePerpsActiveOpenOrdersAtom,
   usePerpsActivePositionAtom,
-  useTradeRouteViewStateAtom,
 } from '../../../states/jotai/contexts/hyperliquid/atoms';
 import { PerpOpenOrdersList } from '../components/OrderInfoPanel/List/PerpOpenOrdersList';
 import { PerpPositionsList } from '../components/OrderInfoPanel/List/PerpPositionsList';
@@ -67,6 +55,7 @@ import { PerpTips } from '../components/PerpTips';
 import { TradingFormKeypad } from '../components/TradingPanel/inputs/TradingFormKeypad';
 import { createTradingKeypad } from '../components/TradingPanel/inputs/tradingKeypad';
 import { PerpTradingPanel } from '../components/TradingPanel/PerpTradingPanel';
+import { usePerpMobileInfoPanel } from '../hooks/usePerpMobileInfoPanel';
 import { usePerpsAccountScopedActiveTwapOrders } from '../hooks/usePerpsAccountScopedActiveTwapOrders';
 import { usePerpsAccountScopedCacheAddress } from '../hooks/usePerpsAccountScopedCacheAddress';
 import { useVisibleSpotHoldingsCount } from '../hooks/useVisibleSpotHoldingsCount';
@@ -81,23 +70,15 @@ import {
 } from '../utils/mobileLayoutTrace';
 import { PerpsCensusProfiler } from '../utils/PerpsCensusProfiler';
 
-import type { ISpotHoldingRawBalance } from '../components/OrderInfoPanel/utils';
+import {
+  ETabName,
+  type IPerpMobileInfoTab,
+  PERP_MOBILE_INFO_TABS,
+} from './perpMobileTabName';
 
-export enum ETabName {
-  Positions = 'Positions',
-  OpenOrders = 'OpenOrders',
-  Balances = 'Balances',
-  SwapProOpenOrders = 'SwapProOpenOrders',
-  SwapOrderHistory = 'SwapOrderHistory',
-}
+export { ETabName };
 
-function getMobileInfoPanelTab(tab: string): ETabName {
-  if (tab === 'Balances') return ETabName.Balances;
-  if (tab === 'OpenOrders') return ETabName.OpenOrders;
-  return ETabName.Positions;
-}
-
-const tabNameToTranslationKey: Record<
+export const tabNameToTranslationKey: Record<
   ETabName,
   | ETranslations.perp_position_title
   | ETranslations.perp_open_orders_title
@@ -145,146 +126,116 @@ export const TabBarItem = memo(
   },
 );
 
-const MobileHoldingsTabBarItem = memo(
-  ({
-    isFocused,
-    onPress,
-    balances,
-    hasPerpsUsdc,
-  }: {
-    isFocused: boolean;
-    onPress: (name: ETabName) => void;
-    balances: ISpotHoldingRawBalance[];
-    hasPerpsUsdc: boolean;
-  }) => {
-    const holdingsCount = useVisibleSpotHoldingsCount({
-      balances,
-      hasPerpsUsdc,
-    });
-
-    return (
-      <TabBarItem
-        name={ETabName.Balances}
-        isFocused={isFocused}
-        onPress={onPress}
-        tabCount={holdingsCount > 0 ? `(${holdingsCount})` : ''}
-      />
-    );
-  },
-);
-
 TabBarItem.displayName = 'TabBarItem';
-MobileHoldingsTabBarItem.displayName = 'MobileHoldingsTabBarItem';
 
-// Owns the account-scoped subscriptions behind the tab counts so account
-// pushes re-render only the tab bar, not the whole first screen.
-const PerpMobileInfoTabBar = memo(
+// Titles of the three info tabs with their counts, e.g. "Positions (3)".
+// The account-scoped subscriptions live here so only the component that
+// calls this re-renders on account pushes.
+export function usePerpMobileInfoTabTitles(
+  activeTab?: IPerpMobileInfoTab,
+): Record<IPerpMobileInfoTab, string> {
+  const intl = useIntl();
+  const [perpOpenOrdersState] = usePerpsActiveOpenOrdersAtom();
+  const [spotOpenOrdersState] = useSpotActiveOpenOrdersAtom();
+  const [positionsState] = usePerpsActivePositionAtom();
+  const [{ balances, isLoaded: isSpotBalancesLoaded }] = useSpotBalancesAtom();
+  const [cachedSpotBalances] = usePerpsSpotBalancesAtom();
+  const [accountSummary] = usePerpsActiveAccountSummaryAtom();
+  const [currentUser] = usePerpsActiveAccountAtom();
+  const accountScopedAddress = usePerpsAccountScopedCacheAddress();
+  const { twapOrders } =
+    usePerpsAccountScopedActiveTwapOrders(accountScopedAddress);
+  const [abstractionMode] = usePerpsAbstractionModeAtom();
+  const isUnifiedAccountMode = isHyperLiquidUnifiedAccountMode(
+    abstractionMode,
+    currentUser?.accountAddress,
+  );
+  const currentUserAddress = accountScopedAddress;
+  const positionsLength = getPerpsAccountScopedListData({
+    activeAccountAddress: currentUserAddress,
+    dataAccountAddress: positionsState.accountAddress,
+    data: positionsState.activePositions,
+  }).length;
+  const openOrdersLength =
+    getPerpsAccountScopedListData({
+      activeAccountAddress: currentUserAddress,
+      dataAccountAddress: perpOpenOrdersState.accountAddress,
+      data: perpOpenOrdersState.openOrders.filter(
+        (order) => !isSpotInstrument(order.coin),
+      ),
+    }).length +
+    getPerpsAccountScopedListData({
+      activeAccountAddress: currentUserAddress,
+      dataAccountAddress: spotOpenOrdersState.accountAddress,
+      data: spotOpenOrdersState.openOrders,
+    }).length +
+    twapOrders.length;
+  const shouldUseCachedSpotBalances =
+    !isSpotBalancesLoaded &&
+    Boolean(currentUserAddress) &&
+    cachedSpotBalances?.accountAddress?.toLowerCase() ===
+      currentUserAddress?.toLowerCase();
+  const displayBalances = shouldUseCachedSpotBalances
+    ? (cachedSpotBalances?.balances ?? balances)
+    : balances;
+
+  const hasPerpsUsdc =
+    !isUnifiedAccountMode &&
+    !!accountSummary?.totalRawUsd &&
+    new BigNumber(accountSummary.totalRawUsd).gt(0);
+  const holdingsCount = useVisibleSpotHoldingsCount({
+    balances: displayBalances,
+    hasPerpsUsdc,
+  });
+
+  useEffect(() => {
+    tracePerpsMobileLayout('perpTab.counts.state', {
+      activeTab,
+      openOrdersLength,
+      positionsLength,
+      holdingsCount,
+      isUnifiedAccountMode,
+      hasPerpsAccountSummary: Boolean(accountSummary),
+      spotBalancesLength: balances.length,
+    });
+  }, [
+    accountSummary,
+    activeTab,
+    balances.length,
+    holdingsCount,
+    isUnifiedAccountMode,
+    openOrdersLength,
+    positionsLength,
+  ]);
+
+  return useMemo(() => {
+    const title = (name: IPerpMobileInfoTab, count: number) => {
+      const label = intl.formatMessage({ id: tabNameToTranslationKey[name] });
+      return count > 0 ? `${label} (${count})` : label;
+    };
+    return {
+      [ETabName.Positions]: title(ETabName.Positions, positionsLength),
+      [ETabName.OpenOrders]: title(ETabName.OpenOrders, openOrdersLength),
+      [ETabName.Balances]: title(ETabName.Balances, holdingsCount),
+    };
+  }, [holdingsCount, intl, openOrdersLength, positionsLength]);
+}
+
+// The scroll layout's tab bar. Owns the count subscriptions so account pushes
+// re-render only the tab bar, not the whole first screen.
+export const PerpMobileInfoTabBar = memo(
   ({
     activeTab,
     onTabChange,
     onViewTradesHistory,
     onTraceLayout,
   }: {
-    activeTab: ETabName;
-    onTabChange: (tab: ETabName) => void;
+    activeTab: IPerpMobileInfoTab;
+    onTabChange: (tab: IPerpMobileInfoTab) => void;
     onViewTradesHistory: () => void;
-    onTraceLayout: (name: string, event: LayoutChangeEvent) => void;
+    onTraceLayout?: (name: string, event: LayoutChangeEvent) => void;
   }) => {
-    const [perpOpenOrdersState] = usePerpsActiveOpenOrdersAtom();
-    const [spotOpenOrdersState] = useSpotActiveOpenOrdersAtom();
-    const [positionsState] = usePerpsActivePositionAtom();
-    const [{ balances, isLoaded: isSpotBalancesLoaded }] =
-      useSpotBalancesAtom();
-    const [cachedSpotBalances] = usePerpsSpotBalancesAtom();
-    const [accountSummary] = usePerpsActiveAccountSummaryAtom();
-    const [currentUser] = usePerpsActiveAccountAtom();
-    const accountScopedAddress = usePerpsAccountScopedCacheAddress();
-    const { twapOrders } =
-      usePerpsAccountScopedActiveTwapOrders(accountScopedAddress);
-    const [abstractionMode] = usePerpsAbstractionModeAtom();
-    const isUnifiedAccountMode = isHyperLiquidUnifiedAccountMode(
-      abstractionMode,
-      currentUser?.accountAddress,
-    );
-    const currentUserAddress = accountScopedAddress;
-    const positionsLength = getPerpsAccountScopedListData({
-      activeAccountAddress: currentUserAddress,
-      dataAccountAddress: positionsState.accountAddress,
-      data: positionsState.activePositions,
-    }).length;
-    const openOrdersLength =
-      getPerpsAccountScopedListData({
-        activeAccountAddress: currentUserAddress,
-        dataAccountAddress: perpOpenOrdersState.accountAddress,
-        data: perpOpenOrdersState.openOrders.filter(
-          (order) => !isSpotInstrument(order.coin),
-        ),
-      }).length +
-      getPerpsAccountScopedListData({
-        activeAccountAddress: currentUserAddress,
-        dataAccountAddress: spotOpenOrdersState.accountAddress,
-        data: spotOpenOrdersState.openOrders,
-      }).length +
-      twapOrders.length;
-    const shouldUseCachedSpotBalances =
-      !isSpotBalancesLoaded &&
-      Boolean(currentUserAddress) &&
-      cachedSpotBalances?.accountAddress?.toLowerCase() ===
-        currentUserAddress?.toLowerCase();
-    const displayBalances = shouldUseCachedSpotBalances
-      ? (cachedSpotBalances?.balances ?? balances)
-      : balances;
-
-    const hasPerpsUsdc =
-      !isUnifiedAccountMode &&
-      !!accountSummary?.totalRawUsd &&
-      new BigNumber(accountSummary.totalRawUsd).gt(0);
-    const holdingsCount = useMemo(() => {
-      const nonUsdcSpotCount = displayBalances.filter(
-        (item) =>
-          item.token !== undefined &&
-          item.coin !== 'USDC' &&
-          !new BigNumber(item.total).isZero(),
-      ).length;
-      const hasSpotUsdc = displayBalances.some(
-        (item) => item.coin === 'USDC' && !new BigNumber(item.total).isZero(),
-      );
-      return nonUsdcSpotCount + (hasSpotUsdc || hasPerpsUsdc ? 1 : 0);
-    }, [displayBalances, hasPerpsUsdc]);
-
-    const positionsTabCount = useMemo(() => {
-      if (positionsLength > 0) {
-        return `(${positionsLength})`;
-      }
-      return '';
-    }, [positionsLength]);
-
-    const openOrdersTabCount = useMemo(() => {
-      if (openOrdersLength > 0) {
-        return `(${openOrdersLength})`;
-      }
-      return '';
-    }, [openOrdersLength]);
-
-    useEffect(() => {
-      tracePerpsMobileLayout('perpTab.counts.state', {
-        activeTab,
-        openOrdersLength,
-        positionsLength,
-        holdingsCount,
-        isUnifiedAccountMode,
-        hasPerpsAccountSummary: Boolean(accountSummary),
-        spotBalancesLength: balances.length,
-      });
-    }, [
-      accountSummary,
-      activeTab,
-      balances.length,
-      holdingsCount,
-      isUnifiedAccountMode,
-      openOrdersLength,
-      positionsLength,
-    ]);
+    const titles = usePerpMobileInfoTabTitles(activeTab);
 
     return (
       <XStack
@@ -295,27 +246,22 @@ const PerpMobileInfoTabBar = memo(
         alignItems="center"
         pr="$4"
         pl="$4"
-        onLayout={(event) => onTraceLayout('positionsTabBar', event)}
+        onLayout={(event) => onTraceLayout?.('positionsTabBar', event)}
       >
         <XStack gap="$5">
-          <TabBarItem
-            name={ETabName.Positions}
-            isFocused={activeTab === ETabName.Positions}
-            onPress={onTabChange}
-            tabCount={positionsTabCount}
-          />
-          <TabBarItem
-            name={ETabName.OpenOrders}
-            isFocused={activeTab === ETabName.OpenOrders}
-            onPress={onTabChange}
-            tabCount={openOrdersTabCount}
-          />
-          <MobileHoldingsTabBarItem
-            isFocused={activeTab === ETabName.Balances}
-            onPress={onTabChange}
-            balances={displayBalances}
-            hasPerpsUsdc={hasPerpsUsdc}
-          />
+          {PERP_MOBILE_INFO_TABS.map((tab) => (
+            <DebugRenderTracker
+              key={tab}
+              position="bottom-center"
+              name={`PerpMobileLayout_TabBarItem_${tab}`}
+            >
+              <PerpMobileTabBarItem
+                label={titles[tab]}
+                isFocused={activeTab === tab}
+                onPress={() => onTabChange(tab)}
+              />
+            </DebugRenderTracker>
+          ))}
         </XStack>
         <IconButton
           testID="perp-icon-btn"
@@ -331,6 +277,52 @@ const PerpMobileInfoTabBar = memo(
 );
 PerpMobileInfoTabBar.displayName = 'PerpMobileInfoTabBar';
 
+const PANEL_TRACE_NAMES: Record<IPerpMobileInfoTab, string> = {
+  [ETabName.Positions]: 'positionsPanel',
+  [ETabName.OpenOrders]: 'openOrdersPanel',
+  [ETabName.Balances]: 'balancesPanel',
+};
+
+// One info panel's list, laid out inline: the enclosing scroller owns the
+// vertical scroll in both the scroll and the pager layouts.
+export function PerpMobileInfoPanelBody({
+  tab,
+  isActive,
+  onViewTpslOrders,
+}: {
+  tab: IPerpMobileInfoTab;
+  isActive: boolean;
+  onViewTpslOrders: () => void;
+}) {
+  if (tab === ETabName.Positions) {
+    return (
+      <PerpsCensusProfiler id="positions">
+        <PerpPositionsList
+          handleViewTpslOrders={onViewTpslOrders}
+          isMobile
+          disableListScroll
+        />
+      </PerpsCensusProfiler>
+    );
+  }
+  if (tab === ETabName.OpenOrders) {
+    return (
+      <PerpsCensusProfiler id="openOrders">
+        <PerpOpenOrdersList
+          isMobile
+          isPanelActive={isActive}
+          disableListScroll
+        />
+      </PerpsCensusProfiler>
+    );
+  }
+  return (
+    <PerpsCensusProfiler id="balances">
+      <SpotBalanceList isMobile disableListScroll />
+    </PerpsCensusProfiler>
+  );
+}
+
 export function PerpMobileLayout() {
   recordPerpsCensus('main.render.layoutBody');
   const scrollViewport = useRef<ScrollViewInstance>(null);
@@ -338,22 +330,22 @@ export function PerpMobileLayout() {
     platformEnv.isNative ? createTradingKeypad(scrollViewport) : undefined,
   );
   const tabBarHeight = useScrollContentTabBarOffset();
-  const isSplitMainActive = useIsSplitMainActive();
+  const isBesideChart = useInPagePane() === 'primary';
   const [perpsCustomSettings] = usePerpsCustomSettingsAtom();
   const chartPosition = perpsCustomSettings.chartPosition ?? 'bottom';
-  const shouldShowTopChart = chartPosition === 'top' && !isSplitMainActive;
-  const shouldShowBottomChart =
-    chartPosition === 'bottom' && !isSplitMainActive;
+  const shouldShowTopChart = chartPosition === 'top' && !isBesideChart;
+  const shouldShowBottomChart = chartPosition === 'bottom' && !isBesideChart;
   const [bottomChartScrollInset, setBottomChartScrollInset] = useState(
     PERP_MOBILE_CHART_BAR_SCROLL_INSET,
   );
-  const [tradeRouteViewState] = useTradeRouteViewStateAtom();
-  const [pendingInfoPanelTab, setPendingInfoPanelTab] =
-    usePerpsPendingInfoPanelTabAtom();
-  const [activeTab, setActiveTab] = useState<ETabName>(
-    getMobileInfoPanelTab(tradeRouteViewState.infoPanelTab),
-  );
-  const [refreshing, setRefreshing] = useState(false);
+  const {
+    activeTab,
+    refreshing,
+    handleTabChange,
+    handleViewTpslOrders,
+    handleViewTradesHistory,
+    handleRefresh,
+  } = usePerpMobileInfoPanel();
   // The panels keep local state (chase guards, page, size unit, loaded spot
   // metadata); once shown they stay mounted and hide with display instead.
   const visitedTabs = useVisitedTabs(activeTab);
@@ -361,70 +353,6 @@ export function PerpMobileLayout() {
     Record<string, IPerpsMobileLayoutTraceRect | undefined>
   >({});
   const contentHeightRef = useRef<number | undefined>(undefined);
-
-  const navigation =
-    useAppNavigation<IModalNavigationProp<IModalPerpParamList>>();
-  const actions = useHyperliquidActions();
-
-  useEffect(() => {
-    setActiveTab(getMobileInfoPanelTab(tradeRouteViewState.infoPanelTab));
-  }, [tradeRouteViewState.infoPanelTab]);
-
-  useEffect(() => {
-    if (!pendingInfoPanelTab) {
-      return;
-    }
-    setActiveTab(
-      pendingInfoPanelTab === 'Balances'
-        ? ETabName.Balances
-        : ETabName.Positions,
-    );
-    actions.current.setTradeRouteViewState({
-      infoPanelTab: pendingInfoPanelTab,
-    });
-    void setPendingInfoPanelTab(undefined);
-  }, [actions, pendingInfoPanelTab, setPendingInfoPanelTab]);
-
-  useEffect(() => {
-    const handler = (payload: { tab: 'Positions' | 'Balances' }) => {
-      setActiveTab(
-        payload.tab === 'Balances' ? ETabName.Balances : ETabName.Positions,
-      );
-      actions.current.setTradeRouteViewState({ infoPanelTab: payload.tab });
-    };
-    appEventBus.on(EAppEventBusNames.PerpSwitchInfoPanelTab, handler);
-    return () => {
-      appEventBus.off(EAppEventBusNames.PerpSwitchInfoPanelTab, handler);
-    };
-  }, [actions]);
-
-  const handleTabChange = useCallback(
-    (tab: ETabName) => {
-      setActiveTab(tab);
-      actions.current.setTradeRouteViewState({ infoPanelTab: tab });
-    },
-    [actions],
-  );
-
-  const handleViewTpslOrders = useCallback(() => {
-    handleTabChange(ETabName.OpenOrders);
-  }, [handleTabChange]);
-
-  const handleViewTradesHistory = useCallback(() => {
-    navigation.pushModal(EModalRoutes.PerpModal, {
-      screen: EModalPerpRoutes.PerpTradersHistoryList,
-    });
-  }, [navigation]);
-
-  const handleRefresh = useCallback(async () => {
-    setRefreshing(true);
-    try {
-      await actions.current.refreshAllPerpsData();
-      await actions.current.loadTwapData();
-    } finally {
-      setRefreshing(false);
-    }
-  }, [actions]);
 
   const handleTraceLayout = useCallback(
     (name: string, event: LayoutChangeEvent) => {
@@ -557,49 +485,24 @@ export function PerpMobileLayout() {
             flex={1}
             onLayout={(event) => handleTraceLayout('tabContent', event)}
           >
-            {visitedTabs.has(ETabName.Positions) ? (
-              <YStack
-                display={activeTab === ETabName.Positions ? 'flex' : 'none'}
-                flex={1}
-                onLayout={(event) => handleTraceLayout('positionsPanel', event)}
-              >
-                <PerpsCensusProfiler id="positions">
-                  <PerpPositionsList
-                    handleViewTpslOrders={handleViewTpslOrders}
-                    isMobile
-                    disableListScroll
+            {PERP_MOBILE_INFO_TABS.map((tab) =>
+              visitedTabs.has(tab) ? (
+                <YStack
+                  key={tab}
+                  display={activeTab === tab ? 'flex' : 'none'}
+                  flex={1}
+                  onLayout={(event) =>
+                    handleTraceLayout(PANEL_TRACE_NAMES[tab], event)
+                  }
+                >
+                  <PerpMobileInfoPanelBody
+                    tab={tab}
+                    isActive={activeTab === tab}
+                    onViewTpslOrders={handleViewTpslOrders}
                   />
-                </PerpsCensusProfiler>
-              </YStack>
-            ) : null}
-            {visitedTabs.has(ETabName.OpenOrders) ? (
-              <YStack
-                display={activeTab === ETabName.OpenOrders ? 'flex' : 'none'}
-                flex={1}
-                onLayout={(event) =>
-                  handleTraceLayout('openOrdersPanel', event)
-                }
-              >
-                <PerpsCensusProfiler id="openOrders">
-                  <PerpOpenOrdersList
-                    isMobile
-                    isPanelActive={activeTab === ETabName.OpenOrders}
-                    disableListScroll
-                  />
-                </PerpsCensusProfiler>
-              </YStack>
-            ) : null}
-            {visitedTabs.has(ETabName.Balances) ? (
-              <YStack
-                display={activeTab === ETabName.Balances ? 'flex' : 'none'}
-                flex={1}
-                onLayout={(event) => handleTraceLayout('balancesPanel', event)}
-              >
-                <PerpsCensusProfiler id="balances">
-                  <SpotBalanceList isMobile disableListScroll />
-                </PerpsCensusProfiler>
-              </YStack>
-            ) : null}
+                </YStack>
+              ) : null,
+            )}
           </YStack>
         </ScrollView>
       </PerpMobileTopChartProvider>

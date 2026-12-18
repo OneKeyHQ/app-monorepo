@@ -2,14 +2,14 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from 'react';
 
-import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
+import { useRouteIsFocusedWhenEnabled } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
-import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import type { ISignatureItemQueryParams } from '@onekeyhq/shared/types/signatureRecord';
 
 import { SignatureContext } from './Context';
@@ -34,138 +34,137 @@ export const groupBy = <T extends { createdAt: number }>(items: T[]) => {
   })) as { title: string; data: T[] }[];
 };
 
+const PAGE_SIZE = 10;
+
+type IQuery = Pick<ISignatureItemQueryParams, 'networkId' | 'address'>;
+type IPageState<T> = {
+  query: IQuery;
+  items: T[];
+  hasMore: boolean;
+  failures: number;
+  isLoading: boolean;
+};
+type IPageSession<T> = {
+  state: IPageState<T>;
+  nextOffset: number;
+  pending?: Promise<void>;
+};
+
 export const useGetSignatureSections = <T extends { createdAt: number }>(
   method: (params: ISignatureItemQueryParams) => Promise<T[]>,
 ) => {
-  const ref = useRef<T[]>([]);
-  const methodRef = useRef(method);
-  const hasLoadedFirstPageRef = useRef(false);
-  const resetGenRef = useRef(0);
   const { networkId, searchContent: address } = useContext(SignatureContext);
-  const [query, setQuery] = useState<{
-    networkId?: string;
-    address?: string;
-    offset: number;
-    limit: number;
-  }>({
-    networkId,
-    address,
-    offset: 0,
-    limit: 10,
-  });
-  const offset =
-    query.networkId === networkId && query.address === address
-      ? query.offset
-      : 0;
+  const focused = useRouteIsFocusedWhenEnabled({ enabled: true });
+  const query = useMemo(() => ({ networkId, address }), [networkId, address]);
+  const paginationKey = useMemo(() => JSON.stringify(query), [query]);
+  const methodRef = useRef(method);
+  const session = useRef<IPageSession<T> | undefined>(undefined);
+  const [state, setState] = useState<IPageState<T>>();
 
-  // Reset accumulated data and pagination when filters change
+  useLayoutEffect(() => {
+    methodRef.current = method;
+  }, [method]);
+
+  useLayoutEffect(() => {
+    session.current = {
+      state: { query, items: [], hasMore: true, failures: 0, isLoading: true },
+      nextOffset: 0,
+    };
+    return () => {
+      session.current = undefined;
+    };
+  }, [query]);
+
+  const loadPage = useCallback(
+    (allowFirstPage: boolean): Promise<void> => {
+      const active = session.current;
+      if (
+        !active ||
+        active.state.query !== query ||
+        !active.state.hasMore ||
+        (!allowFirstPage && active.nextOffset === 0)
+      ) {
+        return Promise.resolve();
+      }
+      if (active.pending) return active.pending;
+
+      const offset = active.nextOffset;
+      setState({ ...active.state, isLoading: true });
+      const request = methodRef.current;
+      active.pending = Promise.resolve().then(async () => {
+        if (session.current !== active) return;
+        try {
+          const last = active.state.items.at(-1);
+          const afterId =
+            last && 'id' in last && typeof last.id === 'string'
+              ? last.id
+              : undefined;
+          const items = await request({
+            ...query,
+            offset,
+            limit: PAGE_SIZE,
+            ...(afterId !== undefined && { afterId }),
+          });
+          if (session.current !== active) return;
+
+          active.nextOffset += items.length;
+          active.state = {
+            query,
+            items: [...active.state.items, ...items],
+            hasMore: items.length >= PAGE_SIZE,
+            failures: 0,
+            isLoading: false,
+          };
+        } catch {
+          if (session.current !== active) return;
+          // Retain the rows and the offset of the failed request.
+          active.state = {
+            ...active.state,
+            failures: active.state.failures + 1,
+            isLoading: false,
+          };
+        }
+        active.pending = undefined;
+        setState(active.state);
+      });
+      return active.pending;
+    },
+    [query],
+  );
+
   useEffect(() => {
-    ref.current = [];
-    hasLoadedFirstPageRef.current = false;
-    resetGenRef.current += 1;
-    setQuery({ networkId, address, offset: 0, limit: 10 });
-  }, [networkId, address]);
-
-  const { result, isLoading, run } = usePromiseResult(
-    async () => {
-      const gen = resetGenRef.current;
-      let resp: T[];
-      try {
-        resp = await methodRef.current({
-          networkId,
-          address,
-          offset,
-          limit: query.limit,
-        });
-      } catch (error) {
-        if (resetGenRef.current !== gen || offset !== 0) {
-          throw error;
-        }
-        return {
-          sections: [],
-          ending: true,
-          networkId,
-          address,
-          hasError: true,
-        };
-      }
-      // Skip stale results from before a filter reset
-      if (resetGenRef.current !== gen) {
-        return {
-          sections: [],
-          ending: false,
-          networkId,
-          address,
-          hasError: false,
-        };
-      }
-      const isSearch = !networkUtils.isAllNetwork({ networkId }) || address;
-      if (!isSearch) {
-        if (offset === 0) {
-          ref.current = [...resp];
-        } else {
-          ref.current.splice(offset, query.limit, ...resp);
-        }
-      }
-      hasLoadedFirstPageRef.current = true;
-      return {
-        sections: groupBy(isSearch ? resp : ref.current),
-        ending: resp.length < query.limit,
-        networkId,
-        address,
-        hasError: false,
-      };
-    },
-    [networkId, query.limit, offset, address],
-    {
-      initResult: {
-        sections: [],
-        ending: false,
-        networkId: '',
-        address: '',
-        hasError: false,
-      },
-      watchLoading: true,
-    },
-  );
-
-  const isCurrentFilter =
-    result.networkId === networkId && result.address === address;
-  const sections = useMemo(
-    () => (isCurrentFilter ? result.sections : []),
-    [isCurrentFilter, result.sections],
-  );
-  const ending = isCurrentFilter ? result.ending : false;
-  const isSectionsLoading = Boolean(isLoading || !isCurrentFilter);
-  const hasError = isCurrentFilter && result.hasError;
-
-  const onRetry = useCallback(() => {
-    void run();
-  }, [run]);
-
-  const onEndReached = useCallback(() => {
-    if (ending || !isCurrentFilter || !hasLoadedFirstPageRef.current) {
-      return;
+    const active = session.current;
+    if (
+      focused &&
+      active?.state.query === query &&
+      active.nextOffset === 0 &&
+      active.state.hasMore &&
+      active.state.failures === 0
+    ) {
+      void loadPage(true);
     }
-    setQuery((prev) => ({
-      ...prev,
-      networkId,
-      address,
-      offset:
-        (prev.networkId === networkId && prev.address === address
-          ? prev.offset
-          : 0) + prev.limit,
-    }));
-  }, [ending, isCurrentFilter, networkId, address]);
+  }, [focused, loadPage, query]);
 
-  return useMemo(
-    () => ({
-      sections,
-      isLoading: isSectionsLoading,
-      hasError,
-      onRetry,
-      onEndReached,
-    }),
-    [sections, isSectionsLoading, hasError, onRetry, onEndReached],
+  const current = state?.query === query ? state : undefined;
+  const items = current?.items;
+  const sections = useMemo(() => (items ? groupBy(items) : []), [items]);
+  const hasError = Boolean(current?.failures && !items?.length);
+  const onRetry = useCallback(() => {
+    if (focused) void loadPage(true);
+  }, [focused, loadPage]);
+  const onEndReached = useCallback(
+    () => (focused ? loadPage(false) : Promise.resolve()),
+    [focused, loadPage],
   );
+
+  return {
+    sections,
+    isLoading: current?.isLoading ?? true,
+    hasMore: Boolean(current?.hasMore && !hasError),
+    hasError,
+    pageFailures: hasError ? 0 : (current?.failures ?? 0),
+    paginationKey,
+    onRetry,
+    onEndReached,
+  };
 };

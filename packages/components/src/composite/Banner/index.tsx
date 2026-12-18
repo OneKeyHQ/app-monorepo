@@ -76,7 +76,9 @@ function BannerItem<T extends IBannerData>({
       onPress={onItemPress}
       {...itemContainerStyle}
     >
-      {item.imgUrl ? <Image flex={1} src={item.imgUrl} /> : null}
+      {item.imgUrl ? (
+        <Image flex={1} src={item.imgUrl} resizeMode={item.imgResizeMode} />
+      ) : null}
 
       {item.imgSource ? (
         <Image

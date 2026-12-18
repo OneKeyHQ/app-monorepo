@@ -1220,8 +1220,7 @@ const BaseDevSettingsSection = () => {
         key: 'navigation',
         title: 'Navigation Diagnostics',
         description: 'Navigation rootState tabNavigator 排查',
-        keywords:
-          'navigation rootstate rootnavigationref tabletmainviewnavigationref tabnavigator router',
+        keywords: 'navigation rootstate rootnavigationref tabnavigator router',
       },
       {
         key: 'data',
@@ -2343,6 +2342,16 @@ const BaseDevSettingsSection = () => {
                         name="showPerpsRenderStats"
                         title="显示 Perps 渲染统计"
                         subtitle="显示 Perps 渲染统计"
+                      >
+                        <Switch size={ESwitchSize.small} />
+                      </SectionFieldItem>
+
+                      <SectionFieldItem
+                        icon="CreditCardOutline"
+                        name="usePerpsLegacyMobileLayout"
+                        title="Perps 专业模式和详情页使用旧版滚动布局"
+                        subtitle="关闭分页器布局（专业模式的可折叠头部和持仓/委托/资产左右滑动，详情页的图表/信息/数据左右滑动），回到旧的滚动布局，仅 iOS/Android"
+                        searchKeywords="Perps pager layout legacy scroll 分页 布局 持仓 委托 详情"
                       >
                         <Switch size={ESwitchSize.small} />
                       </SectionFieldItem>

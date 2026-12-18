@@ -611,8 +611,15 @@ export const sanitizeSentryEvent = <T extends ISentrySanitizableEvent>(
   }
   if (Array.isArray(event.breadcrumbs)) {
     event.breadcrumbs = event.breadcrumbs
-      // Filter out duplicate error messages
-      .filter((e) => e.category !== 'sentry.event' && e.level !== 'error')
+      // Filter out duplicate error messages and Lightning invoice decode URLs
+      .filter(
+        (e) =>
+          e.category !== 'sentry.event' &&
+          e.level !== 'error' &&
+          !/\/invoices\/decode\//i.test(
+            `${String(e.data?.url ?? '')} ${e.message ?? ''}`,
+          ),
+      )
       .map(sanitizeBreadcrumbUrls);
   }
   return event;
@@ -629,6 +636,7 @@ export const buildBasicOptions = ({
   const lastMasIpcReport = new Map<string, number>();
   return {
     enabled: true,
+    sendDefaultPii: false,
     maxBreadcrumbs: 100,
     // Performance tracing/profiling disabled: in the long-lived renderer the
     // browser/idle-span tracing leaks unboundedly (heap snapshots show ~300K

@@ -646,6 +646,7 @@ describe('buildBasicOptions', () => {
     const options = buildBasicOptions({ onError });
 
     expect(options.enabled).toBe(true);
+    expect(options.sendDefaultPii).toBe(false);
     expect(options.maxBreadcrumbs).toBe(100);
     expect(options.tracesSampleRate).toBe(0);
     expect(options.profilesSampleRate).toBe(0);
@@ -1547,6 +1548,43 @@ describe('buildBasicOptions', () => {
 
         expect(result.breadcrumbs).toEqual(breadcrumbs);
       });
+    });
+
+    test('should drop Sentry breadcrumbs containing Lightning invoice decode URLs', () => {
+      const onError = jest.fn();
+      const options = buildBasicOptions({ onError });
+      const event: any = {
+        message: 'Renderer error',
+        breadcrumbs: [
+          {
+            category: 'fetch',
+            level: 'info',
+            data: {
+              url: 'https://api.example/lightning/v1/invoices/decode/lnbc1secretinvoice',
+            },
+          },
+          {
+            category: 'xhr',
+            level: 'info',
+            message: 'GET /lightning/v1/invoices/decode/lnbc1secretinvoice',
+          },
+          {
+            category: 'fetch',
+            level: 'info',
+            data: { url: 'https://api.example/v1/market/prices' },
+          },
+        ],
+      };
+
+      const result = callBeforeSend(options, event);
+
+      expect(result?.breadcrumbs).toEqual([
+        {
+          category: 'fetch',
+          level: 'info',
+          data: { url: 'https://api.example/v1/market/prices' },
+        },
+      ]);
     });
   });
 });

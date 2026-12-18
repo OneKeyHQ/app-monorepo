@@ -6,7 +6,10 @@ import 'fake-indexeddb/auto';
 
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
-import { createTableStore as createIndexedTableStore } from './createTableStore';
+import {
+  clearAllTableStoresForAppReset as clearIndexedTableStoresForAppReset,
+  createTableStore as createIndexedTableStore,
+} from './createTableStore';
 import {
   clearAllTableStoresForAppReset,
   createTableStore as createSqliteTableStore,
@@ -163,6 +166,24 @@ describe('createTableStore (IndexedDB backend)', () => {
 
     await store.deleteById('2');
     expect(await store.count()).toBe(2);
+  });
+
+  it('deletes the stores of retired tables on App Reset', async () => {
+    const name = 'onekey-table-store-swap_twap_orders-v1';
+    await new Promise<void>((resolve, reject) => {
+      const req = indexedDB.open(name, 1);
+      req.onupgradeneeded = () => req.result.createObjectStore('rows');
+      req.onsuccess = () => {
+        req.result.close();
+        resolve();
+      };
+      req.onerror = () => reject(req.error);
+    });
+    const names = async () =>
+      (await indexedDB.databases()).map((item) => item.name);
+    expect(await names()).toContain(name);
+    await clearIndexedTableStoresForAppReset();
+    expect(await names()).not.toContain(name);
   });
 
   it('supports streaming substring search with limit and offset', async () => {
