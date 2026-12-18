@@ -35,7 +35,7 @@ export function useOpenKeylessMigration() {
       }
 
       navigation.pushModal(EModalRoutes.AccountManagerStacks, {
-        screen: EAccountManagerStacksRoutes.KeylessMigrationTargetSetup,
+        screen: EAccountManagerStacksRoutes.KeylessMigrationSourceAccounts,
         params: {
           sourceWalletId,
         },

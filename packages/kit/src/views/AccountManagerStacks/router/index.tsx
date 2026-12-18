@@ -36,9 +36,19 @@ const BotWalletManager = LazyLoadPage(
 
 const PrivacyNetworks = LazyLoadPage(() => import('../pages/PrivacyNetworks'));
 
+const KeylessMigrationSourceAccounts = LazyLoadPage(
+  () =>
+    import('@onekeyhq/kit/src/views/KeylessMigration/KeylessMigrationSourceAccountsPage'),
+);
+
 const KeylessMigrationTargetSetup = LazyLoadPage(
   () =>
     import('@onekeyhq/kit/src/views/KeylessMigration/KeylessMigrationTargetSetupPage'),
+);
+
+const KeylessMigrationTargetAccount = LazyLoadPage(
+  () =>
+    import('@onekeyhq/kit/src/views/KeylessMigration/KeylessMigrationTargetAccountPage'),
 );
 
 const KeylessMigrationPreview = LazyLoadPage(
@@ -105,8 +115,16 @@ export const AccountManagerStacks: IModalFlowNavigatorConfig<
     component: PrivacyNetworks,
   },
   {
+    name: EAccountManagerStacksRoutes.KeylessMigrationSourceAccounts,
+    component: KeylessMigrationSourceAccounts,
+  },
+  {
     name: EAccountManagerStacksRoutes.KeylessMigrationTargetSetup,
     component: KeylessMigrationTargetSetup,
+  },
+  {
+    name: EAccountManagerStacksRoutes.KeylessMigrationTargetAccount,
+    component: KeylessMigrationTargetAccount,
   },
   {
     name: EAccountManagerStacksRoutes.KeylessMigrationPreview,

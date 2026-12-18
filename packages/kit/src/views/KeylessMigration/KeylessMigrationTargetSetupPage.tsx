@@ -1,24 +1,24 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 
 import { useFocusEffect, useRoute } from '@react-navigation/native';
 import { useIntl } from 'react-intl';
 
 import {
+  Badge,
   Button,
   Icon,
   Page,
   ScrollView,
   SizableText,
   Spinner,
-  Stack,
   Toast,
   XStack,
   YStack,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { getManualBackupMnemonic } from '@onekeyhq/kit/src/components/WalletBackup/getManualBackupMnemonic';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import type { IDBWallet } from '@onekeyhq/kit-bg/src/dbs/local/types';
-import { useKeylessMigrationProgressAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms/keyless';
 import {
   EAccountManagerStacksRoutes,
   EOnboardingPagesV2,
@@ -27,7 +27,9 @@ import {
   type IAccountManagerStacksParamList,
 } from '@onekeyhq/shared/src/routes';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
-import { EKeylessMigrationPhase } from '@onekeyhq/shared/types/keylessMigration';
+import { ensureSensitiveTextEncoded } from '@onekeyhq/shared/src/utils/sensitiveTextUtils';
+
+import { KeylessMigrationStepBar } from './KeylessMigrationStepBar';
 
 import type { RouteProp } from '@react-navigation/native';
 
@@ -40,17 +42,23 @@ function isEligibleTargetWallet(wallet: IDBWallet): boolean {
   if (!wallet?.id) return false;
   if (wallet.deprecated) return false;
   if (accountUtils.isKeylessWallet({ walletId: wallet.id })) return false;
-  if (accountUtils.isWatchingWallet({ walletId: wallet.id })) return false;
-  if (accountUtils.isExternalWallet({ walletId: wallet.id })) return false;
   if (accountUtils.isBotWallet({ walletId: wallet.id })) return false;
-  if (accountUtils.isOthersWallet({ walletId: wallet.id })) {
-    return accountUtils.isImportedWallet({ walletId: wallet.id });
-  }
+  if (accountUtils.isOthersWallet({ walletId: wallet.id })) return false;
   return (
     accountUtils.isHdWallet({ walletId: wallet.id }) ||
     accountUtils.isHwWallet({ walletId: wallet.id }) ||
-    accountUtils.isImportedWallet({ walletId: wallet.id })
+    accountUtils.isQrWallet({ walletId: wallet.id })
   );
+}
+
+function isUnbackedSoftwareWallet(wallet: IDBWallet | undefined): boolean {
+  if (!wallet?.id) return false;
+  return accountUtils.isHdWallet({ walletId: wallet.id }) && !wallet.backuped;
+}
+
+function isWalletSelectable(wallet: IDBWallet | undefined): boolean {
+  if (!wallet?.id) return false;
+  return !isUnbackedSoftwareWallet(wallet);
 }
 
 export function KeylessMigrationTargetSetupPage() {
@@ -58,16 +66,16 @@ export function KeylessMigrationTargetSetupPage() {
   const isZh = intl.locale.toLowerCase().startsWith('zh');
   const navigation = useAppNavigation();
   const route = useRoute<IRouteProp>();
-  const { sourceWalletId } = route.params;
+  const { sourceWalletId, sourceIndexedAccountIds } = route.params;
 
-  const [progress] = useKeylessMigrationProgressAtom();
   const [eligibleWallets, setEligibleWallets] = useState<IDBWallet[]>([]);
   const [selectedWalletId, setSelectedWalletId] = useState<string | undefined>(
     undefined,
   );
   const [loadingWallets, setLoadingWallets] = useState(true);
-  const [isScanning, setIsScanning] = useState(false);
-  const [showAddOptions, setShowAddOptions] = useState(false);
+  const [backingUpWalletId, setBackingUpWalletId] = useState<
+    string | undefined
+  >(undefined);
   const knownWalletIdsRef = useRef<Set<string>>(new Set());
 
   const loadWallets = useCallback(async () => {
@@ -78,17 +86,22 @@ export function KeylessMigrationTargetSetupPage() {
       const filtered = (wallets ?? []).filter(isEligibleTargetWallet);
       setEligibleWallets(filtered);
 
-      // Auto-select any newly created/imported/connected wallet upon returning.
       const prevIds = knownWalletIdsRef.current;
-      const newlyAdded = filtered.find((w) => !prevIds.has(w.id));
+      const newlyAdded = filtered.find(
+        (w) => !prevIds.has(w.id) && isWalletSelectable(w),
+      );
       knownWalletIdsRef.current = new Set(filtered.map((w) => w.id));
 
       if (newlyAdded) {
         setSelectedWalletId(newlyAdded.id);
       } else {
-        setSelectedWalletId((prev) =>
-          prev && filtered.some((w) => w.id === prev) ? prev : filtered[0]?.id,
-        );
+        setSelectedWalletId((prev) => {
+          const existing = filtered.find((w) => w.id === prev);
+          if (existing && isWalletSelectable(existing)) {
+            return existing.id;
+          }
+          return filtered.find((w) => isWalletSelectable(w))?.id;
+        });
       }
     } finally {
       setLoadingWallets(false);
@@ -101,276 +114,239 @@ export function KeylessMigrationTargetSetupPage() {
     }, [loadWallets]),
   );
 
-  // Cancel any in-flight on-demand scan immediately if user leaves the page.
-  useEffect(
-    () => () => {
-      void backgroundApiProxy.serviceKeylessMigration.cancelScan();
-    },
-    [],
-  );
+  const openOnboarding = useCallback(() => {
+    navigation.navigate(ERootRoutes.Onboarding, {
+      screen: EOnboardingV2Routes.OnboardingV2,
+      params: {
+        screen: EOnboardingPagesV2.GetStarted,
+      },
+    });
+  }, [navigation]);
 
-  const openOnboardingRoute = useCallback(
-    (screen: EOnboardingPagesV2) => {
-      navigation.navigate(ERootRoutes.Onboarding, {
-        screen: EOnboardingV2Routes.OnboardingV2,
-        params: {
-          screen,
-        },
-      });
-    },
-    [navigation],
-  );
-
-  const handleStartScan = useCallback(async () => {
-    if (!selectedWalletId || isScanning) return;
-    setIsScanning(true);
-    try {
-      const scanResult =
-        await backgroundApiProxy.serviceKeylessMigration.scanSourceWalletAssets(
-          {
-            sourceWalletId,
+  const handleBackupWallet = useCallback(
+    async (wallet: IDBWallet) => {
+      if (backingUpWalletId) return;
+      setBackingUpWalletId(wallet.id);
+      try {
+        const result = await getManualBackupMnemonic(wallet.id, intl);
+        if (!result) return;
+        const { mnemonic } = result;
+        if (mnemonic) ensureSensitiveTextEncoded(mnemonic);
+        navigation.navigate(ERootRoutes.Onboarding, {
+          screen: EOnboardingV2Routes.OnboardingV2,
+          params: {
+            screen: EOnboardingPagesV2.BackupWalletReminder,
+            params: {
+              walletId: wallet.id,
+              isWalletBackedUp: Boolean(wallet.backuped),
+              mnemonic,
+            },
           },
-        );
-      const plan =
-        await backgroundApiProxy.serviceKeylessMigration.buildMigrationPlan({
-          sourceWalletId,
-          sourceWalletName: scanResult.sourceWalletName,
-          sourceAssets: scanResult.assets,
-          targetWalletId: selectedWalletId,
-          nonDirectHoldings: scanResult.nonDirectHoldings,
         });
-      navigation.push(EAccountManagerStacksRoutes.KeylessMigrationPreview, {
-        sourceWalletId,
-        targetWalletId: selectedWalletId,
-        targetIndexedAccountId: plan.targetIndexedAccountId,
-        planId: plan.planId,
-      });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      if (!message.toLowerCase().includes('cancelled')) {
+      } catch (error) {
         Toast.error({
-          title: isZh ? '扫描失败' : 'Scan failed',
-          message,
+          title: isZh ? '无法打开备份流程' : 'Failed to start backup',
+          message: error instanceof Error ? error.message : String(error),
         });
+      } finally {
+        setBackingUpWalletId(undefined);
       }
-    } finally {
-      setIsScanning(false);
-    }
-  }, [isScanning, isZh, navigation, selectedWalletId, sourceWalletId]);
-
-  const scanProgressText = useMemo(() => {
-    if (progress.phase !== EKeylessMigrationPhase.Scanning) {
-      return isZh
-        ? '正在准备全链资产扫描...'
-        : 'Preparing multi-chain asset scan...';
-    }
-    const base = isZh
-      ? `正在扫描链上资产 (${progress.scanScannedCount}/${progress.scanTotalCount})`
-      : `Scanning on-chain assets (${progress.scanScannedCount}/${progress.scanTotalCount})`;
-    return progress.scanCurrentNetworkName
-      ? `${base} · ${progress.scanCurrentNetworkName}`
-      : base;
-  }, [
-    isZh,
-    progress.phase,
-    progress.scanCurrentNetworkName,
-    progress.scanScannedCount,
-    progress.scanTotalCount,
-  ]);
-
-  const renderAddWalletCards = () => (
-    <YStack gap="$3" testID="keyless-migration-add-wallet-options">
-      <Button
-        variant="secondary"
-        size="large"
-        icon="PlusCircleOutline"
-        testID="keyless-migration-create-software-wallet"
-        onPress={() => openOnboardingRoute(EOnboardingPagesV2.CreateNewWallet)}
-      >
-        {isZh ? '创建新软件钱包' : 'Create New Software Wallet'}
-      </Button>
-      <Button
-        variant="secondary"
-        size="large"
-        icon="DownloadOutline"
-        testID="keyless-migration-import-software-wallet"
-        onPress={() =>
-          openOnboardingRoute(EOnboardingPagesV2.ImportPhraseOrPrivateKey)
-        }
-      >
-        {isZh ? '导入已有软件钱包' : 'Import Existing Wallet'}
-      </Button>
-      <Button
-        variant="secondary"
-        size="large"
-        icon="HardwareWalletOutline"
-        testID="keyless-migration-connect-hardware-wallet"
-        onPress={() =>
-          openOnboardingRoute(EOnboardingPagesV2.ConnectYourDevice)
-        }
-      >
-        {isZh ? '连接硬件钱包' : 'Connect Hardware Wallet'}
-      </Button>
-    </YStack>
+    },
+    [backingUpWalletId, intl, isZh, navigation],
   );
+
+  const selectedWallet = eligibleWallets.find((w) => w.id === selectedWalletId);
+  const canProceed = isWalletSelectable(selectedWallet);
+
+  const handleNext = useCallback(() => {
+    if (!selectedWallet || !isWalletSelectable(selectedWallet)) return;
+    navigation.push(EAccountManagerStacksRoutes.KeylessMigrationTargetAccount, {
+      sourceWalletId,
+      sourceIndexedAccountIds,
+      targetWalletId: selectedWallet.id,
+      targetWalletName: selectedWallet.name,
+    });
+  }, [navigation, selectedWallet, sourceIndexedAccountIds, sourceWalletId]);
 
   return (
     <Page scrollEnabled={false}>
       <Page.Header
-        title={isZh ? '一键转移资产' : 'Transfer Assets'}
+        title={isZh ? '选择目标钱包' : 'Select Destination Wallet'}
         headerRight={() => null}
       />
+      <KeylessMigrationStepBar currentStep={2} />
       <Page.Body>
-        {isScanning ? (
-          <YStack
-            flex={1}
-            alignItems="center"
-            justifyContent="center"
-            px="$6"
-            gap="$4"
-            testID="keyless-migration-scanning-view"
-          >
-            <Spinner size="large" />
-            <SizableText size="$headingMd" textAlign="center">
-              {isZh ? '正在扫描可转移资产' : 'Scanning Transferable Assets'}
-            </SizableText>
-            <SizableText size="$bodyMd" color="$textSubdued" textAlign="center">
-              {scanProgressText}
-            </SizableText>
-            <Button
-              variant="secondary"
-              mt="$2"
-              testID="keyless-migration-cancel-scan-btn"
-              onPress={() => {
-                void backgroundApiProxy.serviceKeylessMigration.cancelScan();
-                setIsScanning(false);
-              }}
-            >
-              {isZh ? '取消扫描' : 'Cancel Scan'}
-            </Button>
-          </YStack>
-        ) : (
-          <ScrollView flex={1} contentContainerStyle={{ padding: 20 }}>
-            <YStack gap="$4">
-              <YStack gap="$1.5">
-                <SizableText size="$headingMd">
+        <ScrollView flex={1} contentContainerStyle={{ padding: 20 }}>
+          <YStack gap="$4">
+            <YStack gap="$1.5">
+              <SizableText size="$headingMd">
+                {isZh
+                  ? '第二步：选择接收资产的目标钱包'
+                  : 'Step 2: Choose Destination Wallet'}
+              </SizableText>
+              <SizableText size="$bodyMd" color="$textSubdued">
+                {isZh
+                  ? '软件钱包必须先完成助记词备份才可选中。若暂无合适钱包，可前往添加钱包页面创建、导入或连接硬件钱包后返回。'
+                  : 'Software wallets must be backed up before they can receive assets. If needed, add or create a wallet via onboarding and return here.'}
+              </SizableText>
+            </YStack>
+
+            {loadingWallets ? (
+              <YStack py="$8" alignItems="center">
+                <Spinner size="large" />
+              </YStack>
+            ) : null}
+
+            {!loadingWallets && eligibleWallets.length === 0 ? (
+              <YStack
+                p="$4"
+                borderRadius="$3"
+                bg="$bgSubdued"
+                borderWidth={1}
+                borderColor="$border"
+                gap="$1.5"
+                testID="keyless-migration-empty-target-wallets"
+              >
+                <SizableText size="$bodyMdMedium">
                   {isZh
-                    ? '第一步：选择或准备接收资产的目标钱包'
-                    : 'Step 1: Choose or Prepare Destination Wallet'}
+                    ? '当前本地暂无可用目标钱包'
+                    : 'No eligible destination wallet found'}
                 </SizableText>
-                <SizableText size="$bodyMd" color="$textSubdued">
+                <SizableText size="$bodySm" color="$textSubdued">
                   {isZh
-                    ? '为保护私钥安全，Keyless 助记词不会明文导出。请选择一个软件钱包或硬件钱包接收全部资产，确认后将开始按需扫描。'
-                    : 'To keep your keys safe, Keyless recovery phrases are never exposed. Choose a software or hardware wallet to receive your assets, then start scanning.'}
+                    ? '请点击下方按钮前往添加钱包（创建新软件钱包、导入已有钱包或连接硬件钱包）。'
+                    : 'Tap the button below to create, import, or connect a hardware wallet.'}
                 </SizableText>
               </YStack>
+            ) : null}
 
-              {loadingWallets ? (
-                <YStack py="$8" alignItems="center">
-                  <Spinner size="large" />
-                </YStack>
-              ) : null}
+            {!loadingWallets && eligibleWallets.length > 0 ? (
+              <YStack gap="$2.5">
+                {eligibleWallets.map((wallet) => {
+                  const unbacked = isUnbackedSoftwareWallet(wallet);
+                  const isSelected =
+                    wallet.id === selectedWalletId && !unbacked;
+                  const isHw = accountUtils.isHwWallet({
+                    walletId: wallet.id,
+                  });
+                  const isQr = accountUtils.isQrWallet({
+                    walletId: wallet.id,
+                  });
 
-              {!loadingWallets && eligibleWallets.length === 0 ? (
-                <YStack gap="$3" pt="$2">
-                  <SizableText size="$bodyMdMedium">
-                    {isZh
-                      ? '当前本地暂无其他可用钱包，请先准备一个目标钱包：'
-                      : 'No eligible destination wallet found. Set up one first:'}
-                  </SizableText>
-                  {renderAddWalletCards()}
-                </YStack>
-              ) : null}
+                  let badgeLabel = isZh ? '已备份' : 'Backed up';
+                  let badgeType: 'warning' | 'success' | 'default' = 'success';
+                  if (unbacked) {
+                    badgeLabel = isZh ? '未备份' : 'Not backed up';
+                    badgeType = 'warning';
+                  } else if (isHw) {
+                    badgeLabel = isZh ? '硬件钱包' : 'Hardware';
+                    badgeType = 'success';
+                  } else if (isQr) {
+                    badgeLabel = isZh ? 'QR 钱包' : 'QR Wallet';
+                    badgeType = 'success';
+                  }
 
-              {!loadingWallets && eligibleWallets.length > 0 ? (
-                <YStack gap="$3">
-                  <SizableText size="$bodyMdMedium">
-                    {isZh ? '选择目标钱包' : 'Select destination wallet'}
-                  </SizableText>
-                  {eligibleWallets.map((wallet) => {
-                    const isSelected = wallet.id === selectedWalletId;
-                    const isHw = accountUtils.isHwWallet({
-                      walletId: wallet.id,
-                    });
-                    let walletTypeLabel = isZh ? '软件钱包' : 'Software Wallet';
-                    if (isHw) {
-                      walletTypeLabel = isZh ? '硬件钱包' : 'Hardware Wallet';
-                    }
-                    return (
-                      <XStack
-                        key={wallet.id}
-                        p="$3.5"
-                        borderRadius="$3"
-                        borderWidth={1.5}
-                        borderColor={isSelected ? '$borderActive' : '$border'}
-                        bg={isSelected ? '$bgActive' : '$bgSubdued'}
-                        alignItems="center"
-                        justifyContent="space-between"
-                        pressStyle={{ opacity: 0.85 }}
-                        testID={`keyless-migration-target-wallet-${wallet.id}`}
-                        onPress={() => setSelectedWalletId(wallet.id)}
-                      >
-                        <YStack flex={1} gap="$0.5">
+                  let subtitle = isZh ? '软件钱包' : 'Software Wallet';
+                  if (unbacked) {
+                    subtitle = isZh
+                      ? '请先备份助记词才可作为目标钱包'
+                      : 'Back up recovery phrase before selecting as destination';
+                  } else if (isHw) {
+                    subtitle = isZh ? '硬件钱包' : 'Hardware Wallet';
+                  } else if (isQr) {
+                    subtitle = isZh ? 'QR 硬件钱包' : 'QR Hardware Wallet';
+                  }
+
+                  return (
+                    <XStack
+                      key={wallet.id}
+                      p="$3.5"
+                      borderRadius="$3"
+                      borderWidth={1.5}
+                      borderColor={isSelected ? '$borderActive' : '$border'}
+                      bg={isSelected ? '$bgActive' : '$bgSubdued'}
+                      opacity={unbacked ? 0.85 : 1}
+                      alignItems="center"
+                      justifyContent="space-between"
+                      pressStyle={unbacked ? undefined : { opacity: 0.85 }}
+                      testID={`keyless-migration-target-wallet-${wallet.id}`}
+                      onPress={() => {
+                        if (unbacked) {
+                          Toast.message({
+                            title: isZh
+                              ? '请先备份该软件钱包的助记词'
+                              : 'Please back up this software wallet first',
+                          });
+                          return;
+                        }
+                        setSelectedWalletId(wallet.id);
+                      }}
+                    >
+                      <YStack flex={1} gap="$1" pr="$3">
+                        <XStack alignItems="center" gap="$2" flexWrap="wrap">
                           <SizableText size="$bodyLgMedium">
                             {wallet.name}
                           </SizableText>
-                          <SizableText size="$bodySm" color="$textSubdued">
-                            {walletTypeLabel}
-                          </SizableText>
-                        </YStack>
-                        {isSelected ? (
-                          <Icon
-                            name="CheckRadioSolid"
-                            color="$iconActive"
-                            size="$5"
-                          />
-                        ) : null}
-                      </XStack>
-                    );
-                  })}
+                          <Badge badgeSize="sm" badgeType={badgeType}>
+                            {badgeLabel}
+                          </Badge>
+                        </XStack>
+                        <SizableText size="$bodySm" color="$textSubdued">
+                          {subtitle}
+                        </SizableText>
+                      </YStack>
 
-                  <Stack pt="$2">
-                    <Button
-                      variant="tertiary"
-                      testID="keyless-migration-toggle-add-options-btn"
-                      onPress={() => setShowAddOptions((v) => !v)}
-                    >
-                      {(() => {
-                        if (showAddOptions) {
-                          return isZh
-                            ? '收起新建 / 导入 / 连接钱包'
-                            : 'Hide create / import / connect options';
-                        }
-                        return isZh
-                          ? '+ 创建 / 导入 / 连接新钱包'
-                          : '+ Create / Import / Connect New Wallet';
-                      })()}
-                    </Button>
-                  </Stack>
-                  {showAddOptions ? renderAddWalletCards() : null}
-                </YStack>
-              ) : null}
-            </YStack>
-          </ScrollView>
-        )}
-      </Page.Body>
-      {!isScanning && eligibleWallets.length > 0 ? (
-        <Page.Footer>
-          <YStack p="$4">
+                      {unbacked ? (
+                        <Button
+                          size="small"
+                          variant="secondary"
+                          loading={backingUpWalletId === wallet.id}
+                          testID={`keyless-migration-backup-wallet-${wallet.id}`}
+                          onPress={() => {
+                            void handleBackupWallet(wallet);
+                          }}
+                        >
+                          {isZh ? '去备份' : 'Back up'}
+                        </Button>
+                      ) : null}
+                      {!unbacked && isSelected ? (
+                        <Icon
+                          name="CheckRadioSolid"
+                          color="$iconActive"
+                          size="$5"
+                        />
+                      ) : null}
+                    </XStack>
+                  );
+                })}
+              </YStack>
+            ) : null}
+
             <Button
-              variant="primary"
+              variant="secondary"
               size="large"
-              disabled={!selectedWalletId}
-              testID="keyless-migration-start-scan-btn"
-              onPress={() => {
-                void handleStartScan();
-              }}
+              icon="PlusCircleOutline"
+              testID="keyless-migration-add-wallet-onboarding-btn"
+              onPress={openOnboarding}
             >
-              {isZh ? '开始扫描可转移资产' : 'Start Scanning Assets'}
+              {isZh ? '添加 / 创建新钱包' : 'Add / Create New Wallet'}
             </Button>
           </YStack>
-        </Page.Footer>
-      ) : null}
+        </ScrollView>
+      </Page.Body>
+      <Page.Footer>
+        <YStack px="$5" pb="$4" pt="$2">
+          <Button
+            variant="primary"
+            size="large"
+            disabled={!canProceed || loadingWallets}
+            testID="keyless-migration-step2-next-btn"
+            onPress={handleNext}
+          >
+            {isZh ? '下一步：选择接收账户' : 'Next: Select Receiving Account'}
+          </Button>
+        </YStack>
+      </Page.Footer>
     </Page>
   );
 }

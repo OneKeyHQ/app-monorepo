@@ -31,7 +31,6 @@ import {
 } from '@onekeyhq/components';
 import { HeaderIconButton } from '@onekeyhq/components/src/layouts/Navigation/Header';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
-import { useKeylessWalletIsSunset } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessWallet';
 import { useHardwareWalletConnectStatus } from '@onekeyhq/kit/src/hooks/useHardwareWalletConnectStatus';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useSelectedAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
@@ -399,7 +398,6 @@ export function AccountSelectorWalletListSideBarV2({
     return map;
   }, [wallets, isWalletConnected]);
 
-  const isKeylessSunset = useKeylessWalletIsSunset();
   const isShowCloseButton = md && !platformEnv.isNativeIOS;
   const shouldHideWalletList =
     walletsResult !== undefined &&
@@ -421,11 +419,6 @@ export function AccountSelectorWalletListSideBarV2({
           isBotWallet: accountUtils.isBotWallet({ walletId: wallet.id }),
           isBotWalletDeactivated:
             wallet.botStatus === BOT_WALLET_STATUS_DEACTIVATED,
-          isKeylessWallet: Boolean(
-            wallet.isKeyless ||
-            accountUtils.isKeylessWallet({ walletId: wallet.id }),
-          ),
-          isKeylessSunset,
         });
         return {
           type: 'identity',
@@ -541,7 +534,6 @@ export function AccountSelectorWalletListSideBarV2({
     }, [
       appTheme,
       intl,
-      isKeylessSunset,
       md,
       selectedAccount.focusedWallet,
       shouldShowCreateHiddenWalletButtonFn,

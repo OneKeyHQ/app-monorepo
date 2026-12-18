@@ -130,11 +130,10 @@ function WalletActionSend({
   }, [network?.id]).result;
   const { isSoftwareWalletOnlyUser } = useUserWalletProfile();
 
-  const { isBotWallet, isBotWalletDeactivated } = useBotWalletDeactivatedStatus(
-    {
+  const { isBotWallet, isBotWalletDeactivated, isKeylessSunsetWallet } =
+    useBotWalletDeactivatedStatus({
       walletId: wallet?.id,
-    },
-  );
+    });
   const isBotWalletReceiveBlocked = shouldBlockBotWalletReceive({
     isBotWallet,
     isBotWalletDeactivated,
@@ -215,7 +214,13 @@ function WalletActionSend({
                   opacity={isBotWalletReceiveBlocked ? 0.5 : 1}
                   onPress={async () => {
                     if (isBotWalletReceiveBlocked) {
-                      showBotWalletDisabledToast('receive');
+                      if (isKeylessSunsetWallet) {
+                        showBotWalletDisabledToast('receive', {
+                          isKeylessSunset: true,
+                        });
+                      } else {
+                        showBotWalletDisabledToast('receive');
+                      }
                       return;
                     }
                     if (
@@ -253,7 +258,13 @@ function WalletActionSend({
                     opacity={isBotWalletReceiveBlocked ? 0.5 : 1}
                     onPress={async () => {
                       if (isBotWalletReceiveBlocked) {
-                        showBotWalletDisabledToast('addMoney');
+                        if (isKeylessSunsetWallet) {
+                          showBotWalletDisabledToast('addMoney', {
+                            isKeylessSunset: true,
+                          });
+                        } else {
+                          showBotWalletDisabledToast('addMoney');
+                        }
                         return;
                       }
                       if (
@@ -492,6 +503,7 @@ function WalletActionSend({
     isSoftwareWalletOnlyUser,
     isBuySupported,
     isBotWalletReceiveBlocked,
+    isKeylessSunsetWallet,
   ]);
 
   return (
@@ -596,14 +608,15 @@ function WalletActionsContent({
         key="receive"
         useSelector
         variant="home_add_money"
-        renderTrigger={({ onPress, disabled }) => (
+        renderTrigger={({ onPress, disabled, allowPressWhenDisabled }) => (
           <Button
             flex={1}
             size={actionSize}
             variant="primary"
             icon="PlusLargeOutline"
             onPress={onPress}
-            disabled={disabled}
+            disabled={disabled && !allowPressWhenDisabled}
+            opacity={disabled && allowPressWhenDisabled ? 0.4 : undefined}
             testID={HomeTestIDs.addMoneyButton}
             // In the balance row the button is as wide as its label.
             $gtSm={{

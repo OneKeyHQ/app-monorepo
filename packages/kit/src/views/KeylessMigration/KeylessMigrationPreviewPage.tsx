@@ -42,8 +42,13 @@ export function KeylessMigrationPreviewPage() {
   const isZh = intl.locale.toLowerCase().startsWith('zh');
   const navigation = useAppNavigation();
   const route = useRoute<IRouteProp>();
-  const { sourceWalletId, targetWalletId, targetIndexedAccountId, planId } =
-    route.params;
+  const {
+    sourceWalletId,
+    sourceIndexedAccountIds,
+    targetWalletId,
+    targetIndexedAccountId,
+    planId,
+  } = route.params;
   const { loginOneKeyId } = useOneKeyAuth();
   const { copyText } = useClipboard();
 
@@ -77,6 +82,7 @@ export function KeylessMigrationPreviewPage() {
         await backgroundApiProxy.serviceKeylessMigration.scanSourceWalletAssets(
           {
             sourceWalletId,
+            sourceIndexedAccountIds,
           },
         );
       const rebuilt =
@@ -97,7 +103,13 @@ export function KeylessMigrationPreviewPage() {
     } finally {
       setRefreshing(false);
     }
-  }, [isZh, sourceWalletId, targetIndexedAccountId, targetWalletId]);
+  }, [
+    isZh,
+    sourceIndexedAccountIds,
+    sourceWalletId,
+    targetIndexedAccountId,
+    targetWalletId,
+  ]);
 
   const handleLoginForSubsidy = useCallback(async () => {
     try {

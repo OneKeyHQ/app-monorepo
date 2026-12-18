@@ -156,11 +156,10 @@ function TokenDetailsOverview(props: IProps) {
 
   const isWatchOnly = wallet?.type === WALLET_TYPE_WATCHING;
 
-  const { isBotWallet, isBotWalletDeactivated } = useBotWalletDeactivatedStatus(
-    {
+  const { isBotWallet, isBotWalletDeactivated, isKeylessSunsetWallet } =
+    useBotWalletDeactivatedStatus({
       walletId,
-    },
-  );
+    });
   const isBotWalletReceiveBlocked = shouldBlockBotWalletReceive({
     isBotWallet,
     isBotWalletDeactivated,
@@ -327,7 +326,11 @@ function TokenDetailsOverview(props: IProps) {
 
   const handleReceivePress = useCallback(async () => {
     if (isBotWalletReceiveBlocked) {
-      showBotWalletDisabledToast('receive');
+      if (isKeylessSunsetWallet) {
+        showBotWalletDisabledToast('receive', { isKeylessSunset: true });
+      } else {
+        showBotWalletDisabledToast('receive');
+      }
       return;
     }
     if (
@@ -403,6 +406,7 @@ function TokenDetailsOverview(props: IProps) {
     });
   }, [
     isBotWalletReceiveBlocked,
+    isKeylessSunsetWallet,
     wallet?.id,
     wallet?.type,
     isSoftwareWalletOnlyUser,

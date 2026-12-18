@@ -3,15 +3,16 @@ import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { EKeylessSunsetPhase } from '@onekeyhq/shared/types/setting';
 
-export async function isAccountIdDeactivatedBotWallet({
-  accountId,
+export type IDeactivatedWalletBlockReason = 'bot' | 'keylessSunset';
+
+export async function getDeactivatedWalletReasonForWalletId({
+  walletId,
 }: {
-  accountId?: string;
-}): Promise<boolean> {
-  if (!accountId) {
-    return false;
+  walletId?: string;
+}): Promise<IDeactivatedWalletBlockReason | undefined> {
+  if (!walletId) {
+    return undefined;
   }
-  const walletId = accountUtils.getWalletIdFromAccountId({ accountId });
   if (accountUtils.isKeylessWallet({ walletId })) {
     try {
       const sunsetConfig =
@@ -20,19 +21,41 @@ export async function isAccountIdDeactivatedBotWallet({
         sunsetConfig?.phase === EKeylessSunsetPhase.RecoveryOnly ||
         sunsetConfig?.phase === EKeylessSunsetPhase.Retired
       ) {
-        return true;
+        return 'keylessSunset';
       }
     } catch {
       // Fall through when sunset config is unavailable.
     }
-    return false;
+    return undefined;
   }
   if (!accountUtils.isBotWallet({ walletId })) {
-    return false;
+    return undefined;
   }
-  return backgroundApiProxy.serviceAccount.isBotWalletDeactivated({
-    walletId,
-  });
+  const isDeactivated =
+    await backgroundApiProxy.serviceAccount.isBotWalletDeactivated({
+      walletId,
+    });
+  return isDeactivated ? 'bot' : undefined;
+}
+
+export async function getDeactivatedWalletReasonForAccountId({
+  accountId,
+}: {
+  accountId?: string;
+}): Promise<IDeactivatedWalletBlockReason | undefined> {
+  if (!accountId) {
+    return undefined;
+  }
+  const walletId = accountUtils.getWalletIdFromAccountId({ accountId });
+  return getDeactivatedWalletReasonForWalletId({ walletId });
+}
+
+export async function isAccountIdDeactivatedBotWallet({
+  accountId,
+}: {
+  accountId?: string;
+}): Promise<boolean> {
+  return Boolean(await getDeactivatedWalletReasonForAccountId({ accountId }));
 }
 
 // Resolve every owner accountId for an address, including BTC fresh-address
@@ -77,6 +100,29 @@ export async function resolveAddressOwnerAccountIds({
     .filter((accountId): accountId is string => Boolean(accountId));
 }
 
+export async function getDeactivatedWalletReasonForAddress({
+  networkId,
+  address,
+}: {
+  networkId: string;
+  address: string;
+}): Promise<IDeactivatedWalletBlockReason | undefined> {
+  const ownerAccountIds = await resolveAddressOwnerAccountIds({
+    networkId,
+    address,
+  });
+  for (const accountId of ownerAccountIds) {
+    // eslint-disable-next-line no-await-in-loop
+    const reason = await getDeactivatedWalletReasonForAccountId({
+      accountId,
+    });
+    if (reason) {
+      return reason;
+    }
+  }
+  return undefined;
+}
+
 export async function isAddressOwnedByDeactivatedBotWallet({
   networkId,
   address,
@@ -84,18 +130,10 @@ export async function isAddressOwnedByDeactivatedBotWallet({
   networkId: string;
   address: string;
 }): Promise<boolean> {
-  const ownerAccountIds = await resolveAddressOwnerAccountIds({
-    networkId,
-    address,
-  });
-  for (const accountId of ownerAccountIds) {
-    // eslint-disable-next-line no-await-in-loop
-    const isDeactivated = await isAccountIdDeactivatedBotWallet({
-      accountId,
-    });
-    if (isDeactivated) {
-      return true;
-    }
-  }
-  return false;
+  return Boolean(
+    await getDeactivatedWalletReasonForAddress({
+      networkId,
+      address,
+    }),
+  );
 }

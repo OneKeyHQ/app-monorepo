@@ -37,6 +37,7 @@ function WalletActionReceive({
   renderTrigger?: (props: {
     onPress: () => void;
     disabled: boolean;
+    allowPressWhenDisabled?: boolean;
   }) => ReactElement;
   source?: IWalletActionBaseParams['source'];
   variant?: IWalletActionBaseParams['variant'];
@@ -63,11 +64,10 @@ function WalletActionReceive({
     map,
   } = useHomeTokenListSnapshot();
   const [tokenListState] = useTokenListStateAtom();
-  const { isBotWallet, isBotWalletDeactivated } = useBotWalletDeactivatedStatus(
-    {
+  const { isBotWallet, isBotWalletDeactivated, isKeylessSunsetWallet } =
+    useBotWalletDeactivatedStatus({
       walletId: wallet?.id,
-    },
-  );
+    });
 
   const isReceiveDisabled = useMemo(() => {
     if (wallet?.type === WALLET_TYPE_WATCHING) {
@@ -101,7 +101,11 @@ function WalletActionReceive({
         isBotWalletDeactivated,
       })
     ) {
-      showBotWalletDisabledToast('receive');
+      if (isKeylessSunsetWallet) {
+        showBotWalletDisabledToast('receive', { isKeylessSunset: true });
+      } else {
+        showBotWalletDisabledToast('receive');
+      }
       return;
     }
 
@@ -148,6 +152,7 @@ function WalletActionReceive({
     network?.isAllNetworks,
     isBotWallet,
     isBotWalletDeactivated,
+    isKeylessSunsetWallet,
     source,
     variant,
     isSoftwareWalletOnlyUser,
@@ -160,6 +165,7 @@ function WalletActionReceive({
   if (renderTrigger) {
     return renderTrigger({
       disabled: customization?.disabled ?? isReceiveDisabled,
+      allowPressWhenDisabled: isBotWalletDeactivated,
       onPress: handleReceiveOnPress,
     });
   }

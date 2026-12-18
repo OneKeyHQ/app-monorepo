@@ -1939,6 +1939,7 @@ export function useVerifyKeylessPinChecking() {
   const [keylessLastCancelVerifyPinTime, setKeylessLastCancelVerifyPinTime] =
     useKeylessLastCancelVerifyPinTimeAtom();
   const [devSettings] = useDevSettingsPersistAtom();
+  const { phase: keylessSunsetPhase } = useKeylessSunsetConfig();
 
   const cancelVerifyPin = useCallback(
     async (ownerId: string | 'CURRENT_KEYLESS_WALLET') => {
@@ -1954,7 +1955,10 @@ export function useVerifyKeylessPinChecking() {
 
   const verifyKeylessPinChecking = useCallback(
     async (options: { forceVerify?: boolean; wallet: IDBWallet }) => {
-      if (isPinReminderDialogShowing) {
+      if (
+        isPinReminderDialogShowing ||
+        keylessSunsetPhase === EKeylessSunsetPhase.Retired
+      ) {
         return;
       }
 
@@ -2239,6 +2243,7 @@ export function useVerifyKeylessPinChecking() {
       keylessPinConfirmStatus?.remindTime,
       keylessPinConfirmStatus?.socialProvider,
       keylessPinConfirmStatus?.socialUserIdHash,
+      keylessSunsetPhase,
     ],
   );
   return { verifyKeylessPinChecking, cancelVerifyPin };

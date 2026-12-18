@@ -16,6 +16,7 @@ import type {
 import {
   EKeylessMigrationItemStatus,
   EKeylessMigrationPhase,
+  type IKeylessMigrationAccountOption,
   type IKeylessMigrationAssetItem,
   type IKeylessMigrationChainPlan,
   type IKeylessMigrationPlan,
@@ -76,16 +77,12 @@ function isAllowedMigrationTargetWallet(params: {
   const { walletId, deprecated } = params;
   if (!walletId || deprecated) return false;
   if (accountUtils.isKeylessWallet({ walletId })) return false;
-  if (accountUtils.isWatchingWallet({ walletId })) return false;
-  if (accountUtils.isExternalWallet({ walletId })) return false;
   if (accountUtils.isBotWallet({ walletId })) return false;
-  if (accountUtils.isOthersWallet({ walletId })) {
-    return accountUtils.isImportedWallet({ walletId });
-  }
+  if (accountUtils.isOthersWallet({ walletId })) return false;
   return (
     accountUtils.isHdWallet({ walletId }) ||
     accountUtils.isHwWallet({ walletId }) ||
-    accountUtils.isImportedWallet({ walletId })
+    accountUtils.isQrWallet({ walletId })
   );
 }
 
@@ -114,6 +111,73 @@ export default class ServiceKeylessMigration extends ServiceBase {
         deprecated: w.deprecated,
       }),
     );
+  }
+
+  @backgroundMethod()
+  async getWalletAccountOptions(params: {
+    walletId: string;
+  }): Promise<IKeylessMigrationAccountOption[]> {
+    const { walletId } = params;
+    if (!walletId) return [];
+
+    if (accountUtils.isImportedWallet({ walletId })) {
+      const { accounts } =
+        await this.backgroundApi.serviceAccount.getSingletonAccountsOfWallet({
+          walletId: walletId as IDBWalletIdSingleton,
+          activeNetworkId: getNetworkIdsMap().onekeyall,
+        });
+      return (accounts ?? []).map((acc) => ({
+        id: acc.id,
+        name: acc.name || 'Account',
+        addressPreview: acc.address || undefined,
+        existingNetworkCount: acc.address ? 1 : 0,
+        isIndexedAccount: false,
+      }));
+    }
+
+    const { accounts: indexedAccounts } =
+      await this.backgroundApi.serviceAccount.getIndexedAccountsOfWallet({
+        walletId,
+      });
+
+    const options: IKeylessMigrationAccountOption[] = [];
+    for (const indexedAccount of indexedAccounts ?? []) {
+      let existingNetworkCount: number | undefined;
+      let addressPreview: string | undefined;
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        const { accountsInfo } =
+          await this.backgroundApi.serviceAllNetwork.getAllNetworkAccountsWithEnabledNetworks(
+            {
+              accountId: indexedAccount.id,
+              networkId: getNetworkIdsMap().onekeyall,
+              excludeTestNetwork: true,
+            },
+          );
+        const validEntries = (accountsInfo ?? []).filter(
+          (info) =>
+            Boolean(info?.accountId) &&
+            Boolean(info?.networkId) &&
+            Boolean(info?.dbAccount?.address || info?.apiAddress),
+        );
+        existingNetworkCount = validEntries.length;
+        const preferred =
+          validEntries.find((info) => info.networkId?.startsWith('evm--')) ??
+          validEntries[0];
+        addressPreview =
+          preferred?.dbAccount?.address || preferred?.apiAddress || undefined;
+      } catch {
+        // Non-blocking: keep account selectable even if summary lookup fails.
+      }
+      options.push({
+        id: indexedAccount.id,
+        name: indexedAccount.name || `Account #${indexedAccount.index + 1}`,
+        addressPreview,
+        existingNetworkCount,
+        isIndexedAccount: true,
+      });
+    }
+    return options;
   }
 
   @backgroundMethod()
@@ -161,8 +225,9 @@ export default class ServiceKeylessMigration extends ServiceBase {
   @backgroundMethod()
   async scanSourceWalletAssets(params: {
     sourceWalletId: string;
+    sourceIndexedAccountIds?: string[];
   }): Promise<IKeylessMigrationScanResult> {
-    const { sourceWalletId } = params;
+    const { sourceWalletId, sourceIndexedAccountIds } = params;
     if (!accountUtils.isKeylessWallet({ walletId: sourceWalletId })) {
       throw new OneKeyLocalError(
         'Keyless asset migration only supports local Keyless wallets as source.',
@@ -187,10 +252,17 @@ export default class ServiceKeylessMigration extends ServiceBase {
         walletId: sourceWalletId,
       });
       const sourceWalletName = wallet?.name || 'Keyless Wallet';
-      const { accounts: indexedAccounts } =
+      const { accounts: allIndexedAccounts } =
         await this.backgroundApi.serviceAccount.getIndexedAccountsOfWallet({
           walletId: sourceWalletId,
         });
+      const selectedIdSet =
+        sourceIndexedAccountIds && sourceIndexedAccountIds.length > 0
+          ? new Set(sourceIndexedAccountIds)
+          : undefined;
+      const indexedAccounts = selectedIdSet
+        ? allIndexedAccounts.filter((acc) => selectedIdSet.has(acc.id))
+        : allIndexedAccounts;
 
       const accountEntries: Array<{
         indexedAccountId: string;

@@ -90,6 +90,14 @@ export type IKeylessNonDirectHoldingsSummary = {
   hasAny: boolean;
 };
 
+export type IKeylessMigrationAccountOption = {
+  id: string;
+  name: string;
+  addressPreview?: string;
+  existingNetworkCount?: number;
+  isIndexedAccount: boolean;
+};
+
 export type IKeylessMigrationScanResult = {
   sourceWalletId: string;
   sourceWalletName: string;

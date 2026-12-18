@@ -69,7 +69,6 @@ function DesktopHeaderCopyButton({
           p="$1.5"
           m="$-1.5"
           aria-label={label}
-          aria-disabled={disabled || undefined}
           hoverStyle={{ bg: disabled ? '$transparent' : '$bgHover' }}
           pressStyle={{ bg: disabled ? '$transparent' : '$bgActive' }}
           opacity={disabled ? 0.5 : 1}
@@ -103,18 +102,21 @@ const AllNetworkAccountSelector = ({
     useAllNetworkCopyAddressHandler({
       activeAccount,
     });
-  const { isBotWallet, isBotWalletDeactivated } = useBotWalletDeactivatedStatus(
-    {
+  const { isBotWallet, isBotWalletDeactivated, isKeylessSunsetWallet } =
+    useBotWalletDeactivatedStatus({
       walletId: activeAccount?.wallet?.id,
-    },
-  );
+    });
   const isCopyDisabled = shouldBlockBotWalletCopyAddress({
     isBotWallet,
     isBotWalletDeactivated,
   });
   const handleCopyAddress = useCallback(async () => {
     if (isCopyDisabled) {
-      showBotWalletDisabledToast('copyAddress');
+      if (isKeylessSunsetWallet) {
+        showBotWalletDisabledToast('copyAddress', { isKeylessSunset: true });
+      } else {
+        showBotWalletDisabledToast('copyAddress');
+      }
       return;
     }
 
@@ -141,6 +143,7 @@ const AllNetworkAccountSelector = ({
     activeAccount?.wallet?.id,
     handleAllNetworkCopyAddress,
     isCopyDisabled,
+    isKeylessSunsetWallet,
   ]);
 
   if (!isAllNetworkEnabled) {
@@ -171,7 +174,6 @@ const AllNetworkAccountSelector = ({
           testID={AccountSelectorTestIDs.copyAddressButton}
           role="button"
           aria-label={copyLabel}
-          aria-disabled={isCopyDisabled || undefined}
           // `focusable` gives no tab stop on web, so the button takes one and
           // presses on Enter or Space.
           {...(!platformEnv.isNative && {
@@ -302,18 +304,21 @@ export function AccountSelectorActiveAccountHome({
   const navigation =
     useAppNavigation<IPageNavigationProp<IModalReceiveParamList>>();
 
-  const { isBotWallet, isBotWalletDeactivated } = useBotWalletDeactivatedStatus(
-    {
+  const { isBotWallet, isBotWalletDeactivated, isKeylessSunsetWallet } =
+    useBotWalletDeactivatedStatus({
       walletId: wallet?.id,
-    },
-  );
+    });
   const isCopyDisabled = shouldBlockBotWalletCopyAddress({
     isBotWallet,
     isBotWalletDeactivated,
   });
   const handleAllNetworkCopyAddressOnPress = useCallback(async () => {
     if (isCopyDisabled) {
-      showBotWalletDisabledToast('copyAddress');
+      if (isKeylessSunsetWallet) {
+        showBotWalletDisabledToast('copyAddress', { isKeylessSunset: true });
+      } else {
+        showBotWalletDisabledToast('copyAddress');
+      }
       return;
     }
     if (
@@ -330,6 +335,7 @@ export function AccountSelectorActiveAccountHome({
     activeAccount?.dbAccount?.id,
     handleAllNetworkCopyAddress,
     isCopyDisabled,
+    isKeylessSunsetWallet,
     wallet?.id,
   ]);
 
@@ -354,7 +360,11 @@ export function AccountSelectorActiveAccountHome({
         isBotWalletDeactivated,
       })
     ) {
-      showBotWalletDisabledToast('copyAddress');
+      if (isKeylessSunsetWallet) {
+        showBotWalletDisabledToast('copyAddress', { isKeylessSunset: true });
+      } else {
+        showBotWalletDisabledToast('copyAddress');
+      }
       return;
     }
 
@@ -451,6 +461,7 @@ export function AccountSelectorActiveAccountHome({
     wallet,
     isBotWallet,
     isBotWalletDeactivated,
+    isKeylessSunsetWallet,
   ]);
 
   useShortcutsOnRouteFocused(

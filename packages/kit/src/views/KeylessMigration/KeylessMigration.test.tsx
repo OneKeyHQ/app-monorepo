@@ -5,11 +5,14 @@ import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import {
   EKeylessMigrationItemStatus,
   EKeylessMigrationPhase,
+  type IKeylessMigrationAccountOption,
   type IKeylessMigrationPlan,
 } from '@onekeyhq/shared/types/keylessMigration';
 import { EKeylessSunsetPhase } from '@onekeyhq/shared/types/setting';
 
 import { KeylessMigrationPreviewPage } from './KeylessMigrationPreviewPage';
+import { KeylessMigrationSourceAccountsPage } from './KeylessMigrationSourceAccountsPage';
+import { KeylessMigrationTargetAccountPage } from './KeylessMigrationTargetAccountPage';
 import { KeylessMigrationTargetSetupPage } from './KeylessMigrationTargetSetupPage';
 import { KeylessSunsetHomeBanner } from './KeylessSunsetHomeBanner';
 
@@ -27,7 +30,16 @@ const mockState = {
   isKeylessSunset: true,
   sunsetPhase: EKeylessSunsetPhase.RecoveryOnly,
   activeWalletId: 'hd-keyless-1',
-  wallets: [] as Array<{ id: string; name: string; deprecated?: boolean }>,
+  wallets: [] as Array<{
+    id: string;
+    name: string;
+    backuped?: boolean;
+    deprecated?: boolean;
+  }>,
+  accountOptionsByWalletId: {} as Record<
+    string,
+    IKeylessMigrationAccountOption[]
+  >,
   plan: undefined as IKeylessMigrationPlan | undefined,
   routeParams: {} as Record<string, unknown>,
 };
@@ -205,6 +217,10 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
     },
     serviceKeylessMigration: {
       getEligibleTargetWallets: jest.fn(async () => mockState.wallets),
+      getWalletAccountOptions: jest.fn(
+        async ({ walletId }: { walletId: string }) =>
+          mockState.accountOptionsByWalletId[walletId] ?? [],
+      ),
       scanSourceWalletAssets: (...args: unknown[]) =>
         mockScanSourceWalletAssets(...args),
       buildMigrationPlan: (...args: unknown[]) =>
@@ -222,6 +238,7 @@ describe('KeylessMigration UI flows', () => {
     mockState.sunsetPhase = EKeylessSunsetPhase.RecoveryOnly;
     mockState.activeWalletId = 'hd-keyless-1';
     mockState.wallets = [];
+    mockState.accountOptionsByWalletId = {};
     mockState.plan = undefined;
     mockState.routeParams = {};
   });
@@ -239,29 +256,169 @@ describe('KeylessMigration UI flows', () => {
     expect(mockPushModal).toHaveBeenCalledTimes(1);
   });
 
-  it('shows 3 wallet setup cards when no eligible destination wallet exists, and lists eligible wallets when available', async () => {
+  it('allows multi-selecting source Keyless accounts in Step 1 and pushes selected IDs to Step 2', async () => {
     mockState.routeParams = { sourceWalletId: 'hd-keyless-1' };
+    mockState.accountOptionsByWalletId['hd-keyless-1'] = [
+      {
+        id: 'hd-keyless-1--0',
+        name: 'Account #1',
+        addressPreview: '0x1111111111111111111111111111111111111111',
+        existingNetworkCount: 3,
+        isIndexedAccount: true,
+      },
+      {
+        id: 'hd-keyless-1--1',
+        name: 'Account #2',
+        addressPreview: '0x2222222222222222222222222222222222222222',
+        existingNetworkCount: 1,
+        isIndexedAccount: true,
+      },
+    ];
+
+    const view = render(<KeylessMigrationSourceAccountsPage />);
+    await waitFor(() => {
+      expect(
+        view.getByTestId('keyless-migration-source-account-hd-keyless-1--0'),
+      ).toBeTruthy();
+      expect(
+        view.getByTestId('keyless-migration-source-account-hd-keyless-1--1'),
+      ).toBeTruthy();
+    });
+
+    // Uncheck Account #2, keep Account #1 selected
+    fireEvent.press(
+      view.getByTestId('keyless-migration-source-account-hd-keyless-1--1'),
+    );
+    fireEvent.press(view.getByTestId('keyless-migration-step1-next-btn'));
+
+    expect(mockPush).toHaveBeenCalledWith('KeylessMigrationTargetSetup', {
+      sourceWalletId: 'hd-keyless-1',
+      sourceIndexedAccountIds: ['hd-keyless-1--0'],
+    });
+  });
+
+  it('enforces software wallet backup gate in Step 2 and opens onboarding to add wallets', async () => {
+    mockState.routeParams = {
+      sourceWalletId: 'hd-keyless-1',
+      sourceIndexedAccountIds: ['hd-keyless-1--0'],
+    };
     mockState.wallets = [{ id: 'hd-keyless-1', name: 'Keyless' }];
 
     const emptyView = render(<KeylessMigrationTargetSetupPage />);
     await waitFor(() => {
       expect(
-        emptyView.getByTestId('keyless-migration-add-wallet-options'),
+        emptyView.getByTestId('keyless-migration-empty-target-wallets'),
+      ).toBeTruthy();
+      expect(
+        emptyView.getByTestId('keyless-migration-add-wallet-onboarding-btn'),
       ).toBeTruthy();
     });
 
+    fireEvent.press(
+      emptyView.getByTestId('keyless-migration-add-wallet-onboarding-btn'),
+    );
+    expect(mockNavigate).toHaveBeenCalledTimes(1);
+
     mockState.wallets = [
-      { id: 'hd-keyless-1', name: 'Keyless' },
-      { id: 'hd-2', name: 'My Software Wallet' },
+      { id: 'hd-keyless-1', name: 'Keyless', backuped: true },
+      { id: 'hd-unbacked', name: 'Unbacked HD', backuped: false },
+      { id: 'hd-2', name: 'Backed Up HD', backuped: true },
     ];
     const listView = render(<KeylessMigrationTargetSetupPage />);
     await waitFor(() => {
       expect(
-        listView.getByTestId('keyless-migration-target-wallet-hd-2'),
+        listView.getByTestId('keyless-migration-backup-wallet-hd-unbacked'),
       ).toBeTruthy();
       expect(
-        listView.getByTestId('keyless-migration-start-scan-btn'),
+        listView.getByTestId('keyless-migration-target-wallet-hd-2'),
       ).toBeTruthy();
+    });
+
+    // Attempting to select unbacked wallet does not switch away from backed-up hd-2
+    fireEvent.press(
+      listView.getByTestId('keyless-migration-target-wallet-hd-unbacked'),
+    );
+    fireEvent.press(listView.getByTestId('keyless-migration-step2-next-btn'));
+
+    expect(mockPush).toHaveBeenCalledWith('KeylessMigrationTargetAccount', {
+      sourceWalletId: 'hd-keyless-1',
+      sourceIndexedAccountIds: ['hd-keyless-1--0'],
+      targetWalletId: 'hd-2',
+      targetWalletName: 'Backed Up HD',
+    });
+  });
+
+  it('selects a receiving account in Step 3 and scans selected source accounts', async () => {
+    mockState.routeParams = {
+      sourceWalletId: 'hd-keyless-1',
+      sourceIndexedAccountIds: ['hd-keyless-1--0'],
+      targetWalletId: 'hd-2',
+      targetWalletName: 'Backed Up HD',
+    };
+    mockState.accountOptionsByWalletId['hd-2'] = [
+      {
+        id: 'hd-2--0',
+        name: 'Account #1',
+        existingNetworkCount: 2,
+        isIndexedAccount: true,
+      },
+      {
+        id: 'hd-2--1',
+        name: 'Account #2',
+        existingNetworkCount: 1,
+        isIndexedAccount: true,
+      },
+    ];
+    mockScanSourceWalletAssets.mockResolvedValueOnce({
+      sourceWalletId: 'hd-keyless-1',
+      sourceWalletName: 'Keyless',
+      assets: [],
+      nonDirectHoldings: {
+        defiFiatValue: '0',
+        defiPositionCount: 0,
+        perpsEquityUsd: '0',
+        nftCount: 0,
+        hasAny: false,
+      },
+      totalFiatValue: '0',
+      scannedAt: Date.now(),
+    });
+    mockBuildMigrationPlan.mockResolvedValueOnce({
+      planId: 'plan-step3',
+      targetIndexedAccountId: 'hd-2--1',
+    });
+
+    const view = render(<KeylessMigrationTargetAccountPage />);
+    await waitFor(() => {
+      expect(
+        view.getByTestId('keyless-migration-target-account-hd-2--1'),
+      ).toBeTruthy();
+    });
+
+    fireEvent.press(
+      view.getByTestId('keyless-migration-target-account-hd-2--1'),
+    );
+    await act(async () => {
+      fireEvent.press(view.getByTestId('keyless-migration-start-scan-btn'));
+    });
+
+    expect(mockScanSourceWalletAssets).toHaveBeenCalledWith({
+      sourceWalletId: 'hd-keyless-1',
+      sourceIndexedAccountIds: ['hd-keyless-1--0'],
+    });
+    expect(mockBuildMigrationPlan).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sourceWalletId: 'hd-keyless-1',
+        targetWalletId: 'hd-2',
+        targetIndexedAccountId: 'hd-2--1',
+      }),
+    );
+    expect(mockPush).toHaveBeenCalledWith('KeylessMigrationPreview', {
+      sourceWalletId: 'hd-keyless-1',
+      sourceIndexedAccountIds: ['hd-keyless-1--0'],
+      targetWalletId: 'hd-2',
+      targetIndexedAccountId: 'hd-2--1',
+      planId: 'plan-step3',
     });
   });
 

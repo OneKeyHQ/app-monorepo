@@ -5,6 +5,7 @@ import { useIntl } from 'react-intl';
 
 import type { IYStackProps } from '@onekeyhq/components';
 import {
+  Badge,
   IconButton,
   SizableText,
   Stack,
@@ -14,6 +15,10 @@ import {
 import { useWalletLocalSecretEnvelopePreflight } from '@onekeyhq/kit/src/components/AccountSelector/hooks/useWalletLocalSecretEnvelopePreflight';
 import { WalletLocalSecretEnvelopeStatus } from '@onekeyhq/kit/src/components/AccountSelector/WalletLocalSecretEnvelopeStatus';
 import AddressTypeSelector from '@onekeyhq/kit/src/components/AddressTypeSelector/AddressTypeSelector';
+import {
+  useKeylessSunsetConfig,
+  useKeylessWalletIsSunset,
+} from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessWallet';
 import type { IListItemProps } from '@onekeyhq/kit/src/components/ListItem';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
 import { WalletAvatar } from '@onekeyhq/kit/src/components/WalletAvatar';
@@ -33,6 +38,7 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
+import { EKeylessSunsetPhase } from '@onekeyhq/shared/types/setting';
 
 import { AccountManagerTestIDs } from '../testIDs';
 
@@ -87,6 +93,33 @@ export function WalletDetailsHeader({
     () => accountUtils.isHdWallet({ walletId: wallet?.id }) && editable,
     [wallet, editable],
   );
+
+  const isKeylessSunset = useKeylessWalletIsSunset();
+  const keylessSunsetConfig = useKeylessSunsetConfig();
+  const isKeylessWallet = useMemo(
+    () =>
+      Boolean(
+        wallet &&
+        (wallet.isKeyless ||
+          accountUtils.isKeylessWallet({ walletId: wallet.id })),
+      ),
+    [wallet],
+  );
+  const keylessSunsetLabel = useMemo(() => {
+    if (!isKeylessSunset || !isKeylessWallet) {
+      return undefined;
+    }
+    const isZh = (intl.locale || '').toLowerCase().startsWith('zh');
+    if (keylessSunsetConfig?.phase === EKeylessSunsetPhase.Retired) {
+      return isZh ? '已下线' : 'Retired';
+    }
+    return isZh ? '即将下线' : 'Sunsetting';
+  }, [
+    intl.locale,
+    isKeylessSunset,
+    isKeylessWallet,
+    keylessSunsetConfig?.phase,
+  ]);
 
   const firmwareType = useMemo(() => {
     return wallet?.firmwareTypeAtCreated;
@@ -155,11 +188,23 @@ export function WalletDetailsHeader({
                 credentialId={wallet.id}
                 compact
                 fallback={
-                  <WalletNotBackedUpBadge
-                    wallet={wallet}
-                    alignSelf="flex-start"
-                    ml="$1.5"
-                  />
+                  keylessSunsetLabel ? (
+                    <Badge
+                      testID="wallet-keyless-sunset-badge"
+                      badgeSize="sm"
+                      badgeType="warning"
+                      alignSelf="flex-start"
+                      ml="$1.5"
+                    >
+                      <Badge.Text>{keylessSunsetLabel}</Badge.Text>
+                    </Badge>
+                  ) : (
+                    <WalletNotBackedUpBadge
+                      wallet={wallet}
+                      alignSelf="flex-start"
+                      ml="$1.5"
+                    />
+                  )
                 }
               />
             </YStack>

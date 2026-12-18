@@ -17,7 +17,10 @@ import { HyperlinkText } from '@onekeyhq/kit/src/components/HyperlinkText';
 import { useAccountData } from '@onekeyhq/kit/src/hooks/useAccountData';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import type { IAccountSelectorActiveAccountInfo } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
-import { isAddressOwnedByDeactivatedBotWallet } from '@onekeyhq/kit/src/utils/botWalletAccountUtils';
+import {
+  getDeactivatedWalletReasonForAddress,
+  getDeactivatedWalletReasonForWalletId,
+} from '@onekeyhq/kit/src/utils/botWalletAccountUtils';
 import {
   getBotWalletDisabledMessage,
   showBotWalletDisabledToast,
@@ -212,14 +215,15 @@ function useReceiverSelectorAccountItems() {
   const handleActiveAccountChange = useCallback(
     async (activeAccount: IAccountSelectorActiveAccountInfo) => {
       const walletId = activeAccount.wallet?.id;
-      if (
-        accountUtils.isBotWallet({ walletId }) &&
-        walletId &&
-        (await backgroundApiProxy.serviceAccount.isBotWalletDeactivated({
-          walletId,
-        }))
-      ) {
-        showBotWalletDisabledToast('beReceiver');
+      const walletBlockReason = await getDeactivatedWalletReasonForWalletId({
+        walletId,
+      });
+      if (walletBlockReason) {
+        if (walletBlockReason === 'keylessSunset') {
+          showBotWalletDisabledToast('beReceiver', { isKeylessSunset: true });
+        } else {
+          showBotWalletDisabledToast('beReceiver');
+        }
         return false;
       }
 
@@ -306,15 +310,19 @@ function SingleLineReceiverInput() {
       // the inline error so users see the rejection prominently — the form
       // continues to block submission via the inline error.
       if (selectedNetworkId) {
-        const isDeactivatedBotReceiver =
-          await isAddressOwnedByDeactivatedBotWallet({
-            networkId: selectedNetworkId,
-            address: trimmedAddress,
-          });
-        if (isDeactivatedBotReceiver) {
+        const blockReason = await getDeactivatedWalletReasonForAddress({
+          networkId: selectedNetworkId,
+          address: trimmedAddress,
+        });
+        if (blockReason) {
+          const isKeylessSunset = blockReason === 'keylessSunset';
           setReceiverValidationErrors([]);
-          showBotWalletDisabledToast('beReceiver');
-          return getBotWalletDisabledMessage('beReceiver');
+          if (isKeylessSunset) {
+            showBotWalletDisabledToast('beReceiver', { isKeylessSunset: true });
+          } else {
+            showBotWalletDisabledToast('beReceiver');
+          }
+          return getBotWalletDisabledMessage('beReceiver', { isKeylessSunset });
         }
       }
 
