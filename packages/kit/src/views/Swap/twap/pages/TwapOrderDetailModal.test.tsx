@@ -3,6 +3,7 @@ import type { PropsWithChildren, ReactElement } from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
+import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import {
@@ -268,6 +269,7 @@ describe('TWAP order details', () => {
   });
 
   afterEach(() => {
+    jest.restoreAllMocks();
     jest.useRealTimers();
   });
 
@@ -416,6 +418,40 @@ describe('TWAP order details', () => {
     expect(mockBuildRemoveTx).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps the list total through an empty cache until the wallet refresh confirms no other orders', async () => {
+    mockInitialOrder = {
+      ...mockOrder,
+      lastState: resolveTwapEffectiveOrderState(mockOrder),
+    };
+    mockInitialFunding = { allowance: '0', retainedAllowance: '12' };
+    const refresh = Promise.withResolvers<ISwapTwapLocalOrder[]>();
+    jest
+      .spyOn(backgroundApiProxy.serviceSwap, 'getTwapOrders')
+      .mockResolvedValueOnce([]);
+    const refreshOrders = jest
+      .spyOn(backgroundApiProxy.serviceSwap, 'refreshTwapOrders')
+      .mockReturnValueOnce(refresh.promise);
+    mockAllowance.mockResolvedValue({
+      approveAmounted: '0',
+      allowanceTarget: COMPOSABLE_COW_POLLER_ADDRESS,
+    });
+
+    await act(async () => {
+      render(<TwapOrderDetailModal />);
+    });
+    expect(refreshOrders).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/^15 USDT before /)).toBeTruthy();
+    expect(
+      screen.getByText(ETranslations.global_approve).hasAttribute('disabled'),
+    ).toBe(true);
+
+    await act(async () => refresh.resolve([mockInitialOrder]));
+    expect(screen.getByText(/^3 USDT before /)).toBeTruthy();
+    expect(
+      screen.getByText(ETranslations.global_approve).hasAttribute('disabled'),
+    ).toBe(false);
+  });
+
   it('keeps a list allowance warning display-only until the detail check settles', async () => {
     mockInitialOrder = {
       ...mockOrder,
@@ -554,6 +590,13 @@ describe('TWAP order details', () => {
     mockOtherOrders = [{ ...mockOrder, id: 'order-2', fromTokenAmount: '12' }];
     await openUnapproved();
     expect(screen.getByText('15 USDT before 23:58')).toBeTruthy();
+
+    // The bounded local cache no longer contains the sibling order.
+    mockOtherOrders = [];
+    mockOffline = true;
+    await poll();
+    expect(screen.getByText('15 USDT before 23:58')).toBeTruthy();
+    mockOffline = false;
 
     // The other order sold a part in the meantime: ask for the new total first.
     mockPrepareApproval.mockRejectedValue(new Error('changed'));

@@ -239,7 +239,7 @@ function TwapOrderDetailContent({
         userAddress: targetAddress,
       });
       if (generation !== requestIdRef.current) return true;
-      setAllOrders(localOrders);
+      // The bounded cache can omit other orders sharing this allowance.
       const matchedLocal = localOrders.find((item) => item.id === orderId);
       if (matchedLocal) {
         // Avoid estimating the same cancellation twice on each cache + server poll.
@@ -252,9 +252,9 @@ function TwapOrderDetailContent({
           userAddress: targetAddress,
         });
       if (generation !== requestIdRef.current) return true;
-      setAllOrders(refreshedOrders);
       const currentOrder = refreshedOrders.find((item) => item.id === orderId);
       if (currentOrder) {
+        setAllOrders(refreshedOrders);
         setOrder(currentOrder);
         setLoadPhase('ready');
         const [tokenDetailsRes, allowanceRes] = await Promise.allSettled([
