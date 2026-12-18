@@ -23,7 +23,6 @@ import {
   useNavigationBuilder,
 } from '@react-navigation/core';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 
 import type { IDialogShowProps } from '@onekeyhq/components/src/composite/Dialog/type';
 import type { IAppNavigation } from '@onekeyhq/kit/src/hooks/useAppNavigation';
@@ -116,18 +115,12 @@ function LayoutBox({
   children,
   testID,
   onLayout,
-  'aria-hidden': ariaHidden,
 }: PropsWithChildren<{
   testID?: string;
   onLayout?: ILayoutHandler;
-  'aria-hidden'?: boolean;
 }>) {
   if (testID && onLayout) mockLayouts.set(testID, onLayout);
-  return (
-    <div data-testid={testID} aria-hidden={ariaHidden}>
-      {children}
-    </div>
-  );
+  return <div data-testid={testID}>{children}</div>;
 }
 function Button({
   children,
@@ -202,21 +195,6 @@ jest.mock('@onekeyhq/components', () => ({
   ),
   Button,
   ButtonFrame: Button,
-  LottieView: ({
-    autoPlay,
-    width,
-    height,
-  }: {
-    autoPlay: boolean;
-    width: number;
-    height: number;
-  }) => (
-    <span
-      data-testid="dust-sweep-refresh-animation"
-      data-timer-active={autoPlay}
-      style={{ width, height }}
-    />
-  ),
   Icon: () => null,
   IconButton: Button,
   Divider: () => null,
@@ -253,11 +231,20 @@ jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
   __esModule: true,
   default: () => ({ pop: jest.fn() }),
 }));
-jest.mock('@onekeyhq/kit/src/hooks/useThemeVariant', () => ({
-  useThemeVariant: () => 'light',
+jest.mock('@onekeyhq/kit/src/views/Swap/components/SwapRefreshButton', () => ({
+  SwapRefreshButtonBase: ({
+    autoRefreshTimerActive,
+  }: {
+    autoRefreshTimerActive?: boolean;
+  }) => (
+    <span
+      data-testid="dust-sweep-refresh-button"
+      data-timer-active={Boolean(autoRefreshTimerActive)}
+    >
+      Refresh
+    </span>
+  ),
 }));
-jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({}));
-jest.mock('@onekeyhq/kit/src/views/Swap/hooks/useSwapState', () => ({}));
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
@@ -721,50 +708,21 @@ beforeEach(() => {
 
 it.each([true, false])(
   'refreshes manually beside the title and reflects the data owner countdown (desktop=%s)',
-  async (desktop) => {
-    const user = userEvent.setup();
+  (desktop) => {
     mockDesktop = desktop;
     mountFlow();
+    const refresh = screen.getByTestId('dust-sweep-refresh-button');
+    expect(refresh.getAttribute('data-timer-active')).toBe('true');
     const control = screen.getByRole('button', {
       name: ETranslations.global_refresh,
     });
-    expect(within(control).queryByRole('button', { hidden: true })).toBeNull();
-    const refresh = within(control).getByTestId('dust-sweep-refresh-animation');
-    expect(refresh.closest('[aria-hidden="true"]')).not.toBeNull();
-    expect(refresh.getAttribute('data-timer-active')).toBe('true');
-    expect(refresh.style.width).toBe('18px');
-    expect(refresh.style.height).toBe('18px');
     expect(control.tagName).toBe('BUTTON');
     expect(control.hasAttribute('disabled')).toBe(false);
     expect(mockRetry).not.toHaveBeenCalled();
-    await user.click(control);
+    fireEvent.click(control);
     expect(mockRetry).toHaveBeenCalledTimes(1);
-    await user.keyboard('{Enter}');
-    expect(mockRetry).toHaveBeenCalledTimes(2);
-    await user.keyboard('[Space]');
-    expect(mockRetry).toHaveBeenCalledTimes(3);
-    await user.tab();
-    expect(control.contains(document.activeElement)).toBe(false);
   },
 );
-
-it('keeps one native refresh target and stops its countdown off screen', async () => {
-  mockNative = true;
-  mockDesktop = false;
-  mountFlow();
-  const control = activeButton(ETranslations.global_refresh);
-  const animation = within(control).getByTestId('dust-sweep-refresh-animation');
-  expect(animation.getAttribute('data-timer-active')).toBe('true');
-  await act(async () => ref.navigate('Other'));
-  expect(control.hasAttribute('disabled')).toBe(true);
-  expect(animation.getAttribute('data-timer-active')).toBe('false');
-  fireEvent.click(control);
-  expect(mockRetry).not.toHaveBeenCalled();
-  await act(async () => ref.goBack());
-  expect(animation.getAttribute('data-timer-active')).toBe('true');
-  fireEvent.click(control);
-  expect(mockRetry).toHaveBeenCalledTimes(1);
-});
 
 it.each([true, false])(
   'shows refreshing beside the title while loading token data (desktop=%s)',
@@ -773,7 +731,7 @@ it.each([true, false])(
     mockIsRefreshing = true;
     mountFlow();
     expect(screen.getByTestId('dust-sweep-title-spinner')).toBeTruthy();
-    expect(screen.queryByTestId('dust-sweep-refresh-animation')).toBeNull();
+    expect(screen.queryByTestId('dust-sweep-refresh-button')).toBeNull();
     const control = screen.getByRole('button', {
       name: ETranslations.global_refresh,
     });

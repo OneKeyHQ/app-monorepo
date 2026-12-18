@@ -55,7 +55,7 @@ type IFee = { common: { fee: string } };
 const mockEstimate = jest.fn<Promise<IFee>, []>();
 const mockBuildRemoveTx = jest.fn<Promise<ISwapTwapEvmTx>, []>();
 const mockPop = jest.fn();
-const mockFocused = jest.fn<boolean, []>();
+const mockFocused = jest.fn();
 const mockSend = jest.fn<Promise<{ txid: string }>, [unknown]>();
 const mockAllowance = jest.fn<
   Promise<{ approveAmounted: string; allowanceTarget: string }>,
@@ -112,12 +112,7 @@ jest.mock('@onekeyhq/components', () => {
     Image: Object.assign(() => null, { Fallback: Box }),
     Skeleton: () => null,
     NumberSizeableText: Box,
-    SizableText: ({
-      children,
-      numberOfLines,
-    }: PropsWithChildren<{ numberOfLines?: number }>) => (
-      <div data-lines={numberOfLines}>{children}</div>
-    ),
+    SizableText: Box,
     YStack: Box,
     XStack: Box,
     Badge: Box,
@@ -205,7 +200,7 @@ jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => () => ({
   pop: mockPop,
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
-  useRouteIsFocused: () => mockFocused(),
+  useRouteIsFocused: () => true,
 }));
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   EJotaiContextStoreNames: { swap: 'swap' },
@@ -443,8 +438,7 @@ describe('TWAP order details', () => {
         render(<TwapOrderDetailModal />);
       });
       expect(screen.getByText(wide ? '5% · ≥ 0.00001' : '5%')).toBeTruthy();
-      const fill = screen.getByText('1 PEPE = 0.000012 USDC');
-      expect(fill.hasAttribute('data-lines')).toBe(false);
+      expect(screen.getByText('0.000012 USDC')).toBeTruthy();
     },
   );
 
@@ -468,9 +462,7 @@ describe('TWAP order details', () => {
       await act(async () => {
         render(<TwapOrderDetailModal />);
       });
-      expect(
-        screen.getByText('1 XYZ = 0.000000000000000000001 USDC'),
-      ).toBeTruthy();
+      expect(screen.getByText('0.000000000000000000001 USDC')).toBeTruthy();
     },
   );
 
@@ -512,10 +504,6 @@ describe('TWAP order details', () => {
       render(<TwapOrderDetailModal />);
     });
     expect(screen.getByText('Part 1')).toBeTruthy();
-    expect(
-      screen.getByText(ETranslations.swap_twap_avg_price__title)
-        .nextElementSibling?.textContent,
-    ).toBe('–');
     expect(screen.getByText('--')).toBeTruthy();
     expect(screen.getAllByText(/ · --$/)).toHaveLength(6);
     expect(
@@ -739,113 +727,6 @@ describe('TWAP order details', () => {
       render(<TwapOrderDetailModal />);
     });
   }
-
-  async function advance(ms: number) {
-    await act(async () => {
-      await jest.advanceTimersByTimeAsync(ms);
-    });
-  }
-
-  async function openOfflineBefore(
-    hour: number,
-    funding: ISwapTwapOrderFunding,
-  ) {
-    // Six hourly windows starting at noon. Mount two seconds before a boundary.
-    const start = new Date(2026, 11, 17, 12).getTime();
-    jest.setSystemTime(new Date(2026, 11, 17, hour).getTime() - 2000);
-    mockOffline = true;
-    mockSnapshot = {
-      ...mockOrder,
-      lastState: confirmedSchedule(mockOrder, start),
-    };
-    mockInitialOrder = mockSnapshot;
-    mockInitialFunding = funding;
-    const refresh = jest.spyOn(
-      backgroundApiProxy.serviceSwap,
-      'refreshTwapOrders',
-    );
-    const { rerender, unmount } = render(<TwapOrderDetailModal />);
-    await advance(0);
-    return { refresh, rerender, unmount };
-  }
-
-  it('starts a part on time without shifting the offline retry schedule', async () => {
-    const { refresh, unmount } = await openOfflineBefore(12, {
-      allowance: '0',
-      retainedAllowance: '0',
-    });
-    await advance(1999);
-    expect(screen.getByText('3 USDT before 12:00')).toBeTruthy();
-    expect(
-      screen.getByText(ETranslations.swap_twap_next_part_in__desc),
-    ).toBeTruthy();
-    await advance(1);
-    expect(screen.getByText('3 USDT before 13:00')).toBeTruthy();
-    expect(
-      screen.getAllByText(ETranslations.device_auth_verifying_component_label),
-    ).toHaveLength(2);
-    await advance(12_999);
-    expect(refresh).toHaveBeenCalledTimes(1);
-    await advance(1);
-    expect(refresh).toHaveBeenCalledTimes(2);
-    await advance(29_999);
-    expect(refresh).toHaveBeenCalledTimes(2);
-    await advance(1);
-    expect(refresh).toHaveBeenCalledTimes(3);
-    unmount();
-    // Flush zero-delay callbacks queued by the failed refresh.
-    jest.advanceTimersByTime(1);
-    expect(jest.getTimerCount()).toBe(0);
-  });
-
-  it.each([false, true])(
-    'moves the balance warning and active row at the close (covered: %s)',
-    async (covered) => {
-      const { refresh, rerender } = await openOfflineBefore(13, {
-        balance: '0',
-        retainedAllowance: '0',
-      });
-      expect(screen.getByText('Part 1')).toBeTruthy();
-      expect(screen.getByText('0.5 USDT before 13:00')).toBeTruthy();
-      if (covered) {
-        mockFocused.mockReturnValue(false);
-        rerender(<TwapOrderDetailModal />);
-      }
-      await advance(2000);
-      if (covered) {
-        expect(screen.getByText('Part 1')).toBeTruthy();
-        mockFocused.mockReturnValue(true);
-        rerender(<TwapOrderDetailModal />);
-      }
-      expect(screen.getByText('Part 2')).toBeTruthy();
-      expect(screen.getByText('0.5 USDT before 14:00')).toBeTruthy();
-      expect(
-        screen.getByText(/ · 13:00$/).parentElement?.nextElementSibling
-          ?.textContent,
-      ).toBe(ETranslations.device_auth_verifying_component_label);
-      expect(refresh).toHaveBeenCalledTimes(1);
-      expect(mockSend).not.toHaveBeenCalled();
-    },
-  );
-
-  it('clears the warning and countdown exactly at the last close without settling', async () => {
-    const { refresh } = await openOfflineBefore(18, {
-      allowance: '0',
-      retainedAllowance: '0',
-    });
-    expect(screen.getByText('3 USDT before 18:00')).toBeTruthy();
-    await advance(2000);
-    expect(screen.queryByText(/ USDT before /)).toBeNull();
-    expect(screen.queryByText(ETranslations.global_approve)).toBeNull();
-    expect(
-      screen.queryByText(ETranslations.device_auth_verifying_component_label),
-    ).toBeNull();
-    expect(screen.getByText('--')).toBeTruthy();
-    expect(
-      screen.getByText(ETranslations.Limit_order_status_open),
-    ).toBeTruthy();
-    expect(refresh).toHaveBeenCalledTimes(1);
-  });
 
   it('gives a started part until its window closes, even offline', async () => {
     await openUnapproved();

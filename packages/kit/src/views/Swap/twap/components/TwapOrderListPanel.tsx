@@ -16,7 +16,6 @@ import {
   YStack,
   useMedia,
 } from '@onekeyhq/components';
-import { useLocaleVariant } from '@onekeyhq/kit/src/hooks/useLocaleVariant';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { ESwapTwapOrderStatus } from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
@@ -255,11 +254,7 @@ export const TwapOrderList = memo(function TwapOrderList({
   onOrderPress: (order: ISwapTwapLocalOrder) => void;
 }) {
   const { gtMd } = useMedia();
-  const locale = useLocaleVariant();
-  const groups = useMemo(
-    () => groupTwapOrdersByDay(orders, locale),
-    [orders, locale],
-  );
+  const groups = useMemo(() => groupTwapOrdersByDay(orders), [orders]);
   if (!orders.length) {
     if (!gtMd && !loading) return <SwapOrdersEmpty />;
     return (

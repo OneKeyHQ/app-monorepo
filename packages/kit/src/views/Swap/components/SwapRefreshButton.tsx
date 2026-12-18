@@ -1,13 +1,9 @@
 import { memo, useEffect, useMemo, useRef } from 'react';
 
 import { debounce } from 'lodash';
-import { useIntl } from 'react-intl';
 import { Animated } from 'react-native';
 
-import { ButtonFrame, LottieView } from '@onekeyhq/components';
-import type { ILottieViewHandle } from '@onekeyhq/components';
-import { ETranslations } from '@onekeyhq/shared/src/locale';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { LottieView, XStack } from '@onekeyhq/components';
 
 import { useRouteIsFocused } from '../../../hooks/useRouteIsFocused';
 import { useThemeVariant } from '../../../hooks/useThemeVariant';
@@ -28,33 +24,6 @@ type ISwapRefreshButtonBaseProps = {
   autoRefreshTimerActive?: boolean;
 };
 
-// The caller owns the refresh timer and the press target.
-export function SwapRefreshCountdown({ active }: { active: boolean }) {
-  const themeVariant = useThemeVariant();
-  const lottieRef = useRef<ILottieViewHandle>(null);
-  useEffect(() => {
-    if (active) {
-      lottieRef.current?.play();
-    } else {
-      lottieRef.current?.reset();
-    }
-  }, [active]);
-
-  return (
-    <LottieView
-      ref={lottieRef}
-      source={
-        themeVariant === 'light'
-          ? require('@onekeyhq/kit/assets/animations/lottie_onekey_swap_refresh_light.json')
-          : require('@onekeyhq/kit/assets/animations/lottie_onekey_swap_refresh_dark.json')
-      }
-      width={18}
-      height={18}
-      autoPlay={active}
-    />
-  );
-}
-
 function BasicSwapRefreshButton({
   refreshAction,
   disabled,
@@ -64,8 +33,9 @@ function BasicSwapRefreshButton({
   manualRefreshRequired = false,
   autoRefreshTimerActive = false,
 }: ISwapRefreshButtonBaseProps) {
-  const intl = useIntl();
   const loadingAnim = useRef(new Animated.Value(0)).current;
+  const themeVariant = useThemeVariant();
+  const lottieRef = useRef<any>(null);
   const isRefreshQuoteRef = useRef(isRefreshQuote);
   if (isRefreshQuoteRef.current !== isRefreshQuote) {
     isRefreshQuoteRef.current = isRefreshQuote;
@@ -141,36 +111,24 @@ function BasicSwapRefreshButton({
     }
   }, [isRefreshQuote]);
 
-  const isDisabled = !!disabled || !isFocused || isRefreshQuote;
-  const refreshLabel = intl.formatMessage({
-    id: ETranslations.swap_page_button_refresh_quotes,
-  });
+  // Auto-refresh is owned by the quote action. The icon only runs while that
+  // owner has a real refresh timer scheduled for the current context.
+  useEffect(() => {
+    if (!shouldPlayAutoRefreshAnimation) {
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call
+      lottieRef.current?.reset();
+    } else {
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call
+      lottieRef.current?.play();
+    }
+  }, [shouldPlayAutoRefreshAnimation]);
+
   return (
-    <ButtonFrame
-      testID="swap-refresh-quotes"
-      // Tamagui applies disabled to the stack, not to its custom web element.
-      render={
-        <button type="button" aria-label={refreshLabel} disabled={isDisabled} />
-      }
-      accessible={platformEnv.isNative ? true : undefined}
-      aria-label={refreshLabel}
-      aria-disabled={isDisabled}
-      disabled={isDisabled}
-      focusable={!isDisabled}
-      focusVisibleStyle={{
-        outlineColor: '$focusRing',
-        outlineStyle: 'solid',
-        outlineWidth: 2,
-      }}
-      width={18}
-      height={18}
-      flexShrink={0}
-      p={0}
-      borderWidth={0}
-      bg="$transparent"
-      cursor={isDisabled ? 'default' : 'pointer'}
+    <XStack
+      cursor={disabled ? 'default' : 'pointer'}
       opacity={disabled ? 0.4 : 1}
       onPress={(event) => {
+        if (disabled) return;
         event.stopPropagation();
         onRefresh();
       }}
@@ -187,9 +145,19 @@ function BasicSwapRefreshButton({
           ],
         }}
       >
-        <SwapRefreshCountdown active={shouldPlayAutoRefreshAnimation} />
+        <LottieView
+          ref={lottieRef}
+          source={
+            themeVariant === 'light'
+              ? require('@onekeyhq/kit/assets/animations/lottie_onekey_swap_refresh_light.json')
+              : require('@onekeyhq/kit/assets/animations/lottie_onekey_swap_refresh_dark.json')
+          }
+          width={18}
+          height={18}
+          autoPlay={shouldPlayAutoRefreshAnimation}
+        />
       </Animated.View>
-    </ButtonFrame>
+    </XStack>
   );
 }
 

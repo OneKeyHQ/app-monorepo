@@ -13,7 +13,6 @@ import { useIntl } from 'react-intl';
 
 import {
   Button,
-  ButtonFrame,
   Checkbox,
   Icon,
   Image,
@@ -388,9 +387,6 @@ export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
 
   const needsHighProtectionConfirm =
     priceProtectionPercent > protectionTier.confirmAbovePercent;
-  const protectionTitle = intl.formatMessage({
-    id: ETranslations.swap_twap_price_protection__title,
-  });
 
   return (
     <YStack bg="$bgSubdued" borderRadius="$3">
@@ -410,12 +406,16 @@ export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
             color="$iconSubdued"
           />
           <SizableText size="$bodyMd" color="$textSubdued" flexShrink={1}>
-            {protectionTitle}
+            {intl.formatMessage({
+              id: ETranslations.swap_twap_price_protection__title,
+            })}
           </SizableText>
           {/* Presses on the icon or in its popover must not focus the field. */}
           <Stack onPress={(event) => event.stopPropagation()}>
             <Popover.Tooltip
-              title={protectionTitle}
+              title={intl.formatMessage({
+                id: ETranslations.swap_twap_price_protection__title,
+              })}
               placement="top-start"
               renderContent={
                 <SizableText p="$5" $gtMd={{ size: '$bodyMd' }}>
@@ -425,11 +425,7 @@ export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
                   )}
                 </SizableText>
               }
-              triggerProps={{
-                testID: 'swap-twap-protection-info',
-                'aria-label': protectionTitle,
-                hotKey: true,
-              }}
+              triggerProps={{ testID: 'swap-twap-protection-info' }}
             />
           </Stack>
         </XStack>
@@ -796,36 +792,18 @@ export const TwapRateProviderRow = memo(function TwapRateProviderRow({
           isLoading={quoteLoading}
           autoRefreshTimerActive={autoRefreshActive}
         />
-        <ButtonFrame
-          accessible={platformEnv.isNative ? true : undefined}
-          aria-label={rateText}
-          aria-pressed={rateInverted}
-          accessibilityState={
-            platformEnv.isNative ? { selected: rateInverted } : undefined
-          }
-          focusVisibleStyle={{
-            outlineColor: '$focusRing',
-            outlineStyle: 'solid',
-            outlineWidth: 2,
-          }}
-          p={0}
-          borderWidth={0}
-          borderRadius={0}
-          bg="$transparent"
+        <XStack
           flexShrink={1}
           minWidth={0}
           userSelect="none"
           cursor="pointer"
           hoverStyle={{ opacity: 0.5 }}
-          onPress={(event) => {
-            event.stopPropagation();
-            setRateInverted((prev) => !prev);
-          }}
+          onPress={() => setRateInverted((prev) => !prev)}
         >
           <SizableText size="$bodyMd" flexShrink={1}>
             {rateText}
           </SizableText>
-        </ButtonFrame>
+        </XStack>
       </XStack>
       <XStack alignItems="center" gap="$1" flexShrink={0}>
         <Image

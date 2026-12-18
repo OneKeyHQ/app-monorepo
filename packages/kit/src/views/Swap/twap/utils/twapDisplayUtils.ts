@@ -2,7 +2,7 @@ import BigNumber from 'bignumber.js';
 import { isToday } from 'date-fns';
 
 import type { IBadgeType } from '@onekeyhq/components';
-import { ETranslations, type ILocaleSymbol } from '@onekeyhq/shared/src/locale';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
 import {
   countLeadingZeroDecimals,
@@ -232,7 +232,7 @@ export function formatTwapAveragePrice({
     state.executedBuyAmount,
   );
   if (!pair) return undefined;
-  return `1 ${pair.base} = ${formatTwapRatio(pair.numerator, pair.denominator)} ${pair.quote}`;
+  return `${formatTwapRatio(pair.numerator, pair.denominator)} ${pair.quote}`;
 }
 
 const TWAP_DURATION_UNIT_MESSAGE_IDS: Record<
@@ -414,16 +414,13 @@ export function formatTwapDateTime(unixSeconds: number): string {
 // Groups by the day an order was placed, as Swap & Bridge history does.
 export function groupTwapOrdersByDay<
   T extends Pick<ISwapTwapLocalOrder, 'createdAt'>,
->(orders: T[], locale?: ILocaleSymbol): { title: string; orders: T[] }[] {
+>(orders: T[]): { title: string; orders: T[] }[] {
   const groups = new Map<string, T[]>();
   for (const order of orders) {
     // Without a placed time, not the 1970 the zero would read as.
     const title =
       order.createdAt > 0
-        ? formatDate(new Date(order.createdAt), {
-            hideTimeForever: true,
-            locale,
-          })
+        ? formatDate(new Date(order.createdAt), { hideTimeForever: true })
         : '--';
     const group = groups.get(title);
     if (group) {

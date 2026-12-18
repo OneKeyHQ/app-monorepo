@@ -42,7 +42,7 @@ interface ISwapQuoteResultRateProps {
   showNoProvider?: boolean;
   canOpenResult?: boolean;
   fixedReverse?: boolean;
-  refreshAction?: (manual?: boolean) => void;
+  refreshAction: (manual?: boolean) => void;
   openResult?: boolean;
 }
 const SwapQuoteResultRate = ({
@@ -182,11 +182,9 @@ const SwapQuoteResultRate = ({
           flexBasis={shouldUseInlineSlippageLayout ? 0 : undefined}
           minWidth={shouldUseInlineSlippageLayout ? 0 : undefined}
         >
-          {refreshAction ? (
-            <Stack flexShrink={0}>
-              <SwapRefreshButton refreshAction={refreshAction} />
-            </Stack>
-          ) : null}
+          <Stack flexShrink={0}>
+            <SwapRefreshButton refreshAction={refreshAction} />
+          </Stack>
           {rateContent}
         </XStack>
       )}
