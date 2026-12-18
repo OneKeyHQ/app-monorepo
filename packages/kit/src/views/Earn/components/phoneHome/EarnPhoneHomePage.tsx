@@ -15,7 +15,6 @@ import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IStakeProtocolListItem } from '@onekeyhq/shared/types/staking';
 
-import { PortfolioPendingTxsProvider } from '../../EarnProvider';
 import { EarnNavigation } from '../../earnUtils';
 import { useEarnAllProtocols } from '../../hooks/useEarnAllProtocols';
 import { isEarnDesktopDesignPlatform } from '../../hooks/useEarnLayout';
@@ -54,6 +53,7 @@ import { earnListScrollBehaviorProps } from '../earnListScrollProps';
 import { EarnEarningsPeriodProvider } from '../EarnTotalEarned/EarnEarningsPeriodContext';
 import { FAQContent } from '../FAQContent';
 import { EarnPhoneGuideBar } from '../phoneGuide/EarnPhoneGuideBar';
+import { PortfolioPendingTxsProvider } from '../PortfolioTabContent';
 
 import {
   answerEarnHomeRequest,

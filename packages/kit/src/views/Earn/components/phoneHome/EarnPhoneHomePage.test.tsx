@@ -214,7 +214,7 @@ jest.mock('../EarnTotalEarned/EarnEarningsPeriodContext', () => ({
 jest.mock('../FAQContent', () => ({
   FAQContent: () => <div data-testid="faq" />,
 }));
-jest.mock('../../EarnProvider', () => ({
+jest.mock('../PortfolioTabContent', () => ({
   PortfolioPendingTxsProvider: ({ children }: { children?: ReactNode }) =>
     children,
 }));

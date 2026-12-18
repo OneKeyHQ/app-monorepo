@@ -83,7 +83,7 @@ jest.mock('./earnNetWorthStore', () => ({
   publishHomeNetWorth: jest.fn(),
   clearHomeNetWorth: jest.fn(),
 }));
-jest.mock('../../EarnProvider', () => ({
+jest.mock('../PortfolioTabContent', () => ({
   PortfolioPendingTxsProvider: ({ children }: ComponentProps<'div'>) =>
     children,
 }));

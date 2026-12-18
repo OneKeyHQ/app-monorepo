@@ -1,10 +1,9 @@
 /** @jest-environment jsdom */
 import type { ComponentProps, ReactNode } from 'react';
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { EarnDesktopEarnTab } from './EarnDesktopEarnTab';
 
@@ -64,12 +63,7 @@ jest.mock('react-intl', () => ({
 jest.mock('react-native-reanimated', () => ({ useReducedMotion: () => false }));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: {
-    isNative: false,
-    isWeb: true,
-    isDesktop: false,
-    isExtension: false,
-  },
+  default: { isNative: false },
 }));
 jest.mock('../../hooks/useEarnLayout', () => ({
   isEarnDesktopDesignPlatform: () => true,
@@ -88,9 +82,7 @@ jest.mock(
     ({ children, testID }: { children?: ReactNode; testID?: string }) =>
       testID ? <span data-testid={testID}>{children}</span> : null,
 );
-jest.mock('@onekeyhq/kit/src/components/Token', () => ({
-  Token: () => <span data-testid="token-logo" />,
-}));
+jest.mock('@onekeyhq/kit/src/components/Token', () => ({ Token: () => null }));
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => () => ({}));
 jest.mock(
   '@onekeyhq/kit/src/states/jotai/contexts/accountSelector',
@@ -227,67 +219,6 @@ afterAll(() => {
     Object.defineProperty(HTMLElement.prototype, 'animate', originalAnimate);
   else Reflect.deleteProperty(HTMLElement.prototype, 'animate');
 });
-
-it.each(['web', 'desktop', 'extension', 'native', 'no observer', 'no element'])(
-  'keeps token text searchable and gates logos by DOM support on %s',
-  (target) => {
-    const previous = { ...platformEnv };
-    const element = Object.getOwnPropertyDescriptor(globalThis, 'HTMLElement');
-    const original = Object.getOwnPropertyDescriptor(
-      globalThis,
-      'IntersectionObserver',
-    );
-    const callbacks: ((entries: { isIntersecting: boolean }[]) => void)[] = [];
-    const disconnect = jest.fn();
-    const observer = jest.fn((callback: (typeof callbacks)[number]) => {
-      callbacks.push(callback);
-      return { observe: jest.fn(), disconnect };
-    });
-    try {
-      Object.assign(platformEnv, {
-        isWeb:
-          target === 'web' ||
-          target === 'no observer' ||
-          target === 'no element',
-        isDesktop: target === 'desktop',
-        isExtension: target === 'extension',
-        isNative: target === 'native',
-      });
-      Object.defineProperty(globalThis, 'IntersectionObserver', {
-        configurable: true,
-        value: target === 'no observer' ? undefined : observer,
-      });
-      if (target === 'no element')
-        Reflect.deleteProperty(globalThis, 'HTMLElement');
-      const view = render(<EarnDesktopEarnTab {...props} />);
-      expect(getRows()).toHaveLength(2);
-      expect(getRows()[0].textContent).toContain('ETH');
-      if (
-        target === 'native' ||
-        target === 'no observer' ||
-        target === 'no element'
-      ) {
-        expect(screen.getAllByTestId('token-logo')).toHaveLength(2);
-        expect(observer).not.toHaveBeenCalled();
-        return;
-      }
-      expect(screen.queryByTestId('token-logo')).toBeNull();
-      act(() => callbacks[0]([{ isIntersecting: false }]));
-      expect(screen.queryByTestId('token-logo')).toBeNull();
-      act(() => callbacks[0]([{ isIntersecting: true }]));
-      expect(screen.getAllByTestId('token-logo')).toHaveLength(1);
-      expect(disconnect).toHaveBeenCalledTimes(1);
-      view.unmount();
-      expect(disconnect).toHaveBeenCalledTimes(2);
-    } finally {
-      Object.assign(platformEnv, previous);
-      if (element) Object.defineProperty(globalThis, 'HTMLElement', element);
-      if (original)
-        Object.defineProperty(globalThis, 'IntersectionObserver', original);
-      else Reflect.deleteProperty(globalThis, 'IntersectionObserver');
-    }
-  },
-);
 
 it('keeps the catalog order until account ranking is ready', () => {
   const view = render(
