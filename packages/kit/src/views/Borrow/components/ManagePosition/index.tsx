@@ -12,6 +12,7 @@ import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 import { BackHandler, Keyboard } from 'react-native';
 
+import { useAmountInputEditor } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountEditor';
 import { useAmountInputFocus } from '@onekeyhq/kit/src/components/PercentageStageOnKeyboard/useAmountInputFocus';
 import { buildKeyboardPressProps } from '@onekeyhq/kit/src/views/Earn/components/desktopHome/earnDesktopPressable';
 import { isEarnDesktopDesignPlatform } from '@onekeyhq/kit/src/views/Earn/hooks/useEarnLayout';
@@ -464,6 +465,7 @@ export function ManagePosition(props: IManagePositionProps) {
   ]);
 
   // Bumped to shake the amount when the in-app keypad refuses a key
+  const amountInputEditor = useAmountInputEditor(amountValue);
   const [amountRejectTick, setAmountRejectTick] = useState(0);
   const onAmountReject = useCallback(() => {
     setAmountRejectTick((tick) => tick + 1);
@@ -530,6 +532,7 @@ export function ManagePosition(props: IManagePositionProps) {
       amountBoxBottom,
       amountBoxTestID,
       onRefreshBalance,
+      amountInputEditor,
       amountRejectTick,
       keypadRaised,
     }),
@@ -542,6 +545,7 @@ export function ManagePosition(props: IManagePositionProps) {
       amountBoxBottom,
       amountBoxTestID,
       onRefreshBalance,
+      amountInputEditor,
       amountRejectTick,
       keypadRaised,
     ],

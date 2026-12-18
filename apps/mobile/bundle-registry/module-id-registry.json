@@ -27120,6 +27120,7 @@
     "packages/kit/src/views/Perp/hooks/usePerpsAccountSummaryLabels.ts": 9443,
     "packages/kit/src/views/Perp/hooks/usePerpsActiveAssetCtxDisplay.ts": 9723,
     "packages/kit/src/views/Perp/hooks/usePerpsActivePositionsByAddress.ts": 5410,
+    "packages/kit/src/views/Perp/hooks/usePerpsAmountKeypad.ts": 12252,
     "packages/kit/src/views/Perp/hooks/usePerpsAssetCtx.ts": 13975,
     "packages/kit/src/views/Perp/hooks/usePerpsChartCompareSymbolProvider.ts": 15664,
     "packages/kit/src/views/Perp/hooks/usePerpsChartInstrument.ts": 11859,

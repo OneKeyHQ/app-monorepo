@@ -35,6 +35,7 @@ import {
   AmountKeypadShortcut,
   AmountRejectShake,
 } from '@onekeyhq/kit/src/components/AmountKeypad';
+import { useAmountInputEditor } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountEditor';
 import {
   PercentageStageOnKeyboard,
   calcPercentBalance,
@@ -2897,6 +2898,9 @@ export function UniversalWithdraw({
   // (Send's keypad zone) instead of the system keyboard; a form whose
   // button stands inline, or one that lists stakes in the amount's place,
   // keeps the system keyboard
+  const { editor, inputProps: keypadInputProps } = useAmountInputEditor(
+    typedAmountValue ?? '',
+  );
   const isInAppKeypad = platformEnv.isNative && !isActionInline && !amountSlot;
 
   const confirmText = useMemo(() => {
@@ -3633,6 +3637,7 @@ export function UniversalWithdraw({
         inputProps={{
           placeholder: '0',
           autoFocus: !amountInputDisabled,
+          ...(isInAppKeypad ? keypadInputProps : {}),
         }}
         balanceProps={{
           value: balance,
@@ -3685,6 +3690,7 @@ export function UniversalWithdraw({
           ))}
         >
           <AmountKeypad
+            editor={editor}
             testID="earn-withdraw-amount-keypad"
             value={typedAmountValue}
             onChange={onChangeAmountValue}

@@ -114,6 +114,7 @@ import {
   usePerpsOrderAssetData,
 } from '../hooks/useLiquidationPrice';
 import { useIsPerpsAccountSelectionResolved } from '../hooks/usePerpsAccountScopedCacheAddress';
+import { usePerpsAmountKeypad } from '../hooks/usePerpsAmountKeypad';
 import { getCurrentPerpsMarketDataFreshness } from '../hooks/usePerpsMarketDataFreshness';
 import { useShowDepositWithdrawModal } from '../hooks/useShowDepositWithdrawModal';
 import { useSimpleMarketFocus } from '../hooks/useSimpleMarketFocus';
@@ -123,7 +124,6 @@ import { PerpsProviderMirror } from '../PerpsProviderMirror';
 import { shouldShowOrderConfirm } from '../utils/aggressiveLimitPrice';
 import { simplePrice, simpleUsd } from '../utils/simpleDisplay';
 import {
-  applySimpleAmountKey,
   getSimpleOrderPreview,
   validateSimpleAmountInput,
 } from '../utils/simpleTrading';
@@ -684,18 +684,11 @@ function SimpleOrderContent() {
     },
     [inputUnit, scope, setDraft, side, submitting, validateAmount],
   );
-  const handleAmountKey = useCallback(
-    (key: string) => {
-      const next = applySimpleAmountKey(amountRef.current, key);
-      // A key that changes nothing (another leading zero) still ticks
-      if (next === amountRef.current) return true;
-      return setAmount(next);
-    },
-    [setAmount],
+  const amountKeypad = usePerpsAmountKeypad(
+    inputAmount,
+    setAmount,
+    Boolean(platformEnv.isNative && !submitting),
   );
-  const clearAmount = useCallback(() => {
-    setAmount('');
-  }, [setAmount]);
   const showSettings = useCallback(() => {
     if (!canEditDialog(scope)) return;
     openOptionsDialog((onClose) => {
@@ -1235,6 +1228,7 @@ function SimpleOrderContent() {
                 <SendAutoSizeAmountInput
                   ref={amountInputRef}
                   testID="perps-simple-amount"
+                  {...amountKeypad.inputProps}
                   inputAnimation={
                     scopedDraft?.source === 'percent' ? 'instant' : 'typing'
                   }
@@ -1381,10 +1375,8 @@ function SimpleOrderContent() {
               testID="perps-simple-amount-keypad"
               size={compactLayout || keypadBesideForm ? 'compact' : 'default'}
               disabled={submitting}
-              hasDecimal={amount.includes('.')}
               isEmpty={!amount}
-              onKeyPress={handleAmountKey}
-              onClear={clearAmount}
+              {...amountKeypad.keyProps}
             />
           </YStack>
         ) : null}

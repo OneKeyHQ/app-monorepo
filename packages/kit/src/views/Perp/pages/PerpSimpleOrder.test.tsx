@@ -108,6 +108,10 @@ function setManualAmount(
     inputAmount,
   });
 }
+let externalAmountInput: import('@onekeyhq/kit/src/views/Send/components/SendAutoSizeAmountInput/AutoSizeInput.types').IAutoSizeInputProps['onExternalInput'];
+let amountEditor:
+  | import('@onekeyhq/kit/src/components/AmountKeypad/useAmountEditor').IAmountEditor
+  | undefined;
 let pressAmountKey: (key: string) => boolean | void;
 const showOrderConfirmDialog = jest.fn(
   (_options: { onConfirmSuccess?: () => void }) => ({ close: jest.fn() }),
@@ -585,12 +589,20 @@ const mocks = {
   },
   '@onekeyhq/kit/src/views/Send/components/SendAutoSizeAmountInput': {
     SendAutoSizeAmountInput: ({
+      onExternalInput,
+      editor,
       value,
       testID,
     }: {
       value: string;
       testID: string;
-    }) => <span data-testid={testID}>{value}</span>,
+      editor?: typeof amountEditor;
+      onExternalInput?: typeof externalAmountInput;
+    }) => {
+      amountEditor = editor;
+      externalAmountInput = onExternalInput;
+      return <span data-testid={testID}>{value}</span>;
+    },
   },
   '../components/PerpActionButton': { PerpActionButton: Box },
   '@onekeyhq/kit/src/components/AmountKeypad': {
@@ -1013,6 +1025,37 @@ it.each([
     expect(view.getByTestId('perps-simple-amount').textContent).toBe('7.25');
   },
 );
+
+it('edits a native simple order in the middle and preserves the caret on rejection', () => {
+  setManualAmount('123.45', 'margin');
+  const view = render(<PerpSimpleOrder />);
+  act(() => amountEditor?.onSelection({ value: '123.45', start: 5, end: 5 }));
+  act(() => {
+    expect(pressAmountKey('9')).toBe(false);
+  });
+  act(() => {
+    pressAmountKey('backspace');
+  });
+  expect(view.getByTestId('perps-simple-amount').textContent).toBe('123.5');
+});
+
+it('checks native paste and hardware keys against the same order limits', () => {
+  setManualAmount('123.45', 'margin');
+  const view = render(<PerpSimpleOrder />);
+  const amount = view.getByTestId('perps-simple-amount');
+  act(() => amountEditor?.onSelection({ value: '123.45', start: 1, end: 3 }));
+  act(() => externalAmountInput?.({ type: 'paste', text: '-123' }));
+  act(() => externalAmountInput?.({ type: 'paste', text: '1.234' }));
+  expect(amount.textContent).toBe('123.45');
+  act(() => externalAmountInput?.({ type: 'key', key: '9' }));
+  expect(amount.textContent).toBe('19.45');
+  act(() => externalAmountInput?.({ type: 'paste', text: '56.78' }));
+  expect(amount.textContent).toBe('56.78');
+  act(() => {
+    pressAmountKey('backspace');
+  });
+  expect(amount.textContent).toBe('56.7');
+});
 
 it('restores the manual draft when a native size drag is cancelled', () => {
   type IPan = {

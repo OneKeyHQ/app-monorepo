@@ -23,7 +23,7 @@ import { DESKTOP_MODE_UI_PAGE_BORDER_WIDTH } from '@onekeyhq/components/src/util
 import moneroSymbol from '@onekeyhq/kit/assets/monero-symbol.png';
 import { AmountInput } from '@onekeyhq/kit/src/components/AmountInput';
 import { AmountRejectShake } from '@onekeyhq/kit/src/components/AmountKeypad';
-import { AMOUNT_KEYPAD_INPUT_PROPS } from '@onekeyhq/kit/src/components/AmountKeypad/amountKeypadRules';
+import { useAmountInputEditor } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountEditor';
 import { useDebounce } from '@onekeyhq/kit/src/hooks/useDebounce';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
@@ -545,6 +545,9 @@ const SwapInputContainer = ({
   const usesAmountKeypad = useSwapUsesAmountKeypad();
   const keypadApplies =
     usesAmountKeypad && direction === ESwapDirectionType.FROM;
+  const { editor, inputProps: keypadInputProps } = useAmountInputEditor(
+    amountValue ?? '',
+  );
   const [amountFocused, setAmountFocused] = useState(false);
   // Bumped when the keypad refuses a key, which shakes the amount
   const [keypadRejectTick, setKeypadRejectTick] = useState(0);
@@ -646,6 +649,7 @@ const SwapInputContainer = ({
   };
 
   const onFromInputBlur = () => {
+    if (keypadApplies) editor.reset();
     setAmountFocused(false);
     // delay to avoid blur when select percentage stage
     if (direction === ESwapDirectionType.FROM) {
@@ -838,7 +842,7 @@ const SwapInputContainer = ({
               } as unknown as StyleProp<TextStyle>)
             : undefined,
         inputAccessoryViewID: keyboardBarID,
-        ...(keypadApplies ? AMOUNT_KEYPAD_INPUT_PROPS : {}),
+        ...(keypadApplies ? keypadInputProps : {}),
         // The card's label, without its From / To row
         ...(usesAmountKeypad
           ? {
@@ -942,6 +946,7 @@ const SwapInputContainer = ({
       />
       {keypadApplies && isRouteFocused ? (
         <SwapAmountKeypad
+          editor={editor}
           visible={amountFocused}
           token={token}
           value={amountValue ?? ''}

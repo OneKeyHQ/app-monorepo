@@ -1,12 +1,21 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import { applyAmountKey, keyStartsNewAmount } from './amountKeypadRules';
+import {
+  AMOUNT_KEYPAD_INPUT_PROPS,
+  applyAmountKey,
+  keyStartsNewAmount,
+} from './amountKeypadRules';
 
-import type { IAmountSelection } from './amountKeypadRules';
+import type {
+  IAmountKeyResult,
+  IAmountKeypadKey,
+  IAmountSelection,
+} from './amountKeypadRules';
+import type { TextInputSelectionChangeEvent } from 'react-native';
 
 type ISelection = IAmountSelection & { value: string };
 
-export function useAmountEditor(value: string) {
+export function useAmountEditor(value: string, controlSelection = false) {
   // Two keypad taps can arrive before the form renders the first edit.
   const latest = useRef<ISelection | undefined>(undefined);
   const [range, setRange] = useState<ISelection>();
@@ -29,12 +38,19 @@ export function useAmountEditor(value: string) {
       // A hardware edit can emit a selection in the same batch as the
       // text change, before native has received the new controlled value.
       const current = latest.current;
-      if (next.value !== value || next.end > value.length) return;
+      if (
+        next.value !== value ||
+        next.start < 0 ||
+        next.start > next.end ||
+        next.end > value.length
+      )
+        return;
       if (current && current.value !== value) return;
       if (current?.start === next.start && current.end === next.end) return;
       latest.current = next;
-      // Native owns the live range. Don't send a new caret down or rerender
-      // the whole form as the user moves a handle across digits.
+      // RN TextInput needs to echo the live selection. AutoSizeInput owns
+      // its native range and only needs a caret after a keypad edit.
+      if (controlSelection) setRange(next);
       const includesDecimal = value.slice(next.start, next.end).includes('.');
       if (
         includesDecimal !==
@@ -42,18 +58,29 @@ export function useAmountEditor(value: string) {
       )
         setDecimalSelected(includesDecimal);
     },
-    [value],
+    [controlSelection, value],
   );
 
-  const applyKey = useCallback<typeof applyAmountKey>(
-    (text, key, options) => {
+  const applyKey = useCallback(
+    (
+      text: string,
+      key: IAmountKeypadKey,
+      options?: { maxDecimals?: number; accept?: (value: string) => boolean },
+    ): IAmountKeyResult => {
       const selection =
         latest.current?.value === text ? latest.current : undefined;
-      const result = applyAmountKey(text, key, { ...options, selection });
+      const result = applyAmountKey(text, key, {
+        maxDecimals: options?.maxDecimals,
+        selection,
+      });
       if (result.status === 'unchanged' && result.caret !== undefined) {
         update({ value: text, start: result.caret, end: result.caret });
       }
       if (result.status === 'accepted') {
+        // Some forms enforce additional limits. A refused key must leave
+        // the native selection intact for the next edit.
+        if (options?.accept && !options.accept(result.value))
+          return { status: 'rejected' };
         const resetAmount =
           key !== 'backspace' && keyStartsNewAmount(text, options?.maxDecimals);
         const suffixLength =
@@ -73,6 +100,10 @@ export function useAmountEditor(value: string) {
       reset,
       decimalSelected,
       revision,
+      selection:
+        range?.value === value
+          ? { start: range.start, end: range.end }
+          : { start: value.length, end: value.length },
       caret: range?.value === value ? range.end : value.length,
     }),
     [applyKey, decimalSelected, onSelection, reset, revision, range, value],
@@ -80,3 +111,19 @@ export function useAmountEditor(value: string) {
 }
 
 export type IAmountEditor = ReturnType<typeof useAmountEditor>;
+
+export function useAmountInputEditor(value: string) {
+  const editor = useAmountEditor(value, true);
+  const { onSelection, selection } = editor;
+  const inputProps = useMemo(
+    () => ({
+      ...AMOUNT_KEYPAD_INPUT_PROPS,
+      autoScrollToTop: false,
+      selection,
+      onSelectionChange: ({ nativeEvent }: TextInputSelectionChangeEvent) =>
+        onSelection({ value, ...nativeEvent.selection }),
+    }),
+    [onSelection, selection, value],
+  );
+  return useMemo(() => ({ editor, inputProps }), [editor, inputProps]);
+}

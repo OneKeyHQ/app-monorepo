@@ -24,6 +24,15 @@ import SwapInputContainer from './SwapInputContainer';
 
 import type { IResolveVerifiedSwapBalanceParams } from '../../utils/swapBalanceOwnerUtils';
 
+let mockKeypadEditor:
+  | import('@onekeyhq/kit/src/components/AmountKeypad/useAmountEditor').IAmountEditor
+  | undefined;
+jest.mock('./SwapAmountKeypad', () => ({
+  SwapAmountKeypad: ({ editor }: { editor?: typeof mockKeypadEditor }) => {
+    mockKeypadEditor = editor;
+    return null;
+  },
+}));
 const mockFocus = jest.fn();
 let mockRouteFocused = true;
 type IMockTokenState =
@@ -65,6 +74,9 @@ type IMockBalanceDetailsParams = {
   balance?: string;
 };
 type IMockInputProps = {
+  onSelectionChange?: (event: {
+    nativeEvent: { selection: { start: number; end: number } };
+  }) => void;
   loading?: boolean;
   ref?: { current: unknown };
   inputAccessoryViewID?: string;
@@ -759,13 +771,28 @@ it('a pay amount that unmounts unfocused leaves the percentage bar flag alone', 
   expect(mockSetInAppNotification).not.toHaveBeenCalled();
 });
 
-function renderWithKeypad(direction: ESwapDirectionType) {
+it('edits the pay amount at the selection reported by the native input', () => {
+  renderWithKeypad(ESwapDirectionType.FROM, '12345');
+  act(() => mockLastInputProps?.onFocus?.());
+  act(() =>
+    mockLastInputProps?.onSelectionChange?.({
+      nativeEvent: { selection: { start: 2, end: 3 } },
+    }),
+  );
+  let result;
+  act(() => {
+    result = mockKeypadEditor?.applyKey('12345', '9');
+  });
+  expect(result).toEqual({ status: 'accepted', value: '12945' });
+});
+
+function renderWithKeypad(direction: ESwapDirectionType, value = '') {
   const store = createSwapAmountKeypadStore();
   return render(
     <SwapAmountKeypadContext.Provider value={store}>
       <SwapInputContainer
         direction={direction}
-        amountValue=""
+        amountValue={value}
         balance=""
         onSelectToken={jest.fn()}
       />

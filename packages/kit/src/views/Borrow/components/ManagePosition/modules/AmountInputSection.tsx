@@ -60,6 +60,7 @@ export function AmountInputSection({
     amountBoxTestID,
     onRefreshBalance,
     isInModalContext,
+    amountInputEditor,
     amountRejectTick = 0,
   } = state;
 
@@ -140,8 +141,9 @@ export function AmountInputSection({
     () => ({
       placeholder: '0',
       autoFocus: !amountInputDisabled && !isInAppKeypad,
+      ...(isInAppKeypad ? amountInputEditor?.inputProps : {}),
     }),
-    [amountInputDisabled, isInAppKeypad],
+    [amountInputDisabled, amountInputEditor, isInAppKeypad],
   );
 
   // Balance props

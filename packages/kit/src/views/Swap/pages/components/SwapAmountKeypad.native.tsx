@@ -97,6 +97,7 @@ type ISwapAmountKeypadPanelProps = Omit<ISwapAmountKeypadProps, 'token'> & {
 function SwapAmountKeypadPanel({
   visible,
   value,
+  editor,
   onChange,
   maxDecimals,
   onReject,
@@ -202,6 +203,7 @@ function SwapAmountKeypadPanel({
                   testID={SwapTestIDs.amountKeypad}
                   size={rowHeight}
                   value={value}
+                  editor={editor}
                   onChange={onChange}
                   maxDecimals={maxDecimals}
                   onReject={onReject}
@@ -232,6 +234,7 @@ export function SwapAmountKeypad({
   visible,
   token,
   value,
+  editor,
   onChange,
   onReject,
   disabled,
@@ -325,6 +328,7 @@ export function SwapAmountKeypad({
       <SwapAmountKeypadPanel
         visible={visible}
         value={value}
+        editor={editor}
         onChange={onChange}
         maxDecimals={maxDecimals}
         onReject={onReject}
@@ -340,6 +344,7 @@ export function SwapAmountKeypad({
     );
   }, [
     disabled,
+    editor,
     maxDecimals,
     onChange,
     onReject,

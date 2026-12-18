@@ -651,6 +651,7 @@ export function ActionFooter({
           ))}
         >
           <AmountKeypad
+            editor={state.amountInputEditor?.editor}
             testID="borrow-amount-keypad"
             value={amountValue}
             onChange={onChangeAmountValue}

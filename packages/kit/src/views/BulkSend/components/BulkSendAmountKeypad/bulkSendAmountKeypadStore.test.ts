@@ -1,6 +1,19 @@
-import { createBulkSendAmountKeypadStore } from './bulkSendAmountKeypadStore';
+/** @jest-environment jsdom */
 
-import type { GestureResponderEvent } from 'react-native';
+import { type ReactNode, createElement } from 'react';
+
+import { act, renderHook } from '@testing-library/react';
+
+import {
+  BulkSendAmountKeypadContext,
+  createBulkSendAmountKeypadStore,
+  useBulkSendAmountKeypadField,
+} from './bulkSendAmountKeypadStore';
+
+import type {
+  GestureResponderEvent,
+  TextInputSelectionChangeEvent,
+} from 'react-native';
 
 const mockKeyboardDismiss = jest.fn();
 jest.mock('react-native', () => ({
@@ -130,4 +143,51 @@ it('leaves everything alone at a touch or a drag while the keys are down', () =>
   store.handleScrollBeginDrag();
   expect(mockKeyboardDismiss).not.toHaveBeenCalled();
   expect(listener).not.toHaveBeenCalled();
+});
+
+it('uses the active range field selection even when the two amounts are equal', () => {
+  const store = createBulkSendAmountKeypadStore();
+  const { result } = renderHook(
+    () => ({
+      min: useBulkSendAmountKeypadField({
+        id: 'range-min',
+        value: '12.34',
+        onChange: jest.fn(),
+      }),
+      max: useBulkSendAmountKeypadField({
+        id: 'range-max',
+        value: '12.34',
+        onChange: jest.fn(),
+      }),
+    }),
+    {
+      wrapper: ({ children }: { children: ReactNode }) =>
+        createElement(
+          BulkSendAmountKeypadContext.Provider,
+          { value: store },
+          children,
+        ),
+    },
+  );
+  act(() => store.focus('range-min'));
+  act(() =>
+    result.current.min?.onSelectionChange({
+      nativeEvent: { selection: { start: 1, end: 4 } },
+    } as TextInputSelectionChangeEvent),
+  );
+  expect(store.getActiveField()?.editor?.decimalSelected).toBe(true);
+  act(() => store.focus('range-max'));
+  act(() => {
+    expect(store.getActiveField()?.editor?.applyKey('12.34', '5')).toEqual({
+      status: 'accepted',
+      value: '12.345',
+    });
+  });
+  act(() => store.focus('range-min'));
+  act(() => {
+    expect(store.getActiveField()?.editor?.applyKey('12.34', '.')).toEqual({
+      status: 'accepted',
+      value: '1.4',
+    });
+  });
 });

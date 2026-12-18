@@ -189,24 +189,25 @@ export function AmountInput({
         onChangeText={platformEnv.isNative ? onChange : handleChangeText}
         // maybe should replace with ref.current.setNativeProps({ selection })
         {...inputProps}
-        {...(platformEnv.isNativeAndroid && {
-          selection,
-          onSelectionChange: (event) => {
-            setSelection(event.nativeEvent.selection);
-            inputProps?.onSelectionChange?.(event);
-          },
-          onFocus: (event) => {
-            setSelection({
-              start: value?.length ?? 0,
-              end: value?.length ?? 0,
-            });
-            inputProps?.onFocus?.(event);
-          },
-          onBlur: (event) => {
-            setSelection({ start: 0, end: 0 });
-            inputProps?.onBlur?.(event);
-          },
-        })}
+        {...(platformEnv.isNativeAndroid &&
+          !inputProps?.selection && {
+            selection,
+            onSelectionChange: (event) => {
+              setSelection(event.nativeEvent.selection);
+              inputProps?.onSelectionChange?.(event);
+            },
+            onFocus: (event) => {
+              setSelection({
+                start: value?.length ?? 0,
+                end: value?.length ?? 0,
+              });
+              inputProps?.onFocus?.(event);
+            },
+            onBlur: (event) => {
+              setSelection({ start: 0, end: 0 });
+              inputProps?.onBlur?.(event);
+            },
+          })}
       />
     );
   }, [inputProps, value, onChange, handleChangeText, selection]);

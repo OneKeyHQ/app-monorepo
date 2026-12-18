@@ -4,6 +4,10 @@ import type { ReactNode } from 'react';
 import { Keyboard } from 'react-native';
 
 import { useScrollView } from '@onekeyhq/components';
+import {
+  type IAmountEditor,
+  useAmountInputEditor,
+} from '@onekeyhq/kit/src/components/AmountKeypad/useAmountEditor';
 
 import type { GestureResponderEvent, TextInputFocusEvent } from 'react-native';
 
@@ -11,6 +15,7 @@ import type { GestureResponderEvent, TextInputFocusEvent } from 'react-native';
 // through the checks typing does.
 export type IBulkSendAmountKeypadField = {
   value: string;
+  editor?: IAmountEditor;
   onChange: (value: string) => void;
   maxDecimals?: number;
 };
@@ -156,12 +161,13 @@ export function useBulkSendAmountKeypadField({
 }) {
   const store = useBulkSendAmountKeypadStore();
   const { scrollViewRef, pageOffsetRef } = useScrollView();
+  const { editor, inputProps } = useAmountInputEditor(value ?? '');
   const isOn = Boolean(store) && !disabled;
   // The keys read the amount as it is now
   useEffect(() => {
     if (!store || !isOn) return;
-    store.register(id, { value: value ?? '', onChange, maxDecimals });
-  }, [id, isOn, maxDecimals, onChange, store, value]);
+    store.register(id, { value: value ?? '', editor, onChange, maxDecimals });
+  }, [editor, id, isOn, maxDecimals, onChange, store, value]);
   useEffect(() => {
     if (!store) return undefined;
     return () => store.unregister(id);
@@ -170,9 +176,9 @@ export function useBulkSendAmountKeypadField({
   useEffect(() => {
     if (store && disabled && store.isActive(id)) store.dismiss();
   }, [disabled, id, store]);
-  if (!store || !isOn) return {};
+  if (!store || !isOn) return undefined;
   return {
-    showSoftInputOnFocus: false,
+    ...inputProps,
     onTouchStart: store.keepTouch,
     onFocus: (event: TextInputFocusEvent) => {
       const node = event.currentTarget as unknown as IMeasurableNode;
@@ -196,6 +202,9 @@ export function useBulkSendAmountKeypadField({
         });
       }, BULK_SEND_KEYPAD_RISE_MS + 30);
     },
-    onBlur: () => store.blur(id),
+    onBlur: () => {
+      editor.reset();
+      store.blur(id);
+    },
   };
 }

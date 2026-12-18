@@ -12,9 +12,10 @@ import {
 
 import { AmountKeypad } from './AmountKeypad';
 import { AmountKeypadPanel } from './AmountKeypadPanel';
-import { useAmountEditor } from './useAmountEditor';
+import { useAmountEditor, useAmountInputEditor } from './useAmountEditor';
 
 import type { IAmountKeypadKeyProps } from './AmountKeypadKey.types';
+import type { TextInputSelectionChangeEvent } from 'react-native';
 
 jest.mock('@onekeyhq/components', () => {
   const Box = ({ children }: PropsWithChildren) => <div>{children}</div>;
@@ -350,4 +351,52 @@ describe('AmountKeypadPanel slot', () => {
     expect(hidden(view)).toBe('false');
     jest.useRealTimers();
   });
+});
+
+it('keeps the RN caret after rapid edits, replacement, a rejected key and a preset', () => {
+  let field!: ReturnType<typeof useAmountInputEditor>;
+  function Form() {
+    const [value, setValue] = useState('123.45');
+    field = useAmountInputEditor(value);
+    return (
+      <>
+        <output data-testid="amount">{value}</output>
+        <button type="button" onClick={() => setValue('0.12')}>
+          Max
+        </button>
+        <AmountKeypad
+          editor={field.editor}
+          value={value}
+          maxDecimals={2}
+          onChange={setValue}
+        />
+      </>
+    );
+  }
+  const view = render(<Form />);
+  function select(start: number, end = start) {
+    act(() =>
+      field.inputProps.onSelectionChange({
+        nativeEvent: { selection: { start, end } },
+      } as TextInputSelectionChangeEvent),
+    );
+  }
+  select(1);
+  act(() => {
+    view.getByText('9').click();
+    view.getByText('8').click();
+  });
+  expect(view.getByTestId('amount').textContent).toBe('19823.45');
+  expect(field.inputProps.selection).toEqual({ start: 3, end: 3 });
+  select(5, 6);
+  fireEvent.click(view.getByText('.'));
+  expect(field.inputProps.selection).toEqual({ start: 6, end: 6 });
+  fireEvent.click(view.getByText('1'));
+  expect(view.getByTestId('amount').textContent).toBe('19823.45');
+  expect(field.inputProps.selection).toEqual({ start: 6, end: 6 });
+  select(0, 3);
+  fireEvent.click(view.getByText('Max'));
+  expect(field.inputProps.selection).toEqual({ start: 4, end: 4 });
+  fireEvent.click(view.getByText('backspace'));
+  expect(view.getByTestId('amount').textContent).toBe('0.1');
 });
