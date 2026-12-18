@@ -56,6 +56,10 @@ describe('useSwapTwapOrders', () => {
     mockRefreshTwapOrders.mockClear();
   });
 
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
   it('refetches with no open orders when the page or the app becomes active again', async () => {
     const { rerender } = renderHook(() => useSwapTwapOrders());
     await waitFor(() => expect(mockRefreshTwapOrders).toHaveBeenCalledTimes(1));
@@ -71,6 +75,41 @@ describe('useSwapTwapOrders', () => {
 
     act(() => mockOnActiveFromBlur?.());
     await waitFor(() => expect(mockRefreshTwapOrders).toHaveBeenCalledTimes(4));
+  });
+
+  it('refetches once a minute while no order is open', async () => {
+    jest.useFakeTimers();
+    renderHook(() => useSwapTwapOrders());
+    await waitFor(() => expect(mockRefreshTwapOrders).toHaveBeenCalledTimes(1));
+
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(58_000);
+    });
+    expect(mockRefreshTwapOrders).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(2000);
+    });
+    expect(mockRefreshTwapOrders).toHaveBeenCalledTimes(2);
+  });
+
+  it('loads once and then stays put when not watching for new orders', async () => {
+    jest.useFakeTimers();
+    const { rerender } = renderHook(() =>
+      useSwapTwapOrders({ watchForNewOrders: false }),
+    );
+    await waitFor(() => expect(mockRefreshTwapOrders).toHaveBeenCalledTimes(1));
+    expect(mockOnActiveFromBackground).toBeUndefined();
+    expect(mockOnActiveFromBlur).toBeUndefined();
+
+    mockIsFocused = false;
+    rerender();
+    mockIsFocused = true;
+    rerender();
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(5 * 60_000);
+    });
+    expect(mockRefreshTwapOrders).toHaveBeenCalledTimes(1);
   });
 
   it('does not refetch while disabled', async () => {

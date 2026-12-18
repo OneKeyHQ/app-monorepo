@@ -114,7 +114,10 @@ const SwapHistoryListModal = ({
     openOrders: twapOpenOrders,
     historyOrders: twapHistoryOrders,
     warningsByOrderId: twapWarningsByOrderId,
-  } = useSwapTwapOrders({ enabled: shouldShowTwapHistoryType });
+  } = useSwapTwapOrders({
+    enabled: shouldShowTwapHistoryType,
+    watchForNewOrders: historyType === EProtocolOfExchange.TWAP,
+  });
   const visibleHistoryType =
     (historyType === EProtocolOfExchange.LIMIT &&
       !shouldShowLimitHistoryType) ||

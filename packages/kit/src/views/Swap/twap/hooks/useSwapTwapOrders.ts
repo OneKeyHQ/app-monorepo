@@ -25,6 +25,8 @@ import { evaluateTwapNextPartWarning } from '../utils/twapDisplayUtils';
 import type { ITwapNextPartWarning } from '../utils/twapDisplayUtils';
 
 const TWAP_ORDERS_POLL_INTERVAL_MS = 15_000;
+// Picks up an order placed on another device while this page stays open.
+const TWAP_ORDERS_IDLE_POLL_INTERVAL_MS = 60_000;
 
 function buildOrderFundingKey(
   networkId: string,
@@ -36,8 +38,10 @@ function buildOrderFundingKey(
 
 export function useSwapTwapOrders({
   enabled = true,
+  watchForNewOrders = true,
 }: {
   enabled?: boolean;
+  watchForNewOrders?: boolean;
 } = {}) {
   const isFocused = useRouteIsFocused();
   const fromAddressInfo = useSwapAddressInfo(ESwapDirectionType.FROM);
@@ -230,8 +234,15 @@ export function useSwapTwapOrders({
     [orders],
   );
 
+  let pollIntervalMs: number | undefined;
+  if (hasOpenOrders) {
+    pollIntervalMs = TWAP_ORDERS_POLL_INTERVAL_MS;
+  } else if (watchForNewOrders) {
+    pollIntervalMs = TWAP_ORDERS_IDLE_POLL_INTERVAL_MS;
+  }
+
   useEffect(() => {
-    if (!enabled || !isFocused || !userAddress || !hasOpenOrders) {
+    if (!enabled || !isFocused || !userAddress || !pollIntervalMs) {
       return;
     }
     let cancelled = false;
@@ -241,19 +252,17 @@ export function useSwapTwapOrders({
       timer = setTimeout(async () => {
         await refreshOrders({ silent: true });
         scheduleNext();
-      }, TWAP_ORDERS_POLL_INTERVAL_MS);
+      }, pollIntervalMs);
     };
     scheduleNext();
     return () => {
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [enabled, hasOpenOrders, isFocused, refreshOrders, userAddress]);
+  }, [enabled, isFocused, pollIntervalMs, refreshOrders, userAddress]);
 
-  // The poll above only runs once this device knows of an open order, so an
-  // order placed on another device appears when the user comes back to the
-  // page or the app.
-  const canRefetch = enabled && Boolean(userAddress);
+  // Coming back to the page or the app should not wait for the next poll.
+  const canRefetch = enabled && watchForNewOrders && Boolean(userAddress);
   const refetchSilently = useCallback(() => {
     void refreshOrders({ silent: true });
   }, [refreshOrders]);
