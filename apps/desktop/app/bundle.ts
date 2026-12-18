@@ -356,9 +356,18 @@ export const readVerifiedFileSha512 = (
   sha512: string,
 ): Buffer | undefined => {
   try {
+    const normalizedExpected = (sha512 ?? '').trim().toLowerCase();
+    if (!normalizedExpected) {
+      return undefined;
+    }
     const file = readRegularFileBuffer(filePath);
     const hash = crypto.createHash('sha512').update(file).digest('hex');
-    return hash === sha512 ? file : undefined;
+    const actualBuf = Buffer.from(hash, 'utf8');
+    const expectedBuf = Buffer.from(normalizedExpected, 'utf8');
+    return actualBuf.length === expectedBuf.length &&
+      crypto.timingSafeEqual(actualBuf, expectedBuf)
+      ? file
+      : undefined;
   } catch {
     return undefined;
   }

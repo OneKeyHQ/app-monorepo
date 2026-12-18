@@ -651,13 +651,35 @@ export const useDownloadPackage = () => {
       );
       defaultLogger.app.appUpdate.startVerifyASC(params);
       await backgroundApiProxy.serviceAppUpdate.verifyASC();
+      let activeVerifyParams = {
+        ...params,
+        skipGPGVerification,
+      };
       await withForegroundStageTimeout(
         Promise.all([
           fileType === EUpdateFileType.jsBundle
-            ? BundleUpdate.verifyBundleASC({
-                ...params,
-                skipGPGVerification,
-              })
+            ? runDownloadWithRetry(
+                () => BundleUpdate.verifyBundleASC(activeVerifyParams),
+                'verifyASC',
+                {
+                  step: 'verifyASC',
+                  refreshUrl: async () => {
+                    const refreshed =
+                      await backgroundApiProxy.serviceAppUpdate.refreshDownloadUrlForRetry();
+                    if (
+                      !refreshed.refreshed ||
+                      !refreshed.jsBundleDownloadUrl
+                    ) {
+                      return false;
+                    }
+                    activeVerifyParams = {
+                      ...activeVerifyParams,
+                      downloadUrl: refreshed.jsBundleDownloadUrl,
+                    };
+                    return true;
+                  },
+                },
+              )
             : AppUpdate.verifyASC(params),
           timerUtils.wait(MIN_EXECUTION_DURATION),
         ]),
@@ -668,7 +690,11 @@ export const useDownloadPackage = () => {
     } catch (e) {
       const appUpdateInfo =
         await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
-      const error = getFailure(e, 'verifyASC');
+      const failureSource =
+        e instanceof DownloadGaveUpError && e.downloadCause !== undefined
+          ? e.downloadCause
+          : e;
+      const error = getFailure(failureSource, 'verifyASC');
       if (error.code === EUpdateErrorCode.cancelled) {
         await backgroundApiProxy.serviceAppUpdate.cancelInFlightUpdate?.({
           latestVersion: appUpdateInfo.latestVersion,

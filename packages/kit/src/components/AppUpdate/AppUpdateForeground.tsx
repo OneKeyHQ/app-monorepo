@@ -797,10 +797,12 @@ export function useAppUpdateForegroundEffects(enabled = true) {
         void downloadPackage();
       } else if (step === 'downloadASC') {
         void downloadASC();
+      } else if (step === 'verifyASC') {
+        void verifyASC();
       }
     });
     return () => sub.remove();
-  }, [downloadASC, downloadPackage, enabled]);
+  }, [downloadASC, downloadPackage, enabled, verifyASC]);
 }
 
 /**

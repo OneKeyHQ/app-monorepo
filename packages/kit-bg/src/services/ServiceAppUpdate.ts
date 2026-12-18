@@ -1242,8 +1242,15 @@ class ServiceAppUpdate extends ServiceBase {
       const fileType = getUpdateFileType(snapshot);
       const isJsBundle = fileType === EUpdateFileType.jsBundle;
 
+      const isRetryableJsBundleVerifyAscFailure =
+        isJsBundle &&
+        snapshot.status === EAppUpdateStatus.verifyASCFailed &&
+        Boolean(
+          snapshot.updateError && isRetryableUpdateError(snapshot.updateError),
+        );
       const shouldCleanLocalArtifact =
         !options?.preserveArtifact &&
+        !isRetryableJsBundleVerifyAscFailure &&
         (snapshot.updateError?.code === EUpdateErrorCode.integrityFailed ||
           snapshot.updateError?.code === EUpdateErrorCode.securityRejected ||
           snapshot.updateError?.code === EUpdateErrorCode.incompatible ||
@@ -1737,7 +1744,7 @@ class ServiceAppUpdate extends ServiceBase {
    */
   @backgroundMethod()
   async shouldResumeStalledDownload(): Promise<
-    'downloadPackage' | 'downloadASC' | null
+    'downloadPackage' | 'downloadASC' | 'verifyASC' | null
   > {
     const now = Date.now();
     if (now - this.resumeStalledDownloadLastFiredAt < 30_000) {
@@ -1752,8 +1759,9 @@ class ServiceAppUpdate extends ServiceBase {
     // the second caller's check fails immediately and bails.
     const claimedAt = now;
     this.resumeStalledDownloadLastFiredAt = claimedAt;
-    const { status, updateError } = await appUpdatePersistAtom.get();
-    let step: 'downloadPackage' | 'downloadASC' | null = null;
+    const snapshot = await appUpdatePersistAtom.get();
+    const { status, updateError } = snapshot;
+    let step: 'downloadPackage' | 'downloadASC' | 'verifyASC' | null = null;
     if (
       status === EAppUpdateStatus.downloadPackageFailed &&
       updateError &&
@@ -1766,6 +1774,13 @@ class ServiceAppUpdate extends ServiceBase {
       isRetryableUpdateError(updateError)
     ) {
       step = 'downloadASC';
+    } else if (
+      status === EAppUpdateStatus.verifyASCFailed &&
+      getUpdateFileType(snapshot) === EUpdateFileType.jsBundle &&
+      updateError &&
+      isRetryableUpdateError(updateError)
+    ) {
+      step = 'verifyASC';
     }
     if (step === null) {
       // Release the claim so a subsequent foreground transition that DOES
@@ -2561,10 +2576,13 @@ class ServiceAppUpdate extends ServiceBase {
       !!downloadUrl &&
       downloadUrl.startsWith('https://') &&
       downloadUrl !== beforeUrl;
+    const beforeBundleEventUrl = before.downloadedEvent?.downloadUrl;
     const bundleUrlRefreshed =
       !!jsBundleDownloadUrl &&
       jsBundleDownloadUrl.startsWith('https://') &&
-      jsBundleDownloadUrl !== beforeBundleUrl;
+      (jsBundleDownloadUrl !== beforeBundleUrl ||
+        (!!beforeBundleEventUrl &&
+          jsBundleDownloadUrl !== beforeBundleEventUrl));
     const bundleDiffUrlRefreshed =
       !!jsBundleDiffDownloadUrl &&
       jsBundleDiffDownloadUrl.startsWith('https://') &&
@@ -3218,8 +3236,24 @@ class ServiceAppUpdate extends ServiceBase {
     await this.appShellTargetMutex.runExclusive(async () => {
       clearTimeout(downloadTimeoutId);
       await this.resetDownloadAttemptBudget();
-      await AppUpdate.clearPackage();
-      await BundleUpdate.clearDownload();
+      try {
+        await AppUpdate.clearPackage();
+      } catch (error) {
+        defaultLogger.app.appUpdate.log(
+          `clearCache: AppUpdate.clearPackage failed: ${
+            (error as Error)?.message ?? String(error)
+          }`,
+        );
+      }
+      try {
+        await BundleUpdate.clearDownload();
+      } catch (error) {
+        defaultLogger.app.appUpdate.log(
+          `clearCache: BundleUpdate.clearDownload failed: ${
+            (error as Error)?.message ?? String(error)
+          }`,
+        );
+      }
       await this.backgroundApi.servicePendingInstallTask.clearPendingInstallTask();
       // reset() below schedules an immediate fetchAppUpdateInfo(forceUpdate=false)
       // which would hit getAppLatestInfo's 5-min in-memory cache and replay the
@@ -3747,6 +3781,24 @@ class ServiceAppUpdate extends ServiceBase {
                 prev.jsBundle?.sha256 &&
                 effectiveJsBundle?.sha256 &&
                 prev.jsBundle.sha256 !== effectiveJsBundle.sha256
+              ) {
+                return true;
+              }
+              const prevDiffSha256 =
+                prev.downloadedEvent?.diffSha256 ||
+                prev.jsBundle?.diffSha256 ||
+                undefined;
+              const nextDiffSha256 = effectiveJsBundle?.diffSha256 || undefined;
+              const prevDiffSignature =
+                prev.downloadedEvent?.diffSignature ||
+                prev.jsBundle?.diffSignature ||
+                undefined;
+              const nextDiffSignature =
+                effectiveJsBundle?.diffSignature || undefined;
+              if (
+                Boolean(prevDiffSha256 || prevDiffSignature) &&
+                (prevDiffSha256 !== nextDiffSha256 ||
+                  prevDiffSignature !== nextDiffSignature)
               ) {
                 return true;
               }

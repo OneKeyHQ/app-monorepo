@@ -450,10 +450,10 @@ export const BundleUpdate: IBundleUpdate = {
       fileSize: params.fileSize,
       sha256: result.sha256,
       signature: params.signature,
-      diffDownloadUrl: result.diffDownloadUrl ?? params.diffDownloadUrl,
-      diffFileSize: result.diffFileSize ?? params.diffFileSize,
-      diffSha256: result.diffSha256 ?? params.diffSha256,
-      diffSignature: result.diffSignature ?? params.diffSignature,
+      diffDownloadUrl: result.diffDownloadUrl,
+      diffFileSize: result.diffFileSize,
+      diffSha256: result.diffSha256,
+      diffSignature: result.diffSignature,
     };
   },
   verifyBundle: (params) =>

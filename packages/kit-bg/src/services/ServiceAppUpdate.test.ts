@@ -7097,4 +7097,124 @@ describe('update self-healing and startup self-check', () => {
         prevDesktopApiProxy;
     }
   });
+
+  test('shouldResumeStalledDownload resumes retryable jsBundle verifyASCFailed via verifyASC', async () => {
+    resetAtom({
+      latestVersion: '1.0.0',
+      jsBundleVersion: '20',
+      status: EAppUpdateStatus.verifyASCFailed,
+      updateError: {
+        code: EUpdateErrorCode.networkError,
+        step: 'verifyASC',
+      },
+    });
+    expect(await service.shouldResumeStalledDownload()).toBe('verifyASC');
+  });
+
+  test('prepareUserUpdateRetry preserves download artifacts on retryable jsBundle verifyASCFailed', async () => {
+    const { BundleUpdate } = jest.requireMock(
+      '@onekeyhq/shared/src/modules3rdParty/auto-update',
+    ) as { BundleUpdate: { clearDownload: jest.Mock } };
+    BundleUpdate.clearDownload.mockClear();
+    resetAtom({
+      latestVersion: '1.0.0',
+      jsBundleVersion: '20',
+      status: EAppUpdateStatus.verifyASCFailed,
+      updateError: {
+        code: EUpdateErrorCode.timeout,
+        step: 'verifyASC',
+      },
+    });
+
+    await service.prepareUserUpdateRetry({ refreshRelease: false });
+    expect(BundleUpdate.clearDownload).not.toHaveBeenCalled();
+
+    resetAtom({
+      latestVersion: '1.0.0',
+      jsBundleVersion: '20',
+      status: EAppUpdateStatus.verifyASCFailed,
+      updateError: {
+        code: EUpdateErrorCode.integrityFailed,
+        step: 'verifyASC',
+      },
+    });
+    await service.prepareUserUpdateRetry({ refreshRelease: false });
+    expect(BundleUpdate.clearDownload).toHaveBeenCalledTimes(1);
+  });
+
+  test('fetchAppUpdateInfo resets verifyASCFailed to notify when server disables diff metadata for same full sha256', async () => {
+    const fullSha = 'a'.repeat(64);
+    const diffSha = 'b'.repeat(64);
+    resetAtom({
+      latestVersion: '1.0.0',
+      jsBundleVersion: '20',
+      status: EAppUpdateStatus.verifyASCFailed,
+      updateStrategy: EUpdateStrategy.seamless,
+      updateError: {
+        code: EUpdateErrorCode.integrityFailed,
+        step: 'verifyASC',
+      },
+      jsBundle: {
+        downloadUrl: 'https://cdn.onekey.so/full.zip',
+        fileSize: 4096,
+        sha256: fullSha,
+        signature: 'full-sig',
+        diffDownloadUrl: 'https://cdn.onekey.so/diff.zip',
+        diffFileSize: 512,
+        diffSha256: diffSha,
+        diffSignature: 'broken-diff-sig',
+      },
+      downloadedEvent: {
+        latestVersion: '1.0.0',
+        bundleVersion: '20',
+        downloadUrl: 'https://cdn.onekey.so/full.zip',
+        sha256: fullSha,
+        signature: 'full-sig',
+        diffDownloadUrl: 'https://cdn.onekey.so/diff.zip',
+        diffSha256: diffSha,
+        diffSignature: 'broken-diff-sig',
+      },
+    });
+    jest.spyOn(service, 'getClient').mockResolvedValue({
+      get: jest.fn().mockResolvedValue({
+        data: {
+          code: 0,
+          data: {
+            version: '1.0.0',
+            jsBundleVersion: '20',
+            updateStrategy: EUpdateStrategy.seamless,
+            jsBundle: {
+              downloadUrl: 'https://cdn.onekey.so/full.zip',
+              fileSize: 4096,
+              sha256: fullSha,
+              signature: 'full-sig',
+            },
+          },
+        },
+      }),
+    } as never);
+
+    const updated = await service.fetchAppUpdateInfo(true);
+    expect(updated.status).toBe(EAppUpdateStatus.notify);
+    expect(updated.downloadedEvent).toBeUndefined();
+    expect(updated.jsBundle?.diffDownloadUrl).toBeUndefined();
+  });
+
+  test('clearCache still resets persisted state when BundleUpdate.clearDownload rejects', async () => {
+    const { BundleUpdate } = jest.requireMock(
+      '@onekeyhq/shared/src/modules3rdParty/auto-update',
+    ) as { BundleUpdate: { clearDownload: jest.Mock } };
+    BundleUpdate.clearDownload.mockRejectedValueOnce(new Error('cleanup busy'));
+    resetAtom({
+      latestVersion: '1.0.0',
+      jsBundleVersion: '20',
+      status: EAppUpdateStatus.verifyASC,
+    });
+    jest
+      .spyOn(service, 'fetchAppUpdateInfo')
+      .mockResolvedValue(await service.getUpdateInfo());
+
+    await expect(service.clearCache()).resolves.toBeUndefined();
+    expect((await service.getUpdateInfo()).status).toBe(EAppUpdateStatus.done);
+  });
 });

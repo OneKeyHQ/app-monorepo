@@ -4864,4 +4864,70 @@ describe('useDownloadPackage incremental diff orchestration', () => {
       }),
     );
   });
+
+  test('verifyASC refreshes expired full URL on 403 during diff fallback and succeeds', async () => {
+    const jsBundle = {
+      downloadUrl: 'https://cdn.onekey.so/full-old.zip',
+      fileSize: 1024,
+      sha256: 'a'.repeat(64),
+      signature: 'full-sig',
+      diffDownloadUrl: 'https://cdn.onekey.so/diff.zip',
+      diffFileSize: 256,
+      diffSha256: 'b'.repeat(64),
+      diffSignature: 'diff-sig',
+    };
+    svc.getUpdateInfo.mockResolvedValue({
+      latestVersion: '1.0.0',
+      jsBundleVersion: '53',
+      jsBundle,
+      updateStrategy: EUpdateStrategy.manual,
+    });
+    svc.getDownloadEvent.mockResolvedValue({
+      latestVersion: '1.0.0',
+      bundleVersion: '53',
+      downloadUrl: jsBundle.downloadUrl,
+      fileSize: jsBundle.fileSize,
+      sha256: jsBundle.sha256,
+      signature: jsBundle.signature,
+      diffDownloadUrl: jsBundle.diffDownloadUrl,
+      diffFileSize: jsBundle.diffFileSize,
+      diffSha256: jsBundle.diffSha256,
+      diffSignature: jsBundle.diffSignature,
+    });
+    svc.refreshDownloadUrlForRetry.mockResolvedValueOnce({
+      refreshed: true,
+      jsBundleDownloadUrl: 'https://cdn.onekey.so/full-fresh.zip',
+    });
+    bundleUpd.verifyBundleASC
+      .mockRejectedValueOnce(
+        createUpdateError({
+          code: EUpdateErrorCode.httpError,
+          step: 'verifyASC',
+          httpStatus: 403,
+        }),
+      )
+      .mockResolvedValueOnce(undefined);
+    bundleUpd.verifyBundle.mockResolvedValueOnce(undefined);
+
+    const { result } = renderHook(() => useDownloadPackage());
+    await act(async () => {
+      await result.current.verifyASC();
+    });
+
+    expect(svc.refreshDownloadUrlForRetry).toHaveBeenCalledTimes(1);
+    expect(bundleUpd.verifyBundleASC).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        downloadUrl: 'https://cdn.onekey.so/full-old.zip',
+      }),
+    );
+    expect(bundleUpd.verifyBundleASC).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        downloadUrl: 'https://cdn.onekey.so/full-fresh.zip',
+      }),
+    );
+    expect(svc.readyToInstall).toHaveBeenCalledTimes(1);
+    expect(svc.verifyASCFailed).not.toHaveBeenCalled();
+  });
 });
