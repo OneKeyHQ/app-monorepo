@@ -15,9 +15,10 @@ import type { ISearchResultContentRef } from '../SearchResultContent';
 yarn jest packages/kit/src/views/Discovery/components/HeaderLeftToolBar/HeaderLeftToolBarInput.test.tsx
 */
 
-// The public BIP39 test vector.
+// Public test vectors: the BIP39 phrase of all-zero entropy, and private key 1.
 const TEST_MNEMONIC =
   'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+const TEST_HEX_KEY = `0x${'0'.repeat(63)}1`;
 
 const mockHandleWebSite = jest.fn();
 const mockOpenSelectedItem = jest.fn();
@@ -147,6 +148,7 @@ describe('browser address bar Enter', () => {
   // matches.
   it.each([
     ['a wallet credential', TEST_MNEMONIC],
+    ['localhost text with a key', `localhost:3000/tx/${TEST_HEX_KEY}`],
     ['ordinary text', 'how to stake eth'],
   ])(
     'submits %s through the checked path when nothing is listed',

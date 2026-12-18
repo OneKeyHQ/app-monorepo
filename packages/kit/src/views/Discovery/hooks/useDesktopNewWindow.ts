@@ -50,6 +50,7 @@ export function useDesktopNewWindow() {
         },
         gtMd,
         navigation,
+        isLinkOpen: true,
       });
     },
     [handleOpenWebSite, validateWebviewSrc, navigation, gtMd],

@@ -351,6 +351,42 @@ function getTextsToCheck(input: string): string[] {
     : [joined, text.replace(INVISIBLE_FORMAT_CHARACTERS, ' ')];
 }
 
+// Percent-encoded bytes read as the text they encode, decoded again while that
+// changes the text, 3 rounds at most. In a run that is no valid UTF-8, the
+// ASCII characters are still decoded, and the other bytes are kept encoded.
+const PERCENT_DECODE_ROUNDS = 3;
+function decodePercentEncoding(text: string): string {
+  let decoded = text;
+  for (let round = 0; round < PERCENT_DECODE_ROUNDS; round += 1) {
+    const next = decoded.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run) => {
+      try {
+        return decodeURIComponent(run);
+      } catch {
+        return run.replace(/%[0-7][0-9A-Fa-f]/g, (byte) =>
+          String.fromCharCode(parseInt(byte.slice(1), 16)),
+        );
+      }
+    });
+    if (next === decoded) {
+      break;
+    }
+    decoded = next;
+  }
+  return decoded;
+}
+
+// Text with a localhost host is also read in parts, as typed: percent-encoding
+// decoded, and split at every URL delimiter. It is not parsed as a URL, so no
+// segment is dropped the way a parser drops `..`, and no part reads as a link:
+// 32-byte hex anywhere in it counts as a key, a transaction hash included,
+// while in the whole text it reads as part of a link.
+function getLocalhostUrlParts(text: string): string[] | undefined {
+  if (!uriUtils.isLocalhostUrl(text)) {
+    return undefined;
+  }
+  return decodePercentEncoding(text).split(/[/\\?#&=@.]/);
+}
+
 // The place of each word on the BIP39 list, built on first use.
 let bip39WordIndexes: Map<string, number> | undefined;
 function getBip39WordIndex(word: string): number | undefined {
@@ -511,6 +547,9 @@ function containsMnemonic(input: string): boolean {
  * contract address, or the address of an account link. `allowXrpKeyForm` is
  * for the contract field of the Add Token form on Cardano, where 00 and 64 hex
  * is an asset unit. Other key formats and recovery phrases stay blocked.
+ *
+ * Text with a localhost host is also read in its parts, decoded, where 32-byte
+ * hex in any place counts as a key.
  */
 export function isWalletSecretSearchInput(
   input: string | undefined,
@@ -523,12 +562,28 @@ export function isWalletSecretSearchInput(
     hex64: options?.allowHex64 === true,
     xrpKeyForm: options?.allowXrpKeyForm === true,
   };
-  return getTextsToCheck(input).some(
-    (text) =>
-      text
-        .split(KEY_SEPARATORS)
-        .some((part) => containsPrivateKey(part, allowed)) ||
-      containsGroupedHexKey(text, allowed) ||
-      containsMnemonic(text),
-  );
+  const holdsKeyOrPhrase = (text: string) =>
+    text
+      .split(KEY_SEPARATORS)
+      .some((part) => containsPrivateKey(part, allowed)) ||
+    containsMnemonic(text);
+  const holdsGroupedHexKey = (text: string) =>
+    containsGroupedHexKey(text, allowed);
+  return getTextsToCheck(input).some((text) => {
+    if (holdsKeyOrPhrase(text) || holdsGroupedHexKey(text)) {
+      return true;
+    }
+    const localhostUrlParts = getLocalhostUrlParts(text);
+    if (!localhostUrlParts) {
+      return false;
+    }
+    // Hex groups are joined only within one part, so two IDs side by side,
+    // such as in `/assets/<id>/<id>`, do not read as one key.
+    return (
+      getTextsToCheck(localhostUrlParts.join(' ')).some(holdsKeyOrPhrase) ||
+      localhostUrlParts.some((part) =>
+        getTextsToCheck(part).some(holdsGroupedHexKey),
+      )
+    );
+  });
 }

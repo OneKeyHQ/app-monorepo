@@ -28,28 +28,13 @@ import type {
 } from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
+import { isSwapUsdStableSymbol } from '../../utils/swapStableSymbolUtils';
+
 import type { IntlShape } from 'react-intl';
 
 export const COW_SWAP_PROVIDER_NAME = 'Cow Swap';
 export const COW_SWAP_DEFAULT_LOGO_URI =
   'https://uni.onekey-asset.com/static/logo/CowSwapLogo.png';
-
-const USD_STABLE_SYMBOLS = new Set([
-  'USDC',
-  'USDT',
-  'DAI',
-  'USDS',
-  'USDE',
-  'PYUSD',
-  'FDUSD',
-  'USDC.E',
-  'USDBC',
-]);
-
-export function isTwapUsdStableToken(symbol?: string): boolean {
-  if (!symbol) return false;
-  return USD_STABLE_SYMBOLS.has(symbol.trim().toUpperCase());
-}
 
 export function formatTwapNumber(
   value: BigNumber.Value | undefined,
@@ -134,8 +119,8 @@ export function formatTwapCurrentRate({
     return undefined;
   }
   const defaultBaseIsTo =
-    isTwapUsdStableToken(fromToken.symbol) &&
-    !isTwapUsdStableToken(toToken.symbol);
+    isSwapUsdStableSymbol(fromToken.symbol) &&
+    !isSwapUsdStableSymbol(toToken.symbol);
   const showToAsBase = inverted ? !defaultBaseIsTo : defaultBaseIsTo;
   if (showToAsBase) {
     const inverse = new BigNumber(1).dividedBy(fromToRate);
