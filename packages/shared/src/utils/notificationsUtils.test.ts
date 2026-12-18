@@ -1678,8 +1678,6 @@ describe('navigateToNotificationDetailByLocalParams (Native Market & Discovery r
   }));
   const getEarnAccountMock = jest.fn(async () => null);
   const originalNavigationRef = appGlobals.$navigationRef;
-  const originalTabletMainViewNavigationRef =
-    appGlobals.$tabletMainViewNavigationRef;
   const originalIsNative = platformEnv.isNative;
 
   beforeEach(() => {
@@ -1687,7 +1685,6 @@ describe('navigateToNotificationDetailByLocalParams (Native Market & Discovery r
     jest.useFakeTimers();
     platformEnv.isNative = true;
     (timerUtils.wait as jest.Mock).mockResolvedValue(undefined);
-    appGlobals.$tabletMainViewNavigationRef = undefined as never;
     appGlobals.$navigationRef = {
       current: {
         navigate: navigateMock,
@@ -1701,8 +1698,6 @@ describe('navigateToNotificationDetailByLocalParams (Native Market & Discovery r
     jest.useRealTimers();
     platformEnv.isNative = originalIsNative;
     appGlobals.$navigationRef = originalNavigationRef;
-    appGlobals.$tabletMainViewNavigationRef =
-      originalTabletMainViewNavigationRef;
   });
 
   it('keeps ETabRoutes.Market payloads on the standalone Market tab on native', async () => {

@@ -234,11 +234,7 @@ struct MarketWidgetEntry: TimelineEntry {
       MarketWidgetDiagnostics.event("timeline.started", ["surface": "home", "kind": isWatchlist ? "list" : "single"])
       defer { MarketWidgetDiagnostics.event("timeline.completed", ["durationMs": Int(Date().timeIntervalSince(started) * 1000)]) }
       let kind: MarketWidgetKind = isWatchlist ? .list : .single
-      let initial = store.selection(kind: kind, instanceID: instanceID)
-      // Single-coin settings are fixed, including the initial BTC default.
-      if isWatchlist, initial.profile?.assets == nil, initial.source == .hot, initial.configuration.map({ $0.privacyMasked != true }) == true {
-        _ = try? await service.trending(locale: initial.configuration?.locale ?? "en-US")
-      }
+      // Widget contents never follow the hot ranking: unedited widgets show fixed defaults.
       let selection = store.selection(kind: kind, instanceID: instanceID)
       let isManualRefresh = store.consumeManualRefresh(kind: kind, instanceID: instanceID)
       let snapshot = entry(selection: selection, isWatchlist: isWatchlist, store: store)

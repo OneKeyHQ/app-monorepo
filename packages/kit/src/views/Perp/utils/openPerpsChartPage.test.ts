@@ -16,6 +16,8 @@ const mockSwitchTab = jest.fn(async (_route: string) => {
   mockOrder.push('switchTab');
 });
 let mockWillTransition = true;
+let mockIsInPageTwoColumn = false;
+let mockIsSimpleMode = false;
 let mockTarget: {
   mode: 'perp' | 'spot';
   perpAsset?: { coin: string };
@@ -39,6 +41,7 @@ jest.mock('@onekeyhq/components', () => ({
   },
   switchTabAsync: (route: string) => mockSwitchTab(route),
   willTabFocusTransition: () => mockWillTransition,
+  getIsInPageTwoColumn: () => mockIsInPageTwoColumn,
 }));
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   __esModule: true,
@@ -56,6 +59,10 @@ jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
   },
   tradingModeAtom: { set: (mode: 'perp' | 'spot') => mockSetMode(mode) },
 }));
+jest.mock(
+  '@onekeyhq/kit/src/states/jotai/contexts/hyperliquid/utils/perpsTradingUiMode',
+  () => ({ isPerpsSimpleModeEnabled: async () => mockIsSimpleMode }),
+);
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
   defaultLogger: { app: { error: { log: jest.fn() } } },
 }));
@@ -86,11 +93,8 @@ const chartPage = [
   },
 ];
 
-async function open(coin: string, isSplitDetailActive = false) {
-  const opened = openPerpsChartPage({
-    coin,
-    getIsSplitDetailActive: () => isSplitDetailActive,
-  });
+async function open(coin: string) {
+  const opened = openPerpsChartPage(coin);
   mockUnlock?.();
   await opened;
 }
@@ -100,6 +104,8 @@ describe('openPerpsChartPage', () => {
     jest.clearAllMocks();
     mockOrder.length = 0;
     mockWillTransition = true;
+    mockIsInPageTwoColumn = false;
+    mockIsSimpleMode = false;
     mockTarget = { mode: 'perp', perpAsset: { coin: 'ETH' } };
     consumePerpPageEnterSource();
   });
@@ -127,10 +133,7 @@ describe('openPerpsChartPage', () => {
   });
 
   it('waits for the user to unlock the app', async () => {
-    const opened = openPerpsChartPage({
-      coin: 'BTC',
-      getIsSplitDetailActive: () => false,
-    });
+    const opened = openPerpsChartPage('BTC');
     await Promise.resolve();
     expect(mockOrder).toEqual([]);
     mockUnlock?.();
@@ -175,13 +178,42 @@ describe('openPerpsChartPage', () => {
     );
   });
 
-  it('pushes nothing where the chart is beside the trade page', async () => {
-    await open('BTC', true);
+  it('pushes nothing on iPad landscape, where the Perps tab shows the chart beside the form', async () => {
+    mockIsInPageTwoColumn = true;
+    await open('BTC');
+    expect(mockNavigate).not.toHaveBeenCalled();
     expect(mockOrder).toEqual([
       'setInstrument',
       'switchTab',
       'switchInstrument',
     ]);
+  });
+
+  it('opens the pair beside the list of the simple mode on iPad landscape', async () => {
+    mockIsInPageTwoColumn = true;
+    mockIsSimpleMode = true;
+    await open('BTC');
+    expect(mockNavigate.mock.calls).toEqual([
+      [
+        ERootRoutes.Main,
+        {
+          screen: ETabRoutes.Perp,
+          params: {
+            screen: EModalPerpRoutes.MobilePerpSimpleMarket,
+            params: { coin: 'BTC' },
+            initial: false,
+            pop: true,
+          },
+        },
+      ],
+    ]);
+  });
+
+  it('opens the chart of a spot pair, which the simple mode has no column for', async () => {
+    mockIsInPageTwoColumn = true;
+    mockIsSimpleMode = true;
+    await open('@107');
+    expect(mockNavigate.mock.calls).toEqual([chartPage]);
   });
 
   it('is no page entry on the Perps tab', async () => {

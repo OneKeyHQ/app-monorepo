@@ -5,7 +5,6 @@ import {
   Dialog,
   Toast,
   rootNavigationRef,
-  tabletMainViewNavigationRef,
   useClipboard,
 } from '@onekeyhq/components';
 import { stableStringify } from '@onekeyhq/shared/src/utils/stringUtils';
@@ -26,9 +25,6 @@ function getRootState(ref: INavigationRef) {
 
 export function NavigationDiagnosticsSection() {
   const { copyText } = useClipboard();
-  const hasTabletMainViewNavigation = Boolean(
-    tabletMainViewNavigationRef.current,
-  );
 
   const handleCopyRootState = useCallback(
     (label: string, ref: INavigationRef) => {
@@ -101,32 +97,6 @@ export function NavigationDiagnosticsSection() {
           handleInspectMainRoutes('rootNavigationRef', rootNavigationRef);
         }}
       />
-      {hasTabletMainViewNavigation ? (
-        <>
-          <SectionPressItem
-            icon="ClipboardOutline"
-            title="Copy tabletState"
-            subtitle="tabletMainViewNavigationRef"
-            onPress={() => {
-              handleCopyRootState(
-                'tabletMainViewNavigationRef',
-                tabletMainViewNavigationRef,
-              );
-            }}
-          />
-          <SectionPressItem
-            icon="SearchOutline"
-            title="Check tablet tabs"
-            subtitle="tabletMainViewNavigationRef"
-            onPress={() => {
-              handleInspectMainRoutes(
-                'tabletMainViewNavigationRef',
-                tabletMainViewNavigationRef,
-              );
-            }}
-          />
-        </>
-      ) : null}
     </>
   );
 }

@@ -19,7 +19,6 @@ const MOCK_ERROR_DETAIL = 'https://app.example/static/js/4821.chunk.js';
 
 let mockState: IFloatingChartState = { isOpen: false };
 let mockAppearance = { locale: 'en' } as IFloatingChartAppearance;
-let mockIsSplitDetailActive = false;
 let mockSyncLoadFails = false;
 let mockWindowLoadFails = false;
 let mockChartPageLoadFails = false;
@@ -28,10 +27,9 @@ let mockRestore: ((coin: string) => void) | undefined;
 const mockStateListeners = new Set<() => void>();
 const mockUpdate = jest.fn(async (_value: IFloatingChartAppearance) => {});
 const mockClose = jest.fn(async () => {});
-const mockOpenPerpsChartPage = jest.fn<
-  Promise<void>,
-  [{ coin: string; getIsSplitDetailActive: () => boolean }]
->(async () => undefined);
+const mockOpenPerpsChartPage = jest.fn<Promise<void>, [string]>(
+  async () => undefined,
+);
 const mockLogError = jest.fn<void, [string]>();
 const mockTokenSync = jest.fn<void, []>();
 
@@ -43,9 +41,6 @@ jest.mock('@onekeyhq/shared/src/logger/logger', () => ({
 
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock', () => ({
   useAppIsLockedAtom: () => [mockIsLocked],
-}));
-jest.mock('@onekeyhq/components', () => ({
-  useIsSplitDetailActive: () => mockIsSplitDetailActive,
 }));
 jest.mock('../../../components/ErrorBoundary', () => {
   // Without the error reporting.
@@ -159,7 +154,6 @@ describe('floating chart root container', () => {
     jest.clearAllMocks();
     mockState = { isOpen: false };
     mockAppearance = { locale: 'en' } as IFloatingChartAppearance;
-    mockIsSplitDetailActive = false;
     mockSyncLoadFails = false;
     mockWindowLoadFails = false;
     mockChartPageLoadFails = false;
@@ -320,7 +314,7 @@ describe('floating chart root container', () => {
       await waitFor(() =>
         expect(mockOpenPerpsChartPage).toHaveBeenCalledTimes(1),
       );
-      expect(mockOpenPerpsChartPage.mock.calls[0][0].coin).toBe('BTC');
+      expect(mockOpenPerpsChartPage).toHaveBeenCalledWith('BTC');
       await settle();
       expect(mockLogError).toHaveBeenCalledTimes(1);
       expect(unhandledRejection).not.toHaveBeenCalled();
@@ -354,21 +348,13 @@ describe('floating chart root container', () => {
   });
 
   it('opens the chart page when the user returns from the window', async () => {
-    const { rerender, unmount } = render(<PerpsFloatingChartContainer />);
+    const { unmount } = render(<PerpsFloatingChartContainer />);
     // The window has closed by then.
     mockRestore?.('xyz:NVDA');
     await waitFor(() =>
       expect(mockOpenPerpsChartPage).toHaveBeenCalledTimes(1),
     );
-    const [{ coin, getIsSplitDetailActive }] =
-      mockOpenPerpsChartPage.mock.calls[0];
-    expect(coin).toBe('xyz:NVDA');
-    expect(getIsSplitDetailActive()).toBe(false);
-
-    // The layout as it is when the page is about to open.
-    mockIsSplitDetailActive = true;
-    rerender(<PerpsFloatingChartContainer />);
-    expect(getIsSplitDetailActive()).toBe(true);
+    expect(mockOpenPerpsChartPage).toHaveBeenCalledWith('xyz:NVDA');
 
     unmount();
     expect(mockRestore).toBeUndefined();

@@ -26,7 +26,7 @@ jest.mock('@onekeyhq/components', () => ({
   ScrollView: 'ScrollView',
   XStack: 'View',
   SizableText: 'Text',
-  Spinner: 'View',
+  Skeleton: 'View',
   ButtonFrame: 'View',
   Icon: () => null,
   getSharedButtonStyles: () => ({ sharedFrameStyles: {} }),

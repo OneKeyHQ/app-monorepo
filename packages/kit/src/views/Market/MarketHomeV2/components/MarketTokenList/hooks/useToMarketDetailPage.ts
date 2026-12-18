@@ -4,19 +4,14 @@ import { useRoute } from '@react-navigation/native';
 import { useIntl } from 'react-intl';
 
 import type { IPageNavigationProp } from '@onekeyhq/components';
-import {
-  ESplitViewType,
-  Toast,
-  rootNavigationRef,
-  useMedia,
-  useSplitViewType,
-} from '@onekeyhq/components';
+import { Toast, rootNavigationRef, useMedia } from '@onekeyhq/components';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useTokenDetailActions } from '@onekeyhq/kit/src/states/jotai/contexts/marketV2';
 import { prewarmMarketTokenImages } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailImagePreload';
 import { preloadMarketDetailV2Page } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailPagePreload';
 import { buildMarketTokenDetailPreview } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/marketDetailPreview';
 import { resolveMarketStockId } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/utils/resolveIsStockToken';
+import { useMarketSideListOptions } from '@onekeyhq/kit/src/views/Market/MarketTabLayout/MarketTwoColumnContext';
 import {
   buildReplacedMarketDetailParams,
   canReuseMarketDetailRoute,
@@ -24,8 +19,6 @@ import {
   prepareMarketDetailTabBarTransition,
 } from '@onekeyhq/kit/src/views/Market/utils/marketDetailNavigation';
 import { MARKET_TOP_COINS_CATEGORY_ID } from '@onekeyhq/shared/src/consts/marketConsts';
-import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
-import { EAppEventBusNames } from '@onekeyhq/shared/src/eventBus/appEventBusNames';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EEnterWay } from '@onekeyhq/shared/src/logger/scopes/dex';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -95,13 +88,14 @@ interface IUseToDetailPageOptions {
 // supersede pending navigation started by a different hook instance.
 const navigationGenerationRef = { current: 0 };
 
-export function useToDetailPage(options?: IUseToDetailPageOptions) {
+export function useToDetailPage(hookOptions?: IUseToDetailPageOptions) {
+  const options: IUseToDetailPageOptions | undefined =
+    useMarketSideListOptions(hookOptions);
   const intl = useIntl();
   const navigation =
     useAppNavigation<IPageNavigationProp<ITabMarketParamList>>();
   const { name: currentRouteName } = useRoute();
   const tokenDetailActions = useTokenDetailActions();
-  const splitViewType = useSplitViewType();
   const media = useMedia();
   const preloadLayout =
     media.gtLg && !platformEnv.isNative ? 'desktop' : 'mobile';
@@ -426,18 +420,6 @@ export function useToDetailPage(options?: IUseToDetailPageOptions) {
           }
         }
 
-        // Clean existing token detail pages in tablet split view mode before pushing new one
-        if (
-          splitViewType !== ESplitViewType.UNKNOWN &&
-          !options?.replaceCurrentDetail
-        ) {
-          navigation.switchTab(ETabRoutes.Market);
-          appEventBus.emit(
-            EAppEventBusNames.CleanTokenDetailInTabletDetailView,
-            undefined,
-          );
-        }
-
         if (
           platformEnv.isNative &&
           marketDetailShellPreloadPromise &&
@@ -490,7 +472,6 @@ export function useToDetailPage(options?: IUseToDetailPageOptions) {
       options?.replaceCurrentDetail,
       options?.showFavoriteButton,
       preloadLayout,
-      splitViewType,
       tokenDetailActions,
     ],
   );

@@ -61,6 +61,25 @@ export function isSwapLimitOpenOrder(item: IFetchLimitOrderRes) {
   return SWAP_LIMIT_OPEN_STATUSES.includes(item.status);
 }
 
+export function isLimitOrderHistoryItem(
+  item: ISwapTxHistory | IFetchLimitOrderRes,
+): item is IFetchLimitOrderRes {
+  return 'createdAt' in item;
+}
+
+// Finished limit orders among the trades, newest first.
+export function mixSwapHistoryWithLimitOrders(
+  items: ISwapTxHistory[],
+  limitOrders: IFetchLimitOrderRes[],
+) {
+  return orderBy(
+    [...items, ...limitOrders.filter((order) => !isSwapLimitOpenOrder(order))],
+    (item) =>
+      isLimitOrderHistoryItem(item) ? item.createdAt : item.date.created,
+    'desc',
+  );
+}
+
 export function getSwapLimitOpenOrderCount(items: IFetchLimitOrderRes[]) {
   return items.filter(isSwapLimitOpenOrder).length;
 }
