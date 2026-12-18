@@ -393,3 +393,60 @@ describe('ServiceDiscovery dApp search', () => {
     });
   });
 });
+
+describe('ServiceDiscovery browser web search check', () => {
+  const isWalletSecretSearchInput = (input: string) =>
+    ServiceDiscovery.prototype.isWalletSecretSearchInput.call(
+      {} as unknown as ServiceDiscovery,
+      input,
+    );
+
+  it.each([
+    ['recovery phrase', TEST_MNEMONIC],
+    ['private key', TEST_HEX_KEY],
+  ])('reports a %s', async (_, input) => {
+    await expect(isWalletSecretSearchInput(input)).resolves.toBe(true);
+  });
+
+  // The export formats of other wallets, with the values of
+  // walletSecretSearchUtils.test.ts: key 1, or filler characters where only
+  // the form is checked.
+  it.each([
+    ['an Aptos AIP-80 private key', `ed25519-priv-${TEST_HEX_KEY}`],
+    [
+      'a TON recovery phrase',
+      [...Array<string>(23).fill('abandon'), 'clean'].join(' '),
+    ],
+    [
+      'an Algorand 25-word private key',
+      [...Array<string>(24).fill('abandon'), 'invest'].join(' '),
+    ],
+    [
+      'a Filecoin exported private key',
+      Buffer.from(
+        JSON.stringify({
+          Type: 'secp256k1',
+          PrivateKey: Buffer.from(TEST_HEX_KEY.slice(2), 'hex').toString(
+            'base64',
+          ),
+        }),
+      ).toString('hex'),
+    ],
+    ['a Stellar secret seed', `S${'A'.repeat(55)}`],
+    ['a Cardano extended private key', `xprv1${'q'.repeat(160)}`],
+    ['an XRP exported private key', `00${TEST_HEX_KEY.slice(2)}`],
+    [
+      'a Nostr private key',
+      'nsec1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqsmhltgl',
+    ],
+  ])('reports %s', async (_, input) => {
+    await expect(isWalletSecretSearchInput(input)).resolves.toBe(true);
+  });
+
+  it.each(['how to stake eth', 'bitcoin price'])(
+    'passes ordinary search text: %s',
+    async (input) => {
+      await expect(isWalletSecretSearchInput(input)).resolves.toBe(false);
+    },
+  );
+});

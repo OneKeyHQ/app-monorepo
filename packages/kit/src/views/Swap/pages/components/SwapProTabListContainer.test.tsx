@@ -4,6 +4,7 @@ import type { PropsWithChildren } from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
+import type { ITradingTabsProps } from '@onekeyhq/kit/src/components/MobileTradingTabBar';
 import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { EAppEventBusNames } from '@onekeyhq/shared/src/eventBus/appEventBusNames';
 import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
@@ -36,29 +37,35 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
 jest.mock('../../hooks/useSwapPro', () => ({
   useSwapProSupportNetworksTokenList: () => ({ positionTokenList: [] }),
 }));
-jest.mock('../../../Perp/layouts/PerpMobileLayout', () => ({
-  ETabName: {
-    Positions: 'Positions',
-    SwapProOpenOrders: 'SwapProOpenOrders',
-    SwapOrderHistory: 'SwapOrderHistory',
+jest.mock('react-intl', () => ({
+  useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
+}));
+jest.mock('@onekeyhq/kit/src/components/MobileTradingTabBar', () => ({
+  useMobileTradingTabs: (initialTab: string) => {
+    const React = jest.requireActual<typeof import('react')>('react');
+    const [activeTab, setActiveTab] = React.useState(initialTab);
+    return { activeTab, setActiveTab, pagerProps: {} };
   },
-  TabBarItem: ({
-    name,
-    isFocused,
-    onPress,
-  }: {
-    name: string;
-    isFocused: boolean;
-    onPress: (name: string) => void;
-  }) => (
-    <button
-      type="button"
-      aria-pressed={isFocused}
-      onClick={() => onPress(name)}
-    >
-      {name}
-    </button>
-  ),
+}));
+jest.mock('@onekeyhq/kit/src/components/TradingTabs', () => ({
+  TradingTabs: ({
+    tabs,
+    activeTab,
+    onTabChange,
+    children,
+  }: ITradingTabsProps<string>) =>
+    tabs.map((tab) => (
+      <div key={tab}>
+        <button
+          type="button"
+          aria-pressed={tab === activeTab}
+          onClick={() => onTabChange(tab)}
+        >
+          {tab}
+        </button>
+        {children(tab, tab === activeTab)}
+      </div>
+    )),
 }));
 jest.mock('./LimitOrderList', () => ({
   __esModule: true,

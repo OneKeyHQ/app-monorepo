@@ -5,7 +5,6 @@ import { useIntl } from 'react-intl';
 
 import {
   Badge,
-  Empty,
   Notice,
   Progress,
   ScrollView,
@@ -14,11 +13,13 @@ import {
   Spinner,
   XStack,
   YStack,
+  useMedia,
 } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { ESwapTwapOrderStatus } from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
 
+import { SwapOrdersEmpty } from '../../components/SwapOrdersEmpty';
 import { SwapOrderTabsPanel } from '../../components/SwapOrderTabsPanel';
 import {
   formatTwapAtomAmount,
@@ -249,21 +250,6 @@ const TwapHistoryOrderCard = memo(function TwapHistoryOrderCard({
   );
 });
 
-function TwapOrdersEmpty() {
-  const intl = useIntl();
-  return (
-    <Empty
-      illustration="Orders"
-      title={intl.formatMessage({
-        id: ETranslations.Limit_order_history_empty,
-      })}
-      description={intl.formatMessage({
-        id: ETranslations.Limit_order_history_empty_content,
-      })}
-    />
-  );
-}
-
 export const TwapOrderList = memo(function TwapOrderList({
   type,
   orders,
@@ -277,10 +263,12 @@ export const TwapOrderList = memo(function TwapOrderList({
   warningsByOrderId?: Record<string, ITwapNextPartWarning | undefined>;
   onOrderPress: (order: ISwapTwapLocalOrder) => void;
 }) {
+  const { gtMd } = useMedia();
   if (!orders.length) {
+    if (!gtMd && !loading) return <SwapOrdersEmpty />;
     return (
       <YStack py="$8" alignItems="center" justifyContent="center">
-        {loading ? <Spinner /> : <TwapOrdersEmpty />}
+        {loading ? <Spinner /> : <SwapOrdersEmpty />}
       </YStack>
     );
   }
@@ -359,7 +347,7 @@ export const TwapOrderListDialogBody = memo(function TwapOrderListDialogBody({
           />
         </ScrollView>
       ) : (
-        <TwapOrdersEmpty />
+        <SwapOrdersEmpty />
       )}
     </YStack>
   );
