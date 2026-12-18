@@ -285,6 +285,8 @@ describe('twapDisplayUtils', () => {
 
     const balanceWarning = evaluateTwapNextPartWarning({
       order: baseOrder,
+      // Part 4 is running; part 5 starts next.
+      nowMs: 1_700_012_000_000,
       walletBalance: '8240',
       allowance: '80000',
       retainedAllowance: '12000',
@@ -295,6 +297,7 @@ describe('twapDisplayUtils', () => {
 
     const allowanceWarning = evaluateTwapNextPartWarning({
       order: baseOrder,
+      nowMs: 1_700_012_000_000,
       walletBalance: '50000',
       allowance: '10000',
       retainedAllowance: '1200000.00004',
@@ -309,6 +312,7 @@ describe('twapDisplayUtils', () => {
     expect(
       evaluateTwapNextPartWarning({
         order: baseOrder,
+        nowMs: 1_700_012_000_000,
         walletBalance: '25000',
         allowance: '20000',
         retainedAllowance: '12000',
@@ -362,6 +366,7 @@ describe('twapDisplayUtils', () => {
       ['due later today', at(21, 10, 0), 604_800, '10:00'],
       ['due on another day', at(24, 4, 59), 604_800, '12/24 04:59'],
       ['that has started, by its end', at(21, 8, 30), 3600, '09:30'],
+      ['after one whose window closed', at(21, 7, 30), 3600, '09:30'],
     ])('says when to act on a part %s', (_, validFrom, interval, timeText) => {
       const order: ISwapTwapLocalOrder = {
         id: 'order-3',
@@ -541,7 +546,10 @@ describe('twapDisplayUtils', () => {
     expect(countdown(en, nowSeconds + 1)).toBe('in <1m');
 
     const part = (status: ESwapTwapPartStatus, validFrom: number) =>
-      getTwapPartDisplayStatus({ status, validFrom }, nowMs);
+      getTwapPartDisplayStatus(
+        { status, validFrom, validTo: validFrom + 3600 },
+        nowMs,
+      );
     expect(part(ESwapTwapPartStatus.PENDING, nowSeconds - 60)).toBe(
       ESwapTwapPartStatus.OPEN,
     );
@@ -553,6 +561,17 @@ describe('twapDisplayUtils', () => {
     );
     expect(part(ESwapTwapPartStatus.SKIPPED, nowSeconds - 60)).toBe(
       ESwapTwapPartStatus.SKIPPED,
+    );
+    // Past its window, until the endpoint reports how it ended.
+    expect(part(ESwapTwapPartStatus.PENDING, nowSeconds - 3600)).toBe(
+      ESwapTwapPartStatus.PENDING,
+    );
+    // The local placeholder for a new order's first part.
+    expect(part(ESwapTwapPartStatus.OPEN, nowSeconds - 60)).toBe(
+      ESwapTwapPartStatus.OPEN,
+    );
+    expect(part(ESwapTwapPartStatus.OPEN, nowSeconds - 3600)).toBe(
+      ESwapTwapPartStatus.PENDING,
     );
   });
 

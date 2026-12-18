@@ -465,15 +465,29 @@ export function getTwapOrderStatusBadgeConfig(status: ESwapTwapOrderStatus): {
   }
 }
 
-// The endpoint keeps a part pending until it fills, also once its window opens.
+// The endpoint keeps a part pending until it fills, also once its window
+// opens. Past its window the outcome is the endpoint's to report, so the part
+// stays pending until it does.
 export function getTwapPartDisplayStatus(
-  part: Pick<ISwapTwapOrderPart, 'status' | 'validFrom'>,
+  part: Pick<ISwapTwapOrderPart, 'status' | 'validFrom' | 'validTo'>,
   nowMs: number,
 ): ESwapTwapPartStatus {
-  return part.status === ESwapTwapPartStatus.PENDING &&
-    part.validFrom * 1000 <= nowMs
+  if (
+    part.status !== ESwapTwapPartStatus.PENDING &&
+    part.status !== ESwapTwapPartStatus.OPEN
+  ) {
+    return part.status;
+  }
+  return part.validFrom * 1000 <= nowMs && !isTwapPartWindowClosed(part, nowMs)
     ? ESwapTwapPartStatus.OPEN
-    : part.status;
+    : ESwapTwapPartStatus.PENDING;
+}
+
+function isTwapPartWindowClosed(
+  part: Pick<ISwapTwapOrderPart, 'validTo'>,
+  nowMs: number,
+): boolean {
+  return part.validTo > 0 && part.validTo * 1000 <= nowMs;
 }
 
 export function getTwapPartStatusBadgeConfig(
@@ -541,8 +555,11 @@ export function evaluateTwapNextPartWarning({
   if (!state || unsoldAmount === undefined) {
     return undefined;
   }
+  // A part whose window has closed can no longer be funded.
   const nextPendingPart: ISwapTwapOrderPart | undefined = state.parts.find(
-    (part) => part.status === ESwapTwapPartStatus.PENDING,
+    (part) =>
+      part.status === ESwapTwapPartStatus.PENDING &&
+      !isTwapPartWindowClosed(part, nowMs),
   );
   if (!nextPendingPart) {
     return undefined;

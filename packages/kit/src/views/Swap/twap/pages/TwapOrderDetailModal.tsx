@@ -593,14 +593,17 @@ function TwapOrderDetailContent({
     return <Notice type="info" title={title} description={description} />;
   };
 
-  const renderPartSubtitle = (part: ISwapTwapOrderPart) => {
+  const renderPartSubtitle = (
+    part: ISwapTwapOrderPart,
+    status: ESwapTwapPartStatus,
+  ) => {
     const partSellText = `${formatTwapAtomAmount(
       part.sellAmount,
       order.fromToken.decimals,
       6,
     )} ${order.fromToken.symbol}`;
 
-    if (part.status === ESwapTwapPartStatus.FILLED) {
+    if (status === ESwapTwapPartStatus.FILLED) {
       const partBuyText = `${formatTwapAtomAmount(
         part.executedBuyAmount || part.buyAmount,
         order.toToken.decimals,
@@ -609,7 +612,7 @@ function TwapOrderDetailContent({
       return `${partSellText} → ${partBuyText}`;
     }
 
-    if (part.status === ESwapTwapPartStatus.SKIPPED) {
+    if (status === ESwapTwapPartStatus.SKIPPED) {
       // CoW Protocol reports `not_posted` or `not_filled_in_window` without
       // distinguishing balance/allowance/price-cap sub-causes; both map to
       // Figma B4's generic window fallback copy.
@@ -618,18 +621,18 @@ function TwapOrderDetailContent({
       });
     }
 
-    // The warning only ever names a pending part, which may be in progress.
-    if (
-      nextPartWarning?.partNumber === part.index &&
-      nextPartWarning.kind === 'balance'
-    ) {
-      return intl.formatMessage(
-        { id: ETranslations.swap_twap_part_balance_too_low__desc },
-        { amount: partSellText },
-      );
+    // A warned part is not waiting on a match: the notice above says what
+    // it needs. Only a short balance has its own wording here.
+    if (nextPartWarning?.partNumber === part.index) {
+      return nextPartWarning.kind === 'balance'
+        ? intl.formatMessage(
+            { id: ETranslations.swap_twap_part_balance_too_low__desc },
+            { amount: partSellText },
+          )
+        : partSellText;
     }
 
-    if (part.status === ESwapTwapPartStatus.OPEN) {
+    if (status === ESwapTwapPartStatus.OPEN) {
       return intl.formatMessage(
         { id: ETranslations.swap_twap_part_waiting_for_match__desc },
         { amount: partSellText },
@@ -877,10 +880,7 @@ function TwapOrderDetailContent({
                         color="$textSubdued"
                         numberOfLines={2}
                       >
-                        {renderPartSubtitle({
-                          ...part,
-                          status: effectivePartStatus,
-                        })}
+                        {renderPartSubtitle(part, effectivePartStatus)}
                       </SizableText>
                     </YStack>
                     <Badge badgeSize="sm" badgeType={partBadge.badgeType}>

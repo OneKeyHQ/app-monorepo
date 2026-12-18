@@ -248,6 +248,8 @@ async function poll() {
 describe('TWAP order details', () => {
   beforeEach(() => {
     jest.useFakeTimers();
+    // While the order runs: a part past its window is no longer warned about.
+    jest.setSystemTime(mockOrder.createdAt + 60_000);
     jest.resetAllMocks();
     mockFocused.mockReturnValue(true);
     mockCurrency = { symbol: '$', id: 'usd' };
@@ -532,6 +534,33 @@ describe('TWAP order details', () => {
       screen.queryByText(ETranslations.swap_twap_next_part_in__desc),
     ).toBeNull();
     expect(inProgress()).toBe(before + 2);
+  });
+
+  it('does not call a part short of allowance one waiting for a match', async () => {
+    await openUnapproved();
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(4 * 60_000);
+    });
+    expect(screen.getByText(/^3 USDT before .*00:58$/)).toBeTruthy();
+    expect(
+      screen.queryByText(ETranslations.swap_twap_part_waiting_for_match__desc),
+    ).toBeNull();
+  });
+
+  it('moves on from a part whose window closed before its outcome arrived', async () => {
+    await openUnapproved();
+    const inProgress = () =>
+      screen.queryAllByText(ETranslations.Limit_order_status_open).length;
+    const before = inProgress();
+
+    mockOffline = true;
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(64 * 60_000);
+    });
+    // 00:59: part 1 (23:58-00:58) is over, part 2 runs until 01:58. Only part
+    // 2 and the next-part cell read as in progress.
+    expect(inProgress()).toBe(before + 2);
+    expect(screen.getByText(/ before 01:58$/)).toBeTruthy();
   });
 
   it('approves the total it shows when another open order shares the allowance', async () => {

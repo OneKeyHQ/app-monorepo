@@ -15,7 +15,8 @@ const order: ISwapTwapLocalOrder = {
   twapSalt: 'salt',
   twapStaticInput: 'input',
   createTxId: '0xcreate',
-  createdAt: 1_700_000_000_000,
+  // Live: a part past its window is no longer warned about.
+  createdAt: Date.now(),
   fromToken: {
     networkId: 'evm--1',
     contractAddress: '0x01',
