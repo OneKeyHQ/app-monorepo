@@ -251,6 +251,25 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   },
 }));
 
+function confirmedSchedule(
+  order: ISwapTwapLocalOrder,
+  startMs = order.createdAt,
+) {
+  const state = resolveTwapEffectiveOrderState(order);
+  const t0 = Math.floor(startMs / 1000);
+  return {
+    ...state,
+    t0,
+    endTime: t0 + order.numberOfParts * order.timeBetweenParts,
+    parts: state.parts.map((part, i) => ({
+      ...part,
+      status: ESwapTwapPartStatus.PENDING,
+      validFrom: t0 + i * order.timeBetweenParts,
+      validTo: t0 + (i + 1) * order.timeBetweenParts,
+    })),
+  };
+}
+
 async function poll() {
   await act(async () => {
     await jest.advanceTimersByTimeAsync(15_000);
@@ -413,11 +432,91 @@ describe('TWAP order details', () => {
     },
   );
 
+  it.each([true, false])(
+    'shows an executed 1e-21 USDC price in either direction (sell: %s)',
+    async (sell) => {
+      const token = { ...mockOrder.fromToken, symbol: 'XYZ', decimals: 18 };
+      const usdc = mockOrder.toToken;
+      const atoms = `1${'0'.repeat(41)}`;
+      mockSnapshot = {
+        ...mockOrder,
+        fromToken: sell ? token : usdc,
+        toToken: sell ? usdc : token,
+        lastState: {
+          ...confirmedSchedule(mockOrder),
+          executedSellAmount: sell ? atoms : '100000000',
+          executedBuyAmount: sell ? '100000000' : atoms,
+          minPartLimit: '1',
+        },
+      };
+      await act(async () => {
+        render(<TwapOrderDetailModal />);
+      });
+      expect(screen.getByText('0.000000000000000000001 USDC')).toBeTruthy();
+    },
+  );
+
+  it('shows tiny received amounts from actual fills, not the buy limit', async () => {
+    const state = confirmedSchedule(mockOrder);
+    const received = '10000000000';
+    mockSnapshot = {
+      ...mockOrder,
+      toToken: { ...mockOrder.toToken, decimals: 18, symbol: 'XYZ' },
+      lastState: {
+        ...state,
+        executedSellAmount: '1000000',
+        executedBuyAmount: received,
+        filledParts: 2,
+        parts: state.parts.map((part, i) =>
+          i < 2
+            ? {
+                ...part,
+                status: ESwapTwapPartStatus.FILLED,
+                buyAmount: '1000000000000000000',
+                executedSellAmount: state.partSellAmount,
+                executedBuyAmount: i === 0 ? received : '',
+              }
+            : part,
+        ),
+      },
+    };
+    await act(async () => {
+      render(<TwapOrderDetailModal />);
+    });
+    expect(screen.getByText('0.00000001 XYZ')).toBeTruthy();
+    expect(screen.getByText('0.5 USDT → 0.00000001 XYZ')).toBeTruthy();
+    expect(screen.queryByText('0.5 USDT → 1 XYZ')).toBeNull();
+  });
+
+  it('waits for the actual schedule after a long approval', async () => {
+    jest.setSystemTime(mockOrder.createdAt + 3 * 3_600_000);
+    await act(async () => {
+      render(<TwapOrderDetailModal />);
+    });
+    expect(screen.getByText('Part 1')).toBeTruthy();
+    expect(screen.getByText('--')).toBeTruthy();
+    expect(screen.getAllByText(/ · --$/)).toHaveLength(6);
+    expect(
+      screen.queryByText(ETranslations.swap_twap_part_waiting_for_match__desc),
+    ).toBeNull();
+    mockSnapshot = {
+      ...mockOrder,
+      lastState: confirmedSchedule(mockOrder, Date.now() - 3_600_000),
+    };
+    await poll();
+    expect(screen.getByText('Part 2')).toBeTruthy();
+    expect(screen.queryByText('--')).toBeNull();
+    expect(screen.queryAllByText(/ · --$/)).toHaveLength(0);
+    expect(
+      screen.getByText(ETranslations.swap_twap_part_waiting_for_match__desc),
+    ).toBeTruthy();
+  });
+
   it('shows the list warning and progress before the first refresh', async () => {
     mockInitialOrder = {
       ...mockOrder,
       lastState: {
-        ...resolveTwapEffectiveOrderState(mockOrder),
+        ...confirmedSchedule(mockOrder),
         filledParts: 3,
       },
     };
@@ -447,7 +546,7 @@ describe('TWAP order details', () => {
   it('keeps the list total through an empty cache until the wallet refresh confirms no other orders', async () => {
     mockInitialOrder = {
       ...mockOrder,
-      lastState: resolveTwapEffectiveOrderState(mockOrder),
+      lastState: confirmedSchedule(mockOrder),
     };
     mockInitialFunding = { allowance: '0', retainedAllowance: '12' };
     const refresh = Promise.withResolvers<ISwapTwapLocalOrder[]>();
@@ -481,7 +580,7 @@ describe('TWAP order details', () => {
   it('keeps a list allowance warning display-only until the detail check settles', async () => {
     mockInitialOrder = {
       ...mockOrder,
-      lastState: resolveTwapEffectiveOrderState(mockOrder),
+      lastState: confirmedSchedule(mockOrder),
     };
     mockSnapshot = mockInitialOrder;
     mockInitialFunding = { allowance: '0', retainedAllowance: '12' };
@@ -532,17 +631,7 @@ describe('TWAP order details', () => {
       ...mockOrder,
       createdAt: new Date(2026, 11, 17, 23, 58).getTime(),
     };
-    const state = resolveTwapEffectiveOrderState(order);
-    mockSnapshot = {
-      ...order,
-      lastState: {
-        ...state,
-        parts: state.parts.map((part) => ({
-          ...part,
-          status: ESwapTwapPartStatus.PENDING,
-        })),
-      },
-    };
+    mockSnapshot = { ...order, lastState: confirmedSchedule(order) };
     await act(async () => {
       render(<TwapOrderDetailModal />);
     });

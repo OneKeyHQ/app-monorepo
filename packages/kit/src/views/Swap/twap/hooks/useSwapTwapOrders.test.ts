@@ -39,9 +39,27 @@ const order: ISwapTwapLocalOrder = {
   numberOfParts: 2,
   timeBetweenParts: 3600,
 };
+
+function confirmedState(item: ISwapTwapLocalOrder) {
+  const state = resolveTwapEffectiveOrderState(item);
+  const t0 = Math.floor(item.createdAt / 1000);
+  return {
+    ...state,
+    active: true,
+    t0,
+    endTime: t0 + item.numberOfParts * item.timeBetweenParts,
+    parts: state.parts.map((part, i) => ({
+      ...part,
+      status: ESwapTwapPartStatus.PENDING,
+      validFrom: t0 + i * item.timeBetweenParts,
+      validTo: t0 + (i + 1) * item.timeBetweenParts,
+    })),
+  };
+}
+
 const open = {
   ...order,
-  lastState: { ...resolveTwapEffectiveOrderState(order), active: true },
+  lastState: confirmedState(order),
 };
 const cancelling = { ...open, cancelTxId: '0xcancel' };
 const cancelled = {
@@ -641,26 +659,20 @@ describe('TWAP order list visibility and timing', () => {
     expect(result.current.openOrders).toEqual([open]);
   });
 
-  it('moves funding deadlines at window boundaries even when every poll fails', async () => {
+  it('advances deadlines while the window is blurred and polling fails', async () => {
     jest.useFakeTimers();
-    const start = open.lastState.t0;
+    const lastState = confirmedState({ ...order, timeBetweenParts: 30 });
+    const start = lastState.t0;
     jest.setSystemTime((start - 20) * 1000);
-    const parts = open.lastState.parts.map((part) => ({
-      ...part,
-      status: ESwapTwapPartStatus.PENDING,
-      validFrom: start + (part.index - 1) * 30,
-      validTo: start + part.index * 30,
-    }));
     mockBalances.mockResolvedValue([{ ...open.fromToken, balanceParsed: '0' }]);
     mockRefresh
-      .mockResolvedValueOnce([
-        { ...open, lastState: { ...open.lastState, parts } },
-      ])
+      .mockResolvedValueOnce([{ ...open, lastState }])
       .mockRejectedValue(new Error('offline'));
     const { result } = renderHook(() => useSwapTwapOrders());
     const warning = () => result.current.warningsByOrderId[open.id];
     await act(async () => {});
     expect(warning()?.deadline).toBe(start);
+    setVisibility(false);
     await act(async () => {
       await jest.advanceTimersByTimeAsync(20_000);
     });
@@ -670,19 +682,21 @@ describe('TWAP order list visibility and timing', () => {
       await jest.advanceTimersByTimeAsync(30_000);
     });
     expect(warning()).toMatchObject({ partNumber: 2, deadline: start + 60 });
-    setVisibility(false);
     await act(async () => {
       await jest.advanceTimersByTimeAsync(31_000);
     });
+    expect(warning()).toBeUndefined();
+    expect(mockRefresh).toHaveBeenCalledTimes(6);
     setVisibility(true);
     await act(async () => {});
+    expect(result.current.nowMs).toBe(Date.now());
     expect(warning()).toBeUndefined();
   });
 
   it('advances a card without funding data only at its next window', async () => {
     jest.useFakeTimers();
     const short = { ...order, timeBetweenParts: 30 };
-    const state = resolveTwapEffectiveOrderState(short);
+    const state = confirmedState(short);
     jest.setSystemTime(state.t0 * 1000);
     mockRefresh
       .mockResolvedValueOnce([{ ...short, lastState: state }])

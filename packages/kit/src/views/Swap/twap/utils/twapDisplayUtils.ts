@@ -6,7 +6,6 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
 import {
   countLeadingZeroDecimals,
-  formatBalance,
   formatLocalizedNumberString,
 } from '@onekeyhq/shared/src/utils/numberUtils';
 import {
@@ -42,19 +41,11 @@ export function formatTwapNumber(
   decimals = 6,
 ): string {
   const bn = new BigNumber(value ?? '');
-  if (!bn.isFinite()) return '0';
-  if (bn.isZero()) return '0';
-  const rounded = bn.decimalPlaces(decimals, BigNumber.ROUND_HALF_UP);
-  const formatted = formatBalance(rounded.toFixed());
-  return formatted.formattedValue || rounded.toFixed();
-}
-
-// A price below one keeps four digits past its leading zeros, so a cheap
-// token's price never rounds to 0.
-export function formatTwapPrice(value: BigNumber, decimals: number): string {
-  return formatTwapNumber(
-    value,
-    Math.max(decimals, countLeadingZeroDecimals(value) + 4),
+  if (!bn.isFinite() || bn.isZero()) return '0';
+  // Keep the balance display's four digits without its separate unit suffix.
+  const digits = countLeadingZeroDecimals(bn) + Math.min(decimals, 4);
+  return formatLocalizedNumberString(
+    bn.decimalPlaces(digits, BigNumber.ROUND_HALF_UP).toFixed(),
   );
 }
 
@@ -67,7 +58,8 @@ export function formatTwapAtomAmount(
   return formatTwapNumber(bn, displayDecimals);
 }
 
-export function resolveTwapFromToRate({
+// Keep rates as ratios until the display direction and precision are known.
+function resolveTwapRateRatio({
   fromToken,
   toToken,
   instantRate,
@@ -79,15 +71,15 @@ export function resolveTwapFromToRate({
   instantRate?: string;
   fromAmount?: string;
   toAmount?: string;
-}): BigNumber | undefined {
+}) {
   const directRate = new BigNumber(instantRate ?? '');
   if (directRate.isFinite() && directRate.gt(0)) {
-    return directRate;
+    return { numerator: directRate, denominator: new BigNumber(1) };
   }
   const fromBN = new BigNumber(fromAmount ?? '');
   const toBN = new BigNumber(toAmount ?? '');
   if (fromBN.isFinite() && fromBN.gt(0) && toBN.isFinite() && toBN.gt(0)) {
-    return toBN.dividedBy(fromBN);
+    return { numerator: toBN, denominator: fromBN };
   }
   const fromPrice = new BigNumber(fromToken?.price ?? '');
   const toPrice = new BigNumber(toToken?.price ?? '');
@@ -97,9 +89,33 @@ export function resolveTwapFromToRate({
     toPrice.isFinite() &&
     toPrice.gt(0)
   ) {
-    return fromPrice.dividedBy(toPrice);
+    return { numerator: fromPrice, denominator: toPrice };
   }
   return undefined;
+}
+
+function formatTwapRatio(
+  numerator: BigNumber,
+  denominator: BigNumber,
+  rounding: 'nearest' | 'floor' | 'cap' = 'nearest',
+  minDecimals = 4,
+): string {
+  // Keep four digits past leading zeros without first dividing. At equal
+  // exponents the numerator may already reach the denominator (1/100 vs 1/101).
+  const gap = Math.max(0, (denominator.e ?? 0) - (numerator.e ?? 0));
+  const leadingZeros =
+    gap > 0 && numerator.shiftedBy(gap).gte(denominator) ? gap - 1 : gap;
+  const decimals = Math.max(minDecimals, leadingZeros + 4);
+  const scaled = numerator.shiftedBy(decimals);
+  const units = scaled.dividedToIntegerBy(denominator);
+  const remainder = scaled.minus(units.times(denominator));
+  // A signed bound must never round inward. Ordinary rates round half up.
+  const roundUp =
+    rounding === 'cap'
+      ? remainder.gt(0)
+      : rounding === 'nearest' && remainder.times(2).gte(denominator);
+  const rounded = roundUp ? units.plus(1) : units;
+  return formatLocalizedNumberString(rounded.shiftedBy(-decimals).toFixed());
 }
 
 export function formatTwapCurrentRate({
@@ -118,44 +134,56 @@ export function formatTwapCurrentRate({
   inverted?: boolean;
 }): string | undefined {
   if (!fromToken || !toToken) return undefined;
-  const fromToRate = resolveTwapFromToRate({
+  const rate = resolveTwapRateRatio({
     fromToken,
     toToken,
     instantRate,
     fromAmount,
     toAmount,
   });
-  if (!fromToRate || !fromToRate.isFinite() || fromToRate.lte(0)) {
-    return undefined;
-  }
+  if (!rate) return undefined;
   const defaultBaseIsTo =
     isSwapUsdStableSymbol(fromToken.symbol) &&
     !isSwapUsdStableSymbol(toToken.symbol);
   const showToAsBase = inverted ? !defaultBaseIsTo : defaultBaseIsTo;
-  if (showToAsBase) {
-    const inverse = new BigNumber(1).dividedBy(fromToRate);
-    return `1 ${toToken.symbol} = ${formatTwapPrice(inverse, 6)} ${fromToken.symbol}`;
-  }
-  return `1 ${fromToken.symbol} = ${formatTwapPrice(fromToRate, 6)} ${toToken.symbol}`;
+  const { numerator, denominator } = rate;
+  return showToAsBase
+    ? `1 ${toToken.symbol} = ${formatTwapRatio(denominator, numerator)} ${fromToken.symbol}`
+    : `1 ${fromToken.symbol} = ${formatTwapRatio(numerator, denominator)} ${toToken.symbol}`;
+}
+
+type ITwapPriceToken = Pick<ISwapToken, 'symbol' | 'decimals'>;
+
+function getTwapPriceAmount(atoms: string, decimals: number) {
+  const amount = new BigNumber(atoms);
+  return amount.isInteger() && amount.gt(0)
+    ? amount.shiftedBy(-decimals)
+    : undefined;
 }
 
 // Order prices are fromToken per toToken. When only the bought token is
 // a stablecoin, flip the pair to put it on the right and show a floor.
-function getTwapPricePair(fromSymbol: string, toSymbol: string) {
+function getTwapPricePair(
+  fromToken: ITwapPriceToken,
+  toToken: ITwapPriceToken,
+  sellAtoms: string,
+  buyAtoms: string,
+) {
+  const sell = getTwapPriceAmount(sellAtoms, fromToken.decimals);
+  const buy = getTwapPriceAmount(buyAtoms, toToken.decimals);
+  if (!sell || !buy) return undefined;
+
+  const fromSymbol = fromToken.symbol;
+  const toSymbol = toToken.symbol;
   const flipped =
     isSwapUsdStableSymbol(toSymbol) && !isSwapUsdStableSymbol(fromSymbol);
   return {
     flipped,
     base: flipped ? fromSymbol : toSymbol,
     quote: flipped ? toSymbol : fromSymbol,
+    numerator: flipped ? buy : sell,
+    denominator: flipped ? sell : buy,
   };
-}
-
-function getTwapPartAmount(atoms: string, decimals: number) {
-  const amount = new BigNumber(atoms);
-  return amount.isInteger() && amount.gt(0)
-    ? amount.shiftedBy(-decimals)
-    : undefined;
 }
 
 export function formatTwapPriceBound({
@@ -165,59 +193,46 @@ export function formatTwapPriceBound({
   compact = false,
 }: {
   part?: Pick<ISwapTwapOrderState, 'partSellAmount' | 'minPartLimit'>;
-  fromToken: Pick<ISwapToken, 'symbol' | 'decimals'>;
-  toToken: Pick<ISwapToken, 'symbol' | 'decimals'>;
+  fromToken: ITwapPriceToken;
+  toToken: ITwapPriceToken;
   compact?: boolean;
 }): string | undefined {
   if (!part) return undefined;
-  const sell = getTwapPartAmount(part.partSellAmount, fromToken.decimals);
-  const minBuy = getTwapPartAmount(part.minPartLimit, toToken.decimals);
-  if (!sell || !minBuy) return undefined;
-
-  const { flipped, base, quote } = getTwapPricePair(
-    fromToken.symbol,
-    toToken.symbol,
+  const pair = getTwapPricePair(
+    fromToken,
+    toToken,
+    part.partSellAmount,
+    part.minPartLimit,
   );
-  const numerator = flipped ? minBuy : sell;
-  const denominator = flipped ? sell : minBuy;
-
-  // Keep four digits past leading zeros without first dividing. At equal
-  // exponents the numerator may already reach the denominator (1/100 vs 1/101).
-  const gap = Math.max(0, (denominator.e ?? 0) - (numerator.e ?? 0));
-  const leadingZeros =
-    gap > 0 && numerator.shiftedBy(gap).gte(denominator) ? gap - 1 : gap;
-  const decimals = Math.max(compact ? 4 : 6, leadingZeros + 4);
-
-  // Truncate a floor. Raise a cap by one display unit only for a remainder.
-  const scaled = numerator.shiftedBy(decimals);
-  const units = scaled.dividedToIntegerBy(denominator);
-  const rounded =
-    !flipped && units.times(denominator).lt(scaled) ? units.plus(1) : units;
-  const price = formatLocalizedNumberString(
-    rounded.shiftedBy(-decimals).toFixed(),
+  if (!pair) return undefined;
+  const { numerator, denominator, flipped, base, quote } = pair;
+  const price = formatTwapRatio(
+    numerator,
+    denominator,
+    flipped ? 'floor' : 'cap',
+    compact ? 4 : 6,
   );
   const bound = `${flipped ? '≥' : '≤'} ${price}`;
   return compact ? bound : `1 ${base} ${bound} ${quote}`;
 }
 
-export function getTwapDisplayPrice({
-  fromPerTo,
-  fromSymbol,
-  toSymbol,
+export function formatTwapAveragePrice({
+  state,
+  fromToken,
+  toToken,
 }: {
-  fromPerTo: BigNumber.Value | undefined;
-  fromSymbol: string;
-  toSymbol: string;
-}):
-  | { price: BigNumber; base: string; quote: string; flipped: boolean }
-  | undefined {
-  const value = new BigNumber(fromPerTo ?? '');
-  if (!value.isFinite() || value.lte(0)) return undefined;
-  const pair = getTwapPricePair(fromSymbol, toSymbol);
-  return {
-    ...pair,
-    price: pair.flipped ? new BigNumber(1).dividedBy(value) : value,
-  };
+  state: Pick<ISwapTwapOrderState, 'executedSellAmount' | 'executedBuyAmount'>;
+  fromToken: ITwapPriceToken;
+  toToken: ITwapPriceToken;
+}): string | undefined {
+  const pair = getTwapPricePair(
+    fromToken,
+    toToken,
+    state.executedSellAmount,
+    state.executedBuyAmount,
+  );
+  if (!pair) return undefined;
+  return `${formatTwapRatio(pair.numerator, pair.denominator)} ${pair.quote}`;
 }
 
 const TWAP_DURATION_UNIT_MESSAGE_IDS: Record<
@@ -320,21 +335,17 @@ export function buildTwapSchedulePreviewRows({
       6,
     )} ${sellSymbol}`.trim();
 
-    let serverPartBuy: BigNumber | null = null;
     const totalBuyAtoms = new BigNumber(
       quote?.quoteResultCtx?.cowSwapQuoteToAmount ?? '',
     );
     const totalBuyDecimal = new BigNumber(quote?.toAmount ?? toAmount ?? '');
-    if (totalBuyAtoms.isFinite() && totalBuyAtoms.gt(0)) {
-      serverPartBuy = totalBuyAtoms
-        .dividedBy(serverParts)
-        .shiftedBy(-toDecimals);
-    } else if (totalBuyDecimal.isFinite() && totalBuyDecimal.gt(0)) {
-      serverPartBuy = totalBuyDecimal.dividedBy(serverParts);
-    }
+    const totalBuy =
+      totalBuyAtoms.isFinite() && totalBuyAtoms.gt(0)
+        ? totalBuyAtoms.shiftedBy(-toDecimals)
+        : totalBuyDecimal;
     const partBuyText =
-      serverPartBuy && buySymbol
-        ? `${formatTwapNumber(serverPartBuy, 6)} ${buySymbol}`
+      buySymbol && totalBuy.isFinite() && totalBuy.gt(0)
+        ? `${formatTwapRatio(totalBuy, new BigNumber(serverParts))} ${buySymbol}`
         : undefined;
 
     return Array.from({ length: serverParts }, (_, index) => ({
@@ -351,29 +362,31 @@ export function buildTwapSchedulePreviewRows({
   const validSell = totalSell.isFinite() && totalSell.gt(0) ? totalSell : null;
   const resolvedToAmount = quote?.toAmount ?? toAmount;
   const resolvedInstantRate = quote?.instantRate ?? instantRate;
-  const rate = resolveTwapFromToRate({
+  const rate = resolveTwapRateRatio({
     fromToken,
     toToken,
     instantRate: resolvedInstantRate,
     fromAmount: quote?.fromAmount ?? fromAmount,
     toAmount: resolvedToAmount,
   });
+  const parts = new BigNumber(safeParts);
   const totalBuy = new BigNumber(resolvedToAmount ?? '');
-  let resolvedTotalBuy: BigNumber | null = null;
+  let partBuy: string | undefined;
   if (totalBuy.isFinite() && totalBuy.gt(0)) {
-    resolvedTotalBuy = totalBuy;
+    partBuy = formatTwapRatio(totalBuy, parts);
   } else if (validSell && rate) {
-    resolvedTotalBuy = validSell.multipliedBy(rate);
+    partBuy = formatTwapRatio(
+      validSell.times(rate.numerator),
+      rate.denominator.times(parts),
+    );
   }
 
   const partSellText =
     validSell && sellSymbol
-      ? `${formatTwapNumber(validSell.dividedBy(safeParts), 6)} ${sellSymbol}`
+      ? `${formatTwapRatio(validSell, parts)} ${sellSymbol}`
       : `0 ${sellSymbol}`.trim();
   const partBuyText =
-    resolvedTotalBuy && buySymbol
-      ? `${formatTwapNumber(resolvedTotalBuy.dividedBy(safeParts), 6)} ${buySymbol}`
-      : undefined;
+    partBuy && buySymbol ? `${partBuy} ${buySymbol}` : undefined;
 
   return Array.from({ length: safeParts }, (_, index) => ({
     partNumber: index + 1,
@@ -518,7 +531,9 @@ export function getTwapPartDisplayStatus(
   ) {
     return part.status;
   }
-  return part.validFrom * 1000 <= nowMs && !isTwapPartWindowClosed(part, nowMs)
+  return part.validFrom > 0 &&
+    part.validFrom * 1000 <= nowMs &&
+    !isTwapPartWindowClosed(part, nowMs)
     ? ESwapTwapPartStatus.OPEN
     : ESwapTwapPartStatus.PENDING;
 }
@@ -550,7 +565,7 @@ export function getTwapDisplayProgress(
   return {
     ...progress,
     currentPartIndex: part?.index ?? state.numberOfParts,
-    nextPartTime: part?.validFrom,
+    nextPartTime: part?.validFrom || undefined,
   };
 }
 
@@ -559,11 +574,8 @@ export function getNextTwapWindowTime(
   nowMs: number,
 ) {
   let nextMs = Infinity;
-  for (const order of orders) {
-    const part = getTwapDisplayPart(
-      resolveTwapEffectiveOrderState(order),
-      nowMs,
-    );
+  for (const { lastState } of orders) {
+    const part = lastState && getTwapDisplayPart(lastState, nowMs);
     if (part) {
       const start = part.validFrom * 1000;
       const boundary = start > nowMs ? start : part.validTo * 1000;
@@ -676,6 +688,7 @@ export function evaluateTwapNextPartWarning({
   const nextPendingPart: ISwapTwapOrderPart | undefined = state.parts.find(
     (part) =>
       part.status === ESwapTwapPartStatus.PENDING &&
+      part.validFrom > 0 &&
       !isTwapPartWindowClosed(part, nowMs),
   );
   if (!nextPendingPart) {
@@ -745,16 +758,16 @@ export function resolveTwapEffectiveOrderState(
   const partAtoms = safeTotal.dividedToIntegerBy(
     Math.max(1, order.numberOfParts),
   );
-  const t0 = Math.floor(order.createdAt / 1000);
+  // createdAt predates approval and broadcast. Only the indexed order tells
+  // us when a part can execute. Zero times render as unknown until then.
   const parts: ISwapTwapOrderPart[] = Array.from(
     { length: order.numberOfParts },
     (_, idx) => ({
       index: idx + 1,
-      validFrom: t0 + idx * order.timeBetweenParts,
-      validTo: t0 + (idx + 1) * order.timeBetweenParts,
+      validFrom: 0,
+      validTo: 0,
       orderUid: '',
-      status:
-        idx === 0 ? ESwapTwapPartStatus.OPEN : ESwapTwapPartStatus.PENDING,
+      status: ESwapTwapPartStatus.PENDING,
       sellAmount: partAtoms.toFixed(0),
       buyAmount: '0',
       executedSellAmount: '0',
@@ -774,8 +787,8 @@ export function resolveTwapEffectiveOrderState(
     executedBuyAmount: '0',
     partSellAmount: partAtoms.toFixed(0),
     minPartLimit: '0',
-    t0,
-    endTime: t0 + order.numberOfParts * order.timeBetweenParts,
+    t0: 0,
+    endTime: 0,
     sellToken: order.fromToken.contractAddress,
     buyToken: order.toToken.contractAddress,
     receiver: order.userAddress,

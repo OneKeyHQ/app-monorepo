@@ -21,13 +21,15 @@ import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 import {
   buildTwapSchedulePreviewRows,
   evaluateTwapNextPartWarning,
+  formatTwapAtomAmount,
+  formatTwapAveragePrice,
   formatTwapCurrentRate,
   formatTwapDuration,
   formatTwapNextPartCountdown,
+  formatTwapNumber,
   formatTwapPartTimes,
-  formatTwapPrice,
   formatTwapPriceBound,
-  getTwapDisplayPrice,
+  getNextTwapWindowTime,
   getTwapDisplayProgress,
   getTwapDurationLabelParts,
   getTwapOrderStatusBadgeConfig,
@@ -95,73 +97,86 @@ describe('twapDisplayUtils', () => {
     ).toBe('1 USDC = 0.00000905 WBTC');
   });
 
-  it('reads order prices in the stablecoin when only the bought token is one', () => {
-    // Selling WETH for USDC: the cap of 0.0005 WETH per USDC reads as a
-    // floor of 2,000 USDC per WETH.
-    const sellForStable = getTwapDisplayPrice({
-      fromPerTo: '0.0005',
-      fromSymbol: 'WETH',
-      toSymbol: 'USDC',
-    });
-    expect(sellForStable?.flipped).toBe(true);
-    expect(
-      `1 ${sellForStable?.base ?? ''} = ${sellForStable?.price.toFixed() ?? ''} ${sellForStable?.quote ?? ''}`,
-    ).toBe('1 WETH = 2000 USDC');
-
-    // Buying WBTC with USDC already reads "1 WBTC = N USDC".
-    const buyWithStable = getTwapDisplayPrice({
-      fromPerTo: '110500',
-      fromSymbol: 'USDC',
-      toSymbol: 'WBTC',
-    });
-    expect(buyWithStable).toMatchObject({
-      base: 'WBTC',
-      quote: 'USDC',
-      flipped: false,
-    });
-    expect(buyWithStable?.price.toFixed()).toBe('110500');
-
-    // No stablecoin, or a stablecoin on both sides: unchanged.
-    expect(
-      getTwapDisplayPrice({
-        fromPerTo: '20',
-        fromSymbol: 'WETH',
-        toSymbol: 'WBTC',
-      })?.flipped,
-    ).toBe(false);
-    expect(
-      getTwapDisplayPrice({
-        fromPerTo: '1',
-        fromSymbol: 'USDT',
-        toSymbol: 'USDC',
-      })?.flipped,
-    ).toBe(false);
-    expect(
-      getTwapDisplayPrice({
-        fromPerTo: undefined,
-        fromSymbol: 'WETH',
-        toSymbol: 'USDC',
-      }),
-    ).toBeUndefined();
+  it('keeps full units, small fills and genuine zero distinct', () => {
+    expect(formatTwapAtomAmount('1000000000000000', 6)).toBe('1,000,000,000');
+    expect(formatTwapAtomAmount('10000000000', 18)).toBe('0.00000001');
+    expect(formatTwapAtomAmount('1', 18)).toBe('0.000000000000000001');
+    expect(formatTwapAtomAmount('0', 18)).toBe('0');
+    expect(formatTwapNumber('1234.567891')).toBe('1,234.5679');
+    expect(formatTwapNumber('1.2344499')).toBe('1.2344');
+    expect(formatTwapNumber('invalid')).toBe('0');
   });
 
-  it('keeps a cheap token price from rounding to zero once read in the stablecoin', () => {
-    // 100,000 and 2,500,000 XYZ per USDC.
-    const priceOf = (fromPerTo: string, decimals: number) => {
-      const display = getTwapDisplayPrice({
-        fromPerTo,
-        fromSymbol: 'XYZ',
-        toSymbol: 'USDC',
+  it('keeps the full rate in either direction beyond division precision', () => {
+    const pair = { fromToken: wbtcToken, toToken: usdcToken };
+    const tiny = '1 WBTC = 0.000000000000000000001 USDC';
+    expect(formatTwapCurrentRate({ ...pair, instantRate: '1e9' })).toBe(
+      '1 WBTC = 1,000,000,000 USDC',
+    );
+    expect(
+      formatTwapCurrentRate({ ...pair, fromAmount: '1e23', toAmount: '100' }),
+    ).toBe(tiny);
+    expect(
+      formatTwapCurrentRate({
+        fromToken: usdcToken,
+        toToken: wbtcToken,
+        instantRate: '1e21',
+      }),
+    ).toBe(tiny);
+    expect(
+      formatTwapCurrentRate({
+        ...pair,
+        instantRate: '1e-21',
+        inverted: true,
+      }),
+    ).toBe('1 USDC = 1,000,000,000,000,000,000,000 WBTC');
+    const { locale, messages } = appLocale.intl;
+    try {
+      appLocale.setLocale('de', messages);
+      expect(formatTwapNumber('1000000000.125')).toBe('1.000.000.000,125');
+      expect(formatTwapAtomAmount('10000000000', 18)).toBe('0,00000001');
+      expect(formatTwapCurrentRate({ ...pair, instantRate: '1e-21' })).toBe(
+        tiny.replace('.', ','),
+      );
+    } finally {
+      appLocale.setLocale(locale, messages);
+    }
+  });
+
+  describe('formatTwapAveragePrice', () => {
+    const average = (
+      from: string,
+      to: string,
+      executedSellAmount: string,
+      executedBuyAmount: string,
+    ) =>
+      formatTwapAveragePrice({
+        fromToken: { symbol: from, decimals: 0 },
+        toToken: { symbol: to, decimals: 0 },
+        state: { executedSellAmount, executedBuyAmount },
       });
-      return display ? formatTwapPrice(display.price, decimals) : undefined;
-    };
-    expect(priceOf('100000', 4)).toBe('0.00001');
-    expect(priceOf('2500000', 6)).toBe('0.0000004');
-    expect(priceOf('3', 6)).toBe('0.3333');
-    // Prices from one up keep the decimals they had.
-    expect(priceOf('0.0005', 4)).toBe('2,000');
-    expect(formatTwapPrice(new BigNumber('0.123456789'), 6)).toBe('0.1235');
-    expect(formatTwapPrice(new BigNumber('1234.567891'), 4)).toBe('1,234.5679');
+
+    it('uses the stablecoin as quote when only the bought token is one', () => {
+      expect(average('WETH', 'USDC', '1', '2000')).toBe('2,000 USDC');
+      expect(average('USDC', 'WBTC', '110500', '1')).toBe('110,500 USDC');
+      expect(average('WETH', 'WBTC', '20', '1')).toBe('20 WETH');
+      expect(average('USDT', 'USDC', '1', '1')).toBe('1 USDT');
+      expect(average('WETH', 'USDC', '0', '1')).toBeUndefined();
+      expect(average('WETH', 'USDC', '1', '0')).toBeUndefined();
+      expect(average('WETH', 'USDC', '1', 'invalid')).toBeUndefined();
+    });
+
+    it('rounds actual fills once, keeping small prices and full units', () => {
+      const priceOf = (sell: string, buy = '1') =>
+        average('XYZ', 'USDC', sell, buy);
+      expect(priceOf('100000')).toBe('0.00001 USDC');
+      expect(priceOf('2500000')).toBe('0.0000004 USDC');
+      expect(priceOf('3')).toBe('0.3333 USDC');
+      expect(priceOf('1000000000', '123456789')).toBe('0.1235 USDC');
+      expect(priceOf('1000000', '1234567891')).toBe('1,234.5679 USDC');
+      expect(priceOf('100000', '123445')).toBe('1.2345 USDC');
+      expect(priceOf('1', '1000000000')).toBe('1,000,000,000 USDC');
+    });
   });
 
   describe('formatTwapPriceBound', () => {
@@ -312,6 +327,21 @@ describe('twapDisplayUtils', () => {
       buyEstimateText: '0.1802 WBTC',
     });
     expect(rows[5]?.offsetSeconds).toBe(5 * 3600);
+  });
+
+  it('preserves tiny per-part amounts when previewing an instant rate', () => {
+    const rows = buildTwapSchedulePreviewRows({
+      fromToken: { ...wbtcToken, decimals: 24 },
+      toToken: { ...usdcToken, decimals: 24 },
+      fromAmount: '1e-21',
+      instantRate: '3',
+      numberOfParts: 2,
+      intervalSeconds: 3600,
+    });
+    expect(rows[0]).toMatchObject({
+      sellAmountText: '0.0000000000000000000005 WBTC',
+      buyEstimateText: '0.0000000000000000000015 USDC',
+    });
   });
 
   it('evaluates C3 balance and allowance warnings for the next pending part', () => {
@@ -476,8 +506,11 @@ describe('twapDisplayUtils', () => {
       const state = resolveTwapEffectiveOrderState(order);
       const lastState = {
         ...state,
-        parts: state.parts.map((part) => ({
+        t0: validFrom,
+        parts: state.parts.map((part, i) => ({
           ...part,
+          validFrom: validFrom + i * interval,
+          validTo: validFrom + (i + 1) * interval,
           status: ESwapTwapPartStatus.PENDING,
         })),
       };
@@ -534,6 +567,18 @@ describe('twapDisplayUtils', () => {
     const fallbackState = resolveTwapEffectiveOrderState(order);
     expect(fallbackState.parts).toHaveLength(6);
     expect(fallbackState.partSellAmount).toBe('20000000000');
+    const afterApproval = order.createdAt + 3 * 3_600_000;
+    expect(getNextTwapWindowTime([order], afterApproval)).toBe(Infinity);
+    expect(getTwapDisplayProgress(fallbackState, afterApproval)).toMatchObject({
+      currentPartIndex: 1,
+      nextPartTime: undefined,
+      remainingParts: 6,
+    });
+    for (const part of fallbackState.parts) {
+      expect(getTwapPartDisplayStatus(part, afterApproval)).toBe(
+        ESwapTwapPartStatus.PENDING,
+      );
+    }
     expect(
       getTwapDisplayProgress({
         ...fallbackState,

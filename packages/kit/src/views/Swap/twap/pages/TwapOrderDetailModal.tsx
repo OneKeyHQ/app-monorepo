@@ -32,7 +32,6 @@ import {
 } from '@onekeyhq/shared/src/routes/swap';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import {
-  getSwapTwapAveragePrice,
   getSwapTwapOrderRetainedAllowance,
   isSwapTwapOrderEnded,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
@@ -67,13 +66,12 @@ import {
 import {
   evaluateTwapNextPartWarning,
   formatTwapAtomAmount,
+  formatTwapAveragePrice,
   formatTwapDateTime,
   formatTwapNextPartCountdown,
   formatTwapNextPartWarning,
   formatTwapPartTimes,
-  formatTwapPrice,
   formatTwapPriceBound,
-  getTwapDisplayPrice,
   getTwapDisplayProgress,
   getTwapOrderStatusBadgeConfig,
   getTwapPartDisplayStatus,
@@ -523,15 +521,10 @@ function TwapOrderDetailContent({
     6,
   );
 
-  const avgPrice = getTwapDisplayPrice({
-    fromPerTo: getSwapTwapAveragePrice({
-      executedSellAmount: effectiveState.executedSellAmount,
-      executedBuyAmount: effectiveState.executedBuyAmount,
-      fromDecimals: order.fromToken.decimals,
-      toDecimals: order.toToken.decimals,
-    }),
-    fromSymbol: order.fromToken.symbol,
-    toSymbol: order.toToken.symbol,
+  const avgPrice = formatTwapAveragePrice({
+    state: effectiveState,
+    fromToken: order.fromToken,
+    toToken: order.toToken,
   });
 
   const protection = order.priceProtectionPercent
@@ -600,9 +593,9 @@ function TwapOrderDetailContent({
       6,
     )} ${order.fromToken.symbol}`;
 
-    if (status === ESwapTwapPartStatus.FILLED) {
+    if (status === ESwapTwapPartStatus.FILLED && part.executedBuyAmount) {
       const partBuyText = `${formatTwapAtomAmount(
-        part.executedBuyAmount || part.buyAmount,
+        part.executedBuyAmount,
         order.toToken.decimals,
         6,
       )} ${order.toToken.symbol}`;
@@ -772,11 +765,7 @@ function TwapOrderDetailContent({
               label={intl.formatMessage({
                 id: ETranslations.swap_twap_avg_price__title,
               })}
-              value={
-                avgPrice
-                  ? `${formatTwapPrice(avgPrice.price, 6)} ${avgPrice.quote}`
-                  : '–'
-              }
+              value={avgPrice ?? '–'}
               flexBasis={gtMd ? undefined : '47%'}
             />
             <TwapStatCell

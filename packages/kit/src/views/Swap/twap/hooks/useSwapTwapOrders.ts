@@ -381,7 +381,8 @@ export function useSwapTwapOrders({
     if (focusedAddress && watching) setNowMs(Date.now());
   }, [focusedAddress, watching]);
   useEffect(() => {
-    if (!focusedAddress || !watching) return;
+    // A blurred desktop window can still be on screen.
+    if (!focusedAddress) return;
     const nextMs = getNextTwapWindowTime(openOrders, nowMs);
     if (!Number.isFinite(nextMs)) return;
     const timer = setTimeout(
@@ -389,7 +390,7 @@ export function useSwapTwapOrders({
       Math.min(Math.max(0, nextMs - Date.now()), 2_147_483_647),
     );
     return () => clearTimeout(timer);
-  }, [focusedAddress, nowMs, openOrders, watching]);
+  }, [focusedAddress, nowMs, openOrders]);
 
   const warningsByOrderId = useMemo(() => {
     const result: Record<string, ITwapNextPartWarning | undefined> = {};
