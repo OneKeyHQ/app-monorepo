@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 
-import type { PropsWithChildren, ReactNode, Ref } from 'react';
+import type { PropsWithChildren, Ref } from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
@@ -235,17 +235,16 @@ jest.mock('@onekeyhq/kit/src/components/ScrollableFilterBar', () => ({
     </div>
   ),
 }));
-jest.mock('./SwapHistoryClearButton', () => ({
-  __esModule: true,
-  default: () => <button type="button">Clear stock history</button>,
-}));
 jest.mock('./SwapMarketHistoryList', () => ({
   __esModule: true,
-  default: ({
-    firstSectionRightAction,
-  }: {
-    firstSectionRightAction: ReactNode;
-  }) => <div>Stock orders{firstSectionRightAction}</div>,
+  default: ({ clearScope }: { clearScope?: string }) => (
+    <div>
+      Stock orders
+      {clearScope === 'stock' ? (
+        <button type="button">Clear stock history</button>
+      ) : null}
+    </div>
+  ),
 }));
 jest.mock('./SwapPendingHistoryList', () => ({
   __esModule: true,

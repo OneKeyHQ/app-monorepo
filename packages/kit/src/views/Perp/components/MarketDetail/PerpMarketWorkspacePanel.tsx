@@ -341,7 +341,9 @@ export function PerpMarketWorkspacePanel({
       <XStack
         h={PERP_LAYOUT_CONFIG.desktop.panelHeaderHeight}
         $platform-web={{ overflowX: 'auto', overflowY: 'hidden' }}
-        px="$4"
+        pl="$4"
+        // The icon button adds about 6px between its glyph and the right edge.
+        pr={visibleActiveView === 'chart' && chartActions.slot ? '$2.5' : '$4'}
         gap="$6"
         alignItems="stretch"
         borderBottomWidth="$px"

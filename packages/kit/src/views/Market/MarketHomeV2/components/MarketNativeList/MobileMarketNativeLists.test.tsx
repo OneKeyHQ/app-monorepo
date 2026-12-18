@@ -251,18 +251,6 @@ jest.mock('react-native', () => ({
   Dimensions: { get: () => ({ width: 402, height: 874 }) },
   PixelRatio: { get: () => 3 },
   StyleSheet: { create: (styles: Record<string, unknown>) => styles },
-  ScrollView: ({
-    children,
-    testID,
-    contentContainerStyle,
-  }: PropsWithChildren<{
-    testID?: string;
-    contentContainerStyle?: CSSProperties;
-  }>) => (
-    <div data-testid={testID} style={contentContainerStyle}>
-      {children}
-    </div>
-  ),
 }));
 jest.mock('react-native-pager-view', () => ({
   NativeScroller: ({
@@ -750,7 +738,7 @@ describe('MobileMarketNativeTokenList refresh', () => {
 });
 
 it.each([false, true])(
-  'keeps empty favorites content filling the viewport only on iOS (Android=%s)',
+  'renders empty favorites in the pager scroller on every native platform (Android=%s)',
   (isAndroid) => {
     mockEmptyWatchlist = true;
     mockIsNativeAndroid = isAndroid;
@@ -765,7 +753,7 @@ it.each([false, true])(
         />,
       );
       const content = getByTestId('market-favorites-empty-scroll');
-      expect(content.hasAttribute('data-native-scroller')).toBe(isAndroid);
+      expect(content.hasAttribute('data-native-scroller')).toBe(true);
       expect(content.style.flexGrow).toBe(isAndroid ? '' : '1');
       expect(content.style.paddingTop).toBe('20px');
       expect(content.style.paddingBottom).toBe(isAndroid ? '20px' : '');

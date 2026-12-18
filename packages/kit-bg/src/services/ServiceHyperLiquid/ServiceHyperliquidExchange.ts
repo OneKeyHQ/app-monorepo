@@ -22,6 +22,7 @@ import {
   OneKeyLocalError,
   WatchedAccountTradeError,
 } from '@onekeyhq/shared/src/errors';
+import { isLocalSignCancellation } from '@onekeyhq/shared/src/errors/utils/errorUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -212,6 +213,12 @@ type IOrderAssetId = IOrderParams['a'];
 interface IOrderLogContext {
   accountAddress: string | null;
   exchangeAccountAddress: string | null;
+}
+
+function throwOrderError(error: unknown, message: string): never {
+  // Keep cancellation recognizable by the trading UI across the background bridge.
+  if (isLocalSignCancellation(error)) throw error;
+  throw new OneKeyLocalError(`${message}: ${String(error)}`);
 }
 
 @backgroundClass()
@@ -1394,7 +1401,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
       );
       return response;
     } catch (error) {
-      throw new OneKeyLocalError(`Failed to place order: ${String(error)}`);
+      throwOrderError(error, 'Failed to place order');
     }
   }
 
@@ -1470,9 +1477,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
         },
       );
     } catch (error) {
-      throw new OneKeyLocalError(
-        `Failed to place scale order: ${String(error)}`,
-      );
+      throwOrderError(error, 'Failed to place scale order');
     }
   }
 
@@ -1548,9 +1553,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
       );
       return response;
     } catch (error) {
-      throw new OneKeyLocalError(
-        `Failed to place spot order: ${String(error)}`,
-      );
+      throwOrderError(error, 'Failed to place spot order');
     }
   }
 
@@ -1672,9 +1675,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
       if (error instanceof OneKeyLocalError) {
         throw error;
       }
-      throw new OneKeyLocalError(
-        `Failed to place market order open: ${String(error)}`,
-      );
+      throwOrderError(error, 'Failed to place market order open');
     }
   }
 
@@ -1756,9 +1757,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
       );
       return response;
     } catch (error) {
-      throw new OneKeyLocalError(
-        `Failed to place trigger order: ${String(error)}`,
-      );
+      throwOrderError(error, 'Failed to place trigger order');
     }
   }
 
@@ -1822,9 +1821,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
       if (error instanceof OneKeyLocalError) {
         throw error;
       }
-      throw new OneKeyLocalError(
-        `Failed to place close order: ${String(error)}`,
-      );
+      throwOrderError(error, 'Failed to place close order');
     }
   }
 
@@ -2490,9 +2487,7 @@ export default class ServiceHyperliquidExchange extends ServiceBase {
       if (error instanceof OneKeyLocalError) {
         throw error;
       }
-      throw new OneKeyLocalError(
-        `Failed to set position TP/SL: ${String(error)}`,
-      );
+      throwOrderError(error, 'Failed to set position TP/SL');
     }
   }
 

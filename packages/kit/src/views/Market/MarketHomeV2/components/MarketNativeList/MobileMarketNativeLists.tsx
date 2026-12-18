@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef } from 'react';
 import type { RefObject } from 'react';
 
 import { useIntl } from 'react-intl';
-import { Dimensions, ScrollView } from 'react-native';
+import { Dimensions } from 'react-native';
 import { NativeScroller } from 'react-native-pager-view';
 
 import {
@@ -682,39 +682,27 @@ function MobileMarketNativeWatchlistImpl({
   );
 
   const showSkeleton = Boolean(result.isLoading) && result.data.length === 0;
+  // Pager pages must not use React Native's ScrollView. The pager makes
+  // horizontal ScrollViews in its header wait for its vertical drag gesture,
+  // that link cannot be removed, and Fabric recycles the native view into the
+  // next ScrollView, whose one-finger vertical drags would then never start.
   if (!watchlistState.isMounted) {
-    return <ScrollView style={NATIVE_LIST_STYLE.fill} />;
+    return <NativeScroller style={NATIVE_LIST_STYLE.fill} />;
   }
   if (showsEmptyState) {
-    const recommendations = (
-      <Stack alignItems="center">
-        <MarketRecommendList
-          maxSize={8}
-          recommendedTokens={recommendedTokens}
-        />
-      </Stack>
-    );
-    if (isNativeAndroid) {
-      return (
-        <NativeScroller
-          style={NATIVE_LIST_STYLE.fill}
-          testID="market-favorites-empty-scroll"
-          contentContainerStyle={emptyScrollContentContainerStyle}
-        >
-          {recommendations}
-        </NativeScroller>
-      );
-    }
     return (
-      <ScrollView
+      <NativeScroller
         style={NATIVE_LIST_STYLE.fill}
-        nestedScrollEnabled
-        contentInsetAdjustmentBehavior="never"
         testID="market-favorites-empty-scroll"
         contentContainerStyle={emptyScrollContentContainerStyle}
       >
-        {recommendations}
-      </ScrollView>
+        <Stack alignItems="center">
+          <MarketRecommendList
+            maxSize={8}
+            recommendedTokens={recommendedTokens}
+          />
+        </Stack>
+      </NativeScroller>
     );
   }
 
