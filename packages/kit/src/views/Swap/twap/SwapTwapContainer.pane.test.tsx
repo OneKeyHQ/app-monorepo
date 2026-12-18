@@ -30,7 +30,6 @@ const mockHistoryOrders = [
   mockOrder('done ETH', 'ETH', 'USDC'),
 ];
 let mockOrders: ISwapTwapLocalOrder[] = [];
-let mockOnlyCurrentTokens = false;
 let mockAmount = '';
 let mockPressPosition: ((token: ISwapToken) => void) | undefined;
 const mockListMounts = jest.fn();
@@ -74,7 +73,6 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
   useSwapActions: () => ({ current: {} }),
   useSwapFromTokenAmountAtom: () => [{}, jest.fn()],
   useSwapToTokenAmountAtom: () => [{}, jest.fn()],
-  useSwapProEnableCurrentSymbolAtom: () => [mockOnlyCurrentTokens],
 }));
 jest.mock('../components/SwapPreQuoteIntro', () => ({}));
 jest.mock('../components/SwapThirdPartyNotice', () => ({}));
@@ -192,7 +190,6 @@ describe('the TWAP orders on a tablet', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockOrders = [];
-    mockOnlyCurrentTokens = false;
   });
 
   it.each([
@@ -200,22 +197,19 @@ describe('the TWAP orders on a tablet', () => {
     ['upright', UPRIGHT],
     ['on a phone', undefined],
   ])(
-    'follow the "current tokens" switch above the lists below the form, %s',
+    'are all listed below the form whatever tokens are picked, %s',
     (_held, pane) => {
       mockOrders = [...mockOpenOrders, ...mockHistoryOrders];
-      const view = render(container(pane));
-      expect(screen.getByTestId('open').textContent).toBe('open ETH,open BTC');
-      mockOnlyCurrentTokens = true;
-      view.unmount();
       render(container(pane));
-      expect(screen.getByTestId('open').textContent).toBe('open ETH');
-      expect(screen.getByTestId('history').textContent).toBe('done ETH');
+      expect(screen.getByTestId('open').textContent).toBe('open ETH,open BTC');
+      expect(screen.getByTestId('history').textContent).toBe(
+        'done BTC,done ETH',
+      );
     },
   );
 
-  it('are all listed beside the form, where there is no such switch', () => {
+  it('are all listed beside the form', () => {
     mockOrders = [...mockOpenOrders, ...mockHistoryOrders];
-    mockOnlyCurrentTokens = true;
     render(container(LANDSCAPE));
     expect(screen.getByTestId('orders beside').textContent).toBe(
       'open ETH,open BTC,done BTC,done ETH',

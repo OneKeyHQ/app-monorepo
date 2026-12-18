@@ -25,10 +25,8 @@ import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IModalSwapParamList } from '@onekeyhq/shared/src/routes';
 import { EModalRoutes, EModalSwapRoutes } from '@onekeyhq/shared/src/routes';
 import { formatDate } from '@onekeyhq/shared/src/utils/dateUtils';
-import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import type {
   IFetchLimitOrderRes,
-  ISwapToken,
   ISwapTxHistory,
 } from '@onekeyhq/shared/types/swap/types';
 import {
@@ -61,31 +59,19 @@ interface ISwapMarketHistoryListProps {
   onTradeAgain?: IModalSwapParamList[EModalSwapRoutes.SwapHistoryDetail]['onTradeAgain'];
   showType?: 'swap' | 'bridge';
   isPushModal?: boolean;
-  filterToken?: ISwapToken[];
   protocol?: EProtocolOfExchange;
   // Lists finished limit orders among the trades and opens the pressed one.
   onLimitOrderPress?: (item: IFetchLimitOrderRes) => void;
-  // Height of a row the caller renders above the sibling lists that share this
-  // tab set — Swap Pro renders the "Current token" row for the other two tabs
-  // only. The empty state is offset by that row minus this list's own padding so
-  // the placeholder lines up with those lists; real rows keep their position.
-  siblingRowHeight?: number;
   // Rendered on the right of the FIRST section header (the latest date / pending
   // row), so a list-level action like Clear shares the date's row instead of
   // taking a dedicated line above the list.
   firstSectionRightAction?: ReactNode;
 }
 
-// Vertical padding of the list viewport. It also decides how much of a sibling
-// row the empty state has to compensate, so both uses share this value.
-const LIST_PADDING_Y = 8;
-
 const SwapMarketHistoryList = ({
   onTradeAgain: onTradeAgainProp,
   showType,
-  filterToken,
   isPushModal,
-  siblingRowHeight,
   protocol,
   onLimitOrderPress,
   firstSectionRightAction,
@@ -143,23 +129,6 @@ const SwapMarketHistoryList = ({
           item.baseInfo?.toNetwork?.networkId,
       );
     }
-    if (filterToken) {
-      filterData = filterData.filter(
-        (item) =>
-          filterToken.some((t) =>
-            equalTokenNoCaseSensitive({
-              token1: t,
-              token2: item.baseInfo?.fromToken,
-            }),
-          ) ||
-          filterToken.some((t) =>
-            equalTokenNoCaseSensitive({
-              token1: t,
-              token2: item.baseInfo?.toToken,
-            }),
-          ),
-      );
-    }
     const pendingData =
       filterData?.filter((item) =>
         SWAP_HISTORY_PENDING_STATUSES.includes(item.status),
@@ -210,7 +179,6 @@ const SwapMarketHistoryList = ({
     return result;
   }, [
     effectiveProtocol,
-    filterToken,
     intl,
     limitOrders,
     protocol,
@@ -285,7 +253,7 @@ const SwapMarketHistoryList = ({
       key={`swap-history-${swapHistoryAlertDismissed ? 'dismissed' : 'shown'}`}
       renderItem={renderItem}
       sections={sectionData}
-      py={LIST_PADDING_Y}
+      py={8}
       renderSectionHeader={({ section }) => {
         const { title, status } = section;
         // Section titles are unique (per-day dates + a single "Pending"), so
@@ -331,16 +299,12 @@ const SwapMarketHistoryList = ({
         ) : null
       }
       ListEmptyComponent={
-        // Only the placeholder is offset: rows keep the list's own padding, so
-        // the empty state sits where a list with a sibling row above it starts.
-        <YStack pt={Math.max((siblingRowHeight ?? 0) - LIST_PADDING_Y, 0)}>
-          <Empty
-            illustration="Orders"
-            title={intl.formatMessage({
-              id: ETranslations.global_no_results,
-            })}
-          />
-        </YStack>
+        <Empty
+          illustration="Orders"
+          title={intl.formatMessage({
+            id: ETranslations.global_no_results,
+          })}
+        />
       }
       ListFooterComponent={<Stack h={bottom || '$2'} />}
     />

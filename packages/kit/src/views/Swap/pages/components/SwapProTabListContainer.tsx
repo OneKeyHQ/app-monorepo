@@ -2,13 +2,7 @@ import type { ReactNode } from 'react';
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { Skeleton, XStack, YStack } from '@onekeyhq/components';
-import {
-  useSwapProEnableCurrentSymbolAtom,
-  useSwapProSelectTokenAtom,
-  useSwapSelectFromTokenAtom,
-  useSwapSelectToTokenAtom,
-  useSwapTypeSwitchAtom,
-} from '@onekeyhq/kit/src/states/jotai/contexts/swap';
+import { useSwapTypeSwitchAtom } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { EAppEventBusNames } from '@onekeyhq/shared/src/eventBus/appEventBusNames';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
@@ -31,10 +25,7 @@ import { useSwapProSupportNetworksTokenList } from '../../hooks/useSwapPro';
 import LimitOrderList from './LimitOrderList';
 import SwapHistoryClearButton from './SwapHistoryClearButton';
 import SwapMarketHistoryList from './SwapMarketHistoryList';
-import SwapProCurrentSymbolEnable from './SwapProCurrentSymbolEnable';
 import SwapProPositionsList from './SwapProPositionsList';
-
-import type { LayoutChangeEvent } from 'react-native';
 
 interface ISwapProTabListContainerProps {
   onTokenPress: (token: ISwapToken) => void;
@@ -94,21 +85,8 @@ const SwapProTabListContainer = memo(
     const [activeTab, setActiveTab] = useState<ETabName | string>(
       ETabName.Positions,
     );
-    const [swapProTokenSelect] = useSwapProSelectTokenAtom();
-    const [swapFromToken] = useSwapSelectFromTokenAtom();
-    const [swapCurrentSymbolEnable] = useSwapProEnableCurrentSymbolAtom();
     const [swapTypeSwitch] = useSwapTypeSwitchAtom();
-    const [swapToToken] = useSwapSelectToTokenAtom();
     const [shouldRenderLists, setShouldRenderLists] = useState(false);
-    const [currentSymbolRowHeight, setCurrentSymbolRowHeight] = useState(0);
-
-    const handleCurrentSymbolRowLayout = useCallback(
-      (event: LayoutChangeEvent) => {
-        const { height } = event.nativeEvent.layout;
-        setCurrentSymbolRowHeight((prev) => (prev === height ? prev : height));
-      },
-      [],
-    );
 
     const {
       positionLoadError,
@@ -129,21 +107,6 @@ const SwapProTabListContainer = memo(
       (platformEnv.isNative &&
         (swapTypeSwitch === ESwapTabSwitchType.LIMIT ||
           swapTypeSwitch === ESwapTabSwitchType.TWAP));
-    const filterToken = useMemo(() => {
-      if (!swapCurrentSymbolEnable) {
-        return undefined;
-      }
-      if (focusSwapPro) {
-        return swapProTokenSelect ? [swapProTokenSelect] : [];
-      }
-      return [swapFromToken, swapToToken].filter((t) => t !== undefined);
-    }, [
-      swapCurrentSymbolEnable,
-      focusSwapPro,
-      swapFromToken,
-      swapToToken,
-      swapProTokenSelect,
-    ]);
     const shouldRenderListContent = shouldRenderLists;
     const shouldRenderPositionsContent =
       shouldRenderListContent || positionTokenList.length > 0;
@@ -223,7 +186,6 @@ const SwapProTabListContainer = memo(
           <XStack mx="$-6">
             <SwapMarketHistoryList
               isPushModal
-              siblingRowHeight={currentSymbolRowHeight}
               onLimitOrderPress={
                 showLimitOrders ? onOpenOrdersClick : undefined
               }
@@ -271,21 +233,10 @@ const SwapProTabListContainer = memo(
             display={activeTab === ETabName.Positions ? 'flex' : 'none'}
             flex={1}
           >
-            {/* Measured so the Order history empty state can line up with the
-                lists that have this row above them; the row is not rendered
-                there, and no other list offset changes. */}
-            <YStack onLayout={handleCurrentSymbolRowLayout}>
-              <SwapProCurrentSymbolEnable
-                analyticsTab={
-                  focusSwapPro ? ESwapProAnalyticsTab.POSITIONS : undefined
-                }
-              />
-            </YStack>
             {shouldRenderPositionsContent ? (
               <SwapProPositionsList
                 onTokenPress={onTokenPress}
                 onSearchClick={onSearchClick}
-                filterToken={filterToken}
                 positionTokenList={positionTokenList}
                 positionLoadError={positionLoadError}
                 positionLoading={positionLoading}
@@ -302,24 +253,12 @@ const SwapProTabListContainer = memo(
               }
               flex={1}
             >
-              {customOpenOrdersContent ? (
-                customOpenOrdersContent
-              ) : (
-                <>
-                  <SwapProCurrentSymbolEnable
-                    analyticsTab={ESwapProAnalyticsTab.OPEN_ORDERS}
-                  />
-                  {shouldRenderListContent && onOpenOrdersClick ? (
-                    <LimitOrderList
-                      onClickCell={onOpenOrdersClick}
-                      type="open"
-                      filterToken={filterToken}
-                    />
-                  ) : (
-                    <SwapProTabListSkeleton />
-                  )}
-                </>
-              )}
+              {customOpenOrdersContent ??
+                (shouldRenderListContent && onOpenOrdersClick ? (
+                  <LimitOrderList onClickCell={onOpenOrdersClick} type="open" />
+                ) : (
+                  <SwapProTabListSkeleton />
+                ))}
             </YStack>
           ) : null}
           <YStack

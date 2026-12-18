@@ -17,7 +17,6 @@ import {
   EProtocolOfExchange,
   ESwapDirectionType,
 } from '@onekeyhq/shared/types/swap/types';
-import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
 import { useSwapAddressInfo } from '../../hooks/useSwapAccount';
 import { evaluateTwapNextPartWarning } from '../utils/twapDisplayUtils';
@@ -32,28 +31,6 @@ function buildOrderFundingKey(
   spenderAddress: string,
 ) {
   return `${networkId}__${contractAddress.toLowerCase()}__${spenderAddress.toLowerCase()}`;
-}
-
-export function filterSwapTwapOrders(
-  orders: ISwapTwapLocalOrder[],
-  filterTokens: ISwapToken[] | undefined,
-) {
-  if (!filterTokens?.length) {
-    return orders;
-  }
-  return orders.filter((order) =>
-    filterTokens.some(
-      (filterToken) =>
-        equalTokenNoCaseSensitive({
-          token1: filterToken,
-          token2: order.fromToken,
-        }) ||
-        equalTokenNoCaseSensitive({
-          token1: filterToken,
-          token2: order.toToken,
-        }),
-    ),
-  );
 }
 
 export function useSwapTwapOrders({

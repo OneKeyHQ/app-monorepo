@@ -10,9 +10,8 @@ import {
 
 import { useIntl } from 'react-intl';
 
-import { Checkbox, SizableText, XStack, YStack } from '@onekeyhq/components';
+import { SizableText, XStack, YStack } from '@onekeyhq/components';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
-import { useSwapProEnableCurrentSymbolAtom } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import { useStockDetail } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/hooks/StockDetailContext';
 import {
   buildMarketStockTokenMetadata,
@@ -189,7 +188,6 @@ export function SwapStockPositions({
   const { stockId, tokenVariants } = useStockDetail();
   const { currentStockToken } = useSwapStockTradeContext();
   const selection = useSwapStockSelection();
-  const [onlyCurrent, setOnlyCurrent] = useSwapProEnableCurrentSymbolAtom();
   const matchesListing = useCallback(
     (token: ISwapToken, includeTicker: boolean) =>
       Boolean(
@@ -230,23 +228,20 @@ export function SwapStockPositions({
   );
   const filterToken = useMemo(
     () =>
-      lockToCurrentStock || (mobile && onlyCurrent && currentStockToken)
+      lockToCurrentStock
         ? positions?.positionTokenList.filter(
             (token) =>
               equalTokenNoCaseSensitive({
                 token1: token,
                 token2: currentStockToken,
               }) ||
-              ((!lockToCurrentStock || stockId) &&
-                matchesListing(token, Boolean(lockToCurrentStock))),
+              (Boolean(stockId) && matchesListing(token, true)),
           )
         : undefined,
     [
       currentStockToken,
       lockToCurrentStock,
       matchesListing,
-      mobile,
-      onlyCurrent,
       positions?.positionTokenList,
       stockId,
     ],
@@ -256,6 +251,7 @@ export function SwapStockPositions({
     <YStack
       testID={mobile ? 'swap-stock-my-positions' : 'swap-stock-all-positions'}
       p={mobile ? '$0' : '$4'}
+      pt={mobile ? '$1' : '$4'}
       borderWidth={mobile ? 0 : 1}
       borderColor="$borderSubdued"
       borderRadius={mobile ? '$0' : '$5'}
@@ -268,32 +264,6 @@ export function SwapStockPositions({
         <SizableText size="$bodyLgMedium">
           {intl.formatMessage({ id: ETranslations.title_all_positions })}
         </SizableText>
-      ) : null}
-      {mobile && !lockToCurrentStock ? (
-        <XStack
-          pt="$2"
-          pb="$1"
-          gap="$2"
-          alignItems="center"
-          onPress={() => setOnlyCurrent((value) => !value)}
-          cursor="pointer"
-        >
-          <Checkbox
-            testID="swap-toggle-swap-pro-enable-current-symbol-checkbox"
-            value={onlyCurrent}
-            onChange={(value) => setOnlyCurrent(value === true)}
-            containerProps={{ p: '$0', h: 20 }}
-            width={16}
-            height={16}
-            maxHeight={16}
-            borderWidth={1.6}
-            borderRadius={3.2}
-            shouldStopPropagation
-          />
-          <SizableText size="$bodyMd">
-            {intl.formatMessage({ id: ETranslations.stocks_current_stock })}
-          </SizableText>
-        </XStack>
       ) : null}
       <SwapProPositionsList
         positionTokenList={positions.positionTokenList}

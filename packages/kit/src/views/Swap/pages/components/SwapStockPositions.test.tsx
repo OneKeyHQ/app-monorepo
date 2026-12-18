@@ -98,9 +98,7 @@ jest.mock('../../hooks/useSwapPro', () => ({
   }),
   useSwapProPositionsListFilter: () => ({ finallyTokenList: mockTokens }),
 }));
-jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
-  useSwapProEnableCurrentSymbolAtom: () => [false, jest.fn()],
-}));
+jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({}));
 jest.mock(
   '@onekeyhq/kit/src/views/Market/MarketDetailV2/hooks/StockDetailContext',
   () => ({
@@ -285,7 +283,7 @@ it('switches mobile Stocks between positions and order history without duplicati
   const positions = screen.getByRole('button', { name: 'Positions' });
   const history = screen.getByRole('button', { name: 'SwapOrderHistory' });
   expect(positions.getAttribute('aria-pressed')).toBe('true');
-  expect(screen.getByText(ETranslations.stocks_current_stock)).toBeTruthy();
+  expect(screen.queryByText(ETranslations.stocks_current_stock)).toBeNull();
   expect(screen.getByRole('button', { name: 'MSFTon' })).toBeTruthy();
   expect(screen.getByText('Stock positions')).toBeTruthy();
   expect(screen.getByText('Recent orders')).toBeTruthy();
@@ -297,12 +295,11 @@ it('switches mobile Stocks between positions and order history without duplicati
   expect(
     screen.getByRole('button', { name: 'Clear stock history' }),
   ).toBeTruthy();
-  expect(screen.queryByText(ETranslations.stocks_current_stock)).toBeNull();
   expect(screen.queryByText('Stock positions')).toBeNull();
   expect(screen.queryByText('Recent orders')).toBeNull();
 
   fireEvent.click(positions);
-  expect(screen.getByText(ETranslations.stocks_current_stock)).toBeTruthy();
+  expect(screen.getByText('Stock positions')).toBeTruthy();
   expect(screen.queryByText('Stock orders')).toBeNull();
 });
 

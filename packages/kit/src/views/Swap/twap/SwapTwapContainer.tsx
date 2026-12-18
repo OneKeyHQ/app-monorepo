@@ -20,7 +20,6 @@ import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import {
   useSwapActions,
   useSwapFromTokenAmountAtom,
-  useSwapProEnableCurrentSymbolAtom,
   useSwapToTokenAmountAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import type { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -72,10 +71,7 @@ import {
 } from './components/TwapOrderListPanel';
 import { TwapSchedulePreviewCard } from './components/TwapSchedulePreview';
 import { showTwapReviewDialog } from './dialogs/TwapReviewDialog';
-import {
-  filterSwapTwapOrders,
-  useSwapTwapOrders,
-} from './hooks/useSwapTwapOrders';
+import { useSwapTwapOrders } from './hooks/useSwapTwapOrders';
 import { useSwapTwapQuote } from './hooks/useSwapTwapQuote';
 
 import type { ISwapFormPane } from '../utils/swapTradePaneLayout';
@@ -140,7 +136,6 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
   const toAddressInfo = useSwapAddressInfo(ESwapDirectionType.TO);
   const [, setFromTokenAmount] = useSwapFromTokenAmountAtom();
   const [, setToTokenAmount] = useSwapToTokenAmountAtom();
-  const [swapCurrentSymbolEnable] = useSwapProEnableCurrentSymbolAtom();
   const { selectFromToken, selectToToken, setSwapUserInputAmount } =
     useSwapActions().current;
 
@@ -176,25 +171,6 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     warningsByOrderId,
     refreshOrders,
   } = useSwapTwapOrders();
-  // Only the lists below the form have the switch for this filter. The orders
-  // beside it show everything.
-  const filterTokens = useMemo(
-    () =>
-      swapCurrentSymbolEnable
-        ? [fromToken, toToken].filter(
-            (token): token is ISwapToken => token !== undefined,
-          )
-        : undefined,
-    [fromToken, swapCurrentSymbolEnable, toToken],
-  );
-  const listedOpenOrders = useMemo(
-    () => filterSwapTwapOrders(openOrders, filterTokens),
-    [filterTokens, openOrders],
-  );
-  const listedHistoryOrders = useMemo(
-    () => filterSwapTwapOrders(historyOrders, filterTokens),
-    [filterTokens, historyOrders],
-  );
 
   const hasPositiveAmount = useMemo(() => {
     const bn = new BigNumber(fromAmount);
@@ -573,7 +549,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
                 <YStack pt="$3">
                   <TwapOrderList
                     type="open"
-                    orders={listedOpenOrders}
+                    orders={openOrders}
                     warningsByOrderId={warningsByOrderId}
                     onOrderPress={handleOpenOrderDetail}
                   />
@@ -583,7 +559,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
                 <YStack pt="$3">
                   <TwapOrderList
                     type="history"
-                    orders={listedHistoryOrders}
+                    orders={historyOrders}
                     onOrderPress={handleOpenOrderDetail}
                   />
                 </YStack>
