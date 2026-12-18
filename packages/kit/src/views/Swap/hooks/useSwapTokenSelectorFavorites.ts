@@ -248,14 +248,16 @@ function useSwapFavoriteLookups<T>({
  * a favorite with one Swap token on an offered network is that token, and an
  * asset or stock traded as several tokens is a group the user expands.
  * A user without favorites is offered Market's recommended tokens as a first
- * batch (`suggestions`). `toggleTokenFavorite` is what a token row's star
- * does, `getMenuItem` the same action as an entry of the row's menu, and
- * `removeGroup` takes a group out of the favorites.
+ * batch (`suggestions`); one whose favorites cannot be chosen here is not.
+ * `toggleTokenFavorite` is what a token row's star does, `getMenuItem` the
+ * same action as an entry of the row's menu, and `removeGroup` takes a group
+ * out of the favorites.
  */
 export function useSwapTokenSelectorFavorites({
   watchlist,
   active,
   networks,
+  networksReady,
   walletTokens,
   currency,
   searchKeyword,
@@ -265,6 +267,9 @@ export function useSwapTokenSelectorFavorites({
   // The Favorites view is shown.
   active: boolean;
   networks: ISwapNetwork[];
+  // False until the Swap networks are loaded: every favorite would look like
+  // one of another network.
+  networksReady: boolean;
   walletTokens: ISwapToken[] | undefined;
   currency: string;
   searchKeyword: string;
@@ -316,6 +321,7 @@ export function useSwapTokenSelectorFavorites({
     pendingLookups,
     prefetchListings,
     prefetchLookups,
+    otherNetworks,
   } = useMemo(
     () =>
       resolveSwapFavoriteEntries({
@@ -331,16 +337,21 @@ export function useSwapTokenSelectorFavorites({
   const hasPendingRequests =
     pendingListings.length > 0 || pendingLookups.length > 0;
 
-  const hasNoFavorites =
-    active &&
-    favorites !== undefined &&
-    entries.length === 0 &&
-    !hasPendingRequests;
+  // Every row is known, and so is what is missing.
+  const settled =
+    active && favorites !== undefined && networksReady && !hasPendingRequests;
+  // Why the view has no row to show. Undefined while there is one, or while
+  // that is not known yet.
+  let emptyReason: 'noneSaved' | 'noneAvailable' | undefined;
+  if (settled && !entries.length) {
+    emptyReason = favorites.length ? 'noneAvailable' : 'noneSaved';
+  }
+  const noneSaved = emptyReason === 'noneSaved';
   // Undefined until Market's recommended tokens are known; empty when they
   // could not be loaded.
   const [recommendedTokens, setRecommendedTokens] =
     useState<IMarketBasicConfigToken[]>();
-  const needsRecommendedTokens = hasNoFavorites && !recommendedTokens;
+  const needsRecommendedTokens = noneSaved && !recommendedTokens;
   useEffect(() => {
     if (!needsRecommendedTokens) {
       return;
@@ -361,10 +372,10 @@ export function useSwapTokenSelectorFavorites({
   }, [needsRecommendedTokens]);
   const suggestions = useMemo(
     () =>
-      hasNoFavorites && recommendedTokens
+      noneSaved && recommendedTokens
         ? getSwapFavoriteSuggestions({ recommendedTokens, networks })
         : EMPTY_SUGGESTIONS,
-    [hasNoFavorites, networks, recommendedTokens],
+    [networks, noneSaved, recommendedTokens],
   );
 
   const addSuggestions = useCallback(
@@ -609,11 +620,16 @@ export function useSwapTokenSelectorFavorites({
 
   return {
     items,
-    // Known to have no row to show. False while a search hides every row of
-    // a list that has favorites.
-    hasNoFavorites,
+    // Undefined while a search hides every row of a list that has some.
+    emptyReason,
+    // How many favorites the view leaves out because of their network, once
+    // every row is known.
+    otherNetworks: settled ? otherNetworks : 'none',
     loading:
-      favorites === undefined || hasPendingRequests || needsRecommendedTokens,
+      favorites === undefined ||
+      !networksReady ||
+      hasPendingRequests ||
+      needsRecommendedTokens,
     // Offered with the empty state; empty once the user has a favorite.
     suggestions,
     addSuggestions,

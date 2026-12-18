@@ -1,3 +1,5 @@
+import { IInjectedProviderNames } from '@onekeyfe/cross-inpage-provider-types';
+
 import uriUtils from '@onekeyhq/shared/src/utils/uriUtils';
 import type { EHostSecurityLevel } from '@onekeyhq/shared/types/discovery';
 
@@ -5,6 +7,18 @@ import { BaseScene } from '../../../base/baseScene';
 import { LogToLocal, LogToServer } from '../../../base/decorators';
 
 import type { IJsBridgeMessagePayload } from '@onekeyfe/cross-inpage-provider-types';
+
+const WEBLN_PAYMENT_METHODS = new Set(['sendPayment', 'makeInvoice']);
+const WEBLN_PAYMENT_SCREENS = new Set(['WeblnSendPayment', 'MakeInvoice']);
+
+const getDappRpcMethod = (request?: IJsBridgeMessagePayload) => {
+  const method = (request?.data as { method?: unknown } | undefined)?.method;
+  return typeof method === 'string' ? method : undefined;
+};
+
+const isWeblnPaymentRequest = (request?: IJsBridgeMessagePayload) =>
+  request?.scope === IInjectedProviderNames.webln &&
+  WEBLN_PAYMENT_METHODS.has(getDappRpcMethod(request) ?? '');
 
 export enum EEnterMethod {
   banner = 'banner',
@@ -63,12 +77,28 @@ export class DappScene extends BaseScene {
     screens: any[];
     params?: any;
   }) {
-    return params;
+    const isWebln =
+      isWeblnPaymentRequest(params.request) ||
+      params.screens.some(
+        (s) => typeof s === 'string' && WEBLN_PAYMENT_SCREENS.has(s),
+      );
+    return isWebln
+      ? {
+          scope: params.request?.scope,
+          method: getDappRpcMethod(params.request),
+          screens: params.screens,
+        }
+      : params;
   }
 
   @LogToLocal({ level: 'info' })
   public dappRequest(params: { request: IJsBridgeMessagePayload }) {
-    return params;
+    return isWeblnPaymentRequest(params.request)
+      ? {
+          scope: params.request.scope,
+          method: getDappRpcMethod(params.request),
+        }
+      : params;
   }
 
   @LogToLocal({ level: 'info' })
