@@ -1,6 +1,9 @@
 import { type IToastProps, Toast } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
-import { toPlainErrorObject } from '@onekeyhq/shared/src/errors/utils/errorUtils';
+import {
+  isLocalSignCancellation,
+  toPlainErrorObject,
+} from '@onekeyhq/shared/src/errors/utils/errorUtils';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
   extractHyperLiquidErrorMessage,
@@ -155,6 +158,11 @@ export async function withToast<T>(options: IWithToastOptions<T>): Promise<T> {
     if (loadingTimer) clearTimeout(loadingTimer);
     void Promise.resolve()
       .then(async () => {
+        // The signing UI handles cancellation. Keep the rejection for the caller.
+        if (isLocalSignCancellation(error)) {
+          loadingToast?.close();
+          return;
+        }
         const fallbackTitle = extractErrorMessage(error);
         const title = await resolveBeforeTimeout(
           resolveErrorToastTitle(error, fallbackTitle),

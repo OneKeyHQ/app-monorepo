@@ -1,5 +1,6 @@
 import { errorCodes } from '@onekeyfe/cross-inpage-provider-errors';
 import { HardwareErrorCode } from '@onekeyfe/hd-shared';
+import { HardwareErrorCode as ThirdPartyHwErrorCode } from '@onekeyfe/hwk-adapter-core';
 import { isObject, isString, isUndefined, omitBy } from 'lodash';
 
 import type { ETranslationsMock } from '@onekeyhq/shared/src/locale';
@@ -302,6 +303,13 @@ export function isExternalWalletRejection(error: unknown): boolean {
   );
 }
 
+function isDeviceSignCancellationCode(code: unknown) {
+  return (
+    code === HardwareErrorCode.ActionCancelled ||
+    code === ThirdPartyHwErrorCode.UserRejected
+  );
+}
+
 // The user closed the password prompt or cancelled on the hardware device.
 // Mirrors deviceErrorUtils.isHardwareErrorByCode, which imports this module.
 export function isLocalSignCancellation(error: unknown): boolean {
@@ -318,8 +326,8 @@ export function isLocalSignCancellation(error: unknown): boolean {
     e.className === EOneKeyErrorClassNames.UnknownHardwareError;
   return (
     isHardwareError &&
-    (e.code === HardwareErrorCode.ActionCancelled ||
-      e.payload?.code === HardwareErrorCode.ActionCancelled)
+    (isDeviceSignCancellationCode(e.code) ||
+      isDeviceSignCancellationCode(e.payload?.code))
   );
 }
 

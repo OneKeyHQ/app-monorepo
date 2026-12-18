@@ -449,7 +449,8 @@ export function PerpCandles({
             {showDepthChart ? (
               <XStack
                 h={TRADING_VIEW_CHART_CONTROLS_HEIGHT}
-                px={isDesktopLayout ? '$4' : '$2'}
+                pl="$4"
+                pr={renderHeaderActions ? '$1.5' : '$4'}
                 flexShrink={0}
                 alignItems="center"
                 justifyContent="flex-end"
@@ -458,6 +459,7 @@ export function PerpCandles({
               >
                 <TradingViewChartModeSelect
                   chartMode={savedChartMode}
+                  isAtRightEdge={Boolean(renderHeaderActions)}
                   onChartSwitch={handleChartSwitch}
                 />
                 {renderHeaderActions
