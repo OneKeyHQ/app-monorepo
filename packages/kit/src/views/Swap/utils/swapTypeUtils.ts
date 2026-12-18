@@ -30,6 +30,22 @@ export {
   swapProFeatureConfig,
 };
 
+/**
+ * Limit orders belong to the Trade page. Every other host of the swap form
+ * (the home trade panel, Market detail, each swap modal) offers Market only,
+ * unless the form already sits on Limit (a limit order's "Trade again"), so
+ * it is never left on Limit without a way back.
+ */
+export function shouldShowSwapOrderTypeSelect({
+  isTradePage,
+  swapType,
+}: {
+  isTradePage: boolean;
+  swapType: ESwapTabSwitchType;
+}) {
+  return isTradePage || swapType === ESwapTabSwitchType.LIMIT;
+}
+
 export function getVisibleSwapTabSwitchUpdate({
   currentSwapType,
   nextSwapType,
