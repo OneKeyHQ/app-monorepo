@@ -607,14 +607,20 @@ export function StockSimpleChartContent({
     !isStockSimpleChartDailyRange(displayedRange)
       ? displayedRange
       : undefined;
-  const { result: tokenSessionPoints } = usePromiseResult(
+  // The result keeps its stock and range: while another range loads the
+  // previous result stays around and must not be drawn on the new series.
+  const { result: tokenSessionResult } = usePromiseResult(
     async () => {
       if (!active || !stockId || !tokenSessionRange) return undefined;
       try {
-        return await fetchStockSimpleChartSessionPoints({
+        return {
           stockId,
           range: tokenSessionRange,
-        });
+          points: await fetchStockSimpleChartSessionPoints({
+            stockId,
+            range: tokenSessionRange,
+          }),
+        };
       } catch (_error) {
         // Without them the tokenized price keeps the dotted area.
         return undefined;
@@ -626,6 +632,12 @@ export function StockSimpleChartContent({
       pollingInterval: STOCK_SIMPLE_CHART_SESSION_POLLING_MS,
     },
   );
+  const tokenSessionPoints =
+    tokenSessionResult &&
+    tokenSessionResult.stockId === stockId &&
+    tokenSessionResult.range === tokenSessionRange
+      ? tokenSessionResult.points
+      : undefined;
   const sessionPoints =
     requestPriceMode === 'share'
       ? getStockSimpleChartSessionPoints(displayedChartState.data)

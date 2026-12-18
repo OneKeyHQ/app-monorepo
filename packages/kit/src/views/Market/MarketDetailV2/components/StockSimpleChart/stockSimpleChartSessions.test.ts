@@ -234,13 +234,113 @@ describe('buildStockSimpleChartAreaSegments', () => {
     );
   });
 
-  it('leaves the area to the dots when nothing names a session', () => {
-    expect(
-      buildStockSimpleChartAreaSegments({
-        range: '1D',
-        untaggedSession: 'postMarket',
-        labels: LABELS,
+  it('leaves the area to the dots when the sessions are missing', () => {
+    // Still loading or the fetch failed: today's windows alone must not draw
+    // a regular-hours gradient.
+    const segments = buildStockSimpleChartAreaSegments({
+      range: '1D',
+      untaggedSession: 'postMarket',
+      tradingHours: {
+        timeZone: 'America/New_York',
+        validUntil: POST_CLOSE,
+        sessions: [
+          {
+            key: 'regular',
+            description: '',
+            start: REGULAR_OPEN,
+            end: REGULAR_CLOSE,
+          },
+        ],
+      },
+      labels: LABELS,
+    });
+    expect(segments).toBeUndefined();
+  });
+
+  it('calls everything closed when the share has no buckets at all', () => {
+    const segments = buildStockSimpleChartAreaSegments({
+      range: '1D',
+      sessionPoints: [],
+      untaggedSession: 'postMarket',
+      labels: LABELS,
+    });
+    expect(segmentAt(segments, REGULAR_OPEN)).toEqual(
+      expect.objectContaining({ gradient: false, label: 'Closed' }),
+    );
+  });
+
+  it('calls the time before the first bucket and after the last closed', () => {
+    // A tokenized price trades through Sunday; the share's 24h window starts
+    // later, at the overnight open.
+    const segments = buildStockSimpleChartAreaSegments({
+      range: '1D',
+      sessionPoints: tradingDay(0, 60),
+      untaggedSession: 'postMarket',
+      labels: LABELS,
+    });
+    expect(segmentAt(segments, PRE_OPEN - 10 * HOUR)).toEqual(
+      expect.objectContaining({
+        gradient: false,
+        label: 'Closed',
+        labelColor: '$textSubdued',
       }),
-    ).toBeUndefined();
+    );
+    expect(segmentAt(segments, POST_CLOSE + 10 * HOUR)?.label).toBe('Closed');
+  });
+
+  it('keeps the session across a few missing buckets', () => {
+    // Regular buckets at 10:00, 10:01 and 10:06, then on.
+    const tenAm = REGULAR_OPEN + 0.5 * HOUR;
+    const segments = buildStockSimpleChartAreaSegments({
+      range: '1D',
+      sessionPoints: [
+        ...bucketsOf(PRE_OPEN, REGULAR_OPEN, 60, 'preMarket'),
+        ...bucketsOf(REGULAR_OPEN, tenAm + 120, 60, 'regular'),
+        ...bucketsOf(tenAm + 360, REGULAR_CLOSE, 60, 'regular'),
+      ],
+      untaggedSession: 'postMarket',
+      labels: LABELS,
+    });
+    expect(segmentAt(segments, tenAm + 240)).toEqual(
+      expect.objectContaining({ gradient: true, label: 'Regular' }),
+    );
+  });
+
+  it('keeps pre-market across a gap instead of guessing overnight', () => {
+    // Pre-market buckets skip 07:00-07:10 ET.
+    const sevenAm = PRE_OPEN + 3 * HOUR;
+    const segments = buildStockSimpleChartAreaSegments({
+      range: '1D',
+      sessionPoints: [
+        ...bucketsOf(PRE_OPEN, sevenAm, 60, 'preMarket'),
+        ...bucketsOf(sevenAm + 600, REGULAR_OPEN, 60, 'preMarket'),
+      ],
+      untaggedSession: 'postMarket',
+      labels: LABELS,
+    });
+    expect(segmentAt(segments, sevenAm + 300)?.label).toBe('Pre');
+  });
+
+  it('calls the time before a later trading window closed', () => {
+    const segments = buildStockSimpleChartAreaSegments({
+      range: '1D',
+      sessionPoints: bucketsOf(PRE_OPEN, REGULAR_OPEN, 60, 'preMarket'),
+      untaggedSession: 'postMarket',
+      tradingHours: {
+        timeZone: 'America/New_York',
+        validUntil: POST_CLOSE,
+        sessions: [
+          {
+            key: 'postMarket',
+            description: '',
+            start: REGULAR_CLOSE,
+            end: POST_CLOSE,
+          },
+        ],
+      },
+      labels: LABELS,
+    });
+    expect(segmentAt(segments, REGULAR_OPEN + HOUR)?.label).toBe('Closed');
+    expect(segmentAt(segments, REGULAR_CLOSE + HOUR)?.label).toBe('Post');
   });
 });

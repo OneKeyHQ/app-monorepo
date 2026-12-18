@@ -25,6 +25,7 @@ import { LazyTooltip } from '@onekeyhq/components/src/actions/LazyTooltip';
 import useFormatDate from '@onekeyhq/kit/src/hooks/useFormatDate';
 import { useUSMarketStatus } from '@onekeyhq/kit/src/hooks/useUSMarketStatus';
 import { useUSMarketTradingHours } from '@onekeyhq/kit/src/hooks/useUSMarketTradingHours';
+import { STOCK_TRADING_SESSION_COLORS } from '@onekeyhq/kit/src/utils/stockTradingSessionPresentation';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
@@ -197,35 +198,34 @@ const STOCK_MARKET_STATUS_CHIPS: Record<
   [EUSMarketStatusVariant.PreMarket]: {
     icon: 'SunriseOutline',
     titleId: ETranslations.trading_hours_pre_market,
-    // Each extended session gets its own hue, following TradingView's
-    // pre / regular / post / overnight palette (orange, green, blue, purple);
-    // the trading-hours panel mirrors it.
+    // Text colors come from STOCK_TRADING_SESSION_COLORS, shared with the
+    // trading-hours panel and the stock chart's hover card.
     bg: '$orange3',
-    color: '$orange11',
+    color: STOCK_TRADING_SESSION_COLORS.preMarket,
   },
   [EUSMarketStatusVariant.Open]: {
     icon: 'SunOutline',
     titleId: ETranslations.trading_hours_regular_market,
     bg: '$bgSuccess',
-    color: '$textSuccess',
+    color: STOCK_TRADING_SESSION_COLORS.regular,
   },
   [EUSMarketStatusVariant.PostMarket]: {
     icon: 'SunDownOutline',
     titleId: ETranslations.trading_hours_post_market,
     bg: '$bgInfo',
-    color: '$textInfo',
+    color: STOCK_TRADING_SESSION_COLORS.postMarket,
   },
   [EUSMarketStatusVariant.Overnight]: {
     icon: 'MoonOutline',
     titleId: ETranslations.trading_hours_overnight,
     bg: '$purple3',
-    color: '$purple11',
+    color: STOCK_TRADING_SESSION_COLORS.overnight,
   },
   [EUSMarketStatusVariant.Closed]: {
     icon: 'ClockSnoozeOutline',
     titleId: ETranslations.trading_hours_market_closed,
     bg: '$bgStrong',
-    color: '$textSubdued',
+    color: STOCK_TRADING_SESSION_COLORS.closed,
   },
   [EUSMarketStatusVariant.Open247]: {
     icon: 'ClockTimeHistoryOutline',

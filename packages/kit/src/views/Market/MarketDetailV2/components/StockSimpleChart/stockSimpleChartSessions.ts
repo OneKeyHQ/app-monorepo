@@ -1,6 +1,6 @@
-import type { IColorTokens } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import type { IStockPriceLineChartAreaSegment } from '@onekeyhq/kit/src/components/StockPriceLineChart';
+import { STOCK_TRADING_SESSION_COLORS } from '@onekeyhq/kit/src/utils/stockTradingSessionPresentation';
 import type { IMarketTokenChart } from '@onekeyhq/shared/types/market';
 import type {
   IMarketStockPublicChartPoint,
@@ -34,19 +34,6 @@ export type IStockSimpleChartSessionLabels = Record<
   string
 >;
 
-// The hover row of each session takes the color of that session's
-// market-status label (PerpsBadges STOCK_MARKET_STATUS_CHIPS).
-const STOCK_SIMPLE_CHART_SESSION_LABEL_COLORS: Record<
-  IStockSimpleChartTradingSession,
-  IColorTokens
-> = {
-  preMarket: '$orange11',
-  regular: '$textSuccess',
-  postMarket: '$textInfo',
-  overnight: '$purple11',
-  closed: '$textSubdued',
-};
-
 // Ranges drawn from daily buckets: their closes are regular-session closes.
 const STOCK_SIMPLE_CHART_DAILY_RANGES: ReadonlySet<IStockSimpleChartRange> =
   new Set(['1M', '1Y', '5Y', 'All']);
@@ -59,6 +46,9 @@ export function isStockSimpleChartDailyRange(
 
 // Without a configured overnight window, the session runs 21:00 to 04:00 ET.
 const DEFAULT_OVERNIGHT_SECONDS = 7 * 60 * 60;
+// The longest gap inside one session read as missing buckets rather than a
+// break in trading (a multi-day window has hours-long gaps between days).
+const MISSING_BUCKETS_MAX_SECONDS = 30 * 60;
 // The finest bucket the share chart serves.
 const MIN_BUCKET_SECONDS = 60;
 
@@ -204,13 +194,18 @@ function sessionOfTradingWindow(
  * Where the area is a gradient and what the hover card calls each stretch.
  *
  * - Daily ranges are regular-session closes: one gradient, no session row.
- * - Shorter ranges follow the share's buckets. A gap between buckets that
- *   ends where a trading day's pre-market starts holds that day's overnight
- *   session just before it (when the window left those buckets out) and is
- *   closed before that; any other gap is closed.
+ * - Shorter ranges need the share's buckets; without them (still loading, or
+ *   the fetch failed) there are no segments and the area stays dotted.
+ * - A short gap inside one session is missing buckets and keeps that
+ *   session. A gap that leads into a trading day's pre-market from another
+ *   session holds that day's overnight session just before it (when the
+ *   window left those buckets out) and is closed before that. Any other gap
+ *   is closed.
  * - Past the last bucket, today's trading windows from the config name the
  *   time still coming in, such as a live tail or a tokenized price's newer
  *   buckets.
+ * - Time before the first bucket and after the last window is closed, so a
+ *   tokenized price's weekend points still get a session row.
  */
 export function buildStockSimpleChartAreaSegments({
   range,
@@ -235,6 +230,7 @@ export function buildStockSimpleChartAreaSegments({
       },
     ];
   }
+  if (!sessionPoints) return undefined;
   const windows = (tradingHours?.sessions ?? []).filter(
     ({ start, end }) => start > 0 && end > start,
   );
@@ -246,15 +242,31 @@ export function buildStockSimpleChartAreaSegments({
     : DEFAULT_OVERNIGHT_SECONDS;
 
   const spans = buildStockSimpleChartSessionSpans(
-    sessionPoints ?? [],
+    sessionPoints,
     untaggedSession,
   );
   const stretches: IStockSimpleChartSessionSpan[] = [];
+  if (spans.length > 0) {
+    stretches.push({
+      start: Number.NEGATIVE_INFINITY,
+      end: spans[0].start,
+      session: 'closed',
+    });
+  }
   spans.forEach((span, index) => {
     stretches.push(span);
     const next = spans[index + 1];
     if (!next || next.start <= span.end) return;
-    if (next.session === 'preMarket') {
+    if (
+      next.session === span.session &&
+      next.start - span.end <= MISSING_BUCKETS_MAX_SECONDS
+    ) {
+      stretches.push({
+        start: span.end,
+        end: next.start,
+        session: span.session,
+      });
+    } else if (next.session === 'preMarket' && span.session !== 'preMarket') {
       const overnightStart = Math.max(span.end, next.start - overnightSeconds);
       if (overnightStart > span.end) {
         stretches.push({
@@ -280,6 +292,13 @@ export function buildStockSimpleChartAreaSegments({
     .forEach((window) => {
       const start = Math.max(window.start, coveredUntil);
       if (window.end <= start) return;
+      if (start > coveredUntil) {
+        stretches.push({
+          start: coveredUntil,
+          end: start,
+          session: 'closed',
+        });
+      }
       stretches.push({
         start,
         end: window.end,
@@ -287,13 +306,19 @@ export function buildStockSimpleChartAreaSegments({
       });
       coveredUntil = window.end;
     });
+  stretches.push({
+    start: coveredUntil,
+    end: Number.POSITIVE_INFINITY,
+    session: 'closed',
+  });
 
-  if (stretches.length === 0) return undefined;
-  return stretches.map(({ start, end, session }) => ({
-    start,
-    end,
-    gradient: session === 'regular',
-    label: labels[session],
-    labelColor: STOCK_SIMPLE_CHART_SESSION_LABEL_COLORS[session],
-  }));
+  return stretches
+    .filter(({ start, end }) => end > start)
+    .map(({ start, end, session }) => ({
+      start,
+      end,
+      gradient: session === 'regular',
+      label: labels[session],
+      labelColor: STOCK_TRADING_SESSION_COLORS[session],
+    }));
 }

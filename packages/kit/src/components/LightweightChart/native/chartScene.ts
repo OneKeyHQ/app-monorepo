@@ -488,6 +488,24 @@ function drawSeriesFill(context: IChartDrawingContext) {
         config.dottedAreaGradientTopColor ?? config.theme.bottomColor,
       );
     }
+    // Dots fade from the top of the area down: one paint per row, registered
+    // once and shared by every column.
+    const rows: { y: number; paintId: string }[] = [];
+    for (
+      let y = Math.floor(top / dotSpacing) * dotSpacing + dotSpacing / 2;
+      y <= plotHeight + dotSpacing;
+      y += dotSpacing
+    ) {
+      const paintId = `pattern-${Math.round(y)}`;
+      style(
+        paintId,
+        patternColor,
+        undefined,
+        undefined,
+        getDottedAreaPatternOpacity(y, top, plotHeight),
+      );
+      rows.push({ y, paintId });
+    }
     for (
       let x =
         Math.floor(points[0].x / dotSpacing) * dotSpacing + dotSpacing / 2;
@@ -495,20 +513,7 @@ function drawSeriesFill(context: IChartDrawingContext) {
       x += dotSpacing
     ) {
       if (!isXInAreaFillSpans(x, gradientSpans)) {
-        for (
-          let y = Math.floor(top / dotSpacing) * dotSpacing + dotSpacing / 2;
-          y <= plotHeight + dotSpacing;
-          y += dotSpacing
-        ) {
-          // Dots fade from the top of the area down, one paint per row.
-          const paintId = `pattern-${Math.round(y)}`;
-          style(
-            paintId,
-            patternColor,
-            undefined,
-            undefined,
-            getDottedAreaPatternOpacity(y, top, plotHeight),
-          );
+        rows.forEach(({ y, paintId }) => {
           commands.push({
             kind: 'circle',
             paint: 'line',
@@ -517,7 +522,7 @@ function drawSeriesFill(context: IChartDrawingContext) {
             cy: y,
             radius: DOTTED_AREA_PATTERN_RADIUS,
           });
-        }
+        });
       }
     }
     commands.push({ kind: 'restore' });
@@ -1350,7 +1355,9 @@ function drawScrubTooltip(
         x < (scene.plot.x + scene.plot.width) / 2 ? x + 10 : x - width - 10,
       ),
     );
-    const top = Math.max(8, y - 56);
+    // Above the touch point, by the card's own height (taller with a
+    // session row), so it stays clear of the finger and the time axis.
+    const top = Math.max(8, y - height - 4);
     customPaintStyles.tooltip = { color: scrub.backgroundColor, opacity: 1 };
     customPaintStyles.tooltipBorder = {
       color: scrub.borderColor,

@@ -744,3 +744,39 @@ it('fades the dot rows from the top of the area down', () => {
   expect(rows[0].opacity).toBeLessThanOrEqual(0.28);
   expect(rows.at(-1)?.opacity).toBeGreaterThanOrEqual(0.08);
 });
+
+it('keeps the taller session card above the touch point in its own color', () => {
+  const chart = scene({ seriesType: 'dotted-area' });
+  const point = chart.hoverPoints[1];
+  // A touch low in the plot, where the card used to reach past the finger.
+  const touchY = chart.plot.height - 4;
+  const overlay = buildNativeChartCrosshair(chart, point.x, touchY, {
+    labels: {
+      [point.time]: {
+        time: '12/17 02:21',
+        session: 'Overnight',
+        sessionColor: '#8e4ec6',
+        price: '$1',
+      },
+    },
+    backgroundColor: '#fff',
+    borderColor: '#ddd',
+    textColor: '#000',
+    timeColor: '#999',
+    largePrice: false,
+  });
+  const card = overlay.commands.find(
+    (c) => c.kind === 'roundRect' && c.customPaintId === 'tooltip',
+  );
+  expect(card?.kind).toBe('roundRect');
+  if (card?.kind !== 'roundRect') return;
+  expect(card.y + card.height).toBeLessThanOrEqual(touchY);
+  expect(overlay.commands).toContainEqual(
+    expect.objectContaining({
+      kind: 'text',
+      text: 'Overnight',
+      customPaintId: 'tooltipSession',
+    }),
+  );
+  expect(overlay.customPaintStyles.tooltipSession?.color).toBe('#8e4ec6');
+});

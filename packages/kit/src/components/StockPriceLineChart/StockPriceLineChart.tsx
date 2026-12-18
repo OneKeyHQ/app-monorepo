@@ -191,43 +191,68 @@ export function findStockPriceLineChartAreaSegment(
   return undefined;
 }
 
+// A source (UTC) time on the chart's own time scale, interpolated between
+// the drawn points around it. Downsampling can drop the point at a session
+// boundary, so the boundary falls between two drawn points.
+function toChartTime(
+  data: IMarketTokenChart,
+  chartData: IMarketTokenChart,
+  time: number,
+): number {
+  let low = 0;
+  let high = data.length - 1;
+  if (time <= data[low][0]) return chartData[low][0];
+  if (time >= data[high][0]) return chartData[high][0];
+  while (high - low > 1) {
+    const middle = Math.floor((low + high) / 2);
+    if (data[middle][0] <= time) low = middle;
+    else high = middle;
+  }
+  const span = data[high][0] - data[low][0];
+  if (span <= 0) return chartData[low][0];
+  return (
+    chartData[low][0] +
+    ((time - data[low][0]) / span) * (chartData[high][0] - chartData[low][0])
+  );
+}
+
 /**
- * The drawn points' dot-free stretches on the chart's time scale. A stretch
- * runs from its first gradient point to the next point after it, so the area
- * between the last gradient point and the next one stays dot-free too. Any
- * segments at all give an array, possibly empty, so the whole area gets the
- * gradient under its dots.
+ * The dot-free stretches on the chart's time scale: each gradient segment
+ * clipped to the drawn points, with its edges at the segment's own start and
+ * end rather than at the nearest drawn point. Any segments at all give an
+ * array, possibly empty, so the whole area gets the gradient under its dots.
  */
 export function buildStockPriceLineChartGradientRanges({
   data,
   chartData,
   segments,
 }: {
-  // Source (UTC) times, used to look up the segment.
+  // Source (UTC) times, used to place the segments.
   data: IMarketTokenChart;
   // The same points on the chart's own time scale.
   chartData: IMarketTokenChart;
   segments?: IStockPriceLineChartAreaSegment[];
 }): ILightweightChartAreaRange[] | undefined {
   if (!segments?.length || data.length === 0) return undefined;
+  const first = data[0][0];
+  const last = data[data.length - 1][0];
   const ranges: ILightweightChartAreaRange[] = [];
-  let runStart: number | undefined;
-  data.forEach(([time], index) => {
-    const gradient =
-      findStockPriceLineChartAreaSegment(segments, time)?.gradient ?? false;
-    if (gradient && runStart === undefined) {
-      runStart = index;
-    } else if (!gradient && runStart !== undefined) {
-      ranges.push({ from: chartData[runStart][0], to: chartData[index][0] });
-      runStart = undefined;
+  segments.forEach((segment) => {
+    if (!segment.gradient) return;
+    const from = Math.max(segment.start, first);
+    const to = Math.min(segment.end, last);
+    if (to <= from) return;
+    const range = {
+      from: toChartTime(data, chartData, from),
+      to: toChartTime(data, chartData, to),
+    };
+    const previous = ranges.at(-1);
+    if (previous && range.from <= previous.to) {
+      previous.to = Math.max(previous.to, range.to);
+    } else {
+      ranges.push(range);
     }
   });
-  if (runStart !== undefined) {
-    ranges.push({
-      from: chartData[runStart][0],
-      to: chartData[chartData.length - 1][0],
-    });
-  }
   return ranges;
 }
 
