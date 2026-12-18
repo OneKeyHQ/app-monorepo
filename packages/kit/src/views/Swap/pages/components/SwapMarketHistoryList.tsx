@@ -106,20 +106,18 @@ const SwapMarketHistoryList = ({
   const { shouldShowSwapLimitOrders } = useSwapLimitOrdersLocalDataVisibility(
     swapLimitOrdersAccountIdKey,
   );
-  const showsLimitOrders = Boolean(
-    onLimitOrderPress && shouldShowSwapLimitOrders,
-  );
+  const shownLimitOrders =
+    onLimitOrderPress && shouldShowSwapLimitOrders
+      ? swapLimitOrders
+      : undefined;
   // Writes to the app-wide atom hand over a new orders array even when the
   // orders are unchanged. Keep the last array until they differ, so such a
   // write does not rebuild every trade.
-  const swapLimitOrdersRef = useRef(swapLimitOrders);
-  if (
-    showsLimitOrders &&
-    !isEqual(swapLimitOrdersRef.current, swapLimitOrders)
-  ) {
-    swapLimitOrdersRef.current = swapLimitOrders;
+  const limitOrdersRef = useRef(shownLimitOrders);
+  if (!isEqual(limitOrdersRef.current, shownLimitOrders)) {
+    limitOrdersRef.current = shownLimitOrders;
   }
-  const limitOrders = showsLimitOrders ? swapLimitOrdersRef.current : undefined;
+  const limitOrders = limitOrdersRef.current;
   const sectionData = useMemo(() => {
     let filterData = filterSwapMarketHistoryItems({
       items: swapTxHistoryList ?? [],
