@@ -3,8 +3,18 @@ import type { PropsWithChildren, ReactElement } from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
-import { COMPOSABLE_COW_POLLER_ADDRESS } from '@onekeyhq/shared/types/swap/twapTypes';
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import {
+  COMPOSABLE_COW_POLLER_ADDRESS,
+  ESwapTwapPartStatus,
+} from '@onekeyhq/shared/types/swap/twapTypes';
+import type {
+  ISwapTwapLocalOrder,
+  ISwapTwapOrderState,
+} from '@onekeyhq/shared/types/swap/twapTypes';
 import { ESwapTxHistoryStatus } from '@onekeyhq/shared/types/swap/types';
+
+import { resolveTwapEffectiveOrderState } from '../utils/twapDisplayUtils';
 
 import TwapOrderDetailModal from './TwapOrderDetailModal';
 
@@ -25,7 +35,9 @@ const mockOrder = {
 let mockSnapshot: typeof mockOrder & {
   lastStateUpdatedAt?: number;
   cancelTxId?: string;
+  lastState?: ISwapTwapOrderState;
 };
+let mockOffline = false;
 let mockCurrency: { symbol: string; id: string };
 type IFee = { common: { fee: string } };
 const mockEstimate = jest.fn<Promise<IFee>, []>();
@@ -39,6 +51,8 @@ const mockAllowance = jest.fn<
 >();
 type ICloseInfo = { flag?: string };
 const mockClose = jest.fn<void, [ICloseInfo?]>();
+const mockPrepareApproval = jest.fn<Promise<{ amount: string }>, [unknown]>();
+let mockOtherOrders: (typeof mockOrder)[] = [];
 
 jest.mock('@onekeyhq/components', () => {
   const Box = ({ children }: PropsWithChildren) => <div>{children}</div>;
@@ -91,7 +105,20 @@ jest.mock('@onekeyhq/components', () => {
     XStack: Box,
     Badge: Box,
     Progress: () => null,
-    Notice: () => null,
+    Notice: ({
+      description,
+      action,
+    }: {
+      description: string;
+      action?: { primary: string; onPrimaryPress?: () => void };
+    }) => (
+      <div>
+        <div>{description}</div>
+        <button type="button" onClick={action?.onPrimaryPress}>
+          {action?.primary}
+        </button>
+      </div>
+    ),
     Divider: () => null,
     useMedia: () => ({ gtMd: true }),
   };
@@ -102,8 +129,13 @@ jest.mock('@react-navigation/core', () => ({
 }));
 jest.mock('react-intl', () => ({
   useIntl: () => ({
-    formatMessage: ({ id }: { id: string }, values?: { fee?: string }) =>
-      values?.fee ?? id,
+    formatMessage: (
+      { id }: { id: string },
+      values?: { fee?: string; amount?: string; time?: string },
+    ) =>
+      values?.fee ??
+      (values?.time ? `${values.amount} before ${values.time}` : id),
+    formatNumber: (value: number) => String(value),
   }),
 }));
 jest.mock('@onekeyhq/kit/src/components/AccountSelector', () => ({
@@ -150,10 +182,11 @@ jest.mock('@onekeyhq/shared/src/utils/feeUtils', () => ({
 }));
 jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   serviceSwap: {
-    getTwapOrders: async () => [mockSnapshot],
+    getTwapOrders: async () => [mockSnapshot, ...mockOtherOrders],
     refreshTwapOrders: async () => {
+      if (mockOffline) throw new OneKeyLocalError('offline');
       mockSnapshot = { ...mockSnapshot, lastStateUpdatedAt: Date.now() };
-      return [mockSnapshot];
+      return [mockSnapshot, ...mockOtherOrders];
     },
     fetchSwapTokenDetails: async () => [],
     fetchApproveAllowanceForDisplay: () => mockAllowance(),
@@ -166,7 +199,7 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
       return mockSnapshot;
     },
     fetchTxState: () => mockReceipt(),
-    prepareTwapOrderApproval: async () => ({ amount: '0' }),
+    prepareTwapOrderApproval: (params: unknown) => mockPrepareApproval(params),
     buildTwapRemoveTx: async () => ({ to: '0x02', data: '0x01', value: '0' }),
   },
   serviceSend: { prepareSendConfirmUnsignedTx: async () => ({}) },
@@ -189,6 +222,9 @@ describe('TWAP order details', () => {
     mockFocused.mockReturnValue(true);
     mockCurrency = { symbol: '$', id: 'usd' };
     mockSnapshot = mockOrder;
+    mockOffline = false;
+    mockOtherOrders = [];
+    mockPrepareApproval.mockResolvedValue({ amount: '0' });
     mockEstimate.mockResolvedValue({ common: { fee: '0.45' } });
   });
 
@@ -320,6 +356,70 @@ describe('TWAP order details', () => {
     mockSnapshot = { ...mockSnapshot, cancelTxId: '0x123' };
     await poll();
     expect(screen.queryByText('$0.51')).toBeNull();
+  });
+
+  async function openUnapproved() {
+    jest.setSystemTime(new Date(2026, 11, 17, 23, 55));
+    mockAllowance.mockResolvedValue({
+      approveAmounted: '0',
+      allowanceTarget: COMPOSABLE_COW_POLLER_ADDRESS,
+    });
+    const order = {
+      ...mockOrder,
+      createdAt: new Date(2026, 11, 17, 23, 58).getTime(),
+    };
+    const state = resolveTwapEffectiveOrderState(
+      order as unknown as ISwapTwapLocalOrder,
+    );
+    mockSnapshot = {
+      ...order,
+      lastState: {
+        ...state,
+        parts: state.parts.map((part) => ({
+          ...part,
+          status: ESwapTwapPartStatus.PENDING,
+        })),
+      },
+    };
+    await act(async () => {
+      render(<TwapOrderDetailModal />);
+    });
+  }
+
+  it('dates the funding warning once its part is no longer today, even offline', async () => {
+    await openUnapproved();
+    expect(screen.getByText('3 USDT before 23:58')).toBeTruthy();
+
+    mockOffline = true;
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(6 * 60_000);
+    });
+    expect(screen.getByText('3 USDT before 12/17 23:58')).toBeTruthy();
+  });
+
+  it('approves the total it shows when another open order shares the allowance', async () => {
+    mockOtherOrders = [{ ...mockOrder, id: 'order-2', fromTokenAmount: '12' }];
+    await openUnapproved();
+    expect(screen.getByText('15 USDT before 23:58')).toBeTruthy();
+
+    // The other order sold a part in the meantime: ask for the new total first.
+    mockPrepareApproval.mockRejectedValue(new Error('changed'));
+    mockOtherOrders = [{ ...mockOrder, id: 'order-2', fromTokenAmount: '10' }];
+    await act(async () => {
+      fireEvent.click(screen.getByText('global.approve'));
+    });
+    expect(mockPrepareApproval).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expectedToken: mockOrder.fromToken.contractAddress,
+        action: {
+          type: 'approve',
+          retainedAmount: '12',
+          additionalSellAmount: '3',
+        },
+      }),
+    );
+    expect(mockSend).not.toHaveBeenCalled();
+    expect(screen.getByText('13 USDT before 23:58')).toBeTruthy();
   });
 
   it('only retains a successful estimate for the same account', async () => {

@@ -3,6 +3,7 @@ import { AddressZero, HashZero } from '@ethersproject/constants';
 import BigNumber from 'bignumber.js';
 
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { isValidTokenDecimals } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
 
 import {
@@ -31,6 +32,26 @@ export function getTwapScheduleRead(funder: string, salt: string) {
       getTwapScheduleId(funder, salt),
     ]),
   };
+}
+
+const erc20 = new Interface(['function decimals() view returns (uint8)']);
+
+export function getTwapDecimalsRead(tokenAddress: string) {
+  return { to: tokenAddress, data: erc20.encodeFunctionData('decimals') };
+}
+
+// The ABI decoder would cut a larger value down to a valid one.
+export function readTwapDecimals(result: unknown) {
+  const decimals =
+    typeof result === 'string' && /^0x[0-9a-f]{64}$/i.test(result)
+      ? new BigNumber(result).toNumber()
+      : undefined;
+  if (!isValidTokenDecimals(decimals)) {
+    throw new OneKeyLocalError(
+      'TWAP order rejected: unexpected token precision',
+    );
+  }
+  return decimals;
 }
 
 // A new salt must have neither an active schedule nor a prior revocation.
