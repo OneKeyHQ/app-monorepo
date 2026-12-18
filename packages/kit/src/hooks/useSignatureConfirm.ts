@@ -21,7 +21,10 @@ import type {
   ITransferPayload,
   IWrappedInfo,
 } from '@onekeyhq/kit-bg/src/vaults/types';
-import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import {
+  InvalidLightningPaymentRequest,
+  OneKeyLocalError,
+} from '@onekeyhq/shared/src/errors';
 import { dismissKeyboardWithDelay } from '@onekeyhq/shared/src/keyboard';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
@@ -36,6 +39,10 @@ import type {
   ISignatureConfirmOpening,
 } from '@onekeyhq/shared/src/routes';
 import type { IPreActionsLifecycleEvent } from '@onekeyhq/shared/src/routes/signatureConfirm';
+import {
+  getLightningInvoiceNetwork,
+  normalizeLightningInput,
+} from '@onekeyhq/shared/src/utils/lnUrlUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import timerUtils from '@onekeyhq/shared/src/utils/timerUtils';
 import type { IDappSourceInfo } from '@onekeyhq/shared/types';
@@ -649,75 +656,22 @@ function useSignatureConfirm(params: IParams): IUseSignatureConfirmResult {
 
   const lightningSignatureConfirm: INavigationToTxConfirm = useCallback(
     async (params: IBuildUnsignedTxParams) => {
-      const { onSuccess, onFail, onConfirmationFail, onCancel } = params;
-
-      const { transfersInfo } = params;
+      const { onFail, transfersInfo } = params;
       if (!transfersInfo?.length || transfersInfo?.length > 1) {
         throw new OneKeyLocalError(
           'Only one transfer is supported for lightning send',
         );
       }
-      const [transferInfo] = transfersInfo;
-      const { to: toVal } = transferInfo;
-
-      try {
-        const lnurlDetails =
-          await backgroundApiProxy.serviceLightning.findAndValidateLnurl({
-            toVal,
-            networkId,
-          });
-
-        if (lnurlDetails) {
-          switch (lnurlDetails.tag) {
-            case 'login':
-              navigation.push(EModalSignatureConfirmRoutes.LnurlAuth, {
-                networkId,
-                accountId,
-                lnurlDetails,
-                isSendFlow: true,
-              });
-              break;
-            case 'payRequest':
-              navigation.push(EModalSignatureConfirmRoutes.LnurlPayRequest, {
-                networkId,
-                accountId,
-                transfersInfo,
-                lnurlDetails,
-                onSuccess,
-                onFail: onConfirmationFail ?? onFail,
-                onCancel,
-                isSendFlow: true,
-              });
-              break;
-            case 'withdrawRequest':
-              navigation.push(EModalSignatureConfirmRoutes.LnurlWithdraw, {
-                networkId,
-                accountId,
-                lnurlDetails,
-                onSuccess,
-                onFail: onConfirmationFail ?? onFail,
-                onCancel,
-                isSendFlow: true,
-              });
-              break;
-            default:
-              throw new OneKeyLocalError('Unsupported LNURL tag');
-          }
-          return;
-        }
-      } catch (e: any) {
-        console.log('lightningSendConfirm error: ', e);
-        if (onFail) {
-          onFail(e);
-        } else {
-          throw e;
-        }
+      const invoice = normalizeLightningInput(transfersInfo[0].to);
+      if (!getLightningInvoiceNetwork(invoice)) {
+        const error = new InvalidLightningPaymentRequest();
+        if (!onFail) throw error;
+        onFail(error);
+        return;
       }
-
-      // send invoice
       await normalizeTxConfirm(params);
     },
-    [accountId, navigation, networkId, normalizeTxConfirm],
+    [normalizeTxConfirm],
   );
 
   const navigationToTxConfirm: INavigationToTxConfirm = useCallback(

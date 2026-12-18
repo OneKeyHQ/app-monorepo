@@ -114,7 +114,9 @@ type ISwapTokenSelectorDesktopProps = {
     index: number;
   }) => ReactElement | null;
   currencySymbol: string;
-  tokenListEmptyComponent?: ReactElement | null;
+  tokenListEmptyComponent: ReactElement;
+  // Follows the last native row.
+  tokenListFooterComponent?: ReactElement;
   hideNetworkColumn?: boolean;
   allSectionLabel?: string;
   // Adds a Favorites row under All networks. While it is selected no network
@@ -297,32 +299,6 @@ function NetworkSearchEmpty({
   );
 }
 
-function TokenSearchEmpty({
-  title,
-  description,
-}: {
-  title: string;
-  description: string;
-}) {
-  return (
-    <YStack
-      flex={1}
-      alignItems="center"
-      justifyContent="center"
-      px="$5"
-      gap="$2"
-    >
-      <Icon name="SearchOutline" size="$6" color="$iconSubdued" />
-      <SizableText size="$bodyMd" color="$textSubdued">
-        {title}
-      </SizableText>
-      <SizableText size="$bodySm" color="$textDisabled">
-        {description}
-      </SizableText>
-    </YStack>
-  );
-}
-
 function NetworkSectionLabel({
   children,
   paddingTop,
@@ -381,6 +357,7 @@ export function SwapTokenSelectorDesktop({
   useNativeTokenRows,
   currencySymbol,
   tokenListEmptyComponent,
+  tokenListFooterComponent,
   hideNetworkColumn,
   allSectionLabel,
   favorites,
@@ -791,19 +768,12 @@ export function SwapTokenSelectorDesktop({
               keyboardShouldPersistTaps="handled"
               onRowAction={onNativeRowAction}
               onActionAnchorInvalidated={onNativeAnchorInvalidated}
-              listFooter={bottom ? <Stack h={bottom} /> : undefined}
-              listEmpty={
-                tokenListEmptyComponent ?? (
-                  <TokenSearchEmpty
-                    title={intl.formatMessage({
-                      id: ETranslations.empty_no_tokens_found,
-                    })}
-                    description={intl.formatMessage({
-                      id: ETranslations.description_check_spelling_or_paste_contract_address,
-                    })}
-                  />
-                )
+              listFooter={
+                tokenListFooterComponent || bottom ? (
+                  <Stack pb={bottom}>{tokenListFooterComponent}</Stack>
+                ) : undefined
               }
+              listEmpty={tokenListEmptyComponent}
             />
           ) : (
             <ListView
@@ -812,18 +782,7 @@ export function SwapTokenSelectorDesktop({
               keyExtractor={tokenKeyExtractor}
               renderItem={renderToken}
               estimatedItemSize={60}
-              ListEmptyComponent={
-                tokenListEmptyComponent ?? (
-                  <TokenSearchEmpty
-                    title={intl.formatMessage({
-                      id: ETranslations.empty_no_tokens_found,
-                    })}
-                    description={intl.formatMessage({
-                      id: ETranslations.description_check_spelling_or_paste_contract_address,
-                    })}
-                  />
-                )
-              }
+              ListEmptyComponent={tokenListEmptyComponent}
             />
           )}
         </YStack>
