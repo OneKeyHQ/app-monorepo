@@ -174,6 +174,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     openOrders,
     historyOrders,
     loading: ordersLoading,
+    nowMs,
     warningsByOrderId,
     getOrderFunding,
     refreshOrders,
@@ -360,6 +361,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
       loading={ordersLoading}
       openOrders={openOrders}
       historyOrders={historyOrders}
+      nowMs={nowMs}
       warningsByOrderId={warningsByOrderId}
       onOrderPress={handleOpenOrderDetail}
     />
@@ -571,6 +573,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
                     type="open"
                     loading={ordersLoading}
                     orders={listedOpenOrders}
+                    nowMs={nowMs}
                     warningsByOrderId={warningsByOrderId}
                     onOrderPress={handleOpenOrderDetail}
                   />
@@ -582,6 +585,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
                     type="history"
                     loading={ordersLoading}
                     orders={listedHistoryOrders}
+                    nowMs={nowMs}
                     onOrderPress={handleOpenOrderDetail}
                   />
                 </YStack>

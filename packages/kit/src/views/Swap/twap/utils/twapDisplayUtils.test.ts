@@ -273,6 +273,16 @@ describe('twapDisplayUtils', () => {
       jest.useRealTimers();
     });
 
+    it('uses the display clock to decide whether a date is needed across midnight', () => {
+      jest.setSystemTime(at(22, 0, 0) * 1000);
+      expect(
+        formatTwapPartTimes([at(22, 1, 0)], at(22, 0, 0) * 1000 - 1),
+      ).toEqual(['12/22 01:00']);
+      expect(formatTwapPartTimes([at(22, 1, 0)], at(22, 0, 0) * 1000)).toEqual([
+        '01:00',
+      ]);
+    });
+
     it('shows only the clock time when every part is today', () => {
       expect(formatTwapPartTimes([at(21, 8, 0), at(21, 23, 59)])).toEqual([
         '08:00',
@@ -484,6 +494,29 @@ describe('twapDisplayUtils', () => {
         expect(parts[1].status).toBe('pending');
       },
     );
+
+    it('does not tell the user to top up zero for a one-atom shortfall on the last part', () => {
+      const sellBtc = {
+        ...order,
+        fromToken: wbtcToken,
+        toToken: usdcToken,
+        fromTokenAmount: '0.06',
+      };
+      const lastState = resolveTwapEffectiveOrderState(sellBtc);
+      expect(
+        evaluateTwapNextPartWarning({
+          order: { ...sellBtc, lastState },
+          nowMs: order.createdAt + 359_999,
+          walletBalance: '0.00999999',
+          retainedAllowance: '0',
+        }),
+      ).toMatchObject({
+        kind: 'balance',
+        partNumber: 6,
+        deficitDisplayAmount: '0.00000001 WBTC',
+        unsoldAmount: '0.06',
+      });
+    });
 
     it('does not advance an unindexed order using the estimated local schedule', () => {
       const nowMs = order.createdAt + 65_000;

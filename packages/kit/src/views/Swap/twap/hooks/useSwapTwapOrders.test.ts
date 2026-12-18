@@ -1,4 +1,6 @@
 /** @jest-environment jsdom */
+import { useLayoutEffect } from 'react';
+
 import { act, renderHook, waitFor } from '@testing-library/react';
 
 import {
@@ -72,6 +74,11 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
 jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
   useRouteIsFocused: () => mockFocused,
 }));
+jest.mock('@onekeyhq/kit/src/hooks/useHandleAppStateActive', () =>
+  jest.requireActual<
+    typeof import('@onekeyhq/kit/src/hooks/useHandleAppStateActive/index.desktop')
+  >('@onekeyhq/kit/src/hooks/useHandleAppStateActive/index.desktop'),
+);
 jest.mock('../../hooks/useSwapAccount', () => ({
   useSwapAddressInfo: () => ({ address: mockAddress }),
 }));
@@ -83,6 +90,87 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
     fetchApproveAllowanceForDisplay: async () => undefined,
   },
 }));
+
+describe('TWAP display clock', () => {
+  const orders = [open];
+  const start = order.createdAt + 3_600_000;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.useFakeTimers({ now: start - 1 });
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    jest.useRealTimers();
+  });
+
+  it('re-arms a shared timer if the callback runs before the boundary', () => {
+    const list = renderHook(() => useTwapDisplayClock(orders));
+    const detail = renderHook(() => useTwapDisplayClock(orders, true));
+    // The timer fires, but the wall clock is still in the previous millisecond.
+    jest.spyOn(Date, 'now').mockReturnValueOnce(start - 1);
+    act(() => jest.advanceTimersByTime(1));
+    expect(list.result.current).toBe(start - 1);
+    act(() => jest.advanceTimersByTime(1));
+    expect(list.result.current).toBe(start + 1);
+    expect(detail.result.current).toBe(start + 1);
+    detail.unmount();
+    list.unmount();
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('refreshes when local midnight passes between render and subscription', () => {
+    const midnight = new Date(2026, 11, 18).getTime();
+    jest.setSystemTime(midnight - 1);
+    const { result, unmount } = renderHook(() => {
+      const now = useTwapDisplayClock(orders);
+      useLayoutEffect(() => {
+        jest.setSystemTime(midnight);
+      }, []);
+      return now;
+    });
+    act(() => jest.advanceTimersByTime(0));
+    expect(result.current).toBe(midnight);
+    unmount();
+  });
+
+  it('resyncs after losing focus during loading and returning from the background', () => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'desktopApi');
+    const listeners = new Set<(state: string) => void>();
+    const emit = (state: string) =>
+      act(() => listeners.forEach((fn) => fn(state)));
+    Object.defineProperty(globalThis, 'desktopApi', {
+      configurable: true,
+      value: {
+        onAppState(listener: (state: string) => void) {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+      },
+    });
+    try {
+      const { result, rerender, unmount } = renderHook(
+        (loading) => useTwapDisplayClock(loading ? [] : orders),
+        { initialProps: true },
+      );
+      emit('blur');
+      rerender(false);
+      jest.setSystemTime(start + 100);
+      emit('active');
+      expect(result.current).toBe(start + 100);
+      emit('background');
+      jest.setSystemTime(start + 200);
+      emit('active');
+      expect(result.current).toBe(start + 200);
+      unmount();
+      expect(listeners.size).toBe(0);
+    } finally {
+      if (original) Object.defineProperty(globalThis, 'desktopApi', original);
+      else Reflect.deleteProperty(globalThis, 'desktopApi');
+    }
+  });
+});
 
 describe('TWAP order list reconciliation', () => {
   beforeEach(() => {

@@ -386,6 +386,7 @@ export function useSwapTwapOrders({
     hasOrders: orders.length > 0,
     openOrders,
     historyOrders,
+    nowMs,
     warningsByOrderId,
     getOrderFunding,
     loading,

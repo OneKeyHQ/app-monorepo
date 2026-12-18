@@ -180,6 +180,9 @@ jest.mock('@onekeyhq/kit/src/components/Token', () => ({ Token: () => null }));
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => () => ({
   pop: mockPop,
 }));
+jest.mock('@onekeyhq/kit/src/hooks/useHandleAppStateActive', () => ({
+  useHandleAppStateActive: jest.fn(),
+}));
 jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
   useRouteIsFocused: () => true,
 }));
@@ -455,6 +458,32 @@ describe('TWAP order details', () => {
     ).toBe('true');
   });
 
+  it('dates the rows at midnight even when an ended order no longer polls', async () => {
+    jest.setSystemTime(new Date(2026, 11, 17, 23, 59, 59));
+    const closed = {
+      ...mockOrder,
+      createdAt: new Date(2026, 11, 17, 10).getTime(),
+    };
+    const state = resolveTwapEffectiveOrderState(closed);
+    mockInitialOrder = {
+      ...closed,
+      lastState: {
+        ...state,
+        status: ESwapTwapOrderStatus.EXPIRED,
+        parts: state.parts.map((part) => ({ ...part, status: 'expired' })),
+      },
+    };
+    mockSnapshot = mockInitialOrder;
+    await act(async () => {
+      render(<TwapOrderDetailModal />);
+    });
+    expect(screen.getByText(/ · 10:00$/)).toBeTruthy();
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(1000);
+    });
+    expect(screen.getByText(/ · 12\/17 10:00$/)).toBeTruthy();
+  });
+
   it('shows expired parts as skipped without changing the expired parent', async () => {
     const state = resolveTwapEffectiveOrderState(mockOrder);
     mockSnapshot = {
@@ -685,13 +714,72 @@ describe('TWAP order details', () => {
     expect(mockSend).not.toHaveBeenCalled();
   });
 
+  it('distinguishes unconfirmed previous parts from future parts during an offline transition', async () => {
+    await openUnapproved();
+    mockOffline = true;
+    jest.setSystemTime(mockSnapshot.createdAt + 3_600_000);
+    await poll();
+    expect(screen.getAllByText(ETranslations.global_confirming)).toHaveLength(
+      1,
+    );
+    expect(
+      screen.getAllByText(ETranslations.Limit_order_status_open),
+    ).toHaveLength(2);
+    expect(screen.getAllByText(ETranslations.global_pending)).toHaveLength(4);
+    expect(screen.queryByText(ETranslations.label_skipped)).toBeNull();
+    expect(
+      screen.queryByText(ETranslations.Limit_order_status_filled),
+    ).toBeNull();
+    expect(mockSnapshot.lastState?.parts[0].status).toBe(
+      ESwapTwapPartStatus.PENDING,
+    );
+  });
+
+  it('labels the last top-up and keeps the part active without suggesting it is matching', async () => {
+    jest
+      .spyOn(backgroundApiProxy.serviceSwap, 'fetchSwapTokenDetails')
+      .mockResolvedValue([{ ...mockOrder.fromToken, balanceParsed: '0.2' }]);
+    await openUnapproved();
+    jest.setSystemTime(mockSnapshot.createdAt + 5 * 3_600_000);
+    await poll();
+    expect(
+      screen.getByText(`${ETranslations.global_top_up} · 0.3 USDT`),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(ETranslations.swap_twap_part_balance_too_low__desc),
+    ).toBeTruthy();
+    expect(
+      screen.queryByText(ETranslations.swap_twap_part_waiting_for_match__desc),
+    ).toBeNull();
+    expect(
+      screen.getAllByText(ETranslations.Limit_order_status_open),
+    ).toHaveLength(2);
+    expect(mockSend).not.toHaveBeenCalled();
+  });
+
   it('keeps the exact allowance and approval action during the last window without a past deadline', async () => {
     mockOtherOrders = [{ ...mockOrder, id: 'order-2', fromTokenAmount: '12' }];
     await openUnapproved();
     const lastStart = mockSnapshot.createdAt + 5 * 3_600_000;
     jest.setSystemTime(lastStart + 1000);
     await poll();
-    expect(screen.getByText('15 USDT')).toBeTruthy();
+    expect(
+      screen.getByText(
+        `${ETranslations.swap_twap_allowance_requested__title} · 15 USDT`,
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(
+        `0.5 USDT · ${ETranslations.swap_page_provider_approve_usdt_dialog_title}`,
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.getAllByText(ETranslations.Limit_order_status_open),
+    ).toHaveLength(2);
+    expect(screen.queryByText(ETranslations.global_pending)).toBeNull();
+    expect(
+      screen.queryByText(ETranslations.swap_twap_part_waiting_for_match__desc),
+    ).toBeNull();
     expect(screen.queryByText(/USDT before/)).toBeNull();
     expect(
       screen.getByText(ETranslations.global_approve).hasAttribute('disabled'),

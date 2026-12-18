@@ -84,6 +84,7 @@ import {
   formatTwapWarningDescription,
   getTwapOrderDisplay,
   getTwapOrderStatusBadgeConfig,
+  getTwapPartRowStatus,
   getTwapPartStatusBadgeConfig,
 } from '../utils/twapDisplayUtils';
 
@@ -316,12 +317,10 @@ function TwapOrderDetailContent({
     void loadOrderData();
   }, [loadOrderData]);
 
-  const openOrders = useMemo(
-    () =>
-      order && !isSwapTwapOrderEnded(order.lastState?.status) ? [order] : [],
-    [order],
-  );
-  const nowMs = useTwapDisplayClock(openOrders, isFocused);
+  const isEnded = isSwapTwapOrderEnded(order?.lastState?.status);
+  // Historical rows still need to gain a date at local midnight.
+  const displayOrders = useMemo(() => (order ? [order] : []), [order]);
+  const nowMs = useTwapDisplayClock(displayOrders, isFocused && !isEnded);
   const display = useMemo(
     () => (order ? getTwapOrderDisplay(order, nowMs) : undefined),
     [nowMs, order],
@@ -329,11 +328,6 @@ function TwapOrderDetailContent({
   const effectiveState = display?.state;
   const progress = display?.progress;
 
-  const isEnded = useMemo(
-    () =>
-      Boolean(effectiveState && isSwapTwapOrderEnded(effectiveState.status)),
-    [effectiveState],
-  );
   const isCancelPending = Boolean(order?.cancelTxId && !isEnded);
 
   useEffect(() => {
@@ -700,6 +694,7 @@ function TwapOrderDetailContent({
   const displayStatus = effectiveState.status;
   const partTimes = formatTwapPartTimes(
     effectiveState.parts.map((part) => part.validFrom),
+    nowMs,
   );
   const orderBadge = getTwapOrderStatusBadgeConfig(displayStatus);
 
@@ -804,7 +799,10 @@ function TwapOrderDetailContent({
     return <Notice type="info" title={title} description={description} />;
   };
 
-  const renderPartSubtitle = (part: ISwapTwapOrderPart) => {
+  const renderPartSubtitle = (
+    part: ISwapTwapOrderPart,
+    status: ReturnType<typeof getTwapPartRowStatus>,
+  ) => {
     const partSellText = `${formatTwapAtomAmount(
       part.sellAmount,
       order.fromToken.decimals,
@@ -829,20 +827,22 @@ function TwapOrderDetailContent({
       });
     }
 
-    if (part.status === ESwapTwapPartStatus.OPEN) {
-      return intl.formatMessage(
-        { id: ETranslations.swap_twap_part_waiting_for_match__desc },
-        { amount: partSellText },
-      );
+    if (nextPartWarning?.partNumber === part.index) {
+      if (nextPartWarning.kind === 'balance') {
+        return intl.formatMessage(
+          { id: ETranslations.swap_twap_part_balance_too_low__desc },
+          { amount: partSellText },
+        );
+      }
+      const reason = intl.formatMessage({
+        id: ETranslations.swap_page_provider_approve_usdt_dialog_title,
+      });
+      return `${partSellText} · ${reason}`;
     }
 
-    if (
-      part.status === ESwapTwapPartStatus.PENDING &&
-      nextPartWarning?.partNumber === part.index &&
-      nextPartWarning.kind === 'balance'
-    ) {
+    if (status === ESwapTwapPartStatus.OPEN) {
       return intl.formatMessage(
-        { id: ETranslations.swap_twap_part_balance_too_low__desc },
+        { id: ETranslations.swap_twap_part_waiting_for_match__desc },
         { amount: partSellText },
       );
     }
@@ -928,7 +928,11 @@ function TwapOrderDetailContent({
                 number: nextPartWarning.partNumber,
               },
             )}
-            description={formatTwapWarningDescription(intl, nextPartWarning)}
+            description={formatTwapWarningDescription(
+              intl,
+              nextPartWarning,
+              nowMs,
+            )}
             action={
               nextPartWarning.kind === 'balance'
                 ? {
@@ -1044,9 +1048,10 @@ function TwapOrderDetailContent({
           >
             {effectiveState.parts.map((part, idx) => {
               const hasPartWarning = nextPartWarning?.partNumber === part.index;
-              const effectivePartStatus = hasPartWarning
-                ? ESwapTwapPartStatus.PENDING
-                : part.status;
+              const effectivePartStatus =
+                order.lastState && !isEnded
+                  ? getTwapPartRowStatus(part, nowMs)
+                  : part.status;
               const partBadge = getTwapPartStatusBadgeConfig(
                 effectivePartStatus,
                 hasPartWarning,
@@ -1074,10 +1079,7 @@ function TwapOrderDetailContent({
                         color="$textSubdued"
                         numberOfLines={2}
                       >
-                        {renderPartSubtitle({
-                          ...part,
-                          status: effectivePartStatus,
-                        })}
+                        {renderPartSubtitle(part, effectivePartStatus)}
                       </SizableText>
                     </YStack>
                     <Badge badgeSize="sm" badgeType={partBadge.badgeType}>

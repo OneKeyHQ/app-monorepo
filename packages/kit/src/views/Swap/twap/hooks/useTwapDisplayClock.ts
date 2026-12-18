@@ -1,9 +1,14 @@
-import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
-
-import { startOfTomorrow } from 'date-fns';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+} from 'react';
 
 import { useHandleAppStateActive } from '@onekeyhq/kit/src/hooks/useHandleAppStateActive';
 import { useInterval } from '@onekeyhq/kit/src/hooks/useInterval';
+import { isSwapTwapOrderEnded } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import { ESwapTwapPartStatus } from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
 
@@ -19,15 +24,23 @@ function subscribeToBoundary(at: number, listener: IClockListener) {
   let boundary = boundaries.get(at);
   if (!boundary) {
     const listeners = new Set<IClockListener>();
-    const timer = setTimeout(
-      () => {
-        boundaries.delete(at);
-        const now = Date.now();
-        for (const update of listeners) update(now);
-      },
-      Math.max(0, at - Date.now()),
-    );
-    boundary = { timer, listeners };
+    const wake = () => {
+      const current = boundaries.get(at);
+      if (current?.listeners !== listeners) return;
+      const now = Date.now();
+      // A timer can fire before the wall clock advances. Keep the subscription
+      // alive until the deadline, even if React would skip the same timestamp.
+      if (now < at) {
+        current.timer = setTimeout(wake, at - now);
+        return;
+      }
+      boundaries.delete(at);
+      for (const update of listeners) update(now);
+    };
+    boundary = {
+      timer: setTimeout(wake, Math.max(0, at - Date.now())),
+      listeners,
+    };
     boundaries.set(at, boundary);
   }
   boundary.listeners.add(listener);
@@ -47,21 +60,29 @@ export function useTwapDisplayClock(
   showCountdown = false,
 ) {
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const refresh = useCallback(() => setNowMs(Date.now()), []);
   const enabled = orders.length > 0;
-  useHandleAppStateActive(enabled ? refresh : undefined);
+  const refresh = useCallback(() => {
+    if (enabled) setNowMs(Date.now());
+  }, [enabled]);
+  // A blur can precede the initial order response. Keep observing transitions
+  // while loading so that the first return to the window also resyncs.
+  const handlers = useMemo(() => ({ onActiveFromBlur: refresh }), [refresh]);
+  useHandleAppStateActive(refresh, handlers);
   useInterval(refresh, enabled && showCountdown ? 10_000 : undefined);
 
   useLayoutEffect(() => {
-    if (enabled) refresh();
-  }, [enabled, orders, refresh]);
+    refresh();
+  }, [orders, refresh]);
 
   useEffect(() => {
     if (!enabled) return;
-    // At midnight a dated reminder can become a time-only reminder.
-    let next = startOfTomorrow().getTime();
+    // Midnight can fall between rendering a dated reminder and this effect.
+    let next = new Date(nowMs).setHours(24, 0, 0, 0);
     for (const order of orders) {
-      for (const part of order.lastState?.parts ?? []) {
+      const parts = isSwapTwapOrderEnded(order.lastState?.status)
+        ? []
+        : (order.lastState?.parts ?? []);
+      for (const part of parts) {
         if (
           part.status === ESwapTwapPartStatus.PENDING ||
           part.status === ESwapTwapPartStatus.OPEN

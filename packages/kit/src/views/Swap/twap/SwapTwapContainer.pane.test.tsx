@@ -29,6 +29,7 @@ const mockHistoryOrders = [
   mockOrder('done BTC', 'BTC', 'USDT'),
   mockOrder('done ETH', 'ETH', 'USDC'),
 ];
+const mockOrderTime = 1_700_000_000_000;
 let mockOrders: ISwapTwapLocalOrder[] = [];
 let mockOnlyCurrentTokens = false;
 let mockAmount = '';
@@ -123,19 +124,26 @@ jest.mock('./components/TwapOrderListPanel', () => ({
   TwapDesktopOrderPanel: ({
     openOrders,
     historyOrders,
-  }: Record<'openOrders' | 'historyOrders', ISwapTwapLocalOrder[]>) => (
-    <div data-testid="orders beside">
+    nowMs,
+  }: {
+    openOrders: ISwapTwapLocalOrder[];
+    historyOrders: ISwapTwapLocalOrder[];
+    nowMs: number;
+  }) => (
+    <div data-testid="orders beside" data-now-ms={nowMs}>
       {[...openOrders, ...historyOrders].map(({ id }) => id).join()}
     </div>
   ),
   TwapOrderList: ({
     type,
     orders,
+    nowMs,
   }: {
     type: string;
     orders: ISwapTwapLocalOrder[];
+    nowMs: number;
   }) => (
-    <span data-testid={type}>
+    <span data-testid={type} data-now-ms={nowMs}>
       {orders.length ? orders.map(({ id }) => id).join() : type}
     </span>
   ),
@@ -155,6 +163,7 @@ jest.mock('./hooks/useSwapTwapOrders', () => ({
   ),
   useSwapTwapOrders: () => ({
     hasOrders: mockOrders.length > 0,
+    nowMs: mockOrderTime,
     loading: false,
     getOrderFunding: jest.fn(),
     openOrders: mockOrders.filter((order) => mockOpenOrders.includes(order)),
@@ -221,6 +230,16 @@ describe('the TWAP orders on a tablet', () => {
     expect(screen.getByTestId('orders beside').textContent).toBe(
       'open ETH,open BTC,done BTC,done ETH',
     );
+  });
+
+  it('uses the same order clock beside and below the form without funding warnings', () => {
+    mockOrders = mockOpenOrders;
+    render(container(LANDSCAPE));
+    for (const id of ['orders beside', 'open']) {
+      expect(screen.getByTestId(id).getAttribute('data-now-ms')).toBe(
+        String(mockOrderTime),
+      );
+    }
   });
 
   it('are listed below the form too, with or without an amount', () => {

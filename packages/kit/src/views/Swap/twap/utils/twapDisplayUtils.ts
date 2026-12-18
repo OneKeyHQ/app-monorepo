@@ -1,5 +1,5 @@
 import BigNumber from 'bignumber.js';
-import { differenceInCalendarDays, isToday } from 'date-fns';
+import { differenceInCalendarDays, isSameDay } from 'date-fns';
 
 import type { IBadgeType } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -343,8 +343,13 @@ export function formatTwapDateTime(unixSeconds: number): string {
 
 // A time without a date reads as today's. Once any part is on another day, every
 // part gets its date so that the rows stay comparable.
-export function formatTwapPartTimes(unixSeconds: number[]): string[] {
-  const isAllToday = unixSeconds.every((seconds) => isToday(seconds * 1000));
+export function formatTwapPartTimes(
+  unixSeconds: number[],
+  nowMs = Date.now(),
+): string[] {
+  const isAllToday = unixSeconds.every((seconds) =>
+    isSameDay(seconds * 1000, nowMs),
+  );
   return unixSeconds.map(isAllToday ? formatTwapTimeHHmm : formatTwapDateTime);
 }
 
@@ -430,13 +435,18 @@ export function getTwapOrderStatusBadgeConfig(status: ESwapTwapOrderStatus): {
 }
 
 export function getTwapPartStatusBadgeConfig(
-  status: ESwapTwapPartStatus,
+  status: ESwapTwapPartStatus | 'confirming',
   hasWarning = false,
 ): {
   badgeType: IBadgeType;
   labelKey: ETranslations;
 } {
   switch (status) {
+    case 'confirming':
+      return {
+        badgeType: 'default',
+        labelKey: ETranslations.global_confirming,
+      };
     case ESwapTwapPartStatus.FILLED:
       return {
         badgeType: 'success',
@@ -502,8 +512,17 @@ function getTwapPendingWindows(parts: ISwapTwapOrderPart[], nowMs: number) {
 export function formatTwapWarningDescription(
   intl: IntlShape,
   warning: ITwapNextPartWarning,
+  nowMs: number,
 ) {
-  if (warning.validFrom === undefined) return warning.deficitDisplayAmount;
+  if (warning.validFrom === undefined) {
+    const label = intl.formatMessage({
+      id:
+        warning.kind === 'balance'
+          ? ETranslations.global_top_up
+          : ETranslations.swap_twap_allowance_requested__title,
+    });
+    return `${label} · ${warning.deficitDisplayAmount}`;
+  }
   return intl.formatMessage(
     {
       id:
@@ -513,7 +532,7 @@ export function formatTwapWarningDescription(
     },
     {
       amount: warning.deficitDisplayAmount,
-      time: formatTwapPartTimes([warning.validFrom])[0],
+      time: formatTwapPartTimes([warning.validFrom], nowMs)[0],
     },
   );
 }
@@ -557,7 +576,8 @@ export function evaluateTwapNextPartWarning({
         kind: 'balance',
         partNumber: target.index,
         validFrom: upcoming?.validFrom,
-        deficitDisplayAmount: `${formatTwapNumber(deficit, 6)} ${order.fromToken.symbol}`,
+        // Even a one-atom shortfall needs a nonzero top-up label.
+        deficitDisplayAmount: `${formatLocalizedNumberString(deficit.toFixed())} ${order.fromToken.symbol}`,
         unsoldAmount,
       };
     }
@@ -591,6 +611,20 @@ interface ITwapDisplayPart extends ISwapTwapOrderPart {
 
 interface ITwapDisplayState extends ISwapTwapOrderState {
   parts: ITwapDisplayPart[];
+}
+
+// This label belongs only to the row. Keep unresolved parts in the order's
+// remaining count until the server reports the actual result.
+export function getTwapPartRowStatus(part: ITwapDisplayPart, nowMs: number) {
+  const nowSeconds = Math.floor(nowMs / 1000);
+  if (
+    (part.status === ESwapTwapPartStatus.PENDING &&
+      part.validFrom <= nowSeconds) ||
+    (part.status === ESwapTwapPartStatus.OPEN && part.validTo < nowSeconds)
+  ) {
+    return 'confirming';
+  }
+  return part.status;
 }
 
 function getTwapDisplayPartStatus(
