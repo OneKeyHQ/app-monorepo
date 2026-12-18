@@ -769,16 +769,17 @@ export const TwapRateProviderRow = memo(function TwapRateProviderRow({
   const [rateInverted, setRateInverted] = useSwapTwapRateInvertedAtom();
   // Without a quoted amount the formatter falls back to token prices, which is
   // not a rate the provider offered.
-  const rateText = quote?.toAmount
-    ? formatTwapCurrentRate({
-        fromToken,
-        toToken,
-        instantRate: quote.instantRate,
-        fromAmount: quote.fromAmount,
-        toAmount: quote.toAmount,
-        inverted: rateInverted,
-      })
-    : undefined;
+  const rateText =
+    quote && new BigNumber(quote.toAmount ?? '').gt(0)
+      ? formatTwapCurrentRate({
+          fromToken,
+          toToken,
+          instantRate: quote.instantRate,
+          fromAmount: quote.fromAmount,
+          toAmount: quote.toAmount,
+          inverted: rateInverted,
+        })
+      : undefined;
   if (!rateText) {
     return null;
   }

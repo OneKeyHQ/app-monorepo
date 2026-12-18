@@ -359,6 +359,10 @@ describe('TwapRateProviderRow', () => {
 
     rerender(row());
     expect(screen.queryByText('Cow Swap')).toBeNull();
+
+    // A zero amount is not a price either.
+    rerender(row({ fromAmount: '2', toAmount: '0' }));
+    expect(screen.queryByText('Cow Swap')).toBeNull();
   });
 
   it('switches the rate direction on press', () => {
