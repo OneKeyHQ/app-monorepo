@@ -6,7 +6,6 @@ import { StyleSheet } from 'react-native';
 
 import { SizableText, XStack, YStack } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import { maxRecentTokenPairs } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 import {
   ESwapTabSwitchType,
   type ISwapToken,
@@ -19,6 +18,8 @@ import { useShouldShowSwapLocalData } from '../hooks/useSwapLocalDataVisibility'
 import type { LayoutChangeEvent } from 'react-native';
 
 const defaultVisibleSwapTypes = [ESwapTabSwitchType.SWAP];
+// At most this many, and fewer when the row is too narrow to fit them all
+const MAX_VISIBLE_RECENT_PAIRS = 4;
 // Room around the row for a pair's focus outline (2 wide, 2 out), kept clear
 // of the clipping. Less than the gap between lines, so the second line stays
 // fully cut off.
@@ -141,10 +142,10 @@ const SwapRecentTokenPairsGroup = ({
     if (visibleSwapTypes.includes(swapTypeSwitchAtom)) {
       // The store preserves global most-recent-first order while retaining
       // up to maxRecentTokenPairs entries PER type (single-chain +
-      // cross-chain, so up to 2x in total). Show only the most recent
-      // maxRecentTokenPairs of the mix — the type composition floats with
-      // actual usage (OK-57347).
-      return tokenPairs.slice(0, maxRecentTokenPairs);
+      // cross-chain, so up to 2x in total). Show only the most recent few
+      // of the mix — the type composition floats with actual usage
+      // (OK-57347).
+      return tokenPairs.slice(0, MAX_VISIBLE_RECENT_PAIRS);
     }
     return [];
   }, [
