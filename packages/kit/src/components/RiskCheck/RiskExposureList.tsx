@@ -74,45 +74,56 @@ type IRiskExposureGlossaryOverrides = {
 
 function ExposureGlossaryContent({
   categories,
+  terms,
   overrides,
 }: {
   categories: typeof CATEGORY_GLOSSARY;
+  terms: { direct: boolean; indirect: boolean; share: boolean };
   overrides?: IRiskExposureGlossaryOverrides;
 }) {
   const intl = useIntl();
   return (
     <YStack px="$5" pb="$5" pt={platformEnv.isNative ? '$0' : '$5'} gap="$3">
-      <GlossaryRow
-        title={intl.formatMessage({
-          id: ETranslations.address_risk_check_exposure_direct__msg,
-        })}
-        desc={
-          overrides?.directDesc ??
-          intl.formatMessage({
-            id: ETranslations.address_risk_check_exposure_direct__desc,
-          })
-        }
-      />
-      <GlossaryRow
-        title={intl.formatMessage({
-          id: ETranslations.address_risk_check_exposure_indirect__msg,
-        })}
-        desc={intl.formatMessage({
-          id: ETranslations.address_risk_check_exposure_indirect__desc,
-        })}
-      />
-      <GlossaryRow
-        title={intl.formatMessage({
-          id: ETranslations.kyt_risk_factor_share__title,
-        })}
-        desc={
-          overrides?.shareDesc ??
-          intl.formatMessage({
-            id: ETranslations.address_risk_check_exposure_share__desc,
-          })
-        }
-      />
-      {categories.length ? <Divider /> : null}
+      {terms.direct ? (
+        <GlossaryRow
+          title={intl.formatMessage({
+            id: ETranslations.address_risk_check_exposure_direct__msg,
+          })}
+          desc={
+            overrides?.directDesc ??
+            intl.formatMessage({
+              id: ETranslations.address_risk_check_exposure_direct__desc,
+            })
+          }
+        />
+      ) : null}
+      {terms.indirect ? (
+        <GlossaryRow
+          title={intl.formatMessage({
+            id: ETranslations.address_risk_check_exposure_indirect__msg,
+          })}
+          desc={intl.formatMessage({
+            id: ETranslations.address_risk_check_exposure_indirect__desc,
+          })}
+        />
+      ) : null}
+      {terms.share ? (
+        <GlossaryRow
+          title={intl.formatMessage({
+            id: ETranslations.kyt_risk_factor_share__title,
+          })}
+          desc={
+            overrides?.shareDesc ??
+            intl.formatMessage({
+              id: ETranslations.address_risk_check_exposure_share__desc,
+            })
+          }
+        />
+      ) : null}
+      {categories.length > 0 &&
+      (terms.direct || terms.indirect || terms.share) ? (
+        <Divider />
+      ) : null}
       {categories.map((item) => (
         <GlossaryRow
           key={item.category}
@@ -217,8 +228,8 @@ export function RiskExposureList({
   const intl = useIntl();
   const [expanded, setExpanded] = useState(false);
   const display = useMemo(() => getRiskFactorDisplay(factors), [factors]);
-  // Only explain the categories this result contains, so the popover stays
-  // short; memoized to keep a stable popover content reference.
+  // Only explain the terms and categories this result contains, so the
+  // popover stays short; memoized to keep a stable popover content reference.
   const glossaryContent = useMemo(() => {
     const present = new Set(factors.map((factor) => factor.category));
     return (
@@ -226,6 +237,13 @@ export function RiskExposureList({
         categories={CATEGORY_GLOSSARY.filter((item) =>
           present.has(item.category),
         )}
+        terms={{
+          direct: factors.some((factor) => factor.exposureType === 'direct'),
+          indirect: factors.some(
+            (factor) => factor.exposureType === 'indirect',
+          ),
+          share: factors.some((factor) => factor.percent !== undefined),
+        }}
         overrides={glossaryOverrides}
       />
     );

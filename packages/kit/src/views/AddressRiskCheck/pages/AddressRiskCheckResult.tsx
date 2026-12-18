@@ -3,42 +3,37 @@ import type { ReactNode } from 'react';
 
 import { useRoute } from '@react-navigation/core';
 import { useIntl } from 'react-intl';
-import { StyleSheet } from 'react-native';
 
 import {
   Dialog,
-  Divider,
   IconButton,
   Page,
   ScrollView,
   SizableText,
-  XStack,
   YStack,
-  useMedia,
   useNetInfo,
 } from '@onekeyhq/components';
 import { useClipboard } from '@onekeyhq/components/src/hooks/useClipboard';
 import type { IFooterActionsProps } from '@onekeyhq/components/src/layouts/Page/PageFooterActions';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { NetworkAvatar } from '@onekeyhq/kit/src/components/NetworkAvatar';
-import { RiskCheckReportRow } from '@onekeyhq/kit/src/components/RiskCheck/RiskCheckReportRow';
 import {
-  formatRiskPercent,
+  RiskCheckDetailsCard,
+  RiskCheckSubject,
+  RiskCheckSummary,
+} from '@onekeyhq/kit/src/components/RiskCheck/RiskCheckLayout';
+import {
   getAddressRiskCheckPendingMessageIds,
-  getRiskExposureStats,
   getRiskSummaryVariant,
   isRiskTaggedAddress,
 } from '@onekeyhq/kit/src/components/RiskCheck/riskCheckResultUtils';
 import type { IRiskSummaryVariant } from '@onekeyhq/kit/src/components/RiskCheck/riskCheckResultUtils';
-import { CardRow } from '@onekeyhq/kit/src/components/RiskCheck/RiskCheckShared';
 import { RiskCheckStatusView } from '@onekeyhq/kit/src/components/RiskCheck/RiskCheckStatusView';
 import { RiskExposureList } from '@onekeyhq/kit/src/components/RiskCheck/RiskExposureList';
-import { RiskScoreMeter } from '@onekeyhq/kit/src/components/RiskCheck/RiskScoreMeter';
+import { RiskScoreCard } from '@onekeyhq/kit/src/components/RiskCheck/RiskScoreMeter';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { formatKytRiskFactorName } from '@onekeyhq/kit/src/utils/kytRiskFactorUtils';
-import { KYT_LEVEL_TEXT_COLOR } from '@onekeyhq/kit/src/utils/kytRiskLevelColorUtils';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
-import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type {
   EModalAddressRiskCheckRoutes,
   IModalAddressRiskCheckParamList,
@@ -51,9 +46,13 @@ import { useAddressRiskCheckRequest } from '../hooks/useCheckAddressRisk';
 
 import type { RouteProp } from '@react-navigation/core';
 
+// TODO(i18n): draft copy, replace with a key once added to onekey-i18n.
+const HIGH_ADVICE_DRAFT = 'Only send if you trust this recipient.';
+
 const SUMMARY_CONTENT: Record<
   IRiskSummaryVariant,
-  // High and Severe show the exchange warning in place of a description.
+  // High and Severe show what to do and the exchange warning in place of a
+  // description.
   { title: ETranslations; description?: ETranslations }
 > = {
   clean: {
@@ -102,77 +101,6 @@ const backToEdit: IFooterActionsProps['onConfirm'] = (
 const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
   misttrack: 'MistTrack',
 };
-
-function StatItem({
-  label,
-  value,
-  valueNumberOfLines = 1,
-  flex = 1,
-}: {
-  label: string;
-  value: string;
-  valueNumberOfLines?: number;
-  flex?: number;
-}) {
-  return (
-    <YStack flex={flex} gap="$0.5" minWidth={0}>
-      <SizableText size="$bodySm" color="$textSubdued" numberOfLines={1}>
-        {label}
-      </SizableText>
-      <SizableText size="$bodyMdMedium" numberOfLines={valueNumberOfLines}>
-        {value}
-      </SizableText>
-    </YStack>
-  );
-}
-
-function ExposureStats({
-  exposuresLabel,
-  exposures,
-  directLabel,
-  direct,
-  topExposureLabel,
-  topExposure,
-}: {
-  exposuresLabel: string;
-  exposures: string;
-  directLabel: string;
-  direct: string;
-  topExposureLabel: string;
-  topExposure: string;
-}) {
-  const { gtMd } = useMedia();
-  const counts = (
-    <>
-      <StatItem label={exposuresLabel} value={exposures} />
-      <StatItem label={directLabel} value={direct} />
-    </>
-  );
-  const top = (
-    <StatItem
-      label={topExposureLabel}
-      value={topExposure}
-      valueNumberOfLines={2}
-      flex={gtMd ? 2 : 1}
-    />
-  );
-  if (gtMd) {
-    return (
-      <XStack gap="$3">
-        {counts}
-        {top}
-      </XStack>
-    );
-  }
-  // Narrow screens: keep the count labels at half width so translated labels
-  // (e.g. German, Spanish) fit, and give the top exposure its own full row.
-  return (
-    <YStack gap="$3">
-      <XStack gap="$3">{counts}</XStack>
-      <XStack>{top}</XStack>
-    </YStack>
-  );
-}
 
 function AddressRiskCheckResultContent({
   result,
@@ -230,28 +158,18 @@ function AddressRiskCheckResultContent({
     descriptionText = intl.formatMessage({ id: summaryContent.description });
   }
   const isHighOrSevere = variant === 'high' || variant === 'severe';
-  const severeAdvice = intl.formatMessage({
-    id: ETranslations.address_risk_check_severe_advice__desc,
-  });
-  // The advice runs into the next sentence; CJK full-width punctuation
-  // already separates them, Latin text needs a space.
-  const severeAdviceText = /[\u3002\uff01\uff1f]$/.test(severeAdvice)
-    ? severeAdvice
-    : `${severeAdvice} `;
+  let adviceLead: string | undefined;
+  if (variant === 'severe') {
+    adviceLead = intl.formatMessage({
+      id: ETranslations.address_risk_check_severe_advice__desc,
+    });
+  } else if (variant === 'high') {
+    adviceLead = HIGH_ADVICE_DRAFT;
+  }
   const canContinueToSend =
     isSendFlow &&
     (variant === 'clean' || variant === 'low' || variant === 'moderate');
-  const stats = getRiskExposureStats(result.reasons);
-  const showExposures = stats.total > 0 && !isTaggedAddress;
-  // Name the top exposure with its share so the stat reads on its own.
-  let topExposureText = '-';
-  if (stats.top) {
-    const topName = formatKytRiskFactorName({ factor: stats.top, intl });
-    topExposureText =
-      stats.top.percent === undefined
-        ? topName
-        : `${topName} ${formatRiskPercent(stats.top.percent)}`;
-  }
+  const showExposures = result.reasons.length > 0 && !isTaggedAddress;
   const score =
     variant !== 'unknown' &&
     result.score !== undefined &&
@@ -348,32 +266,38 @@ function AddressRiskCheckResultContent({
       <Page.Body>
         <ScrollView>
           <YStack gap="$5" px="$5" pt="$5" pb="$8">
+            <RiskCheckSubject
+              avatar={<NetworkAvatar networkId={result.networkId} size="$10" />}
+              title={result.address}
+              subtitle={network?.name}
+              breakTitle
+              action={
+                <IconButton
+                  testID="address-risk-check-copy-address"
+                  title={intl.formatMessage({
+                    id: ETranslations.global_copy_address,
+                  })}
+                  variant="tertiary"
+                  icon="Copy3Outline"
+                  onPress={handleCopyAddress}
+                />
+              }
+            />
+
             <YStack gap="$4">
-              <YStack gap="$1">
-                <SizableText
-                  size="$headingXl"
-                  color={KYT_LEVEL_TEXT_COLOR[result.level]}
-                  numberOfLines={2}
-                >
-                  {titleText}
-                </SizableText>
-                {descriptionText ? (
-                  <SizableText size="$bodyMd" color="$textSubdued">
-                    {descriptionText}
-                  </SizableText>
-                ) : null}
-                {isHighOrSevere ? (
-                  <SizableText size="$bodyMd">
-                    {variant === 'severe' ? (
-                      <SizableText size="$bodyMdMedium">
-                        {severeAdviceText}
-                      </SizableText>
-                    ) : null}
-                    {intl.formatMessage({
-                      id: ETranslations.address_risk_check_exchange_flag__desc,
-                    })}
-                  </SizableText>
-                ) : null}
+              <RiskCheckSummary
+                level={result.level}
+                title={titleText}
+                description={descriptionText}
+                adviceLead={adviceLead}
+                advice={
+                  isHighOrSevere
+                    ? intl.formatMessage({
+                        id: ETranslations.address_risk_check_exchange_flag__desc,
+                      })
+                    : undefined
+                }
+              >
                 {isHistoryResult ? (
                   <SizableText size="$bodyMd" color="$textCaution" pt="$1.5">
                     {intl.formatMessage({
@@ -381,37 +305,9 @@ function AddressRiskCheckResultContent({
                     })}
                   </SizableText>
                 ) : null}
-              </YStack>
-
-              {score !== undefined || showExposures ? (
-                <YStack
-                  p="$4"
-                  gap="$4"
-                  bg="$bgSubdued"
-                  borderRadius="$3"
-                  borderCurve="continuous"
-                >
-                  {score !== undefined ? (
-                    <RiskScoreMeter score={score} level={result.level} />
-                  ) : null}
-                  {score !== undefined && showExposures ? <Divider /> : null}
-                  {showExposures ? (
-                    <ExposureStats
-                      exposuresLabel={intl.formatMessage({
-                        id: ETranslations.address_risk_check_stats_exposures__title,
-                      })}
-                      exposures={String(stats.total)}
-                      directLabel={intl.formatMessage({
-                        id: ETranslations.address_risk_check_exposure_direct__title,
-                      })}
-                      direct={String(stats.direct)}
-                      topExposureLabel={intl.formatMessage({
-                        id: ETranslations.address_risk_check_stats_top_exposure__title,
-                      })}
-                      topExposure={topExposureText}
-                    />
-                  ) : null}
-                </YStack>
+              </RiskCheckSummary>
+              {score !== undefined ? (
+                <RiskScoreCard score={score} level={result.level} />
               ) : null}
             </YStack>
 
@@ -419,101 +315,11 @@ function AddressRiskCheckResultContent({
               <RiskExposureList factors={result.reasons} />
             ) : null}
 
-            <YStack
-              borderWidth={StyleSheet.hairlineWidth}
-              borderColor="$borderSubdued"
-              borderRadius="$3"
-              borderCurve="continuous"
-              overflow="hidden"
-            >
-              {network?.name ? (
-                <>
-                  <CardRow
-                    label={intl.formatMessage({
-                      id: ETranslations.global_network,
-                    })}
-                  >
-                    <XStack
-                      ai="center"
-                      jc="flex-end"
-                      gap="$1.5"
-                      maxWidth="70%"
-                      flexShrink={1}
-                    >
-                      <NetworkAvatar networkId={result.networkId} size="$5" />
-                      <SizableText
-                        size="$bodyMdMedium"
-                        textAlign="right"
-                        numberOfLines={1}
-                        flexShrink={1}
-                      >
-                        {network.name}
-                      </SizableText>
-                    </XStack>
-                  </CardRow>
-                  <Divider />
-                </>
-              ) : null}
-
-              <CardRow
-                label={intl.formatMessage({
-                  id: ETranslations.global_address,
-                })}
-              >
-                <XStack
-                  ai="center"
-                  jc="flex-end"
-                  gap="$1"
-                  maxWidth="70%"
-                  flexShrink={1}
-                >
-                  <SizableText
-                    size="$bodyMdMedium"
-                    numberOfLines={2}
-                    textAlign="right"
-                    flexShrink={1}
-                    style={
-                      platformEnv.isNative
-                        ? undefined
-                        : { wordBreak: 'break-all' }
-                    }
-                  >
-                    {result.address}
-                  </SizableText>
-                  <IconButton
-                    testID="address-risk-check-copy-address"
-                    title={intl.formatMessage({
-                      id: ETranslations.global_copy_address,
-                    })}
-                    variant="tertiary"
-                    size="small"
-                    iconSize="$4"
-                    icon="Copy3Outline"
-                    onPress={handleCopyAddress}
-                  />
-                </XStack>
-              </CardRow>
-
-              <Divider />
-              <CardRow
-                label={intl.formatMessage({
-                  id: ETranslations.kyt_last_checked__title,
-                })}
-              >
-                <SizableText
-                  size="$bodyMdMedium"
-                  textAlign="right"
-                  numberOfLines={1}
-                  flexShrink={1}
-                >
-                  {checkedAtText}
-                </SizableText>
-              </CardRow>
-              <RiskCheckReportRow
-                reportUrl={result.reportUrl}
-                testID="address-risk-check-view-report"
-              />
-            </YStack>
+            <RiskCheckDetailsCard
+              checkedAt={checkedAtText}
+              reportUrl={result.reportUrl}
+              reportTestID="address-risk-check-view-report"
+            />
 
             {showMoreAnalysis ? (
               <AddressRiskMoreAnalysis

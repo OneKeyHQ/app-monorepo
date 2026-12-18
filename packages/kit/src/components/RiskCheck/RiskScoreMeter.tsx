@@ -164,3 +164,12 @@ export function RiskScoreMeter({
     </YStack>
   );
 }
+
+// The meter on its own card, as the result pages show it.
+export function RiskScoreCard(props: Parameters<typeof RiskScoreMeter>[0]) {
+  return (
+    <YStack p="$4" bg="$bgSubdued" borderRadius="$3" borderCurve="continuous">
+      <RiskScoreMeter {...props} />
+    </YStack>
+  );
+}

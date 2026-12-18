@@ -3,28 +3,21 @@ import type { ReactNode } from 'react';
 
 import { useRoute } from '@react-navigation/core';
 import { useIntl } from 'react-intl';
-import { StyleSheet } from 'react-native';
 
-import {
-  Divider,
-  Page,
-  ScrollView,
-  SizableText,
-  XStack,
-  YStack,
-} from '@onekeyhq/components';
+import { Page, ScrollView, SizableText, YStack } from '@onekeyhq/components';
 import HeaderIconButton from '@onekeyhq/components/src/layouts/Navigation/Header/HeaderIconButton';
-import { NetworkAvatar } from '@onekeyhq/kit/src/components/NetworkAvatar';
-import { RiskCheckReportRow } from '@onekeyhq/kit/src/components/RiskCheck/RiskCheckReportRow';
+import {
+  RiskCheckDetailsCard,
+  RiskCheckSubject,
+  RiskCheckSummary,
+} from '@onekeyhq/kit/src/components/RiskCheck/RiskCheckLayout';
 import type { IRiskSummaryVariant } from '@onekeyhq/kit/src/components/RiskCheck/riskCheckResultUtils';
-import { CardRow } from '@onekeyhq/kit/src/components/RiskCheck/RiskCheckShared';
 import { RiskCheckStatusView } from '@onekeyhq/kit/src/components/RiskCheck/RiskCheckStatusView';
 import { RiskExposureList } from '@onekeyhq/kit/src/components/RiskCheck/RiskExposureList';
-import { RiskScoreMeter } from '@onekeyhq/kit/src/components/RiskCheck/RiskScoreMeter';
+import { RiskScoreCard } from '@onekeyhq/kit/src/components/RiskCheck/RiskScoreMeter';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { formatKytRiskFactorName } from '@onekeyhq/kit/src/utils/kytRiskFactorUtils';
-import { KYT_LEVEL_TEXT_COLOR } from '@onekeyhq/kit/src/utils/kytRiskLevelColorUtils';
 import { RECEIVE_RISK_MONITORING_HELP_LINK } from '@onekeyhq/shared/src/config/appConfig';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { EModalRoutes, EModalWebViewRoutes } from '@onekeyhq/shared/src/routes';
@@ -32,6 +25,7 @@ import type {
   EModalAssetDetailRoutes,
   IModalAssetDetailsParamList,
 } from '@onekeyhq/shared/src/routes/assetDetails';
+import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { EKytRiskLevel } from '@onekeyhq/shared/types/kyt';
 import type { IKytRiskDetail } from '@onekeyhq/shared/types/kyt';
 
@@ -41,14 +35,19 @@ import type { RouteProp } from '@react-navigation/core';
 
 // TODO(i18n): draft copy, replace with keys once added to onekey-i18n.
 const KYT_COPY_DRAFT = {
-  exchangeFlag: 'Regulated exchanges may flag these funds.',
+  lowDesc: 'Only minor links to risk entities.',
+  moderateDesc:
+    'Part of these funds traces back to risk entities. An exchange may ask about them.',
+  highAdvice: 'Check with the sender before depositing to an exchange.',
   severeAdvice: "Don't deposit to an exchange.",
-  taggedSenderPrefix: 'The sending address is tagged as ',
-  taggedSenderSuffix: '.',
+  exchangeFlag: 'Regulated exchanges may flag these funds.',
+  taggedSender: 'The sending address is tagged as {tags}.',
+  sender: 'From {address}',
   exposureDirect: 'Linked to the entity with no address in between.',
   exposureShare: "Portion of this transfer's funds traced to the entity.",
   scoreTooltip:
     'Based on where these funds came from. Higher scores mean stronger links to risk entities.',
+  disclaimer: "For reference only. OneKey doesn't block these funds.",
 };
 
 // The exposure glossary defaults describe an address; for an incoming transfer
@@ -58,29 +57,37 @@ const KYT_EXPOSURE_GLOSSARY = {
   shareDesc: KYT_COPY_DRAFT.exposureShare,
 };
 
+// The funds already arrived, so the advice is about what to do with them next.
+// A clean result says nothing more than its title.
 const SUMMARY_CONTENT: Record<
   Exclude<IRiskSummaryVariant, 'unknown'>,
-  // High and Severe show the advice in place of a description that only
-  // repeats the title.
-  { title: ETranslations; description?: ETranslations }
+  {
+    title: ETranslations;
+    description?: string;
+    adviceLead?: string;
+    advice?: string;
+  }
 > = {
   clean: {
     title: ETranslations.kyt_no_significant_risk_detected__title,
-    description: ETranslations.kyt_no_significant_risk_detected__desc,
   },
   low: {
     title: ETranslations.kyt_low_risk_detected__title,
-    description: ETranslations.kyt_low_risk_detail__desc,
+    description: KYT_COPY_DRAFT.lowDesc,
   },
   moderate: {
     title: ETranslations.kyt_moderate_risk_detected__title,
-    description: ETranslations.kyt_moderate_risk_detail__desc,
+    description: KYT_COPY_DRAFT.moderateDesc,
   },
   high: {
     title: ETranslations.kyt_high_risk_detected__title,
+    adviceLead: KYT_COPY_DRAFT.highAdvice,
+    advice: KYT_COPY_DRAFT.exchangeFlag,
   },
   severe: {
     title: ETranslations.kyt_severe_risk_detected__title,
+    adviceLead: KYT_COPY_DRAFT.severeAdvice,
+    advice: KYT_COPY_DRAFT.exchangeFlag,
   },
 };
 
@@ -115,10 +122,9 @@ function KytRiskDetailContent({ riskDetail }: { riskDetail: IKytRiskDetail }) {
   }
   const summaryContent = SUMMARY_CONTENT[variant];
 
-  let descriptionText: ReactNode;
+  let description: ReactNode = summaryContent.description;
   if (isTaggedSender) {
-    // Name the tag up front; the list below still shows its category and
-    // amount, which the tag alone does not.
+    // The tag says it all; the exposure list would only repeat it.
     const tags = Array.from(
       new Set(
         riskDetail.factors.map((factor) =>
@@ -126,69 +132,69 @@ function KytRiskDetailContent({ riskDetail }: { riskDetail: IKytRiskDetail }) {
         ),
       ),
     );
-    descriptionText = (
+    const [before, after] = KYT_COPY_DRAFT.taggedSender.split('{tags}');
+    description = (
       <>
-        {KYT_COPY_DRAFT.taggedSenderPrefix}
+        {before}
         <SizableText size="$bodyMdMedium" color="$text">
           {tags.join(', ')}
         </SizableText>
-        {KYT_COPY_DRAFT.taggedSenderSuffix}
+        {after}
       </>
     );
-  } else if (summaryContent.description) {
-    descriptionText = intl.formatMessage({ id: summaryContent.description });
   }
-  const isHighOrSevere = variant === 'high' || variant === 'severe';
-  const showExposures = riskDetail.factors.length > 0;
+  const showExposures = riskDetail.factors.length > 0 && !isTaggedSender;
   const score =
     riskDetail.score !== undefined && Number.isFinite(riskDetail.score)
       ? riskDetail.score
       : undefined;
+  const subtitle = [
+    riskDetail.asset.networkName,
+    riskDetail.sender
+      ? KYT_COPY_DRAFT.sender.replace(
+          '{address}',
+          accountUtils.shortenAddress({
+            address: riskDetail.sender,
+            leadingLength: 6,
+            trailingLength: 4,
+          }),
+        )
+      : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
   return (
     <ScrollView>
       <YStack gap="$5" px="$5" pt="$5" pb="$8">
-        <YStack gap="$4">
-          <YStack gap="$1">
-            <SizableText
-              size="$headingXl"
-              color={KYT_LEVEL_TEXT_COLOR[riskDetail.level]}
-              numberOfLines={2}
-            >
-              {intl.formatMessage({ id: summaryContent.title })}
-            </SizableText>
-            {descriptionText ? (
-              <SizableText size="$bodyMd" color="$textSubdued">
-                {descriptionText}
-              </SizableText>
-            ) : null}
-            {/* The funds already arrived; the advice is about what to do with
-              them next. */}
-            {isHighOrSevere ? (
-              <SizableText size="$bodyMd">
-                {variant === 'severe' ? (
-                  <SizableText size="$bodyMdMedium">
-                    {`${KYT_COPY_DRAFT.severeAdvice} `}
-                  </SizableText>
-                ) : null}
-                {KYT_COPY_DRAFT.exchangeFlag}
-              </SizableText>
-            ) : null}
-          </YStack>
+        <RiskCheckSubject
+          avatar={
+            <Token
+              size="lg"
+              tokenImageUri={riskDetail.asset.tokenImageUri}
+              symbol={riskDetail.asset.symbol}
+              networkId={riskDetail.asset.networkId}
+              showNetworkIcon
+            />
+          }
+          title={riskDetail.transferAmount || riskDetail.asset.symbol}
+          subtitle={subtitle}
+        />
 
+        <YStack gap="$4">
+          <RiskCheckSummary
+            level={riskDetail.level}
+            title={intl.formatMessage({ id: summaryContent.title })}
+            description={description}
+            adviceLead={summaryContent.adviceLead}
+            advice={summaryContent.advice}
+          />
           {score !== undefined ? (
-            <YStack
-              p="$4"
-              bg="$bgSubdued"
-              borderRadius="$3"
-              borderCurve="continuous"
-            >
-              <RiskScoreMeter
-                score={score}
-                level={riskDetail.level}
-                tooltipDescription={KYT_COPY_DRAFT.scoreTooltip}
-              />
-            </YStack>
+            <RiskScoreCard
+              score={score}
+              level={riskDetail.level}
+              tooltipDescription={KYT_COPY_DRAFT.scoreTooltip}
+            />
           ) : null}
         </YStack>
 
@@ -199,103 +205,14 @@ function KytRiskDetailContent({ riskDetail }: { riskDetail: IKytRiskDetail }) {
           />
         ) : null}
 
-        <YStack
-          borderWidth={StyleSheet.hairlineWidth}
-          borderColor="$borderSubdued"
-          borderRadius="$3"
-          borderCurve="continuous"
-          overflow="hidden"
-        >
-          {riskDetail.asset.networkName ? (
-            <>
-              <CardRow
-                label={intl.formatMessage({
-                  id: ETranslations.global_network,
-                })}
-              >
-                <XStack
-                  ai="center"
-                  jc="flex-end"
-                  gap="$1.5"
-                  maxWidth="70%"
-                  flexShrink={1}
-                >
-                  <NetworkAvatar
-                    networkId={riskDetail.asset.networkId}
-                    size="$5"
-                  />
-                  <SizableText
-                    size="$bodyMdMedium"
-                    textAlign="right"
-                    numberOfLines={1}
-                    flexShrink={1}
-                  >
-                    {riskDetail.asset.networkName}
-                  </SizableText>
-                </XStack>
-              </CardRow>
-              <Divider />
-            </>
-          ) : null}
-
-          <CardRow
-            label={intl.formatMessage({
-              id: ETranslations.global_asset,
-            })}
-          >
-            <XStack
-              ai="center"
-              jc="flex-end"
-              gap="$1.5"
-              maxWidth="70%"
-              flexShrink={1}
-            >
-              <Token
-                size="sm"
-                tokenImageUri={riskDetail.asset.tokenImageUri}
-                symbol={riskDetail.asset.symbol}
-              />
-              <SizableText
-                size="$bodyMdMedium"
-                textAlign="right"
-                numberOfLines={1}
-                flexShrink={1}
-              >
-                {riskDetail.transferAmount || riskDetail.asset.symbol}
-              </SizableText>
-            </XStack>
-          </CardRow>
-
-          {riskDetail.checkedAt ? (
-            <>
-              <Divider />
-              <CardRow
-                label={intl.formatMessage({
-                  id: ETranslations.kyt_last_checked__title,
-                })}
-              >
-                <SizableText
-                  size="$bodyMdMedium"
-                  textAlign="right"
-                  numberOfLines={1}
-                  flexShrink={1}
-                >
-                  {riskDetail.checkedAt}
-                </SizableText>
-              </CardRow>
-            </>
-          ) : null}
-
-          <RiskCheckReportRow
-            reportUrl={riskDetail.reportUrl}
-            testID="kyt-view-report"
-          />
-        </YStack>
+        <RiskCheckDetailsCard
+          checkedAt={riskDetail.checkedAt}
+          reportUrl={riskDetail.reportUrl}
+          reportTestID="kyt-view-report"
+        />
 
         <SizableText size="$bodySm" color="$textSubdued">
-          {intl.formatMessage({
-            id: ETranslations.kyt_result_disclaimer__desc,
-          })}
+          {KYT_COPY_DRAFT.disclaimer}
         </SizableText>
       </YStack>
     </ScrollView>

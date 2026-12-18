@@ -5,7 +5,6 @@ import type { IKytRiskFactor } from '@onekeyhq/shared/types/kyt';
 import {
   formatRiskPercent,
   getAddressRiskCheckPendingMessageIds,
-  getRiskExposureStats,
   getRiskFactorDisplay,
   getRiskScoreMeterPosition,
   getRiskSummaryVariant,
@@ -113,27 +112,6 @@ describe('getRiskFactorDisplay', () => {
     expect(display.visibleCount).toBe(2);
     expect(display.hiddenCount).toBe(0);
     expect(display.hiddenAllMinor).toBe(false);
-  });
-});
-
-describe('getRiskExposureStats', () => {
-  it('counts direct exposures and picks the largest share', () => {
-    const top = factor({
-      entity: 'Theft',
-      exposureType: 'indirect',
-      percent: 3.1,
-    });
-    expect(
-      getRiskExposureStats([
-        factor({ exposureType: 'direct', percent: 1.97 }),
-        top,
-        factor({ exposureType: 'indirect' }),
-      ]),
-    ).toEqual({ total: 3, direct: 1, top });
-  });
-
-  it('has no top exposure when the list is empty', () => {
-    expect(getRiskExposureStats([]).top).toBeUndefined();
   });
 });
 

@@ -85,7 +85,7 @@ const RISK_LEVEL_CONFIG: Record<
 };
 
 // Map the server KYT block into the per-asset detail view models the UI renders.
-// Token name/logo/amount are resolved from the decoded receives (matched by
+// Token name/logo/amount/sender are resolved from the decoded receives (matched by
 // token address), which are available from the list before the detail request.
 function buildRiskDetails({
   kyt,
@@ -117,6 +117,7 @@ function buildRiskDetails({
         networkName: networkName ?? '',
       },
       transferAmount: amount ? `+${amount} ${symbol}` : '',
+      sender: transfer?.from || undefined,
       factors: item.reasons ?? [],
       score: item.score,
       reportUrl: item.reportUrl,

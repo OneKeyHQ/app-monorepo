@@ -141,20 +141,6 @@ export function isRiskTaggedAddress(factors: IKytRiskFactor[]) {
   );
 }
 
-export function getRiskExposureStats(factors: IKytRiskFactor[]) {
-  return {
-    total: factors.length,
-    direct: factors.filter((factor) => factor.exposureType === 'direct').length,
-    // Same comparator as the breakdown list, so the top item matches its
-    // first row.
-    top: factors.reduce<IKytRiskFactor | undefined>(
-      (best, factor) =>
-        !best || compareRiskFactors(factor, best) < 0 ? factor : best,
-      undefined,
-    ),
-  };
-}
-
 export function formatRiskPercent(percent: number | undefined) {
   if (percent === undefined || !Number.isFinite(percent)) {
     return '-';

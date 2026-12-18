@@ -38,6 +38,8 @@ export type IKytRiskDetail = {
     networkName: string;
   };
   transferAmount: string;
+  // Sending address of the checked transfer, from the decoded transaction.
+  sender?: string;
   factors: IKytRiskFactor[];
   // MistTrack risk score (0-100) of the checked transfer, when the server
   // returns one.

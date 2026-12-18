@@ -21,9 +21,12 @@ export function isRiskReportUrlAllowed(reportUrl: string | undefined) {
 export function RiskCheckReportRow({
   reportUrl,
   testID,
+  showDivider = true,
 }: {
   reportUrl: string | undefined;
   testID: string;
+  // Off when it is the only row of the card.
+  showDivider?: boolean;
 }) {
   const intl = useIntl();
   const canViewReport = isRiskReportUrlAllowed(reportUrl);
@@ -43,7 +46,7 @@ export function RiskCheckReportRow({
 
   return (
     <>
-      <Divider />
+      {showDivider ? <Divider /> : null}
       <XStack
         testID={testID}
         role="button"
