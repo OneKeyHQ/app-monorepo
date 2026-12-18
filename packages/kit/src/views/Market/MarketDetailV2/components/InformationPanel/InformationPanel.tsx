@@ -199,7 +199,12 @@ export function InformationPanel({
     return <StockMobilePriceHeader />;
   }
 
-  if (!tokenDetail && !pendingMarketAsset) {
+  const hasPendingQuote =
+    pendingMarketAsset !== undefined &&
+    (pendingMarketAsset.price !== undefined ||
+      pendingMarketAsset.change24h !== undefined);
+
+  if (pendingMarketAsset ? !hasPendingQuote : !tokenDetail) {
     return (
       <InformationPanelSkeleton
         showConvertedPrice={shouldReserveConvertedPrice}

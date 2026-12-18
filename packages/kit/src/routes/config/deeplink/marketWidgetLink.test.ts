@@ -2,6 +2,7 @@ import { StackActions, StackRouter } from '@react-navigation/native';
 
 import { Toast } from '@onekeyhq/components';
 import appGlobals from '@onekeyhq/shared/src/appGlobals';
+import { MARKET_TOP_COINS_CATEGORY_ID } from '@onekeyhq/shared/src/consts/marketConsts';
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import {
   EMarketHomeEntrySource,
@@ -18,10 +19,9 @@ import {
 } from '@onekeyhq/shared/src/routes';
 import { EFullScreenPushRoutes } from '@onekeyhq/shared/src/routes/fullScreenPush';
 import { travelModeManager } from '@onekeyhq/shared/src/travelMode';
-import type { IMarketAssetDetailData } from '@onekeyhq/shared/types/market';
 
-import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { whenAppUnlocked } from '../../../utils/passwordUtils';
+import { preloadMarketDetailV2Page } from '../../../views/Market/MarketDetailV2/utils/marketDetailPagePreload';
 import { EModalMarketRoutes } from '../../../views/Market/router/types';
 
 import { handleMarketWidgetLink } from './marketWidgetLink';
@@ -81,18 +81,16 @@ jest.mock('../../../utils/passwordUtils', () => ({
 jest.mock('../../../views/Market/utils/marketDetailNavigation', () => ({
   prepareMarketDetailTabBarTransition: jest.fn(),
 }));
-jest.mock('../../../background/instance/backgroundApiProxy', () => ({
-  __esModule: true,
-  default: { serviceMarket: { fetchMarketAssetDetail: jest.fn() } },
-}));
+jest.mock(
+  '../../../views/Market/MarketDetailV2/utils/marketDetailPagePreload',
+  () => ({
+    preloadMarketDetailV2Page: jest.fn(async () => undefined),
+  }),
+);
 
 describe('market widget destination mapping', () => {
   const navigate = jest.fn();
   const pushModal = jest.fn();
-  const fetchAssetDetail = jest.spyOn(
-    backgroundApiProxy.serviceMarket,
-    'fetchMarketAssetDetail',
-  );
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -254,7 +252,12 @@ describe('market widget destination mapping', () => {
         params: { stockId: 'NVDA' },
       },
     });
-    expect(fetchAssetDetail).not.toHaveBeenCalled();
+    expect(preloadMarketDetailV2Page).toHaveBeenCalledWith({
+      includeBodyModules: true,
+      includeHeavyModules: true,
+      isStockRoute: true,
+      layout: 'mobile',
+    });
   });
 
   it('dismisses Android More from the root stack before opening widget detail', async () => {
@@ -420,7 +423,7 @@ describe('market widget destination mapping', () => {
       params: { profileId },
     });
     expect(navigate).not.toHaveBeenCalled();
-    expect(fetchAssetDetail).not.toHaveBeenCalled();
+    expect(preloadMarketDetailV2Page).not.toHaveBeenCalled();
   });
 
   it('switches the focused iOS editor to the requested widget and deduplicates reopening it', async () => {
@@ -615,7 +618,12 @@ describe('market widget destination mapping', () => {
       expect(navigate.mock.calls[0]?.[1]?.params.params).not.toHaveProperty(
         'preserveTokenQuote',
       );
-      expect(fetchAssetDetail).not.toHaveBeenCalled();
+      expect(preloadMarketDetailV2Page).toHaveBeenCalledWith({
+        includeBodyModules: true,
+        includeHeavyModules: true,
+        isStockRoute: false,
+        layout: 'mobile',
+      });
     },
   );
 
@@ -667,50 +675,65 @@ describe('market widget destination mapping', () => {
   });
 
   it.each([
-    ['btc', 'btc--0'],
-    ['eth', 'evm--1'],
-    ['sol', 'sol--101'],
+    ['btc', 'BTC'],
+    ['eth', 'ETH'],
+    ['sol', 'SOL'],
   ])(
-    'opens the current %s detail while retaining its selected variant',
-    async (assetId, networkId) => {
-      fetchAssetDetail.mockResolvedValue({
-        selectedVariant: {
-          networkId,
-          tokenAddress: '',
-          isNative: true,
-          variantId: `${assetId}-native`,
-        },
-      } as IMarketAssetDetailData);
+    'opens %s detail immediately with a pendingMarketAsset for in-page resolution',
+    async (assetId, symbol) => {
       await handleMarketWidgetLink({
         target: { kind: 'asset', assetId },
         shouldContinue: () => true,
       });
-      expect(fetchAssetDetail).toHaveBeenCalledWith({
-        assetId,
-        currency: 'usd',
-        autoHandleError: false,
+      expect(preloadMarketDetailV2Page).toHaveBeenCalledWith({
+        includeBodyModules: false,
+        includeHeavyModules: true,
+        isStockRoute: false,
+        layout: 'mobile',
       });
       expect(navigate).toHaveBeenCalledWith(ERootRoutes.Main, {
         screen: ETabRoutes.Market,
         params: {
           screen: ETabMarketRoutes.MarketDetailV2,
-          params: expect.objectContaining({
-            network: networkId,
+          params: {
+            network: '',
+            tokenAddress: '',
             marketTokenId: assetId,
-            marketVariantId: `${assetId}-native`,
-          }),
+            marketTokenCategory: MARKET_TOP_COINS_CATEGORY_ID,
+            pendingMarketAsset: { symbol },
+            showFavoriteButton: true,
+          },
         },
       });
     },
   );
 
-  it('shows an error instead of opening a wrong coin when listing resolution fails', async () => {
-    fetchAssetDetail.mockRejectedValue(new Error('offline'));
+  it('does not preload detail modules before unlock or while travel mode is active', async () => {
+    let unlock: () => void = () => undefined;
+    jest.mocked(whenAppUnlocked).mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        unlock = resolve;
+      }),
+    );
+    let current = true;
+    const pending = handleMarketWidgetLink({
+      target: { kind: 'asset', assetId: 'eth' },
+      shouldContinue: () => current,
+    });
+    await Promise.resolve();
+    expect(preloadMarketDetailV2Page).not.toHaveBeenCalled();
+    current = false;
+    unlock();
+    await pending;
+    expect(preloadMarketDetailV2Page).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+
+    jest.mocked(travelModeManager.isMaskingDataSync).mockReturnValue(true);
     await handleMarketWidgetLink({
-      target: { kind: 'asset', assetId: 'bitcoin' },
+      target: { kind: 'asset', assetId: 'eth' },
       shouldContinue: () => true,
     });
+    expect(preloadMarketDetailV2Page).not.toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();
-    expect(Toast.error).toHaveBeenCalledTimes(1);
   });
 });

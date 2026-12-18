@@ -311,6 +311,32 @@ it.each([
   },
 );
 
+it('renders the skeleton when a pending market asset carries no preview quote', () => {
+  mockMissingDetail = true;
+  const { rerender } = render(
+    <InformationPanel
+      mobileDetailKind="topCoin"
+      pendingMarketAsset={{ symbol: 'ETH' }}
+    />,
+  );
+  expect(
+    screen.getByTestId('market-detail-information-panel-skeleton'),
+  ).toBeTruthy();
+
+  // Even when a previous token's detail is still in shared state, a pending
+  // asset without a quote keeps the skeleton instead of showing stale data.
+  mockMissingDetail = false;
+  rerender(
+    <InformationPanel
+      mobileDetailKind="topCoin"
+      pendingMarketAsset={{ symbol: 'ETH' }}
+    />,
+  );
+  expect(
+    screen.getByTestId('market-detail-information-panel-skeleton'),
+  ).toBeTruthy();
+});
+
 it.each(['trending', 'topCoin'] as const)(
   'shows the dollar move and percentage for %s',
   (mobileDetailKind) => {
