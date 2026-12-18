@@ -7,7 +7,10 @@
  */
 import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 
-import { MMKV_MIGRATION_COMPLETE_KEY } from './jotaiStorageConsts';
+import {
+  JOTAI_MIGRATION_REPORT_KEY,
+  MMKV_MIGRATION_COMPLETE_KEY,
+} from './jotaiStorageConsts';
 
 const storedValues = new Map<string, string>();
 const throwingKeys = new Set<string>();
@@ -171,12 +174,36 @@ describe('hydrateJotaiFromNativeStorage', () => {
       () => storedValues.set('g_states_v5:passwordPersistAtom', 'null'),
     ],
     [
+      'passwordPersistAtom missing boolean isPasswordSet',
+      () => storedValues.set('g_states_v5:passwordPersistAtom', '{}'),
+    ],
+    [
+      'passwordPersistManualLockStateAtom missing boolean manualLocking',
+      () =>
+        storedValues.set(
+          'g_states_v5:passwordPersistManualLockStateAtom',
+          '{}',
+        ),
+    ],
+    [
       'read error on passwordPersistAtom',
       () => throwingKeys.add('g_states_v5:passwordPersistAtom'),
     ],
     [
       'read error on passwordPersistManualLockStateAtom',
       () => throwingKeys.add('g_states_v5:passwordPersistManualLockStateAtom'),
+    ],
+    [
+      'degraded migration report with missing lock records',
+      () =>
+        storedValues.set(
+          JOTAI_MIGRATION_REPORT_KEY,
+          JSON.stringify({ status: 'degraded', failures: [] }),
+        ),
+    ],
+    [
+      'unreadable migration report with missing lock records',
+      () => storedValues.set(JOTAI_MIGRATION_REPORT_KEY, '{broken'),
     ],
   ])(
     'marks lockStateHydrated false on %s',
@@ -201,4 +228,27 @@ describe('hydrateJotaiFromNativeStorage', () => {
       });
     },
   );
+
+  it('keeps lockStateHydrated true when migration is degraded but both lock records are present and valid', async () => {
+    storedValues.set(MMKV_MIGRATION_COMPLETE_KEY, '1');
+    storedValues.set(
+      JOTAI_MIGRATION_REPORT_KEY,
+      JSON.stringify({ status: 'degraded', failures: [] }),
+    );
+    storedValues.set(
+      'g_states_v5:passwordPersistAtom',
+      JSON.stringify({ isPasswordSet: false }),
+    );
+    storedValues.set(
+      'g_states_v5:passwordPersistManualLockStateAtom',
+      JSON.stringify({ manualLocking: false }),
+    );
+    const hydrate = await loadSubject();
+
+    expect(await hydrate()).toEqual({
+      hydrated: true,
+      atomCount: 2,
+      lockStateHydrated: true,
+    });
+  });
 });

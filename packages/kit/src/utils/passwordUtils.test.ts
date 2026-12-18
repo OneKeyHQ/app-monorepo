@@ -8,7 +8,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import backgroundApiProxy from '../background/instance/backgroundApiProxy';
 
-import { whenAppUnlocked } from './passwordUtils';
+import { runWithPendingNativeLock, whenAppUnlocked } from './passwordUtils';
 
 jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms/passwordLock', () => ({
   appIsLocked: {
@@ -192,6 +192,45 @@ describe('whenAppUnlocked', () => {
       expect(mockLocalIsLocked).not.toHaveBeenCalled();
     },
   );
+
+  it('falls back to bg while a cold-start lock request is still pending', async () => {
+    platformEnv.isNativeMainThread = true;
+    platformEnv.enableNativeBackgroundThread = true;
+    globalJotaiStorageReadyHandler.isReady = true;
+    globalJotaiStorageReadyHandler.isLockStateHydrated = true;
+    (
+      globalThis as IGlobalWithTransport
+    ).__onekeyNativeBackgroundThreadTransport = {
+      getState: () => 'starting',
+    };
+    mockLocalIsLocked.mockResolvedValue(false);
+    mockBgIsLocked.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+
+    let finishLock!: () => void;
+    const pendingLock = runWithPendingNativeLock(
+      () =>
+        new Promise<void>((resolve) => {
+          finishLock = resolve;
+        }),
+    );
+
+    let resolved = false;
+    const gate = whenAppUnlocked().then(() => {
+      resolved = true;
+    });
+
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(mockLocalIsLocked).not.toHaveBeenCalled();
+    expect(mockBgIsLocked).toHaveBeenCalledTimes(1);
+    expect(resolved).toBe(false);
+
+    finishLock();
+    await pendingLock;
+    appEventBus.emit(EAppEventBusNames.UnlockApp, undefined);
+    await gate;
+    expect(resolved).toBe(true);
+  });
 
   it('uses bg serviceApp.isAppLocked when dual-thread native mode is disabled', async () => {
     platformEnv.isNativeMainThread = true;

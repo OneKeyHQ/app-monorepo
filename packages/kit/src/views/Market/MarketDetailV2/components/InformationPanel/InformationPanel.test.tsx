@@ -15,6 +15,8 @@ import { InformationPanel } from './InformationPanel';
 let mockSecurityData: IMarketTokenSecurityData | null = null;
 let mockDetail: IMarketTokenDetail;
 let mockMissingDetail = false;
+let mockIsPreviewTokenDetail = false;
+let mockIsLoading = false;
 let mockStockRoute = false;
 let mockCurrency = { id: 'usd', symbol: '$' };
 
@@ -73,6 +75,8 @@ jest.mock('../../hooks/useMarketDetailDisplayData', () => ({
   useMarketDetailDisplayData: () => ({
     tokenDetail: mockMissingDetail ? undefined : mockDetail,
     networkId: mockDetail?.networkId,
+    isPreviewTokenDetail: mockIsPreviewTokenDetail,
+    isLoading: mockIsLoading,
     isStockToken: mockStockRoute || Boolean(mockDetail?.stock),
   }),
 }));
@@ -91,6 +95,8 @@ beforeEach(() => {
   mockSecurityData = null;
   mockStockRoute = false;
   mockMissingDetail = false;
+  mockIsPreviewTokenDetail = false;
+  mockIsLoading = false;
   mockCurrency = { id: 'usd', symbol: '$' };
   mockDetail = {
     address: '0xabc',
@@ -335,6 +341,44 @@ it('renders the skeleton when a pending market asset carries no preview quote', 
   expect(
     screen.getByTestId('market-detail-information-panel-skeleton'),
   ).toBeTruthy();
+});
+
+it('keeps the skeleton for a quote-less preview while initial detail refresh is pending and falls back once settled', () => {
+  mockIsPreviewTokenDetail = true;
+  mockDetail = {
+    address: '',
+    networkId: 'evm--1',
+    isNative: true,
+    name: 'Ethereum',
+    symbol: 'ETH',
+    decimals: 18,
+    logoUrl: '',
+  };
+
+  const { rerender } = render(
+    <InformationPanel mobileDetailKind="topCoin" isTokenDetailRequestPending />,
+  );
+  expect(
+    screen.getByTestId('market-detail-information-panel-skeleton'),
+  ).toBeTruthy();
+
+  mockIsLoading = true;
+  rerender(<InformationPanel mobileDetailKind="topCoin" />);
+  expect(
+    screen.getByTestId('market-detail-information-panel-skeleton'),
+  ).toBeTruthy();
+
+  mockIsLoading = false;
+  rerender(
+    <InformationPanel
+      mobileDetailKind="topCoin"
+      isTokenDetailRequestPending={false}
+    />,
+  );
+  expect(
+    screen.queryByTestId('market-detail-information-panel-skeleton'),
+  ).toBeNull();
+  expect(screen.getByTestId('preview-price').textContent).toBe('--');
 });
 
 it.each(['trending', 'topCoin'] as const)(

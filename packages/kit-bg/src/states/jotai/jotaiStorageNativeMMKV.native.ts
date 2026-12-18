@@ -35,10 +35,12 @@ import {
 
 import {
   CURRENCY_REFERENCE_STORAGE_KEY,
+  JOTAI_MIGRATION_REPORT_KEY,
   MANUAL_LOCK_CONTROL_STORAGE_KEY,
   MMKV_MIGRATION_COMPLETE_KEY,
   PASSWORD_CONTROL_STORAGE_KEY,
   SETTINGS_CONTROL_STORAGE_KEY,
+  isMigrationReportDegraded,
 } from './jotaiStorageConsts';
 
 import type { AsyncStorage } from './types';
@@ -47,7 +49,6 @@ const JOTAI_MIGRATION_LEDGER_KEY = 'jotai-storage-v1';
 const JOTAI_LEGACY_CLEANUP_COMPLETE_KEY = '__mmkv_legacy_cleanup_v1__';
 const JOTAI_LEGACY_RETENTION_POLICY_KEY = '__mmkv_legacy_retention_v1__';
 const JOTAI_LEGACY_RETENTION_POLICY_RETAINED = 'retained-v1';
-const JOTAI_MIGRATION_REPORT_KEY = '__mmkv_migration_report_v1__';
 const JOTAI_STORAGE_KEY_PREFIX = 'g_states_v5:';
 const APP_STORAGE_KEY_PREFIX = 'app:';
 const JOTAI_MIGRATION_CHUNK_SIZE = 100;
@@ -487,7 +488,13 @@ export class JotaiStorageNativeMMKV implements AsyncStorage<any> {
         void this.store.delete(key);
       } else {
         const serialized = JSON.stringify(newValue);
-        if (this.mmkv.getString(key) === serialized) {
+        let existing: string | undefined;
+        try {
+          existing = this.mmkv.getString(key);
+        } catch {
+          existing = undefined;
+        }
+        if (existing === serialized) {
           return;
         }
         void this.store.set(key, serialized);
@@ -888,29 +895,60 @@ export class JotaiStorageNativeMMKV implements AsyncStorage<any> {
     this.migrationPromise = Promise.resolve();
   }
 
-  async getAllEntries(): Promise<Map<string, any> | null> {
+  async getAllEntriesWithCorruptKeys(): Promise<{
+    entries: Map<string, any>;
+    corruptKeys: Set<string>;
+  }> {
     const environment = await travelModeManager.getRuntimeEnvironment();
     return environment.persistence.run({
       operation: async () => {
         this.assertMigrated();
-        const map = new Map<string, any>();
-        const keys = this.getBusinessKeys();
+        const entries = new Map<string, any>();
+        const corruptKeys = new Set<string>();
+        let isDegradedMigration = false;
+        try {
+          isDegradedMigration = isMigrationReportDegraded(
+            this.mmkv.getString(JOTAI_MIGRATION_REPORT_KEY),
+          );
+        } catch {
+          isDegradedMigration = true;
+        }
+        const keys = new Set([
+          ...this.getBusinessKeys(),
+          PASSWORD_CONTROL_STORAGE_KEY,
+          MANUAL_LOCK_CONTROL_STORAGE_KEY,
+        ]);
         for (const key of keys) {
-          const raw = this.mmkv.getString(key);
-          if (raw !== undefined) {
-            try {
-              map.set(key, JSON.parse(raw));
-            } catch {
-              map.set(key, undefined);
+          try {
+            const raw = this.mmkv.getString(key);
+            if (raw !== undefined) {
+              entries.set(key, JSON.parse(raw));
+            } else if (
+              isDegradedMigration &&
+              (key === PASSWORD_CONTROL_STORAGE_KEY ||
+                key === MANUAL_LOCK_CONTROL_STORAGE_KEY)
+            ) {
+              corruptKeys.add(key);
             }
+          } catch {
+            entries.set(key, undefined);
+            corruptKeys.add(key);
           }
         }
-        return map;
+        return { entries, corruptKeys };
       },
       onBlocked: () => {
-        return new Map<string, any>();
+        return {
+          entries: new Map<string, any>(),
+          corruptKeys: new Set<string>(),
+        };
       },
     });
+  }
+
+  async getAllEntries(): Promise<Map<string, any> | null> {
+    const { entries } = await this.getAllEntriesWithCorruptKeys();
+    return entries;
   }
 
   subscribe = undefined;

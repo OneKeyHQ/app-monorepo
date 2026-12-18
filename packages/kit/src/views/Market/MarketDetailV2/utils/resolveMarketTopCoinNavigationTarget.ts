@@ -57,6 +57,7 @@ export async function resolveMarketTopCoinNavigationTarget(
         await backgroundApiProxy.serviceToken.fetchTokenInfoOnly({
           networkId: selectedVariant.networkId,
           tokenAddress: selectedVariant.tokenAddress,
+          autoHandleError: false,
         });
       decimals = tokenInfo?.info?.decimals;
     } catch {

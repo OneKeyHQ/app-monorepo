@@ -12,6 +12,24 @@ type INativeBackgroundThreadTransportState = {
   getState?: () => string;
 };
 
+let pendingNativeColdStartLockCount = 0;
+
+// Record local lock intent before queuing lockApp() so cold-start unlock checks
+// fall back to bg's FIFO RPC queue while the lock request is still in flight.
+export async function runWithPendingNativeLock<T>(
+  run: () => Promise<T>,
+): Promise<T> {
+  pendingNativeColdStartLockCount += 1;
+  try {
+    return await run();
+  } finally {
+    pendingNativeColdStartLockCount = Math.max(
+      0,
+      pendingNativeColdStartLockCount - 1,
+    );
+  }
+}
+
 // On dual-thread native cold start, NativeStorageBootstrapRoot hydrates the
 // main-thread Jotai store from MMKV before mounting the app while bg boots in
 // the background. When both persisted lock-control atoms were read conclusively
@@ -22,7 +40,8 @@ type INativeBackgroundThreadTransportState = {
 async function isDefinitelyUnlockedOnNativeColdStart(): Promise<boolean> {
   if (
     !platformEnv.isNativeMainThread ||
-    !platformEnv.enableNativeBackgroundThread
+    !platformEnv.enableNativeBackgroundThread ||
+    pendingNativeColdStartLockCount > 0
   ) {
     return false;
   }

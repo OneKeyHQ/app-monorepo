@@ -7,9 +7,13 @@ import { EAtomNames } from './atomNames';
 import { jotaiInitFromUi } from './jotaiInitFromUi';
 import { buildJotaiStorageKey } from './jotaiStorage';
 import {
+  JOTAI_MIGRATION_REPORT_KEY,
   MMKV_MIGRATION_COMPLETE_KEY,
   getCloudSyncStorageEnvironment,
   getEnvironmentScopedCloudSyncStorageKey,
+  isMigrationReportDegraded,
+  isValidPersistedManualLockState,
+  isValidPersistedPasswordState,
 } from './jotaiStorageConsts';
 
 import type { IJotaiNativeStorageHydration } from './jotaiInitFromNativeStorageTypes';
@@ -62,6 +66,15 @@ export async function hydrateJotaiFromNativeStorage(): Promise<IJotaiNativeStora
     return { hydrated: false, atomCount: 0, reason: 'store-unavailable' };
   }
 
+  let isDegradedMigration = false;
+  try {
+    isDegradedMigration = isMigrationReportDegraded(
+      mmkv.getString(JOTAI_MIGRATION_REPORT_KEY),
+    );
+  } catch {
+    isDegradedMigration = true;
+  }
+
   let cloudSyncEnvironment: 'prod' | 'test' | undefined;
   try {
     const dev = mmkv.getString(
@@ -103,13 +116,23 @@ export async function hydrateJotaiFromNativeStorage(): Promise<IJotaiNativeStora
           : key,
       );
       if (raw === undefined) {
-        markLockControlRead(name, true);
+        markLockControlRead(name, !isDegradedMigration);
         return;
       }
       const parsed: unknown = JSON.parse(raw);
-      const isPlainObjectRecord =
-        typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed);
-      markLockControlRead(name, isPlainObjectRecord);
+      if (name === EAtomNames.passwordPersistAtom) {
+        const valid = isValidPersistedPasswordState(parsed);
+        markLockControlRead(name, valid);
+        if (!valid) {
+          return;
+        }
+      } else if (name === EAtomNames.passwordPersistManualLockStateAtom) {
+        const valid = isValidPersistedManualLockState(parsed);
+        markLockControlRead(name, valid);
+        if (!valid) {
+          return;
+        }
+      }
       // An atom left with its hardcoded default is exactly what an absent key
       // means, so a null payload is skipped rather than injected.
       if (parsed !== null) {
