@@ -31,7 +31,8 @@ jest.mock('@onekeyhq/shared/src/locale/appLocale', () => ({
 import { waitFor } from '@testing-library/react-native';
 
 import { Toast } from '@onekeyhq/components';
-import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+import { OneKeyLocalError, UserCancel } from '@onekeyhq/shared/src/errors';
+import { toPlainErrorObject } from '@onekeyhq/shared/src/errors/utils/errorUtils';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import { hyperLiquidErrorResolver } from '@onekeyhq/shared/src/utils/hyperLiquidErrorResolver';
 
@@ -46,6 +47,49 @@ describe('withToast', () => {
     hyperLiquidErrorResolver.updateLocales(undefined);
     toastErrorSpy.mockClear();
     jest.clearAllTimers();
+  });
+
+  it.each([false, true])(
+    'closes TP/SL loading without another toast on device cancellation (RPC=%s)',
+    async (rpc) => {
+      jest.useFakeTimers();
+      try {
+        const close = jest.fn();
+        const settle = jest.fn();
+        jest.mocked(Toast.loading).mockReturnValueOnce({ close, settle });
+        const operation = Promise.withResolvers<void>();
+        const cancel = new UserCancel();
+        const error = rpc ? toPlainErrorObject(cancel) : cancel;
+        const result = withToast({
+          actionType: EActionType.SET_POSITION_TPSL,
+          asyncFn: () => operation.promise,
+        });
+        await jest.advanceTimersByTimeAsync(350);
+        operation.reject(error);
+        await expect(result).rejects.toBe(error);
+        await jest.advanceTimersByTimeAsync(350);
+        expect(close).toHaveBeenCalledTimes(1);
+        expect(settle).not.toHaveBeenCalled();
+        expect(toastErrorSpy).not.toHaveBeenCalled();
+      } finally {
+        jest.useRealTimers();
+      }
+    },
+  );
+
+  it('still shows an unrelated failure with the same numeric code', async () => {
+    const error = Object.assign(new Error('Request failed'), { code: 803 });
+    await expect(
+      withToast({
+        actionType: EActionType.SET_POSITION_TPSL,
+        asyncFn: async () => {
+          throw error;
+        },
+      }),
+    ).rejects.toBe(error);
+    await waitFor(() =>
+      expect(toastErrorSpy).toHaveBeenCalledWith({ title: error.message }),
+    );
   });
 
   it('localizes the trading-not-enabled guard message', () => {

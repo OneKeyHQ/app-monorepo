@@ -5,6 +5,7 @@ import { atom, createStore } from 'jotai';
 import { EHyperLiquidAgentName } from '@onekeyhq/shared/src/consts/perp';
 import {
   OneKeyLocalError,
+  UserCancel,
   WatchedAccountTradeError,
 } from '@onekeyhq/shared/src/errors';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
@@ -372,6 +373,31 @@ describe('ServiceHyperliquidExchange account guard', () => {
     type: 'limit' as const,
     expectedAccountAddress: ADDRESS_A,
   };
+
+  it.each(['order', 'TP/SL'])(
+    'preserves device cancellation through the SDK for %s',
+    async (operation) => {
+      const error = new UserCancel();
+      mockExchangeClients[0].order.mockRejectedValueOnce(
+        Object.assign(new Error('Signing failed'), {
+          name: 'AbstractWalletError',
+          cause: error,
+        }),
+      );
+      const pending =
+        operation === 'order'
+          ? service.orderOpen(confirmedOrder)
+          : service.setPositionTpsl({
+              assetId: 0,
+              expectedAccountAddress: ADDRESS_A,
+              positionSize: '0',
+              isBuy: true,
+              tpTriggerPx: '120',
+            });
+      await expect(pending).rejects.toBe(error);
+      expect(orderCalls()).toBe(1);
+    },
+  );
 
   it.each(['address', 'mode'])('blocks stale %s orders', async (change) => {
     if (change === 'address') {

@@ -6,6 +6,7 @@ import {
   Divider,
   ESwitchSize,
   Icon,
+  IconButton,
   Popover,
   SizableText,
   Stack,
@@ -25,8 +26,15 @@ import type {
   ITradingViewNativeMultiChartSyncOption,
 } from '@onekeyhq/shared/types/tradingViewNative';
 
-// One family of the icon registry, drawn like the toolbar icons beside the
-// trigger.
+import { HEADER_ICON_BUTTON_STYLE_PROPS } from '../../TradingViewChartControls/utils/NativeChartControlsShared';
+
+// The closed frame carries more visual weight than the open fullscreen arrows.
+// Compensate for only part of its extra SVG inset without resizing the button.
+const LAYOUT_TRIGGER_ICON_PROPS = {
+  ...HEADER_ICON_BUTTON_STYLE_PROPS.iconProps,
+  scale: 1.05,
+};
+
 const PRESET_ICONS: Record<ITradingViewNativeMultiChartPreset, IKeyOfIcons> = {
   // The family's frame with no divider.
   '1': 'StopOutline',
@@ -152,22 +160,17 @@ export const TradingViewNativeMultiChartLayoutSelect = memo(
         placement="bottom-end"
         floatingPanelProps={{ width: 'auto' }}
         renderTrigger={
-          <Stack
+          <IconButton
             testID="trading-view-multi-chart-layout-trigger"
-            role="button"
             aria-label={title}
-            width={28}
-            height={28}
-            flexShrink={0}
-            alignItems="center"
-            justifyContent="center"
-            borderRadius="$2"
-            hoverStyle={{ bg: '$bgHover' }}
-            cursor="pointer"
-            userSelect="none"
-          >
-            <Icon name={PRESET_ICONS[preset]} size="$5" color="$iconSubdued" />
-          </Stack>
+            size="small"
+            variant="tertiary"
+            icon={PRESET_ICONS[preset]}
+            iconSize="$5"
+            title={title}
+            {...HEADER_ICON_BUTTON_STYLE_PROPS}
+            iconProps={LAYOUT_TRIGGER_ICON_PROPS}
+          />
         }
         renderContent={
           <LayoutOptions
