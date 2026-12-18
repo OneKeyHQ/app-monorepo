@@ -29,10 +29,7 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { calculateFeeForSend } from '@onekeyhq/shared/src/utils/feeUtils';
 import { generateUUID } from '@onekeyhq/shared/src/utils/miscUtils';
-import {
-  getSwapTwapPriceCap,
-  getSwapTwapTotalDurationSeconds,
-} from '@onekeyhq/shared/src/utils/swapTwapUtils';
+import { getSwapTwapPriceCap } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 import type { IFeeInfoUnit } from '@onekeyhq/shared/types/fee';
 import { COMPOSABLE_COW_POLLER_ADDRESS } from '@onekeyhq/shared/types/swap/twapTypes';
@@ -64,8 +61,8 @@ import {
 import {
   COW_SWAP_DEFAULT_LOGO_URI,
   COW_SWAP_PROVIDER_NAME,
-  formatTwapDuration,
   formatTwapNumber,
+  formatTwapScheduleSummary,
 } from '../utils/twapDisplayUtils';
 
 import type { IntlShape } from 'react-intl';
@@ -542,28 +539,20 @@ function TwapReviewDialogContent({
     snapshot.userAddress,
   ]);
 
-  const scheduleSummary = useMemo(() => {
-    const partsCount = cowTwap?.numberOfParts ?? snapshot.numberOfParts;
-    const stepSeconds = cowTwap?.timeBetweenParts ?? snapshot.intervalSeconds;
-    const totalDuration = getSwapTwapTotalDurationSeconds({
-      numberOfParts: partsCount,
-      intervalSeconds: stepSeconds,
-    });
-    return intl.formatMessage(
-      { id: ETranslations.swap_twap_schedule_summary__desc },
-      {
-        count: partsCount,
-        interval: formatTwapDuration(intl, stepSeconds),
-        duration: formatTwapDuration(intl, totalDuration),
-      },
-    );
-  }, [
-    cowTwap?.numberOfParts,
-    cowTwap?.timeBetweenParts,
-    intl,
-    snapshot.intervalSeconds,
-    snapshot.numberOfParts,
-  ]);
+  const scheduleSummary = useMemo(
+    () =>
+      formatTwapScheduleSummary(intl, {
+        numberOfParts: cowTwap?.numberOfParts ?? snapshot.numberOfParts,
+        intervalSeconds: cowTwap?.timeBetweenParts ?? snapshot.intervalSeconds,
+      }),
+    [
+      cowTwap?.numberOfParts,
+      cowTwap?.timeBetweenParts,
+      intl,
+      snapshot.intervalSeconds,
+      snapshot.numberOfParts,
+    ],
+  );
 
   const priceProtectionSummary = useMemo(() => {
     const cap = cowTwap

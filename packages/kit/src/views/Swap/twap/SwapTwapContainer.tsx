@@ -151,7 +151,6 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     setIntervalSeconds,
     numberOfParts,
     setNumberOfParts,
-    totalDurationSeconds,
     protectionTier,
     priceProtectionPercent,
     handlePriceProtectionChange,
@@ -400,7 +399,6 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
         fromAmount={fromAmount}
         numberOfParts={numberOfParts}
         intervalSeconds={intervalSeconds}
-        totalDurationSeconds={totalDurationSeconds}
         quote={quote}
         displayToAmount={displayToAmount}
         quoteLoading={quoteLoading}

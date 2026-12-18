@@ -66,6 +66,7 @@ import {
   COW_SWAP_PROVIDER_NAME,
   formatTwapCurrentRate,
   formatTwapDuration,
+  formatTwapScheduleSummary,
   getTwapDurationLabelParts,
 } from '../utils/twapDisplayUtils';
 
@@ -555,7 +556,6 @@ export const TwapProviderAndActionSection = memo(
     fromAmount,
     numberOfParts,
     intervalSeconds,
-    totalDurationSeconds,
     quote,
     displayToAmount,
     quoteLoading,
@@ -570,7 +570,6 @@ export const TwapProviderAndActionSection = memo(
     fromAmount: string;
     numberOfParts: number;
     intervalSeconds: number;
-    totalDurationSeconds: number;
     quote?: ISwapTwapQuoteResult;
     // "To" as the form shows it, including the estimate while re-quoting.
     displayToAmount?: string;
@@ -619,16 +618,8 @@ export const TwapProviderAndActionSection = memo(
     }, [fromAmount]);
 
     const scheduleSummaryText = useMemo(
-      () =>
-        intl.formatMessage(
-          { id: ETranslations.swap_twap_schedule_summary__desc },
-          {
-            count: numberOfParts,
-            interval: formatTwapDuration(intl, intervalSeconds),
-            duration: formatTwapDuration(intl, totalDurationSeconds),
-          },
-        ),
-      [intervalSeconds, numberOfParts, totalDurationSeconds, intl],
+      () => formatTwapScheduleSummary(intl, { numberOfParts, intervalSeconds }),
+      [intervalSeconds, numberOfParts, intl],
     );
 
     const handleOpenScheduleSheet = useCallback(() => {

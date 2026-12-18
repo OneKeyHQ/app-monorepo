@@ -312,7 +312,6 @@ describe('TwapProviderAndActionSection schedule sheet', () => {
         fromAmount="6"
         numberOfParts={2}
         intervalSeconds={3600}
-        totalDurationSeconds={7200}
         quote={undefined}
         displayToAmount="0.004"
         quoteLoading
@@ -344,7 +343,6 @@ describe('TwapProviderAndActionSection schedule sheet', () => {
           fromAmount="6"
           numberOfParts={2}
           intervalSeconds={3600}
-          totalDurationSeconds={7200}
           quoteLoading={false}
           formError={ESwapTwapFormError.NONE}
           onOpenRecipientAddress={jest.fn()}
