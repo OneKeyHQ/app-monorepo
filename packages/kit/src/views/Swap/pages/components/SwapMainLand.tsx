@@ -489,9 +489,8 @@ const SwapMainLoad = ({
   const [quoteActionLock] = useSwapQuoteActionLockAtom();
   const [alerts] = useSwapAlertsAtom();
   const [swapTypeSwitch] = useSwapTypeSwitchAtom();
-  // Only the Trade page mounts this form without the modal page type.
   const hideOrderTypeSelect = !shouldShowSwapOrderTypeSelect({
-    isTradePage: pageType !== EPageType.modal,
+    pageType,
     swapType: swapTypeSwitch,
   });
   // On phones and tablets a focused pay amount raises a keypad (in-app or

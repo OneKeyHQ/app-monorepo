@@ -1,3 +1,4 @@
+import { EPageType } from '@onekeyhq/components/src/hocs/PageType/pageType';
 import {
   SWAP_PRO_ENABLED,
   canNetworkEnterSwap,
@@ -31,19 +32,20 @@ export {
 };
 
 /**
- * Limit orders belong to the Trade page. Every other host of the swap form
- * (the home trade panel, Market detail, each swap modal) offers Market only,
+ * Limit orders belong to the Trade page, the only host that mounts the swap
+ * form without a page type. Every other host (the home trade panel, Market
+ * detail, each swap modal) passes the modal page type and offers Market only,
  * unless the form already sits on Limit (a limit order's "Trade again"), so
  * it is never left on Limit without a way back.
  */
 export function shouldShowSwapOrderTypeSelect({
-  isTradePage,
+  pageType,
   swapType,
 }: {
-  isTradePage: boolean;
+  pageType?: EPageType;
   swapType: ESwapTabSwitchType;
 }) {
-  return isTradePage || swapType === ESwapTabSwitchType.LIMIT;
+  return pageType !== EPageType.modal || swapType === ESwapTabSwitchType.LIMIT;
 }
 
 export function getVisibleSwapTabSwitchUpdate({

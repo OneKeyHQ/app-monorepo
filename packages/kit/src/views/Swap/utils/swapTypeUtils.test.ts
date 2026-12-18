@@ -1,3 +1,4 @@
+import { EPageType } from '@onekeyhq/components/src/hocs/PageType/pageType';
 import { ESwapTabSwitchType } from '@onekeyhq/shared/types/swap/types';
 
 import {
@@ -55,79 +56,80 @@ describe('swapTypeUtils', () => {
 
 describe('the Market / Limit switch on each way into the swap form', () => {
   const { SWAP, LIMIT, TWAP } = ESwapTabSwitchType;
-  // Every entry that opens the swap form, by the host it mounts in and the
-  // type it opens on. Only the Trade page mounts without the modal page type.
+  const { modal } = EPageType;
+  // Every entry that opens the swap form, by the page type its host passes
+  // and the type it opens on. Only the Trade page passes no page type.
   const entries: Array<{
     entry: string;
-    isTradePage: boolean;
+    pageType?: EPageType;
     swapType: ESwapTabSwitchType;
     shown: boolean;
   }> = [
     {
       entry: 'Trade page, Market',
-      isTradePage: true,
+      pageType: undefined,
       swapType: SWAP,
       shown: true,
     },
     {
       entry: 'Trade page, Limit',
-      isTradePage: true,
+      pageType: undefined,
       swapType: LIMIT,
       shown: true,
     },
     {
       entry: 'Home trade panel',
-      isTradePage: false,
+      pageType: modal,
       swapType: SWAP,
       shown: false,
     },
     {
       entry: 'Market detail panel',
-      isTradePage: false,
+      pageType: modal,
       swapType: SWAP,
       shown: false,
     },
     {
       entry: 'Market buy and sell',
-      isTradePage: false,
+      pageType: modal,
       swapType: SWAP,
       shown: false,
     },
     {
       entry: 'Wallet Swap button',
-      isTradePage: false,
+      pageType: modal,
       swapType: SWAP,
       shown: false,
     },
     {
       entry: 'Wallet token row',
-      isTradePage: false,
+      pageType: modal,
       swapType: SWAP,
       shown: false,
     },
-    { entry: 'Token detail', isTradePage: false, swapType: SWAP, shown: false },
+    { entry: 'Token detail', pageType: modal, swapType: SWAP, shown: false },
     {
       entry: 'Send and Receive',
-      isTradePage: false,
+      pageType: modal,
       swapType: SWAP,
       shown: false,
     },
     {
       entry: 'Earn, Staking and Borrow',
-      isTradePage: false,
+      pageType: modal,
       swapType: SWAP,
       shown: false,
     },
     {
       entry: 'TWAP order Trade again',
-      isTradePage: false,
+      pageType: modal,
       swapType: TWAP,
       shown: false,
     },
     // Stays offered so the form is never left on Limit without a way back.
     {
       entry: 'Limit order Trade again',
-      isTradePage: false,
+      pageType: modal,
       swapType: LIMIT,
       shown: true,
     },
@@ -135,10 +137,8 @@ describe('the Market / Limit switch on each way into the swap form', () => {
 
   it.each(entries)(
     '$entry: shown is $shown',
-    ({ isTradePage, swapType, shown }) => {
-      expect(shouldShowSwapOrderTypeSelect({ isTradePage, swapType })).toBe(
-        shown,
-      );
+    ({ pageType, swapType, shown }) => {
+      expect(shouldShowSwapOrderTypeSelect({ pageType, swapType })).toBe(shown);
     },
   );
 });
