@@ -4,6 +4,7 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { useHandleAppStateActive } from '@onekeyhq/kit/src/hooks/useHandleAppStateActive';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import { useSwapTwapOrdersAtom } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
+import { isAppVisible } from '@onekeyhq/shared/src/utils/appVisibility';
 import {
   getSwapTwapOrderRetainedAllowance,
   isSwapTwapOrderEnded,
@@ -302,7 +303,11 @@ export function useSwapTwapOrders({
     const scheduleNext = () => {
       if (cancelled) return;
       timer = setTimeout(async () => {
-        await refreshOrders();
+        // Looking for new orders waits until the app is seen again, which
+        // reloads them at once.
+        if (hasOpenOrders || isAppVisible()) {
+          await refreshOrders();
+        }
         scheduleNext();
       }, pollIntervalMs);
     };
@@ -311,7 +316,15 @@ export function useSwapTwapOrders({
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [enabled, isFocused, loading, pollIntervalMs, refreshOrders, userAddress]);
+  }, [
+    enabled,
+    hasOpenOrders,
+    isFocused,
+    loading,
+    pollIntervalMs,
+    refreshOrders,
+    userAddress,
+  ]);
 
   // Coming back to the app should not wait for the next poll. Coming back to
   // the page already reloads through the focus effect above.

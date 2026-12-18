@@ -71,6 +71,10 @@ jest.mock('@onekeyhq/kit/src/hooks/useRouteIsFocused', () => ({
 }));
 let mockOnActiveFromBackground: (() => void) | undefined;
 let mockOnActiveFromBlur: (() => void) | undefined;
+let mockAppVisible = true;
+jest.mock('@onekeyhq/shared/src/utils/appVisibility', () => ({
+  isAppVisible: () => mockAppVisible,
+}));
 jest.mock('@onekeyhq/kit/src/hooks/useHandleAppStateActive', () => ({
   useHandleAppStateActive: (
     onHandler?: () => void,
@@ -492,6 +496,7 @@ describe('TWAP order list reconciliation', () => {
 
 describe('TWAP order list refetching with no open orders', () => {
   beforeEach(() => {
+    mockAppVisible = true;
     jest.resetAllMocks();
     mockStore = createStore();
     mockAddress = order.userAddress;
@@ -520,6 +525,37 @@ describe('TWAP order list refetching with no open orders', () => {
 
     act(() => mockOnActiveFromBlur?.());
     await waitFor(() => expect(mockRefresh).toHaveBeenCalledTimes(4));
+  });
+
+  it('stops looking for new orders while the app is hidden, but not polling open ones', async () => {
+    jest.useFakeTimers();
+    const { rerender } = renderHook(() => useSwapTwapOrders());
+    await waitFor(() => expect(mockRefresh).toHaveBeenCalledTimes(1));
+
+    mockAppVisible = false;
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(3 * 60_000);
+    });
+    expect(mockRefresh).toHaveBeenCalledTimes(1);
+
+    mockAppVisible = true;
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(60_000);
+    });
+    expect(mockRefresh).toHaveBeenCalledTimes(2);
+
+    // An open order keeps its 15-second poll while hidden.
+    mockRefresh.mockResolvedValue([open]);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(60_000);
+    });
+    const calls = mockRefresh.mock.calls.length;
+    mockAppVisible = false;
+    rerender();
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(30_000);
+    });
+    expect(mockRefresh.mock.calls.length).toBe(calls + 2);
   });
 
   it('lets the first load fall back offline when the app comes back meanwhile', async () => {
