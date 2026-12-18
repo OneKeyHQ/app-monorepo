@@ -743,8 +743,9 @@ describe('TWAP order details', () => {
   // The endpoint keeps a started part pending until it fills.
   it('shows the next part and its row as in progress once its window opens', async () => {
     await openUnapproved();
-    const inProgress = ETranslations.device_auth_verifying_component_label;
-    expect(screen.queryByText(inProgress)).toBeNull();
+    const inProgress = () =>
+      screen.queryAllByText(ETranslations.Limit_order_status_open).length;
+    const before = inProgress();
     expect(
       screen.getByText(ETranslations.swap_twap_next_part_in__desc),
     ).toBeTruthy();
@@ -755,10 +756,7 @@ describe('TWAP order details', () => {
     expect(
       screen.queryByText(ETranslations.swap_twap_next_part_in__desc),
     ).toBeNull();
-    expect(screen.getAllByText(inProgress)).toHaveLength(2);
-    expect(
-      screen.getByText(ETranslations.Limit_order_status_open),
-    ).toBeTruthy();
+    expect(inProgress()).toBe(before + 2);
   });
 
   it('does not call a part short of allowance one waiting for a match', async () => {
@@ -774,6 +772,9 @@ describe('TWAP order details', () => {
 
   it('moves on from a part whose window closed before its outcome arrived', async () => {
     await openUnapproved();
+    const inProgress = () =>
+      screen.queryAllByText(ETranslations.Limit_order_status_open).length;
+    const before = inProgress();
 
     mockOffline = true;
     await act(async () => {
@@ -781,9 +782,7 @@ describe('TWAP order details', () => {
     });
     // 00:59: part 1 (23:58-00:58) is over, part 2 runs until 01:58. Only part
     // 2 and the next-part cell read as in progress.
-    expect(
-      screen.getAllByText(ETranslations.device_auth_verifying_component_label),
-    ).toHaveLength(2);
+    expect(inProgress()).toBe(before + 2);
     expect(screen.getByText('Part 2')).toBeTruthy();
     expect(screen.getByText(/ before 01:58$/)).toBeTruthy();
   });
@@ -805,9 +804,10 @@ describe('TWAP order details', () => {
     jest.setSystemTime(new Date(2026, 11, 18, 0, 59));
     await poll();
     expect(screen.getByText('Part 2')).toBeTruthy();
+    // The order badge, part 2 and the next-part cell.
     expect(
-      screen.getAllByText(ETranslations.device_auth_verifying_component_label),
-    ).toHaveLength(2);
+      screen.getAllByText(ETranslations.Limit_order_status_open),
+    ).toHaveLength(3);
     expect(screen.getByText('3 USDT before 01:58')).toBeTruthy();
     expect(screen.getByRole('progressbar').getAttribute('value')).toBe('0');
   });
@@ -821,12 +821,10 @@ describe('TWAP order details', () => {
     });
     expect(screen.getByText('--')).toBeTruthy();
     expect(screen.getByText('Part 6')).toBeTruthy();
+    // Only the order badge: no part is in progress.
     expect(
-      screen.queryByText(ETranslations.device_auth_verifying_component_label),
-    ).toBeNull();
-    expect(
-      screen.getByText(ETranslations.Limit_order_status_open),
-    ).toBeTruthy();
+      screen.getAllByText(ETranslations.Limit_order_status_open),
+    ).toHaveLength(1);
     expect(screen.getByRole('progressbar').getAttribute('value')).toBe('0');
     expect(screen.getByTestId('swap-twap-detail-cancel-btn')).toBeTruthy();
   });

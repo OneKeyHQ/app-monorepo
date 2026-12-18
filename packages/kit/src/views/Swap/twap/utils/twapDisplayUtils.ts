@@ -460,10 +460,6 @@ function formatTwapCountdownDuration(intl: IntlShape, seconds: number): string {
   return seconds < 60 ? `<${label}` : label;
 }
 
-// The running part and its countdown share a label, distinct from an open order.
-const TWAP_PART_IN_PROGRESS_LABEL =
-  ETranslations.device_auth_verifying_component_label;
-
 export function formatTwapNextPartCountdown({
   intl,
   validFromSeconds,
@@ -478,7 +474,7 @@ export function formatTwapNextPartCountdown({
   }
   // A pending part whose window has opened is in progress, not upcoming.
   if (validFromSeconds * 1000 <= nowMs) {
-    return intl.formatMessage({ id: TWAP_PART_IN_PROGRESS_LABEL });
+    return intl.formatMessage({ id: ETranslations.Limit_order_status_open });
   }
   // Only the time left: each part's row already shows its time.
   const secondsLeft = Math.floor(validFromSeconds - nowMs / 1000);
@@ -622,7 +618,7 @@ export function getTwapPartStatusBadgeConfig(
     case ESwapTwapPartStatus.OPEN:
       return {
         badgeType: hasWarning ? 'warning' : 'info',
-        labelKey: TWAP_PART_IN_PROGRESS_LABEL,
+        labelKey: ETranslations.Limit_order_status_open,
       };
     case ESwapTwapPartStatus.CANCELLED:
       return {

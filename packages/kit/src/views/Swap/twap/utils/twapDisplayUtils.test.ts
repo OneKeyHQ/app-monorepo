@@ -116,9 +116,9 @@ describe('twapDisplayUtils', () => {
         fromAmount: '2',
         toAmount: '3',
       };
-      const price = `1 WETH = 0.6667 ${symbol}`;
+      const price = `0.6667 ${symbol}`;
       for (const pair of [sell, buy]) {
-        expect(formatTwapCurrentRate(pair)).toBe(price);
+        expect(formatTwapCurrentRate(pair)).toBe(`1 WETH = ${price}`);
         expect(formatTwapCurrentRate({ ...pair, inverted: true })).toBe(
           `1 ${symbol} = 1.5 WETH`,
         );
@@ -847,42 +847,6 @@ describe('twapDisplayUtils', () => {
       }),
     ).toBe(expected);
   });
-
-  it.each([
-    {
-      locale: 'en',
-      messages: enMessages,
-      running: 'In progress',
-      open: 'Open',
-    },
-    {
-      locale: 'fr-FR',
-      messages: frMessages,
-      running: 'En cours',
-      open: 'Ouvert',
-    },
-    {
-      locale: 'zh-CN',
-      messages: zhMessages,
-      running: '进行中',
-      open: '进行中',
-    },
-  ])(
-    'distinguishes a running part from its open order in $locale',
-    ({ locale, messages, running, open }) => {
-      const intl = createIntl({ locale, messages });
-      const nowMs = 1_700_000_000_000;
-      const countdown = (validFromSeconds: number) =>
-        formatTwapNextPartCountdown({ intl, validFromSeconds, nowMs });
-      expect(countdown(nowMs / 1000)).toBe(running);
-      expect(countdown(nowMs / 1000 - 30 * 60)).toBe(running);
-      const part = getTwapPartStatusBadgeConfig(ESwapTwapPartStatus.OPEN);
-      const order = getTwapOrderStatusBadgeConfig(ESwapTwapOrderStatus.OPEN);
-      expect(intl.formatMessage({ id: part.labelKey })).toBe(running);
-      expect(order.labelKey).toBe(ETranslations.Limit_order_status_open);
-      expect(intl.formatMessage({ id: order.labelKey })).toBe(open);
-    },
-  );
 
   it('only shows unsettled parts in progress within their windows', () => {
     const nowMs = 1_700_000_000_000;
