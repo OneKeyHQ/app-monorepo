@@ -344,8 +344,8 @@ describe('twapDisplayUtils', () => {
     });
   });
 
-  it('evaluates C3 balance and allowance warnings for the next pending part', () => {
-    const baseOrder: ISwapTwapLocalOrder = {
+  describe('funding warnings for cached OPEN parts', () => {
+    const baseOrder = {
       id: 'order-1',
       networkId: 'evm--1',
       userAddress: '0x1111111111111111111111111111111111111111',
@@ -401,43 +401,92 @@ describe('twapDisplayUtils', () => {
           },
         ],
       },
-    };
+    } satisfies ISwapTwapLocalOrder;
 
-    const balanceWarning = evaluateTwapNextPartWarning({
-      order: baseOrder,
-      // Part 4 is running; part 5 starts next.
-      nowMs: 1_700_012_000_000,
-      walletBalance: '8240',
-      allowance: '80000',
-      retainedAllowance: '12000',
-    });
-    expect(balanceWarning?.kind).toBe('balance');
-    expect(balanceWarning?.partNumber).toBe(5);
-    expect(balanceWarning?.deficitDisplayAmount).toBe('11,760 USDC');
-
-    const allowanceWarning = evaluateTwapNextPartWarning({
-      order: baseOrder,
-      nowMs: 1_700_012_000_000,
-      walletBalance: '50000',
-      allowance: '10000',
-      retainedAllowance: '1200000.00004',
-    });
-    expect(allowanceWarning?.kind).toBe('allowance');
-    expect(allowanceWarning?.partNumber).toBe(5);
-    expect(allowanceWarning?.unsoldAmount).toBe('80000');
-    // The approval replaces the allowance that other open orders rely on. Its
-    // amount is neither rounded nor abbreviated.
-    expect(allowanceWarning?.deficitDisplayAmount).toBe('1,280,000.00004 USDC');
-
-    expect(
+    const { lastState } = baseOrder;
+    const [openPart] = lastState.parts;
+    const warningAt = (nowMs: number, parts = lastState.parts) =>
       evaluateTwapNextPartWarning({
-        order: baseOrder,
-        nowMs: 1_700_012_000_000,
-        walletBalance: '25000',
-        allowance: '20000',
+        order: { ...baseOrder, lastState: { ...lastState, parts } },
+        nowMs,
+        walletBalance: '8240',
+        allowance: '80000',
         retainedAllowance: '12000',
-      }),
-    ).toBeUndefined();
+      });
+
+    it('warns about the running OPEN part, not its pending successor', () => {
+      const nowMs = 1_700_012_000_000;
+      expect(warningAt(nowMs)).toMatchObject({
+        kind: 'balance',
+        partNumber: 4,
+        deadline: 1_700_014_400,
+        deficitDisplayAmount: '11,760 USDC',
+      });
+      expect(
+        evaluateTwapNextPartWarning({
+          order: baseOrder,
+          nowMs,
+          walletBalance: '50000',
+          allowance: '10000',
+          retainedAllowance: '1200000.00004',
+        }),
+      ).toMatchObject({
+        kind: 'allowance',
+        partNumber: 4,
+        deadline: 1_700_014_400,
+        unsoldAmount: '80000',
+        // The replacement approval still covers every order, without rounding.
+        deficitDisplayAmount: '1,280,000.00004 USDC',
+      });
+      expect(
+        evaluateTwapNextPartWarning({
+          order: baseOrder,
+          nowMs,
+          walletBalance: '25000',
+          allowance: '20000',
+          retainedAllowance: '12000',
+        }),
+      ).toBeUndefined();
+    });
+
+    it('uses the start before a window and switches parts exactly at its end', () => {
+      expect(warningAt(openPart.validFrom * 1000 - 1)).toMatchObject({
+        partNumber: 4,
+        deadline: openPart.validFrom,
+      });
+      expect(warningAt(openPart.validTo * 1000)).toMatchObject({
+        partNumber: 5,
+        deadline: 1_700_018_000,
+      });
+    });
+
+    it('warns for the final OPEN part up to its exclusive deadline', () => {
+      const lastPart = {
+        ...openPart,
+        index: 6,
+        validFrom: lastState.endTime - lastState.timeBetweenParts,
+        validTo: lastState.endTime,
+      };
+      const end = lastPart.validTo * 1000;
+      expect(warningAt(end - 1, [lastPart])).toMatchObject({
+        partNumber: 6,
+        deadline: lastPart.validTo,
+      });
+      expect(warningAt(end, [lastPart])).toBeUndefined();
+    });
+
+    it.each([
+      [0, 0],
+      [0, 1_700_014_400],
+      [Number.NaN, 1_700_014_400],
+      [1_700_010_800, 0],
+      [1_700_010_800, Infinity],
+      [1_700_018_000, 1_700_014_400],
+    ])('ignores invalid funding windows [%s, %s)', (validFrom, validTo) => {
+      expect(
+        warningAt(1_700_012_000_000, [{ ...openPart, validFrom, validTo }]),
+      ).toBeUndefined();
+    });
   });
 
   it('labels each part from the status the orders endpoint sends', () => {
@@ -569,6 +618,14 @@ describe('twapDisplayUtils', () => {
     expect(fallbackState.partSellAmount).toBe('20000000000');
     const afterApproval = order.createdAt + 3 * 3_600_000;
     expect(getNextTwapWindowTime([order], afterApproval)).toBe(Infinity);
+    expect(
+      evaluateTwapNextPartWarning({
+        order: { ...order, lastState: fallbackState },
+        nowMs: afterApproval,
+        walletBalance: '0',
+        retainedAllowance: '0',
+      }),
+    ).toBeUndefined();
     expect(getTwapDisplayProgress(fallbackState, afterApproval)).toMatchObject({
       currentPartIndex: 1,
       nextPartTime: undefined,
@@ -658,6 +715,7 @@ describe('twapDisplayUtils', () => {
     const minute = 60;
     const hour = 60 * minute;
 
+    expect(countdown(en, 1)).toBe('in <1m');
     expect(countdown(en, 30)).toBe('in <1m');
     expect(countdown(en, 38 * minute)).toBe('in 38m');
     expect(countdown(en, 59 * minute + 30)).toBe('in 1h');
@@ -688,18 +746,45 @@ describe('twapDisplayUtils', () => {
     ).toBe(expected);
   });
 
-  it('shows a part whose window has opened as in progress', () => {
-    const en = createIntl({ locale: 'en', messages: enMessages });
-    const zh = createIntl({ locale: 'zh-CN', messages: zhMessages });
+  it.each([
+    {
+      locale: 'en',
+      messages: enMessages,
+      running: 'In progress',
+      open: 'Open',
+    },
+    {
+      locale: 'fr-FR',
+      messages: frMessages,
+      running: 'En cours',
+      open: 'Ouvert',
+    },
+    {
+      locale: 'zh-CN',
+      messages: zhMessages,
+      running: '进行中',
+      open: '进行中',
+    },
+  ])(
+    'distinguishes a running part from its open order in $locale',
+    ({ locale, messages, running, open }) => {
+      const intl = createIntl({ locale, messages });
+      const nowMs = 1_700_000_000_000;
+      const countdown = (validFromSeconds: number) =>
+        formatTwapNextPartCountdown({ intl, validFromSeconds, nowMs });
+      expect(countdown(nowMs / 1000)).toBe(running);
+      expect(countdown(nowMs / 1000 - 30 * 60)).toBe(running);
+      const part = getTwapPartStatusBadgeConfig(ESwapTwapPartStatus.OPEN);
+      const order = getTwapOrderStatusBadgeConfig(ESwapTwapOrderStatus.OPEN);
+      expect(intl.formatMessage({ id: part.labelKey })).toBe(running);
+      expect(order.labelKey).toBe(ETranslations.Limit_order_status_open);
+      expect(intl.formatMessage({ id: order.labelKey })).toBe(open);
+    },
+  );
+
+  it('only shows unsettled parts in progress within their windows', () => {
     const nowMs = 1_700_000_000_000;
     const nowSeconds = nowMs / 1000;
-    const countdown = (intl: typeof en, validFromSeconds: number) =>
-      formatTwapNextPartCountdown({ intl, validFromSeconds, nowMs });
-
-    expect(countdown(zh, nowSeconds)).toBe('进行中');
-    expect(countdown(zh, nowSeconds - 30 * 60)).toBe('进行中');
-    expect(countdown(en, nowSeconds - 30 * 60)).toBe('Open');
-    expect(countdown(en, nowSeconds + 1)).toBe('in <1m');
 
     const part = (status: ESwapTwapPartStatus, validFrom: number) =>
       getTwapPartDisplayStatus(
@@ -722,7 +807,7 @@ describe('twapDisplayUtils', () => {
     expect(part(ESwapTwapPartStatus.PENDING, nowSeconds - 3600)).toBe(
       ESwapTwapPartStatus.PENDING,
     );
-    // The local placeholder for a new order's first part.
+    // A cached OPEN status still respects its original window.
     expect(part(ESwapTwapPartStatus.OPEN, nowSeconds - 60)).toBe(
       ESwapTwapPartStatus.OPEN,
     );

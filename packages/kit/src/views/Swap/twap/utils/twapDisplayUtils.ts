@@ -460,6 +460,10 @@ function formatTwapCountdownDuration(intl: IntlShape, seconds: number): string {
   return seconds < 60 ? `<${label}` : label;
 }
 
+// The running part and its countdown share a label, distinct from an open order.
+const TWAP_PART_IN_PROGRESS_LABEL =
+  ETranslations.device_auth_verifying_component_label;
+
 export function formatTwapNextPartCountdown({
   intl,
   validFromSeconds,
@@ -474,7 +478,7 @@ export function formatTwapNextPartCountdown({
   }
   // A pending part whose window has opened is in progress, not upcoming.
   if (validFromSeconds * 1000 <= nowMs) {
-    return intl.formatMessage({ id: ETranslations.Limit_order_status_open });
+    return intl.formatMessage({ id: TWAP_PART_IN_PROGRESS_LABEL });
   }
   // Only the time left: each part's row already shows its time.
   const secondsLeft = Math.floor(validFromSeconds - nowMs / 1000);
@@ -606,7 +610,7 @@ export function getTwapPartStatusBadgeConfig(
     case ESwapTwapPartStatus.OPEN:
       return {
         badgeType: hasWarning ? 'warning' : 'info',
-        labelKey: ETranslations.Limit_order_status_open,
+        labelKey: TWAP_PART_IN_PROGRESS_LABEL,
       };
     case ESwapTwapPartStatus.CANCELLED:
       return {
@@ -684,22 +688,21 @@ export function evaluateTwapNextPartWarning({
   if (!state || unsoldAmount === undefined) {
     return undefined;
   }
-  // A part whose window has closed can no longer be funded.
-  const nextPendingPart: ISwapTwapOrderPart | undefined = state.parts.find(
-    (part) =>
-      part.status === ESwapTwapPartStatus.PENDING &&
-      part.validFrom > 0 &&
-      !isTwapPartWindowClosed(part, nowMs),
-  );
-  if (!nextPendingPart) {
+  // Progress can show a placeholder, but a funding deadline needs a real window.
+  const part = getTwapDisplayPart(state, nowMs);
+  if (
+    !part ||
+    !Number.isFinite(part.validFrom) ||
+    !Number.isFinite(part.validTo) ||
+    part.validFrom <= 0 ||
+    part.validTo <= part.validFrom
+  ) {
     return undefined;
   }
-  // A part that has started can still fill until its window closes.
   const deadline =
-    getTwapPartDisplayStatus(nextPendingPart, nowMs) ===
-    ESwapTwapPartStatus.OPEN
-      ? nextPendingPart.validTo
-      : nextPendingPart.validFrom;
+    getTwapPartDisplayStatus(part, nowMs) === ESwapTwapPartStatus.OPEN
+      ? part.validTo
+      : part.validFrom;
   const decimals = order.fromToken.decimals;
   const partSellDecimal = new BigNumber(state.partSellAmount).shiftedBy(
     -decimals,
@@ -714,7 +717,7 @@ export function evaluateTwapNextPartWarning({
       const deficit = partSellDecimal.minus(BigNumber.max(balanceBN, 0));
       return {
         kind: 'balance',
-        partNumber: nextPendingPart.index,
+        partNumber: part.index,
         deadline,
         deficitDisplayAmount: `${formatTwapNumber(deficit, 6)} ${order.fromToken.symbol}`,
         unsoldAmount,
@@ -731,7 +734,7 @@ export function evaluateTwapNextPartWarning({
     if (allowanceBN.isFinite() && allowanceBN.lt(partSellDecimal)) {
       return {
         kind: 'allowance',
-        partNumber: nextPendingPart.index,
+        partNumber: part.index,
         deadline,
         // An approval replaces the allowance, so it has to cover every order.
         // It is granted as shown: no rounding, no abbreviation.
