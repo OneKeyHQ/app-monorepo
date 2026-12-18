@@ -1,3 +1,4 @@
+/* cspell:ignore gbraid gclid wbraid */
 import {
   getInstallReferrerAsync,
   getInstallationTimeAsync,
@@ -27,8 +28,15 @@ const referrerFields = [
   ['utm_term', 'utmTerm'],
 ] as const;
 
+const googleClickIds = ['gclid', 'gbraid', 'wbraid'] as const;
+
 type IParsedReferrer = Partial<
-  Record<(typeof referrerFields)[number][1], string>
+  Record<
+    | (typeof referrerFields)[number][1]
+    | (typeof googleClickIds)[number]
+    | 'gadSource',
+    string
+  >
 >;
 
 function getValidReferrerValue(value: string | null): string | undefined {
@@ -99,25 +107,93 @@ function readFromReferrer<T>({
   }
 }
 
+function completeAdParameters(raw: string): string {
+  if (raw.length <= MAX_REFERRER_LENGTH) {
+    return raw;
+  }
+  // Never treat a partial value as a complete Google Ads click ID.
+  const end = raw.lastIndexOf('&', MAX_REFERRER_LENGTH);
+  const tail = raw.slice(end + 1, MAX_REFERRER_LENGTH);
+  if (!tail.includes('=')) {
+    // A bare encoded query can contain several complete inner parameters.
+    const separator = raw.lastIndexOf('%26', MAX_REFERRER_LENGTH);
+    if (separator > end) {
+      return raw.slice(0, separator);
+    }
+  }
+  return raw.slice(0, Math.max(0, end));
+}
+
+function readCampaignFields(searchParams: URLSearchParams): IParsedReferrer {
+  const parsed: IParsedReferrer = {};
+  for (const [referrerField, eventField] of referrerFields) {
+    const fieldValue = getValidReferrerValue(searchParams.get(referrerField));
+    if (fieldValue) {
+      parsed[eventField] = fieldValue.slice(0, MAX_VALUE_LENGTH);
+    }
+  }
+  return parsed;
+}
+
+// Only bare segments can contain an encoded query. A direct value can
+// legitimately contain escaped ampersands and equals signs.
+function decodeAdSegments(query: string): URLSearchParams {
+  const decoded = query.split('&').flatMap((segment) => {
+    if (segment.includes('=') || !/%3D/i.test(segment)) {
+      return [];
+    }
+    try {
+      return [decodeURIComponent(segment)];
+    } catch {
+      return [];
+    }
+  });
+  return new URLSearchParams(decoded.join('&'));
+}
+
 export function parseGooglePlayInstallReferrer(
   rawReferrer: string,
 ): IParsedReferrer {
-  return readFromReferrer({
-    rawReferrer,
-    read: (searchParams) => {
-      const parsed: IParsedReferrer = {};
-      for (const [referrerField, eventField] of referrerFields) {
-        const fieldValue = getValidReferrerValue(
-          searchParams.get(referrerField),
-        );
-        if (fieldValue) {
-          parsed[eventField] = fieldValue.slice(0, MAX_VALUE_LENGTH);
-        }
-      }
-      return parsed;
-    },
-    isEmpty: (parsed) => Object.keys(parsed).length === 0,
-  });
+  const complete = completeAdParameters(rawReferrer);
+  const direct = new URLSearchParams(complete);
+  const decoded = decodeAdSegments(complete);
+  const readAdField = (key: string) =>
+    getValidReferrerValue(direct.get(key)) ??
+    getValidReferrerValue(decoded.get(key));
+  const ads: IParsedReferrer = {};
+  for (const key of googleClickIds) {
+    const id = readAdField(key);
+    if (id) {
+      ads[key] = id;
+    }
+  }
+  const source = readAdField('gad_source');
+  if (source) {
+    ads.gadSource = source.slice(0, MAX_VALUE_LENGTH);
+  }
+
+  if (Object.keys(ads).length === 0) {
+    return readFromReferrer({
+      rawReferrer,
+      read: readCampaignFields,
+      isEmpty: (parsed) => Object.keys(parsed).length === 0,
+    });
+  }
+
+  // Mixed Play referrers can put the ad tag and campaign in different
+  // segments. Keep the existing bounds for campaign fields.
+  const bounded = rawReferrer.slice(0, MAX_REFERRER_LENGTH);
+  return {
+    // A split percent escape can make the bounded tail undecodable.
+    ...readCampaignFields(decoded),
+    ...(bounded === complete
+      ? {}
+      : readCampaignFields(decodeAdSegments(bounded))),
+    ...readCampaignFields(
+      bounded === complete ? direct : new URLSearchParams(bounded),
+    ),
+    ...ads,
+  };
 }
 
 /**
@@ -240,12 +316,14 @@ export async function readGooglePlayInviteCodeAttribution(
 
 export async function reportGooglePlayInstallAttribution(
   source: IInstallAttributionSource = createInstallAttributionSource(),
+  installationId?: string,
 ): Promise<void> {
   if (await appStorage.getItem(REPORTED_STORAGE_KEY)) {
     return;
   }
 
-  if (!isRecentInstall(await source.getInstallationTime())) {
+  const installationTime = await source.getInstallationTime();
+  if (!isRecentInstall(installationTime)) {
     await markAttributionHandled();
     return;
   }
@@ -256,10 +334,26 @@ export async function reportGooglePlayInstallAttribution(
   }
 
   const referrer = parseGooglePlayInstallReferrer(rawReferrer);
-  if (!referrer.utmSource) {
+  const hasGoogleClickId = googleClickIds.some((key) => referrer[key]);
+  if (!referrer.utmSource && !hasGoogleClickId) {
     return;
   }
 
-  await defaultLogger.app.install.reportGooglePlayInstallAttribution(referrer);
+  if (hasGoogleClickId) {
+    if (!installationId) {
+      return;
+    }
+    // A lost acknowledgement or failed marker write can replay this install.
+    const installedAt = installationTime.getTime();
+    await defaultLogger.app.install.reportGooglePlayInstallAttribution({
+      ...referrer,
+      $insertId: `google_ads_install_attr:${installationId}:${installedAt}`,
+      $timestamp: installedAt,
+    });
+  } else {
+    await defaultLogger.app.install.reportGooglePlayInstallAttribution(
+      referrer,
+    );
+  }
   await markAttributionHandled();
 }
