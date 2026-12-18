@@ -2,7 +2,7 @@
 
 import type { ReactNode } from 'react';
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import type {
   IFetchLimitOrderRes,
@@ -22,6 +22,25 @@ const NOON = new Date(2026, 11, 10, 12).getTime();
 let mockTrades: ISwapTxHistory[] = [];
 let mockLimitOrders: IFetchLimitOrderRes[] = [];
 let mockShowLimitOrders = true;
+// The app hands the same intl and navigation objects to every render.
+const mockIntl = { formatMessage: ({ id }: { id: string }) => id };
+const mockNavigation = {};
+const mockTradeRowRender = jest.fn();
+// Limit orders arrive through a subscribed atom, so a write re-renders the
+// list from inside without its parent rendering.
+const mockLimitOrderListeners = new Set<() => void>();
+const mockSubscribeLimitOrders = (listener: () => void) => {
+  mockLimitOrderListeners.add(listener);
+  return () => {
+    mockLimitOrderListeners.delete(listener);
+  };
+};
+function writeLimitOrders(orders: IFetchLimitOrderRes[]) {
+  act(() => {
+    mockLimitOrders = orders;
+    mockLimitOrderListeners.forEach((listener) => listener());
+  });
+}
 
 jest.mock('@onekeyhq/components', () => {
   const Stack = ({ children }: { children?: ReactNode }) => (
@@ -60,7 +79,7 @@ jest.mock('@onekeyhq/components', () => {
   };
 });
 jest.mock('react-intl', () => ({
-  useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
+  useIntl: () => mockIntl,
 }));
 jest.mock('@onekeyhq/kit/src/components/ListItem', () => ({}));
 jest.mock('@onekeyhq/kit/src/components/NotificationEnableAlert', () => ({
@@ -68,12 +87,23 @@ jest.mock('@onekeyhq/kit/src/components/NotificationEnableAlert', () => ({
 }));
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
   __esModule: true,
-  default: () => ({}),
+  default: () => mockNavigation,
 }));
-jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
-  useNotificationsAtom: () => [{}],
-  useInAppNotificationAtom: () => [{ swapLimitOrders: mockLimitOrders }],
-}));
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => {
+  const { useSyncExternalStore } =
+    jest.requireActual<typeof import('react')>('react');
+  return {
+    useNotificationsAtom: () => [{}],
+    useInAppNotificationAtom: () => [
+      {
+        swapLimitOrders: useSyncExternalStore(
+          mockSubscribeLimitOrders,
+          () => mockLimitOrders,
+        ),
+      },
+    ],
+  };
+});
 jest.mock('../../hooks/useSwapLocalDataVisibility', () => ({
   useSwapLimitOrdersLocalDataVisibility: () => ({
     shouldShowSwapLimitOrders: mockShowLimitOrders,
@@ -87,13 +117,20 @@ jest.mock('./SwapHistoryTradeAgainContext', () => ({
 }));
 jest.mock('./SwapHistoryClearButton', () => ({
   __esModule: true,
-  default: () => <b>clear</b>,
+  default: ({
+    scope,
+    triggerVariant,
+  }: {
+    scope: string;
+    triggerVariant: string;
+  }) => <b>{`clear ${scope} ${triggerVariant}`}</b>,
 }));
 jest.mock('../../components/SwapTxHistoryListCell', () => ({
   __esModule: true,
-  default: ({ item }: { item: ISwapTxHistory }) => (
-    <i>{item.swapInfo.orderId}</i>
-  ),
+  default: ({ item }: { item: ISwapTxHistory }) => {
+    mockTradeRowRender(item.swapInfo.orderId);
+    return <i>{item.swapInfo.orderId}</i>;
+  },
   SwapLimitOrderHistoryListCell: ({
     item,
     onClickCell,
@@ -144,6 +181,7 @@ describe('SwapMarketHistoryList', () => {
       limitOrder('open', NOON, ESwapLimitOrderStatus.OPEN),
       limitOrder('expired', NOON - DAY, ESwapLimitOrderStatus.EXPIRED),
     ];
+    mockTradeRowRender.mockClear();
   });
 
   it('puts finished limit orders among the trades of their day', () => {
@@ -175,11 +213,56 @@ describe('SwapMarketHistoryList', () => {
       <SwapMarketHistoryList onLimitOrderPress={jest.fn()} clearScope="swap" />
     );
     const view = render(list);
-    expect(screen.queryAllByText('clear')).toHaveLength(1);
+    expect(screen.queryAllByText('clear swap icon')).toHaveLength(1);
     view.unmount();
     mockTrades = [];
     render(list);
     expect(sections()).toEqual([['filled'], ['expired']]);
-    expect(screen.queryByText('clear')).toBeNull();
+    expect(screen.queryByText('clear swap icon')).toBeNull();
+  });
+
+  // A full history is 300 trades laid out inside the page, so drawing them
+  // again on unrelated updates made every tap on iPad wait.
+  it('does not draw the trades again when its parent renders', () => {
+    const onLimitOrderPress = jest.fn();
+    const view = render(
+      <SwapMarketHistoryList
+        onLimitOrderPress={onLimitOrderPress}
+        clearScope="swap"
+      />,
+    );
+    mockTradeRowRender.mockClear();
+    view.rerender(
+      <SwapMarketHistoryList
+        onLimitOrderPress={onLimitOrderPress}
+        clearScope="swap"
+      />,
+    );
+    expect(mockTradeRowRender).not.toHaveBeenCalled();
+  });
+
+  it('does not draw the trades again for an equal copy of the limit orders', () => {
+    render(<SwapMarketHistoryList onLimitOrderPress={jest.fn()} />);
+    mockTradeRowRender.mockClear();
+    writeLimitOrders(mockLimitOrders.map((order) => ({ ...order })));
+    expect(mockTradeRowRender).not.toHaveBeenCalled();
+  });
+
+  it('shows a limit order once it finishes and opens the latest copy', () => {
+    const onLimitOrderPress = jest.fn();
+    render(<SwapMarketHistoryList onLimitOrderPress={onLimitOrderPress} />);
+    const finished = mockLimitOrders.map((order) =>
+      order.orderId === 'open'
+        ? { ...order, status: ESwapLimitOrderStatus.FULFILLED }
+        : order,
+    );
+    writeLimitOrders(finished);
+    expect(sections()).toEqual([
+      ['pending'],
+      ['late', 'filled', 'open', 'early'],
+      ['expired'],
+    ]);
+    fireEvent.click(screen.getByText('open'));
+    expect(onLimitOrderPress).toHaveBeenCalledWith(finished[1]);
   });
 });
