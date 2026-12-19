@@ -75,8 +75,10 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => ({
 jest.mock('../EarnTotalEarned/useEarnAccountTotalEarned', () => ({
   useEarnAccountTotalEarned: () => ({}),
 }));
+// What the page's token lists read, as the tests set it
+const mockAssets = jest.fn((): Record<string, unknown> => ({}));
 jest.mock('./useEarnPageAvailableAssets', () => ({
-  useEarnPageAvailableAssets: () => ({}),
+  useEarnPageAvailableAssets: () => mockAssets(),
 }));
 jest.mock('./earnNetWorthStore', () => ({
   getHomeNetWorthAccountKey: () => 'account',
@@ -165,6 +167,8 @@ function markets(loans: ReturnType<typeof loan>[] = []) {
 }
 
 const mockMarkets = jest.fn(markets);
+// What the holdings read adds, as the tests set it
+const mockHold = jest.fn((): Record<string, unknown> => ({}));
 
 jest.mock('./useEarnDesktopHoldData', () => ({
   useEarnDesktopOpenHoldRow: jest.fn(),
@@ -173,7 +177,12 @@ jest.mock('./useEarnDesktopHoldData', () => ({
     marketList: [],
     accountMarkets: mockMarkets(),
     wallet: { isLoaded: true },
-    hold: { rows: [], isLoaded: true, isDisplayUnavailable: true },
+    hold: {
+      rows: [],
+      isLoaded: true,
+      isDisplayUnavailable: true,
+      ...mockHold(),
+    },
     lending: {
       lendingTotal: 0,
       interest24h: 0,
@@ -250,6 +259,56 @@ const position = (
 beforeEach(() => {
   jest.mocked(publishHomeNetWorth).mockClear();
   mockMarkets.mockReturnValue(markets());
+  mockAssets.mockReturnValue({});
+  mockHold.mockReturnValue({});
+});
+
+// OK-69806: tokens that could not be read were said twice on a wide screen,
+// over the tabs and in the Earn tab's list, each with a Retry of its own
+describe('the line over the tabs for a read that failed', () => {
+  const retryAssets = jest.fn(async () => undefined);
+  const retryHold = jest.fn(async () => undefined);
+
+  beforeEach(() => {
+    retryAssets.mockClear();
+    retryHold.mockClear();
+  });
+
+  it("leaves tokens the Earn tab's list is missing to that list's own Retry", () => {
+    mockAssets.mockReturnValue({
+      hasAssetError: true,
+      hasMissingAssetError: true,
+      retryAssets,
+    });
+    render(<Home />);
+    expect(screen.getByText('Earn panel')).toBeTruthy();
+    expect(screen.queryByTestId('earn-assets-retry')).toBeNull();
+  });
+
+  it('says holdings that could not be read, and reads only those again', () => {
+    mockAssets.mockReturnValue({
+      hasAssetError: true,
+      hasMissingAssetError: true,
+      retryAssets,
+    });
+    mockHold.mockReturnValue({ failedSymbols: ['SOL'], retry: retryHold });
+    render(<Home />);
+    fireEvent.click(screen.getByTestId('earn-assets-retry'));
+    expect(retryHold).toHaveBeenCalledTimes(1);
+    expect(retryAssets).not.toHaveBeenCalled();
+  });
+
+  it('says a refresh of the tokens that failed while the list keeps its rows, as that list does not', () => {
+    mockAssets.mockReturnValue({
+      hasAssetError: true,
+      hasMissingAssetError: false,
+      retryAssets,
+    });
+    render(<Home />);
+    fireEvent.click(screen.getByTestId('earn-assets-retry'));
+    expect(retryAssets).toHaveBeenCalledTimes(1);
+    expect(retryHold).not.toHaveBeenCalled();
+  });
 });
 
 it('keeps loaded positions but withholds incomplete totals until retry succeeds', () => {

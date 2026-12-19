@@ -165,6 +165,32 @@ jest.mock('../NetworkFilterControl', () => ({
     </select>
   ),
 }));
+jest.mock('../EarnListEmptyState', () => ({
+  EarnEmptyFrame: ({
+    testID,
+    kind,
+    title,
+    action,
+  }: {
+    testID?: string;
+    kind?: string;
+    title: string;
+    action?: { testID?: string; label: string; onPress?: () => void };
+  }) => (
+    <div data-testid={testID} data-kind={kind}>
+      {title}
+      {action ? (
+        <button
+          type="button"
+          data-testid={action.testID}
+          onClick={action.onPress}
+        >
+          {action.label}
+        </button>
+      ) : null}
+    </div>
+  ),
+}));
 jest.mock('./EarnDesktopSearchEmpty', () => ({
   EarnDesktopEmptyPlaceholder: () => null,
   EarnDesktopSearchEmpty: ({
@@ -459,8 +485,10 @@ it('resets the pickers to the list as it opens, the table keeping its header', (
   });
   expect(screen.getByTestId('earn-desktop-loan-usdc-eth')).toBeTruthy();
   fireEvent.change(getCollateral(), { target: { value: 'eth' } });
-  // Nothing matches: the header stays over the rows' shapes
-  expect(screen.getByTestId('earn-desktop-loans-empty')).toBeTruthy();
+  // Nothing matches: the header stays over the miss
+  expect(screen.getByTestId('earn-desktop-loans-empty').dataset.kind).toBe(
+    'miss',
+  );
   expect(screen.getByTestId('earn-desktop-loans-sort-net')).toBeTruthy();
   expect(screen.getByText('global.search_no_results_title')).toBeTruthy();
   fireEvent.click(screen.getByTestId('earn-desktop-loans-reset-filters'));
@@ -473,7 +501,10 @@ it('resets the pickers to the list as it opens, the table keeping its header', (
 it('offers no Reset where it would change nothing', () => {
   jest.mocked(buildLoanPairs).mockReturnValue([usdcEth]);
   render(<EarnDesktopBorrowTab {...baseProps} />);
-  expect(screen.getByTestId('earn-desktop-loans-empty')).toBeTruthy();
+  // The pickers as they open leave no pair: a miss with nothing to reset
+  expect(screen.getByTestId('earn-desktop-loans-empty').dataset.kind).toBe(
+    'miss',
+  );
   expect(screen.getByTestId('earn-desktop-loans-sort-net')).toBeTruthy();
   expect(screen.queryByTestId('earn-desktop-loans-reset-filters')).toBeNull();
 });

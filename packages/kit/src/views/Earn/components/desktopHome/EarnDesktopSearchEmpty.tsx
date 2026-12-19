@@ -1,22 +1,18 @@
-import type { ReactNode } from 'react';
-
 import { useIntl } from 'react-intl';
 
-import { Button } from '@onekeyhq/components';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 
 import { EarnEmptyFrame, EarnEmptyPlaceholder } from '../EarnListEmptyState';
 
 export const EarnDesktopEmptyPlaceholder = EarnEmptyPlaceholder;
 
+/** A search that found nothing, with the way back to the whole list */
 export function EarnDesktopSearchEmpty({
-  children,
   onClear,
   query,
   kind,
   testID,
 }: {
-  children: ReactNode;
   onClear: () => void;
   query: string;
   kind: 'tokens' | 'pairs';
@@ -25,7 +21,7 @@ export function EarnDesktopSearchEmpty({
   const intl = useIntl();
   return (
     <EarnEmptyFrame
-      ghost={children}
+      kind="miss"
       title={intl.formatMessage(
         {
           id:
@@ -35,16 +31,13 @@ export function EarnDesktopSearchEmpty({
         },
         { query: query.trim() },
       )}
-      action={
-        <Button
-          testID={testID}
-          size="small"
-          variant="secondary"
-          onPress={onClear}
-        >
-          {intl.formatMessage({ id: ETranslations.earn_clear_search__action })}
-        </Button>
-      }
+      action={{
+        testID,
+        label: intl.formatMessage({
+          id: ETranslations.earn_clear_search__action,
+        }),
+        onPress: onClear,
+      }}
     />
   );
 }
