@@ -169,16 +169,23 @@ function HeaderStatRows({
 export function InformationPanel({
   mobileDetailKind,
   pendingMarketAsset,
+  isTokenDetailRequestPending,
 }: {
   mobileDetailKind?: IMarketMobileDetailKind;
   pendingMarketAsset?: IMarketTokenDetailRouteParams['pendingMarketAsset'];
+  isTokenDetailRequestPending?: boolean;
 }) {
   const intl = useIntl();
   const currencyInfo = useCurrency();
   const shouldReserveConvertedPrice =
     platformEnv.isNative && currencyInfo.id !== 'usd';
-  const { tokenDetail, networkId, isPreviewTokenDetail, isStockToken } =
-    useMarketDetailDisplayData();
+  const {
+    tokenDetail,
+    networkId,
+    isPreviewTokenDetail,
+    isStockToken,
+    isLoading,
+  } = useMarketDetailDisplayData();
   const btcMetadata = useBtcMetadataContext();
   const isMobileLayout = platformEnv.isNative || mobileDetailKind !== undefined;
   // Read before the early returns below; only the mobile header shows it.
@@ -199,7 +206,21 @@ export function InformationPanel({
     return <StockMobilePriceHeader />;
   }
 
-  if (!tokenDetail && !pendingMarketAsset) {
+  const hasPendingQuote =
+    pendingMarketAsset !== undefined &&
+    (pendingMarketAsset.price !== undefined ||
+      pendingMarketAsset.change24h !== undefined);
+  const isAwaitingQuoteForPreview =
+    isPreviewTokenDetail &&
+    tokenDetail?.price === undefined &&
+    tokenDetail?.priceChange24hPercent === undefined &&
+    (isTokenDetailRequestPending ?? isLoading);
+
+  if (
+    pendingMarketAsset
+      ? !hasPendingQuote
+      : !tokenDetail || isAwaitingQuoteForPreview
+  ) {
     return (
       <InformationPanelSkeleton
         showConvertedPrice={shouldReserveConvertedPrice}

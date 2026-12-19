@@ -5,9 +5,14 @@
  * the truth would show the user stale or masked state for as long as the
  * background runtime takes to correct it.
  */
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
+
 import { MMKV_MIGRATION_COMPLETE_KEY } from './jotaiStorageConsts';
 
+const JOTAI_MIGRATION_REPORT_KEY = '__mmkv_migration_report_v1__';
+
 const storedValues = new Map<string, string>();
+const throwingKeys = new Set<string>();
 let masking = false;
 const jotaiInitFromUi = jest.fn(() => Promise.resolve());
 
@@ -16,7 +21,12 @@ jest.mock(
   () => ({
     __esModule: true,
     default: {
-      getString: (key: string) => storedValues.get(key),
+      getString: (key: string) => {
+        if (throwingKeys.has(key)) {
+          throw new OneKeyLocalError(`read error for ${key}`);
+        }
+        return storedValues.get(key);
+      },
       getNumber: () => undefined,
       getBoolean: () => undefined,
       set: (key: string, value: string) => storedValues.set(key, String(value)),
@@ -55,6 +65,7 @@ describe('hydrateJotaiFromNativeStorage', () => {
   beforeEach(() => {
     jest.resetModules();
     storedValues.clear();
+    throwingKeys.clear();
     masking = false;
     jotaiInitFromUi.mockClear();
   });
@@ -69,7 +80,10 @@ describe('hydrateJotaiFromNativeStorage', () => {
 
     const result = await hydrate();
 
-    expect(result).toEqual({ hydrated: true, atomCount: 1 });
+    expect(result).toEqual({
+      hydrated: true,
+      atomCount: 1,
+    });
     expect(jotaiInitFromUi).toHaveBeenCalledWith({
       states: { settingsPersistAtom: { theme: 'dark' } },
       useSnapshotInjection: true,
@@ -127,10 +141,146 @@ describe('hydrateJotaiFromNativeStorage', () => {
     storedValues.set('g_states_v5:currencyPersistAtom', JSON.stringify('usd'));
     const hydrate = await loadSubject();
 
-    expect(await hydrate()).toEqual({ hydrated: true, atomCount: 1 });
+    expect(await hydrate()).toEqual({
+      hydrated: true,
+      atomCount: 1,
+    });
     expect(jotaiInitFromUi).toHaveBeenCalledWith({
       states: { currencyPersistAtom: 'usd' },
       useSnapshotInjection: true,
+    });
+  });
+
+  it.each([
+    [
+      'corrupt passwordPersistAtom JSON',
+      () => storedValues.set('g_states_v5:passwordPersistAtom', '{broken'),
+    ],
+    [
+      'corrupt passwordPersistManualLockStateAtom JSON',
+      () =>
+        storedValues.set(
+          'g_states_v5:passwordPersistManualLockStateAtom',
+          '{broken',
+        ),
+    ],
+    [
+      'null passwordPersistAtom payload',
+      () => storedValues.set('g_states_v5:passwordPersistAtom', 'null'),
+    ],
+    [
+      'passwordPersistAtom missing boolean isPasswordSet',
+      () => storedValues.set('g_states_v5:passwordPersistAtom', '{}'),
+    ],
+    [
+      'passwordPersistAtom missing finite appLockDuration',
+      () =>
+        storedValues.set(
+          'g_states_v5:passwordPersistAtom',
+          JSON.stringify({ isPasswordSet: true }),
+        ),
+    ],
+    [
+      'passwordPersistManualLockStateAtom missing boolean manualLocking',
+      () =>
+        storedValues.set(
+          'g_states_v5:passwordPersistManualLockStateAtom',
+          '{}',
+        ),
+    ],
+    [
+      'passwordPersistManualLockStateAtom with non-boolean truthy manualLocking',
+      () =>
+        storedValues.set(
+          'g_states_v5:passwordPersistManualLockStateAtom',
+          JSON.stringify({ manualLocking: 1 }),
+        ),
+    ],
+    [
+      'read error on passwordPersistAtom',
+      () => throwingKeys.add('g_states_v5:passwordPersistAtom'),
+    ],
+    [
+      'read error on passwordPersistManualLockStateAtom',
+      () => throwingKeys.add('g_states_v5:passwordPersistManualLockStateAtom'),
+    ],
+    [
+      'degraded migration report with failed enumeration',
+      () =>
+        storedValues.set(
+          JOTAI_MIGRATION_REPORT_KEY,
+          JSON.stringify({
+            status: 'degraded',
+            enumerationStatus: 'failed',
+            failures: [],
+          }),
+        ),
+    ],
+    [
+      'degraded migration report with a failed lock-control key',
+      () =>
+        storedValues.set(
+          JOTAI_MIGRATION_REPORT_KEY,
+          JSON.stringify({
+            status: 'degraded',
+            enumerationStatus: 'complete',
+            failures: [{ key: 'g_states_v5:passwordPersistAtom' }],
+          }),
+        ),
+    ],
+    [
+      'unreadable migration report',
+      () => storedValues.set(JOTAI_MIGRATION_REPORT_KEY, '{broken'),
+    ],
+  ])(
+    'refuses fast hydration on %s so startup awaits background reconciliation',
+    async (_label, configureFailure) => {
+      storedValues.set(MMKV_MIGRATION_COMPLETE_KEY, '1');
+      storedValues.set(
+        'g_states_v5:settingsPersistAtom',
+        JSON.stringify({ theme: 'dark' }),
+      );
+      configureFailure();
+      const hydrate = await loadSubject();
+
+      expect(await hydrate()).toEqual({
+        hydrated: false,
+        atomCount: 0,
+        reason: 'store-unavailable',
+      });
+      expect(jotaiInitFromUi).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    [
+      'complete migration report',
+      { status: 'complete', enumerationStatus: 'complete', failures: [] },
+    ],
+    [
+      'degraded migration report affecting only unrelated keys',
+      {
+        status: 'degraded',
+        enumerationStatus: 'complete',
+        failures: [{ key: 'g_states_v5:settingsPersistAtom' }],
+      },
+    ],
+  ])('hydrates on %s when lock records are valid', async (_label, report) => {
+    storedValues.set(MMKV_MIGRATION_COMPLETE_KEY, '1');
+    storedValues.set(JOTAI_MIGRATION_REPORT_KEY, JSON.stringify(report));
+    storedValues.set(
+      'g_states_v5:passwordPersistAtom',
+      JSON.stringify({ isPasswordSet: false, appLockDuration: 0 }),
+    );
+    storedValues.set(
+      'g_states_v5:passwordPersistManualLockStateAtom',
+      JSON.stringify({ manualLocking: false }),
+    );
+    const hydrate = await loadSubject();
+
+    expect(await hydrate()).toEqual({
+      hydrated: true,
+      atomCount: 2,
     });
   });
 });
