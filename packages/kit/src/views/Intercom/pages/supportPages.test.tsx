@@ -859,6 +859,26 @@ it('offers Sifu coaching under the new conversation card on Home only', async ()
   expect(screen.queryByTestId('support-sifu')).toBeNull();
 });
 
+it('opens the Sifu page once for a press of Enter or Space', async () => {
+  mockRoute.name = 'IntercomHome';
+  render(<SupportScreen />);
+  await screen.findByTestId('support-conversation-42');
+  const sifu = screen.getByTestId('support-sifu');
+  expect(sifu.getAttribute('tabindex')).toBe('0');
+  jest.mocked(openUrlExternal).mockClear();
+  fireEvent.keyDown(sifu, { key: 'Tab' });
+  expect(openUrlExternal).not.toHaveBeenCalled();
+  fireEvent.keyDown(sifu, { key: 'Enter' });
+  // Held down, the key repeats.
+  fireEvent.keyDown(sifu, { key: 'Enter', repeat: true });
+  expect(openUrlExternal).toHaveBeenCalledTimes(1);
+  fireEvent.keyDown(sifu, { key: ' ' });
+  expect(openUrlExternal).toHaveBeenCalledTimes(2);
+  expect(openUrlExternal).toHaveBeenLastCalledWith(
+    'https://onekey.so/products/onekey-sifu?utm_source=app_support_hub',
+  );
+});
+
 it('marks an unread conversation and the messages tab with the same red dot', async () => {
   mockUnread = 1;
   mockRoute.name = 'IntercomHome';

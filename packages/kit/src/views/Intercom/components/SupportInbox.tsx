@@ -119,6 +119,20 @@ const SIFU_DARK_FADE_ALPHA = [
   1, 1, 0.965, 0.867, 0.719, 0.539, 0.348, 0.175, 0.049, 0,
 ] as const;
 
+const openSifu = () => openUrlExternal(SIFU_URL);
+// On web a Stack with a press is left out of the tab order, and Enter and
+// Space don't press it.
+const openSifuByKey = (event: {
+  key: string;
+  repeat?: boolean;
+  preventDefault: () => void;
+}) => {
+  if (event.key !== 'Enter' && event.key !== ' ') return;
+  event.preventDefault();
+  // A held key repeats; one press opens one page.
+  if (!event.repeat) openSifu();
+};
+
 // A 6-digit hex color, such as the card's surface, at an opacity.
 function withAlpha(color: string, alpha: number) {
   const rgb = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(color);
@@ -146,7 +160,7 @@ function SupportSifuBanner() {
     <YStack
       testID="support-sifu"
       role="button"
-      onPress={() => openUrlExternal(SIFU_URL)}
+      onPress={openSifu}
       onHoverIn={() => setHovered(true)}
       onHoverOut={() => setHovered(false)}
       onPressIn={() => setPressed(true)}
@@ -158,6 +172,9 @@ function SupportSifuBanner() {
       {...CARD_STYLE}
       focusable
       focusVisibleStyle={CARD_PRESS_STYLE.focusVisibleStyle}
+      {...(platformEnv.isNative
+        ? null
+        : { tabIndex: 0, onKeyDown: openSifuByKey })}
     >
       <Image
         pointerEvents="none"
