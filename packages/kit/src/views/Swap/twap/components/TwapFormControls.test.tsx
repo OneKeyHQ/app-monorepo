@@ -1,25 +1,61 @@
 /** @jest-environment jsdom */
 import { useState } from 'react';
-import type { PropsWithChildren } from 'react';
+import type { ButtonHTMLAttributes, PropsWithChildren, ReactNode } from 'react';
 
 import { fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 
+import mockMessages from '@onekeyhq/shared/src/locale/json/zh_CN.json';
 import { ESwapTwapFormError } from '@onekeyhq/shared/src/utils/swapTwapUtils';
+import type { ISwapTwapQuoteResult } from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
 import {
-  TwapProviderAndActionSection,
+  TwapActionSection,
+  TwapPriceProtectionCard,
+  TwapRateProviderRow,
   TwapScheduleControls,
 } from './TwapFormControls';
-import { showTwapSchedulePreviewSheet } from './TwapSchedulePreview';
+
+// Keep the real IconButton's keyboard handling, including its hotKey default.
+jest.mock('../../../../../../components/src/primitives', () => ({
+  ButtonFrame: ({
+    'aria-label': label,
+    onKeyDown,
+    onPress,
+    testID,
+  }: ButtonHTMLAttributes<HTMLButtonElement> & {
+    onPress?: () => void;
+    testID?: string;
+  }) => (
+    <button
+      type="button"
+      aria-label={label}
+      data-testid={testID}
+      onKeyDown={onKeyDown}
+      onClick={onPress}
+    />
+  ),
+  getSharedButtonStyles: () => ({}),
+  Icon: () => null,
+}));
+jest.mock(
+  '../../../../../../components/src/primitives/Button/GlassHeaderContext',
+  () => ({ useInGlassHeader: () => false }),
+);
 
 jest.mock('@onekeyhq/components', () => {
+  const { forwardRef, useState: useMockState } =
+    jest.requireActual<typeof import('react')>('react');
+  const { IconButton } = jest.requireActual<
+    typeof import('../../../../../../components/src/actions/IconButton')
+  >('../../../../../../components/src/actions/IconButton');
   function MockBox({
     children,
     onPress,
   }: PropsWithChildren<{ onPress?: () => void }>) {
     return onPress ? (
-      <div role="button" tabIndex={0} onClick={onPress} onKeyDown={onPress}>
+      <div role="presentation" onClick={onPress}>
         {children}
       </div>
     ) : (
@@ -29,24 +65,43 @@ jest.mock('@onekeyhq/components', () => {
   function MockText({ children }: PropsWithChildren) {
     return <span>{children}</span>;
   }
-  function MockInput({
-    testID,
-    value,
-    onChangeText,
-    onBlur,
-  }: {
-    testID?: string;
-    value?: string;
-    onChangeText?: (text: string) => void;
-    onBlur?: () => void;
-  }) {
+  const MockInput = forwardRef<
+    HTMLInputElement,
+    {
+      testID?: string;
+      value?: string;
+      onChangeText?: (text: string) => void;
+      onBlur?: () => void;
+    }
+  >(function MockInput({ testID, value, onChangeText, onBlur }, ref) {
     return (
       <input
+        ref={ref}
         data-testid={testID}
         value={value ?? ''}
         onChange={(event) => onChangeText?.(event.target.value)}
         onBlur={() => onBlur?.()}
       />
+    );
+  });
+  function MockTooltip({
+    triggerProps: { testID, ...triggerProps },
+    renderContent,
+  }: {
+    triggerProps: { testID: string; 'aria-label'?: string; hotKey?: boolean };
+    renderContent: ReactNode;
+  }) {
+    const [open, setOpen] = useMockState(false);
+    return (
+      <>
+        <IconButton
+          icon="InfoCircleOutline"
+          testID={testID}
+          {...triggerProps}
+          onPress={() => setOpen(true)}
+        />
+        {open ? renderContent : null}
+      </>
     );
   }
   function MockSelect({
@@ -65,6 +120,7 @@ jest.mock('@onekeyhq/components', () => {
     Image: () => null,
     Input: MockInput,
     Notice: MockBox,
+    Popover: { Tooltip: MockTooltip },
     Select: MockSelect,
     SizableText: MockText,
     Stack: MockBox,
@@ -76,7 +132,8 @@ jest.mock('@onekeyhq/components', () => {
 
 jest.mock('react-intl', () => ({
   useIntl: () => ({
-    formatMessage: ({ id }: { id: string }) => id,
+    formatMessage: ({ id }: { id: string }) =>
+      id === 'swap_twap_price_protection__title' ? mockMessages[id] : id,
     formatNumber: (value: number) => String(value),
   }),
 }));
@@ -100,8 +157,17 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/accountSelector', () => ({
 }));
 
 const mockRecipientSetting = jest.fn(() => [false]);
-jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
-  useSwapRecipientAddressSetting: () => mockRecipientSetting(),
+jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => {
+  const { useState: useMockState } =
+    jest.requireActual<typeof import('react')>('react');
+  return {
+    useSwapRecipientAddressSetting: () => mockRecipientSetting(),
+    useSwapTwapRateInvertedAtom: () => useMockState(false),
+  };
+});
+
+jest.mock('../../components/SwapRefreshButton', () => ({
+  SwapRefreshButtonBase: () => null,
 }));
 
 const mockRecipientInfo = jest.fn<
@@ -111,10 +177,6 @@ const mockRecipientInfo = jest.fn<
 jest.mock('../../hooks/useSwapAccount', () => ({
   useSwapAddressInfo: () => ({ address: undefined }),
   useSwapRecipientAddressInfo: () => mockRecipientInfo(),
-}));
-
-jest.mock('./TwapSchedulePreview', () => ({
-  showTwapSchedulePreviewSheet: jest.fn(),
 }));
 
 function ControlledTwapSchedule({
@@ -289,7 +351,95 @@ describe('TwapScheduleControls parts input', () => {
   });
 });
 
-describe('TwapProviderAndActionSection schedule sheet', () => {
+describe('TwapPriceProtectionCard', () => {
+  const title = mockMessages.swap_twap_price_protection__title;
+  const description = 'swap_twap_price_protection__desc';
+
+  function renderCard() {
+    render(
+      <TwapPriceProtectionCard
+        priceProtectionPercent={5}
+        protectionTier={{ defaultPercent: 5, confirmAbovePercent: 20 }}
+        onPriceProtectionChange={jest.fn()}
+        priceProtectionConfirmed={false}
+        onPriceProtectionConfirmedChange={jest.fn()}
+      />,
+    );
+    return screen.getByTestId('swap-twap-protection-input');
+  }
+
+  it.each(['{Enter}', '[Space]'])(
+    'opens the localized explanation with %s without focusing the field',
+    async (key) => {
+      const user = userEvent.setup();
+      const input = renderCard();
+      const onFocus = jest.fn();
+      input.addEventListener('focus', onFocus);
+      const trigger = screen.getByRole('button', { name: title });
+      await user.tab();
+      expect(document.activeElement).toBe(trigger);
+      expect(screen.queryByText(description)).toBeNull();
+      await user.keyboard(key);
+      expect(await screen.findByText(description)).toBeTruthy();
+      expect(onFocus).not.toHaveBeenCalled();
+    },
+  );
+
+  it('edits from anywhere on the row, except the info icon and popover', async () => {
+    const input = renderCard();
+    fireEvent.click(screen.getByTestId('swap-twap-protection-info'));
+    fireEvent.click(await screen.findByText(description));
+    expect(document.activeElement).not.toBe(input);
+
+    fireEvent.click(screen.getByText(title));
+    expect(document.activeElement).toBe(input);
+  });
+});
+
+describe('TwapRateProviderRow', () => {
+  const weth = { networkId: 'evm--1', symbol: 'WETH', price: '1' };
+  const usdc = { networkId: 'evm--1', symbol: 'USDC', price: '1' };
+  const row = (quote?: Partial<ISwapTwapQuoteResult>) => (
+    <TwapRateProviderRow
+      fromToken={weth as ISwapToken}
+      toToken={usdc as ISwapToken}
+      quote={quote as ISwapTwapQuoteResult | undefined}
+      quoteLoading={false}
+      autoRefreshActive={false}
+      refreshAction={jest.fn()}
+    />
+  );
+
+  it('shows the quoted rate and the provider once there is a price, and nothing before', () => {
+    const { rerender } = render(row());
+    expect(screen.queryByText('Cow Swap')).toBeNull();
+    // Token prices alone are not a quote.
+    expect(screen.queryByText(/^1 WETH =/)).toBeNull();
+
+    rerender(row({ fromAmount: '2', toAmount: '2800' }));
+    expect(screen.queryByText('Cow Swap')).not.toBeNull();
+    expect(screen.getByText(/^1 WETH =/).textContent).toBe(
+      '1 WETH = 1,400 USDC',
+    );
+
+    rerender(row());
+    expect(screen.queryByText('Cow Swap')).toBeNull();
+
+    // A zero amount is not a price either.
+    rerender(row({ fromAmount: '2', toAmount: '0' }));
+    expect(screen.queryByText('Cow Swap')).toBeNull();
+  });
+
+  it('switches the rate direction on press', () => {
+    render(row({ fromAmount: '2', toAmount: '2800' }));
+    fireEvent.click(screen.getByText(/^1 WETH =/));
+    expect(screen.getByText(/^1 USDC =/)).toBeTruthy();
+    fireEvent.click(screen.getByText(/^1 USDC =/));
+    expect(screen.getByText(/^1 WETH =/)).toBeTruthy();
+  });
+});
+
+describe('TwapActionSection recipient row', () => {
   const usdc = {
     networkId: 'evm--1',
     contractAddress: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',
@@ -303,81 +453,50 @@ describe('TwapProviderAndActionSection schedule sheet', () => {
     decimals: 18,
     isNative: true,
   } as ISwapToken;
-
-  it('estimates the parts from the "to" amount the form shows while a new quote is on its way', () => {
+  const recipient = { showAddress: '0xd8da...a96045', isExtAccount: true };
+  const renderRow = (
+    settingOn: boolean,
+    info: typeof recipient | undefined,
+  ) => {
+    mockRecipientSetting.mockReturnValue([settingOn]);
+    mockRecipientInfo.mockReturnValue(info);
     render(
-      <TwapProviderAndActionSection
+      <TwapActionSection
         fromToken={usdc}
         toToken={eth}
         fromAmount="6"
-        numberOfParts={2}
-        intervalSeconds={3600}
-        totalDurationSeconds={7200}
-        quote={undefined}
-        displayToAmount="0.004"
-        quoteLoading
+        quoteLoading={false}
         formError={ESwapTwapFormError.NONE}
-        showMobileScheduleRow
+        onOpenRecipientAddress={jest.fn()}
         onReviewPress={jest.fn()}
       />,
     );
+  };
 
-    fireEvent.click(screen.getByText('swap_twap_schedule__title'));
+  it('shows the chosen recipient', () => {
+    renderRow(true, recipient);
 
-    expect(showTwapSchedulePreviewSheet).toHaveBeenCalledWith(
-      expect.objectContaining({ fromAmount: '6', toAmount: '0.004' }),
-    );
+    expect(screen.getByText('0xd8da...a96045')).toBeTruthy();
+    expect(
+      screen.getByText('(swap_page.recipient_external_account'),
+    ).toBeTruthy();
   });
 
-  describe('recipient row', () => {
-    const recipient = { showAddress: '0xd8da...a96045', isExtAccount: true };
-    const renderRow = (
-      settingOn: boolean,
-      info: typeof recipient | undefined,
-    ) => {
-      mockRecipientSetting.mockReturnValue([settingOn]);
-      mockRecipientInfo.mockReturnValue(info);
-      render(
-        <TwapProviderAndActionSection
-          fromToken={usdc}
-          toToken={eth}
-          fromAmount="6"
-          numberOfParts={2}
-          intervalSeconds={3600}
-          totalDurationSeconds={7200}
-          quoteLoading={false}
-          formError={ESwapTwapFormError.NONE}
-          onOpenRecipientAddress={jest.fn()}
-          onReviewPress={jest.fn()}
-        />,
-      );
-    };
+  it('offers to add one while none is chosen', () => {
+    renderRow(true, undefined);
 
-    it('shows the chosen recipient', () => {
-      renderRow(true, recipient);
+    expect(screen.getByText('swap_page.recipient_add')).toBeTruthy();
+  });
 
-      expect(screen.getByText('0xd8da...a96045')).toBeTruthy();
-      expect(
-        screen.getByText('(swap_page.recipient_external_account'),
-      ).toBeTruthy();
-    });
+  it('still shows a recipient the order would go to while the setting is off', () => {
+    renderRow(false, recipient);
 
-    it('offers to add one while none is chosen', () => {
-      renderRow(true, undefined);
+    expect(screen.getByText('0xd8da...a96045')).toBeTruthy();
+  });
 
-      expect(screen.getByText('swap_page.recipient_add')).toBeTruthy();
-    });
+  it('is hidden while the setting is off and none is chosen', () => {
+    renderRow(false, undefined);
 
-    it('still shows a recipient the order would go to while the setting is off', () => {
-      renderRow(false, recipient);
-
-      expect(screen.getByText('0xd8da...a96045')).toBeTruthy();
-    });
-
-    it('is hidden while the setting is off and none is chosen', () => {
-      renderRow(false, undefined);
-
-      expect(screen.queryByText('swap_page.recipient_send_to')).toBeNull();
-    });
+    expect(screen.queryByText('swap_page.recipient_send_to')).toBeNull();
   });
 });

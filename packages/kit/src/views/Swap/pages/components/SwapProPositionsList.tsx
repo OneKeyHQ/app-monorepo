@@ -10,7 +10,6 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
-import { useSwapProEnableCurrentSymbolAtom } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import type { IMarketAccountPortfolioPnl } from '@onekeyhq/shared/types/marketV2';
 import { swapProPositionsListMaxCount } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
@@ -127,7 +126,6 @@ const SwapProPositionsList = ({
         : finallyTokenList.slice(0, swapProPositionsListMaxCount),
     [finallyTokenList, isExpanded],
   );
-  const [SwapProCurrentSymbolEnable] = useSwapProEnableCurrentSymbolAtom();
   const localPnlMap = useSwapProPositionsPnl(
     sharedPnlMap ? EMPTY_TOKENS : displayTokenList,
   );
@@ -187,8 +185,7 @@ const SwapProPositionsList = ({
           />
         )}
       </YStack>
-      {SwapProCurrentSymbolEnable ||
-      !onSearchClick ||
+      {!onSearchClick ||
       hideSearch ||
       (isOverflow && !isExpanded) ? undefined : (
         <SwapProPositionListFooter onSearchClick={onSearchClick} />
