@@ -281,6 +281,10 @@ it('reads an ungrouped keypad decimal in German without multiplying it by 1000',
     expect(parseKeypadAmount('5.125 ETH')).toBe('5.125');
     expect(parseKeypadAmount('5,125')).toBe('5.125');
     expect(parseKeypadAmount('1.234,25')).toBe('1234.25');
+    expect(parseKeypadAmount('1.234.567')).toBe('1234567');
+    expect(parseKeypadAmount('1.234.567 ETH')).toBe('1234567');
+    expect(parseKeypadAmount('1.23.456')).toBeUndefined();
+    expect(parseKeypadAmount('-1.234.567')).toBeUndefined();
     expect(parseKeypadAmount('-5.125')).toBeUndefined();
     expect(parseAmountText('5.125')).toBe('5125');
   } finally {

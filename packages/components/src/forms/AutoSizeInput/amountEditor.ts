@@ -261,8 +261,12 @@ function readAmountDigits(text: string, decimalSeparator?: string) {
 export function parseKeypadAmount(text: string) {
   // Paste edits a fragment. Keep its leading dot and all zeros until the
   // fragment has been joined to the unselected digits on both sides.
-  const decimal = !text.includes(',') && text.includes('.') ? '.' : undefined;
-  return readAmountDigits(text, decimal);
+  if (!text.includes(',') && text.includes('.')) {
+    // A single dot can be a keypad decimal. Multiple dots can only
+    // represent a valid number if the locale accepts the grouping.
+    return readAmountDigits(text, '.') ?? readAmountDigits(text);
+  }
+  return readAmountDigits(text);
 }
 
 export type IAmountEditOptions = {

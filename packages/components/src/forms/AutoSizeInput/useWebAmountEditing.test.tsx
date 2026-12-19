@@ -13,30 +13,32 @@ function Field({
   initial,
   locked = false,
   refuse = false,
+  round = false,
 }: {
   initial: string;
   locked?: boolean;
   refuse?: boolean;
+  round?: boolean;
 }) {
   const [value, setValue] = useState(initial);
-  const ref = useWebAmountEditing({
+  const { container, handleText } = useWebAmountEditing({
     value,
     editable: !locked,
-    maxDecimals: 2,
+    maxDecimals: round ? undefined : 2,
     trimExcessZeros: true,
     onChangeText(next) {
       if (refuse) return false;
-      setValue(next);
+      setValue(round ? next.replace(/(\.\d\d)\d+$/, '$1') : next);
       return true;
     },
   });
   const change = useCallback(
     (event: React.ChangeEvent<HTMLInputElement>) =>
-      setValue(event.target.value),
-    [],
+      handleText(event.target.value),
+    [handleText],
   );
   return (
-    <div ref={ref}>
+    <div ref={container}>
       <input readOnly={locked} value={value} onChange={change} />
     </div>
   );
@@ -100,4 +102,98 @@ it('leaves ordinary browser edits and unfinished composition alone', () => {
   view.rerender(<Field initial="12" locked />);
   expect(fireEvent.keyDown(input, { key: 'z', ctrlKey: true })).toBe(true);
   expect(read(input)).toEqual(['1.2', 2, 2]);
+});
+
+function insert(input: HTMLInputElement, data: string) {
+  const { value, selectionStart, selectionEnd } = input;
+  const start = selectionStart ?? 0;
+  const next =
+    value.slice(0, start) + data + value.slice(selectionEnd ?? start);
+  const allowed = fireEvent(
+    input,
+    new InputEvent('beforeinput', {
+      data,
+      inputType: 'insertText',
+      cancelable: true,
+      bubbles: true,
+    }),
+  );
+  if (allowed)
+    fireEvent.input(input, {
+      target: {
+        value: next,
+        selectionStart: start + data.length,
+        selectionEnd: start + data.length,
+      },
+    });
+}
+
+function shortcut(input: HTMLInputElement, key: string) {
+  return fireEvent.keyDown(input, { ctrlKey: true, key });
+}
+
+it('restores a rejected ordinary edit without advancing the selection', () => {
+  const view = render(<Field initial="123456789012" refuse />);
+  const input = view.getByRole('textbox') as HTMLInputElement;
+  input.setSelectionRange(3, 3);
+  insert(input, '9');
+  expect(read(input)).toEqual(['123456789012', 3, 3]);
+  input.setSelectionRange(2, 3);
+  expect(paste(input, '99')).toBe(true);
+  fireEvent.input(input, { target: { value: '1299456789012' } });
+  expect(read(input)).toEqual(['123456789012', 2, 3]);
+});
+
+it('tracks consecutive normalized pastes and supports Ctrl+Y across both', () => {
+  const view = render(<Field initial="5" />);
+  const input = view.getByRole('textbox') as HTMLInputElement;
+  input.select();
+  paste(input, '1,000');
+  input.select();
+  paste(input, '2,000');
+  shortcut(input, 'z');
+  expect(read(input)).toEqual(['1000', 0, 4]);
+  shortcut(input, 'z');
+  expect(read(input)).toEqual(['5', 0, 1]);
+  shortcut(input, 'y');
+  expect(read(input)).toEqual(['1000', 4, 4]);
+  shortcut(input, 'y');
+  expect(read(input)).toEqual(['2000', 4, 4]);
+});
+
+it('keeps browser typing on both sides of a replacement and clears redo on a new edit', () => {
+  const view = render(<Field initial="" />);
+  const input = view.getByRole('textbox') as HTMLInputElement;
+  insert(input, '5');
+  expect(shortcut(input, 'z')).toBe(true);
+  input.select();
+  paste(input, '1,000');
+  insert(input, '7');
+  insert(input, '5');
+  shortcut(input, 'z');
+  expect(read(input)).toEqual(['1000', 4, 4]);
+  shortcut(input, 'z');
+  expect(read(input)).toEqual(['5', 0, 1]);
+  shortcut(input, 'z');
+  expect(read(input)).toEqual(['', 0, 0]);
+  shortcut(input, 'y');
+  shortcut(input, 'y');
+  shortcut(input, 'y');
+  expect(read(input)).toEqual(['100075', 6, 6]);
+  shortcut(input, 'z');
+  insert(input, '2');
+  shortcut(input, 'y');
+  expect(read(input)).toEqual(['10002', 5, 5]);
+});
+
+it('uses the rounded amount accepted by the form for undo and redo', () => {
+  const view = render(<Field initial="5" round />);
+  const input = view.getByRole('textbox') as HTMLInputElement;
+  input.select();
+  paste(input, '1,234.5678');
+  expect(read(input)).toEqual(['1234.56', 7, 7]);
+  shortcut(input, 'z');
+  expect(read(input)).toEqual(['5', 0, 1]);
+  shortcut(input, 'y');
+  expect(read(input)).toEqual(['1234.56', 7, 7]);
 });

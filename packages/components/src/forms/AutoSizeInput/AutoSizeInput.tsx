@@ -1,6 +1,5 @@
 import {
   forwardRef,
-  useCallback,
   useEffect,
   useImperativeHandle,
   useMemo,
@@ -210,7 +209,7 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeFieldProps>(
   ) => {
     const inputRef = useRef<TextInputInstance>(null);
     const reducedMotion = useReducedMotion();
-    const container = useWebAmountEditing({
+    const { container, handleText } = useWebAmountEditing({
       value,
       editable,
       maxDecimals,
@@ -396,12 +395,6 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeFieldProps>(
           ]),
         )
       : undefined;
-    const handleText = useCallback(
-      (text: string) => {
-        onChangeText(text);
-      },
-      [onChangeText],
-    );
     const rowStyle = useMemo(
       () =>
         desktopInlineRowOffsetPx && !hasSmallWidth
