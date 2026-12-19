@@ -1,12 +1,16 @@
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
 } from 'react';
 
+import { Animated } from 'react-native';
+
 import { Stack } from '@onekeyhq/components';
+import { SpotlightScrollStateContext } from '@onekeyhq/kit/src/components/Spotlight/SpotlightScrollStateContext';
 
 // How long the banner shows each banner before moving on to the next: the
 // desktop strip and the phone stack alike.
@@ -62,9 +66,44 @@ const isAway = () =>
   globalThis.document?.visibilityState === 'hidden' ||
   globalThis.document?.hasFocus?.() === false;
 
+// The places of the phone stack that are drawn: the three that show and one
+// waiting behind them.
+export const STACK_DRAWN_PLACES = 4;
+
+// Takes a card's value where it goes. A card that is not drawn there is put in
+// place at once: on phones React Native stops a value's animations right after
+// its view goes, which left such a card, and by default the whole group moving
+// with it, stuck a frame or two in (the deck faded away card by card with more
+// banners than places).
+export function stackCardMoves({
+  value,
+  toValue,
+  drawn,
+  timing,
+}: {
+  value: Animated.Value;
+  toValue: number;
+  drawn: boolean;
+  timing: Omit<Animated.TimingAnimationConfig, 'toValue'>;
+}): Animated.CompositeAnimation[] {
+  if (drawn) return [Animated.timing(value, { ...timing, toValue })];
+  value.setValue(toValue);
+  return [];
+}
+
+// Runs the cards' moves together. One cut short does not stop the others.
+export function runStackMoves(
+  moves: Animated.CompositeAnimation[],
+  onEnd: () => void,
+) {
+  Animated.parallel(moves, { stopTogether: false }).start(onEnd);
+}
+
 // Whether the strip should hold its banner for now: while the pointer or the
 // keyboard focus is on it, while the page is hidden or the window is in the
-// background, and while less than half of it is in view. Desktop and web only.
+// background, and while less than half of it is in view. Phones have no such
+// view of the page: there the home pager says when its header, which the
+// banners sit in, rests at the top, and scrolled away from it they hold.
 
 // Keyboard focus only: a click leaves focus on the button it pressed (Close,
 // an indicator bar), which must not keep the strip still afterwards.
@@ -82,6 +121,9 @@ export function useStripAutoAdvancePause() {
   const [focused, setFocused] = useState(false);
   const [offscreen, setOffscreen] = useState(false);
   const [away, setAway] = useState(isAway);
+  // Nothing said yet, or no pager (web), holds nothing.
+  const scrolledAway =
+    useContext(SpotlightScrollStateContext)?.headerSettledAtTop === false;
 
   useEffect(() => {
     if (!node) return;
@@ -135,7 +177,10 @@ export function useStripAutoAdvancePause() {
   const ref = useCallback((value: unknown) => {
     setNode(value as HTMLElement | null);
   }, []);
-  return { ref, paused: hovered || focused || offscreen || away };
+  return {
+    ref,
+    paused: hovered || focused || offscreen || away || scrolledAway,
+  };
 }
 
 // The active indicator bar fills over the dwell. The fill is the timer, so

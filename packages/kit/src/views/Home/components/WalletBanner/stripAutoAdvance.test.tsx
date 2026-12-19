@@ -4,14 +4,27 @@ import { forwardRef } from 'react';
 import type { ReactNode } from 'react';
 
 import { act, render } from '@testing-library/react';
+import { Animated } from 'react-native';
+
+import { SpotlightScrollStateContext } from '@onekeyhq/kit/src/components/Spotlight/SpotlightScrollStateContext';
 
 import {
   STRIP_AUTO_ADVANCE_MS,
   StripDwellFill,
+  runStackMoves,
+  stackCardMoves,
   useAutoAdvanceTimer,
   useStripAutoAdvancePause,
 } from './stripAutoAdvance';
 
+// Animated as it runs: under test react-native-web swaps in one whose
+// animations end at once.
+jest.mock('react-native', () => ({
+  ...jest.requireActual<typeof import('react-native')>('react-native-web'),
+  Animated: jest.requireActual<object>(
+    'react-native-web/dist/cjs/vendor/react-native/Animated/AnimatedImplementation',
+  ),
+}));
 jest.mock('@onekeyhq/components', () => ({
   Stack: forwardRef<HTMLDivElement, { children?: ReactNode; testID?: string }>(
     ({ children, testID }, ref) => (
@@ -221,6 +234,23 @@ describe('useStripAutoAdvancePause', () => {
     expect(paused).toBe(false);
   });
 
+  it('holds while a phone page is scrolled away from its top', () => {
+    const atTop = { pageKey: 'spot', headerSettledAtTop: true };
+    const scrolled = { pageKey: 'spot', headerSettledAtTop: false };
+    const onPage = (state: typeof atTop | null) => (
+      <SpotlightScrollStateContext.Provider value={state}>
+        <Strip />
+      </SpotlightScrollStateContext.Provider>
+    );
+    // The pager hasn't said anything yet.
+    const { rerender } = render(onPage(null));
+    expect(paused).toBe(false);
+    rerender(onPage(scrolled));
+    expect(paused).toBe(true);
+    rerender(onPage(atTop));
+    expect(paused).toBe(false);
+  });
+
   it('holds while the page is hidden or the window is in the background', () => {
     render(<Strip />);
     const visibility = jest
@@ -359,5 +389,46 @@ describe('useAutoAdvanceTimer', () => {
       jest.advanceTimersByTime(STRIP_AUTO_ADVANCE_MS * 3);
     });
     expect(onDone).not.toHaveBeenCalled();
+  });
+});
+
+// On phones React Native stops the animations of a card that is no longer
+// drawn just after they start. With more banners than places that froze the
+// whole deck on its first step, and it faded away card by card.
+describe('the phone stack moving up', () => {
+  const timing = { duration: 300, useNativeDriver: false };
+  const read = (value: Animated.Value) =>
+    (value as unknown as { __getValue: () => number }).__getValue();
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('puts a card that is not drawn at its new place there at once', () => {
+    const value = new Animated.Value(0);
+    expect(stackCardMoves({ value, toValue: 7, drawn: false, timing })).toEqual(
+      [],
+    );
+    expect(read(value)).toBe(7);
+  });
+
+  it('brings the other cards to their places when one is cut short', () => {
+    const cards = [1, 2, 3, 4].map((place) => new Animated.Value(place));
+    const onEnd = jest.fn();
+    runStackMoves(
+      cards.flatMap((value, place) =>
+        stackCardMoves({ value, toValue: place, drawn: true, timing }),
+      ),
+      onEnd,
+    );
+    jest.advanceTimersByTime(40);
+    cards[3].stopAnimation();
+    expect(onEnd).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(400);
+    expect(cards.slice(0, 3).map(read)).toEqual([0, 1, 2]);
+    expect(onEnd).toHaveBeenCalledTimes(1);
   });
 });

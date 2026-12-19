@@ -18,7 +18,6 @@ import {
   Easing,
   type GestureResponderEvent,
   type HostInstance,
-  PanResponder,
   View,
 } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -33,7 +32,6 @@ import {
   IconButton,
   Image,
   ImpactFeedbackStyle,
-  ScrollView,
   SizableText,
   Skeleton,
   Stack,
@@ -80,7 +78,10 @@ import { ERookieTaskType } from '@onekeyhq/shared/types/rookieGuide';
 import type { IWalletBanner } from '@onekeyhq/shared/types/walletBanner';
 
 import {
+  STACK_DRAWN_PLACES,
   StripDwellFill,
+  runStackMoves,
+  stackCardMoves,
   useAutoAdvanceTimer,
   useStripAutoAdvancePause,
 } from './stripAutoAdvance';
@@ -752,15 +753,11 @@ const STACK_EASE_TUCK = Easing.out((t: number) => Easing.cubic(t));
 // A thrown card is still moving when it drops behind.
 const STACK_EASE_THROW = (t: number) => Easing.linear(t);
 const STACK_NATIVE_DRIVER = !!platformEnv.isNative;
-// Android's home pager takes horizontal drags in its header unless a
-// horizontal scroll view lies under the finger, and its touch lock cancels
-// gesture-handler pans there. On Android the stack therefore sits in a
-// horizontal scroll view that never scrolls, and the deck follows the JS
-// responder instead. iOS drags go through a gesture-handler pan, which gets
-// along with the pager and the page scroll; web ones through pointer events.
-const STACK_DRAG_WITH_RESPONDER = platformEnv.isNativeAndroid;
-const STACK_DRAG_WITH_PAN =
-  !!platformEnv.isNative && !STACK_DRAG_WITH_RESPONDER;
+// On phones the deck follows a gesture-handler pan, which gets along with the
+// home pager, the side drawer and the page scroll; on web, pointer events. Not
+// a PanResponder: Android's home pager takes React's touches away as soon as a
+// finger in its header moves sideways.
+const STACK_DRAG_WITH_PAN = !!platformEnv.isNative;
 
 // iOS rubber band: follows at 0.55 at first, less with every pixel, never past
 // `size`. A lone card gives this way, having nowhere to go.
@@ -782,6 +779,21 @@ function stackTiming(
     duration,
     easing,
     useNativeDriver: STACK_NATIVE_DRIVER,
+  });
+}
+
+// A card's move to `place` in the deck, for one drawn there or not.
+function stackMoveTo(
+  value: Animated.Value,
+  place: number,
+  duration: number,
+  easing: (t: number) => number,
+) {
+  return stackCardMoves({
+    value,
+    toValue: place,
+    drawn: place < STACK_DRAWN_PLACES,
+    timing: { duration, easing, useNativeDriver: STACK_NATIVE_DRIVER },
   });
 }
 
@@ -1412,12 +1424,12 @@ function BannerStack({
       placed.current.set(item.id, place);
       if (was === undefined || atOnce) motion.base.setValue(place);
       else {
-        stackTiming(
+        stackMoveTo(
           motion.base,
           place,
           STACK_REORDER_MS,
           STACK_EASE_MOVE,
-        ).start();
+        ).forEach((move) => move.start());
       }
     });
   }, [motionOf, reduceMotion, visual]);
@@ -1468,17 +1480,18 @@ function BannerStack({
     const pending = pendingSwap.current;
     if (!pending?.drawn) return;
     pendingSwap.current = undefined;
-    const moves = pending.after.map((item, place) => {
+    const moves = pending.after.flatMap((item, place) => {
       const motion = motionOf(item.id, place);
       if (item.id !== pending.id) {
-        return stackTiming(
+        return stackMoveTo(
           motion.base,
           place,
           pending.motion.settle,
           pending.motion.easing,
         );
       }
-      return Animated.parallel([
+      // The card going back stays drawn until it is there.
+      return [
         stackTiming(motion.x, 0, pending.motion.back, pending.motion.easing),
         stackTiming(
           motion.base,
@@ -1486,9 +1499,9 @@ function BannerStack({
           pending.motion.back,
           pending.motion.easing,
         ),
-      ]);
+      ];
     });
-    Animated.parallel(moves).start(() => {
+    runStackMoves(moves, () => {
       setTuck(undefined);
       busy.current = false;
     });
@@ -1629,17 +1642,22 @@ function BannerStack({
       motion.x.setValue(0);
       if (item.id === ghost?.id) {
         // Its copy covers the front; the card itself waits at the back,
-        // unseen, and comes back in there.
+        // unseen, and comes back in there (if it is drawn there at all).
+        const drawn = place < STACK_DRAWN_PLACES;
         motion.base.setValue(place);
-        motion.fade.setValue(0);
-        moves.push(stackTiming(motion.fade, 1, STACK_MOVE_MS, STACK_EASE_MOVE));
+        motion.fade.setValue(drawn ? 0 : 1);
+        if (drawn) {
+          moves.push(
+            stackTiming(motion.fade, 1, STACK_MOVE_MS, STACK_EASE_MOVE),
+          );
+        }
       } else {
         moves.push(
-          stackTiming(motion.base, place, STACK_MOVE_MS, STACK_EASE_MOVE),
+          ...stackMoveTo(motion.base, place, STACK_MOVE_MS, STACK_EASE_MOVE),
         );
       }
     });
-    Animated.parallel(moves).start(() => {
+    runStackMoves(moves, () => {
       setGhost(undefined);
       busy.current = false;
     });
@@ -1664,7 +1682,7 @@ function BannerStack({
     Animated.parallel(moves).start();
   }, [motionOf, rise]);
 
-  // One drag model for all three engines (see STACK_DRAG_WITH_RESPONDER).
+  // One drag model for both engines (see STACK_DRAG_WITH_PAN).
   // Taps open the banner through the card's own press.
   const dragging = useRef<'left' | 'right' | undefined>(undefined);
   const onDragMove = useCallback(
@@ -1726,31 +1744,6 @@ function BannerStack({
           dragging.current = undefined;
           dragRef.current.settle();
         }),
-    [],
-  );
-  const responder = useMemo(
-    () =>
-      STACK_DRAG_WITH_RESPONDER
-        ? PanResponder.create({
-            onMoveShouldSetPanResponderCapture: (_event, gesture) =>
-              Math.abs(gesture.dx) > STACK_DRAG_START &&
-              Math.abs(gesture.dx) > Math.abs(gesture.dy),
-            onPanResponderTerminationRequest: () => false,
-            onPanResponderGrant: () => {
-              dragging.current = undefined;
-            },
-            onPanResponderMove: (_event, gesture) =>
-              dragRef.current.onDragMove(gesture.dx),
-            // `vx` is in px/ms.
-            onPanResponderRelease: (_event, gesture) =>
-              dragRef.current.onDragEnd(gesture.dx, gesture.vx),
-            // Taken away mid-drag: settle back.
-            onPanResponderTerminate: () => {
-              dragging.current = undefined;
-              dragRef.current.settle();
-            },
-          })
-        : undefined,
     [],
   );
   // Web: a press on the front card (not its Close) that moves sideways past
@@ -1912,7 +1905,7 @@ function BannerStack({
         if (reduceMotion) behind.base.setValue(place);
         else {
           rises.push(
-            stackTiming(behind.base, place, STACK_MOVE_MS, STACK_EASE_MOVE),
+            ...stackMoveTo(behind.base, place, STACK_MOVE_MS, STACK_EASE_MOVE),
           );
         }
       });
@@ -1938,7 +1931,7 @@ function BannerStack({
         handleDismiss(item);
         if (!rises.length) done();
       });
-      if (rises.length) Animated.parallel(rises).start(done);
+      if (rises.length) runStackMoves(rises, done);
     },
     [handleDismiss, motionOf, reduceMotion, show],
   );
@@ -1951,7 +1944,8 @@ function BannerStack({
       stoppedVisit !== visit &&
       width > 0 &&
       !folding,
-    paused,
+    // On phones `touched` ends when a drag starts: the pan takes the touch.
+    paused: paused || !!dragDir,
     runKey: `${visit}:${frontId ?? ''}`,
     onDone: autoNext,
   });
@@ -1982,7 +1976,6 @@ function BannerStack({
       style={
         {
           height: stackHeight,
-          ...(STACK_DRAG_WITH_RESPONDER && { width }),
           // Web: vertical drags stay the page's scroll.
           ...(!platformEnv.isNative && {
             touchAction: 'pan-y',
@@ -1990,13 +1983,12 @@ function BannerStack({
           }),
         } as never
       }
-      {...responder?.panHandlers}
     >
       {visual.map((item, place) => {
         const tucking = item.id === tuck?.id;
         // One more card waits behind the third, faded, ready to come in as
         // the others move up.
-        if (place > 3 && !tucking) return null;
+        if (place >= STACK_DRAWN_PLACES && !tucking) return null;
         const front = place === 0 && !tucking;
         return (
           <BannerStackCard
@@ -2093,21 +2085,7 @@ function BannerStack({
             }
           : { ref: rootRef })}
       >
-        {deck && STACK_DRAG_WITH_RESPONDER ? (
-          // Room above and below for the shadows and the lift on Close,
-          // which the scroll view would otherwise clip.
-          <ScrollView
-            horizontal
-            scrollEnabled={false}
-            flexGrow={0}
-            my={-8}
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{ px: BANNER_PADDING_H, py: 8 }}
-          >
-            {deck}
-          </ScrollView>
-        ) : null}
-        {deck && !STACK_DRAG_WITH_RESPONDER ? (
+        {deck ? (
           <Stack
             px={BANNER_PADDING_H}
             // Tamagui wires hover events only for these (not onHoverIn).
