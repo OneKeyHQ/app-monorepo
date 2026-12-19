@@ -1,0 +1,72 @@
+import type { IPrizeClaimField } from '@onekeyhq/shared/src/referralCode/prizeClaim';
+
+import { cleanPhoneInput, parsePrizePhone } from './phone';
+import { toSubmitAnswers } from './submit';
+
+const PHONE_FIELD: IPrizeClaimField = {
+  key: 'phone',
+  type: 'phone',
+  label: 'Phone',
+  required: true,
+};
+
+// Typed as the user would, through the input's own cleanup.
+function submitted(country: string, dialCode: string, typed: string) {
+  const answers = {
+    phone: { country, dialCode, number: cleanPhoneInput(typed) },
+  };
+  return toSubmitAnswers([PHONE_FIELD], answers).phone;
+}
+
+describe('prize claim phone numbers', () => {
+  it.each([
+    ['GB drops the trunk 0', 'GB', '+44', '07911 123456', '+447911123456'],
+    ['HU drops the trunk 06', 'HU', '+36', '06 1 234 5678', '+3612345678'],
+    ['RU drops the trunk 8', 'RU', '+7', '8 912 345 67 89', '+79123456789'],
+    ['CN drops a leading 0', 'CN', '+86', '013800001111', '+8613800001111'],
+    ['IT keeps its significant 0', 'IT', '+39', '0612345678', '+390612345678'],
+    [
+      'CN accepts the country code typed in front',
+      'CN',
+      '+86',
+      '8613800001111',
+      '+8613800001111',
+    ],
+    [
+      'DE keeps a pasted +49 number as is',
+      'DE',
+      '+49',
+      '+49 151 23456789',
+      '+4915123456789',
+    ],
+    ['XK parses with its own plan', 'XK', '+383', '44123456', '+38344123456'],
+  ])('%s', (_name, country, dialCode, typed, e164) => {
+    const parsed = parsePrizePhone({
+      country,
+      dialCode,
+      number: cleanPhoneInput(typed),
+    });
+    expect(parsed?.number).toBe(e164);
+    expect(parsed?.isPossible()).toBe(true);
+    expect(submitted(country, dialCode, typed)).toBe(e164);
+  });
+
+  it.each([
+    ['an extra 00 read as another country', 'CN', '+86', '0013800001111'],
+    ['an extra 0 in front of an IT number', 'IT', '+39', '00612345678'],
+    ['a pasted number from another country', 'US', '+1', '+44 7911 123456'],
+    ['all zeros', 'US', '+1', '0000000000'],
+    ['more than 15 E.164 digits', 'DE', '+49', '0301234567890123'],
+    ['no dial code', 'CN', '', '13800001111'],
+  ])('rejects %s', (_name, country, dialCode, typed) => {
+    expect(
+      parsePrizePhone({ country, dialCode, number: cleanPhoneInput(typed) }),
+    ).toBeUndefined();
+    expect(submitted(country, dialCode, typed)).toBeUndefined();
+  });
+
+  it('keeps a leading + only at the start', () => {
+    expect(cleanPhoneInput(' +44 (0) 7911-123456')).toBe('+4407911123456');
+    expect(cleanPhoneInput('138 0000+1111')).toBe('13800001111');
+  });
+});

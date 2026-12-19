@@ -7,8 +7,8 @@
     "initialScriptRawBytes": 15728640,
     "initialScriptGzipBytes": 3984589,
     "initialScriptBrotliBytes": 3145728,
-    "_allScriptRawBytes_note": "Raised from 125 MiB after adding Swap TWAP async views/dialogs and locale keys (#15136) on top of recent x growth (#15069, #15133), which took total emitted renderer scripts to 125.06 MiB (131138139 bytes) while initial startup scripts remained at 14.27 MiB / 15.00 MiB. 126 MiB restores ~0.9 MiB of headroom.",
-    "allScriptRawBytes": 132120576,
+    "_allScriptRawBytes_note": "Raised from 126 MiB for the redemption center prize claim (#15305): its lazy claim page and the libphonenumber-js min build it loads add about 0.18 MiB of emitted renderer scripts, taking the total on top of current x to 126.09 MiB (132210591 bytes). None of it is in the startup graph (initial scripts stay at 14.51 MiB / 15.00 MiB). 127 MiB restores ~0.9 MiB of headroom.",
+    "allScriptRawBytes": 133169152,
     "largestModuleBytes": 665600,
     "forbiddenSources": ["@sentry/", "@sentry-internal/"]
   },
