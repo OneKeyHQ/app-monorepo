@@ -22,7 +22,6 @@ import {
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '@onekeyhq/kit/src/components/AccountSelector';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
-import { usePrevious } from '@onekeyhq/kit/src/hooks/usePrevious';
 import { useRouteIsFocused } from '@onekeyhq/kit/src/hooks/useRouteIsFocused';
 import { useSwapNetworksAtom } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -98,13 +97,6 @@ import type { RouteProp } from '@react-navigation/core';
 
 const DETAIL_POLL_MS = 15_000;
 
-// A fill moves tokens out of the wallet without undoing an incoming credit.
-function getTwapFundedAtoms(order: ISwapTwapLocalOrder, balance?: string) {
-  return getTwapBalanceAtoms(balance, order.fromToken.decimals)?.plus(
-    order.lastState?.executedSellAmount ?? '0',
-  );
-}
-
 function hasCancelEvidence(order: ISwapTwapLocalOrder) {
   if (order.accountId && order.twapSalt && order.twapStaticInput) return true;
   return (
@@ -172,8 +164,9 @@ function TwapOrderDetailContent({
     balance?: string;
     decimals?: number;
     price?: string;
-    transfer?: { phase: 'pending' | 'arrived'; beforeAtoms: string };
+    unreconciledArrivals: ReadonlySet<string>;
   }>({
+    unreconciledArrivals: new Set(),
     balance: initialFunding?.balance,
     price: initialFunding?.price,
     decimals:
@@ -243,20 +236,13 @@ function TwapOrderDetailContent({
         if (generation !== requestIdRef.current) return true;
         const token =
           tokenRes.status === 'fulfilled' ? tokenRes.value : undefined;
-        const fundedAtoms =
-          token && getTwapFundedAtoms(currentOrder, token.balanceParsed);
-        if (token && fundedAtoms) {
-          setFunding((prev) => {
-            const credited =
-              prev.transfer?.phase === 'arrived' &&
-              fundedAtoms.gt(prev.transfer.beforeAtoms);
-            return {
-              balance: token.balanceParsed,
-              decimals: token.decimals,
-              price: token.price,
-              transfer: credited ? undefined : prev.transfer,
-            };
-          });
+        if (token && getTwapBalanceAtoms(token.balanceParsed, token.decimals)) {
+          setFunding((prev) => ({
+            ...prev,
+            balance: token.balanceParsed,
+            decimals: token.decimals,
+            price: token.price,
+          }));
         }
         if (allowanceRes.status === 'fulfilled') {
           setAllowanceCheck({
@@ -391,6 +377,21 @@ function TwapOrderDetailContent({
     token: isEnded ? undefined : order?.fromToken,
     receiverAddress: order?.userAddress,
   });
+  const arrivals = funds?.arrivedKeys;
+  const { unreconciledArrivals } = funding;
+  // Balances and fills have no shared block height to confirm these credits.
+  useEffect(() => {
+    if (!arrivals?.some((key) => !unreconciledArrivals.has(key))) return;
+    setFunding((prev) => ({
+      ...prev,
+      unreconciledArrivals: new Set([
+        ...prev.unreconciledArrivals,
+        ...arrivals,
+      ]),
+    }));
+    void loadOrderData();
+  }, [arrivals, loadOrderData, unreconciledArrivals]);
+
   const stockFundingAccount = useSwapStockFundingAccount();
   const { accountInfo } = fromAddressInfo;
   const targetAccountId = accountInfo?.account?.id;
@@ -436,46 +437,15 @@ function TwapOrderDetailContent({
         payToken: order.fromToken,
         buyToken: order.toToken,
         deficit:
-          funding.transfer?.phase === 'arrived' ? undefined : warning.deficit,
+          arrivals?.length || unreconciledArrivals.size
+            ? undefined
+            : warning.deficit,
         pendingAmount:
           funds?.phase === 'pending' ? funds.totalAmount : undefined,
         payTokenUsdPrice: funding.price,
       });
     },
   });
-  const arrivals = funds?.arrivedKeys;
-  const previousArrivals = usePrevious(arrivals);
-  const pending = funds?.phase === 'pending';
-  const { transfer } = funding;
-  useEffect(() => {
-    const arrived = arrivals?.some((key) => !previousArrivals?.includes(key));
-    if (arrived) void loadOrderData();
-    if (!order || transfer?.phase === 'arrived') return;
-    if (!arrived && !pending) {
-      if (transfer) setFunding((prev) => ({ ...prev, transfer: undefined }));
-      return;
-    }
-    if (!arrived && transfer) return;
-    // The indexer can show a credit before history reports settlement.
-    const beforeAtoms =
-      transfer?.beforeAtoms ??
-      getTwapFundedAtoms(order, walletBalance)?.toFixed();
-    if (beforeAtoms !== undefined) {
-      setFunding((prev) => ({
-        ...prev,
-        transfer: { phase: arrived ? 'arrived' : 'pending', beforeAtoms },
-      }));
-    }
-  }, [
-    arrivals,
-    loadOrderData,
-    order,
-    pending,
-    previousArrivals,
-    transfer,
-    walletBalance,
-  ]);
-
   const handleApproveMissingAllowance = useCallback(async () => {
     if (
       !order ||
