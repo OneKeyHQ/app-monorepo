@@ -1921,13 +1921,27 @@ function BannerStack({
         leave.push(stackTiming(motion.lift, 1, STACK_CLOSE_MS, STACK_EASE_OUT));
       }
       Animated.parallel(leave).start(() => {
-        if (!others.length && !reduceMotion) {
+        // The banners as they are by now: one may have come or gone since the
+        // press, so one that came keeps the band open and moves up too.
+        const left = visualRef.current.filter((other) => other.id !== item.id);
+        if (!left.length && !reduceMotion) {
           endFoldMotion.current = beginHomeHeaderMotion();
           foldItem.current = item;
           setFolding(true);
           return;
         }
-        if (others[0]) show(others[0].id);
+        left.forEach((other, place) => {
+          if (placed.current.get(other.id) === place) return;
+          placed.current.set(other.id, place);
+          const { base } = motionOf(other.id, place);
+          if (reduceMotion) base.setValue(place);
+          else {
+            stackMoveTo(base, place, STACK_MOVE_MS, STACK_EASE_MOVE).forEach(
+              (move) => move.start(),
+            );
+          }
+        });
+        if (left[0]) show(left[0].id);
         handleDismiss(item);
         if (!rises.length) done();
       });
