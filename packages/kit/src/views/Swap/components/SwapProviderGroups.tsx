@@ -11,12 +11,9 @@ import type { IFetchQuoteResult } from '@onekeyhq/shared/types/swap/types';
 import { SwapTestIDs } from '../testIDs';
 import { isSwapQuoteAvailable } from '../utils/swapErrorUtils';
 
-const REVEAL_FIRST_CARD = {
-  behavior: 'smooth',
-  block: 'nearest',
-  inline: 'nearest',
-  container: 'nearest',
-} as const;
+export const SWAP_PROVIDER_LIST_DATA_SET = platformEnv.isNative
+  ? undefined
+  : { 'swap-provider-list': 'true' };
 
 export function useSwapProviderGroups(
   quotes: IFetchQuoteResult[],
@@ -60,9 +57,24 @@ export function useSwapProviderGroups(
 
   const firstItemRef = useCallback(
     (node: unknown) => {
-      if (node instanceof HTMLElement && consumeRevealRequest()) {
-        node.style.scrollMarginBottom = getComputedStyle(node).marginBottom;
-        node.scrollIntoView(REVEAL_FIRST_CARD);
+      if (!(node instanceof HTMLElement) || !consumeRevealRequest()) {
+        return;
+      }
+      // WebKit can scroll the page as well as the list with scrollIntoView.
+      const list = node.closest<HTMLElement>('[data-swap-provider-list]');
+      if (!list) {
+        return;
+      }
+      const card = node.getBoundingClientRect();
+      const viewport = list.getBoundingClientRect();
+      const marginBottom =
+        Number.parseFloat(getComputedStyle(node).marginBottom) || 0;
+      const delta = Math.min(
+        card.bottom + marginBottom - viewport.bottom,
+        card.top - viewport.top,
+      );
+      if (delta > 0) {
+        list.scrollBy({ top: delta, behavior: 'smooth' });
       }
     },
     [consumeRevealRequest],

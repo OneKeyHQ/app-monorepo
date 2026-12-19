@@ -64,6 +64,7 @@ import { getSwapQuoteLimitError } from '../utils/swapErrorUtils';
 
 import { SwapPreQuoteIntro } from './SwapPreQuoteIntro';
 import {
+  SWAP_PROVIDER_LIST_DATA_SET,
   SwapProviderSortSelect,
   SwapUnavailableProvidersHeader,
   useSwapProviderGroups,
@@ -846,6 +847,7 @@ const SwapProviderListPanel = ({
         <ScrollView
           flex={1}
           ref={scrollViewRef as any}
+          dataSet={SWAP_PROVIDER_LIST_DATA_SET}
           nestedScrollEnabled
           // Beside the form on an unfolded phone the keyboard can be open; a
           // tap on a provider must select it, not only dismiss the keyboard.

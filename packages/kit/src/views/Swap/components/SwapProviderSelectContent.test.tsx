@@ -25,6 +25,8 @@ const token: ISwapToken = {
   decimals: 18,
 };
 
+const mockReveal = jest.fn();
+const mockScrollIntoView = jest.fn();
 const mockScrollTo = jest.fn();
 const mockScrollToLocation = jest.fn();
 let mockFetching = false;
@@ -81,21 +83,43 @@ jest.mock('@onekeyhq/components', () => {
     }, [onLayout]);
     return <div>{children}</div>;
   }
+  type IListProps = { dataSet?: Record<string, string> };
+  function MockList({ dataSet, children }: PropsWithChildren<IListProps>) {
+    return (
+      <div
+        data-testid="provider-list"
+        data-swap-provider-list={dataSet?.['swap-provider-list']}
+        ref={(node) => {
+          if (node) {
+            node.scrollBy = mockReveal;
+            node.getBoundingClientRect = jest
+              .fn()
+              .mockReturnValue({ top: 0, bottom: 200 });
+          }
+        }}
+      >
+        {children}
+      </div>
+    );
+  }
   function MockScrollView({
     ref,
-    children,
-  }: PropsWithChildren<{ ref: Ref<{ scrollTo: typeof mockScrollTo }> }>) {
+    ...props
+  }: PropsWithChildren<
+    IListProps & { ref: Ref<{ scrollTo: typeof mockScrollTo }> }
+  >) {
     useImperativeHandle(ref, () => ({ scrollTo: mockScrollTo }));
-    return <div>{children}</div>;
+    return <MockList {...props} />;
   }
   type ISection = { type: string; data: IFetchQuoteResult[] };
   function MockSectionList({
     ref,
+    dataSet,
     onContentSizeChange,
     sections,
     renderItem,
     renderSectionHeader,
-  }: {
+  }: IListProps & {
     ref: Ref<{ scrollToLocation: typeof mockScrollToLocation }>;
     onContentSizeChange: () => void;
     sections: ISection[];
@@ -112,7 +136,7 @@ jest.mock('@onekeyhq/components', () => {
     useEffect(() => {
       onContentSizeChange();
     }, [onContentSizeChange]);
-    return sections.map((section) => (
+    const items = sections.map((section) => (
       <div key={section.type} data-testid={`section-${section.type}`}>
         {renderSectionHeader({ section })}
         {section.data.map((item, index) => (
@@ -122,6 +146,7 @@ jest.mock('@onekeyhq/components', () => {
         ))}
       </div>
     ));
+    return <MockList dataSet={dataSet}>{items}</MockList>;
   }
   const Page = Object.assign(MockStack, { Header: () => null });
   return {
@@ -155,7 +180,6 @@ jest.mock('@onekeyhq/components', () => {
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
-const mockReveal = jest.fn();
 jest.mock('./SwapProviderListItem', () => ({
   __esModule: true,
   default: ({
@@ -175,9 +199,12 @@ jest.mock('./SwapProviderListItem', () => ({
       onClick={onPress}
       ref={(node) => {
         if (node && ref) {
-          node.scrollIntoView = (options) => {
-            mockReveal(providerResult.info.providerName, options);
-          };
+          node.scrollIntoView = mockScrollIntoView;
+          node.style.marginBottom = '8px';
+          const top = providerResult.info.providerName === 'Other' ? 270 : 180;
+          node.getBoundingClientRect = jest
+            .fn()
+            .mockReturnValue({ top, bottom: top + 74 });
           ref(node);
         }
       }}
@@ -290,6 +317,7 @@ it('keeps an all-unavailable group open through new results and starts collapsed
 
 it('reveals only the first unavailable quote on expansion and leaves scrolling alone on refresh', () => {
   mockReveal.mockClear();
+  mockScrollIntoView.mockClear();
   const quotes = (name: string) => (
     <SwapProviderSelectContent
       quoteListForDisplay={[
@@ -305,15 +333,32 @@ it('reveals only the first unavailable quote on expansion and leaves scrolling a
   const toggle = screen.getByRole('button', { expanded: false });
   expect(mockReveal).not.toHaveBeenCalled();
   fireEvent.click(toggle);
-  expect(mockReveal).toHaveBeenCalledWith(
-    'First',
-    expect.objectContaining({ block: 'nearest', container: 'nearest' }),
-  );
+  expect(mockScrollIntoView).not.toHaveBeenCalled();
+  expect(mockReveal).toHaveBeenCalledWith({ top: 62, behavior: 'smooth' });
   rerender(quotes('New result'));
   expect(mockReveal).toHaveBeenCalledTimes(1);
   fireEvent.click(toggle);
   fireEvent.click(toggle);
   expect(mockReveal).toHaveBeenCalledTimes(2);
+});
+
+it('leaves the page still when the first unavailable card fits inside the list', () => {
+  mockReveal.mockClear();
+  mockScrollIntoView.mockClear();
+  render(
+    <SwapProviderSelectContent
+      quoteListForDisplay={[makeQuote('First', {})]}
+      currencySymbol="$"
+      onSelectQuote={jest.fn()}
+    />,
+  );
+  screen.getByTestId('provider-list').getBoundingClientRect = jest
+    .fn()
+    .mockReturnValue({ top: 0, bottom: 300 });
+  fireEvent.click(screen.getByRole('button', { expanded: false }));
+  expect(screen.getByText('First')).toBeTruthy();
+  expect(mockScrollIntoView).not.toHaveBeenCalled();
+  expect(mockReveal).not.toHaveBeenCalled();
 });
 
 describe('provider panel scroll on quote completion', () => {

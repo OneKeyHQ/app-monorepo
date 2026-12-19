@@ -28,6 +28,7 @@ import { SwapTestIDs } from '../testIDs';
 import { getSwapRawInputAmount } from '../utils/swapAmountUtils';
 
 import {
+  SWAP_PROVIDER_LIST_DATA_SET,
   SwapProviderSortSelect,
   SwapUnavailableProvidersHeader,
   useSwapProviderGroups,
@@ -244,6 +245,7 @@ export const SwapProviderSelectContent = ({
       <Page.Header headerRight={rightInfoComponent} />
       <SectionList
         ref={listRef}
+        dataSet={SWAP_PROVIDER_LIST_DATA_SET}
         onContentSizeChange={() => {
           if (
             unavailableList.length > 0 &&
