@@ -38,6 +38,39 @@ function cleanupProductionAssets(directoryPath) {
   return artifacts;
 }
 
+// Kaspa 1.0.2 instantiates the base64 copy in `kaspa_bg.wasm.js`.
+// The shared Rspack rule suppresses the unused URL asset for that version.
+// Keep this guard so changes to the SDK or bundling rule surface during builds.
+const DEAD_KASPA_WASM_BIN_PATTERN = /kaspa_bg\.wasm\.[0-9a-f]+\.bin$/i;
+
+function collectDeadKaspaWasmBinaries(directoryPath) {
+  if (!fs.existsSync(directoryPath)) {
+    return [];
+  }
+  return fs
+    .readdirSync(directoryPath, { withFileTypes: true })
+    .flatMap((entry) => {
+      const entryPath = path.join(directoryPath, entry.name);
+      if (entry.isDirectory()) {
+        return collectDeadKaspaWasmBinaries(entryPath);
+      }
+      return entry.isFile() && DEAD_KASPA_WASM_BIN_PATTERN.test(entry.name)
+        ? [entryPath]
+        : [];
+    });
+}
+
+function assertNoDeadKaspaWasmBinaries(directoryPath) {
+  const deadBinaries = collectDeadKaspaWasmBinaries(directoryPath);
+  if (deadBinaries.length > 0) {
+    throw new Error(
+      `Web-embed build emitted the dead Kaspa wasm binary: ${deadBinaries.join(', ')}. ` +
+        'Check how the installed kaspa-wasm version loads WASM and review the ' +
+        'asset rule in development/rspack/rspack.base.config.ts.',
+    );
+  }
+}
+
 function resolveSentryRelease() {
   const appVersion =
     process.env.BUILD_APP_VERSION ||
@@ -116,6 +149,9 @@ function uploadSourcemaps() {
 }
 
 function finalizeProductionAssets({ stripOnly = false } = {}) {
+  if (!stripOnly) {
+    assertNoDeadKaspaWasmBinaries(buildDir);
+  }
   const uploadDelegated = process.env.SENTRY_UPLOAD_BY_CLI === 'true';
   if (uploadDelegated && !stripOnly) {
     if (process.env.WEB_EMBED_SKIP_POSTBUILD !== 'true') {
@@ -145,6 +181,9 @@ function finalizeProductionAssets({ stripOnly = false } = {}) {
       `Web-embed production artifacts still contain sourcemaps or license files: ${remainingFiles.join(', ')}`,
     );
   }
+  if (stripOnly) {
+    assertNoDeadKaspaWasmBinaries(buildDir);
+  }
   console.log(
     `Finalized web-embed production assets and removed ${removedFiles.length} sourcemap/license files.`,
   );
@@ -172,7 +211,9 @@ if (require.main === module) {
 }
 
 module.exports = {
+  assertNoDeadKaspaWasmBinaries,
   cleanupProductionAssets,
+  collectDeadKaspaWasmBinaries,
   collectProductionArtifacts,
   finalizeProductionAssets,
 };

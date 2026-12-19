@@ -455,6 +455,17 @@ module.exports = ({ platform, basePath, configName }) => {
               'sideEffects': true,
             },
             {
+              // Kaspa 1.0.2 loads WASM from its embedded JS copy. Skip
+              // emitting the unused URL asset, as in rspack.base.config.ts.
+              test: /[\\\\/]node_modules[\\\\/]@onekeyfe[\\\\/]kaspa-wasm[\\\\/]kaspa_bg\.wasm\.bin$/,
+              issuer:
+                /[\\\\/]node_modules[\\\\/]@onekeyfe[\\\\/]kaspa-wasm[\\\\/]kaspa\.js$/,
+              dependency: 'url',
+              descriptionData: { version: /^1\.0\.2$/ },
+              type: 'asset/resource',
+              generator: { emit: false },
+            },
+            {
               exclude: [
                 /^$/,
                 /\.(js|mjs|cjs|jsx|ts|tsx)$/,
