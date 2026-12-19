@@ -443,6 +443,22 @@ export function useAppUpdateForegroundEffects(enabled = true) {
         if (backgroundSyncOnly) {
           void backgroundApiProxy.serviceAppUpdate
             .fetchAppUpdateInfo(true)
+            .then((response) => {
+              if (
+                !cancelled &&
+                !isShowForceUpdatePreviewPage &&
+                response &&
+                response.status !== EAppUpdateStatus.done &&
+                response.status !== EAppUpdateStatus.ready &&
+                isForceUpdateStrategy(response.updateStrategy)
+              ) {
+                isShowForceUpdatePreviewPage = true;
+                toUpdatePreviewPage(true, {
+                  ...response,
+                  isForceUpdate: true,
+                });
+              }
+            })
             .catch(() => undefined)
             .finally(releaseStartup);
           return;

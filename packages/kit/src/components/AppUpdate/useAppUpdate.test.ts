@@ -5343,6 +5343,72 @@ describe('useDownloadPackage incremental diff orchestration', () => {
     expect(svc.downloadPackage).not.toHaveBeenCalled();
   });
 
+  test('cold-start background sync from paused verifyASCFailed opens force update preview when server pushes a newer mandatory release', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const {
+      __resetAppUpdateForegroundForTests,
+      useAppUpdateForegroundEffects,
+    } = require('./AppUpdateForeground') as {
+      __resetAppUpdateForegroundForTests: () => void;
+      useAppUpdateForegroundEffects: (enabled: boolean) => void;
+    };
+    __resetAppUpdateForegroundForTests();
+    const pausedInfo = {
+      latestVersion: '1.0.0',
+      jsBundleVersion: '59',
+      status: EAppUpdateStatus.verifyASCFailed,
+      updateStrategy: EUpdateStrategy.seamless,
+      updateError: {
+        code: EUpdateErrorCode.networkError,
+        step: 'verifyASC' as const,
+      },
+      downloadedEvent: {
+        latestVersion: '1.0.0',
+        bundleVersion: '59',
+        downloadUrl: 'https://cdn.onekey.so/full.zip',
+        sha256: 'a'.repeat(64),
+        signature: 'full-sig',
+      },
+    };
+    const newerForceInfo = {
+      latestVersion: '2.0.0',
+      status: EAppUpdateStatus.notify,
+      updateStrategy: EUpdateStrategy.force,
+      downloadUrl: 'https://cdn.onekey.so/app-2.0.0.dmg',
+      sha512: 'f'.repeat(128),
+    };
+    setAtom(pausedInfo);
+    svc.reconcileAppShellPackage.mockResolvedValue(pausedInfo);
+    svc.getUpdateInfo.mockResolvedValue(pausedInfo);
+    svc.shouldResumeStalledDownload.mockResolvedValue(null);
+    svc.fetchAppUpdateInfo.mockClear();
+    svc.fetchAppUpdateInfo.mockResolvedValue(newerForceInfo);
+    nav.pushFullModal.mockClear();
+
+    const { unmount } = renderHook(() => useAppUpdateForegroundEffects(true));
+
+    await act(async () => {
+      await jest.runAllTimersAsync();
+      for (let i = 0; i < 8; i += 1) {
+        // eslint-disable-next-line no-await-in-loop
+        await Promise.resolve();
+      }
+    });
+    unmount();
+
+    expect(svc.fetchAppUpdateInfo).toHaveBeenCalledWith(true);
+    expect(nav.pushFullModal).toHaveBeenCalledWith(
+      'AppUpdateModal',
+      expect.objectContaining({
+        screen: 'UpdatePreview',
+        params: expect.objectContaining({
+          latestVersion: '2.0.0',
+          isForceUpdate: true,
+        }),
+      }),
+    );
+  });
+
   test('AppUpdateForeground resumes verifyASC when StartAutoDownloadUpdate carries step=verifyASC and resume gate allows it', async () => {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const {

@@ -77,19 +77,30 @@ export function withForegroundStageTimeout<T>(
   },
 ): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    let settled = false;
-    let operationDone = false;
+    let stageState: 'pending' | 'timedOut' | 'completed' = 'pending';
+    const isCompleted = () => stageState === 'completed';
+    const timerRef: { id?: ReturnType<typeof setTimeout> } = {};
     const operationSettled = operation.then(
-      () => {
-        operationDone = true;
+      (value) => {
+        const wasPending = stageState === 'pending';
+        stageState = 'completed';
+        if (wasPending) {
+          clearTimeout(timerRef.id);
+          resolve(value);
+        }
       },
-      () => {
-        operationDone = true;
+      (error: unknown) => {
+        const wasPending = stageState === 'pending';
+        stageState = 'completed';
+        if (wasPending) {
+          clearTimeout(timerRef.id);
+          reject(error);
+        }
       },
     );
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
+    timerRef.id = setTimeout(() => {
+      if (stageState !== 'pending') return;
+      stageState = 'timedOut';
       const timeoutError = createUpdateError({
         code: EUpdateErrorCode.timeout,
         step,
@@ -98,27 +109,23 @@ export function withForegroundStageTimeout<T>(
         const graceDeadline =
           Date.now() + FOREGROUND_STAGE_TIMEOUT_CANCEL_GRACE_MS;
         if (options?.onTimeout) {
-          let cancelPromise: Promise<void>;
-          try {
-            cancelPromise = Promise.resolve(options.onTimeout());
-          } catch (cancelError) {
-            cancelPromise = Promise.reject(cancelError);
-          }
-          const safeCancel = cancelPromise.catch((cancelError: unknown) => {
-            defaultLogger.app.appUpdate.log(
-              `withForegroundStageTimeout(${step}): onTimeout cancel failed: ${
-                cancelError instanceof Error
-                  ? cancelError.message
-                  : String(cancelError)
-              }`,
-            );
-          });
+          const safeCancel = Promise.resolve()
+            .then(() => options.onTimeout?.())
+            .catch((cancelError: unknown) => {
+              defaultLogger.app.appUpdate.log(
+                `withForegroundStageTimeout(${step}): onTimeout cancel failed: ${
+                  cancelError instanceof Error
+                    ? cancelError.message
+                    : String(cancelError)
+                }`,
+              );
+            });
           await Promise.race([
             safeCancel,
             timerUtils.wait(FOREGROUND_STAGE_TIMEOUT_CANCEL_GRACE_MS),
           ]);
         }
-        if (options?.awaitOperationOnTimeout && !operationDone) {
+        if (options?.awaitOperationOnTimeout && !isCompleted()) {
           const remainingGraceMs = graceDeadline - Date.now();
           if (remainingGraceMs > 0) {
             await Promise.race([
@@ -130,22 +137,46 @@ export function withForegroundStageTimeout<T>(
         reject(timeoutError);
       })();
     }, FOREGROUND_VERIFY_STAGE_TIMEOUT_MS);
-    (timer as { unref?: () => void })?.unref?.();
-    operation.then(
-      (value) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (error: unknown) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        reject(error);
-      },
-    );
+    (timerRef.id as { unref?: () => void })?.unref?.();
   });
+}
+
+function createRetryBudgetOptions(targetKey: string) {
+  return {
+    getBudget: () =>
+      backgroundApiProxy.serviceAppUpdate.getDownloadAttemptBudget({
+        targetKey,
+      }),
+    recordAttempt: () =>
+      backgroundApiProxy.serviceAppUpdate.recordDownloadAttempt({
+        targetKey,
+      }),
+    resetBudget: () =>
+      backgroundApiProxy.serviceAppUpdate.resetDownloadAttemptBudget({
+        targetKey,
+      }),
+  };
+}
+
+async function requestRefreshedDownloadUrl(step: 'download' | 'verifyASC') {
+  const refreshed =
+    await backgroundApiProxy.serviceAppUpdate.refreshDownloadUrlForRetry();
+  if (refreshed.transientError) {
+    return {
+      ok: false as const,
+      outcome: {
+        refreshed: false,
+        retryableError: refreshed.refreshError ?? {
+          code: EUpdateErrorCode.networkError,
+          step,
+        },
+      },
+    };
+  }
+  if (!refreshed.refreshed) {
+    return { ok: false as const, outcome: false as const };
+  }
+  return { ok: true as const, data: refreshed };
 }
 
 enum EInstallPackageState {
@@ -731,41 +762,21 @@ export const useDownloadPackage = () => {
                 {
                   step: 'verifyASC',
                   signal: stageAbortController.signal,
-                  getBudget: () =>
-                    backgroundApiProxy.serviceAppUpdate.getDownloadAttemptBudget(
-                      { targetKey: verifyTargetKey },
-                    ),
-                  recordAttempt: () =>
-                    backgroundApiProxy.serviceAppUpdate.recordDownloadAttempt({
-                      targetKey: verifyTargetKey,
-                    }),
-                  resetBudget: () =>
-                    backgroundApiProxy.serviceAppUpdate.resetDownloadAttemptBudget(
-                      { targetKey: verifyTargetKey },
-                    ),
+                  ...createRetryBudgetOptions(verifyTargetKey),
                   refreshUrl: async () => {
                     const refreshed =
-                      await backgroundApiProxy.serviceAppUpdate.refreshDownloadUrlForRetry();
-                    if (refreshed.transientError) {
-                      return {
-                        refreshed: false,
-                        retryableError: refreshed.refreshError ?? {
-                          code: EUpdateErrorCode.networkError,
-                          step: 'verifyASC',
-                        },
-                      };
-                    }
+                      await requestRefreshedDownloadUrl('verifyASC');
+                    if (!refreshed.ok) return refreshed.outcome;
+                    const nextUrl = refreshed.data.jsBundleDownloadUrl;
                     if (
-                      !refreshed.refreshed ||
-                      !refreshed.jsBundleDownloadUrl ||
-                      refreshed.jsBundleDownloadUrl ===
-                        activeVerifyParams.downloadUrl
+                      !nextUrl ||
+                      nextUrl === activeVerifyParams.downloadUrl
                     ) {
                       return false;
                     }
                     activeVerifyParams = {
                       ...activeVerifyParams,
-                      downloadUrl: refreshed.jsBundleDownloadUrl,
+                      downloadUrl: nextUrl,
                     };
                     return true;
                   },
@@ -1081,31 +1092,12 @@ export const useDownloadPackage = () => {
                 : AppUpdate.downloadPackage(activeDownloadParams),
             'downloadPackage',
             {
-              getBudget: () =>
-                backgroundApiProxy.serviceAppUpdate.getDownloadAttemptBudget({
-                  targetKey,
-                }),
-              recordAttempt: () =>
-                backgroundApiProxy.serviceAppUpdate.recordDownloadAttempt({
-                  targetKey,
-                }),
-              resetBudget: () =>
-                backgroundApiProxy.serviceAppUpdate.resetDownloadAttemptBudget({
-                  targetKey,
-                }),
+              ...createRetryBudgetOptions(targetKey),
               refreshUrl: async () => {
-                const refreshed =
-                  await backgroundApiProxy.serviceAppUpdate.refreshDownloadUrlForRetry();
-                if (refreshed.transientError) {
-                  return {
-                    refreshed: false,
-                    retryableError: refreshed.refreshError ?? {
-                      code: EUpdateErrorCode.networkError,
-                      step: 'download',
-                    },
-                  };
-                }
-                if (!refreshed.refreshed) return false;
+                const refreshedResult =
+                  await requestRefreshedDownloadUrl('download');
+                if (!refreshedResult.ok) return refreshedResult.outcome;
+                const refreshed = refreshedResult.data;
                 const freshUrl = isJsBundle
                   ? refreshed.jsBundleDownloadUrl
                   : refreshed.downloadUrl;

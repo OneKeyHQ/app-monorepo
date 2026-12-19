@@ -95,22 +95,30 @@ async function waitWithSignal(
   }
   if (signal.aborted) return;
   await new Promise<void>((resolve) => {
-    let done = false;
-    let onAbort: (() => void) | null = null;
-    const timerId = setTimeout(() => {
-      if (done) return;
-      done = true;
-      if (onAbort) signal.removeEventListener('abort', onAbort);
-      resolve();
-    }, delayMs);
-    onAbort = () => {
-      if (done) return;
-      done = true;
-      clearTimeout(timerId);
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    const finish = () => {
+      if (timerId !== null) {
+        clearTimeout(timerId);
+        timerId = null;
+      }
+      signal.removeEventListener('abort', finish);
       resolve();
     };
-    signal.addEventListener('abort', onAbort, { once: true });
+    timerId = setTimeout(finish, delayMs);
+    signal.addEventListener('abort', finish, { once: true });
   });
+}
+
+function throwIfAborted(
+  signal: AbortSignal | undefined,
+  step: TUpdateErrorStep,
+): void {
+  if (signal?.aborted) {
+    throw createUpdateError({
+      code: EUpdateErrorCode.timeout,
+      step,
+    });
+  }
 }
 
 /**
@@ -273,12 +281,7 @@ export async function runDownloadWithRetry<T>(
   let lastError: Error | undefined;
 
   for (let attempt = 0; attempt <= DOWNLOAD_RETRY_MAX_ATTEMPTS; attempt += 1) {
-    if (options?.signal?.aborted) {
-      throw createUpdateError({
-        code: EUpdateErrorCode.timeout,
-        step: fallbackStep,
-      });
-    }
+    throwIfAborted(options?.signal, fallbackStep);
     // §5.11 — record before running so every native operation counts against
     // the current service instance's attempt budget.
     if (options?.recordAttempt) {
@@ -316,12 +319,7 @@ export async function runDownloadWithRetry<T>(
       if (updateError.code === EUpdateErrorCode.cancelled) {
         throw createUpdateError(updateError);
       }
-      if (options?.signal?.aborted) {
-        throw createUpdateError({
-          code: EUpdateErrorCode.timeout,
-          step: fallbackStep,
-        });
-      }
+      throwIfAborted(options?.signal, fallbackStep);
       if (
         shouldRefreshUpdateUrl(updateError) &&
         options?.refreshUrl &&
@@ -404,12 +402,7 @@ export async function runDownloadWithRetry<T>(
       );
       // eslint-disable-next-line no-await-in-loop
       await waitBeforeRetry(attempt, context, options?.signal);
-      if (options?.signal?.aborted) {
-        throw createUpdateError({
-          code: EUpdateErrorCode.timeout,
-          step: fallbackStep,
-        });
-      }
+      throwIfAborted(options?.signal, fallbackStep);
     }
   }
   // Unreachable: the loop either returns on success or throws on the
