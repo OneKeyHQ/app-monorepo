@@ -7108,6 +7108,7 @@ export default class ServiceSwap extends ServiceBase {
               )
             : undefined;
         if (indexed || cancelFailed || createStatus) {
+          let clearedFailedCancel = false;
           await db.patchOrder(previous.id, (latest) => {
             const patch: Partial<ISwapTwapLocalOrder> = indexed
               ? {
@@ -7124,6 +7125,7 @@ export default class ServiceSwap extends ServiceBase {
               : {};
             if (cancelFailed && latest.cancelTxId === cancelId) {
               patch.cancelTxId = undefined;
+              clearedFailedCancel = true;
             }
             if (
               createStatus &&
@@ -7135,6 +7137,22 @@ export default class ServiceSwap extends ServiceBase {
             }
             return patch;
           });
+          // Only the refresh that persisted the removal of this hash notifies.
+          if (clearedFailedCancel) {
+            void this.backgroundApi.serviceApp
+              .showToast({
+                method: 'error',
+                title: appLocale.intl.formatMessage({
+                  id: ETranslations.swap_twap_cancel_order__title,
+                }),
+                message: appLocale.intl.formatMessage({
+                  id: ETranslations.swap_review_transaction_failed,
+                }),
+              })
+              .catch((error: unknown) =>
+                this.logTwapDiagnostic('cancel-toast', error),
+              );
+          }
         }
       }
     }
