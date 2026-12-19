@@ -112,7 +112,7 @@ type IZoomContent = {
   name?: string;
   // What the row shows under the address (its tags).
   note?: ReactNode;
-  // One a warning comes with, whose ends stay plain as on its row.
+  // The address has a warning, so its ends stay plain, as on its row.
   isFlagged?: boolean;
   onOpenExplorer?: () => void;
 };
@@ -268,7 +268,7 @@ export function SignatureConfirmAddressValue({
   'label' | 'onOpenExplorer' | 'align' | 'lineHeight' | 'note' | 'noteGap'
 > & {
   address: string;
-  // One a warning comes with, such as a risk tag under it.
+  // The address has a warning, such as a risk tag under it.
   isFlagged?: boolean;
   // The address as the row shows it; its own text by default.
   children?: ReactNode;

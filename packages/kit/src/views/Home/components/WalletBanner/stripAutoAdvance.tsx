@@ -100,10 +100,11 @@ export function runStackMoves(
 }
 
 // Whether the strip should hold its banner for now: while the pointer or the
-// keyboard focus is on it or it is pressed, while the page is hidden or the window is in the
-// background, under a dialog, and while less than half of it is in view. Phones have no such
-// view of the page: there the home pager says when its header, which the
-// banners sit in, rests at the top, and scrolled away from it they hold.
+// keyboard focus is on it or it is pressed, while the page is hidden or the
+// window is in the background, under a dialog, and while less than half of it
+// is in view. Phones have no such view of the page: there the home pager says
+// when its header, which the banners sit in, rests at the top, and scrolled
+// away from it they hold.
 
 // Keyboard focus only: a click leaves focus on the button it pressed (Close,
 // an indicator bar), which must not keep the strip still afterwards.

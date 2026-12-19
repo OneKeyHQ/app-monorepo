@@ -119,7 +119,7 @@ export function WarnedAddressesProvider({
   );
 }
 
-// Whether a warning comes with an address: one its caller knows of (a tag, a finding it stands in), or Prime's.
+// Whether an address has a warning: one its caller knows of (a risk tag, the finding it is shown in) or one of Prime's.
 export function useIsFlaggedAddress(address: string, isFlagged?: boolean) {
   const warned = useContext(WarnedAddressesContext);
   return Boolean(isFlagged || warned?.has(address.toLowerCase()));
@@ -137,8 +137,8 @@ export function AddressText({
   address: string;
   size?: ISizableTextProps['size'];
   align?: 'left' | 'right';
-  // One a warning comes with (a risk tag, a security check's finding): its ends stay plain, as green beside the
-  // warning would read as cleared.
+  // The address has a warning (a risk tag, a security check's finding). Its ends stay plain: green beside the warning
+  // would read as cleared.
   isFlagged?: boolean;
 }) {
   const isWide = useIsConfirmWide();

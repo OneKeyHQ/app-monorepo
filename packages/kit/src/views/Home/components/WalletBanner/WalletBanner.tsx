@@ -295,8 +295,9 @@ function DesktopBannerStrip({
   // is in the background, or it is scrolled away, and stops for the rest of
   // the visit once the user picks or opens a banner themselves. Closing one
   // only turns it away: the strip goes on with the rest. Reduced motion
-  // keeps it still. It also holds under a modal (token details, Send) and
-  // the lock screen, which cover the strip without moving it out of view.
+  // keeps it still. It also holds under a dialog, a modal (token details,
+  // Send) and the lock screen, which cover the strip without moving it out of
+  // view.
   const { ref: pauseRef, paused: pausedOnStrip } = useStripAutoAdvancePause();
   const screenFocused = useIsFocused();
   const [appLocked] = useAppIsLockedAtom();
@@ -1309,11 +1310,11 @@ function BannerStack({
   // The deck moves on by itself every few seconds, as the wide strip does,
   // so every banner gets seen during a visit. It holds while a finger, the
   // pointer or keyboard focus is on it, the app or page is in the
-  // background, it is scrolled away, or a modal or the lock screen covers it,
-  // and stops for the rest of the visit once the user moves a card or opens a
-  // banner themselves. Closing one goes on with the rest. Reduced motion
-  // keeps it still, and so does a screen reader: the card being read would
-  // change under it.
+  // background, it is scrolled away, or a dialog, a modal or the lock screen
+  // covers it, and stops for the rest of the visit once the user moves a card
+  // or opens a banner themselves. Closing one goes on with the rest. Reduced
+  // motion keeps it still, and so does a screen reader: the card being read
+  // would change under it.
   const screenReaderOn = useScreenReaderOn();
   const { ref: pauseRef, paused: pausedOnStack } = useStripAutoAdvancePause();
   const screenFocused = useIsFocused();

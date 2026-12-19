@@ -81,9 +81,9 @@ export type ITokenTableColumnWeights = {
 // holdings a third without the button). NativeList only accepts weights of 1
 // to 3 and keeps the icon and the button outside the weighted columns, so on
 // native tablets the first and last columns come out wider by the icon and
-// the button; web home rows, the only table with Swap there, get exact
-// quarters from index.css. The header must use the same weights to stay
-// aligned.
+// the button. Web home rows, the only table with Swap there, don't follow
+// these weights: index.css splits them into exact thirds. The header must use
+// the same weights to stay aligned.
 export function getTokenTableColumnWeights(
   withSwapAction: boolean | undefined,
 ): ITokenTableColumnWeights {
