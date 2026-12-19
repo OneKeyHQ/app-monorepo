@@ -1,8 +1,10 @@
 import BigNumber from 'bignumber.js';
 
+import { getStockFundingStablecoinFamily } from '@onekeyhq/kit-bg/src/services/utils/swapStockFundingUtils';
 import { EModalRoutes, EModalSwapRoutes } from '@onekeyhq/shared/src/routes';
 import type { IReceiveStockTopUpParams } from '@onekeyhq/shared/src/routes/receive';
 import { isStockPayTokenSymbol } from '@onekeyhq/shared/src/utils/stockTokenVariant';
+import { isValidTokenDecimals } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import type {
   ISwapInitParams,
@@ -57,46 +59,57 @@ export function buildSwapStockFundingAmount({
 // A native amount longer than this reads as noise in the From field.
 const STOCK_FUNDING_NATIVE_PREFILL_DECIMALS = 6;
 
-// The requested amount, held to what the funding source actually has. It is
-// asked for in the pay token, a stable coin: another stable coin fills it one
-// for one, a native token at its price and never into what it keeps for fees.
+// Divide in whole source units to avoid rounding an intermediate token amount.
+const WholeSourceUnits = BigNumber.clone({
+  DECIMAL_PLACES: 0,
+  ROUNDING_MODE: BigNumber.ROUND_UP,
+});
+
+// TWAP requests and native sources are valued in USD. Stock entries with a
+// non-native source already request its amount in token units.
 export function resolveSwapStockFundingPrefill({
   amount,
   sourceBalance,
-  native,
+  pricedSource,
+  reserveGas,
 }: {
   amount?: string;
   sourceBalance?: string;
-  native?: { price?: string; decimals: number; reserveGas?: number };
+  pricedSource?: Pick<ISwapToken, 'price' | 'decimals' | 'isNative' | 'symbol'>;
+  reserveGas?: number;
 }) {
   const amountBN = new BigNumber(amount ?? '');
   if (!amountBN.isFinite() || !amountBN.gt(0)) return undefined;
   const balanceBN = new BigNumber(sourceBalance ?? '');
-  if (!native) {
+  if (!pricedSource) {
     if (balanceBN.isFinite() && balanceBN.gt(0) && balanceBN.lt(amountBN)) {
       return balanceBN.toFixed();
     }
     return amountBN.toFixed();
   }
-  const price = new BigNumber(native.price ?? '');
+  const { isNative, symbol } = pricedSource;
+  if (!isValidTokenDecimals(pricedSource.decimals)) return undefined;
+  const usdPrice =
+    pricedSource.price ??
+    (!isNative && getStockFundingStablecoinFamily(symbol) ? '1' : undefined);
+  const price = new BigNumber(usdPrice ?? '');
   if (!price.isFinite() || !price.gt(0) || !balanceBN.isFinite()) {
     return undefined;
   }
-  const decimals = Math.min(
-    native.decimals,
-    STOCK_FUNDING_NATIVE_PREFILL_DECIMALS,
-  );
-  const { maxAmount } = resolveSwapMaxAmountWithGasReserve({
-    balance: balanceBN,
-    reserveGas: native.reserveGas,
-    decimals,
-  });
+  const decimals = isNative
+    ? Math.min(pricedSource.decimals, STOCK_FUNDING_NATIVE_PREFILL_DECIMALS)
+    : pricedSource.decimals;
+  const maxAmount = isNative
+    ? resolveSwapMaxAmountWithGasReserve({
+        balance: balanceBN,
+        reserveGas,
+        decimals,
+      }).maxAmount
+    : balanceBN.decimalPlaces(decimals, BigNumber.ROUND_DOWN);
   // Nothing spendable: the swap's own insufficient balance state says so.
   if (!maxAmount.gt(0)) return undefined;
-  return BigNumber.min(
-    amountBN.div(price).decimalPlaces(decimals, BigNumber.ROUND_UP),
-    maxAmount,
-  ).toFixed();
+  const units = new WholeSourceUnits(amountBN).shiftedBy(decimals).div(price);
+  return BigNumber.min(units.shiftedBy(-decimals), maxAmount).toFixed();
 }
 
 // What the deposit page needs to offer a swap into the pay token: only a

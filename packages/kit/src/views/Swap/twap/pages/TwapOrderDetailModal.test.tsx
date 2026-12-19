@@ -46,6 +46,8 @@ const mockOrder: ISwapTwapLocalOrder = {
   timeBetweenParts: 3600,
 };
 let mockGtMd = true;
+let mockAddress = mockOrder.userAddress;
+let mockSelectedAccountId = 'account';
 let mockOffline = false;
 let mockSnapshot: ISwapTwapLocalOrder;
 let mockInitialOrder: ISwapTwapLocalOrder;
@@ -66,7 +68,11 @@ const mockClose = jest.fn<void, [ICloseInfo?]>();
 const mockPrepareApproval = jest.fn<Promise<{ amount: string }>, [unknown]>();
 let mockOtherOrders: ISwapTwapLocalOrder[] = [];
 let mockIncomingFunds:
-  | { phase: 'pending' | 'failed'; totalAmount: string; arrivedKeys: string[] }
+  | {
+      phase: 'pending' | 'arrived' | 'failed';
+      totalAmount: string;
+      arrivedKeys: string[];
+    }
   | undefined;
 
 jest.mock('@onekeyhq/components', () => {
@@ -222,7 +228,14 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
   useSwapNetworksAtom: () => [mockNetworks],
 }));
 jest.mock('../../hooks/useSwapAccount', () => ({
-  useSwapAddressInfo: () => ({}),
+  useSwapAddressInfo: () => ({
+    address: mockAddress,
+    accountInfo: {
+      wallet: { id: 'wallet' },
+      indexedAccount: { id: 'account' },
+      account: { id: 'account', addressDetail: { address: mockAddress } },
+    },
+  }),
 }));
 const mockDepositEntry = jest.fn<() => void, [unknown]>();
 jest.mock('../../hooks/useSwapDepositEntry', () => ({
@@ -230,8 +243,8 @@ jest.mock('../../hooks/useSwapDepositEntry', () => ({
 }));
 jest.mock('../../hooks/useSwapStockFundedNetworks', () => ({
   useSwapStockFundingAccount: () => ({
-    accountKey: 'wallet|account',
-    indexedAccountId: 'account',
+    accountKey: `wallet|${mockSelectedAccountId}|`,
+    indexedAccountId: mockSelectedAccountId,
   }),
 }));
 jest.mock('../../hooks/useSwapStockTopUp', () => ({
@@ -332,6 +345,8 @@ describe('TWAP order details', () => {
     mockInitialFunding = undefined;
     mockSnapshot = mockOrder;
     mockGtMd = true;
+    mockAddress = mockOrder.userAddress;
+    mockSelectedAccountId = 'account';
     mockOffline = false;
     mockOtherOrders = [];
     mockNetworks = [];
@@ -620,34 +635,19 @@ describe('TWAP order details', () => {
     };
     mockSnapshot = mockInitialOrder;
     mockInitialFunding = { balance: '0', retainedAllowance: '0' };
-    const topUpAmount = () => {
-      const { getStockTopUp } = mockDepositEntry.mock.lastCall?.[0] as {
-        getStockTopUp: () => { fromAmount?: string } | undefined;
-      };
-      return getStockTopUp()?.fromAmount;
-    };
     render(<TwapOrderDetailModal />);
-    expect(topUpAmount()).toBeUndefined();
+    expect(topUpRequest()?.fromAmount).toBeUndefined();
     await act(async () => {});
-    expect(topUpAmount()).toBeUndefined();
+    expect(topUpRequest()?.fromAmount).toBeUndefined();
   });
 
   it('offers a swap into the sold token that never starts from what the order buys', async () => {
-    mockInitialOrder = {
-      ...mockOrder,
-      lastState: confirmedSchedule(mockOrder),
-    };
-    mockSnapshot = mockInitialOrder;
-    mockInitialFunding = { balance: '0', retainedAllowance: '0' };
-    render(<TwapOrderDetailModal />);
+    openShortOrder();
     await act(async () => {});
-    const { getStockTopUp } = mockDepositEntry.mock.lastCall?.[0] as {
-      getStockTopUp: () => unknown;
-    };
-    expect(getStockTopUp()).toEqual(
+    expect(topUpRequest()).toEqual(
       expect.objectContaining({
         stockFunding: {
-          accountKey: 'wallet|account',
+          accountKey: 'wallet|account|',
           indexedAccountId: 'account',
         },
         payToken: mockOrder.fromToken,
@@ -671,14 +671,100 @@ describe('TWAP order details', () => {
       mockInitialFunding = { balance: '0.5', retainedAllowance: '0' };
       mockIncomingFunds = { phase, totalAmount, arrivedKeys: [] };
       render(<TwapOrderDetailModal />);
-      const { getStockTopUp } = mockDepositEntry.mock.lastCall?.[0] as {
-        getStockTopUp: () => { fromAmount?: string };
-      };
       expect(screen.getByText('3 USDT planned, 2.5 USDT short')).toBeTruthy();
-      expect(getStockTopUp().fromAmount).toBe(expected);
+      expect(topUpRequest()).toBeDefined();
+      expect(topUpRequest()?.fromAmount).toBe(expected);
       await act(async () => {});
     },
   );
+
+  function topUpRequest() {
+    const { getStockTopUp } = mockDepositEntry.mock.lastCall?.[0] as {
+      getStockTopUp: () => { fromAmount?: string } | undefined;
+    };
+    return getStockTopUp();
+  }
+
+  function openShortOrder() {
+    mockInitialOrder = {
+      ...mockOrder,
+      lastState: confirmedSchedule(mockOrder),
+    };
+    mockSnapshot = mockInitialOrder;
+    mockInitialFunding = { balance: '0.5', retainedAllowance: '0' };
+    const balance = jest
+      .spyOn(backgroundApiProxy.serviceSwap, 'fetchSwapTokenDetails')
+      .mockResolvedValue([{ ...mockOrder.fromToken, balanceParsed: '0.5' }]);
+    return { ...render(<TwapOrderDetailModal />), balance };
+  }
+
+  it('allows a top-up only when both the active address and the funding selection belong to the owner', async () => {
+    const { rerender } = openShortOrder();
+    await act(async () => {});
+    const button = () => screen.getByTestId('swap-twap-detail-top-up-btn');
+    expect(button().hasAttribute('disabled')).toBe(false);
+    expect(topUpRequest()?.fromAmount).toBe('2.55');
+
+    mockSelectedAccountId = 'other';
+    rerender(<TwapOrderDetailModal />);
+    expect(button().hasAttribute('disabled')).toBe(true);
+    expect(topUpRequest()).toBeUndefined();
+
+    mockSelectedAccountId = 'account';
+    mockAddress = '0x5678';
+    rerender(<TwapOrderDetailModal />);
+    await act(async () => {});
+    expect(button().hasAttribute('disabled')).toBe(true);
+    expect(topUpRequest()).toBeUndefined();
+
+    mockAddress = mockOrder.userAddress;
+    rerender(<TwapOrderDetailModal />);
+    await act(async () => {});
+    expect(button().hasAttribute('disabled')).toBe(false);
+    expect(topUpRequest()?.fromAmount).toBe('2.55');
+  });
+
+  it('holds the prefill until the post-arrival balance arrives, even after the success row disappears', async () => {
+    mockIncomingFunds = {
+      phase: 'pending',
+      totalAmount: '2.5',
+      arrivedKeys: [],
+    };
+    const { rerender, balance } = openShortOrder();
+    await act(async () => {});
+    expect(topUpRequest()?.fromAmount).toBeUndefined();
+
+    const fresh = Promise.withResolvers<(typeof mockOrder.fromToken)[]>();
+    balance.mockReturnValueOnce(fresh.promise);
+    mockIncomingFunds = {
+      phase: 'arrived',
+      totalAmount: '2.5',
+      arrivedKeys: ['one'],
+    };
+    rerender(<TwapOrderDetailModal />);
+    await act(async () => {});
+    expect(topUpRequest()?.fromAmount).toBeUndefined();
+    mockIncomingFunds = undefined;
+    rerender(<TwapOrderDetailModal />);
+    expect(topUpRequest()?.fromAmount).toBeUndefined();
+
+    await act(async () => {
+      fresh.resolve([{ ...mockOrder.fromToken, balanceParsed: '2' }]);
+    });
+    expect(topUpRequest()?.fromAmount).toBe('1.02');
+  });
+
+  it('updates the warning and prefill at the exact end of the current part', async () => {
+    jest.setSystemTime(mockOrder.createdAt + 3_600_000 - 2000);
+    openShortOrder();
+    await act(async () => {});
+    expect(topUpRequest()?.fromAmount).toBe('2.55');
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(2000);
+    });
+    expect(topUpRequest()?.fromAmount).toBe('2.04');
+    expect(screen.getByText('3 USDT planned, 2 USDT short')).toBeTruthy();
+  });
 
   it('refreshes once for a new arrival while another transfer is still pending', async () => {
     mockInitialOrder = {

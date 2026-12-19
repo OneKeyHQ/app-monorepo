@@ -420,6 +420,24 @@ describe('top-up source never sells what the funds will buy', () => {
     expect(select(usdc, [usdtBase, usdcEArbitrum])).toEqual(usdtBase);
   });
 
+  it('skips USDC.e when a recovered USDC buy uses the address as its symbol', () => {
+    const address = '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48';
+    const buyToken = erc20(address, 'evm--1', address);
+    expect(select(buyToken, [usdcEArbitrum, usdtBase])).toEqual(usdtBase);
+  });
+
+  it('skips USDT0 when a recovered USDT buy has an empty symbol', () => {
+    const address = '0xdac17f958d2ee523a2206206994597c13d831ec7';
+    const usdt0 = erc20('USDT0', 'evm--42161', '0xusdt0', '500');
+    expect(select(erc20('', 'evm--1', address), [usdt0])).toBeUndefined();
+  });
+
+  it('does not treat the Ethereum USDC address on another network as USDC', () => {
+    const address = '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48';
+    const buyToken = erc20(address, 'evm--56', address);
+    expect(select(buyToken, [usdcEArbitrum])).toEqual(usdcEArbitrum);
+  });
+
   it('skips a native token whose wrapped form is being bought', () => {
     const wbnb = erc20(
       'WBNB',

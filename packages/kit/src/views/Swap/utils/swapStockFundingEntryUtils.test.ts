@@ -70,21 +70,21 @@ describe('prefill held to the funding source', () => {
   );
 
   describe('from a native token', () => {
-    const bnb = { price: '600', decimals: 18 };
+    const bnb = { symbol: 'BNB', isNative: true, price: '600', decimals: 18 };
 
     it('converts the dollars at the token price, rounded up', () => {
       expect(
         resolveSwapStockFundingPrefill({
           amount: '45.78',
           sourceBalance: '1',
-          native: bnb,
+          pricedSource: bnb,
         }),
       ).toBe('0.0763');
       expect(
         resolveSwapStockFundingPrefill({
           amount: '45.78',
           sourceBalance: '1',
-          native: { price: '1470.41', decimals: 18 },
+          pricedSource: { ...bnb, price: '1470.41' },
         }),
       ).toBe('0.031135');
     });
@@ -94,7 +94,8 @@ describe('prefill held to the funding source', () => {
         resolveSwapStockFundingPrefill({
           amount: '45.78',
           sourceBalance: '0.05',
-          native: { ...bnb, reserveGas: 0.01 },
+          pricedSource: bnb,
+          reserveGas: 0.01,
         }),
       ).toBe('0.04');
       // No reserve known: the whole balance is the limit.
@@ -102,19 +103,22 @@ describe('prefill held to the funding source', () => {
         resolveSwapStockFundingPrefill({
           amount: '45.78',
           sourceBalance: '0.05',
-          native: bnb,
+          pricedSource: bnb,
         }),
       ).toBe('0.05');
     });
 
     it.each([
-      ['an empty balance', { sourceBalance: '0', native: bnb }],
-      ['an unknown balance', { native: bnb }],
+      ['an empty balance', { sourceBalance: '0', pricedSource: bnb }],
+      ['an unknown balance', { pricedSource: bnb }],
       [
         'a balance the fee reserve uses up',
-        { sourceBalance: '0.005', native: { ...bnb, reserveGas: 0.01 } },
+        { sourceBalance: '0.005', pricedSource: bnb, reserveGas: 0.01 },
       ],
-      ['no price', { sourceBalance: '1', native: { decimals: 18 } }],
+      [
+        'no price',
+        { sourceBalance: '1', pricedSource: { ...bnb, price: undefined } },
+      ],
     ])('fills nothing with %s', (_name, source) => {
       expect(
         resolveSwapStockFundingPrefill({ amount: '45.78', ...source }),

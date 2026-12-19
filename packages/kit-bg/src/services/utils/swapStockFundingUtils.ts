@@ -2,8 +2,14 @@ import BigNumber from 'bignumber.js';
 
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { isStockPayTokenSymbol } from '@onekeyhq/shared/src/utils/stockTokenVariant';
-import { normalizeTokenContractAddress } from '@onekeyhq/shared/src/utils/tokenUtils';
-import { wrappedTokens } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
+import {
+  equalTokenNoCaseSensitive,
+  normalizeTokenContractAddress,
+} from '@onekeyhq/shared/src/utils/tokenUtils';
+import {
+  swapPopularTokens,
+  wrappedTokens,
+} from '@onekeyhq/shared/types/swap/SwapProvider.constants';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
 // Holdings worth less than this are change, not something to fund a buy from.
@@ -30,8 +36,14 @@ export function getStockFundingStablecoinFamily(symbol: string) {
 }
 
 function getStockTopUpAssetFamily(token: ISwapToken) {
-  const symbol = token.symbol.toUpperCase();
   // Recovered orders can carry the contract address in place of a symbol.
+  let symbol = (token.symbol || token.contractAddress).toUpperCase();
+  if (symbol === token.contractAddress.toUpperCase()) {
+    const known = swapPopularTokens[token.networkId]?.find((candidate) =>
+      equalTokenNoCaseSensitive({ token1: token, token2: candidate }),
+    );
+    if (known) symbol = known.symbol.toUpperCase();
+  }
   const wrapped = wrappedTokens.find(
     ({ networkId }) => networkId === token.networkId,
   );

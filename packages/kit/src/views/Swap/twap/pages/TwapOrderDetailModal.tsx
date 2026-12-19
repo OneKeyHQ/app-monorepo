@@ -32,6 +32,7 @@ import {
   type IModalSwapParamList,
 } from '@onekeyhq/shared/src/routes/swap';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
+import { equalsIgnoreCase } from '@onekeyhq/shared/src/utils/stringUtils';
 import {
   getSwapTwapOrderRetainedAllowance,
   isSwapTwapOrderEnded,
@@ -83,6 +84,7 @@ import {
   formatTwapNextPartWarning,
   formatTwapPartTimes,
   formatTwapPriceBound,
+  getNextTwapWindowTime,
   getTwapDisplayProgress,
   getTwapOrderStatusBadgeConfig,
   getTwapPartDisplayStatus,
@@ -159,6 +161,7 @@ function TwapOrderDetailContent({
     balance?: string;
     decimals?: number;
     price?: string;
+    awaitingBalance?: boolean;
   }>({
     balance: initialFunding?.balance,
     decimals:
@@ -285,15 +288,24 @@ function TwapOrderDetailContent({
       }, delayMs);
     };
     scheduleNext(DETAIL_POLL_MS);
-    const countdownTimer = setInterval(() => {
-      setNowMs(Date.now());
-    }, 10_000);
     return () => {
       cancelled = true;
       if (pollTimer) clearTimeout(pollTimer);
-      clearInterval(countdownTimer);
     };
   }, [isEnded, isFocused, loadOrderData]);
+
+  useEffect(() => {
+    if (!isFocused || isEnded || !order) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = () => {
+      const now = Date.now();
+      setNowMs(now);
+      const nextWindow = getNextTwapWindowTime([order], now);
+      timer = setTimeout(tick, Math.min(10_000, nextWindow - now));
+    };
+    tick();
+    return () => clearTimeout(timer);
+  }, [isEnded, isFocused, order]);
 
   const progress = useMemo(
     () =>
@@ -338,54 +350,70 @@ function TwapOrderDetailContent({
     !allOrders && initialFunding
       ? initialFunding.retainedAllowance
       : retainedAllowance;
-  const nextPartWarning = useMemo(
-    () =>
+  const getWarning = useCallback(
+    (time: number) =>
       order
         ? evaluateTwapNextPartWarning({
             order,
             walletBalance,
             allowance: displayAllowance,
             retainedAllowance: displayRetainedAllowance,
-            nowMs,
+            nowMs: time,
           })
         : undefined,
-    [displayAllowance, displayRetainedAllowance, nowMs, order, walletBalance],
+    [displayAllowance, displayRetainedAllowance, order, walletBalance],
   );
+  const nextPartWarning = useMemo(() => getWarning(nowMs), [getWarning, nowMs]);
 
   const { funds, onOpen } = useSwapStockIncomingFunds({
     token: isEnded ? undefined : order?.fromToken,
     receiverAddress: order?.userAddress,
   });
   const stockFundingAccount = useSwapStockFundingAccount();
-  const deficit =
-    nextPartWarning?.kind === 'balance' ? nextPartWarning.deficit : undefined;
+  const { accountInfo } = fromAddressInfo;
+  const matchesSelection = stockFundingAccount.indexedAccountId
+    ? stockFundingAccount.indexedAccountId === accountInfo?.indexedAccount?.id
+    : stockFundingAccount.otherWalletTypeAccountId ===
+      (accountInfo?.dbAccount?.id ?? accountInfo?.account?.id);
+  const canDeposit =
+    !isEnded &&
+    nextPartWarning?.kind === 'balance' &&
+    matchesSelection &&
+    !!order?.userAddress &&
+    equalsIgnoreCase(order.userAddress, fromAddressInfo.address);
   useSwapStockTopUpSourcePrewarm({
-    enabled: !isEnded && !!deficit,
+    enabled: canDeposit,
     payToken: order?.fromToken,
   });
   const handleDepositPress = useSwapDepositEntryPress({
+    enabled: canDeposit,
     token: order?.fromToken,
-    accountInfo: fromAddressInfo.accountInfo,
+    accountInfo,
     activeAccount: fromAddressInfo.activeAccount,
     onClose: () => {
       void loadOrderData();
     },
-    getStockTopUp: () =>
-      order
-        ? buildSwapTwapTopUpRequest({
-            account: stockFundingAccount,
-            payToken: order.fromToken,
-            buyToken: order.toToken,
-            deficit,
-            pendingAmount:
-              funds?.phase === 'pending' ? funds.totalAmount : undefined,
-            payTokenUsdPrice: funding.price,
-          })
-        : undefined,
+    getStockTopUp: () => {
+      if (!order || !canDeposit) return undefined;
+      const warning = getWarning(Date.now());
+      if (warning?.kind !== 'balance') return undefined;
+      return buildSwapTwapTopUpRequest({
+        account: stockFundingAccount,
+        payToken: order.fromToken,
+        buyToken: order.toToken,
+        deficit: funding.awaitingBalance ? undefined : warning.deficit,
+        pendingAmount:
+          funds?.phase === 'pending' ? funds.totalAmount : undefined,
+        payTokenUsdPrice: funding.price,
+      });
+    },
   });
   const incomingFundsArrived = funds?.arrivedKeys.join('|');
   useEffect(() => {
-    if (incomingFundsArrived) void loadOrderData();
+    if (!incomingFundsArrived) return;
+    // The transfer has left the pending total but may not be in this balance yet.
+    setFunding((prev) => ({ ...prev, awaitingBalance: true }));
+    void loadOrderData();
   }, [incomingFundsArrived, loadOrderData]);
 
   const handleApproveMissingAllowance = useCallback(async () => {
@@ -626,6 +654,7 @@ function TwapOrderDetailContent({
           </XStack>
           <Button
             testID="swap-twap-detail-top-up-btn"
+            disabled={!canDeposit}
             size="small"
             variant="secondary"
             bg="$neutral5"

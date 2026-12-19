@@ -130,15 +130,10 @@ export function useSwapStockFunding(params?: ISwapInitParams) {
       const prefill = resolveSwapStockFundingPrefill({
         amount: fromAmount,
         sourceBalance: token.balanceParsed,
-        ...(token.isNative
-          ? {
-              native: {
-                price: token.price,
-                decimals: token.decimals,
-                reserveGas,
-              },
-            }
-          : {}),
+        // A TWAP request carries the order's buy token and a USD shortfall.
+        pricedSource:
+          token.isNative || stockFundingBuyToken ? token : undefined,
+        reserveGas,
       });
       if (
         prefill &&
