@@ -5247,11 +5247,16 @@ describe('useDownloadPackage incremental diff orchestration', () => {
       );
 
       // While the first verifyBundleASC call is still unsettled, a concurrent
-      // resume must not collide with it.
-      let blockedResume!: Promise<void>;
+      // resume must wait behind it (no collision) and then execute once it settles.
+      bundleUpd.verifyBundleASC.mockResolvedValueOnce(undefined);
+      bundleUpd.verifyBundle.mockResolvedValueOnce(undefined);
+      let queuedResume!: Promise<void>;
+      let coalescedResume!: Promise<void>;
       act(() => {
-        blockedResume = result.current.verifyASC();
+        queuedResume = result.current.verifyASC();
+        coalescedResume = result.current.verifyASC();
       });
+      expect(coalescedResume).toBe(queuedResume);
       await act(async () => {
         for (let i = 0; i < 4; i += 1) {
           // eslint-disable-next-line no-await-in-loop
@@ -5260,21 +5265,12 @@ describe('useDownloadPackage incremental diff orchestration', () => {
       });
       expect(bundleUpd.verifyBundleASC).toHaveBeenCalledTimes(1);
 
-      // Once the original native call settles, mutex ownership is released and
-      // the next resume executes normally.
+      // Once the original native call settles, the single coalesced queued
+      // resume runs automatically without requiring another caller.
       finishHungVerify();
       await act(async () => {
-        await blockedResume;
-      });
-      bundleUpd.verifyBundleASC.mockResolvedValueOnce(undefined);
-      bundleUpd.verifyBundle.mockResolvedValueOnce(undefined);
-      let nextResume!: Promise<void>;
-      act(() => {
-        nextResume = result.current.verifyASC();
-      });
-      await act(async () => {
         await jest.advanceTimersByTimeAsync(3500);
-        await nextResume;
+        await queuedResume;
       });
       expect(bundleUpd.verifyBundleASC).toHaveBeenCalledTimes(2);
     } finally {

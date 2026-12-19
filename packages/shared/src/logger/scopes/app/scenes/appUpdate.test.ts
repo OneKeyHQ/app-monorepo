@@ -122,6 +122,8 @@ describe('AppUpdateScene log redaction', () => {
       data: {
         latestVersion: '6.9.0',
         downloadUrl: 'https://cdn.onekey.so/app.dmg?sig=app-secret',
+        blockedDownloadUrl:
+          'https://cdn.onekey.so/blocked.dmg?sig=blocked-secret',
         jsBundle: {
           downloadUrl: 'https://cdn.onekey.so/jb-full.zip?sig=jb-full-secret',
           diffDownloadUrl:
@@ -143,8 +145,12 @@ describe('AppUpdateScene log redaction', () => {
     expect(serialized).not.toContain('install-diff-secret');
     expect(serialized).not.toContain('install-secret-token');
     expect(serialized).not.toContain('app-secret');
+    expect(serialized).not.toContain('blocked-secret');
     expect(serialized).not.toContain('jb-full-secret');
     expect(serialized).not.toContain('jb-diff-secret');
+    expect(installLogged.data.blockedDownloadUrl).toBe(
+      'https://cdn.onekey.so/blocked.dmg?[REDACTED]',
+    );
     expect(installLogged.data.jsBundle.diffDownloadUrl).toBe(
       'https://cdn.onekey.so/jb-diff.zip?[REDACTED]',
     );

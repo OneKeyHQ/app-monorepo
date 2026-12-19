@@ -30,6 +30,7 @@ const REDACTED_PLACEHOLDER = '[REDACTED]';
 const SENSITIVE_URL_KEYS = new Set([
   'downloadUrl',
   'diffDownloadUrl',
+  'blockedDownloadUrl',
   'storeUrl',
   'url',
 ]);

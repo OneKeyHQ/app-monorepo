@@ -231,4 +231,27 @@ describe('runDownloadWithRetry — OCDS §5.11 service-instance budget', () => {
     });
     expect(op).toHaveBeenCalledTimes(1);
   });
+
+  test('checks abort signal again after awaited recordAttempt before invoking operation', async () => {
+    const controller = new AbortController();
+    const op = jest.fn(async () => 'should-not-run');
+    let caught: unknown;
+    try {
+      await runDownloadWithRetry(op, 'verifyASC', {
+        step: 'verifyASC',
+        signal: controller.signal,
+        recordAttempt: async () => {
+          controller.abort();
+          return { givenUp: false };
+        },
+      });
+    } catch (e) {
+      caught = e;
+    }
+    expect(getUpdateError(caught, 'verifyASC')).toEqual({
+      code: EUpdateErrorCode.timeout,
+      step: 'verifyASC',
+    });
+    expect(op).not.toHaveBeenCalled();
+  });
 });

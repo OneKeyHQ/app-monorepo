@@ -53,10 +53,10 @@ export function withDownloadMutex(run: () => Promise<void>): Promise<void> {
   if (inFlightDownloadPackage) {
     return inFlightDownloadPackage;
   }
-  if (pendingNativeOperation) {
-    return pendingNativeOperation;
-  }
-  inFlightDownloadPackage = run().finally(() => {
+  const waitForPrior = pendingNativeOperation;
+  inFlightDownloadPackage = (
+    waitForPrior ? waitForPrior.then(() => run()) : run()
+  ).finally(() => {
     inFlightDownloadPackage = null;
   });
   return inFlightDownloadPackage;

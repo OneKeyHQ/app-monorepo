@@ -300,6 +300,7 @@ export async function runDownloadWithRetry<T>(
         });
       }
     }
+    throwIfAborted(options?.signal, fallbackStep);
     try {
       // eslint-disable-next-line no-await-in-loop
       const result = await operation();
