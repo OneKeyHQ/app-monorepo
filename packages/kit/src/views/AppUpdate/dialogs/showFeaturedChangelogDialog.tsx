@@ -51,7 +51,11 @@ import { parseNotificationPayload } from '@onekeyhq/shared/src/utils/notificatio
 import { openUrlExternal } from '@onekeyhq/shared/src/utils/openUrlUtils';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
-import { isForceUpdateStrategy } from '../../../components/AppUpdate/updateStrategy';
+import {
+  canShowDesktopPackageDetails,
+  isForceUpdateStrategy,
+} from '../../../components/AppUpdate/updateStrategy';
+import { useDesktopUpdateHandoff } from '../../../components/AppUpdate/useDesktopUpdateHandoff';
 import { useDownloadPackage } from '../../../components/AppUpdate/useDownloadPackage';
 import useAppNavigation from '../../../hooks/useAppNavigation';
 import { handleDeepLinkUrl } from '../../../routes/config/deeplink';
@@ -139,7 +143,12 @@ function useFeaturedCta({
   const navigation = useAppNavigation();
   const preview = useContext(FeaturedChangelogPreviewContext);
   const [appUpdateInfo] = useAppUpdatePersistAtom();
-  const { downloadPackage, downloadASC } = useDownloadPackage();
+  const downloadActions = useDownloadPackage();
+  const { downloadPackage, downloadASC } = downloadActions;
+  const handoffDesktopUpdate = useDesktopUpdateHandoff(
+    navigation.pushFullModal,
+    downloadActions,
+  );
 
   // In preview mode the CTA is inert (see onCtaPress), so the real update
   // fields are intentionally absent — only `latestVersion` (the target) feeds
@@ -216,6 +225,12 @@ function useFeaturedCta({
         return;
       }
       if (downloadUrl || jsBundle?.downloadUrl) {
+        if (!isLocked && canShowDesktopPackageDetails(appUpdateInfo)) {
+          await handoffDesktopUpdate(appUpdateInfo, closeDialog, (descriptor) =>
+            intl.formatMessage(descriptor),
+          );
+          return;
+        }
         if (status === EAppUpdateStatus.notify) {
           void downloadPackage();
         } else if (status === EAppUpdateStatus.downloadASCFailed) {
@@ -259,6 +274,8 @@ function useFeaturedCta({
     await closeDialog();
     setTimeout(() => dispatchFeatureCta(activeFeature), 300);
   }, [
+    appUpdateInfo,
+    intl,
     preview,
     isPreInstall,
     isLocked,
@@ -269,6 +286,7 @@ function useFeaturedCta({
     status,
     downloadASC,
     downloadPackage,
+    handoffDesktopUpdate,
     navigation,
     closeDialog,
     activeFeature,

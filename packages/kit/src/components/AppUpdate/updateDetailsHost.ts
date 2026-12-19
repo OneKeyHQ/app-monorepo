@@ -6,20 +6,19 @@ import {
 import type { IAppUpdateInfo } from '@onekeyhq/shared/src/appUpdate';
 
 // Desktop UI and background business code share this renderer runtime.
-const hosts = new Set<(target: IAppUpdateInfo) => boolean>();
+type IUpdateDetailsHost = (target: IAppUpdateInfo, open: boolean) => boolean;
+const hosts = new Set<IUpdateDetailsHost>();
 
-export function registerUpdateDetailsHost(
-  host: (target: IAppUpdateInfo) => boolean,
-) {
+export function registerUpdateDetailsHost(host: IUpdateDetailsHost) {
   hosts.add(host);
   return () => {
     hosts.delete(host);
   };
 }
 
-export function tryOpenUpdateDetails(target: IAppUpdateInfo) {
+export function tryOpenUpdateDetails(target: IAppUpdateInfo, open = true) {
   for (const host of hosts) {
-    if (host(target)) return true;
+    if (host(target, open)) return true;
   }
   return false;
 }

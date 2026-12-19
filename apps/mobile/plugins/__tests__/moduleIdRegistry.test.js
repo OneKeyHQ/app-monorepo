@@ -29,6 +29,8 @@ function createRegistry({ modules = {}, tombstones = {} } = {}) {
 
 describe('moduleIdRegistry', () => {
   it.each([
+    'packages/kit/src/components/AppUpdate/openDesktopUpdateDetails.ts',
+    'packages/kit/src/components/AppUpdate/useDesktopUpdateHandoff.ts',
     'packages/kit-bg/src/services/ServiceNotification/NotificationClickDelivery.ts',
     'packages/kit/src/components/StockTokenDividend/index.tsx',
     'packages/kit/src/components/StockTokenDividend/multiplierChange.ts',
@@ -49,6 +51,9 @@ describe('moduleIdRegistry', () => {
       registry.modules[moduleKey],
     );
     expect(fileMap.get(moduleKey)).toBe(registry.modules[moduleKey]);
+    expect(fileMap.get(path.resolve(moduleKey))).toBe(
+      registry.modules[moduleKey],
+    );
     expect(isModuleIdInDomain(fileMap.get(moduleKey), 'workspace')).toBe(true);
   });
 

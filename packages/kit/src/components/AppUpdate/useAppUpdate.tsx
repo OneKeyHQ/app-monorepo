@@ -1,5 +1,7 @@
 import { useCallback, useMemo } from 'react';
 
+import { useIntl } from 'react-intl';
+
 import { useAppUpdatePersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import {
   EAppUpdateStatus,
@@ -20,7 +22,13 @@ import { usePromiseResult } from '../../hooks/usePromiseResult';
 import { tryShowFeaturedDialog } from '../../views/AppUpdate/dialogs/tryShowFeaturedDialog';
 
 import { useAppUpdateForegroundEffects } from './AppUpdateForeground';
-import { isAutoUpdateStrategy, isForceUpdateStrategy } from './updateStrategy';
+import { openDesktopUpdateDetails } from './openDesktopUpdateDetails';
+import {
+  canShowDesktopPackageDetails,
+  isAutoUpdateStrategy,
+  isForceUpdateStrategy,
+  shouldOpenStartedDesktopUpdateDetails,
+} from './updateStrategy';
 import { useDownloadPackage } from './useDownloadPackage';
 
 export const useAppChangeLog = () => {
@@ -49,6 +57,7 @@ export const useAppChangeLog = () => {
  */
 export const useAppUpdateInfo = (isFullModal = false, autoCheck = false) => {
   useAppUpdateForegroundEffects(autoCheck);
+  const intl = useIntl();
   const [appUpdateInfo] = useAppUpdatePersistAtom();
   const navigation = useAppNavigation();
 
@@ -73,12 +82,28 @@ export const useAppUpdateInfo = (isFullModal = false, autoCheck = false) => {
       params?: {
         latestVersion?: string;
         isForceUpdate?: boolean;
+        status?: EAppUpdateStatus;
       },
     ) => {
       setTimeout(async () => {
-        if (await tryShowFeaturedDialog(true)) return;
         const currentAppUpdateInfo =
           await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+        const effectiveStatus = params?.status ?? currentAppUpdateInfo.status;
+        if (
+          !params?.isForceUpdate &&
+          shouldOpenStartedDesktopUpdateDetails(
+            currentAppUpdateInfo,
+            effectiveStatus,
+          )
+        ) {
+          await openDesktopUpdateDetails(currentAppUpdateInfo, {
+            source: 'preview',
+            formatMessage: (descriptor) => intl.formatMessage(descriptor),
+            waitForOverlayExit: true,
+          });
+          return;
+        }
+        if (await tryShowFeaturedDialog(true)) return;
         const pushModal = isFull
           ? navigation.pushFullModal
           : navigation.pushModal;
@@ -98,13 +123,29 @@ export const useAppUpdateInfo = (isFullModal = false, autoCheck = false) => {
     },
     [
       appUpdateInfo.updateStrategy,
+      intl,
       navigation.pushFullModal,
       navigation.pushModal,
     ],
   );
 
   const toDownloadAndVerifyPage = useCallback(
-    (isForceUpdate = isForceUpdateStrategy(appUpdateInfo.updateStrategy)) => {
+    (
+      isForceUpdate = isForceUpdateStrategy(appUpdateInfo.updateStrategy),
+      snapshot?: IAppUpdateInfo,
+    ) => {
+      const target = snapshot ?? appUpdateInfo;
+      if (
+        !isForceUpdate &&
+        !isForceUpdateStrategy(target.updateStrategy) &&
+        canShowDesktopPackageDetails(target)
+      ) {
+        void openDesktopUpdateDetails(target, {
+          source: 'download-verify',
+          formatMessage: (descriptor) => intl.formatMessage(descriptor),
+        });
+        return;
+      }
       navigation.pushModal(EModalRoutes.AppUpdateModal, {
         screen: EAppUpdateRoutes.DownloadVerify,
         params: {
@@ -112,7 +153,7 @@ export const useAppUpdateInfo = (isFullModal = false, autoCheck = false) => {
         },
       });
     },
-    [appUpdateInfo.updateStrategy, navigation],
+    [appUpdateInfo, intl, navigation],
   );
 
   const checkForUpdates = useCallback(async () => {
@@ -157,7 +198,11 @@ export const useAppUpdateInfo = (isFullModal = false, autoCheck = false) => {
           toUpdatePreviewPage(
             isFullModal || (snapshot !== undefined && force),
             snapshot
-              ? { latestVersion: current.latestVersion, isForceUpdate: force }
+              ? {
+                  latestVersion: current.latestVersion,
+                  isForceUpdate: force,
+                  status: current.status,
+                }
               : undefined,
           );
           break;
@@ -170,7 +215,7 @@ export const useAppUpdateInfo = (isFullModal = false, autoCheck = false) => {
           });
           break;
         default:
-          toDownloadAndVerifyPage(force);
+          toDownloadAndVerifyPage(force, snapshot);
           break;
       }
     },
@@ -321,6 +366,8 @@ export const useAppUpdateInfo = (isFullModal = false, autoCheck = false) => {
 // `./useAppUpdate`. Companion modules now own the implementations; this
 // file is the orchestration + barrel.
 export {
+  canShowDesktopPackageDetails,
+  isAppUpdateStarted,
   isAutoUpdateStrategy,
   isForceUpdateStrategy,
   isShowAppUpdateUIWhenUpdating,

@@ -995,8 +995,9 @@ export const useIsShowAppUpdateDot = () => {
       updateStatus: appUpdateInfo.data.status,
     });
   }, [appUpdateInfo.data.updateStrategy, appUpdateInfo.data.status]);
-  // On desktop, hot updates are surfaced by the dedicated header Update button,
-  // so the more-actions dot would open an empty Action Center — suppress it.
+  // On desktop, hot updates and capsule-managed app-shell updates are surfaced
+  // by the dedicated header controls, so the more-actions dot would duplicate
+  // them — suppress it.
   const isAppUpdateIndicatorRedundant = useMemo(
     () =>
       isToolboxUpdateIndicatorRedundant({
@@ -1005,8 +1006,9 @@ export const useIsShowAppUpdateDot = () => {
           latestVersion: appUpdateInfo.data.latestVersion,
           jsBundleVersion: appUpdateInfo.data.jsBundleVersion,
         }),
+        appUpdateInfo: appUpdateInfo.data,
       }),
-    [appUpdateInfo.data.latestVersion, appUpdateInfo.data.jsBundleVersion],
+    [appUpdateInfo.data],
   );
   const isNeedUpgradeFirmware = useIsNeedUpgradeFirmware();
   const isShowWalletXfpStatus = useIsShowWalletXfpStatus();

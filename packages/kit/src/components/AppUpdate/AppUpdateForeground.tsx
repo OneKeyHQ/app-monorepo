@@ -40,11 +40,16 @@ import { runAfterTokensDone } from '../../hooks/useRunAfterTokensDone';
 import { whenAppUnlocked } from '../../utils/passwordUtils';
 import { tryShowFeaturedDialog } from '../../views/AppUpdate/dialogs/tryShowFeaturedDialog';
 
+import { openDesktopUpdateDetails } from './openDesktopUpdateDetails';
 import { buildSoftwareUpdateParams } from './updateAnalytics';
 // OK-55397: showSilentUpdateDialogUI no longer used — silent updates are
 // applied via a pending install task on restart instead of a "ready" dialog.
 import { showUpdateDialogUI } from './updateDialogs';
-import { isAutoUpdateStrategy, isForceUpdateStrategy } from './updateStrategy';
+import {
+  isAutoUpdateStrategy,
+  isForceUpdateStrategy,
+  shouldOpenStartedDesktopUpdateDetails,
+} from './updateStrategy';
 import {
   runWithInstallPackageLock,
   useDownloadPackage,
@@ -227,9 +232,20 @@ export function useAppUpdateForegroundEffects(enabled = true) {
       params?: { latestVersion?: string; isForceUpdate?: boolean },
     ) => {
       scheduleUpdateUi(async () => {
-        if (await tryShowFeaturedDialog(true)) return;
         const currentAppUpdateInfo =
           await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+        if (
+          !params?.isForceUpdate &&
+          shouldOpenStartedDesktopUpdateDetails(currentAppUpdateInfo)
+        ) {
+          await openDesktopUpdateDetails(currentAppUpdateInfo, {
+            source: 'foreground',
+            formatMessage: (descriptor) => intl.formatMessage(descriptor),
+            waitForOverlayExit: true,
+          });
+          return;
+        }
+        if (await tryShowFeaturedDialog(true)) return;
         const pushModal = isFull
           ? navigation.pushFullModal
           : navigation.pushModal;
@@ -247,7 +263,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
         });
       }, 0);
     },
-    [appUpdateInfo.updateStrategy, navigation, scheduleUpdateUi],
+    [appUpdateInfo.updateStrategy, intl, navigation, scheduleUpdateUi],
   );
 
   const downloadPackage = useCallback(
@@ -323,13 +339,24 @@ export function useAppUpdateForegroundEffects(enabled = true) {
               scheduleUpdateUi(async () => {
                 const updateInfo =
                   await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
-                if (updateInfo.status === EAppUpdateStatus.ready) {
+                const isForce =
+                  Boolean(params?.isForceUpdate) ||
+                  isForceUpdateStrategy(updateInfo.updateStrategy);
+                if (
+                  !isForce &&
+                  shouldOpenStartedDesktopUpdateDetails(updateInfo)
+                ) {
+                  await openDesktopUpdateDetails(updateInfo, {
+                    source: 'foreground',
+                    formatMessage: (descriptor) =>
+                      intl.formatMessage(descriptor),
+                    waitForOverlayExit: true,
+                  });
+                } else if (updateInfo.status === EAppUpdateStatus.ready) {
                   navigation.pushModal(EModalRoutes.AppUpdateModal, {
                     screen: EAppUpdateRoutes.DownloadVerify,
                     params: {
-                      isForceUpdate: isForceUpdateStrategy(
-                        currentUpdateInfo.updateStrategy,
-                      ),
+                      isForceUpdate: isForce,
                     },
                   });
                 } else {
