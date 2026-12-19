@@ -182,3 +182,29 @@ it.each([
     expect(input).toHaveReturnedWith({ status: 'accepted', value: expected });
   },
 );
+
+it('ignores a queued selection from before Max replaced the amount', () => {
+  const { result, rerender } = renderHook(
+    (value: string) => useAmountEditor(value),
+    {
+      initialProps: '123',
+    },
+  );
+  const view = renderAmount({
+    value: '123',
+    editor: result.current,
+    editable: true,
+  });
+  const queued = mockNativeProps.onKeypadSelection;
+  expect(queued).toBeDefined();
+  act(() => queued?.('123', 1, 1));
+  rerender('456');
+  view.rerender(<Amount value="456" editor={result.current} editable />);
+  act(() => queued?.('123', 1, 1));
+  act(() => {
+    expect(result.current.applyKey('456', '9')).toEqual({
+      status: 'accepted',
+      value: '4569',
+    });
+  });
+});

@@ -10217,14 +10217,14 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@onekeyfe/react-native-auto-size-input@npm:6.9.0-alpha.613":
-  version: 6.9.0-alpha.613
-  resolution: "@onekeyfe/react-native-auto-size-input@npm:6.9.0-alpha.613"
+"@onekeyfe/react-native-auto-size-input@npm:6.9.0-alpha.614":
+  version: 6.9.0-alpha.614
+  resolution: "@onekeyfe/react-native-auto-size-input@npm:6.9.0-alpha.614"
   peerDependencies:
     react: "*"
     react-native: "*"
     react-native-nitro-modules: 0.37.0
-  checksum: 10/738e33df5d8d7d4ae32039242adde5056fee7b72ca884dc03c3e8bf276c1570483586413eccfb99f9246610711f98cc5bdd2ecd5e5837fd44d348f5de8e4fc59
+  checksum: 10/ebcc63d5d978a2a7b855ef7ada006d804c521a64be66bc05202b5dd004098557749a9bed72ab018d4a3254750cdfd18de7dc34915e35fa2304626fe9f5aa0744
   languageName: node
   linkType: hard
 
@@ -11155,7 +11155,7 @@ __metadata:
     "@lavamoat/react-native-lockdown": "npm:3.0.0"
     "@notifee/react-native": "npm:9.1.8"
     "@onekeyfe/react-native-app-update": "npm:6.9.0-16"
-    "@onekeyfe/react-native-auto-size-input": "npm:6.9.0-alpha.613"
+    "@onekeyfe/react-native-auto-size-input": "npm:6.9.0-alpha.614"
     "@onekeyfe/react-native-background-thread": "npm:6.9.0-16"
     "@onekeyfe/react-native-ble-utils": "npm:0.1.9"
     "@onekeyfe/react-native-bottom-tabs": "npm:6.9.0-16"

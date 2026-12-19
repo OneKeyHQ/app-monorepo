@@ -84,7 +84,7 @@
     "@formatjs/intl-pluralrules": "^4.3.3",
     "@notifee/react-native": "9.1.8",
     "@onekeyfe/react-native-app-update": "6.9.0-16",
-    "@onekeyfe/react-native-auto-size-input": "6.9.0-alpha.613",
+    "@onekeyfe/react-native-auto-size-input": "6.9.0-alpha.614",
     "@onekeyfe/react-native-background-thread": "6.9.0-16",
     "@onekeyfe/react-native-ble-utils": "0.1.9",
     "@onekeyfe/react-native-bottom-tabs": "6.9.0-16",

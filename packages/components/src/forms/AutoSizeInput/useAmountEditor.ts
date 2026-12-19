@@ -35,9 +35,11 @@ export function useAmountEditor(value: string, controlSelection = false) {
   }, []);
   // RN can send text and its new selection together, before the form
   // echoes the text. Only carry the caret across edits originating in RN.
-  const nativeEdit = useRef<string | undefined>(undefined);
+  const selectionSource = useRef<{ committed: string; pending?: string }>({
+    committed: value,
+  });
   const reset = useCallback(() => {
-    nativeEdit.current = undefined;
+    selectionSource.current.pending = undefined;
     update();
   }, [update]);
   const onNativeChange = useCallback(
@@ -45,30 +47,25 @@ export function useAmountEditor(value: string, controlSelection = false) {
       const previous = latest.current;
       const suffix = previous ? previous.value.length - previous.end : 0;
       const caret = Math.max(0, text.length - suffix);
-      nativeEdit.current = text;
+      selectionSource.current.pending = text;
       update({ value: text, start: caret, end: caret });
     },
     [update],
   );
   useLayoutEffect(() => {
-    nativeEdit.current = undefined;
+    selectionSource.current = { committed: value };
     // A programmatic amount change (e.g. Max) invalidates the previous range.
     if (latest.current && latest.current.value !== value) reset();
   }, [reset, value]);
   const onSelection = useCallback(
     (event: ISelection) => {
-      const text = nativeEdit.current ?? value;
-      const next =
-        nativeEdit.current === undefined ? event : { ...event, value: text };
-      // A hardware edit can emit a selection in the same batch as the
-      // text change, before native has received the new controlled value.
+      // A queued callback can outlive the render that registered it.
+      const { committed, pending } = selectionSource.current;
+      if (event.value !== committed && event.value !== pending) return;
+      const text = pending ?? committed;
+      const next = event.value === text ? event : { ...event, value: text };
       const current = latest.current;
-      if (
-        next.value !== text ||
-        next.start < 0 ||
-        next.start > next.end ||
-        next.end > text.length
-      )
+      if (next.start < 0 || next.start > next.end || next.end > text.length)
         return;
       if (current && current.value !== text) return;
       if (current?.start === next.start && current.end === next.end) return;
@@ -83,7 +80,7 @@ export function useAmountEditor(value: string, controlSelection = false) {
       )
         setDecimalSelected(includesDecimal);
     },
-    [controlSelection, value],
+    [controlSelection],
   );
 
   const apply = useCallback(
