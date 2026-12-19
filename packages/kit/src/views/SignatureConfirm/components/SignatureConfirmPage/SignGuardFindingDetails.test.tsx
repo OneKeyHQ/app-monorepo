@@ -109,15 +109,31 @@ jest.mock('./SignatureConfirmRow', () => ({
     onPress,
   }),
 }));
-jest.mock('./SignatureConfirmValues', () => ({
-  AddressText: ({
-    address,
-    isFlagged,
-  }: {
-    address: string;
-    isFlagged?: boolean;
-  }) => <span data-flagged={isFlagged}>{address}</span>,
+// What the address text's own module loads besides.
+jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
+  __esModule: true,
+  default: {},
 }));
+jest.mock('@onekeyhq/kit/src/components/NetworkAvatar', () => ({
+  NetworkAvatar: () => null,
+}));
+jest.mock('@onekeyhq/kit/src/hooks/useAccountData', () => ({
+  useAccountData: () => ({}),
+}));
+jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
+  usePromiseResult: () => ({}),
+}));
+jest.mock('./SignatureConfirmValues', () => {
+  const { WarnedAddressesProvider, useIsFlaggedAddress } = jest.requireActual<
+    typeof import('./SignatureConfirmValues')
+  >('./SignatureConfirmValues');
+  return {
+    WarnedAddressesProvider,
+    AddressText: ({ address }: { address: string }) => (
+      <span data-flagged={useIsFlaggedAddress(address)}>{address}</span>
+    ),
+  };
+});
 
 const { High, Medium, Security, Unknown } = EHostSecurityLevel;
 
@@ -261,13 +277,18 @@ describe('useSignGuardFindingDetails', () => {
     expect(screen.queryByRole('button')).toBeNull();
   });
 
-  it('keeps the ends plain only for an address a finding warns about', () => {
-    const features = [High, Medium, Security, Unknown].map((level, index) => ({
-      level,
-      code: level,
-      title: level,
-      address: `0x${String(index).repeat(40)}`,
-    }));
+  it('keeps the ends of an address plain wherever one of the findings warns about it', () => {
+    const risky = `0x${'a'.repeat(40)}`;
+    const doubtful = `0x${'b'.repeat(40)}`;
+    const fine = `0x${'c'.repeat(40)}`;
+    const features = [
+      { level: High, address: risky },
+      // The same address again, under a finding that doesn't warn.
+      { level: Security, address: risky },
+      { level: Medium, address: doubtful },
+      { level: Security, address: fine },
+      { level: Unknown, address: fine },
+    ].map((feature, index) => ({ ...feature, code: `finding-${index}` }));
     render(
       <Harness
         lines={[PRIME_LINE]}
@@ -278,9 +299,11 @@ describe('useSignGuardFindingDetails', () => {
       />,
     );
     fireEvent.click(screen.getByText('Address flagged'));
-    expect(
-      features.map(({ address }) => screen.getByText(address).dataset.flagged),
-    ).toEqual(['true', 'true', 'false', 'false']);
+    const marks = (address: string) =>
+      screen.getAllByText(address).map((node) => node.dataset.flagged);
+    expect(marks(risky)).toEqual(['true', 'true']);
+    expect(marks(doubtful)).toEqual(['true']);
+    expect(marks(fine)).toEqual(['false', 'false']);
   });
 
   it("opens Prime's line on each thing it found, with its address", () => {
