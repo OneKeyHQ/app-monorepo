@@ -18,9 +18,11 @@ import {
   useMedia,
   useSafeAreaInsets,
 } from '@onekeyhq/components';
+import { MarketStockAlwaysOpenIcon } from '@onekeyhq/kit/src/components/MarketStockAlwaysOpenIcon';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { useDebounce } from '@onekeyhq/kit/src/hooks/useDebounce';
 import { formatMarketStockListingLines } from '@onekeyhq/kit/src/utils/marketStockListingLines';
+import { isMarketStockAlwaysOpen } from '@onekeyhq/kit/src/utils/marketStockTradingHours';
 import { PriceChangePercentage } from '@onekeyhq/kit/src/views/Market/components/PriceChangePercentage';
 import { StockSelectorPopover } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/TokenSelector/StockSelectorPopover';
 import { useMarketStockSelectorList } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/TokenSelector/useMarketStockSelectorList';
@@ -197,9 +199,18 @@ function StockTickerList({ closePopover }: { closePopover: () => void }) {
                     symbol={stock.symbol}
                   />
                   <YStack flex={1} minWidth={0}>
-                    <SizableText size="$bodyLgMedium" numberOfLines={1}>
-                      {lines.title}
-                    </SizableText>
+                    <XStack alignItems="center" gap="$1" minWidth={0}>
+                      <SizableText
+                        size="$bodyLgMedium"
+                        numberOfLines={1}
+                        flexShrink={1}
+                      >
+                        {lines.title}
+                      </SizableText>
+                      {isMarketStockAlwaysOpen(stock) ? (
+                        <MarketStockAlwaysOpenIcon />
+                      ) : null}
+                    </XStack>
                     <XStack alignItems="center" gap="$1" minWidth={0}>
                       {stock.tags?.filter(Boolean).map((tag) => (
                         <Badge
