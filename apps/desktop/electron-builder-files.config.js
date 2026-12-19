@@ -10,6 +10,8 @@ const baseFiles = [
   '!dist/__**',
   'build/**/*',
   '!build/static/bin/**/*',
+  '!build/static/js-sdk/onekey-js-sdk*.js',
+  '!build/static/preload-webview-test.js',
   'package.json',
   '!README.md',
   '!**/*.map',
