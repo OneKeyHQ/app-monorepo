@@ -2,8 +2,13 @@
 
 import type { ReactNode } from 'react';
 
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 
+import { appEventBus } from '@onekeyhq/shared/src/eventBus/appEventBus';
+import { EAppEventBusNames } from '@onekeyhq/shared/src/eventBus/appEventBusNames';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { ESwapTwapFormError } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
@@ -12,6 +17,7 @@ import SwapTwapContainer from './SwapTwapContainer';
 const mockToken = (symbol: string) =>
   ({
     symbol,
+    price: '1',
     networkId: 'evm--1',
     contractAddress: `0x${symbol}`,
   }) as ISwapToken;
@@ -30,6 +36,7 @@ const mockHistoryOrders = [
   mockOrder('done ETH', 'ETH', 'USDC'),
 ];
 let mockOrders: ISwapTwapLocalOrder[] = [];
+let mockDesktop = false;
 let mockAmount = '';
 let mockPressPosition: ((token: ISwapToken) => void) | undefined;
 const mockListMounts = jest.fn();
@@ -51,18 +58,35 @@ jest.mock('@onekeyhq/components', () => {
         },
       ),
     },
+    Stack: ({
+      children,
+      onPress,
+    }: {
+      children?: ReactNode;
+      onPress?: () => void;
+    }) => (
+      <button type="button" onClick={onPress}>
+        {children}
+      </button>
+    ),
     ScrollView: Stack,
     SizableText: Stack,
     XStack: Stack,
     YStack: Stack,
-    useMedia: () => ({ gtLg: false }),
+    useMedia: () => ({ gtLg: mockDesktop }),
     useScrollContentTabBarOffset: () => 0,
   };
 });
-jest.mock('react-intl', () => ({ useIntl: () => ({}) }));
+jest.mock('react-intl', () => ({
+  useIntl: () => ({
+    formatMessage: ({ id }: { id: string }) => id,
+  }),
+}));
 jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   __esModule: true,
-  default: { isNative: true },
+  default: {
+    isNative: true,
+  },
 }));
 jest.mock('@onekeyhq/shared/src/keyboard', () => ({}));
 jest.mock('@onekeyhq/kit/src/hooks/useAppNavigation', () => ({
@@ -73,6 +97,7 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
   useSwapActions: () => ({ current: {} }),
   useSwapFromTokenAmountAtom: () => [{}, jest.fn()],
   useSwapToTokenAmountAtom: () => [{}, jest.fn()],
+  useSwapTwapRateInvertedAtom: () => [false, jest.fn()],
 }));
 jest.mock('../components/SwapPreQuoteIntro', () => ({}));
 jest.mock('../components/SwapThirdPartyNotice', () => ({}));
@@ -82,7 +107,10 @@ jest.mock('../hooks/useSwapAccount', () => ({
 jest.mock('../pages/components/SwapAmountKeypadContext', () => ({
   useSwapAmountKeypadPane: () => ({}),
 }));
-jest.mock('../pages/components/SwapHeaderRightActionContainer', () => ({}));
+jest.mock(
+  '../pages/components/SwapHeaderRightActionContainer',
+  () => () => null,
+);
 jest.mock('../pages/components/SwapHistoryTradeAgainContext', () => ({
   useSwapHistoryScrollToTop: () => undefined,
 }));
@@ -113,32 +141,62 @@ jest.mock('../pages/components/SwapProTabListContainer', () => {
 jest.mock('../pages/components/SwapQuoteInput', () => () => null);
 jest.mock('../pages/components/SwapTipsContainer', () => () => null);
 jest.mock('./components/TwapFormControls', () => ({
-  TwapActionSection: () => null,
-  TwapPriceProtectionCard: () => null,
+  TwapActionSection: ({ formError }: { formError: ESwapTwapFormError }) => (
+    <span data-testid="form-error">{formError}</span>
+  ),
+  TwapPriceProtectionCard: ({
+    input,
+  }: {
+    input: { change: (field: 'rate', value: string) => void };
+  }) => (
+    <button type="button" onClick={() => input.change('rate', '0')}>
+      Invalid rate
+    </button>
+  ),
   TwapRateProviderRow: () => null,
   TwapScheduleControls: () => null,
 }));
-jest.mock('./components/TwapOrderListPanel', () => ({
-  TwapDesktopOrderPanel: ({
-    openOrders,
-    historyOrders,
-  }: Record<'openOrders' | 'historyOrders', ISwapTwapLocalOrder[]>) => (
-    <div data-testid="orders beside">
-      {[...openOrders, ...historyOrders].map(({ id }) => id).join()}
-    </div>
-  ),
-  TwapOrderList: ({
-    type,
-    orders,
+jest.mock('./components/TwapPairRateChart', () => ({
+  TwapDesktopRateChart: ({
+    protection,
   }: {
-    type: string;
-    orders: ISwapTwapLocalOrder[];
-  }) => (
-    <span data-testid={type}>
-      {orders.length ? orders.map(({ id }) => id).join() : type}
-    </span>
-  ),
+    protection?: { price: number };
+  }) => <div data-testid="desktop rate">{protection?.price}</div>,
 }));
+jest.mock('./components/TwapOrderListPanel', () => {
+  const { SwapOrderTabsPanel } = jest.requireActual<
+    typeof import('../components/SwapOrderTabsPanel')
+  >('../components/SwapOrderTabsPanel');
+  return {
+    TwapDesktopOrderPanel: ({
+      openOrders,
+      historyOrders,
+      rateTab,
+    }: Record<'openOrders' | 'historyOrders', ISwapTwapLocalOrder[]> & {
+      rateTab?: import('../components/SwapOrderTabsPanel').ISwapRateTab;
+    }) =>
+      rateTab ? (
+        <SwapOrderTabsPanel rateTab={rateTab}>
+          {(tab) => <span>{tab}</span>}
+        </SwapOrderTabsPanel>
+      ) : (
+        <div data-testid="orders beside">
+          {[...openOrders, ...historyOrders].map(({ id }) => id).join()}
+        </div>
+      ),
+    TwapOrderList: ({
+      type,
+      orders,
+    }: {
+      type: string;
+      orders: ISwapTwapLocalOrder[];
+    }) => (
+      <span data-testid={type}>
+        {orders.length ? orders.map(({ id }) => id).join() : type}
+      </span>
+    ),
+  };
+});
 jest.mock('./components/TwapSchedulePreview', () => ({
   TwapSchedulePreviewCard: () => <div data-testid="schedule beside" />,
 }));
@@ -165,6 +223,8 @@ jest.mock('./hooks/useSwapTwapOrders', () => ({
 jest.mock('./hooks/useSwapTwapQuote', () => ({
   useSwapTwapQuote: () => ({
     fromAmount: mockAmount,
+    priceProtectionPercent: 5,
+    formError: ESwapTwapFormError.NONE,
     fromToken: mockToken('USDC'),
     toToken: mockToken('ETH'),
   }),
@@ -190,6 +250,7 @@ const shown = () =>
 
 describe('the TWAP orders on a tablet', () => {
   beforeEach(() => {
+    mockDesktop = false;
     jest.clearAllMocks();
     mockOrders = [];
   });
@@ -244,5 +305,48 @@ describe('the TWAP orders on a tablet', () => {
     act(() => mockPressPosition?.(token));
     expect(selectToken).toHaveBeenCalledWith(token);
     expect(mockScrollTo).toHaveBeenCalledWith({ y: 0, animated: true });
+  });
+});
+
+describe('TWAP wide desktop', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+    mockDesktop = false;
+  });
+
+  it('blocks review and hides the line for an invalid protection input', () => {
+    jest.replaceProperty(platformEnv, 'isNative', false);
+    mockDesktop = true;
+    render(container(undefined));
+    expect(Number(screen.getByTestId('desktop rate').textContent)).toBeCloseTo(
+      1 / 0.95,
+    );
+    fireEvent.click(screen.getByText('Invalid rate'));
+    expect(screen.getByTestId('desktop rate').textContent).toBe('');
+    expect(screen.getByTestId('form-error').textContent).toBe(
+      ESwapTwapFormError.PROTECTION_INVALID,
+    );
+  });
+
+  it('keeps the selected panel through amount changes and opens orders on success', () => {
+    jest.replaceProperty(platformEnv, 'isNative', false);
+    mockDesktop = true;
+    mockOrders = [...mockOpenOrders];
+    const view = render(container(undefined));
+    const original = screen.getByTestId('desktop rate');
+    view.rerender(container(undefined, '1'));
+    expect(screen.getByTestId('desktop rate')).toBe(original);
+    expect(original.textContent).toBe('');
+    expect(screen.queryByTestId('schedule beside')).toBeNull();
+    fireEvent.click(screen.getByText(ETranslations.Limit_order_history));
+    view.rerender(container(undefined));
+    expect(screen.getByText('history')).toBeTruthy();
+    expect(screen.queryByTestId('desktop rate')).toBeNull();
+    fireEvent.click(screen.getByText(ETranslations.swap_history_detail_rate));
+    expect(screen.getByTestId('desktop rate')).toBeTruthy();
+    act(() => {
+      appEventBus.emit(EAppEventBusNames.SwapLimitOrderBuildSuccess, undefined);
+    });
+    expect(screen.getByText('open')).toBeTruthy();
   });
 });

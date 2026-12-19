@@ -12,13 +12,16 @@ import {
   getSwapTwapDuration,
   getSwapTwapOrderProgress,
   getSwapTwapTopUpAmount,
+  isValidTokenDecimals,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import type { ISwapTwapDurationUnit } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import {
   ESwapTwapOrderStatus,
   ESwapTwapPartStatus,
   SWAP_TWAP_MAX_PARTS,
+  SWAP_TWAP_MAX_PROTECTION_PERCENT,
   SWAP_TWAP_MIN_PARTS,
+  SWAP_TWAP_MIN_PROTECTION_PERCENT,
 } from '@onekeyhq/shared/types/swap/twapTypes';
 import type {
   ISwapTwapLocalOrder,
@@ -94,7 +97,7 @@ function resolveTwapRateRatio({
   return undefined;
 }
 
-function formatTwapRatio(
+function getTwapRatioText(
   numerator: BigNumber,
   denominator: BigNumber,
   rounding: 'nearest' | 'floor' | 'cap' = 'nearest',
@@ -115,7 +118,11 @@ function formatTwapRatio(
       ? remainder.gt(0)
       : rounding === 'nearest' && remainder.times(2).gte(denominator);
   const rounded = roundUp ? units.plus(1) : units;
-  return formatLocalizedNumberString(rounded.shiftedBy(-decimals).toFixed());
+  return rounded.shiftedBy(-decimals).toFixed();
+}
+
+function formatTwapRatio(...args: Parameters<typeof getTwapRatioText>) {
+  return formatLocalizedNumberString(getTwapRatioText(...args));
 }
 
 /**
@@ -136,6 +143,217 @@ export function isTwapRateToBase({
     isSwapUsdStableSymbol(fromToken.symbol) &&
     !isSwapUsdStableSymbol(toToken.symbol);
   return inverted ? !defaultBaseIsTo : defaultBaseIsTo;
+}
+
+export function resolveTwapMarketRate({
+  fromToken,
+  toToken,
+}: {
+  fromToken?: ISwapToken;
+  toToken?: ISwapToken;
+}) {
+  const ratio = resolveTwapRateRatio({ fromToken, toToken });
+  if (!ratio) return undefined;
+  const rate = ratio.numerator.toNumber() / ratio.denominator.toNumber();
+  return Number.isFinite(rate) && rate > 0 ? rate : undefined;
+}
+
+export type ITwapProtectionRate = { rate: string; toIsBase: boolean };
+
+export function getTwapProtectionRateText(
+  target: ITwapProtectionRate,
+  toIsBase: boolean,
+) {
+  if (target.toIsBase === toIsBase) return target.rate;
+  const rate = new BigNumber(target.rate);
+  return getTwapRatioText(
+    new BigNumber(1),
+    rate,
+    'nearest',
+    // Keep eight significant digits for small reciprocal rates.
+    Math.max(0, (rate.e ?? 0) + 8),
+  );
+}
+
+export function getTwapPairKey(fromToken?: ISwapToken, toToken?: ISwapToken) {
+  return [
+    fromToken?.networkId ?? '',
+    fromToken?.contractAddress?.toLowerCase() ?? '',
+    Boolean(fromToken?.isNative),
+    toToken?.networkId ?? '',
+    toToken?.contractAddress?.toLowerCase() ?? '',
+    Boolean(toToken?.isNative),
+  ].join('|');
+}
+
+type ITwapProtectionContext = {
+  fromToken: ISwapToken;
+  toToken: ISwapToken;
+  fromAmount?: string;
+  quote?: ISwapTwapQuoteResult;
+  toIsBase: boolean;
+};
+
+function getTwapProtectionQuote({
+  fromToken,
+  toToken,
+  quote,
+}: ITwapProtectionContext) {
+  const cowTwap = quote?.quoteResultCtx?.cowTwap;
+  if (!quote?.toAmount || quote.errorMessage || !cowTwap) return undefined;
+  const fromDecimals = (quote.shouldWrappedToken ?? fromToken).decimals;
+  const toDecimals = toToken.decimals;
+  if (
+    !isValidTokenDecimals(fromDecimals) ||
+    !isValidTokenDecimals(toDecimals)
+  ) {
+    return undefined;
+  }
+  const sell = getTwapPriceAmount(cowTwap.partSellAmount, fromDecimals);
+  const buy = getTwapPriceAmount(cowTwap.minPartLimit, toDecimals);
+  if (!sell || !buy) return undefined;
+  return {
+    sell,
+    buy,
+    toAmount: quote.toAmount,
+    numberOfParts: cowTwap.numberOfParts,
+  };
+}
+
+function getTwapProtectionReference(
+  context: ITwapProtectionContext,
+):
+  | { numerator: BigNumber; denominator: BigNumber; partSell?: BigNumber }
+  | undefined {
+  const amount = new BigNumber(context.fromAmount?.trim() || '0');
+  if (!amount.isFinite() || amount.lt(0)) return undefined;
+  if (amount.isZero()) {
+    return resolveTwapRateRatio({
+      fromToken: context.fromToken,
+      toToken: context.toToken,
+    });
+  }
+
+  const part = getTwapProtectionQuote(context);
+  if (!part) return undefined;
+  const { numberOfParts, sell, toAmount } = part;
+  const buy = new BigNumber(toAmount);
+  if (
+    !buy.isFinite() ||
+    buy.lte(0) ||
+    !Number.isInteger(numberOfParts) ||
+    numberOfParts < SWAP_TWAP_MIN_PARTS ||
+    numberOfParts > SWAP_TWAP_MAX_PARTS
+  ) {
+    return undefined;
+  }
+  // Invert getSwapTwapMinPartLimit before its per-part rounding to atoms.
+  return {
+    numerator: buy,
+    denominator: sell.times(numberOfParts),
+    partSell: sell,
+  };
+}
+
+// Division to a fixed number of decimals could drop a fractional buy atom
+// before rounding up, especially when a cap is entered in the reverse pair.
+function ceilRatio(numerator: BigNumber, denominator: BigNumber | number) {
+  const whole = numerator.dividedToIntegerBy(denominator);
+  return whole.times(denominator).lt(numerator) ? whole.plus(1) : whole;
+}
+
+type ITwapRateInput = ITwapProtectionContext & { rate: string };
+type ITwapRateValidation =
+  | { error: 'minProtection' | 'range'; target?: undefined }
+  | {
+      error?: undefined;
+      target: { priceProtectionPercent: number; minPartLimit?: string };
+    };
+
+export function validateTwapRateTarget({
+  rate,
+  ...context
+}: ITwapRateInput): ITwapRateValidation {
+  if (!/^\d*\.?\d*$/.test(rate)) return { error: 'range' };
+  const input = new BigNumber(rate);
+  if (!input.isFinite() || input.lte(0)) return { error: 'range' };
+  const reference = getTwapProtectionReference(context);
+  if (!reference) return { error: 'range' };
+  const { numerator: buy, denominator: sell, partSell } = reference;
+  const rateNumerator = context.toIsBase ? 1 : input;
+  const rateDenominator = context.toIsBase ? input : 1;
+  const required = sell.times(rateNumerator);
+  const available = buy.times(rateDenominator);
+  const loss = available.minus(required).times(100);
+  if (loss.lt(available.times(SWAP_TWAP_MIN_PROTECTION_PERCENT))) {
+    return { error: 'minProtection' };
+  }
+  if (loss.gt(available.times(SWAP_TWAP_MAX_PROTECTION_PERCENT))) {
+    return { error: 'range' };
+  }
+  // The percentage must cover the rate for the build-time range check.
+  // The minimum itself comes directly from the rate and rounds up to atoms.
+  const priceProtectionPercent = ceilRatio(loss.shiftedBy(2), available)
+    .shiftedBy(-2)
+    .toNumber();
+  if (!partSell) return { target: { priceProtectionPercent } };
+  const minPartLimit = ceilRatio(
+    partSell.times(rateNumerator).shiftedBy(context.toToken.decimals),
+    rateDenominator,
+  ).toFixed();
+  return { target: { priceProtectionPercent, minPartLimit } };
+}
+
+export function resolveTwapRateTarget(input: ITwapRateInput) {
+  return validateTwapRateTarget(input).target;
+}
+
+export function resolveTwapChartProtection({
+  priceProtectionPercent,
+  ...context
+}: ITwapProtectionContext & { priceProtectionPercent: number }):
+  | { price: number; estimated: boolean; priceText?: string }
+  | undefined {
+  const { fromToken, toToken, fromAmount, toIsBase } = context;
+  const amount = new BigNumber(fromAmount?.trim() || '0');
+  if (
+    !amount.isFinite() ||
+    amount.lt(0) ||
+    !Number.isFinite(priceProtectionPercent) ||
+    priceProtectionPercent < SWAP_TWAP_MIN_PROTECTION_PERCENT ||
+    priceProtectionPercent > SWAP_TWAP_MAX_PROTECTION_PERCENT
+  ) {
+    return undefined;
+  }
+
+  const estimated = amount.isZero();
+  let price: number;
+  let priceText: string | undefined;
+  if (estimated) {
+    const rate = resolveTwapMarketRate({ fromToken, toToken });
+    if (!rate) return undefined;
+    const floor = new BigNumber(rate)
+      .times(new BigNumber(100).minus(priceProtectionPercent))
+      .shiftedBy(-2)
+      .toNumber();
+    price = toIsBase ? 1 / floor : floor;
+  } else {
+    const part = getTwapProtectionQuote(context);
+    if (!part) return undefined;
+    const { sell, buy } = part;
+    // Preserve Review's outward rounding even when the chart is inverted.
+    const [numerator, denominator] = toIsBase ? [sell, buy] : [buy, sell];
+    price = numerator.toNumber() / denominator.toNumber();
+    priceText = getTwapRatioText(
+      numerator,
+      denominator,
+      toIsBase ? 'cap' : 'floor',
+      6,
+    );
+  }
+  return Number.isFinite(price) && price > 0
+    ? { price, estimated, priceText }
+    : undefined;
 }
 
 export function formatTwapCurrentRate({

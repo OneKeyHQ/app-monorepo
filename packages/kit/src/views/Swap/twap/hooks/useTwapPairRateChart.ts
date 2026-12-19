@@ -1,33 +1,15 @@
-import { fetchMarketKLineData } from '@onekeyhq/kit/src/components/TradingView/utils/fetchMarketKLineData';
+import { useMemo } from 'react';
+
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import {
-  divideMarketKLineCloses,
-  fillMarketKLineGaps,
-  getMarketApiKLineIntervalSeconds,
-} from '@onekeyhq/shared/src/utils/marketKLineUtils';
-import type { IMarketTokenChart } from '@onekeyhq/shared/types/market';
+  fetchStockSimpleChartPoints,
+  resolveStockSimpleChartBucketSeconds,
+  resolveStockSimpleChartDisplayPoints,
+  resolveStockSimpleChartMinRefreshMs,
+} from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/StockSimpleChart/stockSimpleChartData';
+import type { TOKEN_SIMPLE_CHART_RANGES } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/StockSimpleChart/stockSimpleChartData';
+import { divideMarketKLineCloses } from '@onekeyhq/shared/src/utils/marketKLineUtils';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
-
-export type ITwapPairRateRange = '1D' | '1W' | '1M';
-
-export const TWAP_PAIR_RATE_RANGES: readonly ITwapPairRateRange[] = [
-  '1D',
-  '1W',
-  '1M',
-];
-
-// Each range fits in one K-line page (at most ~200 buckets), so a chart costs
-// one request per token, and the two go out together.
-const TWAP_PAIR_RATE_RANGE_CONFIG: Record<
-  ITwapPairRateRange,
-  { interval: string; seconds: number }
-> = {
-  '1D': { interval: '15m', seconds: 24 * 60 * 60 },
-  '1W': { interval: '1H', seconds: 7 * 24 * 60 * 60 },
-  '1M': { interval: '4H', seconds: 30 * 24 * 60 * 60 },
-};
-
-const TWAP_PAIR_RATE_POLLING_MS = 60_000;
 
 type ITwapPairRateToken = Pick<
   ISwapToken,
@@ -45,84 +27,89 @@ function getTwapPairRateTokenKey(token?: ITwapPairRateToken) {
   ].join(':');
 }
 
-async function fetchTokenUsdCloses({
-  token,
-  interval,
-  timeFrom,
-  timeTo,
-}: {
-  token: ITwapPairRateToken;
-  interval: string;
-  timeFrom: number;
-  timeTo: number;
-}): Promise<[number, number][]> {
-  try {
-    const response = await fetchMarketKLineData({
-      tokenAddress: token.contractAddress ?? '',
-      networkId: token.networkId,
-      interval,
-      timeFrom,
-      timeTo,
-      autoHandleError: false,
-    });
-    return (response?.points ?? []).map(
-      (point) => [Number(point.t), Number(point.c)] as [number, number],
-    );
-  } catch {
-    // One token without history leaves the pair without a rate; the chart
-    // shows that as no data instead of an error toast.
-    return [];
-  }
+export type ITwapDesktopRange = (typeof TOKEN_SIMPLE_CHART_RANGES)[number];
+
+// Price and balance updates must not reload the two historical series.
+function useMarketLeg(token?: ITwapPairRateToken) {
+  const networkId = token?.networkId;
+  const tokenAddress = token?.contractAddress ?? '';
+  const isNative = !!token?.isNative;
+  return useMemo(
+    () =>
+      networkId && (tokenAddress || isNative)
+        ? { networkId, tokenAddress, isNative }
+        : undefined,
+    [networkId, tokenAddress, isNative],
+  );
 }
 
-/**
- * `1 fromToken = N toToken` over a range, divided from the two tokens' USD
- * K-line closes. A market reference, not the rate CoW Swap fills at.
- */
-export function useTwapPairRateChart({
+export function useTwapDesktopRates({
   fromToken,
   toToken,
   range,
+  marketRate,
 }: {
   fromToken?: ITwapPairRateToken;
   toToken?: ITwapPairRateToken;
-  range: ITwapPairRateRange;
-}): { points?: IMarketTokenChart; isLoading: boolean } {
-  const pairKey = `${getTwapPairRateTokenKey(fromToken)}|${getTwapPairRateTokenKey(toToken)}`;
-  const { result, isLoading } = usePromiseResult(
+  range: ITwapDesktopRange;
+  marketRate?: number;
+}) {
+  const from = useMarketLeg(fromToken);
+  const to = useMarketLeg(toToken);
+  const fromKey = getTwapPairRateTokenKey(fromToken);
+  const toKey = getTwapPairRateTokenKey(toToken);
+  const enabled = Boolean(
+    from && to && fromKey !== toKey && from.networkId === to.networkId,
+  );
+  const scope = `${fromKey}|${toKey}|${range}`;
+
+  const { result, run, isLoading } = usePromiseResult(
     async () => {
-      if (!fromToken || !toToken) {
-        return undefined;
+      if (!enabled || !from || !to) return undefined;
+      try {
+        const [base, quote] = await Promise.all([
+          fetchStockSimpleChartPoints({ ...from, priceMode: 'token', range }),
+          fetchStockSimpleChartPoints({ ...to, priceMode: 'token', range }),
+        ]);
+        return {
+          scope,
+          points: divideMarketKLineCloses({ base, quote }),
+          failed: false,
+        };
+      } catch {
+        return { scope, points: undefined, failed: true };
       }
-      const { interval, seconds } = TWAP_PAIR_RATE_RANGE_CONFIG[range];
-      const timeTo = Math.floor(Date.now() / 1000);
-      const timeFrom = timeTo - seconds;
-      const [fromCloses, toCloses] = await Promise.all([
-        fetchTokenUsdCloses({ token: fromToken, interval, timeFrom, timeTo }),
-        fetchTokenUsdCloses({ token: toToken, interval, timeFrom, timeTo }),
-      ]);
-      const rates = divideMarketKLineCloses({
-        base: fromCloses,
-        quote: toCloses,
-      });
-      return {
-        pairKey,
-        points: fillMarketKLineGaps(
-          rates,
-          getMarketApiKLineIntervalSeconds(interval),
-        ),
-      };
     },
-    [fromToken, pairKey, range, toToken],
+    [enabled, from, to, range, scope],
     {
       watchLoading: true,
-      checkIsFocused: false,
-      pollingInterval: TWAP_PAIR_RATE_POLLING_MS,
+      pollingInterval: enabled
+        ? resolveStockSimpleChartMinRefreshMs({ range })
+        : undefined,
+      runImmediatelyOnPollingIntervalChange: true,
+      runImmediatelyOnMount: true,
+      resumeOnEffectReconnect: true,
     },
   );
 
-  // A range switch keeps the last line on screen while the next one loads;
-  // only another pair starts over from empty.
-  const points = result?.pairKey === pairKey ? result.points : undefined;
-  return { points, isLoading: Boolean(isLoading) || !points };
+  const current = result?.scope === scope ? result : undefined;
+  const history = current?.points;
+  const points = useMemo(() => {
+    if (!history || history.length < 2) return undefined;
+    return resolveStockSimpleChartDisplayPoints({
+      points: history,
+      intervalSeconds: resolveStockSimpleChartBucketSeconds({
+        priceMode: 'token',
+        range,
+      }),
+      livePrice: marketRate,
+      nowSeconds: Math.floor(Date.now() / 1000),
+    });
+  }, [history, marketRate, range]);
+  return {
+    points,
+    pending: enabled && (!current || (current.failed && isLoading)),
+    failed: current?.failed,
+    retry: run,
+  };
 }

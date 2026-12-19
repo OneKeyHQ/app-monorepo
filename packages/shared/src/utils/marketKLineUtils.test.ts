@@ -177,4 +177,51 @@ describe('divideMarketKLineCloses', () => {
       }),
     ).toEqual([[t0 + 3600, 11]]);
   });
+  it('does not invent rates beyond the overlap or across disjoint histories', () => {
+    const base: [number, number][] = [
+      [t0, 2000],
+      [t0 + 60, 2200],
+    ];
+    expect(
+      divideMarketKLineCloses({
+        base,
+        quote: [
+          [t0 + 120, 1],
+          [t0 + 180, 1],
+        ],
+      }),
+    ).toEqual([]);
+    expect(
+      divideMarketKLineCloses({
+        base,
+        quote: [
+          [t0, 1],
+          [t0 + 60, 0.98],
+          [t0 + 120, 1],
+        ],
+      }),
+    ).toEqual([
+      [t0, 2000],
+      [t0 + 60, 2200 / 0.98],
+    ]);
+  });
+
+  it('omits invalid timestamps, zeroes and ratios that cannot be inverted', () => {
+    expect(
+      divideMarketKLineCloses({
+        base: [
+          [NaN, 1],
+          [1, 0],
+          [2, -2],
+          [3, Number.MIN_VALUE],
+          [4, 2],
+          [4, 5],
+        ],
+        quote: [
+          [1, 1],
+          [4, 1],
+        ],
+      }),
+    ).toEqual([[4, 5]]);
+  });
 });

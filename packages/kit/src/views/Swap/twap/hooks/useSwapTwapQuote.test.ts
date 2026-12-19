@@ -79,6 +79,12 @@ let mockFromAmount = '3';
 let mockNumberOfParts = 2;
 let mockIntervalSeconds = 3600;
 let mockPriceProtectionPercent = 5;
+let mockProtectionRate:
+  | { pairKey: string; rate: string; toIsBase: boolean }
+  | undefined;
+const mockSetProtectionRate = (rate: typeof mockProtectionRate) => {
+  mockProtectionRate = rate;
+};
 let mockPriceProtectionEdited = false;
 let mockPriceProtectionConfirmed = false;
 let mockToTokenAmount = { value: '', isInput: false };
@@ -141,6 +147,10 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
   useSwapTwapPriceProtectionPercentAtom: () => [
     mockPriceProtectionPercent,
     mockSetPriceProtectionPercent,
+  ],
+  useSwapTwapProtectionRateAtom: () => [
+    mockProtectionRate,
+    mockSetProtectionRate,
   ],
   useSwapTwapPriceProtectionEditedAtom: () => [
     mockPriceProtectionEdited,
@@ -242,6 +252,7 @@ describe('useSwapTwapQuote', () => {
     mockNumberOfParts = 2;
     mockIntervalSeconds = 3600;
     mockPriceProtectionPercent = 5;
+    mockProtectionRate = undefined;
     mockPriceProtectionEdited = false;
     mockPriceProtectionConfirmed = false;
     mockToTokenAmount = { value: '', isInput: false };
@@ -532,6 +543,96 @@ describe('useSwapTwapQuote', () => {
 
     expect(result.current.displayToAmount).not.toBe('0.5');
     expect(mockToTokenAmount.value).toBe('0');
+  });
+
+  it('keeps the rate across quote refreshes and distinct edits within the same basis point', async () => {
+    let toAmount = '0.002128';
+    mockFetchTwapQuote.mockImplementation(async (params) => ({
+      ...buildScheduledQuote(
+        params,
+        getSwapTwapMinPartLimit({
+          toAmount,
+          toDecimals: 18,
+          priceProtectionPercent: params.priceProtectionPercent,
+          numberOfParts: 2,
+        }),
+      ),
+      toAmount,
+    }));
+    const { result, rerender } = renderHook(() => useSwapTwapQuote());
+    await flushQuoteDebounce();
+    const setRate = (rate: string) => {
+      act(() =>
+        result.current.handlePriceProtectionChange(6.02, true, {
+          rate,
+          toIsBase: true,
+        }),
+      );
+      rerender();
+    };
+    // Each part sells 1.5 USDC. At 1500 USDC per ETH it must buy 0.001 ETH.
+    setRate('1500');
+    const minimum = () =>
+      result.current.quote?.quoteResultCtx?.cowTwap?.minPartLimit;
+    expect(minimum()).toBe('1000000000000000');
+    expect(result.current.quote?.raw.quoteResultCtx).toMatchObject({
+      cowTwap: { minPartLimit: minimum() },
+    });
+    const percent = result.current.priceProtectionPercent;
+    setRate('1500.01');
+    expect(result.current.priceProtectionPercent).toBe(percent);
+    expect(minimum()).not.toBe('1000000000000000');
+    expect(minimum()).toBeDefined();
+    setRate('1500');
+    expect(mockFetchTwapQuote).toHaveBeenCalledTimes(1);
+
+    const refresh = async (total: string) => {
+      toAmount = total;
+      await act(async () => {
+        result.current.refreshQuote();
+        await Promise.resolve();
+      });
+    };
+    mockPriceProtectionConfirmed = true;
+    await refresh('0.0025');
+    expect(result.current.priceProtectionPercent).toBe(20);
+    expect(result.current.priceProtectionConfirmed).toBe(false);
+    expect(result.current.formError).toBe(
+      ESwapTwapFormError.PROTECTION_NOT_CONFIRMED,
+    );
+    expect(minimum()).toBe('1000000000000000');
+    await refresh('0.0019');
+    expect(result.current.quote).toBeUndefined();
+    expect(result.current.protectionRate?.rate).toBe('1500');
+    act(() => result.current.handlePriceProtectionChange(5));
+    rerender();
+    expect(result.current.protectionRate).toBeUndefined();
+    expect(minimum()).toBe('902500000000000');
+  });
+
+  it('drops a locked rate on a pair change and never falls back to a nonmatching minimum', async () => {
+    mockFetchTwapQuote.mockImplementation(async (params) =>
+      buildScheduledQuote(params, '1000000000000000'),
+    );
+    const { result, rerender } = renderHook(() => useSwapTwapQuote());
+    await flushQuoteDebounce();
+    act(() =>
+      result.current.handlePriceProtectionChange(6.02, true, {
+        rate: '1500',
+        toIsBase: true,
+      }),
+    );
+    rerender();
+    expect(result.current.quote).toBeUndefined();
+    mockPriceProtectionConfirmed = true;
+    mockToToken = daiToken;
+    rerender();
+    expect(result.current.protectionRate).toBeUndefined();
+    expect(mockPriceProtectionConfirmed).toBe(false);
+    mockToToken = ethToken;
+    rerender();
+    expect(result.current.protectionRate).toBeUndefined();
+    expect(result.current.quote).toBeUndefined();
   });
 
   it('applies a new interval, protection and recipient to the quote it has instead of asking again', async () => {

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useMemo, useRef, useState } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
@@ -31,7 +31,10 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import { EModalRoutes } from '@onekeyhq/shared/src/routes';
 import { EModalSwapRoutes } from '@onekeyhq/shared/src/routes/swap';
 import type { IModalSwapParamList } from '@onekeyhq/shared/src/routes/swap';
-import { getSwapTwapTradeAgainPrefill } from '@onekeyhq/shared/src/utils/swapTwapUtils';
+import {
+  ESwapTwapFormError,
+  getSwapTwapTradeAgainPrefill,
+} from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import { equalTokenNoCaseSensitive } from '@onekeyhq/shared/src/utils/tokenUtils';
 import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes';
 import { ESwapDirectionType } from '@onekeyhq/shared/types/swap/types';
@@ -40,7 +43,6 @@ import type {
   ISwapToken,
 } from '@onekeyhq/shared/types/swap/types';
 
-import { TwapPreQuoteIntro } from '../components/SwapPreQuoteIntro';
 import { SwapThirdPartyNotice } from '../components/SwapThirdPartyNotice';
 import { useSwapAddressInfo } from '../hooks/useSwapAccount';
 import { useSwapAmountKeypadPane } from '../pages/components/SwapAmountKeypadContext';
@@ -69,11 +71,14 @@ import {
   TwapDesktopOrderPanel,
   TwapOrderList,
 } from './components/TwapOrderListPanel';
+import { TwapDesktopRateChart } from './components/TwapPairRateChart';
 import { TwapSchedulePreviewCard } from './components/TwapSchedulePreview';
 import { showTwapReviewDialog } from './dialogs/TwapReviewDialog';
 import { useSwapTwapOrders } from './hooks/useSwapTwapOrders';
 import { useSwapTwapQuote } from './hooks/useSwapTwapQuote';
+import { useTwapProtectionInput } from './hooks/useTwapProtectionInput';
 
+import type { ISwapRatePanelTab } from '../components/SwapOrderTabsPanel';
 import type { ISwapFormPane } from '../utils/swapTradePaneLayout';
 import type { ScrollViewInstance } from 'react-native';
 import type { KeyboardAwareScrollViewRef } from 'react-native-keyboard-controller';
@@ -95,8 +100,7 @@ interface ISwapTwapContainerProps {
   hideSwapTips?: boolean;
   autoFocusFromInput?: boolean;
   showThirdPartyNotice?: boolean;
-  // A landscape tablet shows the schedule preview or the orders beside the
-  // form, as desktop does, laid out like the swap form's provider panel.
+  // Landscape tablets keep the schedule or orders beside the form.
   pane?: ISwapFormPane;
 }
 
@@ -130,7 +134,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
   const { keypadStore, pageRef, measurePane } = useSwapAmountKeypadPane(pane);
 
   const [reviewOpen, setReviewOpen] = useState(false);
-  const [forceOrdersPanel, setForceOrdersPanel] = useState(false);
+  const [desktopTab, setDesktopTab] = useState<ISwapRatePanelTab>('rate');
 
   const fromAddressInfo = useSwapAddressInfo(ESwapDirectionType.FROM);
   const toAddressInfo = useSwapAddressInfo(ESwapDirectionType.TO);
@@ -149,6 +153,8 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     setNumberOfParts,
     protectionTier,
     priceProtectionPercent,
+    protectionRate,
+    referenceQuote,
     handlePriceProtectionChange,
     priceProtectionConfirmed,
     setPriceProtectionConfirmed,
@@ -162,11 +168,21 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     refreshQuote,
     refreshExpiredQuote,
   } = useSwapTwapQuote({ paused: reviewOpen });
+  const protectionInput = useTwapProtectionInput({
+    fromToken,
+    toToken,
+    fromAmount,
+    quote,
+    referenceQuote,
+    protectionRate,
+    priceProtectionPercent,
+    onPriceProtectionChange: handlePriceProtectionChange,
+  });
+  const invalidProtection = protectionInput.invalid;
 
   const isBesidePane = !!pane && !pane.isHidden;
 
   const {
-    hasOrders,
     openOrders,
     historyOrders,
     loading: ordersLoading,
@@ -180,16 +196,6 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     const bn = new BigNumber(fromAmount);
     return bn.isFinite() && bn.gt(0);
   }, [fromAmount]);
-
-  const prevFromAmountRef = useRef(fromAmount);
-  useEffect(() => {
-    if (fromAmount !== prevFromAmountRef.current) {
-      prevFromAmountRef.current = fromAmount;
-      if (hasPositiveAmount && forceOrdersPanel) {
-        setForceOrdersPanel(false);
-      }
-    }
-  }, [forceOrdersPanel, fromAmount, hasPositiveAmount]);
 
   const handleApplyTradeAgain = useCallback(
     (order: ISwapTwapLocalOrder) => {
@@ -241,7 +247,14 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
   const handleReviewPress = useCallback(() => {
     const accountId = fromAddressInfo.accountInfo?.account?.id;
     const userAddress = fromAddressInfo.address;
-    if (!accountId || !userAddress || !fromToken || !toToken || !quote) {
+    if (
+      invalidProtection ||
+      !accountId ||
+      !userAddress ||
+      !fromToken ||
+      !toToken ||
+      !quote
+    ) {
       return;
     }
     if (refreshExpiredQuote()) {
@@ -287,6 +300,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     fromAmount,
     fromToken,
     intervalSeconds,
+    invalidProtection,
     intl,
     numberOfParts,
     priceProtectionPercent,
@@ -304,10 +318,8 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     gtLg && pageType !== EPageType.modal && !platformEnv.isNative;
   const isWebModal = pageType === EPageType.modal && !platformEnv.isNative;
 
-  // Wide desktop shows orders in the right column. Elsewhere the header's own
-  // history button opens the shared history page, as on the other tabs.
   const handleToggleOrdersPanel = useCallback(() => {
-    setForceOrdersPanel((prev) => !prev);
+    setDesktopTab((tab) => (tab === 'rate' ? 'open' : 'rate'));
   }, []);
 
   useSwapHistoryScrollToTop(
@@ -318,10 +330,9 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
     <SwapThirdPartyNotice />
   ) : null;
 
-  // Cards beside the desktop form, and without a border in a tablet's column.
-  const renderSchedule = (borderless: boolean) => (
+  const renderSchedule = () => (
     <TwapSchedulePreviewCard
-      borderless={borderless}
+      borderless
       fromToken={fromToken}
       toToken={toToken}
       fromAmount={fromAmount}
@@ -335,6 +346,23 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
   const renderOrders = (borderless: boolean) => (
     <TwapDesktopOrderPanel
       borderless={borderless}
+      rateTab={
+        borderless
+          ? undefined
+          : {
+              activeTab: desktopTab,
+              onChange: setDesktopTab,
+              chart: (
+                <TwapDesktopRateChart
+                  fromToken={fromToken}
+                  toToken={toToken}
+                  protection={protectionInput.protection}
+                  toIsBase={protectionInput.toIsBase}
+                  onReverse={protectionInput.reverse}
+                />
+              ),
+            }
+      }
       loading={ordersLoading}
       openOrders={openOrders}
       historyOrders={historyOrders}
@@ -360,9 +388,11 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
         onPartsChange={setNumberOfParts}
       />
       <TwapPriceProtectionCard
+        fromToken={fromToken}
+        toToken={toToken}
+        input={protectionInput}
         priceProtectionPercent={priceProtectionPercent}
         protectionTier={protectionTier}
-        onPriceProtectionChange={handlePriceProtectionChange}
         priceProtectionConfirmed={priceProtectionConfirmed}
         onPriceProtectionConfirmedChange={setPriceProtectionConfirmed}
       />
@@ -373,7 +403,11 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
         quote={quote}
         quoteLoading={quoteLoading}
         quoteError={quoteError}
-        formError={formError}
+        formError={
+          invalidProtection && formError === ESwapTwapFormError.NONE
+            ? ESwapTwapFormError.PROTECTION_INVALID
+            : formError
+        }
         onOpenRecipientAddress={onToAnotherAddressModal}
         onReviewPress={handleReviewPress}
       />
@@ -389,28 +423,6 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
   );
 
   if (showDesktopLayout) {
-    const showRightSchedule = hasPositiveAmount && !forceOrdersPanel;
-    const showRightOrders =
-      forceOrdersPanel || (!hasPositiveAmount && hasOrders);
-
-    let rightColumnContent: ReactNode;
-    if (showRightOrders) {
-      rightColumnContent = renderOrders(false);
-    } else {
-      // Before an amount, with no orders to list, the right column explains
-      // TWAP, as the Swap & Bridge tab does with its provider panel. The
-      // schedule then pushes the intro out, which lies over it meanwhile.
-      rightColumnContent = (
-        <YStack position="relative">
-          {showRightSchedule ? renderSchedule(false) : null}
-          <TwapPreQuoteIntro
-            shown={!showRightSchedule}
-            intervalSeconds={intervalSeconds}
-          />
-        </YStack>
-      );
-    }
-
     const desktopFormCard = (
       <YStack
         p="$6"
@@ -468,7 +480,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
             {thirdPartyNotice}
           </YStack>
           <YStack p="$5" flexBasis="50%">
-            {rightColumnContent}
+            {renderOrders(false)}
           </YStack>
         </XStack>
       </ScrollView>
@@ -514,7 +526,7 @@ const SwapTwapContainer = memo(function SwapTwapContainer({
               {thirdPartyNotice}
             </SwapTwoPaneForm>
             <SwapTwoPaneSide pane={pane}>
-              {isBesidePane && hasPositiveAmount ? renderSchedule(true) : null}
+              {isBesidePane && hasPositiveAmount ? renderSchedule() : null}
               {/* The orders panel matches the form's height and scrolls
                   inside, as the swap form's provider panel does. */}
               {isBesidePane && !hasPositiveAmount ? (

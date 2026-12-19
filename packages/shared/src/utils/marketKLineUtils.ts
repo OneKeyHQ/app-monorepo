@@ -98,8 +98,8 @@ export function fillMarketKLineGaps(
  * Two tokens' K-lines rarely share every bucket: a thin market skips buckets
  * it did not trade in, and a fallback source keeps its own grid. So the legs
  * are joined on the union of their timestamps, each carrying its last close
- * forward. A time before either leg's first close has no rate and is left out
- * rather than guessed.
+ * forward within their common history. Never extend a stopped feed past
+ * its last observation, even if the other market is still trading.
  */
 export function divideMarketKLineCloses({
   base,
@@ -108,8 +108,16 @@ export function divideMarketKLineCloses({
   base: readonly [number, number][];
   quote: readonly [number, number][];
 }): [number, number][] {
-  const sortedBase = base.toSorted((a, b) => a[0] - b[0]);
-  const sortedQuote = quote.toSorted((a, b) => a[0] - b[0]);
+  const sortCloses = (points: readonly [number, number][]) =>
+    points
+      .filter(([time]) => Number.isFinite(time) && time > 0)
+      .toSorted((a, b) => a[0] - b[0]);
+  const sortedBase = sortCloses(base);
+  const sortedQuote = sortCloses(quote);
+  const end = Math.min(
+    sortedBase.at(-1)?.[0] ?? 0,
+    sortedQuote.at(-1)?.[0] ?? 0,
+  );
   const times = Array.from(
     new Set([...sortedBase, ...sortedQuote].map(([t]) => t)),
   ).toSorted((a, b) => a - b);
@@ -120,6 +128,7 @@ export function divideMarketKLineCloses({
   let baseClose: number | undefined;
   let quoteClose: number | undefined;
   for (const t of times) {
+    if (t > end) break;
     while (baseCursor < sortedBase.length && sortedBase[baseCursor][0] <= t) {
       baseClose = sortedBase[baseCursor][1];
       baseCursor += 1;
@@ -136,9 +145,13 @@ export function divideMarketKLineCloses({
       quoteClose !== undefined &&
       Number.isFinite(baseClose) &&
       Number.isFinite(quoteClose) &&
+      baseClose > 0 &&
       quoteClose > 0
     ) {
-      rates.push([t, baseClose / quoteClose]);
+      const rate = baseClose / quoteClose;
+      if (Number.isFinite(rate) && rate > 0 && Number.isFinite(1 / rate)) {
+        rates.push([t, rate]);
+      }
     }
   }
   return rates;

@@ -18,6 +18,7 @@ import { LightweightChart } from './LightweightChart';
 import { getChartColorWithAlpha } from './utils/chartColor';
 import { createHistogramSeriesPaneView } from './utils/histogramSeries';
 
+import type { ILightweightChartReferenceLine } from './types';
 import type { IHistogramData } from './utils/histogramSeries';
 import type {
   BarPrice,
@@ -80,7 +81,7 @@ jest.mock('./hooks/useChartConfig', () => {
       data: IMarketTokenChart;
       secondaryLineData?: IMarketTokenChart;
       seriesType?: 'area' | 'baseline' | 'dotted-area' | 'histogram';
-      lineType?: 'simple' | 'steps';
+      lineType?: 'simple' | 'steps' | 'curved';
       priceScalePosition?: 'left' | 'right';
       priceScaleLabelAlign?: 'left' | 'right';
       showHorzGridLines?: boolean;
@@ -93,17 +94,7 @@ jest.mock('./hooks/useChartConfig', () => {
         barWidthRatio?: number;
         maxBarWidth?: number;
       };
-      referenceLine?: {
-        price: number;
-        color: string;
-        lineWidth?: 1 | 2 | 3 | 4;
-        lineStyle?: 'solid' | 'dotted' | 'dashed';
-        axisLabelVisible?: boolean;
-        title?: string;
-        axisLabelColor?: string;
-        axisLabelTextColor?: string;
-        includeInAutoscale?: boolean;
-      };
+      referenceLine?: ILightweightChartReferenceLine;
       showLastValue?: boolean;
       showLastValuePriceLine?: boolean;
       lastValueLabelColor?: string;
@@ -596,6 +587,51 @@ describe('LightweightChart', () => {
     expect(autoscaleInfoProvider?.(() => null)).toBeNull();
   });
 
+  it('uses the same price zone on the dimmed area and the solid hover curve', async () => {
+    const series = {
+      applyOptions: jest.fn(),
+      setData: jest.fn(),
+      priceToCoordinate: jest.fn(),
+    };
+    const chart = {
+      addCustomSeries: jest.fn(() => series),
+      applyOptions: jest.fn(),
+      remove: jest.fn(),
+      subscribeCrosshairMove: jest.fn(),
+      timeScale: () => ({
+        fitContent: jest.fn(),
+        subscribeVisibleTimeRangeChange: jest.fn(),
+        timeToCoordinate: jest.fn(),
+      }),
+    };
+    jest
+      .mocked(createChart)
+      .mockReturnValue(chart as unknown as ReturnType<typeof createChart>);
+    const data: IMarketTokenChart = [
+      [1, 10],
+      [2, 20],
+    ];
+    const priceZone = { price: 15, side: 'below', color: '#888888' } as const;
+    render(
+      <LightweightChart
+        data={data}
+        height={240}
+        seriesType="dotted-area"
+        lineType="curved"
+        secondaryLineData={data}
+        priceZone={priceZone}
+      />,
+    );
+    await waitFor(() => expect(chart.addCustomSeries).toHaveBeenCalledTimes(2));
+    for (const n of [1, 2]) {
+      expect(chart.addCustomSeries).toHaveBeenNthCalledWith(
+        n,
+        expect.anything(),
+        expect.objectContaining({ priceZone }),
+      );
+    }
+  });
+
   it('renders signed histogram points with the configured colors', async () => {
     const series = {
       applyOptions: jest.fn(),
@@ -816,11 +852,18 @@ describe('LightweightChart', () => {
   });
 
   it('refits the full range after resizing without recreating the chart instance', async () => {
+    const onPlotWidthChange = jest.fn();
     const series = {
       setData: jest.fn(),
       priceToCoordinate: jest.fn(),
     };
     const timeScale = {
+      width: () => 518,
+      subscribeSizeChange: jest.fn<
+        void,
+        [(width: number, height: number) => void]
+      >(),
+      unsubscribeSizeChange: jest.fn(),
       fitContent: jest.fn(),
       subscribeVisibleTimeRangeChange: jest.fn(),
       timeToCoordinate: jest.fn(),
@@ -841,10 +884,26 @@ describe('LightweightChart', () => {
       [1, 10],
       [2, 20],
     ] as IMarketTokenChart;
-    const { rerender } = render(<LightweightChart data={data} height={240} />);
+    const { rerender, unmount } = render(
+      <LightweightChart
+        data={data}
+        height={240}
+        onPlotWidthChange={onPlotWidthChange}
+      />,
+    );
 
     await waitFor(() => expect(createChart).toHaveBeenCalledTimes(1));
-    rerender(<LightweightChart data={data} height={360} />);
+    expect(onPlotWidthChange).toHaveBeenLastCalledWith(518);
+    const [onSizeChange] = timeScale.subscribeSizeChange.mock.calls[0];
+    onSizeChange(476, 28);
+    expect(onPlotWidthChange).toHaveBeenLastCalledWith(476);
+    rerender(
+      <LightweightChart
+        data={data}
+        height={360}
+        onPlotWidthChange={onPlotWidthChange}
+      />,
+    );
     expect(resizeObserverCallback).toBeDefined();
     expect(resizeObserverTarget).toBeDefined();
     timeScale.fitContent.mockClear();
@@ -882,6 +941,8 @@ describe('LightweightChart', () => {
     expect(timeScale.fitContent).toHaveBeenCalledTimes(2);
     expect(createChart).toHaveBeenCalledTimes(1);
     expect(chart.remove).not.toHaveBeenCalled();
+    unmount();
+    expect(timeScale.unsubscribeSizeChange).toHaveBeenCalledWith(onSizeChange);
   });
 
   it('keeps the pulse dot hidden until updated data finishes layout', async () => {
@@ -1028,6 +1089,12 @@ describe('LightweightChart', () => {
       pulseLastPoint = true,
       secondaryLineBlankSlots = true,
       clearHoverWhenPrimaryMissing = false,
+      referenceLine,
+    }: {
+      pulseLastPoint?: boolean;
+      secondaryLineBlankSlots?: boolean;
+      clearHoverWhenPrimaryMissing?: boolean;
+      referenceLine?: ILightweightChartReferenceLine;
     } = {},
   ) {
     const crosshairListeners: ((param: unknown) => void)[] = [];
@@ -1036,6 +1103,7 @@ describe('LightweightChart', () => {
     const createSeries = () => ({
       attachPrimitive: jest.fn<void, [ISeriesPrimitive]>(),
       detachPrimitive: jest.fn(),
+      createPriceLine: jest.fn(),
       setData: jest.fn(),
       priceToCoordinate: jest.fn((price: number) => price),
     });
@@ -1047,7 +1115,15 @@ describe('LightweightChart', () => {
     const chart = {
       addSeries: jest.fn(createSeries),
       addCustomSeries: jest.fn(createSeries),
-      applyOptions: jest.fn(),
+      options: () => ({ layout: { fontSize: 11, fontFamily: 'sans-serif' } }),
+      applyOptions: jest.fn<
+        void,
+        [
+          {
+            crosshair?: { vertLine?: { visible?: boolean } };
+          },
+        ]
+      >(),
       remove: jest.fn(),
       clearCrosshairPosition: jest.fn(),
       subscribeCrosshairMove: jest.fn((listener: (param: unknown) => void) => {
@@ -1070,6 +1146,7 @@ describe('LightweightChart', () => {
         secondaryLineData={secondaryLineData}
         secondaryLineBlankSlots={secondaryLineBlankSlots}
         clearHoverWhenPrimaryMissing={clearHoverWhenPrimaryMissing}
+        referenceLine={referenceLine}
         height={240}
         pulseLastPoint={pulseLastPoint}
         onHover={onHover}
@@ -1088,11 +1165,7 @@ describe('LightweightChart', () => {
       });
     // The built-in guide's visibility as last applied, undefined if never set.
     const defaultGuideVisible = () =>
-      (
-        chart.applyOptions.mock.calls as unknown as [
-          { crosshair?: { vertLine?: { visible?: boolean } } },
-        ][]
-      )
+      chart.applyOptions.mock.calls
         .map(([options]) => options.crosshair?.vertLine?.visible)
         .filter((visible) => visible !== undefined)
         .at(-1);
@@ -1117,6 +1190,90 @@ describe('LightweightChart', () => {
       pulseGuideDraws,
     };
   }
+
+  it.each(['above', 'below'] as const)(
+    'ends the %s highlight at the last point and insets the text by 6px',
+    async (side) => {
+      const { chart, series, move, onHover } = await renderCrosshairChart([], {
+        pulseLastPoint: false,
+        referenceLine: {
+          price: 15,
+          color: '#f60',
+          axisLabelVisible: true,
+          hoverZone: {
+            side,
+            label: 'No fills',
+            labelColor: '#a40',
+          },
+        },
+      });
+      series.priceToCoordinate.mockImplementation((price) => 250 - price * 10);
+      const scale = chart.timeScale();
+      scale.timeToCoordinate.mockImplementation((time) => time * 154.25);
+      const primitive = series.attachPrimitive.mock.calls[0][0];
+      const plot = () => {
+        const context = {
+          save: jest.fn(),
+          restore: jest.fn(),
+          fillRect: jest.fn<void, [number, number, number, number]>(),
+          fillText: jest.fn<void, [string, number, number, number?]>(),
+          textAlign: 'start',
+        };
+        const scope = { context, mediaSize: { width: 320, height: 240 } };
+        primitive
+          .paneViews?.()[0]
+          .renderer()
+          ?.draw({
+            useMediaCoordinateSpace: (draw: (args: typeof scope) => void) =>
+              draw(scope),
+          } as unknown as Parameters<IPrimitivePaneRenderer['draw']>[0]);
+        return context;
+      };
+      const expectHidden = () => {
+        const pane = plot();
+        expect(pane.fillRect).not.toHaveBeenCalled();
+        expect(pane.fillText).not.toHaveBeenCalled();
+      };
+      expectHidden();
+      const above = side === 'above';
+      const hover = (y: number) =>
+        move({ point: { x: 50, y }, seriesData: new Map() });
+      // No historical price at this x. Only the pointer height should matter.
+      hover(above ? 99 : 101);
+      const pane = plot();
+      expect(pane.fillRect.mock.calls).toEqual([
+        [0, above ? 0 : 100, 308.5, above ? 100 : 140],
+      ]);
+      expect(pane.textAlign).toBe('right');
+      const [label, x, y] = pane.fillText.mock.calls[0];
+      expect(label).toBe('No fills');
+      expect(x).toBe(308.5 - 6);
+      expect(above ? y < 100 : y > 100).toBe(true);
+      expect(primitive.priceAxisPaneViews?.() ?? []).toHaveLength(0);
+      move({
+        time: 1,
+        point: { x: 150, y: above ? 99 : 101 },
+        seriesData: new Map([[series, { value: 10 }]]),
+      });
+      expect(onHover).toHaveBeenLastCalledWith(
+        expect.objectContaining({ zoneLabel: { top: y, bottom: y + 11 } }),
+      );
+
+      // The time scale can move while the pointer stays in the zone.
+      scale.timeToCoordinate.mockReturnValue(280);
+      const resized = plot();
+      expect(resized.fillRect.mock.calls[0][2]).toBe(280);
+      expect(resized.fillText.mock.calls[0][1]).toBe(280 - 6);
+      hover(100);
+      expectHidden();
+      hover(above ? 101 : 99);
+      expectHidden();
+      hover(above ? 99 : 101);
+      expect(plot().fillRect).toHaveBeenCalled();
+      move({ seriesData: new Map() });
+      expectHidden();
+    },
+  );
 
   it('hides the crosshair guide over the blank time slots past the last price', async () => {
     const {

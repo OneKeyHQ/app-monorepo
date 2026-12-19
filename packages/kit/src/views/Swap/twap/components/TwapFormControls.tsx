@@ -14,13 +14,14 @@ import { useIntl } from 'react-intl';
 import {
   Button,
   Checkbox,
+  DashText,
   Icon,
   Image,
   Input,
   Notice,
-  Popover,
   Select,
   SizableText,
+  Spinner,
   Stack,
   XStack,
   YStack,
@@ -46,17 +47,18 @@ import {
 import {
   ESwapTwapFormError,
   SWAP_TWAP_INTERVAL_PRESETS_SECONDS,
-  clampSwapTwapProtectionPercent,
 } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import type { ISwapTwapProtectionTier } from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import {
   SWAP_TWAP_MAX_PARTS,
   SWAP_TWAP_MIN_PARTS,
+  SWAP_TWAP_MIN_PROTECTION_PERCENT,
 } from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapTwapQuoteResult } from '@onekeyhq/shared/types/swap/twapTypes';
 import { ESwapDirectionType } from '@onekeyhq/shared/types/swap/types';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
+import LimitRateInput from '../../components/LimitRateInput';
 import { SwapRefreshButtonBase } from '../../components/SwapRefreshButton';
 import {
   useSwapAddressInfo,
@@ -74,16 +76,22 @@ import {
   getTwapDurationLabelParts,
 } from '../utils/twapDisplayUtils';
 
-// Number field that is exactly as wide as its text. iOS text fields do not
+import type { useTwapProtectionInput } from '../hooks/useTwapProtectionInput';
+
+// Number fields default to the width of their text. iOS text fields do not
 // grow when their text gets longer, and a field that only gets the space left
 // over can be narrower than the number, so both clipped "10" to "1". A hidden
 // copy of the text sets the width and the field fills it.
 const TwapNumberInput = forwardRef<
   IInputRef,
-  Omit<IInputProps, 'value' | 'testID'> & { value: string; testID: string }
->(function TwapNumberInput({ value, testID, ...props }, ref) {
+  Omit<IInputProps, 'value' | 'testID'> & {
+    value: string;
+    testID: string;
+    fieldWidth?: number;
+  }
+>(function TwapNumberInput({ value, testID, fieldWidth, ...props }, ref) {
   return (
-    <Stack position="relative" flexShrink={0}>
+    <Stack position="relative" flexShrink={0} width={fieldWidth}>
       <SizableText
         fontSize={20}
         fontWeight="600"
@@ -248,13 +256,13 @@ export const TwapScheduleControls = memo(function TwapScheduleControls({
                 {/* Separate texts: in one text run the smaller unit sits on the
                     number's baseline, and CJK units then look too low. */}
                 <XStack alignItems="center">
-                  <SizableText size="$bodyLgMedium" color="$textSubdued">
+                  <SizableText size="$bodyMd" color="$text">
                     {intervalDisplayParts.prefix}
                   </SizableText>
                   <SizableText size="$headingXl" color="$text">
                     {intervalDisplayParts.count}
                   </SizableText>
-                  <SizableText size="$bodyLgMedium" color="$textSubdued">
+                  <SizableText size="$bodyMd" color="$text">
                     {intervalDisplayParts.suffix}
                   </SizableText>
                 </XStack>
@@ -302,7 +310,7 @@ export const TwapScheduleControls = memo(function TwapScheduleControls({
             onChangeText={handlePartsChangeText}
             onBlur={() => commitPartsDraft(partsDraft)}
           />
-          <SizableText size="$bodyLgMedium" color="$textSubdued">
+          <SizableText size="$bodyMd" color="$text">
             {intl.formatMessage({
               id: ETranslations.swap_twap_parts_unit__title,
             })}
@@ -314,139 +322,130 @@ export const TwapScheduleControls = memo(function TwapScheduleControls({
 });
 
 export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
+  fromToken,
+  toToken,
+  input,
   priceProtectionPercent,
   protectionTier,
-  onPriceProtectionChange,
   priceProtectionConfirmed,
   onPriceProtectionConfirmedChange,
 }: {
+  fromToken?: ISwapToken;
+  toToken?: ISwapToken;
+  input: ReturnType<typeof useTwapProtectionInput>;
   priceProtectionPercent: number;
   protectionTier: ISwapTwapProtectionTier;
-  onPriceProtectionChange: (percent: number) => void;
   priceProtectionConfirmed: boolean;
   onPriceProtectionConfirmedChange: (confirmed: boolean) => void;
 }) {
   const intl = useIntl();
   const percentInputRef = useRef<IInputRef>(null);
-  const [percentDraft, setPercentDraft] = useState(() =>
-    String(priceProtectionPercent),
-  );
-
-  useEffect(() => {
-    setPercentDraft((prev) => {
-      const parsed = Number.parseFloat(prev);
-      if (
-        Number.isFinite(parsed) &&
-        parsed === priceProtectionPercent &&
-        !prev.endsWith('.')
-      ) {
-        return prev;
-      }
-      if (prev.endsWith('.') && parsed === priceProtectionPercent) {
-        return prev;
-      }
-      return String(priceProtectionPercent);
-    });
-  }, [priceProtectionPercent]);
-
-  const handlePercentChangeText = useCallback(
-    (rawText: string) => {
-      const cleaned = rawText.replace(/[^0-9.]/g, '');
-      const dotIndex = cleaned.indexOf('.');
-      const normalized =
-        dotIndex >= 0
-          ? `${cleaned.slice(0, dotIndex + 1)}${cleaned
-              .slice(dotIndex + 1)
-              .replace(/\./g, '')}`
-          : cleaned;
-      setPercentDraft(normalized);
-      const parsed = Number.parseFloat(normalized);
-      if (Number.isFinite(parsed) && parsed >= 0.1 && parsed <= 50) {
-        onPriceProtectionChange(parsed);
-      }
-    },
-    [onPriceProtectionChange],
-  );
-
-  const commitPercentDraft = useCallback(
-    (rawText: string) => {
-      const cleaned = rawText.replace(/[^0-9.]/g, '');
-      const parsed = Number.parseFloat(cleaned);
-      if (!Number.isFinite(parsed) || parsed <= 0) {
-        setPercentDraft(String(priceProtectionPercent));
-        return;
-      }
-      const clamped = clampSwapTwapProtectionPercent(parsed);
-      setPercentDraft(String(clamped));
-      if (clamped !== priceProtectionPercent) {
-        onPriceProtectionChange(clamped);
-      }
-    },
-    [onPriceProtectionChange, priceProtectionPercent],
-  );
-
+  // Keep room for the full reciprocal rate in narrower cards.
+  const [narrow, setNarrow] = useState(false);
   const needsHighProtectionConfirm =
+    !input.invalid &&
+    !!input.percent &&
     priceProtectionPercent > protectionTier.confirmAbovePercent;
   const protectionTitle = intl.formatMessage({
     id: ETranslations.swap_twap_price_protection__title,
   });
 
-  return (
-    <YStack bg="$bgSubdued" borderRadius="$3">
-      <XStack
-        p="$4"
-        minHeight={60}
-        alignItems="center"
-        justifyContent="space-between"
-        gap="$2"
-        // As on the parts card, the whole row focuses the field.
-        onPress={() => percentInputRef.current?.focus()}
-      >
-        <XStack alignItems="center" gap="$1.5" flexShrink={1}>
-          <Icon
-            name="ShieldCheckDoneOutline"
-            size="$4.5"
-            color="$iconSubdued"
-          />
-          <SizableText size="$bodyMd" color="$textSubdued" flexShrink={1}>
-            {protectionTitle}
-          </SizableText>
-          {/* Presses on the icon or in its popover must not focus the field. */}
-          <Stack onPress={(event) => event.stopPropagation()}>
-            <Popover.Tooltip
-              title={protectionTitle}
-              placement="top-start"
-              renderContent={
-                <SizableText p="$5" $gtMd={{ size: '$bodyMd' }}>
-                  {intl.formatMessage(
-                    { id: ETranslations.swap_twap_price_protection__desc },
-                    { percent: priceProtectionPercent },
-                  )}
-                </SizableText>
-              }
-              triggerProps={{
-                testID: 'swap-twap-protection-info',
-                'aria-label': protectionTitle,
-                hotKey: true,
-              }}
-            />
-          </Stack>
-        </XStack>
+  const percentField = (
+    <XStack
+      alignItems="center"
+      gap="$0.5"
+      {...(narrow
+        ? { my: -8 }
+        : { borderLeftWidth: 1, borderLeftColor: '$borderSubdued', pl: '$3' })}
+      minHeight={36}
+      onPress={() => percentInputRef.current?.focus()}
+    >
+      <TwapNumberInput
+        ref={percentInputRef}
+        testID="swap-twap-protection-input"
+        fieldWidth={64}
+        opacity={input.loadingPercent ? 0 : 1}
+        value={input.percent}
+        keyboardType="decimal-pad"
+        onChangeText={(text) => input.change('percent', text)}
+        onBlur={input.blur}
+      />
+      {input.loadingPercent ? (
+        <Stack
+          position="absolute"
+          right="$5"
+          pointerEvents="none"
+          testID="swap-twap-percent-loading"
+        >
+          <Spinner size="small" color="$iconSubdued" />
+        </Stack>
+      ) : null}
+      <SizableText size="$bodyMd" color="$text">
+        %
+      </SizableText>
+    </XStack>
+  );
 
-        <XStack alignItems="center" gap="$0.5" flexShrink={0}>
-          <TwapNumberInput
-            ref={percentInputRef}
-            testID="swap-twap-protection-input"
-            value={percentDraft}
-            keyboardType="decimal-pad"
-            onChangeText={handlePercentChangeText}
-            onBlur={() => commitPercentDraft(percentDraft)}
-          />
-          <SizableText size="$bodyLgMedium" color="$textSubdued">
-            %
-          </SizableText>
+  return (
+    <YStack
+      onLayout={(event) => setNarrow(event.nativeEvent.layout.width < 440)}
+      bg="$bgSubdued"
+      borderRadius="$3"
+      testID="swap-twap-protection-card"
+    >
+      <YStack p="$4" gap="$2">
+        <XStack alignItems="center" justifyContent="space-between" gap="$2">
+          <DashText
+            testID="swap-twap-protection-info"
+            size="$bodyMd"
+            color="$textSubdued"
+            tabIndex={0}
+            dashOverlay
+            dashColor="$neutral8"
+            tooltipHovering
+            tooltipPlacement="top-start"
+            tooltip={intl.formatMessage(
+              { id: ETranslations.swap_twap_price_protection__desc },
+              { percent: priceProtectionPercent },
+            )}
+          >
+            {protectionTitle}
+          </DashText>
+          {narrow ? percentField : null}
         </XStack>
-      </XStack>
+        <XStack alignItems="center" gap="$3">
+          <LimitRateInput
+            testID="swap-twap-protection-rate"
+            compact
+            fromTokenInfo={fromToken}
+            toTokenInfo={toToken}
+            reverse={input.toIsBase}
+            onReverseChange={input.reverse}
+            inputRate={input.rate}
+            editable={input.rateEditable}
+            loading={input.loadingRate}
+            onChangeText={(text) => input.change('rate', text)}
+            onBlur={input.blur}
+          />
+          {narrow ? null : percentField}
+        </XStack>
+        {input.visibleError === 'minProtection' ? (
+          <SizableText
+            size="$bodySm"
+            color="$textCritical"
+            testID="swap-twap-protection-rate-hint"
+          >
+            {intl.formatMessage(
+              {
+                id: input.toIsBase
+                  ? ETranslations.swap_twap_raise_rate__msg
+                  : ETranslations.swap_twap_lower_rate__msg,
+              },
+              { percent: SWAP_TWAP_MIN_PROTECTION_PERCENT },
+            )}
+          </SizableText>
+        ) : null}
+      </YStack>
 
       {needsHighProtectionConfirm ? (
         <YStack gap="$2.5" px="$4" pb="$4">

@@ -24,6 +24,7 @@ import {
   createHistogramSeriesPaneView,
 } from './utils/histogramSeries';
 import { createPulseCrosshairPrimitive } from './utils/pulseCrosshair';
+import { createReferenceLineHoverZone } from './utils/referenceLineHoverZone';
 import { createRightAlignedPriceAxis } from './utils/rightAlignedPriceAxis';
 
 import type { ILightweightChartProps } from './types';
@@ -139,6 +140,7 @@ export function LightweightChart({
   priceScaleMargins,
   priceScaleEntireTextOnly,
   priceScaleMinimumWidth,
+  onPlotWidthChange,
   priceScaleLabelAlign,
   crosshairVertLineColor,
   crosshairVertLineStyle,
@@ -155,6 +157,7 @@ export function LightweightChart({
   baselineOptions,
   histogramOptions,
   referenceLine,
+  priceZone,
   showLastValue,
   showLastValuePriceLine,
   lastValueLabelColor,
@@ -310,6 +313,7 @@ export function LightweightChart({
     let cancelled = false;
     let resizeObserver: ResizeObserver | undefined;
     let chart: IChartApi | undefined;
+    const reportPlotWidth = (width: number) => onPlotWidthChange?.(width);
     let lastPointPositionUpdater: (() => void) | undefined;
     let lastPointRafId: number | undefined;
     let resizeRafId: number | undefined;
@@ -388,6 +392,7 @@ export function LightweightChart({
             createDottedAreaSeriesPaneView(),
             createDottedAreaSeriesOptions({
               theme: currentChartConfig.theme,
+              priceZone,
               lineWidth: currentChartConfig.lineWidth,
               showLastValue,
               showLastValuePriceLine: currentChartConfig.showLastValuePriceLine,
@@ -481,7 +486,27 @@ export function LightweightChart({
         }
         series.setData(currentChartConfig.data);
 
+        const timeScale = chart.timeScale();
+        let pointerY: number | undefined;
+        let hoverZone:
+          | ReturnType<typeof createReferenceLineHoverZone>
+          | undefined;
         if (currentChartConfig.referenceLine) {
+          const line = currentChartConfig.referenceLine;
+          if (line.hoverZone) {
+            hoverZone = createReferenceLineHoverZone({
+              zone: line.hoverZone,
+              color: line.color,
+              layout: chart.options().layout,
+              getPointerY: () => pointerY,
+              getLineY: () => series.priceToCoordinate(line.price),
+              getTailX: () => {
+                const tail = chartConfigRef.current.data.at(-1);
+                return tail ? timeScale.timeToCoordinate(tail.time) : null;
+              },
+            });
+            series.attachPrimitive(hoverZone.primitive);
+          }
           const referenceLineStyle = {
             solid: LineStyle.Solid,
             dotted: LineStyle.Dotted,
@@ -532,6 +557,7 @@ export function LightweightChart({
                   priceScaleId: currentChartConfig.priceScalePosition,
                   color: overlayLineColor,
                   lineColor: overlayLineColor,
+                  priceZone,
                   lineWidth: normalizedSecondaryLineWidth,
                   showPattern: false,
                   curved: true,
@@ -606,11 +632,13 @@ export function LightweightChart({
         lastPointPositionUpdaterRef.current = updateLastPointPosition;
         // Subscribe before fitContent so the resulting range change recomputes
         // the position once the layout (and price scale) has settled.
-        chart
-          .timeScale()
-          .subscribeVisibleTimeRangeChange(updateLastPointPosition);
-
-        chart.timeScale().fitContent();
+        timeScale.subscribeVisibleTimeRangeChange(updateLastPointPosition);
+        if (onPlotWidthChange) {
+          // Tick labels can resize the plot without resizing its container.
+          timeScale.subscribeSizeChange(reportPlotWidth);
+          reportPlotWidth(timeScale.width());
+        }
+        timeScale.fitContent();
 
         // Price autoscaling and axis label measurement settle on the next chart
         // frame. Keep the overlay hidden until then so it never paints with the
@@ -669,6 +697,7 @@ export function LightweightChart({
 
         chart.subscribeCrosshairMove((param) => {
           if (cancelled) return;
+          pointerY = param.point?.y;
           const lastBar = chartConfigRef.current.data.at(-1);
           const isOverTail =
             !!secondaryLineBlankSlotsRef.current &&
@@ -743,6 +772,7 @@ export function LightweightChart({
                       : Number(param.time),
                   price: typeof price === 'number' ? price : Number(price),
                   secondaryPrice,
+                  zoneLabel: hoverZone?.getZoneLabel(),
                   x: param.point.x,
                   y: param.point.y,
                 });
@@ -803,6 +833,9 @@ export function LightweightChart({
         cancelAnimationFrame(resizeRafId);
       }
       resizeObserver?.disconnect();
+      if (onPlotWidthChange) {
+        chart?.timeScale().unsubscribeSizeChange(reportPlotWidth);
+      }
       chart?.remove();
 
       // CRITICAL: Clear all refs to release memory
@@ -854,8 +887,10 @@ export function LightweightChart({
     clearHoverOnTouchEnd,
     hasSecondaryLineData,
     onHover,
+    onPlotWidthChange,
     preserveChartInstanceOnDataChange,
     priceScaleMinimumWidth,
+    priceZone,
     secondaryLineDataCreateDependency,
     showLastValue,
   ]);

@@ -37,7 +37,6 @@ import { ProviderJotaiContextMarketV2 } from '@onekeyhq/kit/src/states/jotai/con
 import {
   useSwapSelectFromTokenAtom,
   useSwapSelectToTokenAtom,
-  useSwapTypeSwitchAtom,
 } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import { PriceChangePercentage } from '@onekeyhq/kit/src/views/Market/components/PriceChangePercentage';
 import type { EJotaiContextStoreNames } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
@@ -50,14 +49,10 @@ import type {
   IMarketTokenDetailWebsocket,
 } from '@onekeyhq/shared/types/marketV2';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
-import {
-  ESwapDirectionType,
-  ESwapTabSwitchType,
-} from '@onekeyhq/shared/types/swap/types';
+import { ESwapDirectionType } from '@onekeyhq/shared/types/swap/types';
 import type { IFetchTokenDetailItem } from '@onekeyhq/shared/types/token';
 
 import { SwapTestIDs } from '../../testIDs';
-import { TwapPairRateChart } from '../../twap/components/TwapPairRateChart';
 import { getSwapKLineDialogLayout } from '../../utils/swapKLineDialogLayout';
 import { SwapProviderMirror } from '../SwapProviderMirror';
 
@@ -440,27 +435,19 @@ function useSwapKLineStableTokenChecks({
   };
 }
 
-const SWAP_KLINE_PAIR_RATE_OPTION = 'pairRate';
-
 function SwapKLineTokenSwitch({
   selectedSide,
   onChange,
   fromToken,
   toToken,
   compact,
-  pairRateSelected,
-  onPairRateSelect,
 }: {
   selectedSide: ESwapDirectionType;
   onChange: (side: ESwapDirectionType) => void;
   fromToken?: ISwapToken;
   toToken?: ISwapToken;
   compact?: boolean;
-  pairRateSelected?: boolean;
-  // Offers the rate between the two tokens beside each token's own chart.
-  onPairRateSelect?: (selected: boolean) => void;
 }) {
-  const intl = useIntl();
   const tokensHaveSameSymbol = haveSameSwapKLineTokenSymbol({
     fromToken,
     toToken,
@@ -526,31 +513,12 @@ function SwapKLineTokenSwitch({
               value: ESwapDirectionType.TO,
             }
           : undefined,
-        onPairRateSelect
-          ? {
-              label: (
-                <SizableText
-                  size={labelSize}
-                  numberOfLines={1}
-                  color={pairRateSelected ? '$text' : '$textSubdued'}
-                >
-                  {intl.formatMessage({
-                    id: ETranslations.swap_history_detail_rate,
-                  })}
-                </SizableText>
-              ),
-              value: SWAP_KLINE_PAIR_RATE_OPTION,
-            }
-          : undefined,
       ].filter(Boolean),
     [
       fromToken,
-      intl,
       labelGap,
       labelMaxWidth,
       labelSize,
-      onPairRateSelect,
-      pairRateSelected,
       selectedSide,
       toToken,
       tokenSize,
@@ -559,14 +527,9 @@ function SwapKLineTokenSwitch({
 
   const handleChange = useCallback(
     (value: string | number) => {
-      if (value === SWAP_KLINE_PAIR_RATE_OPTION) {
-        onPairRateSelect?.(true);
-        return;
-      }
-      onPairRateSelect?.(false);
       onChange(value as ESwapDirectionType);
     },
-    [onChange, onPairRateSelect],
+    [onChange],
   );
 
   if (tokensHaveSameSymbol || options.length <= 1) {
@@ -575,7 +538,7 @@ function SwapKLineTokenSwitch({
 
   return (
     <SegmentControl
-      value={pairRateSelected ? SWAP_KLINE_PAIR_RATE_OPTION : selectedSide}
+      value={selectedSide}
       options={options}
       onChange={handleChange}
       slotBackgroundColor="$neutral3"
@@ -609,9 +572,6 @@ type ISwapKLineContentState = {
   ) => void;
   handleChartPriceUpdate: (data: ITradingViewNativePriceUpdateData) => void;
   handleSelectedSideChange: (side: ESwapDirectionType) => void;
-  canShowPairRate: boolean;
-  isPairRateSelected: boolean;
-  handlePairRateSelect: (selected: boolean) => void;
   isResolvingChartSource: boolean;
   isResolvingSelectedToken: boolean;
   resolvedSelectedSide?: ESwapDirectionType;
@@ -626,21 +586,6 @@ type ISwapKLineContentState = {
 function useSwapKLineContentState(): ISwapKLineContentState {
   const [fromToken] = useSwapSelectFromTokenAtom();
   const [toToken] = useSwapSelectToTokenAtom();
-  const [swapTypeSwitch] = useSwapTypeSwitchAtom();
-  const [pairRateChosen, setPairRateChosen] = useState<boolean>();
-  const canShowPairRate = Boolean(
-    swapTypeSwitch === ESwapTabSwitchType.TWAP &&
-    fromToken &&
-    toToken &&
-    fromToken.networkId === toToken.networkId &&
-    !haveSameSwapKLineTokenSymbol({ fromToken, toToken }),
-  );
-  // A TWAP order sells one token for the other over time, so the rate between
-  // them is what the chart opens on there, until the user picks a token.
-  const isPairRateSelected = canShowPairRate && (pairRateChosen ?? true);
-  const handlePairRateSelect = useCallback((selected: boolean) => {
-    setPairRateChosen(selected);
-  }, []);
   const { stableTokenChecks, isLoading: isStableTokenCheckLoading } =
     useSwapKLineStableTokenChecks({ fromToken, toToken });
   const defaultSide = useMemo(
@@ -886,14 +831,8 @@ function useSwapKLineContentState(): ISwapKLineContentState {
       handleChartIntervalChange,
       handleChartPriceUpdate,
       handleSelectedSideChange,
-      canShowPairRate,
-      isPairRateSelected,
-      handlePairRateSelect,
     }),
     [
-      canShowPairRate,
-      handlePairRateSelect,
-      isPairRateSelected,
       displayPrice,
       fromToken,
       handleChartDataStateChange,
@@ -931,10 +870,6 @@ function SwapKLineHeaderRight({
       fromToken={state.fromToken}
       toToken={state.toToken}
       compact={compact}
-      pairRateSelected={state.isPairRateSelected}
-      onPairRateSelect={
-        state.canShowPairRate ? state.handlePairRateSelect : undefined
-      }
     />
   );
 }
@@ -1309,21 +1244,7 @@ function SwapKLineContentBody({
     chartContent
   );
   let content: ReactNode;
-  if (state.isPairRateSelected && state.fromToken && state.toToken) {
-    content = (
-      <YStack flex={1} px={px} pt={pt} pb={pb} gap={gap}>
-        {showHeaderRight ? (
-          <XStack jc="flex-end" width="100%">
-            {headerRight}
-          </XStack>
-        ) : null}
-        <TwapPairRateChart
-          fromToken={state.fromToken}
-          toToken={state.toToken}
-        />
-      </YStack>
-    );
-  } else if (selectedToken) {
+  if (selectedToken) {
     content = (
       <YStack flex={1} px={px} pt={pt} pb={pb} gap={gap}>
         {tokenInfoContent}

@@ -14,13 +14,21 @@ import {
 } from '../utils/swapDesktopCardShadow';
 
 type ISwapOrderPanelTab = 'open' | 'history';
+export type ISwapRatePanelTab = 'rate' | ISwapOrderPanelTab;
+export type ISwapRateTab = {
+  activeTab: ISwapRatePanelTab;
+  onChange: (tab: ISwapRatePanelTab) => void;
+  chart: ReactNode;
+};
 
 function TabPill({
   label,
+  textSize,
   selected,
   onPress,
 }: {
   label: string;
+  textSize: '$bodyLgMedium' | '$headingMd';
   selected: boolean;
   onPress: () => void;
 }) {
@@ -36,33 +44,35 @@ function TabPill({
       pressStyle={selected ? undefined : { bg: '$bgActive' }}
       onPress={onPress}
     >
-      <SizableText
-        size="$headingMd"
-        color={selected ? '$text' : '$textSubdued'}
-      >
+      <SizableText size={textSize} color={selected ? '$text' : '$textSubdued'}>
         {label}
       </SizableText>
     </Stack>
   );
 }
 
-// The Limit or TWAP orders beside the form: the open ones, or the history.
+// The desktop TWAP form also controls the rate tab from its header.
 export function SwapOrderTabsPanel({
   borderless,
+  rateTab,
   children,
 }: {
   // Beside the form on a landscape tablet. No border or padding: the tabs and
   // orders line up with the page's columns and the tabs sit level with the
   // page's own. It takes the height of its slot instead of its own bounds.
   borderless?: boolean;
+  rateTab?: ISwapRateTab;
   children: (activeTab: ISwapOrderPanelTab) => ReactNode;
 }) {
   const intl = useIntl();
-  const [activeTab, setActiveTab] = useState<ISwapOrderPanelTab>('open');
+  const [orderTab, setOrderTab] = useState<ISwapOrderPanelTab>('open');
+  const tabTextSize = rateTab ? '$bodyLgMedium' : '$headingMd';
+  const activeTab = rateTab?.activeTab ?? orderTab;
+  const setActiveTab = rateTab?.onChange ?? setOrderTab;
 
   const switchToOpenTab = useCallback(() => {
     setActiveTab('open');
-  }, []);
+  }, [setActiveTab]);
 
   useEffect(() => {
     appEventBus.on(
@@ -93,19 +103,35 @@ export function SwapOrderTabsPanel({
       $platform-web={SWAP_DESKTOP_CARD_SHADOW_WEB_STYLE}
       style={borderless ? undefined : SWAP_DESKTOP_CARD_SHADOW_NATIVE_STYLE}
     >
-      <XStack gap="$1" alignItems="center">
+      <XStack
+        gap="$1"
+        alignItems="center"
+        flexWrap={rateTab ? 'wrap' : undefined}
+      >
+        {rateTab ? (
+          <TabPill
+            textSize={tabTextSize}
+            label={intl.formatMessage({
+              id: ETranslations.swap_history_detail_rate,
+            })}
+            selected={activeTab === 'rate'}
+            onPress={() => rateTab.onChange('rate')}
+          />
+        ) : null}
         <TabPill
+          textSize={tabTextSize}
           label={intl.formatMessage({ id: ETranslations.Limit_open_order })}
           selected={activeTab === 'open'}
           onPress={switchToOpenTab}
         />
         <TabPill
+          textSize={tabTextSize}
           label={intl.formatMessage({ id: ETranslations.Limit_order_history })}
           selected={activeTab === 'history'}
           onPress={() => setActiveTab('history')}
         />
       </XStack>
-      {children(activeTab)}
+      {activeTab === 'rate' ? rateTab?.chart : children(activeTab)}
     </YStack>
   );
 }

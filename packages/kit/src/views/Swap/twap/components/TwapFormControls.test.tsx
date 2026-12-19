@@ -1,14 +1,20 @@
 /** @jest-environment jsdom */
 import { useState } from 'react';
-import type { ButtonHTMLAttributes, PropsWithChildren, ReactNode } from 'react';
+import type { PropsWithChildren } from 'react';
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
+import type { ETranslations } from '@onekeyhq/shared/src/locale';
 import mockMessages from '@onekeyhq/shared/src/locale/json/zh_CN.json';
-import { ESwapTwapFormError } from '@onekeyhq/shared/src/utils/swapTwapUtils';
+import {
+  ESwapTwapFormError,
+  getSwapTwapProtectionTier,
+} from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import type { ISwapTwapQuoteResult } from '@onekeyhq/shared/types/swap/twapTypes';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
+
+import { useTwapProtectionInput } from '../hooks/useTwapProtectionInput';
 
 import {
   TwapActionSection,
@@ -17,49 +23,20 @@ import {
   TwapScheduleControls,
 } from './TwapFormControls';
 
-// Keep the real IconButton's keyboard handling, including its hotKey default.
-jest.mock('../../../../../../components/src/primitives', () => ({
-  ButtonFrame: ({
-    'aria-label': label,
-    onKeyDown,
-    onPress,
-    testID,
-  }: ButtonHTMLAttributes<HTMLButtonElement> & {
-    onPress?: () => void;
-    testID?: string;
-  }) => (
-    <button
-      type="button"
-      aria-label={label}
-      data-testid={testID}
-      onKeyDown={onKeyDown}
-      onClick={onPress}
-    />
-  ),
-  getSharedButtonStyles: () => ({}),
-  Icon: () => null,
-}));
-jest.mock(
-  '../../../../../../components/src/primitives/Button/GlassHeaderContext',
-  () => ({ useInGlassHeader: () => false }),
-);
-
 jest.mock('@onekeyhq/components', () => {
   const { forwardRef, useState: useMockState } =
     jest.requireActual<typeof import('react')>('react');
-  const { IconButton } = jest.requireActual<
-    typeof import('../../../../../../components/src/actions/IconButton')
-  >('../../../../../../components/src/actions/IconButton');
   function MockBox({
     children,
     onPress,
-  }: PropsWithChildren<{ onPress?: () => void }>) {
+    testID,
+  }: PropsWithChildren<{ onPress?: () => void; testID?: string }>) {
     return onPress ? (
       <div role="presentation" onClick={onPress}>
         {children}
       </div>
     ) : (
-      <div>{children}</div>
+      <div data-testid={testID}>{children}</div>
     );
   }
   function MockText({ children }: PropsWithChildren) {
@@ -70,37 +47,38 @@ jest.mock('@onekeyhq/components', () => {
     {
       testID?: string;
       value?: string;
+      editable?: boolean;
       onChangeText?: (text: string) => void;
       onBlur?: () => void;
     }
-  >(function MockInput({ testID, value, onChangeText, onBlur }, ref) {
+  >(function MockInput({ testID, value, editable, onChangeText, onBlur }, ref) {
     return (
       <input
         ref={ref}
         data-testid={testID}
         value={value ?? ''}
+        readOnly={editable === false}
         onChange={(event) => onChangeText?.(event.target.value)}
         onBlur={() => onBlur?.()}
       />
     );
   });
-  function MockTooltip({
-    triggerProps: { testID, ...triggerProps },
-    renderContent,
-  }: {
-    triggerProps: { testID: string; 'aria-label'?: string; hotKey?: boolean };
-    renderContent: ReactNode;
-  }) {
+  function MockDashText({
+    children,
+    tooltip,
+    tabIndex,
+  }: PropsWithChildren<{ tooltip: string; tabIndex: number }>) {
     const [open, setOpen] = useMockState(false);
     return (
       <>
-        <IconButton
-          icon="InfoCircleOutline"
-          testID={testID}
-          {...triggerProps}
-          onPress={() => setOpen(true)}
-        />
-        {open ? renderContent : null}
+        <span
+          tabIndex={tabIndex}
+          onFocus={() => setOpen(true)}
+          onBlur={() => setOpen(false)}
+        >
+          {children}
+        </span>
+        {open ? tooltip : null}
       </>
     );
   }
@@ -117,10 +95,14 @@ jest.mock('@onekeyhq/components', () => {
     Button: MockBox,
     Checkbox: MockBox,
     Icon: () => null,
+    Spinner: () => <span role="progressbar" />,
     Image: () => null,
     Input: MockInput,
-    Notice: MockBox,
-    Popover: { Tooltip: MockTooltip },
+    Notice: ({ description }: { description?: string }) => (
+      <span>{description}</span>
+    ),
+    DashText: MockDashText,
+    getFontSize: () => 20,
     Select: MockSelect,
     SizableText: MockText,
     Stack: MockBox,
@@ -130,13 +112,34 @@ jest.mock('@onekeyhq/components', () => {
   };
 });
 
-jest.mock('react-intl', () => ({
-  useIntl: () => ({
-    formatMessage: ({ id }: { id: string }) =>
-      id === 'swap_twap_price_protection__title' ? mockMessages[id] : id,
-    formatNumber: (value: number) => String(value),
-  }),
-}));
+jest.mock('react-intl', () => {
+  const { createIntl } =
+    jest.requireActual<typeof import('react-intl')>('react-intl');
+  const messages = jest.requireActual<
+    typeof import('@onekeyhq/shared/src/locale/json/en_US.json')
+  >('@onekeyhq/shared/src/locale/json/en_US.json');
+  const intl = createIntl({ locale: 'en-US', messages });
+  return {
+    useIntl: () => ({
+      locale: intl.locale,
+      formatMessage: (
+        { id }: { id: ETranslations },
+        values?: { percent: number },
+      ) => {
+        if (id === 'swap_twap_price_protection__title') return mockMessages[id];
+        if (
+          id === 'swap_twap_price_protection_high__desc' ||
+          id === 'swap_twap_lower_rate__msg' ||
+          id === 'swap_twap_raise_rate__msg'
+        ) {
+          return intl.formatMessage({ id }, values);
+        }
+        return id;
+      },
+      formatNumber: (value: number) => String(value),
+    }),
+  };
+});
 
 jest.mock(
   '@onekeyhq/kit/src/components/AccountSelector/hooks/useAccountSelectorCreateAddress',
@@ -352,47 +355,263 @@ describe('TwapScheduleControls parts input', () => {
 });
 
 describe('TwapPriceProtectionCard', () => {
-  const title = mockMessages.swap_twap_price_protection__title;
-  const description = 'swap_twap_price_protection__desc';
+  const weth = {
+    networkId: 'evm--1',
+    symbol: 'WETH',
+    price: '2000',
+    decimals: 18,
+  } as ISwapToken;
+  const usdc = {
+    networkId: 'evm--1',
+    symbol: 'USDC',
+    price: '1',
+    decimals: 6,
+  } as ISwapToken;
 
-  function renderCard() {
-    render(
-      <TwapPriceProtectionCard
-        priceProtectionPercent={5}
-        protectionTier={{ defaultPercent: 5, confirmAbovePercent: 20 }}
-        onPriceProtectionChange={jest.fn()}
-        priceProtectionConfirmed={false}
-        onPriceProtectionConfirmedChange={jest.fn()}
-      />,
+  function ControlledProtection({
+    fromAmount = '',
+    fromToken = weth,
+    quote,
+  }: {
+    fromAmount?: string;
+    fromToken?: ISwapToken;
+    quote?: ISwapTwapQuoteResult;
+  }) {
+    const [percent, setPercent] = useState(5);
+    const [protectionRate, setProtectionRate] = useState<{
+      rate: string;
+      toIsBase: boolean;
+    }>();
+    const input = useTwapProtectionInput({
+      fromToken,
+      toToken: usdc,
+      fromAmount,
+      quote,
+      priceProtectionPercent: percent,
+      protectionRate,
+      onPriceProtectionChange: (next, _edited, target) => {
+        setPercent(next);
+        setProtectionRate(target);
+      },
+    });
+    return (
+      <>
+        <TwapPriceProtectionCard
+          fromToken={fromToken}
+          toToken={usdc}
+          input={input}
+          priceProtectionPercent={percent}
+          protectionTier={getSwapTwapProtectionTier(6 * 3600)}
+          priceProtectionConfirmed={false}
+          onPriceProtectionConfirmedChange={jest.fn()}
+        />
+        <span data-testid="chart-bound">{input.protection?.price}</span>
+      </>
     );
-    return screen.getByTestId('swap-twap-protection-input');
   }
 
-  it.each(['{Enter}', '[Space]'])(
-    'opens the localized explanation with %s without focusing the field',
-    async (key) => {
-      const user = userEvent.setup();
-      const input = renderCard();
-      const onFocus = jest.fn();
-      input.addEventListener('focus', onFocus);
-      const trigger = screen.getByRole('button', { name: title });
-      await user.tab();
-      expect(document.activeElement).toBe(trigger);
-      expect(screen.queryByText(description)).toBeNull();
-      await user.keyboard(key);
-      expect(await screen.findByText(description)).toBeTruthy();
-      expect(onFocus).not.toHaveBeenCalled();
+  const rate = () =>
+    screen.getByTestId<HTMLInputElement>('swap-currency-input');
+  const percent = () =>
+    screen.getByTestId<HTMLInputElement>('swap-twap-protection-input');
+  const bound = () => screen.getByTestId('chart-bound').textContent;
+  const change = (element: HTMLInputElement, value: string) =>
+    fireEvent.change(element, { target: { value } });
+
+  it('keeps the explanation on the focusable title and focuses the percentage from its suffix', async () => {
+    const user = userEvent.setup();
+    render(<ControlledProtection />);
+    await user.tab();
+    expect(document.activeElement).toBe(
+      screen.getByText(mockMessages.swap_twap_price_protection__title),
+    );
+    expect(screen.getByText('swap_twap_price_protection__desc')).toBeTruthy();
+    fireEvent.click(screen.getByText('%'));
+    expect(document.activeElement).toBe(percent());
+  });
+
+  it('updates the other field and chart immediately in either direction', () => {
+    render(<ControlledProtection />);
+    expect(rate().value).toBe('1900');
+    change(percent(), '12,34');
+    expect(percent().value).toBe('12.34');
+    expect(rate().value).toBe('1753.2');
+    expect(bound()).toBe('1753.2');
+    change(rate(), '1920');
+    expect(percent().value).toBe('4');
+    expect(bound()).toBe('1920');
+    fireEvent.click(screen.getByText('USDC'));
+    expect(percent().value).toBe('4');
+    expect(Number(rate().value)).toBeCloseTo(1 / 1920, 10);
+    change(rate(), '0.000625');
+    expect(percent().value).toBe('20');
+    expect(bound()).toBe('0.000625');
+    fireEvent.click(screen.getByText('WETH'));
+    expect(rate().value).toBe('1600');
+  });
+
+  it('keeps the entered rate across blur and inversion without a percent round trip', () => {
+    render(
+      <ControlledProtection fromToken={{ ...weth, price: '1561.5985' }} />,
+    );
+    change(rate(), '1500.');
+    expect(rate().value).toBe('1500.');
+    expect(percent().value).toBe('3.95');
+    expect(bound()).toBe('1500');
+    fireEvent.blur(rate());
+    expect(rate().value).toBe('1500');
+    fireEvent.click(screen.getByText('USDC'));
+    expect(Number(rate().value)).toBeCloseTo(1 / 1500, 10);
+    fireEvent.click(screen.getByText('WETH'));
+    expect(rate().value).toBe('1500');
+    change(percent(), '5');
+    fireEvent.blur(percent());
+    expect(rate().value).toBe('1483.5186');
+  });
+
+  it('requires risk confirmation above 15% and keeps the protection line through 99.99%', () => {
+    render(<ControlledProtection />);
+    const checkbox = 'swap-twap-protection-confirm-checkbox';
+    change(percent(), '15');
+    expect(screen.queryByTestId(checkbox)).toBeNull();
+    change(percent(), '15.01');
+    expect(screen.getByTestId(checkbox)).toBeTruthy();
+    expect(
+      screen.getByText('Only continue if you know the risks.'),
+    ).toBeTruthy();
+    change(percent(), '99.99');
+    fireEvent.blur(percent());
+    expect(rate().value).toBe('0.2');
+    expect(bound()).toBe('0.2');
+    expect(screen.getByTestId(checkbox)).toBeTruthy();
+    change(rate(), '140');
+    expect(percent().value).toBe('93');
+    expect(bound()).toBe('140');
+    change(rate(), '0.2');
+    expect(percent().value).toBe('99.99');
+    expect(bound()).toBe('0.2');
+    change(percent(), '100');
+    fireEvent.blur(percent());
+    expect(screen.queryByTestId(checkbox)).toBeNull();
+    expect(screen.queryByText('0.1% – 99.99%')).toBeNull();
+    expect(bound()).toBe('');
+  });
+
+  it('keeps an invalid percentage editable without showing the range on blur', () => {
+    render(<ControlledProtection />);
+    change(percent(), '0.001');
+    expect(screen.getByTestId('swap-twap-rate-loading')).toBeTruthy();
+    expect(screen.queryByText('0.1% – 99.99%')).toBeNull();
+    fireEvent.blur(percent());
+    expect(percent().value).toBe('0.001');
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    expect(screen.queryByText('0.1% – 99.99%')).toBeNull();
+    expect(screen.queryByTestId('swap-twap-protection-rate-hint')).toBeNull();
+    expect(bound()).toBe('');
+    change(percent(), '0.1');
+    fireEvent.blur(percent());
+    expect(bound()).toBe('1998');
+  });
+
+  it('only loads the other field while typing and never shows the range on blur', async () => {
+    render(<ControlledProtection />);
+    change(rate(), '0.19');
+    expect(screen.getByTestId('swap-twap-percent-loading')).toBeTruthy();
+    expect(screen.queryByTestId('swap-twap-rate-loading')).toBeNull();
+    expect(screen.queryByText('0.1% – 99.99%')).toBeNull();
+    fireEvent.blur(rate());
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    expect(screen.queryByText('0.1% – 99.99%')).toBeNull();
+    change(percent(), '0.');
+    expect(screen.getByTestId('swap-twap-rate-loading')).toBeTruthy();
+    expect(screen.queryByText('0.1% – 99.99%')).toBeNull();
+    change(percent(), '0.5');
+    expect(bound()).toBe('1990');
+    await waitFor(() => expect(screen.queryByRole('progressbar')).toBeNull());
+    expect(rate().value).toBe('1990');
+  });
+
+  it.each([
+    ['2100', '1998', 'Lower'],
+    ['1999', '1998', 'Lower'],
+    ['0.00049', '0.000625', 'Raise'],
+  ])(
+    'shows how to correct a rate of %s below the input only after blur',
+    (value, corrected, action) => {
+      render(<ControlledProtection />);
+      if (action === 'Raise') fireEvent.click(screen.getByText('USDC'));
+      const hint = `${action} the rate to get at least 0.1% protection.`;
+      change(rate(), value);
+      expect(screen.getByTestId('swap-twap-percent-loading')).toBeTruthy();
+      expect(screen.queryByText(hint)).toBeNull();
+      fireEvent.blur(rate());
+      expect(screen.queryByRole('progressbar')).toBeNull();
+      expect(rate().value).toBe(value);
+      expect(percent().value).toBe('');
+      expect(bound()).toBe('');
+      expect(screen.queryByText('0.1% – 99.99%')).toBeNull();
+      expect(rate().compareDocumentPosition(screen.getByText(hint))).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      );
+      change(rate(), corrected);
+      fireEvent.blur(rate());
+      expect(screen.queryByText(hint)).toBeNull();
+      expect(bound()).toBe(corrected);
     },
   );
 
-  it('edits from anywhere on the row, except the info icon and popover', async () => {
-    const input = renderCard();
-    fireEvent.click(screen.getByTestId('swap-twap-protection-info'));
-    fireEvent.click(await screen.findByText(description));
-    expect(document.activeElement).not.toBe(input);
+  it('hides the bound until an invalid or incomplete edit is resolved', () => {
+    render(<ControlledProtection />);
+    change(percent(), '100');
+    expect(bound()).toBe('');
+    change(percent(), '0.');
+    expect(percent().value).toBe('0.');
+    expect(bound()).toBe('');
+    change(percent(), '0.1');
+    expect(bound()).toBe('1998');
+    change(percent(), '');
+    expect(bound()).toBe('');
+    fireEvent.blur(percent());
+    expect(percent().value).toBe('0.1');
+    expect(bound()).toBe('1998');
+  });
 
-    fireEvent.click(screen.getByText(title));
-    expect(document.activeElement).toBe(input);
+  it('only enables the rate for the current quote once an amount is entered', () => {
+    const view = render(<ControlledProtection fromAmount="2" />);
+    expect(rate().readOnly).toBe(true);
+    expect(bound()).toBe('');
+    const quote = {
+      toAmount: '3600',
+      quoteResultCtx: {
+        cowTwap: {
+          numberOfParts: 2,
+          partSellAmount: '1000000000000000000',
+          minPartLimit: '1710000000',
+        },
+      },
+    } as ISwapTwapQuoteResult;
+    view.rerender(<ControlledProtection fromAmount="2" quote={quote} />);
+    expect(rate().readOnly).toBe(false);
+    expect(rate().value).toBe('1710');
+    change(rate(), '1620');
+    expect(percent().value).toBe('10');
+    fireEvent.blur(rate());
+    view.rerender(
+      <ControlledProtection
+        fromAmount="2"
+        quote={{ ...quote, toAmount: '3200' }}
+      />,
+    );
+    expect(rate().value).toBe('1620');
+    expect(bound()).toBe('');
+    expect(
+      screen.getByText('Lower the rate to get at least 0.1% protection.'),
+    ).toBeTruthy();
+    view.rerender(<ControlledProtection fromAmount="3" />);
+    expect(rate().readOnly).toBe(true);
+    expect(rate().value).toBe('1620');
+    expect(percent().value).toBe('');
+    expect(bound()).toBe('');
   });
 });
 

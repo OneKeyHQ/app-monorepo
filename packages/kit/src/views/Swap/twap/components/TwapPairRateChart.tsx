@@ -4,8 +4,9 @@ import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
 
 import {
+  Button,
   Icon,
-  SegmentControl,
+  ScrollView,
   SizableText,
   Skeleton,
   Stack,
@@ -13,47 +14,27 @@ import {
   YStack,
   useTheme,
 } from '@onekeyhq/components';
-import { LightweightChart } from '@onekeyhq/kit/src/components/LightweightChart';
-import { useDeviceTimeZone } from '@onekeyhq/kit/src/hooks/useDeviceTimeZone';
-import {
-  useSwapTwapPriceProtectionPercentAtom,
-  useSwapTwapRateInvertedAtom,
-} from '@onekeyhq/kit/src/states/jotai/contexts/swap';
+import type {
+  ILightweightChartPriceZone,
+  ILightweightChartReferenceLine,
+} from '@onekeyhq/kit/src/components/LightweightChart/types';
+import { StockPriceLineChart } from '@onekeyhq/kit/src/components/StockPriceLineChart';
 import { PriceChangePercentage } from '@onekeyhq/kit/src/views/Market/components/PriceChangePercentage';
+import { TOKEN_SIMPLE_CHART_RANGES } from '@onekeyhq/kit/src/views/Market/MarketDetailV2/components/StockSimpleChart/stockSimpleChartData';
+import {
+  MARKET_SIMPLE_CHART_RANGE_LABEL_IDS,
+  MARKET_SIMPLE_CHART_RANGE_MIN_WIDTH,
+} from '@onekeyhq/kit/src/views/Market/MarketDetailV2/layouts/components/marketSimpleChartConstants';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { formatLocalizedNumberString } from '@onekeyhq/shared/src/utils/numberUtils';
 import type { IMarketTokenChart } from '@onekeyhq/shared/types/market';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
-import {
-  TWAP_PAIR_RATE_RANGES,
-  useTwapPairRateChart,
-} from '../hooks/useTwapPairRateChart';
-import { formatTwapNumber, isTwapRateToBase } from '../utils/twapDisplayUtils';
+import { useTwapDesktopRates } from '../hooks/useTwapPairRateChart';
+import { resolveTwapMarketRate } from '../utils/twapDisplayUtils';
 
-import type { ITwapPairRateRange } from '../hooks/useTwapPairRateChart';
-import type { LayoutChangeEvent } from 'react-native';
-
-const TWAP_PAIR_RATE_RANGE_LABEL_IDS: Record<
-  ITwapPairRateRange,
-  ETranslations
-> = {
-  '1D': ETranslations.market_1d,
-  '1W': ETranslations.market_1w,
-  '1M': ETranslations.market_1m,
-};
-
-function formatPairRate(value: number) {
-  const rate = new BigNumber(value);
-  if (!rate.isFinite() || rate.lte(0)) {
-    return '--';
-  }
-  // Four significant digits keep a rate like 0.0000000031 readable, where a
-  // fixed number of decimals would round it to 0.
-  return formatTwapNumber(
-    rate.gte(1) ? rate.decimalPlaces(4) : rate.precision(4),
-    18,
-  );
-}
+import type { ITwapDesktopRange } from '../hooks/useTwapPairRateChart';
+import type { resolveTwapChartProtection } from '../utils/twapDisplayUtils';
 
 // The axis needs enough decimals for the smallest value it shows, or a rate
 // below 0.01 gets a single 0 tick.
@@ -66,162 +47,283 @@ function getPriceFormatBase(points: IMarketTokenChart) {
   return 10 ** decimals;
 }
 
-export function TwapPairRateChart({
+// Align with the default 584px form, excluding the notice below the card.
+// The tabs, rate header, range controls and spacing take 194px.
+const DESKTOP_RATE_HEIGHT = 584 - 194;
+const EDGE_LABEL_HEIGHT = 18;
+const EDGE_LINE_GAP = 4;
+// The chart's 11px price ticks start 10px inside the right axis.
+const PRICE_TICK_INSET = 10;
+
+export function TwapDesktopRateChart({
   fromToken,
   toToken,
+  protection,
+  toIsBase,
+  onReverse,
 }: {
-  fromToken: ISwapToken;
-  toToken: ISwapToken;
+  fromToken?: ISwapToken;
+  toToken?: ISwapToken;
+  protection: ReturnType<typeof resolveTwapChartProtection>;
+  toIsBase: boolean;
+  onReverse: () => void;
 }) {
   const intl = useIntl();
   const theme = useTheme();
-  const timeZone = useDeviceTimeZone();
-  const [range, setRange] = useState<ITwapPairRateRange>('1W');
-  const [chartHeight, setChartHeight] = useState(0);
-  const [rateInverted, setRateInverted] = useSwapTwapRateInvertedAtom();
-  const [priceProtectionPercent] = useSwapTwapPriceProtectionPercentAtom();
-  const { points: fromToPoints, isLoading } = useTwapPairRateChart({
+  const formatRate = useMemo(() => {
+    const formatter = new Intl.NumberFormat(intl.locale, {
+      maximumSignificantDigits: 8,
+    });
+    return (value: number) =>
+      value > 0 && (value < 1e-7 || value >= 1e9)
+        ? value.toExponential(5)
+        : formatter.format(value);
+  }, [intl.locale]);
+  const [range, setRange] = useState<ITwapDesktopRange>('1W');
+  const [plotWidth, setPlotWidth] = useState(0);
+  const [edgeLabelWidth, setEdgeLabelWidth] = useState(0);
+  const {
+    points: rates,
+    pending,
+    failed,
+    retry,
+  } = useTwapDesktopRates({
+    marketRate: resolveTwapMarketRate({ fromToken, toToken }),
     fromToken,
     toToken,
     range,
   });
-
-  // Same direction as the rate line under the TWAP form, flipped together.
-  const toIsBase = isTwapRateToBase({
-    fromToken,
-    toToken,
-    inverted: rateInverted,
-  });
-  const baseToken = toIsBase ? toToken : fromToken;
-  const quoteToken = toIsBase ? fromToken : toToken;
+  const base = toIsBase ? toToken : fromToken;
+  const unit = toIsBase ? fromToken : toToken;
   const points = useMemo<IMarketTokenChart | undefined>(
-    () =>
-      toIsBase ? fromToPoints?.map(([t, rate]) => [t, 1 / rate]) : fromToPoints,
-    [fromToPoints, toIsBase],
+    () => (toIsBase ? rates?.map(([time, rate]) => [time, 1 / rate]) : rates),
+    [rates, toIsBase],
   );
-
-  const firstRate = points?.[0]?.[1];
-  const lastRate = points?.at(-1)?.[1];
-  const changePercent =
-    firstRate && lastRate
-      ? new BigNumber(lastRate).div(firstRate).minus(1).times(100).toFixed(2)
-      : undefined;
-
-  // Estimated from the latest market rate: a part fills only at or better
-  // than this, the rate the form's protection percent allows.
-  const referenceLine = useMemo(() => {
-    if (!lastRate || !priceProtectionPercent) {
-      return undefined;
-    }
-    const keep = 1 - priceProtectionPercent / 100;
-    if (keep <= 0) {
-      return undefined;
-    }
+  const first = points?.[0]?.[1];
+  const last = points?.at(-1)?.[1];
+  const hasData = !!points && points.length > 1 && !!first && !!last;
+  const limit = hasData ? protection?.price : undefined;
+  const boundText = protection?.priceText
+    ? formatLocalizedNumberString(protection.priceText)
+    : undefined;
+  const formatChartValue = useCallback(
+    (value: number) =>
+      boundText && value === limit ? boundText : formatRate(value),
+    [boundText, limit, formatRate],
+  );
+  const edge = useMemo(() => {
+    if (!points || !limit) return undefined;
+    const prices = points.map(([, price]) => price);
+    const low = Math.min(...prices);
+    const high = Math.max(...prices);
+    // Keep at least a third of the vertical range for the market itself.
+    const padding = (high - low) * 2;
+    if (limit < low - padding) return 'bottom';
+    if (limit > high + padding) return 'top';
+    return undefined;
+  }, [limit, points]);
+  // Keep the split even when the protection label is pinned outside the plot.
+  const priceZone = useMemo<ILightweightChartPriceZone | undefined>(
+    () =>
+      limit
+        ? {
+            price: limit,
+            side: toIsBase ? 'above' : 'below',
+            color: theme.gray9.val,
+            axisLabelColor: theme.gray11.val,
+          }
+        : undefined,
+    [limit, theme.gray9.val, theme.gray11.val, toIsBase],
+  );
+  const referenceLine = useMemo<
+    ILightweightChartReferenceLine | undefined
+  >(() => {
+    if (!priceZone || edge) return undefined;
+    const { price, side, color, axisLabelColor } = priceZone;
     return {
-      price: toIsBase ? lastRate / keep : lastRate * keep,
-      color: theme.orange9.val,
-      lineStyle: 'dashed' as const,
+      price,
+      color,
+      axisLabelColor,
+      axisLabelTextColor: theme.textInverse.val,
+      lineStyle: 'dashed',
       axisLabelVisible: true,
-      title: intl.formatMessage({
-        id: ETranslations.swap_twap_price_protection__title,
-      }),
       includeInAutoscale: true,
-    };
-  }, [intl, lastRate, priceProtectionPercent, theme.orange9.val, toIsBase]);
-
-  const rangeOptions = useMemo(
-    () =>
-      TWAP_PAIR_RATE_RANGES.map((value) => ({
+      hoverZone: {
+        side,
         label: intl.formatMessage({
-          id: TWAP_PAIR_RATE_RANGE_LABEL_IDS[value],
+          id:
+            side === 'above'
+              ? ETranslations.swap_twap_no_fills_above__title
+              : ETranslations.swap_twap_no_fills_below__title,
         }),
-        value,
-      })),
-    [intl],
-  );
-  const handleRangeChange = useCallback((value: string | number) => {
-    setRange(value as ITwapPairRateRange);
-  }, []);
-  const handleChartLayout = useCallback((event: LayoutChangeEvent) => {
-    setChartHeight(Math.floor(event.nativeEvent.layout.height));
-  }, []);
-
-  const hasLine = Boolean(points && points.length > 1);
-  let chartContent = null;
-  if (hasLine && points && chartHeight > 0) {
-    chartContent = (
-      <LightweightChart
-        data={points}
-        height={chartHeight}
-        lineColor={theme.blue9.val}
-        topColor={theme.blue5.val}
-        bottomColor={theme.bgApp.val}
-        lineWidth={2}
-        showPriceScale
-        priceScalePosition="right"
-        showLastValue
-        showTimeScale
-        timeZone={timeZone}
-        priceFormatter={formatPairRate}
-        priceFormatBase={getPriceFormatBase(points)}
-        referenceLine={referenceLine}
-      />
-    );
-  } else if (!hasLine && !isLoading) {
-    chartContent = (
-      <YStack flex={1} ai="center" jc="center">
-        <SizableText size="$bodyMd" color="$textSubdued">
-          {intl.formatMessage({ id: ETranslations.global_no_data })}
-        </SizableText>
-      </YStack>
-    );
-  } else if (!hasLine) {
-    chartContent = <Skeleton flex={1} borderRadius="$2" />;
-  }
+        labelColor: theme.gray11.val,
+      },
+    };
+  }, [edge, intl, priceZone, theme.gray11.val, theme.textInverse.val]);
 
   return (
-    <YStack flex={1} gap="$3">
-      <XStack ai="center" jc="space-between" gap="$3" flexWrap="wrap">
-        <YStack gap="$0.5" flexShrink={1} minWidth={0}>
-          <XStack
-            ai="center"
-            gap="$1"
-            cursor="pointer"
-            userSelect="none"
-            alignSelf="flex-start"
-            onPress={() => setRateInverted((prev) => !prev)}
-          >
-            <SizableText size="$headingMd" numberOfLines={1}>
-              {lastRate
-                ? `1 ${baseToken.symbol} = ${formatPairRate(lastRate)} ${quoteToken.symbol}`
-                : `1 ${baseToken.symbol} = -- ${quoteToken.symbol}`}
-            </SizableText>
-            <Icon name="RepeatOutline" size="$4" color="$iconSubdued" />
-          </XStack>
-          {changePercent ? (
-            <PriceChangePercentage size="$bodySmMedium">
-              {changePercent}
+    <YStack gap="$3" testID="twap-desktop-rate">
+      <YStack gap="$1">
+        <XStack alignItems="center" gap="$2" flexWrap="wrap">
+          {base && unit ? (
+            <XStack
+              alignItems="center"
+              gap="$1"
+              cursor="pointer"
+              userSelect="none"
+              onPress={onReverse}
+              flexShrink={1}
+              minWidth={0}
+              testID="twap-rate-direction"
+            >
+              <SizableText size="$headingXl" numberOfLines={1} flexShrink={1}>
+                {`1 ${base.symbol} = ${hasData ? formatRate(last) : '--'} ${unit.symbol}`}
+              </SizableText>
+              <Icon name="RepeatOutline" size="$4" color="$iconSubdued" />
+            </XStack>
+          ) : null}
+          {hasData ? (
+            <PriceChangePercentage size="$bodyMdMedium">
+              {new BigNumber(last).div(first).minus(1).times(100).toFixed(2)}
             </PriceChangePercentage>
-          ) : (
-            <SizableText size="$bodySmMedium" color="$textSubdued">
-              --
-            </SizableText>
-          )}
-        </YStack>
-        <SegmentControl
-          value={range}
-          options={rangeOptions}
-          onChange={handleRangeChange}
-        />
-      </XStack>
-      <Stack
-        flex={1}
-        minHeight={240}
-        overflow="hidden"
-        onLayout={handleChartLayout}
+          ) : null}
+        </XStack>
+        <XStack alignItems="center" gap="$1.5" minHeight={20} flexWrap="wrap">
+          {limit ? (
+            <>
+              <Stack
+                width={16}
+                height={1}
+                borderWidth={0}
+                borderTopWidth={1}
+                borderStyle="dashed"
+                borderColor="$gray9"
+              />
+              <SizableText
+                color="$textSubdued"
+                size="$bodySm"
+                testID="twap-rate-protection"
+              >
+                {intl.formatMessage({
+                  id: ETranslations.swap_twap_price_protection__title,
+                })}
+              </SizableText>
+            </>
+          ) : null}
+        </XStack>
+      </YStack>
+      <YStack
+        height={DESKTOP_RATE_HEIGHT}
+        flexDirection={edge === 'top' ? 'column-reverse' : 'column'}
       >
-        {chartContent}
-      </Stack>
+        {hasData ? (
+          <StockPriceLineChart
+            testID="twap-rate-series"
+            data={points}
+            height={
+              edge
+                ? DESKTOP_RATE_HEIGHT - EDGE_LABEL_HEIGHT
+                : DESKTOP_RATE_HEIGHT
+            }
+            valueFormatter={formatChartValue}
+            onPlotWidthChange={edge ? setPlotWidth : undefined}
+            priceScaleMinimumWidth={edge ? edgeLabelWidth : undefined}
+            priceFormatBase={getPriceFormatBase(points)}
+            trend={last >= first ? 'up' : 'down'}
+            showCurrentPriceLabel
+            hoverLabelLargePrice
+            referenceLine={referenceLine}
+            priceZone={priceZone}
+          />
+        ) : null}
+        {edge && limit ? (
+          <XStack
+            testID="twap-rate-offscale"
+            height={EDGE_LABEL_HEIGHT}
+            alignItems="center"
+            pointerEvents="none"
+            opacity={plotWidth ? 1 : 0}
+          >
+            <Stack
+              width={Math.max(0, plotWidth - EDGE_LINE_GAP)}
+              mr={EDGE_LINE_GAP}
+              height={1}
+              borderWidth={0}
+              borderTopWidth={1}
+              borderStyle="dashed"
+              borderColor="$gray9"
+            />
+            <XStack
+              alignItems="center"
+              flexShrink={0}
+              pr="$1"
+              onLayout={({ nativeEvent }) =>
+                setEdgeLabelWidth(Math.ceil(nativeEvent.layout.width))
+              }
+            >
+              <SizableText
+                width={PRICE_TICK_INSET}
+                size="$bodyXsMedium"
+                color="$textSubdued"
+              >
+                {edge === 'top' ? '↑' : '↓'}
+              </SizableText>
+              <SizableText size="$bodyXsMedium" color="$textSubdued">
+                {formatChartValue(limit)}
+              </SizableText>
+            </XStack>
+          </XStack>
+        ) : null}
+        {!hasData && pending ? (
+          <Skeleton height={DESKTOP_RATE_HEIGHT} borderRadius="$2" />
+        ) : null}
+        {!hasData && !pending ? (
+          <YStack flex={1} alignItems="center" justifyContent="center" gap="$2">
+            <Icon name="ChartLine2Outline" size="$6" color="$iconSubdued" />
+            {failed ? (
+              <Button
+                variant="secondary"
+                size="small"
+                testID="twap-rate-retry"
+                onPress={() => void retry()}
+              >
+                {intl.formatMessage({ id: ETranslations.global_retry })}
+              </Button>
+            ) : (
+              <SizableText size="$bodyMd" color="$textSubdued">
+                {intl.formatMessage({ id: ETranslations.global_no_data })}
+              </SizableText>
+            )}
+          </YStack>
+        ) : null}
+      </YStack>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        flexGrow={0}
+      >
+        <XStack alignItems="center" gap="$0.5">
+          {TOKEN_SIMPLE_CHART_RANGES.map((item) => (
+            <Button
+              key={item}
+              testID={`twap-rate-range-${item}`}
+              minWidth={MARKET_SIMPLE_CHART_RANGE_MIN_WIDTH}
+              height={32}
+              m="$0"
+              px="$2"
+              borderWidth={0}
+              size="small"
+              variant={range === item ? 'secondary' : 'tertiary'}
+              borderRadius="$full"
+              onPress={() => setRange(item)}
+            >
+              {intl.formatMessage({
+                id: MARKET_SIMPLE_CHART_RANGE_LABEL_IDS[item],
+              })}
+            </Button>
+          ))}
+        </XStack>
+      </ScrollView>
     </YStack>
   );
 }
