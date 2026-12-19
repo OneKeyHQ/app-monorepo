@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 
 import { useRoute } from '@react-navigation/core';
 
+import { getStandaloneApproval } from '@onekeyhq/shared/src/utils/extensionApproval';
 import type { IDappSourceInfo } from '@onekeyhq/shared/types';
 
 interface IBaseQueryInfo {
@@ -10,7 +11,12 @@ interface IBaseQueryInfo {
 
 function useDappQuery<T = unknown>() {
   const route = useRoute();
-  const query = (route.params as { query: string })?.query ?? '';
+  const params = route.params as
+    | { query?: string; approvalId?: string }
+    | undefined;
+  const query = params?.approvalId
+    ? getStandaloneApproval(params.approvalId)
+    : params?.query;
   // Memoized on the raw query string rather than re-parsed per render: callers
   // destructure $sourceInfo and friends straight into hook dependency arrays,
   // and a fresh object every render invalidates every one of them. The route
@@ -23,9 +29,8 @@ function useDappQuery<T = unknown>() {
       if (query) {
         queryInfo = JSON.parse(query);
       }
-      console.log('useDappQuery: ', queryInfo);
     } catch (_error) {
-      console.error(`parse dapp query error: ${query}`);
+      console.error('Failed to parse DApp request');
     }
 
     return queryInfo;

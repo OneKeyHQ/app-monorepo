@@ -1297,3 +1297,147 @@ describe('buildBasicOptions', () => {
     });
   });
 });
+
+describe('trace privacy', () => {
+  const options = buildBasicOptions({ onError: jest.fn() });
+  const page = 'chrome-extension://example/ui-standalone-window.html';
+  const url = `${page}#/modal?query=private-payload`;
+  const span = {
+    description: url,
+    span_id: 'child',
+    trace_id: 'trace',
+    start_timestamp: 0,
+    data: {
+      'user.ip': 'private-ip',
+      'http.query': 'private-payload',
+      'url.full': url,
+      'http.fragment': 'private-fragment',
+      'http.method': 'GET',
+    },
+  };
+  it('keeps the page and method but strips URL data and IP on a standalone span', () => {
+    expect(options.beforeSendSpan(span)).toEqual({
+      ...span,
+      description: page,
+      data: { 'url.full': page, 'http.method': 'GET' },
+    });
+    expect(span.description).toBe(url);
+  });
+  it('scrubs parent, children and nested trace fields without mutating user scope', () => {
+    const user = { id: 'test', ip_address: 'private-ip' };
+    const event = options.beforeSendTransaction({
+      type: 'transaction',
+      transaction: url,
+      user,
+      contexts: {
+        trace: { trace_id: 'trace', span_id: 'parent', data: span.data },
+      },
+      tags: { 'user.ip': 'private-ip' },
+      request: {
+        url,
+        query_string: 'private-payload',
+        headers: { Referer: url, 'X-Forwarded-For': 'private-ip' },
+      },
+      spans: [span],
+    });
+    expect(JSON.stringify(event)).not.toContain('private-');
+    expect(event.transaction).toBe(page);
+    expect(event.user).toEqual({ id: 'test' });
+    expect(user.ip_address).toBe('private-ip');
+  });
+  it('removes the extension navigation payload even on errors', () => {
+    const wasExtension = platformEnv.isExtension;
+    try {
+      platformEnv.isExtension = true;
+      const event = options.beforeSend(
+        {
+          type: undefined,
+          request: { url },
+          user: { ip_address: 'private-ip' },
+          breadcrumbs: [
+            {
+              category: 'navigation',
+              data: { from: url, to: '/path%3Fquery%3Dprivate-payload' },
+            },
+          ],
+        },
+        {},
+      );
+      expect(event?.request?.url).toBe(page);
+      expect(JSON.stringify(event)).not.toContain('private-');
+    } finally {
+      platformEnv.isExtension = wasExtension;
+    }
+  });
+  it('preserves benign non-URL tags and text while scrubbing nested fields and extra IP headers', () => {
+    const event = options.beforeSendTransaction({
+      type: 'transaction',
+      transaction: 'SwapConfirm #1',
+      tags: {
+        release: 'v5.0.0#123',
+        hash: 'commit-abc123',
+        note: 'Are you sure? #root',
+        'network.peer.address': 'private-ip',
+        'http.client_ip': 'private-ip',
+      },
+      request: {
+        url,
+        headers: {
+          Referer: url,
+          'CF-Connecting-IP': 'private-ip',
+          'True-Client-IP': 'private-ip',
+        },
+      },
+      spans: [
+        {
+          description: 'Render #root? ok',
+          span_id: 's1',
+          trace_id: 'trace',
+          start_timestamp: 0,
+          data: {
+            'http.request.header.x-forwarded-for': 'private-ip',
+            nested: {
+              url,
+              label: 'Step #2?',
+              items: [url, 'safe#tag'],
+            } as unknown as string[],
+          },
+        },
+      ],
+    });
+    expect(JSON.stringify(event)).not.toContain('private-');
+    expect(event.transaction).toBe('SwapConfirm #1');
+    expect(event.tags).toEqual({
+      release: 'v5.0.0#123',
+      hash: 'commit-abc123',
+      note: 'Are you sure? #root',
+    });
+    expect(event.request?.headers).toEqual({ Referer: page });
+    expect(event.spans?.[0].description).toBe('Render #root? ok');
+    expect(event.spans?.[0].data).toEqual({
+      nested: {
+        url: page,
+        label: 'Step #2?',
+        items: [page, 'safe#tag'],
+      },
+    });
+  });
+  it('scrubs extension navigation breadcrumbs immediately in beforeBreadcrumb', () => {
+    const wasExtension = platformEnv.isExtension;
+    try {
+      platformEnv.isExtension = true;
+      const breadcrumb = options.beforeBreadcrumb({
+        category: 'navigation',
+        message: `Navigated to ${url}`,
+        data: { from: url, to: '/path%3Fquery%3Dprivate-payload' },
+      });
+      expect(breadcrumb).toEqual({
+        category: 'navigation',
+        message: `Navigated to ${page}`,
+        data: { from: page, to: '/path' },
+      });
+    } finally {
+      platformEnv.isExtension = wasExtension;
+    }
+  });
+});

@@ -1683,3 +1683,189 @@ describe('expanded tab lookup responder', () => {
     }
   });
 });
+
+describe('standalone approval handoff', () => {
+  const page = 'chrome-extension://onekey/ui-standalone-window.html';
+  const query = JSON.stringify({ message: 'private-payload' });
+  const create = jest.fn(async (_options: chrome.windows.CreateData) => ({
+    id: 42,
+  }));
+  const remove = jest.fn(async (_windowId: number) => undefined);
+  const onMessage = {
+    addListener: jest.fn<void, [ILookupListener]>(),
+    removeListener: jest.fn(),
+  };
+  const onRemoved = {
+    addListener: jest.fn<void, [(id: number) => void]>(),
+    removeListener: jest.fn(),
+  };
+  const sender = {
+    id: 'onekey',
+    url: page,
+    frameId: 0,
+    tab: { windowId: 42 },
+  } as chrome.runtime.MessageSender;
+
+  const uuid = Object.getOwnPropertyDescriptor(globalThis.crypto, 'randomUUID');
+  afterEach(() => {
+    jest.useRealTimers();
+    if (uuid) Object.defineProperty(globalThis.crypto, 'randomUUID', uuid);
+    else Reflect.deleteProperty(globalThis.crypto, 'randomUUID');
+  });
+  beforeEach(() => {
+    Object.defineProperty(globalThis.crypto, 'randomUUID', {
+      configurable: true,
+      value: () => 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+    });
+    Object.assign(chrome, {
+      runtime: {
+        id: 'onekey',
+        getURL: (path: string) => `chrome-extension://onekey${path}`,
+        onMessage,
+      },
+      windows: { create, remove, onRemoved },
+    });
+  });
+
+  it('sends the query only once to the matching extension window', async () => {
+    const { loadStandaloneApproval, getStandaloneApproval } =
+      await import('./extensionApproval');
+    const opened = extUtils.openStandaloneWindow({
+      routes: ['modal', 'sign'],
+      params: { query },
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    const url = new URL(create.mock.calls[0][0].url as string);
+    expect(url.hash).toMatch(/^#\/modal\/sign\?approvalId=[\da-f-]+$/iu);
+    expect(url.href).not.toContain('private-payload');
+    const id = url.hash.split('=')[1];
+    const receive = onMessage.addListener.mock.calls[0][0];
+    const reply = jest.fn();
+    const sendMessage = async (message: unknown) => {
+      for (const invalid of [
+        { id: 'other' },
+        { url: 'https://example.org' },
+        { frameId: 1 },
+        { tab: { windowId: 2 } },
+      ]) {
+        receive(
+          message,
+          { ...sender, ...invalid } as chrome.runtime.MessageSender,
+          reply,
+        );
+      }
+      await Promise.resolve();
+      expect(reply).not.toHaveBeenCalled();
+      return new Promise<string>((resolve) => {
+        receive(message, sender, resolve);
+        receive(message, sender, reply);
+      });
+    };
+    Object.assign(chrome.runtime, { sendMessage });
+    await loadStandaloneApproval(url.hash);
+    await expect(opened).resolves.toEqual({ id: 42 });
+    expect(getStandaloneApproval(id)).toBe(query);
+    expect(getStandaloneApproval('other')).toBeUndefined();
+    expect(reply).not.toHaveBeenCalled();
+    expect(onMessage.removeListener).toHaveBeenCalledWith(receive);
+    expect(onRemoved.removeListener).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects and releases the listener if the popup closes before delivery', async () => {
+    const opened = extUtils.openStandaloneWindow({ params: { query } });
+    await Promise.resolve();
+    await Promise.resolve();
+    const close = onRemoved.addListener.mock.calls[0][0];
+    close(13);
+    expect(onMessage.removeListener).not.toHaveBeenCalled();
+    close(42);
+    await expect(opened).rejects.toThrow('Approval window unavailable');
+    expect(onMessage.removeListener).toHaveBeenCalledTimes(1);
+  });
+
+  it('cleans up if the popup fails to open', async () => {
+    create.mockRejectedValueOnce(new OneKeyLocalError('popup unavailable'));
+    await expect(
+      extUtils.openStandaloneWindow({ params: { query } }),
+    ).rejects.toThrow('popup unavailable');
+    expect(onMessage.removeListener).toHaveBeenCalledTimes(1);
+    expect(onRemoved.removeListener).toHaveBeenCalledTimes(1);
+  });
+
+  it('notifies onWindowCreated before delivery and rejects immediately if closed before create resolves', async () => {
+    let resolveCreate!: (win: { id: number }) => void;
+    create.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveCreate = resolve;
+        }),
+    );
+    const onWindowCreated = jest.fn();
+    const opened = extUtils.openStandaloneWindow(
+      { params: { query } },
+      { onWindowCreated },
+    );
+    await Promise.resolve();
+    const close = onRemoved.addListener.mock.calls[0][0];
+    close(42);
+    resolveCreate({ id: 42 });
+    await expect(opened).rejects.toThrow('Approval window unavailable');
+    expect(onWindowCreated).not.toHaveBeenCalled();
+    expect(onMessage.removeListener).toHaveBeenCalledTimes(1);
+    expect(onRemoved.removeListener).toHaveBeenCalledTimes(1);
+  });
+
+  it('settles async responses cleanly when a mismatched sender races window creation', async () => {
+    let resolveCreate!: (win: { id: number }) => void;
+    create.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveCreate = resolve;
+        }),
+    );
+    const onWindowCreated = jest.fn();
+    const opened = extUtils.openStandaloneWindow(
+      { routes: ['modal', 'sign'], params: { query } },
+      { onWindowCreated },
+    );
+    await Promise.resolve();
+    const receive = onMessage.addListener.mock.calls[0][0];
+    const mismatchedReply = jest.fn();
+    const validReply = jest.fn();
+    const message = {
+      type: 'onekey:read-standalone-approval',
+      approvalId: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+    };
+    expect(
+      receive(
+        message,
+        { ...sender, tab: { windowId: 99 } } as chrome.runtime.MessageSender,
+        mismatchedReply,
+      ),
+    ).toBe(true);
+    expect(receive(message, sender, validReply)).toBe(true);
+    resolveCreate({ id: 42 });
+    await expect(opened).resolves.toEqual({ id: 42 });
+    expect(mismatchedReply).toHaveBeenCalledWith(undefined);
+    expect(validReply).toHaveBeenCalledWith(query);
+    expect(onWindowCreated).toHaveBeenCalledWith(42);
+  });
+
+  it('closes the orphaned popup window and rejects on handoff timeout', async () => {
+    jest.useFakeTimers();
+    const onWindowCreated = jest.fn();
+    const opened = extUtils.openStandaloneWindow(
+      { params: { query } },
+      { onWindowCreated },
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(onWindowCreated).toHaveBeenCalledWith(42);
+    jest.advanceTimersByTime(30_000);
+    await expect(opened).rejects.toThrow('Approval window unavailable');
+    expect(remove).toHaveBeenCalledWith(42);
+    expect(onMessage.removeListener).toHaveBeenCalledTimes(1);
+    expect(onRemoved.removeListener).toHaveBeenCalledTimes(1);
+  });
+});
