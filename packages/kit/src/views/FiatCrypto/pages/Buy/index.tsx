@@ -53,12 +53,16 @@ const TAB_GUIDE_URLS: Record<ITabType, string> = {
   sell: SELL_GUIDE_URL,
 };
 
-function BotWalletBuyBlockedPlaceholder() {
+function BotWalletBuyBlockedPlaceholder({
+  isKeylessSunset,
+}: {
+  isKeylessSunset?: boolean;
+}) {
   return (
     <Stack flex={1} justifyContent="center" px="$5">
       <Empty
         illustration="WalletAdd"
-        title={getBotWalletDisabledMessage('addMoney')}
+        title={getBotWalletDisabledMessage('addMoney', { isKeylessSunset })}
       />
     </Stack>
   );
@@ -116,11 +120,10 @@ const BuyPage = () => {
       }),
     [accountId],
   );
-  const { isBotWallet, isBotWalletDeactivated } = useBotWalletDeactivatedStatus(
-    {
+  const { isBotWallet, isBotWalletDeactivated, isKeylessSunsetWallet } =
+    useBotWalletDeactivatedStatus({
       walletId,
-    },
-  );
+    });
   const isBuyBlockedByBotWallet = isBotWallet && isBotWalletDeactivated;
 
   const initialTab: ITabType = defaultTab ?? 'buy';
@@ -220,7 +223,7 @@ const BuyPage = () => {
     <OrdersBanner target={bannerTarget} onPress={handleBannerPress} />
   ) : undefined;
   const buyContent = isBuyBlockedByBotWallet ? (
-    <BotWalletBuyBlockedPlaceholder />
+    <BotWalletBuyBlockedPlaceholder isKeylessSunset={isKeylessSunsetWallet} />
   ) : (
     <SellOrBuyContent
       type="buy"

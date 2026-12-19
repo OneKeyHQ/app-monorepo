@@ -75,6 +75,7 @@ import { isTransientNetworkLikeError } from '@onekeyhq/shared/src/utils/transien
 import type { IApiClientResponse } from '@onekeyhq/shared/types/endpoint';
 import { EServiceEndpointEnum } from '@onekeyhq/shared/types/endpoint';
 import { EPrimeAuthSessionSource } from '@onekeyhq/shared/types/prime/primeTypes';
+import { EKeylessSunsetPhase } from '@onekeyhq/shared/types/setting';
 
 import localDb from '../../dbs/local/localDb';
 import {
@@ -196,7 +197,8 @@ type IKeylessBackendShareV2MigrationResult = {
     | 'token_identity_mismatch'
     | 'token_missing'
     | 'token_provider_mismatch'
-    | 'upgrade_failed';
+    | 'upgrade_failed'
+    | 'keyless_retired';
 };
 
 type IKeylessBackendShareV2MigrationSource = 'restore' | 'resetPin';
@@ -2192,8 +2194,44 @@ class ServiceKeylessWallet extends ServiceBase {
     }
   }
 
+  private async getKeylessSunsetPhase(): Promise<EKeylessSunsetPhase> {
+    try {
+      const config =
+        await this.backgroundApi.serviceSetting?.getEffectiveKeylessSunsetConfig?.();
+      return config?.phase ?? EKeylessSunsetPhase.Active;
+    } catch {
+      return EKeylessSunsetPhase.Active;
+    }
+  }
+
+  private async assertKeylessCreationAllowed() {
+    const phase = await this.getKeylessSunsetPhase();
+    if (phase !== EKeylessSunsetPhase.Active) {
+      throw new OneKeyLocalError(
+        'Keyless wallet creation has been discontinued',
+      );
+    }
+  }
+
+  private async assertKeylessRecoveryAllowed() {
+    const phase = await this.getKeylessSunsetPhase();
+    if (phase === EKeylessSunsetPhase.Retired) {
+      throw new OneKeyLocalError(
+        'Keyless wallet cloud recovery has been retired',
+      );
+    }
+  }
+
   @backgroundMethod()
   async tryMigrateLocalExistingKeylessBackendShareToV2(): Promise<IKeylessBackendShareV2MigrationResult> {
+    if ((await this.getKeylessSunsetPhase()) === EKeylessSunsetPhase.Retired) {
+      return {
+        migrated: false,
+        checked: false,
+        skipped: true,
+        reason: 'keyless_retired',
+      };
+    }
     if (this.passiveBackendShareV2MigrationPromise) {
       return this.passiveBackendShareV2MigrationPromise;
     }
@@ -2281,6 +2319,7 @@ class ServiceKeylessWallet extends ServiceBase {
     dangerousRetryByFixedProvider: boolean;
     providerOverride?: EOAuthSocialLoginProvider;
   }): Promise<{ pinConfirmStatusUpdated: boolean }> {
+    await this.assertKeylessRecoveryAllowed();
     const { token, pin, mode, dangerousRetryByFixedProvider } = params;
     let providerOverride = params.providerOverride;
     if (dangerousRetryByFixedProvider) {
@@ -2455,6 +2494,7 @@ class ServiceKeylessWallet extends ServiceBase {
     token: string | undefined;
     newPin: string | undefined;
   }) {
+    await this.assertKeylessRecoveryAllowed();
     const { token, newPin } = params;
     if (!token) {
       throw new OneKeyLocalError('social login token is required');
@@ -2747,6 +2787,7 @@ class ServiceKeylessWallet extends ServiceBase {
     mnemonic: string;
     keylessDetailsInfo: IKeylessWalletDetailsInfo;
   }> {
+    await this.assertKeylessRecoveryAllowed();
     const { token, pin, pinConfirmStatusAlreadyUpdated } = params;
     if (!token) {
       throw new OneKeyLocalError('social login token is required');
@@ -2875,6 +2916,7 @@ class ServiceKeylessWallet extends ServiceBase {
   }: {
     signInProvider?: EOAuthSocialLoginProvider;
   } = {}): Promise<IKeylessCreateWithOneKeyIdPrepareResult> {
+    await this.assertKeylessRecoveryAllowed();
     const localKeylessInspection =
       await this.inspectLocalKeylessWalletForOAuthInternal();
     if (localKeylessInspection.status === ELocalKeylessWalletOAuthState.Ready) {
@@ -3032,6 +3074,10 @@ class ServiceKeylessWallet extends ServiceBase {
       token: accessToken,
     });
 
+    if (!isCreated) {
+      await this.assertKeylessCreationAllowed();
+    }
+
     return {
       status: isCreated
         ? EKeylessCreateWithOneKeyIdPrepareStatus.ContinueRestore
@@ -3052,6 +3098,7 @@ class ServiceKeylessWallet extends ServiceBase {
     mnemonic: string;
     keylessDetailsInfo: IKeylessWalletDetailsInfo;
   }> {
+    await this.assertKeylessCreationAllowed();
     const { token, pin, customMnemonic } = params;
     if (await this.backgroundApi.serviceAccount.getKeylessWallet()) {
       throw new OneKeyLocalError('Keyless wallet already exists');

@@ -118,20 +118,41 @@ function getBaseOneKeyIdLogoutDialogContent({
   };
 }
 
+export function getRetiredKeylessRemovalCopy(locale?: string) {
+  const isChinese = (locale || '').toLowerCase().startsWith('zh');
+  if (isChinese) {
+    return {
+      description:
+        'Keyless 云端恢复已下线，移除后将无法再恢复该钱包，请确认资产已全部转出。',
+      checkboxLabel: '我已确认资产已转出，并了解移除后无法再恢复',
+    };
+  }
+  return {
+    description:
+      'Keyless cloud recovery has been retired. Once removed, this wallet cannot be recovered. Please make sure all assets have been transferred out.',
+    checkboxLabel:
+      'I confirm all assets have been transferred and understand this wallet cannot be recovered',
+  };
+}
+
 export function getOneKeyIdLogoutDialogContent({
   intl,
   plan,
+  isKeylessRetired = false,
 }: {
   intl: IntlShape;
   plan: IReadyIdentityExitPlan;
+  isKeylessRetired?: boolean;
 }): IOneKeyIdLogoutDialogContentConfig {
   const content = getBaseOneKeyIdLogoutDialogContent({ intl, plan });
   if (plan.confirmation.type !== 'keylessRemovalAcknowledgement') {
     return content;
   }
-  const requiredKeylessRecoveryDescription = intl.formatMessage({
-    id: ETranslations.log_out_wallet_desc,
-  });
+  const requiredKeylessRecoveryDescription = isKeylessRetired
+    ? getRetiredKeylessRemovalCopy(intl.locale).description
+    : intl.formatMessage({
+        id: ETranslations.log_out_wallet_desc,
+      });
   return {
     ...content,
     description: [content.description, requiredKeylessRecoveryDescription]

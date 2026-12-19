@@ -22,7 +22,7 @@ import {
   useMedia,
 } from '@onekeyhq/components';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
-import { useKeylessWalletFeatureIsEnabled } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessWallet';
+import { useKeylessWalletCreationIsEnabled } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessWallet';
 import { ListItem } from '@onekeyhq/kit/src/components/ListItem';
 import { useOneKeyAuth } from '@onekeyhq/kit/src/components/OneKeyAuth/useOneKeyAuth';
 import { WalletAvatar } from '@onekeyhq/kit/src/components/WalletAvatar/WalletAvatar';
@@ -265,7 +265,7 @@ function AppDataSection({
 
   const intl = useIntl();
   const navigation = useAppNavigation();
-  const isKeylessWalletEnabled = useKeylessWalletFeatureIsEnabled();
+  const isKeylessWalletEnabled = useKeylessWalletCreationIsEnabled();
   const { loginOneKeyId } = useOneKeyAuth();
 
   // Fetch keyless wallet existence + info in one call to avoid loading flash

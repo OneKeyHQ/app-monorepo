@@ -10,13 +10,13 @@ import {
   YStack,
 } from '@onekeyhq/components';
 import type { IIconProps, ISizableTextProps } from '@onekeyhq/components';
-import { useKeylessWalletFeatureIsEnabled } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessWallet';
+import { useKeylessWalletCreationIsEnabled } from '@onekeyhq/kit/src/components/KeylessWallet/useKeylessWallet';
 
 import { TabSettingsListItem, TabSettingsSection } from '../Tab/ListItem';
 import { useIsTabNavigator } from '../Tab/useIsTabNavigator';
 
 function KeylessWalletPageView() {
-  const isKeylessWalletEnabled = useKeylessWalletFeatureIsEnabled();
+  const isKeylessWalletEnabled = useKeylessWalletCreationIsEnabled();
   const isTabNavigator = useIsTabNavigator();
 
   // TODO: Get actual keyless wallet enabled state from API

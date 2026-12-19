@@ -59,6 +59,7 @@ import type {
   ICloudSyncUploadPostData,
   ICloudSyncUploadResult,
 } from '@onekeyhq/shared/types/prime/primeCloudSyncTypes';
+import { EKeylessSunsetPhase } from '@onekeyhq/shared/types/setting';
 
 import localDb from '../../dbs/local/localDb';
 import {
@@ -3575,6 +3576,13 @@ class ServiceKeylessCloudSync extends ServiceBase {
 
     // A hardware key has no wallet record; its credential was checked above.
     if (shouldEnableKeyless && !hardwareSource) {
+      if (await this.isKeylessSunsetActive()) {
+        await primeCloudSyncPersistAtom.set((v) => ({
+          ...v,
+          isCloudSyncEnabledKeyless: false,
+        }));
+        return false;
+      }
       const keylessWallet = await this.getKeylessWallet();
       if (!keylessWallet) {
         await this.setPersistedCurrentCloudSyncKeylessWalletId(null);
@@ -3843,8 +3851,81 @@ class ServiceKeylessCloudSync extends ServiceBase {
     }
   }
 
+  private async isKeylessSunsetActive(): Promise<boolean> {
+    try {
+      const config =
+        await this.backgroundApi.serviceSetting?.getEffectiveKeylessSunsetConfig?.();
+      return (
+        config?.phase === EKeylessSunsetPhase.RecoveryOnly ||
+        config?.phase === EKeylessSunsetPhase.Retired
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * During Keyless sunset (`recovery_only` / `retired`), silently disable
+   * software-keyless Cloud Sync while strictly preserving hardware-key Cloud
+   * Sync (`hardwareCloudSyncKeySource` or `credential.source?.type === 'hardware'`).
+   */
+  @backgroundMethod()
+  async disableSoftwareKeylessCloudSyncIfSunset(): Promise<boolean> {
+    if (!(await this.isKeylessSunsetActive())) {
+      return false;
+    }
+    const config = await primeCloudSyncPersistAtom.get();
+    if (
+      config.hardwareCloudSyncKeySource ||
+      this.hardwareCloudKeyPending ||
+      this.hardwareCloudKeyCommitting
+    ) {
+      return false;
+    }
+
+    const walletId = config.currentCloudSyncKeylessWalletId;
+    if (walletId) {
+      const storedCredential = await keylessSyncCredentialStorage
+        .getCredential(walletId)
+        .catch(() => null);
+      if (storedCredential?.source?.type === 'hardware') {
+        return false;
+      }
+    }
+
+    if (!config.isCloudSyncEnabledKeyless && !walletId) {
+      this.pendingAutoEnableCloudSyncKeyless = false;
+      return false;
+    }
+
+    this.pendingAutoEnableCloudSyncKeyless = false;
+    await primeCloudSyncPersistAtom.set((v) => {
+      if (v.hardwareCloudSyncKeySource) {
+        return v;
+      }
+      return {
+        ...v,
+        isCloudSyncEnabledKeyless: false,
+        currentCloudSyncKeylessWalletId: null,
+      };
+    });
+    this.currentCloudSyncKeylessWalletIdCache = null;
+    this.keylessCloudSyncCredentialCache.clear();
+    await this.backgroundApi.servicePrimeCloudSync
+      ?.clearCachedSyncCredential?.()
+      .catch(() => undefined);
+    await keylessSyncCredentialStorage
+      .removeAllCredentials()
+      .catch(() => undefined);
+    return true;
+  }
+
   @backgroundMethod()
   async autoEnableCloudSyncKeyless() {
+    if (await this.isKeylessSunsetActive()) {
+      this.pendingAutoEnableCloudSyncKeyless = false;
+      return;
+    }
     const config = await primeCloudSyncPersistAtom.get();
     // "Create and switch" is an explicit OneKey ID migration. Ordinary wallet
     // creation only enables sync when all modes are off, regardless of history.

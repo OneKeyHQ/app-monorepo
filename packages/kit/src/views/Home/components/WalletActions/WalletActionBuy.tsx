@@ -76,11 +76,10 @@ export function WalletActionBuy({
     [network?.id, account?.id],
   );
 
-  const { isBotWallet, isBotWalletDeactivated } = useBotWalletDeactivatedStatus(
-    {
+  const { isBotWallet, isBotWalletDeactivated, isKeylessSunsetWallet } =
+    useBotWalletDeactivatedStatus({
       walletId: wallet?.id,
-    },
-  );
+    });
   const isAddMoneyBlockedByBotWallet = isBotWallet && isBotWalletDeactivated;
 
   const shouldOpenSellForBotWallet =
@@ -110,7 +109,11 @@ export function WalletActionBuy({
   const { isSoftwareWalletOnlyUser } = useUserWalletProfile();
   const handleBuyToken = useCallback(async () => {
     if (isAddMoneyBlockedByBotWallet && !shouldOpenSellForBotWallet) {
-      showBotWalletDisabledToast('addMoney');
+      if (isKeylessSunsetWallet) {
+        showBotWalletDisabledToast('addMoney', { isKeylessSunset: true });
+      } else {
+        showBotWalletDisabledToast('addMoney');
+      }
       return;
     }
     if (isBuyAndSellDisabled) return;
@@ -138,6 +141,7 @@ export function WalletActionBuy({
     onClose();
   }, [
     isAddMoneyBlockedByBotWallet,
+    isKeylessSunsetWallet,
     shouldOpenSellForBotWallet,
     isBuyAndSellDisabled,
     handleBuyFiatCrypto,

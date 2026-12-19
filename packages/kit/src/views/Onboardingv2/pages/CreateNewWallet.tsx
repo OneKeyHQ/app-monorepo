@@ -20,7 +20,7 @@ import { EAccountSelectorSceneName } from '@onekeyhq/shared/types';
 
 import backgroundApiProxy from '../../../background/instance/backgroundApiProxy';
 import { AccountSelectorProviderMirror } from '../../../components/AccountSelector';
-import { useKeylessWalletFeatureIsEnabled } from '../../../components/KeylessWallet/useKeylessWallet';
+import { useKeylessWalletCreationIsEnabled } from '../../../components/KeylessWallet/useKeylessWallet';
 import useAppNavigation from '../../../hooks/useAppNavigation';
 import {
   OnboardingHeading,
@@ -73,7 +73,7 @@ function CreateNewWallet() {
   const isWebKeylessSidePanelMode = Boolean(
     route?.params?.fromExt && autoLoginKeylessProvider,
   );
-  const isKeylessWalletEnabled = useKeylessWalletFeatureIsEnabled();
+  const isKeylessWalletEnabled = useKeylessWalletCreationIsEnabled();
   const [isResetMode, setIsResetMode] = useState(false);
 
   const {
@@ -112,9 +112,7 @@ function CreateNewWallet() {
   useAutoStartKeylessProvider({
     autoStartProvider: autoLoginKeylessProvider,
     autoStartTriggerKey: autoConnectNonce,
-    enabled:
-      (isKeylessWalletEnabled || isWebKeylessSidePanelMode) &&
-      !enableKeylessWalletLoading,
+    enabled: isKeylessWalletEnabled && !enableKeylessWalletLoading,
     onGoogleLogin: handleGoogleLogin,
     onAppleLogin: handleAppleLogin,
   });

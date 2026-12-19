@@ -129,4 +129,13 @@ describe('botWalletStatusUtils', () => {
       }),
     ).toBe(false);
   });
+
+  it('returns empty name badges for non-bot wallets', () => {
+    expect(
+      getBotWalletNameBadges({
+        isBotWallet: false,
+        isBotWalletDeactivated: false,
+      }),
+    ).toEqual([]);
+  });
 });

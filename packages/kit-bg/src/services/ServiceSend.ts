@@ -2133,6 +2133,9 @@ class ServiceSend extends ServiceBase {
         // newly signed or stored, goes out, and the call fails when the
         // developer setting no longer holds once the signature is back.
         devSignOnlyRequired?: IBatchSignTransactionParamsBase['devSignOnlyRequired'];
+        // Optional in-memory credentials collected once by a batch caller
+        // (e.g. ServiceKeylessMigration) and scrubbed in its finally block.
+        prefetchedCredentials?: ISignTransactionPrefetchedCredentials;
       },
   ): Promise<
     ISignedTxPro & { primeInfiniPayment?: IPrimeInfiniBeforeBroadcastAction }
@@ -2197,6 +2200,7 @@ class ServiceSend extends ServiceBase {
       skipBroadcastRecordCheck,
       rebroadcastSignedTx,
       devSignOnlyRequired,
+      prefetchedCredentials,
     } = params;
     let hasEarlierAmbiguousAttempt = Boolean(params.hasEarlierAmbiguousAttempt);
 
@@ -2399,6 +2403,7 @@ class ServiceSend extends ServiceBase {
         signOnly, // external account should send tx here
         stageFeeInfo,
         preserveBatchTxIds,
+        prefetchedCredentials,
         ...(diagnostic ? { diagnosticSendState: diagnosticState } : {}),
       }).catch((error: unknown) => {
         if (

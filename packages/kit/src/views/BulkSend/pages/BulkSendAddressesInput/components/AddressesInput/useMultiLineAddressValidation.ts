@@ -8,7 +8,7 @@ import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/background
 import { useIsEnableTransferAllowList } from '@onekeyhq/kit/src/components/AddressInput/hooks';
 import { useAccountData } from '@onekeyhq/kit/src/hooks/useAccountData';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
-import { isAddressOwnedByDeactivatedBotWallet } from '@onekeyhq/kit/src/utils/botWalletAccountUtils';
+import { getDeactivatedWalletReasonForAddress } from '@onekeyhq/kit/src/utils/botWalletAccountUtils';
 import {
   getBotWalletDisabledMessage,
   showBotWalletDisabledToast,
@@ -614,32 +614,39 @@ function useMultiLineAddressValidation(
             validAddresses.map(({ index, address }) =>
               limit(async () => {
                 const trimmedAddress = address.trim();
-                const isDeactivated =
-                  await isAddressOwnedByDeactivatedBotWallet({
-                    networkId: selectedNetworkId,
-                    address: trimmedAddress,
-                  });
-                return { index, isDeactivated };
+                const blockReason = await getDeactivatedWalletReasonForAddress({
+                  networkId: selectedNetworkId,
+                  address: trimmedAddress,
+                });
+                return { index, blockReason };
               }),
             ),
           );
           if (isValidationStale()) {
             return true;
           }
-          let hasDeactivatedBotReceiver = false;
-          for (const { index, isDeactivated } of botWalletResults) {
-            if (isDeactivated) {
-              hasDeactivatedBotReceiver = true;
+          let firstBlockReason: 'bot' | 'keylessSunset' | undefined;
+          for (const { index, blockReason } of botWalletResults) {
+            if (blockReason) {
+              firstBlockReason ??= blockReason;
               lineErrors.push({
                 lineNumber: index + 1,
-                message: getBotWalletDisabledMessage('beReceiver'),
+                message: getBotWalletDisabledMessage('beReceiver', {
+                  isKeylessSunset: blockReason === 'keylessSunset',
+                }),
               });
             }
           }
-          if (hasDeactivatedBotReceiver) {
+          if (firstBlockReason) {
             // Show a single aggregated toast — pasting many lines should not
             // spam one toast per row.
-            showBotWalletDisabledToast('beReceiver');
+            if (firstBlockReason === 'keylessSunset') {
+              showBotWalletDisabledToast('beReceiver', {
+                isKeylessSunset: true,
+              });
+            } else {
+              showBotWalletDisabledToast('beReceiver');
+            }
           }
         }
 
