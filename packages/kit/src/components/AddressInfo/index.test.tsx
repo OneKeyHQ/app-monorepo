@@ -45,18 +45,15 @@ jest.mock('@onekeyhq/components', () => ({
   },
   XStack: ({
     children,
-    width,
     justifyContent,
     flex,
   }: {
     children?: ReactNode;
-    width?: string;
     justifyContent?: string;
     flex?: number;
   }) => (
     <div
       data-testid="address-names"
-      data-width={width}
       data-justify={justifyContent}
       data-flex={flex}
     >
@@ -161,8 +158,7 @@ describe('SwitchHomeAccountButton', () => {
   });
 });
 
-// OK-69830: under a value at the row's end the names lined up at its left, and a wrapper only as wide as they were
-// wrapped the last one on a rounding, where the row had room for it.
+// OK-69830: under a value at the row's end the names lined up at its left.
 describe('AddressInfo alignment', () => {
   const address = '0xb44da22b153b5da1dae9d';
   const networkId = 'evm--42161';
@@ -174,7 +170,7 @@ describe('AddressInfo alignment', () => {
     },
   } as unknown as Parameters<typeof AddressInfo>[0]['addressMap'];
 
-  it('spans the row and lines the names up as the value when told how', () => {
+  it('lines the names up as the value when told how', () => {
     render(
       <AddressInfo
         address={address}
@@ -184,7 +180,6 @@ describe('AddressInfo alignment', () => {
       />,
     );
     const names = screen.getByTestId('address-names');
-    expect(names.dataset.width).toBe('100%');
     expect(names.dataset.justify).toBe('flex-end');
     expect(names.dataset.flex).toBeUndefined();
   });
@@ -199,7 +194,6 @@ describe('AddressInfo alignment', () => {
     );
     const names = screen.getByTestId('address-names');
     expect(names.dataset.flex).toBe('1');
-    expect(names.dataset.width).toBeUndefined();
     expect(names.dataset.justify).toBeUndefined();
   });
 });

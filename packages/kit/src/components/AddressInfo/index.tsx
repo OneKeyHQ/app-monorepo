@@ -22,8 +22,7 @@ type IProps = {
   allowClickAccountNameSwitch?: boolean;
   withWrapper?: boolean;
   addressMap?: Record<string, IAddressInfo>;
-  // Lines the names up as the value above them, across the row's width. Only as wide as they are, the last name wraps
-  // on a rounding even where the row has room for it (OK-69830).
+  // Lines the names up as the value above them does, on each line when they take several (OK-69830).
   align?: 'flex-start' | 'flex-end';
 };
 
@@ -250,7 +249,7 @@ function AddressInfo(props: IProps) {
       gap="$2"
       flexWrap="wrap"
       maxWidth="100%"
-      {...(align ? { width: '100%', justifyContent: align } : { flex: 1 })}
+      {...(align ? { justifyContent: align } : { flex: 1 })}
     >
       {content}
     </XStack>
