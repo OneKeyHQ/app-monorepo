@@ -210,12 +210,10 @@ export function InformationPanel({
     pendingMarketAsset !== undefined &&
     (pendingMarketAsset.price !== undefined ||
       pendingMarketAsset.change24h !== undefined);
-  const hasPreviewQuote =
-    tokenDetail?.price !== undefined ||
-    tokenDetail?.priceChange24hPercent !== undefined;
   const isAwaitingQuoteForPreview =
     isPreviewTokenDetail &&
-    !hasPreviewQuote &&
+    tokenDetail?.price === undefined &&
+    tokenDetail?.priceChange24hPercent === undefined &&
     (isTokenDetailRequestPending ?? isLoading);
 
   if (

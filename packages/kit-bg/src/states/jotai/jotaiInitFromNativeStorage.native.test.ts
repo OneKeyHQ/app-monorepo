@@ -173,6 +173,14 @@ describe('hydrateJotaiFromNativeStorage', () => {
       () => storedValues.set('g_states_v5:passwordPersistAtom', '{}'),
     ],
     [
+      'passwordPersistAtom missing finite appLockDuration',
+      () =>
+        storedValues.set(
+          'g_states_v5:passwordPersistAtom',
+          JSON.stringify({ isPasswordSet: true }),
+        ),
+    ],
+    [
       'passwordPersistManualLockStateAtom missing boolean manualLocking',
       () =>
         storedValues.set(
@@ -197,11 +205,27 @@ describe('hydrateJotaiFromNativeStorage', () => {
       () => throwingKeys.add('g_states_v5:passwordPersistManualLockStateAtom'),
     ],
     [
-      'degraded migration report',
+      'degraded migration report with failed enumeration',
       () =>
         storedValues.set(
           JOTAI_MIGRATION_REPORT_KEY,
-          JSON.stringify({ status: 'degraded', failures: [] }),
+          JSON.stringify({
+            status: 'degraded',
+            enumerationStatus: 'failed',
+            failures: [],
+          }),
+        ),
+    ],
+    [
+      'degraded migration report with a failed lock-control key',
+      () =>
+        storedValues.set(
+          JOTAI_MIGRATION_REPORT_KEY,
+          JSON.stringify({
+            status: 'degraded',
+            enumerationStatus: 'complete',
+            failures: [{ key: 'g_states_v5:passwordPersistAtom' }],
+          }),
         ),
     ],
     [
@@ -228,15 +252,25 @@ describe('hydrateJotaiFromNativeStorage', () => {
     },
   );
 
-  it('hydrates when migration report is complete and lock records are valid', async () => {
+  it.each([
+    [
+      'complete migration report',
+      { status: 'complete', enumerationStatus: 'complete', failures: [] },
+    ],
+    [
+      'degraded migration report affecting only unrelated keys',
+      {
+        status: 'degraded',
+        enumerationStatus: 'complete',
+        failures: [{ key: 'g_states_v5:settingsPersistAtom' }],
+      },
+    ],
+  ])('hydrates on %s when lock records are valid', async (_label, report) => {
     storedValues.set(MMKV_MIGRATION_COMPLETE_KEY, '1');
-    storedValues.set(
-      JOTAI_MIGRATION_REPORT_KEY,
-      JSON.stringify({ status: 'complete', failures: [] }),
-    );
+    storedValues.set(JOTAI_MIGRATION_REPORT_KEY, JSON.stringify(report));
     storedValues.set(
       'g_states_v5:passwordPersistAtom',
-      JSON.stringify({ isPasswordSet: false }),
+      JSON.stringify({ isPasswordSet: false, appLockDuration: 0 }),
     );
     storedValues.set(
       'g_states_v5:passwordPersistManualLockStateAtom',

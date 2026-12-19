@@ -1056,4 +1056,24 @@ describe('JotaiStorageNativeMMKV unchanged write skip', () => {
     await storage.removeItem(PROBE_KEY);
     expect(mockSyncNativeStorageMMKV).toHaveBeenCalledTimes(2);
   });
+
+  it('still writes and syncs when the comparison read throws in setItem', async () => {
+    const storage = createStorage();
+    await storage.migrateFromAsyncStorage([PROBE_KEY], PROBE_KEY);
+    mockSyncNativeStorageMMKV.mockClear();
+
+    const getStringSpy = jest
+      .spyOn(mmkvInstance, 'getString')
+      .mockImplementationOnce(() => {
+        throw new OneKeyLocalError('transient mmkv read failure');
+      });
+
+    await storage.setItem(PROBE_KEY, { passwordErrorProtectionTime: 12_345 });
+
+    getStringSpy.mockRestore();
+    expect(mockSyncNativeStorageMMKV).toHaveBeenCalledTimes(1);
+    expect(mmkvInstance.getString(PROBE_KEY)).toBe(
+      JSON.stringify({ passwordErrorProtectionTime: 12_345 }),
+    );
+  });
 });

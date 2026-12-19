@@ -487,7 +487,13 @@ export class JotaiStorageNativeMMKV implements AsyncStorage<any> {
         void this.store.delete(key);
       } else {
         const serialized = JSON.stringify(newValue);
-        if (this.mmkv.getString(key) === serialized) {
+        let existing: string | undefined;
+        try {
+          existing = this.mmkv.getString(key);
+        } catch {
+          existing = undefined;
+        }
+        if (existing === serialized) {
           return;
         }
         void this.store.set(key, serialized);

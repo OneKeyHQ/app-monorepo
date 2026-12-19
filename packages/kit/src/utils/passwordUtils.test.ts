@@ -73,6 +73,8 @@ describe('whenAppUnlocked', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    mockLocalIsLocked.mockReset();
+    mockBgIsLocked.mockReset();
     platformEnv.isNativeMainThread = false;
     platformEnv.enableNativeBackgroundThread = false;
     globalJotaiStorageReadyHandler.isReady = false;
@@ -182,13 +184,14 @@ describe('whenAppUnlocked', () => {
   );
 
   it('awaits a pending cold-start lock request before querying bg serviceApp.isAppLocked', async () => {
+    let transportState = 'starting';
     platformEnv.isNativeMainThread = true;
     platformEnv.enableNativeBackgroundThread = true;
     globalJotaiStorageReadyHandler.isReady = true;
     (
       globalThis as IGlobalWithTransport
     ).__onekeyNativeBackgroundThreadTransport = {
-      getState: () => 'starting',
+      getState: () => transportState,
     };
     mockLocalIsLocked.mockResolvedValue(false);
     mockBgIsLocked.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
@@ -214,6 +217,7 @@ describe('whenAppUnlocked', () => {
     expect(mockBgIsLocked).not.toHaveBeenCalled();
     expect(resolved).toBe(false);
 
+    transportState = 'ready';
     finishLock();
     await pendingLock;
     await Promise.resolve();
@@ -224,6 +228,47 @@ describe('whenAppUnlocked', () => {
     appEventBus.emit(EAppEventBusNames.UnlockApp, undefined);
     await gate;
     expect(resolved).toBe(true);
+    expect(mockBgIsLocked).toHaveBeenCalledTimes(2);
+  });
+
+  it('falls back to bg when a lock is requested while local appIsLocked.get() is in flight', async () => {
+    let transportState = 'starting';
+    platformEnv.isNativeMainThread = true;
+    platformEnv.enableNativeBackgroundThread = true;
+    globalJotaiStorageReadyHandler.isReady = true;
+    (
+      globalThis as IGlobalWithTransport
+    ).__onekeyNativeBackgroundThreadTransport = {
+      getState: () => transportState,
+    };
+    let resolveLocalLocked!: (value: boolean) => void;
+    mockLocalIsLocked.mockReturnValue(
+      new Promise<boolean>((resolve) => {
+        resolveLocalLocked = resolve;
+      }),
+    );
+    mockBgIsLocked.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+
+    let resolved = false;
+    const gate = whenAppUnlocked().then(() => {
+      resolved = true;
+    });
+
+    await Promise.resolve();
+    // Lock starts and even settles while the local read is still pending.
+    await runWithPendingNativeLock(async () => undefined);
+    transportState = 'ready';
+    resolveLocalLocked(false);
+
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(mockBgIsLocked).toHaveBeenCalledTimes(1);
+    expect(resolved).toBe(false);
+
+    appEventBus.emit(EAppEventBusNames.UnlockApp, undefined);
+    await gate;
+    expect(resolved).toBe(true);
+    expect(mockBgIsLocked).toHaveBeenCalledTimes(2);
   });
 
   it('uses bg serviceApp.isAppLocked when dual-thread native mode is disabled', async () => {

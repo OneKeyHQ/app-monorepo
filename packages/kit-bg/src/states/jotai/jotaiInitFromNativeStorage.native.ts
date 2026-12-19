@@ -7,7 +7,9 @@ import { EAtomNames } from './atomNames';
 import { jotaiInitFromUi } from './jotaiInitFromUi';
 import { buildJotaiStorageKey } from './jotaiStorage';
 import {
+  MANUAL_LOCK_CONTROL_STORAGE_KEY,
   MMKV_MIGRATION_COMPLETE_KEY,
+  PASSWORD_CONTROL_STORAGE_KEY,
   getCloudSyncStorageEnvironment,
   getEnvironmentScopedCloudSyncStorageKey,
 } from './jotaiStorageConsts';
@@ -16,17 +18,35 @@ import type { IJotaiNativeStorageHydration } from './jotaiInitFromNativeStorageT
 
 const JOTAI_MIGRATION_REPORT_KEY = '__mmkv_migration_report_v1__';
 
+const LOCK_CONTROL_KEYS = new Set([
+  PASSWORD_CONTROL_STORAGE_KEY,
+  MANUAL_LOCK_CONTROL_STORAGE_KEY,
+]);
+
 function isJsonRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function isValidLockControlValue(name: EAtomNames, value: unknown): boolean {
-  if (!isJsonRecord(value)) {
-    return false;
-  }
+  if (!isJsonRecord(value)) return false;
   return name === EAtomNames.passwordPersistAtom
-    ? typeof value.isPasswordSet === 'boolean'
+    ? typeof value.isPasswordSet === 'boolean' &&
+        typeof value.appLockDuration === 'number' &&
+        Number.isFinite(value.appLockDuration)
     : typeof value.manualLocking === 'boolean';
+}
+
+function hasInconclusiveLockMigration(report: unknown): boolean {
+  if (!isJsonRecord(report)) return true;
+  if (report.status === 'complete') return false;
+  if (
+    report.enumerationStatus !== 'complete' ||
+    !Array.isArray(report.failures)
+  )
+    return true;
+  return report.failures.some(
+    (entry) => !isJsonRecord(entry) || LOCK_CONTROL_KEYS.has(String(entry.key)),
+  );
 }
 
 /**
@@ -68,19 +88,17 @@ export async function hydrateJotaiFromNativeStorage(): Promise<IJotaiNativeStora
   }
 
   // The same marker bg's storage checks before it trusts the file. Without it
-  // the values still live in AsyncStorage, which only bg can read. Also step
-  // aside on a degraded or unreadable migration report so missing or stale
-  // lock-control records wait for canonical background hydration.
+  // the values still live in AsyncStorage, which only bg can read.
   try {
     if (mmkv.getString(MMKV_MIGRATION_COMPLETE_KEY) !== '1') {
       return { hydrated: false, atomCount: 0, reason: 'not-migrated' };
     }
     const rawReport = mmkv.getString(JOTAI_MIGRATION_REPORT_KEY);
-    if (rawReport !== undefined) {
-      const report: unknown = JSON.parse(rawReport);
-      if (!isJsonRecord(report) || report.status !== 'complete') {
-        return { hydrated: false, atomCount: 0, reason: 'store-unavailable' };
-      }
+    if (
+      rawReport !== undefined &&
+      hasInconclusiveLockMigration(JSON.parse(rawReport))
+    ) {
+      return { hydrated: false, atomCount: 0, reason: 'store-unavailable' };
     }
   } catch {
     return { hydrated: false, atomCount: 0, reason: 'store-unavailable' };

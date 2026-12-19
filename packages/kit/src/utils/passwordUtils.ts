@@ -13,12 +13,12 @@ type INativeBackgroundThreadTransportState = {
 };
 
 const pendingNativeLockPromises = new Set<Promise<unknown>>();
+let nativeLockIntentGeneration = 0;
 
-// Track in-flight lockApp() requests so unlock checks wait for them to finish
-// before querying bg, even when native transport dispatches queued RPCs concurrently.
 export async function runWithPendingNativeLock<T>(
   run: () => Promise<T>,
 ): Promise<T> {
+  nativeLockIntentGeneration += 1;
   const pending = Promise.resolve().then(run);
   pendingNativeLockPromises.add(pending);
   try {
@@ -67,14 +67,16 @@ async function isDefinitelyUnlockedOnNativeColdStart(): Promise<boolean> {
 }
 
 async function readIsAppLocked(): Promise<boolean> {
-  if (pendingNativeLockPromises.size > 0) {
-    while (pendingNativeLockPromises.size > 0) {
-      await Promise.allSettled(pendingNativeLockPromises);
-    }
-    return backgroundApiProxy.serviceApp.isAppLocked();
-  }
-  if (await isDefinitelyUnlockedOnNativeColdStart()) {
+  const lockGeneration = nativeLockIntentGeneration;
+  if (
+    pendingNativeLockPromises.size === 0 &&
+    (await isDefinitelyUnlockedOnNativeColdStart()) &&
+    lockGeneration === nativeLockIntentGeneration
+  ) {
     return false;
+  }
+  while (pendingNativeLockPromises.size > 0) {
+    await Promise.allSettled(pendingNativeLockPromises);
   }
   return backgroundApiProxy.serviceApp.isAppLocked();
 }
