@@ -265,3 +265,39 @@ it('tracks an input-only browser undo that splits a typing group', () => {
   shortcut(input, 'z');
   expect(read(input)).toEqual(['', 0, 0]);
 });
+
+it('preserves a correction undone and redone by the browser as one step after paste', () => {
+  const view = render(<Field initial="12" />);
+  const input = view.getByRole('textbox') as HTMLInputElement;
+  input.setSelectionRange(2, 2);
+  insert(input, '3');
+  fireEvent(
+    input,
+    new InputEvent('beforeinput', {
+      inputType: 'deleteContentBackward',
+      cancelable: true,
+      bubbles: true,
+    }),
+  );
+  fireEvent.input(input, { target: { value: '12' } });
+  insert(input, '4');
+  fireEvent.input(input, {
+    inputType: 'historyUndo',
+    target: { value: '123', selectionStart: 2, selectionEnd: 3 },
+  });
+  browserHistory(input, 'historyRedo', '124');
+
+  input.select();
+  paste(input, '1,000');
+  shortcut(input, 'z');
+  expect(read(input)).toEqual(['124', 0, 3]);
+  shortcut(input, 'z');
+  expect(read(input)).toEqual(['123', 2, 3]);
+  shortcut(input, 'z');
+  expect(read(input)).toEqual(['12', 2, 2]);
+  shortcut(input, 'y');
+  shortcut(input, 'y');
+  expect(read(input)).toEqual(['124', 3, 3]);
+  shortcut(input, 'y');
+  expect(read(input)).toEqual(['1000', 4, 4]);
+});

@@ -28,36 +28,37 @@ function select(input: HTMLInputElement, target: ISnapshot) {
   input.setSelectionRange(target.start, target.end);
 }
 
-// The browser can undo several edits together. Move the matching range
-// only after React accepts the browser's resulting value.
-function syncBrowserHistory(history: IHistory, step: IStep, redo: boolean) {
+// One browser undo/redo can span several input events, such as a
+// backspace followed by a replacement digit. Keep its two endpoints.
+function syncBrowserHistory(
+  history: IHistory,
+  result: ISnapshot,
+  redo: boolean,
+) {
   const from = redo ? history.future : history.past;
   const to = redo ? history.past : history.future;
+  const current = from.at(-1);
   const target = redo ? 'after' : 'before';
   const index = from.findLastIndex(
-    (item) => item[target].value === step.after.value,
+    (item) => item[target].value === result.value,
   );
-  if (index >= 0) {
-    for (let i = from.length - 1; i >= index; i -= 1) to.push(from[i]);
-    from.length = index;
+  if (!current || (index < 0 && !current.group)) {
+    history.past.length = 0;
+    history.future.length = 0;
     return;
   }
 
-  // A browser can split a typing group at a boundary we didn't observe.
-  // Keep the prefix and remember the exact part that the browser moved.
-  const current = from.at(-1);
-  if (current?.group) {
-    current[redo ? 'before' : 'after'] = step.after;
-    to.push(
-      redo
-        ? { before: step.before, after: step.after }
-        : { before: step.after, after: step.before },
-    );
-    if (history.past.length + history.future.length > 100) to.shift();
+  const moved = redo
+    ? { before: current.before, after: result }
+    : { before: result, after: current.after };
+  if (index >= 0) {
+    from.length = index;
   } else {
-    history.past.length = 0;
-    history.future.length = 0;
+    // The browser split a typing group. Keep its remaining portion.
+    current[redo ? 'before' : 'after'] = result;
   }
+  to.push(moved);
+  if (history.past.length + history.future.length > 100) to.shift();
 }
 
 // Browser undo cannot cross a controlled replacement. Keep a bounded
@@ -65,7 +66,7 @@ function syncBrowserHistory(history: IHistory, step: IStep, redo: boolean) {
 function record(history: IHistory, step: IStep) {
   const { before, group } = step;
   if (group === 'historyUndo' || group === 'historyRedo') {
-    syncBrowserHistory(history, step, group === 'historyRedo');
+    syncBrowserHistory(history, step.after, group === 'historyRedo');
     return;
   }
   const previous = history.past.at(-1);
