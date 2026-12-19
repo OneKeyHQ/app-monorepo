@@ -14,6 +14,7 @@ const {
   OneKeyIconAssetsPlugin,
 } = require('../onekey-icons/build');
 const { resolveCommitSha } = require('../utils/resolveCommitSha');
+const { readWebOpenInAppLinkCode } = require('../webOpenInAppLinkCode');
 
 const { isDev, PUBLIC_URL, NODE_ENV, ONEKEY_PROXY } = require('./constant');
 const { createResolveExtensions } = require('./utils');
@@ -246,6 +247,8 @@ module.exports = ({ platform, basePath, configName }) => {
             isDev,
             platform,
           }),
+          webOpenInAppLinkCode:
+            platform === 'web' ? readWebOpenInAppLinkCode() : '',
           WEB_PUBLIC_URL: PUBLIC_URL || '/',
           WEB_TITLE: platform,
           NO_SCRIPT:

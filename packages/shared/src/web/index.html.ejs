@@ -120,25 +120,45 @@
       <% } %>
       <% if ( platform === 'web' ) { %>
         <script>
+          // >>>>>>> build-time copy of packages/shared/src/utils/webOpenInAppLinkCore.ts <<<<<<<<<
+          <%= webOpenInAppLinkCode %>
+        </script>
+        <script>
           // Referral invite links (/r/<code>/...) offer the App Clip card in
           // iOS Safari. The banner meta is read from the parsed head, so it is
           // added here, during parsing, and only on referral paths: every web
           // route shares this template, and the App Clip only handles /r/ and
           // /clip/ URLs. IDs match the App Store listing and the App Clip target.
+          //
+          // Every other path gets the plain Smart App Banner. Its app-argument
+          // is the deep link Safari hands to the installed App: the page (only
+          // when it is a route the App supports) and the visit's utm_* params,
+          // built by the inlined webOpenInAppLinkCore above, the same
+          // serializer the mobile web banner uses on client-side navigation.
           (function () {
+            var meta = document.createElement('meta');
+            meta.name = 'apple-itunes-app';
             // Same shapes as the App Clip's referral parser:
             // /r/<code>, /r/<code>/app and /r/<code>/app/<page>.
             if (
-              !/^\/r\/[A-Za-z0-9_-]{1,32}(\/app(\/[A-Za-z0-9_-]{0,32})?)?\/?$/.test(
+              /^\/r\/[A-Za-z0-9_-]{1,32}(\/app(\/[A-Za-z0-9_-]{0,32})?)?\/?$/.test(
                 location.pathname
               )
             ) {
+              meta.content =
+                'app-id=1609559473, app-clip-bundle-id=so.onekey.wallet.Clip, app-clip-display=card';
+              document.head.appendChild(meta);
               return;
             }
-            var meta = document.createElement('meta');
-            meta.name = 'apple-itunes-app';
-            meta.content =
-              'app-id=1609559473, app-clip-bundle-id=so.onekey.wallet.Clip, app-clip-display=card';
+            try {
+              meta.content =
+                'app-id=1609559473, app-argument=' +
+                globalThis.__onekeyWebOpenInAppLink.buildWebOpenInAppDeepLink(
+                  location.href
+                );
+            } catch (error) {
+              meta.content = 'app-id=1609559473';
+            }
             document.head.appendChild(meta);
           })();
         </script>

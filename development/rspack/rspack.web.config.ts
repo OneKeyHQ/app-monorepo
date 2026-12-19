@@ -20,6 +20,12 @@ const { WebAppVersionManifestPlugin } =
     }) => RspackPluginInstance;
   };
 
+// Keep the Node compiler out of the Web Embed dependency graph.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { readWebOpenInAppLinkCode } = require('../webOpenInAppLinkCode') as {
+  readWebOpenInAppLinkCode: () => string;
+};
+
 interface IWebConfigOptions {
   basePath: string;
   platform?: string;
@@ -32,6 +38,7 @@ export function createWebConfig({
   const baseConfig = createBaseConfig({
     platform,
     basePath,
+    webOpenInAppLinkCode: platform === 'web' ? readWebOpenInAppLinkCode() : '',
     removeFirstPartyConsole: true,
   });
   switch (nodeEnv) {

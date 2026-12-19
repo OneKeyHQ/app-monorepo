@@ -468,6 +468,48 @@ async function processAppClipHandoff(
   }
 }
 
+/**
+ * Resolves the app.onekey.so page a `web_open` link (web "open in App"
+ * entries) carries to a native destination. Pages without one resolve to
+ * undefined and the App just opens; the link's UTM is reported either way by
+ * processDeepLinkUrl before routing.
+ */
+function parseWebOpenTarget(
+  parsedUrl: Linking.ParsedURL,
+): IProcessDeepLinkParams | undefined {
+  if (getOneKeyDeepLinkPath(parsedUrl) !== EOneKeyDeepLinkPath.web_open) {
+    return undefined;
+  }
+  const pageUrl = getStringQueryParam(parsedUrl.queryParams?.url);
+  if (!pageUrl || pageUrl.length > 4096 || hasUnsafeUrlChars(pageUrl)) {
+    return undefined;
+  }
+  try {
+    const pageParsedUrl = Linking.parse(pageUrl);
+    const host = pageParsedUrl.hostname?.toLowerCase();
+    if (
+      pageParsedUrl.scheme !== 'https' ||
+      !host ||
+      !ONEKEY_WEB_APP_UNIVERSAL_LINK_HOSTS.has(host) ||
+      // App Clip continuation links also report App Clip install attribution.
+      normalizeAppLinkPath(pageParsedUrl.path) === 'clip/market' ||
+      !parseOneKeyAppLinkTarget(pageParsedUrl)
+    ) {
+      return undefined;
+    }
+    return { url: pageUrl, parsedUrl: pageParsedUrl };
+  } catch {
+    return undefined;
+  }
+}
+
+async function processWebOpenDeepLink(parsedUrl: Linking.ParsedURL) {
+  const target = parseWebOpenTarget(parsedUrl);
+  if (target) {
+    await processOneKeyAppUniversalLink(target);
+  }
+}
+
 async function processDeepLinkUrlAccount(
   params: IProcessDeepLinkParams,
   times = 0,
@@ -778,6 +820,10 @@ const processDeepLinkUrl = memoizee(
       ) {
         return;
       }
+      if (getOneKeyDeepLinkPath(parsedUrl) === EOneKeyDeepLinkPath.web_open) {
+        await processWebOpenDeepLink(parsedUrl);
+        return;
+      }
       if (await processOneKeyAppUniversalLink({ url, parsedUrl })) {
         return;
       }
@@ -847,6 +893,8 @@ function isSupportedOneKeyDeepLink(parsedUrl: Linking.ParsedURL): boolean {
         return false;
       }
     }
+    case EOneKeyDeepLinkPath.web_open:
+      return Boolean(parseWebOpenTarget(parsedUrl));
     case EOneKeyDeepLinkPath.swap_activity:
     case EOneKeyDeepLinkPath.invite_share:
     case EOneKeyDeepLinkPath.redeem_bitcoin_voucher:
