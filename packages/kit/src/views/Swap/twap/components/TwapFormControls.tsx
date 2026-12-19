@@ -18,6 +18,7 @@ import {
   Image,
   Input,
   Notice,
+  Popover,
   Select,
   SizableText,
   Stack,
@@ -29,7 +30,10 @@ import type { IInputProps, IInputRef } from '@onekeyhq/components';
 import { useAccountSelectorCreateAddress } from '@onekeyhq/kit/src/components/AccountSelector/hooks/useAccountSelectorCreateAddress';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { useActiveAccount } from '@onekeyhq/kit/src/states/jotai/contexts/accountSelector';
-import { useSwapRecipientAddressSetting } from '@onekeyhq/kit/src/states/jotai/contexts/swap';
+import {
+  useSwapRecipientAddressSetting,
+  useSwapTwapRateInvertedAtom,
+} from '@onekeyhq/kit/src/states/jotai/contexts/swap';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import {
@@ -53,6 +57,7 @@ import type { ISwapTwapQuoteResult } from '@onekeyhq/shared/types/swap/twapTypes
 import { ESwapDirectionType } from '@onekeyhq/shared/types/swap/types';
 import type { ISwapToken } from '@onekeyhq/shared/types/swap/types';
 
+import { SwapRefreshButtonBase } from '../../components/SwapRefreshButton';
 import {
   useSwapAddressInfo,
   useSwapRecipientAddressInfo,
@@ -68,8 +73,6 @@ import {
   formatTwapDuration,
   getTwapDurationLabelParts,
 } from '../utils/twapDisplayUtils';
-
-import { showTwapSchedulePreviewSheet } from './TwapSchedulePreview';
 
 // Number field that is exactly as wide as its text. iOS text fields do not
 // grow when their text gets longer, and a field that only gets the space left
@@ -110,6 +113,9 @@ const TwapNumberInput = forwardRef<
         pl="$0"
         pr="$0"
         textAlign="right"
+        // Match the hidden copy. The field defaults to the system font, whose
+        // digits differ in width and sit lower in the line on web.
+        fontFamily="$body"
         fontSize={20}
         fontWeight="600"
         {...props}
@@ -239,16 +245,19 @@ export const TwapScheduleControls = memo(function TwapScheduleControls({
                 })}
               </SizableText>
               <XStack alignItems="center" gap="$1">
-                {/* One text run so the unit keeps the copy's own spacing. */}
-                <SizableText size="$headingXl" color="$text">
+                {/* Separate texts: in one text run the smaller unit sits on the
+                    number's baseline, and CJK units then look too low. */}
+                <XStack alignItems="center">
                   <SizableText size="$bodyLgMedium" color="$textSubdued">
                     {intervalDisplayParts.prefix}
                   </SizableText>
-                  {intervalDisplayParts.count}
+                  <SizableText size="$headingXl" color="$text">
+                    {intervalDisplayParts.count}
+                  </SizableText>
                   <SizableText size="$bodyLgMedium" color="$textSubdued">
                     {intervalDisplayParts.suffix}
                   </SizableText>
-                </SizableText>
+                </XStack>
                 <Icon
                   name="ChevronDownSmallOutline"
                   size="$5"
@@ -284,7 +293,7 @@ export const TwapScheduleControls = memo(function TwapScheduleControls({
             id: ETranslations.swap_twap_over__title,
           })}
         </SizableText>
-        <XStack alignItems="baseline" gap="$1" flexShrink={0}>
+        <XStack alignItems="center" gap="$1" flexShrink={0}>
           <TwapNumberInput
             ref={partsInputRef}
             testID="swap-twap-parts-input"
@@ -305,31 +314,20 @@ export const TwapScheduleControls = memo(function TwapScheduleControls({
 });
 
 export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
-  fromToken,
-  toToken,
-  fromAmount,
-  quote,
   priceProtectionPercent,
   protectionTier,
   onPriceProtectionChange,
   priceProtectionConfirmed,
   onPriceProtectionConfirmedChange,
-  rateInverted,
-  onToggleRateInverted,
 }: {
-  fromToken?: ISwapToken;
-  toToken?: ISwapToken;
-  fromAmount?: string;
-  quote?: ISwapTwapQuoteResult;
   priceProtectionPercent: number;
   protectionTier: ISwapTwapProtectionTier;
   onPriceProtectionChange: (percent: number) => void;
   priceProtectionConfirmed: boolean;
   onPriceProtectionConfirmedChange: (confirmed: boolean) => void;
-  rateInverted: boolean;
-  onToggleRateInverted: () => void;
 }) {
   const intl = useIntl();
+  const percentInputRef = useRef<IInputRef>(null);
   const [percentDraft, setPercentDraft] = useState(() =>
     String(priceProtectionPercent),
   );
@@ -387,139 +385,71 @@ export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
     [onPriceProtectionChange, priceProtectionPercent],
   );
 
-  const handleStep = useCallback(
-    (delta: number) => {
-      onPriceProtectionChange(
-        clampSwapTwapProtectionPercent(priceProtectionPercent + delta),
-      );
-    },
-    [onPriceProtectionChange, priceProtectionPercent],
-  );
-
-  const currentRateText = useMemo(
-    () =>
-      formatTwapCurrentRate({
-        fromToken,
-        toToken,
-        instantRate: quote?.instantRate,
-        fromAmount: quote?.fromAmount ?? fromAmount,
-        toAmount: quote?.toAmount,
-        inverted: rateInverted,
-      }),
-    [
-      fromAmount,
-      fromToken,
-      quote?.fromAmount,
-      quote?.instantRate,
-      quote?.toAmount,
-      rateInverted,
-      toToken,
-    ],
-  );
-
   const needsHighProtectionConfirm =
     priceProtectionPercent > protectionTier.confirmAbovePercent;
+  const protectionTitle = intl.formatMessage({
+    id: ETranslations.swap_twap_price_protection__title,
+  });
 
   return (
-    <YStack px="$4" py="$3.5" gap="$2.5" bg="$bgSubdued" borderRadius="$3">
-      <XStack alignItems="center" justifyContent="space-between" gap="$2">
+    <YStack bg="$bgSubdued" borderRadius="$3">
+      <XStack
+        p="$4"
+        minHeight={60}
+        alignItems="center"
+        justifyContent="space-between"
+        gap="$2"
+        // As on the parts card, the whole row focuses the field.
+        onPress={() => percentInputRef.current?.focus()}
+      >
         <XStack alignItems="center" gap="$1.5" flexShrink={1}>
-          <Icon name="ShieldCheckDoneOutline" size="$5" color="$icon" />
-          <SizableText size="$bodyLgMedium" color="$text">
-            {intl.formatMessage({
-              id: ETranslations.swap_twap_price_protection__title,
-            })}
+          <Icon
+            name="ShieldCheckDoneOutline"
+            size="$4.5"
+            color="$iconSubdued"
+          />
+          <SizableText size="$bodyMd" color="$textSubdued" flexShrink={1}>
+            {protectionTitle}
           </SizableText>
+          {/* Presses on the icon or in its popover must not focus the field. */}
+          <Stack onPress={(event) => event.stopPropagation()}>
+            <Popover.Tooltip
+              title={protectionTitle}
+              placement="top-start"
+              renderContent={
+                <SizableText p="$5" $gtMd={{ size: '$bodyMd' }}>
+                  {intl.formatMessage(
+                    { id: ETranslations.swap_twap_price_protection__desc },
+                    { percent: priceProtectionPercent },
+                  )}
+                </SizableText>
+              }
+              triggerProps={{
+                testID: 'swap-twap-protection-info',
+                'aria-label': protectionTitle,
+                hotKey: true,
+              }}
+            />
+          </Stack>
         </XStack>
 
-        <XStack
-          bg="$bg"
-          borderRadius={10}
-          pl="$3"
-          pr="$3.5"
-          py="$1.5"
-          alignItems="center"
-          gap="$1.5"
-          // Grows for long values such as 12.34 instead of clipping them.
-          minWidth={120}
-          justifyContent="space-between"
-        >
-          <YStack justifyContent="center" alignItems="center">
-            <Stack
-              cursor="pointer"
-              hitSlop={4}
-              onPress={() => handleStep(1)}
-              hoverStyle={{ opacity: 0.7 }}
-            >
-              <Icon
-                name="ChevronTopSmallOutline"
-                size="$4"
-                color="$iconSubdued"
-              />
-            </Stack>
-            <Stack
-              cursor="pointer"
-              hitSlop={4}
-              onPress={() => handleStep(-1)}
-              hoverStyle={{ opacity: 0.7 }}
-            >
-              <Icon
-                name="ChevronDownSmallOutline"
-                size="$4"
-                color="$iconSubdued"
-              />
-            </Stack>
-          </YStack>
-
-          <XStack
-            alignItems="baseline"
-            justifyContent="flex-end"
-            gap="$0.5"
-            flex={1}
-          >
-            <TwapNumberInput
-              testID="swap-twap-protection-input"
-              value={percentDraft}
-              keyboardType="decimal-pad"
-              onChangeText={handlePercentChangeText}
-              onBlur={() => commitPercentDraft(percentDraft)}
-            />
-            <SizableText size="$bodyLgMedium" color="$textSubdued">
-              %
-            </SizableText>
-          </XStack>
+        <XStack alignItems="center" gap="$0.5" flexShrink={0}>
+          <TwapNumberInput
+            ref={percentInputRef}
+            testID="swap-twap-protection-input"
+            value={percentDraft}
+            keyboardType="decimal-pad"
+            onChangeText={handlePercentChangeText}
+            onBlur={() => commitPercentDraft(percentDraft)}
+          />
+          <SizableText size="$bodyLgMedium" color="$textSubdued">
+            %
+          </SizableText>
         </XStack>
       </XStack>
 
-      <YStack gap="$2">
-        <SizableText size="$bodyMd" color="$textSubdued">
-          {intl.formatMessage(
-            { id: ETranslations.swap_twap_price_protection__desc },
-            { percent: priceProtectionPercent },
-          )}
-        </SizableText>
-        {currentRateText ? (
-          <XStack
-            alignItems="center"
-            gap="$1"
-            cursor="pointer"
-            userSelect="none"
-            alignSelf="flex-start"
-            onPress={onToggleRateInverted}
-          >
-            <SizableText size="$bodyMd" color="$textSubdued">
-              {intl.formatMessage(
-                { id: ETranslations.swap_twap_current_rate__desc },
-                { rate: currentRateText },
-              )}
-            </SizableText>
-            <Icon name="RepeatOutline" size="$4" color="$iconSubdued" />
-          </XStack>
-        ) : null}
-      </YStack>
-
       {needsHighProtectionConfirm ? (
-        <YStack gap="$2.5" pt="$1">
+        <YStack gap="$2.5" px="$4" pb="$4">
           <Notice
             type="warning"
             title={intl.formatMessage(
@@ -548,400 +478,361 @@ export const TwapPriceProtectionCard = memo(function TwapPriceProtectionCard({
   );
 });
 
-export const TwapProviderAndActionSection = memo(
-  function TwapProviderAndActionSection({
-    fromToken,
-    toToken,
-    fromAmount,
-    numberOfParts,
-    intervalSeconds,
-    totalDurationSeconds,
-    quote,
-    displayToAmount,
-    quoteLoading,
-    quoteError,
-    formError,
-    showMobileScheduleRow,
-    onOpenRecipientAddress,
-    onReviewPress,
-  }: {
-    fromToken?: ISwapToken;
-    toToken?: ISwapToken;
-    fromAmount: string;
-    numberOfParts: number;
-    intervalSeconds: number;
-    totalDurationSeconds: number;
-    quote?: ISwapTwapQuoteResult;
-    // "To" as the form shows it, including the estimate while re-quoting.
-    displayToAmount?: string;
-    quoteLoading: boolean;
-    quoteError?: string;
-    formError: ESwapTwapFormError;
-    showMobileScheduleRow?: boolean;
-    onOpenRecipientAddress?: () => void;
-    onReviewPress: () => void;
-  }) {
-    const intl = useIntl();
-    const navigation = useAppNavigation();
-    const { createAddress } = useAccountSelectorCreateAddress();
-    const { activeAccount } = useActiveAccount({ num: 0 });
-    const fromAddressInfo = useSwapAddressInfo(ESwapDirectionType.FROM);
-    const [swapEnableRecipientAddress] = useSwapRecipientAddressSetting();
-    // Looked up even while the setting is off: a recipient typed in the Swap
-    // tab's private mode still receives this order, so it has to be visible.
-    const recipientInfo = useSwapRecipientAddressInfo(true);
-    const recipientLabels = useSwapRecipientLabels(recipientInfo);
-    const showRecipient =
-      Boolean(fromToken && toToken) &&
-      (swapEnableRecipientAddress || Boolean(recipientInfo));
-    const [creatingAddress, setCreatingAddress] = useState(false);
+export const TwapActionSection = memo(function TwapActionSection({
+  fromToken,
+  toToken,
+  fromAmount,
+  quote,
+  quoteLoading,
+  quoteError,
+  formError,
+  onOpenRecipientAddress,
+  onReviewPress,
+}: {
+  fromToken?: ISwapToken;
+  toToken?: ISwapToken;
+  fromAmount: string;
+  quote?: ISwapTwapQuoteResult;
+  quoteLoading: boolean;
+  quoteError?: string;
+  formError: ESwapTwapFormError;
+  onOpenRecipientAddress?: () => void;
+  onReviewPress: () => void;
+}) {
+  const intl = useIntl();
+  const navigation = useAppNavigation();
+  const { createAddress } = useAccountSelectorCreateAddress();
+  const { activeAccount } = useActiveAccount({ num: 0 });
+  const fromAddressInfo = useSwapAddressInfo(ESwapDirectionType.FROM);
+  const [swapEnableRecipientAddress] = useSwapRecipientAddressSetting();
+  // Looked up even while the setting is off: a recipient typed in the Swap
+  // tab's private mode still receives this order, so it has to be visible.
+  const recipientInfo = useSwapRecipientAddressInfo(true);
+  const recipientLabels = useSwapRecipientLabels(recipientInfo);
+  const showRecipient =
+    Boolean(fromToken && toToken) &&
+    (swapEnableRecipientAddress || Boolean(recipientInfo));
+  const [creatingAddress, setCreatingAddress] = useState(false);
 
-    const handleConnectWallet = useCallback(() => {
-      if (platformEnv.isWebDappMode) {
-        navigation.pushModal(EModalRoutes.OnboardingModal, {
-          screen: EOnboardingPages.ConnectWalletOptions,
-        });
-        return;
-      }
-      resetToRoute(ERootRoutes.Onboarding, {
-        screen: EOnboardingV2Routes.OnboardingV2,
-        params: {
-          screen: EOnboardingPagesV2.GetStarted,
+  const handleConnectWallet = useCallback(() => {
+    if (platformEnv.isWebDappMode) {
+      navigation.pushModal(EModalRoutes.OnboardingModal, {
+        screen: EOnboardingPages.ConnectWalletOptions,
+      });
+      return;
+    }
+    resetToRoute(ERootRoutes.Onboarding, {
+      screen: EOnboardingV2Routes.OnboardingV2,
+      params: {
+        screen: EOnboardingPagesV2.GetStarted,
+      },
+    });
+  }, [navigation]);
+
+  const hasWallet = Boolean(activeAccount?.wallet);
+  const hasAddress = Boolean(fromAddressInfo.address);
+  const hasPositiveAmount = useMemo(() => {
+    const bn = new BigNumber(fromAmount);
+    return bn.isFinite() && bn.gt(0);
+  }, [fromAmount]);
+
+  const handleCreateAddress = useCallback(async () => {
+    const networkId = fromToken?.networkId;
+    if (!activeAccount?.wallet?.id || !networkId) {
+      handleConnectWallet();
+      return;
+    }
+    setCreatingAddress(true);
+    try {
+      await createAddress({
+        num: 0,
+        account: {
+          walletId: activeAccount.wallet.id,
+          indexedAccountId: activeAccount.indexedAccount?.id,
+          deriveType: activeAccount.deriveType ?? 'default',
+          networkId,
         },
+        selectAfterCreate: false,
       });
-    }, [navigation]);
+    } finally {
+      setCreatingAddress(false);
+    }
+  }, [
+    activeAccount?.deriveType,
+    activeAccount?.indexedAccount?.id,
+    activeAccount?.wallet?.id,
+    createAddress,
+    fromToken?.networkId,
+    handleConnectWallet,
+  ]);
 
-    const hasWallet = Boolean(activeAccount?.wallet);
-    const hasAddress = Boolean(fromAddressInfo.address);
-    const hasPositiveAmount = useMemo(() => {
-      const bn = new BigNumber(fromAmount);
-      return bn.isFinite() && bn.gt(0);
-    }, [fromAmount]);
-
-    const scheduleSummaryText = useMemo(
-      () =>
-        intl.formatMessage(
-          { id: ETranslations.swap_twap_schedule_summary__desc },
-          {
-            count: numberOfParts,
-            interval: formatTwapDuration(intl, intervalSeconds),
-            duration: formatTwapDuration(intl, totalDurationSeconds),
-          },
-        ),
-      [intervalSeconds, numberOfParts, totalDurationSeconds, intl],
-    );
-
-    const handleOpenScheduleSheet = useCallback(() => {
-      showTwapSchedulePreviewSheet({
-        title: intl.formatMessage({
-          id: ETranslations.swap_twap_schedule_preview__title,
+  const ctaConfig = useMemo(() => {
+    if (!hasWallet) {
+      return {
+        label: intl.formatMessage({
+          id: platformEnv.isWebDappMode
+            ? ETranslations.global_connect_wallet
+            : ETranslations.swap_page_button_no_connected_wallet,
         }),
-        marketEstimateNote: intl.formatMessage({
-          id: ETranslations.swap_twap_estimated_at_market__desc,
+        disabled: false,
+        loading: false,
+        onPress: handleConnectWallet,
+      };
+    }
+    if (!fromToken || !toToken) {
+      return {
+        label: intl.formatMessage({
+          id: ETranslations.swap_page_button_select_token,
         }),
-        fromToken,
-        toToken,
-        fromAmount,
-        // Same inputs as the wide-screen schedule card, so the parts add up to
-        // the "to" amount on the form.
-        toAmount: displayToAmount,
-        instantRate: quote?.instantRate,
-        quote,
-        numberOfParts,
-        intervalSeconds,
-      });
-    }, [
-      displayToAmount,
-      fromAmount,
-      fromToken,
-      intervalSeconds,
-      intl,
-      numberOfParts,
-      quote,
-      toToken,
-    ]);
-
-    const handleCreateAddress = useCallback(async () => {
-      const networkId = fromToken?.networkId;
-      if (!activeAccount?.wallet?.id || !networkId) {
-        handleConnectWallet();
-        return;
-      }
-      setCreatingAddress(true);
-      try {
-        await createAddress({
-          num: 0,
-          account: {
-            walletId: activeAccount.wallet.id,
-            indexedAccountId: activeAccount.indexedAccount?.id,
-            deriveType: activeAccount.deriveType ?? 'default',
-            networkId,
-          },
-          selectAfterCreate: false,
-        });
-      } finally {
-        setCreatingAddress(false);
-      }
-    }, [
-      activeAccount?.deriveType,
-      activeAccount?.indexedAccount?.id,
-      activeAccount?.wallet?.id,
-      createAddress,
-      fromToken?.networkId,
-      handleConnectWallet,
-    ]);
-
-    const providerLogoUri = quote?.providerLogo || COW_SWAP_DEFAULT_LOGO_URI;
-
-    const ctaConfig = useMemo(() => {
-      if (!hasWallet) {
-        return {
-          label: intl.formatMessage({
-            id: platformEnv.isWebDappMode
-              ? ETranslations.global_connect_wallet
-              : ETranslations.swap_page_button_no_connected_wallet,
-          }),
-          disabled: false,
-          loading: false,
-          onPress: handleConnectWallet,
-        };
-      }
-      if (!fromToken || !toToken) {
-        return {
-          label: intl.formatMessage({
-            id: ETranslations.swap_page_button_select_token,
-          }),
-          disabled: true,
-          loading: false,
-          onPress: undefined,
-        };
-      }
-      if (!hasAddress) {
-        return {
-          label: intl.formatMessage({
-            id: ETranslations.swap_page_create_to_enable_network,
-          }),
-          disabled: creatingAddress,
-          loading: creatingAddress,
-          onPress: () => {
-            void handleCreateAddress();
-          },
-        };
-      }
-      if (fromToken.networkId !== toToken.networkId) {
-        return {
-          label: intl.formatMessage({
-            id: ETranslations.swap_page_alert_no_provider_supports_trade,
-          }),
-          disabled: true,
-          loading: false,
-          onPress: undefined,
-        };
-      }
-      if (formError === ESwapTwapFormError.ENTER_AMOUNT) {
-        return {
-          label: intl.formatMessage({
-            id: ETranslations.swap_page_button_enter_amount,
-          }),
-          disabled: true,
-          loading: false,
-          onPress: undefined,
-        };
-      }
-      if (formError === ESwapTwapFormError.INSUFFICIENT_BALANCE) {
-        return {
-          label: intl.formatMessage({
-            id: ETranslations.swap_page_button_insufficient_balance,
-          }),
-          disabled: true,
-          loading: false,
-          onPress: undefined,
-        };
-      }
-      if (quoteLoading && !quote?.toAmount) {
-        return {
-          label: intl.formatMessage({
-            id: ETranslations.swap_page_button_fetching_quotes,
-          }),
-          disabled: true,
-          loading: true,
-          onPress: undefined,
-        };
-      }
-      if (formError === ESwapTwapFormError.PART_TOO_SMALL) {
-        return {
-          label: intl.formatMessage({
-            id: ETranslations.swap_twap_part_too_small__action,
-          }),
-          disabled: true,
-          loading: false,
-          onPress: undefined,
-        };
-      }
-      if (
-        formError !== ESwapTwapFormError.NONE ||
-        !quote?.toAmount ||
-        !quote.quoteResultCtx?.cowTwap ||
-        Boolean(quote.errorMessage)
-      ) {
-        return {
-          label: intl.formatMessage({
-            id: ETranslations.swap_twap_review_order__action,
-          }),
-          disabled: true,
-          loading: false,
-          onPress: undefined,
-        };
-      }
+        disabled: true,
+        loading: false,
+        onPress: undefined,
+      };
+    }
+    if (!hasAddress) {
+      return {
+        label: intl.formatMessage({
+          id: ETranslations.swap_page_create_to_enable_network,
+        }),
+        disabled: creatingAddress,
+        loading: creatingAddress,
+        onPress: () => {
+          void handleCreateAddress();
+        },
+      };
+    }
+    if (fromToken.networkId !== toToken.networkId) {
+      return {
+        label: intl.formatMessage({
+          id: ETranslations.swap_page_alert_no_provider_supports_trade,
+        }),
+        disabled: true,
+        loading: false,
+        onPress: undefined,
+      };
+    }
+    if (formError === ESwapTwapFormError.ENTER_AMOUNT) {
+      return {
+        label: intl.formatMessage({
+          id: ETranslations.swap_page_button_enter_amount,
+        }),
+        disabled: true,
+        loading: false,
+        onPress: undefined,
+      };
+    }
+    if (formError === ESwapTwapFormError.INSUFFICIENT_BALANCE) {
+      return {
+        label: intl.formatMessage({
+          id: ETranslations.swap_page_button_insufficient_balance,
+        }),
+        disabled: true,
+        loading: false,
+        onPress: undefined,
+      };
+    }
+    if (quoteLoading && !quote?.toAmount) {
+      return {
+        label: intl.formatMessage({
+          id: ETranslations.swap_page_button_fetching_quotes,
+        }),
+        disabled: true,
+        loading: true,
+        onPress: undefined,
+      };
+    }
+    if (formError === ESwapTwapFormError.PART_TOO_SMALL) {
+      return {
+        label: intl.formatMessage({
+          id: ETranslations.swap_twap_part_too_small__action,
+        }),
+        disabled: true,
+        loading: false,
+        onPress: undefined,
+      };
+    }
+    if (
+      formError !== ESwapTwapFormError.NONE ||
+      !quote?.toAmount ||
+      !quote.quoteResultCtx?.cowTwap ||
+      Boolean(quote.errorMessage)
+    ) {
       return {
         label: intl.formatMessage({
           id: ETranslations.swap_twap_review_order__action,
         }),
-        disabled: false,
+        disabled: true,
         loading: false,
-        onPress: onReviewPress,
+        onPress: undefined,
       };
-    }, [
-      creatingAddress,
-      formError,
-      fromToken,
-      handleCreateAddress,
-      hasAddress,
-      hasWallet,
-      intl,
-      onReviewPress,
-      quote,
-      quoteLoading,
-      handleConnectWallet,
-      toToken,
-    ]);
+    }
+    return {
+      label: intl.formatMessage({
+        id: ETranslations.swap_twap_review_order__action,
+      }),
+      disabled: false,
+      loading: false,
+      onPress: onReviewPress,
+    };
+  }, [
+    creatingAddress,
+    formError,
+    fromToken,
+    handleCreateAddress,
+    hasAddress,
+    hasWallet,
+    intl,
+    onReviewPress,
+    quote,
+    quoteLoading,
+    handleConnectWallet,
+    toToken,
+  ]);
 
-    const rawServerError = (quote?.errorMessage ?? quoteError ?? '').trim();
-    // Hide raw untranslated server i18n keys (e.g. `twap__part_amount_too_small`).
-    const humanReadableServerError =
-      rawServerError && !/^[a-z0-9_]+$/i.test(rawServerError)
-        ? rawServerError
-        : undefined;
+  const rawServerError = (quote?.errorMessage ?? quoteError ?? '').trim();
+  // Hide raw untranslated server i18n keys (e.g. `twap__part_amount_too_small`).
+  const humanReadableServerError =
+    rawServerError && !/^[a-z0-9_]+$/i.test(rawServerError)
+      ? rawServerError
+      : undefined;
 
-    const showMinSellSizeAlert =
-      hasPositiveAmount &&
-      !quoteLoading &&
-      formError === ESwapTwapFormError.PART_TOO_SMALL;
-    const showQuoteErrorAlert =
-      hasPositiveAmount &&
-      !showMinSellSizeAlert &&
-      Boolean(rawServerError) &&
-      !quoteLoading;
+  const showMinSellSizeAlert =
+    hasPositiveAmount &&
+    !quoteLoading &&
+    formError === ESwapTwapFormError.PART_TOO_SMALL;
+  const showQuoteErrorAlert =
+    hasPositiveAmount &&
+    !showMinSellSizeAlert &&
+    Boolean(rawServerError) &&
+    !quoteLoading;
 
-    return (
-      <YStack gap="$3">
-        <YStack gap="$2.5">
-          <XStack alignItems="center" justifyContent="space-between">
-            <SizableText size="$bodyMd" color="$textSubdued">
-              {intl.formatMessage({
-                id: ETranslations.swap_page_provider_provider,
-              })}
-            </SizableText>
-            <XStack alignItems="center" gap="$1">
-              <Image
-                src={providerLogoUri}
-                width={20}
-                height={20}
-                borderRadius="$1"
-                fallback={
-                  <Image.Fallback
-                    width={20}
-                    height={20}
-                    borderRadius="$1"
-                    bg="$bgInfoSubdued"
-                    alignItems="center"
-                    justifyContent="center"
-                  >
-                    <SizableText size="$bodySmMedium" color="$textInfo">
-                      C
-                    </SizableText>
-                  </Image.Fallback>
-                }
-              />
-              <SizableText size="$bodyMdMedium" color="$text">
-                {COW_SWAP_PROVIDER_NAME}
-              </SizableText>
-            </XStack>
-          </XStack>
-
-          {showMobileScheduleRow ? (
-            <XStack
-              alignItems="center"
-              justifyContent="space-between"
-              cursor={
-                !platformEnv.isNativeAndroid && hasPositiveAmount
-                  ? 'pointer'
-                  : undefined
-              }
-              onPress={hasPositiveAmount ? handleOpenScheduleSheet : undefined}
-            >
-              <SizableText size="$bodyMd" color="$textSubdued">
-                {intl.formatMessage({
-                  id: ETranslations.swap_twap_schedule__title,
-                })}
-              </SizableText>
-              <XStack alignItems="center" gap="$1">
-                <SizableText size="$bodyMdMedium" color="$text">
-                  {scheduleSummaryText}
-                </SizableText>
-                {hasPositiveAmount ? (
-                  <Icon
-                    name="ChevronRightSmallOutline"
-                    size="$4"
-                    color="$iconSubdued"
-                  />
-                ) : null}
-              </XStack>
-            </XStack>
-          ) : null}
-
-          {showRecipient && onOpenRecipientAddress ? (
-            <XStack testID="swap-twap-recipient-row" minWidth={0}>
-              <SwapRecipientRow
-                labels={recipientLabels}
-                onOpenRecipientAddress={onOpenRecipientAddress}
-              />
-            </XStack>
-          ) : null}
-        </YStack>
-
-        {showMinSellSizeAlert ? (
-          <Notice
-            type="warning"
-            title={intl.formatMessage({
-              id: ETranslations.swap_twap_min_sell_size__title,
-            })}
-            description={humanReadableServerError}
+  return (
+    <YStack gap="$3">
+      {showRecipient && onOpenRecipientAddress ? (
+        <XStack testID="swap-twap-recipient-row" minWidth={0}>
+          <SwapRecipientRow
+            labels={recipientLabels}
+            onOpenRecipientAddress={onOpenRecipientAddress}
           />
-        ) : null}
+        </XStack>
+      ) : null}
 
-        {showQuoteErrorAlert ? (
-          <Notice
-            type="critical"
-            title={intl.formatMessage({
-              id: ETranslations.swap_page_provider_rate_unavailable,
-            })}
-            description={humanReadableServerError}
-          />
-        ) : null}
+      {showMinSellSizeAlert ? (
+        <Notice
+          type="warning"
+          title={intl.formatMessage({
+            id: ETranslations.swap_twap_min_sell_size__title,
+          })}
+          description={humanReadableServerError}
+        />
+      ) : null}
 
-        <Button
-          testID="swap-twap-review-btn"
-          variant="primary"
-          size="large"
-          borderRadius="$full"
-          disabled={ctaConfig.disabled}
-          loading={ctaConfig.loading}
-          onPress={ctaConfig.onPress}
+      {showQuoteErrorAlert ? (
+        <Notice
+          type="critical"
+          title={intl.formatMessage({
+            id: ETranslations.swap_page_provider_rate_unavailable,
+          })}
+          description={humanReadableServerError}
+        />
+      ) : null}
+
+      <Button
+        testID="swap-twap-review-btn"
+        variant="primary"
+        size="large"
+        borderRadius="$full"
+        disabled={ctaConfig.disabled}
+        loading={ctaConfig.loading}
+        onPress={ctaConfig.onPress}
+      >
+        {ctaConfig.label}
+      </Button>
+    </YStack>
+  );
+});
+
+// The quoted rate and who quoted it, under the main button as on the Swap &
+// Bridge tab. There is one provider, so it is named here and nothing expands.
+export const TwapRateProviderRow = memo(function TwapRateProviderRow({
+  fromToken,
+  toToken,
+  quote,
+  quoteLoading,
+  autoRefreshActive,
+  refreshAction,
+}: {
+  fromToken?: ISwapToken;
+  toToken?: ISwapToken;
+  quote?: ISwapTwapQuoteResult;
+  quoteLoading: boolean;
+  autoRefreshActive: boolean;
+  refreshAction: () => void;
+}) {
+  const [rateInverted, setRateInverted] = useSwapTwapRateInvertedAtom();
+  // Without a quoted amount the formatter falls back to token prices, which is
+  // not a rate the provider offered.
+  const rateText =
+    quote && new BigNumber(quote.toAmount ?? '').gt(0)
+      ? formatTwapCurrentRate({
+          fromToken,
+          toToken,
+          instantRate: quote.instantRate,
+          fromAmount: quote.fromAmount,
+          toAmount: quote.toAmount,
+          inverted: rateInverted,
+        })
+      : undefined;
+  if (!rateText) {
+    return null;
+  }
+  return (
+    <XStack pt="$2" alignItems="center" justifyContent="space-between" gap="$3">
+      <XStack alignItems="center" gap="$1" flexShrink={1} minWidth={0}>
+        <SwapRefreshButtonBase
+          refreshAction={refreshAction}
+          isRefreshQuote={false}
+          isLoading={quoteLoading}
+          autoRefreshTimerActive={autoRefreshActive}
+        />
+        <XStack
+          flexShrink={1}
+          minWidth={0}
+          userSelect="none"
+          cursor="pointer"
+          hoverStyle={{ opacity: 0.5 }}
+          onPress={() => setRateInverted((prev) => !prev)}
         >
-          {ctaConfig.label}
-        </Button>
-      </YStack>
-    );
-  },
-);
+          <SizableText size="$bodyMd" flexShrink={1}>
+            {rateText}
+          </SizableText>
+        </XStack>
+      </XStack>
+      <XStack alignItems="center" gap="$1" flexShrink={0}>
+        <Image
+          src={quote?.providerLogo || COW_SWAP_DEFAULT_LOGO_URI}
+          width={20}
+          height={20}
+          borderRadius="$1"
+          fallback={
+            <Image.Fallback
+              width={20}
+              height={20}
+              borderRadius="$1"
+              bg="$bgInfoSubdued"
+              alignItems="center"
+              justifyContent="center"
+            >
+              <SizableText size="$bodySmMedium" color="$textInfo">
+                C
+              </SizableText>
+            </Image.Fallback>
+          }
+        />
+        <SizableText size="$bodyMdMedium" color="$text">
+          {COW_SWAP_PROVIDER_NAME}
+        </SizableText>
+      </XStack>
+    </XStack>
+  );
+});

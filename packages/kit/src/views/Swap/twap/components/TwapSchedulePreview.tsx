@@ -3,7 +3,6 @@ import { memo, useMemo } from 'react';
 import { useIntl } from 'react-intl';
 
 import {
-  Dialog,
   Divider,
   ScrollView,
   SizableText,
@@ -180,26 +179,3 @@ export const TwapSchedulePreviewCard = memo(function TwapSchedulePreviewCard(
     </YStack>
   );
 });
-
-export function showTwapSchedulePreviewSheet(
-  props: ITwapSchedulePreviewProps & {
-    title: string;
-    marketEstimateNote: string;
-  },
-) {
-  const rows = buildTwapSchedulePreviewRows(props);
-  return Dialog.show({
-    title: props.title,
-    description: hasMarketEstimate(rows) ? props.marketEstimateNote : undefined,
-    // Internal ScrollView requires disableDrag on iOS sheets to avoid gesture conflicts.
-    disableDrag: true,
-    showFooter: false,
-    showConfirmButton: false,
-    showCancelButton: false,
-    renderContent: (
-      <ScrollView maxHeight={440} showsVerticalScrollIndicator={false}>
-        <TwapSchedulePreviewList rows={rows} />
-      </ScrollView>
-    ),
-  });
-}
