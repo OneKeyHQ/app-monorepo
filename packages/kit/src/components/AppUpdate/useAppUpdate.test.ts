@@ -5291,7 +5291,7 @@ describe('useDownloadPackage incremental diff orchestration', () => {
     }
   });
 
-  test('cold-start AppUpdateForeground leaves frozen/ignored retryable verifyASCFailed paused instead of scheduling automatic download', async () => {
+  test('cold-start AppUpdateForeground leaves frozen/ignored retryable verifyASCFailed paused while still running background sync', async () => {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const {
       __resetAppUpdateForegroundForTests,
@@ -5323,7 +5323,9 @@ describe('useDownloadPackage incremental diff orchestration', () => {
     svc.getUpdateInfo.mockResolvedValue(info);
     svc.shouldResumeStalledDownload.mockResolvedValue(null);
     svc.fetchAppUpdateInfo.mockClear();
+    svc.fetchAppUpdateInfo.mockResolvedValue(info);
     svc.downloadPackage.mockClear();
+    svc.verifyASC.mockClear();
 
     const { unmount } = renderHook(() => useAppUpdateForegroundEffects(true));
 
@@ -5336,11 +5338,12 @@ describe('useDownloadPackage incremental diff orchestration', () => {
     unmount();
 
     expect(svc.shouldResumeStalledDownload).toHaveBeenCalledTimes(1);
-    expect(svc.fetchAppUpdateInfo).not.toHaveBeenCalled();
+    expect(svc.fetchAppUpdateInfo).toHaveBeenCalledWith(true);
+    expect(svc.verifyASC).not.toHaveBeenCalled();
     expect(svc.downloadPackage).not.toHaveBeenCalled();
   });
 
-  test('AppUpdateForeground resumes verifyASC when StartAutoDownloadUpdate carries step=verifyASC', async () => {
+  test('AppUpdateForeground resumes verifyASC when StartAutoDownloadUpdate carries step=verifyASC and resume gate allows it', async () => {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const {
       __resetAppUpdateForegroundForTests,
@@ -5395,12 +5398,14 @@ describe('useDownloadPackage incremental diff orchestration', () => {
     });
     svc.getUpdateInfo.mockResolvedValue(info);
     svc.getDownloadEvent.mockResolvedValue(info.downloadedEvent);
+    svc.shouldResumeStalledDownload.mockResolvedValue('verifyASC');
     bundleUpd.verifyBundleASC.mockResolvedValueOnce(undefined);
     bundleUpd.verifyBundle.mockResolvedValueOnce(undefined);
 
     const { unmount } = renderHook(() => useAppUpdateForegroundEffects(true));
     svc.downloadPackage.mockClear();
     svc.verifyASC.mockClear();
+    svc.shouldResumeStalledDownload.mockClear();
 
     await act(async () => {
       eventBus.emit(EAppEventBusNames.StartAutoDownloadUpdate, {
@@ -5414,7 +5419,70 @@ describe('useDownloadPackage incremental diff orchestration', () => {
     });
     unmount();
 
+    expect(svc.shouldResumeStalledDownload).toHaveBeenCalledTimes(1);
     expect(svc.verifyASC).toHaveBeenCalledTimes(1);
+    expect(svc.downloadPackage).not.toHaveBeenCalled();
+  });
+
+  test('AppUpdateForeground blocks step=verifyASC recovery event when resume gate freezes/ignores target', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const {
+      __resetAppUpdateForegroundForTests,
+      useAppUpdateForegroundEffects,
+    } = require('./AppUpdateForeground') as {
+      __resetAppUpdateForegroundForTests: () => void;
+      useAppUpdateForegroundEffects: (enabled: boolean) => void;
+    };
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { appEventBus: eventBus } =
+      require('@onekeyhq/shared/src/eventBus/appEventBus') as {
+        appEventBus: { emit: (name: string, payload: unknown) => void };
+      };
+    __resetAppUpdateForegroundForTests();
+    const info = {
+      latestVersion: '1.0.0',
+      jsBundleVersion: '61',
+      status: EAppUpdateStatus.verifyASCFailed,
+      updateStrategy: EUpdateStrategy.seamless,
+      updateError: {
+        code: EUpdateErrorCode.networkError,
+        step: 'verifyASC' as const,
+      },
+      downloadedEvent: {
+        latestVersion: '1.0.0',
+        bundleVersion: '61',
+        downloadUrl: 'https://cdn.onekey.so/full.zip',
+        sha256: 'a'.repeat(64),
+        signature: 'full-sig',
+      },
+    };
+    setAtom(info);
+    svc.reconcileAppShellPackage.mockResolvedValue({
+      latestVersion: '1.0.0',
+      status: EAppUpdateStatus.done,
+    });
+    svc.getUpdateInfo.mockResolvedValue(info);
+    svc.shouldResumeStalledDownload.mockResolvedValue(null);
+
+    const { unmount } = renderHook(() => useAppUpdateForegroundEffects(true));
+    svc.downloadPackage.mockClear();
+    svc.verifyASC.mockClear();
+    svc.shouldResumeStalledDownload.mockClear();
+
+    await act(async () => {
+      eventBus.emit(EAppEventBusNames.StartAutoDownloadUpdate, {
+        decision: 'jsBundleVerifyASCRecovery',
+        step: 'verifyASC',
+      });
+      for (let i = 0; i < 8; i += 1) {
+        // eslint-disable-next-line no-await-in-loop
+        await Promise.resolve();
+      }
+    });
+    unmount();
+
+    expect(svc.shouldResumeStalledDownload).toHaveBeenCalledTimes(1);
+    expect(svc.verifyASC).not.toHaveBeenCalled();
     expect(svc.downloadPackage).not.toHaveBeenCalled();
   });
 

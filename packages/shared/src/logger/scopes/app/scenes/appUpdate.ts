@@ -26,6 +26,80 @@ export interface ISoftwareUpdateParams {
 
 export type IAppUpdateAuditPayload = Record<string, unknown>;
 
+const REDACTED_PLACEHOLDER = '[REDACTED]';
+
+function redactUrlForLog(url: string | undefined): string | undefined {
+  if (!url) {
+    return url;
+  }
+  try {
+    const parsed = new URL(url);
+    const hasQuery = Boolean(parsed.search);
+    return `${parsed.origin}${parsed.pathname}${
+      hasQuery ? `?${REDACTED_PLACEHOLDER}` : ''
+    }`;
+  } catch {
+    const withoutCredentials = url.replace(
+      /^([a-z][a-z0-9+.-]*:\/\/)[^/@]+@/i,
+      `$1${REDACTED_PLACEHOLDER}@`,
+    );
+    const queryIdx = withoutCredentials.indexOf('?');
+    const hashIdx = withoutCredentials.indexOf('#');
+    if (queryIdx !== -1 && (hashIdx === -1 || queryIdx < hashIdx)) {
+      return `${withoutCredentials.slice(0, queryIdx)}?${REDACTED_PLACEHOLDER}`;
+    }
+    if (hashIdx !== -1) {
+      return withoutCredentials.slice(0, hashIdx);
+    }
+    return withoutCredentials;
+  }
+}
+
+function redactHeadersForLog(
+  headers: Record<string, string> | undefined,
+): Record<string, string> | undefined {
+  if (!headers) {
+    return undefined;
+  }
+  return Object.fromEntries(
+    Object.keys(headers).map((key) => [key, REDACTED_PLACEHOLDER]),
+  );
+}
+
+function sanitizeDownloadPackageParamsForLog(
+  params: IDownloadPackageParams,
+): IDownloadPackageParams {
+  if (!params || typeof params !== 'object') {
+    return params;
+  }
+  return {
+    ...params,
+    downloadUrl: redactUrlForLog(params.downloadUrl),
+    diffDownloadUrl: redactUrlForLog(params.diffDownloadUrl),
+    headers: redactHeadersForLog(params.headers),
+  };
+}
+
+function sanitizeResponseAppUpdateInfoForLog(
+  updateInfo: IResponseAppUpdateInfo | undefined,
+): IResponseAppUpdateInfo | undefined {
+  if (!updateInfo || typeof updateInfo !== 'object') {
+    return updateInfo;
+  }
+  return {
+    ...updateInfo,
+    downloadUrl: redactUrlForLog(updateInfo.downloadUrl),
+    storeUrl: redactUrlForLog(updateInfo.storeUrl),
+    jsBundle: updateInfo.jsBundle
+      ? {
+          ...updateInfo.jsBundle,
+          downloadUrl: redactUrlForLog(updateInfo.jsBundle.downloadUrl),
+          diffDownloadUrl: redactUrlForLog(updateInfo.jsBundle.diffDownloadUrl),
+        }
+      : undefined,
+  };
+}
+
 /**
  * Software update tracking for Mixpanel analytics.
  *
@@ -123,7 +197,7 @@ export class AppUpdateScene extends BaseScene {
 
   @LogToLocal({ level: 'info' })
   public fetchConfig(updateInfo: IResponseAppUpdateInfo | undefined) {
-    return updateInfo;
+    return sanitizeResponseAppUpdateInfoForLog(updateInfo);
   }
 
   @LogToLocal({ level: 'info' })
@@ -133,7 +207,7 @@ export class AppUpdateScene extends BaseScene {
 
   @LogToLocal({ level: 'info' })
   public startDownload(params: IDownloadPackageParams) {
-    return params;
+    return sanitizeDownloadPackageParamsForLog(params);
   }
 
   // Server-side payloads on the per-step funnel events drop free-text
@@ -153,7 +227,7 @@ export class AppUpdateScene extends BaseScene {
 
   @LogToLocal({ level: 'info' })
   public startVerifyPackage(params: IDownloadPackageParams) {
-    return params;
+    return sanitizeDownloadPackageParamsForLog(params);
   }
 
   @LogToServer()
@@ -164,7 +238,7 @@ export class AppUpdateScene extends BaseScene {
 
   @LogToLocal({ level: 'info' })
   public startVerifyASC(params: IDownloadPackageParams) {
-    return params;
+    return sanitizeDownloadPackageParamsForLog(params);
   }
 
   @LogToServer()
@@ -175,7 +249,7 @@ export class AppUpdateScene extends BaseScene {
 
   @LogToLocal({ level: 'info' })
   public startDownloadASC(params: IDownloadPackageParams) {
-    return params;
+    return sanitizeDownloadPackageParamsForLog(params);
   }
 
   @LogToServer()

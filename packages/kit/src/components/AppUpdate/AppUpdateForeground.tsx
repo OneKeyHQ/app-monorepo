@@ -432,7 +432,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
         .finally(releaseStartup);
     };
 
-    const scheduleFetchUpdateInfo = () => {
+    const scheduleFetchUpdateInfo = (backgroundSyncOnly = false) => {
       if (cancelled || hasTriggeredUpdateCheck || cleanupUpdateCheck) return;
       awaitingUpdateCheck = true;
       const triggerFetch = (trigger: string) => {
@@ -440,6 +440,13 @@ export function useAppUpdateForegroundEffects(enabled = true) {
         hasTriggeredUpdateCheck = true;
         cleanupUpdateCheck?.();
         cleanupUpdateCheck = undefined;
+        if (backgroundSyncOnly) {
+          void backgroundApiProxy.serviceAppUpdate
+            .fetchAppUpdateInfo(true)
+            .catch(() => undefined)
+            .finally(releaseStartup);
+          return;
+        }
         fetchUpdateInfo(trigger);
       };
       cleanupUpdateCheck = runAfterTokensDone({
@@ -615,6 +622,12 @@ export function useAppUpdateForegroundEffects(enabled = true) {
         if (cancelled) return;
         if (resumeStep === 'verifyASC') {
           void verifyASC();
+        } else {
+          // Preserve the pause on the frozen/ignored target without restarting
+          // foreground download/verify, while still running the initial service
+          // sync so periodic checks stay armed and newer releases / diff fixes
+          // can preempt the paused target.
+          scheduleFetchUpdateInfo(true);
         }
       } else if (info.status === EAppUpdateStatus.ready) {
         if (isShowForceUpdatePreviewPage) return;
@@ -764,7 +777,11 @@ export function useAppUpdateForegroundEffects(enabled = true) {
               info.updateError && isRetryableUpdateError(info.updateError),
             )
           ) {
-            await verifyASC();
+            const resumeStep =
+              await backgroundApiProxy.serviceAppUpdate.shouldResumeStalledDownload();
+            if (resumeStep === 'verifyASC') {
+              await verifyASC();
+            }
           }
         })();
         return;
