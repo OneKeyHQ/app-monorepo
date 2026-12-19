@@ -1,5 +1,10 @@
 /** @jest-environment jsdom */
-import type { PropsWithChildren, ReactNode } from 'react';
+import {
+  type PropsWithChildren,
+  type ReactNode,
+  type Ref,
+  useImperativeHandle,
+} from 'react';
 
 import { fireEvent, render, screen, within } from '@testing-library/react';
 
@@ -8,40 +13,117 @@ import type {
   ISwapToken,
 } from '@onekeyhq/shared/types/swap/types';
 
+import SwapProviderListPanel from './SwapProviderListPanel';
 import { SwapProviderSelectContent } from './SwapProviderSelectContent';
+
+const token: ISwapToken = {
+  networkId: 'evm--56',
+  contractAddress: '0xtoken',
+  symbol: 'USDT',
+  decimals: 18,
+};
+
+const mockScrollTo = jest.fn();
+let mockFetching = false;
+let mockAmount = '5';
+let mockQuotes: IFetchQuoteResult[] = [];
+
+jest.mock('moti', () => ({
+  AnimatePresence: ({ children }: PropsWithChildren) => children,
+  MotiView: ({ children }: PropsWithChildren) => children,
+}));
+jest.mock('react-native', () => ({
+  StyleSheet: { create: <T,>(styles: T) => styles },
+}));
+jest.mock('@onekeyhq/shared/src/logger/logger', () => ({}));
+jest.mock('./SwapPreQuoteIntro', () => ({ SwapPreQuoteIntro: () => null }));
+jest.mock('./SwapRefreshButton', () => () => null);
+jest.mock('@onekeyhq/kit-bg/src/states/jotai/atoms', () => ({
+  useSettingsAtom: () => [{}],
+  useSettingsPersistAtom: () => [{ currencyInfo: { symbol: '$' } }],
+}));
+jest.mock('../hooks/useSwapState', () => ({
+  useSwapQuoteLoading: () => false,
+  useSwapQuoteEventFetching: () => mockFetching,
+}));
+jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
+  useSwapFromTokenAmountAtom: () => [{ value: mockAmount, isInput: true }],
+  useSwapToTokenAmountAtom: () => [{}],
+  useSwapSelectFromTokenAtom: () => [token],
+  useSwapSelectToTokenAtom: () => [token],
+  useSwapSortedQuoteListAtom: () => [mockQuotes],
+  useSwapQuoteCurrentSelectAtom: () => [mockQuotes[1]],
+  useSwapQuoteEventTotalCountAtom: () => [
+    { count: 4, eventId: 'test', totalQuoteCountReceived: true },
+  ],
+  useSwapQuoteEventCompletedAtom: () => [!mockFetching],
+  useSwapQuoteCurrentEventReceivedCountAtom: () => [mockQuotes.length],
+  useSwapQuoteCurrentEventProviderKeysAtom: () => [
+    ['A-A', 'B-B', 'C-C', 'D-D'],
+  ],
+  useSwapManualSelectQuoteProvidersAtom: () => [undefined],
+  useSwapProviderSortAtom: () => ['recommended'],
+  useSwapTypeSwitchAtom: () => ['swap'],
+}));
 
 jest.mock('@onekeyhq/components', () => {
   function MockStack({ children }: PropsWithChildren) {
     return <div>{children}</div>;
   }
+  function MockScrollView({
+    ref,
+    children,
+  }: PropsWithChildren<{ ref: Ref<{ scrollTo: typeof mockScrollTo }> }>) {
+    useImperativeHandle(ref, () => ({ scrollTo: mockScrollTo }));
+    return <div>{children}</div>;
+  }
+  type ISection = { type: string; data: IFetchQuoteResult[] };
   function MockSectionList({
     sections,
     renderItem,
+    renderSectionHeader,
   }: {
-    sections: { type: string; data: IFetchQuoteResult[] }[];
+    sections: ISection[];
+    renderSectionHeader: (props: { section: ISection }) => ReactNode;
     renderItem: (props: {
       item: IFetchQuoteResult;
+      section: ISection;
       index: number;
     }) => ReactNode;
   }) {
     return sections.map((section) => (
       <div key={section.type} data-testid={`section-${section.type}`}>
+        {renderSectionHeader({ section })}
         {section.data.map((item, index) => (
-          <div key={item.info.provider}>{renderItem({ item, index })}</div>
+          <div key={item.info.provider}>
+            {renderItem({ item, section, index })}
+          </div>
         ))}
       </div>
     ));
   }
-  MockSectionList.SectionHeader = MockStack;
   const Page = Object.assign(MockStack, { Header: () => null });
   return {
-    Button: MockStack,
+    Button: ({
+      children,
+      onPress,
+      'aria-expanded': expanded,
+    }: PropsWithChildren<{
+      onPress?: () => void;
+      'aria-expanded'?: boolean;
+    }>) => (
+      <button type="button" aria-expanded={expanded} onClick={onPress}>
+        {children}
+      </button>
+    ),
     Icon: MockStack,
     IconButton: MockStack,
     LottieView: MockStack,
     Page,
     Popover: MockStack,
     SectionList: MockSectionList,
+    ScrollView: MockScrollView,
+    Skeleton: MockStack,
     Select: MockStack,
     SizableText: MockStack,
     Stack: MockStack,
@@ -52,29 +134,37 @@ jest.mock('@onekeyhq/components', () => {
 jest.mock('react-intl', () => ({
   useIntl: () => ({ formatMessage: ({ id }: { id: string }) => id }),
 }));
+const mockReveal = jest.fn();
 jest.mock('./SwapProviderListItem', () => ({
   __esModule: true,
   default: ({
     providerResult,
+    ref,
     disabled,
     onPress,
   }: {
     providerResult: IFetchQuoteResult;
+    ref?: (node: HTMLElement | null) => void;
     disabled?: boolean;
     onPress?: () => void;
   }) => (
-    <button type="button" disabled={disabled} onClick={onPress}>
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onPress}
+      ref={(node) => {
+        if (node && ref) {
+          node.scrollIntoView = (options) => {
+            mockReveal(providerResult.info.providerName, options);
+          };
+          ref(node);
+        }
+      }}
+    >
       {providerResult.info.providerName}
     </button>
   ),
 }));
-
-const token: ISwapToken = {
-  networkId: 'evm--56',
-  contractAddress: '0xtoken',
-  symbol: 'USDT',
-  decimals: 18,
-};
 
 function makeQuote(
   providerName: string,
@@ -129,6 +219,11 @@ it('groups and selects providers by the amount, not merely the presence of limit
 
   const available = screen.getByTestId('section-Available');
   const unavailable = screen.getByTestId('section-Unavailable');
+  const toggle = within(unavailable).getByRole('button', { expanded: false });
+  expect(toggle.textContent).toBe('provider.unavailable');
+  expect(within(unavailable).getAllByRole('button')).toHaveLength(1);
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute('aria-expanded')).toBe('true');
   fireEvent.click(within(available).getByRole('button', { name: 'In range' }));
   expect(onSelectQuote).toHaveBeenCalledWith(expect.objectContaining(inRange));
   for (const name of [
@@ -142,5 +237,113 @@ it('groups and selects providers by the amount, not merely the presence of limit
     expect((item as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(item);
   }
+  fireEvent.click(toggle);
+  expect(within(unavailable).queryByText('Above maximum')).toBeNull();
   expect(onSelectQuote).toHaveBeenCalledTimes(1);
+});
+
+it('keeps an all-unavailable group open through new results and starts collapsed on reopen', () => {
+  const renderQuotes = (quotes: IFetchQuoteResult[]) => (
+    <SwapProviderSelectContent
+      quoteListForDisplay={quotes}
+      currencySymbol="$"
+      onSelectQuote={jest.fn()}
+    />
+  );
+  const first = makeQuote('First', {});
+  const second = makeQuote('Second', {});
+  const { rerender, unmount } = render(renderQuotes([first]));
+  const toggle = screen.getByRole('button', { expanded: false });
+  expect(screen.queryByText('First')).toBeNull();
+  fireEvent.click(toggle);
+  rerender(renderQuotes([first, second]));
+  expect(toggle.textContent).toBe('provider.unavailable');
+  expect(screen.getByRole('button', { name: 'Second' })).toBeTruthy();
+  rerender(renderQuotes([makeQuote('Available', { toAmount: '1' })]));
+  expect(screen.queryByTestId('section-Unavailable')).toBeNull();
+  unmount();
+  render(renderQuotes([second]));
+  expect(screen.getByRole('button', { expanded: false })).toBeTruthy();
+  expect(screen.queryByText('Second')).toBeNull();
+});
+
+it('reveals only the first unavailable quote on expansion and leaves scrolling alone on refresh', () => {
+  mockReveal.mockClear();
+  const quotes = (name: string) => (
+    <SwapProviderSelectContent
+      quoteListForDisplay={[
+        makeQuote('Available', { toAmount: '1' }),
+        makeQuote(name, {}),
+        makeQuote('Other', {}),
+      ]}
+      currencySymbol="$"
+      onSelectQuote={jest.fn()}
+    />
+  );
+  const { rerender } = render(quotes('First'));
+  const toggle = screen.getByRole('button', { expanded: false });
+  expect(mockReveal).not.toHaveBeenCalled();
+  fireEvent.click(toggle);
+  expect(mockReveal).toHaveBeenCalledWith(
+    'First',
+    expect.objectContaining({ block: 'nearest', container: 'nearest' }),
+  );
+  rerender(quotes('New result'));
+  expect(mockReveal).toHaveBeenCalledTimes(1);
+  fireEvent.click(toggle);
+  fireEvent.click(toggle);
+  expect(mockReveal).toHaveBeenCalledTimes(2);
+});
+
+describe('provider panel scroll on quote completion', () => {
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it.each([
+    'expand while loading',
+    'expand during delay',
+    'stay collapsed',
+    'change amount',
+    'unmount',
+  ])('handles selected provider positioning on %s', (action) => {
+    jest.useFakeTimers();
+    mockScrollTo.mockClear();
+    mockReveal.mockClear();
+    mockAmount = '5';
+    mockFetching = true;
+    mockQuotes = [
+      makeQuote('A', { toAmount: '10' }),
+      makeQuote('B', { toAmount: '9' }),
+      makeQuote('C', { errorMessage: 'unavailable' }),
+    ];
+    const panel = () => (
+      <SwapProviderListPanel
+        hasXmrQuoteAddresses={false}
+        refreshAction={jest.fn()}
+      />
+    );
+    const { rerender, unmount } = render(panel());
+    const expand = () =>
+      fireEvent.click(screen.getByRole('button', { expanded: false }));
+    if (action === 'expand while loading') expand();
+    mockFetching = false;
+    mockQuotes = [...mockQuotes, makeQuote('D', {})];
+    rerender(panel());
+    if (action === 'expand during delay') expand();
+    if (action === 'unmount') unmount();
+    if (action === 'change amount') {
+      mockAmount = '6';
+      rerender(panel());
+    }
+    jest.runOnlyPendingTimers();
+    expect(mockReveal).toHaveBeenCalledTimes(
+      action.startsWith('expand') ? 1 : 0,
+    );
+    if (action === 'stay collapsed') {
+      expect(mockScrollTo).toHaveBeenCalledWith({ y: 120, animated: true });
+    } else {
+      expect(mockScrollTo).not.toHaveBeenCalled();
+    }
+  });
 });

@@ -1,0 +1,180 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
+import { useIntl } from 'react-intl';
+
+import { Button, Select, SizableText, YStack } from '@onekeyhq/components';
+import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
+import { ESwapProviderSort } from '@onekeyhq/shared/types/swap/SwapProvider.constants';
+import type { IFetchQuoteResult } from '@onekeyhq/shared/types/swap/types';
+
+import { SwapTestIDs } from '../testIDs';
+import { isSwapQuoteAvailable } from '../utils/swapErrorUtils';
+
+const REVEAL_FIRST_CARD = {
+  behavior: 'smooth',
+  block: 'nearest',
+  inline: 'nearest',
+  container: 'nearest',
+} as const;
+
+export function useSwapProviderGroups(
+  quotes: IFetchQuoteResult[],
+  fromTokenAmount?: string,
+  quoteContextKey?: string,
+) {
+  const groups = useMemo(() => {
+    const availableList: IFetchQuoteResult[] = [];
+    const unavailableList: IFetchQuoteResult[] = [];
+    for (const quote of quotes) {
+      if (isSwapQuoteAvailable(quote, fromTokenAmount)) {
+        availableList.push(quote);
+      } else {
+        unavailableList.push(quote);
+      }
+    }
+    return { availableList, unavailableList };
+  }, [quotes, fromTokenAmount]);
+
+  const [expanded, setExpanded] = useState(false);
+  const pendingReveal = useRef(false);
+
+  useEffect(() => {
+    pendingReveal.current = false;
+    setExpanded(false);
+  }, [quoteContextKey]);
+
+  const toggle = () => {
+    pendingReveal.current = !expanded;
+    setExpanded(!expanded);
+  };
+
+  // Reveal only on opening, never on subsequent quote updates.
+  const consumeRevealRequest = useCallback(() => {
+    if (!expanded || !pendingReveal.current) {
+      return false;
+    }
+    pendingReveal.current = false;
+    return true;
+  }, [expanded]);
+
+  const firstItemRef = useCallback(
+    (node: unknown) => {
+      if (node instanceof HTMLElement && consumeRevealRequest()) {
+        node.style.scrollMarginBottom = getComputedStyle(node).marginBottom;
+        node.scrollIntoView(REVEAL_FIRST_CARD);
+      }
+    },
+    [consumeRevealRequest],
+  );
+
+  return {
+    ...groups,
+    unavailable: {
+      expanded,
+      toggle,
+      consumeNativeReveal: platformEnv.isNative
+        ? consumeRevealRequest
+        : undefined,
+      firstItemRef: platformEnv.isNative ? undefined : firstItemRef,
+    },
+  };
+}
+
+export function SwapProviderSortSelect({
+  size,
+  sort,
+  onChange,
+}: {
+  size: 'small' | 'medium';
+  sort: ESwapProviderSort;
+  onChange: (value: ESwapProviderSort) => void;
+}) {
+  const intl = useIntl();
+  const swapProviderSortSelectItems = useMemo(
+    () => [
+      {
+        label: intl.formatMessage({ id: ETranslations.provider_recommend }),
+        value: ESwapProviderSort.RECOMMENDED,
+      },
+      {
+        label: intl.formatMessage({ id: ETranslations.provider_sort_item_gas }),
+        value: ESwapProviderSort.GAS_FEE,
+      },
+      {
+        label: intl.formatMessage({
+          id: ETranslations.provider_sort_item_swap_duration,
+        }),
+        value: ESwapProviderSort.SWAP_DURATION,
+      },
+      {
+        label: intl.formatMessage({
+          id: ETranslations.provider_sort_item_received,
+        }),
+        value: ESwapProviderSort.RECEIVED,
+      },
+    ],
+    [intl],
+  );
+
+  return (
+    <Select
+      testID="swap-select"
+      title={intl.formatMessage({
+        id: ETranslations.provider_sort_title,
+      })}
+      items={swapProviderSortSelectItems}
+      onChange={onChange}
+      value={sort}
+      renderTrigger={({ value, label, placeholder }) => (
+        <Button
+          testID="swap-btn"
+          alignSelf="flex-start"
+          variant="tertiary"
+          size={size}
+          mt={size === 'medium' ? '$1' : undefined}
+          icon="FilterSortSolid"
+          iconAfter="ChevronDownSmallOutline"
+        >
+          <SizableText size={size === 'small' ? '$bodySm' : '$bodyMd'}>
+            {value ? label : placeholder}
+          </SizableText>
+        </Button>
+      )}
+    />
+  );
+}
+
+export function SwapUnavailableProvidersHeader({
+  size,
+  expanded,
+  onPress,
+}: {
+  size: 'small' | 'medium';
+  expanded: boolean;
+  onPress: () => void;
+}) {
+  const intl = useIntl();
+  return (
+    <YStack minHeight="$10" justifyContent="center" alignItems="flex-start">
+      <Button
+        testID={SwapTestIDs.unavailableProvidersToggle}
+        variant="tertiary"
+        size={size}
+        icon="MinusCircleOutline"
+        aria-expanded={expanded}
+        iconAfter={
+          expanded ? 'ChevronDownSmallOutline' : 'ChevronRightSmallOutline'
+        }
+        onPress={onPress}
+      >
+        <SizableText
+          size={size === 'small' ? '$bodySm' : '$bodyMd'}
+          color="$textSubdued"
+        >
+          {intl.formatMessage({ id: ETranslations.provider_unavailable })}
+        </SizableText>
+      </Button>
+    </YStack>
+  );
+}
