@@ -40,12 +40,12 @@ const ADDRESS_LINE_MAX = 22;
 const ADDRESS_LINE_MAX_WIDE = 48;
 export const ADDRESS_TAIL = 6;
 
-// The ends of an address people compare, which the page darkens: past an 0x, six characters each.
+// The ends of an address people compare, which the page marks: past an 0x, six characters each.
 export function getAddressHead(address: string) {
   return address.startsWith('0x') ? 8 : 6;
 }
 
-// An address cut to the ends the page darkens in it, so a short mention reads against its full row at a glance.
+// An address cut to the ends the page marks in it, so a short mention reads against its full row at a glance.
 export function shortenComparedAddress(address: string) {
   const head = getAddressHead(address);
   if (address.length <= head + ADDRESS_TAIL + 1) {
@@ -82,16 +82,20 @@ export function shortenLightningInvoice({
   });
 }
 
-// Every address reads one way: the ends people compare in $text, the middle subdued, and no color that could read as
-// "verified". Long addresses break into even lines of at most 22 characters. A row's address lines up as its value does.
+// Every address reads one way: the ends people compare in green, as the Receive page writes one (OK-69803), and the
+// middle subdued. Long addresses break into even lines of at most 22 characters. A row's address lines up as its value
+// does.
 export function AddressText({
   address,
   size = '$bodyMd',
   align,
+  isFlagged,
 }: {
   address: string;
   size?: ISizableTextProps['size'];
   align?: 'left' | 'right';
+  // One a security check warns about: its ends stay plain, as green beside the warning would read as cleared.
+  isFlagged?: boolean;
 }) {
   const isWide = useIsConfirmWide();
   const valueAlign = useSignatureConfirmValueAlign();
@@ -118,7 +122,7 @@ export function AddressText({
           key={index}
           size={size}
           fontFamily="$monoRegular"
-          color="$text"
+          color={isFlagged ? '$text' : '$textInteractive'}
           // In the desktop modal a line too long for its room (a recipient's, beside what it gets) breaks into even
           // lines instead of running past it.
           style={

@@ -166,7 +166,7 @@ describe('SignatureConfirmAddressValue', () => {
     expect(mockClosePopover).toHaveBeenCalledTimes(1);
   });
 
-  it('writes the address in groups of four, four a line, its compared ends darker', () => {
+  it('writes the address in groups of four, four a line, its compared ends green', () => {
     render(<SignatureConfirmAddressValue label="To" address={ADDRESS} />);
     const zoom = openZoom(`To: ${ADDRESS}`);
     const groups = Array.from(
@@ -186,11 +186,13 @@ describe('SignatureConfirmAddressValue', () => {
       '5686',
       '19',
     ]);
-    const darker = Array.from(
-      zoom.querySelectorAll('[data-color="$textSubdued"] [data-color="$text"]'),
+    const ends = Array.from(
+      zoom.querySelectorAll(
+        '[data-color="$textSubdued"] [data-color="$textInteractive"]',
+      ),
       (node) => node.textContent,
     );
-    expect(darker).toEqual(['0xCD', '824b', '5686', '19']);
+    expect(ends).toEqual(['0xCD', '824b', '5686', '19']);
   });
 
   it('shows it in the explorer only when the address can be looked up', () => {

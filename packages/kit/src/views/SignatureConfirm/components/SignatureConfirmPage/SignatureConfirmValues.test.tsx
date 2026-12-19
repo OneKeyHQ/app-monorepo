@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import { render, screen, waitFor } from '@testing-library/react';
 
 import {
+  AddressText,
   NetworkRouteValue,
   SignatureConfirmTags,
   shortenLightningInvoice,
@@ -31,9 +32,13 @@ jest.mock('@onekeyhq/components', () => ({
     badgeType?: string;
     children?: ReactNode;
   }) => <span data-badge={badgeType}>{children}</span>,
-  SizableText: ({ children }: { children?: ReactNode }) => (
-    <span>{children}</span>
-  ),
+  SizableText: ({
+    color,
+    children,
+  }: {
+    color?: string;
+    children?: ReactNode;
+  }) => <span data-color={color}>{children}</span>,
   XStack: ({
     children,
     role,
@@ -208,6 +213,38 @@ describe('NetworkRouteValue', () => {
     expect(route.getAttribute('aria-label')).toBe(
       'global.from BNB Chain, global.to Ethereum',
     );
+  });
+});
+
+describe('AddressText', () => {
+  const address = '0x87870bca3f3fd6335c3f4ce8392d69350b4fa4e2';
+
+  // Each run of characters as it is drawn, with its color.
+  const readRuns = (container: HTMLElement) => {
+    const runs: (string | null | undefined)[][] = [];
+    const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const { textContent, parentElement } = walker.currentNode;
+      runs.push([textContent, parentElement?.dataset.color]);
+    }
+    return runs;
+  };
+
+  it('marks the ends people compare in green, as the Receive page does (OK-69803)', () => {
+    const { container } = render(<AddressText address={address} />);
+    expect(readRuns(container)).toEqual([
+      ['0x87870b', '$textInteractive'],
+      ['ca3f3fd6335c3', '$textSubdued'],
+      ['f4ce8392d69350b', '$textSubdued'],
+      ['4fa4e2', '$textInteractive'],
+    ]);
+  });
+
+  it('keeps the ends of an address a check warns about plain', () => {
+    const { container } = render(<AddressText address={address} isFlagged />);
+    const runs = readRuns(container);
+    expect(runs[0]).toEqual(['0x87870b', '$text']);
+    expect(runs[3]).toEqual(['4fa4e2', '$text']);
   });
 });
 

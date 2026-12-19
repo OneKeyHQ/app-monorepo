@@ -110,7 +110,13 @@ jest.mock('./SignatureConfirmRow', () => ({
   }),
 }));
 jest.mock('./SignatureConfirmValues', () => ({
-  AddressText: ({ address }: { address: string }) => <span>{address}</span>,
+  AddressText: ({
+    address,
+    isFlagged,
+  }: {
+    address: string;
+    isFlagged?: boolean;
+  }) => <span data-flagged={isFlagged}>{address}</span>,
 }));
 
 const { High, Medium, Security, Unknown } = EHostSecurityLevel;
@@ -262,9 +268,11 @@ describe('useSignGuardFindingDetails', () => {
       ETranslations.prime_feature_transaction_security_check__title,
     );
     expect(screen.getByText('Spender has drained other wallets')).toBeTruthy();
+    // Its ends aren't green, which beside the warning would read as cleared.
     expect(
-      screen.getByText('0x000000000022d473030f116ddee9f6b43ac78ba3'),
-    ).toBeTruthy();
+      screen.getByText('0x000000000022d473030f116ddee9f6b43ac78ba3').dataset
+        .flagged,
+    ).toBe('true');
   });
 
   it('runs a failed check again from its line, and waits while it runs', () => {

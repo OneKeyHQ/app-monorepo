@@ -5,7 +5,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import type { ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 
 import { useIntl } from 'react-intl';
 import { StyleSheet } from 'react-native';
@@ -24,6 +24,7 @@ import {
 import type { IKeyOfIcons, ISizableTextProps } from '@onekeyhq/components';
 import type { TamaguiElement } from '@onekeyhq/components/src/shared/tamagui';
 import { fs } from '@onekeyhq/components/src/utils/scale';
+import { AddressInfo } from '@onekeyhq/kit/src/components/AddressInfo';
 import NumberSizeableTextWrapper from '@onekeyhq/kit/src/components/NumberSizeableTextWrapper';
 import { Token } from '@onekeyhq/kit/src/components/Token';
 import { useAccountData } from '@onekeyhq/kit/src/hooks/useAccountData';
@@ -116,6 +117,15 @@ export type IHistoryDetailsEndpoint = {
   testID?: string;
   description?: ReactNode;
 } & ({ address: string; hasExplorer?: boolean } | { text: string });
+
+// What an address goes by (its wallet account, its contact, what the server calls it), under it and lined up as it is:
+// at the row's end on a phone, at the labels' column in the desktop modal.
+export function HistoryAddressInfo(
+  props: Omit<ComponentProps<typeof AddressInfo>, 'align'>,
+) {
+  const valueAlign = useSignatureConfirmValueAlign();
+  return <AddressInfo {...props} align={valueAlign.items} />;
+}
 
 // A row whose value is a hash or a chain's detail (a tag, a preimage): a tap on it copies it, and ↗ beside it shows it in
 // the explorer (S8.1).

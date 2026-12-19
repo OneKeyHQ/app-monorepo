@@ -327,7 +327,11 @@ function PrimeDetails({
                   </SizableText>
                 ) : null}
                 {feature.address ? (
-                  <AddressText address={feature.address} align="left" />
+                  <AddressText
+                    address={feature.address}
+                    align="left"
+                    isFlagged
+                  />
                 ) : null}
               </YStack>
             </XStack>

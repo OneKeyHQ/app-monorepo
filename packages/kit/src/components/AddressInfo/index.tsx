@@ -22,6 +22,9 @@ type IProps = {
   allowClickAccountNameSwitch?: boolean;
   withWrapper?: boolean;
   addressMap?: Record<string, IAddressInfo>;
+  // Lines the names up as the value above them, across the row's width. Only as wide as they are, the last name wraps
+  // on a rounding even where the row has room for it (OK-69830).
+  align?: 'flex-start' | 'flex-end';
 };
 
 type ISwitchHomeAccountButtonProps = {
@@ -159,6 +162,7 @@ function AddressInfo(props: IProps) {
     allowClickAccountNameSwitch,
     withWrapper = true,
     addressMap,
+    align,
   } = props;
   const addressQueryResult = usePromiseResult(async () => {
     const result = await backgroundApiProxy.serviceAccountProfile.queryAddress({
@@ -242,7 +246,12 @@ function AddressInfo(props: IProps) {
 
   return withWrapper ? (
     // Capped at the row's width, so a badge's long name can end in an ellipsis instead of running past the row.
-    <XStack gap="$2" flex={1} flexWrap="wrap" maxWidth="100%">
+    <XStack
+      gap="$2"
+      flexWrap="wrap"
+      maxWidth="100%"
+      {...(align ? { width: '100%', justifyContent: align } : { flex: 1 })}
+    >
       {content}
     </XStack>
   ) : (

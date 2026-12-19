@@ -142,7 +142,10 @@ import {
 
 import { getHistoryTxMeta } from '../../utils';
 
-import { HistoryDetailsLayout } from './components/HistoryDetailsLayout';
+import {
+  HistoryAddressInfo,
+  HistoryDetailsLayout,
+} from './components/HistoryDetailsLayout';
 import { useStarknetPrivateHistoryTx } from './components/StarknetTxMeta';
 import { getTronResourceUsage } from './components/TronTxMeta';
 import { InfoItem, InfoItemGroup } from './components/TxDetailsInfoItem';
@@ -2048,7 +2051,7 @@ function HistoryDetails() {
       : ownUtxoAddressRead;
   const newLayoutCounterpartyRead = useMemo(() => {
     const describe = (address: string, addressNetworkId = networkId) => (
-      <AddressInfo
+      <HistoryAddressInfo
         address={address}
         networkId={addressNetworkId}
         accountId={accountId}
@@ -2210,7 +2213,7 @@ function HistoryDetails() {
         let description: ReactNode;
         if (endpoint.isPublic) {
           description = (
-            <AddressInfo
+            <HistoryAddressInfo
               address={endpoint.address}
               networkId={networkId}
               accountId={accountId}
@@ -2289,7 +2292,7 @@ function HistoryDetails() {
           }),
           text: account?.name ?? '',
           description: (
-            <AddressInfo
+            <HistoryAddressInfo
               address={account?.addressDetail?.normalizedAddress ?? ''}
               accountId={accountId}
               networkId={networkId}
@@ -2317,7 +2320,7 @@ function HistoryDetails() {
     }
     const { from, to, swapReceivedAddress, swapReceivedNetworkId } = transfer;
     const describe = (address: string, addressNetworkId: string) => (
-      <AddressInfo
+      <HistoryAddressInfo
         address={address}
         networkId={addressNetworkId}
         accountId={accountId}
