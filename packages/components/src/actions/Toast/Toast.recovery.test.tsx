@@ -856,6 +856,38 @@ it('reuses the card of the same message shown within 3 s', () => {
   expect(latest().spec.id).not.toBe(second);
 });
 
+it('only confirms a toast dismissed by the renderer, not a queued or locked toast', () => {
+  const onVisibleDismiss = jest.fn();
+  const props = {
+    title: 'Transaction failed',
+    toastId: 'delivery',
+    onVisibleDismiss,
+  };
+  setToastStyleContext(undefined);
+  try {
+    expect(Toast.error(props)).toBeDefined();
+    expect(mockShow).not.toHaveBeenCalled();
+    setToastsSuppressed(true);
+    setToastStyleContext(createContext());
+    setToastsSuppressed(false);
+    Toast.error(props);
+    setToastsSuppressed(true);
+    expect(onVisibleDismiss).not.toHaveBeenCalled();
+  } finally {
+    setToastStyleContext(createContext());
+    setToastsSuppressed(false);
+  }
+  Toast.error(props);
+  const { spec } = latest();
+  realToastStore.handleEvent({
+    type: 'dismiss',
+    id: spec.id,
+    reason: 'timeout',
+  });
+  realToastStore.handleEvent({ type: 'close', id: spec.id, reason: 'timeout' });
+  expect(onVisibleDismiss).toHaveBeenCalledTimes(1);
+});
+
 it('clears toasts when the app locks and drops new ones until it unlocks', async () => {
   Toast.success({ title: 'Before the lock' });
   expect(realToastStore.getSnapshot().items).toHaveLength(1);

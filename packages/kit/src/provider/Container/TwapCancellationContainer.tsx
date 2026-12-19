@@ -50,14 +50,19 @@ export function TwapCancellationContainer() {
             if (!canShow()) return false;
             const toastId = `twap-cancel:${networkId}:${txId}`;
             if (!presented.has(toastId)) {
-              const shown = Toast.error({
-                toastId,
-                title: intl.formatMessage({
-                  id: ETranslations.swap_twap_cancel_order__title,
-                }),
-                message: intl.formatMessage({
-                  id: ETranslations.swap_review_transaction_failed,
-                }),
+              const shown = await new Promise<boolean>((resolve) => {
+                const handle = Toast.error({
+                  toastId,
+                  title: intl.formatMessage({
+                    id: ETranslations.swap_twap_cancel_order__title,
+                  }),
+                  message: intl.formatMessage({
+                    id: ETranslations.swap_review_transaction_failed,
+                  }),
+                  onVisibleDismiss: () => resolve(canShow()),
+                  onClose: () => resolve(false),
+                });
+                if (!handle) resolve(false);
               });
               if (!shown) return false;
               // Retry a failed acknowledgement without repeating the toast.

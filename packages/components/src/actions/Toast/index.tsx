@@ -56,6 +56,8 @@ export interface IToastProps {
    * data, so an action is a description of a small `Button`, not an element.
    */
   actions?: IToastAction | IToastAction[];
+  /** The renderer timed out the card or the user dismissed it. Excludes queue loss and lock cleanup. */
+  onVisibleDismiss?: () => void;
   onClose?: () => void;
   nativeStorageRecoveryTestSessionId?: string;
 }
@@ -215,6 +217,7 @@ function duplicateKey(props: IToastBaseProps) {
   if (
     props.toastId ||
     props.haptic === 'loading' ||
+    props.onVisibleDismiss ||
     props.onClose ||
     toActionList(props.actions).length
   ) {
@@ -277,6 +280,7 @@ interface IActiveToast {
   build: (context: IToastStyleContext) => IOverlayToastSpec;
   /** The row as last built, for routing a press to its handler. */
   actions: () => IToastAction[];
+  onVisibleDismiss?: () => void;
   onClose: () => void;
   onPress?: () => void;
   /** False while it waits for the style context to draw with. */
@@ -355,8 +359,10 @@ function presentToast(id: string, toast: IActiveToast) {
   toast.shown = true;
   toast.restartLifetime = false;
   overlayToastStore.show(spec, {
-    onDismiss: () => {
-      if (toast.renderId === spec.id) toast.dismissed = true;
+    onDismiss: (reason) => {
+      if (toast.renderId !== spec.id || toast.closed || toast.dismissed) return;
+      toast.dismissed = true;
+      if (reason !== 'programmatic') toast.onVisibleDismiss?.();
     },
     onClose: () => {
       if (toast.renderId === spec.id) finishToast(id, toast);
@@ -558,6 +564,7 @@ function showMessageToast(props: IToastBaseProps) {
   const toast: IActiveToast = {
     ...createMessageContent(props, id, () => closeToast(id, toast)),
     renderId: id,
+    onVisibleDismiss: props.onVisibleDismiss,
     onClose: handleClose,
     shown: false,
     closed: false,
@@ -670,6 +677,7 @@ function toastNotification({
   actions,
   position,
   onPress,
+  onVisibleDismiss,
   onClose,
   nativeStorageRecoveryTestSessionId,
 }: IToastNotificationProps) {
@@ -719,6 +727,7 @@ function toastNotification({
         pressable: true,
       }),
     actions: () => resolvedActions ?? [],
+    onVisibleDismiss,
     onClose: handleClose,
     onPress,
     shown: false,

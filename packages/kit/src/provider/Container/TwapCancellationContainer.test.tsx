@@ -52,13 +52,33 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockLocked = false;
   mockAck.mockResolvedValue(undefined);
-  mockError.mockReturnValue({ close: jest.fn() });
+  mockError.mockImplementation(({ onVisibleDismiss, onClose }) => {
+    onVisibleDismiss?.();
+    onClose?.();
+    return { close: jest.fn() };
+  });
   mockPoll.mockReset().mockResolvedValue({ pending: false, failures: [] });
 });
 
 afterEach(() => {
   jest.restoreAllMocks();
   jest.useRealTimers();
+});
+
+it('retains a queued warning if the app locks before the renderer shows it', async () => {
+  mockError.mockReturnValueOnce({ close: jest.fn() });
+  mockPoll.mockResolvedValue({ pending: false, failures: [failure] });
+  await act(async () => {
+    render(<TwapCancellationContainer />);
+  });
+  expect(mockError).toHaveBeenCalledTimes(1);
+  expect(mockAck).not.toHaveBeenCalled();
+  mockLocked = true;
+  await act(async () => mockError.mock.calls[0][0].onClose?.());
+  expect(mockAck).not.toHaveBeenCalled();
+  await act(async () => mockUnlock());
+  expect(mockError).toHaveBeenCalledTimes(2);
+  expect(mockAck).toHaveBeenCalledTimes(1);
 });
 
 it('holds failures across a lock during polling and delivers each hash on unlock', async () => {
