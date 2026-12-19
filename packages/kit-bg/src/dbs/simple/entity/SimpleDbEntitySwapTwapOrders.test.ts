@@ -6,7 +6,10 @@ import type { ISwapTwapLocalOrder } from '@onekeyhq/shared/types/swap/twapTypes'
 
 import { createTableStore } from '../tableStore/createTableStore';
 
-import { SimpleDbEntitySwapTwapOrders } from './SimpleDbEntitySwapTwapOrders';
+import {
+  SimpleDbEntitySwapTwapOrders,
+  swapTwapOrdersMaxSize,
+} from './SimpleDbEntitySwapTwapOrders';
 
 import type { ISwapTwapOrderRow } from './SimpleDbEntitySwapTwapOrders';
 import type { IKnownTableStoreName } from '../tableStore/types';
@@ -235,5 +238,32 @@ describe('SimpleDbEntitySwapTwapOrders (tableStore)', () => {
     ).toContain('order-draft');
     await entity.deleteOrder('order-draft');
     expect(await entity.getOrder('order-draft')).toBeUndefined();
+  });
+
+  it('keeps ended orders with outstanding receipts or warnings until delivery', async () => {
+    const { store, entity, order } = await loadSnapshot({
+      status: 'expired',
+      parts: [],
+    });
+    const expired = await entity.getOrder(order.id);
+    const lastState = expired?.lastState;
+    await entity.upsertOrder(
+      buildOrder('expired', { createdAt: 1, lastState, cancelTxId: '0x01' }),
+    );
+    await entity.upsertOrder(
+      buildOrder('warning', {
+        createdAt: 2,
+        lastState,
+        pendingCancelFailures: ['0x02'],
+      }),
+    );
+    for (let i = 0; i < swapTwapOrdersMaxSize - 2; i += 1) {
+      await entity.upsertOrder(buildOrder(`open-${i}`));
+    }
+    expect(await entity.getOrder(order.id)).toBeUndefined();
+    const restarted = new SimpleDbEntitySwapTwapOrders(store);
+    expect(
+      (await restarted.getTrackedCancellations()).map((item) => item.id),
+    ).toEqual(['warning', 'expired']);
   });
 });

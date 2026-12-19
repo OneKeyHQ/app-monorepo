@@ -270,6 +270,14 @@ export function isSwapTwapOrderEnded(status?: ESwapTwapOrderStatus) {
   return Boolean(status && status !== ESwapTwapOrderStatus.OPEN);
 }
 
+export function getPendingTwapCancelTxId(order: ISwapTwapLocalOrder) {
+  return order.cancelTxId?.startsWith('0x') &&
+    !order.cancelTxConfirmed &&
+    order.lastState?.status !== ESwapTwapOrderStatus.CANCELLED
+    ? order.cancelTxId
+    : undefined;
+}
+
 // An indexed order may end before its first part is posted. Only prune stale
 // open records with no evidence of activity.
 export function shouldListSwapTwapOrder(order: ISwapTwapLocalOrder) {

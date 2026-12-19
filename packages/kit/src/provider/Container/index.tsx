@@ -41,6 +41,7 @@ import { PrimeGlobalEffectLazy } from './PrimeGlobalEffectLazy';
 import { PrimeLoginContainerLazy } from './PrimeLoginContainer';
 import { RookieShareContainerLazy } from './RookieShareContainer/Lazy';
 import { ThirdPartyHardwareUiStateContainerLazy } from './ThirdPartyHardwareUiStateContainer/Lazy';
+import { TwapCancellationContainer } from './TwapCancellationContainer';
 import { VerifyTxContainer } from './VerifyTxContainer';
 import { WalletBackupPreCheckContainerLazy } from './WalletBackupPreCheckContainerLazy';
 import { WebPerformanceMonitorContainer } from './WebPerformanceMonitor';
@@ -109,6 +110,7 @@ function DetailRouter() {
       {/* <PortalBodyContainer /> */}
       <PageTrackerContainer />
       <ErrorToastContainer />
+      <TwapCancellationContainer />
       <PerpsUnifoldDepositTerminalDeliveryContainer />
       <PerpsFloatingChartContainer />
       <GlobalErrorHandlerContainer />

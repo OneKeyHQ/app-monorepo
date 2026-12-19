@@ -105,9 +105,9 @@ import {
 import { capRecentTokenPairsPreservingOrder } from '@onekeyhq/shared/src/utils/swapRecentTokenPairsUtils';
 import { buildSwapTokenSearchRequests } from '@onekeyhq/shared/src/utils/swapTokenSearchRequestUtils';
 import {
+  getPendingTwapCancelTxId,
   getSwapTwapRetainedAllowance,
   getSwapTwapTopUpAmount,
-  isSwapTwapOrderEnded,
   isValidTokenDecimals,
   parseSwapTwapQuote,
   parseTwapOrderToken,
@@ -6842,9 +6842,89 @@ export default class ServiceSwap extends ServiceBase {
     orderId: string;
     cancelTxId: string;
   }) {
-    return this.backgroundApi.simpleDb.swapTwapOrders.patchOrder(orderId, {
-      cancelTxId,
-    });
+    const order = await this.backgroundApi.simpleDb.swapTwapOrders.patchOrder(
+      orderId,
+      {
+        cancelTxId,
+        cancelTxConfirmed: undefined,
+      },
+    );
+    appEventBus.emit(EAppEventBusNames.TwapCancellationChanged, undefined);
+    return order;
+  }
+
+  private async checkTwapCancellation(order: ISwapTwapLocalOrder) {
+    const txId = getPendingTwapCancelTxId(order);
+    if (!txId) return order;
+    const status = await this.twapReceipt(order.networkId, txId, 'cancel');
+    if (
+      status !== ESwapTxHistoryStatus.SUCCESS &&
+      status !== ESwapTxHistoryStatus.FAILED
+    ) {
+      return order;
+    }
+
+    return this.backgroundApi.simpleDb.swapTwapOrders.patchOrder(
+      order.id,
+      (latest) => {
+        if (getPendingTwapCancelTxId(latest) !== txId) return undefined;
+        // Keep the hash until the order index catches up with a successful receipt.
+        if (status === ESwapTxHistoryStatus.SUCCESS) {
+          return { cancelTxConfirmed: true };
+        }
+        return {
+          cancelTxId: undefined,
+          pendingCancelFailures: [
+            ...(latest.pendingCancelFailures ?? []),
+            txId,
+          ],
+        };
+      },
+    );
+  }
+
+  @backgroundMethod()
+  async pollTwapCancellations() {
+    const orders =
+      await this.backgroundApi.simpleDb.swapTwapOrders.getTrackedCancellations();
+    const checked = await Promise.all(
+      orders.map((order) => this.checkTwapCancellation(order)),
+    );
+    return {
+      pending: checked.some(
+        (order) => order && getPendingTwapCancelTxId(order),
+      ),
+      failures: checked.flatMap(
+        (order) =>
+          order?.pendingCancelFailures?.map((txId) => ({
+            orderId: order.id,
+            networkId: order.networkId,
+            txId,
+          })) ?? [],
+      ),
+    };
+  }
+
+  @backgroundMethod()
+  async acknowledgeTwapCancelFailure({
+    orderId,
+    txId,
+  }: {
+    orderId: string;
+    txId: string;
+  }) {
+    await this.backgroundApi.simpleDb.swapTwapOrders.patchOrder(
+      orderId,
+      (latest) => {
+        if (!latest.pendingCancelFailures?.includes(txId)) return undefined;
+        const remaining = latest.pendingCancelFailures.filter(
+          (id) => id !== txId,
+        );
+        return {
+          pendingCancelFailures: remaining.length ? remaining : undefined,
+        };
+      },
+    );
   }
 
   @backgroundMethod()
@@ -7089,12 +7169,6 @@ export default class ServiceSwap extends ServiceBase {
           }
         }
       } else {
-        const cancelId = previous.cancelTxId;
-        const cancelFailed =
-          cancelId?.startsWith('0x') &&
-          !isSwapTwapOrderEnded((indexed ?? previous).lastState?.status) &&
-          (await this.twapReceipt(previous.networkId, cancelId, 'cancel')) ===
-            ESwapTxHistoryStatus.FAILED;
         // A broadcast can predate indexing. Absence alone never proves failure.
         const createStatus =
           !indexed &&
@@ -7107,8 +7181,7 @@ export default class ServiceSwap extends ServiceBase {
                 'create',
               )
             : undefined;
-        if (indexed || cancelFailed || createStatus) {
-          let clearedFailedCancel = false;
+        if (indexed || createStatus) {
           await db.patchOrder(previous.id, (latest) => {
             const patch: Partial<ISwapTwapLocalOrder> = indexed
               ? {
@@ -7123,10 +7196,6 @@ export default class ServiceSwap extends ServiceBase {
                     latest.everActiveOnChain || indexed.everActiveOnChain,
                 }
               : {};
-            if (cancelFailed && latest.cancelTxId === cancelId) {
-              patch.cancelTxId = undefined;
-              clearedFailedCancel = true;
-            }
             if (
               createStatus &&
               latest.createTxId === previous.createTxId &&
@@ -7137,21 +7206,17 @@ export default class ServiceSwap extends ServiceBase {
             }
             return patch;
           });
-          // Only the refresh that persisted the removal of this hash notifies.
-          if (clearedFailedCancel) {
-            void this.backgroundApi.serviceApp
-              .showToast({
-                method: 'error',
-                title: appLocale.intl.formatMessage({
-                  id: ETranslations.swap_twap_cancel_order__title,
-                }),
-                message: appLocale.intl.formatMessage({
-                  id: ETranslations.swap_review_transaction_failed,
-                }),
-              })
-              .catch((error: unknown) =>
-                this.logTwapDiagnostic('cancel-toast', error),
-              );
+        }
+        if (
+          previous.cancelTxId &&
+          indexed?.lastState?.status !== ESwapTwapOrderStatus.CANCELLED
+        ) {
+          const checked = await this.checkTwapCancellation(previous);
+          if (checked?.pendingCancelFailures?.includes(previous.cancelTxId)) {
+            appEventBus.emit(
+              EAppEventBusNames.TwapCancellationChanged,
+              undefined,
+            );
           }
         }
       }

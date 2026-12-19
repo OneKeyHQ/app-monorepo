@@ -1,7 +1,10 @@
 import { Mutex } from 'async-mutex';
 
 import { backgroundMethod } from '@onekeyhq/shared/src/background/backgroundDecorators';
-import { isSwapTwapOrderEnded } from '@onekeyhq/shared/src/utils/swapTwapUtils';
+import {
+  getPendingTwapCancelTxId,
+  isSwapTwapOrderEnded,
+} from '@onekeyhq/shared/src/utils/swapTwapUtils';
 import {
   ESwapTwapOrderStatus,
   ESwapTwapPartStatus,
@@ -92,6 +95,12 @@ function fromOrderRow(row: ISwapTwapOrderRow): ISwapTwapLocalOrder | undefined {
   }
 }
 
+function hasCancellationWork(order: ISwapTwapLocalOrder) {
+  return Boolean(
+    getPendingTwapCancelTxId(order) || order.pendingCancelFailures?.length,
+  );
+}
+
 export class SimpleDbEntitySwapTwapOrders {
   private readonly mutex = new Mutex();
 
@@ -101,6 +110,18 @@ export class SimpleDbEntitySwapTwapOrders {
     store: ITableStore<ISwapTwapOrderRow> = swapTwapOrdersTableStore,
   ) {
     this.store = store;
+  }
+
+  async getTrackedCancellations(): Promise<ISwapTwapLocalOrder[]> {
+    const rows = await this.store.list({
+      search: { columns: ['payloadJson'], query: 'cancel' },
+    });
+    const orders: ISwapTwapLocalOrder[] = [];
+    for (const row of rows) {
+      const order = fromOrderRow(row);
+      if (order && hasCancellationWork(order)) orders.push(order);
+    }
+    return orders;
   }
 
   @backgroundMethod()
@@ -153,7 +174,11 @@ export class SimpleDbEntitySwapTwapOrders {
           for (const row of allRows) {
             if (deleteIds.length < excess) {
               const parsed = fromOrderRow(row);
-              if (!parsed || isSwapTwapOrderEnded(parsed.lastState?.status)) {
+              if (
+                !parsed ||
+                (isSwapTwapOrderEnded(parsed.lastState?.status) &&
+                  !hasCancellationWork(parsed))
+              ) {
                 deleteIds.push(row.id);
               }
             }

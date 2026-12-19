@@ -24327,6 +24327,7 @@
     "packages/kit/src/provider/Container/ThirdPartyHardwareUiStateContainer/installLedgerCoreApps.ts": 17501,
     "packages/kit/src/provider/Container/ThirdPartyHardwareUiStateContainer/ledgerCoreAppsReadyUtils.ts": 16757,
     "packages/kit/src/provider/Container/ThirdPartyHardwareUiStateContainer/utils.ts": 7077,
+    "packages/kit/src/provider/Container/TwapCancellationContainer.tsx": 8646,
     "packages/kit/src/provider/Container/VerifyTxContainer/index.tsx": 20804,
     "packages/kit/src/provider/Container/WalletBackupPreCheckContainerLazy.tsx": 3448,
     "packages/kit/src/provider/Container/WalletBackupPreCheckContainerLazy.utils.ts": 4376,

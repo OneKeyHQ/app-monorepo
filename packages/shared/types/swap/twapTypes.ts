@@ -206,6 +206,8 @@ export interface ISwapTwapLocalOrder {
   isBroadcasted?: boolean;
   everActiveOnChain?: boolean;
   cancelTxId?: string;
+  cancelTxConfirmed?: boolean;
+  pendingCancelFailures?: string[];
   lastState?: ISwapTwapOrderState;
   lastStateUpdatedAt?: number;
 }

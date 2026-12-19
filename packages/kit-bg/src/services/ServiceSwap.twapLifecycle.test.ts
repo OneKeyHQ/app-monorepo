@@ -6,8 +6,10 @@ import {
   OneKeyLocalError,
   OneKeyServerApiError,
 } from '@onekeyhq/shared/src/errors';
-import { appLocale } from '@onekeyhq/shared/src/locale/appLocale';
-import { loadLocaleMessages } from '@onekeyhq/shared/src/locale/localeLoaders';
+import {
+  EAppEventBusNames,
+  appEventBus,
+} from '@onekeyhq/shared/src/eventBus/appEventBus';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
   applySwapTwapTerms,
@@ -254,7 +256,6 @@ function createReceipt(order: ISwapTwapLocalOrder, owner = USER_ADDRESS) {
 
 function createService(initialOrders: ISwapTwapLocalOrder[] = []) {
   const ordersById = new Map(initialOrders.map((item) => [item.id, item]));
-  const showToast = jest.fn().mockResolvedValue(undefined);
   const client = axios.create();
   const post = jest.spyOn(client, 'post');
   const getDelegationCode = jest.fn().mockResolvedValue('0x');
@@ -300,7 +301,6 @@ function createService(initialOrders: ISwapTwapLocalOrder[] = []) {
   ) as jest.Mock;
   const service = new ServiceSwap({
     backgroundApi: {
-      serviceApp: { showToast },
       serviceDApp: { proxyRPCCall },
       serviceAccount: {
         getAccountAddressForApi: jest.fn().mockResolvedValue(USER_ADDRESS),
@@ -315,6 +315,7 @@ function createService(initialOrders: ISwapTwapLocalOrder[] = []) {
       simpleDb: {
         swapTwapOrders: {
           getOrders,
+          getTrackedCancellations: async () => Array.from(ordersById.values()),
           getOrder: jest.fn(async (id: string) => ordersById.get(id)),
           upsertOrder: jest.fn(async (order: ISwapTwapLocalOrder) => {
             ordersById.set(order.id, order);
@@ -331,7 +332,6 @@ function createService(initialOrders: ISwapTwapLocalOrder[] = []) {
   return {
     service,
     post,
-    showToast,
     proxyRPCCall,
     patchOrder,
     ordersById,
@@ -342,16 +342,13 @@ function createService(initialOrders: ISwapTwapLocalOrder[] = []) {
 describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
   const scope = { userAddress: USER_ADDRESS };
   const previousBackgroundScope = globalThis.$onekeyIsInBackground;
-  const originalIntl = appLocale.intl;
 
-  beforeAll(async () => {
+  beforeAll(() => {
     globalThis.$onekeyIsInBackground = true;
-    appLocale.setLocale('en-US', await loadLocaleMessages('en-US'));
   });
 
   afterAll(() => {
     globalThis.$onekeyIsInBackground = previousBackgroundScope;
-    appLocale.setLocale(originalIntl.locale, originalIntl.messages);
   });
 
   afterEach(() => {
@@ -1043,11 +1040,36 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
     },
   );
 
+  it.each([
+    ESwapTwapOrderStatus.FILLED,
+    ESwapTwapOrderStatus.PARTIALLY_FILLED,
+    ESwapTwapOrderStatus.EXPIRED,
+    ESwapTwapOrderStatus.CANCELLED,
+  ])(
+    'checks pending cancellation receipts after %s unless cancelled',
+    async (status) => {
+      const { service, post } = createService([
+        buildOrder({ cancelTxId: CANCEL_TX_ID }),
+      ]);
+      post.mockResolvedValueOnce({
+        data: { data: [{ ...flatOrder(), status }] },
+      });
+      const receipt = jest
+        .spyOn(service, 'fetchTxState')
+        .mockResolvedValue({ state: ESwapTxHistoryStatus.FAILED });
+      const [updated] = await service.refreshTwapOrders(scope);
+      const cancelled = status === ESwapTwapOrderStatus.CANCELLED;
+      expect(receipt).toHaveBeenCalledTimes(cancelled ? 0 : 1);
+      expect(updated.lastState?.status).toBe(status);
+      expect(updated.cancelTxId).toBe(cancelled ? CANCEL_TX_ID : undefined);
+    },
+  );
+
   it.each([false, true])(
     'clears and reports a failed cancellation only if still current (replaced=%s)',
     async (replaced) => {
       const order = buildOrder({ cancelTxId: CANCEL_TX_ID });
-      const { service, post, ordersById, showToast } = createService([order]);
+      const { service, post, ordersById } = createService([order]);
       post.mockResolvedValueOnce({ data: { data: [flatOrder()] } });
       const nextId = `0x${'55'.repeat(32)}`;
       const receipt = jest
@@ -1069,13 +1091,15 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
       );
       expect(updated.cancelTxId).toBe(replaced ? nextId : undefined);
       expect(ordersById.get(order.id)?.cancelTxId).toBe(updated.cancelTxId);
-      expect(showToast).toHaveBeenCalledTimes(replaced ? 0 : 1);
+      expect(updated.pendingCancelFailures).toEqual(
+        replaced ? undefined : [CANCEL_TX_ID],
+      );
     },
   );
 
-  it('reports a reverted cancellation once across overlapping wallet and network refreshes', async () => {
+  it('persists one warning across overlapping refreshes and a restart until acknowledged', async () => {
     const order = buildOrder({ cancelTxId: CANCEL_TX_ID });
-    const { service, post, showToast } = createService([order]);
+    const { service, post, ordersById } = createService([order]);
     post.mockResolvedValue({ data: { data: [flatOrder()] } });
     const receipt = jest
       .spyOn(service, 'fetchTxState')
@@ -1085,23 +1109,80 @@ describe('ServiceSwap TWAP cancel DTO and on-chain create lifecycle', () => {
       service.refreshTwapOrders({ ...scope, networkId: order.networkId }),
     ]);
     expect(receipt).toHaveBeenCalledTimes(2);
-    expect(showToast).toHaveBeenCalledTimes(1);
-    expect(showToast).toHaveBeenCalledWith({
-      method: 'error',
-      title: 'Cancel TWAP order',
-      message: 'Transaction failed',
+    const { service: resumed } = createService(Array.from(ordersById.values()));
+    const failure = {
+      orderId: order.id,
+      networkId: order.networkId,
+      txId: CANCEL_TX_ID,
+    };
+    expect(await resumed.pollTwapCancellations()).toEqual({
+      pending: false,
+      failures: [failure],
     });
+    await resumed.acknowledgeTwapCancelFailure(failure);
+    expect((await resumed.pollTwapCancellations()).failures).toEqual([]);
+  });
+
+  it('tracks broadcasts without a list and preserves a retry when acknowledging the first failure', async () => {
+    const order = buildOrder();
+    const { service, ordersById } = createService([order]);
+    const emit = jest.spyOn(appEventBus, 'emit');
+    const receipt = jest
+      .spyOn(service, 'fetchTxState')
+      .mockResolvedValueOnce({ state: ESwapTxHistoryStatus.PENDING })
+      .mockResolvedValue({ state: ESwapTxHistoryStatus.FAILED });
+    await service.markTwapOrderCancelSent({
+      orderId: order.id,
+      cancelTxId: CANCEL_TX_ID,
+    });
+    expect(emit).toHaveBeenCalledWith(
+      EAppEventBusNames.TwapCancellationChanged,
+      undefined,
+    );
+    expect(await service.pollTwapCancellations()).toEqual({
+      pending: true,
+      failures: [],
+    });
+    const { failures } = await service.pollTwapCancellations();
+    expect(failures[0].txId).toBe(CANCEL_TX_ID);
+    const retry = `0x${'55'.repeat(32)}`;
+    await service.markTwapOrderCancelSent({
+      orderId: order.id,
+      cancelTxId: retry,
+    });
+    await service.pollTwapCancellations();
+    await service.acknowledgeTwapCancelFailure(failures[0]);
+    expect(ordersById.get(order.id)?.pendingCancelFailures).toEqual([retry]);
+    expect(receipt).toHaveBeenCalledTimes(3);
+  });
+
+  it('stops polling a successful cancellation while awaiting indexing', async () => {
+    const order = buildOrder({ cancelTxId: CANCEL_TX_ID });
+    const { service, ordersById } = createService([order]);
+    const receipt = jest
+      .spyOn(service, 'fetchTxState')
+      .mockResolvedValue({ state: ESwapTxHistoryStatus.SUCCESS });
+    expect(await service.pollTwapCancellations()).toEqual({
+      pending: false,
+      failures: [],
+    });
+    await service.pollTwapCancellations();
+    expect(receipt).toHaveBeenCalledTimes(1);
+    expect(ordersById.get(order.id)?.cancelTxId).toBe(CANCEL_TX_ID);
   });
 
   it('keeps cancellation pending when the receipt request fails', async () => {
     const order = buildOrder({ cancelTxId: CANCEL_TX_ID });
-    const { service, post, showToast } = createService([order]);
+    const { service, post } = createService([order]);
     post.mockResolvedValueOnce({ data: { data: [flatOrder()] } });
     jest.spyOn(service, 'fetchTxState').mockRejectedValue(new Error('offline'));
     expect(await service.refreshTwapOrders(scope)).toMatchObject([
       { cancelTxId: CANCEL_TX_ID },
     ]);
-    expect(showToast).not.toHaveBeenCalled();
+    expect(await service.pollTwapCancellations()).toEqual({
+      pending: true,
+      failures: [],
+    });
   });
 
   it('tops up one order on top of what the other listed orders still need', async () => {
