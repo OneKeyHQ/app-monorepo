@@ -17,7 +17,7 @@ function isFalsyEnv(value: string | undefined): boolean {
   return value === '0' || value === 'false';
 }
 
-const DEFAULT_ENABLED_TARGETS = new Set<string>();
+const DEFAULT_ENABLED_TARGETS = new Set<string>(['web']);
 
 export function isLavaMoatEnabled(target?: string): boolean {
   if (isTruthyEnv(process.env.ONEKEY_LAVAMOAT)) {
@@ -26,8 +26,8 @@ export function isLavaMoatEnabled(target?: string): boolean {
   if (isFalsyEnv(process.env.ONEKEY_LAVAMOAT)) {
     return false;
   }
-  // All targets remain opt-in via ONEKEY_LAVAMOAT=1 until per-target
-  // Shadow -> Cutover rollout explicitly enables them.
+  // Roll out production LavaMoat to web first; other targets remain opt-in
+  // via ONEKEY_LAVAMOAT=1, and web can still be disabled via ONEKEY_LAVAMOAT=0.
   return target ? DEFAULT_ENABLED_TARGETS.has(target) : false;
 }
 
@@ -50,6 +50,10 @@ export interface IApplyLavaMoatOptions {
   HtmlWebpackPluginInterop?: boolean;
   /** Optional SWC ECMAScript target (e.g. 'es2017') for transpiling the injected SES prelude. */
   swcTarget?: string;
+  /** Optional pre-harden static shim files executed between repairIntrinsics() and hardenIntrinsics(). */
+  staticShims?: string[];
+  /** Split async chunk idmap & policy out of the initial runtime bundle into per-chunk registration callbacks. */
+  splitAsyncPolicy?: boolean;
 }
 
 export const DEFAULT_LAVAMOAT_LOCKDOWN_OPTIONS: ILavaMoatLockdownOptions = {
@@ -90,11 +94,25 @@ export function applyLavaMoatToRspackConfig(
       lockdownWorkerChildCompilations:
         options.lockdownWorkerChildCompilations ?? false,
       ...(options.swcTarget ? { swcTarget: options.swcTarget } : {}),
+      ...(options.staticShims?.length
+        ? { staticShims: options.staticShims }
+        : {}),
+      ...(options.splitAsyncPolicy ? { splitAsyncPolicy: true } : {}),
       lockdown: {
         ...DEFAULT_LAVAMOAT_LOCKDOWN_OPTIONS,
         ...options.lockdown,
       },
     }),
+    // LavaMoat already injects and executes SES repairIntrinsics()/hardenIntrinsics()
+    // in the runtime prelude; replace app-side lazy `require('ses')` with a no-op
+    // stub so initial bundles do not ship a duplicate ~190 KiB copy of `ses`.
+    new rspack.NormalModuleReplacementPlugin(
+      /[/\\]security[/\\]sesHarden[/\\]loadSes(?:\.[jt]s)?$/,
+      path.resolve(
+        REPO_ROOT,
+        'packages/shared/src/security/sesHarden/loadSesNoop.ts',
+      ),
+    ),
   );
 
   let output = config.output;

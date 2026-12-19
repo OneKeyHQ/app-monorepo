@@ -1,5 +1,6 @@
 import { GrpcWebFetchTransport, SuiGrpcClient } from '@mysten/sui/grpc';
 
+import { OneKeyLocalError } from '@onekeyhq/shared/src/errors';
 import { FETCH_LOG_LABEL_OPTION } from '@onekeyhq/shared/src/request/requestConst';
 
 import type { SuiClientTypes } from '@mysten/sui/client';
@@ -9,21 +10,39 @@ export type IOneKeySuiClient = SuiGrpcClient;
 
 const SUI_GRPC_PROXY_PATH_PREFIX = '/wallet/v1/proxy/sui/grpc';
 
-function toRelativeProxyPath(input: RequestInfo | URL): string {
-  let urlString: string;
+function extractInputUrlString(input: RequestInfo | URL): string {
   if (typeof input === 'string') {
-    urlString = input;
-  } else if (input instanceof URL) {
-    urlString = input.href;
+    return input;
+  }
+  if (input instanceof URL) {
+    return input.href;
+  }
+  return input.url;
+}
+
+function toRelativeProxyPath(
+  input: RequestInfo | URL,
+  expectedOrigin?: string,
+  expectedPathPrefix = `${SUI_GRPC_PROXY_PATH_PREFIX}/`,
+): string {
+  const urlString = extractInputUrlString(input);
+  let parsed: URL;
+  if (urlString.startsWith('/') && !urlString.startsWith('//')) {
+    parsed = new URL(urlString, 'https://sui-proxy.onekey.local');
   } else {
-    urlString = input.url;
+    try {
+      parsed = new URL(urlString);
+    } catch {
+      throw new OneKeyLocalError('Invalid Sui Wallet proxy request URL');
+    }
+    if (expectedOrigin && parsed.origin !== expectedOrigin) {
+      throw new OneKeyLocalError('Unexpected Sui Wallet proxy request origin');
+    }
   }
-  try {
-    const parsed = new URL(urlString);
-    return `${parsed.pathname}${parsed.search}`;
-  } catch {
-    return urlString;
+  if (!parsed.pathname.startsWith(expectedPathPrefix)) {
+    throw new OneKeyLocalError('Unexpected Sui Wallet proxy request path');
   }
+  return `${parsed.pathname}${parsed.search}`;
 }
 
 function toAsciiBytes(text: string): Uint8Array {
@@ -93,6 +112,7 @@ function createGrpcWebResponse({
  */
 export function createGrpcWebAxiosFetch(
   axiosClient: AxiosInstance,
+  expectedScope?: { expectedOrigin?: string; expectedPathPrefix?: string },
 ): typeof fetch {
   return (async (input: RequestInfo | URL, init?: RequestInit) => {
     const requestHeaders: Record<string, string> = {};
@@ -101,7 +121,11 @@ export function createGrpcWebAxiosFetch(
     });
 
     const response = await axiosClient.request<string>({
-      url: toRelativeProxyPath(input),
+      url: toRelativeProxyPath(
+        input,
+        expectedScope?.expectedOrigin,
+        expectedScope?.expectedPathPrefix,
+      ),
       method: init?.method ?? 'POST',
       headers: requestHeaders,
       data: init?.body ?? '',
@@ -136,13 +160,18 @@ export function createOneKeySuiProxyClient({
   axiosClient: AxiosInstance;
 }): SuiGrpcClient {
   const normalizedOrigin = walletOrigin.replace(/\/+$/, '');
-  const baseUrl = `${normalizedOrigin}${SUI_GRPC_PROXY_PATH_PREFIX}/${networkId}`;
+  const expectedOrigin = new URL(normalizedOrigin).origin;
+  const proxyPrefix = `${SUI_GRPC_PROXY_PATH_PREFIX}/${networkId}`;
+  const baseUrl = `${normalizedOrigin}${proxyPrefix}`;
   return new SuiGrpcClient({
     network,
     transport: new GrpcWebFetchTransport({
       baseUrl,
       format: 'text',
-      fetch: createGrpcWebAxiosFetch(axiosClient),
+      fetch: createGrpcWebAxiosFetch(axiosClient, {
+        expectedOrigin,
+        expectedPathPrefix: `${proxyPrefix}/`,
+      }),
     }),
   });
 }
@@ -200,6 +229,7 @@ export function createSuiGrpcCustomRpcClient({
 }): SuiGrpcClient {
   let baseUrl = rpcUrl;
   let queryString = '';
+  let parsedBase: URL | null = null;
   try {
     const parsed = new URL(rpcUrl);
     if (parsed.search || parsed.hash) {
@@ -208,15 +238,40 @@ export function createSuiGrpcCustomRpcClient({
       parsed.hash = '';
       baseUrl = parsed.toString();
     }
+    parsedBase = new URL(baseUrl);
   } catch {
     // Keep original rpcUrl so GrpcWebFetchTransport surfaces invalid URLs.
   }
 
+  const expectedBasePath = parsedBase
+    ? parsedBase.pathname.replace(/\/+$/, '')
+    : '';
   const compatibleFetch = createGrpcWebCompatibleFetch(fetchFn);
-  const resolvedFetch: typeof fetch = (input, init) => {
+  const resolvedFetch: typeof fetch = async (input, init) => {
+    const rawTarget = extractInputUrlString(input);
+    if (!parsedBase) {
+      throw new OneKeyLocalError('Invalid Sui custom RPC endpoint URL');
+    }
+    let parsedTarget: URL;
+    try {
+      parsedTarget = new URL(rawTarget);
+    } catch {
+      throw new OneKeyLocalError('Invalid Sui custom RPC request URL');
+    }
+    const pathMatches =
+      expectedBasePath === '' ||
+      parsedTarget.pathname === expectedBasePath ||
+      parsedTarget.pathname.startsWith(`${expectedBasePath}/`);
+    if (parsedTarget.origin !== parsedBase.origin || !pathMatches) {
+      throw new OneKeyLocalError(
+        'Unexpected Sui custom RPC request destination',
+      );
+    }
     const options = { ...init, [FETCH_LOG_LABEL_OPTION]: 'Sui custom RPC' };
     return compatibleFetch(
-      queryString ? appendQueryString(input, queryString) : input,
+      queryString
+        ? appendQueryString(parsedTarget.toString(), queryString)
+        : parsedTarget.toString(),
       options,
     );
   };

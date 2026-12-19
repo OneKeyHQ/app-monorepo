@@ -388,12 +388,145 @@ const MESSAGE_EVENT_REPAIR = `
 })();
 `;
 
+const TIMER_CALLBACK_REPAIR = `
+(() => {
+  const { Object, Reflect, Set, TypeError, WeakMap } = globalThis;
+  const compartmentTimers = new WeakMap();
+
+  function getOwnedTimers(packageCompartmentGlobal, create) {
+    let owned = compartmentTimers.get(packageCompartmentGlobal);
+    if (!owned && create) {
+      owned = new Set();
+      compartmentTimers.set(packageCompartmentGlobal, owned);
+    }
+    return owned;
+  }
+
+  function hasCallableWrapperProperty(value) {
+    return (
+      value !== null &&
+      typeof value === 'object' &&
+      (typeof value.apply === 'function' ||
+        typeof value.call === 'function' ||
+        typeof value.bind === 'function')
+    );
+  }
+
+  function installWrappedCallable(endowments, key, wrappedFn) {
+    const current = endowments[key];
+    if (typeof current === 'function') {
+      endowments[key] = wrappedFn;
+      return;
+    }
+    if (!hasCallableWrapperProperty(current)) {
+      return;
+    }
+    // Preserve least-privilege nested-path object grants (e.g. RxJS
+    // setTimeout.apply / setInterval.apply) by wrapping only the granted
+    // Function.prototype methods on a fresh object.
+    const next = Object.assign({}, current);
+    if (typeof current.apply === 'function') {
+      next.apply = function compartmentTimerApply(thisArg, argArray) {
+        return Reflect.apply(wrappedFn, thisArg, argArray || []);
+      };
+    }
+    if (typeof current.call === 'function') {
+      next.call = function compartmentTimerCall(thisArg, ...args) {
+        return Reflect.apply(wrappedFn, thisArg, args);
+      };
+    }
+    if (typeof current.bind === 'function') {
+      next.bind = function compartmentTimerBind(thisArg, ...boundArgs) {
+        return (...callArgs) =>
+          Reflect.apply(wrappedFn, thisArg, [...boundArgs, ...callArgs]);
+      };
+    }
+    endowments[key] = next;
+  }
+
+  function wrapTimerMethod(timerName, isOneShot) {
+    return (endowments, realGlobal, packageCompartmentGlobal) => {
+      const current = endowments[timerName];
+      const originalTimer =
+        typeof current === 'function' ? current : realGlobal[timerName];
+      if (
+        typeof originalTimer !== 'function' ||
+        (typeof current !== 'function' && !hasCallableWrapperProperty(current))
+      ) {
+        return;
+      }
+      const wrappedTimer = function compartmentTimer(callback, delay, ...args) {
+        if (typeof callback !== 'function') {
+          throw new TypeError(
+            'LavaMoatRspackPlugin: ' + timerName + ' only accepts function callbacks inside a compartment.',
+          );
+        }
+        const owned = getOwnedTimers(packageCompartmentGlobal, true);
+        let timerId;
+        let settled = false;
+        const wrappedCallback = (...cbArgs) => {
+          if (isOneShot) {
+            settled = true;
+            if (timerId !== undefined) {
+              owned.delete(timerId);
+            }
+          }
+          return Reflect.apply(callback, packageCompartmentGlobal, cbArgs);
+        };
+        timerId = Reflect.apply(originalTimer, realGlobal, [
+          wrappedCallback,
+          delay,
+          ...args,
+        ]);
+        if (!settled && timerId !== undefined) {
+          owned.add(timerId);
+        }
+        return timerId;
+      };
+      installWrappedCallable(endowments, timerName, wrappedTimer);
+    };
+  }
+
+  function wrapClearTimerMethod(clearName) {
+    return (endowments, realGlobal, packageCompartmentGlobal) => {
+      const current = endowments[clearName];
+      const originalClear =
+        typeof current === 'function' ? current : realGlobal[clearName];
+      if (
+        typeof originalClear !== 'function' ||
+        (typeof current !== 'function' && !hasCallableWrapperProperty(current))
+      ) {
+        return;
+      }
+      const wrappedClear = function compartmentClearTimer(timerId) {
+        const owned = getOwnedTimers(packageCompartmentGlobal, false);
+        if (!owned || !owned.has(timerId)) {
+          return undefined;
+        }
+        owned.delete(timerId);
+        return Reflect.apply(originalClear, realGlobal, [timerId]);
+      };
+      installWrappedCallable(endowments, clearName, wrappedClear);
+    };
+  }
+
+  exports.setTimeout = wrapTimerMethod('setTimeout', true);
+  exports.setInterval = wrapTimerMethod('setInterval', false);
+  exports.clearTimeout = wrapClearTimerMethod('clearTimeout');
+  exports.clearInterval = wrapClearTimerMethod('clearInterval');
+})();
+`;
+
 const REPAIRS = [
   { target: ['event'], source: EVENT_SETTER_REPAIR },
   { target: ['globalThis'], source: GLOBAL_THIS_REPAIR },
   {
     target: ['MessageEvent', 'addEventListener', 'removeEventListener'],
     source: MESSAGE_EVENT_REPAIR,
+  },
+  {
+    target: ['setTimeout', 'setInterval', 'clearTimeout', 'clearInterval'],
+    source: TIMER_CALLBACK_REPAIR,
   },
 ];
 

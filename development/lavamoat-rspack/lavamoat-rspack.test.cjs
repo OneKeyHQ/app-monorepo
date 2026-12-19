@@ -1494,3 +1494,492 @@ test('runtime-kernel __import__ rejects asynchronously so .catch() handlers catc
     /Dynamic native import\(optional-pkg\) is not permitted/,
   );
 });
+
+test('runtime-kernel registerChunk is append-only and blocks root escalation or policy overwrites', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const kernelSrc = fs.readFileSync(
+    path.join(__dirname, 'runtime-kernel.js'),
+    'utf8',
+  );
+  const hostGlobal = {
+    Object,
+    Proxy,
+    Math,
+    Date,
+    Error,
+    repairIntrinsics: () => {},
+    LAVAMOAT: {
+      root: '0',
+      options: { lockdown: {} },
+      policy: {
+        gs: ['fetch'],
+        resources: {
+          1: { p: [2] },
+        },
+      },
+      idmap: [['1', [100]]],
+      ENUM: {
+        NAME_globalThis: 'gt',
+        NAME_scopeTerminator: 'st',
+        NAME_runtimeHandler: 'rh',
+      },
+      endowmentsToolkit: () => ({
+        getEndowmentsForConfig: () => ({}),
+        copyWrappedGlobals: () => {},
+        getBuiltinForConfig: () => ({}),
+      }),
+    },
+  };
+  hostGlobal.globalThis = hostGlobal;
+  class FakeCompartment {
+    constructor() {
+      this.globalThis = {};
+    }
+  }
+  new Function(
+    'globalThis',
+    'LAVAMOAT',
+    'Compartment',
+    'hardenIntrinsics',
+    kernelSrc,
+  )(hostGlobal, hostGlobal.LAVAMOAT, FakeCompartment, () => {});
+
+  // Register a new async module and resource, while attempting to overwrite
+  // existing module 100 / resource 1 and escalate module 999 to root ('0').
+  hostGlobal.LAVAMOAT.registerChunk(
+    [
+      ['2', [200]],
+      ['2', [100]],
+      ['0', [999]],
+    ],
+    {
+      2: { g: [0], p: [1] },
+      1: { g: [0], p: [999] },
+      0: { g: [0] },
+    },
+  );
+
+  const fakeRequire = (id) => `mod:${id}`;
+  const ctx1 = hostGlobal.LAVAMOAT.defaultExport('1', {
+    __webpack_require__: fakeRequire,
+  });
+  const ctx2 = hostGlobal.LAVAMOAT.defaultExport('2', {
+    __webpack_require__: fakeRequire,
+  });
+
+  // Resource 1 can now import newly registered async module 200 (resource 2).
+  assert.equal(ctx1.rh.__webpack_require__(200), 'mod:200');
+  // Resource 2 got its hydrated globals ('fetch') and can import resource 1 (module 100).
+  assert.equal(hostGlobal.LAVAMOAT.policy.resources['2'].globals.fetch, true);
+  assert.equal(ctx2.rh.__webpack_require__(100), 'mod:100');
+  // Existing resource 1 was NOT overwritten with fetch or package 999.
+  assert.equal(hostGlobal.LAVAMOAT.policy.resources['1'].globals, undefined);
+  assert.throws(
+    () => ctx1.rh.__webpack_require__(999),
+    /is not a known dependency/,
+  );
+  // Root resource '0' was NOT created via registerChunk.
+  assert.equal(hostGlobal.LAVAMOAT.policy.resources['0'], undefined);
+  // Compartment policyRequire never exposes _LR.
+  assert.equal(ctx1.rh.__webpack_require__._LR, undefined);
+});
+
+test('wrapChunkAssets injects _LR delta registration into async webpackChunk.push calls', () => {
+  const src =
+    '(self.webpackChunk=self.webpackChunk||[]).push([[42],{200:function(m,e,r){m.exports=1;}}]);';
+  const assets = { 'async.chunk.js': { source: () => src } };
+  const updatedAssets = {};
+  const compilation = {
+    chunks: [{ files: new Set(['async.chunk.js']) }],
+    updateAsset(name, source) {
+      updatedAssets[name] = source.source().toString();
+    },
+  };
+  const asyncChunkDeltasByFile = new Map([
+    [
+      'async.chunk.js',
+      {
+        deltaIdMap: [[2, [200]]],
+        deltaResources: { 2: { g: [0] } },
+      },
+    ],
+  ]);
+
+  wrapChunkAssets({
+    compilation,
+    assets,
+    moduleAnalysis: {
+      protectableModuleIds: new Set([200]),
+      excludedModuleIds: new Set(),
+      nonJsModuleIds: new Set(),
+      unenforceableModuleIds: [],
+      contextModules: [],
+      moduleIdToMeta: new Map([[200, { isEsm: false, resource: 'a.js' }]]),
+    },
+    identifierLookup: {
+      moduleIdToResourceId: new Map([[200, '2']]),
+    },
+    asyncChunkDeltasByFile,
+  });
+
+  const out = updatedAssets['async.chunk.js'];
+  assert.ok(out, 'async chunk asset should be rewritten');
+  assert.match(out, /function\(__lr\)\{__lr\._LR\(JSON\.parse\(/);
+});
+
+test('runtime-kernel allows reassigning minified module/exports params (e.g. t = e.nmd(t)) while keeping require read-only', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const kernelSrc = fs.readFileSync(
+    path.join(__dirname, 'runtime-kernel.js'),
+    'utf8',
+  );
+  const hostGlobal = {
+    Object,
+    Proxy,
+    Math,
+    Date,
+    Error,
+    repairIntrinsics: () => {},
+    LAVAMOAT: {
+      root: '0',
+      options: { lockdown: {} },
+      policy: { resources: { 1: {} } },
+      idmap: [['1', [100]]],
+      ENUM: {
+        NAME_globalThis: 'gt',
+        NAME_scopeTerminator: 'st',
+        NAME_runtimeHandler: 'rh',
+      },
+      endowmentsToolkit: () => ({
+        getEndowmentsForConfig: () => ({}),
+        copyWrappedGlobals: () => {},
+        getBuiltinForConfig: () => ({}),
+      }),
+    },
+  };
+  hostGlobal.globalThis = hostGlobal;
+  class FakeCompartment {
+    constructor() {
+      this.globalThis = {};
+    }
+  }
+  new Function(
+    'globalThis',
+    'LAVAMOAT',
+    'Compartment',
+    'hardenIntrinsics',
+    kernelSrc,
+  )(hostGlobal, hostGlobal.LAVAMOAT, FakeCompartment, () => {});
+
+  const modObj = { exports: {} };
+  const fakeRequire = () => ({});
+  fakeRequire.nmd = (m) => ({ ...m, loaded: true });
+
+  const ctx = hostGlobal.LAVAMOAT.defaultExport.call(
+    fakeRequire,
+    '1',
+    { t: modObj, r: modObj.exports, e: fakeRequire },
+    modObj,
+  );
+
+  // Simulate strict-mode minified module body executing `t = e.nmd(t)`
+  const fn = new Function(
+    'with(this.st)with(this.rh)with(this.gt){return (()=>{"use strict";t=e.nmd(t);r={ok:true};return {t,r};})()}',
+  );
+  const result = fn.call(ctx);
+  assert.equal(result.t.loaded, true);
+  assert.deepEqual(result.r, { ok: true });
+
+  // Policy require alias `e` must remain read-only after freeze(runtimeHandler)
+  assert.throws(() => {
+    new Function(
+      'with(this.st)with(this.rh)with(this.gt){(()=>{"use strict";e=null;})()}',
+    ).call(ctx);
+  }, TypeError);
+});
+
+test('runtime-kernel guards nullish nested-path endowment shells so optional chaining works', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const kernelSrc = fs.readFileSync(
+    path.join(__dirname, 'runtime-kernel.js'),
+    'utf8',
+  );
+  const makeEndowmentsToolkit = require('lavamoat-core/src/endowmentsToolkit');
+  const hostGlobal = {
+    Object,
+    Proxy,
+    Math,
+    Date,
+    Error,
+    repairIntrinsics: () => {},
+    LAVAMOAT: {
+      root: '0',
+      options: { lockdown: {} },
+      policy: {
+        resources: {
+          1: { globals: { 'expo.isRunningOnQuest': true } },
+          2: { globals: { expo: 'write' } },
+        },
+      },
+      idmap: [],
+      ENUM: {
+        NAME_globalThis: 'gt',
+        NAME_scopeTerminator: 'st',
+        NAME_runtimeHandler: 'rh',
+      },
+      endowmentsToolkit: (opts) => {
+        const tk = makeEndowmentsToolkit(opts);
+        return {
+          ...tk,
+          copyWrappedGlobals: (src, dst) => {
+            Object.defineProperty(dst, 'expo', {
+              get: () => src.expo,
+              set: (v) => {
+                src.expo = v;
+              },
+              enumerable: true,
+              configurable: true,
+            });
+          },
+        };
+      },
+    },
+  };
+  hostGlobal.globalThis = hostGlobal;
+  class FakeCompartment {
+    constructor() {
+      this.globalThis = {};
+    }
+  }
+  new Function(
+    'globalThis',
+    'LAVAMOAT',
+    'Compartment',
+    'hardenIntrinsics',
+    kernelSrc,
+  )(hostGlobal, hostGlobal.LAVAMOAT, FakeCompartment, () => {});
+
+  const ctx = hostGlobal.LAVAMOAT.defaultExport('1', {});
+  // When hostGlobal.expo is undefined, optional chaining must return undefined
+  assert.equal(ctx.gt.expo?.isRunningOnQuest, undefined);
+
+  // When hostGlobal.expo becomes defined later, only the granted leaf is exposed
+  hostGlobal.expo = { isRunningOnQuest: true, secretToken: 'nope' };
+  assert.equal(ctx.gt.expo?.isRunningOnQuest, true);
+  assert.equal(ctx.gt.expo?.secretToken, undefined);
+});
+
+test('timer repair keeps setTimeout/setInterval callbacks inside compartment and blocks string code', () => {
+  const repairCode = buildRepairs({
+    resources: { pkg: { globals: { setTimeout: true, setInterval: true } } },
+  });
+  const exportsObj = {};
+  new Function('exports', repairCode)(exportsObj);
+  assert.equal(typeof exportsObj.setTimeout, 'function');
+  assert.equal(typeof exportsObj.setInterval, 'function');
+
+  const realGlobal = { isRealWindow: true };
+  const compartmentGlobal = { isCompartment: true };
+  const scheduled = [];
+  const endowments = {
+    setTimeout(fn, delay, ...args) {
+      const id = scheduled.length + 1;
+      scheduled.push({ id, fn, delay, args });
+      return id;
+    },
+  };
+
+  exportsObj.setTimeout(endowments, realGlobal, compartmentGlobal);
+
+  // String callbacks must be rejected
+  assert.throws(() => endowments.setTimeout('alert(1)', 0), TypeError);
+
+  // Sloppy-mode function callback must receive compartmentGlobal as `this`, never realGlobal
+  let observedThis;
+  let observedArg;
+  const sloppyCb = new Function(
+    'capture',
+    'return function(arg) { capture(this, arg); };',
+  )((selfVal, arg) => {
+    observedThis = selfVal;
+    observedArg = arg;
+  });
+
+  const timerId = endowments.setTimeout(sloppyCb, 25, 'hello');
+  assert.equal(timerId, 1);
+  assert.equal(scheduled.length, 1);
+  assert.equal(scheduled[0].delay, 25);
+
+  // Simulate host browser invoking callback with realGlobal as receiver
+  scheduled[0].fn.apply(realGlobal, scheduled[0].args);
+  assert.equal(observedThis, compartmentGlobal);
+  assert.equal(observedArg, 'hello');
+});
+
+test('timer repair scopes clearTimeout/clearInterval to the scheduling compartment', () => {
+  const repairCode = buildRepairs({
+    resources: {
+      pkg: {
+        globals: {
+          setTimeout: true,
+          clearTimeout: true,
+          setInterval: true,
+          clearInterval: true,
+        },
+      },
+    },
+  });
+  const exportsObj = {};
+  new Function('exports', repairCode)(exportsObj);
+  assert.equal(typeof exportsObj.clearTimeout, 'function');
+  assert.equal(typeof exportsObj.clearInterval, 'function');
+
+  const realGlobal = { isRealWindow: true };
+  const compA = { name: 'compA' };
+  const compB = { name: 'compB' };
+  let nextId = 100;
+  const scheduled = new Map();
+  const clearedTimeouts = [];
+  const clearedIntervals = [];
+
+  const makeEndowments = (compGlobal) => {
+    const endowments = {
+      setTimeout(fn) {
+        nextId += 1;
+        scheduled.set(nextId, fn);
+        return nextId;
+      },
+      clearTimeout(id) {
+        clearedTimeouts.push(id);
+        scheduled.delete(id);
+      },
+      setInterval(fn) {
+        nextId += 1;
+        scheduled.set(nextId, fn);
+        return nextId;
+      },
+      clearInterval(id) {
+        clearedIntervals.push(id);
+        scheduled.delete(id);
+      },
+    };
+    exportsObj.setTimeout(endowments, realGlobal, compGlobal);
+    exportsObj.clearTimeout(endowments, realGlobal, compGlobal);
+    exportsObj.setInterval(endowments, realGlobal, compGlobal);
+    exportsObj.clearInterval(endowments, realGlobal, compGlobal);
+    return endowments;
+  };
+
+  const endA = makeEndowments(compA);
+  const endB = makeEndowments(compB);
+
+  // Host/wallet timer ID (e.g. ServicePassword expiry timer) not owned by any compartment
+  const walletTimerId = 1;
+  const compATimeoutId = endA.setTimeout(() => {}, 100);
+  const compBTimeoutId = endB.setTimeout(() => {}, 100);
+  const compBIntervalId = endB.setInterval(() => {}, 100);
+
+  // Compartment A cannot cancel wallet timer or Compartment B timers
+  endA.clearTimeout(walletTimerId);
+  endA.clearTimeout(compBTimeoutId);
+  endA.clearInterval(compBIntervalId);
+  assert.deepEqual(clearedTimeouts, []);
+  assert.deepEqual(clearedIntervals, []);
+
+  // Compartment A can cancel its own timer
+  endA.clearTimeout(compATimeoutId);
+  assert.deepEqual(clearedTimeouts, [compATimeoutId]);
+
+  // One-shot setTimeout cleans up ownership after firing
+  const oneShotId = endB.setTimeout(() => {}, 10);
+  scheduled.get(oneShotId)();
+  endB.clearTimeout(oneShotId);
+  assert.deepEqual(clearedTimeouts, [compATimeoutId]);
+
+  // Compartment B can cancel its own interval
+  endB.clearInterval(compBIntervalId);
+  assert.deepEqual(clearedIntervals, [compBIntervalId]);
+});
+
+test('timer repair tracks ownership for nested-path object grants like RxJS setTimeout.apply / setInterval.apply', () => {
+  const repairCode = buildRepairs({
+    resources: {
+      rxjs: {
+        globals: {
+          'setTimeout.apply': true,
+          'setInterval.apply': true,
+          clearTimeout: true,
+          clearInterval: true,
+        },
+      },
+    },
+  });
+  const exportsObj = {};
+  new Function('exports', repairCode)(exportsObj);
+
+  let nextId = 500;
+  const clearedTimeouts = [];
+  const clearedIntervals = [];
+  const realGlobal = {
+    setTimeout() {
+      nextId += 1;
+      return nextId;
+    },
+    setInterval() {
+      nextId += 1;
+      return nextId;
+    },
+    clearTimeout(id) {
+      clearedTimeouts.push(id);
+    },
+    clearInterval(id) {
+      clearedIntervals.push(id);
+    },
+  };
+
+  const rxjsComp = { name: 'rxjs' };
+  const endowments = {
+    setTimeout: {
+      apply: realGlobal.setTimeout.apply.bind(realGlobal.setTimeout),
+    },
+    setInterval: {
+      apply: realGlobal.setInterval.apply.bind(realGlobal.setInterval),
+    },
+    clearTimeout: realGlobal.clearTimeout,
+    clearInterval: realGlobal.clearInterval,
+  };
+
+  exportsObj.setTimeout(endowments, realGlobal, rxjsComp);
+  exportsObj.setInterval(endowments, realGlobal, rxjsComp);
+  exportsObj.clearTimeout(endowments, realGlobal, rxjsComp);
+  exportsObj.clearInterval(endowments, realGlobal, rxjsComp);
+
+  // Least-privilege: object endowments keep only granted method(s)
+  assert.equal(typeof endowments.setTimeout.apply, 'function');
+  assert.equal(endowments.setTimeout.call, undefined);
+  assert.throws(
+    () => endowments.setTimeout.apply(undefined, ['alert(1)', 0]),
+    TypeError,
+  );
+
+  // Timers scheduled via .apply acquire compartment ownership and can be cancelled
+  const timeoutId = endowments.setTimeout.apply(undefined, [() => {}, 50]);
+  const intervalId = endowments.setInterval.apply(undefined, [() => {}, 50]);
+  endowments.clearTimeout(timeoutId);
+  endowments.clearInterval(intervalId);
+  assert.deepEqual(clearedTimeouts, [timeoutId]);
+  assert.deepEqual(clearedIntervals, [intervalId]);
+
+  // Cross-compartment / wallet timer IDs remain blocked even via clearTimeout.apply
+  const clearApplyEndowments = {
+    clearTimeout: {
+      apply: realGlobal.clearTimeout.apply.bind(realGlobal.clearTimeout),
+    },
+  };
+  exportsObj.clearTimeout(clearApplyEndowments, realGlobal, rxjsComp);
+  clearApplyEndowments.clearTimeout.apply(undefined, [1]);
+  assert.deepEqual(clearedTimeouts, [timeoutId]);
+});
