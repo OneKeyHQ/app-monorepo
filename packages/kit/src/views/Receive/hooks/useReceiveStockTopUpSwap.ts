@@ -47,9 +47,10 @@ export function useReceiveStockTopUpSwap(
   );
 
   useLayoutEffect(() => {
-    // The reminder itself blurs the selector. Returning without confirming
-    // cancels that attempt and allows another press.
-    if (isFocused || !attemptRef.current?.confirming) {
+    // Blur is expected only while the reminder is open. On confirmation
+    // we resume checking before closing it, so the return to focus is safe.
+    const attempt = attemptRef.current;
+    if (attempt && (isFocused ? attempt.confirming : !attempt.confirming)) {
       attemptRef.current = undefined;
     }
   }, [isFocused]);
@@ -125,7 +126,7 @@ export function useReceiveStockTopUpSwap(
         payToken: token,
         fromAmount: check ? undefined : request.fromAmount,
       };
-      if (!needsConfirmation) {
+      const continueToSwap = async () => {
         const target = request.stockFunding.twapTarget;
         if (
           check &&
@@ -161,6 +162,9 @@ export function useReceiveStockTopUpSwap(
         }
         attemptRef.current = undefined;
         openSwap(resolved);
+      };
+      if (!needsConfirmation) {
+        await continueToSwap();
         return;
       }
       attempt.confirming = true;
@@ -170,10 +174,10 @@ export function useReceiveStockTopUpSwap(
           storeName: EJotaiContextStoreNames.swapStockFunding,
           token,
           onConfirm: (close) => {
-            if (attemptRef.current !== attempt) return;
-            attemptRef.current = undefined;
+            if (attemptRef.current !== attempt || !attempt.confirming) return;
+            attempt.confirming = false;
             close();
-            openSwap(resolved);
+            void continueToSwap().catch(fail);
           },
         },
       });

@@ -87,6 +87,7 @@ import type {
   ISwapHistoryClearOptions,
 } from '@onekeyhq/shared/src/utils/swapHistoryUtils';
 import {
+  filterSwapIncomingHistory,
   getSwapHistoryDisplayFromAmount,
   getSwapHistoryDisplayToAmount,
   getSwapHistoryOrderKey,
@@ -95,6 +96,7 @@ import {
   isPrivateSendSwapHistoryItem,
   isSamePrivateSendSwapHistoryItem,
   isSwapHistoryTerminalStatus,
+  isSwapMarketHistoryItem,
   matchesPrivateSendHistorySource,
   selectSwapIncomingOrders,
   shouldDeleteSwapHistoryItem,
@@ -6873,19 +6875,41 @@ export default class ServiceSwap extends ServiceBase {
       assertVerifiedTwapNetwork(order.networkId);
       assertVerifiedTwapToken(order.fromToken);
 
-      const incoming = async () =>
-        selectSwapIncomingOrders({
-          swapHistoryPendingList: (await inAppNotificationAtom.get())
-            .swapHistoryPendingList,
-          token: payToken,
-          receiverAddress,
+      const destination = { token: payToken, receiverAddress };
+      const incoming = async () => {
+        const { swapHistoryPendingList } = await inAppNotificationAtom.get();
+        const live = filterSwapIncomingHistory({
+          ...destination,
+          swapHistoryPendingList,
         });
+        // Any credit, including Private Send without a market order ID, can change the deficit.
+        return live.some(
+          (item) => getSwapIncomingFundsPhase(item) === 'pending',
+        )
+          ? undefined
+          : live;
+      };
       const history = await incoming();
-      if (history.some((item) => getSwapIncomingFundsPhase(item) === 'pending'))
-        return undefined;
+      if (!history) return undefined;
+      const arrivals = history.filter(isSwapMarketHistoryItem);
+      // A pending-list sync removes completed orders. Prefer live status when both exist.
+      if (
+        arrivalKeys.some(
+          (key) =>
+            !arrivals.some((entry) => getSwapHistoryOrderKey(entry) === key),
+        )
+      ) {
+        arrivals.push(
+          ...selectSwapIncomingOrders({
+            ...destination,
+            swapHistoryPendingList:
+              await this.backgroundApi.simpleDb.swapHistory.getSwapHistoryList(),
+          }),
+        );
+      }
       const txIds = new Set<string>();
       for (const key of arrivalKeys) {
-        const item = history.find(
+        const item = arrivals.find(
           (entry) => getSwapHistoryOrderKey(entry) === key,
         );
         if (!item || getSwapIncomingFundsPhase(item) !== 'arrived')
@@ -6908,7 +6932,7 @@ export default class ServiceSwap extends ServiceBase {
       assertTwapDecimalsMatch(order.fromToken, decimals);
       const snapshot = await readTwapTopUpDeficit({
         order,
-        owner: identity.owner,
+        identity,
         txIds: [...txIds],
         read: (method, params) =>
           this.readTwapRpc(order.networkId, method, params),

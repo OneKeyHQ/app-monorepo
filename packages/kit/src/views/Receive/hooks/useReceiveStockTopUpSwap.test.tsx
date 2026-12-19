@@ -147,9 +147,9 @@ describe('TWAP funding destination', () => {
     riskLevel: ETokenRiskLevel.MALICIOUS,
   };
 
-  function renderSelector() {
+  function renderSelector(params: IReceiveStockTopUpParams = twap) {
     const hook = renderHook(() =>
-      useReceiveStockTopUpSwap(twap, mockShowError),
+      useReceiveStockTopUpSwap(params, mockShowError),
     );
     return {
       ...hook,
@@ -260,6 +260,50 @@ describe('TWAP funding destination', () => {
       },
     });
   });
+
+  it.each(['confirm', 'cancel', 'leave'] as const)(
+    'checks the deficit only after risk confirmation and ignores a stale result (%s)',
+    async (action) => {
+      mockDetails.mockResolvedValue([destination]);
+      const proof = Promise.withResolvers<IProof>();
+      mockDeficit.mockReturnValue(proof.promise);
+      const { press, rerender } = renderSelector(arrived);
+      await press();
+      expect(mockDeficit).not.toHaveBeenCalled();
+      const { onConfirm } = mockPushModal.mock.calls[0][1].params as {
+        onConfirm: (close: () => void) => void;
+      };
+      mockIsFocused = false;
+      rerender();
+      const close = jest.fn();
+      if (action === 'cancel') {
+        mockIsFocused = true;
+        rerender();
+      }
+      act(() => onConfirm(close));
+      expect(close).toHaveBeenCalledTimes(action === 'cancel' ? 0 : 1);
+      expect(mockDeficit).toHaveBeenCalledTimes(action === 'cancel' ? 0 : 1);
+      mockIsFocused = true;
+      rerender();
+      if (action !== 'cancel') await press();
+      expect(mockPushModal).toHaveBeenCalledTimes(1);
+      if (action === 'leave') {
+        mockIsFocused = false;
+        rerender();
+      }
+      await act(async () => proof.resolve({ deficit: '2.25', blockNumber: 8 }));
+      if (action === 'confirm') {
+        expect(mockVerified).toHaveBeenCalledWith(8);
+        expect(mockPushModal.mock.calls[1][1]).toMatchObject({
+          screen: EModalSwapRoutes.SwapStockFunding,
+          params: { fromAmount: '2.3', importToToken: destination },
+        });
+      } else {
+        expect(mockVerified).not.toHaveBeenCalled();
+        expect(mockPushModal).toHaveBeenCalledTimes(1);
+      }
+    },
+  );
 
   it('allows a fresh check after cancelling the reminder', async () => {
     mockDetails.mockResolvedValue([destination]);

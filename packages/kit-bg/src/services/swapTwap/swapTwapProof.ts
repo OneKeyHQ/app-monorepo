@@ -209,7 +209,7 @@ export function verifyTwapOrder(order: ISwapTwapLocalOrder, proof: ITwapProof) {
         state.t0 !== plan.t0))
   )
     return rejectOrder();
-  return { hash, owner, salt: twapSalt, funder: userAddress };
+  return { hash, owner, salt: twapSalt, funder: userAddress, plan };
 }
 
 // The RPC result determines whether to require a revoke and which epoch it can consume.
@@ -300,20 +300,18 @@ function hasTwapCredit(
 
 export async function readTwapTopUpDeficit({
   order,
-  owner,
+  identity: { owner, plan },
   txIds,
   read,
 }: {
   order: ISwapTwapLocalOrder;
-  owner: string;
+  identity: ReturnType<typeof verifyTwapOrder>;
   txIds: string[];
   read: (
     method: 'eth_getBlockByNumber' | 'eth_call' | 'eth_getTransactionReceipt',
     params: unknown[],
   ) => Promise<unknown>;
 }): Promise<{ blockNumber: number; deficit?: string } | undefined> {
-  if (!order.twapStaticInput) return undefined;
-  const plan = decodeTwapStaticInput(order.twapStaticInput);
   const { t0, t, n } = plan;
   if (
     plan.span !== 0 ||

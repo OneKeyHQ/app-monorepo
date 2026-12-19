@@ -302,29 +302,36 @@ export function getSwapHistoryOrderKey(item: ISwapTxHistory) {
   return item.swapInfo.orderId ?? '';
 }
 
-export function selectSwapIncomingOrders({
-  swapHistoryPendingList,
-  token,
-  receiverAddress,
-}: {
+type ISwapIncomingHistoryParams = {
   swapHistoryPendingList: (ISwapTxHistory | null | undefined)[];
   token?: { networkId?: string; contractAddress?: string };
   receiverAddress?: string;
-}): ISwapTxHistory[] {
+};
+
+export function filterSwapIncomingHistory({
+  swapHistoryPendingList,
+  token,
+  receiverAddress,
+}: ISwapIncomingHistoryParams): ISwapTxHistory[] {
   if (!token?.networkId || !receiverAddress) {
     return [];
   }
+  return swapHistoryPendingList.filter(
+    (item): item is ISwapTxHistory =>
+      !!item &&
+      equalsIgnoreCase(item.txInfo.receiver, receiverAddress) &&
+      equalTokenNoCaseSensitive({
+        token1: item.baseInfo.toToken,
+        token2: token,
+      }),
+  );
+}
+
+export function selectSwapIncomingOrders(params: ISwapIncomingHistoryParams) {
   return orderBy(
-    swapHistoryPendingList.filter(
-      (item): item is ISwapTxHistory =>
-        !!item &&
-        Boolean(getSwapHistoryOrderKey(item)) &&
-        isSwapMarketHistoryItem(item) &&
-        equalsIgnoreCase(item.txInfo.receiver, receiverAddress) &&
-        equalTokenNoCaseSensitive({
-          token1: item.baseInfo.toToken,
-          token2: token,
-        }),
+    filterSwapIncomingHistory(params).filter(
+      (item) =>
+        Boolean(getSwapHistoryOrderKey(item)) && isSwapMarketHistoryItem(item),
     ),
     (item) => item.date.created,
     'desc',
