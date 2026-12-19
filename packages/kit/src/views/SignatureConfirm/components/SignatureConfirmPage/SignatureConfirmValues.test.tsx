@@ -250,6 +250,34 @@ describe('AddressText', () => {
     expect(runs[3]).toEqual(['4fa4e2', '$text']);
   });
 
+  // The colors of an address's two ends while Prime's check has a finding about `found`.
+  const readEndsUnderFinding = (
+    shown: string,
+    found: string,
+    level: EHostSecurityLevel,
+  ) => {
+    const { container, unmount } = render(
+      <WarnedAddressesProvider
+        result={{
+          level,
+          detail: {
+            code: 'checked',
+            features: [
+              { code: 'finding', level, address: found },
+              // A finding about the request as a whole names no address.
+              { code: 'request', level: EHostSecurityLevel.High },
+            ],
+          },
+        }}
+      >
+        <AddressText address={shown} />
+      </WarnedAddressesProvider>,
+    );
+    const runs = readRuns(container);
+    unmount();
+    return [runs[0][1], runs.at(-1)?.[1]];
+  };
+
   it.each([
     ['a red finding', EHostSecurityLevel.High, address, '$text'],
     ['an amber finding', EHostSecurityLevel.Medium, address, '$text'],
@@ -268,27 +296,25 @@ describe('AddressText', () => {
   ])(
     'draws the ends by what Prime’s check says of the address: %s',
     (_name, level, found, color) => {
-      const { container } = render(
-        <WarnedAddressesProvider
-          result={{
-            level,
-            detail: {
-              code: 'checked',
-              features: [
-                { code: 'finding', level, address: found.toUpperCase() },
-                // A finding about the request as a whole names no address.
-                { code: 'request', level: EHostSecurityLevel.High },
-              ],
-            },
-          }}
-        >
-          <AddressText address={address} />
-        </WarnedAddressesProvider>,
+      expect(readEndsUnderFinding(address, found.toUpperCase(), level)).toEqual(
+        [color, color],
       );
-      const runs = readRuns(container);
-      expect([runs[0][1], runs[3][1]]).toEqual([color, color]);
     },
   );
+
+  it('tells base58 addresses apart by case, unlike hex ones', () => {
+    const base58 = 'So11111111111111111111111111111111111111112';
+    expect(
+      readEndsUnderFinding(base58, base58, EHostSecurityLevel.High),
+    ).toEqual(['$text', '$text']);
+    expect(
+      readEndsUnderFinding(
+        base58,
+        base58.toLowerCase(),
+        EHostSecurityLevel.High,
+      ),
+    ).toEqual(['$textInteractive', '$textInteractive']);
+  });
 });
 
 describe('shortenLightningInvoice', () => {

@@ -25,6 +25,7 @@ import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
 import { EHostSecurityLevel } from '@onekeyhq/shared/types/discovery';
 import type { ITransactionSecurityCheckResult } from '@onekeyhq/shared/types/transactionSecurity';
 
+import { isSameAddress } from '../../pageModel/signatureConfirmPageModel';
 import {
   useConfirmValueSize,
   useIsConfirmWide,
@@ -85,11 +86,9 @@ export function shortenLightningInvoice({
   });
 }
 
-// The addresses Prime's check warns about, in lower case. Its findings stand in the card at the page's foot, so a row
-// with one of these addresses learns of it here.
-const WarnedAddressesContext = createContext<ReadonlySet<string> | undefined>(
-  undefined,
-);
+// The addresses Prime's check warns about. Its findings stand in the card at the page's foot, so a row with one of these
+// addresses learns of it here.
+const WarnedAddressesContext = createContext<string[] | undefined>(undefined);
 
 export function WarnedAddressesProvider({
   result,
@@ -101,14 +100,12 @@ export function WarnedAddressesProvider({
   const features = result?.detail.features;
   const addresses = useMemo(
     () =>
-      new Set(
-        features?.flatMap(({ level, address }) =>
-          address &&
-          (level === EHostSecurityLevel.High ||
-            level === EHostSecurityLevel.Medium)
-            ? [address.toLowerCase()]
-            : [],
-        ),
+      features?.flatMap(({ level, address }) =>
+        address &&
+        (level === EHostSecurityLevel.High ||
+          level === EHostSecurityLevel.Medium)
+          ? [address]
+          : [],
       ),
     [features],
   );
@@ -122,7 +119,9 @@ export function WarnedAddressesProvider({
 // Whether an address has a warning: one its caller knows of (a risk tag, the finding it is shown in) or one of Prime's.
 export function useIsFlaggedAddress(address: string, isFlagged?: boolean) {
   const warned = useContext(WarnedAddressesContext);
-  return Boolean(isFlagged || warned?.has(address.toLowerCase()));
+  return Boolean(
+    isFlagged || warned?.some((item) => isSameAddress(item, address)),
+  );
 }
 
 // Every address reads one way: the ends people compare in green, as the Receive page writes one (OK-69803), and the

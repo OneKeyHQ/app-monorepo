@@ -330,7 +330,7 @@ type IAddressPlace =
     }
   | { place: 'contract' };
 
-function isSameAddress(a: string | undefined, b: string | undefined) {
+export function isSameAddress(a: string | undefined, b: string | undefined) {
   if (!a || !b) {
     return false;
   }
