@@ -186,6 +186,24 @@ describe('useStripAutoAdvancePause', () => {
     expect(paused).toBe(false);
   });
 
+  it('holds while it is pressed, by a finger too, until that lifts anywhere', () => {
+    const { getByText } = render(<Strip />);
+    // A drag inside keeps the event from bubbling up.
+    getByText('inside').addEventListener('pointerdown', (event) =>
+      event.stopPropagation(),
+    );
+    ['pointerup', 'pointercancel'].forEach((end) => {
+      act(() => {
+        getByText('inside').dispatchEvent(pointer('pointerdown', 'touch'));
+      });
+      expect(paused).toBe(true);
+      act(() => {
+        document.dispatchEvent(pointer(end, 'touch'));
+      });
+      expect(paused).toBe(false);
+    });
+  });
+
   it('holds while keyboard focus is inside', () => {
     const { getByText } = render(<Strip />);
     act(() => getByText('inside').focus());

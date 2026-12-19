@@ -715,6 +715,9 @@ const STACK_HEADER_GAP = 20;
 // (px/ms), sends the card on; anything less settles it back.
 const STACK_SWIPE_RATIO = 0.2;
 const STACK_FLICK_SPEED = 0.5;
+// A pointer still for this long before its release placed the card; it didn't
+// throw it. (Gesture-handler pans account for it themselves.)
+const STACK_STILL_MS = 90;
 const STACK_DRAG_START = 6;
 // Movement past this ends a press as a drag, so it does not open the banner.
 const STACK_TAP_SLOP = 5;
@@ -1324,30 +1327,8 @@ function BannerStack({
     );
     return () => subscription.remove();
   }, []);
+  // Phones: a finger is on the deck.
   const [touched, setTouched] = useState(false);
-  const [rootNode, setRootNode] = useState<HTMLElement | null>(null);
-  const rootRef = useCallback(
-    (node: unknown) => {
-      pauseRef(node);
-      setRootNode(node as HTMLElement | null);
-    },
-    [pauseRef],
-  );
-  // Web: the drag handling below keeps pointer events to itself, so a press
-  // is caught on the way down; a release anywhere ends it.
-  useEffect(() => {
-    if (!rootNode || platformEnv.isNative) return undefined;
-    const down = () => setTouched(true);
-    const up = () => setTouched(false);
-    rootNode.addEventListener('pointerdown', down, true);
-    globalThis.addEventListener('pointerup', up, true);
-    globalThis.addEventListener('pointercancel', up, true);
-    return () => {
-      rootNode.removeEventListener('pointerdown', down, true);
-      globalThis.removeEventListener('pointerup', up, true);
-      globalThis.removeEventListener('pointercancel', up, true);
-    };
-  }, [rootNode]);
   const paused =
     pausedOnStack || touched || !appActive || !screenFocused || appLocked;
   const [stoppedVisit, setStoppedVisit] = useState<number>();
@@ -1800,7 +1781,10 @@ function BannerStack({
     const onUp = (event: PointerEvent) => {
       if (!active) return;
       active = false;
-      if (moved) dragRef.current.onDragEnd(event.clientX - startX, vx);
+      const still = event.timeStamp - lastT > STACK_STILL_MS;
+      if (moved) {
+        dragRef.current.onDragEnd(event.clientX - startX, still ? 0 : vx);
+      }
     };
     const onCancel = () => {
       if (!active) return;
@@ -2097,7 +2081,7 @@ function BannerStack({
               onTouchEnd: () => setTouched(false),
               onTouchCancel: () => setTouched(false),
             }
-          : { ref: rootRef })}
+          : { ref: pauseRef })}
       >
         {deck ? (
           <Stack

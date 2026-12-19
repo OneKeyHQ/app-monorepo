@@ -100,7 +100,7 @@ export function runStackMoves(
 }
 
 // Whether the strip should hold its banner for now: while the pointer or the
-// keyboard focus is on it, while the page is hidden or the window is in the
+// keyboard focus is on it or it is pressed, while the page is hidden or the window is in the
 // background, and while less than half of it is in view. Phones have no such
 // view of the page: there the home pager says when its header, which the
 // banners sit in, rests at the top, and scrolled away from it they hold.
@@ -119,6 +119,7 @@ export function useStripAutoAdvancePause() {
   const [node, setNode] = useState<HTMLElement | null>(null);
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
+  const [pressed, setPressed] = useState(false);
   const [offscreen, setOffscreen] = useState(false);
   const [away, setAway] = useState(isAway);
   // Nothing said yet, or no pager (web), holds nothing.
@@ -138,6 +139,14 @@ export function useStripAutoAdvancePause() {
         setFocused(false);
       }
     };
+    // A release opens the banner it lands on, so it must still be the one the
+    // press began on. Caught on the way down, as a drag inside keeps pointer
+    // events to itself; a release anywhere ends it.
+    const onDown = () => setPressed(true);
+    const onUp = () => setPressed(false);
+    node.addEventListener('pointerdown', onDown, true);
+    node.ownerDocument.addEventListener('pointerup', onUp, true);
+    node.ownerDocument.addEventListener('pointercancel', onUp, true);
     node.addEventListener('pointerenter', onEnter);
     node.addEventListener('pointerleave', onLeave);
     node.addEventListener('focusin', onFocusIn);
@@ -151,6 +160,9 @@ export function useStripAutoAdvancePause() {
           );
     observer?.observe(node);
     return () => {
+      node.removeEventListener('pointerdown', onDown, true);
+      node.ownerDocument.removeEventListener('pointerup', onUp, true);
+      node.ownerDocument.removeEventListener('pointercancel', onUp, true);
       node.removeEventListener('pointerenter', onEnter);
       node.removeEventListener('pointerleave', onLeave);
       node.removeEventListener('focusin', onFocusIn);
@@ -158,6 +170,7 @@ export function useStripAutoAdvancePause() {
       observer?.disconnect();
       setHovered(false);
       setFocused(false);
+      setPressed(false);
       setOffscreen(false);
     };
   }, [node]);
@@ -179,7 +192,7 @@ export function useStripAutoAdvancePause() {
   }, []);
   return {
     ref,
-    paused: hovered || focused || offscreen || away || scrolledAway,
+    paused: hovered || focused || pressed || offscreen || away || scrolledAway,
   };
 }
 
