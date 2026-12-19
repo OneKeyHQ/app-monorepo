@@ -1391,29 +1391,43 @@ function BannerStack({
     });
   }, [motionOf, rise, visit]);
 
-  // Cards that change places outside a swap or a close move to their new
-  // places: a banner listed or gone, the previous one coming up under a drag
-  // to the right.
+  // Moves the cards that are not at their places there: a banner listed or
+  // gone, the previous one coming up under a drag to the right.
+  const moveToPlaces = useCallback(
+    (cards: IWalletBanner[], atOnce: boolean) => {
+      cards.forEach((item, place) => {
+        const was = placed.current.get(item.id);
+        if (was === place) return;
+        placed.current.set(item.id, place);
+        const { base } = motionOf(item.id, place);
+        if (was === undefined || atOnce) base.setValue(place);
+        else {
+          stackMoveTo(base, place, STACK_REORDER_MS, STACK_EASE_MOVE).forEach(
+            (move) => move.start(),
+          );
+        }
+      });
+    },
+    [motionOf],
+  );
   useLayoutEffect(() => {
     if (busy.current) return;
-    const atOnce = jump.current || reduceMotion;
+    const atOnce = jump.current || !!reduceMotion;
     jump.current = false;
-    visual.forEach((item, place) => {
-      const motion = motionOf(item.id, place);
-      const was = placed.current.get(item.id);
-      if (was === place) return;
-      placed.current.set(item.id, place);
-      if (was === undefined || atOnce) motion.base.setValue(place);
-      else {
-        stackMoveTo(
-          motion.base,
-          place,
-          STACK_REORDER_MS,
-          STACK_EASE_MOVE,
-        ).forEach((move) => move.start());
-      }
-    });
-  }, [motionOf, reduceMotion, visual]);
+    moveToPlaces(visual, atOnce);
+  }, [moveToPlaces, reduceMotion, visual]);
+  // Ends a swap, a step or a close, which place the cards themselves, and
+  // catches up with what was listed or went meanwhile.
+  const release = useCallback(
+    (closedId?: string) => {
+      busy.current = false;
+      moveToPlaces(
+        visualRef.current.filter(({ id }) => id !== closedId),
+        !!reduceMotion,
+      );
+    },
+    [moveToPlaces, reduceMotion],
+  );
 
   // How far the cards behind have risen with the front card `x` aside.
   const risenAt = useCallback(
@@ -1484,9 +1498,9 @@ function BannerStack({
     });
     runStackMoves(moves, () => {
       setTuck(undefined);
-      busy.current = false;
+      release();
     });
-  }, [motionOf]);
+  }, [motionOf, release]);
   useLayoutEffect(() => {
     const pending = pendingSwap.current;
     if (!pending?.asked || pending.drawn || tuck?.id !== pending.id) return;
@@ -1605,14 +1619,14 @@ function BannerStack({
         const to = nextFor('left');
         if (!to) {
           setGhost(undefined);
-          busy.current = false;
+          release();
           return;
         }
         ghostSwitch.current = true;
         show(to.id);
       });
     });
-  }, [ghostFade, nextFor, reduceMotion, show]);
+  }, [ghostFade, nextFor, reduceMotion, release, show]);
   useLayoutEffect(() => {
     if (!ghostSwitch.current) return;
     ghostSwitch.current = false;
@@ -1640,9 +1654,9 @@ function BannerStack({
     });
     runStackMoves(moves, () => {
       setGhost(undefined);
-      busy.current = false;
+      release();
     });
-  }, [ghost, ghostFade, motionOf, visual]);
+  }, [ghost, ghostFade, motionOf, release, visual]);
 
   // A drag that did not go far enough settles back.
   const settle = useCallback(() => {
@@ -1861,11 +1875,11 @@ function BannerStack({
     if (!order.some((banner) => banner.id !== foldItem.current?.id)) return;
     endFoldMotion.current?.();
     endFoldMotion.current = undefined;
+    release(foldItem.current?.id);
     foldItem.current = undefined;
-    busy.current = false;
     setFolding(false);
     setFolded(false);
-  }, [folded, order]);
+  }, [folded, order, release]);
 
   // The closed card lifts and fades in place while the cards behind rise
   // into its place at once; the band keeps its height. The banner after it
@@ -1895,7 +1909,7 @@ function BannerStack({
       });
       const done = () => {
         motions.current.delete(item.id);
-        busy.current = false;
+        release(item.id);
       };
       // Reduced motion: it only fades.
       const leave = [
@@ -1914,24 +1928,14 @@ function BannerStack({
           setFolding(true);
           return;
         }
-        left.forEach((other, place) => {
-          if (placed.current.get(other.id) === place) return;
-          placed.current.set(other.id, place);
-          const { base } = motionOf(other.id, place);
-          if (reduceMotion) base.setValue(place);
-          else {
-            stackMoveTo(base, place, STACK_MOVE_MS, STACK_EASE_MOVE).forEach(
-              (move) => move.start(),
-            );
-          }
-        });
+        moveToPlaces(left, !!reduceMotion);
         if (left[0]) show(left[0].id);
         handleDismiss(item);
         if (!rises.length) done();
       });
       if (rises.length) runStackMoves(rises, done);
     },
-    [handleDismiss, motionOf, reduceMotion, show],
+    [handleDismiss, motionOf, moveToPlaces, reduceMotion, release, show],
   );
 
   useAutoAdvanceTimer({
