@@ -296,6 +296,9 @@ export type ILocalWalletCapability = {
     // cleanupAccountIds. A pending App Reset wipe skips a network with any.
     storedAccountIds?: string[];
   }>;
+  getBalanceRefreshAliases?: (params: {
+    accountIds: string[];
+  }) => Promise<string[]>;
   getAccountAliases: (params: { accountId: string }) => Promise<string[]>;
   getChainTip: () => Promise<number | null>;
   // Latest height for validating typed input (node today, backend later); must not load the scanner.

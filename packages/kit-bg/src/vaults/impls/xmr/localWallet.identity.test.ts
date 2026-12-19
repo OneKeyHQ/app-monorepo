@@ -235,6 +235,38 @@ beforeEach(() => {
 });
 
 describe('xmr runtime identity named by viewing key', () => {
+  it('finds registered aliases for multiple identities with one key store read', async () => {
+    const { capability, backgroundApi, saveKey, xmr } = createHarness();
+    const independent = 'hd-3--0';
+    const damaged = 'hd-4--0';
+    await saveKey(ALIAS_A, SHARED_KEY);
+    await saveKey(ALIAS_B, SHARED_KEY);
+    await saveKey(independent, 'cc:dd');
+    const keys = backgroundApi.simpleDb.privacyChainKeys;
+    const raw = await keys.getRawData();
+    await keys.setRawData({
+      keys: {
+        ...raw?.keys,
+        [damaged]: {
+          networkId: NETWORK_ID,
+          vkFp: SHARED_FP,
+          sealed: { format: 'plain', value: 'ee:ff' },
+        },
+      },
+    });
+    jest
+      .spyOn(xmr, 'listAccountIds')
+      .mockResolvedValue([ALIAS_A, ALIAS_B, independent, damaged]);
+    const read = jest.spyOn(keys, 'getRawData');
+
+    await expect(
+      capability.getBalanceRefreshAliases?.({
+        accountIds: [ALIAS_A, independent],
+      }),
+    ).resolves.toEqual([ALIAS_A, ALIAS_B, independent]);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
   it('gives two accounts with one view key a single identity', async () => {
     const { capability, saveKey } = createHarness();
     await saveKey(ALIAS_A, SHARED_KEY);

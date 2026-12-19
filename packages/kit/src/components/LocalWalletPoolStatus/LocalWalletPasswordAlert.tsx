@@ -203,14 +203,24 @@ export function LocalWalletPasswordAlert({
       : undefined;
   }, [accountId, networkId, ownerKey]);
   useEffect(() => {
-    const refresh = () => {
+    const refresh = (payload?: {
+      accounts?: { networkId: string; accountId: string }[];
+    }) => {
+      if (
+        payload?.accounts?.length &&
+        !payload.accounts.some(
+          (account) =>
+            account.networkId === networkId && account.accountId === accountId,
+        )
+      )
+        return;
       void run();
     };
     appEventBus.on(EAppEventBusNames.RefreshTokenList, refresh);
     return () => {
       appEventBus.off(EAppEventBusNames.RefreshTokenList, refresh);
     };
-  }, [run]);
+  }, [accountId, networkId, run]);
   const { isVerifying, verify } = useLocalWalletPasswordVerify({
     networkId,
     accountId,

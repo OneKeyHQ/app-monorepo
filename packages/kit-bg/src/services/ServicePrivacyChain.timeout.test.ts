@@ -645,10 +645,12 @@ describe('Privacy password work after a sync turn', () => {
 
   it('uses the unlocked session only for accounts that have work', async () => {
     const doWork = jest.fn(async () => true);
+    const getBalanceRefreshAliases = jest.fn(async () => ['paused-alias']);
     mockGetVault.mockImplementation(
       async ({ accountId }: { accountId: string }) => ({
         localWalletHasPasswordWork: async () => accountId === 'needs',
         localWalletDoPasswordWork: doWork,
+        getLocalWalletCapability: () => ({ getBalanceRefreshAliases }),
       }),
     );
     const { service, promptPasswordVerifyByAccount } = createService(true);
@@ -670,11 +672,54 @@ describe('Privacy password work after a sync turn', () => {
       EAppEventBusNames.LocalWalletBalanceLanded,
       { networkId: 'xmr--0', accountId: 'idle' },
     );
-    expect(emit).toHaveBeenCalledWith(
-      EAppEventBusNames.RefreshTokenList,
-      undefined,
-    );
+    expect(emit).toHaveBeenCalledWith(EAppEventBusNames.RefreshTokenList, {
+      accounts: [
+        { networkId: 'xmr--0', accountId: 'needs' },
+        { networkId: 'xmr--0', accountId: 'paused-alias' },
+      ],
+    });
+    expect(getBalanceRefreshAliases).toHaveBeenCalledTimes(1);
+    expect(getBalanceRefreshAliases).toHaveBeenCalledWith({
+      accountIds: ['needs'],
+    });
     emit.mockRestore();
+  });
+
+  it('publishes completed balances when later password work fails', async () => {
+    const getBalanceRefreshAliases = jest.fn(async () => ['alias']);
+    const doWork = jest
+      .fn(async () => true)
+      .mockResolvedValueOnce(true)
+      .mockRejectedValueOnce(new Error('scan failed'));
+    mockGetVault.mockResolvedValue({
+      localWalletHasPasswordWork: async () => true,
+      localWalletDoPasswordWork: doWork,
+      getLocalWalletCapability: () => ({ getBalanceRefreshAliases }),
+    });
+    const { service, promptPasswordVerifyByAccount } = createService(true);
+    const emit = jest.spyOn(appEventBus, 'emit');
+    const logError = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await expect(
+        service.doLocalWalletPasswordWork({
+          networkId: 'xmr--0',
+          accountIds: ['completed', 'failed'],
+        }),
+      ).resolves.toBe(true);
+      expect(getBalanceRefreshAliases).toHaveBeenCalledWith({
+        accountIds: ['completed'],
+      });
+      expect(emit).toHaveBeenCalledWith(EAppEventBusNames.RefreshTokenList, {
+        accounts: [
+          { networkId: 'xmr--0', accountId: 'completed' },
+          { networkId: 'xmr--0', accountId: 'alias' },
+        ],
+      });
+      expect(promptPasswordVerifyByAccount).not.toHaveBeenCalled();
+    } finally {
+      emit.mockRestore();
+      logError.mockRestore();
+    }
   });
 
   it('skips when every transaction must re-enter the password', async () => {
