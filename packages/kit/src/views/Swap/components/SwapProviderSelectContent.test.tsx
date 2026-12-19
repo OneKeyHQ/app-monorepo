@@ -3,11 +3,13 @@ import {
   type PropsWithChildren,
   type ReactNode,
   type Ref,
+  useEffect,
   useImperativeHandle,
 } from 'react';
 
 import { fireEvent, render, screen, within } from '@testing-library/react';
 
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import type {
   IFetchQuoteResult,
   ISwapToken,
@@ -24,6 +26,7 @@ const token: ISwapToken = {
 };
 
 const mockScrollTo = jest.fn();
+const mockScrollToLocation = jest.fn();
 let mockFetching = false;
 let mockAmount = '5';
 let mockQuotes: IFetchQuoteResult[] = [];
@@ -67,7 +70,15 @@ jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
 }));
 
 jest.mock('@onekeyhq/components', () => {
-  function MockStack({ children }: PropsWithChildren) {
+  function MockStack({
+    children,
+    onLayout,
+  }: PropsWithChildren<{
+    onLayout?: (event: { nativeEvent: { layout: { y: number } } }) => void;
+  }>) {
+    useEffect(() => {
+      onLayout?.({ nativeEvent: { layout: { y: 240 } } });
+    }, [onLayout]);
     return <div>{children}</div>;
   }
   function MockScrollView({
@@ -79,10 +90,14 @@ jest.mock('@onekeyhq/components', () => {
   }
   type ISection = { type: string; data: IFetchQuoteResult[] };
   function MockSectionList({
+    ref,
+    onContentSizeChange,
     sections,
     renderItem,
     renderSectionHeader,
   }: {
+    ref: Ref<{ scrollToLocation: typeof mockScrollToLocation }>;
+    onContentSizeChange: () => void;
     sections: ISection[];
     renderSectionHeader: (props: { section: ISection }) => ReactNode;
     renderItem: (props: {
@@ -91,6 +106,12 @@ jest.mock('@onekeyhq/components', () => {
       index: number;
     }) => ReactNode;
   }) {
+    useImperativeHandle(ref, () => ({
+      scrollToLocation: mockScrollToLocation,
+    }));
+    useEffect(() => {
+      onContentSizeChange();
+    }, [onContentSizeChange]);
     return sections.map((section) => (
       <div key={section.type} data-testid={`section-${section.type}`}>
         {renderSectionHeader({ section })}
@@ -346,4 +367,62 @@ describe('provider panel scroll on quote completion', () => {
       expect(mockScrollTo).not.toHaveBeenCalled();
     }
   });
+});
+
+describe('native provider reveal', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it.each(['picker', 'compact panel'])(
+    'scrolls the native %s once per expansion, including after a refresh',
+    (surface) => {
+      jest.replaceProperty(platformEnv, 'isNative', true);
+      const isPicker = surface === 'picker';
+      const scroll = isPicker ? mockScrollToLocation : mockScrollTo;
+      scroll.mockClear();
+      mockReveal.mockClear();
+      mockFetching = false;
+      mockQuotes = [
+        makeQuote('A', { toAmount: '10' }),
+        makeQuote('B', { toAmount: '9' }),
+        makeQuote('C', { errorMessage: 'unavailable' }),
+      ];
+      const view = () =>
+        isPicker ? (
+          <SwapProviderSelectContent
+            quoteListForDisplay={mockQuotes}
+            currencySymbol="$"
+            onSelectQuote={jest.fn()}
+          />
+        ) : (
+          <SwapProviderListPanel
+            compact
+            hasXmrQuoteAddresses={false}
+            refreshAction={jest.fn()}
+          />
+        );
+      const { rerender } = render(view());
+      const toggle = screen.getByRole('button', { expanded: false });
+      expect(scroll).not.toHaveBeenCalled();
+      fireEvent.click(toggle);
+      expect(scroll).toHaveBeenCalledTimes(1);
+      expect(scroll).toHaveBeenCalledWith(
+        isPicker
+          ? { sectionIndex: 1, animated: true }
+          : { y: 240, animated: true },
+      );
+
+      mockQuotes = [...mockQuotes, makeQuote('D', {})];
+      rerender(view());
+      expect(screen.getByText('D')).toBeTruthy();
+      expect(scroll).toHaveBeenCalledTimes(1);
+      fireEvent.click(toggle);
+      expect(screen.queryByText('D')).toBeNull();
+      expect(scroll).toHaveBeenCalledTimes(1);
+      fireEvent.click(toggle);
+      expect(scroll).toHaveBeenCalledTimes(2);
+      expect(mockReveal).not.toHaveBeenCalled();
+    },
+  );
 });
