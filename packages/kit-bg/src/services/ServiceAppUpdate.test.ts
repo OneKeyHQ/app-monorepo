@@ -7664,4 +7664,125 @@ describe('update self-healing and startup self-check', () => {
       (platformEnv as { version: string | undefined }).version = prevVersion;
     }
   });
+
+  test('fetchAppUpdateInfo reopens a DOWNLOAD_RETRY_EXHAUSTED target and resets attempt budget when server repairs or disables diff, while preserving BOOT_FAILED', async () => {
+    const fullSha = 'a'.repeat(64);
+    const oldDiffSha = 'b'.repeat(64);
+    const fixedDiffSha = 'c'.repeat(64);
+    const future = Date.now() + 3_600_000;
+    const prevVersion = platformEnv.version;
+    const prevBundleVersion = platformEnv.bundleVersion;
+    (platformEnv as { version: string }).version = '1.0.0';
+    (platformEnv as { bundleVersion: string }).bundleVersion = '50';
+
+    try {
+      // Exhaust attempt budget for 1.0.0:60 before simulating diff repair.
+      for (let i = 0; i < 12; i += 1) {
+        // eslint-disable-next-line no-await-in-loop
+        await service.recordDownloadAttempt({ targetKey: '1.0.0:60' });
+      }
+      expect(
+        (await service.getDownloadAttemptBudget({ targetKey: '1.0.0:60' }))
+          .givenUp,
+      ).toBe(true);
+
+      resetAtom({
+        latestVersion: '1.0.0',
+        jsBundleVersion: '60',
+        status: EAppUpdateStatus.verifyASCFailed,
+        updateStrategy: EUpdateStrategy.seamless,
+        updateAt: 0,
+        downloadRetryExhausted: true,
+        freezeUntil: future,
+        ignoredTargets: {
+          '1.0.0:60': {
+            reason: 'DOWNLOAD_RETRY_EXHAUSTED',
+            createdAt: Date.now(),
+            expiresAt: future,
+          },
+          '1.0.0:59': {
+            reason: 'BOOT_FAILED',
+            createdAt: Date.now(),
+            expiresAt: future,
+          },
+        },
+        jsBundle: {
+          downloadUrl: 'https://cdn.onekey.so/full-60.zip',
+          sha256: fullSha,
+          signature: 'full-sig',
+          diffDownloadUrl: 'https://cdn.onekey.so/diff-60-old.zip',
+          diffSha256: oldDiffSha,
+          diffSignature: 'diff-sig-old',
+        },
+        downloadedEvent: {
+          latestVersion: '1.0.0',
+          bundleVersion: '60',
+          downloadUrl: 'https://cdn.onekey.so/full-60.zip',
+          sha256: fullSha,
+          signature: 'full-sig',
+          diffDownloadUrl: 'https://cdn.onekey.so/diff-60-old.zip',
+          diffSha256: oldDiffSha,
+          diffSignature: 'diff-sig-old',
+        },
+      });
+
+      jest.spyOn(service, 'fetchConfig').mockResolvedValueOnce({
+        version: '1.0.0',
+        jsBundleVersion: '60',
+        updateStrategy: EUpdateStrategy.seamless,
+        jsBundle: {
+          downloadUrl: 'https://cdn.onekey.so/full-60.zip',
+          sha256: fullSha,
+          signature: 'full-sig',
+          diffDownloadUrl: 'https://cdn.onekey.so/diff-60-fixed.zip',
+          diffSha256: fixedDiffSha,
+          diffSignature: 'diff-sig-fixed',
+        },
+      });
+
+      const reopened = await service.fetchAppUpdateInfo(true);
+      expect(reopened.status).toBe(EAppUpdateStatus.notify);
+      expect(reopened.downloadRetryExhausted).toBeUndefined();
+      expect(reopened.freezeUntil).toBeUndefined();
+      expect(reopened.ignoredTargets?.['1.0.0:60']).toBeUndefined();
+      expect(reopened.ignoredTargets?.['1.0.0:59']?.reason).toBe('BOOT_FAILED');
+      expect(
+        (await service.getDownloadAttemptBudget({ targetKey: '1.0.0:60' }))
+          .givenUp,
+      ).toBe(false);
+
+      // BOOT_FAILED on the same target must NEVER be cleared by a diff repair.
+      resetAtom({
+        ...reopened,
+        status: EAppUpdateStatus.verifyASCFailed,
+        ignoredTargets: {
+          '1.0.0:60': {
+            reason: 'BOOT_FAILED',
+            createdAt: Date.now(),
+            expiresAt: future,
+          },
+        },
+      });
+      jest.spyOn(service, 'fetchConfig').mockResolvedValueOnce({
+        version: '1.0.0',
+        jsBundleVersion: '60',
+        updateStrategy: EUpdateStrategy.seamless,
+        jsBundle: {
+          downloadUrl: 'https://cdn.onekey.so/full-60.zip',
+          sha256: fullSha,
+          signature: 'full-sig',
+        },
+      });
+
+      const stillBlocked = await service.fetchAppUpdateInfo(true);
+      expect(stillBlocked.status).toBe(EAppUpdateStatus.verifyASCFailed);
+      expect(stillBlocked.ignoredTargets?.['1.0.0:60']?.reason).toBe(
+        'BOOT_FAILED',
+      );
+    } finally {
+      (platformEnv as { version: string | undefined }).version = prevVersion;
+      (platformEnv as { bundleVersion: string | undefined }).bundleVersion =
+        prevBundleVersion;
+    }
+  });
 });

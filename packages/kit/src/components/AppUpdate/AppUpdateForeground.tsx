@@ -444,10 +444,10 @@ export function useAppUpdateForegroundEffects(enabled = true) {
           void backgroundApiProxy.serviceAppUpdate
             .fetchAppUpdateInfo(true)
             .then((response) => {
+              if (cancelled || isShowForceUpdatePreviewPage || !response) {
+                return;
+              }
               if (
-                !cancelled &&
-                !isShowForceUpdatePreviewPage &&
-                response &&
                 response.status !== EAppUpdateStatus.done &&
                 response.status !== EAppUpdateStatus.ready &&
                 isForceUpdateStrategy(response.updateStrategy)
@@ -457,15 +457,34 @@ export function useAppUpdateForegroundEffects(enabled = true) {
                   ...response,
                   isForceUpdate: true,
                 });
+                return;
+              }
+              const { shouldUpdate } = isNeedUpdate({
+                latestVersion: response.latestVersion,
+                jsBundleVersion: response.jsBundleVersion,
+                status: response.status,
+              });
+              const updateStrategy =
+                response.updateStrategy ?? EUpdateStrategy.manual;
+              if (
+                shouldUpdate &&
+                response.status === EAppUpdateStatus.notify &&
+                !isAutoUpdateStrategy(updateStrategy) &&
+                (platformEnv.isNative || platformEnv.isDesktop)
+              ) {
+                scheduleUpdateUi(() => {
+                  showUpdateDialog(false, response);
+                }, 200);
               }
             })
             .catch((syncError: unknown) => {
+              const classified = getUpdateError(syncError, 'download');
+              const httpPart =
+                classified.httpStatus !== undefined
+                  ? ` httpStatus=${classified.httpStatus}`
+                  : '';
               defaultLogger.app.appUpdate.log(
-                `cold-start background sync failed while paused: ${
-                  syncError instanceof Error
-                    ? syncError.message
-                    : String(syncError)
-                }`,
+                `cold-start background sync failed while paused: code=${classified.code}${httpPart}`,
               );
             })
             .finally(releaseStartup);

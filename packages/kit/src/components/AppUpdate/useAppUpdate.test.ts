@@ -5445,6 +5445,93 @@ describe('useDownloadPackage incremental diff orchestration', () => {
     );
   });
 
+  test('cold-start background sync from paused verifyASCFailed shows manual update dialog for a newer manual release and redacts raw sync error text', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const {
+      __resetAppUpdateForegroundForTests,
+      useAppUpdateForegroundEffects,
+    } = require('./AppUpdateForeground') as {
+      __resetAppUpdateForegroundForTests: () => void;
+      useAppUpdateForegroundEffects: (enabled: boolean) => void;
+    };
+    const pausedInfo = {
+      latestVersion: '1.0.0',
+      jsBundleVersion: '59',
+      status: EAppUpdateStatus.verifyASCFailed,
+      updateStrategy: EUpdateStrategy.seamless,
+      updateError: {
+        code: EUpdateErrorCode.networkError,
+        step: 'verifyASC' as const,
+      },
+      downloadedEvent: {
+        latestVersion: '1.0.0',
+        bundleVersion: '59',
+        downloadUrl: 'https://cdn.onekey.so/full.zip',
+        sha256: 'a'.repeat(64),
+        signature: 'full-sig',
+      },
+    };
+    const newerManualInfo = {
+      latestVersion: '2.0.0',
+      status: EAppUpdateStatus.notify,
+      updateStrategy: EUpdateStrategy.manual,
+      downloadUrl: 'https://cdn.onekey.so/app-2.0.0.dmg',
+      sha512: 'f'.repeat(128),
+    };
+
+    // Part 1: newer manual release presents the update dialog while paused target stays untouched.
+    __resetAppUpdateForegroundForTests();
+    mockPlatformEnv.isDesktop = true;
+    setAtom(pausedInfo);
+    svc.reconcileAppShellPackage.mockResolvedValue(pausedInfo);
+    svc.getUpdateInfo.mockResolvedValue(pausedInfo);
+    svc.shouldResumeStalledDownload.mockResolvedValue(null);
+    svc.fetchAppUpdateInfo.mockReset();
+    svc.fetchAppUpdateInfo.mockResolvedValueOnce(newerManualInfo);
+    mockDialogShow.mockClear();
+
+    const first = renderHook(() => useAppUpdateForegroundEffects(true));
+    await act(async () => {
+      await jest.runAllTimersAsync();
+      for (let i = 0; i < 8; i += 1) {
+        // eslint-disable-next-line no-await-in-loop
+        await Promise.resolve();
+      }
+    });
+    first.unmount();
+
+    expect(mockDialogShow).toHaveBeenCalled();
+
+    // Part 2: rejected background sync logs structured error code/status without raw message/URL.
+    __resetAppUpdateForegroundForTests();
+    const logSpy = jest.spyOn(defaultLogger.app.appUpdate, 'log');
+    logSpy.mockClear();
+    svc.fetchAppUpdateInfo.mockRejectedValueOnce(
+      new Error('server error https://cdn.onekey.so/secret.zip?sig=leak123'),
+    );
+
+    const second = renderHook(() => useAppUpdateForegroundEffects(true));
+    await act(async () => {
+      await jest.runAllTimersAsync();
+      for (let i = 0; i < 8; i += 1) {
+        // eslint-disable-next-line no-await-in-loop
+        await Promise.resolve();
+      }
+    });
+    second.unmount();
+
+    const logCalls = logSpy.mock.calls.map((call: unknown[]) =>
+      String(call[0] ?? ''),
+    );
+    logSpy.mockRestore();
+    expect(
+      logCalls.some((msg) =>
+        msg.includes('cold-start background sync failed while paused: code='),
+      ),
+    ).toBe(true);
+    expect(logCalls.some((msg) => msg.includes('leak123'))).toBe(false);
+  });
+
   test('AppUpdateForeground resumes verifyASC when StartAutoDownloadUpdate carries step=verifyASC and resume gate allows it', async () => {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const {

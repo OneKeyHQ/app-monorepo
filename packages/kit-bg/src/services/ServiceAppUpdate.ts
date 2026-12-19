@@ -342,6 +342,29 @@ function normalizeOptionalNumber(value: unknown): number | undefined {
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
+function hasJsBundleDiffRepair(
+  prev: IAppUpdateInfo,
+  nextJsBundle: IResponseAppUpdateInfo['jsBundle'] | undefined,
+): boolean {
+  const prevDiffUrl =
+    prev.downloadedEvent?.diffDownloadUrl ||
+    prev.jsBundle?.diffDownloadUrl ||
+    undefined;
+  if (!prevDiffUrl) return false;
+  const nextDiffUrl = nextJsBundle?.diffDownloadUrl || undefined;
+  if (!nextDiffUrl) return true;
+  const prevDiffSha256 =
+    prev.downloadedEvent?.diffSha256 || prev.jsBundle?.diffSha256 || undefined;
+  const prevDiffSignature =
+    prev.downloadedEvent?.diffSignature ||
+    prev.jsBundle?.diffSignature ||
+    undefined;
+  return (
+    prevDiffSha256 !== (nextJsBundle?.diffSha256 || undefined) ||
+    prevDiffSignature !== (nextJsBundle?.diffSignature || undefined)
+  );
+}
+
 @backgroundClass()
 class ServiceAppUpdate extends ServiceBase {
   private appShellTargetMutex = new Mutex();
@@ -3691,6 +3714,57 @@ class ServiceAppUpdate extends ServiceBase {
               ? String(platformEnv.bundleVersion || '')
               : effectiveJsBundleVersion!,
         });
+        if (
+          (decision.decision === 'jsBundleUpgrade' ||
+            decision.decision === 'jsBundleRollback') &&
+          effectiveJsBundleVersion
+        ) {
+          const prevSnapshot = await appUpdatePersistAtom.get();
+          const isSameFailedBundle =
+            ServiceAppUpdate.FAILED_STATUSES.includes(prevSnapshot.status) &&
+            prevSnapshot.latestVersion === releaseInfo.version &&
+            (prevSnapshot.jsBundleVersion || undefined) ===
+              effectiveJsBundleVersion;
+          if (
+            isSameFailedBundle &&
+            hasJsBundleDiffRepair(prevSnapshot, effectiveJsBundle)
+          ) {
+            const ignoredEntry = prevSnapshot.ignoredTargets?.[targetKey];
+            if (ignoredEntry?.reason !== 'BOOT_FAILED') {
+              if (
+                ignoredEntry?.reason === 'DOWNLOAD_RETRY_EXHAUSTED' ||
+                prevSnapshot.downloadRetryExhausted ||
+                prevSnapshot.freezeUntil
+              ) {
+                failedRecoveryRetryCount.delete(targetKey);
+                await appUpdatePersistAtom.set((prev) => {
+                  const nextIgnored = prev.ignoredTargets
+                    ? { ...prev.ignoredTargets }
+                    : undefined;
+                  if (
+                    nextIgnored &&
+                    nextIgnored[targetKey]?.reason ===
+                      'DOWNLOAD_RETRY_EXHAUSTED'
+                  ) {
+                    delete nextIgnored[targetKey];
+                  }
+                  return {
+                    ...prev,
+                    downloadRetryExhausted: undefined,
+                    freezeUntil: undefined,
+                    ignoredTargets:
+                      nextIgnored && Object.keys(nextIgnored).length > 0
+                        ? nextIgnored
+                        : undefined,
+                  };
+                });
+              }
+              await this.resetDownloadAttemptBudget({
+                targetKey: `${releaseInfo.version}:${effectiveJsBundleVersion}`,
+              });
+            }
+          }
+        }
         blockedByControl = await this.shouldSkipTargetByControl(
           targetKey,
           traceId,
@@ -3859,31 +3933,7 @@ class ServiceAppUpdate extends ServiceBase {
               ) {
                 return true;
               }
-              const prevDiffUrl =
-                prev.downloadedEvent?.diffDownloadUrl ||
-                prev.jsBundle?.diffDownloadUrl ||
-                undefined;
-              const nextDiffUrl =
-                effectiveJsBundle?.diffDownloadUrl || undefined;
-              const prevDiffSha256 =
-                prev.downloadedEvent?.diffSha256 ||
-                prev.jsBundle?.diffSha256 ||
-                undefined;
-              const nextDiffSha256 = effectiveJsBundle?.diffSha256 || undefined;
-              const prevDiffSignature =
-                prev.downloadedEvent?.diffSignature ||
-                prev.jsBundle?.diffSignature ||
-                undefined;
-              const nextDiffSignature =
-                effectiveJsBundle?.diffSignature || undefined;
-              const prevHasDiff = Boolean(prevDiffUrl);
-              const nextHasDiff = Boolean(nextDiffUrl);
-              if (
-                prevHasDiff &&
-                (!nextHasDiff ||
-                  prevDiffSha256 !== nextDiffSha256 ||
-                  prevDiffSignature !== nextDiffSignature)
-              ) {
+              if (hasJsBundleDiffRepair(prev, effectiveJsBundle)) {
                 return true;
               }
               if (
