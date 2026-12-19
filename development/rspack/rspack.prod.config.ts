@@ -141,6 +141,21 @@ export function createProductionConfig({
                 priority: 30,
                 reuseExistingChunk: true,
               },
+              ...(platform === developmentConsts.platforms.desktop
+                ? {
+                    // These form controls are smaller than the desktop split
+                    // threshold. Group by actual consumers so a keypad-only
+                    // route never has to fetch the slider or the full field.
+                    sharedFormControls: {
+                      test: /[\\/](packages[\\/](components[\\/]src[\\/]forms|kit[\\/]src[\\/]components[\\/](AmountInput|AmountKeypad))|node_modules[\\/]@onekeyfe[\\/]react-native-segment-slider)[\\/]/,
+                      chunks: 'async' as const,
+                      minChunks: 2,
+                      minSize: 4096,
+                      priority: 20,
+                      reuseExistingChunk: true,
+                    },
+                  }
+                : {}),
               ...(isWeb
                 ? {
                     dateFnsVendor: {

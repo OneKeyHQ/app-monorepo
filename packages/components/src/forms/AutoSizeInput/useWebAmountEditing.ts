@@ -28,11 +28,47 @@ function select(input: HTMLInputElement, target: ISnapshot) {
   input.setSelectionRange(target.start, target.end);
 }
 
+// The browser can undo several edits together. Move the matching range
+// only after React accepts the browser's resulting value.
+function syncBrowserHistory(history: IHistory, step: IStep, redo: boolean) {
+  const from = redo ? history.future : history.past;
+  const to = redo ? history.past : history.future;
+  const target = redo ? 'after' : 'before';
+  const index = from.findLastIndex(
+    (item) => item[target].value === step.after.value,
+  );
+  if (index >= 0) {
+    for (let i = from.length - 1; i >= index; i -= 1) to.push(from[i]);
+    from.length = index;
+    return;
+  }
+
+  // A browser can split a typing group at a boundary we didn't observe.
+  // Keep the prefix and remember the exact part that the browser moved.
+  const current = from.at(-1);
+  if (current?.group) {
+    current[redo ? 'before' : 'after'] = step.after;
+    to.push(
+      redo
+        ? { before: step.before, after: step.after }
+        : { before: step.after, after: step.before },
+    );
+    if (history.past.length + history.future.length > 100) to.shift();
+  } else {
+    history.past.length = 0;
+    history.future.length = 0;
+  }
+}
+
 // Browser undo cannot cross a controlled replacement. Keep a bounded
 // timeline of accepted edits, grouping consecutive typing or deletions.
 function record(history: IHistory, step: IStep) {
-  const previous = history.past.at(-1);
   const { before, group } = step;
+  if (group === 'historyUndo' || group === 'historyRedo') {
+    syncBrowserHistory(history, step, group === 'historyRedo');
+    return;
+  }
+  const previous = history.past.at(-1);
   if (
     group &&
     previous?.group === group &&
@@ -236,10 +272,21 @@ export function useWebAmountEditing({
           );
       }
     };
+    // Menu commands can emit input without beforeinput. Observe the
+    // browser's committed action before React Native Web calls handleText.
+    const browserInput = ({ inputType }: InputEvent) => {
+      if (inputType === 'historyUndo' || inputType === 'historyRedo') {
+        const before =
+          history.past.at(-1)?.after ?? history.future.at(-1)?.before;
+        if (before) history.browser = { before, group: inputType };
+      }
+    };
+    input.addEventListener('input', browserInput, true);
     input.addEventListener('paste', paste);
     input.addEventListener('keydown', keydown);
     input.addEventListener('beforeinput', beforeInput);
     return () => {
+      input.removeEventListener('input', browserInput, true);
       input.removeEventListener('paste', paste);
       input.removeEventListener('keydown', keydown);
       input.removeEventListener('beforeinput', beforeInput);

@@ -197,3 +197,71 @@ it('uses the rounded amount accepted by the form for undo and redo', () => {
   shortcut(input, 'y');
   expect(read(input)).toEqual(['1234.56', 7, 7]);
 });
+
+function browserHistory(
+  input: HTMLInputElement,
+  inputType: 'historyUndo' | 'historyRedo',
+  value: string,
+) {
+  expect(
+    fireEvent(
+      input,
+      new InputEvent('beforeinput', {
+        inputType,
+        cancelable: true,
+        bubbles: true,
+      }),
+    ),
+  ).toBe(true);
+  fireEvent.input(input, { inputType, target: { value } });
+}
+
+it('retains the original edit across browser undo, redo and a formatted paste', () => {
+  const view = render(<Field initial="" />);
+  const input = view.getByRole('textbox') as HTMLInputElement;
+  insert(input, '5');
+  browserHistory(input, 'historyUndo', '');
+  browserHistory(input, 'historyRedo', '5');
+  input.select();
+  paste(input, '1,000');
+  shortcut(input, 'z');
+  expect(read(input)).toEqual(['5', 0, 1]);
+  shortcut(input, 'z');
+  expect(read(input)).toEqual(['', 0, 0]);
+  shortcut(input, 'y');
+  expect(read(input)).toEqual(['5', 1, 1]);
+  shortcut(input, 'y');
+  expect(read(input)).toEqual(['1000', 4, 4]);
+});
+
+it('keeps earlier edits when a formatted paste replaces browser redo', () => {
+  const view = render(<Field initial="" />);
+  const input = view.getByRole('textbox') as HTMLInputElement;
+  insert(input, '5');
+  input.setSelectionRange(0, 0);
+  insert(input, '4');
+  browserHistory(input, 'historyUndo', '5');
+  input.select();
+  paste(input, '1,000');
+  shortcut(input, 'z');
+  shortcut(input, 'z');
+  expect(read(input)).toEqual(['', 0, 0]);
+  shortcut(input, 'y');
+  shortcut(input, 'y');
+  shortcut(input, 'y');
+  expect(read(input)).toEqual(['1000', 4, 4]);
+});
+
+it('tracks an input-only browser undo that splits a typing group', () => {
+  const view = render(<Field initial="" />);
+  const input = view.getByRole('textbox') as HTMLInputElement;
+  insert(input, '5');
+  insert(input, '6');
+  fireEvent.input(input, { inputType: 'historyUndo', target: { value: '5' } });
+  input.select();
+  paste(input, '1,000');
+  shortcut(input, 'z');
+  expect(read(input)).toEqual(['5', 0, 1]);
+  shortcut(input, 'z');
+  expect(read(input)).toEqual(['', 0, 0]);
+});
