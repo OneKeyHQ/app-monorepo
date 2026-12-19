@@ -7373,4 +7373,295 @@ describe('update self-healing and startup self-check', () => {
       jsBundleDiffSignature: 'diff-sig-v2',
     });
   });
+
+  test('refreshDownloadUrlForRetry counts diff disablement with unchanged usable full URL as refreshed', async () => {
+    const fullSha = 'a'.repeat(64);
+    resetAtom({
+      latestVersion: '1.0.0',
+      jsBundleVersion: '24',
+      jsBundle: {
+        downloadUrl: 'https://cdn.onekey.so/full-same.zip',
+        fileSize: 4096,
+        sha256: fullSha,
+        signature: 'full-sig',
+        diffDownloadUrl: 'https://cdn.onekey.so/diff-dead.zip',
+        diffFileSize: 512,
+        diffSha256: 'b'.repeat(64),
+        diffSignature: 'diff-sig',
+      },
+    });
+    jest
+      .spyOn(service, 'fetchAppUpdateInfo')
+      .mockImplementationOnce(async () => {
+        resetAtom({
+          latestVersion: '1.0.0',
+          jsBundleVersion: '24',
+          jsBundle: {
+            downloadUrl: 'https://cdn.onekey.so/full-same.zip',
+            fileSize: 4096,
+            sha256: fullSha,
+            signature: 'full-sig',
+          },
+        });
+        return service.getUpdateInfo();
+      });
+
+    const refreshed = await service.refreshDownloadUrlForRetry();
+    expect(refreshed.refreshed).toBe(true);
+    expect(refreshed.jsBundleDownloadUrl).toBe(
+      'https://cdn.onekey.so/full-same.zip',
+    );
+    expect(refreshed.jsBundleDiffDownloadUrl).toBeUndefined();
+  });
+
+  test('fetchConfig clears all diff fields when replacement diff metadata omits diffSha256 or diffSignature, but keeps optional diffFileSize', async () => {
+    const fullSha = 'a'.repeat(64);
+    const diffSha = 'b'.repeat(64);
+    const mockGet = jest
+      .fn()
+      .mockResolvedValueOnce({
+        data: {
+          code: 0,
+          data: {
+            version: '1.0.0',
+            jsBundleVersion: '25',
+            updateStrategy: EUpdateStrategy.seamless,
+            jsBundle: {
+              downloadUrl: 'https://cdn.onekey.so/full.zip',
+              fileSize: 4096,
+              sha256: fullSha,
+              signature: 'full-sig',
+              diffDownloadUrl: 'https://cdn.onekey.so/diff-missing-sig.zip',
+              diffSha256: diffSha,
+            },
+          },
+        },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          code: 0,
+          data: {
+            version: '1.0.0',
+            jsBundleVersion: '25',
+            updateStrategy: EUpdateStrategy.seamless,
+            jsBundle: {
+              downloadUrl: 'https://cdn.onekey.so/full.zip',
+              fileSize: 4096,
+              sha256: fullSha,
+              signature: 'full-sig',
+              diffDownloadUrl: 'https://cdn.onekey.so/diff-missing-sha.zip',
+              diffSignature: 'diff-sig',
+            },
+          },
+        },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          code: 0,
+          data: {
+            version: '1.0.0',
+            jsBundleVersion: '25',
+            updateStrategy: EUpdateStrategy.seamless,
+            jsBundle: {
+              downloadUrl: 'https://cdn.onekey.so/full.zip',
+              fileSize: 4096,
+              sha256: fullSha,
+              signature: 'full-sig',
+              diffDownloadUrl: 'https://cdn.onekey.so/diff-complete.zip',
+              diffSha256: diffSha,
+              diffSignature: 'diff-sig',
+            },
+          },
+        },
+      });
+    jest.spyOn(service, 'getClient').mockResolvedValue({
+      get: mockGet,
+    } as never);
+
+    const missingSig = await service.fetchConfig({ force: true });
+    expect(missingSig?.jsBundle?.diffDownloadUrl).toBeUndefined();
+    expect(missingSig?.jsBundle?.diffSha256).toBeUndefined();
+    expect(missingSig?.jsBundle?.diffSignature).toBeUndefined();
+
+    const missingSha = await service.fetchConfig({ force: true });
+    expect(missingSha?.jsBundle?.diffDownloadUrl).toBeUndefined();
+    expect(missingSha?.jsBundle?.diffSha256).toBeUndefined();
+    expect(missingSha?.jsBundle?.diffSignature).toBeUndefined();
+
+    const completeWithoutSize = await service.fetchConfig({ force: true });
+    expect(completeWithoutSize?.jsBundle?.diffDownloadUrl).toBe(
+      'https://cdn.onekey.so/diff-complete.zip',
+    );
+    expect(completeWithoutSize?.jsBundle?.diffSha256).toBe(diffSha);
+    expect(completeWithoutSize?.jsBundle?.diffSignature).toBe('diff-sig');
+    expect(completeWithoutSize?.jsBundle?.diffFileSize).toBeUndefined();
+  });
+
+  test('fetchAppUpdateInfo does not repeatedly reset full-bundle failure when only orphan diffSha256/diffSignature remain without diffDownloadUrl', async () => {
+    const fullSha = 'a'.repeat(64);
+    const diffSha = 'b'.repeat(64);
+    resetAtom({
+      latestVersion: '1.0.0',
+      jsBundleVersion: '26',
+      status: EAppUpdateStatus.verifyASCFailed,
+      updateStrategy: EUpdateStrategy.seamless,
+      updateError: {
+        code: EUpdateErrorCode.integrityFailed,
+        step: 'verifyASC',
+      },
+      jsBundle: {
+        downloadUrl: 'https://cdn.onekey.so/full.zip',
+        fileSize: 4096,
+        sha256: fullSha,
+        signature: 'full-sig',
+        diffSha256: diffSha,
+        diffSignature: 'orphan-diff-sig',
+      },
+    });
+    jest.spyOn(service, 'getClient').mockResolvedValue({
+      get: jest.fn().mockResolvedValue({
+        data: {
+          code: 0,
+          data: {
+            version: '1.0.0',
+            jsBundleVersion: '26',
+            updateStrategy: EUpdateStrategy.seamless,
+            jsBundle: {
+              downloadUrl: 'https://cdn.onekey.so/full.zip',
+              fileSize: 4096,
+              sha256: fullSha,
+              signature: 'full-sig',
+              diffSha256: diffSha,
+              diffSignature: 'orphan-diff-sig',
+            },
+          },
+        },
+      }),
+    } as never);
+
+    const updated = await service.fetchAppUpdateInfo(true);
+    expect(updated.status).toBe(EAppUpdateStatus.verifyASCFailed);
+    expect(updated.jsBundle?.diffDownloadUrl).toBeUndefined();
+    expect(updated.jsBundle?.diffSha256).toBeUndefined();
+    expect(updated.jsBundle?.diffSignature).toBeUndefined();
+  });
+
+  test('2-hour failed recovery timer signals foreground verifyASC resume while preserving verifyASCFailed and downloadedEvent', async () => {
+    jest.useFakeTimers();
+    const emitSpy = jest.spyOn(appEventBus, 'emit');
+    try {
+      const downloadedEvent = {
+        latestVersion: '1.0.0',
+        bundleVersion: '27',
+        downloadUrl: 'https://cdn.onekey.so/full.zip',
+        sha256: 'a'.repeat(64),
+        signature: 'full-sig',
+        diffDownloadUrl: 'https://cdn.onekey.so/diff.zip',
+        diffSha256: 'b'.repeat(64),
+        diffSignature: 'diff-sig',
+      };
+      resetAtom({
+        latestVersion: '1.0.0',
+        jsBundleVersion: '27',
+        status: EAppUpdateStatus.verifyASC,
+        updateStrategy: EUpdateStrategy.seamless,
+        downloadedEvent,
+      });
+
+      await service.verifyASCFailed({
+        code: EUpdateErrorCode.networkError,
+        step: 'verifyASC',
+      });
+      emitSpy.mockClear();
+
+      jest.advanceTimersByTime(2 * 60 * 60 * 1000);
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+
+      const infoAfterTimer = await service.getUpdateInfo();
+      expect(infoAfterTimer.status).toBe(EAppUpdateStatus.verifyASCFailed);
+      expect(infoAfterTimer.downloadedEvent).toEqual(downloadedEvent);
+      expect(emitSpy).toHaveBeenCalledWith(
+        EAppEventBusNames.StartAutoDownloadUpdate,
+        {
+          decision: 'jsBundleVerifyASCRecovery',
+          step: 'verifyASC',
+        },
+      );
+    } finally {
+      emitSpy.mockRestore();
+      jest.useRealTimers();
+    }
+  });
+
+  test('devFetchBundlesForVersion and devSearchBundleByCommit preserve diff metadata returned by utility API', async () => {
+    const diffSha = 'd'.repeat(64);
+    const fullSha = 'e'.repeat(64);
+    const prevVersion = platformEnv.version;
+    (platformEnv as { version: string }).version = '6.9.0';
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const {
+      devSettingsPersistAtom,
+    } = require('../states/jotai/atoms/devSettings');
+    devSettingsPersistAtom.get.mockResolvedValue({
+      enabled: true,
+      settings: {},
+    });
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const {
+      appApiClient,
+    } = require('@onekeyhq/shared/src/appApiClient/appApiClient');
+    const mockBundleGet = jest.fn().mockResolvedValue({
+      data: {
+        code: 0,
+        data: [
+          {
+            bundleVersion: '302',
+            ciBundleVersion: '302',
+            downloadUrl: 'https://cdn.onekey.so/qa-full.zip',
+            sha256: fullSha,
+            fileSize: 4096,
+            diffDownloadUrl: 'https://cdn.onekey.so/qa-diff.zip',
+            diffSha256: diffSha,
+            diffFileSize: 512,
+            commitHash: 'acc25c9420',
+            branch: 'feat/ota-incremental-update',
+            prTitle: 'OTA diff',
+            buildNumber: '2026121801',
+          },
+        ],
+      },
+    });
+    const mockDevClient = {
+      get: mockBundleGet,
+      interceptors: { request: { use: jest.fn() } },
+    };
+    appApiClient.getBasicClient
+      .mockResolvedValueOnce(mockDevClient)
+      .mockResolvedValueOnce(mockDevClient);
+    try {
+      const bundles = await service.devFetchBundlesForVersion('6.9.0');
+      expect(bundles).toHaveLength(1);
+      expect(bundles[0]).toMatchObject({
+        ciBundleVersion: '302',
+        downloadUrl: 'https://cdn.onekey.so/qa-full.zip',
+        sha256: fullSha,
+        fileSize: 4096,
+        diffDownloadUrl: 'https://cdn.onekey.so/qa-diff.zip',
+        diffSha256: diffSha,
+        diffFileSize: 512,
+      });
+
+      const matches = await service.devSearchBundleByCommit('acc25c94');
+      expect(matches).toHaveLength(1);
+      expect(matches[0].bundle).toMatchObject({
+        diffDownloadUrl: 'https://cdn.onekey.so/qa-diff.zip',
+        diffSha256: diffSha,
+        diffFileSize: 512,
+      });
+    } finally {
+      (platformEnv as { version: string | undefined }).version = prevVersion;
+    }
+  });
 });

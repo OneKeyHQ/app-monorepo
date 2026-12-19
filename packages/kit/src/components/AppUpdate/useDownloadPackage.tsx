@@ -68,7 +68,7 @@ const FOREGROUND_VERIFY_STAGE_TIMEOUT_MS = timerUtils.getTimeDurationMs({
 
 const FOREGROUND_STAGE_TIMEOUT_CANCEL_GRACE_MS = 5000;
 
-function withForegroundStageTimeout<T>(
+export function withForegroundStageTimeout<T>(
   operation: Promise<T>,
   step: 'downloadASC' | 'verifyASC' | 'verifyPackage',
   options?: {
@@ -95,10 +95,16 @@ function withForegroundStageTimeout<T>(
         step,
       });
       void (async () => {
+        const graceDeadline =
+          Date.now() + FOREGROUND_STAGE_TIMEOUT_CANCEL_GRACE_MS;
         if (options?.onTimeout) {
+          let cancelPromise: Promise<void>;
           try {
-            await options.onTimeout();
+            cancelPromise = Promise.resolve(options.onTimeout());
           } catch (cancelError) {
+            cancelPromise = Promise.reject(cancelError);
+          }
+          const safeCancel = cancelPromise.catch((cancelError: unknown) => {
             defaultLogger.app.appUpdate.log(
               `withForegroundStageTimeout(${step}): onTimeout cancel failed: ${
                 cancelError instanceof Error
@@ -106,13 +112,20 @@ function withForegroundStageTimeout<T>(
                   : String(cancelError)
               }`,
             );
-          }
-        }
-        if (options?.awaitOperationOnTimeout && !operationDone) {
+          });
           await Promise.race([
-            operationSettled,
+            safeCancel,
             timerUtils.wait(FOREGROUND_STAGE_TIMEOUT_CANCEL_GRACE_MS),
           ]);
+        }
+        if (options?.awaitOperationOnTimeout && !operationDone) {
+          const remainingGraceMs = graceDeadline - Date.now();
+          if (remainingGraceMs > 0) {
+            await Promise.race([
+              operationSettled,
+              timerUtils.wait(remainingGraceMs),
+            ]);
+          }
         }
         reject(timeoutError);
       })();
@@ -671,7 +684,9 @@ export const useDownloadPackage = () => {
   );
 
   const verifyASCInternal = useCallback(async () => {
-    const fileType = await getFileTypeFromUpdateInfo();
+    const preVerifyUpdateInfo =
+      await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+    const fileType = getUpdateFileType(preVerifyUpdateInfo);
     let params: IUpdateDownloadedEvent;
     ensureUpdateAttemptId();
     try {
@@ -742,7 +757,9 @@ export const useDownloadPackage = () => {
                     }
                     if (
                       !refreshed.refreshed ||
-                      !refreshed.jsBundleDownloadUrl
+                      !refreshed.jsBundleDownloadUrl ||
+                      refreshed.jsBundleDownloadUrl ===
+                        activeVerifyParams.downloadUrl
                     ) {
                       return false;
                     }
@@ -760,19 +777,11 @@ export const useDownloadPackage = () => {
         'verifyASC',
         fileType === EUpdateFileType.jsBundle
           ? {
-              onTimeout: async () => {
+              onTimeout: () => {
+                // Abort the retry loop without calling clearDownload(), which
+                // would wipe accumulated resumable partial bytes and the
+                // persisted diff fallback descriptor before a retryable timeout.
                 stageAbortController.abort();
-                await BundleUpdate.clearDownload?.().catch(
-                  (clearError: unknown) => {
-                    defaultLogger.app.appUpdate.log(
-                      `verifyASC timeout clearDownload failed: ${
-                        clearError instanceof Error
-                          ? clearError.message
-                          : String(clearError)
-                      }`,
-                    );
-                  },
-                );
               },
               awaitOperationOnTimeout: true,
             }
@@ -789,10 +798,10 @@ export const useDownloadPackage = () => {
       } else if (
         e instanceof DownloadGaveUpError &&
         (e.reason === 'maxAttempts' || e.reason === 'deadline') &&
-        appUpdateInfo.status === EAppUpdateStatus.verifyASCFailed &&
-        appUpdateInfo.updateError?.step === 'verifyASC'
+        preVerifyUpdateInfo.status === EAppUpdateStatus.verifyASCFailed &&
+        preVerifyUpdateInfo.updateError?.step === 'verifyASC'
       ) {
-        failureSource = createUpdateError(appUpdateInfo.updateError);
+        failureSource = createUpdateError(preVerifyUpdateInfo.updateError);
       }
       const error = getFailure(failureSource, 'verifyASC');
       if (error.code === EUpdateErrorCode.cancelled) {
@@ -831,12 +840,7 @@ export const useDownloadPackage = () => {
       }
       await backgroundApiProxy.serviceAppUpdate.verifyASCFailed(error);
     }
-  }, [
-    getFileTypeFromUpdateInfo,
-    getSkipGPGVerification,
-    recoverAppShellPackage,
-    verifyPackageInternal,
-  ]);
+  }, [getSkipGPGVerification, recoverAppShellPackage, verifyPackageInternal]);
 
   const verifyASC = useCallback(
     () => withDownloadMutex(() => verifyASCInternal()),
@@ -1109,16 +1113,15 @@ export const useDownloadPackage = () => {
                 let refreshedDiffFields: Partial<typeof activeDownloadParams> =
                   {};
                 if (isJsBundle && allowDiff) {
-                  if (refreshed.jsBundleDiffDownloadUrl) {
-                    const nextDiffSha256 =
-                      refreshed.jsBundleDiffSha256 ??
-                      activeDownloadParams.diffSha256;
-                    const nextDiffSignature =
-                      refreshed.jsBundleDiffSignature ??
-                      activeDownloadParams.diffSignature;
-                    const nextDiffFileSize =
-                      refreshed.jsBundleDiffFileSize ??
-                      activeDownloadParams.diffFileSize;
+                  const hasCompleteRefreshedDiff = Boolean(
+                    refreshed.jsBundleDiffDownloadUrl &&
+                    refreshed.jsBundleDiffSha256 &&
+                    refreshed.jsBundleDiffSignature,
+                  );
+                  if (hasCompleteRefreshedDiff) {
+                    const nextDiffSha256 = refreshed.jsBundleDiffSha256;
+                    const nextDiffSignature = refreshed.jsBundleDiffSignature;
+                    const nextDiffFileSize = refreshed.jsBundleDiffFileSize;
                     const diffIdentityChanged =
                       nextDiffSha256 !== activeDownloadParams.diffSha256 ||
                       nextDiffSignature !== activeDownloadParams.diffSignature;
@@ -1146,7 +1149,7 @@ export const useDownloadPackage = () => {
                     };
                   } else if (activeDownloadParams.diffDownloadUrl) {
                     defaultLogger.app.appUpdate.log(
-                      'downloadPackage refreshUrl: server removed diffDownloadUrl, switching retry to full bundle',
+                      'downloadPackage refreshUrl: server removed or returned incomplete diff metadata, switching retry to full bundle',
                     );
                     await BundleUpdate.clearDownload?.().catch(() => undefined);
                     refreshedDiffFields = {

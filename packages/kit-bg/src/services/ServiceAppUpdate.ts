@@ -779,10 +779,16 @@ class ServiceAppUpdate extends ServiceBase {
         if (isRetryableJsBundleVerifyAscFailed) {
           // Preserve verifyASCFailed + downloadedEvent so persisted native/desktop
           // full-bundle fallback state and partial artifacts are resumed directly
-          // via verifyASC instead of restarting downloadPackage().
+          // via verifyASC instead of restarting downloadPackage(). Signal the
+          // foreground so an already-foregrounded app retries without waiting
+          // for an AppState transition or restart.
           defaultLogger.app.appUpdate.log(
-            'Failed recovery: refreshed attempt budget while preserving retryable jsBundle verifyASCFailed state',
+            'Failed recovery: refreshed attempt budget and requesting foreground verifyASC resume while preserving retryable jsBundle verifyASCFailed state',
           );
+          appEventBus.emit(EAppEventBusNames.StartAutoDownloadUpdate, {
+            decision: 'jsBundleVerifyASCRecovery',
+            step: 'verifyASC',
+          });
           return;
         }
         const shouldClearDownload =
@@ -1578,19 +1584,27 @@ class ServiceAppUpdate extends ServiceBase {
           );
           return this.cachedUpdateInfo;
         }
-        if (
-          (normalizedData.jsBundle.diffDownloadUrl &&
-            !normalizedData.jsBundle.diffDownloadUrl.startsWith('https://')) ||
-          (normalizedData.jsBundle.diffSha256 &&
-            !/^[a-fA-F0-9]{64}$/.test(normalizedData.jsBundle.diffSha256)) ||
-          (normalizedData.jsBundle.diffFileSize !== undefined &&
-            (typeof normalizedData.jsBundle.diffFileSize !== 'number' ||
-              !Number.isFinite(normalizedData.jsBundle.diffFileSize) ||
-              normalizedData.jsBundle.diffFileSize <= 0 ||
-              normalizedData.jsBundle.diffFileSize > 512 * 1024 * 1024))
-        ) {
+        const hasAnyDiffField = Boolean(
+          normalizedData.jsBundle.diffDownloadUrl ||
+          normalizedData.jsBundle.diffSha256 ||
+          normalizedData.jsBundle.diffSignature ||
+          normalizedData.jsBundle.diffFileSize !== undefined,
+        );
+        const hasValidCompleteDiffMetadata =
+          typeof normalizedData.jsBundle.diffDownloadUrl === 'string' &&
+          normalizedData.jsBundle.diffDownloadUrl.startsWith('https://') &&
+          typeof normalizedData.jsBundle.diffSha256 === 'string' &&
+          /^[a-fA-F0-9]{64}$/.test(normalizedData.jsBundle.diffSha256) &&
+          typeof normalizedData.jsBundle.diffSignature === 'string' &&
+          normalizedData.jsBundle.diffSignature.trim().length > 0 &&
+          (normalizedData.jsBundle.diffFileSize === undefined ||
+            (typeof normalizedData.jsBundle.diffFileSize === 'number' &&
+              Number.isFinite(normalizedData.jsBundle.diffFileSize) &&
+              normalizedData.jsBundle.diffFileSize > 0 &&
+              normalizedData.jsBundle.diffFileSize <= 512 * 1024 * 1024));
+        if (hasAnyDiffField && !hasValidCompleteDiffMetadata) {
           defaultLogger.app.appUpdate.log(
-            'fetchConfig: invalid jsBundle diff metadata, clearing diff fields',
+            'fetchConfig: invalid or incomplete jsBundle diff metadata, clearing diff fields',
           );
           normalizedData.jsBundle.diffDownloadUrl = undefined;
           normalizedData.jsBundle.diffFileSize = undefined;
@@ -2637,9 +2651,17 @@ class ServiceAppUpdate extends ServiceBase {
       (jsBundleDiffDownloadUrl !== beforeBundleDiffUrl ||
         jsBundleDiffSha256 !== before.jsBundle?.diffSha256 ||
         jsBundleDiffSignature !== before.jsBundle?.diffSignature);
+    const bundleDiffDisabled =
+      Boolean(beforeBundleDiffUrl) &&
+      !jsBundleDiffDownloadUrl &&
+      !!jsBundleDownloadUrl &&
+      jsBundleDownloadUrl.startsWith('https://');
     return {
       refreshed:
-        appUrlRefreshed || bundleUrlRefreshed || bundleDiffUrlRefreshed,
+        appUrlRefreshed ||
+        bundleUrlRefreshed ||
+        bundleDiffUrlRefreshed ||
+        bundleDiffDisabled,
       downloadUrl,
       sha256: appUrlRefreshed ? after.sha256 : undefined,
       sha512: appUrlRefreshed ? after.sha512 : undefined,
@@ -3854,9 +3876,7 @@ class ServiceAppUpdate extends ServiceBase {
                 undefined;
               const nextDiffSignature =
                 effectiveJsBundle?.diffSignature || undefined;
-              const prevHasDiff = Boolean(
-                prevDiffUrl || prevDiffSha256 || prevDiffSignature,
-              );
+              const prevHasDiff = Boolean(prevDiffUrl);
               const nextHasDiff = Boolean(nextDiffUrl);
               if (
                 prevHasDiff &&
@@ -4204,6 +4224,10 @@ class ServiceAppUpdate extends ServiceBase {
       sha256: string;
       signature?: string;
       fileSize: number;
+      diffDownloadUrl?: string;
+      diffSha256?: string;
+      diffFileSize?: number;
+      diffSignature?: string;
       commitHash?: string;
       branch?: string;
       prTitle?: string;
@@ -4222,6 +4246,10 @@ class ServiceAppUpdate extends ServiceBase {
           sha256: string;
           signature?: string;
           fileSize: number;
+          diffDownloadUrl?: string;
+          diffSha256?: string;
+          diffFileSize?: number;
+          diffSignature?: string;
           commitHash?: string;
           branch?: string;
           prTitle?: string;
@@ -4249,6 +4277,18 @@ class ServiceAppUpdate extends ServiceBase {
           sha256: item.sha256,
           signature: item.signature || PLACEHOLDER_SIGNATURE,
           fileSize: item.fileSize,
+          ...(item.diffDownloadUrl !== undefined
+            ? { diffDownloadUrl: item.diffDownloadUrl }
+            : {}),
+          ...(item.diffSha256 !== undefined
+            ? { diffSha256: item.diffSha256 }
+            : {}),
+          ...(item.diffFileSize !== undefined
+            ? { diffFileSize: item.diffFileSize }
+            : {}),
+          ...(item.diffSignature !== undefined
+            ? { diffSignature: item.diffSignature }
+            : {}),
           commitHash: item.commitHash,
           branch: item.branch,
           prTitle: item.prTitle,
@@ -4289,6 +4329,10 @@ class ServiceAppUpdate extends ServiceBase {
         sha256: string;
         signature?: string;
         fileSize: number;
+        diffDownloadUrl?: string;
+        diffSha256?: string;
+        diffFileSize?: number;
+        diffSignature?: string;
         commitHash?: string;
         branch?: string;
         prTitle?: string;

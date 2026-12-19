@@ -615,9 +615,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
         if (cancelled) return;
         if (resumeStep === 'verifyASC') {
           void verifyASC();
-          return;
         }
-        scheduleFetchUpdateInfo();
       } else if (info.status === EAppUpdateStatus.ready) {
         if (isShowForceUpdatePreviewPage) return;
         const fileType = getUpdateFileType(info);
@@ -747,7 +745,30 @@ export function useAppUpdateForegroundEffects(enabled = true) {
   // never starts a second download.
   useEffect(() => {
     if (!enabled) return undefined;
-    const handler = (payload: { decision: string }) => {
+    const handler = (payload: {
+      decision: string;
+      step?: 'downloadPackage' | 'verifyASC';
+    }) => {
+      if (payload?.step === 'verifyASC') {
+        defaultLogger.app.appUpdate.log(
+          `StartAutoDownloadUpdate received → foreground verifyASC (${payload.decision})`,
+        );
+        void (async () => {
+          const info =
+            await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+          if (
+            info.status === EAppUpdateStatus.verifyASCFailed &&
+            getUpdateFileType(info) === EUpdateFileType.jsBundle &&
+            Boolean(info.downloadedEvent) &&
+            Boolean(
+              info.updateError && isRetryableUpdateError(info.updateError),
+            )
+          ) {
+            await verifyASC();
+          }
+        })();
+        return;
+      }
       defaultLogger.app.appUpdate.log(
         `StartAutoDownloadUpdate received → foreground downloadPackage (${payload?.decision})`,
       );
@@ -769,7 +790,7 @@ export function useAppUpdateForegroundEffects(enabled = true) {
     return () => {
       appEventBus.off(EAppEventBusNames.StartAutoDownloadUpdate, handler);
     };
-  }, [downloadPackage, enabled]);
+  }, [downloadPackage, enabled, verifyASC]);
 
   useEffect(() => {
     if (!enabled) return undefined;

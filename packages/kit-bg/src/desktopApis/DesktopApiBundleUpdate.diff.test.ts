@@ -609,6 +609,81 @@ describe('DesktopApiBundleUpdate incremental diff OTA', () => {
     ).toBe(false);
   });
 
+  test('rejects diffSignature signing metadata.json or a digest that disagrees with diff-manifest.json without full fallback', async () => {
+    for (const badCase of ['wrongFileName', 'digestMismatch'] as const) {
+      mockDownloadNodeFile.mockClear();
+      jest.restoreAllMocks();
+      const fixture = buildDiffAndFullFixture();
+      writeLocalBuildFiles(mockAppPath, fixture.reusedFiles);
+
+      mockDownloadNodeFile.mockImplementation(async (opts) => {
+        fs.mkdirSync(path.dirname(opts.targetPath), { recursive: true });
+        fs.writeFileSync(opts.targetPath, fixture.diffZipBuffer);
+        return {
+          filePath: opts.targetPath,
+          totalBytes: fixture.diffZipBuffer.length,
+        };
+      });
+
+      jest
+        .spyOn(openpgp, 'readCleartextMessage')
+        .mockImplementation(async ({ cleartextMessage }) => {
+          if (cleartextMessage === 'SIG_DIFF_MANIFEST') {
+            return makeSignedCleartextMock({
+              fileName:
+                badCase === 'wrongFileName'
+                  ? 'metadata.json'
+                  : 'diff-manifest.json',
+              sha256:
+                badCase === 'wrongFileName'
+                  ? fixture.metadataSha256
+                  : 'f'.repeat(64),
+              appVersion: fixture.appVersion,
+              bundleVersion: fixture.targetBundleVersion,
+            });
+          }
+          if (cleartextMessage === 'SIG_METADATA') {
+            return makeSignedCleartextMock({
+              fileName: 'metadata.json',
+              sha256: fixture.metadataSha256,
+              appVersion: fixture.appVersion,
+              bundleVersion: fixture.targetBundleVersion,
+            });
+          }
+          throw new OneKeyLocalError(
+            `Unexpected signature: ${String(cleartextMessage)}`,
+          );
+        });
+      jest.spyOn(openpgp, 'readKey').mockResolvedValue({} as never);
+      jest.spyOn(openpgp, 'verify').mockResolvedValue({
+        signatures: [{ verified: Promise.resolve(true) }],
+      } as never);
+
+      const params = {
+        latestVersion: fixture.appVersion,
+        bundleVersion: fixture.targetBundleVersion,
+        downloadUrl: 'https://cdn.onekey.test/full.zip',
+        fileSize: fixture.fullZipBuffer.length,
+        sha256: fixture.fullZipSha256,
+        signature: 'SIG_METADATA',
+        diffDownloadUrl: 'https://cdn.onekey.test/diff.zip',
+        diffFileSize: fixture.diffZipBuffer.length,
+        diffSha256: fixture.diffZipSha256,
+        diffSignature: 'SIG_DIFF_MANIFEST',
+      };
+
+      const downloadedEvent = await api.downloadBundle(params);
+      const err = await api
+        .verifyBundleASC(downloadedEvent)
+        .catch((error: unknown) => error);
+      expect(getUpdateError(err, 'verifyASC').code).toBe(
+        EUpdateErrorCode.integrityFailed,
+      );
+      // Must NOT fall back to downloading full bundle on signed diff-manifest rejection.
+      expect(mockDownloadNodeFile).toHaveBeenCalledTimes(1);
+    }
+  });
+
   test('falls back to full bundle on diff download failure unless aborted by clearDownload', async () => {
     const fixture = buildDiffAndFullFixture();
 
