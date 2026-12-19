@@ -607,6 +607,16 @@ export const useDownloadPackage = () => {
   const verifyPackageInternal = useCallback(async () => {
     const appUpdateInfo =
       await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+    if (
+      appUpdateInfo.status === EAppUpdateStatus.notify ||
+      appUpdateInfo.status === EAppUpdateStatus.done ||
+      appUpdateInfo.status === EAppUpdateStatus.ready
+    ) {
+      defaultLogger.app.appUpdate.log(
+        `verifyPackage: skipping stale verification because status=${appUpdateInfo.status}`,
+      );
+      return;
+    }
 
     const fileType = getUpdateFileType(appUpdateInfo);
     const isDesktopPackage =
@@ -721,6 +731,16 @@ export const useDownloadPackage = () => {
   const verifyASCInternal = useCallback(async () => {
     const preVerifyUpdateInfo =
       await backgroundApiProxy.serviceAppUpdate.getUpdateInfo();
+    if (
+      preVerifyUpdateInfo.status === EAppUpdateStatus.notify ||
+      preVerifyUpdateInfo.status === EAppUpdateStatus.done ||
+      preVerifyUpdateInfo.status === EAppUpdateStatus.ready
+    ) {
+      defaultLogger.app.appUpdate.log(
+        `verifyASC: skipping stale verification because status=${preVerifyUpdateInfo.status}`,
+      );
+      return;
+    }
     const fileType = getUpdateFileType(preVerifyUpdateInfo);
     let params: IUpdateDownloadedEvent;
     ensureUpdateAttemptId();

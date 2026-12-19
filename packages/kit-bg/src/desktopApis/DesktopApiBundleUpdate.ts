@@ -107,7 +107,7 @@ class DesktopApiAppBundleUpdate {
   ): Promise<T> {
     while (this.pendingClear) {
       // eslint-disable-next-line no-await-in-loop
-      await this.pendingClear.catch(() => undefined);
+      await this.pendingClear;
     }
     const sdk = this.bundleUpdate;
     this.activeOperations += 1;
@@ -124,7 +124,16 @@ class DesktopApiAppBundleUpdate {
     const prev = this.pendingClear;
     const execute = async (): Promise<T> => {
       const current = this.bundleUpdate;
-      const result = await this.withUpdateError(() => clearOp(current));
+      let result: T;
+      try {
+        result = await this.withUpdateError(() => clearOp(current));
+      } catch (error) {
+        const classified = getUpdateError(error, 'cleanup');
+        logger.warn('bundle-cleanup', 'clear barrier failed', {
+          code: classified.code,
+        });
+        throw error;
+      }
       // SDK 6.9.0-18 clearDownload() removes the persisted diff descriptor but
       // retains in-memory diffFallbackTargets on the BundleUpdateNode instance.
       // Recreate the adapter's SDK instance once the barrier finishes idle so a
@@ -139,7 +148,7 @@ class DesktopApiAppBundleUpdate {
       }
       return result;
     };
-    const run = prev ? prev.catch(() => undefined).then(execute) : execute();
+    const run = prev ? prev.then(execute) : execute();
     const barrier = run.then(
       () => undefined,
       () => undefined,
