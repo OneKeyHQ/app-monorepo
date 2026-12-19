@@ -1603,6 +1603,30 @@ export function UniversalWithdraw({
     ICheckAmountAlert[]
   >([]);
 
+  // The stake the host withdraws and the amount it fixes for it: a stake
+  // picked in the host's list is the same form with another withdrawal to
+  // make. The amount follows it, and nothing typed, chosen or answered for
+  // the last stake stays, as on a form opened for it; the button and the
+  // rows keep their place while its answers come (OK-69809)
+  const amountSeed = JSON.stringify([identity, initialAmount]);
+  const [seededAmount, setSeededAmount] = useState(amountSeed);
+  if (seededAmount !== amountSeed) {
+    setSeededAmount(amountSeed);
+    setAmountValue(isCancelWithdrawal ? '0' : (initialAmount ?? ''));
+    setIsWithdrawAll(false);
+    setSelectedWithdrawPathIndex(0);
+    setWithdrawProgressStep(EStakeProgressStep.approve);
+    setIgnoreAllowanceCheck(false);
+    setPendingEthenaCooldownUnstake(false);
+    setCheckoutAmountMessage('');
+    setCheckAmountAlerts([]);
+  }
+  useLayoutEffect(() => {
+    withdrawAllRef.current = false;
+    manualWithdrawTypeRef.current = undefined;
+    ethenaCooldownCompletedRef.current = false;
+  }, [amountSeed]);
+
   const estimateAction = getWithdrawEstimateStep({
     requireConfirmedApproval: requiresConfirmedWithdrawal,
     assetsReady: areWithdrawAssetsReady,
@@ -1675,114 +1699,127 @@ export function UniversalWithdraw({
   }, []);
   const [failedEstimateFeeScope, setFailedEstimateFeeScope] =
     useState<typeof estimateFeeScope>();
-  const { result: estimateFeeResult, isLoading: isFeeEstimateLoading } =
-    usePromiseResult(
-      async () => {
-        estimateFeeRequestId.current += 1;
-        const requestId = estimateFeeRequestId.current;
-        if (isEtherFiShareWithdrawal) {
-          setFailedEstimateFeeScope((previous) =>
-            previous === estimateFeeScope ? undefined : previous,
-          );
-        }
+  // The estimate that failed, by what it was asked for: its row says so and
+  // asks again, where a dash read as nothing to estimate (OK-69218)
+  const [failedFeeEstimateKey, setFailedFeeEstimateKey] = useState<string>();
+  const {
+    result: estimateFeeResult,
+    isLoading: isFeeEstimateLoading,
+    run: runFeeEstimate,
+  } = usePromiseResult(
+    async () => {
+      estimateFeeRequestId.current += 1;
+      const requestId = estimateFeeRequestId.current;
+      setFailedFeeEstimateKey(undefined);
+      if (isEtherFiShareWithdrawal) {
+        setFailedEstimateFeeScope((previous) =>
+          previous === estimateFeeScope ? undefined : previous,
+        );
+      }
+      if (
+        !accountId ||
+        !networkId ||
+        !providerName ||
+        !actionSymbol ||
+        (!isCancelWithdrawal && !BigNumber(amountValue).isGreaterThan(0))
+      ) {
+        return { scope: estimateFeeScope, value: undefined };
+      }
+
+      if (skipWithdrawFeeEstimate) {
+        return { scope: estimateFeeScope, value: undefined };
+      }
+
+      if (!estimateAction || isDisabled)
+        return { scope: estimateFeeScope, value: undefined };
+      const markFeeFailure = (error: unknown): never => {
+        // Only the latest estimate may fail the row: an older one's
+        // failure says nothing of the stake or amount on screen
         if (
-          !accountId ||
-          !networkId ||
-          !providerName ||
-          !actionSymbol ||
-          (!isCancelWithdrawal && !BigNumber(amountValue).isGreaterThan(0))
+          estimateFeeMounted.current &&
+          estimateFeeRequestId.current === requestId
         ) {
-          return { scope: estimateFeeScope, value: undefined };
+          setFailedFeeEstimateKey(feeFundingKey);
         }
-
-        if (skipWithdrawFeeEstimate) {
-          return { scope: estimateFeeScope, value: undefined };
-        }
-
-        if (!estimateAction || isDisabled)
-          return { scope: estimateFeeScope, value: undefined };
-        const markFeeFailure = (error: unknown): never => {
-          if (
-            isEtherFiShareWithdrawal &&
-            estimateFeeMounted.current &&
-            committedEstimateFeeScope.current === estimateFeeScope &&
-            estimateFeeRequestId.current === requestId
-          ) {
-            setFailedEstimateFeeScope(estimateFeeScope);
-          }
-          throw error;
-        };
-        const account = await backgroundApiProxy.serviceAccount
-          .getAccount({
-            accountId,
-            networkId,
-          })
-          .catch(markFeeFailure);
         if (
-          accountAddress &&
-          normalizeTaskAccountAddress(networkId, account.address) !==
-            normalizeTaskAccountAddress(networkId, accountAddress)
-        )
-          return { scope: estimateFeeScope, value: undefined };
+          isEtherFiShareWithdrawal &&
+          estimateFeeMounted.current &&
+          committedEstimateFeeScope.current === estimateFeeScope &&
+          estimateFeeRequestId.current === requestId
+        ) {
+          setFailedEstimateFeeScope(estimateFeeScope);
+        }
+        throw error;
+      };
+      const account = await backgroundApiProxy.serviceAccount
+        .getAccount({
+          accountId,
+          networkId,
+        })
+        .catch(markFeeFailure);
+      if (
+        accountAddress &&
+        normalizeTaskAccountAddress(networkId, account.address) !==
+          normalizeTaskAccountAddress(networkId, accountAddress)
+      )
+        return { scope: estimateFeeScope, value: undefined };
 
-        const resp = await backgroundApiProxy.serviceStaking
-          .estimateFee({
-            networkId,
-            provider: providerName,
-            symbol: actionSymbol,
-            action: estimateAction,
-            amount: isCancelWithdrawal
-              ? '0'
-              : amountForRequest || balance || '1',
-            txId: includeTransactionIdentity ? identity : undefined,
-            protocolVault: shouldSendProtocolVault ? protocolVault : undefined,
-            identity,
-            accountAddress: account.address,
-            withdrawAll: estimateWithdrawAll,
-            inputTokenAddress: transactionInputTokenAddress,
-            outputTokenAddress: transactionOutputTokenAddress,
-            withdrawType: selectedWithdrawType,
-          })
-          .catch(markFeeFailure);
-        return {
-          scope: estimateFeeScope,
-          value: resp,
-          feeFundingKey,
-          feePayerAddress: account.address,
-        };
-      },
-      [
-        amountValue,
-        amountForRequest,
-        estimateAction,
-        estimateWithdrawAll,
-        skipWithdrawFeeEstimate,
-        includeTransactionIdentity,
-        isDisabled,
-        accountId,
-        accountAddress,
-        networkId,
-        providerName,
-        actionSymbol,
-        identity,
-        protocolVault,
-        shouldSendProtocolVault,
-        balance,
-        transactionInputTokenAddress,
-        transactionOutputTokenAddress,
-        selectedWithdrawType,
-        isCancelWithdrawal,
+      const resp = await backgroundApiProxy.serviceStaking
+        .estimateFee({
+          networkId,
+          provider: providerName,
+          symbol: actionSymbol,
+          action: estimateAction,
+          amount: isCancelWithdrawal ? '0' : amountForRequest || balance || '1',
+          txId: includeTransactionIdentity ? identity : undefined,
+          protocolVault: shouldSendProtocolVault ? protocolVault : undefined,
+          identity,
+          accountAddress: account.address,
+          withdrawAll: estimateWithdrawAll,
+          inputTokenAddress: transactionInputTokenAddress,
+          outputTokenAddress: transactionOutputTokenAddress,
+          withdrawType: selectedWithdrawType,
+        })
+        .catch(markFeeFailure);
+      return {
+        scope: estimateFeeScope,
+        value: resp,
         feeFundingKey,
-        estimateFeeScope,
-        isEtherFiShareWithdrawal,
-      ],
-      {
-        undefinedResultIfReRun: true,
-        resumeOnEffectReconnect: isEtherFiShareWithdrawal,
-        // The fee row holds a placeholder while its figure is on the way
-        watchLoading: true,
-      },
-    );
+        feePayerAddress: account.address,
+      };
+    },
+    [
+      amountValue,
+      amountForRequest,
+      estimateAction,
+      estimateWithdrawAll,
+      skipWithdrawFeeEstimate,
+      includeTransactionIdentity,
+      isDisabled,
+      accountId,
+      accountAddress,
+      networkId,
+      providerName,
+      actionSymbol,
+      identity,
+      protocolVault,
+      shouldSendProtocolVault,
+      balance,
+      transactionInputTokenAddress,
+      transactionOutputTokenAddress,
+      selectedWithdrawType,
+      isCancelWithdrawal,
+      feeFundingKey,
+      estimateFeeScope,
+      isEtherFiShareWithdrawal,
+    ],
+    {
+      undefinedResultIfReRun: true,
+      resumeOnEffectReconnect: isEtherFiShareWithdrawal,
+      // The fee row holds a placeholder while its figure is on the way
+      watchLoading: true,
+    },
+  );
   const estimateFeeResp =
     estimateFeeResult?.scope === estimateFeeScope
       ? estimateFeeResult.value
@@ -1790,6 +1827,13 @@ export function UniversalWithdraw({
   const isEstimatingFee =
     estimateFeeResult?.scope !== estimateFeeScope &&
     failedEstimateFeeScope !== estimateFeeScope;
+  const isFeeEstimateFailed =
+    failedFeeEstimateKey === feeFundingKey &&
+    !isFeeEstimateLoading &&
+    !estimateFeeResp;
+  const retryFeeEstimate = useCallback(() => {
+    void runFeeEstimate();
+  }, [runFeeEstimate]);
   const [lastFeeScope, setLastFeeScope] = useState<string>();
   if (
     isTransactionConfirmationCurrent &&
@@ -2943,6 +2987,9 @@ export function UniversalWithdraw({
     networkId,
     providerName,
     protocolVault,
+    // Two stakes of the same amount are two withdrawals: a press waiting on
+    // one stake's answers never goes for the stake picked after it
+    identity,
     amountForRequest,
     transactionInputTokenAddress,
     transactionOutputTokenAddress,
@@ -3700,10 +3747,22 @@ export function UniversalWithdraw({
       )
     : undefined;
 
+  const retryLabel = intl.formatMessage({ id: ETranslations.global_retry });
+  const renderRetry = (testID: string, handleRetry: () => void) => (
+    <Button
+      testID={testID}
+      size="small"
+      variant="tertiary"
+      hitSlop={smallButtonHitSlop}
+      onPress={handleRetry}
+    >
+      {retryLabel}
+    </Button>
+  );
   // The fee over the button on every platform (WD-12): a dash until there is
   // something to send, and for Lido, whose fee can't be estimated before its
   // permit is signed (WD-13); why it can't be paid, or the balance a way is
-  // bringing its coin from
+  // bringing its coin from; Retry where the estimate failed
   const canEstimateFee =
     !isDisabled &&
     !skipWithdrawFeeEstimate &&
@@ -3724,9 +3783,12 @@ export function UniversalWithdraw({
     isFunding:
       canUseFeeWays && feeWays.phase === 'funding' && feeWays.purpose === 'fee',
     isFeeShort,
+    isFailed: isFeeEstimateFailed,
   });
   let feeValue: ReactNode;
-  if (feeRowState === 'sponsored') {
+  if (feeRowState === 'failed') {
+    feeValue = renderRetry('earn-withdraw-network-fee-retry', retryFeeEstimate);
+  } else if (feeRowState === 'sponsored') {
     feeValue = (
       <SizableText size="$bodyMdMedium" color="$textSuccess">
         {intl.formatMessage({
@@ -3765,18 +3827,6 @@ export function UniversalWithdraw({
     showsEarnFeeRow({ state: feeRowState, feeFiatValue: shownFeeFiatValue });
   const showsFeeWaysRow = canUseFeeWays && feeWays.visible;
 
-  const retryLabel = intl.formatMessage({ id: ETranslations.global_retry });
-  const renderRetry = (testID: string, handleRetry: () => void) => (
-    <Button
-      testID={testID}
-      size="small"
-      variant="tertiary"
-      hitSlop={smallButtonHitSlop}
-      onPress={handleRetry}
-    >
-      {retryLabel}
-    </Button>
-  );
   // What the form has to say sits on a line under the amount or the ways,
   // never in a page banner (WD-16): a problem with the amount or with a read
   // the form needs, with Retry where one helps (GLOBAL-12), then the server's

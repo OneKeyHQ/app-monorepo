@@ -8,8 +8,10 @@ import {
   Badge,
   Button,
   Empty,
+  type IScrollViewRef,
   Icon,
   NumberSizeableText,
+  ScrollView,
   SizableText,
   Skeleton,
   XStack,
@@ -20,6 +22,7 @@ import { Token } from '@onekeyhq/kit/src/components/Token';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useSettingsPersistAtom } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import earnUtils from '@onekeyhq/shared/src/utils/earnUtils';
 import {
   EEarnLabels,
@@ -36,6 +39,118 @@ import { useUniversalWithdraw } from '../hooks/useUniversalHooks';
 import { EarnWithdrawForm } from './EarnProtocolForms/Withdraw';
 import { isWithdrawOrderAvailable } from './EarnWithdrawOrderForm.utils';
 import { EARN_PHONE_SMALL_BUTTON_HIT_SLOP } from './UniversalWithdraw/phone/EarnWithdrawPhoneLayout';
+
+// Four stakes and half of the next: the cut row says the list goes on, and
+// what the picked stake brings, its fee and the button stay in view under it
+// however many stakes there are (OK-69217, OK-69810)
+export const WITHDRAW_ORDERS_MAX_HEIGHT = 340;
+// The picked row, as the page marks it
+const PICKED_ORDER_SELECTOR = '[role="radio"][aria-checked="true"]';
+
+type IOrderSpan = { top: number; height: number };
+
+/**
+ * The list scrolls within its own height, and the picked stake is brought
+ * into it by the least scroll: the first that can leave may stand under
+ * stakes that can't, and a press on the cut row slides it in whole. Only a
+ * pick moves the list: scrolled by hand, it stays where it was put.
+ *
+ * On the web the row is measured in the page as the pick changes, as Swap's
+ * provider list is. Tamagui's onLayout there reports every row again while
+ * the list scrolls, and a reveal that followed it pulled the list back to the
+ * pick. Native keeps the rows' own layout, which changes only when they do.
+ */
+function useRevealPickedOrder(pickedId: string | undefined) {
+  const listRef = useRef<IScrollViewRef>(null);
+  const pressedIdRef = useRef<string | undefined>(undefined);
+  const viewRef = useRef<IOrderSpan>({ top: 0, height: 0 });
+  const rowsRef = useRef(new Map<string, IOrderSpan>());
+  // The pick made before its row and the list could be measured
+  const waitingIdRef = useRef<string | undefined>(undefined);
+
+  const reveal = useCallback((id: string, animated: boolean) => {
+    const list = listRef.current;
+    let view: IOrderSpan | undefined;
+    let row: IOrderSpan | undefined;
+    if (platformEnv.isNative) {
+      view = viewRef.current.height > 0 ? viewRef.current : undefined;
+      row = rowsRef.current.get(id);
+    } else {
+      const node: unknown = list?.getScrollableNode();
+      const picked =
+        node instanceof HTMLElement
+          ? node.querySelector<HTMLElement>(PICKED_ORDER_SELECTOR)
+          : null;
+      const box = node instanceof HTMLElement && node.getBoundingClientRect();
+      if (node instanceof HTMLElement && picked && box && box.height > 0) {
+        const card = picked.getBoundingClientRect();
+        // The window opens scaled down: the rects are in screen px, the
+        // scroll in the list's own
+        const scale =
+          node.offsetHeight > 0 ? box.height / node.offsetHeight : 1;
+        view = { top: node.scrollTop, height: box.height / scale };
+        row = {
+          top: node.scrollTop + (card.top - box.top) / scale,
+          height: card.height / scale,
+        };
+      }
+    }
+    if (!list || !view || !row) {
+      waitingIdRef.current = id;
+      return;
+    }
+    waitingIdRef.current = undefined;
+    let y: number | undefined;
+    if (row.top < view.top) {
+      y = row.top;
+    } else if (row.top + row.height > view.top + view.height) {
+      y = row.top + row.height - view.height;
+    }
+    if (y === undefined || Math.abs(y - view.top) < 1) return;
+    viewRef.current.top = y;
+    list.scrollTo({ y, animated });
+  }, []);
+
+  useEffect(() => {
+    if (!pickedId) return;
+    // Only a press moves the list in view of the user; the first pick, and
+    // one a reload moved, are in place as the list shows
+    reveal(pickedId, pressedIdRef.current === pickedId);
+    pressedIdRef.current = undefined;
+  }, [pickedId, reveal]);
+
+  const onListLayout = useCallback(
+    (event: { nativeEvent: { layout: { height: number } } }) => {
+      viewRef.current.height = event.nativeEvent.layout.height;
+      if (waitingIdRef.current) reveal(waitingIdRef.current, false);
+    },
+    [reveal],
+  );
+  const onListScroll = useCallback(
+    (event: { nativeEvent: { contentOffset: { y: number } } }) => {
+      viewRef.current.top = event.nativeEvent.contentOffset.y;
+    },
+    [],
+  );
+  const onRowLayout = useCallback(
+    (id: string, top: number, height: number) => {
+      rowsRef.current.set(id, { top, height });
+      if (waitingIdRef.current === id) reveal(id, false);
+    },
+    [reveal],
+  );
+  const markPressed = useCallback((id: string) => {
+    pressedIdRef.current = id;
+  }, []);
+
+  return {
+    listRef,
+    onListLayout,
+    onListScroll,
+    onRowLayout: platformEnv.isNative ? onRowLayout : undefined,
+    markPressed,
+  };
+}
 
 type IEarnWithdrawFormProps = ComponentProps<typeof EarnWithdrawForm>;
 type IWithdrawConfirm = NonNullable<IEarnWithdrawFormProps['onConfirm']>;
@@ -55,6 +170,7 @@ function WithdrawOrderRow({
   currency,
   picked,
   onPick,
+  onLayout,
 }: {
   item: IClaimableListItem;
   token: IToken;
@@ -62,6 +178,7 @@ function WithdrawOrderRow({
   currency: string;
   picked: boolean;
   onPick: (id: string) => void;
+  onLayout?: (id: string, top: number, height: number) => void;
 }) {
   const intl = useIntl();
   const available = isWithdrawOrderAvailable(item);
@@ -92,6 +209,14 @@ function WithdrawOrderRow({
       userSelect="none"
       hoverStyle={available && !picked ? { bg: '$bgHover' } : undefined}
       onPress={available ? () => onPick(item.id) : undefined}
+      onLayout={
+        onLayout
+          ? (event) => {
+              const { y, height } = event.nativeEvent.layout;
+              onLayout(item.id, y, height);
+            }
+          : undefined
+      }
     >
       <Token
         size="md"
@@ -242,6 +367,17 @@ export function EarnWithdrawOrderForm({
   const hasUnavailable = Boolean(
     items?.some((item) => !isWithdrawOrderAvailable(item)),
   );
+  const pickedIdentity = picked?.id;
+
+  const { listRef, onListLayout, onListScroll, onRowLayout, markPressed } =
+    useRevealPickedOrder(pickedIdentity);
+  const handlePick = useCallback(
+    (id: string) => {
+      markPressed(id);
+      setPickedId(id);
+    },
+    [markPressed],
+  );
 
   const withdrawApprove = protocolInfo.withdrawApprove;
   const withdrawApproveToken = useMemo<IToken | undefined>(() => {
@@ -291,7 +427,6 @@ export function EarnWithdrawOrderForm({
     },
     [],
   );
-  const pickedIdentity = picked?.id;
   const onConfirm = useCallback<IWithdrawConfirm>(
     async ({
       amount,
@@ -406,18 +541,31 @@ export function EarnWithdrawOrderForm({
     );
   } else if (list) {
     rows = (
-      <YStack gap="$2" role="radiogroup" testID="earn-withdraw-orders">
-        {list.items.map((item) => (
-          <WithdrawOrderRow
-            key={item.id}
-            item={item}
-            token={list.token}
-            networkLogoURI={list.network?.logoURI}
-            currency={currency}
-            picked={item.id === picked?.id}
-            onPick={setPickedId}
-          />
-        ))}
+      <YStack gap="$2">
+        <ScrollView
+          ref={listRef}
+          testID="earn-withdraw-orders-scroll"
+          maxHeight={WITHDRAW_ORDERS_MAX_HEIGHT}
+          // The form's own body scrolls around it
+          nestedScrollEnabled
+          onLayout={onListLayout}
+          onScroll={onListScroll}
+        >
+          <YStack gap="$2" role="radiogroup" testID="earn-withdraw-orders">
+            {list.items.map((item) => (
+              <WithdrawOrderRow
+                key={item.id}
+                item={item}
+                token={list.token}
+                networkLogoURI={list.network?.logoURI}
+                currency={currency}
+                picked={item.id === picked?.id}
+                onPick={handlePick}
+                onLayout={onRowLayout}
+              />
+            ))}
+          </YStack>
+        </ScrollView>
         {hasUnavailable && list.description?.text ? (
           <SizableText size="$bodySm" color="$textSubdued" textAlign="center">
             {list.description.text}
@@ -434,8 +582,11 @@ export function EarnWithdrawOrderForm({
     <YStack gap="$4">
       {listsInPlace ? null : <YStack px="$5">{rows}</YStack>}
       <EarnWithdrawForm
-        // A different stake, or its terms, is a different withdrawal
-        key={`${picked?.id ?? ''}:${allowPartialWithdraw ? 'part' : 'whole'}`}
+        // Other terms are another form. A stake picked is the same form with
+        // another stake to withdraw: the form takes its identity and amount,
+        // and its list, its button and its rows stay where they are
+        // (OK-69809)
+        key={allowPartialWithdraw ? 'part' : 'whole'}
         isInModalContext={isInModalContext}
         accountAddress={protocolInfo.earnAccount?.accountAddress || ''}
         price={tokenInfo.price ? String(tokenInfo.price) : '0'}

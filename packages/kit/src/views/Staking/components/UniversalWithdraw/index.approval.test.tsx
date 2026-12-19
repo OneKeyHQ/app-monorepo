@@ -164,6 +164,8 @@ const mockClaimLoading = { current: false };
 const mockEstimateFee = jest.fn<Promise<unknown>, unknown[]>();
 let mockEstimateRequest: (() => Promise<unknown>) | undefined;
 let mockEstimateResult: unknown;
+// The request the fee row's Retry made, for a test to await
+let mockEstimateRun: Promise<unknown> | undefined;
 let mockRunEstimateOnDepsChange = false;
 const mockRiskAccepted = jest.fn();
 const mockSignMessage = jest.fn();
@@ -455,6 +457,10 @@ jest.mock('@onekeyhq/kit/src/hooks/usePromiseResult', () => ({
     if (options?.undefinedResultIfReRun) mockEstimateRequest = method;
     return {
       result: options?.undefinedResultIfReRun ? mockEstimateResult : undefined,
+      run: async () => {
+        mockEstimateRun = methodRef.current();
+        await mockEstimateRun.catch(() => undefined);
+      },
     };
   },
 }));
@@ -1036,6 +1042,7 @@ describe('UniversalWithdraw share approval continuation', () => {
     mockPriceImpact.mockReset();
     mockHighPriceDialog.mockReset();
     mockEstimateRequest = undefined;
+    mockEstimateRun = undefined;
     mockRunEstimateOnDepsChange = false;
     mockEstimateFee.mockResolvedValue({});
     mockGetWithdrawWays.mockReset().mockResolvedValue(undefined);
@@ -1550,20 +1557,23 @@ describe('UniversalWithdraw share approval continuation', () => {
       await expect(newerRequest).rejects.toThrow('fee failure');
     });
     expect(feeRow().getAttribute('data-loading')).toBe('false');
-    expect(feeRow().textContent).toBe('global.est_network_fee');
+    // OK-69218: the estimate that failed says so in its row, with Retry
+    expect(feeRow().textContent).toBe('global.est_network_feeglobal.retry');
 
     const retry = deferred<unknown>();
     mockEstimateFee.mockReturnValueOnce(retry.promise);
-    let retryRequest: Promise<unknown> | undefined;
     act(() => {
-      retryRequest = mockEstimateRequest?.();
+      fireEvent.click(
+        within(feeRow()).getByRole('button', { name: 'global.retry' }),
+      );
     });
     await waitFor(() =>
       expect(feeRow().getAttribute('data-loading')).toBe('true'),
     );
+    expect(within(feeRow()).queryByRole('button')).toBeNull();
     await act(async () => {
       retry.resolve({ feeFiatValue: '2' });
-      mockEstimateResult = await retryRequest;
+      mockEstimateResult = await mockEstimateRun;
     });
     screen.rerender(
       <UniversalWithdraw {...props} transactionOutputTokenAddress="0xother" />,
@@ -2049,9 +2059,15 @@ describe('UniversalWithdraw share approval continuation', () => {
     screen.rerender(
       <StakefishForm address="0xother" validator="validator-b" />,
     );
+    // Another validator is another stake: the amount starts over with it
+    // (OK-69809), so all of it is asked for again
+    fireEvent.click(screen.getByRole('button', { name: 'max' }));
     await waitFor(() => expect(button.hasAttribute('disabled')).toBe(false));
     fireEvent.click(button);
     await waitFor(() => expect(mockSignMessage).toHaveBeenCalledTimes(3));
+    expect(mockSignMessage).toHaveBeenLastCalledWith(
+      expect.objectContaining({ identity: 'validator-b' }),
+    );
   });
 
   // STK-10: a signature whose expiry is unknown or near is never sent again
@@ -4851,6 +4867,158 @@ describe('UniversalWithdraw share approval continuation', () => {
       });
     });
 
+    describe('a stake picked in the list of a per-stake provider', () => {
+      // Everstake SOL lists its stakes where the amount box stands. A pick
+      // hands the same form another stake and its amount (OK-69809): before,
+      // each pick opened a new form, whose button went grey and came back
+      const stakeProps = (identity: string, amount?: string): IProps => ({
+        ...nativeProps,
+        networkId: 'sol--101',
+        accountAddress: 'sol-address',
+        providerName: 'everstake',
+        protocolVault: undefined,
+        tokenSymbol: 'SOL',
+        identity,
+        initialAmount: amount,
+        balance: amount ?? '5',
+        transactionInputTokenAddress: undefined,
+        transactionOutputTokenAddress: undefined,
+        actionGuard: undefined,
+        protocolInfo: {
+          stakeTag: '',
+          provider: 'everstake',
+          networkId: 'sol--101',
+          symbol: 'SOL',
+          vault: '',
+          providerDetail: { name: 'Everstake', logoURI: '' },
+        },
+      });
+      const passed = { code: 0, data: { alerts: [] } };
+      const settle = async (screen: ReturnType<typeof render>) => {
+        const button = await findWithdraw(screen);
+        await waitFor(
+          () => expect(button.hasAttribute('disabled')).toBe(false),
+          { timeout: 5000 },
+        );
+        await waitFor(() =>
+          expect(button.getAttribute('data-loading')).toBe('false'),
+        );
+        return button;
+      };
+      const waitForCheckOf = (identity: string, amount: string) =>
+        waitFor(
+          () =>
+            expect(mockCheckAmount).toHaveBeenLastCalledWith(
+              expect.objectContaining({ identity, amount }),
+            ),
+          { timeout: 5000 },
+        );
+
+      it("takes the picked stake's amount and keeps its button on while the answers come", async () => {
+        const screen = render(
+          <UniversalWithdraw {...stakeProps('stake-a', '1')} />,
+        );
+        const button = await settle(screen);
+
+        const check = deferred<unknown>();
+        mockCheckAmount.mockReturnValueOnce(check.promise);
+        screen.rerender(<UniversalWithdraw {...stakeProps('stake-b', '2')} />);
+        // The same button, on as it was
+        expect(await findWithdraw(screen)).toBe(button);
+        expect(button.hasAttribute('disabled')).toBe(false);
+        await waitForCheckOf('stake-b', '2');
+        expect(button.hasAttribute('disabled')).toBe(false);
+        expect(mockConfirm).not.toHaveBeenCalled();
+
+        await act(async () => {
+          check.resolve(passed);
+        });
+        await settle(screen);
+        fireEvent.click(button);
+        await waitFor(() => expect(mockConfirm).toHaveBeenCalledTimes(1));
+        expect(mockConfirm.mock.calls[0][0]).toEqual(
+          expect.objectContaining({ amount: '2' }),
+        );
+      });
+
+      it('sends a press made while the answers are out only once they pass, for the stake picked', async () => {
+        const screen = render(
+          <UniversalWithdraw {...stakeProps('stake-a', '1')} />,
+        );
+        const button = await settle(screen);
+
+        const check = deferred<unknown>();
+        mockCheckAmount.mockReturnValueOnce(check.promise);
+        screen.rerender(<UniversalWithdraw {...stakeProps('stake-b', '2')} />);
+        // Pressed at once, before the new stake's check has even been asked
+        fireEvent.click(button);
+        await waitFor(() =>
+          expect(button.getAttribute('data-loading')).toBe('true'),
+        );
+        await waitForCheckOf('stake-b', '2');
+        expect(mockConfirm).not.toHaveBeenCalled();
+
+        await act(async () => {
+          check.resolve(passed);
+        });
+        await waitFor(() => expect(mockConfirm).toHaveBeenCalledTimes(1));
+        expect(mockConfirm.mock.calls[0][0]).toEqual(
+          expect.objectContaining({ amount: '2' }),
+        );
+      });
+
+      it('never sends a press waiting on one stake for another stake of the same amount', async () => {
+        const screen = render(
+          <UniversalWithdraw {...stakeProps('stake-a', '1')} />,
+        );
+        const button = await settle(screen);
+
+        const checkB = deferred<unknown>();
+        const checkC = deferred<unknown>();
+        mockCheckAmount
+          .mockReturnValueOnce(checkB.promise)
+          .mockReturnValueOnce(checkC.promise);
+        screen.rerender(<UniversalWithdraw {...stakeProps('stake-b', '1')} />);
+        await waitForCheckOf('stake-b', '1');
+        fireEvent.click(button);
+        await waitFor(() =>
+          expect(button.getAttribute('data-loading')).toBe('true'),
+        );
+
+        // Another stake is picked before the answers are in: the press was
+        // for the stake before it
+        screen.rerender(<UniversalWithdraw {...stakeProps('stake-c', '1')} />);
+        await waitForCheckOf('stake-c', '1');
+        await act(async () => {
+          checkB.resolve(passed);
+          checkC.resolve(passed);
+        });
+        await settle(screen);
+        expect(mockConfirm).not.toHaveBeenCalled();
+
+        fireEvent.click(button);
+        await waitFor(() => expect(mockConfirm).toHaveBeenCalledTimes(1));
+      });
+
+      it('clears an amount typed for the last stake, and keeps it while the stake stays', async () => {
+        const screen = render(<UniversalWithdraw {...stakeProps('stake-a')} />);
+        const amount = () =>
+          screen.getByLabelText('amount') as unknown as { value: string };
+        fireEvent.change(screen.getByLabelText('amount'), {
+          target: { value: '0.5' },
+        });
+        expect(amount().value).toBe('0.5');
+
+        screen.rerender(<UniversalWithdraw {...stakeProps('stake-a')} />);
+        expect(amount().value).toBe('0.5');
+
+        screen.rerender(<UniversalWithdraw {...stakeProps('stake-b')} />);
+        expect(amount().value).toBe('');
+        await act(async () => undefined);
+        expect(mockConfirm).not.toHaveBeenCalled();
+      });
+    });
+
     describe('with a withdraw path to quote', () => {
       // Spark, Bitway and Unitas quote a path first. Without the
       // confirmed-withdrawal policy the check does not wait for that quote.
@@ -5595,6 +5763,72 @@ describe('UniversalWithdraw share approval continuation', () => {
       expect(screen.getByTestId('earn-withdraw-network-fee').textContent).toBe(
         `global.est_network_fee${ETranslations.wallet_onekey_sponsored__title}`,
       );
+    });
+
+    // OK-69218: a failed estimate read as a dash on a page and left the
+    // window's row out, as if there were nothing to estimate
+    it('says a failed estimate in the fee row and asks again on Retry', async () => {
+      mockQuote.mockResolvedValue(quoteTwoWays());
+      const screen = render(
+        <UniversalWithdraw {...underlyingProps} isInModalContext />,
+      );
+      await screen.findByRole('radio', { name: /Instant withdrawal/ });
+      await waitFor(
+        () => expect(footerButton(screen).hasAttribute('disabled')).toBe(false),
+        { timeout: 5000 },
+      );
+      const feeRow = () => screen.getByTestId('earn-withdraw-network-fee');
+      mockEstimateFee.mockRejectedValueOnce(new Error('offline'));
+      await act(async () => {
+        await expect(mockEstimateRequest?.()).rejects.toThrow('offline');
+      });
+      expect(feeRow().textContent).toBe('global.est_network_feeglobal.retry');
+      // The button does not wait on the fee, as before
+      expect(
+        screen
+          .getByRole('button', { name: 'global.withdraw' })
+          .hasAttribute('disabled'),
+      ).toBe(false);
+
+      mockEstimateFee.mockResolvedValueOnce({ feeFiatValue: '0.42' });
+      await act(async () => {
+        fireEvent.click(
+          within(feeRow()).getByRole('button', { name: 'global.retry' }),
+        );
+      });
+      await act(async () => {
+        mockEstimateResult = await mockEstimateRun;
+      });
+      screen.rerender(
+        <UniversalWithdraw {...underlyingProps} isInModalContext />,
+      );
+      expect(feeRow().textContent).toBe('global.est_network_fee0.42');
+    });
+
+    it('does not fail the row for an older estimate that fails after a newer one was asked', async () => {
+      mockQuote.mockResolvedValue(quoteTwoWays());
+      const screen = render(<UniversalWithdraw {...underlyingProps} />);
+      await screen.findByRole('radio', { name: /Instant withdrawal/ });
+      const feeRow = () => screen.getByTestId('earn-withdraw-network-fee');
+      const older = deferred<unknown>();
+      const newer = deferred<unknown>();
+      mockEstimateFee
+        .mockReturnValueOnce(older.promise)
+        .mockReturnValueOnce(newer.promise);
+      const olderRequest = mockEstimateRequest?.();
+      const newerRequest = mockEstimateRequest?.();
+      await act(async () => {
+        older.resolve(Promise.reject(new Error('old fee failure')));
+        await expect(olderRequest).rejects.toThrow('old fee failure');
+      });
+      expect(within(feeRow()).queryByRole('button')).toBeNull();
+
+      await act(async () => {
+        newer.resolve({ feeFiatValue: '0.42' });
+        mockEstimateResult = await newerRequest;
+      });
+      screen.rerender(<UniversalWithdraw {...underlyingProps} />);
+      expect(feeRow().textContent).toBe('global.est_network_fee0.42');
     });
 
     // WD-13: Lido's fee can't be estimated before its permit is signed: the
