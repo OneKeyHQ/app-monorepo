@@ -5,11 +5,13 @@ import type { ReactNode } from 'react';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import { EHostSecurityLevel } from '@onekeyhq/shared/types/discovery';
 
 import {
   SignatureConfirmAccountValue,
   SignatureConfirmAddressValue,
 } from './SignatureConfirmAddressZoom';
+import { WarnedAddressesProvider } from './SignatureConfirmValues';
 
 const mockAddress = '0xCD824b5C22F7501c645aa5abb5424576Dc568619';
 const mockCopyText = jest.fn<void, [string]>();
@@ -212,6 +214,30 @@ describe('SignatureConfirmAddressValue', () => {
       (node) => node.textContent,
     );
     expect(ends).toEqual(['0xCD', '824b', '5686', '19']);
+    expect(zoom.querySelector('[data-color="$textInteractive"]')).toBeNull();
+  });
+
+  it('keeps them plain for an address Prime’s check warns about too', () => {
+    render(
+      <WarnedAddressesProvider
+        result={{
+          level: EHostSecurityLevel.High,
+          detail: {
+            code: 'malicious',
+            features: [
+              {
+                code: 'known_drainer',
+                level: EHostSecurityLevel.High,
+                address: ADDRESS.toLowerCase(),
+              },
+            ],
+          },
+        }}
+      >
+        <SignatureConfirmAddressValue label="To" address={ADDRESS} />
+      </WarnedAddressesProvider>,
+    );
+    const zoom = openZoom(`To: ${ADDRESS}`);
     expect(zoom.querySelector('[data-color="$textInteractive"]')).toBeNull();
   });
 

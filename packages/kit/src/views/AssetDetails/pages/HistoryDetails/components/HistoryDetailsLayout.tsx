@@ -116,7 +116,15 @@ export type IHistoryDetailsEndpoint = {
   label: string;
   testID?: string;
   description?: ReactNode;
-} & ({ address: string; hasExplorer?: boolean } | { text: string });
+} & (
+  | {
+      address: string;
+      // The address's own network, where it isn't the transaction's.
+      networkId?: string;
+      hasExplorer?: boolean;
+    }
+  | { text: string }
+);
 
 // What an address goes by (its wallet account, its contact, what the server calls it), under it and lined up as it is:
 // at the row's end on a phone, at the labels' column in the desktop modal.
@@ -231,7 +239,7 @@ function EndpointRow({
             : undefined
         }
         description={endpoint.description}
-        isFlagged={isFlaggedAddress?.(address)}
+        isFlagged={isFlaggedAddress?.(address, endpoint.networkId)}
       />
     </YStack>
   );
@@ -553,8 +561,9 @@ type IHistoryDetailsLayoutProps = {
   txid: string;
   notificationAccountId?: string;
   onOpenAddressExplorer?: (address: string) => void;
-  // Whether the server warns about an address, whose ends then stay plain as on the confirm page.
-  isFlaggedAddress?: (address: string) => boolean;
+  // Whether the server warns about an address, whose ends then stay plain as on the confirm page. It is on the
+  // transaction's network unless one is given.
+  isFlaggedAddress?: (address: string, networkId?: string) => boolean;
   onOpenTxExplorer?: () => void;
   // Blocks that follow the rows, such as the source of funds check.
   extra?: ReactNode;

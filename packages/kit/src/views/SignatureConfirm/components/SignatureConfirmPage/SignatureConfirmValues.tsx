@@ -1,4 +1,5 @@
-import { useEffect } from 'react';
+import { createContext, useContext, useEffect, useMemo } from 'react';
+import type { ReactNode } from 'react';
 
 import BigNumber from 'bignumber.js';
 import { useIntl } from 'react-intl';
@@ -21,6 +22,8 @@ import platformEnv from '@onekeyhq/shared/src/platformEnv';
 import accountUtils from '@onekeyhq/shared/src/utils/accountUtils';
 import { isLightningAddress } from '@onekeyhq/shared/src/utils/lnUrlUtils';
 import networkUtils from '@onekeyhq/shared/src/utils/networkUtils';
+import { EHostSecurityLevel } from '@onekeyhq/shared/types/discovery';
+import type { ITransactionSecurityCheckResult } from '@onekeyhq/shared/types/transactionSecurity';
 
 import {
   useConfirmValueSize,
@@ -82,6 +85,46 @@ export function shortenLightningInvoice({
   });
 }
 
+// The addresses Prime's check warns about, in lower case. Its findings stand in the card at the page's foot, so a row
+// with one of these addresses learns of it here.
+const WarnedAddressesContext = createContext<ReadonlySet<string> | undefined>(
+  undefined,
+);
+
+export function WarnedAddressesProvider({
+  result,
+  children,
+}: {
+  result: ITransactionSecurityCheckResult | undefined;
+  children?: ReactNode;
+}) {
+  const features = result?.detail.features;
+  const addresses = useMemo(
+    () =>
+      new Set(
+        features?.flatMap(({ level, address }) =>
+          address &&
+          (level === EHostSecurityLevel.High ||
+            level === EHostSecurityLevel.Medium)
+            ? [address.toLowerCase()]
+            : [],
+        ),
+      ),
+    [features],
+  );
+  return (
+    <WarnedAddressesContext.Provider value={addresses}>
+      {children}
+    </WarnedAddressesContext.Provider>
+  );
+}
+
+// Whether a warning comes with an address: one its caller knows of (a tag, a finding it stands in), or Prime's.
+export function useIsFlaggedAddress(address: string, isFlagged?: boolean) {
+  const warned = useContext(WarnedAddressesContext);
+  return Boolean(isFlagged || warned?.has(address.toLowerCase()));
+}
+
 // Every address reads one way: the ends people compare in green, as the Receive page writes one (OK-69803), and the
 // middle subdued. Long addresses break into even lines of at most 22 characters. A row's address lines up as its value
 // does.
@@ -89,7 +132,7 @@ export function AddressText({
   address,
   size = '$bodyMd',
   align,
-  isFlagged,
+  isFlagged: isFlaggedByCaller,
 }: {
   address: string;
   size?: ISizableTextProps['size'];
@@ -100,6 +143,7 @@ export function AddressText({
 }) {
   const isWide = useIsConfirmWide();
   const valueAlign = useSignatureConfirmValueAlign();
+  const isFlagged = useIsFlaggedAddress(address, isFlaggedByCaller);
   const isLeft = (align ?? valueAlign.text) === 'left';
   const lineMax = isWide ? ADDRESS_LINE_MAX_WIDE : ADDRESS_LINE_MAX;
   const head = getAddressHead(address);

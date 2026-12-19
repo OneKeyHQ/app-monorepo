@@ -4,10 +4,13 @@ import type { ReactNode } from 'react';
 
 import { render, screen, waitFor } from '@testing-library/react';
 
+import { EHostSecurityLevel } from '@onekeyhq/shared/types/discovery';
+
 import {
   AddressText,
   NetworkRouteValue,
   SignatureConfirmTags,
+  WarnedAddressesProvider,
   shortenLightningInvoice,
 } from './SignatureConfirmValues';
 
@@ -246,6 +249,46 @@ describe('AddressText', () => {
     expect(runs[0]).toEqual(['0x87870b', '$text']);
     expect(runs[3]).toEqual(['4fa4e2', '$text']);
   });
+
+  it.each([
+    ['a red finding', EHostSecurityLevel.High, address, '$text'],
+    ['an amber finding', EHostSecurityLevel.Medium, address, '$text'],
+    [
+      'a finding that clears it',
+      EHostSecurityLevel.Security,
+      address,
+      '$textInteractive',
+    ],
+    [
+      'a finding about another address',
+      EHostSecurityLevel.High,
+      '0x000000000022d473030f116ddee9f6b43ac78ba3',
+      '$textInteractive',
+    ],
+  ])(
+    'draws the ends by what Prime’s check says of the address: %s',
+    (_name, level, found, color) => {
+      const { container } = render(
+        <WarnedAddressesProvider
+          result={{
+            level,
+            detail: {
+              code: 'checked',
+              features: [
+                { code: 'finding', level, address: found.toUpperCase() },
+                // A finding about the request as a whole names no address.
+                { code: 'request', level: EHostSecurityLevel.High },
+              ],
+            },
+          }}
+        >
+          <AddressText address={address} />
+        </WarnedAddressesProvider>,
+      );
+      const runs = readRuns(container);
+      expect([runs[0][1], runs[3][1]]).toEqual([color, color]);
+    },
+  );
 });
 
 describe('shortenLightningInvoice', () => {

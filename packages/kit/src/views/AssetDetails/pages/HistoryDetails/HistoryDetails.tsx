@@ -2357,6 +2357,7 @@ function HistoryDetails() {
           id: ETranslations.swap_history_detail_received_address,
         }),
         address: swapReceivedAddress,
+        networkId: receivedNetworkId,
         hasExplorer: receivedNetworkId === networkId,
         description: describe(swapReceivedAddress, receivedNetworkId),
       });
@@ -2625,10 +2626,14 @@ function HistoryDetails() {
           id: isReceived ? ETranslations.global_to : ETranslations.global_from,
         })}
         ownAddress={ownUtxoAddress}
-        isFlaggedAddress={(address) =>
-          addressMap?.[buildAddressMapInfoKey({ address, networkId })]?.type ===
-          'critical'
-        }
+        // A red or amber badge stands under the address.
+        isFlaggedAddress={(address, addressNetworkId = networkId) => {
+          const badge =
+            addressMap?.[
+              buildAddressMapInfoKey({ address, networkId: addressNetworkId })
+            ];
+          return badge?.type === 'critical' || badge?.type === 'warning';
+        }}
         txid={txid}
         notificationAccountId={notificationAccountId}
         onOpenAddressExplorer={

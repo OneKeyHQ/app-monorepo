@@ -29,6 +29,7 @@ import {
   AddressText,
   FromValue,
   getAddressHead,
+  useIsFlaggedAddress,
 } from './SignatureConfirmValues';
 
 // Four characters a group from the first, as a card number is written (an 0x starts the first group, only the last can
@@ -222,7 +223,8 @@ function useAddressZoom({
     (isOpen: boolean) => setState((current) => ({ ...current, isOpen })),
     [],
   );
-  const { label, address, name, note, isFlagged, onOpenExplorer } = content;
+  const { label, address, name, note, onOpenExplorer } = content;
+  const isFlagged = useIsFlaggedAddress(address, content.isFlagged);
   const panelContent = useMemo(
     () => (
       <ZoomContent
