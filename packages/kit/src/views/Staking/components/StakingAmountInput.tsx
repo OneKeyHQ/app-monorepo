@@ -19,7 +19,7 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
-import type { IElement, IInputProps, IInputRef } from '@onekeyhq/components';
+import type { IElement, IInputRef } from '@onekeyhq/components';
 import { ANIMATE_ONLY_OPACITY_TRANSFORM } from '@onekeyhq/components/src/utils/animationConstants';
 import type { IAmountInputFormItemProps } from '@onekeyhq/kit/src/components/AmountInput';
 import { AmountInput } from '@onekeyhq/kit/src/components/AmountInput';
@@ -161,6 +161,7 @@ export function StakingAmountInput({
   activeStage,
   hideStages,
   inAppKeypad,
+  keypad,
   onKeypadFocusChange,
   ...props
 }: IAmountInputFormItemProps & {
@@ -320,25 +321,11 @@ export function StakingAmountInput({
   const awayFromWindowRef = useRef(false);
   const valueRef = useRef(value);
   valueRef.current = value;
-  // The in-app keypad types at the end of the amount, so the caret stays
-  // there: a selection or a caret inside the amount would show an edit the
-  // keys don't make (12 selected, then 3, gives 123)
-  const onKeypadSelectionChange = useCallback(
-    (event: Parameters<NonNullable<IInputProps['onSelectionChange']>>[0]) => {
-      if (!inputFocusedRef.current) return;
-      const { start, end } = event.nativeEvent.selection;
-      const length = String(valueRef.current ?? '').length;
-      if (start === length && end === length) return;
-      (
-        TextInput.State.currentlyFocusedInput() as {
-          setSelection?: (start: number, end: number) => void;
-        } | null
-      )?.setSelection?.(length, length);
-    },
-    [],
-  );
+  const selectionRef = useRef(inputProps?.selection);
+  selectionRef.current = inputProps?.selection;
   useEffect(() => {
-    if (!inAppKeypad || !platformEnv.isNativeAndroid) return undefined;
+    if (keypad || !inAppKeypad || !platformEnv.isNativeAndroid)
+      return undefined;
     let refocus: ReturnType<typeof TextInput.State.currentlyFocusedInput>;
     const subscriptions = [
       AppState.addEventListener('blur', () => {
@@ -356,15 +343,18 @@ export function StakingAmountInput({
           return;
         }
         TextInput.State.focusTextInput(field);
-        // Focused this way the caret would come back before the amount
+        // Restore the selection that was active before the window lost focus.
         const end = String(valueRef.current ?? '').length;
         (
           field as { setSelection?: (start: number, end: number) => void }
-        ).setSelection?.(end, end);
+        ).setSelection?.(
+          selectionRef.current?.start ?? end,
+          selectionRef.current?.end ?? end,
+        );
       }),
     ];
     return () => subscriptions.forEach((subscription) => subscription.remove());
-  }, [inAppKeypad]);
+  }, [inAppKeypad, keypad]);
   useEffect(() => {
     if (!platformEnv.isNativeAndroid) return undefined;
     if (disabled) onAmountFocusChangeRef.current?.(inputId, false);
@@ -418,7 +408,7 @@ export function StakingAmountInput({
   }, [inputId]);
 
   const onFromInputBlur = useCallback(
-    (e: BlurEvent) => {
+    (e?: BlurEvent) => {
       blurredAtRef.current = performance.now();
       inputFocusedRef.current = false;
       if (platformEnv.isNativeAndroid) {
@@ -499,6 +489,11 @@ export function StakingAmountInput({
         </AnimatePresence>
       </XStack>
       <AmountInput
+        keypad={
+          keypad
+            ? { ...keypad, onFocus: onFromInputFocus, onBlur: onFromInputBlur }
+            : undefined
+        }
         borderRadius="$0"
         borderWidth="$0"
         inputProps={{
@@ -512,19 +507,7 @@ export function StakingAmountInput({
                   caretColor: 'transparent',
                 } as unknown as StyleProp<TextStyle>)
               : undefined,
-          ...(inAppKeypad
-            ? {
-                ...AMOUNT_KEYPAD_INPUT_PROPS,
-                onSelectionChange: (
-                  event: Parameters<
-                    NonNullable<IInputProps['onSelectionChange']>
-                  >[0],
-                ) => {
-                  inputProps?.onSelectionChange?.(event);
-                  onKeypadSelectionChange(event);
-                },
-              }
-            : null),
+          ...(inAppKeypad ? AMOUNT_KEYPAD_INPUT_PROPS : {}),
           inputAccessoryViewID: accessoryViewID,
           autoCorrect: false,
           spellCheck: false,
@@ -538,8 +521,8 @@ export function StakingAmountInput({
         hideMaxLabel={inAppKeypad || props.hideMaxLabel}
         balanceProps={balanceProps}
         onChange={(val: string) => {
-          if (disabled) return;
-          props.onChange?.(val);
+          if (disabled) return false;
+          return props.onChange?.(val);
         }}
       />
       {bottomContent}

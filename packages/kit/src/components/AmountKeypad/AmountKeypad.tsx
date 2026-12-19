@@ -16,6 +16,7 @@ import {
   XStack,
   YStack,
 } from '@onekeyhq/components';
+import type { IAmountEditor } from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
@@ -36,8 +37,10 @@ import type {
   IAmountKeypadActivation,
   IAmountKeypadSize,
 } from './AmountKeypadKey.types';
-import type { IAmountKeypadKey } from './amountKeypadRules';
-import type { IAmountEditor } from './useAmountEditor';
+import type {
+  IAmountKeypadAction,
+  IAmountKeypadKey,
+} from './amountKeypadRules';
 import type { LayoutChangeEvent } from 'react-native';
 
 // Fits the keypad to the page's room: full 64pt rows while the amount area
@@ -200,7 +203,8 @@ export type IAmountKeypadProps = {
   editor?: Pick<IAmountEditor, 'applyKey' | 'decimalSelected'>;
   // Every edit made on the keypad, the long-press clear ('') included. A
   // controlled parent takes the value as sent: the keypad has checked it.
-  onChange?: (value: string) => void;
+  // Explicit false rejects the edit before the caret and pending value advance.
+  onChange?: (value: string) => void | boolean;
   // Digits allowed after the decimal point; 0 leaves the decimal key out
   maxDecimals?: number;
   // A key the amount can't take; the keypad has already played a warning
@@ -267,23 +271,27 @@ function BasicAmountKeypad({
 
   const commit = useCallback(
     (next: string) => {
+      if (latest.current.onChange?.(next) === false) return false;
       latestValue.current = next;
       if (isControlled) {
         awaitingEcho.current.push(next);
         rerender();
       } else setInnerValue(next);
-      latest.current.onChange?.(next);
       pendingAnnouncement.current = true;
+      return true;
     },
     [isControlled],
   );
 
   const press = useCallback(
-    (key: IAmountKeypadKey) => {
-      const applyKey = latest.current.editor?.applyKey ?? applyAmountKey;
-      const result = applyKey(latestValue.current, key, {
-        maxDecimals: latest.current.maxDecimals,
-      });
+    (key: IAmountKeypadAction) => {
+      const { editor: activeEditor, maxDecimals: precision } = latest.current;
+      const result = activeEditor
+        ? activeEditor.applyKey(latestValue.current, key, {
+            maxDecimals: precision,
+            accept: commit,
+          })
+        : applyAmountKey(latestValue.current, key, { maxDecimals: precision });
       // The finger was heard even when the amount stays as it is
       if (result.status === 'unchanged') return true;
       if (result.status === 'rejected') {
@@ -291,15 +299,15 @@ function BasicAmountKeypad({
         latest.current.onReject?.();
         return false;
       }
-      commit(result.value);
-      return true;
+      return activeEditor ? true : commit(result.value);
     },
     [commit],
   );
 
   const clear = useCallback(() => {
-    if (latestValue.current) commit('');
-  }, [commit]);
+    // The next edit can arrive before the form echoes the empty amount.
+    press('clear');
+  }, [press]);
 
   useEffect(() => {
     if (!pendingAnnouncement.current || !accessibilityAnnouncement) return;

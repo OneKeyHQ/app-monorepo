@@ -4,6 +4,10 @@ import type { FocusEvent, ReactNode } from 'react';
 
 import { act, fireEvent, render } from '@testing-library/react';
 
+import {
+  useAmountEditor,
+  useAmountInputEditor,
+} from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 import platformEnv from '@onekeyhq/shared/src/platformEnv';
 
 import { StakingAmountInput } from './StakingAmountInput';
@@ -27,7 +31,9 @@ let mockOnSelectionChange: IMockSelectionChange | undefined;
 
 function MockAmountInput({
   inputProps,
+  keypad,
 }: {
+  keypad?: { onFocus?: () => void; onBlur?: () => void };
   inputProps: {
     onFocus?: () => void;
     onBlur?: (event: FocusEvent<HTMLInputElement>) => void;
@@ -38,8 +44,8 @@ function MockAmountInput({
   return (
     <input
       data-testid="amount-input"
-      onFocus={inputProps.onFocus}
-      onBlur={inputProps.onBlur}
+      onFocus={keypad?.onFocus ?? inputProps.onFocus}
+      onBlur={keypad?.onBlur ?? inputProps.onBlur}
     />
   );
 }
@@ -108,19 +114,26 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
   },
 }));
 
-function renderAmount(props: {
+let currentEditor: ReturnType<typeof useAmountInputEditor>;
+function TestAmount(props: {
   inAppKeypad?: boolean;
   onKeypadFocusChange?: (focused: boolean) => void;
   onBlur?: () => void;
 }) {
-  return render(
+  currentEditor = useAmountInputEditor('12');
+  return (
     <StakingAmountInput
+      inputProps={props.inAppKeypad ? currentEditor.inputProps : undefined}
       title="Amount"
       value="12"
       onSelectPercentageStage={jest.fn()}
       {...props}
-    />,
+    />
   );
+}
+
+function renderAmount(props: Parameters<typeof TestAmount>[0]) {
+  return render(<TestAmount {...props} />);
 }
 
 // OK-69465: a form whose in-app keypad comes up only for the amount follows
@@ -143,23 +156,48 @@ describe('StakingAmountInput on the in-app keypad', () => {
     );
   }
 
-  // The keypad types at the end of the amount: a selection the field showed
-  // would be ignored (12 selected, then 3, gave 123)
-  it('keeps the caret at the end of the amount the keypad types', () => {
-    const view = renderAmount({
-      inAppKeypad: true,
-      onKeypadFocusChange: jest.fn(),
-    });
+  it('lets the native field own window refocus and forwards explicit blur to the form', () => {
+    const focus = jest.fn();
+    const blur = jest.fn();
+    function NativeForm() {
+      const editor = useAmountEditor('1.0');
+      return (
+        <StakingAmountInput
+          title="Amount"
+          value="1.0"
+          inAppKeypad
+          keypad={{ editor, maxDecimals: 2 }}
+          onKeypadFocusChange={focus}
+          onBlur={blur}
+          onSelectPercentageStage={jest.fn()}
+        />
+      );
+    }
+    const view = render(<NativeForm />);
+    const field = view.getByTestId('amount-input');
+    fireEvent.focus(field);
+    expect(focus).toHaveBeenLastCalledWith(true);
+    expect(mockAppStateHandlers.get('blur')?.size ?? 0).toBe(0);
+    act(() => emitAppState('blur'));
+    act(() => emitAppState('focus'));
+    expect(blur).not.toHaveBeenCalled();
+    fireEvent.blur(field);
+    expect(focus).toHaveBeenLastCalledWith(false);
+    expect(blur).toHaveBeenCalledTimes(1);
+  });
+
+  it('replaces selected digits without forcing the caret to the end', () => {
+    const view = renderAmount({ inAppKeypad: true });
     fireEvent.focus(view.getByTestId('amount-input'));
     mockCurrentlyFocusedInput.mockReturnValue(mockField);
-
     selectAmount(0, 2);
-    expect(mockSetSelection).toHaveBeenLastCalledWith(2, 2);
-    selectAmount(1, 1);
-    expect(mockSetSelection).toHaveBeenLastCalledWith(2, 2);
-    mockSetSelection.mockClear();
-    selectAmount(2, 2);
     expect(mockSetSelection).not.toHaveBeenCalled();
+    act(() => {
+      expect(currentEditor.editor.applyKey('12', '3')).toEqual({
+        status: 'accepted',
+        value: '3',
+      });
+    });
   });
 
   it('leaves the caret alone off focus and for the system keyboard', () => {
@@ -193,6 +231,7 @@ describe('StakingAmountInput on the in-app keypad', () => {
     const input = view.getByTestId('amount-input');
     fireEvent.focus(input);
     mockCurrentlyFocusedInput.mockReturnValue(mockField);
+    selectAmount(1, 1);
     onKeypadFocusChange.mockClear();
 
     act(() => emitAppState('blur'));
@@ -203,8 +242,7 @@ describe('StakingAmountInput on the in-app keypad', () => {
 
     act(() => emitAppState('focus'));
     expect(mockFocusTextInput).toHaveBeenCalledWith(mockField);
-    // The caret goes back after the amount
-    expect(mockSetSelection).toHaveBeenCalledWith(2, 2);
+    expect(mockSetSelection).toHaveBeenCalledWith(1, 1);
     fireEvent.focus(input);
     fireEvent.blur(input);
     // Once back, a blur lowers it again

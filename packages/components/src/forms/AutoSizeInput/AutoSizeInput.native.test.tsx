@@ -4,11 +4,11 @@ import type { PropsWithChildren } from 'react';
 
 import { act, render, renderHook } from '@testing-library/react';
 
-import { useAmountEditor } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountEditor';
+import { useAmountEditor } from './useAmountEditor';
 
 import type {
   IAutoSizeExternalInput,
-  IAutoSizeInputProps,
+  IAutoSizeFieldProps,
 } from './AutoSizeInput.types';
 import type { AutoSizeInputProps } from '@onekeyfe/react-native-auto-size-input';
 
@@ -23,9 +23,12 @@ jest.mock('@onekeyfe/react-native-auto-size-input', () => ({
 jest.mock('react-native-nitro-modules', () => ({
   callback: (fn: unknown) => fn,
 }));
-jest.mock('@onekeyhq/components', () => ({
+jest.mock('../../primitives/Haptics', () => ({
+  Haptics: { warning: jest.fn() },
+}));
+jest.mock('../../hooks/useStyle', () => ({ useThemeName: () => 'light' }));
+jest.mock('../../primitives/Stack', () => ({
   Stack: ({ children }: PropsWithChildren) => <div>{children}</div>,
-  useThemeName: () => 'light',
 }));
 jest.mock('@onekeyhq/shared/src/locale/appLocale', () => ({
   appLocale: { intl: { locale: 'en-US' }, onLocaleChange: jest.fn() },
@@ -35,7 +38,7 @@ const { AutoSizeInput } = jest.requireActual<
   typeof import('./AutoSizeInput.native')
 >('./AutoSizeInput.native');
 
-function Amount(props: Partial<IAutoSizeInputProps>) {
+function Amount(props: Partial<IAutoSizeFieldProps>) {
   return (
     <AutoSizeInput
       value="12"
@@ -57,7 +60,7 @@ function Amount(props: Partial<IAutoSizeInputProps>) {
   );
 }
 
-function renderAmount(props: Partial<IAutoSizeInputProps>) {
+function renderAmount(props: Partial<IAutoSizeFieldProps>) {
   return render(<Amount {...props} />);
 }
 
@@ -179,3 +182,29 @@ it.each([
     expect(input).toHaveReturnedWith({ status: 'accepted', value: expected });
   },
 );
+
+it('ignores a queued selection from before Max replaced the amount', () => {
+  const { result, rerender } = renderHook(
+    (value: string) => useAmountEditor(value),
+    {
+      initialProps: '123',
+    },
+  );
+  const view = renderAmount({
+    value: '123',
+    editor: result.current,
+    editable: true,
+  });
+  const queued = mockNativeProps.onKeypadSelection;
+  expect(queued).toBeDefined();
+  act(() => queued?.('123', 1, 1));
+  rerender('456');
+  view.rerender(<Amount value="456" editor={result.current} editable />);
+  act(() => queued?.('123', 1, 1));
+  act(() => {
+    expect(result.current.applyKey('456', '9')).toEqual({
+      status: 'accepted',
+      value: '4569',
+    });
+  });
+});

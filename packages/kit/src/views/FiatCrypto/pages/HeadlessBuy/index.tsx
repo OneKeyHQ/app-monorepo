@@ -41,7 +41,10 @@ import {
   glassBarItem,
   usePreventRemove,
 } from '@onekeyhq/components';
+import type { IAutoSizeExternalInput } from '@onekeyhq/components/src/forms/AutoSizeInput/AutoSizeInput.types';
+import { useAmountEditor } from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 import backgroundApiProxy from '@onekeyhq/kit/src/background/instance/backgroundApiProxy';
+import { AutoSizeAmountInput } from '@onekeyhq/kit/src/components/AmountInput/AutoSizeAmountInput';
 import {
   AmountKeypad,
   AmountKeypadPanel,
@@ -50,7 +53,6 @@ import {
   parseAmountText,
   useAmountKeypadFit,
 } from '@onekeyhq/kit/src/components/AmountKeypad';
-import { useAmountEditor } from '@onekeyhq/kit/src/components/AmountKeypad/useAmountEditor';
 import useAppNavigation from '@onekeyhq/kit/src/hooks/useAppNavigation';
 import { usePromiseResult } from '@onekeyhq/kit/src/hooks/usePromiseResult';
 import { useThemeVariant } from '@onekeyhq/kit/src/hooks/useThemeVariant';
@@ -67,8 +69,6 @@ import {
   MOTION_PRESS_MS,
 } from '@onekeyhq/kit/src/utils/motionTokens';
 import { validateAmountInput } from '@onekeyhq/kit/src/utils/validateAmountInput';
-import { SendAutoSizeAmountInput } from '@onekeyhq/kit/src/views/Send/components/SendAutoSizeAmountInput';
-import type { IAutoSizeExternalInput } from '@onekeyhq/kit/src/views/Send/components/SendAutoSizeAmountInput/AutoSizeInput.types';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import type { IOnramperLogContext } from '@onekeyhq/shared/src/logger/scopes/fiatCrypto/scenes/onramper';
@@ -1041,7 +1041,7 @@ function HeadlessBuyPage() {
               <Animated.View style={amountPressStyle}>
                 {/* Refusals shake the amount */}
                 <AmountRejectShake trigger={amountRejectTick}>
-                  <SendAutoSizeAmountInput
+                  <AutoSizeAmountInput
                     value={amountText}
                     onChange={handleAmountChange}
                     justifyContent="center"

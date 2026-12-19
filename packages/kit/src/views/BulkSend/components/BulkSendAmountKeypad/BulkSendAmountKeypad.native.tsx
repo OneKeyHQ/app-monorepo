@@ -138,6 +138,7 @@ function BulkSendAmountKeypadPanel({
                 key={session}
                 testID={BulkSendTestIDs.amountKeypad}
                 value={value}
+                editor={field?.editor}
                 onChange={onChange}
                 maxDecimals={field?.maxDecimals ?? maxDecimals}
                 accessibilityAnnouncement={

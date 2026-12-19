@@ -2,49 +2,34 @@ import {
   forwardRef,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
   useState,
 } from 'react';
 
 import { useReducedMotion } from 'react-native-reanimated';
 
-import { Input, SizableText, Stack, XStack } from '@onekeyhq/components';
-import { webFontFamily } from '@onekeyhq/components/src/utils/webFontFamily';
-import { SendTestIDs } from '@onekeyhq/kit/src/views/Send/testIDs';
+import { SizableText } from '../../primitives/SizeableText';
+import { Stack, XStack } from '../../primitives/Stack';
+import { webFontFamily } from '../../utils/webFontFamily';
+import { Input } from '../Input';
 
+import { estimateTextWidthPx } from './amountInputTextUtils';
 import { AnimatedAmountText } from './AnimatedAmountText';
+import { useWebAmountEditing } from './useWebAmountEditing';
 
 import type {
-  IAutoSizeInputProps,
+  IAutoSizeFieldProps,
   IAutoSizeInputRef,
 } from './AutoSizeInput.types';
 import type { TextInputInstance } from 'react-native';
 
-const estimateInlineTextWidthPx = (text: string, fontSize: number) => {
-  let width = 0;
-  for (const char of text) {
-    if (/[0-9]/.test(char)) {
-      width += fontSize * 0.58;
-    } else if (/[A-Z]/.test(char)) {
-      width += fontSize * 0.62;
-    } else if (/[a-z]/.test(char)) {
-      width += fontSize * 0.52;
-    } else if (char === ' ') {
-      width += fontSize * 0.28;
-    } else if (['.', ',', ':', ';'].includes(char)) {
-      width += fontSize * 0.24;
-    } else if (['+', '-'].includes(char)) {
-      width += fontSize * 0.34;
-    } else if (['$', '€', '¥', '£', '₹', '₿', 'Ξ'].includes(char)) {
-      width += fontSize * 0.44;
-    } else if (['(', ')', '[', ']'].includes(char)) {
-      width += fontSize * 0.36;
-    } else {
-      width += fontSize * 0.56;
-    }
-  }
-  return width;
-};
+const containerProps = {
+  width: '100%',
+  borderWidth: 0,
+  bg: 'transparent',
+} as const;
+const contentsStyle = { display: 'contents' } as const;
 
 let webTextMeasureCanvas: HTMLCanvasElement | null = null;
 
@@ -72,7 +57,7 @@ const measureInlineTextWidthPx = (
     }
   }
 
-  return estimateInlineTextWidthPx(text, fontSize);
+  return estimateTextWidthPx(text, fontSize);
 };
 
 const INLINE_WIDTH_SAFETY_PX = 8;
@@ -188,10 +173,17 @@ function getFittedInlineFontSize({
   return minimumFontSize;
 }
 
-export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
+export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeFieldProps>(
   (
     {
       value,
+      testID,
+      accessibilityLabel,
+      autoFocus,
+      height,
+      autoSize = true,
+      maxDecimals,
+      trimExcessZeros,
       fontSize,
       minFontSize,
       availableInlineWidth,
@@ -212,11 +204,18 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
       onBlur,
       placeholderColor,
       ..._nativeOnlyProps
-    }: IAutoSizeInputProps,
+    }: IAutoSizeFieldProps,
     ref,
   ) => {
     const inputRef = useRef<TextInputInstance>(null);
     const reducedMotion = useReducedMotion();
+    const { container, handleText } = useWebAmountEditing({
+      value,
+      editable,
+      maxDecimals,
+      trimExcessZeros,
+      onChangeText,
+    });
 
     useImperativeHandle(
       ref,
@@ -262,17 +261,19 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
     }, []);
 
     const inlineMeasureText = value || placeholder || '0';
-    const effectiveFontSize = getFittedInlineFontSize({
-      text: inlineMeasureText,
-      fontSize,
-      minFontSize,
-      availableInlineWidth,
-      currencyLabel,
-      inlineTokenSymbol,
-      inlinePrefixGapPx,
-      inlineSuffixGapPx,
-      measurementRevision: webFontMeasureVersion,
-    });
+    const effectiveFontSize = !autoSize
+      ? fontSize
+      : getFittedInlineFontSize({
+          text: inlineMeasureText,
+          fontSize,
+          minFontSize,
+          availableInlineWidth,
+          currencyLabel,
+          inlineTokenSymbol,
+          inlinePrefixGapPx,
+          inlineSuffixGapPx,
+          measurementRevision: webFontMeasureVersion,
+        });
     const inlineMeasuredAmountWidthPx = measureInlineTextWidthPx(
       inlineMeasureText,
       effectiveFontSize,
@@ -378,7 +379,8 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
       availableInlineWidth > 0 &&
       availableInlineWidth < Math.ceil(effectiveFontSize);
 
-    const showAnimatedInput = Boolean(inputAnimation) && !isInlineInputShrunk;
+    const showAnimatedInput =
+      inputAnimation === 'typing' && !isInlineInputShrunk && !reducedMotion;
     const animatedCharacterWidths = showAnimatedInput
       ? Object.fromEntries(
           Array.from(new Set(value || placeholder || '0'), (char) => [
@@ -393,14 +395,42 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
           ]),
         )
       : undefined;
+    const rowStyle = useMemo(
+      () =>
+        desktopInlineRowOffsetPx && !hasSmallWidth
+          ? { transform: [{ translateX: desktopInlineRowOffsetPx }] }
+          : undefined,
+      [desktopInlineRowOffsetPx, hasSmallWidth],
+    );
+    const slotStyle = useMemo(
+      () => ({
+        position: 'relative' as const,
+        width: autoSize ? inlineInputWidthPx : '100%',
+        flexShrink: 1,
+        minWidth: inlineInputMinWidthPx,
+        maxWidth: inlineInputMaxWidth,
+        transition: showAnimatedInput
+          ? 'width 200ms cubic-bezier(0.215, 0.61, 0.355, 1)'
+          : undefined,
+      }),
+      [
+        autoSize,
+        inlineInputWidthPx,
+        inlineInputMinWidthPx,
+        inlineInputMaxWidth,
+        showAnimatedInput,
+      ],
+    );
     const amountInput = (
       <Input
-        testID={SendTestIDs.amountInput}
+        testID={testID}
+        accessibilityLabel={accessibilityLabel}
+        autoFocus={autoFocus}
         ref={inputRef}
         keyboardType={keyboardType ?? 'decimal-pad'}
         editable={editable}
         fontSize={effectiveFontSize}
-        fontWeight="500"
+        fontWeight={autoSize ? '500' : '600'}
         fontFamily={fontFamily}
         color={showAnimatedInput ? 'transparent' : '$text'}
         unstyled
@@ -410,7 +440,7 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
         px="$0"
         pl="$0"
         pr="$0"
-        h={Math.ceil(effectiveFontSize * 1.4)}
+        h={height ?? Math.ceil(effectiveFontSize * 1.4)}
         size="large"
         focusVisibleStyle={undefined}
         placeholder={placeholder ?? '0'}
@@ -420,16 +450,9 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
             : (placeholderColor ?? '$textDisabled')
         }
         value={value}
-        onChangeText={onChangeText}
-        textAlign={desktopAmountTextAlign}
-        containerProps={{
-          width: inputAnimation ? '100%' : inlineInputWidthPx,
-          flexShrink: 1,
-          minWidth: inlineInputMinWidthPx,
-          maxWidth: inputAnimation ? '100%' : inlineInputMaxWidth,
-          borderWidth: 0,
-          bg: 'transparent',
-        }}
+        onChangeText={handleText}
+        textAlign={autoSize ? desktopAmountTextAlign : 'left'}
+        containerProps={containerProps}
         selectionColor={selectionColor}
         cursorColor={selectionColor}
         caretColor={selectionColor}
@@ -466,50 +489,30 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
     );
 
     return (
-      <XStack
-        width="100%"
-        alignItems="center"
-        justifyContent="center"
-        overflow="hidden"
-        style={
-          desktopInlineRowOffsetPx && !hasSmallWidth
-            ? { transform: [{ translateX: desktopInlineRowOffsetPx }] }
-            : undefined
-        }
-      >
-        {currencyLabel ? (
-          <SizableText
-            color="$text"
-            fontWeight="500"
-            lineHeight={Math.ceil(effectiveFontSize * 1.4)}
-            style={{
-              fontFamily,
-              fontSize: effectiveFontSize,
-              marginRight: inlinePrefixGapPx,
-            }}
-            mt={desktopPrefixOffset}
-          >
-            {currencyLabel}
-          </SizableText>
-        ) : null}
-        {inputAnimation ? (
-          <div
-            style={{
-              position: 'relative',
-              width: inlineInputWidthPx,
-              flexShrink: 1,
-              minWidth: inlineInputMinWidthPx,
-              maxWidth: inlineInputMaxWidth,
-              transition:
-                showAnimatedInput &&
-                inputAnimation === 'typing' &&
-                !reducedMotion
-                  ? 'width 200ms cubic-bezier(0.215, 0.61, 0.355, 1)'
-                  : undefined,
-            }}
-          >
+      <div ref={container} style={contentsStyle}>
+        <XStack
+          width="100%"
+          alignItems="center"
+          justifyContent="center"
+          overflow="hidden"
+          style={rowStyle}
+        >
+          {currencyLabel ? (
+            <SizableText
+              color="$text"
+              fontWeight="500"
+              lineHeight={Math.ceil(effectiveFontSize * 1.4)}
+              fontFamily={fontFamily}
+              fontSize={effectiveFontSize}
+              marginRight={inlinePrefixGapPx}
+              mt={desktopPrefixOffset}
+            >
+              {currencyLabel}
+            </SizableText>
+          ) : null}
+          <div style={slotStyle}>
             {amountInput}
-            {showAnimatedInput ? (
+            {animatedCharacterWidths ? (
               <Stack
                 position="absolute"
                 top={0}
@@ -521,40 +524,33 @@ export const AutoSizeInput = forwardRef<IAutoSizeInputRef, IAutoSizeInputProps>(
               >
                 <AnimatedAmountText
                   value={value}
-                  animated={inputAnimation === 'typing'}
                   fontFamily={fontFamily}
-                  maxFontSize={effectiveFontSize}
-                  minFontSize={effectiveFontSize}
+                  fontSize={effectiveFontSize}
                   availableWidth={inlineInputWidthPx}
-                  height={Math.ceil(effectiveFontSize * 1.4)}
                   lineHeight={Math.ceil(effectiveFontSize * 1.4)}
                   align={desktopAmountTextAlign}
                   characterWidths={animatedCharacterWidths}
-                  placeholder={placeholder}
+                  placeholder={placeholder ?? '0'}
                 />
               </Stack>
             ) : null}
           </div>
-        ) : (
-          amountInput
-        )}
-        {inlineTokenSymbol ? (
-          <SizableText
-            color="$text"
-            fontWeight="500"
-            lineHeight={Math.ceil(effectiveFontSize * 1.4)}
-            style={{
-              fontFamily,
-              fontSize: effectiveFontSize,
-              marginLeft: desktopSuffixMarginLeftPx,
-            }}
-            mt={desktopInlineSymbolOffset}
-            numberOfLines={1}
-          >
-            {inlineTokenSymbol}
-          </SizableText>
-        ) : null}
-      </XStack>
+          {inlineTokenSymbol ? (
+            <SizableText
+              color="$text"
+              fontWeight="500"
+              lineHeight={Math.ceil(effectiveFontSize * 1.4)}
+              fontFamily={fontFamily}
+              fontSize={effectiveFontSize}
+              marginLeft={desktopSuffixMarginLeftPx}
+              mt={desktopInlineSymbolOffset}
+              numberOfLines={1}
+            >
+              {inlineTokenSymbol}
+            </SizableText>
+          ) : null}
+        </XStack>
+      </div>
     );
   },
 );

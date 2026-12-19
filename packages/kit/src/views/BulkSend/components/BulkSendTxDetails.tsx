@@ -204,7 +204,7 @@ function TransferListItemBase({
             {...amountKeypadField}
             width={INPUT_WIDTH}
             value={amount}
-            onChangeText={handleAmountChange}
+            onChangeText={amountKeypadField?.onChangeText ?? handleAmountChange}
             placeholder="0"
             keyboardType="decimal-pad"
             addOns={inputAddOns}

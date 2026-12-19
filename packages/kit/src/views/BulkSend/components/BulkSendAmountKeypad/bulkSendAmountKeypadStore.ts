@@ -1,16 +1,33 @@
-import { createContext, useContext, useEffect } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+} from 'react';
 import type { ReactNode } from 'react';
 
 import { Keyboard } from 'react-native';
 
 import { useScrollView } from '@onekeyhq/components';
+import {
+  type IAmountEditor,
+  useAmountInputEditor,
+} from '@onekeyhq/components/src/forms/AutoSizeInput/useAmountEditor';
 
-import type { GestureResponderEvent, TextInputFocusEvent } from 'react-native';
+import { filterNumericInput } from '../../utils';
+
+import type {
+  GestureResponderEvent,
+  TextInputFocusEvent,
+  TextInputSelectionChangeEvent,
+} from 'react-native';
 
 // An amount the keys type into: the value as its field holds it and the field's own change handler, so a key goes
 // through the checks typing does.
 export type IBulkSendAmountKeypadField = {
   value: string;
+  editor?: IAmountEditor;
   onChange: (value: string) => void;
   maxDecimals?: number;
 };
@@ -70,7 +87,19 @@ export function createBulkSendAmountKeypadStore() {
       };
     },
     getVersion: () => version,
-    getActiveField: () => (activeId ? fields.get(activeId) : undefined),
+    getActiveField: (): IBulkSendAmountKeypadField | undefined => {
+      const field = activeId ? fields.get(activeId) : undefined;
+      const editor = field?.editor;
+      if (!field || !editor) return field;
+      const forSession = session;
+      // Check before applying the key. Rejecting just the form change
+      // would still move the old field's caret and queue a pending value.
+      const applyKey: IAmountEditor['applyKey'] = (...args) =>
+        session === forSession
+          ? editor.applyKey(...args)
+          : { status: 'rejected' };
+      return { ...field, editor: { ...editor, applyKey } };
+    },
     getSession: () => session,
     isActive: (id: string) => activeId === id,
     register: (id: string, field: IBulkSendAmountKeypadField) => {
@@ -156,12 +185,17 @@ export function useBulkSendAmountKeypadField({
 }) {
   const store = useBulkSendAmountKeypadStore();
   const { scrollViewRef, pageOffsetRef } = useScrollView();
+  const { editor, inputProps } = useAmountInputEditor(value ?? '');
+  const rawEdit = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    rawEdit.current = undefined;
+  });
   const isOn = Boolean(store) && !disabled;
   // The keys read the amount as it is now
   useEffect(() => {
     if (!store || !isOn) return;
-    store.register(id, { value: value ?? '', onChange, maxDecimals });
-  }, [id, isOn, maxDecimals, onChange, store, value]);
+    store.register(id, { value: value ?? '', editor, onChange, maxDecimals });
+  }, [editor, id, isOn, maxDecimals, onChange, store, value]);
   useEffect(() => {
     if (!store) return undefined;
     return () => store.unregister(id);
@@ -170,9 +204,30 @@ export function useBulkSendAmountKeypadField({
   useEffect(() => {
     if (store && disabled && store.isActive(id)) store.dismiss();
   }, [disabled, id, store]);
-  if (!store || !isOn) return {};
+  if (!store || !isOn) return undefined;
   return {
-    showSoftInputOnFocus: false,
+    ...inputProps,
+    onChangeText: (text: string) => {
+      const filtered = filterNumericInput(text);
+      rawEdit.current = filtered === text ? undefined : text;
+      editor.onNativeChange(filtered);
+      onChange(filtered);
+    },
+    onSelectionChange: (event: TextInputSelectionChangeEvent) => {
+      const raw = rawEdit.current;
+      if (raw === undefined) {
+        inputProps.onSelectionChange(event);
+        return;
+      }
+      // A selection delivered with the edit is indexed in the unfiltered
+      // text. After render, RN reports offsets in the controlled value.
+      const { start, end } = event.nativeEvent.selection;
+      editor.onSelection({
+        value: filterNumericInput(raw),
+        start: filterNumericInput(raw.slice(0, start)).length,
+        end: filterNumericInput(raw.slice(0, end)).length,
+      });
+    },
     onTouchStart: store.keepTouch,
     onFocus: (event: TextInputFocusEvent) => {
       const node = event.currentTarget as unknown as IMeasurableNode;
@@ -196,6 +251,9 @@ export function useBulkSendAmountKeypadField({
         });
       }, BULK_SEND_KEYPAD_RISE_MS + 30);
     },
-    onBlur: () => store.blur(id),
+    onBlur: () => {
+      editor.reset();
+      store.blur(id);
+    },
   };
 }
