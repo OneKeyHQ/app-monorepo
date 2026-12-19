@@ -71,11 +71,19 @@ jest.mock('./LimitOrderList', () => ({
   __esModule: true,
   default: ({ type }: { type: string }) => <div>{`limit orders: ${type}`}</div>,
 }));
-jest.mock('./SwapHistoryClearButton', () => () => null);
 jest.mock('./SwapMarketHistoryList', () => ({
   __esModule: true,
-  default: ({ onLimitOrderPress }: { onLimitOrderPress?: unknown }) => (
-    <div>{onLimitOrderPress ? 'mixed history' : 'trade history'}</div>
+  default: ({
+    onLimitOrderPress,
+    clearScope,
+  }: {
+    onLimitOrderPress?: unknown;
+    clearScope?: string;
+  }) => (
+    <div>
+      {onLimitOrderPress ? 'mixed history' : 'trade history'}
+      <b>{`clear: ${clearScope ?? 'none'}`}</b>
+    </div>
   ),
 }));
 jest.mock('./SwapProCurrentSymbolEnable', () => () => null);
@@ -115,6 +123,7 @@ describe('SwapProTabListContainer', () => {
     ]);
     expect(screen.queryByText('limit orders: open')).not.toBeNull();
     expect(screen.queryByText('mixed history')).not.toBeNull();
+    expect(screen.queryByText('clear: swap')).not.toBeNull();
 
     // Turning from Limit to Market keeps the tab the orders are read in.
     mockTab = ESwapTabSwitchType.LIMIT;

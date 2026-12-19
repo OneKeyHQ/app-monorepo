@@ -45,7 +45,6 @@ import {
   SWAP_DESKTOP_CARD_SHADOW_WEB_STYLE,
 } from '../../utils/swapDesktopCardShadow';
 
-import SwapHistoryClearButton from './SwapHistoryClearButton';
 import SwapMarketHistoryList from './SwapMarketHistoryList';
 import SwapPendingHistoryListComponent from './SwapPendingHistoryList';
 import SwapProPositionsList from './SwapProPositionsList';
@@ -162,9 +161,7 @@ export function SwapStockMobilePositions({
               <SwapMarketHistoryList
                 protocol={EProtocolOfExchange.STOCK}
                 isEmbeddedTab
-                firstSectionRightAction={
-                  <SwapHistoryClearButton scope="stock" triggerVariant="icon" />
-                }
+                clearScope="stock"
               />
             </XStack>
           );

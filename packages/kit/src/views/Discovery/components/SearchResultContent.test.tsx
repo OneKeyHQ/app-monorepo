@@ -5,6 +5,9 @@ import type { ReactNode } from 'react';
 
 import { act, fireEvent, render } from '@testing-library/react';
 
+import { isWalletSecretSearchInput } from '@onekeyhq/kit-bg/src/utils/walletSecretSearchUtils';
+import { EEnterMethod } from '@onekeyhq/shared/src/logger/scopes/discovery/scenes/dapp';
+
 import { SearchResultContent } from './SearchResultContent';
 
 import type { ISearchResultContentRef } from './SearchResultContent';
@@ -14,14 +17,16 @@ import type { IDiscoverySearchListItem } from '../utils/searchResultRanking';
 yarn jest packages/kit/src/views/Discovery/components/SearchResultContent.test.tsx
 */
 
-// The public BIP39 test vector.
+// Public test vectors: the BIP39 phrase of all-zero entropy, and private key 1.
 const TEST_MNEMONIC =
   'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+const TEST_HEX_KEY = `0x${'0'.repeat(63)}1`;
 const SEARCH_ITEM_ID = 'SEARCH_ITEM_ID';
 
 const mockHandleWebSite = jest.fn();
-const mockIsWalletSecretSearchInput = jest.fn(
-  async (input: string) => input === TEST_MNEMONIC,
+// The background check, run in place.
+const mockIsWalletSecretSearchInput = jest.fn(async (input: string) =>
+  isWalletSecretSearchInput(input),
 );
 
 jest.mock('react-native', () => ({
@@ -76,6 +81,25 @@ const webSearchRow: IDiscoverySearchListItem = {
   url: '',
   logo: '',
 };
+
+// The row the list shows for text typed as a URL.
+const exactUrlRow = (url: string): IDiscoverySearchListItem => ({
+  type: 'dapp',
+  source: 'remote',
+  key: `exact-url:${url}`,
+  title: url,
+  url,
+  isExactUrl: true,
+  dapp: {
+    dappId: `exact-url:${url}`,
+    name: url,
+    url,
+    logo: '',
+    description: '',
+    networkIds: [],
+    tags: [],
+  },
+});
 
 function renderContent({
   searchValue,
@@ -180,6 +204,21 @@ describe('SearchResultContent web search', () => {
     expect(mockHandleWebSite).not.toHaveBeenCalled();
   });
 
+  it.each([`localhost/${TEST_MNEMONIC}`, `localhost:3000/tx/${TEST_HEX_KEY}`])(
+    'opens nothing when the row is pressed for localhost text with a wallet credential: %s',
+    async (text) => {
+      const { getAllByRole } = renderContent({
+        searchValue: text,
+        searchList: [webSearchRow],
+      });
+
+      await settle(() => fireEvent.click(getAllByRole('button')[0]));
+
+      expect(mockIsWalletSecretSearchInput).toHaveBeenCalledWith(text);
+      expect(mockHandleWebSite).not.toHaveBeenCalled();
+    },
+  );
+
   it('opens nothing when a wallet credential is submitted with the keyboard', async () => {
     const { innerRef } = renderContent({
       searchValue: TEST_MNEMONIC,
@@ -207,5 +246,31 @@ describe('SearchResultContent web search', () => {
         }),
       }),
     );
+  });
+});
+
+describe('SearchResultContent exact URL row', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  // The website handler checks text passed with this enter method for a
+  // wallet credential before it opens it.
+  it('passes typed localhost text as typed text', () => {
+    const text = `localhost:3000/tx/${TEST_HEX_KEY}`;
+    const url = `http://${text}`;
+    const { getAllByRole } = renderContent({
+      searchValue: text,
+      searchList: [exactUrlRow(url)],
+    });
+
+    fireEvent.click(getAllByRole('button')[0]);
+
+    expect(mockHandleWebSite).toHaveBeenCalledWith({
+      dApp: expect.objectContaining({ url }),
+      useCurrentWindow: undefined,
+      tabId: 'tab-1',
+      enterMethod: EEnterMethod.search,
+    });
   });
 });
