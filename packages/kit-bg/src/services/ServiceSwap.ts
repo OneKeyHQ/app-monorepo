@@ -6282,19 +6282,15 @@ export default class ServiceSwap extends ServiceBase {
     accountId,
     expectedToken,
     expectedSpender,
-    action,
+    retainedAmount: expectedRetainedAmount,
+    additionalSellAmount,
   }: {
     orderId: string;
     accountId: string;
     expectedToken: string;
     expectedSpender: string;
-    action:
-      | { type: 'revoke'; retainedAmount: string }
-      | {
-          type: 'approve';
-          retainedAmount: string;
-          additionalSellAmount: string;
-        };
+    retainedAmount: string;
+    additionalSellAmount: string;
   }): Promise<IApproveInfo | undefined> {
     const requireOrder = (order?: ISwapTwapLocalOrder) => {
       if (
@@ -6368,28 +6364,21 @@ export default class ServiceSwap extends ServiceBase {
       networkId,
       tokenAddress,
     });
-    if (action.retainedAmount !== retainedAmount) {
+    if (expectedRetainedAmount !== retainedAmount) {
       throw new OneKeyLocalError(
         'TWAP approval rejected: retained amount changed',
       );
     }
-    if (
-      action.type === 'approve' &&
-      action.additionalSellAmount !== getSwapTwapTopUpAmount(order)
-    ) {
+    if (additionalSellAmount !== getSwapTwapTopUpAmount(order)) {
       throw new OneKeyLocalError(
         'TWAP approval rejected: remaining amount changed',
       );
     }
     const requiredAmount = new BigNumber(retainedAmount)
-      .plus(action.type === 'approve' ? action.additionalSellAmount : 0)
+      .plus(additionalSellAmount)
       .toFixed();
-    // A revoke must never raise the allowance, and a top-up must never reduce it.
-    if (
-      action.type === 'revoke'
-        ? current.lte(requiredAmount)
-        : current.gte(requiredAmount)
-    ) {
+    // Open orders share this allowance, so a top-up must never reduce it.
+    if (current.gte(requiredAmount)) {
       return undefined;
     }
     return {
@@ -7152,6 +7141,8 @@ export default class ServiceSwap extends ServiceBase {
             const patch: Partial<ISwapTwapLocalOrder> = indexed
               ? {
                   ...indexed,
+                  // A list item without a placed time must not erase ours.
+                  createdAt: indexed.createdAt || latest.createdAt,
                   twapSalt: latest.twapSalt || indexed.twapSalt,
                   twapStaticInput:
                     latest.twapStaticInput || indexed.twapStaticInput,

@@ -14,7 +14,6 @@ import {
   type ISwapTwapLocalOrder,
   type ISwapTwapOrderFunding,
 } from '@onekeyhq/shared/types/swap/twapTypes';
-import { ESwapTxHistoryStatus } from '@onekeyhq/shared/types/swap/types';
 
 import { resolveTwapEffectiveOrderState } from '../utils/twapDisplayUtils';
 
@@ -45,6 +44,7 @@ const mockOrder: ISwapTwapLocalOrder = {
   numberOfParts: 6,
   timeBetweenParts: 3600,
 };
+let mockGtMd = true;
 let mockOffline = false;
 let mockSnapshot: ISwapTwapLocalOrder;
 let mockInitialOrder: ISwapTwapLocalOrder;
@@ -56,7 +56,6 @@ const mockBuildRemoveTx = jest.fn<Promise<ISwapTwapEvmTx>, []>();
 const mockPop = jest.fn();
 const mockFocused = jest.fn();
 const mockSend = jest.fn<Promise<{ txid: string }>, [unknown]>();
-const mockReceipt = jest.fn<Promise<{ state: ESwapTxHistoryStatus }>, []>();
 const mockAllowance = jest.fn<
   Promise<{ approveAmounted: string; allowanceTarget: string }>,
   []
@@ -149,7 +148,7 @@ jest.mock('@onekeyhq/components', () => {
       </div>
     ),
     Divider: () => null,
-    useMedia: () => ({ gtMd: true }),
+    useMedia: () => ({ gtMd: mockGtMd }),
   };
 });
 jest.mock('@react-navigation/core', () => ({
@@ -166,10 +165,21 @@ jest.mock('react-intl', () => ({
   useIntl: () => ({
     formatMessage: (
       { id }: { id: string },
-      values?: { fee?: string; amount?: string; time?: string },
-    ) =>
-      values?.fee ??
-      (values?.time ? `${values.amount} before ${values.time}` : id),
+      values?: {
+        fee?: string;
+        amount?: string;
+        time?: string;
+        current?: number;
+      },
+    ) => {
+      if (id === ETranslations.swap_twap_part_progress__desc) {
+        return `Part ${values?.current}`;
+      }
+      return (
+        values?.fee ??
+        (values?.time ? `${values.amount} before ${values.time}` : id)
+      );
+    },
     formatNumber: (value: number) => String(value),
   }),
 }));
@@ -257,7 +267,6 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
       mockSnapshot = { ...mockSnapshot, cancelTxId };
       return mockSnapshot;
     },
-    fetchTxState: () => mockReceipt(),
     prepareTwapOrderApproval: (params: unknown) => mockPrepareApproval(params),
     buildTwapRemoveTx: () => mockBuildRemoveTx(),
   },
@@ -268,6 +277,25 @@ jest.mock('@onekeyhq/kit/src/background/instance/backgroundApiProxy', () => ({
   },
 }));
 
+function confirmedSchedule(
+  order: ISwapTwapLocalOrder,
+  startMs = order.createdAt,
+) {
+  const state = resolveTwapEffectiveOrderState(order);
+  const t0 = Math.floor(startMs / 1000);
+  return {
+    ...state,
+    t0,
+    endTime: t0 + order.numberOfParts * order.timeBetweenParts,
+    parts: state.parts.map((part, i) => ({
+      ...part,
+      status: ESwapTwapPartStatus.PENDING,
+      validFrom: t0 + i * order.timeBetweenParts,
+      validTo: t0 + (i + 1) * order.timeBetweenParts,
+    })),
+  };
+}
+
 async function poll() {
   await act(async () => {
     await jest.advanceTimersByTimeAsync(15_000);
@@ -277,12 +305,15 @@ async function poll() {
 describe('TWAP order details', () => {
   beforeEach(() => {
     jest.useFakeTimers();
+    // While the order runs: a part past its window is no longer warned about.
+    jest.setSystemTime(mockOrder.createdAt + 60_000);
     jest.resetAllMocks();
     mockFocused.mockReturnValue(true);
     mockCurrency = { symbol: '$', id: 'usd' };
     mockInitialOrder = mockOrder;
     mockInitialFunding = undefined;
     mockSnapshot = mockOrder;
+    mockGtMd = true;
     mockOffline = false;
     mockOtherOrders = [];
     mockIncomingFunds = undefined;
@@ -300,13 +331,12 @@ describe('TWAP order details', () => {
     jest.useRealTimers();
   });
 
-  async function openCancel(allowance = '2.5') {
+  async function openCancel() {
     mockAllowance.mockResolvedValue({
-      approveAmounted: allowance,
+      approveAmounted: '2.5',
       allowanceTarget: COMPOSABLE_COW_POLLER_ADDRESS,
     });
     mockSend.mockResolvedValue({ txid: '0xcancel' });
-    mockReceipt.mockResolvedValue({ state: ESwapTxHistoryStatus.SUCCESS });
     await act(async () => {
       render(<TwapOrderDetailModal />);
     });
@@ -320,76 +350,54 @@ describe('TWAP order details', () => {
     };
   }
 
-  it('returns from details after revoke submission even while the order is still pending', async () => {
+  it('sends only the cancellation and leaves the remaining allowance alone', async () => {
     const { cancel, confirm } = await openCancel();
-    const revoke = Promise.withResolvers<{ txid: string }>();
-    mockSend
-      .mockResolvedValueOnce({ txid: '0xcancel' })
-      .mockReturnValueOnce(revoke.promise);
+    const submission = Promise.withResolvers<{ txid: string }>();
+    mockSend.mockReturnValueOnce(submission.promise);
     await act(async () => {
       fireEvent.click(confirm);
     });
-    expect(mockSend).toHaveBeenNthCalledWith(
-      2,
-      expect.objectContaining({ approveInfo: { amount: '0' } }),
-    );
-    expect(cancel.getAttribute('aria-busy')).toBe('true');
+    expect(cancel.getAttribute('aria-busy')).toBe('false');
     expect(mockPop).not.toHaveBeenCalled();
-    expect(mockClose).not.toHaveBeenCalled();
     await act(async () => {
-      revoke.resolve({ txid: '0xrevoke' });
+      submission.resolve({ txid: '0xcancel' });
+    });
+    expect(mockSend).toHaveBeenCalledTimes(1);
+    expect(mockSend).toHaveBeenCalledWith({
+      networkId: mockOrder.networkId,
+      accountId: mockOrder.accountId,
+      userAddress: mockOrder.userAddress,
+      encodedTx: {
+        from: mockOrder.userAddress,
+        to: '0x02',
+        data: '0x01',
+        value: '0',
+      },
     });
     expect(screen.queryByTestId('swap-twap-cancel-confirm-btn')).toBeNull();
     expect(mockSnapshot.cancelTxId).toBe('0xcancel');
     expect(mockPop).toHaveBeenCalledTimes(1);
   });
 
-  it('returns after sending a cancellation that needs no revoke', async () => {
-    const { confirm } = await openCancel('0');
-    // The confirmation dialog must build its own transaction before sending.
-    expect(mockBuildRemoveTx).toHaveBeenCalledTimes(2);
-    await act(async () => {
-      fireEvent.click(confirm);
-    });
-    expect(mockSend).toHaveBeenCalledTimes(1);
-    expect(mockReceipt).not.toHaveBeenCalled();
-    expect(mockPop).toHaveBeenCalledTimes(1);
-  });
-
-  it('keeps details open on receipt timeout without sending a revoke', async () => {
+  it('keeps a failed cancellation open for another try', async () => {
     const { confirm } = await openCancel();
-    mockReceipt.mockResolvedValue({ state: ESwapTxHistoryStatus.PENDING });
-    await act(async () => {
-      fireEvent.click(confirm);
-      await jest.advanceTimersByTimeAsync(30_000);
-    });
-    expect(mockSend).toHaveBeenCalledTimes(1);
-    expect(mockClose).toHaveBeenCalledTimes(1);
-    expect(mockPop).not.toHaveBeenCalled();
-  });
-
-  it('keeps a failed revoke retryable without broadcasting the cancellation twice', async () => {
-    const { confirm } = await openCancel();
-    mockSend
-      .mockResolvedValueOnce({ txid: '0xcancel' })
-      .mockRejectedValueOnce(new Error('failed'));
+    mockSend.mockRejectedValueOnce(new Error('failed'));
     await act(async () => {
       fireEvent.click(confirm);
     });
+    expect(mockSnapshot.cancelTxId).toBeUndefined();
     expect(mockClose).not.toHaveBeenCalled();
     expect(mockPop).not.toHaveBeenCalled();
     await act(async () => {
       fireEvent.click(confirm);
     });
-    expect(mockSend).toHaveBeenCalledTimes(3);
-    expect(mockSend).toHaveBeenLastCalledWith(
-      expect.objectContaining({ approveInfo: { amount: '0' } }),
-    );
+    expect(mockSend).toHaveBeenCalledTimes(2);
+    expect(mockSnapshot.cancelTxId).toBe('0xcancel');
     expect(mockPop).toHaveBeenCalledTimes(1);
   });
 
   it('does not pop another route after a late submission', async () => {
-    const { confirm } = await openCancel('0');
+    const { confirm } = await openCancel();
     const submission = Promise.withResolvers<{ txid: string }>();
     mockSend.mockReturnValueOnce(submission.promise);
     await act(async () => {
@@ -412,18 +420,139 @@ describe('TWAP order details', () => {
     expect(mockSend).not.toHaveBeenCalled();
   });
 
-  it('shows the list warning and progress before the first refresh and keeps the fee line in place', async () => {
+  it('shows no network fee under the cancel button', async () => {
+    await act(async () => {
+      render(<TwapOrderDetailModal />);
+    });
+    await poll();
+    expect(screen.getByTestId('swap-twap-detail-cancel-btn')).toBeTruthy();
+    expect(screen.queryByText('$0.45')).toBeNull();
+    expect(mockEstimate).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])(
+    'does not overstate the PEPE floor or change the average fill (gtMd: %s)',
+    async (wide) => {
+      mockGtMd = wide;
+      const order = {
+        ...mockOrder,
+        fromToken: { ...mockOrder.fromToken, symbol: 'PEPE', decimals: 18 },
+        fromTokenAmount: '60000000',
+        priceProtectionPercent: 5,
+      };
+      const state = resolveTwapEffectiveOrderState(order);
+      mockSnapshot = {
+        ...order,
+        lastState: {
+          ...state,
+          minPartLimit: '100080000',
+          executedSellAmount: state.partSellAmount,
+          executedBuyAmount: '120000000',
+        },
+      };
+      mockInitialOrder = mockSnapshot;
+      await act(async () => {
+        render(<TwapOrderDetailModal />);
+      });
+      expect(screen.getByText(wide ? '5% · ≥ 0.00001' : '5%')).toBeTruthy();
+      expect(screen.getByText('0.000012 USDC')).toBeTruthy();
+    },
+  );
+
+  it.each([true, false])(
+    'shows an executed 1e-21 USDC price in either direction (sell: %s)',
+    async (sell) => {
+      const token = { ...mockOrder.fromToken, symbol: 'XYZ', decimals: 18 };
+      const usdc = mockOrder.toToken;
+      const atoms = `1${'0'.repeat(41)}`;
+      mockSnapshot = {
+        ...mockOrder,
+        fromToken: sell ? token : usdc,
+        toToken: sell ? usdc : token,
+        lastState: {
+          ...confirmedSchedule(mockOrder),
+          executedSellAmount: sell ? atoms : '100000000',
+          executedBuyAmount: sell ? '100000000' : atoms,
+          minPartLimit: '1',
+        },
+      };
+      await act(async () => {
+        render(<TwapOrderDetailModal />);
+      });
+      expect(screen.getByText('0.000000000000000000001 USDC')).toBeTruthy();
+    },
+  );
+
+  it('shows tiny received amounts from actual fills, not the buy limit', async () => {
+    const state = confirmedSchedule(mockOrder);
+    const received = '10000000000';
+    mockSnapshot = {
+      ...mockOrder,
+      toToken: { ...mockOrder.toToken, decimals: 18, symbol: 'XYZ' },
+      lastState: {
+        ...state,
+        executedSellAmount: '1000000',
+        executedBuyAmount: received,
+        filledParts: 2,
+        parts: state.parts.map((part, i) =>
+          i < 2
+            ? {
+                ...part,
+                status: ESwapTwapPartStatus.FILLED,
+                buyAmount: '1000000000000000000',
+                executedSellAmount: state.partSellAmount,
+                executedBuyAmount: i === 0 ? received : '',
+              }
+            : part,
+        ),
+      },
+    };
+    await act(async () => {
+      render(<TwapOrderDetailModal />);
+    });
+    expect(screen.getByText('0.00000001 XYZ')).toBeTruthy();
+    expect(screen.getByText('0.5 USDT → 0.00000001 XYZ')).toBeTruthy();
+    expect(screen.queryByText('0.5 USDT → 1 XYZ')).toBeNull();
+  });
+
+  it('waits for the actual schedule after a long approval', async () => {
+    jest.setSystemTime(mockOrder.createdAt + 3 * 3_600_000);
+    await act(async () => {
+      render(<TwapOrderDetailModal />);
+    });
+    expect(screen.getByText('Part 1')).toBeTruthy();
+    expect(screen.getByText('--')).toBeTruthy();
+    expect(screen.getAllByText(/ · --$/)).toHaveLength(6);
+    expect(
+      screen.queryByText(ETranslations.swap_twap_part_waiting_for_match__desc),
+    ).toBeNull();
+    mockSnapshot = {
+      ...mockOrder,
+      lastState: confirmedSchedule(mockOrder, Date.now() - 3_600_000),
+    };
+    await poll();
+    expect(screen.getByText('Part 2')).toBeTruthy();
+    expect(screen.queryByText('--')).toBeNull();
+    expect(screen.queryAllByText(/ · --$/)).toHaveLength(0);
+    expect(
+      screen.getByText(ETranslations.swap_twap_part_waiting_for_match__desc),
+    ).toBeTruthy();
+  });
+
+  it('shows the list warning and progress before the first refresh', async () => {
     mockInitialOrder = {
       ...mockOrder,
       lastState: {
-        ...resolveTwapEffectiveOrderState(mockOrder),
+        ...confirmedSchedule(mockOrder),
         filledParts: 3,
       },
     };
     mockSnapshot = mockInitialOrder;
     mockInitialFunding = { balance: '0', retainedAllowance: '0' };
-    const fee = Promise.withResolvers<IFee>();
-    mockEstimate.mockReturnValue(fee.promise);
+    const refresh = Promise.withResolvers<ISwapTwapLocalOrder[]>();
+    jest
+      .spyOn(backgroundApiProxy.serviceSwap, 'refreshTwapOrders')
+      .mockReturnValueOnce(refresh.promise);
     render(<TwapOrderDetailModal />);
     expect(
       screen.getByText(
@@ -433,23 +562,20 @@ describe('TWAP order details', () => {
     const progress = screen.getByRole('progressbar');
     expect(progress.getAttribute('value')).toBe('50');
     expect(progress.getAttribute('data-animated')).toBe('false');
-    const caption = screen.getByText('—');
-    await act(async () => fee.resolve({ common: { fee: '0.51' } }));
-    expect(mockEstimate).toHaveBeenCalledTimes(1);
-    expect(screen.getByText('$0.51')).toBe(caption);
+    await act(async () => refresh.resolve([mockOrder]));
     expect(
       screen.queryByText(
         ETranslations.swap_twap_insufficient_balance_for_part__title,
       ),
     ).toBeNull();
-    expect(mockBuildRemoveTx).toHaveBeenCalledTimes(1);
   });
 
   it('offers a swap into the sold token that never starts from what the order buys', async () => {
     mockInitialOrder = {
       ...mockOrder,
-      lastState: resolveTwapEffectiveOrderState(mockOrder),
+      lastState: confirmedSchedule(mockOrder),
     };
+    mockSnapshot = mockInitialOrder;
     mockInitialFunding = { balance: '0', retainedAllowance: '0' };
     render(<TwapOrderDetailModal />);
     await act(async () => {});
@@ -471,8 +597,9 @@ describe('TWAP order details', () => {
   it('keeps the full shortfall and top-up action visible until the balance refresh confirms it is covered', async () => {
     mockInitialOrder = {
       ...mockOrder,
-      lastState: resolveTwapEffectiveOrderState(mockOrder),
+      lastState: confirmedSchedule(mockOrder),
     };
+    mockSnapshot = mockInitialOrder;
     mockInitialFunding = { balance: '0', retainedAllowance: '0' };
     const topUp = jest.fn();
     mockDepositEntry.mockReturnValue(topUp);
@@ -500,7 +627,7 @@ describe('TWAP order details', () => {
   it('keeps the list total through an empty cache until the wallet refresh confirms no other orders', async () => {
     mockInitialOrder = {
       ...mockOrder,
-      lastState: resolveTwapEffectiveOrderState(mockOrder),
+      lastState: confirmedSchedule(mockOrder),
     };
     mockInitialFunding = { allowance: '0', retainedAllowance: '12' };
     const refresh = Promise.withResolvers<ISwapTwapLocalOrder[]>();
@@ -534,7 +661,7 @@ describe('TWAP order details', () => {
   it('keeps a list allowance warning display-only until the detail check settles', async () => {
     mockInitialOrder = {
       ...mockOrder,
-      lastState: resolveTwapEffectiveOrderState(mockOrder),
+      lastState: confirmedSchedule(mockOrder),
     };
     mockSnapshot = mockInitialOrder;
     mockInitialFunding = { allowance: '0', retainedAllowance: '12' };
@@ -577,59 +704,6 @@ describe('TWAP order details', () => {
     expect(mockSend).not.toHaveBeenCalled();
   });
 
-  it('shares the in-flight cancel preview across the initial refresh and polls', async () => {
-    const build = Promise.withResolvers<ISwapTwapEvmTx>();
-    mockBuildRemoveTx.mockReturnValue(build.promise);
-    await act(async () => {
-      render(<TwapOrderDetailModal />);
-    });
-    await poll();
-    expect(mockBuildRemoveTx).toHaveBeenCalledTimes(1);
-    await act(async () => {
-      build.resolve({ to: '0x02', data: '0x01', value: '0' });
-    });
-    expect(screen.getByText('$0.45')).toBeTruthy();
-    expect(mockEstimate).toHaveBeenCalledTimes(1);
-    expect(mockSend).not.toHaveBeenCalled();
-  });
-
-  it('does not retry a failed preview on every poll and starts fresh on reopen', async () => {
-    mockBuildRemoveTx.mockRejectedValueOnce(new Error('unavailable'));
-    const view = render(<TwapOrderDetailModal />);
-    await poll();
-    expect(mockBuildRemoveTx).toHaveBeenCalledTimes(1);
-    expect(screen.queryByText(/^\$/)).toBeNull();
-    expect(screen.getByText('—')).toBeTruthy();
-    view.unmount();
-    render(<TwapOrderDetailModal />);
-    expect(await screen.findByText('$0.45')).toBeTruthy();
-    expect(mockBuildRemoveTx).toHaveBeenCalledTimes(2);
-  });
-
-  it('keeps the caption mounted through a poll and replaces the fee when ready', async () => {
-    render(<TwapOrderDetailModal />);
-    const caption = await screen.findByText('$0.45');
-    const refresh = Promise.withResolvers<IFee>();
-    mockEstimate.mockReturnValue(refresh.promise);
-    await poll();
-    expect(mockEstimate).toHaveBeenCalledTimes(2);
-    expect(screen.queryByText('$0.45')).toBe(caption);
-    await act(async () => {
-      refresh.resolve({ common: { fee: '0.51' } });
-    });
-    expect(screen.getByText('$0.51')).toBe(caption);
-    expect(mockBuildRemoveTx).toHaveBeenCalledTimes(1);
-    mockSnapshot = { ...mockSnapshot, cancelTxId: '0x123' };
-    await poll();
-    expect(screen.queryByText('$0.51')).toBeNull();
-    expect(
-      screen
-        .getByTestId('swap-twap-detail-cancel-btn')
-        .getAttribute('aria-busy'),
-    ).toBe('true');
-    expect(mockBuildRemoveTx).toHaveBeenCalledTimes(1);
-  });
-
   async function openUnapproved() {
     jest.setSystemTime(new Date(2026, 11, 17, 23, 55));
     mockAllowance.mockResolvedValue({
@@ -640,23 +714,13 @@ describe('TWAP order details', () => {
       ...mockOrder,
       createdAt: new Date(2026, 11, 17, 23, 58).getTime(),
     };
-    const state = resolveTwapEffectiveOrderState(order);
-    mockSnapshot = {
-      ...order,
-      lastState: {
-        ...state,
-        parts: state.parts.map((part) => ({
-          ...part,
-          status: ESwapTwapPartStatus.PENDING,
-        })),
-      },
-    };
+    mockSnapshot = { ...order, lastState: confirmedSchedule(order) };
     await act(async () => {
       render(<TwapOrderDetailModal />);
     });
   }
 
-  it('dates the funding warning once its part is no longer today, even offline', async () => {
+  it('gives a started part until its window closes, even offline', async () => {
     await openUnapproved();
     expect(screen.getByText('3 USDT before 23:58')).toBeTruthy();
 
@@ -664,7 +728,75 @@ describe('TWAP order details', () => {
     await act(async () => {
       await jest.advanceTimersByTimeAsync(6 * 60_000);
     });
-    expect(screen.getByText('3 USDT before 12/17 23:58')).toBeTruthy();
+    // Part 1 runs from 23:58 to 00:58 the next day.
+    expect(screen.getByText('3 USDT before 00:58')).toBeTruthy();
+  });
+
+  // The endpoint keeps a started part pending until it fills.
+  it('shows the next part and its row as in progress once its window opens', async () => {
+    await openUnapproved();
+    const inProgress = ETranslations.device_auth_verifying_component_label;
+    expect(screen.queryByText(inProgress)).toBeNull();
+    expect(
+      screen.getByText(ETranslations.swap_twap_next_part_in__desc),
+    ).toBeTruthy();
+
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(4 * 60_000);
+    });
+    expect(
+      screen.queryByText(ETranslations.swap_twap_next_part_in__desc),
+    ).toBeNull();
+    expect(screen.getAllByText(inProgress)).toHaveLength(2);
+    expect(
+      screen.getByText(ETranslations.Limit_order_status_open),
+    ).toBeTruthy();
+  });
+
+  it('does not call a part short of allowance one waiting for a match', async () => {
+    await openUnapproved();
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(4 * 60_000);
+    });
+    expect(screen.getByText(/^3 USDT before .*00:58$/)).toBeTruthy();
+    expect(
+      screen.queryByText(ETranslations.swap_twap_part_waiting_for_match__desc),
+    ).toBeNull();
+  });
+
+  it('moves on from a part whose window closed before its outcome arrived', async () => {
+    await openUnapproved();
+
+    mockOffline = true;
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(64 * 60_000);
+    });
+    // 00:59: part 1 (23:58-00:58) is over, part 2 runs until 01:58. Only part
+    // 2 and the next-part cell read as in progress.
+    expect(
+      screen.getAllByText(ETranslations.device_auth_verifying_component_label),
+    ).toHaveLength(2);
+    expect(screen.getByText('Part 2')).toBeTruthy();
+    expect(screen.getByText(/ before 01:58$/)).toBeTruthy();
+  });
+
+  it('clears the countdown after the last window without settling the order', async () => {
+    await openUnapproved();
+    mockOffline = true;
+    jest.setSystemTime(new Date(2026, 11, 18, 5, 58));
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(10_000);
+    });
+    expect(screen.getByText('--')).toBeTruthy();
+    expect(screen.getByText('Part 6')).toBeTruthy();
+    expect(
+      screen.queryByText(ETranslations.device_auth_verifying_component_label),
+    ).toBeNull();
+    expect(
+      screen.getByText(ETranslations.Limit_order_status_open),
+    ).toBeTruthy();
+    expect(screen.getByRole('progressbar').getAttribute('value')).toBe('0');
+    expect(screen.getByTestId('swap-twap-detail-cancel-btn')).toBeTruthy();
   });
 
   it('approves the total it shows when another open order shares the allowance', async () => {
@@ -688,56 +820,11 @@ describe('TWAP order details', () => {
     expect(mockPrepareApproval).toHaveBeenCalledWith(
       expect.objectContaining({
         expectedToken: mockOrder.fromToken.contractAddress,
-        action: {
-          type: 'approve',
-          retainedAmount: '12',
-          additionalSellAmount: '3',
-        },
+        retainedAmount: '12',
+        additionalSellAmount: '3',
       }),
     );
     expect(mockSend).not.toHaveBeenCalled();
     expect(screen.getByText('13 USDT before 23:58')).toBeTruthy();
-  });
-
-  it('only retains a successful estimate for the same account', async () => {
-    mockEstimate.mockRejectedValue(new Error('estimate unavailable'));
-    await act(async () => {
-      render(<TwapOrderDetailModal />);
-    });
-    expect(screen.queryByText(/^\$/)).toBeNull();
-    const placeholder = screen.getByText('—');
-    mockEstimate.mockResolvedValue({ common: { fee: '0.45' } });
-    await poll();
-    const caption = screen.getByText('$0.45');
-    expect(caption).toBe(placeholder);
-    mockEstimate.mockRejectedValue(new Error('refresh unavailable'));
-    await poll();
-    expect(screen.queryByText('$0.45')).toBe(caption);
-    mockSnapshot = { ...mockSnapshot, accountId: 'other' };
-    await poll();
-    expect(screen.queryByText('$0.45')).toBeNull();
-    expect(mockBuildRemoveTx).toHaveBeenCalledTimes(2);
-  });
-
-  it('discards a late estimate when the fiat currency changes even with the same symbol', async () => {
-    const { rerender } = render(<TwapOrderDetailModal />);
-    await screen.findByText('$0.45');
-    const old = Promise.withResolvers<IFee>();
-    mockEstimate.mockReturnValue(old.promise);
-    await poll();
-    const current = Promise.withResolvers<IFee>();
-    mockEstimate.mockReturnValue(current.promise);
-    mockCurrency = { symbol: '$', id: 'cad' };
-    rerender(<TwapOrderDetailModal />);
-    expect(screen.queryByText('$0.45')).toBeNull();
-    await act(async () => {
-      current.resolve({ common: { fee: '0.62' } });
-    });
-    await act(async () => {
-      old.resolve({ common: { fee: '0.49' } });
-    });
-    expect(screen.getByText('$0.62')).toBeTruthy();
-    expect(screen.queryByText('$0.49')).toBeNull();
-    expect(mockBuildRemoveTx).toHaveBeenCalledTimes(1);
   });
 });

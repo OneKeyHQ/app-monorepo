@@ -34,10 +34,6 @@ jest.mock('@onekeyhq/shared/src/platformEnv', () => ({
 }));
 jest.mock('@onekeyhq/shared/src/logger/logger', () => ({ defaultLogger: {} }));
 jest.mock('@onekeyhq/kit/src/states/jotai/contexts/swap', () => ({
-  useSwapProEnableCurrentSymbolAtom: () => [false],
-  useSwapProSelectTokenAtom: () => [undefined],
-  useSwapSelectFromTokenAtom: () => [undefined],
-  useSwapSelectToTokenAtom: () => [undefined],
   useSwapTypeSwitchAtom: () => [mockTab],
   useSwapNetworksAtom: () => [mockNetworks],
 }));
@@ -80,14 +76,21 @@ jest.mock('./LimitOrderList', () => ({
   __esModule: true,
   default: ({ type }: { type: string }) => <div>{`limit orders: ${type}`}</div>,
 }));
-jest.mock('./SwapHistoryClearButton', () => () => null);
 jest.mock('./SwapMarketHistoryList', () => ({
   __esModule: true,
-  default: ({ onLimitOrderPress }: { onLimitOrderPress?: unknown }) => (
-    <div>{onLimitOrderPress ? 'mixed history' : 'trade history'}</div>
+  default: ({
+    onLimitOrderPress,
+    clearScope,
+  }: {
+    onLimitOrderPress?: unknown;
+    clearScope?: string;
+  }) => (
+    <div>
+      {onLimitOrderPress ? 'mixed history' : 'trade history'}
+      <b>{`clear: ${clearScope ?? 'none'}`}</b>
+    </div>
   ),
 }));
-jest.mock('./SwapProCurrentSymbolEnable', () => () => null);
 jest.mock('./SwapProPositionsList', () => ({
   __esModule: true,
   default: ({ positionTokenList }: { positionTokenList: ISwapToken[] }) => (
@@ -131,6 +134,7 @@ describe('SwapProTabListContainer', () => {
     ]);
     expect(screen.queryByText('limit orders: open')).not.toBeNull();
     expect(screen.queryByText('mixed history')).not.toBeNull();
+    expect(screen.queryByText('clear: swap')).not.toBeNull();
 
     // Turning from Limit to Market keeps the tab the orders are read in.
     mockTab = ESwapTabSwitchType.LIMIT;

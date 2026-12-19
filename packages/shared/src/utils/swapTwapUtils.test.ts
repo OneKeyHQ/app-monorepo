@@ -223,6 +223,19 @@ describe('swapTwapUtils', () => {
       nextPartTime: 1000 + 4 * HOUR,
       unsoldSellAmount: '30',
     });
+
+    // The orders endpoint sends these values for parts.
+    const endpointParts = ['success', 'expired', 'success', 'pending'].map(
+      (status, idx) => part(idx + 1, status as ESwapTwapPartStatus),
+    );
+    expect(
+      getSwapTwapOrderProgress({ ...state, parts: endpointParts }),
+    ).toMatchObject({
+      skippedParts: 1,
+      remainingParts: 1,
+      currentPartIndex: 4,
+      nextPartTime: 1000 + 4 * HOUR,
+    });
   });
 
   test('ended statuses', () => {
