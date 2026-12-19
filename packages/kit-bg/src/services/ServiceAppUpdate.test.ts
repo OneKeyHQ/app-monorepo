@@ -7817,6 +7817,40 @@ describe('update self-healing and startup self-check', () => {
       expect(stillBlocked.ignoredTargets?.['1.0.0:60']?.reason).toBe(
         'BOOT_FAILED',
       );
+
+      // An active in-flight download for the same bundle must NOT have its
+      // artifacts cleared when a diff repair arrives concurrently.
+      resetAtom({
+        ...reopened,
+        status: EAppUpdateStatus.downloadPackage,
+        jsBundle: {
+          downloadUrl: 'https://cdn.onekey.so/full-60.zip',
+          sha256: fullSha,
+          signature: 'full-sig',
+          diffDownloadUrl: 'https://cdn.onekey.so/diff-60-old.zip',
+          diffSha256: oldDiffSha,
+          diffSignature: 'diff-sig-old',
+        },
+      });
+      mockedBundleUpdate.clearDownload.mockClear();
+      jest.spyOn(service, 'fetchConfig').mockResolvedValueOnce({
+        version: '1.0.0',
+        jsBundleVersion: '60',
+        updateStrategy: EUpdateStrategy.seamless,
+        jsBundle: {
+          downloadUrl: 'https://cdn.onekey.so/full-60.zip',
+          sha256: fullSha,
+          signature: 'full-sig',
+          diffDownloadUrl: 'https://cdn.onekey.so/diff-60-fixed.zip',
+          diffSha256: fixedDiffSha,
+          diffSignature: 'diff-sig-fixed',
+        },
+      });
+      const inFlightAfterRefresh = await service.fetchAppUpdateInfo(true);
+      expect(inFlightAfterRefresh.status).toBe(
+        EAppUpdateStatus.downloadPackage,
+      );
+      expect(mockedBundleUpdate.clearDownload).not.toHaveBeenCalled();
     } finally {
       (platformEnv as { version: string | undefined }).version = prevVersion;
       (platformEnv as { bundleVersion: string | undefined }).bundleVersion =

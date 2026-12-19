@@ -3697,113 +3697,122 @@ class ServiceAppUpdate extends ServiceBase {
         hasActiveCustomBundle,
       );
       let blockedByControl = false;
-      if (
-        (decision.decision === 'jsBundleUpgrade' ||
-          decision.decision === 'jsBundleRollback' ||
-          decision.decision === 'appShellUpdate') &&
-        releaseInfo.version &&
-        (effectiveJsBundleVersion || decision.decision === 'appShellUpdate')
-      ) {
-        // Must use the same bundleVersion fallback as
-        // buildPendingAppShellTask (which uses platformEnv.bundleVersion)
-        // so the target key matches for freeze/ignore checks.
-        const targetKey = this.getTargetKey({
-          targetAppVersion: releaseInfo.version,
-          targetBundleVersion:
-            decision.decision === 'appShellUpdate'
-              ? String(platformEnv.bundleVersion || '')
-              : effectiveJsBundleVersion!,
-        });
-        if (
-          (decision.decision === 'jsBundleUpgrade' ||
-            decision.decision === 'jsBundleRollback') &&
-          effectiveJsBundleVersion
-        ) {
-          const prevSnapshot = await appUpdatePersistAtom.get();
-          const isSameFailedBundle =
-            ServiceAppUpdate.FAILED_STATUSES.includes(prevSnapshot.status) &&
-            prevSnapshot.latestVersion === releaseInfo.version &&
-            (prevSnapshot.jsBundleVersion || undefined) ===
-              effectiveJsBundleVersion;
-          if (
-            isSameFailedBundle &&
-            hasJsBundleDiffRepair(prevSnapshot, effectiveJsBundle)
-          ) {
-            const ignoredEntry = prevSnapshot.ignoredTargets?.[targetKey];
-            const isDownloadRetryExhausted =
-              ignoredEntry?.reason === 'DOWNLOAD_RETRY_EXHAUSTED' ||
-              Boolean(prevSnapshot.downloadRetryExhausted);
-            const isBlockedByOtherFreeze =
-              Boolean(
-                prevSnapshot.freezeUntil &&
-                prevSnapshot.freezeUntil > Date.now(),
-              ) && !isDownloadRetryExhausted;
-            if (
-              !isBlockedByOtherFreeze &&
-              (!ignoredEntry ||
-                ignoredEntry.reason === 'DOWNLOAD_RETRY_EXHAUSTED')
-            ) {
-              if (isDownloadRetryExhausted) {
-                failedRecoveryRetryCount.delete(targetKey);
-                await appUpdatePersistAtom.set((prev) => {
-                  const nextIgnored = prev.ignoredTargets
-                    ? { ...prev.ignoredTargets }
-                    : undefined;
-                  if (
-                    nextIgnored &&
-                    nextIgnored[targetKey]?.reason ===
-                      'DOWNLOAD_RETRY_EXHAUSTED'
-                  ) {
-                    delete nextIgnored[targetKey];
-                  }
-                  return {
-                    ...prev,
-                    downloadRetryExhausted: undefined,
-                    freezeUntil: undefined,
-                    ignoredTargets:
-                      nextIgnored && Object.keys(nextIgnored).length > 0
-                        ? nextIgnored
-                        : undefined,
-                  };
-                });
-              }
-              await BundleUpdate.clearDownload?.().catch(
-                (clearError: unknown) => {
-                  const classified = getUpdateError(clearError, 'cleanup');
-                  defaultLogger.app.appUpdate.log(
-                    `fetchAppUpdateInfo: diff repair clearDownload failed code=${classified.code}`,
-                  );
-                },
-              );
-              await this.resetDownloadAttemptBudget({
-                targetKey: `${releaseInfo.version}:${effectiveJsBundleVersion}`,
-              });
-            }
-          }
-        }
-        blockedByControl = await this.shouldSkipTargetByControl(
-          targetKey,
-          traceId,
-          requestSeq,
-          false,
-          releaseInfo.updateStrategy === EUpdateStrategy.force
-            ? { isForceUpdate: true }
-            : undefined,
-        );
-        if (blockedByControl) {
-          shouldUpdate = false;
-          defaultLogger.app.appUpdate.pendingTaskUpsertDecision({
-            traceId,
-            requestSeq,
-            upsertAction: 'drop',
-            reason: 'frozen_or_ignored_target_for_notify',
-            target: targetKey,
-          });
-        }
-      }
-
       let shouldClearSupersededPendingTask = false;
       await this.appShellTargetMutex.runExclusive(async () => {
+        if (
+          (decision.decision === 'jsBundleUpgrade' ||
+            decision.decision === 'jsBundleRollback' ||
+            decision.decision === 'appShellUpdate') &&
+          releaseInfo.version &&
+          (effectiveJsBundleVersion || decision.decision === 'appShellUpdate')
+        ) {
+          // Must use the same bundleVersion fallback as
+          // buildPendingAppShellTask (which uses platformEnv.bundleVersion)
+          // so the target key matches for freeze/ignore checks.
+          const targetKey = this.getTargetKey({
+            targetAppVersion: releaseInfo.version,
+            targetBundleVersion:
+              decision.decision === 'appShellUpdate'
+                ? String(platformEnv.bundleVersion || '')
+                : effectiveJsBundleVersion!,
+          });
+          if (
+            (decision.decision === 'jsBundleUpgrade' ||
+              decision.decision === 'jsBundleRollback') &&
+            effectiveJsBundleVersion
+          ) {
+            const prevSnapshot = await appUpdatePersistAtom.get();
+            const isSameFailedBundle =
+              ServiceAppUpdate.FAILED_STATUSES.includes(prevSnapshot.status) &&
+              prevSnapshot.latestVersion === releaseInfo.version &&
+              (prevSnapshot.jsBundleVersion || undefined) ===
+                effectiveJsBundleVersion;
+            if (
+              isSameFailedBundle &&
+              hasJsBundleDiffRepair(prevSnapshot, effectiveJsBundle)
+            ) {
+              const ignoredEntry = prevSnapshot.ignoredTargets?.[targetKey];
+              const isDownloadRetryExhausted =
+                ignoredEntry?.reason === 'DOWNLOAD_RETRY_EXHAUSTED' ||
+                Boolean(prevSnapshot.downloadRetryExhausted);
+              const isBlockedByOtherFreeze =
+                Boolean(
+                  prevSnapshot.freezeUntil &&
+                  prevSnapshot.freezeUntil > Date.now(),
+                ) && !isDownloadRetryExhausted;
+              if (
+                !isBlockedByOtherFreeze &&
+                (!ignoredEntry ||
+                  ignoredEntry.reason === 'DOWNLOAD_RETRY_EXHAUSTED')
+              ) {
+                if (isDownloadRetryExhausted) {
+                  failedRecoveryRetryCount.delete(targetKey);
+                  await appUpdatePersistAtom.set((prev) => {
+                    const nextIgnored = prev.ignoredTargets
+                      ? { ...prev.ignoredTargets }
+                      : undefined;
+                    if (
+                      nextIgnored &&
+                      nextIgnored[targetKey]?.reason ===
+                        'DOWNLOAD_RETRY_EXHAUSTED'
+                    ) {
+                      delete nextIgnored[targetKey];
+                    }
+                    return {
+                      ...prev,
+                      downloadRetryExhausted: undefined,
+                      freezeUntil: undefined,
+                      ignoredTargets:
+                        nextIgnored && Object.keys(nextIgnored).length > 0
+                          ? nextIgnored
+                          : undefined,
+                    };
+                  });
+                }
+                const currentBeforeClear = await appUpdatePersistAtom.get();
+                if (
+                  ServiceAppUpdate.FAILED_STATUSES.includes(
+                    currentBeforeClear.status,
+                  ) &&
+                  currentBeforeClear.latestVersion === releaseInfo.version &&
+                  (currentBeforeClear.jsBundleVersion || undefined) ===
+                    effectiveJsBundleVersion
+                ) {
+                  await BundleUpdate.clearDownload?.().catch(
+                    (clearError: unknown) => {
+                      const classified = getUpdateError(clearError, 'cleanup');
+                      defaultLogger.app.appUpdate.log(
+                        `fetchAppUpdateInfo: diff repair clearDownload failed code=${classified.code}`,
+                      );
+                    },
+                  );
+                  await this.resetDownloadAttemptBudget({
+                    targetKey: `${releaseInfo.version}:${effectiveJsBundleVersion}`,
+                  });
+                }
+              }
+            }
+          }
+          blockedByControl = await this.shouldSkipTargetByControl(
+            targetKey,
+            traceId,
+            requestSeq,
+            false,
+            releaseInfo.updateStrategy === EUpdateStrategy.force
+              ? { isForceUpdate: true }
+              : undefined,
+          );
+          if (blockedByControl) {
+            shouldUpdate = false;
+            defaultLogger.app.appUpdate.pendingTaskUpsertDecision({
+              traceId,
+              requestSeq,
+              upsertAction: 'drop',
+              reason: 'frozen_or_ignored_target_for_notify',
+              target: targetKey,
+            });
+          }
+        }
         let supersededQuitTarget:
           | { latestVersion?: string; downloadUrl?: string }
           | undefined;
