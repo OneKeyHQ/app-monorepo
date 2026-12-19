@@ -5,58 +5,19 @@ import type {
 import { isTradingViewNativeLiquidationMapBucketOpen } from '@onekeyhq/kit/src/components/TradingView/TradingViewNative/utils/liquidationMapScene';
 import type { IPerpsLiquidationMapSettings } from '@onekeyhq/kit-bg/src/states/jotai/atoms';
 import { ETranslations } from '@onekeyhq/shared/src/locale';
+import type {
+  IHydromancerLiquidationMap,
+  IHydromancerLiquidationMapSide,
+  IHydromancerLiquidationMapSnapshot,
+} from '@onekeyhq/shared/types/hyperliquid';
 
 import type { IntlShape } from 'react-intl';
 
-/**
- * One side of a liquidation map, column by column: entry `i` of every array
- * describes the same price level.
- */
-export type IHydromancerLiquidationMapSide = {
-  /** Index of the level on the price grid. */
-  k: number[];
-  /** Open positions liquidated in the level. */
-  count: number[];
-  /** Notional of the level held on isolated margin, in whole USD. */
-  iso: string[];
-  /** Notional of the largest position in the level, in whole USD. */
-  max: string[];
-} & {
-  /** Notional of the level, in whole USD, per position size tier (`tiers`). */
-  [tier: `t${number}`]: string[] | undefined;
+export type {
+  IHydromancerLiquidationMap,
+  IHydromancerLiquidationMapSide,
+  IHydromancerLiquidationMapSnapshot,
 };
-
-/**
- * Hydromancer's liquidation map of one market, as its Charts frontend API
- * served it on 2026-12-01 (`/frontend/v1/liquidation-map/{revision}/map/{market}.json`).
- *
- * Level `k` of group size `g` covers prices from `(1 + levelWidth) ** k` up to
- * `(1 + levelWidth) ** (k + g)`.
- */
-export interface IHydromancerLiquidationMap {
-  market: string;
-  revision: string;
-  grid: {
-    /** Width of one grid step as a share of price: `0.0005` is 0.05%. */
-    levelWidth: string;
-    /** Grid steps per level in each entry of `groups`. */
-    groupSizes: number[];
-  };
-  szDecimals: number;
-  collateral: string;
-  markAtSnapshot: string;
-  /** Lower bound of each position size tier, in USD. */
-  tiers: string[];
-  /** The same map at every group size, keyed by the size. */
-  groups: Record<
-    string,
-    | {
-        long: IHydromancerLiquidationMapSide;
-        short: IHydromancerLiquidationMapSide;
-      }
-    | undefined
-  >;
-}
 
 function getLevelTierNotionalUsd(
   side: IHydromancerLiquidationMapSide,
@@ -567,19 +528,6 @@ export function formatPerpLiquidationMapWhatIfLabel(
       count: whatIf.positionCount,
     },
   );
-}
-
-/**
- * Hydromancer's snapshot index, as its Charts frontend API served it on
- * 2026-12-01 (`/frontend/v1/liquidation-map/snapshot`), without the revision
- * of each market.
- */
-export interface IHydromancerLiquidationMapSnapshot {
-  snapshotId: string;
-  /** When the maps were taken, in epoch milliseconds. */
-  asOf: number;
-  /** When the next maps are expected, in epoch milliseconds. */
-  nextAtEstimate: number;
 }
 
 /** Whole minutes between two snapshots, and from `now` to the next one. */

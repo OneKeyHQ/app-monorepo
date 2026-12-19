@@ -7,8 +7,7 @@ import stringUtils from '@onekeyhq/shared/src/utils/stringUtils';
 import {
   PERP_LIQUIDATION_MAP_INDEX_REUSE_MAX_MS,
   PerpLiquidationMapClientError,
-  fetchPerpLiquidationMap,
-  fetchPerpLiquidationMapSnapshotIndex,
+  fetchPerpLiquidationMapData,
 } from '../utils/perpLiquidationMapClient';
 
 import type {
@@ -17,11 +16,14 @@ import type {
 } from '../utils/perpLiquidationMap';
 import type { IPerpLiquidationMapClientErrorReason } from '../utils/perpLiquidationMapClient';
 
-// How long after the time a snapshot is expected the index is read again.
+// How long after the expected snapshot time the backend is queried again, plus
+// random jitter so active clients do not synchronize at snapshot boundaries.
 const NEXT_SNAPSHOT_GRACE_MS = 5000;
+const NEXT_SNAPSHOT_JITTER_MS = 15_000;
 // While the expected snapshot is late, or after a failed read.
 const RETRY_BASE_MS = 30_000;
 const RETRY_MAX_MS = 5 * 60_000;
+const MAX_SEEN_MAPS = 16;
 
 export interface IPerpLiquidationMapLiveData {
   /**
@@ -34,36 +36,88 @@ export interface IPerpLiquidationMapLiveData {
   coin?: string;
   snapshot?: IHydromancerLiquidationMapSnapshot;
   map?: IHydromancerLiquidationMap;
-  /** The map of the snapshot this page saw before, while still served. */
+  /** The map of the snapshot before, for change marks. */
   previousMap?: IHydromancerLiquidationMap;
 }
 
 const IDLE: IPerpLiquidationMapLiveData = { status: 'idle' };
 
-// The revision a market had before its current one, as this page saw them.
-// The provider's index names only the current, so the one before is known
-// only once a snapshot has changed under an open page.
-const seenRevisions = new Map<string, { current: string; previous?: string }>();
+// Fallback map memory across adjacent snapshot transitions on an open page,
+// used when the backend itself cold-started without a previous revision cached.
+const seenMaps = new Map<
+  string,
+  {
+    current: {
+      revision: string;
+      snapshot: IHydromancerLiquidationMapSnapshot;
+      map: IHydromancerLiquidationMap;
+    };
+    previous?: { revision: string; map: IHydromancerLiquidationMap };
+  }
+>();
 
-function rememberRevision(coin: string, revision: string) {
-  const seen = seenRevisions.get(coin);
-  if (seen?.current === revision) return seen.previous;
-  seenRevisions.set(coin, { current: revision, previous: seen?.current });
-  return seen?.current;
+function areSnapshotsAdjacent(
+  previous: IHydromancerLiquidationMapSnapshot,
+  current: IHydromancerLiquidationMapSnapshot,
+): boolean {
+  if (current.asOf <= previous.asOf) return false;
+  const expectedInterval = Math.max(
+    previous.nextAtEstimate - previous.asOf,
+    60_000,
+  );
+  return current.asOf - previous.asOf <= expectedInterval * 1.5;
 }
 
-/** For tests: forgets the revisions seen so far. */
+function rememberMap(
+  key: string,
+  map: IHydromancerLiquidationMap,
+  snapshot: IHydromancerLiquidationMapSnapshot,
+  backendPreviousMap?: IHydromancerLiquidationMap,
+): IHydromancerLiquidationMap | undefined {
+  const seen = seenMaps.get(key);
+  if (seen?.current.revision === map.revision) {
+    if (backendPreviousMap && backendPreviousMap.revision !== map.revision) {
+      seen.previous = {
+        revision: backendPreviousMap.revision,
+        map: backendPreviousMap,
+      };
+    }
+    seenMaps.delete(key);
+    seenMaps.set(key, seen);
+    return seen.previous?.map;
+  }
+  let previous:
+    | { revision: string; map: IHydromancerLiquidationMap }
+    | undefined;
+  if (backendPreviousMap && backendPreviousMap.revision !== map.revision) {
+    previous = {
+      revision: backendPreviousMap.revision,
+      map: backendPreviousMap,
+    };
+  } else if (
+    seen?.current &&
+    areSnapshotsAdjacent(seen.current.snapshot, snapshot)
+  ) {
+    previous = { revision: seen.current.revision, map: seen.current.map };
+  }
+  seenMaps.delete(key);
+  seenMaps.set(key, {
+    current: { revision: map.revision, snapshot, map },
+    previous,
+  });
+  while (seenMaps.size > MAX_SEEN_MAPS) {
+    const oldest = seenMaps.keys().next().value;
+    if (oldest === undefined) break;
+    seenMaps.delete(oldest);
+  }
+  return previous?.map;
+}
+
+/** For tests: forgets the maps seen so far. */
 export function resetPerpLiquidationMapLiveData() {
-  seenRevisions.clear();
+  seenMaps.clear();
 }
 
-/** The map a failed read was for: the one drawn, or the one before it. */
-type IFailedRead = 'map' | 'previousMap';
-
-/**
- * Where a read failed and why, with nothing of the key, the session or the
- * answer in it.
- */
 function describeFailure(error: unknown): {
   reason: IPerpLiquidationMapClientErrorReason;
   step: string;
@@ -72,7 +126,6 @@ function describeFailure(error: unknown): {
   if (error instanceof PerpLiquidationMapClientError) {
     return { reason: error.reason, step: error.step };
   }
-  // The kind of error only: its text can quote what it failed on.
   return {
     reason: 'unexpected',
     step: 'unknown',
@@ -81,47 +134,43 @@ function describeFailure(error: unknown): {
 }
 
 /**
- * The provider's live liquidation map of `coin`, read with the user's
- * publishable key, and read again as each snapshot is replaced (about every
- * 12 minutes). Idle without a key or while `isEnabled` is false.
+ * The live liquidation map of `coin`, fetched from OneKey's utility backend
+ * and refreshed as each snapshot is replaced (about every 12 minutes). Idle
+ * while `isEnabled` is false.
  */
 export function usePerpLiquidationMapLiveData({
   coin,
+  endpoint,
   isEnabled,
-  publishableKey,
   withPrevious,
 }: {
   coin: string;
+  endpoint: string;
   isEnabled: boolean;
-  publishableKey: string | undefined;
-  /** Also read the snapshot before, for change marks. */
+  /** Also request the snapshot before, for change marks. */
   withPrevious: boolean;
 }): IPerpLiquidationMapLiveData {
-  const [data, setData] = useState<IPerpLiquidationMapLiveData>(IDLE);
+  const [{ data }, setState] = useState<{
+    endpoint?: string;
+    data: IPerpLiquidationMapLiveData;
+  }>({ data: IDLE });
 
   useEffect(() => {
-    if (!isEnabled || !publishableKey || !coin) {
-      setData(IDLE);
+    if (!isEnabled || !coin || !endpoint) {
+      setState({ data: IDLE });
       return undefined;
     }
-    // The requests are shared with other charts and are not cut with this
-    // one: an answer that comes after it stopped is dropped.
     let isStopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let failures = 0;
     let lastSnapshotId: string | undefined;
-    // The map of the snapshot before, once read.
-    let previous:
-      | { revision: string; map: IHydromancerLiquidationMap }
-      | undefined;
-    // A failure that repeats on every retry is logged once.
-    const loggedFailures: Partial<Record<IFailedRead, string>> = {};
+    let lastLoggedFailure: string | undefined;
 
-    const logFailure = (read: IFailedRead, error: unknown) => {
+    const logFailure = (error: unknown) => {
       const failure = describeFailure(error);
-      const text = stringUtils.stableStringify({ read, ...failure });
-      if (loggedFailures[read] !== text) {
-        loggedFailures[read] = text;
+      const text = stringUtils.stableStringify({ read: 'map', ...failure });
+      if (lastLoggedFailure !== text) {
+        lastLoggedFailure = text;
         defaultLogger.app.error.log(
           `Perps liquidation map read failed: ${text}`,
         );
@@ -129,78 +178,56 @@ export function usePerpLiquidationMapLiveData({
       return failure.reason;
     };
 
-    const loadPrevious = async (
-      map: IHydromancerLiquidationMap,
-      revision: string,
-    ) => {
-      try {
-        const previousMap = await fetchPerpLiquidationMap({
-          market: coin,
-          publishableKey,
-          revision,
-        });
-        if (isStopped) return;
-        previous = { revision, map: previousMap };
-        loggedFailures.previousMap = undefined;
-        // Only for the map it is the one before of.
-        setData((current) =>
-          current.map === map ? { ...current, previousMap } : current,
-        );
-      } catch (error) {
-        // Served for one snapshot only: without it the map has no change
-        // marks, and the rest stays.
-        if (!isStopped) logFailure('previousMap', error);
-      }
-    };
-
     const load = async () => {
       const loadAgainIn = (delayMs: number) => {
         timer = setTimeout(() => void load(), delayMs);
       };
       try {
-        const index =
-          await fetchPerpLiquidationMapSnapshotIndex(publishableKey);
+        const result = await fetchPerpLiquidationMapData({
+          coin,
+          endpoint,
+          includePrevious: withPrevious,
+        });
         if (isStopped) return;
-        const snapshot: IHydromancerLiquidationMapSnapshot = {
-          snapshotId: index.snapshotId,
-          asOf: index.asOf,
-          nextAtEstimate: index.nextAtEstimate,
-        };
-        const revision = index.markets[coin];
-        if (revision) {
-          const map = await fetchPerpLiquidationMap({
-            market: coin,
-            publishableKey,
-            revision,
+
+        if (result.status === 'ready' && result.map) {
+          const previousMap = rememberMap(
+            `${endpoint}:${coin}`,
+            result.map,
+            result.snapshot,
+            withPrevious ? result.previousMap : undefined,
+          );
+          setState({
+            endpoint,
+            data: {
+              status: 'ready',
+              coin: result.coin,
+              snapshot: result.snapshot,
+              map: result.map,
+              previousMap: withPrevious ? previousMap : undefined,
+            },
           });
-          if (isStopped) return;
-          const seenBefore = rememberRevision(coin, revision);
-          const previousRevision = withPrevious ? seenBefore : undefined;
-          const isPreviousRead =
-            !!previousRevision && previous?.revision === previousRevision;
-          // The map is drawn as soon as it is read. The one before only adds
-          // the change marks, whenever it comes.
-          setData({
-            status: 'ready',
-            coin,
-            snapshot,
-            map,
-            previousMap: isPreviousRead ? previous?.map : undefined,
-          });
-          if (previousRevision && !isPreviousRead) {
-            void loadPrevious(map, previousRevision);
-          }
         } else {
-          setData({ status: 'noMarket', coin, snapshot });
+          setState({
+            endpoint,
+            data: {
+              status: 'noMarket',
+              coin: result.coin,
+              snapshot: result.snapshot,
+            },
+          });
         }
+
         failures = 0;
-        loggedFailures.map = undefined;
-        const isNewSnapshot = lastSnapshotId !== index.snapshotId;
-        lastSnapshotId = index.snapshotId;
-        // No longer than the client reuses an index: with this device's
-        // clock behind the provider's, the wait would grow by the difference.
+        lastLoggedFailure = undefined;
+        const isNewSnapshot = lastSnapshotId !== result.snapshot.snapshotId;
+        lastSnapshotId = result.snapshot.snapshotId;
+        const jitterMs = Math.floor(Math.random() * NEXT_SNAPSHOT_JITTER_MS);
         const untilNext = Math.min(
-          index.nextAtEstimate - Date.now() + NEXT_SNAPSHOT_GRACE_MS,
+          result.snapshot.nextAtEstimate -
+            Date.now() +
+            NEXT_SNAPSHOT_GRACE_MS +
+            jitterMs,
           PERP_LIQUIDATION_MAP_INDEX_REUSE_MAX_MS,
         );
         // A snapshot that is late is asked for at a slower pace.
@@ -211,17 +238,19 @@ export function usePerpLiquidationMapLiveData({
         );
       } catch (error) {
         if (isStopped) return;
-        const errorReason = logFailure('map', error);
-        // A map already drawn stays through a passing failure; a key the
-        // provider refuses shows nothing.
+        const errorReason = logFailure(error);
+        // A map already drawn stays through a passing failure.
         const isPassing =
           errorReason === 'network' ||
           errorReason === 'timeout' ||
           errorReason === 'rateLimited';
-        setData((current) =>
-          isPassing && current.status === 'ready' && current.coin === coin
+        setState((current) =>
+          isPassing &&
+          current.endpoint === endpoint &&
+          current.data.status === 'ready' &&
+          current.data.coin === coin
             ? current
-            : { status: 'error', errorReason, coin },
+            : { endpoint, data: { status: 'error', errorReason, coin } },
         );
         failures += 1;
         loadAgainIn(
@@ -230,17 +259,19 @@ export function usePerpLiquidationMapLiveData({
       }
     };
 
-    setData((current) =>
-      current.coin === coin && current.status === 'ready'
+    setState((current) =>
+      current.endpoint === endpoint &&
+      current.data.coin === coin &&
+      current.data.status === 'ready'
         ? current
-        : { status: 'loading', coin },
+        : { endpoint, data: { status: 'loading', coin } },
     );
     void load();
     return () => {
       isStopped = true;
       if (timer) clearTimeout(timer);
     };
-  }, [coin, isEnabled, publishableKey, withPrevious]);
+  }, [coin, endpoint, isEnabled, withPrevious]);
 
   return data;
 }
