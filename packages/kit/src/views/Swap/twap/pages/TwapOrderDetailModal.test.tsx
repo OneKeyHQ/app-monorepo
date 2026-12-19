@@ -1,5 +1,5 @@
 /** @jest-environment jsdom */
-import type { PropsWithChildren, ReactElement, ReactNode } from 'react';
+import type { PropsWithChildren, ReactElement } from 'react';
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
@@ -114,6 +114,7 @@ jest.mock('@onekeyhq/components', () => {
     Toast: { success: jest.fn(), error: jest.fn() },
     Image: Object.assign(() => null, { Fallback: Box }),
     Skeleton: () => null,
+    Icon: () => null,
     NumberSizeableText: Box,
     SizableText: Box,
     YStack: Box,
@@ -125,12 +126,10 @@ jest.mock('@onekeyhq/components', () => {
     Notice: ({
       title,
       description,
-      descriptionComponent,
       action,
     }: {
       title: string;
       description: string;
-      descriptionComponent?: ReactNode;
       action?: {
         primary: string;
         onPrimaryPress?: () => void;
@@ -140,7 +139,6 @@ jest.mock('@onekeyhq/components', () => {
       <div>
         <div>{title}</div>
         <div>{description}</div>
-        {descriptionComponent}
         <button
           type="button"
           disabled={action?.isPrimaryDisabled}
@@ -470,20 +468,33 @@ describe('TWAP order details', () => {
     );
   });
 
-  it('shows a top-up on its way inside the shortfall notice', async () => {
+  it('keeps the full shortfall and top-up action visible until the balance refresh confirms it is covered', async () => {
     mockInitialOrder = {
       ...mockOrder,
       lastState: resolveTwapEffectiveOrderState(mockOrder),
     };
     mockInitialFunding = { balance: '0', retainedAllowance: '0' };
-    mockIncomingFunds = { totalAmount: '45.02', arrivedKeys: [] };
-    render(<TwapOrderDetailModal />);
-    // Before the wallet refresh, which this mock answers with enough funds.
-    const notice = screen.getByText(
-      ETranslations.swap_twap_insufficient_balance_for_part__title,
-    ).parentElement;
-    expect(notice?.textContent).toContain('incoming 45.02');
+    const topUp = jest.fn();
+    mockDepositEntry.mockReturnValue(topUp);
+    const { rerender } = render(<TwapOrderDetailModal />);
+    const button = screen.getByRole('button', {
+      name: ETranslations.global_top_up,
+    });
+    expect(screen.queryByText('incoming 0.3')).toBeNull();
+
+    mockIncomingFunds = { totalAmount: '0.3', arrivedKeys: [] };
+    rerender(<TwapOrderDetailModal />);
+    expect(screen.getByText(/^0\.5 USDT before /)).toBeTruthy();
+    expect(screen.getByText('incoming 0.3')).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: ETranslations.global_top_up }),
+    ).toBe(button);
+    fireEvent.click(button);
+    expect(topUp).toHaveBeenCalledTimes(1);
+
     await act(async () => {});
+    expect(screen.queryByText('incoming 0.3')).toBeNull();
+    expect(screen.queryByText(ETranslations.global_top_up)).toBeNull();
   });
 
   it('keeps the list total through an empty cache until the wallet refresh confirms no other orders', async () => {
@@ -528,6 +539,7 @@ describe('TWAP order details', () => {
     mockSnapshot = mockInitialOrder;
     mockInitialFunding = { allowance: '0', retainedAllowance: '12' };
     mockOtherOrders = [{ ...mockOrder, id: 'order-2', fromTokenAmount: '12' }];
+    mockIncomingFunds = { totalAmount: '0.3', arrivedKeys: [] };
     const allowance = Promise.withResolvers<{
       approveAmounted: string;
       allowanceTarget: string;
@@ -540,6 +552,7 @@ describe('TWAP order details', () => {
       ),
     ).toBeTruthy();
     expect(screen.getByText(/^15 USDT before /)).toBeTruthy();
+    expect(screen.queryByText('incoming 0.3')).toBeNull();
     const approve = screen.getByText(ETranslations.global_approve);
     expect(approve.hasAttribute('disabled')).toBe(true);
     await act(async () =>

@@ -9,6 +9,7 @@ import {
   Badge,
   Button,
   Divider,
+  Icon,
   Notice,
   Page,
   Progress,
@@ -541,9 +542,6 @@ function TwapOrderDetailContent({
     token: isEnded ? undefined : order?.fromToken,
     receiverAddress: order?.userAddress,
   });
-  // Shown in the shortfall it is meant to cover.
-  const incomingTopUp =
-    nextPartWarning?.kind === 'balance' ? incomingFunds.funds : undefined;
   const incomingFundsArrived = incomingFunds.funds?.arrivedKeys.join('|');
   useEffect(() => {
     // Funds that landed change what the next part is short of.
@@ -807,6 +805,91 @@ function TwapOrderDetailContent({
         )
       : 0;
 
+  const renderNextPartWarning = () => {
+    if (isEnded || !nextPartWarning) return null;
+    const isBalance = nextPartWarning.kind === 'balance';
+    const title = intl.formatMessage(
+      {
+        id: isBalance
+          ? ETranslations.swap_twap_insufficient_balance_for_part__title
+          : ETranslations.swap_twap_insufficient_allowance_for_part__title,
+      },
+      { token: order.fromToken.symbol, number: nextPartWarning.partNumber },
+    );
+    const description = intl.formatMessage(
+      {
+        id: isBalance
+          ? ETranslations.swap_twap_insufficient_balance_for_part__desc
+          : ETranslations.swap_twap_insufficient_allowance_for_part__desc,
+      },
+      {
+        amount: nextPartWarning.deficitDisplayAmount,
+        time: formatTwapPartTimes([nextPartWarning.validFrom])[0],
+      },
+    );
+    if (!isBalance) {
+      return (
+        <Notice
+          type="warning"
+          title={title}
+          description={description}
+          action={{
+            primary: intl.formatMessage({ id: ETranslations.global_approve }),
+            isPrimaryLoading: approvingNextPart,
+            isPrimaryDisabled: allowance === undefined,
+            onPrimaryPress: () => {
+              void handleApproveMissingAllowance();
+            },
+          }}
+        />
+      );
+    }
+
+    return (
+      <YStack
+        borderWidth={1}
+        borderColor={incomingFunds.funds ? '$borderSubdued' : '$bgStrong'}
+        borderRadius="$3"
+        overflow="hidden"
+      >
+        <XStack px="$4" py="$3.5" bg="$bgStrong" alignItems="center" gap="$2">
+          <XStack flex={1} gap="$2" alignItems="flex-start">
+            <Icon name="ErrorOutline" size="$5" color="$iconCaution" />
+            <YStack flex={1} gap="$0.5">
+              <SizableText size="$bodyMdMedium">{title}</SizableText>
+              <SizableText size="$bodySm" color="$textSubdued">
+                {description}
+              </SizableText>
+            </YStack>
+          </XStack>
+          <Button
+            testID="swap-twap-detail-top-up-btn"
+            size="small"
+            variant="secondary"
+            bg="$neutral5"
+            hoverStyle={{ bg: '$neutral6' }}
+            pressStyle={{ bg: '$neutral7' }}
+            hitSlop={{ top: 7, bottom: 7 }}
+            onPress={handleDepositPress}
+          >
+            {intl.formatMessage({ id: ETranslations.global_top_up })}
+          </Button>
+        </XStack>
+        {incomingFunds.funds ? (
+          <>
+            <Divider />
+            <SwapStockIncomingFunds
+              layout="row"
+              token={order.fromToken}
+              funds={incomingFunds.funds}
+              onOpen={incomingFunds.onOpen}
+            />
+          </>
+        ) : null}
+      </YStack>
+    );
+  };
+
   const renderEndedNotice = () => {
     if (!isEnded || displayStatus === ESwapTwapOrderStatus.FILLED) {
       return null;
@@ -962,71 +1045,7 @@ function TwapOrderDetailContent({
           </YStack>
         </XStack>
 
-        {!isEnded && nextPartWarning ? (
-          <Notice
-            type="warning"
-            title={intl.formatMessage(
-              {
-                id:
-                  nextPartWarning.kind === 'balance'
-                    ? ETranslations.swap_twap_insufficient_balance_for_part__title
-                    : ETranslations.swap_twap_insufficient_allowance_for_part__title,
-              },
-              {
-                token: order.fromToken.symbol,
-                number: nextPartWarning.partNumber,
-              },
-            )}
-            description={intl.formatMessage(
-              {
-                id:
-                  nextPartWarning.kind === 'balance'
-                    ? ETranslations.swap_twap_insufficient_balance_for_part__desc
-                    : ETranslations.swap_twap_insufficient_allowance_for_part__desc,
-              },
-              {
-                amount: nextPartWarning.deficitDisplayAmount,
-                time: formatTwapPartTimes([nextPartWarning.validFrom])[0],
-              },
-            )}
-            descriptionComponent={
-              incomingTopUp ? (
-                // A row, so that the pill starts where the text does.
-                <XStack>
-                  <SwapStockIncomingFunds
-                    token={order.fromToken}
-                    funds={incomingTopUp}
-                    onOpen={incomingFunds.onOpen}
-                  />
-                </XStack>
-              ) : undefined
-            }
-            action={
-              nextPartWarning.kind === 'balance'
-                ? {
-                    primary: intl.formatMessage({
-                      id: ETranslations.global_top_up,
-                    }),
-                    onPrimaryPress: handleDepositPress,
-                    // The pill makes the text three lines, which puts the
-                    // button under it; said here so it doesn't move when the
-                    // pill comes after the notice is laid out.
-                    placement: incomingTopUp ? 'under' : undefined,
-                  }
-                : {
-                    primary: intl.formatMessage({
-                      id: ETranslations.global_approve,
-                    }),
-                    isPrimaryLoading: approvingNextPart,
-                    isPrimaryDisabled: allowance === undefined,
-                    onPrimaryPress: () => {
-                      void handleApproveMissingAllowance();
-                    },
-                  }
-            }
-          />
-        ) : null}
-
+        {renderNextPartWarning()}
         {renderEndedNotice()}
 
         <YStack px="$4" py="$3.5" gap="$3" bg="$bgSubdued" borderRadius="$3">
