@@ -9,7 +9,7 @@ import {
 
 import { Animated } from 'react-native';
 
-import { Stack } from '@onekeyhq/components';
+import { Stack, useIsDialogOpen } from '@onekeyhq/components';
 import { SpotlightScrollStateContext } from '@onekeyhq/kit/src/components/Spotlight/SpotlightScrollStateContext';
 
 // How long the banner shows each banner before moving on to the next: the
@@ -101,7 +101,7 @@ export function runStackMoves(
 
 // Whether the strip should hold its banner for now: while the pointer or the
 // keyboard focus is on it or it is pressed, while the page is hidden or the window is in the
-// background, and while less than half of it is in view. Phones have no such
+// background, under a dialog, and while less than half of it is in view. Phones have no such
 // view of the page: there the home pager says when its header, which the
 // banners sit in, rests at the top, and scrolled away from it they hold.
 
@@ -122,6 +122,7 @@ export function useStripAutoAdvancePause() {
   const [pressed, setPressed] = useState(false);
   const [offscreen, setOffscreen] = useState(false);
   const [away, setAway] = useState(isAway);
+  const underDialog = useIsDialogOpen();
   // Nothing said yet, or no pager (web), holds nothing.
   const scrolledAway =
     useContext(SpotlightScrollStateContext)?.headerSettledAtTop === false;
@@ -192,7 +193,14 @@ export function useStripAutoAdvancePause() {
   }, []);
   return {
     ref,
-    paused: hovered || focused || pressed || offscreen || away || scrolledAway,
+    paused:
+      hovered ||
+      focused ||
+      pressed ||
+      offscreen ||
+      away ||
+      underDialog ||
+      scrolledAway,
   };
 }
 

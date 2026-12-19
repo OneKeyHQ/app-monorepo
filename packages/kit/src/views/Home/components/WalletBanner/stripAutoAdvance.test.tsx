@@ -25,7 +25,9 @@ jest.mock('react-native', () => ({
     'react-native-web/dist/cjs/vendor/react-native/Animated/AnimatedImplementation',
   ),
 }));
+let mockDialogOpen = false;
 jest.mock('@onekeyhq/components', () => ({
+  useIsDialogOpen: () => mockDialogOpen,
   Stack: forwardRef<HTMLDivElement, { children?: ReactNode; testID?: string }>(
     ({ children, testID }, ref) => (
       <div ref={ref} data-testid={testID}>
@@ -249,6 +251,16 @@ describe('useStripAutoAdvancePause', () => {
         {} as IntersectionObserver,
       ),
     );
+    expect(paused).toBe(false);
+  });
+
+  it('holds under a dialog', () => {
+    const { rerender } = render(<Strip />);
+    mockDialogOpen = true;
+    rerender(<Strip />);
+    expect(paused).toBe(true);
+    mockDialogOpen = false;
+    rerender(<Strip />);
     expect(paused).toBe(false);
   });
 
