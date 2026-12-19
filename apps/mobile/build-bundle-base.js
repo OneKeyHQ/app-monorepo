@@ -6,6 +6,7 @@ const { execFileSync, execSync, spawn, spawnSync } = require('child_process');
 const crypto = require('crypto');
 const path = require('path');
 
+const { stableStringify } = require('fast-safe-stringify');
 const fs = require('fs-extra');
 
 const {
@@ -201,25 +202,27 @@ const ensureZipOutputPath = async () => {
 const nodeExecutablePath = process.execPath;
 console.log(`Node.js executable path: ${nodeExecutablePath}`);
 
-const ignoreFiles = ['.DS_Store'];
-
-const shouldIgnoreFile = (fileName) => {
-  return ignoreFiles.some((pattern) => {
-    return fileName.endsWith(pattern);
-  });
-};
+const rootControlFiles = new Set(['metadata.json', 'dist.zip']);
 
 const generateMetadataJson = async (dirPath, extraMetadata = {}) => {
   const metadata = {};
 
   const traverseDirectory = (currentPath) => {
-    const items = fs.readdirSync(currentPath);
+    const items = fs.readdirSync(currentPath).toSorted();
 
     items.forEach((item) => {
       const itemPath = path.join(currentPath, item);
       const stat = fs.statSync(itemPath);
+      const relativePath = path
+        .relative(dirPath, itemPath)
+        .split(path.sep)
+        .join('/');
 
-      if (stat.isFile() && !shouldIgnoreFile(item)) {
+      if (
+        stat.isFile() &&
+        item !== '.DS_Store' &&
+        !rootControlFiles.has(relativePath)
+      ) {
         try {
           const fileContent = fs.readFileSync(itemPath);
           const hash = crypto
@@ -227,8 +230,6 @@ const generateMetadataJson = async (dirPath, extraMetadata = {}) => {
             .update(fileContent)
             .digest('hex');
 
-          // Use relative path from the base directory as the key
-          const relativePath = path.relative(dirPath, itemPath);
           metadata[relativePath] = hash;
         } catch (error) {
           console.warn(`Failed to hash file ${itemPath}:`, error.message);
@@ -283,9 +284,19 @@ const generateMetadataJson = async (dirPath, extraMetadata = {}) => {
       log('metadata: bundleFormat=three-bundle, requiresCommonBundle=true');
     }
 
+    const sortedMetadata = {};
+    Object.keys(metadata)
+      .toSorted()
+      .forEach((key) => {
+        sortedMetadata[key] = metadata[key];
+      });
+
     // Write metadata.json
     const metadataPath = path.join(dirPath, 'metadata.json');
-    fs.writeFileSync(metadataPath, JSON.stringify(metadata, null, 2));
+    fs.writeFileSync(
+      metadataPath,
+      stableStringify(sortedMetadata, undefined, 2),
+    );
     log(`Generated metadata.json at: ${metadataPath}`);
     log(`Total files processed: ${Object.keys(metadata).length}`);
   } else {
@@ -382,7 +393,7 @@ const generateFileInfo = async (filePath, outputFilePath, appType) => {
     fileInfo.bundleVersion = process.env.BUILD_BUNDLE_VERSION;
   }
 
-  fs.writeFileSync(infoFilePath, JSON.stringify(fileInfo, null, 2));
+  fs.writeFileSync(infoFilePath, stableStringify(fileInfo, undefined, 2));
   log(`Generated info file: ${infoFilePath}`);
   log(`SHA256: ${sha256}`);
   log(`Size: ${size} bytes`);

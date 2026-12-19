@@ -259,6 +259,10 @@ jobs:
             github.ref_protected && startsWith(github.workflow_ref, 'OneKeyHQ/app-monorepo/.github/workflows/release-app-bundles.yml@refs/heads/')))))
       }}
     name: release-native-bundle (${{ matrix.platform }})
+    permissions:
+      contents: read
+      packages: read
+      actions: read
     runs-on: ubuntu-latest
     # Run iOS and Android JS bundles in parallel. Each platform's build is
     # independent (separate out-dir-bundle/<platform> + own zip artifact +
@@ -510,6 +514,73 @@ jobs:
         # failure aborts publishing the OTA artifact to QA / users).
         run: node apps/mobile/scripts/check-split-bundle-integrity.js
 
+      - name: Install ORAS
+        id: install-oras
+        continue-on-error: true
+        uses: oras-project/setup-oras@1d808f7d7f6995cc68b7bf507bfe5c5446e1dc9d # v2.0.1
+        with:
+          version: 1.3.1
+
+      - name: Pull Base Manifest and Generate Diff Bundle
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PLATFORM: ${{ matrix.platform }}
+          INSTALL_ORAS_OUTCOME: ${{ steps.install-oras.outcome }}
+        run: |
+          set -euo pipefail
+
+          if [ "$(node development/scripts/ota-base-bundle-oci.js is-supported --app-version "$BUILD_APP_VERSION")" != "true" ]; then
+            echo "Incremental OTA is not enabled for version $BUILD_APP_VERSION (< 6.8.0); skipping diff bundle generation."
+            exit 0
+          fi
+
+          if [ "${INSTALL_ORAS_OUTCOME:-}" != "success" ] || ! command -v oras >/dev/null 2>&1; then
+            echo "::warning::ORAS installation failed or oras CLI is unavailable for ${PLATFORM} ${BUILD_APP_VERSION}; skipping diff bundle and continuing with full-only archive."
+            exit 0
+          fi
+
+          BASE_DIR="$RUNNER_TEMP/ota-base-${PLATFORM}"
+          mkdir -p "$BASE_DIR"
+
+          if ! printf '%s' "$GHCR_TOKEN" | oras login ghcr.io --username "$GITHUB_ACTOR" --password-stdin; then
+            echo "::warning::Failed to log in to GHCR; attempting anonymous read-only pull."
+          fi
+
+          if ! node development/scripts/ota-base-bundle-oci.js pull \
+            --app-version "$BUILD_APP_VERSION" \
+            --platform "$PLATFORM" \
+            --output-dir "$BASE_DIR"; then
+            echo "::warning::GHCR base manifest lookup failed for ${PLATFORM} ${BUILD_APP_VERSION}; skipping diff bundle and continuing with full-only archive."
+            exit 0
+          fi
+
+          if [ ! -s "$BASE_DIR/base-metadata.json" ]; then
+            echo "::warning::No published base manifest found in GHCR for ${PLATFORM} ${BUILD_APP_VERSION}; skipping diff bundle and continuing with full-only archive."
+            exit 0
+          fi
+
+          TARGET_DIST_DIR="apps/mobile/out-dir-bundle/${PLATFORM}/dist"
+          DIFF_ZIP_PATH="apps/mobile/out-dir-bundle-zip/${PLATFORM}-diff-bundle.zip"
+          DIFF_ZIP_INFO_PATH="apps/mobile/out-dir-bundle-zip/${PLATFORM}-diff-bundle.zip.info"
+          DIFF_MANIFEST_INFO_PATH="apps/mobile/out-dir-bundle-zip/${PLATFORM}.diff-manifest.json.info"
+          DIFF_MANIFEST_PATH="${TARGET_DIST_DIR}/diff-manifest.json"
+
+          if ! node development/scripts/generate-ota-diff-bundle.js \
+            --app-type "$PLATFORM" \
+            --app-version "$BUILD_APP_VERSION" \
+            --base-app-version "$BUILD_APP_VERSION" \
+            --build-number "$BUILD_NUMBER" \
+            --bundle-version "$BUILD_BUNDLE_VERSION" \
+            --base-metadata-path "$BASE_DIR/base-metadata.json" \
+            --target-bundle-dir "$TARGET_DIST_DIR" \
+            --output-zip-path "$DIFF_ZIP_PATH" \
+            --output-diff-zip-info-path "$DIFF_ZIP_INFO_PATH" \
+            --output-diff-manifest-info-path "$DIFF_MANIFEST_INFO_PATH" \
+            --output-diff-manifest-path "$DIFF_MANIFEST_PATH"; then
+            echo "::warning::Optional diff bundle generation failed for ${PLATFORM} ${BUILD_APP_VERSION}; cleaning partial diff outputs and continuing with full-only archive."
+            rm -f "$DIFF_ZIP_PATH" "$DIFF_ZIP_INFO_PATH" "$DIFF_MANIFEST_INFO_PATH" "$DIFF_MANIFEST_PATH"
+          fi
+
       - name: upload zips
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         # Hard fail: the downstream `qa-upload` job downloads this artifact.
@@ -632,7 +703,7 @@ jobs:
           path: ./bundle-zip
 
       - name: Upload QA Bundles
-        uses: onekeyhq/actions/qa-bundle-upload@6fdecec4fe7a9cdacaf894ad567ab5097d2042cc # pin to SHA (OneKeyHQ/actions#110)
+        uses: OneKeyHQ/actions/qa-bundle-upload@a11b54b3db245525ba8bfe5a3ed6d4245e634c87 # pin to SHA (OneKeyHQ/actions#111)
         with:
           server-url: ${{ secrets.QA_JS_BUNDLE_SERVER_URL }}
           upload-secret: ${{ secrets.QA_JS_BUNDLE_UPLOAD_SECRET }}

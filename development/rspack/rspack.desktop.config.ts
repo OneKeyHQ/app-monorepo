@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 
 import { rspack } from '@rspack/core';
+import stringify from 'fast-safe-stringify';
 import { merge } from 'webpack-merge';
 
 import { nodeEnv } from './constant';
@@ -71,11 +72,14 @@ class FileHashMetadataPlugin implements RspackPluginInstance {
 
         const metadata: Record<string, string> = {};
 
-        const isIgnoreFile = (filePath: string): boolean => {
+        const isIgnoreFile = (relativePath: string): boolean => {
           return (
-            filePath.endsWith('.DS_Store') ||
-            filePath.endsWith('.js.LICENSE.txt') ||
-            filePath.endsWith('.js.map')
+            relativePath.endsWith('.DS_Store') ||
+            relativePath.endsWith('.js.LICENSE.txt') ||
+            relativePath.endsWith('.LICENSE.txt') ||
+            relativePath.endsWith('.js.map') ||
+            relativePath.endsWith('.css.map') ||
+            relativePath === 'metadata.json'
           );
         };
 
@@ -83,7 +87,7 @@ class FileHashMetadataPlugin implements RspackPluginInstance {
           try {
             const stats = fs.statSync(filePath);
             if (stats.isFile()) {
-              if (isIgnoreFile(filePath)) {
+              if (isIgnoreFile(relativePath)) {
                 return;
               }
               const fileContent = fs.readFileSync(filePath);
@@ -91,14 +95,17 @@ class FileHashMetadataPlugin implements RspackPluginInstance {
                 .createHash('sha512')
                 .update(fileContent)
                 .digest('hex');
-              metadata[relativePath] = hash;
+              const normalizedRelPath = relativePath.split(path.sep).join('/');
+              metadata[normalizedRelPath] = hash;
             } else if (stats.isDirectory()) {
-              const files = fs.readdirSync(filePath);
+              const files = fs.readdirSync(filePath).toSorted();
               files.forEach((file) => {
-                if (!isIgnoreFile(file)) {
-                  const fullPath = path.join(filePath, file);
-                  const relPath = path.join(relativePath, file);
-                  hashFile(fullPath, relPath);
+                const relPath = path
+                  .join(relativePath, file)
+                  .split(path.sep)
+                  .join('/');
+                if (!isIgnoreFile(relPath)) {
+                  hashFile(path.join(filePath, file), relPath);
                 }
               });
             }
@@ -118,8 +125,18 @@ class FileHashMetadataPlugin implements RspackPluginInstance {
 
         hashFile(outputPath, '');
 
+        const sortedMetadata: Record<string, string> = {};
+        Object.keys(metadata)
+          .toSorted()
+          .forEach((key) => {
+            sortedMetadata[key] = metadata[key];
+          });
+
         const metadataPath = path.join(outputPath, 'metadata.json');
-        fs.writeFileSync(metadataPath, JSON.stringify(metadata, null, 2));
+        fs.writeFileSync(
+          metadataPath,
+          stringify.stableStringify(sortedMetadata, undefined, 2),
+        );
         callback();
       },
     );
@@ -163,6 +180,8 @@ export function createDesktopConfig({
         commonDesktopConfig,
         {
           optimization: {
+            moduleIds: 'deterministic',
+            chunkIds: 'deterministic',
             // The wasm glue and its .wasm URL reference each other; RealContentHashPlugin cannot order the cycle.
             realContentHash: false,
             runtimeChunk: 'single',

@@ -3,6 +3,8 @@ import { globalNetInfo } from '@onekeyhq/components/src/hooks/useNetInfo';
 import { defaultLogger } from '@onekeyhq/shared/src/logger/logger';
 import {
   EUpdateErrorCode,
+  type IUpdateErrorDTO,
+  type TUpdateErrorStep,
   createUpdateError,
   getUpdateError,
   isRetryableUpdateError,
@@ -40,24 +42,32 @@ export function computeDownloadRetryDelayMs(attempt: number): number {
 async function waitForOnlineOrTimeout(
   timeoutMs: number,
   context: string,
+  signal?: AbortSignal,
 ): Promise<void> {
+  if (signal?.aborted) return;
   if (globalNetInfo.currentState().isInternetReachable !== false) return;
   const startedAt = Date.now();
   defaultLogger.app.appUpdate.log(
     `${context}: offline-wait start, cap=${timeoutMs}ms`,
   );
   // Default to 'timeout'; only the listener path overrides to 'online'.
-  let exitReason: 'online' | 'timeout' = 'timeout';
+  let exitReason: 'online' | 'timeout' | 'aborted' = 'timeout';
   await new Promise<void>((resolve) => {
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
     let unsubscribe: (() => void) | null = null;
     let resolved = false;
+    let onAbort: (() => void) | null = null;
     const finish = () => {
       if (resolved) return;
       resolved = true;
       if (timeoutId !== null) clearTimeout(timeoutId);
       unsubscribe?.();
+      if (onAbort) signal?.removeEventListener('abort', onAbort);
       resolve();
+    };
+    onAbort = () => {
+      exitReason = 'aborted';
+      finish();
     };
     timeoutId = setTimeout(finish, timeoutMs);
     unsubscribe = globalNetInfo.addEventListener((state) => {
@@ -66,12 +76,49 @@ async function waitForOnlineOrTimeout(
         finish();
       }
     });
+    signal?.addEventListener('abort', onAbort, { once: true });
   });
   defaultLogger.app.appUpdate.log(
     `${context}: offline-wait end reason=${exitReason} elapsed=${
       Date.now() - startedAt
     }ms`,
   );
+}
+
+async function waitWithSignal(
+  delayMs: number,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (!signal) {
+    await timerUtils.wait(delayMs);
+    return;
+  }
+  if (signal.aborted) return;
+  await new Promise<void>((resolve) => {
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    const finish = () => {
+      if (timerId !== null) {
+        clearTimeout(timerId);
+        timerId = null;
+      }
+      signal.removeEventListener('abort', finish);
+      resolve();
+    };
+    timerId = setTimeout(finish, delayMs);
+    signal.addEventListener('abort', finish, { once: true });
+  });
+}
+
+function throwIfAborted(
+  signal: AbortSignal | undefined,
+  step: TUpdateErrorStep,
+): void {
+  if (signal?.aborted) {
+    throw createUpdateError({
+      code: EUpdateErrorCode.timeout,
+      step,
+    });
+  }
 }
 
 /**
@@ -84,16 +131,26 @@ async function waitForOnlineOrTimeout(
 async function waitBeforeRetry(
   attempt: number,
   context: string,
+  signal?: AbortSignal,
 ): Promise<void> {
+  if (signal?.aborted) return;
   const baseDelay = computeDownloadRetryDelayMs(attempt);
   if (globalNetInfo.currentState().isInternetReachable === false) {
-    await waitForOnlineOrTimeout(DOWNLOAD_RETRY_OFFLINE_WAIT_MS, context);
+    await waitForOnlineOrTimeout(
+      DOWNLOAD_RETRY_OFFLINE_WAIT_MS,
+      context,
+      signal,
+    );
+    if (signal?.aborted) return;
     // After the listener fires (or the offline cap expires), give the OS a
     // moment to stabilize the new path before we hammer the CDN again.
-    await timerUtils.wait(Math.min(baseDelay, DOWNLOAD_RETRY_ONLINE_GRACE_MS));
+    await waitWithSignal(
+      Math.min(baseDelay, DOWNLOAD_RETRY_ONLINE_GRACE_MS),
+      signal,
+    );
     return;
   }
-  await timerUtils.wait(baseDelay);
+  await waitWithSignal(baseDelay, signal);
 }
 
 /**
@@ -118,8 +175,15 @@ export class DownloadGaveUpError extends Error {
   // The last underlying transport error, when there was one.
   readonly downloadCause?: unknown;
 
-  constructor(params: { reason: IDownloadGaveUpReason; cause?: unknown }) {
-    super(createUpdateError(getUpdateError(params.cause, 'download')).message);
+  constructor(params: {
+    reason: IDownloadGaveUpReason;
+    cause?: unknown;
+    step?: TUpdateErrorStep;
+  }) {
+    super(
+      createUpdateError(getUpdateError(params.cause, params.step ?? 'download'))
+        .message,
+    );
     this.reason = params.reason;
     this.downloadCause = params.cause;
   }
@@ -143,8 +207,16 @@ export interface IDownloadRetryOptions {
   resetBudget?: () => Promise<void>;
   // OCDS §4 — obtain a fresh signed URL after a 401/403 (permanent-this-URL).
   // Returns true if a fresh URL is now available to retry against, false if
-  // the URL could not be refreshed (→ terminal). Called at most once.
-  refreshUrl?: () => Promise<boolean>;
+  // the URL could not be refreshed (→ terminal), or `{ refreshed: false,
+  // retryableError }` when the refresh request itself failed transiently.
+  refreshUrl?: () => Promise<
+    boolean | { refreshed: boolean; retryableError?: IUpdateErrorDTO }
+  >;
+  // Optional abort signal (e.g., from a foreground stage timeout) that stops
+  // any pending backoff/offline wait and prevents further attempts.
+  signal?: AbortSignal;
+  // Fallback update step stamped on untyped errors thrown by `operation`.
+  step?: TUpdateErrorStep;
   // OCDS §5.11 — classify whether a terminal transport error came from the
   // single-stream fallback path (the native downloader having already given up
   // on concurrency and fallen back). When this returns true for the error that
@@ -186,6 +258,7 @@ export async function runDownloadWithRetry<T>(
   context: string,
   options?: IDownloadRetryOptions,
 ): Promise<T> {
+  const fallbackStep: TUpdateErrorStep = options?.step ?? 'download';
   // §5.11 entry guard: a target that already exhausted the current service
   // instance's budget is terminal before we run another download attempt.
   if (options?.getBudget) {
@@ -198,6 +271,7 @@ export async function runDownloadWithRetry<T>(
       );
       throw new DownloadGaveUpError({
         reason: entry.reason ?? 'maxAttempts',
+        step: fallbackStep,
       });
     }
   }
@@ -207,6 +281,7 @@ export async function runDownloadWithRetry<T>(
   let lastError: Error | undefined;
 
   for (let attempt = 0; attempt <= DOWNLOAD_RETRY_MAX_ATTEMPTS; attempt += 1) {
+    throwIfAborted(options?.signal, fallbackStep);
     // §5.11 — record before running so every native operation counts against
     // the current service instance's attempt budget.
     if (options?.recordAttempt) {
@@ -221,9 +296,11 @@ export async function runDownloadWithRetry<T>(
         throw new DownloadGaveUpError({
           reason: budget.reason ?? 'maxAttempts',
           cause: lastError,
+          step: fallbackStep,
         });
       }
     }
+    throwIfAborted(options?.signal, fallbackStep);
     try {
       // eslint-disable-next-line no-await-in-loop
       const result = await operation();
@@ -238,11 +315,12 @@ export async function runDownloadWithRetry<T>(
       // §4 — a 401/403 (permanent-this-URL) is not a blind retry: refresh the
       // signed URL ONCE and try again against the fresh one. If the refresh
       // yields no fresh URL, the URL is dead → terminal.
-      const updateError = getUpdateError(e, 'download');
+      const updateError = getUpdateError(e, fallbackStep);
       lastError = createUpdateError(updateError);
       if (updateError.code === EUpdateErrorCode.cancelled) {
         throw createUpdateError(updateError);
       }
+      throwIfAborted(options?.signal, fallbackStep);
       if (
         shouldRefreshUpdateUrl(updateError) &&
         options?.refreshUrl &&
@@ -254,11 +332,35 @@ export async function runDownloadWithRetry<T>(
           `${context}: 401/403 permanent-this-url — refreshing signed URL`,
         );
         // eslint-disable-next-line no-await-in-loop
-        const ok = await options.refreshUrl().catch(() => false);
-        if (!ok) {
+        const refreshOutcome = await options
+          .refreshUrl()
+          .catch((refreshErr: unknown) => {
+            const classified = getUpdateError(refreshErr, fallbackStep);
+            return isRetryableUpdateError(classified)
+              ? { refreshed: false as const, retryableError: classified }
+              : false;
+          });
+        const refreshedOk =
+          typeof refreshOutcome === 'boolean'
+            ? refreshOutcome
+            : refreshOutcome.refreshed;
+        if (!refreshedOk) {
+          if (
+            typeof refreshOutcome === 'object' &&
+            refreshOutcome.retryableError
+          ) {
+            defaultLogger.app.appUpdate.log(
+              `${context}: signed URL refresh failed transiently — preserving retryable error code=${refreshOutcome.retryableError.code}`,
+            );
+            throw createUpdateError({
+              ...refreshOutcome.retryableError,
+              step: fallbackStep,
+            });
+          }
           throw new DownloadGaveUpError({
             reason: 'urlDead',
             cause: e,
+            step: fallbackStep,
           });
         }
         // Retry immediately against the fresh URL (no backoff: this is not a
@@ -284,6 +386,7 @@ export async function runDownloadWithRetry<T>(
           throw new DownloadGaveUpError({
             reason: 'fallbackFailed',
             cause: e,
+            step: fallbackStep,
           });
         }
         throw createUpdateError(updateError);
@@ -299,10 +402,14 @@ export async function runDownloadWithRetry<T>(
         } — code=${updateError.code}`,
       );
       // eslint-disable-next-line no-await-in-loop
-      await waitBeforeRetry(attempt, context);
+      await waitBeforeRetry(attempt, context, options?.signal);
+      throwIfAborted(options?.signal, fallbackStep);
     }
   }
   // Unreachable: the loop either returns on success or throws on the
   // attempt === MAX iteration. Keep the throw to satisfy TS control flow.
-  throw createUpdateError({ code: EUpdateErrorCode.unknown, step: 'download' });
+  throw createUpdateError({
+    code: EUpdateErrorCode.unknown,
+    step: fallbackStep,
+  });
 }

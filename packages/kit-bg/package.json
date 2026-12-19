@@ -4,7 +4,9 @@
   "private": true,
   "main": "src/index.tsx",
   "dependencies": {
-    "@onekeyfe/react-native-sni-connect": "6.9.0-16",
+    "@onekeyfe/react-native-bundle-update": "6.9.0-18",
+    "@onekeyfe/react-native-range-downloader": "6.9.0-18",
+    "@onekeyfe/react-native-sni-connect": "6.9.0-18",
     "@panva/hpke-noble": "1.0.6",
     "@starknet-io/starknet-types-0101": "npm:@starknet-io/types-js@0.10.2",
     "@zip.js/zip.js": "2.10.0",
@@ -17,11 +19,7 @@
     "ohttp-ts": "0.3.0",
     "starknet": "10.8.0",
     "web-streams-polyfill": "4.2.0",
-    "yauzl": "2.10.0",
     "zod": "^3.23.0"
-  },
-  "devDependencies": {
-    "@types/yauzl": "2.10.3"
   },
   "scripts": {
     "keyless:mock-server:build": "tsc -p tsconfig.keyless-mock-server.json",
