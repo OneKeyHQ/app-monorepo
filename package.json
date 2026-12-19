@@ -460,6 +460,7 @@
     "yaml": "^2.8.0"
   },
   "resolutions": {
+    "storybook/oxc-resolver": "11.23.0",
     "arbundles@npm:0.6.23/avsc": "file:lavamoat/supply-chain/vendor/avsc.tgz",
     "@onekeyfe/hwk-ledger-adapter/bitcoinjs-lib": "npm:@onekeyfe/bitcoinjs-lib@7.0.2",
     "@onekeyfe/hwk-keystone-adapter/bitcoinjs-lib": "npm:@onekeyfe/bitcoinjs-lib@7.0.2",
