@@ -25,14 +25,21 @@
 
 ## 2. 构建流程
 
-所有发布 workflow 使用同一流程：
+发布 workflow 在本次运行获取字体时使用以下流程：
 
 1. `private-fonts.yml` 在独立 job 中仅稀疏检出 `github.sha` 上的锁文件，不运行检出的仓库代码。
    用 PAT 读取锁定 commit 的四个 `fonts/*.ttf` 文件，并校验 SHA-256；不接受调用方指定锁文件 ref。
-2. 用 `PRIVATE_FONTS_ARTIFACT_KEY` 做 AES-256-GCM 加密（每次随机 IV），上传保留 1 天的 artifact。
+2. 用 `PRIVATE_FONTS_ARTIFACT_KEY` 做 AES-256-GCM 加密（每次随机 IV），上传默认保留 1 天的 artifact。
    job output 只包含 artifact 名称，密钥通过 Actions secret 提供，不作为普通 output 传递。
 3. 构建 job 下载 artifact，解密到 `$RUNNER_TEMP`，导出 `ONEKEY_PRIVATE_FONTS_DIR`。
    `fonts:sync` 按构建 checkout 的锁文件再次校验，然后编译；构建 job 不接触 PAT。
+
+默认分支的 `daily-build` 为使用共享字体选择流程的发布暂存加密字体。暂存失败会发出警告，下游发布仍可触发。
+正式每日 iOS／Android 整包与 OTA Bundle 从同一次成功的 `daily-build` 获取构建参数，并检出同一个经过祖先关系校验的上游提交。
+iOS／Android 整包由 `daily-build-dev` 或手动触发时，继续检出事件对应的提交，并在本次运行中获取字体。
+当固定的构建提交与事件提交的四个字体摘要一致时，发布可以在本次运行中获取字体。
+摘要不同时，发布必须使用触发它的 `daily-build` 运行及尝试次数对应的唯一有效产物，否则构建失败。
+该暂存密文保留 7 天，与构建参数一致，供发布重试使用。其他发布的字体产物保留 1 天。
 
 | 构建类型 | 处理 |
 |---|---|
@@ -44,7 +51,7 @@
 
 安全边界：公开 Actions artifact 只保存密文，secret 在日志中打码；获准执行的构建代码能够读取解密后的字体和 artifact 密钥。
 固定密钥泄露会暴露使用该密钥的其他已保存字体 artifact，包括不同运行或字体版本，但该密钥不授予私有仓库访问权。
-artifact 保留 1 天不影响已下载的副本，轮换密钥也不能撤销旧密文的解密能力。
+`daily-build` 的暂存密文可下载的时间从 1 天延长到 7 天。保留期不影响已下载的副本，轮换密钥也不能撤销旧密文的解密能力。
 本方案接受这一字体文件范围内的风险，保留 PAT 隔离、锁文件校验和 fork 校验，不增加跨 job 的一次性密钥服务。
 目标是停止在公开源码和公开开发预构建包中分发商业字体；正式产物仍需携带字体，不提供字体不可提取的保证。
 

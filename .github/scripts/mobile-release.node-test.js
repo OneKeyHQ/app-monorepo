@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
+const vm = require('node:vm');
 
 const YAML = require('yaml');
 
@@ -34,7 +35,17 @@ const SIGNING_FILES = [
   'ios/certs/liveactivity-profile.mobileprovision',
 ];
 
-function runRelease(t, platform, overrides = {}) {
+function releaseSteps(platform) {
+  const workflow = YAML.parse(
+    fs.readFileSync(
+      path.join(ROOT, `.github/workflows/release-${platform}.yml`),
+      'utf8',
+    ),
+  );
+  return workflow.jobs[`release-${platform}`].steps;
+}
+
+function runRelease(t, platform, overrides = {}, legacyStep) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onekey-mobile-release-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const script = path.join(root, '.github/scripts/mobile-release.sh');
@@ -45,7 +56,15 @@ function runRelease(t, platform, overrides = {}) {
   const mobile = path.join(root, 'apps/mobile');
   for (const dir of [path.dirname(script), path.dirname(cli), mobile])
     fs.mkdirSync(dir, { recursive: true });
-  fs.copyFileSync(path.join(ROOT, '.github/scripts/mobile-release.sh'), script);
+  // Exact .github/scripts/mobile-release.sh from e75bba8f8f14bfad1688b00aa1a4897b57ccac30.
+  // Keep the fixture available in shallow CI checkouts without fetching Git history.
+  const historicalScript =
+    process.env.ONEKEY_TEST_LEGACY_MOBILE_RELEASE ||
+    path.join(__dirname, 'fixtures/mobile-release-e75bba8f8f.sh.txt');
+  fs.copyFileSync(
+    legacyStep ? historicalScript : path.join(__dirname, 'mobile-release.sh'),
+    script,
+  );
   fs.writeFileSync(
     cli,
     `
@@ -65,11 +84,13 @@ function runRelease(t, platform, overrides = {}) {
   `,
   );
   const env = {
-    ...process.env,
     PATH: `${path.dirname(process.execPath)}${path.delimiter}${process.env.PATH}`,
     RECORD: path.join(root, 'calls.jsonl'),
     EXPO_TOKEN: 'fixture-expo-token',
-    IS_WORKFLOW_RUN: 'false',
+    MOBILE_RELEASE_SOURCE: 'manual',
+    MOBILE_STORE_ELIGIBLE: 'false',
+    UPGRADE_TEST_BUILD_NUMBER: '',
+    BUILD_NUMBER: '',
     ENABLE_STARTUP_PROFILE: 'false',
     ONEKEY_ALLOW_SKIP_GPG_VERIFICATION: 'false',
     WORKFLOW_BUILD_NUMBER: '',
@@ -89,7 +110,10 @@ function runRelease(t, platform, overrides = {}) {
       },
     }),
   ).toString('base64');
-  const result = spawnSync('bash', [script, platform], {
+  const bashArgs = legacyStep
+    ? ['-e', '-o', 'pipefail', '-c', legacyStep.run]
+    : [script, platform];
+  const result = spawnSync('bash', bashArgs, {
     cwd: root,
     env: { ...env, ...overrides },
     encoding: 'utf8',
@@ -120,6 +144,20 @@ function runRelease(t, platform, overrides = {}) {
   return { result, calls };
 }
 
+const eligibleDaily = {
+  MOBILE_RELEASE_SOURCE: 'daily',
+  MOBILE_STORE_ELIGIBLE: 'true',
+  WORKFLOW_BUILD_NUMBER: '2026110901',
+  BUILD_NUMBER: '2026110901',
+};
+const confirmedUpgrade = {
+  MOBILE_RELEASE_SOURCE: 'mobile-upgrade',
+  MOBILE_STORE_ELIGIBLE: 'true',
+  UPGRADE_TEST_BUILD_NUMBER: '2026110904',
+  WORKFLOW_BUILD_NUMBER: '2026110904',
+  BUILD_NUMBER: '2026110904',
+};
+
 /** @type {[string, Record<string, string>, string[]][]} */
 const releaseCases = [
   ['manual production', {}, ['production']],
@@ -135,17 +173,68 @@ const releaseCases = [
   ],
   [
     'development workflow',
-    { IS_WORKFLOW_RUN: 'true', WORKFLOW_BUILD_NUMBER: '1000123' },
+    { MOBILE_RELEASE_SOURCE: 'dev', WORKFLOW_BUILD_NUMBER: '1000123' },
+    ['production'],
+  ],
+  ['daily store workflow', eligibleDaily, ['production-store']],
+  [
+    'development workflow with a release build number and unexpected eligibility',
+    { ...eligibleDaily, MOBILE_RELEASE_SOURCE: 'dev' },
     ['production'],
   ],
   [
-    'store workflow',
-    { IS_WORKFLOW_RUN: 'true', WORKFLOW_BUILD_NUMBER: '2026110901' },
-    ['production-store'],
+    'missing daily build number',
+    { ...eligibleDaily, WORKFLOW_BUILD_NUMBER: '' },
+    ['production'],
+  ],
+  [
+    'malformed daily build number',
+    {
+      ...eligibleDaily,
+      WORKFLOW_BUILD_NUMBER: '2026110900',
+      BUILD_NUMBER: '2026110900',
+    },
+    ['production'],
+  ],
+  [
+    'unrecognized store eligibility',
+    { ...eligibleDaily, MOBILE_STORE_ELIGIBLE: 'TRUE' },
+    ['production'],
+  ],
+  [
+    'unverified workflow',
+    { ...eligibleDaily, MOBILE_RELEASE_SOURCE: '' },
+    ['production'],
+  ],
+  [
+    'unconfirmed upgrade build',
+    { ...confirmedUpgrade, MOBILE_STORE_ELIGIBLE: 'false' },
+    ['production'],
+  ],
+  ['confirmed upgrade store workflow', confirmedUpgrade, ['production-store']],
+  [
+    'upgrade approval for a different build number',
+    { ...confirmedUpgrade, UPGRADE_TEST_BUILD_NUMBER: '2026110905' },
+    ['production'],
+  ],
+  [
+    'native build number differing from the approved upstream build number',
+    { ...confirmedUpgrade, BUILD_NUMBER: '2026110905' },
+    ['production'],
+  ],
+  [
+    'upgrade store approval with GPG verification skipped',
+    { ...confirmedUpgrade, ONEKEY_ALLOW_SKIP_GPG_VERIFICATION: 'true' },
+    ['qa-internal'],
+  ],
+  [
+    'upgrade store approval without a GPG verification setting',
+    { ...confirmedUpgrade, ONEKEY_ALLOW_SKIP_GPG_VERIFICATION: '' },
+    ['production'],
   ],
   [
     'QA store workflow',
-    { IS_WORKFLOW_RUN: 'true', ONEKEY_ALLOW_SKIP_GPG_VERIFICATION: 'true' },
+    { ...eligibleDaily, ONEKEY_ALLOW_SKIP_GPG_VERIFICATION: 'true' },
     ['qa-internal-store'],
   ],
 ];
@@ -238,7 +327,7 @@ test('cleans credentials and preserves a failed EAS exit status', (t) => {
 
 test('does not submit Android after the internal build fails', (t) => {
   const { result, calls } = runRelease(t, 'android', {
-    IS_WORKFLOW_RUN: 'true',
+    ...eligibleDaily,
     FAIL_EAS: 'true',
   });
   assert.equal(result.status, 17);
@@ -247,14 +336,113 @@ test('does not submit Android after the internal build fails', (t) => {
 });
 
 for (const platform of ['ios', 'android']) {
-  test(`${platform} installs tools before exposing Expo/signing secrets`, () => {
-    const workflow = YAML.parse(
-      fs.readFileSync(
-        path.join(ROOT, `.github/workflows/release-${platform}.yml`),
-        'utf8',
-      ),
+  test(`${platform} keeps the pinned legacy EAS script compatible with verified daily releases`, (t) => {
+    const build = releaseSteps(platform).find(
+      (step) => step.name === 'Build on EAS',
     );
-    const steps = workflow.jobs[`release-${platform}`].steps;
+    const legacySwitch = build.env.IS_WORKFLOW_RUN.replace(
+      /^\$\{\{\s*|\s*\}\}$/gu,
+      '',
+    );
+    for (const [name, event, env, store] of [
+      ['daily pinned ancestor', 'workflow_run', eligibleDaily, true],
+      [
+        'ineligible daily',
+        'workflow_run',
+        { ...eligibleDaily, MOBILE_STORE_ELIGIBLE: 'false' },
+        false,
+      ],
+      [
+        'dev',
+        'workflow_run',
+        { ...eligibleDaily, MOBILE_RELEASE_SOURCE: 'dev' },
+        false,
+      ],
+      ['manual', 'workflow_dispatch', {}, false],
+      ['manual with daily outputs', 'workflow_dispatch', eligibleDaily, false],
+      [
+        'unapproved upgrade',
+        'workflow_run',
+        { ...confirmedUpgrade, MOBILE_STORE_ELIGIBLE: 'false' },
+        false,
+      ],
+      ['approved upgrade', 'workflow_dispatch', confirmedUpgrade, false],
+      [
+        'invalid daily number',
+        'workflow_run',
+        {
+          ...eligibleDaily,
+          BUILD_NUMBER: '2026110900',
+          WORKFLOW_BUILD_NUMBER: '2026110900',
+        },
+        false,
+      ],
+      [
+        'mismatched daily number',
+        'workflow_run',
+        { ...eligibleDaily, BUILD_NUMBER: '2026110902' },
+        false,
+      ],
+      [
+        'missing daily number',
+        'workflow_run',
+        { ...eligibleDaily, WORKFLOW_BUILD_NUMBER: '' },
+        false,
+      ],
+    ]) {
+      const { result, calls } = runRelease(
+        t,
+        platform,
+        {
+          ...env,
+          IS_WORKFLOW_RUN: String(
+            vm.runInNewContext(
+              legacySwitch,
+              {
+                github: { event_name: event },
+                needs: {
+                  source: {
+                    outputs: {
+                      source_kind: env.MOBILE_RELEASE_SOURCE ?? 'manual',
+                      mobile_store_eligible:
+                        env.MOBILE_STORE_ELIGIBLE ?? 'false',
+                    },
+                  },
+                },
+              },
+              { timeout: 1000 },
+            ),
+          ),
+        },
+        build,
+      );
+      assert.equal(result.status, 0, `${name}: ${result.stderr}`);
+      for (const { args } of calls) {
+        assert.deepEqual(
+          args.slice(0, 5),
+          ['build', '--platform', platform, '--non-interactive', '--no-wait'],
+          name,
+        );
+      }
+      const profiles = [store ? 'production-store' : 'production'];
+      if (store && platform === 'android') profiles.unshift('production');
+      assert.deepEqual(
+        calls.map(({ args }) => args.includes('--auto-submit')),
+        profiles.map((profile) => profile.endsWith('-store')),
+        name,
+      );
+      assert.deepEqual(
+        calls.map(({ args }) =>
+          args.find((arg) => arg.startsWith('--profile=')),
+        ),
+        profiles.map((profile) => `--profile=${profile}`),
+        name,
+      );
+    }
+  });
+
+  test(`${platform} installs tools before exposing Expo/signing secrets`, () => {
+    const steps = releaseSteps(platform);
     const install = steps.findIndex(
       (step) => step.name === 'Install locked EAS CLI',
     );
@@ -263,8 +451,8 @@ for (const platform of ['ios', 'android']) {
     assert.ok(steps.findIndex((step) => step.name === 'Install Dep') < install);
     assert.match(steps[install].run, /install --immutable$/u);
     assert.equal(
-      steps[build].run,
-      `bash .github/scripts/mobile-release.sh ${platform}`,
+      steps[build].run.trimEnd().split('\n').at(-1),
+      `exec bash .github/scripts/mobile-release.sh ${platform}`,
     );
     assert.match(steps[build].env.EXPO_TOKEN, /secrets\.EXPO_TOKEN/u);
     for (const step of steps.slice(0, build)) {

@@ -190,12 +190,22 @@ jobs:
         env:
           PR_NUMBER: ${{ inputs.pr_number }}
           HEAD_REF: ${{ needs.validate-pr.outputs.head_ref }}
+          DISPATCH_REF_NAME: ${{ github.ref_name }}
+          DISPATCH_SHA: ${{ github.sha }}
         run: |
           # Read BUILD_NUMBER from .env.version
           BUILD_NUMBER=""
           BUILD_SOURCE="bundle-dev"
           if [ -f .env.version ]; then
-            BUILD_NUMBER=$(grep -E '^BUILD_NUMBER=' .env.version | cut -d '=' -f 2 || true)
+            if ! BUILD_NUMBER=$(awk '
+              /^BUILD_NUMBER=/ {
+                if (++count > 1 || $0 !~ /^BUILD_NUMBER=[0-9]*$/) exit 1
+                print substr($0, length("BUILD_NUMBER=") + 1)
+              }
+            ' .env.version); then
+              echo "::error::Expected a single numeric BUILD_NUMBER in .env.version."
+              exit 1
+            fi
           fi
 
           if [ -n "$BUILD_NUMBER" ]; then
@@ -211,8 +221,7 @@ jobs:
             # Total 10 digits; max value 1099123199 stays inside Android
             # versionCode's int32 cap (2147483647).
             DATE=$(date -u "+%y%m%d")
-            RUN_MOD=$(( $GITHUB_RUN_NUMBER % 100 ))
-            RUN_MOD=$(printf "%02d" $RUN_MOD)
+            RUN_MOD=$(printf '%02d' "$(( GITHUB_RUN_NUMBER % 100 ))")
             BUILD_NUMBER="10${DATE}${RUN_MOD}"
             echo "Generated BUILD_NUMBER: $BUILD_NUMBER"
           fi
@@ -221,20 +230,26 @@ jobs:
           EPOCH_2026=$(date -u -d '2026-01-01T00:00:00' +%s 2>/dev/null || date -u -j -f '%Y-%m-%dT%H:%M:%S' '2026-01-01T00:00:00' +%s)
           NOW=$(date -u +%s)
           BUILD_BUNDLE_VERSION=$(( NOW - EPOCH_2026 ))
+          if [[ ! "$BUILD_NUMBER" =~ ^[0-9]+$ || ! "$BUILD_BUNDLE_VERSION" =~ ^[0-9]+$ ]]; then
+            echo "::error::Build number and bundle version must contain only digits."
+            exit 1
+          fi
 
-          echo "build_number=$BUILD_NUMBER" >> $GITHUB_OUTPUT
-          echo "build_bundle_version=$BUILD_BUNDLE_VERSION" >> $GITHUB_OUTPUT
-          echo "build_source=$BUILD_SOURCE" >> $GITHUB_OUTPUT
           if [ -n "$PR_NUMBER" ]; then
             BRANCH="$HEAD_REF"
             COMMIT=$(git rev-parse HEAD)
           else
-            BRANCH="${{ github.ref_name }}"
-            COMMIT="${{ github.sha }}"
+            BRANCH="$DISPATCH_REF_NAME"
+            COMMIT="$DISPATCH_SHA"
           fi
 
-          echo "branch=$BRANCH" >> $GITHUB_OUTPUT
-          echo "commit=$COMMIT" >> $GITHUB_OUTPUT
+          {
+            printf 'build_number=%s\n' "$BUILD_NUMBER"
+            printf 'build_bundle_version=%s\n' "$BUILD_BUNDLE_VERSION"
+            printf 'build_source=%s\n' "$BUILD_SOURCE"
+            printf 'branch=%s\n' "$BRANCH"
+            printf 'commit=%s\n' "$COMMIT"
+          } >> "$GITHUB_OUTPUT"
 
           echo "Summary:"
           echo "  BUILD_NUMBER=$BUILD_NUMBER"
@@ -323,11 +338,13 @@ jobs:
           sentry_dsn_ext: ${{ secrets.SENTRY_DSN_EXT }}
 
       - name: Override params from prepare-params
+        env:
+          BUILD_NUMBER: ${{ needs.prepare-params.outputs.build_number }}
+          BUILD_BUNDLE_VERSION: ${{ needs.prepare-params.outputs.build_bundle_version }}
         run: |
-          echo "BUILD_NUMBER=${{ needs.prepare-params.outputs.build_number }}" >> $GITHUB_ENV
-          echo "BUILD_BUNDLE_VERSION=${{ needs.prepare-params.outputs.build_bundle_version }}" >> $GITHUB_ENV
-          sed -i "s/^BUNDLE_VERSION=.*/BUNDLE_VERSION=${{ needs.prepare-params.outputs.build_bundle_version }}/" .env
-          sed -i "s/^CI_BUILD_NUMBER=.*/CI_BUILD_NUMBER=${{ needs.prepare-params.outputs.build_number }}/" .env
+          printf 'BUILD_NUMBER=%s\nBUILD_BUNDLE_VERSION=%s\n' "$BUILD_NUMBER" "$BUILD_BUNDLE_VERSION" >> "$GITHUB_ENV"
+          sed -i -e "s/^BUNDLE_VERSION=.*/BUNDLE_VERSION=$BUILD_BUNDLE_VERSION/" \
+            -e "s/^CI_BUILD_NUMBER=.*/CI_BUILD_NUMBER=$BUILD_NUMBER/" .env
 
       - name: Setup Node
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
@@ -580,7 +597,7 @@ jobs:
   web-bundle:
     needs: prepare-params
     if: ${{ !cancelled() && !failure() }}
-    uses: ./.github/workflows/release-web.yml
+    uses: ./.github/workflows/release-web-bundle.yml
     with:
       build_number: ${{ needs.prepare-params.outputs.build_number }}
       build_bundle_version: ${{ needs.prepare-params.outputs.build_bundle_version }}
@@ -588,7 +605,6 @@ jobs:
       branch: ${{ needs.prepare-params.outputs.branch }}
       commit: ${{ needs.prepare-params.outputs.commit }}
       checkout_ref: ${{ needs.prepare-params.outputs.commit }}
-      skip_pages_deploy: true
       test_endpoint: app-bundle.onekeytest.com
     secrets:
       PRIVATE_FONTS_TOKEN: ${{ secrets.PRIVATE_FONTS_TOKEN }}
@@ -611,6 +627,15 @@ jobs:
     if: ${{ !cancelled() && needs.web-bundle.result == 'success' }}
     runs-on: ubuntu-24.04
     steps:
+      - name: Require preview artifact name
+        env:
+          ARTIFACT_NAME: ${{ needs.web-bundle.outputs.test_artifact_name }}
+        run: |
+          if [ -z "$ARTIFACT_NAME" ]; then
+            echo "::error::The Web build did not export a preview artifact name."
+            exit 1
+          fi
+
       - name: Checkout Source Code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -624,7 +649,7 @@ jobs:
       - name: Download Web Bundle Artifact
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: app-monorepo-test-${{ needs.prepare-params.outputs.commit }}-${{ needs.prepare-params.outputs.build_number }}
+          name: ${{ needs.web-bundle.outputs.test_artifact_name }}
           path: apps/web/web-build
 
       - name: Verify Uploaded Service Worker Bundle

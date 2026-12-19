@@ -113,15 +113,28 @@ permissions:
   actions: read
 
 jobs:
-  # Fetches the licensed brand font without running repository code; build
-  # jobs below restore it from an encrypted artifact.
-  private-fonts:
+  source:
     if: >-
       ${{
-        (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' &&
-          github.event.workflow_run.head_repository.full_name == github.repository))
+        github.event_name == 'workflow_dispatch' ||
+        (github.event.workflow_run.conclusion == 'success' &&
+          github.event.workflow_run.head_repository.full_name == github.repository &&
+          github.event.repository.default_branch != '' &&
+          github.event.workflow_run.head_branch == github.event.repository.default_branch)
       }}
-    uses: ./.github/workflows/private-fonts.yml
+    uses: ./.github/workflows/release-build-source.yml
+    with:
+      checkout_ref: ${{ inputs.checkout_ref }}
+      commit: ${{ inputs.commit }}
+      branch: ${{ inputs.branch }}
+      skip_non_default_branch: true
+
+  fonts:
+    needs: source
+    if: needs.source.outputs.sha != ''
+    uses: ./.github/workflows/release-build-fonts.yml
+    with:
+      source_sha: ${{ needs.source.outputs.sha }}
     secrets:
       PRIVATE_FONTS_TOKEN: ${{ secrets.PRIVATE_FONTS_TOKEN }}
       PRIVATE_FONTS_ARTIFACT_KEY: ${{ secrets.PRIVATE_FONTS_ARTIFACT_KEY }}
@@ -134,7 +147,7 @@ jobs:
   #
   # Priority (highest first):
   #   1. inputs.build_bundle_version       — workflow_call from release-app-bundles
-  #   2. upstream daily-build's params.env — workflow_run from daily-build/-dev
+  #   2. upstream daily-build's params.env — workflow_run from daily-build
   #   3. fresh `NOW - EPOCH_2026`          — workflow_dispatch fallback
   #
   # Priority 2 exists because workflow_run does NOT carry workflow_dispatch
@@ -147,11 +160,8 @@ jobs:
   # ends up grouping them under whichever value the server sees last, and the
   # JS bundle's internal constant disagrees with the URL it was fetched from.
   prepare-bundle-version:
-    if: >-
-      ${{
-        (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' &&
-          github.event.workflow_run.head_repository.full_name == github.repository))
-      }}
+    needs: source
+    if: needs.source.outputs.sha != ''
     runs-on: ubuntu-latest
     outputs:
       build_bundle_version: ${{ steps.compute.outputs.value }}
@@ -249,15 +259,7 @@ jobs:
   # buildWebEmbed() in build-bundle-base.js falls back to running Rspack
   # locally per-platform. Acceptable for ad-hoc testing.
   release-native-bundle:
-    needs: [prepare-bundle-version, private-fonts]
-    if: >-
-      ${{
-        (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' &&
-          github.event.workflow_run.head_repository.full_name == github.repository)) &&
-        (!inputs.checkout_ref || (github.event_name == 'workflow_dispatch' &&
-          (inputs.checkout_ref == github.sha || (github.repository == 'OneKeyHQ/app-monorepo' &&
-            github.ref_protected && startsWith(github.workflow_ref, 'OneKeyHQ/app-monorepo/.github/workflows/release-app-bundles.yml@refs/heads/')))))
-      }}
+    needs: [source, prepare-bundle-version, fonts]
     name: release-native-bundle (${{ matrix.platform }})
     runs-on: ubuntu-latest
     # Run iOS and Android JS bundles in parallel. Each platform's build is
@@ -285,20 +287,20 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           lfs: true
-          ref: ${{ inputs.checkout_ref || '' }}
+          ref: ${{ needs.source.outputs.sha }}
 
-      # Restore the private brand font fetched by the trusted `private-fonts` job
-      # (no App key here; the artifact key only decrypts fonts). fonts:sync
-# verifies the result against this checkout's brand.lock.json.
+      # fonts:sync verifies decrypted fonts against this checkout's brand.lock.json.
       - name: Restore private fonts
-        if: needs.private-fonts.outputs.artifact != ''
+        if: needs.fonts.outputs.artifact != ''
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: ${{ needs.private-fonts.outputs.artifact }}
+          name: ${{ needs.fonts.outputs.artifact }}
+          github-token: ${{ needs.fonts.outputs.upstream_run_id != '' && github.token || '' }}
+          run-id: ${{ needs.fonts.outputs.upstream_run_id || github.run_id }}
           path: ${{ runner.temp }}/private-fonts-artifact
 
       - name: Decrypt private fonts
-        if: needs.private-fonts.outputs.artifact != ''
+        if: needs.fonts.outputs.artifact != ''
         shell: bash
         env:
           FONTS_KEY: ${{ secrets.PRIVATE_FONTS_ARTIFACT_KEY }}
@@ -338,7 +340,6 @@ jobs:
       - name: Run Shared Env Setup
         uses: ./.github/actions/shared-env
         with:
-          checkout_ref: ${{ inputs.checkout_ref || '' }}
           env_file_name: '.env'
           sentry_project: 'react-native'
           covalent_key: ${{ secrets.COVALENT_KEY }}
@@ -374,50 +375,20 @@ jobs:
 
       - name: Resolve branch and commit
         env:
-          INPUT_BRANCH: ${{ inputs.branch }}
-          INPUT_COMMIT: ${{ inputs.commit }}
-          WR_BRANCH: ${{ github.event.workflow_run.head_branch }}
-          WR_COMMIT: ${{ github.event.workflow_run.head_sha }}
+          BRANCH: ${{ needs.source.outputs.branch }}
+          COMMIT: ${{ needs.source.outputs.sha }}
         run: |
-          if [ -n "$INPUT_BRANCH" ]; then
-            BRANCH="$INPUT_BRANCH"
-            COMMIT="$INPUT_COMMIT"
-          elif [ -n "$WR_COMMIT" ]; then
-            BRANCH="$WR_BRANCH"
-            COMMIT="$WR_COMMIT"
-          else
-            BRANCH="${{ github.ref_name }}"
-            COMMIT="${{ github.sha }}"
-          fi
-          # Validate commit SHA format to prevent env injection
-          if [[ ! "$COMMIT" =~ ^[0-9a-f]{7,40}$ ]]; then
-            echo "::error::Invalid commit SHA format: $COMMIT"
-            exit 1
-          fi
           DELIMITER=$(uuidgen)
-          {
-            echo "BRANCH<<${DELIMITER}"
-            echo "$BRANCH"
-            echo "${DELIMITER}"
-          } >> "$GITHUB_ENV"
-          {
-            echo "COMMIT<<${DELIMITER}"
-            echo "$COMMIT"
-            echo "${DELIMITER}"
-          } >> "$GITHUB_ENV"
           COMMIT_MESSAGE=$(git log -1 --pretty=%s "$COMMIT" 2>/dev/null || echo "")
           {
-            echo "COMMIT_MESSAGE<<${DELIMITER}"
-            echo "$COMMIT_MESSAGE"
-            echo "${DELIMITER}"
+            printf 'BRANCH<<%s\n%s\n%s\n' "$DELIMITER" "$BRANCH" "$DELIMITER"
+            printf 'COMMIT<<%s\n%s\n%s\n' "$DELIMITER" "$COMMIT" "$DELIMITER"
+            printf 'COMMIT_MESSAGE<<%s\n%s\n%s\n' "$DELIMITER" "$COMMIT_MESSAGE" "$DELIMITER"
+            # WORKFLOW_GITHUB_SHA takes priority over the runner's GITHUB_SHA in platformEnv.
+            printf 'GITHUB_SHA=%s\nWORKFLOW_GITHUB_SHA=%s\n' "$COMMIT" "$COMMIT"
           } >> "$GITHUB_ENV"
-          # Override commit SHA for the build. GITHUB_SHA is a built-in GitHub Actions
-          # env var that cannot be reliably overridden via $GITHUB_ENV. Instead, set
-          # WORKFLOW_GITHUB_SHA which takes priority in platformEnv.githubSHA.
           sed -i "s/^GITHUB_SHA=.*/GITHUB_SHA=$COMMIT/" .env
-          echo "GITHUB_SHA=$COMMIT" >> $GITHUB_ENV
-          echo "WORKFLOW_GITHUB_SHA=$COMMIT" >> $GITHUB_ENV
-          echo "WORKFLOW_GITHUB_SHA=$COMMIT" >> .env
+          printf 'WORKFLOW_GITHUB_SHA=%s\n' "$COMMIT" >> .env
 
       - name: Setup Node
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0

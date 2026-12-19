@@ -1,6 +1,6 @@
 # Creating Upgrade Test Version
 
-Automates the creation of test version branches with hardcoded build configurations for testing app upgrade functionality and version migration flows.
+Use this procedure for internal upgrade builds and iOS or Android store overwrite tests.
 
 ## Workflow
 
@@ -8,16 +8,16 @@ Automates the creation of test version branches with hardcoded build configurati
 
 Follow the [version and build number rule](../../SKILL.md#version-and-build-number) and verify all three sources before setting `BUILD_NUMBER`:
 
-1. **Today's `daily-build` runs (GitHub Actions, UTC)** — query the same endpoint used by `.github/workflows/daily-build.yml` (include queued/in-progress runs):
+1. **Today's `daily-build` runs (GitHub Actions, UTC)** — query the same endpoint used by `.github/workflows/daily-build.yml` (include queued and in-progress runs):
 
    ```bash
    TODAY=$(date -u +%Y-%m-%d)
-   gh api "repos/OneKeyHQ/app-monorepo/actions/workflows/daily-build.yml/runs?created=${TODAY}&per_page=100" \
+   gh api --paginate "repos/OneKeyHQ/app-monorepo/actions/workflows/daily-build.yml/runs?created=${TODAY}&per_page=100" \
      --jq '.workflow_runs[] | [.id, .run_number, .head_branch, .status, (.conclusion // "-"), .created_at] | @tsv'
    ```
 
-   - If `N` runs already exist today, the workflow's daily sequence has reached `01..N` (the next routine `daily-build` run will use `N + 1`).
-   - For any non-`x` / test-branch run today (which may have hardcoded a higher suffix), inspect its emitted build number:
+   - The sequence is the run number minus today's first run number plus one. If the first run was `100` and the latest is `107`, the next sequence is `09`. Canceled and failed runs occupy their sequence. A rerun keeps the original run number and UTC date.
+   - For test-branch runs started before this allocation check was deployed, inspect the emitted build number for historical overrides:
 
      ```bash
      gh run view <run_id> --repo OneKeyHQ/app-monorepo --log | grep -E 'WORKFLOW_BUILD_NUMBER=|\$build_number='
@@ -32,129 +32,20 @@ Follow the [version and build number rule](../../SKILL.md#version-and-build-numb
 2. **Upgrade source build** — confirm the starting package version and build number from the QA package, the app's About screen, or the Slack build notification (`VersionCode`). For in-app full-package update tests, the starting app version must be lower than `9906.17.2` (reinstall a lower version such as a production release or `6.x` daily build to re-test; do not create a new `990x` app version).
 3. **Target store tracks** — check the highest `versionCode` on Google Play Console (e.g., Internal testing) and the highest Build number under `9906.17.2` in App Store Connect / TestFlight (or recent EAS submit results). If you do not have store console access, report which CI/Slack sources you checked and ask an operator with console access to confirm no higher build exists on the target track.
 
-For example, on UTC date `20260113`, if the highest relevant build number across those checks is `2026011307`, choose `2026011308`. If the highest is `2026011399` or already has a later date, there is no valid number for that day.
+On UTC date `20260113`, if the next allocation is `2026011308` and the starting build and store builds are all below it, use `2026011308`. If the next allocation is too low, wait for daily runs to advance the sequence and recheck. If the sequence has reached `99` or the highest build already uses a later date, wait until a later UTC day has an eligible allocation.
 
-**Pre-trigger re-check:** Prepare the branch right before triggering the build, avoid the `19:30 UTC` scheduled `daily-build` window, and re-run the `gh api` query immediately before triggering the workflow. If the UTC date changed or any new/in-progress run claimed the chosen suffix in the meantime, bump `BUILD_NUMBER` to the new lowest unused same-day number and update the branch name and hardcoded files before starting the build.
+**Pre-trigger re-check:** Prepare the branch right before triggering the build, avoid the `19:30 UTC` scheduled `daily-build` window, and re-run the query immediately before triggering the workflow. If the next allocation changed, create a branch for the new allocation at the default-branch commit. If another run takes the sequence before the dispatch, CI fails before writing build parameters. Recheck the allocation and dispatch a new run with the matching branch.
 
-### Step 2: Create and Checkout Branch
+### Step 2: Prepare and Run the Internal Mobile Build
 
-Include the selected build number in the branch name so multiple builds can use the same app version:
+Create `v9906.17.2-${BUILD_NUMBER}` at the current default-branch commit after the upgrade workflow changes are deployed. Push that branch with no new commits. The mobile source resolver compares the test branch SHA with the downstream event SHA and rejects divergent or newer test commits. The release builds use the event commit and its font lock.
 
-```bash
-TEST_BRANCH="v9906.17.2-${BUILD_NUMBER}"
-git switch -c "$TEST_BRANCH"
-```
+Trigger `daily-build` on the test branch with GPG verification enabled. This produces a build-parameter artifact and triggers the internal iOS and Android builds. The workflows apply the fixed app version and selected build number to Expo and the native configuration.
 
-### Step 3: Modify Configuration Files
+### Step 3: Approve a Store Overwrite Test
 
-Modify the following files in order:
+Use dedicated test devices and test accounts. Make and verify a backup of any test data needed after reinstalling the lower-version app. Have the lower-version package available and document the recovery steps before submitting. The in-app updater treats a remote `6.x` version as stale while `9906.17.2` is installed. Restore the lower starting version by reinstalling it, then restore the test data if needed.
 
-#### 3.1 Update `.env.version`
+Immediately before submitting, verify the build number exceeds the latest version code or build number on the target Play Internal or TestFlight track and that no other run has already used it. Use a new branch and upstream run if the number is no longer available.
 
-Set the fixed test version:
-
-```
-VERSION=9906.17.2
-BUNDLE_VERSION=1
-```
-
-#### 3.2 Update `.github/actions/shared-env/action.yml`
-
-In the "Setup ENV BUILD_NUMBER" steps, replace ALL build number logic with a hardcoded value. Remove the if/else conditions and simplify to:
-
-```yaml
-- name: Setup ENV BUILD_NUMBER
-  shell: bash
-  run: |
-    echo "BUILD_NUMBER=<calculated_build_number>" >> $GITHUB_ENV
-```
-
-Remove both:
-- "Setup ENV BUILD_NUMBER to 1" step
-- "Setup ENV BUILD_NUMBER by workflow_run" step
-
-Replace with single step that hardcodes the build number.
-
-#### 3.3 Update `.github/workflows/release-android.yml`
-
-In the "Write .env.version" step, change:
-
-```yaml
-echo "BUILD_NUMBER=${{ env.BUILD_NUMBER }}" >> .env.version
-```
-
-To:
-
-```yaml
-echo "BUILD_NUMBER=<calculated_build_number>" >> .env.version
-```
-
-#### 3.4 Update `.github/workflows/release-ios.yml`
-
-Same as release-android. In the "Write .env.version" step, change:
-
-```yaml
-echo "BUILD_NUMBER=${{ env.BUILD_NUMBER }}" >> .env.version
-```
-
-To:
-
-```yaml
-echo "BUILD_NUMBER=<calculated_build_number>" >> .env.version
-```
-
-#### 3.5 Update `.github/workflows/daily-build.yml`
-
-In the "Setup ENV" step, replace the BUILD_NUMBER calculation logic with a hardcoded value:
-
-```yaml
-- name: 'Setup ENV'
-  run: |
-    echo "Executed at: $(date '+%Y-%m-%d %H:%M:%S')"
-    echo "BUILD_NUMBER=<calculated_build_number>" >> $GITHUB_ENV
-```
-
-This ensures the entire CI pipeline from source to downstream workflows uses the same build number.
-
-#### 3.6 Update `apps/mobile/android/app/build.gradle`
-
-In the `defaultConfig` block, set `versionCode` to the selected build number and `versionName` to `9906.17.2`. For the example build above:
-
-```gradle
-versionCode 2026011308
-versionName "9906.17.2"
-```
-
-### Step 4: Commit and Push
-
-Run the validation checklist below and stage only the test-build configuration files. Follow the [commit workflow](../../../1k-dev-commands/references/git-workflow.md#committing-changes), including `yarn agent:check --profile commit` and review of auto-fixes. Commit and push the test branch only as authorized.
-
-```bash
-git commit -m "chore: prepare upgrade test 9906.17.2 build ${BUILD_NUMBER}"
-git push -u origin "$TEST_BRANCH"
-```
-
-## File Locations Summary
-
-| File | Change |
-|------|--------|
-| `.env.version` | Update VERSION |
-| `.github/actions/shared-env/action.yml` | Hardcode BUILD_NUMBER, remove conditionals |
-| `.github/workflows/release-android.yml` | Hardcode BUILD_NUMBER in .env.version write |
-| `.github/workflows/release-ios.yml` | Hardcode BUILD_NUMBER in .env.version write |
-| `.github/workflows/daily-build.yml` | Hardcode BUILD_NUMBER in Setup ENV step |
-| `apps/mobile/android/app/build.gradle` | Update versionCode and versionName |
-
-## Validation Checklist
-
-Before pushing and triggering the build, verify:
-- [ ] Branch name contains `9906.17.2` and the selected build number
-- [ ] `.env.version` sets `VERSION=9906.17.2`
-- [ ] Build number uses today's UTC date and exceeds the checked build numbers without overflowing the two-digit suffix
-- [ ] Re-checked today's `daily-build` runs (including queued/in-progress) and target store tracks right before triggering, avoiding the `19:30 UTC` scheduled run window
-- [ ] For in-app full-package update testing, confirmed the starting app version is lower than `9906.17.2`
-- [ ] Build number conditionals removed from shared-env
-- [ ] Build number hardcoded in release-android workflow
-- [ ] Build number hardcoded in release-ios workflow
-- [ ] Build number hardcoded in daily-build workflow
-- [ ] Android `versionCode` is the selected build number and `versionName` is `"9906.17.2"`
+Manually run `release-ios` or `release-android` on the protected default branch for each platform being submitted. Set `upgrade_run_id` to the successful `daily-build` run ID, set `upgrade_store_build_number` to the exact build number in that run's branch name and parameters, and enable `upgrade_recovery_confirmed`. Keep GPG verification enabled and startup profiling off. Approval verifies the original run's UTC allocation, including runs created before the branch check was deployed. The release workflow rebuilds the pinned dispatch commit for the approved build number and can submit that build to the configured test track.
